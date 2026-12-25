@@ -123,7 +123,7 @@ pub open spec fn kept_same(sa: Seq<Node>, r1: Rho, k: Slot, ns: Seq<Node>, q: Rh
 }
 
 /// A still function calls only such, and so does a site that says what is in memory.
-pub open spec fn still_calls(u: Fun, u2: Fun, s: Site, m: MS) -> bool { (u.still ==> m.log@.len() == 0) && (has_old(s.cans@) || u.still ==> u2.still) }
+pub open spec fn still_calls(u: Fun, u2: Fun, s: Site, m: MS) -> bool { (u.still ==> m.log@.len() == 0) && (has_old(s.cans@) || u.still ==> u2.still) && !has_held(s.cans@) }
 
 /// The part of the check that is about numbers.
 pub open spec fn sizes(t: Tab, c: Stop, x: Ent, m: MS, st: SSt) -> bool {
@@ -1110,6 +1110,7 @@ proof fn lemma_cans_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
             assert(free(b2, y));
         }
         if let Some(o) = e.w { lemma_plain(c.a.ns@, r2, b2.q, o.t); }
+        if e.h > 0 { crate::ef_olds::lemma_lasts(t, we, s.f as nat, ns, b, m.log@, b2.q); }
         crate::ef_cans::lemma_rd_to(c.a.ns@, r2, e, now(ns, b.q, m.log@), c.a.ns@, b2.q, e, b2.q);
     }
 }

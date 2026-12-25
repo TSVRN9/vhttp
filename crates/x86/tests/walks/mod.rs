@@ -197,7 +197,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
                 let t = var(&mut a, V_GPR + *ARGS.get(r).ok_or("an argument on the stack")?);
                 r += 1;
                 used.push(t);
-                cans.push(Rd { t, n: z as u64, w: None });
+                cans.push(Rd { t, n: z as u64, w: None, h: 0 });
                 locs.push(LK::Pub(t, z));
                 continue;
             };
@@ -207,7 +207,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
                 assert!(!used.contains(&t), "two arguments in one register");
                 used.push(t);
                 // what a reference is of is there (rustc's `dereferenceable`); the calls whose caller does not know it take it off again
-                if let Some(n) = referent(c, l.ty) { cans.push(Rd { t, n, w: None }); }
+                if let Some(n) = referent(c, l.ty) { cans.push(Rd { t, n, w: None, h: 0 }); }
                 if matches!(x_prim(c, l.ty), Some(ctcore::syntax::IntTy::Bool)) {
                     let (l, z) = (intern(&mut a, Node::Low(4, t)), konst(&mut a, 2));
                     facts.push(Fact { t: intern(&mut a, Node::Bin(Op::Lt, l, z)), v: 1 });
@@ -293,9 +293,15 @@ fn cans(h: &x86::ef_walk::Hit, t: &mut Tr) -> Vec<Rd> {
         let Node::Const(n) = h.a.ns[l] else { continue };
         if f.v != 1 { continue; }
         let Some(p) = t.old(p) else { continue };
-        match v.iter_mut().find(|e| e.t == p) { Some(e) => e.n = e.n.max(n), None => v.push(Rd { t: p, n, w: None }) }
+        match v.iter_mut().find(|e| e.t == p) { Some(e) => e.n = e.n.max(n), None => v.push(Rd { t: p, n, w: None, h: 0 }) }
     }
     v
+}
+
+/// What is at the node's term `at`, the cut's `p`, and whether the bytes are known to be none of the allocator's.
+fn told(h: &x86::ef_walk::Hit, cans: &mut Vec<Rd>, at: usize, p: usize, o: x86::ef_act::Old) {
+    let h = if x86::ef_cans::has_live(&h.a, &h.facts, at, o.n as u64) { o.n as u64 } else { 0 };
+    match cans.iter_mut().find(|e| e.t == p) { Some(e) => { e.w = Some(o); e.n = e.n.max(o.n as u64); e.h = h; } None => cans.push(Rd { t: p, n: o.n as u64, w: Some(o), h }) }
 }
 
 /// To the places of a site before something that writes nothing its caller knows of: what is in each word there that the site has a name for.
@@ -308,8 +314,7 @@ fn olds(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
         let Some(p) = t.old(at) else { continue };
         if p >= x && !matches!(t.b.ns[x], Node::Var(_)) { continue; }
         if !x86::ef_cans::has_can(&h.a, &h.facts, at, n as u64) || x86::ef_logs::read(&mut a, &h.facts, &h.m.log, at, n) != Some(l) { continue; }
-        let w = Some(x86::ef_act::Old { n, t: x });
-        match cans.iter_mut().find(|e| e.t == p) { Some(e) => e.w = w, None => cans.push(Rd { t: p, n: n as u64, w }) }
+        told(h, cans, at, p, x86::ef_act::Old { n, t: x });
     }
 }
 
@@ -355,8 +360,7 @@ fn stays(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
         if cans.iter().any(|e| e.t == p && e.w.is_some_and(|w| w.n >= n)) { continue; }
         let Some(x) = t.near(x) else { continue };
         if !x86::ef_cans::has_can(&h.a, &h.facts, at, n as u64) || x86::ef_logs::read(&mut a, &h.facts, &h.m.log, at, n) != Some(l) { continue; }
-        let w = Some(x86::ef_act::Old { n, t: x });
-        match cans.iter_mut().find(|e| e.t == p) { Some(e) => e.w = w, None => cans.push(Rd { t: p, n: n as u64, w }) }
+        told(h, cans, at, p, x86::ef_act::Old { n, t: x });
     }
 }
 
@@ -370,8 +374,7 @@ fn news(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
         let (p, x) = (t.near(w.at), t.near(w.t));
         if std::env::var("NEWS").is_ok() { eprintln!("  NEWS {:x} {} := {} : {p:?} {x:?}", h.m.pc, show(&h.a, w.at, 8), show(&h.a, w.t, 8)); }
         let (Some(p), Some(x)) = (p, x) else { continue };
-        let o = Some(x86::ef_act::Old { n: w.n, t: x });
-        match cans.iter_mut().find(|e| e.t == p) { Some(e) => { e.w = o; e.n = e.n.max(w.n as u64); } None => cans.push(Rd { t: p, n: w.n as u64, w: o }) }
+        told(h, cans, w.at, p, x86::ef_act::Old { n: w.n, t: x });
     }
 }
 
@@ -650,6 +653,8 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let mut cans = cans(h, &mut t);
     if u2.still { olds(h, &mut t, &mut cans); }
     if u2.still { stays(h, &mut t, &mut cans); }
+    // the callee may give any block back
+    for e in &mut cans { e.h = 0; }
     Some(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark }, nv: t.nv, area, dest, next, kept, cans })
 }
 
@@ -774,9 +779,17 @@ pub fn after_leaf(r: Rou, k: u64, tail: bool, c0: Stop, d1: SPl, block: Option<u
         }
     };
     let ps = (0..c0.st.obs.len()).collect();
-    let again = || x86::ef_cans::rds_clone(&c0.cans);
-    let next = Stop { f: c0.f, a: a2, facts: c0.facts.clone(), m: m1(g1.clone()), st: c2.unwrap_or_else(|| copy(&c0.st)), nv: nv + 9, cans: again() };
-    let c1 = Stop { f: c0.f, a, facts: c0.facts.clone(), m: m1(g1), st: copy(&c0.st), nv: nv + 9, cans: again() };
+    // over an allocation what is held stays, with what is in it; a block given back takes what is held
+    let news = matches!(r, Rou::Alloc { .. } | Rou::Zeroed { .. });
+    let again = || -> Vec<Rd> { c0.cans.iter().map(|e| match r {
+        _ if news => Rd { t: e.t, n: e.n, w: e.w.filter(|w| w.n as u64 <= e.h), h: e.h },
+        Rou::Dealloc | Rou::Free { .. } | Rou::Exit => Rd { t: e.t, n: e.n, w: e.w, h: 0 },
+        _ => Rd { t: e.t, n: e.n, w: None, h: 0 },
+    }).collect() };
+    let apart = |a: &mut Arena| -> Vec<Fact> { if news && c0.cans.iter().any(|e| e.h > 0) { x86::ef_apart::apart_facts(a, &c0.facts, &c0.cans, g1[0], c0.m.g[7]) } else { c0.facts.clone() } };
+    let (f1, f2) = (apart(&mut a), apart(&mut a2));
+    let next = Stop { f: c0.f, a: a2, facts: f2, m: m1(g1.clone()), st: c2.unwrap_or_else(|| copy(&c0.st)), nv: nv + 9, cans: again() };
+    let c1 = Stop { f: c0.f, a, facts: f1, m: m1(g1), st: copy(&c0.st), nv: nv + 9, cans: again() };
     Ok((Lc { r, k, c0, y: Back { c1, d1, bs, ids, ps }, to: 0 }, next))
 }
 

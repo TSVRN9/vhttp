@@ -226,7 +226,12 @@ pub fn leaf_x(Ghost(t): Ghost<Tab>, u: &Fun, cx: &Cx, a: &Arena, fs: &Vec<Fact>,
     let need = need_x(r);
     let c1 = &y.c1;
     if k % 16 != 0 || c1.f != c0.f || !plain_x(&c0.a) || !rou_x(a, fs, Ghost(u.g.stk), m, &c.args, k, r) || !comes_back_x(Ghost(t), u, c0, c1, k, need, Ghost(u.g.stk)) { return None; }
-    if !matches!(r, Rou::Dealloc | Rou::Free { .. } | Rou::Exit) && (u.still || crate::ef_olds::has_old_x(&c1.cans)) { return None; }
+    if match r {
+        Rou::Exit => false,
+        Rou::Dealloc | Rou::Free { .. } => crate::ef_olds::has_held_x(&c1.cans),
+        Rou::Alloc { .. } | Rou::Zeroed { .. } => u.still || !crate::ef_olds::backed_x(&c1.cans),
+        _ => u.still || crate::ef_olds::has_old_x(&c1.cans) || crate::ef_olds::has_held_x(&c1.cans),
+    } { return None; }
     let mut a1 = arena_clone(a);
     if !joins_x(Ghost(t), u, c0, bs, &mut a1, fs, Ghost(u.g.stk), m, st, ids, ps) { return None; }
     let ghost z = Way { c0: *c0, c1: *c1, c2: *c2, k, need, ids: ids@, ps: ps@, y: arbitrary() };

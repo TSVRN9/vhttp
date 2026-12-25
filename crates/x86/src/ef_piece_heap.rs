@@ -242,7 +242,7 @@ proof fn lemma_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mid,
     ensures ({
         let (b, l2, q, bs, h) = r;
         served(w, a, t, if y is None { Leaf::Alloc } else { Leaf::AllocZ }, rt, b, bs, h) && granted_at(lay, kn, l, top, a, b, l2, q, bs) && b.io == a.io && b.k == a.k && b.ch.nu == a.ch.nu
-        && stirs(kn.recs, true, frame(lay.rsp, if y is None { 0 } else { 16 }), a.s, b.s) && stays(a.mem, l, b.mem, l2) && b.mem != a.mem
+        && stirs(kn.recs, true, frame(lay.rsp, if y is None { 0 } else { 16 }), a.s, b.s) && stays(a.mem, l, b.mem, l2) && b.mem != a.mem && crate::ef_ours::grown(kn, a.s.mem, b.s.mem, frame(lay.rsp, if y is None { 0 } else { 16 }), b.s.gpr[0], a.s.gpr[7])
     }),
 {
     hide(al_row);
@@ -332,7 +332,7 @@ pub proof fn thm_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mi
         match r {
             None => undefined(w, a, t, lf, rt),
             Some((b, l2, q, bs, h)) => served(w, a, t, lf, rt, b, bs, h) && granted_at(lay, kn, l, top, a, b, l2, q, bs) && b.io == a.io && b.k == a.k && b.ch.nu == a.ch.nu
-                && stirs(kn.recs, true, frame(lay.rsp, if y is None { 0 } else { 16 }), a.s, b.s) && stays(a.mem, l, b.mem, l2) && b.mem != a.mem,
+                && stirs(kn.recs, true, frame(lay.rsp, if y is None { 0 } else { 16 }), a.s, b.s) && stays(a.mem, l, b.mem, l2) && b.mem != a.mem && crate::ef_ours::grown(kn, a.s.mem, b.s.mem, frame(lay.rsp, if y is None { 0 } else { 16 }), b.s.gpr[0], a.s.gpr[7]),
         }
     }),
 {

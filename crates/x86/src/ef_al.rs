@@ -47,7 +47,7 @@ pub proof fn thm_alloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MStat
     ensures ({
         let (g, x, mem2, l2) = r;
         let (n, al) = (s.gpr[7] as nat, s.gpr[6] as nat);
-        &&& back_ef(z, lay, s, g, kn, mem, l, mem2, l2, top, x) && stirs(kn.recs, true, frame(lay.rsp, 0), s, g) && stays(mem, l, mem2, l2) && mem2 != mem
+        &&& back_ef(z, lay, s, g, kn, mem, l, mem2, l2, top, x) && stirs(kn.recs, true, frame(lay.rsp, 0), s, g) && stays(mem, l, mem2, l2) && mem2 != mem && crate::ef_ours::grown(kn, s.mem, g.mem, frame(lay.rsp, 0), g.gpr[0], s.gpr[7])
         &&& forall|e: EEnv| (#[trigger] e.heap)(mshape(mem), n, al) == answered(g, x) ==> heap_alloc(e, mem, n, al, blank(n)) == Ok::<(Mem, PV), Er>((mem2, result(g, mem, x)))
     }),
 {
@@ -56,6 +56,7 @@ pub proof fn thm_alloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MStat
     lemma_enters(img, tab, z, lay, 0, s, sym, kn, mem, l, top);
     let t = thm_al(img, tab, z, lay, s, sym, hp);
     thm_stir_one(hp, frame(lay.rsp, 0), s, t, Req::Alloc { size: n, align: al });
+    crate::ef_ours::lemma_grown_one(kn, s, t, frame(lay.rsp, 0), n, al);
     if t.gpr[0] == 0 {
         thm_refused(kn, mem, l, s, t, top, n, al);
         lemma_stays_refused(mem, l);

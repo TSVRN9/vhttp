@@ -16,7 +16,7 @@ pub struct Fits { of: Vec<Vec<Vec<In>>>, not: Vec<usize> }
 
 fn copy(c: &Stop) -> Stop {
     let m = MS { g: c.m.g.clone(), fl: c.m.fl, stk: vec![], pc: c.m.pc, log: vec![], x: vec![], hs: c.m.hs.iter().map(|h| x86::tv_sym::Hole { off: h.off, n: h.n }).collect() };
-    Stop { f: c.f, a: Arena { ns: c.a.ns.clone() }, facts: c.facts.clone(), m, st: x86::ef_end::st_copy(&c.st), nv: c.nv, cans: c.cans.iter().map(|d| Rd { t: d.t, n: d.n, w: d.w }).collect() }
+    Stop { f: c.f, a: Arena { ns: c.a.ns.clone() }, facts: c.facts.clone(), m, st: x86::ef_end::st_copy(&c.st), nv: c.nv, cans: c.cans.iter().map(|d| Rd { t: d.t, n: d.n, w: d.w, h: 0 }).collect() }
 }
 
 pub fn copies(c: &[Stop]) -> Vec<Stop> { c.iter().map(copy).collect() }
@@ -136,10 +136,10 @@ impl Fits {
                 r.st.obs[o].cs[i] = k;
                 let (CK::Int(t) | CK::Word(t)) = c.st.obs[o].cs[i].k else { continue };
                 if *e != h { moved.push(t); }
-                if let (In::Reg(..), CK::Word(q)) = (e, k.k) { if let Some(d) = c.cans.iter().find(|d| d.t == t) { r.cans.push(Rd { t: q, n: d.n, w: None }); } }
+                if let (In::Reg(..), CK::Word(q)) = (e, k.k) { if let Some(d) = c.cans.iter().find(|d| d.t == t) { r.cans.push(Rd { t: q, n: d.n, w: None, h: 0 }); } }
             }
         }
-        for l in &c.st.frs[0].locs { if let LK::Pub(t, _) = l { if let Some(d) = c.cans.iter().find(|d| d.t == *t) { r.cans.push(Rd { t: d.t, n: d.n, w: None }); } } }
+        for l in &c.st.frs[0].locs { if let LK::Pub(t, _) = l { if let Some(d) = c.cans.iter().find(|d| d.t == *t) { r.cans.push(Rd { t: d.t, n: d.n, w: None, h: 0 }); } } }
         // a fact on an argument that is elsewhere now says nothing
         fn has(a: &Arena, t: usize, v: &[usize]) -> bool { v.contains(&t) || match a.ns[t] { Node::Bin(_, x, y) => has(a, x, v) || has(a, y, v), Node::Low(_, x) => has(a, x, v), _ => false } }
         let mut n = 0;

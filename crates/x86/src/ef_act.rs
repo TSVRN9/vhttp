@@ -60,8 +60,8 @@ pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, p
 /// which the callee leaves alone.
 pub struct Site { pub f: usize, pub to: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize, pub area: usize, pub dest: Option<SPl>, pub next: usize, pub kept: Vec<Slot>, pub cans: Vec<Rd> }
 
-/// `n` bytes at the term `t`, which may be read (`ef_cans`); `w`: what the first of them are, as long as they are of living objects.
-pub struct Rd { pub t: usize, pub n: u64, pub w: Option<Old> }
+/// `n` bytes at the term `t`, which may be read (`ef_cans`); `w`: what the first of them are, as long as they are none of the allocator's; `h`: so many of them are none of its now.
+pub struct Rd { pub t: usize, pub n: u64, pub w: Option<Old>, pub h: u64 }
 
 /// `n` bytes with the value of the term `t`.
 #[derive(Clone, Copy)]
@@ -69,6 +69,12 @@ pub struct Old { pub n: u8, pub t: usize }
 
 /// The list says what is in some of its places.
 pub open spec fn has_old(es: Seq<Rd>) -> bool { exists|i: int| 0 <= i < es.len() && (#[trigger] es[i]).w is Some }
+
+/// It says of some that they are none of the allocator's.
+pub open spec fn has_held(es: Seq<Rd>) -> bool { exists|i: int| 0 <= i < es.len() && (#[trigger] es[i]).h > 0 }
+
+/// It says what is in a place only where it says that the place is held.
+pub open spec fn backed(es: Seq<Rd>) -> bool { forall|i: int| 0 <= i < es.len() ==> ((#[trigger] es[i]).w matches Some(o) ==> o.n <= es[i].h) }
 
 /// A waiting activation: its call, its frame, its variables, the MIR objects of its private ones, its first activation of MIR, how many objects there were at the call, and how many when it
 /// was called itself, with `given`, the bytes of the area that it got for its result; `c`: of its instance, how many activations of MIR are below it.
@@ -182,7 +188,7 @@ pub open spec fn act_ok(t: Tab, a: Act) -> bool {
     &&& forall|i: int| 0 <= i < a.ob.len() ==> a.from <= #[trigger] a.ob[i] < a.len
     &&& forall|x: u64| #[trigger] lent(t, a, x) ==> !(a.lay.rsp <= x < a.lay.rsp + 8)
     &&& a.from <= a.len && c.st.frs@.len() > 0 && c.st.frs@[0].inst == f.inst && has_left(f, t.funs[c.to as int], c.to == c.f, 0)
-    &&& has_old(c.cans@) || f.still ==> t.funs[c.to as int].still
+    &&& (has_old(c.cans@) || f.still ==> t.funs[c.to as int].still) && !has_held(c.cans@)
     &&& forall|j: int| 0 <= j < f.hs@.len() ==> sp_of(t, a) + (#[trigger] f.hs@[j]).off <= a.lay.rsp
 }
 

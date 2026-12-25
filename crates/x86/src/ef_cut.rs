@@ -753,6 +753,8 @@ proof fn lemma_cans_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts:
     lemma_mem_next(t, we, w, c.f as nat, ns, facts, m, st, b, v, p, b2.s0);
     assert forall|x: u64| #[trigger] b2.q.lv.contains(x) implies b.q.lv.contains(x) || ours(b.kn, b.l0.heap, p.s.mem, x) by { if !ours(b.kn, b.l0.heap, p.s.mem, x) { let _ = b.lent.contains(x); } }
     crate::ef_olds::lemma_flows(t, we, c.f as nat, ns, b, m.log@, p.s, b2.q);
+    assert forall|x: u64| #[trigger] ours(b.kn, b.l0.heap, b.s0.mem, x) implies b2.q.lv.contains(x) by { assert(ours(b.kn, b.l0.heap, p.s.mem, x)); }
+    crate::ef_olds::lemma_lasts(t, we, c.f as nat, ns, b, m.log@, b2.q);
     crate::ef_cans::lemma_rds_next(t, we, c.f as nat, b, b2, c.a.ns@, q2, c.cans@, now(ns, b.q, m.log@));
 }
 

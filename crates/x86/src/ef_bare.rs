@@ -77,6 +77,29 @@ pub fn log_bare(a: &mut Arena, fs: &Vec<Fact>, log: &Vec<Wr>, at: usize, n: u8) 
     hide(le_bytes);
     hide(lmem);
     let ghost a0 = *a;
+    if let Some(l2) = crate::ef_apart::far_log(a, fs, log, at, n) {
+        let r = log_all(a, fs, &l2, at, n);
+        proof {
+            assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a0.ns@, q, at)] pin(q, lay, s0) && no_x(q.gs) && facts_ok(a0.ns@, q, fs@) && r is Some
+                implies le_bytes(lmem(a0.ns@, q, log@), val(a0.ns@, q, at), n as nat) == val(a.ns@, q, r->0) by { crate::ef_apart::lemma_like_far(a0.ns@, fs@, log@, l2@, at, n, q); }
+        }
+        return r;
+    }
+    log_all(a, fs, log, at, n)
+}
+
+fn log_all(a: &mut Arena, fs: &Vec<Fact>, log: &Vec<Wr>, at: usize, n: u8) -> (r: Option<usize>)
+    requires old(a).wf(), old(a).has(at), facts_in(old(a).ns@, fs@), n_ok(n), log_in(old(a).ns@, log@),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some(t) ==> final(a).has(t) && forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(old(a).ns@, q, at)]
+            pin(q, lay, s0) && no_x(q.gs) && facts_ok(old(a).ns@, q, fs@)
+                ==> le_bytes(lmem(old(a).ns@, q, log@), val(old(a).ns@, q, at), n as nat) == val(final(a).ns@, q, t),
+{
+    hide(pin);
+    hide(le_bytes);
+    hide(lmem);
+    let ghost a0 = *a;
     let gs: Vec<Rg> = Vec::new();
     let r = crate::tv_log::log_read(a, &gs, fs, log, at, n);
     proof {

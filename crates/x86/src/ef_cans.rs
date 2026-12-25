@@ -24,7 +24,10 @@ use vstd::prelude::*;
 verus! {
 
 /// The place may be read, by what `q` lets the run do, and in the memory of `q` it has what the list says. The terms are over `r`.
-pub open spec fn rd_ok(cs: Seq<Node>, r: Rho, e: Rd, q: Rho) -> bool { may_at(q.may, val(cs, r, e.t), e.n, false) && old_ok(cs, r, e, q) }
+pub open spec fn rd_ok(cs: Seq<Node>, r: Rho, e: Rd, q: Rho) -> bool { may_at(q.may, val(cs, r, e.t), e.n, false) && old_ok(cs, r, e, q) && held_ok(cs, r, e, q) }
+
+/// So many bytes at the place are none of the allocator's.
+pub open spec fn held_ok(cs: Seq<Node>, r: Rho, e: Rd, q: Rho) -> bool { e.h <= e.n && lv_at(q.lv, val(cs, r, e.t), e.h) }
 
 pub open spec fn old_ok(cs: Seq<Node>, r: Rho, e: Rd, q: Rho) -> bool { e.w matches Some(o) ==> n_ok(o.n) && o.n <= e.n && old_at(q.lv, q.mem, val(cs, r, e.t), o.n, val(cs, r, o.t)) }
 
@@ -64,7 +67,7 @@ pub fn rds_clone(es: &Vec<Rd>) -> (r: Vec<Rd>)
         invariant k <= es@.len(), r@ == es@.take(k as int),
         decreases es.len() - k,
     {
-        r.push(Rd { t: es[k].t, n: es[k].n, w: es[k].w });
+        r.push(Rd { t: es[k].t, n: es[k].n, w: es[k].w, h: es[k].h });
         proof { assert(es@.take(k + 1) =~= es@.take(k as int).push(es@[k as int])); }
         k += 1;
     }
@@ -120,6 +123,51 @@ pub fn has_can(a: &Arena, fs: &Vec<Fact>, y: usize, n: u64) -> (r: bool)
         k += 1;
     }
     false
+}
+
+/// Some fact says that `n` bytes at the term `y` or more are none of the allocator's.
+pub fn has_live(a: &Arena, fs: &Vec<Fact>, y: usize, n: u64) -> (r: bool)
+    requires a.wf(), a.has(y), facts_in(a.ns@, fs@),
+    ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> lv_at(q.lv, val(a.ns@, q, y), n),
+{
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant a.wf(), a.has(y), facts_in(a.ns@, fs@), k <= fs@.len(),
+        decreases fs.len() - k,
+    {
+        let (t, v) = (fs[k].t, fs[k].v);
+        proof { assert(fs@[k as int].t < a.ns@.len()); }
+        if v == 1 {
+            if let Node::Live(p, l) = a.ns[t] {
+                proof { assert(node_ok(a.ns@[t as int], t as int)); }
+                if let Some(z) = as_const(a, l) {
+                    let d = if one_val(a, fs, y, p) { Some(0u64) } else { x_off(a, y, p) };
+                    if n <= z && d.is_some() && d.unwrap() <= z - n {
+                        let ghost d = d->0;
+                        proof {
+                            assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies lv_at(q.lv, val(a.ns@, q, y), n) by {
+                                assert(val(a.ns@, q, fs@[k as int].t) == 1);
+                                assert(val(a.ns@, q, l) == z);
+                                lemma_lv_off(q.lv, val(a.ns@, q, p), z, val(a.ns@, q, y), d, n);
+                            }
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+    false
+}
+
+proof fn lemma_lv_off(lv: ISet<u64>, e: u64, z: u64, x: u64, d: u64, n: u64)
+    requires lv_at(lv, e, z), x == wrap(e + d), d + n <= z,
+    ensures lv_at(lv, x, n),
+{
+    crate::tv_step_rg::lemma_wrap_id(e);
+    if n > 0 { crate::tv_step_rg::lemma_wrap_id((e + d) as u64); assert(x == e + d); }
+    assert forall|b: u64| x <= b < x + n implies #[trigger] lv.contains(b) by {}
 }
 
 /// The fact that the bytes at `y` are of living objects, with others.
@@ -233,6 +281,7 @@ pub fn rds_join(cs: &Arena, es: &Vec<Rd>, ids: &Vec<usize>, Ghost(a0): Ghost<Are
         proof { lemma_ext_trans(a0, a1, a2); crate::tv_cut::lemma_facts_ext(a0, a2, fs@); }
         if !has_can(a, fs, y, es[k].n) { return false; }
         if let Some(o) = es[k].w { if o.n as u64 > es[k].n || !old_join(cs, o, ids, y, Ghost(a0), a, fs, log) { return false; } }
+        if es[k].h > 0 && (es[k].h > es[k].n || !has_live(&*a, fs, y, es[k].h)) { return false; }
         proof {
             if es@[k as int].w is None { lemma_ext_refl(a2); }
             assert forall|q: Rho| lit(q, None) && #[trigger] facts_ok(a0.ns@, q, fs@) implies rd_ok(cs.ns@, sq(a0.ns@, q, ids@), es@[k as int], now(a0.ns@, q, log@)) by {
@@ -240,6 +289,8 @@ pub fn rds_join(cs: &Arena, es: &Vec<Rd>, ids: &Vec<usize>, Ghost(a0): Ghost<Are
                 assert(crate::tv_leak::valn(a1.ns@, q, ids@) == crate::tv_leak::valn(a0.ns@, q, ids@));
                 assert(val(a2.ns@, q, y) == val(cs.ns@, sq(a1.ns@, q, ids@), es@[k as int].t));
                 lemma_ext_val(a2, *a, q, y);
+                assert(facts_ok(a.ns@, q, fs@)) by { crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
+                assert(held_ok(cs.ns@, sq(a0.ns@, q, ids@), es@[k as int], now(a0.ns@, q, log@)));
             }
         }
         k += 1;
@@ -289,6 +340,55 @@ proof fn lemma_mul_if(x: u64, l: bool, m: u64, v: u64)
     ensures wrap(x * (m ^ v)) == 0,
 {
     if l { assert(m ^ v == 0u64) by (bit_vector) requires m == v; }
+}
+
+/// That some of it is none of the allocator's.
+fn held_open(Ghost(c): Ghost<Arena>, e: &Rd, a: &mut Arena) -> (f: Fact)
+    requires old(a).wf(), ext(c, *old(a)), rd_in(c.ns@.len(), *e),
+    ensures final(a).wf(), ext(*old(a), *final(a)), f.t < final(a).ns@.len(), forall|q: Rho| rd_ok(c.ns@, q, *e, q) ==> #[trigger] val(final(a).ns@, q, f.t) == f.v,
+{
+    let ghost a1 = *a;
+    let l = konst(a, e.h);
+    let ghost a2 = *a;
+    let t = intern(a, Node::Live(e.t, l));
+    proof {
+        lemma_ext_trans(a1, a2, *a);
+        assert forall|q: Rho| rd_ok(c.ns@, q, *e, q) implies #[trigger] val(a.ns@, q, t) == 1 by {
+            lemma_ext_val(c, a1, q, e.t);
+            lemma_ext_val(a1, a2, q, e.t);
+            lemma_ext_val(a2, *a, q, e.t);
+            lemma_ext_val(a2, *a, q, l);
+        }
+    }
+    Fact { t, v: 1 }
+}
+
+/// What is there, where the place is held.
+fn old_plain(Ghost(c): Ghost<Arena>, e: &Rd, o: Old, a: &mut Arena) -> (f: Fact)
+    requires old(a).wf(), ext(c, *old(a)), rd_in(c.ns@.len(), *e), e.w == Some(o), o.n <= e.h,
+    ensures final(a).wf(), ext(*old(a), *final(a)), f.t < final(a).ns@.len(), forall|q: Rho| rd_ok(c.ns@, q, *e, q) ==> #[trigger] val(final(a).ns@, q, f.t) == f.v,
+{
+    let ghost a1 = *a;
+    let m = intern(a, Node::Load(o.n, e.t));
+    let ghost a2 = *a;
+    let t = intern(a, Node::Bin(Op::Xor, m, o.t));
+    proof {
+        lemma_ext_trans(a1, a2, *a);
+        assert forall|q: Rho| rd_ok(c.ns@, q, *e, q) implies #[trigger] val(a.ns@, q, t) == 0 by {
+            lemma_ext_val(c, a1, q, e.t);
+            lemma_ext_val(c, a1, q, o.t);
+            lemma_ext_val(a1, a2, q, e.t);
+            lemma_ext_val(a1, a2, q, o.t);
+            lemma_ext_val(a2, *a, q, m);
+            lemma_ext_val(a2, *a, q, o.t);
+            let at = val(c.ns@, q, e.t);
+            assert(lv_at(q.lv, at, o.n as u64));
+            lemma_mul_if(1, true, le_bytes(q.mem, at, o.n as nat) as u64, val(c.ns@, q, o.t));
+            let y = val(c.ns@, q, o.t);
+            assert(y ^ y == 0u64) by (bit_vector);
+        }
+    }
+    Fact { t, v: 0 }
 }
 
 /// What is there: `live * (load ^ t) == 0`, which `ef_may` makes `load ^ t == 0` once MIR has read there.
@@ -348,10 +448,17 @@ pub fn rds_open(Ghost(c): Ghost<Arena>, es: &Vec<Rd>, a: &mut Arena, facts: &Vec
         let f = can_open(Ghost(c), &es[k], a);
         r.push(f);
         proof { lemma_told_more(c, es@, k as int, a0, a1, *a, facts@, r1, f); }
+        if es[k].h > 0 {
+            let ghost (a1, r1) = (*a, r@);
+            proof { lemma_ext_trans(c, a0, a1); }
+            let f = held_open(Ghost(c), &es[k], a);
+            r.push(f);
+            proof { lemma_told_more(c, es@, k as int, a0, a1, *a, facts@, r1, f); }
+        }
         if let Some(o) = es[k].w {
             let ghost (a1, r1) = (*a, r@);
             proof { lemma_ext_trans(c, a0, a1); }
-            let f = old_open(Ghost(c), &es[k], o, a);
+            let f = if o.n as u64 <= es[k].h { old_plain(Ghost(c), &es[k], o, a) } else { old_open(Ghost(c), &es[k], o, a) };
             r.push(f);
             proof { lemma_told_more(c, es@, k as int, a0, a1, *a, facts@, r1, f); }
         }
@@ -382,7 +489,7 @@ proof fn lemma_told_more(c: Arena, es: Seq<Rd>, k: int, a0: Arena, a1: Arena, a2
 
 /// The place `e` of the second cut is `es[j]` of the first, and has in it what that says.
 pub open spec fn rd_at(cs: Seq<Node>, ids: Seq<usize>, ns: Seq<Node>, fs: Seq<Fact>, e: Rd, es: Seq<Rd>, j: int) -> bool {
-    0 <= j < es.len() && e.n <= es[j].n && term_is(cs, e.t, ids, ns, fs, es[j].t) && (e.w matches Some(o) ==> o.n <= e.n && (es[j].w matches Some(p) && p.n == o.n && term_is(cs, o.t, ids, ns, fs, p.t)))
+    0 <= j < es.len() && e.n <= es[j].n && e.h <= es[j].h && e.h <= e.n && term_is(cs, e.t, ids, ns, fs, es[j].t) && (e.w matches Some(o) ==> o.n <= e.n && (es[j].w matches Some(p) && p.n == o.n && term_is(cs, o.t, ids, ns, fs, p.t)))
 }
 
 pub open spec fn rd_back(cs: Seq<Node>, ids: Seq<usize>, ns: Seq<Node>, fs: Seq<Fact>, e: Rd, es: Seq<Rd>) -> bool { exists|j: int| #[trigger] rd_at(cs, ids, ns, fs, e, es, j) }
@@ -410,7 +517,7 @@ pub fn rds_back(cs: &Arena, e1: &Vec<Rd>, e0: &Vec<Rd>, ids: &Vec<usize>, Ghost(
             decreases e0@.len() - j + (if ok { 0int } else { 1int }),
         {
             proof { assert(rd_in(a0.ns@.len(), e0@[j as int])); }
-            if e1[i].n <= e0[j].n && term_same(cs, e1[i].t, ids, Ghost(a0), a, fs, e0[j].t) && old_back(cs, &e1[i], &e0[j], ids, Ghost(a0), a, fs) {
+            if e1[i].n <= e0[j].n && e1[i].h <= e0[j].h && e1[i].h <= e1[i].n && term_same(cs, e1[i].t, ids, Ghost(a0), a, fs, e0[j].t) && old_back(cs, &e1[i], &e0[j], ids, Ghost(a0), a, fs) {
                 proof { assert(rd_at(cs.ns@, ids@, a0.ns@, fs@, e1@[i as int], e0@, j as int)); }
                 ok = true;
             } else { j += 1; }
@@ -423,7 +530,7 @@ pub fn rds_back(cs: &Arena, e1: &Vec<Rd>, e0: &Vec<Rd>, ids: &Vec<usize>, Ghost(
 
 /// Its value, and that it is no longer.
 pub open spec fn rd_as(n1: Seq<Node>, q1: Rho, e: Rd, n0: Seq<Node>, q: Rho, es: Seq<Rd>, j: int) -> bool {
-    0 <= j < es.len() && e.n <= es[j].n && val(n1, q1, e.t) == val(n0, q, es[j].t) && (e.w matches Some(o) ==> o.n <= e.n && (es[j].w matches Some(p) && p.n == o.n && val(n1, q1, o.t) == val(n0, q, p.t)))
+    0 <= j < es.len() && e.n <= es[j].n && e.h <= es[j].h && e.h <= e.n && val(n1, q1, e.t) == val(n0, q, es[j].t) && (e.w matches Some(o) ==> o.n <= e.n && (es[j].w matches Some(p) && p.n == o.n && val(n1, q1, o.t) == val(n0, q, p.t)))
 }
 
 pub open spec fn rd_from(n1: Seq<Node>, q1: Rho, e: Rd, n0: Seq<Node>, q: Rho, es: Seq<Rd>) -> bool { exists|j: int| #[trigger] rd_as(n1, q1, e, n0, q, es, j) }
@@ -462,6 +569,12 @@ pub proof fn lemma_rd_next(t: Tab, we: We, f: nat, b: Bk, b2: Bk, x: u64, n: u64
 /// What `qb` may read of what `qa` may is no more alive, and has the same bytes while it is.
 pub open spec fn flows(qa: Rho, qb: Rho) -> bool { forall|x: u64| #[trigger] qb.lv.contains(x) && qa.may.contains((x, false)) ==> qa.lv.contains(x) && qb.mem[x] == qa.mem[x] }
 
+/// What `qa` may read and is none of the allocator's in `qa` is none in `qb`.
+pub open spec fn lasts(qa: Rho, qb: Rho) -> bool { forall|x: u64| #[trigger] qa.lv.contains(x) && qa.may.contains((x, false)) ==> qb.lv.contains(x) }
+
+/// And has the same bytes.
+pub open spec fn keeps(qa: Rho, qb: Rho) -> bool { forall|x: u64| #[trigger] qa.lv.contains(x) && qa.may.contains((x, false)) ==> qb.lv.contains(x) && qb.mem[x] == qa.mem[x] }
+
 /// What is in a place is there while its bytes stay as they are.
 pub proof fn lemma_old_to(la: ISet<u64>, ma: Map<u64, u8>, lb: ISet<u64>, mb: Map<u64, u8>, at: u64, n: u8, x: u64)
     requires old_at(la, ma, at, n, x), forall|y: u64| at <= y < at + n && #[trigger] lb.contains(y) ==> la.contains(y) && mb[y] == ma[y],
@@ -474,13 +587,37 @@ pub proof fn lemma_old_to(la: ISet<u64>, ma: Map<u64, u8>, lb: ISet<u64>, mb: Ma
     }
 }
 
+proof fn lemma_held_to(cs: Seq<Node>, r: Rho, e: Rd, q: Rho, c2: Seq<Node>, r2: Rho, e2: Rd, q2: Rho)
+    requires rd_ok(cs, r, e, q), val(c2, r2, e2.t) == val(cs, r, e.t), e2.n <= e.n, e2.h <= e.h && e2.h <= e2.n, e2.h > 0 ==> lasts(q, q2),
+    ensures held_ok(c2, r2, e2, q2),
+{
+    let at = val(cs, r, e.t);
+    assert forall|y: u64| at <= y < at + e2.h implies #[trigger] q2.lv.contains(y) by { assert(q.lv.contains(y)); assert(q.may.contains((y, false))); }
+}
+
+/// One of a list that says only of what is held what it is, for a valuation that has the same bytes in what is held.
+pub proof fn lemma_rd_kept(cs: Seq<Node>, r: Rho, e: Rd, q: Rho, c2: Seq<Node>, r2: Rho, e2: Rd, q2: Rho)
+    requires
+        rd_ok(cs, r, e, q), val(c2, r2, e2.t) == val(cs, r, e.t), e2.n <= e.n, may_at(q2.may, val(cs, r, e.t), e2.n, false), keeps(q, q2), e2.h <= e.h && e2.h <= e2.n,
+        e2.w matches Some(o) ==> o.n <= e2.h && (e.w matches Some(p) && p.n == o.n && val(c2, r2, o.t) == val(cs, r, p.t)),
+    ensures rd_ok(c2, r2, e2, q2),
+{
+    lemma_held_to(cs, r, e, q, c2, r2, e2, q2);
+    if let Some(o) = e2.w {
+        let at = val(cs, r, e.t);
+        assert forall|y: u64| at <= y < at + o.n && #[trigger] q2.lv.contains(y) implies q.lv.contains(y) && q2.mem[y] == q.mem[y] by { assert(q.lv.contains(y)); assert(q.may.contains((y, false))); }
+        lemma_old_to(q.lv, q.mem, q2.lv, q2.mem, at, o.n, val(c2, r2, o.t));
+    }
+}
+
 /// One of a list, for a valuation that lets the run read it.
 pub proof fn lemma_rd_to(cs: Seq<Node>, r: Rho, e: Rd, q: Rho, c2: Seq<Node>, r2: Rho, e2: Rd, q2: Rho)
     requires
-        rd_ok(cs, r, e, q), val(c2, r2, e2.t) == val(cs, r, e.t), e2.n <= e.n, may_at(q2.may, val(cs, r, e.t), e2.n, false), e2.w is Some ==> flows(q, q2),
+        rd_ok(cs, r, e, q), val(c2, r2, e2.t) == val(cs, r, e.t), e2.n <= e.n, may_at(q2.may, val(cs, r, e.t), e2.n, false), e2.w is Some ==> flows(q, q2), e2.h <= e.h && e2.h <= e2.n, e2.h > 0 ==> lasts(q, q2),
         e2.w matches Some(o) ==> o.n <= e2.n && (e.w matches Some(p) && p.n == o.n && val(c2, r2, o.t) == val(cs, r, p.t)),
     ensures rd_ok(c2, r2, e2, q2),
 {
+    lemma_held_to(cs, r, e, q, c2, r2, e2, q2);
     if let Some(o) = e2.w {
         let at = val(cs, r, e.t);
         assert forall|y: u64| at <= y < at + o.n && #[trigger] q2.lv.contains(y) implies q.lv.contains(y) && q2.mem[y] == q.mem[y] by { assert(q.may.contains((y, false))); }
@@ -490,7 +627,7 @@ pub proof fn lemma_rd_to(cs: Seq<Node>, r: Rho, e: Rd, q: Rho, c2: Seq<Node>, r2
 
 /// The places of a cut, at the piece that begins there. `q2`: the cut's variables, as the check of the arrival had them; `q`: `b.q` with the writes made.
 pub proof fn lemma_rds_next(t: Tab, we: We, f: nat, b: Bk, b2: Bk, cs: Seq<Node>, q2: Rho, es: Seq<Rd>, q: Rho)
-    requires footing(t, we, f, b), footing(t, we, f, b2), one_act(b, b2), plain(cs), q2.vars == b2.q.vars, q.may == b.q.may, rds_ok(cs, q2, es, q), flows(q, b2.q),
+    requires footing(t, we, f, b), footing(t, we, f, b2), one_act(b, b2), plain(cs), q2.vars == b2.q.vars, q.may == b.q.may, rds_ok(cs, q2, es, q), flows(q, b2.q), lasts(q, b2.q),
     ensures rds_ok(cs, b2.q, es, b2.q),
 {
     assert forall|i: int| 0 <= i < es.len() implies rd_ok(cs, b2.q, #[trigger] es[i], b2.q) by {

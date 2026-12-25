@@ -177,7 +177,7 @@ proof fn lemma_stir_fill(hp: u64, d: spec_fn(int) -> bool, s: MState, t: MState,
 }
 
 /// The areas are mapped, may be written, and are off the allocator's own bytes.
-proof fn lemma_area_wr(s: MState, hp: u64, x: u64)
+pub proof fn lemma_area_wr(s: MState, hp: u64, x: u64)
     requires heap_ok(s, hp), areas(s, hp, x as int),
     ensures s.wr.contains(x), !own(s, hp, x as int),
 {

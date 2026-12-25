@@ -215,7 +215,7 @@ fn mach_sizes_x(u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &Ent, m: &MS) -> (r: b
 {
     if x.ids.len() != s.nv || x.ids2.len() != c.nv || c.m.pc != m.pc || !holes_same_x(&c.m.hs, &u2.hs) || !holes_same_x(&m.hs, &u.hs) || !is_free(&c.m.fl) || c.m.x.len() != 0 || c.m.log.len() != 0 || c.m.stk.len() != 0 { return false; }
     if c.m.g.len() != 16 || m.g.len() != 16 || s.m.g.len() != 16 || m.pc == OUT || (if s.m.pc == OUT { x.d != 0 } else { x.d < 8 }) || x.d > u.g.stk || x.d % 16 != 0 || !has_left_x(u, u2, s.to == s.f, x.d) || !under(u, x.d) || !site_slots_x(u, s, x) || !kept_sizes_x(u, u2, s, x) { return false; }
-    if (u.still && m.log.len() > 0) || (!u2.still && (u.still || crate::ef_olds::has_old_x(&s.cans))) { return false; }
+    if (u.still && m.log.len() > 0) || (!u2.still && (u.still || crate::ef_olds::has_old_x(&s.cans))) || crate::ef_olds::has_held_x(&s.cans) { return false; }
     match u2.area {
         Some(k) => area_in_x(u, x.d, &x.ar, k) && match x.ar { Place::Frame(o) => area_clear_x(s, o, k), _ => true },
         None => true,

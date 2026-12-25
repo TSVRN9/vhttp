@@ -82,7 +82,7 @@ pub proof fn thm_zeroed_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MSta
     ensures ({
         let (g, x, mem2, l2) = r;
         let (n, al) = (s.gpr[7] as nat, s.gpr[6] as nat);
-        &&& back_ef(z, lay, s, g, kn, mem, l, mem2, l2, top, x) && stirs(kn.recs, true, frame(lay.rsp, 16), s, g) && stays(mem, l, mem2, l2) && mem2 != mem
+        &&& back_ef(z, lay, s, g, kn, mem, l, mem2, l2, top, x) && stirs(kn.recs, true, frame(lay.rsp, 16), s, g) && stays(mem, l, mem2, l2) && mem2 != mem && crate::ef_ours::grown(kn, s.mem, g.mem, frame(lay.rsp, 16), g.gpr[0], s.gpr[7])
         &&& forall|e: EEnv| (#[trigger] e.heap)(ctmir::sem_eff::mshape(mem), n, al) == answered(g, x) ==>
                 heap_alloc(e, mem, n, al, zeros(n)) == Ok::<(Mem, PV), Er>((mem2, result(g, mem, x)))
     }),
@@ -103,11 +103,13 @@ pub proof fn thm_zeroed_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MSta
     lemma_calm_own(s, hp, lay.rsp, 16);
     if w.a == 0 {
         thm_stir_down(hp, d, s, w.u, w.t, w.g, Req::Alloc { size: n, align: al });
+        crate::ef_ours::lemma_grown_down(kn, s, w.u, w.t, w.g, d, n, al);
         thm_down(kn, mem, l, s, w.u, w.t, w.g, top, n, al, d);
         lemma_stays_refused(mem, l);
         (w.g, 0, refused(mem), l)
     } else {
         thm_stir_got(hp, d, s, w.u, w.t, w.v, w.g, n, al, w.a);
+        crate::ef_ours::lemma_grown_zero(kn, s, w.u, w.t, w.v, w.g, d, n, al, w.a);
         let (x, mem2, l2) = thm_zeroed(kn, mem, l, s, w.u, w.t, w.v, w.g, top, n, al, k, w.a, d);
         (w.g, x, mem2, l2)
     }

@@ -52,6 +52,34 @@ pub fn has_old_x(es: &Vec<Rd>) -> (r: bool)
     false
 }
 
+pub fn has_held_x(es: &Vec<Rd>) -> (r: bool)
+    ensures r == has_held(es@),
+{
+    let mut i: usize = 0;
+    while i < es.len()
+        invariant i <= es@.len(), forall|j: int| 0 <= j < i ==> (#[trigger] es@[j]).h == 0,
+        decreases es@.len() - i,
+    {
+        if es[i].h > 0 { proof { assert(es@[i as int].h > 0); } return true; }
+        i += 1;
+    }
+    false
+}
+
+pub fn backed_x(es: &Vec<Rd>) -> (r: bool)
+    ensures r == backed(es@),
+{
+    let mut i: usize = 0;
+    while i < es.len()
+        invariant i <= es@.len(), forall|j: int| 0 <= j < i ==> ((#[trigger] es@[j]).w matches Some(o) ==> o.n <= es@[j].h),
+        decreases es@.len() - i,
+    {
+        if let Some(o) = es[i].w { if o.n as u64 > es[i].h { proof { assert(!(es@[i as int].w->0.n <= es@[i as int].h)); } return false; } }
+        i += 1;
+    }
+    true
+}
+
 /// **What a still piece leaves**: off the stack below its return address, what is none of the allocator's was so with the same bytes, and the frames above are as they were.
 #[verifier::opaque]
 pub open spec fn idle(b: Bk, mm: Map<u64, u8>) -> bool {
@@ -165,11 +193,23 @@ pub proof fn lemma_flows(t: Tab, we: We, f: nat, ns: Seq<Node>, b: Bk, log: Seq<
     }
 }
 
+/// What is none of the allocator's stays so over a piece.
+pub proof fn lemma_lasts(t: Tab, we: We, f: nat, ns: Seq<Node>, b: Bk, log: Seq<Wr>, q2: Rho)
+    requires footing(t, we, f, b), forall|x: u64| #[trigger] ours(b.kn, b.l0.heap, b.s0.mem, x) ==> q2.lv.contains(x),
+    ensures crate::ef_cans::lasts(crate::ef_cans::now(ns, b.q, log), q2),
+{
+    lemma_lv_ours(t, we, f, b);
+}
+
 // ---- a block given back ----
 
 /// What the routine for that leaves, besides: `ef_left::left`.
 #[verifier::opaque]
 pub open spec fn gentle(kn: Known, p: Pt, p1: Pt) -> bool { lasting(kn, p.s.mem, p1.s.mem) && stirs(kn.recs, true, frame(p.s.gpr[4], 0), p.s, p1.s) }
+
+/// What `__rust_alloc` and `__rust_alloc_zeroed` leave, which use `need` bytes of stack.
+#[verifier::opaque]
+pub open spec fn gains(kn: Known, need: u64, p: Pt, p1: Pt) -> bool { crate::ef_ours::grown(kn, p.s.mem, p1.s.mem, frame(p.s.gpr[4], need), p1.s.gpr[0], p.s.gpr[7]) }
 
 /// It is idle.
 pub proof fn lemma_gentle_idle(t: Tab, we: We, f: nat, b: Bk, p: Pt, p1: Pt)

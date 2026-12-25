@@ -132,4 +132,106 @@ pub proof fn lemma_lasting_free(kn: Known, s: MState, t: MState, ptr: u64, size:
     }
 }
 
+// ---- a new block ----
+
+/// What was none of the allocator's, off the bytes `d`, stays so with the same bytes, and the block of `z` bytes at `r` (0: there is none) meets none of it.
+pub open spec fn grown(kn: Known, m0: Map<u64, u8>, m1: Map<u64, u8>, d: spec_fn(int) -> bool, r: u64, z: u64) -> bool {
+    &&& r != 0 ==> r + z <= u64::MAX
+    &&& forall|x: u64| #[trigger] ours(kn, true, m0, x) && m0.dom().contains(x) && !d(x as int) ==> ours(kn, true, m1, x) && m1[x] == m0[x] && !(r != 0 && r <= x < r + z)
+}
+
+/// A request, served or refused.
+pub proof fn lemma_grown_one(kn: Known, s: MState, t: MState, d: spec_fn(int) -> bool, n: u64, al: u64)
+    requires heap_ok(s, kn.recs), n >= 1, al >= 1, heap_call(s, t, kn.recs, heap::model::Req::Alloc { size: n, align: al }),
+    ensures grown(kn, s.mem, t.mem, d, heap::model::step(crate::alloc_rep::view(s, kn.recs), heap::model::Req::Alloc { size: n, align: al }).1, n),
+{
+    use crate::alloc_rep::*;
+    hide(heap_ok);
+    hide(loose);
+    hide(own);
+    let hp = kn.recs;
+    let q = heap::model::step(view(s, hp), heap::model::Req::Alloc { size: n, align: al });
+    if q.1 != 0 { crate::ef_leaf::lemma_new_block(s, t, hp, n, al, q.1); }
+    assert forall|x: u64| #[trigger] ours(kn, true, s.mem, x) && s.mem.dom().contains(x) && !d(x as int) implies ours(kn, true, t.mem, x) && t.mem[x] == s.mem[x] && !(q.1 != 0 && q.1 <= x < q.1 + n) by {
+        lemma_ours_is(kn, true, s, x);
+        lemma_ours_is(kn, true, t, x);
+        assert(!own(s, hp, x as int)) by { reveal(loose); }
+        if loose(t, hp, x as int) { crate::ef_leaf::lemma_loose_less(s, t, hp, n, al, x as int); }
+        if q.1 != 0 && q.1 <= x < q.1 + n { crate::ef_leaf::lemma_new_loose(s, hp, n, al, q.0, q.1, x as int); }
+    }
+}
+
+/// Writes that are none of the allocator's own bytes leave what is ours.
+proof fn lemma_ours_past(kn: Known, s: MState, t: MState, e: spec_fn(int) -> bool)
+    requires
+        heap_ok(s, kn.recs), s.mem.dom() == t.mem.dom(), s.wr == t.wr, forall|x: int| #[trigger] e(x) ==> !crate::alloc_rep::own(s, kn.recs, x),
+        forall|x: u64| s.mem.dom().contains(x) && #[trigger] t.mem[x] != s.mem[x] ==> e(x as int),
+    ensures ours_same(kn, true, s.mem, t.mem), heap_ok(t, kn.recs), forall|x: int| crate::alloc_rep::own(t, kn.recs, x) == crate::alloc_rep::own(s, kn.recs, x), crate::alloc_rep::view(t, kn.recs) == crate::alloc_rep::view(s, kn.recs),
+{
+    hide(heap_ok);
+    hide(crate::alloc_rep::own);
+    assert forall|x: u64| #[trigger] crate::alloc_rep::own(s, kn.recs, x as int) implies t.mem[x] == s.mem[x] by { crate::ef_wrote::lemma_own_there(s, kn.recs, x); if t.mem[x] != s.mem[x] { assert(e(x as int)); } }
+    lemma_own_same(s, t, kn.recs);
+    lemma_ours_kept(kn, true, s, t);
+}
+
+/// `__rust_alloc_zeroed`: writes to its frame, a request, and writes to its frame and to the new block.
+pub proof fn lemma_grown_zero(kn: Known, s: MState, u: MState, t: MState, v: MState, w: MState, d: spec_fn(int) -> bool, n: u64, al: u64, a: u64)
+    requires heap_ok(s, kn.recs), n >= 1, al >= 1, crate::ef_stir::no_own(s, kn.recs, d), crate::ef_realloc::got_block(kn.recs, s, u, t, v, w, n, al, a, d),
+    ensures grown(kn, s.mem, w.mem, d, a, n),
+{
+    hide(heap_ok);
+    hide(crate::alloc_rep::own);
+    hide(crate::alloc_rep::view);
+    let hp = kn.recs;
+    lemma_ours_past(kn, s, u, d);
+    lemma_grown_one(kn, u, t, d, n, al);
+    crate::ef_leaf::lemma_new_block(u, t, hp, n, al, a);
+    assert forall|x: int| #[trigger] d(x) implies !crate::alloc_rep::own(t, hp, x) by { assert(crate::alloc_rep::own(t, hp, x) == crate::alloc_rep::own(u, hp, x)); }
+    lemma_ours_past(kn, t, v, d);
+    let e = |x: int| a <= x < a + n;
+    assert forall|x: int| #[trigger] e(x) implies !crate::alloc_rep::own(v, hp, x) by { lemma_block_off(u, t, hp, n, al, a, x); assert(crate::alloc_rep::own(v, hp, x) == crate::alloc_rep::own(t, hp, x)); assert(crate::alloc_rep::own(t, hp, x) == crate::alloc_rep::own(u, hp, x)); }
+    lemma_ours_past(kn, v, w, e);
+    assert forall|x: u64| #[trigger] ours(kn, true, s.mem, x) && s.mem.dom().contains(x) && !d(x as int) implies ours(kn, true, w.mem, x) && w.mem[x] == s.mem[x] && !(a != 0 && a <= x < a + n) by {
+        assert(ours(kn, true, u.mem, x));
+        assert(u.mem[x] == s.mem[x]);
+        assert(ours(kn, true, t.mem, x));
+        assert(ours(kn, true, v.mem, x));
+        assert(v.mem[x] == t.mem[x]);
+        assert(w.mem[x] == v.mem[x]);
+    }
+}
+
+/// A block just handed out is none of the allocator's own bytes.
+proof fn lemma_block_off(u: MState, t: MState, hp: u64, n: u64, al: u64, a: u64, x: int)
+    requires heap_ok(u, hp), n >= 1, al >= 1, heap_call(u, t, hp, heap::model::Req::Alloc { size: n, align: al }), a == heap::model::step(crate::alloc_rep::view(u, hp), heap::model::Req::Alloc { size: n, align: al }).1, a != 0, a <= x < a + n, x <= u64::MAX,
+    ensures !crate::alloc_rep::own(u, hp, x),
+{
+    let (h, b) = (crate::alloc_rep::view(u, hp), heap::model::cls_of(n, al));
+    heap::model::theorem_alloc(h, n, al);
+    heap::model::lemma_cls(n, al);
+    assert(h[b].lo <= x < h[b].end);
+    assert(crate::ef_cut::areas(u, hp, x));
+    crate::ef_stir::lemma_area_wr(u, hp, x as u64);
+}
+
+/// A request refused, between writes to the frame.
+pub proof fn lemma_grown_down(kn: Known, s: MState, u: MState, t: MState, g: MState, d: spec_fn(int) -> bool, n: u64, al: u64)
+    requires heap_ok(s, kn.recs), n >= 1, al >= 1, crate::ef_stir::no_own(s, kn.recs, d), crate::rt_re::turned_down(kn.recs, s, u, t, g, n, al, d),
+    ensures grown(kn, s.mem, g.mem, d, 0, n),
+{
+    hide(heap_ok);
+    hide(crate::alloc_rep::own);
+    hide(crate::alloc_rep::view);
+    let hp = kn.recs;
+    lemma_ours_past(kn, s, u, d);
+    lemma_grown_one(kn, u, t, d, n, al);
+    assert forall|x: int| #[trigger] d(x) implies !crate::alloc_rep::own(t, hp, x) by { assert(crate::alloc_rep::own(t, hp, x) == crate::alloc_rep::own(u, hp, x)); }
+    lemma_ours_past(kn, t, g, d);
+    assert forall|x: u64| #[trigger] ours(kn, true, s.mem, x) && s.mem.dom().contains(x) && !d(x as int) implies ours(kn, true, g.mem, x) && g.mem[x] == s.mem[x] by {
+        assert(ours(kn, true, u.mem, x));
+        assert(ours(kn, true, t.mem, x));
+    }
+}
+
 } // verus!

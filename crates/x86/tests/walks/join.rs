@@ -126,11 +126,11 @@ impl J<'_> {
             for e in c[s] {
                 let Some(t) = self.over(s, e.t) else { continue };
                 let n = |j: &mut J, s: usize| { let t = j.back(s, t)?; c[s].iter().filter(|e| e.t == t).map(|e| e.n).max() };
-                if let (Some(x), Some(y)) = (n(self, 0), n(self, 1)) { if !v.iter().any(|e| e.t == t) { v.push(Rd { t, n: x.min(y), w: None }); } }
+                if let (Some(x), Some(y)) = (n(self, 0), n(self, 1)) { if !v.iter().any(|e| e.t == t) { v.push(Rd { t, n: x.min(y), w: None, h: 0 }); } }
                 // what is there, if both know it
                 let (Some(p), Some(q)) = (self.back(0, t), self.back(1, t)) else { continue };
-                let w = |s: usize, t: usize| c[s].iter().find(|e| e.t == t).and_then(|e| e.w);
-                if let (Some(x), Some(y)) = (w(0, p), w(1, q)) { if x.n == y.n { let u = self.term(x.t, y.t); if let Some(e) = v.iter_mut().find(|e| e.t == t) { e.w = Some(x86::ef_act::Old { n: x.n, t: u }); } } }
+                let w = |s: usize, t: usize| c[s].iter().find(|e| e.t == t).and_then(|e| e.w.map(|w| (w, e.h)));
+                if let (Some((x, h)), Some((y, k))) = (w(0, p), w(1, q)) { if x.n == y.n { let u = self.term(x.t, y.t); if let Some(e) = v.iter_mut().find(|e| e.t == t) { e.w = Some(x86::ef_act::Old { n: x.n, t: u }); e.h = h.min(k); } } }
             }
         }
         v
