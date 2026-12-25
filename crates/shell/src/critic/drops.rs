@@ -91,7 +91,7 @@ pub proof fn lemma_old_keys_kept_longer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
 pub proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain)
     requires
         tries_gen(h, cfg, l, a, p.kind, gen),
-        taken_ok(h, cfg, l, a, at, off, gen, a.len(), p),
+        taken_ok(h, cfg, l, a, at, off, gen, a.len(), p) && addressed(h, cfg, l, at, p),
         unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
         !forgotten(a, p.kind, p.pn),
@@ -102,28 +102,44 @@ pub proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 {
 }
 
-/// The packet `p` at `off` of the datagram `h[at]` opens under the connection's first keys after `a`, and by `b` was passed over.
+/// The packet `p` at `off` of the datagram `h[at]` opens under keys to be tried after `a`, those of generation `g`, and by `b` was
+/// passed over.
 #[verifier::opaque]
-pub open spec fn missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain) -> bool {
-    &&& gen_got(a) == 0 && gen_sent(a) == 0
-    &&& taken_ok(h, cfg, l, a, at, off, 0, a.len(), p)
-    &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, 0, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p
+pub open spec fn missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain) -> bool {
+    &&& tries_gen(h, cfg, l, a, p.kind, g)
+    &&& taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p)
+    &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p
     &&& !was_opened(b, p.kind, p.pn)
     &&& !forgotten(a, p.kind, p.pn)
     &&& !ending(h, cfg, l, b)
     &&& !passed_over(h, cfg, l, a, b, at, off, p)
 }
 
-/// No later datagram may be treated so.
-pub proof fn lemma_packet_missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain)
+/// `missed` from its clauses.
+pub proof fn lemma_missed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain)
     requires
-        missed(h, cfg, l, a, b, at, off, p),
+        tries_gen(h, cfg, l, a, p.kind, g),
+        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p),
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        !was_opened(b, p.kind, p.pn),
+        !forgotten(a, p.kind, p.pn),
+        !ending(h, cfg, l, b),
+        !passed_over(h, cfg, l, a, b, at, off, p),
+    ensures
+        missed(h, cfg, l, a, b, at, off, g, p),
+{
+    reveal(missed);
+}
+
+/// No later datagram may be treated so.
+pub proof fn lemma_packet_missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain)
+    requires
+        missed(h, cfg, l, a, b, at, off, g, p),
     ensures
         !all_opened(h, cfg, l, a, b, at),
 {
     reveal(missed);
-    assert(tries_gen(h, cfg, l, a, p.kind, 0));
-    lemma_owed_open(h, cfg, l, a, b, at, off, 0, p);
+    lemma_owed_open(h, cfg, l, a, b, at, off, g, p);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
@@ -133,16 +149,46 @@ pub proof fn lemma_packet_missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
 //# datagrams.
 /// MM-47 (fixed): another packet, `p` at `off`, of the datagram that begins a connection opens under the connection's keys and is
 /// passed over for good.
-pub proof fn lemma_first_datagram_rest_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, off: nat, p: SpecPlain)
+pub proof fn lemma_first_datagram_rest_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, off: nat, g: nat, p: SpecPlain)
     requires
         ls.len() == 1 && ls[0].acts.len() > 0,
         born(ls[0]) == at,
         forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
-        missed(h, cfg, ls[0], ls[0].acts.take(1), in_turn(h, ls[0], at), at, off, p),
+        missed(h, cfg, ls[0], ls[0].acts.take(1), in_turn(h, ls[0], at), at, off, g, p),
     ensures
         !received_ok(h, cfg, ls, at),
 {
-    lemma_packet_missed(h, cfg, ls[0], ls[0].acts.take(1), in_turn(h, ls[0], at), at, off, p);
+    lemma_packet_missed(h, cfg, ls[0], ls[0].acts.take(1), in_turn(h, ls[0], at), at, off, g, p);
+}
+
+/// MM-110 (fixed), which was too strict: a packet that opens had to be opened though its connection ID is not the one its datagram
+/// begins with, or is one the client retired. Nothing is owed for it now, whatever became of it: ours drops both.
+pub proof fn lemma_misaddressed_unowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: SpecPlain)
+    requires
+        dcid_of(ev_data(h[at])) != Some(p.dcid) || at > born(l) && !names(h, cfg, l, at, p.dcid),
+    ensures
+        !addressed(h, cfg, l, at, p),
+{
+}
+
+/// Such an ID: the client's `RETIRE_CONNECTION_ID` for it, `q`, was taken before the turn began, and we gave it with no other number.
+pub proof fn lemma_retired_unnamed(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, a: Seq<Act>, q: u64, p: SpecPlain)
+    requires
+        until_tick(l, tick_of(h, at)) == Some(a),
+        q > 0 && times_in(frames_in(h, a), SpecFrame::RetireConnectionId(q)) > 0,
+        p.dcid != l.odcid,
+        forall|n: u64| #[trigger] our_id(h, a, n, p.dcid) ==> n == q,
+        at != born(l),
+    ensures
+        !addressed(h, cfg, l, at, p),
+{
+    assert(!our_id(h, a, 0, p.dcid));
+    assert(!given_in_use(h, a, p.dcid)) by {
+        assert forall|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).f is NewConnectionId && frames_out(h, a)[i].f->cid
+            == p.dcid implies frames_out(h, a)[i].f->NewConnectionId_seq == q by {
+            assert(our_id(h, a, frames_out(h, a)[i].f->NewConnectionId_seq, p.dcid));
+        }
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
@@ -319,6 +365,16 @@ pub proof fn lemma_stop_without_goaway_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
 pub proof fn lemma_no_uni_streams_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res)
     requires
         cfg.params@.initial_max_streams_uni < 3,
+    ensures
+        !master(h, cfg, ls, r),
+{
+}
+
+/// MM-120: a server whose parameters let a client open no request stream, or send no byte on one, serves nobody, and owed nobody
+/// anything.
+pub proof fn lemma_no_requests_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res)
+    requires
+        cfg.params@.initial_max_streams_bidi < 100 || cfg.params@.initial_max_stream_data_bidi_remote == 0 || cfg.params@.initial_max_data == 0,
     ensures
         !master(h, cfg, ls, r),
 {

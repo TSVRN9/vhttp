@@ -443,7 +443,7 @@ proof fn bv_version(v: u32)
 }
 
 /// The fields `spec_long_head` wrote read back from the front of `b`.
-proof fn lemma_long_head(ty: LongType, dcid: Seq<u8>, scid: Seq<u8>, pn_len: u8, tail: Seq<u8>)
+pub(crate) proof fn lemma_long_head(ty: LongType, dcid: Seq<u8>, scid: Seq<u8>, pn_len: u8, tail: Seq<u8>)
     requires
         dcid.len() <= MAX_CID_LEN,
         scid.len() <= MAX_CID_LEN,

@@ -34,15 +34,27 @@ use tls::flight::Level;
 
 verus! {
 
+/// How the connection's first datagram came: with no token, or in time with the token of the Retry, to the Retry's ID.
+#[verifier::opaque]
+pub open spec fn led(r: Run) -> bool {
+    match r.asked {
+        Some(x) => {
+            &&& x.pool.len() == crate::io::RAND_POOL && crate::critic::retry_run::first_initial(x.d, x.pool)
+            &&& crate::critic::retried::comes_back(r.cfg, x.t, x.pool, r.from, x.d, r.t1, r.d1, r.p)
+        },
+        None => crate::critic::alert::plain_header(r.d1, r.p),
+    }
+}
+
 /// The client's datagrams.
 #[verifier::opaque]
 pub open spec fn bytes_good(r: Run) -> bool {
     &&& r.d1.len() == 1200
     &&& opens_to(r.d1, r.p.dcid, r.p, 1200)
-    &&& crate::critic::alert::plain_header(r.d1, r.p)
-    &&& holds(r.d2, r.hk, plain(c_fin(r)))
-    &&& holds(r.d3, r.ak, plain(c_get(r)))
-    &&& holds(r.d4, r.ak, plain(c_close(r)))
+    &&& led(r)
+    &&& holds(r.d2, r.hk, false, plain(c_fin(r)))
+    &&& holds(r.d3, late_keys(r), r.upd, plain(c_get(r)))
+    &&& holds(r.d4, late_keys(r), r.upd, plain(c_close(r)))
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -75,39 +87,75 @@ proof fn lemma_taken_bit(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
 }
 
 /// Keys that open a packet are of its Key Phase.
-proof fn lemma_wrong_phase(d: Seq<u8>, key: SpecKeyPair, x: Option<SpecKeyPair>, p: SpecPlain)
+proof fn lemma_wrong_phase(d: Seq<u8>, key: SpecKeyPair, kp: bool, x: Option<SpecKeyPair>, p: SpecPlain)
     requires
-        holds(d, key, p),
+        holds(d, key, kp, p),
         p.kind is OneRtt,
-        x is Some ==> x->0.rx.hp == key.rx.hp && phase_bit(d.skip(0), x->0.rx.hp),
+        x is Some ==> x->0.rx.hp == key.rx.hp && phase_bit(d.skip(0), x->0.rx.hp) == !kp,
     ensures
         x is None,
 {
     assert(d.skip(0) =~= d);
-    lemma_clear_bit(d, key, p);
+    lemma_bit_is(d, key, kp, p);
 }
 
-/// A key of `k` other than the first opens nothing of `d`: there is none, or the packet's Key Phase bit is not its.
-proof fn lemma_no_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, d: Seq<u8>, key: SpecKeyPair, p: SpecPlain)
+/// The generation of the packet's keys, `e`, is the newest `n`, or the client begins the first update with it.
+pub open spec fn gen_next(a: Seq<Act>, k: PacketKind, e: nat) -> bool {
+    let n = if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) };
+    if k is OneRtt { n == e || n == 0 && e == 1 } else { e == 0 }
+}
+
+/// Of the generations tried, one alone has its Key Phase.
+#[verifier::spinoff_prover]
+proof fn lemma_one_tried(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, e: nat)
     requires
-        holds(d, key, p),
-        keys_of(h, cfg, l, a, p.kind, 0) == Some(key),
-        p.kind is OneRtt ==> phase_bit(d.skip(0), keys_of(h, cfg, l, a, PacketKind::OneRtt, g)->0.rx.hp) == (g % 2 == 1),
-        g <= 1 || !(p.kind is OneRtt),
+        gen_next(a, PacketKind::OneRtt, e),
+        tries_gen(h, cfg, l, a, PacketKind::OneRtt, g),
+        g != e,
     ensures
-        g == 0 || keys_of(h, cfg, l, a, p.kind, g) is None,
+        (g % 2 == 1) == !(e % 2 == 1),
 {
-    if p.kind is OneRtt && g == 1 && keys_of(h, cfg, l, a, p.kind, g) is Some {
-        lemma_same_hp(h, cfg, l, a, g);
-        lemma_wrong_phase(d, key, keys_of(h, cfg, l, a, PacketKind::OneRtt, g), p);
+    let n = if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) };
+    assert(g == n || g == n + 1 || g + 1 == n);
+}
+
+proof fn lemma_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, d: Seq<u8>, key: SpecKeyPair, e: nat, p: SpecPlain)
+    requires
+        holds(d, key, e % 2 == 1, p),
+        p.kind is OneRtt,
+        keys_of(h, cfg, l, a, PacketKind::OneRtt, e) == Some(key),
+        phase_bit(d.skip(0), keys_of(h, cfg, l, a, PacketKind::OneRtt, g)->0.rx.hp) == !(e % 2 == 1),
+    ensures
+        keys_of(h, cfg, l, a, PacketKind::OneRtt, g) is None,
+{
+    hide(keys_of);
+    lemma_same_hp(h, cfg, l, a, g);
+    lemma_same_hp(h, cfg, l, a, e);
+    lemma_wrong_phase(d, key, e % 2 == 1, keys_of(h, cfg, l, a, PacketKind::OneRtt, g), p);
+}
+
+/// A key of its kind but of another generation opens nothing of `d`: there is none, or the packet's Key Phase bit is not its.
+proof fn lemma_no_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, d: Seq<u8>, key: SpecKeyPair, e: nat, p: SpecPlain)
+    requires
+        holds(d, key, e % 2 == 1, p),
+        keys_of(h, cfg, l, a, p.kind, e) == Some(key),
+        p.kind is OneRtt ==> phase_bit(d.skip(0), keys_of(h, cfg, l, a, PacketKind::OneRtt, g)->0.rx.hp) == (g % 2 == 1),
+        gen_next(a, p.kind, e),
+        tries_gen(h, cfg, l, a, p.kind, g),
+    ensures
+        g == e || keys_of(h, cfg, l, a, p.kind, g) is None,
+{
+    if p.kind is OneRtt && g != e {
+        lemma_one_tried(h, cfg, l, a, g, e);
+        lemma_other_gen(h, cfg, l, a, g, d, key, e, p);
     }
 }
 
 /// Opening the one packet of `d` with any keys gives it, or nothing.
-proof fn lemma_opens_or_not(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, k: PacketKind, g: nat, lg: Option<u64>, key: SpecKeyPair,
-    p: SpecPlain)
+pub proof fn lemma_opens_or_not(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, k: PacketKind, g: nat, lg: Option<u64>, key: SpecKeyPair,
+    kp: bool, p: SpecPlain)
     requires
-        holds(d, key, p),
+        holds(d, key, kp, p),
         lg matches Some(n) ==> n < 10,
         k == p.kind ==> keys_of(h, cfg, l, a, k, g) is None || keys_of(h, cfg, l, a, k, g) == Some(key),
     ensures
@@ -130,35 +178,35 @@ pub open spec fn taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: 
 }
 
 /// Every packet the statement would have of `d` is the one it holds.
-proof fn lemma_one_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, d: Seq<u8>, key: SpecKeyPair, p: SpecPlain, off: nat, g: nat, q: SpecPlain)
+proof fn lemma_one_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, d: Seq<u8>, key: SpecKeyPair, e: nat, p: SpecPlain, off: nat, g: nat, q: SpecPlain)
     requires
         ev_data(h[at]) == d,
-        holds(d, key, p),
-        keys_of(h, cfg, l, a, p.kind, 0) == Some(key),
-        gen_got(a) == 0 && gen_sent(a) == 0,
+        holds(d, key, e % 2 == 1, p),
+        keys_of(h, cfg, l, a, p.kind, e) == Some(key),
+        gen_next(a, p.kind, e),
         forall|k: PacketKind| (#[trigger] largest_opened(a, k)) matches Some(n) ==> n < 10,
         taken_ok(h, cfg, l, a, at, off, g, a.len(), q),
         tries_gen(h, cfg, l, a, q.kind, g),
     ensures
         unprotected(h, cfg, l, a, d, off, q.kind, g, largest_opened(a, q.kind)) matches Ok((x, _)) && (x is Some ==> x == Some(p)),
 {
-    lemma_holds_header(d, key, p);
+    lemma_holds_header(d, key, e % 2 == 1, p);
     lemma_one_packet(d, off);
     if q.kind == p.kind {
         if p.kind is OneRtt {
             lemma_taken_bit(h, cfg, l, a, at, g, a.len(), q);
         }
-        lemma_no_other_gen(h, cfg, l, a, g, d, key, p);
+        lemma_no_other_gen(h, cfg, l, a, g, d, key, e, p);
     }
-    lemma_opens_or_not(h, cfg, l, a, d, q.kind, g, largest_opened(a, q.kind), key, p);
+    lemma_opens_or_not(h, cfg, l, a, d, q.kind, g, largest_opened(a, q.kind), key, e % 2 == 1, p);
 }
 
-proof fn lemma_taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, d: Seq<u8>, key: SpecKeyPair, p: SpecPlain)
+proof fn lemma_taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, d: Seq<u8>, key: SpecKeyPair, e: nat, p: SpecPlain)
     requires
         ev_data(h[at]) == d,
-        holds(d, key, p),
-        keys_of(h, cfg, l, a, p.kind, 0) == Some(key),
-        gen_got(a) == 0 && gen_sent(a) == 0,
+        holds(d, key, e % 2 == 1, p),
+        keys_of(h, cfg, l, a, p.kind, e) == Some(key),
+        gen_next(a, p.kind, e),
         forall|k: PacketKind| (#[trigger] largest_opened(a, k)) matches Some(n) ==> n < 10,
         was_opened(b, p.kind, p.pn),
     ensures
@@ -175,7 +223,7 @@ proof fn lemma_taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Se
         g,
         largest_opened(a, q.kind),
     ) matches Ok((x, _)) && (x is Some ==> x == Some(p)) by {
-        lemma_one_taken(h, cfg, l, a, at, d, key, p, off, g, q);
+        lemma_one_taken(h, cfg, l, a, at, d, key, e, p, off, g, q);
     }
     assert(a.take(a.len() as int) =~= a);
     reveal(taken_up);
@@ -227,7 +275,7 @@ pub proof fn lemma_first_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, d:
     lemma_one_opened(a);
     lemma_in_turn_first(h, l, at);
     assert(was_opened(b, p.kind, p.pn));
-    lemma_taken_up(h, cfg, l, a, b, at, d, quictls::keys::rfc_initial_keys(p.dcid), p);
+    lemma_taken_up(h, cfg, l, a, b, at, d, quictls::keys::rfc_initial_keys(p.dcid), 0, p);
     reveal(taken_up);
     reveal(crate::critic::hello::first_whole);
 }
@@ -240,8 +288,8 @@ pub proof fn lemma_gens(r: Run, n: nat)
     requires
         n <= 17,
     ensures
-        gen_got(upto(r, n)) == 0,
-        gen_sent(upto(r, n)) == 0,
+        gen_got(upto(r, n)) == if n >= 9 { late_gen(r) } else { 0 },
+        gen_sent(upto(r, n)) == if n >= 14 { late_gen(r) } else { 0 },
     decreases n,
 {
     if n > 0 {
@@ -255,7 +303,7 @@ pub proof fn lemma_gens(r: Run, n: nat)
 pub proof fn lemma_largest(r: Run, n: nat)
     requires
         n <= 17,
-        r.idle ==> n <= 16,
+        !closes(r) ==> n <= 16,
         r.p.kind is Initial,
     ensures
         largest_opened(upto(r, n), PacketKind::Initial) == if n == 0 { None } else { Some(r.p.pn) },
@@ -276,11 +324,12 @@ pub proof fn lemma_turns(r: Run)
     requires
         !r.short,
     ensures
-        tick_of(hist(r), 2) == 1 && tick_of(hist(r), 3) == 1 && tick_of(hist(r), 4) == 1,
-        tick_of(hist(r), 5) == 5 && tick_of(hist(r), 6) == 5 && tick_of(hist(r), 7) == 5 && tick_of(hist(r), 8) == 5,
-        tick_of(hist(r), 9) == 9 && tick_of(hist(r), 10) == 9 && tick_of(hist(r), 11) == 9 && tick_of(hist(r), 12) == 9,
-        tick_of(hist(r), 13) == 13 && tick_of(hist(r), 14) == 13 && tick_of(hist(r), 15) == 13,
-        tick_of(hist(r), 0) == 0 && tick_of(hist(r), 1) == 1,
+        r.asked is Some ==> forall|i: int| 1 <= i <= 4 ==> #[trigger] tick_of(hist(r), i) == 1,
+        tick_of(hist(r), 2 + z(r)) == 1 + z(r) && tick_of(hist(r), 3 + z(r)) == 1 + z(r) && tick_of(hist(r), 4 + z(r)) == 1 + z(r),
+        tick_of(hist(r), 5 + z(r)) == 5 + z(r) && tick_of(hist(r), 6 + z(r)) == 5 + z(r) && tick_of(hist(r), 7 + z(r)) == 5 + z(r) && tick_of(hist(r), 8 + z(r)) == 5 + z(r),
+        tick_of(hist(r), 9 + z(r)) == 9 + z(r) && tick_of(hist(r), 10 + z(r)) == 9 + z(r) && tick_of(hist(r), 11 + z(r)) == 9 + z(r) && tick_of(hist(r), 12 + z(r)) == 9 + z(r),
+        tick_of(hist(r), 13 + z(r)) == 13 + z(r) && tick_of(hist(r), 14 + z(r)) == 13 + z(r) && tick_of(hist(r), 15 + z(r)) == 13 + z(r),
+        tick_of(hist(r), 0) == 0 && tick_of(hist(r), 1 + z(r)) == 1 + z(r),
 {
     lemma_event(r);
     reveal_with_fuel(tick_of, 5);
@@ -300,46 +349,92 @@ pub open spec fn key_for(r: Run, i: nat) -> SpecKeyPair {
     if i == 4 {
         r.hk
     } else {
-        r.ak
+        late_keys(r)
     }
 }
 
-pub open spec fn place(i: nat) -> int {
+pub open spec fn gen_for(r: Run, i: nat) -> nat {
     if i == 4 {
-        7
-    } else if i == 8 {
-        11
+        0
     } else {
-        15
+        late_gen(r)
     }
 }
 
-proof fn lemma_opening(r: Run, i: nat)
+pub open spec fn place(r: Run, i: nat) -> int {
+    if i == 4 {
+        7 + z(r)
+    } else if i == 8 {
+        11 + z(r)
+    } else {
+        15 + z(r)
+    }
+}
+
+/// The keys its packet needs are there.
+proof fn lemma_opening_keys(r: Run, i: nat)
     requires
         opening(i),
-        i == 16 ==> !r.idle,
+        i == 16 ==> closes(r),
         good_run(r),
-        bytes_good(r),
     ensures
-        act(r, i as int) == (Act::Opened { at: place(i), off: 0, gen: 0, seen: i, p: from_client(r, i) }),
-        holds(ev_data(hist(r)[place(i)]), key_for(r, i), from_client(r, i)),
-        keys_of(hist(r), r.cfg, life(r), upto(r, i), from_client(r, i).kind, 0) == Some(key_for(r, i)),
-        hist(r)[place(i)] is Recv,
-        from_client(r, i).dcid == our_cid(r),
-        !(from_client(r, i).kind is Initial),
-        tick_at(i) == Some(tick_of(hist(r), place(i))),
+        keys_of(hist(r), r.cfg, life(r), upto(r, i), from_client(r, i).kind, gen_for(r, i)) == Some(key_for(r, i)),
 {
-    reveal(bytes_good);
-    lemma_event(r);
-    lemma_turns(r);
+    hide(keys_of);
     lemma_keys(r, i);
 }
 
-/// The ID is ours, its keys are there, it is new.
-proof fn lemma_take_new(r: Run, i: nat)
+/// Its datagram holds it.
+proof fn lemma_opening_holds(r: Run, i: nat)
     requires
         opening(i),
-        i == 16 ==> !r.idle,
+        i == 16 ==> closes(r),
+        !r.short,
+        bytes_good(r),
+    ensures
+        holds(ev_data(hist(r)[place(r, i)]), key_for(r, i), gen_for(r, i) % 2 == 1, from_client(r, i)),
+        hist(r)[place(r, i)] is Recv && 0 <= place(r, i) < hist(r).len(),
+{
+    reveal(bytes_good);
+    assert(hist(r)[place(r, i)] == event(r, place(r, i)));
+}
+
+proof fn lemma_opening_turn(r: Run, i: nat)
+    requires
+        opening(i),
+        !r.short,
+    ensures
+        tick_at(r, i) == Some(tick_of(hist(r), place(r, i))),
+{
+    lemma_turns(r);
+}
+
+pub proof fn lemma_opening(r: Run, i: nat)
+    requires
+        opening(i),
+        i == 16 ==> closes(r),
+        good_run(r),
+        bytes_good(r),
+    ensures
+        act(r, i as int) == (Act::Opened { at: place(r, i), off: 0, gen: gen_for(r, i), seen: i, p: from_client(r, i) }),
+        holds(ev_data(hist(r)[place(r, i)]), key_for(r, i), gen_for(r, i) % 2 == 1, from_client(r, i)),
+        keys_of(hist(r), r.cfg, life(r), upto(r, i), from_client(r, i).kind, gen_for(r, i)) == Some(key_for(r, i)),
+        hist(r)[place(r, i)] is Recv && 0 <= place(r, i) < hist(r).len(),
+        from_client(r, i).dcid == our_cid(r),
+        !(from_client(r, i).kind is Initial),
+        tick_at(r, i) == Some(tick_of(hist(r), place(r, i))),
+{
+    hide(keys_of);
+    lemma_opening_holds(r, i);
+    lemma_opening_turn(r, i);
+    lemma_opening_keys(r, i);
+}
+
+/// The ID is ours, its keys are there, it is new.
+pub proof fn lemma_take_new(r: Run, i: nat)
+    requires
+        opening(i),
+        i == 16 ==> closes(r),
         good_run(r),
         bytes_good(r),
     ensures
@@ -367,43 +462,83 @@ pub proof fn lemma_issued_first(r: Run)
     lemma_event(r);
     lemma_turns(r);
     assert(cand_off(0) == 0);
-    assert(l.ids.contains_key(0) && l.ids[0] == (2int, crate::io::RAND_POOL as int));
+    assert(l.ids.contains_key(0) && l.ids[0] == (2 + z(r), crate::io::RAND_POOL as int));
     crate::critic::hello::lemma_drawn_two(hist(r), hist(r).len() as int, Use::Id, r.pool1, l.ids[0].0, 0);
 }
 
-/// It may be taken.
-proof fn lemma_may_take(r: Run, i: nat)
+/// `taken_ok` of a packet after the first, from its clauses: the only packet of its datagram, taken up at once.
+#[verifier::spinoff_prover]
+proof fn lemma_taken_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, key: SpecKeyPair, p: SpecPlain)
+    requires
+        0 <= at < h.len() && h[at] is Recv,
+        holds(ev_data(h[at]), key, g % 2 == 1, p),
+        keys_of(h, cfg, l, a, p.kind, g) == Some(key),
+        !(p.kind is Initial),
+        issued_id(h, l, p.dcid),
+        !discarded(h, cfg, l, a, p.kind) && !was_opened(a, p.kind, p.pn),
+        p.kind is OneRtt ==> hs_complete(h, cfg, l, a),
+        none_newer(a, g),
+    ensures
+        taken_ok(h, cfg, l, a, at, 0, g, a.len(), p),
+{
+    hide(keys_of);
+    hide(discarded);
+    hide(issued_id);
+    let d = ev_data(h[at]);
+    lemma_holds_header(d, key, g % 2 == 1, p);
+    assert(nth_off(d, 0) == 0);
+    assert(packet_at(d, 0));
+    assert(a.take(a.len() as int) =~= a);
+    assert(d.skip(0) =~= d);
+    if p.kind is OneRtt {
+        lemma_bit_is(d, key, g % 2 == 1, p);
+        reveal(phase_bit);
+    }
+}
+
+/// No 1-RTT packet before it has newer keys than its own.
+pub open spec fn none_newer(a: Seq<Act>, g: nat) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { gen: n, p: q, .. } ==> !(q.kind is OneRtt && n > g))
+}
+
+proof fn lemma_none_newer(r: Run, i: nat)
     requires
         opening(i),
-        i == 16 ==> !r.idle,
+    ensures
+        none_newer(upto(r, i), gen_for(r, i)),
+{
+    let a = upto(r, i);
+    assert forall|j: int| 0 <= j < a.len() implies ((#[trigger] a[j]) matches Act::Opened { gen: n, p: q, .. } ==> !(q.kind is OneRtt && n > gen_for(
+        r,
+        i,
+    ))) by {
+        assert(a[j] == act(r, j));
+    }
+}
+
+/// It may be taken.
+pub proof fn lemma_may_take(r: Run, i: nat)
+    requires
+        opening(i),
+        i == 16 ==> closes(r),
         good_run(r),
         bytes_good(r),
     ensures
-        taken_ok(hist(r), r.cfg, life(r), upto(r, i), place(i), 0, 0, i, from_client(r, i)),
+        taken_ok(hist(r), r.cfg, life(r), upto(r, i), place(r, i), 0, gen_for(r, i), i, from_client(r, i)),
 {
-    let h = hist(r);
-    let l = life(r);
     let a = upto(r, i);
-    let p = from_client(r, i);
-    let d = ev_data(h[place(i)]);
     lemma_opening(r, i);
-    lemma_opened(r, i);
+    lemma_none_newer(r, i);
     lemma_take_new(r, i);
     lemma_issued_first(r);
-    lemma_holds_header(d, key_for(r, i), p);
-    assert(nth_off(d, 0) == 0);
-    assert(packet_at(d, 0));
-    assert(a.take(i as int) =~= a);
-    assert(d.skip(0) =~= d);
-    if p.kind is OneRtt {
-        reveal(holds);
-    }
+    assert(a.len() == i);
+    lemma_taken_is(hist(r), r.cfg, life(r), a, place(r, i), gen_for(r, i), key_for(r, i), from_client(r, i));
 }
 
 pub proof fn lemma_open_act(r: Run, i: nat)
     requires
         opening(i),
-        i == 16 ==> !r.idle,
+        i == 16 ==> closes(r),
         good_run(r),
         bytes_good(r),
     ensures
@@ -417,13 +552,13 @@ pub proof fn lemma_open_act(r: Run, i: nat)
     lemma_may_take(r, i);
     lemma_largest(r, i);
     assert(a.take(i as int) =~= a);
-    lemma_opens_or_not(hist(r), r.cfg, life(r), a, ev_data(hist(r)[place(i)]), p.kind, 0, largest_opened(a, p.kind), key_for(r, i), p);
+    lemma_opens_or_not(hist(r), r.cfg, life(r), a, ev_data(hist(r)[place(r, i)]), p.kind, gen_for(r, i), largest_opened(a, p.kind), key_for(r, i), gen_for(r, i) % 2 == 1, p);
     assert(!(a.last() is Gone)) by {
         assert(a[i - 1] == act(r, i - 1));
     }
-    lemma_opened_fine(hist(r), r.cfg, life(r), a, place(i), 0, 0, i, p, ev_data(hist(r)[place(i)]).len());
+    lemma_opened_fine(hist(r), r.cfg, life(r), a, place(r, i), 0, gen_for(r, i), i, p, ev_data(hist(r)[place(r, i)]).len());
     crate::critic::get::settles::lemma_settled(r, i);
-    lemma_opened_act(hist(r), r.cfg, life(r), a, place(i), 0, 0, i, p);
+    lemma_opened_act(hist(r), r.cfg, life(r), a, place(r, i), 0, gen_for(r, i), i, p);
 }
 
 pub proof fn lemma_first_open(r: Run)
@@ -435,44 +570,68 @@ pub proof fn lemma_first_open(r: Run)
 {
     reveal(bytes_good);
     lemma_event(r);
-    lemma_hello_act(hist(r), r.cfg, life(r), upto(r, 0), r.p, r.t1, r.from, r.d1, 1200);
+    lemma_unstopped(r);
+    crate::critic::retried::lemma_birth_act(hist(r), r.cfg, life(r), upto(r, 0), 3 + z(r), r.p, r.d1, 1200);
     reveal(act_fine);
 }
 
+/// No one asks the server to stop.
+proof fn lemma_unstopped(r: Run)
+    ensures
+        forall|at: int| at <= hist(r).len() ==> !#[trigger] stopped(hist(r), at),
+{
+    lemma_event(r);
+}
+
+/// What the acts before and after say of its keys and its number.
+#[verifier::spinoff_prover]
+proof fn lemma_open_marks(r: Run, i: nat, b: nat)
+    requires
+        opening(i),
+        i == 16 ==> closes(r),
+        i < b <= 17,
+    ensures
+        gen_next(upto(r, i), from_client(r, i).kind, gen_for(r, i)),
+        was_opened(upto(r, b), from_client(r, i).kind, from_client(r, i).pn),
+{
+    lemma_gens(r, i);
+    assert(upto(r, b)[i as int] == act(r, i as int));
+}
+
 /// Its datagram is taken up by the end of the turn, after act `b`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_open_seen(r: Run, i: nat, b: nat)
     requires
         opening(i),
-        i == 16 ==> !r.idle,
+        i == 16 ==> closes(r),
         i < b <= 17,
         good_run(r),
         bytes_good(r),
     ensures
-        taken_up(hist(r), r.cfg, life(r), upto(r, i), upto(r, b), place(i)),
+        taken_up(hist(r), r.cfg, life(r), upto(r, i), upto(r, b), place(r, i)),
 {
     lemma_opening(r, i);
-    lemma_gens(r, i);
-    lemma_largest(r, i);
+    lemma_open_marks(r, i, b);
     lemma_first_small(r, i);
-    assert(upto(r, b)[i as int] == act(r, i as int));
     lemma_taken_up(
         hist(r),
         r.cfg,
         life(r),
         upto(r, i),
         upto(r, b),
-        place(i),
-        ev_data(hist(r)[place(i)]),
+        place(r, i),
+        ev_data(hist(r)[place(r, i)]),
         key_for(r, i),
+        gen_for(r, i),
         from_client(r, i),
     );
 }
 
 /// Packet numbers so far are small.
-proof fn lemma_first_small(r: Run, n: nat)
+pub proof fn lemma_first_small(r: Run, n: nat)
     requires
         n <= 17,
-        r.idle ==> n <= 16,
+        !closes(r) ==> n <= 16,
         r.p.kind is Initial,
         r.p.pn < 10,
     ensures

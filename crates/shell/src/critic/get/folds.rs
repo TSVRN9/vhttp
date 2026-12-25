@@ -31,15 +31,15 @@ pub open spec fn when(r: Run, n: nat) -> u64 {
     }
 }
 
-pub open spec fn tick_at(n: nat) -> Option<int> {
+pub open spec fn tick_at(r: Run, n: nat) -> Option<int> {
     if n <= 3 {
         None
     } else if n <= 7 {
-        Some(5)
+        Some(5 + z(r))
     } else if n <= 15 {
-        Some(9)
+        Some(9 + z(r))
     } else {
-        Some(13)
+        Some(13 + z(r))
     }
 }
 
@@ -101,7 +101,7 @@ pub open spec fn packets(r: Run, n: nat) -> Seq<Pkt> {
 
 pub proof fn lemma_event(r: Run)
     ensures
-        hist(r).len() == if r.short { 13 } else { 16int },
+        hist(r).len() == if r.short { 13 + z(r) } else { 16 + z(r) },
         forall|i: int| 0 <= i < hist(r).len() ==> #[trigger] hist(r)[i] == event(r, i),
 {
 }
@@ -111,7 +111,7 @@ pub proof fn lemma_when(r: Run, n: nat)
         within(r, n),
     ensures
         time_of(hist(r), upto(r, n)) == when(r, n),
-        last_tick(upto(r, n)) == tick_at(n),
+        last_tick(upto(r, n)) == tick_at(r, n),
     decreases n,
 {
     if n > 0 {

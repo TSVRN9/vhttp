@@ -68,7 +68,7 @@ pub open spec fn a_plain(ch: Seq<u8>) -> SpecPlain {
     }
 }
 
-proof fn lemma_a_len(ch: Seq<u8>)
+pub proof fn lemma_a_len(ch: Seq<u8>)
     requires
         ch.len() == 241,
     ensures
@@ -92,7 +92,7 @@ proof fn lemma_a_is(ch: Seq<u8>)
 }
 
 /// Its one frame is no padding.
-proof fn lemma_a_unpadded(ch: Seq<u8>)
+pub proof fn lemma_a_unpadded(ch: Seq<u8>)
     ensures
         non_padding(a_packet(ch).frames) == a_packet(ch).frames,
 {
@@ -211,7 +211,7 @@ pub open spec fn hello_life(l: Life, p: SpecPlain) -> bool {
 /// `d` opens to `p` with the client's Initial keys for `odcid`, whatever other keys there are.
 #[verifier::opaque]
 pub open spec fn opens_to(d: Seq<u8>, odcid: Seq<u8>, p: SpecPlain, n: nat) -> bool {
-    &&& p.pn < 10 && crate::critic::get::bytes::holds(d, rfc_initial_keys(odcid), p)
+    &&& p.pn < 10 && crate::critic::get::bytes::holds(d, rfc_initial_keys(odcid), false, p)
     &&& forall|ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>|
         ks.len() == 3 && lg.len() == 3 && ks[0] == Some(rfc_initial_keys(odcid)) && lg[0] is None ==> #[trigger] rfc_unprotect(d, ks, lg)
             == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((Some(p), n))
@@ -227,7 +227,8 @@ pub proof fn lemma_a_opens_to(ch: Seq<u8>)
     lemma_a_is(ch);
     lemma_a_len(ch);
     lemma_a_unpadded(ch);
-    crate::critic::get::bytes::lemma_holds_one(a_packet(ch), rfc_initial_keys(a_dcid()), a_plain(ch));
+    crate::critic::get::bytes::lemma_holds_one(a_packet(ch), rfc_initial_keys(a_dcid()), false, a_plain(ch));
+    quic::protect::lemma_protect_g(a_packet(ch), rfc_initial_keys(a_dcid()).rx, false);
     assert forall|ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>|
         ks.len() == 3 && lg.len() == 3 && ks[0] == Some(rfc_initial_keys(a_dcid())) && lg[0] is None implies #[trigger] rfc_unprotect(
         a_datagram(ch),
@@ -239,7 +240,7 @@ pub proof fn lemma_a_opens_to(ch: Seq<u8>)
 }
 
 /// What `opened_ok` asks of the bytes, for a first Initial.
-proof fn lemma_first_opens(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, p: SpecPlain, n: nat)
+pub proof fn lemma_first_opens(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, p: SpecPlain, n: nat)
     requires
         opens_to(d, l.odcid, p, n),
         keys_of(h, cfg, l, a, PacketKind::Initial, 0) == Some(rfc_initial_keys(l.odcid)),
@@ -280,7 +281,7 @@ proof fn lemma_first_ours(h: Seq<Ev>, l: Life, a: Seq<Act>)
 {
 }
 
-proof fn lemma_first_fresh(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain)
+pub proof fn lemma_first_fresh(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain)
     requires
         a.len() == 0,
         p.kind is Initial,
@@ -300,6 +301,15 @@ proof fn lemma_first_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     ensures
         settled(h, cfg, l, a),
         this_turns(h, a, 3),
+{
+}
+
+/// No one asked the server to stop.
+proof fn lemma_first_unstopped(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, d: Seq<u8>)
+    requires
+        hello(h, cfg, read, from, d),
+    ensures
+        !stopped(h, 3),
 {
 }
 
@@ -323,6 +333,7 @@ proof fn lemma_first_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: S
 {
     lemma_first_settled(h, cfg, l, a);
     crate::critic::alert::lemma_opened_fine(h, cfg, l, a, 3, 0, 0, 0, p, n);
+    lemma_first_unstopped(h, cfg, read, from, d);
     crate::critic::alert::lemma_opened_act(h, cfg, l, a, 3, 0, 0, 0, p);
 }
 
@@ -345,7 +356,7 @@ proof fn lemma_hello_tokens(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain)
     assert(quic::tp::rfc_transport_params(l.tp, false) == Ok::<quic::tp::SpecTp, u64>(quic::tp::spec_default_tp()));
 }
 
-proof fn lemma_one_act(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+pub proof fn lemma_one_act(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         l.acts.len() == 1,
         tokens_ok(h, cfg, l) && ids_drawn_for(h, l),
@@ -508,7 +519,7 @@ pub proof fn lemma_opens_names(d: Seq<u8>, odcid: Seq<u8>, p: SpecPlain, n: nat)
         dcid_of(d) == Some(p.dcid),
 {
     reveal(opens_to);
-    crate::critic::get::bytes::lemma_holds_header(d, rfc_initial_keys(odcid), p);
+    crate::critic::get::bytes::lemma_holds_header(d, rfc_initial_keys(odcid), false, p);
 }
 
 /// The datagram `h[at]` that began `l` had nothing else for it.

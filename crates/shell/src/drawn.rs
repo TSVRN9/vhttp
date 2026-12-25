@@ -180,6 +180,9 @@ pub proof fn lemma_range_drawn(h: Seq<Ev>, q: int, first: bool, p: Seq<u8>, p2: 
     assert(drawn_at(h, h.len() as int, Use::Id, x, q, z + cand_off(c)));
     let w = (q, z + o);
     assert(drawn_at(h, h.len() as int, Use::Id, x, w.0, z + cand_off(c)));
+    if c != j {
+        assert(spare_for(w.1, z + cand_off(c)));
+    }
     assert(id_made_at(h, x, w));
 }
 

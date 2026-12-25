@@ -657,7 +657,7 @@ pub proof fn lemma_made_later(h: Seq<Ev>, h2: Seq<Ev>, c: Seq<u8>, x: (int, int)
     ensures
         id_made_at(h2, c, x),
 {
-    let o = choose|o: int| #[trigger] drawn_at(h, h.len() as int, Use::Id, c, x.0, o);
+    let o = choose|o: int| #[trigger] drawn_at(h, h.len() as int, Use::Id, c, x.0, o) && (o == x.1 || spare_for(x.1, o));
     lemma_tick_prefix(h, h2, x.0);
     assert(h2.take(h.len() as int)[x.0] == h2[x.0]);
     assert(drawn_at(h2, h2.len() as int, Use::Id, c, x.0, o));
