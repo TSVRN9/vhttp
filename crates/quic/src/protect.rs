@@ -1063,7 +1063,7 @@ proof fn lemma_decode_same(x: Seq<u8>, y: Seq<u8>, n: nat)
 
 /// `rfc_header` reads only what header protection leaves alone: the length, byte 0's high
 /// nibble (long) or 3 high bits (short), and the bytes before the Packet Number field at `o`.
-proof fn lemma_header_frame(a: Seq<u8>, u: Seq<u8>, o: nat)
+pub(crate) proof fn lemma_header_frame(a: Seq<u8>, u: Seq<u8>, o: nat)
     requires
         (rfc_header(u, LOCAL_CID_LEN as nat) matches Some(SpecHeader::Long { pn_offset, .. })
             && pn_offset == o) || (rfc_header(u, LOCAL_CID_LEN as nat) matches Some(
@@ -1120,7 +1120,7 @@ proof fn lemma_header_frame(a: Seq<u8>, u: Seq<u8>, o: nat)
 }
 
 /// The header protection mask is 5 bytes.
-proof fn lemma_mask_len(hp: Seq<u8>, s: Seq<u8>)
+pub(crate) proof fn lemma_mask_len(hp: Seq<u8>, s: Seq<u8>)
     ensures
         rfc_hp_mask(hp, s).len() == 5,
 {
@@ -1163,7 +1163,7 @@ proof fn lemma_protected_shape(p: SpecOutPacket, k: SpecKeys, kp: bool)
     lemma_hp_frame(w, o, mask);
 }
 
-proof fn lemma_header_long(b: Seq<u8>)
+pub(crate) proof fn lemma_header_long(b: Seq<u8>)
     requires
         b.len() > 0,
         b[0] & 0x80u8 != 0,
@@ -1291,7 +1291,7 @@ proof fn lemma_protected_short(p: SpecOutPacket, k: SpecKeys, kp: bool)
 }
 
 /// The end of `a + c` is `c`.
-proof fn lemma_tail(a: Seq<u8>, c: Seq<u8>)
+pub(crate) proof fn lemma_tail(a: Seq<u8>, c: Seq<u8>)
     ensures
         (a + c).subrange((a + c).len() - c.len(), (a + c).len() as int) == c,
 {

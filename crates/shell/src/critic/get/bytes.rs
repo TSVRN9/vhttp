@@ -67,7 +67,7 @@ proof fn lemma_headed(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u
 }
 
 /// Without the key of its kind it is dropped.
-proof fn lemma_keyless(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>, kn: Seq<Option<SpecKeyPair>>, ln: Seq<Option<u64>>, p: SpecPlain)
+pub proof fn lemma_keyless(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>, kn: Seq<Option<SpecKeyPair>>, ln: Seq<Option<u64>>, p: SpecPlain)
     requires
         rfc_unprotect(d, ks, lg) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((Some(p), d.len())),
         kn[space_idx(p.kind)] is None,

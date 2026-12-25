@@ -254,3 +254,10 @@ above 15% (dev, seed 0).
 **An induction over the run: the step in a lemma over two views, not over the run.** `shell::sourced::lemma_sourced_upto` passed on seeds 0, 1 and 4 (under 20% in dev) and ran out on seed 2 in the whole crate, with the step's two
 `forall`s in the induction's own body. The induction, the step at index `i` with `hide(server_ok_run)`, and the step over `old`, `new` in three lemmas: none above 11% on seeds 2 and 3 (dev). Try the seeds of a new module this way before
 the long run.
+
+**A lemma about a packet under derived keys: say it of any key pair.** When: `rfc_initial_keys(id)` stands in a lemma whose proof does not care which key it is; Z3 opens the derivation (HKDF, SHA-256). Move: an opaque
+datagram over a free `k: SpecKeyPair`, the lemmas over it, and the derived key only in the last one, under `hide(rfc_initial_keys)`. `shell::critic::get::token`: `lemma_second_opens` 131% (split alone: 150% and 114%), all under 26% after
+(dev, seed 0).
+
+**A witness run with one more ending: acts that move no fold.** When: a run written out by number (`critic/get/run.rs`) needs a longer end. Move: a predicate for "the longer list is the shorter one and then acts of these quiet kinds", one
+recursion per fold over it, and the old lemmas at the old index. One predicate for each question the old flag answered (`closes`, `lossy`, `ends`), not a new `&&` at every use. `critic/get/lost.rs`: W3 by 55 lemmas, no second run.

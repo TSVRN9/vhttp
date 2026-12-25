@@ -21,7 +21,9 @@ use crate::critic::get::sends::*;
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::whole::*;
 #[cfg(verus_keep_ghost)]
-use crate::critic::hello::{a_datagram, a_plain, lemma_a_facts, lemma_a_opens_to, lemma_a_size};
+use crate::critic::get::token;
+#[cfg(verus_keep_ghost)]
+use crate::critic::hello::{a_datagram, a_plain, lemma_a_facts, lemma_a_opens_to, lemma_a_size, opens_to};
 #[cfg(verus_keep_ghost)]
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
@@ -55,12 +57,16 @@ pub open spec fn padding_for(r: Run) -> nat {
     (1200 - 38 - 5 - plain_len(o_hello(r).frames[1]) - out_packet_len(o_flight(r))) as nat
 }
 
-/// The connection's first datagram: Appendix A.2's, or after a Retry the client's second, which opens as said (`led`).
+/// The connection's first datagram: Appendix A.2's, or after a Retry the client's second, in time and with the Retry's token.
 pub open spec fn began(r: Run) -> bool {
-    if r.asked is Some {
-        r.d1.len() == 1200 && led(r)
-    } else {
-        r.p == a_plain(r.ch) && r.d1 == a_datagram(r.ch)
+    match r.asked {
+        Some(x) => {
+            &&& x.pool.len() == crate::io::RAND_POOL && crate::critic::retry_run::first_initial(x.d, x.pool)
+            &&& x.t <= r.t1 < crate::critic::retried::ends_at(x.t)
+            &&& r.p == token::answer_plain(r.cfg, x.t, x.pool, r.from, x.d, r.ch)
+            &&& r.d1 == token::answer_to(r.cfg, x.t, x.pool, r.from, x.d, r.ch)
+        },
+        None => r.p == a_plain(r.ch) && r.d1 == a_datagram(r.ch),
     }
 }
 
@@ -232,10 +238,15 @@ proof fn lemma_first(r: Run)
         led(r),
 {
     reveal(led);
-    lemma_a_facts(r.ch);
-    lemma_a_size(r.ch);
-    lemma_a_opens_to(r.ch);
-    lemma_a_plain_header(r.ch);
+    if let Some(x) = r.asked {
+        token::lemma_comes_back(r.cfg, x.t, x.pool, r.from, x.d, r.t1, r.ch);
+        reveal(opens_to);
+    } else {
+        lemma_a_facts(r.ch);
+        lemma_a_size(r.ch);
+        lemma_a_opens_to(r.ch);
+        lemma_a_plain_header(r.ch);
+    }
 }
 
 proof fn lemma_shapes(r: Run)
@@ -416,9 +427,26 @@ pub proof fn lemma_good_get_updated(r: Run)
     }
 }
 
+/// The Retry is one, and the client brings its token.
+#[verifier::spinoff_prover]
+proof fn lemma_asked_token(r: Run)
+    requires
+        r.asked is Some,
+        led(r),
+    ensures
+        hist(r)[4] is Sent && retry_made(hist(r), r.cfg, 4),
+        token_in(hist(r), r.cfg, born(life(r))) is Valid,
+{
+    let x = r.asked->0;
+    lemma_event(r);
+    assert(life(r).acts[0] == act(r, 0));
+    reveal(led);
+    crate::critic::retried::lemma_token_back(hist(r), r.cfg, 7, x.t, r.from, x.d);
+    crate::critic::retry_run::lemma_retry_is_made(hist(r), r.cfg, x.t, x.pool, r.from, x.d);
+}
+
 /// W1: a connection after a Retry (RFC 9000 §8.1.2), from the client's first Initial to its close: the account takes that history too, with
-/// the transport parameters that name both IDs (§7.3). That a datagram opens as the client's second Initial does is a premise
-/// (`retried::comes_back`): quic's `rfc_protect` writes no token.
+/// the transport parameters that name both IDs (§7.3).
 pub proof fn lemma_good_get_retried(r: Run)
     requires
         good_run(r),
@@ -431,15 +459,10 @@ pub proof fn lemma_good_get_retried(r: Run)
         hist(r)[4] is Sent && retry_made(hist(r), r.cfg, 4),
         token_in(hist(r), r.cfg, born(life(r))) is Valid,
 {
-    let x = r.asked->0;
+    lemma_good_get_wire(r);
     lemma_first_bytes(r);
     lemma_first(r);
-    lemma_good_get_wire(r);
-    lemma_event(r);
-    assert(life(r).acts[0] == act(r, 0));
-    reveal(led);
-    crate::critic::retried::lemma_token_back(hist(r), r.cfg, 7, x.t, r.from, x.d);
-    crate::critic::retry_run::lemma_retry_is_made(hist(r), r.cfg, x.t, x.pool, r.from, x.d);
+    lemma_asked_token(r);
 }
 
 /// The response may be sent again as it stands, in a packet of its own.

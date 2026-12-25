@@ -68,7 +68,7 @@ pub open spec fn a_plain(ch: Seq<u8>) -> SpecPlain {
     }
 }
 
-proof fn lemma_a_len(ch: Seq<u8>)
+pub proof fn lemma_a_len(ch: Seq<u8>)
     requires
         ch.len() == 241,
     ensures
@@ -92,7 +92,7 @@ proof fn lemma_a_is(ch: Seq<u8>)
 }
 
 /// Its one frame is no padding.
-proof fn lemma_a_unpadded(ch: Seq<u8>)
+pub proof fn lemma_a_unpadded(ch: Seq<u8>)
     ensures
         non_padding(a_packet(ch).frames) == a_packet(ch).frames,
 {

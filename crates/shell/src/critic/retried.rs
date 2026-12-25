@@ -2,8 +2,7 @@
 //! goes out, and in the next turn the client's second Initial, with the Retry's connection ID and token, begins the connection.
 //! `lemma_retried_params`: the transport parameters it is then to send.
 //!
-//! That a datagram opens as the second Initial does is a premise (`comes_back`): quic's `rfc_protect` writes no token, so this file cannot
-//! build one as `hello` builds RFC 9001 A.2's.
+//! That a datagram opens as the second Initial does is a premise here (`comes_back`); `get::token::lemma_comes_back` builds such a one.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]

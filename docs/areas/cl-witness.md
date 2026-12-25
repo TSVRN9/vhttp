@@ -11,6 +11,7 @@ does it let through. Everything here is ghost.
 | the same, then silence: the state goes by the idle timeout, and a stray byte that comes later is owed nothing (`Run::idle`, `get/idle.rs`) | the same |
 | either of the two with a key update: the client's GET is the first packet of generation 1, and the response and the client's close are of it (W2, `Run::upd`) | `get::built::lemma_good_get_updated` |
 | any of these after a Retry: the client's first Initial, the Retry, and the connection that its second Initial begins, to the end (W1, `Run::asked`, `get/asked.rs`) | `get::built::lemma_good_get_retried` |
+| any of these whose response is lost: the probe timeout expires, the server declares the packet lost in place of a probe (RFC 9002 §6.2.4), takes it off the window once, sends the response again under a new number, and the run ends there (W3, `Run::lost`, `get/lost.rs`) | `get::built::lemma_good_get_resent` |
 | start, an Initial without a token, the Retry (`lemma_a_is_first`: RFC 9001 A.2's Initial is such a one) | `retry_run::lemma_master_good_retry` |
 | the same, then the client's second Initial with the Retry's ID and token, and the connection it begins; the token is `Valid` of its first ID | `retried::lemma_good_retried` |
 | start, an unknown version, Version Negotiation | `master_runs::lemma_master_good_vn` |
@@ -22,11 +23,11 @@ three PTOs. `late` bounds the PTO for any round trip there was (`idle::lemma_rtt
 
 Not witnessed (carryover `cl-witness`):
 
-- **Of W1, a premise.** That a datagram opens as the client's second Initial (`retried::comes_back`): quic's `rfc_protect` writes no token, so
-  no lemma builds one.
-- **W3, a loss and a retransmission.** The client's ACK in `c_get` would leave out number 0 and a later one name number 1 a loss delay on; then
-  `Lost`, `Counted`, and a third datagram with HANDSHAKE_DONE again. The run has 16 events and 17 acts by number in every file of `critic/get`, so
-  this is a second run, not a flag. `Persist` and a probe have no accepting run either (cl-mastercheck).
+- **A loss that an ACK decides** (RFC 9002 §6.1: a later number acknowledged, and three numbers or a loss delay between). W3's is decided by
+  the probe timeout alone, and `Lost` is accepted there by the third arm of `lost_ok`; the first arm has no accepting run. The client's ACK
+  in `c_get` would leave out number 0 and a later one name number 1 a loss delay on, so it is a run of its own and not a flag.
+- **An ACK of the packet sent again**, and with it the end of a stream whose bytes went twice.
+- **`Persist`** (RFC 9002 §7.6), and a probe sent as a probe (W3's sends the data again in its place).
 
 ## Each clause, and the critic that refuses its breach
 
@@ -126,7 +127,9 @@ Open (carryover `cl-witness-audit`, and `cl-slot-unopened` for the last):
 
 ## Needed of other crates
 
-quic: an Initial with a token that opens (the premise left of W1). `rfc_protect` is of what a server sends, which has none.
+None. quic has the Initial with a token (`protect_token::theorem_unprotect_token`): `get/token.rs` builds the client's second Initial from it,
+so `retried::comes_back` is met by bytes (`token::lemma_comes_back`) and W1's one premise over W2 is that the first
+datagram is an Initial without a token (`retry_run::first_initial`), which RFC 9001 A.2's is.
 
 ## Where it stopped (2026-12-24)
 
