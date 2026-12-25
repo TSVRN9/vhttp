@@ -1544,6 +1544,9 @@ pub proof fn sat_QuicServerApi(
     assert(cr.rx_log == c.rx_log) by {
         lemma_pipe_ended(c, d, path, now, rnd.conn, cr);
     }
+    assert(crate::api_spec::tls_broke::unbroken(qs_around(h3s_around(cr), t))) by {
+        reveal(crate::api_spec::qs_link::taken_same);
+    }
     let _ = sat_qs_receive(c, cr, t, d, path, now, rnd);
     let _ = sat_qs_transmit(c, cp, t, now);
     let _ = sat_qs_on_timeout(c, ct, t, now, rnd.conn);

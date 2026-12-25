@@ -66,6 +66,7 @@ pub open spec fn led_ok_by(a: Seq<Act>, q: SpecQuicServer) -> bool {
     &&& pkts_told(q)
     &&& placed(a, q.h3s.conn.rx_log)
     &&& quic::rfc_conn::conn_lawful(q.h3s.conn)
+    &&& quictls::api_spec::qs_link::refused_said(q.h3s.conn, q.log)
 }
 
 /// A close that is act `i` of `l` has its ground.

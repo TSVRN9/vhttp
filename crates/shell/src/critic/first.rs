@@ -1,5 +1,6 @@
-//! What `master::closes_first` refuses (D1, RFC 9000 §11): a close for a later frame, or for HTTP/3's own reasons, when an earlier frame had
-//! to end the connection. And two kinds of life that have it: one that sent no close, and one that took in only frames that end nothing.
+//! What `master::closes_first` refuses (D1, RFC 9000 §11): a close with another code than a refused packet's; and a close for a later
+//! frame, or for HTTP/3's own reasons, when an earlier frame had to end the connection. And two kinds of life that have it: one that sent no
+//! close, and one that took in only frames that end nothing.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -31,9 +32,10 @@ pub proof fn lemma_open_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     }
 }
 
-/// Every frame the life took in is a CRYPTO, PADDING or PING frame.
+/// Every frame the life took in is a CRYPTO, PADDING or PING frame, and no packet was refused.
 pub open spec fn only_hello(l: Life) -> bool {
-    forall|i: int, x: int| #![trigger l.acts[i]->Opened_p.frames[x]] 0 <= i < l.acts.len() && l.acts[i] is Opened && 0 <= x < l.acts[i]->Opened_p.frames.len() ==> {
+    &&& forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Refused)
+    &&& forall|i: int, x: int| #![trigger l.acts[i]->Opened_p.frames[x]] 0 <= i < l.acts.len() && l.acts[i] is Opened && 0 <= x < l.acts[i]->Opened_p.frames.len() ==> {
         ||| l.acts[i]->Opened_p.frames[x] is Crypto
         ||| l.acts[i]->Opened_p.frames[x] is Padding
         ||| l.acts[i]->Opened_p.frames[x] is Ping
@@ -162,6 +164,26 @@ pub proof fn lemma_app_let_by_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
         let ps = ls[j].acts[n]->Sent_ps;
         assert(dgram_first(h, cfg, ls[j], ls[j].acts.take(n), ps));
         assert(ps[m].frames[x] is ConnectionClose);
+    }
+}
+
+/// A close after a packet refused, act `k`, with another code than that packet's or as HTTP/3's own, is refused.
+pub proof fn lemma_refused_by_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, n: int, m: int, x: int, k: int)
+    requires
+        0 <= j < ls.len(),
+        0 <= k < n < ls[j].acts.len(),
+        ls[j].acts[n] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && (ps[m].frames[x]
+            matches SpecFrame::ConnectionClose { app, error_code, .. } && (app || (ls[j].acts[k] matches Act::Refused { code, .. } && code != error_code))),
+        ls[j].acts[k] is Refused,
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    hide(first_ended);
+    if closes_first(h, cfg, ls[j]) {
+        let ps = ls[j].acts[n]->Sent_ps;
+        assert(dgram_first(h, cfg, ls[j], ls[j].acts.take(n), ps));
+        assert(ps[m].frames[x] is ConnectionClose);
+        assert(ls[j].acts.take(n)[k] == ls[j].acts[k]);
     }
 }
 

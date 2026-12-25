@@ -182,15 +182,16 @@ proof fn lemma_close_reasoned(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map
     lemma_known_so(h, cfg, l, a, ps[m].kind, app, c, why);
 }
 
-/// `first_ended`, for the frame `f`.
+/// `first_ended` and `refused_first`, for the frame `f`.
 #[verifier::opaque]
 pub open spec fn first_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, f: SpecFrame) -> bool {
-    f matches SpecFrame::ConnectionClose { app, error_code, .. } ==> first_ended(h, cfg, l, a, app, error_code)
+    f matches SpecFrame::ConnectionClose { app, error_code, .. } ==> first_ended(h, cfg, l, a, app, error_code) && refused_first(a, app, error_code)
 }
 
 proof fn lemma_first_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64, why: Seq<u8>)
     requires
         first_ended(h, cfg, l, a, app, c),
+        refused_first(a, app, c),
         app && !(k is OneRtt) ==> first_ended(h, cfg, l, a, false, APPLICATION_ERROR),
     ensures
         first_so(h, cfg, l, a, close_frame_spec(app, c, why, k)),
@@ -199,7 +200,28 @@ proof fn lemma_first_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pa
     reveal(first_so);
 }
 
-/// One close of a life passes over no frame.
+/// A close of `q`'s has the code of every packet refused among `a`.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, q: SpecQuicServer, app: bool, c: u64)
+    requires
+        ground(h, cfg.chains, l.tp, a, ps, q),
+        q.h3s.conn.v_close_spec() matches Some((b, x, _)) && b == app && x == c,
+    ensures
+        refused_first(a, app, c),
+{
+    reveal(ground);
+    reveal(quictls::api_spec::qs_link::refused_said);
+    let r = raw(h, a);
+    assert forall|i: int| 0 <= i < a.len() implies ((#[trigger] a[i]) matches Act::Refused { code, .. } ==> !app && code == c) by {
+        if a[i] is Refused {
+            assert(r[i] == raw1(h, a[i]));
+            let m = lemma_twin(r, q.log, i);
+            assert(q.log[m] is Bad);
+        }
+    }
+}
+
+/// One close of a life passes over no frame and no packet refused.
 #[verifier::spinoff_prover]
 proof fn lemma_close_first(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life, i: int, m: int, x: int)
     requires
@@ -223,6 +245,7 @@ proof fn lemma_close_first(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int
         reveal(ground);
     }
     crate::first_ended::lemma_ground_first(h, cfg, l, a, ps, q, app, c);
+    lemma_refused_first(h, cfg, l, a, ps, q, app, c);
     if app {
         // HTTP/3's own close: no frame had to end the connection, whatever the code that goes out
         assert(first_ended(h, cfg, l, a, false, APPLICATION_ERROR)) by {

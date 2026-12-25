@@ -845,16 +845,23 @@ pub open spec fn closes_known(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_closes(h, cfg, l, l.acts.take(n), ps))
 }
 
-/// Each CONNECTION_CLOSE among `ps`, sent after the acts `a`, is `first_ended`.
+/// The same of the packets refused: one that arrived among `a` ended the connection, so a close after it has its code and is no
+/// HTTP/3 error.
+pub open spec fn refused_first(a: Seq<Act>, app: bool, c: u64) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Refused { code, .. } ==> !app && code == c)
+}
+
+/// Each CONNECTION_CLOSE among `ps`, sent after the acts `a`, is `first_ended` and `refused_first`.
 pub open spec fn dgram_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
     forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() ==> (#[trigger] ps[j].frames[i] matches SpecFrame::ConnectionClose {
         app,
         error_code,
         ..
-    } ==> first_ended(h, cfg, l, a, app, error_code))
+    } ==> first_ended(h, cfg, l, a, app, error_code) && refused_first(a, app, error_code))
 }
 
-/// No close of the life passes over a frame that had to end the connection for a later one (row mm-close-milder).
+/// No close of the life passes over a frame that had to end the connection for a later one, nor over a packet refused (row
+/// mm-close-milder).
 pub open spec fn closes_first(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_first(h, cfg, l, l.acts.take(n), ps))
 }

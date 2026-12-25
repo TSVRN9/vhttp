@@ -93,9 +93,10 @@ pub open spec fn clean(v: SpecQuicServer) -> bool {
 }
 
 /// While the connection is open its record is clean; and always, no frame it processed broke a MUST but the last, for which it closed
-/// (`conn_lawful`).
+/// (`conn_lawful`), and every packet refused has the code it closed with.
 pub open spec fn unbroken(v: SpecQuicServer) -> bool {
     &&& v.h3s.conn.v_phase_spec() is Open ==> clean(v)
+    &&& refused_said(v.h3s.conn, v.log)
     &&& quic::rfc_conn::conn_lawful(v.h3s.conn)
 }
 
