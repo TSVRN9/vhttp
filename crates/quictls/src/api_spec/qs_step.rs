@@ -488,6 +488,8 @@ pub open spec fn pump_refeed(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r
 pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer) -> bool {
     &&& conn_step_backlog_step(old.h3s.conn, v1.h3s.conn)
+    // From here the connection's clock is the turn's: what the pump closes, it closes now (RFC 9000 §10.2).
+    &&& v1.h3s.conn.now == quic::api_spec::ld_run::clamped(now, old.h3s.conn.now)
     &&& h3s_conn_only(old.h3s, v1.h3s)
     &&& v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, kp: v1.kp, sec: v1.sec, ..old })
     &&& qs_kp_glue(old, v1)
@@ -519,7 +521,7 @@ pub open spec fn pump_step(
     &&& quic::api_spec::conn_fed::conn_fed(old.v_conn_spec(), new.v_conn_spec(), stash_path(old), 0)
     // RFC 9000 §13.2.5: each packet it processed is logged at `now`, from where an ACK's delay counts.
     &&& quic::api_spec::stamp::stamped(old.v_conn_spec(), new.v_conn_spec(), now)
-    &&& new.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_on::ran_to(old.v_conn_spec(), new.v_conn_spec(), now)
+    &&& quic::api_spec::conn_on::ran_to(old.v_conn_spec(), new.v_conn_spec(), now)
     // N6: one pump's events (`settle`).
     &&& ev.len() <= qs_ev_cap()
     // N7 (COORD-R3b): no path the connection has not received on (the stash's refeed may admit the stash's).

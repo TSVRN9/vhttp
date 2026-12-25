@@ -942,6 +942,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     #[verifier::spinoff_prover]
     fn refeed_pipe(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             old(self).tls.wf(),
             qsg_core_ok(old(self).view()),
@@ -951,6 +953,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(old(self).view().h3s.conn),
             old(b).n() >= k_rx(d@.len() as nat),
         ensures
+            now <= final(self).view().h3s.conn.now,
             final(self).s.wf(),
             opt_kp_wf(final(self).kp),
             kp_ok(final(self).view()),
@@ -987,6 +990,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost s2b = self.view();
         proof {
             reveal(refed);
+            crate::shut::lemma_refeed_clock(v0.h3s, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d@, path, now, r.refeed@, s2b.h3s, s2b.kp, s2b.failed_lh);
             if ended_ok(v0) {
                 lemma_ended_pipe(s2b, v0, dgram_g(d@));
             }
@@ -998,6 +1002,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     #[verifier::spinoff_prover]
     pub(super) fn refeed(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, max: usize, Tracked(b): Tracked<&mut Budget>)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             old(self).tls.wf(),
             qsg_core_ok(old(self).view()),
@@ -1041,6 +1047,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).wf(),
             old(b).n() >= k_rx(d@.len() as nat),
         ensures
+            now <= final(self).view().h3s.conn.now,
             final(self).s.wf(),
             opt_kp_wf(final(self).kp),
             kp_ok(final(self).view()),
@@ -1095,6 +1102,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     v.failed_lh);
             }
             lemma_rx_pipe(v0, v, d@, path, now, r.conn@, feed_max(d@));
+            crate::shut::lemma_shut_pipe(v0.h3s, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d@, path, now, r.conn@, v.h3s, v.kp, v.failed_lh);
             lemma_receive_ok(v0, v, qs_nn(v0), d@, path, now, r.conn@);
         }
         let ghost m = self.view();
@@ -1115,6 +1123,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn maybe_refeed(&mut self, was: bool, d: &[u8], path: PathId, now: u64, r: &Rand, max: usize,
         Tracked(b): Tracked<&mut Budget>) -> (res: (bool, Ghost<SpecQuicServer>))
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             old(self).tls.wf(),
             qsg_core_ok(old(self).view()),
@@ -1169,6 +1179,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).wf(),
             old(b).n() >= k_rx(d@.len() as nat) + x_tls_step(feed_max(d@)),
         ensures
+            now <= final(self).view().h3s.conn.now,
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,

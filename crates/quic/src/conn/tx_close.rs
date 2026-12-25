@@ -444,6 +444,7 @@ impl Connection {
             old(self).phase_spec() is Closing,
             exists|k: PacketKind| #[trigger] old(self).tx_live(k) && old(self).pn_spent(k),
         ensures
+            final(self).idle == old(self).idle,
             final(self).peer_cids == old(self).peer_cids,
             crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
             Connection::tx_frame(*old(self), *final(self)),
@@ -452,6 +453,7 @@ impl Connection {
             final(self).polled == old(self).polled,
             final(self).out_log() == old(self).out_log(),
             final(self).lc.phase_spec() is Closed,
+            final(self).closes() == old(self).closes(),
             final(self).expiries_kept(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),
             final(self).paths == old(self).paths,
@@ -502,6 +504,7 @@ impl Connection {
     pub(super) open(super) spec fn close_step(o: Connection, a: Connection, m: Connection, r: Option<OutDatagram>) -> bool {
         &&& m.peer_cids == a.peer_cids
         &&& m.hs_done == a.hs_done
+        &&& m.idle == a.idle
         &&& crate::api_spec::ld_run::sents(m.rs.ld().steps) == crate::api_spec::ld_run::sents(a.rs.ld().steps)
         &&& Connection::tx_frame(a, m)
         &&& m.wf()
@@ -522,6 +525,7 @@ impl Connection {
             })
         &&& Connection::close_tx(a, r)
         &&& (r is None ==> m.close_out())
+        &&& (r is None ==> m.closes() == a.closes())
         &&& (m.lc.phase_spec() is Closed || (m.lc.phase_spec() is Closing
                 && m.lc.deadline_spec() == a.lc.deadline_spec()))
         &&& m.expiries_kept(a)
@@ -669,6 +673,7 @@ impl Connection {
             final(bud).asked() == old(bud).asked() + measure(),
             final(bud).n() == old(bud).n(),
             final(self).hs_done == old(self).hs_done,
+            final(self).idle == old(self).idle,
             crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),

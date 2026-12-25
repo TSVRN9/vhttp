@@ -298,7 +298,7 @@ proof fn lemma_shut_chain(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Se
 
 /// So a transmit unit on such a connection sends closes alone.
 #[verifier::spinoff_prover]
-proof fn lemma_shut_sends(old: SpecServer, c: ConnId, now: u64, new: SpecServer, m: int)
+pub proof fn lemma_shut_sends(old: SpecServer, c: ConnId, now: u64, new: SpecServer, m: int)
     requires
         sent_ok(old, c, now, new),
         !(old.slots[c].q.h3s.conn.v_phase_spec() is Open),

@@ -2132,7 +2132,13 @@ impl Connection {
     /// before it records the first one, and `on_complete_b` discards both just before it is complete.
     closed spec fn initial_done(&self) -> bool {
         &&& self.recv_h.received_pns() == Set::<u64>::empty() || !self.live_i
+        &&& self.hs_proved()
         &&& self.spaces_kept()
+    }
+
+    /// RFC 9000 §8.1: once a Handshake packet is processed the handshake's path is validated, and it stays so.
+    closed spec fn hs_proved(&self) -> bool {
+        self.recv_h.received_pns() == Set::<u64>::empty() || self.paths.state_spec(self.hs_path) is Validated
     }
 
     /// An open or closing connection whose handshake is not complete has its Handshake space, and, open, its Initial space until a
@@ -2391,6 +2397,8 @@ impl Connection {
         &&& r is None ==> new.paths_out()
         // RFC 9000 §10.2, §10.3: nothing more to send, so no CONNECTION_CLOSE owed fits.
         &&& r is None ==> new.close_out()
+        // §10.2.1: a close counts as sent only in the datagram.
+        &&& r is None && old.phase_spec() is Closing ==> new.closes() == old.closes()
         // RFC 9000 §13.3: an owed HANDSHAKE_DONE counts as sent only in the datagram.
         &&& r matches Some(d) ==> done_sent(old.done_state(), new.done_state(), d@)
         &&& r is None ==> done_kept(old.done_state(), new.done_state())
@@ -2617,6 +2625,7 @@ impl Connection {
         &&& new.out_log() == old.out_log()
         // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
         &&& new.phase_spec() is Open ==> new.now_spec() == old.now_spec()
+        &&& old.now_spec() <= new.now_spec() <= crate::api_spec::ld_run::clamped(now, old.now_spec())
         &&& old.phase_spec() is Open && !(new.phase_spec() is Open) ==> {
             &&& new.phase_spec() is Closing
             &&& new.close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
@@ -2658,6 +2667,7 @@ impl Connection {
         &&& new.out_log() == old.out_log()
         // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
         &&& new.phase_spec() is Open ==> new.now_spec() == old.now_spec()
+        &&& old.now_spec() <= new.now_spec() <= crate::api_spec::ld_run::clamped(now, old.now_spec())
         &&& new.crypto_kept(old)
         &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)
         &&& new.phase_spec() is Open ==> old.phase_spec() is Open
@@ -2745,8 +2755,8 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
-        // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
-        &&& new.phase_spec() is Open ==> new.now_spec() == old.now_spec()
+        // The clock is the call's, a match or none: a close that HTTP/3 makes after it starts its period then (§10.2).
+        &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         &&& old.reset_matches(tail@) && old.phase_spec() is Open ==> new.phase_spec() is Draining
         &&& old.reset_matches(tail@) ==> !(new.phase_spec() is Open)
         &&& !old.reset_matches(tail@) ==> new.phase_spec() == old.phase_spec()
@@ -2973,6 +2983,7 @@ impl Connection {
         &&& new.out_log() == old.out_log()
         // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
         &&& new.phase_spec() is Open ==> new.now_spec() == old.now_spec()
+        &&& old.now_spec() <= new.now_spec() <= crate::api_spec::ld_run::clamped(now, old.now_spec())
         &&& new.crypto_kept(old)
         &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)
         &&& new.phase_spec() is Open ==> old.phase_spec() is Open

@@ -584,14 +584,22 @@ proof fn lemma_got_sent(v: SpecConn, path: PathId, len: usize, now: u64, sent: n
     }
 }
 
-/// What a datagram brought was received when all that `old` had sent was sent.
+/// What a datagram brought was received when all that `old` had sent was sent, and moved the idle timer.
 pub proof fn lemma_logged_between(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
     requires
         conn_rx_logged(old, new, path, len, now, ps, err),
         new.out_log == old.out_log,
+        new.v_now_spec() == rx_time(old, now),
+        exists|took: Seq<bool>| #[trigger] new.v_dgram_in(old, ps, took, err) && (new.v_phase_spec() is Open ==> new.v_dgram_took(old, path, ps, took))
+            && conn_took_logged(old, new, path, len, now, ps, err, took),
     ensures
         crate::conn::rx_between(old, new),
+        crate::conn::idle_went(old, new),
+        new.v_phase_spec() is Open ==> rx_timed(old, new, rx_time(old, now)),
 {
+    let took = choose|took: Seq<bool>| #[trigger] new.v_dgram_in(old, ps, took, err) && (new.v_phase_spec() is Open ==> new.v_dgram_took(old, path, ps, took))
+        && conn_took_logged(old, new, path, len, now, ps, err, took);
+    lemma_dgram_idle(old, new, path, len, now, ps, err, took);
     reveal(conn_rx_logged);
     if old.v_phase_spec() is Open && ps.len() > 0 {
         let (v0, n, v, a) = choose|v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>| #[trigger] rx_logged_by(old, new, path, len, now, ps, err, v0, n, v, a);
@@ -993,6 +1001,55 @@ pub open spec fn conn_took_logged(old: SpecConn, new: SpecConn, path: PathId, le
     &&& crate::api_spec::path_by::paths_by(old.paths.paths, new.paths.paths, path, crate::api_spec::path_by::taken_set(ps, took))
     // RFC 9000 §9: the packets processed came on a path the connection holds.
     &&& crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, took.contains(true))
+}
+
+/// A packet is marked where one is logged, and it is logged as of now.
+proof fn lemma_marked_some(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+    ensures
+        marked_pkts(path, now, sent, ps, took).len() > 0 <==> took.contains(true),
+        forall|i: int| 0 <= i < marked_pkts(path, now, sent, ps, took).len() ==> (#[trigger] marked_pkts(path, now, sent, ps, took)[i]).now == now,
+    decreases took.len(),
+{
+    if took.len() > 0 {
+        let t = took.drop_last();
+        lemma_marked_some(path, now, sent, ps, t);
+        if took.contains(true) {
+            let i = took.index_of(true);
+            assert(i < t.len() ==> t[i]);
+        }
+        if t.contains(true) {
+            assert(took[t.index_of(true)]);
+        }
+        if took.last() {
+            assert(took[took.len() - 1]);
+        }
+    }
+}
+
+/// The packets processed from `old` to `new`, if any, were as of `t`: the last of them was.
+pub open spec fn rx_timed(old: SpecConn, new: SpecConn, t: u64) -> bool {
+    &&& old.rx_log.len() <= new.rx_log.len()
+    &&& old.rx_log.len() < new.rx_log.len() ==> new.rx_log.last().now == t
+    &&& old.rx_log.len() == new.rx_log.len() ==> new.rx_log == old.rx_log
+}
+
+/// A datagram moves the idle timer as `idle_went` has it.
+pub proof fn lemma_dgram_idle(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>)
+    requires
+        conn_took_logged(old, new, path, len, now, ps, err, took),
+        new.v_phase_spec() is Open ==> new.v_dgram_took(old, path, ps, took),
+        new.v_now_spec() == rx_time(old, now),
+    ensures
+        crate::conn::idle_went(old, new),
+        new.v_phase_spec() is Open ==> rx_timed(old, new, rx_time(old, now)),
+{
+    reveal(conn_took_logged);
+    unfold::lemma_unfold_v_phase_spec(new);
+    unfold::lemma_unfold_v_now_spec(new);
+    if new.v_phase_spec() is Open {
+        unfold::lemma_unfold_v_dgram_took(new, old, path, ps, took);
+        lemma_marked_some(path, rx_time(old, now), old.out_log.len(), ps, took);
+    }
 }
 
 /// `marked_pkts` reads the packets marked, and no other.

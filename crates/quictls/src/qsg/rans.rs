@@ -76,6 +76,8 @@ use crate::glue::TlsCall;
 use quic::api_spec::ld_frames::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{clamped, LdRun};
+#[cfg(verus_keep_ghost)]
+use quic::rfc_conn::{lemma_logged_between, rx_timed};
 
 verus! {
 
@@ -89,6 +91,8 @@ pub open spec fn ran(a: SpecQuicServer, b: SpecQuicServer, t: u64) -> bool {
         // RFC 9002 §7.7: a packet processed gives a new burst.
         &&& (b.h3s.conn.rs is Some) == (a.h3s.conn.rs is Some)
         &&& b.h3s.conn.rs is Some && got_new(a.log, b.log) ==> renewed(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int)
+        // RFC 9000 §10.1: the packets it processed came at its time.
+        &&& rx_timed(a.h3s.conn, b.h3s.conn, clamped(t, a.h3s.conn.now))
     }
 }
 
@@ -162,6 +166,7 @@ proof fn lemma_ran_tls(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
 proof fn lemma_ran_quiet(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     requires
         no_rx(a.log, b.log),
+        b.h3s.conn.v_phase_spec() is Open ==> b.h3s.conn.rx_log == a.h3s.conn.rx_log,
         b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && ld_idle(a.h3s.conn.ld, b.h3s.conn.ld) && (b.h3s.conn.rs is Some) == (
         a.h3s.conn.rs is Some),
     ensures
@@ -195,7 +200,8 @@ proof fn lemma_ran_pass(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, t: u64
     requires
         rx_logged(a, b, d),
         b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && (b.h3s.conn.now == clamped(t, a.h3s.conn.now)
-            || b.h3s.conn == a.h3s.conn && b.log == a.log) && (b.h3s.conn.rs is Some) == (a.h3s.conn.rs is Some),
+            || b.h3s.conn == a.h3s.conn && b.log == a.log) && (b.h3s.conn.rs is Some) == (a.h3s.conn.rs is Some) && rx_timed(
+            a.h3s.conn, b.h3s.conn, clamped(t, a.h3s.conn.now)),
     ensures
         ran(a, b, t),
         within(a, b, t),
@@ -226,6 +232,7 @@ proof fn lemma_ran_settle(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServe
     reveal(h3s_step_pump);
     crate::api_spec::qs_acts::lemma_no_rx_refl(s.log);
     lemma_idle_refl(s.h3s.conn.ld);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_kept(n.h3s.conn, c.h3s.conn);
     lemma_ran_quiet(s, n, t);
 }
 
@@ -242,10 +249,12 @@ proof fn lemma_ran_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path
         within(a, b, now),
 {
     let (c0, c1) = (a.h3s.conn, b.h3s.conn);
-    assert(c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open && (c1.now == clamped(now, c0.now) || c1 == c0) && (c1.rs is Some) == (c0.rs is Some)) by {
+    assert(c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open && (c1.now == clamped(now, c0.now) || c1 == c0) && (c1.rs is Some) == (c0.rs is Some)
+        && rx_timed(c0, c1, clamped(now, c0.now))) by {
         reveal(h3s_step_refeed_kp);
         let rx = rx_of_kp(c0, seq![None, None, a.keys[2]], a.kp, a.failed_lh, qs_nn(a), d, now).0;
         if c1 != c0 {
+            lemma_logged_between(c0, c1, path, 0, now, rx.packets, rx.error);
             lemma_timed_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
             quic::api_spec::ld_marks::lemma_rs_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
             lemma_unfold_v_now_spec(c0);
@@ -326,10 +335,12 @@ proof fn lemma_ran_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path:
         b.h3s.conn.v_phase_spec() is Open ==> b.h3s.conn.now >= now,
 {
     let (c0, c2) = (a.h3s.conn, b.h3s.conn);
-    assert(c2.v_phase_spec() is Open ==> c0.v_phase_spec() is Open && c2.now == clamped(now, c0.now) && (c2.rs is Some) == (c0.rs is Some)) by {
+    assert(c2.v_phase_spec() is Open ==> c0.v_phase_spec() is Open && c2.now == clamped(now, c0.now) && (c2.rs is Some) == (c0.rs is Some)
+        && rx_timed(c0, c2, clamped(now, c0.now))) by {
         reveal(h3s_step_receive_kp);
         let rx = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
         let c1 = choose|c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(c0, rx, d, path, now, rand, c1, c2);
+        lemma_logged_between(c0, c1, path, d.len() as usize, now, rx.packets, rx.error);
         lemma_timed_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
         quic::api_spec::ld_marks::lemma_rs_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
         lemma_unfold_v_now_spec(c0);
@@ -385,6 +396,7 @@ proof fn lemma_ran_none_settle(v2: SpecQuicServer, v3: SpecQuicServer, v4: SpecQ
     reveal(h3s_step_pump);
     crate::api_spec::qs_acts::lemma_no_rx_refl(v2.log);
     lemma_idle_refl(v2.h3s.conn.ld);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_kept(v4.h3s.conn, v2.h3s.conn);
     lemma_ran_quiet(v2, v4, now);
 }
 
@@ -398,7 +410,8 @@ pub proof fn lemma_ran_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
     ensures
         v1.log == old.log,
         quic::conn::conn_ld_pumped(old.h3s.conn, v1.h3s.conn),
-        new.h3s.conn.v_phase_spec() is Open ==> v1.h3s.conn.now == old.h3s.conn.now,
+        v1.h3s.conn.now == clamped(now, old.h3s.conn.now),
+        v1.h3s.conn.rx_log == old.h3s.conn.rx_log,
         ran(v1, new, now),
 {
     reveal(pump_step);
@@ -425,6 +438,7 @@ pub proof fn lemma_ran_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
     ensures
         o.steps.len() == 0,
         q.h3s.conn.v_phase_spec() is Open ==> log_ran(o, q.h3s.conn.ld, q.log, 1, now) && q.log.len() >= 1 && q.log[0] is Born,
+        q.h3s.conn.v_phase_spec() is Open && q.h3s.conn.rx_log.len() > 0 ==> q.h3s.conn.rx_log.last().now == now,
 {
     assert(exists|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2)) by {
@@ -445,7 +459,7 @@ proof fn lemma_accept_parts(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp:
         accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2),
     ensures
         born_logged(s1, d),
-        s1.h3s.conn.v_phase_spec() is Open ==> s1.h3s.conn.now == now,
+        s1.h3s.conn.v_phase_spec() is Open ==> s1.h3s.conn.now == now && (s1.h3s.conn.rx_log.len() > 0 ==> s1.h3s.conn.rx_log.last().now == now),
         ran(s1, s2, now),
         within(s1, s2, now),
         ran(s2, q, now),
@@ -458,14 +472,17 @@ proof fn lemma_accept_parts(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp:
 
 /// The clock starts at the datagram's time.
 #[verifier::spinoff_prover]
-proof fn lemma_accept_clock(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
+pub(super) proof fn lemma_accept_clock(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
     requires
         accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
     ensures
         c.now == now,
+        c.v_phase_spec() is Open && c.rx_log.len() > 0 ==> c.rx_log.last().now == now,
 {
     reveal(accept_datagram_step);
     let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
+    let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
+    lemma_logged_between(c0, c, path, d.len() as usize, now, rx.packets, rx.error);
     lemma_unfold_v_now_spec(c0);
     lemma_unfold_v_now_spec(c);
 }

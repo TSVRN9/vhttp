@@ -18,6 +18,8 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use crate::wake::*;
 #[cfg(verus_keep_ghost)]
+use crate::settled::{clocked_ok, lemma_clocked_empty};
+#[cfg(verus_keep_ghost)]
 use quic::api::route::route_empty;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
@@ -58,7 +60,10 @@ pub open spec fn heard(h: Seq<Ev>, i: int) -> bool {
     match h[i] {
         Ev::Recv { now, bytes, .. } => bytes.len() <= MAX_RECV && now == clock_after(h.take(i)) && drew(h, i - 1)
             && turn_drew(h.take(i)),
-        Ev::Clock { read, now, .. } => now == if read > clock_after(h.take(i)) { read } else { clock_after(h.take(i)) },
+        // with no connection there is no timer to wait for
+        Ev::Clock { read, now, slept } => now == (if read > clock_after(h.take(i)) { read } else { clock_after(h.take(i)) }) && (slept matches Some(
+            until,
+        ) ==> until is None),
         Ev::Rand { .. } => true,
         Ev::DfRequested { .. } => true,
         _ => false,
@@ -202,6 +207,9 @@ proof fn lemma_idle_step(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq<Spe
             let new = idle(h.push(e), cfg, t);
             assert(h.push(e).take(h.len() as int) =~= h);
             assert(h.push(e).drop_last() =~= h);
+            if let Ev::Clock { slept, .. } = e {
+                lemma_clocked_empty(v, slept);
+            }
             lemma_unit_preserves_observe(v, run, units, e, new);
             (run.push(new), units.push(Unit::Observe { e }))
         },
@@ -369,11 +377,11 @@ pub open spec fn unheard(v: SpecServer, g: Seq<Ev>, i: int) -> bool {
             from,
             now,
         ) is Retry),
-        Ev::Clock { read, now, .. } => now == if read > later_clock(v.last_now, g.take(i)) {
+        Ev::Clock { read, now, slept } => now == (if read > later_clock(v.last_now, g.take(i)) {
             read
         } else {
             later_clock(v.last_now, g.take(i))
-        },
+        }) && clocked_ok(deaf(v, g.take(i)), slept),
         Ev::Rand { .. } => true,
         _ => false,
     }

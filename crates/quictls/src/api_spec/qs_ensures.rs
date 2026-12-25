@@ -393,6 +393,7 @@ pub open spec fn qs_ensures_receive(old: SpecQuicServer, new: SpecQuicServer, d:
 pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, now: u64, r: SpecRand, max: nat) -> bool {
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& v_fed_kept(new.v_conn_spec(), old.v_conn_spec())
+    &&& new.v_conn_spec().now == old.v_conn_spec().now
     // Only the connection of the h3-over-QUIC glue moves: h3's state is the one the caller had.
     &&& h3s_conn_only(old.h3s, new.h3s)
     &&& v_loads_ok(new.v_conn_spec())
@@ -479,6 +480,7 @@ pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Le
     &&& was ==> new.keys[2] == old.keys[2]
     &&& !ok ==> !(new.v_conn_spec().v_phase_spec() is Open)
     &&& v_fed_kept(new.v_conn_spec(), old.v_conn_spec())
+    &&& new.v_conn_spec().now == old.v_conn_spec().now
     // Only the connection of the h3-over-QUIC glue moves: h3's state is the one the caller had.
     &&& h3s_conn_only(old.h3s, new.h3s)
     // A level whose unread bytes fit `max` is drained; else `max` of them went.

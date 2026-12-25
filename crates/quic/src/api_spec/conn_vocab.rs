@@ -558,6 +558,8 @@ impl SpecConn {
             && ps[i].pn == ps[j].pn)
         // RFC 9002 A.7: loss recovery took their ACK frames, and no other, in order (ld_frames.rs).
         &&& crate::api_spec::ld_frames::ld_frames(o.ld, self.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), self.now, self.v_peer_ack_tp_spec())
+        // RFC 9000 §10.1: the idle timer restarts if one was processed, and only then.
+        &&& self.lc.idle == idle_after(o.lc.idle, took.contains(true), self.now)
     }
 
     /// HANDSHAKE_DONE's state.
@@ -716,6 +718,8 @@ impl SpecConn {
         &&& self.v_pns_keyed(o)
         &&& self.rx_log == o.rx_log
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
+        // RFC 9000 §10.1: nor does the idle timer restart.
+        &&& self.lc.lc.phase_spec() is Open ==> self.lc.idle == o.lc.idle
         // Nothing received: the STREAM backlog does not grow (D13).
         &&& self.v_rx_measure() <= o.v_rx_measure()
     }
@@ -1308,6 +1312,8 @@ impl SpecConn {
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
         // revert to; and silently, with no CONNECTION_CLOSE.
         &&& self.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing && self.v_closes() == o.v_closes()
+        &&& self.lc.lc.phase_spec() is Draining ==> o.lc.lc.phase_spec() is Draining
+        &&& self.lc.lc.phase_spec() is Open ==> self.v_closes() == o.v_closes()
         &&& self.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(self.now) || (
             expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
             && crate::api_spec::p10a::no_fallback(self.paths.paths, self.cids.peer_cids.entries()))

@@ -290,6 +290,7 @@ pub open spec fn feed_tls_post(
     &&& kp_step(v0, v)
     &&& kp_ok(v0) ==> tls_told(v0, v)
     &&& v_fed_kept(v.h3s.conn, v0.h3s.conn)
+    &&& v.h3s.conn.now == v0.h3s.conn.now
     &&& ended_ok(v0) ==> ended_ok(v)
     &&& h3s_conn_only(v0.h3s, v.h3s)
     &&& v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
@@ -448,6 +449,7 @@ pub open spec fn feed_read_post(v0: SpecQuicServer, w: SpecQuicServer, l: Level,
     &&& w.h3s.conn.v_read_same(v0.h3s.conn)
     &&& w.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
     &&& v_fed_kept(w.h3s.conn, v0.h3s.conn)
+    &&& w.h3s.conn.now == v0.h3s.conn.now
     &&& h3s_conn_only(v0.h3s, w.h3s)
     &&& w.h3s.conn.v_phase_spec() is Open && v0.h3s.conn.v_crypto_contiguous_spec(level_kind(l))
         <= v0.h3s.conn.v_crypto_base_spec(level_kind(l)) + max ==> v_crypto_drained(w.h3s.conn, level_kind(l))
@@ -689,6 +691,7 @@ proof fn lemma_fed_applied(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicSe
             ..v1
         }),
         v_fed_kept(v.h3s.conn, v1.h3s.conn),
+        v.h3s.conn.now == v1.h3s.conn.now,
         v.h3s.conn.v_out_log() == v1.h3s.conn.v_out_log(),
         ok == (v.h3s.conn.v_phase_spec() is Open),
         !ok ==> v.h3s.conn.v_phase_spec() is Closing && (v.h3s.conn.v_close_spec() matches Some((false, code, why)) && why
@@ -1371,6 +1374,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     #[verifier::spinoff_prover]
     fn tls_failed(&mut self, code: u64, was: bool, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
             told(old(self).view()),
@@ -1394,6 +1399,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }),
             qsg_core_ok(final(self).view()),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            final(self).view().h3s.conn.now == old(self).view().h3s.conn.now,
             h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             !(final(self).view().h3s.conn.v_phase_spec() is Open),
@@ -1449,6 +1455,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         Ghost(data): Ghost<Seq<u8>>, Ghost(rt): Ghost<Seq<u8>>, Ghost(dv): Ghost<Seq<SpecTlsEvent>>,
         Tracked(b): Tracked<&mut Budget>)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
             told_at(old(self).view(), Seq::empty(), 0),
@@ -1500,6 +1508,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn feed_tls_ok(&mut self, ev: &CapVec<TlsEvent>, was: bool, now: u64, r: &Rand, Ghost(v0): Ghost<SpecQuicServer>,
         Ghost(l): Ghost<Level>, Ghost(data): Ghost<Seq<u8>>, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             old(self).tls.wf(),
             ev.wf(),
@@ -1559,6 +1569,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     pub(super) fn feed_tls(&mut self, l: Level, data: &CapVec<u8>, now: u64, r: &Rand, was: bool,
         Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             old(self).tls.wf(),
             data.wf(),
@@ -1682,6 +1694,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn feed_given(&mut self, l: Level, data: &CapVec<u8>, now: u64, r: &Rand, was: bool, Ghost(v0): Ghost<SpecQuicServer>,
         Ghost(max): Ghost<nat>, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             old(self).tls.wf(),
             data.wf(),
@@ -1737,6 +1751,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     pub(super) fn feed(&mut self, l: Level, now: u64, r: &Rand, was: bool, max: usize, Tracked(b): Tracked<&mut Budget>)
         -> (res: (bool, Ghost<(SpecQuicServer, Seq<u8>)>))
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             old(self).tls.wf(),
             qsg_core_ok(old(self).view()),

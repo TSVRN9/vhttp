@@ -111,6 +111,10 @@ pub mod home_tally;
 #[cfg(verus_keep_ghost)]
 pub mod home_pto;
 #[cfg(verus_keep_ghost)]
+pub mod idled;
+#[cfg(verus_keep_ghost)]
+pub mod slept;
+#[cfg(verus_keep_ghost)]
 pub mod live_rx;
 #[cfg(verus_keep_ghost)]
 pub mod settling;

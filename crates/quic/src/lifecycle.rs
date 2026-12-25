@@ -144,6 +144,36 @@ pub struct IdleTimer {
     pub eliciting_since_rx: bool,
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# The closing and draining connection states exist to ensure that
+//# connections close cleanly and that delayed or reordered packets are
+//# properly discarded.
+/// The connection's clock and phase never go back, and the closing or draining period has its end fixed when it begins, after that moment
+/// (an end past the clock's range stands at `u64::MAX`). Transitive.
+pub open spec fn shut_went(p: Phase, d: Option<u64>, t: u64, p2: Phase, d2: Option<u64>, t2: u64) -> bool {
+    &&& t <= t2
+    &&& phase_le(p, p2)
+    &&& p2 is Closing || p2 is Draining ==> if p2 == p {
+        d2 == d
+    } else {
+        d2 matches Some(x) && (t < x || x == u64::MAX)
+    }
+}
+
+/// The closing or draining period that began in a call at `t2` ends later than that.
+pub open spec fn shut_now(p: Phase, p2: Phase, d2: Option<u64>, t2: u64) -> bool {
+    (p2 is Closing || p2 is Draining) && p2 != p ==> (d2 matches Some(x) && (t2 < x || x == u64::MAX))
+}
+
+/// The idle timer `i` after a datagram at `now`: it restarts if a packet of it was `processed` (RFC 9000 §10.1).
+pub open spec fn idle_after(i: IdleTimer, processed: bool, now: u64) -> IdleTimer {
+    if processed {
+        IdleTimer { last: now, eliciting_since_rx: false }
+    } else {
+        i
+    }
+}
+
 impl IdleTimer {
     pub fn new(now: u64) -> (r: IdleTimer)
         ensures
@@ -513,6 +543,7 @@ impl Lifecycle {
                 &&& final(self).closes_spec() == old(self).closes_spec()
                 &&& final(self).budget_trace() == old(self).budget_trace()
             },
+            final(self).closes_spec() == old(self).closes_spec(),
             amp_ok(final(self).budget_trace()),
     {
         if let Phase::Open = self.phase {

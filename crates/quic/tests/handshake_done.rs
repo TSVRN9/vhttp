@@ -50,7 +50,7 @@ fn acked(c: &mut Connection, pn: u64, of: u64, now: u64) {
     let p = pkt(PacketKind::OneRtt, &rnd(1)[..8], pn, vec![f]);
     c.on_datagram_b(0, 1200, vec![p], None, now, &rnd(3), Tracked::assume_new());
     for _ in 0..16 {
-        c.backlog_step_b(Tracked::assume_new());
+        c.backlog_step_b(0, Tracked::assume_new());
     }
     assert_eq!(c.phase(), Phase::Open);
 }

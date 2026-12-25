@@ -60,6 +60,8 @@ pub mod acked;
 pub mod worn;
 pub mod rans;
 #[cfg(verus_keep_ghost)]
+pub mod idled;
+#[cfg(verus_keep_ghost)]
 pub mod went;
 #[cfg(verus_keep_ghost)]
 pub mod newpath;

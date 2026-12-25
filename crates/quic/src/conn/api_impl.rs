@@ -335,11 +335,11 @@ impl ConnApi for Connection {
             || self.has_rec_backlog()
     }
 
-    fn backlog_step(&mut self, Tracked(b): Tracked<&mut Budget>) {
+    fn backlog_step(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) {
         proof { lemma_conn_cost_values(); lemma_bstep_fits(); }
         let ghost o = *self;
         proof { if sized() { lemma_conn_asks(); } }
-        self.backlog_step_b(Tracked(b));
+        self.backlog_step_b(now, Tracked(b));
         proof { Connection::lemma_crypto_step(o, *self); lemma_step_backlog_step(o, *self, Ghost(0)); self.lemma_conn_peer_inv(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_same_pns_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); }
     }
 

@@ -2036,6 +2036,7 @@ pub(super) proof fn lemma_step_close(old: Connection, new: Connection, code: u64
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
+        conn_shut_now(old.view_spec(), new.view_spec()),
     ensures
         conn_step_close(old.view_spec(), new.view_spec(), code, app, reason@, now),
 {
@@ -2184,6 +2185,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         h3s_events_load(ev_pushed(old.view_spec().streams.events, new.view_spec().streams.events)) <= plains_load(crate::protect::plains_view(packets@)),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
+        conn_shut_now(old.view_spec(), new.view_spec()),
         conn_paths_within(old.view_spec(), new.view_spec(), path),
         conn_paths_fresh(old.view_spec(), new.view_spec()),
         conn_chals_drawn(old.view_spec(), new.view_spec(), rand@),
@@ -2292,6 +2294,7 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
         conn_rec_same(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
         crate::api::conn::conn_inv(old.view_spec()),
+        conn_shut_now(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_reset_candidate(old.view_spec(), new.view_spec(), tail@, now),
 {
@@ -2300,9 +2303,9 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
         crate::rfc_resets::lemma_reset_told(o, tail@);
     }
     lemma_bridge_out_log();
-    lemma_bridge_phase_spec();
     lemma_bridge_now_spec();
     lemma_bridge_reset_matches();
+    lemma_bridge_phase_spec();
     lemma_bridge_close_spec();
     lemma_bridge_closes();
     lemma_bridge_amp_trace();
@@ -2454,6 +2457,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_crypto_out();
     lemma_bridge_paths_out();
     lemma_bridge_close_out();
+    lemma_bridge_closes();
     lemma_bridge_done_state();
     lemma_bridge_peer_ids();
     lemma_bridge_poll_left();

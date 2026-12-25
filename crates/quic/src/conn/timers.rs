@@ -4,6 +4,8 @@ use super::*;
 use crate::api_spec::ld_run::*;
 use crate::api::ld_timer::LdEnv;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_sent::{flying, idle_sent, sent_more};
+#[cfg(verus_keep_ghost)]
 use crate::api::ld_timer::*;
 
 verus! {
@@ -442,6 +444,7 @@ impl Connection {
         &&& self.spin == o.spin
         &&& self.lc == o.lc
         &&& self.rs_view() == o.rs_view()
+        &&& sents(self.rs.ld().steps) == sents(o.rs.ld().steps)
     }
 
     /// A send from `o` at `t` left each timer on `rs` as it was, stopped it, or moved it after `t` (a PTO period after
@@ -450,6 +453,13 @@ impl Connection {
         forall|k: PacketKind|
             #[trigger] self.rs_term(k) == o.rs_term(k) || self.rs_term(k) is None || t < self.rs_term(k)->0
                 || self.rs_term(k) == Some(u64::MAX)
+    }
+
+    /// The idle timer moved as the packets sent from `o` to `c` at `t` say (RFC 9000 §10.1).
+    pub(super) open(super) spec fn idle_tx(o: Connection, c: Connection, t: u64) -> bool {
+        let (a, b) = (sents(o.rs.ld().steps), sents(c.rs.ld().steps));
+        &&& a.len() <= b.len()
+        &&& idle_sent(o.idle, c.idle, b.len() > a.len(), t)
     }
 
     /// A send from `o` at `t` moved a timer only to a start at or after `t`, and left the
@@ -468,7 +478,7 @@ impl Connection {
                 &&& self.live_i == o.live_i
             &&& self.live_h == o.live_h
             &&& self.complete == o.complete
-            &&& self.idle.last == o.idle.last || t <= self.idle.last
+            &&& Connection::idle_tx(o, *self, t)
             &&& forall|k: PacketKind| #[trigger] o.pto_blocked_spec(k) ==> self.pto_blocked_spec(k)
             &&& self.rs_tx_later(o, t)
             // QC6CUT6-R6: a send moves no RTT estimate or backoff, so not the PTO.
@@ -550,7 +560,7 @@ impl Connection {
         requires
             o.wf(),
             *self == (Connection { rs: self.rs, pend: self.pend, idle: self.idle, ..o }),
-            self.idle.last == o.idle.last || now <= self.idle.last,
+            Connection::idle_tx(o, *self, now),
             now <= t,
             // A 1-RTT packet sent before the handshake completes leaves the burst allowance room (docs/design/half-rtt.md).
             k is OneRtt ==> o.complete || !crate::api::recovery::burst_spent(self.rs_view()->0),
@@ -612,6 +622,21 @@ impl Connection {
             assert(self.header_bytes_spec(k) == o.header_bytes_spec(k));
             assert(self.left_for_ack() <= o.left_for_ack());
         }
+    }
+
+    /// The datagram sent from `o` says how the idle timer moved.
+    pub(super) proof fn lemma_tx_idle(&self, o: Connection, t: u64, r: Option<OutDatagram>, q: PathId, at: u64)
+        requires
+            self.tx_timers(o, t),
+            !(self.lc.phase_spec() is Closed),
+            r matches Some(d) ==> sent_more(sents(o.rs.ld().steps), sents(self.rs.ld().steps), d@.packets, q, at),
+            r is None ==> sents(self.rs.ld().steps) == sents(o.rs.ld().steps),
+        ensures
+            r matches Some(d) ==> idle_sent(o.idle, self.idle, flying(d@.packets).len() > 0, t),
+            r is None ==> self.idle == o.idle,
+    {
+        reveal(Connection::tx_timers);
+        reveal(sent_more);
     }
 
     /// Nothing sent.
@@ -738,6 +763,8 @@ impl Connection {
         &&& self.pns_keyed(o)
         &&& self.rx_log == o.rx_log
         &&& self.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open
+        // RFC 9000 §10.1: nor does the idle timer restart.
+        &&& self.lc.phase_spec() is Open ==> self.idle == o.idle
         // Nothing received: the STREAM backlog does not grow (D13).
         &&& self.rx_measure() <= o.rx_measure()
     }
@@ -783,6 +810,45 @@ impl Connection {
                 0 <= i < o.paths.amp_trace(q).len() ==> #[trigger] self.paths.amp_trace(q)[i]
                     == o.paths.amp_trace(q)[i]
         }
+    }
+
+    /// A validated path stays so (RFC 9000 §8.1): its state is what its history says, and that only goes on.
+    pub(super) proof fn lemma_proved_on(o: Connection, c: Connection)
+        requires
+            o.wf() && c.wf(),
+            c.amp_grew(o),
+            c.hs_path == o.hs_path,
+        ensures
+            o.paths.state_spec(o.hs_path) is Validated ==> c.paths.state_spec(c.hs_path) is Validated,
+    {
+        reveal(parts::wf_parts);
+        o.paths.lemma_wf();
+        c.paths.lemma_wf();
+        let q = o.hs_path;
+        assert(o.paths.has(q) && c.paths.has(q));
+        if o.paths.state_spec(q) is Validated {
+            crate::amp::lemma_valid_grew(o.paths.amp_trace(q), c.paths.amp_trace(q));
+        }
+    }
+
+    pub(super) proof fn lemma_proved_step(o: Connection, c: Connection)
+        requires
+            o.wf() && c.wf(),
+            crate::api_spec::path_heard::paths_step(o.paths, c.paths, crate::api_spec::path_heard::PathWhy::Timer(o.pto_spec()), c.now, Seq::empty()),
+            c.paths.ids() == o.paths.ids(),
+            c.hs_path == o.hs_path,
+        ensures
+            o.paths.state_spec(o.hs_path) is Validated ==> c.paths.state_spec(c.hs_path) is Validated,
+    {
+        reveal(crate::api_spec::path_heard::paths_step);
+        assert forall|q: PathId| #[trigger] o.paths.has(q) implies c.paths.has(q) && crate::api_spec::path_heard::tr_grew(
+            o.paths.amp_trace(q),
+            c.paths.amp_trace(q),
+        ) by {
+            assert(o.paths.ever(q) && c.paths.ever(q));
+            assert(crate::api_spec::path_heard::tr(c.paths, q) == c.paths.amp_trace(q));
+        }
+        Connection::lemma_proved_on(o, c);
     }
 
     /// `amp_grew` composes.
@@ -944,6 +1010,8 @@ impl Connection {
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
         // revert to; and silently, with no CONNECTION_CLOSE.
         &&& self.lc.phase_spec() is Closing ==> o.lc.phase_spec() is Closing && self.closes() == o.closes()
+        &&& self.lc.phase_spec() is Draining ==> o.lc.phase_spec() is Draining
+        &&& self.lc.phase_spec() is Open ==> self.closes() == o.closes()
         &&& self.lc.phase_spec() is Closed && !(o.lc.phase_spec() is Closed) ==> o.deadline_passed(self.now) || (
             expired(o.paths.path(o.paths.active_spec()), self.now, o.pto_spec())
             && crate::api_spec::p10a::no_fallback(self.paths, self.peer_cids.entries()))
@@ -2608,6 +2676,7 @@ impl Connection {
                 assert(self.pto_spec() == pto0);
                 self.lemma_timers_weaken(t, now);
             }
+            Connection::lemma_proved_step(o, *self);
         }
         (pto0, Ghost(s2))
     }
@@ -2623,6 +2692,7 @@ impl Connection {
             Connection::moved_timeout(o, c),
             Connection::streams_opened(o, c),
             c.streams == s5.streams,
+            c.paths == s5.paths && c.hs_path == s5.hs_path,
             c.timed_out(o, now),
     {
         reveal(Connection::moved_timeout);
@@ -2704,6 +2774,7 @@ impl Connection {
         ensures
             final(bud).asked() <= old(bud).asked() + 32,
             old(bud).n() - final(bud).n() <= c_issue_cids(),
+            Connection::ended_less(*old(self), *final(self)),
             // The frame (G2).
             Connection::moved_timeout(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),

@@ -34,6 +34,9 @@ pub mod worn_out;
 pub mod qsg;
 pub mod glue;
 pub mod said;
+// the lemmas are erased in a plain build
+#[cfg(verus_keep_ghost)]
+pub mod shut;
 pub mod talked;
 pub mod resets;
 pub mod told;
