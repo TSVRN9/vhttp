@@ -65,6 +65,8 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
     &&& path matches Some(p) ==> path_held(a.paths.paths, b.paths.paths, p, b.rx_log.len() > a.rx_log.len())
     // nothing reopens, and no path of an open connection owes more answers than it did and came in those packets (§8.2.2)
     &&& super::echoes::echoes_fed(a, b)
+    // a path new to a connection still open is there for a packet processed (§9; docs/rca/2026-12-24-slot-before-open.md)
+    &&& b.v_phase_spec() is Open ==> forall|i: PathId| #[trigger] b.paths.paths.has(i) && !a.paths.paths.has(i) ==> b.rx_log.len() > a.rx_log.len()
 }
 
 /// What backs `e` from `n` on backs it in the whole log.
@@ -166,6 +168,14 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
     super::echoes::lemma_echoes_trans(a, b, c);
     let (p, q, r) = (a.paths.paths, b.paths.paths, c.paths.paths);
     let (la, lb, lc) = (a.rx_log, b.rx_log, c.rx_log);
+    assert(c.v_phase_spec() is Open ==> b.v_phase_spec() is Open) by {
+        reveal(super::echoes::echoes_fed);
+    }
+    assert forall|i: PathId| c.v_phase_spec() is Open && #[trigger] r.has(i) && !p.has(i) implies lc.len() > la.len() by {
+        if q.has(i) {
+            assert(lb.len() > la.len());
+        }
+    }
     assert(lc.take(la.len() as int) =~= la) by {
         assert(lc.take(lb.len() as int).take(la.len() as int) =~= lc.take(la.len() as int));
     }
@@ -242,6 +252,68 @@ pub proof fn lemma_fed_timeout(a: SpecConn, b: SpecConn, now: u64, rand: Seq<u8>
     }
 }
 
+/// Packets none of which was processed leave the connection as it was.
+#[verifier::spinoff_prover]
+proof fn lemma_none_taken(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
+    requires
+        crate::conn::marks_run(v, path, len, first, ps, took, v2),
+        forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i],
+    ensures
+        v2 == v,
+    decreases ps.len(),
+{
+    reveal(crate::conn::marks_run);
+    if ps.len() > 0 {
+        let m = choose|m: SpecConn| crate::conn::marks_run(v, path, len, first, ps.drop_last(), took.drop_last(), m) && #[trigger] crate::conn::packet_runs(
+            m, path, len, first, ps.last(), v2) && took.last() == crate::conn::packet_taken(m, path, len, first, ps.last());
+        assert forall|i: int| 0 <= i < took.drop_last().len() implies !#[trigger] took.drop_last()[i] by {
+            assert(!took[i]);
+        }
+        lemma_none_taken(v, path, len, first, ps.drop_last(), took.drop_last(), m);
+        assert(!took[took.len() - 1]);
+        reveal(crate::conn::packet_runs);
+    }
+}
+
+/// A connection that is open after a datagram, and has its path since, logged a packet of it.
+#[verifier::spinoff_prover]
+proof fn lemma_new_path_logged(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64, took: Seq<bool>)
+    requires
+        a.v_phase_spec() is Open,
+        b.v_phase_spec() is Open,
+        crate::conn::conn_frames_judged(a, b, path, len, ps, error),
+        crate::rfc_conn::conn_took_logged(a, b, path, len, now, ps, error, took),
+        b.paths.paths.has(path),
+        !a.paths.paths.has(path),
+    ensures
+        b.rx_log.len() > a.rx_log.len(),
+{
+    super::conn_vocab::unfold::lemma_unfold_v_has_path(a, path);
+    super::conn_vocab::unfold::lemma_unfold_v_has_path(b, path);
+    if ps.len() == 0 {
+        reveal(crate::conn::conn_frames_judged);
+    } else if !took.contains(true) {
+        assert(crate::conn::conn_marked(a, b, path, len, ps, error, took)) by {
+            reveal(crate::rfc_conn::conn_took_logged);
+        }
+        reveal(crate::conn::conn_marked);
+        let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| crate::conn::conn_counted(a, path, len, v0)
+            && #[trigger] crate::conn::marks_from(v0, path, len, ps, n, v, b, error, took) && crate::conn::err_new(a, b, len, ps, n, error, took);
+        assert forall|i: int| 0 <= i < took.take(n).len() implies !#[trigger] took.take(n)[i] by {
+            assert(took.contains(took[i]));
+        }
+        lemma_none_taken(v0, path, len, ps[0].dcid, ps.take(n), took.take(n), v);
+        if n < ps.len() {
+            reveal(crate::conn::packet_stops);
+        }
+    } else {
+        reveal(crate::rfc_conn::conn_took_logged);
+        let i = choose|i: int| 0 <= i < took.len() && took[i] == true;
+        assert(crate::api_spec::path_by::taken_set(ps, took).contains(ps[i]));
+        let _ = crate::rfc_conn::lemma_marked_has(path, crate::rfc_conn::rx_time(a, now), a.out_log.len(), ps, took, ps[i]);
+    }
+}
+
 /// A received datagram of `len` bytes.
 #[verifier::spinoff_prover]
 pub proof fn lemma_fed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
@@ -259,6 +331,9 @@ pub proof fn lemma_fed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usi
         super::echoes::lemma_echoes_took(a, b, path, crate::rfc_conn::rx_time(a, now), a.out_log.len(), packets, took);
     }
     super::conn_on::lemma_on_heard(a, b, path, len, packets, error, now, rand);
+    if b.v_phase_spec() is Open && b.paths.paths.has(path) && !a.paths.paths.has(path) {
+        lemma_new_path_logged(a, b, path, len, packets, error, now, took);
+    }
     let w = b.v_rx_paths(a, len as nat, rand);
     let evs = choose|evs: Seq<crate::conn::RxRecEv>| #[trigger] crate::conn::rx_paths_ok(w, evs, path, packets, b.v_now_spec(), a.v_peer_ack_tp_spec());
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_rx_paths(b, a, len as nat, rand);
@@ -281,6 +356,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         super::conn_paths::conn_paths_within(a, b, cx.path),
         super::conn_paths::conn_paths_fresh(a, b),
         super::echoes::echoes_fed(a, b),
+        b.v_phase_spec() is Open && b.paths.paths.has(cx.path) && !a.paths.paths.has(cx.path) ==> b.rx_log.len() > a.rx_log.len(),
     ensures
         conn_fed(a, b, Some(cx.path), len as nat),
 {

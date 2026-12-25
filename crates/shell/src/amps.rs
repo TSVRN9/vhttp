@@ -44,8 +44,6 @@ use quictls::api_spec::qs_acts::{got_pkts, lemma_got_push};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_credit::plain_frames;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_late::late;
-#[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_link::rx_pkts;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::*;
@@ -254,6 +252,8 @@ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     &&& forall|to: Addr| addr_free(m, to) ==> #[trigger] bytes_to(h, a, to) == 0
     // RFC 9000 §8.2.2: it owes no more answers than its acts have left open
     &&& crate::echo_told::echoes_told(h, a, c)
+    // §9: the addresses it holds are where packets opened from
+    &&& crate::opened_from::heard_from(h, a, c, m)
 }
 
 /// What a step that sends nothing asks of the acts it adds.
@@ -273,6 +273,7 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
         0 <= n <= n2 <= h.len(),
         conn_fed(q.h3s.conn, q2.h3s.conn, path, len),
         acts_fed(h, a, a2, q, q2, m2),
+        crate::opened_from::fresh_from(h, a, a2, q.h3s.conn, q2.h3s.conn, path, m2),
         addrs_grew(m, m2),
         addrs_apart(m2),
         path matches Some(p) ==> m2.contains_key(p) && recv_by(h, o, j, n, m2[p]) + len <= recv_by(h, o2, j, n2, m2[p]),
@@ -286,6 +287,7 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
     let (x, y) = (c.paths.paths, c2.paths.paths);
     lemma_out_idle(h, a, a2);
     crate::echo_told::lemma_echo_fed(h, a, a2, c, c2);
+    crate::opened_from::lemma_from_fed(h, a, a2, c, c2, path, len, m, m2);
     assert forall|p: PathId| m.contains_key(p) implies m2.contains_key(p) && #[trigger] m[p] == m2[p] by {}
     assert forall|to: Addr| #[trigger] bytes_to(h, a2, to) == bytes_to(h, a, to) by {
         lemma_to_idle(h, a, a2, to);
@@ -506,6 +508,10 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
         reveal(amp_told);
         crate::echo_told::lemma_echo_sent(h, a, x, c, c2, dg);
     }
+    assert(crate::opened_from::heard_from(h, b, c2, m)) by {
+        reveal(amp_told);
+        crate::opened_from::lemma_from_sent(h, a, x, c, c2, m);
+    }
     reveal(amp_told);
     reveal(paths_sent);
     assert(c2.rs is Some) by {
@@ -597,6 +603,7 @@ proof fn lemma_quiet_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int,
         assert(c2.rx_log.take(c.rx_log.len() as int) =~= c2.rx_log);
     }
     lemma_in_idle(h, a, a2);
+    crate::opened_from::lemma_fresh_idle(h, a, a2, c, c2, None, m);
     assert(acts_fed(h, a, a2, q, q2, m)) by {
         reveal(amp_told);
     }
@@ -634,7 +641,7 @@ proof fn lemma_in_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 // =====================================================================================================================
 
 /// Packet `k` of a log that went on from `a` is of an entry after `a`.
-proof fn lemma_got_new(a: Seq<TlsCall>, b: Seq<TlsCall>, k: int) -> (e: int)
+pub proof fn lemma_got_new(a: Seq<TlsCall>, b: Seq<TlsCall>, k: int) -> (e: int)
     requires
         a.is_prefix_of(b),
         got_pkts(a).len() <= k < got_pkts(b).len(),
@@ -662,7 +669,7 @@ proof fn lemma_got_new(a: Seq<TlsCall>, b: Seq<TlsCall>, k: int) -> (e: int)
 }
 
 /// A packet taken is an act of the datagram `h[at]`.
-proof fn lemma_got_act(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat, e: int) -> (i: int)
+pub proof fn lemma_got_act(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat, e: int) -> (i: int)
     requires
         0 <= n <= e < k <= log.len(),
         log[e] is Got,
@@ -693,7 +700,7 @@ proof fn lemma_log_kinds(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: 
     }
 }
 
-/// The new packets of a step on the datagram `h[at]`, from the address of `path`; or they are all 1-RTT.
+/// The new packets of a step on the datagram `h[at]`, from the address of `path`; or there are none.
 #[verifier::spinoff_prover]
 proof fn lemma_heard_acts_fed(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, l: Life, l2: Life, q: SpecQuicServer, q2: SpecQuicServer, log: Seq<TlsCall>,
     m2: Map<PathId, Addr>, path: Option<PathId>, len: nat, at: int, r: int, k0: nat)
@@ -707,12 +714,13 @@ proof fn lemma_heard_acts_fed(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain
         told_by(h, chains, l2, q2.log),
         ({
             ||| path matches Some(p) && m2.contains_key(p) && m2[p] == ev_peer(h[at])
-            ||| late(q.tls.cfg, q.tls.tp, log, q2.log)
             ||| q2.h3s.conn.rx_log.len() == q.h3s.conn.rx_log.len()
         }),
     ensures
         acts_fed(h, l.acts, l2.acts, q, q2, m2),
+        crate::opened_from::fresh_from(h, l.acts, l2.acts, q.h3s.conn, q2.h3s.conn, path, m2),
 {
+    crate::opened_from::lemma_fresh_heard(h, l.acts, l2.acts, q, q2, log, m2, path, at, r, k0);
     let xs = log_acts(q2.log, log.len() as int, q2.log.len() as int, at, r, k0);
     let (a, b) = (l.acts, l2.acts);
     lemma_log_kinds(q2.log, log.len() as int, q2.log.len() as int, at, r, k0);
@@ -742,7 +750,6 @@ proof fn lemma_heard_acts_fed(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain
         assert(rx_pkts(q2.h3s.conn)[k] == y[k].p);
         let e = lemma_got_new(log, q2.log, k);
         if y[k].p.kind is Handshake {
-            reveal(late);
             let i = lemma_got_act(q2.log, log.len() as int, q2.log.len() as int, at, r, k0, e);
             assert(b[a.len() + i] == xs[i]);
             assert(is_hs_from(h, b[a.len() + i], m2[y[k].path]));
@@ -774,6 +781,7 @@ pub open spec fn acts_as(w: World, v: World) -> bool {
 #[verifier::opaque]
 pub open spec fn unit_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World) -> bool {
     &&& world_ok(old, w)
+    &&& heard_ok(old, w)
     &&& unit_ok(old, u, new)
     &&& sends_told(new, w2)
     &&& new.hist.is_prefix_of(h)
@@ -1053,7 +1061,6 @@ proof fn lemma_heard_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         h[old.hist.len() as int] matches Ev::Recv { from, bytes, .. } && from == new.slots[c].addrs[p] && bytes.len() == len)),
         ({
             ||| path matches Some(p) && new.slots[c].addrs[p] == ev_peer(h[at])
-            ||| late(old.slots[c].q.tls.cfg, old.slots[c].q.tls.tp, old.slots[c].q.log, new.slots[c].q.log)
             ||| new.slots[c].q.h3s.conn.rx_log.len() == old.slots[c].q.h3s.conn.rx_log.len()
         }),
         stash_path(new.slots[c].q) is None || stash_path(new.slots[c].q) == stash_path(old.slots[c].q) || stash_path(new.slots[c].q) == path,
@@ -1211,7 +1218,49 @@ proof fn lemma_pump_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
     lemma_told_steps(q, Seq::empty(), 0, now, rnd, q2, ev, prog, arbitrary(), Seq::empty());
     lemma_pump_rx(q, now, rnd, q2, ev, prog);
     lemma_by_prefix(q.log, q2.log, quictls::api_spec::qs_heard::stashed(q), rnd.tls);
+    lemma_stash_from(h, cfg, old, u, new, w, w2, c);
+    if q.stash is None {
+        lemma_fed_silent(q.h3s.conn, q2.h3s.conn, 0);
+    }
     lemma_heard_amp(h, cfg, old, u, new, w, w2, c, at, draw_ix(old.hist), stash_path(q), 0);
+}
+
+/// The datagram kept came from the address of its path.
+#[verifier::spinoff_prover]
+proof fn lemma_stash_from(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        unit_at(h, cfg, old, u, new, w, w2),
+        old.hist == new.hist,
+        w.who.contains_key(c),
+    ensures
+        stash_path(old.slots[c].q) matches Some(p) ==> old.slots[c].addrs.contains_key(p) && old.slots[c].addrs[p] == ev_peer(
+            h[stash_ix(old.hist, w.owner, w.who[c], old.slots[c])],
+        ),
+{
+    let s = old.slots[c];
+    assert(stash_told(old.hist, w.owner, w.who[c], s) && new.hist.is_prefix_of(h)) by {
+        reveal(unit_at);
+        reveal(heard_ok);
+    }
+    lemma_stash_ix(old.hist, w.owner, w.who[c], s);
+    if s.q.stash is Some {
+        let at = stash_ix(old.hist, w.owner, w.who[c], s);
+        assert(kept_at(old.hist, w.owner, w.who[c], s, at));
+        assert(h[at] == old.hist[at]);
+    }
+}
+
+/// Without a datagram no packet is logged.
+proof fn lemma_fed_silent(a: SpecConn, b: SpecConn, n: nat)
+    requires
+        conn_fed(a, b, None, n),
+    ensures
+        b.rx_log.len() == a.rx_log.len(),
+{
+    reveal(conn_fed);
+    if b.rx_log.len() > a.rx_log.len() {
+        assert(None == Some(b.rx_log[a.rx_log.len() as int].path));
+    }
 }
 
 // ---- A connection made.
@@ -1249,6 +1298,7 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, 
     assert(rx_pkts(c0) =~= Seq::empty());
     assert(bare(frames_in(h, e)) =~= plain_frames(rx_pkts(c0)));
     crate::echo_told::lemma_echo_none(h, c0);
+    crate::opened_from::lemma_from_none(h, c0, m);
     assert(amp_told(h, o, j, n, e, q0, m)) by {
         reveal(amp_told);
         assert forall|p: PathId, i: int| 0 <= i < tr(c0.paths.paths, p).len() implies ev_at(h, e, c0.rx_log, p, #[trigger] tr(c0.paths.paths, p)[i], m) by {
@@ -1656,6 +1706,7 @@ proof fn lemma_moved_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_lives_head(run[i], drawn_to(run, units, i), r);
     lemma_run_unit(h, cfg, run, units, i);
     let v = lemma_told_moved(run[i], units[i], run[i + 1], r.0);
+    lemma_led_heard(h, cfg, run, units, i);
     reveal(step_of);
     reveal(unit_at);
     v
