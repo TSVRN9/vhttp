@@ -792,6 +792,7 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& begins_with(h, cfg)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j]) && close_last(ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_sealed(h, cfg, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> tokens_ok(h, cfg, #[trigger] ls[j]) && ids_drawn_for(h, ls[j])
     &&& owned_once(ls)
     &&& one_clock(h)
     &&& draws_apart(ls)

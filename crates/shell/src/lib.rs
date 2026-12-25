@@ -47,6 +47,7 @@ pub mod sealed;
 mod rfc9110;
 pub mod reads;
 pub mod requests;
+pub mod given;
 pub mod goaway;
 pub mod resets;
 pub mod said;

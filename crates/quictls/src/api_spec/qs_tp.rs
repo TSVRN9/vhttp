@@ -6,7 +6,9 @@ use super::qs_kp::*;
 use super::qs_step::*;
 use super::qs_view::*;
 #[cfg(verus_keep_ghost)]
-use crate::cids::initial_od;
+use crate::cids::{initial_od, lemma_accept_state, tp_token};
+#[cfg(verus_keep_ghost)]
+use crate::drawn::draws_of;
 use quic::aead::SpecKeyPair;
 use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
@@ -69,6 +71,39 @@ pub proof fn lemma_tp_names(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp:
     lemma_accept_tls(d, path, now, r, tp, q, ev, k, c, s1, s2);
     lemma_mid_ids(d, path, now, r, tp, q, ev, k, c, s1, s2);
     lemma_accept_ids(d, path, now, r.conn, tp, k, c);
+}
+
+/// The accepted connection's own parameters name the first ID of its draw as ours.
+#[verifier::spinoff_prover]
+proof fn lemma_accept_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
+    requires
+        accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
+    ensures
+        c.hs.local_tp@.initial_source_connection_id == Some(rand.subrange(0, 8)),
+{
+    reveal(accept_datagram_step);
+    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
+    assert(c.hs.local_tp == c0.hs.local_tp);
+}
+
+/// The connection ID that the parameters sent name as ours (RFC 9000 §7.3) is the first the connection issued, and the reset token beside it is that ID's.
+pub proof fn lemma_tp_first(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(q), ev),
+    ensures
+        draws_of(q).len() > 0,
+        rfc_transport_params(q.tls.tp, false) matches Ok(t) && t.initial_source_connection_id == Some(draws_of(q)[0]) && tp_token(
+            t,
+            r.conn.subrange(8, 24),
+        ),
+{
+    lemma_accept_state(d, path, now, r, tp, q, ev);
+    reveal(accepted_ok);
+    let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer| #[trigger]
+        accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2);
+    lemma_accept_tls(d, path, now, r, tp, q, ev, k, c, s1, s2);
+    lemma_mid_ids(d, path, now, r, tp, q, ev, k, c, s1, s2);
+    lemma_accept_first(d, path, now, r.conn, tp, k, c);
 }
 
 } // verus!
