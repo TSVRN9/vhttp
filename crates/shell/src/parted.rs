@@ -124,6 +124,42 @@ proof fn lemma_same_rest(a: Seq<u64>, b: Seq<u64>)
     lemma_same_first(a[0], goaway_frames(a.skip(1)), b[0], goaway_frames(b.skip(1)));
 }
 
+/// If the bytes of `b` begin with those of `a`, `b` begins with `a`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_first_goaways(a: Seq<u64>, b: Seq<u64>)
+    requires
+        varints(a),
+        varints(b),
+        goaway_frames(a).is_prefix_of(goaway_frames(b)),
+    ensures
+        a.is_prefix_of(b),
+    decreases a.len(),
+{
+    hide(spec_frame_bytes);
+    hide(rfc_frame_header);
+    if a.len() > 0 {
+        lemma_goaway_first(a);
+        lemma_goaway_head(a[0], goaway_frames(a.skip(1)));
+        assert(b.len() > 0);
+        lemma_goaway_first(b);
+        let (x, y) = (goaway_frames(a.skip(1)), goaway_frames(b.skip(1)));
+        let f = spec_frame_bytes(FRAME_GOAWAY, spec_varint(a[0]));
+        let z = goaway_frames(b).skip(goaway_frames(a).len() as int);
+        assert(goaway_frames(a) + z =~= goaway_frames(b)) by {
+            assert(goaway_frames(a) =~= goaway_frames(b).take(goaway_frames(a).len() as int));
+        }
+        assert(f + (x + z) =~= goaway_frames(a) + z);
+        lemma_same_first(a[0], x + z, b[0], y);
+        assert(x =~= y.take(x.len() as int));
+        lemma_first_goaways(a.skip(1), b.skip(1));
+        assert(a =~= b.take(a.len() as int)) by {
+            assert forall|i: int| 0 < i < a.len() implies a[i] == b[i] by {
+                assert(a.skip(1)[i - 1] == b.skip(1).take(a.len() - 1)[i - 1]);
+            }
+        }
+    }
+}
+
 /// The first frame's payload, read from the bytes.
 proof fn lemma_goaway_head(v: u64, rest: Seq<u8>)
     requires
@@ -235,6 +271,78 @@ proof fn lemma_parted_slot(h: Seq<Ev>, s: SpecServer, c: ConnId, l: Life)
             }
         }
     }
+}
+
+/// Life `l` wrote the GOAWAYs `g`, and nothing else after its SETTINGS, on our control stream.
+pub open spec fn wrote_these(l: Life, g: Seq<u64>) -> bool {
+    l.out.contains_key(3) && l.out[3] == ctrl_preamble() + goaway_frames(g) && varints(g)
+}
+
+/// What `l` wrote on our control stream is the start of what `m` did, which is GOAWAYs.
+pub open spec fn wrote_on(l: Life, m: Life) -> bool {
+    l.out.contains_key(3) ==> m.out.contains_key(3) && l.out[3].is_prefix_of(m.out[3]) && exists|g: Seq<u64>| #[trigger] wrote_these(m, g)
+}
+
+pub proof fn lemma_parted_wrote(h: Seq<Ev>, l: Life)
+    requires
+        parted(h, l),
+    ensures
+        wrote_on(l, l),
+{
+    reveal(parted);
+    if l.out.contains_key(3) {
+        let g = choose|gs: Seq<u64>| #[trigger] past_these(h, l, gs);
+        assert(wrote_these(l, g));
+    }
+}
+
+/// The GOAWAYs of a connection's HTTP/3 are what its life wrote.
+#[verifier::spinoff_prover]
+pub proof fn lemma_slot_wrote(s: SpecServer, c: ConnId, l: Life)
+    requires
+        slots_held(s),
+        slots_answered(s),
+        s.slots.contains_key(c),
+        l.out == out_of(s.slots[c].q),
+        s.slots[c].q.h3s.h3.v_goaways().len() > 0,
+    ensures
+        wrote_these(l, s.slots[c].q.h3s.h3.v_goaways()),
+{
+    let v = s.slots[c].q.h3s;
+    lemma_out_of(s.slots[c].q);
+    lemma_ctrl_varints(v.h3);
+    assert((v.emitted)(3) == v.h3.v_ctrl_bytes()) by {
+        reveal(conn_replied);
+        reveal(quic::api_spec::h3s_ensures::h3s_own_at);
+        assert(v.v_emitted(3) == (v.emitted)(3));
+    }
+    assert((v.emitted)(3).len() > 0 && (v.emitted)(3) == ctrl_preamble() + goaway_frames(v.h3.v_goaways())) by {
+        reveal(h3_ctrl_ok);
+    }
+    assert(l.out.contains_key(3));
+}
+
+/// A request that the last GOAWAY of `g` turns away is turned away by one of `m`'s.
+#[verifier::spinoff_prover]
+pub proof fn lemma_kept_out(l: Life, m: Life, g: Seq<u64>, id: u64)
+    requires
+        wrote_these(l, g),
+        wrote_on(l, m),
+        g.len() > 0,
+        g.last() <= id,
+    ensures
+        kept_out_by(m, id),
+{
+    let b = choose|b: Seq<u64>| #[trigger] wrote_these(m, b);
+    let p = ctrl_preamble();
+    assert(goaway_frames(g) =~= goaway_frames(b).take(goaway_frames(g).len() as int)) by {
+        assert((p + goaway_frames(g)).skip(p.len() as int) =~= goaway_frames(g));
+        assert((p + goaway_frames(b)).skip(p.len() as int) =~= goaway_frames(b));
+        assert((p + goaway_frames(b)).take((p + goaway_frames(g)).len() as int) =~= p + goaway_frames(b).take(goaway_frames(g).len() as int));
+    }
+    lemma_first_goaways(g, b);
+    assert(b[g.len() - 1] == g.last());
+    assert(m.out[3] == ctrl_preamble() + goaway_frames(b));
 }
 
 // =====================================================================================================================
@@ -381,7 +489,7 @@ pub proof fn lemma_filled_in(old: SpecServer, u: Unit, new: SpecServer, at: (int
     }
 }
 
-proof fn lemma_wrote_outs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_wrote_outs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -405,7 +513,7 @@ proof fn lemma_wrote_outs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// What the run says of the connections of a view.
-proof fn lemma_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < run.len(),
@@ -555,6 +663,7 @@ pub proof fn lemma_lift_goaways(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         0 <= j < ls.len(),
     ensures
         goaways_ok(h, ls[j]),
+        wrote_on(ls[j], ls[j]),
 {
     hide(server_ok_run);
     lemma_parted_upto(h, cfg, run, units, units.len() as int);
@@ -563,6 +672,7 @@ pub proof fn lemma_lift_goaways(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         reveal(all_parted);
     }
     lemma_goaways_life(h, ls[j]);
+    lemma_parted_wrote(h, ls[j]);
 }
 
 } // verus!

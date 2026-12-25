@@ -12,6 +12,8 @@ use h3::conn::critical;
 #[cfg(verus_keep_ghost)]
 use h3::conn::ctrl_preamble;
 #[cfg(verus_keep_ghost)]
+use h3::conn::spec_control::goaway_frames;
+#[cfg(verus_keep_ghost)]
 use h3::conn::spec_requests::no_internal;
 #[cfg(verus_keep_ghost)]
 use h3::request::rfc_request_stream;
@@ -804,32 +806,41 @@ pub open spec fn sent_since_ack(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> nat {
 //# not need to receive the remainder of the request, it MAY abort
 //# reading the request stream, send a complete response, and cleanly
 //# close the sending part of the stream.
-/// The server needs no more of request stream `id`: it answered, gave the stream up, or was asked to stop before anything of it was read
-/// (RFC 9114 §5.2).
-pub open spec fn unneeded(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+/// The server needs no more of request stream `id`: it answered, gave the stream up, or was asked to stop before anything of it was read and
+/// has a GOAWAY that turns it away (RFC 9114 §5.2).
+pub open spec fn unneeded(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
     ||| was_replied(a, id)
     ||| reset_by(frames_out(h, a), id) || stopped_by(frames_out(h, a), id)
-    ||| exists|n: int| 0 <= n <= a.len() && (last_tick(#[trigger] a.take(n)) matches Some(t) && stopped(h, t)) && h3_read(a.take(n), id).0 == 0
+    ||| kept_out_by(l, id) && exists|n: int| 0 <= n <= a.len() && (last_tick(#[trigger] a.take(n)) matches Some(t) && stopped(h, t)) && h3_read(
+        a.take(n),
+        id,
+    ).0 == 0
+}
+
+/// A GOAWAY on our control stream says that request `id` is not processed. (Of the bytes written, not sent: it may wait for the client's credit.)
+pub open spec fn kept_out_by(l: Life, id: u64) -> bool {
+    l.out.contains_key(3) && exists|gs: Seq<u64>, i: int| #![trigger goaway_frames(gs), gs[i]] l.out[3] == ctrl_preamble() + goaway_frames(gs)
+        && varints(gs) && 0 <= i < gs.len() && gs[i] <= id
 }
 
 /// The bytes of request stream `id` that HTTP/3 had read, and whether to its end, when it needed no more of it.
-pub open spec fn heeded(h: Seq<Ev>, a: Seq<Act>, id: u64) -> (nat, bool)
+pub open spec fn heeded(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> (nat, bool)
     decreases a.len(),
 {
     if a.len() == 0 {
         (0, false)
     } else {
         match a.last() {
-            Act::Read { id: i, n, fin } if i == id && !unneeded(h, a.drop_last(), id) => (n, fin),
-            _ => heeded(h, a.drop_last(), id),
+            Act::Read { id: i, n, fin } if i == id && !unneeded(h, l, a.drop_last(), id) => (n, fin),
+            _ => heeded(h, l, a.drop_last(), id),
         }
     }
 }
 
 /// Those bytes hold a connection error, and no head of a request that HTTP/3 answers itself (a CONNECT, or a scheme that is not served): behind
 /// such a head it needs nothing.
-pub open spec fn request_ends(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
-    let r = heeded(h, a, id);
+pub open spec fn request_ends(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
+    let r = heeded(h, l, a, id);
     let s = rfc_request_stream(bytes_in(frames_in(h, a), id).take(r.0 as int), r.1);
     s.1 is Some && s.1->0 is Connection && no_internal(s.0)
 }
@@ -838,7 +849,7 @@ pub open spec fn request_ends(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
 /// in those that the server still needed, and a critical stream's reset only if it cut the stream short.
 pub open spec fn app_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64) -> bool {
     ||| exists|id: u64| h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c) && (id % 4 == 0
-        ==> request_ends(h, a, id))
+        ==> request_ends(h, l, a, id))
     ||| c == h3::codes::H3_CLOSED_CRITICAL_STREAM && critical_ends(h, a)
 }
 
@@ -934,7 +945,7 @@ pub open spec fn uni_ends(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
 /// The bytes of a request stream that HTTP/3 had read by the acts `a` are in error, and so are those that it needed (`request_ends`).
 pub open spec fn req_ends(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
     exists|id: u64, c: u64| id % 4 == 0 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c) && request_ends(
-        h, a, id)
+        h, l, a, id)
 }
 
 /// D2: by the acts `a` the connection must end, for a packet refused, for a frame that breaks a rule, for what TLS or the client's

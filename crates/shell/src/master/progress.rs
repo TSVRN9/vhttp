@@ -73,14 +73,20 @@ pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     }
 }
 
-/// The packet just opened would have the connection on a path that it cannot use: it stays where it was, or goes on at an address that was
-/// validated.
+/// The packet just opened would have the connection on a path that it cannot use: it stays where it was; or, if it cannot use that one
+/// either (the packet retired the ID it had there, say), it goes on at an address that was validated.
 #[verifier::opaque]
 pub open spec fn path_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     let x = current_path(h, cfg, l, a);
+    let was = current_path(h, cfg, l, a.drop_last());
     &&& a.len() > 1 && a.last() is Opened && to != x
-    &&& to == current_path(h, cfg, l, a.drop_last()) || validated(h, a, to)
-    &&& no_id_for(h, a, x) || too_small(h, cfg, l, a, x)
+    &&& unusable(h, cfg, l, a, x)
+    &&& to == was || validated(h, a, to) && unusable(h, cfg, l, a, was)
+}
+
+/// The connection can send nothing of use to `x`.
+pub open spec fn unusable(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
+    no_id_for(h, a, x) || too_small(h, cfg, l, a, x)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
@@ -110,16 +116,23 @@ pub open spec fn without_id(h: Seq<Ev>, a: Seq<Act>, y: Addr) -> bool {
 //# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
 //# packets, except for those in PMTU probes or those containing
 //# CONNECTION_CLOSE frames, on the affected path.
-/// The path to `x` was found to carry no 1200 bytes: the client answered a challenge there, and one in a datagram of that size timed out, with
-/// none so large answered since.
+/// The path to `x` was found to carry no 1200 bytes: the client answered a challenge there, and one in a datagram of that size timed out.
+/// Not one that carried as much before: a challenge to the path a client left has no answer either (§9.3.3), and says nothing of its size.
 pub open spec fn too_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
-    validated(h, a, x) && exists|n: int| #[trigger] small_at(h, cfg, l, a, n, x)
+    validated(h, a, x) && !carried_full(h, a, x) && exists|n: int| #[trigger] small_at(h, cfg, l, a, n, x)
+}
+
+/// Datagrams of 1200 bytes went to `x`: the handshake was there (RFC 9000 §14.1), or a challenge in one was answered, and the path was not
+/// forgotten since.
+pub open spec fn carried_full(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    ||| exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x)
+    ||| exists|i: int| 0 <= i < a.len() && #[trigger] challenged(h, a, i, x, true) && ev_data(h[a[i]->Sent_at]).len() >= 1200
+        && forall|m: int| i < m < a.len() ==> #[trigger] a[m] != (Act::Dropped { to: x })
 }
 
 pub open spec fn small_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
     &&& 0 <= n < a.len() && challenged(h, a, n, x, false) && ev_data(h[a[n]->Sent_at]).len() >= 1200
     &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
-    &&& forall|i: int| n < i < a.len() && #[trigger] challenged(h, a, i, x, true) ==> ev_data(h[a[i]->Sent_at]).len() < 1200
 }
 
 /// The address validated last by the first `n` acts, of those not given up by the end of `a`.

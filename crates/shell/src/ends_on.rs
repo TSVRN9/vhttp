@@ -243,11 +243,12 @@ proof fn lemma_sent_end(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l
         l.acts[n] is Sent,
         exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
         must_end(h, cfg, l, l.acts.take(n)),
+        crate::parted::wrote_on(l, l),
     ensures
         only_closes(l.acts[n]->Sent_ps),
 {
     let (a, ps) = (l.acts.take(n), l.acts[n]->Sent_ps);
-    assert(exists|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q)) by {
+    assert((exists|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q)) && (!only_closes(ps) ==> crate::heeds::heeds(h, l, a))) by {
         reveal(grounded);
     }
     let q = choose|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q);
@@ -294,6 +295,7 @@ pub proof fn lemma_lift_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         reveal(lives_are);
     }
     crate::reasons::lemma_began(h, cfg, ls, j);
+    crate::parted::lemma_lift_goaways(h, cfg, run, units, ls, j);
     lemma_life_ends(h, cfg, o, j, l);
 }
 
@@ -302,6 +304,7 @@ pub proof fn lemma_lift_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 proof fn lemma_life_ends(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life)
     requires
         life_grounded(h, cfg, o, j, l),
+        crate::parted::wrote_on(l, l),
         l.acts.len() > 0,
         l.acts[0] is Opened || l.acts[0] is Refused,
         exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),

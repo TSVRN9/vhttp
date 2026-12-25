@@ -359,7 +359,7 @@ proof fn lemma_req_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> 
 {
     hide(rfc_h3_close);
     let (id, c) = choose|id: u64, c: u64| id % 4 == 0 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c)
-        && request_ends(h, a, id);
+        && request_ends(h, l, a, id);
     c
 }
 
@@ -480,7 +480,7 @@ pub proof fn lemma_request_goes_on_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<
         0 <= n < ls[k].acts.len(),
         id % 4 == 0 && h3_read(ls[k].acts.take(n), id).0 > 0,
         rfc_h3_close(h3_seen(h, ls[k], ls[k].acts.take(n)), id, h3_read(ls[k].acts.take(n), id).1, c),
-        request_ends(h, ls[k].acts.take(n), id),
+        request_ends(h, ls[k], ls[k].acts.take(n), id),
         ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && !(ps[m].frames[x] is ConnectionClose),
     ensures
         !accounts_proved(h, cfg, ls),

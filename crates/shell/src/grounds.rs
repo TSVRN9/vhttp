@@ -7,7 +7,7 @@ use vstd::prelude::*;
 use crate::aead_worn::{aead_so, lemma_aead_more};
 use crate::closed_h3::{out_in, apps_told, ended_so, lemma_apps_upto, lemma_ended_later, lemma_ended_till};
 use crate::closing_frame::*;
-use crate::heeds::{heeds, lemma_heeds_sends, lemma_opens_heed, opens_heed};
+use crate::heeds::{heeds, lemma_heeds_grows, lemma_heeds_sends, lemma_opens_heed, opens_heed};
 use crate::quiet_h3::{lemma_open_quiet, lemma_quiet_sends, quiet};
 use crate::credit::*;
 use crate::exact::*;
@@ -56,7 +56,7 @@ pub open spec fn ground(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8>, a: 
     &&& ended_so(h, a, q)
     &&& has_close(ps) ==> sent_log(q)[sents(a).len() as int] == ps && sents(a).len() < sent_log(q).len()
     // it was open when `ps` went out, unless that is its close
-    &&& !only_closes(ps) ==> clean(q) && quiet(q.log, a) && heeds(h, a)
+    &&& !only_closes(ps) ==> clean(q) && quiet(q.log, a)
     // a key update that came too early is no act (`kept`)
     &&& forall|i: int| 0 <= i < a.len() ==> !(#[trigger] a[i] matches Act::Refused { code, .. } && code == KEY_UPDATE_ERROR)
 }
@@ -73,7 +73,7 @@ pub open spec fn led_ok_by(a: Seq<Act>, q: SpecQuicServer) -> bool {
 #[verifier::opaque]
 pub open spec fn grounded(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life, i: int) -> bool {
     l.acts[i] matches Act::Sent { ps, .. } ==> exists|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, l.acts.take(i), ps, q) && early_so(h, cfg, l, l.acts.take(i), q)
-        && aead_so(h, o, j, l.acts.take(i), ps, q) && out_in(q, l)
+        && aead_so(h, o, j, l.acts.take(i), ps, q) && out_in(q, l) && (!only_closes(ps) ==> heeds(h, l, l.acts.take(i)))
 }
 
 /// If `q` refused a packet with KEY_UPDATE_ERROR, the packets that came by the acts `a` say why (RFC 9001 §6.2, §6.4).
@@ -238,14 +238,14 @@ proof fn lemma_ground_sent(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int
             reveal(acts_in);
         }
         lemma_ended_till(h, a, q, n, i);
-        assert(!only_closes(ps) ==> quiet(q.log, a.take(i)) && heeds(h, a.take(i))) by {
+        assert(!only_closes(ps) ==> quiet(q.log, a.take(i)) && heeds(h, l, a.take(i))) by {
             reveal(quiet_since);
             assert(sent_log(q)[sents(a.take(i)).len() as int] == ps);
             assert(a.take(i).take(n) =~= a.take(n));
             lemma_sents_grow(a.take(i), n);
             if !only_closes(ps) {
                 lemma_quiet_sends(q.log, a.take(i), a);
-                lemma_heeds_sends(h, a.take(i), a);
+                lemma_heeds_sends(h, l, a.take(i), a);
             }
         }
         assert(ground(h, cfg.chains, l.tp, a.take(i), ps, q)) by {
@@ -266,17 +266,17 @@ pub open spec fn just_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
     &&& shut_by(sents(l.acts), q.v_conn_spec())
     &&& ended_so(h, l.acts, q)
     &&& out_in(q, l)
-    &&& quiet_since(h, l.acts, q, sents(l.acts.take(n)).len() as int)
+    &&& quiet_since(h, l, q, sents(l.acts.take(n)).len() as int)
     &&& opened_none(frames_out(h, l.acts))
     &&& sends_from(l.acts, n)
     &&& clean_since(q, sents(l.acts.take(n)).len() as int)
 }
 
-/// Of the datagrams `q` sent, those from the `n`-th on are closes only, or its life `a` read no error on a unidirectional stream, and heeded none
+/// Of the datagrams `q` sent, those from the `n`-th on are closes only, or its life `l` read no error on a unidirectional stream, and heeded none
 /// on a request stream.
 #[verifier::opaque]
-pub open spec fn quiet_since(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, n: int) -> bool {
-    forall|i: int| n <= i < sent_log(q).len() && !only_closes(#[trigger] sent_log(q)[i]) ==> quiet(q.log, a) && heeds(h, a)
+pub open spec fn quiet_since(h: Seq<Ev>, l: Life, q: SpecQuicServer, n: int) -> bool {
+    forall|i: int| n <= i < sent_log(q).len() && !only_closes(#[trigger] sent_log(q)[i]) ==> quiet(q.log, l.acts) && heeds(h, l, l.acts)
 }
 
 /// The life before the transmit was `quiet` if its connection was open, and still is after it.
@@ -290,10 +290,10 @@ proof fn lemma_life_quiet(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new:
         opens_quiet(old, w),
         opens_heed(h, old, w),
         w.who.contains_key(c),
-        w.ls[w.who[c]].acts.is_prefix_of(m.acts),
+        life_grows(w.ls[w.who[c]], m),
         sends_from(m.acts, w.ls[w.who[c]].acts.len() as int),
     ensures
-        quiet_since(h, m.acts, new.slots[c].q, sents(m.acts.take(w.ls[w.who[c]].acts.len() as int)).len() as int),
+        quiet_since(h, m, new.slots[c].q, sents(m.acts.take(w.ls[w.who[c]].acts.len() as int)).len() as int),
 {
     let l = w.ls[w.who[c]];
     assert(led_ok(l, old.slots[c].q)) by {
@@ -309,7 +309,8 @@ proof fn lemma_life_quiet(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new:
         reveal(opens_quiet);
         lemma_quiet_sends(old.slots[c].q.log, l.acts, m.acts);
         reveal(opens_heed);
-        lemma_heeds_sends(h, l.acts, m.acts);
+        lemma_heeds_sends(h, l, l.acts, m.acts);
+        lemma_heeds_grows(h, l, m, m.acts);
     }
     reveal(quiet_since);
 }
@@ -499,6 +500,9 @@ proof fn lemma_ground_kept(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, o2: Ma
     lemma_early_as(h, cfg, l, m, l.acts.take(i));
     if let Act::Sent { ps, .. } = l.acts[i] {
         lemma_aead_more(h, o, o2, j, l.acts.take(i), ps);
+        if !only_closes(ps) {
+            lemma_heeds_grows(h, l, m, l.acts.take(i));
+        }
     }
     assert(l.acts[i] == m.acts[i]);
     assert(l.acts.take(i) =~= m.acts.take(i));

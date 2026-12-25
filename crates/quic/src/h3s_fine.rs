@@ -95,7 +95,7 @@ pub proof fn lemma_uni_fine(v: SpecH3Server, x: u64)
     }
 }
 
-/// What was read of request stream `x` of an open connection is no connection error, unless h3 rejects the stream, which it had not accepted.
+/// What was read of request stream `x` of an open connection is no connection error, unless h3 rejects the stream, which it had not accepted, by its last GOAWAY.
 #[verifier::spinoff_prover]
 pub proof fn lemma_req_fine(v: SpecH3Server, x: u64)
     requires
@@ -103,7 +103,8 @@ pub proof fn lemma_req_fine(v: SpecH3Server, x: u64)
         v.conn.v_phase_spec() is Open,
         x % 4 == 0,
     ensures
-        !req_bad(v.v_heard(x), h3s_read(v, x).1) || v.h3.v_goaways().len() > 0 && !crate::h3s_tops::h3s_accepted(v.h3, x),
+        !req_bad(v.v_heard(x), h3s_read(v, x).1) || v.h3.v_goaways().len() > 0 && x >= v.h3.v_goaways().last()
+            && !crate::h3s_tops::h3s_accepted(v.h3, x),
 {
     assert(heard_read(v, x)) by { reveal(h3s_heard_ok) }
     if v.conn.streams.streams is None {

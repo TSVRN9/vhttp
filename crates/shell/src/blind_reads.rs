@@ -27,13 +27,14 @@ proof fn lemma_late_same(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_unneeded_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
+proof fn lemma_unneeded_on(h: Seq<Ev>, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         strip(a) == strip(b),
         starts(a) && starts(b),
-        unneeded(h, a, id),
+        l.out == m.out,
+        unneeded(h, l, a, id),
     ensures
-        unneeded(h, b, id),
+        unneeded(h, m, b, id),
 {
     lemma_blind(h, a);
     lemma_blind(h, b);
@@ -47,31 +48,32 @@ proof fn lemma_unneeded_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
 }
 
 #[verifier::spinoff_prover]
-pub proof fn lemma_heeded_same(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
+pub proof fn lemma_heeded_same(h: Seq<Ev>, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         strip(a) == strip(b),
         starts(a) && starts(b),
+        l.out == m.out,
     ensures
-        heeded(h, a, id) == heeded(h, b, id),
+        heeded(h, l, a, id) == heeded(h, m, b, id),
     decreases a.len() + b.len(),
 {
     lemma_strip_len(a);
     lemma_strip_len(b);
     if a.len() > 0 && is_rec(a.last()) {
-        lemma_heeded_same(h, a.drop_last(), b, id);
+        lemma_heeded_same(h, l, m, a.drop_last(), b, id);
     } else if b.len() > 0 && is_rec(b.last()) {
-        lemma_heeded_same(h, a, b.drop_last(), id);
+        lemma_heeded_same(h, l, m, a, b.drop_last(), id);
     } else if a.len() > 0 && b.len() > 0 {
         let (c, d) = (a.drop_last(), b.drop_last());
         assert(strip(a).drop_last() =~= strip(c));
         assert(strip(b).drop_last() =~= strip(d));
         assert(blank(a.last()) == strip(a).last() && blank(b.last()) == strip(b).last());
-        lemma_heeded_same(h, c, d, id);
-        if unneeded(h, c, id) {
-            lemma_unneeded_on(h, c, d, id);
+        lemma_heeded_same(h, l, m, c, d, id);
+        if unneeded(h, l, c, id) {
+            lemma_unneeded_on(h, l, m, c, d, id);
         }
-        if unneeded(h, d, id) {
-            lemma_unneeded_on(h, d, c, id);
+        if unneeded(h, m, d, id) {
+            lemma_unneeded_on(h, m, l, d, c, id);
         }
     }
 }

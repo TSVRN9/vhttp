@@ -337,7 +337,7 @@ pub proof fn lemma_moves_to_small_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     requires
         a.len() > 1 && a.last() is Opened,
         current_path(h, cfg, l, a) == x && current_path(h, cfg, l, a.drop_last()) == to && to != x,
-        validated(h, a, x) && small_at(h, cfg, l, a, n, x),
+        validated(h, a, x) && !carried_full(h, a, x) && small_at(h, cfg, l, a, n, x),
     ensures
         act_ok(h, cfg, l, a, Act::Path { to }),
 {
@@ -378,6 +378,34 @@ proof fn lemma_path_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: 
 {
 }
 
+/// The breach: a packet came from an address that the connection has no ID for, and it does not stay on its path, which it can use, but goes to
+/// one that the client left.
+pub proof fn lemma_goes_astray_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        a.len() > 0,
+        to != current_path(h, cfg, l, a.drop_last()),
+        !unusable(h, cfg, l, a, current_path(h, cfg, l, a.drop_last())),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    reveal(path_ok);
+    lemma_path_must(h, cfg, l, a, to);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
+//# In response to an apparent migration, endpoints MUST validate the
+//# previously active path using a PATH_CHALLENGE frame.
+/// No proof that a path is too small: the challenge to it found nobody, as the client had left. Act `i` opened a packet of the handshake from there.
+pub proof fn lemma_left_is_small_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, i: int)
+    requires
+        0 <= i < a.len(),
+        a[i] matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x,
+    ensures
+        !too_small(h, cfg, l, a, x),
+{
+    assert(carried_full(h, a, x));
+}
+
 /// A connection goes to another path when a packet opened, and at no other moment.
 pub proof fn lemma_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
@@ -405,35 +433,35 @@ pub proof fn lemma_junk_after_reply_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         a.len() > 0 && a.last() == (Act::Read { id, n, fin }),
         id % 4 == 0 && n > 0 && was_replied(a.drop_last(), id),
         rfc_h3_close(h3_seen(h, l, a), id, fin, c),
-        !request_ends(h, a.drop_last(), id),
+        !request_ends(h, l, a.drop_last(), id),
         forall|y: u64, d: u64| y != id ==> !#[trigger] rfc_h3_close(h3_seen(h, l, a), y, h3_read(a, y).1, d),
         !must_end(h, cfg, l, a) && forall|d: u64| !#[trigger] critical_closed(h, a, d),
     ensures
         !must_close(h, cfg, l, a),
         broken(h, cfg, l, a, true, c),
 {
-    lemma_heeded_after(h, a, id);
+    lemma_heeded_after(h, l, a, id);
     lemma_one_in_error(h, cfg, l, a, id);
     lemma_may_name(h, cfg, l, a, id, c);
 }
 
 /// What came once the request was not needed changes nothing of it.
-proof fn lemma_heeded_after(h: Seq<Ev>, a: Seq<Act>, id: u64)
+proof fn lemma_heeded_after(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64)
     requires
         a.len() > 0 && a.last() is Read && a.last()->Read_id == id,
         was_replied(a.drop_last(), id),
     ensures
-        request_ends(h, a, id) == request_ends(h, a.drop_last(), id),
+        request_ends(h, l, a, id) == request_ends(h, l, a.drop_last(), id),
         h3_read(a, id) == (a.last()->Read_n, a.last()->Read_fin),
 {
-    assert(unneeded(h, a.drop_last(), id));
+    assert(unneeded(h, l, a.drop_last(), id));
     assert(frames_in(h, a) =~= frames_in(h, a.drop_last()));
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_no_app_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
-        id % 4 == 0 && !request_ends(h, a, id),
+        id % 4 == 0 && !request_ends(h, l, a, id),
         forall|y: u64, d: u64| y != id ==> !#[trigger] rfc_h3_close(h3_seen(h, l, a), y, h3_read(a, y).1, d),
         !critical_ends(h, a),
     ensures
@@ -444,7 +472,7 @@ proof fn lemma_no_app_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id:
 
 proof fn lemma_one_in_error(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
-        id % 4 == 0 && !request_ends(h, a, id),
+        id % 4 == 0 && !request_ends(h, l, a, id),
         forall|y: u64, d: u64| y != id ==> !#[trigger] rfc_h3_close(h3_seen(h, l, a), y, h3_read(a, y).1, d),
         !must_end(h, cfg, l, a) && forall|d: u64| !#[trigger] critical_closed(h, a, d),
     ensures
@@ -471,7 +499,7 @@ proof fn lemma_may_name(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u
 pub proof fn lemma_junk_before_reply_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, fin: bool, c: u64, d: u64)
     requires
         a.len() > 0 && a.last() == (Act::Read { id, n, fin }),
-        id % 4 == 0 && n > 0 && !unneeded(h, a.drop_last(), id),
+        id % 4 == 0 && n > 0 && !unneeded(h, l, a.drop_last(), id),
         rfc_request_stream(read_bytes(h, a, id), fin).1 == Some(ReqError::Connection(c)),
         no_internal(rfc_request_stream(read_bytes(h, a, id), fin).0),
         !closed_by_them(h, a) && !broken(h, cfg, l, a, true, d),
@@ -486,22 +514,22 @@ pub proof fn lemma_junk_before_reply_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 
 proof fn lemma_junk_heeded(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64, c: u64)
     requires
-        a.len() > 0 && a.last() is Read && a.last()->Read_id == id && id % 4 == 0 && !unneeded(h, a.drop_last(), id),
+        a.len() > 0 && a.last() is Read && a.last()->Read_id == id && id % 4 == 0 && !unneeded(h, l, a.drop_last(), id),
         rfc_request_stream(read_bytes(h, a, id), a.last()->Read_fin).1 == Some(ReqError::Connection(c)),
         no_internal(rfc_request_stream(read_bytes(h, a, id), a.last()->Read_fin).0),
     ensures
-        request_ends(h, a, id),
+        request_ends(h, l, a, id),
         h3_read(a, id) == (a.last()->Read_n, a.last()->Read_fin),
         rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c),
 {
-    assert(heeded(h, a, id) == h3_read(a, id));
+    assert(heeded(h, l, a, id) == h3_read(a, id));
     assert(read_ids(a).contains(id));
     assert(h3_seen(h, l, a).req[id] == read_bytes(h, a, id));
 }
 
 proof fn lemma_app_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, c: u64)
     requires
-        request_ends(h, a, id) && h3_read(a, id).0 > 0 && rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c),
+        request_ends(h, l, a, id) && h3_read(a, id).0 > 0 && rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c),
     ensures
         must_close(h, cfg, l, a),
 {
@@ -513,6 +541,21 @@ proof fn lemma_no_reason(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: u
         must_close(h, cfg, l, a) && !closed_by_them(h, a) && !broken(h, cfg, l, a, true, d),
     ensures
         !reason_ok(h, cfg, l, a, true, d),
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
+//# The GOAWAY
+//# frame contains an identifier that indicates to the receiver the range
+//# of requests or pushes that were or might be processed in this
+//# connection.
+/// The breach: the operator asked the server to stop, but none of its GOAWAYs turns request `id` away. It is needed like any other.
+pub proof fn lemma_stop_needs_none_rejects(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64)
+    requires
+        !kept_out_by(l, id) && !was_replied(a, id),
+        !reset_by(frames_out(h, a), id) && !stopped_by(frames_out(h, a), id),
+    ensures
+        !unneeded(h, l, a, id),
 {
 }
 
