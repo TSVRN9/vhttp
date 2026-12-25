@@ -53,6 +53,9 @@ pub mod ld_heard;
 /// What one ACK frame makes of loss recovery's state.
 #[cfg(verus_keep_ghost)]
 pub mod ld_told;
+/// What loss recovery's timers read, said of the packets in flight.
+#[cfg(verus_keep_ghost)]
+pub mod ld_last;
 #[cfg(verus_keep_ghost)]
 pub mod ld_named;
 #[cfg(verus_keep_ghost)]
