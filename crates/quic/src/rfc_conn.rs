@@ -1740,7 +1740,7 @@ proof fn lemma_tied_others(p: Ends, a: Seq<SpecFrame>, t: crate::streams::Stream
 }
 
 /// The next packet numbers a frame is judged by are the view's.
-proof fn lemma_rxq_pns(v: SpecConn)
+pub proof fn lemma_rxq_pns(v: SpecConn)
     ensures
         forall|k: PacketKind| #[trigger] rxq_of(v).next_pn(k) == v.v_sent(k).next_pn_spec(),
 {

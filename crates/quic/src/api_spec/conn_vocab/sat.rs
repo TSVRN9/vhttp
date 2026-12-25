@@ -735,6 +735,8 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         reveal(crate::api::recovery::burst_ok);
         crate::api_spec::ld_run::lemma_sat_ld();
         crate::api_spec::ld_run::lemma_sat_ldg();
+        crate::api_spec::ld_told::lemma_sat_told(z);
+        crate::api_spec::ld_told::lemma_sat_told(zc);
     }
     lemma_sat_timers(z, zc, tp, tp_peer);
     lemma_sat_tls(z, zc, tp, tp_peer);
@@ -1224,6 +1226,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         // RFC 9002 §7.7: one packet sent at most, so the allowance has room.
         z.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v),
         crate::conn::conn_ld_ok(z),
+        crate::api_spec::ld_told::sat_run(z.ld),
         // A Closed witness still has a space or its streams (RFC 9000 §10.2, `conn_left_ok`).
         z.lc.lc.phase_spec() is Closed ==> z.live.live_i || z.streams.streams is Some,
         crate::rfc_conn::conn_tied(z),
@@ -1236,6 +1239,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     reveal(crate::conn::conn_left_ok);
     reveal(crate::api::recovery::burst_ok);
     super::trans::lemma_v_pto_pos(z);
+    crate::api_spec::ld_told::lemma_sat_told(z);
     crate::conn::lemma_cids_inv_polled(z);
     lemma_sat_crypto(z);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_sent(z, PacketKind::OneRtt);
