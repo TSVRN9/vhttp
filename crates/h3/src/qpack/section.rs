@@ -13,6 +13,8 @@
 // Spec-only uses, erased by a plain `cargo build`.
 #[cfg(verus_keep_ghost)]
 use crate::ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{lemma_sized, sized};
 #[allow(unused_imports)]
 use super::field_section::*;
 #[allow(unused_imports)]
@@ -1032,6 +1034,7 @@ impl Section {
             old(bud).n() >= arena_cost(old(self).arena@.len(), old(self).arena@.len() + 1),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self).wf(),
             final(self)@ == old(self)@,
             final(self).arena@ == old(self).arena@.push(c),
@@ -1041,6 +1044,9 @@ impl Section {
         let ghost f0 = self@;
         proof {
             lemma_ask_sizes();
+            if sized() {
+                lemma_sized();
+            }
             lemma_view_push_arena(self.arena@, self.recs@, c);
         }
         self.arena.push_b(c, Tracked(bud));
@@ -1077,6 +1083,7 @@ impl Section {
             old(bud).n() >= 4 + CHUNK + MAX_CHUNKS,
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self).wf(),
             final(self)@ == old(self)@.push(x),
             final(self).arena@ == old(self).arena@,
@@ -1102,6 +1109,12 @@ impl Section {
             }
             lemma_push_rec(a, r0, rec, x);
             lemma_ask_sizes();
+            if sized() {
+                lemma_sized();
+            }
+            let (so, st) = (CHUNKS_SLOT_BYTES as nat, LINE_REC_BYTES as nat);
+            assert(recs_bytes(r0.len()) == byteq::chunks::chunks_ask(r0.len(), so, st));
+            assert(recs_bytes(r0.len() + 1) == byteq::chunks::chunks_ask(r0.len() + 1, so, st));
         }
         self.recs.push_w_b(rec, Tracked(bud));
         self.cl = cl;

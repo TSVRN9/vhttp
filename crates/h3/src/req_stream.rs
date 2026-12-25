@@ -6,6 +6,8 @@
 //! and `SecTrailers`). The result is `rfc_request_stream` of everything received, exactly as `RequestStream` (9b5).
 #[cfg(verus_keep_ghost)]
 use crate::ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{lemma_sized, sized};
 use crate::codes::*;
 use crate::frame::*;
 use crate::head::*;
@@ -83,6 +85,7 @@ pub trait HeadDec: Sized {
             old(bud).n() >= c_hd_byte() * c@.len() + c_hd_call(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self).wf(),
             final(self).q() == old(self).q() + c@,
             old(bud).n() - final(bud).n() <= c_hd_byte() * c@.len() + c_hd_call(),
