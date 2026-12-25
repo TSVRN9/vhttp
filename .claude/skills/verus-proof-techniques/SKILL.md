@@ -261,3 +261,8 @@ datagram over a free `k: SpecKeyPair`, the lemmas over it, and the derived key o
 
 **A witness run with one more ending: acts that move no fold.** When: a run written out by number (`critic/get/run.rs`) needs a longer end. Move: a predicate for "the longer list is the shorter one and then acts of these quiet kinds", one
 recursion per fold over it, and the old lemmas at the old index. One predicate for each question the old flag answered (`closes`, `lossy`, `ends`), not a new `&&` at every use. `critic/get/lost.rs`: W3 by 55 lemmas, no second run.
+
+**A property of every packet of a run: per packet, then an induction over any list.** `shell::critic::get::state::lemma_sent_no_close` (no datagram sent holds a close) took 1.0M on seed 0 and ran out on seeds 1 and 2 in the whole crate: it
+unfolded sixteen acts, their packets and `frames_of` in one query. Now `mute(p)` for one packet, `lemma_mute` over any list, and the run's packets named by `o_hello ..` and hidden: 1.2M on five seeds. A low count on seed 0 is no
+sign that a seed holds. All five seeds of one new module take three minutes, against an hour for the crate: in `crates/CRATE`, `cargo clean -p CRATE`, then `cargo verus focus $(scripts/verus-features.sh CRATE) -- --rlimit 4 --no-cheating
+--smt-option smt.random_seed=$i --verify-module MOD --output-json --time-expanded`, with a target directory of its own. Do it before the long run.
