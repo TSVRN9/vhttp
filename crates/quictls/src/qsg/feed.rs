@@ -1663,6 +1663,59 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         data
     }
 
+    /// `feed`'s second half: the bytes read, `data`, to TLS. `v0` is the server before the read (split for the rlimit).
+    #[verifier::spinoff_prover]
+    fn feed_given(&mut self, l: Level, data: &CapVec<u8>, now: u64, r: &Rand, was: bool, Ghost(v0): Ghost<SpecQuicServer>,
+        Ghost(max): Ghost<nat>, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
+        requires
+            old(self).s.wf(),
+            old(self).tls.wf(),
+            data.wf(),
+            feed_read_post(v0, old(self).view(), l, max, data@),
+            cids_kept(v0.h3s.conn, old(self).view().h3s.conn),
+            old(self).view().tls == v0.tls,
+            told_upto(old(self).view(), l, data@, answers(old(self).view().log).len() as int),
+            qsg_owed_ok(old(self).view(), l, data@),
+            level_rank(l) >= level_rank(old(self).view().level),
+            on_level(old(self).view(), l),
+            was ==> l is OneRtt,
+            !was ==> !old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
+            0 < data@.len() <= MAX_FEED,
+            old(self).view().h3s.conn.v_phase_spec() is Open,
+            old(b).n() >= x_feed_tls(l, data@.len() as nat),
+        ensures
+            final(self).view().tls.cfg == v0.tls.cfg,
+            final(self).s.wf(),
+            final(self).tls.wf(),
+            final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+            qsg_core_ok(final(self).view()),
+            final(self).view() == (SpecQuicServer {
+                h3s: h3s_moved(v0.h3s, final(self).view().h3s),
+                tls: final(self).view().tls,
+                keys: final(self).view().keys, kp: final(self).view().kp, sec: final(self).view().sec,
+                level: final(self).view().level,
+                init_end: final(self).view().init_end,
+                fed_i: final(self).view().fed_i,
+                fed_h: final(self).view().fed_h,
+                init_rx: final(self).view().init_rx,
+                log: final(self).view().log,
+                ..v0
+            }),
+            ended_ok(v0) ==> ended_ok(final(self).view()),
+            qs_ensures_feed(v0, final(self).view(), l, now, qs_rand(*r), was, max, ok, old(self).view(), data@),
+            kp_step(v0, final(self).view()),
+            kp_ok(v0) ==> tls_told(v0, final(self).view()),
+            old(b).n() - final(b).n() <= x_feed_tls(l, data@.len() as nat),
+    {
+        let ghost w = self.view();
+        let ok = self.feed_tls(l, data, now, r, was, Tracked(b));
+        proof {
+            lemma_feed_some(v0, w, self.view(), l, now, qs_rand(*r), was, max, data@, ok);
+        }
+        ok
+    }
+
     /// At most `max` of level `l`'s in-order CRYPTO bytes to TLS (`feed_read`, then `feed_tls`), and the witness of
     /// its acceptance clause: the server after the read and the bytes read.
     #[verifier::spinoff_prover]
@@ -1717,10 +1770,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_feed_tls_le(l, data@.len() as nat, max as nat);
             lemma_read_on(v0, w, l, max as nat, data@);
         }
-        let ok = self.feed_tls(l, &data, now, r, was, Tracked(b));
-        proof {
-            lemma_feed_some(v0, w, self.view(), l, now, qs_rand(*r), was, max as nat, data@, ok);
-        }
+        let ok = self.feed_given(l, &data, now, r, was, Ghost(v0), Ghost(max as nat), Tracked(b));
         (ok, Ghost((w, data@)))
     }
 }
