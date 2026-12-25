@@ -152,7 +152,7 @@ proof fn lemma_open_later(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, kp: Optio
         kp_later(kp, l, rx_of_kp(c, keys, kp, f, nn, d, now).1, l),
 {
     lemma_ext_refl(l);
-    crate::qsg::kp::lemma_rx_moved(d, rx_keys(keys, c.v_live(PacketKind::OneRtt)), kp, f, largest3(c), nn, now, c.v_pto_spec());
+    crate::qsg::kp::lemma_rx_moved(d, rx_keys(keys, quic::api_spec::pipe_step::opens_1rtt(c)), kp, f, largest3(c), nn, now, c.v_pto_spec());
 }
 
 /// After what came before, a step that opens and seals nothing.

@@ -232,14 +232,13 @@ pub proof fn lemma_shapeless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
     }
 }
 
-/// Packet `m` of datagram `i` of a life whose datagrams are sealed, one that holds more than a close.
+/// Packet `m` of datagram `i` of a life whose datagrams are sealed.
 #[verifier::spinoff_prover]
-proof fn lemma_sealed_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: int, x: int, y: int)
+proof fn lemma_sealed_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: int)
     requires
         dgrams_sealed(h, cfg, l),
         0 <= i < l.acts.len(),
-        l.acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len() && 0 <= x < ps.len() && 0 <= y
-            < ps[x].frames.len() && !(ps[x].frames[y] is ConnectionClose),
+        l.acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len(),
     ensures
         gen_led(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m], l.acts[i]->Sent_gens[m]),
 {
@@ -251,29 +250,27 @@ proof fn lemma_sealed_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: int, 
     }
 }
 
-/// A 1-RTT packet under keys older than the last used, or two generations on (RFC 9001 §6.1, §6.4).
-pub proof fn lemma_other_generation_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int, x: int, y: int)
+/// A 1-RTT packet, a close too, under keys older than the last used, or two generations on (RFC 9001 §6.1, §6.4).
+pub proof fn lemma_other_generation_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int)
     requires
         0 <= j < ls.len(),
         0 <= i < ls[j].acts.len(),
-        ls[j].acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len() && ps[m].kind is OneRtt && 0
-            <= x < ps.len() && 0 <= y < ps[x].frames.len() && !(ps[x].frames[y] is ConnectionClose) && (gens[m] < gen_used(ls[j].acts.take(i))
+        ls[j].acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len() && ps[m].kind is OneRtt && (gens[m] < gen_used(ls[j].acts.take(i))
             || gens[m] > gen_used(ls[j].acts.take(i)) + 1),
     ensures
         !accounts_proved(h, cfg, ls),
 {
     if dgrams_sealed(h, cfg, ls[j]) {
-        lemma_sealed_led(h, cfg, ls[j], i, m, x, y);
+        lemma_sealed_led(h, cfg, ls[j], i, m);
     }
 }
 
 /// An update of ours before the handshake is complete, or with nothing sent since the last one, when the client began none (RFC 9001 §6.1).
-pub proof fn lemma_early_update_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int, x: int, y: int)
+pub proof fn lemma_early_update_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int)
     requires
         0 <= j < ls.len(),
         0 <= i < ls[j].acts.len(),
-        ls[j].acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len() && ps[m].kind is OneRtt && 0
-            <= x < ps.len() && 0 <= y < ps[x].frames.len() && !(ps[x].frames[y] is ConnectionClose) && gens[m] == gen_used(ls[j].acts.take(i)) + 1
+        ls[j].acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len() && ps[m].kind is OneRtt && gens[m] == gen_used(ls[j].acts.take(i)) + 1
             && (forall|b: int, off: nat, seen: nat| !#[trigger] authentic(h, cfg, ls[j], ls[j].acts.take(i), b, off, seen, gens[m])),
         !hs_complete(h, cfg, ls[j], ls[j].acts.take(i)) || forall|k: int| 0 <= k < i && (#[trigger] ls[j].acts.take(i)[k]) is Sent ==> !has_gen(
             ls[j].acts.take(i)[k],
@@ -283,7 +280,7 @@ pub proof fn lemma_early_update_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
         !accounts_proved(h, cfg, ls),
 {
     if dgrams_sealed(h, cfg, ls[j]) {
-        lemma_sealed_led(h, cfg, ls[j], i, m, x, y);
+        lemma_sealed_led(h, cfg, ls[j], i, m);
     }
 }
 

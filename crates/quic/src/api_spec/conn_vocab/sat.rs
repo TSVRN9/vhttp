@@ -1959,17 +1959,16 @@ proof fn lemma_sat_open_done(w: SatOpen, p: SatOpenParts)
 }
 
 /// The completion with `h3`.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_done_h3(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_step_on_handshake_complete(w.zy, w.zo, sat_h3(), 0, sat_rand()),
 {
+    hide(crate::conn::conn_ld_completed);
     lemma_sat_only_path0(w.zp);
-    reveal(crate::api::recovery::burst_ok);
-    crate::api::recovery::lemma_sat_rec_chain();
-    reveal(crate::conn::conn_rec_kept);
-    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_done_rec(w, p);
     crate::conn::lemma_cids_inv_polled(w.zy);
     lemma_sat_crypto(w.zy);
     super::unfold::lemma_unfold_v_done_state(w.zy);
@@ -1977,11 +1976,29 @@ proof fn lemma_sat_open_done_h3(w: SatOpen, p: SatOpenParts)
     super::unfold::lemma_unfold_v_done_state(w.zo);
     lemma_sat_refl(w.zy, p.s0);
     assert(sat_h2()[1] != sat_h3()[1]);
+}
+
+/// What it did to recovery (split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_done_rec(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        !w.zy.v_live(PacketKind::OneRtt) && w.zo.v_live(PacketKind::OneRtt) ==> crate::api::recovery::rec_completed(
+            w.zy.rs->0, w.zo.rs->0, w.zy.v_live(PacketKind::Initial), w.zy.v_live(PacketKind::Handshake)),
+        crate::conn::conn_rec_kept(w.zy, w.zo),
+        crate::conn::conn_ld_completed(w.zy, w.zo),
+{
+    reveal(crate::api::recovery::burst_ok);
+    crate::api::recovery::lemma_sat_rec_chain();
+    reveal(crate::conn::conn_rec_kept);
+    crate::api_spec::ld_run::lemma_sat_ld();
     assert(crate::conn::ld_drops(sat_ld1(), sat_ldi(), PacketKind::Initial, true));
     assert(crate::conn::ld_drops(sat_ldi(), sat_ld2(), PacketKind::Handshake, true));
 }
 
 /// The completion with another protocol, which closes.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_done_h2(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -2625,18 +2642,34 @@ proof fn lemma_sat_open_reset(w: SatOpen, p: SatOpenParts)
     ensures
         conn_step_stream_reset(w.zw, w.zt, 0, 0),
 {
-    reveal(crate::api::recovery::burst_ok);
-    lemma_sat_open_limits(w, p);
     lemma_sat_crypto(w.zs);
     crate::conn::lemma_rec_kept_same(w.zw, w.zt);
     crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_reset_s(w, p);
+    let eb = p.evb;
+    assert(ev_pushed(eb, eb) =~= Seq::<SpecStreamEvent>::empty());
+    assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
+}
+
+/// `lemma_sat_open_reset`'s streams (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_reset_s(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        crate::conn::conn_peer_step_by(w.zw, w.zt, None, Some(0u64)),
+        crate::conn::conn_hist_step(w.zw, w.zt, ISet::empty(), None),
+        crate::conn::conn_judges_kept(w.zw, w.zt),
+        crate::conn::conn_reset_queued(w.zw, w.zt, 0, 0),
+        crate::conn::conn_reset_recorded(w.zw, w.zt, 0, 0),
+{
+    lemma_sat_open_limits(w, p);
     let eb = p.evb;
     assert(ev_pushed(eb, eb) =~= Seq::<SpecStreamEvent>::empty());
     assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
     lemma_peer_app(p.s4, p.s5, None, Some(0), None);
 }
 
-#[verifier::spinoff_prover]
 #[verifier::spinoff_prover]
 proof fn lemma_sat_open_stop(w: SatOpen, p: SatOpenParts)
     requires

@@ -141,11 +141,15 @@ pub proof fn lemma_quiet_moved(c: SpecConn, o: SpecConn, packets: Seq<SpecPlain>
     lemma_unfold_v_phase_spec(c);
     lemma_unfold_v_recv(c, PacketKind::Handshake);
     lemma_unfold_v_recv(o, PacketKind::Handshake);
-    if sends(c) && o.spaces.recv_h.received_pns() == Set::<u64>::empty() && keys[1] is None {
+    crate::api_spec::qs_keyed::lemma_live3(c);
+    crate::api_spec::qs_keyed::lemma_live3(o);
+    if keys[1] is None {
         assert forall|i: int| 0 <= i < packets.len() implies !((#[trigger] packets[i]).kind is Handshake) by {
             assert(keys[space_idx(packets[i].kind)] is Some);
         }
-        assert(c.spaces.recv_h.received_pns() =~= Set::<u64>::empty());
+        if sends(c) && o.spaces.recv_h.received_pns() == Set::<u64>::empty() {
+            assert(c.spaces.recv_h.received_pns() =~= Set::<u64>::empty());
+        }
     }
 }
 
@@ -178,7 +182,7 @@ pub proof fn lemma_pipe_step(
     hide(rfc_open_datagram_kp);
     lemma_unfold_v_client_scid_spec(c2);
     lemma_unfold_v_client_scid_spec(c0);
-    let ks = rx_keys(keys, c0.v_live(PacketKind::OneRtt));
+    let ks = rx_keys(keys, quic::api_spec::pipe_step::opens_1rtt(c0));
     let rx = rx_of_kp(c0, keys, kp, f, nn, d, now).0;
     let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2);
     lemma_open_datagram_kp_crypto(d, ks, kp, f, largest3(c0), nn, now, c0.v_pto_spec());
@@ -232,7 +236,7 @@ pub proof fn lemma_refeed_pipe(
     reveal(conn_rec_kept);
     lemma_kept_g_refl(c, dgram_g(d));
     let k1 = seq![None, None, keys[2]];
-    let ks = rx_keys(k1, c.v_live(PacketKind::OneRtt));
+    let ks = rx_keys(k1, quic::api_spec::pipe_step::opens_1rtt(c));
     let rx = rx_of_kp(c, k1, kp, f, nn, d, now).0;
     lemma_open_datagram_kp_crypto(d, ks, kp, f, largest3(c), nn, now, c.v_pto_spec());
     lemma_open_datagram_kp_load(d, ks, kp, f, largest3(c), nn, now, c.v_pto_spec());

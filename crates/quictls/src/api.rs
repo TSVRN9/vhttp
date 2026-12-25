@@ -670,7 +670,7 @@ pub open spec fn sat_log() -> Seq<TlsCall> {
 pub open spec fn sat_tls_ok(c: SpecConn, t: SpecTls) -> bool {
     &&& c.v_phase_spec() is Open ==> (c.v_live(PacketKind::OneRtt) <==> t.hs.phase is Complete)
     &&& crate::api_spec::qs_link::taken_same(c, sat_log())
-    &&& crate::api_spec::qs_keyed::sends(c) ==> !c.v_live(PacketKind::Initial) && c.v_recv(PacketKind::Handshake).received_pns() == Set::<
+    &&& crate::api_spec::qs_keyed::sends(c) ==> !c.v_live(PacketKind::Initial) && !c.v_live(PacketKind::Handshake) && c.v_recv(PacketKind::Handshake).received_pns() == Set::<
         u64,
     >::empty()
     // No call of TLS is in the log, so it is at its start.
@@ -881,7 +881,7 @@ proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: Path
     let c0 = h0.conn;
     let o = rx_of_kp(c0, keys, None, 0, nn, d, now);
     lemma_rx_kp_none(c0, keys, 0, nn, d, now);
-    crate::qsg::kp::lemma_rx_moved(d, quic::pipeline::rx_keys(keys, c0.v_live(PacketKind::OneRtt)), None, 0,
+    crate::qsg::kp::lemma_rx_moved(d, quic::pipeline::rx_keys(keys, quic::api_spec::pipe_step::opens_1rtt(c0)), None, 0,
         quic::api_spec::pipe_step::largest3(c0), nn, now, c0.v_pto_spec());
     reveal(h3s_step_receive);
     lemma_pipe_rx(c0, keys, d, path, now, rand, h1.conn);

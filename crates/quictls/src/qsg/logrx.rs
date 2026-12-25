@@ -588,6 +588,17 @@ proof fn lemma_rx_ready(v: SpecQuicServer)
     reveal(qsg_done_ok);
 }
 
+/// Without 1-RTT keys to open with, the key phase stays: so for a connection that is over (`opens_1rtt`).
+proof fn lemma_shut_led(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, kp2: Option<SpecKeyPhase>)
+    requires
+        walked(d, ks, v.kp, largest3(v.h3s.conn), kp2),
+        ks[2] is None,
+    ensures
+        kp_led(v.kp, kp2, v.log, d),
+{
+    reveal(walked);
+}
+
 /// `on_datagram` on packets the walk opened under `ks`: the log of the connection `c1` it leaves.
 #[verifier::spinoff_prover]
 proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
@@ -602,6 +613,7 @@ proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
         opened_by(d, ks, v.kp, largest3(v.h3s.conn), kp2, ps),
         walked(d, ks, v.kp, largest3(v.h3s.conn), kp2),
         conn_step_on_datagram(v.h3s.conn, c1, path, len, ps, e, now, rand),
+        ks[2] is Some ==> v.h3s.conn.v_phase_spec() is Open,
     ensures
         logs(v, kp2, c1, b, d),
         app_alone(ks) ==> only_app(v.log, b),
@@ -632,6 +644,7 @@ proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
         }
         let took = lemma_rx_took(v.h3s.conn, c1, path, len, ps, e, now, rand);
         lemma_unfold_v_dgram_in(c1, v.h3s.conn, ps, took, e);
+        lemma_shut_led(v, ks, d, kp2);
         lemma_logs_none(v, kp2, c1, d);
         lemma_app_refl(v.log);
         v.log
@@ -645,7 +658,8 @@ pub open spec fn logs(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecConn, 
     &&& odcid_of(b) == odcid_of(v.log)
     &&& rx_ext(v.log, b, d)
     &&& gens_by(v.log, b, top_gen(kp))
-    &&& c.v_phase_spec() is Open ==> v.h3s.conn.v_phase_spec() is Open && kp_led(v.kp, kp, b, d)
+    &&& c.v_phase_spec() is Open ==> v.h3s.conn.v_phase_spec() is Open
+    &&& kp_led(v.kp, kp, b, d)
     &&& conn_rx_run(v.h3s.conn, c, got_frames(b, v.log.len() as int))
     &&& taken_same(c, b)
     &&& c.v_client_scid_spec() == v.h3s.conn.v_client_scid_spec()
@@ -677,7 +691,7 @@ proof fn lemma_logs_none(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecCon
         c == v.h3s.conn || !(c.v_phase_spec() is Open),
         c == v.h3s.conn || !(v.h3s.conn.v_phase_spec() is Open),
         c.v_live(PacketKind::Initial) ==> v.h3s.conn.v_live(PacketKind::Initial),
-        c.v_phase_spec() is Open ==> kp_led(v.kp, kp, v.log, d),
+        kp_led(v.kp, kp, v.log, d),
         c.v_odcid_spec() == v.h3s.conn.v_odcid_spec(),
         c.v_client_scid_spec() == v.h3s.conn.v_client_scid_spec(),
         forall|k: PacketKind, pn: u64| #[trigger] c.v_recv(k).received_pns().contains(pn) ==> v.h3s.conn.v_recv(k).received_pns().contains(pn),
@@ -727,8 +741,8 @@ proof fn lemma_keys_from(v: SpecQuicServer)
     requires
         v.keys.len() == 3,
     ensures
-        keys_from(v, rx_keys(v.keys, v.h3s.conn.v_live(PacketKind::OneRtt))),
-        keys_from(v, rx_keys(seq![None, None, v.keys[2]], v.h3s.conn.v_live(PacketKind::OneRtt))),
+        keys_from(v, rx_keys(v.keys, quic::api_spec::pipe_step::opens_1rtt(v.h3s.conn))),
+        keys_from(v, rx_keys(seq![None, None, v.keys[2]], quic::api_spec::pipe_step::opens_1rtt(v.h3s.conn))),
 {
 }
 
@@ -747,7 +761,7 @@ pub proof fn lemma_receive_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, p
 {
     reveal(h3s_step_receive_kp);
     let (c0, c2) = (v.h3s.conn, m.h3s.conn);
-    let ks = rx_keys(v.keys, c0.v_live(PacketKind::OneRtt));
+    let ks = rx_keys(v.keys, quic::api_spec::pipe_step::opens_1rtt(c0));
     let rx = rx_of_kp(c0, v.keys, v.kp, v.failed_lh, nn, d, now).0;
     let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2);
     lemma_keys_from(v);
@@ -804,7 +818,7 @@ proof fn lemma_refeed_walked(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pat
 
 /// The keys a refeed opens under.
 spec fn refeed_keys(v: SpecQuicServer) -> Seq<Option<SpecKeyPair>> {
-    rx_keys(seq![None, None, v.keys[2]], v.h3s.conn.v_live(PacketKind::OneRtt))
+    rx_keys(seq![None, None, v.keys[2]], quic::api_spec::pipe_step::opens_1rtt(v.h3s.conn))
 }
 
 /// The log after the refeed's.
@@ -832,6 +846,8 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
         if n.v_phase_spec() is Open {
             lemma_rx_ready(v);
             lemma_led(v, refeed_keys(v), d, m.kp);
+        } else {
+            lemma_shut_led(v, refeed_keys(v), d, m.kp);
         }
         assert(link_ok(v)) by {
             reveal(kp_ok);

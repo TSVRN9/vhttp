@@ -8,7 +8,7 @@ Brief R2 of docs/areas/cl-mplan.md, on cl-tlsens3 and cl-owes2b.
 | **mm-update-acked**, the rest | open: quictls' 1-RTT numbers and history over `v_fed_kept`, then `gen_acked` over the lives | row mm-update-acked |
 | **mm-dgram-shape** | closed | quic `one_rtt_last` in `transmit_ok`; shell `shape_ok` in `gens_led` |
 | **mm-initial-close** | closed | quic `conn/rx_gone.rs`, `v_dgram_in`; quictls `taken_same`, `sealed_in_use`; shell `!discarded` in `sealed_ok` |
-| **mm-close-gen** | open | row mm-close-gen |
+| **mm-close-gen** | closed | quic `opens_1rtt`; quictls `rx_logged`, `updates_by`, `tx_turned` of every step; shell `gens_led` of every datagram |
 
 ## Decisions
 
@@ -17,3 +17,5 @@ Brief R2 of docs/areas/cl-mplan.md, on cl-tlsens3 and cl-owes2b.
 - **`spaces_kept`, `rx_ev_recorded` and `rx_burst_step` read the record of Handshake packets only while the connection is open.** A packet that ends the connection is not recorded, and yet takes the Initial
   space. What they said of a connection that is over is in `v_dgram_in` now, of the packets processed instead of the packets recorded.
 - **A refused packet discards nothing.** One refused before its frames are judged was not successfully processed; the log has it as `Bad`, and `gone` counts `Got`.
+- **mm-close-gen needed no history of the closing datagram.** The step that ends a connection starts from an open one, where the generation was known already. The gap was after it: a closing connection went on
+  opening packets (docs/rca/2026-12-25-keys-turned-after-the-end.md). It opens none now, so its generation stays, and the exceptions for connections that are over went from quictls and the shell.

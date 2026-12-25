@@ -72,7 +72,7 @@ fn open_for_b(c: &Connection, d: &[u8], keys: &[Option<&KeyPair>; 3], Tracked(bu
     ensures
         rx@ == rfc_open_datagram(
             d@,
-            rx_keys(keys.deep_view(), c.live(PacketKind::OneRtt)),
+            rx_keys(keys.deep_view(), c.live(PacketKind::OneRtt) && c.phase_spec() is Open),
             seq![
                 c.recv(PacketKind::Initial).largest_spec(),
                 c.recv(PacketKind::Handshake).largest_spec(),
@@ -91,7 +91,7 @@ fn open_for_b(c: &Connection, d: &[u8], keys: &[Option<&KeyPair>; 3], Tracked(bu
         c.largest_pn(PacketKind::Handshake),
         c.largest_pn(PacketKind::OneRtt),
     ];
-    let gk = gate_keys(keys, c.handshake_complete());
+    let gk = gate_keys(keys, c.handshake_complete() && matches!(c.phase(), Phase::Open));
     let rx = open_datagram_b(d, &gk, &largest, Tracked(bud));
     assert(largest@ =~= seq![
         c.recv(PacketKind::Initial).largest_spec(),
@@ -270,7 +270,7 @@ pub fn receive_b(
     proof {
         lemma_open_datagram_crypto(
             d@,
-            rx_keys(keys.deep_view(), c.live(PacketKind::OneRtt)),
+            rx_keys(keys.deep_view(), c.live(PacketKind::OneRtt) && c.phase_spec() is Open),
             seq![
                 c.recv(PacketKind::Initial).largest_spec(),
                 c.recv(PacketKind::Handshake).largest_spec(),
@@ -279,7 +279,7 @@ pub fn receive_b(
         );
         lemma_open_datagram_load(
             d@,
-            rx_keys(keys.deep_view(), c.live(PacketKind::OneRtt)),
+            rx_keys(keys.deep_view(), c.live(PacketKind::OneRtt) && c.phase_spec() is Open),
             seq![
                 c.recv(PacketKind::Initial).largest_spec(),
                 c.recv(PacketKind::Handshake).largest_spec(),
@@ -383,7 +383,7 @@ pub fn refeed_one_rtt_b(
     proof {
         lemma_open_datagram_crypto(
             d@,
-            rx_keys(k1.deep_view(), c.live(PacketKind::OneRtt)),
+            rx_keys(k1.deep_view(), c.live(PacketKind::OneRtt) && c.phase_spec() is Open),
             seq![
                 c.recv(PacketKind::Initial).largest_spec(),
                 c.recv(PacketKind::Handshake).largest_spec(),
@@ -392,7 +392,7 @@ pub fn refeed_one_rtt_b(
         );
         lemma_open_datagram_load(
             d@,
-            rx_keys(k1.deep_view(), c.live(PacketKind::OneRtt)),
+            rx_keys(k1.deep_view(), c.live(PacketKind::OneRtt) && c.phase_spec() is Open),
             seq![
                 c.recv(PacketKind::Initial).largest_spec(),
                 c.recv(PacketKind::Handshake).largest_spec(),

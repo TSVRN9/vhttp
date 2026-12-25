@@ -1,5 +1,5 @@
 //! RFC 9001 §6.1, §6.2 over a connection's life: what every `QuicServerApi` step but `transmit` does to the generation of its 1-RTT
-//! keys while it stays open (`kp_went`): nothing, or one update that the client began in the datagram given.
+//! keys, open or not (`kp_went`): nothing, or one update that the client began in the datagram given.
 #![allow(unused_imports)]  // the lemmas are erased in a plain build
 use vstd::prelude::*;
 
@@ -132,7 +132,6 @@ proof fn lemma_went_glue(a: SpecQuicServer, b: SpecQuicServer, d: Option<Seq<u8>
 proof fn lemma_went_rx(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
     requires
         rx_logged(a, b, d),
-        b.h3s.conn.v_phase_spec() is Open,
     ensures
         kp_went(a.kp, a.log, b.kp, b.log, Some(d)),
 {
@@ -141,9 +140,9 @@ proof fn lemma_went_rx(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
     reveal(rx_logged);
 }
 
-/// While it stays open, a step from `a` to `b` given the datagram `d`.
+/// A step from `a` to `b` given the datagram `d`.
 pub open spec fn updates_by(a: SpecQuicServer, b: SpecQuicServer, d: Option<Seq<u8>>) -> bool {
-    (a.kp is Some ==> installed(a.log, Level::OneRtt)) && b.h3s.conn.v_phase_spec() is Open ==> kp_went(a.kp, a.log, b.kp, b.log, d)
+    (a.kp is Some ==> installed(a.log, Level::OneRtt)) ==> kp_went(a.kp, a.log, b.kp, b.log, d)
 }
 
 /// After what came before, a step that opens nothing.
@@ -166,7 +165,6 @@ proof fn lemma_went_more(o: SpecQuicServer, a: SpecQuicServer, b: SpecQuicServer
         o.kp is Some ==> installed(o.log, Level::OneRtt),
         kp_went(o.kp, o.log, a.kp, a.log, Some(d)),
         rx_logged(a, b, d),
-        b.h3s.conn.v_phase_spec() is Open,
     ensures
         kp_went(o.kp, o.log, b.kp, b.log, Some(d)),
 {
@@ -174,15 +172,14 @@ proof fn lemma_went_more(o: SpecQuicServer, a: SpecQuicServer, b: SpecQuicServer
     lemma_went_trans(o.kp, o.log, a.kp, a.log, b.kp, b.log, Some(d));
 }
 
-/// AEAD_LIMIT_REACHED's close keeps the key phase and the log, and reopens nothing.
+/// AEAD_LIMIT_REACHED's close keeps the key phase and the log.
 #[verifier::spinoff_prover]
-proof fn lemma_close_open(a: SpecQuicServer, b: SpecQuicServer, now: u64)
+proof fn lemma_close_same(a: SpecQuicServer, b: SpecQuicServer, now: u64)
     requires
         qs_aead_close(a, b, now),
     ensures
         b.kp == a.kp,
         b.log == a.log,
-        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open,
 {
     crate::qsg::kp::lemma_aead_close_kept(a, b, now);
 }
@@ -197,18 +194,14 @@ spec fn part_ok(refed: bool, d: Seq<u8>, a: SpecQuicServer, m: SpecQuicServer, b
 proof fn lemma_part(o: SpecQuicServer, refed: bool, d: Seq<u8>, a: SpecQuicServer, m: SpecQuicServer, b: SpecQuicServer)
     requires
         o.kp is Some ==> installed(o.log, Level::OneRtt),
-        a.h3s.conn.v_phase_spec() is Open ==> kp_went(o.kp, o.log, a.kp, a.log, Some(d)),
+        kp_went(o.kp, o.log, a.kp, a.log, Some(d)),
         part_ok(refed, d, a, m, b),
     ensures
-        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && kp_went(o.kp, o.log, b.kp, b.log, Some(d)),
+        kp_went(o.kp, o.log, b.kp, b.log, Some(d)),
 {
     hide(qs_kp_glue);
     reveal(part_ok);
-    if refed && b.h3s.conn.v_phase_spec() is Open {
-        lemma_glue_open(m, b);
-        assert(a.h3s.conn.v_phase_spec() is Open) by {
-            reveal(rx_logged);
-        }
+    if refed {
         lemma_went_more(o, a, m, d);
         lemma_went_next(o, m, b, Some(d));
     }
@@ -219,27 +212,14 @@ proof fn lemma_part(o: SpecQuicServer, refed: bool, d: Seq<u8>, a: SpecQuicServe
 proof fn lemma_end_part(o: SpecQuicServer, d: Option<Seq<u8>>, a: SpecQuicServer, c: SpecQuicServer, now: u64, b: SpecQuicServer)
     requires
         o.kp is Some ==> installed(o.log, Level::OneRtt),
-        a.h3s.conn.v_phase_spec() is Open ==> kp_went(o.kp, o.log, a.kp, a.log, d),
+        kp_went(o.kp, o.log, a.kp, a.log, d),
         c.kp == a.kp && c.log == a.log,
-        c.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open,
         qs_kp_glue(c, b),
     ensures
-        b.h3s.conn.v_phase_spec() is Open ==> kp_went(o.kp, o.log, b.kp, b.log, d),
+        kp_went(o.kp, o.log, b.kp, b.log, d),
 {
     hide(qs_kp_glue);
-    if b.h3s.conn.v_phase_spec() is Open {
-        lemma_glue_open(c, b);
-        lemma_went_next(o, c, b, d);
-    }
-}
-
-/// The conjunct of `qs_kp_glue` on the phase.
-proof fn lemma_glue_open(a: SpecQuicServer, b: SpecQuicServer)
-    requires
-        qs_kp_glue(a, b),
-    ensures
-        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open,
-{
+    lemma_went_next(o, c, b, d);
 }
 
 /// `receive_mid_kp`'s steps that bear on the key phase.
@@ -272,12 +252,10 @@ proof fn lemma_receive_updates(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     let refed = lemma_receive_front(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     if old.kp is Some ==> installed(old.log, Level::OneRtt) {
-        if s1.h3s.conn.v_phase_spec() is Open {
-            lemma_went_rx(old, s1, d);
-        }
+        lemma_went_rx(old, s1, d);
         lemma_end_part(old, Some(d), s1, s1, now, s2);
         lemma_part(old, refed, d, s2, s2b, s3);
-        lemma_close_open(s3, s3c, now);
+        lemma_close_same(s3, s3c, now);
         lemma_end_part(old, Some(d), s3, s3c, now, new);
     }
 }
@@ -293,12 +271,11 @@ proof fn lemma_pump_front(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
         qs_kp_glue(old, s2),
         part_ok(refed, old.stash->Some_0.0, s2, s2b, s3),
         s3c.kp == s3.kp && s3c.log == s3.log,
-        s3c.h3s.conn.v_phase_spec() is Open ==> s3.h3s.conn.v_phase_spec() is Open,
         qs_kp_glue(s3c, new),
 {
     reveal(part_ok);
     if pump_refeeds(old, s2) {
-        lemma_close_open(s3, s3c, now);
+        lemma_close_same(s3, s3c, now);
     }
     pump_refeeds(old, s2)
 }
@@ -418,7 +395,7 @@ pub proof fn lemma_update_step(old: SpecQuicServer, new: SpecQuicServer)
 
 // ---- transmit ------------------------------------------------------------------------------------------------------------
 
-/// A datagram polled of a connection whose handshake is complete, and which is still open after it, has 1-RTT packets alone.
+/// A datagram polled of a connection whose handshake is complete has 1-RTT packets alone.
 #[verifier::spinoff_prover]
 proof fn lemma_polled_1rtt(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
     requires
@@ -462,23 +439,6 @@ pub proof fn lemma_transmit_shape(old: SpecQuicServer, now: u64, new: SpecQuicSe
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(m.h3s.conn, new.h3s.conn, l);
 }
 
-/// A poll reopens nothing.
-#[verifier::spinoff_prover]
-proof fn lemma_polled_open(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
-    requires
-        qs_tx_kp(m, now, new, r, out),
-        new.h3s.conn.v_phase_spec() is Open,
-    ensures
-        m.h3s.conn.v_phase_spec() is Open,
-{
-    reveal(qs_tx_kp);
-    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some <==> dg is Some) && (dg matches Some(
-        x,
-    ) ==> r == Some(x.path));
-    reveal(h3s_step_transmit);
-    crate::qsg::recs::lemma_polled_last(m.h3s.conn, new.h3s.conn, now, dg);
-}
-
 /// `tx_turned` of a transmit from `old`: AEAD_LIMIT_REACHED's close when due (`m0`), the key update (`m`), the poll.
 #[verifier::spinoff_prover]
 pub proof fn lemma_tx_turned(old: SpecQuicServer, now: u64, m0: SpecQuicServer, m: SpecQuicServer, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
@@ -494,25 +454,24 @@ pub proof fn lemma_tx_turned(old: SpecQuicServer, now: u64, m0: SpecQuicServer, 
     reveal(crate::api_spec::qs_sealed::tx_turned);
     if r is Some && qs_updated(old, now, true).kp != old.kp {
         assert(old.h3s.conn.v_live(PacketKind::OneRtt));
-        if new.h3s.conn.v_phase_spec() is Open {
-            lemma_polled_open(m, now, new, r, out);
-            assert(m0 == old) by {
-                if m0 != old {
-                    lemma_aead_ends(old, m0, now);
-                }
-            }
-            lemma_polled_1rtt(m, now, new, r, out);
-        }
+        lemma_close_live(old, m0, now);
+        lemma_polled_1rtt(m, now, new, r, out);
     }
 }
 
-proof fn lemma_aead_ends(a: SpecQuicServer, b: SpecQuicServer, now: u64)
+/// AEAD_LIMIT_REACHED's close keeps the spaces.
+#[verifier::spinoff_prover]
+proof fn lemma_close_live(a: SpecQuicServer, b: SpecQuicServer, now: u64)
     requires
         qs_aead_close(a, b, now),
-        b != a,
     ensures
-        !(b.h3s.conn.v_phase_spec() is Open),
+        b.h3s.conn.v_live(PacketKind::OneRtt) == a.h3s.conn.v_live(PacketKind::OneRtt),
+        b.h3s.conn.v_live(PacketKind::Initial) ==> a.h3s.conn.v_live(PacketKind::Initial),
+        b.h3s.conn.v_live(PacketKind::Handshake) ==> a.h3s.conn.v_live(PacketKind::Handshake),
 {
+    crate::qsg::kp::lemma_aead_close_kept(a, b, now);
+    crate::api_spec::qs_keyed::lemma_live3(a.h3s.conn);
+    crate::api_spec::qs_keyed::lemma_live3(b.h3s.conn);
 }
 
 /// The key phase after the packets `ps` were sealed: the same generation, and the same altogether if none was a 1-RTT packet.
@@ -543,7 +502,7 @@ pub open spec fn has_1rtt(ps: Seq<SpecOutPacket>) -> bool {
     exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt
 }
 
-/// What `transmit` does to the key phase of a connection it leaves open. `v` is the one its packets are sealed in: the one held, or, once a
+/// What `transmit` does to the key phase of a connection, open or not. `v` is the one its packets are sealed in: the one held, or, once a
 /// packet of that was sent, the next, which seals 1-RTT packets alone. `ps` are its packets, if it gave any.
 pub open spec fn tx_went(a: Option<SpecKeyPhase>, v: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, ps: Option<Seq<SpecOutPacket>>) -> bool {
     &&& kp_sum(v) == kp_sum(a) || kp_sum(a).1 is Some && top_gen(v) == top_gen(a) + 1 && (ps matches Some(x) && (x.len() > 0 ==> has_1rtt(x)))
@@ -555,9 +514,7 @@ pub open spec fn tx_went(a: Option<SpecKeyPhase>, v: Option<SpecKeyPhase>, b: Op
 pub proof fn lemma_transmit_went(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
     requires
         transmit_step(old, now, new, p, out),
-        new.h3s.conn.v_phase_spec() is Open,
     ensures
-        old.h3s.conn.v_phase_spec() is Open,
         new.log == old.log && new.stash == old.stash,
         new.kp is Some ==> old.kp is Some,
         kp_sum(qs_updated(old, now, p is Some).kp) != kp_sum(old.kp) ==> old.tls.hs.phase is Complete,
@@ -570,8 +527,7 @@ pub proof fn lemma_transmit_went(old: SpecQuicServer, now: u64, new: SpecQuicSer
     let i = qs_updated(old, now, p is Some);
     let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
     crate::qsg::kp::lemma_aead_close_kept(i, m, now);
-    lemma_close_open(i, m, now);
-    lemma_polled_open(m, now, new, p, out);
+    lemma_close_same(i, m, now);
     lemma_went_sealed(m, now, new, p, out);
     if i.kp != old.kp {
         reveal(crate::api_spec::qs_sealed::tx_turned);
@@ -596,34 +552,6 @@ proof fn lemma_went_sealed(m: SpecQuicServer, now: u64, new: SpecQuicServer, p: 
     if p is Some && m.kp is Some {
         lemma_sealed_sum(new.h3s.conn.v_out_log().last().packets, m.keys, m.kp->Some_0);
     }
-}
-
-/// A transmit that gave a datagram leaves the connection open, or the datagram is only its close.
-#[verifier::spinoff_prover]
-pub proof fn lemma_transmit_open(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
-    requires
-        transmit_step(old, now, new, p, out),
-        p is Some,
-    ensures
-        new.h3s.conn.v_phase_spec() is Open || quic::conn::only_close(new.h3s.conn.v_out_log().last()),
-{
-    hide(conn_step_poll_transmit);
-    let (m, dg) = crate::qsg::recs::lemma_recs_transmit(old, now, new, p, out);
-    let c = new.h3s.conn;
-    crate::qsg::recs::lemma_polled_last(m, c, now, dg);
-    if m.v_phase_spec() is Open {
-        lemma_ends_open(m, c, now, dg);
-    }
-}
-
-proof fn lemma_ends_open(m: quic::api_spec::conn_view::SpecConn, c: quic::api_spec::conn_view::SpecConn, now: u64, dg: Option<SpecOutDatagram>)
-    requires
-        conn_step_poll_transmit(m, c, now, dg),
-        dg is Some,
-        m.v_phase_spec() is Open,
-    ensures
-        c.v_phase_spec() is Open,
-{
 }
 
 // ---- accept --------------------------------------------------------------------------------------------------------------

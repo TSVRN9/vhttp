@@ -439,11 +439,10 @@ pub open spec fn gen_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: S
     }
 }
 
-/// B4 of the datagram `ps`, and its shape (`shape_ok`); the generation of one that holds a close alone is left out.
+/// B4 of the datagram `ps`, and its shape (`shape_ok`).
 pub open spec fn gens_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
     &&& shape_ok(ps, gens)
-    &&& !(forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger] ps[i].frames[j] is ConnectionClose)
-        ==> forall|j: int| 0 <= j < ps.len() ==> gen_led(h, cfg, l, a, #[trigger] ps[j], gens[j])
+    &&& forall|j: int| 0 <= j < ps.len() ==> gen_led(h, cfg, l, a, #[trigger] ps[j], gens[j])
 }
 
 /// The 1-RTT packet at `off` of the datagram `h[at]`, received by now, was protected with the keys of generation `g`; it need not

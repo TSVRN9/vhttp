@@ -110,9 +110,11 @@ pub proof fn lemma_none_kept(c: SpecConn, o: SpecConn)
         c.v_pns_keyed(o),
     ensures
         hs_none_kept(c, o),
+        sends(c) ==> sends(o) && (c.v_live(PacketKind::Handshake) ==> o.v_live(PacketKind::Handshake)),
 {
     lemma_unfold_v_pns_same(c, o);
     lemma_unfold_v_keyed_same(c, o);
+    lemma_unfold_v_phase_spec(o);
     lemma_unfold_v_phase_spec(c);
     lemma_unfold_v_recv(c, PacketKind::Handshake);
     lemma_unfold_v_recv(o, PacketKind::Handshake);

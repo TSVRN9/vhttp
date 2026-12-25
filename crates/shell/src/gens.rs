@@ -41,10 +41,6 @@ verus! {
 // The invariant
 // =====================================================================================================================
 
-pub open spec fn is_open(q: SpecQuicServer) -> bool {
-    q.h3s.conn.v_phase_spec() is Open
-}
-
 /// The connection has its 1-RTT keys, or none yet.
 pub open spec fn unforgot(q: SpecQuicServer) -> bool {
     q.kp is Some || !installed(q.log, Level::OneRtt)
@@ -68,10 +64,10 @@ pub open spec fn led_by(h: Seq<Ev>, a: Seq<Act>, log: Seq<TlsCall>, s: (nat, Opt
     &&& s.1 is Some ==> sent_in(a, s.0)
 }
 
-/// The generation of an open connection `q`, whose life did `a`.
+/// The generation of the connection `q`, open or over, whose life did `a`.
 #[verifier::opaque]
 pub open spec fn gens_told(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer) -> bool {
-    shaped(a) && (is_open(q) ==> kp_installed(q) && (unforgot(q) ==> led_by(h, a, q.log, kp_sum(q.kp), gen_used(a))))
+    shaped(a) && kp_installed(q) && (unforgot(q) ==> led_by(h, a, q.log, kp_sum(q.kp), gen_used(a)))
 }
 
 /// So of every connection.
@@ -182,7 +178,6 @@ proof fn lemma_quiet(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life,
         h.is_prefix_of(h2),
         crate::recs::unsent(l.acts, m.acts),
         updates_by(p, q, d),
-        is_open(q) ==> is_open(p),
         d matches Some(x) ==> exists|at: int| 0 <= at < h2.len() && (#[trigger] h2[at]) is Recv && ev_data(h2[at]) == x,
         told_by(h2, cfg.chains, m, q.log),
     ensures
@@ -191,23 +186,21 @@ proof fn lemma_quiet(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life,
     reveal(gens_told);
     let (a, b) = (l.acts, m.acts);
     lemma_used_on(a, b);
-    if is_open(q) {
-        assert(kp_went(p.kp, p.log, q.kp, q.log, d));
-        lemma_went_kept(p, q, d);
-        if unforgot(q) {
-            let (s, t) = (kp_sum(p.kp), kp_sum(q.kp));
-            assert(gens_by(Seq::empty(), q.log, t.0)) by {
-                lemma_gens_on(p, q, d);
-            }
-            crate::heard_fold::lemma_gen_got(h2, cfg, m, q.log, t.0);
-            if t.0 == gen_used(b) + 1 {
-                if s == t {
-                    lemma_begun_on(h, h2, p.log, q.log, s.0);
-                } else {
-                    let at = choose|at: int| 0 <= at < h2.len() && (#[trigger] h2[at]) is Recv && ev_data(h2[at]) == d->Some_0;
-                    assert(began(q.log, ev_data(h2[at]), t.0)) by {
-                        reveal(kp_went);
-                    }
+    assert(kp_went(p.kp, p.log, q.kp, q.log, d));
+    lemma_went_kept(p, q, d);
+    if unforgot(q) {
+        let (s, t) = (kp_sum(p.kp), kp_sum(q.kp));
+        assert(gens_by(Seq::empty(), q.log, t.0)) by {
+            lemma_gens_on(p, q, d);
+        }
+        crate::heard_fold::lemma_gen_got(h2, cfg, m, q.log, t.0);
+        if t.0 == gen_used(b) + 1 {
+            if s == t {
+                lemma_begun_on(h, h2, p.log, q.log, s.0);
+            } else {
+                let at = choose|at: int| 0 <= at < h2.len() && (#[trigger] h2[at]) is Recv && ev_data(h2[at]) == d->Some_0;
+                assert(began(q.log, ev_data(h2[at]), t.0)) by {
+                    reveal(kp_went);
                 }
             }
         }
@@ -293,27 +286,25 @@ proof fn lemma_sent(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u64, q: Spe
     let b = a.push(x);
     lemma_transmit_shape(p, now, q, path, out);
     lemma_used_push(a, x);
-    if is_open(q) {
-        lemma_transmit_went(p, now, q, Some(path), out);
-        let v = qs_updated(p, now, true);
-        if unforgot(q) {
-            assert(unforgot(p));
-            let (s, u, t, n) = (kp_sum(p.kp), kp_sum(v.kp), kp_sum(q.kp), gen_used(a));
-            let k = ps.len() - 1;
-            assert(has_1rtt(ps) == (ps.last().kind is OneRtt)) by {
-                if has_1rtt(ps) {
-                    let i = choose|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt;
-                    assert(i == k);
-                } else {
-                    assert(!(ps[k].kind is OneRtt));
-                }
+    lemma_transmit_went(p, now, q, Some(path), out);
+    let v = qs_updated(p, now, true);
+    if unforgot(q) {
+        assert(unforgot(p));
+        let (s, u, t, n) = (kp_sum(p.kp), kp_sum(v.kp), kp_sum(q.kp), gen_used(a));
+        let k = ps.len() - 1;
+        assert(has_1rtt(ps) == (ps.last().kind is OneRtt)) by {
+            if has_1rtt(ps) {
+                let i = choose|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt;
+                assert(i == k);
+            } else {
+                assert(!(ps[k].kind is OneRtt));
             }
-            assert(gens.last() == gen_now(v.kp, ps[k].kind));
-            assert(ps.last().kind is OneRtt ==> gens.last() == u.0);
-            if q.kp is Some {
-                lemma_sum_sent(s, u, t, n, has_1rtt(ps));
-                lemma_by_more(p.log, s.0, t.0);
-            }
+        }
+        assert(gens.last() == gen_now(v.kp, ps[k].kind));
+        assert(ps.last().kind is OneRtt ==> gens.last() == u.0);
+        if q.kp is Some {
+            lemma_sum_sent(s, u, t, n, has_1rtt(ps));
+            lemma_by_more(p.log, s.0, t.0);
         }
     }
 }
@@ -328,9 +319,7 @@ proof fn lemma_unsent_poll(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u64,
         gens_told(h, a, q),
 {
     reveal(gens_told);
-    if is_open(q) {
-        lemma_transmit_went(p, now, q, None, out);
-    }
+    lemma_transmit_went(p, now, q, None, out);
 }
 
 #[verifier::spinoff_prover]
@@ -363,18 +352,14 @@ proof fn lemma_dgram_led(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     let ps = last_dgram(q).packets;
     let gens = gens_from(p, now, ps);
     let v = qs_updated(p, now, true);
-    let closes = forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger] ps[i].frames[j] is ConnectionClose;
     lemma_transmit_shape(p, now, q, path, out);
-    if !closes {
-        lemma_transmit_open(p, now, q, Some(path), out);
-        lemma_transmit_went(p, now, q, Some(path), out);
-        lemma_under_keys(p, now, q, path, out);
-        assert forall|j: int| 0 <= j < ps.len() implies gen_led(h, cfg, l, a, #[trigger] ps[j], gens[j]) by {
-            if ps[j].kind is OneRtt {
-                assert(v.kp is Some);
-                assert(gens[j] == kp_sum(v.kp).0);
-                lemma_led_one(h0, h, cfg, l, a, p, kp_sum(v.kp));
-            }
+    lemma_transmit_went(p, now, q, Some(path), out);
+    lemma_under_keys(p, now, q, path, out);
+    assert forall|j: int| 0 <= j < ps.len() implies gen_led(h, cfg, l, a, #[trigger] ps[j], gens[j]) by {
+        if ps[j].kind is OneRtt {
+            assert(v.kp is Some);
+            assert(gens[j] == kp_sum(v.kp).0);
+            lemma_led_one(h0, h, cfg, l, a, p, kp_sum(v.kp));
         }
     }
 }
@@ -384,7 +369,7 @@ proof fn lemma_dgram_led(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 proof fn lemma_led_one(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecQuicServer, v: (nat, Option<u64>, bool))
     requires
         gens_told(h0, a, p),
-        is_open(p) && p.kp is Some,
+        p.kp is Some,
         h0.is_prefix_of(h),
         forall|at: int| 0 <= at < h0.len() && (#[trigger] h[at]) is Recv ==> ev_now(h[at]) <= time_of(h, a),
         told_by(h, cfg.chains, Life { acts: a, ..l }, p.log),
@@ -539,7 +524,6 @@ proof fn lemma_tick_low(h: Seq<Ev>, at: int)
 /// What a unit that does not send for it does to slot `c`: `updates_by`, given a datagram that came.
 pub open spec fn slot_went(h2: Seq<Ev>, p: SpecQuicServer, q: SpecQuicServer, d: Option<Seq<u8>>) -> bool {
     &&& updates_by(p, q, d)
-    &&& is_open(q) ==> is_open(p)
     &&& d matches Some(x) ==> exists|at: int| 0 <= at < h2.len() && (#[trigger] h2[at]) is Recv && ev_data(h2[at]) == x
 }
 
@@ -556,7 +540,6 @@ proof fn lemma_dgram_went(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
     requires
         dispatch_ok(old, d, from, now, rnd, new),
         old.slots.contains_key(c) && new.slots.contains_key(c),
-        is_open(new.slots[c].q) ==> is_open(old.slots[c].q),
     ensures
         slot_went(new.hist, old.slots[c].q, new.slots[c].q, x),
 {
@@ -597,7 +580,6 @@ proof fn lemma_slot_went(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, w
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),
         old.slots.contains_key(c) && new.slots.contains_key(c),
-        is_open(new.slots[c].q) ==> is_open(old.slots[c].q),
         !(u matches Unit::Transmit { slot, .. } && slot == c),
         stash_told(old.hist, w.owner, w.who[c], old.slots[c].q),
     ensures
@@ -840,7 +822,6 @@ proof fn lemma_quiet_slot(old: SpecServer, u: Unit, new: SpecServer, w: World, w
         logs_same(old, new),
         !(u is Transmit),
         w2.who.contains_key(c),
-        old.slots.contains_key(c) ==> is_open(new.slots[c].q) ==> is_open(old.slots[c].q),
     ensures
         gens_told(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q),
 {
@@ -976,29 +957,10 @@ proof fn lemma_slots_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies gens_told(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q) by {
             if old.slots.contains_key(c) {
                 assert(new.slots.dom().contains(c));
-                lemma_never_reopens(h, cfg, run, units, i, c);
             }
             lemma_quiet_slot(old, u, new, w, w2, c);
         }
     }
-}
-
-/// A connection that ended does not open again.
-#[verifier::spinoff_prover]
-proof fn lemma_never_reopens(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
-        run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c),
-    ensures
-        is_open(run[i + 1].slots[c].q) ==> is_open(run[i].slots[c].q),
-{
-    let (a, b) = (run[i].slots[c].q, run[i + 1].slots[c].q);
-    assert(conn_moved(cert_names(run[i].cfg), a, b)) by {
-        assert(conn_ok(run, c));
-        reveal(conn_ok);
-    }
-    crate::closes::lemma_moved_close(cert_names(run[i].cfg), a, b);
 }
 
 } // verus!
