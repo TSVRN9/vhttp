@@ -155,7 +155,7 @@ pub open spec fn home_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a:
 
 // ---- heard ---------------------------------------------------------------------------------------------------------------
 
-proof fn lemma_slot_zero()
+pub proof fn lemma_slot_zero()
     ensures
         path_slot(0) == 0,
 {

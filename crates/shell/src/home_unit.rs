@@ -257,6 +257,7 @@ proof fn lemma_sent_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
 }
 
 /// A unit in which slot `c` hears: the datagram for it, or the one it kept.
+#[verifier::opaque]
 pub open spec fn hears(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
     match u {
         Unit::Datagram { d, from, now, rnd } => route_spec(old.route, d) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new),
@@ -297,7 +298,7 @@ proof fn lemma_dgram_quiet(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rn
 
 /// Every other unit is quiet.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         !hears(old, u, new, c),
@@ -308,6 +309,7 @@ proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 {
     let (a, b) = (old.slots[c].q, new.slots[c].q);
     lemma_quiet_refl(old.slots[c]);
+    reveal(hears);
     match u {
         Unit::Datagram { d, from, now, rnd } => lemma_dgram_quiet(old, d, from, now, rnd, new, c),
         Unit::Timer { now, rnd } => {
@@ -363,7 +365,7 @@ proof fn lemma_part_log(a: SpecQuicServer, end: bool, now: u64, b: SpecQuicServe
 }
 
 /// The pump of a unit.
-proof fn lemma_pumped_is(old: SpecServer, u: Unit, new: SpecServer)
+pub proof fn lemma_pumped_is(old: SpecServer, u: Unit, new: SpecServer)
     requires
         unit_ok(old, u, new),
         u is Pump,
@@ -390,7 +392,7 @@ proof fn lemma_pumped_is(old: SpecServer, u: Unit, new: SpecServer)
 
 /// From the client's one address, a datagram is on the one path.
 #[verifier::spinoff_prover]
-proof fn lemma_dgram_heard(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+pub proof fn lemma_dgram_heard(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
     requires
         delivered(old, c, d, from, now, rnd, new),
         one_addr(old.slots[c].addrs, 0, from),
@@ -432,7 +434,7 @@ pub open spec fn seen_at(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, f
 
 /// What the acts before a unit say: `a` the whole ones of the life of slot `c`.
 #[verifier::spinoff_prover]
-proof fn lemma_before_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
+pub proof fn lemma_before_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
         seen_at(h, cfg, s, w, fs),
         world_ok(s, w),
@@ -476,7 +478,7 @@ proof fn lemma_before_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, 
 }
 
 /// Of acts at home, the later ones are.
-proof fn lemma_home_skip(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr)
+pub proof fn lemma_home_skip(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr)
     requires
         homebody(h, a, x),
         0 <= n <= a.len(),
@@ -490,9 +492,9 @@ proof fn lemma_home_skip(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr)
     }
 }
 
-/// What a unit did to the life of a slot that was there.
+/// What a unit in which it heard did to the life of a slot that was there.
 #[verifier::spinoff_prover]
-proof fn lemma_more_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub proof fn lemma_more_heard(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         world_ok(old, w),
         w.who.contains_key(c) && w2.who.contains_key(c),
@@ -500,15 +502,60 @@ proof fn lemma_more_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: 
         acts_as(w2, acts_next(old, u, new, w)),
         unit_ok(old, u, new),
         old.slots.contains_key(c) && new.slots.contains_key(c),
+        hears(old, u, new, c),
+    ensures
+        w2.ls[w.who[c]].tp == w.ls[w.who[c]].tp,
+        ({
+            let j = w.who[c];
+            let at = if u is Datagram { old.hist.len() as int } else { stash_ix(old.hist, w.owner, j, old.slots[c].q) };
+            w2.ls[j].acts.skip(w.ls[j].acts.len() as int) == heard_more(w.ls[j], old.slots[c].q.log, new.slots[c].q.log, at, draw_ix(old.hist))
+        }),
+{
+    hide(delivered);
+    reveal(acts_next);
+    reveal(hears);
+    let j = w.who[c];
+    let v = acts_next(old, u, new, w);
+    let (a, b) = (w.ls[j], v.ls[j]);
+    assert(w2.ls[j].acts == b.acts);
+    assert forall|ys: Seq<Act>| b == #[trigger] more(a, ys) implies b.acts.skip(a.acts.len() as int) == ys by {
+        assert((a.acts + ys).skip(a.acts.len() as int) =~= ys);
+    }
+    assert(b == a ==> b.acts.skip(a.acts.len() as int).len() == 0);
+    if u is Pump {
+        lemma_pumped_is(old, u, new);
+    }
+    if u is Transmit {
+        assert(sent_ok(old, u->Transmit_slot, u->Transmit_now, new));
+    }
+    match u {
+        Unit::Slot { c: e } if !new.slots.contains_key(e) => {
+            assert(w.who.contains_key(e)) by {
+                assert(old.slots.dom().contains(e));
+                assert(w.who.dom().contains(e));
+            }
+            assert(w.who[e] != j);
+        },
+        _ => {},
+    }
+}
+
+/// ... and one in which it did not.
+#[verifier::spinoff_prover]
+pub proof fn lemma_more_quiet(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        world_ok(old, w),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        w2.who[c] == w.who[c],
+        acts_as(w2, acts_next(old, u, new, w)),
+        unit_ok(old, u, new),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        !hears(old, u, new, c),
     ensures
         ({
             let j = w.who[c];
-            let (n, xs) = (w.ls[j].acts.len() as int, w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
-            &&& w2.ls[j].tp == w.ls[j].tp
-            &&& if hears(old, u, new, c) {
-                let at = if u is Datagram { old.hist.len() as int } else { stash_ix(old.hist, w.owner, j, old.slots[c].q) };
-                xs == heard_more(w.ls[j], old.slots[c].q.log, new.slots[c].q.log, at, draw_ix(old.hist))
-            } else if u is Observe && u->e is Clock {
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            if u is Observe && u->e is Clock {
                 xs == seq![Act::Tick { at: old.hist.len() as int }]
             } else {
                 forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent
@@ -517,6 +564,7 @@ proof fn lemma_more_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: 
 {
     hide(delivered);
     reveal(acts_next);
+    reveal(hears);
     let j = w.who[c];
     let v = acts_next(old, u, new, w);
     let (a, b) = (w.ls[j], v.ls[j]);
