@@ -784,6 +784,19 @@ tgfresh; { printf '#!/*\n'; cat "$tga"; printf 'fn b() { assume(false); }\n// */
 expect_fail "textgate: code after a #!/* first line" "a.rs:1: not lexed (a shebang" tg
 tgfresh; printf 'm!(""r#"" { assume(false) } ""#);\n' >> "$tga"
 expect_fail "textgate: a string literal with a suffix" "a.rs:2: not lexed" tg
+# mem-ask-sites, docs/rca/2026-12-25-a-push-that-grows.md: a place that asks the allocator outside byteq's constructors
+for l in 'fn b() { let v = vec![0u8; 9]; }' 'fn b(v: &mut Vec<u8>) { v.push(1); }' 'fn b() { let mut v = Vec::new(); v.push(1); }' \
+    'fn b() { let v = Vec::<u8>::with_capacity(9); }' 'fn b() { let x = Box::new(1u8); }' 'fn b(s: &[u8]) { let v = slice_to_vec(s); }' \
+    'fn b(v: &mut Vec<u8>) { v.reserve(9); }' 'fn b() { let c: CapVec<u8> = CapVec::new(9); }'; do
+  tgfresh; printf '%s\n' "$l" >> "$tga"
+  expect_fail "textgate: memory asked for past byteq, $l" "tools/textgate-pins.txt is not what crates/*/src/ holds" tg
+done
+tgfresh; printf 'fn b(c: &mut CapVec<u8>, d: CapVec<u8>) { let v: Vec<u8> = Vec::new(); let e = CapVec::new(0); c.push(1); }\n' >> "$tga"
+expect_pass "textgate: an empty buffer, and a push on a CapVec" tg
+asks=$(sed -n 's/^pub const MAX_ASKS: usize = \([0-9]*\);$/\1/p' "$root/crates/textgate/src/asks.rs")
+tgfresh; for ((i = 0; i <= asks; i++)); do printf 'fn b%s() { let x = Box::new(1u8); }\n' "$i"; done >> "$tga"
+"$root/scripts/textgate.sh" --pins "$tmp/tg" > /dev/null || die "textgate demo: --pins failed"
+expect_fail "textgate: one place more than MAX_ASKS, each pinned" "more than MAX_ASKS" tg
 # aud-s2: a module kept only as a macro's or an attribute's tokens (its pin line would stay)
 for l in 'const _: \&str = stringify!(pub mod a;);' 'const _: \&str = stringify!{pub mod a;};' 'macro_rules! m { () => { pub mod a; } }' \
     '#[rustfmt::x(pub mod a;)] const X: u8 = 0;' 'x::verus! { pub mod a; }'; do
@@ -919,7 +932,7 @@ fn a_b(n: usize, Tracked(bud): Tracked<&mut Budget>)
 RS
 expect_fail "ask-sites: a buffer not reported" "d::a_b may allocate (std) and reports no bytes" asc
 asf <<'RS'
-fn deep() -> Vec<u8> { let mut v = Vec::new(); v.push(1); v }
+fn deep() -> Vec<u8> { vec![1] }
 fn quiet() -> Vec<u8> { deep() }
 fn a_b(Tracked(bud): Tracked<&mut Budget>)
     ensures final(bud).asked() == old(bud).asked(),
