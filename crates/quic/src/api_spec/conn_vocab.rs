@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_if, only_acks, only_close, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
+use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_if, one_rtt_last, only_acks, only_close, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -529,9 +529,11 @@ impl SpecConn {
             #[trigger] self.v_crypto_frames(k),
             taken_crypto(ps, took, k),
         )
-        &&& self.v_odcid_spec() == o.v_odcid_spec()
+        &&& self.v_odcid_spec() == o.v_odcid_spec() && self.v_client_scid_spec() == o.v_client_scid_spec()
         &&& forall|k: PacketKind, pn: u64| #[trigger] self.v_recv(k).received_pns().contains(pn) ==> o.v_recv(k).received_pns().contains(pn)
             || o.v_phase_spec() is Open && took_pn(ps, took, k, pn)
+        // The Initial space ends with the first Handshake packet processed, whatever became of the connection, and with nothing else.
+        &&& self.v_live(PacketKind::Initial) == (o.v_live(PacketKind::Initial) && !took_hs(ps, took))
     }
 
     /// The datagram `ps` received on `path` moved `o` to `self`: `took` marks the packets processed, each with a number new
@@ -709,13 +711,14 @@ impl SpecConn {
     }
 
     /// While open or closing, nothing that needs a level's keys began since `o`, itself open or closing: no space came back, no Handshake packet was
-    /// processed, a closing connection did not complete the handshake, and the closes sent were counted on (RFC 9001 §4.9, §6.6).
+    /// processed, so none took the Initial space, a closing connection did not complete the handshake, and the closes sent were counted on (RFC 9001 §4.9, §6.6).
     pub closed spec fn v_keyed_same(&self, o: SpecConn) -> bool {
         self.lc.lc.phase_spec() is Open || self.lc.lc.phase_spec() is Closing ==> {
             &&& o.lc.lc.phase_spec() is Open || o.lc.lc.phase_spec() is Closing && self.lc.lc.phase_spec() is Closing
             &&& self.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
             &&& self.live.live_i ==> o.live.live_i
             &&& self.live.live_h ==> o.live.live_h
+            &&& self.live.live_h && !self.live.live_i ==> !o.live.live_i
             &&& self.lc.lc.phase_spec() is Closing && o.lc.lc.phase_spec() is Closing ==> (self.live.complete ==> o.live.complete) && o.v_closes() <= self.v_closes()
         }
     }
@@ -947,9 +950,9 @@ impl SpecConn {
     }
 
     /// No packet was processed since `o`: the packet numbers received are the same, and, while open, when the
-    /// largest 1-RTT one was. Nor did the client's first connection ID change, which its Initial packets name.
+    /// largest 1-RTT one was. Nor did the client's first connection IDs change, which its Initial packets name.
     pub closed spec fn v_pns_same(&self, o: SpecConn) -> bool {
-        &&& self.hs.ids@.odcid == o.hs.ids@.odcid
+        &&& self.hs.ids@.odcid == o.hs.ids@.odcid && self.hs.ids@.client_scid == o.hs.ids@.client_scid
         &&& self.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
         &&& self.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
         &&& self.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()
@@ -1175,6 +1178,7 @@ impl SpecConn {
             recorded: |x: (PacketKind, u64)| self.v_recv(x.0).received_pns().contains(x.1) && !old.v_recv(x.0).received_pns().contains(x.1),
             new_path: !old.v_has_path(path) && self.v_has_path(path),
             discarded: old.v_live(PacketKind::Initial) && !self.v_live(PacketKind::Initial),
+            shut: !(self.v_phase_spec() is Open),
             validated: |q: PathId|
                 q != old.hs.hs_path && old.v_has_path(q) && !(old.paths.paths.state_spec(q) is Validated)
                     && self.paths.paths.state_spec(q) is Validated,
@@ -1520,6 +1524,8 @@ pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> 
     &&& out_datagram_len(d) <= MAX_DATAGRAM
     // One packet a level at most, and one at least: an empty datagram says nothing to anyone.
     &&& 1 <= d.packets.len() <= 3
+    // RFC 9000 §12.2: nothing can follow a short header.
+    &&& one_rtt_last(d.packets)
     // P7.
     &&& forall|i: int|
         0 <= i < d.packets.len() ==> out_packet_wf(

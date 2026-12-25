@@ -152,7 +152,7 @@ pub proof fn lemma_open_later(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, kp: O
         kp_later(kp, l, rx_of_kp(c, keys, kp, f, nn, d, now).1, l),
 {
     lemma_ext_refl(l);
-    crate::qsg::kp::lemma_rx_moved(d, rx_keys(keys, c.v_live(PacketKind::OneRtt)), kp, f, largest3(c), nn, now, c.v_pto_spec());
+    crate::qsg::kp::lemma_rx_moved(d, rx_keys(keys, quic::api_spec::pipe_step::opens_1rtt(c)), kp, f, largest3(c), nn, now, c.v_pto_spec());
 }
 
 /// After what came before, a step that opens and seals nothing.
@@ -492,6 +492,22 @@ pub proof fn lemma_tx_kept(old: SpecQuicServer, now: u64, new: SpecQuicServer, p
     lemma_initiate_grown(old, now);
     lemma_tx_grown(m, now, new, p, o);
     lemma_grown_via(old.kp, m.kp, new.kp);
+}
+
+/// `transmit` calls no TLS and takes no packet.
+#[verifier::spinoff_prover]
+pub proof fn lemma_tx_log(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+    ensures
+        new.log == old.log,
+        new.tls == old.tls,
+{
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    crate::qsg::kp::lemma_aead_close_kept(i, m, now);
+    reveal(qs_tx_kp);
 }
 
 /// `transmit`: our key update when due, then the datagram's seals.

@@ -156,6 +156,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::p9c::closes_ok(v)
     // RFC 9002 §6, §7: every step loss recovery ever took is one the RFC allows, and they led to the state it is in.
     &&& crate::conn::conn_ld_ok(v)
+    // RFC 9001 §6.1: every number an ACK frame named is by a packet processed (api_spec/ld_told.rs).
+    &&& crate::api_spec::ld_told::named_told(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
@@ -231,6 +233,7 @@ pub open spec fn conn_step_crypto_drop(old: SpecConn, new: SpecConn) -> bool {
     &&& frame_crypto_drop(old, new)
     // QS-G: the recovery is kept as by every other op that does not send (`rs` is in no frame).
     &&& conn_rec_kept(old, new)
+    &&& crate::conn::conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground, and an ended connection has no more left to free.
     &&& crate::conn::conn_rx_ended(old, new)
 }

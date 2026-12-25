@@ -110,8 +110,12 @@ pub open spec fn data_broken(cfg: SpecConfig, g: Seq<Fr>, s: Seq<Fr>, id: u64, e
     //# final size for the stream, an endpoint SHOULD respond with an error
     //# of type FINAL_SIZE_ERROR; see Section 11 for details on error
     //# handling.
-    ||| c == FINAL_SIZE_ERROR && ((exists|n: nat| #[trigger] final_size(g, id, n) && (e > n || last && e != n)) || last && e
-        < high(g, id))
+    ||| c == FINAL_SIZE_ERROR && size_against(g, id, e, last)
+}
+
+/// Data, or a final size (`last`), up to `e` on stream `id` goes against the final size known, or against the data received.
+pub open spec fn size_against(g: Seq<Fr>, id: u64, e: nat, last: bool) -> bool {
+    (exists|n: nat| #[trigger] final_size(g, id, n) && (e > n || last && e != n)) || last && e < high(g, id)
 }
 
 /// A frame that names stream `id` without data: a stream of ours not created, one of the wrong direction, or past the limit.
@@ -174,7 +178,56 @@ pub open spec fn act_broken(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: int, c:
     }
 }
 
-/// D: a violation that must end the connection, with the code it must end with; `app`: an HTTP/3 or QPACK error.
+/// A frame that breaks a rule with `c` as `frame_broken` has it, received after `g`, and does not have to end the connection for it.
+pub open spec fn may_pass(g: Seq<Fr>, x: Fr, c: u64) -> bool {
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-4.5
+    //# Generating these errors is not mandatory, because
+    //# requiring that an endpoint generate these errors also means that the
+    //# endpoint needs to maintain the final size state for closed streams,
+    //# which could mean a significant state commitment.
+    ||| c == FINAL_SIZE_ERROR
+    // §13.1's SHOULD, "if it is able to detect the condition"
+    ||| x.f is Ack
+    // the stream may be created though nothing went out on it yet: what is sent does not show it (RFC 9000 §19.5, §19.10)
+    ||| c == STREAM_STATE_ERROR && (x.f matches SpecFrame::StopSending { stream_id, .. } && stream_id % 4 == 3)
+    ||| c == STREAM_STATE_ERROR && (x.f matches SpecFrame::MaxStreamData { stream_id, .. } && stream_id % 4 == 3)
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-4.5
+    //# The final size is the amount of flow control credit that is consumed
+    //# by a stream.
+    // so what a client sends past a final size, or against it, is that other error, and what is left of the credit is no longer said
+    ||| c == FLOW_CONTROL_ERROR && ((exists|n: nat| #[trigger] final_size(g, stream_of(x.f)->0, n)) || !sizes_kept(g))
+}
+
+/// No frame of `g` went against a final size.
+pub open spec fn sizes_kept(g: Seq<Fr>) -> bool {
+    forall|i: int| 0 <= i < g.len() ==> !size_broken(g.take(i), #[trigger] g[i])
+}
+
+/// The frame `x`, received after `g`, goes against the final size of its stream.
+pub open spec fn size_broken(g: Seq<Fr>, x: Fr) -> bool {
+    match x.f {
+        SpecFrame::Stream { stream_id, offset, data, fin } => size_against(g, stream_id, (offset + data.len()) as nat, fin),
+        SpecFrame::ResetStream { stream_id, final_size, .. } => size_against(g, stream_id, final_size as nat, true),
+        _ => false,
+    }
+}
+
+/// `frame_broken`, but for what may pass.
+pub open spec fn frame_ends(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<Fr>, x: Fr) -> bool {
+    exists|c: u64| #[trigger] frame_broken(cfg, no_id, g, s, x, c) && !may_pass(g, x, c)
+}
+
+/// One of the frames opened by act `n` must end the connection.
+pub open spec fn act_ends(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: int) -> bool {
+    0 <= n < a.len() && a[n] is Opened && {
+        let q = a.take(n);
+        let all = frames_in(h, a.take(n + 1));
+        let g = frames_in(h, q);
+        exists|i: int| g.len() <= i < all.len() && frame_ends(cfg, first_scid(a).len() == 0, all.take(i), frames_out(h, q), #[trigger] all[i])
+    }
+}
+
+/// D: a violation that ends the connection, with the code it ends with; `app`: an HTTP/3 or QPACK error.
 pub open spec fn broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, app: bool, c: u64) -> bool {
     if app {
         ||| exists|id: u64| h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c)
@@ -250,6 +303,9 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
     //# PROTOCOL_VIOLATION.
     ||| !app && c == PROTOCOL_VIOLATION && exists|i: int, j: int| #![trigger frames_in(h, a)[i], frames_in(h, a)[j]]
         0 <= i < j < frames_in(h, a).len() && ids_clash(frames_in(h, a)[i].f, frames_in(h, a)[j].f)
+    // the ID the client's first packet carried is its number 0, and had no token (RFC 9000 §5.1.1)
+    ||| !app && c == PROTOCOL_VIOLATION && exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches
+        SpecFrame::NewConnectionId { seq, cid, .. } && (seq == 0 || cid == first_scid(a)))
     //= https://www.rfc-editor.org/rfc/rfc9000#section-19.16
     //# The sequence number specified in a RETIRE_CONNECTION_ID frame MUST
     //# NOT refer to the Destination Connection ID field of the packet in
@@ -257,13 +313,13 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
     //# connection error of type PROTOCOL_VIOLATION.
     ||| !app && c == PROTOCOL_VIOLATION && exists|i: int, j: int| #![trigger a[i]->Opened_p.frames[j]]
         0 <= i < a.len() && a[i] is Opened && 0 <= j < a[i]->Opened_p.frames.len() && (a[i]->Opened_p.frames[j] matches
-            SpecFrame::RetireConnectionId(q) && our_id(h, a, q, a[i]->Opened_p.dcid))
+            SpecFrame::RetireConnectionId(q) && (our_id(h, a, q, a[i]->Opened_p.dcid) || q == 0 && names_id(l.tp, a[i]->Opened_p.dcid)))
     //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
     //# If an endpoint does not expand its buffer, it MUST close
     //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
-    ||| !app && c == CRYPTO_BUFFER_EXCEEDED && exists|k: PacketKind, i: int| #![trigger crypto_chunks(frames_in(h, a), k)[i]]
-        0 <= i < crypto_chunks(frames_in(h, a), k).len() && crypto_chunks(frames_in(h, a), k)[i].0 + crypto_chunks(frames_in(h, a), k)[i].1.len()
-            > in_order_of(crypto_chunks(frames_in(h, a), k)).len() + 4096
+    // when frame `n` came: later ones may fill the gap
+    ||| !app && c == CRYPTO_BUFFER_EXCEEDED && exists|n: int, k: PacketKind, i: int|
+        0 <= n <= frames_in(h, a).len() && #[trigger] past_buffer(frames_in(h, a).take(n), k, i)
     //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
     //# If the total number of received packets that fail
     //# authentication within the connection, across all keys, exceeds the
@@ -386,6 +442,21 @@ pub open spec fn retire_acked(h: Seq<Ev>, a: Seq<Act>, q: u64) -> bool {
         frames_out(h, a)[i].k,
         frames_out(h, a)[i].pn,
     )
+}
+
+/// CRYPTO chunk `i` of `g` in packets of kind `k` ends more than 4096 bytes past what came in order.
+pub open spec fn past_buffer(g: Seq<Fr>, k: PacketKind, i: int) -> bool {
+    let x = crypto_chunks(g, k);
+    0 <= i < x.len() && x[i].0 + x[i].1.len() > in_order_of(x).len() + 4096
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
+//# Each endpoint includes the value of the Source Connection ID field
+//# from the first Initial packet it sent in the
+//# initial_source_connection_id transport parameter; see Section 18.2.
+/// Our transport parameters `tp` name `c` as the ID of our long headers, number 0.
+pub open spec fn names_id(tp: Seq<u8>, c: Seq<u8>) -> bool {
+    rfc_transport_params(tp, false) matches Ok(t) && t.initial_source_connection_id == Some(c)
 }
 
 /// `c` is our connection ID number `q`: 0 is the one in our long headers.
@@ -545,9 +616,9 @@ pub open spec fn sent_since_ack(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> nat {
     pkts(h, a).filter(|x: Pkt| x.k == k && !(top_named(frames_in(h, a), k) matches Some(n) && n >= x.pn)).len()
 }
 
-/// Something received must end the connection.
+/// Something received must end the connection. (`broken` has also what the RFC says SHOULD end it: a code to end it with, and no more.)
 pub open spec fn must_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    exists|app: bool, c: u64| #[trigger] broken(h, cfg, l, a, app, c)
+    must_end(h, cfg, l, a) || exists|c: u64| #[trigger] broken(h, cfg, l, a, true, c)
 }
 
 pub open spec fn ending(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
@@ -573,6 +644,63 @@ pub open spec fn close_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
         ||| reason_ok(h, cfg, l, a, false, c)
         ||| !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] reason_ok(h, cfg, l, a, true, y)
     }
+}
+
+/// D1, as far as the server's lives are proved to keep it: code `c` of a CONNECTION_CLOSE sent after the acts `a` in a packet of kind `k`
+/// is one an RFC gives. What it leaves open of `close_ok` is named here (rows mm-close-app, mm-close-aead, mm-close-early and mm-close-ids).
+pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64) -> bool {
+    if app {
+        // open: which error of HTTP/3's
+        k is OneRtt
+    } else {
+        ||| broken(h, cfg, l, a, false, c)
+        ||| may_close(h, cfg, l, a, false, c)
+        ||| closed_by_them(h, a) && c == NO_ERROR
+        // open: which error of HTTP/3's stands behind it (RFC 9000 §10.2.3)
+        ||| !(k is OneRtt) && c == APPLICATION_ERROR
+        // open: how many packets a key sealed or failed to open
+        ||| c == AEAD_LIMIT_REACHED
+        // open: that a key update came too early
+        ||| c == KEY_UPDATE_ERROR
+        // open: that the client's IDs are more than we take, or told us to retire more
+        ||| c == CONNECTION_ID_LIMIT_ERROR
+    }
+}
+
+/// Each CONNECTION_CLOSE among `ps`, sent after the acts `a`, is `close_known`, and names no frame type.
+pub open spec fn dgram_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
+    forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() ==> (#[trigger] ps[j].frames[i] matches SpecFrame::ConnectionClose {
+        app,
+        error_code,
+        frame_type,
+        ..
+    } ==> frame_type == 0 && close_known(h, cfg, l, a, ps[j].kind, app, error_code))
+}
+
+/// Of every datagram of the life.
+pub open spec fn closes_known(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_closes(h, cfg, l, l.acts.take(n), ps))
+}
+
+/// D2, but for HTTP/3's errors (row mm-end-h3): by the acts `a` the connection must end, for a packet refused, for a frame that breaks a
+/// rule, or for what TLS or the client's transport parameters are.
+pub open spec fn must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    let (_, ev, stop) = tls(h, cfg, l, a);
+    ||| exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused
+    ||| exists|n: int| #[trigger] act_ends(h, cfg, a, n)
+    ||| stop is Some
+    ||| left_behind(h, cfg, l, a)
+    ||| peer_params(ev) matches Some(b) && match rfc_transport_params(b, true) {
+        Err(_) => true,
+        Ok(t) => t.initial_source_connection_id != Some(first_scid(a)),
+    }
+}
+
+/// From then on every datagram of the life has only its CONNECTION_CLOSE: the violation is not passed over. `sent_allowed` asks it of each
+/// (`ending`); that the close does go out is `Duty::Close`.
+pub open spec fn errors_end(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> (must_end(h, cfg, l, l.acts.take(n))
+        ==> only_closes(ps)))
 }
 
 } // verus!

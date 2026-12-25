@@ -306,7 +306,7 @@ proof fn lemma_tls_why(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRa
 
 /// The AEAD limits' step.
 #[verifier::spinoff_prover]
-proof fn lemma_aead_why(o: SpecQuicServer, n: SpecQuicServer, now: u64)
+pub proof fn lemma_aead_why(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
         qs_aead_close(o, n, now),
         o.h3s.conn.v_phase_spec() is Open,
@@ -340,7 +340,7 @@ proof fn lemma_h3_why(m: SpecH3Server, n: SpecH3Server) -> (code: u64)
 
 /// `settle` is h3's pump, then a drop of CRYPTO bytes.
 #[verifier::spinoff_prover]
-proof fn lemma_settle_why(o: SpecQuicServer, n: SpecQuicServer, ev: Seq<AppEvent>) -> (code: u64)
+pub proof fn lemma_settle_why(o: SpecQuicServer, n: SpecQuicServer, ev: Seq<AppEvent>) -> (code: u64)
     requires
         qs_ensures_settle(o, n, Seq::empty(), ev),
         o.h3s.conn.v_phase_spec() is Open,

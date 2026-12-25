@@ -719,49 +719,6 @@ pub open spec fn numbers_rise(h: Seq<Ev>, l: Life) -> bool {
         h, l.acts)[i].pn < pkts(h, l.acts)[j].pn
 }
 
-/// One of `ps` has a CONNECTION_CLOSE.
-pub open spec fn has_close(ps: Seq<SpecOutPacket>) -> bool {
-    exists|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && #[trigger] ps[m].frames[x] is ConnectionClose
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.3
-//# A CONNECTION_CLOSE of type 0x1d MUST be replaced by a CONNECTION_CLOSE
-//# of type 0x1c when sending the frame in Initial or Handshake packets.
-/// Two CONNECTION_CLOSE frames, in packets of kinds `j` and `k`, with one code; or one is an application's in a 1-RTT packet, and the
-/// other stands for it below 1-RTT.
-pub open spec fn same_close(j: PacketKind, f: SpecFrame, k: PacketKind, g: SpecFrame) -> bool {
-    f matches SpecFrame::ConnectionClose { app: a, error_code: x, .. } && g matches SpecFrame::ConnectionClose { app: b, error_code: y, .. } && {
-        ||| a == b && x == y
-        ||| a && !b && j is OneRtt && !(k is OneRtt) && y == APPLICATION_ERROR
-        ||| b && !a && k is OneRtt && !(j is OneRtt) && x == APPLICATION_ERROR
-    }
-}
-
-/// `qs` has nothing but the close of `ps`.
-pub open spec fn close_again(ps: Seq<SpecOutPacket>, qs: Seq<SpecOutPacket>) -> bool {
-    &&& forall|n: int, y: int| 0 <= n < qs.len() && 0 <= y < qs[n].frames.len() ==> #[trigger] qs[n].frames[y] is ConnectionClose
-    &&& forall|m: int, x: int, n: int, y: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && 0 <= n < qs.len() && 0 <= y < qs[n].frames.len()
-        && #[trigger] ps[m].frames[x] is ConnectionClose ==> same_close(ps[m].kind, ps[m].frames[x], qs[n].kind, #[trigger] qs[n].frames[y])
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
-//# After sending a
-//# CONNECTION_CLOSE frame, an endpoint immediately enters the closing
-//# state; see Section 10.2.1.
-//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
-//# In the closing state, an endpoint retains only enough information to
-//# generate a packet containing a CONNECTION_CLOSE frame and to identify
-//# packets as belonging to the connection.
-/// D3: once a datagram with a CONNECTION_CLOSE went out, every later one of the connection is that close again. `sent_allowed` asks it
-/// of each datagram (`ending`).
-pub open spec fn close_last(l: Life) -> bool {
-    forall|i: int, j: int| #![trigger l.acts[i], l.acts[j]]
-        0 <= i < j < l.acts.len() && l.acts[i] is Sent && l.acts[j] is Sent && has_close(l.acts[i]->Sent_ps) ==> close_again(
-            l.acts[i]->Sent_ps,
-            l.acts[j]->Sent_ps,
-        )
-}
-
 //= https://www.rfc-editor.org/rfc/rfc9000#section-2.2
 //# Endpoints MUST be able to deliver stream data to an application as an
 //# ordered byte stream.
@@ -820,15 +777,68 @@ pub open spec fn crypto_piece(ev: Seq<tls::flight::SpecTlsEvent>, k: PacketKind,
     f matches SpecFrame::Crypto { offset, data } ==> is_piece(data, tls_messages(ev, level_of(k)), offset)
 }
 
+/// One of `ps` has a CONNECTION_CLOSE.
+pub open spec fn has_close(ps: Seq<SpecOutPacket>) -> bool {
+    exists|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && #[trigger] ps[m].frames[x] is ConnectionClose
+}
+
+/// `ps` has nothing but CONNECTION_CLOSE.
+pub open spec fn only_closes(ps: Seq<SpecOutPacket>) -> bool {
+    forall|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() ==> #[trigger] ps[m].frames[x] is ConnectionClose
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.3
+//# A CONNECTION_CLOSE of type 0x1d MUST be replaced by a CONNECTION_CLOSE
+//# of type 0x1c when sending the frame in Initial or Handshake packets.
+/// Two CONNECTION_CLOSE frames, in packets of kinds `j` and `k`, with one code; or one is an application's in a 1-RTT packet, and the
+/// other stands for it below 1-RTT.
+pub open spec fn same_close(j: PacketKind, f: SpecFrame, k: PacketKind, g: SpecFrame) -> bool {
+    f matches SpecFrame::ConnectionClose { app: a, error_code: x, .. } && g matches SpecFrame::ConnectionClose { app: b, error_code: y, .. } && {
+        ||| a == b && x == y
+        ||| a && !b && j is OneRtt && !(k is OneRtt) && y == APPLICATION_ERROR
+        ||| b && !a && k is OneRtt && !(j is OneRtt) && x == APPLICATION_ERROR
+    }
+}
+
+/// `qs` has nothing but the close of `ps`.
+pub open spec fn close_again(ps: Seq<SpecOutPacket>, qs: Seq<SpecOutPacket>) -> bool {
+    &&& forall|n: int, y: int| 0 <= n < qs.len() && 0 <= y < qs[n].frames.len() ==> #[trigger] qs[n].frames[y] is ConnectionClose
+    &&& forall|m: int, x: int, n: int, y: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && 0 <= n < qs.len() && 0 <= y < qs[n].frames.len()
+        && #[trigger] ps[m].frames[x] is ConnectionClose ==> same_close(ps[m].kind, ps[m].frames[x], qs[n].kind, #[trigger] qs[n].frames[y])
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# After sending a
+//# CONNECTION_CLOSE frame, an endpoint immediately enters the closing
+//# state; see Section 10.2.1.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# In the closing state, an endpoint retains only enough information to
+//# generate a packet containing a CONNECTION_CLOSE frame and to identify
+//# packets as belonging to the connection.
+/// D3: once a datagram with a CONNECTION_CLOSE went out, every later one of the connection is that close again. `sent_allowed` asks it
+/// of each datagram (`ending`).
+pub open spec fn close_last(l: Life) -> bool {
+    forall|i: int, j: int| #![trigger l.acts[i], l.acts[j]]
+        0 <= i < j < l.acts.len() && l.acts[i] is Sent && l.acts[j] is Sent && has_close(l.acts[i]->Sent_ps) ==> close_again(
+            l.acts[i]->Sent_ps,
+            l.acts[j]->Sent_ps,
+        )
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.3
 //# The key and IV for the packet are computed as described in
 //# Section 5.1.
 /// B2: a datagram's bytes are its packets `ps`, none left out, each protected under the keys that the acts before it, `a`, give for its
-/// level and generation, and they give them all. `sent_allowed` asks it of every datagram (`critic::sealed`).
+/// level and generation, and they give them all; B5: none is of a level whose keys are discarded;
+/// and B4: what `gen_ok` asks of the generation, that an update of ours waits for an acknowledgement too (`gens_led`). `sent_allowed` asks it of every datagram (`critic::sealed`).
 pub open spec fn sealed_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
     &&& gens.len() == ps.len()
     &&& ev_data(h[at]) == wire(h, cfg, l, a, ps, gens)
     &&& forall|j: int| 0 <= j < ps.len() ==> keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) is Some
+    // B5
+    &&& forall|j: int| 0 <= j < ps.len() ==> !discarded(h, cfg, l, a, (#[trigger] ps[j]).kind)
+    // B4
+    &&& gens_led(h, cfg, l, a, ps, gens)
 }
 
 pub open spec fn dgrams_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
@@ -844,8 +854,8 @@ pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 /// docs/areas/cl-lift.md).
 pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& begins_with(h, cfg)
-    &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j])
-        && causes_kept(h, ls[j]) && ids_numbered(h, ls[j]) && close_last(ls[j]) && reads_heard(h, ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j])
+        && close_last(ls[j]) && closes_known(h, cfg, ls[j]) && errors_end(h, cfg, ls[j]) && reads_heard(h, ls[j])
         && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j])
         // the server's own configuration names no connection (`UnitsApi::lemma_wf`)
         && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]))

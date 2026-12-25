@@ -450,6 +450,8 @@ none quic::conn::rx_frames::<impl quic::conn::Connection>::on_crypto_frame_b Uns
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_retire_frame Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_stream_frame_b Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::store_crypto_b Unsupported
+none quic::conn::rx_gone::<impl quic::conn::Connection>::drop_initial_b Unsupported
+none quic::conn::rx_gone::<impl quic::conn::Connection>::end_gated_b Unsupported
 none quic::conn::rx_rec::sat_cack_r1 Unresolved
 none quic::conn::timers::<impl quic::conn::Connection>::fail_paths Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::fall_back Unsupported

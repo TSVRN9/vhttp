@@ -932,12 +932,67 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost i1 = self.backlog.items();
         let ghost gh0 = g.hshake;
         let ghost sl = SpecSlot { q: qs.last(), mem: g.q.mem_len(), ..base0.slots[cc] };
+        let ghost z = *self;
         proof {
+            Self::lemma_mid_drop(z, a, c, g, base0, qs, ts);
             g.q.lemma_wf();
         }
         self.drop_slot(c, g, Ghost(base0), Tracked(b));
         let ghost base = back_base(a.v@, *self, cc, base0, sl);
+        proof {
+            Self::lemma_gone_pre(z, *self, a, c, g, base0, sl, qs, ts);
+        }
         self.put_back(c, None, true, false, Ghost(a), Ghost(base0), Ghost(base), Ghost(qs), Ghost(ts), Ghost(self.route.view()), Ghost(i1), Ghost(gh0), Tracked(b))
+    }
+
+    /// What `drop_slot` needs of `mid`.
+    #[verifier::spinoff_prover]
+    proof fn lemma_mid_drop(o: Self, a: Self, c: usize, g: SlotG<S>, base0: SpecServer, qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>)
+        requires
+            o.mid(a, c, g, true, base0, qs, ts),
+            slot_droppable(qs.last()),
+        ensures
+            c < MAX_CONNS,
+            o.route.wf(),
+            o.route.view() == ts.last(),
+            o.timers.wf() && o.timers.cap() == MAX_CONNS,
+            o.free.wf() && o.free.cap() == MAX_CONNS,
+            o.free.items().len() + base0.slots.dom().len() == MAX_CONNS,
+            forall|d: ConnId| d < MAX_CONNS ==> (#[trigger] o.free.items().contains(d as u32) <==> !base0.slots.contains_key(d)),
+            base0.slots.contains_key(c as u64),
+            g.hshake ==> o.hs >= 1,
+            g.q.wf(),
+            g.q.view() == qs.last(),
+            a.backlog.wf() && a.backlog.items().len() > 0,
+            o.v == a.v,
+    {
+    }
+
+    /// What `put_back` needs once `drop_slot` took slot `c` of `o` away, leaving `z`.
+    #[verifier::spinoff_prover]
+    proof fn lemma_gone_pre(o: Self, z: Self, a: Self, c: usize, g: SlotG<S>, base0: SpecServer, sl: SpecSlot, qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>)
+        requires
+            o.mid(a, c, g, true, base0, qs, ts),
+            slot_droppable(qs.last()),
+            sl == (SpecSlot { q: qs.last(), mem: sl.mem, ..base0.slots[c as u64] }),
+            sl.mem <= mem_qs(),
+            z.route.wf(),
+            quic::api::route::route_step_remove_conn(o.route.view(), z.route.view(), c as u64),
+            z.timers.wf() && z.timers.cap() == MAX_CONNS,
+            forall|s: u32| s != c as u32 ==> (#[trigger] z.timers.view().contains_key(s) <==> o.timers.view().contains_key(s)),
+            forall|s: u32| s != c as u32 && #[trigger] o.timers.view().contains_key(s) ==> z.timers.view()[s] == o.timers.view()[s],
+            !z.timers.view().contains_key(c as u32),
+            z.free.wf() && z.free.cap() == MAX_CONNS,
+            z.free.items().len() + base0.slots.dom().len() == MAX_CONNS + 1,
+            forall|d: ConnId|
+                d < MAX_CONNS ==> (#[trigger] z.free.items().contains(d as u32) <==> (!base0.slots.contains_key(d) || d == c as u64)),
+            z.hs as int == o.hs as int - (if g.hshake { 1int } else { 0int }),
+            z.slots == o.slots,
+            z.backlog == o.backlog,
+            z.cfg == o.cfg && z.names == o.names && z.stop == o.stop && z.rst == o.rst && z.tp == o.tp && z.adm == o.adm,
+        ensures
+            z.back_pre(a, c, None, true, false, base0, back_base(a.v@, z, c as u64, base0, sl), qs, ts, z.route.view(), o.backlog.items(), g.hshake),
+    {
     }
 
     /// The backlog unit's drop of slot `c`, droppable (N3): its table entries, its timer, its slot freed, and its

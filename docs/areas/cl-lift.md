@@ -25,6 +25,8 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `ids_drawn_for`, `tokens_ok` of each life: each ID and token is a draw of the call that made it, and no ID is given twice | T2, B11 | proved | `given.rs` (cl-parts.md) |
 | `goaways_ok` of each life: past every request answered, or read before the stop | A3 | proved | `parted.rs`, `early.rs` (cl-parts.md) |
 | `acts_rested` of each life: `taken_rest` of each packet taken | B1 | proved | `rested.rs` (cl-parts.md) |
+| `closes_known` of each life: a close has a code an RFC gives, but for the kinds it names (was only in `close_ok`) | D1, in part | proved | `reasons.rs` (cl-tlsens3.md) |
+| `errors_end` of each life: after a violation of QUIC's or TLS's only closes (was only in `sent_allowed`) | D2, in part | proved | `ends_on.rs`, `frame_ends.rs` (cl-tlsens3.md) |
 | `life_ok` of each life | A to E | **open** | below |
 | `ids_apart` of every two lives | T2 | proved | `firsts::lemma_lift_apart` (cl-quicens2.md) |
 | `moves` | E6 | **open** | below |
@@ -37,12 +39,11 @@ Twenty-four are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life
 ## What each open one needs
 
 - **D3**, what is left of it in `sent_allowed`: after the client's close, no close of ours that was not out before (`closed_by_them ==> closed_by_us is None`). `close_last` has the rest.
-- **D1, D2** (`close_ok`, `ending`): `closes_said` and `frame_must` are over the connection's log. Needs that log's packets as the acts' (`acts_heard` has it), and
-  for the reasons that are not frames (HTTP/3, TLS) the folds `h3_seen` and `tls` of the acts as the connection's state: `tls` is (`ran::tls_at`, cl-tlsens), and `h3_seen` (`h3_run::lemma_seen_run`, cl-fed).
+- **D1, D2** (`close_ok`, `ending`): `closes_known` and `errors_end` have all but HTTP/3's errors and the causes that the acts do not show (rows mm-close-app, -aead, -early, -ids, -milder, mm-end-h3).
 - **B2** (`wire`): proved of every datagram (`dgrams_sealed`, cl-tlsens2 and cl-owes2).
 - **E5** (`gone_ok`): `ends_ok` gives a passed deadline; the clause asks for the time in the acts (`end_at`, `idle_at`). Needs of quic: the idle and closing deadlines (`v_idle_term`, closed) as functions of the two logs.
 - **E2** (`Duty::Reply`, `Duty::Tls`): what it needs is in docs/areas/cl-fed.md.
-- **E6** (`moves`): needs `h3_seen` of the acts as HTTP/3's state (there now), as D2 does; it counts turns by the acts' ticks (`life_timed`), and `no_wait_over` by the units.
+- **E6** (`moves`): row moves-lift; docs/areas/cl-tlsens3.md, E6, says what each duty needs.
 - **E4** (`received_ok`): `all_came` gives that each act was in time. Needs of quic: a packet dropped as a duplicate is one that its space's record holds.
 
 ## Decisions

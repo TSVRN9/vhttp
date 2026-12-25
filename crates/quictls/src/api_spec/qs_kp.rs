@@ -249,6 +249,8 @@ pub open spec fn qs_kp_glue(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     // Nothing opened, so no CRYPTO frame arrived.
     &&& new.h3s.conn.v_frames_same(old.h3s.conn)
     &&& new.h3s.conn.v_pns_keyed(old.h3s.conn)
+    // A connection that ended does not open again.
+    &&& new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open
     &&& new.h3s.conn.rx_log == old.h3s.conn.rx_log
     // The Initial keys are accept's (RFC 9001 §5.2), until they are discarded.
     &&& new.keys[0] == old.keys[0] || new.keys[0] is None
@@ -335,9 +337,11 @@ pub open spec fn qs_aead_close(old: SpecQuicServer, new: SpecQuicServer, now: u6
 //# for the selected AEAD permits.
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.3
 //# An endpoint MUST initiate a key update (Section 6) prior to exceeding any limit set for the AEAD that is in use.
-/// Our key update when due and permitted (`KeyPhaseApi::initiate`; ruling CONN-IF2-R2), the secrets one phase on.
+/// Our key update when due and permitted (`KeyPhaseApi::initiate`; ruling CONN-IF2-R2), the secrets one phase on. Only an open
+/// connection updates: the packet that ends one is not processed, so no acknowledgment in it permits an update (§6.1), and a
+/// connection that is over has only its close to send, which past the limit is not sealed (§6.6).
 pub open spec fn qs_initiate(v: SpecQuicServer, now: u64) -> SpecQuicServer {
-    if v.kp is Some && ku_due(v.kp->Some_0) && qs_may(v, v.kp->Some_0, now) {
+    if v.h3s.conn.v_phase_spec() is Open && v.kp is Some && ku_due(v.kp->Some_0) && qs_may(v, v.kp->Some_0, now) {
         SpecQuicServer {
             kp: Some(rotated(v.kp->Some_0, qs_nn(v), now, v.h3s.conn.v_pto_spec())),
             sec: Some(sec_next(v.sec->Some_0)),
@@ -488,6 +492,8 @@ pub open spec fn receive_mid_kp(
     &&& qs_ensures_tls_step(s1, s2, now, r, feed_max(d))
     &&& s2.stash == s1.stash
     &&& qs_kp_glue(s1, s2)
+    // if TLS closed the connection, the log says why
+    &&& super::tls_broke::tls_told(s1, s2)
     // the refeed, once TLS completed on this datagram
     &&& if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
         &&& qs_ensures_refeed(s2, s3, d, path, now, r, feed_max(d))
@@ -521,6 +527,7 @@ pub open spec fn receive_mid_kp(
             wb,
         )
         &&& qs_kp_glue(s2b, s3)
+        &&& super::tls_broke::tls_told(s2b, s3)
         &&& s3.stash == s2.stash
     } else {
         s2b == s2 && s3 == s2
@@ -582,6 +589,7 @@ pub open spec fn pump_refeed_kp(
         &&& rx_logged(s2, s2b, stash->Some_0.0)
         &&& qs_kp_glue(s2b, s3)
         &&& quic::conn::conn_cids_by(s2b.h3s.conn, s3c.h3s.conn, qs_rand_cids(r))
+        &&& super::tls_broke::tls_told(s2b, s3)
         &&& qs_aead_close(s3, s3c, now)
     } else {
         s2b == s2 && s3 == s2 && s3c == (SpecQuicServer { stash: s3c.stash, ..s2 })
@@ -602,9 +610,12 @@ pub open spec fn pump_mid_kp(
 ) -> bool {
     &&& s2.stash == old.stash
     &&& qs_kp_glue(old, s2)
+    &&& super::tls_broke::tls_told(old, s2)
     &&& pump_refeed_kp(pump_refeeds(old, s2), old.stash, s2, now, r, s2b, s3, s3c)
     &&& qs_kp_glue(s3c, new)
     &&& quic::conn::conn_cids_by(s3c.h3s.conn, new.h3s.conn, qs_rand_cids(r))
+    // h3's pump closes for h3's reasons alone
+    &&& super::tls_broke::aside_told(s3c, new)
     // no refeed: the key phase and its secrets kept, forgotten only with the 1-RTT keys (`kp_synced`, `sec_synced`), or
     // installed with them; always so once 1-RTT is complete
     &&& !pump_refeeds(old, s2) ==> qs_kp_glue(old, new)
@@ -631,6 +642,7 @@ pub open spec fn accept_mid_kp(
     // the datagram's packets are entered in the log
     &&& born_logged(s1, d)
     &&& qs_kp_glue(s1, s2)
+    &&& super::tls_broke::tls_told(s1, s2)
     &&& qs_kp_glue(s2, q)
 }
 

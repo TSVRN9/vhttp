@@ -193,65 +193,65 @@ pub proof fn lemma_close_same(o: SpecConn, c: SpecConn)
 pub proof fn lemma_close_kept(old: SpecQuicServer, new: SpecQuicServer)
     ensures
         forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
-            receive_step(old, d, path, now, r, new, ev) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
+            receive_step(old, d, path, now, r, new, ev) ==> quic::conn::conn_why_kept(old.v_conn_spec(), new.v_conn_spec()),
         forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
-            timeout_step(old, now, rand, new, ev) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
+            timeout_step(old, now, rand, new, ev) ==> quic::conn::conn_why_kept(old.v_conn_spec(), new.v_conn_spec()),
         forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
-            pump_step(old, now, r, new, ev, p) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
+            pump_step(old, now, r, new, ev, p) ==> quic::conn::conn_why_kept(old.v_conn_spec(), new.v_conn_spec()),
         forall|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
-            qs_reset_step(old, d, now, new, ev) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
+            qs_reset_step(old, d, now, new, ev) ==> quic::conn::conn_why_kept(old.v_conn_spec(), new.v_conn_spec()),
         forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
-            transmit_step(old, now, new, p, o) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
-        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> conn_close_kept(
+            transmit_step(old, now, new, p, o) ==> quic::conn::conn_why_kept(old.v_conn_spec(), new.v_conn_spec()),
+        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> quic::conn::conn_why_kept(
             old.v_conn_spec(), new.v_conn_spec()),
-        qs_retire_step(old, new) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
+        qs_retire_step(old, new) ==> quic::conn::conn_why_kept(old.v_conn_spec(), new.v_conn_spec()),
         forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
-            respond_step(old, id, resp, fin, new, e, x) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
+            respond_step(old, id, resp, fin, new, e, x) ==> quic::conn::conn_why_kept(old.v_conn_spec(), new.v_conn_spec()),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
-            send_body_step(old, id, data, fin, new, e, x) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
-        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
-        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
+            send_body_step(old, id, data, fin, new, e, x) ==> quic::conn::conn_why_kept(old.v_conn_spec(), new.v_conn_spec()),
+        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> quic::conn::conn_why_kept(old.v_conn_spec(), new.v_conn_spec()),
+        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> quic::conn::conn_why_kept(old.v_conn_spec(), new.v_conn_spec()),
 {
     let (o, n) = (old.v_conn_spec(), new.v_conn_spec());
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
-        receive_step(old, d, path, now, r, new, ev) implies conn_close_kept(o, n) by {
+        receive_step(old, d, path, now, r, new, ev) implies quic::conn::conn_why_kept(o, n) by {
         lemma_issues_receive(old, d, path, now, r, new, ev);
     }
     assert forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
-        timeout_step(old, now, rand, new, ev) implies conn_close_kept(o, n) by {
+        timeout_step(old, now, rand, new, ev) implies quic::conn::conn_why_kept(o, n) by {
         lemma_issues_timeout(old, now, rand, new, ev);
     }
     assert forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
-        pump_step(old, now, r, new, ev, p) implies conn_close_kept(o, n) by {
+        pump_step(old, now, r, new, ev, p) implies quic::conn::conn_why_kept(o, n) by {
         reveal(pump_step);
         lemma_issues_of(old, new, qs_rand_cids(r), qs_rand_cids(r));
     }
     assert forall|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
-        qs_reset_step(old, d, now, new, ev) implies conn_close_kept(o, n) by {
+        qs_reset_step(old, d, now, new, ev) implies quic::conn::conn_why_kept(o, n) by {
         lemma_issues_reset(old, d, now, new, ev);
     }
     assert forall|now: u64, p: Option<PathId>, out: Seq<u8>| #[trigger]
-        transmit_step(old, now, new, p, out) implies conn_close_kept(o, n) by {
+        transmit_step(old, now, new, p, out) implies quic::conn::conn_why_kept(o, n) by {
         lemma_issues_transmit(old, now, new, p, out);
     }
-    assert forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) implies conn_close_kept(o, n) by {
+    assert forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) implies quic::conn::conn_why_kept(o, n) by {
         lemma_close_same(old.h3s.conn, new.h3s.conn);
     }
     if qs_retire_step(old, new) {
         lemma_issues_retire(old, new);
     }
     assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
-        respond_step(old, id, resp, fin, new, e, x) implies conn_close_kept(o, n) by {
+        respond_step(old, id, resp, fin, new, e, x) implies quic::conn::conn_why_kept(o, n) by {
         lemma_issues_respond(old, id, resp, fin, new, e, x);
     }
     assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
-        send_body_step(old, id, data, fin, new, e, x) implies conn_close_kept(o, n) by {
+        send_body_step(old, id, data, fin, new, e, x) implies quic::conn::conn_why_kept(o, n) by {
         lemma_issues_body(old, id, data, fin, new, e, x);
     }
-    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies conn_close_kept(o, n) by {
+    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies quic::conn::conn_why_kept(o, n) by {
         lemma_issues_goaway(old, new, e);
     }
-    assert forall|t: u64| #[trigger] qs_end_step(old, new, t) implies conn_close_kept(o, n) by {
+    assert forall|t: u64| #[trigger] qs_end_step(old, new, t) implies quic::conn::conn_why_kept(o, n) by {
         lemma_issues_end(old, new, t);
     }
 }

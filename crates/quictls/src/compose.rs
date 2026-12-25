@@ -92,6 +92,7 @@ pub proof fn lemma_transmit_composes(
         quic::api_spec::p4d_pipe::pn_inv(new.v_conn_spec()),
         v_tls_sent(new),
         crate::api_spec::qs_sealed::tx_sealed(old, now, new, r is Some, out),
+        crate::api_spec::qs_sealed::tx_turned(old, now, new, r is Some),
         crate::api_spec::qs_credit::log_credit(new.tls.cfg, new.tls.tp, new.log, new.v_conn_spec().v_out_log()),
         quic::rfc_conn::ids_logged(new.v_conn_spec()),
         crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(new.log),

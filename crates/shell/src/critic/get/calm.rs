@@ -455,6 +455,9 @@ pub proof fn lemma_calm(r: Run, n: nat)
 {
     lemma_still_open(r, n);
     lemma_unspent(r, n);
+    if must_close(hist(r), r.cfg, life(r), upto(r, n)) {
+        let _ = crate::critic::closes::lemma_must_broken(hist(r), r.cfg, life(r), upto(r, n));
+    }
     assert forall|app: bool, c: u64| !#[trigger] broken(hist(r), r.cfg, life(r), upto(r, n), app, c) by {
         if app {
             lemma_h3_calm(r, n, c);

@@ -47,10 +47,13 @@ pub mod evict;
 pub mod open_kinds;
 /// RFC 9002 over a connection's whole life: every step its loss recovery took.
 pub mod ld_run;
+pub mod ld_told;
 #[cfg(verus_keep_ghost)]
 pub mod ld_sent;
 #[cfg(verus_keep_ghost)]
 pub mod ld_heard;
+#[cfg(verus_keep_ghost)]
+pub mod ld_from;
 #[cfg(verus_keep_ghost)]
 pub mod rec_at;
 #[cfg(verus_keep_ghost)]

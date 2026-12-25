@@ -88,3 +88,17 @@ fn no_initial_after_a_handshake_packet() {
     }
     assert!(!kinds.is_empty() && !kinds.contains(&PacketKind::Initial), "{kinds:?}");
 }
+
+/// RFC 9001 §4.9.1: a Handshake packet that itself ends the connection (it acknowledges a packet never sent) discards the Initial keys like any
+/// other, so the close goes out in a Handshake packet alone (docs/rca/2026-12-25-close-under-initial.md).
+#[test]
+fn no_initial_close_for_a_handshake_packet() {
+    let mut c = flight();
+    drain(&mut c, 0);
+    let bad = Frame::Ack(AckFrame { largest: 1000, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
+    c.on_datagram_b(0, 1200, vec![pkt(PacketKind::Handshake, &rnd(1)[..8], 0, vec![bad])], None, 10, &rnd(3), Tracked::assume_new());
+    let d = c.poll_transmit_b(10, Tracked::assume_new()).expect("a close");
+    assert!(d.packets.iter().any(|p| p.frames.iter().any(|f| matches!(f, Frame::ConnectionClose { .. }))));
+    let kinds: Vec<_> = d.packets.iter().map(|p| p.kind).collect();
+    assert_eq!(kinds, [PacketKind::Handshake]);
+}

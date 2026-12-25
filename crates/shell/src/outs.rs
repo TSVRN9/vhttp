@@ -514,7 +514,7 @@ proof fn lemma_sent_new(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w
 
 /// What a transmit unit's chain of sends comes to: a datagram in the log for each event, and nothing received.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_ends(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
+pub proof fn lemma_chain_ends(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, c, now, new),
     ensures

@@ -20,10 +20,10 @@ use tls::config::SpecCertChain;
 use tls::api_spec::SpecTls;
 use tls::flight::{Level, SpecTlsEvent};
 #[cfg(verus_keep_ghost)]
+use tls::rfc8446_run::{lemma_params_cat, lemma_wire_params, params_in};
+#[cfg(verus_keep_ghost)]
 use tls::rfc8446::{wire_events, wire_rx};
 use tls::rfc8446::SpecHsWire;
-#[cfg(verus_keep_ghost)]
-use tls::rfc8446_run::{lemma_params_cat, lemma_wire_params, params_in};
 use tls::server::*;
 use tls::whole::*;
 
@@ -512,10 +512,10 @@ pub proof fn lemma_ran_fed(log: Seq<TlsCall>, t: SpecTls, l: Level, cur: Level, 
     assert(log.take(log.len() as int) =~= log);
     reveal(ran_ok);
     lemma_fold_fed(log, t, l, cur, data, rand);
+    lemma_params_fed(log, t, l, cur, data, rand);
     lemma_record_fed(answers(log), t, l, data, rand);
     lemma_one_fed(t, l, data, rand);
     assert(read_of(log, Level::OneRtt) + Seq::<u8>::empty() =~= read_of(log, Level::OneRtt));
-    lemma_params_fed(log, t, l, cur, data, rand);
     let r = choose|r: TlsRun| #[trigger] ran_by(log, t, r);
     match res {
         Ok(evs) => {
@@ -881,6 +881,7 @@ pub proof fn lemma_told_start(v: SpecQuicServer)
     requires
         v.log == Seq::<TlsCall>::empty(),
         v.tls.hs == hs_start(),
+        v.tls.wire.peer_tp is None,
         v.tls.wire == tls::rfc8446::wire_start(),
         v.fed_i == 0,
         v.fed_h == 0,
@@ -908,6 +909,7 @@ pub proof fn lemma_told_start(v: SpecQuicServer)
 pub proof fn lemma_ran_start(t: SpecTls)
     requires
         t.hs == hs_start(),
+        t.wire.peer_tp is None,
         t.wire == tls::rfc8446::wire_start(),
     ensures
         ran_ok(Seq::empty(), t),

@@ -485,6 +485,29 @@ proof fn tp_from_decreases(b: Seq<u8>, p: int, from_client: bool, t: SpecTp, see
     }
 }
 
+/// Parameters in error have one code.
+pub proof fn lemma_tp_code(b: Seq<u8>, p: int, from: bool, t: SpecTp, seen: u32, unk: Seq<u64>)
+    ensures
+        rfc_tp_from(b, p, from, t, seen, unk) matches Err(e) ==> e == TRANSPORT_PARAMETER_ERROR,
+    decreases (if p < b.len() { b.len() - p } else { 0 }),
+{
+    if p < b.len() {
+        lemma_decode_len_bounds(b.skip(p));
+        if let Some((n, _)) = rfc_varint_decode(b.skip(p)) {
+            lemma_decode_len_bounds(b.skip(p + n));
+        }
+        if let Some((id, q)) = rfc_vint(b, p) {
+            if let Some((len, r)) = rfc_vint(b, q) {
+                if let Some((v, s)) = rfc_bytes(b, r, len as int) {
+                    if let Some((t2, seen2)) = rfc_tp_apply(id, v, from, t, seen) {
+                        lemma_tp_code(b, s, from, t2, seen2, tp_unk_next(id, unk));
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A peer's transport parameters extension value, as a server (`from_client`) receives it.
 pub open spec fn rfc_transport_params(b: Seq<u8>, from_client: bool) -> Result<SpecTp, u64> {
     rfc_tp_from(b, 0, from_client, spec_default_tp(), 0, Seq::empty())

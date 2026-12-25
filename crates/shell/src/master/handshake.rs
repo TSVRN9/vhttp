@@ -20,6 +20,7 @@ use quic::tp::SpecTp;
 #[cfg(verus_keep_ghost)]
 use quictls::keys::{rfc_initial_keys, rfc_next_keys, rfc_next_secret, rfc_packet_keys};
 #[allow(unused_imports)]
+use quic::datagram::SpecOutPacket;
 use quic::payload::PacketKind;
 #[allow(unused_imports)]
 use tls::flight::{Level, SpecTlsEvent};

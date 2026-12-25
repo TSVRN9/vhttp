@@ -154,7 +154,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             //# As a trivial example, this means the same connection ID
             //# MUST NOT be issued more than once on the same connection.
             // nor is it number 0, the one our long headers carry (those of this datagram too: our transport parameters name it)
-            &&& !our_id(h, a, 0, cid) && !(rfc_transport_params(l.tp, false) matches Ok(t) && t.initial_source_connection_id == Some(cid))
+            &&& !our_id(h, a, 0, cid) && !names_id(l.tp, cid)
             &&& our_seqs(s, g).insert(seq).len() <= their_tp(ev).active_connection_id_limit
         },
         SpecFrame::RetireConnectionId(_) => frame_caused(a, g, k, f),
@@ -398,13 +398,41 @@ pub open spec fn gen_acked(h: Seq<Ev>, a: Seq<Act>, n: nat) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.2
 //# If a packet is successfully processed using the next key and IV, then
 //# the peer has initiated a key update.
-/// The key generation of a 1-RTT packet: the last one used or opened, or a new one when it may be begun or the client began it.
+/// The key generation of a 1-RTT packet: the last one used or opened, or the next when it may be begun or the client began it.
 pub open spec fn gen_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecOutPacket, g: nat) -> bool {
     p.kind is OneRtt ==> {
         let n = if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) };
         g == n || g == n + 1 && (hs_complete(h, cfg, l, a) && gen_acked(h, a, n) || exists|at: int, off: nat, seen: nat| #[trigger]
             authentic(h, cfg, l, a, at, off, seen, g))
     }
+}
+
+/// The highest key generation used on 1-RTT packets, sent or opened.
+pub open spec fn gen_used(a: Seq<Act>) -> nat {
+    if gen_got(a) > gen_sent(a) {
+        gen_got(a)
+    } else {
+        gen_sent(a)
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+//# A packet with a short header does not include a length,
+//# so it can only be the last packet included in a UDP datagram.
+/// The datagram holds a packet, and a 1-RTT packet only as its last: `sent_allowed` asks it of each.
+pub open spec fn shape_ok(ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    ps.len() > 0 && gens.len() == ps.len() && forall|j: int| 0 <= j < ps.len() - 1 ==> !((#[trigger] ps[j]).kind is OneRtt)
+}
+
+/// So every datagram sent.
+pub open spec fn shaped(a: Seq<Act>) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { ps, gens, .. } ==> shape_ok(ps, gens))
+}
+
+/// B4 of the datagram `ps`, and its shape (`shape_ok`).
+pub open spec fn gens_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    &&& shape_ok(ps, gens)
+    &&& forall|j: int| 0 <= j < ps.len() ==> gen_ok(h, cfg, l, a, #[trigger] ps[j], gens[j])
 }
 
 /// The 1-RTT packet at `off` of the datagram `h[at]`, received by now, was protected with the keys of generation `g`; it need not

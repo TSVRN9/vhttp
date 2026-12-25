@@ -600,6 +600,87 @@ pub proof fn lemma_apply_le(n: nat, sb: nat, n2: nat, sb2: nat)
         requires n <= n2;
 }
 
+/// What `key_changes` needs to complete the handshake first: the parameters, and its charge, which is that of `Complete`.
+proof fn lemma_done_due(s: SpecQuicServer, dv: Seq<SpecTlsEvent>)
+    requires
+        events_ok(s, dv),
+        level_due(s, dv),
+        s.h3s.conn.v_phase_spec() is Open,
+    ensures
+        v_spec_key_events(dv).1 ==> tp_known(s.h3s.conn) && dv.len() * u_ev() >= k_bytes(2) && installed(s.log, Level::OneRtt),
+        s.tls.hs.phase is Complete ==> v_spec_key_events(dv).1 || s.h3s.conn.v_live(PacketKind::OneRtt),
+{
+    if v_spec_key_events(dv).1 {
+        let i = choose|i: int| #![trigger dv[i]] 0 <= i < dv.len() && dv[i] is Complete;
+        assert(!no_done_before(dv, dv.len() as int)) by {
+            assert(dv[i] is Complete);
+        }
+        reveal(level_due);
+        assert(dv.len() * u_ev() >= u_ev()) by (nonlinear_arith)
+            requires dv.len() >= 1;
+    }
+}
+
+/// `apply` stopped at an event (`v`), past the pre-checks (`s1`).
+#[verifier::spinoff_prover]
+proof fn lemma_apply_stopped(s0: SpecQuicServer, s1: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTlsEvent>)
+    requires
+        s1 == (SpecQuicServer { log: s1.log, ..s0 }),
+        apply_stop(s1, v, dv),
+        kp_step(s0, s1),
+        tls_only(s0.log, s1.log),
+    ensures
+        kp_step(s0, v),
+        tls_only(s0.log, v.log),
+        apply_stop(s0, v, dv),
+{
+    lemma_kp_step_trans(s0, s1, v);
+    lemma_only_trans(s0.log, s1.log, v.log);
+    let code = v.h3s.conn.v_close_spec().unwrap().1;
+    assert(allowed_qs_apply_err(s1, dv, code) == allowed_qs_apply_err(s0, dv, code));
+}
+
+/// `apply` through every event (`v`), past the pre-checks (`s1`).
+#[verifier::spinoff_prover]
+proof fn lemma_apply_done(s0: SpecQuicServer, s1: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTlsEvent>)
+    requires
+        s1 == (SpecQuicServer { log: s1.log, ..s0 }),
+        apply_inv(s1, v, dv, dv.len() as int),
+        kp_step(s0, s1),
+        tls_only(s0.log, s1.log),
+        events_ok(s1, dv),
+        level_due(s0, dv),
+        s0.h3s.conn.v_phase_spec() is Open,
+        conn_inv(v.h3s.conn),
+        readers_empty(s0.tls.hs),
+    ensures
+        qsg_core_ok(v),
+        kp_step(s0, v),
+        tls_only(s0.log, v.log),
+        v == (SpecQuicServer {
+            h3s: h3s_moved(s0.h3s, v.h3s),
+            keys: v.keys, kp: v.kp, sec: v.sec,
+            level: v.level,
+            init_end: v.init_end,
+            init_rx: v.init_rx,
+            log: v.log,
+            ..s0
+        }),
+        v.h3s.conn.v_phase_spec() is Open,
+        v_fed_kept(v.h3s.conn, s0.h3s.conn),
+        h3s_conn_only(s0.h3s, v.h3s),
+        v.h3s.conn.v_out_log() == s0.h3s.conn.v_out_log(),
+        batch_sent(v.h3s.conn, s0.h3s.conn, dv),
+{
+    lemma_due_kept(s0, s1, dv);
+    lemma_batch_end(s1, v, dv);
+    reveal(apply_inv);
+    lemma_only_after(s1.log, dv, dv.len() as int);
+    lemma_only_trans(s0.log, s1.log, v.log);
+    lemma_kp_step_trans(s0, s1, v);
+    assert(dv.take(dv.len() as int) =~= dv);
+}
+
 /// `v_frames_same` composes.
 pub proof fn lemma_frames_same_trans(c: SpecConn, b: SpecConn, a: SpecConn)
     requires
@@ -713,6 +794,7 @@ proof fn lemma_kp_wrote(s: SpecQuicServer, v0: SpecQuicServer, v1: SpecQuicServe
         v1.h3s.conn.rx_log == v0.h3s.conn.rx_log,
         v1.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
         !(v0.h3s.conn.v_phase_spec() is Open) ==> !(v1.h3s.conn.v_phase_spec() is Open),
+        v1.h3s.conn.v_live(PacketKind::Initial) ==> v0.h3s.conn.v_live(PacketKind::Initial),
         e is Sent,
         v2 == (SpecQuicServer { log: v1.log.push(e), ..v1 }),
     ensures
@@ -1190,6 +1272,67 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         true
     }
 
+    /// The §4.1.3 pre-checks: the batch may begin, or the connection closed.
+    #[verifier::spinoff_prover]
+    fn apply_checked(&mut self, ev: &CapVec<TlsEvent>, now: u64, r: &Rand, Ghost(dv): Ghost<Seq<SpecTlsEvent>>,
+        Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
+        requires
+            old(self).s.wf(),
+            old(self).tls.wf(),
+            ev.wf(),
+            dv == tls_events(ev@),
+            qsg_batch_ok(old(self).view()),
+            events_ok(old(self).view(), dv),
+            level_due(old(self).view(), dv),
+            told_at(old(self).view(), dv, 0),
+            old(self).view().h3s.conn.v_phase_spec() is Open,
+            old(b).n() >= x_apply(ev@.len(), tls_send_bytes(dv)),
+        ensures
+            conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+            ok == !allowed_qs_key_changes_err(old(self).view(), dv),
+            ok ==> {
+                &&& final(self).view() == (SpecQuicServer { log: final(self).view().log, ..old(self).view() })
+                &&& kp_step(old(self).view(), final(self).view())
+                &&& tls_only(old(self).view().log, final(self).view().log)
+                &&& events_ok(final(self).view(), dv)
+                &&& readers_empty(old(self).view().tls.hs)
+                &&& apply_inv(final(self).view(), final(self).view(), dv, 0)
+            },
+            !ok ==> apply_stop(old(self).view(), final(self).view(), dv) && stopped(
+                final(self).view().h3s.conn, batch_stop(old(self).view(), dv)),
+            ok ==> old(b).n() - final(b).n() <= 2 * k_h3s() + k_bytes(0),
+            old(b).n() - final(b).n() <= x_apply(ev@.len(), tls_send_bytes(dv)),
+    {
+        let ghost s0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_done_due(s0, dv);
+        }
+        if !self.key_changes(ev, now, r, Tracked(b)) {
+            proof {
+                lemma_told_stop(self.view(), answers(s0.log).len() - dv.len());
+                assert(allowed_qs_apply_err(s0, dv, PROTOCOL_VIOLATION));
+                lemma_only_refl(s0.log);
+                assert(batch_stop(s0, dv) == Some(PROTOCOL_VIOLATION));
+            }
+            return false;
+        }
+        proof {
+            if v_spec_key_events(dv).0 || v_spec_key_events(dv).1 {
+                lemma_consumed_initial(s0);
+            }
+            assert(readers_empty(s0.tls.hs)) by {
+                assert(!allowed_qs_key_changes_err(s0, dv));
+            }
+            lemma_apply_begin(self.view(), dv);
+        }
+        true
+    }
+
     /// TLS's batch `ev` applied: the §4.1.3 pre-checks, then each event in order, stopping at the first refusal.
     #[verifier::spinoff_prover]
     pub(super) fn apply(&mut self, ev: &CapVec<TlsEvent>, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ok:
@@ -1250,51 +1393,23 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
         }
-        if !self.key_changes(ev, now, Tracked(b)) {
-            proof {
-                reveal(qsg_known_ok);
-                reveal(qsg_done_ok);
-                lemma_told_stop(self.view(), answers(s0.log).len() - dv.len());
-                assert(allowed_qs_apply_err(s0, dv, PROTOCOL_VIOLATION));
-                lemma_only_refl(s0.log);
-                assert(batch_stop(s0, dv) == Some(PROTOCOL_VIOLATION));
-            }
+        if !self.apply_checked(ev, now, r, Ghost(dv), Tracked(b)) {
             return false;
         }
         let ghost s1 = self.view();
         proof {
-            if v_spec_key_events(dv).0 || v_spec_key_events(dv).1 {
-                lemma_consumed_initial(s0);
-            }
-            assert(readers_empty(s0.tls.hs)) by {
-                assert(!allowed_qs_key_changes_err(s0, dv));
-            }
-            lemma_apply_begin(s1, dv);
-            assert(!allowed_qs_key_changes_err(s0, dv));
-            assert(s1.h3s == s0.h3s);
             lemma_send_le(dv, 0);
             lemma_due_kept(s0, s1, dv);
         }
         if !self.apply_events(ev, now, r, Ghost(dv), Tracked(b)) {
             proof {
-                lemma_kp_step_trans(s0, s1, self.view());
-                assert(batch_stop(s0, dv) == Some(TRANSPORT_PARAMETER_ERROR));
-                let code = self.view().h3s.conn.v_close_spec().unwrap().1;
-                assert(s1.h3s == s0.h3s);
-                assert(allowed_qs_apply_err(s1, dv, code) == allowed_qs_apply_err(s0, dv, code));
-                lemma_only_trans(s0.log, s1.log, self.view().log);
+                lemma_apply_stopped(s0, s1, self.view(), dv);
             }
             return false;
         }
         proof {
             self.s.lemma_wf();
-            lemma_batch_end(s1, self.view(), dv);
-            reveal(apply_inv);
-            lemma_only_after(s1.log, dv, dv.len() as int);
-            lemma_only_trans(s0.log, s1.log, self.view().log);
-            lemma_kp_step_trans(s0, s1, self.view());
-            assert(s1.h3s == s0.h3s);
-            assert(dv.take(dv.len() as int) =~= dv);
+            lemma_apply_done(s0, s1, self.view(), dv);
             assert(batch_stop(s0, dv) is None);
         }
         true

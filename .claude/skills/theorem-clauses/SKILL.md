@@ -30,3 +30,17 @@ part and stop ensure of the server's own lives. docs/master-theorem.md has a row
 It is what a reader must trust. Show the lawful history it refuses or the bad one it accepts, fix it from the RFC's text, and add a
 lemma in crates/shell/src/critic that refuses the bad history. Check that some history meets the critic's premises. Moving a clause must
 leave `accounts` as strong as it was. Push such a change by itself, with the clause in the subject.
+
+## A clause about why, or about what must not go on (D1, D2)
+- **Read it off the record, not off the step.** At each datagram sent there is a connection whose log is the acts' so far (`grounds::ground`, by induction). State the fact of that connection, and translate it to the acts only where the
+  clause is said (`reasons.rs`, `ends_on.rs`). An invariant over acts has to be carried through every act; one over the log is kept by every call for free.
+- **"Open ⇒ P" as an opaque P** (`clean`) and the implication beside it: the last datagram before the end needs P of a connection that has ended since.
+- **The run has step relations only, no `wf`.** A fact of the glue's invariant reaches the shell when it is a conjunct of each step (`unbroken`), or in the relation that every call carries already (`conn_why_kept`).
+- **Growth of a log pointwise** (each entry of the old is one of the new), not as an equation over `subrange`.
+- **Both directions of a table.** `judged.rs` (what quic closes for is in the master) and `frame_ends.rs` (what the master ends for, quic must): each found cases that the other could not (MM-130 to MM-132, MM-133).
+- **One word for two questions.** "Which code fits" and "must it end" were one definition, and three SHOULDs became MUSTs. Ask of each use of a definition which one it needs.
+- **A clause proved alone leaves its exceptions out by name** (`close_known`, `may_pass`), each with its row; an `exists` under a `forall` goes in a spec fn of its own.
+- A new conjunct in a step relation breaks the critics that build one step from another (`critic/keys.rs`): run them, they are not callers.
+- **An invariant over a history beats a clause on each step.** "Every number acknowledged is one a packet processed names" went into `conn_inv` (`named_told`), and quictls and the shell needed no step lemma for it; the plan had been
+  to say of each call of three crates how those numbers move. Look for the fact that holds of every state before lifting how one step changes it.
+- **Two layers that name one thing differently** (a key phase by its first packet number, a generation by its count) are joined by an invariant of the outer one, with the inner one's fields in it (`phase::in_phase`).

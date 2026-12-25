@@ -109,12 +109,13 @@ pub open spec fn initial_ended(v: SpecConn) -> bool {
 //# An endpoint cannot discard keys for a given encryption level unless
 //# it has received all the cryptographic handshake messages from its
 //# peer at that encryption level and its peer has done the same.
-/// Nothing else ends a space: a connection open or closing whose handshake is not complete has its Handshake space, and its Initial
-/// space until a Handshake packet was processed. So TLS's flight is never handed to a level that is gone, and a close always has
-/// one to go at (`v_hs_keyed`).
+/// Nothing else ends a space: a connection open or closing whose handshake is not complete has its Handshake space, and, open, its
+/// Initial space until a Handshake packet was processed. So TLS's flight is never handed to a level that is gone, and a close always has
+/// one to go at (`v_hs_keyed`). One closing may have lost Initial to the Handshake packet that closed it, which is not recorded:
+/// `v_dgram_in` says that nothing but a Handshake packet processed ends the Initial space.
 pub open spec fn spaces_kept(v: SpecConn) -> bool {
-    (v.lc.lc.phase_spec() is Open || v.lc.lc.phase_spec() is Closing) && !v.live.complete ==> v.live.live_h && (v.live.live_i || v.spaces.recv_h.received_pns()
-        != Set::<u64>::empty())
+    (v.lc.lc.phase_spec() is Open || v.lc.lc.phase_spec() is Closing) && !v.live.complete ==> v.live.live_h && (v.lc.lc.phase_spec() is Open
+        ==> v.live.live_i || v.spaces.recv_h.received_pns() != Set::<u64>::empty())
 }
 
 /// The handshake is where it was in `old`: not newly complete, and no Handshake packet processed since, by a connection
@@ -125,13 +126,14 @@ pub open spec fn hs_same(old: SpecConn, new: SpecConn) -> bool {
         == old.spaces.recv_h.received_pns()
 }
 
-/// `hs_same` but for a Handshake packet among `packets`: without one, none is newly processed, by a connection it closes either.
+/// `hs_same` but for a Handshake packet among `packets`: without one, none is newly processed, by a connection it closes either, and
+/// the Initial space stays as it was.
 pub open spec fn hs_moved_by(old: SpecConn, new: SpecConn, packets: Seq<SpecPlain>) -> bool {
     &&& new.lc.lc.phase_spec() is Open ==> new.live.complete == old.live.complete
     &&& new.lc.lc.phase_spec() is Open || new.lc.lc.phase_spec() is Closing ==> {
         (forall|i: int| 0 <= i < packets.len() ==> !((#[trigger] packets[i]).kind is Handshake)) ==> new.spaces.recv_h.received_pns().subset_of(
             old.spaces.recv_h.received_pns(),
-        )
+        ) && new.live.live_i == old.live.live_i
     }
 }
 
@@ -140,6 +142,8 @@ pub open spec fn hs_fresh(r: Option<SpecConn>) -> bool {
     r matches Some(c) ==> {
         &&& c.tls_out == SpecTlsOut::none(c.tls_out.key)
         &&& !c.live.complete
+        // both handshake spaces are there (RFC 9001 §4.9)
+        &&& c.live.live_i && c.live.live_h
         &&& c.spaces.recv_h.received_pns() == Set::<u64>::empty()
     }
 }

@@ -12,6 +12,7 @@ use super::qs_gen::*;
 use super::qs_held::*;
 use super::qs_kp::*;
 use super::qs_link::*;
+use super::qs_tls::*;
 use super::qs_view::*;
 use crate::glue::*;
 use quic::aead::SpecKeyPair;
@@ -55,9 +56,18 @@ pub open spec fn sealed_all(ps: Seq<SpecOutPacket>, v: SpecQuicServer) -> Seq<u8
     }
 }
 
-/// The keys `v` seals the packets `ps` under are the connection's, as the log has them.
+/// The keys `v` seals the packets `ps` under are the connection's, as the log has them; and a 1-RTT packet's are its key phase's.
 pub open spec fn sealed_under(log: Seq<TlsCall>, ps: Seq<SpecOutPacket>, v: SpecQuicServer) -> bool {
-    forall|i: int| 0 <= i < ps.len() ==> key_is(log, (#[trigger] ps[i]).kind, gen_now(v.kp, ps[i].kind), pair_now(v, ps[i].kind))
+    forall|i: int| 0 <= i < ps.len() ==> key_is(log, (#[trigger] ps[i]).kind, gen_now(v.kp, ps[i].kind), pair_now(v, ps[i].kind)) && (
+    ps[i].kind is OneRtt ==> v.kp is Some)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9
+//# After QUIC has completed a move to a new encryption level, packet
+//# protection keys for previous encryption levels can be discarded.
+/// Each packet of `ps` is of a level whose keys `v` still has in use, as its log tells (RFC 9001 §4.9).
+pub open spec fn sealed_in_use(ps: Seq<SpecOutPacket>, v: SpecQuicServer) -> bool {
+    forall|i: int| 0 <= i < ps.len() ==> !gone(v.tls.cfg, v.tls.tp, v.log, (#[trigger] ps[i]).kind)
 }
 
 /// The datagram `out` that `transmit` gave, if any, is the packets logged, sealed under the connection's keys: of the generation held, or
@@ -66,7 +76,81 @@ pub open spec fn sealed_under(log: Seq<TlsCall>, ps: Seq<SpecOutPacket>, v: Spec
 pub open spec fn tx_sealed(old: SpecQuicServer, now: u64, new: SpecQuicServer, sent: bool, out: Seq<u8>) -> bool {
     let ps = new.h3s.conn.v_out_log().last().packets;
     let v = qs_updated(old, now, true);
-    sent ==> out.len() == packets_len(ps) && out == sealed_all(ps, v) && sealed_under(new.log, ps, v)
+    sent ==> out.len() == packets_len(ps) && out == sealed_all(ps, v) && sealed_under(new.log, ps, v) && sealed_in_use(ps, old)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST NOT initiate a
+//# subsequent key update unless it has received an acknowledgment for a
+//# packet that was sent protected with keys from the current key phase.
+/// An ACK frame of a 1-RTT packet taken names the 1-RTT packet `n`.
+pub open spec fn ack_in(log: Seq<TlsCall>, n: u64) -> bool {
+    exists|i: int, a: quic::ack::SpecAck| 0 <= i < log.len() && log[i] is Got && #[trigger] log[i]->Got_p.frames.contains(quic::frame::SpecFrame::Ack(a))
+        && log[i]->Got_p.kind is OneRtt && quic::ack::ack_contains(a, n)
+}
+
+/// The 1-RTT packet `n`, sent, is of `v`'s key phase, being no earlier than the first sent in it, and is acknowledged.
+pub open spec fn acked_since(v: SpecQuicServer, n: u64) -> bool {
+    &&& v.kp matches Some(k) && k.first_tx matches Some(f) && f <= n
+    &&& quic::conn::log_pns(v.h3s.conn.v_out_log(), PacketKind::OneRtt).contains(n)
+    &&& ack_in(v.log, n)
+}
+
+/// An open connection whose key phase may be followed by an update of ours has such a packet.
+#[verifier::spinoff_prover]
+pub proof fn lemma_may_acked(v: SpecQuicServer, now: u64) -> (n: u64)
+    requires
+        quic::api::conn::conn_inv(v.h3s.conn),
+        rx_pkts(v.h3s.conn) == got_pkts(v.log),
+        v.h3s.conn.v_phase_spec() is Open,
+        v.kp matches Some(k) && qs_may(v, k, now),
+    ensures
+        acked_since(v, n),
+{
+    let (c, k) = (v.h3s.conn, PacketKind::OneRtt);
+    let n = c.v_sent(k).largest_acked->0;
+    quic::api_spec::ld_told::theorem_acked_told_rfc9001_6_1(c, n);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(c);
+    let j = choose|j: int| 0 <= j < c.rx_log.len() && quic::api_spec::ld_told::names(#[trigger] c.rx_log[j], k, n);
+    let x = c.rx_log[j].p;
+    let a = choose|a: quic::ack::SpecAck| #[trigger] x.frames.contains(quic::frame::SpecFrame::Ack(a)) && a.largest == n;
+    assert(rx_pkts(c)[j] == x);
+    let i = lemma_got_at(v.log, j);
+    assert(quic::ack::ack_contains(a, n)) by {
+        assert(quic::ack::ack_range(a, -1).0 <= n <= quic::ack::ack_range(a, -1).1);
+    }
+    assert(v.log[i]->Got_p.frames.contains(quic::frame::SpecFrame::Ack(a)));
+    n
+}
+
+/// The entry of the log that packet `j` of those taken is.
+proof fn lemma_got_at(log: Seq<TlsCall>, j: int) -> (i: int)
+    requires
+        0 <= j < got_pkts(log).len(),
+    ensures
+        0 <= i < log.len(),
+        log[i] matches TlsCall::Got { p, .. } && p == got_pkts(log)[j],
+    decreases log.len(),
+{
+    let l = log.drop_last();
+    if j < got_pkts(l).len() {
+        let i = lemma_got_at(l, j);
+        assert(l[i] == log[i]);
+        i
+    } else {
+        log.len() - 1
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST NOT initiate a key update prior to having confirmed
+//# the handshake (Section 4.1.2).
+/// A transmit that begins our own key update comes after TLS's handshake (which confirms a server's, §4.1.2) and an acknowledgment of a
+/// packet sent in the key phase it ends (`acked_since`), and its datagram has 1-RTT packets alone, whatever became of the connection.
+#[verifier::opaque]
+pub open spec fn tx_turned(old: SpecQuicServer, now: u64, new: SpecQuicServer, sent: bool) -> bool {
+    sent && qs_updated(old, now, true).kp != old.kp ==> old.tls.hs.phase is Complete && (exists|n: u64| #[trigger] acked_since(old, n)) && forall|i: int|
+        0 <= i < new.h3s.conn.v_out_log().last().packets.len() ==> (#[trigger] new.h3s.conn.v_out_log().last().packets[i]).kind is OneRtt
 }
 
 /// One more packet, sealed or passed over: all the bytes there could be only if it was sealed, and all before it.
@@ -265,9 +349,30 @@ proof fn lemma_under(ps: Seq<SpecOutPacket>, v: SpecQuicServer)
     ensures
         sealed_under(v.log, ps, v),
 {
-    assert forall|i: int| 0 <= i < ps.len() implies key_is(v.log, (#[trigger] ps[i]).kind, gen_now(v.kp, ps[i].kind), pair_now(v, ps[i].kind)) by {
+    assert forall|i: int| 0 <= i < ps.len() implies key_is(v.log, (#[trigger] ps[i]).kind, gen_now(v.kp, ps[i].kind), pair_now(v, ps[i].kind)) && (
+    ps[i].kind is OneRtt ==> v.kp is Some) by {
         assert(v.keys[space_idx(ps[i].kind)] is Some);
         lemma_pair_held(v, ps[i].kind);
+    }
+}
+
+/// The keys held are in use: a discarded level's are not held.
+#[verifier::spinoff_prover]
+proof fn lemma_held_used(v: SpecQuicServer, ps: Seq<SpecOutPacket>)
+    requires
+        all_keyed(ps, v.keys),
+        link_ok(v),
+        ran_ok(v.log, v.tls),
+        qs_complete_ok(v),
+        qs_keys_discarded(v),
+    ensures
+        sealed_in_use(ps, v),
+{
+    hide(done_at);
+    reveal(taken_same);
+    lemma_ran_done(v);
+    assert forall|i: int| 0 <= i < ps.len() implies !gone(v.tls.cfg, v.tls.tp, v.log, (#[trigger] ps[i]).kind) by {
+        assert(v.keys[space_idx(ps[i].kind)] is Some);
     }
 }
 
@@ -276,6 +381,9 @@ proof fn lemma_under(ps: Seq<SpecOutPacket>, v: SpecQuicServer)
 pub proof fn lemma_tx_sealed_of(old: SpecQuicServer, now: u64, m: SpecQuicServer, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
     requires
         qs_kp_inv(old),
+        ran_ok(old.log, old.tls),
+        qs_complete_ok(old),
+        qs_keys_discarded(old),
         qs_tx_kp(m, now, new, r, out),
         m.kp == qs_updated(old, now, r is Some).kp,
         m.keys == old.keys,
@@ -289,6 +397,9 @@ pub proof fn lemma_tx_sealed_of(old: SpecQuicServer, now: u64, m: SpecQuicServer
         lemma_updated_held(old, now, true);
         let (l, v) = (new.h3s.conn.v_out_log().last(), qs_updated(old, now, true));
         lemma_seal_whole(l, v, out);
+        if out.len() == packets_len(l.packets) {
+            lemma_held_used(old, l.packets);
+        }
     }
     reveal(tx_sealed);
 }
@@ -304,7 +415,7 @@ proof fn lemma_seal_whole(l: SpecOutDatagram, v: SpecQuicServer, out: Seq<u8>)
         link_ok(v),
         v.kp is Some <==> v.keys[2] is Some,
     ensures
-        out.len() == packets_len(l.packets) ==> out == sealed_all(l.packets, v) && sealed_under(v.log, l.packets, v),
+        out.len() == packets_len(l.packets) ==> out == sealed_all(l.packets, v) && sealed_under(v.log, l.packets, v) && all_keyed(l.packets, v.keys),
 {
     if out.len() == packets_len(l.packets) {
         lemma_whole(l, v);

@@ -141,6 +141,7 @@ pub proof fn lemma_kp_same(o: SpecQuicServer, n: SpecQuicServer)
         n.h3s.conn.rx_log == o.h3s.conn.rx_log,
         n.h3s.conn.v_out_log() == o.h3s.conn.v_out_log(),
         !(o.v_conn_spec().v_phase_spec() is Open) ==> !(n.v_conn_spec().v_phase_spec() is Open),
+        n.h3s.conn.v_live(PacketKind::Initial) ==> o.h3s.conn.v_live(PacketKind::Initial),
     ensures
         kp_step(o, n),
 {
@@ -454,7 +455,7 @@ pub proof fn lemma_receive_nn(
         h3s_step_receive_kp(o, keys, None, f, nn2, d, path, now, rand, n, kp1, f1),
 {
     reveal(h3s_step_receive_kp);
-    let ks = rx_keys(keys, o.conn.v_live(PacketKind::OneRtt));
+    let ks = rx_keys(keys, quic::api_spec::pipe_step::opens_1rtt(o.conn));
     lemma_open_datagram_kp_none_eq(d, ks, f, largest3(o.conn), nn, now, o.conn.v_pto_spec(), nn2, now,
         o.conn.v_pto_spec());
 }
@@ -479,7 +480,7 @@ pub proof fn lemma_refeed_nn(
         h3s_step_refeed_kp(o, keys, None, f, nn2, d, path, now, rand, n, kp1, f1),
 {
     reveal(h3s_step_refeed_kp);
-    let ks = rx_keys(seq![None, None, keys[2]], o.conn.v_live(PacketKind::OneRtt));
+    let ks = rx_keys(seq![None, None, keys[2]], quic::api_spec::pipe_step::opens_1rtt(o.conn));
     lemma_open_datagram_kp_none_eq(d, ks, f, largest3(o.conn), nn, now, o.conn.v_pto_spec(), nn2, now,
         o.conn.v_pto_spec());
 }
@@ -542,7 +543,7 @@ pub proof fn lemma_receive_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKe
         kp_held(s1),
 {
     reveal(h3s_step_receive_kp);
-    lemma_rx_moved(d, rx_keys(s0.keys, s0.h3s.conn.v_live(PacketKind::OneRtt)), s0.kp, s0.failed_lh,
+    lemma_rx_moved(d, rx_keys(s0.keys, quic::api_spec::pipe_step::opens_1rtt(s0.h3s.conn)), s0.kp, s0.failed_lh,
         largest3(s0.h3s.conn), nn, now, s0.h3s.conn.v_pto_spec());
     lemma_receive_conn(s0, s1, nn, d, path, now, rand);
     lemma_keyed_rx(s0, s1);
@@ -567,7 +568,7 @@ pub proof fn lemma_refeed_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKey
 {
     reveal(h3s_step_refeed_kp);
     let k1 = seq![None, None, s0.keys[2]];
-    lemma_rx_moved(d, rx_keys(k1, s0.h3s.conn.v_live(PacketKind::OneRtt)), s0.kp, s0.failed_lh,
+    lemma_rx_moved(d, rx_keys(k1, quic::api_spec::pipe_step::opens_1rtt(s0.h3s.conn)), s0.kp, s0.failed_lh,
         largest3(s0.h3s.conn), nn, now, s0.h3s.conn.v_pto_spec());
     assert(kp_moved(s0.kp, s0.kp, nn));
     lemma_refeed_conn(s0, s1, nn, d, path, now, rand);

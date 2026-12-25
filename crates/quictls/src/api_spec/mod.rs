@@ -21,4 +21,7 @@ pub mod qs_step;
 pub mod qs_tls;
 pub mod qs_tp;
 pub mod qs_view;
+pub mod qs_walk;
+#[cfg(verus_keep_ghost)]
+pub mod tls_broke;
 pub mod tls_stop;

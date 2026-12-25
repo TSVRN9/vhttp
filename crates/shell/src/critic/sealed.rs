@@ -7,6 +7,7 @@ use vstd::prelude::*;
 use crate::master::*;
 use crate::theorem::*;
 use quic::datagram::SpecOutPacket;
+use quic::payload::PacketKind;
 
 verus! {
 
@@ -18,7 +19,10 @@ proof fn lemma_packet_keyed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
         0 <= j < ps.len(),
     ensures
         keys_of(h, cfg, l, a, ps[j].kind, gens[j]) is Some,
+        !discarded(h, cfg, l, a, ps[j].kind),
+        gen_ok(h, cfg, l, a, ps[j], gens[j]),
 {
+    hide(gen_ok);
     assert(packet_allowed(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, j), j));
 }
 
@@ -31,15 +35,45 @@ proof fn lemma_bytes_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 {
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_all_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+    ensures
+        gens_led(h, cfg, l, a, ps, gens),
+{
+    lemma_act_shaped(h, cfg, l, a, at, ps, gens);
+    assert forall|j: int| 0 <= j < ps.len() implies gen_ok(h, cfg, l, a, #[trigger] ps[j], gens[j]) by {
+        lemma_packet_keyed(h, cfg, l, a, at, ps, gens, j);
+    }
+}
+
+/// `packet_allowed` asks of a datagram's last packet that no 1-RTT packet is before it.
+#[verifier::spinoff_prover]
+proof fn lemma_act_shaped(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+    ensures
+        shape_ok(ps, gens),
+{
+    assert(ps.len() > 0);
+    let j = ps.len() - 1;
+    assert(packet_allowed(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, j), j));
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_act_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
     ensures
         sealed_ok(h, cfg, l, a, at, ps, gens),
 {
-    hide(act_ok);
     lemma_bytes_sealed(h, cfg, l, a, at, ps, gens);
+    lemma_all_led(h, cfg, l, a, at, ps, gens);
     assert forall|j: int| 0 <= j < ps.len() implies keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) is Some by {
+        lemma_packet_keyed(h, cfg, l, a, at, ps, gens, j);
+    }
+    assert forall|j: int| 0 <= j < ps.len() implies !discarded(h, cfg, l, a, (#[trigger] ps[j]).kind) by {
         lemma_packet_keyed(h, cfg, l, a, at, ps, gens, j);
     }
 }
@@ -113,6 +147,33 @@ pub proof fn lemma_keyless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j
     assert(!dgrams_sealed(h, cfg, ls[j]));
 }
 
+/// A Handshake packet after the handshake is complete (RFC 9001 §4.9.2), whatever it carries: also a close.
+pub proof fn lemma_late_handshake_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len(),
+        ls[j].acts[i] matches Act::Sent { at, ps, .. } && 0 <= m < ps.len() && ps[m].kind is Handshake
+            && hs_complete(h, cfg, ls[j], ls[j].acts.take(i)),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    assert(discarded(h, cfg, ls[j], ls[j].acts.take(i), PacketKind::Handshake));
+    assert(!dgrams_sealed(h, cfg, ls[j]));
+}
+
+/// An Initial packet after a Handshake packet was opened (RFC 9001 §4.9.1), whatever it carries: also a close, in answer to that packet too.
+pub proof fn lemma_late_initial_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len(),
+        ls[j].acts[i] matches Act::Sent { at, ps, .. } && 0 <= m < ps.len() && ps[m].kind is Initial,
+        discarded(h, cfg, ls[j], ls[j].acts.take(i), PacketKind::Initial),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    assert(!dgrams_sealed(h, cfg, ls[j]));
+}
+
 /// An act that leaves a packet's generation out.
 pub proof fn lemma_no_generation_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int)
     requires
@@ -123,6 +184,70 @@ pub proof fn lemma_no_generation_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
         !accounts_proved(h, cfg, ls),
 {
     assert(!dgrams_sealed(h, cfg, ls[j]));
+}
+
+/// A datagram with no packet, or one with something behind a 1-RTT packet (RFC 9000 §12.2), a close or not.
+pub proof fn lemma_shapeless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len(),
+        ls[j].acts[i] matches Act::Sent { ps, .. } && (ps.len() == 0 || 0 <= m < ps.len() - 1 && ps[m].kind is OneRtt),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    if dgrams_sealed(h, cfg, ls[j]) {
+        assert(sealed_ok(h, cfg, ls[j], ls[j].acts.take(i), ls[j].acts[i]->Sent_at, ls[j].acts[i]->Sent_ps, ls[j].acts[i]->Sent_gens));
+    }
+}
+
+/// Packet `m` of datagram `i` of a life whose datagrams are sealed.
+#[verifier::spinoff_prover]
+proof fn lemma_sealed_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: int)
+    requires
+        dgrams_sealed(h, cfg, l),
+        0 <= i < l.acts.len(),
+        l.acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len(),
+    ensures
+        gen_ok(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m], l.acts[i]->Sent_gens[m]),
+{
+    hide(keys_of);
+    hide(wire);
+    hide(gen_ok);
+    if let Act::Sent { at, ps, gens } = l.acts[i] {
+        assert(gens_led(h, cfg, l, l.acts.take(i), ps, gens));
+    }
+}
+
+/// A 1-RTT packet, a close too, under keys older than the last used, or two generations on (RFC 9001 §6.1, §6.4).
+pub proof fn lemma_other_generation_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len(),
+        ls[j].acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len() && ps[m].kind is OneRtt && (gens[m] < gen_used(ls[j].acts.take(i))
+            || gens[m] > gen_used(ls[j].acts.take(i)) + 1),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    if dgrams_sealed(h, cfg, ls[j]) {
+        lemma_sealed_led(h, cfg, ls[j], i, m);
+    }
+}
+
+/// An update of ours before the handshake is complete, or before a packet of the last generation is acknowledged, when the client began none
+/// (RFC 9001 §6.1).
+pub proof fn lemma_early_update_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len(),
+        ls[j].acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len() && ps[m].kind is OneRtt && gens[m] == gen_used(ls[j].acts.take(i)) + 1
+            && (forall|b: int, off: nat, seen: nat| !#[trigger] authentic(h, cfg, ls[j], ls[j].acts.take(i), b, off, seen, gens[m])),
+        !hs_complete(h, cfg, ls[j], ls[j].acts.take(i)) || !gen_acked(h, ls[j].acts.take(i), gen_used(ls[j].acts.take(i))),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    if dgrams_sealed(h, cfg, ls[j]) {
+        lemma_sealed_led(h, cfg, ls[j], i, m);
+    }
 }
 
 } // verus!

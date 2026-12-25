@@ -192,7 +192,7 @@ proof fn lemma_last_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: int)
 }
 
 /// Acts that are no tick leave the last one, and what was before it.
-proof fn lemma_no_ticks(a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_no_ticks(a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
         forall|i: int| a.len() <= i < b.len() ==> !(#[trigger] b[i] is Tick),

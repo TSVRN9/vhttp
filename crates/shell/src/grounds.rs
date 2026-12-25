@@ -1,0 +1,418 @@
+//! Each CONNECTION_CLOSE that a life sent has a connection behind it whose record gives the reason (`why_told`), and which had taken in
+//! and sent what the life had by then (`ground`). By induction over the run: only a transmit sends, and from the state it leaves the slot in
+//! everything can be read, for a transmit takes nothing in.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::closing_frame::*;
+use crate::credit::*;
+use crate::exact::*;
+use crate::heard::*;
+use crate::heard_fold::*;
+use crate::heard_step::*;
+use crate::judged::opened_none;
+use crate::lives::*;
+use crate::master::*;
+use crate::numbers::*;
+use crate::open_sent::*;
+use crate::outs::*;
+use crate::shut::*;
+use crate::theorem::*;
+use crate::why_run::*;
+use crate::wrote::*;
+use quic::api_spec::conn_view::{RxPkt, SpecConn};
+use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log;
+use quic::api_spec::credit::{no_data, within_credit};
+use quic::api_spec::grants::on_stream;
+use quic::codes::KEY_UPDATE_ERROR;
+use quic::datagram::{SpecOutDatagram, SpecOutPacket};
+use quic::frame::SpecFrame;
+use quic::route::ConnId;
+use quictls::api_spec::qs_acts::got_pkts;
+use quictls::api_spec::qs_link::{pkts_told, rx_pkts};
+use quictls::api_spec::qs_view::SpecQuicServer;
+use quictls::api_spec::tls_broke::clean;
+use quictls::why_known::{reasoned, why_told};
+use tls::config::SpecCertChain;
+use tls::flight::SpecTlsEvent;
+
+verus! {
+
+/// Connection `q` is behind the close in the packets `ps`, sent after the acts `a` of a life with transport parameters `tp`.
+#[verifier::opaque]
+pub open spec fn ground(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<Act>, ps: Seq<SpecOutPacket>, q: SpecQuicServer) -> bool {
+    &&& led_ok_by(a, q)
+    &&& q.tls.cfg == chains && q.tls.tp == tp
+    &&& norm(raw(h, a)) == norm(q.log)
+    &&& sents(a).is_prefix_of(sent_log(q))
+    &&& opened_none(frames_out(h, a))
+    &&& recorded(ps, q.v_conn_spec())
+    &&& has_close(ps) ==> reasoned(q)
+    // it was open when `ps` went out, unless that is its close
+    &&& !only_closes(ps) ==> clean(q)
+    // a key update that came too early is no act (`kept`)
+    &&& forall|i: int| 0 <= i < a.len() ==> !(#[trigger] a[i] matches Act::Refused { code, .. } && code == KEY_UPDATE_ERROR)
+}
+
+pub open spec fn led_ok_by(a: Seq<Act>, q: SpecQuicServer) -> bool {
+    &&& first_rx(q.log)
+    &&& why_told(q)
+    &&& pkts_told(q)
+    &&& placed(a, q.h3s.conn.rx_log)
+}
+
+/// A close that is act `i` of `l` has its ground.
+#[verifier::opaque]
+pub open spec fn grounded(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, i: int) -> bool {
+    l.acts[i] matches Act::Sent { ps, .. } ==> exists|q: SpecQuicServer| #[trigger] ground(h, chains, l.tp, l.acts.take(i), ps, q)
+}
+
+pub open spec fn life_grounded(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> #[trigger] grounded(h, chains, l, i)
+}
+
+pub open spec fn lives_grounded(h: Seq<Ev>, chains: Seq<SpecCertChain>, ls: Seq<Life>) -> bool {
+    forall|j: int| 0 <= j < ls.len() ==> life_grounded(h, chains, #[trigger] ls[j])
+}
+
+// ---- a transmit --------------------------------------------------------------------------------------------------------------
+
+/// Data within the client's credit is on no stream of the server's that goes both ways.
+#[verifier::spinoff_prover]
+proof fn lemma_within_none(ev: Seq<SpecTlsEvent>, g: Seq<SpecFrame>, s: Seq<Fr>)
+    requires
+        all_within(ev, g, bare(s)),
+    ensures
+        opened_none(s),
+{
+    reveal(all_within);
+    let fs = bare(s);
+    assert forall|id: u64| id % 4 == 1 implies #[trigger] never_opened(s, id) by {
+        assert forall|i: int| 0 <= i < s.len() implies stream_of((#[trigger] s[i]).f) != Some(id) by {
+            if stream_of(s[i].f) == Some(id) {
+                lemma_on_some(fs, id, i);
+                assert(on_stream(fs, id));
+            }
+        }
+    }
+}
+
+proof fn lemma_on_some(fs: Seq<SpecFrame>, id: u64, i: int)
+    requires
+        0 <= i < fs.len(),
+        stream_of(fs[i]) == Some(id),
+    ensures
+        on_stream(fs, id),
+    decreases fs.len(),
+{
+    if i < fs.len() - 1 {
+        lemma_on_some(fs.drop_last(), id, i);
+    }
+}
+
+/// More acts sent no fewer datagrams.
+proof fn lemma_sents_grow(a: Seq<Act>, n: int)
+    requires
+        0 <= n <= a.len(),
+    ensures
+        sents(a.take(n)).len() <= sents(a).len(),
+{
+    assert(a =~= a.take(n) + a.skip(n));
+    lemma_sents_more(a.take(n), a.skip(n));
+}
+
+/// Up to act `i` the life took in all it did, if it only sent since.
+#[verifier::spinoff_prover]
+proof fn lemma_placed_till(a: Seq<Act>, rx: Seq<RxPkt>, n: int, i: int)
+    requires
+        placed(a, rx),
+        0 <= n <= i <= a.len(),
+        sends_from(a, n),
+    ensures
+        placed(a.take(i), rx),
+    decreases a.len(),
+{
+    reveal(placed);
+    if i == a.len() {
+        assert(a.take(i) =~= a);
+    } else {
+        let q = a.drop_last();
+        assert(a[a.len() - 1] is Sent);
+        assert(placed(q, rx)) by {
+            assert forall|m: int| 0 <= m < q.len() implies #[trigger] placed_at(q, rx, m) by {
+                assert(q.take(m) =~= a.take(m));
+                assert(placed_at(a, rx, m));
+            }
+        }
+        assert forall|m: int| n <= m < q.len() implies (#[trigger] q[m]) is Sent by {
+            assert(a[m] is Sent);
+        }
+        lemma_placed_till(q, rx, n, i);
+        assert(q.take(i) =~= a.take(i));
+    }
+}
+
+/// The acts up to `i` keep the log, if the life only sent since.
+#[verifier::spinoff_prover]
+proof fn lemma_norm_till(h: Seq<Ev>, a: Seq<Act>, n: int, i: int)
+    requires
+        0 <= n <= i <= a.len(),
+        sends_from(a, n),
+    ensures
+        norm(raw(h, a.take(i))) == norm(raw(h, a)),
+{
+    let (x, y) = (raw(h, a.take(i)), raw(h, a));
+    assert(x =~= y.take(i));
+    assert forall|m: int| x.len() <= m < y.len() implies !kept(#[trigger] y[m]) by {
+        assert(a[m] is Sent);
+    }
+    lemma_norm_idle(x, y);
+}
+
+/// The connection `q` that leads `l` after a transmit is behind each close the transmit sent.
+#[verifier::spinoff_prover]
+proof fn lemma_ground_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, h1: Seq<Ev>, n: int, i: int)
+    requires
+        just_sent(h, cfg, l, q, h1, n),
+        0 <= n <= i < l.acts.len(),
+    ensures
+        grounded(h, cfg.chains, l, i),
+{
+    reveal(just_sent);
+    reveal(grounded);
+    let a = l.acts;
+    if let Act::Sent { ps, .. } = a[i] {
+        lemma_told_idle(h1, h, cfg.chains, l, l, q.log);
+        lemma_norm_till(h, a, n, i);
+        assert(norm(raw(h, a)) == norm(q.log)) by {
+            reveal(told_by);
+        }
+        lemma_placed_till(a, q.h3s.conn.rx_log, n, i);
+        lemma_sent_start(h, a, i);
+        lemma_none_start(h, a, i);
+        lemma_sent_place(a, i);
+        assert(recorded(ps, q.v_conn_spec())) by {
+            reveal(shut_by);
+            assert(recorded(sents(a)[sents(a.take(i)).len() as int], q.v_conn_spec()));
+        }
+        assert(has_close(ps) ==> reasoned(q)) by {
+            reveal(close_told);
+            assert(sent_log(q)[sents(a.take(i)).len() as int] == ps);
+        }
+        assert(!only_closes(ps) ==> clean(q)) by {
+            reveal(clean_since);
+            assert(sent_log(q)[sents(a.take(i)).len() as int] == ps);
+            assert(a.take(i).take(n) =~= a.take(n));
+            lemma_sents_grow(a.take(i), n);
+        }
+        assert forall|m: int| 0 <= m < i implies !(#[trigger] a.take(i)[m] matches Act::Refused { code, .. } && code == KEY_UPDATE_ERROR) by {
+            assert(a.take(i)[m] == a[m]);
+            reveal(told_by);
+            reveal(acts_in);
+        }
+        assert(ground(h, cfg.chains, l.tp, a.take(i), ps, q)) by {
+            reveal(ground);
+        }
+    }
+}
+
+/// `l`, whose slot holds `q` since the view `h1`, only sent from act `n` on, and all it sent is told by `q`.
+#[verifier::opaque]
+pub open spec fn just_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, h1: Seq<Ev>, n: int) -> bool {
+    &&& led_ok(l, q)
+    &&& slot_told(h1, cfg, l, q)
+    &&& h1.is_prefix_of(h)
+    &&& sents(l.acts) == sent_log(q)
+    &&& shut_by(sents(l.acts), q.v_conn_spec())
+    &&& opened_none(frames_out(h, l.acts))
+    &&& sends_from(l.acts, n)
+    &&& clean_since(q, sents(l.acts.take(n)).len() as int)
+}
+
+/// The life of the slot before the transmit, `m` after it.
+#[verifier::spinoff_prover]
+proof fn lemma_life_clean(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World, m: Life)
+    requires
+        sent_ok(old, c, now, new),
+        all_led(old, w),
+        logs_ok(old, w),
+        w.who.contains_key(c),
+        w.ls[w.who[c]].acts.is_prefix_of(m.acts),
+    ensures
+        clean_since(new.slots[c].q, sents(m.acts.take(w.ls[w.who[c]].acts.len() as int)).len() as int),
+{
+    let l = w.ls[w.who[c]];
+    assert(led_ok(l, old.slots[c].q)) by {
+        reveal(all_led);
+    }
+    lemma_transmit_clean(old, c, now, new);
+    assert(m.acts.take(l.acts.len() as int) =~= l.acts);
+}
+
+/// The life of the slot a transmit served; the others stay.
+#[verifier::spinoff_prover]
+proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led) -> (i: int)
+    requires
+        u is Transmit,
+        step_of(h, cfg, old, u, new, r, led_next(old, u, new, p, r)),
+        all_led(old, r.0),
+        logs_ok(old, r.0),
+        all_led(new, led_next(old, u, new, p, r).0),
+        lives_shut(new, led_next(old, u, new, p, r).0),
+    ensures
+        ({
+            let (ls, ls2) = (r.0.ls, led_next(old, u, new, p, r).0.ls);
+            &&& 0 <= i < ls.len() && ls2.len() == ls.len()
+            &&& forall|j: int| 0 <= j < ls2.len() && j != i ==> (#[trigger] ls2[j]).acts == ls[j].acts
+            &&& just_sent(h, cfg, ls2[i], new.slots[u->Transmit_slot].q, new.hist, ls[i].acts.len() as int)
+        }),
+{
+    reveal(step_of);
+    let w2 = led_next(old, u, new, p, r).0;
+    let c = u->Transmit_slot;
+    lemma_slot_credit(old, c, u->Transmit_now, new);
+    crate::lifted::lemma_sent_step(old, u, new, p, r);
+    let i = r.0.who[c];
+    assert(w2.who.contains_key(c) && w2.who[c] == i && forall|j: int| 0 <= j < w2.ls.len() && j != i ==> (#[trigger] w2.ls[j]).acts == r.0.ls[j].acts) by {
+        reveal(led_next);
+        crate::h3_told::lemma_moved(old, u, new, r.0);
+        reveal(moved_next);
+        assert(old.slots.dom().contains(c));
+        assert(r.0.who.dom().contains(c));
+    }
+    let q = new.slots[c].q;
+    let m = w2.ls[i];
+    assert(slot_told(new.hist, cfg, m, q)) by {
+        reveal(heard_ok);
+    }
+    lemma_led_within(h, cfg, m, q, new.hist);
+    lemma_within_none(tls(h, cfg, m, m.acts).1, bare(frames_in(h, m.acts)), frames_out(h, m.acts));
+    assert(led_ok(m, q)) by {
+        reveal(all_led);
+    }
+    assert(shut_by(sents(m.acts), q.v_conn_spec())) by {
+        reveal(lives_shut);
+    }
+    assert(sent_ok(old, c, u->Transmit_now, new));
+    assert(life_grows(r.0.ls[i], m));
+    lemma_life_clean(old, c, u->Transmit_now, new, r.0, m);
+    reveal(just_sent);
+    i
+}
+
+/// What was grounded stays so as the life grows.
+#[verifier::spinoff_prover]
+proof fn lemma_ground_kept(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, m: Life, i: int)
+    requires
+        life_grounded(h, chains, l),
+        l.acts.is_prefix_of(m.acts),
+        l.tp == m.tp,
+        0 <= i < l.acts.len(),
+    ensures
+        grounded(h, chains, m, i),
+{
+    assert(grounded(h, chains, l, i));
+    reveal(grounded);
+    assert(l.acts[i] == m.acts[i]);
+    assert(l.acts.take(i) =~= m.acts.take(i));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_transmit_ground(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
+    requires
+        u is Transmit,
+        step_of(h, cfg, old, u, new, r, led_next(old, u, new, p, r)),
+        all_led(old, r.0),
+        logs_ok(old, r.0),
+        all_led(new, led_next(old, u, new, p, r).0),
+        lives_shut(new, led_next(old, u, new, p, r).0),
+        lives_grounded(h, cfg.chains, r.0.ls),
+    ensures
+        lives_grounded(h, cfg.chains, led_next(old, u, new, p, r).0.ls),
+{
+    let w2 = led_next(old, u, new, p, r).0;
+    let i = lemma_transmit_life(h, cfg, old, u, new, p, r);
+    let q = new.slots[u->Transmit_slot].q;
+    assert(grows(r.0.ls, w2.ls)) by {
+        reveal(step_of);
+    }
+    let n = r.0.ls[i].acts.len() as int;
+    assert forall|j: int| 0 <= j < w2.ls.len() implies life_grounded(h, cfg.chains, #[trigger] w2.ls[j]) by {
+        assert(life_grows(r.0.ls[j], w2.ls[j]));
+        assert(life_grounded(h, cfg.chains, r.0.ls[j]));
+        assert forall|k: int| 0 <= k < w2.ls[j].acts.len() implies #[trigger] grounded(h, cfg.chains, w2.ls[j], k) by {
+            if k < r.0.ls[j].acts.len() {
+                lemma_ground_kept(h, cfg.chains, r.0.ls[j], w2.ls[j], k);
+            } else {
+                assert(j == i);
+                lemma_ground_sent(h, cfg, w2.ls[i], q, new.hist, n, k);
+            }
+        }
+    }
+}
+
+/// Any other unit.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_ground(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
+    requires
+        !(u is Transmit),
+        step_of(h, cfg, old, u, new, r, led_next(old, u, new, p, r)),
+        lives_grounded(h, cfg.chains, r.0.ls),
+    ensures
+        lives_grounded(h, cfg.chains, led_next(old, u, new, p, r).0.ls),
+{
+    reveal(step_of);
+    let (ls, ls2) = (r.0.ls, led_next(old, u, new, p, r).0.ls);
+    lemma_unit_silent(old, u, new, r.0);
+    let w1 = acts_next(old, u, new, r.0);
+    assert(ls2.len() == w1.ls.len() && forall|j: int| 0 <= j < ls2.len() ==> (#[trigger] ls2[j]).acts == w1.ls[j].acts) by {
+        reveal(led_next);
+    }
+    assert forall|j: int| 0 <= j < ls2.len() implies life_grounded(h, cfg.chains, #[trigger] ls2[j]) by {
+        assert(sents(w1.ls[j].acts) == sents(ls2[j].acts));
+        let l = if j < ls.len() { ls[j] } else { Life { acts: Seq::empty(), ..ls2[j] } };
+        if j < ls.len() {
+            assert(life_grows(ls[j], ls2[j]));
+            assert(life_grounded(h, cfg.chains, ls[j]));
+        }
+        assert forall|k: int| 0 <= k < ls2[j].acts.len() implies #[trigger] grounded(h, cfg.chains, ls2[j], k) by {
+            if k < l.acts.len() {
+                lemma_ground_kept(h, cfg.chains, l, ls2[j], k);
+            } else {
+                lemma_none_sent(l.acts, ls2[j].acts, k);
+                reveal(grounded);
+            }
+        }
+    }
+}
+
+/// At every view of a run.
+#[verifier::spinoff_prover]
+pub proof fn lemma_grounds_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        lives_grounded(h, cfg.chains, led_of(run, units, k).0.ls),
+    decreases k,
+{
+    hide(server_ok_run);
+    if k > 0 {
+        let i = k - 1;
+        lemma_grounds_upto(h, cfg, run, units, i);
+        lemma_step_of(h, cfg, run, units, i);
+        let (p, r) = (place_of(run, units, i), led_of(run, units, i));
+        if units[i] is Transmit {
+            lemma_led_known(h, cfg, run, units, i);
+            lemma_run_led(h, cfg, run, units, i);
+            lemma_led_known(h, cfg, run, units, k);
+            lemma_shut_upto(h, cfg, run, units, k);
+            lemma_transmit_ground(h, cfg, run[i], units[i], run[k], p, r);
+        } else {
+            lemma_quiet_ground(h, cfg, run[i], units[i], run[k], p, r);
+        }
+    }
+}
+
+} // verus!
