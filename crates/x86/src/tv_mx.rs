@@ -340,6 +340,11 @@ fn simp2(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
     }
     let t = crate::tv_was::told(a, facts, i);
     if t != i { return simp1(a, facts, t, fuel - 1, c); }
+    if let Some(k) = match crate::tv_was::ordered(a, facts, i) { Some(k) => Some(k), None => crate::tv_was::begins(a, facts, i) } {
+        let r = konst(a, k);
+        proof { lemma_memo_ext(a0, *a, facts@, c@); }
+        return r;
+    }
     proof { assert(node_ok(a.ns@[i as int], i as int)); }
     match a.ns[i] {
         Node::Bin(op, x, y) => {

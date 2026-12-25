@@ -142,7 +142,7 @@ pub fn facts_join(cs: &Arena, gs: &Vec<Fact>, ids: &Vec<usize>, Ghost(a0): Ghost
         proof { lemma_ids_ext(a0, a1, ids@); }
         let y = match build(cs, gs[k].t, ids, a, IDEPTH) { Some(y) => y, None => { proof { lemma_ext_trans(a0, a1, *a); } return false; } };
         proof { lemma_ext_trans(a0, a1, *a); crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
-        match known(a, fs, y) { Some(v) => if v != gs[k].v { return false; }, None => return false }
+        if !crate::ef_same::is_val(a, fs, y, gs[k].v) { return false; }
         proof {
             assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) implies val(cs.ns@, sq(a0.ns@, q, ids@), gs@[k as int].t) == gs@[k as int].v by {
                 assert(facts_ok(a.ns@, q, fs@));

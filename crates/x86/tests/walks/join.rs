@@ -41,6 +41,9 @@ impl J<'_> {
         }
         // the same two values, written otherwise
         let c = (x86::tv_mx::simp(&mut self.a[0], self.f[0], o, 16), x86::tv_mx::simp(&mut self.a[1], self.f[1], n, 16));
+        if let (Node::Const(x), Node::Const(y)) = (self.a[0].ns[c.0], self.a[1].ns[c.1]) {
+            if x == y { let r = intern(&mut self.out, Node::Const(x)); self.to.insert((o, n), r); return r; }
+        }
         if let Some(r) = self.plain.get(&c).copied().or_else(|| (c != (o, n)).then(|| self.to.get(&c).copied()).flatten()) { self.to.insert((o, n), r); return r; }
         // one is a sum with a constant: the same sum of a pair that there is, though on the other side it may be written otherwise, or be a constant itself
         let sum = |a: &Arena, t: usize| { let (k, x) = match a.ns[t] { Node::Low(k, x) => (k, x), _ => (8, t) }; match a.ns[x] { Node::Bin(Op::Add, _, c) => if let Node::Const(c) = a.ns[c] { Some((k, c)) } else { None }, _ => None } };
@@ -48,7 +51,7 @@ impl J<'_> {
             for i in 0..self.all.len() {
                 let (p, q) = self.all[i];
                 if (p, q) == (o, n) { continue; }
-                let mut same = |s: usize, u: usize, t: usize| { let y = bin_c(&mut self.a[s], Op::Add, u, c, 8); let y = low(&mut self.a[s], k, y); x86::ef_same::same_val(&mut self.a[s], self.f[s], y, t, 1) };
+                let mut same = |s: usize, u: usize, t: usize| { let y = bin_c(&mut self.a[s], Op::Add, u, c, 8); let y = low(&mut self.a[s], k, y); let d = deep(&self.a[s], u) | deep(&self.a[s], t); x86::ef_same::same_val(&mut self.a[s], self.f[s], y, t, d) };
                 if !same(0, p, o) || !same(1, q, n) { continue; }
                 let x = self.term(p, q);
                 let r = bin_c(&mut self.out, Op::Add, x, c, 8);
@@ -63,7 +66,7 @@ impl J<'_> {
             for i in 0..self.all.len() {
                 let (p, q) = self.all[i];
                 if (p, q) == (o, n) || x86::tv_term::range(&self.a[0], self.f[0], p).1.max(x86::tv_term::range(&self.a[1], self.f[1], q).1) <= top { continue; }
-                let mut same = |s: usize, u: usize, t: usize| { let y = low(&mut self.a[s], k, u); x86::ef_same::same_val(&mut self.a[s], self.f[s], y, t, 1) };
+                let mut same = |s: usize, u: usize, t: usize| { let y = low(&mut self.a[s], k, u); let d = deep(&self.a[s], u) | deep(&self.a[s], t); x86::ef_same::same_val(&mut self.a[s], self.f[s], y, t, d) };
                 if !same(0, p, o) || !same(1, q, n) { continue; }
                 let x = self.term(p, q);
                 let r = low(&mut self.out, k, x);
@@ -93,7 +96,12 @@ impl J<'_> {
     }
     /// The join's term `t` on side `s`.
     fn back(&mut self, s: usize, t: usize) -> Option<usize> { x86::ef_join::build(&self.out, t, &self.ids[s], &mut self.a[s], 40) }
-    fn holds(&mut self, f: &Fact) -> bool { (0..2).all(|s| self.back(s, f.t).is_some_and(|t| known(&self.a[s], self.f[s], t) == Some(f.v))) }
+    /// Case by case only what is said of a byte: most of those that are tried do not hold.
+    fn holds(&mut self, f: &Fact) -> bool {
+        let byte = |a: &Arena, t: usize| matches!(a.ns[t], Node::Low(1, _));
+        let deep = byte(&self.out, f.t) || matches!(self.out.ns[f.t], Node::Bin(Op::Eq, x, y) if byte(&self.out, x) && byte(&self.out, y));
+        (0..2).all(|s| self.back(s, f.t).is_some_and(|t| if deep { x86::ef_same::is_val(&mut self.a[s], self.f[s], t, f.v) } else { known(&self.a[s], self.f[s], t).or_else(|| x86::tv_case::decide(&mut self.a[s], self.f[s], t)) == Some(f.v) }))
+    }
     fn facts(&mut self) -> Vec<Fact> {
         let mut v: Vec<Fact> = vec![];
         for s in 0..2 { for f in self.f[s] { if let Some(t) = self.over(s, f.t) { v.push(Fact { t, v: f.v }); } } }
@@ -103,6 +111,10 @@ impl J<'_> {
             let t = bin_c(&mut self.out, Op::Eq, x, 0, 8);
             v.push(Fact { t, v: 0 });
             for c in [7, 3] { let t = bin_c(&mut self.out, Op::And, x, c, 8); v.push(Fact { t, v: 0 }); }
+            // the low bytes that both know
+            for n in [4, 2, 1] {
+                if let Some(c) = lows(&mut self.a[0], self.f[0], n, self.ps[k].0) { if lows(&mut self.a[1], self.f[1], n, self.ps[k].1) == Some(c) { let t = low(&mut self.out, n, x); v.push(Fact { t, v: c }); } }
+            }
         }
         let mut r: Vec<Fact> = vec![];
         for f in v { if !matches!(self.out.ns[f.t], Node::Const(_)) && !r.iter().any(|g| (g.t, g.v) == (f.t, f.v)) && self.holds(&f) { r.push(f); } }
@@ -189,6 +201,14 @@ impl J<'_> {
     }
 }
 
+/// How many comparisons to look at both outcomes of: only a choice by a condition needs it.
+fn deep(a: &Arena, t: usize) -> u8 {
+    let t = if let Node::Low(_, x) = a.ns[t] { x } else { t };
+    let t = if let Node::Bin(Op::Add, x, _) = a.ns[t] { x } else { t };
+    let t = if let Node::Low(_, x) = a.ns[t] { x } else { t };
+    choice(a, t) as u8
+}
+
 /// The terms of a state, side by side, for what is part of what.
 fn pairs(m: [&MS; 2], st: [&SSt; 2]) -> Vec<(usize, usize)> {
     let mut v: Vec<(usize, usize)> = m[0].g.iter().copied().zip(m[1].g.iter().copied()).collect();
@@ -199,16 +219,16 @@ fn pairs(m: [&MS; 2], st: [&SSt; 2]) -> Vec<(usize, usize)> {
     v
 }
 
-fn start<'a>(a: [&Arena; 2], f: [&'a Vec<Fact>; 2], all: Vec<(usize, usize)>) -> J<'a> {
+fn start<'a>(a: [&Arena; 2], f: [&'a Vec<Fact>; 2], m: [&MS; 2], st: [&SSt; 2]) -> J<'a> {
     let mut a = a.map(|a| Arena { ns: a.ns.clone() });
     let ids = [0, 1].map(|s| (0..V_CUT).map(|k| var(&mut a[s], k)).collect());
-    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all, plain: BTreeMap::new() }
+    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all: pairs(m, st), plain: BTreeMap::new() }
 }
 
 /// Two calls at one place.
 pub fn sites(x: &Site, y: &Site) -> Result<Site, &'static str> {
     if (x.f, x.to, x.next) != (y.f, y.to, y.next) { return Err("join: a call"); }
-    let mut j = start([&x.a, &y.a], [&x.facts, &y.facts], pairs([&x.m, &y.m], [&x.st, &y.st]));
+    let mut j = start([&x.a, &y.a], [&x.facts, &y.facts], [&x.m, &y.m], [&x.st, &y.st]);
     let m = j.ms(&x.m, &y.m)?;
     let st = j.st(&x.st, &y.st)?;
     let area = j.term(x.area, y.area);
@@ -223,7 +243,7 @@ pub fn sites(x: &Site, y: &Site) -> Result<Site, &'static str> {
 /// Two cuts at one place, with a place of MIR on the terms of each.
 pub fn stops(x: &Stop, y: &Stop, d: Option<[&SPl; 2]>) -> Result<(Stop, Option<SPl>), &'static str> {
     if x.f != y.f { return Err("join: a function"); }
-    let mut j = start([&x.a, &y.a], [&x.facts, &y.facts], pairs([&x.m, &y.m], [&x.st, &y.st]));
+    let mut j = start([&x.a, &y.a], [&x.facts, &y.facts], [&x.m, &y.m], [&x.st, &y.st]);
     let m = j.ms(&x.m, &y.m)?;
     let st = j.st(&x.st, &y.st)?;
     let d = match d { Some(d) => Some(j.pl(d[0], d[1]).ok_or("join: a result's place")?), None => None };
@@ -322,6 +342,8 @@ pub fn missed_enter(us: &[Fun], s: &Site, c: &Stop, h: &x86::ef_walk::Hit) -> St
     format!("sizes, places or what is kept: at {:x}, stk {:x}, pc {:x}, area {:x?} at {ar}, own {:x?} sees {}, slots {:x?}, kept {:x?}, still {} {}, vars {} {}, {} {}, holes {:x?}", e.d, u.g.stk, s.m.pc, u2.area, u.area, u.sees, s.m.stk.iter().map(|k| (k.off, k.n)).collect::<Vec<_>>(), s.kept.iter().map(|k| (k.off, k.n)).collect::<Vec<_>>(), u.still, u2.still, e.ids.len(), s.nv, e.ids2.len(), c.nv, u.hs.iter().map(|h| (h.off, h.n)).collect::<Vec<_>>())
 }
 
+fn wrote(a: &Arena, log: &Vec<x86::tv_sym::Wr>) -> String { log.iter().map(|w| format!("{}@{} = {}", w.n, crate::term(a, w.at), crate::term(a, w.t))).collect::<Vec<_>>().join(", ") }
+
 /// Which part of `leaf_x` refuses the node `h` at the call `y` of a routine, `c2` the cut after it.
 pub fn missed_leaf(c: &ctmir::sem_eff_xt::Cx, us: &[Fun], y: &Lc, c2: &Stop, h: &x86::ef_walk::Hit) -> String {
     use vstd::prelude::*;
@@ -332,7 +354,12 @@ pub fn missed_leaf(c: &ctmir::sem_eff_xt::Cx, us: &[Fun], y: &Lc, c2: &Stop, h: 
     let c1 = &y.y.c1;
     if !x86::ef_routine_x::rou_x(&a, &h.facts, Ghost::assume_new(), &h.m, &l.args, y.k, y.r) { return "the registers are not the arguments".into(); }
     if !x86::ef_left_x::comes_back_x(Ghost::assume_new(), u, &y.c0, c1, y.k, x86::ef_seg_leaf::need_x(y.r), Ghost::assume_new()) { return "the cut after the return".into(); }
-    if !x86::ef_arrive::joins_x(Ghost::assume_new(), u, &y.c0, &bs, &mut a, &h.facts, Ghost::assume_new(), &h.m, &h.st, &ids, &ps) { return format!("the cut before it: {:?}", missed(&y.c0, &a, &h.facts, &h.m, &h.st, &vec![])); }
+    if !x86::ef_arrive::joins_x(Ghost::assume_new(), u, &y.c0, &bs, &mut a, &h.facts, Ghost::assume_new(), &h.m, &h.st, &ids, &ps) {
+        let e = missed(&y.c0, &a, &h.facts, &h.m, &h.st, &vec![]);
+        if e.is_none() && !x86::ef_logs::logs_same(&mut a, &h.facts, &h.m.log, &h.st.log, x86::ef_arrive::but_x(u)) { return format!("the writes: {} | {}", wrote(&a, &h.m.log), wrote(&a, &h.st.log)); }
+        if e.is_none() { return format!("the writes before: {} | {}", y.c0.m.log.len(), h.m.log.len()); }
+        return format!("the cut before it: {e:?}");
+    }
     if !x86::ef_dest_x::dest_x(c1, &bs, &mut a, &h.facts, &ids, &ps, &l.d, &y.y.d1) { return "where the result goes".into(); }
     let cs = match y.r { Rou::Dealloc | Rou::Free { .. } => vec![], Rou::Sys { .. } => vec![Ck { n: 8, k: CK::Int(c1.m.g[0]) }], _ => vec![Ck { n: 8, k: CK::Word(c1.m.g[0]) }] };
     let n = if cs.is_empty() { 0 } else { 8 };

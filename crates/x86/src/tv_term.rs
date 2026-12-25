@@ -1124,7 +1124,7 @@ pub fn mask_of(n: u8) -> (r: u64)
 }
 
 /// The low bytes of a load are a narrower load.
-proof fn lemma_low_load(m: Map<u64, u8>, a: u64, n: u8, k: u8)
+pub proof fn lemma_low_load(m: Map<u64, u8>, a: u64, n: u8, k: u8)
     requires n == 1 || n == 2 || n == 4, k == 2 || k == 4 || k == 8, n < k,
     ensures le_bytes(m, a, n as nat) == (le_bytes(m, a, k as nat) as u64) as nat % bmod(n),
 {

@@ -46,6 +46,60 @@ fn not_less(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
     false
 }
 
+/// What a comparison `u < w` that the facts know, with the value `v`, says of the comparison `op` of `x` and `y`; all four as `narrow` writes them.
+fn by_order(op: Op, x: usize, y: usize, u: usize, w: usize, v: u64) -> (r: Option<u64>)
+    ensures r matches Some(k) ==> {
+        ||| u == x && w == y && forall|c: u64, d: u64| op_val(Op::Lt, c, d) == v ==> #[trigger] op_val(op, c, d) == k
+        ||| u == y && w == x && forall|c: u64, d: u64| op_val(Op::Lt, c, d) == v ==> #[trigger] op_val(op, d, c) == k
+    },
+{
+    let (on, back) = (u == x && w == y, u == y && w == x);
+    match op {
+        Op::Lt => if on && (v == 0 || v == 1) { Some(v) } else if back && v == 1 { Some(0) } else { None },
+        Op::Eq => if (on || back) && v == 1 { Some(0) } else { None },
+        _ => None,
+    }
+}
+
+/// The value of the comparison `i`, if another of the same two terms that the facts know gives it.
+pub fn ordered(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<u64>)
+    requires a.wf(), a.has(i), facts_in(a.ns@, fs@),
+    ensures r matches Some(k) ==> forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, i) == k,
+{
+    let (op, x0, y0) = match a.ns[i] { Node::Bin(op, x, y) => if matches!(op, Op::Lt | Op::Eq) { (op, x, y) } else { return None }, _ => return None };
+    proof { lemma_node_bin(*a, i, op, x0, y0); }
+    let (x, y) = (crate::tv_simp::narrow(a, fs, x0), crate::tv_simp::narrow(a, fs, y0));
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant
+            a.wf(), a.has(i), facts_in(a.ns@, fs@), k <= fs@.len(), a.has(x0), a.has(y0),
+            forall|q: Rho| #[trigger] val(a.ns@, q, i) == op_val(op, val(a.ns@, q, x0), val(a.ns@, q, y0)),
+            forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, x) == val(a.ns@, q, x0),
+            forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, y) == val(a.ns@, q, y0),
+        decreases fs.len() - k,
+    {
+        proof { assert(fs@[k as int].t < a.ns@.len()); }
+        let t = fs[k].t;
+        if let Node::Bin(Op::Lt, u0, w0) = a.ns[t] {
+            proof { lemma_node_bin(*a, t, Op::Lt, u0, w0); }
+            let (u, w) = (crate::tv_simp::narrow(a, fs, u0), crate::tv_simp::narrow(a, fs, w0));
+            if let Some(r) = by_order(op, x, y, u, w, fs[k].v) {
+                proof {
+                    assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, i) == r by {
+                        assert(val(a.ns@, q, fs@[k as int].t) == fs@[k as int].v);
+                        assert(val(a.ns@, q, u) == val(a.ns@, q, u0) && val(a.ns@, q, w) == val(a.ns@, q, w0));
+                        assert(val(a.ns@, q, x) == val(a.ns@, q, x0) && val(a.ns@, q, y) == val(a.ns@, q, y0));
+                        assert(op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) == r);
+                    }
+                }
+                return Some(r);
+            }
+        }
+        k += 1;
+    }
+    None
+}
+
 /// The term that the facts say `i` is, or `i`: what a load is, and of two terms known to be equal, or neither less than the other, the older one.
 pub fn told(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
     requires a.wf(), a.has(i), facts_in(a.ns@, fs@),
@@ -104,6 +158,39 @@ pub fn told(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
         k += 1;
     }
     i
+}
+
+/// The value of the load `i`, if the facts know a longer one from its address.
+pub fn begins(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<u64>)
+    requires a.wf(), a.has(i), facts_in(a.ns@, fs@),
+    ensures r matches Some(k) ==> forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, i) == k,
+{
+    let (n, x) = match a.ns[i] { Node::Load(n, x) => (n, x), _ => return None };
+    if !(n == 1 || n == 2 || n == 4) { return None; }
+    proof { assert(node_ok(a.ns@[i as int], i as int)); }
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant a.wf(), a.has(i), facts_in(a.ns@, fs@), k <= fs@.len(), a.ns@[i as int] == Node::Load(n, x), x < i, n == 1 || n == 2 || n == 4,
+        decreases fs.len() - k,
+    {
+        proof { assert(fs@[k as int].t < a.ns@.len()); }
+        let (t, v) = (fs[k].t, fs[k].v);
+        if let Node::Load(m, y) = a.ns[t] {
+            if y == x && n < m && (m == 2 || m == 4 || m == 8) {
+                let r = if n == 1 { v % 0x100 } else if n == 2 { v % 0x1_0000 } else { v % 0x1_0000_0000 };
+                proof {
+                    assert(node_ok(a.ns@[t as int], t as int));
+                    assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, i) == r by {
+                        assert(val(a.ns@, q, fs@[k as int].t) == v);
+                        lemma_low_load(q.mem, val(a.ns@, q, x), n, m);
+                    }
+                }
+                return Some(r);
+            }
+        }
+        k += 1;
+    }
+    None
 }
 
 /// What the facts say of the first bytes at `x`, once `n` bytes there are known to be of living objects.

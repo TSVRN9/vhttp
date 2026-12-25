@@ -316,13 +316,47 @@ fn olds(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
 /// How large a value that was read may be, which its variable no longer tells.
 fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
     let vs: Vec<(usize, usize)> = t.to.iter().filter(|(x, y)| **x < h.a.ns.len() && matches!(t.b.ns[**y], Node::Var(k) if k >= V_CUT)).map(|(x, y)| (*x, *y)).collect();
+    let mut a = Arena { ns: h.a.ns.clone() };
+    // the byte of a choice by a condition that is the byte of another word
+    let wide: Vec<(usize, usize)> = vs.iter().copied().filter(|e| x86::tv_term::range(&h.a, &h.facts, e.0).1 > 0xff).collect();
+    for &(x, y) in wide.iter().filter(|e| choice(&h.a, e.0)) {
+        for &(u, w) in &wide {
+            if u == x || !reaches(&h.a, x, u, 6) { continue; }
+            let (p, q) = (x86::tv_term::low(&mut a, 1, x), x86::tv_term::low(&mut a, 1, u));
+            if !x86::ef_same::same_val(&mut a, &h.facts, p, q, x86::ef_same::NEST) { continue; }
+            let (p, q) = (x86::tv_term::low(&mut t.b, 1, y), x86::tv_term::low(&mut t.b, 1, w));
+            let f = x86::tv_term::bin(&mut t.b, Op::Eq, p, q, 8);
+            if !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: 1 }); }
+        }
+    }
     for (x, y) in vs {
         let top = x86::tv_term::range(&h.a, &h.facts, x).1;
+        for (n, m) in [(4, 0xffff_ffff), (2, 0xffff), (1, 0xffu64)] {
+            if top <= m { continue; }
+            if let Some(c) = lows(&mut a, &h.facts, n, x) { let f = x86::tv_term::low(&mut t.b, n, y); if !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: c }); } }
+        }
         for c in [0x100, 0x1_0000, 0x1_0000_0000u64] {
             if top >= c { continue; }
             let f = x86::tv_term::bin_c(&mut t.b, Op::Lt, y, c, 8);
             if !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: 1 }); }
         }
+    }
+}
+
+/// The same of what the last cut knew, where nothing was written since.
+fn stays(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
+    let mut a = Arena { ns: h.a.ns.clone() };
+    for f in &h.facts {
+        if f.v != 0 { continue; }
+        let Node::Bin(Op::Mul, v, d) = h.a.ns[f.t] else { continue };
+        let (Node::Live(at, _), Node::Bin(Op::Xor, l, x)) = (h.a.ns[v], h.a.ns[d]) else { continue };
+        let Node::Load(n, _) = h.a.ns[l] else { continue };
+        let Some(p) = t.near(at) else { continue };
+        if cans.iter().any(|e| e.t == p && e.w.is_some_and(|w| w.n >= n)) { continue; }
+        let Some(x) = t.near(x) else { continue };
+        if !x86::ef_cans::has_can(&h.a, &h.facts, at, n as u64) || x86::ef_logs::read(&mut a, &h.facts, &h.m.log, at, n) != Some(l) { continue; }
+        let w = Some(x86::ef_act::Old { n, t: x });
+        match cans.iter_mut().find(|e| e.t == p) { Some(e) => e.w = w, None => cans.push(Rd { t: p, n: n as u64, w }) }
     }
 }
 
@@ -426,8 +460,35 @@ pub fn needs(us: &mut [Fun], to: &[Vec<usize>]) {
 /// named (0 bytes) and the low bytes of those; terms of one value get one variable.
 struct Tr<'a> { a: &'a Arena, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)> }
 
+/// The low `n` bytes of `x`, if the facts fix them: of a choice by a condition, that both cases are the one constant, too.
+pub fn lows(a: &mut Arena, fs: &Vec<Fact>, n: u8, x: usize) -> Option<u64> {
+    let l = x86::tv_term::low(a, n, x);
+    let l = x86::tv_mx::simp(a, fs, l, 16);
+    match a.ns[l] {
+        Node::Const(c) => Some(c),
+        _ if n == 1 && choice(a, x) => consts(a, fs, x, 4).into_iter().filter(|c| *c <= 0xff).find(|&c| { let k = konst(a, c); x86::ef_same::same_val(a, fs, l, k, x86::ef_same::NEST) }),
+        _ => None,
+    }
+}
+
+/// The term `t` is made of `u`, to the depth `d`.
+fn reaches(a: &Arena, t: usize, u: usize, d: usize) -> bool {
+    t == u || d > 0 && match a.ns[t] { Node::Low(_, x) => reaches(a, x, u, d - 1), Node::Bin(_, x, y) => reaches(a, x, u, d - 1) || reaches(a, y, u, d - 1), _ => false }
+}
+
+/// The constants that a term is made of, to the depth `d`, and those that the facts know of its parts.
+fn consts(a: &Arena, fs: &Vec<Fact>, t: usize, d: usize) -> std::collections::BTreeSet<u64> {
+    if let Some(f) = fs.iter().find(|f| f.t == t) { return [f.v].into(); }
+    match a.ns[t] {
+        Node::Const(c) => [c].into(),
+        Node::Low(_, x) if d > 0 => consts(a, fs, x, d - 1),
+        Node::Bin(_, x, y) if d > 0 => &consts(a, fs, x, d - 1) | &consts(a, fs, y, d - 1),
+        _ => Default::default(),
+    }
+}
+
 /// `x ^ (m & y)` with a mask `m` of a condition.
-fn choice(a: &Arena, t: usize) -> bool {
+pub fn choice(a: &Arena, t: usize) -> bool {
     let mask = |t: usize| matches!(a.ns[t], Node::Bin(Op::Sub, z, _) if matches!(a.ns[z], Node::Const(0)));
     matches!(a.ns[t], Node::Bin(Op::Xor, x, y) if [x, y].iter().any(|t| matches!(a.ns[*t], Node::Bin(Op::And, u, w) if mask(u) || mask(w))))
 }
@@ -441,7 +502,7 @@ impl Tr<'_> {
         for &t in ts { let c = x86::tv_mx::simp(&mut a2, fs, t, 16); part.entry(c).or_insert((0, t)); }
         for &t in ts {
             let top = x86::tv_term::range(&a2, fs, t).1;
-            for (k, m) in [(4, 0xffff_ffff), (2, 0xffff), (1, 0xffu64)] { if top > m { let l = x86::tv_term::low(&mut a2, k, t); let c = x86::tv_mx::simp(&mut a2, fs, l, 16); part.entry(c).or_insert((k, t)); } }
+            for (k, m) in [(4, 0xffff_ffff), (2, 0xffff), (1, 0xffu64)] { if top > m { let l = x86::tv_term::low(&mut a2, k, t); let c = x86::tv_mx::simp(&mut a2, fs, l, 16); let e = part.entry(c).or_insert((k, t)); if e.0 == 0 { *e = (k, t); } } }
         }
         // the low bytes of a choice by a condition are found by its cases
         let tops: Vec<(usize, u64)> = ts.iter().map(|&t| (t, x86::tv_term::range(&a2, fs, t).1)).collect();
@@ -479,6 +540,8 @@ impl Tr<'_> {
     /// The term without a new variable.
     fn near(&mut self, t: usize) -> Option<usize> {
         if let Some(r) = self.old(t) { return Some(r); }
+        let c = x86::tv_mx::simp(&mut self.a2, self.fs, t, 16);
+        if let Node::Const(c) = self.a2.ns[c] { return Some(konst(&mut self.b, c)); }
         let (k, w) = self.like(t)?;
         let x = self.old(w)?;
         Some(if k == 0 { x } else { intern(&mut self.b, Node::Low(k, x)) })
@@ -586,6 +649,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let mark = (n, obs.len());
     let mut cans = cans(h, &mut t);
     if u2.still { olds(h, &mut t, &mut cans); }
+    if u2.still { stays(h, &mut t, &mut cans); }
     Some(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark }, nv: t.nv, area, dest, next, kept, cans })
 }
 
@@ -655,7 +719,8 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     let mut cans = cans(h, &mut t);
 
     if old { olds(h, &mut t, &mut cans); }
-    if d.is_none() { news(h, &mut t, &mut cans); }
+    if d.is_none() || old { news(h, &mut t, &mut cans); }
+    if d.is_none() || old { stays(h, &mut t, &mut cans); }
     let (nv, mark) = (t.nv, (frs.len(), obs.len()));
     let s = SSt { frs, obs, log: vec![], mark };
     let mut stk0 = stk;
@@ -680,7 +745,7 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
         (Leaf::Syscall, Rou::Sys { .. }) => Rou::Sys { nr: known(7).ok_or("a system call's number")?, last: m.stk.iter().find(|s| s.off + 8 == k && s.n == 8).ok_or("a system call's last argument")?.t },
         _ => return Err("another routine than MIR's"),
     };
-    let (c0, d1) = cut_of(h, u, k, (!tail).then_some(pc), Some(&c.d), matches!(r, Rou::Dealloc | Rou::Free { .. }));
+    let (c0, d1) = cut_of(h, u, k, (!tail).then_some(pc), Some(&c.d), !matches!(r, Rou::Sys { .. }));
     after_leaf(r, k, tail, c0, d1.unwrap(), c.k)
 }
 
