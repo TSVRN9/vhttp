@@ -22,7 +22,7 @@ use crate::datagram::{PathId, SpecOutDatagram, SpecPlain};
 use crate::h3_server_api::SendError;
 use crate::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::h3_server_api::h3s_body_taken;
+use crate::h3_server_api::{events_drained, h3s_body_taken, table_stood};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::h3s_event::app_grew;
 #[allow(unused_imports)]
@@ -166,6 +166,9 @@ pub open spec fn h3s_step_send_response(
     &&& conn_paths_kept(old.conn, new.conn)
     // The call closes nothing and ends no close.
     &&& new.conn.lc == old.conn.lc
+    // Every event of the streams was fed to h3 before, and still is.
+    &&& events_drained(old.conn, new.conn)
+    &&& table_stood(old.conn, new.conn)
     // No timer moves to a time `on_timeout` has passed (`shell::wake`).
     &&& new.conn.v_keeps_later(old.conn)
     // A GOAWAY sent stays sent.
@@ -250,6 +253,9 @@ pub open spec fn h3s_step_send_body(
         #[trigger] h3s_body_piece(a, id, data, fin, r->Ok_0)
             && forall|j: u64| #[trigger] new.v_emitted(j) == old.v_emitted(j) + writes_on(a, j)
     &&& r is Err ==> forall|j: u64| #[trigger] new.v_emitted(j) == old.v_emitted(j)
+    // No stream event is left where none waited.
+    &&& events_drained(old.conn, new.conn)
+    &&& table_stood(old.conn, new.conn)
     &&& new.v_conn_spec().v_crypto_kept(old.v_conn_spec())
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
     // N9 (SCT-R10): no connection call it makes touches the CIDs.
@@ -325,6 +331,8 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     &&& forall|j: u64| j != 3 ==> #[trigger] new.v_emitted(j) == old.v_emitted(j)
     // The connection's frame.
     &&& new.conn.v_keeps_later(old.conn)
+    &&& events_drained(old.conn, new.conn)
+    &&& table_stood(old.conn, new.conn)
     &&& new.conn.v_crypto_kept(old.conn)
     &&& v_drained_kept(new.conn, old.conn)
     &&& new.conn.cids == old.conn.cids

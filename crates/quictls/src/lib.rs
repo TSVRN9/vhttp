@@ -48,7 +48,13 @@ pub mod why_known;
 pub mod ended_still;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod ate;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod unbroken;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod plain_early;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod rested;

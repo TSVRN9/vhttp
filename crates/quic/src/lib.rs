@@ -58,9 +58,13 @@ pub mod h3s_glue;
 pub mod h3s_kp;
 pub mod h3s_held;
 pub mod h3s_ans;
+pub mod h3s_quits;
 pub mod h3s_heard;
 pub mod h3s_own;
 pub mod h3s_said;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod h3s_rest;
 pub mod h3s_resets;
 pub mod h3s_tops;
 pub mod h3s_pend;

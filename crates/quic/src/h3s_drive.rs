@@ -206,9 +206,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
         !closed ==> final(g).conn.view() == old(g).conn.view(),
         (old(g).conn.view().v_phase_spec() is Open && (h3s_peer_uni(old(g).conn.view()) matches Some(l) && l
             >= MIN_PEER_UNI_STREAMS)) ==> final(g).started,
-        old(g).conn.view().v_phase_spec() is Open && h3s_peer_uni(old(g).conn.view()) is Some && old(g).conn.view().v_live(
-            PacketKind::OneRtt,
-        ) ==> closed || final(g).started,
+        old(g).conn.view().v_phase_spec() is Open && old(g).conn.view().v_live(PacketKind::OneRtt) ==> final(g).started || closed,
         exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(g).pend.view(), final(g).pend.view(), path),
         old(b).n() - final(b).n() <= x_start(),
 {
@@ -277,6 +275,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
     g.emitted = Ghost(emitted_after(e0, outs_view(outs@)));
     proof {
         lemma_ans_other_ids(c0, h0, h1, g.es@, Seq::empty(), e0, g.heard@, outs_view(outs@), 3);
+        crate::h3s_quits::lemma_quits_frame(c0, h0, h1, g.es@, Seq::empty(), e0, g.heard@, outs_view(outs@), 3);
         assert(outs_view(outs@) =~= seq![outs@[0]@]);
         assert forall|x: u64| #[trigger] g.emitted@(x) == em_add(e0, 3, outs@[0]@->StreamWrite_data)(x) by {
             lemma_em_out(e0, outs@[0]@, x);
@@ -406,8 +405,7 @@ proof fn lemma_pump_stepped(
             && exists|o: Seq<Output>| #[trigger] h3_step_start(v0.h3, h1, Seq::empty(), o) && h3s_em_step(v0.emitted, outs_view(o), m1),
         !v0.started && v0.conn.v_phase_spec() is Open && (h3s_peer_uni(v0.conn) matches Some(l) && l >= MIN_PEER_UNI_STREAMS)
             ==> v4.started,
-        !v0.started && v0.conn.v_phase_spec() is Open && h3s_peer_uni(v0.conn) is Some && v0.conn.v_live(PacketKind::OneRtt) ==> cl
-            || v4.started,
+        !v0.started && !v4.started && v0.conn.v_phase_spec() is Open && v0.conn.v_live(PacketKind::OneRtt) ==> cl,
         !v4.started ==> {
             &&& v4.h3 == v0.h3
             &&& v4.emitted == v0.emitted
@@ -516,6 +514,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_g_poll(c1, c2, h1, self.es@, p1);
             crate::h3s_resets::lemma_resets_poll(c1, c2, evs@);
             lemma_ans_poll(c1, c2, h1, self.es@, self.emitted@, self.heard@);
+            crate::h3s_quits::lemma_quits_poll(c1, c2, h1, self.es@, self.emitted@, self.heard@);
             lemma_pump_kept_poll(c1, c2, Seq::empty(), evs@);
             lemma_pump_kept_ensures(c2, c1);
             assert(evs@.len() <= EV_CAP);

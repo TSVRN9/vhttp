@@ -218,10 +218,12 @@ pub open spec fn all_ended(s: SpecServer) -> bool {
 
 /// One recorded `Io` observation (§5.3: every `Io` call appends exactly what it saw; §5.5 item 4 for the DF
 /// request): a clock read moves `last_now` to the monotone `max(last_now, read)`, which is its `now`; a random pool or
-/// the DF request's result changes nothing else. Every other part of the view is unchanged.
+/// the DF request's result changes nothing else. Every other part of the view is unchanged. A clock read after a wait says so, and
+/// the server waited only with nothing to do (`requests::at_rest`, clause E2), every connection's own invariants kept.
 pub open spec fn observe_ok(old: SpecServer, e: Ev, new: SpecServer) -> bool {
     &&& match e {
-        Ev::Clock { read, now, .. } => now == (if read > old.last_now { read } else { old.last_now }) && new.last_now == now,
+        Ev::Clock { read, now, slept } => now == (if read > old.last_now { read } else { old.last_now }) && new.last_now == now && (slept
+            is Some ==> crate::requests::at_rest(old) && crate::dropped::slots_sound(old)),
         Ev::Rand { .. } => new.last_now == old.last_now,
         Ev::DfRequested { .. } => new.last_now == old.last_now,
         Ev::Stop => new.last_now == old.last_now,
@@ -1271,7 +1273,7 @@ pub open spec fn slots_answered(s: SpecServer) -> bool {
 
 /// The two sides of `lemma_replied`, over the first event and the error of a request stream's bytes.
 #[verifier::spinoff_prover]
-proof fn lemma_reply_cases(cfg: SpecConfig, hd: Seq<u8>)
+pub proof fn lemma_reply_cases(cfg: SpecConfig, hd: Seq<u8>)
     ensures
         reply_to(cfg, hd) == match rfc_own_status(hd) {
             Some(s) => Some(empty_response(s)),

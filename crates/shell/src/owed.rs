@@ -145,9 +145,9 @@ proof fn lemma_owed_keeps(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: 
 // An open connection
 // =====================================================================================================================
 
-/// What HTTP/3 heard on request stream `id` of the open connection `q` is what its life read there.
+/// HTTP/3 of the open connection `q` heard on request stream `id` the bytes its life read there.
 #[verifier::spinoff_prover]
-proof fn lemma_open_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
+pub proof fn lemma_open_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
     requires
         slot_told(h, cfg, l, q),
         h3_at(l.acts, q),
@@ -155,9 +155,7 @@ proof fn lemma_open_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
         streams_took_log(q.h3s.conn, q.log),
         q.h3s.conn.v_phase_spec() is Open,
         id % 4 == 0,
-        out_of(q).contains_key(id),
     ensures
-        says_of(l.acts, q, id),
         q.h3s.v_heard(id) == read_bytes(h, l.acts, id),
 {
     let fs = got_frames(q.log, 0);
@@ -173,7 +171,7 @@ proof fn lemma_open_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
 
 /// What the open connection `q` wrote on request stream `id` is what the bytes its life read there are owed.
 #[verifier::spinoff_prover]
-proof fn lemma_open_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
+pub proof fn lemma_open_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
     requires
         slot_told(h, cfg, l, q),
         h3_at(l.acts, q),
@@ -188,6 +186,7 @@ proof fn lemma_open_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer
         owed_reply(h, cfg, l.acts, id) matches Some(r) && h3::conn::spec_responses::response_wire(out_of(q)[id], r),
 {
     lemma_open_heard(h, cfg, l, q, id);
+    assert(says_of(l.acts, q, id)) by { reveal(h3_at) }
     lemma_out_of(q);
     assert(q.h3s.v_emitted(id) == (q.h3s.emitted)(id));
     assert(replied(cfg, q.h3s.v_heard(id), q.h3s.v_emitted(id))) by { reveal(conn_replied) }
@@ -391,7 +390,7 @@ pub open spec fn owed_told(s: SpecServer, w: World) -> bool {
 
 /// What is known of slot `c` at view `k` and of its life, for `lemma_open_owed`.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_slot_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -507,7 +506,7 @@ pub proof fn lemma_step_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 
 /// Life `j` over a unit: the acts there were, and the responses written.
 #[verifier::spinoff_prover]
-proof fn lemma_life_on(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, j: int)
+pub proof fn lemma_life_on(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, j: int)
     requires
         step_known(old, u, new, w, g),
         0 <= j < w.ls.len(),

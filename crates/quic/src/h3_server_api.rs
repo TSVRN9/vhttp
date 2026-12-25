@@ -193,6 +193,8 @@ pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& h3_ctrl_ok(v.h3)
     &&& v.h3.v_goaways().len() <= 2
     &&& crate::h3s_tops::tops_ok(v.h3, v.emitted, v.heard)
+    // No request stream is left silent: h3 still owes it an answer, or our sending part of it was reset.
+    &&& crate::h3s_quits::h3s_quits_ok(v)
     // RFC 9114 §6.2, RFC 9204 §4.2: no unidirectional stream it heard is in error, or h3 is closed.
     &&& h3::api_spec::h3_refused::h3_seen_ok(v.h3)
     &&& crate::h3s_fed::uni_said(v.h3, v.heard)
@@ -338,6 +340,16 @@ pub open spec fn h3s_can_start(c: SpecConn) -> bool {
     )))
 }
 
+/// The call gives a connection that completed its handshake no stream table: it had one (RFC 9000 §7.4, `conn_inv`).
+pub open spec fn table_stood(a: SpecConn, b: SpecConn) -> bool {
+    b.v_phase_spec() is Open && b.v_live(PacketKind::OneRtt) && b.streams.streams is Some ==> a.streams.streams is Some
+}
+
+/// No stream event waits for h3 that did not wait before: where none was held, none is.
+pub open spec fn events_drained(a: SpecConn, b: SpecConn) -> bool {
+    a.v_events_spec().len() == 0 ==> b.v_events_spec().len() == 0
+}
+
 /// `pump`'s start (ruling H34F6-R2), both ways: h3 starts once the connection can hold its streams (`h3s_can_start`) and
 /// the peer allows our three unidirectional streams; and a pump that leaves h3 unstarted moves the
 /// connection's lifecycle only by the start gate's close (`allowed_h3s_start_err`, an application close), of a client that by its
@@ -345,6 +357,8 @@ pub open spec fn h3s_can_start(c: SpecConn) -> bool {
 pub open spec fn h3s_start_ok(old: SpecH3Server, new: SpecH3Server) -> bool {
     &&& (!old.started && old.conn.v_phase_spec() is Open && (h3s_peer_uni(old.conn) matches Some(l) && l
         >= MIN_PEER_UNI_STREAMS)) ==> new.started
+    // No open connection whose handshake completed waits with h3 unstarted: what it receives would be read by nobody.
+    &&& !new.started && new.conn.v_phase_spec() is Open && new.conn.v_live(PacketKind::OneRtt) ==> new.conn.streams.streams is None
     &&& !new.started ==> ((new.conn.v_phase_spec() == old.conn.v_phase_spec() && new.conn.v_close_spec()
         == old.conn.v_close_spec()) || (old.conn.v_phase_spec() is Open && (h3s_peer_uni(old.conn) matches Some(l)
         && allowed_h3s_start_err(l, H3_GENERAL_PROTOCOL_ERROR)) && new.conn.v_phase_spec() is Closing
@@ -1256,6 +1270,7 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
     lemma_sat_bytes(h3s_around(c));
     crate::h3s_rxall::lemma_rx_unread(h3s_around(c));
     crate::h3s_heard::lemma_heard_unread(h3s_around(c));
+    crate::h3s_quits::lemma_quits_view_init(h3s_around(c));
     h3s_around(c)
 }
 
@@ -1482,6 +1497,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
     lemma_sat_bytes(r);
     crate::h3s_rxall::lemma_rx_unread(r);
     crate::h3s_heard::lemma_heard_unread(r);
+    crate::h3s_quits::lemma_quits_view_init(r);
     r
 }
 
@@ -1513,6 +1529,7 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
     lemma_sat_bytes(r);
     crate::h3s_rxall::lemma_rx_unread(r);
     crate::h3s_heard::lemma_heard_unread(r);
+    crate::h3s_quits::lemma_quits_view_init(r);
     r
 }
 

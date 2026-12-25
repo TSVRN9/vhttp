@@ -321,7 +321,7 @@ proof fn lemma_held_core(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>, v0: 
 }
 
 /// What `conn_peer_step` and `conn_peer_step_by` both give (`peer_step` and `peer_step_by` are `peer_rx` and a send
-/// side the glue does not read).
+/// side, of which the glue reads `resets_on`).
 pub open spec fn h3s_rx_step(c0: SpecConn, c1: SpecConn) -> bool {
     let n = ev_pushed(c0.streams.events, c1.streams.events);
     &&& ev_appended(c0.streams.events, c1.streams.events)
@@ -334,6 +334,8 @@ pub open spec fn h3s_rx_step(c0: SpecConn, c1: SpecConn) -> bool {
     }
     // RFC 9000 §3.5: our control stream is reset for the client's STOP_SENDING alone, whose event was pushed.
     &&& c1.streams.streams matches Some(s1) ==> (s1.send_reset(3) ==> stop_in(n, 3) || (c0.streams.streams matches Some(s0) && s0.send_reset(3)))
+    // No request stream is left silent (`crate::h3s_quits`): a sending part reset or ended stays so.
+    &&& crate::h3s_quits::resets_on(c0, c1)
 }
 
 pub proof fn lemma_rx_step_of(c0: SpecConn, c1: SpecConn)
@@ -367,13 +369,20 @@ pub proof fn lemma_rx_step_of(c0: SpecConn, c1: SpecConn)
         (Some(s0), None) => {
             let s1 = choose|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, n);
             assert(s1.wf() && peer_rx(s0, s1, n));
+            crate::h3s_quits::lemma_resets_on(c0, c1, s0, s1, None, None);
         },
         (None, Some(s1)) => {
             let s = choose|s: Streams| streams_fresh(s) && peer_limits_kept(s, s1) && #[trigger] peer_step(s, s1, n);
             assert(streams_fresh(s) && peer_rx(s, s1, n));
             assert(!s.send_ended(3));
+            crate::h3s_quits::lemma_resets_on(c0, c1, s, s1, None, None);
         },
-        _ => {},
+        (Some(s0), Some(s1)) => {
+            crate::h3s_quits::lemma_resets_on(c0, c1, s0, s1, None, None);
+        },
+        (None, None) => {
+            reveal(crate::h3s_quits::resets_on);
+        },
     }
     assert(h3s_rx_step(c0, c1));
     if conn_peer_inv(c1) && exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, w, out) {
@@ -438,14 +447,21 @@ pub proof fn lemma_rx_step_of_by(c0: SpecConn, c1: SpecConn, fin: Option<u64>, r
         (Some(s0), None) => {
             let s1 = choose|s1: Streams| s1.wf() && #[trigger] peer_step_by(s0, s1, n, fin, rst);
             assert(s1.wf() && peer_rx(s0, s1, n));
+            crate::h3s_quits::lemma_resets_on(c0, c1, s0, s1, fin, rst);
         },
         (None, Some(s1)) => {
             let s = choose|s: Streams|
                 streams_fresh(s) && peer_limits_kept(s, s1) && #[trigger] peer_step_by(s, s1, n, fin, rst);
             assert(streams_fresh(s) && peer_rx(s, s1, n));
             assert(!s.send_ended(3));
+            crate::h3s_quits::lemma_resets_on(c0, c1, s, s1, fin, rst);
         },
-        _ => {},
+        (Some(s0), Some(s1)) => {
+            crate::h3s_quits::lemma_resets_on(c0, c1, s0, s1, fin, rst);
+        },
+        (None, None) => {
+            reveal(crate::h3s_quits::resets_on);
+        },
     }
     assert(h3s_rx_step(c0, c1));
     if conn_peer_inv(c1) && exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, w, out) {
