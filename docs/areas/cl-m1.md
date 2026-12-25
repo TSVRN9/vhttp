@@ -44,6 +44,4 @@ each other, tests, or `transmit_b`, which reports for `protect_datagram`.
 
 ## For the other briefs
 
-- A datagram sent has at most 3 packets: `poll_transmit_b` now says so. A seal's bytes need it (`m_seal`), and `ConnApi::poll_transmit` does
-  not say it yet.
 - `m_c_datagram` holds 8 MiB for records acknowledged (`m_c_records`). The proof does not need them: `ack_ask` is within the load.
