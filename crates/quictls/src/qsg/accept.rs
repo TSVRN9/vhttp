@@ -744,22 +744,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= x_qs_accept(d@.len() as nat),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_accept(d@.len() as nat),
     {
-        hide(crate::keys::rfc_initial_keys);
         proof {
-            lemma_cost_floor(0, d@.len() as nat, 0);
-            lemma_qs_cost_values();
             lemma_ledger_accept_refused(d@.len() as nat);
         }
-        let (dcid, Ghost(w)) = initial_dcid(d);
-        proof {
-            b.ask(d@.len());
-        }
-        // the header's parse, `c_header(d)`
-        if d.len() > 0 {
-            tick(Tracked(b), 24);
-            tick(Tracked(b), d.len() as u64);
-        }
-        assert(w <= d.len() + 24);
+        let dcid = Self::accept_dcid(d, Tracked(b));
         let mut keys = match Self::first_keys(Ghost(d@), dcid, Tracked(b)) {
             Some(x) => x,
             None => {
@@ -770,15 +758,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 return (None, CapVec::new(0));
             },
         };
-        proof {
-            lemma_ledger_accept_refused(d@.len() as nat);
-        }
         let (s, failed) = match Self::first_conn(d, path, now, r, tp, &keys, Tracked(b)) {
             Some(x) => x,
             None => {
                 forget_pair(&mut keys[0]);
                 proof {
-                    lemma_ledger_accept_refused(d@.len() as nat);
                     lemma_refused_step(d@, path, now, qs_rand(*r), *tp);
                 }
                 tick(Tracked(b), 1);
@@ -792,6 +776,30 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         // the connection holds its own copy
         forget_pair(&mut keys[0]);
         (Some(q), ev)
+    }
+
+    /// The header's parse, `c_header(d)`: the Destination Connection ID of the client's first Initial packet.
+    fn accept_dcid(d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (dcid: Option<Vec<u8>>)
+        requires
+            old(b).n() >= d@.len() + 24,
+        ensures
+            match dcid {
+                Some(c) => crate::cids::initial_od(d@) == Some(c@),
+                None => crate::cids::initial_od(d@) is None,
+            },
+            old(b).n() - final(b).n() <= d@.len() + 24,
+            final(b).asked() <= old(b).asked() + d@.len(),
+    {
+        let (dcid, Ghost(w)) = initial_dcid(d);
+        proof {
+            b.ask(d@.len());
+        }
+        if d.len() > 0 {
+            tick(Tracked(b), 24);
+            tick(Tracked(b), d.len() as u64);
+        }
+        assert(w <= d.len() + 24);
+        dcid
     }
 
     /// The key slots of the connection a client Initial `d` opens: its Destination Connection ID `dcid`'s Initial keys. None if

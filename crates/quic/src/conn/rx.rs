@@ -1574,6 +1574,37 @@ impl Connection {
         Connection::lemma_work_arrive(o, sc, c, cx);
     }
 
+    /// `on_arrived_b`: the count (`o` to `sc`) before the packets (`sc` to `c`) changes nothing of the streams, the CRYPTO bytes, the bytes
+    /// counted and the IDs drawn.
+    #[verifier::spinoff_prover]
+    proof fn lemma_arrived_rest(o: Connection, sc: Connection, c: Connection, known: bool, cx: RxCx)
+        requires
+            sc.wf(),
+            Connection::streams_rx(o, sc, packets_frames(cx.packets)),
+            Connection::ev_load(o, sc) == 0,
+            Connection::streams_rx(sc, c, packets_frames(cx.packets)),
+            Connection::ev_load(sc, c) <= plains_load(cx.packets),
+            sc.crypto_kept_g(o, 0),
+            sc.crypto_kept(o),
+            c.crypto_kept_g(sc, plains_crypto(cx.packets)),
+            !(o.phase_spec() is Open) ==> c.crypto_kept(sc),
+            c.amp_grew(sc),
+            known ==> sc.paths.has(cx.path) && sc.paths.amp_trace(cx.path) == o.paths.amp_trace(cx.path).push(AmpEv::Recv(cx.len)),
+            Connection::n9_from(Connection { chal_used: 0, ..o }, sc, cx.rand) || Connection::n9_kept(Connection { chal_used: 0, ..o }, sc),
+            Connection::n9_from(sc, c, cx.rand) || Connection::n9_kept(sc, c),
+        ensures
+            Connection::streams_rx(o, c, packets_frames(cx.packets)),
+            Connection::ev_load(o, c) <= plains_load(cx.packets),
+            c.crypto_kept_g(o, plains_crypto(cx.packets)),
+            !(o.phase_spec() is Open) ==> c.crypto_kept(o),
+            known ==> recv_counted(o.paths.amp_trace(cx.path), c.paths.amp_trace(cx.path), cx.len),
+            Connection::n9_op(o, c, cx.rand),
+    {
+        Connection::lemma_rx_trans(o, sc, c, packets_frames(cx.packets));
+        Connection::lemma_dgram_post(o, sc, c, cx.path, cx.len, known, plains_crypto(cx.packets));
+        Connection::lemma_n9_trans(Connection { chal_used: 0, ..o }, sc, c, cx.rand);
+    }
+
     /// `on_datagram_body_b` after the datagram's charge (split out for the rlimit): the count, then the packets.
     #[verifier::spinoff_prover]
     pub(super) fn on_arrived_b(
@@ -1671,16 +1702,7 @@ impl Connection {
         self.on_counted_all_b(path, datagram_len, known, packets, error, rand, Tracked(bud), Ghost(cx));
         proof {
             Connection::lemma_arrived_all(*old(self), sc, *self, datagram_len, crate::protect::error_view(error), cx);
-            assert(Connection::streams_rx(*old(self), *self, packets_frames(pv)) && Connection::ev_load(*old(self), *self) <= plains_load(pv)) by {
-                Connection::lemma_rx_trans(*old(self), sc, *self, packets_frames(pv));
-            }
-            assert(self.crypto_kept_g(*old(self), g) && (!(old(self).phase_spec() is Open) ==> self.crypto_kept(*old(self)))
-                && (known ==> recv_counted(old(self).paths.amp_trace(path), self.paths.amp_trace(path), datagram_len as nat))) by {
-                Connection::lemma_dgram_post(*old(self), sc, *self, path, datagram_len as nat, known, g);
-            }
-            assert(Connection::n9_op(*old(self), *self, rand@)) by {
-                Connection::lemma_n9_trans(Connection { chal_used: 0, ..*old(self) }, sc, *self, rand@);
-            }
+            Connection::lemma_arrived_rest(*old(self), sc, *self, known, cx);
         }
     }
 
