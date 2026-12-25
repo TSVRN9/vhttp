@@ -6,11 +6,12 @@ use vstd::prelude::*;
 
 use crate::closed_h3::*;
 use crate::closing_frame::*;
+use crate::credit::bare;
 use crate::exact::*;
 use crate::grounds::*;
 use crate::heard::*;
 use crate::heard_fold::*;
-use crate::judged::opened_none;
+use crate::judged::{frame_excepted, opened_none};
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
@@ -27,6 +28,7 @@ use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_client_scid_spec, lemma_
 use quic::codes::*;
 use quic::datagram::{SpecOutDatagram, SpecOutPacket};
 use quic::frame::SpecFrame;
+use quic::rfc_cids::{active_seqs, told_prior};
 use quic::rfc_conn::{ends_of, frame_ended};
 use quictls::api_spec::qs_acts::{got_pkts, scid_of};
 use quictls::api_spec::qs_link::{ends_told, pkts_told, rx_pkts};
@@ -96,6 +98,32 @@ proof fn lemma_known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pa
 {
     reveal(known_so);
     reveal(acts_so);
+    if !app && ids_excepted(h, cfg, a, c) {
+        lemma_ids_over(h, cfg, a, c);
+    }
+}
+
+/// quic's count of the client's IDs (`ids_counted`), by the frames as the master theorem has them.
+#[verifier::spinoff_prover]
+proof fn lemma_ids_over(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, c: u64) -> (n: int)
+    requires
+        ids_excepted(h, cfg, a, c),
+    ensures
+        c == quic::codes::CONNECTION_ID_LIMIT_ERROR,
+        0 < n <= frames_in(h, a).len() && frames_in(h, a)[n - 1].f is NewConnectionId && ids_over(cfg, frames_in(h, a).take(n)),
+{
+    let all = frames_in(h, a);
+    let i = choose|i: int| 0 <= i < all.len() && frame_excepted(cfg, all.take(i), #[trigger] all[i], c);
+    let g = all.take(i + 1);
+    assert(all.take(i).push(all[i]) =~= g);
+    crate::frame_ends::lemma_seqs(g);
+    assert(active_seqs(bare(g)) =~= seqs_issued(g).filter(|q: u64| !told_to_retire(g, q))) by {
+        assert forall|q: u64| #![auto] active_seqs(bare(g)).contains(q) <==> seqs_issued(g).filter(|q: u64| !told_to_retire(g, q)).contains(q) by {
+            assert(told_to_retire(g, q) <==> q < told_prior(bare(g)));
+        }
+    }
+    assert(told_to_retire(g, 16u64) <==> 16u64 < told_prior(bare(g)));
+    i + 1
 }
 
 /// The connection behind a close: it recorded that close, and why.

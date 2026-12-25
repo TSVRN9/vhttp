@@ -47,6 +47,25 @@ pub open spec fn told_to_retire(g: Seq<Fr>, q: u64) -> bool {
         < retire_prior_to)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# After processing a NEW_CONNECTION_ID frame and
+//# adding and retiring active connection IDs, if the number of active
+//# connection IDs exceeds the value advertised in its
+//# active_connection_id_limit transport parameter, an endpoint MUST
+//# close the connection with an error of type CONNECTION_ID_LIMIT_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.2
+//# An endpoint MUST
+//# NOT forget a connection ID without retiring it, though it MAY choose
+//# to treat having connection IDs in need of retirement that exceed this
+//# limit as a connection error of type CONNECTION_ID_LIMIT_ERROR.
+/// Of the client's connection IDs in `g`, more than we take are not told to be retired, or the client told us to retire more than
+/// the 16 (`2 * PEER_CID_CAP`) we keep track of, whether it had issued them or not (row mm-close-ids has where this is wider than `broken` and
+/// `may_close`).
+pub open spec fn ids_over(cfg: SpecConfig, g: Seq<Fr>) -> bool {
+    ||| seqs_issued(g).filter(|q: u64| !told_to_retire(g, q)).len() > cfg.params@.active_connection_id_limit
+    ||| told_to_retire(g, (2 * quic::cid::PEER_CID_CAP) as u64)
+}
+
 /// The client reset stream `id`.
 pub open spec fn reset_by(g: Seq<Fr>, id: u64) -> bool {
     exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id)
@@ -687,8 +706,9 @@ pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         ||| c == AEAD_LIMIT_REACHED
         // open: that a key update came too early
         ||| c == KEY_UPDATE_ERROR
-        // open: that the client's IDs are more than we take, or told us to retire more
-        ||| c == CONNECTION_ID_LIMIT_ERROR
+        // the frame it closed for is the last that `ids_over` counts; how it counts is open (row mm-close-ids)
+        ||| c == CONNECTION_ID_LIMIT_ERROR && exists|n: int| 0 < n <= frames_in(h, a).len() && frames_in(h, a)[n - 1].f is NewConnectionId && #[trigger] ids_over(
+            cfg, frames_in(h, a).take(n))
     }
 }
 
