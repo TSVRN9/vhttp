@@ -159,7 +159,7 @@ pub fn accept_datagram_b(
     requires
         old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + crate::conn::c_accept(),
     ensures
-        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_open(d@.len()) + crate::api_spec::mem_ask::m_c_accept(d@.len()) + 2 * d@.len() + crate::ask::m_cid(),
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_open(d@.len()) + crate::api_spec::mem_ask::m_c_accept(d@.len()) + crate::api_spec::mem_ask::m_c_datagram(d@.len()) + 2 * d@.len() + crate::ask::m_cid(),
         r matches Some(c) ==> c.wf(),
         r matches Some(c) ==> c.settled(),
         r is Some ==> rfc_long_header(d@) matches Some(SpecHeader::Long { ty: LongType::Initial, .. }),
