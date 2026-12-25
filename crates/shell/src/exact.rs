@@ -32,6 +32,10 @@ use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_heard::stashed;
 use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::glue::TlsCall;
+#[cfg(verus_keep_ghost)]
+use quic::h3s_rxall::h3s_read;
+#[cfg(verus_keep_ghost)]
+use crate::master::http::{h3_read, was_replied};
 
 verus! {
 
@@ -291,9 +295,74 @@ pub open spec fn dgram_next(old: SpecServer, u: Unit, new: SpecServer, w: World)
     }
 }
 
-/// The acts of one unit. A timer, a call of the shell's own and a part of its stop are no act.
+// ---- what HTTP/3 read and answered -----------------------------------------------------------------------------------
+
+/// The reads that bring a life with the acts `a` to where HTTP/3 of its connection `q` is, on the streams of the client's with an ID
+/// below `x`, in the order of their IDs: one for each stream it has read further of, or to its end.
+pub open spec fn reads_to(q: SpecQuicServer, a: Seq<Act>, x: int) -> Seq<Act>
+    decreases x,
+{
+    if x <= 0 {
+        Seq::empty()
+    } else {
+        let (r, id) = (reads_to(q, a, x - 1), (x - 1) as u64);
+        if id % 2 == 0 && h3_read(a, id) != h3s_read(q.h3s, id) {
+            r.push(Act::Read { id, n: h3s_read(q.h3s, id).0, fin: h3s_read(q.h3s, id).1 })
+        } else {
+            r
+        }
+    }
+}
+
+/// And the answers: one for each request stream that something was written on, and nothing before.
+pub open spec fn replies_to(q: SpecQuicServer, a: Seq<Act>, x: int) -> Seq<Act>
+    decreases x,
+{
+    if x <= 0 {
+        Seq::empty()
+    } else {
+        let (r, id) = (replies_to(q, a, x - 1), (x - 1) as u64);
+        if id % 4 == 0 && !was_replied(a, id) && crate::wrote::out_of(q).contains_key(id) {
+            r.push(Act::Reply { id })
+        } else {
+            r
+        }
+    }
+}
+
+/// How many stream IDs there are to look at.
+pub open spec fn all_ids() -> int {
+    u64::MAX + 1
+}
+
+/// What the life of the open connection `q` read and answered since its acts `a`.
+pub open spec fn said_acts(q: SpecQuicServer, a: Seq<Act>) -> Seq<Act> {
+    if q.h3s.conn.v_phase_spec() is Open {
+        reads_to(q, a, all_ids()) + replies_to(q, a, all_ids())
+    } else {
+        Seq::empty()
+    }
+}
+
+/// Every life that a slot leads, with what its connection read and answered in the unit.
+pub open spec fn said_next(new: SpecServer, w: World) -> World {
+    World { ls: Seq::new(w.ls.len(), |j: int| if led(w, j) { more(w.ls[j], said_acts(new.slots[leader(w, j)].q, w.ls[j].acts)) } else { w.ls[j] }), ..w }
+}
+
+/// The acts of one unit: what it did to the connections, then what HTTP/3 read and answered (it runs last in every call that may give
+/// it bytes; a transmit and an event of the shell's own give it none).
 #[verifier::opaque]
 pub open spec fn acts_next(old: SpecServer, u: Unit, new: SpecServer, w: World) -> World {
+    if u is Transmit || u is Observe {
+        moved_next(old, u, new, w)
+    } else {
+        said_next(new, moved_next(old, u, new, w))
+    }
+}
+
+/// What a unit did to the connections. A timer, a call of the shell's own and a part of its stop are no act of these.
+#[verifier::opaque]
+pub open spec fn moved_next(old: SpecServer, u: Unit, new: SpecServer, w: World) -> World {
     match u {
         Unit::Observe { e } if e is Clock => tick_next(old, w),
         Unit::Datagram { .. } => dgram_next(old, u, new, w),
