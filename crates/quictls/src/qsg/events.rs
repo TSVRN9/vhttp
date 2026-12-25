@@ -224,6 +224,26 @@ pub open spec fn level_due(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
     &&& past_hello(s.tls.hs.phase) ==> installed(s.log, Level::OneRtt) || (gives_app(dv, 0) && no_complete(dv, 0))
 }
 
+/// The pre-checks keep what the batch owes the level.
+#[verifier::spinoff_prover]
+proof fn lemma_due_kept(o: SpecQuicServer, n: SpecQuicServer, dv: Seq<SpecTlsEvent>)
+    requires
+        level_due(o, dv),
+        n.tls == o.tls,
+        n.level == o.level,
+        tls_only(o.log, n.log),
+    ensures
+        level_due(n, dv),
+{
+    reveal(level_due);
+    reveal(tls_only);
+    reveal(log_by);
+    assert(log_by(o.log, n.log, None, Seq::empty()));
+    if installed(o.log, Level::OneRtt) {
+        lemma_ext_installed(o.log, n.log, Level::OneRtt);
+    }
+}
+
 /// What was installed when the batch began, or what its first `i` events gave, is installed after them.
 proof fn lemma_after_installed(log: Seq<TlsCall>, dv: Seq<SpecTlsEvent>, i: int, l: Level)
     requires
@@ -1253,15 +1273,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(!allowed_qs_key_changes_err(s0, dv));
             assert(s1.h3s == s0.h3s);
             lemma_send_le(dv, 0);
-            assert(level_due(s1, dv)) by {
-                reveal(level_due);
-                reveal(tls_only);
-                reveal(log_by);
-                assert(log_by(s0.log, s1.log, None, Seq::empty()));
-                if installed(s0.log, Level::OneRtt) {
-                    lemma_ext_installed(s0.log, s1.log, Level::OneRtt);
-                }
-            }
+            lemma_due_kept(s0, s1, dv);
         }
         if !self.apply_events(ev, now, r, Ghost(dv), Tracked(b)) {
             proof {
