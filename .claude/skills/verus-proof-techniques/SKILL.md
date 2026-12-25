@@ -299,3 +299,12 @@ with the plain line, 52% so (dev, seed 0). `hide` of the two spec fns in the lin
 **A recursive spec hidden in the fn must be hidden in the lemma split from it too.** `Reassembly::insert_b` 150%; its closing proof moved to a lemma was 150% as well, until `rfc_received`, `rfc_contiguous`, `from` and `put` were hidden there: 16%.
 
 **A raised bound goes up to every caller in the same step.** dev.sh takes the callers' word: a callee given 64 bytes more proved, and its caller, not a target, was pushed unproved. dev.sh prints the users it did not recheck; make them targets.
+**A long exec fn over the limit: find the costly stretch first, then move a callee's whole premise into a lemma.** When: a fn of calls and
+glue lemmas is near the cap on some seeds. Find the stretch by putting `assume(false);` at one point after another in a dev.sh run (take it
+out again: textgate refuses it); the step between two points is what the stretch costs. If it is the premises of the next call, state that premise as the lemma's ensures over
+`self` before and after, with each changed field as an equation. `UnitsG::pump_unit` (`finish`'s `holed`): 90% to 55%, all five seeds;
+`UnitsG::reset`: 89% to 65%. Wrapping the same proof in `assert(..) by` made `pump_unit` worse (94%), and so did moving only the end's lemmas into one (90%).
+
+**`hide` of what a fn only passes on, tried in groups.** `shell::server::halves` ranged from 72% to 124% over the seeds; with cost and history
+definitions hidden (`x_turn`, `m_timer`, `units_inv`, `turn_events_ok`, ..) 61% to 63% on all five. One group alone made it worse (145%), so
+measure each on seeds 0, 2 and 4. In `part_work` every such hide ran out.
