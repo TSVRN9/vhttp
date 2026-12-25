@@ -1072,9 +1072,13 @@ proof fn sat_qs_forward(c: SpecConn, c2: SpecConn, t: SpecTls) -> (r: SpecQuicSe
         qs_h3s_only(qs_around(h3s_around(c), t), r),
         qs_inv(r),
 {
-    let q = sat_qs_inv(c, t);
-    sat_qs_inv(c2, t);
-    SpecQuicServer { h3s: sat_h3s_forward(c, c2), ..q }
+    let q = qs_around(h3s_around(c), t);
+    let r = SpecQuicServer { h3s: sat_h3s_forward(c, c2), ..q };
+    assert(qs_inv(r)) by {
+        sat_qs_inv(c, t);
+        sat_qs_inv(c2, t);
+    }
+    r
 }
 
 /// `retire` on a connection that is not Closed, or already retired: nothing moves.

@@ -106,7 +106,6 @@ pub proof fn lemma_keys_of_an_earlier_turn_rejects(h: Seq<Ev>, cfg: SpecConfig, 
     ensures
         !taken_ok(h, cfg, l, a, at, off, gen, seen, p),
 {
-    hide(taken_ok);
     if taken_ok(h, cfg, l, a, at, off, gen, seen, p) {
         lemma_taken_turn(h, cfg, l, a, at, off, gen, seen, p);
         if seen < a.len() {
