@@ -117,6 +117,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
     &&& z.cids.peer_cids.entries()[0].2 is None
+    &&& z.cids.peer_cids.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (z.hs.ids@.client_scid, None))
     &&& z.spaces.sent_i.next_pn_spec() == 0
     &&& z.spaces.sent_h.next_pn_spec() == 0
     &&& z.spaces.sent_1.next_pn_spec() == 0
@@ -731,6 +732,7 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
             lemma_sat_recs(v);
             crate::rfc_conn::lemma_lawful_new(v);
             crate::api_spec::credit::lemma_credit_new(v);
+            crate::rfc_tokens::lemma_tokens_new(v);
             reveal(crate::rfc_conn::ids_logged);
             assert(v.cids.local_cids.sent_spec() =~= crate::conn::ids_of(crate::rfc_conn::log_frames(v.out_log)));
         }
@@ -1413,6 +1415,9 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
     lemma_same_pns_tied(w.zt, w.zu);
     lemma_lawful_new(w.zx);
     crate::api_spec::credit::lemma_credit_new(w.zx);
+    crate::rfc_tokens::lemma_tokens_new(w.zx);
+    crate::rfc_tokens::lemma_tokens_kept(w.zu, w.zc);
+    crate::rfc_tokens::lemma_tokens_kept(w.zu, w.za);
     lemma_lawful_same(w.zu, w.zc);
     lemma_lawful_same(w.zu, w.za);
     assert(w.zu.rx_log.take(w.zu.rx_log.len() as int) =~= w.zu.rx_log);

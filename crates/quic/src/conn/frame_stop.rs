@@ -920,7 +920,8 @@ pub open spec fn packets_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Sp
 //# datagrams.
 /// `ConnApi::on_datagram`'s clause on the frames (T4): the packets are processed in order, each frame judged by
 /// `frame_stop` in the state the frames before it left (`frame_moves`), and the first to break a rule closes the
-/// connection with that rule's code. A datagram without packets leaves what the next frame is judged by.
+/// connection with that rule's code. A datagram without packets leaves what the next frame is judged by. A connection no longer open
+/// takes nothing.
 #[verifier::opaque]
 pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>) -> bool {
     &&& old.v_phase_spec() is Open && ps.len() > 0 ==> exists|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0)
@@ -929,6 +930,7 @@ pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, 
         && (old.v_phase_spec() is Open ==> new.v_pns_same(old))
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) && ps.len() == 0 ==> ended_by(new, error_code_v(err)) && err_taken(
         old, path, len, (err->0).1.dcid, err) && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
+    &&& !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
 }
 
 pub proof fn lemma_packets_none(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>)
@@ -955,6 +957,7 @@ pub proof fn lemma_packets_next(v: SpecConn, path: PathId, len: usize, first: Se
 
 pub proof fn lemma_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, v0: SpecConn, n: int, v: SpecConn, err: Option<(u64, SpecPlain)>)
     requires
+        old.v_phase_spec() is Open,
         ps.len() > 0,
         conn_counted(old, path, len, v0),
         packets_from(v0, path, len, ps, n, v, new, err),
@@ -967,6 +970,7 @@ pub proof fn lemma_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len
 /// A datagram without packets has no frame to judge.
 pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len: usize, err: Option<(u64, SpecPlain)>)
     requires
+        !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids(),
         if new.v_phase_spec() is Open {
             rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len) && (old.v_phase_spec() is Open ==> new.v_pns_same(old))
         } else {

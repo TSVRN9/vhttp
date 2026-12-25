@@ -46,6 +46,8 @@ use crate::rfc_close::*;
 #[cfg(verus_keep_ghost)]
 use crate::rfc_crypto::*;
 #[cfg(verus_keep_ghost)]
+use crate::rfc_tokens::{lemma_tokens_dgram, lemma_tokens_kept, lemma_tokens_new, tokens_given, tokens_moved};
+#[cfg(verus_keep_ghost)]
 use crate::streams::{end_counted, ends_counted, frame_held, is_stream_layer_frame};
 #[allow(unused_imports)]
 use crate::tp::SpecTp;
@@ -275,12 +277,14 @@ proof fn lemma_cids_fresh(v: SpecConn)
 /// What was received was judged as the RFCs say (`conn_lawful`), and while the connection is open the next frame will be
 /// (`q_tied`). The NEW_CONNECTION_ID frames sent are those our connection IDs' record has, open or not (`ids_logged`), and
 /// every datagram was within the client's credit when it was sent (`credit_ok`). The packets it may acknowledge are packets of the
-/// log (`got_tied`), and the numbers it refuses are refused for what the two logs say (`rec_tied`).
+/// log (`got_tied`), and the numbers it refuses are refused for what the two logs say (`rec_tied`). The client gave every token it
+/// has, open or not (`tokens_given`).
 pub open spec fn conn_tied(v: SpecConn) -> bool {
     &&& conn_cids_ok(v)
     &&& ids_logged(v)
     &&& conn_lawful(v)
     &&& credit_ok(v)
+    &&& tokens_given(v)
     &&& v.v_phase_spec() is Open ==> q_tied(ends_of(v), rx_of(v.rx_log), v.out_log, rxq_of(v))
     &&& v.v_phase_spec() is Open ==> got_tied(v)
     &&& v.v_phase_spec() is Open ==> rec_tied(v)
@@ -1197,6 +1201,7 @@ proof fn lemma_judged_after(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, a:
 #[verifier::spinoff_prover]
 pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>) -> (j: Option<int>)
     requires
+        new.cids.tokens_registered == old.cids.tokens_registered,
         new.v_now_spec() == rx_time(old, now),
         conn_cids_ok(new),
         conn_tied(old),
@@ -1212,6 +1217,7 @@ pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: u
         conn_frames_lawful(old, new, error_code_v(err)),
         conn_tied(new),
 {
+    lemma_tokens_dgram(old, new, path, len, now, ps, err);
     if ps.len() == 0 {
         lemma_dgram_tied_empty(old, new, path, len, now, ps, err);
         return None;
@@ -1230,6 +1236,7 @@ pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: u
 #[verifier::spinoff_prover]
 proof fn lemma_dgram_tied_empty(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
     requires
+        tokens_given(new),
         new.v_now_spec() == rx_time(old, now),
         conn_cids_ok(new),
         conn_tied(old),
@@ -1269,6 +1276,7 @@ proof fn lemma_dgram_tied_empty(old: SpecConn, new: SpecConn, path: PathId, len:
 proof fn lemma_dgram_tied_ended(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>,
     v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>) -> (j: int)
     requires
+        tokens_given(new),
         new.v_now_spec() == rx_time(old, now),
         conn_cids_ok(new),
         conn_tied(old),
@@ -1330,6 +1338,7 @@ proof fn lemma_dgram_tied_ended(old: SpecConn, new: SpecConn, path: PathId, len:
 proof fn lemma_dgram_tied_all(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>,
     v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>)
     requires
+        tokens_given(new),
         new.v_now_spec() == rx_time(old, now),
         conn_cids_ok(new),
         conn_tied(old),
@@ -1374,6 +1383,7 @@ proof fn lemma_dgram_tied_all(old: SpecConn, new: SpecConn, path: PathId, len: u
 /// Any step that neither receives nor sends a frame.
 pub proof fn lemma_kept_tied(old: SpecConn, new: SpecConn)
     requires
+        tokens_moved(old, new),
         new.v_phase_spec() is Open ==> new.v_pns_same(old),
         conn_close_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
@@ -1390,6 +1400,7 @@ pub proof fn lemma_kept_tied(old: SpecConn, new: SpecConn)
     ensures
         conn_tied(new),
 {
+    lemma_tokens_kept(old, new);
     if new.v_phase_spec() is Open {
         lemma_got_same(old, new);
         lemma_rec_same(old, new);
@@ -1424,6 +1435,7 @@ pub proof fn lemma_kept_tied(old: SpecConn, new: SpecConn)
 /// `lemma_kept_tied` from an op's clauses.
 pub proof fn lemma_op_tied(old: SpecConn, new: SpecConn)
     requires
+        tokens_moved(old, new),
         new.v_phase_spec() is Open ==> new.v_pns_same(old),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
@@ -1447,6 +1459,7 @@ pub proof fn lemma_op_tied(old: SpecConn, new: SpecConn)
 /// The same of a step whose frame keeps the spaces (`backlog_step`).
 pub proof fn lemma_same_pns_tied(old: SpecConn, new: SpecConn)
     requires
+        tokens_moved(old, new),
         new.v_phase_spec() is Open ==> new.v_pns_same(old),
         conn_close_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
@@ -1475,6 +1488,7 @@ pub proof fn lemma_same_pns_tied(old: SpecConn, new: SpecConn)
 /// The same, of an op that leaves the streams.
 pub proof fn lemma_still_tied(old: SpecConn, new: SpecConn)
     requires
+        tokens_moved(old, new),
         new.v_phase_spec() is Open ==> new.v_pns_same(old),
         conn_close_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
@@ -1491,6 +1505,7 @@ pub proof fn lemma_still_tied(old: SpecConn, new: SpecConn)
     ensures
         conn_tied(new),
 {
+    lemma_tokens_kept(old, new);
     if new.v_phase_spec() is Open {
         lemma_got_same(old, new);
         lemma_rec_same(old, new);
@@ -1588,6 +1603,7 @@ proof fn lemma_plain_packets(ps: Seq<SpecOutPacket>)
 /// A new connection: nothing sent or received, no packet number taken, no streams.
 pub proof fn lemma_new_tied(v: SpecConn)
     requires
+        v.cids.tokens_registered.len() == 0,
         forall|k: PacketKind| (#[trigger] v.v_recv(k)).received_pns() == Set::<u64>::empty() && v.v_recv(k).min_kept() == 0
             && v.v_recv(k).unreported() == Set::<u64>::empty(),
         v.v_recv(PacketKind::OneRtt).top() is None,
@@ -1600,6 +1616,7 @@ pub proof fn lemma_new_tied(v: SpecConn)
     ensures
         conn_tied(v),
 {
+    lemma_tokens_new(v);
     lemma_got_new(v);
     lemma_rec_new(v);
     v.cids.local_cids.lemma_wf();
@@ -1616,6 +1633,7 @@ pub proof fn lemma_new_tied(v: SpecConn)
 /// Nothing sent or received, and streams, if any, as `Streams::new` made them.
 pub proof fn lemma_fresh_tied(v: SpecConn)
     requires
+        v.cids.tokens_registered.len() == 0,
         forall|k: PacketKind| (#[trigger] v.v_recv(k)).received_pns() == Set::<u64>::empty() && v.v_recv(k).min_kept() == 0
             && v.v_recv(k).unreported() == Set::<u64>::empty(),
         v.v_recv(PacketKind::OneRtt).top() is None,
@@ -1630,6 +1648,7 @@ pub proof fn lemma_fresh_tied(v: SpecConn)
     ensures
         conn_tied(v),
 {
+    lemma_tokens_new(v);
     lemma_got_new(v);
     lemma_rec_new(v);
     v.cids.local_cids.lemma_wf();
@@ -1647,6 +1666,7 @@ pub proof fn lemma_fresh_tied(v: SpecConn)
 /// `poll_transmit` that sends nothing.
 pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
     requires
+        tokens_moved(old, new),
         new.v_phase_spec() is Open ==> new.v_pns_same(old),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
@@ -1665,6 +1685,7 @@ pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
     ensures
         conn_tied(new),
 {
+    lemma_tokens_kept(old, new);
     if new.v_phase_spec() is Open {
         lemma_got_same(old, new);
         lemma_rec_same(old, new);
@@ -1698,6 +1719,7 @@ pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
 /// `poll_transmit`: the limits it raised are those its frames advertise, and its packet numbers follow the last.
 pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
     requires
+        tokens_moved(old, new),
         new.v_phase_spec() is Open ==> new.v_pns_same(old),
         conn_close_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
@@ -1722,6 +1744,7 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
     ensures
         conn_tied(new),
 {
+    lemma_tokens_kept(old, new);
     if new.v_phase_spec() is Open {
         lemma_got_same(old, new);
         lemma_rec_sent(old, new, d);
