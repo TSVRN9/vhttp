@@ -27,7 +27,7 @@ pub proof fn lemma_sized()
 /// One `feed`: at most `MAX_FEED` = 65,536 bytes read and given to TLS, its events applied (the flight written, the client's
 /// parameters, the keys, the handshake's end), or a close.
 pub open spec fn m_feed() -> nat {
-    m_h3s_crypto_read(0x1_0000) + m_tls_on_crypto(0x1_0000) + 6 * m_h3s_crypto_write() + 4 * 0x2_0000 + m_h3s_params() + m_h3s_complete()
+    m_h3s_crypto_read(0x1_0000) + m_tls_on_crypto(0x1_0000) + 6 * m_h3s_crypto_write(0) + 4 * 0x2_0000 + m_h3s_params() + m_h3s_complete()
         + m_h3s_close(0) + 0x4000
 }
 

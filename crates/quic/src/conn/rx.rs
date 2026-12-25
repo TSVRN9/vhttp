@@ -397,6 +397,7 @@ impl Connection {
             code <= VARINT_MAX,
             plain_wf(h@),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).phase_spec() is Open ==> *final(self) == *old(self),
             // The gate; the header's own frames (`count_challenges`: the opening hands none) and the close are not charged.
             old(bud).n() - final(bud).n() <= c_gate(),
@@ -984,6 +985,7 @@ impl Connection {
             challenges == count_ch(p.frames@),
             old(bud).n() >= c_gate(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_gate(),
             ok == self.gate_spec(path, len, p),
     {
@@ -1033,6 +1035,7 @@ impl Connection {
             old(self).initial_done() || k is Handshake && old(self).live(k),
             old(self).live(k),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_rp_add(),
             final(self).wf(),
             final(self).settled(),
@@ -1108,6 +1111,7 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_c_datagram(crate::crypto_count::plains_load(crate::protect::plains_view(packets@))),
             Self::on_datagram_ensures_b(*old(self), *final(self), path, datagram_len, packets, error, now, rand),
             old(bud).n() - final(bud).n() <= c_dgram(crate::protect::plains_view(packets@)),
             // Nothing handed over: nothing freed, nothing done.
@@ -1357,6 +1361,7 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_c_datagram(crate::crypto_count::plains_load(crate::protect::plains_view(packets@))),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             final(self).took_all(*old(self), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
             Connection::paths_within(*old(self), *final(self), path),
@@ -1423,6 +1428,13 @@ impl Connection {
         let ghost pv = crate::protect::plains_view(packets@);
         proof {
             self.lemma_conn_open_debt();
+            if crate::api_spec::mem_ask::sized() {
+                crate::api_spec::mem_ask::lemma_sized();
+                assert((max_entries() + 1) * crate::streams::entry_node() <= (max_entries() + 1) * 640) by (nonlinear_arith)
+                    requires
+                        crate::streams::entry_node() <= 640,
+                ;
+            }
         }
         // Everything handed over is freed in this call, on every path: charged once, here.
         if packets.len() > 0 || error.is_some() {
@@ -1527,6 +1539,7 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plains_load(crate::protect::plains_view(packets@)) + crate::ask::m_cid(),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             final(self).took_all(*old(self), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
             Connection::paths_within(*old(self), *final(self), path),
@@ -1643,6 +1656,7 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plains_load(crate::protect::plains_view(packets@)) + crate::ask::m_cid(),
             // RFC 9000 §9.3, §9.3.3: a move leaves both paths asked.
             Connection::moved_asked(*old(self), *final(self)),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
@@ -1747,6 +1761,7 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plains_load(crate::protect::plains_view(packets@)) + crate::ask::m_cid(),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             final(self).took_all(*old(self), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
             Connection::paths_within(*old(self), *final(self), path),
@@ -1814,10 +1829,18 @@ impl Connection {
         let ghost np = packets@.len();
         // §12.2: the first packet's DCID, even if the gate drops that packet.
         let first = if packets.len() > 0 {
+            proof {
+                bud.ask(packets@[0].dcid@.len());
+            }
             slice_to_vec(packets[0].dcid.as_slice())
         } else {
             match &error {
-                Some((_, h)) => slice_to_vec(h.dcid.as_slice()),
+                Some((_, h)) => {
+                    proof {
+                        bud.ask(h.dcid@.len());
+                    }
+                    slice_to_vec(h.dcid.as_slice())
+                },
                 None => {
                     proof {
                         Connection::lemma_rx_cut(*old(self), *self);
@@ -1873,6 +1896,7 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plains_load(crate::protect::plains_view(packets@)),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             final(self).took_all(*old(self), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
             Connection::paths_within(*old(self), *final(self), path),
@@ -2045,6 +2069,7 @@ impl Connection {
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + old(self).open_debt() + c_open(),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plains_load(crate::protect::plains_view(packets@)),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             r is Some ==> final(self).took_n(*old(self), path, datagram_len, first@, crate::protect::plains_view(packets@), None, packets@.len()),
             r is None ==> final(self).took_all(*old(self), path, datagram_len, crate::protect::plains_view(packets@), None),
@@ -2092,11 +2117,14 @@ impl Connection {
         }
         let ghost ps = packets@;
         proof {
+            lemma_plains_ask(crate::protect::plains_view(ps), 0);
+            lemma_plains_ask(crate::protect::plains_view(ps), ps.len() as int);
             assert(crate::protect::plains_view(ps).take(0) =~= Seq::<SpecPlain>::empty());
             lemma_packets_none(s1.view_spec(), path, datagram_len, first@, crate::protect::plains_view(ps));
         }
         for p in it: packets
             invariant
+                crate::api_spec::mem_ask::sized() ==> bud.asked() + self.open_ask() <= old(bud).asked() + old(self).open_ask() + plains_ask(crate::protect::plains_view(ps), it.index() as int),
                 Connection::rx_dgram_upto(s1, *self, evs, cx, it.index() as int),
                 self.took_n(s1, path, datagram_len, first@, cx.packets, None, it.index() as nat),
                 packets_run(s1.view_spec(), path, datagram_len, first@, crate::protect::plains_view(ps).take(it.index() as int), self.view_spec()),
@@ -2142,6 +2170,7 @@ impl Connection {
                 assert(it.seq()[it.index()] == p);
                 assert(plain_wf(it.seq()[it.index()]@));
                 assert(crate::protect::plains_view(ps)[i] == p@);
+                lemma_plains_ask(crate::protect::plains_view(ps), i);
                 lemma_plains_crypto_take(crate::protect::plains_view(ps), i);
                 lemma_plains_crypto_take(crate::protect::plains_view(ps), i + 1);
                 lemma_plains_load_take(crate::protect::plains_view(ps), i);
@@ -2225,6 +2254,7 @@ impl Connection {
             old(self).crypto_room(frames_crypto(p@.frames)),
             old(bud).n() >= c_plain(p@) + old(self).open_debt() + c_open(),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plain_load(p@),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             final(self).took_one(*old(self), path, datagram_len, first@, p@),
             final(self).wf(),
@@ -2414,6 +2444,7 @@ impl Connection {
             p@.dcid == first,
             old(bud).n() >= p@.frames.len() + c_frames(p@.frames) + c_record(p@.kind) + old(self).open_debt() + c_open(),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plain_load(p@),
             // RFC 9000 §8.2.2, §8.2.3 (conn/rx_paths.rs): the PATH frames taken.
             final(self).took_one(*old(self), path, datagram_len, first, p@),
             final(self).wf(),
@@ -2545,6 +2576,7 @@ impl Connection {
             old(self).pend@ == pend_empty(),
             old(bud).n() >= c_disc(),
         ensures
+            final(bud).asked() <= old(bud).asked() + crate::ask::m_cid(),
             paths_took(old(self).paths, final(self).paths, old(self).hs_path, old(self).hs_path, Seq::empty()),
             forall|p: PathId| #[trigger] paths_took(old(self).paths, final(self).paths, old(self).hs_path, p, Seq::empty()),
             // C8: no close here (docs/design/rfcq-verus.md).
@@ -2642,6 +2674,7 @@ impl Connection {
             old(self).crypto_room(frames_crypto(p@.frames)),
             old(bud).n() >= p@.frames.len() + c_frames(p@.frames) + c_record(p.kind) + old(self).open_debt() + c_open(),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plain_load(p@),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             r is Ok && final(self).phase_spec() is Open ==> Connection::packet_took(*old(self), *final(self), path, p@, true)
                 && final(self).got(*old(self), p.kind, p@.frames) && Connection::recv_moved(*old(self), *final(self), p.kind, p.pn, crate::payload::frames_elicit(p@.frames)),
@@ -2798,6 +2831,7 @@ impl Connection {
             dcid@.len() <= MAX_CID_LEN,
             old(bud).n() >= c_record(k),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * crate::ask::m_cid(),
             paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, Seq::empty()),
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == if j == k {
                 old(self).recv(j).received_pns().insert(pn)
@@ -2959,6 +2993,7 @@ impl Connection {
             dcid@.len() <= MAX_CID_LEN,
             old(bud).n() >= c_record(k),
         ensures
+            final(bud).asked() <= old(bud).asked() + 4 * crate::ask::m_cid(),
             paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, Seq::empty()),
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == if j == k {
                 old(self).recv(j).received_pns().insert(pn)
@@ -3060,6 +3095,7 @@ impl Connection {
             old(self).live(k),
             old(bud).n() >= c_frames(frames_view(frames@)) + old(self).open_debt() + c_open(),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::frames_load(frames_view(frames@)),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             r is Ok && final(self).phase_spec() is Open ==> paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, frames_view(frames@)),
             r is Ok && final(self).phase_spec() is Open ==> streams_took(old(self).streams, final(self).streams, frames_view(frames@)),
@@ -3090,6 +3126,8 @@ impl Connection {
         let ghost fs = frames@;
         let ghost b0 = bud.n();
         proof {
+            lemma_frames_ask(frames_view(fs), 0);
+            lemma_frames_ask(frames_view(fs), fs.len() as int);
             assert(frames_view(fs).take(0) =~= Seq::<SpecFrame>::empty());
             Connection::lemma_rx_cut(*old(self), *self);
             Connection::lemma_dgram_frame_refl(*self);
@@ -3101,6 +3139,7 @@ impl Connection {
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         for f in it: frames
             invariant
+                crate::api_spec::mem_ask::sized() ==> bud.asked() + self.open_ask() <= old(bud).asked() + old(self).open_ask() + frames_ask(frames_view(fs), it.index() as int),
                 Connection::rx_frames_upto(*old(self), *self, evs, cx, i, it.index() as int),
                 Connection::frames_took(*old(self), *self, path, frames_view(fs), it.index() as int),
                 frames_run(old(self).rxq(), k, dcid@, frames_view(fs).take(it.index() as int), self.rxq()),
@@ -3143,6 +3182,7 @@ impl Connection {
             proof {
                 assert(fs[x] == f);
                 assert(frames_view(fs)[x] == f@);
+                lemma_frames_ask(frames_view(fs), x);
                 lemma_frames_crypto_take(frames_view(fs), x);
                 lemma_frames_crypto_take(frames_view(fs), x + 1);
             }
@@ -3252,6 +3292,7 @@ impl Connection {
             old(self).live(k),
             old(bud).n() >= c_frame(f@) + old(self).open_debt() + c_open(),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::frame_load(f@),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             r is Ok && final(self).phase_spec() is Open ==> paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, seq![f@]),
             r is Ok && final(self).phase_spec() is Open ==> streams_took(old(self).streams, final(self).streams, seq![f@]),
@@ -3290,6 +3331,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
     {
+        proof { lemma_frame_ask(f@); }
         // Each arm's verdict comes from its lemma (`lemma_verdict_*`); `allowed_conn_frame_err` stays closed here (rlimit).
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         let ghost lim = self.rx_limits(k);
@@ -3412,6 +3454,7 @@ impl Connection {
             old(self).live(k),
             old(bud).n() >= c_frame(f@) + old(self).open_debt() + c_open(),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::frame_load(f@),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             r is Ok && final(self).phase_spec() is Open ==> paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, seq![f@]),
             r is Ok && final(self).phase_spec() is Open ==> streams_took(old(self).streams, final(self).streams, seq![f@]),
@@ -3450,6 +3493,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
     {
+        proof { lemma_frame_ask(f@); }
         let ghost lim = self.rx_limits(k);
         proof {
             if is_stream_layer_frame(f@) {
@@ -3524,6 +3568,7 @@ impl Connection {
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept_g(*old(self), frame_crypto(f@)),
+            final(self).open_ask() <= old(self).open_ask(),
             final(self).open_debt() <= old(self).open_debt(),
             Connection::rw_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self), packets_frames(cx.packets)),
@@ -3597,6 +3642,7 @@ impl Connection {
             old(self).live(k),
             old(bud).n() >= c_frame(f@) + old(self).open_debt() + c_open(),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::frame_load(f@),
             r is Ok && final(self).phase_spec() is Open ==> paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, seq![f@]),
             r is Ok && final(self).phase_spec() is Open ==> streams_took(old(self).streams, final(self).streams, seq![f@]),
             final(self).amp_grew(*old(self)),
@@ -3634,6 +3680,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
     {
+        proof { lemma_frame_ask(f@); }
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         proof {
             Connection::lemma_dgram_frame_refl(*self);

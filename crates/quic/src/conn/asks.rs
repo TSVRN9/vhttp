@@ -20,7 +20,7 @@ pub(super) proof fn lemma_conn_asks()
     ensures
         m_conn_new() + crate::api::recovery::rec_new_ask() <= m_c_accept(0),
         6 * node_bytes::<crate::sent::SentRecord>() + 32 + 2 * crate::ask::m_cid() <= m_c_timeout(),
-        2 * CRYPTO_SEND_CAP <= m_c_crypto_write(),
+        2 * CRYPTO_SEND_CAP <= m_c_crypto_write(0),
         2 * STREAM_SEND_CAP + crate::streams::entry_node() + 12 * node_bytes::<()>() <= m_c_write(0),
         crate::ask::m_cid() <= m_c_params(),
         2 * m_pns() + 32 <= m_c_complete(),

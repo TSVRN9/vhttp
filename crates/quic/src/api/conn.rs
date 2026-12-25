@@ -454,7 +454,7 @@ pub trait ConnApi: Sized {
             data@.len() <= old(self).view().v_tls_left_spec(),
             old(b).n() >= x_conn(data@.len()),
         ensures
-            sized() ==> final(b).asked() <= old(b).asked() + m_c_crypto_write(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_c_crypto_write(0),
             final(self).wf(),
             conn_step_crypto_write(old(self).view(), final(self).view(), level, data@),
             old(b).n() - final(b).n() <= x_conn(data@.len()),
