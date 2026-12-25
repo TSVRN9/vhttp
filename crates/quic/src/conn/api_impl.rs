@@ -30,6 +30,9 @@ impl ConnApi for Connection {
         sized()
     }
 
+    proof fn lemma_capped() {
+    }
+
     closed spec fn view(&self) -> SpecConn {
         self.view_spec()
     }

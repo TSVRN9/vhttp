@@ -7,7 +7,7 @@
 //! does not grow, and how std grows one would be a new premise.
 #[cfg(verus_keep_ghost)]
 use crate::budget::{lemma_owed_up, owed};
-use crate::budget::{tick, Budget};
+use crate::budget::{tick, Budget, Room};
 use crate::capvec::{CapVec, Elem};
 #[cfg(verus_keep_ghost)]
 use crate::capvec::{lemma_slot_bytes, slot_bytes};
@@ -50,6 +50,27 @@ pub fn copy_b(s: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Vec<u8>)
         assert(v@ =~= s@);
     }
     v.into_vec()
+}
+
+/// A copy of `s`, whose bytes were reported: `rm` is the Budget's word for it (`Budget::room`), for at least its length. It takes no
+/// Budget: the steps of a copy are its caller's.
+pub fn copy_in(s: &[u8], Tracked(rm): Tracked<Room>) -> (r: Vec<u8>)
+    requires
+        s@.len() <= rm.bytes(),
+    ensures
+        r@ == s@,
+{
+    vstd::slice::slice_to_vec(s)
+}
+
+/// `x` in a box of its own, whose bytes were reported.
+pub fn box_in<T>(x: T, Tracked(rm): Tracked<Room>) -> (r: Box<T>)
+    requires
+        vstd::layout::size_of::<T>() <= rm.bytes(),
+    ensures
+        *r == x,
+{
+    Box::new(x)
 }
 
 /// `x` in a box of its own, for one unit.

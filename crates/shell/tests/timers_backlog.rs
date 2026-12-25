@@ -7,7 +7,7 @@ use vstd::prelude::*;
 #[test]
 fn timers_match_a_model() {
     let cap = 102usize;
-    let mut t = TimerIndex::new(cap);
+    let mut t = TimerIndex::new(cap, vstd::prelude::Tracked::assume_new());
     let mut model: Vec<Option<u64>> = vec![None; cap];
     let mut x = 12345u64;
     for _ in 0..20000 {
@@ -28,7 +28,7 @@ fn timers_match_a_model() {
 
 #[test]
 fn ring_is_fifo_without_repeats() {
-    let mut r = IdRing::new(8);
+    let mut r = IdRing::new(8, vstd::prelude::Tracked::assume_new());
     let mut model: VecDeque<u32> = VecDeque::new();
     let mut inq = BTreeSet::new();
     let mut x = 7u64;

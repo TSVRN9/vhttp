@@ -152,10 +152,8 @@ impl Connection {
         // Rule 7: reserved once at its proved bound (`wf_cidq`); `poll_cid_updates` empties it in place.
         proof { Budget::ask(bud, m_updates()); }
         let mut cid_updates = Vec::with_capacity(CID_UPDATES_CAP);
-        proof { Budget::ask(bud, crate::ask::m_cid()); }
-        cid_updates.push(CidUpdate::Add(exact_copy(ids.odcid())));
-        proof { Budget::ask(bud, crate::ask::m_cid()); }
-        cid_updates.push(CidUpdate::Add(exact_copy(l0.as_slice())));
+        cid_updates.push(CidUpdate::Add(crate::mem::exact_copy_in(ids.odcid(), Tracked(byteq::budget::Budget::room(bud, crate::ask::m_cid())))));
+        cid_updates.push(CidUpdate::Add(crate::mem::exact_copy_in(l0.as_slice(), Tracked(byteq::budget::Budget::room(bud, crate::ask::m_cid())))));
         let ghost od0 = ids@.odcid;
         let ghost oa0 = seq![od0];
         let ghost ig0 = seq![l0@];

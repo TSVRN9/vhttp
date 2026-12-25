@@ -8,6 +8,8 @@ In such a fn each step that may allocate must have its report:
     collect, resize;
   - a call of a quiet workspace fn: an exec fn that takes no Budget and may allocate, itself or through another quiet fn. (One
     that takes the Budget and says nothing of the bytes needs no rule: its caller's clause does not prove.)
+A call of a constructor that takes a `Room` (byteq::room::copy_in, box_in, quic::mem::exact_copy_in) needs no rule: Verus asks for the
+Room, which only `Budget::room` makes, of at least the buffer's size. The rule is on the constructor: at most one step that may allocate.
 A report is an `ask` or `ask_slots` in the innermost block around the step (its `proof` block included), and answers for one step,
 or for k with `ask(bud, k * ..)`; `CapVec::new(0)` asks for none. The size it gives is for review: the message names the fn, not the number. An unsettled call counts for every fn it may mean.
 It says nothing of a push: a Vec that a push makes grow is NOT found (its name is CapVec::push's too, and this script has no types;
@@ -129,6 +131,10 @@ def main(argv):
         if hits and not NONE.match(c.file.s, c.pos):
             calls.setdefault(by, []).append((c, hits))
     budget = {d for d in ex if re.search(r'\bBudget\b', d.file.s[d.pos:d.top])}
+    # a constructor that takes the Budget's `Room` for its bytes: no call without a report type-checks, so its callers' steps are not counted;
+    # one Room answers for one buffer
+    room = {d for d in ex if re.search(r'\bTracked\s*<\s*(?:\w+\s*::\s*)*Room\s*>', d.file.s[d.pos:d.top])}
+    budget |= room
     quiet = {d for d in ex if std[d] and d not in budget}
     while True:
         more = {d for d in ex if d not in quiet and d not in budget and any(h & quiet for _, h in calls.get(d, ()))}
@@ -136,6 +142,10 @@ def main(argv):
             break
         quiet |= more
     bad, n, k = [], 0, 0
+    for d in sorted(room, key=lambda d: d.path):
+        m = len(std[d]) + sum(1 for _, hs in calls.get(d, ()) if hs & quiet)
+        if m > 1:
+            bad.append('%s:%d: %s takes one Room and may allocate %d times' % (d.file.rel, d.file.line(d.pos), d.path, m))
     for d in sorted(ex, key=lambda d: d.path):
         ens = d.file.s[d.pos:d.top].partition('ensures')[2]
         if not CLAUSE.search(ens):

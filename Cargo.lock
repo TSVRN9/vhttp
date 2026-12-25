@@ -424,6 +424,7 @@ dependencies = [
  "loader",
  "shell",
  "textgate",
+ "vstd",
 ]
 
 [[package]]

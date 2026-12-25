@@ -976,6 +976,23 @@ fn a_b(n: usize, Tracked(bud): Tracked<&mut Budget>)
 RS
 expect_fail "ask-sites: a buffer in a fn whose ensures has an if and else" "d::a_b may allocate (std) and reports no bytes" asc
 asf <<'RS'
+fn copy_in(s: &[u8], Tracked(rm): Tracked<Room>) -> Vec<u8> { slice_to_vec(s) }
+fn a_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>)
+    ensures owed(*final(bud), 1) <= owed(*old(bud), 1),
+{
+    let v = copy_in(s, Tracked(bud.room(9)));
+}
+RS
+expect_pass "ask-sites: a constructor that takes a Room" asc
+asf <<'RS'
+fn copy_in(s: &[u8], Tracked(rm): Tracked<Room>) -> Vec<u8> { let v = slice_to_vec(s); slice_to_vec(s) }
+fn a_b(Tracked(bud): Tracked<&mut Budget>)
+    ensures final(bud).asked() == old(bud).asked(),
+{
+}
+RS
+expect_fail "ask-sites: two buffers and one Room" "takes one Room and may allocate 2 times" asc
+asf <<'RS'
 fn a() {}
 RS
 expect_fail "ask-sites: no fn with a clause" "no fn whose ensures names the bytes asked" asc

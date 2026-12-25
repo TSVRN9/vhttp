@@ -42,6 +42,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for
         crate::api_spec::mem_ask::sized() && S::capped()
     }
 
+    proof fn lemma_capped() {
+        S::lemma_capped();
+    }
+
     proof fn lemma_wf(&self) {
         QuicServerG::<'a, C, T, H, S>::lemma_wf(self)
     }

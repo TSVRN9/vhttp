@@ -45,7 +45,7 @@ pub use slept::*;
 #[allow(unused_imports)]
 use crate::io::{OPEN_LEN, RAND_POOL};
 #[cfg(verus_keep_ghost)]
-use crate::mem_ask::{m_turn, TURN_MEM};
+use crate::mem_ask::{m_turn, BOOT_MEM, TURN_MEM};
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
@@ -1188,12 +1188,14 @@ pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 // =====================================================================================================================
 
 /// What the server measures of itself after a turn: the bytes each connection holds, the bytes held in all, and the
-/// steps each turn so far took and the bytes it asked of the allocator (one entry per clock read each).
+/// steps each turn so far took and the bytes it asked of the allocator (one entry per clock read each); and the most
+/// bytes held at any moment before the first turn, the two files included.
 pub struct Res {
     pub conns: Seq<nat>,
     pub mem: nat,
     pub steps: Seq<nat>,
     pub asked: Seq<nat>,
+    pub boot: nat,
 }
 
 /// The most bytes one connection holds, and the server in all.
@@ -1254,8 +1256,7 @@ pub open spec fn dgrams_out(h: Seq<Ev>) -> nat
 /// Every turn's requests to the allocator, in bytes, are bounded by the bytes it received and the datagrams it sent, and by
 /// `TURN_MEM`. The requests are those the code reports (`Budget::asked`). If each buffer is reported at its size, which is not
 /// proved (carryover mem-ask-sites), the server holds at most `MEM_TOTAL + TURN_MEM` at any moment
-/// (`crate::peak::theorem_peak_shipped`). Not a conjunct of `master` yet: `Server` ensures it under `Units::capped()`
-/// (carryover mem-turn-peak).
+/// (`crate::peak::theorem_peak_shipped`).
 #[verifier::opaque]
 pub open spec fn peak_ok(h: Seq<Ev>, asked: Seq<nat>) -> bool {
     &&& asked.len() == clocks(h).len()
@@ -1309,6 +1310,8 @@ pub open spec fn master(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res) -> b
     &&& accounts(h, cfg, ls)
     &&& mem_bounded(r)
     &&& cost_ok(h, r)
+    &&& peak_ok(h, r.asked)
+    &&& r.boot <= BOOT_MEM()
 }
 
 /// A turn only adds to the account: `ls` becomes `ls2`.

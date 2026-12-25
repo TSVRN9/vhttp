@@ -16,6 +16,9 @@ use vstd::arithmetic::mul::*;
 use vstd::arithmetic::power::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power2::*;
+#[cfg(verus_keep_ghost)]
+use byteq::live::within;
+use byteq::live::{free, Live};
 use vstd::prelude::*;
 
 verus! {
@@ -284,7 +287,7 @@ pub proof fn lemma_c_rsa_arith_ok(ln: nat, le: nat, ld: nat, lp: nat, lq: nat, l
 /// `os2ip(x) * os2ip(y) == 1 + os2ip(k) * (os2ip(m) - 1)`, as x y + k = k m + 1 (no subtraction, so no value
 /// precondition: the caller runs it on unchecked secrets).
 #[ct::secret(x, y, k, m)]
-fn congruent(x: &[u8], y: &[u8], k: &[u8], m: &[u8]) -> (r: (bool, Ghost<nat>))
+fn congruent(x: &[u8], y: &[u8], k: &[u8], m: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (bool, Ghost<nat>))
     requires
         x@.len() <= 512,
         y@.len() <= 512,
@@ -293,22 +296,31 @@ fn congruent(x: &[u8], y: &[u8], k: &[u8], m: &[u8]) -> (r: (bool, Ghost<nat>))
     ensures
         r.0 == (os2ip(x@) * os2ip(y@) == 1 + os2ip(k@) * (os2ip(m@) - 1)),
         r.1@ == c_congruent(x@.len(), y@.len(), k@.len(), m@.len()),
+        within(*old(lv), *final(lv), 0nat, 13_000nat),
 {
+    // a sum of the callees' named costs: their definitions are not needed here
+    hide(c_mul);
+    hide(c_eqv);
+    hide(c_add);
     let one: [u8; 1] = [1];
     proof {
         assert(one@ =~= seq![1u8]);
         lemma_os2ip_small(1);
     }
-    let (xy, Ghost(w1)) = crate::load::big::mul(x, y);
-    let (km, Ghost(w2)) = crate::load::big::mul(k, m);
-    let (lhs, Ghost(w3)) = crate::load::big::add(xy.as_slice(), k);
-    let (rhs, Ghost(w4)) = crate::load::big::add(km.as_slice(), &one);
+    let (xy, Ghost(w1)) = crate::load::big::mul(x, y, Tracked(lv));
+    let (km, Ghost(w2)) = crate::load::big::mul(k, m, Tracked(lv));
+    let (lhs, Ghost(w3)) = crate::load::big::add(xy.as_slice(), k, Tracked(lv));
+    let (rhs, Ghost(w4)) = crate::load::big::add(km.as_slice(), &one, Tracked(lv));
     proof {
         let kk = os2ip(k@) as int;
         let mm = os2ip(m@) as int;
         assert(kk * (mm - 1) == kk * mm - kk) by (nonlinear_arith);
     }
-    let (v, Ghost(w5)) = eqv(lhs.as_slice(), rhs.as_slice());
+    let (v, Ghost(w5)) = eqv(lhs.as_slice(), rhs.as_slice(), Tracked(lv));
+    free(xy, Tracked(lv));
+    free(km, Tracked(lv));
+    free(lhs, Tracked(lv));
+    free(rhs, Tracked(lv));
     (v, Ghost(w1 + w2 + w3 + w4 + w5))
 }
 
@@ -316,10 +328,11 @@ fn congruent(x: &[u8], y: &[u8], k: &[u8], m: &[u8]) -> (r: (bool, Ghost<nat>))
 /// branches only on the lengths, and every clause (n's top octet's too) is computed and the verdicts combined with
 /// `&`, so its work is a function of the lengths (`c_rsa_arith_ok`).
 #[ct::secret(d, p, q, kp, kq)] #[ct::public(n, e)]
-pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8], kq: &[u8]) -> (r: (bool, Ghost<nat>))
+pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8], kq: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (bool, Ghost<nat>))
     ensures
         r.0 == rsa_arith(n@, e@, d@, p@, q@, kp@, kq@),
         r.1@ == c_rsa_arith_ok(n@.len(), e@.len(), d@.len(), p@.len(), q@.len(), kp@.len(), kq@.len()),
+        within(*old(lv), *final(lv), 0nat, 14_100nat),
 {
     // the work is a sum of the callees' named costs: their definitions are not needed here
     hide(c_mul);
@@ -336,25 +349,26 @@ pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8],
     }
     // n's top octet: nonzero, and at least 0x80 at 256 octets (n is public; the verdict joins the others)
     let top = (n[0] != 0) & ((l != 256) | (n[0] >= 0x80));
-    let (pq, Ghost(w1)) = crate::load::big::mul(p, q);
+    let (pq, Ghost(w1)) = crate::load::big::mul(p, q, Tracked(lv));
     let three: [u8; 1] = [3];
     proof {
         assert(three@ =~= seq![3u8]);
         lemma_os2ip_small(3);
     }
-    let (npq, Ghost(w2)) = eqv(n, pq.as_slice());
-    let (pq_eq, Ghost(w3)) = eqv(p, q);
+    let (npq, Ghost(w2)) = eqv(n, pq.as_slice(), Tracked(lv));
+    let (pq_eq, Ghost(w3)) = eqv(p, q, Tracked(lv));
     let shape = npq & !pq_eq;
-    let (e3, Ghost(w4)) = lt(e, &three);
-    let (en, Ghost(w5)) = lt(e, n);
+    let (e3, Ghost(w4)) = lt(e, &three, Tracked(lv));
+    let (en, Ghost(w5)) = lt(e, n, Tracked(lv));
     let (dz, Ghost(w6)) = is_zero(d);
-    let (dn, Ghost(w7)) = lt(d, n);
-    let (p3, Ghost(w8)) = lt(p, &three);
-    let (q3, Ghost(w9)) = lt(q, &three);
+    let (dn, Ghost(w7)) = lt(d, n, Tracked(lv));
+    let (p3, Ghost(w8)) = lt(p, &three, Tracked(lv));
+    let (q3, Ghost(w9)) = lt(q, &three, Tracked(lv));
     let range = !e3 & en & !dz & dn & !p3 & !q3;
-    let (cp, Ghost(w10)) = congruent(e, d, kp, p);
-    let (cq, Ghost(w11)) = congruent(e, d, kq, q);
+    let (cp, Ghost(w10)) = congruent(e, d, kp, p, Tracked(lv));
+    let (cq, Ghost(w11)) = congruent(e, d, kq, q, Tracked(lv));
     let cong = cp & cq;
+    free(pq, Tracked(lv));
     (top & shape & range & cong, Ghost(w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + w9 + w10 + w11))
 }
 

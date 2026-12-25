@@ -450,7 +450,7 @@ pub fn rsa() -> tls::config::SigningKey {
 
 /// The configuration of `chains`, `None` where `build_config` refuses them.
 pub fn config_of(chains: Vec<tls::config::CertChain>) -> Option<tls::config::ServerConfig> {
-    let t = tls::config::build_config(&chains).0?;
+    let t = tls::config::build_config(&chains, vstd::prelude::Tracked::assume_new()).0?;
     Some(tls::config::ServerConfig::new(chains, t))
 }
 

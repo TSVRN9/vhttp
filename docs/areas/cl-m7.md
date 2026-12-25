@@ -1,5 +1,7 @@
 # cl-m7: what a turn asks the allocator for (brief M7 of cl-mplan)
 
+Since cl-peak `peak_ok` is a conjunct of `master` and the premise below is gone: docs/areas/cl-peak.md.
+
 Row: mem-turn-peak. Base: `phase-cl-mem0` 4846b0250, then `phase-srv-int`.
 
 ## What is proved

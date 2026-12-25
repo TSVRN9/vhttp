@@ -446,3 +446,18 @@ return may leave a copy. Cut where the secret stays with one owner. A lone `hide
 - **A new conjunct of a `wf` or `inv`: look first at the states between two steps.** One held at every exit and broke between `discard_b` and `complete`; `settled()` names such a state. Check the whole crate before the push:
   dev.sh takes the other fns' contracts as met. Then the `sat_*` witnesses, which need the conjunct of the empty state.
 - **`forall` with an exemption: two facts, two `forall`s.** One quantifier with triggers for both the exempt stream and the others found neither; a twin for each (`h3s_quits::ends_kept`) passes.
+
+## From cl-peak
+- **A premise about a type's size can be asked at run time.** vstd specifies `core::mem::size_of`: its answer is the spec `size_of`. An exec `sizes_ok() -> r` with `r ==> sized()`, called once before
+  boot, makes `sized()` a fact where a theorem had it as a hypothesis (`loader::load::boot_mem::sizes_ok`, `Units::lays`). It folds to a constant.
+- **A peak, not a sum: `byteq::live`.** Where a step makes and drops buffers in a loop, the sum of the bytes asked says nothing. `within(a, b, keep, top)`: at most `keep` more held at the end, never more than `top` more on the way. It
+  composes: after `within(a, b, k1, t1)` and `within(b, c, k2, t2)` comes `within(a, c, k1 + k2, max(t1, k1 + t2))`. State a loop's invariant from the state before the loop. Write `32nat`, not `32`, in its arguments: they are generic.
+- **A loop near the cap whose clauses speak of a recursive spec: one lemma that unfolds the spec one step for all of them**, and the spec hidden in the loop (`load::pem::lemma_scan`: `pem_scan` over 8M to 5.5M).
+- **A tracked token for a report** (`Budget::room(k)` gives a `Room` of `k` bytes; `byteq::room::copy_in(s, Tracked(b.room(z)))`, `requires s.len() <= rm.bytes()`) replaces `ask(z)` beside a copy with no change to
+  the caller's sums, and then Verus refuses the copy without its report. Sixteen places in quic, tls and shell went over with no new proof line. A constructor that takes the Budget itself would have to be a cost
+  root of ct-check (tools/ct-driver/expected-budget.txt), and has steps it does not pay; the token avoids both.
+- **A split of a fn that holds a secret can break ct-check's reach** (tools/ct-driver/taint.txt): a helper with `&mut SigningKey`, or one that returns a value built beside the key, is a new fn the secret reaches. `load_end`
+  went back to one fn, and `hide(c_build_config)` paid for it (116% to 58%).
+- **A `return` inside a loop does not know that the ghost copy made before the loop is `old(x)`**: put `l0 == old(x)@` in the invariant when the ensures of the early exit needs it.
+- **What a text gate cannot see, ask of the MIR.** `ctmir` decodes the shipped build's dumps; a pass over them is one spec (`marks`, closed under calls), a fixpoint that is checked and not trusted, and a pin file compared both ways
+  (`ctmir::asks`). Write the prototype in Python over `target/ct/out/shipped/mir-*.json` first: it settles the rules in an hour and is a second opinion on the result.
