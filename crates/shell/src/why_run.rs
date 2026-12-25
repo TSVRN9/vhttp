@@ -277,6 +277,11 @@ pub open spec fn led_carried(w: World, w2: World) -> bool {
     forall|c: ConnId| #[trigger] w2.who.contains_key(c) && w.who.contains_key(c) ==> w2.who[c] == w.who[c]
 }
 
+/// Each connection that stayed made its move.
+pub open spec fn slots_moved(names: Seq<Seq<u8>>, old: SpecServer, new: SpecServer) -> bool {
+    forall|c: ConnId| old.slots.contains_key(c) && #[trigger] new.slots.contains_key(c) ==> conn_moved(names, old.slots[c].q, new.slots[c].q)
+}
+
 /// One unit.
 #[verifier::spinoff_prover]
 proof fn lemma_unit_led(names: Seq<Seq<u8>>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
@@ -290,7 +295,7 @@ proof fn lemma_unit_led(names: Seq<Seq<u8>>, old: SpecServer, u: Unit, new: Spec
         u is Transmit ==> logs_kept(old, new),
         u is Transmit ==> closes_told(old, new),
         !(u is Transmit) ==> logs_same(old, new),
-        forall|c: ConnId| old.slots.contains_key(c) && #[trigger] new.slots.contains_key(c) ==> conn_moved(names, old.slots[c].q, new.slots[c].q),
+        slots_moved(names, old, new),
         all_led(old, w),
     ensures
         all_led(new, w2),
@@ -427,6 +432,101 @@ proof fn lemma_transmit_led(old: SpecServer, c: ConnId, now: u64, new: SpecServe
     lemma_sent_told(old, c, now, new);
 }
 
+/// What a unit of a run moves of the lives that its slots lead (split from `lemma_led_known` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_run_carried(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        0 <= i < units.len(),
+        carried(led_of(run, units, i).0, acts_next(run[i], units[i], run[i + 1], led_of(run, units, i).0)),
+    ensures
+        led_carried(led_of(run, units, i).0, led_of(run, units, i + 1).0),
+{
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let w1 = acts_next(run[i], units[i], run[i + 1], w);
+    assert(w2.who == w1.who && w2.ls.len() == w1.ls.len()) by {
+        reveal(led_next);
+    }
+}
+
+/// A unit that transmits is a `sent_ok` (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_unit_sends(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
+    requires
+        unit_ok(old, Unit::Transmit { slot, now }, new),
+    ensures
+        sent_ok(old, slot, now, new),
+{
+    hide(sent_ok);
+    hide(admitted_ok);
+}
+
+/// What a unit that transmits moves of its connection.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_sent(old: SpecServer, u: Unit, new: SpecServer, w: World)
+    requires
+        unit_ok(old, u, new),
+        world_ok(old, w),
+        all_led(old, w),
+    ensures
+        u is Transmit ==> logs_kept(old, new) && closes_told(old, new),
+{
+    hide(world_ok);
+    hide(logs_kept);
+    hide(closes_told);
+    hide(sent_ok);
+    hide(unit_ok);
+    if u is Transmit {
+        lemma_unit_sends(old, u->Transmit_slot, u->Transmit_now, new);
+        lemma_transmit_led(old, u->Transmit_slot, u->Transmit_now, new, w);
+    }
+}
+
+/// One unit of a run (split from `lemma_led_known` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_led_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        all_led(run[i], led_of(run, units, i).0),
+    ensures
+        all_led(run[i + 1], led_of(run, units, i + 1).0),
+{
+    hide(server_ok_run);
+    hide(led_of);
+    hide(unit_ok);
+    hide(world_ok);
+    hide(logs_ok);
+    hide(sends_told);
+    hide(slots_said);
+    hide(logs_same);
+    hide(logs_kept);
+    hide(closes_told);
+    hide(led_carried);
+    hide(grows);
+    hide(carried);
+    hide(slots_moved);
+    let (old, u, new, w, w2) = (run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    lemma_led_told(h, cfg, run, units, i);
+    lemma_led_grown(h, cfg, run, units, i);
+    lemma_run_led(h, cfg, run, units, i);
+    lemma_run_moved(h, cfg, run, units, i);
+    lemma_unit_sent(old, u, new, w);
+    lemma_run_carried(run, units, i);
+    // Each for itself: asked all at once by the call they are past the rlimit.
+    assert(unit_ok(old, u, new));
+    assert(world_ok(old, w));
+    assert(logs_ok(old, w));
+    assert(sends_told(new, w2));
+    assert(led_carried(w, w2));
+    assert(grows(w.ls, w2.ls));
+    assert(u is Transmit ==> logs_kept(old, new));
+    assert(u is Transmit ==> closes_told(old, new));
+    assert(!(u is Transmit) ==> logs_same(old, new));
+    assert(slots_moved(cert_names(old.cfg), old, new));
+    assert(all_led(old, w));
+    lemma_unit_led(cert_names(old.cfg), old, u, new, w, w2);
+}
+
 /// At every view of a run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_led_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
@@ -439,22 +539,8 @@ pub proof fn lemma_led_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 {
     hide(server_ok_run);
     if k > 0 {
-        let i = k - 1;
-        lemma_led_known(h, cfg, run, units, i);
-        let (old, u, new, w, w2) = (run[i], units[i], run[k], led_of(run, units, i).0, led_of(run, units, k).0);
-        lemma_led_told(h, cfg, run, units, i);
-        lemma_led_grown(h, cfg, run, units, i);
-        lemma_run_led(h, cfg, run, units, i);
-        lemma_run_moved(h, cfg, run, units, i);
-        if u is Transmit {
-            lemma_transmit_led(old, u->Transmit_slot, u->Transmit_now, new, w);
-        }
-        let w1 = acts_next(old, u, new, w);
-        assert(w2.who == w1.who && w2.ls.len() == w1.ls.len()) by {
-            reveal(led_next);
-        }
-        assert(led_carried(w, w2));
-        lemma_unit_led(cert_names(old.cfg), old, u, new, w, w2);
+        lemma_led_known(h, cfg, run, units, k - 1);
+        lemma_led_on(h, cfg, run, units, k - 1);
     } else {
         reveal(all_led);
     }
@@ -482,8 +568,7 @@ proof fn lemma_run_moved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
     ensures
-        forall|c: ConnId| run[i].slots.contains_key(c) && #[trigger] run[i + 1].slots.contains_key(c) ==> conn_moved(
-            cert_names(run[i].cfg), run[i].slots[c].q, run[i + 1].slots[c].q),
+        slots_moved(cert_names(run[i].cfg), run[i], run[i + 1]),
 {
     assert(run.len() == units.len() + 1);
     assert forall|c: ConnId| run[i].slots.contains_key(c) && #[trigger] run[i + 1].slots.contains_key(c) implies conn_moved(

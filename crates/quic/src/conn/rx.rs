@@ -2357,6 +2357,81 @@ impl Connection {
         Connection::lemma_one_after(o, b, c, e, cx, i);
     }
 
+    /// `on_gated_one_b`: the packet ran (`m`) and failed, and the connection closed (`c`); split for the rlimit.
+    #[verifier::spinoff_prover]
+    proof fn lemma_gated_err(o: Connection, b: Connection, m: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, cx: RxCx, i: int, p: PlainPacket, r: Result<(), u64>)
+        requires
+            r is Err,
+            cx.packets[i] == p@,
+            Connection::admits(o, p@),
+            b.frames_same(o),
+            m.records_only(o, true, p.kind, p.pn),
+            c == (Connection { now: c.now, lc: c.lc, streams: c.streams, dead: c.dead, ..m }),
+            !(c.phase_spec() is Open),
+            m.phase_spec() is Open ==> c.phase_spec() is Closing && c.close_spec() == Some((false, r->Err_0, Seq::<u8>::empty())),
+            !(m.phase_spec() is Open) ==> c.phase_spec() == m.phase_spec() && c.close_spec() == m.close_spec(),
+            m.close_carried(r),
+            packet_refused(o.out_log(), p@, r->Err_0),
+            Connection::marks_one(o, c, path, len, first, p@),
+            p@.dcid == first && o.gate_spec(path, len, &p),
+            b.rxq() == o.rxq(),
+            Connection::packet_judged(b, m, p@, r),
+        ensures
+            c.took_one(o, path, len, first, p@),
+            Connection::one_judged(o, c, path, len, first, p@, None),
+    {
+        assert forall|j: PacketKind| #[trigger] c.recv(j) == m.recv(j) by {}
+        assert(c.records_only(o, true, p.kind, p.pn));
+        Connection::lemma_in_pre(o, b, c, p@, true);
+        Connection::lemma_one(o, c, path, len, first, p@, true);
+        Connection::lemma_one_taken(o, b, m, c, path, len, first, p, r, None);
+    }
+
+    /// `on_gated_one_b`: the packet ran (`c`) after its path was admitted (`b`); split for the rlimit.
+    #[verifier::spinoff_prover]
+    proof fn lemma_gated_ran(o: Connection, b: Connection, c: Connection, path: PathId, g: nat, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, cx: RxCx, i: int, rand: Seq<u8>)
+        requires
+            o.wf(),
+            b.wf(),
+            i >= 0,
+            cx.path == path,
+            Connection::n9_from(o, b, rand) || Connection::n9_kept(o, b),
+            Connection::n9_from(b, c, rand),
+            Connection::paths_within(o, b, path),
+            c.paths.ids() == b.paths.ids(),
+            Connection::rx_add_work(o, b, e1, cx),
+            Connection::rx_packet_work(b, c, e2, cx, i),
+            b.amp_grew(o),
+            c.amp_grew(b),
+            b.hs_path == o.hs_path,
+            c.paths.has(path),
+            Connection::dgram_frame(o, b),
+            Connection::dgram_frame(b, c),
+            b.crypto_kept_g(o, 0),
+            c.crypto_kept_g(b, g),
+            Connection::streams_left(o, b),
+            Connection::rx_ended(o, b),
+            Connection::streams_rx(b, c, packets_frames(cx.packets)),
+        ensures
+            Connection::n9_from(o, c, rand),
+            Connection::paths_within(o, c, path),
+            Connection::rx_one_work(o, c, e1 + e2, cx, i),
+            Connection::dgram_frame(o, c),
+            c.amp_grew(o),
+            c.crypto_kept_g(o, g),
+            Connection::streams_rx(o, c, packets_frames(cx.packets)),
+            Connection::ev_load(o, c) == Connection::ev_load(b, c),
+    {
+        Connection::lemma_n9_trans(o, b, c, rand);
+        Connection::lemma_paths_within_ids(o, b, c, path);
+        Connection::lemma_one_cat(o, b, c, e1, e2, cx, i);
+        Connection::lemma_dgram_frame_trans(o, b, c);
+        c.lemma_grew_trans(b, o);
+        Connection::lemma_crypto_kept_g_trans(o, b, c, 0, g);
+        Connection::lemma_rx_cut(o, b);
+        Connection::lemma_rx_trans(o, b, c, packets_frames(cx.packets));
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
     //# Errors that result in the connection being unusable, such as an
     //# obvious violation of protocol semantics or corruption of state that
@@ -2479,25 +2554,14 @@ impl Connection {
         let r = self.on_packet_b(path, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
         let ghost e1 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_packet_work(b2, *self, e, cx, i);
         proof {
-            Connection::lemma_n9_trans(*old(self), b2, *self, rand@);
-            Connection::lemma_paths_within_ids(*old(self), b2, *self, path);
-            Connection::lemma_one_cat(*old(self), b2, *self, e_add, e1, cx, i);
-            Connection::lemma_dgram_frame_trans(*old(self), b2, *self);
-            self.lemma_grew_trans(b2, *old(self));
-            Connection::lemma_crypto_kept_g_trans(*old(self), b2, *self, 0, g);
-            Connection::lemma_rx_cut(*old(self), b2);
-            Connection::lemma_rx_trans(*old(self), b2, *self, packets_frames(cx.packets));
+            Connection::lemma_gated_ran(*old(self), b2, *self, path, g, e_add, e1, cx, i, rand@);
         }
         if let Err(c) = r {
             let ghost b3 = *self;
             self.close_internal(c);
             proof {
-                assert forall|j: PacketKind| #[trigger] self.recv(j) == b3.recv(j) by {}
-                assert(self.records_only(*old(self), true, p0.kind, p0.pn));
                 Connection::lemma_gated_shut(*old(self), b3, *self, path, g, e_add + e1, cx, i, rand@);
-                Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true);
-                Connection::lemma_one(*old(self), *self, path, datagram_len, first, cx.packets[i], true);
-                Connection::lemma_one_taken(*old(self), b2, b3, *self, path, datagram_len, first, p0, r, None);
+                Connection::lemma_gated_err(*old(self), b2, b3, *self, path, datagram_len, first, cx, i, p0, r);
             }
             return None;
         }
