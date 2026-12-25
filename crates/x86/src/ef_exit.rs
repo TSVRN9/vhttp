@@ -304,8 +304,6 @@ pub fn gives_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, bs: &Vec<usi
     let ghost a0 = *a;
     proof { lemma_ext_same(a0); }
     if u.never || (u.still && m.log.len() > 0) || !holes_same_x(&m.hs, &u.hs) || st.frs.len() != 1 || cs.len() != u.res.len() || !res_in(u) || !kept(a, bs, fs, m) { return false; }
-    proof { assert(bs@[V_GPR + 7] < a0.ns@.len() && m.g@[0] < a0.ns@.len()); }
-    if u.area.is_some() && !one_val(a, fs, m.g[0], bs[V_GPR + 7]) { return false; }
     if !parts_join(a, bs, &u.res, fs, m, cs) { return false; }
     let ghost a1 = *a;
     proof { crate::tv_cut::lemma_facts_ext(a0, a1, fs@); lemma_lmem_ext(a0, a1, rho0(), m.log@); lemma_lmem_ext(a0, a1, rho0(), st.log@); }
@@ -322,7 +320,6 @@ proof fn lemma_gives(t: Tab, f: nat, bs: Seq<usize>, a0: Arena, a1: Arena, fs: S
         f < t.funs.len(), !t.funs[f as int].never, t.funs[f as int].still ==> m.log@.len() == 0, m.hs@ == t.funs[f as int].hs@, m.g@.len() == 16, st.frs@.len() == 1, cs.len() == t.funs[f as int].res@.len(), entry_ids(a0.ns@, bs),
         forall|i: int| 0 <= i < cs.len() ==> ((#[trigger] t.funs[f as int].res@[i]).at matches Rl::Area(o) ==> t.funs[f as int].area matches Some(n) && o + t.funs[f as int].res@[i].n <= n),
         forall|q: Rho, r: int| q.vars.len() >= V_CUT && #[trigger] facts_ok(a0.ns@, q, fs) && 0 <= r < 16 && saved(r) ==> val(a0.ns@, q, #[trigger] m.g@[r]) == q.vars[V_GPR + r],
-        t.funs[f as int].area is Some ==> forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs) ==> val(a0.ns@, q, m.g@[0]) == val(a0.ns@, q, bs[V_GPR + 7]),
         forall|i: int| 0 <= i < cs.len() ==> part_ok(t.funs[f as int].res@[i], a0.ns@, fs, m, #[trigger] cs[i]),
         ext(a0, a1), facts_in(a0.ns@, fs), log_in(a0.ns@, m.log@), log_in(a0.ns@, st.log@),
         forall|q: Rho| lit(q, but(t.funs[f as int])) && #[trigger] facts_ok(a1.ns@, q, fs) ==> logs(a1.ns@, q, m.log@, st.log@, but(t.funs[f as int])),
@@ -331,7 +328,7 @@ proof fn lemma_gives(t: Tab, f: nat, bs: Seq<usize>, a0: Arena, a1: Arena, fs: S
     let u = t.funs[f as int];
     crate::tv_cut::lemma_facts_ext(a0, a1, fs);
     assert forall|q: Rho| sane(u, q) && #[trigger] facts_ok(a0.ns@, q, fs) implies ({
-        &&& logs(a0.ns@, q, m.log@, st.log@, but(u)) && (u.area is Some ==> val(a0.ns@, q, m.g@[0]) == q.vars[V_GPR + 7])
+        &&& logs(a0.ns@, q, m.log@, st.log@, but(u))
         &&& forall|r: int| 0 <= r < 16 && saved(r) ==> val(a0.ns@, q, #[trigger] m.g@[r]) == q.vars[V_GPR + r]
         &&& forall|i: int| 0 <= i < cs.len() ==> part_is(u.res@[i], part_at(u.res@[i], regs(a0.ns@, q, m), lmem(a0.ns@, q, m.log@), q.vars[V_GPR + 7]), #[trigger] cs[i], a0.ns@, q)
     }) by {

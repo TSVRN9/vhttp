@@ -63,15 +63,15 @@ fn more(a: &mut Arena, z: usize, n: usize) -> (r: Vec<usize>)
 /// The machine's registers.
 fn regs_of(s: &Site, u2: &Fun, vs: &Vec<usize>) -> (r: Vec<usize>)
     requires s.m.g@.len() == 16, vs@.len() >= 16,
-    ensures r@.len() == 16, forall|i: int| 0 <= i < 16 ==> #[trigger] r@[i] == if saved(i) || i == 4 { s.m.g@[i] } else if i == 0 && u2.area is Some { s.area } else { vs@[i] },
+    ensures r@.len() == 16, forall|i: int| 0 <= i < 16 ==> #[trigger] r@[i] == if saved(i) || i == 4 { s.m.g@[i] } else { vs@[i] },
 {
     let mut r: Vec<usize> = Vec::new();
     while r.len() < 16
-        invariant r@.len() <= 16, s.m.g@.len() == 16, vs@.len() >= 16, forall|i: int| 0 <= i < r@.len() ==> #[trigger] r@[i] == if saved(i) || i == 4 { s.m.g@[i] } else if i == 0 && u2.area is Some { s.area } else { vs@[i] },
+        invariant r@.len() <= 16, s.m.g@.len() == 16, vs@.len() >= 16, forall|i: int| 0 <= i < r@.len() ==> #[trigger] r@[i] == if saved(i) || i == 4 { s.m.g@[i] } else { vs@[i] },
         decreases 16 - r@.len(),
     {
         let k = r.len();
-        r.push(if crate::ef_enter::saved_x(k) || k == 4 { s.m.g[k] } else if k == 0 && u2.area.is_some() { s.area } else { vs[k] });
+        r.push(if crate::ef_enter::saved_x(k) || k == 4 { s.m.g[k] } else { vs[k] });
     }
     r
 }

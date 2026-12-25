@@ -429,9 +429,13 @@ fn read_as(a: &mut Arena, c: &Dump, t: &Tables, bd: &Body, fs: &Vec<Fact>, st: &
         }
     }
     let ghost s0 = sv;
+    proof { crate::ef_seg::lemma_st_ext(a0, *a, arbitrary(), arbitrary(), *st, arbitrary()); }
     let sv = crate::ef_was::oper_told(a, &f2, sv, Ghost(*st), Ghost(*bd), Ghost(x), Ghost(a0.ns@), Ghost(fs@));
     proof { assert forall|w: Side| w.m == *c.m implies #[trigger] oper_goes(w, *bd, x, a0.ns@, fs@, *st, a.ns@, f2@, sv) by { assert(oper_goes(w, *bd, x, a0.ns@, fs@, *st, a.ns@, f2@, s0)); } }
-    Some((f2, sv))
+    let ghost a4 = *a;
+    let f3 = crate::ef_range::range_x(a, c, f2, &sv, Ghost(*st), Ghost(*bd), Ghost(x), Ghost(*y), Ghost(a0.ns@), Ghost(fs@));
+    proof { lemma_ext_trans(a0, a4, *a); lemma_cks_ext(a4, *a, arbitrary(), arbitrary(), sv.cs@, arbitrary()); }
+    Some((f3, sv))
 }
 
 /// The same, in an arena that has grown since `a0`.

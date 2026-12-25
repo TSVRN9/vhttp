@@ -283,7 +283,7 @@ fn referent(c: &Cx, t: ctmir::mir::Ty) -> Option<u64> {
 
 /// The places of the entry `c` that the node at a call of it does not know to be readable.
 pub fn unknown(h: &x86::ef_walk::Hit, c: &Stop) -> Vec<usize> {
-    c.cans.iter().filter(|e| !matches!(c.a.ns[e.t], Node::Var(k) if x86::ef_cans::has_can(&h.a, &h.facts, h.m.g[k - V_GPR], e.n))).map(|e| e.t).collect()
+    c.cans.iter().filter(|e| e.w.is_none() && !matches!(c.a.ns[e.t], Node::Var(k) if x86::ef_cans::has_can(&h.a, &h.facts, h.m.g[k - V_GPR], e.n))).map(|e| e.t).collect()
 }
 
 /// The places that the facts say may be read, over the terms that a cut has anyway.
@@ -368,6 +368,10 @@ fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
     }
     for (x, y) in vs {
         let top = x86::tv_term::range(&h.a, &h.facts, x).1;
+        if let Some(c) = lows(&mut a, &h.facts, 4, x) {
+            let k = konst(&mut a, c);
+            if x86::ef_same::same_val(&mut a, &h.facts, x, k, x86::ef_same::NEST) { if !facts.iter().any(|g| g.t == y) { facts.push(Fact { t: y, v: c }); } continue; }
+        }
         for (n, m) in [(4, 0xffff_ffff), (2, 0xffff), (1, 0xffu64)] {
             if top <= m && n > 1 { continue; }
             if let Some(c) = lows(&mut a, &h.facts, n, x) { let f = x86::tv_term::low(&mut t.b, n, y); if !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: c }); } }

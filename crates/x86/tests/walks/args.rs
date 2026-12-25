@@ -10,9 +10,38 @@ use x86::tv_term::known;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum In { Reg(usize, u8), Is(u64), Some, Any }
 
+/// LLVM passes what a reference is of, field by field, and not the reference (argument promotion): of the pointer that is chunk `i` of argument `o`, the `n` bytes at `off` are in the register `r`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Via { o: usize, i: usize, off: usize, n: u8, r: usize }
+
 /// For each argument, each of its chunks, what fits; best first. And the facts of the entry, by number, that a call does not know.
 #[derive(Clone, PartialEq, Debug, Default)]
-pub struct Fits { of: Vec<Vec<Vec<In>>>, not: Vec<usize> }
+pub struct Fits { of: Vec<Vec<Vec<In>>>, not: Vec<usize>, via: Vec<Via> }
+
+/// The registers of arguments.
+const PASS: [usize; 6] = [7, 6, 2, 1, 8, 9];
+
+/// The fields in memory behind the pointer `y` that a register of arguments holds, by the type of the reference.
+fn via(z: &Cx, h: &x86::ef_walk::Hit, c: &Stop, o: usize, i: usize, y: usize) -> Vec<Via> {
+    let f = &c.st.frs[0];
+    let Some(l) = f.locs.iter().position(|l| matches!(l, LK::Priv(p) if *p == o)) else { return vec![] };
+    let Some(b) = z.m.insts[f.inst].body.as_ref() else { return vec![] };
+    let Some(TyKind::RigidTy(RigidTy::Ref(_, p, _))) = z.m.tys.iter().find(|x| x.id == b.locals[l].ty).map(|x| &x.kind) else { return vec![] };
+    let (Some((s, _)), mut bs) = (x_szal(z, *p), vec![]) else { return vec![] };
+    if i > 0 || s > 64 || leaves(z, *p, 0, 32, &mut bs).is_none() { return vec![]; }
+    let mut a = Arena { ns: h.a.ns.clone() };
+    let mut v = vec![];
+    for b in pieces(s, &bs) {
+        let at = x86::tv_term::bin_c(&mut a, Op::Add, y, b.off as u64, 8);
+        let Some(t) = x86::ef_logs::read(&mut a, &h.facts, &h.m.log, at, b.n as u8) else { continue };
+        if known(&a, &h.facts, t).is_some() { continue; }
+        for r in PASS {
+            let x = x86::tv_term::low(&mut a, b.n as u8, h.m.g[r]);
+            if x == t || x86::ef_same::same_val(&mut a, &h.facts, t, x, 1) { v.push(Via { o, i, off: b.off, n: b.n as u8, r }); }
+        }
+    }
+    v
+}
 
 fn copy(c: &Stop) -> Stop {
     let m = MS { g: c.m.g.clone(), fl: c.m.fl, stk: vec![], pc: c.m.pc, log: vec![], x: vec![], hs: c.m.hs.iter().map(|h| x86::tv_sym::Hole { off: h.off, n: h.n }).collect() };
@@ -50,14 +79,14 @@ fn pairs(h: &x86::ef_walk::Hit, c: &Stop) -> Vec<(usize, usize)> {
 }
 
 /// What fits at the call `h`, by the entry `c` that rustc's convention gives.
-pub fn fits(h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
+pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
     let mut a = Arena { ns: h.a.ns.clone() };
     let fs = &h.facts;
     let mut ids: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
     for r in 0..16 { ids[V_GPR + r] = h.m.g[r]; }
     ids[V_RSP] = h.m.g[4];
     let below = |a: &Arena, t: usize| x86::ef_match::past(a, t, V_RSP).map(|p| 0u64.wrapping_sub(p)).is_some_and(|p| p > 0 && p < 1 << 28);
-    let mut v = Fits { of: vec![vec![]; c.st.obs.len()], not: vec![] };
+    let mut v = Fits { of: vec![vec![]; c.st.obs.len()], not: vec![], via: vec![] };
     let mut ca = Arena { ns: c.a.ns.clone() };
     for (o, p) in pairs(h, c) {
         let (x, y) = (&c.st.obs[o], &h.st.obs[p]);
@@ -82,6 +111,12 @@ pub fn fits(h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
                 }
                 if let (true, true, CK::Int(t) | CK::Word(t)) = (!w.contains(&home), std::env::var("SHOW").is_ok(), y.cs[i].k) { if true { eprintln!("  AWAY {} {}: {} in {:?}", c.st.frs[0].inst, h.st.frs[0].inst, show(&a, t, 9), [home].into_iter().map(|e| if let In::Reg(r, _) = e { show(&a, h.m.g[r], 9) } else { String::new() }).collect::<Vec<_>>()); } }
                 if let CK::Int(t) | CK::Word(t) = y.cs[i].k { if let Some(k) = known(&a, fs, t) { w.push(In::Is(k)); } }
+                if let (CK::Word(_), CK::Word(p), false) = (x.cs[i].k, y.cs[i].k, w.contains(&home)) {
+                    let e = via(z, h, c, o, i, p);
+                    // a register that is not one of arguments has it by chance
+                    if !e.is_empty() { w.retain(|x| matches!(x, In::Reg(r, _) if PASS.contains(r))); }
+                    v.via.extend(e);
+                }
                 if matches!((x.cs[i].k, y.cs[i].k), (_, CK::Int(_) | CK::Un) | (CK::Word(_), CK::Word(_))) { w.push(In::Some); }
                 if x.cs[i].n != y.cs[i].n { return None; }
                 w.push(In::Any);
@@ -99,6 +134,7 @@ impl Fits {
         let Some(o) = o else { return self };
         let mut r = self;
         for (x, y) in r.of.iter_mut().zip(&o.of) { for (x, y) in x.iter_mut().zip(y) { x.retain(|e| y.contains(e)); } }
+        r.via.retain(|e| o.via.contains(e));
         r.not.extend(&o.not);
         r.not.sort();
         r.not.dedup();
@@ -108,6 +144,7 @@ impl Fits {
     pub fn most(v: &[(usize, Fits)], c: &Stop, plain: usize) -> Fits {
         let mut r = v[0].1.clone();
         r.not.clear();
+        for (_, w) in v { r.via.retain(|e| w.via.contains(e)); }
         for o in 0..r.of.len() {
             for i in 0..r.of[o].len() {
                 let mut n: Vec<(usize, In)> = base(c, &c.st.obs[o].cs[i]).into_iter().map(|h| (plain, h)).collect();
@@ -121,7 +158,9 @@ impl Fits {
         r
     }
     /// Whether the entry `e` has what fits here.
-    pub fn has(&self, e: &Fits) -> bool { self.of.iter().zip(&e.of).all(|(x, y)| x.iter().zip(y).all(|(x, y)| y.first().is_none_or(|b| x.contains(b)))) }
+    pub fn has(&self, e: &Fits) -> bool { e.via.iter().filter(|x| e.apart(x)).all(|x| self.via.contains(x)) && self.of.iter().zip(&e.of).all(|(x, y)| x.iter().zip(y).all(|(x, y)| y.first().is_none_or(|b| x.contains(b)))) }
+    /// Whether the pointer itself is not in a register.
+    fn apart(&self, x: &Via) -> bool { matches!(self.of[x.o][x.i].first(), Some(In::Some)) }
     /// The chunks of which the entry says nothing.
     pub fn loose(&self) -> usize { self.of.iter().flatten().filter(|w| matches!(w.first(), Some(In::Some | In::Any))).count() }
     /// The entry with the best of what fits.
@@ -138,6 +177,15 @@ impl Fits {
                 if *e != h { moved.push(t); }
                 if let (In::Reg(..), CK::Word(q)) = (e, k.k) { if let Some(d) = c.cans.iter().find(|d| d.t == t) { r.cans.push(Rd { t: q, n: d.n, w: None, h: 0 }); } }
             }
+        }
+        for x in &self.via {
+            let CK::Word(p) = r.st.obs[x.o].cs[x.i].k else { continue };
+            if !self.apart(x) { continue; }
+            let t = x86::tv_term::bin_c(&mut r.a, Op::Add, p, x.off as u64, 8);
+            if r.cans.iter().any(|d| d.t == t) { continue; }
+            let g = var(&mut r.a, V_GPR + x.r);
+            let g = x86::tv_term::low(&mut r.a, x.n, g);
+            r.cans.push(Rd { t, n: x.n as u64, w: Some(x86::ef_act::Old { n: x.n, t: g }), h: 0 });
         }
         for l in &c.st.frs[0].locs { if let LK::Pub(t, _) = l { if let Some(d) = c.cans.iter().find(|d| d.t == *t) { r.cans.push(Rd { t: d.t, n: d.n, w: None, h: 0 }); } } }
         // a fact on an argument that is elsewhere now says nothing

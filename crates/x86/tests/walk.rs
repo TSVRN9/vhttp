@@ -316,7 +316,7 @@ fn all_functions() {
             if let Some(h) = hit.take() {
                 // the arguments are not where the callee's cut has them
                 if !refit.contains(&h.to) && !args::right(&h, &t.t.cuts[h.to]) {
-                    if let Some(v) = args::fits(&h, &home[h.to]) {
+                    if let Some(v) = args::fits(&t.c, &h, &home[h.to]) {
                         if firm[h.to] {
                             if !v.has(fit[h.to].as_ref().unwrap()) { lost[f] = true; why.entry("an argument elsewhere".into()).or_default().push(format!("{:x} {}", h.m.pc, s.name)); continue; }
                         } else {

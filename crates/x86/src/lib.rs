@@ -153,6 +153,7 @@ pub mod ef_nums;
 pub mod iv;
 pub mod ef_off;
 pub mod ef_match;
+pub mod ef_range;
 pub mod ef_reads;
 pub mod ef_recut;
 pub mod ef_rv;

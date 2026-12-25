@@ -159,7 +159,7 @@ contract. The list is that of `docs/x86/inventory.md` §6.
 
 ## Where the work stands (2026-12-25)
 
-209 of the 878 functions are walked, 131 with all that they call (`ALL=1` on `tests/walk.rs`; one run, all functions at once, 5 minutes). Before `noalias` was switched off (below) it was 240 of 852, 164 with all that they call: other functions are inlined now, and what that cost is being regained. The rest by what stops them, counted in stops, of which a function may have several:
+220 of the 878 functions are walked, 138 with all that they call (`ALL=1` on `tests/walk.rs`; one run, all functions at once, 6 minutes). Before `noalias` was switched off (below) it was 240 of 852, 164 with all that they call: other functions are inlined now, and what that cost is being regained. The rest by what stops them, counted in stops, of which a function may have several:
 
 | Class | Stops | What it takes |
 |---|---|---|

@@ -300,6 +300,34 @@ pub open spec fn assert_ways(n: Seq<Node>, f1: Seq<Fact>, t: usize, expected: bo
     forall|q: Rho| #[trigger] facts_ok(n, q, f1) ==> if held(n, q, t, expected) { open_to(n, q, rs, to as nat) } else { die }
 }
 
+/// That the assertion does not hold is refuted by the facts: `ef_iv` carries intervals through them.
+fn holds_so(a: &mut Arena, fs: &Vec<Fact>, t: usize, expected: bool) -> (r: bool)
+    requires old(a).wf(), old(a).has(t), facts_in(old(a).ns@, fs@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r ==> forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) ==> held(old(a).ns@, q, t, expected),
+{
+    let ghost a0 = *a;
+    let f = asserted(a, t, !expected);
+    let mut g = crate::tv_seg::facts_clone(fs);
+    proof { lemma_facts_ext(a0, *a, fs@); }
+    let ghost g0 = g@;
+    g.push(f);
+    let r = crate::ef_iv::refute(a, &g, 40);
+    proof {
+        if r {
+            assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) implies held(a0.ns@, q, t, expected) by {
+                assert(facts_ok(a.ns@, q, g0));
+                lemma_ext_val(a0, *a, q, t);
+                if !held(a0.ns@, q, t, expected) {
+                    assert(held(a.ns@, q, t, !expected));
+                    assert forall|i: int| 0 <= i < g@.len() implies val(a.ns@, q, (#[trigger] g@[i]).t) == g@[i].v by { if i < g0.len() { assert(g@[i] == g0[i]); } }
+                    assert(facts_ok(a.ns@, q, g@));
+                }
+            }
+        }
+    }
+    r
+}
+
 /// The way of an `Assert` whose operand is `sv`, and whether it may panic. Where the facts decide the operand there is no way, or no panic.
 pub fn end_assert(a: &mut Arena, fs: &Vec<Fact>, st: &SSt, sv: &SV, expected: bool, to: usize) -> (o: Option<(Vec<Mw>, bool)>)
     requires old(a).wf(), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), cks_in(old(a).ns@, sv.cs@),
@@ -328,6 +356,16 @@ pub fn end_assert(a: &mut Arena, fs: &Vec<Fact>, st: &SSt, sv: &SV, expected: bo
     let mut rs: Vec<Br> = Vec::new();
     let mut die = true;
     if let Some(x) = g { if x == f.v { die = false; } }
+    let ghost a3 = *a;
+    if die && holds_so(a, fs, t, expected) { die = false; }
+    proof {
+        lemma_ext_trans(a0, a3, *a);
+        lemma_ext_trans(a1, a3, *a);
+        lemma_ext_trans(a2, a3, *a);
+        lemma_facts_ext(a0, *a, fs@);
+        lemma_facts_ext(a3, *a, fs@);
+        lemma_st_ext(a0, *a, arbitrary(), arbitrary(), *st, arbitrary());
+    }
     let never = match g { Some(x) => x != f.v, None => false };
     if !never {
         let mut facts: Vec<Fact> = Vec::new();
@@ -340,6 +378,9 @@ pub fn end_assert(a: &mut Arena, fs: &Vec<Fact>, st: &SSt, sv: &SV, expected: bo
             assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies if held(a.ns@, q, t, expected) { open_to(a.ns@, q, rs@, to as nat) } else { die } by {
                 lemma_ext_val(a2, *a, q, f.t);
                 lemma_ext_val(a2, *a, q, t);
+                lemma_ext_val(a3, *a, q, f.t);
+                lemma_ext_val(a3, *a, q, t);
+                assert(facts_ok(a3.ns@, q, fs@));
                 assert((val(a2.ns@, q, f.t) == f.v) == held(a2.ns@, q, t, expected));
                 assert(facts_ok(a2.ns@, q, fs@));
                 if held(a.ns@, q, t, expected) {
