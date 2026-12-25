@@ -719,36 +719,6 @@ pub proof fn lemma_quits_response(
     lemma_quits_send(c, h0, h1, es, em, emitted_after(em, outs_view(o1)), hd, id);
 }
 
-/// The application's body piece, after the response's head (`em(id)` has it), or refused with nothing changed.
-pub proof fn lemma_quits_body(
-    c: SpecConn,
-    h0: SpecH3,
-    h1: SpecH3,
-    es: Option<Streams>,
-    em: spec_fn(u64) -> Seq<u8>,
-    hd: spec_fn(u64) -> Seq<u8>,
-    id: u64,
-    data: Seq<u8>,
-    fin: bool,
-    o1: Seq<Output>,
-    r: Result<(), ()>,
-)
-    requires
-        r is Ok ==> em(id).len() > 0,
-        h3_send_step(h0, h1, id),
-        h3_step_send_body(h0, h1, id, data, fin, Seq::empty(), o1, r),
-        quits_ok(c, h0, es, Seq::empty(), em, hd, None),
-    ensures
-        quits_ok(c, h1, es, Seq::empty(), emitted_after(em, outs_view(o1)), hd, None),
-{
-    h3::api_spec::h3_codes::lemma_added_empty(o1);
-    lemma_emitted_only(em, outs_view(o1), id);
-    if r is Err {
-        lemma_emitted_none(em, outs_view(o1));
-    }
-    lemma_quits_send(c, h0, h1, es, em, emitted_after(em, outs_view(o1)), hd, id);
-}
-
 /// A request stream h3 has the head of delivered something.
 pub proof fn lemma_quits_had(
     c: SpecConn,

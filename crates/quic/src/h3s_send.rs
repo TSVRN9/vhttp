@@ -1326,7 +1326,15 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_send_wf(c0, h0, h1, self.es@, id);
             h3::api_spec::h3_codes::lemma_added_empty(outs@);
             lemma_ans_body(c0, h0, h1, self.es@, self.emitted@, self.heard@, id, data@, fin, outs@, res);
-            crate::h3s_quits::lemma_quits_body(c0, h0, h1, self.es@, self.emitted@, self.heard@, id, data@, fin, outs@, res);
+            // the response's head is written before, so `id` is not silent
+            h3::api_spec::h3_codes::lemma_added_empty(outs@);
+            crate::h3s_ans::lemma_emitted_only(self.emitted@, outs_view(outs@), id);
+            if res is Err {
+                lemma_emitted_none(self.emitted@, outs_view(outs@));
+            }
+            crate::h3s_quits::lemma_quits_send(
+                c0, h0, h1, self.es@, self.emitted@, emitted_after(self.emitted@, outs_view(outs@)), self.heard@, id,
+            );
             if outs@.len() == 0 {
                 lemma_emitted_none(self.emitted@, outs_view(outs@));
             }
