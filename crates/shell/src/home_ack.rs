@@ -11,6 +11,7 @@ use crate::master::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::is_rec;
 use crate::theorem::*;
+use crate::home_wait::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
 #[cfg(verus_keep_ghost)]
@@ -525,6 +526,7 @@ pub proof fn lemma_packet_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     lemma_ackless(e0, e1, xs, now, tp);
     assert(sync(h, cfg, l, b, r.at(e0.steps.len() as int), z, x)) by {
         reveal(sync);
+        lemma_waits_quiet(h, cfg, l, a, y, r.at(e0.steps.len() as int));
         lemma_quiet_rtt(h, cfg, l, a, y, p.frames.len() as int, x);
         assert(b.drop_last() =~= a);
         assert forall|k: PacketKind| #[trigger] r.at(e0.steps.len() as int).la[sp(k)] == top_named(frames_in(h, b), k) by {
@@ -594,6 +596,7 @@ proof fn lemma_packet_mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
     ensures
         e0.steps.len() <= v <= e1.steps.len(),
         mid(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v), path_slot(p), x),
+        lately(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v)),
         forall|w: int| v <= w < e1.steps.len() ==> no_frames((#[trigger] r.steps[w]).act),
 {
     let (q, z) = (y->Opened_p, path_slot(p));
@@ -657,6 +660,7 @@ proof fn lemma_acked_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
         0 <= i <= v <= r.steps.len(),
         sync(h, cfg, l, a, r.at(i), z, x),
         mid(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v), z, x),
+        lately(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v)),
         forall|w: int| i <= w < v ==> rx_step((#[trigger] r.steps[w]).act),
         forall|w: int| i <= w < v ==> ((#[trigger] r.steps[w]).act matches LdAct::Named { k, .. } ==> k == y->Opened_p.kind),
     ensures
@@ -667,6 +671,9 @@ proof fn lemma_acked_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
     lemma_run_mute(r, addrs, i, v);
     lemma_mute_add(h, cfg, l, b, run_acts(r, addrs, i, v), x);
     reveal(sync);
+    lemma_opened_tops(h, a, y, y->Opened_p.kind);
+    lemma_waits_packet(h, cfg, l, a, y, r, i, v);
+    lemma_waits_add(h, cfg, l, b, run_acts(r, addrs, i, v), r.at(v));
     reveal(mid);
     assert forall|k: PacketKind| #[trigger] r.at(v).la[sp(k)] == top_named(frames_in(h, b), k) by {
         lemma_opened_tops(h, a, y, k);

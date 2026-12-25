@@ -18,6 +18,7 @@ use crate::master::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::*;
 use crate::theorem::*;
+use crate::home_wait::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
 #[cfg(verus_keep_ghost)]
@@ -410,6 +411,7 @@ pub proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
         assert(sync(h, cfg, l, a, r.at(0), 0, x)) by {
             reveal(sync);
             assert(frames_in(h, a) =~= Seq::<Fr>::empty());
+            lemma_waits_none(h, cfg, l, r.at(0));
         }
         assert(homebody(h, a, x)) by {
             reveal(homebody);
@@ -466,6 +468,7 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         lemma_mute_add(h, cfg, l, a, ys, x);
         assert(sync(h, cfg, l, a + ys, r.at(i), 0, x)) by {
             reveal(sync);
+            lemma_waits_add(h, cfg, l, a, ys, r.at(i));
         }
         assert((a + ys).drop_last() =~= a);
         assert(hushed(r, i)) by {
@@ -591,6 +594,7 @@ pub proof fn lemma_tick_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, 
     lemma_mute_add(h, cfg, l, a, ys, x);
     assert(b[0] == a[0]);
     reveal(sync);
+    lemma_waits_add(h, cfg, l, a, ys, r.now_state());
 }
 
 } // verus!

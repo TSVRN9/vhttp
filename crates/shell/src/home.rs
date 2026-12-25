@@ -10,6 +10,7 @@ use crate::master::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::is_rec;
 use crate::theorem::*;
+use crate::home_wait::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
 #[cfg(verus_keep_ghost)]
@@ -217,11 +218,13 @@ pub proof fn lemma_home_old(h: Seq<Ev>, a: Seq<Act>, x: Addr, p: Pkt)
 // The round trip and the acts
 // =====================================================================================================================
 
-/// The acts `a` of a life have the round trip to `x`, and in each space the largest packet number acknowledged, that recovery's state `s` has.
+/// The acts `a` of a life have the round trip to `x`, and in each space the largest packet number acknowledged, that recovery's state `s` has; and
+/// no overdue packet goes unnoticed (`waits`).
 #[verifier::opaque]
 pub open spec fn sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, z: PathId, x: Addr) -> bool {
     &&& s.v.rtt[z] == rtt(h, cfg, l, a, x)
     &&& forall|k: PacketKind| #[trigger] s.la[sp(k)] == top_named(frames_in(h, a), k)
+    &&& waits(h, cfg, l, a, s)
 }
 
 /// An act that leaves the round trip alone.
@@ -316,6 +319,12 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         lemma_rest_step(r, i, k);
     }
     reveal(sync);
+    lemma_waits_on(h, cfg, l, a, r, i, i + 1);
+    lemma_step_rec(s, act, t, addrs);
+    assert forall|m: int| 0 <= m < ys.len() implies !((#[trigger] ys[m]) is Opened) by {
+        assert(is_rec(ys[m]));
+    }
+    lemma_waits_add(h, cfg, l, a, ys, t);
     if act is Pump && ys.len() > 0 {
         lemma_pump_sync(h, cfg, l, a, s, act, t, addrs, z, x);
     } else {

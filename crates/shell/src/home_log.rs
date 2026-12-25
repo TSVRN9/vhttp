@@ -16,6 +16,7 @@ use crate::master::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::is_rec;
 use crate::theorem::*;
+use crate::home_wait::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
 #[cfg(verus_keep_ghost)]
@@ -708,6 +709,7 @@ proof fn lemma_idle_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>, ys: Seq
     lemma_mute_add(g.h, g.cfg, g.l, a, ys, g.x);
     assert(sync(g.h, g.cfg, g.l, a + ys, g.r.at(i), g.z(), g.x)) by {
         reveal(sync);
+        lemma_waits_add(g.h, g.cfg, g.l, a, ys, g.r.at(i));
     }
     lemma_slot_addr(g);
     lemma_calm_range(g.h, g.cfg, g.l, a + ys, g.r, i, j, g.addrs, g.z(), g.x);
