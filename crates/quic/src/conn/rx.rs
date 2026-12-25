@@ -2413,13 +2413,18 @@ impl Connection {
             c.phase_spec() is Open ==> Connection::packet_took(b, c, path, p@, true)
                 && Connection::recv_moved(b, c, p.kind, p.pn, crate::payload::frames_elicit(p@.frames))
                 && Connection::recv_others(b, c, p.kind),
-            Connection::packet_in(o, c, p@, true),
             crate::api_spec::path_by::paths_by(o.paths, c.paths, o.hs_path, crate::api_spec::path_by::one_if(p@, true)),
+            Connection::admits(o, p@),
+            b.frames_same(o),
+            c.close_carried(r),
+            c.phase_spec() is Open ==> c.got(b, p.kind, p@.frames),
+            c.records_only(o, true, p.kind, p.pn),
             Connection::marks_one(o, c, path, len, first, p@),
         ensures
             c.took_one(o, path, len, first, p@),
             Connection::one_judged(o, c, path, len, first, p@, if c.phase_spec() is Open { Some(true) } else { None }),
     {
+        Connection::lemma_in_pre(o, b, c, p@, true);
         if c.phase_spec() is Open {
             Connection::lemma_admit_took(o, b, c, path, p@, true);
             Connection::lemma_gate_moved(o, b, c, path, len, p);
@@ -2652,7 +2657,6 @@ impl Connection {
             return None;
         }
         proof {
-            Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true);
             Connection::lemma_one_by(*old(self), *self, e_add + e1, cx, i);
             Connection::lemma_gated_ran(*old(self), b2, *self, path, datagram_len, first, p0, r);
         }
