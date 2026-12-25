@@ -36,3 +36,6 @@ leave `accounts` as strong as it was. Push such a change by itself, with the cla
 - **One word for two questions.** "Which code fits" and "must it end" were one definition, and three SHOULDs became MUSTs. Ask of each use of a definition which one it needs.
 - **A clause proved alone leaves its exceptions out by name** (`close_known`, `may_pass`), each with its row; an `exists` under a `forall` goes in a spec fn of its own.
 - A new conjunct in a step relation breaks the critics that build one step from another (`critic/keys.rs`): run them, they are not callers.
+- **An open arm needs its condition, all the more under an `exists`.** An arm "c is this code (open: why)" is honest for a fixed `c`, and a free witness where the clause says "some code is known" (docs/rca/2026-12-25-open-arm-as-witness.md).
+  Put in the arm what can be proved, and check that the critic's premise can be met.
+- **Say a limit or a parameter by the record at the end of the step** (`few_told`: the connection's own record implies the log's), not by a state in the middle of the call: a middle state under `exists` is tied to nothing.
