@@ -447,7 +447,7 @@ proof fn lemma_unit_risen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecS
 
 /// What a unit sent has numbers above every one named before it.
 #[verifier::spinoff_prover]
-proof fn lemma_risen(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, tx: bool, a: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, x: Addr)
+pub proof fn lemma_risen(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, tx: bool, a: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, x: Addr)
     requires
         sync(h, cfg, l, a, e.now_state(), 0, x),
         r.grew(e),

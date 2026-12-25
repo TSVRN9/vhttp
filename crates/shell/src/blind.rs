@@ -963,7 +963,7 @@ proof fn lemma_blind_came(h: Seq<Ev>, l: Life, m: Life, at: int)
     }
 }
 
-proof fn lemma_blind_came_same(h: Seq<Ev>, l: Life, m: Life, at: int)
+pub proof fn lemma_blind_came_same(h: Seq<Ev>, l: Life, m: Life, at: int)
     requires
         same_life(l, m),
         life_timed(h, l),

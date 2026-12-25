@@ -907,9 +907,56 @@ pub open spec fn decided_once(h: Seq<Ev>, l: Life) -> bool {
     forall|i: int| 0 <= i < l.acts.len() ==> decides_new(h, l.acts.take(i), #[trigger] l.acts[i])
 }
 
+/// The client of `l` stays at the address `x`: every datagram that came for the connection is from there, and no packet opened answers a path
+/// challenge.
+pub open spec fn one_address(h: Seq<Ev>, l: Life, x: Addr) -> bool {
+    &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv && came_for(h, l, at) ==> ev_peer(h[at]) == x
+    &&& forall|i: int| 0 <= i < l.acts.len() ==> match #[trigger] l.acts[i] {
+        Act::Opened { at, p, .. } => ev_peer(h[at]) == x && forall|n: int| 0 <= n < p.frames.len() ==> !((#[trigger] p.frames[n]) is PathResponse),
+        Act::Refused { at, .. } => ev_peer(h[at]) == x,
+        Act::Dropped { .. } => false,
+        _ => true,
+    }
+}
+
+/// From act `i` on the connection of the acts `a` has ended: loss recovery does nothing, and every datagram carries CONNECTION_CLOSE alone.
+pub open spec fn quits(a: Seq<Act>, i: int) -> bool {
+    forall|m: int| i <= m < a.len() ==> match #[trigger] a[m] {
+        Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => false,
+        Act::Sent { ps, .. } => forall|n: int, f: int| 0 <= n < ps.len() && 0 <= f < ps[n].frames.len() ==> #[trigger] ps[n].frames[f] is ConnectionClose,
+        _ => true,
+    }
+}
+
+/// Act `i` of `a`, if it acknowledges a packet, says what the last packet opened does; if it loses one, `lost_ok` allows it, or a probe timeout
+/// expired before and the last packet opened did not acknowledge it; and before a clock is read, a packet opened or a datagram sent all that
+/// the last packet decided is done, unless the connection ends or has ended. `act_ok` asks this and more: rows mm-evict-probes and
+/// mm-rec-acts say what is between.
+pub open spec fn ruled_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int) -> bool {
+    let b = a.take(i);
+    match a[i] {
+        Act::Acked { k, pn } => find_pkt(pkts(h, b), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, b, y) && fated(h, cfg, l, b, y)
+            == Some(false),
+        Act::Lost { k, pn } => lost_ok(h, cfg, l, b, k, pn) || (exists|m: int| 0 <= m < b.len() && (#[trigger] b[m]) is Pto) && (find_pkt(
+            pkts(h, b),
+            k,
+            pn,
+        ) matches Some(y) && y.counts && outstanding(h, cfg, l, b, y) && fated(h, cfg, l, b, y) != Some(false)),
+        Act::Tick { .. } | Act::Opened { .. } | Act::Sent { .. } => settled(h, cfg, l, b) || ending(h, cfg, l, b) || quits(a, i),
+        _ => true,
+    }
+}
+
+/// B7 and B8, in part, of a client that stays at one address.
+#[verifier::opaque]
+pub open spec fn rulings_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|x: Addr| #[trigger] one_address(h, l, x) ==> forall|i: int| 0 <= i < l.acts.len() ==> #[trigger] ruled_right(h, cfg, l, l.acts, i)
+}
+
 /// The conjuncts of `accounts` on loss recovery's acts that are proved, of the server's own whole lives (`woven::whole`).
-pub open spec fn recovery_proved(h: Seq<Ev>, ls: Seq<Life>) -> bool {
-    forall|j: int| 0 <= j < ls.len() ==> decided_once(h, #[trigger] ls[j])
+pub open spec fn recovery_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    &&& forall|j: int| 0 <= j < ls.len() ==> decided_once(h, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> rulings_kept(h, cfg, #[trigger] ls[j])
 }
 
 /// Every datagram sent has its cause.
@@ -941,7 +988,7 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
 /// The connections `ls` account for the whole history, and nothing in it is counted twice.
 pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& accounts_proved(h, cfg, ls)
-    &&& recovery_proved(h, ls)
+    &&& recovery_proved(h, cfg, ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j])
     &&& forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)

@@ -135,7 +135,7 @@ pub open spec fn all_verdicts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     }
 }
 
-proof fn lemma_over_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+pub proof fn lemma_over_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         over(h, cfg, l, a),
     ensures

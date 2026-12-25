@@ -426,7 +426,7 @@ pub proof fn lemma_rec_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServ
             last_dgram(new).packets,
             path_slot(q),
             now,
-        )),
+        ) && new.h3s.conn.ld.grew(old.h3s.conn.ld)),
         p is None && new.h3s.conn.v_phase_spec() is Open ==> sents(new.h3s.conn.ld.steps) == sents(old.h3s.conn.ld.steps),
 {
     hide(conn_step_poll_transmit);

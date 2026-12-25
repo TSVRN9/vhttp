@@ -114,7 +114,7 @@ pub proof fn lemma_flights_put(h: Seq<Ev>, a: Seq<Act>, x: Act)
     }
 }
 
-proof fn lemma_flights_cat(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_flights_cat(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     ensures
         flights(h, a + b) == flights(h, a) + flights(h, b),
     decreases b.len(),
@@ -878,13 +878,13 @@ proof fn lemma_decided_is(h: Seq<Ev>, l: Life)
 
 /// The whole lives of a run keep what is proved of loss recovery's acts.
 #[verifier::spinoff_prover]
-pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
+pub proof fn lemma_decided_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
         accounts_proved(h, cfg, whole(run, units, ls)),
     ensures
-        recovery_proved(h, whole(run, units, ls)),
+        forall|j: int| 0 <= j < ls.len() ==> decided_once(h, #[trigger] whole(run, units, ls)[j]),
 {
     hide(server_ok_run);
     let n = units.len() as int;

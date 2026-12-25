@@ -672,6 +672,33 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
     lemma_proved_is(h, cfg, l, ls);
 }
 
+/// The proved clauses on loss recovery.
+#[verifier::spinoff_prover]
+proof fn lemma_recovery_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+    requires
+        ls.len() == 1 && ls[0] == l,
+        life_ok(h, cfg, l),
+    ensures
+        recovery_proved(h, cfg, ls),
+{
+    assert(decided_once(h, ls[0]) && rulings_kept(h, cfg, ls[0])) by {
+        crate::critic::decided::lemma_life_decided(h, cfg, l);
+        crate::critic::decided::lemma_life_ruled(h, cfg, l);
+    }
+    lemma_recovery_one(h, cfg, ls);
+}
+
+proof fn lemma_recovery_one(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+    requires
+        ls.len() == 1,
+        decided_once(h, ls[0]),
+        rulings_kept(h, cfg, ls[0]),
+    ensures
+        recovery_proved(h, cfg, ls),
+{
+    hide(decided_once);
+}
+
 /// The proved clauses.
 #[verifier::spinoff_prover]
 pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
@@ -684,10 +711,11 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
     ensures
         accounts_proved(h, cfg, ls),
-        recovery_proved(h, ls),
+        recovery_proved(h, cfg, ls),
 {
+    hide(recovery_proved);
     lemma_alone(h, cfg, ls);
-    crate::critic::decided::lemma_life_decided(h, cfg, l);
+    lemma_recovery_is(h, cfg, l, ls);
     crate::critic::numbers::lemma_life_numbers(h, cfg, l);
     crate::critic::room::lemma_life_room(h, cfg, l);
     crate::critic::reads::lemma_life_reads(h, cfg, l);

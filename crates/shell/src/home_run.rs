@@ -543,7 +543,7 @@ pub proof fn lemma_said_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
 // ---- quiet ---------------------------------------------------------------------------------------------------------------
 
 /// The `n`th of the acts `xs`, after `a`, whose frames are `b`'s.
-proof fn lemma_said_rulings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, xs: Seq<Act>, n: int, x: Addr)
+pub proof fn lemma_said_rulings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, xs: Seq<Act>, n: int, x: Addr)
     requires
         rulings(h, cfg, l, x, a),
         frames_in(h, a) == frames_in(h, b),
