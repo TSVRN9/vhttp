@@ -146,7 +146,7 @@ pub open spec fn all_led(s: SpecServer, w: World) -> bool {
     forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> led_ok(w.ls[w.who[c]], s.slots[c].q)
 }
 
-proof fn lemma_rx_len(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
+pub proof fn lemma_rx_len(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
     requires
         slot_told(h, cfg, l, q),
         pkts_told(q),

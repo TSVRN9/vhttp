@@ -961,6 +961,7 @@ pub proof fn lemma_explained_boot(s0: SpecServer, e: Ev, s1: SpecServer)
     requires
         booted(s0),
         observe_ok(s0, e, s1),
+        e matches Ev::Clock { slept, .. } ==> crate::settled::clocked_ok(s0, slept),
     ensures
         explained(s1, seq![s0, s1], seq![Unit::Observe { e }]),
 {
@@ -980,6 +981,7 @@ pub proof fn lemma_unit_preserves_observe(v: SpecServer, run: Seq<SpecServer>, u
     requires
         explained(v, run, units),
         observe_ok(v, e, new),
+        e matches Ev::Clock { slept, .. } ==> crate::settled::clocked_ok(v, slept),
     ensures
         explained(new, run.push(new), units.push(Unit::Observe { e })),
         none_drew(run, units, run.push(new), units.push(Unit::Observe { e })),
