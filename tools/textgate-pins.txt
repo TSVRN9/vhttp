@@ -705,7 +705,6 @@ ask crates/quic/src/conn/cids.rs slice_to_vec
 ask crates/quic/src/conn/cids.rs slice_to_vec
 ask crates/quic/src/conn/cids.rs push
 ask crates/quic/src/conn/getters.rs slice_to_vec
-ask crates/quic/src/conn/helpers.rs slice_to_vec
 ask crates/quic/src/conn/helpers.rs push
 ask crates/quic/src/conn/helpers.rs push
 ask crates/quic/src/conn/mod.rs slice_to_vec
