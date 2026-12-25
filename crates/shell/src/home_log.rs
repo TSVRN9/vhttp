@@ -169,7 +169,7 @@ impl Rx {
 
     /// The history, and the log.
     #[verifier::opaque]
-    pub open spec fn runs(&self) -> bool {
+    pub open spec fn rx_runs(&self) -> bool {
         &&& ld_ok(self.r)
         &&& homed(self.r, self.z())
         &&& unreset(self.r)
@@ -309,7 +309,7 @@ proof fn lemma_skip_plain(g: Rx, k: int, a: Seq<Act>)
 #[verifier::spinoff_prover]
 proof fn lemma_put_plain(g: Rx, k: int, a: Seq<Act>)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.begun(),
         g.plain(k, a),
         g.n0 <= k < g.log.len(),
@@ -328,7 +328,7 @@ proof fn lemma_put_plain(g: Rx, k: int, a: Seq<Act>)
     let b = a.push(y);
     assert(b.drop_last() =~= a);
     assert(home_act(g.h, x, g.x)) by {
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
         reveal(homebody);
     }
     lemma_home_push(g.h, a, y, g.x);
@@ -338,7 +338,7 @@ proof fn lemma_put_plain(g: Rx, k: int, a: Seq<Act>)
     assert(flights(g.h, b) =~= flights(g.h, a));
     assert(pkts(g.h, b) =~= pkts(g.h, a));
     assert(e is Fed ==> e->Fed_rand == tls_rand(g.h, g.rd)) by {
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
     }
     if a.len() > 0 {
         assert(b[0] == a[0]);
@@ -380,7 +380,7 @@ proof fn lemma_between(g: Rx, k: int, e: LdRun)
 #[verifier::spinoff_prover]
 proof fn lemma_cut_prev(g: Rx, k: int, e: LdRun) -> (d: LdRun)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.cut(k + 1, e),
         g.n0 <= k,
     ensures
@@ -434,7 +434,7 @@ proof fn lemma_cut_prev(g: Rx, k: int, e: LdRun) -> (d: LdRun)
 /// The packet of entry `k` brought no PATH_RESPONSE.
 proof fn lemma_got_home(g: Rx, k: int)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.n0 <= k < g.log.len(),
         g.log[k] is Got,
     ensures
@@ -445,7 +445,7 @@ proof fn lemma_got_home(g: Rx, k: int)
     let x = g.all()[g.xs(k).len() as int];
     let p = g.log[k]->Got_p;
     assert(home_act(g.h, x, g.x)) by {
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
         reveal(homebody);
     }
     let xs = of_kind(p.kind, p.frames);
@@ -458,7 +458,7 @@ proof fn lemma_got_home(g: Rx, k: int)
 #[verifier::spinoff_prover]
 proof fn lemma_got_tp(g: Rx, k: int, a: Seq<Act>)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.plain(k, a),
         g.n0 <= k < g.log.len(),
         g.log[k] is Got,
@@ -469,7 +469,7 @@ proof fn lemma_got_tp(g: Rx, k: int, a: Seq<Act>)
     let c = g.log.take(k);
     let s = g.log[k]->Got_seen as int;
     assert(may_follow(g.cfg.chains, g.l.tp, c, g.log[k])) by {
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
         reveal(acts_ok);
     }
     let d = g.log[k]->Got_d;
@@ -481,7 +481,7 @@ proof fn lemma_got_tp(g: Rx, k: int, a: Seq<Act>)
     let ev = answers(c);
     assert(tls(g.h, g.cfg, g.l, a).1 == ev) by {
         reveal(Rx::plain);
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
         assert(tls_fold(g.cfg.chains, g.l.tp, g.log.take(k)).1 == answers(g.log.take(k)));
     }
     lemma_tp_same(c);
@@ -539,7 +539,7 @@ proof fn lemma_answers_got(c: Seq<TlsCall>, s: int, d: Seq<u8>)
 /// Recovery's acts of steps `i` to `j` keep the ledger.
 proof fn lemma_judge_on(g: Rx, a: Seq<Act>, i: int, j: int)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.begun(),
         flights(g.h, a) == flights(g.h, g.b),
         all_judged(g.h, a),
@@ -555,7 +555,7 @@ proof fn lemma_judge_on(g: Rx, a: Seq<Act>, i: int, j: int)
     assert(g.r.steps.take(n) =~= g.r.steps);
     assert(fs.take(fs.len() as int) =~= fs);
     assert(ld_ok(g.r)) by {
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
     }
     assert(sent_by(g.h, a, g.r, j, fs, g.addrs)) by {
         reveal(Rx::begun);
@@ -567,7 +567,7 @@ proof fn lemma_judge_on(g: Rx, a: Seq<Act>, i: int, j: int)
 /// Where the acts stand, in `home_ack`'s words.
 proof fn lemma_stands(g: Rx, k: int, a: Seq<Act>, i: int)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.begun(),
         g.plain(k, a),
         g.level(k, a, i),
@@ -576,7 +576,7 @@ proof fn lemma_stands(g: Rx, k: int, a: Seq<Act>, i: int)
         stands(g.h, a, g.r, i, g.addrs, g.p, g.x),
         slot_addr(g.addrs, g.z()) == g.x,
 {
-    reveal(Rx::runs);
+    reveal(Rx::rx_runs);
     reveal(Rx::begun);
     reveal(Rx::plain);
     reveal(Rx::level);
@@ -605,13 +605,13 @@ proof fn lemma_slot_addr(g: Rx)
 /// Nothing sent since the unit began, the clock is where it was.
 proof fn lemma_clock_same(g: Rx, i: int)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.begun(),
         g.o <= i <= g.r.steps.len(),
     ensures
         g.r.at(i).clock == g.r.at(g.o).clock,
 {
-    reveal(Rx::runs);
+    reveal(Rx::rx_runs);
     reveal(Rx::begun);
     let s = g.r.steps;
     let n = s.len() as int;
@@ -628,7 +628,7 @@ proof fn lemma_clock_same(g: Rx, i: int)
 #[verifier::spinoff_prover]
 proof fn lemma_got_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.begun(),
         g.cut(k, d),
         g.cut(k + 1, e),
@@ -658,7 +658,7 @@ proof fn lemma_got_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>)
     lemma_got_home(g, k);
     assert(g.r.grew(e) && ld_ok(g.r) && homed(g.r, g.z()) && one_addr(g.addrs, g.p, g.x) && homebody(g.h, a, g.x)) by {
         reveal(Rx::cut);
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
         reveal(Rx::plain);
     }
     lemma_grew_trans(d, e, g.r);
@@ -695,7 +695,7 @@ proof fn lemma_got_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>)
 #[verifier::spinoff_prover]
 proof fn lemma_idle_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>, ys: Seq<Act>)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.cut(k + 1, e),
         ld_idle(d, e),
         sync(g.h, g.cfg, g.l, a, g.r.at(d.steps.len() as int), g.z(), g.x),
@@ -708,7 +708,7 @@ proof fn lemma_idle_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>, ys: Seq
 {
     let (i, j) = (d.steps.len() as int, e.steps.len() as int);
     reveal(Rx::cut);
-    reveal(Rx::runs);
+    reveal(Rx::rx_runs);
     lemma_idle_grew(d, e);
     lemma_steps_kept(d, e, g.r);
     assert forall|v: int| i <= v < j implies no_frames((#[trigger] g.r.steps[v]).act) by {
@@ -733,7 +733,7 @@ proof fn lemma_idle_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>, ys: Seq
 #[verifier::spinoff_prover]
 proof fn lemma_entry_count(g: Rx, k: int, d: LdRun, e: LdRun)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.cut(k + 1, e),
         e.grew(d),
         entry_ran(d, e, g.log.take(k), g.log[k], g.now),
@@ -768,7 +768,7 @@ proof fn lemma_entry_count(g: Rx, k: int, d: LdRun, e: LdRun)
 #[verifier::spinoff_prover]
 proof fn lemma_laid_next(g: Rx, k: int, d: LdRun, e: LdRun)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.cut(k, d),
         g.cut(k + 1, e),
         e.grew(d),
@@ -794,7 +794,7 @@ proof fn lemma_laid_next(g: Rx, k: int, d: LdRun, e: LdRun)
     }
     lemma_steps_kept(d, e, g.r);
     assert(0 <= g.o) by {
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
     }
     let (m0, m1) = (marks_in(g.all(), false, c), marks_in(g.all(), false, c + 1));
     lemma_nth_from(s, g.o, i, m0);
@@ -810,7 +810,7 @@ proof fn lemma_laid_next(g: Rx, k: int, d: LdRun, e: LdRun)
 #[verifier::spinoff_prover]
 proof fn lemma_first_timely(g: Rx, e: LdRun)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.begun(),
         ld_idle(g.m, e),
         g.r.grew(e),
@@ -825,7 +825,7 @@ proof fn lemma_first_timely(g: Rx, e: LdRun)
         assert(no_frames(e.steps[v].act));
     }
     assert(0 <= o <= m.steps.len() && ld_ok(g.r) && g.r.grew(m) && lossless(m, o)) by {
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
     }
     lemma_grew_refl(m);
     lemma_steps_kept(m, m, g.r);
@@ -844,7 +844,7 @@ proof fn lemma_first_timely(g: Rx, e: LdRun)
 #[verifier::spinoff_prover]
 proof fn lemma_level_first(g: Rx, e: LdRun)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.begun(),
         g.cut(g.n0 as int, e),
     ensures
@@ -860,11 +860,11 @@ proof fn lemma_level_first(g: Rx, e: LdRun)
     lemma_idle_grew(g.m, e);
     lemma_steps_kept(g.m, e, g.r);
     assert(ld_ok(g.r) && homed(g.r, g.z()) && 0 <= o <= g.m.steps.len() <= j && one_addr(g.addrs, g.p, g.x)) by {
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
     }
     assert forall|v: int| o <= v < j implies !((#[trigger] s[v]).act is Named) && !(s[v].act is Sample) && !(s[v].act is Reset)
         && !(s[v].act is Acked) by {
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
         reveal(unreset);
         if v >= g.m.steps.len() {
             reveal(ld_idle);
@@ -912,7 +912,7 @@ proof fn lemma_level_first(g: Rx, e: LdRun)
 #[verifier::spinoff_prover]
 pub proof fn lemma_level(g: Rx, k: int, e: LdRun)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.begun(),
         g.cut(k, e),
     ensures
@@ -939,7 +939,7 @@ pub proof fn lemma_level(g: Rx, k: int, e: LdRun)
 #[verifier::spinoff_prover]
 proof fn lemma_level_skip(g: Rx, k: int, d: LdRun, e: LdRun)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.begun(),
         g.cut(k, d),
         g.cut(k + 1, e),
@@ -973,7 +973,7 @@ proof fn lemma_level_skip(g: Rx, k: int, d: LdRun, e: LdRun)
 #[verifier::spinoff_prover]
 proof fn lemma_level_kept(g: Rx, k: int, d: LdRun, e: LdRun)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.begun(),
         g.cut(k, d),
         g.cut(k + 1, e),
@@ -1015,7 +1015,7 @@ proof fn lemma_level_kept(g: Rx, k: int, d: LdRun, e: LdRun)
     }
     lemma_judged_put(g.h, a, x);
     assert(0 <= g.o) by {
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
     }
     assert(flights(g.h, b) == flights(g.h, g.b)) by {
         reveal(Rx::plain);
@@ -1030,7 +1030,7 @@ proof fn lemma_level_kept(g: Rx, k: int, d: LdRun, e: LdRun)
 #[verifier::spinoff_prover]
 pub proof fn lemma_unit_level(g: Rx)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.begun(),
         log_ran(g.m, g.r, g.log, g.n0, g.now),
     ensures
@@ -1046,14 +1046,14 @@ pub proof fn lemma_unit_level(g: Rx)
     assert(g.log.take(n) =~= g.log);
     lemma_grew_refl(g.r);
     assert(g.cut(n, g.r)) by {
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
         reveal(Rx::cut);
     }
     lemma_level(g, n, g.r);
     let a = g.laid(n);
     let c = g.all().len() as int;
     assert(0 <= g.o <= len) by {
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
     }
     assert(sync(g.h, g.cfg, g.l, a, g.r.at(len), g.z(), g.x) && nameds(g.r.steps.take(len)) == nameds(g.r.steps.take(g.o)) + marks_in(
         g.all(),

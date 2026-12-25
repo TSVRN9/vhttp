@@ -171,7 +171,7 @@ pub proof fn lemma_slot_zero()
 #[verifier::spinoff_prover]
 proof fn lemma_rx_slot(g: Rx, s: SpecSlot)
     requires
-        g.runs(),
+        g.rx_runs(),
         g.begun(),
         log_ran(g.m, g.r, g.log, g.n0, g.now),
         g.p == 0,
@@ -185,7 +185,7 @@ proof fn lemma_rx_slot(g: Rx, s: SpecSlot)
     lemma_unit_level(g);
     lemma_slot_zero();
     assert(one_addr(g.addrs, 0, g.x) && unreset(g.r)) by {
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
     }
     reveal(home_slot);
 }
@@ -287,7 +287,7 @@ pub proof fn lemma_heard_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
     lemma_grew_trans(e, m, r);
     lemma_slot_zero();
     lemma_steps_kept(e, m, r);
-    assert(g.runs()) by {
+    assert(g.rx_runs()) by {
         lemma_runs_tls(g, q.tls);
         assert(ld_ok(r)) by {
             reveal(starts_at);
@@ -299,7 +299,7 @@ pub proof fn lemma_heard_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
             reveal(calm);
             assert(r.steps[v] == m.steps[v]);
         }
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
     }
     assert(g.begun()) by {
         lemma_begun_sents(h, e, r, a, xs, n.addrs);
@@ -402,13 +402,13 @@ pub proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
     }
     lemma_ran_unreset(o, r, q.log, 1, t);
     lemma_slot_zero();
-    assert(g.runs()) by {
+    assert(g.rx_runs()) by {
         lemma_runs_tls(g, q.tls);
         assert(ld_ok(r)) by {
             reveal(starts_at);
         }
         lemma_lossless_none(o, 0);
-        reveal(Rx::runs);
+        reveal(Rx::rx_runs);
     }
     assert(r.first == 0) by {
         reveal(homed);

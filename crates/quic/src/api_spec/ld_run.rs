@@ -594,14 +594,6 @@ pub open spec fn ld_marked(o: LdRun, n: LdRun) -> bool {
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> (#[trigger] n.steps[i]).act is Limited && i == n.steps.len() - 1
 }
 
-pub broadcast proof fn lemma_marked_refl(o: LdRun)
-    ensures
-        #[trigger] ld_marked(o, o),
-{
-    reveal(ld_marked);
-    lemma_grew_refl(o);
-}
-
 /// A poll that sent a datagram marks nothing.
 pub proof fn lemma_polled_some(o: LdRun, n: LdRun, mad: u64, none: bool)
     requires
@@ -809,7 +801,6 @@ pub broadcast group group_ld_grew {
     lemma_dry_sent,
     lemma_quiet_refl,
     lemma_quiet_chain,
-    lemma_marked_refl,
 }
 
 pub proof fn lemma_grew_trans(a: LdRun, b: LdRun, c: LdRun)

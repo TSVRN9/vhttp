@@ -18,7 +18,7 @@ use quic::api_spec::ld_last::*;
 use quic::api_spec::ld_run::ld_ok;
 use quic::api_spec::ld_run::{LdRun, LdState};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_told::{told, top};
+use quic::api_spec::ld_told::{ack_told, top};
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::sp;
 use quic::api::recovery::AckTp;
@@ -184,7 +184,7 @@ pub proof fn lemma_lately_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>,
         0 <= n < o->Opened_p.frames.len(),
         o->Opened_p.frames[n] == SpecFrame::Ack(x),
         ld_ok(a) && ld_ok(b),
-        told(a.now_state(), b.now_state(), o->Opened_p.kind, x, t, tp, w),
+        ack_told(a.now_state(), b.now_state(), o->Opened_p.kind, x, t, tp, w),
         news(h, cfg, l, q, o, n) ==> acks_new(a.now_state(), o->Opened_p.kind, x),
         top_after(h, q, o, n + 1) == Some(top(a.now_state().la[sp(o->Opened_p.kind)], x.largest)),
     ensures

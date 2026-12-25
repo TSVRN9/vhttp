@@ -2352,7 +2352,7 @@ impl Connection {
         let a = self.paths.active_spec();
         assert(self.paths.ids().contains(a));
         if exists|i: int| 0 <= i < 3 && !#[trigger] self.ld_env().blocked[i] {
-            self.paths.lemma_room(a);
+            self.paths.lemma_room_of(a);
             assert(self.view_spec().paths.paths.has(a));
         }
     }

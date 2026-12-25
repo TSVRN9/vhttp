@@ -193,14 +193,14 @@ proof fn lemma_rtt_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
         mid(h, cfg, l, q, o, n, s, z, to),
         0 <= n < o->Opened_p.frames.len(),
         o->Opened_p.frames[n] == SpecFrame::Ack(a),
-        told(s, t, o->Opened_p.kind, a, now, tp, w),
+        ack_told(s, t, o->Opened_p.kind, a, now, tp, w),
     ensures
         t.v.rtt[z] == rtt_acked(h, cfg, l, q, o, n + 1, to),
         alone(t, z),
 {
     lemma_news(h, cfg, l, q, o, n, s, z, to, a);
     reveal(mid);
-    reveal(told);
+    reveal(ack_told);
     let (k, xs) = (o->Opened_p.kind, pkts(h, q));
     let fl = s.fl[sp(k)];
     lemma_find(xs, k, a.largest);
@@ -238,7 +238,7 @@ proof fn lemma_rtt_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
 proof fn lemma_aloft_step(xs: Seq<Pkt>, k: PacketKind, s: LdState, t: LdState, z: PathId, w: PathId, a: SpecAck, now: u64, tp: AckTp, was: spec_fn(Pkt) -> bool, is: spec_fn(Pkt) -> bool, la: u64, d: u64)
     requires
         aloft_all(xs, k, s, z, was),
-        told(s, t, k, a, now, tp, w),
+        ack_told(s, t, k, a, now, tp, w),
         s.v.cc.contains_key(z),
         la == top(s.la[sp(k)], a.largest),
         acks_new(s, k, a) ==> d == loss_delay_spec(t.v.rtt[w]),
@@ -248,7 +248,7 @@ proof fn lemma_aloft_step(xs: Seq<Pkt>, k: PacketKind, s: LdState, t: LdState, z
     ensures
         aloft_all(xs, k, t, z, is),
 {
-    reveal(told);
+    reveal(ack_told);
     let (f, g) = (s.fl[sp(k)], t.fl[sp(k)]);
     assert forall|y: int| 0 <= y < g.len() implies #[trigger] of_pkt(xs, k, t, z, y) by {
         assert(has(f, g[y]));
@@ -290,7 +290,7 @@ proof fn lemma_mid_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act
         mid(h, cfg, l, q, o, n, s, z, to),
         0 <= n < o->Opened_p.frames.len(),
         o->Opened_p.frames[n] == SpecFrame::Ack(a),
-        told(s, t, o->Opened_p.kind, a, now, tp, w),
+        ack_told(s, t, o->Opened_p.kind, a, now, tp, w),
     ensures
         mid(h, cfg, l, q, o, n + 1, t, z, to),
         t.clock == s.clock,
@@ -307,7 +307,7 @@ proof fn lemma_mid_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act
         reveal(mid);
     }
     assert(t.la[sp(k)] == Some(la) && t.clock == s.clock && (acks_new(s, k, a) ==> t.v.rtt.contains_key(w))) by {
-        reveal(told);
+        reveal(ack_told);
     }
     assert forall|i: int| 0 <= i < xs.len() && (#[trigger] xs[i]).k == k && xs[i].counts implies is(xs[i]) == (was(xs[i]) && !(ack_contains(
         a, xs[i].pn) || acks_new(s, k, a) && overtaken(xs[i], Some(la), now, d))) by {
@@ -401,12 +401,12 @@ proof fn lemma_next_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
     lemma_news(h, cfg, l, q, o, n - 1, a.now_state(), z, to, x);
     assert(top_after(h, q, o, n) == Some(top(a.now_state().la[sp(k)], x.largest))) by {
         reveal(mid);
-        reveal(told);
+        reveal(ack_told);
     }
     lemma_lately_ack(h, cfg, l, q, o, n - 1, a, b, x, t, tp, w);
     lemma_ruled(a, b, k, x, t, tp);
     assert(unspent(b.now_state(), k)) by {
-        reveal(told);
+        reveal(ack_told);
     }
     lemma_doomed_ack(h, cfg, l, q, o, n - 1, m, a, b, z, to, x);
     lemma_idle_grew(m, a);

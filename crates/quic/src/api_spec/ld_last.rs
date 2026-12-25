@@ -456,7 +456,7 @@ pub proof fn lemma_past_on(r: LdRun, i: int, j: int, k: PacketKind, m: u64)
 /// An ACK frame that is news sets the loss time by all named so far.
 pub proof fn lemma_past_told(s: LdState, n: LdState, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, q: PathId)
     requires
-        told(s, n, k, a, t, tp, q),
+        ack_told(s, n, k, a, t, tp, q),
         acks_new(s, k, a),
         sized(s) && sized(n),
         in_order(n.fl[sp(k)]),
@@ -464,7 +464,7 @@ pub proof fn lemma_past_told(s: LdState, n: LdState, k: PacketKind, a: SpecAck, 
     ensures
         past(n, k, top(s.la[sp(k)], a.largest)),
 {
-    reveal(told);
+    reveal(ack_told);
     let f = n.fl[sp(k)];
     assert forall|x: int| n.v.loss_time[sp(k)] is None && 0 <= x < f.len() implies top(s.la[sp(k)], a.largest) <= (#[trigger] f[x]).pn by {
         assert(f[0].pn <= f[x].pn);
@@ -509,7 +509,7 @@ pub proof fn lemma_named_sent(r: LdRun, i: int, k: PacketKind)
 pub proof fn lemma_past_ran(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, q: PathId)
     requires
         ld_ok(o) && ld_ok(n),
-        told(o.now_state(), n.now_state(), k, a, t, tp, q),
+        ack_told(o.now_state(), n.now_state(), k, a, t, tp, q),
         acks_new(o.now_state(), k, a),
     ensures
         past(n.now_state(), k, top(o.now_state().la[sp(k)], a.largest)),
@@ -520,7 +520,7 @@ pub proof fn lemma_past_ran(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, t: u6
     lemma_flight(n, j, k);
     lemma_named_sent(n, j, k);
     assert(n.now_state().la[sp(k)] == Some(top(o.now_state().la[sp(k)], a.largest))) by {
-        reveal(told);
+        reveal(ack_told);
     }
     lemma_past_told(o.now_state(), n.now_state(), k, a, t, tp, q);
 }

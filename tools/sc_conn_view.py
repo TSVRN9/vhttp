@@ -316,12 +316,12 @@ REC_STEP['on_timeout'] += ['conn_ld_timed(old, new)']
 ENDED_STEP = {_op: ['conn_rx_ended(old, new)'] for _op in REC_STEP if _op != 'on_timeout'}
 ENDED_STEP['poll_transmit'] = ['conn_tx_ended(old, new)']
 ENDED_STEP['on_timeout'] = ['conn_ended_less(old, new)']
-REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new)']
+REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new, r is None)']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
 PATHS_STEP = {
     'accept': ['conn_accept_paths(r, path)', 'conn_accept_chals(r)', 'conn_accept_tp(r, first.dcid, local_tp)', 'conn_accept_ld(r, path, now)',
                'conn_accept_rx(r, path)'],
-    'on_datagram': ['conn_paths_within(old, new, path)', 'conn_chals_drawn(old, new, rand)', 'conn_spin_by(old, new, rand_spin(rand))', 'conn_moved_asked(old, new)'],
+    'on_datagram': ['conn_paths_within(old, new, path)', 'conn_paths_fresh(old, new)', 'conn_chals_drawn(old, new, rand)', 'conn_spin_by(old, new, rand_spin(rand))', 'conn_moved_asked(old, new)'],
     'on_timeout': ['conn_paths_kept(old, new)', 'conn_paths_timed(old, new)'],
     'on_handshake_complete': ['conn_spin_by(old, new, rand_spin(rand))'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_paths_sent(old, new, r)', 'conn_sent_held(old, r)',

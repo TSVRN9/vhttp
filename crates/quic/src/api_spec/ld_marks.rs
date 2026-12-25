@@ -112,13 +112,13 @@ pub proof fn lemma_flag_back(r: LdRun, i: int, j: int, q: PathId)
         lemma_step_at(r, j - 1);
         super::ld_fate::lemma_fit(r, j - 1);
         assert(!(r.steps[j - 1].act is Limited));
-        lemma_flag_step(r.at(j - 1), r.steps[j - 1].act, r.at(j), q);
+        lemma_flagged_step(r.at(j - 1), r.steps[j - 1].act, r.at(j), q);
         lemma_flag_back(r, i, j - 1, q);
     }
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_flag_step(a: LdState, act: LdAct, b: LdState, q: PathId)
+proof fn lemma_flagged_step(a: LdState, act: LdAct, b: LdState, q: PathId)
     requires
         ld_step(a, act, b),
         rec_inv(a.v),
@@ -171,19 +171,6 @@ proof fn lemma_burst_step(a: LdState, act: LdAct, b: LdState)
             _ => 0,
         },
 {
-}
-
-pub proof fn lemma_unsent_bytes(r: LdRun, i: int, j: int)
-    requires
-        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Sent),
-    ensures
-        sent_bytes(r, i, j) == 0,
-    decreases j - i,
-{
-    if !(j <= i || j <= 0 || j > r.steps.len()) {
-        lemma_unsent_bytes(r, i, j - 1);
-        assert(!(r.steps[j - 1].act is Sent));
-    }
 }
 
 /// A new burst allowance is among the steps of `n` from the `i`th on.
@@ -255,24 +242,6 @@ pub proof fn lemma_renewed_sent(n: LdRun, i: int)
     lemma_sent_rec(n, i, v + 1);
     lemma_sent_rec(n, v + 1, z);
     lemma_sent_rec(n, i, z);
-}
-
-/// With one, and nothing sent, nothing of the burst is counted.
-pub proof fn lemma_renewed_zero(n: LdRun, i: int)
-    requires
-        ld_ok(n),
-        0 <= i,
-        renewed(n, i),
-        forall|v: int| i <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Sent),
-    ensures
-        n.now_state().v.burst_sent == 0,
-{
-    reveal(renewed);
-    let z = n.steps.len() as int;
-    let v = choose|v: int| i <= v < n.steps.len() && (#[trigger] n.steps[v]).act is Burst;
-    lemma_step_at(n, v);
-    lemma_burst_sum(n, v + 1, z);
-    lemma_unsent_bytes(n, v + 1, z);
 }
 
 /// One event takes the history on.

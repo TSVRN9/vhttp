@@ -48,7 +48,7 @@ pub open spec fn leaves(s: LdState, n: LdState, k: PacketKind, a: SpecAck, t: u6
 
 /// The ACK frame `a` of space `k` taken at `t`, with path `q` active, led from the state `s` to `n`.
 #[verifier::opaque]
-pub open spec fn told(s: LdState, n: LdState, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, q: PathId) -> bool {
+pub open spec fn ack_told(s: LdState, n: LdState, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, q: PathId) -> bool {
     let (i, w) = (sp(k), acks_new(s, k, a));
     &&& n.la == s.la.update(i, Some(top(s.la[i], a.largest)))
     &&& n.next == s.next && n.clock == s.clock
@@ -200,9 +200,9 @@ proof fn lemma_told_still(s: LdState, b: LdState, n: LdState, k: PacketKind, a: 
         ranged(b, n, k, a),
         !acks_new(s, k, a),
     ensures
-        told(s, n, k, a, t, tp, q),
+        ack_told(s, n, k, a, t, tp, q),
 {
-    reveal(told);
+    reveal(ack_told);
     assert(n.v.loss_time == s.v.loss_time);
 }
 
@@ -220,9 +220,9 @@ proof fn lemma_told_moved(s: LdState, b: LdState, m: LdState, c: LdState, d: LdS
         ld_step(e, LdAct::LossTime { k, q }, n),
         forall|y: int| 0 <= y < n.fl[sp(k)].len() ==> !ack_contains(a, (#[trigger] n.fl[sp(k)][y]).pn),
     ensures
-        told(s, n, k, a, t, tp, q),
+        ack_told(s, n, k, a, t, tp, q),
 {
-    reveal(told);
+    reveal(ack_told);
     let i = sp(k);
     let (f, g) = (m.fl[i], n.fl[i]);
     let la = top(s.la[i], a.largest);
@@ -261,7 +261,7 @@ pub proof fn lemma_told(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, t: u64, t
     ensures
         ld_ok(n),
         n.grew(o),
-        told(o.now_state(), n.now_state(), k, a, t, tp, q),
+        ack_told(o.now_state(), n.now_state(), k, a, t, tp, q),
 {
     reveal(ld_ack);
     reveal(ld_ran);
@@ -315,7 +315,7 @@ proof fn lemma_tail(n: LdRun, s: LdState, b: LdState, cut: int, k: PacketKind, a
             n.steps, n.steps.len() - 4, k, a, t, tp, sent_as(s.fl[sp(k)][x])),
         forall|y: int| 0 <= y < n.now_state().fl[sp(k)].len() ==> !ack_contains(a, (#[trigger] n.now_state().fl[sp(k)][y]).pn),
     ensures
-        told(s, n.now_state(), k, a, t, tp, q),
+        ack_told(s, n.now_state(), k, a, t, tp, q),
 {
     let z = n.steps.len() as int;
     let (m, c, d, e) = (n.at(cut), n.at(z - 3), n.at(z - 2), n.at(z - 1));

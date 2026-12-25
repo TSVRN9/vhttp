@@ -2298,7 +2298,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         conn_hist_sent(old.view_spec(), new.view_spec(), ISet::empty(), None, frame_set(new.view_spec().v_polled())),
         frames_held(new.view_spec().v_streams_view(), new.view_spec().v_polled()),
         conn_credits_sent(old.view_spec(), new.view_spec()),
-        conn_ld_sent(old.view_spec(), new.view_spec(), r is None),
+        conn_ld_sent(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None } is None),
         conn_tx_ended(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
         conn_chals_sent(old.view_spec(), match r { Some(d) => Some(d@), None => None }),

@@ -1434,7 +1434,7 @@ impl Paths {
     }
 
     /// A path that is validated or has a budget has room by its history (§8.1).
-    pub proof fn lemma_room(&self, id: PathId)
+    pub proof fn lemma_room_of(&self, id: PathId)
         requires
             self.wf(),
             self.has(id),
