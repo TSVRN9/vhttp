@@ -197,9 +197,10 @@ impl Connection {
         &&& c.od_add == o.od_add
     }
 
-    /// N7 (COORD-R3): from `o`, the paths held grow by at most `p` (a datagram's own path, `ensure_path`).
+    /// N7 (COORD-R3): from `o`, the paths held grow by at most `p` (a datagram's own path, `ensure_path`), and none goes.
     pub(super) open(super) spec fn paths_within(o: Connection, c: Connection, p: PathId) -> bool {
-        forall|q: PathId| #[trigger] c.paths.has(q) ==> o.paths.has(q) || q == p
+        &&& forall|q: PathId| #[trigger] c.paths.has(q) ==> o.paths.has(q) || q == p
+        &&& forall|q: PathId| #[trigger] o.paths.has(q) ==> c.paths.has(q)
     }
 
     /// `paths_within` past a step that kept the path ids.
@@ -211,6 +212,9 @@ impl Connection {
             Connection::paths_within(a, c, p),
     {
         assert forall|q: PathId| #[trigger] c.paths.has(q) implies a.paths.has(q) || q == p by {
+            assert(b.paths.has(q));
+        }
+        assert forall|q: PathId| #[trigger] a.paths.has(q) implies c.paths.has(q) by {
             assert(b.paths.has(q));
         }
     }
