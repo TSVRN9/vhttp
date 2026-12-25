@@ -1,6 +1,6 @@
-//! Persistent congestion is shown when it is counted (`master::lasts`; RFC 9002 §7.6; master clause B7), of the whole lives of a run whose client
+//! Persistent congestion is shown when it is counted (`master::lasts_anew`; RFC 9002 §7.6; master clause B7), of the whole lives of a run whose client
 //! stays: the acts before a `Persist` acknowledged and lost what its connection's steps did (`linked`), and `ld_persist::theorem_persistent` finds
-//! the two packets among the steps (`lemma_shown`).
+//! the two packets among the steps (`lemma_shown`), of a batch that no earlier `Persist` had begun (`ld_anew::theorem_batch_unbroken`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -31,7 +31,9 @@ use quic::api_spec::ld_fence::{acked, acks_at};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_floor::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_fold::{takes as pumps, waiting, Fate};
+use quic::api_spec::ld_fold::{detected, taken, takes, takes as pumps, theorem_declared_in_order, waiting, Fate};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_anew::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_order::*;
 #[cfg(verus_keep_ghost)]
@@ -102,22 +104,22 @@ verus! {
 
 /// The acts `a` acknowledged only what the first `i` steps did, and lost all that those did.
 #[verifier::opaque]
-pub open spec fn linked(a: Seq<Act>, r: LdRun, i: int) -> bool {
+pub open spec fn known(a: Seq<Act>, r: LdRun, i: int) -> bool {
     &&& forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) ==> acked(r, i, k).contains(pn)
     &&& forall|u: int, k: PacketKind, y: int| 0 <= u < i && #[trigger] loses_at(r, u, k, y) ==> is_lost(a, k, r.at(u).fl[sp(k)][y].pn)
 }
 
 /// Packet `y` of those in flight in `k` before step `i`, acknowledged or lost by that step, is so by the step's acts.
 #[verifier::spinoff_prover]
-proof fn lemma_linked_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+proof fn lemma_known_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),
-        linked(a, r, i),
+        known(a, r, i),
     ensures
-        linked(a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1),
+        known(a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1),
 {
-    reveal(linked);
+    reveal(known);
     let (s, act, t) = (r.at(i), r.steps[i].act, r.steps[i].to);
     let ys = step_acts(s, act, t, m);
     let b = a + ys;
@@ -169,14 +171,14 @@ proof fn lemma_only_acked(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Add
 }
 
 /// Acts that acknowledge and lose nothing.
-proof fn lemma_linked_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
+proof fn lemma_known_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
     requires
-        linked(a, r, i),
+        known(a, r, i),
         forall|n: int| 0 <= n < ys.len() ==> !((#[trigger] ys[n]) is Acked),
     ensures
-        linked(a + ys, r, i),
+        known(a + ys, r, i),
 {
-    reveal(linked);
+    reveal(known);
     let b = a + ys;
     assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(b, k, pn) implies acked(r, i, k).contains(pn) by {
         let n = choose|n: int| 0 <= n < b.len() && ((#[trigger] b[n]) matches Act::Acked { k: k2, pn: p, .. } && k2 == k && p == pn);
@@ -195,6 +197,294 @@ proof fn lemma_linked_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
     }
 }
 
+/// Step `v` took a batch's last packet, and what the acts counted before their `n`th was taken by then.
+pub open spec fn shown_by(a: Seq<Act>, r: LdRun, n: int, v: int) -> bool {
+    &&& ends_batch(r, v)
+    &&& forall|k: PacketKind, pn: u64| #[trigger] is_counted(a.take(n), k, pn) ==> drawn(r, v + 1, k, pn)
+}
+
+/// The packets of the batch begun are counted, only what the first `i` steps took is, and each persistent congestion is of a batch that one of
+/// them ended.
+#[verifier::opaque]
+pub open spec fn tallied(a: Seq<Act>, r: LdRun, i: int) -> bool {
+    &&& begun_counted(a, r.at(i).v)
+    &&& forall|k: PacketKind, pn: u64| #[trigger] is_counted(a, k, pn) ==> drawn(r, i, k, pn)
+    &&& forall|n: int| 0 <= n < a.len() && (#[trigger] a[n]) is Persist ==> exists|v: int| v < i && #[trigger] shown_by(a, r, n, v)
+}
+
+pub open spec fn begun_counted(a: Seq<Act>, v: SpecRecovery) -> bool {
+    let b = v.backlog[0];
+    v.backlog.len() > 0 && b.gen == v.space_gen[b.space as int] ==> forall|y: int| 0 <= y < b.next ==> is_counted(a, space_kind(b.space), (#[trigger] b.records[y]).pn)
+}
+
+/// The acts and the steps decided alike, and the controller took the same packets.
+#[verifier::opaque]
+pub open spec fn linked(a: Seq<Act>, r: LdRun, i: int) -> bool {
+    known(a, r, i) && tallied(a, r, i)
+}
+
+/// What is counted stays so, and only a `Counted` counts.
+proof fn lemma_counted_cat(a: Seq<Act>, ys: Seq<Act>)
+    ensures
+        forall|k: PacketKind, pn: u64| #[trigger] is_counted(a, k, pn) ==> is_counted(a + ys, k, pn),
+        forall|k: PacketKind, pn: u64| #[trigger] is_counted(a + ys, k, pn) ==> is_counted(a, k, pn) || is_counted(ys, k, pn),
+{
+    let b = a + ys;
+    assert forall|k: PacketKind, pn: u64| #[trigger] is_counted(a, k, pn) implies is_counted(b, k, pn) by {
+        let n = choose|n: int| 0 <= n < a.len() && ((#[trigger] a[n]) matches Act::Counted { k: k2, pn: p, .. } && k2 == k && p == pn);
+        assert(b[n] == a[n]);
+    }
+    assert forall|k: PacketKind, pn: u64| #[trigger] is_counted(b, k, pn) implies is_counted(a, k, pn) || is_counted(ys, k, pn) by {
+        let n = choose|n: int| 0 <= n < b.len() && ((#[trigger] b[n]) matches Act::Counted { k: k2, pn: p, .. } && k2 == k && p == pn);
+        if n < a.len() {
+            assert(b[n] == a[n]);
+        } else {
+            assert(b[n] == ys[n - a.len()]);
+        }
+    }
+}
+
+proof fn lemma_drawn_grows(r: LdRun, i: int, j: int)
+    requires
+        0 <= i <= j,
+    ensures
+        forall|k: PacketKind, pn: u64| #[trigger] drawn(r, i, k, pn) ==> drawn(r, j, k, pn),
+{
+    lemma_taken_grows(r, i, j);
+    assert forall|k: PacketKind, pn: u64| #[trigger] drawn(r, i, k, pn) implies drawn(r, j, k, pn) by {
+        let x = choose|x: int| 0 <= x < taken(r, i).len() && (#[trigger] taken(r, i)[x]).space == sp(k) && taken(r, i)[x].r.pn == pn;
+        assert(taken(r, j)[x] == taken(r, i)[x]);
+    }
+}
+
+/// Each persistent congestion of the acts `a` stays that of a batch ended, with the acts `ys` after them.
+proof fn lemma_shown_cat(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, n: int)
+    requires
+        tallied(a, r, i),
+        0 <= n < a.len(),
+        a[n] is Persist,
+    ensures
+        exists|v: int| v < i && #[trigger] shown_by(a + ys, r, n, v),
+{
+    reveal(tallied);
+    let v = choose|v: int| v < i && #[trigger] shown_by(a, r, n, v);
+    assert((a + ys).take(n) =~= a.take(n));
+    assert(shown_by(a + ys, r, n, v));
+}
+
+/// Acts that neither count nor show persistent congestion.
+proof fn lemma_tallied_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
+    requires
+        tallied(a, r, i),
+        forall|n: int| 0 <= n < ys.len() ==> !((#[trigger] ys[n]) is Counted || ys[n] is Persist),
+    ensures
+        tallied(a + ys, r, i),
+{
+    lemma_counted_cat(a, ys);
+    assert forall|n: int| 0 <= n < (a + ys).len() && (#[trigger] (a + ys)[n]) is Persist implies exists|v: int| v < i && #[trigger] shown_by(a + ys, r, n, v) by {
+        if n < a.len() {
+            assert(a[n] == (a + ys)[n]);
+            lemma_shown_cat(a, ys, r, i, n);
+        } else {
+            assert((a + ys)[n] == ys[n - a.len()]);
+        }
+    }
+    reveal(tallied);
+}
+
+/// The controller takes a packet whose keys are still there: it is counted, and the persistent congestion, if any, is of the batch it ends.
+#[verifier::spinoff_prover]
+proof fn lemma_tallied_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        tallied(a, r, i),
+    ensures
+        tallied(a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1),
+{
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.steps[i].to);
+    let ys = step_acts(s, act, t, m);
+    let b = a + ys;
+    lemma_at(r, i);
+    lemma_fit(r, i);
+    lemma_front_moves(r, i);
+    lemma_counted_cat(a, ys);
+    lemma_drawn_grows(r, i, i + 1);
+    let live_front = takes(s, act).len() > 0 && s.v.backlog[0].gen == s.v.space_gen[s.v.backlog[0].space as int];
+    if live_front {
+        let c = s.v.backlog[0];
+        let f = c.records[c.next as int];
+        let k = space_kind(c.space);
+        lemma_taken_act(s, act, t, m);
+        assert(taken(r, i + 1)[taken(r, i).len() as int] == fate_of(c, c.next as int));
+        assert(drawn(r, i + 1, k, f.pn));
+        assert(ys[0] == b[a.len() as int]);
+        assert(is_counted(b, k, f.pn));
+        assert(begun_counted(b, r.at(i + 1).v)) by {
+            reveal(tallied);
+        }
+        assert forall|k2: PacketKind, pn: u64| #[trigger] is_counted(b, k2, pn) implies drawn(r, i + 1, k2, pn) by {
+            reveal(tallied);
+            if !is_counted(a, k2, pn) {
+                let n = choose|n: int| 0 <= n < ys.len() && ((#[trigger] ys[n]) matches Act::Counted { k: k3, pn: p, .. } && k3 == k2 && p == pn);
+                assert(n == 0);
+            }
+        }
+        assert forall|n: int| 0 <= n < b.len() && (#[trigger] b[n]) is Persist implies exists|v: int| v < i + 1 && #[trigger] shown_by(b, r, n, v) by {
+            if n < a.len() {
+                assert(a[n] == b[n]);
+                lemma_shown_cat(a, ys, r, i, n);
+            } else {
+                assert(b[n] == ys[n - a.len()]);
+                assert(ends_batch(r, i));
+                assert forall|k2: PacketKind, pn: u64| #[trigger] is_counted(b.take(n), k2, pn) implies drawn(r, i + 1, k2, pn) by {
+                    lemma_counted_cat(b.take(n), b.skip(n));
+                    assert(b.take(n) + b.skip(n) =~= b);
+                    assert(is_counted(b, k2, pn));
+                }
+                assert(shown_by(b, r, n, i));
+            }
+        }
+        reveal(tallied);
+    } else {
+        lemma_untaken_acts(s, act, t, m);
+        lemma_tallied_more(a, ys, r, i);
+        assert(begun_counted(b, r.at(i + 1).v) && (forall|k: PacketKind, pn: u64| #[trigger] is_counted(b, k, pn) ==> drawn(r, i + 1, k, pn)) && forall|n: int|
+            0 <= n < b.len() && (#[trigger] b[n]) is Persist ==> exists|v: int| v < i + 1 && #[trigger] shown_by(b, r, n, v)) by {
+            reveal(tallied);
+        }
+        reveal(tallied);
+    }
+}
+
+/// How a step moves the front of the queue.
+#[verifier::spinoff_prover]
+proof fn lemma_front_moves(r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+    ensures
+        ({
+            let (p, q, t) = (r.at(i).v, r.at(i + 1).v, takes(r.at(i), r.steps[i].act));
+            &&& q.backlog.len() > 0 && q.backlog[0].next > 0 ==> p.backlog.len() > 0 && q.backlog[0] == (SpecRecBatch { next: p.backlog[0].next + t.len(), ..p.backlog[0] })
+                && (q.backlog[0].gen == q.space_gen[q.backlog[0].space as int] ==> p.backlog[0].gen == p.space_gen[p.backlog[0].space as int])
+            &&& t.len() > 0 ==> r.steps[i].act is Pump && p.teardown == 0 && p.backlog.len() > 0 && t == seq![fate_of(p.backlog[0], p.backlog[0].next as int)]
+                && p.backlog[0].next < p.backlog[0].records.len()
+        }),
+{
+    hide(rec_inv);
+    lemma_at(r, i);
+    lemma_fit(r, i);
+    let (a, act, b) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    let (p, q) = (a.v.backlog, b.v.backlog);
+    lemma_queue_moves(a, act, b);
+    lemma_begun(r, i);
+    if p.len() > 0 {
+        assert(p[0].next < p[0].records.len()) by { reveal(rec_inv); }
+    }
+    if q.len() > 0 {
+        lemma_gens(a, act, b, 0);
+        if q != p && takes(a, act).len() == 0 {
+            if p.len() > 0 {
+                assert(q.drop_last()[0] == q[0]);
+            }
+        }
+    }
+}
+
+/// The acts of a step that takes a packet whose keys are there: it is counted first, and the rest are of the batch it ends.
+#[verifier::spinoff_prover]
+proof fn lemma_taken_act(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Addr>)
+    requires
+        takes(s, act).len() > 0,
+        s.v.backlog[0].gen == s.v.space_gen[s.v.backlog[0].space as int],
+    ensures
+        ({
+            let (ys, c) = (step_acts(s, act, t, m), s.v.backlog[0]);
+            &&& ys.len() > 0
+            &&& ys[0] matches Act::Counted { k, pn, .. } && k == space_kind(c.space) && pn == c.records[c.next as int].pn
+            &&& ys.len() > 1 ==> c.next + 1 >= c.records.len()
+            &&& forall|n: int| 1 <= n < ys.len() ==> (#[trigger] ys[n]) is Persist
+        }),
+{
+    lemma_persist_kind(t.v, s.v.backlog[0], act->Pump_mad, m, s.v.backlog[0].records.len() as int);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_untaken_acts(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Addr>)
+    requires
+        !(takes(s, act).len() > 0 && s.v.backlog[0].gen == s.v.space_gen[s.v.backlog[0].space as int]),
+    ensures
+        forall|n: int| 0 <= n < step_acts(s, act, t, m).len() ==> !((#[trigger] step_acts(s, act, t, m)[n]) is Counted || step_acts(s, act, t, m)[n] is Persist),
+{
+}
+
+proof fn lemma_linked_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        linked(a, r, i),
+    ensures
+        linked(a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1),
+{
+    reveal(linked);
+    lemma_known_step(a, r, i, m);
+    lemma_tallied_step(a, r, i, m);
+}
+
+/// Acts that acknowledge, lose and count nothing.
+proof fn lemma_linked_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
+    requires
+        linked(a, r, i),
+        forall|n: int| 0 <= n < ys.len() ==> !((#[trigger] ys[n]) is Acked || ys[n] is Counted || ys[n] is Persist),
+    ensures
+        linked(a + ys, r, i),
+{
+    reveal(linked);
+    lemma_known_more(a, ys, r, i);
+    lemma_tallied_more(a, ys, r, i);
+}
+
+/// The two packets of a batch that show persistent congestion are counted, and were not both at an earlier one.
+pub open spec fn counted_anew(b: Seq<Act>, c: SpecRecBatch) -> bool {
+    let k = space_kind(c.space);
+    &&& forall|y: int| 0 <= y < c.records.len() ==> is_counted(b, k, (#[trigger] c.records[y]).pn)
+    &&& forall|y: int, n: int| 0 <= y < c.records.len() - 1 && 0 <= n < b.len() && (#[trigger] b[n]) is Persist ==> !is_counted(b.take(n), k, (#[trigger] c.records[y]).pn)
+}
+
+/// So it is once the last packet of the batch is taken.
+#[verifier::spinoff_prover]
+proof fn lemma_counted_anew(a: Seq<Act>, c: Act, r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        tallied(a, r, i),
+        ends_batch(r, i),
+        r.at(i).v.backlog[0].gen == r.at(i).v.space_gen[r.at(i).v.backlog[0].space as int],
+        c matches Act::Counted { k, pn, .. } && k == space_kind(r.at(i).v.backlog[0].space) && pn == r.at(i).v.backlog[0].records[r.at(i).v.backlog[0].next as int].pn,
+    ensures
+        counted_anew(a + seq![c], r.at(i).v.backlog[0]),
+{
+    let q = r.at(i).v.backlog[0];
+    let k = space_kind(q.space);
+    let b = a + seq![c];
+    lemma_fit(r, i);
+    assert(q.space < 3 && q.next < q.records.len()) by { reveal(rec_inv); }
+    lemma_counted_cat(a, seq![c]);
+    assert(b[a.len() as int] == c);
+    reveal(tallied);
+    assert forall|y: int, n: int| 0 <= y < q.records.len() - 1 && 0 <= n < b.len() && (#[trigger] b[n]) is Persist implies !is_counted(
+        b.take(n),
+        k,
+        (#[trigger] q.records[y]).pn,
+    ) by {
+        assert(a[n] == b[n]);
+        assert(b.take(n) =~= a.take(n));
+        let v = choose|v: int| v < i && #[trigger] shown_by(a, r, n, v);
+        theorem_batch_unbroken(r, v, i, k, y);
+    }
+}
+
 /// While nothing was sent, nothing is acknowledged or lost.
 proof fn lemma_linked_none(r: LdRun, i: int)
     requires
@@ -205,10 +495,20 @@ proof fn lemma_linked_none(r: LdRun, i: int)
         linked(Seq::empty(), r, i),
 {
     reveal(linked);
+    reveal(known);
     assert forall|u: int, k: PacketKind, y: int| 0 <= u < i && #[trigger] loses_at(r, u, k, y) implies false by {
         lemma_sents_grow(r.steps, u, i);
         let x = lemma_in_sents(r, u, k, y);
     }
+    lemma_begun(r, i);
+    theorem_declared_in_order(r, i);
+    if detected(r, i).len() > 0 {
+        let (u, k, y) = lemma_detected_from(r, i, 0);
+        lemma_sents_grow(r.steps, u, i);
+        let x = lemma_in_sents(r, u, k, y);
+    }
+    assert(taken(r, i).len() == 0);
+    reveal(tallied);
 }
 
 // =====================================================================================================================
@@ -382,7 +682,7 @@ proof fn lemma_none_acked(h: Seq<Ev>, a: Seq<Act>, r: LdRun, fs: Seq<Flown>, m: 
         beside(h, a, r, fs, m, x),
         0 <= v <= r.steps.len(),
         n_sent(r, v) <= flights(h, a).len(),
-        linked(a, r, v),
+        known(a, r, v),
         found_at(h, a, r, x, k, p, o),
         found_at(h, a, r, x, k, q, w),
         o.0 < n_sent(r, v) && w.0 < n_sent(r, v),
@@ -395,7 +695,7 @@ proof fn lemma_none_acked(h: Seq<Ev>, a: Seq<Act>, r: LdRun, fs: Seq<Flown>, m: 
     let z = pkts(h, a)[n];
     if is_acked(a, z.k, z.pn) {
         assert(acked(r, v, z.k).contains(z.pn)) by {
-            reveal(linked);
+            reveal(known);
         }
         let (g, y) = choose|g: int, y: int| 0 <= g < v && #[trigger] acks_at(r, g, z.k, y) && r.at(g).fl[sp(z.k)][y].pn == z.pn;
         let c = lemma_found_at(h, a, r, fs, m, x, v, g, z.k, y);
@@ -418,13 +718,14 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         beside(h, a, r, fs, m, x),
         0 <= v < r.steps.len(),
         n_sent(r, v) <= flights(h, a).len(),
-        linked(a, r, v),
+        known(a, r, v),
         declares(r.at(v), r.steps[v].act, r.at(v + 1).v, 0),
         floored(r, v),
         ordered(r.at(v)),
         level(h, cfg, l, a, x, r.at(v + 1).v.rtt[0], r.steps[v].act->Pump_mad),
+        counted_anew(a, r.at(v).v.backlog[0]),
     ensures
-        lasts(h, cfg, l, a, x),
+        lasts_anew(h, cfg, l, a, x),
 {
     hide(declares);
     let t = r.at(v + 1).v;
@@ -447,7 +748,7 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         lemma_none_acked(h, a, r, fs, m, x, v, k, p, q, o, w, n);
     }
     assert(is_lost(a, k, p.pn) && is_lost(a, k, q.pn)) by {
-        reveal(linked);
+        reveal(known);
         assert(loses_at(r, u, k, y) && loses_at(r, u, k, z));
     }
     lemma_home_old(h, a, x, xs[i]);
@@ -455,7 +756,12 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     let e = rtt(h, cfg, l, a, x);
     assert(pc_duration(e, mad) == pc_duration(t.rtt[0], mad));
     assert(persistent_loss(h, cfg, l, a, x, i, j));
-    reveal(lasts);
+    assert(persist_new(h, a, x, i, j)) by {
+        let c = r.at(v).v.backlog[0];
+        assert(c.records[y] == p && c.records[z] == q);
+        assert(space_kind(c.space) == k);
+    }
+    reveal(lasts_anew);
 }
 
 // =====================================================================================================================
@@ -465,7 +771,7 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
 /// Every persistent congestion among the acts was shown.
 #[verifier::opaque]
 pub open spec fn all_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    forall|n: int| 0 <= n < a.len() ==> ((#[trigger] a[n]) matches Act::Persist { to } ==> lasts(h, cfg, l, a.take(n), to))
+    forall|n: int| 0 <= n < a.len() ==> ((#[trigger] a[n]) matches Act::Persist { to } ==> lasts_anew(h, cfg, l, a.take(n), to))
 }
 
 /// The acts `ys` count no persistent congestion.
@@ -478,7 +784,7 @@ pub proof fn lemma_lasting_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 {
     reveal(all_lasting);
     let b = a + ys;
-    assert forall|n: int| 0 <= n < b.len() implies ((#[trigger] b[n]) matches Act::Persist { to } ==> lasts(h, cfg, l, b.take(n), to)) by {
+    assert forall|n: int| 0 <= n < b.len() implies ((#[trigger] b[n]) matches Act::Persist { to } ==> lasts_anew(h, cfg, l, b.take(n), to)) by {
         if n < a.len() {
             assert(b[n] == a[n]);
             assert(b.take(n) =~= a.take(n));
@@ -576,13 +882,13 @@ proof fn lemma_declared_live(r: LdRun, i: int)
 proof fn lemma_lasting_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, x: Addr)
     requires
         all_lasting(h, cfg, l, b),
-        lasts(h, cfg, l, b, x),
+        lasts_anew(h, cfg, l, b, x),
     ensures
         all_lasting(h, cfg, l, b.push(Act::Persist { to: x })),
 {
     reveal(all_lasting);
     let g = b.push(Act::Persist { to: x });
-    assert forall|n: int| 0 <= n < g.len() implies ((#[trigger] g[n]) matches Act::Persist { to } ==> lasts(h, cfg, l, g.take(n), to)) by {
+    assert forall|n: int| 0 <= n < g.len() implies ((#[trigger] g[n]) matches Act::Persist { to } ==> lasts_anew(h, cfg, l, g.take(n), to)) by {
         if n < b.len() {
             assert(g[n] == b[n]);
             assert(g.take(n) =~= b.take(n));
@@ -603,7 +909,7 @@ proof fn lemma_declared_acts(r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr) ->
         slot_addr(m, 0) == x,
         declares(r.at(i), r.steps[i].act, r.at(i + 1).v, 0),
     ensures
-        c is Counted,
+        c matches Act::Counted { k, pn, .. } && k == space_kind(r.at(i).v.backlog[0].space) && pn == r.at(i).v.backlog[0].records[r.at(i).v.backlog[0].next as int].pn,
         step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m) == seq![c, Act::Persist { to: x }],
 {
     hide(declares);
@@ -650,7 +956,13 @@ proof fn lemma_lasting_declared(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     let cs = seq![c];
     let b = a + cs;
     lemma_beside_rec(h, a, cs, r, fs, m, x);
-    lemma_linked_more(a, cs, r, i);
+    reveal(linked);
+    lemma_known_more(a, cs, r, i);
+    assert(counted_anew(b, r.at(i).v.backlog[0])) by {
+        reveal(declares);
+        lemma_fit(r, i);
+        lemma_counted_anew(a, c, r, i);
+    }
     lemma_level_add(h, cfg, l, a, cs, x, e, mad);
     assert(floored(r, i) && ordered(r.at(i)) && level(h, cfg, l, b, x, t.v.rtt[0], act->Pump_mad)) by {
         reveal(ripe_in);
@@ -1311,6 +1623,40 @@ proof fn lemma_told_log(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer)
     reveal(ran_ok);
 }
 
+/// What the first steps took is the same in the longer history.
+proof fn lemma_taken_on(e: LdRun, r: LdRun, i: int)
+    requires
+        r.grew(e),
+        0 <= i <= e.steps.len(),
+    ensures
+        taken(r, i) == taken(e, i),
+    decreases i,
+{
+    if i > 0 {
+        lemma_taken_on(e, r, i - 1);
+        lemma_same_step(e, r, i - 1);
+    }
+}
+
+proof fn lemma_tallied_on(a: Seq<Act>, e: LdRun, r: LdRun)
+    requires
+        tallied(a, e, e.steps.len() as int),
+        r.grew(e),
+        r.at(e.steps.len() as int) == e.at(e.steps.len() as int),
+    ensures
+        tallied(a, r, e.steps.len() as int),
+{
+    let o = e.steps.len() as int;
+    reveal(tallied);
+    lemma_taken_on(e, r, o);
+    assert forall|n: int| 0 <= n < a.len() && (#[trigger] a[n]) is Persist implies exists|v: int| v < o && #[trigger] shown_by(a, r, n, v) by {
+        let v = choose|v: int| v < o && #[trigger] shown_by(a, e, n, v);
+        lemma_taken_on(e, r, v + 1);
+        lemma_same_step(e, r, v);
+        assert(shown_by(a, r, n, v));
+    }
+}
+
 /// What the first steps decided is the same in the longer history.
 proof fn lemma_linked_on(a: Seq<Act>, e: LdRun, r: LdRun)
     requires
@@ -1321,6 +1667,13 @@ proof fn lemma_linked_on(a: Seq<Act>, e: LdRun, r: LdRun)
 {
     let o = e.steps.len() as int;
     reveal(linked);
+    reveal(known);
+    if o > 0 {
+        lemma_same_step(e, r, o - 1);
+    } else {
+        reveal(LdRun::grew);
+    }
+    lemma_tallied_on(a, e, r);
     assert forall|v: int, k: PacketKind, x: int| 0 <= v < o implies #[trigger] acks_at(r, v, k, x) == acks_at(e, v, k, x) && loses_at(r, v, k, x) == loses_at(e, v, k, x)
         && r.at(v) == e.at(v) by {
         lemma_same_step(e, r, v);

@@ -1,0 +1,13 @@
+# cl-actok: every act of a life is allowed (`master::act_ok`)
+
+`life_ok` of every life, one lemma for each arm of `act_ok`, then by cases (`act_ok::lemma_life`). What an arm asks and no conjunct of `accounts_proved` or `recovery_proved` gives is named in a `*_left` predicate of crates/shell/src/act_ok.rs, and nothing else is: an arm is done when its `_left` is true.
+
+| File (crates/shell/src) | What it proves |
+|---|---|
+| act_ok.rs | the arms, the cases, what is left |
+| sent_known.rs, sent_from.rs, sent_ids.rs, sent_order.rs | of each frame sent: known to the lives, from which call, which connection IDs, in which order |
+| sent_shut.rs | nothing goes after the client's reset, and only closes after its close |
+| placed.rs, stand.rs, when_came.rs | where a datagram's acts stand in the life, and the time of the clock before them |
+| home_lasting.rs | persistent congestion is counted once for two packets, from quic's `ld_anew::theorem_batch_unbroken` |
+
+Rows: mm-rec-acts, mm-rec-paths, mm-dropped-act, mm-path-act, mm-evict-owed, mm-id-twice, mm-id-chain, mm-credit-opened, mm-close-milder, cl-spent-ack.

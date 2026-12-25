@@ -112,6 +112,7 @@ pub proof fn lemma_persist_by_losses_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
         act_ok(h, cfg, l, a, Act::Persist { to }),
 {
     assert(lasts_anew(h, cfg, l, a, to)) by {
+        reveal(lasts_anew);
         assert(persist_new(h, a, to, i, j));
     }
     lemma_persist_may(h, cfg, l, a, to);
@@ -124,7 +125,6 @@ proof fn lemma_persist_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to
     ensures
         act_ok(h, cfg, l, a, Act::Persist { to }),
 {
-    hide(lasts_anew);
 }
 
 /// Persistent congestion counted once more for packets that the controller had taken when it counted the last one is refused.
@@ -139,9 +139,29 @@ pub proof fn lemma_persist_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     ensures
         !act_ok(h, cfg, l, a, Act::Persist { to }),
 {
-    assert forall|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) implies !persist_new(h, a, to, i, j) by {
-        assert(a[n] == (Act::Persist { to }));
+    if lasts_anew(h, cfg, l, a, to) {
+        lemma_persist_old(h, cfg, l, a, to, n);
     }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_persist_old(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, n: int)
+    requires
+        0 <= n < a.len(),
+        a[n] == (Act::Persist { to }),
+        forall|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) ==> {
+            &&& is_counted(a, pkts(h, a)[i].k, pkts(h, a)[i].pn) ==> is_counted(a.take(n), pkts(h, a)[i].k, pkts(h, a)[i].pn)
+            &&& is_counted(a, pkts(h, a)[j].k, pkts(h, a)[j].pn) ==> is_counted(a.take(n), pkts(h, a)[j].k, pkts(h, a)[j].pn)
+        },
+        lasts_anew(h, cfg, l, a, to),
+    ensures
+        false,
+{
+    hide(persistent_loss);
+    hide(is_counted);
+    reveal(lasts_anew);
+    let (i, j) = choose|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) && persist_new(h, a, to, i, j);
+    assert(a[n] == (Act::Persist { to }));
 }
 
 /// Frames that are no news leave the number to wait by.

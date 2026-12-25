@@ -152,6 +152,11 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
         ordered(r.at(v)),
     ensures
         persists(r, v, q, w.rtt[q], pc_duration(w.rtt[q], r.steps[v].act->Pump_mad), o.0, o.1, o.2, o.3),
+        // the two are of the batch whose last packet the step takes
+        r.at(v).v.backlog[0].space == sp(o.1),
+        o.3 < r.at(v).v.backlog[0].records.len(),
+        r.at(v).v.backlog[0].records[o.2] == r.at(o.0).fl[sp(o.1)][o.2],
+        r.at(v).v.backlog[0].records[o.3] == r.at(o.0).fl[sp(o.1)][o.3],
 {
     let s = r.at(v);
     let b = s.v.backlog[0];

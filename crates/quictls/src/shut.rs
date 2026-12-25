@@ -198,15 +198,31 @@ proof fn lemma_shut_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
     ensures
         conn_shut(old.h3s.conn, new.h3s.conn, now),
 {
-    hide(crate::api_spec::qs_ensures::qs_ensures_settle);
+    hide(receive_mid_kp);
     let (s1, s2, s2b, s3, s3c) = lemma_receive_ids(old, d, path, now, r, new, ev);
+    lemma_receive_clock(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_shut_then(old.h3s.conn, s1.h3s.conn, new.h3s.conn, now);
+}
+
+/// What follows the pipeline reads no later clock.
+#[verifier::spinoff_prover]
+proof fn lemma_receive_clock(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        conn_rx_ended(old.h3s.conn, s1.h3s.conn),
+        conn_shut_now(old.h3s.conn, s1.h3s.conn),
+        log_grown(old.h3s.conn.v_out_log(), s1.h3s.conn.v_out_log()),
+        s1.h3s.conn.now == clamped(now, old.h3s.conn.now),
+        new.h3s.conn.now == s1.h3s.conn.now,
+{
     lemma_shut_pipe(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh);
     lemma_aead_clock(s3, s3c, now);
     lemma_settle_clock(SpecQuicServer { stash: new.stash, ..s3c }, new, ev);
     if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
         lemma_refeed_clock(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh);
     }
-    lemma_shut_then(old.h3s.conn, s1.h3s.conn, new.h3s.conn, now);
 }
 
 /// AEAD_LIMIT_REACHED's check: the clock stays, or is the call's.

@@ -617,7 +617,7 @@ pub proof fn lemma_queue_kept(a: LdState, act: LdAct, b: LdState)
 {
 }
 
-proof fn lemma_pump_queue(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+pub proof fn lemma_pump_queue(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
     requires
         rec_step_pump(v, w, mad, now),
     ensures

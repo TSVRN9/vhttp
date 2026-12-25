@@ -198,9 +198,7 @@ pub open spec fn verdict_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> b
         Act::Acked { .. } | Act::Counted { .. } => stays(h, l),
         // mm-evict-owed
         Act::Lost { k, pn } => stays(h, l) && !had_pto(a) || lost_ok(h, cfg, l, a, k, pn),
-        Act::Pto { .. } => stays(h, l),
-        // mm-persist-anew
-        Act::Persist { to } => lasts_anew(h, cfg, l, a, to),
+        Act::Pto { .. } | Act::Persist { .. } => stays(h, l),
         _ => true,
     }
 }
@@ -1156,6 +1154,18 @@ proof fn lemma_is_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pack
 }
 
 #[verifier::spinoff_prover]
+proof fn lemma_was_persist(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 < n < l.acts.len(),
+        ruled(h, cfg, l, n),
+        l.acts[n] is Persist,
+    ensures
+        lasts_anew(h, cfg, l, l.acts.take(n), l.acts[n]->Persist_to),
+{
+    reveal(ruled);
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_is_persist(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         0 < n < l.acts.len(),
@@ -1194,7 +1204,10 @@ proof fn lemma_verdict_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
             lemma_was_due(h, cfg, l, n);
             lemma_is_pto(h, cfg, l, l.acts.take(n), k);
         },
-        _ => lemma_is_persist(h, cfg, l, n),
+        _ => {
+            lemma_was_persist(h, cfg, l, n);
+            lemma_is_persist(h, cfg, l, n);
+        },
     }
 }
 

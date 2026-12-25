@@ -130,7 +130,7 @@ proof fn lemma_act_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
             reveal(pto_due);
         },
         Act::Persist { .. } => {
-            reveal(lasts);
+            reveal(lasts_anew);
         },
         _ => {},
     }
@@ -274,7 +274,7 @@ pub proof fn lemma_persist_unshown_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<
     ensures
         !recovery_proved(h, cfg, ls),
 {
-    reveal(lasts);
+    reveal(lasts_anew);
     assert(!ruled_right(h, cfg, ls[j], ls[j].acts, m));
     assert(!rulings_kept(h, cfg, ls[j])) by {
         reveal(rulings_kept);

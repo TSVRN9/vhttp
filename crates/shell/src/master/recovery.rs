@@ -605,14 +605,9 @@ pub open spec fn persistent_loss(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
 }
 
 /// Two packets show persistent congestion on the path to `to` after the acts `a`, and none was counted for the two yet.
+#[verifier::opaque]
 pub open spec fn lasts_anew(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) && persist_new(h, a, to, i, j)
-}
-
-/// Two packets show persistent congestion on the path to `to` after the acts `a`: part of `lasts_anew`, which `act_ok` asks of a `Persist`.
-#[verifier::opaque]
-pub open spec fn lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
-    exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j)
 }
 
 /// The controller took packets `i` and `j`, and counted no persistent congestion on the path to `to` since it had both. The RFC judges the
