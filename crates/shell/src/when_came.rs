@@ -1059,6 +1059,48 @@ proof fn lemma_unit_timed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
     }
 }
 
+/// A slot that is new is the one a datagram made.
+#[verifier::spinoff_prover]
+proof fn lemma_born_acts(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        moved_next(old, u, new, w).who.contains_key(c),
+        !w.who.contains_key(c),
+    ensures
+        u is Datagram,
+        new.hist == old.hist.push(Ev::Recv { now: u->Datagram_now, from: u->Datagram_from, bytes: u->Datagram_d }),
+        ({
+            let v = moved_next(old, u, new, w);
+            v.who[c] == w.ls.len() && v.ls.len() == w.ls.len() + 1 && v.ls[w.ls.len() as int].acts == {
+                let log = new.slots[new_slot(old, new)].q.log;
+                log_acts(log, 1, log.len() as int, old.hist.len() as int, draw_ix(old.hist), 0)
+            }
+        }),
+{
+    reveal(moved_next);
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    assert(u is Datagram && new.slots != old.slots && route_spec(old.route, d) is NewInitial);
+    assert(dispatch_ok(old, d, from, now, rnd, new));
+    assert(initial_ok(old, d, from, now, rnd, new));
+    assert(accepted(old, d, from, now, rnd, new));
+}
+
+/// A life begins at the time of the datagram it begins with.
+proof fn lemma_first_time(h: Seq<Ev>, a: Seq<Act>, n: int)
+    requires
+        a.len() > 0,
+        (a[0] matches Act::Opened { at, .. } && at == n) || (a[0] matches Act::Refused { at, .. } && at == n),
+        forall|i: int| 0 <= i < a.len() ==> !(#[trigger] a[i] is Tick),
+    ensures
+        time_of(h, a) == ev_now(h[n]),
+{
+    let g = a.take(1);
+    assert(g.drop_last() =~= Seq::<Act>::empty());
+    assert(g.last() == a[0]);
+    assert(time_of(h, g) == ev_now(h[n]));
+    lemma_time_still(h, g, a);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_born_time(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
@@ -1075,26 +1117,14 @@ proof fn lemma_born_time(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         reveal(unit_at);
     }
     crate::home_rtt::lemma_quiet_now(old, u, new);
-    let j = w2.who[c];
+    lemma_born_acts(old, u, new, w, c);
+    let (j, n) = (w2.who[c], old.hist.len() as int);
     let a = w2.ls[j].acts;
     assert(ticks_ok(new.hist, w2.ls[j]));
-    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-    let n = old.hist.len() as int;
-    assert(u is Datagram && a == life_of(new.slots[new_slot(old, new)].q, d, n, draw_ix(old.hist)).acts && new.slots != old.slots && route_spec(old.route, d) is NewInitial)
-        by {
-        reveal(moved_next);
-    }
-    assert(dispatch_ok(old, d, from, now, rnd, new));
-    assert(initial_ok(old, d, from, now, rnd, new));
-    assert(accepted(old, d, from, now, rnd, new));
     assert(h[n] == new.hist[n]);
     let log = new.slots[new_slot(old, new)].q.log;
     lemma_log_at(log, 1, log.len() as int, n, draw_ix(old.hist), 0);
-    let g = a.take(1);
-    assert(g.drop_last() =~= Seq::<Act>::empty());
-    assert(g.last() == a[0]);
-    assert(time_of(h, g) == ev_now(h[n]));
-    lemma_time_still(h, g, a);
+    lemma_first_time(h, a, n);
 }
 
 // =====================================================================================================================
