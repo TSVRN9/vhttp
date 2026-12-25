@@ -381,6 +381,7 @@ pub fn m_put_b<V>(lo: Tree<V>, k: u64, v: V, hi: Tree<V>, Tracked(bud): Tracked<
         seq(lo).len() + seq(hi).len() + 1 <= cap(),
         old(bud).n() >= c_mput(),
     ensures
+        final(bud).asked() <= old(bud).asked() + node_bytes::<V>(),
         small(r),
         seq(r) == seq(lo) + seq![(k, v)] + seq(hi),
         old(bud).n() - final(bud).n() <= c_mput(),
