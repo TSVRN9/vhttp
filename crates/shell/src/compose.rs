@@ -1004,6 +1004,7 @@ pub proof fn lemma_unit_preserves_datagram(
         dispatch_ok(v, d, from, now, rnd, new),
         admitted_ok(v, new),
         clock_read(v.hist),
+        crate::dropped::slots_sound(v),
         exists|at: (int, int)| #[trigger] drew_at(v.hist, Unit::Datagram { d, from, now, rnd }, at),
         draws_once(run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),
     ensures
