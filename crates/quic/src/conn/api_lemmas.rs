@@ -61,6 +61,11 @@ pub proof fn lemma_conn_inv(c: Connection)
     lemma_bridge_live();
     lemma_bridge_phase_spec();
     let v = c.view_spec();
+    assert(crate::rfc_resets::used_sent(v)) by {
+        reveal(crate::rfc_resets::used_sent);
+        reveal(super::parts::wf_went);
+        assert(c.wf_went());
+    }
     assert(v.streams.streams matches Some(s) ==> crate::streams::ev_match(s, crate::recv_stream::event_views(v.streams.events))) by {
         reveal(super::parts::wf_ev);
     }
@@ -196,6 +201,7 @@ pub(super) proof fn lemma_acks_polled(o: Connection, c: Connection, now: u64, r:
     ensures
         crate::api_spec::acks::conn_acks_told(o.view_spec(), c.view_spec(), match r { Some(d) => Some(d@), None => None }),
         r matches Some(d) ==> o.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] crate::conn::acks_told(o.view_spec().v_recv(k), c.view_spec().v_recv(k), k, d@.packets),
+        r matches Some(d) ==> o.phase_spec() is Open ==> crate::api_spec::acks::frames_retire(crate::conn::sent_frames(d@.packets), o.view_spec().cids.peer_cids),
 {
     let (v, w) = (o.view_spec(), c.view_spec());
     lemma_bridge_phase_spec();
@@ -214,6 +220,7 @@ pub(super) proof fn lemma_acks_polled(o: Connection, c: Connection, now: u64, r:
             }
             crate::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(v, w, d@);
             let p = crate::rfc_conn::ends_of(v);
+            crate::rfc_resets::lemma_retires_sent(v, w, d@);
             crate::api_spec::acks::lemma_acks_sent(v, w, d@, p.cs, crate::conn::rxq_of(v).cid_limit);
         } else {
             crate::api_spec::acks::lemma_acks_closing(v, w, d@);

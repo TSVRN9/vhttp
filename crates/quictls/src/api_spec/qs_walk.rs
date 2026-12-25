@@ -40,12 +40,28 @@ pub open spec fn turns(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, k: 
     &&& unprotected_at(d, off, PacketKind::OneRtt, keys_at(keys, Some(k), d, off, PacketKind::OneRtt, lg), lg) matches Ok((p, _)) ==> p is Some
 }
 
+/// The packet at `off` of `d` is the last of the record `y`, which is `x`'s but for it.
+pub open spec fn notes_at(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, k: SpecKeyPhase, largest: Seq<Option<u64>>, y: Seq<(u64, nat)>) -> bool {
+    let lg = largest[space_idx(PacketKind::OneRtt)];
+    &&& packet_at(d, off)
+    &&& keys[space_idx(PacketKind::OneRtt)] is Some
+    &&& y.len() > 0 && y == k.rx.push(y.last())
+    &&& y.last().1 == gen_sel(k.gen, sel_at(k, d, off, lg))
+    &&& super::qs_taken::numbered(unprotected_at(d, off, PacketKind::OneRtt, keys_at(keys, Some(k), d, off, PacketKind::OneRtt, lg), lg), y.last().0)
+}
+
+/// What the walk of `d` noted.
+pub open spec fn noted(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, k: SpecKeyPhase, largest: Seq<Option<u64>>, y: Seq<(u64, nat)>) -> bool {
+    y == k.rx || exists|off: nat| #[trigger] notes_at(d, off, keys, k, largest, y)
+}
+
 /// The datagram `d` took the key phase from `kp` to `kp2`.
 #[verifier::opaque]
 pub open spec fn walked(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, kp2: Option<SpecKeyPhase>) -> bool {
     match (kp, kp2) {
         (None, None) => true,
-        (Some(a), Some(b)) => kp_same(a, b) || kp_turned(a, b) && exists|off: nat| #[trigger] turns(d, off, keys, a, largest),
+        (Some(a), Some(b)) => (kp_same(a, b) || kp_turned(a, b) && exists|off: nat| #[trigger] turns(d, off, keys, a, largest)) && noted(d, keys, a, largest,
+            b.rx),
         _ => false,
     }
 }
@@ -108,6 +124,12 @@ proof fn lemma_one_walked(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, 
         if !kp_same(x, y) {
             assert(kp_turned(x, y));
             assert(turns(d, off, keys, x, largest));
+        }
+        assert(noted(d, keys, x, largest, y.rx)) by {
+            if y.rx != x.rx {
+                assert(x.rx.push(y.rx.last()) =~= y.rx);
+                assert(notes_at(d, off, keys, x, largest, y.rx));
+            }
         }
     }
     assert(walked(d, keys, kp, largest, u.1));

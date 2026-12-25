@@ -5,10 +5,12 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::aead_worn::*;
 use crate::came::*;
 use crate::exact::*;
 use crate::heard::*;
 use crate::heard_step::*;
+use crate::key_early::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
@@ -77,7 +79,8 @@ pub open spec fn gens_told(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer) -> bool {
 /// So of every connection.
 #[verifier::opaque]
 pub open spec fn slots_led(s: SpecServer, w: World) -> bool {
-    forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> gens_told(s.hist, w.ls[w.who[c]].acts, s.slots[c].q)
+    forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> gens_told(s.hist, w.ls[w.who[c]].acts, s.slots[c].q) && early_told(s.hist, w.ls[w.who[c]].acts,
+        s.slots[c].q) && worn_told(s.hist, w.owner, w.who[c], w.ls[w.who[c]].acts, s.slots[c].q)
 }
 
 // =====================================================================================================================
@@ -161,7 +164,7 @@ proof fn lemma_used_push(a: Seq<Act>, x: Act)
 // The steps of a connection
 // =====================================================================================================================
 
-proof fn lemma_begun_on(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<TlsCall>, b: Seq<TlsCall>, g: nat)
+pub proof fn lemma_begun_on(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<TlsCall>, b: Seq<TlsCall>, g: nat)
     requires
         begun_in(h, a, g),
         h.is_prefix_of(h2),
@@ -457,7 +460,7 @@ pub proof fn lemma_time_is(h: Seq<Ev>, a: Seq<Act>)
 
 /// A life not over has the time of whatever has come, `h0` of the history `h`.
 #[verifier::spinoff_prover]
-proof fn lemma_came_by(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at: int)
+pub proof fn lemma_came_by(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at: int)
     requires
         one_clock(h),
         h0.is_prefix_of(h),
@@ -595,7 +598,7 @@ proof fn lemma_slot_went(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, w
         old.hist.is_prefix_of(new.hist),
         old.slots.contains_key(c) && new.slots.contains_key(c),
         !(u matches Unit::Transmit { slot, .. } && slot == c),
-        stash_told(old.hist, w.owner, w.who[c], old.slots[c].q),
+        stash_told(old.hist, w.owner, w.who[c], old.slots[c]),
     ensures
         slot_went(new.hist, old.slots[c].q, new.slots[c].q, x),
 {
@@ -621,7 +624,7 @@ proof fn lemma_slot_went(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, w
                 lemma_update_step(p, q);
                 let x = quictls::updates::stashed(p);
                 if let Some(d) = x {
-                    let at = choose|at: int| #[trigger] held_at(old.hist, w.owner, w.who[c], d, at);
+                    let at = choose|at: int| #[trigger] kept_at(old.hist, w.owner, w.who[c], old.slots[c], at);
                     assert(new.hist.take(old.hist.len() as int)[at] == new.hist[at]);
                 }
                 x
@@ -674,8 +677,10 @@ proof fn lemma_born_led(old: SpecServer, u: Unit, new: SpecServer, cfg: SpecConf
         crate::recs::unsent(Seq::empty(), m.acts),
         told_by(new.hist, cfg.chains, m, new.slots[c].q.log),
         sents(m.acts) == sent_log(new.slots[c].q),
+        quictls::api_spec::qs_rest::rest_ok(new.slots[c].q),
     ensures
         gens_told(new.hist, m.acts, new.slots[c].q),
+        early_told(new.hist, m.acts, new.slots[c].q),
 {
     reveal(gens_told);
     let q = new.slots[c].q;
@@ -686,6 +691,9 @@ proof fn lemma_born_led(old: SpecServer, u: Unit, new: SpecServer, cfg: SpecConf
         lemma_accept_gens(d, 0, now, r, tp, q, ev);
         crate::heard_fold::lemma_gen_got(new.hist, cfg, m, q.log, 0);
     }
+    lemma_accept_early(d, 0, now, r, tp, q, ev);
+    assert(kp_rx(q.kp) =~= Seq::<(u64, nat)>::empty());
+    lemma_early_born(new.hist, cfg, m, q);
 }
 
 /// The states of a transmit unit, up to the `m`th.
@@ -719,6 +727,32 @@ proof fn lemma_chain_told(old: SpecServer, c: ConnId, now: u64, new: SpecServer,
     }
 }
 
+/// Why they refused a packet, if they did.
+#[verifier::spinoff_prover]
+pub proof fn lemma_chain_early(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, a: Seq<Act>, m: int)
+    requires
+        sends_chain(old, c, now, new, chain, paths),
+        chain_of(old, c, now, new) == (chain, paths),
+        early_told(old.hist, a, old.slots[c].q),
+        0 <= m <= new.hist.len() - old.hist.len(),
+    ensures
+        early_told(old.hist, a + chain_acts(old, c, now, new).take(m), chain[m]),
+    decreases m,
+{
+    let xs = chain_acts(old, c, now, new);
+    if m == 0 {
+        assert(a + xs.take(0) =~= a);
+    } else {
+        lemma_chain_early(old, c, now, new, chain, paths, a, m - 1);
+        lemma_chain_dgram(old, c, now, new, chain, paths, m - 1);
+        let n = old.hist.len() as int;
+        assert(sent_at(new.hist, n, old.slots[c], now, paths, chain, m - 1));
+        let b = a + xs.take(m - 1);
+        lemma_early_sent(old.hist, b, chain[m - 1], now, chain[m], paths[m - 1], ev_data(new.hist[n + m - 1]), xs[m - 1]);
+        assert(b.push(xs[m - 1]) =~= a + xs.take(m));
+    }
+}
+
 /// The acts of a transmit unit.
 pub open spec fn chain_acts(old: SpecServer, c: ConnId, now: u64, new: SpecServer) -> Seq<Act> {
     sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len(), unit_gens(old, c, now, new))
@@ -743,19 +777,24 @@ proof fn lemma_unit_told(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
     requires
         sent_ok(old, c, now, new),
         gens_told(old.hist, a, old.slots[c].q),
+        early_told(old.hist, a, old.slots[c].q),
         old.hist.is_prefix_of(new.hist),
     ensures
         gens_told(new.hist, a + chain_acts(old, c, now, new), new.slots[c].q),
+        early_told(new.hist, a + chain_acts(old, c, now, new), new.slots[c].q),
 {
     let k = new.hist.len() - old.hist.len();
     let (chain, paths) = lemma_chain_is(old, c, now, new);
     lemma_chain_told(old, c, now, new, chain, paths, a, k);
+    lemma_chain_early(old, c, now, new, chain, paths, a, k);
     let xs = chain_acts(old, c, now, new);
     assert(xs.take(k) =~= xs);
     if chain[k + 1] != chain[k] {
         lemma_unsent_poll(old.hist, a + xs, chain[k], now, chain[k + 1], Seq::empty());
+        lemma_early_unsent(old.hist, a + xs, chain[k], now, chain[k + 1], Seq::empty());
     }
     lemma_hist_on(old.hist, new.hist, a + xs, new.slots[c].q);
+    lemma_early_hist(old.hist, new.hist, a + xs, new.slots[c].q);
 }
 
 /// A longer history.
@@ -837,12 +876,17 @@ proof fn lemma_quiet_slot(old: SpecServer, u: Unit, new: SpecServer, w: World, w
         logs_same(old, new),
         !(u is Transmit),
         w2.who.contains_key(c),
+        w2.who == acts_next(old, u, new, w).who && w2.owner == acts_next(old, u, new, w).owner,
+        crate::phases::slots_installed(new),
     ensures
         gens_told(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q),
+        early_told(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q),
+        worn_told(new.hist, w2.owner, w2.who[c], w2.ls[w2.who[c]].acts, new.slots[c].q),
 {
     let j = w2.who[c];
     assert(new.slots.dom().contains(c));
     let (m, q) = (w2.ls[j], new.slots[c].q);
+    assert(crate::phases::kp_rested(q));
     assert(slot_told(new.hist, new.cfg, m, q)) by {
         reveal(heard_ok);
     }
@@ -851,7 +895,7 @@ proof fn lemma_quiet_slot(old: SpecServer, u: Unit, new: SpecServer, w: World, w
     if w.who.contains_key(c) {
         assert(old.slots.dom().contains(c));
         let (l, p) = (w.ls[j], old.slots[c].q);
-        assert(stash_told(old.hist, w.owner, w.who[c], p)) by {
+        assert(stash_told(old.hist, w.owner, w.who[c], old.slots[c])) by {
             reveal(heard_ok);
         }
         assert(gens_told(old.hist, l.acts, p)) by {
@@ -859,6 +903,17 @@ proof fn lemma_quiet_slot(old: SpecServer, u: Unit, new: SpecServer, w: World, w
         }
         let d = lemma_slot_went(old, u, new, c, w);
         lemma_quiet(old.hist, new.hist, new.cfg, l, m, p, q, d);
+        assert(early_told(old.hist, l.acts, p)) by {
+            reveal(slots_led);
+        }
+        assert(kp_installed(p) && shaped(l.acts) && (unforgot(p) ==> gen_sent(l.acts) <= kp_sum(p.kp).0)) by {
+            reveal(gens_told);
+        }
+        lemma_early_quiet(old.hist, new.hist, new.cfg, l, m, p, q, d);
+        assert(worn_told(old.hist, w.owner, w.who[c], l.acts, p)) by {
+            reveal(slots_led);
+        }
+        lemma_worn_unit(old, u, new, c, w, m.acts);
     } else {
         assert(!old.slots.contains_key(c)) by {
             assert(!w.who.dom().contains(c));
@@ -870,6 +925,7 @@ proof fn lemma_quiet_slot(old: SpecServer, u: Unit, new: SpecServer, w: World, w
             }
         }
         lemma_born_led(old, u, new, new.cfg, c, m);
+        lemma_worn_begun(old, u, new, c, w, w2);
     }
 }
 
@@ -897,6 +953,7 @@ proof fn lemma_sent_slots(old: SpecServer, slot: ConnId, now: u64, new: SpecServ
         world_ok(old, w),
         slots_led(old, w),
         w2.who == w.who,
+        w.owner.submap_of(w2.owner),
         w2.ls.len() == w.ls.len(),
         w.who.contains_key(slot),
         forall|j: int| 0 <= j < w.ls.len() ==> (#[trigger] w2.ls[j]).acts == if j == w.who[slot] {
@@ -908,15 +965,19 @@ proof fn lemma_sent_slots(old: SpecServer, slot: ConnId, now: u64, new: SpecServ
         slots_led(new, w2),
 {
     reveal(slots_led);
-    assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies gens_told(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q) by {
+    assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies gens_told(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q) && early_told(new.hist,
+        w2.ls[w2.who[c]].acts, new.slots[c].q) && worn_told(new.hist, w2.owner, w2.who[c], w2.ls[w2.who[c]].acts, new.slots[c].q) by {
         assert(w.who.contains_key(c));
         assert(gens_told(old.hist, w.ls[w.who[c]].acts, old.slots[c].q));
         if c == slot {
             lemma_unit_told(old, c, now, new, w.ls[w.who[c]].acts);
+            lemma_worn_transmit(old, c, now, new, w.owner, w2.owner, w.who[c], w.ls[w.who[c]].acts);
         } else {
             assert(old.slots.dom().contains(c));
             assert(new.slots[c] == old.slots[c]);
             lemma_hist_on(old.hist, new.hist, w.ls[w.who[c]].acts, old.slots[c].q);
+            lemma_early_hist(old.hist, new.hist, w.ls[w.who[c]].acts, old.slots[c].q);
+            lemma_worn_later(old.hist, new.hist, w.owner, w2.owner, w.who[c], w.ls[w.who[c]].acts, old.slots[c].q);
         }
     }
 }
@@ -967,10 +1028,21 @@ proof fn lemma_slots_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         reveal(led_next);
         crate::h3_told::lemma_moved(old, u, new, w);
         reveal(moved_next);
+        crate::amps::lemma_owner_on(old, u, new, w);
         lemma_sent_slots(old, slot, now, new, w, w2);
     } else {
+        assert(w2.who == acts_next(old, u, new, w).who && w2.owner == acts_next(old, u, new, w).owner) by {
+            reveal(led_next);
+        }
         reveal(slots_led);
-        assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies gens_told(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q) by {
+        assert(crate::phases::slots_installed(new)) by {
+            assert(run.len() == units.len() + 1 && crate::phases::keys_ok(run)) by {
+                reveal(server_ok_run);
+            }
+            crate::phases::lemma_rested_at(run, i + 1);
+        }
+        assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies gens_told(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q) && early_told(
+            new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q) && worn_told(new.hist, w2.owner, w2.who[c], w2.ls[w2.who[c]].acts, new.slots[c].q) by {
             if old.slots.contains_key(c) {
                 assert(new.slots.dom().contains(c));
             }

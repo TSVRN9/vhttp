@@ -1,7 +1,7 @@
 //! The transmit unit (UNITS-2): slot `slot`'s datagrams, each sent to its path's address and
 //! recorded with the result `send` gave (`sent_ok`), until the connection has nothing to send (`polled_out`), at most
 //! `MAX_POLL_DGRAMS` of them by the connection's own measure (`v_poll_left`), so no cap is needed;
-//! then the slot's bookkeeping (`settle`: its timer re-armed, T6's flag, the ring).
+//! then the slot's bookkeeping (`settle`: its timer re-armed, T6's flag, the ring); last, the poll of its CID updates (`slot_poll`).
 use vstd::prelude::*;
 
 use super::costs::*;
@@ -14,6 +14,8 @@ use quictls::api_spec::qs_view::qs_paths_same;
 #[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
 use crate::slot_paths::*;
 use super::state::*;
+#[cfg(verus_keep_ghost)]  // lemmas: erased in a plain build
+use super::slot_poll::lemma_poll_room;
 use super::tail::settle;
 #[allow(unused_imports)]
 use super::routes::*;
@@ -48,6 +50,8 @@ use crate::wake::{armed, lemma_ready_timer, lemma_transmit_later, ready, sent_la
 use quictls::api_spec::qs_kp::qs_next_timeout_kp;
 #[cfg(verus_keep_ghost)]
 use quictls::api::accept_kept;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::mem_ask::m_cids;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 
@@ -239,10 +243,151 @@ pub proof fn lemma_tx_room(calls: nat, n: nat)
     }
 }
 
+/// A transmit's share, with the bytes it sent or without.
+proof fn lemma_share(k: nat, n: nat)
+    ensures
+        forall|d: nat| MAX_POLLS as nat * x_unit(n) <= #[trigger] x_transmit(d, n),
+{
+    assert forall|d: nat| MAX_POLLS as nat * x_unit(n) <= #[trigger] x_transmit(d, n) by {
+        assert(c_turn_byte() * d >= 0) by (nonlinear_arith);
+    }
+}
+
+/// The sends queue the slot at the ring's end or not, and the poll after them can queue no other: once is all.
+proof fn lemma_grew_twice(v0: SpecServer, v1: SpecServer, v2: SpecServer, c: ConnId)
+    requires
+        crate::fair::ring_grew(v0.backlog, v1.backlog),
+        crate::fair::ring_grew(v1.backlog, v2.backlog),
+        units_frame(v0, v1, Some(c)),
+        units_frame(v1, v2, Some(c)),
+        v2.backlog.no_duplicates(),
+    ensures
+        crate::fair::ring_grew(v0.backlog, v2.backlog),
+{
+    reveal(crate::fair::ring_grew);
+    reveal(backlog_kept);
+    let (a, b, z) = (v0.backlog, v1.backlog, v2.backlog);
+    if b != a && z != b {
+        let (x, y) = (b.last(), z.last());
+        let n = a.len() as int;
+        assert(b[n] == x && z[n] == x && z[n + 1] == y && z.len() == n + 2);
+        assert(z.contains(y) && b.contains(x));
+        if y != c {
+            assert(b.contains(y));
+            let i = choose|i: int| 0 <= i < b.len() && b[i] == y;
+            assert(z[i] == y);
+        }
+        if x != c {
+            assert(a.contains(x));
+            let i = choose|i: int| 0 <= i < a.len() && a[i] == x;
+            assert(z[i] == b[i] && b[i] == a[i]);
+        }
+        assert(false);
+    }
+}
+
+/// The poll of the CID updates moves no timer: the slot's is still later than `now` after the sends.
+proof fn lemma_poll_timers(v1: SpecServer, v2: SpecServer, c: ConnId, now: u64)
+    requires
+        polled_on(v1, c, v2),
+        crate::wake::timers_armed(v2),
+        v1.slots[c].q.v_conn_spec().v_acks_later(now),
+    ensures
+        now < u64::MAX && ready(v1.slots[c].q, now) ==> ready(v2.slots[c].q, now) && quic::conn::later(crate::wake::timer_of(v2, c), now),
+{
+    crate::wake::lemma_polled_timers(v1.slots[c].q, v2.slots[c].q, now);
+    if now < u64::MAX && ready(v1.slots[c].q, now) {
+        assert(crate::wake::armed(v2, c));
+        lemma_ready_timer(v2.slots[c].q, crate::wake::timer_of(v2, c), now);
+    }
+}
+
+/// What the two steps of a transmit unit, the sends (`v0` to `v1`) and the poll (to `v2`), make of it.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_done(v0: SpecServer, v1: SpecServer, v2: SpecServer, c: ConnId, now: u64)
+    requires
+        sent_ok(v0, c, now, v1),
+        unit_frame(v0, v1, Some(c)),
+        crate::fair::ring_grew(v0.backlog, v1.backlog),
+        now < u64::MAX && ready(v0.slots[c].q, now) ==> ready(v1.slots[c].q, now),
+        v1.slots[c].q.v_conn_spec().v_acks_later(now),
+        polled_on(v1, c, v2),
+        v2.hist == v1.hist,
+        v2.size == v1.size,
+        crate::fair::ring_grew(v1.backlog, v2.backlog),
+        crate::wake::timers_armed(v2),
+        v2.backlog.no_duplicates(),
+    ensures
+        unit_frame(v0, v2, Some(c)),
+        crate::fair::ring_grew(v0.backlog, v2.backlog),
+        now < u64::MAX && ready(v0.slots[c].q, now) ==> ready(v2.slots[c].q, now),
+        sent_later(v0, c, now, v2),
+        (grown(v0.hist, v1.hist) + 1) * m_transmit() + m_cids() + 34 * m_route_op() <= m_unit_transmit(grown(v0.hist, v2.hist)),
+{
+    let k = grown(v0.hist, v1.hist);
+    lemma_grew_twice(v0, v1, v2, c);
+    lemma_poll_timers(v1, v2, c, now);
+    lemma_m_poll();
+    assert((k + 1) * m_transmit() + m_transmit() == (k + 2) * m_transmit()) by (nonlinear_arith);
+}
+
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
-    /// `Units::transmit`.
+    /// Of the invariant: every slot's timer is its connection's, and the ring holds a slot once.
+    proof fn lemma_armed_once(&self)
+        requires
+            self.inv(),
+        ensures
+            crate::wake::timers_armed(self.v@),
+            self.v@.backlog.no_duplicates(),
+    {
+        self.backlog.lemma_unique();
+    }
+
+    /// `Units::transmit`: the sends, then the poll of the CID updates they left.
     #[verifier::spinoff_prover]
-    pub fn transmit_unit<I: Io>(&mut self, slot: ConnId, now: u64, io: &mut I, Tracked(b): Tracked<&mut Budget>)
+    pub fn transmit_unit<I: Io>(&mut self, slot: ConnId, now: u64, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<SpecServer>)
+        requires
+            old(self).inv(),
+            old(self).v@.slots.contains_key(slot),
+            old(b).n() >= x_transmit(out_max(), old(self).v@.size),
+        ensures
+            kept(*old(io), *final(io)),
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
+                final(self).v@.hist,
+            ),
+            final(self).inv(),
+            sent_ok(old(self).v@, slot, now, r@),
+            polled_out(old(self).v@, slot, now, r@),
+            admitted_ok(old(self).v@, r@),
+            polled_on(r@, slot, final(self).v@),
+            unit_frame(old(self).v@, final(self).v@, Some(slot)),
+            crate::fair::ring_grew(old(self).v@.backlog, final(self).v@.backlog),
+            final(self).v@.hist.len() <= old(self).v@.hist.len() + MAX_POLL_DGRAMS,
+            now < u64::MAX && ready(old(self).v@.slots[slot].q, now) ==> ready(final(self).v@.slots[slot].q, now),
+            sent_later(old(self).v@, slot, now, final(self).v@),
+            old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).v@, final(self).v@), old(self).v@.size),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_unit_transmit(grown(old(self).v@.hist, final(self).v@.hist)),
+    {
+        hide(UnitsG::inv);
+        let ghost v0 = self.v@;
+        self.transmit_sends(slot, now, io, Tracked(b));
+        let ghost v1 = self.v@;
+        proof {
+            lemma_poll_room(grown(v0.hist, v1.hist), v0.size);
+            lemma_share(grown(v0.hist, v1.hist), v0.size);
+        }
+        self.poll_slot(slot, Tracked(b));
+        proof {
+            self.lemma_armed_once();
+            lemma_unit_done(v0, v1, self.v@, slot, now);
+        }
+        Ghost(v1)
+    }
+
+    /// The sends, and the slot's bookkeeping after them.
+    #[verifier::spinoff_prover]
+    fn transmit_sends<I: Io>(&mut self, slot: ConnId, now: u64, io: &mut I, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).inv(),
             old(self).v@.slots.contains_key(slot),
@@ -261,9 +406,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             crate::fair::ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             final(self).v@.hist.len() <= old(self).v@.hist.len() + MAX_POLL_DGRAMS,
             now < u64::MAX && ready(old(self).v@.slots[slot].q, now) ==> ready(final(self).v@.slots[slot].q, now),
-            sent_later(old(self).v@, slot, now, final(self).v@),
-            old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).v@, final(self).v@), old(self).v@.size),
-            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_unit_transmit(grown(old(self).v@.hist, final(self).v@.hist)),
+            final(self).v@.slots[slot].q.v_conn_spec().v_acks_later(now),
+            old(b).n() - final(b).n() <= (grown(old(self).v@.hist, final(self).v@.hist) + 1) * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0)
+                + x_tm() + 2,
+            S::capped() ==> final(b).asked() <= old(b).asked() + (grown(old(self).v@.hist, final(self).v@.hist) + 1) * m_transmit(),
     {
         let ghost a = *self;
         let ghost v0 = self.v@;
@@ -480,7 +626,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_frame(a.v@, final(self).v@, Some(slot)),
             crate::fair::ring_grew(a.v@.backlog, final(self).v@.backlog),
             now < u64::MAX && ready(a.v@.slots[slot].q, now) ==> ready(final(self).v@.slots[slot].q, now),
-            sent_later(a.v@, slot, now, final(self).v@),
+            final(self).v@.slots[slot].q.v_conn_spec().v_acks_later(now),
             old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1,
             S::capped() ==> final(b).asked() <= old(b).asked(),
     {
@@ -507,9 +653,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         self.v = Ghost(w);
         proof {
             self.lemma_back_end(mid, a, slot, now, g0, g1, k as int, chain, paths, h);
-            if now < u64::MAX && ready(s0.q, now) {
-                lemma_ready_timer(g1.q.view(), idx_of(self.timers.view(), c as u32), now);
-            }
         }
     }
 

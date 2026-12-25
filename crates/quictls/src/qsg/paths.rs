@@ -246,12 +246,12 @@ proof fn lemma_paths_receive_end(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
         conn_paths_within(old.h3s.conn, s3.h3s.conn, path),
         s3.stash == old.stash,
         qs_aead_close(s3, s3c, now),
-        new.stash == stash_after(s3c, d, path),
+        new.stash == stash_after(old, s3c, d, path),
         qs_ensures_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev),
     ensures
         qs_paths(new).subset_of(qs_paths(old).insert(path)),
         conn_paths_within(old.h3s.conn, new.h3s.conn, path),
-        stash_on_path(new),
+        stash_on_path(old) ==> stash_on_path(new),
 {
     crate::qsg::kp::lemma_aead_close_kept(s3, s3c, now);
     let m = SpecQuicServer { stash: new.stash, ..s3c };
@@ -271,11 +271,17 @@ proof fn lemma_paths_receive_end(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
     assert forall|x: PathId| #[trigger] new.h3s.conn.paths.paths.has(x) == s3.h3s.conn.paths.paths.has(x) by {
         assert(m.h3s.conn.paths.paths.has(x) == s3c.h3s.conn.paths.paths.has(x));
     }
-    assert(stash_on_path(new)) by {
+    if stash_on_path(old) {
         if new.stash is Some {
             quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(s3c.h3s.conn, path);
-            assert(new.h3s.conn.paths.paths.has(path));
-            assert(conn_paths(new.v_conn_spec()).contains(path));
+            let p = new.stash->Some_0.1;
+            if p != path {
+                assert(conn_paths(old.v_conn_spec()).contains(p));
+                assert(old.h3s.conn.paths.paths.has(p));
+                assert(s3.h3s.conn.paths.paths.has(p));
+            }
+            assert(new.h3s.conn.paths.paths.has(p));
+            assert(conn_paths(new.v_conn_spec()).contains(p));
         }
         assert(qs_paths(new) =~= conn_paths(new.v_conn_spec()));
     }
@@ -341,7 +347,26 @@ proof fn lemma_paths_receive_fed(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
     }
 }
 
-/// `receive`: at most its path more.
+/// A datagram that `receive` keeps came on a path the connection has after it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_kept_on_path(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
+    new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer,
+    s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        new.stash is Some,
+        new.stash != old.stash,
+    ensures
+        conn_paths(new.v_conn_spec()).contains(path),
+{
+    let m = SpecQuicServer { stash: new.stash, ..s3c };
+    lemma_settle_paths(m, new, Seq::empty(), ev);
+    lemma_conn_paths(new.h3s.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(s3c.h3s.conn, path);
+    assert(new.h3s.conn.paths.paths.has(path) == m.h3s.conn.paths.paths.has(path));
+}
+
+/// `receive`: at most its path more; and what is kept after it came on a path held, if what was kept before did.
 #[verifier::spinoff_prover]
 pub proof fn lemma_paths_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     new: SpecQuicServer, ev: Seq<AppEvent>)
@@ -350,7 +375,7 @@ pub proof fn lemma_paths_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
     ensures
         qs_paths(new).subset_of(qs_paths(old).insert(path)),
         conn_paths_within(old.h3s.conn, new.h3s.conn, path),
-        stash_on_path(new),
+        stash_on_path(old) ==> stash_on_path(new),
 {
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,

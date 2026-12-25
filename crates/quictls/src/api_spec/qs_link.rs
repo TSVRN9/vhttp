@@ -75,6 +75,16 @@ pub open spec fn initials_early(ps: Seq<SpecPlain>) -> bool {
     forall|i: int, j: int| 0 <= i < j < ps.len() && (#[trigger] ps[i]).kind is Handshake ==> !((#[trigger] ps[j]).kind is Initial)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
+//# Thus, a client MUST discard Initial keys when it first sends a
+//# Handshake packet and a server MUST discard Initial keys when it first
+//# successfully processes a Handshake packet.
+/// While the handshake runs, a connection open or closing that has no Initial space left took a Handshake packet.
+pub open spec fn initial_taken(c: SpecConn, log: Seq<TlsCall>) -> bool {
+    (c.v_phase_spec() is Open || c.v_phase_spec() is Closing) && c.v_live(PacketKind::Handshake) && !c.v_live(PacketKind::Initial)
+        ==> exists|pn: u64| #[trigger] was_got(log, PacketKind::Handshake, pn)
+}
+
 /// The packets the connection processed are those the log took, in order, whatever became of it; while it is open, so are the packet
 /// numbers it holds and the CRYPTO bytes. An ended connection's record holds no number the log has not; the log may have one more, the
 /// packet that ended it. And the client's first connection ID is the one the log begins with. No Initial packet was processed after a
@@ -85,6 +95,8 @@ pub open spec fn taken_same(c: SpecConn, log: Seq<TlsCall>) -> bool {
     &&& c.v_phase_spec() is Open ==> none_refused(log)
     // Initial is not live once a Handshake packet was taken, whatever that one did to the connection
     &&& c.v_live(PacketKind::Initial) ==> forall|pn: u64| !#[trigger] was_got(log, PacketKind::Handshake, pn)
+    // and nothing else took it: a Handshake packet did, one that ended the connection too
+    &&& initial_taken(c, log)
     &&& rx_pkts(c) == got_pkts(log)
     &&& initials_early(got_pkts(log))
     &&& c.v_odcid_spec() == odcid_of(log)
@@ -127,6 +139,36 @@ pub proof fn lemma_ends_kept(o: SpecQuicServer, n: SpecQuicServer)
     assert(n.log[1] == o.log[1]);
 }
 
+/// The log gained an entry: what it took stays taken.
+pub proof fn lemma_initial_push(c: SpecConn, log: Seq<TlsCall>, e: TlsCall)
+    requires
+        initial_taken(c, log),
+    ensures
+        initial_taken(c, log.push(e)),
+{
+    let h = PacketKind::Handshake;
+    if exists|pn: u64| #[trigger] was_got(log, h, pn) {
+        let pn = choose|pn: u64| #[trigger] was_got(log, h, pn);
+        lemma_got_push(log, e);
+        assert(was_got(log.push(e), h, pn));
+    }
+}
+
+/// No Handshake packet arrived.
+pub proof fn lemma_initial_kept(c: SpecConn, o: SpecConn, log: Seq<TlsCall>)
+    requires
+        initial_taken(o, log),
+        c.v_keyed_same(o),
+    ensures
+        initial_taken(c, log),
+{
+    unfold::lemma_unfold_v_keyed_same(c, o);
+    unfold::lemma_unfold_v_phase_spec(c);
+    unfold::lemma_unfold_v_phase_spec(o);
+    super::qs_keyed::lemma_live3(c);
+    super::qs_keyed::lemma_live3(o);
+}
+
 /// Nothing arrived, and the connection did not reopen: the log is still the connection's.
 pub proof fn lemma_taken_kept(c: SpecConn, o: SpecConn, log: Seq<TlsCall>)
     requires
@@ -136,10 +178,12 @@ pub proof fn lemma_taken_kept(c: SpecConn, o: SpecConn, log: Seq<TlsCall>)
         c.rx_log == o.rx_log,
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         c.v_live(PacketKind::Initial) ==> o.v_live(PacketKind::Initial),
+        c.v_keyed_same(o),
     ensures
         taken_same(c, log),
 {
     reveal(taken_same);
+    lemma_initial_kept(c, o, log);
     unfold::lemma_unfold_v_pns_same(c, o);
     unfold::lemma_unfold_v_odcid_spec(c);
     unfold::lemma_unfold_v_odcid_spec(o);
@@ -178,6 +222,7 @@ pub proof fn lemma_link_tls(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall)
     lemma_got_push(o.log, e);
     lemma_none_push(o.log, e);
     reveal(taken_same);
+    lemma_initial_push(o.h3s.conn, o.log, e);
     assert(odcid_of(n.log) == odcid_of(o.log)) by {
         reveal(acts_ok);
     }
@@ -530,7 +575,37 @@ pub proof fn lemma_led(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u
             let off = choose|off: nat| #[trigger] turns(d, off, ks, a, largest3(v.h3s.conn));
             lemma_turn_began(v, ks, d, off);
         }
+        if b.rx != a.rx {
+            let off = choose|off: nat| #[trigger] notes_at(d, off, ks, a, largest3(v.h3s.conn), b.rx);
+            lemma_note_came(v, ks, d, off, b.rx);
+        }
     }
+}
+
+/// A packet that the key phase recorded.
+#[verifier::spinoff_prover]
+proof fn lemma_note_came(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, off: nat, y: Seq<(u64, nat)>)
+    requires
+        rx_ready(v),
+        keys_from(v, ks),
+        v.kp is Some,
+        notes_at(d, off, ks, v.kp->Some_0, largest3(v.h3s.conn), y),
+    ensures
+        came_as(v.log, d, y.last().1, y.last().0),
+{
+    hide(key_is);
+    hide(kp_bit);
+    hide(sel_at);
+    hide(keys_at);
+    let k = PacketKind::OneRtt;
+    let lg = largest3(v.h3s.conn)[space_idx(k)];
+    lemma_largest(v, k);
+    assert(v.log.take(v.log.len() as int) =~= v.log);
+    let r = lemma_key_short(v, ks, d, off);
+    reveal(key_fits);
+    lemma_unprotected_rx(d, off, k, r.1, keys_at(ks, v.kp, d, off, k, lg), lg);
+    reveal(came_as);
+    assert(came_at(v.log, d, y.last().1, y.last().0, off, v.log.len(), r.1));
 }
 
 /// A packet that opens under the next keys.

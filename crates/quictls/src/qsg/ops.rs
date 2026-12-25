@@ -125,6 +125,28 @@ proof fn lemma_conn_ok_kp(m: SpecQuicServer, m0: SpecQuicServer)
     lemma_ended_same(m, m0);
 }
 
+/// A datagram went: every space in use can number a packet more, in `v0` as in `m`, which is it past the close an AEAD limit made.
+#[verifier::spinoff_prover]
+proof fn lemma_tx_nums(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        quic::api::conn::conn_inv(v0.h3s.conn),
+        qs_kp_inv(v0),
+        crate::api_spec::qs_tls::ran_ok(v0.log, v0.tls),
+        crate::api_spec::qs_tls::done_told(v0.h3s.conn, crate::api_spec::qs_tls::answers(v0.log)),
+        qs_aead_close(v0, m0, now),
+        m.h3s == m0.h3s,
+        qs_tx_kp(m, now, new, r, out),
+        r is Some,
+    ensures
+        crate::api_spec::qs_nums::nums_told(v0),
+{
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some <==> dg is Some)
+        && (dg matches Some(x) ==> r == Some(x.path));
+    lemma_transmit_facts(m.h3s, new.h3s, now, dg);
+    crate::api_spec::qs_nums::lemma_nums_told(v0, m.h3s.conn);
+}
+
 /// `transmit_step` from `transmit_run`'s two steps: AEAD_LIMIT_REACHED's close when due (`m0`), then the key update and the poll.
 #[verifier::spinoff_prover]
 proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
@@ -133,6 +155,7 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
         crate::api_spec::qs_gone::timer_told(v0),
         quic::api::conn::conn_inv(v0.h3s.conn),
         crate::api_spec::qs_tls::ran_ok(v0.log, v0.tls),
+        crate::api_spec::qs_tls::done_told(v0.h3s.conn, crate::api_spec::qs_tls::answers(v0.log)),
         qs_aead_close(v0, m0, now),
         qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, new, r, out),
         r is Some ==> out.len() == quic::datagram::packets_len(new.h3s.conn.v_out_log().last().packets),
@@ -150,6 +173,9 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
     let m = with_kp(m0, qs_updated(v0, now, r is Some));
     crate::qsg::kp::lemma_aead_close_kept(v0, m0, now);
     lemma_close_then_update(v0, m0, now, r is Some);
+    if r is Some {
+        lemma_tx_nums(v0, m0, m, now, new, r, out);
+    }
     crate::api_spec::qs_sealed::lemma_tx_sealed_of(v0, now, m, new, r, out);
     assert(crate::api_spec::qs_link::rx_pkts(v0.h3s.conn) == crate::api_spec::qs_acts::got_pkts(v0.log)) by {
         reveal(crate::api_spec::qs_link::taken_same);

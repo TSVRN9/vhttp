@@ -319,7 +319,7 @@ pub proof fn lemma_half_left_on(a: SpecServer, m: SpecServer, b: SpecServer, t: 
         told_kept(a, b),
         slots_sound(b),
         match t {
-            Some(c) => units_frame(a, m, t) && m.slots.contains_key(c) && sent_ok(m, c, now, b),
+            Some(c) => units_frame(a, m, t) && m.slots.contains_key(c) && crate::units::sent_polled(m, c, now, b),
             None => a.slots == b.slots,
         },
     ensures
@@ -327,6 +327,9 @@ pub proof fn lemma_half_left_on(a: SpecServer, m: SpecServer, b: SpecServer, t: 
 {
     reveal(told_kept);
     reveal(half_left);
+    if let Some(c) = t {
+        crate::units::lemma_sent_polled(m, c, now, b);
+    }
     assert forall|c: ConnId| #[trigger] a.slots.contains_key(c) implies b.slots.contains_key(c) by {
         if t is Some && t != Some(c) {
             assert(m.slots.contains_key(c));

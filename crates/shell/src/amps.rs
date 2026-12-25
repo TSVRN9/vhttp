@@ -1099,11 +1099,6 @@ proof fn lemma_delivered_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
         lemma_conn_paths(q2.v_conn_spec());
         crate::units_g::qsg_needs::lemma_qsg_paths(q, q2, path);
         lemma_fed_off(q.h3s.conn, q2.h3s.conn, path, d.len());
-        assert(stash_path(q2) is None) by {
-            if q2.stash is Some {
-                assert(qs_paths(q2).contains(path));
-            }
-        }
         lemma_heard_amp(h, cfg, old, u, new, w, w2, c, n, draw_ix(old.hist), None, 0);
     }
 }
@@ -1162,7 +1157,7 @@ proof fn lemma_pump_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
             assert(new.slots[c] == old.slots[c]);
         }
     }
-    let at = stash_ix(old.hist, w.owner, w.who[c], q);
+    let at = stash_ix(old.hist, w.owner, w.who[c], old.slots[c]);
     assert(acts_as(w2, heard_next(old, new, w, c, at, draw_ix(old.hist)))) by {
         reveal(unit_at);
         reveal(moved_next);

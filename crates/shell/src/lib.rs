@@ -134,6 +134,12 @@ pub mod peak;
 pub mod phases;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod aead_worn;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod key_early;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod gens;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
@@ -173,6 +179,7 @@ pub mod grounds;
 pub mod reasons;
 pub mod plain;
 pub mod sealed;
+pub mod spent;
 mod rfc9110;
 pub mod reads;
 pub mod requests;
@@ -182,6 +189,9 @@ pub mod parted;
 pub mod early;
 #[cfg(verus_keep_ghost)]
 pub mod rested;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod client_reset;
 pub mod goaway;
 pub mod resets;
 pub mod said;

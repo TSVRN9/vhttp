@@ -965,7 +965,7 @@ proof fn lemma_heard_due(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
         reveal(conn_rec);
     }
     let ss = lemma_more_heard(old, u, new, w, w2, c);
-    let at = if u is Datagram { old.hist.len() as int } else { stash_ix(old.hist, w.owner, j, p) };
+    let at = if u is Datagram { old.hist.len() as int } else { stash_ix(old.hist, w.owner, j, old.slots[c]) };
     let ys = heard_more(w.ls[j], p.log, q.log, at, draw_ix(old.hist));
     assert(homebody(h, w2.ls[j].acts, x)) by {
         reveal(stayed);

@@ -214,17 +214,48 @@ pub(super) proof fn lemma_hist_cids(ps: Paths, e0: Seq<PeerEntry>, rc0: CidRec, 
     }
 }
 
+/// The log grew.
+pub(super) proof fn lemma_went_push(e: Seq<PeerEntry>, log: Seq<SpecOutDatagram>, d: SpecOutDatagram)
+    requires
+        parts::wf_went(e, log),
+    ensures
+        parts::wf_went(e, log.push(d)),
+{
+    reveal(parts::wf_went);
+    assert forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 implies crate::cid_went::gone_under(log.push(d), e[i].1@) by {
+        crate::cid_went::lemma_gone_more(log, d, e[i].1@);
+    }
+}
+
+/// The IDs sent with after the peer's IDs moved.
+pub(super) proof fn lemma_went_step(e0: Seq<PeerEntry>, rc0: CidRec, e1: Seq<PeerEntry>, rc1: CidRec, log: Seq<SpecOutDatagram>)
+    requires
+        parts::wf_went(e0, log),
+        cids_step(e0, rc0, e1, rc1),
+    ensures
+        parts::wf_went(e1, log),
+{
+    reveal(parts::wf_went);
+    reveal(cids_step);
+    assert forall|j: int| 0 <= j < e1.len() && (#[trigger] e1[j]).4 implies crate::cid_went::gone_under(log, e1[j].1@) by {
+        assert(entry_from(e0, e1[j]));
+        let i = choose|i: int| 0 <= i < e0.len() && (#[trigger] e0[i]).0 == e1[j].0 && e0[i].1@ == e1[j].1@ && (e0[i].3 ==> e1[j].3)
+            && e1[j].4 == e0[i].4;
+        assert(e0[i].4);
+    }
+}
+
 /// `use_next` marked one entry.
 pub(super) proof fn lemma_step_marked(e0: Seq<PeerEntry>, e1: Seq<PeerEntry>, rc: CidRec, w: int)
     requires
         0 <= w < e0.len(),
-        e1 == e0.update(w, (e0[w].0, e0[w].1, e0[w].2, true)),
+        e1 == e0.update(w, (e0[w].0, e0[w].1, e0[w].2, true, e0[w].4)),
     ensures
         cids_step(e0, rc, e1, rc),
 {
     reveal(cids_step);
     assert forall|j: int| 0 <= j < e1.len() implies entry_from(e0, #[trigger] e1[j]) by {
-        assert(e0[j].0 == e1[j].0 && e0[j].1@ == e1[j].1@ && (e0[j].3 ==> e1[j].3));
+        assert(e0[j].0 == e1[j].0 && e0[j].1@ == e1[j].1@ && (e0[j].3 ==> e1[j].3) && e1[j].4 == e0[j].4);
     }
 }
 

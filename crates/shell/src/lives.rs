@@ -45,9 +45,18 @@ pub open spec fn ticked(l: Life, at: int) -> bool {
     exists|i: int| 0 <= i < l.acts.len() && #[trigger] l.acts[i] == (Act::Tick { at })
 }
 
-/// Every datagram a life takes is its own.
+/// Every datagram a life takes is its own; but whose a Stateless Reset is, `client_reset` says: it names no connection, so no life
+/// is given it.
 pub open spec fn owns(h: Seq<Ev>, owner: Map<int, int>, l: Life, j: int) -> bool {
-    forall|i: int, at: int| 0 <= i < l.acts.len() && #[trigger] takes(l.acts[i], at) ==> 0 <= at < h.len() && owner.contains_key(at) && owner[at] == j
+    forall|i: int, at: int| 0 <= i < l.acts.len() && #[trigger] takes(l.acts[i], at) ==> 0 <= at < h.len() && (l.acts[i] is Reset || owner.contains_key(at)
+        && owner[at] == j)
+}
+
+/// No datagram is two connections', but for a Stateless Reset, of which `client_reset::lemma_lift_resets` has it.
+pub open spec fn given_once(ls: Seq<Life>) -> bool {
+    forall|j: int, k: int, i: int, m: int, at: int| #![trigger takes(ls[j].acts[i], at), takes(ls[k].acts[m], at)]
+        0 <= j < ls.len() && 0 <= k < ls.len() && 0 <= i < ls[j].acts.len() && 0 <= m < ls[k].acts.len() && !(ls[j].acts[i] is Reset) && !(
+        ls[k].acts[m] is Reset) && takes(ls[j].acts[i], at) && takes(ls[k].acts[m], at) ==> j == k
 }
 
 pub open spec fn world_ok(s: SpecServer, w: World) -> bool {
@@ -80,7 +89,7 @@ pub open spec fn owned(owner: Map<int, int>, n: int, m: int, j: int) -> Map<int,
     Map::new(owner.dom().union(vstd::set_lib::set_int_range(n, m)), |at: int| if owner.contains_key(at) { owner[at] } else { j })
 }
 
-proof fn lemma_sub<K, V>(a: Map<K, V>, b: Map<K, V>, k: K)
+pub proof fn lemma_sub<K, V>(a: Map<K, V>, b: Map<K, V>, k: K)
     requires
         a.submap_of(b),
         a.contains_key(k),
@@ -423,7 +432,7 @@ pub proof fn lemma_tick(old: SpecServer, e: Ev, new: SpecServer, w: World) -> (w
             assert(more(l, xs).acts.last() == xs[0]);
         }
         assert forall|i: int, q: int| 0 <= i < ls[j].acts.len() && #[trigger] takes(ls[j].acts[i], q) implies 0 <= q < new.hist.len()
-            && w.owner.contains_key(q) && w.owner[q] == j by {
+            && (ls[j].acts[i] is Reset || w.owner.contains_key(q) && w.owner[q] == j) by {
             if i < l.acts.len() {
                 assert(ls[j].acts[i] == l.acts[i]);
                 assert(takes(l.acts[i], q));
@@ -477,12 +486,14 @@ proof fn lemma_all_more(old: SpecServer, new: SpecServer, w: World, j: Option<in
             assert(more(l, Seq::empty()).acts =~= l.acts);
         }
         assert forall|q: int, at: int| 0 <= q < ls[i].acts.len() && #[trigger] takes(ls[i].acts[q], at) implies 0 <= at < new.hist.len()
-            && owner.contains_key(at) && owner[at] == i by {
+            && (ls[i].acts[q] is Reset || owner.contains_key(at) && owner[at] == i) by {
             if q < l.acts.len() {
                 assert(ls[i].acts[q] == l.acts[q]);
                 assert(takes(l.acts[q], at));
-                assert(w.owner.dom().contains(at));
-                lemma_sub(w.owner, owner, at);
+                if !(l.acts[q] is Reset) {
+                    assert(w.owner.dom().contains(at));
+                    lemma_sub(w.owner, owner, at);
+                }
             } else {
                 assert(j == Some(i));
                 assert(ls[i].acts[q] == xs[q - l.acts.len()]);
@@ -669,11 +680,7 @@ pub proof fn lemma_world_accounts(s: SpecServer, w: World)
             w.ls[j],
             at,
         ) is Some || (before_gone(w.ls[j]) matches Some(b) && b < at),
-        forall|j: int, k: int, i: int, m: int, at: int| #![trigger takes(w.ls[j].acts[i], at), takes(w.ls[k].acts[m], at)]
-            0 <= j < w.ls.len() && 0 <= k < w.ls.len() && 0 <= i < w.ls[j].acts.len() && 0 <= m < w.ls[k].acts.len() && takes(
-                w.ls[j].acts[i],
-                at,
-            ) && takes(w.ls[k].acts[m], at) ==> j == k,
+        given_once(w.ls),
 {
     assert forall|j: int, at: int| 0 <= j < w.ls.len() && born(#[trigger] w.ls[j]) < at < s.hist.len() && #[trigger] s.hist[at] is Clock implies until_tick(
         w.ls[j],
@@ -685,10 +692,8 @@ pub proof fn lemma_world_accounts(s: SpecServer, w: World)
         }
     }
     assert forall|j: int, k: int, i: int, m: int, at: int| #![trigger takes(w.ls[j].acts[i], at), takes(w.ls[k].acts[m], at)]
-        0 <= j < w.ls.len() && 0 <= k < w.ls.len() && 0 <= i < w.ls[j].acts.len() && 0 <= m < w.ls[k].acts.len() && takes(
-            w.ls[j].acts[i],
-            at,
-        ) && takes(w.ls[k].acts[m], at) implies j == k by {
+        0 <= j < w.ls.len() && 0 <= k < w.ls.len() && 0 <= i < w.ls[j].acts.len() && 0 <= m < w.ls[k].acts.len() && !(w.ls[j].acts[i] is Reset)
+            && !(w.ls[k].acts[m] is Reset) && takes(w.ls[j].acts[i], at) && takes(w.ls[k].acts[m], at) implies j == k by {
         assert(owns(s.hist, w.owner, w.ls[j], j));
         assert(owns(s.hist, w.owner, w.ls[k], k));
     }

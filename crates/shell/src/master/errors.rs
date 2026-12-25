@@ -51,6 +51,25 @@ pub open spec fn told_to_retire(g: Seq<Fr>, q: u64) -> bool {
         < retire_prior_to)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# After processing a NEW_CONNECTION_ID frame and
+//# adding and retiring active connection IDs, if the number of active
+//# connection IDs exceeds the value advertised in its
+//# active_connection_id_limit transport parameter, an endpoint MUST
+//# close the connection with an error of type CONNECTION_ID_LIMIT_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.2
+//# An endpoint MUST
+//# NOT forget a connection ID without retiring it, though it MAY choose
+//# to treat having connection IDs in need of retirement that exceed this
+//# limit as a connection error of type CONNECTION_ID_LIMIT_ERROR.
+/// Of the client's connection IDs in `g`, more than we take are not told to be retired, or the client told us to retire more than
+/// the 16 (`2 * PEER_CID_CAP`) we keep track of, whether it had issued them or not (row mm-close-ids has where this is wider than `broken` and
+/// `may_close`).
+pub open spec fn ids_over(cfg: SpecConfig, g: Seq<Fr>) -> bool {
+    ||| seqs_issued(g).filter(|q: u64| !told_to_retire(g, q)).len() > cfg.params@.active_connection_id_limit
+    ||| told_to_retire(g, (2 * quic::cid::PEER_CID_CAP) as u64)
+}
+
 /// The client reset stream `id`.
 pub open spec fn reset_by(g: Seq<Fr>, id: u64) -> bool {
     exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id)
@@ -423,6 +442,56 @@ pub open spec fn under_old_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p
 }
 
+/// We had acknowledged, in a packet of key generation `n` sent before `h[at]`, a packet of that generation (`update_acked`).
+pub open spec fn acked_before(a: Seq<Act>, n: nat, at: int) -> bool {
+    exists|i: int, j: int, m: int, r: int| #![trigger a[i]->Sent_ps[j].frames[m], a[r]->Opened_p]
+        0 <= i < a.len() && a[i] is Sent && a[i]->Sent_at < at && 0 <= j < a[i]->Sent_ps.len() && a[i]->Sent_ps[j].kind is OneRtt
+            && a[i]->Sent_gens[j] == n && 0 <= m < a[i]->Sent_ps[j].frames.len() && 0 <= r < i && a[r] is Opened && a[r]->Opened_p.kind is OneRtt
+            && a[r]->Opened_gen == n && (a[i]->Sent_ps[j].frames[m] matches SpecFrame::Ack(x) && ack_contains(x, a[r]->Opened_p.pn))
+}
+
+/// The 1-RTT packet of the datagram `h[at]`, received by now, has the number `pn` and was protected with the keys of generation `g`; it need
+/// not have been taken (`authentic`), and its payload may be in error.
+pub open spec fn came_under(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, pn: u64) -> bool {
+    exists|off: nat, seen: nat| #[trigger] came_there(h, cfg, l, a, at, off, seen, g, pn)
+}
+
+pub open spec fn came_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, seen: nat, g: nat, pn: u64) -> bool {
+    &&& authentic(h, cfg, l, a, at, off, seen, g)
+    &&& match unprotected(h, cfg, l, a, ev_data(h[at]), off, PacketKind::OneRtt, g, largest_opened(a.take(seen as int), PacketKind::OneRtt)) {
+        Ok((Some(p), _)) => p.pn == pn,
+        Ok((None, _)) => false,
+        Err((_, p)) => p.pn == pn,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.2
+//# If an endpoint detects a second update before it has
+//# sent any packets with updated keys containing an acknowledgment for
+//# the packet that initiated the key update, it indicates that its peer
+//# has updated keys twice without awaiting confirmation.  An endpoint
+//# MAY treat such consecutive key updates as a connection error of type
+//# KEY_UPDATE_ERROR.
+/// The client updated its keys twice: a packet of one generation came, and then one of the next, before we had acknowledged any of the first
+/// under its own keys.
+pub open spec fn update_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    exists|at: int, g: nat, pn: u64| #[trigger] came_under(h, cfg, l, a, at, g, pn) && g > 1 && !acked_before(a, (g - 1) as nat, at) && exists|
+        x: int,
+        off: nat,
+        seen: nat,
+    | #[trigger] authentic(h, cfg, l, a, x, off, seen, (g - 1) as nat)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
+//# Packets with higher packet numbers MUST be protected with either the
+//# same or newer packet protection keys than packets with lower packet
+//# numbers.
+/// Two packets came, whichever first, the one with the higher number under the older keys.
+pub open spec fn keys_crossed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    exists|at: int, g: nat, pn: u64, x: int, f: nat, n: u64| #[trigger] came_under(h, cfg, l, a, at, g, pn) && #[trigger] came_under(h, cfg, l, a, x, f, n)
+        && f < g && n > pn
+}
+
 /// The packets of `d` from its `n`-th on.
 pub open spec fn packets_from(d: Seq<u8>, n: nat) -> nat
     decreases d.len() - n,
@@ -457,6 +526,28 @@ pub open spec fn packets_opened(a: Seq<Act>) -> nat
     } else {
         packets_opened(a.drop_last()) + if a.last() is Opened { 1nat } else { 0 }
     }
+}
+
+/// The packets in the datagrams attributed to this connection (`came_for`) among the first `n` events.
+pub open spec fn packets_for(h: Seq<Ev>, l: Life, n: nat) -> nat
+    decreases n,
+{
+    if n == 0 || n > h.len() {
+        0
+    } else {
+        packets_for(h, l, (n - 1) as nat) + match h[n - 1] {
+            Ev::Recv { bytes, .. } if came_for(h, l, n - 1) => packets_from(bytes, 0),
+            _ => 0,
+        }
+    }
+}
+
+/// What AEAD_LIMIT_REACHED is for, as far as it is proved: by the acts `a` a 1-RTT key had sealed as many packets as the server lets one
+/// seal, or so many packets came for the connection that more than the integrity limit can have failed. The server tries a packet twice
+/// at most: again when the handshake has completed.
+pub open spec fn keys_worn(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
+    ||| 2 * packets_for(h, l, turn_end(h, a)) > integ_limit()
+    ||| exists|g: nat| #[trigger] sealed(a, PacketKind::OneRtt, g) >= ku_close_at()
 }
 
 /// Two NEW_CONNECTION_ID frames that share an ID or a sequence number and are not the same.
@@ -750,12 +841,13 @@ pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         ||| closed_by_them(h, a) && c == NO_ERROR
         // which error of HTTP/3's stands behind it (RFC 9000 §10.2.3)
         ||| !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] app_known(h, cfg, l, a, y)
-        // open: how many packets a key sealed or failed to open
-        ||| c == AEAD_LIMIT_REACHED
-        // open: that a key update came too early
-        ||| c == KEY_UPDATE_ERROR
-        // open: that the client's IDs are more than we take, or told us to retire more
-        ||| c == CONNECTION_ID_LIMIT_ERROR
+        // how many packets a key sealed or can have failed to open; `may_close` counts them more closely (row mm-close-aead)
+        ||| c == AEAD_LIMIT_REACHED && keys_worn(h, l, a)
+        // what was wrong with the client's keys; `may_close` asks more of the packet (row mm-close-early)
+        ||| c == KEY_UPDATE_ERROR && (update_early(h, cfg, l, a) || keys_crossed(h, cfg, l, a))
+        // the frame it closed for is the last that `ids_over` counts; how it counts is open (row mm-close-ids)
+        ||| c == CONNECTION_ID_LIMIT_ERROR && exists|n: int| 0 < n <= frames_in(h, a).len() && frames_in(h, a)[n - 1].f is NewConnectionId && #[trigger] ids_over(
+            cfg, frames_in(h, a).take(n))
     }
 }
 
