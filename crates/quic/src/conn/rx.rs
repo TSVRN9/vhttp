@@ -2011,6 +2011,58 @@ impl Connection {
         }
     }
 
+    /// One turn of `on_counted_pkts_b`: packets `0..i` took `o` to `b`, packet `i` took `b` to `c` (split for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_counted_step(o: Connection, b: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, cx: RxCx, i: int, g: nat, rand: Seq<u8>, r: Option<bool>)
+        requires
+            0 <= i < cx.packets.len(),
+            Connection::rx_dgram_upto(o, b, e1, cx, i),
+            Connection::rx_one_work(b, c, e2, cx, i),
+            b.took_n(o, path, len, first, cx.packets, None, i as nat),
+            c.took_one(b, path, len, first, cx.packets[i]),
+            Connection::one_judged(b, c, path, len, first, cx.packets[i], r),
+            r matches Some(kn) ==> c.phase_spec() is Open && c.paths.has(path) == kn,
+            first == cx.packets[0].dcid,
+            o.phase_spec() is Open,
+            b.phase_spec() is Open,
+            b.wf(),
+            c.wf(),
+            b.out_log() == o.out_log(),
+            c.out_log() == b.out_log(),
+            b.hs_path == o.hs_path,
+            Connection::dgram_frame(o, b),
+            Connection::dgram_frame(b, c),
+            b.amp_grew(o),
+            c.amp_grew(b),
+            b.crypto_kept_g(o, g),
+            c.crypto_kept_g(b, frames_crypto(cx.packets[i].frames)),
+            Connection::n9_from(o, b, rand),
+            Connection::n9_from(b, c, rand),
+            Connection::streams_rx(o, b, packets_frames(cx.packets)),
+            Connection::streams_rx(b, c, packets_frames(cx.packets)),
+        ensures
+            Connection::rx_dgram_upto(o, c, e1 + e2, cx, i + 1),
+            r is Some ==> c.took_n(o, path, len, first, cx.packets, None, (i + 1) as nat),
+            r is None ==> c.took_all(o, path, len, cx.packets, None),
+            Connection::n9_from(o, c, rand),
+            Connection::dgram_frame(o, c),
+            c.peer_tp == b.peer_tp,
+            c.hs_path == b.hs_path,
+            Connection::streams_rx(o, c, packets_frames(cx.packets)),
+            Connection::ev_load(o, c) == Connection::ev_load(o, b) + Connection::ev_load(b, c),
+            c.amp_grew(o),
+            c.crypto_kept_g(o, g + frames_crypto(cx.packets[i].frames)),
+    {
+        Connection::lemma_n9_trans(o, b, c, rand);
+        Connection::lemma_dgram_frame_trans(o, b, c);
+        Connection::lemma_dgram_frame_keys(b, c);
+        Connection::lemma_dupto_step(o, b, c, e1, e2, cx, i);
+        Connection::lemma_n_step(o, b, c, path, len, first, cx.packets, i as nat, g, rand, r);
+        Connection::lemma_rx_trans(o, b, c, packets_frames(cx.packets));
+        c.lemma_grew_trans(b, o);
+        Connection::lemma_crypto_kept_g_trans(o, b, c, g, frames_crypto(cx.packets[i].frames));
+    }
+
     /// `on_counted_b`'s packets, in datagram order (split out for the rlimit): `None` once a packet closed the
     /// connection, else whether the path is known after the last.
     #[verifier::spinoff_prover]
@@ -2155,16 +2207,9 @@ impl Connection {
             let r = self.on_counted_one_b(path, datagram_len, known, first, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
             proof {
                 Connection::lemma_pkts_turn(s1, b, *self, path, datagram_len, first@, crate::protect::plains_view(ps), i, r);
-                Connection::lemma_n9_trans(s1, b, *self, rand@);
-                Connection::lemma_dgram_frame_trans(s1, b, *self);
-                Connection::lemma_dgram_frame_keys(b, *self);
                 let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(b, *self, e, cx, i);
-                Connection::lemma_dupto_step(s1, b, *self, evs, e2, cx, i);
+                Connection::lemma_counted_step(s1, b, *self, path, datagram_len, first@, evs, e2, cx, i, plains_crypto(crate::protect::plains_view(ps).take(i)), rand@, r);
                 evs = evs + e2;
-                Connection::lemma_n_step(s1, b, *self, path, datagram_len, first@, cx.packets, i as nat, plains_crypto(crate::protect::plains_view(ps).take(i)), rand@, r);
-                Connection::lemma_rx_trans(s1, b, *self, packets_frames(cx.packets));
-                self.lemma_grew_trans(b, s1);
-                Connection::lemma_crypto_kept_g_trans(s1, b, *self, plains_crypto(crate::protect::plains_view(ps).take(i)), frames_crypto(pv.frames));
                 Connection::lemma_crypto_kept_g_mono(*self, s1, plains_crypto(crate::protect::plains_view(ps).take(i + 1)), g);
             }
             match r {
