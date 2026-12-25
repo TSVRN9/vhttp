@@ -291,6 +291,23 @@ proof fn lemma_walk(lo: nat, pos: nat, end: nat, q: nat, nxt: nat)
     }
 }
 
+/// `n` pages met for `d` bytes, in slots' terms (split from `insert_bytes_b` for the rlimit).
+proof fn lemma_met_bytes(n: nat, d: nat)
+    requires
+        n * 256 <= d + 510,
+    ensures
+        n * 328 <= 2 * (d + 510),
+{
+}
+
+/// One page more (split from `insert_bytes_b` for the rlimit).
+proof fn lemma_page_more(n: nat)
+    ensures
+        (n + 1) * page_bytes() == n * page_bytes() + page_bytes(),
+{
+    assert((n + 1) * page_bytes() == n * page_bytes() + page_bytes()) by (nonlinear_arith);
+}
+
 /// `insert_bytes`'s total: the slot vector (`w0`, at most `2·s`), then at most `3·d + 1033` per page met; the per-page
 /// slack of `c_ri()` holds the slot vector's `s` slot writes.
 proof fn lemma_insert_cost(work: nat, w0: nat, d: nat, n: nat, m: nat, s: nat)
@@ -2395,15 +2412,12 @@ impl Ring {
                 lemma_put_step(old(self).view(), old(self).base as nat, off as nat, data@, pos as nat, nxt as nat);
             }
             proof {
-                assert((met(lo as nat, pos as nat) + 1) * page_bytes() == met(lo as nat, pos as nat) * page_bytes() + page_bytes()) by (nonlinear_arith);
+                lemma_page_more(met(lo as nat, pos as nat));
             }
             pos = nxt;
         }
         proof {
-            assert(met(lo as nat, end as nat) * 328 <= 2 * (data@.len() + 510)) by (nonlinear_arith)
-                requires
-                    met(lo as nat, end as nat) * 256 <= data@.len() + 510,
-            ;
+            lemma_met_bytes(met(lo as nat, end as nat), data@.len());
             assert(data@.subrange(0, end - off) =~= data@);
             self.lemma_mem();
         }
