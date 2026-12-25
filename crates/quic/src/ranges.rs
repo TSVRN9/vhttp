@@ -1612,7 +1612,7 @@ impl RangeSet {
         self.n = 0;
     }
 
-                                  
+    /// `reap_some` on the budget.
     pub fn reap_some_b(&mut self, budget: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -1675,7 +1675,7 @@ impl RangeSet {
         }
     }
 
-                                  
+    /// `take_left` on the budget.
     fn take_left_b(l: Tree<u64>, s: u64, Tracked(bud): Tracked<&mut Budget>) -> (res: (Tree<u64>, u64))
         requires
             wf(l),
@@ -1734,7 +1734,7 @@ impl RangeSet {
                         );
                         let n = l0.len() - 1;
                         assert(l0[n] == (k0, s));
-                                                                       
+                        // Only the last entry has a key at or past k0.
                         assert forall|i: int| 0 <= i < seq(l1).len() implies #[trigger] seq(l1)[i] == l0[i] by {}
                         assert(seq(l1).len() == n) by {
                             if seq(l1).len() > n {
@@ -1795,7 +1795,7 @@ impl RangeSet {
         }
     }
 
-                                   
+    /// `take_right` on the budget.
     fn take_right_b(r: Tree<u64>, e: u64, Tracked(bud): Tracked<&mut Budget>) -> (res: (Tree<u64>, u64))
         requires
             wf(r),
@@ -1858,7 +1858,7 @@ impl RangeSet {
         }
     }
 
-                            
+    /// `add` on the budget.
     pub fn add_b(&mut self, s: u64, e: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (u64, u64))
         requires
             old(self).wf(),
@@ -1997,7 +1997,7 @@ impl RangeSet {
         self.n = self.n - 1;
     }
 
-                                   
+    /// `take_first` on the budget.
     pub fn take_first_b(&mut self, k: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -2084,7 +2084,7 @@ impl PieceSet {
         self.n = 0;
     }
 
-                                  
+    /// `reap_some` on the budget.
     pub fn reap_some_b(&mut self, budget: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -2124,7 +2124,7 @@ impl PieceSet {
         }
     }
 
-                                     
+    /// `insert_piece` on the budget.
     pub fn insert_piece_b(&mut self, s: u64, e: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -2235,7 +2235,7 @@ impl PieceSet {
         };
         proof {
             let n = seq(l).len() as int;
-                                                                     
+            // `(s, e)`, if present, is the right part's first entry.
             if t0.contains((s, e)) {
                 let i = choose|i: int| 0 <= i < t0.len() && t0[i] == (s, e);
                 assert(i >= n) by {

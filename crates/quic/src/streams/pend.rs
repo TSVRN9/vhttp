@@ -394,7 +394,7 @@ pub(super) fn ix_rm_b(t: &mut avl::Tree<()>, k: u64, Tracked(bud): Tracked<&mut 
     *t = t2;
 }
 
-                                              
+/// `ix_rm_b` with its cost as a ghost result.
 pub(super) fn ix_rm(t: &mut avl::Tree<()>, k: u64) -> (r: Ghost<nat>)
     requires
         avl::wf(*old(t)),
@@ -687,7 +687,7 @@ pub(super) fn ix_ge_b(t: &avl::Tree<()>, c: u64, Tracked(bud): Tracked<&mut Budg
     }
 }
 
-                                                                                          
+/// A dead map's set loses one key, if it has any (`EntryMap::em_remove_root`): `pop_min`.
 pub(super) fn ix_drop1(t: &mut avl::Tree<()>) -> (r: Ghost<nat>)
     requires
         avl::wf(*old(t)),
@@ -763,4 +763,4 @@ pub(super) fn ix_drop1_b(t: &mut avl::Tree<()>, Tracked(bud): Tracked<&mut Budge
     }
 }
 
-}          
+} // verus!

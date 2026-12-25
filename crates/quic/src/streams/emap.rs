@@ -759,7 +759,7 @@ impl EntryMap {
         }
     }
 
-                                                                                    
+    /// avl's search tree, its count, each entry under its own id, and the held sum.
     closed spec fn wf_core(&self) -> bool {
         &&& avl::wf(self.t)
         &&& self.n == avl::seq(self.t).len()
@@ -1903,8 +1903,8 @@ impl EntryMap {
         v
     }
 
-                                                                                                                    
-                
+    /// A removal's `split` at the entry's id: the lower half holds the `i` entries before it, the upper half starts
+    /// with it.
     proof fn lemma_rm_split(m0: EntryMap, a: avl::Tree<Entry>, b: avl::Tree<Entry>, k: u64, i: int)
         requires
             m0.wf(),
@@ -2082,7 +2082,7 @@ impl EntryMap {
         }
         let rv = ent_res(&v);
         self.held = self.held - rv;
-                                                                                                
+        // ruling POLLC-R1: each pending set drops a key, so it keeps within one per entry left.
         ix_drop1_b(&mut self.ctl, Tracked(bud));
         ix_drop1_b(&mut self.own, Tracked(bud));
         ix_drop1_b(&mut self.dat, Tracked(bud));

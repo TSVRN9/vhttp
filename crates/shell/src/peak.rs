@@ -276,6 +276,7 @@ pub proof fn lemma_peak_boot(h: Seq<Ev>)
 /// began: `mem_bounded` of the measurements then (`before`), which `Server` ensures after boot and after every turn. `since` is what the
 /// turn had asked of the allocator by that moment: `Budget::asked` only rises, so it is at most the turn's whole. What the
 /// turn gives back is not taken off, so the bytes held are at most the sum. Boot, and what `Io`'s implementation allocates, are outside.
+/// `asked` is what the code reports: that every buffer is reported, at its size, is not proved (carryover mem-ask-sites).
 pub proof fn theorem_peak_shipped(h: Seq<Ev>, r: Res, before: Res, i: int, since: nat)
     requires
         peak_ok(h, r.asked),

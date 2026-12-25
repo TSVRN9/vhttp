@@ -3122,7 +3122,7 @@ impl RequestStream {
                     let ghost bw = bud.n();
                     self.emit_body_b(events, &mut body, Tracked(bud));
                     proof {
-            lemma_grew_trans(*old(self), s2, *self, ev0, e2, events@);
+                        lemma_grew_trans(*old(self), s2, *self, ev0, e2, events@);
                         lemma_bodies_trans(ev0.len() as int, e2, events@);
                         lemma_tally(e2, events@, ev0.len() as int);
                     }
