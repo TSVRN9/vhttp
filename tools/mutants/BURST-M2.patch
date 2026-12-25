@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index c8f8d2124..6629334f1 100644
+index 3d1eb4cf1..29d43f627 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -3109,6 +3109,7 @@ impl Connection {
+@@ -3131,6 +3131,7 @@ impl Connection {
              }
          }
          if f.is_err() {
