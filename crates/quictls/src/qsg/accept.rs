@@ -686,7 +686,6 @@ proof fn lemma_fresh_server(s0: SpecQuicServer, c: SpecConn, n: nat, failed: nat
     hide(rfc_transport_params);
     hide(quic::tp::spec_server_tp_bytes);
     hide(quic::h3_server_api::h3s_fresh);
-    hide(conn_inv);
     hide(held_ok_plus);
     hide(v_loads_ok);
     lemma_fresh_held(s0, c, n);
