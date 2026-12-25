@@ -66,9 +66,9 @@ pub open spec fn used(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> bool {
     exists|i: int| 0 <= i < a.len() && from_there(h, #[trigger] a[i], to)
 }
 
-/// The datagram kept is the last equal one of life `j`, and came from its path's address.
+/// The datagram kept is one of life `j`'s, and came from its path's address.
 pub open spec fn stash_came(h0: Seq<Ev>, o: Map<int, int>, j: int, q: SpecQuicServer, m: Map<PathId, Addr>) -> bool {
-    q.stash matches Some((d, p)) ==> m.contains_key(p) && exists|at: int| #[trigger] held_last(h0, o, j, d, at) && ev_peer(h0[at]) == m[p]
+    q.stash matches Some((d, p)) ==> m.contains_key(p) && exists|at: int| #[trigger] held_at(h0, o, j, d, at) && ev_peer(h0[at]) == m[p]
 }
 
 /// Of the connection `q`, whose life `j` did `a` in the history so far, `h0`, its paths' addresses `m`.
@@ -167,15 +167,9 @@ proof fn lemma_stash_still(h0: Seq<Ev>, h1: Seq<Ev>, o: Map<int, int>, o1: Map<i
         stash_came(h1, o1, j, q2, m2),
 {
     if let Some((d, p)) = q2.stash {
-        let at = choose|at: int| #[trigger] held_last(h0, o, j, d, at) && ev_peer(h0[at]) == m[p];
+        let at = choose|at: int| #[trigger] held_at(h0, o, j, d, at) && ev_peer(h0[at]) == m[p];
         assert(h1[at] == h0[at]);
         assert(held_at(h1, o1, j, d, at));
-        assert forall|b: int| #[trigger] held_at(h1, o1, j, d, b) implies b <= at by {
-            assert(o1.contains_key(b));
-            assert(h1[b] == h0[b]);
-            assert(held_at(h0, o, j, d, b));
-        }
-        assert(held_last(h1, o1, j, d, at));
     }
 }
 
@@ -555,34 +549,35 @@ proof fn lemma_delivered_come(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: U
     }
     if q2.stash is Some {
         assert(held_at(new.hist, w2.owner, j, d, n));
-        assert(held_last(new.hist, w2.owner, j, d, n));
     }
     lemma_heard_come(h, cfg, old, u, new, w, w2, c, n, draw_ix(old.hist), Some(path), d.len());
 }
 
-/// The last equal datagram is where `stash_ix` has it.
-proof fn lemma_stash_at(h0: Seq<Ev>, o: Map<int, int>, j: int, q: SpecQuicServer, m: Map<PathId, Addr>)
+/// Datagram `at` came where the one kept did.
+pub open spec fn kept_there(h0: Seq<Ev>, q: SpecQuicServer, m: Map<PathId, Addr>, at: int) -> bool {
+    q.stash is Some ==> 0 <= at < h0.len() && (stash_path(q) matches Some(p) ==> m.contains_key(p) && ev_peer(h0[at]) == m[p])
+}
+
+/// The last such datagram is where `stash_ix` has it.
+proof fn lemma_stash_at(h0: Seq<Ev>, o: Map<int, int>, j: int, s: SpecSlot)
     requires
-        stash_came(h0, o, j, q, m),
-        q.stash is Some,
+        stash_came(h0, o, j, s.q, s.addrs),
     ensures
-        ({
-            let at = stash_ix(h0, o, j, q);
-            0 <= at < h0.len() && (stash_path(q) matches Some(p) ==> m.contains_key(p) && ev_peer(h0[at]) == m[p])
-        }),
+        kept_there(h0, s.q, s.addrs, stash_ix(h0, o, j, s)),
 {
-    let (d, p) = q.stash->0;
-    let at = choose|at: int| #[trigger] held_last(h0, o, j, d, at) && ev_peer(h0[at]) == m[p];
-    let b = stash_ix(h0, o, j, q);
-    assert(held_last(h0, o, j, d, b));
-    assert(held_at(h0, o, j, d, b) && held_at(h0, o, j, d, at));
+    if let Some((d, p)) = s.q.stash {
+        let at = choose|at: int| #[trigger] held_at(h0, o, j, d, at) && ev_peer(h0[at]) == s.addrs[p];
+        assert(kept_at(h0, o, j, s, at));
+        lemma_stash_ix(h0, o, j, s);
+    }
 }
 
 /// What a pump takes up is of the datagram kept.
 #[verifier::spinoff_prover]
 proof fn lemma_pump_took(h: Seq<Ev>, h0: Seq<Ev>, h1: Seq<Ev>, o: Map<int, int>, o1: Map<int, int>, j: int, a: Seq<Act>, q: SpecQuicServer, now: u64,
-    rnd: SpecRand, q2: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat), m: Map<PathId, Addr>)
+    rnd: SpecRand, q2: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat), m: Map<PathId, Addr>, at: int)
     requires
+        kept_there(h0, q, m, at),
         pump_step(q, now, rnd, q2, ev, prog),
         came_told(h, h0, o, j, a, q, m),
         conn_rec(h0, a, q.h3s.conn, m, now),
@@ -590,10 +585,9 @@ proof fn lemma_pump_took(h: Seq<Ev>, h0: Seq<Ev>, h1: Seq<Ev>, o: Map<int, int>,
         h0.is_prefix_of(h),
         none_given(h0, h1, o, o1, j),
     ensures
-        call_took(h, q.h3s.conn, q2, q.log, stash_path(q), 0, stash_ix(h0, o, j, q), now, m),
+        call_took(h, q.h3s.conn, q2, q.log, stash_path(q), 0, at, now, m),
         stash_came(h1, o1, j, q2, m),
 {
-    let at = stash_ix(h0, o, j, q);
     lemma_feds_pump(q, now, rnd, q2, ev, prog);
     lemma_told_steps(q, Seq::empty(), 0, now, rnd, q2, ev, prog, arbitrary(), Seq::empty());
     lemma_pump_rx(q, now, rnd, q2, ev, prog);
@@ -607,7 +601,6 @@ proof fn lemma_pump_took(h: Seq<Ev>, h0: Seq<Ev>, h1: Seq<Ev>, o: Map<int, int>,
     }
     lemma_stash_still(h0, h1, o, o1, j, q, q2, m, m);
     if q.stash is Some {
-        lemma_stash_at(h0, o, j, q, m);
         assert(h0[at] == h[at]);
     } else {
         assert(q2.h3s.conn.rx_log.len() == q.h3s.conn.rx_log.len()) by {
@@ -651,7 +644,7 @@ proof fn lemma_pump_come(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
     }
     lemma_slot_at(h, cfg, old, u, new, w, w2, c);
     let j = w.who[c];
-    let at = stash_ix(old.hist, w.owner, j, q);
+    let at = stash_ix(old.hist, w.owner, j, old.slots[c]);
     let xs = heard_more(w.ls[j], q.log, q2.log, at, draw_ix(old.hist));
     assert(acts_as(w2, heard_next(old, new, w, c, at, draw_ix(old.hist)))) by {
         reveal(moved_next);
@@ -660,7 +653,11 @@ proof fn lemma_pump_come(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         assert(new.hist.take(old.hist.len() as int) =~= old.hist);
     }
     lemma_touched_given(old, new, w, w2, c, xs);
-    lemma_pump_took(h, old.hist, new.hist, w.owner, w2.owner, j, w.ls[j].acts, q, now, rnd, q2, ev, prog, m);
+    assert(stash_came(old.hist, w.owner, j, q, m)) by {
+        reveal(came_told);
+    }
+    lemma_stash_at(old.hist, w.owner, j, old.slots[c]);
+    lemma_pump_took(h, old.hist, new.hist, w.owner, w2.owner, j, w.ls[j].acts, q, now, rnd, q2, ev, prog, m, at);
     lemma_heard_come(h, cfg, old, u, new, w, w2, c, at, draw_ix(old.hist), stash_path(q), 0);
 }
 
@@ -992,7 +989,7 @@ proof fn lemma_moved_plain(old: SpecServer, u: Unit, new: SpecServer, w: World, 
     if u is Pump {
         let e = pumped(old, u, new).0;
         let (o, z) = (old.slots[e].q.log, new.slots[e].q.log);
-        lemma_log_at(z, o.len() as int, z.len() as int, stash_ix(old.hist, w.owner, w.who[e], old.slots[e].q), draw_ix(old.hist), w.ls[w.who[e]].acts.len());
+        lemma_log_at(z, o.len() as int, z.len() as int, stash_ix(old.hist, w.owner, w.who[e], old.slots[e]), draw_ix(old.hist), w.ls[w.who[e]].acts.len());
     } else if let Unit::Datagram { d, .. } = u {
         if let SpecRoute::Existing(e) = route_spec(old.route, d) {
             let (o, z) = (old.slots[e].q.log, new.slots[e].q.log);
@@ -1235,6 +1232,7 @@ pub proof fn lemma_come_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     decreases k,
 {
     hide(server_ok_run);
+    hide(run_ok);
     if k > 0 {
         let i = k - 1;
         lemma_come_upto(h, cfg, run, units, i);

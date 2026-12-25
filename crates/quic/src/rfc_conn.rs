@@ -1359,20 +1359,7 @@ pub proof fn lemma_took_held(old: SpecConn, new: SpecConn, path: PathId, len: us
         lemma_marked_tail(path, rx_time(old, now), old.out_log.len(), ps, took, 0);
         assert(marked_pkts(path, rx_time(old, now), old.out_log.len(), ps, took.take(0)).len() == 0);
     } else {
-        lemma_marked_some(path, rx_time(old, now), old.out_log.len(), ps, took, took.index_of(true));
-    }
-}
-
-/// A packet marked is logged.
-proof fn lemma_marked_some(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>, i: int)
-    requires
-        0 <= i < took.len() && took[i],
-    ensures
-        marked_pkts(path, now, sent, ps, took).len() > 0,
-    decreases took.len(),
-{
-    if i < took.len() - 1 {
-        lemma_marked_some(path, now, sent, ps, took.drop_last(), i);
+        lemma_marked_some(path, rx_time(old, now), old.out_log.len(), ps, took);
     }
 }
 
