@@ -59,6 +59,25 @@ use crate::io::kept;
 
 verus! {
 
+/// The slot that `transmit_back` puts back, `s` for `s0`: its timer is the connection's (`slot_inv`), and stays later than `now`.
+#[verifier::spinoff_prover]
+proof fn lemma_back_slot(key: Seq<u8>, s0: SpecSlot, s: SpecSlot, m: Map<ConnId, u64>, idx: Map<u32, u64>, slot: ConnId, now: u64)
+    requires
+        s == (SpecSlot { q: s.q, mem: s.mem, ..s0 }),
+        slot_from(key, SpecSlot { q: s.q, ..s0 }),
+        quictls::api::hs_open(s.q) ==> idx.contains_key(slot as u32) && idx[slot as u32] <= s.q.v_conn_spec().v_hs_dl_spec(),
+        qs_next_timeout_kp(s.q, idx_of(idx, slot as u32)),
+        s.q.v_conn_spec().v_acks_later(now),
+        now < u64::MAX && ready(s0.q, now) ==> ready(s.q, now),
+    ensures
+        slot_inv(key, s, slot, timers_at(m, idx, slot)),
+        now < u64::MAX && ready(s0.q, now) ==> quic::conn::later(idx_of(idx, slot as u32), now),
+{
+    if now < u64::MAX && ready(s0.q, now) {
+        lemma_ready_timer(s.q, idx_of(idx, slot as u32), now);
+    }
+}
+
 /// One more send recorded.
 proof fn lemma_sent_push(
     h: Seq<Ev>,
@@ -414,7 +433,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             sent_later(a.v@, slot, now, final(self).v@),
             old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1,
     {
-        hide(UnitsG::inv);
         let mut g = g;
         let c = slot as usize;
         let ghost v0 = a.v@;
@@ -444,11 +462,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_ring_popped(mid.backlog.items(), self.backlog.items(), c as u32, false);
             assert(self.slots@ =~= a.slots@.update(slot as int, Some(g1)));
             assert(slot_base(g1, self.v@.slots[slot]));
-            assert(slot_inv(self.v@.cfg.reset_key, self.v@.slots[slot], slot, self.v@.timers));
+            lemma_back_slot(w.cfg.reset_key, s0, sl, v0.timers, self.timers.view(), slot, now);
             self.lemma_transmit_end(a, slot, Some(g1), chain, paths, now, k as nat, mid.backlog.items(), g0.hshake);
-            if now < u64::MAX && ready(s0.q, now) {
-                lemma_ready_timer(g1.q.view(), idx_of(self.timers.view(), c as u32), now);
-            }
         }
     }
 

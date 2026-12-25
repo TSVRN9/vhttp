@@ -1704,7 +1704,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_ok(old(self).view()) ==> tls_told(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_feed(l, max as nat),
     {
-        hide(qs_ensures_feed);
         let ghost v0 = self.view();
         let data = self.feed_read_p(l, max, Tracked(b));
         let ghost w = self.view();
@@ -1717,7 +1716,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_feed_tls_le(l, data@.len() as nat, max as nat);
             lemma_read_on(v0, w, l, max as nat, data@);
-            lemma_ended_read(v0, w, l, max as nat, data@);
         }
         let ok = self.feed_tls(l, &data, now, r, was, Tracked(b));
         proof {
