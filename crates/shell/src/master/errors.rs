@@ -866,8 +866,39 @@ pub open spec fn ending(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
 pub open spec fn reason_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: bool, y: u64) -> bool {
     &&& broken(h, cfg, l, a, x, y) || may_close(h, cfg, l, a, x, y) || closed_by_them(h, a) && !x && y == NO_ERROR
     &&& closed_by_us(h, a) matches Some(z) ==> z == (x, y) || !z.0 && z.1 == APPLICATION_ERROR && x
-    // a violation is never passed over for a milder code
-    &&& must_close(h, cfg, l, a) && !closed_by_them(h, a) ==> broken(h, cfg, l, a, x, y)
+    &&& not_milder(h, cfg, l, a, x, y)
+}
+
+/// The datagram that act `x` took a packet of.
+pub open spec fn dgram_of(x: Act) -> Option<int> {
+    match x {
+        Act::Opened { at, .. } | Act::Refused { at, .. } => Some(at),
+        _ => None,
+    }
+}
+
+/// Act `x` takes in something of the client's: a packet, or what a packet brought, handed to TLS or read by HTTP/3.
+pub open spec fn takes_in(x: Act) -> bool {
+    x is Opened || x is Refused || x is Tls || x is Read
+}
+
+/// What the acts from `n` on took in came at once: packets of one datagram, with no reading of the clock before them.
+pub open spec fn at_once(a: Seq<Act>, n: int) -> bool {
+    &&& forall|i: int, j: int| #![trigger a[i], a[j]] n <= i < a.len() && n <= j < a.len() && dgram_of(a[i]) is Some && dgram_of(a[j]) is Some
+        ==> dgram_of(a[i]) == dgram_of(a[j])
+    &&& forall|i: int, j: int| #![trigger a[i], a[j]] n <= i < j < a.len() && a[i] is Tick ==> !takes_in(a[j])
+}
+
+/// Nothing received before the last datagram had to end the connection.
+pub open spec fn timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    exists|n: int| 0 <= n <= a.len() && !must_close(h, cfg, l, #[trigger] a.take(n)) && at_once(a, n)
+}
+
+/// A violation is not passed over for a milder code: the code `y` is that of a violation, or the connection closed as soon as there was one.
+/// Of what one datagram brings, no RFC says which error a server finds first, and it need not read on behind the one that it closes for:
+/// the violation may lie there. Once it sent a close, that is the one to repeat (RFC 9000 §10.2.1).
+pub open spec fn not_milder(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: bool, y: u64) -> bool {
+    must_close(h, cfg, l, a) && !closed_by_them(h, a) ==> broken(h, cfg, l, a, x, y) || timely(h, cfg, l, a) || closed_by_us(h, a) == Some((x, y))
 }
 
 /// D: a CONNECTION_CLOSE carries a reason an RFC gives, and the same one each time.
@@ -931,7 +962,7 @@ pub open spec fn dgram_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     } ==> first_ended(h, cfg, l, a, app, error_code))
 }
 
-/// No close of the life passes over a frame that had to end the connection for a later one (row mm-close-milder).
+/// No close of the life passes over a frame that had to end the connection for a later one.
 pub open spec fn closes_first(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_first(h, cfg, l, l.acts.take(n), ps))
 }

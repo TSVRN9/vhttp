@@ -330,6 +330,32 @@ proof fn lemma_parted_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c
     lemma_gone_at_end(h, l.acts.take(4));
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_one_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        h.len() == 6 && h[5] is Clock,
+        a.len() > 0 && a.last() is Sent,
+        ending(h, cfg, l, a),
+    ensures
+        act_fine(h, cfg, l, a, Act::Tick { at: 5 }),
+{
+    hide(ending);
+    reveal(act_fine);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_one_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() > 0 && a.last() is Tick,
+        gone_ok(h, cfg, l, a),
+        gone_in(h, a, 6),
+    ensures
+        act_fine(h, cfg, l, a, Act::Gone { at: 6 }),
+{
+    hide(gone_ok);
+    reveal(act_fine);
+}
+
 proof fn lemma_last_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         h.len() == 6 && h[5] is Clock,
@@ -341,9 +367,10 @@ proof fn lemma_last_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         act_fine(h, cfg, l, l.acts.take(3), l.acts[3]),
         act_fine(h, cfg, l, l.acts.take(4), l.acts[4]),
 {
-    reveal(act_fine);
     assert(l.acts.take(3).last() == l.acts[2]);
     assert(l.acts.take(4).last() == l.acts[3]);
+    lemma_one_tick(h, cfg, l, l.acts.take(3));
+    lemma_one_gone(h, cfg, l, l.acts.take(4));
 }
 
 proof fn lemma_parted_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
