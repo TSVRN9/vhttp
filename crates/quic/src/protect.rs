@@ -1405,6 +1405,54 @@ proof fn lemma_header_pn(p: SpecOutPacket, kp: bool)
     }
 }
 
+/// Header protection removed with the same key: the header and the sealed payload, as they were (split from `lemma_protected_open` for the rlimit).
+proof fn lemma_protected_bare(p: SpecOutPacket, k: SpecKeys, kp: bool)
+    requires
+        protect_ok(p),
+    ensures
+        ({
+            let (h, pkt, n) = (spec_header_bytes_kp(p, kp), rfc_protect_g(p, k, kp), p.pn_len);
+            let c = spec_gcm_seal(k.key, rfc_nonce(k.iv, p.pn), h, spec_plaintext(p));
+            let o = (h.len() - n) as nat;
+            let u = rfc_hp_remove(pkt, o, rfc_hp_mask(k.hp, rfc_sample(pkt, o)));
+            &&& h.len() >= n + 1
+            &&& spec_pn_len(u[0]) == n
+            &&& spec_reserved_bits_zero(u[0], !(p.kind is OneRtt))
+            &&& be_val(u.subrange(o as int, o + n)) == (p.pn as nat) % pow2(8 * n as nat)
+            &&& u.take(o + n) == h
+            &&& u.subrange(o + n, pkt.len() as int) == c
+        }),
+{
+    hide(spec_aes128_encrypt);
+    hide(spec_gcm_seal);
+    hide(spec_gcm_open);
+    hide(rfc_payload);
+    hide(rfc_header);
+    hide(rfc_protect_g);
+    hide(rfc_hp_remove);
+    hide(rfc_hp_apply);
+    hide(rfc_decode_pn);
+    hide(pn_be);
+    hide(be_val);
+    hide(spec_header_bytes_kp);
+    let h = spec_header_bytes_kp(p, kp);
+    let n = p.pn_len;
+    let o = (h.len() - n) as nat;
+    let c = spec_gcm_seal(k.key, rfc_nonce(k.iv, p.pn), h, spec_plaintext(p));
+    let w = h + c;
+    let mask = rfc_hp_mask(k.hp, rfc_sample(w, o));
+    lemma_protected_shape(p, k, kp);
+    lemma_header_len(p);
+    lemma_protect_g(p, k, kp);
+    lemma_hp_roundtrip(w, o, mask);
+    lemma_header_pn(p, kp);
+    lemma_pn_roundtrip(p.pn, n as nat);
+    assert(w[0] == h[0]);
+    assert(w.subrange(o as int, o + n) =~= h.subrange(o as int, h.len() as int));
+    assert(w.take(o + n) =~= h);
+    assert(w.subrange(o + n, w.len() as int) =~= c);
+}
+
 /// Removing protection with the same keys gives back the packet number and the frames.
 proof fn lemma_protected_open(p: SpecOutPacket, k: SpecKeys, kp: bool, largest: Option<u64>)
     requires
@@ -1433,25 +1481,12 @@ proof fn lemma_protected_open(p: SpecOutPacket, k: SpecKeys, kp: bool, largest: 
     hide(pn_be);
     hide(be_val);
     hide(spec_header_bytes_kp);
+    hide(rfc_hp_mask);
     let h = spec_header_bytes_kp(p, kp);
-    let n = p.pn_len;
-    let o = (h.len() - n) as nat;
     let pt = spec_plaintext(p);
-    let c = spec_gcm_seal(k.key, rfc_nonce(k.iv, p.pn), h, pt);
-    let w = h + c;
-    let mask = rfc_hp_mask(k.hp, rfc_sample(w, o));
-    lemma_protected_shape(p, k, kp);
-    lemma_header_len(p);
-    lemma_protect_g(p, k, kp);
-    lemma_hp_roundtrip(w, o, mask);
-    lemma_header_pn(p, kp);
-    lemma_pn_roundtrip(p.pn, n as nat);
-    assert(w[0] == h[0]);
-    assert(w.subrange(o as int, o + n) =~= h.subrange(o as int, h.len() as int));
-    theorem_decode_pn_recovers(p.pn, largest, n);
+    lemma_protected_bare(p, k, kp);
+    theorem_decode_pn_recovers(p.pn, largest, p.pn_len);
     lemma_gcm_open_seal(k.key, rfc_nonce(k.iv, p.pn), h, pt);
-    assert(w.take(o + n) =~= h);
-    assert(w.subrange(o + n, w.len() as int) =~= c);
     theorem_payload_padded(p.frames, p.padding, p.kind);
 }
 
