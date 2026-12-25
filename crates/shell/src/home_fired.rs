@@ -990,7 +990,7 @@ proof fn lemma_heard_due(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 
 /// What the call that heard says of loss recovery.
 #[verifier::spinoff_prover]
-proof fn lemma_heard_ran(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_heard_ran(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         unit_turn(old, u),
@@ -1171,7 +1171,7 @@ pub open spec fn viewed(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Se
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_viewed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
+pub proof fn lemma_viewed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -1225,7 +1225,7 @@ pub open spec fn view_good(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World,
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_viewed_seen(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_viewed_seen(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i <= units.len(),
