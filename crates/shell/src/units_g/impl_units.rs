@@ -1866,6 +1866,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         calls_capped::<S, R>()
     }
 
+    proof fn lemma_capped() {
+        S::lemma_capped();
+        R::lemma_capped();
+        <RetryKey as quic::api::p10a::AdmissionApi>::lemma_capped();
+    }
+
     proof fn lemma_wf(&self) {
         self.route.lemma_wf();
         self.tp.lemma_mem();

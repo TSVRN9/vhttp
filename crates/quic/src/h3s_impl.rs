@@ -40,6 +40,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         C::capped()
     }
 
+    proof fn lemma_capped() {
+        C::lemma_capped();
+    }
+
     proof fn lemma_wf(&self) {
         H3ServerG::<C, H>::lemma_wf(self)
     }

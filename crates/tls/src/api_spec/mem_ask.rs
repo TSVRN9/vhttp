@@ -4,6 +4,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use byteq::capvec::slot_bytes;
+use byteq::capvec::x_slot_bytes;
 
 verus! {
 
@@ -11,6 +12,16 @@ verus! {
 pub closed spec fn sized() -> bool {
     &&& slot_bytes::<crate::flight::TlsEvent>() <= 32
     &&& vstd::layout::size_of::<crate::flight::Traffic>() <= 64
+}
+
+/// `sized()` holds: the compiler is asked for each size, and the process does not start without it (`shell::host::program`). The
+/// `const` assertions below say the same at build time, so no build of the server ever takes the other way.
+pub fn sizes_ok() -> (r: bool)
+    ensures
+        r ==> sized(),
+{
+    x_slot_bytes::<crate::flight::TlsEvent>() <= 32
+        && core::mem::size_of::<crate::flight::Traffic>() <= 64
 }
 
 pub proof fn lemma_sized()

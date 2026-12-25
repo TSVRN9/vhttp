@@ -922,6 +922,22 @@ pub open spec fn nodes_sized() -> bool {
     &&& node_bytes::<ConnEntry>() <= NODE_BYTES
 }
 
+pub fn x_nodes_sized() -> (r: bool)
+    ensures
+        r == nodes_sized(),
+{
+    x_node_bytes::<ConnId>() <= 64
+        && x_node_bytes::<Tree<ConnId>>() <= 64
+        && x_node_bytes::<T2<ConnId>>() <= 64
+        && x_node_bytes::<[u8; 16]>() <= 64
+        && x_node_bytes::<Tree<[u8; 16]>>() <= 64
+        && x_node_bytes::<T2<[u8; 16]>>() <= 64
+        && x_node_bytes::<Ghost<Seq<u8>>>() <= 64
+        && x_node_bytes::<Tree<Ghost<Seq<u8>>>>() <= 64
+        && x_node_bytes::<T2<Ghost<Seq<u8>>>>() <= 64
+        && x_node_bytes::<ConnEntry>() <= 64
+}
+
 /// What a removal asks for, within its cap: every token and CID the table can hold for one connection.
 proof fn lemma_remove_ask(t: nat, c: nat)
     requires
@@ -1204,6 +1220,9 @@ impl RouteApi for RouteTable {
 
     open spec fn capped() -> bool {
         sized()
+    }
+
+    proof fn lemma_capped() {
     }
 
     proof fn lemma_wf(&self) {

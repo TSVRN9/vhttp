@@ -436,6 +436,14 @@ pub open spec fn node_bytes<V>() -> nat {
     vstd::layout::size_of::<Node<V>>()
 }
 
+/// `node_bytes`, asked of the compiler.
+pub fn x_node_bytes<V>() -> (r: usize)
+    ensures
+        r == node_bytes::<V>(),
+{
+    core::mem::size_of::<Node<V>>()
+}
+
 /// A node over balanced, ordered parts: its height is one above the taller part.
 fn mk<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>) -> (t: Tree<V>)
     requires

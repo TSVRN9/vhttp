@@ -260,6 +260,12 @@ pub trait Units<'a>: Sized + private::Sealed {
     /// calls below do.
     spec fn capped() -> bool;
 
+    /// The sizes rustc gives the types are all that the caps rest on (`mem_ask::sizes_ok` checks them before start-up).
+    proof fn lemma_capped()
+        ensures
+            quictls::api_spec::mem_ask::sized() ==> Self::capped(),
+    ;
+
     /// What callers may use of `wf`.
     proof fn lemma_wf(&self)
         requires

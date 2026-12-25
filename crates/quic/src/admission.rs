@@ -588,6 +588,9 @@ impl AdmissionApi for RetryKey {
         sized()
     }
 
+    proof fn lemma_capped() {
+    }
+
     proof fn lemma_wf(&self) {
     }
 

@@ -1,9 +1,9 @@
 //! The peak of a turn (carryover mem-turn-peak): what each turn asks of the allocator, from its units' caps (`mem_ask`) to
 //! `master::peak_ok` of every turn so far, and from there to the bytes held at any moment (`theorem_peak_shipped`).
 //!
-//! `Server` ensures `peak_ok` under `Units::capped()`. `UnitsG::capped()` is `mem_ask::calls_capped`: quictls, the route table and the
-//! Retry key have proved the caps of their calls, so of the shipped server it says `sized()` alone, the sizes of types that rustc
-//! checks. `peak_ok` is no conjunct of `master` yet.
+//! `peak_ok` is a conjunct of `master`, and `Server` ensures it with no premise. The caps rest on `mem_ask::sized()`, the sizes of
+//! the types allocated: `host::serve_keyed` asks for them (`sizes_ok`, by `size_of`, whose answer vstd specifies) before it boots,
+//! and `Units::lemma_capped` has every unit's cap from them.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]

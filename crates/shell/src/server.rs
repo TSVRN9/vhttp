@@ -22,6 +22,8 @@ use loader::load::LoadErr;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::master::{cost_ok, key_drawn, mem_bounded, params_ok, peak_ok};
 #[cfg(verus_keep_ghost)]
+use quictls::api_spec::mem_ask::sized;
+#[cfg(verus_keep_ghost)]
 use crate::mem_ask::*;
 #[cfg(verus_keep_ghost)]
 use crate::outs::accounted;
@@ -140,7 +142,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         &&& explained(self.u.view(), self.run@, self.units@)
         &&& led_ok(self.run@, self.units@, self.led@)
         &&& cost_ok(self.u.view().hist, Res { conns: Seq::empty(), mem: 0, steps: self.steps@, asked: Seq::empty() })
-        &&& U::capped() ==> peak_ok(self.u.view().hist, self.asked@)
+        &&& U::capped()
+        &&& peak_ok(self.u.view().hist, self.asked@)
         &&& run_at(self.sched@, self.u.view(), self.dgrams_next)
         &&& self.timer_at == slot_at(self.sched@.ts)
         &&& woven(self.sched@, self.run@, self.units@)
@@ -225,6 +228,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         io: &mut I,
         cfg: &'a mut Option<ServerConfig>,
     ) -> (r: Result<Self, Option<LoadErr>>)
+        requires
+            // what the compiler answers (`sizes_ok`, asked by `host::serve_keyed`): the caps of a turn's bytes rest on it
+            sized(),
         ensures
             r matches Ok(s) ==> {
                 &&& exists|p: Seq<u8>|
@@ -242,7 +248,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 &&& params_ok(s.cfg_spec()) && params_plain(s.cfg_spec())
                 &&& key_drawn(s.hist(), s.cfg_spec())
                 &&& cost_ok(s.hist(), s.res())
-                &&& U::capped() ==> peak_ok(s.hist(), s.res().asked)
+                &&& peak_ok(s.hist(), s.res().asked)
                 &&& timers_armed(s.view())
                 &&& s.cfg_spec().chains == config_of(
                     args@.map_values(|v: Vec<u8>| v@),
@@ -298,6 +304,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
                     lemma_cost_boot(s2.hist, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked: Seq::empty() });
                     lemma_peak_boot(s2.hist);
+                    U::lemma_capped();
                     lemma_mem_bounded(s2, u.mem_len(), u.tables_mem(), Seq::empty(), Seq::empty());
                     lemma_just_booted(s2, Ev::Start { cfg: s0.cfg }, e, e2);
                     lemma_sched_new(s2, false);
@@ -361,10 +368,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()),
             key_drawn(r.hist(), r.cfg_spec()),
             cost_ok(r.hist(), r.res()),
-            U::capped() ==> peak_ok(r.hist(), r.res().asked),
+            peak_ok(r.hist(), r.res().asked),
             // what was held before this turn and all it asked for (`crate::peak`): the bytes held at any moment of it, if every
             // buffer is reported at its size, which is not proved (carryover mem-ask-sites)
-            U::capped() ==> s.mem_len() + r.res().asked.last() <= MEM_TOTAL() + TURN_MEM(),
+            s.mem_len() + r.res().asked.last() <= MEM_TOTAL() + TURN_MEM(),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
             // timer due moves a due one past the turn's clock.
             timers_armed(r.view()),
@@ -530,8 +537,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()),
             key_drawn(r.hist(), r.cfg_spec()),
             cost_ok(r.hist(), r.res()),
-            U::capped() ==> peak_ok(r.hist(), r.res().asked),
-            U::capped() ==> s.mem_len() + r.res().asked.last() <= MEM_TOTAL() + TURN_MEM(),
+            peak_ok(r.hist(), r.res().asked),
+            s.mem_len() + r.res().asked.last() <= MEM_TOTAL() + TURN_MEM(),
             timers_armed(r.view()),
             rested(r.view()),
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
@@ -563,10 +570,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             s.u.lemma_wf();
             lemma_slot_push(s.sched@.ts, last);
             lemma_turn_kept(v0, v4, run4, units4, s.steps@, used, u.mem_len(), u.tables_mem(), s.asked@.push(asked));
-            if U::capped() {
-                lemma_peak_turn(v0.hist, v4.hist, v0.last_now, s.asked@, asked);
-                lemma_turn_peak(v0, v4.hist, s.u.mem_len(), s.u.tables_mem(), s.asked@.push(asked));
-            }
+            lemma_peak_turn(v0.hist, v4.hist, v0.last_now, s.asked@, asked);
+            lemma_turn_peak(v0, v4.hist, s.u.mem_len(), s.u.tables_mem(), s.asked@.push(asked));
             sched2 = lemma_sched_turn(
                 s.sched@, s.run@, run2, runt, run4, s.units@, units2, unitst, units4, v0, v2, vt, v4, e1, e2, now, p0, q0, last, s.dgrams_next, dgrams_next2,
             );
@@ -604,7 +609,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             explained(u.view(), run@, units@),
             led_ok(run@, units@, led@),
             cost_ok(u.view().hist, Res { conns: Seq::empty(), mem: 0, steps: steps@, asked: Seq::empty() }),
-            U::capped() ==> peak_ok(u.view().hist, asked@),
+            U::capped(),
+            peak_ok(u.view().hist, asked@),
             run_at(sched@, u.view(), dgrams_next),
             timer_at == slot_at(sched@.ts),
             woven(sched@, run@, units@),
@@ -679,7 +685,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.story().run.last() == r.view(),
             mem_bounded(r.res()),
             cost_ok(r.hist(), r.res()),
-            U::capped() ==> peak_ok(r.hist(), r.res().asked),
+            peak_ok(r.hist(), r.res().asked),
             key_drawn(r.hist(), r.cfg_spec()),
             // `crate::fair`: no turn, and the schedule stands where it stood
             run_aside(s.sched(), r.sched()),
@@ -733,9 +739,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_story_told(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }), led2);
             lemma_cost_quiet(v0.hist, Ev::Stop, Res { conns: Seq::empty(), mem: 0, steps: steps@, asked: Seq::empty() });
             lemma_mem_bounded(v1, u.mem_len(), u.tables_mem(), steps@, asked@);
-            if U::capped() {
-                lemma_peak_quiet(v0.hist, asked@);
-            }
+            lemma_peak_quiet(v0.hist, asked@);
         }
         Server {
             u,
@@ -781,7 +785,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.story().run.last() == r.view(),
             mem_bounded(r.res()),
             cost_ok(r.hist(), r.res()),
-            U::capped() ==> peak_ok(r.hist(), r.res().asked),
+            peak_ok(r.hist(), r.res().asked),
             key_drawn(r.hist(), r.cfg_spec()),
             timers_armed(r.view()),
             // `crate::requests`: once the backlog is empty, no request is owed an answer; and this step does not wait
@@ -844,9 +848,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             led4 = lemma_story_on(v0, run@, units@, led@, v4, run4, units4);
             lemma_story_told(v4, run4, units4, led4);
             lemma_turn_books(v0, v4, run4, units4, steps@, used, u.mem_len(), u.tables_mem(), asked@.push(more));
-            if U::capped() {
-                lemma_peak_turn(v0.hist, v4.hist, v0.last_now, asked@, more);
-            }
+            lemma_peak_turn(v0.hist, v4.hist, v0.last_now, asked@, more);
             lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
             lemma_key_kept(v0.hist, v4.hist, v0.cfg);
             sched2 = lemma_sched_part(sched@, run@, units@, run3, units3, run4, units4, v0, dgrams_next, mid, v4);

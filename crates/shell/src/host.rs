@@ -28,6 +28,7 @@ use crate::units_g::qsg_needs::ShippedUnits;
 use byteq::budget::mint;
 use loader::load::args::args;
 use loader::load::pem::forget;
+use quictls::api_spec::mem_ask::sizes_ok;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::args::{files_of, lemma_args_in, spec_args};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -338,7 +339,8 @@ proof fn lemma_begun_quiet(b: Began, sock: i32, sig: i32)
 /// (`allowed_start_err`), or all of them and drew its random bytes before the loader refused the files
 /// (`allowed_load_err`); then it wrote one line to the operator, its last call. Left out, since no code runs after it to
 /// state it: a process whose getrandom failed, at start-up or while it served, writes a line and ends there with exit
-/// code 1 too (`Host::random`, by `Turns::stop_failed`).
+/// code 1 too (`Host::random`, by `Turns::stop_failed`); and so would one built with a type larger than the memory bound counts
+/// (`serve_keyed`), which rustc refuses to build.
 pub open spec fn not_served(l: Seq<Call>) -> bool {
     &&& l.len() > 1
     &&& l.last() is Write && l.last()->Write_fd == 2
@@ -1590,6 +1592,12 @@ fn serve_keyed<S: Sys>(s: S, key: &mut Vec<u8>) -> (r: (i32, Ghost<Seq<Call>>))
         lemma_begun_quiet(b, sock, sig);
     }
     let mut io = Host { t: Turns::begin(h, sock, sig, Ghost(b)), until: None };
+    if !sizes_ok() {
+        // the compiler gave a type more bytes than the caps of a turn count: no build does (`mem_ask`'s assertions)
+        let _ = forget(key);
+        io.t.write(b"server: built with sizes its memory bound does not cover\n");
+        io.t.stop_failed();
+    }
     let mut cfg: Option<ServerConfig> = None;
     let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), cert.as_slice(), key.as_slice(), true, &mut io, &mut cfg);
     // the key file's octets are done with (tr-43): the configuration has its own key

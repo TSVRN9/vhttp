@@ -1263,8 +1263,7 @@ pub open spec fn dgrams_out(h: Seq<Ev>) -> nat
 /// Every turn's requests to the allocator, in bytes, are bounded by the bytes it received and the datagrams it sent, and by
 /// `TURN_MEM`. The requests are those the code reports (`Budget::asked`). If each buffer is reported at its size, which is not
 /// proved (carryover mem-ask-sites), the server holds at most `MEM_TOTAL + TURN_MEM` at any moment
-/// (`crate::peak::theorem_peak_shipped`). Not a conjunct of `master` yet: `Server` ensures it under `Units::capped()`
-/// (carryover mem-turn-peak).
+/// (`crate::peak::theorem_peak_shipped`).
 #[verifier::opaque]
 pub open spec fn peak_ok(h: Seq<Ev>, asked: Seq<nat>) -> bool {
     &&& asked.len() == clocks(h).len()
@@ -1318,6 +1317,7 @@ pub open spec fn master(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res) -> b
     &&& accounts(h, cfg, ls)
     &&& mem_bounded(r)
     &&& cost_ok(h, r)
+    &&& peak_ok(h, r.asked)
 }
 
 /// A turn only adds to the account: `ls` becomes `ls2`.

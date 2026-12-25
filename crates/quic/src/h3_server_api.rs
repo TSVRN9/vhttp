@@ -496,6 +496,12 @@ pub trait H3ServerApi: Sized {
     /// `ConnApi::capped` of the connection inside: the caps `m_h3s_*` below hold under it.
     spec fn capped() -> bool;
 
+    /// The sizes rustc gives the types are all that the caps rest on (`mem_ask::sizes_ok` checks them before start-up).
+    proof fn lemma_capped()
+        ensures
+            crate::api_spec::mem_ask::sized() ==> Self::capped(),
+    ;
+
     /// What callers may use of `wf`: the glue's invariant, the connection's (`ConnApi::lemma_wf`'s `conn_inv`, ruling
     /// QSG-G1: the TLS glue reads it), and the memory bound.
     proof fn lemma_wf(&self)

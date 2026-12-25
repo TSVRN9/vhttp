@@ -5,7 +5,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use byteq::avl::node_bytes;
 #[cfg(verus_keep_ghost)]
-use byteq::capvec::{slot_bytes, CapVec};
+use byteq::capvec::slot_bytes;
+use byteq::avl::x_node_bytes;
+use byteq::capvec::{x_slot_bytes, CapVec};
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::mem_ask::*;
 
@@ -33,6 +35,34 @@ pub closed spec fn sized() -> bool {
     &&& crate::route::table::nodes_sized()
     &&& slot_bytes::<crate::h3s_glue::PEntry>() <= 48
     &&& node_bytes::<Box<h3::head::SecRequest>>() <= 40
+}
+
+/// `sized()` holds: the compiler is asked for each size, and the process does not start without it (`shell::host::program`). The
+/// `const` assertions below say the same at build time, so no build of the server ever takes the other way.
+pub fn sizes_ok() -> (r: bool)
+    ensures
+        r ==> sized(),
+{
+    h3::api_spec::mem_ask::sizes_ok()
+        && x_slot_bytes::<crate::frame::Frame>() <= 88
+        && x_slot_bytes::<crate::datagram::PlainPacket>() <= 112
+        && x_slot_bytes::<crate::recv_stream::StreamEvent>() <= 40
+        && x_slot_bytes::<crate::route::CidUpdate>() <= 32
+        && x_slot_bytes::<crate::h3s_event::AppEvent>() <= 296
+        && x_slot_bytes::<(u64, CapVec<u8>)>() <= 40
+        && x_slot_bytes::<CapVec<u8>>() <= 32
+        && x_slot_bytes::<(u64, u64)>() <= 16
+        && x_slot_bytes::<[u8; 16]>() <= 16
+        && x_node_bytes::<CapVec<u8>>() <= 64
+        && x_node_bytes::<u64>() <= 40
+        && x_node_bytes::<()>() <= 32
+        && crate::streams::x_entry_node() <= 640
+        && x_slot_bytes::<crate::sent::RecFrame>() <= 32
+        && x_slot_bytes::<crate::recovery::state::Batch>() <= 24
+        && x_node_bytes::<crate::sent::SentRecord>() <= 104
+        && crate::route::table::x_nodes_sized()
+        && x_slot_bytes::<crate::h3s_glue::PEntry>() <= 48
+        && x_node_bytes::<Box<h3::head::SecRequest>>() <= 40
 }
 
 pub proof fn lemma_sized()
