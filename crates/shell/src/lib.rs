@@ -8,6 +8,9 @@
 // enables it here.
 #![cfg_attr(not(verus_keep_ghost), feature(register_tool))]
 #![register_tool(ct)]
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod act_ok;
 pub mod amps;
 pub mod attributed;
 pub mod backlog;

@@ -1,0 +1,1160 @@
+//! `master::act_ok` of every act of a life, and so the middle conjunct of `life_ok`: one lemma for each arm, then by cases (area cl-actok,
+//! docs/areas/cl-actok.md). What an arm asks is split in two: what the clauses of `accounts_proved` and `recovery_proved` give, and what
+//! they do not, which the `*_left` predicates here name, no more than that. An arm is done when its `_left` is `true`.
+use vstd::prelude::*;
+
+#[allow(unused_imports)]
+use crate::came::*;
+#[allow(unused_imports)]
+use crate::critic::acts::may_go_on;
+#[allow(unused_imports)]
+use crate::heard::*;
+#[allow(unused_imports)]
+use crate::master::*;
+#[allow(unused_imports)]
+use crate::outs::all_fresh;
+#[allow(unused_imports)]
+use crate::rested::*;
+#[allow(unused_imports)]
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use h3::conn::ctrl_preamble;
+#[cfg(verus_keep_ghost)]
+use quic::ack_track::ack_delay_field;
+#[allow(unused_imports)]
+use quic::api::recovery::BURST;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d::conf_limit;
+#[allow(unused_imports)]
+use quic::codes::*;
+#[allow(unused_imports)]
+use quic::datagram::SpecOutPacket;
+#[allow(unused_imports)]
+use quic::frame::SpecFrame;
+#[allow(unused_imports)]
+use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quic::pn::pn_len_ok;
+#[cfg(verus_keep_ghost)]
+use quic::protect::protect_ok;
+
+verus! {
+
+// =====================================================================================================================
+// What is left
+// =====================================================================================================================
+
+/// The client stays at one address: loss recovery's clauses are proved of such a life (row mm-rec-paths).
+pub open spec fn stays(h: Seq<Ev>, l: Life) -> bool {
+    exists|x: Addr| #[trigger] one_address(h, l, x)
+}
+
+/// Of frame `f` sent in a packet of kind `k` to `to`, after the acts `a` and the frames `s`: what of `frame_ok` is not proved.
+#[verifier::opaque]
+pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame) -> bool {
+    match f {
+        SpecFrame::Padding | SpecFrame::Ping | SpecFrame::Crypto { .. } | SpecFrame::RetireConnectionId(_) => true,
+        SpecFrame::Stream { stream_id, offset, data, .. } => {
+            &&& !reset_by(s, stream_id) && !all_through(h, a, stream_id)
+            &&& stream_id == 3 && offset + data.len() > ctrl_preamble().len() ==> (last_tick(a) matches Some(t) && stopped(h, t))
+        },
+        SpecFrame::Ack(x) => k is OneRtt ==> x.delay == ack_delay_field(
+            time_of(h, a),
+            opened_time(h, a, k, x.largest),
+            cfg.params@.ack_delay_exponent,
+        ),
+        SpecFrame::ConnectionClose { app, error_code, reason, .. } => close_ok(h, cfg, l, a, k, app, error_code) && reason.len() == 0,
+        _ => frame_ok(h, cfg, l, a, s, k, pn, to, f),
+    }
+}
+
+/// Of packet `j` of `ps`: what of `packet_allowed` is not proved.
+#[verifier::opaque]
+pub open spec fn packet_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int) -> bool {
+    let p = ps[j];
+    &&& protect_ok(p)
+    &&& pn_len_ok(p.pn, top_named(frames_in(h, a), p.kind), p.pn_len as nat)
+    &&& p.kind is OneRtt ==> sealed(a, p.kind, gens[j]) < conf_limit()
+    &&& forall|i: int| 0 <= i < j ==> (#[trigger] ps[i]).kind != p.kind && ps[i].dcid == p.dcid
+    &&& forall|i: int| 0 <= i < p.frames.len() ==> ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) ==> !is_seq(
+        frames_in(h, a),
+        a,
+        q,
+        p.dcid,
+    ))
+    &&& cid_for(h, a, p.dcid, to) || theirs(frames_in(h, a), a, p.dcid) && forall|i: int| 0 <= i < p.frames.len() ==> (
+    #[trigger] p.frames[i]) is ConnectionClose
+    &&& forall|i: int| 0 <= i < p.frames.len() ==> frame_left(
+        h,
+        cfg,
+        l,
+        a,
+        sent_before(h, a, now, to, ps, j, i),
+        p.kind,
+        p.pn,
+        to,
+        #[trigger] p.frames[i],
+    )
+}
+
+/// The connection ends for what is not shown to leave its datagrams nothing but their close: the client closed it, an error only HTTP/3
+/// sees (rows mm-end-request, mm-end-reset), a key or the numbers used up (row mm-spent-silent).
+#[verifier::opaque]
+pub open spec fn ends_else(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    closed_by_them(h, a) || (exists|c: u64| #[trigger] app_ends(h, cfg, l, a, c)) || spent(h, cfg, l, a)
+}
+
+/// Of the datagram `h[at]`: what of `sent_allowed` is not proved, but for its packets (`packet_left`).
+#[verifier::opaque]
+pub open spec fn dgram_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
+    let to = ev_peer(h[at]);
+    let now = ev_now(h[at]);
+    let d = ev_data(h[at]);
+    let counts = exists|i: int| 0 <= i < ps.len() && (#[trigger] pkt_of(now, to, ps[i])).counts;
+    &&& 0 <= at < h.len() && h[at] is Sent && now == time_of(h, a)
+    &&& forall|i: int| 0 <= i < a.len() ==> before(#[trigger] a[i], at)
+    &&& d.len() <= quic::datagram::MAX_DATAGRAM && d.len() <= their_tp(tls(h, cfg, l, a).1).max_udp_payload_size
+    &&& (exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is Initial && eliciting(ps[i].frames)) ==> d.len()
+        >= MIN_INITIAL_DATAGRAM
+    &&& (exists|i: int, j: int| #![trigger ps[i].frames[j]]
+        0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
+        ==> d.len() >= MIN_INITIAL_DATAGRAM || !roomy(h, cfg, l, a, at as nat, to)
+    &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to || a[i]
+        is Refused && ev_peer(h[a[i]->Refused_at]) == to)
+    &&& to == current_path(h, cfg, l, a) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
+    &&& counts ==> losses_counted(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || probes(h, a) > 0 && can_probe(ps)
+    &&& counts ==> burst(h, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
+    &&& (exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames)) || ending(h, cfg, l, a) || acks_news(a, ps)
+    &&& ends_else(h, cfg, l, a) ==> only_closes(ps)
+    &&& closed_by_them(h, a) ==> closed_by_us(h, a) is None
+    &&& closed_by_us(h, a) is Some ==> heard_since(h, cfg, l, a, at)
+    &&& !was_reset(a) && !spent(h, cfg, l, a)
+}
+
+pub open spec fn sent_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    &&& dgram_left(h, cfg, l, a, at, ps)
+    &&& forall|j: int| 0 <= j < ps.len() ==> packet_left(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, #[trigger] gens_at(gens, j), j)
+}
+
+/// `act_ok` of act `n` of life `l`.
+#[verifier::opaque]
+pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+    act_ok(h, cfg, l, l.acts.take(n), l.acts[n])
+}
+
+/// Of the order of the acts: what is not proved.
+#[verifier::opaque]
+pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+    // a server asked to stop begins no connection
+    &&& n == 0 ==> match l.acts[n] {
+        Act::Opened { at, .. } | Act::Refused { at, .. } => !stopped(h, at),
+        _ => true,
+    }
+    &&& n > 0 ==> !(l.acts[n - 1] is Gone)
+    // mm-rec-paths, and of a connection that does nothing more but close
+    &&& is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n)) ==> may_go_on(h, cfg, l, l.acts.take(n))
+}
+
+/// The acts before which all that the last packet decided is done.
+pub open spec fn is_turning(x: Act) -> bool {
+    x is Tick || x is Opened || x is Sent
+}
+
+/// Of loss recovery's acts: what is not proved.
+#[verifier::opaque]
+pub open spec fn verdict_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+    let a = l.acts.take(n);
+    match l.acts[n] {
+        Act::Acked { .. } | Act::Counted { .. } => stays(h, l),
+        // mm-evict-owed
+        Act::Lost { k, pn } => stays(h, l) && !had_pto(a) || lost_ok(h, cfg, l, a, k, pn),
+        // mm-loss-sat
+        Act::Pto { .. } => stays(h, l) && time_of(h, a) < 0x4000_0000_0000_0000,
+        // mm-persist-anew
+        Act::Persist { to } => lasts_anew(h, cfg, l, a, to),
+        _ => true,
+    }
+}
+
+pub open spec fn had_pto(a: Seq<Act>) -> bool {
+    exists|m: int| 0 <= m < a.len() && (#[trigger] a[m]) is Pto
+}
+
+/// `Refused`: what is not proved.
+#[verifier::opaque]
+pub open spec fn refused_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    !ending(h, cfg, l, a)
+}
+
+/// Of act `n` of life `l`: what of `act_ok` is not proved.
+pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+    &&& order_left(h, cfg, l, n)
+    &&& match l.acts[n] {
+        Act::Tick { .. } | Act::Opened { .. } | Act::Tls { .. } | Act::Read { .. } | Act::Reply { .. } => true,
+        Act::Refused { .. } => refused_left(h, cfg, l, l.acts.take(n)),
+        // mm-rec-paths: all of it, of a client that does not stay at one address
+        Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => verdict_left(h, cfg, l, n) || act_fine(
+            h,
+            cfg,
+            l,
+            n,
+        ),
+        Act::Sent { at, ps, gens } => sent_left(h, cfg, l, l.acts.take(n), at, ps, gens),
+        // mm-dropped-act and mm-path-act: no run writes the first two yet; `Reset` is cl-r9's, `Gone` cl-r7's
+        Act::Dropped { .. } | Act::Path { .. } | Act::Reset { .. } | Act::Gone { .. } => act_fine(h, cfg, l, n),
+    }
+}
+
+// =====================================================================================================================
+// What is proved, of one life
+// =====================================================================================================================
+
+/// The clauses of `accounts_proved` and `recovery_proved` on one life that the arms use, and three that `story::accounted_by` has of the
+/// lives without loss recovery's acts only (`outs::lives_told`).
+#[verifier::opaque]
+pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    &&& closes_known(h, cfg, l) && errors_end(h, cfg, l) && dgrams_sealed(h, cfg, l) && acts_rested(h, l)
+    &&& life_timed(h, l) && numbers_rise(h, l) && credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l) && close_last(l)
+    &&& reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l) && params_told(h, cfg, l)
+    &&& room_kept(h, l) && amp_kept(h, l)
+    &&& rulings_kept(h, cfg, l) && (stays(h, l) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l))
+    &&& ticks_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l)
+}
+
+/// Every `Tick` is a clock read.
+pub open spec fn ticks_there(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tick { at } ==> 0 <= at < h.len() && h[at] is Clock)
+}
+
+// =====================================================================================================================
+// The arms
+// =====================================================================================================================
+
+/// `frame_ok`.
+#[verifier::opaque]
+spec fn frame_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame) -> bool {
+    frame_ok(h, cfg, l, a, s, k, pn, to, f)
+}
+
+/// What is proved of a frame.
+#[verifier::opaque]
+spec fn frame_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, f: SpecFrame) -> bool {
+    &&& stream_said(h, cfg, l, a, f)
+    &&& crypto_piece(tls(h, cfg, l, a).1, k, f)
+    &&& frame_caused(a, frames_in(h, a), k, f)
+    &&& frame_within(tls(h, cfg, l, a).1, frames_in(h, a), s, Fr { k, pn, now: 0, peer: arbitrary(), f })
+    &&& f matches SpecFrame::ConnectionClose { frame_type, .. } ==> frame_type == 0
+}
+
+/// A STREAM, CRYPTO, ACK, RETIRE_CONNECTION_ID or CONNECTION_CLOSE frame, and any other.
+#[verifier::spinoff_prover]
+proof fn lemma_frame_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame)
+    requires
+        frame_left(h, cfg, l, a, s, k, pn, to, f),
+        frame_had(h, cfg, l, a, s, k, pn, f),
+    ensures
+        frame_fine(h, cfg, l, a, s, k, pn, to, f),
+{
+    reveal(frame_fine);
+    reveal(frame_had);
+    reveal(frame_left);
+}
+
+/// The numbers of the packets sent after the acts `a` lie past those of their space sent before.
+#[verifier::spinoff_prover]
+proof fn lemma_pkts_prefix(h: Seq<Ev>, a: Seq<Act>, n: int)
+    requires
+        0 <= n <= a.len(),
+    ensures
+        pkts(h, a.take(n)).is_prefix_of(pkts(h, a)),
+    decreases a.len(),
+{
+    if n < a.len() {
+        lemma_pkts_prefix(h, a.drop_last(), n);
+        assert(a.drop_last().take(n) =~= a.take(n));
+        let (x, y) = (pkts(h, a.drop_last()), pkts(h, a));
+        assert(x.is_prefix_of(y));
+        assert(pkts(h, a.take(n)) =~= y.take(pkts(h, a.take(n)).len() as int));
+    } else {
+        assert(a.take(n) =~= a);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_numbers_arm(h: Seq<Ev>, l: Life, n: int, j: int)
+    requires
+        numbers_rise(h, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+        0 <= j < l.acts[n]->Sent_ps.len(),
+    ensures
+        ({
+            let (b, p) = (pkts(h, l.acts.take(n)), l.acts[n]->Sent_ps[j]);
+            forall|i: int| 0 <= i < b.len() && (#[trigger] b[i]).k == p.kind ==> b[i].pn < p.pn
+        }),
+{
+    let (a, a2) = (l.acts.take(n), l.acts.take(n + 1));
+    let p = l.acts[n]->Sent_ps[j];
+    assert(a2.drop_last() =~= a && a2.last() == l.acts[n]);
+    lemma_pkts_prefix(h, l.acts, n + 1);
+    let (b, c, all) = (pkts(h, a), pkts(h, a2), pkts(h, l.acts));
+    let m = b.len() + j;
+    assert(c[m].k == p.kind && c[m].pn == p.pn);
+    assert(all[m] == c[m]) by {
+        assert(all.take(c.len() as int)[m] == all[m]);
+    }
+    assert forall|i: int| 0 <= i < b.len() && (#[trigger] b[i]).k == p.kind implies b[i].pn < p.pn by {
+        assert(c[i] == b[i]);
+        assert(all.take(c.len() as int)[i] == all[i]);
+        assert(all[i].k == all[m].k);
+    }
+}
+
+/// What is proved of packet `j` of `ps`.
+#[verifier::opaque]
+spec fn packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int) -> bool {
+    let p = ps[j];
+    &&& keys_of(h, cfg, l, a, p.kind, gens[j]) is Some && !discarded(h, cfg, l, a, p.kind)
+    &&& gen_ok(h, cfg, l, a, p, gens[j])
+    &&& !(p.kind is OneRtt) ==> sealed(a, p.kind, gens[j]) < conf_limit()
+    &&& forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == p.kind ==> pkts(h, a)[i].pn < p.pn
+    &&& forall|i: int| 0 <= i < j ==> !((#[trigger] ps[i]).kind is OneRtt)
+    &&& p.kind is OneRtt || tp_ok(h, cfg, l, p.scid)
+    &&& forall|i: int| 0 <= i < p.frames.len() ==> frame_had(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), p.kind, p.pn, #[trigger] p.frames[i])
+}
+
+/// Frame `i` of packet `j` of act `n`.
+#[verifier::spinoff_prover]
+proof fn lemma_frame_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int, i: int)
+    requires
+        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+        0 <= j < l.acts[n]->Sent_ps.len(),
+        0 <= i < l.acts[n]->Sent_ps[j].frames.len(),
+    ensures
+        ({
+            let (at, ps) = (l.acts[n]->Sent_at, l.acts[n]->Sent_ps);
+            let a = l.acts.take(n);
+            frame_had(h, cfg, l, a, sent_before(h, a, ev_now(h[at]), ev_peer(h[at]), ps, j, i), ps[j].kind, ps[j].pn, ps[j].frames[i])
+        }),
+{
+    reveal(frame_had);
+    let a = l.acts.take(n);
+    let (at, ps) = (l.acts[n]->Sent_at, l.acts[n]->Sent_ps);
+    assert(says_owed(h, cfg, l, a, l.acts[n]));
+    assert(stream_said(h, cfg, l, a, ps[j].frames[i]));
+    assert(speaks_tls(h, cfg, l, a, l.acts[n]));
+    assert(crypto_piece(tls(h, cfg, l, a).1, ps[j].kind, ps[j].frames[i]));
+    assert(frame_caused(a, frames_in(h, a), ps[j].kind, ps[j].frames[i]));
+    assert(frame_within(tls(h, cfg, l, a).1, frames_in(h, a), sent_before(h, a, ev_now(h[at]), ev_peer(h[at]), ps, j, i), fr_at(ps, j, i)));
+    assert(dgram_closes(h, cfg, l, a, ps));
+    assert(ps[j].frames[i] matches SpecFrame::ConnectionClose { frame_type, .. } ==> frame_type == 0);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int)
+    requires
+        dgrams_sealed(h, cfg, l) && room_kept(h, l) && numbers_rise(h, l) && params_told(h, cfg, l),
+        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+        0 <= j < l.acts[n]->Sent_ps.len(),
+    ensures
+        ({
+            let (at, ps) = (l.acts[n]->Sent_at, l.acts[n]->Sent_ps);
+            packet_had(h, cfg, l, l.acts.take(n), ev_now(h[at]), ev_peer(h[at]), ps, l.acts[n]->Sent_gens, j)
+        }),
+{
+    reveal(packet_had);
+    let a = l.acts.take(n);
+    let (at, ps, gens) = (l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens);
+    assert(sealed_ok(h, cfg, l, a, at, ps, gens));
+    assert(room_for(h, a, at, ps, gens));
+    lemma_numbers_arm(h, l, n, j);
+    assert forall|i: int| 0 <= i < ps[j].frames.len() implies frame_had(
+        h,
+        cfg,
+        l,
+        a,
+        sent_before(h, a, ev_now(h[at]), ev_peer(h[at]), ps, j, i),
+        ps[j].kind,
+        ps[j].pn,
+        #[trigger] ps[j].frames[i],
+    ) by {
+        lemma_frame_had(h, cfg, l, n, j, i);
+    }
+}
+
+/// `packet_allowed`.
+#[verifier::opaque]
+spec fn packet_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int) -> bool {
+    packet_allowed(h, cfg, l, a, now, to, ps, gens, j)
+}
+
+/// The frames of packet `j`.
+#[verifier::opaque]
+spec fn frames_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int) -> bool {
+    forall|i: int| 0 <= i < ps[j].frames.len() ==> frame_fine(
+        h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, #[trigger] ps[j].frames[i])
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_frames_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
+    requires
+        packet_had(h, cfg, l, a, now, to, ps, gens, j),
+        packet_left(h, cfg, l, a, now, to, ps, gens, j),
+    ensures
+        frames_fine(h, cfg, l, a, now, to, ps, j),
+{
+    reveal(packet_had);
+    reveal(packet_left);
+    reveal(frames_fine);
+    assert forall|i: int| 0 <= i < ps[j].frames.len() implies frame_fine(
+        h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, #[trigger] ps[j].frames[i]) by {
+        lemma_frame_arm(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, ps[j].frames[i]);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_packet_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
+    requires
+        0 <= j < ps.len(),
+        packet_had(h, cfg, l, a, now, to, ps, gens, j),
+        packet_left(h, cfg, l, a, now, to, ps, gens, j),
+        frames_fine(h, cfg, l, a, now, to, ps, j),
+    ensures
+        packet_fine(h, cfg, l, a, now, to, ps, gens, j),
+{
+    reveal(packet_had);
+    reveal(packet_left);
+    reveal(packet_fine);
+    reveal(frames_fine);
+    reveal(frame_fine);
+}
+
+proof fn lemma_last_close(fs: Seq<Fr>)
+    requires
+        last_close(fs) is Some,
+    ensures
+        exists|i: int| 0 <= i < fs.len() && (#[trigger] fs[i]).f is ConnectionClose,
+    decreases fs.len(),
+{
+    if !(fs.last().f is ConnectionClose) {
+        lemma_last_close(fs.drop_last());
+        let i = choose|i: int| 0 <= i < fs.drop_last().len() && (#[trigger] fs.drop_last()[i]).f is ConnectionClose;
+        assert(fs[i].f is ConnectionClose);
+    } else {
+        assert(fs[fs.len() - 1].f is ConnectionClose);
+    }
+}
+
+proof fn lemma_of_a_packet(now: u64, to: Addr, ps: Seq<SpecOutPacket>, i: int)
+    requires
+        0 <= i < frames_of(now, to, ps).len(),
+        frames_of(now, to, ps)[i].f is ConnectionClose,
+    ensures
+        has_close(ps),
+    decreases ps.len(),
+{
+    let (q, p) = (ps.drop_last(), ps.last());
+    let r = frames_of(now, to, q);
+    if i < r.len() {
+        lemma_of_a_packet(now, to, q, i);
+        let (m, x) = choose|m: int, x: int| 0 <= m < q.len() && 0 <= x < q[m].frames.len() && #[trigger] q[m].frames[x] is ConnectionClose;
+        assert(ps[m].frames[x] is ConnectionClose);
+    } else {
+        assert(ps[ps.len() - 1].frames[i - r.len()] is ConnectionClose);
+    }
+}
+
+/// We closed: one of the datagrams sent has the close.
+#[verifier::spinoff_prover]
+proof fn lemma_closed_at(h: Seq<Ev>, a: Seq<Act>) -> (i: int)
+    requires
+        closed_by_us(h, a) is Some,
+    ensures
+        0 <= i < a.len() && a[i] is Sent && has_close(a[i]->Sent_ps),
+    decreases a.len(),
+{
+    if closed_by_us(h, a.drop_last()) is Some {
+        lemma_closed_at(h, a.drop_last())
+    } else {
+        let ps = a.last()->Sent_ps;
+        let fs = frames_of(0, arbitrary(), ps);
+        lemma_last_close(fs);
+        let i = choose|i: int| 0 <= i < fs.len() && (#[trigger] fs[i]).f is ConnectionClose;
+        lemma_of_a_packet(0, arbitrary(), ps, i);
+        a.len() - 1
+    }
+}
+
+/// Once the connection is ending its datagrams have only closes.
+#[verifier::spinoff_prover]
+proof fn lemma_ending_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        errors_end(h, cfg, l),
+        close_last(l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+        ends_else(h, cfg, l, l.acts.take(n)) ==> only_closes(l.acts[n]->Sent_ps),
+        ending(h, cfg, l, l.acts.take(n)),
+    ensures
+        only_closes(l.acts[n]->Sent_ps),
+{
+    reveal(ends_else);
+    let a = l.acts.take(n);
+    if closed_by_us(h, a) is Some {
+        let i = lemma_closed_at(h, a);
+        assert(a[i] == l.acts[i]);
+        assert(close_again(l.acts[i]->Sent_ps, l.acts[n]->Sent_ps));
+    }
+}
+
+/// The packets of a datagram.
+#[verifier::opaque]
+spec fn packets_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    forall|j: int| 0 <= j < ps.len() ==> packet_fine(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, #[trigger] gens_at(gens, j), j)
+}
+
+/// Its bytes, its draws, the amplification limit and that an end leaves it only a close.
+#[verifier::opaque]
+spec fn dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    &&& shape_ok(ps, gens) && ev_data(h[at]) == wire(h, cfg, l, a, ps, gens)
+    &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, cfg, l, at, #[trigger] ps[j])
+    &&& amp_ok(h, l, a, at)
+    &&& ending(h, cfg, l, a) ==> only_closes(ps)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_packets_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        life_had(h, cfg, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+        sent_left(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens),
+    ensures
+        packets_fine(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens),
+{
+    reveal(packets_fine);
+    let a = l.acts.take(n);
+    let (at, ps, gens) = (l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens);
+    assert forall|j: int| 0 <= j < ps.len() implies packet_fine(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, #[trigger] gens_at(gens, j), j) by {
+        lemma_had_frames(h, cfg, l);
+        lemma_had_packets(h, cfg, l);
+        lemma_packet_had(h, cfg, l, n, j);
+        assert(packet_left(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, j), j));
+        lemma_frames_arm(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens, j);
+        lemma_packet_arm(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens, j);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        dgrams_sealed(h, cfg, l) && amp_kept(h, l) && all_fresh(h, cfg, l),
+        errors_end(h, cfg, l) && close_last(l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+        ends_else(h, cfg, l, l.acts.take(n)) ==> only_closes(l.acts[n]->Sent_ps),
+    ensures
+        dgram_had(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens),
+{
+    reveal(dgram_had);
+    let a = l.acts.take(n);
+    let (at, ps, gens) = (l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens);
+    assert(sealed_ok(h, cfg, l, a, at, ps, gens));
+    if ending(h, cfg, l, a) {
+        lemma_ending_arm(h, cfg, l, n);
+    }
+}
+
+/// `Sent`: B, from its parts.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        packets_fine(h, cfg, l, a, at, ps, gens),
+        dgram_had(h, cfg, l, a, at, ps, gens),
+        dgram_left(h, cfg, l, a, at, ps),
+    ensures
+        sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+    reveal(packets_fine);
+    reveal(packet_fine);
+    reveal(dgram_had);
+    reveal(dgram_left);
+}
+
+// `act_ok`, by constructor: what each act asks, under the one name of its rule.
+
+#[verifier::spinoff_prover]
+proof fn lemma_is_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+        may_go_on(h, cfg, l, a),
+        sent_allowed(h, cfg, l, a, at, ps, gens),
+    ensures
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+{
+    hide(sent_allowed);
+    reveal(may_go_on);
+}
+
+/// `Opened` and `Refused`: when, and what.
+#[verifier::opaque]
+spec fn taken_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
+    match x {
+        Act::Opened { at, off, gen, seen, p } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && opened_ok(h, cfg, l, a, at, off, gen, seen, p),
+        Act::Refused { at, off, gen, seen, p, code } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && refused_ok(
+            h, cfg, l, a, at, off, gen, seen, p, code),
+        _ => true,
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_taken_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        all_came(h, cfg, l) && acts_heard(h, cfg, l) && acts_rested(h, l),
+        0 <= n < l.acts.len(),
+    ensures
+        taken_fine(h, cfg, l, l.acts.take(n), l.acts[n]),
+{
+    reveal(taken_fine);
+    reveal(all_came);
+    reveal(acts_heard);
+    reveal(acts_rested);
+    let a = l.acts.take(n);
+    assert(came(h, cfg, l, a, l.acts[n]));
+    assert(act_rested(h, l, a, l.acts[n]));
+    match l.acts[n] {
+        Act::Opened { at, off, gen, seen, p } => lemma_heard_rest(h, cfg, l, a, at, off, gen, seen, p, 0),
+        Act::Refused { at, off, gen, seen, p, code } => lemma_heard_rest(h, cfg, l, a, at, off, gen, seen, p, code),
+        _ => {},
+    }
+}
+
+/// A packet that is not the life's first.
+#[verifier::spinoff_prover]
+proof fn lemma_is_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: quic::datagram::SpecPlain)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+        may_go_on(h, cfg, l, a),
+        taken_fine(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
+    ensures
+        act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
+{
+    hide(opened_ok);
+    reveal(may_go_on);
+    reveal(taken_fine);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_is_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: quic::datagram::SpecPlain, code: u64)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+        refused_left(h, cfg, l, a),
+        taken_fine(h, cfg, l, a, Act::Refused { at, off, gen, seen, p, code }),
+    ensures
+        act_ok(h, cfg, l, a, Act::Refused { at, off, gen, seen, p, code }),
+{
+    hide(refused_ok);
+    reveal(refused_left);
+    reveal(taken_fine);
+}
+
+/// The packet a life begins with.
+#[verifier::spinoff_prover]
+proof fn lemma_join_first(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        l.acts.len() > 0,
+        order_left(h, cfg, l, 0),
+        begins(h, l, l.acts[0]),
+        l.acts[0] is Opened ==> may_go_on(h, cfg, l, l.acts.take(0)),
+        l.acts[0] is Refused ==> refused_left(h, cfg, l, l.acts.take(0)),
+        taken_fine(h, cfg, l, l.acts.take(0), l.acts[0]),
+    ensures
+        act_fine(h, cfg, l, 0),
+{
+    reveal(act_fine);
+    reveal(may_go_on);
+    reveal(taken_fine);
+    reveal(refused_left);
+    reveal(order_left);
+}
+
+/// Before anything was sent nothing waits for a verdict.
+#[verifier::spinoff_prover]
+proof fn lemma_first_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    ensures
+        may_go_on(h, cfg, l, l.acts.take(0)),
+{
+    reveal(may_go_on);
+    assert(pkts(h, l.acts.take(0)).len() == 0);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_begins_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        all_came(h, cfg, l),
+    ensures
+        l.acts.len() > 0,
+        begins(h, l, l.acts[0]),
+{
+    reveal(all_came);
+    assert(came(h, cfg, l, l.acts.take(0), l.acts[0]));
+}
+
+/// `Tick`, `Tls`, `Read` and `Reply`.
+#[verifier::spinoff_prover]
+proof fn lemma_is_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        ticks_there(h, l) && may_go_on(h, cfg, l, l.acts.take(n)),
+        0 < n < l.acts.len(),
+        !(l.acts[n - 1] is Gone),
+        l.acts[n] is Tick,
+    ensures
+        act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
+{
+    reveal(may_go_on);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_is_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        crypto_given(h, cfg, l),
+        0 < n < l.acts.len(),
+        !(l.acts[n - 1] is Gone),
+        l.acts[n] is Tls,
+    ensures
+        act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
+{
+    assert(gives_tls(h, cfg, l, l.acts.take(n), l.acts[n]));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_is_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        reads_heard(h, l),
+        0 < n < l.acts.len(),
+        !(l.acts[n - 1] is Gone),
+        l.acts[n] is Read,
+    ensures
+        act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
+{
+    assert(l.acts[n]->Read_id % 2 == 0);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_is_reply(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        replies_owed(h, cfg, l),
+        0 < n < l.acts.len(),
+        !(l.acts[n - 1] is Gone),
+        l.acts[n] is Reply,
+    ensures
+        act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
+{
+    assert(says_owed(h, cfg, l, l.acts.take(n), l.acts[n]));
+}
+
+/// `ruled_right` of act `n`.
+#[verifier::opaque]
+spec fn ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+    ruled_right(h, cfg, l, l.acts, n)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        rulings_kept(h, cfg, l),
+        stays(h, l),
+        0 <= n < l.acts.len(),
+    ensures
+        ruled(h, cfg, l, n),
+{
+    reveal(ruled);
+    reveal(rulings_kept);
+}
+
+/// A `Tick`, an `Opened` or a `Sent` finds all that the last packet decided done.
+#[verifier::spinoff_prover]
+proof fn lemma_order_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        rulings_kept(h, cfg, l),
+        order_left(h, cfg, l, n),
+        0 < n < l.acts.len(),
+    ensures
+        !(l.acts[n - 1] is Gone),
+        is_turning(l.acts[n]) ==> may_go_on(h, cfg, l, l.acts.take(n)),
+{
+    reveal(order_left);
+    if stays(h, l) && !quits(l.acts, n) {
+        lemma_ruled(h, cfg, l, n);
+        reveal(ruled);
+        reveal(may_go_on);
+    }
+}
+
+/// Loss recovery's acts, one by one.
+#[verifier::spinoff_prover]
+proof fn lemma_is_acked(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 < n < l.acts.len(),
+        !(l.acts[n - 1] is Gone),
+        ruled(h, cfg, l, n),
+        l.acts[n] is Acked,
+    ensures
+        act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
+{
+    reveal(ruled);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_is_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 < n < l.acts.len(),
+        !(l.acts[n - 1] is Gone),
+        lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn),
+        l.acts[n] is Lost,
+    ensures
+        act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
+{
+    hide(lost_ok);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_was_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 < n < l.acts.len(),
+        verdict_left(h, cfg, l, n),
+        stays(h, l) ==> ruled(h, cfg, l, n),
+        l.acts[n] is Lost,
+    ensures
+        lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn),
+{
+    hide(lost_ok);
+    reveal(ruled);
+    reveal(verdict_left);
+}
+
+/// What a `Counted` act needs.
+#[verifier::opaque]
+spec fn count_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, grow: bool) -> bool {
+    &&& find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y)
+    &&& grow ==> is_acked(a, k, pn) && window_met(h, cfg, l, a, k, pn)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_was_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 < n < l.acts.len(),
+        ruled(h, cfg, l, n) && grows_met(h, cfg, l),
+        l.acts[n] is Counted,
+    ensures
+        count_fine(h, cfg, l, l.acts.take(n), l.acts[n]->Counted_k, l.acts[n]->Counted_pn, l.acts[n]->grow),
+{
+    let (a, k, pn) = (l.acts.take(n), l.acts[n]->Counted_k, l.acts[n]->Counted_pn);
+    assert(to_count(h, cfg, l, a, k, pn)) by {
+        reveal(ruled);
+    }
+    assert(l.acts[n]->grow ==> is_acked(a, k, pn) && window_met(h, cfg, l, a, k, pn)) by {
+        reveal(grows_met);
+    }
+    lemma_count_let(h, cfg, l, a, k, pn, l.acts[n]->grow);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_count_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, grow: bool)
+    requires
+        to_count(h, cfg, l, a, k, pn),
+        grow ==> is_acked(a, k, pn) && window_met(h, cfg, l, a, k, pn),
+    ensures
+        count_fine(h, cfg, l, a, k, pn, grow),
+{
+    reveal(to_count);
+    reveal(count_fine);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_is_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, grow: bool)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+        count_fine(h, cfg, l, a, k, pn, grow),
+    ensures
+        act_ok(h, cfg, l, a, Act::Counted { k, pn, grow }),
+{
+    reveal(count_fine);
+}
+
+/// What a `Pto` act needs.
+#[verifier::opaque]
+spec fn probe_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
+    (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && probe_let(h, cfg, l, a)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_was_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 < n < l.acts.len(),
+        ruled(h, cfg, l, n) && probes_let(h, cfg, l),
+        time_of(h, l.acts.take(n)) < 0x4000_0000_0000_0000,
+        l.acts[n] is Pto,
+    ensures
+        probe_fine(h, cfg, l, l.acts.take(n), l.acts[n]->Pto_k),
+{
+    assert(pto_due(h, cfg, l, l.acts.take(n), l.acts[n]->Pto_k)) by {
+        reveal(ruled);
+    }
+    assert(probe_let(h, cfg, l, l.acts.take(n))) by {
+        reveal(probes_let);
+    }
+    lemma_due_let(h, cfg, l, l.acts.take(n), l.acts[n]->Pto_k);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_due_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
+    requires
+        pto_due(h, cfg, l, a, k) && probe_let(h, cfg, l, a),
+        time_of(h, a) < 0x4000_0000_0000_0000,
+    ensures
+        probe_fine(h, cfg, l, a, k),
+{
+    hide(pto_at);
+    reveal(pto_due);
+    reveal(probe_fine);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_is_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+        probe_fine(h, cfg, l, a, k),
+    ensures
+        act_ok(h, cfg, l, a, Act::Pto { k }),
+{
+    reveal(probe_fine);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_is_persist(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 < n < l.acts.len(),
+        !(l.acts[n - 1] is Gone),
+        lasts_anew(h, cfg, l, l.acts.take(n), l.acts[n]->Persist_to),
+        l.acts[n] is Persist,
+    ensures
+        act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
+{
+    hide(lasts_anew);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_verdict_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 < n < l.acts.len(),
+        !(l.acts[n - 1] is Gone),
+        verdict_left(h, cfg, l, n),
+        stays(h, l) ==> ruled(h, cfg, l, n) && probes_let(h, cfg, l) && grows_met(h, cfg, l),
+        l.acts[n] is Acked || l.acts[n] is Lost || l.acts[n] is Counted || l.acts[n] is Pto || l.acts[n] is Persist,
+    ensures
+        act_fine(h, cfg, l, n),
+{
+    if l.acts[n] is Lost {
+        lemma_was_lost(h, cfg, l, n);
+    }
+    reveal(verdict_left);
+    reveal(act_fine);
+    match l.acts[n] {
+        Act::Acked { .. } => lemma_is_acked(h, cfg, l, n),
+        Act::Lost { .. } => lemma_is_lost(h, cfg, l, n),
+        Act::Counted { k, pn, grow } => {
+            lemma_was_counted(h, cfg, l, n);
+            lemma_is_counted(h, cfg, l, l.acts.take(n), k, pn, grow);
+        },
+        Act::Pto { k } => {
+            lemma_was_due(h, cfg, l, n);
+            lemma_is_pto(h, cfg, l, l.acts.take(n), k);
+        },
+        _ => lemma_is_persist(h, cfg, l, n),
+    }
+}
+
+// =====================================================================================================================
+// By cases
+// =====================================================================================================================
+
+proof fn lemma_had_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_had(h, cfg, l),
+    ensures
+        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l),
+{
+    reveal(life_had);
+}
+
+proof fn lemma_had_packets(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_had(h, cfg, l),
+    ensures
+        dgrams_sealed(h, cfg, l) && room_kept(h, l) && numbers_rise(h, l) && params_told(h, cfg, l),
+{
+    reveal(life_had);
+}
+
+/// `Sent`: B.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        life_had(h, cfg, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+        sent_left(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens),
+    ensures
+        sent_allowed(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens),
+{
+    lemma_packets_arm(h, cfg, l, n);
+    let a = l.acts.take(n);
+    let (at, ps, gens) = (l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens);
+    assert(dgram_had(h, cfg, l, a, at, ps, gens)) by {
+        assert(ends_else(h, cfg, l, a) ==> only_closes(ps)) by {
+            reveal(dgram_left);
+        }
+        reveal(life_had);
+        lemma_dgram_had(h, cfg, l, n);
+    }
+    lemma_sent_let(h, cfg, l, a, at, ps, gens);
+}
+
+/// Every act but the first.
+#[verifier::spinoff_prover]
+proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        life_had(h, cfg, l),
+        act_left(h, cfg, l, n),
+        0 < n < l.acts.len(),
+    ensures
+        act_fine(h, cfg, l, n),
+{
+    assert(rulings_kept(h, cfg, l)) by {
+        reveal(life_had);
+    }
+    lemma_order_arm(h, cfg, l, n);
+    match l.acts[n] {
+        Act::Sent { .. } => {
+            lemma_sent_arm(h, cfg, l, n);
+            reveal(act_fine);
+            lemma_is_sent(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens);
+        },
+        Act::Opened { .. } | Act::Refused { .. } => {
+            assert(taken_fine(h, cfg, l, l.acts.take(n), l.acts[n])) by {
+                reveal(life_had);
+                lemma_taken_arm(h, cfg, l, n);
+            }
+            reveal(act_fine);
+            match l.acts[n] {
+                Act::Opened { at, off, gen, seen, p } => lemma_is_opened(h, cfg, l, l.acts.take(n), at, off, gen, seen, p),
+                Act::Refused { at, off, gen, seen, p, code } => lemma_is_refused(h, cfg, l, l.acts.take(n), at, off, gen, seen, p, code),
+                _ => {},
+            }
+        },
+        Act::Tick { .. } => {
+            reveal(life_had);
+            reveal(act_fine);
+            lemma_is_tick(h, cfg, l, n);
+        },
+        Act::Tls { .. } => {
+            reveal(life_had);
+            reveal(act_fine);
+            lemma_is_tls(h, cfg, l, n);
+        },
+        Act::Read { .. } => {
+            reveal(life_had);
+            reveal(act_fine);
+            lemma_is_read(h, cfg, l, n);
+        },
+        Act::Reply { .. } => {
+            reveal(life_had);
+            reveal(act_fine);
+            lemma_is_reply(h, cfg, l, n);
+        },
+        Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => {
+            if !act_fine(h, cfg, l, n) {
+                if stays(h, l) {
+                    lemma_ruled(h, cfg, l, n);
+                }
+                reveal(life_had);
+                lemma_verdict_arm(h, cfg, l, n);
+            }
+        },
+        Act::Dropped { .. } | Act::Path { .. } | Act::Reset { .. } | Act::Gone { .. } => {},
+    }
+}
+
+/// `act_ok` of every act.
+#[verifier::spinoff_prover]
+pub proof fn lemma_act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        life_had(h, cfg, l),
+        act_left(h, cfg, l, n),
+        0 <= n < l.acts.len(),
+    ensures
+        act_fine(h, cfg, l, n),
+{
+    if n > 0 {
+        lemma_later_ok(h, cfg, l, n);
+    } else {
+        assert(all_came(h, cfg, l) && taken_fine(h, cfg, l, l.acts.take(0), l.acts[0])) by {
+            reveal(life_had);
+            lemma_taken_arm(h, cfg, l, 0);
+        }
+        lemma_begins_arm(h, cfg, l);
+        lemma_first_settled(h, cfg, l);
+        lemma_join_first(h, cfg, l);
+    }
+}
+
+/// `life_ok`, but for what is left of its acts (`act_left`) and for how long the server slept (`asleep_ok`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_had(h, cfg, l),
+        tokens_ok(h, cfg, l) && ids_drawn_for(h, l) && goaways_ok(h, l),
+        forall|n: int| 0 <= n < l.acts.len() ==> #[trigger] act_left(h, cfg, l, n),
+        slept_well(h, cfg, l),
+    ensures
+        life_ok(h, cfg, l),
+{
+    assert(life_timed(h, l)) by {
+        reveal(life_had);
+    }
+    assert forall|n: int| 0 <= n < l.acts.len() implies act_fine(h, cfg, l, n) by {
+        assert(act_left(h, cfg, l, n));
+        lemma_act_ok(h, cfg, l, n);
+    }
+    lemma_life_join(h, cfg, l);
+}
+
+/// At each clock read of the life the wait it ended was allowed.
+#[verifier::opaque]
+pub open spec fn slept_well(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, at) matches Some(a)
+        ==> asleep_ok(h.take(at), cfg, l, a, until)))
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_life_join(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_timed(h, l) && tokens_ok(h, cfg, l) && ids_drawn_for(h, l) && goaways_ok(h, l),
+        forall|n: int| 0 <= n < l.acts.len() ==> act_fine(h, cfg, l, n),
+        slept_well(h, cfg, l),
+    ensures
+        life_ok(h, cfg, l),
+{
+    reveal(slept_well);
+    assert forall|n: int| 0 <= n < l.acts.len() implies act_ok(h, cfg, l, l.acts.take(n), #[trigger] l.acts[n]) by {
+        assert(act_fine(h, cfg, l, n));
+        reveal(act_fine);
+    }
+}
+
+} // verus!
