@@ -118,3 +118,9 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **After you loosen a clause, ask what else it lets through now.** Two of eight had to be tightened at the merge: `path_ok` let the connection jump to any validated address
   though its own path was usable, and `unneeded` excused every request after a stop, also those below the GOAWAY. For each new arm write the breach nearest to the lawful history, not the old breach alone.
 - **An `exists` over a place in the acts carries over to the lives with recovery's acts by `blind_rest::lemma_cut`**; the places need not be equal. A new conjunct of `accounts_proved` needs a lemma in blind_rest.rs.
+
+**A liveness bound that leaves out bad steps one by one needs a server that loses one step for each.** `master::moves` drops each unlucky turn from its count; the rotation went on after such a turn, so each cost a round, and the clause was
+false of the code while `no_wait_over` (which priced a round) was true. Compare the price in the run's bound with the clause's exclusion before the lift. A bound on extra steps relative to the turns (`few_asides`) does not help either, since the
+left-out turns count in it: use one over the whole run (`asides_few`).
+
+**`asleep_ok` at a real sleep is not enough for a bound under load.** A loaded server never sleeps. State it at every clock read, with what the queue and a due timer have in hand left out by kind (`moves::lives_asleep`, `keeps`).
