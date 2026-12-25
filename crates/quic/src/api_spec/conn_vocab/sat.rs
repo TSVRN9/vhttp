@@ -1911,10 +1911,45 @@ proof fn lemma_sat_open_quiet(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_tx(w.zo, w.tp_peer);
 }
 
+/// RFC 9000 §8.1: the client sent 1600 bytes and got 1200, so a probe has room on the witness's one path.
+proof fn lemma_sat_room(z: SpecConn)
+    requires
+        z.paths.paths.ids() == seq![0u64],
+        z.paths.paths.active_spec() == 0,
+        z.paths.paths.path(0).amp_trace == seq![AmpEv::Recv(400), AmpEv::Sent(1200), AmpEv::Recv(1200)],
+    ensures
+        crate::conn::let_out(z, z.v_ld_env()),
+{
+    use crate::amp::{has_room, recv_sum, sent_sum};
+    use crate::api_spec::path_run::run_may;
+    reveal(crate::conn::let_out);
+    super::unfold::lemma_unfold_v_ld_env(z);
+    let t0 = Seq::<AmpEv>::empty();
+    let t1 = t0.push(AmpEv::Recv(400));
+    let t2 = t1.push(AmpEv::Sent(1200));
+    let t3 = t2.push(AmpEv::Recv(1200));
+    assert(t1.drop_last() =~= t0 && t2.drop_last() =~= t1 && t3.drop_last() =~= t2);
+    assert(recv_sum(t0) == 0 && sent_sum(t0) == 0);
+    assert(recv_sum(t1) == 400 && sent_sum(t1) == 0);
+    assert(recv_sum(t2) == 400 && sent_sum(t2) == 1200);
+    assert(recv_sum(t3) == 1600 && sent_sum(t3) == 1200);
+    assert(run_may(t0));
+    assert(run_may(t1));
+    assert(run_may(t2));
+    assert(run_may(t3));
+    assert(z.paths.paths.path(0).amp_trace =~= t3);
+    assert(z.paths.paths.ids().contains(0u64)) by {
+        assert(z.paths.paths.ids()[0] == 0u64);
+    }
+    assert(z.paths.paths.has(0));
+    assert(has_room(tr(z.paths.paths, 0)));
+}
+
 /// The witnesses that leave a ready view as it is.
 proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     requires
         sat_open_ready(z, tp_peer),
+        crate::conn::let_out(z, z.v_ld_env()),
     ensures
         conn_sat_open_at(z, tp_peer),
 {
@@ -2818,6 +2853,7 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
     assert(conn_sat_open_at(w.zu, w.tp_peer)) by {
         lemma_sat_open_inv(w, p);
         assert(sat_open_ready(w.zu, w.tp_peer));
+        lemma_sat_room(w.zu);
         lemma_sat_open_at(w.zu, w.tp_peer);
     }
 }
