@@ -325,7 +325,7 @@ proof fn lemma_keys_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
     lemma_tls_life(h, cfg, l, m, a);
 }
 
-proof fn lemma_tls_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
+pub proof fn lemma_tls_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
     requires
         m.tp == l.tp,
     ensures

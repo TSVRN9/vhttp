@@ -202,6 +202,9 @@ proof fn lemma_idle_step(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq<Spe
             let new = idle(h.push(e), cfg, t);
             assert(h.push(e).take(h.len() as int) =~= h);
             assert(h.push(e).drop_last() =~= h);
+            assert(slots_sound(v)) by {
+                reveal(slots_sound);
+            }
             lemma_unit_preserves_observe(v, run, units, e, new);
             (run.push(new), units.push(Unit::Observe { e }))
         },
@@ -358,6 +361,7 @@ pub open spec fn later_clock(t: u64, g: Seq<Ev>) -> u64
 }
 
 /// What a server in view `v` that has stopped hears: clock reads, random pools, and datagrams for a new connection.
+/// It says it waited only where it had nothing to do (`at_rest`, clause E2).
 pub open spec fn unheard(v: SpecServer, g: Seq<Ev>, i: int) -> bool {
     match g[i] {
         Ev::Recv { now, from, bytes } => bytes.len() <= MAX_RECV && route_spec(v.route, bytes) is NewInitial && now == later_clock(
@@ -369,11 +373,11 @@ pub open spec fn unheard(v: SpecServer, g: Seq<Ev>, i: int) -> bool {
             from,
             now,
         ) is Retry),
-        Ev::Clock { read, now, .. } => now == if read > later_clock(v.last_now, g.take(i)) {
+        Ev::Clock { read, now, slept } => now == (if read > later_clock(v.last_now, g.take(i)) {
             read
         } else {
             later_clock(v.last_now, g.take(i))
-        },
+        }) && (slept is Some ==> crate::requests::at_rest(deaf(v, g.take(i)))),
         Ev::Rand { .. } => true,
         _ => false,
     }
@@ -419,6 +423,7 @@ proof fn lemma_dead_reads(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>,
     requires
         g.len() > 0 && !(g.last() is Recv),
         explained(deaf(v, g.drop_last()), run, units),
+        slots_sound(v),
         unheard(v, g, g.len() - 1),
     ensures
         explained(deaf(v, g), run.push(deaf(v, g)), units.push(u)),
@@ -428,6 +433,9 @@ proof fn lemma_dead_reads(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>,
     let e = g.last();
     assert(g.take(g.len() - 1) =~= g.drop_last());
     assert(b.hist =~= a.hist.push(e));
+    assert(slots_sound(a)) by {
+        reveal(slots_sound);
+    }
     lemma_unit_preserves_observe(a, run, units, e, b);
     Unit::Observe { e }
 }

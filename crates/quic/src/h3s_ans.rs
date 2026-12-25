@@ -21,6 +21,8 @@ use crate::h3s_g1::*;
 use crate::h3s_heard::*;
 use crate::h3s_pend::*;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::h3s_quits::*;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::h3s_tops::*;
 use crate::recv_stream::*;
 use crate::streams::*;
@@ -94,6 +96,8 @@ pub open spec fn ans_kept(c0: SpecConn, es0: Option<Streams>, c1: SpecConn, es1:
     &&& forall|x: u64| #![trigger ans_cnt(c1, es1, x)] #![trigger ans_done(c1, es1, x)]
         ans_cnt(c1, es1, x) == ans_cnt(c0, es0, x) && (ans_done(c0, es0, x) ==> ans_done(c1, es1, x))
     &&& handed_kept(c0, es0, c1, es1)
+    // The sending parts reset and ended stay so (`crate::h3s_quits`).
+    &&& sent_kept(c0, es0, c1, es1)
 }
 
 pub proof fn lemma_ans_refl(c: SpecConn, es: Option<Streams>)
@@ -102,6 +106,7 @@ pub proof fn lemma_ans_refl(c: SpecConn, es: Option<Streams>)
 {
     reveal(ans_kept);
     lemma_handed_same(c, es, c, es);
+    lemma_sends_same(c, c, es);
 }
 
 pub proof fn lemma_ans_trans(
@@ -120,6 +125,7 @@ pub proof fn lemma_ans_trans(
 {
     reveal(ans_kept);
     lemma_handed_trans(c0, es0, c1, es1, c2, es2);
+    lemma_sends_trans(c0, es0, c1, es1, c2, es2);
     assert forall|x: u64| #![trigger ans_cnt(c2, es2, x)] #![trigger ans_done(c2, es2, x)]
         ans_cnt(c2, es2, x) == ans_cnt(c0, es0, x) && (ans_done(c0, es0, x) ==> ans_done(c2, es2, x)) by {
         assert(ans_cnt(c1, es1, x) == ans_cnt(c0, es0, x));
@@ -164,6 +170,7 @@ pub proof fn lemma_ans_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<St
     reveal(ans_kept);
     let es1 = h3s_es_next(c0, c1, es);
     lemma_handed_step(c0, c1, h, es);
+    lemma_sends_step(c0, c1, h, es);
     lemma_es_step(c0, c1, h, es);
     let n = ev_pushed(c0.streams.events, c1.streams.events);
     let v0 = event_views(c0.streams.events);
@@ -208,6 +215,7 @@ pub proof fn lemma_ans_same(c0: SpecConn, c1: SpecConn, es: Option<Streams>)
 {
     reveal(ans_kept);
     lemma_handed_same(c0, es, c1, es);
+    lemma_sends_same(c0, c1, es);
 }
 
 /// A stream's release.
@@ -237,6 +245,7 @@ pub proof fn lemma_ans_release(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option
         }
     }
     lemma_handed_same(c0, es, c1, es1);
+    lemma_sends_release(c0, c1, h, es, id);
 }
 
 /// The poll hands the held events over: they are the batch to feed.
@@ -1010,7 +1019,7 @@ pub proof fn lemma_emitted_none(em: spec_fn(u64) -> Seq<u8>, o: Seq<SpecOutput>)
 }
 
 /// What an accepted response leaves of its stream's state, and where it writes.
-proof fn lemma_resp_state(
+pub proof fn lemma_resp_state(
     h0: SpecH3,
     h1: SpecH3,
     id: u64,
@@ -1043,7 +1052,7 @@ proof fn lemma_resp_state(
 }
 
 /// The outputs of a call that writes only stream `id` leave the others' `emitted`.
-proof fn lemma_emitted_only(em: spec_fn(u64) -> Seq<u8>, o: Seq<SpecOutput>, id: u64)
+pub proof fn lemma_emitted_only(em: spec_fn(u64) -> Seq<u8>, o: Seq<SpecOutput>, id: u64)
     requires
         h3_writes_only(o, id),
     ensures

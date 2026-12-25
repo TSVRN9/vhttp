@@ -3188,6 +3188,39 @@ impl Streams {
         self.q@.len() > 0
     }
 
+    /// With the queue empty no stream has bytes or its FIN left to deliver: one that has an entry would be queued (D13), one that
+    /// was removed is terminal, and one never opened received nothing.
+    #[verifier::spinoff_prover]
+    pub proof fn lemma_none_ready(&self, x: u64)
+        requires
+            self.wf(),
+            !self.stream_backlog_spec(),
+        ensures
+            !recv_ready(self.rx_spec(x)),
+    {
+        reveal(wf_limits);
+        reveal(wf_entries);
+        let a = self.entries@;
+        lemma_queue_ok(a, self.q);
+        if !self.rtr@.contains_key(x) {
+            let m = rfc_received(Seq::<(nat, Seq<u8>)>::empty());
+            crate::reassembly::lemma_contiguous_exists(m);
+            assert(!m.contains_key(0));
+            crate::reassembly::lemma_contiguous_le(m, 0);
+            assert(self.rx_spec(x) == recv_init(self.rx_window(x)));
+        } else if !self.removed@.contains(x) {
+            assert(has_id(a, x));
+            let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == x;
+            self.ids.lemma_wf();
+            assert(entry_ok(a[k], self.rx_bidi, self.rx_uni));
+            assert(self.rx_spec(x) == a[k].recv->0.rfc());
+            if eready(a[k]) {
+                reveal(qinv);
+                lemma_qcount_update(a, k, Entry { queued: false, ..a[k] });
+            }
+        }
+    }
+
     /// The streams with an entry (9b2 Task 10d: `gc`'s removals are charged against them).
     pub closed spec fn n_entries(&self) -> nat {
         self.entries@.len()

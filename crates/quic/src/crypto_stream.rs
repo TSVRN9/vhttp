@@ -419,6 +419,18 @@ impl CryptoStream {
     {
     }
 
+    /// Read to the contiguous end, the next byte has not arrived.
+    pub proof fn lemma_drained_next(&self)
+        requires
+            self.wf(),
+            crypto_contiguous(*self) <= self.base_spec(),
+        ensures
+            !rfc_received(self.history()).contains_key(self.base_spec()),
+    {
+        self.lemma_core();
+        assert(self.received(self.base_spec()) == rfc_received(self.hist@).contains_key(self.base_spec()));
+    }
+
     /// Every byte read arrived in a CRYPTO frame (so none was skipped by `retire`).
     #[verifier::opaque]
     pub open spec fn reads_got(&self) -> bool {
