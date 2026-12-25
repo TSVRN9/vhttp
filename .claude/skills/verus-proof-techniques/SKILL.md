@@ -456,9 +456,7 @@ arithmetic. A lemma that names `rx_of_kp(..)` ran out until it was stated over a
 **`dev.sh` does not compile the modules it is not given.** Two pushed commits were red though every module in them was green: callers of a changed signature (`closing_read.rs`), and a new `pub spec fn` in `master` whose name a glob import of
 another crate already had (E0659, `closed_for`). Before a push: grep the name in all crates (`grep -rnE 'fn NAME\b' crates`) and all callers, and run `cargo check` or `scripts/quick.sh` of the crate and of the ones above it. A `use` that names a
 proof fn fails in the plain `cargo check` too (it is erased): glob the module.
-=======
 
->>>>>>> origin/phase-srv-int
 ## From cl-r8
 - **Out of rlimit at a call: first ask whether each premise is there.** `H3ServerG::cancel` went from 3.0M to over 12M with a lemma call that asked for a fact true only with an exemption (`h3s_tx_all` at `None`) and
   one nobody had yet (`conn_peer_inv` at the entry). dev.sh prints ✘ beside the premise that fails; when it prints none, assert the premises one by one. A lemma that asks for a whole step relation where it reads one
@@ -470,7 +468,7 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **A new conjunct of a step relation (`observe_ok`) breaks the critics that build such a step**, in files no diff names (`critic::silent`): dev.sh on the
   changed modules was green, the whole shell run red. The history they build may be one the clause now rightly refuses: then narrow the history and its row, not the clause.
 - **`forall` with an exemption: two facts, two `forall`s.** One quantifier with triggers for both the exempt stream and the others found neither; a twin for each (`h3s_quits::ends_kept`) passes.
-<<<<<<< HEAD
+
 ## From cl-peak
 - **A premise about a type's size can be asked at run time.** vstd specifies `core::mem::size_of`: its answer is the spec `size_of`. An exec `sizes_ok() -> r` with `r ==> sized()`, called once before
   boot, makes `sized()` a fact where a theorem had it as a hypothesis (`loader::load::boot_mem::sizes_ok`, `Units::lays`). It folds to a constant.
@@ -486,5 +484,18 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **A `return` inside a loop does not know that the ghost copy made before the loop is `old(x)`**: put `l0 == old(x)@` in the invariant when the ensures of the early exit needs it.
 - **What a text gate cannot see, ask of the MIR.** `ctmir` decodes the shipped build's dumps; a pass over them is one spec (`marks`, closed under calls), a fixpoint that is checked and not trusted, and a pin file compared both ways
   (`ctmir::asks`). Write the prototype in Python over `target/ct/out/shipped/mir-*.json` first: it settles the rules in an hour and is a second opinion on the result.
+
 =======
->>>>>>> origin/phase-srv-int
+
+## From cl-r8
+- **Out of rlimit at a call: first ask whether each premise is there.** `H3ServerG::cancel` went from 3.0M to over 12M with a lemma call that asked for a fact true only with an exemption (`h3s_tx_all` at `None`) and
+  one nobody had yet (`conn_peer_inv` at the entry). dev.sh prints ✘ beside the premise that fails; when it prints none, assert the premises one by one. A lemma that asks for a whole step relation where it reads one
+  clause (`conn_reset_queued`) makes the caller prove the rest: 35% of the cap after.
+- **Hides again, the plain case.** Glue lemmas of three calls over `server_ok_run` (`shell::waited_lives::lemma_rests_then`, `lemma_life_rests`) ran out at 150% with two to six `hide`s, even for an assert of what stood in the
+  `requires`; `hide(server_ok_run)` alone, and a small opaque predicate with a lemma that opens it: 5% (dev, seed 0). Splitting and more hides had not moved them.
+- **A new conjunct of a `wf` or `inv`: look first at the states between two steps.** One held at every exit and broke between `discard_b` and `complete`; `settled()` names such a state. Check the whole crate before the push:
+  dev.sh takes the other fns' contracts as met. Then the `sat_*` witnesses, which need the conjunct of the empty state.
+- **A new conjunct of a step relation (`observe_ok`) breaks the critics that build such a step**, in files no diff names (`critic::silent`): dev.sh on the
+  changed modules was green, the whole shell run red. The history they build may be one the clause now rightly refuses: then narrow the history and its row, not the clause.
+- **`forall` with an exemption: two facts, two `forall`s.** One quantifier with triggers for both the exempt stream and the others found neither; a twin for each (`h3s_quits::ends_kept`) passes.
+>>>>>>> origin/phase-cl-peak
