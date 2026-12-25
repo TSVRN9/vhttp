@@ -6,6 +6,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{m_decide, m_retry, sized};
+#[cfg(verus_keep_ghost)]
 use crate::api::cost::{lemma_conn_cost_values, x_conn};
 use crate::api::p10a::AdmissionApi;
 use crate::api_spec::p10a::*;
@@ -485,6 +487,7 @@ impl RetryKey {
             addr@.len() <= 32,
             old(b).n() >= 2048,
         ensures
+            final(b).asked() <= old(b).asked() + m_decide(),
             token_view(r) == token_check(self.key(), token@, addr@, now),
             old(b).n() - final(b).n() <= 2048,
     {
@@ -501,8 +504,8 @@ impl RetryKey {
             return Token::NotOurs;
         }
         let e = get_be64(token);
-        let mut o: Vec<u8> = Vec::with_capacity(ol);
-        put_slice(vstd::slice::slice_subrange(token, 9, 9 + ol), &mut o);
+        proof { Budget::ask(b, ol as nat); }
+        let o = crate::mem::exact_copy(vstd::slice::slice_subrange(token, 9, 9 + ol));
         let a = vstd::slice::slice_subrange(token, 10 + ol, 10 + ol + al);
         let h = vstd::slice::slice_subrange(token, 10 + ol + al, n);
         proof {
@@ -510,6 +513,7 @@ impl RetryKey {
             assert(h@ =~= token@.skip(10 + ol + al));
             lemma_token_check(self.key(), token@, addr@, now, e, a@, o@, h@);
         }
+        proof { Budget::ask(b, 10 + ol as nat + al as nat); }
         let (m, Ghost(w)) = self.mac(e, a, o.as_slice());
         // the HMAC, the copies (its input's 62 bytes and the DCID's 20 at most) and the two compares' 64
         assert(w + 146 <= 2048);
@@ -533,9 +537,8 @@ impl AdmissionApi for RetryKey {
         true
     }
 
-    /// Not proved yet (row mem-turn-peak).
     open spec fn capped() -> bool {
-        false
+        sized()
     }
 
     proof fn lemma_wf(&self) {
@@ -583,6 +586,14 @@ impl AdmissionApi for RetryKey {
             lemma_conn_cost_values();
         }
         let e = now + 10_000_000;
+        proof {
+            // the MAC's input; the pseudo-packet; the seal's three buffers (the shifted plaintext, the keystream's output, the
+            // result); its tag
+            Budget::ask(b, 62);
+            Budget::ask(b, 162);
+            Budget::ask(b, 3 * 162 + 16);
+            Budget::ask(b, 16);
+        }
         let (m, Ghost(wm)) = self.mac(e, addr, odcid);
         let w = pseudo_packet(dcid, scid, odcid, addr, e, &m);
         let ghost h = retry_head(dcid@, scid@, retry_token(self.key(), e, addr@, odcid@));
