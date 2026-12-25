@@ -2312,6 +2312,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_timeout(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * crate::avl::node_bytes::<crate::sent::SentRecord>() + 32 + 2 * crate::ask::m_cid(),
             Self::on_timeout_ensures(*old(self), *final(self), now, rand),
             old(bud).n() - final(bud).n() <= c_timeout(),
             Connection::rs_kept(*old(self), *final(self)),
@@ -2698,6 +2699,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_timeout(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * crate::avl::node_bytes::<crate::sent::SentRecord>() + 32 + 2 * crate::ask::m_cid(),
             // An ended connection stays so, with no more left to free (RFC 9000 §10.2).
             Connection::ended_less(*old(self), *final(self)),
             // The frame (G2).

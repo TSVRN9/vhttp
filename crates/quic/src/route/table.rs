@@ -19,9 +19,7 @@ use super::trie::*;
 use crate::api::cost::*;
 use crate::api::route::*;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::mem_ask::{lemma_sized, m_route_op, m_route_remove, sized};
-#[cfg(verus_keep_ghost)]
-use crate::ask::m_vn;
+use crate::api_spec::mem_ask::{lemma_sized, m_route_op, m_route_remove, m_vn, sized};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::route_spec;
 use crate::cid::LOCAL_CID_LEN;
@@ -881,7 +879,7 @@ fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mu
         classified(d@, *h),
         old(bud).n() >= c_vn(),
     ensures
-        final(bud).asked() <= old(bud).asked() + m_vn(),
+        final(bud).asked() <= old(bud).asked() + (if r is Some { m_vn() } else { 0 }),
         r is Some <==> (rfc_header(d@, LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })
             && rfc_version_negotiation(d@) is Some),
         r matches Some(v) ==> rfc_version_negotiation(d@) == Some(v@),
@@ -1199,6 +1197,10 @@ impl RouteApi for RouteTable {
     closed spec fn mem_len(&self) -> nat {
         let RouteTable { cidx, tidx, tbc, conns, nconns: _, ntoks: _, key: _, v: _ } = *self;
         NODE_BYTES * (nod3(cidx) + nod3(tidx) + nod3(tbc) + conn_nodes(seq(conns))) + TABLE_BYTES
+    }
+
+    open spec fn capped() -> bool {
+        sized()
     }
 
     proof fn lemma_wf(&self) {

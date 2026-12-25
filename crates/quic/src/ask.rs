@@ -25,10 +25,9 @@ pub open spec fn m_cid() -> nat {
     20
 }
 
-/// A Version Negotiation answer: the two IDs copied from the header, each of at most 255 bytes, and the packet of 11 bytes
-/// and both.
-pub open spec fn m_vn() -> nat {
-    11 + 4 * 255
+/// A new path: its queue of `MAX_RESPONSES` = 4 owed responses, 16 bytes each (path.rs checks the size).
+pub open spec fn m_new_path() -> nat {
+    crate::path::MAX_RESPONSES as nat * 16
 }
 
 spec fn or(a: nat, b: nat) -> nat {

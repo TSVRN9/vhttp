@@ -61,6 +61,7 @@ fn drop_event(e: AppEvent, Tracked(b): Tracked<&mut Budget>)
         e matches AppEvent::H3(Output::StopSending { .. }) ==> old(b).n() - final(b).n() == 1,
         e matches AppEvent::H3(Output::CloseConnection { .. }) ==> old(b).n() - final(b).n() == 1,
         e is Aborted ==> old(b).n() - final(b).n() == 1,
+        final(b).asked() <= old(b).asked(),
 {
     tick(Tracked(b), 1);
     match e {
@@ -86,6 +87,7 @@ pub fn drop_events(ev: CapVec<AppEvent>, cap: u64, Tracked(b): Tracked<&mut Budg
         old(b).n() >= x_ev_drop(cap as nat),
     ensures
         ev@.len() + cap + 1 <= old(b).n() - final(b).n() <= x_ev_drop(cap as nat),
+        final(b).asked() <= old(b).asked(),
 {
     let mut ev = ev;
     let ghost n = ev@.len();
@@ -100,6 +102,7 @@ pub fn drop_events(ev: CapVec<AppEvent>, cap: u64, Tracked(b): Tracked<&mut Budg
     }
     while let Some(e) = ev.pop()
         invariant
+            b.asked() <= old(b).asked(),
             ev.wf(),
             ev@.len() <= n,
             n * c_ev_drop() <= cap * c_ev_drop(),
