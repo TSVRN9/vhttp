@@ -320,11 +320,11 @@ proof fn lemma_issued_on(h: Seq<Ev>, l: Life, m: Life, x: Seq<u8>)
         issued_id(h, l, x) ==> issued_id(h, m, x),
 {
     if issued_id(h, l, x) {
-        let (n, o) = choose|n: u64, o: int| l.ids.contains_key(n) && #[trigger] drawn_at(h, h.len() as int, Use::Id, x, l.ids[n].0, o);
+        let n = choose|n: u64| #[trigger] l.ids.contains_key(n) && id_made_at(h, x, l.ids[n]);
         assert(l.ids.dom().contains(n));
         assert(l.ids.contains_pair(n, l.ids[n]));
         assert(m.ids.contains_pair(n, l.ids[n]));
-        assert(drawn_at(h, h.len() as int, Use::Id, x, m.ids[n].0, o));
+        assert(m.ids.contains_key(n) && id_made_at(h, x, m.ids[n]));
     }
 }
 

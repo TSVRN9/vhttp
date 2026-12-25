@@ -66,7 +66,6 @@ pub proof fn lemma_reply_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         owing(h, cfg, l, a, until, Duty::Reply(id)),
 {
-    hide(ending);
     reveal(owing);
 }
 

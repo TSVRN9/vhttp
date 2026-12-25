@@ -461,11 +461,14 @@ proof fn lemma_token_calm(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>, n
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_token_going(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>)
+proof fn lemma_token_unspent(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>)
     requires
         cfg.params@.active_connection_id_limit >= 2,
     ensures
-        !ending(h, cfg, token_life(c, t), token_life(c, t).acts),
+        ({
+            let (l, b) = (token_life(c, t), token_life(c, t).acts);
+            &&& closed_by_us(h, b) is None && !closed_by_them(h, b) && !spent(h, cfg, l, b)
+        }),
 {
     let l = token_life(c, t);
     let b = l.acts;
@@ -475,16 +478,12 @@ proof fn lemma_token_going(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>)
     assert(a.drop_last() =~= b.take(1));
     assert(b.take(1).drop_last() =~= b.take(0));
     assert(b.take(0) =~= Seq::empty());
-    reveal_with_fuel(tls, 4);
-    reveal_with_fuel(tls_fed, 4);
     reveal_with_fuel(closed_by_us, 4);
-    reveal_with_fuel(h3_read, 4);
     reveal_with_fuel(sealed, 4);
     let q = packet(PacketKind::OneRtt, c, Seq::empty(), 0, Seq::empty(), 0);
     lemma_of_one(ev_now(h[4]), ev_peer(h[4]), q);
     lemma_no_close(frames_in(h, b));
     reveal_with_fuel(count_of, 3);
-    reveal_with_fuel(crypto_chunks, 3);
     assert(vstd::arithmetic::power2::pow2(31) > 1000) by {
         vstd::arithmetic::power2::lemma2_to64();
     }
@@ -496,12 +495,78 @@ proof fn lemma_token_going(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>)
     assert(closed_by_us(h, b) is None);
     assert(!closed_by_them(h, b));
     assert(!spent(h, cfg, l, b));
-    assert(!left_behind(h, cfg, l, b));
-    assert forall|app: bool, x: u64| !#[trigger] broken(h, cfg, l, b, app, x) by {
-        assert forall|n: int| !#[trigger] act_broken(h, cfg, b, n, x) by {
-            lemma_token_calm(h, cfg, c, t, n, x);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_token_tls(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>)
+    ensures
+        tls(h, cfg, token_life(c, t), token_life(c, t).acts).1 == Seq::<tls::flight::SpecTlsEvent>::empty(),
+        tls(h, cfg, token_life(c, t), token_life(c, t).acts).2 is None,
+        !left_behind(h, cfg, token_life(c, t), token_life(c, t).acts),
+{
+    let l = token_life(c, t);
+    let b = l.acts;
+    let a = token_acts(c, t);
+    lemma_token_frames(h, c, t, b);
+    assert(b.drop_last() =~= a);
+    assert(a.drop_last() =~= b.take(1));
+    assert(b.take(1).drop_last() =~= b.take(0));
+    assert(b.take(0) =~= Seq::empty());
+    reveal_with_fuel(tls, 4);
+    reveal_with_fuel(tls_fed, 4);
+    reveal_with_fuel(count_of, 3);
+    reveal_with_fuel(crypto_chunks, 3);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_token_unbroken(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>, x: u64)
+    requires
+        cfg.params@.active_connection_id_limit >= 2,
+    ensures
+        !broken(h, cfg, token_life(c, t), token_life(c, t).acts, false, x),
+{
+    let l = token_life(c, t);
+    let b = l.acts;
+    lemma_token_tls(h, cfg, c, t);
+    assert(!(b[0] is Refused) && !(b[1] is Refused) && !(b[2] is Refused));
+    if exists|n: int| #[trigger] act_broken(h, cfg, b, n, x) {
+        let n = choose|n: int| #[trigger] act_broken(h, cfg, b, n, x);
+        lemma_token_calm(h, cfg, c, t, n, x);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_token_unread(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>, x: u64)
+    ensures
+        !broken(h, cfg, token_life(c, t), token_life(c, t).acts, true, x),
+{
+    let b = token_life(c, t).acts;
+    let a = token_acts(c, t);
+    lemma_token_frames(h, c, t, b);
+    assert(b.drop_last() =~= a);
+    assert(a.drop_last() =~= b.take(1));
+    assert(b.take(1).drop_last() =~= b.take(0));
+    assert(b.take(0) =~= Seq::empty());
+    reveal_with_fuel(h3_read, 4);
+    assert forall|id: u64| #[trigger] h3_read(b, id) == (0nat, false) by {}
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_token_going(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>)
+    requires
+        cfg.params@.active_connection_id_limit >= 2,
+    ensures
+        !ending(h, cfg, token_life(c, t), token_life(c, t).acts),
+{
+    let l = token_life(c, t);
+    lemma_token_unspent(h, cfg, c, t);
+    if must_close(h, cfg, l, l.acts) {
+        let (app, x) = super::closes::lemma_must_broken(h, cfg, l, l.acts);
+        if app {
+            lemma_token_unread(h, cfg, c, t, x);
+        } else {
+            lemma_token_unbroken(h, cfg, c, t, x);
         }
-        assert forall|id: u64| #[trigger] h3_read(b, id) == (0nat, false) by {}
     }
 }
 
@@ -1019,8 +1084,6 @@ proof fn lemma_late_remembered(r: Run)
     ensures
         remembered(late_run(r), seq![late_life(r)], 15),
 {
-    hide(upto);
-    hide(event);
     lemma_late_opens(r);
     lemma_late_acts(r);
     lemma_known_alone(late_run(r), late_life(r), 15);

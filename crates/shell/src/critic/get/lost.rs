@@ -255,6 +255,100 @@ proof fn lemma_quiet_h3_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     assert(h3_seen(h, l, a) == h3_seen(h, l, b));
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_act_ends(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, b: Seq<Act>, n: int)
+    requires
+        quieted(a, b),
+        act_ends(h, cfg, a, n),
+    ensures
+        act_ends(h, cfg, b, n),
+{
+    lemma_quieted_acts(a, b);
+    assert(n < b.len());
+    assert(a.take(n) =~= b.take(n));
+    assert(a.take(n + 1) =~= b.take(n + 1));
+    assert(a[0] == b[0]);
+}
+
+/// Nor does one make the connection end for what the client did.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        quieted(a, b),
+        must_end(h, cfg, l, a),
+    ensures
+        must_end(h, cfg, l, b),
+{
+    lemma_quieted_acts(a, b);
+    lemma_quiet_wire(h, cfg, l, a, b);
+    lemma_quiet_counts(h, a, b);
+    if exists|n: int| #[trigger] act_ends(h, cfg, a, n) {
+        let n = choose|n: int| #[trigger] act_ends(h, cfg, a, n);
+        lemma_quiet_act_ends(h, cfg, a, b, n);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_must_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        quieted(a, b),
+        must_close(h, cfg, l, a),
+    ensures
+        must_close(h, cfg, l, b),
+{
+    if must_end(h, cfg, l, a) {
+        lemma_quiet_must_end(h, cfg, l, a, b);
+    } else {
+        let c = choose|c: u64| #[trigger] broken(h, cfg, l, a, true, c);
+        lemma_quiet_h3_broken(h, cfg, l, a, b, c);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        quieted(a, b),
+        spent(h, cfg, l, a),
+    ensures
+        spent(h, cfg, l, b),
+{
+    lemma_quiet_wire(h, cfg, l, a, b);
+    lemma_quiet_counts(h, a, b);
+    lemma_quiet_kept(h, cfg, l, a, b);
+    assert forall|k: PacketKind| #[trigger] sent_since_ack(h, a, k) == sent_since_ack(h, b, k) by {
+        assert(pkts(h, a) == pkts(h, b) && frames_in(h, a) == frames_in(h, b));
+    }
+}
+
+proof fn lemma_quiet_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        quieted(a, b),
+    ensures
+        closed_by_us(h, a) == closed_by_us(h, b),
+        closed_by_them(h, a) == closed_by_them(h, b),
+{
+    lemma_quiet_wire(h, cfg, l, a, b);
+    lemma_quiet_counts(h, a, b);
+    lemma_quiet_kept(h, cfg, l, a, b);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_ending(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        quieted(a, b),
+        ending(h, cfg, l, a),
+    ensures
+        ending(h, cfg, l, b),
+{
+    if closed_by_us(h, a) is Some || closed_by_them(h, a) {
+        lemma_quiet_shut(h, cfg, l, a, b);
+    } else if spent(h, cfg, l, a) {
+        lemma_quiet_unspent(h, cfg, l, a, b);
+    } else {
+        lemma_quiet_must_close(h, cfg, l, a, b);
+    }
+}
+
 /// A connection that was not ending is not.
 #[verifier::spinoff_prover]
 proof fn lemma_quiet_calm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
@@ -264,24 +358,8 @@ proof fn lemma_quiet_calm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: 
     ensures
         !ending(h, cfg, l, a),
 {
-    lemma_quiet_wire(h, cfg, l, a, b);
-    lemma_quiet_counts(h, a, b);
-    lemma_quiet_kept(h, cfg, l, a, b);
-    assert forall|app: bool, c: u64| !#[trigger] broken(h, cfg, l, a, app, c) by {
-        assert(!broken(h, cfg, l, b, app, c));
-        if broken(h, cfg, l, a, app, c) {
-            if app {
-                lemma_quiet_h3_broken(h, cfg, l, a, b, c);
-            } else {
-                lemma_quiet_quic_broken(h, cfg, l, a, b, c);
-            }
-        }
-    }
-    assert forall|k: PacketKind| #[trigger] discarded(h, cfg, l, a, k) || sent_since_ack(h, a, k) + 1 < pow2(31) by {
-        assert(sent_since_ack(h, a, k) == sent_since_ack(h, b, k)) by {
-            assert(pkts(h, a) == pkts(h, b) && frames_in(h, a) == frames_in(h, b));
-        }
-        assert(discarded(h, cfg, l, a, k) == discarded(h, cfg, l, b, k));
+    if ending(h, cfg, l, a) {
+        lemma_quiet_ending(h, cfg, l, a, b);
     }
 }
 
@@ -367,6 +445,7 @@ pub proof fn lemma_tail_open(r: Run)
 }
 
 /// All frames the run sends.
+#[verifier::spinoff_prover]
 pub proof fn lemma_all_sent(r: Run)
     requires
         good_run(r),
@@ -827,6 +906,7 @@ proof fn lemma_same_key(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Se
 {
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_old_key(r: Run)
     requires
         good_run(r),
@@ -942,6 +1022,7 @@ proof fn lemma_again_open(r: Run)
     reveal(probe_open);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_again_fits(r: Run)
     requires
         good_run(r),
