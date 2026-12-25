@@ -167,8 +167,7 @@ proof fn lemma_sender_of(s: Streams, id: u64) -> (k: int)
         s.wf(),
         s.tx_clear(),
         s.ends_spec().contains_key(id),
-        id % 4 == 0 || s.tx_part(id) is Some,
-        !s.is_removed(id),
+        id % 4 == 0 && !s.is_removed(id) || id % 4 == 3 && has_id(s.entries@, id),
     ensures
         0 <= k < s.entries@.len() && s.entries@[k].id == id,
         s.entries@[k].send matches Some(p) && p.wf() && tx_told(id, p, s.marks@) && s.tx_part(id) == Some(p) && !p.data_owed_spec()
@@ -199,13 +198,13 @@ pub proof fn lemma_sent_told(s: Streams, id: u64, o: nat)
         s.wf(),
         s.tx_clear(),
         s.ends_spec().contains_key(id),
-        id % 4 == 0 || s.tx_part(id) is Some,
         o < s.ends_spec()[id],
     ensures
         reset_said(id, s.marks_spec()) || s.marks_spec().got.contains(byte(id, o)) || !s.send_reset(id) && exists|p: (u64, u64)| #[trigger]
             s.tx_flight(id).contains(p) && p.0 <= o < p.1,
 {
-    if s.is_removed(id) {
+    lemma_ends_ids(s);
+    if over(s, id) {
         lemma_gone_told(s, id);
     } else {
         let k = lemma_sender_of(s, id);
@@ -231,12 +230,12 @@ pub proof fn lemma_end_told(s: Streams, id: u64)
         s.wf(),
         s.tx_clear(),
         s.ends_spec().contains_key(id),
-        id % 4 == 0 || s.tx_part(id) is Some,
-        !s.is_removed(id) ==> s.fin_sent(id) && s.ends_spec()[id] == s.wrote(id).len(),
+        s.tx_part(id) is Some ==> s.fin_sent(id) && s.ends_spec()[id] == s.wrote(id).len(),
     ensures
         reset_said(id, s.marks_spec()) || s.marks_spec().has(Claim::End { id }),
 {
-    if s.is_removed(id) {
+    lemma_ends_ids(s);
+    if over(s, id) {
         lemma_gone_told(s, id);
     } else {
         let k = lemma_sender_of(s, id);
@@ -271,11 +270,30 @@ proof fn lemma_part_reset(id: u64, p: SendStream, m: Marks)
     }
 }
 
-/// A removed stream is over.
+/// Stream `id`, on which we sent, has no entry any more.
+spec fn over(s: Streams, id: u64) -> bool {
+    if id % 4 == 0 {
+        s.is_removed(id)
+    } else {
+        !has_id(s.entries@, id)
+    }
+}
+
+/// We send on request streams and our own.
+proof fn lemma_ends_ids(s: Streams)
+    requires
+        s.wf(),
+    ensures
+        forall|id: u64| #[trigger] s.ends_spec().contains_key(id) ==> id % 4 == 0 || id % 4 == 3,
+{
+    reveal(wf_grants);
+}
+
+/// So is a stream that has none.
 proof fn lemma_gone_told(s: Streams, id: u64)
     requires
         s.wf(),
-        s.is_removed(id),
+        over(s, id),
         s.ends_spec().contains_key(id),
     ensures
         reset_said(id, s.marks_spec()) || s.marks_spec().got.contains(Claim::End { id }) && forall|o: nat| o < s.ends_spec()[id]
@@ -287,7 +305,7 @@ proof fn lemma_gone_told(s: Streams, id: u64)
     reveal(wf_limits);
     s.ids.lemma_wf();
     let m = s.marks@;
-    assert(id % 4 == 0);
+    assert(id % 4 == 3 ==> own_gone(s.entries@, s.ends@, id));
     assert(over_told(id, s.ends@[id], m));
     if reset_got(id, m) {
         let (code, final_size) = choose|code: u64, final_size: u64| m.got.contains(#[trigger] is(RecFrame::ResetStream { id, code, final_size }));

@@ -196,7 +196,6 @@ pub proof fn lemma_byte_kept(c: SpecConn, id: u64, i: int, o: nat) -> (g: RecFra
         0 <= i < logs(c).2.len(),
         stream_of(logs(c).2[i]) == Some(id),
         o < end_on(logs(c).2[i], id),
-        id % 4 == 0 || c.streams.streams->0.tx_part(id) is Some,
     ensures
         cut_told(c, id) || stays(c.ld, g) && has_byte(g, id, o),
 {
@@ -224,8 +223,7 @@ pub proof fn lemma_end_kept(c: SpecConn, id: u64, t: Streams) -> (g: RecFrame)
         c.ld.now_state().v.space_gen[2] == 0,
         c.streams.streams == Some(t),
         t.ends_spec().contains_key(id),
-        id % 4 == 0 || t.tx_part(id) is Some,
-        !t.is_removed(id) ==> t.fin_sent(id) && t.ends_spec()[id] == t.wrote(id).len(),
+        t.tx_part(id) is Some ==> t.fin_sent(id) && t.ends_spec()[id] == t.wrote(id).len(),
     ensures
         cut_told(c, id) || stays(c.ld, g) && has_end(g, id),
 {

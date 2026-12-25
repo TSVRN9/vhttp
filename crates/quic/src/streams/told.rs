@@ -140,47 +140,121 @@ pub open spec fn over_told(id: u64, n: nat, m: Marks) -> bool {
     reset_got(id, m) || m.got.contains(Claim::End { id }) && forall|o: nat| o < n ==> m.got.contains(#[trigger] byte(id, o))
 }
 
-/// So is each, `ends` the bytes sent on the streams.
+/// So is each, `ends` the bytes sent on the streams; and each of ours that has no entry any more.
 #[verifier::opaque]
-pub(super) open spec fn wf_over(removed: Set<u64>, ends: Map<u64, nat>, m: Marks) -> bool {
-    forall|x: u64| #[trigger] removed.contains(x) && x % 4 == 0 ==> ends.contains_key(x) && over_told(x, ends[x], m)
+pub(super) open(super) spec fn wf_over(a: Seq<Entry>, removed: Set<u64>, ends: Map<u64, nat>, m: Marks) -> bool {
+    &&& forall|x: u64| #[trigger] removed.contains(x) && x % 4 == 0 ==> ends.contains_key(x) && over_told(x, ends[x], m)
+    &&& forall|x: u64| own_gone(a, ends, x) ==> #[trigger] over_told(x, ends[x], m)
+}
+
+/// Our stream `x` sent and has no entry.
+pub(super) open(super) spec fn own_gone(a: Seq<Entry>, ends: Map<u64, nat>, x: u64) -> bool {
+    x % 4 == 3 && ends.contains_key(x) && !has_id(a, x)
+}
+
+/// Every stream of `a0` is in `a1`.
+pub(super) open(super) spec fn ids_in(a0: Seq<Entry>, a1: Seq<Entry>) -> bool {
+    forall|x: u64| #[trigger] has_id(a0, x) ==> has_id(a1, x)
+}
+
+pub(super) proof fn lemma_in_update(a: Seq<Entry>, i: int, e: Entry)
+    requires
+        0 <= i < a.len(),
+        e.id == a[i].id,
+    ensures
+        ids_in(a, a.update(i, e)),
+{
+    assert forall|x: u64| #[trigger] has_id(a, x) implies has_id(a.update(i, e), x) by {
+        let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == x;
+        assert(a.update(i, e)[k].id == x);
+    }
+}
+
+pub(super) proof fn lemma_in_insert(a: Seq<Entry>, i: int, e: Entry)
+    requires
+        0 <= i <= a.len(),
+    ensures
+        ids_in(a, a.insert(i, e)),
+        has_id(a.insert(i, e), e.id),
+{
+    let t = a.insert(i, e);
+    assert(t[i].id == e.id);
+    assert forall|x: u64| #[trigger] has_id(a, x) implies has_id(t, x) by {
+        let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == x;
+        assert(t[if k < i { k } else { k + 1 }].id == x);
+    }
 }
 
 /// No removed stream sent more, and no acknowledgement is forgotten.
-pub(super) proof fn lemma_over_up(removed: Set<u64>, e0: Map<u64, nat>, e1: Map<u64, nat>, m0: Marks, m1: Marks)
+pub(super) proof fn lemma_over_up(a0: Seq<Entry>, a1: Seq<Entry>, removed: Set<u64>, e0: Map<u64, nat>, e1: Map<u64, nat>, m0: Marks, m1: Marks)
     requires
-        wf_over(removed, e0, m0),
+        wf_over(a0, removed, e0, m0),
+        a1 == a0 || ids_in(a0, a1),
         m0.got.subset_of(m1.got),
         forall|x: u64| #[trigger] removed.contains(x) && x % 4 == 0 && e0.contains_key(x) ==> e1.contains_key(x) && e1[x] == e0[x],
+        e1 == e0 || exists|y: u64, n: nat| has_id(a1, y) && e1 == #[trigger] e0.insert(y, n),
     ensures
-        wf_over(removed, e1, m1),
+        wf_over(a1, removed, e1, m1),
 {
     reveal(wf_over);
     assert forall|x: u64| #[trigger] removed.contains(x) && x % 4 == 0 implies e1.contains_key(x) && over_told(x, e1[x], m1) by {
-        assert(over_told(x, e0[x], m0));
-        if reset_got(x, m0) {
-            let (code, final_size) = choose|code: u64, final_size: u64| m0.got.contains(#[trigger] is(RecFrame::ResetStream { id: x, code, final_size }));
-            assert(m1.got.contains(is(RecFrame::ResetStream { id: x, code, final_size })));
-        }
+        lemma_over_more(x, e0[x], m0, m1);
+    }
+    assert forall|x: u64| own_gone(a1, e1, x) implies #[trigger] over_told(x, e1[x], m1) by {
+        assert(own_gone(a0, e0, x) && e1[x] == e0[x]);
+        lemma_over_more(x, e0[x], m0, m1);
+    }
+}
+
+proof fn lemma_over_more(x: u64, n: nat, m0: Marks, m1: Marks)
+    requires
+        over_told(x, n, m0),
+        m0.got.subset_of(m1.got),
+    ensures
+        over_told(x, n, m1),
+{
+    if reset_got(x, m0) {
+        let (code, final_size) = choose|code: u64, final_size: u64| m0.got.contains(#[trigger] is(RecFrame::ResetStream { id: x, code, final_size }));
+        assert(m1.got.contains(is(RecFrame::ResetStream { id: x, code, final_size })));
     }
 }
 
 /// Stream `x`, whose sending part ended as `p`, is removed.
-pub(super) proof fn lemma_over_removed(removed: Set<u64>, ends: Map<u64, nat>, m: Marks, x: u64, p: SendStream)
+pub(super) proof fn lemma_over_removed(a: Seq<Entry>, i: int, removed: Set<u64>, ends: Map<u64, nat>, m: Marks, p: SendStream)
     requires
-        wf_over(removed, ends, m),
+        wf_over(a, removed, ends, m),
+        0 <= i < a.len(),
         p.wf(),
         p.state() is DataRecvd || p.state() is ResetRecvd,
-        tx_told(x, p, m),
-        ends.contains_key(x) && ends[x] == p.sent_end_spec(),
+        tx_told(a[i].id, p, m),
+        ends.contains_key(a[i].id) && ends[a[i].id] == p.sent_end_spec(),
     ensures
-        wf_over(removed.insert(x), ends, m),
+        wf_over(a.remove(i), removed.insert(a[i].id), ends, m),
+        wf_over(a.remove(i), removed, ends, m),
 {
     reveal(wf_over);
+    let x = a[i].id;
     if p.state() is DataRecvd {
         p.lemma_all_acked();
         assert forall|o: nat| o < ends[x] implies m.got.contains(#[trigger] byte(x, o)) by {
             assert(p.ackd(o));
+        }
+    }
+    lemma_gone_one(a, i, ends);
+}
+
+/// Only stream `a[i]` lost its entry.
+pub(super) proof fn lemma_gone_one(a: Seq<Entry>, i: int, ends: Map<u64, nat>)
+    requires
+        0 <= i < a.len(),
+    ensures
+        forall|x: u64| #[trigger] own_gone(a.remove(i), ends, x) ==> x == a[i].id || own_gone(a, ends, x),
+{
+    let t = a.remove(i);
+    assert forall|x: u64| #[trigger] own_gone(t, ends, x) implies x == a[i].id || own_gone(a, ends, x) by {
+        if has_id(a, x) && x != a[i].id {
+            let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == x;
+            assert(t[if k < i { k } else { k - 1 }].id == x);
         }
     }
 }
