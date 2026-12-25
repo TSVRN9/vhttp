@@ -61,10 +61,15 @@ pub open spec fn qsg_known_ok(c: SpecConn, t: SpecTls) -> bool {
     &&& alert_closed(c, t.wire)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2
+//# An endpoint MUST discard its Handshake keys when the TLS handshake is
+//# confirmed (Section 4.1.2).
 /// `qs_complete_ok` over its parts. As `qsg_known_ok`, not so while the events of TLS's last step are being applied.
+/// TLS's handshake once complete is the connection's too, closed or not: its close goes out under the 1-RTT keys.
 #[verifier::opaque]
 pub open spec fn qsg_done_ok(c: SpecConn, t: SpecTls) -> bool {
-    c.v_phase_spec() is Open ==> (c.v_live(PacketKind::OneRtt) <==> t.hs.phase is Complete)
+    &&& t.hs.phase is Complete ==> c.v_live(PacketKind::OneRtt)
+    &&& c.v_phase_spec() is Open && c.v_live(PacketKind::OneRtt) ==> t.hs.phase is Complete
 }
 
 /// 1-RTT's space is live once the connection's `complete` is set, and only then.
@@ -488,6 +493,8 @@ pub open spec fn qsg_glue_ok(v: SpecQuicServer) -> bool {
     &&& qsg_stash_ok(v.stash)
     &&& super::out::qsg_out_ok(v.h3s.conn, v.tls.wire)
     &&& super::out::qsg_tp_ok(v.h3s.conn, v.tls)
+    // TLS receives at Handshake once it gave that level's secrets
+    &&& v.level is Handshake ==> v.tls.wire.hs is Some
 }
 
 /// The parts a connection step must carry (everything but the key slots, which the sync re-establishes).
@@ -676,6 +683,7 @@ pub proof fn lemma_batch_kept(v0: SpecQuicServer, v1: SpecQuicServer)
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
     lemma_kept_elim(c, o);
+    crate::api_spec::tls_broke::lemma_scid_same(c, o);
     super::out::lemma_out_kept(c, o, v0.tls);
     lemma_rx_kept_of(c, o);
     lemma_rx_kept(c, o, v0.tls.wire, v0.fed_i, v0.fed_h);
@@ -705,6 +713,7 @@ pub proof fn lemma_batch_sent(v0: SpecQuicServer, v1: SpecQuicServer)
     let o = v0.h3s.conn;
     lemma_sent_elim(c, o);
     lemma_unfold_v_crypto_kept_sent(c, o);
+    crate::api_spec::tls_broke::lemma_scid_same(c, o);
     lemma_unfold_v_tp_same(c, o);
     reveal(super::out::qsg_tp_ok);
     lemma_rx_kept_sent(c, o);
@@ -733,8 +742,8 @@ pub proof fn lemma_core_kept(v0: SpecQuicServer, v1: SpecQuicServer)
     lemma_upto_kept(v0, v1, answers(v0.log).len() as int);
     reveal(qsg_known_ok);
     reveal(qsg_done_ok);
+    lemma_kept_elim(v1.h3s.conn, v0.h3s.conn);
     if v1.h3s.conn.v_phase_spec() is Open {
-        lemma_kept_elim(v1.h3s.conn, v0.h3s.conn);
         super::out::lemma_open_kept(v1.h3s.conn, v0.h3s.conn, v0.tls);
     }
 }
@@ -915,6 +924,7 @@ pub proof fn lemma_core_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, n
     let o = v0.h3s.conn;
     lemma_read_elim(c, o, Some(crate::glue::level_kind(l)));
     reveal(qsg_known_ok);
+    crate::api_spec::tls_broke::lemma_scid_same(c, o);
     super::out::lemma_out_kept(c, o, v0.tls);
     if c.v_phase_spec() is Open {
         super::out::lemma_open_kept(c, o, v0.tls);
@@ -1077,6 +1087,7 @@ pub proof fn lemma_leave_initial(v0: SpecQuicServer, v1: SpecQuicServer, l: Leve
         v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= v0.h3s.conn.v_crypto_base_spec(PacketKind::Initial),
         v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= v0.fed_i,
         l is OneRtt ==> v0.h3s.conn.v_live(PacketKind::OneRtt),
+        l is Handshake ==> v0.tls.wire.hs is Some,
         v1 == (SpecQuicServer {
             level: l,
             init_end: v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) as u64,

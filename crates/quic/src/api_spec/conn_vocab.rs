@@ -513,7 +513,7 @@ impl SpecConn {
             #[trigger] self.v_crypto_frames(k),
             taken_crypto(ps, took, k),
         )
-        &&& self.v_odcid_spec() == o.v_odcid_spec()
+        &&& self.v_odcid_spec() == o.v_odcid_spec() && self.v_client_scid_spec() == o.v_client_scid_spec()
         &&& forall|k: PacketKind, pn: u64| #[trigger] self.v_recv(k).received_pns().contains(pn) ==> o.v_recv(k).received_pns().contains(pn)
             || o.v_phase_spec() is Open && took_pn(ps, took, k, pn)
     }
@@ -896,9 +896,9 @@ impl SpecConn {
     }
 
     /// No packet was processed since `o`: the packet numbers received are the same, and, while open, when the
-    /// largest 1-RTT one was. Nor did the client's first connection ID change, which its Initial packets name.
+    /// largest 1-RTT one was. Nor did the client's first connection IDs change, which its Initial packets name.
     pub closed spec fn v_pns_same(&self, o: SpecConn) -> bool {
-        &&& self.hs.ids@.odcid == o.hs.ids@.odcid
+        &&& self.hs.ids@.odcid == o.hs.ids@.odcid && self.hs.ids@.client_scid == o.hs.ids@.client_scid
         &&& self.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
         &&& self.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
         &&& self.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()

@@ -187,6 +187,8 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && v_drained_kept(c, o)
     &&& c.v_rx_measure() <= o.v_rx_measure()
     &&& o.v_live(PacketKind::OneRtt) ==> c.v_live(PacketKind::OneRtt)
+    // Discarded keys do not come back (RFC 9001 §4.9.1).
+    &&& c.v_live(PacketKind::Initial) ==> o.v_live(PacketKind::Initial)
     &&& forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= o.v_crypto_held(k)
     &&& forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= o.v_crypto_load(k)
     &&& c.v_crypto_backlog() <= o.v_crypto_backlog()
@@ -219,7 +221,9 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
 /// While the connection is open, its 1-RTT space is live (1-RTT packets are opened and processed) exactly when TLS's
 /// handshake is complete.
 pub open spec fn qs_complete_ok(v: SpecQuicServer) -> bool {
-    v.h3s.conn.v_phase_spec() is Open ==> (v.h3s.conn.v_live(PacketKind::OneRtt) <==> v.tls.hs.phase is Complete)
+    &&& v.h3s.conn.v_phase_spec() is Open ==> (v.h3s.conn.v_live(PacketKind::OneRtt) <==> v.tls.hs.phase is Complete)
+    // also of a connection closed: its close goes out under the 1-RTT keys
+    &&& v.tls.hs.phase is Complete ==> v.h3s.conn.v_live(PacketKind::OneRtt)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2

@@ -359,7 +359,9 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
     assert(n.v_dgram_took(o, path, packets, took));
     super::unfold::lemma_unfold_v_dgram_in(n, o, packets, took, None);
     super::unfold::lemma_unfold_v_odcid_spec(n);
+    super::unfold::lemma_unfold_v_client_scid_spec(n);
     super::unfold::lemma_unfold_v_odcid_spec(o);
+    super::unfold::lemma_unfold_v_client_scid_spec(o);
     assert forall|k: PacketKind| crate::conn::carries_also(
         o.v_crypto_frames(k),
         #[trigger] n.v_crypto_frames(k),
@@ -495,7 +497,9 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
     super::unfold::lemma_unfold_v_live(o, PacketKind::OneRtt);
     super::unfold::lemma_unfold_v_recv(o, PacketKind::OneRtt);
     super::unfold::lemma_unfold_v_odcid_spec(o);
+    super::unfold::lemma_unfold_v_client_scid_spec(o);
     super::unfold::lemma_unfold_v_odcid_spec(n);
+    super::unfold::lemma_unfold_v_client_scid_spec(n);
     assert forall|k: PacketKind| #[trigger] n.v_crypto_frames(k) == o.v_crypto_frames(k) by {
         super::unfold::lemma_unfold_v_crypto_frames(n, k);
         super::unfold::lemma_unfold_v_crypto_frames(o, k);
@@ -2398,10 +2402,15 @@ proof fn lemma_sat_open_judged(w: SatOpen, p: SatOpenParts)
         crate::conn::conn_frames_judged(w.zo, w.zs, 0, 1200, seq![w.pkt], None),
         crate::rfc_conn::conn_rx_logged(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None),
         crate::rfc_conn::conn_ends_last(w.zo, w.zs),
+        crate::rfc_conn::conn_closed_why(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None),
         crate::rfc_conn::conn_took_logged(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None, seq![true]),
 {
     let (z, zs, k) = (w.zo, w.zs, w.pkt);
     super::unfold::lemma_unfold_v_gate_spec(z, 0, 1200, k);
+    assert(crate::rfc_conn::conn_closed_why(z, zs, 0, 1200, 0, seq![k], None)) by {
+        reveal(crate::rfc_conn::conn_closed_why);
+        super::unfold::lemma_unfold_v_phase_spec(zs);
+    }
     super::unfold::lemma_unfold_v_recv(z, k.kind);
     super::unfold::lemma_unfold_v_count_ch(k.frames);
     super::unfold::lemma_unfold_v_count_ch(k.frames.drop_last());

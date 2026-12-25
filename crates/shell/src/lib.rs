@@ -43,6 +43,36 @@ pub mod numbers;
 pub mod shut;
 pub mod master_proof;
 pub mod phases;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod gens;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod why_run;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod open_sent;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod ends_on;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod frame_ends;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod judged;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod tls_judged;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod closing_frame;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod grounds;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod reasons;
 pub mod sealed;
 mod rfc9110;
 pub mod reads;

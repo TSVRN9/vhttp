@@ -5,6 +5,8 @@ use vstd::prelude::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_heard::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::tls_broke::*;
 #[allow(unused_imports)]
 use crate::api_spec::qs_kp::*;
 #[cfg(verus_keep_ghost)]
@@ -195,6 +197,7 @@ pub open spec fn levels_post(v0: SpecQuicServer, v: SpecQuicServer, was: bool, r
         ..v0
     })
     &&& kp_step(v0, v)
+    &&& kp_ok(v0) ==> tls_told(v0, v)
     &&& v_fed_kept(v.h3s.conn, v0.h3s.conn)
     &&& ended_ok(v0) ==> ended_ok(v)
     &&& h3s_conn_only(v0.h3s, v.h3s)
@@ -232,6 +235,7 @@ spec fn hs_part(o: SpecQuicServer, n: SpecQuicServer, l: Level, now: u64, r: Spe
     w: (SpecQuicServer, Seq<u8>)) -> bool {
     if go {
         qs_ensures_feed(o, n, l, now, r, false, max, ok, w.0, w.1) && kp_step(o, n) && feed_frame(o, n) && (ended_ok(o) ==> ended_ok(n))
+            && (kp_ok(o) ==> tls_told(o, n))
     } else {
         n == o && ok
     }
@@ -400,7 +404,32 @@ proof fn lemma_hs_levels(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServ
         lemma_fed_trans(v0.tls, v1.tls, v.tls, r.tls);
         lemma_by_trans(v0.log, v1.log, v.log, None, r.tls);
     }
+    lemma_hs_told(v0, v1, v, now, r, max, fed_i, ok1, w1, fed_h, o2, w2);
     reveal(levels_post);
+}
+
+/// Why TLS closed the connection, over the two feeds.
+#[verifier::spinoff_prover]
+proof fn lemma_hs_told(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer, now: u64, r: SpecRand, max: nat,
+    fed_i: bool, ok1: bool, w1: (SpecQuicServer, Seq<u8>), fed_h: bool, o2: bool, w2: (SpecQuicServer, Seq<u8>))
+    requires
+        hs_part(v0, v1, Level::Initial, now, r, max, fed_i, ok1, w1),
+        hs_part(v1, v, Level::Handshake, now, r, max, fed_h, o2, w2),
+        fed_h ==> ok1,
+    ensures
+        kp_ok(v0) ==> tls_told(v0, v),
+{
+    hide(kp_ok);
+    reveal(hs_part);
+    if kp_ok(v0) {
+        if !fed_i {
+            lemma_tls_told_on(v0, v0);
+        }
+        if fed_h && fed_i {
+            assert(ok1 && v0.h3s.conn.v_phase_spec() is Open ==> v1.h3s.conn.v_phase_spec() is Open) by { reveal(qs_ensures_feed); }
+        }
+        reveal(tls_told);
+    }
 }
 
 /// The state itself.
@@ -438,6 +467,7 @@ pub proof fn lemma_levels_refl(va: SpecQuicServer, was: bool, rt: Seq<u8>)
     lemma_kp_refl(va);
     lemma_ext_refl(va.log);
     lemma_frames_refl(va.h3s.conn);
+    lemma_tls_told_on(va, va);
 }
 
 /// `superseded` let the step go on, or closed: the Initial half of `ended_ok` holds again, and the feeds keep it.
@@ -462,6 +492,48 @@ proof fn lemma_ended_again(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicS
     reveal(ended_hs);
     reveal(qsg_init_ok);
     reveal(super::rx::qsg_rx_ok);
+}
+
+/// Why the step closed the connection: Initial data past TLS's level, or what a feed's log says.
+#[verifier::spinoff_prover]
+proof fn lemma_step_told(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicServer, v: SpecQuicServer, was: bool, rt: Seq<u8>, cont: bool)
+    requires
+        qsg_core_ok(v0),
+        cids_kept(v0.h3s.conn, va.h3s.conn),
+        tls::api_spec::tls_left_ok(v0.tls),
+        cont ==> va == v0,
+        !cont ==> vb == va,
+        va == (SpecQuicServer { h3s: va.h3s, ..v0 }),
+        v_fed_kept(va.h3s.conn, v0.h3s.conn),
+        !cont && v0.h3s.conn.v_phase_spec() is Open ==> !(v0.level is Initial) && allowed_qs_superseded_err(v0) && va.h3s.conn.v_close_spec()
+            == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty())),
+        levels_post(va, vb, was, rt),
+        v.h3s == vb.h3s,
+        v.tls == vb.tls,
+        v.log == vb.log,
+    ensures
+        kp_ok(v0) ==> tls_told(v0, v),
+{
+    if kp_ok(v0) {
+        if cont {
+            reveal(levels_post);
+            lemma_tls_told_same(v0, vb, v);
+        } else if v0.h3s.conn.v_phase_spec() is Open {
+            assert(past_hellos(v0.tls.hs) && v0.init_end == v0.fed_i) by {
+                reveal(qsg_init_ok);
+                reveal(qsg_done_ok);
+                reveal(qsg_known_ok);
+            }
+            lemma_superseded_broke(v0);
+            lemma_kept_frames(va.h3s.conn, v0.h3s.conn);
+            lemma_scid_same(va.h3s.conn, v0.h3s.conn);
+            reveal(closed_by_tls);
+            reveal(tls_told);
+        } else {
+            assert(vb.h3s == va.h3s);
+            reveal(tls_told);
+        }
+    }
 }
 
 /// S4's two clauses of `qs_ensures_tls_step`, from `feeds_stopped` (split from `lemma_tls_step_post` for the rlimit).
@@ -635,6 +707,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 assert(c0.v_crypto_received(PacketKind::Initial, (e - 1) as nat));
                 lemma_superseded_rfc(v0);
                 reveal(qsg_known_ok);
+                reveal(qsg_done_ok);
             }
             self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
             proof {
@@ -852,11 +925,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qs_ensures_tls_step(old(self).view(), final(self).view(), now, qs_rand(*r), max as nat),
             ended_hs(old(self).view()) ==> ended_ok(final(self).view()),
             kp_step(old(self).view(), final(self).view()),
+            kp_ok(old(self).view()) ==> tls_told(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_tls_step(max as nat),
     {
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();
+            self.tls.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
         }
         let was = self.s.is_live(PacketKind::OneRtt, Tracked(b));
@@ -876,6 +951,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.sync_keys(Tracked(b));
         proof {
             lemma_tls_step_post(v0, va, vb, self.view(), now, qs_rand(*r), max as nat, was, cont);
+            lemma_step_told(v0, va, vb, self.view(), was, r.tls@, cont);
             if ended_hs(v0) {
                 lemma_ended_again(v0, va, vb, self.view(), was, r.tls@, cont);
             }

@@ -1047,6 +1047,7 @@ pub(super) proof fn lemma_bridge_dgram_in()
     lemma_bridge_recv();
     lemma_bridge_odcid_spec();
     lemma_bridge_crypto_frames();
+    lemma_bridge_client_scid_spec();
     assert forall|cn: Connection, o: Connection, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>| #![trigger cn.view_spec().v_dgram_in(o.view_spec(), ps, took, e)] #![trigger cn.dgram_in(o, ps, took, e)] cn.view_spec().v_dgram_in(o.view_spec(), ps, took, e) == cn.dgram_in(o, ps, took, e) by {
         reveal(Connection::dgram_in);
         lemma_unfold_v_dgram_in(cn.view_spec(), o.view_spec(), ps, took, e);
@@ -2085,6 +2086,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         crate::rfc_conn::conn_rx_logged(old.view_spec(), new.view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
         crate::rfc_conn::conn_frames_lawful(old.view_spec(), new.view_spec(), crate::conn::error_code_v(crate::protect::error_view(error))),
         crate::rfc_conn::conn_ends_last(old.view_spec(), new.view_spec()),
+        crate::rfc_conn::conn_closed_why(old.view_spec(), new.view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),

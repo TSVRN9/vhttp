@@ -421,6 +421,7 @@ proof fn lemma_get_answered(r: Run)
     reveal(http_good);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_others_unasked(r: Run, id: u64)
     requires
         calm_run(r),
