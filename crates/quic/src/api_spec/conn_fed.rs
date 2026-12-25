@@ -63,6 +63,8 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
     &&& forall|i: PathId| recv_sum(#[trigger] tr(b.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if path == Some(i) { n } else { 0 }
     &&& forall|i: PathId| #[trigger] a.paths.paths.has(i) ==> b.paths.paths.has(i)
     &&& path matches Some(p) ==> path_held(a.paths.paths, b.paths.paths, p, b.rx_log.len() > a.rx_log.len())
+    // nothing reopens, and no path of an open connection owes more answers than it did and came in those packets (§8.2.2)
+    &&& super::echoes::echoes_fed(a, b)
 }
 
 /// What backs `e` from `n` on backs it in the whole log.
@@ -117,9 +119,11 @@ pub proof fn lemma_fed_kept(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
         (b.rs is Some) == (a.rs is Some),
         b.rx_log == a.rx_log,
         b.paths.paths == a.paths.paths,
+        b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
     ensures
         conn_fed(a, b, path, n),
 {
+    super::echoes::lemma_echoes_kept(a, b);
     reveal(conn_fed);
     assert(a.rx_log.take(a.rx_log.len() as int) =~= a.rx_log);
 }
@@ -159,6 +163,7 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
         conn_fed(a, c, path, n + m),
 {
     reveal(conn_fed);
+    super::echoes::lemma_echoes_trans(a, b, c);
     let (p, q, r) = (a.paths.paths, b.paths.paths, c.paths.paths);
     let (la, lb, lc) = (a.rx_log, b.rx_log, c.rx_log);
     assert(lc.take(la.len() as int) =~= la) by {
@@ -225,6 +230,7 @@ pub proof fn lemma_fed_timeout(a: SpecConn, b: SpecConn, now: u64, rand: Seq<u8>
     ensures
         conn_fed(a, b, None, 0),
 {
+    super::echoes::lemma_echoes_quiet(a, b);
     reveal(conn_fed);
     reveal(crate::conn::conn_rec_kept);
     reveal(paths_step);
@@ -247,7 +253,11 @@ pub proof fn lemma_fed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usi
         conn_fed(a, b, Some(path), len as nat),
 {
     let took = choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] b.v_dgram_in(a, packets, took, error)
-        && crate::rfc_conn::conn_took_logged(a, b, path, len, now, packets, error, took);
+        && (b.v_phase_spec() is Open ==> b.v_dgram_took(a, path, packets, took)) && crate::rfc_conn::conn_took_logged(a, b, path, len, now, packets, error, took);
+    assert(super::echoes::echoes_fed(a, b)) by {
+        reveal(crate::rfc_conn::conn_took_logged);
+        super::echoes::lemma_echoes_took(a, b, path, crate::rfc_conn::rx_time(a, now), a.out_log.len(), packets, took);
+    }
     super::conn_on::lemma_on_heard(a, b, path, len, packets, error, now, rand);
     let w = b.v_rx_paths(a, len as nat, rand);
     let evs = choose|evs: Seq<crate::conn::RxRecEv>| #[trigger] crate::conn::rx_paths_ok(w, evs, path, packets, b.v_now_spec(), a.v_peer_ack_tp_spec());
@@ -270,6 +280,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         cx.len == len as nat,
         super::conn_paths::conn_paths_within(a, b, cx.path),
         super::conn_paths::conn_paths_fresh(a, b),
+        super::echoes::echoes_fed(a, b),
     ensures
         conn_fed(a, b, Some(cx.path), len as nat),
 {
@@ -337,9 +348,9 @@ pub proof fn lemma_fed_some(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
 
 // ---- One poll.
 
-/// One poll's step: nothing was received, the datagram's path has its PATH frames and its bytes, and no path came or went.
+/// One poll's step: nothing was received, the datagram's path has its PATH frames and its bytes, what it answered is owed no more, and no path came or went.
 pub open spec fn conn_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>, now: u64) -> bool {
-    b.rx_log == a.rx_log && super::conn_paths::conn_paths_kept(a, b) && paths_sent(a.paths.paths, b.paths.paths, r, now)
+    super::echoes::echoes_out(a, b, r) && (b.v_phase_spec() is Open ==> a.v_phase_spec() is Open) && b.rx_log == a.rx_log && super::conn_paths::conn_paths_kept(a, b) && paths_sent(a.paths.paths, b.paths.paths, r, now)
         && forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q)
 }
 
@@ -353,10 +364,12 @@ pub proof fn lemma_fed_poll(a: SpecConn, b: SpecConn, now: u64, r: Option<SpecOu
 
 // ---- What a path's history keeps.
 
-/// Every path's history is within the limit at every point, and each event was allowed when it happened; the connection has its recovery.
+/// Every path's history is within the limit at every point, and each event was allowed when it happened; the connection has its recovery, and
+/// its path table keeps its invariant (each path is what its history made of it, `Paths::lemma_wf`; no slot refuses an ID unused, `lemma_next_used`).
 #[verifier::opaque]
 pub open spec fn trs_lawful(c: SpecConn) -> bool {
     &&& c.rs is Some
+    &&& c.paths.paths.wf()
     &&& forall|q: PathId| amp_ok(#[trigger] tr(c.paths.paths, q)) && run_may(tr(c.paths.paths, q))
 }
 

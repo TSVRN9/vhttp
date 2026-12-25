@@ -2310,10 +2310,38 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
     lemma_bridge_drained_kept();
 }
 
+/// What the paths owe after the timer, and after a poll.
+#[verifier::spinoff_prover]
+proof fn lemma_step_echoes(old: Connection, new: Connection, r: Option<SpecOutDatagram>)
+    requires
+        old.wf(),
+        new.wf(),
+        conn_paths_kept(old.view_spec(), new.view_spec()),
+        r is None && conn_paths_timed(old.view_spec(), new.view_spec()) || conn_paths_sent(old.view_spec(), new.view_spec(), r) && conn_sent_held(old.view_spec(), r),
+    ensures
+        crate::api_spec::echoes::echoes_out(old.view_spec(), new.view_spec(), r),
+{
+    old.lemma_trs_lawful();
+    new.lemma_trs_lawful();
+    let (a, b) = (old.view_spec(), new.view_spec());
+    assert forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q) by {
+        crate::api_spec::conn_paths::lemma_conn_paths(a);
+        crate::api_spec::conn_paths::lemma_conn_paths(b);
+        assert(crate::api_spec::conn_paths::conn_paths(a).contains(q) == crate::api_spec::conn_paths::conn_paths(b).contains(q));
+    }
+    if conn_paths_sent(a, b, r) && conn_sent_held(a, r) {
+        crate::api_spec::echoes::lemma_echoes_sent(a, b, r, b.now);
+    } else {
+        crate::api_spec::echoes::lemma_echoes_timed(a, b);
+    }
+}
+
 /// `on_timeout_ensures`'s ensures over the views is `conn_step_on_timeout`.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now: u64, rand: &[u8; RAND_LEN])
     requires
+        old.wf(),
+        new.wf(),
         Connection::on_timeout_ensures(old, new, now, rand),
         frame_on_timeout(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
@@ -2328,6 +2356,7 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
     ensures
         conn_step_on_timeout(old.view_spec(), new.view_spec(), now, rand@),
 {
+    lemma_step_echoes(old, new, None);
     lemma_bridge_out_log();
     lemma_bridge_timed_out();
     lemma_bridge_timers_later();
@@ -2408,6 +2437,8 @@ pub(super) proof fn lemma_step_poll_stream_events(old: Connection, new: Connecti
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, now: u64, r: Option<OutDatagram>)
     requires
+        old.wf(),
+        new.wf(),
         Connection::poll_transmit_ensures(old, new, now, r),
         frame_poll_transmit(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
@@ -2430,6 +2461,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     ensures
         conn_step_poll_transmit(old.view_spec(), new.view_spec(), now, match r { Some(d) => Some(d@), None => None }),
 {
+    lemma_step_echoes(old, new, match r { Some(d) => Some(d@), None => None });
     lemma_bridge_out_log();
     lemma_bridge_transmit_ok();
     lemma_bridge_polled();

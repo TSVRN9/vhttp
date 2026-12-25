@@ -57,6 +57,7 @@ pub mod feds;
 #[cfg(verus_keep_ghost)]
 pub mod recs;
 pub mod acked;
+pub mod limit;
 pub mod worn;
 pub mod rans;
 #[cfg(verus_keep_ghost)]
@@ -184,6 +185,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         ensures
             crate::api_spec::tls_broke::unbroken(self.view()),
             crate::api_spec::qs_credit::few_told(self.view()),
+            crate::api_spec::qs_keyed::keyed(self.view()),
     {
         self.lemma_few();
         self.lemma_wf();

@@ -67,4 +67,46 @@ proof fn lemma_no_reason(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l
     reveal(unmet);
 }
 
+/// None of the reasons of `excused_run::packets_answered` is there, by the acts of life `l` and the datagram: all the packets in front go to the same ID
+/// and end no walk, it is no odd Initial and not from elsewhere, at no turn is it one to turn away, and the life goes on to take things in.
+pub open spec fn no_plea(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: nat, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain) -> bool {
+    &&& !crate::whys::mixed(h, cfg, l, a, d, off, p.dcid)
+    &&& !crate::whys::behind_error(h, cfg, l, a, d, off)
+    &&& !crate::reason_ids::odd_initial(l.acts, d, p)
+    &&& p.kind is OneRtt || from == ev_peer(h[crate::master::born(l)])
+    &&& forall|x: int| !#[trigger] crate::excused::turned_at(h, cfg, l, a, l.acts.take(e as int), d, off, p, x)
+    &&& !crate::over::over_since(l, e as int)
+}
+
+/// The server lost the packet, and only its state could say why: the statement refuses it.
+pub proof fn lemma_unexplained_packet_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k: int, c: ConnId, off: nat, g: nat, p: SpecPlain)
+    requires
+        0 <= k < y.units.len(),
+        gave_to(y.run[k], y.units[k], c),
+        ({
+            let w = led_of(y.run, y.units, k).0;
+            let (l, m) = (y.ls[w.who[c]], w.ls[w.who[c]].acts.len());
+            let e = led_of(y.run, y.units, k + 1).0.ls[w.who[c]].acts.len();
+            let (a, d) = (l.acts.take(m as int), y.units[k]->Datagram_d);
+            &&& m <= l.acts.len()
+            &&& opens_under(h, cfg, l, a, d, off, g, p, false)
+            &&& tries_it_here(h, cfg, y.run[k].slots[c].q, l, a, d, off, g, p.kind)
+            &&& !act_since(l, m, e, y.run[k].hist.len() as int, p)
+            &&& no_plea(h, cfg, l, a, e, d, y.units[k]->Datagram_from, off, p)
+        }),
+    ensures
+        !accounted_by(h, cfg, y),
+{
+    hide(server_ok_run);
+    if accounted_by(h, cfg, y) {
+        reveal(accounted_by);
+        reveal(crate::excused_run::packets_answered);
+        let w = led_of(y.run, y.units, k).0;
+        let (l, m) = (y.ls[w.who[c]], w.ls[w.who[c]].acts.len());
+        let e = led_of(y.run, y.units, k + 1).0.ls[w.who[c]].acts.len();
+        reveal(crate::excused_run::datagram_answered);
+        assert(crate::excused_run::packet_answered(h, cfg, l, l.acts.take(m as int), e, y.run[k].hist.len() as int, y.units[k]->Datagram_d, y.units[k]->Datagram_from, off, p, false));
+    }
+}
+
 } // verus!

@@ -251,7 +251,7 @@ proof fn lemma_heard_more(old: SpecServer, u: Unit, new: SpecServer)
 }
 
 /// The slot leads the life it led.
-proof fn lemma_same_who(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, c: ConnId)
+pub proof fn lemma_same_who(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, c: ConnId)
     requires
         world_ok(old, r.0),
         unit_step(old, u, new),

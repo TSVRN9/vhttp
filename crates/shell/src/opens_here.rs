@@ -113,7 +113,7 @@ proof fn lemma_key_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, k
 
 /// Keys the acts have not discarded, the log has not.
 #[verifier::spinoff_prover]
-proof fn lemma_not_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, k: PacketKind)
+pub proof fn lemma_not_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, k: PacketKind)
     requires
         norm(raw(h, a)) == norm(y),
         !discarded(h, cfg, l, a, k),

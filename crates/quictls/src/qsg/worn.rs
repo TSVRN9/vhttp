@@ -111,7 +111,7 @@ pub proof fn lemma_worn_refl(a: SpecQuicServer)
     reveal(worn_on);
 }
 
-proof fn lemma_installed_on(a: Seq<TlsCall>, b: Seq<TlsCall>)
+pub(super) proof fn lemma_installed_on(a: Seq<TlsCall>, b: Seq<TlsCall>)
     requires
         log_ext(a, b),
     ensures
@@ -137,7 +137,7 @@ proof fn lemma_worn_same(a: SpecQuicServer, b: SpecQuicServer)
     reveal(worn_on);
 }
 
-proof fn lemma_worn_glue(a: SpecQuicServer, b: SpecQuicServer)
+pub(super) proof fn lemma_worn_glue(a: SpecQuicServer, b: SpecQuicServer)
     requires
         qs_kp_glue(a, b),
     ensures
@@ -176,7 +176,7 @@ proof fn lemma_worn_close(a: SpecQuicServer, b: SpecQuicServer, now: u64)
     lemma_worn_same(a, b);
 }
 
-proof fn lemma_rx_goes(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
+pub(super) proof fn lemma_rx_goes(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
     requires
         rx_logged(a, b, d),
     ensures
@@ -187,7 +187,7 @@ proof fn lemma_rx_goes(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_worn_refed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+pub(super) proof fn lemma_worn_refed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_refeed_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
         rx_logged(a, b, d),
@@ -217,7 +217,7 @@ proof fn lemma_received_moved(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, 
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_worn_received(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+pub(super) proof fn lemma_worn_received(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
         rx_logged(a, b, d),

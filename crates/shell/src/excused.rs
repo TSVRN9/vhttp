@@ -1,0 +1,227 @@
+//! `master::received_ok` over the lives, the other half of `met_run.rs`: where a packet that opens under keys of its life is no act of it, the
+//! reason in the words of the history and the life's own acts (`excused`), none of the server's state.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::closing_frame::took;
+use crate::credit::*;
+use crate::echo_told::*;
+use crate::heard::*;
+use crate::heard_fold::*;
+use crate::heard_step::slot_told;
+use crate::left::*;
+use crate::master::handshake::*;
+use crate::master::opened::*;
+use crate::master::progress::*;
+use crate::master::*;
+use crate::opens_here::*;
+use crate::over::over_since;
+use crate::reason_ids::*;
+use crate::record::*;
+use crate::theorem::*;
+use crate::whys::*;
+use quic::api_spec::refusals::*;
+use quic::conn::{no_room, owed_ch};
+use quic::datagram::{PathId, SpecPlain};
+use quic::path::MAX_RESPONSES;
+use quic::payload::PacketKind;
+use quic::rfc_conn::{marked_pkts, rx_time};
+use quictls::api_spec::qs_acts::*;
+use quictls::api_spec::qs_opens::*;
+use quictls::api_spec::qs_tp::tp_source;
+use quictls::api_spec::qs_view::SpecQuicServer;
+use quictls::api_spec::qs_where::*;
+
+verus! {
+
+/// After the acts `a` of life `l` the packet `p` is not to be processed: its ID or its keys are out of use (`astray`), its number was opened
+/// before or is one the record of numbers cannot take (RFC 9000 §12.3, §13.2.3), or its PATH_CHALLENGEs are more than are kept to answer (§8.2.2;
+/// counted over all addresses, docs/carryovers.tsv e4-echo-by-address).
+pub open spec fn turned_away(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain) -> bool {
+    ||| astray(h, cfg, l, a, p)
+    ||| was_opened(a, p.kind, p.pn)
+    ||| full_record(h, a, p.kind, p.pn)
+    ||| echoes_all(h, a) + quic::api_spec::conn_vocab::v_count_ch(p.frames) > MAX_RESPONSES
+}
+
+/// At its turn, `x` acts into `b`: only packets in front of it were opened since `a`.
+pub open spec fn turned_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, d: Seq<u8>, off: nat, p: SpecPlain, x: int) -> bool {
+    came_to(h, cfg, l, a, b, d, off, x) && turned_away(h, cfg, l, b.take(x), p)
+}
+
+/// Why the packet `p` at `off` of the datagram `d`, that came from `from` when life `l` had done `a`, is none of the acts up to `b`:
+/// it lies behind one to another ID (§12.2) or behind the end of the walk; it is an Initial as no client sends it; it is of the handshake and
+/// came from elsewhere than the life's first datagram (§9); or it was turned away when its turn came.
+pub open spec fn excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain) -> bool {
+    ||| mixed(h, cfg, l, a, d, off, p.dcid)
+    ||| behind_error(h, cfg, l, a, d, off)
+    ||| odd_initial(l.acts, d, p)
+    ||| !(p.kind is OneRtt) && from != ev_peer(h[born(l)])
+    ||| exists|x: int| #[trigger] turned_at(h, cfg, l, a, b, d, off, p, x)
+}
+
+/// What is known of the connection and its life when the datagram came.
+#[verifier::opaque]
+pub open spec fn turn_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, n: SpecQuicServer, b: Seq<Act>, path: PathId, from: Addr) -> bool {
+    let c = q.h3s.conn;
+    &&& stands(h, cfg, l, q) && n.h3s.conn.v_phase_spec() is Open
+    &&& heard_on(h, q, n, l.acts, b) && rx_same_pkts(q) && rx_same_pkts(n)
+    &&& slot_facts(h, l, q) && opens_ready(q)
+    &&& heads_from(l.tp, b)
+    &&& echoes_told(h, l.acts, c)
+    &&& !no_room(c, path)
+    &&& path != c.hs.hs_path ==> from != ev_peer(h[born(l)])
+}
+
+proof fn lemma_heads_take(tp: Seq<u8>, b: Seq<Act>, x: int)
+    requires
+        heads_from(tp, b),
+        0 <= x <= b.len(),
+    ensures
+        heads_from(tp, b.take(x)),
+{
+    reveal(heads_from);
+    let a = b.take(x);
+    assert forall|i: int, k: int| #![trigger a[i]->Sent_ps[k]]
+        0 <= i < a.len() && a[i] is Sent && 0 <= k < a[i]->Sent_ps.len() implies a[i]->Sent_ps[k].kind is OneRtt || tp_source(tp, a[i]->Sent_ps[k].scid) by {
+        assert(b[i] == a[i]);
+        assert(b[i]->Sent_ps[k] == a[i]->Sent_ps[k]);
+    }
+}
+
+/// Keys that the life has not discarded, its connection has not.
+#[verifier::spinoff_prover]
+proof fn lemma_held_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, d: Seq<u8>, off: nat, g: nat, p: SpecPlain, bad: bool)
+    requires
+        stands(h, cfg, l, q),
+        opens_under(h, cfg, l, l.acts, d, off, g, p, bad),
+    ensures
+        !gone(q.tls.cfg, q.tls.tp, q.log, p.kind),
+        p.kind is OneRtt ==> done_at(q.tls.cfg, q.tls.tp, q.log),
+{
+    reveal(stands);
+    reveal(opens_under);
+    assert(norm(raw(h, l.acts)) == norm(q.log)) by {
+        reveal(told_by);
+    }
+    lemma_not_gone(h, cfg, l, l.acts, q.log, p.kind);
+}
+
+/// The turn's own reason, by the arms of `dropped_for`.
+#[verifier::spinoff_prover]
+proof fn lemma_turn_away(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, n: SpecQuicServer, a: Seq<Act>, path: PathId, d: Seq<u8>, t: u64, ps: Seq<SpecPlain>,
+    taken: Seq<bool>, i: int)
+    requires
+        stands(h, cfg, l, q),
+        slot_facts(h, l, q),
+        opens_ready(q),
+        n.h3s.conn.v_phase_spec() is Open,
+        echoes_told(h, l.acts, q.h3s.conn),
+        !no_room(q.h3s.conn, path),
+        took(h, a, rx_then(q, path, t, ps, taken, i)),
+        sent_as(l.acts, q.h3s.conn.out_log),
+        sent_as(a, q.h3s.conn.out_log),
+        heads_from(l.tp, a),
+        0 <= i < taken.len() == ps.len(),
+        d.len() <= usize::MAX,
+        !gone(q.tls.cfg, q.tls.tp, q.log, ps[i].kind),
+        ps[i].kind is OneRtt ==> done_at(q.tls.cfg, q.tls.tp, q.log),
+        ps[i].dcid == ps[0].dcid,
+        dropped_for(q.h3s.conn, n.h3s.conn, path, d.len() as usize, t, ps, taken, i),
+    ensures
+        turned_away(h, cfg, l, a, ps[i]) || odd_initial(l.acts, d, ps[i]) || !(ps[i].kind is OneRtt) && path != q.h3s.conn.hs.hs_path,
+{
+    let c = q.h3s.conn;
+    assert(c.v_phase_spec() is Open) by {
+        reveal(stands);
+    }
+    let u = taken.take(i);
+    if not_ours(c, path, d.len() as usize, ps, taken, i) {
+        lemma_not_ours(h, cfg, l, a, q, path, d, t, ps, taken, i);
+    } else if refused_for(rx_then(q, path, t, ps, taken, i), c.out_log, ps[i].kind, ps[i].pn) {
+        lemma_refused_acts(h, a, rx_then(q, path, t, ps, taken, i), c.out_log, ps[i].kind, ps[i].pn);
+    } else {
+        reveal(dropped_for);
+        assert(owed_ch(c, path) + took_ch(ps, u) + quic::api_spec::conn_vocab::v_count_ch(ps[i].frames) > MAX_RESPONSES);
+        lemma_echo_at(h, l.acts, a, c, path, t, ps, u);
+    }
+}
+
+/// The header of a packet in error asks for no more than the packet.
+proof fn lemma_head_away(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, p: SpecPlain, y: SpecPlain)
+    requires
+        same_head(p, y),
+    ensures
+        turned_away(h, cfg, l, a, y) ==> turned_away(h, cfg, l, a, p),
+        odd_initial(l.acts, d, y) == odd_initial(l.acts, d, p),
+        y.kind == p.kind && y.dcid == p.dcid,
+{
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_count_ch(Seq::empty());
+}
+
+/// A packet whose turn came and that the log did not take.
+#[verifier::spinoff_prover]
+proof fn lemma_turn_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, n: SpecQuicServer, b: Seq<Act>, d: Seq<u8>, path: PathId, now: u64, from: Addr, off: nat, g: nat,
+    p: SpecPlain, bad: bool, y: SpecPlain, ps: Seq<SpecPlain>, taken: Seq<bool>, i: int)
+    requires
+        turn_known(h, cfg, l, q, n, b, path, from),
+        d.len() <= usize::MAX,
+        opens_under(h, cfg, l, l.acts, d, off, g, p, bad),
+        turn_lost(q, n, d, path, now, off, y, ps, taken, i),
+        same_head(p, y),
+    ensures
+        excused(h, cfg, l, l.acts, b, d, from, off, p),
+{
+    reveal(turn_known);
+    let x = lemma_turn_cut(h, cfg, l, q, n, b, d, path, now, off, y, ps, taken, i);
+    let t = rx_time(q.h3s.conn, now);
+    assert(0 <= x <= b.len()) by {
+        reveal(came_to);
+    }
+    lemma_heads_take(l.tp, b, x);
+    assert(sent_as(l.acts, q.h3s.conn.out_log)) by {
+        reveal(heard_on);
+    }
+    lemma_held_still(h, cfg, l, q, d, off, g, p, bad);
+    lemma_head_away(h, cfg, l, b.take(x), d, p, y);
+    reveal(turn_lost);
+    assert(ps[i] == y);
+    if y.dcid != ps[0].dcid {
+        assert(0 < i);
+        lemma_before_front(h, cfg, l, q, d, off, ps[0]);
+        assert(mixed(h, cfg, l, l.acts, d, off, p.dcid));
+    } else {
+        lemma_turn_away(h, cfg, l, q, n, b.take(x), path, d, t, ps, taken, i);
+        if turned_away(h, cfg, l, b.take(x), y) {
+            assert(turned_at(h, cfg, l, l.acts, b, d, off, p, x));
+        }
+    }
+}
+
+/// A packet that the connection has a reason to leave out, while it stays open and within its keys' limit, is excused.
+#[verifier::spinoff_prover]
+pub proof fn lemma_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, n: SpecQuicServer, b: Seq<Act>, d: Seq<u8>, path: PathId, now: u64, from: Addr, off: nat, g: nat,
+    p: SpecPlain, bad: bool)
+    requires
+        turn_known(h, cfg, l, q, n, b, path, from),
+        d.len() <= usize::MAX,
+        opens_under(h, cfg, l, l.acts, d, off, g, p, bad),
+        why_unmet(q, n, d, path, now, off, p),
+        !quictls::api_spec::qs_met::past_limit(q, d, now),
+    ensures
+        excused(h, cfg, l, l.acts, b, d, from, off, p),
+{
+    assert(stands(h, cfg, l, q) && n.h3s.conn.v_phase_spec() is Open) by {
+        reveal(turn_known);
+    }
+    reveal(why_unmet);
+    let (y, r, ps, taken, i) = choose|y: nat, r: SpecPlain, ps: Seq<SpecPlain>, taken: Seq<bool>, i: int| #[trigger]
+        turn_lost(q, n, d, path, now, y, r, ps, taken, i) && (y == off && same_head(p, r) || y < off && errs_at(q, d, y));
+    if y < off && errs_at(q, d, y) {
+        lemma_errs_front(h, cfg, l, q, d, y, off);
+    } else {
+        lemma_turn_excused(h, cfg, l, q, n, b, d, path, now, from, off, g, p, bad, r, ps, taken, i);
+    }
+}
+
+} // verus!

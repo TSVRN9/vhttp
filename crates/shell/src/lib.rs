@@ -179,6 +179,18 @@ pub mod given;
 pub mod parted;
 #[cfg(verus_keep_ghost)]
 pub mod early;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod echo_told;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod birthplace;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod excused;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod excused_run;
 #[cfg(verus_keep_ghost)]
 pub mod rested;
 /// Proof only.

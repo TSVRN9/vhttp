@@ -154,6 +154,8 @@ pub open spec fn receive_step(
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
     &&& gone_told(new)
     &&& h3s_held_ok(new.h3s)
+    // While it is open and TLS gave the 1-RTT keys, it holds them (so the integrity limit is counted: `qsg/limit.rs`).
+    &&& super::qs_keyed::keyed(new)
 }
 
 /// `transmit(now, out) -> r`: the connection's `poll_transmit` through `H3ServerApi`, protected under the keys held

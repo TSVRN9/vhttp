@@ -252,6 +252,8 @@ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     &&& forall|k: int| 0 <= k < c.rx_log.len() ==> rx_at(h, a, #[trigger] c.rx_log[k], m)
     &&& forall|p: PathId, i: int| 0 <= i < tr(c.paths.paths, p).len() ==> ev_at(h, a, c.rx_log, p, #[trigger] tr(c.paths.paths, p)[i], m)
     &&& forall|to: Addr| addr_free(m, to) ==> #[trigger] bytes_to(h, a, to) == 0
+    // RFC 9000 §8.2.2: it owes no more answers than its acts have left open
+    &&& crate::echo_told::echoes_told(h, a, c)
 }
 
 /// What a step that sends nothing asks of the acts it adds.
@@ -282,6 +284,8 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
     reveal(conn_fed);
     let (c, c2) = (q.h3s.conn, q2.h3s.conn);
     let (x, y) = (c.paths.paths, c2.paths.paths);
+    lemma_out_idle(h, a, a2);
+    crate::echo_told::lemma_echo_fed(h, a, a2, c, c2);
     assert forall|p: PathId| m.contains_key(p) implies m2.contains_key(p) && #[trigger] m[p] == m2[p] by {}
     assert forall|to: Addr| #[trigger] bytes_to(h, a2, to) == bytes_to(h, a, to) by {
         lemma_to_idle(h, a, a2, to);
@@ -330,6 +334,33 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
             }
         }
         assert(bytes_to(h, a, to) == 0);
+    }
+}
+
+/// Acts that send nothing add no frame sent.
+proof fn lemma_out_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+    requires
+        a.is_prefix_of(b),
+        unsent_from(b, a.len() as int),
+    ensures
+        frames_out(h, b) == frames_out(h, a),
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        let q = b.drop_last();
+        assert(!(b[b.len() - 1] is Sent));
+        assert(a.is_prefix_of(q)) by {
+            assert(q.take(a.len() as int) =~= b.take(a.len() as int));
+        }
+        assert(unsent_from(q, a.len() as int)) by {
+            assert forall|i: int| a.len() <= i < q.len() implies !((#[trigger] q[i]) is Sent) by {
+                assert(b[i] == q[i]);
+            }
+        }
+        lemma_out_idle(h, a, q);
+        assert(frames_out(h, b) =~= frames_out(h, q));
     }
 }
 
@@ -471,6 +502,10 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     let (c, c2) = (q.h3s.conn, q2.h3s.conn);
     let (y, z) = (c.paths.paths, c2.paths.paths);
     lemma_poll_counts(c, c2, dg, c2.now);
+    assert(crate::echo_told::echoes_told(h, b, c2)) by {
+        reveal(amp_told);
+        crate::echo_told::lemma_echo_sent(h, a, x, c, c2, dg);
+    }
     reveal(amp_told);
     reveal(paths_sent);
     assert(c2.rs is Some) by {
@@ -849,6 +884,7 @@ proof fn lemma_no_poll(q: SpecQuicServer, now: u64, q2: SpecQuicServer)
     let (m, dg) = lemma_feds_transmit(q, now, q2, None, Seq::empty());
     let (x, y) = (m, q2.h3s.conn);
     lemma_fed_some(q.h3s.conn, m, None, 0);
+    quic::api_spec::echoes::lemma_echoes_quiet(x, y);
     assert(conn_fed(x, y, None, 0)) by {
         reveal(paths_sent);
         reveal(quic::api_spec::path_heard::tr_same);
@@ -1212,6 +1248,7 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, 
     }
     assert(rx_pkts(c0) =~= Seq::empty());
     assert(bare(frames_in(h, e)) =~= plain_frames(rx_pkts(c0)));
+    crate::echo_told::lemma_echo_none(h, c0);
     assert(amp_told(h, o, j, n, e, q0, m)) by {
         reveal(amp_told);
         assert forall|p: PathId, i: int| 0 <= i < tr(c0.paths.paths, p).len() implies ev_at(h, e, c0.rx_log, p, #[trigger] tr(c0.paths.paths, p)[i], m) by {

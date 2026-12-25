@@ -814,6 +814,8 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
     &&& conn_paths_timed(old, new)
+    // RFC 9000 §8.2.2: the PATH_CHALLENGEs still to answer (api_spec/echoes.rs).
+    &&& crate::api_spec::echoes::echoes_out(old, new, None)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
 }
@@ -1077,6 +1079,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& conn_paths_kept(old, new)
     &&& conn_chals_sent(old, r)
     &&& conn_paths_sent(old, new, r)
+    // RFC 9000 §8.2.2: the PATH_CHALLENGEs still to answer (api_spec/echoes.rs).
+    &&& crate::api_spec::echoes::echoes_out(old, new, r)
     &&& conn_sent_held(old, r)
     &&& conn_limited(new, r)
     // RFC 9000 §10.3.1: the reset token of the connection ID it went under counts from now on (conn/tx_went.rs).

@@ -134,7 +134,7 @@ proof fn lemma_handshakes_alive(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     lemma_into(handshakes(s), unfinished(h, ls, n), f);
 }
 
-proof fn lemma_sends_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_sends_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),

@@ -208,6 +208,7 @@ pub open spec fn conn_why_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& conn_close_kept(old, new)
     &&& rx_between(old, new)
     &&& new.hs.local_tp == old.hs.local_tp && new.hs.ids@.client_scid == old.hs.ids@.client_scid
+    &&& new.hs.hs_path == old.hs.hs_path
     &&& !(old.v_phase_spec() is Open) ==> new.rx_log == old.rx_log
 }
 

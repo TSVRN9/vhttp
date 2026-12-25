@@ -41,7 +41,8 @@ impl Story {
 /// master theorem that are proved, by the names they have there (`master::accounts_proved`, lifted.rs). The same lives with
 /// loss recovery's acts among theirs (`woven::whole`) keep all of these too, and
 /// the conjuncts on these acts that are proved (`recovery_proved`). Each packet of a datagram given to an open connection that opens under the
-/// keys of its life is one of that life's acts, or there is a named reason (`met_run::packets_met`).
+/// keys of its life is one of that life's acts, or there is a named reason (`met_run::packets_met`), one that the life's acts and the datagram show
+/// (`excused_run::packets_answered`).
 #[verifier::opaque]
 pub open spec fn accounted_by(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
     server_ok_run(h, cfg, y.run, y.units) && accounts_proved(h, cfg, y.ls) && same_lives(y.ls, y.whole()) && accounts_proved(h, cfg, y.whole()) && recovery_proved(h, cfg, y.whole()) && lives_told(h, cfg, y.ls) && lives_are(y.run, y.units, y.ls) && recovered(y.run, y.units, h, y.ls) && acts_logged(y.run, y.ls) && conns_told(
@@ -50,7 +51,7 @@ pub open spec fn accounted_by(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
         h,
         cfg,
         y.ls,
-    ) && crate::h3_run::seen_told(y.run, y.units) && crate::met_run::packets_met(y.run, y.units, h, cfg, y.ls)
+    ) && crate::h3_run::seen_told(y.run, y.units) && crate::met_run::packets_met(y.run, y.units, h, cfg, y.ls) && crate::excused_run::packets_answered(y.run, y.units, h, cfg, y.ls)
 }
 
 /// `z` is `y` and what came after it: no step is another, and each life is the one it was, with more acts (`grows`), also of the whole ones.
@@ -299,6 +300,7 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     crate::home_end::lemma_recovery_proved(v.hist, v.cfg, run, units, r.0.ls);
     crate::h3_run::lemma_seen_told(v.hist, v.cfg, run, units);
     crate::met_run::lemma_packets_met(v.hist, v.cfg, run, units, r.0.ls);
+    crate::excused_run::lemma_packets_answered(v.hist, v.cfg, run, units, r.0.ls);
 }
 
 } // verus!
