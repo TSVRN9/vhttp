@@ -200,6 +200,7 @@ impl Streams {
     /// (`c_rempty`), and the sending part's queue (its sets
     /// and slot are empty, asserted below: at most `c_sfree()`). Returns the removal's cost (`c_gc`, 0 when it removes
     /// nothing), so every caller charges it: `deliver_some`, the frame path and the ACK path (9b2 Task 10d item 5).
+    #[verifier::spinoff_prover]
     pub(super) fn gc(&mut self, id: u64, Ghost(i): Ghost<usize>) -> (r: (Ghost<nat>, Ghost<nat>))
         requires
             old(self).wf(),

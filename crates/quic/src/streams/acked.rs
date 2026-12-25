@@ -9,6 +9,41 @@ verus! {
 
 broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
 
+/// The record of the lost frame `f` is taken out last.
+proof fn lemma_lost_marks(s0: Streams, s1: Streams, f: SpecFrame)
+    requires
+        s0.wf(),
+        s1 == (Streams { marks: s1.marks, ..s0 }),
+        s1.marks@ == s0.marks@.lost_f(f),
+        crate::rec_frames::desc_spec(f) matches Some(d) ==> {
+            &&& forall|k: int| 0 <= k < s0.entries@.len() && Some((#[trigger] s0.entries@[k]).id) == desc_stream(d) ==> untold(s0.entries@[k], d)
+            &&& d is MaxData ==> s0.conn_recv.claim() is None
+            &&& d matches RecFrame::MaxStreams { bidi, .. } ==> s0.ids.peer_credit_spec(bidi).claim() is None
+        },
+    ensures
+        s1.wf(),
+        s1.failed_spec() == s0.failed_spec(),
+        s1.tx_held() == s0.tx_held(),
+        s1.measure() == s0.measure(),
+        qs4_rest(s0, s1),
+        grants_kept(s0, s1),
+        inits_kept(s0, s1),
+        tx_kept_but(s0, s1, None),
+        hist::tops_kept(s0, s1),
+        ends_up(s0, s1),
+        forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
+        forall|j: u64| #[trigger] s1.rx_spec(j) == s0.rx_spec(j),
+        forall|j: u64| #[trigger] s1.reset_rec(j) == s0.reset_rec(j),
+        forall|j: u64| #[trigger] s1.send_reset(j) == s0.send_reset(j),
+        forall|j: u64| #[trigger] s1.is_removed(j) == s0.is_removed(j),
+        forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j),
+{
+    if let Some(d) = crate::rec_frames::desc_spec(f) {
+        lemma_told_lost(s0, d);
+    }
+    lemma_marks_only(s0, s1);
+}
+
 impl Streams {
     /// `on_frame_acked`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
     pub open spec fn on_frame_acked_ensures(old: Streams, new: Streams, f: &Frame, r: Ghost<nat>) -> bool {
@@ -108,6 +143,7 @@ impl Streams {
     /// Frame `f`, returned by `poll_frames`, was lost: lost STREAM bytes are queued again
     /// (unless the stream was reset since), RESET_STREAM and STOP_SENDING resent unchanged,
     /// and credit frames resent with the current value (§13.3).
+    #[verifier::spinoff_prover]
     pub fn on_frame_lost(&mut self, f: &Frame)
         requires
             old(self).wf(),
@@ -150,12 +186,7 @@ impl Streams {
         let ghost sl = *self;
         self.marks = Ghost(self.marks@.lost_f(f@));
         proof {
-            if let Some(d) = crate::rec_frames::desc_spec(f@) {
-                lemma_told_lost(sl, d);
-            }
-            lemma_marks_only(sl, *self);
-        }
-        proof {
+            lemma_lost_marks(sl, *self, f@);
             s0.ids.lemma_wf();
             self.ids.lemma_wf();
             lemma_quiet_step(s0, *self);
@@ -511,6 +542,7 @@ impl Streams {
         }
     }
 
+    #[verifier::spinoff_prover]
     pub fn on_frame_lost_b(&mut self, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

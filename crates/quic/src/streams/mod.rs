@@ -2499,6 +2499,7 @@ proof fn lemma_marks_only(s0: Streams, s1: Streams)
     requires
         s0.wf(),
         s1 == (Streams { marks: s1.marks, ..s0 }),
+        s0.marks@.got.subset_of(s1.marks@.got),
         wf_told(s1.entries@, s1.ids, s1.conn_recv, s1.marks@),
     ensures
         s1.wf(),
@@ -2526,6 +2527,7 @@ proof fn lemma_marks_only(s0: Streams, s1: Streams)
         forall|f: SpecFrame| #[trigger] ack_send_cost(s1, f) == ack_send_cost(s0, f),
         forall|f: SpecFrame| #[trigger] ack_send_cost_lost(s1, f) == ack_send_cost_lost(s0, f),
 {
+    lemma_over_up(s0.removed@, s0.ends@, s1.ends@, s0.marks@, s1.marks@);
     assert forall|j: u64| #[trigger] s1.tx_part(j) == s0.tx_part(j) by {}
     assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {}
     assert forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j) by {}
@@ -2549,6 +2551,7 @@ proof fn lemma_marked(s0: Streams, s1: Streams, s2: Streams, n: int, o: Seq<Fram
         out_tx(s2, n, o),
         forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j),
 {
+    lemma_over_up(s1.removed@, s1.ends@, s2.ends@, s1.marks@, s2.marks@);
     lemma_told_conn(s1);
     lemma_told_set(s1, s2);
     assert forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j) by {
@@ -3308,6 +3311,7 @@ impl Streams {
         &&& wf_grants(self.entries@, self.ids, self.conn_send, self.tx_bidi, self.tx_uni, self.grants@, self.ends@)
         // §13.3: what has no frame pending was told.
         &&& wf_told(self.entries@, self.ids, self.conn_recv, self.marks@)
+        &&& wf_over(self.removed@, self.ends@, self.marks@)
         // §4.5, §19.9: the connection's count is the credit every stream consumed, off the frames received.
         &&& wf_credit(self.rtr@, self.conn_counted as nat)
         // D13: the delivery queue.
@@ -3694,6 +3698,9 @@ impl Streams {
                 by {}
             assert forall|id: u64| #[trigger] r.rx_spec(id).events.len() == 0 by {
                 assert(r.rx_trace(id) == Seq::<SpecRecvIn>::empty());
+            }
+            assert(wf_over(r.removed@, r.ends@, r.marks@)) by {
+                reveal(wf_over);
             }
             assert(r.wf());
             poll::lemma_clear_empty(r);
@@ -5399,10 +5406,12 @@ proof fn lemma_ids_frame(s0: Streams, s1: Streams)
         s1.ids.local_uni_spec().used_spec() == s0.ids.local_uni_spec().used_spec(),
         s1 == (Streams { ids: s1.ids, grants: s1.grants, marks: s1.marks, ..s0 }),
         wf_grants(s1.entries@, s1.ids, s1.conn_send, s1.tx_bidi, s1.tx_uni, s1.grants@, s1.ends@),
+        s0.marks@.got.subset_of(s1.marks@.got),
         wf_told(s1.entries@, s1.ids, s1.conn_recv, s1.marks@),
     ensures
         s1.wf(),
 {
+    lemma_over_up(s0.removed@, s0.ends@, s1.ends@, s0.marks@, s1.marks@);
     reveal(wf_limits);
     reveal(wf_flow);
     reveal(wf_send_buf);
@@ -5448,6 +5457,7 @@ proof fn lemma_max_data_kept(s0: Streams, s1: Streams, s2: Streams, n: int, out:
         sends_same(s0, s2),
         out_tx(s2, n, out),
 {
+    lemma_over_up(s1.removed@, s1.ends@, s2.ends@, s1.marks@, s2.marks@);
     reveal(wf_limits);
     reveal(wf_flow);
     reveal(wf_send_buf);
@@ -5949,6 +5959,32 @@ proof fn lemma_gc_entries(s0: Streams, s1: Streams, i: int, e: Entry)
     }
 }
 
+/// `gc` removed entry `i`, whose sending part, if it has one, is over.
+proof fn lemma_over_gc(s0: Streams, s1: Streams, i: int)
+    requires
+        s0.wf(),
+        0 <= i < s0.entries@.len(),
+        s1.ends == s0.ends,
+        s1.marks == s0.marks,
+        s0.entries@[i].send matches Some(p) ==> p.state() is DataRecvd || p.state() is ResetRecvd,
+        s1.removed@ == s0.removed@.insert(s0.entries@[i].id) || s1.removed == s0.removed,
+    ensures
+        wf_over(s1.removed@, s1.ends@, s1.marks@),
+{
+    let e = s0.entries@[i];
+    reveal(wf_entries);
+    assert(entry_ok(e, s0.rx_bidi, s0.rx_uni));
+    if let Some(p) = e.send {
+        lemma_told_ent(s0, i);
+        assert(s0.ends@.contains_key(e.id) && s0.ends@[e.id] == p.sent_end_spec()) by {
+            reveal(wf_grants);
+        }
+        lemma_over_removed(s0.removed@, s0.ends@, s0.marks@, e.id, p);
+    } else {
+        reveal(wf_over);
+    }
+}
+
 /// `gc`'s removal preserves the invariant.
 proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
     requires
@@ -6034,6 +6070,7 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
         assert(r.rfc() == rfc_recv(id, w, s0.rtr@[id]));
     }
     lemma_gc_entries(s0, s1, i, e);
+    lemma_over_gc(s0, s1, i);
     if let Some(p) = e.send {
         p.lemma_wf();
     }
@@ -6137,6 +6174,7 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, r: int, e: Entry)
     assert(!s0.rtr@.contains_key(x));
     lemma_wf_credit_open(s0.rtr@, x, s0.conn_counted as nat);
     assert(!s0.removed@.contains(x));
+    lemma_over_up(s0.removed@, s0.ends@, s1.ends@, s0.marks@, s1.marks@);
     assert(!s0.resets@.contains_key(x));
     assert forall|k: int| 0 <= k < a.len() implies (#[trigger] a[k]).id != x by {
         assert(created(s0.ids, a[k].id));
@@ -7389,6 +7427,7 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
     let a = s0.entries@;
     assert(entry_ok(a[i], s0.rx_bidi, s0.rx_uni));
     assert(!s0.removed@.contains(ne.id));
+    lemma_over_up(s0.removed@, s0.ends@, s1.ends@, s0.marks@, s1.marks@);
     lemma_update(s0, i, ne, s1.rtr@, s1.resets@);
     if ne.recv is Some {
         assert(val(ne, 0) == counted(ne.recv->0.rfc()) && val(a[i], 0) == counted(a[i].recv->0.rfc()));
@@ -8052,6 +8091,8 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
     assert(s1.ids.peer_credit_spec(true) == s0.ids.peer_credit_spec(true));
     assert(s1.ids.peer_credit_spec(false) == s0.ids.peer_credit_spec(false));
     lemma_told_conn(s0);
+    assert(!s0.removed@.contains(e.id));
+    lemma_over_up(s0.removed@, s0.ends@, s1.ends@, s0.marks@, s1.marks@);
     assert(ids_claims_kept(s0.ids, s1.ids));
     assert forall|y: u64| #[trigger] s1.ids.peer_created_spec(y) == s0.ids.peer_created_spec(y) by {
         assert(s1.ids.peer_opened_spec(true) == s0.ids.peer_opened_spec(true));

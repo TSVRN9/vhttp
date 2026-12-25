@@ -134,6 +134,57 @@ pub(super) open spec fn wf_told(entries: Seq<Entry>, ids: StreamIds, cr: RecvCre
     &&& forall|k: int| 0 <= k < entries.len() ==> ent_told(#[trigger] entries[k], m)
 }
 
+/// A removed request stream is over (RFC 9000 §3.1): the client acknowledged our RESET_STREAM, or each of the `n` bytes sent and the
+/// end.
+pub open spec fn over_told(id: u64, n: nat, m: Marks) -> bool {
+    reset_got(id, m) || m.got.contains(Claim::End { id }) && forall|o: nat| o < n ==> m.got.contains(#[trigger] byte(id, o))
+}
+
+/// So is each, `ends` the bytes sent on the streams.
+#[verifier::opaque]
+pub(super) open spec fn wf_over(removed: Set<u64>, ends: Map<u64, nat>, m: Marks) -> bool {
+    forall|x: u64| #[trigger] removed.contains(x) && x % 4 == 0 ==> ends.contains_key(x) && over_told(x, ends[x], m)
+}
+
+/// No removed stream sent more, and no acknowledgement is forgotten.
+pub(super) proof fn lemma_over_up(removed: Set<u64>, e0: Map<u64, nat>, e1: Map<u64, nat>, m0: Marks, m1: Marks)
+    requires
+        wf_over(removed, e0, m0),
+        m0.got.subset_of(m1.got),
+        forall|x: u64| #[trigger] removed.contains(x) && x % 4 == 0 && e0.contains_key(x) ==> e1.contains_key(x) && e1[x] == e0[x],
+    ensures
+        wf_over(removed, e1, m1),
+{
+    reveal(wf_over);
+    assert forall|x: u64| #[trigger] removed.contains(x) && x % 4 == 0 implies e1.contains_key(x) && over_told(x, e1[x], m1) by {
+        assert(over_told(x, e0[x], m0));
+        if reset_got(x, m0) {
+            let (code, final_size) = choose|code: u64, final_size: u64| m0.got.contains(#[trigger] is(RecFrame::ResetStream { id: x, code, final_size }));
+            assert(m1.got.contains(is(RecFrame::ResetStream { id: x, code, final_size })));
+        }
+    }
+}
+
+/// Stream `x`, whose sending part ended as `p`, is removed.
+pub(super) proof fn lemma_over_removed(removed: Set<u64>, ends: Map<u64, nat>, m: Marks, x: u64, p: SendStream)
+    requires
+        wf_over(removed, ends, m),
+        p.wf(),
+        p.state() is DataRecvd || p.state() is ResetRecvd,
+        tx_told(x, p, m),
+        ends.contains_key(x) && ends[x] == p.sent_end_spec(),
+    ensures
+        wf_over(removed.insert(x), ends, m),
+{
+    reveal(wf_over);
+    if p.state() is DataRecvd {
+        p.lemma_all_acked();
+        assert forall|o: nat| o < ends[x] implies m.got.contains(#[trigger] byte(x, o)) by {
+            assert(p.ackd(o));
+        }
+    }
+}
+
 /// Nothing more counts as sent or acknowledged, nor less.
 pub open spec fn told_same(s0: Streams, s1: Streams) -> bool {
     s1.marks_spec() == s0.marks_spec()
