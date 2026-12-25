@@ -13,6 +13,7 @@ use crate::h3_run::*;
 use crate::heard::*;
 use crate::heard_step::*;
 use crate::lives::*;
+use crate::master::handshake::*;
 use crate::master::*;
 use crate::owed::*;
 use crate::requests::at_rest;
@@ -21,6 +22,7 @@ use crate::units::work_due;
 use crate::why_run::*;
 use quic::api::conn::conn_inv;
 use quic::h3s_rxall::h3s_read;
+use quic::payload::PacketKind;
 use quic::reassembly::{lemma_contiguous_exists, rfc_contiguous, rfc_prefix, rfc_received};
 use quic::route::ConnId;
 use quic::streams::{chunks_in, fin_in, rst_in};
@@ -327,6 +329,92 @@ pub proof fn lemma_used_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         0 <= k < units.len() && slept_at(units, k) is Some && run[k].slots.contains_key(c)
             && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open implies used_at(cfg, run, units, k, c, slept_at(units, k)->0) by {
         lemma_used_at(h, cfg, run, units, k, c);
+    }
+}
+
+// =====================================================================================================================
+// What TLS said
+// =====================================================================================================================
+
+/// While connection `q`, which leads life `l`, is open, the CRYPTO stream of each level it still has holds all that TLS said there,
+/// so what `settled::owes_none` says of that stream (`v_crypto_out`: none of its bytes that may go waits) is said of TLS's messages.
+pub open spec fn tls_queued(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer) -> bool {
+    let c = q.h3s.conn;
+    c.v_phase_spec() is Open ==> forall|k: PacketKind|
+        !(k is OneRtt) && c.v_live(k) ==> #[trigger] c.v_crypto_written_spec(k) == tls_messages(tls(h, cfg, l, l.acts).1, level_of(k))
+}
+
+/// Connection `c` at view `k`.
+#[verifier::opaque]
+pub open spec fn queued_at(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
+    let w = led_of(run, units, k).0;
+    &&& w.who.contains_key(c) && 0 <= w.who[c] < w.ls.len()
+    &&& tls_queued(run[k].hist, cfg, w.ls[w.who[c]], run[k].slots[c].q)
+}
+
+/// The half of `Duty::Crypto` that is TLS's, at every wait of the run (`story::accounted_by` has it).
+#[verifier::opaque]
+pub open spec fn queued_told(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+    forall|k: int, c: ConnId|
+        #![trigger units[k], run[k].slots.contains_key(c)]
+        0 <= k < units.len() && slept_at(units, k) is Some && run[k].slots.contains_key(c) ==> queued_at(cfg, run, units, k, c)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_tls_queued(s: SpecServer, l: Life, q: SpecQuicServer)
+    requires
+        known(s.hist, s.cfg, l, q),
+        slot_sound(q),
+    ensures
+        tls_queued(s.hist, s.cfg, l, q),
+{
+    let c = q.h3s.conn;
+    crate::spoken::lemma_new_answers(s, l, q);
+    assert(quictls::api_spec::qs_ate::all_queued(q)) by { reveal(slot_sound) }
+    reveal(quictls::api_spec::qs_ate::all_queued);
+    if c.v_phase_spec() is Open {
+        assert forall|k: PacketKind| !(k is OneRtt) && c.v_live(k) implies #[trigger] c.v_crypto_written_spec(k) == tls_messages(
+            tls(s.hist, s.cfg, l, l.acts).1, level_of(k)) by {
+            crate::spoken::lemma_messages(quictls::api_spec::qs_tls::answers(q.log), k);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_queued_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        slept_at(units, k) is Some,
+        run[k].slots.contains_key(c),
+    ensures
+        queued_at(cfg, run, units, k, c),
+{
+    hide(server_ok_run);
+    hide(led_of);
+    hide(at_rest);
+    hide(tls_queued);
+    let (s, w) = (run[k], led_of(run, units, k).0);
+    lemma_slot_known(h, cfg, run, units, k, c);
+    lemma_cfg_at(h, cfg, run, units, k);
+    lemma_waited(h, cfg, run, units, k);
+    assert(slot_sound(s.slots[c].q)) by { reveal(slots_sound) }
+    lemma_tls_queued(s, w.ls[w.who[c]], s.slots[c].q);
+    reveal(queued_at);
+}
+
+pub proof fn lemma_queued_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        server_ok_run(h, cfg, run, units),
+    ensures
+        queued_told(cfg, run, units),
+{
+    hide(server_ok_run);
+    reveal(queued_told);
+    assert forall|k: int, c: ConnId|
+        #![trigger units[k], run[k].slots.contains_key(c)]
+        0 <= k < units.len() && slept_at(units, k) is Some && run[k].slots.contains_key(c) implies queued_at(cfg, run, units, k, c) by {
+        lemma_queued_at(h, cfg, run, units, k, c);
     }
 }
 

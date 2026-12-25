@@ -49,4 +49,35 @@ pub proof fn lemma_ate_born(v: SpecQuicServer, odcid: Seq<u8>)
     }
 }
 
+/// What TLS says is queued to be sent: while the connection is open, the CRYPTO stream of each level it still has holds every message
+/// TLS answered with there (docs/master-theorem.md, E2: `Duty::Crypto`). Of the glue's invariant (in `api::qs_inv`).
+#[verifier::opaque]
+pub open spec fn all_queued(v: SpecQuicServer) -> bool {
+    let c = v.h3s.conn;
+    c.v_phase_spec() is Open ==> forall|k: PacketKind|
+        !(k is OneRtt) && c.v_live(k) ==> #[trigger] c.v_crypto_written_spec(k) == tls_sent(answers(v.log), k)
+}
+
+pub proof fn lemma_all_queued(v: SpecQuicServer)
+    requires
+        told(v),
+    ensures
+        all_queued(v),
+{
+    reveal(all_queued);
+    reveal(wrote_ok);
+    let evs = answers(v.log);
+    assert(evs.take(evs.len() as int) =~= evs);
+}
+
+/// A connection that lives at no handshake level.
+pub proof fn lemma_queued_past(v: SpecQuicServer)
+    requires
+        v.h3s.conn.v_phase_spec() is Open ==> !v.h3s.conn.v_live(PacketKind::Initial) && !v.h3s.conn.v_live(PacketKind::Handshake),
+    ensures
+        all_queued(v),
+{
+    reveal(all_queued);
+}
+
 } // verus!

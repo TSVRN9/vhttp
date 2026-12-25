@@ -98,6 +98,8 @@ pub open spec fn qs_inv(v: SpecQuicServer) -> bool {
     &&& qs_keys_discarded(v)
     // What arrived for TLS and can be handed to it was (`v_crypto_pending_spec` says whether some is left).
     &&& crate::api_spec::qs_ate::all_ate(v)
+    // What TLS said is queued, whole.
+    &&& crate::api_spec::qs_ate::all_queued(v)
 }
 
 /// `poll_cid_updates() -> out`: today's ensures; the connection's step through `H3ServerApi`; only the glue and the
@@ -777,11 +779,15 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
         forall|v: SpecQuicServer|
             v.h3s.conn == c && v.keys == r.keys && v.kp == r.kp && v.log == r.log ==> #[trigger] crate::api_spec::qs_keyed::keyed(v),
         forall|v: SpecQuicServer| v.log == sat_log() ==> #[trigger] crate::api_spec::qs_ate::all_ate(v),
+        forall|v: SpecQuicServer| v.h3s.conn == c ==> #[trigger] crate::api_spec::qs_ate::all_queued(v),
 {
     sat_h3s_fresh(c);
     let r = qs_around(h3s_around(c), t);
     assert forall|v: SpecQuicServer| v.log == sat_log() implies #[trigger] crate::api_spec::qs_ate::all_ate(v) by {
         crate::api_spec::qs_ate::lemma_ate_born(v, Seq::empty());
+    }
+    assert forall|v: SpecQuicServer| v.h3s.conn == c implies #[trigger] crate::api_spec::qs_ate::all_queued(v) by {
+        crate::api_spec::qs_ate::lemma_queued_past(v);
     }
     lemma_sat_held(r.keys, r.tls.cfg, r.tls.tp);
     lemma_sat_unfinished(r);
@@ -1356,6 +1362,7 @@ proof fn lemma_inv_by_conn(v: SpecQuicServer, w: SpecQuicServer)
         qs_inv(w),
 {
     reveal(crate::api_spec::qs_ate::all_ate);
+    reveal(crate::api_spec::qs_ate::all_queued);
     reveal(crate::api_spec::qs_keyed::keyed);
 }
 
