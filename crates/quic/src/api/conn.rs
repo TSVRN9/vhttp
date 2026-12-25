@@ -177,7 +177,7 @@ pub proof fn lemma_done_live(v: SpecConn, i: int, a: int, j: int)
     ensures
         v.v_live(PacketKind::OneRtt),
 {
-    crate::api_spec::conn_vocab::lemma_done_fields(v);
+    crate::api_spec::refusals::lemma_done_fields(v);
     crate::api_spec::crypto_log::lemma_done_said(v.out_log, v.live.complete, i, a, j);
 }
 

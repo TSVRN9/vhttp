@@ -219,6 +219,17 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     `once::lemma_lift_once`, which needs `run_ok` beside `server_ok_run` (a second `hide`); with `!sent_by_life(ls, at) ==> retry_once(h, ls, at)` as its premise and the call in
     `lemma_accounts_proved` it is not among the dear ones (dev, seed 0).
 
+69. **An opaque `forall` whose body binds a tuple `let` may have a trigger that never fires.** Move: write the terms out, or name the body as a predicate and trigger on that. In the same clauses: `x matches Some(d) && p(d) ==> q(d)`
+    loses `d` on the right; write `x matches Some(d) ==> (p(d) ==> q(d))`.
+70. **One step of an induction over the run, in a lemma without the run (move 66 again).** `shell::named::lemma_later` 117% of the cap to 22%, `lemma_gone_later` 133% to 150% before (dev, seed 0).
+71. **A case lemma over many arms: one lemma an arm, each with its own narrow `requires`, and a name for each disjunct of the clause.** `shell::begun::lemma_begun_taken` 150% to 54%; the names (`master::client_met`, `crowded`, `unlucky_turn`) leave
+    an opaque clause with few arms. Exactly one hide can be right: `critic::begun::lemma_unopened_rejects` 143% with none, 4% with `hide(opens_conn)`, out again with two (dev, seed 0).
+72. **A fact about a flag over a log: a parameter on an opaque conjunct of the invariant there is.** `quic` `wf_written(.., done)` in place of a new conjunct that every op would have to restate.
+73. **"What is left out" of a walk: say it from an offset, by induction backwards.** `quic::api_spec::opened::walk_whole` says of each offset the walk comes to that a packet opens there and is in the list, or lies behind the stop. Opaque in the caller's
+    conjunction from the start: open, `quictls::qs_drops::lemma_drops_seen` ran out and `lemma_mid_drops` did not end in 7 minutes; opaque, 3%.
+74. **A lemma at 60% in dev can be over the hard cap in the whole crate.** `shell::answers::lemma_reset_owed`: ok in dev, 11.2M in quick.sh. Cut in "the unit" (needs the run) and "the clause" (no run): 15%.
+75. **A filter's exit code is not the tool's.** `dev.sh .. | grep .. && git commit` committed three failing lemmas. Read dev.sh's own `ok`/`FAILED` line.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.

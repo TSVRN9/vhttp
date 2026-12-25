@@ -915,4 +915,14 @@ proof fn lemma_error_shut(old: SpecConn, new: SpecConn, v0: SpecConn, path: Path
     }
 }
 
+/// The two fields `log_done` is said of, by their public names.
+pub proof fn lemma_done_fields(v: SpecConn)
+    ensures
+        v.v_out_log() == v.out_log,
+        v.v_live(PacketKind::OneRtt) == v.live.complete,
+{
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, PacketKind::OneRtt);
+}
+
 } // verus!
