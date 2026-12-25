@@ -603,6 +603,7 @@ impl Connection {
         ) == Multiset::<PieceKey>::empty()
         &&& v1.probes_owed.len() == 3
         &&& forall|k: PacketKind| #[trigger] v1.probes_owed[sp(k)] == v0.probes_owed[sp(k)] || probe_in(s, i, k)
+        &&& !crate::api_spec::ld_run::probe_owed(v0) ==> !crate::api_spec::ld_run::probe_owed(v1)
         &&& v1.space_gen == v0.space_gen
         &&& v1.records_total == v0.records_total + n_elic(s.take(i))
         &&& cwnd_gate(v1, q) == cwnd_gate(v0, q)
@@ -674,6 +675,8 @@ impl Connection {
         &&& v.space_gen[sp(p.kind)] == 0
         &&& v.records_total < MAX_RECORDS
         &&& !pd && v.probes_owed[sp(p.kind)] > 0 || out_packet_len(p) <= send_room_spec(v, path_slot(q))
+        // While a PTO owes a probe only its probes go out, and what validates a path.
+        &&& pd || v.probes_owed[sp(p.kind)] > 0 || !crate::api_spec::ld_run::probe_owed(v)
         // Before the handshake completes a 1-RTT packet leaves the burst allowance room (`rec_room_ok`).
         &&& p.kind is OneRtt ==> self.complete || out_packet_len(p) + MAX_DATAGRAM <= send_room_spec(v, path_slot(q))
     }

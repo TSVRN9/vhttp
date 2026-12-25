@@ -175,7 +175,8 @@ pub open spec fn clamped(now: u64, clock: u64) -> u64 {
 //# All probe packets sent on a PTO MUST be ack-eliciting.
 /// `r` sent: above every number in flight, no earlier than the last, in its path's current epoch. A packet in flight is
 /// ack-eliciting here (no packet of only PADDING is ever built), a probe among them. While a PTO owes a probe of the space, `r` is
-/// that probe, unless it only validates a path.
+/// that probe, unless it only validates a path; and while a PTO owes one of another space only, no other packet of data goes out, so what a
+/// PTO lets past the window is its probes.
 pub open spec fn sent_step(a: LdState, b: LdState, k: PacketKind, r: SpecRecord, probe: bool) -> bool {
     let i = sp(k);
     &&& r.pn + 1 == a.next[i]
@@ -187,7 +188,7 @@ pub open spec fn sent_step(a: LdState, b: LdState, k: PacketKind, r: SpecRecord,
     &&& r.acked_before == a.mark[i]
     &&& r.ack_eliciting
     &&& may_send(a.v, k, r, probe)
-    &&& !probe ==> r.path_datagram || a.v.probes_owed[i] == 0
+    &&& !probe ==> r.path_datagram || !probe_owed(a.v)
     &&& probe ==> !r.path_datagram
     &&& rec_step_sent(a.v, b.v, k, r.pn, r.time, r.path, r.size, true, probe)
     &&& b == (LdState { v: b.v, fl: a.fl.update(i, a.fl[i].push(r)), mark: a.mark.update(i, false), clock: r.time, ..a })
@@ -241,8 +242,10 @@ pub open spec fn evicted_step(a: LdState, b: LdState, k: PacketKind) -> bool {
     &&& b == (LdState { v: b.v, fl: a.fl.update(sp(k), s.skip(1)), ..a })
 }
 
-/// The loss detection timer ran at `t`: a PTO fires only if it is due and no space has a loss time (§6.2.1).
+/// The loss detection timer ran at `t`: a PTO fires only if it is due and no space has a loss time (§6.2.1). The 1-RTT space has one
+/// only once the handshake is complete, when both the others are discarded: a PTO owes two probes at most.
 pub open spec fn pto_step(v: SpecRecovery, w: SpecRecovery, e: LdEnv, t: u64) -> bool {
+    &&& e.live[2] ==> v.space_gen[0] > 0 && v.space_gen[1] > 0
     &&& rfc_loss_time_and_space(v, e) is None
     &&& rfc_pto_time_and_space(v, e) matches Some(x) && x.0 <= t && w == rec_pto_fired(v, x.1, rfc_probe_spaces(v, e))
 }

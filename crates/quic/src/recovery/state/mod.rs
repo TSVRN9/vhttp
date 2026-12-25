@@ -420,6 +420,16 @@ impl Recovery {
         self.len > 0 || self.td0.is_some() || self.td1.is_some() || self.td2.is_some()
     }
 
+    /// How many batches the backlog holds, on no budget.
+    pub fn batches_core(&self) -> (r: usize)
+        requires
+            self.wf_r(),
+        ensures
+            r == self.v().backlog.len(),
+    {
+        self.len
+    }
+
     /// `has_backlog` on no budget, for the connection's budget-free getter (CONN-IF; ruling QC6A2-R2's pattern: the
     /// pre-cutover chain's callers charge nothing).
     pub fn has_backlog_core(&self) -> (r: bool)

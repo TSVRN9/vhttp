@@ -153,14 +153,13 @@ impl SpecConn {
 
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
-    /// The burst allowance after `on_timeout(now, ..)` left the connection Open, exactly: a new one iff a timer of `o` (any
-    /// but the ACKs', which `poll_transmit` serves) was due at the call's time, else as it was.
+    /// The burst allowance after `on_timeout(now, ..)` left the connection Open, exactly: a new one iff the loss detection timer
+    /// declared a loss or a PTO by it (`ran_out`), else as it was.
     pub open spec fn v_burst_timed(&self, o: SpecConn, now: u64) -> bool {
-        let t = if now > o.v_now_spec() { now } else { o.v_now_spec() };
-        self.v_phase_spec() is Open ==> (self.rs matches Some(w) ==> w.burst_sent == if o.v_timers_later(t) {
-            o.rs->0.burst_sent
-        } else {
+        self.v_phase_spec() is Open ==> (self.rs matches Some(w) ==> w.burst_sent == if super::ld_out::ran_out(self.ld, o.ld.steps.len() as int) {
             0
+        } else {
+            o.rs->0.burst_sent
         })
     }
 
@@ -1089,7 +1088,8 @@ impl SpecConn {
     /// probe reserve keeps one for a probe) and, unless a probe of `k` is owed (§6.2.4: probes ignore the congestion
     /// window), the active path's room for a full datagram (§7; quinn's check). A 1-RTT packet before the handshake
     /// completes needs room for two and is no probe: no timer covers it, so it never spends the last of the burst
-    /// allowance (`rec_timed`).
+    /// allowance (`rec_timed`). While any space owes a probe only one that owes one sends more than an ACK: a PTO lets two datagrams
+    /// past the window (§6.2.4), and a packet of another space sent first would take one of them from a probe still owed.
     pub closed spec fn v_rec_room_ok(&self, k: PacketKind) -> bool {
         match self.rs {
             Some(v) => {
@@ -1097,9 +1097,9 @@ impl SpecConn {
                 // N8: a discarded space records nothing (the 1-RTT one at Closed).
                 &&& v.space_gen[crate::api::recovery::sp(k)] == 0
                 &&& if k is OneRtt && !self.live.complete {
-                    crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(self.paths.paths.active_spec())) >= 2 * MAX_DATAGRAM
+                    !crate::api_spec::ld_run::probe_owed(v) && crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(self.paths.paths.active_spec())) >= 2 * MAX_DATAGRAM
                 } else {
-                    v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
+                    v.probes_owed[crate::api::recovery::sp(k)] > 0 || !crate::api_spec::ld_run::probe_owed(v) && crate::api::recovery::send_room_spec(
                         v,
                         crate::api_spec::evict::path_slot(self.paths.paths.active_spec()),
                     ) >= MAX_DATAGRAM

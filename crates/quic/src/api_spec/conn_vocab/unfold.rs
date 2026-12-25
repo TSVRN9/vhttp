@@ -119,11 +119,10 @@ pub proof fn lemma_unfold_v_burst_live(this: SpecConn)
 pub proof fn lemma_unfold_v_burst_timed(this: SpecConn, o: SpecConn, now: u64)
     ensures
         this.v_burst_timed(o, now) == ({
-            let t = if now > o.v_now_spec() { now } else { o.v_now_spec() };
-            this.v_phase_spec() is Open ==> (this.rs matches Some(w) ==> w.burst_sent == if o.v_timers_later(t) {
-                o.rs->0.burst_sent
-            } else {
+            this.v_phase_spec() is Open ==> (this.rs matches Some(w) ==> w.burst_sent == if crate::api_spec::ld_out::ran_out(this.ld, o.ld.steps.len() as int) {
                 0
+            } else {
+                o.rs->0.burst_sent
             })
         }),
 {
@@ -1434,9 +1433,9 @@ pub proof fn lemma_unfold_v_rec_room_ok(this: SpecConn, k: PacketKind)
                     &&& v.records_total < crate::api::recovery::MAX_RECORDS
                     &&& v.space_gen[crate::api::recovery::sp(k)] == 0
                     &&& if k is OneRtt && !this.live.complete {
-                        crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(this.paths.paths.active_spec())) >= 2 * MAX_DATAGRAM
+                        !crate::api_spec::ld_run::probe_owed(v) && crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(this.paths.paths.active_spec())) >= 2 * MAX_DATAGRAM
                     } else {
-                        v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
+                        v.probes_owed[crate::api::recovery::sp(k)] > 0 || !crate::api_spec::ld_run::probe_owed(v) && crate::api::recovery::send_room_spec(
                             v,
                             crate::api_spec::evict::path_slot(this.paths.paths.active_spec()),
                         ) >= MAX_DATAGRAM

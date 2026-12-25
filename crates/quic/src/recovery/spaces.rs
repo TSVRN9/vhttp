@@ -1566,6 +1566,16 @@ impl RecSpaces {
         self.rec.has_backlog_core()
     }
 
+    /// How many batches of packets acknowledged or lost wait for the pump, on no budget.
+    pub fn batches_core(&self) -> (r: usize)
+        requires
+            self.wf(),
+        ensures
+            r == self.view().backlog.len(),
+    {
+        self.rec.batches_core()
+    }
+
     /// Every step the recovery took since its first path (RFC 9002).
     pub closed spec fn ld(&self) -> LdRun {
         self.ld@
@@ -1679,6 +1689,7 @@ impl RecSpaces {
             r.acked_before == o.store(k).mark_next_spec(),
             may_send(o.view(), k, rec_view(r), probe),
             probe == (!r.path_datagram && o.view().probes_owed[sp(k)] > 0),
+            !probe ==> r.path_datagram || !probe_owed(o.view()),
             r.ack_eliciting,
             rec_step_sent(o.view(), self.view(), k, r.pn, r.time, r.path, r.size, true, probe),
             self.store(k).ents() == o.store(k).ents().push((r.pn, r)),
@@ -2359,6 +2370,8 @@ impl RecSpaces {
             probe == (!p.path_datagram && old(self).view().probes_owed[sp(k)] > 0),
             p.ack_eliciting,
             !probe ==> p.size <= send_room_spec(old(self).view(), p.path),
+            // While a PTO owes a probe only its probes go out, and what validates a path.
+            !probe ==> p.path_datagram || !probe_owed(old(self).view()),
             old(bud).n() >= c_st_sent() + x_rec(0),
         ensures
             final(self).wf(),
@@ -3070,6 +3083,8 @@ impl RecSpaces {
     pub fn on_pto_fired_b(&mut self, k: PacketKind, others: [bool; 3], Ghost(e): Ghost<LdEnv>, Ghost(t): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            // Once the handshake is complete no other space is in use.
+            e.live[2] ==> old(self).view().space_gen[0] > 0 && old(self).view().space_gen[1] > 0,
             // The timer's PTO is due at `t`, and no space has a loss time (§6.2.1).
             rfc_loss_time_and_space(old(self).view(), e) is None,
             rfc_pto_time_and_space(old(self).view(), e) matches Some(x) && x.0 <= t && x.1 == k,
@@ -3111,7 +3126,7 @@ impl RecSpaces {
 
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
-    /// OD3: a new burst allowance (an authenticated packet processed, or a due timer fired). O(1).
+    /// OD3: a new burst allowance (an authenticated packet processed, or the loss detection timer declared a loss or a PTO). O(1).
     pub fn burst_reset_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

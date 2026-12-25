@@ -63,6 +63,8 @@ pub mod ld_after;
 #[cfg(verus_keep_ghost)]
 pub mod ld_last;
 #[cfg(verus_keep_ghost)]
+pub mod ld_out;
+#[cfg(verus_keep_ghost)]
 pub mod ld_owed;
 #[cfg(verus_keep_ghost)]
 pub mod ld_verdict;
