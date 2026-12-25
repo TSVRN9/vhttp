@@ -2,6 +2,8 @@
 //! state is `tp_machine`'s after `tp_run` over the bytes fed so far, so a call costs `x_tp_feed` of the bytes it was
 //! given, and once the last byte is fed `finish` returns `rfc_transport_params` of the whole value (`theorem_tp`).
 use byteq::budget::{tick, Budget};
+#[cfg(verus_keep_ghost)]
+use byteq::capvec::{slot_bytes, CapVec};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 use wire::varint::*;
@@ -154,6 +156,11 @@ impl TpParser {
         ids.mem_len() + t.mem_len()
     }
 
+    /// The bytes the unknown IDs hold, at most `mem_ids()`. They only grow, and each byte of them is asked for once.
+    pub closed spec fn ids_bytes(&self) -> nat {
+        self.ids.mem_len()
+    }
+
     /// What callers may use of `wf`.
     pub proof fn lemma_wf(&self)
         requires
@@ -161,6 +168,7 @@ impl TpParser {
         ensures
             self.fed().len() <= self.total() <= 0xffff,
             self.mem_len() <= mem_ids() + tp_mem_max(),
+            self.ids_bytes() <= mem_ids(),
     {
         self.t.lemma_mem();
         self.ids.lemma_mem();
@@ -172,6 +180,7 @@ impl TpParser {
             n <= 0xffff,
             old(bud).n() >= c_tp_new(),
         ensures
+            final(bud).asked() <= old(bud).asked() + W_CHUNKS as nat * slot_bytes::<CapVec<u64>>(),
             r.wf(),
             r.fed() == Seq::<u8>::empty(),
             r.total() == n,
@@ -225,6 +234,7 @@ impl TpParser {
             2 * old(self).unk@.len() + 2 + old(self).rem <= old(self).n@,
             old(bud).n() >= 40 + c_ids_ins(),
         ensures
+            final(bud).asked() + old(self).ids_bytes() <= old(bud).asked() + final(self).ids_bytes() + 20,
             final(self).inv(),
             tp_same(final(self).st(), tp_end(old(self).st(), true)),
             final(self).n == old(self).n,
@@ -242,6 +252,7 @@ impl TpParser {
         proof {
             lemma_apply_cids(self.id, v@, true, t@, self.seen);
         }
+        proof { Budget::ask(bud, 20); }
         let (ap, _) = tp_apply(self.id, v, true, t, self.seen);
         match ap {
             None => {
@@ -282,6 +293,7 @@ impl TpParser {
             2 * old(self).unk@.len() + 1 + old(self).ph + old(self).rem <= old(self).n@,
             old(bud).n() >= 41 + c_ids_ins(),
         ensures
+            final(bud).asked() + old(self).ids_bytes() <= old(bud).asked() + final(self).ids_bytes() + 20,
             final(self).inv(),
             tp_same(final(self).st(), tp_got(old(self).st(), x, true)),
             final(self).n == old(self).n,
@@ -316,6 +328,7 @@ impl TpParser {
             old(self).rem > 0,
             old(bud).n() >= c_tp_byte(),
         ensures
+            final(bud).asked() + old(self).ids_bytes() <= old(bud).asked() + final(self).ids_bytes() + 20,
             final(self).inv(),
             tp_same(final(self).st(), tp_step(old(self).st(), b, true)),
             final(self).n == old(self).n,
@@ -381,6 +394,7 @@ impl TpParser {
             old(self).fed().len() + q@.len() <= old(self).total(),
             old(bud).n() >= x_tp_feed(q@.len()),
         ensures
+            final(bud).asked() + old(self).ids_bytes() <= old(bud).asked() + final(self).ids_bytes() + 20 * q@.len(),
             final(self).wf(),
             final(self).fed() == old(self).fed() + q@,
             final(self).total() == old(self).total(),
@@ -391,6 +405,7 @@ impl TpParser {
         assert(self.fed@ + q@.take(0) =~= self.fed@);
         while i < q.len()
             invariant
+                bud.asked() + old(self).ids_bytes() <= old(bud).asked() + self.ids_bytes() + 20 * i,
                 self.wf(),
                 i <= q@.len(),
                 m0 == tp_init(self.n@),

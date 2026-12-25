@@ -1,8 +1,18 @@
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::avl;
 
 verus! {
 
 broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
+
+/// One entry more, at `z` bytes each.
+proof fn lemma_grown(a: int, b: int, z: nat)
+    ensures
+        (b + 1 - a) * z == (b - a) * z + z,
+{
+    assert((b + 1 - a) * z == (b - a) * z + z) by (nonlinear_arith);
+}
 
 impl Streams {
     /// Whether stream `id` has an entry, and its rank if so: one map lookup (`c_find`).
@@ -330,6 +340,7 @@ impl Streams {
             old(self).entries@[i as int].id == id,
             old(bud).n() >= c_swap() + c_gc(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).fins == old(self).fins,
             final(self).n_entries() <= old(self).n_entries() <= final(self).n_entries() + 1,
             old(bud).n() - final(bud).n() <= c_swap() + (old(self).n_entries() - final(self).n_entries()) * c_gc(),
@@ -362,6 +373,7 @@ impl Streams {
             tx_kept_but(*old(self), *final(self), None),
             forall|j: u64| #[trigger] final(self).reset_pending(j) == old(self).reset_pending(j),
             forall|j: u64| #[trigger] final(self).stop_pending(j) == old(self).stop_pending(j),
+            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Entry>(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -451,6 +463,7 @@ impl Streams {
             peer_id_allowed(x, old(self).ids.peer_limit_spec(x % 4 == 0)),
             old(bud).n() >= c_open1(),
         ensures
+            final(bud).asked() <= old(bud).asked() + node_bytes::<Entry>(),
             final(self).wf(),
             final(self).same_rest(*old(self)),
             final(self).tx_held() == old(self).tx_held(),
@@ -516,6 +529,7 @@ impl Streams {
             peer_id_allowed(id, old(self).ids.peer_limit_spec(id % 4 == 0)),
             old(bud).n() >= c_open(),
         ensures
+            final(bud).asked() <= old(bud).asked() + (final(self).n_entries() - old(self).n_entries()) * node_bytes::<Entry>(),
             final(self).wf(),
             final(self).same_rest(*old(self)),
             final(self).tx_held() == old(self).tx_held(),
@@ -541,6 +555,7 @@ impl Streams {
         let mut x = 4 * self.ids.peer_opened(bidi) + id % 4;
         while x <= id
             invariant
+                bud.asked() <= old(bud).asked() + (self.n_entries() - s0.n_entries()) * node_bytes::<Entry>(),
                 self.wf(),
                 self.same_rest(s0),
                 self.tx_held() == s0.tx_held(),
@@ -577,6 +592,7 @@ impl Streams {
             self.open_one_b(x, Tracked(bud));
             proof {
                 Streams::lemma_open_debt_step(s1, *self, bidi);
+                lemma_grown(s0.n_entries() as int, s1.n_entries() as int, node_bytes::<Entry>());
                 lemma_ins_step_b(b0, b1, bud.n(), s0.n_entries(), s1.n_entries(), self.n_entries());
                 self.ids.lemma_wf();
                 assert(MAX_STREAMS_LIMIT == 0x1000_0000_0000_0000) by (compute_only);
@@ -603,9 +619,11 @@ impl Streams {
             self.wf(),
             old(bud).n() >= c_find(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r.0 == has_id(self.entries@, id),
             r.0 ==> r.1@ < self.entries@.len() && self.entries@[r.1@ as int].id == id,
             old(bud).n() - final(bud).n() <= c_find(),
+            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             lemma_entries_bound(*self);
@@ -620,8 +638,10 @@ impl Streams {
             self.entries@[i as int].id == id,
             old(bud).n() >= c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             *r == self.entries@[i as int],
             old(bud).n() - final(bud).n() <= c_swap(),
+            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             lemma_entries_bound(*self);

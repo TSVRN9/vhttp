@@ -2723,6 +2723,7 @@ fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud):
         !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
         old(bud).n() >= c_ack_part(),
     ensures
+        final(bud).asked() <= old(bud).asked() + 3 * byteq::avl::node_bytes::<u64>(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
         final(p).wf(),
@@ -2767,6 +2768,7 @@ fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): 
         !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
         old(bud).n() >= c_ack_part(),
     ensures
+        final(bud).asked() <= old(bud).asked() + 2 * byteq::avl::node_bytes::<u64>(),
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
@@ -2859,6 +2861,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part() + c_gc(),
         ensures
+            final(bud).asked() <= old(bud).asked() + crate::streams::frame_ask(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -2914,6 +2917,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part() + c_gc(),
         ensures
+            final(bud).asked() <= old(bud).asked() + crate::streams::frame_ask(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -2963,6 +2967,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 3 * byteq::avl::node_bytes::<u64>(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -3079,6 +3084,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 3 * byteq::avl::node_bytes::<u64>(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -3166,6 +3172,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            final(bud).asked() <= old(bud).asked() + crate::streams::frame_ask(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -3231,6 +3238,7 @@ impl Connection {
             is_stream_layer_frame(frame_of_desc(*d)),
             old(bud).n() >= c_ack_part(),
         ensures
+            final(bud).asked() <= old(bud).asked() + crate::streams::frame_ask(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -3378,6 +3386,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 3 * byteq::avl::node_bytes::<u64>(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,

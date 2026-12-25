@@ -45,6 +45,8 @@
 //! - **Receive window pinned (3d D8):** every mutator keeps the connection window at
 //!   `initial_max_data`, and `lemma_wf` bounds receive memory (ring positions) by the window plus
 //!   two pages per stream (9b2 D11).
+#[cfg(verus_keep_ghost)]
+use crate::ask::{node_bytes, slot_bytes};
 use vstd::prelude::*;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
@@ -131,6 +133,17 @@ struct Entry {
     queued: bool,
     /// H34-R1: the application released this peer stream (`Streams::release`); `gc` removes a peer stream only then.
     released: bool,
+}
+
+/// The bytes of a node of the entry map; `api_spec::mem_ask::sized` caps it.
+pub closed spec fn entry_node() -> nat {
+    crate::avl::node_bytes::<Entry>()
+}
+
+/// What an acknowledged or lost frame asks of the allocator at most: the entry's two swaps (three index sets each), three nodes
+/// of its sending part's ranges, and the map's join when the entry goes.
+pub open spec fn frame_ask() -> nat {
+    entry_node() + 6 * crate::avl::node_bytes::<()>() + 3 * crate::avl::node_bytes::<u64>()
 }
 
 /// The most bidirectional streams we let the peer have open (our `initial_max_streams_bidi`). The map's height bound
@@ -8125,3 +8138,5 @@ pub closed spec fn write_cap(s: Streams, id: u64) -> nat {
 
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<byteq::avl::Node<Entry>>() <= 640);
