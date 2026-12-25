@@ -19,6 +19,8 @@ use quic::api_spec::ld_gone::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::LdRun;
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quic::tp::{rfc_transport_params, SpecTp};
 use tls::flight::Level;
 use tls::server::*;
 
@@ -93,7 +95,7 @@ pub proof fn lemma_gone(q: SpecQuicServer)
 }
 
 /// What the loss detection timer reads of an open connection, by its log and its TLS (RFC 9002 §6.2.1): the spaces still in use, the 1-RTT
-/// space once the handshake is complete, and the client's max_ack_delay.
+/// space once the handshake is complete, and the client's max_ack_delay; beside it, the transport parameters it goes by of its own.
 #[verifier::opaque]
 pub open spec fn timer_told(q: SpecQuicServer) -> bool {
     let c = q.h3s.conn;
@@ -102,6 +104,8 @@ pub open spec fn timer_told(q: SpecQuicServer) -> bool {
         &&& c.v_live(PacketKind::Handshake) == !given_up(c.ld.now_state(), PacketKind::Handshake)
         &&& c.v_live(PacketKind::OneRtt) == (q.tls.hs.phase is Complete)
         &&& c.v_peer_mad_spec() == ack_tp_in(q.log).mad
+        // RFC 9000 §18.2: an ACK delay it names is in the units of the ack_delay_exponent TLS sent for it
+        &&& rfc_transport_params(q.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@)
     }
 }
 
@@ -112,6 +116,7 @@ pub proof fn lemma_timer_told(q: SpecQuicServer)
         q.h3s.conn.v_phase_spec() is Open ==> conn_inv(q.h3s.conn),
         qs_complete_ok(q),
         tp_logged(q.h3s.conn, q.log),
+        tp_told(q.h3s.conn, q.tls),
     ensures
         timer_told(q),
 {
