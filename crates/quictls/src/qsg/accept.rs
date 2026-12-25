@@ -730,7 +730,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= x_qs_accept(d@.len() as nat),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_accept(d@.len() as nat),
     {
-        hide(crate::keys::rfc_initial_keys);
         proof {
             lemma_cost_floor(0, d@.len() as nat, 0);
             lemma_qs_cost_values();
