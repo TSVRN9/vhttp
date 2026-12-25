@@ -242,7 +242,7 @@ impl Connection {
     /// entries are exactly the log (P1). The caller snapshots `next_pn` before committing `d`'s
     /// packets, which puts their numbers above every logged one.
     #[verifier::spinoff_prover]
-    pub(super) fn commit_datagram(&mut self, q: PathId, d: &OutDatagram)
+    pub(super) fn commit_datagram(&mut self, q: PathId, d: &OutDatagram, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).paths.has(q),
@@ -265,6 +265,8 @@ impl Connection {
             // RFC 9001 §4.9.
             dgram_crypto(d@, old(self).tls_out@),
         ensures
+            final(bud).asked() == old(bud).asked() + measure(),
+            final(bud).n() == old(bud).n(),
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -281,6 +283,7 @@ impl Connection {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let ghost s0 = *self;
+        proof { Budget::ask(bud, measure()); }
         let n = datagram_len(d);
         self.paths.on_sent(q, n as u64);
         self.out_log = Ghost(self.out_log@.push(d@));
@@ -1626,17 +1629,20 @@ impl Connection {
     /// Ruling P6F3-R1: a 2-byte Length on an eliciting Initial `p`, so `pad_first` can fill any gap to 1200 exactly (split
     /// from `build_space_packet_b` for the rlimit).
     #[verifier::spinoff_prover]
-    fn pad_initial(p: &mut OutPacket, k: PacketKind, eliciting: bool, Ghost(s0): Ghost<Connection>, Ghost(room): Ghost<nat>)
+    fn pad_initial(p: &mut OutPacket, k: PacketKind, eliciting: bool, Ghost(s0): Ghost<Connection>, Ghost(room): Ghost<nat>, Tracked(bud): Tracked<&mut Budget>)
         requires
             s0.packet_ok(old(p)@, k, room),
             k is Initial && eliciting ==> room + s0.header_bytes_spec(k) + 1 + AEAD_TAG_LEN + 3 >= 114,
         ensures
+            final(bud).asked() <= old(bud).asked() + measure(),
+            final(bud).n() == old(bud).n(),
             s0.packet_ok(final(p)@, k, room),
             !(k is Initial && eliciting) ==> final(p)@ == old(p)@,
             k is Initial && eliciting ==> length_field(final(p)@) >= 64,
             final(p)@.frames == old(p)@.frames && final(p)@.pn == old(p)@.pn && final(p)@.pn_len == old(p)@.pn_len && final(p)@.kind == old(p)@.kind,
     {
         if matches!(k, PacketKind::Initial) && eliciting {
+            proof { Budget::ask(bud, measure()); }
             add_len_padding(p);
             proof { assert(out_packet_wf(p@, s0.sent(k).largest_acked_spec())); }
         }
@@ -1725,8 +1731,7 @@ impl Connection {
                 return None;
             },
         };
-        proof { Budget::ask(bud, measure()); }
-        Connection::pad_initial(&mut p, k, eliciting, Ghost(s0), Ghost(room as nat));
+        Connection::pad_initial(&mut p, k, eliciting, Ghost(s0), Ghost(room as nat), Tracked(bud));
         proof {
             self.lemma_tx_kept_timers(s0, now);
             assert(self.recv(k) == s0.recv(k));

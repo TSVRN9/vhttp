@@ -2,7 +2,7 @@
 
 use super::*;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::mem_ask::{lemma_sized, m_c_transmit, m_closing, m_frames, m_packet, m_path, m_record, measure, packet_list, sized};
+use crate::api_spec::mem_ask::{lemma_sized, m_c_transmit, m_closing, m_frames, m_packet, m_path, m_record, measure, packet_list, path_list, sized};
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::{send_room_spec, sp, MAX_RECORDS};
 #[cfg(verus_keep_ghost)]
@@ -86,7 +86,7 @@ impl Connection {
     /// Pads the packets built so far to 1200 bytes: packet 0, the ack-eliciting Initial, grows by the gap (ruling
     /// P6F3-R1); recorded after (`record_built_b`).
     #[verifier::spinoff_prover]
-    pub(super) fn pad_built(&self, d: &mut OutDatagram, Ghost(o): Ghost<Connection>)
+    pub(super) fn pad_built(&self, d: &mut OutDatagram, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>)
         requires
             self.built_ok(o, old(d)@.packets),
             1 <= old(d)@.packets.len() <= 3,
@@ -97,6 +97,8 @@ impl Connection {
             init_first(old(d)@.packets),
             self.unrec(old(d)@.packets),
         ensures
+            final(bud).asked() == old(bud).asked() + measure(),
+            final(bud).n() == old(bud).n(),
             final(d)@.path == old(d)@.path,
             final(d)@.packets.len() == old(d)@.packets.len(),
             self.unrec(final(d)@.packets),
@@ -112,6 +114,7 @@ impl Connection {
         proof {
             reveal(init_first);
         }
+        proof { Budget::ask(bud, measure()); }
         let x = pad_first(d, MIN_INITIAL_DATAGRAM);
         proof {
             let s2 = d@.packets;
@@ -318,11 +321,13 @@ impl Connection {
 
     /// Path `q`'s owed responses, all taken, as PATH_RESPONSE frames.
     #[verifier::spinoff_prover]
-    fn take_responses(paths: &mut Paths, q: PathId) -> (r: Vec<Frame>)
+    fn take_responses(paths: &mut Paths, q: PathId, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<Frame>)
         requires
             old(paths).wf(),
             old(paths).has(q),
         ensures
+            final(bud).asked() == old(bud).asked() + path_list(),
+            final(bud).n() == old(bud).n(),
             final(paths).wf(),
             kept(*old(paths), *final(paths), q),
             ({
@@ -341,6 +346,7 @@ impl Connection {
         let ghost a = p0.path(q);
         let ghost mut n: int = 0;
         // At most `MAX_RESPONSES` and a challenge: the reservation never grows.
+        proof { Budget::ask(bud, path_list()); }
         let mut fs: Vec<Frame> = Vec::with_capacity(MAX_RESPONSES + 1);
         proof {
             assert(frames_view(fs@) =~= resp_frames(a.responses.take(0)));
@@ -402,11 +408,13 @@ impl Connection {
 
     /// The frames owed on `q`: its responses, oldest first, and its owed challenge, taken.
     #[verifier::spinoff_prover]
-    pub(super) fn take_path_frames(&mut self, q: PathId, padded: bool, now: u64) -> (r: Vec<Frame>)
+    pub(super) fn take_path_frames(&mut self, q: PathId, padded: bool, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<Frame>)
         requires
             old(self).wf(),
             old(self).paths.has(q),
         ensures
+            final(bud).asked() == old(bud).asked() + path_list(),
+            final(bud).n() == old(bud).n(),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).pend == old(self).pend,
@@ -436,7 +444,7 @@ impl Connection {
         proof {
             Connection::lemma_parts_facts(s0);
         }
-        let mut fs = Connection::take_responses(&mut self.paths, q);
+        let mut fs = Connection::take_responses(&mut self.paths, q, Tracked(bud));
         let ghost v1 = frames_view(fs@);
         let ghost p1 = self.paths;
         proof {
@@ -506,7 +514,7 @@ impl Connection {
 
     /// The 1-RTT packet of `fs` on `q`, under `q`'s DCID. Its packet number is not taken yet.
     #[verifier::spinoff_prover]
-    pub(super) fn path_packet(&self, q: PathId, fs: Vec<Frame>, pn_len: u8) -> (p: OutPacket)
+    pub(super) fn path_packet(&self, q: PathId, fs: Vec<Frame>, pn_len: u8, Tracked(bud): Tracked<&mut Budget>) -> (p: OutPacket)
         requires
             self.wf(),
             self.paths.has(q),
@@ -515,6 +523,8 @@ impl Connection {
             path_frames_ok(frames_view(fs@)),
             min_pn_len(self.sent(PacketKind::OneRtt).next_pn_spec(), self.sent(PacketKind::OneRtt).largest_acked_spec(), pn_len as nat),
         ensures
+            final(bud).asked() == old(bud).asked() + crate::ask::m_cid(),
+            final(bud).n() == old(bud).n(),
             p@.kind is OneRtt,
             p@.pn == self.sent(PacketKind::OneRtt).next_pn_spec(),
             Some(p@.dcid) == self.paths.path(q).dcid,
@@ -531,7 +541,10 @@ impl Connection {
             assert(path_ok(self.paths.path(q)));
         }
         let dcid = match self.paths.dcid(q) {
-            Some(d) => slice_to_vec(d),
+            Some(d) => {
+                proof { Budget::ask(bud, crate::ask::m_cid()); }
+                slice_to_vec(d)
+            },
             None => {
                 proof {
                     assert(false);
@@ -898,8 +911,7 @@ impl Connection {
             assert(c1.pend@ == pend_empty());
             Connection::lemma_tx_levels(s0, c1);
         }
-        proof { Budget::ask(bud, measure()); }
-        self.commit_datagram(q, d);
+        self.commit_datagram(q, d, Tracked(bud));
         proof {
             assert forall|j: PacketKind| #[trigger] self.recv(j) == s0.recv(j) by {
                 assert(c1.recv(j) == s0.recv(j));
@@ -987,12 +999,10 @@ impl Connection {
             s0.paths.lemma_wf();
             assert(path_ok(s0.paths.path(q)));
         }
-        proof { Budget::ask(bud, 5 * byteq::capvec::slot_bytes::<Frame>()); }
-        let fs = self.take_path_frames(q, expand, now);
+        let fs = self.take_path_frames(q, expand, now, Tracked(bud));
         let ghost sf = frames_view(fs@);
         let ghost s1 = *self;
-        proof { Budget::ask(bud, crate::ask::m_cid()); }
-        let p = self.path_packet(q, fs, pn_len);
+        let p = self.path_packet(q, fs, pn_len, Tracked(bud));
         let ghost v = p@;
         proof { Budget::ask(bud, packet_list()); }
         let mut ps: Vec<OutPacket> = Vec::with_capacity(1);
@@ -2607,8 +2617,7 @@ impl Connection {
         //# size of 1200 bytes by adding PADDING frames to the Initial packet or
         //# by coalescing the Initial packet; see Section 12.2.
         if pad {
-            proof { Budget::ask(bud, measure()); }
-            self.pad_built(&mut d, Ghost(o));
+            self.pad_built(&mut d, Ghost(o), Tracked(bud));
         }
         let ghost b0 = *self;
         self.record_built_b(&d, now, Tracked(bud));
@@ -2630,8 +2639,7 @@ impl Connection {
                 self.paths.lemma_wf();
             }
         }
-        proof { Budget::ask(bud, measure()); }
-        self.commit_datagram(q, &d);
+        self.commit_datagram(q, &d, Tracked(bud));
         proof {
             Connection::lemma_tx_frame_trans(s00, c, *self);
             Connection::lemma_stx_cut(c, *self);
@@ -2958,13 +2966,15 @@ impl Connection {
     /// `poll_transmit_body_b` from Closing (split for the rlimit): the CONNECTION_CLOSE datagram, when one is due
     /// (RFC 9000 §10.2.1), and nothing else.
     #[verifier::spinoff_prover]
-    fn poll_closing_b(&mut self, now: u64) -> (r: Option<OutDatagram>)
+    fn poll_closing_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Closing,
         ensures
             r matches Some(d) ==> d@.packets.len() <= 3,
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_closing(),
+            final(bud).n() == old(bud).n(),
             final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec() + match r {
                 Some(d) => ids_of(sent_frames(d@.packets)),
                 None => Seq::empty(),
@@ -2989,7 +2999,7 @@ impl Connection {
             self.now = now;
         }
         self.polled = Ghost(Seq::empty());
-        let r = self.build_close(Ghost(o));
+        let r = self.build_close(Ghost(o), Tracked(bud));
         proof {
             assert(self.pns_same(o));
             Connection::lemma_stx_start(*old(self), *self);
@@ -3250,8 +3260,7 @@ impl Connection {
         let ghost o = *old(self);
         let ghost n0 = now;
         if matches!(self.lc.phase(), Phase::Closing) {
-            proof { Budget::ask(bud, m_closing()); }
-            return self.poll_closing_b(now);
+            return self.poll_closing_b(now, Tracked(bud));
         }
         if now > self.now {
             self.now = now;

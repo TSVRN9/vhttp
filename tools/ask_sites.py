@@ -5,11 +5,13 @@ byteq::budget::Budget::asked counts the bytes a fn reports with `ask` or `ask_sl
 cannot see a buffer made with no report. An exec fn's contract speaks of the bytes if its ensures names `asked()` or `owed(`.
 In such a fn each step that may allocate must have its report:
   - a std call that allocates: vec!, with_capacity, Box::new, to_vec, slice_to_vec, clone, extend_from_slice, reserve, append,
-    collect, or a push that is no workspace fn's (a Vec may grow);
+    collect, resize;
   - a call of a quiet workspace fn: an exec fn that takes no Budget and may allocate, itself or through another quiet fn. (One
     that takes the Budget and says nothing of the bytes needs no rule: its caller's clause does not prove.)
 A report is an `ask` or `ask_slots` in the innermost block around the step (its `proof` block included), and answers for one step,
 or for k with `ask(bud, k * ..)`; `CapVec::new(0)` asks for none. The size it gives is for review: the message names the fn, not the number. An unsettled call counts for every fn it may mean.
+It says nothing of a push: a Vec that a push makes grow is NOT found (its name is CapVec::push's too, and this script has no types;
+docs/rca/2026-12-25-a-push-that-grows.md). Those pushes are on the list the verified crates/textgate keeps (asks.rs).
 The gate is an unproved script over text and carries no guarantee. --print lists the fns with a clause and their steps.
 """
 import os
@@ -21,8 +23,7 @@ import rust_names  # noqa: E402
 
 CLAUSE = re.compile(r'\basked\s*\(\s*\)|\bowed\s*\(\s*\*')
 STD = re.compile(r'\bvec!\s*[\[(]|\b(?:with_capacity|slice_to_vec)\s*(?:::<[^>]*>)?\s*\(|\bBox\s*::\s*new\s*\(|'
-                 r'\.\s*(?:to_vec|clone|extend_from_slice|reserve|reserve_exact|append|collect|into_boxed_slice)\s*(?:::<[^>]*>)?\s*\(')
-PUSH = re.compile(r'\.\s*(?:push|insert|resize)\s*\(')
+                 r'\.\s*(?:to_vec|clone|extend_from_slice|reserve|reserve_exact|append|collect|resize|into_boxed_slice)\s*(?:::<[^>]*>)?\s*\(')
 ASK = re.compile(r'\b(?:Budget\s*::\s*)?(?:ask|ask_slots)\s*\((?:\s*\w+\s*,\s*(\d+)\s*\*)?')
 NONE = re.compile(r'new\s*\(\s*0\s*\)')
 GHOST_STMT = re.compile(r'\blet\s+(?:ghost|tracked)\b|\bassert(?:_\w+)?\b\s*(?:forall\b|\(|!)|\bassume\b|\b(?:reveal|hide)\s*\(|\bbroadcast\s+use\b')
@@ -74,7 +75,7 @@ def exec_text(f, a, b):
 
 # what goes on with a signature after a brace group in it: the group is no body
 CLAUSE_ON = re.compile(r'\s*(?:[,.?{=&|<>+*/%-]|(?:requires|ensures|returns|recommends|decreases|default_ensures|opens_invariants|no_unwind|'
-                       r'by|is|as|matches|has|implies|via|when|else)\b)')
+                       r'by|else|is|as|matches|has|implies|via|when)\b)')
 
 
 def body(d):
@@ -120,7 +121,6 @@ def main(argv):
         x = ex[d] = exec_text(d.file, d.top, d.file.match[d.top])
         std[d] = [d.top + m.start() for m in STD.finditer(x)]
     names = {d.name for d in ex}
-    grown = {}
     for c in t.calls(names, False, lambda n, by: by in ex):
         by = c.inside[0]
         if ex[by][c.pos - by.top:c.pos - by.top + len(c.name)] != c.name:
@@ -128,12 +128,6 @@ def main(argv):
         hits = {h for h in c.hits if h in ex}
         if hits and not NONE.match(c.file.s, c.pos):
             calls.setdefault(by, []).append((c, hits))
-            grown.setdefault(by, set()).add(c.pos)
-    for d in ex:   # a push that is no workspace fn's
-        for m in PUSH.finditer(ex[d]):
-            p = d.top + m.start() + re.compile(r'\.\s*').match(m.group()).end()
-            if p not in grown.get(d, ()):
-                std[d].append(p)
     budget = {d for d in ex if re.search(r'\bBudget\b', d.file.s[d.pos:d.top])}
     quiet = {d for d in ex if std[d] and d not in budget}
     while True:

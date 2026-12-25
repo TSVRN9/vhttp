@@ -4,7 +4,7 @@
 //! sent; quinn and ngtcp2 add a PING to a probe with no data), then the space's other frames.
 use super::*;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::mem_ask::{lemma_sized, m_frames, sized, start};
+use crate::api_spec::mem_ask::{frame_push, lemma_sized, m_frames, scratch, sized, start};
 
 verus! {
 
@@ -27,7 +27,7 @@ proof fn lemma_ping_hd(a: Seq<SpecFrame>, b: Seq<SpecFrame>)
 
 /// The probe's PING after a packet's leading ACK `fs`, in the byte kept back: `l` bytes of `room - 1` were left.
 #[verifier::spinoff_prover]
-fn place_ping(fs: &mut Vec<Frame>, l: usize, k: PacketKind, Ghost(r): Ghost<RecvPns>, Ghost(t): Ghost<crate::api_spec::crypto_log::SpecTlsOut>, Ghost(room): Ghost<nat>) -> (left: usize)
+fn place_ping(fs: &mut Vec<Frame>, l: usize, k: PacketKind, Ghost(r): Ghost<RecvPns>, Ghost(t): Ghost<crate::api_spec::crypto_log::SpecTlsOut>, Ghost(room): Ghost<nat>, Tracked(bud): Tracked<&mut Budget>) -> (left: usize)
     requires
         l < usize::MAX,
         room >= 1,
@@ -39,6 +39,8 @@ fn place_ping(fs: &mut Vec<Frame>, l: usize, k: PacketKind, Ghost(r): Ghost<Recv
         old(fs)@.len() == 1 ==> frames_view(old(fs)@)[0] is Ack,
         forall|i: int| 0 <= i < old(fs)@.len() ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(old(fs)@)[i])),
     ensures
+        final(bud).asked() <= old(bud).asked() + scratch(1) + frame_push(),
+        final(bud).n() == old(bud).n(),
         left == l,
         tx_frames(frames_view(final(fs)@), k, old(fs)@.len() as int, left as nat, room),
         extends(frames_view(old(fs)@), frames_view(final(fs)@)),
@@ -61,7 +63,7 @@ fn place_ping(fs: &mut Vec<Frame>, l: usize, k: PacketKind, Ghost(r): Ghost<Recv
         wire::varint::lemma_serialize_bytes::<true>(crate::codes::FRAME_PING);
         assert(spec_frame_bytes(SpecFrame::Ping).len() == 1);
     }
-    let placed = try_place(Frame::Ping, &mut left, fs, Ghost(k), Ghost(old(fs)@.len() as int), Ghost(room));
+    let placed = try_place(Frame::Ping, &mut left, fs, Ghost(k), Ghost(old(fs)@.len() as int), Ghost(room), Tracked(bud));
     proof {
         assert(placed);
         lemma_ack_ok_extends(sf0, frames_view(fs@), r, k, room);
@@ -294,11 +296,13 @@ impl Connection {
     /// The packet's leading frames: the ACK (`start_frames`), and with `probe` a PING after it, for which one byte of
     /// `room` was kept back. `r.2` frames come before the ack-eliciting ones; `r.1` bytes are left.
     #[verifier::spinoff_prover]
-    fn ping_start(&self, k: PacketKind, room: usize, probe: bool, now: u64) -> (r: (Vec<Frame>, usize, usize))
+    fn ping_start(&self, k: PacketKind, room: usize, probe: bool, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Vec<Frame>, usize, usize))
         requires
             self.wf(),
             probe ==> room >= 1,
         ensures
+            final(bud).asked() <= old(bud).asked() + start(),
+            final(bud).n() == old(bud).n(),
             r.2 <= 1,
             r.2 <= r.0@.len(),
             tx_frames(frames_view(r.0@), k, r.2 as int, r.1 as nat, room as nat),
@@ -321,7 +325,7 @@ impl Connection {
             r.1 + FULL_ACK_LEN + 1 >= room,
     {
         if !probe {
-            let (fs, left) = self.start_frames(k, room, now);
+            let (fs, left) = self.start_frames(k, room, now, Tracked(bud));
             proof {
                 lemma_frame_pieces_none(frames_view(fs@));
                 lemma_plain_start(frames_view(fs@), frames_view(fs@));
@@ -330,10 +334,10 @@ impl Connection {
             let n = fs.len();
             return (fs, left, n);
         }
-        let (mut fs, l) = self.start_frames(k, room - 1, now);
+        let (mut fs, l) = self.start_frames(k, room - 1, now, Tracked(bud));
         let ghost sf0 = frames_view(fs@);
         let n = fs.len();
-        let left = place_ping(&mut fs, l, k, Ghost(self.recv(k)), Ghost(self.tls_out@), Ghost(room as nat));
+        let left = place_ping(&mut fs, l, k, Ghost(self.recv(k)), Ghost(self.tls_out@), Ghost(room as nat), Tracked(bud));
         proof {
             lemma_lead_retire(sf0, frames_view(fs@), self.peer_cids);
             crate::api_spec::acks::lemma_timed_extends(sf0, frames_view(fs@), self.recv(k).heard(), now, self.local_tp@.ack_delay_exponent);
@@ -414,8 +418,7 @@ impl Connection {
         }
         let may_elicit = self.may_elicit_b(k, can_pad, m, Tracked(bud));
         let probe = may_elicit && room >= 1 && self.probe_owed(k);
-        proof { Budget::ask(bud, start()); }
-        let (mut fs, left, n) = self.ping_start(k, room, probe, now);
+        let (mut fs, left, n) = self.ping_start(k, room, probe, now, Tracked(bud));
         let ghost sf1 = frames_view(fs@);
         proof {
             Connection::lemma_stx_cut(*old(self), *self);

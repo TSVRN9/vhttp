@@ -80,7 +80,7 @@ impl Streams {
     /// The frames returned count as sent: each must later be reported to `on_frame_acked` or
     /// `on_frame_lost`.
     #[verifier::spinoff_prover]
-    pub fn poll_frames(&mut self, budget: usize, out: &mut Vec<Frame>)
+    pub fn poll_frames(&mut self, budget: usize, out: &mut Vec<Frame>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(out)@.len() <= crate::sent::MAX_REC_FRAMES,
             old(self).wf(),
@@ -104,7 +104,7 @@ impl Streams {
             lemma_out_init(s0, pre, b, room);
             lemma_credit_tx_none(s0, pre.len() as int, pre);
         }
-        self.poll_control(&mut room, out, Ghost(s0), Ghost(pre), Ghost(b));
+        self.poll_control(&mut room, out, Ghost(s0), Ghost(pre), Ghost(b), Tracked(bud));
         let ghost sm = *self;
         let ghost om = out@;
         proof {
@@ -137,6 +137,7 @@ impl Streams {
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
     )
         requires
             kept(s0, *old(self)),
@@ -155,10 +156,10 @@ impl Streams {
     {
         self.poll_resets(room, out, Ghost(s0), Ghost(pre), Ghost(budget));
         self.poll_stops(room, out, Ghost(s0), Ghost(pre), Ghost(budget));
-        self.poll_max_data(room, out, Ghost(s0), Ghost(pre), Ghost(budget));
+        self.poll_max_data(room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
         self.poll_credits(room, out, Ghost(s0), Ghost(pre), Ghost(budget));
-        self.poll_max_streams(true, room, out, Ghost(s0), Ghost(pre), Ghost(budget));
-        self.poll_max_streams(false, room, out, Ghost(s0), Ghost(pre), Ghost(budget));
+        self.poll_max_streams(true, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
+        self.poll_max_streams(false, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
     }
 
     /// Every pending RESET_STREAM.
@@ -491,6 +492,7 @@ impl Streams {
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
     )
         requires
             kept(s0, *old(self)),
@@ -500,6 +502,8 @@ impl Streams {
             credit_tx(s0, *old(self), pre.len() as int, old(out)@),
             no_piece(old(out)@, pre.len() as int),
         ensures
+            final(bud).asked() <= old(bud).asked() + ctl_scratch() + frame_push(),
+            final(bud).n() == old(bud).n(),
             kept(s0, *final(self)),
             sends_same(s0, *final(self)),
             out_ok(s0, pre, budget, final(out)@, *final(room)),
@@ -521,6 +525,7 @@ impl Streams {
             proof {
                 lemma_ctl_frame_len(f@);
             }
+            proof { Budget::ask(bud, ctl_scratch() + frame_push()); }
             if emit(f, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Ghost(*self)) {
                 let ghost s1 = *self;
                 self.conn_recv.commit();
@@ -639,6 +644,7 @@ impl Streams {
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
     )
         requires
             kept(s0, *old(self)),
@@ -648,6 +654,8 @@ impl Streams {
             credit_tx(s0, *old(self), pre.len() as int, old(out)@),
             no_piece(old(out)@, pre.len() as int),
         ensures
+            final(bud).asked() <= old(bud).asked() + ctl_scratch() + frame_push(),
+            final(bud).n() == old(bud).n(),
             kept(s0, *final(self)),
             sends_same(s0, *final(self)),
             out_ok(s0, pre, budget, final(out)@, *final(room)),
@@ -667,6 +675,7 @@ impl Streams {
             proof {
                 lemma_ctl_frame_len(f@);
             }
+            proof { Budget::ask(bud, ctl_scratch() + frame_push()); }
             if emit(f, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Ghost(*self)) {
                 let ghost s1 = *self;
                 self.ids.commit_max_streams(bidi);
@@ -1753,14 +1762,11 @@ impl Streams {
             }
         }
         tick(Tracked(bud), 1);
-        proof { Budget::ask(bud, ctl_scratch() + frame_push()); }
-        self.poll_max_data(room, out, Ghost(s0), Ghost(pre), Ghost(budget));
+        self.poll_max_data(room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
         tick(Tracked(bud), 1);
-        proof { Budget::ask(bud, ctl_scratch() + frame_push()); }
-        self.poll_max_streams(true, room, out, Ghost(s0), Ghost(pre), Ghost(budget));
+        self.poll_max_streams(true, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
         tick(Tracked(bud), 1);
-        proof { Budget::ask(bud, ctl_scratch() + frame_push()); }
-        self.poll_max_streams(false, room, out, Ghost(s0), Ghost(pre), Ghost(budget));
+        self.poll_max_streams(false, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
         self.poll_ctls_b(c, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
     }
 

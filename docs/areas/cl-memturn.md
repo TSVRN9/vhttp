@@ -77,8 +77,9 @@ Read on 2026-12-24 against phase-cl-costmaster (d0ea5c6d2):
 - **Its leaf crates hold something else**: every buffer's free is charged, by a `CapVec` that no longer frees its elements when dropped. A caller that is not
   changed with it leaks, so byteq cannot land without the crates above.
 
-And slice 2 needs it: at `ask_z` bytes for each of today's 1.4e17 units the peak of a turn would be a number without meaning. The clauses of 2a and 2b hold
-whatever the constant is.
+Slice 2 does not need it. This said that it does, because at `ask_z` bytes for each of today's 1.4e17 units the peak of a turn is a number without
+meaning; but the peak need not be taken from the units. It is a sum of caps in bytes, one for each call (docs/areas/cl-mem0.md). The clauses of 2a and
+2b hold whatever the constant is.
 
 ## The branch was rewritten once
 
