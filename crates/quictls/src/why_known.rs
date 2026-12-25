@@ -636,4 +636,45 @@ pub proof fn lemma_close_reasoned(old: SpecQuicServer, now: u64, new: SpecQuicSe
     }
 }
 
+/// So too, by whether the AEAD's limits were near before the call.
+#[verifier::spinoff_prover]
+pub proof fn lemma_close_by(w: bool, old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        why_so(false, w, old),
+        old.h3s.conn.v_phase_spec() is Open && near_limit(old, 0) ==> w,
+        transmit_step(old, now, new, p, o),
+        p is Some,
+        !quic::conn::no_close(new.h3s.conn.v_out_log().last()),
+    ensures
+        reasoned_by(w, new),
+{
+    lemma_transmit_known(false, w, old, now, new, p, o);
+    if reasoned_by(w, old) {
+        assert(why_so(true, w, old)) by {
+            reveal(why_so);
+        }
+        lemma_transmit_known(true, w, old, now, new, p, o);
+        reveal(why_so);
+    } else {
+        reveal(transmit_step);
+        let i = qs_updated(old, now, p is Some);
+        let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+        reveal(qs_tx_kp);
+        let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (p is Some <==> dg is Some) && (
+        dg matches Some(x) ==> p == Some(x.path));
+        reveal(h3s_step_transmit);
+        let d = dg->0;
+        let (c, n) = (m.h3s.conn, new.h3s.conn);
+        assert(n.v_out_log().last() == d);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(c, n, d);
+        assert(!(c.v_phase_spec() is Open));
+        assert(c.v_phase_spec() is Closing);
+        // `old` is Open, or it would be Closing, and `reasoned`
+        assert(old.h3s.conn.v_phase_spec() is Open) by {
+            reveal(why_so);
+        }
+        assert(conn_close_kept(c, n));
+    }
+}
+
 } // verus!

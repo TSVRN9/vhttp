@@ -205,7 +205,7 @@ proof fn lemma_next_clock(h: Seq<Ev>, t: int, n: int)
 
 /// The turn that a life of a view is in has not ended.
 #[verifier::spinoff_prover]
-proof fn lemma_turn_on(h: Seq<Ev>, s: SpecServer, w: World, j: int)
+pub proof fn lemma_turn_on(h: Seq<Ev>, s: SpecServer, w: World, j: int)
     requires
         world_ok(s, w),
         s.hist.is_prefix_of(h),
@@ -463,7 +463,7 @@ proof fn lemma_sub_trans(a: Map<int, int>, b: Map<int, int>, c: Map<int, int>)
 
 /// What a life's owner has it keeps.
 #[verifier::spinoff_prover]
-proof fn lemma_owner_up(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_owner_up(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

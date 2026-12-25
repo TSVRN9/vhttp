@@ -47,6 +47,7 @@ pub proof fn lemma_goaway_serves_none_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
 //# This
 //# identifier MAY be zero if no requests or pushes were processed.
 /// MM-29, which was too strict: a server asked to stop sends a client that asked for nothing a GOAWAY of 0.
+#[verifier::spinoff_prover]
 pub proof fn lemma_goaway_zero_ok(h: Seq<Ev>, l: Life)
     requires
         l.out.contains_key(3) ==> l.out[3] == ctrl_preamble() + goaway_frames(seq![0u64]),
@@ -64,6 +65,7 @@ pub proof fn lemma_goaway_zero_ok(h: Seq<Ev>, l: Life)
             assert((p + goaway_frames(a)).skip(p.len() as int) =~= goaway_frames(a));
             crate::parted::lemma_same_goaways(a, gs);
             assert(gs[i] == 0);
+            assert(id % 4 == 0 ==> !l.out.contains_key(id) && !read_before_stop(h, l.acts, id));
         }
     }
 }

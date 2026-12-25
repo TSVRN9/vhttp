@@ -367,7 +367,7 @@ proof fn lemma_close_same(a: SpecQuicServer, b: SpecQuicServer, now: u64)
 
 /// After what came before (`o` to `a`), the packets of `d` if `refed`, then a step that opens nothing.
 #[verifier::opaque]
-spec fn part_ok(refed: bool, d: Seq<u8>, a: SpecQuicServer, m: SpecQuicServer, b: SpecQuicServer) -> bool {
+pub open spec fn part_ok(refed: bool, d: Seq<u8>, a: SpecQuicServer, m: SpecQuicServer, b: SpecQuicServer) -> bool {
     if refed { rx_logged(a, m, d) && qs_kp_glue(m, b) } else { b == a }
 }
 

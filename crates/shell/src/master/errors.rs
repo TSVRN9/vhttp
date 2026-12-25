@@ -508,6 +508,28 @@ pub open spec fn packets_opened(a: Seq<Act>) -> nat
     }
 }
 
+/// The packets in the datagrams attributed to this connection (`came_for`) among the first `n` events.
+pub open spec fn packets_for(h: Seq<Ev>, l: Life, n: nat) -> nat
+    decreases n,
+{
+    if n == 0 || n > h.len() {
+        0
+    } else {
+        packets_for(h, l, (n - 1) as nat) + match h[n - 1] {
+            Ev::Recv { bytes, .. } if came_for(h, l, n - 1) => packets_from(bytes, 0),
+            _ => 0,
+        }
+    }
+}
+
+/// What AEAD_LIMIT_REACHED is for, as far as it is proved: by the acts `a` a 1-RTT key had sealed as many packets as the server lets one
+/// seal, or so many packets came for the connection that more than the integrity limit can have failed. The server tries a packet twice
+/// at most: again when the handshake has completed.
+pub open spec fn keys_worn(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
+    ||| 2 * packets_for(h, l, turn_end(h, a)) > integ_limit()
+    ||| exists|g: nat| #[trigger] sealed(a, PacketKind::OneRtt, g) >= ku_close_at()
+}
+
 /// Two NEW_CONNECTION_ID frames that share an ID or a sequence number and are not the same.
 pub open spec fn ids_clash(x: SpecFrame, y: SpecFrame) -> bool {
     x matches SpecFrame::NewConnectionId { seq: m, cid: c, reset_token: s, .. } && (y matches SpecFrame::NewConnectionId {
@@ -752,8 +774,8 @@ pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         ||| closed_by_them(h, a) && c == NO_ERROR
         // which error of HTTP/3's stands behind it (RFC 9000 §10.2.3)
         ||| !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] app_known(h, cfg, l, a, y)
-        // open: how many packets a key sealed or failed to open
-        ||| c == AEAD_LIMIT_REACHED
+        // how many packets a key sealed or can have failed to open; `may_close` counts them more closely (row mm-close-aead)
+        ||| c == AEAD_LIMIT_REACHED && keys_worn(h, l, a)
         // what was wrong with the client's keys; `may_close` asks more of the packet (row mm-close-early)
         ||| c == KEY_UPDATE_ERROR && (update_early(h, cfg, l, a) || keys_crossed(h, cfg, l, a))
         // the frame it closed for is the last that `ids_over` counts; how it counts is open (row mm-close-ids)

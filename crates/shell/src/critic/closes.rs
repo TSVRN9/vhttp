@@ -106,7 +106,7 @@ pub proof fn lemma_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
         !broken(h, cfg, ls[k], ls[k].acts.take(n), false, c),
         !may_close(h, cfg, ls[k], ls[k].acts.take(n), false, c),
         !closed_by_them(h, ls[k].acts.take(n)),
-        c != AEAD_LIMIT_REACHED,
+        c == AEAD_LIMIT_REACHED ==> !keys_worn(h, ls[k], ls[k].acts.take(n)),
         c == KEY_UPDATE_ERROR ==> !update_early(h, cfg, ls[k], ls[k].acts.take(n)) && !keys_crossed(h, cfg, ls[k], ls[k].acts.take(n)),
         // the count of the client's IDs that quic makes (row mm-close-ids)
         c == CONNECTION_ID_LIMIT_ERROR ==> forall|m: int| #![trigger ids_over(cfg, frames_in(h, ls[k].acts.take(n)).take(m))]

@@ -233,9 +233,9 @@ proof fn lemma_no_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: S
 
 /// One datagram.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+proof fn lemma_sent_end(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life, n: int)
     requires
-        grounded(h, cfg, l, n),
+        grounded(h, cfg, o, j, l, n),
         0 < n < l.acts.len(),
         l.acts[0] is Opened || l.acts[0] is Refused,
         l.acts[n] is Sent,
@@ -285,19 +285,20 @@ pub proof fn lemma_lift_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 {
     hide(server_ok_run);
     let l = ls[j];
+    let o = crate::exact::led_of(run, units, units.len() as int).0.owner;
     lemma_grounds_upto(h, cfg, run, units, units.len() as int);
-    assert(life_grounded(h, cfg, l)) by {
+    assert(life_grounded(h, cfg, o, j, l)) by {
         reveal(lives_are);
     }
     crate::reasons::lemma_began(h, cfg, ls, j);
-    lemma_life_ends(h, cfg, l);
+    lemma_life_ends(h, cfg, o, j, l);
 }
 
 /// A life with a connection behind each datagram.
 #[verifier::spinoff_prover]
-proof fn lemma_life_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+proof fn lemma_life_ends(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life)
     requires
-        life_grounded(h, cfg, l),
+        life_grounded(h, cfg, o, j, l),
         l.acts.len() > 0,
         l.acts[0] is Opened || l.acts[0] is Refused,
         exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
@@ -307,9 +308,9 @@ proof fn lemma_life_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     hide(must_end);
     assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> (must_end(h, cfg, l, l.acts.take(n))
         ==> only_closes(ps))) by {
-        assert(grounded(h, cfg, l, n));
+        assert(grounded(h, cfg, o, j, l, n));
         if l.acts[n] is Sent && must_end(h, cfg, l, l.acts.take(n)) {
-            lemma_sent_end(h, cfg, l, n);
+            lemma_sent_end(h, cfg, o, j, l, n);
         }
     }
 }

@@ -4,6 +4,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::aead_worn::{aead_so, lemma_aead_more};
 use crate::closed_h3::{apps_told, ended_so, lemma_apps_upto, lemma_ended_later, lemma_ended_till};
 use crate::closing_frame::*;
 use crate::quiet_h3::{lemma_open_quiet, lemma_quiet_sends, quiet};
@@ -68,8 +69,9 @@ pub open spec fn led_ok_by(a: Seq<Act>, q: SpecQuicServer) -> bool {
 
 /// A close that is act `i` of `l` has its ground.
 #[verifier::opaque]
-pub open spec fn grounded(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int) -> bool {
+pub open spec fn grounded(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life, i: int) -> bool {
     l.acts[i] matches Act::Sent { ps, .. } ==> exists|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, l.acts.take(i), ps, q) && early_so(h, cfg, l, l.acts.take(i), q)
+        && aead_so(h, o, j, l.acts.take(i), ps, q)
 }
 
 /// If `q` refused a packet with KEY_UPDATE_ERROR, the packets that came by the acts `a` say why (RFC 9001 §6.2, §6.4).
@@ -83,12 +85,17 @@ pub open spec fn early_since(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSe
     forall|i: int| n <= i < l.acts.len() ==> early_so(h, cfg, l, #[trigger] l.acts.take(i), q)
 }
 
-pub open spec fn life_grounded(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
-    forall|i: int| 0 <= i < l.acts.len() ==> #[trigger] grounded(h, cfg, l, i)
+/// So do the closes among them for the AEAD's limits.
+pub open spec fn aead_since(h: Seq<Ev>, o: Map<int, int>, j: int, l: Life, q: SpecQuicServer, n: int) -> bool {
+    forall|i: int| n <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { ps, .. } ==> aead_so(h, o, j, l.acts.take(i), ps, q))
 }
 
-pub open spec fn lives_grounded(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    forall|j: int| 0 <= j < ls.len() ==> life_grounded(h, cfg, #[trigger] ls[j])
+pub open spec fn life_grounded(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> #[trigger] grounded(h, cfg, o, j, l, i)
+}
+
+pub open spec fn lives_grounded(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, ls: Seq<Life>) -> bool {
+    forall|j: int| 0 <= j < ls.len() ==> life_grounded(h, cfg, o, j, #[trigger] ls[j])
 }
 
 // ---- a transmit --------------------------------------------------------------------------------------------------------------
@@ -187,13 +194,14 @@ proof fn lemma_norm_till(h: Seq<Ev>, a: Seq<Act>, n: int, i: int)
 
 /// The connection `q` that leads `l` after a transmit is behind each close the transmit sent.
 #[verifier::spinoff_prover]
-proof fn lemma_ground_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, h1: Seq<Ev>, n: int, i: int)
+proof fn lemma_ground_sent(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life, q: SpecQuicServer, h1: Seq<Ev>, n: int, i: int)
     requires
         just_sent(h, cfg, l, q, h1, n),
         early_since(h, cfg, l, q, n),
+        aead_since(h, o, j, l, q, n),
         0 <= n <= i < l.acts.len(),
     ensures
-        grounded(h, cfg, l, i),
+        grounded(h, cfg, o, j, l, i),
 {
     reveal(just_sent);
     reveal(grounded);
@@ -241,6 +249,7 @@ proof fn lemma_ground_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
             reveal(ground);
         }
         assert(early_so(h, cfg, l, a.take(i), q));
+        assert(aead_so(h, o, j, a.take(i), ps, q));
     }
 }
 
@@ -418,18 +427,22 @@ pub proof fn lemma_early_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Se
 
 /// What was grounded stays so as the life grows.
 #[verifier::spinoff_prover]
-proof fn lemma_ground_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int)
+proof fn lemma_ground_kept(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, o2: Map<int, int>, j: int, l: Life, m: Life, i: int)
     requires
-        life_grounded(h, cfg, l),
+        life_grounded(h, cfg, o, j, l),
+        o.submap_of(o2),
         l.acts.is_prefix_of(m.acts),
         l.tp == m.tp && l.odcid == m.odcid,
         0 <= i < l.acts.len(),
     ensures
-        grounded(h, cfg, m, i),
+        grounded(h, cfg, o2, j, m, i),
 {
-    assert(grounded(h, cfg, l, i));
+    assert(grounded(h, cfg, o, j, l, i));
     reveal(grounded);
     lemma_early_as(h, cfg, l, m, l.acts.take(i));
+    if let Act::Sent { ps, .. } = l.acts[i] {
+        lemma_aead_more(h, o, o2, j, l.acts.take(i), ps);
+    }
     assert(l.acts[i] == m.acts[i]);
     assert(l.acts.take(i) =~= m.acts.take(i));
 }
@@ -445,29 +458,33 @@ proof fn lemma_transmit_ground(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
         lives_shut(new, led_next(old, u, new, p, r).0),
         apps_told(new, led_next(old, u, new, p, r).0),
         opens_quiet(old, r.0),
-        lives_grounded(h, cfg, r.0.ls),
+        lives_grounded(h, cfg, r.0.owner, r.0.ls),
         early_since(h, cfg, led_next(old, u, new, p, r).0.ls[r.0.who[u->Transmit_slot]],
             new.slots[u->Transmit_slot].q, r.0.ls[r.0.who[u->Transmit_slot]].acts.len() as int),
+        r.0.owner.submap_of(led_next(old, u, new, p, r).0.owner),
+        aead_since(h, led_next(old, u, new, p, r).0.owner, r.0.who[u->Transmit_slot], led_next(old, u, new, p, r).0.ls[r.0.who[u->Transmit_slot]],
+            new.slots[u->Transmit_slot].q, r.0.ls[r.0.who[u->Transmit_slot]].acts.len() as int),
     ensures
-        lives_grounded(h, cfg, led_next(old, u, new, p, r).0.ls),
+        lives_grounded(h, cfg, led_next(old, u, new, p, r).0.owner, led_next(old, u, new, p, r).0.ls),
 {
     let w2 = led_next(old, u, new, p, r).0;
     let i = r.0.who[u->Transmit_slot];
     lemma_transmit_life(h, cfg, old, u, new, p, r, i);
     let q = new.slots[u->Transmit_slot].q;
+    let (o, o2) = (r.0.owner, w2.owner);
     assert(grows(r.0.ls, w2.ls)) by {
         reveal(step_of);
     }
     let n = r.0.ls[i].acts.len() as int;
-    assert forall|j: int| 0 <= j < w2.ls.len() implies life_grounded(h, cfg, #[trigger] w2.ls[j]) by {
+    assert forall|j: int| 0 <= j < w2.ls.len() implies life_grounded(h, cfg, o2, j, #[trigger] w2.ls[j]) by {
         assert(life_grows(r.0.ls[j], w2.ls[j]));
-        assert(life_grounded(h, cfg, r.0.ls[j]));
-        assert forall|k: int| 0 <= k < w2.ls[j].acts.len() implies #[trigger] grounded(h, cfg, w2.ls[j], k) by {
+        assert(life_grounded(h, cfg, o, j, r.0.ls[j]));
+        assert forall|k: int| 0 <= k < w2.ls[j].acts.len() implies #[trigger] grounded(h, cfg, o2, j, w2.ls[j], k) by {
             if k < r.0.ls[j].acts.len() {
-                lemma_ground_kept(h, cfg, r.0.ls[j], w2.ls[j], k);
+                lemma_ground_kept(h, cfg, o, o2, j, r.0.ls[j], w2.ls[j], k);
             } else {
                 assert(j == i);
-                lemma_ground_sent(h, cfg, w2.ls[i], q, new.hist, n, k);
+                lemma_ground_sent(h, cfg, o2, j, w2.ls[i], q, new.hist, n, k);
             }
         }
     }
@@ -499,33 +516,60 @@ proof fn lemma_early_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
 }
 
+/// So too.
+#[verifier::spinoff_prover]
+proof fn lemma_aead_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        one_clock(h),
+        0 <= i < units.len(),
+        units[i] is Transmit,
+    ensures
+        ({
+            let (r, r2, c) = (led_of(run, units, i), led_of(run, units, i + 1), units[i]->Transmit_slot);
+            aead_since(h, r2.0.owner, r.0.who[c], r2.0.ls[r.0.who[c]], run[i + 1].slots[c].q, r.0.ls[r.0.who[c]].acts.len() as int)
+        }),
+{
+    hide(server_ok_run);
+    let (r, r2, c) = (led_of(run, units, i), led_of(run, units, i + 1), units[i]->Transmit_slot);
+    let (l, m) = (r.0.ls[r.0.who[c]], r2.0.ls[r.0.who[c]]);
+    assert forall|k: int| l.acts.len() <= k < m.acts.len() implies ((#[trigger] m.acts[k]) matches Act::Sent { ps, .. } ==> aead_so(
+        h, r2.0.owner, r.0.who[c], m.acts.take(k), ps, run[i + 1].slots[c].q)) by {
+        crate::key_early::lemma_aead_sends(h, cfg, run, units, i, k);
+    }
+}
+
 /// Any other unit.
 #[verifier::spinoff_prover]
 proof fn lemma_quiet_ground(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
     requires
         !(u is Transmit),
         step_of(h, cfg, old, u, new, r, led_next(old, u, new, p, r)),
-        lives_grounded(h, cfg, r.0.ls),
+        lives_grounded(h, cfg, r.0.owner, r.0.ls),
+        r.0.owner.submap_of(led_next(old, u, new, p, r).0.owner),
     ensures
-        lives_grounded(h, cfg, led_next(old, u, new, p, r).0.ls),
+        lives_grounded(h, cfg, led_next(old, u, new, p, r).0.owner, led_next(old, u, new, p, r).0.ls),
 {
     reveal(step_of);
     let (ls, ls2) = (r.0.ls, led_next(old, u, new, p, r).0.ls);
+    let (o, o2) = (r.0.owner, led_next(old, u, new, p, r).0.owner);
     lemma_unit_silent(old, u, new, r.0);
     let w1 = acts_next(old, u, new, r.0);
     assert(ls2.len() == w1.ls.len() && forall|j: int| 0 <= j < ls2.len() ==> (#[trigger] ls2[j]).acts == w1.ls[j].acts) by {
         reveal(led_next);
     }
-    assert forall|j: int| 0 <= j < ls2.len() implies life_grounded(h, cfg, #[trigger] ls2[j]) by {
+    assert forall|j: int| 0 <= j < ls2.len() implies life_grounded(h, cfg, o2, j, #[trigger] ls2[j]) by {
         assert(sents(w1.ls[j].acts) == sents(ls2[j].acts));
         let l = if j < ls.len() { ls[j] } else { Life { acts: Seq::empty(), ..ls2[j] } };
         if j < ls.len() {
             assert(life_grows(ls[j], ls2[j]));
-            assert(life_grounded(h, cfg, ls[j]));
+            assert(life_grounded(h, cfg, o, j, ls[j]));
+        } else {
+            assert(life_grounded(h, cfg, o, j, l));
         }
-        assert forall|k: int| 0 <= k < ls2[j].acts.len() implies #[trigger] grounded(h, cfg, ls2[j], k) by {
+        assert forall|k: int| 0 <= k < ls2[j].acts.len() implies #[trigger] grounded(h, cfg, o2, j, ls2[j], k) by {
             if k < l.acts.len() {
-                lemma_ground_kept(h, cfg, l, ls2[j], k);
+                lemma_ground_kept(h, cfg, o, o2, j, l, ls2[j], k);
             } else {
                 lemma_none_sent(l.acts, ls2[j].acts, k);
                 reveal(grounded);
@@ -543,7 +587,7 @@ pub proof fn lemma_grounds_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         run_ok(h, cfg, run, units),
         0 <= k <= units.len(),
     ensures
-        lives_grounded(h, cfg, led_of(run, units, k).0.ls),
+        lives_grounded(h, cfg, led_of(run, units, k).0.owner, led_of(run, units, k).0.ls),
     decreases k,
 {
     hide(server_ok_run);
@@ -552,6 +596,7 @@ pub proof fn lemma_grounds_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         lemma_grounds_upto(h, cfg, run, units, i);
         lemma_step_of(h, cfg, run, units, i);
         let (p, r) = (place_of(run, units, i), led_of(run, units, i));
+        crate::home_room::lemma_owner_up(h, cfg, run, units, i);
         if units[i] is Transmit {
             lemma_led_known(h, cfg, run, units, i);
             lemma_run_led(h, cfg, run, units, i);
@@ -560,6 +605,7 @@ pub proof fn lemma_grounds_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
             lemma_apps_upto(h, cfg, run, units, k);
             lemma_opens_quiet(h, cfg, run, units, i);
             lemma_early_step(h, cfg, run, units, i);
+            lemma_aead_step(h, cfg, run, units, i);
             lemma_transmit_ground(h, cfg, run[i], units[i], run[k], p, r);
         } else {
             lemma_quiet_ground(h, cfg, run[i], units[i], run[k], p, r);
