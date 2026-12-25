@@ -1,6 +1,6 @@
 # cl-m3: the bytes that the rest of quic asks for (brief M3 of cl-mplan)
 
-Rows: mem-turn-peak, mem-ask-sites, mem-with-cap. Base: `phase-srv-int`, with phase-cl-m1, m2, m6, m7 and m45 merged in.
+Rows: mem-turn-peak, mem-ask-sites, mem-with-cap. Base: `phase-srv-int`, with phase-cl-m1, m2, m6, m7 and m45 merged in (their heads of 2026-12-25; m2 up to 6a9dd78f9).
 
 ## Count (2026-12-25)
 
@@ -9,8 +9,8 @@ Rows: mem-turn-peak, mem-ask-sites, mem-with-cap. Base: `phase-srv-int`, with ph
 Not in the count: 58 trait impls, whose clauses stand on the traits, `ConnApi` among them.
 
 `Connection::capped()`, `RouteTable::capped()` and `RetryKey::capped()` say `sized()`, so the clauses of `ConnApi`, `RouteApi` and `AdmissionApi`
-hold of the shipped types under the hypothesis `sized()` alone. `QuicServerG::capped()` is still `false` (M5, M6): until it is proved,
-mem-turn-peak stays open and the server claims no peak.
+hold of the shipped types under the hypothesis `sized()` alone. `QuicServerG::capped()` is
+`sized() && S::capped()` since cl-m6, so the caps of the whole server hold under `sized()`. Start-up is what mem-turn-peak has left.
 
 ## Caps changed
 
@@ -21,7 +21,7 @@ mem-turn-peak stays open and the server claims no peak.
 | `m_c_timeout` | 0x84_0000 | 0x800 | six nodes of records marked lost, an ACK's list, two connection IDs |
 | `m_c_backlog` | 0x10_0000 | 0x4000 | one step: `B_PUMP` = 4,096 bytes delivered, one record's 16 frames, index nodes |
 
-`TURN_MEM` = 982,184,837 (937 MiB, under the 1 GiB of the plan); MEM_TOTAL + TURN_MEM = 2,398,425,989.
+`TURN_MEM` = 986,555,173 (941 MiB, under the 1 GiB of the plan); MEM_TOTAL + TURN_MEM = 2,402,796,325.
 
 ## Where it is proved
 
