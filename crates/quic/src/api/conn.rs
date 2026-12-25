@@ -987,6 +987,10 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         assert(1u64 << 60 == 0x1000_0000_0000_0000u64) by (bit_vector);
         assert(local_tp_ok(tp@));
         assert(peer_tp_wf(tp_peer@));
+        crate::api_spec::refusals::lemma_plain(recv_i);
+        crate::api_spec::refusals::lemma_plain(recv_h);
+        crate::api_spec::refusals::lemma_plain(recv_1);
+        crate::api_spec::refusals::lemma_recs_plain(z);
         lemma_sat_conn(z, zc, tp, tp_peer);
     }
     (Ghost(z), Ghost(zc), tp, tp_peer)
@@ -1480,6 +1484,11 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
             reveal(sat_owed);
         }
         assert(reason@.take(0) =~= Seq::<u8>::empty());
+        crate::api_spec::refusals::lemma_plain(recv_i);
+        crate::api_spec::refusals::lemma_plain(recv_h);
+        crate::api_spec::refusals::lemma_plain(recv_1);
+        crate::api_spec::refusals::lemma_plain(rx1);
+        crate::api_spec::refusals::lemma_recs_plain(zp);
         assert(crate::rfc_conn::conn_cids_fresh(zp)) by {
             assert(tp@.initial_source_connection_id->0 =~= local_cids.issued()[0]);
         }

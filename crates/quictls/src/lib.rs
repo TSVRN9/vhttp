@@ -20,8 +20,20 @@ pub mod keys;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod keys_run;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod updates;
 pub mod qsg;
 pub mod glue;
 pub mod said;
 pub mod talked;
 pub mod told;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod pkts_run;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod why_known;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod unbroken;

@@ -36,6 +36,8 @@ pub mod grants;
 pub mod credit;
 /// Proof only: RFC 9000 §13 of every datagram sent.
 pub mod acks;
+/// Proof only: why a packet number is refused, by the logs (RFC 9000 §12.3).
+pub mod refusals;
 /// Round-robin vocabulary (ruling H34F6-R1).
 pub mod h3s_rr;
 pub mod h3s_view;

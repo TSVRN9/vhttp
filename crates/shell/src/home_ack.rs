@@ -5,7 +5,7 @@ use vstd::prelude::*;
 
 use crate::fated::*;
 use crate::home::*;
-use crate::judged::{agrees, all_judged, all_there, decided, lemma_agrees_as, lemma_idle_acts, sent_by};
+use crate::decided::{agrees, all_judged, all_there, decided, lemma_agrees_as, lemma_idle_acts, sent_by};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_gone::{given_up, lemma_gone_step};
 use crate::judged_run::*;

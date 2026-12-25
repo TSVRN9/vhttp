@@ -18,7 +18,7 @@ use crate::home_ack::*;
 use crate::home_log::*;
 use crate::home_run::*;
 use crate::home_unit::*;
-use crate::judged::{agrees, all_judged, sent_by};
+use crate::decided::{agrees, all_judged, sent_by};
 use crate::judged_run::*;
 use crate::master::*;
 use crate::recs::*;
@@ -278,6 +278,9 @@ proof fn lemma_path_roomy(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: in
     let ps = q.h3s.conn.paths.paths;
     assert(forall|r: PathId| #[trigger] ps.has(r) ==> m.contains_key(r) && path_counts(h, o, j, n, a, tr(ps, r), m[r])) by {
         reveal(amp_told);
+        assert forall|r: PathId| #[trigger] ps.has(r) implies m.contains_key(r) by {
+            assert(ps.ever(r));
+        }
     }
     let p = choose|p: PathId| #[trigger] ps.has(p) && path_slot(p) == e.active && has_room(tr(ps, p)) && run_may(tr(ps, p));
     assert(m.contains_key(p));

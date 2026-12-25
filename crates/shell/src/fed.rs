@@ -32,7 +32,7 @@ pub open spec fn tls_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, lv
 
 // ---- what `norm` keeps -------------------------------------------------------------------------------------------------
 
-proof fn lemma_crypto_norm(x: Seq<TlsCall>, k: PacketKind)
+pub proof fn lemma_crypto_norm(x: Seq<TlsCall>, k: PacketKind)
     ensures
         got_crypto(norm(x), k) == got_crypto(x, k),
     decreases x.len(),
@@ -48,7 +48,7 @@ proof fn lemma_crypto_norm(x: Seq<TlsCall>, k: PacketKind)
     }
 }
 
-proof fn lemma_read_norm(x: Seq<TlsCall>, l: Level)
+pub proof fn lemma_read_norm(x: Seq<TlsCall>, l: Level)
     ensures
         read_of(norm(x), l) == read_of(x, l),
     decreases x.len(),
@@ -93,7 +93,7 @@ proof fn lemma_chunks_of(g: Seq<Fr>, k: PacketKind, pk: PacketKind, pn: u64, now
     }
 }
 
-proof fn lemma_crypto_raw(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
+pub proof fn lemma_crypto_raw(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
     ensures
         crypto_chunks(frames_in(h, a), k) == got_crypto(raw(h, a), k),
     decreases a.len(),
@@ -113,7 +113,7 @@ proof fn lemma_crypto_raw(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
     }
 }
 
-proof fn lemma_read_raw(h: Seq<Ev>, a: Seq<Act>, lv: Level)
+pub proof fn lemma_read_raw(h: Seq<Ev>, a: Seq<Act>, lv: Level)
     ensures
         read_of(raw(h, a), lv).len() == tls_fed(a, lv),
     decreases a.len(),

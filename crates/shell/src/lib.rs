@@ -38,7 +38,7 @@ pub mod lives;
 pub mod outs;
 pub mod master;
 pub mod acked_run;
-pub mod judged;
+pub mod decided;
 #[cfg(verus_keep_ghost)]
 pub mod doomed;
 #[cfg(verus_keep_ghost)]
@@ -95,10 +95,41 @@ pub mod causes;
 pub mod credit;
 pub mod id_nums;
 pub mod numbers;
+pub mod once;
 pub mod shut;
 pub mod slot_paths;
 pub mod master_proof;
 pub mod phases;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod gens;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod why_run;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod open_sent;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod ends_on;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod frame_ends;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod judged;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod tls_judged;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod closing_frame;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod grounds;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod reasons;
 pub mod plain;
 pub mod sealed;
 mod rfc9110;

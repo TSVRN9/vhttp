@@ -468,7 +468,7 @@ proof fn lemma_run_live(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>
 }
 
 /// The frames of an Initial or Handshake packet change no connection ID of ours, end no level and answer no path.
-proof fn lemma_run_long(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, q2: RxQ)
+pub(crate) proof fn lemma_run_long(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, q2: RxQ)
     requires
         !(k is OneRtt),
         crate::payload::frames_received(fs, k),
@@ -537,6 +537,7 @@ pub open spec fn gate_moves(v: SpecConn, path: PathId, p: SpecPlain, v2: SpecCon
     &&& v2.v_recv(p.kind).noted(v.v_recv(p.kind), p.pn, v.v_now_spec(), crate::payload::frames_elicit(p.frames))
     &&& forall|j: PacketKind| j != p.kind && !(j is Initial && p.kind is Handshake) ==> #[trigger] v2.v_recv(j) == v.v_recv(j)
     &&& p.kind is Handshake ==> v2.v_recv(PacketKind::Initial).received_pns() == v.v_recv(PacketKind::Initial).received_pns()
+    &&& p.kind is Handshake ==> v2.v_recv(PacketKind::Initial).holds_as(v.v_recv(PacketKind::Initial))
     &&& p.kind is Handshake ==> v2.v_recv(PacketKind::Initial) == v.v_recv(PacketKind::Initial) || !v2.v_live(PacketKind::Initial)
     &&& v2.v_has_path(path)
     &&& v2.paths.paths.path(path).responses.len() == (if v.v_has_path(path) {
@@ -583,6 +584,7 @@ pub proof fn lemma_gate_kept(v: SpecConn, v2: SpecConn, path: PathId, len: usize
         v.paths.paths.has(path) ==> v2.paths.paths.path(path).responses == v.paths.paths.path(path).responses,
     ensures
         gate_kept(v, v2, path, len),
+        gate_reads(v, v2, path),
 {
     unfold::lemma_unfold_v_has_path(v, path);
     unfold::lemma_unfold_v_has_path(v2, path);
@@ -647,6 +649,12 @@ pub open spec fn marks_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Spec
     &&& forall|i: int| n <= i < took.len() ==> #[trigger] took[i] == (i == n && !(new.v_phase_spec() is Open))
 }
 
+/// No packet stopped the datagram, and the connection closed: the packet in error is why, and it could have been processed after
+/// those that `took` marks.
+pub open spec fn err_new(old: SpecConn, new: SpecConn, ps: Seq<SpecPlain>, n: int, err: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
+    n == ps.len() && new.v_phase_spec() is Closing ==> (err matches Some((_, h)) && new.v_refused_new(old, ps, took, h))
+}
+
 /// `ConnApi::on_datagram`'s clause on which packets of `ps` are processed: `took` marks exactly those the gate passes, up to the
 /// one that ends the connection.
 #[verifier::opaque]
@@ -654,6 +662,7 @@ pub open spec fn conn_marked(old: SpecConn, new: SpecConn, path: PathId, len: us
     &&& took.len() == ps.len()
     &&& if old.v_phase_spec() is Open && ps.len() > 0 {
         exists|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, new, err, took)
+            && err_new(old, new, ps, n, err, took)
     } else {
         forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i]
     }
@@ -808,6 +817,21 @@ pub open spec fn conn_counted(old: SpecConn, path: PathId, len: usize, v0: SpecC
     &&& v0.v_pns_same(old)
     &&& gate_kept(old, v0, path, len)
     &&& no_room(v0, path) == no_room(old, path)
+    &&& gate_reads(old, v0, path)
+}
+
+/// What the gate reads beside the records of packet numbers and our connection IDs is as in `v`.
+pub open spec fn gate_reads(v: SpecConn, v2: SpecConn, path: PathId) -> bool {
+    v2.hs == v.hs && v2.live == v.live && owed_ch(v2, path) == owed_ch(v, path)
+}
+
+/// The PATH_CHALLENGEs of `path` not answered yet.
+pub open spec fn owed_ch(v: SpecConn, path: PathId) -> nat {
+    if v.v_has_path(path) {
+        v.paths.paths.path(path).responses.len()
+    } else {
+        0
+    }
 }
 
 /// The connection closed with `err`, the packet pipeline's error.
@@ -1269,6 +1293,7 @@ impl Connection {
         &&& c.recv(k).noted(o.recv(k), pn, o.now, elicits)
         &&& forall|j: PacketKind| j != k && !(j is Initial && k is Handshake) ==> #[trigger] c.recv(j) == o.recv(j)
         &&& k is Handshake ==> c.recv(PacketKind::Initial).received_pns() == o.recv(PacketKind::Initial).received_pns()
+        &&& k is Handshake ==> c.recv(PacketKind::Initial).holds_as(o.recv(PacketKind::Initial))
     }
 
     /// The packet's path could not be added.
@@ -1505,6 +1530,7 @@ impl Connection {
             c.lc == m.lc,
             c.pns_same(m),
             c.now == m.now,
+            c.issued_g@ == m.issued_g@,
             gate_kept(m.view_spec(), c.view_spec(), path, len),
             conn_marked(o.view_spec(), m.view_spec(), path, len, ps, err, took),
         ensures
@@ -1521,10 +1547,13 @@ impl Connection {
         c.lemma_rxq();
         if o.phase_spec() is Open && ps.len() > 0 {
             let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(o.view_spec(), path, len, v0)
-                && #[trigger] marks_from(v0, path, len, ps, n, v, m.view_spec(), err, took);
+                && #[trigger] marks_from(v0, path, len, ps, n, v, m.view_spec(), err, took) && err_new(o.view_spec(), m.view_spec(), ps, n, err, took);
             lemma_pns_chain(c.view_spec(), m.view_spec(), v);
             assert(packets_from(v0, path, len, ps, n, v, c.view_spec(), err));
             assert(marks_from(v0, path, len, ps, n, v, c.view_spec(), err, took));
+            assert(err_new(o.view_spec(), c.view_spec(), ps, n, err, took)) by {
+                super::bridge::lemma_bridge_refused_new();
+            }
         }
     }
 
@@ -1536,7 +1565,12 @@ impl Connection {
             s.pns_same(o),
             s.paths.has(path) == o.paths.has(path),
             gate_kept(o.view_spec(), s.view_spec(), path, len),
+            gate_reads(o.view_spec(), s.view_spec(), path),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),
+            s.live_i == o.live_i,
+            s.live_h == o.live_h,
+            s.complete == o.complete,
+            s.odcid_spec() == o.odcid_spec(),
             conn_marked(s.view_spec(), c.view_spec(), path, len, ps, err, took),
         ensures
             conn_marked(o.view_spec(), c.view_spec(), path, len, ps, err, took),
@@ -1550,9 +1584,12 @@ impl Connection {
         s.lemma_rxq();
         if o.phase_spec() is Open && ps.len() > 0 {
             let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(s.view_spec(), path, len, v0)
-                && #[trigger] marks_from(v0, path, len, ps, n, v, c.view_spec(), err, took);
+                && #[trigger] marks_from(v0, path, len, ps, n, v, c.view_spec(), err, took) && err_new(s.view_spec(), c.view_spec(), ps, n, err, took);
             lemma_pns_chain(v0, s.view_spec(), o.view_spec());
             assert(conn_counted(o.view_spec(), path, len, v0));
+            assert(err_new(o.view_spec(), c.view_spec(), ps, n, err, took)) by {
+                super::bridge::lemma_bridge_refused_new();
+            }
         }
     }
 
@@ -1564,6 +1601,7 @@ impl Connection {
             s.pns_same(o),
             s.paths.has(path) == o.paths.has(path),
             gate_kept(o.view_spec(), s.view_spec(), path, len),
+            gate_reads(o.view_spec(), s.view_spec(), path),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),
             conn_frames_judged(s.view_spec(), c.view_spec(), path, len, ps, err),
         ensures

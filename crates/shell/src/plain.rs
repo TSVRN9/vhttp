@@ -238,7 +238,7 @@ proof fn lemma_filled_plain(old: SpecServer, u: Unit, new: SpecServer, at: (int,
     }
 }
 
-/// The whole lives of a run keep the conjuncts of the master theorem that are proved.
+/// The whole lives of a run keep the conjuncts of the master theorem that `accounts_woven` has.
 #[verifier::spinoff_prover]
 pub proof fn lemma_whole_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
@@ -247,10 +247,12 @@ pub proof fn lemma_whole_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         accounts_proved(h, cfg, ls),
     ensures
         same_lives(ls, whole(run, units, ls)),
-        accounts_proved(h, cfg, whole(run, units, ls)),
+        accounts_woven(h, cfg, whole(run, units, ls)),
 {
     hide(server_ok_run);
     hide(accounts_proved);
+    hide(accounts_woven);
+    lemma_proved_woven(h, cfg, ls);
     lemma_plain_upto(h, cfg, run, units, units.len() as int);
     assert(all_plain(ls)) by {
         reveal(lives_are);

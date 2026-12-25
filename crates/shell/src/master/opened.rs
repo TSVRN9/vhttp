@@ -49,7 +49,7 @@ pub open spec fn issued_to(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>) -> bool {
 //# accordingly.
 /// `c` is an ID connection `l` drew for itself (`l.ids`), whether or not the client was told of it yet.
 pub open spec fn issued_id(h: Seq<Ev>, l: Life, c: Seq<u8>) -> bool {
-    exists|n: u64, o: int| l.ids.contains_key(n) && #[trigger] drawn_at(h, h.len() as int, Use::Id, c, l.ids[n].0, o)
+    exists|n: u64| #[trigger] l.ids.contains_key(n) && id_made_at(h, c, l.ids[n])
 }
 
 /// `c` is an ID of ours the client may still use after `a`: its first choice until the Initial keys go, and the others
@@ -230,9 +230,20 @@ pub open spec fn refused_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 //# The data required for detecting duplicates can be limited by
 //# maintaining a minimum packet number below which all packets are
 //# immediately dropped.
-/// Packet number `pn` of `k` lies below `MAX_ACK_RANGES` separate runs of opened ones, which `s` begins: a server need not
-/// remember whether it opened that one.
+/// After some of the acts `a` packet number `pn` of `k` lay below `MAX_ACK_RANGES` separate runs of opened ones: a server need not
+/// remember whether it opened that one. The minimum it keeps then stays, though packets that come later make one run of two.
 pub open spec fn forgotten(a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
+    exists|m: int| 0 <= m <= a.len() && #[trigger] below_runs(a.take(m), k, pn)
+}
+
+/// Packet `pn` of `k` was opened, and lay below `MAX_ACK_RANGES` runs then or later: a server may have let it go (§13.2.3), and owes no ACK
+/// of it any more. One opened after those runs had stood above it is owed its ACK like any other.
+pub open spec fn let_go(a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
+    exists|m: int| 0 <= m <= a.len() && #[trigger] below_runs(a.take(m), k, pn) && was_opened(a.take(m), k, pn)
+}
+
+/// ... which `s` begins, after `a`.
+pub open spec fn below_runs(a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
     exists|s: Seq<u64>| #[trigger] s.len() == quic::ack_track::MAX_ACK_RANGES && (forall|i: int, j: int|
         0 <= i < j < s.len() ==> #[trigger] s[i] < #[trigger] s[j]) && forall|i: int|
         0 <= i < s.len() ==> pn < #[trigger] s[i] && was_opened(a, k, s[i]) && !was_opened(a, k, (s[i] - 1) as u64)

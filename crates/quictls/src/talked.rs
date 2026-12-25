@@ -137,20 +137,54 @@ proof fn lemma_quiet_pipe(o: SpecH3Server, keys: Seq<Option<quic::aead::SpecKeyP
     lemma_talked_refl(o.emitted, o.heard);
 }
 
-/// `receive`'s refeed, once TLS completed on the datagram.
+/// `receive` up to the second round.
 #[verifier::spinoff_prover]
-proof fn lemma_quiet_refeed(s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, s2b: SpecQuicServer, s3: SpecQuicServer)
+proof fn lemma_quiet_round(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
-        h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh),
-        exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
-            qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb),
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        h3s_quiet(old.h3s, s2.h3s),
+{
+    lemma_quiet_pipe(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp,
+        s1.failed_lh);
+    lemma_quiet_conn(s1.h3s, s2.h3s);
+    lemma_quiet_trans(old.h3s, s1.h3s, s2.h3s);
+}
+
+/// The second round, of the packets held for the 1-RTT keys.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_again(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
     ensures
         h3s_quiet(s2.h3s, s3.h3s),
 {
-    lemma_quiet_pipe(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp,
-        s2b.failed_lh);
-    lemma_quiet_conn(s2b.h3s, s3.h3s);
-    lemma_quiet_trans(s2.h3s, s2b.h3s, s3.h3s);
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        lemma_quiet_pipe(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp,
+            s2b.failed_lh);
+        let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
+        lemma_quiet_conn(s2b.h3s, s3.h3s);
+        lemma_quiet_trans(s2.h3s, s2b.h3s, s3.h3s);
+    } else {
+        lemma_quiet_conn(s2.h3s, s3.h3s);
+    }
+}
+
+/// What `receive` does last.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_rest(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        h3s_quiet(s3.h3s, new.h3s),
+{
+    lemma_quiet_conn(s3.h3s, s3c.h3s);
+    lemma_quiet_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
+    lemma_quiet_trans(s3.h3s, s3c.h3s, new.h3s);
 }
 
 /// `receive`.
@@ -168,30 +202,11 @@ proof fn lemma_quiet_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now:
     }
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    lemma_quiet_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-}
-
-/// `receive`, by its intermediate states.
-#[verifier::spinoff_prover]
-proof fn lemma_quiet_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
-    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
-    requires
-        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
-    ensures
-        h3s_quiet(old.h3s, new.h3s),
-{
-    lemma_quiet_pipe(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp,
-        s1.failed_lh);
-    lemma_quiet_conn(s1.h3s, s2.h3s);
-    lemma_quiet_trans(old.h3s, s1.h3s, s2.h3s);
-    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
-        lemma_quiet_refeed(s2, d, path, now, r, s2b, s3);
-        lemma_quiet_trans(old.h3s, s2.h3s, s3.h3s);
-    }
-    lemma_quiet_conn(s3.h3s, s3c.h3s);
-    lemma_quiet_trans(old.h3s, s3.h3s, s3c.h3s);
-    lemma_quiet_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
-    lemma_quiet_trans(old.h3s, s3c.h3s, new.h3s);
+    lemma_quiet_round(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_quiet_again(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_quiet_rest(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_quiet_trans(old.h3s, s2.h3s, s3.h3s);
+    lemma_quiet_trans(old.h3s, s3.h3s, new.h3s);
 }
 
 /// `transmit`.

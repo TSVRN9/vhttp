@@ -87,6 +87,15 @@ pub open spec fn odcid_of(log: Seq<TlsCall>) -> Seq<u8> {
     log[0]->odcid
 }
 
+/// The Source Connection ID of the client's first packet, which its transport parameters name again (RFC 9000 §7.3).
+pub open spec fn scid_of(log: Seq<TlsCall>) -> Seq<u8> {
+    match log[1] {
+        TlsCall::Got { p, .. } => p.scid,
+        TlsCall::Bad { p, .. } => p.scid,
+        _ => Seq::empty(),
+    }
+}
+
 /// The handshake is complete: TLS's run over the calls so far ends there.
 pub open spec fn done_at(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>) -> bool {
     tls_fold(cfg, tp, log).0.phase is Complete
@@ -115,6 +124,68 @@ pub open spec fn gone(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, k
         PacketKind::Initial => exists|pn: u64| was_got(log, PacketKind::Handshake, pn),
         PacketKind::Handshake => done_at(cfg, tp, log),
         PacketKind::OneRtt => false,
+    }
+}
+
+/// The Handshake packets of the log are all of the last datagram taken up: each packet entered after one was seen no later than it.
+#[verifier::opaque]
+pub open spec fn hs_last(log: Seq<TlsCall>) -> bool {
+    forall|i: int, j: int| #![trigger log[i], log[j]] 0 <= i < j < log.len() && is_hs(log[i]) ==> seen_by(log[j], i as nat)
+}
+
+pub open spec fn is_hs(e: TlsCall) -> bool {
+    e matches TlsCall::Got { p, .. } && p.kind is Handshake
+}
+
+/// The datagram of the packet `e`, if it is one, was taken up when the log had `n` entries or fewer.
+pub open spec fn seen_by(e: TlsCall, n: nat) -> bool {
+    &&& e matches TlsCall::Got { seen, .. } ==> seen <= n
+    &&& e matches TlsCall::Bad { seen, .. } ==> seen <= n
+}
+
+/// The keys of `k` are in use after `log`. The Initial ones are also when the connection is over (`shut`) and the Handshake packet that
+/// discards them is of the last datagram taken up: it is the packet that ended the connection, and quic keeps them for the close
+/// (row mm-initial-close).
+pub open spec fn in_use(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, k: PacketKind, shut: bool) -> bool {
+    !gone(cfg, tp, log, k) || (k is Initial && shut && hs_last(log))
+}
+
+/// An entry that is no packet's.
+pub proof fn lemma_hs_push(a: Seq<TlsCall>, e: TlsCall)
+    requires
+        hs_last(a),
+        !(e is Got) && !(e is Bad),
+    ensures
+        hs_last(a.push(e)),
+{
+    reveal(hs_last);
+    let b = a.push(e);
+    assert forall|i: int, j: int| #![trigger b[i], b[j]] 0 <= i < j < b.len() && is_hs(b[i]) implies seen_by(b[j], i as nat) by {
+        assert(b[i] == a[i]);
+        if j < a.len() {
+            assert(b[j] == a[j]);
+        }
+    }
+}
+
+/// With no Handshake packet in `a`, those of `b` after it are of the datagram taken up then.
+pub proof fn lemma_hs_fresh(a: Seq<TlsCall>, b: Seq<TlsCall>)
+    requires
+        forall|pn: u64| !#[trigger] was_got(a, PacketKind::Handshake, pn),
+        log_ext(a, b),
+        forall|i: int| a.len() <= i < b.len() ==> seen_by(#[trigger] b[i], a.len()),
+    ensures
+        hs_last(b),
+{
+    reveal(hs_last);
+    reveal(log_ext);
+    reveal(was_got);
+    assert forall|i: int, j: int| #![trigger b[i], b[j]] 0 <= i < j < b.len() && is_hs(b[i]) implies seen_by(b[j], i as nat) by {
+        if i < a.len() {
+            assert(b[i] == a[i]);
+            assert(got_is(a[i], PacketKind::Handshake, b[i]->Got_p.pn));
+            assert(was_got(a, PacketKind::Handshake, b[i]->Got_p.pn));
+        }
     }
 }
 

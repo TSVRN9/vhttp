@@ -46,7 +46,7 @@ pub open spec fn first_held(q: SpecQuicServer, x: Seq<u8>) -> bool {
 /// `x` is the client's own first connection ID, and no Handshake packet was taken unless as the last of all: the connection keeps
 /// the ID while its record holds no Handshake packet, and one whose processing ended the connection is not in it.
 pub open spec fn first_kept(q: SpecQuicServer, x: Seq<u8>) -> bool {
-    x == odcid_of(q.log) && crate::api_spec::qs_link::hs_last(got_pkts(q.log))
+    x == odcid_of(q.log) && crate::api_spec::qs_link::hs_final(got_pkts(q.log))
 }
 
 /// `x` is an ID of the connection's: a draw of its, whose sequence number fits its field, or the client's first while that is kept.

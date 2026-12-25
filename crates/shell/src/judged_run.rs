@@ -6,7 +6,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::acked_run::{all_named, named};
 use crate::exact::*;
-use crate::judged::*;
+use crate::decided::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
@@ -885,7 +885,7 @@ pub proof fn lemma_decided_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
-        accounts_proved(h, cfg, whole(run, units, ls)),
+        accounts_woven(h, cfg, whole(run, units, ls)),
     ensures
         forall|j: int| 0 <= j < ls.len() ==> decided_once(h, #[trigger] whole(run, units, ls)[j]),
 {

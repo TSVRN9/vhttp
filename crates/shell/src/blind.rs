@@ -1,4 +1,4 @@
-//! The conjuncts of the master theorem that are proved (`master::accounts_proved`) read nothing of loss recovery's acts: lives that keep
+//! The conjuncts of the master theorem that are proved (`master::accounts_woven`) read nothing of loss recovery's acts: lives that keep
 //! them keep them with those acts put in (`strip::same_lives`). One lemma a conjunct.
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -316,14 +316,14 @@ proof fn lemma_blind_wire(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_blind_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+proof fn lemma_blind_wired(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
-        dgrams_sealed(h, cfg, l),
+        dgrams_wired(h, cfg, l),
     ensures
-        dgrams_sealed(h, cfg, m),
+        dgrams_wired(h, cfg, m),
 {
-    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, ps, gens } ==> wired_ok(
         h,
         cfg,
         m,
@@ -335,7 +335,7 @@ proof fn lemma_blind_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
         if let Act::Sent { at, ps, gens } = m.acts[i] {
             let n = lemma_same_at(h, cfg, l, m, i);
             assert(l.acts[n] == m.acts[i]);
-            assert(sealed_ok(h, cfg, l, l.acts.take(n), at, ps, gens));
+            assert(wired_ok(h, cfg, l, l.acts.take(n), at, ps, gens));
             assert(l.odcid == m.odcid) by {
                 reveal(same_life);
             }
@@ -787,6 +787,40 @@ proof fn lemma_blind_first(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<L
             }
         }
         lemma_blind_retry_apart(h, cfg, ls, ms, at);
+        lemma_blind_once(h, ls, ms, at);
+    }
+}
+
+/// What the turn of a Retry gives elsewhere.
+#[verifier::spinoff_prover]
+proof fn lemma_blind_once(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, at: int)
+    requires
+        same_lives(ls, ms),
+        retry_once(h, ls, at),
+    ensures
+        retry_once(h, ms, at),
+{
+    reveal(retry_once);
+    reveal(same_lives);
+    assert forall|c: Seq<u8>| #[trigger] retry_gives(h, at, c) implies {
+        &&& forall|b: int| 0 < b < at && tick_of(h, b) == tick_of(h, at) && h[b] is Sent && !sent_by_life(ms, b) ==> !#[trigger] retry_gives(h, b, c)
+        &&& forall|j: int| 0 <= j < ms.len() && tick_of(h, born(#[trigger] ms[j])) == tick_of(h, at) ==> !issued_id(h, ms[j], c)
+    } by {
+        assert forall|b: int| 0 < b < at && tick_of(h, b) == tick_of(h, at) && h[b] is Sent && !sent_by_life(ms, b) implies !#[trigger] retry_gives(h, b, c) by {
+            lemma_blind_by_life(ls, ms, b);
+        }
+        assert forall|j: int| 0 <= j < ms.len() && tick_of(h, born(#[trigger] ms[j])) == tick_of(h, at) implies !issued_id(h, ms[j], c) by {
+            let (l, m) = (ls[j], ms[j]);
+            assert(same_life(l, m));
+            lemma_blind_ends(h, l, m);
+            assert(l.ids == m.ids) by {
+                reveal(same_life);
+            }
+            if l.acts.len() == 0 {
+                assert(l.acts =~= m.acts);
+            }
+            assert(!issued_id(h, l, c));
+        }
     }
 }
 
@@ -1181,14 +1215,14 @@ proof fn lemma_blind_speaks(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     }
 }
 
-/// `accounts_proved` holds of the lives with loss recovery's acts if it does without them.
+/// `accounts_woven` holds of the lives with loss recovery's acts if it does without them.
 #[verifier::spinoff_prover]
 pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
     requires
         same_lives(ls, ms),
-        accounts_proved(h, cfg, ls),
+        accounts_woven(h, cfg, ls),
     ensures
-        accounts_proved(h, cfg, ms),
+        accounts_woven(h, cfg, ms),
 {
     assert(ls.len() == ms.len() && forall|j: int| 0 <= j < ls.len() ==> same_life(#[trigger] ls[j], ms[j])) by {
         reveal(same_lives);
@@ -1212,9 +1246,9 @@ pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
             lemma_blind_params(h, cfg, l, m);
         }
     }
-    assert forall|j: int| 0 <= j < ms.len() implies dgrams_sealed(h, cfg, #[trigger] ms[j]) by {
-        assert(dgrams_sealed(h, cfg, ls[j]));
-        lemma_blind_sealed(h, cfg, ls[j], ms[j]);
+    assert forall|j: int| 0 <= j < ms.len() implies dgrams_wired(h, cfg, #[trigger] ms[j]) by {
+        assert(dgrams_wired(h, cfg, ls[j]));
+        lemma_blind_wired(h, cfg, ls[j], ms[j]);
     }
     assert forall|j: int| 0 <= j < ms.len() implies room_kept(h, #[trigger] ms[j]) by {
         assert(room_kept(h, ls[j]));

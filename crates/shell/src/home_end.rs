@@ -12,7 +12,7 @@ use crate::home_lasting::*;
 use crate::home_rtt::*;
 use crate::home_run::*;
 use crate::home_unit::*;
-use crate::judged::*;
+use crate::decided::*;
 use crate::judged_run::*;
 use crate::late::had_pto;
 use crate::lives::*;
@@ -702,8 +702,8 @@ proof fn lemma_stayed_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
         same_lives(ls, whole(run, units, ls)),
-        accounts_proved(h, cfg, ls),
-        accounts_proved(h, cfg, whole(run, units, ls)),
+        accounts_woven(h, cfg, ls),
+        accounts_woven(h, cfg, whole(run, units, ls)),
         0 <= j < ls.len(),
         one_address(h, whole(run, units, ls)[j], x),
     ensures
@@ -756,8 +756,8 @@ proof fn lemma_right_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
         same_lives(ls, whole(run, units, ls)),
-        accounts_proved(h, cfg, ls),
-        accounts_proved(h, cfg, whole(run, units, ls)),
+        accounts_woven(h, cfg, ls),
+        accounts_woven(h, cfg, whole(run, units, ls)),
         0 <= j < ls.len(),
         one_address(h, whole(run, units, ls)[j], x),
     ensures
@@ -775,7 +775,7 @@ proof fn lemma_right_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 proof fn lemma_timed_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
     requires
-        accounts_proved(h, cfg, ls),
+        accounts_woven(h, cfg, ls),
         0 <= j < ls.len(),
     ensures
         life_timed(h, ls[j]),
@@ -834,8 +834,8 @@ proof fn lemma_let_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
         same_lives(ls, whole(run, units, ls)),
-        accounts_proved(h, cfg, ls),
-        accounts_proved(h, cfg, whole(run, units, ls)),
+        accounts_woven(h, cfg, ls),
+        accounts_woven(h, cfg, whole(run, units, ls)),
         0 <= j < ls.len(),
         one_address(h, whole(run, units, ls)[j], x),
     ensures
@@ -885,8 +885,8 @@ proof fn lemma_let_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
         same_lives(ls, whole(run, units, ls)),
-        accounts_proved(h, cfg, ls),
-        accounts_proved(h, cfg, whole(run, units, ls)),
+        accounts_woven(h, cfg, ls),
+        accounts_woven(h, cfg, whole(run, units, ls)),
         0 <= j < ls.len(),
         one_address(h, whole(run, units, ls)[j], x),
     ensures
@@ -909,8 +909,8 @@ proof fn lemma_grows_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
         same_lives(ls, whole(run, units, ls)),
-        accounts_proved(h, cfg, ls),
-        accounts_proved(h, cfg, whole(run, units, ls)),
+        accounts_woven(h, cfg, ls),
+        accounts_woven(h, cfg, whole(run, units, ls)),
         0 <= j < ls.len(),
         one_address(h, whole(run, units, ls)[j], x),
     ensures
@@ -933,7 +933,7 @@ proof fn lemma_grows_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 proof fn lemma_rise_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
     requires
-        accounts_proved(h, cfg, ls),
+        accounts_woven(h, cfg, ls),
         0 <= j < ls.len(),
     ensures
         apart_all(pkts(h, ls[j].acts)),
@@ -950,8 +950,8 @@ pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
         same_lives(ls, whole(run, units, ls)),
-        accounts_proved(h, cfg, ls),
-        accounts_proved(h, cfg, whole(run, units, ls)),
+        accounts_woven(h, cfg, ls),
+        accounts_woven(h, cfg, whole(run, units, ls)),
     ensures
         recovery_proved(h, cfg, whole(run, units, ls)),
 {

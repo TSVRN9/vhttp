@@ -7,7 +7,7 @@ use vstd::prelude::*;
 use crate::home::*;
 use crate::home_ack::*;
 use crate::home_pto::*;
-use crate::judged::*;
+use crate::decided::*;
 use crate::master::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::theorem::*;

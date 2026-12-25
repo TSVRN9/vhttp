@@ -169,8 +169,11 @@ pub proof fn lemma_pipe_step(
         // RFC 9001 §4.9.1: without Handshake keys, no Handshake packet is processed.
         keys.len() == 3 && keys[1] is None ==> quiet_kept(c2, c0),
         ev_load(c2) <= ev_load(c0) + d.len(),
+        c2.v_client_scid_spec() == c0.v_client_scid_spec(),
 {
     hide(rfc_open_datagram_kp);
+    lemma_unfold_v_client_scid_spec(c2);
+    lemma_unfold_v_client_scid_spec(c0);
     let ks = rx_keys(keys, c0.v_live(PacketKind::OneRtt));
     let rx = rx_of_kp(c0, keys, kp, f, nn, d, now).0;
     let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2);
@@ -214,8 +217,11 @@ pub proof fn lemma_refeed_pipe(
         tp_kept(n, c),
         ev_load(n) <= ev_load(c) + d.len(),
         conn_rec_kept(c, n),
+        n.v_client_scid_spec() == c.v_client_scid_spec(),
 {
     hide(rfc_open_datagram_kp);
+    lemma_unfold_v_client_scid_spec(n);
+    lemma_unfold_v_client_scid_spec(c);
     reveal(conn_rec_kept);
     lemma_kept_g_refl(c, dgram_g(d));
     let k1 = seq![None, None, keys[2]];
@@ -334,6 +340,7 @@ pub proof fn lemma_core_kept_g(v0: SpecQuicServer, v1: SpecQuicServer, g: nat)
         v1.h3s.conn.v_crypto_kept_g(v0.h3s.conn, g),
         tp_base(v1.h3s.conn, v0.h3s.conn),
         done_kept(v1.h3s.conn, v0.h3s.conn),
+        v1.h3s.conn.v_client_scid_spec() == v0.h3s.conn.v_client_scid_spec(),
         spec_rank(v0.tls.hs.phase) > 1 ==> quiet_kept(v1.h3s.conn, v0.h3s.conn),
     ensures
         qsg_core_ok(v1),

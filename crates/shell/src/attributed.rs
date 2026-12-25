@@ -32,7 +32,7 @@ use quic::route::{ConnId, SpecRoute};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_acts::{got_pkts, lemma_got_push};
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_link::hs_last;
+use quictls::api_spec::qs_link::hs_final;
 use quictls::api_spec::qs_view::SpecQuicServer;
 #[cfg(verus_keep_ghost)]
 use quictls::drawn::{draws_of, first_kept, own_id};
@@ -63,10 +63,10 @@ proof fn lemma_act_in(h: Seq<Ev>, a: Seq<Act>, i: int) -> (k: int)
     }
 }
 
-/// `hs_last` of the packets, said of the acts.
+/// `hs_final` of the packets, said of the acts.
 proof fn lemma_hs_acts(h: Seq<Ev>, a: Seq<Act>)
     requires
-        hs_last(got_pkts(raw(h, a))),
+        hs_final(got_pkts(raw(h, a))),
     ensures
         hs_ends(a),
     decreases a.len(),

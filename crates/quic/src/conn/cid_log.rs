@@ -592,19 +592,19 @@ pub open spec fn cids_same(o: SpecConn, n: SpecConn) -> bool {
 /// server's slots). Not `on_timeout`'s nor `poll_transmit`'s, whose grounds are others (`v_timed_out`, `conn_tx_ended`).
 pub open spec fn cids_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& cids_same(o, n)
-    &&& super::conn_close_kept(o, n)
+    &&& super::conn_why_kept(o, n)
     &&& super::conn_rx_ended(o, n)
 }
 
 /// N9's step for a run of connection calls with no poll among them: N9's fields kept, or the CIDs issued grown by
 /// `ks`'s only (`conn_issued_by`), and the recorded close kept. Transitive (`lemma_cids_by_trans`); the clause the glue's relations carry.
 pub open spec fn conn_cids_by(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> bool {
-    cids_kept(o, n) || conn_issued_by(o, n, ks) && super::conn_close_kept(o, n) && super::conn_rx_ended(o, n)
+    cids_kept(o, n) || conn_issued_by(o, n, ks) && super::conn_why_kept(o, n) && super::conn_rx_ended(o, n)
 }
 
 /// `conn_cids_by` less the ground of a silent close: what a call that `on_timeout` or `poll_transmit` may end keeps too.
 pub open spec fn conn_cids_ran(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> bool {
-    &&& super::conn_close_kept(o, n)
+    &&& super::conn_why_kept(o, n)
     &&& conn_issued_by(o, n, ks) || cids_same(o, n)
 }
 
@@ -874,6 +874,16 @@ impl Connection {
         reveal(parts::wf_parts);
         reveal(parts::wf_cidq);
         self.local_cids.lemma_wf();
+        assert(crate::api_spec::refusals::recs_plain(self.view_spec())) by {
+            reveal(crate::api_spec::refusals::recs_plain);
+            super::bridge::lemma_bridge_recv();
+            super::bridge::lemma_bridge_phase_spec();
+            assert forall|k: PacketKind| crate::api_spec::refusals::in_use(self.view_spec(), k) && self.phase_spec() is Open implies
+                crate::api_spec::refusals::rec_plain(#[trigger] self.view_spec().v_recv(k)) by {
+                assert(self.view_spec().v_recv(k) == self.recv(k));
+                crate::api_spec::refusals::lemma_plain(self.recv(k));
+            }
+        }
     }
 
     /// `wf` gives N9's view invariant.

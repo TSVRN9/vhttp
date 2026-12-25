@@ -10,7 +10,7 @@ use crate::home_ack::*;
 use crate::home_pto::*;
 use crate::home_rtt::*;
 use crate::home_run::*;
-use crate::judged::*;
+use crate::decided::*;
 use crate::judged_run::*;
 use crate::late::{had_pto, slack};
 use crate::live_rx::*;

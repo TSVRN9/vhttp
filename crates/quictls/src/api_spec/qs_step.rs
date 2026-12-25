@@ -128,6 +128,8 @@ pub open spec fn receive_step(
     &&& acts_ok(new.tls.cfg, new.tls.tp, new.log)
     // TLS is where the calls logged bring it, RFC 8446's server run, and answered what they give.
     &&& ran_ok(new.log, new.tls)
+    // While it is open, nothing received must have ended it.
+    &&& super::tls_broke::unbroken(new)
     &&& log_by(old.log, new.log, Some(d), r.tls)
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
@@ -155,6 +157,8 @@ pub open spec fn transmit_step(
     &&& v_tls_sent(new)
     // RFC 9001 §5.3, §6.1: the bytes are the packets logged, under the keys the log gives their level and generation.
     &&& super::qs_sealed::tx_sealed(old, now, new, r is Some, out)
+    // RFC 9001 §6.1: when our own key update may begin.
+    &&& super::qs_sealed::tx_turned(old, now, new, r is Some)
     // RFC 9000 §4.1, §4.6: all it has sent is within the credit the client gave, by the packets and the ClientHello in its log.
     &&& log_credit(new.tls.cfg, new.tls.tp, new.log, new.v_conn_spec().v_out_log())
     // RFC 9000 §5.1.1: the connection IDs it has issued are numbered in order.
@@ -317,6 +321,8 @@ pub open spec fn accepted_ok(
     &&& res matches Some(q) ==> tls_accepted(q.tls, r.tls)
     // TLS is where the calls logged bring it (RFC 8446's server run).
     &&& res matches Some(q) ==> ran_ok(q.log, q.tls)
+    // While it is open, nothing received must have ended it.
+    &&& res matches Some(q) ==> super::tls_broke::unbroken(q)
     // The packets the connection processed are those of its log.
     &&& res matches Some(q) ==> crate::api_spec::qs_link::rx_pkts(q.v_conn_spec()) == got_pkts(q.log)
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
@@ -478,6 +484,8 @@ pub open spec fn pump_step(
     &&& acts_ok(new.tls.cfg, new.tls.tp, new.log)
     // TLS is where the calls logged bring it, RFC 8446's server run, and answered what they give.
     &&& ran_ok(new.log, new.tls)
+    // While it is open, nothing received must have ended it.
+    &&& super::tls_broke::unbroken(new)
     &&& log_by(old.log, new.log, stashed(old), r.tls)
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)

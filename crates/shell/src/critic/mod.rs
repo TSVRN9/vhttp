@@ -12,6 +12,7 @@ pub mod busy;
 pub mod caused;
 pub mod clauses;
 pub mod closed;
+pub mod closes;
 pub mod conns;
 pub mod cost;
 pub mod decided;
@@ -46,6 +47,7 @@ pub mod owed;
 pub mod sourced;
 pub mod spoken;
 pub mod retry;
+pub mod retried;
 pub mod retry_run;
 pub mod rtt;
 pub mod runs;
@@ -53,6 +55,7 @@ pub mod settled;
 pub mod silent;
 pub mod stuck;
 pub mod timers;
+pub mod used;
 
 #[cfg(verus_keep_ghost)]
 use crate::compose::explained;

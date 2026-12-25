@@ -10,7 +10,7 @@ use crate::home_ack::*;
 use crate::home_cc::*;
 use crate::home_run::{home_slot, hushed};
 use crate::home_run::lemma_heard_home;
-use crate::judged::*;
+use crate::decided::*;
 use crate::judged_run::*;
 use crate::master::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};

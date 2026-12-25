@@ -494,6 +494,22 @@ proof fn lemma_tx_kept(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Op
     lemma_grown_via(old.kp, m.kp, new.kp);
 }
 
+/// `transmit` calls no TLS and takes no packet.
+#[verifier::spinoff_prover]
+pub proof fn lemma_tx_log(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+    ensures
+        new.log == old.log,
+        new.tls == old.tls,
+{
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    crate::qsg::kp::lemma_aead_close_kept(i, m, now);
+    reveal(qs_tx_kp);
+}
+
 /// `transmit`: our key update when due, then the datagram's seals.
 #[verifier::spinoff_prover]
 proof fn lemma_transmit_carried(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)

@@ -20,7 +20,7 @@ use crate::home_run::*;
 use crate::home_unit::*;
 use crate::home_tally::{lemma_spaces, lemma_tally_upto, spaces_told, tally_at, tally_slot};
 use crate::late::given_too;
-use crate::judged::{agrees, all_judged, sent_by};
+use crate::decided::{agrees, all_judged, sent_by};
 use crate::judged_run::*;
 use crate::master::*;
 use crate::recs::*;

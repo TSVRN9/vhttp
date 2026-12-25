@@ -10,7 +10,7 @@ use crate::heard::*;
 use crate::heard_step::act_of;
 use crate::home::*;
 use crate::home_ack::*;
-use crate::judged::{agrees, all_judged, sent_by};
+use crate::decided::{agrees, all_judged, sent_by};
 use crate::judged_run::*;
 use crate::master::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};

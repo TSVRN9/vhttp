@@ -7,7 +7,7 @@ use vstd::prelude::*;
 use crate::doomed::*;
 use crate::fated::*;
 use crate::home_ack::lemma_opened_tops;
-use crate::judged::*;
+use crate::decided::*;
 use crate::late::*;
 use crate::master::*;
 use crate::strip::is_rec;

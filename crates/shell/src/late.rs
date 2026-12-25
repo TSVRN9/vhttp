@@ -5,7 +5,7 @@ use vstd::prelude::*;
 
 use crate::home::{lemma_mute_add, mute_act};
 use crate::home_ack::{flew_as, lemma_pkt_flown};
-use crate::judged::*;
+use crate::decided::*;
 use crate::master::*;
 use crate::recs::{flights, recorded, tied, Flown};
 use crate::ruling::*;

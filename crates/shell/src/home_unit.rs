@@ -17,7 +17,7 @@ use crate::home::*;
 use crate::home_ack::*;
 use crate::home_log::*;
 use crate::home_run::*;
-use crate::judged::{agrees, all_judged, sent_by};
+use crate::decided::{agrees, all_judged, sent_by};
 use crate::judged_run::*;
 use crate::master::*;
 use crate::recs::*;

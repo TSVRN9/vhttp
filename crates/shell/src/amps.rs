@@ -49,6 +49,8 @@ use quictls::api_spec::qs_late::late;
 use quictls::api_spec::qs_link::rx_pkts;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::*;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_view::qs_paths;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::tp_for;
@@ -213,16 +215,15 @@ pub open spec fn path_counts(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Se
     recv_sum(t) <= recv_by(h, o, j, n, to) && bytes_to(h, a, to) <= sent_sum(t)
 }
 
-/// If `x` is a Handshake packet, one came from its path's address. (A path with no address is not the connection's.)
+/// If `x` is a Handshake packet, one came from its path's address.
 pub open spec fn rx_at(h: Seq<Ev>, a: Seq<Act>, x: RxPkt, m: Map<PathId, Addr>) -> bool {
-    x.p.kind is Handshake && m.contains_key(x.path) ==> hs_from(h, a, m[x.path])
+    x.p.kind is Handshake ==> m.contains_key(x.path) && hs_from(h, a, m[x.path])
 }
 
 /// Event `e` of path `p`: a validation is by a packet processed, a challenge went to the path's address.
 pub open spec fn ev_at(h: Seq<Ev>, a: Seq<Act>, l: Seq<RxPkt>, p: PathId, e: AmpEv, m: Map<PathId, Addr>) -> bool {
     match e {
         AmpEv::Asked { data, .. } => m.contains_key(p) && asked_to(h, a, data@, m[p]),
-        AmpEv::Validated => m.contains_key(p) ==> hs_from(h, a, m[p]),
         _ => backed(l, p, e),
     }
 }
@@ -245,9 +246,10 @@ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     &&& rx_told(q) && bare(frames_in(h, a)) == plain_frames(rx_pkts(c))
     &&& no_drop(a)
     &&& addrs_apart(m)
-    &&& forall|p: PathId| #[trigger] c.paths.paths.has(p) ==> m.contains_key(p)
+    &&& forall|p: PathId| #[trigger] c.paths.paths.ever(p) ==> m.contains_key(p)
     &&& stash_path(q) matches Some(p) ==> m.contains_key(p)
     &&& forall|p: PathId| #[trigger] m.contains_key(p) ==> path_counts(h, o, j, n, a, tr(c.paths.paths, p), m[p])
+    &&& forall|k: int| 0 <= k < c.rx_log.len() ==> rx_at(h, a, #[trigger] c.rx_log[k], m)
     &&& forall|p: PathId, i: int| 0 <= i < tr(c.paths.paths, p).len() ==> ev_at(h, a, c.rx_log, p, #[trigger] tr(c.paths.paths, p)[i], m)
     &&& forall|to: Addr| addr_free(m, to) ==> #[trigger] bytes_to(h, a, to) == 0
 }
@@ -271,10 +273,8 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
         acts_fed(h, a, a2, q, q2, m2),
         addrs_grew(m, m2),
         addrs_apart(m2),
-        path matches Some(p) ==> m2.contains_key(p) ==> recv_by(h, o, j, n, m2[p]) + len <= recv_by(h, o2, j, n2, m2[p]),
-        path matches Some(p) ==> q2.h3s.conn.paths.paths.has(p) ==> m2.contains_key(p),
-        forall|p: PathId| m2.contains_key(p) && !m.contains_key(p) ==> #[trigger] q2.h3s.conn.paths.paths.has(p),
-        stash_path(q2) matches Some(p) ==> m2.contains_key(p),
+        path matches Some(p) ==> m2.contains_key(p) && recv_by(h, o, j, n, m2[p]) + len <= recv_by(h, o2, j, n2, m2[p]),
+        stash_path(q2) is None || stash_path(q2) == stash_path(q) || stash_path(q2) == path,
     ensures
         amp_told(h, o2, j, n2, a2, q2, m2),
 {
@@ -292,7 +292,6 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
         lemma_recv_more(h, o, o2, j, n, n2, m2[p]);
         lemma_sent_grew(tr(x, p), tr(y, p));
         if !m.contains_key(p) {
-            assert(y.has(p) && !x.has(p));
             assert(!x.ever(p));
             assert(recv_sum(tr(x, p)) == 0);
             assert(addr_free(m, m2[p])) by {
@@ -303,6 +302,13 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
             assert(bytes_to(h, a, m2[p]) == 0);
         }
     }
+    assert forall|k: int| 0 <= k < c2.rx_log.len() implies rx_at(h, a2, #[trigger] c2.rx_log[k], m2) by {
+        if k < c.rx_log.len() {
+            assert(c2.rx_log.take(c.rx_log.len() as int)[k] == c.rx_log[k]);
+            assert(rx_at(h, a, c.rx_log[k], m));
+            lemma_more_acts(h, a, a2, m[c.rx_log[k].path]);
+        }
+    }
     assert forall|p: PathId, i: int| 0 <= i < tr(y, p).len() implies ev_at(h, a2, c2.rx_log, p, #[trigger] tr(y, p)[i], m2) by {
         assert(tr_grew(tr(x, p), tr(y, p)));
         if i < tr(x, p).len() {
@@ -310,27 +316,11 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
             assert(ev_at(h, a, c.rx_log, p, tr(x, p)[i], m));
             if tr(x, p)[i] is Asked {
                 lemma_more_acts(h, a, a2, m[p]);
-            } else if tr(x, p)[i] is Validated {
-                assert(x.ever(p));
-                if m2.contains_key(p) {
-                    assert(m.contains_key(p)) by {
-                        assert(!m.contains_key(p) ==> y.has(p) && !x.has(p));
-                    }
-                    lemma_more_acts(h, a, a2, m[p]);
-                }
             } else {
                 lemma_backed_more(c.rx_log, c2.rx_log, p, tr(x, p)[i]);
             }
         } else {
-            let e = tr(y, p)[i];
-            let l = c2.rx_log.skip(c.rx_log.len() as int);
-            assert(!of_send(e) && backed(l, p, e));
-            if e is Validated {
-                let k = choose|k: int| 0 <= k < l.len() && #[trigger] hs_on(l[k], p);
-                assert(rx_at(h, a2, c2.rx_log[k + c.rx_log.len()], m2));
-            } else {
-                lemma_backed_skip(c2.rx_log, c.rx_log.len() as int, p, e);
-            }
+            assert(!of_send(tr(y, p)[i]));
         }
     }
     assert forall|to: Addr| addr_free(m2, to) implies #[trigger] bytes_to(h, a2, to) == 0 by {
@@ -380,11 +370,13 @@ pub proof fn lemma_path_valid(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: S
     let (t, l) = (tr(c.paths.paths, p), c.rx_log);
     let i = lemma_valid_at(t);
     assert(ev_at(h, a, l, p, t[i], m));
+    assert(backed(l, p, t[i]));
     if t[i] is Validated {
+        let k = choose|k: int| 0 <= k < l.len() && #[trigger] hs_on(l[k], p);
+        assert(rx_at(h, a, l[k], m));
         let i = choose|i: int| 0 <= i < a.len() && is_hs_from(h, #[trigger] a[i], m[p]);
         assert(a[i] is Opened);
     } else {
-        assert(backed(l, p, t[i]));
         let d = t[i]->Answered_0;
         assert(t2[i] == t[i]);
         let e = lemma_answer_asked(t2, i);
@@ -496,11 +488,15 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     assert(a.is_prefix_of(b)) by {
         assert(b.take(a.len() as int) =~= a);
     }
+    assert forall|k: int| 0 <= k < c2.rx_log.len() implies rx_at(h, b, #[trigger] c2.rx_log[k], m) by {
+        assert(rx_at(h, a, c.rx_log[k], m));
+        lemma_more_acts(h, a, b, m[c.rx_log[k].path]);
+    }
     assert forall|r: PathId, i: int| 0 <= i < tr(z, r).len() implies ev_at(h, b, c2.rx_log, r, #[trigger] tr(z, r)[i], m) by {
         if r != p || i < tr(y, r).len() {
             assert(tr(z, r)[i] == tr(y, r)[i]);
             assert(ev_at(h, a, c.rx_log, r, tr(y, r)[i], m));
-            if tr(y, r)[i] is Asked || tr(y, r)[i] is Validated {
+            if tr(y, r)[i] is Asked {
                 lemma_more_acts(h, a, b, m[r]);
             }
         } else if tr(z, r)[i] is Asked {
@@ -570,9 +566,6 @@ proof fn lemma_quiet_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int,
         reveal(amp_told);
     }
     assert(addrs_apart(m)) by {
-        reveal(amp_told);
-    }
-    assert(stash_path(q2) matches Some(p) ==> m.contains_key(p)) by {
         reveal(amp_told);
     }
     lemma_fed_on(h, o, o2, j, n, n2, a, a2, q, q2, m, m, None, 0);
@@ -678,8 +671,9 @@ proof fn lemma_heard_acts_fed(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain
         no_drop(l.acts),
         told_by(h, chains, l2, q2.log),
         ({
-            ||| path matches Some(p) && (m2.contains_key(p) ==> m2[p] == ev_peer(h[at]))
+            ||| path matches Some(p) && m2.contains_key(p) && m2[p] == ev_peer(h[at])
             ||| late(q.tls.cfg, q.tls.tp, log, q2.log)
+            ||| q2.h3s.conn.rx_log.len() == q.h3s.conn.rx_log.len()
         }),
     ensures
         acts_fed(h, l.acts, l2.acts, q, q2, m2),
@@ -716,7 +710,7 @@ proof fn lemma_heard_acts_fed(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain
             reveal(late);
             let i = lemma_got_act(q2.log, log.len() as int, q2.log.len() as int, at, r, k0, e);
             assert(b[a.len() + i] == xs[i]);
-            assert(m2.contains_key(y[k].path) ==> is_hs_from(h, b[a.len() + i], m2[y[k].path]));
+            assert(is_hs_from(h, b[a.len() + i], m2[y[k].path]));
         }
     }
 }
@@ -1019,16 +1013,14 @@ proof fn lemma_heard_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         old.slots[c].q.log.is_prefix_of(new.slots[c].q.log),
         addrs_grew(old.slots[c].addrs, new.slots[c].addrs),
         addrs_apart(new.slots[c].addrs),
-        path matches Some(p) ==> new.slots[c].addrs.contains_key(p) ==> len == 0 || old.hist.len() < new.hist.len() && (
-        h[old.hist.len() as int] matches Ev::Recv { from, bytes, .. } && from == new.slots[c].addrs[p] && bytes.len() == len),
-        // the path has an address iff it is the connection's
-        path matches Some(p) ==> new.slots[c].q.h3s.conn.paths.paths.has(p) ==> new.slots[c].addrs.contains_key(p),
-        forall|p: PathId| new.slots[c].addrs.contains_key(p) && !old.slots[c].addrs.contains_key(p) ==> #[trigger] new.slots[c].q.h3s.conn.paths.paths.has(p),
+        path matches Some(p) ==> new.slots[c].addrs.contains_key(p) && (len == 0 || old.hist.len() < new.hist.len() && (
+        h[old.hist.len() as int] matches Ev::Recv { from, bytes, .. } && from == new.slots[c].addrs[p] && bytes.len() == len)),
         ({
-            ||| path matches Some(p) && (new.slots[c].addrs.contains_key(p) ==> new.slots[c].addrs[p] == ev_peer(h[at]))
+            ||| path matches Some(p) && new.slots[c].addrs[p] == ev_peer(h[at])
             ||| late(old.slots[c].q.tls.cfg, old.slots[c].q.tls.tp, old.slots[c].q.log, new.slots[c].q.log)
+            ||| new.slots[c].q.h3s.conn.rx_log.len() == old.slots[c].q.h3s.conn.rx_log.len()
         }),
-        stash_path(new.slots[c].q) matches Some(p) ==> new.slots[c].addrs.contains_key(p),
+        stash_path(new.slots[c].q) is None || stash_path(new.slots[c].q) == stash_path(old.slots[c].q) || stash_path(new.slots[c].q) == path,
     ensures
         amps_told(h, new, w2),
 {
@@ -1054,8 +1046,7 @@ proof fn lemma_heard_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         reveal(amp_told);
     }
     lemma_heard_acts_fed(h, cfg.chains, l, l2, q, q2, q.log, m2, path, len, at, r, l.acts.len());
-    if path is Some && m2.contains_key(path->0) {
-        let p = path->0;
+    if let Some(p) = path {
         lemma_recv_more(h, w.owner, w2.owner, j, n, n, m2[p]);
         if len > 0 {
             assert(w2.owner.contains_key(n) && w2.owner[n] == j);
@@ -1098,9 +1089,23 @@ proof fn lemma_delivered_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
     lemma_receive_rx(q, d, path, now, rnd, q2, ev);
     lemma_by_prefix(q.log, q2.log, Some(d), rnd.tls);
     lemma_path_apart(old.slots[c], from, path, new.slots[c]);
-    lemma_conn_paths(q2.h3s.conn);
-    crate::units_g::qsg_needs::lemma_qsg_paths(q, q2, path);
-    lemma_heard_amp(h, cfg, old, u, new, w, w2, c, n, draw_ix(old.hist), Some(path), d.len());
+    if new.slots[c].addrs.contains_key(path) {
+        lemma_heard_amp(h, cfg, old, u, new, w, w2, c, n, draw_ix(old.hist), Some(path), d.len());
+    } else {
+        // No packet of it opened: the path is not taken, and nothing of it is counted.
+        assert(!q.h3s.conn.paths.paths.ever(path)) by {
+            reveal(amp_told);
+        }
+        lemma_conn_paths(q2.v_conn_spec());
+        crate::units_g::qsg_needs::lemma_qsg_paths(q, q2, path);
+        lemma_fed_off(q.h3s.conn, q2.h3s.conn, path, d.len());
+        assert(stash_path(q2) is None) by {
+            if q2.stash is Some {
+                assert(qs_paths(q2).contains(path));
+            }
+        }
+        lemma_heard_amp(h, cfg, old, u, new, w, w2, c, n, draw_ix(old.hist), None, 0);
+    }
 }
 
 /// The path a datagram takes leaves each path an address of its own.
@@ -1214,9 +1219,6 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, 
     assert(bare(frames_in(h, e)) =~= plain_frames(rx_pkts(c0)));
     assert(amp_told(h, o, j, n, e, q0, m)) by {
         reveal(amp_told);
-        assert forall|p: PathId| #[trigger] c0.paths.paths.has(p) implies m.contains_key(p) by {
-            assert(c0.paths.paths.ever(p));
-        }
         assert forall|p: PathId, i: int| 0 <= i < tr(c0.paths.paths, p).len() implies ev_at(h, e, c0.rx_log, p, #[trigger] tr(c0.paths.paths, p)[i], m) by {
         }
         assert forall|p: PathId| #[trigger] m.contains_key(p) implies path_counts(h, o, j, n, e, tr(c0.paths.paths, p), m[p]) by {

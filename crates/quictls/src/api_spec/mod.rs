@@ -8,6 +8,7 @@ pub mod qs_early;
 pub mod qs_gone;
 pub mod qs_credit;
 pub mod qs_told;
+pub mod qs_drops;
 pub mod qs_taken;
 pub mod qs_ran;
 pub mod qs_heard;
@@ -24,4 +25,7 @@ pub mod qs_step;
 pub mod qs_tls;
 pub mod qs_tp;
 pub mod qs_view;
+pub mod qs_walk;
+#[cfg(verus_keep_ghost)]
+pub mod tls_broke;
 pub mod tls_stop;

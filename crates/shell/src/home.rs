@@ -5,7 +5,7 @@
 use vstd::prelude::*;
 
 use crate::fated::*;
-use crate::judged::{agrees, decided, idle_act};
+use crate::decided::{agrees, decided, idle_act};
 use crate::master::*;
 use crate::ruling::*;
 use crate::late::*;
@@ -309,7 +309,7 @@ proof fn lemma_no_acked(s: LdState, act: LdAct, t: LdState, addrs: Map<PathId, A
 {
     if let LdAct::Pump { mad, .. } = act {
         if s.v.backlog.len() > 0 {
-            crate::judged::lemma_persist_idle(t.v, s.v.backlog[0], mad, addrs, s.v.backlog[0].records.len() as int);
+            crate::decided::lemma_persist_idle(t.v, s.v.backlog[0], mad, addrs, s.v.backlog[0].records.len() as int);
         }
     }
 }
@@ -323,7 +323,7 @@ proof fn lemma_no_lost(s: LdState, act: LdAct, t: LdState, addrs: Map<PathId, Ad
 {
     if let LdAct::Pump { mad, .. } = act {
         if s.v.backlog.len() > 0 {
-            crate::judged::lemma_persist_idle(t.v, s.v.backlog[0], mad, addrs, s.v.backlog[0].records.len() as int);
+            crate::decided::lemma_persist_idle(t.v, s.v.backlog[0], mad, addrs, s.v.backlog[0].records.len() as int);
         }
     }
 }

@@ -2985,6 +2985,45 @@ impl Connection {
         r
     }
 
+    /// `poll_transmit_body_b` once the connection ended: closing, its close again when that is due; draining or closed, nothing.
+    #[verifier::spinoff_prover]
+    fn poll_shut_b(&mut self, now: u64) -> (r: Option<OutDatagram>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            !(old(self).phase_spec() is Open),
+        ensures
+            final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec() + match r {
+                Some(d) => ids_of(sent_frames(d@.packets)),
+                None => Seq::empty(),
+            },
+            Connection::tx_frame(Connection { now: final(self).now, polled: Ghost(Seq::empty()), ..*old(self) }, *final(self)),
+            final(self).now == clamped(now, old(self).now),
+            Self::poll_transmit_ensures(*old(self), *final(self), now, r),
+            crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, final(self).now),
+            Connection::sent_counted(*old(self), *final(self), r),
+            Connection::close_tx(*old(self), r),
+            Connection::streams_tx(Connection::unpolled(*old(self)), *final(self)),
+    {
+        if matches!(self.lc.phase(), Phase::Closing) {
+            return self.poll_closing_b(now);
+        }
+        let ghost o = *old(self);
+        if now > self.now {
+            self.now = now;
+        }
+        self.polled = Ghost(Seq::empty());
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
+        //# While otherwise identical to the closing state, an
+        //# endpoint in the draining state MUST NOT send any packets.
+        proof {
+            crate::api_spec::path_heard::lemma_sent_none(self.paths, self.now);
+            Connection::lemma_poll_ended(o, *self);
+            assert(self.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= o.local_cids.sent_spec());
+        }
+        None
+    }
+
     /// Every space a packet may go in has a packet number left.
     fn pns_left(&self) -> (r: bool)
         requires
@@ -3219,24 +3258,14 @@ impl Connection {
 
         let ghost o = *old(self);
         let ghost n0 = now;
-        if matches!(self.lc.phase(), Phase::Closing) {
-            return self.poll_closing_b(now);
+        if !matches!(self.lc.phase(), Phase::Open) {
+            return self.poll_shut_b(now);
         }
         if now > self.now {
             self.now = now;
         }
         self.polled = Ghost(Seq::empty());
         proof { crate::api_spec::path_heard::lemma_sent_none(self.paths, self.now); }
-        //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
-        //# While otherwise identical to the closing state, an
-        //# endpoint in the draining state MUST NOT send any packets.
-        if !matches!(self.lc.phase(), Phase::Open) {
-            proof {
-                Connection::lemma_poll_ended(o, *self);
-                assert(self.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= o.local_cids.sent_spec());
-            }
-            return None;
-        }
         proof {
             Connection::lemma_poll_start(o, *self);
         }

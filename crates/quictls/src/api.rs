@@ -704,6 +704,11 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
     crate::api_spec::qs_held::lemma_other_kept(none, e, r.keys, r.tls.cfg, r.tls.tp);
     crate::api_spec::qs_acts::lemma_acts_born(r.tls.cfg, r.tls.tp, Seq::empty());
     reveal(crate::api_spec::qs_link::taken_same);
+    reveal(crate::api_spec::qs_acts::hs_last);
+    assert(!(t.hs.phase is Complete)) by {
+        crate::api_spec::qs_link::lemma_ran_done(r);
+        reveal_with_fuel(crate::api_spec::qs_tls::tls_fold, 2);
+    }
     reveal(installed);
     reveal(crate::api_spec::qs_gen::gen_ok);
     reveal(crate::api_spec::qs_kp::qs_slots_ok);
@@ -734,7 +739,6 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         h3s_silent(c2),
         // `conn_inv(c2)`'s conjuncts.
         quic::api_spec::p4d_pipe::pn_inv(c2),
-        quic::api_spec::crypto_log::log_crypto(c2.v_out_log(), tls_out_of(t.wire, c2.v_tls_out().key)),
         quic::api_spec::credit::credit_ok(c2),
         quic::rfc_conn::ids_logged(c2),
         quic::api_spec::conn_fed::trs_lawful(c2),
@@ -742,6 +746,7 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         // ... and what persistent congestion is judged by is what `conn_inv(c)` has (`qs_gone::lemma_timer_told`)
         c.v_phase_spec() is Open ==> quic::api::conn::conn_inv(c),
         crate::api_spec::qs_ran::tp_logged(c, sat_log()),
+        quic::api_spec::crypto_log::log_crypto(c2.v_out_log(), tls_out_of(t.wire, c2.v_tls_out().key)),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         transmit_step(r.0, now, r.1, None, Seq::empty()),
@@ -754,6 +759,10 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
     assert(qs_aead_close(qs_updated(q, now, false), q, now));
     reveal(qs_tx_kp);
     assert(qs_tx_kp(q, now, q2, None, Seq::empty()));
+    crate::api_spec::qs_sealed::lemma_tx_none(q, now, q2, Seq::empty());
+    assert(crate::api_spec::qs_sealed::tx_turned(q, now, q2, false)) by {
+        reveal(crate::api_spec::qs_sealed::tx_turned);
+    }
     // `sat_tls_ok`'s.
     assert(crate::api_spec::qs_tls::ran_ok(q2.log, t));
     crate::api_spec::qs_credit::lemma_log_credit(q2);
@@ -867,6 +876,10 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
         reveal(crate::api_spec::qs_late::late);
     }
     quic::h3s_ans::lemma_talked_refl(q.h3s.emitted, q.h3s.heard);
+    crate::api_spec::tls_broke::lemma_tls_told_on(q, q);
+    assert(crate::api_spec::tls_broke::aside_told(q, q)) by {
+        reveal(crate::api_spec::tls_broke::aside_told);
+    }
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     assert(pump_chals(q, now, r, q, q, q)) by {
         reveal(pump_refeed);
@@ -954,6 +967,18 @@ proof fn sat_qs_tls_none(s: SpecQuicServer, now: u64, r: SpecRand, max: nat)
     }
 }
 
+/// A datagram to a connection that ended adds no packet processed.
+proof fn lemma_pipe_ended(c0: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn)
+    requires
+        pipe_receive_step(c0, seq![None, None, None], d, path, now, rand, c1),
+        !(c0.v_phase_spec() is Open),
+    ensures
+        c1.rx_log == c0.rx_log,
+{
+    reveal(pipe_receive_step);
+    reveal(quic::rfc_conn::conn_rx_logged);
+}
+
 /// `receive`, wherever the pipeline's relation is met under no key and the datagram does not complete the handshake.
 #[verifier::spinoff_prover]
 pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, path: PathId, now: u64, r: SpecRand) -> (res: (
@@ -970,12 +995,16 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         h3s_silent(c1),
         v_loads_ok(c1),
         c0.v_live(PacketKind::OneRtt) || !c1.v_live(PacketKind::OneRtt),
+        // `ConnApi::lemma_wf`'s of an open connection: its records of packet numbers are its logs'
+        c0.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(c0) && quic::api_spec::refusals::recs_plain(c0),
         // it holds no ACK frame, so loss recovery took no step
         c1.v_phase_spec() is Open ==> quic::api_spec::ld_frames::ld_idle(c0.ld, c1.ld),
         // ... and which spaces are gone is as `conn_inv(c1)` has it (`qs_gone::lemma_gone`)
         c1.v_phase_spec() is Open ==> crate::api_spec::qs_gone::gone_by(c1.ld, sat_log(), t.hs.phase),
         // no packet of the datagram closes it: the log has none
         !(c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing),
+        // nor is one processed
+        c1.rx_log == c0.rx_log,
         // nor a frame for a stream
         quic::api_spec::conn_rx::conn_rx_run(c0, c1, Seq::empty()),
         !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
@@ -985,6 +1014,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         d.len() <= integ_limit(),
         // TLS is handed every unread byte (S4, `feed_stop`), so a step at which nothing moves has none
         c1.v_phase_spec() is Open ==> v_crypto_drained(c1, PacketKind::Initial) && v_crypto_drained(c1, PacketKind::Handshake),
+        crate::api_spec::tls_broke::unbroken(qs_around(h3s_around(c1), t)),
     ensures
         qs_inv(res.0) && qs_inv(res.1),
         receive_step(res.0, d, path, now, r, res.1, Seq::empty()),
@@ -1003,6 +1033,11 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     quic::api_spec::conn_rx::lemma_rx_run_refl(c1);
     lemma_ext_refl(old.log);
     crate::api_spec::qs_acts::lemma_no_rx_refl(old.log);
+    crate::qsg::receive::lemma_pipe_phase(c0, seq![None, None, None], d, path, now, r.conn, c1);
+    assert(crate::api_spec::qs_link::rx_pkts(c0) == crate::api_spec::qs_acts::got_pkts(old.log) && crate::api_spec::qs_link::rx_pkts(c1)
+        == crate::api_spec::qs_acts::got_pkts(s1.log)) by {
+        reveal(crate::api_spec::qs_link::taken_same);
+    }
     crate::qsg::logrx::lemma_logged_refl(old, s1, d);
     crate::qsg::kp::lemma_frames_refl(c1);
     tls::rfc8446_run::lemma_fed_none(t, r.tls);
@@ -1013,6 +1048,8 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     crate::api_spec::qs_heard::lemma_by_refl(old.log, None, r.tls);
     assert(crate::api_spec::qs_acts::acts_ok(old.tls.cfg, old.tls.tp, old.log));
     sat_qs_tls_none(s1, now, r, feed_max(d));
+    crate::api_spec::tls_broke::lemma_tls_told_on(s1, s1);
+    crate::unbroken::lemma_unbroken_same(qs_around(h3s_around(c1), t), new);
     assert(receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1));
     reveal(crate::api_spec::qs_link::taken_same);
     assert(crate::api_spec::qs_gone::gone_told(new)) by {
@@ -1219,11 +1256,11 @@ pub proof fn sat_QuicServerApi(
         conn_step_poll_transmit(c, cp, now, None),
         v_crypto_held_ok(cp),
         quic::api_spec::p4d_pipe::pn_inv(cp),
-        quic::api_spec::crypto_log::log_crypto(cp.v_out_log(), tls_out_of(t.wire, cp.v_tls_out().key)),
         quic::api_spec::credit::credit_ok(cp),
         quic::rfc_conn::ids_logged(cp),
         quic::api_spec::conn_fed::trs_lawful(cp),
         crate::api_spec::qs_view::tp_told(cp, t),
+        quic::api_spec::crypto_log::log_crypto(cp.v_out_log(), tls_out_of(t.wire, cp.v_tls_out().key)),
         sat_tls_ok(cp, t),
         h3s_silent(cp),
         conn_step_on_timeout(c, ct, now, rnd.conn),
@@ -1279,6 +1316,9 @@ pub proof fn sat_QuicServerApi(
     }
     assert(quic::api_spec::conn_rx::conn_rx_run(c, cr, Seq::empty())) by {
         reveal(quic::api_spec::conn_rx::conn_rx_run);
+    }
+    assert(cr.rx_log == c.rx_log) by {
+        lemma_pipe_ended(c, d, path, now, rnd.conn, cr);
     }
     let _ = sat_qs_receive(c, cr, t, d, path, now, rnd);
     let _ = sat_qs_transmit(c, cp, t, now);
