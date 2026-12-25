@@ -38,3 +38,8 @@ Cheapest way to win some back: a proof that at most one output of a pump closes 
 - The size in each `ask` is for review (mem-ask-sites).
 - `HELD_BOX` (512) for the `Box<SecRequest>` of a held head, and the two sizes added to `sized()` (`PEntry` 48, the held map's node 40), are
   checked by rustc in `mem_ask.rs`.
+
+## Hand-over (2026-12-25)
+
+Five seeds of byteq, h3, quictls, shell and quic, nothing above 7,000,000: the highest is h3's `RequestStream::on_data_b` and quictls's
+`tls_step`, both 6.9M. The seeds of tls and textgate were not run on this branch (they came with phase-cl-m3).
