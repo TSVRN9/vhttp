@@ -760,6 +760,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     /// see it: one clock read, one draw.
     #[verifier::spinoff_prover]
     pub fn part<I: Io>(s: Self, c: u64, end: bool, io: &mut I) -> (r: Self)
+        requires
+            end && s.view().stop && s.view().slots.contains_key(c) ==> qs_told(s.view().slots[c].q),
         ensures
             kept(*old(io), *final(io)),
             carried(s, *old(io)) ==> carried(r, *final(io)),
@@ -959,6 +961,7 @@ fn part_work<'a, U: Units<'a>, I: Io>(
         flushed(run@, units@, run@.len() - 1),
         old(u).view().stop,
         old(u).view().slots.contains_key(c),
+        end ==> qs_told(old(u).view().slots[c].q),
     ensures
         kept(*old(io), *final(io)),
         final(io).seen().asks == old(io).seen().asks,
@@ -1702,6 +1705,7 @@ fn part_unit<'a, U: Units<'a>>(
         explained(old(u).view(), run@, units@),
         old(u).view().stop,
         old(u).view().slots.contains_key(c),
+        end ==> qs_told(old(u).view().slots[c].q),
         clock_read(old(u).view().hist),
         stop_read(old(u).view().hist),
         old(b).n() == X_TURN(),
