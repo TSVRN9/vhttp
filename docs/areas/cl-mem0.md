@@ -52,8 +52,8 @@ A cap too low is raised by a message to M7, who keeps `TURN_MEM`.
 
 - **No clause is quadratic.** `remove_hp` and `unprotect_kp` cut a long header's packet to its own end first, and a short header's
   packet is the datagram's last. `gather_b` asks for the merged runs and one slot more.
-- **They need byteq's trees to keep their boxes.** `split_b`, `join_b`, `pop_min_b`, `insert_b` and the rotations take a node out of its
-  box and make a new box, for every node on the path. An ACK range is two bytes and does two splits, a pop and two joins on nodes
-  of 104 bytes, so by its bound of 2,178 units a datagram of ranges could ask for about 7 GB. That is mended in byteq by this
-  branch: afterwards an insert or a join asks for one node and the others for none. M1 and M2 should wait for that commit before the
-  fns that call them.
+- **They need byteq's trees to keep their boxes, and they do now.** `split_b`, `join_b`, `pop_min_b`, `insert_b` and the rotations took a
+  node out of its box and made a new box, for every node on the path. An ACK range is two bytes and does two splits, a pop and two joins
+  on nodes of 104 bytes, so by its bound of 2,178 units a datagram of ranges could ask for about 7 GB. In `byteq::avl` an insert or a
+  join now ensures `asked <= old + node_bytes::<V>()`, and a split, a pop, a lookup or a free ensures `asked <= old`. The table's
+  measurements are from before.
