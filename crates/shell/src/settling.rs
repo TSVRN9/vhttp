@@ -154,7 +154,7 @@ proof fn lemma_over_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     }
 }
 
-proof fn lemma_found(xs: Seq<Pkt>, i: int)
+pub proof fn lemma_found(xs: Seq<Pkt>, i: int)
     requires
         0 <= i < xs.len(),
         apart_all(xs),

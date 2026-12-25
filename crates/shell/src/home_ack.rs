@@ -38,6 +38,8 @@ use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 use quic::api_spec::ld_sent::{carries, elic, flying, in_flight};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_told::*;
+#[cfg(verus_keep_ghost)]
+use quic::datagram::out_packet_len;
 use quic::datagram::{PathId, SpecOutPacket};
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
@@ -46,7 +48,8 @@ verus! {
 
 /// `f` left in flight as `y`.
 pub open spec fn flew_as(f: Flown, y: Pkt) -> bool {
-    y.counts && f.p.kind == y.k && f.p.pn == y.pn && f.t == y.time && f.to == y.to && elic(f.p) == y.eliciting
+    y.counts && f.p.kind == y.k && f.p.pn == y.pn && f.t == y.time && f.to == y.to && elic(f.p) == y.eliciting && y.size == out_packet_len(f.p)
+        && y.probe == path_probe(f.p.frames)
 }
 
 proof fn lemma_flying_at(ps: Seq<SpecOutPacket>, i: int) -> (m: int)

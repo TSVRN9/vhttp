@@ -38,7 +38,7 @@ verus! {
 // The marks
 // =====================================================================================================================
 
-proof fn lemma_nth_in(s: Seq<LdStep>, tx: bool, i: int, c: nat)
+pub proof fn lemma_nth_in(s: Seq<LdStep>, tx: bool, i: int, c: nat)
     requires
         0 <= i <= s.len(),
     ensures
@@ -131,7 +131,7 @@ proof fn lemma_flights_cat(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 }
 
 /// `n` acts of `xs` have as many packets in flight as marks.
-proof fn lemma_flights_marks(h: Seq<Ev>, xs: Seq<Act>, n: int)
+pub proof fn lemma_flights_marks(h: Seq<Ev>, xs: Seq<Act>, n: int)
     requires
         0 <= n <= xs.len(),
     ensures
@@ -176,7 +176,7 @@ proof fn lemma_flights_strip(h: Seq<Ev>, a: Seq<Act>)
 
 /// Steps `i` to `j`.
 #[verifier::spinoff_prover]
-proof fn lemma_judged_range(h: Seq<Ev>, a: Seq<Act>, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, fs: Seq<Flown>, m: Map<PathId, Addr>)
+pub proof fn lemma_judged_range(h: Seq<Ev>, a: Seq<Act>, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, fs: Seq<Flown>, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
         0 <= i <= j <= r.steps.len(),
@@ -309,7 +309,7 @@ pub open spec fn starts_at(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, 
 }
 
 /// How far the steps may go once `n` of the acts are in: no further than their packets.
-proof fn lemma_far(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
+pub proof fn lemma_far(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
     requires
         starts_at(h, r, tx, o, b, xs, m),
         0 <= n <= xs.len(),
@@ -337,7 +337,7 @@ proof fn lemma_far(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_judged_weave(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
+pub proof fn lemma_judged_weave(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
     requires
         starts_at(h, r, tx, o, b, xs, m),
         0 <= n <= xs.len(),
@@ -813,7 +813,7 @@ proof fn lemma_find_at(xs: Seq<Pkt>, n: int)
     }
 }
 
-proof fn lemma_pkts_cat(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_pkts_cat(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     ensures
         pkts(h, a).is_prefix_of(pkts(h, a + b)),
     decreases b.len(),

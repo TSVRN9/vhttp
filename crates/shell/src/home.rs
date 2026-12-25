@@ -277,7 +277,7 @@ pub proof fn lemma_mute_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y
 }
 
 /// The batch's paths being one, it is judged once.
-proof fn lemma_persist_one(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int, z: PathId)
+pub proof fn lemma_persist_one(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int, z: PathId)
     requires
         0 <= n <= b.records.len(),
         forall|i: int| 0 <= i < b.records.len() ==> (#[trigger] b.records[i]).path == z,

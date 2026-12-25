@@ -22,7 +22,7 @@ pub open spec fn same_window(c: SpecPathCc, d: SpecPathCc) -> bool {
 }
 
 /// After persistent congestion.
-pub open spec fn persisted(c: SpecPathCc) -> SpecPathCc {
+pub open spec fn window_reset(c: SpecPathCc) -> SpecPathCc {
     SpecPathCc { cwnd: MIN_CWND, recovery_start: None, ca_acked: 0, ..c }
 }
 
@@ -39,7 +39,7 @@ pub proof fn lemma_window_same(c: SpecPathCc, d: SpecPathCc, r: SpecRecord, q: S
     ensures
         same_window(cc_on_lost(c, r, now), cc_on_lost(d, q, now)),
         c.app_limited == d.app_limited ==> same_window(cc_on_acked(c, r), cc_on_acked(d, q)),
-        same_window(persisted(c), persisted(d)),
+        same_window(window_reset(c), window_reset(d)),
 {
 }
 
@@ -58,7 +58,7 @@ pub proof fn lemma_cwnd_step(r: LdRun, i: int, z: PathId)
             if p.len() > 0 && live(s.v, p[0]) {
                 let e = if p[0].lost { cc_on_lost(c, p[0].r, s.clock) } else { cc_on_acked(c, p[0].r) };
                 &&& act is Pump && p[0].r.path == z
-                &&& same_window(d, if declares(s, act, t.v, z) { persisted(e) } else { e })
+                &&& same_window(d, if declares(s, act, t.v, z) { window_reset(e) } else { e })
             } else {
                 same_window(d, c) && !declares(s, act, t.v, z)
             }
@@ -104,7 +104,7 @@ proof fn lemma_cwnd_pump(s: LdState, mad: u64, t: LdState, z: PathId)
             let (p, c, d) = (takes(s, act), s.v.cc[z], t.v.cc[z]);
             if p.len() > 0 && live(s.v, p[0]) {
                 let e = if p[0].lost { cc_on_lost(c, p[0].r, s.clock) } else { cc_on_acked(c, p[0].r) };
-                p[0].r.path == z && same_window(d, if declares(s, act, t.v, z) { persisted(e) } else { e })
+                p[0].r.path == z && same_window(d, if declares(s, act, t.v, z) { window_reset(e) } else { e })
             } else {
                 same_window(d, c) && !declares(s, act, t.v, z)
             }

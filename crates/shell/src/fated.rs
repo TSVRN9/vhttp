@@ -95,7 +95,7 @@ pub open spec fn mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, 
     &&& aloft_all(pkts(h, q), k, s, z, |x: Pkt| fate(h, cfg, l, q, o, n, x) is None)
 }
 
-proof fn lemma_find(xs: Seq<Pkt>, k: PacketKind, pn: u64)
+pub proof fn lemma_find(xs: Seq<Pkt>, k: PacketKind, pn: u64)
     ensures
         find_pkt(xs, k, pn) matches Some(x) ==> x.k == k && x.pn == pn && exists|i: int| 0 <= i < xs.len() && #[trigger] xs[i] == x,
         forall|i: int| 0 <= i < xs.len() && (#[trigger] xs[i]).k == k && xs[i].pn == pn ==> find_pkt(xs, k, pn) is Some,
