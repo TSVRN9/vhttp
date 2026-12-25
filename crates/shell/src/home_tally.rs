@@ -566,6 +566,40 @@ pub proof fn lemma_born_ran(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServe
     o
 }
 
+/// ... whose life begins with it, woven from its connection's whole history.
+#[verifier::spinoff_prover]
+proof fn lemma_born_woven(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        seen_at(h, cfg, old, w, fs),
+        !w.who.contains_key(c) && w2.who.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        world_ok(new, w2),
+        new.hist.is_prefix_of(h),
+        ld_ok(new.slots[c].q.h3s.conn.ld),
+        whole_next(old, u, new, w, w2, fs)[w2.who[c]] == woven(
+            new.slots[c].q.h3s.conn.ld,
+            new.slots[c].addrs,
+            u is Transmit,
+            0,
+            Seq::empty(),
+            w2.ls[w2.who[c]].acts.skip(0),
+        ),
+{
+    let j = w2.who[c];
+    assert(world_ok(new, w2) && new.hist.is_prefix_of(h) && !old.slots.contains_key(c) && j >= w.ls.len()) by {
+        reveal(unit_at);
+        assert(new.slots.dom().contains(c));
+        assert(!old.slots.dom().contains(c));
+    }
+    lemma_open_starts(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    assert(ld_ok(new.slots[c].q.h3s.conn.ld)) by {
+        reveal(starts_at);
+    }
+}
+
 /// A slot that the datagram made.
 #[verifier::spinoff_prover]
 proof fn lemma_tally_born(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
@@ -583,16 +617,7 @@ proof fn lemma_tally_born(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer,
     let gs = whole_next(old, u, new, w, w2, fs);
     let q = new.slots[c].q;
     let (n, m) = (q.h3s.conn.ld, new.slots[c].addrs);
-    assert(world_ok(new, w2) && new.hist.is_prefix_of(h) && !old.slots.contains_key(c) && j >= w.ls.len()) by {
-        reveal(unit_at);
-        assert(new.slots.dom().contains(c));
-        assert(!old.slots.dom().contains(c));
-    }
-    lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
-    assert(ld_ok(n)) by {
-        reveal(starts_at);
-    }
+    lemma_born_woven(h, cfg, old, u, new, w, w2, fs, c);
     let o = lemma_born_ran(h, old, u, new, w, w2, c);
     lemma_paired_count(o, n);
     lemma_spaces(h, cfg, l, new, w2, gs, c);

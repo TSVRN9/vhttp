@@ -241,6 +241,76 @@ pub open spec fn agrees(a: Seq<Act>, r: LdRun, i: int) -> bool {
     &&& all_queued(a, r.at(i))
 }
 
+/// What is past the packets taken from the queue waits in the queue that is left.
+#[verifier::spinoff_prover]
+proof fn lemma_waits_past(w: Seq<Fate>, d: Seq<Fate>, p: Seq<Fate>, t: LdState, k: PacketKind, pn: u64, n: int)
+    requires
+        w + d == p + waiting(t.v.backlog),
+        p.len() <= n < w.len() + d.len(),
+        (w + d)[n].space == sp(k) && (w + d)[n].r.pn == pn,
+        live(t.v, (w + d)[n]),
+    ensures
+        in_queue(t, k, pn),
+{
+    let w2 = waiting(t.v.backlog);
+    assert((w + d).len() == w.len() + d.len() && (p + w2).len() == p.len() + w2.len());
+    assert((p + w2)[n] == w2[n - p.len()]);
+}
+
+/// What step `i` detects waits after it.
+#[verifier::spinoff_prover]
+proof fn lemma_queue_joins(r: LdRun, i: int, k: PacketKind, pn: u64)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        r.at(i + 1).v.space_gen[sp(k)] == 0,
+        exists|m: int| 0 <= m < detects(r.at(i), r.steps[i].act).len() && (#[trigger] detects(r.at(i), r.steps[i].act)[m]).space == sp(k)
+            && detects(r.at(i), r.steps[i].act)[m].r.pn == pn,
+    ensures
+        in_queue(r.at(i + 1), k, pn),
+{
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    let (d, p, w) = (detects(s, act), pumps(s, act), waiting(s.v.backlog));
+    lemma_fate_step(r, i);
+    lemma_at(r, i);
+    lemma_fit(r, i);
+    lemma_live_back(s, act, t, k);
+    let m = choose|m: int| 0 <= m < d.len() && (#[trigger] d[m]).space == sp(k) && d[m].r.pn == pn;
+    assert(p.len() <= w.len());
+    assert((w + d)[w.len() + m] == d[m]);
+    assert(live(s.v, d[m]));
+    lemma_waits_past(w, d, p, t, k, pn, w.len() + m);
+}
+
+/// What waits, and is not the packet that the controller takes at step `i`, waits after it.
+#[verifier::spinoff_prover]
+proof fn lemma_queue_stays(r: LdRun, i: int, k: PacketKind, pn: u64)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        r.at(i + 1).v.space_gen[sp(k)] == 0,
+        in_queue(r.at(i), k, pn) && !(pumps(r.at(i), r.steps[i].act).len() > 0 && live(r.at(i).v, pumps(r.at(i), r.steps[i].act)[0]) && pumps(
+            r.at(i),
+            r.steps[i].act,
+        )[0].space == sp(k) && pumps(r.at(i), r.steps[i].act)[0].r.pn == pn),
+    ensures
+        in_queue(r.at(i + 1), k, pn),
+{
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    let (d, p, w) = (detects(s, act), pumps(s, act), waiting(s.v.backlog));
+    lemma_fate_step(r, i);
+    lemma_at(r, i);
+    lemma_fit(r, i);
+    lemma_live_back(s, act, t, k);
+    let n = choose|n: int| 0 <= n < w.len() && (#[trigger] w[n]).space == sp(k) && w[n].r.pn == pn && live(s.v, w[n]);
+    assert(p.len() <= 1);
+    assert((w + d)[n] == w[n]);
+    if n < p.len() {
+        assert(p[0] == (p + waiting(t.v.backlog))[0]);
+    }
+    lemma_waits_past(w, d, p, t, k, pn, n);
+}
+
 /// Step `i` leaves in the queue what waits there, but for the packet that the controller takes; and what it detects joins it.
 #[verifier::spinoff_prover]
 proof fn lemma_queue_on(r: LdRun, i: int, k: PacketKind, pn: u64)
@@ -256,29 +326,12 @@ proof fn lemma_queue_on(r: LdRun, i: int, k: PacketKind, pn: u64)
     ensures
         in_queue(r.at(i + 1), k, pn),
 {
-    let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
-    let (d, p) = (detects(s, act), pumps(s, act));
-    let (w, w2) = (waiting(s.v.backlog), waiting(t.v.backlog));
-    lemma_fate_step(r, i);
-    lemma_at(r, i);
-    lemma_fit(r, i);
-    lemma_live_back(s, act, t, k);
-    let c = p.len() as int;
-    assert(c <= 1 && c <= w.len());
-    let n = if exists|m: int| 0 <= m < d.len() && (#[trigger] d[m]).space == sp(k) && d[m].r.pn == pn {
-        let m = choose|m: int| 0 <= m < d.len() && (#[trigger] d[m]).space == sp(k) && d[m].r.pn == pn;
-        assert((w + d)[w.len() + m] == d[m]);
-        assert(live(s.v, d[m]));
-        w.len() + m
+    if exists|m: int| 0 <= m < detects(r.at(i), r.steps[i].act).len() && (#[trigger] detects(r.at(i), r.steps[i].act)[m]).space == sp(k)
+        && detects(r.at(i), r.steps[i].act)[m].r.pn == pn {
+        lemma_queue_joins(r, i, k, pn);
     } else {
-        let n = choose|n: int| 0 <= n < w.len() && (#[trigger] w[n]).space == sp(k) && w[n].r.pn == pn && live(s.v, w[n]);
-        assert((w + d)[n] == w[n]);
-        if n < c {
-            assert(p[0] == (p + w2)[0]);
-        }
-        n
-    };
-    assert((p + w2)[n] == w2[n - c]);
+        lemma_queue_stays(r, i, k, pn);
+    }
 }
 
 /// So for all.
