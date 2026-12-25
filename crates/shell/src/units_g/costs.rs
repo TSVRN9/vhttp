@@ -225,13 +225,13 @@ pub proof fn lemma_q_le(d1: nat, d2: nat, m: nat)
     ;
 }
 
-/// A stopping server's two calls on a connection cost less than a timer's one.
+/// A stopping server's three calls on a connection cost less than a timer's one.
 pub proof fn lemma_part_cost(m: nat)
     requires
         m <= quictls::api::mem_qs(),
     ensures
         quictls::api::x_qs_call(m) <= x_q(0),
-        quictls::api::x_qs_body(0, m) + x_q(0) <= x_q(QS_EVENTS_CAP as nat),
+        quictls::api::x_qs_body(0, m) + 2 * x_q(0) <= x_q(QS_EVENTS_CAP as nat),
 {
     lemma_q_le(B_PUMP as nat, B_PUMP as nat, m);
     lemma_envelope_values();

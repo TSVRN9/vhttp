@@ -774,7 +774,10 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         v4.h3s.h3.v_goaways() == v0.h3s.h3.v_goaways(),
         crate::api_spec::qs_tls::ran_ok(v4.log, v4.tls),
         crate::api_spec::tls_broke::unbroken(v4),
+        crate::api_spec::qs_credit::few_told(v4),
         crate::api_spec::qs_link::rx_pkts(v4.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v4.log),
+        crate::api_spec::qs_gone::gone_told(v4),
+        crate::api_spec::qs_gone::timer_told(v0),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {
@@ -856,6 +859,9 @@ proof fn lemma_pump_end(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         kp_step(v3, v4),
         crate::api_spec::qs_tls::ran_ok(v4.log, v4.tls),
         crate::api_spec::tls_broke::unbroken(v4),
+        crate::api_spec::qs_credit::few_told(v4),
+        crate::api_spec::qs_gone::gone_told(v4),
+        crate::api_spec::qs_gone::timer_told(v0),
         crate::api_spec::qs_link::rx_pkts(v4.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v4.log),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
@@ -1583,6 +1589,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             quic::h3_server_api::h3s_held_ok(self.view().h3s),
             crate::api_spec::qs_tls::ran_ok(self.view().log, self.view().tls),
             crate::api_spec::tls_broke::unbroken(self.view()),
+            crate::api_spec::qs_credit::few_told(self.view()),
+            crate::api_spec::qs_gone::gone_told(self.view()),
             crate::api_spec::qs_link::rx_pkts(self.view().v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(self.view().log),
     {
         self.s.lemma_wf();
@@ -1611,6 +1619,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_loads_ok(old(self).view().h3s.conn),
             old(b).n() >= x_settle(qs_events(old(self).view())),
             run_to(g.0, g.1, g.2, g.3, old(self).view(), drained, refed, was, now, qs_rand(*r)),
+            crate::api_spec::qs_gone::timer_told(g.0),
         ensures
             final(self).wf(),
             ev.wf(),
@@ -1648,6 +1657,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v0 = self.view();
         proof {
             self.lemma_run_ready();
+            self.lemma_timer();
         }
         let (drained, was, gs) = self.pump_front(now, r, Tracked(b));
         let ghost v2 = self.view();

@@ -288,11 +288,13 @@ pub proof fn lemma_received_by_retry(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
         0 <= at && at + 1 < h.len() && h[at + 1] is Sent,
         retry_ok(h, cfg, ls, at + 1),
         forall|j: int| 0 <= j < ls.len() ==> until_tick(#[trigger] ls[j], tick_of(h, at)) is None && born(ls[j]) != at,
-        !names_none(h, cfg, ls, at),
+        crate::critic::answers::version_ours(ev_data(h[at])),
         quic::stateless::rfc_reset_dcid(ev_data(h[at])) is None,
     ensures
-        received_ok(h, cfg, ls, at),
+        received_ok(h, cfg, ls, at) && answered_ok(h, cfg, ls, at),
 {
+    crate::critic::answers::lemma_no_answer(h, cfg, ls, at);
+    crate::critic::answers::lemma_version_ours(h, cfg, ls, at);
 }
 
 /// What the header of the first Initial says.
@@ -300,7 +302,7 @@ pub proof fn lemma_first_header(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         initial_of(ev_data(h[3])) is Some && ev_data(h[3]).len() > 0,
     ensures
-        !names_none(h, cfg, ls, 3),
+        crate::critic::answers::version_ours(ev_data(h[3])),
         quic::stateless::rfc_reset_dcid(ev_data(h[3])) is None,
 {
     lemma_initial_is(ev_data(h[3]));
@@ -415,11 +417,11 @@ proof fn lemma_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, p: SpecPlain)
 proof fn lemma_datagrams(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         two_turns(h),
-        received_ok(h, cfg, ls, 3) && received_ok(h, cfg, ls, 7),
+        received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3) && received_ok(h, cfg, ls, 7) && answered_ok(h, cfg, ls, 7),
         sent_for(h, cfg, ls, 4) && retry_first(h, cfg, ls, 4),
     ensures
         sents_for(h, cfg, ls),
-        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at) && answered_ok(h, cfg, ls, at),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
 {
     lemma_which(h);
@@ -448,12 +450,13 @@ proof fn lemma_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         sents_for(h, cfg, ls),
         forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k]),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
     ensures
         accounts_woven(h, cfg, ls),
 {
 }
 
-/// The clauses of `accounts_proved` beside `accounts_woven`, and `recovery_proved`, of one life.
+/// The clauses of `accounts_proved` beside `accounts_woven`, of one life.
 #[verifier::spinoff_prover]
 proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
@@ -462,7 +465,6 @@ proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         accounts_woven(h, cfg, ls),
     ensures
         accounts_proved(h, cfg, ls),
-        recovery_proved(h, ls),
 {
 }
 
@@ -480,9 +482,9 @@ pub proof fn lemma_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         sents_for(h, cfg, ls),
         forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k]),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
     ensures
         accounts_proved(h, cfg, ls),
-        recovery_proved(h, ls),
 {
     lemma_sealed_wired(h, cfg, l);
     lemma_woven(h, cfg, l, ls);
@@ -494,10 +496,10 @@ proof fn lemma_together(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
         accounts_proved(h, cfg, ls),
-        recovery_proved(h, ls),
+        recovery_proved(h, cfg, ls),
         life_ok(h, cfg, l),
         forall|j: int, m: int, n: int, x: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, x),
-        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at) && answered_ok(h, cfg, ls, at),
     ensures
         accounts(h, cfg, ls),
 {
@@ -510,13 +512,20 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
         ls.len() == 1 && ls[0] == l && l == retried_life(p),
         life_ok(h, cfg, l),
         one_clock(h),
-        received_ok(h, cfg, ls, 3) && received_ok(h, cfg, ls, 7),
+        received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3) && received_ok(h, cfg, ls, 7) && answered_ok(h, cfg, ls, 7),
         sent_for(h, cfg, ls, 4) && retry_first(h, cfg, ls, 4),
     ensures
         accounts(h, cfg, ls),
 {
     lemma_apart(h, cfg, ls, p);
     lemma_datagrams(h, cfg, ls);
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at) by {
+        crate::critic::begun::lemma_received_begun(h, cfg, ls, at);
+    }
+    assert forall|i: int| 0 <= i < l.acts.len() implies !(#[trigger] l.acts[i] is Pto) by {
+    }
+    crate::critic::get::whole::lemma_no_probe(h, cfg, l);
+    crate::critic::get::whole::lemma_recovery_is(h, cfg, l, ls);
     crate::critic::shut::lemma_one_datagram(l, 0);
     crate::critic::get::whole::lemma_life_proved(h, cfg, l);
     lemma_proved(h, cfg, l, ls);
@@ -582,7 +591,7 @@ proof fn lemma_second_received(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         p.kind is Initial,
         opens_to(d2, p.dcid, p, d2.len()),
     ensures
-        received_ok(h, cfg, ls, 7),
+        received_ok(h, cfg, ls, 7) && answered_ok(h, cfg, ls, 7),
 {
     lemma_untold(l, p);
     lemma_initial_is(d2);

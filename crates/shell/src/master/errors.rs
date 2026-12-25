@@ -660,18 +660,29 @@ pub open spec fn close_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
     }
 }
 
+/// D1 for a close of HTTP/3's with code `c`: it is one an RFC gives for what HTTP/3 had read by the acts `a`. What is open is named.
+pub open spec fn app_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64) -> bool {
+    ||| broken(h, cfg, l, a, true, c)
+    ||| may_close(h, cfg, l, a, true, c)
+    // open: that our control stream was open when the client refused it
+    ||| c == h3::codes::H3_CLOSED_CRITICAL_STREAM && stopped_by(frames_in(h, a), 3)
+    // open: that the handshake was complete
+    ||| c == h3::codes::H3_GENERAL_PROTOCOL_ERROR && max_streams(frames_in(h, a), false, their_tp(tls(h, cfg, l, a).1).initial_max_streams_uni) < 3
+    // open: that the GOAWAY was written before it, or the handshake was not complete
+    ||| c == h3::codes::H3_NO_ERROR && (last_tick(a) matches Some(t) && stopped(h, t))
+}
+
 /// D1, as far as the server's lives are proved to keep it: code `c` of a CONNECTION_CLOSE sent after the acts `a` in a packet of kind `k`
-/// is one an RFC gives. What it leaves open of `close_ok` is named here (rows mm-close-app, mm-close-aead, mm-close-early and mm-close-ids).
+/// is one an RFC gives. What it leaves open of `close_ok` is named here (rows mm-close-refused, mm-close-hsdone, mm-close-goaway, mm-close-aead, mm-close-early and mm-close-ids).
 pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64) -> bool {
     if app {
-        // open: which error of HTTP/3's
-        k is OneRtt
+        k is OneRtt && app_known(h, cfg, l, a, c)
     } else {
         ||| broken(h, cfg, l, a, false, c)
         ||| may_close(h, cfg, l, a, false, c)
         ||| closed_by_them(h, a) && c == NO_ERROR
-        // open: which error of HTTP/3's stands behind it (RFC 9000 §10.2.3)
-        ||| !(k is OneRtt) && c == APPLICATION_ERROR
+        // which error of HTTP/3's stands behind it (RFC 9000 §10.2.3)
+        ||| !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] app_known(h, cfg, l, a, y)
         // open: how many packets a key sealed or failed to open
         ||| c == AEAD_LIMIT_REACHED
         // open: that a key update came too early
@@ -696,13 +707,21 @@ pub open spec fn closes_known(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_closes(h, cfg, l, l.acts.take(n), ps))
 }
 
-/// D2, but for HTTP/3's errors (row mm-end-h3): by the acts `a` the connection must end, for a packet refused, for a frame that breaks a
-/// rule, or for what TLS or the client's transport parameters are.
+/// The bytes that HTTP/3 has read by the acts `a` of a unidirectional stream of the client's are in error: its control stream or a QPACK
+/// stream breaks a rule or ends, is the second of its type, or the stream is a push stream.
+pub open spec fn uni_ends(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
+    exists|id: u64, c: u64| id % 4 == 2 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c)
+}
+
+/// D2: by the acts `a` the connection must end, for a packet refused, for a frame that breaks a rule, for what TLS or the client's
+/// transport parameters are, or for a unidirectional stream of HTTP/3's. Not here: a request stream in error, a critical stream reset,
+/// and our control stream refused (rows mm-end-request and mm-end-reset).
 pub open spec fn must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let (_, ev, stop) = tls(h, cfg, l, a);
     ||| exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused
     ||| exists|n: int| #[trigger] act_ends(h, cfg, a, n)
     ||| stop is Some
+    ||| uni_ends(h, l, a)
     ||| left_behind(h, cfg, l, a)
     ||| peer_params(ev) matches Some(b) && match rfc_transport_params(b, true) {
         Err(_) => true,

@@ -43,6 +43,11 @@ pub mod h3_server_compose;
 pub mod h3s_drain;
 pub mod h3s_drive;
 pub mod h3s_event;
+pub mod h3s_cut;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod h3s_fine;
+pub mod h3s_fed;
 pub mod h3s_g1;
 pub mod h3s_impl;
 pub mod h3s_glue;
@@ -91,6 +96,7 @@ pub mod recv_stream;
 pub mod rfc_cids;
 pub mod rfc_close;
 pub mod rfc_conn;
+pub mod rfc_tokens;
 pub mod rfc_crypto;
 pub mod ring;
 pub mod route;

@@ -2317,6 +2317,54 @@ impl Connection {
 }
 
 impl Connection {
+    /// The active path has an estimator.
+    #[verifier::spinoff_prover]
+    proof fn lemma_active_rtt(&self)
+        requires
+            self.wf(),
+        ensures
+            self.rs.ld().now_state().v.rtt.contains_key(self.ld_env().active),
+    {
+        reveal(parts::wf_pn);
+        reveal(parts::wf_parts);
+        self.paths.lemma_wf();
+        self.rs.lemma_wf();
+        crate::api_spec::evict::lemma_slots(self.paths.ids());
+        self.rs.lemma_ld_state();
+        assert(self.paths.ids().contains(self.paths.active_spec()));
+        assert(self.rs.view().cc.contains_key(path_slot(self.paths.active_spec())));
+    }
+
+    /// The history's last state counts the burst that recovery does.
+    proof fn lemma_burst_state(&self)
+        requires
+            self.wf(),
+        ensures
+            self.rs.ld().now_state().v.burst_sent == self.rs.view().burst_sent,
+    {
+        reveal(parts::wf_pn);
+        self.rs.lemma_wf();
+        self.rs.lemma_ld_state();
+    }
+
+    /// Where a probe is let out the active path has room.
+    #[verifier::spinoff_prover]
+    proof fn lemma_active_room(&self)
+        requires
+            self.wf(),
+        ensures
+            let_out(self.view_spec(), self.ld_env()),
+    {
+        reveal(parts::wf_parts);
+        reveal(let_out);
+        self.paths.lemma_wf();
+        let a = self.paths.active_spec();
+        assert(self.paths.ids().contains(a));
+        if exists|i: int| 0 <= i < 3 && !#[trigger] self.ld_env().blocked[i] {
+            self.paths.lemma_room_of(a);
+            assert(self.view_spec().paths.paths.has(a));
+        }
+    }
 
     /// `on_timeout` on the budget: the timers on `rs` at a constant cost (QC6-CUT5).
     pub fn on_timeout_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
@@ -2350,7 +2398,7 @@ impl Connection {
             self.on_timeout_body_b(now, rand, Tracked(bud));
             proof { Connection::lemma_conn_opened(o_rk, *self); reveal(Connection::moved_timeout); }
         };
-        proof { Connection::lemma_ended_less_view(o_rk, *self); lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand@); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); reveal(Connection::moved_timeout); Connection::lemma_op_chals_kept(o_rk, *self, rand@); super::bridge::lemma_bridge_ld_env(); super::bridge::lemma_bridge_now_spec(); super::bridge::lemma_bridge_pto_spec(); }
+        proof { Connection::lemma_ended_less_view(o_rk, *self); lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand@); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); reveal(Connection::moved_timeout); Connection::lemma_op_chals_kept(o_rk, *self, rand@); super::bridge::lemma_bridge_ld_env(); super::bridge::lemma_bridge_now_spec(); super::bridge::lemma_bridge_pto_spec(); self.lemma_active_rtt(); self.lemma_active_room(); self.lemma_burst_state(); }
         r_rk
     }
 
@@ -2611,6 +2659,7 @@ impl Connection {
             // A constant (QC6-CUT5).
             old(bud).n() - final(bud).n() <= c_timeout(),
             ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t: final(self).now }),
+            final(self).rs == old(self).rs || final(self).rs.view().burst_sent == 0,
             Connection::rs_kept(*old(self), *final(self)),
             // RFC 9000 §8.2.4: an expired validation abandoned, and no other.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(old(self).pto_spec()), final(self).now, Seq::empty()),
@@ -2670,6 +2719,7 @@ impl Connection {
             final(self).burst_timed(*old(self), now),
             final(self).pto_timed(*old(self), now),
             ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t: final(self).now }),
+            final(self).rs == old(self).rs || final(self).rs.view().burst_sent == 0,
             Connection::rs_kept(*old(self), *final(self)),
             // RFC 9000 §8.2.4: an expired validation abandoned, and no other.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(old(self).pto_spec()), final(self).now, Seq::empty()),
@@ -2734,6 +2784,7 @@ impl Connection {
             // A constant (QC6-CUT5).
             old(bud).n() - final(bud).n() <= c_timeout(),
             ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t: final(self).now }),
+            final(self).rs == old(self).rs || final(self).rs.view().burst_sent == 0,
             Connection::rs_kept(*old(self), *final(self)),
             // RFC 9000 §8.2.4: an expired validation abandoned, and no other.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(old(self).pto_spec()), final(self).now, Seq::empty()),

@@ -251,7 +251,7 @@ proof fn lemma_last_read(h: Seq<Ev>, l: Life)
 }
 
 /// A life that ends now has its state gone where the history ends.
-proof fn lemma_gone_here(h: Seq<Ev>, owner: Map<int, int>, l: Life, j: int)
+pub proof fn lemma_gone_here(h: Seq<Ev>, owner: Map<int, int>, l: Life, j: int)
     requires
         ticks_ok(h, l),
         owns(h, owner, l, j),

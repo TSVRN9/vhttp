@@ -512,12 +512,12 @@ proof fn lemma_parted_events(h: Seq<Ev>)
 
 #[verifier::opaque]
 pub open spec fn heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    received_ok(h, cfg, ls, 3)
+    received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3)
 }
 
 proof fn lemma_parted_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, p: SpecPlain)
     requires
-        ls.len() == 1 && born(ls[0]) == 3,
+        ls.len() == 1 && ls[0].acts.len() > 0 && born(ls[0]) == 3,
         h.len() > 3 && tick_of(h, 3) == 1,
         until_tick(ls[0], 1) is None,
         plain_header(ev_data(h[3]), p),
@@ -535,6 +535,7 @@ proof fn lemma_parted_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         ls.len() == 1 && ls[0] == l,
         life_fine(h, cfg, l),
         l.acts.len() == 5 && takes(l.acts[2], 4),
+        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         one_clock(h),
         clocks(h).len() == 2,
@@ -576,6 +577,10 @@ proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
     assert(close_last(l)) by {
         assert(l.acts[0] is Opened && l.acts[1] is Tls && l.acts[3] is Tick && l.acts[4] is Gone);
         crate::critic::shut::lemma_one_datagram(l, 2);
+    }
+    assert forall|i: int| 0 <= i < l.acts.len() implies !(#[trigger] l.acts[i] is Pto) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
+        assert(l.acts[0] is Opened && l.acts[1] is Tls && l.acts[2] is Sent && l.acts[3] is Tick && l.acts[4] is Gone);
     }
     lemma_parted_accounts(h, cfg, l, ls);
 }

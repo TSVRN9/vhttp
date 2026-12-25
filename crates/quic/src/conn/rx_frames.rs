@@ -284,7 +284,7 @@ impl Connection {
                     Tracked(bud),
                 );
                 if let Err(c) = r {
-                    proof { reveal(Connection::frame_judged); reveal(frame_stop); }
+                    proof { reveal(Connection::frame_judged); reveal(super::frame_stop::given_by); reveal(frame_stop); }
                     return Err(c);
                 }
                 proof {
@@ -306,6 +306,7 @@ impl Connection {
                     assert(n0.peer_cids.retire_pending_spec() =~= s0.peer_cids.retire_pending_spec() + crate::cid::seq_range(
                         s0.peer_cids.largest_rpt_spec(), *retire_prior_to));
                     super::frame_stop::lemma_new_cid_moves(s0.peer_cids, limit, *seq, *retire_prior_to, cid@, *reset_token, n0.peer_cids, self.peer_cids);
+                    super::frame_stop::lemma_given_new(s0.peer_cids, limit, *seq, *retire_prior_to, cid@, reset_token@, self.peer_cids);
                 }
                 proof { reveal(Connection::frame_judged); reveal(frame_stop); reveal(frame_moves); }
                 Ok(())
@@ -344,7 +345,7 @@ impl Connection {
             Connection::n9_from(*old(self), *final(self), rand@),
     {
         proof { reveal(allowed_conn_frame_err); }
-        proof { reveal(parts::wf_parts); reveal(Connection::frame_judged); reveal(frame_stop); reveal(frame_moves); reveal(Connection::moved_cids); }
+        proof { reveal(parts::wf_parts); reveal(Connection::frame_judged); reveal(super::frame_stop::given_by); reveal(frame_stop); reveal(frame_moves); reveal(Connection::moved_cids); }
         match self.local_cids.on_retire(s, dcid, Tracked(bud)) {
         Err(c) => Err(c),
         Ok(None) => {

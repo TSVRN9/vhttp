@@ -66,6 +66,7 @@ pub proof fn lemma_settle_h3_closes(o: SpecQuicServer, n: SpecQuicServer, a0: Se
     lemma_pump_h3_closes(o.h3s, m, a0, a1);
     if n.h3s != m {
         reveal(h3s_pump_closes);
+        reveal(h3s_cut);
         if m.started {
             let evs = event_views(o.h3s.conn.v_events_spec());
             let h = choose|h: SpecH3| #[trigger]
@@ -234,7 +235,7 @@ proof fn lemma_repipe_h3(o: SpecH3Server, keys: Seq<Option<SpecKeyPair>>, kp: Op
 
 /// `receive`'s steps before its pump leave h3's state alone, and TLS's queue no stream event.
 #[verifier::spinoff_prover]
-proof fn lemma_receive_kept(
+pub proof fn lemma_receive_kept(
     old: SpecQuicServer,
     d: Seq<u8>,
     path: PathId,
@@ -332,7 +333,7 @@ proof fn lemma_pump_refeed_h3(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, 
 
 /// `pump_backlog`'s steps before its pump leave h3's state alone.
 #[verifier::spinoff_prover]
-proof fn lemma_pump_step_kept(
+pub proof fn lemma_pump_step_kept(
     old: SpecQuicServer,
     now: u64,
     r: SpecRand,

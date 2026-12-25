@@ -95,6 +95,7 @@ proof fn lemma_logged_settle(s3: SpecQuicServer, s3c: SpecQuicServer, new: SpecQ
         qs_ensures_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev),
         qs_kp_glue(s3c, new),
     ensures
+        took_logged(s3, s3c),
         took_logged(s3, new),
 {
     lemma_reads_aead(s3, s3c, now);
@@ -120,11 +121,12 @@ pub proof fn lemma_got_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_got_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+pub proof fn lemma_got_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
     ensures
+        took_logged(old, s3c),
         took_logged(old, new),
 {
     lemma_logged_rx(old, s1, d);
@@ -141,6 +143,7 @@ proof fn lemma_got_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         lemma_logged_trans(old, s2b, s3);
     }
     lemma_logged_settle(s3, s3c, new, now, ev);
+    lemma_logged_trans(old, s3, s3c);
     lemma_logged_trans(old, s3, new);
 }
 
@@ -193,11 +196,12 @@ pub proof fn lemma_got_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_got_pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, v1: SpecQuicServer,
+pub proof fn lemma_got_pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, v1: SpecQuicServer,
     v2: SpecQuicServer, v3: SpecQuicServer)
     requires
         pump_mid(old, now, r, new, ev, v1, v2, v3),
     ensures
+        took_logged(old, v3),
         took_logged(old, new),
 {
     lemma_rx_run_op(old.h3s.conn, v1.h3s.conn, None, None, None);
