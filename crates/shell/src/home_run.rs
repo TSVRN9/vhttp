@@ -1,0 +1,596 @@
+//! The round trip of the acts over a run, while the client stays at one address: at every view, the whole acts of a life whose
+//! connection is open have the round trip that the connection's recovery has (`home_slot`). A unit does one of three things to a slot:
+//! it hears a datagram (`home_log.rs`), it takes steps that no frame made, or it reads the clock.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::acked_run::lemma_acks_count;
+use crate::exact::*;
+use crate::fated::*;
+use crate::heard::*;
+use crate::heard_step::act_of;
+use crate::home::*;
+use crate::home_ack::*;
+use crate::home_log::*;
+use crate::judged::{agrees, all_judged, sent_by};
+use crate::judged_run::*;
+use crate::master::*;
+use crate::recs::{flights, flown, recorded, tied, Flown};
+use crate::strip::*;
+use crate::theorem::*;
+use crate::woven::*;
+use quic::api::recovery::AckTp;
+#[cfg(verus_keep_ghost)]
+use quic::api::recovery::{rtt_init, sp};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::evict::path_slot;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_fate::lemma_sents_grow;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_frames::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_named::{acks, lemma_nameds_on, nameds};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_path::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_rtt::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::{clamped, ld_ok, lemma_grew_refl, lemma_grew_trans, sents};
+use quic::api_spec::ld_run::{LdAct, LdRun, LdState, LdStep};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_told::*;
+use quic::datagram::{PathId, SpecOutPacket, SpecPlain};
+use quic::codes::KEY_UPDATE_ERROR;
+use quic::frame::SpecFrame;
+use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_acts::{acts_ok, got_from, got_ok, may_follow, may_take};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_ran::*;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_heard::{born_by, log_by};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_held::log_ext;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_tls::{answers, lemma_answered_at, ran_ok, tls_fold};
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::went::*;
+use quictls::glue::TlsCall;
+
+verus! {
+
+// =====================================================================================================================
+// One life
+// =====================================================================================================================
+
+/// Recovery's own acts are at home anywhere.
+pub proof fn lemma_home_strip(h: Seq<Ev>, a: Seq<Act>, x: Addr)
+    ensures
+        homebody(h, strip(a), x) == homebody(h, a, x),
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert(strip(a) =~= a);
+    } else {
+        let (b, y) = (a.drop_last(), a.last());
+        lemma_home_strip(h, b, x);
+        assert(b.push(y) =~= a);
+        lemma_home_push(h, b, y, x);
+        lemma_home_push(h, strip(b), blank(y), x);
+    }
+}
+
+/// The entries of a log reset no path if none is a PATH_RESPONSE.
+#[verifier::spinoff_prover]
+proof fn lemma_ran_unreset(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
+    requires
+        log_ran(o, n, b, i, now),
+        forall|k: int| i <= k < b.len() && (#[trigger] b[k]) is Got ==> no_reply(b[k]->Got_p.frames),
+    ensures
+        n.grew(o),
+        unreset(o) ==> unreset(n),
+    decreases b.len(),
+{
+    reveal_with_fuel(log_ran, 1);
+    if b.len() <= i {
+        lemma_idle_unreset(o, n);
+    } else {
+        let m = choose|m: LdRun| log_ran(o, m, b.drop_last(), i, now) && #[trigger] entry_ran(m, n, b.drop_last(), b.last(), now);
+        assert forall|k: int| i <= k < b.drop_last().len() && (#[trigger] b.drop_last()[k]) is Got implies no_reply(b.drop_last()[k]->Got_p.frames) by {
+            assert(b.drop_last()[k] == b[k]);
+        }
+        lemma_ran_unreset(o, m, b.drop_last(), i, now);
+        let e = b[b.len() - 1];
+        if e is Got {
+            let p = e->Got_p;
+            let xs = of_kind(p.kind, p.frames);
+            assert forall|v: int| 0 <= v < xs.len() implies !((#[trigger] xs[v]).1 is PathResponse) by {
+                assert(!(p.frames[v] is PathResponse));
+            }
+            lemma_frames_led(m, n, xs, now, ack_tp_in(b.drop_last().take(e->Got_seen as int)));
+            if unreset(m) {
+                lemma_unreset_on(m, n);
+            }
+        } else {
+            lemma_idle_unreset(m, n);
+        }
+        lemma_grew_trans(o, m, n);
+    }
+}
+
+proof fn lemma_idle_unreset(o: LdRun, n: LdRun)
+    requires
+        ld_idle(o, n),
+    ensures
+        n.grew(o),
+        unreset(o) ==> unreset(n),
+{
+    lemma_idle_grew(o, n);
+    if unreset(o) {
+        assert forall|i: int| o.steps.len() <= i < n.steps.len() implies !((#[trigger] n.steps[i]).act is Reset) by {
+            reveal(ld_idle);
+            assert(no_frames(n.steps[i].act));
+        }
+        lemma_unreset_on(o, n);
+    }
+}
+
+/// No frame made the steps from `i` on, and none started an estimator.
+#[verifier::opaque]
+pub open spec fn hushed(r: LdRun, i: int) -> bool {
+    forall|v: int| i <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Sample) && !(r.steps[v].act is Reset)
+}
+
+/// What a slot whose connection is open has in its life's acts `a` at time `t`, its client at `x`: one path, and its round trip.
+#[verifier::opaque]
+pub open spec fn home_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq<Act>, t: u64, x: Addr) -> bool {
+    let c = s.q.h3s.conn;
+    &&& lone(s.q, 0)
+    &&& one_addr(s.addrs, 0, x)
+    &&& unreset(c.ld)
+    &&& sync(h, cfg, l, a, c.ld.now_state(), 0, x)
+    &&& a.len() > 0 && (a[0] is Opened || a[0] is Refused)
+    &&& time_of(h, a) == t
+}
+
+// ---- heard ---------------------------------------------------------------------------------------------------------------
+
+proof fn lemma_slot_zero()
+    ensures
+        path_slot(0) == 0,
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_rx_slot(g: Rx, s: SpecSlot)
+    requires
+        g.runs(),
+        g.begun(),
+        log_ran(g.m, g.r, g.log, g.n0, g.now),
+        g.p == 0,
+        g.r == s.q.h3s.conn.ld,
+        g.addrs == s.addrs,
+        lone(s.q, 0),
+    ensures
+        home_slot(g.h, g.cfg, g.l, s, woven(g.r, g.addrs, false, g.o, g.b, g.all()), g.time(), g.x),
+{
+    lemma_unit_level(g);
+    lemma_slot_zero();
+    assert(one_addr(g.addrs, 0, g.x) && unreset(g.r)) by {
+        reveal(Rx::runs);
+    }
+    reveal(home_slot);
+}
+
+/// The packets heard are the acts'.
+proof fn lemma_heard_home(h: Seq<Ev>, log: Seq<TlsCall>, n: int, at: int, rd: int, m: nat, x: Addr, k: int)
+    requires
+        homebody(h, log_acts(log, n, log.len() as int, at, rd, m), x),
+        0 <= n <= k < log.len(),
+        log[k] is Got,
+    ensures
+        no_reply(log[k]->Got_p.frames),
+{
+    let all = log_acts(log, n, log.len() as int, at, rd, m);
+    lemma_acts_at(log, n, k, at, rd, m, log.len() as int);
+    let v = log_acts(log, n, k, at, rd, m).len() as int;
+    assert(home_act(h, all[v], x)) by {
+        reveal(homebody);
+    }
+}
+
+proof fn lemma_acts_at(log: Seq<TlsCall>, n: int, k: int, at: int, rd: int, m: nat, j: int)
+    requires
+        0 <= n <= k < j <= log.len(),
+        kept(log[k]),
+    ensures
+        log_acts(log, n, k, at, rd, m).len() < log_acts(log, n, j, at, rd, m).len(),
+        log_acts(log, n, j, at, rd, m)[log_acts(log, n, k, at, rd, m).len() as int] == act_of(log[k], at, rd, seen_acts(log, n, log[k], m)),
+    decreases j,
+{
+    if j > k + 1 {
+        lemma_acts_at(log, n, k, at, rd, m, j - 1);
+    }
+}
+
+/// What TLS answered, at each entry.
+proof fn lemma_runs_tls(g: Rx, t: tls::api_spec::SpecTls)
+    requires
+        ran_ok(g.log, t),
+        t.cfg == g.cfg.chains,
+        t.tp == g.l.tp,
+    ensures
+        forall|k: int| 0 <= k <= g.log.len() ==> tls_fold(g.cfg.chains, g.l.tp, #[trigger] g.log.take(k)).1 == answers(g.log.take(k)),
+{
+    assert forall|k: int| 0 <= k <= g.log.len() implies tls_fold(g.cfg.chains, g.l.tp, #[trigger] g.log.take(k)).1 == answers(g.log.take(k)) by {
+        lemma_answered_at(g.log, t, k);
+    }
+}
+
+/// A slot that was there hears.
+#[verifier::spinoff_prover]
+pub proof fn lemma_heard_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, xs: Seq<Act>, t: u64, x: Addr, at: int,
+    rd: int, cnt: nat, d: Option<Seq<u8>>, rt: Seq<u8>)
+    requires
+        home_slot(h, cfg, l, s, a, t, x),
+        n.q.h3s.conn.v_phase_spec() is Open,
+        went(s.q, n.q, t),
+        lone(n.q, 0),
+        one_addr(n.addrs, 0, x),
+        s.q.h3s.conn.now <= t && s.q.h3s.conn.ld.now_state().clock <= t,
+        starts_at(h, n.q.h3s.conn.ld, false, s.q.h3s.conn.ld.steps.len() as int, a, xs, n.addrs),
+        sents(s.q.h3s.conn.ld.steps).len() == flights(h, a).len(),
+        apart_all(pkts(h, a)),
+        homebody(h, a, x),
+        homebody(h, xs, x),
+        tls(h, cfg, l, a) == tls_fold(cfg.chains, l.tp, s.q.log),
+        acts_ok(cfg.chains, l.tp, n.q.log),
+        ran_ok(n.q.log, n.q.tls),
+        n.q.tls.cfg == cfg.chains && n.q.tls.tp == l.tp,
+        log_by(s.q.log, n.q.log, d, rt),
+        tls_rand(h, rd) == rt,
+        xs == log_acts(n.q.log, s.q.log.len() as int, n.q.log.len() as int, at, rd, cnt),
+    ensures
+        home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, false, s.q.h3s.conn.ld.steps.len() as int, a, xs), t, x),
+{
+    hide(tls::server::spec_on_crypto);
+    let (p, q) = (s.q, n.q);
+    let (e, r) = (p.h3s.conn.ld, q.h3s.conn.ld);
+    let now = clamped(t, p.h3s.conn.now);
+    let m = choose|m: LdRun| #[trigger] calm(e, m) && log_ran(m, r, q.log, p.log.len(), now);
+    let o = e.steps.len() as int;
+    let g = Rx { h, cfg, l, r, addrs: n.addrs, p: 0, x, o, b: a, m, log: q.log, n0: p.log.len(), at, rd, cnt, now };
+    assert(p.log.len() <= q.log.len() && q.log.take(p.log.len() as int) =~= p.log) by {
+        reveal(log_ext);
+    }
+    assert(unreset(e) && a.len() > 0) by {
+        reveal(home_slot);
+    }
+    lemma_unreset_calm(e, m);
+    assert forall|k: int| p.log.len() <= k < q.log.len() && (#[trigger] q.log[k]) is Got implies no_reply(q.log[k]->Got_p.frames) by {
+        lemma_heard_home(h, q.log, p.log.len() as int, at, rd, cnt, x, k);
+    }
+    lemma_ran_unreset(m, r, q.log, p.log.len(), now);
+    assert(m.grew(e)) by {
+        reveal(calm);
+    }
+    lemma_grew_trans(e, m, r);
+    lemma_slot_zero();
+    lemma_steps_kept(e, m, r);
+    assert(g.runs()) by {
+        lemma_runs_tls(g, q.tls);
+        assert(ld_ok(r)) by {
+            reveal(starts_at);
+        }
+        assert forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Fed implies g.log[k]->Fed_rand == tls_rand(h, rd) by {
+            reveal(log_by);
+        }
+        assert forall|v: int| o <= v < m.steps.len() implies !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Sample) by {
+            reveal(calm);
+            assert(r.steps[v] == m.steps[v]);
+        }
+        reveal(Rx::runs);
+    }
+    assert(g.begun()) by {
+        lemma_begun_sents(h, e, r, a, xs, n.addrs);
+        assert(r.at(o) == e.now_state()) by {
+            reveal(LdRun::grew);
+        }
+        assert(sync(h, cfg, l, a, e.now_state(), 0, x) && (a[0] is Opened || a[0] is Refused) && time_of(h, a) == t) by {
+            reveal(home_slot);
+        }
+        reveal(Rx::begun);
+    }
+    assert(g.time() == t) by {
+        assert(r.at(o) == e.now_state()) by {
+            reveal(LdRun::grew);
+        }
+    }
+    lemma_rx_slot(g, n);
+}
+
+/// Nothing sent is missing before the unit.
+proof fn lemma_begun_sents(h: Seq<Ev>, e: LdRun, r: LdRun, a: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>)
+    requires
+        starts_at(h, r, false, e.steps.len() as int, a, xs, m),
+        r.grew(e),
+        sents(e.steps).len() == flights(h, a).len(),
+    ensures
+        all_judged(h, a),
+        agrees(a, r, e.steps.len() as int),
+        tied(sents(r.steps), flights(h, a), m),
+        sents(r.steps.take(e.steps.len() as int)) == sents(r.steps),
+{
+    reveal(starts_at);
+    let n = r.steps.len() as int;
+    let o = e.steps.len() as int;
+    assert(flights(h, a) + flights(h, xs) =~= flights(h, a));
+    assert(sents(r.steps).len() == flights(h, a).len()) by {
+        reveal(tied);
+    }
+    assert(r.steps.take(o) =~= e.steps) by {
+        reveal(LdRun::grew);
+    }
+    lemma_sents_grow(r.steps, o, n);
+    assert(r.steps.take(n) =~= r.steps);
+    assert(sents(e.steps) =~= sents(r.steps)) by {
+        let c = sents(e.steps);
+        assert(c.take(c.len() as int) =~= c);
+        assert(sents(r.steps).take(c.len() as int) =~= sents(r.steps));
+    }
+}
+
+/// A slot made hears its first datagram.
+#[verifier::spinoff_prover]
+pub proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, o: LdRun, xs: Seq<Act>, t: u64, x: Addr, at: int, rd: int, d: Seq<u8>,
+    rt: Seq<u8>)
+    requires
+        n.q.h3s.conn.v_phase_spec() is Open,
+        o.steps.len() == 0,
+        log_ran(o, n.q.h3s.conn.ld, n.q.log, 1, t),
+        lone(n.q, 0),
+        one_addr(n.addrs, 0, x),
+        starts_at(h, n.q.h3s.conn.ld, false, 0, Seq::empty(), xs, n.addrs),
+        homebody(h, xs, x),
+        acts_ok(cfg.chains, l.tp, n.q.log),
+        ran_ok(n.q.log, n.q.tls),
+        n.q.tls.cfg == cfg.chains && n.q.tls.tp == l.tp,
+        born_by(n.q.log, d, rt),
+        tls_rand(h, rd) == rt,
+        ev_now(h[at]) == t,
+        xs == log_acts(n.q.log, 1, n.q.log.len() as int, at, rd, 0),
+    ensures
+        home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, false, 0, Seq::empty(), xs), t, x),
+{
+    hide(tls::server::spec_on_crypto);
+    let q = n.q;
+    let r = q.h3s.conn.ld;
+    let a = Seq::<Act>::empty();
+    let g = Rx { h, cfg, l, r, addrs: n.addrs, p: 0, x, o: 0, b: a, m: o, log: q.log, n0: 1, at, rd, cnt: 0, now: t };
+    assert(q.log.len() > 1 && q.log[0] is Born && kept(q.log[1]) && !(q.log[1] is Fed) && forall|k: int| 1 <= k < q.log.len() && (
+    #[trigger] q.log[k]) is Fed ==> q.log[k]->Fed_rand == rt) by {
+        reveal(born_by);
+        reveal(log_by);
+        reveal(log_ext);
+        reveal(quictls::api_spec::qs_taken::first_entry);
+        let od = quictls::cids::initial_od(d)->Some_0;
+        let b = seq![TlsCall::Born { odcid: od }];
+        assert(log_ext(b, q.log));
+        assert(b[0] is Born);
+        assert(q.log[0] == b[0]);
+        assert(q.log.len() > 1);
+        assert(!(q.log[1] is Fed));
+        assert(kept(q.log[1]));
+        assert forall|k: int| 1 <= k < q.log.len() && (#[trigger] q.log[k]) is Fed implies q.log[k]->Fed_rand == rt by {
+            assert(quictls::api_spec::qs_heard::heard(q.log[k], b.len(), Some(d), rt));
+        }
+    }
+    lemma_unreset_new(o);
+    assert forall|k: int| 1 <= k < q.log.len() && (#[trigger] q.log[k]) is Got implies no_reply(q.log[k]->Got_p.frames) by {
+        lemma_heard_home(h, q.log, 1, at, rd, 0, x, k);
+    }
+    lemma_ran_unreset(o, r, q.log, 1, t);
+    lemma_slot_zero();
+    assert(g.runs()) by {
+        lemma_runs_tls(g, q.tls);
+        assert(ld_ok(r)) by {
+            reveal(starts_at);
+        }
+        reveal(Rx::runs);
+    }
+    assert(r.first == 0) by {
+        reveal(homed);
+    }
+    assert(r.at(0).clock == 0);
+    assert(g.begun()) by {
+        assert(o.steps =~= Seq::<LdStep>::empty());
+        assert(r.steps.take(0) =~= Seq::<LdStep>::empty());
+        reveal_with_fuel(sents, 1);
+        lemma_begun_sents(h, o, r, a, xs, n.addrs);
+        assert(sync(h, cfg, l, a, r.at(0), 0, x)) by {
+            reveal(sync);
+            assert(frames_in(h, a) =~= Seq::<Fr>::empty());
+        }
+        assert(homebody(h, a, x)) by {
+            reveal(homebody);
+        }
+        assert(q.log.take(1).drop_last() =~= Seq::<TlsCall>::empty());
+        assert(q.log.take(1).last() == q.log[0]);
+        reveal_with_fuel(tls_fold, 2);
+        reveal(Rx::begun);
+    }
+    lemma_rx_slot(g, n);
+}
+
+// ---- quiet ---------------------------------------------------------------------------------------------------------------
+
+/// Datagrams sent, each before its steps.
+#[verifier::spinoff_prover]
+proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int,
+    x: Addr)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        0 <= o <= r.steps.len(),
+        hushed(r, o),
+        slot_addr(addrs, 0) == x,
+        sync(h, cfg, l, b, r.at(o), 0, x),
+        b.len() > 0,
+        forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent,
+        0 <= n <= xs.len(),
+    ensures
+        ({
+            let a = weave(r, addrs, tx, o, b, xs, n);
+            &&& o <= stop(r, tx, o, xs, n) <= r.steps.len()
+            &&& sync(h, cfg, l, a, r.at(stop(r, tx, o, xs, n)), 0, x)
+            &&& a.len() > 0 && a[0] == b[0]
+            &&& time_of(h, a) == time_of(h, b)
+        }),
+    decreases n,
+{
+    let j = stop(r, tx, o, xs, n);
+    let s = r.steps;
+    if n == 0 {
+        lemma_nth_mono(s, tx, o, 0, 0);
+        lemma_quiet_steps(h, cfg, l, r, addrs, o, j, b, x);
+    } else {
+        lemma_weave_quiet(h, cfg, l, r, addrs, tx, o, b, xs, n - 1, x);
+        let i = stop(r, tx, o, xs, n - 1);
+        lemma_nth_mono(s, tx, o, marks_in(xs, tx, n - 1), marks_in(xs, tx, n));
+        let a = weave(r, addrs, tx, o, b, xs, n - 1);
+        let y = xs[n - 1];
+        let ys = seq![y];
+        assert(y is Sent);
+        assert(put(a, y) =~= a + ys);
+        assert forall|v: int| 0 <= v < ys.len() implies mute_act(#[trigger] ys[v]) by {}
+        lemma_mute_add(h, cfg, l, a, ys, x);
+        assert(sync(h, cfg, l, a + ys, r.at(i), 0, x)) by {
+            reveal(sync);
+        }
+        assert((a + ys).drop_last() =~= a);
+        assert(hushed(r, i)) by {
+            reveal(hushed);
+        }
+        lemma_quiet_steps(h, cfg, l, r, addrs, i, j, a + ys, x);
+    }
+}
+
+proof fn lemma_quiet_steps(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, a: Seq<Act>, x: Addr)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        0 <= i <= j <= r.steps.len(),
+        hushed(r, i),
+        slot_addr(addrs, 0) == x,
+        sync(h, cfg, l, a, r.at(i), 0, x),
+        a.len() > 0,
+    ensures
+        sync(h, cfg, l, join(a, run_acts(r, addrs, i, j)), r.at(j), 0, x),
+        join(a, run_acts(r, addrs, i, j)).len() > 0,
+        join(a, run_acts(r, addrs, i, j))[0] == a[0],
+        time_of(h, join(a, run_acts(r, addrs, i, j))) == time_of(h, a),
+{
+    reveal(hushed);
+    lemma_calm_range(h, cfg, l, a, r, i, j, addrs, 0, x);
+    lemma_steps_rec(r, addrs, i, j);
+    lemma_time_rec(h, a, run_acts(r, addrs, i, j));
+}
+
+proof fn lemma_time_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
+    requires
+        a.len() > 0,
+        forall|v: int| 0 <= v < ys.len() ==> is_rec(#[trigger] ys[v]),
+    ensures
+        time_of(h, a + ys) == time_of(h, a),
+    decreases ys.len(),
+{
+    if ys.len() == 0 {
+        assert(a + ys =~= a);
+    } else {
+        assert forall|v: int| 0 <= v < ys.drop_last().len() implies is_rec(#[trigger] ys.drop_last()[v]) by {
+            assert(ys.drop_last()[v] == ys[v]);
+        }
+        lemma_time_rec(h, a, ys.drop_last());
+        assert((a + ys).drop_last() =~= a + ys.drop_last());
+        assert(is_rec(ys[ys.len() - 1]));
+    }
+}
+
+/// A slot takes steps that no frame made, and may send.
+#[verifier::spinoff_prover]
+pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, xs: Seq<Act>, tx: bool, t: u64, x: Addr)
+    requires
+        home_slot(h, cfg, l, s, a, t, x),
+        ld_ok(n.q.h3s.conn.ld),
+        n.q.h3s.conn.v_phase_spec() is Open,
+        n.q.h3s.conn.ld.grew(s.q.h3s.conn.ld),
+        hushed(n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int),
+        lone(n.q, 0),
+        one_addr(n.addrs, 0, x),
+        forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent,
+    ensures
+        home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, tx, s.q.h3s.conn.ld.steps.len() as int, a, xs), t, x),
+{
+    reveal(home_slot);
+    let (e, r) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld);
+    let (o, k) = (e.steps.len() as int, r.steps.len() as int);
+    lemma_slot_zero();
+    assert(r.at(o) == e.now_state() && o <= k) by {
+        reveal(LdRun::grew);
+    }
+    assert(unreset(r)) by {
+        reveal(hushed);
+        lemma_unreset_on(e, r);
+    }
+    assert(slot_addr(n.addrs, 0) == x) by {
+        assert(holds_slot(n.addrs, 0, 0));
+    }
+    lemma_weave_quiet(h, cfg, l, r, n.addrs, tx, o, a, xs, xs.len() as int, x);
+    let i = stop(r, tx, o, xs, xs.len() as int);
+    assert(hushed(r, i)) by {
+        reveal(hushed);
+    }
+    lemma_quiet_steps(h, cfg, l, r, n.addrs, i, k, weave(r, n.addrs, tx, o, a, xs, xs.len() as int), x);
+}
+
+// ---- the clock -----------------------------------------------------------------------------------------------------------
+
+/// The clock is read, and nothing else.
+#[verifier::spinoff_prover]
+pub proof fn lemma_tick_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq<Act>, at: int, t: u64, x: Addr)
+    requires
+        home_slot(h, cfg, l, s, a, t, x),
+    ensures
+        home_slot(
+            h,
+            cfg,
+            l,
+            s,
+            woven(s.q.h3s.conn.ld, s.addrs, false, s.q.h3s.conn.ld.steps.len() as int, a, seq![Act::Tick { at }]),
+            ev_now(h[at]),
+            x,
+        ),
+{
+    reveal(home_slot);
+    let r = s.q.h3s.conn.ld;
+    let k = r.steps.len() as int;
+    let y = Act::Tick { at };
+    let ys = seq![y];
+    let e = Seq::<Act>::empty();
+    assert(run_acts(r, s.addrs, k, k) =~= e);
+    assert(a + e =~= a);
+    let b = a.push(y);
+    assert(b + e =~= b);
+    assert(b.drop_last() =~= a);
+    reveal_with_fuel(weave, 2);
+    assert(weave(r, s.addrs, false, k, a, ys, 0) == a);
+    assert(weave(r, s.addrs, false, k, a, ys, 1) == b);
+    assert(woven(r, s.addrs, false, k, a, ys) == b);
+    assert(b =~= a + ys);
+    assert forall|v: int| 0 <= v < ys.len() implies mute_act(#[trigger] ys[v]) by {}
+    lemma_mute_add(h, cfg, l, a, ys, x);
+    assert(b[0] == a[0]);
+    reveal(sync);
+}
+
+} // verus!

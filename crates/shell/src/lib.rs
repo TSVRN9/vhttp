@@ -48,6 +48,8 @@ pub mod home;
 pub mod home_ack;
 #[cfg(verus_keep_ghost)]
 pub mod home_log;
+#[cfg(verus_keep_ghost)]
+pub mod home_run;
 pub mod firsts;
 pub mod lifted;
 pub mod named;

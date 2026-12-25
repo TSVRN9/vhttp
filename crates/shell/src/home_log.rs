@@ -986,7 +986,7 @@ pub proof fn lemma_unit_level(g: Rx)
         ({
             let a = woven(g.r, g.addrs, false, g.o, g.b, g.all());
             &&& sync(g.h, g.cfg, g.l, a, g.r.now_state(), g.z(), g.x)
-            &&& a.len() > 0
+            &&& a.len() > 0 && (a[0] is Opened || a[0] is Refused)
             &&& time_of(g.h, a) == g.time()
         }),
 {
@@ -1012,7 +1012,7 @@ pub proof fn lemma_unit_level(g: Rx)
     }
     lemma_nth_from(g.r.steps, g.o, len, marks_in(g.all(), false, c));
     assert(stop(g.r, false, g.o, g.all(), c) == len);
-    assert(a.len() > 0 && time_of(g.h, a) == g.time()) by {
+    assert(a.len() > 0 && (a[0] is Opened || a[0] is Refused) && time_of(g.h, a) == g.time()) by {
         reveal(Rx::plain);
         reveal(Rx::begun);
     }
