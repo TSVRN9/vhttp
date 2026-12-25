@@ -1068,7 +1068,7 @@ impl Connection {
                 self.recv_h.on_packet_b(pn, eliciting, now, Tracked(bud));
                 if first {
                     let ghost l0 = self.cid_updates@;
-                    self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
+                    self.cid_updates.push(CidUpdate::Remove(crate::mem::exact_copy(self.ids.odcid())));
                     proof {
                         lemma_adds_push(l0, self.cid_updates@.last());
                         assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);

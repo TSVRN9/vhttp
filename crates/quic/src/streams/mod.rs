@@ -140,8 +140,8 @@ pub closed spec fn entry_node() -> nat {
     crate::avl::node_bytes::<Entry>()
 }
 
-/// What an acknowledged or lost frame asks of the allocator at most: the entry's two swaps (three index sets each), three nodes
-/// of its sending part's ranges, and the map's join when the entry goes.
+/// What an acknowledged or lost frame asks of the allocator at most: the entry's two swaps (three index sets each) and three
+/// nodes of its sending part's ranges. An entry that goes asks for nothing: the trees keep their boxes.
 pub open spec fn frame_ask() -> nat {
     6 * crate::avl::node_bytes::<()>() + 3 * crate::avl::node_bytes::<u64>()
 }
