@@ -1660,6 +1660,7 @@ impl EntryMap {
             ent_ok(*old(e)),
             old(bud).n() >= c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 3 * node_bytes::<()>(),
             final(self).wf(),
             final(self)@ == old(self)@.update(i as int, *old(e)),
             *final(e) == old(self)@[i as int],
@@ -1717,6 +1718,7 @@ impl EntryMap {
             ent_idle(e),
             old(bud).n() >= c_ins(),
         ensures
+            final(bud).asked() <= old(bud).asked() + node_bytes::<Entry>(),
             final(self).wf(),
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
@@ -1741,6 +1743,7 @@ impl EntryMap {
             ent_ok(e),
             old(bud).n() >= c_ins() + 3 * c_ixu(),
         ensures
+            final(bud).asked() <= old(bud).asked() + node_bytes::<Entry>() + 3 * node_bytes::<()>(),
             final(self).wf(),
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
@@ -1781,6 +1784,7 @@ impl EntryMap {
             ent_ok(e),
             old(bud).n() >= c_ins(),
         ensures
+            final(bud).asked() <= old(bud).asked() + node_bytes::<Entry>(),
             final(self).wf_core(),
             final(self).ctl_set() == old(self).ctl_set(),
             final(self).own_set() == old(self).own_set(),
