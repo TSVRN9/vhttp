@@ -123,7 +123,7 @@ proof fn lemma_high_more(a: Seq<SpecFrame>, b: Seq<SpecFrame>, id: u64)
 }
 
 /// The same frames, whoever sent them when, are counted alike.
-proof fn lemma_params_same(ev: Seq<SpecTlsEvent>)
+pub proof fn lemma_params_same(ev: Seq<SpecTlsEvent>)
     ensures
         peer_params(ev) == params_in(ev),
     decreases ev.len(),

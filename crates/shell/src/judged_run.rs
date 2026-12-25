@@ -96,7 +96,7 @@ proof fn lemma_nth_sents(s: Seq<LdStep>, i: int, c: nat)
 // What left in the acts
 // =====================================================================================================================
 
-proof fn lemma_flights_put(h: Seq<Ev>, a: Seq<Act>, x: Act)
+pub proof fn lemma_flights_put(h: Seq<Ev>, a: Seq<Act>, x: Act)
     ensures
         flights(h, put(a, x)) == flights(h, a) + flights(h, seq![x]),
         flights(h, seq![x]).len() == marks_of(x, true),
@@ -242,7 +242,7 @@ proof fn lemma_undecided(h: Seq<Ev>, ys: Seq<Act>, t: int)
 
 /// ... as `join` puts them.
 #[verifier::spinoff_prover]
-proof fn lemma_judged_add(h: Seq<Ev>, a: Seq<Act>, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, fs: Seq<Flown>, m: Map<PathId, Addr>)
+pub proof fn lemma_judged_add(h: Seq<Ev>, a: Seq<Act>, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, fs: Seq<Flown>, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
         0 <= i <= j <= r.steps.len(),
@@ -265,7 +265,7 @@ proof fn lemma_judged_add(h: Seq<Ev>, a: Seq<Act>, r: LdRun, addrs: Map<PathId, 
 }
 
 /// An act that is not recovery's.
-proof fn lemma_judged_put(h: Seq<Ev>, a: Seq<Act>, x: Act)
+pub proof fn lemma_judged_put(h: Seq<Ev>, a: Seq<Act>, x: Act)
     requires
         all_judged(h, a),
     ensures
@@ -433,7 +433,7 @@ pub open spec fn unit_at(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 }
 
 /// A history that has grown starts where it was.
-proof fn lemma_agrees_grew(a: Seq<Act>, o: LdRun, r: LdRun)
+pub proof fn lemma_agrees_grew(a: Seq<Act>, o: LdRun, r: LdRun)
     requires
         agrees(a, o, o.steps.len() as int),
         r.grew(o),
@@ -516,7 +516,7 @@ pub proof fn lemma_unit_grew(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServ
 
 /// The acts of life `j` are those it had, then the unit's; none of them sent unless the unit is a transmit.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_acts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
+pub proof fn lemma_unit_acts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
     requires
         unit_at(h, old, u, new, w, w2),
         0 <= j < w2.ls.len(),
@@ -567,7 +567,7 @@ pub proof fn lemma_unit_before(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSe
 
 /// The life that slot `c` leads after a unit, its connection open.
 #[verifier::spinoff_prover]
-proof fn lemma_open_starts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_open_starts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         judged_at(h, old, w, fs),

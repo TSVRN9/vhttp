@@ -46,6 +46,8 @@ pub mod judged_run;
 pub mod home;
 #[cfg(verus_keep_ghost)]
 pub mod home_ack;
+#[cfg(verus_keep_ghost)]
+pub mod home_log;
 pub mod firsts;
 pub mod lifted;
 pub mod named;
