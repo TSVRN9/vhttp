@@ -1638,6 +1638,7 @@ impl Streams {
             forall|b: bool| #[trigger] old(self).peer_closed(b) == s0.peer_closed(b),
             old(bud).n() >= c_swap() + c_gc(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
