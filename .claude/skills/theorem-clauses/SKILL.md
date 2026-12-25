@@ -116,3 +116,11 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **Each arm added to `act_ok` puts some lemma over the cap that unfolds it whole.** Split at once: the part's lemma (`opened_ok`, `sent_allowed`), then one step with that part hidden, to `act_ok`.
   The modules you changed do not show them all: only the whole-crate run does.
 - **An `exists` over a place in the acts carries over to the lives with recovery's acts by `blind_rest::lemma_cut`**; the places need not be equal. A new conjunct of `accounts_proved` needs a lemma in blind_rest.rs.
+
+## From cl-refusals
+- **A duty's exception names the decision, not the frame that shows it.** "We reset it", "a GOAWAY turned it away" read off the frames sent are false while the window holds the frame
+  back, and the duty comes back for what the server gave up. Say why it gave it up (`stream_error`, `turns_away`).
+- **Make that exception the ground of the duty that replaces it** (`owes_reset`), in the same words: then a server that does neither owes the other, and the exception needs no
+  condition "while it cannot go". The same words are missing in `frame_ok` too: look there for the frame that goes first, or in one datagram with its reason.
+- **`l.out` is what was written by the end of the life.** No act says when. An exception read from it needs a duty beside it, or a limit that the acts show (`goaway_held`), or a life claims what is never sent.
+- **A critic lemma that opens `owes` goes in `critic/debt.rs`**: the same three lines went from 17% to 150% of the cap in another module, with what an `use` there brought in.
