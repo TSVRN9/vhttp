@@ -1,5 +1,5 @@
 //! Histories of a lawful server that the statement refused until its clause was put right, and the breach that each clause still refuses
-//! (docs/areas/cl-stmt.md; docs/rca/2026-12-25-count-of-another-moment.md). A lemma about a clause that was too strict is named after the rule it
+//! (docs/rca/2026-12-25-count-of-another-moment.md). A lemma about a clause that was too strict is named after the rule it
 //! refuses.
 #![allow(unused_imports)]
 use vstd::prelude::*;

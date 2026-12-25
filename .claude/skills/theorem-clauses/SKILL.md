@@ -98,3 +98,14 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **A proved clause is implied by `act_ok`, and named.** Where `act_ok` is too strict, prove the weaker clause that lawful servers keep, show in the critic that `act_ok` implies it and that a bad history is refused, and open a row for
   the difference (`grows_met`; the clause was then put right, MM-140).
 - **State facts on the history's own state (`ld.now_state().v`) for users outside quic**, not on the connection's field that equals it.
+
+## From cl-stmt
+- **A premise that a proof needs and no RFC gives is a finding on the statement.** "Had no probe timeout before", "the window was not used up": each stood for a history of
+  a lawful server that the clause refused. Write that history first, as a critic lemma named after the old rule (`lemma_path_pays_probe_rejects`); then mend the clause.
+- **One count for two rules is one too few.** How many datagrams a timeout lets past the window (two), and whether a space still waits for its probe, moved apart as soon as a
+  datagram of a third kind was sent. The same with "may close" and "must close".
+- **Say which state a clause reads: before the act, or when the thing it judges happened.** Three of eight findings read a count of another moment.
+- **An act for what the server could not do** (`Act::Path`): where a duty has an exception, let the acts say that it was used, and check the exception there.
+- **Each arm added to `act_ok` puts some lemma over the cap that unfolds it whole.** Split at once: the part's lemma (`opened_ok`, `sent_allowed`), then one step with that part hidden, to `act_ok`.
+  The modules you changed do not show them all: only the whole-crate run does.
+- **An `exists` over a place in the acts carries over to the lives with recovery's acts by `blind_rest::lemma_cut`**; the places need not be equal. A new conjunct of `accounts_proved` needs a lemma in blind_rest.rs.
