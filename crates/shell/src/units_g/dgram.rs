@@ -285,6 +285,23 @@ proof fn lemma_delivered(
     assert(m.slots.dom() =~= v.slots.dom());
 }
 
+/// A datagram for which nothing could be drawn: dropped, and no slot is new.
+proof fn lemma_undrawn(v0: SpecServer, d: Seq<u8>, from: Addr, now: u64, p0: Seq<u8>)
+    requires
+        d.len() <= MAX_RECV,
+        route_spec(v0.route, d) is Existing,
+        starved(p0, v0.route, draw_od(v0.route, d)),
+        v0.slots.dom().len() <= MAX_CONNS,
+    ensures
+        ({
+            let v1 = SpecServer { hist: v0.hist.push(Ev::Recv { now, from, bytes: d }), ..v0 };
+            unit_ok(v0, Unit::Dropped { d, from, now, pool: p0 }, v1) && admitted_ok(v0, v1)
+        }),
+{
+    let v1 = SpecServer { hist: v0.hist.push(Ev::Recv { now, from, bytes: d }), ..v0 };
+    assert(unit_step(v0, Unit::Dropped { d, from, now, pool: p0 }, v1));
+}
+
 /// `tail_pre` for a slot whose connection was handed a reset candidate: it issues no ID and keeps the ones it routes.
 proof fn lemma_reset_pre<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, q: SpecQuicServer, tail: Seq<u8>, now: u64, ev: Seq<AppEvent>)
     requires
@@ -726,9 +743,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     let r = self.no_slot(Ghost(recv));
                     proof {
                         assert(draw_od(v0.route, d@) == od_view(none));
-                        assert(starved(p0, v0.route, draw_od(v0.route, d@)));
-                        assert(unit_step(v0, Unit::Dropped { d: d@, from, now, pool: p0 }, r.2@[0]));
-                        assert(admitted_ok(v0, r.2@[0]));
+                        lemma_undrawn(v0, d@, from, now, p0);
                     }
                     return r;
                 }
@@ -1314,6 +1329,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 + x_finish(),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
     {
+        hide(timer_left);
         let ghost a = *self;
         let ghost v0 = self.v@;
         let ghost cc = c as u64;

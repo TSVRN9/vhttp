@@ -3165,6 +3165,38 @@ proof fn lemma_work_quiet(
     }
 }
 
+/// What `work_rest`'s transmit leaves of every slot and timer, and how many datagrams it sent (split off for the rlimit).
+proof fn lemma_rest_quiet(
+    vt: SpecServer,
+    v3: SpecServer,
+    vm: SpecServer,
+    v4: SpecServer,
+    now: u64,
+    touched: Option<ConnId>,
+    served: Option<ConnId>,
+    again: bool,
+)
+    requires
+        timer_kept(vt, now, touched, v3),
+        again ==> served is Some && touched == served && units_frame(v3, vm, touched) && vm.hist == v3.hist,
+        !again ==> vm == v3 && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
+        again && now < u64::MAX ==> ready(vm.slots[touched->Some_0].q, now),
+        match touched {
+            Some(c) => sent_ok(vm, c, now, v4) && sent_later(vm, c, now, v4),
+            None => v4 == vm,
+        },
+        sent_quiet(vm, touched, now, v4),
+    ensures
+        now < u64::MAX ==> (served matches Some(c) ==> (timer_quiet(vt, c, now) ==> !slot_due(v4, c, now))),
+        others_kept(vt, touched, v4),
+        grown(v3.hist, v4.hist) <= MAX_POLL_DGRAMS,
+{
+    lemma_work_quiet(vt, v3, vm, v4, now, touched, served, again);
+    reveal(timer_kept);
+    reveal(sent_quiet);
+    lemma_others_sent(vt, v3, vm, v4, touched, now);
+}
+
 /// The work after its unit (from `vt`, with labels `tn`): its connection's timer once more if the first half served it and it is
 /// due again, then the transmit.
 #[verifier::spinoff_prover]
@@ -3257,14 +3289,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
         }
         lemma_work_tied(vt, v3, vm, v4, now, q0, tn, touched, timer_due(v2, now), again);
         lemma_half_hist(vt.hist, v3.hist, v4.hist, din);
-        lemma_work_quiet(vt, v3, vm, v4, now, touched, served, again);
-        assert(others_kept(vt, touched, v3)) by {
-            reveal(timer_kept);
-        }
-        lemma_others_sent(vt, v3, vm, v4, touched, now);
-        assert(grown(v3.hist, v4.hist) <= MAX_POLL_DGRAMS) by {
-            reveal(sent_quiet);
-        }
+        lemma_rest_quiet(vt, v3, vm, v4, now, touched, served, again);
         lemma_sends_among(vt.hist, v3.hist, v4.hist);
         lemma_work_cost(timer_due(v2, now), again, vt.size, v3.size, vm.size, din, out, sent_since(vt, v4));
     }
@@ -3420,6 +3445,47 @@ proof fn lemma_halves_told(v0: SpecServer, v2: SpecServer, vt: SpecServer, v4: S
         reveal(half_left);
     }
     lemma_told_trans(v0, vt, v4);
+}
+
+/// What a turn's two halves keep, and what became of its due timers (split from `halves` for the rlimit).
+proof fn lemma_halves_views(
+    v0: SpecServer,
+    v2: SpecServer,
+    vt: SpecServer,
+    v4: SpecServer,
+    e1: Ev,
+    now: u64,
+    p: Seq<u8>,
+    q: Seq<u8>,
+    served: Option<ConnId>,
+    at: ConnId,
+)
+    requires
+        v2 == (SpecServer { hist: v0.hist.push(e1).push(Ev::Rand { bytes: p + q }), last_now: now, ..v0 }),
+        p.len() == RAND_POOL,
+        now < u64::MAX && timer_due(v2, now) ==> half_woke(v2, now, served, p, vt),
+        now < u64::MAX ==> (served matches Some(c) ==> (timer_quiet(vt, c, now) ==> !slot_due(v4, c, now))),
+        v4.hist.len() >= v2.hist.len(),
+        v4.hist.take(v2.hist.len() as int) == v2.hist,
+        v4.last_now == now,
+        slot_due(v2, at, now) && served is Some ==> served == Some(at),
+        told_kept(v0, v2),
+        told_kept(v2, vt),
+        half_left(v2, vt),
+        told_kept(vt, v4),
+    ensures
+        timer_due(v0, now) && now < u64::MAX ==> woke_ok(v0, v4),
+        slot_looked(v0, v4, at),
+        told_kept(v0, v4),
+        v4.hist[v0.hist.len() as int] == e1,
+{
+    lemma_halves_told(v0, v2, vt, v4);
+    assert(v4.hist.take(v2.hist.len() as int)[v0.hist.len() as int] == e1);
+    lemma_due_same(v0, v2, now, now);
+    if now < u64::MAX && timer_due(v0, now) {
+        lemma_turn_woke(v0, v2, v4, e1, now, p, q, served, at);
+    }
+    assert(slot_due(v0, at, now) ==> timer_due(v0, now));
 }
 
 /// What the halves asked for is within the turn's cap.
@@ -3579,6 +3645,20 @@ fn halves<'a, U: Units<'a>, I: Io>(
         U::capped() ==> turn_asked(v0.hist, final(u).view().hist, final(b).asked()),
         flushed(run@, units@, run@.len() - 1) ==> flushed(r.1@, r.2@, r.1@.len() - 1),
 {
+    hide(units_inv);
+    hide(turn_events_ok);
+    hide(turn_in);
+    hide(turn_out);
+    hide(x_turn);
+    hide(half_cost);
+    hide(work_cost);
+    hide(m_timer);
+    hide(m_middle);
+    hide(m_unit_transmit);
+    hide(cids_after);
+    hide(spare_part);
+    hide(grown);
+    hide(sent_since);
     let ghost v2 = u.view();
     let ghost (p0, q0) = (pool@, more@);
     proof {
@@ -3619,12 +3699,7 @@ fn halves<'a, U: Units<'a>, I: Io>(
         if U::capped() {
             lemma_halves_asked((v0, v2, vt, v4), din, k, e1, e2, at1, b.asked());
         }
-        assert(v4.hist.take(v2.hist.len() as int)[v0.hist.len() as int] == e1);
-        lemma_halves_told(v0, v2, vt, v4);
-        if now < u64::MAX && timer_due(v0, now) {
-            lemma_turn_woke(v0, v2, v4, e1, now, p0, q0, served, at);
-        }
-        assert(slot_due(v0, at, now) ==> timer_due(v0, now));
+        lemma_halves_views(v0, v2, vt, v4, e1, now, p0, q0, served, at);
         lemma_halves_fair(v0.backlog, dgrams_next, timer_due(v0, now), last, v4.backlog, next2);
     }
     (held, Ghost(run4), Ghost(units4), next2, Ghost(last), Ghost(vt), Ghost(runt), Ghost(unitst))
