@@ -679,6 +679,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 + x_draw() + x_finish(),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
     {
+        hide(m_receive);
         let ghost a = *self;
         let ghost v0 = self.v@;
         let ghost cc = c as u64;
@@ -773,6 +774,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() - final(b).n() <= x_adm(d@.len() as nat) + x_open(d@.len() as nat),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
     {
+        hide(m_accept);
         proof {
             lemma_drawn_refl(rnd@);
             lemma_od_fresh(d@, self.v@.route);
@@ -1042,7 +1044,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             dgram_end(old(self).v@, now, r, final(self).v@, final(rnd)@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_open(d@.len() as nat),
-            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_accept(d@.len()) + m_tail(),
     {
         let ghost a = *self;
         let ghost v0 = self.v@;
@@ -1070,7 +1072,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let rr = pool_rand_keyed(rnd, self.rst.bytes());
         proof {
             lemma_q_le(d@.len() as nat, d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat, 0);
-            lemma_m_receive_most(d@.len());
         }
         let tpr = match &tp {
             Some(t) => t,
@@ -1083,18 +1084,59 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     lemma_envelope_values();
                     lemma_ev_drop_values();
                 }
-                drop_events(ev, QS_EV_CAP, Tracked(b));
-                self.give_back(c, Ghost(a), Tracked(b));
-                proof {
-                    assert(accepted_ok(d@, 0, now, rand_keyed(rand_of(rnd@), v0.cfg.reset_key), tpg, None, ev@));
-                    assert(quic::handshake::local_tp_ok(tpg@)) by {
-                        reveal(own_tp_ok);
-                    }
-                }
-                self.no_slot(Ghost(recv))
+                self.refuse(c, ev, d, from, now, Ghost(rnd@), Ghost(tpg), Ghost(a), Tracked(b))
             },
             Some(q) => self.seat(c, q, ev, d, from, now, Ghost(rnd@), Ghost(tpg), Ghost(a), Tracked(b)),
         }
+    }
+
+    /// The connection refused its first datagram: its events dropped, slot `c` given back.
+    #[verifier::spinoff_prover]
+    fn refuse(
+        &mut self,
+        c: usize,
+        ev: CapVec<AppEvent>,
+        d: &[u8],
+        from: Addr,
+        now: u64,
+        Ghost(pool): Ghost<Seq<u8>>,
+        Ghost(tpg): Ghost<TransportParams>,
+        Ghost(a): Ghost<Self>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: UnitOut)
+        requires
+            old(self).reserved(a, c as u64),
+            !a.stop,
+            route_spec(a.v@.route, d@) == quic::route::SpecRoute::NewInitial,
+            initial_adm(a.v@, d@, from, now) is New,
+            tp_for(tpg, a.tp, token_od(a.v@, d@, from, now)),
+            ev.wf(),
+            ev.cap() <= QS_EV_CAP,
+            accepted_ok(d@, 0, now, rand_keyed(rand_of(pool), a.v@.cfg.reset_key), tpg, None, ev@),
+            old(b).n() >= x_ev_drop(QS_EV_CAP as nat) + 1,
+        ensures
+            final(self).v@.hist == a.v@.hist.push(Ev::Recv { now, from, bytes: d@ }),
+            final(self).inv(),
+            dispatch_ok(a.v@, d@, from, now, rand_of(pool), r.2@[0]),
+            admitted_ok(a.v@, r.2@[0]),
+            unit_end(a.v@, r, final(self).v@),
+            forall|p: Seq<u8>| #[trigger] dgram_end(a.v@, now, r, final(self).v@, p),
+            ring_grew(a.v@.backlog, final(self).v@.backlog),
+            old(b).n() - final(b).n() <= x_ev_drop(QS_EV_CAP as nat) + 1,
+            final(b).asked() <= old(b).asked(),
+    {
+        let ghost recv = a.v@.hist.push(Ev::Recv { now, from, bytes: d@ });
+        proof {
+            assert(recv.take(a.v@.hist.len() as int) =~= a.v@.hist);
+        }
+        drop_events(ev, QS_EV_CAP, Tracked(b));
+        self.give_back(c, Ghost(a), Tracked(b));
+        proof {
+            assert(quic::handshake::local_tp_ok(tpg@)) by {
+                reveal(own_tp_ok);
+            }
+        }
+        self.no_slot(Ghost(recv))
     }
 
     /// `a` with free slot `c` taken off its ring, not yet in the table.
@@ -1299,7 +1341,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat,
                 g.q.mem_len(),
             );
-            lemma_m_receive_most(d@.len());
+            lemma_m_accept_most(d@.len());
         }
         let ev = QuicServerApi::on_reset_candidate(&mut g.q, &tail, now, Tracked(b));
         let ghost s0 = v0.slots[cc];

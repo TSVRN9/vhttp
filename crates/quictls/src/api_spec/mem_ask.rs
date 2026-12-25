@@ -126,7 +126,7 @@ pub proof fn lemma_m_accept_line(d: nat)
 pub proof fn lemma_m_accept_most(d: nat)
     ensures
         m_receive(d) <= m_accept(d),
-        m_reset() <= m_accept(d),
+        m_reset() <= m_receive(d),
 {
 }
 
