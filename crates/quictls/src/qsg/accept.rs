@@ -731,42 +731,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_accept(d@.len() as nat),
     {
         proof {
-            lemma_cost_floor(0, d@.len() as nat, 0);
-            lemma_qs_cost_values();
             lemma_ledger_accept_refused(d@.len() as nat);
         }
-        let (dcid, Ghost(w)) = initial_dcid(d);
-        proof {
-            b.ask(d@.len());
-        }
-        // the header's parse, `c_header(d)`
-        if d.len() > 0 {
-            tick(Tracked(b), 24);
-            tick(Tracked(b), d.len() as u64);
-        }
-        assert(w <= d.len() + 24);
-        let mut keys = match Self::first_keys(Ghost(d@), dcid, Tracked(b)) {
+        // the slots stay here: the keys are not moved again
+        let mut keys: [Option<KeyPair>; 3] = [None, None, None];
+        let (s, failed) = match Self::open_first(d, path, now, r, tp, &mut keys, Tracked(b)) {
             Some(x) => x,
             None => {
-                proof {
-                    lemma_refused_header(d@, path, now, qs_rand(*r), *tp);
-                }
-                tick(Tracked(b), 1);
-                return (None, CapVec::new(0));
-            },
-        };
-        proof {
-            lemma_ledger_accept_refused(d@.len() as nat);
-        }
-        let (s, failed) = match Self::first_conn(d, path, now, r, tp, &keys, Tracked(b)) {
-            Some(x) => x,
-            None => {
-                forget_pair(&mut keys[0]);
-                proof {
-                    lemma_ledger_accept_refused(d@.len() as nat);
-                    lemma_refused_step(d@, path, now, qs_rand(*r), *tp);
-                }
-                tick(Tracked(b), 1);
                 return (None, CapVec::new(0));
             },
         };
@@ -777,6 +748,66 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         // the connection holds its own copy
         forget_pair(&mut keys[0]);
         (Some(q), ev)
+    }
+
+    /// `accept` up to the connection: the Initial keys of `d` into `keys`, the connection for it and how many of its packets did not
+    /// open. None if `d` is refused; no key is left then.
+    #[verifier::spinoff_prover]
+    fn open_first(d: &[u8], path: PathId, now: u64, r: &Rand, tp: &TransportParams, keys: &mut [Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>)
+        -> (res: Option<(S, u64)>)
+        requires
+            old(keys)@[0] is None,
+            old(b).n() >= x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d@.len() as nat) + quic::protect::x_open_datagram(d@.len() as nat) + 1
+                + (d@.len() + 24),
+        ensures
+            res matches Some((s, failed)) ==> {
+                &&& s.wf()
+                &&& final(keys).deep_view().len() == 3 && final(keys).deep_view()[1] is None && final(keys).deep_view()[2] is None
+                &&& conn_from(d@, path, now, r.conn@, *tp, final(keys).deep_view(), s.view().conn, failed as nat)
+                &&& conn_fresh(s.view().conn, d@.len())
+                &&& quic::h3_server_api::h3s_fresh(s.view())
+                &&& d@.len() <= MAX_UDP_PAYLOAD
+                &&& failed <= d@.len()
+            },
+            res is None ==> final(keys)@[0] is None,
+            res is None ==> accepted_ok(d@, path, now, qs_rand(*r), *tp, None, Seq::<AppEvent>::empty()),
+            old(b).n() - final(b).n() <= x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d@.len() as nat) + quic::protect::x_open_datagram(
+                d@.len() as nat,
+            ) + 1 + (d@.len() + 24),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + d@.len() + A_INITIAL + m_h3s_accept(d@.len() as nat),
+    {
+        let (dcid, Ghost(w)) = initial_dcid(d);
+        proof {
+            b.ask(d@.len());
+        }
+        // the header's parse, `c_header(d)`
+        if d.len() > 0 {
+            tick(Tracked(b), 24);
+            tick(Tracked(b), d.len() as u64);
+        }
+        assert(w <= d.len() + 24);
+        *keys = match Self::first_keys(Ghost(d@), dcid, Tracked(b)) {
+            Some(x) => x,
+            None => {
+                proof {
+                    lemma_refused_header(d@, path, now, qs_rand(*r), *tp);
+                }
+                tick(Tracked(b), 1);
+                return None;
+            },
+        };
+        let (s, failed) = match Self::first_conn(d, path, now, r, tp, keys, Tracked(b)) {
+            Some(x) => x,
+            None => {
+                forget_pair(&mut keys[0]);
+                proof {
+                    lemma_refused_step(d@, path, now, qs_rand(*r), *tp);
+                }
+                tick(Tracked(b), 1);
+                return None;
+            },
+        };
+        Some((s, failed))
     }
 
     /// The key slots of the connection a client Initial `d` opens: its Destination Connection ID `dcid`'s Initial keys. None if
