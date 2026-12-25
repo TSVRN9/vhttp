@@ -19,6 +19,8 @@ use crate::ef_val::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_wrote::{lemma_own_same, own_kept};
 #[cfg(verus_keep_ghost)]
+use crate::ef_ours::{lemma_ours_kept, lemma_ours_objs, ours, ours_same};
+#[cfg(verus_keep_ghost)]
 use crate::eff_abi::full;
 use crate::eff_abi::{Known, Lie};
 use crate::elf::Image;
@@ -75,10 +77,10 @@ pub open spec fn may_has(b: Bk, hs: Seq<Hole>) -> bool {
     &&& forall|x: u64| #[trigger] b.q.may.contains((x, false)) <==> free(b, x) || in_hole(hs, b.lay, x)
 }
 
-/// What `lv` has, and nothing else: the bytes that are alive when the piece begins, and where it may make objects.
-pub open spec fn lv_in(b: Bk, hs: Seq<Hole>) -> bool { forall|x: u64| #[trigger] b.q.lv.contains(x) ==> alive(b.kn, b.mem0, b.l0, x) || b.lent.contains(x) || in_hole(hs, b.lay, x) }
+/// What `lv` has, and nothing else: the bytes that are none of the allocator's when the piece begins, and where it may make objects.
+pub open spec fn lv_in(b: Bk, hs: Seq<Hole>) -> bool { forall|x: u64| #[trigger] b.q.lv.contains(x) ==> ours(b.kn, b.l0.heap, b.s0.mem, x) || b.lent.contains(x) || in_hole(hs, b.lay, x) }
 
-pub open spec fn lv_has(b: Bk) -> bool { forall|x: u64| #[trigger] alive(b.kn, b.mem0, b.l0, x) ==> b.q.lv.contains(x) }
+pub open spec fn lv_has(b: Bk) -> bool { forall|x: u64| #[trigger] ours(b.kn, b.l0.heap, b.s0.mem, x) ==> b.q.lv.contains(x) }
 
 pub open spec fn on_stack(we: We, x: u64) -> bool { we.floor <= x < we.top }
 
@@ -330,11 +332,8 @@ pub open spec fn may_next(b: Bk, hs: Seq<Hole>, v: Vw) -> ISet<(u64, bool)> {
     })
 }
 
-/// Where MIR may have an object from the new cut on: `Rho::lv` of the piece.
-pub open spec fn lv_next(b: Bk, hs: Seq<Hole>, v: Vw) -> ISet<u64> { ISet::new(|x: u64| lives(v, x) || b.lent.contains(x) || in_hole(hs, b.lay, x)) }
-
-/// The byte is one of a living object that others may see, or of the image's copy of a constant.
-pub open spec fn lives(v: Vw, x: u64) -> bool { alive(v.kn, v.mem, v.l, x) }
+/// `Rho::lv` of the piece: where MIR may have an object from the new cut on.
+pub open spec fn lv_next(b: Bk, hs: Seq<Hole>) -> ISet<u64> { ISet::new(|x: u64| ours(b.kn, b.l0.heap, b.s0.mem, x) || b.lent.contains(x) || in_hole(hs, b.lay, x)) }
 
 /// It is in a word that is mapped whole.
 proof fn lemma_may_full(we: We, b: Bk, hs: Seq<Hole>, v: Vw, x: u64)
@@ -419,7 +418,7 @@ pub proof fn lemma_reads(t: Tab, we: We, f: nat, b: Bk, x: u64)
 /// The piece that begins at `p`.
 pub open spec fn b_next(b: Bk, hs: Seq<Hole>, vars: Seq<u64>, v: Vw, p: Pt) -> Bk {
     let b1 = Bk { s0: MState { gpr: b.s0.gpr, ..p.s }, mem0: v.mem, l0: v.l, ..b };
-    Bk { q: Rho { vars, mem: p.s.mem, may: may_next(b1, hs, v), lv: lv_next(b1, hs, v), ..b.q }, ..b1 }
+    Bk { q: Rho { vars, mem: p.s.mem, may: may_next(b1, hs, v), lv: lv_next(b1, hs), ..b.q }, ..b1 }
 }
 
 pub open spec fn v_next(v: Vw, ps: Seq<usize>) -> Vw { Vw { ob: Seq::new(ps.len(), |i: int| v.ob[ps[i] as int]), ..v } }
@@ -567,6 +566,7 @@ pub proof fn lemma_mem_next(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, fact
     ensures
         mem_rep(b.kn, v.mem, v.l, s2), told(v, p.ch.nu, s2.mem),
         b.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !crate::alloc_rep::own(s2, b.kn.recs, x as int) && !areas(s2, b.kn.recs, x as int),
+        ours_same(b.kn, b.l0.heap, b.s0.mem, p.s.mem),
 {
     let (s1, recs) = (virt(cx_of(b, v), ns, b.q, st.log@), b.kn.recs);
     assert(footing(t, we, f, b)) by { reveal(begun); }
@@ -579,6 +579,8 @@ pub proof fn lemma_mem_next(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, fact
     }
     thm_frame(b.kn, v.mem, v.l, s1, s2);
     if b.l0.heap { lemma_own_same(s1, s2, recs); }
+    lemma_ours_kept(b.kn, b.l0.heap, b.s0, s1);
+    lemma_ours_kept(b.kn, b.l0.heap, s1, s2);
     crate::ef_told::lemma_told_aside(b.kn, v, s1, s2, p.ch.nu);
 }
 
@@ -660,6 +662,7 @@ proof fn lemma_mir_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     }
     assert(st_ok(cx_of(b2, v2), cs, b2.q, c.st, p.c));
     assert(calm(b2, v2)) by { lemma_owned(v, v2); assert forall|i: int| 0 <= i < v2.ob.len() implies v2.ob[i] >= b2.since && v2.ob[i] == v.ob[ps[i] as int] by {} }
+    lemma_ours_objs(b.kn, v.mem, v.l, b2.s0);
     assert(reach(b2, v2));
 }
 
@@ -683,6 +686,8 @@ pub proof fn lemma_same_up(t: Tab, acts: Seq<Act>, u: Up, u2: Up, kn: Known, mem
             assert(act_ok(t, acts[i]));
             assert(link(t, acts[i], above(t, acts, u, i)));
             lemma_link_up(t, acts[i], u, u2);
+            assert(act_ok(t, acts[i]));
+            assert(link(t, acts[i], above(t, acts, u2, i)));
         }
     }
     reveal(waits);
@@ -744,8 +749,10 @@ proof fn lemma_cans_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts:
     assert(footing(t, we, c.f as nat, b)) by { reveal(begun); }
     let b2 = next(t, c, ns, ids, b, v, p);
     assert(v.kn == b.kn && mem_now(ns, b.q, b.lay, b.s0, m.log@, p.s) && b2.q.mem == p.s.mem);
-    assert forall|x: u64| #[trigger] b2.q.lv.contains(x) implies b.q.lv.contains(x) || alive(b.kn, v.mem, v.l, x) by { if !alive(b.kn, v.mem, v.l, x) { let _ = b.lent.contains(x); } }
-    crate::ef_olds::lemma_flows(t, we, c.f as nat, ns, b, v, m.log@, p.s, b2.q);
+    lemma_ended(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
+    lemma_mem_next(t, we, w, c.f as nat, ns, facts, m, st, b, v, p, b2.s0);
+    assert forall|x: u64| #[trigger] b2.q.lv.contains(x) implies b.q.lv.contains(x) || ours(b.kn, b.l0.heap, p.s.mem, x) by { if !ours(b.kn, b.l0.heap, p.s.mem, x) { let _ = b.lent.contains(x); } }
+    crate::ef_olds::lemma_flows(t, we, c.f as nat, ns, b, m.log@, p.s, b2.q);
     crate::ef_cans::lemma_rds_next(t, we, c.f as nat, b, b2, c.a.ns@, q2, c.cans@, now(ns, b.q, m.log@));
 }
 
@@ -769,7 +776,7 @@ pub proof fn thm_arrive(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     lemma_ended(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
     if t.funs[f as int].still { crate::ef_olds::lemma_idle(t, we, w, f, ns, facts, m, st, b, v, p); }
     assert(b.floor == we.floor) by { reveal(begun); }
-    crate::ef_olds::thm_olds(t, we, acts, me(f, b), hs, b, stk, v, p.s.mem);
+    crate::ef_olds::thm_olds(t, we, acts, me(f, b), hs, b, stk, p.s.mem);
     lemma_same_up(t, acts, me(f, b), me(f, b2), b.kn, v.mem, v.l, s1, p.s.mem);
     assert(starts(t, acts, me(f, b2), hs, b2, s1));
     assert(begun(t, we, f, b2)) by { reveal(begun); }

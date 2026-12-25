@@ -370,7 +370,7 @@ pub proof fn thm_piece_dealloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: 
         match r {
             None => undefined(w, a, t, Leaf::Dealloc, rt),
             Some((b, h)) => served(w, a, t, Leaf::Dealloc, rt, b, seq![], h) && tied(kn, l, top, b) && ptrs_stay(kn, a.mem, l, b.mem, l) && restored(lay, a.s, b.s)
-                && b.io == a.io && b.k == a.k && b.ch.nu == a.ch.nu && stirs(kn.recs, true, frame(lay.rsp, 0), a.s, b.s) && stays(a.mem, l, b.mem, l) && b.mem != a.mem && crate::ef_olds::lasting(kn, a.mem, l, a.s.mem, b.mem, l, b.s.mem),
+                && b.io == a.io && b.k == a.k && b.ch.nu == a.ch.nu && stirs(kn.recs, true, frame(lay.rsp, 0), a.s, b.s) && stays(a.mem, l, b.mem, l) && b.mem != a.mem && crate::ef_ours::lasting(kn, a.s.mem, b.s.mem),
         },
 {
     hide(fr_row);

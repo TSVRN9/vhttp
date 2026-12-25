@@ -9,6 +9,8 @@ use crate::ef_cut::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_mem::private;
 #[cfg(verus_keep_ghost)]
+use crate::ef_ours::{ours, ours_same};
+#[cfg(verus_keep_ghost)]
 use crate::ef_seg::*;
 use crate::ef_sim::*;
 use crate::ef_state::*;
@@ -170,7 +172,7 @@ pub open spec fn b_in(t: Tab, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: V
         z: fix_of(t, b, s.to as int), lay, s0: p.s, low: p.c.stk.take(lo as int), mem0: v.mem, l0: v.l, rest: ISet::new(|k: nat| b.rest.contains(k) || a.ob.contains(k)),
         since: a.len, lent: ISet::new(|x: u64| lent(t, a, x)), sees: u2.sees, back: back_of(p.c.stk, lo), ..b
     };
-    Bk { q: Rho { vars: entry_vars(ns, b.q, m, lay.ret, x.ids2@), mem: p.s.mem, may: may_next(b1, u2.hs@, v), lv: crate::ef_cut::lv_next(b1, u2.hs@, v), gs: u2.g.gs@, ..b.q }, ..b1 }
+    Bk { q: Rho { vars: entry_vars(ns, b.q, m, lay.ret, x.ids2@), mem: p.s.mem, may: may_next(b1, u2.hs@, v), lv: crate::ef_cut::lv_next(b1, u2.hs@), gs: u2.g.gs@, ..b.q }, ..b1 }
 }
 
 /// Everything known at the end of the piece.
@@ -719,7 +721,7 @@ proof fn lemma_there_facts(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS
         let hs = t.funs[t.sites[x.t as int].to as int].hs@;
         &&& we.floor % 8 == 0 && we.top % 8 == 0 && we.floor <= b2.lay.rsp <= we.top && b2.floor == we.floor && b2.mem0 == v.mem && b2.l0 == v.l
         &&& b2.s0 == p.s && b2.lay == lay_in(t, x, b) && c.m.hs@ == hs
-        &&& b2.q.may == crate::ef_cut::may_next(b2, hs, v) && b2.q.lv == crate::ef_cut::lv_next(b2, hs, v) && mem_rep(v.kn, v.mem, v.l, b2.s0)
+        &&& b2.q.may == crate::ef_cut::may_next(b2, hs, v) && b2.q.lv == crate::ef_cut::lv_next(b2, hs) && mem_rep(v.kn, v.mem, v.l, b2.s0)
         &&& forall|y: u64| #[trigger] b2.lent.contains(y) ==> b2.lay.rsp + 8 <= y < we.top
         &&& crate::ef_cut::stack_there(we, b2.s0)
     }),
@@ -1036,8 +1038,10 @@ proof fn lemma_reach_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, s
         enters_x(t, we, c, x, ns, m, st, b, v, p), mem_rep(b.kn, v.mem, v.l, p.s), b.l0.heap ==> forall|y: u64| #[trigger] on_stack(we, y) ==> !areas(p.s, b.kn.recs, y as int),
     ensures reach(b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@)),
 {
+    hide(mem_rep);
     let (b2, v2, s) = (b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), t.sites[x.t as int]);
     lemma_lent(t, we, c, x, ns, m, st, b, v, p);
+    crate::ef_ours::lemma_ours_objs(b.kn, v.mem, v.l, p.s);
     assert forall|k: nat, y: u64| #[trigger] on_obj(v2.mem, v2.l, k, y) implies !b2.lent.contains(y) by {
         if b2.lent.contains(y) {
             assert(on_obj(v.mem, v.l, k, y) && b.q.may.contains((y, false)));
@@ -1076,26 +1080,17 @@ proof fn lemma_cans_off(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, s
 
 /// What the caller may read and may be alive in the callee was so in the caller: neither the callee's holes nor what is lent from the caller's frame may be read.
 proof fn lemma_flows_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
-    requires enters_x(t, we, c, x, ns, m, st, b, v, p), footing(t, we, c.f as nat, b_in(t, x, ns, m, st, b, v, p)),
+    requires ours_same(b.kn, b.l0.heap, b.s0.mem, p.s.mem), enters_x(t, we, c, x, ns, m, st, b, v, p), footing(t, we, c.f as nat, b_in(t, x, ns, m, st, b, v, p)),
     ensures crate::ef_cans::flows(now(ns, b.q, m.log@), b_in(t, x, ns, m, st, b, v, p).q),
 {
-    let (b2, s) = (b_in(t, x, ns, m, st, b, v, p), t.sites[x.t as int]);
-    let (a, u) = (act_of(x, ns, st, b, v), t.funs[s.f as int]);
-    lemma_lent(t, we, c, x, ns, m, st, b, v, p);
-    reveal(stands);
-    assert forall|y: u64| #[trigger] b2.q.lv.contains(y) && b.q.may.contains((y, false)) implies b.q.lv.contains(y) || alive(b.kn, v.mem, v.l, y) by {
-        assert(free(b, y) || in_hole(u.hs@, b.lay, y));
-        if !alive(b.kn, v.mem, v.l, y) && !b.lent.contains(y) && !in_hole(u.hs@, b.lay, y) {
-            assert(lent(t, a, y) || in_hole(t.funs[c.f as int].hs@, b2.lay, y));
-            if lent(t, a, y) { assert(lent_right(fun(t, a), x, b, y)); }
-        }
-    }
-    crate::ef_olds::lemma_flows(t, we, s.f as nat, ns, b, v, m.log@, p.s, b2.q);
+    let b2 = b_in(t, x, ns, m, st, b, v, p);
+    crate::ef_olds::lemma_lv_ours(t, we, c.f as nat, b2);
+    crate::ef_olds::lemma_flows(t, we, t.sites[x.t as int].f as nat, ns, b, m.log@, p.s, b2.q);
 }
 
 /// What the caller may read the callee may, if its frame is below the caller's holes.
 proof fn lemma_cans_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
-    requires enters_x(t, we, c, x, ns, m, st, b, v, p), footing(t, we, c.f as nat, b_in(t, x, ns, m, st, b, v, p)), p.s.mem.dom() == b.s0.mem.dom(),
+    requires ours_same(b.kn, b.l0.heap, b.s0.mem, p.s.mem), enters_x(t, we, c, x, ns, m, st, b, v, p), footing(t, we, c.f as nat, b_in(t, x, ns, m, st, b, v, p)), p.s.mem.dom() == b.s0.mem.dom(),
     ensures rds_ok(c.a.ns@, b_in(t, x, ns, m, st, b, v, p).q, c.cans@, b_in(t, x, ns, m, st, b, v, p).q),
 {
     let (b2, s) = (b_in(t, x, ns, m, st, b, v, p), t.sites[x.t as int]);
@@ -1170,31 +1165,31 @@ pub proof fn lemma_may_made(b1: Bk, hs: Seq<Hole>, v: Vw)
 
 /// What the site says of the memory is so while it waits.
 proof fn lemma_act_olds(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, i: int)
-    requires enters_x(t, we, c, x, ns, m, st, b, v, p), 0 <= i < t.sites[x.t as int].cans@.len(),
-    ensures ({ let a = act_of(x, ns, st, b, v); old_waits(t, a, site(t, a).cans@[i], lv_of(t, a, b.kn, v.mem, v.l), p.s.mem) }),
+    requires ours_same(b.kn, b.l0.heap, b.s0.mem, p.s.mem), enters_x(t, we, c, x, ns, m, st, b, v, p), 0 <= i < t.sites[x.t as int].cans@.len(),
+    ensures ({ let a = act_of(x, ns, st, b, v); old_waits(t, a, site(t, a).cans@[i], lv_of(t, a, b.kn, b.l0.heap, p.s.mem), p.s.mem) }),
 {
     let (a, s) = (act_of(x, ns, st, b, v), t.sites[x.t as int]);
-    let (e, q, lb) = (s.cans@[i], now(ns, b.q, m.log@), lv_of(t, a, b.kn, v.mem, v.l));
+    let (e, q, lb) = (s.cans@[i], now(ns, b.q, m.log@), lv_of(t, a, b.kn, b.l0.heap, p.s.mem));
     assert(crate::ef_cans::rd_ok(s.a.ns@, vars_at(ns, b.q, x.ids@), e, q));
     if let Some(o) = e.w {
         let at = tv(t, a, e.t);
         let q2 = Rho { mem: p.s.mem, lv: lb, ..b.q };
-        assert forall|y: u64| #[trigger] q2.lv.contains(y) && b.q.may.contains((y, false)) implies b.q.lv.contains(y) || alive(b.kn, v.mem, v.l, y) by { if !alive(b.kn, v.mem, v.l, y) { let _ = b.lent.contains(y); } }
-        crate::ef_olds::lemma_flows(t, we, s.f as nat, ns, b, v, m.log@, p.s, q2);
+        assert forall|y: u64| #[trigger] q2.lv.contains(y) && b.q.may.contains((y, false)) implies b.q.lv.contains(y) || ours(b.kn, b.l0.heap, p.s.mem, y) by { if !ours(b.kn, b.l0.heap, p.s.mem, y) { let _ = b.lent.contains(y); } }
+        crate::ef_olds::lemma_flows(t, we, s.f as nat, ns, b, m.log@, p.s, q2);
         assert forall|y: u64| at <= y < at + o.n && #[trigger] lb.contains(y) implies q.lv.contains(y) && p.s.mem[y] == q.mem[y] by { assert(q2.lv.contains(y)); assert(q.may.contains((y, false))); }
         crate::ef_cans::lemma_old_to(q.lv, q.mem, lb, p.s.mem, at, o.n, tv(t, a, o.t));
     }
 }
 
 proof fn lemma_olds_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, acts: Seq<Act>)
-    requires enters_x(t, we, c, x, ns, m, st, b, v, p), olds_wait(t, acts, b.kn, v.mem, v.l, p.s.mem),
-    ensures olds_wait(t, acts.push(act_of(x, ns, st, b, v)), b.kn, v.mem, v.l, p.s.mem),
+    requires ours_same(b.kn, b.l0.heap, b.s0.mem, p.s.mem), enters_x(t, we, c, x, ns, m, st, b, v, p), olds_wait(t, acts, b.kn, b.l0.heap, p.s.mem),
+    ensures olds_wait(t, acts.push(act_of(x, ns, st, b, v)), b.kn, b.l0.heap, p.s.mem),
 {
     let a = act_of(x, ns, st, b, v);
     let all = acts.push(a);
     reveal(olds_wait);
-    assert forall|i: int, j: int| 0 <= i < all.len() && 0 <= j < site(t, all[i]).cans@.len() implies old_waits(t, all[i], #[trigger] site(t, #[trigger] all[i]).cans@[j], lv_of(t, all[i], b.kn, v.mem, v.l), p.s.mem) by {
-        if i < acts.len() { assert(all[i] == acts[i]); assert(old_waits(t, acts[i], site(t, acts[i]).cans@[j], lv_of(t, acts[i], b.kn, v.mem, v.l), p.s.mem)); } else { lemma_act_olds(t, we, c, x, ns, m, st, b, v, p, j); }
+    assert forall|i: int, j: int| 0 <= i < all.len() && 0 <= j < site(t, all[i]).cans@.len() implies old_waits(t, all[i], #[trigger] site(t, #[trigger] all[i]).cans@[j], lv_of(t, all[i], b.kn, b.l0.heap, p.s.mem), p.s.mem) by {
+        if i < acts.len() { assert(all[i] == acts[i]); assert(old_waits(t, acts[i], site(t, acts[i]).cans@[j], lv_of(t, acts[i], b.kn, b.l0.heap, p.s.mem), p.s.mem)); } else { lemma_act_olds(t, we, c, x, ns, m, st, b, v, p, j); }
     }
 }
 
@@ -1212,7 +1207,8 @@ proof fn lemma_starts_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>
     lemma_reach_up(b, v);
     thm_chain(t, acts, me(f, b), hs, b, stk, v, p.c.stk, p.s.mem);
     if t.funs[f as int].still { crate::ef_olds::lemma_idle(t, we, w, f, ns, facts, m, st, b, v, p); }
-    crate::ef_olds::thm_olds(t, we, acts, me(f, b), hs, b, stk, v, p.s.mem);
+    crate::ef_olds::thm_olds(t, we, acts, me(f, b), hs, b, stk, p.s.mem);
+    lemma_mem_next(t, we, w, f, ns, facts, m, st, b, v, p, p.s);
     lemma_olds_in(t, we, c, x, ns, m, st, b, v, p, acts);
     lemma_deep_next(t, we, f, b, v);
     lemma_kept_now(t, we, c, x, ns, m, st, b, v, p);

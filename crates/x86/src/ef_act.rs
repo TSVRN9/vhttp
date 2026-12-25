@@ -14,6 +14,8 @@ use crate::ef_leaf::{lemma_bytes_kept, ptrs_kept};
 #[cfg(verus_keep_ghost)]
 use crate::ef_mem::private;
 #[cfg(verus_keep_ghost)]
+use crate::ef_ours::ours;
+#[cfg(verus_keep_ghost)]
 use crate::ef_seg::*;
 use crate::ef_state::*;
 use crate::ef_val::*;
@@ -279,18 +281,15 @@ pub open spec fn waits(t: Tab, acts: Seq<Act>, u: Up, kn: Known, mem: Mem, l: Li
 /// While the bytes at `at` are all of `lv`, `mem` has there the value `x`.
 pub open spec fn old_at(lv: ISet<u64>, mem: Map<u64, u8>, at: u64, n: u8, x: u64) -> bool { lv_at(lv, at, n as u64) ==> le_bytes(mem, at, n as nat) == x }
 
-/// The byte is one of a living object that others may see, or of the image's copy of a constant.
-pub open spec fn alive(kn: Known, mem: Mem, l: Lie, x: u64) -> bool { (exists|k: nat| #[trigger] on_obj(mem, l, k, x)) || exists|k: nat, a: nat| #[trigger] on_copy(kn, mem, k, a, x) }
-
-/// Where MIR may have an object when the callee returns to `a`: `Rho::lv` of the caller's next piece.
-pub open spec fn lv_of(t: Tab, a: Act, kn: Known, mem: Mem, l: Lie) -> ISet<u64> { ISet::new(|x: u64| alive(kn, mem, l, x) || a.given.contains(x) || in_hole(fun(t, a).hs@, a.lay, x)) }
+/// `Rho::lv` of the caller's next piece when the callee returns to `a`.
+pub open spec fn lv_of(t: Tab, a: Act, kn: Known, heap: bool, mm: Map<u64, u8>) -> ISet<u64> { ISet::new(|x: u64| ours(kn, heap, mm, x) || a.given.contains(x) || in_hole(fun(t, a).hs@, a.lay, x)) }
 
 pub open spec fn old_waits(t: Tab, a: Act, e: Rd, lv: ISet<u64>, mm: Map<u64, u8>) -> bool { e.w matches Some(o) ==> n_ok(o.n) && o.n <= e.n && old_at(lv, mm, tv(t, a, e.t), o.n, tv(t, a, o.t)) }
 
 /// What the sites say is in the places that may be read is there.
 #[verifier::opaque]
-pub open spec fn olds_wait(t: Tab, acts: Seq<Act>, kn: Known, mem: Mem, l: Lie, mm: Map<u64, u8>) -> bool {
-    forall|i: int, j: int| 0 <= i < acts.len() && 0 <= j < site(t, acts[i]).cans@.len() ==> old_waits(t, acts[i], #[trigger] site(t, #[trigger] acts[i]).cans@[j], lv_of(t, acts[i], kn, mem, l), mm)
+pub open spec fn olds_wait(t: Tab, acts: Seq<Act>, kn: Known, heap: bool, mm: Map<u64, u8>) -> bool {
+    forall|i: int, j: int| 0 <= i < acts.len() && 0 <= j < site(t, acts[i]).cans@.len() ==> old_waits(t, acts[i], #[trigger] site(t, #[trigger] acts[i]).cans@[j], lv_of(t, acts[i], kn, heap, mm), mm)
 }
 
 /// The private objects of all that wait.
@@ -314,7 +313,7 @@ pub open spec fn starts(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk
     &&& u.lay == b.lay && u.lo == b.low.len() && b.low == stk.take(u.lo as int) && u.lo < stk.len() && back_of(stk, u.lo) == b.back
     &&& b.rest == rest_of(acts) && b.lent == lent_of(t, acts) && since_ok(acts, b.since)
     &&& may_is(b.q.may, hs, b.lay, b.kn, b.mem0, b.l0, b.lent) && forall|j: int| 0 <= j < hs.len() ==> (#[trigger] hs[j]).n <= hs[j].off
-    &&& b.lay.rsp <= b.z.rsp0 && below(acts, b.z.rsp0 + 8) && olds_wait(t, acts, b.kn, b.mem0, b.l0, b.s0.mem)
+    &&& b.lay.rsp <= b.z.rsp0 && below(acts, b.z.rsp0 + 8) && olds_wait(t, acts, b.kn, b.l0.heap, b.s0.mem)
 }
 
 /// Those that wait stand below `top`, and what is lent to each is above its frame and below `top`: `ef_cut::stands` of each.
