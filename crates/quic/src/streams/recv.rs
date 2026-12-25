@@ -973,6 +973,31 @@ impl Streams {
 
 
 // ---- The budget forms (FD-7, T17-template.md): `NAME_b` is `NAME` with its ghost cost ticked on `bud`.
+/// The entry `i` at the queue's head: queued and in order (split from `deliver_at_head_b` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_head_at(s0: Streams, i: int)
+    requires
+        s0.wf(),
+        0 <= i < s0.entries@.len(),
+        s0.q@.len() > 0,
+        s0.q@[0] == s0.entries@[i].id,
+    ensures
+        s0.q.wf(),
+        qinv(s0.entries@, s0.q@),
+        s0.entries@[i].queued,
+        entry_ok(s0.entries@[i], s0.rx_bidi, s0.rx_uni),
+{
+    reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries);
+    let a = s0.entries@;
+    let x = a[i].id;
+    lemma_queue_ok(a, s0.q);
+    lemma_qinv_facts(a, s0.q@);
+    assert(qd(a, x));
+    let j = choose|j: int| 0 <= j < a.len() && (#[trigger] a[j]).id == x && a[j].queued;
+    assert(entry_ok(a[j], s0.rx_bidi, s0.rx_uni));
+    assert(j == i);
+}
+
 impl Streams {
     /// `deliver_some_b`'s postcondition but its cost, which its ensures states on the budget: `deliver_some_ensures` without `r`.
     pub open spec fn deliver_some_ensures_b(old: Streams, new: Streams, budget: u64, old_ev: Seq<StreamEvent>, new_ev: Seq<StreamEvent>) -> bool {
@@ -1016,6 +1041,7 @@ impl Streams {
             old(self).entries@[i as int].id % 4 == 0 || old(self).entries@[i as int].id % 4 == 2,
             old(bud).n() >= c_feed(f@) + 2 * c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>() + feed_ask(f@),
             final(self).fins == old(self).fins,
             final(self).released == old(self).released,
             final(self).grants == old(self).grants,
@@ -1142,6 +1168,7 @@ impl Streams {
             old(self).q@[0] == old(self).entries@[i as int].id,
             old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1 + budget + 2 * c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>() + budget,
             final(self).wf(),
             !final(self).failed_spec(),
             final(self).entries@.len() == old(self).entries@.len(),
@@ -1166,13 +1193,7 @@ impl Streams {
         let ghost a = self.entries@;
         let ghost x = a[i as int].id;
         proof {
-            lemma_queue_ok(a, s0.q);
-            lemma_qinv_facts(a, s0.q@);
-            assert(qd(a, x));
-            let j = choose|j: int| 0 <= j < a.len() && (#[trigger] a[j]).id == x && a[j].queued;
-            assert(entry_ok(a[j], s0.rx_bidi, s0.rx_uni));
-            assert(j == i as int);
-            assert(entry_ok(a[i as int], s0.rx_bidi, s0.rx_uni));
+            lemma_head_at(s0, i as int);
             self.conn_recv.lemma_wf();
             self.q.lemma_len();
         }
@@ -1254,6 +1275,7 @@ impl Streams {
                 0
             }) + 2 * c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>(),
             final(self).fins == old(self).fins,
             final(self).released == old(self).released,
             final(self).grants@ == grants_after(old(self).grants@, f@),
@@ -1380,6 +1402,7 @@ impl Streams {
             frame_stream_id(f@) == Some(id),
             old(bud).n() >= c_srx(f@),
         ensures
+            final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + 6 * node_bytes::<()>() + feed_ask(f@),
             final(self).wf(),
             r is Err ==> final(self).failed_spec(),
             r is Ok ==> final(self).failed_spec() == old(self).failed_spec(),
@@ -1470,6 +1493,7 @@ impl Streams {
             id % 4 == 0 || id % 4 == 2 ==> old(self).ids.peer_created_spec(id),
             old(bud).n() >= c_find() + c_srx_at(f@),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>() + feed_ask(f@),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
@@ -1532,6 +1556,7 @@ impl Streams {
             rfc_stream_frame_check(old(self).ids_spec(), f@) is None,
             old(bud).n() >= c_srx_at(f@),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>() + feed_ask(f@),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
@@ -1638,6 +1663,7 @@ impl Streams {
             forall|b: bool| #[trigger] old(self).peer_closed(b) == s0.peer_closed(b),
             old(bud).n() >= c_swap() + c_gc(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
@@ -1667,6 +1693,7 @@ impl Streams {
             old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget + c_dmap()
                 + c_rempty() + c_sfree(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>() + budget,
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             // §4.1, §4.6: the credit record stands.
@@ -1733,6 +1760,7 @@ impl Streams {
             is_stream_layer_frame(f@),
             old(bud).n() >= c_srx(f@),
         ensures
+            final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + 6 * node_bytes::<()>() + feed_ask(f@),
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             // T4: the peer opens no stream of ours.
@@ -1835,6 +1863,7 @@ fn send_ctl_b(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi): 
             0
         }),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         entry_ok(*final(e), bidi, uni),
         final(e).id == old(e).id,
         final(e).queued == old(e).queued,

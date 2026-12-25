@@ -217,6 +217,33 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     callee's `ensures` and no `hide` makes a difference. Move: the call and what follows go to an inner fn with the same `ensures`, whose `requires` are the callee's and one `#[verifier::opaque]`
     bundle of the outer fn's; each closing lemma gets a wrapper that reveals the bundle. The inner fn then needs no `hide`. `quic::Connection::add_built_b` 69% to 7%, wrappers 45% and 37% (dev, seed 0;
     103% on seed 3 before).
+84. **A lemma called for its numbers, where no number is needed.** `quic::Connection::collect_frames_b` ran out (150%) with `lemma_sized()` (16 sizes of types) at its top, and is under 64% without it: its
+    clause adds up constants and its callee's clause. Call such a lemma only in the fn that meets a `slot_bytes` or `node_bytes`, and in a loop's body again: a loop does not see what was proved before it
+    (dev, seed 0).
+85. **A cost per element of a list that the fn returns.** `asked <= old + K * (out.len() - old(out).len())` chains through calls and loops as linear arithmetic, and the cap on the list's length closes it once,
+    at the top. What a round asks though it adds nothing goes in a constant beside it: `invariant_except_break` without it, the loop's `ensures` with it (`streams::poll::poll_ctls_b`, `poll_lap_b`).
+86. **What a clause about bytes forgets first**: a scratch buffer made to measure something, asked even when nothing is sent; and a push, whose list doubles (`n` pushes ask for under `4 n` slots, not `n`).
+87. **A second sum beside a fn's cost: behind one opaque predicate, with a lemma for the step.** `h3::request::run_b` 135% to 53% and `RequestStream::on_data_b` 138% to 86% (dev, seed 0): the invariant
+    `asked + held + credit <= old + K * done` became an opaque `asks(a0, a1, have, got)`, `on_data_b`'s own form of it a second opaque fn, and each step one lemma that reveals both. The arguments are plain
+    numbers, so the lemma sees none of the machine. Write `K` as a literal: behind a `spec fn` (`m_line()`) the same products were nonlinear, and `advance_buf_b` failed with it.
+88. **A trait's clause that no implementation can prove yet.** `sized() && Self::capped() ==> ..` with `spec fn capped() -> bool` on the trait, `false` in the implementation: the generic callers are proved now, and
+    the day the implementation can, one line changes. Until then the clause says nothing of the shipped type: say so in an open row. (`ConnApi::capped`, `H3ServerApi::capped`.)
+89. **A machine that grows by what it is fed: `asked + old(self).bytes() <= old(asked) + final(self).bytes()`.** `bytes()` counts what the state has asked for so far. It chains through calls with no term for the
+    input, and the bound on `bytes()` closes it once, at the API (`h3::qpack::section_dec`, `h3::req_stream`).
+90. **Reports stand in the block of the step** (`Budget::ask`). A struct literal's braces are a block: move the fields that allocate into `let`s before it (`accept_body`). One `ask` a step, or scripts/ask-sites.sh names it.
+    A fn that returns its cost and ticks nothing must not take the `Budget`, even to report bytes: ct-check calls each fn that takes it a cost
+    root and wants its steps ticked inside ("unpaid", at most three). Leave it quiet; the caller that ticks its cost reports its buffers. Each other
+    fn that newly takes the `Budget` needs a line in tools/ct-driver/expected-budget.txt: run ct-check once before the handover, not at the merge.
+91. **Find what costs before hiding.** `on_gated_one_b` was at 100% and up; seven sets of `hide` made it fail or run to 150% and more. Cutting the body at one point after another (`assume(false)` in a scratch copy, 8 s each, never committed) showed that the branch that closes was 60% of it; three lemma calls of that branch went into one lemma (`lemma_one_shut`): 105% to 73% (dev, seed 0; other seeds not measured).
+92. **`lemma_wf` for one bound brings every invariant.** When: a fn that only adds up costs runs out as soon as one more sum is stated. Its `q.lemma_wf()` was there for `mem_len() <= mem_qs()` and gave some
+    fifteen invariants of the connection besides. Move: a lemma that ensures the one fact and calls `lemma_wf` in its own body (`shell::units_g::tail::lemma_qs_mem`): `tail_reply` 150% to 12%, `tail` 150% to
+    20%, no `hide` left (dev, seed 0). Nine sets of `hide`, an early assert (24% alone, 150% in the module) and a lemma for the chain did not help.
+93. **A number for a type's size, with nothing trusted.** When: a cap must be a numeral and `size_of` has none in Verus (a `global size_of` is an axiom). Move: a closed `sized()` that says `size_of::<T>() <= k` for
+    each type, a `lemma_sized` that opens it, and beside it a rustc `const _: () = assert!(size_of::<T>() <= k);` for each conjunct; clauses read `sized() ==> asked <= old + m(n)`, and the theorem names
+    `sized()` as a hypothesis (`*/api_spec/mem_ask.rs`). Values of the caps: one lemma by `(compute_only)`; a sum with a variable count needs its products as a separate `nonlinear_arith` step.
+94. **A tree fn that moves a node out of its box makes a new box.** `let Node { .. } = *b` and `Box::new(Node { .. })` on every level is a buffer a step, and a clause "at most `z` bytes a unit" does not notice.
+    Move: pass `n: Box<Node<V>>` down and write its fields (`relink(l, n, r)` in `byteq::avl`), so that a rotation asks for nothing and `asked <= old + one node` holds for the whole insert. For the
+    clause over every `z` where nothing is asked: `lemma_owed_up(*old(bud), *bud, 0, 0)` at each return. `join_n` 58% of the cap, `split` 66% (dev, seed 0).
 
 69. **A lemma that must use one more big relation: take what it gives as a `requires`, and call the other lemma in the parent.** `shell::lifted::lemma_lift_first` ran out (150%) when it called
     `once::lemma_lift_once`, which needs `run_ok` beside `server_ok_run` (a second `hide`); with `!sent_by_life(ls, at) ==> retry_once(h, ls, at)` as its premise and the call in
@@ -284,6 +311,31 @@ above 15% (dev, seed 0).
 **An induction over the run: the step in a lemma over two views, not over the run.** `shell::sourced::lemma_sourced_upto` passed on seeds 0, 1 and 4 (under 20% in dev) and ran out on seed 2 in the whole crate, with the step's two
 `forall`s in the induction's own body. The induction, the step at index `i` with `hide(server_ok_run)`, and the step over `old`, `new` in three lemmas: none above 11% on seeds 2 and 3 (dev). Try the seeds of a new module this way before
 the long run.
+
+**A body whose cost jumps at any edit: split the exec code, do not `hide`.** When: one more linear clause in a callee's ensures (a byte clause) takes a fn from 57% to over 150%, and each set of `hide`s gives another number, most of
+them worse. Move: first take the new clause out of the fn alone; if it still fails, the arithmetic is not the cause. Then move the exec choice into a fn of its own that returns the decision (`Option<Level>`), and each arm's proof
+into one lemma over views, so the fn is a `match` of a call and a lemma. `quictls::qsg::pump::pump_crypto` 57% before the clause, 133.5% with it, 51% to 150% under nine sets of hides, 27% as `pump_next` + `lemma_pump_idle` +
+`lemma_pump_fed`, the same with and without a `hide` (dev, seed 0). In `receive` the hides were the harm: 57% without them, 150% with.
+
+**A cap's number: let Verus compute it.** A script that evaluated the `mem_ask` files took another crate's `m_tail` and gave a `TURN_MEM` 29 MB too low, which went into a commit. Check that the script gives the old number on the old
+tree, and run `lemma_turn_mem` before the number is written anywhere.
+
+**A counter's clause in a heavy fn: an opaque relation and one lemma a step.** When: `final(bud).asked() + final(self).x() <= old(bud).asked() + old(self).x() + k * load(p)` is added to a fn that walks packets or frames. Move:
+name the line (`Connection::asks_rx(o, a0, c, a1, x)`, opaque), state it in the callee, the caller and the loop, and step it by lemmas that alone reveal it (`lemma_asks_then`, `lemma_asks_packet`). `on_counted_pkts_b`: 44% with no clause, 105%
+with the plain line, 52% so (dev, seed 0). `hide` of the two spec fns in the line made it worse: 159%.
+
+**A recursive spec hidden in the fn must be hidden in the lemma split from it too.** `Reassembly::insert_b` 150%; its closing proof moved to a lemma was 150% as well, until `rfc_received`, `rfc_contiguous`, `from` and `put` were hidden there: 16%.
+
+**A raised bound goes up to every caller in the same step.** dev.sh takes the callers' word: a callee given 64 bytes more proved, and its caller, not a target, was pushed unproved. dev.sh prints the users it did not recheck; make them targets.
+**A long exec fn over the limit: find the costly stretch first, then move a callee's whole premise into a lemma.** When: a fn of calls and
+glue lemmas is near the cap on some seeds. Find the stretch by putting `assume(false);` at one point after another in a dev.sh run (take it
+out again: textgate refuses it); the step between two points is what the stretch costs. If it is the premises of the next call, state that premise as the lemma's ensures over
+`self` before and after, with each changed field as an equation. `UnitsG::pump_unit` (`finish`'s `holed`): 90% to 55%, all five seeds;
+`UnitsG::reset`: 89% to 65%. Wrapping the same proof in `assert(..) by` made `pump_unit` worse (94%), and so did moving only the end's lemmas into one (90%).
+
+**`hide` of what a fn only passes on, tried in groups.** `shell::server::halves` ranged from 72% to 124% over the seeds; with cost and history
+definitions hidden (`x_turn`, `m_timer`, `units_inv`, `turn_events_ok`, ..) 61% to 63% on all five. One group alone made it worse (145%), so
+measure each on seeds 0, 2 and 4. In `part_work` every such hide ran out.
 
 **`hide`: measure, do not guess.** A `hide` of a spec that the body only passes on (a callee's ensures that is a lemma's requires) can halve a fn: `QuicServerG::refeed` 87% to 55% with `hide(qs_ensures_feed)`. Two more beside it
 (`h3s_step_refeed_kp`, `kp_step`) ran it out. So try each alone, then sets, with a script that puts the line in, runs dev.sh and reads the figure. In a critic lemma over `sent_allowed` or `act_ok`, five `hide`s ran out (150%) and none

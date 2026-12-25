@@ -66,6 +66,8 @@ use crate::dropped::{pump_less, slot_sound, slots_sound};
 use quictls::api::conn_ended;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::kept;
+#[cfg(verus_keep_ghost)]
+use crate::mem_ask::*;
 
 verus! {
 
@@ -254,6 +256,10 @@ pub trait Units<'a>: Sized + private::Sealed {
     /// T7: the memory of the server's own tables (route, timer index, backlog ring, `recv`'s buffer).
     spec fn tables_mem(&self) -> nat;
 
+    /// Whether each unit keeps its cap of `mem_ask` in the bytes it asks the allocator for (mem-turn-peak): it does when the
+    /// calls below do.
+    spec fn capped() -> bool;
+
     /// What callers may use of `wf`.
     proof fn lemma_wf(&self)
         requires
@@ -369,6 +375,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
             old(b).n() - final(b).n() <= x_timer(old(self).size()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_unit_part(),
     ;
 
     /// The datagram unit (T1, T6): the route over the table as it was decides the branch (`dispatch_ok`); a Version
@@ -415,6 +422,7 @@ pub trait Units<'a>: Sized + private::Sealed {
                 N_RANGES as int,
             ),
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).size()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
     ;
 
     /// One due timer's slot step (`timeout_step`), then the shell's own calls on that slot; `r.0` is that slot.
@@ -452,6 +460,7 @@ pub trait Units<'a>: Sized + private::Sealed {
                 4,
             ) || starved(old(rnd)@, old(self).view().route, None) && final(self).view() == old(self).view() && r.0 is None,
             old(b).n() - final(b).n() <= x_timer(old(self).size()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
     ;
 
     /// `on_timer` for slot `c`, due, with connection IDs known to be fresh (`part_fresh`): no draw, so it is never put off.
@@ -471,6 +480,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             ring_grew(old(self).view().backlog, final(self).view().backlog),
             now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()),
             old(b).n() - final(b).n() <= x_timer(old(self).size()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
     ;
 
     /// Whether slot `c`'s timer is due: one look at the timer index.
@@ -509,6 +519,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             timer_left(old(self).view(), now, r, final(self).view()),
             cids_drawn(old(self).view().route, final(self).view().route, final(rnd)@, N_RANGES as int),
             old(b).n() - final(b).n() <= x_pump(old(self).size()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_unit_pump(),
     ;
 
     /// `slot`'s datagrams, at most `MAX_POLLS`, each sent through `io` and recorded with its result (`sent_ok`).
@@ -533,6 +544,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             now < u64::MAX && ready(old(self).view().slots[slot].q, now) ==> ready(final(self).view().slots[slot].q, now),
             sent_later(old(self).view(), slot, now, final(self).view()),
             old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).view(), final(self).view()), old(self).size()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_unit_transmit(grown(old(self).view().hist, final(self).view().hist)),
     ;
 
     /// The earliest timer (`TimerIndex`'s minimum, O(1)).

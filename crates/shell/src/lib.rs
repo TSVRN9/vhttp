@@ -37,6 +37,7 @@ pub mod io;
 pub mod lives;
 pub mod outs;
 pub mod master;
+pub mod mem_ask;
 pub mod acked_run;
 pub mod decided;
 pub mod judged_run;
@@ -51,6 +52,7 @@ pub mod once;
 pub mod shut;
 pub mod slot_paths;
 pub mod master_proof;
+pub mod peak;
 pub mod phases;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

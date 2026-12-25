@@ -919,6 +919,7 @@ pub(super) fn front_at_b(t: &Tree<CapVec<u8>>, r: u64, Tracked(bud): Tracked<&mu
         keys_ge(*t, r),
         old(bud).n() >= ht(*t) + 1,
     ensures
+        final(bud).asked() <= old(bud).asked(),
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         res is Some <==> seq(*t).len() > 0 && seq(*t)[0].0 == r,
         res is Some ==> res->0 == seq(*t)[0].1@.len(),
@@ -975,6 +976,7 @@ pub(super) fn take_run_b(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVe
         old(out)@.len() + max <= old(out).cap(),
         old(bud).n() >= 1 + 8 * (ht(t) + 1) + 9 * max,
     ensures
+        final(bud).asked() <= old(bud).asked(),
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         cwf(seq(res.0)),
         ({
@@ -1026,6 +1028,7 @@ pub(super) fn take_run_b(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVe
     }
     while go
         invariant
+            bud.asked() <= old(bud).asked(),
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
             ok(_f),
             _f.len() < pow2(63),
@@ -1120,6 +1123,7 @@ pub(super) fn cut_front_b(t: Tree<CapVec<u8>>, rem: u64, out: &mut CapVec<u8>, _
         old(out)@.len() + rem <= old(out).cap(),
         old(bud).n() >= 12 * (ht(t) + 1) + 2 * CAP + 3,
     ensures
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 320,
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         cwf(seq(res)),
         crate::avl::wf(res),
@@ -1131,6 +1135,9 @@ pub(super) fn cut_front_b(t: Tree<CapVec<u8>>, rem: u64, out: &mut CapVec<u8>, _
 {
     proof {
         lemma_ask_sizes();
+        if crate::api_spec::mem_ask::sized() {
+            crate::api_spec::mem_ask::lemma_sized();
+        }
     }
     let ghost f = _f@;
     let ghost i = _i@;
@@ -1194,6 +1201,7 @@ pub(super) fn take_tree_b(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapV
         old(out)@.len() + max <= old(out).cap(),
         old(bud).n() >= c_tf1() * (ht(t) + 1) * (max / K + 3) + c_tf2() * (max + CAP),
     ensures
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 320,
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         cwf(seq(res.0)),
         ({
@@ -1272,6 +1280,7 @@ impl Frags {
             old(out)@.len() + max <= old(out).cap(),
             old(bud).n() >= c_tf1() * (ht(old(self).t) + 1) * (max / K + 3) + c_tf2() * (max + CAP),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 320,
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             st <= r <= st + max,
@@ -1325,6 +1334,7 @@ impl Frags {
             old(out)@.len() + max <= old(out).cap(),
             old(bud).n() >= 18 * max + 5608,
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 320,
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             st <= r <= st + max,

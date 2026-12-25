@@ -148,6 +148,7 @@ impl IdRing {
                 old(self).items().push(slot)
             },
             old(b).n() - final(b).n() == 1,
+            final(b).asked() <= old(b).asked(),
     {
         tick(Tracked(b), 1);
         if self.inq[slot as usize] {
@@ -208,6 +209,7 @@ impl IdRing {
             r is None ==> old(self).items().len() == 0 && final(self).items() == old(self).items(),
             r matches Some(s) ==> old(self).items().len() > 0 && s == old(self).items()[0] && final(self).items() == old(self).items().drop_first(),
             old(b).n() - final(b).n() == 1,
+            final(b).asked() <= old(b).asked(),
     {
         tick(Tracked(b), 1);
         if self.n == 0 {

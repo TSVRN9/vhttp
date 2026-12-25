@@ -1326,6 +1326,7 @@ impl Paths {
             i < old(self).paths@.len(),
             crate::api_spec::p10a::evict_ok(*old(self), old(self).ids()[i as int]),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= c_evict_at(),
             final(self).wf(),
             final(self).next == old(self).next,
@@ -1376,6 +1377,7 @@ impl Paths {
             v + MAX_PATHS <= path_id_max(),
             old(b).n() >= c_replace_path(),
         ensures
+            final(b).asked() <= old(b).asked() + crate::ask::m_new_path(),
             old(b).n() - final(b).n() <= c_replace_path(),
             final(self).wf(),
             paths_replace(*old(self), *final(self), v),
@@ -1411,6 +1413,7 @@ impl Paths {
                 }
             }
         }
+        proof { Budget::ask(b, crate::ask::m_new_path()); }
         let ok = self.insert(v + MAX_PATHS as u64);
         assert(ok);
     }
@@ -2446,6 +2449,7 @@ impl crate::api::p10a::PathEvictApi for Paths {
         let mut i: usize = 0;
         while i < self.paths.len()
             invariant
+                b.asked() <= old(b).asked(),
                 self.wf(),
                 *self == *old(self),
                 i <= self.paths@.len(),

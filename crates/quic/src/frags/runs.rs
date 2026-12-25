@@ -1186,6 +1186,7 @@ pub(super) fn walk_b(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>, Trac
         hds(mp(seq(*t)), s as nat, e as nat, pi(pe)) <= usize::MAX,
         old(bud).n() >= vis(*t, s, e),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         r.0 == cvf(mp(seq(*t)), s as nat, e as nat),
         r.1 == hds(mp(seq(*t)), s as nat, e as nat, pi(pe)),

@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 0b32cd03f..2ddaff111 100644
+index 4a5a6796b..77fcd8289 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -2694,7 +2694,7 @@ impl Connection {
-         }
-         if let Err(c) = r {
+@@ -2753,7 +2753,7 @@ impl Connection {
              let ghost b3 = *self;
+             let ghost a3 = bud.asked();
+             proof { bud.ask(0); }  // no reason phrase, so no byte
 -            self.close_internal(c);
 +            self.close_internal(crate::codes::INTERNAL_ERROR);
              proof {
-                 Connection::lemma_gated_shut(*old(self), b3, *self, path, g, e_add + e1, cx, i, rand@);
-                 Connection::lemma_gated_err(*old(self), b2, b3, *self, path, datagram_len, first, p0, c, e_add + e1, cx, i);
+                 Connection::lemma_asks_kept(b3, a3, *self, bud.asked(), 0);
+                 Connection::lemma_asks_then(*old(self), old(bud).asked(), b3, a3, *self, bud.asked(), crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plain_load(p0@), 0);

@@ -20,6 +20,9 @@ use crate::mem::exact_copy;
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::ask::{m_cid, node_bytes, slot_bytes};
+#[allow(unused_imports)]
 use crate::ack_track::*;
 #[allow(unused_imports)]
 use crate::cid::*;

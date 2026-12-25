@@ -74,6 +74,12 @@ use quic::route::CidUpdate;
 use quic::codes::MAX_CID_LEN;
 #[cfg(verus_keep_ghost)]
 use h3::message::SpecResponse;
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use crate::api_spec::mem_ask::*;
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use h3::conn::{fields_size, resp_fields};
 
 verus! {
 
@@ -269,6 +275,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().kp == v0.kp ==> qs_h3s_only(v0, final(self).view()),
             keys_synced(final(self).view()),
             old(b).n() - final(b).n() <= 4 * k_h3s(),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             self.s.lemma_wf();
@@ -309,7 +316,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 ..old(self).view()
             }),
             old(b).n() - final(b).n() <= x_protect_copy(),
+            final(b).asked() <= old(b).asked() + MAX_DATAGRAM + m_seal(d@.packets.len(), out_datagram_len(d@)),
     {
+        proof {
+            tls::ask::lemma_octets(MAX_DATAGRAM as nat);
+        }
         // The buffer's slot writes (ruling R8).
         let mut out: CapVec<u8> = CapVec::with_slots_b(MAX_DATAGRAM, Tracked(b));
         proof {
@@ -362,6 +373,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_ok(with_kp(m0, qs_initiate(v0, now))),
             final(self).view() == with_kp(old(self).view(), qs_initiate(v0, now)),
             old(b).n() - final(b).n() <= x_update(),
+            final(b).asked() <= old(b).asked(),
     {
         let ghost u0 = self.view();
         let (confirmed, acked, pto) = inputs;
@@ -438,6 +450,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_pre(with_kp(m0, qs_updated(v0, now, true))),
             sealed_as(with_kp(m0, qs_updated(v0, now, true)), final(self).view(), Some(d@), Some(d.path), out@),
             old(b).n() - final(b).n() <= x_update() + x_protect_copy(),
+            final(b).asked() <= old(b).asked() + MAX_DATAGRAM + m_seal(d@.packets.len(), out_datagram_len(d@)),
     {
         hide(rfc_protect_datagram_kp);
         proof {
@@ -486,6 +499,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).wf(),
             qs_tx_kp(m, now, final(self).view(), r, out),
             old(b).n() - final(b).n() <= 4 * k_h3s(),
+            final(b).asked() <= old(b).asked(),
     {
         hide(rfc_protect_datagram_kp);
         proof {
@@ -532,6 +546,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             r.1.wf(),
             qs_tx_kp(with_kp(old(self).view(), qs_updated(v0, now, r.0 is Some)), now, final(self).view(), r.0, r.1@),
             old(b).n() - final(b).n() <= x_seal(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_transmit() + MAX_DATAGRAM + m_seal(3, MAX_DATAGRAM as nat),
     {
         let ghost m0 = self.view();
         proof {
@@ -589,6 +604,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             r.1.wf(),
             transmit_step(old(self).view(), now, final(self).view(), r.0, r.1@),
             old(b).n() - final(b).n() <= x_pre() + x_seal(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_transmit() + MAX_DATAGRAM + m_seal(3, MAX_DATAGRAM as nat) + m_h3s_close(0),
     {
         let ghost v0 = self.view();
         proof {
@@ -632,6 +648,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             r.1.wf(),
             transmit_step(old(self).view(), now, final(self).view(), r.0, r.1@),
             old(b).n() - final(b).n() <= x_qs_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_transmit(),
     {
         proof {
             self.s.lemma_wf();
@@ -656,6 +673,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }),
             quic::conn::later(qs_kp_deadline(final(self).view()), now),
             old(b).n() - final(b).n() <= quic::api::cost::x_conn(0),
+            final(b).asked() <= old(b).asked(),
     {
         let ghost v1 = self.view();
         proof {
@@ -701,6 +719,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ev.cap() <= qs_ev_cap(),
             timeout_step(old(self).view(), now, rand@, final(self).view(), ev@),
             old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()), old(self).mem_len()),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_timeout(),
     {
         let ghost v0 = self.view();
         proof {
@@ -736,6 +755,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             respond_step(old(self).view(), id, resp@, fin, final(self).view(), res.1@, res.0),
             res.0 matches Err(e) ==> allowed_qs_send_err(old(self).view(), id, resp@, fin, e),
             old(b).n() - final(b).n() <= x_qs_respond(resp@, old(self).mem_len()),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_respond(fields_size(resp_fields(resp@)) as nat + resp@.body.len()),
     {
         let ghost v0 = self.view();
         proof {
@@ -769,6 +789,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             send_body_step(old(self).view(), id, data@, fin, final(self).view(), res.1@, res.0),
             res.0 matches Err(e) ==> allowed_qs_body_err(old(self).view(), id, data@, e),
             old(b).n() - final(b).n() <= x_qs_body(data@.len() as nat, old(self).mem_len()),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_body(data@.len() as nat),
     {
         let ghost v0 = self.view();
         proof {
@@ -801,6 +822,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qs_goaway_step(old(self).view(), final(self).view(), ev@),
             old(self).view().h3s.started ==> qs_told(final(self).view()),
             old(b).n() - final(b).n() <= x_qs_body(0, old(self).mem_len()),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_goaway(),
     {
         let ghost v0 = self.view();
         proof {
@@ -832,6 +854,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).wf(),
             qs_end_step(old(self).view(), final(self).view(), now),
             old(b).n() - final(b).n() <= x_qs_body(0, old(self).mem_len()),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_small(),
     {
         let ghost v0 = self.view();
         proof {
@@ -870,6 +893,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 old(self).view().v_conn_spec().v_updates_spec().len() * (MAX_CID_LEN as nat + 16),
                 old(self).mem_len(),
             ),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_cids(),
     {
         let ghost v0 = self.view();
         proof {
@@ -906,6 +930,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qs_ensures_on_reset_candidate(old(self).view(), final(self).view(), tail@, now, Seq::empty(), ev@),
             qs_reset_step(old(self).view(), tail@, now, final(self).view(), ev@),
             old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_reset(),
     {
         let ghost v0 = self.view();
         proof {
@@ -953,6 +978,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         ensures
             qs_next_timeout_kp(self.view(), r),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            S::capped() ==> final(b).asked() <= old(b).asked(),
     {
         proof {
             self.s.lemma_wf();
@@ -996,6 +1022,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         ensures
             r == (!self.view().v_has_backlog_spec() && conn_droppable(self.view().v_conn_spec())),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             self.s.lemma_wf();
@@ -1021,6 +1048,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         ensures
             r == self.view().h3s.started,
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             self.s.lemma_wf();
@@ -1037,6 +1065,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         ensures
             r == (self.view().v_conn_spec().v_phase_spec() is Closed),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             self.s.lemma_wf();
@@ -1054,6 +1083,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         ensures
             r == self.view().v_conn_spec().v_live(PacketKind::OneRtt),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             self.s.lemma_wf();
@@ -1069,6 +1099,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
             r == quic::api_spec::conn_paths::conn_paths(self.view().v_conn_spec()).contains(q),
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     {
         proof {
@@ -1090,6 +1121,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         ensures
             r == (self.view().v_has_backlog_spec() || h3s_req_due(self.view().h3s)),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             self.s.lemma_wf();
@@ -1120,6 +1152,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 && p.1.wf(),
             r matches Some(p) ==> h3s_next_req(self.view().h3s, p.0),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             self.s.lemma_wf();
@@ -1139,6 +1172,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).wf(),
             qs_retire_step(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_qs_call(old(self).mem_len()),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_small(),
     {
         let ghost v0 = self.view();
         let ghost b0 = b.n();
@@ -1215,6 +1249,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             self.s.lemma_wf();

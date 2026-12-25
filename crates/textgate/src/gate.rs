@@ -1,6 +1,7 @@
 //! The verdict. `args` and `files` are `inputs` (crates/os/examples/textgate.rs)'s: `args[0]` the mode (`check` or `pins`), `args[1]` git's index file,
 //! `args[2..]` the tracked files as `git ls-files` lists them, run at the repository's root; `files[i]` is what `args[i]` holds.
 use crate::adapter::*;
+use crate::asks::*;
 use crate::bytes::*;
 use crate::code::*;
 use crate::index::*;
@@ -43,18 +44,32 @@ pub open spec fn all_pins(names: Seq<Seq<u8>>, files: Seq<Seq<u8>>, k: int) -> S
     }
 }
 
+/// How many places in a file ask the allocator otherwise than through byteq.
+pub open spec fn file_asks(name: Seq<u8>, s: Seq<u8>) -> nat {
+    if is_code(name) && in_src(name) && asking(name) { asks(s) } else { 0 }
+}
+
+/// How many in files `2..k`.
+pub open spec fn all_asks(names: Seq<Seq<u8>>, files: Seq<Seq<u8>>, k: int) -> nat
+    decreases k,
+{
+    if k <= 2 { 0 } else { all_asks(names, files, k - 1) + file_asks(names[k - 1], files[k - 1]) }
+}
+
 /// File `i` is tools/textgate-pins.txt and holds exactly the pin lines.
 pub open spec fn pinned(names: Seq<Seq<u8>>, files: Seq<Seq<u8>>, i: int) -> bool {
     names[i] == b"tools/textgate-pins.txt"@ && files[i] == all_pins(names, files, names.len() as int)
 }
 
 /// The claim of a passing run: the names are the index's whole list and every file was read, every file is `file_ok`, and
-/// the tracked pin file is current, and the adapter crates/os leaves no contract unchecked.
+/// the tracked pin file is current, the adapter crates/os leaves no contract unchecked, and at most `MAX_ASKS` places of the
+/// shipped crates ask the allocator otherwise than through byteq.
 pub open spec fn gate_ok(names: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> bool {
     &&& index_lists(names, files)
     &&& forall|i: int| 2 <= i < names.len() ==> #[trigger] file_ok(names[i], files[i])
     &&& exists|i: int| 2 <= i < names.len() && #[trigger] pinned(names, files, i)
     &&& adapter_ok(names, files)
+    &&& all_asks(names, files, names.len() as int) <= MAX_ASKS
 }
 
 pub enum Verdict {
@@ -98,13 +113,15 @@ fn note(msg: &mut Vec<u8>, name: &[u8], s: &[u8], o: usize, what: &[u8]) {
     push_all(msg, what);
 }
 
-/// `file_ok`, and appends the file's pin lines.
-fn x_file(name: &[u8], s: &[u8], pins: &mut Vec<u8>, msg: &mut Vec<u8>) -> (r: bool)
+/// `file_ok` and `file_asks`, and appends the file's pin lines.
+fn x_file(name: &[u8], s: &[u8], pins: &mut Vec<u8>, msg: &mut Vec<u8>) -> (r: (bool, usize))
     ensures
-        r == file_ok(name@, s@),
+        r.0 == file_ok(name@, s@),
+        r.1 == file_asks(name@, s@),
         final(pins)@ == old(pins)@ + if is_code(name@) && in_src(name@) { render(name@, s@) } else { seq![] },
 {
     let mut ok = true;
+    let mut n: usize = 0;
     if let Some(m) = x_file_marks(s) {
         note(msg, name, s, m, b": unresolved merge conflict marker\n");
         ok = false;
@@ -115,7 +132,7 @@ fn x_file(name: &[u8], s: &[u8], pins: &mut Vec<u8>, msg: &mut Vec<u8>) -> (r: b
     }
     if !(x_starts(name, b"crates/") && x_ends(name, b".rs")) {
         proof { assert(pins@ =~= old(pins)@ + seq![]); }
-        return ok;
+        return (ok, 0);
     }
     let (ts, o) = x_lex(s);
     match ts {
@@ -137,6 +154,7 @@ fn x_file(name: &[u8], s: &[u8], pins: &mut Vec<u8>, msg: &mut Vec<u8>) -> (r: b
                     ok = false;
                 }
             }
+            if src && x_asking(name) { n = x_asks(s, &ts); }
             if src { push_lines(pins, name, s, &ts); }
             else { proof { assert(pins@ =~= old(pins)@ + seq![]); } }
         },
@@ -146,7 +164,7 @@ fn x_file(name: &[u8], s: &[u8], pins: &mut Vec<u8>, msg: &mut Vec<u8>) -> (r: b
             proof { assert(pins@ =~= old(pins)@ + seq![]); }
         },
     }
-    ok
+    (ok, n)
 }
 
 /// The first line where the pin file and the tree differ.
@@ -301,6 +319,8 @@ pub fn run(args: &Vec<Vec<u8>>, files: &Vec<Vec<u8>>) -> (r: Verdict)
     }
     let mut pins: Vec<u8> = Vec::new();
     let mut ok = true;
+    let mut n: usize = 0;
+    let mut over = false;
     let mut k: usize = 2;
     proof { assert(pins@ =~= all_pins(ns, fs, 2)); }
     while k < args.len()
@@ -308,15 +328,17 @@ pub fn run(args: &Vec<Vec<u8>>, files: &Vec<Vec<u8>>) -> (r: Verdict)
             2 <= k <= args@.len(), args@.len() == files@.len(), ns == all_bytes(args@), fs == all_bytes(files@),
             pins@ == all_pins(ns, fs, k as int),
             ok == forall|i: int| 2 <= i < k ==> #[trigger] file_ok(ns[i], fs[i]),
+            n <= MAX_ASKS, over == (all_asks(ns, fs, k as int) > MAX_ASKS), !over ==> n == all_asks(ns, fs, k as int),
         decreases args.len() - k,
     {
         proof { assert(ns[k as int] == args@[k as int]@ && fs[k as int] == files@[k as int]@); }
-        let f = x_file(args[k].as_slice(), files[k].as_slice(), &mut pins, &mut msg);
+        let (f, a) = x_file(args[k].as_slice(), files[k].as_slice(), &mut pins, &mut msg);
         proof {
             if !f { assert(!file_ok(ns[k as int], fs[k as int])); }
             if !ok { let i = choose|i: int| 2 <= i < k && !#[trigger] file_ok(ns[i], fs[i]); assert(!file_ok(ns[i], fs[i])); }
         }
         ok = f && ok;
+        if a > MAX_ASKS - n { over = true; } else { n += a; }
         k += 1;
     }
     if x_eq(args[0].as_slice(), b"pins") {
@@ -330,7 +352,10 @@ pub fn run(args: &Vec<Vec<u8>>, files: &Vec<Vec<u8>>) -> (r: Verdict)
     let p = x_pinned(args, files, &pins, &mut msg);
     if !p { push_all(&mut msg, b"no current tools/textgate-pins.txt among the tracked files\n"); }
     let m = x_adapter(args, files, &mut msg);
-    if !(ok && p && m) { return Verdict::Fail(msg); }
+    if over {
+        push_all(&mut msg, b"more than MAX_ASKS (crates/textgate/src/asks.rs) places in the shipped crates make a buffer or a box, or push on a bare Vec: use byteq::room or CapVec, which count the bytes (the `ask` lines of tools/textgate-pins.txt)\n");
+    }
+    if !(ok && p && m && !over) { return Verdict::Fail(msg); }
     push_all(&mut msg, b"ok (");
     push_num(&mut msg, args.len() - 2);
     push_all(&mut msg, b" tracked files)\n");
