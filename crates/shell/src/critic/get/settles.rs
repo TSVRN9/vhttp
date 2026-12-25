@@ -99,6 +99,30 @@ proof fn lemma_fated_since(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m:
     }
 }
 
+proof fn lemma_waited_top(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, b: u64)
+    requires
+        o is Opened,
+        0 <= n <= o->Opened_p.frames.len(),
+        tops(frames_in(h, q), o->Opened_p.kind, b),
+        forall|i: int| 0 <= i < o->Opened_p.frames.len() ==> (#[trigger] o->Opened_p.frames[i] matches SpecFrame::Ack(y) ==> y.largest <= b),
+    ensures
+        waited(h, cfg, l, q, o, n) matches Some(m) ==> m <= b,
+    decreases n,
+{
+    if n > 0 {
+        let p = o->Opened_p;
+        lemma_waited_top(h, cfg, l, q, o, n - 1, b);
+        let fs = frs(p.kind, p.pn, 0, arbitrary(), p.frames.take(n));
+        assert(tops(fs, p.kind, b)) by {
+            assert forall|i: int| 0 <= i < fs.len() && (#[trigger] fs[i]).k == p.kind implies (fs[i].f matches SpecFrame::Ack(y) ==> y.largest <= b) by {
+                assert(fs[i].f == p.frames[i]);
+            }
+        }
+        lemma_tops(fs, p.kind, b);
+        lemma_tops(frames_in(h, q), p.kind, b);
+    }
+}
+
 /// The largest number the loss timer waits by is one an ACK frame named.
 pub proof fn lemma_wait_top(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, b: u64)
     requires
@@ -116,6 +140,14 @@ pub proof fn lemma_wait_top(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k
             }
         }
         lemma_wait_top(h, cfg, l, a.drop_last(), k, b);
+        if has_news(h, cfg, l, a, k) {
+            let p = a.last()->Opened_p;
+            assert forall|i: int| 0 <= i < p.frames.len() implies (#[trigger] p.frames[i] matches SpecFrame::Ack(y) ==> y.largest <= b) by {
+                let f = frames_in(h, a)[g.len() + i];
+                assert(f.f == p.frames[i] && f.k == k);
+            }
+            lemma_waited_top(h, cfg, l, a.drop_last(), a.last(), p.frames.len() as int, b);
+        }
     }
 }
 

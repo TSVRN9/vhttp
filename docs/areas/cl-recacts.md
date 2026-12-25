@@ -9,7 +9,7 @@ open. "One address" is `home_rtt::stayed`: every datagram of the life came from 
 |---|---|---|
 | `rtt` is the connection's round trip | one address | `home_rtt::lemma_home_rtt` |
 | `pto_count` and `discarded` are the connection's | every open connection | `home_tally::lemma_home_tally` |
-| `pto_at` is what recovery's state gives (`probe_at`), while no loss time is set | one address, one ACK frame a packet (`singles`) | `home_pto::lemma_seen_all`, then `lemma_pto_is` |
+| `pto_at` is what recovery's state gives (`probe_at`), while no loss time is set | one address | `home_pto::lemma_seen_all`, then `lemma_pto_is` |
 | no packet is overdue (`lost_at`) while no loss time is set | the same | `home_wait.rs` |
 | `settled` now, and before every `Tick`, `Opened` and `Sent` (`all_settled`) | one address | `settling::lemma_home_settled` |
 | the packet of each `Acked` and `Lost` left, counts and was outstanding; the last packet opened acknowledged it iff the act is `Acked` (`all_verdicts`) | one address | the same |
@@ -25,13 +25,12 @@ stayed at one address:
 | `Acked`, `Lost` | `ruled_right`: the last packet opened acknowledges it, or does not (`fated`) | `settling.rs`, `home_end.rs` |
 | `Counted` | `to_count`: acknowledged or lost, and not yet taken by the controller | `settling.rs` |
 | `Counted` with `grow` | `grows_met`: acknowledged, and since it left the window or the burst limit once had no room for a full datagram | `home_full.rs`, `home_used.rs`, `flushed.rs` |
-| `Pto` | `pto_due`: a probe time by the acts was past (one ACK frame a packet, clock below 2^62 us) | `home_fired.rs` |
+| `Pto` | `pto_due`: a probe time by the acts was past (clock below 2^62 us) | `home_fired.rs` |
 | `Pto` | `probes_let`: §8.1 let something go to the client | `home_room.rs` |
 | `Persist` | `lasts`: two packets show it (`persistent_loss`) | `home_lasting.rs`, quic `ld_persist.rs` |
 | `Tick`, `Opened`, `Sent` | `settled` before it, unless the connection only closes from there | `home_end.rs` |
 
-Open: lives of several paths; what the step that closed a connection did to its history; the rows below; and the general critic lemma that
-`act_ok` implies `probes_let` (it needs the ID clauses of `accounts`; the critic proves `probes_let` of each good life: all but W3 have no `Pto`, and W3's comes after the client's address is validated; row `mm-pto-room`).
+Open: lives of several paths; what the step that closed a connection did to its history; and the rows below.
 
 ## For R7
 
@@ -43,10 +42,10 @@ Open: lives of several paths; what the step that closed a connection did to its 
 
 ## For R10 and R11
 
-- `Settle`: `lemma_home_settled` gives `settled` at the view where the server waits. `Persist`: `lasts`; `!persisted` is row `mm-persist-once`.
-- `Counted` arm: `to_count` and `grows_met`; `window_used` as it stands is row `mm-burst-used`.
-- `Pto` arm: `pto_due` and `probes_let`; `!shut_in` as it stands is row `mm-pto-room`.
-- `Acked` arm: `all_verdicts`. `Lost` arm: the same, and `lost_ok` before the first PTO; after one, row `mm-evict-probes`.
+- `Settle`: `lemma_home_settled` gives `settled` at the view where the server waits. `Persist`: `lasts`; that none came for the two before is row `mm-persist-anew`.
+- `Counted` arm: `to_count` and `grows_met`, as the clause asks.
+- `Pto` arm: `pto_due` and `probes_let`, as the clause asks.
+- `Acked` arm: `all_verdicts`. `Lost` arm: the same, and `lost_ok` before the first PTO; after one, row `mm-evict-owed`.
 - `opaque`: `all_settled` and `all_verdicts` want a `reveal` to speak of one act.
 
 ## How
@@ -64,7 +63,7 @@ and in the midst of a poll one before which all that is acknowledged left (`met`
 
 ## What does not agree
 
-Rows `mm-loss-frames`, `mm-active-path`, `mm-evict-probes`, `mm-persist-once`, `mm-pto-room` and `mm-burst-used` have histories that show a clause too strict, for cl-witness. Rows
+No row is left with a history that shows a clause too strict (docs/areas/cl-stmt.md put right `mm-evict-probes`, `mm-active-path`, `mm-loss-frames`, `mm-persist-once`, `mm-pto-room` and `mm-burst-used`). Rows
 `mm-dropped-act`, `mm-rec-paths` and `mm-loss-sat` say what is missing.
 
 ## Handed over

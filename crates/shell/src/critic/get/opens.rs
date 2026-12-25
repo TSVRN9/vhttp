@@ -690,6 +690,19 @@ pub proof fn lemma_tls_act(r: Run, n: nat)
     assert(r.ch =~= r.ch.subrange(0, r.ch.len() as int));
     assert(r.fin =~= r.fin.subrange(0, r.fin.len() as int));
     assert(upto(r, n).last() == act(r, n - 1));
+    lemma_let_act(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int));
+}
+
+/// The rest of `act_ok` for what TLS is given and a request answered.
+proof fn lemma_let_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+        x is Tls || x is Reply,
+        x matches Act::Tls { level, data, rand } ==> tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
+        x matches Act::Reply { id } ==> owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id),
+    ensures
+        act_fine(h, cfg, l, a, x),
+{
     reveal(act_fine);
 }
 
@@ -740,7 +753,7 @@ pub proof fn lemma_reply_act(r: Run)
     assert forall|i: int| 0 <= i < 11 implies #[trigger] upto(r, 11)[i] != (Act::Reply { id: 0 }) by {
         lemma_each(i);
     }
-    reveal(act_fine);
+    lemma_let_act(hist(r), r.cfg, life(r), upto(r, 11), act(r, 11));
 }
 
 pub proof fn lemma_tick_act(r: Run, n: nat)

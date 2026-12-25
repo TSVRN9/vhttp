@@ -372,6 +372,7 @@ proof fn lemma_next_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
         one_path(m, a) && one_path(a, b),
         ld_frame(a, b, (o->Opened_p.kind, o->Opened_p.frames[n - 1]), at, tp),
         o->Opened_p.frames[n - 1] == SpecFrame::Ack(x),
+        lately(h, cfg, l, q, o, n - 1, m.now_state()),
     ensures
         b.now_state().clock == m.now_state().clock,
         mid(h, cfg, l, q, o, n, b.now_state(), z, to),
@@ -403,7 +404,6 @@ proof fn lemma_next_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
         reveal(mid);
         reveal(ack_told);
     }
-    lemma_lately_ack(h, cfg, l, q, o, n - 1, a, b, x, t, tp, w);
     lemma_ruled(a, b, k, x, t, tp);
     assert(unspent(b.now_state(), k)) by {
         reveal(ack_told);
@@ -411,6 +411,7 @@ proof fn lemma_next_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
     lemma_doomed_ack(h, cfg, l, q, o, n - 1, m, a, b, z, to, x);
     lemma_idle_grew(m, a);
     lemma_grew_trans(m, a, b);
+    lemma_lately_ack(h, cfg, l, q, o, n - 1, m, a, b, x, t, tp, w);
 }
 
 /// Space `k` is not given up, if a packet may give it up.
@@ -442,7 +443,6 @@ proof fn lemma_next_other(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: 
         assert(b.steps[b.steps.len() - 1].act is Reset);
     }
     lemma_mid_other(h, cfg, l, q, o, n - 1, m.now_state(), z, to);
-    lemma_top_step(h, q, o, n - 1);
     lemma_lately_other(h, cfg, l, q, o, n - 1, m.now_state());
 }
 
