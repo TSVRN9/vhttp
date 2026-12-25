@@ -1008,6 +1008,9 @@ fn do_plain(img: &Image, a: &Ab, i: &Instr, next: u64) -> (b: Ab)
     hide(writes);
     hide(plain);
     hide(stores);
+    hide(ab_in);
+    hide(ab_at);
+    hide(av_ok);
     let mut r = a.r;
     let mut j: usize = 0;
     while j < 16

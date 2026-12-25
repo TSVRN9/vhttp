@@ -179,6 +179,17 @@ the allocator. `ef_iv::refute` knows that a product whose high half is 0 is exac
 *held*: alive, in a block the allocator has given out). A call keeps the first where the callee is `still` (`ef_olds`), the second where it `keeps`, that is gives no block back. A new block is apart from all that is held
 (`ef_apart`).
 
+**Holes, and the frame's own bytes.** Locals that others may reach lie in *holes* of the frame (`Fun::hs`): there the two logs say what is in memory, elsewhere in the frame the slots do.
+
+| What LLVM does | What the walk does | Module |
+|---|---|---|
+| reads stack bytes that nobody has written: padding, the unused bytes of an enum | a slot for them that holds a load of the memory at the piece's beginning (`Fun::raws` names the bytes) | `ef_raw` |
+| copies padding along with a struct | MIR's log takes, for bytes of no value, what the machine writes there. The machine's writes to come are only hints (`SSt::hint`), found by running it ahead over permissions that nobody has checked | `ef_store::log_un`, `ef_peek` |
+| stores a value where a local will lie before MIR has the local, with a call in between | MIR's log takes the write too: no object that others may reach has those bytes | `ef_early` |
+| keeps values in the frame over a call that gives blocks back | what is in a hole is held: the frame is no block | `ef_outright` |
+| reads a field after a store through an index | the two places are apart if the facts bound their distance | `tv_gap` |
+| reads the frame after a store to the area lent for the result | the area lies above the frame, as two facts from the function's entry on | `ef_table::off_frame` |
+
 **A way that no run takes.** The machine may take a branch before MIR has told what decides it. So where the walk would be refused it asks of every fact whether the others refute it (`ef_walk::void_x`): by what they decide of the comparison,
 or because no value is left between the bounds they give (`tv_few`).
 

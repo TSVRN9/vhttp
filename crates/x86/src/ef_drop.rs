@@ -145,7 +145,12 @@ proof fn lemma_term_drop(m: MirCrate, e: EEnv, c: Cfg, bd: Body, k: TerminatorKi
     hide(ctmir::sem_eff_run::target_of);
     hide(ctmir::sem_eff_ev::oper);
     hide(ctmir::sem_eff_ev::opers);
-    if let TerminatorKind::Drop { place: p, target, .. } = k { assert(p == d && target == to); }
+    hide(ctmir::sem_eff_ty::int_val);
+    hide(ctmir::sem_eff_run::pick);
+    match k {
+        TerminatorKind::Drop { place: p, target, .. } => { assert(p == d && target == to); }
+        _ => { assert(false); }
+    }
 }
 
 proof fn lemma_drop_err(w: Side, bd: Body, k: TerminatorKind, d: Place, to: usize, p: Pt, ch: Ch, r: Er)
@@ -250,19 +255,6 @@ proof fn lemma_glue_go(
         forall|e: EEnv| #[trigger] under(w, e, ch1) ==> term(w.m, e, p.c, bd, p.c.mem, p.c.stk.last(), k) == call(w.m, e, p.c, p.c.mem, p.c.stk.last(), glue_tgt(j as nat, x), None, Some(to as nat)),
     ensures exists|c: Ch, r: St| #[trigger] leaves(w, bd, k, a2.ns@, seq![y], false, b, p, c, r),
 {
-    hide(mir_ok);
-    hide(term);
-    hide(call);
-    hide(under);
-    hide(roomy);
-    hide(ch_le);
-    hide(steps_in);
-    hide(pl_ok);
-    hide(call_at);
-    hide(runs_body);
-    hide(leaves);
-    hide(takes);
-    hide(tnorm);
     let (r, bs) = (gb.locals@[1].ty, addr_bs(x));
     assert(x.ty == pl.ty && (x.meta is Some) == (pl.meta is Some)) by { reveal(pl_ok); }
     lemma_addr_norm(w.m, j, gb, x);
@@ -296,17 +288,6 @@ proof fn lemma_glue_runs(
         mir_ok(a2.ns@, z, b, v, p), facts_ok(a2.ns@, b.q, y.facts@),
         runs_body(w.m, gb, glue_tgt(j as nat, x), None, Some(to as nat), a2.ns@, z, y.st, b.q, v, j, cs, zs, None, Some(to)),
 {
-    hide(mir_ok);
-    hide(plain);
-    hide(locals_fit);
-    hide(sizes_of);
-    hide(crate::ef_term::called);
-    hide(passes);
-    hide(st_like);
-    hide(tnorm);
-    hide(args_ok);
-    hide(call_bytes);
-    hide(cks_ok);
     let xs = seq![EV { ty: gb.locals@[1].ty, bs: addr_bs(x) }];
     let vs = glue_tgt(j as nat, x).vs;
     assert(sv_ok(v, a1.ns@, b.q, sv, vs[0]));

@@ -114,6 +114,17 @@ proof fn lemma_rels_push(v: Seq<Rel>, x: Rel)
     assert(rels_v(v.push(x)) =~= rels_v(v).push(rel_v(x)));
 }
 
+/// The fields of program header `i`, which lies at `pos`.
+fn ph_x(b: &[u8], pos: usize, Ghost(i): Ghost<int>) -> (r: (u32, u32, u64, u64, u64, u64))
+    requires pos + 56 <= b@.len(), ph_at(b@, i) == pos,
+    ensures
+        r.0 == ph_type(b@, i), r.1 == ph_flags(b@, i), r.2 as int == ph_off(b@, i), r.3 as int == ph_vaddr(b@, i), r.4 as int == ph_filesz(b@, i), r.5 as int == ph_memsz(b@, i),
+{
+    let len = b.len();
+    assert(pos + 56 <= len);
+    (rd4(b, pos), rd4(b, pos + 4), rd8(b, pos + 8), rd8(b, pos + 16), rd8(b, pos + 32), rd8(b, pos + 40))
+}
+
 /// The `PT_LOAD` segments and the RELRO range.
 fn read_segs(b: &[u8]) -> (r: Option<(Vec<Seg>, u64, u64)>)
     requires hdr_ok(b@),
@@ -143,19 +154,8 @@ fn read_segs(b: &[u8]) -> (r: Option<(Vec<Seg>, u64, u64)>)
             lo as int == relro_lo(b@, i as nat), hi as int == relro_hi(b@, i as nat),
         decreases phn - i,
     {
-        let ty = rd4(b, pos);
-        let flags = rd4(b, pos + 4);
-        let off = rd8(b, pos + 8);
-        let va = rd8(b, pos + 16);
-        let fsz = rd8(b, pos + 32);
-        let msz = rd8(b, pos + 40);
-        proof {
-            assert(ph_at(b@, i as int) == pos as int);
-            assert(ty == ph_type(b@, i as int));
-            assert(flags == ph_flags(b@, i as int));
-            assert(off as int == ph_off(b@, i as int) && va as int == ph_vaddr(b@, i as int));
-            assert(fsz as int == ph_filesz(b@, i as int) && msz as int == ph_memsz(b@, i as int));
-        }
+        proof { assert(ph_at(b@, i as int) == pos as int); }
+        let (ty, flags, off, va, fsz, msz) = ph_x(b, pos, Ghost(i as int));
         if ty == 1 {
             if off > len as u64 || fsz > len as u64 - off || fsz > msz || msz > u64::MAX - va { return None; }
             let ghost old = segs@;

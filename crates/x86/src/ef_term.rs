@@ -388,26 +388,6 @@ pub proof fn thm_called(
             St::Halt(o) => o == EOut::Stop(Er::Ub(Uk::Abi), c.io),
         },
 {
-    hide(mem_rep);
-    hide(laid);
-    hide(call);
-    hide(call_bytes);
-    hide(locals_fit);
-    hide(puts);
-    hide(obs_ok);
-    hide(kept);
-    hide(words_kept);
-    hide(fr_ok);
-    hide(pl_ok);
-    hide(cks_ok);
-    hide(leaf_of);
-    hide(panics);
-    hide(sizes_of);
-    hide(args_ok);
-    hide(sized);
-    hide(entered);
-    hide(st_ok);
-    hide(whole_objs);
     let (v, s) = (x.v, virt(x, ns, q, st.log@));
     assert(mem_rep(v.kn, v.mem, v.l, s) && whole_objs(v.mem) && obs_ok(v, ns, q, st.obs@)) by { reveal(st_ok); }
     thm_call(v.kn, v.mem, v.l, s, f, m, e, c, fr, t, dest, next_bb, b, rr);

@@ -228,9 +228,6 @@ proof fn lemma_no_value(w: Side, a: Mid, l: Leaf, tg: Tgt, rt: Ty)
         ptr_arg(tg.vs[0]) is Err || exists|i: int| 1 <= i < tg.vs.len() && #[trigger] num_arg(tg.vs[i]) is Err,
     ensures forall|e: EEnv| #[trigger] leaf(w.m, e, a.mem, a.io, l, tg.g, tg.vs, rt) == LRes::Err(Er::Ub(Uk::Invalid)),
 {
-    hide(num_arg);
-    hide(ptr_arg);
-    hide(leaf);
     assert forall|e: EEnv| #[trigger] leaf(w.m, e, a.mem, a.io, l, tg.g, tg.vs, rt) == LRes::Err(Er::Ub(Uk::Invalid)) by { lemma_is_heap(w.m, e, a.mem, a.io, l, tg.g, tg.vs, rt); }
 }
 

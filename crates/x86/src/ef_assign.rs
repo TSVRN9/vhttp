@@ -187,7 +187,7 @@ pub open spec fn rval_pl(m: MirCrate, e: EEnv, mem: Mem, rv: Rvalue, pl: Pl, dt:
 }
 
 proof fn lemma_rval_ref(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, rv: Rvalue, dt: Ty)
-    requires rv is Ref || rv is Reborrow,
+    requires rv is Ref,
     ensures rval(m, e, bd, mem, fr, rv, dt) == match place(m, e, bd, mem, fr, place_of(rv)->Some_0) { Ok(pl) => rval_pl(m, e, mem, rv, pl, dt), Err(r) => Err(r) },
 {
     hide(place);
@@ -213,8 +213,89 @@ proof fn lemma_rval_ref(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, rv: R
     hide(enc_pv);
 }
 
-proof fn lemma_rval_num(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, rv: Rvalue, dt: Ty)
-    requires rv is AddressOf || rv is Len || rv is Discriminant,
+proof fn lemma_rval_reborrow(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, rv: Rvalue, dt: Ty)
+    requires rv is Reborrow,
+    ensures rval(m, e, bd, mem, fr, rv, dt) == match place(m, e, bd, mem, fr, place_of(rv)->Some_0) { Ok(pl) => rval_pl(m, e, mem, rv, pl, dt), Err(r) => Err(r) },
+{
+    hide(place);
+    hide(rref);
+    hide(rdiscr);
+    hide(oper);
+    hide(opers);
+    hide(rbin);
+    hide(rchecked);
+    hide(runary);
+    hide(rcast);
+    hide(ragg);
+    hide(get);
+    hide(szal);
+    hide(ctmir::sem_eff_ty::gd_ok);
+    hide(pl_len);
+    hide(pointee);
+    hide(prim);
+    hide(same);
+    hide(ctmir::sem_eff_ty::elem);
+    hide(ctmir::sem_eff_ty::arr_len);
+    hide(ctmir::sem::const_usize);
+    hide(enc_pv);
+}
+
+proof fn lemma_rval_addressof(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, rv: Rvalue, dt: Ty)
+    requires rv is AddressOf,
+    ensures rval(m, e, bd, mem, fr, rv, dt) == match place(m, e, bd, mem, fr, place_of(rv)->Some_0) { Ok(pl) => rval_pl(m, e, mem, rv, pl, dt), Err(r) => Err(r) },
+{
+    hide(place);
+    hide(rref);
+    hide(rdiscr);
+    hide(oper);
+    hide(opers);
+    hide(rbin);
+    hide(rchecked);
+    hide(runary);
+    hide(rcast);
+    hide(ragg);
+    hide(get);
+    hide(szal);
+    hide(ctmir::sem_eff_ty::gd_ok);
+    hide(pl_len);
+    hide(pointee);
+    hide(prim);
+    hide(same);
+    hide(ctmir::sem_eff_ty::elem);
+    hide(ctmir::sem_eff_ty::arr_len);
+    hide(ctmir::sem::const_usize);
+    hide(enc_pv);
+}
+
+proof fn lemma_rval_len(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, rv: Rvalue, dt: Ty)
+    requires rv is Len,
+    ensures rval(m, e, bd, mem, fr, rv, dt) == match place(m, e, bd, mem, fr, place_of(rv)->Some_0) { Ok(pl) => rval_pl(m, e, mem, rv, pl, dt), Err(r) => Err(r) },
+{
+    hide(place);
+    hide(rref);
+    hide(rdiscr);
+    hide(oper);
+    hide(opers);
+    hide(rbin);
+    hide(rchecked);
+    hide(runary);
+    hide(rcast);
+    hide(ragg);
+    hide(get);
+    hide(szal);
+    hide(ctmir::sem_eff_ty::gd_ok);
+    hide(pl_len);
+    hide(pointee);
+    hide(prim);
+    hide(same);
+    hide(ctmir::sem_eff_ty::elem);
+    hide(ctmir::sem_eff_ty::arr_len);
+    hide(ctmir::sem::const_usize);
+    hide(enc_pv);
+}
+
+proof fn lemma_rval_discriminant(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, rv: Rvalue, dt: Ty)
+    requires rv is Discriminant,
     ensures rval(m, e, bd, mem, fr, rv, dt) == match place(m, e, bd, mem, fr, place_of(rv)->Some_0) { Ok(pl) => rval_pl(m, e, mem, rv, pl, dt), Err(r) => Err(r) },
 {
     hide(place);
@@ -247,7 +328,7 @@ proof fn lemma_rval_pl(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, rv: Rv
     hide(rval);
     hide(place);
     hide(rval_pl);
-    if rv is Ref || rv is Reborrow { lemma_rval_ref(m, e, bd, mem, fr, rv, dt); } else { lemma_rval_num(m, e, bd, mem, fr, rv, dt); }
+    if rv is Ref { lemma_rval_ref(m, e, bd, mem, fr, rv, dt); } else if rv is Reborrow { lemma_rval_reborrow(m, e, bd, mem, fr, rv, dt); } else if rv is AddressOf { lemma_rval_addressof(m, e, bd, mem, fr, rv, dt); } else if rv is Len { lemma_rval_len(m, e, bd, mem, fr, rv, dt); } else { lemma_rval_discriminant(m, e, bd, mem, fr, rv, dt); }
 }
 
 /// Of the environment only `strict` matters.

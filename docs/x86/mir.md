@@ -174,7 +174,7 @@ Before the leaves `rt_sys6`, `rt_exit` and `compare_bytes`, 11 of 14410 were out
 and `image.txt`, a line `<address> <size> <symbol> <insts id or ->` for each code symbol. The driver writes the symbol of each instance as rustc
 mangles it, so no name is matched by its demangled form. `-Zmerge-functions=disabled` keeps LLVM from giving one function another's code.
 
-Of 853 symbols, 818 have a body in the closed set of §8 and 23 have a body that only a panic reaches. 12 have none:
+Of 878 symbols (853 in an earlier build), 866 have a body, in the closed set of §8 or, for a few, one that only a panic reaches. 12 have none:
 
 - `_start`, `memcpy`, `memmove`, `memset`, `bcmp`, `rt_alloc`, `rt_free`, `rt_exit`, `rt_sys6`: our assembly, with proved contracts.
 - `__rust_no_alloc_shim_is_unstable_v2`, `__rust_alloc_error_handler`, `__rdl_alloc_error_handler`: rustc's allocator glue.

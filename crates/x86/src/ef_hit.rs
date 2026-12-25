@@ -94,6 +94,40 @@ proof fn lemma_past(ns: Seq<Node>, log: Seq<Wr>, at: usize, n: u8, d: u64)
     }
 }
 
+/// What is read where the last write went is what it wrote.
+proof fn lemma_last(ns: Seq<Node>, q: Rho, log: Seq<Wr>, y: u64, n: u8)
+    requires log.len() > 0, log.last().n == n, n_ok(n), val(ns, q, log.last().at) == y,
+    ensures le_bytes(lmem(ns, q, log), y, n as nat) == val(ns, q, log.last().t) as nat % bmod(n),
+{
+    let w = log.last();
+    assert(lmem(ns, q, log) == put_bytes(lmem(ns, q, log.drop_last()), y, n as nat, val(ns, q, w.t) as nat));
+    lemma_b256_is(n);
+    lemma_back(lmem(ns, q, log.drop_last()), y, n as nat, val(ns, q, w.t) as nat);
+}
+
+/// The last write that meets the place is the whole of it.
+proof fn lemma_here(a0: Arena, a: Arena, log: Seq<Wr>, k: int, at: usize, n: u8, w: Wr, t: usize)
+    requires
+        0 < k <= log.len(), log[k - 1] == w, w.n == n, n_ok(n),
+        forall|q: Rho| le_bytes(lmem(a0.ns@, q, log), #[trigger] val(a0.ns@, q, at), n as nat) == le_bytes(lmem(a0.ns@, q, log.take(k)), val(a0.ns@, q, at), n as nat),
+        forall|q: Rho| #[trigger] val(a0.ns@, q, w.at) == wrap(val(a0.ns@, q, at) + 0),
+        forall|q: Rho| #[trigger] val(a.ns@, q, t) == val(a0.ns@, q, w.t) as nat % bmod(n),
+    ensures forall|q: Rho| le_bytes(lmem(a0.ns@, q, log), #[trigger] val(a0.ns@, q, at), n as nat) == val(a.ns@, q, t),
+{
+    hide(val);
+    hide(lmem);
+    hide(le_bytes);
+    hide(bmod);
+    assert(log.take(k).last() == w);
+    assert forall|q: Rho| le_bytes(lmem(a0.ns@, q, log), #[trigger] val(a0.ns@, q, at), n as nat) == val(a.ns@, q, t) by {
+        let y = val(a0.ns@, q, at);
+        crate::ef_place::lemma_wrap_id(y);
+        assert(val(a0.ns@, q, w.at) == y);
+        lemma_last(a0.ns@, q, log.take(k), y, n);
+        assert(val(a.ns@, q, t) == val(a0.ns@, q, w.t) as nat % bmod(n));
+    }
+}
+
 pub fn hit(a: &mut Arena, log: &Vec<Wr>, at: usize, n: u8) -> (r: Option<usize>)
     requires old(a).wf(), old(a).has(at), n_ok(n), log_in(old(a).ns@, log@),
     ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(t) ==> final(a).has(t) && hit_is(old(a).ns@, log@, at, n, final(a).ns@, t),
@@ -118,11 +152,7 @@ pub fn hit(a: &mut Arena, log: &Vec<Wr>, at: usize, n: u8) -> (r: Option<usize>)
         if d == 0 && w.n == n {
             let t = low(a, n, w.t);
             proof {
-                lemma_b256_is(n);
-                assert forall|q: Rho| le_bytes(lmem(a0.ns@, q, log@), #[trigger] val(a0.ns@, q, at), n as nat) == val(a.ns@, q, t) by {
-                    assert(val(a0.ns@, q, w.at) == wrap(val(a0.ns@, q, at) + d));
-                    lemma_back(lmem(a0.ns@, q, log@.take(k - 1)), val(a0.ns@, q, at), n as nat, val(a0.ns@, q, w.t) as nat);
-                }
+                lemma_here(a0, *a, log@, k as int, at, n, w, t);
             }
             return Some(t);
         }

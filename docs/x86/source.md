@@ -7,7 +7,7 @@ trusted, and what is open. Kept true: a row changes in the commit that changes t
 |---|---|
 | One semantics: `sem` (constant time, pure `tv` rows) and `sem_eff` (all of the program) agree on `sem`'s subset | proved (`theorem_agrees`, `thm_agrees_plain`) |
 | Every function the static server reaches has a meaning | measured by a verified checker: 14351 of 14351 (`mir.md` §8) |
-| Every symbol of the executable has its MIR body | measured: 853 symbols, `scripts/static-build.sh dump`; 9 are assembly with proved contracts, 3 are the allocator's shims |
+| Every symbol of the executable has its MIR body | measured: 878 symbols, `scripts/static-build.sh dump`; 9 are assembly with proved contracts, 3 are the allocator's shims |
 | The premise that joins Verus to MIR, as one predicate | `ctmir::contract::meets` |
 | From that premise to `sem`'s runs, and to the machine code of a row | `ctmir::contract_sem`, `x86::contract`; one shipped function has it with no other premise (§2) |
 | std's functions that vstd gives a contract: the contract against their body in the dump | 46 functions; tested (§3), not proved |

@@ -350,17 +350,6 @@ proof fn lemma_mem_mid(cx: Cx, facts: Seq<Fact>, m: MS, l: ML, b: MB, q: Rho, z:
         gos(z, s, o.1, mem_leak(b.f, wrap(lay.base + m.pc), s.gpr[4], s.gpr[7], s.gpr[6], s.gpr[2]), o.0),
         same(b.a0.ns@, q, o.2), at(cx, b.as_.ns@, facts, b.m2, o.2, z, lay, s0, o.1), left_l(cx, b.as_.ns@, o.2, l, r),
 {
-    hide(at);
-    hide(left_l);
-    hide(same);
-    hide(moved_by);
-    hide(args_at);
-    hide(returned);
-    hide(gos);
-    hide(cx_ok);
-    hide(mem_leak);
-    hide(mem_pre);
-    hide(mem_post);
     assert(!(b.f is Bcmp) && m.pc == mem_sym(*cx.mt, b.f) && 8 <= b.off <= cx.stk) by { reveal(args_at); }
     lemma_args(cx, facts, m, b, q, z, lay, s0, s);
     let (k, s2) = lemma_mem_go(cx, b.a0.ns@, facts, m, q, z, lay, s0, s, b.f, b.off);
@@ -382,16 +371,6 @@ proof fn lemma_mem_path(cx: Cx, cuts: Seq<Cut>, facts: Seq<Fact>, m: MS, l: ML, 
     requires mem_built(cx, cuts, facts, m, l, b, ae, *w, c), at(cx, b.a0.ns@, facts, m, q, z, lay, s0, s), left_l(cx, b.a0.ns@, q, l, r),
     ensures good(cx, cuts, b.a0.ns@, q, ae.ns@, z, lay, s0, s, r, PT::Mem(c, w)),
 {
-    hide(at);
-    hide(left_l);
-    hide(same);
-    hide(moved_by);
-    hide(args_at);
-    hide(returned);
-    hide(ends);
-    hide(gos);
-    hide(cx_ok);
-    hide(mem_leak);
     let (k, s2, q2) = lemma_mem_mid(cx, facts, m, l, b, q, z, lay, s0, s, r);
     assert(good(cx, cuts, b.as_.ns@, q2, ae.ns@, z, lay, s0, s2, r, *w));
     let q3 = choose|q3: Rho| #[trigger] same(b.as_.ns@, q2, q3) && ends(cx, cuts, ae.ns@, q3, z, lay, s0, s2, r, *w);

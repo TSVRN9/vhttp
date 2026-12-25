@@ -201,20 +201,6 @@ pub proof fn lemma_called_there(w: Side, bd: Body, t: Tgt, dest: Option<Pl>, nex
             St::Halt(o) => o == EOut::Stop(Er::Ub(Uk::Abi), p.c.io),
         },
 {
-    hide(mir_ok);
-    hide(st_ok);
-    hide(laid);
-    hide(under);
-    hide(put_many);
-    hide(crate::ef_place::sized);
-    hide(crate::ef_term::kept);
-    hide(call);
-    hide(call_bytes);
-    hide(args_ok);
-    hide(leaf_of);
-    hide(panics);
-    hide(puts);
-    hide(dest_ok);
     let (n, fr, x) = (bd.locals@.len(), p.c.stk.last(), cx_of(b, v));
     lemma_have(ns, st, b, v, p);
     let rr = put_as(b, st, r);
