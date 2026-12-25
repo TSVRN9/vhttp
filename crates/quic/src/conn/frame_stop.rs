@@ -201,6 +201,130 @@ pub(super) proof fn lemma_new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: 
     }
 }
 
+/// Frame `f` is the NEW_CONNECTION_ID of the ID and token `x`, with number `s`.
+pub open spec fn frame_gives(f: SpecFrame, s: u64, x: (Seq<u8>, Option<[u8; 16]>)) -> bool {
+    f matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && seq == s && cid == x.0 && tok_is(x.1, reset_token)
+}
+
+/// Every connection ID that `p2` records, with its token, `p` records too, or one of the frames `fs` gave it.
+#[verifier::opaque]
+pub open spec fn given_by(p: PeerCids, fs: Seq<SpecFrame>, p2: PeerCids) -> bool {
+    forall|s: u64| #[trigger] p2.received_cids().dom().contains(s) ==> recorded_as(p, s, p2.received_cids()[s]) || exists|i: int|
+        0 <= i < fs.len() && #[trigger] frame_gives(fs[i], s, p2.received_cids()[s])
+}
+
+/// `p` records the ID and token `x` as number `s`.
+pub open spec fn recorded_as(p: PeerCids, s: u64, x: (Seq<u8>, Option<[u8; 16]>)) -> bool {
+    p.received_cids().dom().contains(s) && p.received_cids()[s] == x
+}
+
+pub proof fn lemma_given_same(p: PeerCids, fs: Seq<SpecFrame>, p2: PeerCids)
+    requires
+        p2.received_cids() == p.received_cids(),
+    ensures
+        given_by(p, fs, p2),
+{
+    reveal(given_by);
+}
+
+/// What frame `n` gave comes after what the first `n` did.
+pub proof fn lemma_given_on(p: PeerCids, fs: Seq<SpecFrame>, n: int, p1: PeerCids, p2: PeerCids)
+    requires
+        0 <= n < fs.len(),
+        given_by(p, fs.take(n), p1),
+        given_by(p1, seq![fs[n]], p2),
+    ensures
+        given_by(p, fs.take(n + 1), p2),
+        given_by(p, fs, p2),
+{
+    lemma_given_in(p, fs, n, p1, p2, fs);
+    lemma_given_in(p, fs, n, p1, p2, fs.take(n + 1));
+}
+
+/// The ID that `p2` records as number `s`: `p` has it, or the frame at the index returned gave it.
+pub proof fn lemma_given_at(p: PeerCids, fs: Seq<SpecFrame>, p2: PeerCids, s: u64) -> (i: int)
+    requires
+        given_by(p, fs, p2),
+        p2.received_cids().dom().contains(s),
+    ensures
+        recorded_as(p, s, p2.received_cids()[s]) || (0 <= i < fs.len() && frame_gives(fs[i], s, p2.received_cids()[s])),
+{
+    reveal(given_by);
+    if recorded_as(p, s, p2.received_cids()[s]) {
+        0
+    } else {
+        choose|i: int| 0 <= i < fs.len() && #[trigger] frame_gives(fs[i], s, p2.received_cids()[s])
+    }
+}
+
+proof fn lemma_given_in(p: PeerCids, fs: Seq<SpecFrame>, n: int, p1: PeerCids, p2: PeerCids, gs: Seq<SpecFrame>)
+    requires
+        0 <= n < fs.len(),
+        given_by(p, fs.take(n), p1),
+        given_by(p1, seq![fs[n]], p2),
+        n < gs.len(),
+        forall|i: int| 0 <= i <= n ==> #[trigger] gs[i] == fs[i],
+    ensures
+        given_by(p, gs, p2),
+{
+    reveal(given_by);
+    let (m, m1, m2) = (p.received_cids(), p1.received_cids(), p2.received_cids());
+    let (a, b) = (fs.take(n), seq![fs[n]]);
+    assert forall|s: u64| #[trigger] m2.dom().contains(s) && !(m.dom().contains(s) && m[s] == m2[s]) implies exists|i: int|
+        0 <= i < gs.len() && #[trigger] frame_gives(gs[i], s, m2[s]) by {
+        let k = lemma_given_at(p1, b, p2, s);
+        if 0 <= k < b.len() && frame_gives(b[k], s, m2[s]) {
+            assert(gs[n] == fs[n]);
+            assert(frame_gives(gs[n], s, m2[s]));
+        } else {
+            let i = lemma_given_at(p, a, p1, s);
+            assert(gs[i] == fs[i]);
+            assert(frame_gives(gs[i], s, m2[s]));
+        }
+    }
+}
+
+/// The frames that ran gave what they left recorded.
+pub proof fn lemma_given_run(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, q2: RxQ)
+    requires
+        frames_run(q, k, dcid, fs, q2),
+    ensures
+        given_by(q.peer_cids, fs, q2.peer_cids),
+    decreases fs.len(),
+{
+    reveal(frames_run);
+    if fs.len() == 0 {
+        lemma_given_same(q.peer_cids, fs, q2.peer_cids);
+    } else {
+        let n = fs.len() - 1;
+        let m = choose|m: RxQ| frames_run(q, k, dcid, fs.drop_last(), m) && #[trigger] frame_runs(m, k, dcid, fs.last(), q2);
+        lemma_given_run(q, k, dcid, fs.drop_last(), m);
+        assert(given_by(m.peer_cids, seq![fs[n]], q2.peer_cids)) by {
+            reveal(frame_moves);
+            reveal(given_by);
+            assert(seq![fs[n]][0] == fs[n]);
+            assert forall|s: u64| #[trigger] q2.peer_cids.received_cids().dom().contains(s) && !(m.peer_cids.received_cids().dom().contains(s) && m.peer_cids.received_cids()[s] == q2.peer_cids.received_cids()[s])
+                implies frame_gives(seq![fs[n]][0], s, q2.peer_cids.received_cids()[s]) by {}
+        }
+        assert(fs.drop_last() =~= fs.take(n));
+        lemma_given_on(q.peer_cids, fs, n, m.peer_cids, q2.peer_cids);
+    }
+}
+
+/// `new_cid_moves`, of the frame alone.
+pub proof fn lemma_given_new(p: PeerCids, limit: u64, seq: u64, rpt: u64, cid: Seq<u8>, token: Seq<u8>, p2: PeerCids)
+    requires
+        new_cid_moves(p, limit, seq, rpt, cid, token, p2),
+    ensures
+        given_by(p, seq![SpecFrame::NewConnectionId { seq, retire_prior_to: rpt, cid, reset_token: token }], p2),
+{
+    reveal(given_by);
+    let f = SpecFrame::NewConnectionId { seq, retire_prior_to: rpt, cid, reset_token: token };
+    let (m, m2) = (p.received_cids(), p2.received_cids());
+    assert(seq![f][0] == f);
+    assert forall|s: u64| #[trigger] m2.dom().contains(s) && !(m.dom().contains(s) && m[s] == m2[s]) implies frame_gives(seq![f][0], s, m2[s]) by {}
+}
+
 /// Which of the client's connection IDs are in use may change, nothing it gave does.
 pub open spec fn peer_uses(p: PeerCids, p2: PeerCids) -> bool {
     p2.wf() && peer_ids_same(p, p2)
@@ -593,6 +717,7 @@ pub open spec fn packet_stops(v: SpecConn, path: PathId, len: usize, first: Seq<
         Phase::Open => no_room(v, path) && gate_kept(v, v2, path, len) && rxq_of(v2) == rxq_of(v),
         ph => v2.v_close_spec() is None && frames_end(rxq_of(v), p.kind, p.dcid, p.frames, None, ph is Draining),
     }
+    &&& !(v2.v_phase_spec() is Open) ==> given_by(v.cids.peer_cids, p.frames, v2.cids.peer_cids)
 }
 
 /// The packets `ps`, in order from `v`, none stopping the datagram; `v2` is reached.
@@ -782,7 +907,8 @@ pub open spec fn packets_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Sp
         if new.v_phase_spec() is Open {
             rxq_of(new) == rxq_of(v) && gate_kept(v, new, path, len)
         } else {
-            ended_by(new, error_code_v(err)) && err_taken(v, path, len, ps[0].dcid, err)
+            &&& ended_by(new, error_code_v(err)) && err_taken(v, path, len, ps[0].dcid, err)
+            &&& new.cids.peer_cids.received_cids() == v.cids.peer_cids.received_cids()
         }
     }
 }
@@ -802,7 +928,7 @@ pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, 
     &&& new.v_phase_spec() is Open && ps.len() == 0 ==> rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len)
         && (old.v_phase_spec() is Open ==> new.v_pns_same(old))
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) && ps.len() == 0 ==> ended_by(new, error_code_v(err)) && err_taken(
-        old, path, len, (err->0).1.dcid, err)
+        old, path, len, (err->0).1.dcid, err) && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
 }
 
 pub proof fn lemma_packets_none(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>)
@@ -845,6 +971,7 @@ pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len:
             rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len) && (old.v_phase_spec() is Open ==> new.v_pns_same(old))
         } else {
             old.v_phase_spec() is Open ==> ended_by(new, error_code_v(err)) && err_taken(old, path, len, (err->0).1.dcid, err)
+                && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
         },
     ensures
         conn_frames_judged(old, new, path, len, Seq::empty(), err),
@@ -967,6 +1094,8 @@ impl Connection {
         &&& r is Ok && c.phase_spec() is Open ==> frame_moves(o.rxq(), k, f, c.rxq())
         &&& r is Ok && !(c.phase_spec() is Open) ==> (if c.phase_spec() is Draining { f is ConnectionClose } else { f is NewConnectionId })
             && c.close_spec() is None
+        // What an ended connection has of the client's connection IDs, the client gave too.
+        &&& !(r is Ok && c.phase_spec() is Open) ==> given_by(o.peer_cids, seq![f], c.peer_cids)
     }
 
     /// A frame that breaks no rule and moves at most the peer's connection IDs in use, and only for a PATH_RESPONSE.
@@ -977,12 +1106,14 @@ impl Connection {
             f is Padding || f is Ping || f is HandshakeDone || f is PathResponse || f is ConnectionClose,
             f is ConnectionClose ==> c.phase_spec() is Draining && c.close_spec() is None,
             f is PathResponse ==> peer_uses(o.peer_cids, c.peer_cids),
+            f is ConnectionClose ==> c.peer_cids == o.peer_cids,
             !(f is ConnectionClose) ==> c.phase_spec() is Open && c.rxq() == (RxQ { peer_cids: c.peer_cids, ..o.rxq() })
                 && (f is PathResponse || c.peer_cids == o.peer_cids),
         ensures
             forall|k: PacketKind, d: Seq<u8>| #[trigger] Connection::frame_judged(o, c, k, d, f, r),
     {
         reveal(Connection::frame_judged);
+        reveal(given_by);
         reveal(frame_stop);
         reveal(frame_moves);
     }
@@ -995,11 +1126,13 @@ impl Connection {
                 && (forall|j: PacketKind| j != k ==> #[trigger] c.rxq().crx(j) == o.rxq().crx(j)),
             r is Err ==> c.phase_spec() is Open || c.phase_spec() is Closing,
             r is Err ==> crate::crypto_stream::crypto_floor_exceeded(o.crx_spec(k), offset, data),
+            c.peer_cids == o.peer_cids,
             r is Ok ==> c.phase_spec() is Open,
         ensures
             forall|d: Seq<u8>| #[trigger] Connection::frame_judged(o, c, k, d, SpecFrame::Crypto { offset, data }, r),
     {
         reveal(Connection::frame_judged);
+        reveal(given_by);
         reveal(frame_stop);
         reveal(frame_moves);
         assert(o.crx_spec(k) == o.rxq().crx(k));
@@ -1017,6 +1150,7 @@ impl Connection {
             o.streams matches Some(s) && s.wf(),
             c.streams matches Some(s) ==> s.wf(),
             r is Err ==> c.phase_spec() is Open || c.phase_spec() is Closing,
+            c.peer_cids == o.peer_cids,
             r is Ok ==> c.phase_spec() is Open && c.streams is Some && c.rxq() == (RxQ { streams: c.streams, ..o.rxq() }),
             r is Ok ==> crate::streams::frame_post(o.streams->0, c.streams->0, f, ev0, ev1, r) && crate::streams::peer_limits_kept(o.streams->0, c.streams->0)
                 && crate::streams::inits_kept(o.streams->0, c.streams->0) && crate::streams::local_uni_kept(o.streams->0, c.streams->0),
@@ -1028,6 +1162,7 @@ impl Connection {
             forall|k: PacketKind, d: Seq<u8>| #[trigger] Connection::frame_judged(o, c, k, d, f, r),
     {
         reveal(Connection::frame_judged);
+        reveal(given_by);
         reveal(frame_stop);
         reveal(frame_moves);
         let s = o.streams->0;
@@ -1044,6 +1179,7 @@ impl Connection {
         &&& r is Err ==> c.phase_spec() is Open || c.phase_spec() is Closing
         &&& r is Ok && c.phase_spec() is Open ==> frames_run(o.rxq(), k, dcid, fs, c.rxq())
         &&& r is Ok && !(c.phase_spec() is Open) ==> frames_end(o.rxq(), k, dcid, fs, None, c.phase_spec() is Draining) && c.close_spec() is None
+        &&& !(r is Ok && c.phase_spec() is Open) ==> given_by(o.peer_cids, fs, c.peer_cids)
     }
 
     /// Frame `n` ran after the first `n` did (one turn of `on_frames_b`).
@@ -1066,6 +1202,8 @@ impl Connection {
                 Ok(_) => None,
             };
             lemma_frames_end(o.rxq(), k, dcid, fs, n, a.rxq(), x, r is Ok && c.phase_spec() is Draining);
+            lemma_given_run(o.rxq(), k, dcid, fs.take(n), a.rxq());
+            lemma_given_on(o.peer_cids, fs, n, a.peer_cids, c.peer_cids);
         }
     }
 
@@ -1089,6 +1227,7 @@ impl Connection {
             && packet_settles(p.kind, m, c.rxq())
         &&& r is Ok && !(c.phase_spec() is Open) ==> !(c.phase_spec() is Closing) && c.close_spec() is None
             && frames_end(o.rxq(), p.kind, p.dcid, p.frames, None, c.phase_spec() is Draining)
+        &&& !(r is Ok && c.phase_spec() is Open) ==> given_by(o.peer_cids, p.frames, c.peer_cids)
     }
 
     pub(super) proof fn lemma_packet_judged(o: Connection, m: Connection, c: Connection, p: SpecPlain, r: Result<(), u64>, res: Result<(), u64>)
@@ -1288,6 +1427,7 @@ impl Connection {
             r is Err && (m.phase_spec() is Open || m.phase_spec() is Closing) ==> c.phase_spec() is Closing,
             r matches Err(e) ==> c.phase_spec() is Closing ==> c.close_spec() == Some((false, e, Seq::<u8>::empty())),
             r is Ok ==> c == m,
+            c.peer_cids == m.peer_cids,
             res is Some <==> r is Ok && m.phase_spec() is Open,
             res is Some ==> gate_moves(o.view_spec(), path, p@, c.view_spec()),
             res is Some ==> gate_follows(o.view_spec(), path, p@, c.view_spec()),
@@ -1348,7 +1488,7 @@ impl Connection {
 
     /// `ended_by` and `err_taken` on the connection, `m` before the close.
     pub(super) open(super) spec fn err_ended(m: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, err: Option<(u64, SpecPlain)>) -> bool {
-        c.phase_spec() is Closing && err_taken(m.view_spec(), path, len, first, err) && (err matches Some((e, _)) && c.close_spec() == Some((false, e, Seq::<u8>::empty())))
+        c.phase_spec() is Closing && c.peer_cids.received_cids() == m.peer_cids.received_cids() && err_taken(m.view_spec(), path, len, first, err) && (err matches Some((e, _)) && c.close_spec() == Some((false, e, Seq::<u8>::empty())))
     }
 
     /// The datagram, from its count on: `m` after the packets, `c` after the pipeline's error.

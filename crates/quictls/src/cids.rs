@@ -807,6 +807,8 @@ pub open spec fn routed_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     &&& log_grown(a.v_conn_spec().v_out_log(), b.v_conn_spec().v_out_log())
     &&& quic::conn::crypto_step(a.v_conn_spec(), b.v_conn_spec())
     &&& reset_kept(a.h3s.conn, b.h3s.conn)
+    // The client's tokens the shell's table holds for it.
+    &&& b.h3s.conn.cids.tokens_registered == a.h3s.conn.cids.tokens_registered
     &&& b.tls.tp == a.tls.tp
     &&& conn_close_kept(a.h3s.conn, b.h3s.conn)
 }

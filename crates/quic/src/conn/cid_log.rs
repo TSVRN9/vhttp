@@ -88,6 +88,8 @@ pub open spec fn conn_issued_by(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> b
     &&& log_grown(o.v_out_log(), n.v_out_log())
     &&& crypto_step(o, n)
     &&& tokens_kept(o, n)
+    // The client's tokens the shell's table holds for it: only the CID poll changes them.
+    &&& n.cids.tokens_registered == o.cids.tokens_registered
 }
 
 /// The log of datagrams sent only grows.
@@ -564,6 +566,8 @@ pub open spec fn cids_same(o: SpecConn, n: SpecConn) -> bool {
     &&& crypto_step(o, n)
     &&& n.cids.local_cids.ever_spec() == o.cids.local_cids.ever_spec()
     &&& tokens_kept(o, n)
+    // The client's tokens the shell's table holds for it: only the CID poll changes them.
+    &&& n.cids.tokens_registered == o.cids.tokens_registered
     &&& first_same(o, n)
 }
 
@@ -704,6 +708,7 @@ impl Connection {
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
         &&& c.routed_g == o.routed_g
+        &&& c.tokens_registered == o.tokens_registered
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
         &&& c.spin == o.spin
@@ -721,6 +726,7 @@ impl Connection {
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
         &&& c.routed_g == o.routed_g
+        &&& c.tokens_registered == o.tokens_registered
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
         &&& c.spin == o.spin || c.spin == rand_spin(rand)

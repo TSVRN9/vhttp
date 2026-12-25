@@ -1713,7 +1713,7 @@ impl Connection {
             self.lemma_dcids_same(s0, path);
             assert(s0.paths.path(path).challenges_rcvd.push(data) == self.paths.path(path).challenges_rcvd);
             assert(challenge_taken(s0.paths.path(path), self.paths.path(path), data@));
-            reveal(Connection::frame_judged);
+            reveal(Connection::frame_judged); reveal(super::frame_stop::given_by);
             reveal(frame_stop);
             reveal(frame_moves);
         }

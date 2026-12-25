@@ -424,6 +424,7 @@ impl Connection {
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_add_work(*old(self), *final(self), e, cx),
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
+            final(self).peer_cids == old(self).peer_cids,
     {
         proof {
             reveal(Connection::dgram_frame);
@@ -3553,6 +3554,7 @@ impl Connection {
             Connection::n9_from(*old(self), *final(self), rand@),
             f@ is ConnectionClose ==> !(final(self).phase_spec() is Open) && final(self).close_spec() is None,
             !(f@ is ConnectionClose) ==> *final(self) == *old(self),
+            final(self).peer_cids == old(self).peer_cids,
     {
         proof {
             reveal(parts::wf_streams);
