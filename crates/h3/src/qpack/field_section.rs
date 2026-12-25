@@ -2763,6 +2763,7 @@ fn put_string_c(n: u8, flags: u8, s: &[u8], out: &mut CapVec<u8>, Tracked(bud): 
         old(bud).n() >= 10 + s@.len(),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_prefix_int_bytes(n, flags, s@.len() as u64) + s@,
@@ -2787,6 +2788,7 @@ pub fn put_line_c(name: &[u8], value: &[u8], out: &mut CapVec<u8>, Tracked(bud):
         old(bud).n() >= c_put_line(name@.len(), value@.len()),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@.len() > old(out)@.len(),
@@ -2890,6 +2892,7 @@ pub fn put_section_c(sn: &[u8], sv: &[u8], h: &[FieldLine], out: &mut CapVec<u8>
         old(bud).n() >= 100 * lines_size(seq![(sn@, sv@)] + fields_view(h@)) + 2,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@.len() <= 2 + lines_size(seq![(sn@, sv@)] + fields_view(h@)),
@@ -2936,6 +2939,7 @@ pub fn put_section_c(sn: &[u8], sv: &[u8], h: &[FieldLine], out: &mut CapVec<u8>
     while i < h.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= h@.len(),
             out.wf(),
             out.cap() == old(out).cap(),
