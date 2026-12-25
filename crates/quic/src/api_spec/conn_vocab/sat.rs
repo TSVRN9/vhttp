@@ -2591,6 +2591,42 @@ proof fn lemma_sat_open_pumped(w: SatOpen, p: SatOpenParts)
     assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
 }
 
+/// What the release leaves of loss recovery: all of it.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_released_rec(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        crate::conn::conn_rec_kept(w.zs, w.zr),
+        conn_rec_same(w.zs, w.zr),
+{
+    crate::conn::lemma_rec_kept_same(w.zs, w.zr);
+}
+
+/// What the streams did in it.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_released_streams(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        crate::conn::conn_release_step(w.zs, w.zr, 0),
+        conn_judges_kept(w.zs, w.zr),
+{
+    lemma_sat_open_limits(w, p);
+}
+
+/// Nor does it bring a timer forward.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_released_later(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        w.zr.v_keeps_later(w.zs),
+{
+    reveal(crate::api::recovery::burst_ok);
+    crate::api_spec::ld_run::lemma_sat_ld();
+}
+
 /// `lemma_sat_open_app_a`'s first step.
 #[verifier::spinoff_prover]
 proof fn lemma_sat_open_released(w: SatOpen, p: SatOpenParts)
@@ -2599,13 +2635,10 @@ proof fn lemma_sat_open_released(w: SatOpen, p: SatOpenParts)
     ensures
         conn_step_stream_release(w.zs, w.zr, 0),
 {
-    reveal(crate::api::recovery::burst_ok);
-    lemma_sat_open_limits(w, p);
+    lemma_sat_released_rec(w, p);
+    lemma_sat_released_streams(w, p);
+    lemma_sat_released_later(w, p);
     lemma_sat_crypto(w.zs);
-    crate::conn::lemma_rec_kept_same(w.zs, w.zr);
-    crate::api::recovery::lemma_sat_rec_chain();
-    reveal(crate::conn::conn_rec_kept);
-    crate::api_spec::ld_run::lemma_sat_ld();
 }
 
 /// And its second.
