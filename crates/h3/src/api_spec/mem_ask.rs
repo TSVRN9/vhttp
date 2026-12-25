@@ -1,4 +1,4 @@
-//! What one call of `H3Api` may ask of the allocator, in bytes (row mem-turn-peak; docs/areas/cl-mem0.md). `m_h3_x(n)` is the
+//! What one call of `H3Api` may ask of the allocator, in bytes (row mem-turn-peak). `m_h3_x(n)` is the
 //! cap of `x` on `n` bytes, and the clause a fn that takes a `Budget` proves is one of
 //! - K1 `final(b).asked() <= old(b).asked()`,
 //! - K2 `sized() ==> final(b).asked() <= old(b).asked() + m`,
