@@ -286,7 +286,7 @@ fn flight() -> QuicServer {
         sh |= crypto_data(&open(o)).iter().any(|(off, d)| *off == 0 && is_server_hello(d));
         let mut i = 0;
         while i < o.len() {
-            match parse_long_header(&o[i..], Tracked::assume_new()).0 {
+            match parse_long_header(&o[i..]).0 {
                 Some(Header::Long { ty, dcid, packet_end, .. }) => {
                     hs |= ty == LongType::Handshake && dcid == qc::C1;
                     i += packet_end;

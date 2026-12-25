@@ -1736,7 +1736,10 @@ pub fn unprotect(b: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option<u64>;
     if b.len() > MAX_UDP_PAYLOAD {
         return (Ok((None, b.len())), Ghost(0), Ghost(0));
     }
-    let (h, Ghost(wh)) = parse_header(b, LOCAL_CID_LEN, Tracked(bud));
+    let (h, Ghost(wh)) = parse_header(b, LOCAL_CID_LEN);
+    proof {
+        bud.ask(header_used(b@, h));
+    }
     match h {
         Some(Header::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
             let kind = match ty {

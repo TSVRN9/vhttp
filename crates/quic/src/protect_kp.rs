@@ -333,7 +333,10 @@ fn unprotect_kp(
     proof {
         lemma_header_bounds(b@);
     }
-    let (h, Ghost(wh)) = parse_header(b, LOCAL_CID_LEN, Tracked(bud));
+    let (h, Ghost(wh)) = parse_header(b, LOCAL_CID_LEN);
+    proof {
+        bud.ask(header_used(b@, h));
+    }
     // `c_header`: on the packet a long header ends, else on all of `b`
     if b.len() > 0 {
         let n = match &h {

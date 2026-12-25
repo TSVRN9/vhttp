@@ -20,7 +20,7 @@ fn dgram(first: u8, version: [u8; 4], dcid: &[u8], scid: &[u8], len: usize) -> V
 fn vn_response() {
     let b = dgram(0xc0, [0x1a, 0x2a, 0x3a, 0x4a], &hex("0001020304050607"), &hex("0a0b0c0d"), 1200);
     assert_eq!(
-        version_negotiation(&b, Tracked::assume_new()).0,
+        version_negotiation(&b).0,
         Some(hex("c000000000040a0b0c0d08000102030405060700000001"))
     );
 }
@@ -33,10 +33,10 @@ fn vn_cid_lengths() {
         let mut want = vec![0xc0, 0, 0, 0, 0, 2, 1, 2, n as u8];
         want.extend(&dcid);
         want.extend([0, 0, 0, 1]);
-        assert_eq!(version_negotiation(&b, Tracked::assume_new()).0, Some(want));
+        assert_eq!(version_negotiation(&b).0, Some(want));
     }
     let b = dgram(0xc0, [0, 0, 0, 1], &[7u8; 21], &[1, 2], 1200);
-    assert_eq!(version_negotiation(&b, Tracked::assume_new()).0, None);
+    assert_eq!(version_negotiation(&b).0, None);
 }
 
 #[test]
@@ -44,10 +44,10 @@ fn vn_not_sent() {
     let v = [0x1a, 0x2a, 0x3a, 0x4a];
     let dcid = hex("0001020304050607");
     let scid = hex("0a0b0c0d");
-    assert_eq!(version_negotiation(&dgram(0xc0, v, &dcid, &scid, 1199), Tracked::assume_new()).0, None);
-    assert_eq!(version_negotiation(&dgram(0xc0, [0, 0, 0, 1], &dcid, &scid, 1200), Tracked::assume_new()).0, None);
-    assert_eq!(version_negotiation(&dgram(0xc0, [0; 4], &dcid, &scid, 1200), Tracked::assume_new()).0, None);
-    assert_eq!(version_negotiation(&vec![0x40; 1200], Tracked::assume_new()).0, None);
+    assert_eq!(version_negotiation(&dgram(0xc0, v, &dcid, &scid, 1199)).0, None);
+    assert_eq!(version_negotiation(&dgram(0xc0, [0, 0, 0, 1], &dcid, &scid, 1200)).0, None);
+    assert_eq!(version_negotiation(&dgram(0xc0, [0; 4], &dcid, &scid, 1200)).0, None);
+    assert_eq!(version_negotiation(&vec![0x40; 1200]).0, None);
 }
 
 /// RFC 9000 §10.3: the reset for a short header datagram: its size, its first two bits, its random bits and its token.

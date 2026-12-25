@@ -1226,7 +1226,11 @@ pub fn route(datagram: &[u8], table: &CidTable, Tracked(bud): Tracked<&mut Budge
         r@ == rfc_route(datagram@, table@),
 {
     // The parses' costs are dropped: only tests call this one, the server's is `RouteTable::lookup`.
-    let h = parse_header(datagram, LOCAL_CID_LEN, Tracked(bud)).0;
+    let h = parse_header(datagram, LOCAL_CID_LEN).0;
+    proof {
+        crate::protect::lemma_header_bounds(datagram@);
+        bud.ask(datagram@.len());
+    }
     let owner = match &h {
         Some(Header::Long { dcid, .. }) => table.lookup(dcid.as_slice()),
         Some(Header::Short { dcid, .. }) => table.lookup(dcid.as_slice()),
@@ -1250,7 +1254,11 @@ pub fn route(datagram: &[u8], table: &CidTable, Tracked(bud): Tracked<&mut Budge
         return Route::NewInitial;
     }
     if let Some(Header::UnsupportedVersion { .. }) = &h {
-        if let Some(v) = version_negotiation(datagram, Tracked(bud)).0 {
+        let v = version_negotiation(datagram).0;
+        proof {
+            bud.ask(datagram@.len() + 521);
+        }
+        if let Some(v) = v {
             return Route::VersionNegotiation(v);
         }
     }
