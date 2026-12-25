@@ -1,6 +1,8 @@
 //! Transmit: CONNECTION_CLOSE packets and the closing datagram.
 
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{close_one, frame_push, lemma_sized, m_closing, measure, packet_list, sized, spaces_list};
 
 verus! {
 
@@ -30,7 +32,7 @@ impl Connection {
 
     /// The close's packet for space `k`; its packet number is not taken yet.
     #[verifier::spinoff_prover]
-    pub(super) fn close_packet(&self, k: PacketKind, pn_len: u8, app: bool, code: u64, reason: &[u8]) -> (p: OutPacket)
+    pub(super) fn close_packet(&self, k: PacketKind, pn_len: u8, app: bool, code: u64, reason: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (p: OutPacket)
         requires
             self.wf(),
             code <= VARINT_MAX,
@@ -38,8 +40,11 @@ impl Connection {
             self.close_spec() == Some((app, code, reason@)),
             min_pn_len(self.sent(k).next_pn_spec(), self.sent(k).largest_acked_spec(), pn_len as nat),
         ensures
+            final(bud).asked() <= old(bud).asked() + close_one(),
+            final(bud).n() == old(bud).n(),
             self.close_built(p@, k),
     {
+        proof { Budget::ask(bud, 64); }
         let f = close_frame(app, code, reason, k);
         let ghost g = f@;
         proof {
@@ -51,6 +56,7 @@ impl Connection {
             }
         }
         let mut fs: Vec<Frame> = Vec::new();
+        proof { Budget::ask(bud, frame_push()); }
         fs.push(f);
         proof {
             assert(frames_view(fs@) =~= seq![g]);
@@ -62,7 +68,7 @@ impl Connection {
         proof {
             self.lemma_header_bytes(k);
         }
-        self.make_packet(k, fs, pn_len, Ghost(1int), Ghost(CLOSE_FRAME_MAX as nat))
+        self.make_packet(k, fs, pn_len, Ghost(1int), Ghost(CLOSE_FRAME_MAX as nat), Tracked(bud))
     }
 
     /// `p` is `self`'s close for space `k`: one CONNECTION_CLOSE carrying the recorded close at `k`'s level
@@ -221,7 +227,7 @@ impl Connection {
 
     /// The close's packets, one per space; None if a space cannot number one.
     #[verifier::spinoff_prover]
-    pub(super) fn close_packets(&self, spaces: &Vec<PacketKind>, app: bool, code: u64, reason: &[u8]) -> (r: Option<Vec<OutPacket>>)
+    pub(super) fn close_packets(&self, spaces: &Vec<PacketKind>, app: bool, code: u64, reason: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<OutPacket>>)
         requires
             self.wf(),
             code <= VARINT_MAX,
@@ -229,6 +235,8 @@ impl Connection {
             self.close_spec() == Some((app, code, reason@)),
             spaces@.len() <= 2,
         ensures
+            final(bud).asked() <= old(bud).asked() + packet_list() + 2 * close_one(),
+            final(bud).n() == old(bud).n(),
             r is None ==> exists|i: int| 0 <= i < spaces@.len() && self.pn_spent(#[trigger] spaces@[i]),
             r matches Some(ps) ==> {
                 &&& ps@.len() == spaces@.len()
@@ -237,6 +245,7 @@ impl Connection {
                 &&& packets_len(packets_view(ps@)) <= CLOSE_PACKET_MAX * ps@.len()
             },
     {
+        proof { Budget::ask(bud, packet_list()); }
         let mut ps: Vec<OutPacket> = Vec::new();
         let mut j: usize = 0;
         proof {
@@ -244,6 +253,8 @@ impl Connection {
         }
         while j < spaces.len()
             invariant
+                bud.n() == old(bud).n(),
+                bud.asked() <= old(bud).asked() + packet_list() + j * close_one(),
                 self.wf(),
                 code <= VARINT_MAX,
                 reason@.len() <= 64,
@@ -259,9 +270,12 @@ impl Connection {
             let k = spaces[j];
             let n = match self.next_pn_len(k) {
                 Some(n) => n,
-                None => return None,
+                None => {
+                    proof { assert(j * close_one() <= 2 * close_one()) by (nonlinear_arith) requires j <= 2; }
+                    return None;
+                },
             };
-            let p = self.close_packet(k, n, app, code, reason);
+            let p = self.close_packet(k, n, app, code, reason, Tracked(bud));
             let ghost v = p@;
             let ghost s = packets_view(ps@);
             ps.push(p);
@@ -271,8 +285,10 @@ impl Connection {
                 assert(s2.drop_last() =~= s);
                 assert(s2.last() == v);
             }
+            proof { assert((j + 1) * close_one() == j * close_one() + close_one()) by (nonlinear_arith); }
             j += 1;
         }
+        proof { assert(j * close_one() <= 2 * close_one()) by (nonlinear_arith) requires j <= 2; }
         Some(ps)
     }
 
@@ -497,7 +513,7 @@ impl Connection {
     /// The Closing state's datagram, if a close is owed and within both budgets: the path's (§8.1) and
     /// the closing state's (`Lifecycle`). A packet number is taken only when the datagram goes.
     #[verifier::spinoff_prover]
-    pub(super) fn build_close(&mut self, Ghost(o): Ghost<Connection>) -> (r: Option<OutDatagram>)
+    pub(super) fn build_close(&mut self, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
             o.wf(),
             old(self).wf(),
@@ -507,7 +523,15 @@ impl Connection {
             old(self).tx_kept(o),
         ensures
             Connection::close_step(o, *old(self), *final(self), r),
+            r matches Some(d) ==> d@.packets.len() <= 3,
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_closing(),
+            final(bud).n() == old(bud).n(),
     {
+        proof {
+            if sized() {
+                lemma_sized();
+            }
+        }
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -516,18 +540,22 @@ impl Connection {
         proof { crate::api_spec::path_heard::lemma_sent_none(self.paths, self.now); }
         let q = self.paths.active();
         let (app, code, reason) = match self.lc.close_info() {
-            Some((a, c, r)) => (*a, *c, slice_to_vec(r.as_slice())),
+            Some((a, c, r)) => {
+                proof { Budget::ask(bud, 64); }
+                (*a, *c, slice_to_vec(r.as_slice()))
+            },
             None => {
                 proof { self.lc.lemma_close_owed(); }
                 return None;
             },
         };
+        proof { Budget::ask(bud, spaces_list()); }
         let keyed = self.is_hs_keyed();
         let spaces = close_spaces(self.complete, self.live_i, keyed, self.complete);
         proof {
             self.lemma_spaces_ok(spaces@);
         }
-        let ps = match self.close_packets(&spaces, app, code, reason.as_slice()) {
+        let ps = match self.close_packets(&spaces, app, code, reason.as_slice(), Tracked(bud)) {
             Some(ps) => ps,
             None => {
                 // A close needs a packet number: the space is out of them (§12.3), or the next one
@@ -555,6 +583,7 @@ impl Connection {
         proof {
             self.lemma_close_tx(d, spaces@);
         }
+        proof { Budget::ask(bud, measure()); }
         let n = datagram_len(&d) as u64;
         //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
         //# An endpoint in the closing state MUST either discard
@@ -574,14 +603,14 @@ impl Connection {
             }
             return None;
         }
-        self.send_close(q, &d, n, &spaces, Ghost(o));
+        self.send_close(q, &d, n, &spaces, Ghost(o), Tracked(bud));
         Some(d)
     }
 
     /// `build_close`'s send, within both budgets (split for the rlimit): the close packets' numbers taken, the datagram
     /// logged and charged to path `q` and to the closing state.
     #[verifier::spinoff_prover]
-    fn send_close(&mut self, q: PathId, d: &OutDatagram, n: u64, spaces: &Vec<PacketKind>, Ghost(o): Ghost<Connection>)
+    fn send_close(&mut self, q: PathId, d: &OutDatagram, n: u64, spaces: &Vec<PacketKind>, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>)
         requires
             o.wf(),
             old(self).wf(),
@@ -603,6 +632,8 @@ impl Connection {
             old(self).lc.may_send_spec(n),
         ensures
             final(self).peer_cids == old(self).peer_cids,
+            final(bud).asked() == old(bud).asked() + measure(),
+            final(bud).n() == old(bud).n(),
             final(self).hs_done == old(self).hs_done,
             crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
             Connection::tx_frame(*old(self), *final(self)),
@@ -640,7 +671,7 @@ impl Connection {
             self.lemma_built_held(o, d@);
         }
         let ghost c = *self;
-        self.commit_datagram(q, d);
+        self.commit_datagram(q, d, Tracked(bud));
         self.lc.on_close_sent(n);
         proof {
             self.lemma_only_logged(c);

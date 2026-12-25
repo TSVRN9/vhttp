@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 4b398a8da..2f74ac991 100644
+index c8653ba..c2bec73 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -2762,7 +2762,7 @@ impl Connection {
-         if r.is_err() || !matches!(self.lc.phase(), Phase::Open) {
-             let ghost b3 = *self;
+@@ -2913,7 +2913,7 @@ impl Connection {
+             let ghost a3 = bud.asked();
              if let Err(c) = r {
+                 proof { bud.ask(0); }  // no reason phrase, so no byte
 -                self.close_internal(c);
 +                self.close_internal(crate::codes::INTERNAL_ERROR);
              }
              self.end_gated_b(hs, Tracked(bud), Ghost(*old(self)), Ghost(b2), Ghost(b3), Ghost(r), Ghost(p0), Ghost(path), Ghost(datagram_len), Ghost(first), Ghost(e_add), Ghost(e1), Ghost(cx), Ghost(i));
-             return None;
+             proof { Connection::lemma_asks_ended(*old(self), old(bud).asked(), b2, a2, b3, a3, *self, bud.asked(), p0@); }

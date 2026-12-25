@@ -301,6 +301,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * old(self).write_cap_spec(id) + crate::streams::entry_node() + 12 * node_bytes::<()>(),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_stream_write(old(self).view_spec(), final(self).view_spec()),
             Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
@@ -345,6 +346,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * old(self).write_cap_spec(id) + crate::streams::entry_node() + 12 * node_bytes::<()>(),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
             Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
@@ -423,6 +425,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + 3 * c_find() + 5 * c_swap() + c_ins(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * old(self).write_cap_spec(id) + crate::streams::entry_node() + 6 * node_bytes::<()>(),
             final(self).wf(),
             *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -462,6 +465,7 @@ impl Connection {
             !old(s).failed_spec(),
             old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(s), id) + 1 + 3 * c_find() + 5 * c_swap() + c_ins(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * write_cap(*old(s), id) + crate::streams::entry_node() + 6 * node_bytes::<()>(),
             final(s).wf(),
             !final(s).failed_spec(),
             tx_kept_but(*old(s), *final(s), None),
@@ -522,6 +526,7 @@ impl Connection {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree() + c_find() + 3 * c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>(),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_stream_reset(old(self).view_spec(), final(self).view_spec()),
             Self::stream_reset_ensures(*old(self), *final(self), id, code),
@@ -559,6 +564,7 @@ impl Connection {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree() + c_find() + 3 * c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>(),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
             final(self).wf(),
@@ -592,6 +598,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_release(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>(),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_stream_release(old(self).view_spec(), final(self).view_spec()),
             Self::stream_release_ensures(*old(self), *final(self), id),
@@ -623,6 +630,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_release(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>(),
             *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
             final(self).wf(),
             final(self).settled(),

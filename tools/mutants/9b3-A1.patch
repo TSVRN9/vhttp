@@ -1,8 +1,8 @@
 diff --git a/crates/h3/src/qpack/field_section.rs b/crates/h3/src/qpack/field_section.rs
-index cca0d7258..f9179bb19 100644
+index 2d0bcb8b2..69cd499c8 100644
 --- a/crates/h3/src/qpack/field_section.rs
 +++ b/crates/h3/src/qpack/field_section.rs
-@@ -1204,7 +1204,7 @@ pub open spec fn line_bounded_ok(b: Seq<u8>, left: u64, r: Result<(FieldLine, us
+@@ -1206,7 +1206,7 @@ pub open spec fn line_bounded_ok(b: Seq<u8>, left: u64, r: Result<(FieldLine, us
  /// section's size limit (RFC 9114 §4.2.2, cited at `field_line_size`).
  pub open spec fn line_allowed_err(b: Seq<u8>, left: u64, e: BoundedError) -> bool {
      match e {

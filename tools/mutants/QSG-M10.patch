@@ -1,19 +1,32 @@
 diff --git a/crates/quictls/src/qsg/pump.rs b/crates/quictls/src/qsg/pump.rs
-index 413f62e41..6091dfbf2 100644
+index 114643f..8ee1ba3 100644
 --- a/crates/quictls/src/qsg/pump.rs
 +++ b/crates/quictls/src/qsg/pump.rs
-@@ -1273,10 +1273,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
-                 lemma_held_fed(self.view().h3s.conn, c0);
-             }
-         } else {
-+            self.shut(0x1, now, Tracked(b));
-             proof {
-                 lemma_frames_refl(c0);
-                 lemma_kp_same(v0, self.view());
--                lemma_held_fed(c0, c0);
-+                self.s.lemma_wf();
-+                lemma_ev_fed(self.view().h3s.conn, c0);
-+                lemma_held_fed(self.view().h3s.conn, c0);
-                 crate::api_spec::tls_broke::lemma_tls_told_on(v0, self.view());
-             }
-         }
+@@ -1339,9 +1339,27 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+             None => {
+                 proof {
+                     self.s.lemma_wf();
++                    lemma_cost_floor(self.s.mem_len(), 0, 0);
++                    lemma_h3s_cost_values();
+                     lemma_pump_idle(v0, now, qs_rand(*r));
+                     crate::api_spec::tls_broke::lemma_tls_told_on(v0, self.view());
+                 }
++                let ph = self.s.phase(Tracked(b));
++                if matches!(ph, Phase::Open) {
++                    let e: [u8; 0] = [];
++                    self.s.close(0x1, false, &e, now, Tracked(b));
++                    proof {
++                        self.s.lemma_wf();
++                        assert(e@ =~= Seq::<u8>::empty());
++                        super::apply::lemma_close_step(v0.h3s.conn, self.view().h3s.conn, 0x1, now);
++                        lemma_core_kept(v0, self.view());
++                        lemma_kp_same(v0, self.view());
++                        lemma_ev_fed(self.view().h3s.conn, v0.h3s.conn);
++                        lemma_held_fed(self.view().h3s.conn, v0.h3s.conn);
++                        reveal(ended_ok);
++                        reveal(crypto_post);
++                    }
++                }
+             },
+             Some(l) => {
+                 proof {

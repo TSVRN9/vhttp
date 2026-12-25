@@ -12,6 +12,8 @@ use super::cost::*;
 use crate::mem::exact_copy;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::next_timeout_ok;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use crate::api_spec::conn_step::*;
 use crate::api_spec::conn_view::*;
 #[allow(unused_imports)]
@@ -318,6 +320,10 @@ pub trait ConnApi: Sized {
 
     spec fn mem_len(&self) -> nat;
 
+    /// Whether the implementation has proved the caps `m_c_*` of the bytes its calls ask for (row mem-turn-peak). The clauses
+    /// below hold under it, so they say nothing of an implementation where it is false.
+    spec fn capped() -> bool;
+
     /// What callers may use of `wf` (§9.1): the view's invariants and the memory bound (T7).
     proof fn lemma_wf(&self)
         requires
@@ -353,6 +359,7 @@ pub trait ConnApi: Sized {
             plain_wf(first@),
             old(b).n() >= x_conn(datagram_len as nat),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_accept(datagram_len as nat),
             match r {
                 Some(c) => c.wf() && conn_step_accept(
                     first@,
@@ -392,6 +399,7 @@ pub trait ConnApi: Sized {
             // FLOOR-R3: room for the packets' CRYPTO bytes, so a refusal is past RFC 9000 §7.5's floor.
             v_crypto_room(old(self).view(), crate::crypto_count::plains_crypto(plains_view(packets@))),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(plains_load(plains_view(packets@))),
             final(self).wf(),
             conn_step_on_datagram(
                 old(self).view(),
@@ -414,6 +422,7 @@ pub trait ConnApi: Sized {
             old(self).wf(),
             old(b).n() >= x_conn(crate::datagram::MAX_DATAGRAM as nat),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_transmit(),
             final(self).wf(),
             conn_step_poll_transmit(
                 old(self).view(),
@@ -425,6 +434,7 @@ pub trait ConnApi: Sized {
                 },
             ),
             old(b).n() - final(b).n() <= x_conn(crate::datagram::MAX_DATAGRAM as nat),
+            r matches Some(d) ==> d@.packets.len() <= 3,
     ;
 
     /// When `on_timeout` next has work: no later than every deadline it and `poll_transmit` act on (RFC 9000 §10.1,
@@ -434,6 +444,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
             next_timeout_ok(self.view(), r),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -443,6 +454,7 @@ pub trait ConnApi: Sized {
             old(self).wf(),
             old(b).n() >= x_conn(0),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_timeout(),
             final(self).wf(),
             conn_step_on_timeout(old(self).view(), final(self).view(), now, rand@),
             old(b).n() - final(b).n() <= x_conn(0),
@@ -458,6 +470,7 @@ pub trait ConnApi: Sized {
             old(out).cap() >= v_crypto_read_len(old(self).view(), level, max),
             old(b).n() >= x_conn(v_crypto_read_len(old(self).view(), level, max)),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_crypto_read(v_crypto_read_len(old(self).view(), level, max)),
             final(self).wf(),
             final(out).wf(),
             final(out).cap() == old(out).cap(),
@@ -474,6 +487,7 @@ pub trait ConnApi: Sized {
             data@.len() <= old(self).view().v_tls_left_spec(),
             old(b).n() >= x_conn(data@.len()),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_crypto_write(data@.len()),
             final(self).wf(),
             conn_step_crypto_write(old(self).view(), final(self).view(), level, data@),
             old(b).n() - final(b).n() <= x_conn(data@.len()),
@@ -486,6 +500,7 @@ pub trait ConnApi: Sized {
             !(old(self).view().v_phase_spec() is Open),
             old(b).n() >= x_conn(0),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_small(),
             final(self).wf(),
             conn_step_crypto_drop(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_conn(0),
@@ -498,6 +513,7 @@ pub trait ConnApi: Sized {
             peer_tp_wf(tp@),
             old(b).n() >= x_conn(0),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_params(),
             final(self).wf(),
             conn_step_on_peer_params(old(self).view(), final(self).view(), *tp, now),
             old(b).n() - final(b).n() <= x_conn(0),
@@ -515,6 +531,7 @@ pub trait ConnApi: Sized {
             old(self).wf(),
             old(b).n() >= x_conn(alpn@.len()),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_complete(),
             final(self).wf(),
             conn_step_on_handshake_complete(old(self).view(), final(self).view(), alpn@, now, rand@),
             old(b).n() - final(b).n() <= x_conn(alpn@.len()),
@@ -526,6 +543,7 @@ pub trait ConnApi: Sized {
             old(self).wf(),
             old(b).n() >= x_conn(0),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_close(0),
             final(self).wf(),
             conn_step_on_tls_alert(old(self).view(), final(self).view(), alert, now),
             old(b).n() - final(b).n() <= x_conn(0),
@@ -540,6 +558,7 @@ pub trait ConnApi: Sized {
             old(self).wf(),
             old(b).n() >= x_conn(data@.len()),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_write(data@.len()),
             final(self).wf(),
             conn_step_stream_write(old(self).view(), final(self).view(), id, data@, fin, r),
             r is Err ==> allowed_stream_write_err(
@@ -555,6 +574,7 @@ pub trait ConnApi: Sized {
             code <= VARINT_MAX,
             old(b).n() >= x_conn(0),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_small(),
             final(self).wf(),
             conn_step_stream_reset(old(self).view(), final(self).view(), id, code),
             old(b).n() - final(b).n() <= x_conn(0),
@@ -567,6 +587,7 @@ pub trait ConnApi: Sized {
             old(self).wf(),
             old(b).n() >= x_conn(0),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_small(),
             final(self).wf(),
             conn_step_stream_release(old(self).view(), final(self).view(), id),
             old(b).n() - final(b).n() <= x_conn(0),
@@ -578,6 +599,7 @@ pub trait ConnApi: Sized {
             code <= VARINT_MAX,
             old(b).n() >= x_conn(0),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_small(),
             final(self).wf(),
             conn_step_stream_stop_sending(old(self).view(), final(self).view(), id, code),
             old(b).n() - final(b).n() <= x_conn(0),
@@ -589,6 +611,7 @@ pub trait ConnApi: Sized {
             old(self).wf(),
             old(b).n() >= x_conn(old(self).view().v_events_spec().len()),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_events(),
             final(self).wf(),
             r.wf(),
             conn_step_poll_stream_events(old(self).view(), final(self).view(), Seq::empty(), r@),
@@ -601,6 +624,7 @@ pub trait ConnApi: Sized {
             old(self).wf(),
             old(b).n() >= x_conn(cid_poll_bound(old(self).view())),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_cids(),
             final(self).wf(),
             r.wf(),
             r@.len() <= cid_poll_bound(old(self).view()),
@@ -615,6 +639,7 @@ pub trait ConnApi: Sized {
             old(self).wf(),
             old(b).n() >= x_conn(0),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_small(),
             final(self).wf(),
             conn_step_on_reset_candidate(old(self).view(), final(self).view(), tail@, now),
             old(b).n() - final(b).n() <= x_conn(0),
@@ -627,6 +652,7 @@ pub trait ConnApi: Sized {
             code <= VARINT_MAX,
             old(b).n() >= x_conn(0),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_close(reason@.len()),
             final(self).wf(),
             conn_step_close(old(self).view(), final(self).view(), code, app, reason@, now),
             old(b).n() - final(b).n() <= x_conn(0),
@@ -638,6 +664,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == conn_has_backlog(self.view()),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -648,6 +675,7 @@ pub trait ConnApi: Sized {
             old(self).wf(),
             old(b).n() >= x_bstep(),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_backlog(),
             final(self).wf(),
             conn_step_backlog_step(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_bstep(),
@@ -661,6 +689,7 @@ pub trait ConnApi: Sized {
             old(self).wf(),
             old(b).n() >= x_conn(0),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_small(),
             final(self).wf(),
             conn_step_discard_closed(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_conn(0),
@@ -673,6 +702,7 @@ pub trait ConnApi: Sized {
             conn_droppable(self.view()),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
@@ -683,6 +713,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == conn_droppable(self.view()),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -692,6 +723,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_recv(k).largest_spec(),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -701,6 +733,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_phase_spec(),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -710,6 +743,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == (self.view().v_phase_spec() is Closed),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -719,6 +753,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_live(k),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -728,6 +763,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_live(PacketKind::OneRtt),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -737,6 +773,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_now_spec(),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -746,6 +783,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_crypto_end_spec(k),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -755,6 +793,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_crypto_base_spec(k),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -765,6 +804,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_crypto_contiguous_spec(level) - self.view().v_crypto_base_spec(level),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -774,6 +814,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_client_scid_spec().len(),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -783,6 +824,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             *r == self.view().hs.local_tp,
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -793,6 +835,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == match self.view().streams.streams {
                 Some(s) => Some(s.ids_spec().local_uni_limit_spec()),
                 None => None,
@@ -806,6 +849,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == if self.view().v_has_path(q) {
                 Some(self.view().paths.paths.state_spec(q))
             } else {
@@ -820,6 +864,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_td_pending(),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -830,6 +875,7 @@ pub trait ConnApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_stream_backlog(),
             old(b).n() - final(b).n() <= x_conn(0),
     ;

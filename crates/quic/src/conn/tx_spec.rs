@@ -2,6 +2,8 @@
 
 use super::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{frame_push, scratch};
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use crate::sent::RecFrame;
@@ -1511,13 +1513,16 @@ pub(super) proof fn lemma_pn_step(log: Seq<SpecOutDatagram>, d: SpecOutDatagram,
 
 // Measures a frame by serializing it into a scratch buffer, one small frame per call (a constant bound per frame).
 /// The frame's encoded length.
-pub(super) fn frame_len(f: &Frame) -> (n: usize)
+pub(super) fn frame_len(f: &Frame, Tracked(bud): Tracked<&mut Budget>) -> (n: usize)
     requires
         frame_wf(f@),
     ensures
+        final(bud).asked() == old(bud).asked() + scratch(spec_frame_bytes(f@).len()),
+        final(bud).n() == old(bud).n(),
         n == spec_frame_bytes(f@).len(),
 {
     let mut buf: Vec<u8> = Vec::new();
+    proof { Budget::ask(bud, scratch(spec_frame_bytes(f@).len())); }
     serialize_frame(f, &mut buf);
     assert(buf@ =~= spec_frame_bytes(f@));
     buf.len()
@@ -1635,6 +1640,7 @@ pub(super) fn try_place(
     Ghost(k): Ghost<PacketKind>,
     Ghost(base): Ghost<int>,
     Ghost(room): Ghost<nat>,
+    Tracked(bud): Tracked<&mut Budget>,
 ) -> (placed: bool)
     requires
         tx_frames(frames_view(old(fs)@), k, base, *old(left) as nat, room),
@@ -1645,6 +1651,8 @@ pub(super) fn try_place(
         piece_of(f@) is None,
         k is OneRtt ==> !(f@ is Crypto),
     ensures
+        final(bud).asked() <= old(bud).asked() + scratch(spec_frame_bytes(f@).len()) + frame_push(),
+        final(bud).n() == old(bud).n(),
         tx_frames(frames_view(final(fs)@), k, base, *final(left) as nat, room),
         extends(frames_view(old(fs)@), frames_view(final(fs)@)),
         frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
@@ -1658,13 +1666,14 @@ pub(super) fn try_place(
     if fs.len() >= crate::sent::MAX_REC_FRAMES {
         return false;
     }
-    let n = frame_len(&f);
+    let n = frame_len(&f, Tracked(bud));
     if n > *left {
         return false;
     }
     let ghost sf = frames_view(fs@);
     let ghost left0 = *left as nat;
     let ghost g = f@;
+    proof { Budget::ask(bud, frame_push()); }
     fs.push(f);
     *left = *left - n;
     proof {

@@ -74,6 +74,9 @@ use quic::conn::conn_rec_kept;
 use quic::api_spec::conn_on::lemma_on_kept;
 #[cfg(verus_keep_ghost)]
 use tls::server::{secrets_of_flight, spec_rank};
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use crate::api_spec::mem_ask::*;
 
 verus! {
 
@@ -335,6 +338,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 && final(self).view().h3s.conn.v_close_spec() == Some((false, code, Seq::<u8>::empty())),
             !(final(self).view().h3s.conn.v_phase_spec() is Open),
             old(b).n() - final(b).n() <= k_bytes(0),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
     {
         let ghost v0 = self.view();
         proof {
@@ -414,6 +418,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 old(self).view().h3s.conn.v_tls_out()
             },
             old(b).n() - final(b).n() <= k_bytes(data@.len() as nat),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_write(data@.len() as nat),
     {
         let ghost v0 = self.view();
         proof {
@@ -493,6 +498,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             old(self).view().h3s.conn.v_phase_spec() is Open && allowed_qs_tp_err(old(self).view().h3s.conn, tp) ==> !ok,
             old(b).n() - final(b).n() <= 2 * k_bytes(0),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_params() + m_h3s_close(0),
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
@@ -584,6 +590,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             l is Handshake ==> final(self).view().level is Handshake,
             !(l is OneRtt) ==> final(self).view().keys[2] == old(self).view().keys[2],
             old(b).n() - final(b).n() <= k_h3s() + 2 * x_packet_keys() + x_kp_keys(),
+            final(b).asked() <= old(b).asked(),
     {
         hide(crate::keys::rfc_packet_keys);
         let ghost v0 = self.view();
@@ -642,6 +649,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             placed(old(self).view(), final(self).view(), l, client@, server@),
             final(self).view().level == if l is Handshake { l } else { old(self).view().level },
             old(b).n() - final(b).n() <= k_h3s() + x_kp_keys(),
+            final(b).asked() <= old(b).asked(),
     {
         hide(crate::keys::rfc_packet_keys);
         let ghost v0 = self.view();
@@ -688,6 +696,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 &&& v.kp == Some(kp_at_install(kp@, sec_next((client@, server@))))
             },
             old(b).n() - final(b).n() <= x_kp_keys(),
+            final(b).asked() <= old(b).asked(),
     {
         if self.kp.is_some() {
             return;
@@ -735,6 +744,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }),
             qsg_batch_ok(final(self).view()),
             old(b).n() - final(b).n() <= k_h3s(),
+            final(b).asked() <= old(b).asked(),
     {
         let ghost v0 = self.view();
         proof {
@@ -792,6 +802,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             // No stop: `v_complete_close_ok`'s two refusals need another ALPN or missing parameters.
             final(self).view().h3s.conn.v_phase_spec() is Open,
             old(b).n() - final(b).n() <= k_bytes(2),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_complete(),
     {
         let ghost v0 = self.view();
         proof {
@@ -857,6 +868,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             // No stop: `v_complete_close_ok`'s two refusals need another ALPN or missing parameters.
             final(self).view().h3s.conn.v_phase_spec() is Open,
             old(b).n() - final(b).n() <= k_bytes(2) + 2 * k_h3s(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_complete(),
     {
         let ghost v0 = self.view();
         proof {

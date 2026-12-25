@@ -887,12 +887,18 @@ pub proof fn lemma_complete_initial_ack(evs: Seq<RxRecEv>, path: PathId, packets
 pub fn sat_cack_r1(Tracked(bud): Tracked<&mut Budget>)
     requires
         old(bud).n() >= c_rp_add(),
+    ensures
+        final(bud).asked() <= old(bud).asked() + 2 * crate::conn::m_pns(),
 {
+    proof {
+        bud.ask(crate::conn::m_pns());
+    }
     let mut r = crate::ack_track::RecvPns::new(PacketKind::Initial);
     let ghost r0 = r;
     r.on_packet_b(5, true, 0, Tracked(bud));
     r.restart(PacketKind::Initial);
     proof {
+        bud.ask(crate::conn::m_pns());
         assert(r.seen() == Set::<u64>::empty());
         assert(r.received_pns().contains(5u64));
         let a = SpecAck { largest: 0, delay: 0, first_range: 0, ranges: Seq::empty(), ecn: None };

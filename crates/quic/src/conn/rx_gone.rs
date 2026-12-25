@@ -41,6 +41,7 @@ impl Connection {
             !(old(self).phase_spec() is Open),
             hs ==> old(bud).n() >= c_disc(),
         ensures
+            final(bud).asked() <= old(bud).asked() + if hs { crate::conn::m_pns() } else { 0 },
             final(self).wf(),
             final(self).settled(),
             Connection::initial_gone(*old(self), *final(self), hs),
@@ -281,6 +282,8 @@ impl Connection {
             m.amp_grew(o),
             m.crypto_kept_g(o, frames_crypto(p@.frames)),
         ensures
+            final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
+            final(self).streams == old(self).streams,
             final(self).took_one(o, path, len, first, p@),
             final(self).wf(),
             final(self).settled(),

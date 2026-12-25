@@ -2,6 +2,8 @@
 //! Open, `drain_h3` closes h3 and drops one of its tracked streams per call (`H3Api::drain_step`), at a constant cost;
 //! `h3_droppable` reads whether any is left. A closed h3 takes no later call (`h3_closed`), and every `wf` conjunct
 //! that reads h3's tables is guarded by its being open, so closing it keeps `wf`.
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 
 use crate::api::conn::ConnApi;
@@ -115,12 +117,14 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             !(old(self).view().conn.v_phase_spec() is Open),
             old(b).n() >= x_h3s_call(old(self).mem_len()),
         ensures
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
             final(self).wf(),
             h3_step_drain(old(self).view().h3, final(self).view().h3),
             final(self).view() == (SpecH3Server { h3: final(self).view().h3, ..old(self).view() }),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
     {
         proof {
+            lemma_asks();
             self.h3.lemma_wf();
             lemma_h3_in_glue(self.h3.mem_len(), self.mem_len());
         }
@@ -145,6 +149,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             r == h3_droppable(self.view().h3),
     {

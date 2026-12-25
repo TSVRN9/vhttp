@@ -19,6 +19,8 @@ use super::trie::*;
 use crate::api::cost::*;
 use crate::api::route::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{lemma_sized, m_route_op, m_route_remove, m_vn, sized};
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::route_spec;
 use crate::cid::LOCAL_CID_LEN;
 use crate::codes::*;
@@ -426,6 +428,7 @@ impl RouteTable {
             n <= MAX_CID_LEN,
             old(bud).n() >= c_get3(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r == find_key(self.v@.cids, d@.subrange(o as int, o + n)),
             old(bud).n() - final(bud).n() <= c_get3(),
     {
@@ -445,6 +448,7 @@ impl RouteTable {
             self.inv(),
             old(bud).n() >= c_get3(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r == find_key(self.v@.tokens, t@),
             old(bud).n() - final(bud).n() <= c_get3(),
     {
@@ -467,6 +471,7 @@ impl RouteTable {
             classified(d@, *h),
             old(bud).n() >= c_get3(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r == header_owner(rfc_header(d@, LOCAL_CID_LEN as nat), self.v@),
             old(bud).n() - final(bud).n() <= c_get3(),
     {
@@ -483,6 +488,7 @@ impl RouteTable {
             self.inv(),
             old(bud).n() >= c_get3(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r == reset_of(d@, self.v@),
             old(bud).n() - final(bud).n() <= c_get3(),
     {
@@ -513,6 +519,7 @@ impl RouteTable {
             old(self).inv(),
             old(bud).n() >= c_apply(),
         ensures
+            final(bud).asked() <= old(bud).asked() + z_ins3::<ConnId>() + z_ins3::<Ghost<Seq<u8>>>() + node_bytes::<ConnEntry>(),
             final(self).inv(),
             add_cid(old(self).v@, final(self).v@, c, k@, ok),
             old(bud).n() - final(bud).n() <= c_apply(),
@@ -585,6 +592,7 @@ impl RouteTable {
             admitted == member(old(self).v@.conns, c),
             old(bud).n() >= 7800,
         ensures
+            final(bud).asked() <= old(bud).asked() + z_ins3::<ConnId>() + z_ins3::<Ghost<Seq<u8>>>() + node_bytes::<ConnEntry>(),
             final(self).inv(),
             final(self).v@ == (SpecTable {
                 cids: old(self).v@.cids.push((k@, c)),
@@ -649,6 +657,7 @@ impl RouteTable {
             old(self).inv(),
             old(bud).n() >= c_apply(),
         ensures
+            final(bud).asked() <= old(bud).asked() + z_rem3::<ConnId>() + z_rem3::<Ghost<Seq<u8>>>() + node_bytes::<ConnEntry>(),
             final(self).inv(),
             final(self).v@.conns == old(self).v@.conns,
             final(self).v@.tokens == old(self).v@.tokens,
@@ -740,6 +749,7 @@ impl RouteTable {
             old(self).inv(),
             old(bud).n() >= c_apply(),
         ensures
+            final(bud).asked() <= old(bud).asked() + z_ins3::<ConnId>() + z_ins3::<[u8; 16]>(),
             final(self).inv(),
             final(self).v@.conns == old(self).v@.conns,
             final(self).v@.cids == old(self).v@.cids,
@@ -787,6 +797,7 @@ impl RouteTable {
             old(self).inv(),
             old(bud).n() >= c_apply(),
         ensures
+            final(bud).asked() <= old(bud).asked() + z_rem3::<ConnId>() + z_rem3::<[u8; 16]>(),
             final(self).inv(),
             final(self).v@.conns == old(self).v@.conns,
             final(self).v@.cids == old(self).v@.cids,
@@ -868,6 +879,7 @@ fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mu
         classified(d@, *h),
         old(bud).n() >= c_vn(),
     ensures
+        final(bud).asked() <= old(bud).asked() + (if r is Some { m_vn() } else { 0 }),
         r is Some <==> (rfc_header(d@, LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })
             && rfc_version_negotiation(d@) is Some),
         r matches Some(v) ==> rfc_version_negotiation(d@) == Some(v@),
@@ -877,11 +889,58 @@ fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mu
         Some((Kind::Unsupported, _, _)) => {
             tick(Tracked(bud), 2048);
             let (r, Ghost(w)) = version_negotiation(d);
+            proof {
+                bud.ask(if w == 0 { 0 } else { m_vn() });
+            }
             assert(w <= 2048);
             r
         },
         _ => None,
     }
+}
+
+/// The nodes one token drained makes, and one CID.
+pub open spec fn z_tokdrain() -> nat {
+    z_rem2::<[u8; 16]>() + z_rem3::<ConnId>()
+}
+
+pub open spec fn z_ciddrain() -> nat {
+    z_rem3::<Ghost<Seq<u8>>>() + z_rem3::<ConnId>()
+}
+
+/// The table's nodes at the size `mem_len` charges, each checked by rustc at the end of this file.
+pub open spec fn nodes_sized() -> bool {
+    &&& node_bytes::<ConnId>() <= NODE_BYTES
+    &&& node_bytes::<Tree<ConnId>>() <= NODE_BYTES
+    &&& node_bytes::<T2<ConnId>>() <= NODE_BYTES
+    &&& node_bytes::<[u8; 16]>() <= NODE_BYTES
+    &&& node_bytes::<Tree<[u8; 16]>>() <= NODE_BYTES
+    &&& node_bytes::<T2<[u8; 16]>>() <= NODE_BYTES
+    &&& node_bytes::<Ghost<Seq<u8>>>() <= NODE_BYTES
+    &&& node_bytes::<Tree<Ghost<Seq<u8>>>>() <= NODE_BYTES
+    &&& node_bytes::<T2<Ghost<Seq<u8>>>>() <= NODE_BYTES
+    &&& node_bytes::<ConnEntry>() <= NODE_BYTES
+}
+
+/// What a removal asks for, within its cap: every token and CID the table can hold for one connection.
+proof fn lemma_remove_ask(t: nat, c: nat)
+    requires
+        nodes_sized(),
+        t <= MAX_TOKENS,
+        c <= PER_CONN,
+    ensures
+        t * z_tokdrain() + c * z_ciddrain() <= m_route_remove(),
+{
+    assert(t * z_tokdrain() <= 816 * 192) by (nonlinear_arith)
+        requires
+            t <= 816,
+            z_tokdrain() <= 192,
+    ;
+    assert(c * z_ciddrain() <= 17 * 256) by (nonlinear_arith)
+        requires
+            c <= 17,
+            z_ciddrain() <= 256,
+    ;
 }
 
 /// Drains connection `c`'s tokens (`inner`, taken out of `tbc`) from the SipHash-keyed index; returns their number.
@@ -904,6 +963,7 @@ fn drain_toks(
             g2(inner, a, b) matches Some(arr) ==> tkey(key@, arr@).1 == a && tkey(key@, arr@).2 == b && find_key(s0, arr@) == Some(c),
         old(bud).n() >= count_of(s0, c) * c_tokdrain(),
     ensures
+        final(bud).asked() <= old(bud).asked() + count_of(s0, c) * z_tokdrain(),
         tok_idx(r.0, key@, drop_conn(s0, c)),
         r.1 == count_of(s0, c),
         old(bud).n() - final(bud).n() <= count_of(s0, c) * c_tokdrain(),
@@ -919,6 +979,7 @@ fn drain_toks(
     }
     while inner.is_some()
         invariant
+            bud.asked() <= old(bud).asked() + n * z_tokdrain(),
             tok_idx(ti, key@, s),
             keys_unique(s),
             ok2(inner),
@@ -970,6 +1031,7 @@ fn drain_toks(
                 }
             }
             assert((n + 1) * c_tokdrain() == n * c_tokdrain() + c_tokdrain()) by (nonlinear_arith);
+            assert((n + 1) * z_tokdrain() == n * z_tokdrain() + z_tokdrain()) by (nonlinear_arith);
         }
         ti = ti2;
         inner = in2;
@@ -1002,6 +1064,7 @@ fn drain_cids(
         count_of(s0, c) <= PER_CONN,
         old(bud).n() >= count_of(s0, c) * c_ciddrain(),
     ensures
+        final(bud).asked() <= old(bud).asked() + count_of(s0, c) * z_ciddrain(),
         cid_idx(r, drop_conn(s0, c)),
         old(bud).n() - final(bud).n() <= count_of(s0, c) * c_ciddrain(),
 {
@@ -1013,6 +1076,7 @@ fn drain_cids(
     let ghost mut n: nat = 0;
     while set.is_some()
         invariant
+            bud.asked() <= old(bud).asked() + n * z_ciddrain(),
             cid_idx(ci, s),
             keys_unique(s),
             set_ok(set, c, s),
@@ -1053,6 +1117,7 @@ fn drain_cids(
             lemma_drop_remove(s, i, c);
             lemma_count_remove(s, i, c);
             assert((n + 1) * c_ciddrain() == n * c_ciddrain() + c_ciddrain()) by (nonlinear_arith);
+            assert((n + 1) * z_ciddrain() == n * z_ciddrain() + z_ciddrain()) by (nonlinear_arith);
         }
         ci = ci2;
         set = set2;
@@ -1135,6 +1200,10 @@ impl RouteApi for RouteTable {
     closed spec fn mem_len(&self) -> nat {
         let RouteTable { cidx, tidx, tbc, conns, nconns: _, ntoks: _, key: _, v: _ } = *self;
         NODE_BYTES * (nod3(cidx) + nod3(tidx) + nod3(tbc) + conn_nodes(seq(conns))) + TABLE_BYTES
+    }
+
+    open spec fn capped() -> bool {
+        sized()
     }
 
     proof fn lemma_wf(&self) {
@@ -1222,6 +1291,9 @@ impl RouteApi for RouteTable {
     fn apply(&mut self, id: ConnId, u: &CidUpdate, Tracked(b): Tracked<&mut Budget>) -> (ok: bool) {
         proof {
             lemma_xop_floor(route_size(self.v@));
+            if sized() {
+                lemma_sized();
+            }
         }
         match u {
             CidUpdate::Add(k) => self.add_cid_op(id, k, Tracked(b)),
@@ -1237,6 +1309,10 @@ impl RouteApi for RouteTable {
         proof {
             lemma_count_le(v.tokens, id);
             lemma_remove_budget(route_size(v), count_of(v.tokens, id));
+            if sized() {
+                lemma_sized();
+                lemma_remove_ask(count_of(v.tokens, id), count_of(v.cids, id));
+            }
         }
         let mut tb: T3<[u8; 16]> = None;
         core::mem::swap(&mut self.tbc, &mut tb);

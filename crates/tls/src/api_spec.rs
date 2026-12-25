@@ -4,6 +4,9 @@
 //! not here: today's `on_crypto` signals errors by the alert code `spec_on_crypto` returns.
 use vstd::prelude::*;
 
+/// The bytes a call may ask of the allocator.
+pub mod mem_ask;
+
 use crate::config::SpecCertChain;
 use crate::flight::{Level, SpecTlsEvent};
 #[allow(unused_imports)]

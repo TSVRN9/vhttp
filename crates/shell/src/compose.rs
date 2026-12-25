@@ -1251,6 +1251,7 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         none_new(vs[0], vs.last()),
     decreases vs.len(),
 {
+    hide(unit_step);
     reveal(explained);
     if vs.len() == 1 {
         assert(run.skip(run.len() - 1) =~= vs);
