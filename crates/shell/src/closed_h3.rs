@@ -151,7 +151,7 @@ proof fn lemma_born_recv(s: SpecServer, w: World, j: int)
 
 /// A stopping server's step on the connection of `w`'s life `j`: that life has ticked at the turn's clock.
 #[verifier::spinoff_prover]
-proof fn lemma_part_ticked(s: SpecServer, w: World, j: int)
+pub proof fn lemma_part_ticked(s: SpecServer, w: World, j: int)
     requires
         world_ok(s, w),
         heard_ok(s, w),

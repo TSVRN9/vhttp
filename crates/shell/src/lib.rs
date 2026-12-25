@@ -167,6 +167,12 @@ pub mod given;
 pub mod parted;
 #[cfg(verus_keep_ghost)]
 pub mod early;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod heeds;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod first_read;
 #[cfg(verus_keep_ghost)]
 pub mod rested;
 /// Proof only.

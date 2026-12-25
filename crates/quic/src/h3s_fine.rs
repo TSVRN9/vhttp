@@ -16,6 +16,8 @@ use crate::h3_server_api::{h3s_bytes_ok, h3s_bytes_on};
 use crate::h3s_relall::stop_waits;
 use crate::recv_stream::{event_views, lemma_recv_inv, rfc_recv, terminal, SpecStreamEvent};
 use crate::streams::{cut_off, end_took, part_took, rx_of, stop_asked, stop_in, Streams};
+use h3::api_spec::h3_req_ends::{lemma_empty_fine, req_bad};
+use h3::api_spec::h3_vocab::v_rejected_id;
 use h3::api_spec::h3_refused::{h3_seen_ok, lemma_uni_seen_own, seen_has};
 use h3::conn::critical;
 use h3::uni::{kind_of_bytes, rfc_uni_stream, UniKind};
@@ -90,6 +92,30 @@ pub proof fn lemma_uni_fine(v: SpecH3Server, x: u64)
             lemma_push_err(b, false, v.h3.v_uni_hist(x).1);
         }
         lemma_plain_fine(b);
+    }
+}
+
+/// What was read of request stream `x` of an open connection is no connection error, unless h3 rejects the stream, which it had not accepted.
+#[verifier::spinoff_prover]
+pub proof fn lemma_req_fine(v: SpecH3Server, x: u64)
+    requires
+        h3s_held_ok(v),
+        v.conn.v_phase_spec() is Open,
+        x % 4 == 0,
+    ensures
+        !req_bad(v.v_heard(x), h3s_read(v, x).1) || v.h3.v_goaways().len() > 0 && !crate::h3s_tops::h3s_accepted(v.h3, x),
+{
+    assert(heard_read(v, x)) by { reveal(h3s_heard_ok) }
+    if v.conn.streams.streams is None {
+        assert(v.v_heard(x) =~= Seq::<u8>::empty());
+        lemma_empty_fine(h3s_read(v, x).1);
+    } else {
+        lemma_req_read(v, x);
+        if v_rejected_id(v.h3, x) {
+            reveal(h3::api::h3_ctrl_ok);
+            let g = v.h3.v_goaways();
+            assert(g[g.len() - 1] == g.last());
+        }
     }
 }
 

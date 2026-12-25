@@ -102,6 +102,7 @@ pub proof fn lemma_receive_any_handshake_keys(
         s3c: SpecQuicServer,
     | #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_mid_any_handshake_keys(old, d, path, now, r, new, n2, ev, s1, s2, s2b, s3, s3c);
+    crate::critic::conns::lemma_few_kept(new, n2);
     assert(quictls::api_spec::tls_broke::clean(new) ==> quictls::api_spec::tls_broke::clean(n2)) by {
         reveal(quictls::api_spec::tls_broke::clean);
     }
