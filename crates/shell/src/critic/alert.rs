@@ -658,6 +658,7 @@ pub proof fn lemma_alert_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         current_path(h, cfg, l, a) == from,
         bytes_from(h, cfg, l, 4, from) >= 1200,
+        bytes_for(h, l, 4, from) >= 1200,
         time_of(h, a) == read,
 {
     let b = a.drop_last();
@@ -857,6 +858,7 @@ proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps:
         current_path(h, cfg, l, a) == ev_peer(h[4]),
         bytes_to(h, a, ev_peer(h[4])) == 0,
         bytes_from(h, cfg, l, 4, ev_peer(h[4])) >= 1200,
+        bytes_for(h, l, 4, ev_peer(h[4])) >= 1200,
         !closed_by_them(h, a),
         closed_by_us(h, a) is None,
         !was_reset(a),
@@ -892,6 +894,7 @@ proof fn lemma_alert_sizes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps
         current_path(h, cfg, l, a) == from,
         bytes_to(h, a, from) == 0,
         bytes_from(h, cfg, l, 4, from) >= 1200,
+        bytes_for(h, l, 4, from) >= 1200,
         !closed_by_them(h, a),
         closed_by_us(h, a) is None,
         !was_reset(a),

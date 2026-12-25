@@ -96,6 +96,33 @@ pub open spec fn polled(s0: Set<Seq<u8>>, out: Seq<CidUpdate>, s1: Set<Seq<u8>>)
     &&& route_valid(s0, out)
 }
 
+/// Every ID the table routes to the connection is its own (`own_id`), and its log adds none: how a unit leaves it.
+pub open spec fn rested<'a, S: QsNeeds<'a>>(q: SpecQuicServer) -> bool {
+    no_adds(qlog(q)) && named::<S>(q)
+}
+
+#[verifier::opaque]
+pub open spec fn named<'a, S: QsNeeds<'a>>(q: SpecQuicServer) -> bool {
+    forall|x: Seq<u8>| #[trigger] S::cid_routed(q).contains(x) ==> quictls::drawn::own_id(q, x)
+}
+
+/// A send, a retire or an answer keeps it.
+pub proof fn lemma_rested_kept<'a, S: QsNeeds<'a>>(a: SpecQuicServer, z: SpecQuicServer)
+    requires
+        rested::<S>(a),
+        S::cid_routed(z) == S::cid_routed(a),
+        no_adds(qlog(z)),
+        shell_sent(a, z) || exists|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(a, now, z, p, o),
+    ensures
+        rested::<S>(z),
+{
+    reveal(named);
+    assert forall|x: Seq<u8>| #[trigger] S::cid_routed(z).contains(x) implies quictls::drawn::own_id(z, x) by {
+        assert(S::cid_routed(a).contains(x));
+        quictls::drawn::lemma_own_kept(a, z, x);
+    }
+}
+
 pub trait QsNeeds<'a>: QuicServerApi<'a> {
     /// A stopping server's step (`part_step`) keeps the paths, issues no CID and leaves the routed ones.
     proof fn lemma_part(old: SpecQuicServer, new: SpecQuicServer, end: bool, now: u64)
@@ -182,6 +209,17 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
                 prog,
             ) || quictls::api::qs_reset_step(old, d, now, new, ev) || transmit_step(old, now, new, p, o) || shell_sent(old, new) ==> Self::cid_routed(new)
                 == Self::cid_routed(old) && Self::cid_clean(new) == Self::cid_clean(old),
+    ;
+
+    /// After a poll, the connection rests.
+    proof fn lemma_polled_rests(old: SpecQuicServer, new: SpecQuicServer, out: Seq<CidUpdate>)
+        requires
+            qs_poll_cids_step(old, new, out),
+            qs_inv(new),
+            quic::api::conn::conn_inv(new.v_conn_spec()),
+            Self::cid_clean(new),
+        ensures
+            forall|x: Seq<u8>| #[trigger] Self::cid_routed(new).contains(x) ==> quictls::drawn::own_id(new, x),
     ;
 
     /// N12, and of each ID the connection drew, and of the client's first while it is in use.

@@ -14,6 +14,8 @@ pub mod conn_ended;
 /// N7 (ruling COORD-R3).
 pub mod conn_paths;
 #[cfg(verus_keep_ghost)]
+pub mod conn_fed;
+#[cfg(verus_keep_ghost)]
 pub mod conn_on;
 pub mod conn_rx;
 /// Proof only (ruling H34F-R14).
@@ -51,10 +53,17 @@ pub mod ld_sent;
 #[cfg(verus_keep_ghost)]
 pub mod ld_heard;
 #[cfg(verus_keep_ghost)]
+pub mod ld_named;
+#[cfg(verus_keep_ghost)]
+pub mod ld_frames;
+#[cfg(verus_keep_ghost)]
 pub mod rec_at;
+#[cfg(verus_keep_ghost)]
+pub mod ld_fate;
 #[cfg(verus_keep_ghost)]
 pub mod ld_fold;
 pub mod path_run;
+pub mod path_by;
 pub mod path_heard;
 #[cfg(verus_keep_ghost)]
 pub mod ld_thm;

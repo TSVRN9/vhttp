@@ -47,6 +47,8 @@ use crate::theorem::*;
 use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet};
 #[allow(unused_imports)]
 use quic::api_spec::p10a::Token;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d::conf_limit;
 #[allow(unused_imports)]
 use quic::codes::*;
 #[cfg(verus_keep_ghost)]
@@ -906,6 +908,77 @@ pub open spec fn dgrams_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(h, cfg, l, l.acts.take(i), at, ps, gens))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+//# If the total number of encrypted packets with the same key
+//# exceeds the confidentiality limit for the selected AEAD, the endpoint
+//# MUST stop using those keys.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+//# If the packet number for sending
+//# reaches 2^62-1, the sender MUST close the connection without sending
+//# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
+//# a Stateless Reset (Section 10.3) in response to further packets that
+//# it receives.
+/// D4, in part: when datagram `at`, of the packets `ps`, goes out, an Initial or Handshake key it uses, which has no update, may seal one
+/// packet more, and a 1-RTT packet in it has a packet number left; and so may the 1-RTT key, by the datagrams that are as long as their
+/// packets (`wired`; carryover mm-logged-unsent: the log may name a packet that was never sent). Packets are counted, not numbers.
+/// `sent_allowed` asks it of every datagram (`critic::room`).
+pub open spec fn room_for(h: Seq<Ev>, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    forall|j: int| 0 <= j < ps.len() ==> if (#[trigger] ps[j]).kind is OneRtt {
+        &&& count_of(pkts(h, a), PacketKind::OneRtt) < PN_MAX
+        &&& ev_data(h[at]).len() == packets_len(ps) ==> wired(h, a, gens[j]) < conf_limit()
+    } else {
+        sealed(a, ps[j].kind, gens[j]) < conf_limit()
+    }
+}
+
+/// The datagrams sent, as long as their packets, that hold a 1-RTT packet under the key of generation `g`.
+pub open spec fn wired(h: Seq<Ev>, a: Seq<Act>, g: nat) -> nat
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        0
+    } else {
+        wired(h, a.drop_last(), g) + match a.last() {
+            Act::Sent { at, ps, gens } if wires(h, at, ps, gens, g) => 1nat,
+            _ => 0,
+        }
+    }
+}
+
+pub open spec fn wires(h: Seq<Ev>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, g: nat) -> bool {
+    ev_data(h[at]).len() == packets_len(ps) && exists|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).kind is OneRtt && gens[j] == g
+}
+
+pub open spec fn room_kept(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> room_for(h, l.acts.take(i), at, ps, gens))
+}
+
+/// Act `x` after `a` decides what became of a packet in flight that was sent and not decided yet, acknowledged only if an ACK frame that
+/// was received names it; or takes for the congestion controller a packet decided and not taken yet.
+pub open spec fn decides_new(h: Seq<Ev>, a: Seq<Act>, x: Act) -> bool {
+    match x {
+        Act::Acked { k, pn } => (find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts) && !is_acked(a, k, pn) && !is_lost(a, k, pn) && ack_got(h, a, k, pn),
+        Act::Lost { k, pn } => (find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts) && !is_acked(a, k, pn) && !is_lost(a, k, pn),
+        Act::Counted { k, pn, .. } => (is_acked(a, k, pn) || is_lost(a, k, pn)) && !is_counted(a, k, pn),
+        _ => true,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.1
+//# *  The packet is unacknowledged, in flight, and was sent prior to an
+//#    acknowledged packet.
+/// B7 and B8, in part: every packet was sent before it was acknowledged or lost, became one of them once, and counted for the window once
+/// at most, after that; and no packet is acknowledged that no ACK frame received before names. `act_ok` asks it of each act
+/// (`critic::decided`); which of these frames it was, and why a packet was lost, it asks besides.
+pub open spec fn decided_once(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> decides_new(h, l.acts.take(i), #[trigger] l.acts[i])
+}
+
+/// The conjuncts of `accounts` on loss recovery's acts that are proved, of the server's own whole lives (`woven::whole`).
+pub open spec fn recovery_proved(h: Seq<Ev>, ls: Seq<Life>) -> bool {
+    forall|j: int| 0 <= j < ls.len() ==> decided_once(h, #[trigger] ls[j])
+}
+
 /// Every datagram sent has its cause.
 pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> sent_for(h, cfg, ls, at)
@@ -921,6 +994,8 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
         // the server's own configuration names no connection (`UnitsApi::lemma_wf`)
         && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]))
     &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_sealed(h, cfg, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> room_kept(h, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> amp_kept(h, #[trigger] ls[j])
     &&& owned_once(ls)
     &&& one_clock(h)
     &&& draws_apart(ls)
@@ -933,6 +1008,7 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
 /// The connections `ls` account for the whole history, and nothing in it is counted twice.
 pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& accounts_proved(h, cfg, ls)
+    &&& recovery_proved(h, ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j])
     &&& forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)

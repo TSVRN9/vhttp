@@ -630,6 +630,8 @@ pub proof fn lemma_unfold_v_dgram_in(this: SpecConn, o: SpecConn, ps: Seq<SpecPl
             &&& this.v_odcid_spec() == o.v_odcid_spec() && this.v_client_scid_spec() == o.v_client_scid_spec()
             &&& forall|k: PacketKind, pn: u64| #[trigger] this.v_recv(k).received_pns().contains(pn) ==> o.v_recv(k).received_pns().contains(pn)
                 || o.v_phase_spec() is Open && took_pn(ps, took, k, pn)
+            &&& forall|k: PacketKind, pn: u64| o.v_recv(k).received_pns().contains(pn) ==> #[trigger] this.v_recv(k).received_pns().contains(pn)
+            &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> this.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
         }),
 {
     reveal(SpecConn::v_dgram_in);
@@ -647,6 +649,7 @@ pub proof fn lemma_unfold_v_dgram_took(this: SpecConn, o: SpecConn, path: PathId
             &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !o.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
             &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
                 && ps[i].pn == ps[j].pn)
+            &&& crate::api_spec::ld_frames::ld_frames(o.ld, this.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), this.now, this.v_peer_ack_tp_spec())
         }),
 {
     reveal(SpecConn::v_dgram_took);

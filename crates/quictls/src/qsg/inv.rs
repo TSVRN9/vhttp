@@ -1123,8 +1123,10 @@ pub proof fn lemma_kept_refl(c: SpecConn)
         v_fed_kept(c, c),
 {
     quic::api_spec::conn_rx::lemma_rx_run_refl(c);
+    quic::api_spec::ld_frames::lemma_idle_refl(c.ld);
     lemma_unfold_v_tp_same(c, c);
     quic::api_spec::conn_on::lemma_on_refl(c);
+    quic::api_spec::conn_fed::lemma_fed_kept(c, c, None, 0);
     lemma_unfold_v_crypto_kept(c, c);
     lemma_unfold_v_crypto_kept_g(c, c, 0);
     lemma_unfold_v_crypto_kept_bg(c, c, None, 0);

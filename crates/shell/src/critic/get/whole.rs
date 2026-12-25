@@ -684,9 +684,12 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
     ensures
         accounts_proved(h, cfg, ls),
+        recovery_proved(h, ls),
 {
     lemma_alone(h, cfg, ls);
+    crate::critic::decided::lemma_life_decided(h, cfg, l);
     crate::critic::numbers::lemma_life_numbers(h, cfg, l);
+    crate::critic::room::lemma_life_room(h, cfg, l);
     crate::critic::reads::lemma_life_reads(h, cfg, l);
     crate::critic::owed::lemma_life_owed(h, cfg, l);
     crate::critic::spoken::lemma_life_spoken(h, cfg, l);
@@ -698,6 +701,7 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
     crate::critic::closes::lemma_life_closes(h, cfg, l);
     crate::critic::closes::lemma_life_ends(h, cfg, l);
     crate::critic::id_nums::lemma_life_ids(h, cfg, l);
+    crate::critic::amp::lemma_life_amp(h, cfg, l);
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
         lemma_sent_alone(h, cfg, l, ls, at);
     }

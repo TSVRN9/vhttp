@@ -162,7 +162,7 @@ pub proof fn lemma_pn_reuse_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 pub proof fn lemma_amplification_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         !validated(h, a, ev_peer(h[at])),
-        bytes_to(h, a, ev_peer(h[at])) + ev_data(h[at]).len() > 3 * bytes_from(h, cfg, l, at as nat, ev_peer(h[at])),
+        bytes_to(h, a, ev_peer(h[at])) + ev_data(h[at]).len() > 3 * bytes_for(h, l, at as nat, ev_peer(h[at])),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {

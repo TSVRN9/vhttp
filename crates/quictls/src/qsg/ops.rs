@@ -216,13 +216,14 @@ proof fn lemma_inv_pn(c: quic::api_spec::conn_view::SpecConn)
     ensures
         quic::api_spec::p4d_pipe::pn_inv(c),
         quic::rfc_conn::ids_logged(c),
+        quic::api_spec::conn_fed::trs_lawful(c),
 {
 }
 
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// All it sent is within the client's credit, by its log.
     #[verifier::spinoff_prover]
-    proof fn lemma_credit(&self)
+    pub(super) proof fn lemma_credit(&self)
         requires
             self.wf(),
         ensures
@@ -1168,6 +1169,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 quic::api_spec::conn_on::lemma_on_kept(v0.h3s.conn, c1);
                 quic::api_spec::conn_on::lemma_on_kept(c1, self.s.view().conn);
                 quic::api_spec::conn_on::lemma_on_trans(v0.h3s.conn, c1, self.s.view().conn);
+                assert(quic::api_spec::conn_fed::conn_fed(v0.h3s.conn, self.s.view().conn, None, 0)) by {
+                    reveal(quic::conn::conn_rec_kept);
+                    quic::api_spec::conn_fed::lemma_fed_kept(v0.h3s.conn, self.s.view().conn, None, 0);
+                }
             }
         } else {
             proof {
@@ -1175,6 +1180,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 lemma_keeps_later_crypto_kept(v0.h3s.conn, v0.h3s.conn);
                 assert(qs_ensures_retire_closed(v0, v0));
                 quic::api_spec::conn_on::lemma_on_refl(v0.h3s.conn);
+                quic::api_spec::conn_fed::lemma_fed_kept(v0.h3s.conn, v0.h3s.conn, None, 0);
             }
             return;
         }

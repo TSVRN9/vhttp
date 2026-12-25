@@ -492,26 +492,17 @@ proof fn lemma_lift_numbers(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         0 <= j < ls.len(),
     ensures
         numbers_rise(h, ls[j]),
+        room_kept(h, ls[j]),
 {
     hide(server_ok_run);
     crate::numbers::lemma_rise_upto(h, cfg, run, units, units.len() as int);
     reveal(lives_are);
     crate::numbers::lemma_numbers_rise(h, ls[j]);
-}
-
-/// `close_last`.
-proof fn lemma_lift_close(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        lives_are(run, units, ls),
-        0 <= j < ls.len(),
-    ensures
-        close_last(ls[j]),
-{
-    hide(server_ok_run);
-    crate::shut::lemma_shut_upto(h, cfg, run, units, units.len() as int);
-    reveal(lives_are);
-    crate::shut::lemma_close_last(run[units.len() as int], led_of(run, units, units.len() as int).0, j);
+    crate::worn::lemma_worn_upto(h, cfg, run, units, units.len() as int);
+    assert(crate::worn::wires_kept(h, ls[j].acts)) by {
+        reveal(crate::worn::spared_at);
+    }
+    crate::numbers::lemma_room_kept(h, ls[j]);
 }
 
 /// `credit_kept`, `causes_kept` and `ids_numbered`.
@@ -676,6 +667,12 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     }
     assert forall|j: int| 0 <= j < ls.len() implies dgrams_sealed(h, cfg, #[trigger] ls[j]) by {
         lemma_lift_sealed(h, cfg, run, units, ls, j);
+    }
+    assert forall|j: int| 0 <= j < ls.len() implies room_kept(h, #[trigger] ls[j]) by {
+        lemma_lift_numbers(h, cfg, run, units, ls, j);
+    }
+    assert forall|j: int| 0 <= j < ls.len() implies amp_kept(h, #[trigger] ls[j]) by {
+        crate::attributed::lemma_lift_amp(h, cfg, run, units, ls, j);
     }
     assert(resets_apart(h, cfg, ls)) by {
         assert forall|at: int, q: int, j: int, i: int| #![trigger reset_drew(h, cfg, at, q), ls[j].acts[i]]

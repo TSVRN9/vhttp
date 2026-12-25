@@ -68,7 +68,7 @@ proof fn lemma_opened(h: Seq<Ev>, a: Seq<Act>, j: int)
 }
 
 /// Where a frame of a packet is among all.
-proof fn lemma_frame_place(ps: Seq<SpecPlain>, j: int, i: int) -> (n: int)
+pub proof fn lemma_frame_place(ps: Seq<SpecPlain>, j: int, i: int) -> (n: int)
     requires
         0 <= j < ps.len(),
         0 <= i < ps[j].frames.len(),

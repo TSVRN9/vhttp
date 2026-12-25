@@ -195,6 +195,9 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
         match &a[i] {
             Some(x) => {
                 if addr_eq(x, from) {
+                    proof {
+                        reveal(path_for_ok);
+                    }
                     return Some(i);
                 }
             },
@@ -205,6 +208,9 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
             },
         }
         i += 1;
+    }
+    proof {
+        reveal(path_for_ok);
     }
     free
 }

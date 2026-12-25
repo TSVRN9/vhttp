@@ -1093,11 +1093,43 @@ impl Connection {
             self.wf(),
         ensures
             crate::api_spec::p6::resp_ratio_ok(self.view_spec()),
+            crate::api_spec::conn_fed::trs_lawful(self.view_spec()),
     {
+        self.lemma_trs_lawful();
         reveal(parts::wf_amp);
         reveal(crate::api_spec::p6::resp_ratio_ok);
         reveal(crate::api_spec::p6::resp_ok);
         assert(self.wf_amp());
+    }
+
+    /// `trs_lawful` of the view.
+    #[verifier::spinoff_prover]
+    proof fn lemma_trs_lawful(&self)
+        requires
+            self.wf(),
+        ensures
+            crate::api_spec::conn_fed::trs_lawful(self.view_spec()),
+    {
+        reveal(crate::api_spec::conn_fed::trs_lawful);
+        reveal(crate::api_spec::path_run::path_ran);
+        assert(self.wf_amp());
+        assert(self.paths.wf()) by {
+            reveal(parts::wf_parts);
+        }
+        assert(self.view_spec().rs is Some) by {
+            super::rec_view::lemma_conn_ld_ok(*self);
+            reveal(crate::conn::conn_ld_ok);
+        }
+        self.paths.lemma_wf();
+        crate::api_spec::conn_fed::lemma_lawful_none();
+        assert forall|q: PathId| amp_ok(#[trigger] crate::api_spec::path_heard::tr(self.paths, q)) && crate::api_spec::path_run::run_may(
+            crate::api_spec::path_heard::tr(self.paths, q),
+        ) by {
+            reveal(parts::wf_amp);
+            if self.paths.ever(q) {
+                assert(path_ok(self.paths.path(q)));
+            }
+        }
     }
 
     /// How many bytes path `q` may be sent.

@@ -127,6 +127,8 @@ pub open spec fn pump_tp_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& conn_rx_ended(c0, c1)
     &&& c1.paths == c0.paths
     &&& c1.now == c0.now
+    // RFC 9002: loss recovery takes no step.
+    &&& crate::conn::conn_rec_same(c0, c1)
     // Master clause A1: no frame received, and what was read of each stream is still read.
     &&& conn_rx_run(c0, c1, Seq::empty())
     &&& crate::conn::sent_same(c0, c1)
@@ -182,6 +184,7 @@ pub proof fn lemma_pump_kept_ensures(c1: SpecConn, c0: SpecConn)
         conn_no_revival(c0, c1),
         conn_rx_ended(c0, c1),
         c1.paths == c0.paths,
+        crate::conn::conn_rec_same(c0, c1),
         conn_rx_run(c0, c1, Seq::empty()),
         crate::conn::sent_same(c0, c1),
 {
@@ -195,10 +198,14 @@ pub proof fn lemma_pump_on(c1: SpecConn, c0: SpecConn)
         pump_kept(c1, c0),
     ensures
         conn_on(c0, c1),
+        crate::api_spec::conn_fed::conn_fed(c0, c1, None, 0),
         c1.now == c0.now,
 {
     reveal(pump_tp_kept);
     lemma_on_kept(c0, c1);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_keeps_later(c1, c0);
+    reveal(crate::conn::conn_rec_kept);
+    crate::api_spec::conn_fed::lemma_fed_kept(c0, c1, None, 0);
 }
 
 pub proof fn lemma_pump_kept_write(c0: SpecConn, c1: SpecConn, id: u64, d: Seq<u8>, fin: bool, r: Result<usize, ()>)
