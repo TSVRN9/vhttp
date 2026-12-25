@@ -575,7 +575,37 @@ pub proof fn lemma_led(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u
             let off = choose|off: nat| #[trigger] turns(d, off, ks, a, largest3(v.h3s.conn));
             lemma_turn_began(v, ks, d, off);
         }
+        if b.rx != a.rx {
+            let off = choose|off: nat| #[trigger] notes_at(d, off, ks, a, largest3(v.h3s.conn), b.rx);
+            lemma_note_came(v, ks, d, off, b.rx);
+        }
     }
+}
+
+/// A packet that the key phase recorded.
+#[verifier::spinoff_prover]
+proof fn lemma_note_came(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, off: nat, y: Seq<(u64, nat)>)
+    requires
+        rx_ready(v),
+        keys_from(v, ks),
+        v.kp is Some,
+        notes_at(d, off, ks, v.kp->Some_0, largest3(v.h3s.conn), y),
+    ensures
+        came_as(v.log, d, y.last().1, y.last().0),
+{
+    hide(key_is);
+    hide(kp_bit);
+    hide(sel_at);
+    hide(keys_at);
+    let k = PacketKind::OneRtt;
+    let lg = largest3(v.h3s.conn)[space_idx(k)];
+    lemma_largest(v, k);
+    assert(v.log.take(v.log.len() as int) =~= v.log);
+    let r = lemma_key_short(v, ks, d, off);
+    reveal(key_fits);
+    lemma_unprotected_rx(d, off, k, r.1, keys_at(ks, v.kp, d, off, k, lg), lg);
+    reveal(came_as);
+    assert(came_at(v.log, d, y.last().1, y.last().0, off, v.log.len(), r.1));
 }
 
 /// A packet that opens under the next keys.

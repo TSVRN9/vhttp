@@ -43,6 +43,33 @@ pub open spec fn sum_turned(a: (nat, Option<u64>, bool), b: (nat, Option<u64>, b
     !a.2 && b == (a.0 + 1, None::<u64>, true)
 }
 
+/// The 1-RTT packets that opened in the key phase, each its number and that of its keys.
+pub open spec fn kp_rx(kp: Option<SpecKeyPhase>) -> Seq<(u64, nat)> {
+    match kp {
+        Some(k) => k.rx,
+        None => Seq::empty(),
+    }
+}
+
+/// The packet `z` is one of `rx`, or came in `d`.
+pub open spec fn came_by(rx: Seq<(u64, nat)>, log: Seq<TlsCall>, d: Option<Seq<u8>>, z: (u64, nat)) -> bool {
+    rx.contains(z) || d is Some && came_as(log, d->Some_0, z.1, z.0)
+}
+
+/// From the key phase `a`, by `d`: the packet `pn` under the keys of number `g` is one of the phase after a client's update that we have not
+/// acknowledged, which `a` holds or `d` began; or it comes after one opened with older keys and numbered above it (`early_of`).
+pub open spec fn early_by(a: Option<SpecKeyPhase>, log: Seq<TlsCall>, d: Option<Seq<u8>>, g: nat, pn: u64) -> bool {
+    ||| kp_sum(a).2 && g == top_gen(a) + 1
+    ||| g > top_gen(a) + 1 && d is Some && began(log, d->Some_0, (g - 1) as nat)
+    ||| exists|z: (u64, nat)| #[trigger] came_by(kp_rx(a), log, d, z) && z.1 < g && z.0 > pn
+}
+
+/// The entry `e`, added to `la` on the way to `lb`, if refused with KEY_UPDATE_ERROR, is so; and never once the keys are forgotten.
+pub open spec fn early_went(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, lb: Seq<TlsCall>, d: Option<Seq<u8>>, e: TlsCall) -> bool {
+    e matches TlsCall::Bad { gen, code, p, .. } ==> code == quic::codes::KEY_UPDATE_ERROR ==> p.kind is OneRtt && (a is Some || !installed(la,
+        Level::OneRtt)) && early_by(a, lb, d, gen, p.pn)
+}
+
 /// From the key phase `a` and the log `la` to `b` and `lb`, by the datagram `d` if any: the generation is the same or the client began the
 /// next in `d`, and each packet taken was under keys no newer; the keys are installed once.
 #[verifier::opaque]
@@ -51,6 +78,76 @@ pub open spec fn kp_went(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, b: Option<Sp
     &&& a is None && b is Some ==> !installed(la, Level::OneRtt) && installed(lb, Level::OneRtt)
     &&& b is Some ==> kp_sum(b) == kp_sum(a) || sum_turned(kp_sum(a), kp_sum(b)) && d is Some && began(lb, d->Some_0, top_gen(b))
     &&& b is Some || !installed(lb, Level::OneRtt) ==> gens_by(la, lb, top_gen(b))
+    &&& forall|z: (u64, nat)| #[trigger] kp_rx(b).contains(z) ==> came_by(kp_rx(a), lb, d, z)
+    &&& forall|i: int| la.len() <= i < lb.len() ==> early_went(a, la, lb, d, #[trigger] lb[i])
+    &&& kp_low(a) ==> kp_low(b)
+}
+
+/// `came_by` over two steps.
+#[verifier::spinoff_prover]
+proof fn lemma_came_trans(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, b: Option<SpecKeyPhase>, lb: Seq<TlsCall>, lc: Seq<TlsCall>,
+    d: Option<Seq<u8>>, z: (u64, nat))
+    requires
+        kp_went(a, la, b, lb, d),
+        log_ext(lb, lc),
+        came_by(kp_rx(b), lc, d, z),
+    ensures
+        came_by(kp_rx(a), lc, d, z),
+{
+    reveal(kp_went);
+    if kp_rx(b).contains(z) && !kp_rx(a).contains(z) {
+        lemma_came_ext(lb, lc, d->Some_0, z.1, z.0);
+    }
+}
+
+/// An entry of the first step, or of the second, in terms of what came before both.
+#[verifier::spinoff_prover]
+proof fn lemma_early_trans(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, b: Option<SpecKeyPhase>, lb: Seq<TlsCall>, c: Option<SpecKeyPhase>,
+    lc: Seq<TlsCall>, d: Option<Seq<u8>>, i: int)
+    requires
+        a is Some ==> installed(la, Level::OneRtt),
+        kp_went(a, la, b, lb, d),
+        kp_went(b, lb, c, lc, d),
+        la.len() <= i < lc.len(),
+    ensures
+        early_went(a, la, lc, d, lc[i]),
+{
+    if let TlsCall::Bad { gen, code, p, .. } = lc[i] {
+        if code == quic::codes::KEY_UPDATE_ERROR {
+            reveal(kp_went);
+            assert(log_ext(lb, lc) && log_ext(la, lb));
+            if i < lb.len() {
+                assert(lc[i] == lb[i]) by {
+                    reveal(log_ext);
+                }
+                assert(early_went(a, la, lb, d, lb[i]));
+                if g_began(a, lb, d, gen) {
+                    lemma_began_ext(lb, lc, d->Some_0, (gen - 1) as nat);
+                } else if exists|z: (u64, nat)| #[trigger] came_by(kp_rx(a), lb, d, z) && z.1 < gen && z.0 > p.pn {
+                    let z = choose|z: (u64, nat)| #[trigger] came_by(kp_rx(a), lb, d, z) && z.1 < gen && z.0 > p.pn;
+                    if !kp_rx(a).contains(z) {
+                        lemma_came_ext(lb, lc, d->Some_0, z.1, z.0);
+                    }
+                    assert(came_by(kp_rx(a), lc, d, z));
+                }
+            } else {
+                assert(early_went(b, lb, lc, d, lc[i]));
+                if installed(la, Level::OneRtt) {
+                    lemma_ext_installed(la, lb, Level::OneRtt);
+                }
+                if exists|z: (u64, nat)| #[trigger] came_by(kp_rx(b), lc, d, z) && z.1 < gen && z.0 > p.pn {
+                    let z = choose|z: (u64, nat)| #[trigger] came_by(kp_rx(b), lc, d, z) && z.1 < gen && z.0 > p.pn;
+                    lemma_came_trans(a, la, b, lb, lc, d, z);
+                } else if kp_sum(b) != kp_sum(a) && kp_sum(b).2 {
+                    lemma_began_ext(lb, lc, d->Some_0, top_gen(b));
+                }
+            }
+        }
+    }
+}
+
+spec fn g_began(a: Option<SpecKeyPhase>, log: Seq<TlsCall>, d: Option<Seq<u8>>, g: nat) -> bool {
+    g > top_gen(a) + 1 && d is Some && began(log, d->Some_0, (g - 1) as nat)
 }
 
 /// One step after another.
@@ -78,6 +175,13 @@ pub proof fn lemma_went_trans(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, b: Opti
     if c is Some || !installed(lc, Level::OneRtt) {
         assert(top_gen(b) <= top_gen(c));
         lemma_gens_cat(la, lb, lc, top_gen(b), top_gen(c));
+    }
+    assert forall|z: (u64, nat)| #[trigger] kp_rx(c).contains(z) implies came_by(kp_rx(a), lc, d, z) by {
+        assert(came_by(kp_rx(b), lc, d, z));
+        lemma_came_trans(a, la, b, lb, lc, d, z);
+    }
+    assert forall|i: int| la.len() <= i < lc.len() implies early_went(a, la, lc, d, #[trigger] lc[i]) by {
+        lemma_early_trans(a, la, b, lb, c, lc, d, i);
     }
 }
 
@@ -138,6 +242,38 @@ proof fn lemma_went_rx(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
     crate::qsg::logrx::lemma_rx_ext(a, b, d);
     reveal(kp_went);
     reveal(rx_logged);
+    let (la, lb) = (a.log, b.log);
+    assert forall|z: (u64, nat)| #[trigger] kp_rx(b.kp).contains(z) implies came_by(kp_rx(a.kp), lb, Some(d), z) by {
+        let (x, y) = (kp_rx(a.kp), kp_rx(b.kp));
+        let i = choose|i: int| 0 <= i < y.len() && y[i] == z;
+        if y != x && i < x.len() {
+            assert(x[i] == z);
+        }
+    }
+    assert forall|i: int| la.len() <= i < lb.len() implies early_went(a.kp, la, lb, Some(d), #[trigger] lb[i]) by {
+        lemma_rest_early(a, b, i);
+        if let TlsCall::Bad { gen, code, p, .. } = lb[i] {
+            if code == quic::codes::KEY_UPDATE_ERROR {
+                let k = a.kp->Some_0;
+                if exists|z: (u64, nat)| #[trigger] k.rx.contains(z) && z.1 < gen && z.0 > p.pn {
+                    let z = choose|z: (u64, nat)| #[trigger] k.rx.contains(z) && z.1 < gen && z.0 > p.pn;
+                    assert(came_by(kp_rx(a.kp), lb, Some(d), z));
+                }
+            }
+        }
+    }
+}
+
+proof fn lemma_rest_early(a: SpecQuicServer, b: SpecQuicServer, i: int)
+    requires
+        crate::api_spec::qs_rest::rest_logged(a.kp, b.kp, b.h3s.conn, a.log, b.log),
+        a.log.len() <= i < b.log.len(),
+    ensures
+        crate::api_spec::qs_rest::early_entry(a.kp, b.log[i]),
+{
+    reveal(crate::api_spec::qs_rest::rest_logged);
+    let gn = choose|gn: nat| #[trigger] crate::api_spec::qs_rest::rest_new(a.kp, b.kp, b.h3s.conn, gn, a.log, b.log);
+    assert(crate::api_spec::qs_rest::rest_entry(a.kp, b.kp, b.h3s.conn, gn, b.log[i]));
 }
 
 /// A step from `a` to `b` given the datagram `d`.
@@ -316,7 +452,8 @@ pub open spec fn stashed(v: SpecQuicServer) -> Option<Seq<u8>> {
 proof fn lemma_kept_updates(a: SpecQuicServer, b: SpecQuicServer)
     requires
         b.log == a.log,
-        b.kp is None || kp_sum(b.kp) == kp_sum(a.kp) && a.kp is Some,
+        b.kp is None || kp_sum(b.kp) == kp_sum(a.kp) && kp_rx(b.kp) == kp_rx(a.kp) && a.kp is Some && b.kp->Some_0.first_rx
+            == a.kp->Some_0.first_rx,
     ensures
         updates_by(a, b, None),
 {
@@ -524,6 +661,74 @@ pub open spec fn tx_went(a: Option<SpecKeyPhase>, v: Option<SpecKeyPhase>, b: Op
         ==> first_by(kp_sum(v).1, kp_sum(b).1, x))
     // the packet that an update of ours begins has none before it in its phase
     &&& kp_sum(v) != kp_sum(a) ==> kp_sum(v).1 is None
+}
+
+/// What `transmit` does to an update of the client's that is not acknowledged yet: it stays so only if no 1-RTT packet of `ps` acknowledges a
+/// packet numbered as the first of its phase or above.
+pub open spec fn tx_early(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, ps: Option<Seq<SpecOutPacket>>) -> bool {
+    b matches Some(y) ==> (a matches Some(x) && y.rx == x.rx && (y.unacked_update is Some ==> x.unacked_update is Some && y.gen == x.gen && y.first_rx
+        == x.first_rx && (ps matches Some(s) ==> (x.first_rx matches Some(f) ==> none_from(s, f)))))
+}
+
+pub open spec fn none_from(s: Seq<SpecOutPacket>, f: u64) -> bool {
+    forall|j: int| 0 <= j < s.len() && (#[trigger] s[j]).kind is OneRtt ==> !acks_from(s[j].frames, f)
+}
+
+/// The packets `ps`, sealed in the key phase `k`, a 1-RTT packet as their last alone.
+#[verifier::spinoff_prover]
+proof fn lemma_sealed_early(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>, k: SpecKeyPhase)
+    requires
+        ps.len() > 0,
+        quic::conn::one_rtt_last(ps),
+        ps.last().kind is OneRtt ==> k.sent < protect_keyed_kp(ps, keys, k).1.sent,
+    ensures
+        tx_early(Some(k), Some(protect_keyed_kp(ps, keys, k).1), Some(ps)),
+{
+    hide(rfc_protect_kp);
+    hide(quic::protect::rfc_protect);
+    hide(acks_from);
+    let q = ps.drop_last();
+    assert forall|i: int| 0 <= i < q.len() implies !((#[trigger] q[i]).kind is OneRtt) by {
+        assert(q[i] == ps[i]);
+    }
+    lemma_sealed_sum(q, keys, k);
+    assert(protect_keyed_kp(q, keys, k).1 == k);
+    let z = protect_keyed_kp(ps, keys, k).1;
+    assert(z == k || ps.last().kind is OneRtt && z == kp_tx_next(k, ps.last()));
+    if k.first_rx is Some && protect_keyed_kp(ps, keys, k).1.unacked_update is Some {
+        assert forall|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).kind is OneRtt implies !acks_from(ps[j].frames, k.first_rx->Some_0) by {
+            assert(j < q.len() ==> q[j] == ps[j]);
+        }
+    }
+}
+
+/// `transmit`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_transmit_early(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, out),
+    ensures
+        tx_early(old.kp, new.kp, match p {
+            Some(_) => Some(new.h3s.conn.v_out_log().last().packets),
+            None => None,
+        }),
+        kp_low(old.kp) ==> kp_low(new.kp),
+{
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    lemma_close_same(i, m, now);
+    reveal(qs_tx_kp);
+    if p is Some && new.kp is Some {
+        let ps = new.h3s.conn.v_out_log().last().packets;
+        lemma_transmit_shape(old, now, new, p->Some_0, out);
+        reveal(crate::api_spec::qs_sealed::tx_sealed);
+        assert(ps.last().kind is OneRtt ==> crate::api_spec::qs_sealed::tx_counted(i, new, ps, out));
+        assert(ps.last().kind is OneRtt ==> crate::api_spec::qs_sealed::has_one_rtt(ps)) by {
+            assert(ps.last() == ps[ps.len() - 1]);
+        }
+        lemma_sealed_early(ps, m.keys, m.kp->Some_0);
+    }
 }
 
 /// `transmit`.
