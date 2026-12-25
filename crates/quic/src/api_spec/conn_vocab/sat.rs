@@ -2719,16 +2719,18 @@ proof fn lemma_sat_dgram_streams(w: SatOpen, p: SatOpenParts)
     assert(conn_limits_kept(zo, zs));
 }
 
-/// The datagram's packet passes the gate and its frame breaks no rule (conn/frame_stop.rs).
-proof fn lemma_sat_open_judged(w: SatOpen, p: SatOpenParts)
+/// The datagram's packet passes the gate and its frame runs, one that elicits an ACK.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_gated(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
-        crate::conn::conn_frames_judged(w.zo, w.zs, 0, 1200, seq![w.pkt], None),
-        crate::rfc_conn::conn_rx_logged(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None),
-        crate::rfc_conn::conn_ends_last(w.zo, w.zs),
         crate::rfc_conn::conn_closed_why(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None),
-        crate::rfc_conn::conn_took_logged(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None, seq![true]),
+        w.zo.v_gate_spec(0, 1200, w.pkt),
+        crate::conn::frame_runs(crate::conn::rxq_of(w.zo), w.pkt.kind, w.pkt.dcid, w.pkt.frames[0], crate::conn::rxq_of(w.zs)),
+        crate::payload::frames_elicit(w.pkt.frames),
+        crate::conn::gate_moves(w.zo, 0, w.pkt, w.zs),
+        crate::conn::gate_follows(w.zo, 0, w.pkt, w.zs),
 {
     let (z, zs, k) = (w.zo, w.zs, w.pkt);
     super::unfold::lemma_unfold_v_gate_spec(z, 0, 1200, k);
@@ -2764,6 +2766,23 @@ proof fn lemma_sat_open_judged(w: SatOpen, p: SatOpenParts)
         reveal(crate::conn::gate_follows);
         super::unfold::lemma_unfold_v_recv(zs, k.kind);
     }
+}
+
+/// The datagram's packet passes the gate and its frame breaks no rule (conn/frame_stop.rs).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_judged(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        crate::conn::conn_frames_judged(w.zo, w.zs, 0, 1200, seq![w.pkt], None),
+        crate::rfc_conn::conn_rx_logged(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None),
+        crate::rfc_conn::conn_ends_last(w.zo, w.zs),
+        crate::rfc_conn::conn_closed_why(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None),
+        crate::rfc_conn::conn_took_logged(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None, seq![true]),
+{
+    let (z, zs, k) = (w.zo, w.zs, w.pkt);
+    lemma_sat_open_gated(w, p);
+    assert(k.frames.last() == sat_frame());
     crate::api_spec::ld_run::lemma_sat_ld();
     assert(z.ld == sat_ld2());
     crate::api_spec::ld_from::lemma_from_one(z.ld, zs.ld, crate::api_spec::ld_run::LdAct::Burst, crate::api_spec::ld_from::took_set(seq![k], seq![true]));

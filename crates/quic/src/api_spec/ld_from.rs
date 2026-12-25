@@ -25,9 +25,10 @@ pub open spec fn took_if(p: SpecPlain, t: bool) -> ISet<SpecPlain> {
     ISet::new(|x: SpecPlain| t && x == p)
 }
 
-/// An ACK frame of `p` causes `act`.
+/// An ACK frame of `p` causes `act`, its own first step `Named` included (`ld_ack`).
 pub open spec fn frame_did(p: SpecPlain, act: LdAct) -> bool {
-    exists|a: SpecAck, now: u64, q: PathId, mad: u64| #[trigger] caused(LdCause::Ack { k: p.kind, a, now, q, mad }, act) && p.frames.contains(SpecFrame::Ack(a))
+    exists|a: SpecAck| #[trigger] p.frames.contains(SpecFrame::Ack(a)) && (act == (LdAct::Named { k: p.kind, largest: a.largest })
+        || exists|now: u64, q: PathId, mad: u64| #[trigger] caused(LdCause::Ack { k: p.kind, a, now, q, mad }, act))
 }
 
 /// `act` is one that no frame decides, or an ACK frame of a packet of `src` causes it.
@@ -107,11 +108,20 @@ proof fn lemma_from_ev(o: RecSt, n: RecSt, e: RxRecEv, cx: RxCx, i: int, src: IS
             let a = rx_frame(cx.packets, x, j)->0->Ack_0;
             let p = cx.packets[i];
             let t = clamped(cx.now, o.ld.now_state().clock);
-            let q = choose|q: u64| #[trigger] ld_by(o.ld, n.ld, LdCause::Ack { k: p.kind, a, now: t, q, mad: cx.tp.mad });
+            let (m, q) = choose|m: LdRun, q: u64| #[trigger] ld_by(m, n.ld, LdCause::Ack { k: p.kind, a, now: t, q, mad: cx.tp.mad })
+                && did_one(o.ld, m, LdAct::Named { k: p.kind, largest: a.largest });
             assert(p.frames[j as int] == SpecFrame::Ack(a));
             assert(p.frames.contains(SpecFrame::Ack(a)));
+            lemma_from_one(o.ld, m, LdAct::Named { k: p.kind, largest: a.largest }, src);
+            assert(m.grew(o.ld) && n.ld.grew(m));
+            lemma_grew_trans(o.ld, m, n.ld);
             assert forall|y: int| o.ld.steps.len() <= y < n.ld.steps.len() implies act_from((#[trigger] n.ld.steps[y]).act, src) by {
-                assert(caused(LdCause::Ack { k: p.kind, a, now: t, q, mad: cx.tp.mad }, n.ld.steps[y].act));
+                if y < m.steps.len() {
+                    reveal(LdRun::grew);
+                    assert(n.ld.steps.subrange(0, m.steps.len() as int)[y] == m.steps[y]);
+                } else {
+                    assert(caused(LdCause::Ack { k: p.kind, a, now: t, q, mad: cx.tp.mad }, n.ld.steps[y].act));
+                }
                 assert(frame_did(p, n.ld.steps[y].act));
             }
         },
@@ -203,8 +213,8 @@ pub proof fn lemma_from_named(o: LdRun, n: LdRun, src: ISet<SpecPlain>, i: int) 
     let act = n.steps[i].act;
     assert(act_from(act, src));
     let p = choose|p: SpecPlain| #[trigger] src.contains(p) && frame_did(p, act);
-    let (a, now, q, mad) = choose|a: SpecAck, now: u64, q: PathId, mad: u64| #[trigger] caused(LdCause::Ack { k: p.kind, a, now, q, mad }, act)
-        && p.frames.contains(SpecFrame::Ack(a));
+    let a = choose|a: SpecAck| #[trigger] p.frames.contains(SpecFrame::Ack(a)) && (act == (LdAct::Named { k: p.kind, largest: a.largest })
+        || exists|now: u64, q: PathId, mad: u64| #[trigger] caused(LdCause::Ack { k: p.kind, a, now, q, mad }, act));
     (p, a)
 }
 
