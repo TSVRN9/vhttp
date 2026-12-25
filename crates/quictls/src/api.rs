@@ -572,6 +572,16 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 
+    /// Path `q` is one of the connection's (RFC 9000 §9): a packet that opened came on it. In O(1).
+    fn has_path(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == quic::api_spec::conn_paths::conn_paths(self.view().v_conn_spec()).contains(q),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
     /// N3 (UNITS-C): `drop_empty`'s requires (nothing backlogged, `conn_droppable`), in O(1).
     fn is_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires

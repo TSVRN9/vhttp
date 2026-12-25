@@ -106,7 +106,7 @@ Closed: **O2** (`tokens_ok`: cl-quicens2 took out the clause on two IDs with one
 meet both, in `accounts_proved`: `retry_sent` looks the ID up in the table (`lifted::lemma_lift_apart_id`), and a turn takes one datagram, so
 no other Retry and no connection comes of the Retry's turn (`once::lemma_lift_once`).
 
-Open (carryover `cl-witness-audit`, and `cl-slot-unopened` for the last):
+Open (carryover `cl-witness-audit`):
 
 - **O1** a second datagram taken in the turn a connection was born in is owed nothing, and `this_turns` lets no packet of it be opened then.
   Our server takes one datagram a turn. Another's may only pass it over, which its client cannot tell from a loss on the way.
@@ -122,7 +122,7 @@ Open (carryover `cl-witness-audit`, and `cl-slot-unopened` for the last):
   drops the Initial or sends a Retry.
 - **O13** `owes_streams` asks for credit once half of it is used, so a client may have as few as 50 request streams at a time, where RFC 9114
   §6.1 SHOULD has 100.
-- **The server breaks `received_ok`**: docs/rca/2026-12-24-slot-before-open.md.
+- The server broke `received_ok` (docs/rca/2026-12-24-slot-before-open.md): fixed by cl-slotfix.
 - MM-90's proof over the lives, MM-91 and MM-93 are open as cl-mastercheck has them.
 
 ## Needed of other crates
