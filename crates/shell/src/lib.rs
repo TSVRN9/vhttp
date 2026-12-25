@@ -42,6 +42,8 @@ pub mod judged;
 #[cfg(verus_keep_ghost)]
 pub mod doomed;
 #[cfg(verus_keep_ghost)]
+pub mod ruling;
+#[cfg(verus_keep_ghost)]
 pub mod fated;
 pub mod judged_run;
 #[cfg(verus_keep_ghost)]

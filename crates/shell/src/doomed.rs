@@ -160,4 +160,30 @@ pub proof fn lemma_doomed_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
     }
 }
 
+/// They are steps of any longer history.
+pub proof fn lemma_doomed_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, i: int, m: LdRun, r: LdRun)
+    requires
+        0 <= i <= m.steps.len(),
+        doomed(h, cfg, l, q, o, n, m, i, m.steps.len() as int),
+        r.grew(m),
+    ensures
+        doomed(h, cfg, l, q, o, n, r, i, m.steps.len() as int),
+{
+    reveal(doomed);
+    lemma_grew_refl(m);
+    lemma_steps_kept(m, m, r);
+    assert(r.first == m.first) by {
+        reveal(LdRun::grew);
+    }
+    assert forall|w: int| i <= w < m.steps.len() implies doom_at(h, cfg, l, q, o, n, r.at(w), (#[trigger] r.steps[w]).act) by {
+        assert(r.steps[w] == m.steps[w]);
+        assert(r.at(w) == m.at(w)) by {
+            if w > 0 {
+                assert(r.steps[w - 1] == m.steps[w - 1]);
+            }
+        }
+        assert(doom_at(h, cfg, l, q, o, n, m.at(w), m.steps[w].act));
+    }
+}
+
 } // verus!

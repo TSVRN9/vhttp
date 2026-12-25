@@ -7,6 +7,7 @@ use vstd::prelude::*;
 use crate::fated::*;
 use crate::judged::{agrees, decided, idle_act};
 use crate::master::*;
+use crate::ruling::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::is_rec;
 use crate::theorem::*;
@@ -219,12 +220,13 @@ pub proof fn lemma_home_old(h: Seq<Ev>, a: Seq<Act>, x: Addr, p: Pkt)
 // =====================================================================================================================
 
 /// The acts `a` of a life have the round trip to `x`, and in each space the largest packet number acknowledged, that recovery's state `s` has; and
-/// no overdue packet goes unnoticed (`waits`).
+/// no overdue packet goes unnoticed (`waits`). What `a` acknowledges and loses is what the packets opened decided (`rulings`).
 #[verifier::opaque]
 pub open spec fn sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, z: PathId, x: Addr) -> bool {
     &&& s.v.rtt[z] == rtt(h, cfg, l, a, x)
     &&& forall|k: PacketKind| #[trigger] s.la[sp(k)] == top_named(frames_in(h, a), k)
     &&& waits(h, cfg, l, a, s)
+    &&& rulings(h, cfg, l, a)
 }
 
 /// An act that leaves the round trip alone.
@@ -295,6 +297,20 @@ proof fn lemma_persist_one(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Ma
     }
 }
 
+/// Only ranges acknowledge.
+proof fn lemma_no_acked(s: LdState, act: LdAct, t: LdState, addrs: Map<PathId, Addr>)
+    requires
+        !(act is Acked),
+    ensures
+        forall|m: int| 0 <= m < step_acts(s, act, t, addrs).len() ==> !((#[trigger] step_acts(s, act, t, addrs)[m]) is Acked),
+{
+    if let LdAct::Pump { mad, .. } = act {
+        if s.v.backlog.len() > 0 {
+            crate::judged::lemma_persist_idle(t.v, s.v.backlog[0], mad, addrs, s.v.backlog[0].records.len() as int);
+        }
+    }
+}
+
 /// A step that no ACK frame makes and that starts no estimator: its acts bring the round trip where it does.
 #[verifier::spinoff_prover]
 proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, addrs: Map<PathId, Addr>, z: PathId, x: Addr)
@@ -304,7 +320,7 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         0 <= i < r.steps.len(),
         sync(h, cfg, l, a, r.at(i), z, x),
         slot_addr(addrs, z) == x,
-        !(r.steps[i].act is Named) && !(r.steps[i].act is Sample) && !(r.steps[i].act is Reset),
+        !(r.steps[i].act is Named) && !(r.steps[i].act is Sample) && !(r.steps[i].act is Reset) && !(r.steps[i].act is Acked),
     ensures
         sync(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs), r.at(i + 1), z, x),
 {
@@ -321,10 +337,12 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     reveal(sync);
     lemma_waits_on(h, cfg, l, a, r, i, i + 1);
     lemma_step_rec(s, act, t, addrs);
-    assert forall|m: int| 0 <= m < ys.len() implies !((#[trigger] ys[m]) is Opened) by {
+    assert forall|m: int| 0 <= m < ys.len() implies !((#[trigger] ys[m]) is Opened) && !(ys[m] is Acked) by {
         assert(is_rec(ys[m]));
+        lemma_no_acked(s, act, t, addrs);
     }
     lemma_waits_add(h, cfg, l, a, ys, t);
+    lemma_rulings_add(h, cfg, l, a, ys);
     if act is Pump && ys.len() > 0 {
         lemma_pump_sync(h, cfg, l, a, s, act, t, addrs, z, x);
     } else {
@@ -385,7 +403,7 @@ pub proof fn lemma_calm_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         0 <= i <= j <= r.steps.len(),
         sync(h, cfg, l, a, r.at(i), z, x),
         slot_addr(addrs, z) == x,
-        forall|m: int| i <= m < j ==> !((#[trigger] r.steps[m]).act is Named) && !(r.steps[m].act is Sample) && !(r.steps[m].act is Reset),
+        forall|m: int| i <= m < j ==> !((#[trigger] r.steps[m]).act is Named) && !(r.steps[m].act is Sample) && !(r.steps[m].act is Reset) && !(r.steps[m].act is Acked),
     ensures
         sync(h, cfg, l, a + run_acts(r, addrs, i, j), r.at(j), z, x),
     decreases j - i,

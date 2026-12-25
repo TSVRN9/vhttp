@@ -377,6 +377,7 @@ proof fn lemma_next_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
         mid(h, cfg, l, q, o, n, b.now_state(), z, to),
         lately(h, cfg, l, q, o, n, b.now_state()),
         b.grew(m),
+        unspent(b.now_state(), o->Opened_p.kind),
         doomed(h, cfg, l, q, o, n, b, m.steps.len() as int, b.steps.len() as int),
 {
     hide(one_home);
@@ -404,9 +405,17 @@ proof fn lemma_next_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
     }
     lemma_lately_ack(h, cfg, l, q, o, n - 1, a, b, x, t, tp, w);
     lemma_ruled(a, b, k, x, t, tp);
+    assert(unspent(b.now_state(), k)) by {
+        reveal(told);
+    }
     lemma_doomed_ack(h, cfg, l, q, o, n - 1, m, a, b, z, to, x);
     lemma_idle_grew(m, a);
     lemma_grew_trans(m, a, b);
+}
+
+/// Space `k` is not given up, if a packet may give it up.
+pub open spec fn unspent(s: LdState, k: PacketKind) -> bool {
+    k is OneRtt || s.v.space_gen[sp(k)] == 0
 }
 
 /// Any other.
@@ -451,7 +460,7 @@ proof fn lemma_mid_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
         ld_frame(a, b, (o->Opened_p.kind, o->Opened_p.frames[n - 1]), at, tp),
         lately(h, cfg, l, q, o, n - 1, m.now_state()),
     ensures
-        m2 == m || m2 == b && b.grew(m) && doomed(h, cfg, l, q, o, n, b, m.steps.len() as int, b.steps.len() as int),
+        m2 == m || m2 == b && b.grew(m) && unspent(b.now_state(), o->Opened_p.kind) && doomed(h, cfg, l, q, o, n, b, m.steps.len() as int, b.steps.len() as int),
         ld_idle(m2, b),
         m2.now_state().clock == m.now_state().clock,
         mid(h, cfg, l, q, o, n, m2.now_state(), z, to),
@@ -492,6 +501,7 @@ pub proof fn lemma_mid_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o
         m.grew(r) && e.grew(m),
         ld_idle(m, e),
         doomed(h, cfg, l, q, o, n, m, r.steps.len() as int, m.steps.len() as int),
+        unspent(r.now_state(), o->Opened_p.kind) ==> unspent(m.now_state(), o->Opened_p.kind),
     decreases n,
 {
     let (k, fs) = (o->Opened_p.kind, o->Opened_p.frames);

@@ -16,6 +16,7 @@ use crate::master::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::is_rec;
 use crate::theorem::*;
+use crate::ruling::*;
 use crate::home_wait::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
@@ -172,6 +173,7 @@ impl Rx {
         &&& 0 <= self.o <= self.m.steps.len() <= self.r.steps.len()
         &&& self.r.grew(self.m)
         &&& forall|v: int| self.o <= v < self.m.steps.len() ==> !((#[trigger] self.r.steps[v]).act is Named) && !(self.r.steps[v].act is Sample)
+            && !(self.r.steps[v].act is Acked)
         &&& self.n0 <= self.log.len()
         &&& acts_ok(self.cfg.chains, self.l.tp, self.log)
         &&& forall|k: int| 0 <= k <= self.log.len() ==> tls_fold(self.cfg.chains, self.l.tp, #[trigger] self.log.take(k)).1 == answers(self.log.take(k))
@@ -249,6 +251,7 @@ proof fn lemma_xs_at(g: Rx, k: int)
 }
 
 /// Recovery's acts say nothing else.
+#[verifier::spinoff_prover]
 proof fn lemma_rec_plain(g: Rx, k: int, a: Seq<Act>, ys: Seq<Act>)
     requires
         g.plain(k, a),
@@ -258,6 +261,7 @@ proof fn lemma_rec_plain(g: Rx, k: int, a: Seq<Act>, ys: Seq<Act>)
         g.plain(k, a + ys),
     decreases ys.len(),
 {
+    hide(tls::server::spec_on_crypto);
     if ys.len() == 0 {
         assert(a + ys =~= a);
     } else {
@@ -658,7 +662,7 @@ proof fn lemma_got_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>)
     lemma_grew_refl(d);
     lemma_before(d, d, g.r);
     lemma_before(d, e, g.r);
-    assert(sync(g.h, g.cfg, g.l, a, g.r.at(i), g.z(), g.x) && g.o <= i <= g.r.steps.len() && (a.len() == 0 ==> forall|v: int|
+    assert(sync(g.h, g.cfg, g.l, a, g.r.at(i), g.z(), g.x) && all_judged(g.h, a) && g.o <= i <= g.r.steps.len() && (a.len() == 0 ==> forall|v: int|
         0 <= v < i ==> no_frames((#[trigger] g.r.steps[v]).act))) by {
         reveal(Rx::level);
     }
@@ -690,7 +694,7 @@ proof fn lemma_idle_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>, ys: Seq
         g.cut(k + 1, e),
         ld_idle(d, e),
         sync(g.h, g.cfg, g.l, a, g.r.at(d.steps.len() as int), g.z(), g.x),
-        forall|v: int| 0 <= v < ys.len() ==> mute_act(#[trigger] ys[v]),
+        forall|v: int| 0 <= v < ys.len() ==> mute_act(#[trigger] ys[v]) && !(ys[v] is Acked),
     ensures
         run_acts(g.r, g.addrs, d.steps.len() as int, e.steps.len() as int) == Seq::<Act>::empty(),
         sync(g.h, g.cfg, g.l, a + ys, g.r.at(e.steps.len() as int), g.z(), g.x),
@@ -710,6 +714,7 @@ proof fn lemma_idle_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>, ys: Seq
     assert(sync(g.h, g.cfg, g.l, a + ys, g.r.at(i), g.z(), g.x)) by {
         reveal(sync);
         lemma_waits_add(g.h, g.cfg, g.l, a, ys, g.r.at(i));
+        lemma_rulings_add(g.h, g.cfg, g.l, a, ys);
     }
     lemma_slot_addr(g);
     lemma_calm_range(g.h, g.cfg, g.l, a + ys, g.r, i, j, g.addrs, g.z(), g.x);
@@ -815,7 +820,8 @@ proof fn lemma_level_first(g: Rx, e: LdRun)
     assert(ld_ok(g.r) && homed(g.r, g.z()) && 0 <= o <= g.m.steps.len() <= j && one_addr(g.addrs, g.p, g.x)) by {
         reveal(Rx::runs);
     }
-    assert forall|v: int| o <= v < j implies !((#[trigger] s[v]).act is Named) && !(s[v].act is Sample) && !(s[v].act is Reset) by {
+    assert forall|v: int| o <= v < j implies !((#[trigger] s[v]).act is Named) && !(s[v].act is Sample) && !(s[v].act is Reset)
+        && !(s[v].act is Acked) by {
         reveal(Rx::runs);
         reveal(unreset);
         if v >= g.m.steps.len() {

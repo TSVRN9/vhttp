@@ -5,12 +5,16 @@ use vstd::prelude::*;
 
 use crate::fated::*;
 use crate::home::*;
-use crate::judged::{agrees, all_there, decided};
+use crate::judged::{agrees, all_judged, all_there, decided, lemma_agrees_as, lemma_idle_acts, sent_by};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_gone::{given_up, lemma_gone_step};
 use crate::judged_run::*;
 use crate::master::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::is_rec;
 use crate::theorem::*;
+use crate::doomed::*;
+use crate::ruling::*;
 use crate::home_wait::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
@@ -527,6 +531,7 @@ pub proof fn lemma_packet_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     assert(sync(h, cfg, l, b, r.at(e0.steps.len() as int), z, x)) by {
         reveal(sync);
         lemma_waits_quiet(h, cfg, l, a, y, r.at(e0.steps.len() as int));
+        lemma_rulings_quiet(h, cfg, l, a, y);
         lemma_quiet_rtt(h, cfg, l, a, y, p.frames.len() as int, x);
         assert(b.drop_last() =~= a);
         assert forall|k: PacketKind| #[trigger] r.at(e0.steps.len() as int).la[sp(k)] == top_named(frames_in(h, b), k) by {
@@ -534,7 +539,7 @@ pub proof fn lemma_packet_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         }
     }
     assert forall|v: int| e0.steps.len() <= v < e1.steps.len() implies !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Sample)
-        && !(r.steps[v].act is Reset) by {
+        && !(r.steps[v].act is Reset) && !(r.steps[v].act is Acked) by {
         reveal(ld_idle);
         assert(no_frames(e1.steps[v].act));
     }
@@ -597,6 +602,8 @@ proof fn lemma_packet_mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
         e0.steps.len() <= v <= e1.steps.len(),
         mid(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v), path_slot(p), x),
         lately(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v)),
+        doomed(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, e0.steps.len() as int, v),
+        unspent(r.at(v), y->Opened_p.kind),
         forall|w: int| v <= w < e1.steps.len() ==> no_frames((#[trigger] r.steps[w]).act),
 {
     let (q, z) = (y->Opened_p, path_slot(p));
@@ -613,6 +620,7 @@ proof fn lemma_packet_mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
     lemma_before(e0, m, r);
     lemma_steps_kept(e0, m, e1);
     let v = m.steps.len() as int;
+    lemma_doomed_in(h, cfg, l, a, y, n, e0.steps.len() as int, m, r);
     assert forall|w: int| v <= w < e1.steps.len() implies no_frames((#[trigger] r.steps[w]).act) by {
         reveal(ld_idle);
         assert(no_frames(e1.steps[w].act));
@@ -630,6 +638,7 @@ pub proof fn lemma_packet_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         home_act(h, y, x),
         slot_addr(addrs, path_slot(p)) == x,
         sync(h, cfg, l, a, r.at(e0.steps.len() as int), path_slot(p), x),
+        all_judged(h, a),
         tp_is(h, cfg, l, a, tp),
         clamped(now, e0.now_state().clock) == time_of(h, a.push(y)),
         exists|i: int| 0 <= i < y->Opened_p.frames.len() && (#[trigger] y->Opened_p.frames[i]) is Ack,
@@ -644,11 +653,142 @@ pub proof fn lemma_packet_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     }
     lemma_packet_steps(r, e0, e1, z, y, now, tp);
     let v = lemma_packet_mid(h, cfg, l, a, y, r, e0, e1, addrs, p, x, now, tp);
+    assert(rulings(h, cfg, l, a)) by {
+        reveal(sync);
+    }
+    assert forall|w: int| v <= w < j implies !((#[trigger] r.steps[w]).act is Named) && !(r.steps[w].act is Sample) && !(r.steps[w].act is Reset)
+        && !(r.steps[w].act is Acked) by {
+        assert(no_frames(r.steps[w].act));
+    }
     let c = b + run_acts(r, addrs, i, v);
+    lemma_acked_ruled(h, cfg, l, a, y, r, i, v, addrs, p, x);
     lemma_acked_sync(h, cfg, l, a, y, r, i, v, addrs, z, x);
     lemma_calm_range(h, cfg, l, c, r, v, j, addrs, z, x);
     lemma_run_split(r, addrs, i, v, j);
     assert(c + run_acts(r, addrs, v, j) =~= b + run_acts(r, addrs, i, j));
+}
+
+/// There, the acts acknowledged and lost what the packet decided, and all of it.
+#[verifier::spinoff_prover]
+proof fn lemma_acked_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, i: int, v: int, addrs: Map<PathId, Addr>, p: PathId, x: Addr)
+    requires
+        y is Opened,
+        stands(h, a, r, i, addrs, p, x),
+        home_act(h, y, x),
+        all_judged(h, a),
+        rulings(h, cfg, l, a),
+        i <= v <= r.steps.len(),
+        r.at(i).v.space_gen[sp(y->Opened_p.kind)] == 0,
+        unspent(r.at(v), y->Opened_p.kind),
+        mid(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v), path_slot(p), x),
+        doomed(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, i, v),
+        forall|w: int| i <= w < v ==> rx_step((#[trigger] r.steps[w]).act),
+    ensures
+        rulings(h, cfg, l, a.push(y) + run_acts(r, addrs, i, v)),
+{
+    let (k, n, b, ys) = (y->Opened_p.kind, r.steps.len() as int, a.push(y), run_acts(r, addrs, i, v));
+    let c = b + ys;
+    let fs = flights(h, a);
+    assert(ld_ok(r) && 0 <= i) by {
+        reveal(stands);
+    }
+    lemma_ruled_run(h, cfg, l, a, y, r, addrs, i, v);
+    lemma_steps_rec(r, addrs, i, v);
+    lemma_idle_acts(h, a, seq![y]);
+    assert(a + seq![y] =~= b);
+    assert(b.drop_last() =~= a && b.last() == y);
+    assert(flights(h, b) =~= fs && pkts(h, b) =~= pkts(h, a));
+    assert(agrees(b, r, i)) by {
+        reveal(stands);
+        lemma_agrees_as(a, b, r, i);
+    }
+    lemma_sents_grow(r.steps, i, v);
+    lemma_sents_grow(r.steps, v, n);
+    assert(r.steps.take(n) =~= r.steps);
+    assert(sents(r.steps.take(v)) =~= sents(r.steps)) by {
+        reveal(stands);
+        let e = sents(r.steps.take(v));
+        assert(e.take(e.len() as int) =~= e);
+        assert(sents(r.steps).take(e.len() as int) =~= sents(r.steps));
+    }
+    assert(sent_by(h, b, r, v, fs, addrs)) by {
+        reveal(stands);
+        reveal(tied);
+        assert(fs.take(fs.len() as int) =~= fs);
+    }
+    lemma_judged_add(h, b, r, addrs, i, v, fs, addrs);
+    lemma_fated_rec(h, cfg, l, a, y, ys);
+    assert(stands(h, c, r, v, addrs, p, x)) by {
+        lemma_home_push(h, a, y, x);
+        assert(homebody(h, b, x)) by {
+            reveal(stands);
+        }
+        lemma_home_rec(h, b, ys, x);
+        assert(c[0] == a[0]) by {
+            reveal(stands);
+        }
+        reveal(stands);
+    }
+    lemma_app_kept(r, i, v);
+    assert(r.at(v).v.space_gen[sp(k)] == 0);
+    assert forall|j: int| 0 <= j < pkts(h, a).len() && (#[trigger] pkts(h, a)[j]).k == k && pkts(h, a)[j].counts implies !decided(c, k, pkts(h, a)[j].pn)
+        == aloft(r.at(v).fl[sp(k)], pkts(h, a)[j], path_slot(p)) by {
+        lemma_aloft_is(h, c, r, v, addrs, p, x, k, j);
+    }
+    assert forall|k: PacketKind, pn: u64| #[trigger] decided(a, k, pn) implies decided(c, k, pn) by {
+        lemma_decided_more(b, ys, k, pn);
+    }
+    lemma_over_packet(h, cfg, l, a, y, ys, r.at(v), path_slot(p), x);
+}
+
+/// No packet gives up the 1-RTT space.
+proof fn lemma_app_kept(r: LdRun, i: int, v: int)
+    requires
+        ld_ok(r),
+        0 <= i <= v <= r.steps.len(),
+        forall|w: int| i <= w < v ==> rx_step((#[trigger] r.steps[w]).act),
+    ensures
+        given_up(r.at(v), PacketKind::OneRtt) == given_up(r.at(i), PacketKind::OneRtt),
+    decreases v - i,
+{
+    if i < v {
+        lemma_app_kept(r, i, v - 1);
+        assert(rx_step(r.steps[v - 1].act));
+        lemma_gone_step(r, v - 1, PacketKind::OneRtt);
+    }
+}
+
+proof fn lemma_decided_more(a: Seq<Act>, ys: Seq<Act>, k: PacketKind, pn: u64)
+    ensures
+        decided(a, k, pn) ==> decided(a + ys, k, pn),
+{
+    let b = a + ys;
+    if is_acked(a, k, pn) {
+        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Acked { k: k2, pn: n, .. } && k2 == k && n == pn);
+        assert(b[i] == a[i]);
+    }
+    if is_lost(a, k, pn) {
+        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Lost { k: k2, pn: n } && k2 == k && n == pn);
+        assert(b[i] == a[i]);
+    }
+}
+
+proof fn lemma_home_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, x: Addr)
+    requires
+        homebody(h, a, x),
+        forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]),
+    ensures
+        homebody(h, a + ys, x),
+{
+    reveal(homebody);
+    let b = a + ys;
+    assert forall|i: int| 0 <= i < b.len() implies home_act(h, #[trigger] b[i], x) by {
+        if i < a.len() {
+            assert(b[i] == a[i]);
+        } else {
+            assert(b[i] == ys[i - a.len()]);
+        }
+    }
 }
 
 /// Where its last ACK frame's steps end.
@@ -659,6 +799,7 @@ proof fn lemma_acked_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
         ld_ok(r),
         0 <= i <= v <= r.steps.len(),
         sync(h, cfg, l, a, r.at(i), z, x),
+        rulings(h, cfg, l, a.push(y) + run_acts(r, addrs, i, v)),
         mid(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v), z, x),
         lately(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v)),
         forall|w: int| i <= w < v ==> rx_step((#[trigger] r.steps[w]).act),

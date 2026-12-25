@@ -18,6 +18,7 @@ use crate::master::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::*;
 use crate::theorem::*;
+use crate::ruling::*;
 use crate::home_wait::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
@@ -140,6 +141,7 @@ proof fn lemma_idle_unreset(o: LdRun, n: LdRun)
 #[verifier::opaque]
 pub open spec fn hushed(r: LdRun, i: int) -> bool {
     forall|v: int| i <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Sample) && !(r.steps[v].act is Reset)
+        && !(r.steps[v].act is Acked)
 }
 
 /// What a slot whose connection is open has in its life's acts `a` at time `t`, its client at `x`: one path, and its round trip.
@@ -286,7 +288,7 @@ pub proof fn lemma_heard_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
         assert forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Fed implies g.log[k]->Fed_rand == tls_rand(h, rd) by {
             reveal(log_by);
         }
-        assert forall|v: int| o <= v < m.steps.len() implies !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Sample) by {
+        assert forall|v: int| o <= v < m.steps.len() implies !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Sample) && !(r.steps[v].act is Acked) by {
             reveal(calm);
             assert(r.steps[v] == m.steps[v]);
         }
@@ -412,6 +414,7 @@ pub proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
             reveal(sync);
             assert(frames_in(h, a) =~= Seq::<Fr>::empty());
             lemma_waits_none(h, cfg, l, r.at(0));
+            lemma_rulings_none(h, cfg, l);
         }
         assert(homebody(h, a, x)) by {
             reveal(homebody);
@@ -469,6 +472,7 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         assert(sync(h, cfg, l, a + ys, r.at(i), 0, x)) by {
             reveal(sync);
             lemma_waits_add(h, cfg, l, a, ys, r.at(i));
+            lemma_rulings_add(h, cfg, l, a, ys);
         }
         assert((a + ys).drop_last() =~= a);
         assert(hushed(r, i)) by {
@@ -595,6 +599,7 @@ pub proof fn lemma_tick_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, 
     assert(b[0] == a[0]);
     reveal(sync);
     lemma_waits_add(h, cfg, l, a, ys, r.now_state());
+    lemma_rulings_add(h, cfg, l, a, ys);
 }
 
 } // verus!

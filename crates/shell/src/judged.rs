@@ -67,7 +67,7 @@ pub open spec fn counts(x: Act, k: PacketKind, pn: u64) -> bool {
     x matches Act::Counted { k: k2, pn: n, .. } && k2 == k && n == pn
 }
 
-proof fn lemma_one_more(a: Seq<Act>, x: Act)
+pub proof fn lemma_one_more(a: Seq<Act>, x: Act)
     ensures
         forall|k: PacketKind, pn: u64| #[trigger] decided(a.push(x), k, pn) == (decided(a, k, pn) || decides(x, k, pn)),
         forall|k: PacketKind, pn: u64| #[trigger] is_counted(a.push(x), k, pn) == (is_counted(a, k, pn) || counts(x, k, pn)),
@@ -130,7 +130,7 @@ pub open spec fn idle_act(x: Act) -> bool {
 }
 
 /// The step's acts are the verdicts on what it detects, or the packet that the controller takes with nothing else of that kind.
-proof fn lemma_step_is(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>)
+pub proof fn lemma_step_is(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>)
     requires
         picks(act) matches Some((k, x, y)) ==> 0 <= x <= y <= a.fl[sp(k)].len(),
     ensures
@@ -168,7 +168,7 @@ proof fn lemma_step_is(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Ad
     }
 }
 
-proof fn lemma_persist_idle(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+pub proof fn lemma_persist_idle(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
     ensures
         forall|x: int| 0 <= x < persist_acts(v, b, mad, addrs, n).len() ==> idle_act(#[trigger] persist_acts(v, b, mad, addrs, n)[x]),
     decreases n,
