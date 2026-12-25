@@ -25,6 +25,9 @@ use tls::hs_exec::EV_CAP;
 use tls::server::*;
 #[cfg(verus_keep_ghost)]
 use tls::tp_held::*;
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use crate::api_spec::mem_ask::*;
 
 verus! {
 
@@ -161,6 +164,7 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
             q.fed() == t@,
             q.total() == n,
             old(b).n() - final(b).n() <= c_tp_new() + x_tp_feed(d),
+            sized() ==> final(b).asked() <= old(b).asked() + a_tp(d),
     {
         let mut q = match p {
             Some(q) => q,
@@ -180,6 +184,9 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
             ;
         }
         q.feed(rest, Tracked(b));
+        proof {
+            quic::tp_exec::TpParser::lemma_wf(&q);
+        }
         q
     }
 
@@ -195,6 +202,7 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
                 None => forall|i: int| 0 <= i < ev@.len() ==> !((#[trigger] tls_events(ev@)[i]) is PeerParams),
             },
             old(b).n() - final(b).n() <= 0x20,
+            final(b).asked() <= old(b).asked(),
     {
         tick(Tracked(b), 0x20);
         let mut i: usize = 0;
@@ -202,6 +210,7 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
             invariant
                 ev.wf(),
                 old(b).n() - b.n() <= 0x20,
+                b.asked() <= old(b).asked(),
                 i <= ev@.len(),
                 forall|j: int| 0 <= j < i ==> !((#[trigger] tls_events(ev@)[j]) is PeerParams),
             decreases ev@.len() - i,
@@ -242,6 +251,7 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
                 <= tls::send_bound::send_pot(old(self).view().hs.phase),
             final(self).ready(tls_events(r.1@)),
             old(b).n() - final(b).n() <= x_tls_tp(data@.len()),
+            sized() ==> final(b).asked() <= old(b).asked() + a_tls(data@.len() as nat),
     {
         hide(spec_on_crypto);
         hide(hs_held);
@@ -304,6 +314,7 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
             old(b).n() >= c_tls_drop() + 2 * c_tp_end(),
         ensures
             old(b).n() - final(b).n() <= c_tls_drop() + 2 * c_tp_end(),
+            final(b).asked() <= old(b).asked(),
     {
         let TlsTp { tls, p, got: _ } = self;
         tls.drop_empty(Tracked(b));

@@ -517,6 +517,7 @@ pub(super) fn tbl_get_b<'a, V>(t: &'a Tree<V>, k: u64, Tracked(bud): Tracked<&mu
         old(bud).n() >= c_get() * (ht(*t) + 1) + 1,
     ensures
         forall|z: nat| z >= byteq::avl::node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
+        final(bud).asked() <= old(bud).asked(),
         (r is Some) == tv(*t).contains_key(k),
         r matches Some(v) ==> *v == tv(*t)[k],
         old(bud).n() - final(bud).n() <= c_get() * (ht(*t) + 1) + 1,
@@ -559,6 +560,29 @@ pub(super) fn tbl_get_b<'a, V>(t: &'a Tree<V>, k: u64, Tracked(bud): Tracked<&mu
     }
 }
 
+/// A table's node, at most (rustc checks it at the end of mod.rs).
+pub open spec fn tbl_node() -> nat {
+    40
+}
+
+/// Putting an entry into a table asks for its node; taking one out and joining the two parts ask for nothing.
+pub open spec fn m_put() -> nat {
+    tbl_node()
+}
+
+/// One entry taken out and put back in a new box, or dropped.
+pub open spec fn m_put_box() -> nat {
+    m_put() + REQ_BOX_BYTES as nat
+}
+
+/// `m_put_box()`'s value.
+pub(super) proof fn lemma_m_put_box()
+    ensures
+        m_put_box() == 824,
+{
+    assert(m_put_box() == 824) by (compute_only);
+}
+
 /// Takes request stream `id`'s entry, if any, out of the table: the entries below it, the entry, and the entries above
 /// it (`split`, then `pop_min` of the upper part when its first key is `id`).
 // The popped key `k2` is read only by the proof.
@@ -569,6 +593,7 @@ pub(super) fn req_take_w_b(t: Tree<Box<ReqEntry>>, id: u64, Tracked(bud): Tracke
         tbl(t, 0),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         tbl(r.0, 0),
         tbl(r.2, 0),
         keys_lt(r.0, id),
@@ -634,6 +659,7 @@ pub(super) fn req_put_w_b(lo: Tree<Box<ReqEntry>>, e: Box<ReqEntry>, hi: Tree<Bo
         ht(hi) <= h,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + m_put(),
         tbl(r, 0),
         tv(r) == tv(lo).union_prefer_right(tv(hi)).insert(e.id, e),
         seq(r).len() == seq(lo).len() + seq(hi).len() + 1,
@@ -665,6 +691,7 @@ pub(super) fn uni_take_w_b(t: Tree<Box<UniEntry>>, id: u64, Tracked(bud): Tracke
         tbl(t, 2),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         tbl(r.0, 2),
         tbl(r.2, 2),
         keys_lt(r.0, id),
@@ -730,6 +757,7 @@ pub(super) fn uni_put_w_b(lo: Tree<Box<UniEntry>>, e: Box<UniEntry>, hi: Tree<Bo
         ht(hi) <= h,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + m_put(),
         tbl(r, 2),
         tv(r) == tv(lo).union_prefer_right(tv(hi)).insert(e.id, e),
         seq(r).len() == seq(lo).len() + seq(hi).len() + 1,
@@ -764,6 +792,7 @@ pub(super) fn tbl_join_b<V>(lo: Tree<V>, hi: Tree<V>, Ghost(k): Ghost<u64>, Ghos
         ht(lo) <= h,
         ht(hi) <= h,
     ensures
+        final(bud).asked() <= old(bud).asked(),
         forall|z: nat| z >= byteq::avl::node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         tbl(res, r),
         tv(res) == tv(lo).union_prefer_right(tv(hi)),

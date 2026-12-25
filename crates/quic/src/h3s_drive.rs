@@ -8,6 +8,8 @@
 //! - Its cost does not depend on the state's size (`x_pump_core`): `on_datagram` and `on_timeout` run it after a
 //!   connection call that may grow the connection, within the share stated at the old size.
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 
 use crate::api::conn::ConnApi;
@@ -181,6 +183,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
         !old(g).started,
         old(b).n() >= x_start(),
     ensures
+        sized() && C::capped() ==> final(b).asked() <= old(b).asked() + h3::api_spec::mem_ask::m_h3_start() + m_c_close(0),
         final(g).wf(),
         h3s_talked(old(g).emitted@, old(g).heard@, final(g).emitted@, final(g).heard@),
         pump_kept(final(g).conn.view(), old(g).conn.view()),
@@ -206,6 +209,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
     let ghost e0 = g.emitted@;
     let ghost g0 = g.goaways as nat;
     proof {
+        lemma_asks();
         lemma_conn_cost_values();
         lemma_pump_kept_refl(c0);
         lemma_talked_refl(e0, g.heard@);
@@ -446,6 +450,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).started,
             old(b).n() >= x_held(event_views(old(self).conn.view().streams.events)),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_feed(),
             final(self).wf(),
             final(self).started,
             final(self).conn.view().streams.events.len() == 0,
@@ -501,6 +506,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         tick(Tracked(b), (7 * m + 1) as u64);
         let mut app: CapVec<AppEvent> = CapVec::new(7 * m);
         proof {
+            Budget::ask(b, (7 * m) as nat * byteq::capvec::slot_bytes::<AppEvent>());
+            lemma_app_list((7 * m) as nat);
+            crate::streams::lemma_events_load_eq(rest);
+            lemma_asks_step(rest.len(), m_h3s_event(), 336);
             assert(rest == ev0);
             assert(app@.len() + 7 * rest.len() <= app.cap());
         }
@@ -521,6 +530,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             old(b).n() >= x_pump_core(h3s_pending_events(old(self).view())),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_pump(),
             final(self).wf(),
             r.wf(),
             r@.len() <= crate::h3_server_api::h3s_pump_ev_cap(),
@@ -609,6 +619,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             old(b).n() >= x_h3s_pump(h3s_pending_events(old(self).view()), old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_pump(),
             final(self).wf(),
             r.wf(),
             r@.len() <= crate::h3_server_api::h3s_pump_ev_cap(),
@@ -660,6 +671,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 old(self).mem_len(),
             ),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_datagram(plains_load(plains_view(packets@))),
             final(self).wf(),
             r.wf(),
             r@.len() <= crate::h3_server_api::h3s_pump_ev_cap(),
@@ -741,6 +753,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 old(self).mem_len(),
             ),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_timeout(),
             final(self).wf(),
             r.wf(),
             r@.len() <= crate::h3_server_api::h3s_pump_ev_cap(),

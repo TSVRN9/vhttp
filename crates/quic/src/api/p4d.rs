@@ -75,6 +75,7 @@ pub trait KeyPhaseApi: Sized {
             hp_same(old(self).view().next, nn@),
             old(b).n() >= crate::protect::c_open_pkt(pkt.len() as nat),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_open_pkt(pkt@.len()),
             final(self).wf(),
             ({
                 let s = rfc_open_1rtt(pkt@, o as nat, old(self).view(), largest);
@@ -113,6 +114,7 @@ pub trait KeyPhaseApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == (self.view().sent + 1 < conf_limit()),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -131,6 +133,7 @@ pub trait KeyPhaseApi: Sized {
             old(b).n() >= crate::protect_b::c_protect_pkt() + crate::protect_b::c_protect_byte()
                 * crate::datagram::plaintext_len(p@),
         ensures
+            final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_seal_pkt(crate::datagram::out_packet_len(p@)),
             final(self).wf(),
             final(out).wf(),
             final(out).cap() == old(out).cap(),
@@ -159,6 +162,7 @@ pub trait KeyPhaseApi: Sized {
             hp_same(old(self).view().next, nn@),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             final(self).wf(),
             r == (ku_due(old(self).view()) && may_initiate(old(self).view(), confirmed, acked, now)),
             r ==> final(self).view() == rotated(old(self).view(), nn@, now, pto),
@@ -172,6 +176,7 @@ pub trait KeyPhaseApi: Sized {
             old(self).wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             final(self).wf(),
             final(self).view() == (SpecKeyPhase { failed: old(self).view().failed + n as nat, ..old(self).view() }),
             old(b).n() - final(b).n() <= x_conn(0),
@@ -183,6 +188,7 @@ pub trait KeyPhaseApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == aead_close_due(self.view(), may_initiate(self.view(), confirmed, acked, now)),
             r ==> allowed_aead_limit_err(
                 self.view().failed,
@@ -198,6 +204,7 @@ pub trait KeyPhaseApi: Sized {
             old(self).wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             final(self).wf(),
             kp_timeout_step(old(self).view(), final(self).view(), now),
             old(b).n() - final(b).n() <= x_conn(0),
@@ -235,6 +242,7 @@ pub trait KeyPhaseApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == kp_deadline(self.view()),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -262,6 +270,7 @@ pub trait ConnKpApi: crate::api::conn::ConnApi {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_sent(PacketKind::OneRtt).largest_acked,
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -272,6 +281,7 @@ pub trait ConnKpApi: crate::api::conn::ConnApi {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_pto_spec(),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -297,6 +307,7 @@ pub trait H3sKpApi: H3ServerApi {
         requires
             old(b).n() >= x_h3s_accept(d@.len() as nat) + crate::protect::x_open_datagram(d@.len() as nat),
         ensures
+            crate::api_spec::mem_ask::sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_h3s_accept(d@.len()),
             r matches Some((s, n)) ==> s.wf() && h3s_fresh(s.view()) && accept_datagram_step(
                 d@,
                 path,
@@ -337,6 +348,7 @@ pub trait H3sKpApi: H3ServerApi {
                 d@.len() as nat,
             ),
         ensures
+            crate::api_spec::mem_ask::sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_h3s_receive(d@.len()),
             final(self).wf(),
             opt_kp_wf(*final(kp)),
             h3s_step_receive_kp(
@@ -379,6 +391,7 @@ pub trait H3sKpApi: H3ServerApi {
                 d@.len() as nat,
             ),
         ensures
+            crate::api_spec::mem_ask::sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_h3s_receive(d@.len()),
             final(self).wf(),
             opt_kp_wf(*final(kp)),
             h3s_step_refeed_kp(
@@ -417,6 +430,7 @@ pub trait H3sKpApi: H3ServerApi {
             old(b).n() >= crate::protect_b::x_protect_datagram(d@) + crate::protect_b::c_protect_pkt()
                 * d@.packets.len(),
         ensures
+            final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_seal(d@.packets.len(), crate::datagram::out_datagram_len(d@)),
             final(out).wf(),
             final(out).cap() == old(out).cap(),
             final(out)@ == old(out)@ + rfc_protect_datagram_kp(d@, keys.deep_view(), opt_kp_view(*old(kp))).0,
@@ -434,6 +448,7 @@ pub trait H3sKpApi: H3ServerApi {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == (
                 self.view().conn.v_live(PacketKind::OneRtt),
                 self.view().conn.v_sent(PacketKind::OneRtt).largest_acked,

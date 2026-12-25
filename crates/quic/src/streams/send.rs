@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::avl;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api::conn::allowed_stream_write_err;
 
@@ -127,6 +129,7 @@ impl Streams {
         ensures
             r as int == self.send_room_spec(id),
             old(bud).n() - final(bud).n() <= c_find() + c_swap(),
+            final(bud).asked() <= old(bud).asked(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         proof {
@@ -428,6 +431,7 @@ impl Streams {
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= c_find() + 2 * c_swap(),
+            final(bud).asked() <= old(bud).asked() + 6 * avl::node_bytes::<()>(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -441,6 +445,7 @@ impl Streams {
             let mut e = Entry { id: id, recv: None, send: None, queued: false, released: false };
             self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
             if let Some(mut p) = e.send.take() {
+                proof { Budget::ask(bud, 0); }
                 p.flush();
                 e.send = Some(p);
             }
@@ -623,6 +628,7 @@ impl Streams {
             // is `id`'s, by our FIN (RFC 9000 §3.1).
             peer_app(*old(self), *final(self), if fin && r is Ok { Some(id) } else { None }, None, if r is Ok { Some((id, data@)) } else { None }),
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + 4 * c_swap(),
+            final(bud).asked() <= old(bud).asked() + 2 * write_cap(*old(self), id) + entry_node() + 6 * avl::node_bytes::<()>(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         proof {
@@ -709,6 +715,7 @@ impl Streams {
                 &&& final(self).td_weight() == old(self).td_weight()
                 &&& final(self).rx_backlog() == old(self).rx_backlog()
             }),
+            final(bud).asked() <= old(bud).asked() + 2 * write_cap(*old(self), k) + 6 * avl::node_bytes::<()>(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -804,6 +811,7 @@ impl Streams {
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
             final(self).rx_backlog() == old(self).rx_backlog(),
+            final(bud).asked() <= old(bud).asked() + 2 * write_cap(*old(self), id) + entry_node() + 3 * avl::node_bytes::<()>(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -879,6 +887,7 @@ impl Streams {
             // is `id`'s, by our reset (RFC 9000 §3.1).
             peer_app(*old(self), *final(self), None, Some(id), None),
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
+            final(bud).asked() <= old(bud).asked() + 6 * avl::node_bytes::<()>(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;

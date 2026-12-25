@@ -6,6 +6,8 @@ index 0cc046312..3236d2d17 100644
          }
          if let Err(c) = r {
              let ghost b3 = *self;
+             let ghost a3 = bud.asked();
+             proof { bud.ask(0); }  // no reason phrase, so no byte
 -            self.close_internal(c);
 +            self.close_internal(crate::codes::INTERNAL_ERROR);
              proof {

@@ -141,12 +141,14 @@ impl EvictedCids {
             self.wf(),
             old(bud).n() >= EVICT_GONE_CAP as nat,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= EVICT_GONE_CAP as nat,
             r == self.gone_spec(s),
     {
         let mut i: usize = 0;
         while i < self.gone.len()
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.gone.wf(),
                 self.gone@.len() <= EVICT_GONE_CAP,
                 old(bud).n() >= EVICT_GONE_CAP as nat,
@@ -174,6 +176,7 @@ impl EvictedCids {
             old(self).room_spec(),
             s <= VARINT_MAX,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_retire(),
             final(self).wf(),
             final(self).pending_spec() == old(self).pending_spec().push(s),
@@ -190,6 +193,7 @@ impl EvictedCids {
         let mut i: usize = 0;
         while i < n
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.pending == old(self).pending,
                 self.unacked == old(self).unacked,
                 self.gone.wf() && self.gone.cap() == EVICT_GONE_CAP,
@@ -255,6 +259,7 @@ impl EvictedCids {
             old(self).wf(),
             old(bud).n() >= c_retire(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_retire(),
             final(self).wf(),
             final(self).pending_spec() == old(self).pending_spec(),
@@ -270,6 +275,7 @@ impl EvictedCids {
         let mut i: usize = 0;
         while i < n
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.pending == old(self).pending,
                 self.unacked == old(self).unacked,
                 self.gone.wf() && self.gone.cap() == EVICT_GONE_CAP,
@@ -339,6 +345,7 @@ impl EvictedCids {
             old(self).wf(),
             old(bud).n() >= c_settle(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_settle(),
             final(self).wf(),
             !old(self).unacked_spec().contains(s) ==> *final(self) == *old(self),

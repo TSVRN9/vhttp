@@ -5,7 +5,7 @@
     master(h, cfg, ls, r) = params_ok(cfg) && key_drawn(h, cfg) && accounts(h, cfg, ls) && mem_bounded(r) && cost_ok(h, r)
 
 `h` is the history (every datagram in and out, every clock read, every random draw), `cfg` the configuration, `r` the
-server's own measurements (bytes held, steps per turn). `ls` is a list of connections, each with the acts of its life in
+server's own measurements (bytes held, steps and bytes asked for per turn). `ls` is a list of connections, each with the acts of its life in
 order. `Server` keeps it as a ghost and a turn only adds to it (`goes_on`, MC-8). The list is a witness. It claims nothing:
 `accounts` checks every act against the history's bytes with the RFCs' spec fns, and checks that every datagram in the
 history is accounted for.
@@ -107,6 +107,7 @@ not), **missing**.
 | T1 one clock | `one_clock` | | | cl-live | proved (`Server::boot` and `turn` ensure it) |
 | T2 one use of each random draw | `key_drawn`, `was_drawn`, `fresh_ok`, `rand_apart`, `ids_apart` | | shell: `unit_turn` (every unit draws on its own turn's `Rand`) is proved over the run; `drawn.rs`: every connection ID in what the lives sent was drawn before it (`ids_fresh`, `accounted`; `packet_drawn`, `draws_spec` in quic). A turn's one draw has two pools, the due timer's and the work's, and no two units take the same part (`draws_once`). `challenged.rs`, `issued.rs`: every path challenge and every connection ID a NEW_CONNECTION_ID frame carries has a draw of its own, across all lives (`chals`, `ids`). Its reset token is no draw: it is the MAC of the ID under the static key (`tokens_ok`; over the views, `tokens_sent`). The first draw gives both keys, 32 bytes for the Retry tokens and 16 for the reset tokens, from parts that do not overlap (`key_drawn`), ensured by `boot` and `turn`; that no other use takes those bytes is not. Over the lives, the token of each connection ID issued is the key's (`lemma_keyed`, outs.rs). `rand_apart` holds of every two of the server's own lives, the draws given to TLS too (`draws_apart` in `accounts_proved`; fed_once.rs). Left: `ids_apart`, which needs of quic what B11 does | cl-live, cl-lift | partial |
 | F memory | `mem_bounded` | | shell: `mem_len` as the sum over the slots | membound | proved (`Server::boot` and `turn` ensure it); membound lowers the numbers; how many slots clients that have proved nothing hold is `shell::share::share_ok`, in `server_ok_run`; what a turn allocates and frees is in no clause (mem-turn-peak) |
+| F peak | `peak_ok` (not in `master` yet) | | shell: `peak.rs`, each turn's `Budget::asked`, kept for all turns in `Res.asked` | cl-m7 | open: `Server` ensures it under `Units::capped()`, false until quictls, the route table and the Retry key prove the caps of their calls (row mem-turn-peak). It will also have the hypothesis `sized()`: the sizes of the types allocated, which rustc checks and Verus cannot |
 | G time | `cost_ok` | | shell: each turn's `last_used`, kept for all turns, at `n_max` | costcid, costtls | proved (`Server::boot` and `turn` ensure it); the constants are too large to say much (MC-7) |
 | H witness, and one bad history per clause | | | master.rs | cl-live | missing |
 
@@ -330,8 +331,8 @@ Open:
   client that sends one ID too many in between is not closed. To be closed in quic, by counting it until then.
 
 Interfaces settled: `ls` is built in crates/shell/src/lives.rs, a relation over `server_ok_run`'s states (cl-live). Received packets
-come from one log in quic, `rx_log` (cl-closes, cl-duvetquic). `Res` gains `peak`, bounded by `TURN_MEM` (cl-membound); how many
-allocations it meters at first is the coordinator's to rule.
+come from one log in quic, `rx_log` (cl-closes, cl-duvetquic). `Res.asked` has the bytes each turn asked for,
+bounded by `TURN_MEM` (cl-m7).
 
 What phase-cl-tlsland supplies, on this branch: `QuicServerApi::lemma_wf` ensures `rfc8446_server`, `v_tls_fed`, `v_tls_sent`,
 `tp_told`, `v_tls_failed`, `v_keys_dropped`, `v_keys_ordered`, `v_keys_tls` and, while open, `v_tls_going` of every connection at

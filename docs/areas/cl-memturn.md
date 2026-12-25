@@ -8,7 +8,7 @@ apart into slices that each stand alone. Row ids are those of docs/carryovers.ts
 | 1a | quic's lists and rings are made once, at the size that is charged | mem-pushed-len, mem-with-cap | done; what is left of mem-with-cap is below |
 | 1b | What clients that have proved nothing can hold, at every view of the run (`share_ok`) | mem-unproven-share | done |
 | 1c | The certificate names' trie at its proved size; the TLS configuration is left | mem-exact-flag | trie done; the row is open for `ServerConfig`, see Choices |
-| 2a | A meter of the bytes asked of the allocator beside the Budget (`asked`, `owed`): byteq and quic's receive path | mem-turn-peak, mem-ask-sites | done; mem-ask-sites is open: only a script finds a buffer nobody reports |
+| 2a | A meter of the bytes asked of the allocator beside the Budget (`asked`, `owed`): byteq and quic's receive path | mem-turn-peak, mem-ask-sites | done; mem-ask-sites is open: only text checks (a script, and textgate's list of places that allocate) find a buffer nobody reports |
 | 2b | The same clause on every budgeted fn of h3, up to `H3Api` | mem-turn-peak | done |
 | 2c | The rest of quic, then quictls and shell, up to `Server::turn` and `Server::boot` | mem-turn-peak | to do |
 | 3 | Bounds for the per-call costs that have none, and constants that say something | cost-parser-none, cost-turn-constant | not begun: neither can be cut by leaf crate, see below |
@@ -65,7 +65,7 @@ nothing of the bytes leaves them unknown, so nothing can be claimed at the top b
 
 - **No size is trusted.** Verus knows no number for `size_of` of these types, and a `global size_of` would be an axiom. `ask_z()` of each crate is the
   largest of them or 1,024, and `const` assertions, which rustc checks, say that each is within 1,024.
-- **What is not proved**: that each buffer is reported, and at its size. `scripts/ask-sites.sh`, an unproved script, is all that looks for the first, over the text; the second is for review (docs/rca/2026-12-22-ask-not-reported.md).
+- **What is not proved**: that each buffer is reported, and at its size. `scripts/ask-sites.sh`, an unproved script, and textgate's list of the places that allocate (asks.rs) look for the first, over the text; the second is for review (docs/rca/2026-12-22-ask-not-reported.md).
 
 ## What slice 3 turned out to be
 
@@ -78,8 +78,9 @@ Read on 2026-12-24 against phase-cl-costmaster (d0ea5c6d2):
 - **Its leaf crates hold something else**: every buffer's free is charged, by a `CapVec` that no longer frees its elements when dropped. A caller that is not
   changed with it leaks, so byteq cannot land without the crates above.
 
-And slice 2 needs it: at `ask_z` bytes for each of today's 1.4e17 units the peak of a turn would be a number without meaning. The clauses of 2a and 2b hold
-whatever the constant is.
+Slice 2 does not need it. This said that it does, because at `ask_z` bytes for each of today's 1.4e17 units the peak of a turn is a number without
+meaning; but the peak need not be taken from the units. It is a sum of caps in bytes, one for each call (docs/areas/cl-mem0.md). The clauses of 2a and
+2b hold whatever the constant is.
 
 ## The branch was rewritten once
 

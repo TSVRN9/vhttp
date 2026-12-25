@@ -1438,6 +1438,7 @@ impl Connection {
             old(bud).n() >= crate::cid::c_pc_walk(),
             old(self).wf(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             // The frame (G2).
             Connection::moved_paths(*old(self), *final(self)),
@@ -1524,6 +1525,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.last_validated_spec() == Some(v),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             // The frame (G2).
             Connection::moved_paths(*old(self), *final(self)),
@@ -1654,6 +1656,7 @@ impl Connection {
             old(bud).n() >= crate::cid::c_pc_walk(),
             old(self).wf(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             Connection::n9_kept(*old(self), *final(self)),
             // The frame (G2).
@@ -1801,6 +1804,7 @@ fn rs_lost_step(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(e): 
         delay == crate::api::recovery::loss_delay_spec(old(r).view().rtt[e.active]),
         old(bud).n() >= crate::sent_store::c_st_lost() + crate::api::cost::x_rec(0),
     ensures
+        final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<crate::sent::SentRecord>(),
         final(r).wf(),
         ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e, t }),
         crate::recovery::spaces::epochs_kept(old(r).view(), final(r).view()),
@@ -1904,6 +1908,7 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
         delay == crate::api::recovery::loss_delay_spec(old(r).view().rtt[e.active]),
         old(bud).n() >= c_rs_loss(),
     ensures
+        final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<crate::sent::SentRecord>(),
         final(r).wf(),
         // Every packet it declares lost is one §6.1 declares lost, by the active path's time threshold.
         ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e, t }),
@@ -2089,6 +2094,7 @@ fn rs_loss_all(r: &mut RecSpaces, t: u64, delay: u64, Ghost(e): Ghost<LdEnv>, Tr
         delay == crate::api::recovery::loss_delay_spec(old(r).view().rtt[e.active]),
         old(bud).n() >= 3 * c_rs_loss(),
     ensures
+        final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<crate::sent::SentRecord>(),
         final(r).wf(),
         // Every packet it declares lost is one §6.1 declares lost, by the active path's time threshold.
         ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e, t }),
@@ -2135,6 +2141,7 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
         old(r).view().rtt.contains_key(a),
         old(bud).n() >= crate::api::cost::x_rec(0),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         final(r).wf(),
         ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e: ld_env_of(li, lh, lo, blocked, a, mad), t }),
         crate::recovery::spaces::epochs_kept(old(r).view(), final(r).view()),
@@ -2212,6 +2219,7 @@ fn rs_timeout_r(
         old(r).view().rtt.contains_key(a),
         old(bud).n() >= c_rs_timeout(),
     ensures
+        final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<crate::sent::SentRecord>(),
         final(r).wf(),
         ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e: ld_env_of(li, lh, lo, blocked, a, mad), t }),
         crate::recovery::spaces::epochs_kept(old(r).view(), final(r).view()),
@@ -2265,6 +2273,7 @@ impl Connection {
             old(self).lc.phase_spec() is Open,
             old(bud).n() >= c_timeout_rs(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<crate::sent::SentRecord>(),
             final(self).wf(),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
             Connection::rs_kept(*old(self), *final(self)),
@@ -2316,6 +2325,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_timeout(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * crate::avl::node_bytes::<crate::sent::SentRecord>() + 32 + 2 * crate::ask::m_cid(),
             Self::on_timeout_ensures(*old(self), *final(self), now, rand),
             old(bud).n() - final(bud).n() <= c_timeout(),
             Connection::rs_kept(*old(self), *final(self)),
@@ -2352,6 +2362,7 @@ impl Connection {
             old(self).lc.phase_spec() is Open,
             old(bud).n() >= c_timeout_rs(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<crate::sent::SentRecord>(),
             // The frame (G2): on the budgeted chain only `rs` moves.
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
             final(self).wf(),
@@ -2391,6 +2402,7 @@ impl Connection {
             pto0 == s2.pto_spec(),
             forall|q: PathId| #[trigger] old(self).paths.has(q) && timed(old(self).paths.path(q)) ==> t < expiry(old(self).paths.path(q), pto0),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<crate::sent::SentRecord>() + 32,
             Connection::moved_open(*old(self), *final(self)),
             final(self).now == old(self).now,
             final(self).lc == old(self).lc,
@@ -2485,6 +2497,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             // An ended connection stays so, with no more left to free (RFC 9000 §10.2).
             Connection::ended_less(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
@@ -2576,6 +2589,7 @@ impl Connection {
             // A timer is due (or the connection is ending).
             old(self).lc.phase_spec() is Open ==> !old(self).timers_later(if now > old(self).now_spec() { now } else { old(self).now_spec() }),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<crate::sent::SentRecord>() + 32 + 2 * m_cid(),
             // An ended connection stays so, with no more left to free (RFC 9000 §10.2).
             Connection::ended_less(*old(self), *final(self)),
             // The frame (G2).
@@ -2637,6 +2651,7 @@ impl Connection {
             old(self).lc.phase_spec() is Open,
             old(self).timers_later(if now > old(self).now_spec() { now } else { old(self).now_spec() }),
         ensures
+            final(bud).asked() <= old(bud).asked() + 32,
             old(bud).n() - final(bud).n() <= c_issue_cids(),
             // The frame (G2).
             Connection::moved_timeout(*old(self), *final(self)),
@@ -2697,6 +2712,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_timeout(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * crate::avl::node_bytes::<crate::sent::SentRecord>() + 32 + 2 * crate::ask::m_cid(),
             // An ended connection stays so, with no more left to free (RFC 9000 §10.2).
             Connection::ended_less(*old(self), *final(self)),
             // The frame (G2).

@@ -18,6 +18,43 @@ pub const RANGE_BYTES: usize = 16;
 /// A registered reset token's slot.
 pub const TOKEN_BYTES: usize = 16;
 
+/// A new `RecvPns`: its `RANGE_SLOTS` = 33 ranges.
+pub open spec fn m_pns() -> nat {
+    crate::ack_track::RANGE_SLOTS as nat * RANGE_BYTES as nat
+}
+
+/// A new `LocalCids`: the active IDs, those ever issued, the queue of the pending. Here and below rustc checks each size where
+/// `mem_len` charges it.
+pub open spec fn m_local_cids() -> nat {
+    4 * crate::cid::LOCAL_ENTRY_BYTES as nat + 16 * crate::cid::EVER_ENTRY_BYTES as nat + 17 * crate::mem::U64_SLOT_BYTES as nat
+}
+
+/// A new `PeerCids`: the active IDs and the copy of the first, the owed and the unacknowledged retirements, and the evicted.
+pub open spec fn m_peer_cids() -> nat {
+    8 * crate::cid::PEER_ENTRY_BYTES as nat + crate::ask::m_cid() + (17 + 16) * crate::mem::U64_SLOT_BYTES as nat
+        + 16 * RANGE_BYTES as nat + (9 + 8) * crate::mem::U64_SLOT_BYTES as nat
+}
+
+/// A new `Paths`: its slots and the first path.
+pub open spec fn m_paths() -> nat {
+    4 * crate::path::PATH_BYTES as nat + crate::ask::m_new_path()
+}
+
+/// The lists of the updates and of the events that a connection's calls return.
+pub open spec fn m_updates() -> nat {
+    super::log::CID_UPDATES_CAP as nat * crate::api::cost::CID_UPDATE_BYTES as nat
+}
+
+pub open spec fn m_events() -> nat {
+    crate::streams::EV_CAP as nat * crate::api::cost::STREAM_EVENT_BYTES as nat
+}
+
+/// A new connection but for its recovery (`rec_new_ask`). The IDs copied besides those above: `from_first` 2, `fill_local_tp` 3,
+/// the path's, two updates.
+pub open spec fn m_conn_new() -> nat {
+    8 * crate::ask::m_cid() + m_local_cids() + m_peer_cids() + m_paths() + 3 * m_pns() + 8 * TOKEN_BYTES as nat + m_updates() + m_events()
+}
+
 /// A CID update's payload buffer.
 pub open spec fn cid_upd_heap(u: CidUpdate) -> nat {
     match u {

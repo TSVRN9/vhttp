@@ -9,6 +9,8 @@
 //! (`t` empty) is what each call reports.
 #[cfg(verus_keep_ghost)]
 use crate::ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 use byteq::budget::{tick, Budget};
@@ -324,6 +326,7 @@ impl UniTok {
             old(bud).n() >= c_uni_drop(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() == c_uni_drop(),
     {
         tick(Tracked(bud), 2 + 512);
@@ -887,6 +890,17 @@ spec fn small(s: UniTok) -> bool {
     &&& s.buf.cap() == UNI_TOK_CAP
     &&& s.sets.wf()
     &&& s.sets.used() <= MAX_SETTINGS_FRAME
+}
+
+/// The token queue asks for the same bytes in every state.
+proof fn lemma_buf_same(a: UniTok, b: UniTok)
+    ensures
+        small(a) && small(b) ==> a.buf.requested() == b.buf.requested(),
+{
+    if small(a) && small(b) {
+        a.buf.lemma_wf();
+        b.buf.lemma_wf();
+    }
 }
 
 proof fn lemma_live_small(s: UniTok)
@@ -1835,6 +1849,7 @@ impl UniTok {
             old(events)@.len() + data@.len() / 2 + 1 <= old(events).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             r matches Err(e) ==> allowed_uni_err(final(self).all(), fin, final(self).seen_before(), e),
             fed(*old(self), *final(self), data@, fin, *old(seen), *final(seen), *old(events), *final(events), r, 0),
             final(self).mem_ok(),
@@ -1858,6 +1873,7 @@ impl UniTok {
         proof {
             lemma_wf_unfold(s0);
             lemma_live_small(s0);
+            s0.buf.lemma_wf();
         }
         if let UniKind::Ignored = self.kind {
             self.all = Ghost(s0.all@ + data@);
@@ -1886,6 +1902,7 @@ impl UniTok {
                     tick(Tracked(bud), 1);
                     proof {
                         lemma_fed_det_err(s0, *self, data@, fin, seen0, *seen, e0, e, clamp(w));
+                        lemma_buf_same(s0, *self);
                         lemma_fed_free(s0, *self, data@, fin, seen0, *seen, e0, *events, Err(e), (clamp(w) + 1) as nat);
                     }
                     return Err(e);
@@ -1896,6 +1913,7 @@ impl UniTok {
                     tick(Tracked(bud), 1);
                     proof {
                         lemma_fed_det_none(s0, s1, *self, data@, fin, seen0, *seen, e0, clamp(w));
+                        lemma_buf_same(s0, *self);
                         lemma_fed_free(s0, *self, data@, fin, seen0, *seen, e0, *events, Ok(()), (clamp(w) + 1) as nat);
                     }
                     return Ok(());
@@ -1927,6 +1945,7 @@ impl UniTok {
         }
         proof {
             lemma_fed_consume(s0, sm, sc, *self, data@, i as nat, rest@, fin, seen0, seen1, e0, *events, r, clamp(wd), clamp(wc));
+            lemma_buf_same(s0, *self);
             lemma_fed_free(s0, *self, data@, fin, seen0, seen1, e0, *events, r, (clamp(wd) + clamp(wc) + 1) as nat);
         }
         tick(Tracked(bud), 1);
@@ -1945,6 +1964,7 @@ impl UniTok {
             wf_live(*old(self)),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             r matches Err(e) ==> forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e),
             determined(*old(self), *final(self), data@, *old(seen), *final(seen), r, 0),
             final(self).sets == old(self).sets,
@@ -2050,6 +2070,7 @@ impl UniTok {
             old(events)@.len() + seg@.len() / 2 + 1 <= old(events).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).sets.bytes() <= old(bud).asked() + final(self).sets.bytes(),
             r matches Err(e) ==> allowed_uni_err(final(self).all@, fin, final(self).seen0@, e),
             consumed(*old(self), *final(self), seg@, old(events)@, final(events)@, fin, r),
             final(events).wf(),
@@ -2088,6 +2109,8 @@ impl UniTok {
             old(self).kind is QpackEncoder || old(self).kind is QpackDecoder,
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
+            final(self).sets == old(self).sets,
             r matches Err(e) ==> allowed_uni_err(final(self).all@, fin, final(self).seen0@, e),
             final(self).all@ == old(self).all@ + seg@,
             final(self).seen0@ == old(self).seen0@,
@@ -2114,6 +2137,8 @@ impl UniTok {
         while j < seg.len() && self.buf.len() > 0
             invariant
                 owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+                bud.asked() <= old(bud).asked(),
+                self.sets == old(self).sets,
                 j <= seg@.len(),
                 all0 == old(self).all@,
                 self.kind == old(self).kind,
@@ -2281,6 +2306,7 @@ impl UniTok {
             old(events)@.len() < old(events).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             r matches Err(e) ==> forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e),
             byte_ok(*old(self), *final(self), c, old(events)@, final(events)@, r),
             final(events).wf(),
@@ -2377,6 +2403,7 @@ impl UniTok {
             old(events)@.len() < old(events).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             r matches Err(e) ==> forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e),
             byte_ok(s0, *final(self), c, old(events)@, final(events)@, r),
             final(events).wf(),
@@ -2449,6 +2476,7 @@ impl UniTok {
             old(events)@.len() < old(events).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             r matches Err(e) ==> forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e),
             byte_ok(s0, *final(self), c, old(events)@, final(events)@, r),
             final(events).wf(),
@@ -2574,6 +2602,7 @@ impl UniTok {
             old(events)@.len() < old(events).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).sets.bytes() <= old(bud).asked() + final(self).sets.bytes(),
             r matches Err(e) ==> forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e),
             byte_ok(*old(self), *final(self), c, old(events)@, final(events)@, r),
             final(events).wf(),
@@ -2673,6 +2702,7 @@ impl UniTok {
             j < seg@.len(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             same_id(*old(self), *final(self)),
             final(self).emitted@ == old(self).emitted@,
             final(self).buf == old(self).buf,
@@ -2820,6 +2850,7 @@ impl UniTok {
             old(events)@.len() + seg@.len() / 2 + 1 <= old(events).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).sets.bytes() <= old(bud).asked() + final(self).sets.bytes(),
             r matches Err(e) ==> allowed_uni_err(final(self).all@, fin, final(self).seen0@, e),
             consumed(*old(self), *final(self), seg@, old(events)@, final(events)@, fin, r),
             final(events).wf(),
@@ -2852,6 +2883,7 @@ impl UniTok {
         while j < seg.len()
             invariant
                 owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+                sized() ==> bud.asked() + old(self).sets.bytes() <= old(bud).asked() + self.sets.bytes(),
                 s0 == *old(self),
                 j <= seg@.len(),
                 self.kind is Control,
