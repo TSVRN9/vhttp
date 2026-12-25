@@ -445,7 +445,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             // the schedule's view of the backlog ring (`fair`)
             ring_grew(old(self).view().backlog, final(self).view().backlog),
             // the due slot's timers are then later than `now` (or the unit is deferred)
-            now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()) || starved(
+            now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()) || r.0 is None && starved(
                 old(rnd)@,
                 old(self).view().route,
                 None,
@@ -492,8 +492,8 @@ pub trait Units<'a>: Sized + private::Sealed {
     ;
 
     /// One backlog step (`pump_step`, at most `B_PUMP` units of a slot's backlog), then the shell's own calls on that
-    /// slot (its removal once droppable among them); `r.0` is that slot, if it is still there.
-    fn pump(&mut self, now: u64, rnd: &mut Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+    /// slot (its removal once droppable among them); `r.0` is that slot, if it is still there. `ran`: the step was not put off.
+    fn pump(&mut self, now: u64, rnd: &mut Pool, Tracked(b): Tracked<&mut Budget>) -> (res: (UnitOut, bool))
         requires
             old(self).wf(),
             old(self).view().backlog.len() > 0,
@@ -501,22 +501,28 @@ pub trait Units<'a>: Sized + private::Sealed {
         ensures
             final(self).wf(),
             drawn_pool(final(rnd)@, old(rnd)@),
-            unit_ok(old(self).view(), Unit::Pump { now, rnd: rand_of(final(rnd)@) }, r.2@[0]) || unit_ok(
+            unit_ok(old(self).view(), Unit::Pump { now, rnd: rand_of(final(rnd)@) }, res.0.2@[0]) || unit_ok(
                 old(self).view(),
                 Unit::Deferred { pool: old(rnd)@ },
-                r.2@[0],
+                res.0.2@[0],
             ),
-            tail_ok(r, final(self).view()),
-            units_frame(old(self).view(), final(self).view(), Some(r.1@)),
-            unit_frame(old(self).view(), final(self).view(), r.0),
+            tail_ok(res.0, final(self).view()),
+            units_frame(old(self).view(), final(self).view(), Some(res.0.1@)),
+            unit_frame(old(self).view(), final(self).view(), res.0.0),
             // the ring's head was served, unless the unit is deferred
-            r.0 matches Some(c) ==> c == r.1@,
-            head_pumped(old(self).view(), now, rand_of(final(rnd)@), r.1@, r.2@[0]) && ring_popped(old(self).view().backlog, final(self).view().backlog, r.1@)
-                && unit_ok(old(self).view(), Unit::Pump { now, rnd: rand_of(final(rnd)@) }, r.2@[0]) && tail_served(r.1@, r.2@)
-                && pump_less(old(self).view(), final(self).view(), r.1@)
-                || final(self).view() == old(self).view() && r.0 is None && starved(old(rnd)@, old(self).view().route, None)
-                && unit_ok(old(self).view(), Unit::Deferred { pool: old(rnd)@ }, r.2@[0]),
-            timer_left(old(self).view(), now, r, final(self).view()),
+            res.0.0 matches Some(c) ==> c == res.0.1@,
+            if res.1 {
+                &&& head_pumped(old(self).view(), now, rand_of(final(rnd)@), res.0.1@, res.0.2@[0])
+                &&& ring_popped(old(self).view().backlog, final(self).view().backlog, res.0.1@)
+                &&& unit_ok(old(self).view(), Unit::Pump { now, rnd: rand_of(final(rnd)@) }, res.0.2@[0])
+                &&& tail_served(res.0.1@, res.0.2@)
+                &&& pump_less(old(self).view(), final(self).view(), res.0.1@)
+            } else {
+                &&& final(self).view() == old(self).view() && res.0.0 is None
+                &&& starved(old(rnd)@, old(self).view().route, None)
+                &&& unit_ok(old(self).view(), Unit::Deferred { pool: old(rnd)@ }, res.0.2@[0])
+            },
+            timer_left(old(self).view(), now, res.0, final(self).view()),
             cids_drawn(old(self).view().route, final(self).view().route, final(rnd)@, N_RANGES as int),
             old(b).n() - final(b).n() <= x_pump(old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_unit_pump(),
