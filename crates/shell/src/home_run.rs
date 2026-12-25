@@ -251,6 +251,7 @@ pub proof fn lemma_heard_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
         apart_all(pkts(h, a)),
         homebody(h, a, x),
         homebody(h, xs, x),
+        given_too(h, cfg, l, a, s.q.h3s.conn.ld.now_state()),
         tls(h, cfg, l, a) == tls_fold(cfg.chains, l.tp, s.q.log),
         acts_ok(cfg.chains, l.tp, n.q.log),
         ran_ok(n.q.log, n.q.tls),
@@ -423,6 +424,9 @@ pub proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
             assert(frames_in(h, a) =~= Seq::<Fr>::empty());
             lemma_waits_none(h, cfg, l, r.at(0));
             lemma_rulings_none(h, cfg, l, x);
+        }
+        assert(given_too(h, cfg, l, a, r.at(0))) by {
+            reveal(given_too);
         }
         assert(homebody(h, a, x)) by {
             reveal(homebody);

@@ -110,6 +110,9 @@ pub proof fn lemma_life_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     reveal(rulings_kept);
     assert forall|i: int| 0 <= i < l.acts.len() implies #[trigger] ruled_right(h, cfg, l, l.acts, i) by {
         assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
+        if l.acts[i] is Counted {
+            reveal(to_count);
+        }
     }
 }
 

@@ -20,6 +20,10 @@ use quic::api_spec::ld_late::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_gone::{given_up, lemma_gone_range};
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_aloft::{lemma_queued_ok, queued_ok};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_fold::{lemma_queue_step, waiting};
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{first_lost, ld_ok, probe_owed, rfc_lost, sents};
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 use quic::datagram::PathId;
@@ -182,6 +186,73 @@ pub proof fn lemma_rulings_lose(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
     }
 }
 
+/// What the controller takes, of spaces in use.
+pub proof fn lemma_rulings_take(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, ys: Seq<Act>)
+    requires
+        rulings(h, cfg, l, at, a),
+        forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]) && !(ys[i] is Acked) && !(ys[i] is Lost) && (ys[i] matches Act::Counted { k, .. }
+            ==> !discarded(h, cfg, l, a, k)),
+    ensures
+        rulings(h, cfg, l, at, a + ys),
+    decreases ys.len(),
+{
+    if ys.len() == 0 {
+        assert(a + ys =~= a);
+    } else {
+        let zs = ys.drop_last();
+        assert forall|i: int| 0 <= i < zs.len() implies is_rec(#[trigger] zs[i]) && !(zs[i] is Acked) && !(zs[i] is Lost) && (zs[i] matches Act::Counted {
+            k,
+            ..
+        } ==> !discarded(h, cfg, l, a, k)) by {
+            assert(zs[i] == ys[i]);
+        }
+        lemma_rulings_take(h, cfg, l, at, a, zs);
+        let y = ys[ys.len() - 1];
+        assert(is_rec(y));
+        if let Act::Counted { k, .. } = y {
+            lemma_rec_keep(h, cfg, l, a, zs, k);
+            reveal(held);
+        }
+        assert(a + ys =~= (a + zs).push(y));
+        lemma_rulings_push(h, cfg, l, at, a + zs, y);
+    }
+}
+
+/// The packet that waits first is of a space in use.
+pub open spec fn front_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState) -> bool {
+    s.v.backlog.len() > 0 && s.v.backlog[0].gen == s.v.space_gen[s.v.backlog[0].space as int] ==> !discarded(h, cfg, l, a, space_kind(s.v.backlog[0].space))
+}
+
+/// ... as recovery gave up the spaces that the acts discarded, and what waits was sent before.
+#[verifier::spinoff_prover]
+proof fn lemma_front_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, v: int)
+    requires
+        ld_ok(r),
+        0 <= v < r.steps.len(),
+        r.steps[v].act is Pump,
+        r.at(v).v.teardown == 0,
+        given_too(h, cfg, l, a, r.at(v)),
+    ensures
+        front_live(h, cfg, l, a, r.at(v)),
+{
+    let s = r.at(v);
+    if s.v.backlog.len() > 0 {
+        lemma_queued_ok(r, v);
+        quic::api_spec::ld_thm::lemma_at(r, v);
+        quic::api_spec::ld_fate::lemma_fit(r, v);
+        let (t, act) = (r.at(v + 1), r.steps[v].act);
+        lemma_queue_step(s, act, t);
+        let w = waiting(s.v.backlog);
+        let ps = quic::api_spec::ld_fold::takes(s, act);
+        assert(w + quic::api_spec::ld_fold::detects(s, act) =~= w);
+        assert((ps + waiting(t.v.backlog))[0] == ps[0]);
+        assert(w.len() > 0 && w[0].space == s.v.backlog[0].space && w[0].gen == s.v.backlog[0].gen);
+        reveal(queued_ok);
+        assert(sp(space_kind(w[0].space)) == w[0].space);
+        reveal(given_too);
+    }
+}
+
 // =====================================================================================================================
 // The packets in flight, and when they left
 // =====================================================================================================================
@@ -232,6 +303,7 @@ pub open spec fn in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: L
     match act {
         LdAct::Lost { k, now, .. } => now <= time_of(h, a) && aged(h, a, s, k) && (s.fl[sp(k)].len() > 0 ==> !discarded(h, cfg, l, a, k)),
         LdAct::Evicted { k } => s.fl[sp(k)].len() > 0 ==> !discarded(h, cfg, l, a, k),
+        LdAct::Pump { .. } => s.v.teardown == 0 ==> front_live(h, cfg, l, a, s),
         _ => true,
     }
 }
@@ -244,7 +316,7 @@ pub open spec fn timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: Ld
 
 pub proof fn lemma_timely_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int)
     requires
-        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Lost) && !(r.steps[v].act is Evicted),
+        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Lost) && !(r.steps[v].act is Evicted) && !(r.steps[v].act is Pump),
     ensures
         timely(h, cfg, l, a, r, i, j),
 {
@@ -264,6 +336,9 @@ pub proof fn lemma_timely_part(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     assert forall|v: int| i2 <= v < j2 implies in_time(h, cfg, l, a + ys, r.at(v), (#[trigger] r.steps[v]).act) by {
         let (s, act) = (r.at(v), r.steps[v].act);
         assert(in_time(h, cfg, l, a, s, act));
+        if act is Pump && s.v.teardown == 0 && s.v.backlog.len() > 0 && s.v.backlog[0].gen == s.v.space_gen[s.v.backlog[0].space as int] {
+            lemma_rec_keep(h, cfg, l, a, ys, space_kind(s.v.backlog[0].space));
+        }
         if act is Lost || act is Evicted {
             let k = if act is Lost { act->Lost_k } else { act->Evicted_k };
             if s.fl[sp(k)].len() > 0 {
@@ -297,6 +372,10 @@ pub proof fn lemma_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
     let ss = sents(r.steps);
     assert forall|v: int| i <= v < j implies in_time(h, cfg, l, a, r.at(v), (#[trigger] r.steps[v]).act) by {
         let act = r.steps[v].act;
+        if act is Pump && r.at(v).v.teardown == 0 {
+            lemma_given_on(h, cfg, l, a, r, i, v);
+            lemma_front_live(h, cfg, l, a, r, v);
+        }
         if act is Lost || act is Evicted {
             let k = if act is Lost { act->Lost_k } else { act->Evicted_k };
             let fl = r.at(v).fl[sp(k)];

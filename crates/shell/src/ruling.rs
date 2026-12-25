@@ -27,9 +27,15 @@ use quic::payload::PacketKind;
 
 verus! {
 
+/// Space `k` is not discarded.
+#[verifier::opaque]
+pub open spec fn held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
+    !discarded(h, cfg, l, a, k)
+}
+
 /// The act `y` after `a` acknowledges or loses what the last packet opened did; and before it is a packet or a clock's reading, nothing
 /// that the last one decided is left (`over`). Only acts of recovery came since that packet (`fresh`). A loss that it did not decide has
-/// another reason (`late::slack`), by the round trip to `at`.
+/// another reason (`late::slack`), by the round trip to `at`. The controller takes no packet of a space discarded.
 pub open spec fn ruled_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act) -> bool {
     match y {
         Act::Acked { k, pn } => !decided(a, k, pn) ==> fresh(a) && forall|j: int| #[trigger] known(h, a, k, pn, j) ==> fated(h, cfg, l, a, pkts(h, a)[j])
@@ -46,6 +52,7 @@ pub open spec fn ruled_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq
             pn,
         )),
         Act::Tick { .. } | Act::Opened { .. } | Act::Sent { .. } => over(h, cfg, l, a),
+        Act::Counted { k, .. } => held(h, cfg, l, a, k),
         _ => true,
     }
 }
@@ -124,6 +131,7 @@ pub proof fn lemma_rulings_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
         rulings(h, cfg, l, at, a),
         !(y is Opened) && !(y is Acked) && !(y is Sent),
         y matches Act::Lost { k, pn } ==> slack(h, cfg, l, at, a, k, pn),
+        y matches Act::Counted { k, .. } ==> held(h, cfg, l, a, k),
     ensures
         rulings(h, cfg, l, at, a.push(y)),
 {
@@ -156,7 +164,8 @@ pub proof fn lemma_rulings_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
 pub proof fn lemma_rulings_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, ys: Seq<Act>)
     requires
         rulings(h, cfg, l, at, a),
-        forall|i: int| 0 <= i < ys.len() ==> !((#[trigger] ys[i]) is Opened) && !(ys[i] is Acked) && !(ys[i] is Sent) && !(ys[i] is Lost),
+        forall|i: int| 0 <= i < ys.len() ==> !((#[trigger] ys[i]) is Opened) && !(ys[i] is Acked) && !(ys[i] is Sent) && !(ys[i] is Lost)
+            && !(ys[i] is Counted),
     ensures
         rulings(h, cfg, l, at, a + ys),
     decreases ys.len(),
@@ -166,7 +175,7 @@ pub proof fn lemma_rulings_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a
     } else {
         let zs = ys.drop_last();
         assert forall|i: int| 0 <= i < zs.len() implies !((#[trigger] zs[i]) is Opened) && !(zs[i] is Acked) && !(zs[i] is Sent)
-            && !(zs[i] is Lost) by {
+            && !(zs[i] is Lost) && !(zs[i] is Counted) by {
             assert(zs[i] == ys[i]);
         }
         lemma_rulings_add(h, cfg, l, at, a, zs);
@@ -415,6 +424,7 @@ proof fn lemma_ruled_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq
         all_ruled(h, cfg, l, at, a.push(y) + zs),
         doom_at(h, cfg, l, a, y, y->Opened_p.frames.len() as int, s, act),
         picks_in(s, act),
+        !(act is Pump),
         0 <= n <= step_acts(s, act, t, addrs).len(),
     ensures
         all_ruled(h, cfg, l, at, a.push(y) + (zs + step_acts(s, act, t, addrs).take(n))),
@@ -467,6 +477,7 @@ pub proof fn lemma_ruled_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: 
         0 <= i <= j <= r.steps.len(),
         rulings(h, cfg, l, at, a),
         doomed(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, i, j),
+        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Pump),
     ensures
         all_ruled(h, cfg, l, at, a.push(y) + run_acts(r, addrs, i, j)),
     decreases j - i,

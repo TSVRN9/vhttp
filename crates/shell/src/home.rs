@@ -368,13 +368,57 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         assert forall|m: int| 0 <= m < ys.len() implies !((#[trigger] ys[m]) is Lost) by {
             lemma_no_lost(s, act, t, addrs);
         }
-        lemma_rulings_add(h, cfg, l, x, a, ys);
+        assert forall|m: int| 0 <= m < ys.len() implies is_rec(#[trigger] ys[m]) && !(ys[m] is Acked) && !(ys[m] is Lost) && (ys[m] matches Act::Counted {
+            k,
+            ..
+        } ==> !discarded(h, cfg, l, a, k)) by {
+            assert(is_rec(ys[m]));
+            if ys[m] is Counted {
+                lemma_counted_live(h, cfg, l, a, r, i, addrs, m);
+            }
+        }
+        crate::late::lemma_rulings_take(h, cfg, l, x, a, ys);
     }
     if act is Pump && ys.len() > 0 {
         lemma_pump_sync(h, cfg, l, a, s, act, t, addrs, z, x);
     } else {
         assert forall|m: int| 0 <= m < ys.len() implies mute_act(#[trigger] ys[m]) by {}
         lemma_mute_add(h, cfg, l, a, ys, x);
+    }
+}
+
+/// What the controller takes is of a space in use.
+#[verifier::spinoff_prover]
+proof fn lemma_counted_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, addrs: Map<PathId, Addr>, m: int)
+    requires
+        0 <= i < r.steps.len(),
+        timely(h, cfg, l, a, r, i, i + 1),
+        0 <= m < step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs).len(),
+        step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs)[m] is Counted,
+    ensures
+        !discarded(h, cfg, l, a, step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs)[m]->Counted_k),
+{
+    let (s, act, w) = (r.at(i), r.steps[i].act, r.steps[i].to);
+    assert(in_time(h, cfg, l, a, s, act)) by {
+        reveal(timely);
+    }
+    if let LdAct::Pump { mad, .. } = act {
+        let b = s.v.backlog[0];
+        let ps = persist_acts(w.v, b, mad, addrs, b.records.len() as int);
+        lemma_persists_only(w.v, b, mad, addrs, b.records.len() as int);
+        if m > 0 {
+            assert(ps[m - 1] is Persist);
+        }
+    }
+}
+
+proof fn lemma_persists_only(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+    ensures
+        forall|j: int| 0 <= j < persist_acts(v, b, mad, addrs, n).len() ==> (#[trigger] persist_acts(v, b, mad, addrs, n)[j]) is Persist,
+    decreases n,
+{
+    if n > 0 {
+        lemma_persists_only(v, b, mad, addrs, n - 1);
     }
 }
 

@@ -152,6 +152,7 @@ impl Rx {
     #[verifier::opaque]
     pub open spec fn begun(&self) -> bool {
         &&& sync(self.h, self.cfg, self.l, self.b, self.r.at(self.o), self.z(), self.x)
+        &&& given_too(self.h, self.cfg, self.l, self.b, self.r.at(self.o))
         &&& all_judged(self.h, self.b)
         &&& agrees(self.b, self.r, self.o)
         &&& tied(sents(self.r.steps), flights(self.h, self.b), self.addrs)
@@ -698,7 +699,8 @@ proof fn lemma_idle_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>, ys: Seq
         g.cut(k + 1, e),
         ld_idle(d, e),
         sync(g.h, g.cfg, g.l, a, g.r.at(d.steps.len() as int), g.z(), g.x),
-        forall|v: int| 0 <= v < ys.len() ==> mute_act(#[trigger] ys[v]) && !(ys[v] is Acked) && !(ys[v] is Sent) && !(ys[v] is Lost),
+        forall|v: int| 0 <= v < ys.len() ==> mute_act(#[trigger] ys[v]) && !(ys[v] is Acked) && !(ys[v] is Sent) && !(ys[v] is Lost)
+            && !(ys[v] is Counted),
     ensures
         run_acts(g.r, g.addrs, d.steps.len() as int, e.steps.len() as int) == Seq::<Act>::empty(),
         sync(g.h, g.cfg, g.l, a + ys, g.r.at(e.steps.len() as int), g.z(), g.x),
@@ -827,13 +829,15 @@ proof fn lemma_first_timely(g: Rx, e: LdRun)
     }
     lemma_grew_refl(m);
     lemma_steps_kept(m, m, g.r);
-    assert forall|v: int| o <= v < j implies !((#[trigger] s[v]).act is Lost) && !(s[v].act is Evicted) by {
+    let t = time_of(g.h, g.b);
+    assert forall|v: int| o <= v < j implies ((#[trigger] s[v]).act matches LdAct::Lost { now, .. } ==> now <= t) by {
         if v < m.steps.len() {
             reveal(lossless);
             assert(s[v] == m.steps[v]);
         }
     }
-    lemma_timely_none(g.h, g.cfg, g.l, g.b, g.r, o, j);
+    reveal(Rx::begun);
+    lemma_timely(g.h, g.cfg, g.l, g.b, g.r, o, j, flights(g.h, g.b), g.addrs, t);
 }
 
 /// Before the first entry.

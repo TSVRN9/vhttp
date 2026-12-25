@@ -928,6 +928,12 @@ pub open spec fn quits(a: Seq<Act>, i: int) -> bool {
     }
 }
 
+/// Packet `pn` of `k` left, and the congestion controller has yet to take it.
+#[verifier::opaque]
+pub open spec fn to_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
+    find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y)
+}
+
 /// Act `i` of `a`, if it acknowledges a packet, says what the last packet opened does; if it loses one, `lost_ok` allows it, or a probe timeout
 /// expired before and the last packet opened did not acknowledge it; and before a clock is read, a packet opened or a datagram sent all that
 /// the last packet decided is done, unless the connection ends or has ended. `act_ok` asks this and more: rows mm-evict-probes and
@@ -942,6 +948,7 @@ pub open spec fn ruled_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
             k,
             pn,
         ) matches Some(y) && y.counts && outstanding(h, cfg, l, b, y) && fated(h, cfg, l, b, y) != Some(false)),
+        Act::Counted { k, pn, .. } => to_count(h, cfg, l, b, k, pn),
         Act::Tick { .. } | Act::Opened { .. } | Act::Sent { .. } => settled(h, cfg, l, b) || ending(h, cfg, l, b) || quits(a, i),
         _ => true,
     }

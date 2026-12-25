@@ -73,6 +73,9 @@ proof fn lemma_right_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
             Act::Lost { k, pn } => {
                 assert(verdict_ok(h, cfg, l, a.take(i), k, pn, false));
             },
+            Act::Counted { k, pn, .. } => {
+                assert(to_count(h, cfg, l, a.take(i), k, pn));
+            },
             _ => {},
         }
     }
@@ -192,28 +195,53 @@ proof fn lemma_settled_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, b: Se
         lemma_said_rulings(h, cfg, l, f, b, xs, n - 1, x);
         lemma_over_settled(h, cfg, l, f);
         assert(frames_in(h, g) =~= frames_in(h, f));
-        assert(all_settled(h, cfg, l, g)) by {
-            reveal(all_settled);
-            assert forall|m: int| 0 <= m < g.len() && ((#[trigger] g[m]) is Tick || g[m] is Opened || g[m] is Sent) implies settled(h, cfg, l, g.take(m)) by {
-                assert(g.take(m) =~= f.take(m));
-                assert(f.take(f.len() as int) =~= f);
-                if m < f.len() {
-                    assert(g[m] == f[m]);
-                }
-            }
+        lemma_settled_push(h, cfg, l, f, y);
+        lemma_verdicts_push(h, cfg, l, f, y);
+        assert(g =~= f.push(y));
+    }
+}
+
+/// One more, sent when nothing was left to say.
+#[verifier::spinoff_prover]
+proof fn lemma_settled_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, y: Act)
+    requires
+        all_settled(h, cfg, l, f),
+        settled(h, cfg, l, f),
+    ensures
+        all_settled(h, cfg, l, f.push(y)),
+{
+    hide(settled);
+    reveal(all_settled);
+    let g = f.push(y);
+    assert forall|m: int| 0 <= m < g.len() && ((#[trigger] g[m]) is Tick || g[m] is Opened || g[m] is Sent) implies settled(h, cfg, l, g.take(m)) by {
+        assert(g.take(m) =~= f.take(m));
+        assert(f.take(f.len() as int) =~= f);
+        if m < f.len() {
+            assert(g[m] == f[m]);
         }
-        assert(all_verdicts(h, cfg, l, g)) by {
-            reveal(all_verdicts);
-            assert forall|m: int| 0 <= m < g.len() implies match #[trigger] g[m] {
-                Act::Acked { k, pn } => verdict_ok(h, cfg, l, g.take(m), k, pn, true),
-                Act::Lost { k, pn } => verdict_ok(h, cfg, l, g.take(m), k, pn, false),
-                _ => true,
-            } by {
-                if m < f.len() {
-                    assert(g[m] == f[m]);
-                    assert(g.take(m) =~= f.take(m));
-                }
-            }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_verdicts_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, y: Act)
+    requires
+        all_verdicts(h, cfg, l, f),
+        y is Sent,
+    ensures
+        all_verdicts(h, cfg, l, f.push(y)),
+{
+    hide(verdict_ok);
+    reveal(all_verdicts);
+    let g = f.push(y);
+    assert forall|m: int| 0 <= m < g.len() implies match #[trigger] g[m] {
+        Act::Acked { k, pn } => verdict_ok(h, cfg, l, g.take(m), k, pn, true),
+        Act::Lost { k, pn } => verdict_ok(h, cfg, l, g.take(m), k, pn, false),
+        Act::Counted { k, pn, .. } => to_count(h, cfg, l, g.take(m), k, pn),
+        _ => true,
+    } by {
+        if m < f.len() {
+            assert(g[m] == f[m]);
+            assert(g.take(m) =~= f.take(m));
         }
     }
 }

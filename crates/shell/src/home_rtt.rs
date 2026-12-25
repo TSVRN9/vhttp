@@ -232,6 +232,7 @@ proof fn lemma_heard_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSer
         w.who.contains_key(c) && w2.who.contains_key(c),
         w2.ls[w.who[c]].tp == w.ls[w.who[c]].tp,
         homebody(h, w2.ls[w.who[c]].acts, x),
+        given_too(h, cfg, ls[w.who[c]], fs[w.who[c]], old.slots[c].q.h3s.conn.ld.now_state()),
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
         !(u is Transmit),
         home_slot(h, cfg, ls[w.who[c]], old.slots[c], fs[w.who[c]], old.last_now, x),
@@ -312,13 +313,13 @@ proof fn lemma_next_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServ
     assert(lone(s.q, 0) && one_addr(s.addrs, 0, x)) by {
         reveal(home_slot);
     }
+    assert(old.hist.is_prefix_of(h) && w.ls[j].tp == ls[j].tp) by {
+        assert(life_grows(w.ls[j], w2.ls[j]));
+    }
+    lemma_tally_use(h, cfg, ls, old, w, fs, c);
     if hears(old, u, new, c) {
         lemma_hears_on(h, cfg, ls, old, u, new, w, w2, fs, c, x);
     } else {
-        assert(old.hist.is_prefix_of(h) && w.ls[j].tp == ls[j].tp) by {
-            assert(life_grows(w.ls[j], w2.ls[j]));
-        }
-        lemma_tally_use(h, cfg, ls, old, w, fs, c);
         lemma_quiets_on(h, cfg, ls, old, u, new, w, w2, fs, c, x);
     }
 }
@@ -517,6 +518,7 @@ proof fn lemma_hears_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSer
         conn_rec(old.hist, w.ls[w.who[c]].acts, old.slots[c].q.h3s.conn, old.slots[c].addrs, old.last_now),
         home_slot(h, cfg, ls[w.who[c]], old.slots[c], fs[w.who[c]], old.last_now, x),
         lone(old.slots[c].q, 0) && one_addr(old.slots[c].addrs, 0, x),
+        given_too(h, cfg, ls[w.who[c]], fs[w.who[c]], old.slots[c].q.h3s.conn.ld.now_state()),
     ensures
         home_slot(h, cfg, ls[w2.who[c]], new.slots[c], whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.last_now, x),
 {

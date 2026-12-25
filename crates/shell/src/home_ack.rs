@@ -545,7 +545,8 @@ pub proof fn lemma_packet_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         }
     }
     assert forall|v: int| e0.steps.len() <= v < e1.steps.len() implies !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Sample)
-        && !(r.steps[v].act is Reset) && !(r.steps[v].act is Acked) && !(r.steps[v].act is Lost) && !(r.steps[v].act is Evicted) by {
+        && !(r.steps[v].act is Reset) && !(r.steps[v].act is Acked) && !(r.steps[v].act is Lost) && !(r.steps[v].act is Evicted)
+        && !(r.steps[v].act is Pump) by {
         reveal(ld_idle);
         assert(no_frames(e1.steps[v].act));
     }
