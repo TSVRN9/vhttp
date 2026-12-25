@@ -53,7 +53,7 @@ Open: lives of several paths; what the step that closed a connection did to its 
 The induction is `woven.rs`'s: acts are laid down one entry at a time, and after each the acts agree with the state of recovery at the
 step reached. The facts it keeps, one file each: `ruling.rs` (what the last packet decided is said by acts),
 `live_rx.rs` (a packet opened is of a space in use), `late.rs` (a loss that no packet decided was due), and
-`judged.rs::agrees` (what was decided and not counted waits in recovery's queue). Of quic: `api_spec/ld_aloft.rs` (the bytes in flight are
+`decided.rs::agrees` (what was decided and not counted waits in recovery's queue). Of quic: `api_spec/ld_aloft.rs` (the bytes in flight are
 those of the packets sent that the controller has not taken) and `ld_cwnd.rs` (what each step does to a window).
 
 `grows_met` goes another way: the connection's mark (`app_limited`) is set right only as a poll sends nothing. `flushed::polls_end` says
