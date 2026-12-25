@@ -121,6 +121,34 @@ pub proof fn lemma_gone_still(a: SpecQuicServer, b: SpecQuicServer)
     }
 }
 
+/// The calls that hear say it of what they leave.
+pub proof fn lemma_gone_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        gone_told(new),
+{
+    reveal(receive_step);
+}
+
+pub proof fn lemma_gone_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
+    requires
+        pump_step(old, now, r, new, ev, prog),
+    ensures
+        gone_told(new),
+{
+    reveal(pump_step);
+}
+
+pub proof fn lemma_gone_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(q), ev),
+    ensures
+        gone_told(q),
+{
+    reveal(accepted_ok);
+}
+
 proof fn lemma_went_ran(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     requires
         ran(a, b, t),

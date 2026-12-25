@@ -221,7 +221,7 @@ pub proof fn lemma_paired_ack(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now
         ld_acked(o, n, k, a, now, tp),
     ensures
         some_newly(n.steps, o.steps.len() as int, n.steps.len() as int) == some_taken(n.steps, o.steps.len() as int, n.steps.len() as int),
-        forall|v: int| o.steps.len() <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Pto),
+        forall|v: int| o.steps.len() <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Pto) && !(n.steps[v].act is Discard),
 {
     let t = clamped(now, o.now_state().clock);
     let q0 = lemma_told(o, n, k, a, t, tp);
@@ -353,13 +353,13 @@ pub proof fn lemma_paired_cat(s: Seq<LdStep>, i: int, m: int, j: int)
     }
 }
 
-/// What a stretch of heard steps has: no PTO, and a reset of the backoff just when a packet was acknowledged.
+/// What a stretch of heard steps has: no PTO, no end of the 1-RTT space, and a reset of the backoff just when a packet was acknowledged.
 #[verifier::opaque]
 pub open spec fn paired(o: LdRun, n: LdRun) -> bool {
     let (i, j) = (o.steps.len() as int, n.steps.len() as int);
     &&& n.grew(o)
     &&& some_newly(n.steps, i, j) == some_taken(n.steps, i, j)
-    &&& forall|v: int| i <= v < j ==> !((#[trigger] n.steps[v]).act is Pto)
+    &&& forall|v: int| i <= v < j ==> !((#[trigger] n.steps[v]).act is Pto) && n.steps[v].act != (LdAct::Discard { k: PacketKind::OneRtt })
 }
 
 pub proof fn lemma_paired_trans(a: LdRun, b: LdRun, c: LdRun)
@@ -394,7 +394,9 @@ pub proof fn lemma_paired_trans(a: LdRun, b: LdRun, c: LdRun)
         }
     }
     lemma_paired_cat(c.steps, i, m, j);
-    assert forall|v: int| i <= v < j implies !((#[trigger] c.steps[v]).act is Pto) by {
+    assert forall|v: int| i <= v < j implies !((#[trigger] c.steps[v]).act is Pto) && c.steps[v].act != (LdAct::Discard {
+        k: PacketKind::OneRtt,
+    }) by {
         if v < m {
             assert(c.steps[v] == b.steps[v]);
         }
@@ -483,6 +485,101 @@ pub proof fn lemma_paired_frames(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFr
         lemma_paired_idle(b, n);
         lemma_paired_trans(o, a, b);
         lemma_paired_trans(o, b, n);
+    }
+}
+
+// =====================================================================================================================
+// The backoff over a call
+// =====================================================================================================================
+
+/// The Initial or the Handshake space is given up from `s` to `t`.
+pub open spec fn some_early(s: LdState, t: LdState) -> bool {
+    ||| given_up(t, PacketKind::Initial) && !given_up(s, PacketKind::Initial)
+    ||| given_up(t, PacketKind::Handshake) && !given_up(s, PacketKind::Handshake)
+}
+
+proof fn lemma_kept_range(r: LdRun, i: int, j: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+        forall|v: int| i <= v < j ==> (#[trigger] r.steps[v]).act != (LdAct::Discard { k }),
+    ensures
+        given_up(r.at(j), k) == given_up(r.at(i), k),
+    decreases j - i,
+{
+    if i < j {
+        lemma_kept_range(r, i, j - 1, k);
+        lemma_gone_step(r, j - 1, k);
+    }
+}
+
+proof fn lemma_no_ptos(s: Seq<LdStep>, i: int, j: int)
+    requires
+        forall|v: int| i <= v < j ==> !((#[trigger] s[v]).act is Pto),
+    ensures
+        ptos(s, i, j) == 0,
+    decreases j - i,
+{
+    if i < j {
+        lemma_no_ptos(s, i, j - 1);
+    }
+}
+
+/// Over a call that hears.
+pub proof fn lemma_paired_count(o: LdRun, n: LdRun)
+    requires
+        ld_ok(n),
+        paired(o, n),
+    ensures
+        ({
+            let (i, j) = (o.steps.len() as int, n.steps.len() as int);
+            &&& i <= j
+            &&& ptos(n.steps, i, j) == 0
+            &&& n.now_state().v.pto_count == if some_taken(n.steps, i, j) || some_early(o.now_state(), n.now_state()) {
+                0
+            } else {
+                o.now_state().v.pto_count
+            }
+            &&& given_up(n.now_state(), PacketKind::OneRtt) == given_up(o.now_state(), PacketKind::OneRtt)
+        }),
+{
+    reveal(paired);
+    lemma_grew_refl(o);
+    lemma_before(o, o, n);
+    let (i, j) = (o.steps.len() as int, n.steps.len() as int);
+    lemma_no_ptos(n.steps, i, j);
+    lemma_kept_range(n, i, j, PacketKind::OneRtt);
+    lemma_backoff_range(n, i, j);
+    if some_gone(n, i, j) {
+        let k = choose|k: PacketKind| !given_up(n.at(i), k) && #[trigger] given_up(n.at(j), k);
+        assert(!(k is OneRtt));
+    }
+    assert(some_early(o.now_state(), n.now_state()) ==> some_gone(n, i, j));
+}
+
+/// Over any other.
+pub proof fn lemma_calm_count(o: LdRun, n: LdRun)
+    requires
+        ld_ok(n),
+        super::ld_path::calm(o, n),
+        o.now_state().v.pto_count <= MAX_PTO_SHIFT,
+    ensures
+        ({
+            let (i, j) = (o.steps.len() as int, n.steps.len() as int);
+            let c = o.now_state().v.pto_count + ptos(n.steps, i, j);
+            &&& i <= j
+            &&& !some_taken(n.steps, i, j)
+            &&& n.now_state().v.pto_count == if c < MAX_PTO_SHIFT { c } else { MAX_PTO_SHIFT as int }
+            &&& forall|k: PacketKind| #[trigger] given_up(n.now_state(), k) == given_up(o.now_state(), k)
+        }),
+{
+    reveal(super::ld_path::calm);
+    lemma_grew_refl(o);
+    lemma_before(o, o, n);
+    let (i, j) = (o.steps.len() as int, n.steps.len() as int);
+    lemma_backoff_calm(n, i, j);
+    assert forall|k: PacketKind| #[trigger] given_up(n.now_state(), k) == given_up(o.now_state(), k) by {
+        lemma_gone_range(n, i, j, k);
     }
 }
 

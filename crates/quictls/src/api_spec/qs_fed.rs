@@ -3,10 +3,12 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use super::qs_acts::*;
 use super::qs_tls::*;
 use crate::glue::TlsCall;
 #[cfg(verus_keep_ghost)]
 use tls::api_spec::tls_left_ok;
+use quic::payload::PacketKind;
 use tls::api_spec::SpecTls;
 use tls::config::SpecCertChain;
 #[cfg(verus_keep_ghost)]
@@ -101,6 +103,84 @@ pub proof fn lemma_initial_goes_on(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: Spec
     hide(spec_drain);
     if !(s.phase is Failed) {
         lemma_drain_hello(cfg, tp, spec_with_reader(s, Level::Initial, spec_reader(s, Level::Initial) + data), rand, seq![]);
+    }
+}
+
+// =====================================================================================================================
+// The handshake completes by a Handshake packet
+// =====================================================================================================================
+
+/// CRYPTO bytes of `k` came in a packet of `k`.
+proof fn lemma_crypto_got(a: Seq<TlsCall>, k: PacketKind)
+    requires
+        got_crypto(a, k).len() > 0,
+    ensures
+        exists|pn: u64| #[trigger] was_got(a, k, pn),
+    decreases a.len(),
+{
+    let b = a.drop_last();
+    assert(b.push(a.last()) =~= a);
+    lemma_got_push(b, a.last());
+    if got_crypto(b, k).len() > 0 {
+        lemma_crypto_got(b, k);
+        let pn = choose|pn: u64| #[trigger] was_got(b, k, pn);
+        assert(was_got(a, k, pn));
+    } else {
+        assert(a.last() is Got && a.last()->Got_p.kind == k);
+        assert(got_is(a.last(), k, a.last()->Got_p.pn));
+        assert(was_got(a, k, a.last()->Got_p.pn));
+    }
+}
+
+/// The client's Finished comes at the Handshake level (RFC 9001 §4.1.3), so a handshake that is complete took a Handshake packet.
+#[verifier::spinoff_prover]
+pub proof fn lemma_done_got(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, n: int)
+    requires
+        acts_ok(cfg, tp, log),
+        0 <= n <= log.len(),
+        done_at(cfg, tp, log.take(n)),
+    ensures
+        exists|pn: u64| #[trigger] was_got(log.take(n), PacketKind::Handshake, pn),
+    decreases n,
+{
+    hide(spec_on_crypto);
+    let b = log.take(n);
+    if n > 0 {
+        let (a, e) = (log.take(n - 1), log[n - 1]);
+        assert(b.drop_last() =~= a && b.last() == e && a.push(e) =~= b);
+        lemma_got_push(a, e);
+        assert(may_follow(cfg, tp, a, e)) by {
+            reveal(acts_ok);
+        }
+        if done_at(cfg, tp, a) {
+            lemma_done_got(cfg, tp, log, n - 1);
+        } else {
+            let s = tls_fold(cfg, tp, a).0;
+            assert(e is Fed);
+            let (level, data, rand) = (e->Fed_level, e->Fed_data, e->Fed_rand);
+            match level {
+                Level::Initial => {
+                    lemma_initial_goes_on(cfg, tp, s, data, rand);
+                },
+                Level::OneRtt => {
+                    assert(!(spec_on_crypto(cfg, tp, s, level, data, rand).0.phase is Complete)) by {
+                        reveal(spec_on_crypto);
+                    }
+                },
+                Level::Handshake => {
+                    let xs = got_crypto(a, PacketKind::Handshake);
+                    assert(xs.len() > 0) by {
+                        reveal(next_ok);
+                        let t = read_of(a, level) + data;
+                        assert(0nat < t.len());
+                        assert(quic::reassembly::rfc_received(xs).contains_key(0nat));
+                    }
+                    lemma_crypto_got(a, PacketKind::Handshake);
+                },
+            }
+        }
+        let pn = choose|pn: u64| #[trigger] was_got(a, PacketKind::Handshake, pn);
+        assert(was_got(b, PacketKind::Handshake, pn));
     }
 }
 
