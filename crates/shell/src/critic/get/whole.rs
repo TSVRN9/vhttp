@@ -672,6 +672,14 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
     lemma_proved_is(h, cfg, l, ls);
 }
 
+proof fn lemma_life_is_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        life_timed(h, l),
+{
+}
+
 /// The proved clauses.
 #[verifier::spinoff_prover]
 pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
@@ -680,12 +688,13 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         life_ok(h, cfg, l),
         close_last(l),
         one_clock(h),
-        h.len() > 0 && h[0] == (Ev::Start { cfg }),
+        begins_with(h, cfg),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
     ensures
         accounts_proved(h, cfg, ls),
         recovery_proved(h, ls),
 {
+    lemma_life_is_timed(h, cfg, l);
     lemma_alone(h, cfg, ls);
     crate::critic::decided::lemma_life_decided(h, cfg, l);
     crate::critic::numbers::lemma_life_numbers(h, cfg, l);
@@ -702,9 +711,10 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
     crate::critic::closes::lemma_life_ends(h, cfg, l);
     crate::critic::id_nums::lemma_life_ids(h, cfg, l);
     crate::critic::amp::lemma_life_amp(h, cfg, l);
-    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) && retry_first(h, cfg, ls, at) by {
         lemma_sent_alone(h, cfg, l, ls, at);
     }
+    crate::critic::retried::lemma_proved(h, cfg, l, ls);
 }
 
 proof fn lemma_sent_alone(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, at: int)

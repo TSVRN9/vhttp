@@ -144,14 +144,14 @@ pub proof fn lemma_ran_cat(o: LdRun, m: LdRun, n: LdRun, b: Seq<TlsCall>, c: Seq
 }
 
 /// One datagram's packets, entered after the log `a` (`got_run`).
-pub proof fn lemma_ran_gots(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, o: LdRun,
+pub proof fn lemma_ran_gots(top: nat, cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, o: LdRun,
     n: LdRun, now: u64)
     requires
         ld_frames(o, n, taken_kinds(ps, took), now, ack_tp_in(a)),
     ensures
-        log_ran(o, n, got_run(cfg, tp, a, d, ps, took), a.len(), now),
-        got_run(cfg, tp, a, d, ps, took).len() >= a.len(),
-        got_run(cfg, tp, a, d, ps, took).take(a.len() as int) == a,
+        log_ran(o, n, got_run(top, cfg, tp, a, d, ps, took), a.len(), now),
+        got_run(top, cfg, tp, a, d, ps, took).len() >= a.len(),
+        got_run(top, cfg, tp, a, d, ps, took).take(a.len() as int) == a,
     decreases took.len(),
 {
     if took.len() == 0 {
@@ -162,11 +162,11 @@ pub proof fn lemma_ran_gots(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall
         lemma_ran_none(o, n, a, now);
     } else {
         let (t, p) = (took.drop_last(), ps[took.len() - 1]);
-        let g = got_run(cfg, tp, a, d, ps, t);
+        let g = got_run(top, cfg, tp, a, d, ps, t);
         if took.last() {
             let m = lemma_frames_split(o, n, taken_kinds(ps, t), of_kind(p.kind, p.frames), now, ack_tp_in(a));
-            lemma_ran_gots(cfg, tp, a, d, ps, t, o, m, now);
-            let e = got_entry(cfg, tp, a, d, p);
+            lemma_ran_gots(top, cfg, tp, a, d, ps, t, o, m, now);
+            let e = got_entry(top, cfg, tp, a, d, p);
             let b = g.push(e);
             assert(b.drop_last() =~= g);
             assert(b.take(a.len() as int) =~= g.take(a.len() as int));
@@ -179,7 +179,7 @@ pub proof fn lemma_ran_gots(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall
                 reveal_with_fuel(log_ran, 1);
             }
         } else {
-            lemma_ran_gots(cfg, tp, a, d, ps, t, o, n, now);
+            lemma_ran_gots(top, cfg, tp, a, d, ps, t, o, n, now);
         }
     }
 }

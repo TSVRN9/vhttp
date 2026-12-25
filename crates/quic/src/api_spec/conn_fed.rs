@@ -7,6 +7,10 @@ use vstd::prelude::*;
 use super::conn_on::of_send;
 use super::conn_step::*;
 use super::conn_view::{RxPkt, SpecConn};
+#[cfg(verus_keep_ghost)]
+use super::conn_paths::conn_paths_within;
+#[cfg(verus_keep_ghost)]
+use super::path_by::path_held;
 use super::path_heard::{lemma_grew_quiet, path_ev_ok, path_frames, frame_out, paths_heard, paths_sent, paths_step, tr, tr_grew, why_ok};
 use super::path_run::{lemma_asked, run_may, val_may, val_run};
 use super::pipe_step::pipe_mid;
@@ -39,7 +43,7 @@ pub open spec fn backed(l: Seq<RxPkt>, q: PathId, e: AmpEv) -> bool {
 }
 
 /// From `a` to `b` nothing was sent; at most `n` bytes were received, on `path`; every packet logged came there; each validation is by a
-/// packet logged; and no other path is new.
+/// packet logged; no other path is new; no path held is given up, and `path` is held if a packet was logged or it is new (`path_held`).
 #[verifier::opaque]
 pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat) -> bool {
     &&& (b.rs is Some) == (a.rs is Some)
@@ -50,6 +54,8 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
     &&& forall|i: PathId, m: int|
         tr(a.paths.paths, i).len() <= m < tr(b.paths.paths, i).len() ==> !of_send(#[trigger] tr(b.paths.paths, i)[m]) && backed(b.rx_log, i, tr(b.paths.paths, i)[m])
     &&& forall|i: PathId| recv_sum(#[trigger] tr(b.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if path == Some(i) { n } else { 0 }
+    &&& forall|i: PathId| #[trigger] a.paths.paths.has(i) ==> b.paths.paths.has(i)
+    &&& path matches Some(p) ==> path_held(a.paths.paths, b.paths.paths, p, b.rx_log.len() > a.rx_log.len())
 }
 
 pub proof fn lemma_backed_more(l: Seq<RxPkt>, m: Seq<RxPkt>, q: PathId, e: AmpEv)
@@ -95,6 +101,22 @@ pub proof fn lemma_fed_any(a: SpecConn, b: SpecConn, path: Option<PathId>, n: na
         conn_fed(a, b, None, 0),
     ensures
         conn_fed(a, b, path, n),
+{
+    reveal(conn_fed);
+    if b.rx_log.len() > a.rx_log.len() {
+        assert(None == Some(b.rx_log[a.rx_log.len() as int].path));
+    }
+}
+
+/// A datagram whose path the connection does not hold after it, and did not know before, left nothing.
+pub proof fn lemma_fed_off(a: SpecConn, b: SpecConn, p: PathId, n: nat)
+    requires
+        conn_fed(a, b, Some(p), n),
+        !a.paths.paths.ever(p),
+        !b.paths.paths.has(p),
+    ensures
+        conn_fed(a, b, None, 0),
+        b.rx_log.len() == a.rx_log.len(),
 {
     reveal(conn_fed);
 }
@@ -199,11 +221,13 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         crate::rfc_conn::conn_took_logged(a, b, cx.path, len, now, cx.packets, error, took),
         paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, true),
         cx.len == len as nat,
+        conn_paths_within(a, b, cx.path),
     ensures
         conn_fed(a, b, Some(cx.path), len as nat),
 {
     let (p, q) = (a.paths.paths, b.paths.paths);
     let (la, lb) = (a.rx_log, b.rx_log);
+    crate::rfc_conn::lemma_took_held(a, b, cx.path, len, now, cx.packets, error, took);
     crate::rfc_conn::lemma_took_rx(a, b, cx.path, len, now, cx.packets, error, took);
     assert forall|i: PathId, m: int| tr(p, i).len() <= m < tr(q, i).len() implies !of_send(#[trigger] tr(q, i)[m]) && backed(lb, i, tr(q, i)[m]) by {
         reveal(paths_heard);
@@ -259,9 +283,9 @@ pub proof fn lemma_fed_some(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
 
 // ---- One poll.
 
-/// One poll's step: nothing was received, and the datagram's path has its PATH frames and its bytes.
+/// One poll's step: nothing was received, the datagram's path has its PATH frames and its bytes, and no path came or went.
 pub open spec fn conn_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>, now: u64) -> bool {
-    b.rx_log == a.rx_log && paths_sent(a.paths.paths, b.paths.paths, r, now)
+    b.rx_log == a.rx_log && paths_sent(a.paths.paths, b.paths.paths, r, now) && forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q)
 }
 
 pub proof fn lemma_fed_poll(a: SpecConn, b: SpecConn, now: u64, r: Option<SpecOutDatagram>)

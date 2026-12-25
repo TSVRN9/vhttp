@@ -893,15 +893,26 @@ pub open spec fn close_last(l: Life) -> bool {
 /// level and generation, and they give them all; B5: none is of a level whose keys are discarded (`keys_in_use`);
 /// and B4: what `gen_ok` asks of the generation, but that an update of ours waits for an acknowledgement (`gens_led`). `sent_allowed` asks it of every datagram (`critic::sealed`).
 pub open spec fn sealed_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
-    &&& gens.len() == ps.len()
+    &&& wired_ok(h, cfg, l, a, at, ps, gens)
     &&& ev_data(h[at]).len() == packets_len(ps) ==> {
-        &&& ev_data(h[at]) == wire(h, cfg, l, a, ps, gens)
-        &&& forall|j: int| 0 <= j < ps.len() ==> keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) is Some
         // B5
         &&& forall|j: int| 0 <= j < ps.len() ==> keys_in_use(h, cfg, l, a, (#[trigger] ps[j]).kind, ps)
         // B4
         &&& gens_led(h, cfg, l, a, ps, gens)
     }
+}
+
+/// The part of `sealed_ok` on the bytes alone: they are the packets `ps` under the keys of `gens`.
+pub open spec fn wired_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    &&& gens.len() == ps.len()
+    &&& ev_data(h[at]).len() == packets_len(ps) ==> {
+        &&& ev_data(h[at]) == wire(h, cfg, l, a, ps, gens)
+        &&& forall|j: int| 0 <= j < ps.len() ==> keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) is Some
+    }
+}
+
+pub open spec fn dgrams_wired(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> wired_ok(h, cfg, l, l.acts.take(i), at, ps, gens))
 }
 
 pub open spec fn dgrams_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
@@ -987,13 +998,29 @@ pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 /// The conjuncts of `accounts` that are proved: the server ensures them of its own lives after every turn (`story::accounted_by`,
 /// docs/areas/cl-lift.md).
 pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    &&& accounts_woven(h, cfg, ls)
+    &&& forall|j: int| 0 <= j < ls.len() ==> closes_known(h, cfg, #[trigger] ls[j]) && errors_end(h, cfg, ls[j]) && dgrams_sealed(h, cfg, ls[j])
+}
+
+pub proof fn lemma_proved_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+    requires
+        accounts_proved(h, cfg, ls),
+    ensures
+        accounts_woven(h, cfg, ls),
+{
+    hide(accounts_woven);
+}
+
+/// Those of them that are proved of the server's whole lives too, with loss recovery's acts (`blind::lemma_blind_accounts`): why it
+/// closed, that an error ended it, and which keys were in use are proved only of the same lives without these acts (row mm-woven-rest).
+pub open spec fn accounts_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& begins_with(h, cfg)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j])
-        && close_last(ls[j]) && closes_known(h, cfg, ls[j]) && errors_end(h, cfg, ls[j]) && reads_heard(h, ls[j])
+        && close_last(ls[j]) && reads_heard(h, ls[j])
         && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j])
         // the server's own configuration names no connection (`UnitsApi::lemma_wf`)
         && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]))
-    &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_sealed(h, cfg, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_wired(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> room_kept(h, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> amp_kept(h, #[trigger] ls[j])
     &&& owned_once(ls)

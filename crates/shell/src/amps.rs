@@ -24,6 +24,8 @@ use quic::amp::{recv_sum, sent_sum, validated_in, AmpEv};
 use quic::api_spec::conn_fed::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_on::of_send;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_paths::lemma_conn_paths;
 use quic::api_spec::conn_view::{RxPkt, SpecConn};
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
@@ -47,6 +49,8 @@ use quictls::api_spec::qs_late::late;
 use quictls::api_spec::qs_link::rx_pkts;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::*;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_view::qs_paths;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::tp_for;
@@ -669,6 +673,7 @@ proof fn lemma_heard_acts_fed(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain
         ({
             ||| path matches Some(p) && m2.contains_key(p) && m2[p] == ev_peer(h[at])
             ||| late(q.tls.cfg, q.tls.tp, log, q2.log)
+            ||| q2.h3s.conn.rx_log.len() == q.h3s.conn.rx_log.len()
         }),
     ensures
         acts_fed(h, l.acts, l2.acts, q, q2, m2),
@@ -1013,6 +1018,7 @@ proof fn lemma_heard_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         ({
             ||| path matches Some(p) && new.slots[c].addrs[p] == ev_peer(h[at])
             ||| late(old.slots[c].q.tls.cfg, old.slots[c].q.tls.tp, old.slots[c].q.log, new.slots[c].q.log)
+            ||| new.slots[c].q.h3s.conn.rx_log.len() == old.slots[c].q.h3s.conn.rx_log.len()
         }),
         stash_path(new.slots[c].q) is None || stash_path(new.slots[c].q) == stash_path(old.slots[c].q) || stash_path(new.slots[c].q) == path,
     ensures
@@ -1083,7 +1089,23 @@ proof fn lemma_delivered_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
     lemma_receive_rx(q, d, path, now, rnd, q2, ev);
     lemma_by_prefix(q.log, q2.log, Some(d), rnd.tls);
     lemma_path_apart(old.slots[c], from, path, new.slots[c]);
-    lemma_heard_amp(h, cfg, old, u, new, w, w2, c, n, draw_ix(old.hist), Some(path), d.len());
+    if new.slots[c].addrs.contains_key(path) {
+        lemma_heard_amp(h, cfg, old, u, new, w, w2, c, n, draw_ix(old.hist), Some(path), d.len());
+    } else {
+        // No packet of it opened: the path is not taken, and nothing of it is counted.
+        assert(!q.h3s.conn.paths.paths.ever(path)) by {
+            reveal(amp_told);
+        }
+        lemma_conn_paths(q2.v_conn_spec());
+        crate::units_g::qsg_needs::lemma_qsg_paths(q, q2, path);
+        lemma_fed_off(q.h3s.conn, q2.h3s.conn, path, d.len());
+        assert(stash_path(q2) is None) by {
+            if q2.stash is Some {
+                assert(qs_paths(q2).contains(path));
+            }
+        }
+        lemma_heard_amp(h, cfg, old, u, new, w, w2, c, n, draw_ix(old.hist), None, 0);
+    }
 }
 
 /// The path a datagram takes leaves each path an address of its own.

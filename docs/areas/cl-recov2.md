@@ -42,7 +42,7 @@ The acts `Acked`, `Lost`, `Counted`, `Persist` are to be read off the steps of t
 3. **shell. Done** (`woven::whole`). The acts themselves, in a second list of lives beside the first and not in the lives that the inductions over the run carry: `whole` puts the acts of each recovery step (`step_acts`)
    where the step was taken. What an ACK frame decided stands right after the packet that brought it (each ACK frame's steps begin with one `Named`), a datagram sent stands right before the steps that send its packets; `seen`
    counts the acts put in too. It is a fold like `led_of`, so there is one such list. `strip` drops these acts again: `lemma_whole_same` says that the life left is the one there was, and `blind.rs` that every
-   conjunct of `accounts_proved` holds of the whole lives if it does of the others; a new conjunct needs a lemma there. `story::accounted_by` states both lists, `goes_on` that both only grow.
+   conjunct of `accounts_woven` holds of the whole lives if it does of the others; a new conjunct needs a lemma there. `closes_known`, `errors_end`, `keys_in_use` and `gens_led` (cl-tlsens3) have none yet: row mm-woven-rest. `story::accounted_by` states both lists, `goes_on` that both only grow.
    A unit that ended the connection has no recovery acts: `settled` does not ask for them (`ending`). Each ACK frame has its one `Named` (`acked_by`), so no frame's acts stand at another's.
 4. **shell.** `act_ok`'s arms for them, from `ld_ok`, one at a time.
    - **Done**: `decided_once` (`recovery_proved` in `accounts`): each packet acknowledged or lost was sent, in flight, and neither before; each counted one was one of the two and not counted before. `decided::agrees` is the
@@ -72,3 +72,9 @@ client's makes a `Reset`, holds of the server's own lives for want of one, and t
 3. **quic.** A peer ID's entry with a token came in a NEW_CONNECTION_ID frame received, and it goes when its RETIRE_CONNECTION_ID is due or the client says so (`we_retired`).
 4. **The question of "used".** quic marks an ID used once a path holds it; `is_reset_to` asks for a packet sent with it, as RFC 9000 §10.3.1 does ("MUST NOT check for any stateless reset tokens associated with connection IDs it has not
    used"). Between the two is an ID given to a path to which nothing went yet. The code is what should change: `on_reset_candidate` should pass over an entry with which no packet was sent.
+
+## Since cl-slotfix (merged in phase-land-batch11)
+
+A datagram no packet of which opened takes no address slot, so `amps.rs` needs that quic then counted nothing on its path either:
+`path_by::path_held` (in `conn_took_logged` and `conn_fed`): the packets logged came on a path the connection holds, a path new to it is held, and none held is given up. `conn_fed::lemma_fed_off` turns
+it into: such a datagram fed the connection nothing.

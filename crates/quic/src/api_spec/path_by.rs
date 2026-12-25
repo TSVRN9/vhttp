@@ -48,6 +48,24 @@ pub open spec fn paths_by(a: Paths, b: Paths, hs: PathId, src: ISet<SpecPlain>) 
     &&& forall|q: PathId| #[trigger] b.ever(q) && !a.ever(q) ==> tr(b, q).len() > 0 && tr(b, q)[0] is Recv
 }
 
+/// From `a` to `b`, by a datagram on `path`: the connection holds `path` if it did, if a packet was processed (`t`), and if it is new.
+/// So the packets processed came on paths held, and no path is taken and given up unseen.
+pub open spec fn path_held(a: Paths, b: Paths, path: PathId, t: bool) -> bool {
+    &&& a.has(path) ==> b.has(path)
+    &&& t ==> b.has(path)
+    &&& b.ever(path) ==> a.ever(path) || b.has(path)
+}
+
+pub proof fn lemma_held_step(a: Paths, b: Paths, path: PathId, w: PathWhy, now: u64, rand: Seq<u8>)
+    requires
+        paths_step(a, b, w, now, rand),
+        a.has(path) ==> b.has(path),
+    ensures
+        path_held(a, b, path, false),
+{
+    reveal(paths_step);
+}
+
 pub proof fn lemma_by_same(a: Paths, b: Paths, hs: PathId, src: ISet<SpecPlain>)
     requires
         tr_same(a, b),

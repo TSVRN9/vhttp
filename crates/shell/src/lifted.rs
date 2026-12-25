@@ -505,6 +505,21 @@ proof fn lemma_lift_numbers(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     crate::numbers::lemma_room_kept(h, ls[j]);
 }
 
+/// `close_last`.
+proof fn lemma_lift_close(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+    ensures
+        close_last(ls[j]),
+{
+    hide(server_ok_run);
+    crate::shut::lemma_shut_upto(h, cfg, run, units, units.len() as int);
+    reveal(lives_are);
+    crate::shut::lemma_close_last(run[units.len() as int], led_of(run, units, units.len() as int).0, j);
+}
+
 /// `credit_kept`, `causes_kept` and `ids_numbered`.
 proof fn lemma_lift_credit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires

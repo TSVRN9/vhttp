@@ -914,6 +914,8 @@ pub open spec fn conn_took_logged(old: SpecConn, new: SpecConn, path: PathId, le
     &&& new.rx_log == old.rx_log + marked_pkts(path, rx_time(old, now), old.out_log.len(), ps, took)
     // RFC 9000 §8.1, §8.2.3: a path validated is so by one of them.
     &&& crate::api_spec::path_by::paths_by(old.paths.paths, new.paths.paths, path, crate::api_spec::path_by::taken_set(ps, took))
+    // RFC 9000 §9: the packets processed came on a path the connection holds.
+    &&& crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, took.contains(true))
 }
 
 /// `marked_pkts` reads the packets marked, and no other.
@@ -1004,6 +1006,7 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
         conn_frames_judged(old, new, path, len, ps, err),
         crate::conn::conn_marked(old, new, path, len, ps, err, took),
         crate::api_spec::path_by::paths_by(old.paths.paths, new.paths.paths, path, crate::api_spec::path_by::taken_set(ps, took)),
+        crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, took.contains(true)),
     ensures
         conn_frames_judged(old, SpecConn { rx_log: l, ..new }, path, len, ps, err),
         conn_rx_logged(old, SpecConn { rx_log: l, ..new }, path, len, now, ps, err),
@@ -1068,6 +1071,7 @@ pub proof fn lemma_logged_none(old: SpecConn, new: SpecConn, path: PathId, len: 
         !(old.v_phase_spec() is Open) || ps.len() == 0,
         new.rx_log == old.rx_log,
         crate::api_spec::path_by::paths_by(old.paths.paths, new.paths.paths, path, ISet::empty()),
+        crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, false),
     ensures
         conn_rx_logged(old, new, path, len, now, ps, err),
         conn_took_logged(old, new, path, len, now, ps, err, Seq::new(ps.len(), |i: int| false)),
@@ -1093,6 +1097,7 @@ pub proof fn lemma_logged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
         p.frames.len() == 1,
         frame_runs(rxq_of(old), p.kind, p.dcid, p.frames[0], rxq_of(new)),
         crate::api_spec::path_by::paths_by(old.paths.paths, new.paths.paths, path, crate::api_spec::path_by::taken_set(seq![p], seq![true])),
+        crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, true),
         crate::conn::gate_moves(old, path, p, new),
         crate::conn::gate_follows(old, path, p, new),
         new.rx_log == old.rx_log.push(RxPkt { path, now: rx_time(old, now), sent: old.out_log.len(), p }),
@@ -1180,6 +1185,21 @@ proof fn lemma_marked_path(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>
 {
     if took.len() > 0 {
         lemma_marked_path(path, now, sent, ps, took.drop_last());
+    }
+}
+
+/// Packets logged came on a path the connection holds, and a path new to it is held.
+pub proof fn lemma_took_held(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>)
+    requires
+        conn_took_logged(old, new, path, len, now, ps, err, took),
+    ensures
+        crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, new.rx_log.len() > old.rx_log.len()),
+{
+    reveal(conn_took_logged);
+    if !took.contains(true) {
+        assert forall|i: int| 0 <= i < took.len() implies !#[trigger] took[i] by {}
+        lemma_marked_tail(path, rx_time(old, now), old.out_log.len(), ps, took, 0);
+        assert(marked_pkts(path, rx_time(old, now), old.out_log.len(), ps, took.take(0)).len() == 0);
     }
 }
 

@@ -869,7 +869,7 @@ pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
-        accounts_proved(h, cfg, whole(run, units, ls)),
+        accounts_woven(h, cfg, whole(run, units, ls)),
     ensures
         recovery_proved(h, whole(run, units, ls)),
 {

@@ -433,14 +433,46 @@ proof fn lemma_life_is_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 {
 }
 
-#[verifier::spinoff_prover]
-proof fn lemma_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+proof fn lemma_sealed_wired(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
-        h.len() > 0 && h[0] == (Ev::Start { cfg }),
+        dgrams_sealed(h, cfg, l),
+    ensures
+        dgrams_wired(h, cfg, l),
+{
+}
+
+/// `accounts_woven` of a history with one life, from each clause.
+#[verifier::spinoff_prover]
+proof fn lemma_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+    requires
+        begins_with(h, cfg),
         ls.len() == 1 && ls[0] == l,
-        life_timed(h, l) && numbers_rise(h, l) && dgrams_sealed(h, cfg, l),
-        credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l) && close_last(l),
-        closes_known(h, cfg, l) && errors_end(h, cfg, l),
+        dgrams_wired(h, cfg, l),
+        life_timed(h, l) && numbers_rise(h, l) && credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l) && close_last(l),
+        room_kept(h, l) && amp_kept(h, l),
+        reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l),
+        crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, l),
+        one_clock(h),
+        resets_apart(h, cfg, ls),
+        owned_once(ls),
+        draws_apart(ls),
+        sents_for(h, cfg, ls),
+        forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k]),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
+    ensures
+        accounts_woven(h, cfg, ls),
+{
+}
+
+/// The proved clauses of a history with one life, from each.
+#[verifier::spinoff_prover]
+pub proof fn lemma_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+    requires
+        begins_with(h, cfg),
+        ls.len() == 1 && ls[0] == l,
+        dgrams_sealed(h, cfg, l) && closes_known(h, cfg, l) && errors_end(h, cfg, l) && decided_once(h, l),
+        life_timed(h, l) && numbers_rise(h, l) && credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l) && close_last(l),
+        room_kept(h, l) && amp_kept(h, l),
         reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l),
         crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, l),
         one_clock(h),
@@ -452,7 +484,11 @@ proof fn lemma_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
     ensures
         accounts_proved(h, cfg, ls),
+        recovery_proved(h, ls),
 {
+    hide(accounts_woven);
+    lemma_sealed_wired(h, cfg, l);
+    lemma_woven(h, cfg, l, ls);
 }
 
 #[verifier::spinoff_prover]
@@ -460,6 +496,7 @@ proof fn lemma_together(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
         accounts_proved(h, cfg, ls),
+        recovery_proved(h, ls),
         life_ok(h, cfg, l),
         forall|j: int, m: int, n: int, x: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, x),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at),
@@ -494,6 +531,9 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
     crate::critic::spoken::lemma_life_spoken(h, cfg, l);
     crate::critic::spoken::lemma_life_given(h, cfg, l);
     crate::critic::sourced::lemma_life_params(h, cfg, l);
+    crate::critic::room::lemma_life_room(h, cfg, l);
+    crate::critic::amp::lemma_life_amp(h, cfg, l);
+    crate::critic::decided::lemma_life_decided(h, cfg, l);
     crate::critic::shut::lemma_one_datagram(l, 0);
     lemma_life_is_timed(h, cfg, l);
     lemma_proved(h, cfg, l, ls);
