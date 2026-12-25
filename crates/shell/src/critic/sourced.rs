@@ -24,10 +24,7 @@ pub proof fn lemma_life_params(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     assert forall|i: int, k: int| #![trigger l.acts[i]->Sent_ps[k]]
         0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= k < l.acts[i]->Sent_ps.len() implies l.acts[i]->Sent_ps[k].kind is OneRtt || tp_ok(
         h, cfg, l, l.acts[i]->Sent_ps[k].scid) by {
-        assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
-        if let Act::Sent { at, ps, gens } = l.acts[i] {
-            assert(packet_allowed(h, cfg, l, l.acts.take(i), ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, k), k));
-        }
+        crate::critic::acts::lemma_packet_let(h, cfg, l, i, k);
     }
 }
 

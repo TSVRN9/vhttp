@@ -37,7 +37,7 @@ pub open spec fn all_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) 
 }
 
 /// `pn` of `k` left, counts and is outstanding after `a`; the last packet opened acknowledged it iff `acked`. A loss is one the model allows
-/// (`master::lost_ok`), at least until the first PTO expires: whether a probe is still owed at a later one is open (`mm-evict-probes`).
+/// (`master::lost_ok`), at least until the first PTO expires: whether a probe is still owed at a later one is open (row mm-evict-owed).
 pub open spec fn verdict_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, acked: bool) -> bool {
     &&& find_pkt(pkts(h, a), k, pn) matches Some(x) && x.counts && outstanding(h, cfg, l, a, x) && (fated(h, cfg, l, a, x) == Some(false)) == acked
     &&& !acked ==> lost_ok(h, cfg, l, a, k, pn) || had_pto(a)

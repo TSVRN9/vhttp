@@ -806,9 +806,7 @@ proof fn lemma_step_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: Sp
             reveal(seen_all);
         }
         let k = theorem_fired(o, r, e, n.q.h3s.conn.now, i, full, t);
-        if singles(b) {
-            lemma_pto_is(h, cfg, l, b, cut(r, i), n.addrs, x, k);
-        }
+        lemma_pto_is(h, cfg, l, b, cut(r, i), n.addrs, x, k);
         k
     } else {
         lemma_pto_some(o, r, e, n.q.h3s.conn.now, i)

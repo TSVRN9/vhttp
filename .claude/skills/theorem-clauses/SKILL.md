@@ -96,7 +96,7 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **One weave lemma for "every new act satisfies q".** `home_full::goes_on(b, g, q)` over a `spec_fn(Act) -> bool` serves several clauses and births alike, with q given of each step's acts and each entry.
 - **"A step of this kind exists since" composes over histories; a fact about the final state does not.** `ld_marks::unmarked`, `renewed`, `marks_last`.
 - **A proved clause is implied by `act_ok`, and named.** Where `act_ok` is too strict, prove the weaker clause that lawful servers keep, show in the critic that `act_ok` implies it and that a bad history is refused, and open a row for
-  the difference (`grows_met` and `mm-burst-used`).
+  the difference (`grows_met`; the clause was then put right, MM-140).
 - **State facts on the history's own state (`ld.now_state().v`) for users outside quic**, not on the connection's field that equals it.
 
 ## From cl-r9
@@ -110,3 +110,14 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **A code that a statement asks for "after a violation" counts only what was processed.** A packet is one act, and the server stops at the frame it closes for (`frame_closed`): a clause that reads the whole packet refuses a lawful close.
 - **A clause that a proof carries exactly may be dropped by the statement only**: before a row is called hard, read what the last lemma has in hand.
 - A run induction can carry two per-datagram facts for the price of one: bundle them (`early_told`, `worn_told`).
+
+## From cl-stmt
+- **A premise that a proof needs and no RFC gives is a finding on the statement.** "Had no probe timeout before", "the window was not used up": each stood for a history of
+  a lawful server that the clause refused. Write that history first, as a critic lemma named after the old rule (`lemma_path_pays_probe_rejects`); then mend the clause.
+- **One count for two rules is one too few.** How many datagrams a timeout lets past the window (two), and whether a space still waits for its probe, moved apart as soon as a
+  datagram of a third kind was sent. The same with "may close" and "must close".
+- **Say which state a clause reads: before the act, or when the thing it judges happened.** Three of eight findings read a count of another moment.
+- **An act for what the server could not do** (`Act::Path`): where a duty has an exception, let the acts say that it was used, and check the exception there.
+- **Each arm added to `act_ok` puts some lemma over the cap that unfolds it whole.** Split at once: the part's lemma (`opened_ok`, `sent_allowed`), then one step with that part hidden, to `act_ok`.
+  The modules you changed do not show them all: only the whole-crate run does.
+- **An `exists` over a place in the acts carries over to the lives with recovery's acts by `blind_rest::lemma_cut`**; the places need not be equal. A new conjunct of `accounts_proved` needs a lemma in blind_rest.rs.

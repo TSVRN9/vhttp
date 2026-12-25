@@ -55,19 +55,28 @@ pub proof fn lemma_goaway_zero_ok(h: Seq<Ev>, l: Life)
     ensures
         goaways_ok(h, l),
 {
-    let a = seq![0u64];
+    hide(read_before_stop);
     if l.out.contains_key(3) {
         assert forall|gs: Seq<u64>, i: int, id: u64| #![trigger goaway_frames(gs), gs[i], l.out.contains_key(id)]
             l.out[3] == ctrl_preamble() + goaway_frames(gs) && varints(gs) && 0 <= i < gs.len() implies gs[i] % 4 == 0 && (id % 4 == 0
                 && (l.out.contains_key(id) || read_before_stop(h, l.acts, id)) ==> id < gs[i]) by {
-            let p = ctrl_preamble();
-            assert((p + goaway_frames(gs)).skip(p.len() as int) =~= goaway_frames(gs));
-            assert((p + goaway_frames(a)).skip(p.len() as int) =~= goaway_frames(a));
-            crate::parted::lemma_same_goaways(a, gs);
-            assert(gs[i] == 0);
-            assert(id % 4 == 0 ==> !l.out.contains_key(id) && !read_before_stop(h, l.acts, id));
+            lemma_zero_only(gs);
         }
     }
+}
+
+/// The GOAWAY of 0 is read as no other.
+proof fn lemma_zero_only(gs: Seq<u64>)
+    requires
+        ctrl_preamble() + goaway_frames(seq![0u64]) == ctrl_preamble() + goaway_frames(gs),
+        varints(gs),
+    ensures
+        gs == seq![0u64],
+{
+    let (a, p) = (seq![0u64], ctrl_preamble());
+    assert((p + goaway_frames(gs)).skip(p.len() as int) =~= goaway_frames(gs));
+    assert((p + goaway_frames(a)).skip(p.len() as int) =~= goaway_frames(a));
+    crate::parted::lemma_same_goaways(a, gs);
 }
 
 /// And no other GOAWAY that turns away a request processed: one that was answered (`id`), or read before anyone asked the server to

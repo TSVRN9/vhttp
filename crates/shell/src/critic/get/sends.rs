@@ -1629,7 +1629,21 @@ proof fn lemma_sendable_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
     ensures
         act_fine(h, cfg, l, a, Act::Sent { at, ps, gens }),
 {
-    reveal(sendable);
+    assert(sent_allowed(h, cfg, l, a, at, ps, gens)) by {
+        reveal(sendable);
+    }
+    lemma_allowed_act(h, cfg, l, a, at, ps, gens);
+}
+
+pub proof fn lemma_allowed_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+        settled(h, cfg, l, a),
+        sent_allowed(h, cfg, l, a, at, ps, gens),
+    ensures
+        act_fine(h, cfg, l, a, Act::Sent { at, ps, gens }),
+{
+    hide(sent_allowed);
     reveal(act_fine);
 }
 

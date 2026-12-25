@@ -1,6 +1,5 @@
 //! When a probe timeout expires, of the acts of a life (`master::pto_at`; RFC 9002 §6.2.1, A.8; master clause B7): the time that loss recovery's
-//! state gives (`probe_at`), while no loss time is set. Of a life whose client stays at one address and whose packets have one ACK frame each
-//! (`stayed`, `singles`).
+//! state gives (`probe_at`), while no loss time is set. Of a life whose client stays at one address (`stayed`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -265,7 +264,6 @@ proof fn lemma_last_aloft(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
 proof fn lemma_none_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr)
     requires
         seen_all(h, cfg, l, a, r, m, x),
-        singles(a),
         unhurried(r.now_state(), hs_complete(h, cfg, l, a)),
     ensures
         forall|t: int| !#[trigger] lost_at(h, cfg, l, a, t),
@@ -299,7 +297,6 @@ proof fn lemma_none_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
 pub proof fn lemma_pto_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind)
     requires
         seen_all(h, cfg, l, a, r, m, x),
-        singles(a),
     ensures
         ({
             let s = r.now_state();
