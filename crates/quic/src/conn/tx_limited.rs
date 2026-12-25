@@ -34,7 +34,10 @@ impl Connection {
         let ghost c0 = *self;
         match self.lc.phase() {
             Phase::Open => {},
-            _ => return,
+            _ => {
+                proof { crate::api_spec::ld_run::lemma_marked_refl(self.rs.ld()); }
+                return;
+            },
         }
         let q = self.paths.active();
         proof {

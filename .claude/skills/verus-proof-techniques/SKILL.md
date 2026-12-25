@@ -300,3 +300,6 @@ at all passed under 5%. What did help there: `hide` of a spec needed only as an 
 a big step relation in a small spinoff lemma that gives the one fact, not in the induction.
 
 **A second kept fact beside a first: a Boolean parameter.** `why_so(b, ..)` with `b` for "closing" or "any end" let every lemma of `why_known` carry `reasoned` too, for no new proof.
+- **A lemma in a `broadcast group` has users no text names.** proof-callers says "no caller" and dev.sh of the edited modules passes, yet every module with
+  `broadcast use GROUP` may rest on it (`lemma_marked_refl`, used by `mark_limited_b`'s early return: quic failed on all 5 seeds). Before removing one, or
+  taking it out of a group, run `quick.sh CRATE` whole; better, call it by name where it is needed and keep it out of the group.
