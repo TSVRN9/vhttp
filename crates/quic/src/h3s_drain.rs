@@ -96,6 +96,7 @@ proof fn lemma_closed_wf<C: ConnApi, H: H3Api>(g0: H3ServerG<C, H>, g1: H3Server
     assert(h3s_held_at(h, held_view(g1.held), None)) by {
         reveal(h3s_held_at);
     }
+    crate::h3s_quits::lemma_quits_closed(c, g0.h3.view(), h, es, Seq::empty(), g1.emitted@, g1.heard@);
     assert(g1.ans_at(Seq::empty())) by {
         reveal(crate::h3s_ans::ans_ok);
         reveal(crate::h3s_fed::uni_said);

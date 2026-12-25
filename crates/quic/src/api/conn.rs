@@ -132,6 +132,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& forall|k: PacketKind|
         v.v_phase_spec() is Open && (k is OneRtt || v.v_live(k)) ==> #[trigger] v.v_crypto_load(k) == v.v_crypto_held(k)
     &&& v.v_phase_spec() is Open && v.v_live(PacketKind::OneRtt) ==> v.v_peer_tp_known_spec() && v.v_streams_known_spec()
+    // RFC 9001 §4.9.2: only the handshake's completion discards the Handshake space of an open connection.
+    &&& v.v_phase_spec() is Open && !v.v_live(PacketKind::Handshake) ==> v.v_live(PacketKind::OneRtt)
     // QS-G (G10): the receive work left is within its cap (`Connection::lemma_rx_measure`).
     &&& v.v_rx_measure() <= crate::conn::rx_cap()
     // §8.2.2 (ruling CONN-IF2-R4): on every path, no more PATH_RESPONSE datagrams than datagrams received.

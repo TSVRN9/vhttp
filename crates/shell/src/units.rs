@@ -392,6 +392,8 @@ pub trait Units<'a>: Sized + private::Sealed {
         requires
             old(self).wf(),
             observable(e@, old(self).view().last_now),
+            // a wait is recorded only by a server that had nothing to do
+            e@ matches Ev::Clock { slept, .. } && slept is Some ==> crate::requests::at_rest(old(self).view()),
         ensures
             final(self).wf(),
             observe_ok(old(self).view(), e@, final(self).view()),
