@@ -4,7 +4,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::closed_h3::{apps_told, ended_so, lemma_apps_upto, lemma_ended_later, lemma_ended_till};
+use crate::closed_h3::{out_in, apps_told, ended_so, lemma_apps_upto, lemma_ended_later, lemma_ended_till};
 use crate::closing_frame::*;
 use crate::quiet_h3::{lemma_open_quiet, lemma_quiet_sends, quiet};
 use crate::credit::*;
@@ -69,7 +69,7 @@ pub open spec fn led_ok_by(a: Seq<Act>, q: SpecQuicServer) -> bool {
 /// A close that is act `i` of `l` has its ground.
 #[verifier::opaque]
 pub open spec fn grounded(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, i: int) -> bool {
-    l.acts[i] matches Act::Sent { ps, .. } ==> exists|q: SpecQuicServer| #[trigger] ground(h, chains, l.tp, l.acts.take(i), ps, q)
+    l.acts[i] matches Act::Sent { ps, .. } ==> exists|q: SpecQuicServer| #[trigger] ground(h, chains, l.tp, l.acts.take(i), ps, q) && out_in(q, l)
 }
 
 pub open spec fn life_grounded(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life) -> bool {
@@ -240,6 +240,7 @@ pub open spec fn just_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
     &&& sents(l.acts) == sent_log(q)
     &&& shut_by(sents(l.acts), q.v_conn_spec())
     &&& ended_so(h, l.acts, q)
+    &&& out_in(q, l)
     &&& quiet_since(l.acts, q, sents(l.acts.take(n)).len() as int)
     &&& opened_none(frames_out(h, l.acts))
     &&& sends_from(l.acts, n)
@@ -334,6 +335,31 @@ proof fn lemma_life_clean(old: SpecServer, c: ConnId, now: u64, new: SpecServer,
     assert(m.acts.take(l.acts.len() as int) =~= l.acts);
 }
 
+/// The life that each connection leads wrote what the connection did on our control stream.
+#[verifier::opaque]
+pub open spec fn lives_out(s: SpecServer, w: World) -> bool {
+    forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> out_in(s.slots[c].q, w.ls[w.who[c]])
+}
+
+/// At every view of a run.
+#[verifier::spinoff_prover]
+proof fn lemma_lives_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        lives_out(run[k], led_of(run, units, k).0),
+{
+    hide(server_ok_run);
+    let (s, w) = (run[k], led_of(run, units, k).0);
+    crate::wrote::lemma_wrote_upto(h, cfg, run, units, k);
+    assert(crate::wrote::wrote(s, w)) by { reveal(crate::wrote::led_at) }
+    assert forall|c: ConnId| #[trigger] w.who.contains_key(c) implies out_in(s.slots[c].q, w.ls[w.who[c]]) by {
+        crate::wrote::lemma_out_of(s.slots[c].q);
+    }
+    reveal(lives_out);
+}
+
 /// The life of the slot a transmit served; the others stay.
 #[verifier::spinoff_prover]
 proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led) -> (i: int)
@@ -345,6 +371,7 @@ proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
         all_led(new, led_next(old, u, new, p, r).0),
         lives_shut(new, led_next(old, u, new, p, r).0),
         apps_told(new, led_next(old, u, new, p, r).0),
+        lives_out(new, led_next(old, u, new, p, r).0),
         opens_quiet(old, r.0),
     ensures
         ({
@@ -384,6 +411,7 @@ proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
         reveal(apps_told);
         lemma_ended_later(new.hist, h, m.acts, q);
     }
+    assert(out_in(q, m)) by { reveal(lives_out) }
     assert(sent_ok(old, c, u->Transmit_now, new));
     assert(life_grows(r.0.ls[i], m));
     lemma_life_clean(old, c, u->Transmit_now, new, r.0, m);
@@ -399,6 +427,7 @@ proof fn lemma_ground_kept(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, m: L
         life_grounded(h, chains, l),
         l.acts.is_prefix_of(m.acts),
         l.tp == m.tp,
+        forall|x: u64| #[trigger] l.out.contains_key(x) ==> m.out.contains_key(x) && l.out[x].is_prefix_of(m.out[x]),
         0 <= i < l.acts.len(),
     ensures
         grounded(h, chains, m, i),
@@ -419,6 +448,7 @@ proof fn lemma_transmit_ground(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
         all_led(new, led_next(old, u, new, p, r).0),
         lives_shut(new, led_next(old, u, new, p, r).0),
         apps_told(new, led_next(old, u, new, p, r).0),
+        lives_out(new, led_next(old, u, new, p, r).0),
         opens_quiet(old, r.0),
         lives_grounded(h, cfg.chains, r.0.ls),
     ensures
@@ -503,6 +533,7 @@ pub proof fn lemma_grounds_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
             lemma_led_known(h, cfg, run, units, k);
             lemma_shut_upto(h, cfg, run, units, k);
             lemma_apps_upto(h, cfg, run, units, k);
+            lemma_lives_out(h, cfg, run, units, k);
             lemma_opens_quiet(h, cfg, run, units, i);
             lemma_transmit_ground(h, cfg, run[i], units[i], run[k], p, r);
         } else {

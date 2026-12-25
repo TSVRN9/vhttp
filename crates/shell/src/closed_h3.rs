@@ -23,6 +23,8 @@ use crate::theorem::*;
 use crate::why_run::*;
 use crate::wrote::*;
 use h3::api_spec::h3_refused::{rfc_h3_close, rfc_opened, rfc_seen};
+use h3::conn::spec_control::{ctrl_preamble, goaway_frames};
+use h3::frame::{spec_varint, VARINT_MAX};
 use h3::codes::{H3_GENERAL_PROTOCOL_ERROR, H3_NO_ERROR};
 use h3::uni::{kind_of_bytes, UniKind};
 use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log;
@@ -40,16 +42,17 @@ use quic::datagram::{PathId, SpecOutPacket};
 use quic::frame::SpecFrame;
 use quic::h3s_cut::*;
 use quic::h3s_event::AppEvent;
-use quic::h3s_rxall::h3s_read;
+use quic::h3s_rxall::{h3s_read, lemma_highest_read};
 use quic::payload::PacketKind;
 use quic::route::{ConnId, SpecRoute};
-use quictls::api::{qs_end_step, qs_reset_step};
+use quictls::api::{qs_end_step, qs_reset_step, qs_told};
+use quictls::api_spec::qs_credit::log_done;
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_taken::*;
 use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::closing::lemma_close_kept;
 use quictls::closing_read::*;
-use quictls::closing_why::{lemma_end_why, lemma_no_close};
+use quictls::closing_why::{lemma_end_why, lemma_no_close, no_close};
 use quictls::why_known::{one_call, why_told};
 
 verus! {
@@ -63,15 +66,26 @@ pub open spec fn read_by(a: Seq<Act>) -> ReadTo {
     |id: u64| h3_read(a, id)
 }
 
-/// The acts `a` of a life whose connection has the log `log` give a reason for an application close with `c`: what they say HTTP/3 has read
-/// in the frames taken in ends the connection with it; or the server stopped.
-pub open spec fn app_so(h: Seq<Ev>, log: Seq<TlsCall>, a: Seq<Act>, c: u64) -> bool {
-    h3_ended(none_read(), got_frames(log, 0), read_by(a), c) || c == H3_NO_ERROR && stop_ticked(h, a)
+/// The acts `a` of the life of connection `q` give a reason for an application close with `c`: what they say HTTP/3 has read
+/// in the frames taken in ends the connection with it, and our control stream was open; or the server stopped, and had said so (`bye`).
+pub open spec fn app_so(h: Seq<Ev>, q: SpecQuicServer, a: Seq<Act>, c: u64) -> bool {
+    h3_ended(none_read(), got_frames(q.log, 0), read_by(a), c) && (q.h3s.emitted)(3).len() > 0 || c == H3_NO_ERROR && stop_ticked(h, a) && bye(q, a)
+}
+
+/// If its handshake was complete, `q` wrote a GOAWAY on our control stream, or its acts `a` read of the last request there can be.
+pub open spec fn bye(q: SpecQuicServer, a: Seq<Act>) -> bool {
+    log_done(q.tls.cfg, q.tls.tp, q.log) ==> (q.h3s.emitted)(3).len() > ctrl_preamble().len() || last_used(a)
+}
+
+/// `q` has the log, the configuration and what our control stream held of `p`, and maybe more on that.
+pub open spec fn says_still(p: SpecQuicServer, q: SpecQuicServer) -> bool {
+    &&& q.log == p.log && q.tls.cfg == p.tls.cfg && q.tls.tp == p.tls.tp
+    &&& (p.h3s.emitted)(3).len() <= (q.h3s.emitted)(3).len()
 }
 
 /// The acts `a` of `q`'s life give a reason for an application close with `c` (`app_so`), or the client allows HTTP/3 too few streams.
 pub open spec fn app_why(h: Seq<Ev>, q: SpecQuicServer, a: Seq<Act>, c: u64) -> bool {
-    app_so(h, q.log, a, c) || c == H3_GENERAL_PROTOCOL_ERROR && too_few_uni(q)
+    app_so(h, q, a, c) || c == H3_GENERAL_PROTOCOL_ERROR && too_few_uni(q)
 }
 
 /// A clock read of the life came after the request to stop.
@@ -250,17 +264,33 @@ proof fn lemma_opened_even(hd: spec_fn(u64) -> Seq<u8>, hd2: spec_fn(u64) -> Seq
     }
 }
 
+/// The last request stream was read, by any acts that read as far.
+proof fn lemma_used_same(a: Seq<Act>, b: Seq<Act>)
+    requires
+        last_used(a),
+        forall|x: u64| #[trigger] h3_read(b, x) == h3_read(a, x),
+    ensures
+        last_used(b),
+{
+    let id = choose|id: u64| id % 4 == 0 && id + 4 > VARINT_MAX && #[trigger] h3_read(a, id) != (0nat, false);
+    assert(h3_read(b, id) == h3_read(a, id));
+}
+
 /// A reason stays while what was taken in and read does.
 #[verifier::spinoff_prover]
-pub proof fn lemma_so_kept(h: Seq<Ev>, h2: Seq<Ev>, log: Seq<TlsCall>, a: Seq<Act>, b: Seq<Act>, c: u64)
+pub proof fn lemma_so_kept(h: Seq<Ev>, h2: Seq<Ev>, p: SpecQuicServer, q: SpecQuicServer, a: Seq<Act>, b: Seq<Act>, c: u64)
     requires
-        app_so(h, log, a, c),
+        app_so(h, p, a, c),
+        says_still(p, q),
         stop_ticked(h, a) ==> stop_ticked(h2, b),
         forall|x: u64| #[trigger] h3_read(b, x) == h3_read(a, x),
     ensures
-        app_so(h2, log, b, c),
+        app_so(h2, q, b, c),
 {
-    let fs = got_frames(log, 0);
+    if last_used(a) {
+        lemma_used_same(a, b);
+    }
+    let fs = got_frames(p.log, 0);
     if h3_ended(none_read(), fs, read_by(a), c) {
         assert forall|x: u64| #[trigger] read_upto(none_read()(x), fs, read_by(b), x) by {
             assert(h3_read(b, x) == h3_read(a, x));
@@ -279,7 +309,74 @@ pub proof fn lemma_so_kept(h: Seq<Ev>, h2: Seq<Ev>, log: Seq<TlsCall>, a: Seq<Ac
 
 /// Why the unit `u` from `p` left `q` closing with the application error `c`: `closing_read`'s reasons, or the server stopped.
 pub open spec fn unit_app(u: Unit, p: Option<SpecQuicServer>, q: SpecQuicServer, c: u64) -> bool {
-    closed_for(p, q, c) || c == H3_NO_ERROR && u is Part
+    closed_for(p, q, c) || c == H3_NO_ERROR && u is Part && (p matches Some(o) && parted_with(o, q))
+}
+
+/// `q`, which a stopping server made of `p`, wrote a GOAWAY if its handshake was complete, or HTTP/3 of `p` had read of the last request
+/// there can be.
+pub open spec fn parted_with(p: SpecQuicServer, q: SpecQuicServer) -> bool {
+    log_done(q.tls.cfg, q.tls.tp, q.log) ==> (q.h3s.emitted)(3).len() > ctrl_preamble().len() || exists|x: u64|
+        x % 4 == 0 && x + 4 > VARINT_MAX && #[trigger] h3s_read(p.h3s, x) != (0nat, false)
+}
+
+/// Our control stream holds what h3 says it wrote there, and once HTTP/3 started that is something.
+#[verifier::opaque]
+pub open spec fn owned(q: SpecQuicServer) -> bool {
+    quic::api_spec::h3s_ensures::h3s_own_ok(q.h3s)
+}
+
+/// A GOAWAY makes our control stream longer than its preamble.
+proof fn lemma_goaway_longer(q: SpecQuicServer)
+    requires
+        owned(q),
+        held(q),
+        q.h3s.started,
+        q.h3s.h3.v_goaways().len() > 0,
+    ensures
+        (q.h3s.emitted)(3).len() > ctrl_preamble().len(),
+{
+    reveal(owned);
+    reveal(held);
+    reveal(quic::api_spec::h3s_ensures::h3s_own_at);
+    reveal(h3::api::h3_ctrl_ok);
+    let g = q.h3s.h3.v_goaways();
+    assert(goaway_frames(g).len() > 0) by { reveal(spec_varint) }
+}
+
+/// A stopping server ends an open connection after it said so.
+#[verifier::spinoff_prover]
+proof fn lemma_parted_with(p: SpecQuicServer, q: SpecQuicServer, now: u64)
+    requires
+        part_step(p, true, now, q) || !p.h3s.started,
+        qs_end_step(p, q, now),
+        conn_open(p),
+        held(p),
+        owned(p),
+    ensures
+        parted_with(p, q),
+{
+    if log_done(q.tls.cfg, q.tls.tp, q.log) {
+        assert(p.h3s.started);
+        assert(qs_told(p));
+        assert(!p.h3s.h3.v_closed()) by { reveal(held) }
+        if p.h3s.h3.v_goaways().len() > 0 {
+            lemma_goaway_longer(p);
+            assert(q.h3s.emitted == p.h3s.emitted);
+        } else {
+            let x = p.h3s.h3.v_highest_accepted()->0;
+            reveal(held);
+            // it wrote on our control stream, so the connection has streams
+            assert(p.h3s.conn.streams.streams is Some) by {
+                reveal(quic::h3_server_api::h3s_bytes_ok);
+                assert(quic::h3_server_api::h3s_bytes_on(p.h3s, 3));
+                reveal(owned);
+                reveal(quic::api_spec::h3s_ensures::h3s_own_at);
+            }
+            assert(x % 4 == 0) by { reveal(h3::api::h3_ctrl_ok) }
+            lemma_highest_read(p.h3s, x);
+            assert(x + 4 > VARINT_MAX && h3s_read(p.h3s, x) != (0nat, false));
+        }
+    }
 }
 
 /// A datagram.
@@ -333,6 +430,7 @@ proof fn lemma_unit_app(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x:
             old.slots[c].q),
         is_closing(new.slots[c].q),
         new.slots[c].q.h3s.conn.v_close_spec() matches Some((app, y, _)) && app && x == y,
+        old.slots.contains_key(c) ==> owned(old.slots[c].q),
     ensures
         unit_app(u, conn_in(old, c), new.slots[c].q, x),
 {
@@ -360,11 +458,40 @@ proof fn lemma_unit_app(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x:
         Unit::Part { c: p, end, now } => {
             assert(c == p);
             assert(part_step(a, end, now, b));
-            if qs_end_step(a, b, now) {
+            if !end && a.h3s.started && exists|ev: Seq<AppEvent>| #[trigger] quictls::api::qs_goaway_step(a, b, ev) {
+                assert(no_close(a, b));
+            } else {
                 lemma_end_why(a, b, now);
+                lemma_parted_with(a, b, now);
             }
         },
         _ => {},
+    }
+}
+
+/// Acts that read on from where HTTP/3 of `p` was read of the last request if it had.
+#[verifier::spinoff_prover]
+proof fn lemma_parted_bye(a: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer)
+    requires
+        parted_with(p, q),
+        a == b + said_acts(Some(p), q, b),
+        forall|x: u64| x % 2 == 0 ==> #[trigger] h3_read(b, x) == h3s_read(p.h3s, x),
+        !(q.h3s.conn.v_phase_spec() is Open),
+    ensures
+        bye(q, a),
+{
+    if exists|x: u64| x % 4 == 0 && x + 4 > VARINT_MAX && #[trigger] h3s_read(p.h3s, x) != (0nat, false) {
+        let x = choose|x: u64| x % 4 == 0 && x + 4 > VARINT_MAX && #[trigger] h3s_read(p.h3s, x) != (0nat, false);
+        assert(h3_read(b, x) == h3s_read(p.h3s, x));
+        if exists|r: ReadTo| #[trigger] read_ended(Some(p), q, r) {
+            let r = read_last(Some(p), q);
+            assert(read_ended(Some(p), q, r));
+            assert(read_upto(read_before(Some(p))(x), got_frames(q.log, 0), r, x));
+            lemma_reads_to(r, b, all_ids(), x);
+        } else {
+            assert(a =~= b);
+        }
+        assert(h3_read(a, x) != (0nat, false));
     }
 }
 
@@ -374,6 +501,9 @@ proof fn lemma_app_now(h: Seq<Ev>, u: Unit, a: Seq<Act>, b: Seq<Act>, p: Option<
     requires
         unit_app(u, p, q, c),
         u is Part ==> stop_ticked(h, a),
+        // what HTTP/3 of the connection had read, the life says
+        p matches Some(o) ==> forall|x: u64| x % 2 == 0 ==> #[trigger] h3_read(b, x) == h3s_read(o.h3s, x),
+        q.h3s.started ==> (q.h3s.emitted)(3).len() > 0,
         is_closing(q),
         p matches Some(o) ==> o.h3s.conn.v_phase_spec() is Open,
         q.h3s.conn.v_close_spec() matches Some((app, y, _)) && app && c == y,
@@ -383,7 +513,9 @@ proof fn lemma_app_now(h: Seq<Ev>, u: Unit, a: Seq<Act>, b: Seq<Act>, p: Option<
         app_why(h, q, a, c),
 {
     let fs = got_frames(q.log, 0);
-    if exists|r: ReadTo| #[trigger] h3_ended(read_before(p), fs, r, c) {
+    if !closed_for(p, q, c) {
+        lemma_parted_bye(a, b, p->0, q);
+    } else if exists|r: ReadTo| #[trigger] h3_ended(read_before(p), fs, r, c) {
         let r0 = choose|r: ReadTo| #[trigger] h3_ended(read_before(p), fs, r, c);
         assert(read_ended(p, q, r0));
         let r = read_last(p, q);
@@ -411,6 +543,7 @@ proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: 
         h.is_prefix_of(h2),
         !conn_open(p),
         p == q || one_call(p, q),
+        (p.h3s.emitted)(3).len() <= (q.h3s.emitted)(3).len(),
         why_told(p),
         unsaid(a, b),
         m == b || m == b + said_acts(Some(p), q, b),
@@ -433,8 +566,8 @@ proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: 
         if stop_ticked(h, a) {
             lemma_stop_kept(h, h2, a, m);
         }
-        if app_so(h, q.log, a, shut_code(q)) {
-            lemma_so_kept(h, h2, q.log, a, m, shut_code(q));
+        if app_so(h, p, a, shut_code(q)) {
+            lemma_so_kept(h, h2, p, q, a, m, shut_code(q));
         }
     }
 }
@@ -458,6 +591,27 @@ pub open spec fn app_step(old: SpecServer, u: Unit, new: SpecServer, w: World, w
     &&& slots_moved(cert_names(old.cfg), old, new)
     &&& old.hist.is_prefix_of(new.hist)
     &&& u is Part ==> stop_read(old.hist)
+    &&& slots_owned(old) && slots_owned(new)
+}
+
+#[verifier::opaque]
+pub open spec fn slots_owned(s: SpecServer) -> bool {
+    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> owned(s.slots[c].q)
+}
+
+/// At each view of a run.
+#[verifier::spinoff_prover]
+proof fn lemma_slots_owned(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i <= units.len(),
+    ensures
+        slots_owned(run[i]),
+{
+    assert(slots_answered(run[i])) by { reveal(answers_ok) }
+    reveal(slots_owned);
+    reveal(owned);
+    reveal(conn_replied);
 }
 
 /// The life of the connection that a stopping server parts with.
@@ -476,6 +630,41 @@ proof fn lemma_part_was(old: SpecServer, u: Unit, new: SpecServer, w: World, w2:
     lemma_slot_was(old, u, new, w, w2, c);
     reveal(worlds_on);
     lemma_part_ticked(old, w, w.who[c]);
+}
+
+/// What `slots_owned` says of slot `c`.
+#[verifier::spinoff_prover]
+proof fn lemma_own_at(old: SpecServer, new: SpecServer, c: ConnId)
+    requires
+        slots_owned(old),
+        slots_owned(new),
+        new.slots.contains_key(c),
+    ensures
+        old.slots.contains_key(c) ==> owned(old.slots[c].q),
+        new.slots[c].q.h3s.started ==> (new.slots[c].q.h3s.emitted)(3).len() > 0,
+{
+    reveal(slots_owned);
+    assert(owned(new.slots[c].q));
+    reveal(owned);
+    reveal(quic::api_spec::h3s_ensures::h3s_own_at);
+}
+
+/// The life of an open connection had read what its HTTP/3 had.
+#[verifier::spinoff_prover]
+proof fn lemma_read_was(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, y: u64)
+    requires
+        app_step(old, u, new, w, w2),
+        w2.who.contains_key(c),
+        old.slots.contains_key(c) && conn_open(old.slots[c].q),
+        y % 2 == 0,
+    ensures
+        h3_read(acts_before(w, w2.who[c]), y) == h3s_read(old.slots[c].q.h3s, y),
+{
+    reveal(app_step);
+    lemma_slot_was(old, u, new, w, w2, c);
+    reveal(h3_told);
+    reveal(h3_at);
+    assert(says_of(w.ls[w.who[c]].acts, old.slots[c].q, y));
 }
 
 /// A slot whose connection was open, or that the unit made, and that closed in the unit with an application error.
@@ -511,7 +700,14 @@ proof fn lemma_app_fresh(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         assert(sent_log(q) == sent_log(old.slots[c].q));
     }
     let x = shut_code(q);
+    lemma_own_at(old, new, c);
     lemma_unit_app(old, u, new, c, x);
+    if old.slots.contains_key(c) {
+        assert forall|y: u64| y % 2 == 0 implies #[trigger] h3_read(b, y) == h3s_read(old.slots[c].q.h3s, y) by {
+            lemma_unsaid_read(acts_before(w, j), b, y);
+            lemma_read_was(old, u, new, w, w2, c, y);
+        }
+    }
     assert forall|y: u64| y % 2 == 1 implies #[trigger] h3_read(b, y) == (0nat, false) by {
         lemma_unsaid_read(acts_before(w, j), b, y);
         lemma_odd_unread(old, w, j, y);
@@ -596,6 +792,10 @@ proof fn lemma_app_stale(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         }
         assert(app_shut(o));
     }
+    assert((o.h3s.emitted)(3).len() <= (q.h3s.emitted)(3).len()) by {
+        reveal(went_on);
+        assert((o.h3s.emitted)(3).is_prefix_of((q.h3s.emitted)(3)));
+    }
     lemma_slot_ended(old.hist, new.hist, w.ls[j].acts, w2.ls[j].acts, b, o, q);
 }
 
@@ -671,6 +871,8 @@ proof fn lemma_app_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_led_heard(h, cfg, run, units, i);
     lemma_run_moved(h, cfg, run, units, i);
     lemma_part_read(h, cfg, run, units, i);
+    lemma_slots_owned(h, cfg, run, units, i);
+    lemma_slots_owned(h, cfg, run, units, i + 1);
     reveal(app_step);
 }
 
@@ -1012,8 +1214,8 @@ pub proof fn lemma_ended_till(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, n: int
             }
             lemma_stop_kept(h, h, a, b);
         }
-        if app_so(h, q.log, a, shut_code(q)) {
-            lemma_so_kept(h, h, q.log, a, b, shut_code(q));
+        if app_so(h, q, a, shut_code(q)) {
+            lemma_so_kept(h, h, q, q, a, b, shut_code(q));
         }
     }
 }
@@ -1056,6 +1258,26 @@ proof fn lemma_few_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: 
     crate::credit::lemma_limits(frames_in(h, a), 0, false, their_tp(ev).initial_max_streams_uni);
 }
 
+/// What `q` wrote on our control stream is in what its life `l` did.
+pub open spec fn out_in(q: SpecQuicServer, l: Life) -> bool {
+    (q.h3s.emitted)(3).len() > 0 ==> l.out.contains_key(3) && (q.h3s.emitted)(3).len() <= l.out[3].len()
+}
+
+/// The handshake is complete by the acts if it is by the log.
+#[verifier::spinoff_prover]
+proof fn lemma_done_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer)
+    requires
+        q.tls.cfg == cfg.chains && q.tls.tp == l.tp,
+        norm(raw(h, a)) == norm(q.log),
+    ensures
+        hs_complete(h, cfg, l, a) == log_done(q.tls.cfg, q.tls.tp, q.log),
+{
+    hide(quictls::api_spec::qs_tls::tls_fold);
+    reveal(log_done);
+    crate::heard_fold::lemma_tls_raw(h, cfg, l, a);
+    crate::heard_fold::lemma_fold_same(cfg.chains, l.tp, raw(h, a), q.log);
+}
+
 /// The reason that the acts `a` give is one of those that `app_known` names.
 #[verifier::spinoff_prover]
 pub proof fn lemma_app_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer, c: u64)
@@ -1064,11 +1286,13 @@ pub proof fn lemma_app_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         ticks_rise(a),
         q.tls.cfg == cfg.chains && q.tls.tp == l.tp,
         norm(raw(h, a)) == norm(q.log),
+        out_in(q, l),
     ensures
         app_known(h, cfg, l, a, c),
 {
     let log = q.log;
-    if !app_so(h, log, a, c) {
+    lemma_done_judged(h, cfg, l, a, q);
+    if !app_so(h, q, a, c) {
         lemma_few_judged(h, cfg, l, a, q);
     }
     let fs = got_frames(log, 0);
