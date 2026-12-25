@@ -34,3 +34,8 @@
 - `SpecOutDatagram` has no time, so no fold of `out_log` says when an ack-eliciting packet left. The run has it (`Unit::Transmit { now }`), so either the log gets the time or the fold is made over the units.
 - `idle_at` and `end_at` take three PTOs of the acts' own round-trip samples (`kept_for`). That these are the connection's is row mm-rec-acts.
 - timers.rs and tx_commit.rs, where the clock moves, are phase-cl-owes2b's until it lands.
+
+## To look at
+
+- Not confirmed: `in_order_at`, which `full_record` asks for in `passed_over`, has no packet in front opened after the drop. The second pass over the datagram that completed the handshake opens a 1-RTT packet that may stand
+  in front of one the first pass dropped. If a full record can meet that, the clause refuses a lawful drop. Next: phase-cl-recv, with the second pass.
