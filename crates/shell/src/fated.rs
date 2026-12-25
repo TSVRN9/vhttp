@@ -118,7 +118,7 @@ proof fn lemma_find(xs: Seq<Pkt>, k: PacketKind, pn: u64)
 }
 
 /// Frame `n`'s part of `top_after`.
-proof fn lemma_top_step(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int)
+pub proof fn lemma_top_step(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int)
     requires
         0 <= n < o->Opened_p.frames.len(),
     ensures

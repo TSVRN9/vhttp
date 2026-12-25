@@ -694,7 +694,7 @@ proof fn lemma_idle_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>, ys: Seq
         g.cut(k + 1, e),
         ld_idle(d, e),
         sync(g.h, g.cfg, g.l, a, g.r.at(d.steps.len() as int), g.z(), g.x),
-        forall|v: int| 0 <= v < ys.len() ==> mute_act(#[trigger] ys[v]) && !(ys[v] is Acked),
+        forall|v: int| 0 <= v < ys.len() ==> mute_act(#[trigger] ys[v]) && !(ys[v] is Acked) && !(ys[v] is Sent),
     ensures
         run_acts(g.r, g.addrs, d.steps.len() as int, e.steps.len() as int) == Seq::<Act>::empty(),
         sync(g.h, g.cfg, g.l, a + ys, g.r.at(e.steps.len() as int), g.z(), g.x),

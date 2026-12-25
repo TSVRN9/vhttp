@@ -22,6 +22,7 @@ use crate::judged::{agrees, all_judged, sent_by};
 use crate::judged_run::*;
 use crate::master::*;
 use crate::recs::*;
+use crate::ruling::*;
 use crate::strip::*;
 use crate::theorem::*;
 use crate::woven::*;
@@ -30,6 +31,8 @@ use quic::api::recovery::AckTp;
 use quic::api::recovery::{rtt_init, sp};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::evict::path_slot;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_above::lemma_sent_above;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fate::lemma_sents_grow;
 #[cfg(verus_keep_ghost)]
@@ -345,7 +348,70 @@ proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
             reveal(starts_at);
         }
         lemma_unit_quiet(old, u, new, c);
+        lemma_unit_risen(h, cfg, ls, old, u, new, w, w2, fs, c, x);
         lemma_quiet_slot(h, cfg, l, s, n, a, xs, u is Transmit, old.last_now, x);
+    }
+}
+
+/// `lemma_risen` of the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_risen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        judged_at(h, old, w, fs),
+        wholes(w.ls, fs),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        home_slot(h, cfg, ls[w.who[c]], old.slots[c], fs[w.who[c]], old.last_now, x),
+    ensures
+        risen(h, fs[w.who[c]], w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)),
+{
+    let j = w.who[c];
+    let (a, xs) = (fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
+    lemma_unit_before(h, old, u, new, w, w2, c);
+    lemma_whole_flights(h, w.ls, fs, j);
+    lemma_open_starts(h, old, u, new, w, w2, fs, c);
+    let e = old.slots[c].q.h3s.conn.ld;
+    assert(sync(h, cfg, ls[j], a, e.now_state(), 0, x)) by {
+        reveal(home_slot);
+    }
+    lemma_risen(h, cfg, ls[j], e, new.slots[c].q.h3s.conn.ld, u is Transmit, a, xs, new.slots[c].addrs, x);
+}
+
+/// What a unit sent has numbers above every one named before it.
+#[verifier::spinoff_prover]
+proof fn lemma_risen(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, tx: bool, a: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, x: Addr)
+    requires
+        sync(h, cfg, l, a, e.now_state(), 0, x),
+        r.grew(e),
+        starts_at(h, r, tx, e.steps.len() as int, a, xs, m),
+        sents(e.steps).len() == flights(h, a).len(),
+    ensures
+        risen(h, a, xs),
+{
+    let (o, n) = (e.steps.len() as int, r.steps.len() as int);
+    let fs = flights(h, a);
+    assert(ld_ok(r) && tied(sents(r.steps), fs + flights(h, xs), m) && o <= n) by {
+        reveal(starts_at);
+    }
+    assert(r.at(o) == e.now_state() && r.steps.take(o) =~= e.steps) by {
+        reveal(LdRun::grew);
+    }
+    assert(r.steps.take(o) =~= e.steps);
+    assert(r.steps.take(n) =~= r.steps);
+    reveal(risen);
+    assert forall|j: int| 0 <= j < pkts(h, xs).len() && (#[trigger] pkts(h, xs)[j]).counts implies unnamed(h, a, pkts(h, xs)[j]) by {
+        let p = pkts(h, xs)[j];
+        let y = lemma_pkt_flown(h, xs, j);
+        let v = fs.len() + y;
+        assert((fs + flights(h, xs))[v] == flights(h, xs)[y]);
+        assert(sents(r.steps).len() == fs.len() + flights(h, xs).len() && recorded(sents(r.steps)[v], flights(h, xs)[y], m)) by {
+            reveal(tied);
+        }
+        lemma_sent_above(r, o, n, v);
+        assert(r.at(o).la[sp(p.k)] == top_named(frames_in(h, a), p.k)) by {
+            reveal(sync);
+        }
     }
 }
 

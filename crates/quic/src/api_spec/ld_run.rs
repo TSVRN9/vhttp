@@ -314,11 +314,13 @@ impl LdRun {
     }
 }
 
-/// After `act`: space `k`'s last number given is of a packet not in flight yet (`was`: before it).
+/// After `act`: space `k`'s last number given is of a packet not in flight yet, and no ACK frame of `k` was read since (`was`: before
+/// it). So no ACK frame read before a packet left has its number.
 pub open spec fn numbered_by(act: LdAct, k: PacketKind, was: bool) -> bool {
     match act {
         LdAct::Number { k: k2, .. } => was || sp(k2) == sp(k),
         LdAct::Sent { k: k2, .. } => was && sp(k2) != sp(k),
+        LdAct::Named { k: k2, .. } => was && sp(k2) != sp(k),
         _ => was,
     }
 }

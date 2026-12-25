@@ -364,7 +364,7 @@ proof fn lemma_top_frs(k: PacketKind, k2: PacketKind, pn: u64, t: u64, p: Addr, 
     }
 }
 
-proof fn lemma_opened_tops(h: Seq<Ev>, a: Seq<Act>, y: Act, k2: PacketKind)
+pub proof fn lemma_opened_tops(h: Seq<Ev>, a: Seq<Act>, y: Act, k2: PacketKind)
     requires
         y is Opened,
     ensures
