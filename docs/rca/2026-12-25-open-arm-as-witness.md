@@ -6,7 +6,6 @@
 - **Escape**: the critic lemma `lemma_masked_groundless_rejects` verifies with a premise nobody can meet, and nothing asks for a history that meets it. The arms were judged one by one under a fixed code, where they are honest; under an
   `exists` over the code each is a free witness.
 - **Class**: C6, a statement that leaves room: an open arm without a condition, below a quantifier over what the arm fixes.
-- **Status**: fixed on the branch; row mm-close-app closes when the full check has passed.
 - **Fix**: each arm has the part that can be proved. H3_NO_ERROR: the server was asked to stop before the life's last clock read (`stop_ticked`). H3_GENERAL_PROTOCOL_ERROR: the client's transport parameters and MAX_STREAMS frames allow
   fewer than three streams (`few_uni`, `log_few`). H3_CLOSED_CRITICAL_STREAM had its STOP_SENDING from the start.
 - **Catch**: `critic/closes.rs`: `lemma_app_groundless_rejects` refuses each code without its condition, the two included.

@@ -47,8 +47,6 @@ docs/roadmap.md, MAX_UNCALLED and the rfc-quantity allowlist with its digest are
 
 ## HTTP/3's closes over the lives (brief R3 of docs/areas/cl-mplan.md)
 
-**State on 2026-12-25:** all of it is on the branch and builds. The full checks of quic, quictls and shell are still running, so rows mm-close-app and mm-end-h3 stay open until they pass.
-
 | Row | State | Where |
 |---|---|---|
 | cl-fed-closing | closed | quic `h3s_cut.rs` (`h3s_cut`, in `h3s_pump_closes`): at the close of a pump, what h3 had been given of each stream is the first bytes of its frames, and an end is a FIN's; quictls `closing_read.rs` (`app_closed`) says it of the log; shell `exact::said_acts` gives the life the `Read` acts of that step |
