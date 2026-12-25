@@ -712,7 +712,38 @@ pub open spec fn sat_tls_ok(c: SpecConn, t: SpecTls) -> bool {
     &&& crate::api_spec::qs_tls::ran_ok(sat_log(), t)
 }
 
+/// TLS at its start has not completed.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_unfinished(r: SpecQuicServer)
+    requires
+        r.log == sat_log(),
+        crate::api_spec::qs_tls::ran_ok(sat_log(), r.tls),
+    ensures
+        !(r.tls.hs.phase is Complete),
+{
+    crate::api_spec::qs_link::lemma_ran_done(r);
+    reveal_with_fuel(crate::api_spec::qs_tls::tls_fold, 2);
+}
+
+/// No key of TLS's secrets is held.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_held(keys: Seq<Option<SpecKeyPair>>, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>)
+    requires
+        keys[1] is None,
+        keys[2] is None,
+    ensures
+        crate::api_spec::qs_held::held_ok(sat_log(), keys, cfg, tp),
+        !installed(sat_log(), Level::OneRtt),
+{
+    let none = Seq::<TlsCall>::empty();
+    let e = TlsCall::Born { odcid: Seq::empty() };
+    lemma_held_start(keys, cfg, tp);
+    assert(none.push(e) =~= sat_log());
+    crate::api_spec::qs_held::lemma_other_kept(none, e, keys, cfg, tp);
+}
+
 /// `lemma_wf`'s invariant holds of a view, wherever the connection meets the CRYPTO memory bound.
+#[verifier::spinoff_prover]
 pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
     requires
         v_crypto_held_ok(c),
@@ -724,18 +755,11 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
 {
     sat_h3s_fresh(c);
     let r = qs_around(h3s_around(c), t);
-    let none = Seq::<TlsCall>::empty();
-    let e = TlsCall::Born { odcid: Seq::empty() };
-    lemma_held_start(r.keys, r.tls.cfg, r.tls.tp);
-    assert(none.push(e) =~= r.log);
-    crate::api_spec::qs_held::lemma_other_kept(none, e, r.keys, r.tls.cfg, r.tls.tp);
+    lemma_sat_held(r.keys, r.tls.cfg, r.tls.tp);
+    lemma_sat_unfinished(r);
     crate::api_spec::qs_acts::lemma_acts_born(r.tls.cfg, r.tls.tp, Seq::empty());
     reveal(crate::api_spec::qs_link::taken_same);
     reveal(crate::api_spec::qs_acts::hs_last);
-    assert(!(t.hs.phase is Complete)) by {
-        crate::api_spec::qs_link::lemma_ran_done(r);
-        reveal_with_fuel(crate::api_spec::qs_tls::tls_fold, 2);
-    }
     reveal(installed);
     reveal(crate::api_spec::qs_gen::gen_ok);
     reveal(crate::api_spec::qs_kp::qs_slots_ok);
