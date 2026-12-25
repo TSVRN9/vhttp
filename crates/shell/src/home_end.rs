@@ -1063,6 +1063,9 @@ pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     assert forall|j: int, x: Addr| 0 <= j < ms.len() && #[trigger] one_address(h, ms[j], x) implies woken_by(h, cfg, ms[j]) by {
         lemma_woken_end(h, cfg, run, units, ls, j, x);
     }
+    assert forall|j: int, x: Addr| 0 <= j < ms.len() && #[trigger] one_address(h, ms[j], x) implies crate::fits_run::all_fits(h, cfg, ms[j], x, ms[j].acts) by {
+        crate::fits_run::lemma_fits_end(h, cfg, run, units, ls, j, x);
+    }
 }
 
 } // verus!
