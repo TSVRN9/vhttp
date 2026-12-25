@@ -1158,6 +1158,34 @@ pub open spec fn slot_tail(c: ConnId, vs: Seq<SpecServer>) -> bool {
     &&& forall|i: int| 0 <= i < vs.len() - 1 ==> #[trigger] unit_ok(vs[i], Unit::Slot { c }, vs[i + 1])
 }
 
+/// `lemma_unit_preserves_tail`'s last step: from `v`, where the tail that began at `v0` has got with `r0` and `u0`, to `new`.
+#[verifier::spinoff_prover]
+proof fn lemma_tail_push(
+    v0: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, v: SpecServer, r0: Seq<SpecServer>, u0: Seq<Unit>, c: ConnId, new: SpecServer,
+)
+    requires
+        explained(v, r0, u0),
+        unit_ok(v, Unit::Slot { c }, new),
+        ran(run, units, r0, u0, None),
+        none_drew(run, units, r0, u0),
+        told_kept(v0, v),
+        none_new(v0, v),
+    ensures
+        explained(new, r0.push(new), u0.push(Unit::Slot { c })),
+        ran(run, units, r0.push(new), u0.push(Unit::Slot { c }), None),
+        none_drew(run, units, r0.push(new), u0.push(Unit::Slot { c })),
+        new.hist == v.hist,
+        told_kept(v0, new),
+        none_new(v0, new),
+{
+    lemma_unit_preserves_slot(v, r0, u0, c, new);
+    assert(none_new(v, new));
+    lemma_told_trans(v0, v, new);
+    lemma_ran_push(v, r0, u0, Unit::Slot { c }, new, None);
+    lemma_none_drew_push(v, run, units, r0, u0, Unit::Slot { c }, new);
+    lemma_ran_trans(run, units, r0, u0, r0.push(new), u0.push(Unit::Slot { c }), None, None);
+}
+
 /// A tail's run steps, one per `Unit::Slot`, ending at its last view; the history does not move.
 pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, vs: Seq<SpecServer>) -> (r: (
     Seq<SpecServer>,
@@ -1195,12 +1223,7 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         assert(0 <= i < vs.len() - 1);
         assert(unit_ok(vs[i], Unit::Slot { c }, vs[i + 1]));
         assert(ws.last() == vs[i] && vs[i + 1] == vs.last());
-        lemma_unit_preserves_slot(vs[i], r0, u0, c, vs[i + 1]);
-        assert(none_new(vs[i], vs[i + 1]));
-        lemma_told_trans(vs[0], vs[i], vs[i + 1]);
-        lemma_ran_push(vs[i], r0, u0, Unit::Slot { c }, vs[n], None);
-        lemma_none_drew_push(vs[i], run, units, r0, u0, Unit::Slot { c }, vs[n]);
-        lemma_ran_trans(run, units, r0, u0, r0.push(vs[n]), u0.push(Unit::Slot { c }), None, None);
+        lemma_tail_push(vs[0], run, units, vs[i], r0, u0, c, vs[i + 1]);
         assert(r0.push(vs[n]).skip(run.len() - 1) =~= vs) by {
             assert(r0.len() >= run.len()) by {
                 reveal(ran);

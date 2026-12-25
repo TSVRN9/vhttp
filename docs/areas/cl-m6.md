@@ -1,7 +1,7 @@
 # cl-m6: the byte clauses of tls and quictls (brief M6 of cl-mplan)
 
-Rows: mem-turn-peak, mem-crypto-table (open). Base: `phase-cl-mem0` 4846b0250. phase-srv-int is not merged yet: it and cl-mem0
-have gone apart, and memturn is to land there first.
+Rows: mem-turn-peak, mem-crypto-table (open). Base: `phase-cl-mem0` 4846b0250. phase-srv-int is merged, and phase-cl-m3 with
+the other briefs' work.
 
 ## tls: done
 
@@ -39,12 +39,14 @@ bytes too: a constant (`A_INITIAL`, `MAX_DATAGRAM`), or the sum of what it calls
 - `pump_crypto` went over the rlimit with the clause, and no `hide` made it steady. `pump_next` now chooses the level and
   `pump_crypto` only feeds it, at half of its old cost.
 
-## Count (2026-12-25, 02:05 UTC)
+## Count (2026-12-25, 05:40 UTC)
 
 | Crate | Fns with a `Budget` | Clause proved | Left |
 |---|---|---|---|
 | tls | 50 (3 of them methods of `recorded.rs` under the trait's clauses) | 50 | 0 |
-| quictls | 140 (20 of them the trait's methods in `api_impl.rs`) | 140 | 0 |
+| quictls | 141 (21 of them the trait's methods in `api_impl.rs`) | 141 | 0 |
 
-Proved here means by `scripts/dev.sh`, module by module, on seed 0. Not run yet: 5 seeds on quictls, tls and quic, ct-check, prepush, and
-the rekey of the mutants (QSG-M10 is rewritten by hand for `pump_next`; whether it still fails as its row says was not run).
+`has_path`, new with phase-srv-int, is the 141st: it asks for nothing.
+
+What was checked, and at which commit, is in the last commit's body. QSG-M10 is rewritten by hand for `pump_next`; whether it still fails as its
+row says was not run.
