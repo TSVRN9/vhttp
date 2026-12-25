@@ -299,7 +299,7 @@ proof fn lemma_hears_timed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// The new acts of a unit that sends nothing and reads no clock.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_unmoved(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub proof fn lemma_unit_unmoved(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         acts_as(w2, acts_next(old, u, new, w)),

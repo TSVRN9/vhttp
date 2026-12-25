@@ -58,6 +58,7 @@ pub mod rtt;
 pub mod runs;
 pub mod settled;
 pub mod silent;
+pub mod slept;
 pub mod stuck;
 pub mod timers;
 pub mod used;

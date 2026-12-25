@@ -701,7 +701,7 @@ proof fn lemma_run_push_hs(run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new:
 }
 
 /// No unit moves a slot's accept time.
-proof fn lemma_started_kept(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_started_kept(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         old.slots.contains_key(c),

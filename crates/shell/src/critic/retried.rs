@@ -514,6 +514,7 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
         one_clock(h),
         received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3) && received_ok(h, cfg, ls, 7) && answered_ok(h, cfg, ls, 7),
         sent_for(h, cfg, ls, 4) && retry_first(h, cfg, ls, 4),
+        woken_by(h, cfg, l),
     ensures
         accounts(h, cfg, ls),
 {
@@ -578,6 +579,7 @@ pub proof fn lemma_good_retried(cfg: SpecConfig, read: u64, pool: Seq<u8>, from:
     lemma_birth_act(h, cfg, l, l.acts.take(0), 7, p, d2, d2.len());
     lemma_life_good(h, cfg, l, p);
     lemma_second_received(h, cfg, l, ls, p, d2);
+    crate::critic::slept::lemma_no_wait(h, cfg, l);
     lemma_all(h, cfg, l, ls, p);
     lemma_token_back(h, cfg, 7, read, from, d);
 }

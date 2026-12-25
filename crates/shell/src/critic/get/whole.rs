@@ -136,7 +136,7 @@ proof fn lemma_clocks_le(h: Seq<Ev>)
 }
 
 /// What each event is.
-proof fn lemma_kinds(r: Run)
+pub proof fn lemma_kinds(r: Run)
     requires
         !r.short,
     ensures
@@ -770,6 +770,7 @@ pub proof fn lemma_accounts_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<L
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_fine(h, cfg, ls, at),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> answered_for(h, cfg, ls, at),
+        woken_by(h, cfg, l),
     ensures
         accounts(h, cfg, ls),
 {
@@ -809,6 +810,7 @@ pub proof fn lemma_proved_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> answered_for(h, cfg, ls, at),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
+        woken_by(h, cfg, l),
     ensures
         accounts_proved(h, cfg, ls),
         recovery_proved(h, cfg, ls),
@@ -832,6 +834,7 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_fine(h, cfg, ls, at),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
+        woken_by(h, cfg, l),
     ensures
         accounts(h, cfg, ls),
 {
@@ -860,6 +863,7 @@ pub proof fn lemma_recovery_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         ls.len() == 1 && ls[0] == l,
         life_ok(h, cfg, l),
         probes_let(h, cfg, l),
+        woken_by(h, cfg, l),
     ensures
         recovery_proved(h, cfg, ls),
 {
@@ -878,6 +882,7 @@ proof fn lemma_recovery_one(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         rulings_kept(h, cfg, ls[0]),
         probes_let(h, cfg, ls[0]),
         grows_met(h, cfg, ls[0]),
+        woken_by(h, cfg, ls[0]),
     ensures
         recovery_proved(h, cfg, ls),
 {
@@ -949,6 +954,7 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         begins_with(h, cfg),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
+        woken_by(h, cfg, l),
     ensures
         accounts_proved(h, cfg, ls),
         recovery_proved(h, cfg, ls),
@@ -1031,6 +1037,7 @@ pub proof fn lemma_good_get(r: Run)
             crate::critic::get::state::lemma_validated(r, 16);
         }
     }
+    crate::critic::slept::lemma_good_woken(r);
     lemma_accounts_each(h, r.cfg, l, ls);
 }
 

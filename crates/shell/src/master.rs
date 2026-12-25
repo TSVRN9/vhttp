@@ -20,6 +20,7 @@ pub mod opened;
 pub mod progress;
 pub mod recovery;
 pub mod sent;
+pub mod slept;
 
 #[allow(unused_imports)]
 pub use acts::*;
@@ -39,6 +40,8 @@ pub use progress::*;
 pub use recovery::*;
 #[allow(unused_imports)]
 pub use sent::*;
+#[allow(unused_imports)]
+pub use slept::*;
 #[allow(unused_imports)]
 use crate::io::{OPEN_LEN, RAND_POOL};
 #[cfg(verus_keep_ghost)]
@@ -1135,6 +1138,7 @@ pub open spec fn recovery_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& forall|j: int| 0 <= j < ls.len() ==> rulings_kept(h, cfg, #[trigger] ls[j])
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> probes_let(h, cfg, ls[j])
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> grows_met(h, cfg, ls[j])
+    &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> woken_by(h, cfg, ls[j])
 }
 
 /// Every datagram sent has its cause.
