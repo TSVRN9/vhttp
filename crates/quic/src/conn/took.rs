@@ -680,19 +680,20 @@ impl Connection {
         super::bridge::lemma_bridge_now_spec();
         let (v0, v, z) = (o.view_spec(), b.view_spec(), c.view_spec());
         lemma_marks_run(v0, path, len, first, ps.take(ps.len() as int), took, v);
-        assert(conn_firsts(v0, z, len, ps, e, took)) by {
-            lemma_marks_first_fit(v0, path, len, first, ps.take(ps.len() as int), took, v);
-            assert(ps.take(ps.len() as int) =~= ps);
+        assert(ps.take(ps.len() as int) =~= ps);
+        lemma_marks_first_fit(v0, path, len, first, ps, took, v);
+        assert(z.v_phase_spec() is Closing ==> first_fits(v0, len, e->Some_0.1)) by {
             if z.v_phase_spec() is Closing {
                 lemma_gate_first(v, path, len, e->Some_0.1);
             }
         }
+        assert(conn_firsts(v0, z, len, ps, e, took));
         assert(conn_marked(v0, z, path, len, ps, e, took)) by {
             reveal(conn_marked);
             if ps.len() > 0 {
                 assert(packets_from(v0, path, len, ps, ps.len() as int, v, z, e));
                 assert(marks_from(v0, path, len, ps, ps.len() as int, v, z, e, took));
-                assert(err_new(v0, z, ps, ps.len() as int, e, took)) by {
+                assert(err_new(v0, z, len, ps, ps.len() as int, e, took)) by {
                     super::bridge::lemma_bridge_refused_new();
                 }
                 assert(conn_counted(v0, path, len, v0));
@@ -716,7 +717,7 @@ impl Connection {
             reveal(conn_marked);
             if v.v_phase_spec() is Open && ps.len() > 0 {
                 let (v0, n, m) = choose|v0: SpecConn, n: int, m: SpecConn| conn_counted(v, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, m, z, None, took)
-                    && err_new(v, z, ps, n, None, took);
+                    && err_new(v, z, len, ps, n, None, took);
                 assert(packets_from(v0, path, len, ps, n, m, z, e));
                 assert(marks_from(v0, path, len, ps, n, m, z, e, took));
             }

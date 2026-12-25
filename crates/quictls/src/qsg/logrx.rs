@@ -119,7 +119,7 @@ pub proof fn lemma_rx_took(c0: SpecConn, c1: SpecConn, path: PathId, len: usize,
         quic::conn::conn_marked(c0, c1, path, len, ps, e, took),
         c1.rx_log == c0.rx_log + quic::rfc_conn::marked_pkts(path, quic::rfc_conn::rx_time(c0, now), c0.out_log.len(), ps, took),
         c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing && ps.len() > 0 ==> quic::rfc_conn::frame_ended(c1) || quic::conn::ended_by(c1,
-            quic::conn::error_code_v(e)) && c1.v_refused_new(c0, ps, took, (e->0).1),
+            quic::conn::error_code_v(e)) && c1.v_refused_new(c0, ps, took, (e->0).1) && quic::conn::first_fits(c0, len, (e->0).1),
 {
     reveal(quic::rfc_conn::conn_closed_why);
     reveal(quic::rfc_conn::conn_took_logged);
@@ -591,8 +591,7 @@ proof fn lemma_enters_bad(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, 
         quic::conn::conn_marked(c0, c1, path, len, ps, e, took),
         c0.v_phase_spec() is Open,
         c1.v_phase_spec() is Closing,
-        c1.v_close_spec() matches Some((_, c, _)) && !exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && packet_refused(c0.v_out_log(), ps[i], c),
-        e is Some && c1.v_refused_new(c0, ps, took, e->Some_0.1),
+        e is Some && c1.v_refused_new(c0, ps, took, e->Some_0.1) && quic::conn::first_fits(c0, len, e->Some_0.1),
         b == g.push(b.last()),
         b.last() matches TlsCall::Bad { p, .. } && p == e->Some_0.1,
         pkt_of(b.last()) matches Some((x, gen, p)) && x == d && gen_is(gn, gen, p),
@@ -780,6 +779,9 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
             g
         } else {
             assert(e is Some && c1.v_refused_new(c0, ps, took, e->Some_0.1) && e->Some_0.0 == code);
+            assert(quic::conn::first_fits(c0, len, e->Some_0.1)) by {
+                reveal(quic::conn::conn_marked);
+            }
             let b = lemma_rx_refused(v, ks, d, ps, e, c1, took, g, code);
             assert(b[g.len() as int] == b.last());
             assert(g.len() >= a.len()) by {
@@ -1073,6 +1075,7 @@ proof fn lemma_refeed_keys(v: SpecQuicServer)
     ensures
         keys_from(v, refeed_keys(v)),
         app_alone(refeed_keys(v)),
+        refeed_keys(v)[2] is Some ==> v.h3s.conn.v_phase_spec() is Open,
 {
 }
 
@@ -1125,6 +1128,7 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
     let (c0, n) = (v.h3s.conn, m.h3s.conn);
     lemma_refeed_walked(v, nn, d, path, now, rand, m);
     lemma_keys_from(v);
+    lemma_refeed_keys(v);
     if n == c0 {
         if n.v_phase_spec() is Open {
             lemma_rx_ready(v);
@@ -1141,7 +1145,6 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
         v.log
     } else {
         let (ps, e) = lemma_refeed_walk(v, nn, d, path, now, rand, m);
-        lemma_refeed_keys(v);
         let b = lemma_dgram_log(v, refeed_keys(v), d, ps, e, n, path, 0, now, rand, m.kp);
         lemma_rests(v.kp, m.kp, n, d, dgram_gen(v, d), ps, e, v.log, b);
         b
