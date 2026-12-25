@@ -65,7 +65,7 @@ pub open spec fn error_by(o: SpecQuicServer, d: Seq<u8>, now: u64) -> Option<(u6
 #[verifier::opaque]
 pub open spec fn whole_by(o: SpecQuicServer, d: Seq<u8>, now: u64) -> bool {
     let (c, r) = (o.h3s.conn, rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now));
-    d.len() <= quic::aead::MAX_UDP_PAYLOAD ==> walk_whole(d, rx_keys(o.keys, c.v_live(PacketKind::OneRtt)), o.kp, largest3(c), opened_by(o, d, now), error_by(o, d, now),
+    d.len() <= quic::aead::MAX_UDP_PAYLOAD ==> walk_whole(d, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c)), o.kp, largest3(c), opened_by(o, d, now), error_by(o, d, now),
         rx_over(r.1, r.2))
 }
 
@@ -160,6 +160,42 @@ proof fn lemma_drop_later(c: SpecConn, m: SpecConn, n: SpecConn, path: PathId, l
     }
 }
 
+/// The middle state of the pipeline's pass (split from `lemma_pass_drops` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_pass_mid(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (c1: SpecConn)
+    requires
+        h3s_step_receive_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+    ensures
+        pipe_mid(o.h3s.conn, rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0, d, path, now, rand, c1, s1.h3s.conn),
+{
+    reveal(h3s_step_receive_kp);
+    choose|c1: SpecConn| #[trigger] pipe_mid(o.h3s.conn, rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0, d, path, now, rand, c1, s1.h3s.conn)
+}
+
+/// The walk over the datagram, of the packets `opened_by` names (split from `lemma_pass_drops` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_walk_by(o: SpecQuicServer, d: Seq<u8>, now: u64)
+    requires
+        o.keys.len() == 3,
+    ensures
+        walk_ok(d, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(o.h3s.conn)), o.kp, largest3(o.h3s.conn), opened_by(o, d, now), error_by(o, d, now)),
+{
+    let c = o.h3s.conn;
+    lemma_walk_opened(d, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c)), o.kp, o.failed_lh, largest3(c), qs_nn(o), now, c.v_pto_spec());
+}
+
+/// The reset tail, if there is one, processes no packet and reopens nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_tail_quiet(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn, c2: SpecConn)
+    requires
+        pipe_mid(c0, rx, d, path, now, rand, c1, c2),
+    ensures
+        conn_step_on_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand),
+        c2.rx_log == c1.rx_log,
+        c2.v_phase_spec() is Open ==> c1.v_phase_spec() is Open,
+{
+}
+
 /// The pipeline's pass: the datagram, then a reset tail, which processes no packet.
 #[verifier::spinoff_prover]
 proof fn lemma_pass_drops(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (took: Seq<bool>)
@@ -172,20 +208,16 @@ proof fn lemma_pass_drops(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
         o.keys.len() == 3,
 {
     let (c0, c2) = (o.h3s.conn, s1.h3s.conn);
-    let ks = rx_keys(o.keys, c0.v_live(PacketKind::OneRtt));
     let rx = rx_of_kp(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0;
-    assert(exists|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2)) by {
-        reveal(h3s_step_receive_kp);
-    }
-    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2);
+    let c1 = lemma_pass_mid(o, d, path, now, rand, s1);
     assert(o.keys.len() == 3 && rec_tied(c0) && recs_plain(c0)) by {
         reveal(rx_logged);
         reveal(recs_told);
     }
-    lemma_walk_opened(d, ks, o.kp, o.failed_lh, largest3(c0), qs_nn(o), now, c0.v_pto_spec());
-    let took = lemma_dgram_drops(c0, c1, ks, o.kp, d, path, d.len() as usize, now, rand, rx.packets, rx.error);
-    assert(c2.rx_log == c1.rx_log && (c2.v_phase_spec() is Open ==> c1.v_phase_spec() is Open));
-    lemma_drop_later(c0, c1, c2, path, d.len() as usize, rx_time(c0, now), rx.packets, rx.error, took);
+    lemma_walk_by(o, d, now);
+    lemma_tail_quiet(c0, rx, d, path, now, rand, c1, c2);
+    let took = lemma_dgram_drops(c0, c1, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c0)), o.kp, d, path, d.len() as usize, now, rand, opened_by(o, d, now), error_by(o, d, now));
+    lemma_drop_later(c0, c1, c2, path, d.len() as usize, rx_time(c0, now), opened_by(o, d, now), error_by(o, d, now), took);
     took
 }
 
@@ -287,7 +319,7 @@ proof fn lemma_whole_by(o: SpecQuicServer, d: Seq<u8>, now: u64)
     reveal(whole_by);
     let c = o.h3s.conn;
     if d.len() <= quic::aead::MAX_UDP_PAYLOAD {
-        lemma_walk_whole(d, rx_keys(o.keys, c.v_live(PacketKind::OneRtt)), o.kp, o.failed_lh, largest3(c), qs_nn(o), now, c.v_pto_spec());
+        lemma_walk_whole(d, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c)), o.kp, o.failed_lh, largest3(c), qs_nn(o), now, c.v_pto_spec());
     }
 }
 
@@ -406,7 +438,7 @@ proof fn lemma_none_refused(l: Seq<RxPkt>, log: Seq<quic::datagram::SpecOutDatag
 pub proof fn lemma_left_out_rejects(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>, off: nat, k: PacketKind)
     requires
         d.len() <= quic::aead::MAX_UDP_PAYLOAD,
-        opens_at(d, off, rx_keys(o.keys, o.h3s.conn.v_live(PacketKind::OneRtt)), o.kp, largest3(o.h3s.conn), k),
+        opens_at(d, off, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(o.h3s.conn)), o.kp, largest3(o.h3s.conn), k),
         opened_by(o, d, now).len() == 0,
         error_by(o, d, now) is None,
         ({
