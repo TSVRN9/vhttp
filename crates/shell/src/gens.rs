@@ -417,7 +417,7 @@ proof fn lemma_led_one(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 // =====================================================================================================================
 
 /// The clock does not go back.
-proof fn lemma_clock_rises(h: Seq<Ev>, i: int, j: int)
+pub proof fn lemma_clock_rises(h: Seq<Ev>, i: int, j: int)
     requires
         one_clock(h),
         0 <= i <= j < h.len(),
@@ -436,7 +436,7 @@ proof fn lemma_clock_rises(h: Seq<Ev>, i: int, j: int)
 }
 
 /// What came by the time `a` is done came by the time of `time_of`.
-proof fn lemma_time_is(h: Seq<Ev>, a: Seq<Act>)
+pub proof fn lemma_time_is(h: Seq<Ev>, a: Seq<Act>)
     requires
         a.len() > 0,
         a[0] is Opened || a[0] is Refused,
@@ -519,7 +519,7 @@ proof fn lemma_came_by(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq
     }
 }
 
-proof fn lemma_tick_low(h: Seq<Ev>, at: int)
+pub proof fn lemma_tick_low(h: Seq<Ev>, at: int)
     requires
         0 <= at,
     ensures
@@ -724,7 +724,7 @@ pub open spec fn chain_acts(old: SpecServer, c: ConnId, now: u64, new: SpecServe
     sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len(), unit_gens(old, c, now, new))
 }
 
-proof fn lemma_chain_is(old: SpecServer, c: ConnId, now: u64, new: SpecServer) -> (x: (Seq<SpecQuicServer>, Seq<PathId>))
+pub proof fn lemma_chain_is(old: SpecServer, c: ConnId, now: u64, new: SpecServer) -> (x: (Seq<SpecQuicServer>, Seq<PathId>))
     requires
         sent_ok(old, c, now, new),
     ensures

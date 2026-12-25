@@ -18,6 +18,9 @@ pub mod placed;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod whole_heard;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod stand;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
