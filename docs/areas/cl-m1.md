@@ -49,3 +49,8 @@ each other, tests, or `transmit_b`, which reports for `protect_datagram`.
 ## For the other briefs
 
 - `m_c_datagram` holds 8 MiB for records acknowledged (`m_c_records`). The proof does not need them: `ack_ask` is within the load.
+
+## At the handover
+
+Four fns of quic are over 7,000,000 on some seed at the head checked (none over 8,000,000): `on_frame_b` 7,703,940, `H3ServerG::goaway`
+7,371,438, `pseudo_packet` 7,053,597, `store_crypto_b` 7,020,358. phase-cl-m3's d66e1ee5b cuts these four and is not merged here.
