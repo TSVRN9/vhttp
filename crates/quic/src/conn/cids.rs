@@ -3,6 +3,8 @@
 use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::rec_frames::frame_of_desc;
+#[cfg(verus_keep_ghost)]
+use crate::ask::m_cid;
 use crate::sent::RecFrame;
 
 verus! {
@@ -548,6 +550,7 @@ impl Connection {
             old(self).paths.has(q),
             old(self).may_drop(q),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             Connection::ids_kept(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             final(self).paths.hist_spec() == old(self).paths.hist_spec(),
@@ -595,6 +598,7 @@ impl Connection {
                     assert(!super::hist::cid_in_use(self.paths, c@));
                     self.lemma_may_first(q, c@);
                 }
+                proof { Budget::ask(bud, m_cid()); }
                 self.hold_dcid(q, Some(c.as_slice()));
                 true
             },
@@ -616,6 +620,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
@@ -643,8 +648,10 @@ impl Connection {
         }
         let a = self.paths.active();
         if self.paths.peer_used(q).is_some() && opt_eq(self.paths.peer_used(q), self.paths.peer_used(a)) {
+            proof { Budget::ask(bud, m_cid()); }
             let d = self.active_dcid(a);
             proof { self.lemma_may_share(q, a, d@); }
+            proof { Budget::ask(bud, m_cid()); }
             self.hold_dcid(q, Some(d.as_slice()));
             proof {
                 assert(s0.not_stale(a));
@@ -670,6 +677,7 @@ impl Connection {
             old(bud).n() >= c_owed(),
             old(self).wf(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 160,
             old(bud).n() - final(bud).n() <= c_owed(),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
@@ -689,6 +697,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                bud.asked() <= old(bud).asked() + 40 * i,
                 self.lc == old(self).lc,
                 Connection::n9_kept(*old(self), *self),
                 self.streams == old(self).streams,
@@ -772,6 +781,7 @@ impl Connection {
             old(self).pairs_except(path),
             old(self).paths.has(path),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_path_walk(),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
@@ -803,6 +813,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.lc == old(self).lc,
                 Connection::n9_kept(*old(self), *self),
                 self.streams == old(self).streams,
@@ -841,6 +852,7 @@ impl Connection {
             let q = self.path_at(i);
             if self.pair_conflict(q, path) {
                 let ghost sq = *self;
+                proof { Budget::ask(bud, 0); }
                 self.split_pair(q, path, Ghost(i as int));
                 proof { Connection::lemma_rx_quiet_trans(*old(self), sq, *self); }
             }
@@ -961,6 +973,7 @@ impl Connection {
             self.peer_cids.wf(),
             self.paths.has(q),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             r == !self.not_stale(q),
     {
@@ -980,6 +993,7 @@ impl Connection {
             old(self).paths.has(path),
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            final(bud).asked() <= old(bud).asked() + m_cid(),
             old(bud).n() - final(bud).n() <= c_path_walk(),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
@@ -1000,6 +1014,7 @@ impl Connection {
         proof {
             s0.lemma_weak_of_wf();
         }
+        proof { Budget::ask(bud, m_cid()); }
         self.paths.set_peer_used(path, dcid);
         proof {
             assert forall|q: PathId| #[trigger] s0.paths.has(q) implies self.paths.has(q)
@@ -1049,6 +1064,7 @@ impl Connection {
             self.paths.wf(),
             self.paths.has(a),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_path_walk(),
             !r ==> forall|q: PathId|
                 #[trigger] self.paths.has(q) && q != a && self.paths.path(q).dcid == Some(cur@)
@@ -1059,6 +1075,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.paths.wf(),
                 self.paths.has(a),
                 n == self.paths.ids().len(),
@@ -1230,6 +1247,7 @@ impl Connection {
             self.paths.wf(),
             self.peer_cids.wf(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_home(),
             r matches Some(v) ==> self.paths.has(v) && v != a && self.is_home(v),
             r is None ==> forall|q: PathId| #[trigger] self.paths.has(q) && q != a ==> !self.is_home(q),
@@ -1239,6 +1257,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.paths.wf(),
                 self.peer_cids.wf(),
                 n == self.paths.ids().len(),
@@ -1315,6 +1334,7 @@ impl Connection {
             cur@.len() <= MAX_CID_LEN,
             peer_has_cid(old(self).peer_cids.entries(), cur@),
         ensures
+            final(bud).asked() <= old(bud).asked() + m_cid(),
             old(bud).n() - final(bud).n() <= c_path_walk(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closed,
@@ -1348,6 +1368,7 @@ impl Connection {
         proof {
             Connection::lemma_streams_conn(cs, *self);
         }
+        proof { Budget::ask(bud, m_cid()); }
         self.put_dcid(a, Some(cur));
         proof {
             self.lemma_unheld_edit(s2, a);
@@ -1446,6 +1467,7 @@ impl Connection {
             a == old(self).paths.active_spec(),
             !old(self).not_stale(a),
         ensures
+            final(bud).asked() <= old(bud).asked() + 4 * m_cid(),
             old(bud).n() - final(bud).n() <= c_rw_active(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
@@ -1480,6 +1502,7 @@ impl Connection {
             self.paths.lemma_wf();
             self.peer_cids.lemma_wf();
         }
+        proof { Budget::ask(bud, m_cid()); }
         let cur = slice_to_vec(self.peer_cids.current(Tracked(bud)));
         let taken = self.cur_taken(a, cur.as_slice(), Tracked(bud));
         if taken && self.fresh_dcid(a, Tracked(bud)) {
@@ -1493,6 +1516,7 @@ impl Connection {
             proof {
                 self.lemma_cur_may(a, cur@);
             }
+            proof { Budget::ask(bud, m_cid()); }
             self.hold_dcid(a, Some(cur.as_slice()));
             proof {
                 assert(peer_has_cid(self.peer_cids.entries(), cur@));
@@ -1524,6 +1548,7 @@ impl Connection {
             a == old(self).paths.active_spec(),
             old(self).not_stale(a),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= c_rw_path(),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
@@ -1556,6 +1581,7 @@ impl Connection {
         if self.is_closed() {
             // Nothing is sent any more: the retired CID just goes.
             let ghost s0 = *self;
+            proof { Budget::ask(bud, 0); }
             self.hold_dcid(q, None);
             proof {
                 if s0.stranded() {
@@ -1566,10 +1592,13 @@ impl Connection {
                 }
             }
         } else if self.paths.peer_used(q).is_some() && opt_eq(self.paths.peer_used(q), self.paths.peer_used(a)) {
+            proof { Budget::ask(bud, m_cid()); }
             let d = self.active_dcid(a);
             proof { self.lemma_may_share(q, a, d@); }
+            proof { Budget::ask(bud, m_cid()); }
             self.hold_dcid(q, Some(d.as_slice()));
         } else if !self.fresh_dcid(q, Tracked(bud)) {
+            proof { Budget::ask(bud, 0); }
             self.hold_dcid(q, None);
         }
     }
@@ -1587,6 +1616,7 @@ impl Connection {
             old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 4 * m_cid() + 160,
             old(bud).n() - final(bud).n() <= c_rw_stale(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
@@ -1621,6 +1651,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                bud.asked() <= old(bud).asked() + 4 * m_cid() + 40 * i,
                 self.phase_spec() is Closing ==> self.lc == old(self).lc,
                 self.close_spec() == old(self).close_spec(),
                 self.lc == old(self).lc || self.phase_spec() is Closed && self.stranded(),
@@ -2992,6 +3023,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -3271,6 +3303,7 @@ impl Connection {
             !is_stream_layer_frame(frame_of_desc(*d)) && !(frame_of_desc(*d) is Crypto),
             old(bud).n() >= c_ack_part(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,

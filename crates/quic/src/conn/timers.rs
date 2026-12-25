@@ -1425,6 +1425,7 @@ impl Connection {
             old(bud).n() >= crate::cid::c_pc_walk(),
             old(self).wf(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             // The frame (G2).
             Connection::moved_paths(*old(self), *final(self)),
@@ -1511,6 +1512,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.last_validated_spec() == Some(v),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             // The frame (G2).
             Connection::moved_paths(*old(self), *final(self)),
@@ -1641,6 +1643,7 @@ impl Connection {
             old(bud).n() >= crate::cid::c_pc_walk(),
             old(self).wf(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             Connection::n9_kept(*old(self), *final(self)),
             // The frame (G2).
@@ -2472,6 +2475,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             // An ended connection stays so, with no more left to free (RFC 9000 §10.2).
             Connection::ended_less(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
@@ -2624,6 +2628,7 @@ impl Connection {
             old(self).lc.phase_spec() is Open,
             old(self).timers_later(if now > old(self).now_spec() { now } else { old(self).now_spec() }),
         ensures
+            final(bud).asked() <= old(bud).asked() + 32,
             old(bud).n() - final(bud).n() <= c_issue_cids(),
             // The frame (G2).
             Connection::moved_timeout(*old(self), *final(self)),

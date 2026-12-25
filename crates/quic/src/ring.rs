@@ -2024,6 +2024,7 @@ impl Page {
             j + (hi - lo) <= src.len(),
             old(bud).n() >= 3 * (hi - lo),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).ok(),
             final(self).have@ == Seq::new(256, |x: int| old(self).have@[x] || (lo <= x < hi)),
@@ -2042,6 +2043,7 @@ impl Page {
         let mut i = lo;
         while i < hi
             invariant
+                bud.asked() <= old(bud).asked(),
                 owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
                 self.ok(),
                 lo <= i <= hi <= 256,
@@ -2096,6 +2098,7 @@ impl Page {
             old(out)@.len() + (hi - lo) <= old(out).cap(),
             old(bud).n() >= 3 * (hi - lo),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).ok(),
             final(self).bytes@ == old(self).bytes@,
@@ -2109,6 +2112,7 @@ impl Page {
         let mut i = lo;
         while i < hi
             invariant
+                bud.asked() <= old(bud).asked(),
                 owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
                 self.ok(),
                 lo <= i <= hi <= 256,
@@ -2392,6 +2396,7 @@ impl Ring {
             old(out)@.len() + (b - a) <= old(out).cap(),
             old(bud).n() >= 3 * (b - a) + 8,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).inv(),
             final(self).base == old(self).base,
@@ -2455,6 +2460,7 @@ impl Ring {
             self.inv(),
             old(bud).n() >= max + 1,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             r <= max,
             r <= self.w,
@@ -2467,6 +2473,7 @@ impl Ring {
         let mut go = true;
         while go && k < max && k < self.w
             invariant
+                bud.asked() <= old(bud).asked(),
                 owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
                 self.inv(),
                 k <= max,

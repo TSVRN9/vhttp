@@ -247,6 +247,7 @@ pub fn get2_b<'a, V>(t: &'a T2<V>, a: u64, b: u64, Tracked(bud): Tracked<&mut Bu
         ok2(*t),
         old(bud).n() >= c_get2(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         r is Some <==> g2(*t, a, b) is Some,
         r matches Some(v) ==> g2(*t, a, b) == Some(*v),
         old(bud).n() - final(bud).n() <= c_get2(),
@@ -772,6 +773,7 @@ pub fn get3_b<'a, V>(t: &'a T3<V>, a: u64, b: u64, c: u64, Tracked(bud): Tracked
         ok3(*t),
         old(bud).n() >= c_get3(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         r is Some <==> g3(*t, a, b, c) is Some,
         r matches Some(v) ==> g3(*t, a, b, c) == Some(*v),
         old(bud).n() - final(bud).n() <= c_get3(),
@@ -991,6 +993,7 @@ pub fn take3_b<V>(t: T3<V>, a: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (
         ok3(t),
         old(bud).n() >= c_take3(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         ok3(r.0),
         ok2(r.1),
         cnt2(r.1) == c3at(t, a),
