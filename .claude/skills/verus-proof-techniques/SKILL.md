@@ -485,7 +485,6 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **What a text gate cannot see, ask of the MIR.** `ctmir` decodes the shipped build's dumps; a pass over them is one spec (`marks`, closed under calls), a fixpoint that is checked and not trusted, and a pin file compared both ways
   (`ctmir::asks`). Write the prototype in Python over `target/ct/out/shipped/mir-*.json` first: it settles the rules in an hour and is a second opinion on the result.
 
-=======
 
 ## From cl-r8
 - **Out of rlimit at a call: first ask whether each premise is there.** `H3ServerG::cancel` went from 3.0M to over 12M with a lemma call that asked for a fact true only with an exemption (`h3s_tx_all` at `None`) and
@@ -498,4 +497,5 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **A new conjunct of a step relation (`observe_ok`) breaks the critics that build such a step**, in files no diff names (`critic::silent`): dev.sh on the
   changed modules was green, the whole shell run red. The history they build may be one the clause now rightly refuses: then narrow the history and its row, not the clause.
 - **`forall` with an exemption: two facts, two `forall`s.** One quantifier with triggers for both the exempt stream and the others found neither; a twin for each (`h3s_quits::ends_kept`) passes.
->>>>>>> origin/phase-cl-peak
+=======
+>>>>>>> origin/phase-cl-r9
