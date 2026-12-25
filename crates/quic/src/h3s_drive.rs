@@ -274,6 +274,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
     g.emitted = Ghost(emitted_after(e0, outs_view(outs@)));
     proof {
         lemma_ans_other_ids(c0, h0, h1, g.es@, Seq::empty(), e0, g.heard@, outs_view(outs@), 3);
+        crate::h3s_quits::lemma_quits_frame(c0, h0, h1, g.es@, Seq::empty(), e0, g.heard@, outs_view(outs@), 3);
         assert(outs_view(outs@) =~= seq![outs@[0]@]);
         assert forall|x: u64| #[trigger] g.emitted@(x) == em_add(e0, 3, outs@[0]@->StreamWrite_data)(x) by {
             lemma_em_out(e0, outs@[0]@, x);
@@ -510,6 +511,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_g_poll(c1, c2, h1, self.es@, p1);
             crate::h3s_resets::lemma_resets_poll(c1, c2, evs@);
             lemma_ans_poll(c1, c2, h1, self.es@, self.emitted@, self.heard@);
+            crate::h3s_quits::lemma_quits_poll(c1, c2, h1, self.es@, self.emitted@, self.heard@);
             lemma_pump_kept_poll(c1, c2, Seq::empty(), evs@);
             lemma_pump_kept_ensures(c2, c1);
             assert(evs@.len() <= EV_CAP);
