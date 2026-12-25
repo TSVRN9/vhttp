@@ -1,6 +1,6 @@
 # cl-m3: the bytes that the rest of quic asks for (brief M3 of cl-mplan)
 
-Rows: mem-turn-peak, mem-ask-sites, mem-with-cap. Base: `phase-srv-int`, with phase-cl-m1, m2, m6, m7 and m45 merged in (their heads of 2026-12-25; m2 up to 6a9dd78f9).
+Rows: mem-turn-peak, mem-ask-sites, mem-with-cap. Base: `phase-srv-int`, with phase-cl-m1, m2, m6, m7 and m45 merged in (their heads of 2026-12-25, about 04:50 UTC).
 
 ## Count (2026-12-25)
 
@@ -48,6 +48,6 @@ Also: `poll_transmit_body_b`'s closing arm stands in `poll_run`, its only caller
 
 ## Left near the cap
 
-`shell::units_g::state::UnitsG::pump_unit` takes 7,434,237 to 7,469,346 on five seeds, over the 7,000,000 a handover aims at and under the cap of 8,000,000.
-More than half of it is the call of `finish` and what follows. Replacing `lemma_wf` by the bounds it is called for made it dearer (99% in dev.sh, from 78%).
-A split before `finish` returns the slot by value from one more fn, one more copy of its keys, so it was not made.
+On five seeds two shell fns pass 7,000,000, which a handover aims at, and stay under the cap of 8,000,000: `compose::lemma_unit_preserves_tail`
+(7,167,045 on seed 0, 3,681,319 on seed 3) and `server::one_unit` (7,044,203). Both came with the merges; no fn of quic does (at most 6,721,609).
+For `pump_unit` cl-m7's lemmas on `finish`'s premises did it. Bounds in place of `lemma_wf` had made it dearer (99% in dev.sh, from 78%).
