@@ -72,18 +72,24 @@ def exec_text(f, a, b):
     return ''.join(out)
 
 
+# what goes on with a signature after a brace group in it: the group is no body
+CLAUSE_ON = re.compile(r'\s*(?:[,.?{=&|<>+*/%-]|(?:requires|ensures|returns|recommends|decreases|default_ensures|opens_invariants|no_unwind|'
+                       r'by|is|as|matches|has|implies|via|when)\b)')
+
+
 def body(d):
-    """The start of d's body, the last brace group of its text, or None for a declaration."""
-    s, i, got = d.file.s, d.pos, None
-    while i < d.end and s[i] not in rust_names.CLOSE:
+    """The start of d's body: the first brace group no clause goes on after. None for a declaration.
+    d's text runs to the next fn, type, impl, use or mod, so a `const`, `static` or statement behind the body is in it."""
+    s, i = d.file.s, d.pos
+    while i < d.end and s[i] not in rust_names.CLOSE + ';':
         if i in d.file.match:
-            if s[i] == '{':
-                got = i
-            i = d.file.match[i]
-        elif s[i] == ';':
-            got = None
-        i += 1
-    return got
+            j = d.file.match[i] + 1
+            if s[i] == '{' and not CLAUSE_ON.match(s, j, d.end):
+                return i
+            i = j
+        else:
+            i += 1
+    return None
 
 
 def block(f, p, top):

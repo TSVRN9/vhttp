@@ -939,6 +939,20 @@ fn a_b(n: usize, Tracked(bud): Tracked<&mut Budget>)
 RS
 expect_fail "ask-sites: two buffers and one report" "reports no bytes" asc
 asf <<'RS'
+fn a_b(n: usize, Tracked(bud): Tracked<&mut Budget>)
+    ensures owed(*final(bud), 1) <= owed(*old(bud), 1), ({ let g = n; g == n }),
+{
+    let v = quiet(n);
+}
+fn quiet(n: usize) -> Vec<u8>
+    requires n matches 1 || ({ n > 1 }),
+{
+    vec![0u8; n]
+}
+pub const LEN: usize = 16;
+RS
+expect_fail "ask-sites: a buffer in a fn that a const follows" "d::a_b may allocate (d::quiet) and reports no bytes" asc
+asf <<'RS'
 fn a() {}
 RS
 expect_fail "ask-sites: no fn with a clause" "no fn whose ensures names the bytes asked" asc
