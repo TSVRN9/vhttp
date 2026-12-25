@@ -145,7 +145,7 @@ pub open spec fn logs(c: SpecConn) -> (crate::tp::SpecTp, Seq<SpecFrame>, Seq<Sp
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_tied(c: SpecConn)
+pub proof fn lemma_tied(c: SpecConn)
     requires
         clear(c),
     ensures

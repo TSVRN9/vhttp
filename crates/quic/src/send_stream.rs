@@ -1461,6 +1461,20 @@ impl SendStream {
         }
     }
 
+    /// The end of a part all of whose bytes were sent is in flight or acknowledged.
+    pub proof fn lemma_end_at(&self)
+        requires
+            self.wf(),
+            !is_reset(self.state()),
+            !self.data_owed_spec(),
+            self.fin_written_spec(),
+            self.sent_end_spec() == self.all_written().len(),
+        ensures
+            self.end_out() || self.fin_acked_spec(),
+    {
+        reveal(parts);
+    }
+
     /// Everything of a part that ended is acknowledged.
     pub proof fn lemma_all_acked(&self)
         requires

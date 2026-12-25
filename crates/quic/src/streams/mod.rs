@@ -2243,25 +2243,32 @@ pub open spec fn hist_write(h: TxHist, id: u64, data: Seq<u8>, fin: bool) -> TxH
 /// `h1` extends `h0` on stream `id` only.
 spec fn hist_grown(h0: TxHist, h1: TxHist, id: u64) -> bool {
     &&& h0.fins.subset_of(h1.fins)
+    &&& forall|x: u64| x != id ==> #[trigger] h1.fins.contains(x) == h0.fins.contains(x)
     &&& forall|x: u64| x != id ==> #[trigger] wrote_at(h1, x) == wrote_at(h0, x)
     &&& forall|x: u64| x != id ==> #[trigger] h1.wrote.contains_key(x) == h0.wrote.contains_key(x)
     &&& h0.wrote.contains_key(id) ==> h1.wrote.contains_key(id)
 }
 
-/// An entry's sending part has written what the history records for its stream.
+/// An entry's sending part has written what the history records for its stream, the FIN too unless it was reset.
 spec fn wrote_ok(e: Entry, h: TxHist) -> bool {
-    e.send matches Some(p) ==> p.all_written() == wrote_at(h, e.id)
+    e.send matches Some(p) ==> p.all_written() == wrote_at(h, e.id) && (h.fins.contains(e.id) ==> fin_or_reset(p))
+}
+
+/// The part's FIN is written, or it was reset.
+spec fn fin_or_reset(p: SendStream) -> bool {
+    p.fin_written_spec() || p.reset_spec() is Some
 }
 
 /// `e1`'s sending part has written what `e0`'s had.
 spec fn wrote_kept(e0: Entry, e1: Entry) -> bool {
-    e1.send matches Some(p1) ==> (e0.send matches Some(p0) && p1.all_written() == p0.all_written())
+    e1.send matches Some(p1) ==> (e0.send matches Some(p0) && p1.all_written() == p0.all_written() && (fin_or_reset(p0) ==> fin_or_reset(p1)))
 }
 
 /// `Streams::wf`: nothing was written on a stream not created yet, and our own streams' writes are recorded.
 #[verifier::opaque]
 spec fn wf_wrote(ids: StreamIds, h: TxHist) -> bool {
     &&& forall|x: u64| !created(ids, x) ==> #[trigger] wrote_at(h, x) == Seq::<u8>::empty()
+    &&& forall|x: u64| #[trigger] h.fins.contains(x) ==> created(ids, x)
     // Our own stream is created by its first write.
     &&& forall|x: u64| #[trigger] ids.local_uni_created_spec(x) ==> h.wrote.contains_key(x)
 }
@@ -2318,6 +2325,7 @@ proof fn lemma_wrote_none(i: StreamIds, h: TxHist, id: u64)
         !created(i, id),
     ensures
         wrote_at(h, id) == Seq::<u8>::empty(),
+        !h.fins.contains(id),
 {
     reveal(wf_wrote);
 }

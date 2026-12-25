@@ -2,6 +2,7 @@
 //! and of each limit we raised, by a frame that counts as sent or was acknowledged (`told.rs`); and no limit that is due to be raised
 //! waits.
 use super::*;
+use crate::api_spec::ld_held::Claim;
 use crate::sent::RecFrame;
 
 verus! {
@@ -153,6 +154,145 @@ pub proof fn lemma_all_back(s: Streams)
         }
     }
     lemma_sum_eq(es);
+}
+
+/// The client was told of our RESET_STREAM for stream `id`.
+pub open spec fn reset_said(id: u64, m: Marks) -> bool {
+    exists|code: u64, final_size: u64| m.has(#[trigger] is(RecFrame::ResetStream { id, code, final_size }))
+}
+
+/// The sending part of a stream that has sent, or it is removed.
+proof fn lemma_sender_of(s: Streams, id: u64) -> (k: int)
+    requires
+        s.wf(),
+        s.tx_clear(),
+        s.ends_spec().contains_key(id),
+        id % 4 == 0 || s.tx_part(id) is Some,
+        !s.is_removed(id),
+    ensures
+        0 <= k < s.entries@.len() && s.entries@[k].id == id,
+        s.entries@[k].send matches Some(p) && p.wf() && tx_told(id, p, s.marks@) && s.tx_part(id) == Some(p) && !p.data_owed_spec()
+            && p.pending_reset_spec() is None && s.ends_spec()[id] == p.sent_end_spec() && (s.send_reset(id) == p.reset_spec() is Some),
+{
+    reveal(wf_entries);
+    reveal(wf_limits);
+    reveal(wf_grants);
+    s.ids.lemma_wf();
+    super::poll::lemma_clear_of(s);
+    assert(created(s.ids, id));
+    assert(has_id(s.entries@, id)) by {
+        if s.ids.peer_created_spec(id) {
+            assert(s.rtr@.contains_key(id));
+        }
+    }
+    let k = choose|k: int| 0 <= k < s.entries@.len() && (#[trigger] s.entries@[k]).id == id;
+    lemma_told_ent(s, k);
+    assert(entry_ok(s.entries@[k], s.rx_bidi, s.rx_uni));
+    lemma_part_at(s, k);
+    assert(!ent_ctl(s.entries@[k]) && !ent_own(s.entries@[k]));
+    k
+}
+
+/// RFC 9000 §13.3: each byte sent on a stream is in flight or was acknowledged, or the client was told of our RESET_STREAM.
+pub proof fn lemma_sent_told(s: Streams, id: u64, o: nat)
+    requires
+        s.wf(),
+        s.tx_clear(),
+        s.ends_spec().contains_key(id),
+        id % 4 == 0 || s.tx_part(id) is Some,
+        o < s.ends_spec()[id],
+    ensures
+        reset_said(id, s.marks_spec()) || s.marks_spec().got.contains(byte(id, o)) || !s.send_reset(id) && exists|p: (u64, u64)| #[trigger]
+            s.tx_flight(id).contains(p) && p.0 <= o < p.1,
+{
+    if s.is_removed(id) {
+        lemma_gone_told(s, id);
+    } else {
+        let k = lemma_sender_of(s, id);
+        let p = s.entries@[k].send->0;
+        if is_reset(p.state()) {
+            lemma_part_reset(id, p, s.marks@);
+        } else {
+            p.lemma_wf();
+            p.lemma_byte_at(o);
+            if p.ackd(o) {
+                assert(s.marks@.got.contains(byte(id, o)));
+            } else {
+                let q = choose|q: (u64, u64)| #[trigger] p.flight_spec().contains(q) && q.0 <= o < q.1;
+                assert(s.tx_flight(id).contains(q));
+            }
+        }
+    }
+}
+
+/// So is the end of one whose bytes were all sent and ended.
+pub proof fn lemma_end_told(s: Streams, id: u64)
+    requires
+        s.wf(),
+        s.tx_clear(),
+        s.ends_spec().contains_key(id),
+        id % 4 == 0 || s.tx_part(id) is Some,
+        !s.is_removed(id) ==> s.fin_sent(id) && s.ends_spec()[id] == s.wrote(id).len(),
+    ensures
+        reset_said(id, s.marks_spec()) || s.marks_spec().has(Claim::End { id }),
+{
+    if s.is_removed(id) {
+        lemma_gone_told(s, id);
+    } else {
+        let k = lemma_sender_of(s, id);
+        let p = s.entries@[k].send->0;
+        if is_reset(p.state()) {
+            lemma_part_reset(id, p, s.marks@);
+        } else {
+            p.lemma_wf();
+            reveal(wf_fins);
+            assert(wrote_ok(s.entries@[k], s.fins@));
+            p.lemma_end_at();
+        }
+    }
+}
+
+proof fn lemma_part_reset(id: u64, p: SendStream, m: Marks)
+    requires
+        p.wf(),
+        is_reset(p.state()),
+        tx_told(id, p, m),
+        p.pending_reset_spec() is None,
+    ensures
+        reset_said(id, m),
+{
+    p.lemma_wf();
+    if p.state() is ResetRecvd {
+        let (code, final_size) = choose|code: u64, final_size: u64| m.got.contains(#[trigger] is(RecFrame::ResetStream { id, code, final_size }));
+        assert(m.has(is(RecFrame::ResetStream { id, code, final_size })));
+    } else {
+        let (code, final_size) = p.reset_spec()->0;
+        assert(m.has(is(RecFrame::ResetStream { id, code, final_size })));
+    }
+}
+
+/// A removed stream is over.
+proof fn lemma_gone_told(s: Streams, id: u64)
+    requires
+        s.wf(),
+        s.is_removed(id),
+        s.ends_spec().contains_key(id),
+    ensures
+        reset_said(id, s.marks_spec()) || s.marks_spec().got.contains(Claim::End { id }) && forall|o: nat| o < s.ends_spec()[id]
+            ==> s.marks_spec().got.contains(#[trigger] byte(id, o)),
+{
+    reveal(wf_over);
+    reveal(wf_entries);
+    reveal(wf_grants);
+    reveal(wf_limits);
+    s.ids.lemma_wf();
+    let m = s.marks@;
+    assert(id % 4 == 0);
+    assert(over_told(id, s.ends@[id], m));
+    if reset_got(id, m) {
+        let (code, final_size) = choose|code: u64, final_size: u64| m.got.contains(#[trigger] is(RecFrame::ResetStream { id, code, final_size }));
+        assert(m.has(is(RecFrame::ResetStream { id, code, final_size })));
+    }
 }
 
 } // verus!
