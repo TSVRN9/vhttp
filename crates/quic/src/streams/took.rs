@@ -43,7 +43,8 @@ pub open spec fn rst_in(fs: Seq<SpecFrame>, id: u64) -> bool {
 }
 
 /// Receiving part `r0` of stream `id` became `r1` by the frames `fs`: their pieces appended, none dropped unless the part
-/// is terminal, and a terminal part stays as it was. A final size is a FIN's of `fs`, or a reset's, which is in `fs`.
+/// is terminal, and a terminal part stays as it was. A final size is a FIN's of `fs`, or a reset's, which is in `fs`; and until
+/// the part is terminal it is that of every FIN taken.
 pub open spec fn part_took(r0: SpecRecv, r1: SpecRecv, fs: Seq<SpecFrame>, id: u64) -> bool {
     &&& r0.ins.is_prefix_of(r1.ins)
     &&& r1.ins.is_prefix_of(r0.ins + chunks_in(fs, id))
@@ -54,6 +55,15 @@ pub open spec fn part_took(r0: SpecRecv, r1: SpecRecv, fs: Seq<SpecFrame>, id: u
         None => r0.final_size is None,
     }
     &&& r1.state is ResetRead ==> r0.state is ResetRead || rst_in(fs, id)
+    &&& fins_known(r0, r1, fs, id)
+}
+
+/// Until the part is terminal, its final size stays, and is that of each FIN of `fs`.
+pub open spec fn fins_known(r0: SpecRecv, r1: SpecRecv, fs: Seq<SpecFrame>, id: u64) -> bool {
+    !terminal(r1.state) ==> {
+        &&& r0.final_size is Some ==> r1.final_size == r0.final_size
+        &&& forall|n: nat| #[trigger] fin_in(fs, id, n) ==> r1.final_size == Some(n)
+    }
 }
 
 /// The record of stream `id`'s reset went from `r0` to `r1` as the frames `fs` were taken: once made it stays, and one the
@@ -150,6 +160,19 @@ pub proof fn lemma_part_trans(r0: SpecRecv, r1: SpecRecv, r2: SpecRecv, a: Seq<S
             let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i] matches SpecFrame::Stream { stream_id, offset, data, fin }
                 && stream_id == id && fin && offset + data.len() == n);
             assert((a + b)[a.len() + i] == b[i]);
+        }
+    }
+    if !terminal(r2.state) {
+        assert forall|n: nat| #[trigger] fin_in(a + b, id, n) implies r2.final_size == Some(n) by {
+            let i = choose|i: int| 0 <= i < (a + b).len() && (#[trigger] (a + b)[i] matches SpecFrame::Stream { stream_id, offset, data, fin }
+                && stream_id == id && fin && offset + data.len() == n);
+            if i < a.len() {
+                assert(a[i] == (a + b)[i]);
+                assert(fin_in(a, id, n));
+            } else {
+                assert(b[i - a.len()] == (a + b)[i]);
+                assert(fin_in(b, id, n));
+            }
         }
     }
     if r2.state is ResetRead && !(r0.state is ResetRead) {
@@ -365,6 +388,11 @@ proof fn lemma_part_drop(r0: SpecRecv, r1: SpecRecv, f: SpecFrame, id: u64)
             assert(i == 0);
             assert(seq![f][0] == f);
         }
+    }
+    assert forall|n: nat| #[trigger] fin_in(seq![f], id, n) implies fin_in(p, id, n) by {
+        let i = choose|i: int| 0 <= i < seq![f].len() && (#[trigger] seq![f][i] matches SpecFrame::Stream { stream_id, offset, data, fin }
+            && stream_id == id && fin && offset + data.len() == n);
+        assert(p[0] == f);
     }
     if rst_in(p, id) {
         let i = choose|i: int| 0 <= i < p.len() && (#[trigger] p[i] matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id);

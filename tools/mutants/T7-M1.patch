@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index fec887b4e..90e17ba05 100644
+index bd388c43f..a72d9b906 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
 @@ -117,8 +117,7 @@ pub open spec fn crypto_allowed_err(s: CryptoStream, offset: u64, len: nat, c: u
@@ -12,7 +12,7 @@ index fec887b4e..90e17ba05 100644
  }
  
  /// The out-of-order positions depend on the frame's length, not its bytes.
-@@ -872,7 +871,7 @@ impl CryptoStream {
+@@ -884,7 +883,7 @@ impl CryptoStream {
          }
          // `h` counts the unread in-order run `[base, contig)` too (`lemma_ooo_count`).
          let io = self.contig - self.base;

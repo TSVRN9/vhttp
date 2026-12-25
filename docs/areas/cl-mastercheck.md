@@ -13,7 +13,7 @@ Verus lemma in `crates/shell/src/critic/`: a history the statement accepts and s
 
 | id | What the statement allows | Lemma | RFC | State |
 |----|---------------------------|-------|-----|-------|
-| MC-1 | No unit is ever obliged to run (no timer, pump or transmit): after any history the server may stop for good, its connections left as they are, and take only datagrams it may refuse. | `silent::lemma_stop_dead`; `lemma_silent_deaf` and `lemma_silent_turn` now need a ground to refuse each datagram (MC-4) | 9000 §13.2.1, 9114 §4.1 | open here; `master`'s `asleep_ok` and `received_ok` have it |
+| MC-1 | No unit is ever obliged to run (no timer, pump or transmit): after any history the server may stop for good, its connections left as they are, and take only datagrams it may refuse. Since cl-r8 it cannot say that it waited while a connection has work, a request to answer or a timer due (`observe_ok`): it must keep reading the clock instead. | `silent::lemma_stop_dead`; `lemma_silent_deaf` and `lemma_silent_turn` now need a ground to refuse each datagram (MC-4) | 9000 §13.2.1, 9114 §4.1 | open here; `master`'s `asleep_ok` and `received_ok` have it |
 | MC-2 | The first view was free: with invented reset tokens not even Version Negotiation was owed. | `runs::lemma_vn_unanswered_rejects` | 9000 §6.1 | fixed, e8812ebe |
 | MC-3 | A datagram's and a unit's time was unrelated to the clock. | `random::lemma_off_time_rejects`, `lemma_free_time_rejects` | 9000 §10.1 | fixed, e8812ebe |
 | MC-4 | Every client's first Initial could be refused without reason. | `frames::lemma_refusal_needs_no_reason_rejects` | 9000 §5.2.2 | fixed on phase-cl-stage: `accepted_ok(.., None, ..)` holds only on a ground of `allowed_accept_err` |
