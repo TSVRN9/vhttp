@@ -93,6 +93,23 @@ proof fn lemma_taken_turn(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
 {
 }
 
+/// No turn began after `seen`, and `a` ends with one that did: `seen` is all of it.
+#[verifier::spinoff_prover]
+proof fn lemma_turn_over(a: Seq<Act>, seen: nat)
+    requires
+        a.len() > 0,
+        a.last() is Tick,
+        seen <= a.len(),
+        forall|i: int| seen <= i < a.len() ==> !((#[trigger] a[i]) is Tick),
+    ensures
+        a.take(seen as int) == a,
+{
+    if seen < a.len() {
+        assert(a[a.len() - 1] is Tick);
+    }
+    assert(a.take(a.len() as int) =~= a);
+}
+
 /// MM-95 (fixed): the datagram of an entry was "taken up" before the last clock read, in a turn that was over: `seen` was free, so a
 /// packet could be opened with keys that an act of an earlier turn made the server discard (RFC 9001 §4.9.2). What was discarded when
 /// the turn began opens nothing.
@@ -108,11 +125,7 @@ pub proof fn lemma_keys_of_an_earlier_turn_rejects(h: Seq<Ev>, cfg: SpecConfig, 
 {
     if taken_ok(h, cfg, l, a, at, off, gen, seen, p) {
         lemma_taken_turn(h, cfg, l, a, at, off, gen, seen, p);
-        if seen < a.len() {
-            assert(a[a.len() - 1] is Tick);
-        } else {
-            assert(a.take(a.len() as int) =~= a);
-        }
+        lemma_turn_over(a, seen);
     }
 }
 
