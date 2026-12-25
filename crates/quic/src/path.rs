@@ -1668,6 +1668,7 @@ impl Paths {
             kept(*old(self), *final(self), id),
             final(self).last_validated_spec() == old(self).last_validated_spec(),
             final(self).hist_spec() == old(self).hist_spec(),
+            forall|q: PathId| #[trigger] final(self).fresh_id(q) == old(self).fresh_id(q),
             final(self).path(id) == (SpecPath {
                 challenge: Some(
                     (data, now, false),
@@ -1698,6 +1699,13 @@ impl Paths {
         proof {
             lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Started { data, now });
             Paths::lemma_set(a, *self, i as int);
+            assert forall|q: PathId| #![trigger self.has(q)] #![trigger a.has(q)] self.has(q) == a.has(q) by {
+                assert(self.ids() =~= a.ids());
+            }
+            assert forall|q: PathId| #[trigger] self.fresh_id(q) == a.fresh_id(q) by {
+                assert(self.next_id(path_slot(q)) == a.next_id(path_slot(q)));
+                assert(slot_free(*self, path_slot(q)) == slot_free(a, path_slot(q)));
+            }
         }
     }
 

@@ -1095,6 +1095,8 @@ proof fn lemma_log_unread(v: SpecConn, v2: SpecConn, path: PathId, len: usize)
     unfold::lemma_unfold_v_phase_spec(v2);
     unfold::lemma_unfold_v_close_spec(v);
     unfold::lemma_unfold_v_close_spec(v2);
+    unfold::lemma_unfold_v_has_path(v, path);
+    unfold::lemma_unfold_v_has_path(v2, path);
     crate::conn::lemma_gate_kept(v, v2, path, len);
 }
 

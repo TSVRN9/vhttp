@@ -674,6 +674,7 @@ pub open spec fn no_room(v: SpecConn, path: PathId) -> bool {
 /// `v2` takes the packets of a datagram of `len` bytes on `path` that `v` does, from the same record of packet numbers.
 pub open spec fn gate_kept(v: SpecConn, v2: SpecConn, path: PathId, len: usize) -> bool {
     &&& v2.v_has_path(path) == v.v_has_path(path)
+    &&& no_room(v2, path) == no_room(v, path)
     &&& forall|k: PacketKind| #[trigger] v2.v_recv(k) == v.v_recv(k)
     &&& forall|p: SpecPlain| #[trigger] v2.v_gate_spec(path, len, p) == v.v_gate_spec(path, len, p)
 }
@@ -688,6 +689,7 @@ pub proof fn lemma_gate_kept(v: SpecConn, v2: SpecConn, path: PathId, len: usize
         v2.spaces.recv_h == v.spaces.recv_h,
         v2.spaces.recv_1 == v.spaces.recv_1,
         v2.paths.paths.has(path) == v.paths.paths.has(path),
+        no_room(v2, path) == no_room(v, path),
         v.paths.paths.has(path) ==> v2.paths.paths.path(path).responses == v.paths.paths.path(path).responses,
     ensures
         gate_kept(v, v2, path, len),

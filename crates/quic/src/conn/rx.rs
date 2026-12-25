@@ -409,6 +409,7 @@ impl Connection {
             !(h.dcid@ == first@ && old(self).gate_spec(path, len, h)) ==> *final(self) == *old(self),
             h.dcid@ == first@ && old(self).gate_spec(path, len, h) && old(self).paths.has(path)
                 ==> final(self).phase_spec() is Closing,
+            h.dcid@ == first@ && old(self).gate_spec(path, len, h) && !old(self).path_shut(path) ==> final(self).phase_spec() is Closing,
             final(self).phase_spec() is Open ==> *final(self) == *old(self),
             final(self).phase_spec() is Open || final(self).phase_spec() is Closing,
             final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, why)) && c == code
@@ -1482,6 +1483,8 @@ impl Connection {
             c.took_all(o, path, len, ps, e),
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, e),
     {
+        o.lemma_path_shut(path);
+        sc.lemma_path_shut(path);
         lemma_gate_kept(o.view_spec(), sc.view_spec(), path, len);
         super::bridge::lemma_bridge_has_path();
         Connection::lemma_judged_counted(o, sc, c, path, len, ps, e);
@@ -1694,6 +1697,8 @@ impl Connection {
                 Connection::lemma_calm_parts(m, *self, path, 0);
                 crate::api_spec::path_heard::lemma_heard_step(m.paths, self.paths, Seq::empty(), s0.hs_path, cx, crate::api_spec::path_heard::PathWhy::Packet, 0, 0);
                 Connection::lemma_work_asked(s0, m, *self, e, cx);
+                m.lemma_path_shut(path);
+                self.lemma_path_shut(path);
                 lemma_gate_kept(m.view_spec(), self.view_spec(), path, datagram_len);
                 Connection::lemma_n_calm(s0, m, *self, path, datagram_len, cx.packets, crate::protect::error_view(e0));
                 Connection::lemma_judged_asked(s0, m, *self, path, datagram_len, cx.packets, crate::protect::error_view(e0));
@@ -2049,7 +2054,7 @@ impl Connection {
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
             r is None ==> exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(*old(self), *final(self), e, cx),
-            r is None && final(self).phase_spec() is Open ==> !final(self).paths.has(path),
+            r is None && final(self).phase_spec() is Open ==> final(self).path_shut(path),
             r matches Some(kn) ==> kn == final(self).paths.has(path) && final(self).phase_spec() is Open,
             r is Some ==> exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_dgram_upto(*old(self), *final(self), e, cx,
                 packets@.len() as int),
@@ -2235,7 +2240,7 @@ impl Connection {
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(*old(self), *final(self), e, cx, i),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             // Stopped with the connection open only for a path not held (§9: at `MAX_PATHS`).
-            r is None && final(self).phase_spec() is Open ==> !final(self).paths.has(path),
+            r is None && final(self).phase_spec() is Open ==> final(self).path_shut(path),
             r is None && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, why)) && why == Seq::<u8>::empty()
                 && packet_refused(old(self).out_log(), p@, c)),
             // N9: the CIDs issued are `rand`'s.
@@ -2457,6 +2462,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK): the packet's recovery events, after its path's admission.
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(*old(self), *final(self), e, cx, i),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
+            r is None && final(self).phase_spec() is Open ==> final(self).path_shut(path),
             r is None && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && packet_refused(old(self).out_log(), p@, c)),
             // N9: the CIDs issued are `rand`'s.

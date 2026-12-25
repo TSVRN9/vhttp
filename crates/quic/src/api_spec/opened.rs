@@ -257,4 +257,210 @@ pub proof fn lemma_walk_opened(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: O
     }
 }
 
+// ---- Nothing is left out.
+
+/// The walk that ended in error `e` had come to a packet in error no further on than `off`.
+pub open spec fn stopped_by(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, off: nat, e: Option<(u64, SpecPlain)>) -> bool {
+    e matches Some((c, h)) && exists|q: nat| q <= off && #[trigger] refused_at(d, q, keys, kp, largest, c, h)
+}
+
+/// The packet at `off` of `d` opens under a key held, or is in error.
+pub open spec fn opens_at(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, k: PacketKind) -> bool {
+    &&& packet_at(d, off)
+    &&& keys[space_idx(k)] is Some
+    &&& match unprotected_at(d, off, k, keys_at(keys, kp, d, off, k, largest[space_idx(k)]), largest[space_idx(k)]) {
+        Ok((Some(p), _)) => p.kind == k,
+        Ok((None, _)) => false,
+        Err((_, h)) => h.kind == k,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+//# The receiver of coalesced QUIC packets MUST
+//# individually process each QUIC packet and separately acknowledge
+//# them, as if they were received as the payload of different UDP
+//# datagrams.
+/// The walk leaves no packet out: each one of the datagram that opens is among `ps`, unless the walk had stopped, at a packet in error or
+/// at the integrity limit (`over`, RFC 9001 §6.6); and so for one in error.
+#[verifier::opaque]
+pub open spec fn walk_whole(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, ps: Seq<SpecPlain>,
+    e: Option<(u64, SpecPlain)>, over: bool) -> bool {
+    forall|off: nat, k: PacketKind| #[trigger] opens_at(d, off, keys, kp, largest, k) ==> over || stopped_by(d, keys, kp, largest, off, e)
+        || exists|i: int| 0 <= i < ps.len() && opened_at(d, off, keys, kp, largest, #[trigger] ps[i])
+}
+
+/// The same, of the packets from `from` on.
+spec fn whole_from(d: Seq<u8>, from: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, ps: Seq<SpecPlain>,
+    e: Option<(u64, SpecPlain)>, over: bool) -> bool {
+    forall|off: nat, k: PacketKind| from <= off && #[trigger] opens_at(d, off, keys, kp, largest, k) ==> over || stopped_by(d, keys, kp, largest, off, e)
+        || exists|i: int| 0 <= i < ps.len() && opened_at(d, off, keys, kp, largest, #[trigger] ps[i])
+}
+
+proof fn lemma_after_bounds(d: Seq<u8>, off: nat)
+    requires
+        off <= d.len(),
+    ensures
+        off <= packet_after(d, off) <= d.len(),
+        off < d.len() ==> off < packet_after(d, off),
+{
+    lemma_header_bounds(d.skip(off as int));
+}
+
+proof fn lemma_off_grows(d: Seq<u8>, m: nat, n: nat)
+    requires
+        m <= n,
+    ensures
+        nth_off(d, m) <= nth_off(d, n) <= d.len(),
+    decreases n,
+{
+    if n > 0 {
+        if m < n {
+            lemma_off_grows(d, m, (n - 1) as nat);
+        } else {
+            lemma_off_grows(d, (n - 1) as nat, (n - 1) as nat);
+        }
+        lemma_after_bounds(d, nth_off(d, (n - 1) as nat));
+    }
+}
+
+/// The packet behind the one at `off` begins no earlier than where that one ends.
+proof fn lemma_next_at(d: Seq<u8>, off: nat, next: nat)
+    requires
+        packet_at(d, off),
+        packet_at(d, next),
+        off < next,
+    ensures
+        packet_after(d, off) <= next,
+{
+    let i = choose|n: nat| #[trigger] nth_off(d, n) == off;
+    let j = choose|n: nat| #[trigger] nth_off(d, n) == next;
+    if j <= i {
+        lemma_off_grows(d, j, i);
+    }
+    lemma_off_grows(d, i + 1, j);
+    assert(nth_off(d, i + 1) == packet_after(d, off));
+}
+
+/// What opens under the space's key, or the one its Key Phase bit selects, is what the walk's own step gives, or that step is an error.
+#[verifier::spinoff_prover]
+proof fn lemma_step_opens(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
+    nn: SpecKeyPair, now: u64, pto: u64, k: PacketKind)
+    requires
+        opens_at(d, off, keys, kp, largest, k),
+        keys.len() == 3,
+        largest.len() == 3,
+    ensures
+        ({
+            let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
+            ||| u.0 is Err
+            ||| u.0 matches Ok((Some(p), _)) && opened_at(d, off, keys, kp, largest, p)
+        }),
+{
+    hide(rfc_open);
+    hide(kp_rx_next);
+    hide(kp_bit);
+    hide(kp_pn);
+    hide(nth_off);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_whole_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
+    nn: SpecKeyPair, now: u64, pto: u64)
+    requires
+        off < d.len() ==> packet_at(d, off),
+        d.len() <= MAX_UDP_PAYLOAD,
+        keys.len() == 3,
+        largest.len() == 3,
+    ensures
+        ({
+            let r = open_from_kp(d, off, keys, kp, f, largest, nn, now, pto);
+            whole_from(d, off, keys, kp, largest, r.0, r.1, rx_over(r.2, r.3))
+        }),
+    decreases d.len() - off,
+{
+    hide(rfc_unprotect_kp);
+    hide(opened_at);
+    hide(refused_at);
+    hide(opens_at);
+    hide(rx_over);
+    let r0 = open_from_kp(d, off, keys, kp, f, largest, nn, now, pto);
+    let over = rx_over(r0.2, r0.3);
+    assert forall|at: nat, k: PacketKind| off <= at && #[trigger] opens_at(d, at, keys, kp, largest, k) implies over || stopped_by(d, keys, kp, largest, at, r0.1)
+        || exists|i: int| 0 <= i < r0.0.len() && opened_at(d, at, keys, kp, largest, #[trigger] r0.0[i]) by {
+        assert(packet_at(d, at)) by {
+            reveal(opens_at);
+        }
+        if !rx_over(kp, f) {
+            lemma_unprotect_is(d, off, keys, kp, f, largest, nn, now, pto);
+            let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
+            if let Err((c, h)) = u.0 {
+                assert(refused_at(d, off, keys, kp, largest, c, h));
+            } else if let Ok((p, n)) = u.0 {
+                let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+                if at == off {
+                    lemma_step_opens(d, off, keys, kp, f, largest, nn, now, pto, k);
+                    assert(r0.0[0] == p->Some_0);
+                } else {
+                    lemma_next_at(d, off, at);
+                    lemma_whole_from(d, off + n, keys, kp, u.2, largest, nn, now, pto);
+                    if !over && !stopped_by(d, keys, kp, largest, at, r.1) {
+                        let i = choose|i: int| 0 <= i < r.0.len() && opened_at(d, at, keys, kp, largest, #[trigger] r.0[i]);
+                        let j = if p is Some { i + 1 } else { i };
+                        assert(r0.0[j] == r.0[i]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The walk's step: its error is the packet's, and it goes on at the next packet, with the key phase as it was.
+#[verifier::spinoff_prover]
+proof fn lemma_unprotect_is(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
+    nn: SpecKeyPair, now: u64, pto: u64)
+    requires
+        packet_at(d, off),
+        d.len() <= MAX_UDP_PAYLOAD,
+        keys.len() == 3,
+        largest.len() == 3,
+    ensures
+        ({
+            let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
+            &&& u.0 matches Err((c, h)) ==> refused_at(d, off, keys, kp, largest, c, h)
+            &&& u.0 matches Ok((_, n)) ==> n > 0 && off + n == packet_after(d, off) && (off + n < d.len() ==> u.1 == kp && packet_at(d, off + n))
+        }),
+{
+    hide(rfc_open);
+    hide(kp_rx_next);
+    hide(kp_bit);
+    hide(kp_pn);
+    hide(nth_off);
+    let b = d.skip(off as int);
+    lemma_header_bounds(b);
+    let j = choose|n: nat| #[trigger] nth_off(d, n) == off;
+    assert(nth_off(d, j + 1) == packet_after(d, off)) by {
+        reveal_with_fuel(nth_off, 2);
+    }
+}
+
+/// The walk over a whole datagram leaves nothing out.
+pub proof fn lemma_walk_whole(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
+    nn: SpecKeyPair, now: u64, pto: u64)
+    requires
+        d.len() <= MAX_UDP_PAYLOAD,
+        keys.len() == 3,
+        largest.len() == 3,
+    ensures
+        ({
+            let r = rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto);
+            walk_whole(d, keys, kp, largest, r.0.packets, r.0.error, rx_over(r.1, r.2))
+        }),
+{
+    reveal(walk_whole);
+    if 0 < d.len() {
+        assert(nth_off(d, 0) == 0);
+    }
+    lemma_whole_from(d, 0, keys, kp, f, largest, nn, now, pto);
+}
+
 } // verus!

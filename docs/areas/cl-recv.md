@@ -8,9 +8,9 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 | 1. The reset tokens in the route table are ones the slots' connections were given (row e4-token-table) | proved (shell `token_table.rs`, quictls `token_given`) |
 | 2. The IDs in the table are ones the slots' connections have | proved (shell `id_table.rs`, quictls `ids_on`) |
 | 3. `answered_ok`: Version Negotiation and Stateless Reset | proved (`answers.rs`) |
-| 4. `begun_ok`: a client's first Initial gets a connection or a Retry, or there is a reason not to | see the table's rows below (`begun.rs`, `unlucky.rs`) |
+| 4. `begun_ok`: a client's first Initial gets a connection or a Retry, or there is a reason not to | proved (`begun.rs`, `unlucky.rs`) |
 | 5. `all_opened`, `errors_seen`, `reset_seen` | open |
-| 6. gate-walk-ends: the walk over a datagram's packets stops at the packet in error | open |
+| 6. gate-walk-ends: what the walk over a datagram's packets leaves out | said over the run (`whole_by`, `error_dropped`), proved; the fix of the walk itself is open |
 
 ## How it goes to the lives
 
@@ -26,6 +26,19 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 `received_ok` lets a server leave a datagram that ends in a reset token of a connection there, if something was sent to the ID that the token is for (`ends_in_token`, RFC 9000 §10.3.1). The table holds the token from the
 moment the NEW_CONNECTION_ID frame came, so the server also leaves one whose ID was never used. `answered_ok` and `begun_ok` excuse that much more (`ends_in_given`; `critic::answers::lemma_token_is_given`). It goes when the
 table takes a token only once its ID is used (row mm-client-reset, brief R9; a change in `on_reset_candidate` alone does not do it: the table still routes the datagram to the connection, and nothing answers it).
+
+## What `all_opened` and `errors_seen` still need
+
+`taken::drops_known` has, of each datagram for a connection there: every packet that opens is processed or dropped for a reason (`dropped_for`), one in error closes or is dropped for a reason, and what the walk
+did not come to lies behind a packet in error or past the integrity limit. To the lives:
+
+1. The keys: `opens_at` is of the keys the connection holds, `all_opened` of `keys_of` with `tries_gen` over the acts. `heard` has one direction (a key used is `keys_of`'s); missing: a key of
+   `keys_of` that is not `discarded` is held, for 1-RTT the generations of `tries_gen`.
+2. The reasons, over the acts: `not_ours` to `misplaced` or `addressed`; `no_room` to `takes_from`; `ended_before` to `ending`; the challenges to `echoes_due`; `refused_for` to `full_record` and `forgotten`.
+   Each at an `n` between the datagram and the turn's end (`in_order_at`): acts only grow by the packets of this datagram there, in order.
+3. Past the integrity limit the connection closes in that `receive` (`ending`).
+4. False of the server until the walk goes on behind a packet in error that the gate drops (row gate-walk-ends).
+5. The second pass over the datagram that completed the handshake, the stash, and the first datagram of a connection have no `drops_known`.
 
 ## Findings
 

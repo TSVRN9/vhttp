@@ -597,12 +597,45 @@ proof fn lemma_reset_owed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     ensures
         at + 1 < h.len() && h[at + 1] is Sent && stateless_reset(h, cfg, ls, at + 1),
 {
-    hide(server_ok_run);
+    lemma_reset_left(h, cfg, run, units, k, at, x);
+    lemma_unnamed(h, cfg, run, units, k, ls, x);
+    lemma_reset_is(h, cfg, ls, at, x);
+}
+
+/// Its datagram, and that no connection has the ID.
+#[verifier::spinoff_prover]
+proof fn lemma_reset_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, at: int, x: Seq<u8>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k].hist.is_prefix_of(h),
+        run[k + 1].hist == h.take(run[k + 1].hist.len() as int),
+        run[k + 1].hist.len() <= h.len(),
+        at == run[k].hist.len(),
+        h[at] == (Ev::Recv { now: units[k]->Datagram_now, from: units[k]->Datagram_from, bytes: units[k]->Datagram_d }),
+        units[k] is Datagram,
+        route_spec(run[k].route, units[k]->Datagram_d) is Drop,
+        unit_step(run[k], units[k], run[k + 1]),
+        unit_turn(run[k], units[k]),
+        rfc_reset_dcid(units[k]->Datagram_d) == Some(x),
+    ensures
+        at + 1 < h.len() && h[at + 1] is Sent && reset_answers(h, cfg, at + 1),
+        unissued(run[k], x),
+{
     lemma_led_heard(h, cfg, run, units, k);
     crate::compose::lemma_run_cfg(h, cfg, run, units, k);
     lemma_reset_sent(h, cfg, run[k], units[k], run[k + 1], at, x);
-    lemma_unnamed(h, cfg, run, units, k, ls, x);
-    assert(stateless_reset(h, cfg, ls, at + 1));
+}
+
+proof fn lemma_reset_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, x: Seq<u8>)
+    requires
+        reset_answers(h, cfg, at + 1),
+        rfc_reset_dcid(ev_data(h[at])) == Some(x),
+        forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) ==> !issued_to(h, acts_before(ls[j], at), x),
+    ensures
+        stateless_reset(h, cfg, ls, at + 1),
+{
 }
 
 /// The unit that took it up is its datagram's, and has no connection for it.
