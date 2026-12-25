@@ -5,13 +5,66 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use byteq::capvec::slot_bytes;
+#[cfg(verus_keep_ghost)]
+use quic::admission::RetryKey;
+#[cfg(verus_keep_ghost)]
+use quic::api::p10a::AdmissionApi;
+#[cfg(verus_keep_ghost)]
+use quic::api::route::RouteApi;
+#[cfg(verus_keep_ghost)]
+pub use quic::api_spec::mem_ask::{m_decide, m_retry, m_route_op, m_vn};
+#[cfg(verus_keep_ghost)]
+use quictls::api::QuicServerApi;
+#[cfg(verus_keep_ghost)]
 use quictls::api_spec::mem_ask::*;
+#[allow(unused_imports)]
+use crate::theorem::Ev;
 
 verus! {
 
-/// One operation of the route table.
-pub open spec fn m_route_op() -> nat {
-    0x4000
+/// Every call the units make below them keeps its cap, and the sizes the caps are stated with are rustc's.
+pub open spec fn calls_capped<'a, S: QuicServerApi<'a>, R: RouteApi>() -> bool {
+    &&& S::capped()
+    &&& R::capped()
+    &&& RetryKey::capped()
+    &&& sized()
+}
+
+/// A header line's slot.
+pub proof fn lemma_line_size()
+    requires
+        sized(),
+    ensures
+        slot_bytes::<h3::qpack::field_section::FieldLine>() <= 48,
+{
+    lemma_sized();
+    quic::api_spec::mem_ask::lemma_sized();
+    h3::api_spec::mem_ask::lemma_sized();
+}
+
+/// `Handler::respond`.
+pub open spec fn m_handler() -> nat {
+    0x8000
+}
+
+/// Judging a request's authority, and the handler's response.
+pub open spec fn m_answer() -> nat {
+    0x1_0000
+}
+
+/// `units_g::tail`: `m_tail` without the removal of a slot.
+pub open spec fn m_tail_calls() -> nat {
+    m_cids() + 34 * m_route_op() + m_respond(0x400) + m_answer() + 2 * m_small()
+}
+
+/// A response of at most `RESP_MAX` bytes.
+pub proof fn lemma_m_respond(n: nat)
+    requires
+        n <= 0x400,
+    ensures
+        m_respond(n) <= m_respond(0x400),
+{
 }
 
 /// What follows the connection's call in a unit: one `poll_cid_updates` with at most `POLL_OUT_CAP` = 34 route operations, one
@@ -44,6 +97,15 @@ pub open spec fn m_unit_part() -> nat {
 /// A transmit that sends `k` datagrams, and its empty poll.
 pub open spec fn m_unit_transmit(k: nat) -> nat {
     (k + 1) * m_transmit()
+}
+
+/// How many events `h1` has more than `h0`.
+pub open spec fn grown(h0: Seq<Ev>, h1: Seq<Ev>) -> nat {
+    if h1.len() >= h0.len() {
+        (h1.len() - h0.len()) as nat
+    } else {
+        0
+    }
 }
 
 /// The unit between a turn's two timers: a datagram's or a pump.
