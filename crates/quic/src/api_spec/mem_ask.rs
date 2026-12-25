@@ -24,6 +24,10 @@ pub closed spec fn sized() -> bool {
     &&& slot_bytes::<(u64, u64)>() <= 16
     &&& node_bytes::<CapVec<u8>>() <= 64
     &&& node_bytes::<u64>() <= 40
+    &&& node_bytes::<()>() <= 32
+    &&& crate::streams::entry_node() <= 640
+    &&& slot_bytes::<crate::sent::RecFrame>() <= 32
+    &&& slot_bytes::<crate::recovery::state::Batch>() <= 24
     &&& node_bytes::<crate::sent::SentRecord>() <= 104
     &&& crate::route::table::nodes_sized()
 }
@@ -43,12 +47,26 @@ pub proof fn lemma_sized()
         slot_bytes::<(u64, u64)>() <= 16,
         node_bytes::<CapVec<u8>>() <= 64,
         node_bytes::<u64>() <= 40,
+        node_bytes::<()>() <= 32,
+        crate::streams::entry_node() <= 640,
+        slot_bytes::<crate::sent::RecFrame>() <= 32,
+        slot_bytes::<crate::recovery::state::Batch>() <= 24,
         node_bytes::<crate::sent::SentRecord>() <= 104,
         crate::route::table::nodes_sized(),
         slot_bytes::<u8>() == 1,
         slot_bytes::<u64>() == 8,
 {
     byteq::capvec::lemma_slot_bytes();
+}
+
+/// What one push asks at most on a list of frames grown by doubling from 4 slots: `n` pushes ask for 4 + 8 + .. slots, under 4 `n`.
+pub open spec fn frame_push() -> nat {
+    slot_bytes::<crate::frame::Frame>() * 4
+}
+
+/// The scratch buffer that a control frame of at most 25 bytes is measured in, grown by doubling: 8 + 16 + 32.
+pub open spec fn ctl_scratch() -> nat {
+    64
 }
 
 // ---- opening a datagram ----
@@ -260,3 +278,6 @@ const _: () = assert!(core::mem::size_of::<<(u64, u64) as byteq::capvec::Elem>::
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<byteq::capvec::CapVec<u8>>>() <= 64);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<u64>>() <= 40);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<crate::sent::SentRecord>>() <= 104);
+const _: () = assert!(core::mem::size_of::<byteq::avl::Node<()>>() <= 32);
+const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::sent::RecFrame>>() <= 32);
+const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::recovery::state::Batch>>() <= 24);

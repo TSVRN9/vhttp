@@ -135,6 +135,17 @@ struct Entry {
     released: bool,
 }
 
+/// The bytes of a node of the entry map; `api_spec::mem_ask::sized` caps it.
+pub closed spec fn entry_node() -> nat {
+    crate::avl::node_bytes::<Entry>()
+}
+
+/// What an acknowledged or lost frame asks of the allocator at most: the entry's two swaps (three index sets each), three nodes
+/// of its sending part's ranges, and the map's join when the entry goes.
+pub open spec fn frame_ask() -> nat {
+    entry_node() + 6 * crate::avl::node_bytes::<()>() + 3 * crate::avl::node_bytes::<u64>()
+}
+
 /// The most bidirectional streams we let the peer have open (our `initial_max_streams_bidi`). The map's height bound
 /// (`emap::lemma_map_ht`, through `max_entries()`) fails to verify if this grows past it: raise `map_ht()` with it.
 pub const MAX_LOCAL_STREAMS: u64 = 100;
@@ -8127,3 +8138,5 @@ pub closed spec fn write_cap(s: Streams, id: u64) -> nat {
 
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<byteq::avl::Node<Entry>>() <= 640);

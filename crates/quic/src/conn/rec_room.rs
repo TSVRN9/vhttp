@@ -158,6 +158,11 @@ proof fn lemma_ld_freed(v: SpecRecovery, w: SpecRecovery, e: crate::api::ld_time
     }
 }
 
+/// The bytes that freeing one record's room asks for at most: the evicted record's node, and what its handlers ask.
+pub open(super) spec fn free_ask() -> nat {
+    byteq::avl::node_bytes::<crate::sent::SentRecord>() + super::rec_pump::rec_ask()
+}
+
 impl Connection {
     /// QC6CUT5-R4: a probe is owed while open and fewer than three records (a datagram's packets) can be taken.
     pub open(super) spec fn room_short(&self) -> bool {
@@ -205,6 +210,7 @@ impl Connection {
             !rec_has_backlog(old(self).rs.view()),
             old(bud).n() >= c_evict(),
         ensures
+            final(bud).asked() <= old(bud).asked() + byteq::avl::node_bytes::<crate::sent::SentRecord>(),
             final(self).wf(),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
             crate::api_spec::ld_run::ld_dry(old(self).rs.ld(), final(self).rs.ld()),
@@ -242,6 +248,7 @@ impl Connection {
             old(self).rs.view().records_total > 3,
             old(bud).n() >= c_free_one(),
         ensures
+            final(bud).asked() <= old(bud).asked() + free_ask(),
             final(self).wf(),
             final(self).settled(),
             Connection::freed_frame(*old(self), *final(self)),
@@ -283,6 +290,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_free_one(),
         ensures
+            final(bud).asked() <= old(bud).asked() + free_ask(),
             final(self).wf(),
             final(self).settled(),
             Connection::freed_frame(*old(self), *final(self)),
@@ -320,6 +328,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_free(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 3 * free_ask(),
             final(self).wf(),
             final(self).settled(),
             Connection::freed_frame(*old(self), *final(self)),
@@ -574,6 +583,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         !rec_has_backlog(old(rs).view()),
         old(bud).n() >= c_evict(),
     ensures
+        final(bud).asked() <= old(bud).asked() + byteq::avl::node_bytes::<crate::sent::SentRecord>(),
         final(rs).wf(),
         crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
         timers::lt_ok(*final(rs)),

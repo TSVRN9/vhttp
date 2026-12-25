@@ -1,5 +1,7 @@
 use super::*;
 #[cfg(verus_keep_ghost)]
+use crate::avl;
+#[cfg(verus_keep_ghost)]
 use crate::rec_frames::frame_of_desc;
 use crate::sent::RecFrame;
 
@@ -395,6 +397,7 @@ impl Streams {
             final(self).measure() <= old(self).measure(),
             old(bud).n() - final(bud).n() <= ack_send_cost(*old(self), f@) + (old(self).n_entries() - final(self).n_entries())
                 * c_gc(),
+            final(bud).asked() <= old(bud).asked() + frame_ask(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -435,6 +438,7 @@ impl Streams {
             peer_quiet(*old(self), *final(self)),
             final(self).measure() <= old(self).measure(),
             old(bud).n() - final(bud).n() <= ack_send_cost_lost(*old(self), f@),
+            final(bud).asked() <= old(bud).asked() + frame_ask(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -501,6 +505,7 @@ impl Streams {
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
             final(self).resets == old(self).resets,
             old(bud).n() - final(bud).n() <= c_find() + 2 * c_swap(),
+            final(bud).asked() <= old(bud).asked() + 6 * avl::node_bytes::<()>(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -565,6 +570,7 @@ impl Streams {
             old(bud).n() - final(bud).n() <= send_op_cost(*old(self), id, op) + (old(self).n_entries()
                 - final(self).n_entries()) * c_gc(),
             op >= 2 ==> old(bud).n() - final(bud).n() <= send_op_cost(*old(self), id, op),
+            final(bud).asked() <= old(bud).asked() + frame_ask(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -642,6 +648,7 @@ impl Streams {
                     None
                 },
             ),
+            final(bud).asked() <= old(bud).asked() + 6 * avl::node_bytes::<()>() + 3 * avl::node_bytes::<u64>(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -746,6 +753,7 @@ impl Streams {
             final(self).measure() <= old(self).measure(),
             old(bud).n() - final(bud).n() <= ack_send_cost(*old(self), frame_of_desc(*d)) + (old(self).n_entries() - final(self).n_entries())
                 * c_gc(),
+            final(bud).asked() <= old(bud).asked() + frame_ask(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -786,6 +794,7 @@ impl Streams {
             peer_quiet(*old(self), *final(self)),
             final(self).measure() <= old(self).measure(),
             old(bud).n() - final(bud).n() <= ack_send_cost_lost(*old(self), frame_of_desc(*d)),
+            final(bud).asked() <= old(bud).asked() + frame_ask(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;

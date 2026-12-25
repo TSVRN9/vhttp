@@ -365,6 +365,7 @@ pub(super) fn ix_rm_b(t: &mut avl::Tree<()>, k: u64, Tracked(bud): Tracked<&mut 
         forall|x: u64| #[trigger] avl::has_key(*final(t), x) == (avl::has_key(*old(t), x) && x != k),
         avl::seq(*final(t)).len() + 1 == avl::seq(*old(t)).len(),
         old(bud).n() - final(bud).n() <= c_ixu(),
+        final(bud).asked() <= old(bud).asked() + avl::node_bytes::<()>(),
 {
     let ghost t0 = *t;
     let ghost s0 = avl::seq(t0);
@@ -456,6 +457,7 @@ pub(super) fn ix_ins_b(t: &mut avl::Tree<()>, k: u64, Tracked(bud): Tracked<&mut
         forall|x: u64| #[trigger] avl::has_key(*final(t), x) == (avl::has_key(*old(t), x) || x == k),
         avl::seq(*final(t)).len() == avl::seq(*old(t)).len() + 1,
         old(bud).n() - final(bud).n() <= c_ixu(),
+        final(bud).asked() <= old(bud).asked() + avl::node_bytes::<()>(),
 {
     let ghost t0 = *t;
     proof {
@@ -585,6 +587,7 @@ pub(super) fn ix_set_b(t: &mut avl::Tree<()>, k: u64, was: bool, due: bool, Trac
             avl::has_key(*old(t), x)
         },
         old(bud).n() - final(bud).n() <= c_ixu(),
+        final(bud).asked() <= old(bud).asked() + avl::node_bytes::<()>(),
 {
     if due && !was {
         ix_ins_b(t, k, Tracked(bud));
@@ -629,6 +632,7 @@ pub(super) fn ix_ge_b(t: &avl::Tree<()>, c: u64, Tracked(bud): Tracked<&mut Budg
         r matches Some(k) ==> avl::has_key(*t, k) && c <= k && forall|x: u64|
             #[trigger] avl::has_key(*t, x) && c <= x ==> k <= x,
         old(bud).n() - final(bud).n() <= emap_ht1(),
+        final(bud).asked() <= old(bud).asked(),
 {
     proof {
         lemma_ix_small(*t);
@@ -740,6 +744,7 @@ pub(super) fn ix_drop1_b(t: &mut avl::Tree<()>, Tracked(bud): Tracked<&mut Budge
             0
         },
         old(bud).n() - final(bud).n() <= avl::c_pop() * emap_ht1(),
+        final(bud).asked() <= old(bud).asked(),
 {
     proof {
         lemma_ix_small(*t);

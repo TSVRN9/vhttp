@@ -35,6 +35,7 @@ impl Recovery {
             final(self).wf_r(),
             final(self).v() == (SpecRecovery { teardown: (old(self).v().teardown - 1) as nat, ..pump_skip(old(self).v()) }),
             old(b).n() - final(b).n() <= c_pop() * 22 + 1,
+            final(b).asked() <= old(b).asked(),
     {
         tick(Tracked(b), 1);
         let which: u8 = if self.td0.is_some() {
@@ -579,6 +580,7 @@ impl Recovery {
                 _ => false,
             },
             old(b).n() - final(b).n() <= c_pop() * 22 + 20,
+            final(b).asked() <= old(b).asked(),
     {
         let ghost o = old(self).v();
         let h = self.head;
@@ -681,6 +683,7 @@ impl Recovery {
             },
             rec_has_backlog(old(self).v()) ==> rec_measure(final(self).v()) < rec_measure(old(self).v()),
             old(b).n() - final(b).n() <= x_rec(2),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -721,6 +724,7 @@ impl Recovery {
             },
             rec_has_backlog(old(self).v()) ==> rec_measure(final(self).v()) < rec_measure(old(self).v()),
             old(b).n() - final(b).n() <= x_rec(2),
+            final(b).asked() <= old(b).asked(),
     {
         match self.pump_step_sp(mad, now, Tracked(b)) {
             Some((l, _, p)) => Some((l, p)),
@@ -833,6 +837,7 @@ impl Recovery {
             final(self).td1 == old(self).td1,
             final(self).td2 == old(self).td2,
             old(b).n() - final(b).n() <= 5,
+            final(b).asked() <= old(b).asked(),
     {
         let ghost os0 = self.slots@;
         let ghost n = self.n as nat;
