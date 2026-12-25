@@ -75,6 +75,119 @@ pub proof fn lemma_good_gone(r: Run)
     }
 }
 
+/// The good run cut short: its server drops the connection right after the response, with nothing said.
+pub open spec fn hasty(r: Run) -> Life {
+    Life { acts: upto(r, 14).push(Act::Gone { at: hist(r).len() as int }), ..life(r) }
+}
+
+proof fn lemma_count_len(xs: Seq<Pkt>, k: PacketKind)
+    ensures
+        count_of(xs, k) <= xs.len(),
+    decreases xs.len(),
+{
+    if xs.len() > 0 {
+        lemma_count_len(xs.drop_last(), k);
+    }
+}
+
+/// Such a server is refused: `lemma_dropped_alive_rejects` is about a history there is.
+#[verifier::spinoff_prover]
+pub proof fn lemma_hasty_rejects(r: Run)
+    requires
+        calm_run(r),
+        r.short,
+        r.t3 < u64::MAX,
+    ensures
+        well_alive(hist(r), r.cfg, hasty(r), upto(r, 14), hist(r).len() as int),
+        !accounts_proved(hist(r), r.cfg, Seq::empty().push(hasty(r))),
+{
+    let (h, l, a) = (hist(r), hasty(r), upto(r, 14));
+    let at = h.len() as int;
+    lemma_event(r);
+    assert(a.last() == act(r, 13));
+    assert(live_act(a.last())) by {
+        let ps = act(r, 13)->Sent_ps;
+        assert(ps[0] == o_resp(r));
+        assert(!(ps[0].frames[0] is ConnectionClose));
+    }
+    lemma_when(r, 14);
+    lemma_hasty_time(r);
+    lemma_hasty_frames(r);
+    assert(!unproved(a)) by {
+        assert(a[4] == act(r, 4) && a[8] == act(r, 8));
+        assert(a[4] is Opened && a[8] is Opened);
+    }
+    assert(!moved_about(h, l)) by {
+        assert forall|m: int| 0 <= m < h.len() && #[trigger] h[m] is Recv implies ev_peer(h[m]) == r.from by {
+            assert(h[m] == event(r, m));
+        }
+    }
+    let ls = Seq::<Life>::empty().push(l);
+    assert(ls[0] == l && l.acts.drop_last() =~= a);
+    lemma_dropped_alive_rejects(h, r.cfg, ls, 0, at);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_hasty_time(r: Run)
+    requires
+        calm_run(r),
+        r.short,
+        r.t3 < u64::MAX,
+    ensures
+        !times_up(hist(r), r.cfg, hasty(r), upto(r, 14)),
+{
+    let (h, a) = (hist(r), upto(r, 14));
+    lemma_when(r, 14);
+    lemma_upto(r, 14);
+    crate::critic::get::asleep::lemma_active(r);
+    assert(act(r, 14) is Counted);
+    assert(last_active(h, upto(r, 15)) == last_active(h, a));
+    assert(time_of(h, a) == r.t3);
+    crate::critic::get::state::lemma_complete(r, 14);
+    assert(hs_complete(h, r.cfg, hasty(r), a)) by {
+        crate::strip::lemma_blind_tls(h, r.cfg, life(r), life(r), a);
+        crate::strip::lemma_blind_tls(h, r.cfg, hasty(r), life(r), a);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_hasty_frames(r: Run)
+    requires
+        calm_run(r),
+        r.short,
+    ensures
+        ({
+            let (h, a, at) = (hist(r), upto(r, 14), hist(r).len() as int);
+            &&& closed_by_us(h, a) is None && last_close(frames_in(h, a)) is None
+            &&& !token_came(h, a, at) && !told_retire(h, a) && !asked_path(h, a)
+            &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
+        }),
+{
+    let (h, a) = (hist(r), upto(r, 14));
+    crate::critic::get::state::lemma_still_open(r, 14);
+    lemma_hasty_logs(r);
+    lemma_packets(r, 14);
+    assert forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k) by {
+        lemma_count_len(pkts(h, a), k);
+    }
+}
+
+/// No retirement asked for, no reset token given, no path challenged.
+#[verifier::spinoff_prover]
+proof fn lemma_hasty_logs(r: Run)
+    requires
+        calm_run(r),
+        r.short,
+    ensures
+        ({
+            let (h, a, at) = (hist(r), upto(r, 14), hist(r).len() as int);
+            !token_came(h, a, at) && !told_retire(h, a) && !asked_path(h, a)
+        }),
+{
+    lemma_got(r, 14);
+    lemma_sent(r, 14);
+}
+
 /// Of a connection to one address the server may not say less than the whole idle timeout, three probe timeouts with their backoff at least:
 /// dropped earlier, with no other ground, the history is refused.
 pub proof fn lemma_dropped_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, at: int, x: Addr)
