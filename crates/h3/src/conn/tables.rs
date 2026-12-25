@@ -419,12 +419,8 @@ pub(super) proof fn lemma_tables_open(
         req_dom(tv(reqs), rstate),
         uni_dom(tv(unis), uset),
         counts_ok(reqs, unis),
-        ht(reqs) <= tbl_h(),
-        ht(unis) <= tbl_h(),
 {
     reveal(tables_ok);
-    lemma_tbl_h(reqs);
-    lemma_tbl_h(unis);
 }
 
 /// `tables_ok` from its parts.
@@ -564,75 +560,27 @@ pub(super) fn tbl_get_b<'a, V>(t: &'a Tree<V>, k: u64, Tracked(bud): Tracked<&mu
     }
 }
 
-/// A table's height: at most 100 entries (`H3_MAX_PEER_STREAMS`).
-pub open spec fn tbl_h() -> nat {
-    13
-}
-
 /// A table's node, at most (rustc checks it at the end of mod.rs).
 pub open spec fn tbl_node() -> nat {
     40
 }
 
-/// Taking an entry out of a table asks for at most.
-pub open spec fn m_take() -> nat {
-    tbl_node() * c_take() * (tbl_h() + 1)
-}
-
-/// Putting an entry back, or joining the two parts without it, asks for at most.
+/// Putting an entry into a table asks for its node; taking one out and joining the two parts ask for nothing.
 pub open spec fn m_put() -> nat {
-    tbl_node() * c_join2() * (tbl_h() + 1)
+    tbl_node()
 }
 
 /// One entry taken out and put back in a new box, or dropped.
 pub open spec fn m_put_box() -> nat {
-    m_take() + m_put() + REQ_BOX_BYTES as nat
+    m_put() + REQ_BOX_BYTES as nat
 }
 
 /// `m_put_box()`'s value.
 pub(super) proof fn lemma_m_put_box()
     ensures
-        m_put_box() == 32_704,
+        m_put_box() == 824,
 {
-    assert(m_put_box() == 32_704) by (compute_only);
-}
-
-/// The bytes asked for, from the units spent on a table of height at most `h`.
-proof fn lemma_tbl_asked<V>(a: Budget, b: Budget, c: nat, h: nat)
-    requires
-        a.n() - b.n() <= c * (h + 1),
-        forall|z: nat| z >= byteq::avl::node_bytes::<V>() ==> #[trigger] owed(b, z) <= owed(a, z),
-    ensures
-        byteq::avl::node_bytes::<V>() <= tbl_node() && h <= tbl_h() ==> b.asked() <= a.asked() + tbl_node() * c * (tbl_h() + 1),
-{
-    if byteq::avl::node_bytes::<V>() <= tbl_node() && h <= tbl_h() {
-        assert(owed(b, tbl_node()) <= owed(a, tbl_node()));
-        byteq::budget::lemma_owed_asked(a, b, tbl_node());
-        assert(40 * (a.n() - b.n()) <= 40 * c * (13 + 1)) by (nonlinear_arith)
-            requires
-                a.n() - b.n() <= c * (h + 1),
-                h <= 13,
-        ;
-    }
-}
-
-/// A table of at most 100 entries is at most `tbl_h()` high.
-pub(super) proof fn lemma_tbl_h<V>(t: Tree<V>)
-    requires
-        wf(t),
-        seq(t).len() <= 100,
-    ensures
-        ht(t) <= tbl_h(),
-{
-    lemma_height(t);
-    if ht(t) >= 14 {
-        assert(vstd::arithmetic::power2::pow2(7) == 128) by {
-            vstd::arithmetic::power2::lemma2_to64();
-        }
-        if ht(t) / 2 > 7 {
-            vstd::arithmetic::power2::lemma_pow2_strictly_increases(7, ht(t) / 2);
-        }
-    }
+    assert(m_put_box() == 824) by (compute_only);
 }
 
 /// Takes request stream `id`'s entry, if any, out of the table: the entries below it, the entry, and the entries above
@@ -645,7 +593,7 @@ pub(super) fn req_take_w_b(t: Tree<Box<ReqEntry>>, id: u64, Tracked(bud): Tracke
         tbl(t, 0),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
-        sized() && ht(t) <= tbl_h() ==> final(bud).asked() <= old(bud).asked() + m_take(),
+        final(bud).asked() <= old(bud).asked(),
         tbl(r.0, 0),
         tbl(r.2, 0),
         keys_lt(r.0, id),
@@ -658,7 +606,6 @@ pub(super) fn req_take_w_b(t: Tree<Box<ReqEntry>>, id: u64, Tracked(bud): Tracke
         seq(r.0).len() + seq(r.2).len() + (if r.1 is Some { 1int } else { 0int }) == seq(t).len(),
         old(bud).n() - final(bud).n() <= c_take() * (ht(t) + 1),
 {
-    let ghost h0 = ht(t);
     let ghost t0 = t;
     let ghost bs0 = bud.n();
     proof {
@@ -686,14 +633,12 @@ pub(super) fn req_take_w_b(t: Tree<Box<ReqEntry>>, id: u64, Tracked(bud): Tracke
         let ghost b0 = b;
         let (b2, k2, e) = pop_min_b(b, Tracked(bud));
         proof {
-            lemma_tbl_asked::<Box<ReqEntry>>(*old(bud), *bud, c_take(), h0);
             lemma_take(t0, a, b0, b2, id, k2, e, 0);
             assert(seq(b0).len() == 1 + seq(b2).len());
         }
         (a, Some(e), b2)
     } else {
         proof {
-            lemma_tbl_asked::<Box<ReqEntry>>(*old(bud), *bud, c_take(), h0);
             assert(tv(t0).remove(id) =~= tv(t0));
             lemma_split_tbl(t0, a, b, id, 0);
         }
@@ -714,7 +659,7 @@ pub(super) fn req_put_w_b(lo: Tree<Box<ReqEntry>>, e: Box<ReqEntry>, hi: Tree<Bo
         ht(hi) <= h,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
-        sized() && h <= tbl_h() ==> final(bud).asked() <= old(bud).asked() + m_put(),
+        sized() ==> final(bud).asked() <= old(bud).asked() + m_put(),
         tbl(r, 0),
         tv(r) == tv(lo).union_prefer_right(tv(hi)).insert(e.id, e),
         seq(r).len() == seq(lo).len() + seq(hi).len() + 1,
@@ -731,11 +676,6 @@ pub(super) fn req_put_w_b(lo: Tree<Box<ReqEntry>>, e: Box<ReqEntry>, hi: Tree<Bo
     let ghost ev = e;
     let j = join_b(lo, k, e, hi, Tracked(bud));
     proof {
-        assert(c_join() * (h + 1) <= c_join2() * (h + 1)) by (nonlinear_arith)
-            requires
-                c_join() <= c_join2(),
-        ;
-        lemma_tbl_asked::<Box<ReqEntry>>(*old(bud), *bud, c_join2(), h);
         reveal(keys_mod);
         lemma_put(a, k, ev, b, j, 0);
     }
@@ -751,7 +691,7 @@ pub(super) fn uni_take_w_b(t: Tree<Box<UniEntry>>, id: u64, Tracked(bud): Tracke
         tbl(t, 2),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
-        sized() && ht(t) <= tbl_h() ==> final(bud).asked() <= old(bud).asked() + m_take(),
+        final(bud).asked() <= old(bud).asked(),
         tbl(r.0, 2),
         tbl(r.2, 2),
         keys_lt(r.0, id),
@@ -764,7 +704,6 @@ pub(super) fn uni_take_w_b(t: Tree<Box<UniEntry>>, id: u64, Tracked(bud): Tracke
         seq(r.0).len() + seq(r.2).len() + (if r.1 is Some { 1int } else { 0int }) == seq(t).len(),
         old(bud).n() - final(bud).n() <= c_take() * (ht(t) + 1),
 {
-    let ghost h0 = ht(t);
     let ghost t0 = t;
     let ghost bs0 = bud.n();
     proof {
@@ -792,14 +731,12 @@ pub(super) fn uni_take_w_b(t: Tree<Box<UniEntry>>, id: u64, Tracked(bud): Tracke
         let ghost b0 = b;
         let (b2, k2, e) = pop_min_b(b, Tracked(bud));
         proof {
-            lemma_tbl_asked::<Box<UniEntry>>(*old(bud), *bud, c_take(), h0);
             lemma_take(t0, a, b0, b2, id, k2, e, 2);
             assert(seq(b0).len() == 1 + seq(b2).len());
         }
         (a, Some(e), b2)
     } else {
         proof {
-            lemma_tbl_asked::<Box<UniEntry>>(*old(bud), *bud, c_take(), h0);
             assert(tv(t0).remove(id) =~= tv(t0));
             lemma_split_tbl(t0, a, b, id, 2);
         }
@@ -820,7 +757,7 @@ pub(super) fn uni_put_w_b(lo: Tree<Box<UniEntry>>, e: Box<UniEntry>, hi: Tree<Bo
         ht(hi) <= h,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
-        sized() && h <= tbl_h() ==> final(bud).asked() <= old(bud).asked() + m_put(),
+        sized() ==> final(bud).asked() <= old(bud).asked() + m_put(),
         tbl(r, 2),
         tv(r) == tv(lo).union_prefer_right(tv(hi)).insert(e.id, e),
         seq(r).len() == seq(lo).len() + seq(hi).len() + 1,
@@ -837,11 +774,6 @@ pub(super) fn uni_put_w_b(lo: Tree<Box<UniEntry>>, e: Box<UniEntry>, hi: Tree<Bo
     let ghost ev = e;
     let j = join_b(lo, k, e, hi, Tracked(bud));
     proof {
-        assert(c_join() * (h + 1) <= c_join2() * (h + 1)) by (nonlinear_arith)
-            requires
-                c_join() <= c_join2(),
-        ;
-        lemma_tbl_asked::<Box<UniEntry>>(*old(bud), *bud, c_join2(), h);
         reveal(keys_mod);
         lemma_put(a, k, ev, b, j, 2);
     }
@@ -860,7 +792,7 @@ pub(super) fn tbl_join_b<V>(lo: Tree<V>, hi: Tree<V>, Ghost(k): Ghost<u64>, Ghos
         ht(lo) <= h,
         ht(hi) <= h,
     ensures
-        byteq::avl::node_bytes::<V>() <= tbl_node() && h <= tbl_h() ==> final(bud).asked() <= old(bud).asked() + m_put(),
+        final(bud).asked() <= old(bud).asked(),
         forall|z: nat| z >= byteq::avl::node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         tbl(res, r),
         tv(res) == tv(lo).union_prefer_right(tv(hi)),
@@ -880,7 +812,6 @@ pub(super) fn tbl_join_b<V>(lo: Tree<V>, hi: Tree<V>, Ghost(k): Ghost<u64>, Ghos
     }
     let j = join2_b(lo, hi, Tracked(bud));
     proof {
-        lemma_tbl_asked::<V>(*old(bud), *bud, c_join2(), h);
         let s = seq(j);
         assert forall|i: int| 0 <= i < s.len() implies (#[trigger] s[i]).0 % 4 == r by {
             if i < seq(a).len() {
