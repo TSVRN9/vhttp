@@ -541,6 +541,9 @@ impl KeyPhaseApi for KeyPhase {
         let ghost v = self.v();
         let ghost gsel = key_sel(v, kp_bit(pkt@, o as nat, v.cur.rx.hp), kp_pn(pkt@, o as nat, v.cur.rx.hp, largest));
         let ghost gk = sel_keys(v, gsel);
+        proof {
+            b.ask(crate::api_spec::mem_ask::m_open_sel(pkt@.len()));
+        }
         let (res, Ghost(w)) = self.open_sel(pkt, o, largest);
         // `c_open_pkt`: the CT root's work and the payload's parse
         tick(Tracked(b), 1422 * (pkt.len() as u64) + 276420);
@@ -561,7 +564,7 @@ impl KeyPhaseApi for KeyPhase {
             },
             // The packet is authentic: which phase it is of may show.
             Some((pn, b0, pt, code)) => {
-                let (r, _) = parse_opened(Ghost(pkt@), PacketKind::OneRtt, Ghost(o as nat), Ghost(gk), Ghost(largest), pn, b0, &pt);
+                let (r, _) = parse_opened(Ghost(pkt@), PacketKind::OneRtt, Ghost(o as nat), Ghost(gk), Ghost(largest), pn, b0, &pt, Tracked(b));
                 let sel = if code == 0 {
                     KeySel::Cur
                 } else if code == 1 {

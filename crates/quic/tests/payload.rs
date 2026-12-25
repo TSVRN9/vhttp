@@ -1,3 +1,4 @@
+use vstd::prelude::Tracked;
 use quic::ack::AckFrame;
 use quic::codes::{FRAME_ENCODING_ERROR, PROTOCOL_VIOLATION};
 use quic::frame::Frame;
@@ -35,8 +36,8 @@ fn rfc9001_a3_payload() {
     let want = vec![Frame::Ack(ack), Frame::Crypto { offset: 0, data: b[9..].to_vec() }];
     assert_eq!(want.len(), 2);
     assert_eq!(b[9..].len(), 90);
-    assert_eq!(parse_payload(&b, PacketKind::Initial).0, Ok(want));
-    let frames = match parse_payload(&b, PacketKind::Initial).0 {
+    assert_eq!(parse_payload(&b, PacketKind::Initial, Tracked::assume_new()).0, Ok(want));
+    let frames = match parse_payload(&b, PacketKind::Initial, Tracked::assume_new()).0 {
         Ok(f) => f,
         Err(e) => panic!("{e}"),
     };
@@ -54,57 +55,57 @@ fn rfc9001_a2_payload() {
     let want = vec![Frame::Crypto { offset: 0, data: crypto[4..].to_vec() }];
     assert_eq!(crypto[4..].len(), 241);
     assert_eq!(crypto[4..8], [0x01, 0x00, 0x00, 0xed]);
-    assert_eq!(parse_payload(&b, PacketKind::Initial).0, Ok(want));
+    assert_eq!(parse_payload(&b, PacketKind::Initial, Tracked::assume_new()).0, Ok(want));
 }
 
 #[test]
 fn permissions() {
-    assert_eq!(parse_payload(&[0x1d, 0x00, 0x00], PacketKind::Initial).0, Err(PV));
+    assert_eq!(parse_payload(&[0x1d, 0x00, 0x00], PacketKind::Initial, Tracked::assume_new()).0, Err(PV));
     let close = Frame::ConnectionClose { app: false, error_code: 0, frame_type: 0, reason: vec![] };
-    assert_eq!(parse_payload(&[0x1c, 0x00, 0x00, 0x00], PacketKind::Initial).0, Ok(vec![close]));
-    assert_eq!(parse_payload(&[0x10, 0x00], PacketKind::Handshake).0, Err(PV));
+    assert_eq!(parse_payload(&[0x1c, 0x00, 0x00, 0x00], PacketKind::Initial, Tracked::assume_new()).0, Ok(vec![close]));
+    assert_eq!(parse_payload(&[0x10, 0x00], PacketKind::Handshake, Tracked::assume_new()).0, Err(PV));
     let b = [0x1a, 1, 2, 3, 4, 5, 6, 7, 8, 0x10, 0x05, 0x08, 0x00, 0x61];
     let want = vec![
         Frame::PathChallenge([1, 2, 3, 4, 5, 6, 7, 8]),
         Frame::MaxData(5),
         Frame::Stream { stream_id: 0, offset: 0, data: b"a".to_vec(), fin: false },
     ];
-    assert_eq!(parse_payload(&b, PacketKind::OneRtt).0, Ok(want));
+    assert_eq!(parse_payload(&b, PacketKind::OneRtt, Tracked::assume_new()).0, Ok(want));
 }
 
 #[test]
 fn permission_before_body() {
-    assert_eq!(parse_payload(&[0x08], PacketKind::Initial).0, Err(PV));
-    assert_eq!(parse_payload(&[0x08], PacketKind::OneRtt).0, Err(FEE));
+    assert_eq!(parse_payload(&[0x08], PacketKind::Initial, Tracked::assume_new()).0, Err(PV));
+    assert_eq!(parse_payload(&[0x08], PacketKind::OneRtt, Tracked::assume_new()).0, Err(FEE));
 }
 
 #[test]
 fn empty_and_padding() {
-    assert_eq!(parse_payload(&[], PacketKind::Initial).0, Err(PV));
-    assert_eq!(parse_payload(&[], PacketKind::OneRtt).0, Err(PV));
-    assert_eq!(parse_payload(&[0x00, 0x00, 0x00], PacketKind::Initial).0, Ok(vec![]));
+    assert_eq!(parse_payload(&[], PacketKind::Initial, Tracked::assume_new()).0, Err(PV));
+    assert_eq!(parse_payload(&[], PacketKind::OneRtt, Tracked::assume_new()).0, Err(PV));
+    assert_eq!(parse_payload(&[0x00, 0x00, 0x00], PacketKind::Initial, Tracked::assume_new()).0, Ok(vec![]));
     let b = [&[0x01u8][..], &[0u8; 1000][..]].concat();
-    assert_eq!(parse_payload(&b, PacketKind::Handshake).0, Ok(vec![Frame::Ping]));
+    assert_eq!(parse_payload(&b, PacketKind::Handshake, Tracked::assume_new()).0, Ok(vec![Frame::Ping]));
     let b = [0x01, 0x00, 0x00, 0x00, 0x01];
-    assert_eq!(parse_payload(&b, PacketKind::Initial).0, Ok(vec![Frame::Ping, Frame::Ping]));
+    assert_eq!(parse_payload(&b, PacketKind::Initial, Tracked::assume_new()).0, Ok(vec![Frame::Ping, Frame::Ping]));
     let b = [0x01, 0x00, 0x00, 0x10, 0x05, 0x00];
-    assert_eq!(parse_payload(&b, PacketKind::OneRtt).0, Ok(vec![Frame::Ping, Frame::MaxData(5)]));
+    assert_eq!(parse_payload(&b, PacketKind::OneRtt, Tracked::assume_new()).0, Ok(vec![Frame::Ping, Frame::MaxData(5)]));
 }
 
 #[test]
 fn server_receipt_any_space() {
-    assert_eq!(parse_payload(&[0x07, 0x01, 0xaa], PacketKind::OneRtt).0, Err(PV));
-    assert_eq!(parse_payload(&[0x1e], PacketKind::OneRtt).0, Err(PV));
+    assert_eq!(parse_payload(&[0x07, 0x01, 0xaa], PacketKind::OneRtt, Tracked::assume_new()).0, Err(PV));
+    assert_eq!(parse_payload(&[0x1e], PacketKind::OneRtt, Tracked::assume_new()).0, Err(PV));
 }
 
 #[test]
 fn first_error_wins() {
     // An unknown type is FRAME_ENCODING_ERROR in every packet type, before permissions.
-    assert_eq!(parse_payload(&[0x1f], PacketKind::Initial).0, Err(FEE));
+    assert_eq!(parse_payload(&[0x1f], PacketKind::Initial, Tracked::assume_new()).0, Err(FEE));
     // Frames before the first bad one parse; the first bad one decides the error.
-    assert_eq!(parse_payload(&[0x01, 0x19, 0x10, 0x00], PacketKind::Initial).0, Err(PV));
-    assert_eq!(parse_payload(&[0x01, 0x40, 0x01, 0x1f], PacketKind::OneRtt).0, Err(PV));
-    assert_eq!(parse_payload(&[0x01, 0x10], PacketKind::OneRtt).0, Err(FEE));
+    assert_eq!(parse_payload(&[0x01, 0x19, 0x10, 0x00], PacketKind::Initial, Tracked::assume_new()).0, Err(PV));
+    assert_eq!(parse_payload(&[0x01, 0x40, 0x01, 0x1f], PacketKind::OneRtt, Tracked::assume_new()).0, Err(PV));
+    assert_eq!(parse_payload(&[0x01, 0x10], PacketKind::OneRtt, Tracked::assume_new()).0, Err(FEE));
 }
 
 #[test]
@@ -136,7 +137,7 @@ fn many_frames_keep_their_order() {
     for n in [1usize, 15, 16, 17, 18, 32, 63] {
         let b: Vec<u8> = (0..n).flat_map(|i| [0x10, i as u8]).collect();
         let want: Vec<Frame> = (0..n).map(|i| Frame::MaxData(i as u64)).collect();
-        assert_eq!(parse_payload(&b, PacketKind::OneRtt).0, Ok(want));
-        assert_eq!(parse_payload(&vec![0x01; n], PacketKind::OneRtt).0, Ok((0..n).map(|_| Frame::Ping).collect()));
+        assert_eq!(parse_payload(&b, PacketKind::OneRtt, Tracked::assume_new()).0, Ok(want));
+        assert_eq!(parse_payload(&vec![0x01; n], PacketKind::OneRtt, Tracked::assume_new()).0, Ok((0..n).map(|_| Frame::Ping).collect()));
     }
 }

@@ -455,7 +455,6 @@ pub(super) fn ix_ins_b(t: &mut avl::Tree<()>, k: u64, Tracked(bud): Tracked<&mut
         forall|x: u64| #[trigger] avl::has_key(*final(t), x) == (avl::has_key(*old(t), x) || x == k),
         avl::seq(*final(t)).len() == avl::seq(*old(t)).len() + 1,
         old(bud).n() - final(bud).n() <= c_ixu(),
-        final(bud).asked() <= old(bud).asked() + avl::node_bytes::<()>(),
 {
     let ghost t0 = *t;
     proof {
@@ -584,7 +583,6 @@ pub(super) fn ix_set_b(t: &mut avl::Tree<()>, k: u64, was: bool, due: bool, Trac
             avl::has_key(*old(t), x)
         },
         old(bud).n() - final(bud).n() <= c_ixu(),
-        final(bud).asked() <= old(bud).asked() + avl::node_bytes::<()>(),
 {
     if due && !was {
         ix_ins_b(t, k, Tracked(bud));

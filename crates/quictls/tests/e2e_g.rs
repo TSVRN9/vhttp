@@ -415,7 +415,7 @@ impl Client {
         let mut res = Vec::new();
         let mut i = 0;
         while i < d.len() {
-            let (l, o, end) = match parse_header(&d[i..], self.scid.len()).0.expect("header") {
+            let (l, o, end) = match parse_header(&d[i..], self.scid.len(), Tracked::assume_new()).0.expect("header") {
                 Header::Long { ty: LongType::Initial, scid, pn_offset, packet_end, .. } => {
                     if self.dcid == self.odcid.to_vec() {
                         self.dcid = scid;
@@ -452,7 +452,7 @@ impl Client {
                     p += m;
                     continue;
                 }
-                let (f, q) = parse_frame_body(ty, &pt[p + m..]).0.unwrap();
+                let (f, q) = parse_frame_body(ty, &pt[p + m..], Tracked::assume_new()).0.unwrap();
                 p += m + q;
                 frames.push(f);
             }

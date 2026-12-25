@@ -143,7 +143,7 @@ pub closed spec fn entry_node() -> nat {
 /// What an acknowledged or lost frame asks of the allocator at most: the entry's two swaps (three index sets each), three nodes
 /// of its sending part's ranges, and the map's join when the entry goes.
 pub open spec fn frame_ask() -> nat {
-    entry_node() + 6 * crate::avl::node_bytes::<()>() + 3 * crate::avl::node_bytes::<u64>()
+    6 * crate::avl::node_bytes::<()>() + 3 * crate::avl::node_bytes::<u64>()
 }
 
 /// The most bidirectional streams we let the peer have open (our `initial_max_streams_bidi`). The map's height bound

@@ -71,10 +71,61 @@ pub open spec fn ctl_scratch() -> nat {
 
 // ---- opening a datagram ----
 
+/// The list of the frames of a payload of `n` bytes, 88 a slot: one slot for each byte, and above `FEW_FRAMES` = 16 also the
+/// first list of 16 and the one its frames pass through (`payload::more_room`).
+pub open spec fn m_frame_list(n: nat) -> nat {
+    if n <= 16 {
+        88 * n
+    } else {
+        88 * (n + 32)
+    }
+}
+
+/// The buffers of the frames themselves, `n` the bytes they were read from: an ACK range takes 2 bytes at least and asks for
+/// 16; data, a connection ID and a reason are copied.
+pub open spec fn m_frame_bufs(n: nat) -> nat {
+    8 * n
+}
+
+/// `parse_payload` on `n` bytes.
+pub open spec fn m_payload(n: nat) -> nat {
+    m_frame_list(n) + m_frame_bufs(n)
+}
+
+/// `open_ct` on a packet of `n` bytes (its signature is pinned by ct-check, so the caller asks): the copy header protection is
+/// removed from (`hp::remove_hp`), and in `crypto::gcm_sel` the shifted ciphertext, its decryption and the plaintext kept.
+pub open spec fn m_open_ct(n: nat) -> nat {
+    4 * n
+}
+
+/// `open_sel_ct`: `select_ct`'s own copy too.
+pub open spec fn m_open_sel(n: nat) -> nat {
+    5 * n
+}
+
+/// One packet of `n` bytes opened after its header. With the header's fields it is within `240 * n`, since a packet that is
+/// opened has 21 bytes.
+pub open spec fn m_open_pkt(n: nat) -> nat {
+    m_open_sel(n) + m_payload(n)
+}
+
 /// Opening a datagram of `d` bytes: the copies of its bytes, one packet slot for 21 bytes, one frame slot for a byte (twice
 /// while the list is short), and the keys of an update. 173 for a byte by the code.
 pub open spec fn m_open(d: nat) -> nat {
     0x4000 + 0x100 * d
+}
+
+/// A datagram's packet list of `c` slots.
+pub proof fn lemma_packet_slots(c: nat)
+    ensures
+        sized() ==> c * slot_bytes::<crate::datagram::PlainPacket>() <= 112 * c,
+{
+    if sized() {
+        assert(c * slot_bytes::<crate::datagram::PlainPacket>() <= 112 * c) by (nonlinear_arith)
+            requires
+                slot_bytes::<crate::datagram::PlainPacket>() <= 112,
+        ;
+    }
 }
 
 // ---- ConnApi ----

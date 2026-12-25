@@ -1666,7 +1666,6 @@ impl EntryMap {
             ent_ok(*final(e)),
             final(self).root_rank() == old(self).root_rank(),
             old(bud).n() - final(bud).n() <= c_swap(),
-            final(bud).asked() <= old(bud).asked() + 3 * avl::node_bytes::<()>(),
     {
         proof {
             self.lemma_ht();
@@ -1722,7 +1721,6 @@ impl EntryMap {
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
             old(bud).n() - final(bud).n() <= c_ins(),
-            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Entry>(),
     {
         let ghost m0 = *self;
         let r = self.em_ins_raw_b(e, Tracked(bud));
@@ -1747,7 +1745,6 @@ impl EntryMap {
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
             old(bud).n() - final(bud).n() <= c_ins() + 3 * c_ixu(),
-            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Entry>() + 3 * avl::node_bytes::<()>(),
     {
         let ghost m0 = *self;
         proof {
@@ -1791,7 +1788,6 @@ impl EntryMap {
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
             old(bud).n() - final(bud).n() <= c_ins(),
-            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Entry>(),
     {
         proof {
             self.lemma_ht();

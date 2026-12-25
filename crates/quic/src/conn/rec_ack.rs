@@ -121,6 +121,7 @@ pub fn rs_on_ack(
         old(r).view().cc.contains_key(active),
         old(bud).n() >= c_rs_ack(a.ranges@.len() as nat),
     ensures
+        final(bud).asked() <= old(bud).asked() + ack_ask(a.ranges@.len()),
         (res is Err) == (a.largest >= old(r).store(k).next_pn_spec()),
         res is Err ==> res == Err::<(), u64>(crate::codes::PROTOCOL_VIOLATION) && *final(r) == *old(r),
         res is Err ==> crate::sent_store::allowed_ack_largest_err(a.largest, old(r).store(k).next_pn_spec()),
@@ -177,6 +178,9 @@ pub fn rs_on_ack(
         assert(r.store(k).largest_acked_spec() == raised(o.store(k).largest_acked_spec(), a.largest));
     }
     // §5.1: the lookup precedes the ranges, which move the record to the backlog.
+    proof {
+        vstd::arithmetic::mul::lemma_mul_is_distributive_add_other_way(range_ask() as int, a.ranges@.len() as int + 1, 1);
+    }
     let sample = r.sent_time_b(k, a.largest, Tracked(bud));
     let moved = rs_ack_ranges(r, k, a, Ghost(sample), Ghost(c), Tracked(bud));
     let ghost base = r1.view().backlog.len();
@@ -455,6 +459,7 @@ fn rs_ack_sample(
             #[trigger] acked_largest(old(r).view(), base, a@, s) && s.time == t && s.path == q && s.epoch == e,
         old(bud).n() >= crate::api::cost::x_rec(0),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         final(r).wf(),
         ld_by(old(r).ld(), final(r).ld(), c),
         newly(old(r).ld().steps, k) ==> newly(final(r).ld().steps, k),
@@ -530,6 +535,7 @@ fn rs_ack_after(
         old(r).store(k).largest_acked_spec() is Some,
         old(bud).n() >= 3 * crate::api::cost::x_rec(0) + c_rs_loss(),
     ensures
+        final(bud).asked() <= old(bud).asked() + range_ask(),
         rs_ack_kept(*old(r), *final(r)),
         ld_by(old(r).ld(), final(r).ld(), LdCause::Ack { k, a: a@, now, q: active, mad: tp.mad }),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
@@ -669,6 +675,7 @@ fn rs_ack_ranges(
         old(r).store(k).largest_acked_spec() matches Some(l) && a.largest <= l < old(r).store(k).next_pn_spec(),
         old(bud).n() >= c_rs_ranges(a.ranges@.len() as nat),
     ensures
+        final(bud).asked() <= old(bud).asked() + (a.ranges@.len() + 1) * range_ask(),
         rs_ack_kept(*old(r), *final(r)),
         ld_by(old(r).ld(), final(r).ld(), c),
         newly(final(r).ld().steps, k) == (newly(old(r).ld().steps, k) || moved),
@@ -753,6 +760,7 @@ fn rs_ack_ranges(
             b0 == old(bud).n(),
             b0 >= c_rs_ranges(n as nat),
             b0 - bud.n() <= u + i * u,
+            bud.asked() <= old(bud).asked() + (i + 1) * range_ask(),
         decreases n - i,
     {
         let ghost ti = a.ranges@.take(i as int + 1);
@@ -793,6 +801,9 @@ fn rs_ack_ranges(
         }
         moved = moved || m;
         s = lo;
+        proof {
+            vstd::arithmetic::mul::lemma_mul_is_distributive_add_other_way(range_ask() as int, i as int + 1, 1);
+        }
         i += 1;
     }
     proof {
@@ -1043,6 +1054,16 @@ proof fn lemma_range_step(o: RecSpaces, r: RecSpaces, k: PacketKind, lo: u64, hi
     super::sizes::lemma_rs_sub_step(o, r, k);
 }
 
+/// The bytes one range of an ACK, or the loss after it, asks for at most: the nodes of a split's two joins.
+pub open spec fn range_ask() -> nat {
+    2 * byteq::avl::node_bytes::<crate::sent::SentRecord>()
+}
+
+/// The bytes that processing an ACK of `n` ranges after the first asks for at most.
+pub open spec fn ack_ask(n: nat) -> nat {
+    (n + 2) * range_ask()
+}
+
 /// One range `[lo, hi]` of an ACK on `rs`: `on_ack_range_b`, with what `rs_ack_ranges` keeps and its batch
 /// (`range_push`).
 fn rs_range_step(r: &mut RecSpaces, k: PacketKind, lo: u64, hi: u64, Ghost(idx): Ghost<int>, Ghost(c): Ghost<LdCause>, Tracked(bud): Tracked<&mut Budget>) -> (moved: bool)
@@ -1054,6 +1075,7 @@ fn rs_range_step(r: &mut RecSpaces, k: PacketKind, lo: u64, hi: u64, Ghost(idx):
         old(r).store(k).largest_acked_spec() matches Some(l) && hi <= l < old(r).store(k).next_pn_spec(),
         old(bud).n() >= crate::sent_store::c_st_range() + crate::api::cost::x_rec(0),
     ensures
+        final(bud).asked() <= old(bud).asked() + range_ask(),
         rs_ack_kept(*old(r), *final(r)),
         ld_by(old(r).ld(), final(r).ld(), c),
         newly(final(r).ld().steps, k) == (newly(old(r).ld().steps, k) || moved),
@@ -1343,6 +1365,7 @@ fn rs_ack_loss(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(q): G
         old(r).store(k).largest_acked_spec() is Some,
         old(bud).n() >= c_rs_loss(),
     ensures
+        final(bud).asked() <= old(bud).asked() + range_ask(),
         crate::api_spec::ld_heard::passed(old(r).ld(), final(r).ld(), k, t, q),
         final(r).wf(),
         // Every packet it declares lost is one §6.1 declares lost.
@@ -1472,6 +1495,7 @@ impl Connection {
             crate::frame::frame_wf(SpecFrame::Ack(a@)),
             old(bud).n() >= c_rs_ack(a.ranges@.len() as nat),
         ensures
+            final(bud).asked() <= old(bud).asked() + ack_ask(a.ranges@.len()),
             Connection::n9_kept(*old(self), *final(self)),
             final(self).paths == old(self).paths,
             final(self).wf(),

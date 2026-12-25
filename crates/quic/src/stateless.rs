@@ -7,6 +7,7 @@
 //! it is known from the connection ID alone once the connection is gone. The key is 16 random
 //! bytes the process draws at start and shares with nobody. So a reset ends a connection this
 //! process has dropped; after a restart the key is new and the old connections time out.
+use byteq::budget::Budget;
 use vstd::prelude::*;
 
 use crate::codes::*;
@@ -95,16 +96,21 @@ pub open spec fn rfc_version_negotiation(d: Seq<u8>) -> Option<Seq<u8>> {
 }
 
 /// The Version Negotiation packet for these connection IDs, created at its final length (design §6.6).
-fn vn_packet(dcid: &[u8], scid: &[u8]) -> (out: Vec<u8>)
+fn vn_packet(dcid: &[u8], scid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (out: Vec<u8>)
     requires
         dcid@.len() <= 255,
         scid@.len() <= 255,
     ensures
+        final(bud).n() == old(bud).n(),
+        final(bud).asked() == old(bud).asked() + 11 + scid@.len() + dcid@.len(),
         out@ == spec_vn_bytes(dcid@, scid@),
         out@.len() == 11 + scid@.len() + dcid@.len(),
 {
     let sl = scid.len();
     let dl = dcid.len();
+    proof {
+        bud.ask((11 + sl + dl) as nat);
+    }
     let mut out: Vec<u8> = vec![0u8; 11 + sl + dl];
     out.set(0, 0xc0);
     out.set(5, sl as u8);
@@ -121,11 +127,14 @@ fn vn_packet(dcid: &[u8], scid: &[u8]) -> (out: Vec<u8>)
 
 /// The Version Negotiation packet answering `datagram`, if it warrants one, with its cost: the header's parse, the
 /// packet's buffer and its bytes, a constant for a header of an unsupported version.
-pub fn version_negotiation(datagram: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+pub fn version_negotiation(datagram: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     ensures
+        final(bud).n() == old(bud).n(),
+        final(bud).asked() <= old(bud).asked() + datagram@.len() + 521,
         r.0.deep_view() == rfc_version_negotiation(datagram@),
         r.0 matches Some(v) ==> v@.len() <= 521,
-        rfc_long_header(datagram@) matches Some(SpecHeader::UnsupportedVersion { .. }) ==> r.1@ <= 1552,
+        rfc_long_header(datagram@) matches Some(SpecHeader::UnsupportedVersion { .. }) ==> r.1@ <= 1552
+            && final(bud).asked() <= old(bud).asked() + crate::ask::m_vn(),
         r.1@ <= c_header(datagram@.len()) + 1040,
 {
     if datagram.len() < MIN_INITIAL_DATAGRAM {
@@ -134,7 +143,7 @@ pub fn version_negotiation(datagram: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>)
     proof {
         lemma_header_bounds(datagram@);
     }
-    let (h, Ghost(w)) = parse_long_header(datagram);
+    let (h, Ghost(w)) = parse_long_header(datagram, Tracked(bud));
     match h {
         Some(Header::UnsupportedVersion { version: _, dcid, scid }) => {
             proof {
@@ -143,7 +152,7 @@ pub fn version_negotiation(datagram: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>)
                 assert(scid@.len() == datagram@[6 + d] as int);
             }
             let ghost n = scid@.len() + dcid@.len();
-            let out = vn_packet(dcid.as_slice(), scid.as_slice());
+            let out = vn_packet(dcid.as_slice(), scid.as_slice(), Tracked(bud));
             // the buffer made (its bytes and one), the IDs copied, five bytes set, the two IDs freed
             (Some(out), Ghost(w + (12 + n) + n + 7))
         },

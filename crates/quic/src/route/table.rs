@@ -890,8 +890,7 @@ fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mu
     match h {
         Some((Kind::Unsupported, _, _)) => {
             tick(Tracked(bud), 2048);
-            proof { Budget::ask(bud, m_vn()); }
-            let (r, Ghost(w)) = version_negotiation(d);
+            let (r, Ghost(w)) = version_negotiation(d, Tracked(bud));
             assert(w <= 2048);
             r
         },
