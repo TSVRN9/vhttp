@@ -9,6 +9,17 @@ use crate::theorem::*;
 
 verus! {
 
+/// What `act_ok` asks of one `Reset`.
+#[verifier::spinoff_prover]
+proof fn lemma_act_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        act_ok(h, cfg, l, a, x),
+        x is Reset,
+    ensures
+        this_turns(h, a, x->Reset_at) && reset_ok(h, a, x->Reset_at),
+{
+}
+
 /// The clause asks nothing `life_ok` does not.
 #[verifier::spinoff_prover]
 pub proof fn lemma_life_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life)
@@ -17,11 +28,13 @@ pub proof fn lemma_life_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     ensures
         acts_reset(h, l),
 {
-    hide(opened_ok);
+    hide(act_ok);
     reveal(acts_reset);
     assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Reset { at } ==> this_turns(h, l.acts.take(i), at)
         && reset_ok(h, l.acts.take(i), at)) by {
-        assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
+        if l.acts[i] is Reset {
+            lemma_act_reset(h, cfg, l, l.acts.take(i), l.acts[i]);
+        }
     }
 }
 
