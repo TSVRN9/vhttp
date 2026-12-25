@@ -98,3 +98,10 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **A proved clause is implied by `act_ok`, and named.** Where `act_ok` is too strict, prove the weaker clause that lawful servers keep, show in the critic that `act_ok` implies it and that a bad history is refused, and open a row for
   the difference (`grows_met` and `mm-burst-used`).
 - **State facts on the history's own state (`ld.now_state().v`) for users outside quic**, not on the connection's field that equals it.
+
+## From cl-r8
+- **From a view of the run to `until_tick(l, at)`.** `life_ok` judges a wait by the acts before its `Tick`. State the fact at view `k` of the life led there, of the history and acts alone where it can be (`used::all_taken`: then it holds of
+  any life with those acts); `waited_lives::lemma_found` finds the same acts in the final life, by the tick that the wait's clock read adds and that `ticks_ok` makes the only one. Responses and `tp` stay (`lemma_life_kept`).
+  Other duties at a wait (row `owes-lift`) can take that lemma as it is.
+- **"Nothing is left" needs "nothing is dropped" below.** At rest, HTTP/3 has no request to answer; that no request was lost on the way is an invariant of its own (`quic::h3s_quits`: heard and not written means it can still be
+  answered, asks for nothing, or was reset). Look for it before the lift.
