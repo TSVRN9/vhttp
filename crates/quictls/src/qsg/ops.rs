@@ -123,6 +123,7 @@ proof fn lemma_conn_ok_kp(m: SpecQuicServer, m0: SpecQuicServer)
 proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
     requires
         qs_inv(v0),
+        crate::api_spec::qs_gone::timer_told(v0),
         quic::api::conn::conn_inv(v0.h3s.conn),
         crate::api_spec::qs_tls::ran_ok(v0.log, v0.tls),
         qs_aead_close(v0, m0, now),
