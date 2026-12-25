@@ -31,6 +31,7 @@ pub mod hello;
 pub mod http;
 pub mod idlimit;
 pub mod keys;
+pub mod lawful;
 pub mod master_rejects;
 pub mod received;
 pub mod master_runs;

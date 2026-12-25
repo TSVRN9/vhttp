@@ -120,19 +120,6 @@ pub open spec fn before_drop(h: Seq<Ev>, a: Seq<Act>, x: Pkt) -> bool {
     exists|n: int| 0 <= n < a.len() && #[trigger] a[n] == (Act::Dropped { to: x.to }) && find_pkt(pkts(h, a.take(n)), x.k, x.pn) is Some
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
-//# When this occurs, the congestion window
-//# SHOULD NOT be increased in either slow start or congestion avoidance.
-//= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
-//# A sender SHOULD NOT consider itself application limited if it
-//# would have fully utilized the congestion window without pacing delay.
-/// The window left no room for a full datagram at some moment since packet `pn` of `k` was sent, or the burst limit did not.
-pub open spec fn window_used(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
-    find_pkt(pkts(h, a), k, pn) matches Some(x) && exists|n: int| 0 <= n <= a.len() && find_pkt(pkts(h, a.take(n)), k, pn) is Some
-        && (#[trigger] flight_bytes(h, cfg, l, a.take(n), x.to) + quic::datagram::MAX_DATAGRAM > cc(h, a.take(n), x.to).cwnd
-        || burst(h, a.take(n), false) + quic::datagram::MAX_DATAGRAM > BURST)
-}
-
 pub open spec fn sum_flight(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Pkt>, to: Addr) -> nat
     decreases xs.len(),
 {
@@ -492,6 +479,24 @@ pub open spec fn pto_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pa
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9002#appendix-A.7
+//# When an ACK frame is received, it may newly acknowledge any number of
+//# packets.
+/// The largest acknowledged packet when the last of the first `n` frames of the packet that `o` opened after `q` that is news was taken: each
+/// such ACK frame sets the timer, and one that is none does not, whatever it names (A.7).
+pub open spec fn waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int) -> Option<u64>
+    decreases n,
+{
+    let p = o->Opened_p;
+    if n <= 0 {
+        None
+    } else if news(h, cfg, l, q, o, n - 1) {
+        top_of(top_named(frames_in(h, q), p.kind), top_named(frs(p.kind, p.pn, 0, arbitrary(), p.frames.take(n)), p.kind))
+    } else {
+        waited(h, cfg, l, q, o, n - 1)
+    }
+}
+
 /// The last act of `a` opened a packet with an ACK that is news in space `k`.
 pub open spec fn has_news(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
     a.len() > 0 && (a.last() matches Act::Opened { p, .. } && p.kind == k && exists|n: int| #[trigger] news(h, cfg, l, a.drop_last(), a.last(), n))
@@ -500,7 +505,7 @@ pub open spec fn has_news(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
 //# If packets sent prior to the largest acknowledged packet cannot yet
 //# be declared lost, then a timer SHOULD be set for the remaining time.
-/// The largest acknowledged packet of `k` when an ACK was last news there, which is when the timer is set, and the longest time
+/// The largest acknowledged packet of `k` when an ACK was last news there, which is when the timer is set (`waited`), and the longest time
 /// threshold since: a timer that finds the threshold grown is set again.
 pub open spec fn loss_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> Option<(u64, u64)>
     decreases a.len(),
@@ -508,7 +513,7 @@ pub open spec fn loss_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k:
     if a.len() == 0 {
         None
     } else if has_news(h, cfg, l, a, k) {
-        match top_named(frames_in(h, a), k) {
+        match waited(h, cfg, l, a.drop_last(), a.last(), a.last()->Opened_p.frames.len() as int) {
             Some(m) => Some((m, loss_delay_spec(rtt(h, cfg, l, a, current_path(h, cfg, l, a.drop_last()))))),
             None => None,
         }
@@ -548,8 +553,38 @@ pub open spec fn lost_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
             time_of(h, a),
             loss_delay_spec(rtt(h, cfg, l, a, current_path(h, cfg, l, a))),
         )
-        ||| fated(h, cfg, l, a, x) is None && probes(h, a) > 0 && x.eliciting
+        ||| fated(h, cfg, l, a, x) is None && x.eliciting && exists|j: PacketKind| #[trigger] unprobed(h, cfg, l, a, j) && !discarded(h, cfg, l, a, j)
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
+//# When a PTO timer expires, a sender MUST send at least one ack-
+//# eliciting packet in the packet number space as a probe.
+/// Space `k` waits for its probe: a probe timeout expired, of `k` or while `k` had a packet in flight, and no ack-eliciting packet of `k` left since
+/// but such as only validate a path, which are no probes.
+pub open spec fn unprobed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool
+    decreases a.len(),
+{
+    a.len() > 0 && match a.last() {
+        Act::Pto { k: j } => unprobed(h, cfg, l, a.drop_last(), k) || j == k || in_wait(h, cfg, l, a.drop_last(), k),
+        Act::Sent { ps, .. } => unprobed(h, cfg, l, a.drop_last(), k) && !probed_in(ps, k),
+        _ => unprobed(h, cfg, l, a.drop_last(), k),
+    }
+}
+
+/// An ack-eliciting packet of `k` is in flight after `a`.
+pub open spec fn in_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
+    exists|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == k && pkts(h, a)[i].eliciting && outstanding(h, cfg, l, a, pkts(h, a)[i])
+}
+
+/// The datagram `ps` has an ack-eliciting packet of `k` that does more than validate a path.
+pub open spec fn probed_in(ps: Seq<SpecOutPacket>, k: PacketKind) -> bool {
+    exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind == k && eliciting(ps[i].frames) && !path_probe(ps[i].frames)
+}
+
+/// The datagram `ps` can be the probe of a PTO: one of its packets can.
+pub open spec fn can_probe(ps: Seq<SpecOutPacket>) -> bool {
+    exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames) && !path_probe(ps[i].frames)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
@@ -569,11 +604,28 @@ pub open spec fn persistent_loss(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     &&& xs[j].time - xs[i].time > quic::api::recovery::pc_duration(r, their_mad(tls(h, cfg, l, a).1))
 }
 
-/// Two packets show persistent congestion on the path to `to` after the acts `a`. `act_ok` asks this of a `Persist`, and that none was counted
-/// since both were lost (row mm-persist-once).
+/// Two packets show persistent congestion on the path to `to` after the acts `a`, and none was counted for the two yet.
+pub open spec fn lasts_anew(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
+    exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) && persist_new(h, a, to, i, j)
+}
+
+/// Two packets show persistent congestion on the path to `to` after the acts `a`: part of `lasts_anew`, which `act_ok` asks of a `Persist`.
 #[verifier::opaque]
 pub open spec fn lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j)
+}
+
+/// The controller took packets `i` and `j`, and counted no persistent congestion on the path to `to` since it had both. The RFC judges the
+/// packets that are declared lost together (RFC 9002 B.8), so two such lots that one datagram brings are judged each by itself, though all
+/// were lost before the first was.
+pub open spec fn persist_new(h: Seq<Ev>, a: Seq<Act>, to: Addr, i: int, j: int) -> bool {
+    let xs = pkts(h, a);
+    &&& is_counted(a, xs[i].k, xs[i].pn) && is_counted(a, xs[j].k, xs[j].pn)
+    &&& forall|n: int| 0 <= n < a.len() && (#[trigger] a[n]) == (Act::Persist { to }) ==> !(is_counted(a.take(n), xs[i].k, xs[i].pn) && is_counted(
+        a.take(n),
+        xs[j].k,
+        xs[j].pn,
+    ))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
@@ -635,8 +687,8 @@ pub open spec fn probes(h: Seq<Ev>, a: Seq<Act>) -> nat
             //# expiration due to a single lost datagram or to transmit data from
             //# multiple packet number spaces.
             Act::Pto { .. } => 2,
-            Act::Sent { ps, .. } if n > 0 && exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames) => (n
-                - 1) as nat,
+            // a datagram that only validates a path is none of the two, and the window holds it
+            Act::Sent { ps, .. } if n > 0 && can_probe(ps) => (n - 1) as nat,
             _ => n,
         }
     }
@@ -664,7 +716,7 @@ pub open spec fn burst(h: Seq<Ev>, a: Seq<Act>, most: bool) -> nat
         match a.last() {
             Act::Opened { .. } | Act::Pto { .. } => 0,
             Act::Lost { .. } if !most => 0,
-            Act::Sent { ps, .. } if probes(h, a.drop_last()) == 0 => burst(h, a.drop_last(), most) + ps_flight(ps),
+            Act::Sent { ps, .. } if probes(h, a.drop_last()) == 0 || !can_probe(ps) => burst(h, a.drop_last(), most) + ps_flight(ps),
             _ => burst(h, a.drop_last(), most),
         }
     }
@@ -695,7 +747,14 @@ pub open spec fn window_full(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     ||| burst_most(h, a) + quic::datagram::MAX_DATAGRAM > BURST
 }
 
-/// `window_used`, by `burst_most` (row mm-burst-used): so it was at some moment since packet `pn` of `k` was sent.
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
+//# When this occurs, the congestion window
+//# SHOULD NOT be increased in either slow start or congestion avoidance.
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
+//# A sender SHOULD NOT consider itself application limited if it
+//# would have fully utilized the congestion window without pacing delay.
+/// The window left no room for a full datagram at some moment since packet `pn` of `k` was sent, or the burst limit did not, by the most the
+/// connection may count of a burst (`burst_most`).
 pub open spec fn window_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
     find_pkt(pkts(h, a), k, pn) matches Some(x) && exists|n: int| 0 <= n <= a.len() && find_pkt(pkts(h, #[trigger] a.take(n)), k, pn) is Some
         && window_full(h, cfg, l, a.take(n), x.to)

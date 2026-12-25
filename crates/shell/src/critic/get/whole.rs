@@ -764,7 +764,6 @@ pub proof fn lemma_accounts_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<L
         ls.len() == 1 && ls[0] == l,
         life_fine(h, cfg, l),
         close_last(l),
-        probes_let(h, cfg, l),
         one_clock(h),
         clocks(h).len() < 1024,
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
@@ -805,7 +804,6 @@ pub proof fn lemma_proved_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         ls.len() == 1 && ls[0] == l,
         life_ok(h, cfg, l),
         close_last(l),
-        probes_let(h, cfg, l),
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> answered_for(h, cfg, ls, at),
@@ -827,7 +825,6 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
     requires
         ls.len() == 1 && ls[0] == l,
         life_fine(h, cfg, l),
-        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         one_clock(h),
         clocks(h).len() < 1024,
@@ -842,27 +839,15 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         lemma_sent_alone(h, cfg, l, ls, at);
         reveal(answered_for);
     }
-    lemma_no_probe(h, cfg, l);
     lemma_accounts_each(h, cfg, l, ls);
 }
 
-/// No probe timeout expired: none did while the amplification limit let nothing go.
-pub proof fn lemma_no_probe(h: Seq<Ev>, cfg: SpecConfig, l: Life)
-    requires
-        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
-    ensures
-        probes_let(h, cfg, l),
-{
-    reveal(probes_let);
-}
-
-/// The proved clauses on loss recovery, of a life whose probe timeouts expired while the amplification limit let a probe go.
+/// The proved clauses on loss recovery.
 #[verifier::spinoff_prover]
 pub proof fn lemma_recovery_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
         life_ok(h, cfg, l),
-        probes_let(h, cfg, l),
         woken_by(h, cfg, l),
     ensures
         recovery_proved(h, cfg, ls),
@@ -872,6 +857,7 @@ pub proof fn lemma_recovery_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         crate::critic::decided::lemma_life_ruled(h, cfg, l);
     }
     crate::critic::decided::lemma_life_used(h, cfg, l);
+    crate::critic::decided::lemma_life_let(h, cfg, l);
     lemma_recovery_one(h, cfg, ls);
 }
 
@@ -948,7 +934,6 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
     requires
         ls.len() == 1 && ls[0] == l,
         life_ok(h, cfg, l),
-        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         one_clock(h),
         begins_with(h, cfg),
@@ -963,7 +948,6 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         lemma_sent_alone(h, cfg, l, ls, at);
         reveal(answered_for);
     }
-    lemma_no_probe(h, cfg, l);
     lemma_proved_each(h, cfg, l, ls);
 }
 
@@ -1025,16 +1009,6 @@ pub proof fn lemma_good_get(r: Run)
         if at != 4 || r.asked is None {
             lemma_sent_alone(h, r.cfg, l, ls, at);
             reveal(answered_for);
-        }
-    }
-    assert(probes_let(h, r.cfg, l)) by {
-        reveal(probes_let);
-        assert forall|i: int| 0 <= i < l.acts.len() && (#[trigger] l.acts[i]) is Pto implies probe_let(h, r.cfg, l, l.acts.take(i)) by {
-            assert(l.acts[i] == act(r, i));
-            assert(i == 16);
-            assert(l.acts.take(16) =~= upto(r, 16));
-            crate::critic::get::state::lemma_path(r, 16);
-            crate::critic::get::state::lemma_validated(r, 16);
         }
     }
     crate::critic::slept::lemma_good_woken(r);

@@ -235,7 +235,7 @@ pub proof fn lemma_must_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         broken(h, cfg, l, a, r.0, r.1),
 {
     if !must_end(h, cfg, l, a) {
-        (true, choose|c: u64| #[trigger] broken(h, cfg, l, a, true, c))
+        (true, choose|c: u64| #[trigger] app_ends(h, cfg, l, a, c))
     } else if uni_ends(h, l, a) {
         (true, lemma_uni_broken(h, cfg, l, a))
     } else {

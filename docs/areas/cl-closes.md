@@ -67,7 +67,7 @@ Left open, each a row of docs/carryovers.tsv: mm-close-refused, mm-close-hsdone,
 
 ### For brief W: two clauses of `master` that refuse a lawful server
 
-Nobody edits a clause alone, so these are histories for a ruling; no clause was changed for them.
+Both are ruled: the clauses are put right (MM-145 and MM-146, docs/areas/cl-stmt.md), and the critic has the histories.
 
 1. **`must_close` asks for a close for bytes that HTTP/3 did not parse.** The client sends the HEADERS of a POST on stream 0 without its end; the server answers in full, with FIN. Then a SETTINGS frame comes on stream 0. QUIC gives the bytes
    up as read, and h3 leaves a request stream alone once it has answered it. `h3_read` counts them, so `broken` has H3_FRAME_UNEXPECTED (RFC 9114 §7.2.4) and `ending` asks for a close at once. RFC 9114 §4.1 lets a server answer before

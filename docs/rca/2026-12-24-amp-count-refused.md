@@ -6,7 +6,7 @@
 - **Escape**: the clause stood in `accounts` only, and no lemma had it of the server's own lives. Its critic lemmas refuse bad histories; none accepts a good one with such a datagram.
 - **Class**: C12 SEMANTICS UNFAITHFUL/UNEXERCISED: one count served two clauses that must err on opposite sides, the limit and the excuse for silence.
 - **Fix**: `master/limits.rs`: the limit counts `bytes_for`, every datagram that began the connection or that names an ID drawn for it, or the client's first ID until the connection goes on from a Handshake packet
-  (`attributed`). An excuse for silence (`shut_in`, `roomy`) goes on reading `bytes_from`: a count too large there would say that the server can send when it cannot.
+  (`attributed`). An excuse for silence (`roomy`) goes on reading `bytes_from`: a count too large there would say that the server can send when it cannot.
 - **Catch**: `amp_kept` is a conjunct of `accounts_proved`, ensured of the server's own lives: a count that the connection does not keep no longer verifies. `critic/amp.rs` refuses a datagram past three times the count, and one to
   an address that sent this connection nothing, whatever it sent to others.
 - **Evidence**: the old clause failed to prove at exactly these datagrams; the new one verifies (`attributed.rs`, `amps.rs`). No run of the server was made to show it.
