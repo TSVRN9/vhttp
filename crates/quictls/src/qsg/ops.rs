@@ -1093,6 +1093,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         ensures
             r == (self.view().v_conn_spec().v_phase_spec() is Open),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             self.s.lemma_wf();

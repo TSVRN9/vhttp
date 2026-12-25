@@ -587,6 +587,7 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             r == (self.view().v_conn_spec().v_phase_spec() is Open),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 
     /// N1 (UNITS-C): the connection reached Closed (RFC 9000 §10.2), in O(1).
