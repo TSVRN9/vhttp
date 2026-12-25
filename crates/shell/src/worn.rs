@@ -6,6 +6,8 @@
 use vstd::prelude::*;
 
 use crate::exact::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3_told::lemma_told_unit;
 use crate::judged_run::*;
 use crate::lives::*;
 use crate::master::*;

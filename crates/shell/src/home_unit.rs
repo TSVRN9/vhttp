@@ -7,6 +7,7 @@ use crate::acked_run::lemma_acks_count;
 use crate::exact::*;
 use crate::fated::*;
 use crate::heard::*;
+use crate::h3_told::*;
 use crate::came::*;
 use crate::heard_step::*;
 use crate::lives::*;
@@ -438,9 +439,32 @@ pub proof fn lemma_home_skip(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr)
     }
 }
 
+/// What HTTP/3 read and answered, after what a unit did to the life `j`: `n` acts were its before.
+pub proof fn lemma_more_said(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, n: int) -> (ss: Seq<Act>)
+    requires
+        acts_as(w2, acts_next(old, u, new, w)),
+        0 <= j < w2.ls.len(),
+        0 <= n <= moved_next(old, u, new, w).ls[j].acts.len(),
+    ensures
+        w2.ls[j].tp == moved_next(old, u, new, w).ls[j].tp,
+        w2.ls[j].acts.skip(n) == moved_next(old, u, new, w).ls[j].acts.skip(n) + ss,
+        forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
+        u is Transmit || u is Observe ==> ss.len() == 0,
+{
+    lemma_moved(old, u, new, w);
+    let (m, v) = (moved_next(old, u, new, w).ls[j], acts_next(old, u, new, w).ls[j]);
+    assert(said_on(m, v) && w2.ls[j].acts == v.acts && w2.ls[j].tp == v.tp);
+    let ss = v.acts.skip(m.acts.len() as int);
+    assert(v.acts.skip(n) =~= m.acts.skip(n) + ss);
+    assert forall|i: int| 0 <= i < ss.len() implies is_said(#[trigger] ss[i]) by {
+        assert(is_said(v.acts[m.acts.len() + i]));
+    }
+    ss
+}
+
 /// What a unit in which it heard did to the life of a slot that was there.
 #[verifier::spinoff_prover]
-pub proof fn lemma_more_heard(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub proof fn lemma_more_heard(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (ss: Seq<Act>)
     requires
         world_ok(old, w),
         w.who.contains_key(c) && w2.who.contains_key(c),
@@ -454,16 +478,19 @@ pub proof fn lemma_more_heard(old: SpecServer, u: Unit, new: SpecServer, w: Worl
         ({
             let j = w.who[c];
             let at = if u is Datagram { old.hist.len() as int } else { stash_ix(old.hist, w.owner, j, old.slots[c].q) };
-            w2.ls[j].acts.skip(w.ls[j].acts.len() as int) == heard_more(w.ls[j], old.slots[c].q.log, new.slots[c].q.log, at, draw_ix(old.hist))
+            w2.ls[j].acts.skip(w.ls[j].acts.len() as int) == heard_more(w.ls[j], old.slots[c].q.log, new.slots[c].q.log, at, draw_ix(old.hist)) + ss
         }),
+        forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
 {
     hide(delivered);
-    reveal(acts_next);
+    reveal(moved_next);
     reveal(hears);
     let j = w.who[c];
-    let v = acts_next(old, u, new, w);
+    let v = moved_next(old, u, new, w);
     let (a, b) = (w.ls[j], v.ls[j]);
-    assert(w2.ls[j].acts == b.acts);
+    assert(v.ls.len() == w2.ls.len()) by {
+        lemma_moved(old, u, new, w);
+    }
     assert forall|ys: Seq<Act>| b == #[trigger] more(a, ys) implies b.acts.skip(a.acts.len() as int) == ys by {
         assert((a.acts + ys).skip(a.acts.len() as int) =~= ys);
     }
@@ -484,6 +511,7 @@ pub proof fn lemma_more_heard(old: SpecServer, u: Unit, new: SpecServer, w: Worl
         },
         _ => {},
     }
+    lemma_more_said(old, u, new, w, w2, j, a.acts.len() as int)
 }
 
 /// ... and one in which it did not.
@@ -504,17 +532,19 @@ pub proof fn lemma_more_quiet(old: SpecServer, u: Unit, new: SpecServer, w: Worl
             if u is Observe && u->e is Clock {
                 xs == seq![Act::Tick { at: old.hist.len() as int }]
             } else {
-                forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent
+                forall|v: int| 0 <= v < xs.len() ==> sent_or_said(#[trigger] xs[v])
             }
         }),
 {
     hide(delivered);
-    reveal(acts_next);
+    reveal(moved_next);
     reveal(hears);
     let j = w.who[c];
-    let v = acts_next(old, u, new, w);
+    let v = moved_next(old, u, new, w);
     let (a, b) = (w.ls[j], v.ls[j]);
-    assert(w2.ls[j].acts == b.acts);
+    assert(v.ls.len() == w2.ls.len()) by {
+        lemma_moved(old, u, new, w);
+    }
     assert forall|ys: Seq<Act>| b == #[trigger] more(a, ys) implies b.acts.skip(a.acts.len() as int) == ys by {
         assert((a.acts + ys).skip(a.acts.len() as int) =~= ys);
     }
@@ -534,6 +564,20 @@ pub proof fn lemma_more_quiet(old: SpecServer, u: Unit, new: SpecServer, w: Worl
             assert(w.who[e] != j);
         },
         _ => {},
+    }
+    let ss = lemma_more_said(old, u, new, w, w2, j, a.acts.len() as int);
+    let (xs, ys) = (w2.ls[j].acts.skip(a.acts.len() as int), b.acts.skip(a.acts.len() as int));
+    assert(xs == ys + ss);
+    if u is Observe {
+        assert(xs =~= ys);
+    } else {
+        assert forall|v: int| 0 <= v < xs.len() implies sent_or_said(#[trigger] xs[v]) by {
+            if v < ys.len() {
+                assert(xs[v] == ys[v]);
+            } else {
+                assert(is_said(ss[v - ys.len()]));
+            }
+        }
     }
 }
 

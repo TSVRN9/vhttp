@@ -859,6 +859,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& forall|pn: u64| !#[trigger] z.spaces.recv_i.is_duplicate_spec(pn)
     &&& w.pkt.dcid == z.hs.ids@.odcid
     &&& z.cids.issued_g[0] == sat_ping().packets[0].scid
+    &&& z.cids.issued_g.len() > 0 && z.hs.local_tp@.initial_source_connection_id == Some(z.cids.issued_g[0])
 }
 
 /// The trace's shape: each view is the one before it with the fields its op changed.

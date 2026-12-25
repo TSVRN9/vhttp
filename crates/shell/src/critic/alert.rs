@@ -358,6 +358,7 @@ proof fn lemma_none_sealed(a: Seq<Act>, k: PacketKind, g: nat)
 }
 
 /// Nothing was sent before.
+#[verifier::spinoff_prover]
 pub proof fn lemma_nothing_out(h: Seq<Ev>, a: Seq<Act>)
     requires
         a.len() == 2,
@@ -372,7 +373,8 @@ pub proof fn lemma_nothing_out(h: Seq<Ev>, a: Seq<Act>)
     let b = a.drop_last();
     assert(b.last() == a[0]);
     assert(frames_out(h, b.drop_last()).len() == 0 && frames_out(h, b).len() == 0);
-    assert(pkts(h, b.drop_last()).len() == 0 && pkts(h, b).len() == 0);
+    assert(pkts(h, b.drop_last()).len() == 0);
+    assert(pkts(h, b).len() == 0);
     assert forall|k: PacketKind, g: nat| #[trigger] sealed(a, k, g) == 0 by {
         lemma_none_sealed(a, k, g);
     }
@@ -530,6 +532,7 @@ proof fn lemma_first_len(h: Seq<Ev>, a: Seq<Act>, q: SpecOutPacket)
 }
 
 /// `packet_allowed` of a first Initial packet with one frame, from its parts.
+#[verifier::spinoff_prover]
 proof fn lemma_packet_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         ps.len() == 1 && gens.len() == 1 && gens[0] == 0,
@@ -836,6 +839,7 @@ proof fn lemma_alert_from(h: Seq<Ev>, a: Seq<Act>, from: Addr)
 }
 
 /// `sent_allowed` of a datagram `h[4]` that holds closes only, clause by clause.
+#[verifier::spinoff_prover]
 proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         h.len() >= 5 && h[4] is Sent && ev_now(h[4]) == time_of(h, a),
@@ -867,6 +871,7 @@ proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps:
 }
 
 /// `sent_allowed`, from its parts.
+#[verifier::spinoff_prover]
 proof fn lemma_alert_sizes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>, from: Addr, read: u64,
     w: Seq<u8>)
     requires
@@ -1104,6 +1109,26 @@ proof fn lemma_accounts_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
 {
 }
 
+/// The clauses proved of the server's own lives, of this one.
+#[verifier::spinoff_prover]
+proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+    requires
+        ls.len() == 1 && ls[0] == l,
+        life_fine(h, cfg, l),
+        l.acts.len() == 3 && takes(l.acts[2], 4),
+        close_last(l),
+        one_clock(h),
+        h.len() > 0 && h[0] == (Ev::Start { cfg }),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
+    ensures
+        accounts_proved(h, cfg, ls),
+        recovery_proved(h, ls),
+{
+    hide(life_ok);
+    reveal(life_fine);
+    crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
@@ -1120,9 +1145,10 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
     ensures
         accounts(h, cfg, ls),
 {
+    hide(life_ok);
     reveal(life_fine);
     lemma_alone(h, cfg, ls);
-    crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
+    lemma_alert_proved(h, cfg, l, ls);
     assert(sent_by_life(ls, 4)) by {
         assert(takes(ls[0].acts[2], 4));
     }

@@ -8,6 +8,7 @@ use crate::acked_run::lemma_acks_count;
 use crate::exact::*;
 use crate::fated::*;
 use crate::heard::*;
+use crate::h3_told::is_said;
 use crate::heard_step::act_of;
 use crate::home::*;
 use crate::home_ack::*;
@@ -176,6 +177,7 @@ proof fn lemma_rx_slot(g: Rx, s: SpecSlot)
         lone(s.q, 0),
     ensures
         home_slot(g.h, g.cfg, g.l, s, woven(g.r, g.addrs, false, g.o, g.b, g.all()), g.time(), g.x),
+        stop(g.r, false, g.o, g.all(), g.all().len() as int) == g.r.steps.len(),
 {
     lemma_unit_level(g);
     lemma_slot_zero();
@@ -255,6 +257,7 @@ pub proof fn lemma_heard_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
         xs == log_acts(n.q.log, s.q.log.len() as int, n.q.log.len() as int, at, rd, cnt),
     ensures
         home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, false, s.q.h3s.conn.ld.steps.len() as int, a, xs), t, x),
+        stop(n.q.h3s.conn.ld, false, s.q.h3s.conn.ld.steps.len() as int, xs, xs.len() as int) == n.q.h3s.conn.ld.steps.len(),
 {
     hide(tls::server::spec_on_crypto);
     let (p, q) = (s.q, n.q);
@@ -364,6 +367,7 @@ pub proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
         xs == log_acts(n.q.log, 1, n.q.log.len() as int, at, rd, 0),
     ensures
         home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, false, 0, Seq::empty(), xs), t, x),
+        stop(n.q.h3s.conn.ld, false, 0, xs, xs.len() as int) == n.q.h3s.conn.ld.steps.len(),
 {
     hide(tls::server::spec_on_crypto);
     let q = n.q;
@@ -427,6 +431,110 @@ pub proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
     lemma_rx_slot(g, n);
 }
 
+// ---- what HTTP/3 read and answered ----------------------------------------------------------------------------------------
+
+/// A datagram sent, or what HTTP/3 read or answered: no act that loss recovery reads.
+pub open spec fn sent_or_said(x: Act) -> bool {
+    x is Sent || is_said(x)
+}
+
+/// The first acts are woven as they are without those after them.
+proof fn lemma_weave_first(r: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, ss: Seq<Act>, n: int)
+    requires
+        0 <= n <= xs.len(),
+    ensures
+        marks_in(xs + ss, false, n) == marks_in(xs, false, n),
+        weave(r, addrs, false, o, b, xs + ss, n) == weave(r, addrs, false, o, b, xs, n),
+    decreases n,
+{
+    if n > 0 {
+        lemma_weave_first(r, addrs, o, b, xs, ss, n - 1);
+        assert((xs + ss)[n - 1] == xs[n - 1]);
+    }
+}
+
+/// Reads and answers after acts that took every step stand as they are.
+proof fn lemma_weave_said(r: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, ss: Seq<Act>, n: int)
+    requires
+        0 <= n <= ss.len(),
+        forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
+        stop(r, false, o, xs, xs.len() as int) == r.steps.len(),
+        weave(r, addrs, false, o, b, xs, xs.len() as int).len() > 0,
+    ensures
+        marks_in(xs + ss, false, xs.len() + n) == marks_in(xs, false, xs.len() as int),
+        weave(r, addrs, false, o, b, xs + ss, xs.len() + n) == weave(r, addrs, false, o, b, xs, xs.len() as int) + ss.take(n),
+    decreases n,
+{
+    let a = weave(r, addrs, false, o, b, xs, xs.len() as int);
+    let k = xs.len() as int;
+    if n == 0 {
+        lemma_weave_first(r, addrs, o, b, xs, ss, k);
+        assert(a + ss.take(0) =~= a);
+    } else {
+        lemma_weave_said(r, addrs, o, b, xs, ss, n - 1);
+        let y = (xs + ss)[k + n - 1];
+        assert(y == ss[n - 1] && is_said(ss[n - 1]));
+        assert(run_acts(r, addrs, r.steps.len() as int, r.steps.len() as int) =~= Seq::<Act>::empty());
+        assert((a + ss.take(n - 1)).push(y) =~= a + ss.take(n));
+        assert(a + ss.take(n) + Seq::<Act>::empty() =~= a + ss.take(n));
+    }
+}
+
+proof fn lemma_time_said(h: Seq<Ev>, a: Seq<Act>, ss: Seq<Act>)
+    requires
+        a.len() > 0,
+        forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
+    ensures
+        time_of(h, a + ss) == time_of(h, a),
+    decreases ss.len(),
+{
+    if ss.len() == 0 {
+        assert(a + ss =~= a);
+    } else {
+        assert forall|v: int| 0 <= v < ss.drop_last().len() implies is_said(#[trigger] ss.drop_last()[v]) by {
+            assert(ss.drop_last()[v] == ss[v]);
+        }
+        lemma_time_said(h, a, ss.drop_last());
+        assert((a + ss).drop_last() =~= a + ss.drop_last());
+        assert(is_said(ss[ss.len() - 1]));
+    }
+}
+
+/// A slot whose acts `xs` took every step, with what HTTP/3 then read and answered.
+#[verifier::spinoff_prover]
+pub proof fn lemma_said_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, o: int, b: Seq<Act>, xs: Seq<Act>, ss: Seq<Act>, t: u64, x: Addr)
+    requires
+        home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, false, o, b, xs), t, x),
+        stop(n.q.h3s.conn.ld, false, o, xs, xs.len() as int) == n.q.h3s.conn.ld.steps.len(),
+        forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
+    ensures
+        home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, false, o, b, xs + ss), t, x),
+{
+    reveal(home_slot);
+    let r = n.q.h3s.conn.ld;
+    let k = r.steps.len() as int;
+    let a = weave(r, n.addrs, false, o, b, xs, xs.len() as int);
+    assert(run_acts(r, n.addrs, k, k) =~= Seq::<Act>::empty());
+    assert(a + Seq::<Act>::empty() =~= a);
+    assert(woven(r, n.addrs, false, o, b, xs) == a);
+    lemma_weave_said(r, n.addrs, o, b, xs, ss, ss.len() as int);
+    assert(ss.take(ss.len() as int) =~= ss);
+    assert((xs + ss).len() == xs.len() + ss.len());
+    assert(a + ss + Seq::<Act>::empty() =~= a + ss);
+    assert(woven(r, n.addrs, false, o, b, xs + ss) == a + ss);
+    assert forall|v: int| 0 <= v < ss.len() implies mute_act(#[trigger] ss[v]) && !(ss[v] is Opened) && !(ss[v] is Acked) by {
+        assert(is_said(ss[v]));
+    }
+    lemma_mute_add(h, cfg, l, a, ss, x);
+    assert(sync(h, cfg, l, a + ss, r.now_state(), 0, x)) by {
+        reveal(sync);
+        lemma_waits_add(h, cfg, l, a, ss, r.now_state());
+        lemma_rulings_add(h, cfg, l, a, ss);
+    }
+    lemma_time_said(h, a, ss);
+    assert((a + ss)[0] == a[0]);
+}
+
 // ---- quiet ---------------------------------------------------------------------------------------------------------------
 
 /// Datagrams sent, each before its steps.
@@ -441,7 +549,7 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         slot_addr(addrs, 0) == x,
         sync(h, cfg, l, b, r.at(o), 0, x),
         b.len() > 0,
-        forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent,
+        forall|v: int| 0 <= v < xs.len() ==> sent_or_said(#[trigger] xs[v]),
         0 <= n <= xs.len(),
     ensures
         ({
@@ -465,7 +573,7 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         let a = weave(r, addrs, tx, o, b, xs, n - 1);
         let y = xs[n - 1];
         let ys = seq![y];
-        assert(y is Sent);
+        assert(sent_or_said(y));
         assert(put(a, y) =~= a + ys);
         assert forall|v: int| 0 <= v < ys.len() implies mute_act(#[trigger] ys[v]) by {}
         lemma_mute_add(h, cfg, l, a, ys, x);
@@ -534,7 +642,7 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
         hushed(n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int),
         lone(n.q, 0),
         one_addr(n.addrs, 0, x),
-        forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent,
+        forall|v: int| 0 <= v < xs.len() ==> sent_or_said(#[trigger] xs[v]),
     ensures
         home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, tx, s.q.h3s.conn.ld.steps.len() as int, a, xs), t, x),
 {

@@ -265,6 +265,7 @@ pub proof fn lemma_transmit_acts(old: SpecServer, u: Unit, new: SpecServer, p: (
     assert(r.0.who.dom().contains(c));
     reveal(led_next);
     reveal(acts_next);
+    reveal(moved_next);
     assert(w2.who.contains_key(c) && w2.who[c] == r.0.who[c]);
     reveal(heard_ok);
 }

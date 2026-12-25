@@ -7,6 +7,7 @@ use crate::acked_run::lemma_acks_count;
 use crate::exact::*;
 use crate::fated::*;
 use crate::heard::*;
+use crate::h3_told::*;
 use crate::came::*;
 use crate::heard_step::*;
 use crate::lives::*;
@@ -121,8 +122,9 @@ pub proof fn lemma_stayed_back(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSe
     reveal(stayed);
     assert(life_grows(w.ls[j], w2.ls[j]));
     lemma_home_take(h, w.ls[j].acts, w2.ls[j].acts, x);
+    lemma_moved(old, u, new, w);
     assert forall|at: int| #[trigger] w.owner.contains_key(at) && w.owner[at] == j && h[at] is Recv implies ev_peer(h[at]) == x by {
-        reveal(acts_next);
+        reveal(moved_next);
         assert(0 <= at < old.hist.len());
         assert(w2.owner.contains_key(at) && w2.owner[at] == j);
     }
@@ -184,10 +186,36 @@ pub proof fn lemma_same_who(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServe
     assert(h.take(e.len() as int) =~= f.take(e.len() as int));
 }
 
+/// Reads and answers send nothing.
+proof fn lemma_starts_said(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, ss: Seq<Act>, m: Map<PathId, Addr>)
+    requires
+        starts_at(h, r, false, o, b, xs + ss, m),
+        forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
+    ensures
+        starts_at(h, r, false, o, b, xs, m),
+    decreases ss.len(),
+{
+    if ss.len() == 0 {
+        assert(xs + ss =~= xs);
+    } else {
+        let zs = ss.drop_last();
+        assert((xs + ss).drop_last() =~= xs + zs);
+        assert(is_said(ss[ss.len() - 1]) && (xs + ss).last() == ss[ss.len() - 1]);
+        assert(flights(h, xs + ss) =~= flights(h, xs + zs));
+        assert(starts_at(h, r, false, o, b, xs + zs, m)) by {
+            reveal(starts_at);
+        }
+        assert forall|v: int| 0 <= v < zs.len() implies is_said(#[trigger] zs[v]) by {
+            assert(zs[v] == ss[v]);
+        }
+        lemma_starts_said(h, r, o, b, xs, zs, m);
+    }
+}
+
 /// All that `lemma_heard_slot` needs that does not depend on which unit heard.
 #[verifier::spinoff_prover]
 proof fn lemma_heard_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId,
-    x: Addr, at: int, d: Option<Seq<u8>>, rt: Seq<u8>)
+    x: Addr, at: int, d: Option<Seq<u8>>, rt: Seq<u8>, ss: Seq<Act>)
     requires
         unit_at(h, old, u, new, w, w2),
         seen_at(h, cfg, old, w, fs),
@@ -209,7 +237,8 @@ proof fn lemma_heard_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSer
             new.slots[c].q.log,
             at,
             draw_ix(old.hist),
-        ),
+        ) + ss,
+        forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
     ensures
         home_slot(h, cfg, ls[w.who[c]], new.slots[c], whole_next(old, u, new, w, w2, fs)[w.who[c]], old.last_now, x),
 {
@@ -234,7 +263,13 @@ proof fn lemma_heard_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSer
         assert(h.take(e.len() as int) =~= f.take(e.len() as int));
     }
     lemma_before_unit(h, cfg, l, old, w, fs, c, x);
-    lemma_heard_slot(h, cfg, l, old.slots[c], new.slots[c], a, xs, old.last_now, x, at, draw_ix(old.hist), w.ls[j].acts.len(), d, rt);
+    let ys = heard_more(w.ls[j], p.log, q.log, at, draw_ix(old.hist));
+    let o = p.h3s.conn.ld.steps.len() as int;
+    lemma_starts_said(h, q.h3s.conn.ld, o, a, ys, ss, new.slots[c].addrs);
+    lemma_home_skip(h, xs, ys.len() as int, x);
+    assert(xs.take(ys.len() as int) =~= ys);
+    lemma_heard_slot(h, cfg, l, old.slots[c], new.slots[c], a, ys, old.last_now, x, at, draw_ix(old.hist), w.ls[j].acts.len(), d, rt);
+    lemma_said_slot(h, cfg, l, new.slots[c], o, a, ys, ss, old.last_now, x);
 }
 
 /// A slot that was there.
@@ -354,7 +389,7 @@ proof fn lemma_hears_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSer
 {
     let j = w.who[c];
     let n = old.hist.len() as int;
-    lemma_more_heard(old, u, new, w, w2, c);
+    let ss = lemma_more_heard(old, u, new, w, w2, c);
     lemma_quiet_now(old, u, new);
     assert(homebody(h, w2.ls[j].acts, x)) by {
         reveal(stayed);
@@ -367,13 +402,14 @@ proof fn lemma_hears_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSer
         Unit::Datagram { d, from, now, rnd } => {
             assert(from == x) by {
                 reveal(stayed);
-                reveal(acts_next);
+                lemma_moved(old, u, new, w);
+                reveal(moved_next);
                 assert(new.hist[n] == h[n]);
                 assert(w2.owner.contains_key(n) && w2.owner[n] == j);
             }
             lemma_drew_in(h, old, u, rnd);
             lemma_dgram_heard(old, c, d, from, now, rnd, new);
-            lemma_heard_on(h, cfg, ls, old, u, new, w, w2, fs, c, x, n, Some(d), rnd.tls);
+            lemma_heard_on(h, cfg, ls, old, u, new, w, w2, fs, c, x, n, Some(d), rnd.tls, ss);
         },
         Unit::Pump { now, rnd } => {
             lemma_pumped_is(old, u, new);
@@ -381,7 +417,7 @@ proof fn lemma_hears_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSer
             lemma_drew_in(h, old, u, rnd);
             lemma_went_pump(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog);
             lemma_pump_rx(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog);
-            lemma_heard_on(h, cfg, ls, old, u, new, w, w2, fs, c, x, stash_ix(old.hist, w.owner, j, old.slots[c].q), stashed(old.slots[c].q), rnd.tls);
+            lemma_heard_on(h, cfg, ls, old, u, new, w, w2, fs, c, x, stash_ix(old.hist, w.owner, j, old.slots[c].q), stashed(old.slots[c].q), rnd.tls, ss);
         },
         _ => {},
     }
@@ -402,39 +438,169 @@ proof fn lemma_next_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
     ensures
         home_slot(h, cfg, ls[w2.who[c]], new.slots[c], whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.last_now, x),
 {
+    hide(unit_ok);
     let j = w2.who[c];
-    let l = w2.ls[j];
-    let n = old.hist.len() as int;
-    let r = draw_ix(old.hist);
     let q = new.slots[c].q;
-    assert(unit_ok(old, u, new) && unit_turn(old, u) && old.hist.is_prefix_of(h) && new.hist.is_prefix_of(h) && new.slots.contains_key(c)
-        && !old.slots.contains_key(c) && j >= w.ls.len()) by {
-        reveal(unit_at);
-        let (e, f) = (old.hist, new.hist);
-        assert(h.take(e.len() as int) =~= f.take(e.len() as int));
-        assert(new.slots.dom().contains(c));
-        assert(!old.slots.dom().contains(c));
-    }
+    let ys = log_acts(q.log, 1, q.log.len() as int, old.hist.len() as int, draw_ix(old.hist), 0);
+    let ss = lemma_born_place(h, old, u, new, w, w2, c, x);
+    let o = lemma_accept_says(old, u, new, c);
+    lemma_open_starts(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    assert(w2.ls[j].acts.skip(0) =~= w2.ls[j].acts);
+    assert(ls[j].tp == w2.ls[j].tp && old.cfg == cfg);
+    lemma_born_said(
+        h,
+        cfg,
+        ls[j],
+        new.slots[c],
+        o,
+        ys,
+        ss,
+        old.last_now,
+        x,
+        old.hist.len() as int,
+        draw_ix(old.hist),
+        u->Datagram_d,
+        u->Datagram_rnd.tls,
+    );
+}
+
+/// Where and when the slot was made, and its acts.
+#[verifier::spinoff_prover]
+proof fn lemma_born_place(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, x: Addr) -> (ss: Seq<Act>)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        acts_as(w2, acts_next(old, u, new, w)),
+        old.hist.len() > 0 && old.hist[0] is Start,
+        !w.who.contains_key(c) && w2.who.contains_key(c),
+        stayed(h, w2, w2.who[c], x),
+    ensures
+        unit_ok(old, u, new),
+        new.slots.contains_key(c) && !old.slots.contains_key(c),
+        u is Datagram && u->Datagram_now == old.last_now && new.last_now == old.last_now,
+        ({
+            let (n, q, l) = (old.hist.len() as int, new.slots[c].q, w2.ls[w2.who[c]]);
+            &&& w2.who[c] == w.ls.len() && w2.who[c] < w2.ls.len()
+            &&& l.acts == log_acts(q.log, 1, q.log.len() as int, n, draw_ix(old.hist), 0) + ss
+            &&& homebody(h, l.acts, x)
+            &&& l.tp == q.tls.tp && q.tls.cfg == old.cfg.chains
+            &&& ev_now(h[n]) == old.last_now
+        }),
+        one_addr(new.slots[c].addrs, 0, x),
+        tls_rand(h, draw_ix(old.hist)) == u->Datagram_rnd.tls,
+        forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
+{
+    let n = old.hist.len() as int;
+    lemma_unit_new(h, old, u, new, w, w2, c);
     lemma_quiet_now(old, u, new);
-    let (d, now, rk, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
-    let (from, rnd) = (u->Datagram_from, u->Datagram_rnd);
     lemma_born_is(old, u, new, w, c);
-    assert(l.acts == log_acts(q.log, 1, q.log.len() as int, n, r, 0) && l.tp == q.tls.tp && w2.owner.contains_key(n) && w2.owner[n] == j);
-    assert(from == x && homebody(h, l.acts, x)) by {
-        reveal(stayed);
-        assert(new.hist[n] == h[n]);
-    }
-    assert(ev_now(h[n]) == old.last_now) by {
-        assert(new.hist[n] == h[n]);
-    }
-    lemma_drew_in(h, old, u, rnd);
+    let (d, now, rk, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
+    let ss = lemma_born_acts(old, u, new, w, w2, c);
+    assert(new.hist[n] == h[n]);
+    reveal(stayed);
+    lemma_drew_in(h, old, u, u->Datagram_rnd);
+    ss
+}
+
+/// What the unit that made slot `c` says of its connection.
+#[verifier::spinoff_prover]
+proof fn lemma_accept_says(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (o: LdRun)
+    requires
+        unit_ok(old, u, new),
+        new.slots.contains_key(c) && !old.slots.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        u is Datagram,
+        ({
+            let q = new.slots[c].q;
+            &&& o.steps.len() == 0
+            &&& log_ran(o, q.h3s.conn.ld, q.log, 1, u->Datagram_now)
+            &&& lone(q, 0)
+            &&& acts_ok(q.tls.cfg, q.tls.tp, q.log)
+            &&& ran_ok(q.log, q.tls)
+            &&& born_by(q.log, u->Datagram_d, u->Datagram_rnd.tls)
+        }),
+{
+    let q = new.slots[c].q;
+    let (d, now, rk, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
     let o = quictls::qsg::rans::lemma_ran_accept(d, 0, now, rk, tp, q, ev);
     lemma_went_accept(d, 0, now, rk, tp, q, ev);
     lemma_accept_rx(d, 0, now, rk, tp, q, ev);
-    lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
-    assert(l.acts.skip(0) =~= l.acts);
-    lemma_born_slot(h, cfg, ls[j], new.slots[c], o, l.acts, old.last_now, x, n, r, d, rk.tls);
+    o
+}
+
+/// What the run says of a unit that made slot `c`.
+proof fn lemma_unit_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        !w.who.contains_key(c) && w2.who.contains_key(c),
+    ensures
+        unit_ok(old, u, new) && unit_turn(old, u),
+        old.hist.is_prefix_of(h) && new.hist.is_prefix_of(h),
+        new.slots.contains_key(c) && !old.slots.contains_key(c),
+{
+    reveal(unit_at);
+    let (e, f) = (old.hist, new.hist);
+    assert(h.take(e.len() as int) =~= f.take(e.len() as int));
+    assert(new.slots.dom().contains(c));
+    assert(!old.slots.dom().contains(c));
+}
+
+/// `lemma_born_slot`, with what HTTP/3 then read and answered.
+#[verifier::spinoff_prover]
+proof fn lemma_born_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, o: LdRun, ys: Seq<Act>, ss: Seq<Act>, t: u64, x: Addr, at: int, rd: int,
+    d: Seq<u8>, rt: Seq<u8>)
+    requires
+        n.q.h3s.conn.v_phase_spec() is Open,
+        o.steps.len() == 0,
+        log_ran(o, n.q.h3s.conn.ld, n.q.log, 1, t),
+        lone(n.q, 0),
+        one_addr(n.addrs, 0, x),
+        starts_at(h, n.q.h3s.conn.ld, false, 0, Seq::empty(), ys + ss, n.addrs),
+        homebody(h, ys + ss, x),
+        acts_ok(cfg.chains, l.tp, n.q.log),
+        ran_ok(n.q.log, n.q.tls),
+        n.q.tls.cfg == cfg.chains && n.q.tls.tp == l.tp,
+        born_by(n.q.log, d, rt),
+        tls_rand(h, rd) == rt,
+        ev_now(h[at]) == t,
+        ys == log_acts(n.q.log, 1, n.q.log.len() as int, at, rd, 0),
+        forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
+    ensures
+        home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, false, 0, Seq::empty(), ys + ss), t, x),
+{
+    lemma_starts_said(h, n.q.h3s.conn.ld, 0, Seq::empty(), ys, ss, n.addrs);
+    lemma_home_skip(h, ys + ss, ys.len() as int, x);
+    assert((ys + ss).take(ys.len() as int) =~= ys);
+    lemma_born_slot(h, cfg, l, n, o, ys, t, x, at, rd, d, rt);
+    lemma_said_slot(h, cfg, l, n, 0, Seq::empty(), ys, ss, t, x);
+}
+
+/// The acts of that life: the log's, and what HTTP/3 read and answered.
+#[verifier::spinoff_prover]
+proof fn lemma_born_acts(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (ss: Seq<Act>)
+    requires
+        unit_ok(old, u, new),
+        new.slots.contains_key(c) && !old.slots.contains_key(c),
+        acts_as(w2, acts_next(old, u, new, w)),
+    ensures
+        ({
+            let (n, q) = (old.hist.len() as int, new.slots[c].q);
+            &&& w2.who[c] == w.ls.len() && w2.who[c] < w2.ls.len()
+            &&& w2.ls[w2.who[c]].acts == log_acts(q.log, 1, q.log.len() as int, n, draw_ix(old.hist), 0) + ss
+            &&& w2.ls[w2.who[c]].tp == q.tls.tp
+            &&& w2.owner.contains_key(n) && w2.owner[n] == w2.who[c]
+        }),
+        forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
+{
+    let j = w.ls.len() as int;
+    lemma_born_is(old, u, new, w, c);
+    lemma_moved(old, u, new, w);
+    let m = moved_next(old, u, new, w);
+    let ss = lemma_more_said(old, u, new, w, w2, j, 0);
+    assert(m.ls[j].acts.skip(0) =~= m.ls[j].acts);
+    assert(w2.ls[j].acts.skip(0) =~= w2.ls[j].acts);
+    ss
 }
 
 /// The slot that a datagram made, and its life.
@@ -447,7 +613,7 @@ proof fn lemma_born_is(old: SpecServer, u: Unit, new: SpecServer, w: World, c: C
         u is Datagram,
         ({
             let (d, from, now) = (u->Datagram_d, u->Datagram_from, u->Datagram_now);
-            let v = acts_next(old, u, new, w);
+            let v = moved_next(old, u, new, w);
             let n = old.hist.len() as int;
             &&& new.hist == old.hist.push(Ev::Recv { now, from, bytes: d })
             &&& one_addr(new.slots[c].addrs, 0, from)
@@ -455,7 +621,7 @@ proof fn lemma_born_is(old: SpecServer, u: Unit, new: SpecServer, w: World, c: C
             &&& v == born_next(old, w, c, life_of(new.slots[c].q, d, n, draw_ix(old.hist)))
         }),
 {
-    reveal(acts_next);
+    reveal(moved_next);
     let (d, now, rk, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
     let (from, rnd) = (u->Datagram_from, u->Datagram_rnd);
     match route_spec(old.route, d) {

@@ -827,15 +827,30 @@ pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQu
     }
     reveal(refeed_post2);
     reveal(conn_rec_kept);
+    lemma_refed_step(v0, vf, va, d, p, now, r, s2b);
+    assert(pump_refeed_post(was, v0, now, r, s2b, vf, va));
+}
+
+/// The refeed is a step of `pump_refeed` (rlimit: apart from `lemma_pump_refed`).
+#[verifier::spinoff_prover]
+proof fn lemma_refed_step(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQuicServer, d: Seq<u8>, p: PathId, now: u64, r: SpecRand,
+    s2b: SpecQuicServer)
+    requires
+        v0.stash == Some((d, p)),
+        refeed_post(SpecQuicServer { stash: None, ..v0 }, vf, d, p, now, r, d.len(), s2b),
+        qs_aead_close(vf, va, now),
+    ensures
+        pump_refed(v0, vf, now, r, d, p, s2b),
+        pump_refeed(v0, va, now, r),
+{
+    let v1 = SpecQuicServer { stash: None, ..v0 };
+    reveal(refeed_post);
     assert(crate::api_spec::qs_taken::rx_logged(v0, s2b, d)) by {
         reveal(crate::api_spec::qs_taken::rx_logged);
     }
-    assert(pump_refeed_post(was, v0, now, r, s2b, vf, va));
     assert(qs_nn(v1) == qs_nn(v0));
     assert(pump_refed(v0, vf, now, r, d, p, s2b));
-    assert(pump_refeed(v0, va, now, r)) by {
-        reveal(pump_refeed);
-    }
+    reveal(pump_refeed);
 }
 
 /// `pump_refeed`'s outcome when it refeeds nothing: at most the stash is dropped (rlimit: apart from the refed arm).

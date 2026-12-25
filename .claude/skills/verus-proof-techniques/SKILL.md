@@ -217,6 +217,8 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     and a lemma of its own for the flow-control part 9% to 49% (dev, five seeds).
 85. **After you generate a quic spec again, check the crates above it.** `v_dgram_took` read the clock where it had called a view of it, quic stayed green, and `quictls::qsg::logrx` failed on all five seeds for one missing
     `lemma_unfold_v_now_spec`. Run `scripts/dev.sh` on the users of every definition whose text the generator changed, in quictls and shell too.
+- **Several failures in one module under one seed, one of them cheap: it is the module's shared process.** `critic::alert`: seed 4 of the whole crate failed four lemmas after a merge, `lemma_nothing_out` with "assertion failed" at 0.45M and three at
+  12M, while seeds 0 to 3 passed. `spinoff_prover` on the four: under 65% of the cap on five seeds (dev). Not measured: whether one of them alone would have done.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
@@ -239,3 +241,20 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 ## Adding to this file
 Found a move that worked and is not here, or a pitfall in one that is? Add it: when it applies, the move, one example with its fn, commit and
 rlimit before and after. Say what you did not measure.
+
+**A relation over whole servers: say it of one connection, opaque, and take every `hide` out.** When: lemmas that only pass facts on (`unit_ok`,
+`world_ok`, `conns_on`, `heard_ok`) run out with five to nine `hide`s, and splitting them makes new ones run out. Move: delete all the
+hides; bundle what is passed on in opaque predicates (`stepped`, `worlds_on`), and state the step for one slot's two views `p`, `q`
+(`went_on(p, q)`, `stood_still(p, q)`) with no `SpecServer` in it. `shell::h3_run`: four lemmas over 150% and two over 125% to none
+above 20%, the module from 167 s to 25 s (dev, seed 0).
+
+**One step of one connection as an opaque fact, and one lemma that gives it.** When: an induction over the run whose cases each reveal the step fn, the invariant and the account. Move: an opaque `known(h, cfg, l, q)` (a view and its
+life) and an opaque `step_known(old, u, new, w, g)`, both ensured by one lemma over the run; the clause's own lemmas reveal those two alone. `shell::owed`: three lemmas from 150% to under 50% (dev, seed 0); the next
+clauses, `shell::sourced` and `shell::spoken`, took them as they are and stayed under 20% and 36%. Not measured: the other seeds.
+
+**A clause under a `match` over acts: a lemma for one act of one kind.** `shell::spoken::lemma_lift_given` 150% with two `hide`s and a `forall` over all kinds; with the act's kind in a helper's requires (`lemma_given_at`), none
+above 15% (dev, seed 0).
+
+**An induction over the run: the step in a lemma over two views, not over the run.** `shell::sourced::lemma_sourced_upto` passed on seeds 0, 1 and 4 (under 20% in dev) and ran out on seed 2 in the whole crate, with the step's two
+`forall`s in the induction's own body. The induction, the step at index `i` with `hide(server_ok_run)`, and the step over `old`, `new` in three lemmas: none above 11% on seeds 2 and 3 (dev). Try the seeds of a new module this way before
+the long run.

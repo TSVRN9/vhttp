@@ -36,6 +36,7 @@ pub mod apply;
 pub mod cost;
 pub mod events;
 pub mod feed;
+pub mod got;
 pub mod hello;
 pub mod inv;
 pub mod keychg;

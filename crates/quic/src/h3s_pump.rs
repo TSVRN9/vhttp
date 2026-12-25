@@ -97,6 +97,8 @@ use crate::h3s_tx::*;
 #[cfg(verus_keep_ghost)]
 use h3::api::h3_written;
 #[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_own::{lemma_own_says, writes_say};
+#[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_spoken::*;
 
 verus! {
@@ -881,6 +883,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             ),
             // Master clause A: h3 answers a stream once.
             tx_write_ok(old(self).h3.view(), ex, o@),
+            o@ is StreamWrite ==> o@->StreamWrite_data.len() > 0,
             o@ is StreamWrite && o@->StreamWrite_stream_id % 4 == 0 ==> tx_ready(
                 old(self).conn.view(),
                 old(self).es@,
@@ -1054,6 +1057,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3s_batch_pend(old(self).h3.view(), old(self).pend.view(), tail),
             h3s_outs_ok(old(self).conn.view(), old(self).h3.view(), old(self).es@, old(self).pend.view(), tail, outs_view(outs@), 0),
             forall|i: int| 0 <= i < outs@.len() ==> tx_write_ok(old(self).h3.view(), ex, #[trigger] outs_view(outs@)[i]),
+            writes_say(outs_view(outs@)),
             h3_written(outs_view(outs@), ex->0) && ex->0 % 4 == 0 ==> tx_ready(old(self).conn.view(), old(self).es@, ex->0),
             outs.wf(),
             outs@.len() <= MAX_OUTS,
@@ -1139,6 +1143,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 h3s_batch_pend(self.h3.view(), self.pend.view(), tail),
                 h3s_outs_ok(self.conn.view(), self.h3.view(), self.es@, self.pend.view(), tail, sv, k as int),
                 forall|i: int| 0 <= i < sv.len() ==> tx_write_ok(self.h3.view(), ex, #[trigger] sv[i]),
+                writes_say(sv),
                 h3_written(sv, ex->0) && ex->0 % 4 == 0 ==> tx_ready(self.conn.view(), self.es@, ex->0),
                 app.wf(),
                 app.cap() == old(app).cap(),
@@ -1603,6 +1608,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_rx_data(cf, h0, h1, es0, rest, id, data@, fin, outs@);
                         lemma_why_data(cf, h0, h1, es0, rest, id, data@, fin, outs@);
                         lemma_spoken_data(h0, h1, id, data@, fin, outs@);
+                        if id % 4 == 0 {
+                            lemma_own_says(h0, h1, id, data@, fin, outs@);
+                        }
                         lemma_tx_feed(cf, h0, h1, es0, pf, self.emitted@, rest, id, outs_view(outs@));
                         if id % 4 == 0 && !fin && !h1.v_closed() && !h1.v_req_known(id) {
                             lemma_batch_head(es0, rest, id);

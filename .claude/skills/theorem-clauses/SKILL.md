@@ -38,3 +38,5 @@ leave `accounts` as strong as it was. Push such a change by itself, with the cla
   `none_opened(w, w2)` and opaque it passed (dev, seed 0).
 - **A tally of the acts against a counter of the state: relate call by call, transitively.** `quictls::qsg::worn::worn_on(a, b)` (the count does not fall, the generation does not go back) is opaque, has a lemma for each call, and the shell
   carries `tally <= count` over any unit by the one relation; only the send opens the counter (`shell::worn`).
+- **When a merge puts new acts after a unit's, keep the unit lemma over the old step and add one lemma for what was appended.** `exact::acts_next` became `said_next(moved_next(..))`: `amps`, `plain`, `attributed` now reveal `moved_next`
+  alone, and `lemma_said_amp`, `lemma_said_plain` carry the fact over the appended acts through `h3_told::says`. The induction then needs a step lemma of its own (`amps::lemma_amps_step`; 150% to under 40%, dev, seed 0).

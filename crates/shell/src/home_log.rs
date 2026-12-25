@@ -997,6 +997,7 @@ pub proof fn lemma_unit_level(g: Rx)
             &&& a.len() > 0 && (a[0] is Opened || a[0] is Refused)
             &&& time_of(g.h, a) == g.time()
         }),
+        stop(g.r, false, g.o, g.all(), g.all().len() as int) == g.r.steps.len(),
 {
     let (n, len) = (g.log.len() as int, g.r.steps.len() as int);
     assert(g.log.take(n) =~= g.log);

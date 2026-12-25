@@ -268,7 +268,8 @@ proof fn lemma_taken_for(s: SpecServer, u: Unit, new: SpecServer, p: (int, int),
     let v = dgram_next(s, u, new, w);
     assert(w2.owner == v.owner && w2.who == v.who && w2.ls.len() == v.ls.len()) by {
         reveal(led_next);
-        reveal(acts_next);
+        crate::h3_told::lemma_moved(s, u, new, w);
+        reveal(moved_next);
     }
     match route_spec(s.route, d) {
         SpecRoute::Existing(c) if s.slots.contains_key(c) && delivered(s, c, d, from, now, rnd, new) => {
@@ -396,7 +397,8 @@ proof fn lemma_owner_back(old: SpecServer, u: Unit, new: SpecServer, p: (int, in
         led_next(old, u, new, p, r).0.owner[e] == r.0.owner[e],
 {
     reveal(led_next);
-    reveal(acts_next);
+    crate::h3_told::lemma_moved(old, u, new, r.0);
+    reveal(moved_next);
 }
 
 /// What a life received is no more than what came for it.
