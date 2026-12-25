@@ -29,37 +29,6 @@ verus! {
 // The stop, the clock and the GOAWAYs
 // =====================================================================================================================
 
-pub open spec fn stop_seen(h: Seq<Ev>) -> bool {
-    exists|i: int| 0 <= i < h.len() && #[trigger] h[i] is Stop
-}
-
-/// A server that is to stop was asked to.
-pub proof fn lemma_stop_seen(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
-    requires
-        run_ok(h, cfg, run, units),
-        0 <= i < run.len(),
-        run[i].stop,
-    ensures
-        stop_seen(run[i].hist),
-    decreases i,
-{
-    if i > 0 {
-        let (old, u, new) = (run[i - 1], units[i - 1], run[i]);
-        assert(unit_ok(old, u, run[i - 1 + 1]));
-        assert(run[i - 1 + 1].hist.take(old.hist.len() as int) == old.hist);
-        assert(old.hist.len() <= run[i - 1 + 1].hist.len());
-        crate::compose::lemma_units_frame(old, u, new);
-        if old.stop {
-            lemma_stop_seen(h, cfg, run, units, i - 1);
-            let k = choose|k: int| 0 <= k < old.hist.len() && #[trigger] old.hist[k] is Stop;
-            assert(new.hist.take(old.hist.len() as int)[k] == new.hist[k]);
-        } else {
-            assert(new.hist == old.hist.push(Ev::Stop));
-            assert(new.hist[old.hist.len() as int] is Stop);
-        }
-    }
-}
-
 proof fn lemma_clocked_on(a: Seq<Ev>, b: Seq<Ev>)
     requires
         stop_clocked(a),
