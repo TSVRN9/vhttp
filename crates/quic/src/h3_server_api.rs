@@ -31,6 +31,8 @@ use crate::api_spec::h3s_ensures::*;
 use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::h3s_view::h3s_pending_bytes;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use crate::codes::MAX_CID_LEN;
 use crate::conn::{B_PUMP, RAND_LEN};
 #[allow(unused_imports)]
@@ -532,6 +534,7 @@ pub trait H3ServerApi: Sized {
             ),
             r is None ==> accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), None),
             old(b).n() - final(b).n() <= x_h3s_accept(d@.len() as nat),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_accept(d@.len() as nat),
     ;
 
     /// `pipeline::receive` on the connection: the datagram opened under `keys`, to `on_datagram`, its reset tail to
@@ -554,6 +557,7 @@ pub trait H3ServerApi: Sized {
             final(self).wf(),
             h3s_step_receive(old(self).view(), keys.deep_view(), d@, path, now, rand@, final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat),
     ;
 
     /// `pipeline::refeed_one_rtt`: the datagram's 1-RTT packet again, under the keys the handshake just installed.
@@ -575,6 +579,7 @@ pub trait H3ServerApi: Sized {
             final(self).wf(),
             h3s_step_refeed(old(self).view(), keys.deep_view(), d@, path, now, rand@, final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat),
     ;
 
     // ---- the glue's own calls ------------------------------------------------------------------------------------
@@ -634,6 +639,7 @@ pub trait H3ServerApi: Sized {
                 + x_h3s_pump(
                 h3s_pending_events(old(self).view()) + plains_load(plains_view(packets@)),
                 old(self).mem_len(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_datagram(plains_load(plains_view(packets@))),
             ),
     ;
 
@@ -653,6 +659,7 @@ pub trait H3ServerApi: Sized {
             // Ruling H34F6-R2: h3 starts when it can, and only the start gate closes before it starts.
             h3s_start_ok(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_pump(h3s_pending_events(old(self).view()), old(self).mem_len()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_pump(),
     ;
 
     /// `Connection::poll_transmit`: the next datagram, unprotected (`QuicServerApi` protects it under its keys).
@@ -664,6 +671,7 @@ pub trait H3ServerApi: Sized {
             final(self).wf(),
             h3s_step_transmit(old(self).view(), final(self).view(), now, h3s_out_view(r)),
             old(b).n() - final(b).n() <= x_h3s_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_transmit(),
             // At most one packet a number space (RFC 9000 §12.2 lets a datagram hold several).
             r matches Some(d) ==> d@.packets.len() <= 3,
     ;
@@ -695,6 +703,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()) + x_h3s_pump(
                 h3s_pending_events(old(self).view()),
                 old(self).mem_len(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_timeout(),
             ),
     ;
 
@@ -723,6 +732,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= h3::api::x_h3_send_response(resp@, old(self).mem_len()) + x_h3s_pump(
                 0,
                 old(self).mem_len(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_respond(fields_size(resp_fields(resp@)) as nat + resp@.body.len()),
             ),
     ;
 
@@ -748,6 +758,7 @@ pub trait H3ServerApi: Sized {
             final(self).view().pending == old(self).view().pending || pq_call(old(self).view().pending, final(self).view().pending),
             old(b).n() - final(b).n() <= h3::api::x_h3_send_body(h3s_body_taken(data@.len() as nat), old(self).mem_len())
                 + x_h3s_pump(0, old(self).mem_len()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_body(h3s_body_taken(data@.len() as nat)),
     ;
 
     /// h3's GOAWAY (RFC 9114 §5.2), applied and flushed.
@@ -763,6 +774,7 @@ pub trait H3ServerApi: Sized {
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
             pq_call(old(self).view().pending, final(self).view().pending),
             old(b).n() - final(b).n() <= x_h3s_pump(0, old(self).mem_len()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_shutdown(),
     ;
 
     // ---- the connection calls the TLS glue makes: the connection's step, nothing else moves ----------------------
@@ -779,6 +791,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_bytes(
                 v_crypto_read_len(old(self).view().conn, level, max),
                 old(self).mem_len(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_read(max as nat),
             ),
     ;
 
@@ -794,6 +807,7 @@ pub trait H3ServerApi: Sized {
             conn_step_crypto_write(old(self).view().conn, final(self).view().conn, level, data@),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(data@.len() as nat, old(self).mem_len()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_write(data@.len() as nat),
     ;
 
     fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>)
@@ -806,6 +820,7 @@ pub trait H3ServerApi: Sized {
             conn_step_on_peer_params(old(self).view().conn, final(self).view().conn, *tp, now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_params(),
     ;
 
     fn on_handshake_complete(
@@ -823,6 +838,7 @@ pub trait H3ServerApi: Sized {
             conn_step_on_handshake_complete(old(self).view().conn, final(self).view().conn, alpn@, now, rand@),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(alpn@.len() as nat, old(self).mem_len()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_complete(),
     ;
 
     fn on_tls_alert(&mut self, alert: u8, now: u64, Tracked(b): Tracked<&mut Budget>)
@@ -834,6 +850,7 @@ pub trait H3ServerApi: Sized {
             conn_step_on_tls_alert(old(self).view().conn, final(self).view().conn, alert, now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
     ;
 
     /// The connection's routing updates, by move (9b4 Q26).
@@ -852,6 +869,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_bytes(
                 old(self).view().conn.v_updates_spec().len() * (MAX_CID_LEN as nat + 16),
                 old(self).mem_len(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_cids(),
             ),
     ;
 
@@ -865,6 +883,7 @@ pub trait H3ServerApi: Sized {
             conn_step_close(old(self).view().conn, final(self).view().conn, code, app, reason@, now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(reason@.len() as nat, old(self).mem_len()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_close(reason@.len() as nat),
     ;
 
     /// A stateless reset candidate's last 16 bytes (RFC 9000 §10.3.1).
@@ -877,6 +896,7 @@ pub trait H3ServerApi: Sized {
             conn_step_on_reset_candidate(old(self).view().conn, final(self).view().conn, tail@, now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
     ;
 
     /// One bounded step of the connection's backlog (9b2 D13).
@@ -889,6 +909,7 @@ pub trait H3ServerApi: Sized {
             conn_step_backlog_step(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_backlog(),
     ;
 
     /// A closed connection's live structures to its teardown slots (9b4 D9).
@@ -901,6 +922,7 @@ pub trait H3ServerApi: Sized {
             conn_step_discard_closed(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
     ;
 
     /// A closed connection's CRYPTO bytes dropped (`Connection::crypto_drop`).
@@ -916,6 +938,7 @@ pub trait H3ServerApi: Sized {
             conn_step_crypto_drop(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
     ;
 
     /// D13: whether the connection's `backlog_step` has work (`ConnApi::has_backlog`; ruling QSG-G4), or a held
@@ -926,6 +949,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
             r == (conn_has_backlog(self.view().conn) || h3s_req_due(self.view())),
     ;
 
@@ -938,6 +962,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
             (r is Some) == h3s_req_due(self.view()),
             r matches Some(p) ==> self.view().held.contains_key(p.0) && self.view().held[p.0] == p.1@ && p.1.wf(),
             r matches Some(p) ==> h3s_next_req(self.view(), p.0),
@@ -955,6 +980,7 @@ pub trait H3ServerApi: Sized {
             h3_step_drain(old(self).view().h3, final(self).view().h3),
             final(self).view() == (SpecH3Server { h3: final(self).view().h3, ..old(self).view() }),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
     ;
 
     /// Whether h3 tracks no stream (`H3Api::is_droppable`; ruling QSG-R3).
@@ -964,6 +990,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
             r == h3_droppable(self.view().h3),
     ;
 
@@ -978,6 +1005,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
     ;
 
     // ---- the connection's getters (each O(log n): a `Budget`, ruling H34-R7, as `next_timeout`) ----------------------------------------------
@@ -989,6 +1017,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
             r == self.view().started,
     ;
 
@@ -998,6 +1027,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
             r == self.view().conn.v_phase_spec(),
     ;
 
@@ -1007,6 +1037,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
             r == self.view().conn.v_live(k),
     ;
 
@@ -1016,6 +1047,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
             r == self.view().conn.v_crypto_contiguous_spec(level) - self.view().conn.v_crypto_base_spec(level),
     ;
 
@@ -1025,6 +1057,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
             r == self.view().conn.v_crypto_end_spec(k),
             self.view().conn.v_crypto_base_spec(k) <= r,
             r > 0 ==> self.view().conn.v_crypto_received(k, (r - 1) as nat),
@@ -1038,6 +1071,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
             r == self.view().conn.v_client_scid_spec().len(),
             r <= MAX_CID_LEN,
     ;
@@ -1050,6 +1084,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
             *r == self.view().conn.hs.local_tp,
     ;
 
@@ -1059,6 +1094,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
             r == self.view().conn.v_stream_backlog(),
     ;
 
@@ -1069,6 +1105,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
             r == conn_droppable(self.view().conn),
     ;
 
@@ -1078,6 +1115,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
             r == self.view().conn.v_td_pending(),
     ;
 
@@ -1096,6 +1134,7 @@ pub trait H3ServerApi: Sized {
         ensures
             next_timeout_ok(self.view().conn, r),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
     ;
 }
 

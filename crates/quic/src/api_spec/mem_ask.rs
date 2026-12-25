@@ -178,6 +178,12 @@ pub open spec fn m_h3s_transmit() -> nat {
     m_c_transmit()
 }
 
+/// `protect_kp` on a datagram of `k` packets, for each: the frames' buffer (1,200), the header's (64), and the packet twice, as
+/// built and as sealed.
+pub open spec fn m_h3s_protect(k: nat) -> nat {
+    0x1000 * k
+}
+
 /// `send_response`, `n` the bytes of its names, values and body.
 pub open spec fn m_h3s_respond(n: nat) -> nat {
     m_h3_respond(n) + 2 * m_c_small() + m_h3s_flush() + 0x1000

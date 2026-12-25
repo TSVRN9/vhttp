@@ -20,6 +20,8 @@ use crate::api_spec::conn_vocab::*;
 use crate::api_spec::conn_vocab::trans::v_crypto_room;
 #[allow(unused_imports)]
 use crate::api_spec::p4d_pipe::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 #[allow(unused_imports)]
 use crate::api_spec::pipe_step::*;
 use crate::conn::RAND_LEN;
@@ -317,6 +319,7 @@ pub trait H3sKpApi: H3ServerApi {
             r is None ==> accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), None),
             old(b).n() - final(b).n() <= x_h3s_accept(d@.len() as nat) + crate::protect::x_open_datagram(
                 d@.len() as nat,
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_accept(d@.len() as nat),
             ),
     ;
 
@@ -363,6 +366,7 @@ pub trait H3sKpApi: H3ServerApi {
             ),
             old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len())
                 + crate::protect::x_open_datagram(d@.len() as nat),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat),
     ;
 
     /// `H3ServerApi::refeed` with the key phase.
@@ -405,6 +409,7 @@ pub trait H3sKpApi: H3ServerApi {
             ),
             old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len())
                 + crate::protect::x_open_datagram(d@.len() as nat),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat),
     ;
 
     /// `protect_datagram_b` with the key phase (`rfc_protect_datagram_kp`): each keyed 1-RTT packet through
@@ -433,6 +438,7 @@ pub trait H3sKpApi: H3ServerApi {
             final(out)@.len() <= old(out)@.len() + crate::datagram::out_datagram_len(d@),
             old(b).n() - final(b).n() <= crate::protect_b::x_protect_datagram(d@) + crate::protect_b::c_protect_pkt()
                 * d@.packets.len(),
+            final(b).asked() <= old(b).asked() + m_h3s_protect(d@.packets.len()),
     ;
 
     /// The key phase's inputs from the connection: the handshake confirmed (a server's: complete, RFC 9001 §4.1.2; the
@@ -448,6 +454,7 @@ pub trait H3sKpApi: H3ServerApi {
                 self.view().conn.v_pto_spec(),
             ),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
     ;
 }
 
