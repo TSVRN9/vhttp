@@ -6,7 +6,7 @@ use vstd::prelude::*;
 
 use crate::came::*;
 #[cfg(verus_keep_ghost)]
-use crate::draws::draws_once;
+use crate::draws::{draws, draws_once};
 use crate::exact::*;
 use crate::h3_told::{is_said, said_on};
 use crate::heard::*;
@@ -182,6 +182,122 @@ pub proof fn lemma_calm_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
 }
 
+/// Every view's history begins with the start.
+#[verifier::spinoff_prover]
+proof fn lemma_begun(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+    ensures
+        run[k].hist.len() > 0,
+        run[k].hist[0] is Start,
+    decreases k,
+{
+    if k > 0 {
+        lemma_begun(h, cfg, run, units, k - 1);
+        assert(run[k - 1 + 1].hist.take(run[k - 1].hist.len() as int) == run[k - 1].hist);
+        assert(run[k].hist[0] == run[k - 1].hist[0]);
+    }
+}
+
+/// A unit that takes the draw of place `p`: every clock read is before it.
+#[verifier::spinoff_prover]
+proof fn lemma_calm_work(old: SpecServer, u: Unit, new: SpecServer, w2: World, p: (int, int), top: int)
+    requires
+        unit_ok(old, u, new),
+        u is Datagram || u is Pump,
+        old.hist.is_prefix_of(new.hist),
+        old.hist.len() > 0 && old.hist[0] is Start,
+        drew_at(old.hist, u, p),
+        world_ok(new, w2),
+        top == rank(p) + 1,
+    ensures
+        all_calm(w2.ls, top),
+{
+    lemma_turn_at(old.hist, u, p);
+    lemma_work_adds(old, u, new, p.0);
+    lemma_ticks_calm(new.hist, w2.ls, p.0, top);
+}
+
+/// A unit that takes none: no life hears anything.
+#[verifier::spinoff_prover]
+proof fn lemma_calm_quiet(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, hi: int, top: int)
+    requires
+        unit_ok(old, u, new),
+        !(u is Datagram || u is Pump),
+        world_ok(old, r.0),
+        all_calm(r.0.ls, hi),
+        hi <= top,
+    ensures
+        all_calm(led_next(old, u, new, p, r).0.ls, top),
+{
+    lemma_unit_deaf(old, u, new, r.0);
+    let m = moved_next(old, u, new, r.0).ls;
+    lemma_deaf_calm(r.0.ls, m, hi, top);
+    lemma_led_deaf(old, u, new, p, r);
+    lemma_deaf_calm(m, led_next(old, u, new, p, r).0.ls, top, top);
+}
+
+/// What the run says of unit `k`, which goes from `old` with the lives `r`: `lemma_calm_step`'s premises.
+#[verifier::opaque]
+spec fn calm_ready(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, hi: int, top: int) -> bool {
+    &&& unit_ok(old, u, new)
+    &&& old.hist.is_prefix_of(new.hist)
+    &&& old.hist.len() > 0 && old.hist[0] is Start
+    &&& world_ok(old, r.0)
+    &&& world_ok(new, led_next(old, u, new, p, r).0)
+    &&& draws(u) ==> drew_at(old.hist, u, p) && hi <= rank(p) && top == rank(p) + 1
+    &&& !draws(u) ==> top == hi
+}
+
+/// The draws of unit `k` and the start of its history.
+#[verifier::spinoff_prover]
+proof fn lemma_calm_drawn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+    ensures
+        run[k].hist.len() > 0 && run[k].hist[0] is Start,
+        draws(units[k]) ==> drew_from(run[k].hist, units[k], drawn_to(run, units, k), place_of(run, units, k)),
+        draws(units[k]) ==> drawn_to(run, units, k + 1) == rank(place_of(run, units, k)) + 1,
+        !draws(units[k]) ==> drawn_to(run, units, k + 1) == drawn_to(run, units, k),
+{
+    lemma_begun(h, cfg, run, units, k);
+    lemma_place_of(run, units, k);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_calm_ready(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+    ensures
+        calm_ready(run[k], units[k], run[k + 1], place_of(run, units, k), led_of(run, units, k), drawn_to(run, units, k), drawn_to(run, units, k + 1)),
+        led_of(run, units, k + 1) == led_next(run[k], units[k], run[k + 1], place_of(run, units, k), led_of(run, units, k)),
+{
+    hide(server_ok_run);
+    lemma_led_step(h, cfg, run, units, k);
+    lemma_calm_drawn(h, cfg, run, units, k);
+    reveal(calm_ready);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_calm_step(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, hi: int, top: int)
+    requires
+        calm_ready(old, u, new, p, r, hi, top),
+        all_calm(r.0.ls, hi),
+    ensures
+        all_calm(led_next(old, u, new, p, r).0.ls, top),
+{
+    reveal(calm_ready);
+    if u is Datagram || u is Pump {
+        lemma_calm_work(old, u, new, led_next(old, u, new, p, r).0, p, top);
+    } else {
+        lemma_calm_quiet(old, u, new, p, r, hi, top);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_calm_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
@@ -193,24 +309,8 @@ proof fn lemma_calm_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         all_calm(led_of(run, units, k + 1).0.ls, drawn_to(run, units, k + 1)),
 {
     hide(server_ok_run);
-    let (old, u, new, r) = (run[k], units[k], run[k + 1], led_of(run, units, k));
-    let (hi, top) = (drawn_to(run, units, k), drawn_to(run, units, k + 1));
-    let p = place_of(run, units, k);
-    let b = led_of(run, units, k + 1).0.ls;
-    lemma_led_step(h, cfg, run, units, k);
-    lemma_place_of(run, units, k);
-    if u is Datagram || u is Pump {
-        crate::taken::lemma_prefix(h, cfg, run, units, k);
-        lemma_turn_at(old.hist, u, p);
-        lemma_work_adds(old, u, new, p.0);
-        lemma_ticks_calm(new.hist, b, p.0, top);
-    } else {
-        lemma_unit_deaf(old, u, new, r.0);
-        let m = moved_next(old, u, new, r.0).ls;
-        lemma_deaf_calm(r.0.ls, m, hi, top);
-        lemma_led_deaf(old, u, new, p, r);
-        lemma_deaf_calm(m, b, top, top);
-    }
+    lemma_calm_ready(h, cfg, run, units, k);
+    lemma_calm_step(run[k], units[k], run[k + 1], place_of(run, units, k), led_of(run, units, k), drawn_to(run, units, k), drawn_to(run, units, k + 1));
 }
 
 /// No draw from rank `hi` on was heard by a life that read the clock of place `p`'s turn at act `e`.
