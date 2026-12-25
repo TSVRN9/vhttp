@@ -237,7 +237,7 @@ pub open spec fn mute_act(y: Act) -> bool {
     !(y is Opened || y is Persist || y is Dropped)
 }
 
-proof fn lemma_mute_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, x: Addr)
+pub proof fn lemma_mute_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, x: Addr)
     requires
         !(y is Opened) && !(y is Dropped),
     ensures
