@@ -287,13 +287,7 @@ pub proof fn lemma_mid_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     }
     lemma_homed(r, z, i);
     assert forall|n: int| 0 <= n <= q.frames.len() implies !#[trigger] confirms(h, a.push(cut_to(o, n)), x) by {
-        assert(no_reply(q.frames.take(n))) by {
-            assert forall|v: int| 0 <= v < n implies !((#[trigger] q.frames.take(n)[v]) is PathResponse) by {
-                assert(q.frames.take(n)[v] == q.frames[v]);
-            }
-        }
-        lemma_home_push(h, a, cut_to(o, n), x);
-        lemma_home_confirms(h, a.push(cut_to(o, n)), x, x);
+        lemma_cut_home(h, a, o, n, x);
     }
     lemma_stands_pkts(h, a, r, i, m, p, x);
     lemma_home_path(h, cfg, l, a, x);
@@ -323,6 +317,364 @@ pub proof fn lemma_mid_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         assert(!confirms(h, a.push(cut_to(o, 0)), x));
     }
     reveal(mid);
+}
+
+// =====================================================================================================================
+// A packet
+// =====================================================================================================================
+
+proof fn lemma_top_cat(fs: Seq<Fr>, gs: Seq<Fr>, k: PacketKind)
+    ensures
+        top_named(fs + gs, k) == top_of(top_named(fs, k), top_named(gs, k)),
+    decreases gs.len(),
+{
+    if gs.len() == 0 {
+        assert(fs + gs =~= fs);
+    } else {
+        lemma_top_cat(fs, gs.drop_last(), k);
+        assert((fs + gs).drop_last() =~= fs + gs.drop_last());
+        assert((fs + gs).last() == gs.last());
+    }
+}
+
+/// The largest number that a packet's ACK frames name: whatever the packet's number, time and sender.
+proof fn lemma_top_frs(k: PacketKind, k2: PacketKind, pn: u64, t: u64, p: Addr, t2: u64, p2: Addr, fs: Seq<SpecFrame>)
+    ensures
+        top_named(frs(k, pn, t, p, fs), k2) == top_named(frs(k, pn, t2, p2, fs), k2),
+        k2 != k ==> top_named(frs(k, pn, t, p, fs), k2) is None,
+        (forall|i: int| 0 <= i < fs.len() ==> !((#[trigger] fs[i]) is Ack)) ==> top_named(frs(k, pn, t, p, fs), k2) is None,
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        let gs = fs.drop_last();
+        lemma_top_frs(k, k2, pn, t, p, t2, p2, gs);
+        assert(frs(k, pn, t, p, fs).drop_last() =~= frs(k, pn, t, p, gs));
+        assert(frs(k, pn, t2, p2, fs).drop_last() =~= frs(k, pn, t2, p2, gs));
+        if forall|i: int| 0 <= i < fs.len() ==> !((#[trigger] fs[i]) is Ack) {
+            assert forall|i: int| 0 <= i < gs.len() implies !((#[trigger] gs[i]) is Ack) by {
+                assert(gs[i] == fs[i]);
+            }
+            assert(!(fs[fs.len() - 1] is Ack));
+        }
+    }
+}
+
+proof fn lemma_opened_tops(h: Seq<Ev>, a: Seq<Act>, y: Act, k2: PacketKind)
+    requires
+        y is Opened,
+    ensures
+        ({
+            let p = y->Opened_p;
+            let t = top_named(frames_in(h, a.push(y)), k2);
+            &&& k2 == p.kind ==> t == top_after(h, a, y, p.frames.len() as int)
+            &&& k2 != p.kind || (forall|i: int| 0 <= i < p.frames.len() ==> !((#[trigger] p.frames[i]) is Ack)) ==> t == top_named(frames_in(h, a), k2)
+        }),
+{
+    let (p, b) = (y->Opened_p, a.push(y));
+    assert(b.drop_last() =~= a);
+    let gs = frs(p.kind, p.pn, time_of(h, b), ev_peer(h[y->Opened_at]), p.frames);
+    lemma_top_cat(frames_in(h, a), gs, k2);
+    lemma_top_frs(p.kind, k2, p.pn, time_of(h, b), ev_peer(h[y->Opened_at]), 0, arbitrary(), p.frames);
+    assert(p.frames.take(p.frames.len() as int) =~= p.frames);
+}
+
+/// No frame of the packet `y` is an ACK, so it leaves the round trip.
+proof fn lemma_quiet_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, n: int, x: Addr)
+    requires
+        y is Opened,
+        homebody(h, a, x),
+        home_act(h, y, x),
+        0 <= n <= y->Opened_p.frames.len(),
+        forall|i: int| 0 <= i < y->Opened_p.frames.len() ==> !((#[trigger] y->Opened_p.frames[i]) is Ack),
+    ensures
+        rtt_acked(h, cfg, l, a, y, n, x) == rtt(h, cfg, l, a, x),
+    decreases n,
+{
+    lemma_cut_home(h, a, y, n, x);
+    if n > 0 {
+        lemma_quiet_rtt(h, cfg, l, a, y, n - 1, x);
+        assert(!(y->Opened_p.frames[n - 1] is Ack));
+    }
+}
+
+/// The first `n` frames of `y` confirm no address either.
+proof fn lemma_cut_home(h: Seq<Ev>, a: Seq<Act>, y: Act, n: int, x: Addr)
+    requires
+        y is Opened,
+        homebody(h, a, x),
+        home_act(h, y, x),
+        0 <= n <= y->Opened_p.frames.len(),
+    ensures
+        !confirms(h, a.push(cut_to(y, n)), x),
+{
+    let fs = y->Opened_p.frames;
+    assert(no_reply(fs.take(n))) by {
+        assert forall|v: int| 0 <= v < n implies !((#[trigger] fs.take(n)[v]) is PathResponse) by {
+            assert(fs.take(n)[v] == fs[v]);
+        }
+    }
+    lemma_home_push(h, a, cut_to(y, n), x);
+    lemma_home_confirms(h, a.push(cut_to(y, n)), x, x);
+}
+
+/// Steps `i` to `m`, then to `j`.
+pub proof fn lemma_run_split(r: LdRun, addrs: Map<PathId, Addr>, i: int, m: int, j: int)
+    requires
+        0 <= i <= m <= j <= r.steps.len(),
+    ensures
+        run_acts(r, addrs, i, j) == run_acts(r, addrs, i, m) + run_acts(r, addrs, m, j),
+    decreases j - m,
+{
+    if m == j {
+        assert(run_acts(r, addrs, i, m) + run_acts(r, addrs, m, j) =~= run_acts(r, addrs, i, j));
+    } else {
+        lemma_run_split(r, addrs, i, m, j - 1);
+        assert(run_acts(r, addrs, i, j) =~= run_acts(r, addrs, i, m) + run_acts(r, addrs, m, j));
+    }
+}
+
+/// Steps of no frame make no acts.
+pub proof fn lemma_run_idle(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
+    requires
+        0 <= i <= j <= r.steps.len(),
+        forall|v: int| i <= v < j ==> no_frames((#[trigger] r.steps[v]).act),
+    ensures
+        run_acts(r, addrs, i, j) == Seq::<Act>::empty(),
+    decreases j - i,
+{
+    if i < j {
+        lemma_run_idle(r, addrs, i, j - 1);
+        assert(no_frames(r.steps[j - 1].act));
+        assert(run_acts(r, addrs, i, j) =~= Seq::<Act>::empty());
+    }
+}
+
+/// The acts of a packet's steps acknowledge packets or lose them.
+proof fn lemma_run_mute(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
+    requires
+        0 <= i <= j <= r.steps.len(),
+        forall|v: int| i <= v < j ==> rx_step((#[trigger] r.steps[v]).act),
+    ensures
+        forall|v: int| 0 <= v < run_acts(r, addrs, i, j).len() ==> mute_act(#[trigger] run_acts(r, addrs, i, j)[v]),
+    decreases j - i,
+{
+    if i < j {
+        lemma_run_mute(r, addrs, i, j - 1);
+        let (xs, ys) = (run_acts(r, addrs, i, j - 1), step_acts(r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, addrs));
+        assert(rx_step(r.steps[j - 1].act));
+        assert forall|v: int| 0 <= v < run_acts(r, addrs, i, j).len() implies mute_act(#[trigger] run_acts(r, addrs, i, j)[v]) by {
+            if v < xs.len() {
+                assert(run_acts(r, addrs, i, j)[v] == xs[v]);
+            } else {
+                assert(run_acts(r, addrs, i, j)[v] == ys[v - xs.len()]);
+            }
+        }
+    }
+}
+
+/// The frames of the packet `y` took the history from `e0` to `e1`, both on the way to `r`.
+pub open spec fn took(r: LdRun, e0: LdRun, e1: LdRun, y: Act, now: u64, tp: AckTp) -> bool {
+    &&& y is Opened
+    &&& ld_ok(r)
+    &&& e1.grew(e0)
+    &&& r.grew(e1)
+    &&& ld_frames(e0, e1, of_kind(y->Opened_p.kind, y->Opened_p.frames), now, tp)
+}
+
+proof fn lemma_took(r: LdRun, e0: LdRun, e1: LdRun, y: Act, now: u64, tp: AckTp)
+    requires
+        took(r, e0, e1, y, now, tp),
+    ensures
+        0 <= e0.steps.len() <= e1.steps.len() <= r.steps.len(),
+        r.grew(e0),
+        ld_ok(e0) && ld_ok(e1),
+        r.at(e0.steps.len() as int) == e0.now_state(),
+        r.at(e1.steps.len() as int) == e1.now_state(),
+        forall|i: int| 0 <= i < e1.steps.len() ==> (#[trigger] e1.steps[i]) == r.steps[i],
+{
+    lemma_before(e0, e1, r);
+    quic::api_spec::ld_run::lemma_grew_trans(e0, e1, r);
+    quic::api_spec::ld_run::lemma_grew_refl(e0);
+    lemma_before(e0, e0, r);
+    lemma_steps_kept(e0, e1, r);
+}
+
+/// A packet with no ACK frame.
+#[verifier::spinoff_prover]
+pub proof fn lemma_packet_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, e0: LdRun, e1: LdRun, addrs: Map<PathId, Addr>, z: PathId, x: Addr, now: u64, tp: AckTp)
+    requires
+        took(r, e0, e1, y, now, tp),
+        homed(r, z),
+        homebody(h, a, x),
+        home_act(h, y, x),
+        slot_addr(addrs, z) == x,
+        sync(h, cfg, l, a, r.at(e0.steps.len() as int), z, x),
+        forall|i: int| 0 <= i < y->Opened_p.frames.len() ==> !((#[trigger] y->Opened_p.frames[i]) is Ack),
+    ensures
+        ld_idle(e0, e1),
+        sync(h, cfg, l, a.push(y) + run_acts(r, addrs, e0.steps.len() as int, e1.steps.len() as int), r.at(e1.steps.len() as int), z, x),
+{
+    let (p, b) = (y->Opened_p, a.push(y));
+    let xs = of_kind(p.kind, p.frames);
+    lemma_took(r, e0, e1, y, now, tp);
+    assert(no_answer(xs) && ackless(xs)) by {
+        assert forall|i: int| 0 <= i < xs.len() implies !((#[trigger] xs[i]).1 is PathResponse) && !(xs[i].1 is Ack) by {
+            assert(!(p.frames[i] is Ack) && !(p.frames[i] is PathResponse));
+        }
+    }
+    lemma_ackless(e0, e1, xs, now, tp);
+    assert(sync(h, cfg, l, b, r.at(e0.steps.len() as int), z, x)) by {
+        reveal(sync);
+        lemma_quiet_rtt(h, cfg, l, a, y, p.frames.len() as int, x);
+        assert(b.drop_last() =~= a);
+        assert forall|k: PacketKind| #[trigger] r.at(e0.steps.len() as int).la[sp(k)] == top_named(frames_in(h, b), k) by {
+            lemma_opened_tops(h, a, y, k);
+        }
+    }
+    assert forall|v: int| e0.steps.len() <= v < e1.steps.len() implies !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Sample)
+        && !(r.steps[v].act is Reset) by {
+        reveal(ld_idle);
+        assert(no_frames(e1.steps[v].act));
+    }
+    lemma_calm_range(h, cfg, l, b, r, e0.steps.len() as int, e1.steps.len() as int, addrs, z, x);
+}
+
+/// The steps of a packet with ACK frames: they are its own, no path's, and the space was there.
+#[verifier::spinoff_prover]
+proof fn lemma_packet_steps(r: LdRun, e0: LdRun, e1: LdRun, z: PathId, y: Act, now: u64, tp: AckTp)
+    requires
+        took(r, e0, e1, y, now, tp),
+        homed(r, z),
+        no_reply(y->Opened_p.frames),
+        exists|i: int| 0 <= i < y->Opened_p.frames.len() && (#[trigger] y->Opened_p.frames[i]) is Ack,
+    ensures
+        r.at(e0.steps.len() as int).v.space_gen[sp(y->Opened_p.kind)] == 0,
+        one_path(e0, e1),
+        forall|w: int| e0.steps.len() <= w < e1.steps.len() ==> rx_step((#[trigger] r.steps[w]).act),
+        forall|w: int| e0.steps.len() <= w < e1.steps.len() ==> ((#[trigger] r.steps[w]).act matches LdAct::Named { k, .. } ==> k == y->Opened_p.kind),
+{
+    let q = y->Opened_p;
+    let xs = of_kind(q.kind, q.frames);
+    let (i, j) = (e0.steps.len() as int, e1.steps.len() as int);
+    lemma_took(r, e0, e1, y, now, tp);
+    assert(no_answer(xs)) by {
+        assert forall|i: int| 0 <= i < xs.len() implies !((#[trigger] xs[i]).1 is PathResponse) by {
+            assert(!(q.frames[i] is PathResponse));
+        }
+    }
+    assert(!ackless(xs)) by {
+        let i = choose|i: int| 0 <= i < q.frames.len() && (#[trigger] q.frames[i]) is Ack;
+        assert(xs[i].1 is Ack);
+    }
+    lemma_frames_of(e0, e1, q.kind, xs, now, tp);
+    lemma_frames_led(e0, e1, xs, now, tp);
+    lemma_homed(r, z, i);
+    assert forall|v: int| i <= v < j implies !((#[trigger] e1.steps[v]).act is Path) && !(e1.steps[v].act is Reset) by {
+        lemma_homed(r, z, v);
+        assert(rx_step(e1.steps[v].act));
+        assert(e1.steps[v] == r.steps[v]);
+    }
+    assert forall|w: int| i <= w < j implies rx_step((#[trigger] r.steps[w]).act) && (r.steps[w].act matches LdAct::Named { k, .. } ==> k == q.kind) by {
+        assert(e1.steps[w] == r.steps[w]);
+    }
+}
+
+/// `fated::lemma_mid_upto` over all the frames of a packet: `m` is where its last ACK frame's steps end.
+#[verifier::spinoff_prover]
+proof fn lemma_packet_mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, e0: LdRun, e1: LdRun, addrs: Map<PathId, Addr>, p: PathId, x: Addr, now: u64, tp: AckTp) -> (v: int)
+    requires
+        took(r, e0, e1, y, now, tp),
+        stands(h, a, r, e0.steps.len() as int, addrs, p, x),
+        home_act(h, y, x),
+        slot_addr(addrs, path_slot(p)) == x,
+        sync(h, cfg, l, a, r.at(e0.steps.len() as int), path_slot(p), x),
+        tp_is(h, cfg, l, a, tp),
+        clamped(now, e0.now_state().clock) == time_of(h, a.push(y)),
+        exists|i: int| 0 <= i < y->Opened_p.frames.len() && (#[trigger] y->Opened_p.frames[i]) is Ack,
+    ensures
+        e0.steps.len() <= v <= e1.steps.len(),
+        mid(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v), path_slot(p), x),
+        forall|w: int| v <= w < e1.steps.len() ==> no_frames((#[trigger] r.steps[w]).act),
+{
+    let (q, z) = (y->Opened_p, path_slot(p));
+    let n = q.frames.len() as int;
+    assert(homed(r, z)) by {
+        reveal(stands);
+    }
+    lemma_took(r, e0, e1, y, now, tp);
+    lemma_packet_steps(r, e0, e1, z, y, now, tp);
+    lemma_mid_first(h, cfg, l, a, y, r, e0.steps.len() as int, addrs, p, x);
+    assert(q.frames.take(n) =~= q.frames);
+    let m = lemma_mid_upto(h, cfg, l, a, y, n, e0, e1, z, x, now, tp);
+    quic::api_spec::ld_run::lemma_grew_trans(m, e1, r);
+    lemma_before(e0, m, r);
+    lemma_steps_kept(e0, m, e1);
+    let v = m.steps.len() as int;
+    assert forall|w: int| v <= w < e1.steps.len() implies no_frames((#[trigger] r.steps[w]).act) by {
+        reveal(ld_idle);
+        assert(no_frames(e1.steps[w].act));
+        assert(e1.steps[w] == r.steps[w]);
+    }
+    v
+}
+
+/// A packet with ACK frames: the acts so far, `a`, stand where its first step begins.
+#[verifier::spinoff_prover]
+pub proof fn lemma_packet_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, e0: LdRun, e1: LdRun, addrs: Map<PathId, Addr>, p: PathId, x: Addr, now: u64, tp: AckTp)
+    requires
+        took(r, e0, e1, y, now, tp),
+        stands(h, a, r, e0.steps.len() as int, addrs, p, x),
+        home_act(h, y, x),
+        slot_addr(addrs, path_slot(p)) == x,
+        sync(h, cfg, l, a, r.at(e0.steps.len() as int), path_slot(p), x),
+        tp_is(h, cfg, l, a, tp),
+        clamped(now, e0.now_state().clock) == time_of(h, a.push(y)),
+        exists|i: int| 0 <= i < y->Opened_p.frames.len() && (#[trigger] y->Opened_p.frames[i]) is Ack,
+    ensures
+        sync(h, cfg, l, a.push(y) + run_acts(r, addrs, e0.steps.len() as int, e1.steps.len() as int), r.at(e1.steps.len() as int), path_slot(p), x),
+{
+    let (b, z) = (a.push(y), path_slot(p));
+    let (i, j) = (e0.steps.len() as int, e1.steps.len() as int);
+    lemma_took(r, e0, e1, y, now, tp);
+    assert(homed(r, z)) by {
+        reveal(stands);
+    }
+    lemma_packet_steps(r, e0, e1, z, y, now, tp);
+    let v = lemma_packet_mid(h, cfg, l, a, y, r, e0, e1, addrs, p, x, now, tp);
+    let c = b + run_acts(r, addrs, i, v);
+    lemma_acked_sync(h, cfg, l, a, y, r, i, v, addrs, z, x);
+    lemma_calm_range(h, cfg, l, c, r, v, j, addrs, z, x);
+    lemma_run_split(r, addrs, i, v, j);
+    assert(c + run_acts(r, addrs, v, j) =~= b + run_acts(r, addrs, i, j));
+}
+
+/// Where its last ACK frame's steps end.
+#[verifier::spinoff_prover]
+proof fn lemma_acked_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, i: int, v: int, addrs: Map<PathId, Addr>, z: PathId, x: Addr)
+    requires
+        y is Opened,
+        ld_ok(r),
+        0 <= i <= v <= r.steps.len(),
+        sync(h, cfg, l, a, r.at(i), z, x),
+        mid(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v), z, x),
+        forall|w: int| i <= w < v ==> rx_step((#[trigger] r.steps[w]).act),
+        forall|w: int| i <= w < v ==> ((#[trigger] r.steps[w]).act matches LdAct::Named { k, .. } ==> k == y->Opened_p.kind),
+    ensures
+        sync(h, cfg, l, a.push(y) + run_acts(r, addrs, i, v), r.at(v), z, x),
+{
+    let b = a.push(y);
+    assert(b.drop_last() =~= a);
+    lemma_run_mute(r, addrs, i, v);
+    lemma_mute_add(h, cfg, l, b, run_acts(r, addrs, i, v), x);
+    reveal(sync);
+    reveal(mid);
+    assert forall|k: PacketKind| #[trigger] r.at(v).la[sp(k)] == top_named(frames_in(h, b), k) by {
+        lemma_opened_tops(h, a, y, k);
+        if k != y->Opened_p.kind {
+            lemma_rest_range(r, i, v, k);
+            assert(r.at(i).la[sp(k)] == top_named(frames_in(h, a), k));
+        }
+    }
 }
 
 } // verus!
