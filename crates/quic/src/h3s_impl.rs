@@ -219,6 +219,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::phase(self, Tracked(b))
     }
 
+    fn has_path(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        H3ServerG::<C, H>::has_path(self, q, Tracked(b))
+    }
+
     fn is_live(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         H3ServerG::<C, H>::is_live(self, k, Tracked(b))
     }

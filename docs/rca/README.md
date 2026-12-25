@@ -139,3 +139,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-25-caps-read-off-the-code.md`: three byte caps of quic, read off the code and checked by one run, were under what the code may ask; the fns now ensure them (C1).
 - `2026-12-25-a-push-that-grows.md`: `ask_sites.py` said it finds a push that makes a `Vec` grow and took each for `CapVec::push`; the verified textgate now lists every place that asks the allocator outside byteq, under a cap (C4).
 - `2026-12-25-trees-remade-their-boxes.md`: byteq's trees made a new box for each node on the path, so ACK ranges could ask for gigabytes by the proved bounds; they keep their boxes, by ensures (C10).
+- `2026-12-24-slot-before-open.md`: a datagram no packet of which opened took one of a connection's 4 address slots for good, so three made-up addresses shut out a client whose address changes; the slots are now quic's paths, by an invariant that is an equality (C6).
