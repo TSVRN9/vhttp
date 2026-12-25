@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/frame.rs b/crates/quic/src/frame.rs
-index d69142b4..8db250b7 100644
+index c07473f33..c37b51699 100644
 --- a/crates/quic/src/frame.rs
 +++ b/crates/quic/src/frame.rs
-@@ -583,7 +583,7 @@ pub open spec fn allowed_frame_parse_err(b: Seq<u8>, e: u64) -> bool {
+@@ -586,7 +586,7 @@ pub open spec fn allowed_frame_parse_err(b: Seq<u8>, e: u64) -> bool {
  //# of the packet could carry.
  /// Rule 5: a frame body of type `ty` is refused only with the code `rfc_frame_body` gives it (RFC 9000 §19, §20.1).
  pub open spec fn allowed_frame_body_err(ty: u64, b: Seq<u8>, e: u64) -> bool {
