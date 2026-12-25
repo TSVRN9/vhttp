@@ -643,6 +643,7 @@ impl Connection {
             old(self).pend@ == pend_empty(),
             old(bud).n() >= c_disc_one(),
         ensures
+            final(bud).asked() <= old(bud).asked() + crate::conn::m_pns() + crate::ask::m_cid(),
             // The frame (G2).
             Connection::moved_discard(*old(self), *final(self)),
             // CONN-IF (G1): no stream state moves.
@@ -706,8 +707,10 @@ impl Connection {
                 self.crx_i.retire_b(Tracked(bud));
                 // Its three trees move to its teardown slot in O(1), freed by `free_teardown` (D10 (e)).
                 self.ctx_i.retire_b(Tracked(bud));
+                proof { Budget::ask(bud, crate::conn::m_pns()); }
                 self.recv_i.restart(k);
                 let ghost l0 = self.cid_updates@;
+                proof { Budget::ask(bud, crate::ask::m_cid()); }
                 self.cid_updates.push(CidUpdate::Remove(exact_copy(self.ids.odcid())));
                 proof {
                     lemma_adds_push(l0, self.cid_updates@.last());
@@ -724,6 +727,7 @@ impl Connection {
                 self.live_h = false;
                 self.crx_h.retire_b(Tracked(bud));
                 self.ctx_h.retire_b(Tracked(bud));
+                proof { Budget::ask(bud, crate::conn::m_pns()); }
                 self.recv_h.restart(k);
             },
             PacketKind::OneRtt => {},
