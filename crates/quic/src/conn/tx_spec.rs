@@ -205,11 +205,12 @@ pub open spec fn same_dcid(d: SpecOutDatagram) -> bool {
             == #[trigger] d.packets[j].dcid
 }
 
-/// P3: only CONNECTION_CLOSE.
+/// P3: only CONNECTION_CLOSE, and no padding, so nothing of it is in flight (RFC 9002 §2).
 pub open spec fn only_close(d: SpecOutDatagram) -> bool {
-    forall|i: int, j: int|
+    &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> #[trigger] d.packets[i].frames[j]
             is ConnectionClose
+    &&& forall|i: int| 0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).padding == 0
 }
 
 /// P17 (§14.2): what a path that cannot carry 1200 bytes may be sent: probes, in a 1200-byte
@@ -1475,7 +1476,7 @@ pub(super) proof fn lemma_close_len(f: SpecFrame)
         frame_wf(f),
         f matches SpecFrame::ConnectionClose { reason, .. } && reason.len() <= 64,
     ensures
-        spec_frame_bytes(f).len() <= CLOSE_FRAME_MAX,
+        3 <= spec_frame_bytes(f).len() <= CLOSE_FRAME_MAX,
 {
     if let SpecFrame::ConnectionClose { app, error_code, frame_type, reason } = f {
         theorem_serialize_matches_rfc(spec_frame_type(f));

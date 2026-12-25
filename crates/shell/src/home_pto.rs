@@ -387,7 +387,7 @@ pub proof fn lemma_stand(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>
     reveal(stands);
 }
 
-proof fn lemma_view_rises(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, j: int)
+pub proof fn lemma_view_rises(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, j: int)
     requires
         seen_at(h, cfg, s, w, fs),
         world_ok(s, w),

@@ -999,6 +999,7 @@ impl Connection {
             out_packet_len(p@) <= room + self.header_bytes_spec(k) + p@.pn_len + AEAD_TAG_LEN + 3,
             // An ACK alone spans the sample (RFC 9001 §5.4.2) unpadded, so it stays out of flight (RFC 9002 §2).
             fs@.len() == 1 && frames_view(fs@)[0] is Ack ==> p@.padding == 0,
+            pn_len + frames_len(p@) >= MIN_PN_AND_PAYLOAD ==> p@.padding == 0,
     {
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         proof {

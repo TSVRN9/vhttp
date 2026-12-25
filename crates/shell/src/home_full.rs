@@ -986,7 +986,7 @@ pub proof fn lemma_grows_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr)
     }
 }
 
-proof fn lemma_apart_first(xs: Seq<Pkt>, ys: Seq<Pkt>)
+pub proof fn lemma_apart_first(xs: Seq<Pkt>, ys: Seq<Pkt>)
     requires
         xs.is_prefix_of(ys),
         apart_all(ys),

@@ -84,7 +84,7 @@ pub open spec fn no_probing(y: Act) -> bool {
     !(y is Sent) && !(y is Pto)
 }
 
-proof fn lemma_persist_plain(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+pub proof fn lemma_persist_plain(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
     ensures
         forall|i: int| 0 <= i < persist_acts(v, b, mad, addrs, n).len() ==> (#[trigger] persist_acts(v, b, mad, addrs, n)[i]) is Persist,
     decreases n,
@@ -129,7 +129,7 @@ proof fn lemma_poll_acts(r: LdRun, addrs: Map<PathId, Addr>, p: int, i: int, j: 
     }
 }
 
-proof fn lemma_probes_on(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
+pub proof fn lemma_probes_on(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
     requires
         forall|v: int| 0 <= v < ys.len() ==> no_probing(#[trigger] ys[v]),
     ensures
@@ -623,7 +623,7 @@ pub open spec fn homely_acts(h: Seq<Ev>, f: Seq<Act>, x: Addr) -> bool {
     homebody(h, f, x) && apart_all(pkts(h, f))
 }
 
-/// What a transmit unit of a life begins with: the acts `b` stand as the history `r` at its step `o`.
+/// What a transmit unit of a life that stayed at `x` begins with: the acts `b` stand as the history `r` at its step `o`.
 #[verifier::opaque]
 pub open spec fn sends_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, x: Addr) -> bool {
     &&& starts_at(h, r, true, o, b, xs, m)
@@ -636,7 +636,6 @@ pub open spec fn sends_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
     &&& one_addr(m, 0, x) && slot_addr(m, 0) == x
     &&& owed_by(h, b, r.at(o))
     &&& forall|k: PacketKind| #[trigger] discarded(h, cfg, l, b, k) == given_up(r.at(o), k)
-    &&& !(tls(h, cfg, l, b).0.phase is Failed)
 }
 
 /// Datagrams leave the keys as they are.

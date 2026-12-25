@@ -83,6 +83,7 @@ impl Connection {
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
         &&& out_packet_len(p) <= CLOSE_PACKET_MAX
         &&& p.frames.len() == 1
+        &&& p.padding == 0
         &&& self.close_spec() matches Some(c) && p.frames[0] == close_frame_spec(c.0, c.1, c.2, k)
     }
 
@@ -718,6 +719,9 @@ impl Connection {
                 is ConnectionClose by {
                 assert(c0.close_built(s[i], spaces@[i]));
                 assert(j == 0);
+            }
+            assert forall|i: int| 0 <= i < s.len() implies (#[trigger] s[i]).padding == 0 by {
+                assert(c0.close_built(s[i], spaces@[i]));
             }
         }
     }
