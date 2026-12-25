@@ -11,7 +11,7 @@ Row: mem-turn-peak. Base: `phase-cl-mem0` 4846b0250, then `phase-srv-int`.
 - `Res.asked` has one entry a clock read, beside `steps`. It is `Budget::asked()` of the turn's one budget at its end.
 - `master::peak_ok(h, asked)`: there is an entry for each turn. Each is at most `m_turn(bytes received, datagrams sent)` and at most `TURN_MEM`.
 - `peak::theorem_peak_shipped`: from `peak_ok` and `mem_bounded` of what was held when the turn began, the bytes held at any moment
-  of it are at most `MEM_TOTAL + TURN_MEM` = 2,398,425,989 (2.23 GiB).
+  of it are at most `MEM_TOTAL + TURN_MEM` = 2,402,796,325 (2.23 GiB).
 - So `turn` ensures, under the same premise, `s.mem_len() + r.res().asked.last() <= MEM_TOTAL + TURN_MEM`.
 - `critic::peak` refuses a turn over `m_turn`, a turn over `TURN_MEM` and a turn with no entry, and shows a history that meets those premises.
 
