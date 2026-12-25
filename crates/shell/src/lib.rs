@@ -194,6 +194,12 @@ pub mod no_reply_lost;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod waited_lives;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod cut_run;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod resting;
 pub mod owed;
 pub mod sourced;
 pub mod spoken;

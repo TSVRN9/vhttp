@@ -98,7 +98,7 @@ pub proof fn lemma_all_pumped(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 #[verifier::opaque]
 pub open spec fn none_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>) -> bool {
     &&& forall|lv: Level, n: nat| !#[trigger] owes(h, cfg, l, a, until, Duty::Tls(lv, n))
-    &&& forall|id: u64, n: nat| !(#[trigger] owes(h, cfg, l, a, until, Duty::Read(id, n)) && !h3_read(a, id).1)
+    &&& forall|id: u64, n: nat| !#[trigger] owes(h, cfg, l, a, until, Duty::Read(id, n))
     &&& forall|id: u64| !#[trigger] owes(h, cfg, l, a, until, Duty::Fin(id))
 }
 
@@ -125,7 +125,7 @@ pub proof fn lemma_taken_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     assert forall|lv: Level, n: nat| !#[trigger] owes(h, cfg, l, a, until, Duty::Tls(lv, n)) by {
         assert(tls_fed(a, lv) >= 0);
     }
-    assert forall|id: u64, n: nat| !(#[trigger] owes(h, cfg, l, a, until, Duty::Read(id, n)) && !h3_read(a, id).1) by {}
+    assert forall|id: u64, n: nat| !#[trigger] owes(h, cfg, l, a, until, Duty::Read(id, n)) by {}
     assert forall|id: u64| !#[trigger] owes(h, cfg, l, a, until, Duty::Fin(id)) by {}
 }
 

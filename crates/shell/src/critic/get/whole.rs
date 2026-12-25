@@ -858,6 +858,7 @@ pub proof fn lemma_recovery_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
     }
     crate::critic::decided::lemma_life_used(h, cfg, l);
     crate::critic::decided::lemma_life_let(h, cfg, l);
+    crate::critic::rests::lemma_life_rests(h, cfg, l);
     lemma_recovery_one(h, cfg, ls);
 }
 
@@ -869,6 +870,7 @@ proof fn lemma_recovery_one(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         probes_let(h, cfg, ls[0]),
         grows_met(h, cfg, ls[0]),
         woken_by(h, cfg, ls[0]),
+        rests(h, cfg, ls[0]),
     ensures
         recovery_proved(h, cfg, ls),
 {

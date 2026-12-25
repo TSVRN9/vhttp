@@ -164,7 +164,8 @@ pub open spec fn may_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
 /// full datagram.
 pub open spec fn room_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     &&& flight_bytes(h, cfg, l, a, to) + MIN_INITIAL_DATAGRAM <= cc(h, a, to).cwnd
-    &&& burst(h, a, true) + MIN_INITIAL_DATAGRAM <= BURST
+    // (a probe's datagrams among them, which the connection counts too: RFC 9002 §7.7)
+    &&& burst_most(h, a) + MIN_INITIAL_DATAGRAM <= BURST
     &&& roomy(h, cfg, l, a, h.len(), to) && tracked(h, cfg, l, a) < N_DATA
 }
 
@@ -534,11 +535,14 @@ pub open spec fn longest_ptos(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
 //# These states SHOULD persist for at least three times the current PTO
 //# interval as defined in [QUIC-RECOVERY].
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# When a PTO timer expires, the PTO backoff MUST be increased,
+//# resulting in the PTO period being set to twice its current value.
 /// How long a connection that ends, or is idle, is kept: at least three times the PTO of its path, and with `long` at most
-/// three times the longest of its paths.
+/// three times the longest of its paths, which each PTO that expired since the last acknowledgement doubled.
 pub open spec fn kept_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> int {
     if long {
-        longest_ptos(h, cfg, l, a, a.len())
+        longest_ptos(h, cfg, l, a, a.len()) * pow2(pto_count(h, cfg, l, a))
     } else {
         three_ptos(h, cfg, l, a)
     }
@@ -1019,8 +1023,10 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         ) is Some && !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)),
         // everything received is used: by TLS, by HTTP/3, by loss detection
         Duty::Tls(lv, n) => live && tls_fed(a, lv) <= n < in_order_of(crypto_chunks(g, kind_at(lv))).len() && tls(h, cfg, l, a).2 is None,
-        // (what the client reset, or we asked it to stop, may be dropped: RFC 9000 §3.2, §3.5)
-        Duty::Read(id, n) => live && id % 2 == 0 && !reset_by(g, id) && !stopped_by(frames_out(h, a), id) && h3_read(a, id).0 <= n < bytes_in(g, id).len(),
+        // (what the client reset, or we asked it to stop, may be dropped: RFC 9000 §3.2, §3.5; and once the end was read, what
+        // comes past it: §4.5 leaves it to the server to close for that)
+        Duty::Read(id, n) => live && id % 2 == 0 && !reset_by(g, id) && !stopped_by(frames_out(h, a), id) && !h3_read(a, id).1 && h3_read(a, id).0 <= n
+            < bytes_in(g, id).len(),
         Duty::Fin(id) => live && id % 2 == 0 && !reset_by(g, id) && !stopped_by(frames_out(h, a), id) && ended_at(g, id, h3_read(a, id).0)
             && !h3_read(a, id).1,
         Duty::Settle(i) => live && 0 <= i < pkts(h, a).len() && uncounted(h, cfg, l, a, pkts(h, a)[i]),

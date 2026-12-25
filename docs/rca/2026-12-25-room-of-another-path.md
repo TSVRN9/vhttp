@@ -1,4 +1,4 @@
-# What lets the server wait was read off one path and three limits (MM-101, MM-102, MM-148, MM-149, cl-owes3, 2026-12-25)
+# What lets the server wait was read off one path and three limits (MM-101, MM-102, MM-148, MM-149, MM-152, cl-owes3, 2026-12-25)
 
 Found by cl-owes (MM-101, MM-102) and by cl-owes3, which read each gate that quic has before a datagram against `master::able`.
 
@@ -11,6 +11,8 @@ Found by cl-owes (MM-101, MM-102) and by cl-owes3, which read each gate that qui
      back; and too lax where it has room and the first is full: a server that never answered the challenge was let through.
   4. The probe timeout in `due_at` (MM-149) was set aside on an unvalidated path if `may_go` failed, so also for a full window. A probe needs no window; RFC 9002 §6.2.2.1 sets the timer aside for the amplification limit
      alone. Too lax: a server could sleep past its probe timeout and leave a handshake to die.
+  5. `room_on` (MM-152) counted a burst without the datagrams of a probe, which the connection counts against RFC 9002 §7.7's limit. After a probe timeout it was owed bytes that its limit held back. MM-140 had put the same
+     right in `window_met`; the two readers of the limit are now of one function, `burst_most`.
 - **Escape**: `asleep_ok` is an open clause, so no proof of ours met it. Its critics each gave `may_go` as a premise and asked nothing of a history where one of the limits is met.
 - **Class**: C6. The shape: one predicate for "it may send" served duties that go to different places and under different limits.
 - **Fix**: `room_on` is of a path, with `tracked` for the record; `may_go` is `room_on` of the current path with an ID and not `too_small`; `may_reach` is `room_on` of the path the datagram goes to; `Duty::Probe`, `ack_room`

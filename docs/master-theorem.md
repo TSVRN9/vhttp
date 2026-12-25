@@ -340,6 +340,9 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-102 a server with a full record of packets in flight, or on a path too small for 1200 bytes, was refused for sending nothing | `may_go`: `tracked`, `too_small` (RFC 9000 §14.2); also `Duty::Probe` and `ack_room` |
 | MM-148 a challenge or its answer was owed by the window of the path the connection is on, not of the one it goes to | `may_reach`: `room_on` of that path (RFC 9002 §7) |
 | MM-149 a full window excused sleeping past a probe timeout on a path not validated | `due_at`: `may_answer` (RFC 9002 §6.2.2.1) |
+| MM-150 the idle end was due after three PTOs without the backoff | `kept_for`: the `long` bound times `pow2(pto_count)` (RFC 9000 §10.1, RFC 9002 §6.2.1) |
+| MM-151 bytes past the end of a stream read to its end were owed a reading | `debt` of `Read`: not once the end was read (RFC 9000 §4.5) |
+| MM-152 a burst that a probe's datagrams had spent did not let the server wait | `room_on`: `burst_most` (RFC 9002 §7.7), as `window_met` (MM-140) |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |

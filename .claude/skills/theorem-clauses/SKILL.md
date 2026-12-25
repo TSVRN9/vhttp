@@ -116,3 +116,11 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
   Other duties at a wait (row `owes-lift`) can take that lemma as it is.
 - **"Nothing is left" needs "nothing is dropped" below.** At rest, HTTP/3 has no request to answer; that no request was lost on the way is an invariant of its own (`quic::h3s_quits`: heard and not written means it can still be
   answered, asks for nothing, or was reset). Look for it before the lift.
+
+## From cl-owes3
+- **A clause at a view in the middle of a run: cut the run there.** `life_ok` judges a wait by `h.take(at)`. `cut_run::lemma_cut` has the first `k` units of a server's run be a server's run of `run[k].hist`, and
+  `lemma_cut_lives` has the lives, with and without recovery's acts, be the same there. So a lemma stated of the end of a run holds of any view by that view's own history: no lemma that a fold over the acts reads only
+  the front of `h` is needed (`resting::lemma_cut_home`). A new conjunct of `server_ok_run` needs its line in `cut_run.rs`.
+- **Read each excuse of the statement against the gate it stands for, term by term, before proving.** Five clauses of `asleep_ok` refused our lawful server and none had been seen, for no proof met them: a table of quic's gates and
+  the statement's words (docs/areas/cl-owes3.md) found each in minutes. Look also for the twin: `window_met` had been put right (MM-140) and `room_on`, which reads the same limit, had not.
+- **Hides, once more (moves 14 and 24 of verus-proof-techniques).** `resting::lemma_taken_at`: 105% of the cap with three `hide`s, 9% with one. `cut_run::lemma_cut_closes`: over 150% with three, 26% with none.

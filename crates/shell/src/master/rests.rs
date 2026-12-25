@@ -1,0 +1,34 @@
+//! E. Progress, of a wait that the connection outlived: what `asleep_ok` asks, duty by duty as each is proved of the server's own lives
+//! (`lifted`). That the connection was open when the wait began is told by what it did afterwards (`works_on`, slept.rs).
+use vstd::prelude::*;
+
+#[allow(unused_imports)]
+use crate::master::*;
+#[allow(unused_imports)]
+use crate::theorem::*;
+
+verus! {
+
+/// The duties proved: what was received is used, by TLS, by HTTP/3 and by the congestion controller.
+pub open spec fn lifted(d: Duty) -> bool {
+    d is Tls || d is Read || d is Fin || d is Settle
+}
+
+/// `asleep_ok` of the duties `lifted`.
+#[verifier::opaque]
+pub open spec fn rested_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>) -> bool {
+    forall|d: Duty| lifted(d) ==> !#[trigger] owes(h, cfg, l, a, until, d)
+}
+
+/// ... of the wait before the clock read `h[at]`, if the open connection outlived it: by the history as it was then, as `life_ok` asks.
+pub open spec fn rested_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, until: Option<u64>) -> bool {
+    until_tick(l, at) matches Some(a) ==> works_on(l.acts, a.len() as int) ==> rested_ok(h.take(at), cfg, l, a, until)
+}
+
+/// The server never waited with one of them to do.
+#[verifier::opaque]
+pub open spec fn rests(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> rested_by(h, cfg, l, at, until))
+}
+
+} // verus!

@@ -1,0 +1,85 @@
+//! What `master::rests` refuses: a server that waits while a packet acknowledged or lost is still counted as in flight, or while bytes a
+//! client sent are there and HTTP/3 has not had them. It asks no more than `life_ok` does (`lemma_life_rests`).
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::critic::slept::*;
+#[cfg(verus_keep_ghost)]
+use crate::master::*;
+#[cfg(verus_keep_ghost)]
+use crate::theorem::*;
+
+verus! {
+
+pub proof fn lemma_life_rests(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        rests(h, cfg, l),
+{
+    reveal(rests);
+    assert forall|at: int| 0 <= at < h.len() implies ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> rested_by(h, cfg, l, at, until)) by {
+        if let Ev::Clock { slept: Some(until), .. } = h[at] {
+            if let Some(a) = until_tick(l, at) {
+                assert(asleep_ok(h.take(at), cfg, l, a, until));
+                lemma_asleep_rested(h.take(at), cfg, l, a, until);
+            }
+        }
+    }
+}
+
+proof fn lemma_asleep_rested(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
+    requires
+        asleep_ok(h, cfg, l, a, until),
+    ensures
+        rested_ok(h, cfg, l, a, until),
+{
+    reveal(rested_ok);
+}
+
+/// A wait with one of these duties to do, that the open connection outlived: refused.
+pub proof fn lemma_waited_owing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, d: Duty)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        lifted(d),
+        owes(h.take(at), cfg, l, l.acts.take(i), until, d),
+    ensures
+        !rests(h, cfg, l),
+{
+    reveal(rests);
+    reveal(rested_ok);
+    assert(exists|n: int| 0 <= n < l.acts.len() && l.acts[n] == (Act::Tick { at }));
+    assert(until_tick(l, at) == Some(l.acts.take(i)));
+    if rests(h, cfg, l) {
+        assert(h[at] is Clock);
+        assert(rested_by(h, cfg, l, at, until));
+    }
+}
+
+/// So one is that has taken an acknowledgement and still counts the packet in flight.
+pub proof fn lemma_waited_uncounted_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, m: int)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        !ending(h.take(at), cfg, l, l.acts.take(i)) && !no_path(h.take(at), cfg, l, l.acts.take(i)),
+        0 <= m < pkts(h.take(at), l.acts.take(i)).len(),
+        uncounted(h.take(at), cfg, l, l.acts.take(i), pkts(h.take(at), l.acts.take(i))[m]),
+    ensures
+        !rests(h, cfg, l),
+{
+    lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Settle(m));
+}
+
+/// So the master statement refuses the history, if the client stayed at one address.
+pub proof fn lemma_restless_refused(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, x: Addr)
+    requires
+        0 <= j < ls.len(),
+        one_address(h, ls[j], x),
+        !rests(h, cfg, ls[j]),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+}
+
+} // verus!

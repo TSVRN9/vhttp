@@ -956,6 +956,31 @@ proof fn lemma_woken_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     crate::slept::lemma_woken(h, cfg, run, units, ls, ms, j, x);
 }
 
+/// ... or with something received or decided left to do.
+#[verifier::spinoff_prover]
+proof fn lemma_rests_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        same_lives(ls, whole(run, units, ls)),
+        accounts_woven(h, cfg, ls),
+        accounts_woven(h, cfg, whole(run, units, ls)),
+        0 <= j < ls.len(),
+        one_address(h, whole(run, units, ls)[j], x),
+    ensures
+        rests(h, cfg, whole(run, units, ls)[j]),
+{
+    let (ms, n) = (whole(run, units, ls), units.len() as int);
+    lemma_stayed_end(h, cfg, run, units, ls, j, x);
+    assert(led_of(run, units, n).0.ls == ls) by {
+        reveal(lives_are);
+    }
+    assert(tps_as(led_of(run, units, n).0, ms));
+    assert(ms[j].acts == whole_of(run, units, n)[j]);
+    crate::resting::lemma_rests(h, cfg, run, units, ms, j, x);
+}
+
 proof fn lemma_rise_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
     requires
         accounts_woven(h, cfg, ls),
@@ -998,6 +1023,9 @@ pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     }
     assert forall|j: int, x: Addr| 0 <= j < ms.len() && #[trigger] one_address(h, ms[j], x) implies woken_by(h, cfg, ms[j]) by {
         lemma_woken_end(h, cfg, run, units, ls, j, x);
+    }
+    assert forall|j: int, x: Addr| 0 <= j < ms.len() && #[trigger] one_address(h, ms[j], x) implies rests(h, cfg, ms[j]) by {
+        lemma_rests_end(h, cfg, run, units, ls, j, x);
     }
 }
 

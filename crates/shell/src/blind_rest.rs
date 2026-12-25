@@ -127,7 +127,7 @@ proof fn lemma_folds(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>,
 // What HTTP/3 read, and TLS was given
 // =====================================================================================================================
 
-proof fn lemma_strip_reads(a: Seq<Act>, id: u64, lv: Level)
+pub proof fn lemma_strip_reads(a: Seq<Act>, id: u64, lv: Level)
     ensures
         h3_read(a, id) == h3_read(strip(a), id),
         read_ids(a) == read_ids(strip(a)),

@@ -19,6 +19,8 @@ use quic::payload::PacketKind;
 use quic::ranges::{FLOOR, MAX_FLUSH};
 #[cfg(verus_keep_ghost)]
 use quic::send_stream::MAX_SEND_RANGES;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
 
 verus! {
 
@@ -341,6 +343,75 @@ pub proof fn lemma_pto_behind_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
     assert(due_at(h, cfg, l, a, t));
     lemma_wake_debt(h, cfg, l, a, until, t);
     lemma_debt(h, cfg, l, a, until, Duty::Wake(t));
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.1
+//# To avoid excessively small idle timeout periods, endpoints MUST
+//# increase the idle timeout period to be at least three times the
+//# current Probe Timeout (PTO).
+/// MM-150 (fixed), which was too strict: the client fell silent, `n` probe timeouts doubled the PTO `n` times, and three of it are longer than
+/// the idle timeout of `m` milliseconds. The connection's idle end was due after three PTOs without the doubling, so a server that waits as long
+/// as RFC 9000 has it wait was refused. It may wait until then,
+pub proof fn lemma_backed_off_idle_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int)
+    requires
+        cfg.params@.max_idle_timeout == m && m > 0,
+        their_tp(tls(h, cfg, l, a).1).max_idle_timeout == 0,
+        longest_ptos(h, cfg, l, a, a.len()) * pow2(pto_count(h, cfg, l, a)) > m * 1000,
+    ensures
+        idle_at(h, cfg, l, a, true) == Some(last_active(h, a) + longest_ptos(h, cfg, l, a, a.len()) * pow2(pto_count(h, cfg, l, a))),
+{
+}
+
+/// and no longer.
+pub proof fn lemma_idle_overslept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int, until: Option<u64>)
+    requires
+        !ending(h, cfg, l, a),
+        idle_at(h, cfg, l, a, true) == Some(t),
+        until matches Some(u) ==> u > t,
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    assert(due_at(h, cfg, l, a, t));
+    lemma_wake_debt(h, cfg, l, a, until, t);
+    lemma_debt(h, cfg, l, a, until, Duty::Wake(t));
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+//# Sending multiple packets into the network without any delay between them creates a
+//# packet burst that might cause short-term congestion and losses.
+/// MM-152 (fixed), which was too strict: a probe timeout expired, and the two probes and what went after them came to the burst limit. The
+/// probes did not count, so byte `o` of stream `id` was owed at once by a server whose limit was spent.
+pub proof fn lemma_probes_in_burst_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, o: nat)
+    requires
+        burst_most(h, a) + 1200 > quic::api::recovery::BURST,
+    ensures
+        !owes(h, cfg, l, a, until, Duty::Stream(id, o)),
+{
+    lemma_burst_spent(h, cfg, l, a);
+}
+
+proof fn lemma_burst_spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        burst_most(h, a) + 1200 > quic::api::recovery::BURST,
+    ensures
+        !may_go(h, cfg, l, a),
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.5
+//# Generating these errors is not mandatory, because
+//# requiring that an endpoint generate these errors also means that the
+//# endpoint needs to maintain the final size state for closed streams,
+//# which could mean a significant state commitment.
+/// MM-151 (fixed), which was too strict: the server read the end of stream `id`, and then bytes past it came. They were owed a reading at every wait
+/// from then on, by a server that had forgotten the stream.
+pub proof fn lemma_past_end_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: nat)
+    requires
+        h3_read(a, id).1,
+    ensures
+        !owing(h, cfg, l, a, until, Duty::Read(id, n)),
+{
+    reveal(owing);
 }
 
 } // verus!

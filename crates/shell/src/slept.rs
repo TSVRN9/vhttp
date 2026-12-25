@@ -627,7 +627,7 @@ proof fn lemma_whole_tick(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// Every clock read of a whole life has its unit.
 #[verifier::spinoff_prover]
-proof fn lemma_read_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, j: int, i: int, at: int) -> (k: int)
+pub proof fn lemma_read_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, j: int, i: int, at: int) -> (k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= m <= units.len(),
@@ -1061,7 +1061,7 @@ proof fn lemma_slot_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// What the unit says of the state the wait began in.
 #[verifier::spinoff_prover]
-proof fn lemma_read_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, until: Option<u64>)
+pub proof fn lemma_read_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, until: Option<u64>)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
@@ -1286,7 +1286,7 @@ proof fn lemma_first_time(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 // =====================================================================================================================
 
 /// A life whose client stayed to the end had stayed at every view.
-proof fn lemma_stayed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, m: int, j: int, x: Addr)
+pub proof fn lemma_stayed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, m: int, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= m <= units.len(),
@@ -1324,7 +1324,7 @@ proof fn lemma_led_lens(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 
 /// Something only an open connection does, after view `k`: the life's connection was open there.
 #[verifier::spinoff_prover]
-proof fn lemma_open_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int)
+pub proof fn lemma_open_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),

@@ -26,6 +26,8 @@ use quictls::keys::rfc_initial_keys;
 use quic::tp::server_tp_wf;
 #[cfg(verus_keep_ghost)]
 use tls::flight::Level;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
 
 verus! {
 
@@ -76,6 +78,37 @@ proof fn lemma_unmeasured(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to:
     assert(rtt(h, cfg, l, b, to) == rtt_init());
 }
 
+/// No probe timeout expired: the periods are as they were.
+pub proof fn lemma_no_backoff(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Pto),
+    ensures
+        pto_count(h, cfg, l, a) == 0,
+        pow2(pto_count(h, cfg, l, a)) == 1,
+    decreases a.len(),
+{
+    vstd::arithmetic::power2::lemma2_to64();
+    if a.len() > 0 {
+        let b = a.drop_last();
+        assert(forall|i: int| 0 <= i < b.len() ==> b[i] == a[i]);
+        lemma_no_backoff(h, cfg, l, b);
+        assert(!(a[a.len() - 1] is Pto));
+    }
+}
+
+/// So the longest an end is kept is three of the longest PTO.
+#[verifier::spinoff_prover]
+pub proof fn lemma_kept_long(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Pto),
+    ensures
+        kept_for(h, cfg, l, a, true) == longest_ptos(h, cfg, l, a, a.len()),
+{
+    hide(pto_count);
+    hide(longest_ptos);
+    lemma_no_backoff(h, cfg, l, a);
+}
+
 /// The closing period runs from the first act: every act of the turn has its time.
 proof fn lemma_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, read: u64, long: bool)
     requires
@@ -96,6 +129,7 @@ proof fn lemma_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: Spec
     assert(longest_ptos(h, cfg, l, a, 0) == 0);
     assert(longest_ptos(h, cfg, l, a, 1) == first_closing());
     assert(longest_ptos(h, cfg, l, a, a.len()) == first_closing());
+    lemma_kept_long(h, cfg, l, a);
     if a.len() == 2 {
         assert(a.drop_last().last() == a[0]);
         assert(time_of(h, a.drop_last()) == read);
