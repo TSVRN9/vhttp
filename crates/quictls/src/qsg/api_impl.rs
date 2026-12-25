@@ -37,7 +37,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for
         QuicServerG::<'a, C, T, H, S>::mem_len(self)
     }
 
-    /// Not proved yet (row mem-turn-peak).
+    /// Not proved yet (carryover mem-turn-peak).
     open spec fn capped() -> bool {
         false
     }

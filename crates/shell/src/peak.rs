@@ -1,4 +1,4 @@
-//! The peak of a turn (row mem-turn-peak): what each turn asks of the allocator, from its units' caps (`mem_ask`) to
+//! The peak of a turn (carryover mem-turn-peak): what each turn asks of the allocator, from its units' caps (`mem_ask`) to
 //! `master::peak_ok` of every turn so far, and from there to the bytes held at any moment (`theorem_peak_shipped`).
 //!
 //! `Server` ensures `peak_ok` under `Units::capped()`. `UnitsG::capped()` is false until quictls, the route table and the Retry
