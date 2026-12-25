@@ -692,14 +692,15 @@ pub proof fn lemma_preamble_len()
     wire::varint::theorem_serialize_matches_rfc(b.len() as u64);
 }
 
-proof fn lemma_phase_clear(b: u8, spin: u8, n: u8)
+proof fn lemma_phase_of(b: u8, spin: u8, k: u8, n: u8)
     by (bit_vector)
     requires
-        b == 0x40u8 | spin | 0u8 | n,
+        b == 0x40u8 | spin | k | n,
         spin == 0u8 || spin == 0x20u8,
+        k == 0u8 || k == 4u8,
         n <= 3u8,
     ensures
-        b & 4u8 == 0,
+        b & 4u8 == k,
         b & 0x80u8 == 0,
 {
 }
@@ -708,6 +709,30 @@ proof fn lemma_mask_is(hp: Seq<u8>, s: Seq<u8>)
     ensures
         crate::hp::rfc_hp_mask(hp, s).len() == 5,
 {
+}
+
+/// The Key Phase bit of a 1-RTT packet is the one it was protected under (RFC 9000 §17.3.1).
+pub proof fn lemma_phase_kept(p: SpecOutPacket, k: crate::aead::SpecKeys, kp: bool)
+    requires
+        crate::protect::protect_ok(p),
+        p.kind is OneRtt,
+    ensures
+        crate::api_spec::p4d::kp_bit(crate::protect::rfc_protect_g(p, k, kp), (1 + p.dcid.len()) as nat, k.hp) == kp,
+{
+    let h = crate::protect::spec_header_bytes_kp(p, kp);
+    let o = (h.len() - p.pn_len) as nat;
+    crate::protect::lemma_header_len(p);
+    crate::protect::lemma_protect_g(p, k, kp);
+    crate::protect::lemma_rfc_protect_g_len(p, k, kp);
+    crate::pn::lemma_pn_roundtrip(p.pn, p.pn_len as nat);
+    assert(o == 1 + p.dcid.len());
+    let w = h + crypto::gcm::spec_gcm_seal(k.key, crate::aead::rfc_nonce(k.iv, p.pn), h, crate::protect::spec_plaintext(p));
+    let mask = crate::hp::rfc_hp_mask(k.hp, crate::hp::rfc_sample(w, o));
+    lemma_mask_is(k.hp, crate::hp::rfc_sample(w, o));
+    crate::hp::lemma_hp_frame(w, o, mask);
+    crate::hp::lemma_hp_roundtrip(w, o, mask);
+    lemma_phase_of(h[0], if p.spin { 0x20u8 } else { 0u8 }, if kp { 4u8 } else { 0u8 }, (p.pn_len - 1) as u8);
+    assert(w[0] == h[0]);
 }
 
 /// The Key Phase bit of a 1-RTT packet under its first keys is clear (RFC 9001 §6: "initially set to 0").
@@ -719,18 +744,8 @@ pub proof fn lemma_first_phase(p: SpecOutPacket, k: crate::aead::SpecKeys)
     ensures
         !crate::api_spec::p4d::kp_bit(crate::protect::rfc_protect(p, k), (1 + p.dcid.len()) as nat, k.hp),
 {
-    let h = crate::protect::spec_header_bytes(p);
-    let o = (h.len() - p.pn_len) as nat;
-    crate::protect::lemma_header_len(p);
-    crate::pn::lemma_pn_roundtrip(p.pn, p.pn_len as nat);
-    assert(o == 1 + p.dcid.len());
-    let w = h + crypto::gcm::spec_gcm_seal(k.key, crate::aead::rfc_nonce(k.iv, p.pn), h, crate::protect::spec_plaintext(p));
-    let mask = crate::hp::rfc_hp_mask(k.hp, crate::hp::rfc_sample(w, o));
-    lemma_mask_is(k.hp, crate::hp::rfc_sample(w, o));
-    crate::hp::lemma_hp_frame(w, o, mask);
-    crate::hp::lemma_hp_roundtrip(w, o, mask);
-    lemma_phase_clear(h[0], if p.spin { 0x20u8 } else { 0u8 }, (p.pn_len - 1) as u8);
-    assert(w[0] == h[0]);
+    crate::protect::lemma_protect_g(p, k, false);
+    lemma_phase_kept(p, k, false);
 }
 
 } // verus!
