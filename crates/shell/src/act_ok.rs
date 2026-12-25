@@ -107,7 +107,6 @@ pub open spec fn twice_given(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>) -> bool {
 #[verifier::opaque]
 pub open spec fn packet_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int) -> bool {
     let p = ps[j];
-    &&& p.kind is OneRtt ==> sealed(a, p.kind, gens[j]) < conf_limit()
     // only of an ID that the client gave under two numbers, the first retired before the second came
     &&& forall|i: int| 0 <= i < p.frames.len() ==> ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) ==> twice_given(h, a, p.dcid)
         ==> !is_seq(frames_in(h, a), a, q, p.dcid))
@@ -354,7 +353,7 @@ spec fn packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, 
     let p = ps[j];
     &&& keys_of(h, cfg, l, a, p.kind, gens[j]) is Some && !discarded(h, cfg, l, a, p.kind)
     &&& gen_ok(h, cfg, l, a, p, gens[j])
-    &&& !(p.kind is OneRtt) ==> sealed(a, p.kind, gens[j]) < conf_limit()
+    &&& sealed(a, p.kind, gens[j]) < conf_limit()
     &&& forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == p.kind ==> pkts(h, a)[i].pn < p.pn
     &&& forall|i: int| 0 <= i < j ==> !((#[trigger] ps[i]).kind is OneRtt)
     &&& p.kind is OneRtt || tp_ok(h, cfg, l, p.scid)
@@ -418,7 +417,7 @@ proof fn lemma_packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int)
     let a = l.acts.take(n);
     let (at, ps, gens) = (l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens);
     assert(sealed_ok(h, cfg, l, a, at, ps, gens));
-    assert(room_for(h, a, at, ps, gens));
+    assert(room_for(h, a, ps, gens));
     lemma_numbers_arm(h, l, n, j);
     assert(dgram_known(h, cfg, l, a, at, ps)) by {
         reveal(dgrams_known);

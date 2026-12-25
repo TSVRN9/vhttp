@@ -1,5 +1,5 @@
-//! No 1-RTT key seals more packets than the confidentiality limit (RFC 9001 §6.6; master clause D4, `master::room_kept`), by the datagrams a
-//! life sent that are as long as their packets. quictls counts them under the key in use (`tx_counted`) and no call lowers that count or goes
+//! No 1-RTT key seals more packets than the confidentiality limit (RFC 9001 §6.6; master clause D4, `master::room_kept`), by the acts
+//! of a life. quictls counts them under the key in use (`tx_counted`) and no call lowers that count or goes
 //! back a generation (`quictls::qsg::worn`); a life's acts name the generation of each packet's key, so the tally of the acts is at most
 //! the connection's count.
 #![allow(unused_imports)]
@@ -50,31 +50,31 @@ use tls::flight::Level;
 verus! {
 
 /// The 1-RTT packets of datagram `at` may still be sealed under their keys after `a`.
-pub open spec fn wire_room(h: Seq<Ev>, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
-    ev_data(h[at]).len() == packets_len(ps) ==> forall|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).kind is OneRtt ==> wired(h, a, gens[j]) < conf_limit()
+pub open spec fn wire_room(a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    forall|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).kind is OneRtt ==> sealed(a, PacketKind::OneRtt, gens[j]) < conf_limit()
 }
 
 #[verifier::opaque]
-pub open spec fn wires_kept(h: Seq<Ev>, a: Seq<Act>) -> bool {
-    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { at, ps, gens } ==> wire_room(h, a.take(i), at, ps, gens))
+pub open spec fn wires_kept(a: Seq<Act>) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { ps, gens, .. } ==> wire_room(a.take(i), ps, gens))
 }
 
 /// The tally of the acts `a` is within connection `q`'s count.
 #[verifier::opaque]
-pub open spec fn spared(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer) -> bool {
+pub open spec fn spared(a: Seq<Act>, q: SpecQuicServer) -> bool {
     &&& kept_of(q)
     &&& match q.kp {
-        Some(x) => wired(h, a, x.gen) <= x.sent && forall|g: nat| x.gen < g ==> #[trigger] wired(h, a, g) == 0,
-        None => !installed(q.log, Level::OneRtt) ==> forall|g: nat| #[trigger] wired(h, a, g) == 0,
+        Some(x) => sealed(a, PacketKind::OneRtt, x.gen) <= x.sent && forall|g: nat| x.gen < g ==> #[trigger] sealed(a, PacketKind::OneRtt, g) == 0,
+        None => !installed(q.log, Level::OneRtt) ==> forall|g: nat| #[trigger] sealed(a, PacketKind::OneRtt, g) == 0,
     }
 }
 
 proof fn lemma_spared_on(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer)
     requires
-        spared(h, a, q),
+        spared(a, q),
         worn_on(q, q2),
     ensures
-        spared(h, a, q2),
+        spared(a, q2),
 {
     reveal(spared);
     reveal(worn_on);
@@ -84,18 +84,22 @@ proof fn lemma_spared_on(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, q2: SpecQui
 // One datagram
 // =====================================================================================================================
 
+spec fn under(ps: Seq<SpecOutPacket>, gens: Seq<nat>, g: nat) -> bool {
+    exists|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).kind == PacketKind::OneRtt && gens[j] == g
+}
+
 /// One transmit of a connection whose life did `a`.
 #[verifier::spinoff_prover]
 proof fn lemma_one_spared(h: Seq<Ev>, a: Seq<Act>, at: int, q: SpecQuicServer, now: u64, q2: SpecQuicServer, path: PathId)
     requires
-        spared(h, a, q),
-        wires_kept(h, a),
+        spared(a, q),
+        wires_kept(a),
         transmit_step(q, now, q2, Some(path), ev_data(h[at])),
     ensures
         ({
             let ps = last_dgram(q2).packets;
             let b = a.push(Act::Sent { at, ps, gens: gens_from(q, now, ps) });
-            spared(h, b, q2) && wires_kept(h, b)
+            spared(b, q2) && wires_kept(b)
         }),
 {
     let ps = last_dgram(q2).packets;
@@ -109,18 +113,22 @@ proof fn lemma_one_spared(h: Seq<Ev>, a: Seq<Act>, at: int, q: SpecQuicServer, n
         reveal(transmit_step);
         reveal(tx_sealed);
     }
+    assert(ev_data(h[at]).len() == packets_len(ps)) by {
+        reveal(transmit_step);
+        reveal(tx_sealed);
+    }
     assert(b.drop_last() =~= a && b.last() == x);
     assert(forall|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).kind is OneRtt ==> gens[j] == gen_now(v.kp, PacketKind::OneRtt));
-    assert(wire_room(h, a, at, ps, gens)) by {
+    assert(wire_room(a, ps, gens)) by {
         reveal(spared);
-        assert forall|j: int| ev_data(h[at]).len() == packets_len(ps) && 0 <= j < ps.len() && (#[trigger] ps[j]).kind is OneRtt implies wired(h, a, gens[j])
+        assert forall|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).kind is OneRtt implies sealed(a, PacketKind::OneRtt, gens[j])
             < conf_limit() by {
             assert(has_one_rtt(ps));
         }
     }
-    assert(wires_kept(h, b)) by {
+    assert(wires_kept(b)) by {
         reveal(wires_kept);
-        assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Sent { at, ps, gens } ==> wire_room(h, b.take(i), at, ps, gens)) by {
+        assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Sent { ps, gens, .. } ==> wire_room(b.take(i), ps, gens)) by {
             if i < a.len() {
                 assert(b[i] == a[i] && b.take(i) =~= a.take(i));
             } else {
@@ -129,8 +137,8 @@ proof fn lemma_one_spared(h: Seq<Ev>, a: Seq<Act>, at: int, q: SpecQuicServer, n
         }
     }
     let g0 = gen_now(v.kp, PacketKind::OneRtt);
-    assert forall|g: nat| #[trigger] wired(h, b, g) == wired(h, a, g) + (if wires(h, at, ps, gens, g) { 1nat } else { 0 }) by {}
-    assert(forall|g: nat| #[trigger] wires(h, at, ps, gens, g) ==> g == g0 && has_one_rtt(ps) && ev_data(h[at]).len() == packets_len(ps));
+    assert forall|g: nat| #[trigger] sealed(b, PacketKind::OneRtt, g) == sealed(a, PacketKind::OneRtt, g) + (if under(ps, gens, g) { 1nat } else { 0 }) by {}
+    assert(forall|g: nat| #[trigger] under(ps, gens, g) ==> g == g0 && has_one_rtt(ps));
     reveal(spared);
     reveal(worn_on);
 }
@@ -254,13 +262,13 @@ proof fn lemma_chain_spared(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, ne
         sent_ok(old, c, now, new),
         old.hist.is_prefix_of(new.hist),
         new.hist.is_prefix_of(h),
-        spared(h, a, old.slots[c].q),
-        wires_kept(h, a),
+        spared(a, old.slots[c].q),
+        wires_kept(a),
         xs == sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len(), unit_gens(old, c, now, new)),
         0 <= m <= new.hist.len() - old.hist.len(),
     ensures
-        spared(h, a + xs.take(m), chain_of(old, c, now, new).0[m]),
-        wires_kept(h, a + xs.take(m)),
+        spared(a + xs.take(m), chain_of(old, c, now, new).0[m]),
+        wires_kept(a + xs.take(m)),
     decreases m,
 {
     let (chain, paths) = chain_of(old, c, now, new);
@@ -299,12 +307,12 @@ proof fn lemma_sent_spared(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new
         sent_ok(old, c, now, new),
         old.hist.is_prefix_of(new.hist),
         new.hist.is_prefix_of(h),
-        spared(h, a, old.slots[c].q),
-        wires_kept(h, a),
+        spared(a, old.slots[c].q),
+        wires_kept(a),
         xs == sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len(), unit_gens(old, c, now, new)),
     ensures
-        spared(h, a + xs, new.slots[c].q),
-        wires_kept(h, a + xs),
+        spared(a + xs, new.slots[c].q),
+        wires_kept(a + xs),
 {
     let k = new.hist.len() - old.hist.len();
     lemma_chain_spared(h, old, c, now, new, a, xs, k);
@@ -324,9 +332,9 @@ proof fn lemma_sent_spared(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new
 
 /// The lives at the view `s`.
 #[verifier::opaque]
-pub open spec fn spared_at(h: Seq<Ev>, s: SpecServer, w: World) -> bool {
-    &&& forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> spared(h, w.ls[w.who[c]].acts, s.slots[c].q)
-    &&& forall|j: int| 0 <= j < w.ls.len() ==> wires_kept(h, (#[trigger] w.ls[j]).acts)
+pub open spec fn spared_at(s: SpecServer, w: World) -> bool {
+    &&& forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> spared(w.ls[w.who[c]].acts, s.slots[c].q)
+    &&& forall|j: int| 0 <= j < w.ls.len() ==> wires_kept((#[trigger] w.ls[j]).acts)
 }
 
 /// Acts that send nothing move no tally.
@@ -334,10 +342,10 @@ pub open spec fn spared_at(h: Seq<Ev>, s: SpecServer, w: World) -> bool {
 proof fn lemma_unsent_wired(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         unsent(a, b),
-        wires_kept(h, a),
+        wires_kept(a),
     ensures
-        wires_kept(h, b),
-        forall|g: nat| #[trigger] wired(h, b, g) == wired(h, a, g),
+        wires_kept(b),
+        forall|g: nat| #[trigger] sealed(b, PacketKind::OneRtt, g) == sealed(a, PacketKind::OneRtt, g),
     decreases b.len(),
 {
     if b.len() == a.len() {
@@ -351,8 +359,8 @@ proof fn lemma_unsent_wired(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
         lemma_unsent_wired(h, a, p);
         assert(!(b[b.len() - 1] is Sent));
         lemma_kept_push(h, b);
-        assert forall|g: nat| #[trigger] wired(h, b, g) == wired(h, a, g) by {
-            assert(wired(h, p, g) == wired(h, a, g));
+        assert forall|g: nat| #[trigger] sealed(b, PacketKind::OneRtt, g) == sealed(a, PacketKind::OneRtt, g) by {
+            assert(sealed(p, PacketKind::OneRtt, g) == sealed(a, PacketKind::OneRtt, g));
         }
     }
 }
@@ -362,14 +370,14 @@ proof fn lemma_unsent_wired(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 proof fn lemma_kept_push(h: Seq<Ev>, b: Seq<Act>)
     requires
         b.len() > 0 && !(b[b.len() - 1] is Sent),
-        wires_kept(h, b.drop_last()),
+        wires_kept(b.drop_last()),
     ensures
-        wires_kept(h, b),
+        wires_kept(b),
 {
     hide(wire_room);
     reveal(wires_kept);
     let p = b.drop_last();
-    assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Sent { at, ps, gens } ==> wire_room(h, b.take(i), at, ps, gens)) by {
+    assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Sent { ps, gens, .. } ==> wire_room(b.take(i), ps, gens)) by {
         if i < p.len() {
             assert(b[i] == p[i] && b.take(i) =~= p.take(i));
         }
@@ -380,8 +388,8 @@ proof fn lemma_none_wired(h: Seq<Ev>, q: SpecQuicServer)
     requires
         kept_of(q),
     ensures
-        spared(h, Seq::empty(), q),
-        wires_kept(h, Seq::empty()),
+        spared(Seq::empty(), q),
+        wires_kept(Seq::empty()),
 {
     reveal(spared);
     reveal(wires_kept);
@@ -393,23 +401,23 @@ proof fn lemma_quiet_spared(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServe
     requires
         unit_at(h, old, u, new, w, w2),
         !(u is Transmit),
-        spared_at(h, old, w),
+        spared_at(old, w),
     ensures
-        spared_at(h, new, w2),
+        spared_at(new, w2),
 {
     assert(unit_ok(old, u, new) && unit_turn(old, u) && world_ok(old, w) && world_ok(new, w2) && who_kept(w, w2)) by {
         reveal(unit_at);
     }
     reveal(spared_at);
-    assert forall|j: int| 0 <= j < w2.ls.len() implies wires_kept(h, (#[trigger] w2.ls[j]).acts) by {
+    assert forall|j: int| 0 <= j < w2.ls.len() implies wires_kept((#[trigger] w2.ls[j]).acts) by {
         let a = if j < w.ls.len() { w.ls[j].acts } else { Seq::empty() };
         lemma_unit_grew(h, old, u, new, w, w2, j);
-        assert(wires_kept(h, a)) by {
+        assert(wires_kept(a)) by {
             reveal(wires_kept);
         }
         lemma_unsent_wired(h, a, w2.ls[j].acts);
     }
-    assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies spared(h, w2.ls[w2.who[c]].acts, new.slots[c].q) by {
+    assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies spared(w2.ls[w2.who[c]].acts, new.slots[c].q) by {
         lemma_who_spared(h, old, u, new, w, w2, c);
     }
 }
@@ -419,10 +427,10 @@ proof fn lemma_who_spared(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     requires
         unit_at(h, old, u, new, w, w2),
         !(u is Transmit),
-        spared_at(h, old, w),
+        spared_at(old, w),
         w2.who.contains_key(c),
     ensures
-        spared(h, w2.ls[w2.who[c]].acts, new.slots[c].q),
+        spared(w2.ls[w2.who[c]].acts, new.slots[c].q),
 {
     assert(unit_ok(old, u, new) && unit_turn(old, u) && world_ok(old, w) && world_ok(new, w2) && who_kept(w, w2)) by {
         reveal(unit_at);
@@ -455,9 +463,9 @@ proof fn lemma_loud_spared(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new
         acts_sent(old, c, now, new, w, v),
         old.hist.is_prefix_of(new.hist),
         new.hist.is_prefix_of(h),
-        spared_at(h, old, w),
+        spared_at(old, w),
     ensures
-        spared_at(h, new, v),
+        spared_at(new, v),
 {
     reveal(acts_sent);
     reveal(spared_at);
@@ -465,7 +473,7 @@ proof fn lemma_loud_spared(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new
     let n = old.hist.len() as int;
     let xs = sent_acts(n, old.slots[c].q, new.slots[c].q, new.hist.len() - n, unit_gens(old, c, now, new));
     lemma_sent_spared(h, old, c, now, new, w.ls[j].acts, xs);
-    assert forall|e: ConnId| #[trigger] v.who.contains_key(e) implies spared(h, v.ls[v.who[e]].acts, new.slots[e].q) by {
+    assert forall|e: ConnId| #[trigger] v.who.contains_key(e) implies spared(v.ls[v.who[e]].acts, new.slots[e].q) by {
         if e != c {
             assert(w.who.contains_key(e));
             assert(old.slots.dom().contains(e));
@@ -481,7 +489,7 @@ pub proof fn lemma_worn_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
     ensures
-        spared_at(h, run[k], led_of(run, units, k).0),
+        spared_at(run[k], led_of(run, units, k).0),
     decreases k,
 {
     hide(server_ok_run);
@@ -505,10 +513,10 @@ proof fn lemma_worn_sent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
         units[i] is Transmit,
-        spared_at(h, run[i], led_of(run, units, i).0),
+        spared_at(run[i], led_of(run, units, i).0),
         unit_at(h, run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0),
     ensures
-        spared_at(h, run[i + 1], led_of(run, units, i + 1).0),
+        spared_at(run[i + 1], led_of(run, units, i + 1).0),
 {
     hide(server_ok_run);
     let r = led_of(run, units, i);

@@ -180,7 +180,6 @@ proof fn lemma_blind_credit(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 
 pub proof fn lemma_blind_sealing(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, g: nat)
     ensures
-        wired(h, strip(a), g) == wired(h, a, g),
         pkts(h, strip(a)) == pkts(h, a),
         sealed(strip(a), k, g) == sealed(a, k, g),
     decreases a.len(),
@@ -202,16 +201,15 @@ proof fn lemma_blind_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     ensures
         room_kept(h, m),
 {
-    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, ps, gens } ==> room_for(h, m.acts.take(i), at, ps, gens)) by {
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, ps, gens } ==> room_for(h, m.acts.take(i), ps, gens)) by {
         if let Act::Sent { at, ps, gens } = m.acts[i] {
             let n = lemma_same_at(h, cfg, l, m, i);
             let (a, b) = (l.acts.take(n), m.acts.take(i));
             assert(l.acts[n] == m.acts[i]);
-            assert(room_for(h, a, at, ps, gens));
+            assert(room_for(h, a, ps, gens));
             lemma_blind_sealing(h, a, PacketKind::OneRtt, 0);
             lemma_blind_sealing(h, b, PacketKind::OneRtt, 0);
-            assert forall|j: int| 0 <= j < ps.len() implies sealed(b, (#[trigger] ps[j]).kind, gens[j]) == sealed(a, ps[j].kind, gens[j])
-                && wired(h, b, gens[j]) == wired(h, a, gens[j]) by {
+            assert forall|j: int| 0 <= j < ps.len() implies sealed(b, (#[trigger] ps[j]).kind, gens[j]) == sealed(a, ps[j].kind, gens[j]) by {
                 lemma_blind_sealing(h, a, ps[j].kind, gens[j]);
                 lemma_blind_sealing(h, b, ps[j].kind, gens[j]);
             }

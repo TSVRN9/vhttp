@@ -499,7 +499,7 @@ proof fn lemma_lift_numbers(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     reveal(lives_are);
     crate::numbers::lemma_numbers_rise(h, ls[j]);
     crate::worn::lemma_worn_upto(h, cfg, run, units, units.len() as int);
-    assert(crate::worn::wires_kept(h, ls[j].acts)) by {
+    assert(crate::worn::wires_kept(ls[j].acts)) by {
         reveal(crate::worn::spared_at);
     }
     crate::numbers::lemma_room_kept(h, ls[j]);

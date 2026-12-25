@@ -7,7 +7,7 @@ Goes on from [cl-recov](cl-recov.md). Rows B6, B7, B8, D4 and D5 of [the master 
 | B6 the address a Handshake packet validates | settled by reading, below |
 | B6 over the lives | done: `amp_kept` in `accounts_proved` (`master/limits.rs`, `attributed.rs`, `critic/amp.rs`; docs/rca/2026-12-24-amp-count-refused.md), of the lives with recovery's acts too (`blind.rs`) |
 | B7, B8: `Acked`, `Counted`, `Lost`, `Persist` | open: pieces 1 to 3 of 4 done, below |
-| D4 | `room_kept`: no key seals past its limit, no 1-RTT packet goes when no number is left. Of a 1-RTT key it counts the datagrams that are as long as their packets (`wired`), which every one is (`wired_ok`). `dgrams_unspent` (cl-r9): nothing at all goes once such a key still in use or the 1-RTT numbers are spent. Open: the arm on four-byte numbers (below; row cl-spent-ack) |
+| D4 | `room_kept`: no key seals past its limit, no 1-RTT packet goes when no number is left. `dgrams_unspent` (cl-r9): nothing at all goes once such a key still in use or the 1-RTT numbers are spent. Open: the arm on four-byte numbers (below; row cl-spent-ack) |
 | D5 | done (cl-r9): `acts_reset` in `accounts_proved`, below; corners in row cl-reset-corners |
 
 ## B6: the address question
