@@ -130,6 +130,7 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
   though its own path was usable, and `unneeded` excused every request after a stop, also those below the GOAWAY. For each new arm write the breach nearest to the lawful history, not the old breach alone.
 - **An `exists` over a place in the acts carries over to the lives with recovery's acts by `blind_rest::lemma_cut`**; the places need not be equal. A new conjunct of `accounts_proved` needs a lemma in blind_rest.rs.
 
+<<<<<<< HEAD
 ## From cl-r9
 - **Look for a predicate that already travels the whole call chain** (`cids_kept`, `taken_same`, `unbroken`) and that takes the arguments you need: put the conjunct there. `refused_said` in quictls' `taken_same` cost a
   handful of `conn_close_kept` premises; a relation of its own would have gone through every op. Before you add an invariant, grep for it in the ones there (`told_upto`).
@@ -141,3 +142,10 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **A code that a statement asks for "after a violation" counts only what was processed.** A packet is one act, and the server stops at the frame it closes for (`frame_closed`): a clause that reads the whole packet refuses a lawful close.
 - **A clause that a proof carries exactly may be dropped by the statement only**: before a row is called hard, read what the last lemma has in hand.
 - A run induction can carry two per-datagram facts for the price of one: bundle them (`early_told`, `worn_told`).
+=======
+**A liveness bound that leaves out bad steps one by one needs a server that loses one step for each.** `master::moves` drops each unlucky turn from its count; the rotation went on after such a turn, so each cost a round, and the clause was
+false of the code while `no_wait_over` (which priced a round) was true. Compare the price in the run's bound with the clause's exclusion before the lift. A bound on extra steps relative to the turns (`few_asides`) does not help either, since the
+left-out turns count in it: use one over the whole run (`asides_few`).
+
+**`asleep_ok` at a real sleep is not enough for a bound under load.** A loaded server never sleeps. State it at every clock read, with what the queue and a due timer have in hand left out by kind (`moves::lives_asleep`, `keeps`).
+>>>>>>> origin/phase-srv-int

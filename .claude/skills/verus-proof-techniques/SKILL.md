@@ -406,6 +406,13 @@ out again: textgate refuses it); the step between two points is what the stretch
 definitions hidden (`x_turn`, `m_timer`, `units_inv`, `turn_events_ok`, ..) 61% to 63% on all five. One group alone made it worse (145%), so
 measure each on seeds 0, 2 and 4. In `part_work` every such hide ran out.
 
+**Bundle what an exec fn only hands from its callee to its last lemma.** `shell::server::halves` stood at 98% to 108%; more `hide`s, one closing lemma and asserting the callee's requires one by one all made it worse (up to 130%). To find
+where the cost is, cut the body with a temporary `assume(false)` (on a kept copy of the file) before and after each call: here it was all in assuming the second call's ensures. Six ensures of each callee went into one opaque spec fn
+(`half_one`, `half_two`), revealed only in the callee and in the closing lemma: 38%. The same move on `second_half`'s own callee did nothing: measure each.
+
+**A matching loop between two clauses of one relation.** `forall|k| p(ts[k], #[trigger] at[k])` beside `forall|k| q(at[k], at[k + 1], #[trigger] ts[k])` runs for ever: each term makes the other's trigger, one step on. Give both the same
+trigger (`ts[k]`): `fair::lemma_woven_longer` went from out of budget to 5%.
+
 **`hide`: measure, do not guess.** A `hide` of a spec that the body only passes on (a callee's ensures that is a lemma's requires) can halve a fn: `QuicServerG::refeed` 87% to 55% with `hide(qs_ensures_feed)`. Two more beside it
 (`h3s_step_refeed_kp`, `kp_step`) ran it out. So try each alone, then sets, with a script that puts the line in, runs dev.sh and reads the figure. In a critic lemma over `sent_allowed` or `act_ok`, five `hide`s ran out (150%) and none
 at all passed under 5%. What did help there: `hide` of a spec needed only as an atom (`discarded`: 90% to 42%).
@@ -442,12 +449,16 @@ return may leave a copy. Cut where the secret stays with one owner. A lone `hide
     try after that measures nothing (move 39). `shell::critic::alert::lemma_sent_parts`: `sent_allowed` was read up to a page's end, five clauses short, and
     all of ten tries with other hides ended at 150%. With the facts back: 77% as it was, 39% with the witness in place of an `exists`, 12% with `hide(wire)` too (all in
     dev); a second hide put it over again. What named `wire` was the profile (move 15): thousands of `crypto!aes` instantiations in a lemma about frames.
+<<<<<<< HEAD
 **From cl-r9 (dev, seed 0).** A big witness passed in as a parameter and not returned with its ensures: 124% to 41%. A lemma over a huge step relation: one lemma that opens it and gives a flat predicate, a second that does the
 arithmetic. A lemma that names `rx_of_kp(..)` ran out until it was stated over an abstract `rx: SpecRx`. Two `forall`-made closed predicates are equal only with the triggers of both. A `forall` with two parts triggered on
 `w.ls[j].acts[i]` did not match; one `forall` per named spec fn did. `Map::submap_of` may not fire by itself (`lives::lemma_sub`). In an exec fn, a getter pair with its proof in a small fn of its own turned a hang into 67%.
 **`dev.sh` does not compile the modules it is not given.** Two pushed commits were red though every module in them was green: callers of a changed signature (`closing_read.rs`), and a new `pub spec fn` in `master` whose name a glob import of
 another crate already had (E0659, `closed_for`). Before a push: grep the name in all crates (`grep -rnE 'fn NAME\b' crates`) and all callers, and run `cargo check` or `scripts/quick.sh` of the crate and of the ones above it. A `use` that names a
 proof fn fails in the plain `cargo check` too (it is erased): glob the module.
+=======
+
+>>>>>>> origin/phase-srv-int
 ## From cl-r8
 - **Out of rlimit at a call: first ask whether each premise is there.** `H3ServerG::cancel` went from 3.0M to over 12M with a lemma call that asked for a fact true only with an exemption (`h3s_tx_all` at `None`) and
   one nobody had yet (`conn_peer_inv` at the entry). dev.sh prints ✘ beside the premise that fails; when it prints none, assert the premises one by one. A lemma that asks for a whole step relation where it reads one
@@ -459,6 +470,7 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **A new conjunct of a step relation (`observe_ok`) breaks the critics that build such a step**, in files no diff names (`critic::silent`): dev.sh on the
   changed modules was green, the whole shell run red. The history they build may be one the clause now rightly refuses: then narrow the history and its row, not the clause.
 - **`forall` with an exemption: two facts, two `forall`s.** One quantifier with triggers for both the exempt stream and the others found neither; a twin for each (`h3s_quits::ends_kept`) passes.
+<<<<<<< HEAD
 ## From cl-peak
 - **A premise about a type's size can be asked at run time.** vstd specifies `core::mem::size_of`: its answer is the spec `size_of`. An exec `sizes_ok() -> r` with `r ==> sized()`, called once before
   boot, makes `sized()` a fact where a theorem had it as a hypothesis (`loader::load::boot_mem::sizes_ok`, `Units::lays`). It folds to a constant.
@@ -474,3 +486,5 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **A `return` inside a loop does not know that the ghost copy made before the loop is `old(x)`**: put `l0 == old(x)@` in the invariant when the ensures of the early exit needs it.
 - **What a text gate cannot see, ask of the MIR.** `ctmir` decodes the shipped build's dumps; a pass over them is one spec (`marks`, closed under calls), a fixpoint that is checked and not trusted, and a pin file compared both ways
   (`ctmir::asks`). Write the prototype in Python over `target/ct/out/shipped/mir-*.json` first: it settles the rules in an hour and is a second opinion on the result.
+=======
+>>>>>>> origin/phase-srv-int

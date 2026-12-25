@@ -72,7 +72,7 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
 
 ## Decisions (step 5)
 
-- **One count, and bad draws priced, not excluded.** In any stretch of `204 * (b + 1)` turns, `b` of them with a bad draw, a connection
+- **One count, and bad draws priced, not excluded.** In any stretch of `204 + b` turns (`204 * (b + 1)` before cl-moves), `b` of them with a bad draw, a connection
   queued at its start is pumped, no timer of its stays due, and the socket is asked, whatever the other connections do. The three
   bounds of `fair` have each their own exclusion; a server under load for days will meet one, and an exclusion says nothing after it.
 - **A bad draw is read off the history** (`waits::bad_draw`): the bytes of the turn's `Rand` event gave no fresh connection IDs, or the
@@ -85,7 +85,7 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
 - For that the shell's calls after a unit run in another order: `retire` first, then the CID poll. Discarding the Initial keys gives up the
   original DCID; polled before, that update stayed in the log and cost the closed slot one more visit.
 - The bound is in turns. What a turn costs is `x_turn` (rule 7), so in work a window of 204 turns is at most `204 * X_TURN`, or `409 * X_TURN`
-  while the server stops (`few_asides`); each bad draw adds a round. In time it is nothing: `Io` promises no speed.
+  while the server stops (`few_asides`); each bad draw adds a turn. In time it is nothing: `Io` promises no speed.
 - **Asides are bounded by the turns** (`waits::few_asides`): `crate::run` makes a turn between any two (`fair::asides_apart`), so any
   stretch of the run is at most `2 * turns + 1` steps; a turn and a `part` cost at most `X_TURN` each, `stop`, once in a run,
   has no cost bound of its own.

@@ -264,6 +264,20 @@ proof fn lemma_twin_unlucky(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, at: int)
     }
 }
 
+/// The same, of two lists that say the same but for loss recovery's acts.
+pub proof fn lemma_same_unlucky(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, at: int)
+    requires
+        same_lives(ls, ms),
+        forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
+        forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]),
+        unlucky(h, ls, at),
+    ensures
+        unlucky(h, ms, at),
+{
+    lemma_twins(h, ls, ms);
+    lemma_twin_unlucky(h, ls, ms, at);
+}
+
 /// So the client was met beside the others.
 #[verifier::spinoff_prover]
 proof fn lemma_twin_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)

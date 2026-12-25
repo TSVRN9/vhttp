@@ -146,6 +146,8 @@ pub mod id_table;
 pub mod answers;
 pub mod begun;
 pub mod unlucky;
+pub mod turn_lives;
+pub mod moves;
 pub mod master_proof;
 pub mod peak;
 pub mod phases;
@@ -307,6 +309,16 @@ pub enum Phase {
     End { c: u64 },
 }
 
+/// The stop's steps on the server so far (`fair::asides`): the stop itself and one on each slot, twice.
+pub open spec fn phase_asides(p: Phase) -> nat {
+    match p {
+        Phase::Serve => 0,
+        Phase::Tell { c, .. } => 1 + c as nat,
+        Phase::Drain { .. } => 1 + MAX_CONNS as nat,
+        Phase::End { c } => 1 + MAX_CONNS as nat + c as nat,
+    }
+}
+
 /// What the phase says of the server.
 pub open spec fn phase_ok(s: theorem::SpecServer, p: Phase) -> bool {
     match p {
@@ -391,6 +403,10 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
         dropped::ended_dropped(r.sched()),
         fair::socket_asked(r.sched()),
         fair::asides_apart(s0.sched().ts) ==> fair::asides_apart(r.sched().ts),
+        fair::asides(s0.sched().ts) == 0 ==> fair::asides_few(r.sched().ts),
+        // its schedule is the one of its account
+        fair::woven(r.sched(), r.story().run, r.story().units),
+        story::accounted_by(r.hist(), r.cfg_spec(), r.story()),
 {
     let mut s = s0;
     let mut p = Phase::Serve;
@@ -402,6 +418,7 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
             s.cfg_spec() == s0.cfg_spec(),
             server::carried(s0, *old(io)) ==> server::carried(s, *io),
             fair::asides_apart(s0.sched().ts) ==> fair::asides_apart(s.sched().ts),
+            fair::asides(s.sched().ts) <= fair::asides(s0.sched().ts) + phase_asides(p),
     {
         let ghost v0 = s.view();
         let ghost r0 = s.sched();
@@ -409,6 +426,7 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
         let ghost r1 = s.sched();
         proof {
             lemma_phase_kept(v0, s.view(), p);
+            fair::lemma_asides_push(r0, r1, units::timer_due(v0, s.now_spec()));
             if fair::asides_apart(s0.sched().ts) {
                 lemma_turn_apart(r0, r1, units::timer_due(v0, s.now_spec()));
             }
@@ -423,6 +441,9 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
                     now
                 };
                 s = server::Server::stop(s);
+                proof {
+                    fair::lemma_asides_push(r1, s.sched(), false);
+                }
                 io.wake_by(0);
                 Phase::Tell { c: 0, until }
             } else {
@@ -432,15 +453,18 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
                 s = server::Server::part(s, c, false, io);
                 proof {
                     lemma_phase_part(v1, s.view(), c, until, false);
+                    fair::lemma_asides_push(r1, s.sched(), false);
                 }
                 Phase::Tell { c: c + 1, until }
             } else if s.is_empty() {
+                s.one_run();
                 return s;
             } else {
                 io.wake_by(until);
                 Phase::Drain { until }
             },
             Phase::Drain { until } => if s.is_empty() {
+                s.one_run();
                 return s;
             } else if s.now() >= until {
                 io.wake_by(0);
@@ -452,9 +476,11 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
                 s = server::Server::part(s, c, true, io);
                 proof {
                     lemma_phase_part(v1, s.view(), c, 0, true);
+                    fair::lemma_asides_push(r1, s.sched(), false);
                 }
                 Phase::End { c: c + 1 }
             } else {
+                s.one_run();
                 return s;
             },
         };
