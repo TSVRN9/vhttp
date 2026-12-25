@@ -887,6 +887,18 @@ pub trait ConnApi: Sized {
             r == self.view().v_stream_backlog(),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
+
+    /// How many more bytes `stream_write` accepts on stream `id`: a lookup and a read, so that the caller can ask it of
+    /// every stream it has bytes for in one call.
+    fn stream_room(&self, id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf(),
+            old(b).n() >= c_conn_room(),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r as int == self.view().v_send_room_spec(id),
+            old(b).n() - final(b).n() <= c_conn_room(),
+    ;
 }
 
 /// The packet the `accept` witness starts from: a client Initial with an 8-byte DCID, no SCID, no frames.

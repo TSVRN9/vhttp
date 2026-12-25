@@ -289,15 +289,16 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 }
 
-/// C34: a held-head operation and two connection getters fit one glue call.
+/// C34: a held-head operation, three connection getters and a look at each held write's stream fit one glue call.
 pub proof fn lemma_held_le_glue(n: nat)
     ensures
-        c_held_op() + 2 * x_conn(0) <= x_h3s_call(n),
+        c_held_op() + 3 * x_conn(0) + H3S_PENDING_CAP * (c_conn_room() + 1) <= x_h3s_call(n),
         c_held_op() <= 0x2000,
 {
     lemma_conn_cost_values();
     lemma_h3s_cost_values();
     lemma_held_values();
+    assert(H3S_PENDING_CAP as nat * (c_conn_room() + 1) == 426_088) by (compute);
 }
 
 /// A connection call's bound fits the glue's: `x_conn(d)` at most `x_h3s_bytes(d, n)` (and `x_conn(0)` at most
@@ -736,7 +737,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
-            r == (crate::api::conn::conn_has_backlog(self.view().conn) || h3s_req_due(self.view())),
+            r == (crate::api::conn::conn_has_backlog(self.view().conn) || h3s_req_due(self.view()) || h3s_flush_due(self.view())),
     {
         proof {
             lemma_conn_le_glue(0, self.mem_len());
@@ -745,7 +746,78 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         if self.conn.has_backlog(Tracked(b)) {
             return true;
         }
-        self.next_request(Tracked(b)).is_some()
+        self.next_request(Tracked(b)).is_some() || self.flush_due(Tracked(b))
+    }
+
+    /// Whether `flush` would move bytes on to the connection, or a FIN (`h3s_flush_due`).
+    pub fn flush_due(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0) + H3S_PENDING_CAP * (c_conn_room() + 1),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= x_conn(0) + H3S_PENDING_CAP * (c_conn_room() + 1),
+            r == h3s_flush_due(self.view()),
+    {
+        proof {
+            reveal(h3s_flush_due);
+            self.conn.lemma_wf();
+        }
+        if self.pend.len == 0 {
+            return false;
+        }
+        let ph = self.conn.phase(Tracked(b));
+        if !matches!(ph, Phase::Open) {
+            return false;
+        }
+        let n = self.pend.len;
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                self.wf(),
+                n == self.pend.view().len(),
+                n <= H3S_PENDING_CAP,
+                i <= n,
+                self.view().conn.v_phase_spec() is Open,
+                forall|j: int| 0 <= j < i ==> !entry_goes(self.view().conn, #[trigger] self.view().pending[j]),
+                b.asked() <= old(b).asked(),
+                b.n() >= (H3S_PENDING_CAP - i) * (c_conn_room() + 1),
+                old(b).n() - b.n() <= x_conn(0) + i * (c_conn_room() + 1),
+            decreases n - i,
+        {
+            proof {
+                assert((H3S_PENDING_CAP - i) * (c_conn_room() + 1) == (H3S_PENDING_CAP - (i + 1)) * (c_conn_room() + 1) + c_conn_room() + 1)
+                    by (nonlinear_arith);
+                assert((i + 1) * (c_conn_room() + 1) == i * (c_conn_room() + 1) + c_conn_room() + 1) by (nonlinear_arith);
+                assert((H3S_PENDING_CAP - (i + 1)) * (c_conn_room() + 1) >= 0) by (nonlinear_arith)
+                    requires
+                        i < H3S_PENDING_CAP,
+                ;
+            }
+            tick(Tracked(b), 1);
+            let e = self.pend.at(i);
+            let ghost pe = self.view().pending[i as int];
+            assert(pe.id == e.id && pe.off == e.off && pe.data.len() == e.data@.len());
+            if e.off == e.data.len() || self.conn.stream_room(e.id, Tracked(b)) > 0 {
+                proof {
+                    reveal(h3s_flush_due);
+                    assert(entry_goes(self.view().conn, pe));
+                    assert(i * (c_conn_room() + 1) + c_conn_room() + 1 <= H3S_PENDING_CAP * (c_conn_room() + 1)) by (nonlinear_arith)
+                        requires
+                            i < H3S_PENDING_CAP,
+                    ;
+                }
+                return true;
+            }
+            i += 1;
+        }
+        proof {
+            assert(n * (c_conn_room() + 1) <= H3S_PENDING_CAP * (c_conn_room() + 1)) by (nonlinear_arith)
+                requires
+                    n <= H3S_PENDING_CAP,
+            ;
+        }
+        false
     }
 
     /// C34 (ruling COORD-R6): the held request of least stream ID, when one is due (`h3s_req_due`).

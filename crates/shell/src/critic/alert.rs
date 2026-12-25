@@ -1064,6 +1064,30 @@ proof fn lemma_alert_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch
     }
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_step_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        a.len() > 0,
+        !(a.last() is Gone),
+        x matches Act::Tls { level, data, rand } && tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
+    ensures
+        act_fine(h, cfg, l, a, x),
+{
+    reveal(act_fine);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_step_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        a.len() > 0,
+        !(a.last() is Gone),
+        x matches Act::Sent { at, ps, gens } && sent_allowed(h, cfg, l, a, at, ps, gens) && ending(h, cfg, l, a),
+    ensures
+        act_fine(h, cfg, l, a, x),
+{
+    reveal(act_fine);
+}
+
 pub proof fn lemma_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
         a.len() > 0,
@@ -1074,7 +1098,11 @@ pub proof fn lemma_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
     ensures
         act_fine(h, cfg, l, a, x),
 {
-    reveal(act_fine);
+    if x is Tls {
+        lemma_step_tls(h, cfg, l, a, x);
+    } else {
+        lemma_step_sent(h, cfg, l, a, x);
+    }
 }
 
 proof fn lemma_alert_ticks(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,

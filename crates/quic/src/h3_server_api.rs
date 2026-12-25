@@ -241,6 +241,20 @@ pub open spec fn h3s_req_due(v: SpecH3Server) -> bool {
     &&& v.held.dom().len() > 0
 }
 
+/// Response bytes the glue holds can go on to the connection now: it is open, and the send queue of a stream they are for
+/// has room, or only the end of the stream is left. One call moves at most `B_PUMP` bytes (`flush`), so it can leave such
+/// bytes behind, and no datagram need come to move them.
+#[verifier::opaque]
+pub open spec fn h3s_flush_due(v: SpecH3Server) -> bool {
+    &&& v.conn.v_phase_spec() is Open
+    &&& exists|i: int| 0 <= i < v.pending.len() && entry_goes(v.conn, #[trigger] v.pending[i])
+}
+
+/// The connection takes something of `e`.
+pub open spec fn entry_goes(c: SpecConn, e: SpecPending) -> bool {
+    c.v_send_room_spec(e.id) > 0 || e.off == e.data.len()
+}
+
 /// The order the application answers in: a request is due (so no earlier output waits: `send_response` won't be
 /// `Busy`), and `id` is the least held stream ID. While output waits no request is next, so none is answered past the
 /// one that waits; `send_response` refused `Busy` keeps every held head (`h3s_step_send_response`).
@@ -965,7 +979,8 @@ pub trait H3ServerApi: Sized {
     ;
 
     /// D13: whether the connection's `backlog_step` has work (`ConnApi::has_backlog`; ruling QSG-G4), or a held
-    /// request is due (`h3s_req_due`, C34: the application takes it with `next_request`).
+    /// request is due (`h3s_req_due`, C34: the application takes it with `next_request`), or bytes held can go on to the
+    /// connection (`h3s_flush_due`: `pump` moves them).
     fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
@@ -973,7 +988,7 @@ pub trait H3ServerApi: Sized {
         ensures
             final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
-            r == (conn_has_backlog(self.view().conn) || h3s_req_due(self.view())),
+            r == (conn_has_backlog(self.view().conn) || h3s_req_due(self.view()) || h3s_flush_due(self.view())),
     ;
 
     /// C34 (ruling COORD-R6): the held request of least stream ID, when one is due (`h3s_req_due`), as quiche's

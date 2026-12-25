@@ -160,3 +160,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-25-frames-taken-at-once.md`: the statement took a packet's ACK frames at once where RFC 9002 A.7 takes them one by one, and refused a lawful probe timeout (C6).
 - `2026-12-24-amp-count-refused.md`: the master theorem's amplification clause left out datagrams that the connection counts, so it refused a lawful server; it now counts all that are attributed to the connection (C12).
 - `2026-12-25-refused-clients.md`: the master theorem refused a server that counts a handshake that ended in an error as one in progress, and let through a run that began asked to stop (C6).
+- `2026-12-25-slept-on-queued-bytes.md`: a bounded step left response bytes in a queue and the caller that decides to sleep was not told, so the server slept on bytes it could send (C9).

@@ -827,6 +827,25 @@ fn response_of_one_mebibyte() {
     assert!(collect(&all, 0, &mut body) && body.len() > n);
 }
 
+/// A response of 8,000 bytes, more than one call moves to the connection: while its stream has room for what is held, the
+/// server says it has work, and that work alone moves it all, with no datagram from the client
+/// (docs/rca/2026-12-25-slept-on-queued-bytes.md).
+#[test]
+fn queued_bytes_are_work() {
+    let (mut s, mut app) = (est_with(big_ptp()), Vec::new());
+    let mut w = work::Meter::default();
+    exchange(&mut w, false, &mut s, 0, vec![stream(0, 0, &get(), true)], &mut app, &mut Vec::new());
+    assert!(s.send_response(0, &resp(&[7; 8000]), &mut app).is_ok());
+    assert!(s.pending_bytes() > 0, "one call moved it all: the test needs a longer body");
+    let mut steps = 0;
+    while H3ServerApi::has_backlog(&s.0, Tracked::assume_new()) && steps < 100 {
+        s.pump(&mut app);
+        steps += 1;
+    }
+    assert!((1..100).contains(&steps), "{steps} steps");
+    assert_eq!(s.pending_bytes(), 0);
+}
+
 /// RFC 9000 §8.2.1: a path validated with challenges below 1200 bytes "MUST" be validated again at 1200. One datagram
 /// answers three such challenges; the first two spend its probe draws, so the active path's own probe starts with the
 /// next packet on it.

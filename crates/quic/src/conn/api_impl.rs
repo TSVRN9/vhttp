@@ -458,6 +458,15 @@ impl ConnApi for Connection {
         proof { lemma_bridge_stream_backlog(); }
         Connection::has_stream_backlog(self)
     }
+
+    fn stream_room(&self, id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: u64) {
+        proof {
+            lemma_bridge_send_room_spec();
+            assert(self.view_spec().v_send_room_spec(id) == self.send_room_spec(id));
+            assert(crate::streams::c_find() + crate::streams::c_swap() <= c_conn_room()) by (compute);
+        }
+        self.stream_room_b(id, Tracked(b))
+    }
 }
 
 /// P4D-PIPE: the key phase's reads (`ConnKpApi`); here because `ConnApi::view` is closed in this module.

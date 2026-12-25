@@ -29,6 +29,23 @@ impl Connection {
         self.streams matches Some(s) ==> (s.tx_part(id) matches Some(p) ==> p.flush_point() == p.all_written().len())
     }
 
+    /// `send_room_spec`: the room `stream_write` has for stream `id`.
+    pub(super) fn stream_room_b(&self, id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf(),
+            old(bud).n() >= c_find() + c_swap(),
+        ensures
+            r as int == self.send_room_spec(id),
+            old(bud).n() - final(bud).n() <= c_find() + c_swap(),
+            final(bud).asked() <= old(bud).asked(),
+    {
+        proof { reveal(parts::wf_streams); }
+        match &self.streams {
+            Some(s) => s.send_room_b(id, Tracked(bud)),
+            None => 0,
+        }
+    }
+
     /// The application stops reading `id` (STOP_SENDING).
     pub fn stream_stop_sending(&mut self, id: u64, code: u64)
         requires
