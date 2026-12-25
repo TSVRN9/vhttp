@@ -991,7 +991,7 @@ proof fn lemma_slot_still(p: SpecQuicServer, q: SpecQuicServer, a: Seq<Act>, b: 
 
 /// A connection that is open after a step was before it.
 #[verifier::spinoff_prover]
-proof fn lemma_open_before(p: SpecQuicServer, q: SpecQuicServer)
+pub proof fn lemma_open_before(p: SpecQuicServer, q: SpecQuicServer)
     requires
         took_logged(p, q),
     ensures

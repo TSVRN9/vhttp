@@ -39,6 +39,23 @@ pub open spec fn heeds(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
     forall|m: Life, x: u64| x % 4 == 0 && wrote_on(l, m) ==> !#[trigger] request_ends(h, m, a, x)
 }
 
+/// What `l` wrote is the start of what `m` did, and that of what `n` did.
+pub proof fn lemma_wrote_trans(l: Life, m: Life, n: Life)
+    requires
+        wrote_on(m, n),
+        l.out.contains_key(3) ==> m.out.contains_key(3) && l.out[3].is_prefix_of(m.out[3]),
+    ensures
+        wrote_on(l, n),
+{
+    if l.out.contains_key(3) {
+        let k = l.out[3].len() as int;
+        assert(n.out[3].take(k) =~= m.out[3].take(k)) by {
+            assert(m.out[3] =~= n.out[3].take(m.out[3].len() as int));
+        }
+        assert(l.out[3] =~= n.out[3].take(k));
+    }
+}
+
 /// It holds of a life that `l` grew to.
 pub proof fn lemma_heeds_grows(h: Seq<Ev>, l: Life, m: Life, a: Seq<Act>)
     requires
@@ -49,14 +66,7 @@ pub proof fn lemma_heeds_grows(h: Seq<Ev>, l: Life, m: Life, a: Seq<Act>)
 {
     reveal(heeds);
     assert forall|n: Life, x: u64| x % 4 == 0 && wrote_on(m, n) implies !#[trigger] request_ends(h, n, a, x) by {
-        if l.out.contains_key(3) {
-            let k = l.out[3].len() as int;
-            assert(n.out[3].take(k) =~= m.out[3].take(k)) by {
-                assert(m.out[3] =~= n.out[3].take(m.out[3].len() as int));
-            }
-            assert(l.out[3] =~= n.out[3].take(k));
-        }
-        assert(wrote_on(l, n));
+        lemma_wrote_trans(l, m, n);
     }
 }
 

@@ -1,6 +1,6 @@
 //! D1 of frames, "never passed over for a milder code" (`master::first_ended`): the frame that a life's connection closed for came before
 //! every other that had to end it. From quic's record of the packets it processed (`conn_lawful`): none before the last broke a MUST, and in
-//! the last none before the frame it closed for. Row mm-close-milder.
+//! the last none before the frame it closed for.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

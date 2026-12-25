@@ -967,6 +967,27 @@ pub open spec fn closes_first(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_first(h, cfg, l, l.acts.take(n), ps))
 }
 
+/// The close with code `c` in a packet of kind `k`, sent after the acts `a`, does not pass over a violation; an APPLICATION_ERROR stands for a
+/// code of HTTP/3's that does not.
+pub open spec fn close_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64) -> bool {
+    ||| not_milder(h, cfg, l, a, app, c)
+    ||| !app && !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] app_known(h, cfg, l, a, y) && not_milder(h, cfg, l, a, true, y)
+}
+
+/// Of each CONNECTION_CLOSE among `ps`.
+pub open spec fn dgram_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
+    forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() ==> (#[trigger] ps[j].frames[i] matches SpecFrame::ConnectionClose {
+        app,
+        error_code,
+        ..
+    } ==> close_timely(h, cfg, l, a, ps[j].kind, app, error_code))
+}
+
+/// Of every datagram of the life.
+pub open spec fn closes_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_timely(h, cfg, l, l.acts.take(n), ps))
+}
+
 /// The bytes that HTTP/3 has read by the acts `a` of a unidirectional stream of the client's are in error: its control stream or a QPACK
 /// stream breaks a rule or ends, is the second of its type, or the stream is a push stream.
 pub open spec fn uni_ends(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {

@@ -323,7 +323,7 @@ pub open spec fn opens_quiet(s: SpecServer, w: World) -> bool {
 
 /// At every view of a run.
 #[verifier::spinoff_prover]
-proof fn lemma_opens_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_opens_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),

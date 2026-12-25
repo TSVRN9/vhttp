@@ -131,7 +131,7 @@ proof fn lemma_left_level(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> 
 
 /// What must end the life is not in a clean record.
 #[verifier::spinoff_prover]
-proof fn lemma_end_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>) -> (e: u64)
+pub proof fn lemma_end_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>) -> (e: u64)
     requires
         norm(raw(h, a)) == norm(y),
         a.len() > 0 ==> first_scid(a) == scid_of(y),

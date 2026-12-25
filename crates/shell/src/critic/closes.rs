@@ -32,7 +32,7 @@ proof fn lemma_ok_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pa
 
 /// What `frame_ok` asks of a CONNECTION_CLOSE.
 #[verifier::spinoff_prover]
-proof fn lemma_frame_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame)
+pub proof fn lemma_frame_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame)
     requires
         f is ConnectionClose,
         frame_ok(h, cfg, l, a, s, k, pn, to, f),

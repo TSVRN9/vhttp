@@ -143,7 +143,30 @@ pub open spec fn goaways_more(g0: Seq<u64>, g1: Seq<u64>) -> bool {
     g0.len() > 0 ==> g1.len() > 0 && g1.last() <= g0.last()
 }
 
+/// What h3 may stop reading the stream for in the events `f`, it may in the events `e` they begin.
+#[verifier::spinoff_prover]
+proof fn lemma_abort_more(f: Seq<SpecStreamEvent>, e: Seq<SpecStreamEvent>, g0: Seq<u64>, g1: Seq<u64>, x: u64, c: u64)
+    requires
+        rfc_h3_abort(why_trace(f, g0, x), x, rx_over(f) && f.last() is Data, c),
+        x % 4 == 0,
+        f.is_prefix_of(e),
+        rx_over(f) ==> e == f,
+        goaways_more(g0, g1),
+    ensures
+        rfc_h3_abort(why_trace(e, g1, x), x, rx_over(e) && e.last() is Data, c),
+{
+    hide(rfc_h3_abort);
+    let t = e.skip(f.len() as int);
+    assert(e =~= f + t);
+    lemma_data_of_add(f, t);
+    assert(data_of(e) =~= data_of(f) + data_of(t));
+    let (t0, t1) = (why_trace(f, g0, x), why_trace(e, g1, x));
+    assert(t0.req[x] == data_of(f) && t1.req[x] == data_of(e));
+    h3::api_spec::h3_stays::lemma_abort_stays(t0, t1, x, rx_over(f) && f.last() is Data, rx_over(e) && e.last() is Data, c);
+}
+
 /// A reason in the events `f` is one in the events `e` they begin.
+#[verifier::spinoff_prover]
 pub proof fn lemma_why_more(f: Seq<SpecStreamEvent>, e: Seq<SpecStreamEvent>, g0: Seq<u64>, g1: Seq<u64>, x: u64, c: u64)
     requires
         reset_why(f, g0, x, c),
@@ -162,17 +185,8 @@ pub proof fn lemma_why_more(f: Seq<SpecStreamEvent>, e: Seq<SpecStreamEvent>, g0
         assert(recv_event_ok(e[f.len() - 1], x, f.len() - 1 == e.len() - 1));
         assert(e =~= f);
     }
-    let (t0, t1) = (why_trace(f, g0, x), why_trace(e, g1, x));
-    assert(t0.req[x] == data_of(f) && t1.req[x] == data_of(e));
-    if rfc_h3_abort(t0, x, rx_over(f) && f.last() is Data, c) {
-        h3::api_spec::h3_stays::lemma_abort_stays(
-            t0,
-            t1,
-            x,
-            rx_over(f) && f.last() is Data,
-            rx_over(e) && e.last() is Data,
-            c,
-        );
+    if x % 4 == 0 && rfc_h3_abort(why_trace(f, g0, x), x, rx_over(f) && f.last() is Data, c) {
+        lemma_abort_more(f, e, g0, g1, x, c);
     }
     h3::req_head::lemma_request_head_stays(data_of(f), data_of(t));
 }

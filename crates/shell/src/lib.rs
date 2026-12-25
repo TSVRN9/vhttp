@@ -180,6 +180,12 @@ pub mod blind_reads;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod first_read;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod timely;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod blind_timely;
 #[cfg(verus_keep_ghost)]
 pub mod rested;
 /// Proof only.

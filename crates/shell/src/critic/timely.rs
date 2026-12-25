@@ -3,6 +3,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]  // a lemma: erased in a plain build
+use crate::critic::closes::lemma_frame_known;
 use crate::master::*;
 use crate::theorem::*;
 use quic::codes::*;
@@ -82,16 +84,129 @@ proof fn lemma_late(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, t
     assert(a.take(a.len() as int) =~= a);
 }
 
-/// The breach: the connection went on after a packet it had to end for, took in another, and closed for a reason that is no violation.
-pub proof fn lemma_milder_later_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, t: int, m: int, c: u64)
+/// The breach: act `i` refused a packet, the server read its clock, took in another, and closed for a reason `c` that is no violation. Such a
+/// server went on with a connection that it had to end.
+pub proof fn lemma_violation_passed_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, i: int, t: int, m: int, j: int, x: int, c: u64)
+    requires
+        0 <= k < ls.len() && 0 <= i < t < m < n < ls[k].acts.len(),
+        ls[k].acts[i] is Refused && ls[k].acts[t] is Tick && ls[k].acts[m] is Opened,
+        ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() && ps[j].kind is OneRtt && (ps[j].frames[x]
+            matches SpecFrame::ConnectionClose { app, error_code, .. } && !app && error_code == c),
+        !broken(h, cfg, ls[k], ls[k].acts.take(n), false, c),
+        !closed_by_them(h, ls[k].acts.take(n)) && closed_by_us(h, ls[k].acts.take(n)) is None,
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    lemma_life_passes(h, cfg, ls[k], n, i, t, m, j, x, c);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_life_passes(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, i: int, t: int, m: int, j: int, x: int, c: u64)
+    requires
+        0 <= i < t < m < n < l.acts.len(),
+        l.acts[i] is Refused && l.acts[t] is Tick && l.acts[m] is Opened,
+        l.acts[n] matches Act::Sent { ps, .. } && 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() && ps[j].kind is OneRtt && (ps[j].frames[x]
+            matches SpecFrame::ConnectionClose { app, error_code, .. } && !app && error_code == c),
+        !broken(h, cfg, l, l.acts.take(n), false, c),
+        !closed_by_them(h, l.acts.take(n)) && closed_by_us(h, l.acts.take(n)) is None,
+    ensures
+        !closes_timely(h, cfg, l),
+{
+    hide(not_milder);
+    let a = l.acts.take(n);
+    assert(a[i] == l.acts[i] && a[t] == l.acts[t] && a[m] == l.acts[m]);
+    lemma_late_milder(h, cfg, l, a, i, t, m, c);
+    if closes_timely(h, cfg, l) {
+        lemma_close_at(h, cfg, l, n, j, x, c);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_late_milder(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, t: int, m: int, c: u64)
     requires
         0 <= i < t < m < a.len(),
         a[i] is Refused && a[t] is Tick && takes_in(a[m]),
         !broken(h, cfg, l, a, false, c) && !closed_by_them(h, a) && closed_by_us(h, a) is None,
     ensures
-        !reason_ok(h, cfg, l, a, false, c),
+        !not_milder(h, cfg, l, a, false, c),
 {
     lemma_late(h, cfg, l, a, i, t, m);
+}
+
+/// What `closes_timely` says of one close in 1-RTT.
+#[verifier::spinoff_prover]
+proof fn lemma_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int, x: int, c: u64)
+    requires
+        closes_timely(h, cfg, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] matches Act::Sent { ps, .. } && 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() && ps[j].kind is OneRtt && (ps[j].frames[x]
+            matches SpecFrame::ConnectionClose { app, error_code, .. } && !app && error_code == c),
+    ensures
+        not_milder(h, cfg, l, l.acts.take(n), false, c),
+{
+    hide(not_milder);
+    let ps = l.acts[n]->Sent_ps;
+    assert(dgram_timely(h, cfg, l, l.acts.take(n), ps));
+    let f = ps[j].frames[x];
+    assert(f is ConnectionClose);
+}
+
+// ---- `closes_timely` is `close_ok`'s ----
+
+#[verifier::spinoff_prover]
+proof fn lemma_ok_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64)
+    requires
+        close_ok(h, cfg, l, a, k, app, c),
+    ensures
+        close_timely(h, cfg, l, a, k, app, c),
+{
+    hide(not_milder);
+    if !app && !reason_ok(h, cfg, l, a, false, c) {
+        let y = choose|y: u64| #[trigger] reason_ok(h, cfg, l, a, true, y);
+        assert(app_known(h, cfg, l, a, y));
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_one_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, i: int)
+    requires
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+        0 <= j < ps.len(),
+        0 <= i < ps[j].frames.len(),
+    ensures
+        ps[j].frames[i] matches SpecFrame::ConnectionClose { app, error_code, .. } ==> close_timely(h, cfg, l, a, ps[j].kind, app, error_code),
+{
+    hide(close_timely);
+    let (now, to) = (ev_now(h[at]), ev_peer(h[at]));
+    assert(packet_allowed(h, cfg, l, a, now, to, ps, gens_at(gens, j), j));
+    let f = ps[j].frames[i];
+    assert(frame_ok(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, f));
+    if f is ConnectionClose {
+        lemma_frame_known(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, f);
+        lemma_ok_timely(h, cfg, l, a, ps[j].kind, f->app, f->ConnectionClose_error_code);
+    }
+}
+
+/// A life that is `life_ok` closes for a violation at once, or with its code.
+#[verifier::spinoff_prover]
+pub proof fn lemma_life_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        closes_timely(h, cfg, l),
+{
+    hide(act_ok);
+    assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_timely(
+        h, cfg, l, l.acts.take(n), ps)) by {
+        if let Act::Sent { at, ps, gens } = l.acts[n] {
+            let a = l.acts.take(n);
+            assert(act_ok(h, cfg, l, a, l.acts[n]));
+            assert forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() implies (#[trigger] ps[j].frames[i] matches
+                SpecFrame::ConnectionClose { app, error_code, .. } ==> close_timely(h, cfg, l, a, ps[j].kind, app, error_code)) by {
+                lemma_one_timely(h, cfg, l, a, at, ps, gens, j, i);
+            }
+        }
+    }
 }
 
 } // verus!

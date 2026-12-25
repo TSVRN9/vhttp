@@ -143,7 +143,7 @@ pub proof fn lemma_strip_reads(a: Seq<Act>, id: u64, lv: Level)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
     ensures
@@ -236,7 +236,7 @@ pub proof fn lemma_act_in(a: Seq<Act>, b: Seq<Act>, i: int) -> (n: int)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, app: bool, c: u64)
+pub proof fn lemma_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, app: bool, c: u64)
     requires
         alike(l, m, a, b),
         broken(h, cfg, l, a, app, c),
@@ -334,7 +334,7 @@ proof fn lemma_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b
     }
 }
 
-proof fn lemma_app_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, c: u64)
+pub proof fn lemma_app_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, c: u64)
     requires
         alike(l, m, a, b),
         app_known(h, cfg, l, a, c),
@@ -475,7 +475,7 @@ proof fn lemma_rest_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 
 /// What must end the one must end the other.
 #[verifier::spinoff_prover]
-proof fn lemma_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
         must_end(h, cfg, l, a),
@@ -823,9 +823,10 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         crate::blind_early::lemma_rest_reset(h, cfg, l, m);
         crate::blind_early::lemma_rest_unspent(h, cfg, l, m);
     }
-    assert forall|j: int| 0 <= j < ms.len() implies closes_first(h, cfg, #[trigger] ms[j]) by {
-        assert(closes_first(h, cfg, ls[j]));
+    assert forall|j: int| 0 <= j < ms.len() implies closes_first(h, cfg, #[trigger] ms[j]) && closes_timely(h, cfg, ms[j]) by {
+        assert(closes_first(h, cfg, ls[j]) && closes_timely(h, cfg, ls[j]));
         crate::blind_first::lemma_rest_first(h, cfg, ls[j], ms[j]);
+        crate::blind_timely::lemma_rest_timely(h, cfg, ls[j], ms[j]);
     }
 }
 
