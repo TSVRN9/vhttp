@@ -12,6 +12,7 @@ broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemm
 #[verifier::spinoff_prover]
 proof fn lemma_stopped_at(s0: Streams, s1: Streams, i: int, id: u64, code: u64, e0: Entry, ne: Entry)
     requires
+        rx_claims_kept(e0.recv->0, ne.recv->0),
         s0.wf(),
         !s0.failed_spec(),
         0 <= i < s0.entries@.len(),
@@ -365,6 +366,7 @@ impl Streams {
             Self::flush_ensures(*old(self), *final(self), id),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
+            told_same(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -430,6 +432,7 @@ impl Streams {
             Self::flush_ensures(*old(self), *final(self), id),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
+            told_same(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= c_find() + 2 * c_swap(),
             final(bud).asked() <= old(bud).asked() + 6 * avl::node_bytes::<()>(),
     {
@@ -691,6 +694,7 @@ impl Streams {
                 &&& final(self).rx_bidi == old(self).rx_bidi
                 &&& final(self).rx_uni == old(self).rx_uni
                 &&& qs4_rx_kept(*old(self), *final(self))
+                &&& told_same(*old(self), *final(self))
                 &&& local_uni_grew(*old(self), *final(self))
                 &&& grants_kept(*old(self), *final(self))
                 // QS-4b: the FIN written is recorded.
@@ -787,6 +791,7 @@ impl Streams {
             final(self).failed_spec() == old(self).failed_spec(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_rx_kept(*old(self), *final(self)),
+            told_same(*old(self), *final(self)),
             local_uni_grew(*old(self), *final(self)),
             grants_kept(*old(self), *final(self)),
             // QS-4b: the FIN written is recorded.

@@ -50,6 +50,7 @@ pub open spec fn poll_step(s0: Streams, s1: Streams, e: SpecStreamEvent) -> bool
     &&& s1.failed_spec() == s0.failed_spec()
     &&& s1.measure() <= s0.measure()
     &&& hist_quiet(s0, s1)
+    &&& told_same(s0, s1)
 }
 
 /// `b` is `a` but for what was taken and the `StopSending` pendency: a poll changes nothing else of a receiving part.
@@ -254,6 +255,8 @@ proof fn lemma_take_step(s0: Streams, s1: Streams, i: int, ne: Entry, k: u64, en
         !stop ==> recv_queued(s0.entries@[i].recv->0.rfc()).len() > 0 && ne.recv->0.rfc() == recv_take(
             s0.entries@[i].recv->0.rfc(),
         ) && credited(ne.recv->0.rfc()) == credited(s0.entries@[i].recv->0.rfc()) + k,
+        ent_claims_kept(s0.entries@[i], ne),
+        s1.conn_recv.claim() is Some ==> s1.conn_recv.claim() == s0.conn_recv.claim(),
         enq == (!stop && !s0.entries@[i].queued && eready(ne)),
         ne.queued == (s0.entries@[i].queued || enq),
         s1.entries@ == s0.entries@.update(i, ne),
@@ -315,6 +318,7 @@ proof fn lemma_take_step(s0: Streams, s1: Streams, i: int, ne: Entry, k: u64, en
     lemma_take_measure(s0, s1, i, ne, k, enq, stop);
     lemma_part_at(s0, i);
     crate::streams::hist::lemma_tops_swap(s0, s1, i);
+    lemma_told_conn(s0);
     lemma_grants_update(s0, s1, i, ne);
 }
 
@@ -781,6 +785,7 @@ pub open spec fn poll_steps(s0: Streams, s1: Streams, q: Seq<SpecStreamEvent>) -
     &&& s1.failed_spec() == s0.failed_spec()
     &&& s1.measure() <= s0.measure()
     &&& hist_quiet(s0, s1)
+    &&& told_same(s0, s1)
 }
 
 /// No event taken: a `poll_steps` of none.

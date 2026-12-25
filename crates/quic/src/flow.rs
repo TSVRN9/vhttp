@@ -81,6 +81,15 @@ impl RecvCredit {
         self.window
     }
 
+    /// The limit we raised, while no update of it is pending: the client was told it.
+    pub open spec fn claim(&self) -> Option<u64> {
+        if self.pending_spec() is None && self.limit_spec() > self.window_spec() {
+            Some(self.limit_spec())
+        } else {
+            None
+        }
+    }
+
     pub closed spec fn cap_spec(&self) -> u64 {
         self.cap
     }

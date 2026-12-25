@@ -177,6 +177,7 @@ pub open spec fn release_step(s0: Streams, s1: Streams, id: u64) -> bool {
     &&& s1.failed_spec() == s0.failed_spec()
     &&& s1.measure() <= s0.measure()
     &&& hist_quiet(s0, s1)
+    &&& told_same(s0, s1)
 }
 
 /// `release`'s whole step from its pieces: the flag step and `gc`, composed (`release.rs`).
@@ -185,6 +186,7 @@ pub(super) proof fn lemma_release_post(s0: Streams, s2: Streams, id: u64)
         s0.wf(),
         s2.wf(),
         qs4_rx_kept(s0, s2),
+        told_same(s0, s2),
         local_uni_kept(s0, s2),
         grants_kept(s0, s2),
         s2.fins == s0.fins,
@@ -235,6 +237,11 @@ pub open spec fn peer_limits_kept(s0: Streams, s1: Streams) -> bool {
 /// What every internal `&mut` fn on the frame, delivery, ACK and application paths keeps, for `peer_step`: the receive
 /// windows (`rx_spec`'s), the peer limits and the FIN records (QS-4b; `write_at`/`write_new` alone add one).
 pub(super) open spec fn qs4_kept(s0: Streams, s1: Streams) -> bool {
+    qs4_rest(s0, s1) && told_same(s0, s1)
+}
+
+/// `qs4_kept` but for what was told: a loss or an acknowledgement moves that.
+pub(super) open spec fn qs4_rest(s0: Streams, s1: Streams) -> bool {
     &&& local_uni_kept(s0, s1)
     &&& qs4_rx_kept(s0, s1)
     &&& s1.fins == s0.fins
@@ -1175,7 +1182,7 @@ proof fn lemma_rx_same(s0: Streams, s1: Streams)
 /// QS-4b: the same FIN and reset records, the peer limits kept: `send_kept` with anything pushed.
 proof fn lemma_records_same(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>)
     requires
-        qs4_kept(s0, s1),
+        qs4_rest(s0, s1),
         s1.resets == s0.resets,
         ends_up(s0, s1),
     ensures
@@ -1526,7 +1533,7 @@ pub(super) proof fn lemma_deliver_none(s0: Streams, ev0: Seq<StreamEvent>)
 pub(super) proof fn lemma_quiet_step(s0: Streams, s1: Streams)
     requires
         s1.wf(),
-        qs4_kept(s0, s1),
+        qs4_rest(s0, s1),
         grants_kept(s0, s1),
         s1.resets == s0.resets,
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
@@ -1584,6 +1591,7 @@ pub open spec fn peer_stopped(s0: Streams, s1: Streams, id: u64) -> bool {
     &&& local_uni_kept(s0, s1)
     &&& grants_kept(s0, s1)
     &&& hist_by(s0, s1, ISet::empty(), None, ISet::empty(), Some(id))
+    &&& told_same(s0, s1)
 }
 
 pub proof fn lemma_peer_stopped(s0: Streams, s1: Streams, id: u64)
@@ -1596,6 +1604,7 @@ pub proof fn lemma_peer_stopped(s0: Streams, s1: Streams, id: u64)
         local_uni_kept(s0, s1),
         grants_kept(s0, s1),
         hist_by(s0, s1, ISet::empty(), None, ISet::empty(), Some(id)),
+        told_same(s0, s1),
 {
     reveal(peer_stopped);
 }
@@ -1637,6 +1646,7 @@ pub open spec fn peer_app(s0: Streams, s1: Streams, fin: Option<u64>, rst: Optio
     &&& local_uni_grew(s0, s1)
     &&& hist_step(s0, s1, ISet::empty(), w)
     &&& grants_kept(s0, s1)
+    &&& told_same(s0, s1)
 }
 
 pub proof fn lemma_peer_app(s0: Streams, s1: Streams, fin: Option<u64>, rst: Option<u64>, w: Option<(u64, Seq<u8>)>)
@@ -1649,6 +1659,7 @@ pub proof fn lemma_peer_app(s0: Streams, s1: Streams, fin: Option<u64>, rst: Opt
         rx_judges_kept(s0, s1),
         local_uni_grew(s0, s1),
         grants_kept(s0, s1),
+        told_same(s0, s1),
 {
     reveal(peer_app);
 }
@@ -1658,6 +1669,7 @@ pub proof fn lemma_peer_app_quiet(s0: Streams, s1: Streams, s2: Streams, fin: Op
     requires
         peer_app(s0, s1, fin, rst, w),
         peer_quiet(s1, s2),
+        told_same(s1, s2),
     ensures
         peer_app(s0, s2, fin, rst, w),
 {
@@ -1673,6 +1685,7 @@ pub proof fn lemma_peer_app_quiet(s0: Streams, s1: Streams, s2: Streams, fin: Op
 pub proof fn lemma_quiet_app(s0: Streams, s1: Streams, fin: Option<u64>, rst: Option<u64>, w: Option<(u64, Seq<u8>)>)
     requires
         peer_quiet(s0, s1),
+        told_same(s0, s1),
         w matches Some(d) ==> d.1.len() == 0,
     ensures
         peer_app(s0, s1, fin, rst, w),
@@ -1689,6 +1702,7 @@ pub(super) proof fn lemma_app_step(s0: Streams, s1: Streams, fin: Option<u64>, r
     requires
         s1.wf(),
         qs4_rx_kept(s0, s1),
+        told_same(s0, s1),
         local_uni_grew(s0, s1),
         grants_kept(s0, s1),
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),

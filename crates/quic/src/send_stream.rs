@@ -887,6 +887,12 @@ pub open spec fn is_reset(a: SendState) -> bool {
     a is ResetSent || a is ResetRecvd
 }
 
+/// The client was told nothing more: an op that sends nothing and hears of nothing.
+pub open spec fn tx_claims_kept(a: SendStream, b: SendStream) -> bool {
+    &&& b.claim_reset() is Some ==> b.claim_reset() == a.claim_reset()
+    &&& b.state() is ResetRecvd == a.state() is ResetRecvd
+}
+
 /// No STREAM frames are sent from these states (§3.3).
 pub open spec fn no_data(a: SendState) -> bool {
     a is DataRecvd || is_reset(a)
@@ -1156,6 +1162,15 @@ impl SendStream {
     pub closed spec fn pending_reset_spec(&self) -> Option<(u64, u64)> {
         if self.reset_pending && self.state is ResetSent {
             self.reset
+        } else {
+            None
+        }
+    }
+
+    /// Our RESET_STREAM's code and final size, while it is not pending: the client was told it.
+    pub open spec fn claim_reset(&self) -> Option<(u64, u64)> {
+        if self.pending_reset_spec() is None {
+            self.reset_spec()
         } else {
             None
         }
@@ -1822,6 +1837,7 @@ impl SendStream {
         requires
             old(self).wf(),
         ensures
+            tx_claims_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -1855,6 +1871,7 @@ impl SendStream {
         requires
             old(self).wf(),
         ensures
+            tx_claims_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -2404,6 +2421,7 @@ impl SendStream {
             old(self).wf(),
             code <= VARINT_MAX,
         ensures
+            tx_claims_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
@@ -2579,6 +2597,7 @@ impl SendStream {
             old(self).wf(),
             crate::avl::c_pop() * 127 + 2 <= budget,
         ensures
+            tx_claims_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).same_but_td(*old(self)),
@@ -2619,6 +2638,7 @@ impl SendStream {
             old(self).wf(),
             code <= VARINT_MAX,
         ensures
+            tx_claims_kept(*old(self), *final(self)),
             final(self).fin_written_spec() == old(self).fin_written_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
@@ -2651,6 +2671,7 @@ impl SendStream {
         requires
             old(self).wf(),
         ensures
+            tx_claims_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).ranges_held() == old(self).ranges_held(),
             final(self).td_nodes() == old(self).td_nodes(),
@@ -2753,6 +2774,7 @@ impl SendStream {
         requires
             old(self).wf(),
         ensures
+            final(self).claim_reset() matches Some(x) ==> old(self).pending_reset_spec() == Some(x) || old(self).claim_reset() == Some(x),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).ranges_held() == old(self).ranges_held(),
             final(self).td_nodes() == old(self).td_nodes(),
@@ -2781,6 +2803,9 @@ impl SendStream {
         requires
             old(self).wf(),
         ensures
+            final(self).state() is ResetSent ==> final(self).claim_reset() is None,
+            final(self).claim_reset() is Some ==> final(self).state() is ResetRecvd || final(self).state() is ResetSent,
+            tx_claims_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).ranges_held() == old(self).ranges_held(),
             final(self).td_nodes() == old(self).td_nodes(),
@@ -2812,6 +2837,7 @@ impl SendStream {
         requires
             old(self).wf(),
         ensures
+            old(self).state() is ResetSent || *final(self) == *old(self),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).ranges_held() == old(self).ranges_held(),
             final(self).td_nodes() == old(self).td_nodes(),
@@ -3017,6 +3043,7 @@ impl SendStream {
             // D10 (b): conn hands back the edges of a piece it sent; checked past the Send/Data Sent gate.
             !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
         ensures
+            tx_claims_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -3219,6 +3246,7 @@ impl SendStream {
             // D10 (b): conn hands back the edges of a piece it sent; checked past the Send/Data Sent gate.
             !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
         ensures
+            tx_claims_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -3366,6 +3394,7 @@ impl SendStream {
             old(self).buffered_spec() + data@.len() <= old(self).cap_spec(),
             old(bud).n() >= 2 * data@.len() + 2 * old(self).cap_spec() + 1,
         ensures
+            tx_claims_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).ranges_held() == old(self).ranges_held(),
             final(self).td_nodes() == old(self).td_nodes(),
@@ -3442,6 +3471,7 @@ impl SendStream {
             old(self).wf(),
             old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
         ensures
+            tx_claims_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -3888,6 +3918,7 @@ impl SendStream {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree(),
         ensures
+            tx_claims_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
@@ -4047,6 +4078,7 @@ impl SendStream {
             crate::avl::c_pop() * 127 + 2 <= budget,
             old(bud).n() >= budget,
         ensures
+            tx_claims_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).same_but_td(*old(self)),
@@ -4082,6 +4114,7 @@ impl SendStream {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree(),
         ensures
+            tx_claims_kept(*old(self), *final(self)),
             final(self).fin_written_spec() == old(self).fin_written_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
@@ -4283,6 +4316,7 @@ impl SendStream {
             !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
             old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
         ensures
+            tx_claims_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -4473,6 +4507,7 @@ impl SendStream {
             !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
             old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
         ensures
+            tx_claims_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),

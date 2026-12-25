@@ -721,6 +721,7 @@ proof fn lemma_sat_teardown(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
     super::unfold::lemma_unfold_v_peer_ids(z);
     super::unfold::lemma_unfold_v_local_ids(z);
     crate::conn::lemma_ids_idle(z.rs, z.cids.peer_cids, z.cids.local_cids, None);
+    crate::conn::lemma_told_idle(z.streams.streams, z.streams.streams);
     crate::conn::lemma_cids_inv_polled(z);
     crate::conn::lemma_rec_kept_refl(z);
     crate::conn::lemma_ld_unpumped(z, z);
@@ -1011,13 +1012,14 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
     &&& p.s3.wf() && !p.s3.failed_spec()
     &&& peer_step(p.se, p.s3, ev_pushed(Seq::empty(), p.evb))
     &&& hist_quiet(p.se, p.s3)
+    &&& crate::streams::told_same(p.se, p.s3)
     &&& ev_appended(Seq::empty(), p.evb)
     // QS-G (G9): the delivery's events weigh at most the pump's budget plus one.
     &&& h3s_events_load(ev_pushed(Seq::<StreamEvent>::empty(), p.evb)) <= crate::conn::B_PUMP as nat + 1
     &&& judges_kept(p.se, p.s3)
     &&& p.s3.measure() <= p.se.measure()
     &&& p.se.stream_backlog_spec() ==> p.s3.measure() < p.se.measure()
-    &&& Streams::flush_ensures(p.s3, p.s4, 0) && peer_quiet(p.s3, p.s4)
+    &&& Streams::flush_ensures(p.s3, p.s4, 0) && peer_quiet(p.s3, p.s4) && crate::streams::told_same(p.s3, p.s4)
     &&& Streams::reset_ensures(p.s4, p.s5, 0, 0) && peer_app(p.s4, p.s5, None, Some(0), None)
     &&& Streams::stop_sending_ensures(p.s5, p.s6, 0, 0) && peer_stopped(p.s5, p.s6, 0)
 }
@@ -1129,6 +1131,7 @@ pub proof fn lemma_sat_open_frame(
         peer_limits_kept(s0, s1),
         crate::streams::inits_kept(s0, s1),
         crate::streams::local_uni_kept(s0, s1),
+        crate::streams::told_same(s0, s1),
     ensures
         crate::conn::stream_stop(s0, f) is None,
         crate::conn::streams_move(s0, f, s1),
@@ -1158,6 +1161,13 @@ pub proof fn lemma_sat_open_frame(
 }
 
 /// Every stream of the trace keeps the peer limits our parameters set (`conn_peer_inv`'s floor), and is well formed.
+/// The witness's streams sent nothing.
+spec fn sat_untold(p: SatOpenParts) -> bool {
+    let m = crate::streams::Marks::none();
+    &&& p.s0.marks_spec() == m && p.s1.marks_spec() == m && p.s2.marks_spec() == m && p.se.marks_spec() == m
+    &&& p.s3.marks_spec() == m && p.s4.marks_spec() == m && p.s5.marks_spec() == m && p.s6.marks_spec() == m
+}
+
 proof fn lemma_sat_open_limits(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_streams(w, p),
@@ -1176,6 +1186,7 @@ proof fn lemma_sat_open_limits(w: SatOpen, p: SatOpenParts)
         judges_kept(p.s3, p.s4),
         judges_kept(p.s4, p.s5),
         judges_kept(p.s5, p.s6),
+        sat_untold(p),
         grants_from(p.s0.grants_spec(), w.tp_peer@),
         grants_from(p.s1.grants_spec(), w.tp_peer@),
         grants_from(p.s2.grants_spec(), w.tp_peer@),
@@ -3008,6 +3019,7 @@ proof fn lemma_sat_open_pumped(w: SatOpen, p: SatOpenParts)
     super::unfold::lemma_unfold_v_peer_ids(w.ze);
     super::unfold::lemma_unfold_v_peer_ids(w.zb);
     crate::conn::lemma_ids_idle(w.ze.rs, w.ze.cids.peer_cids, w.ze.cids.local_cids, None);
+    crate::conn::lemma_told_idle(w.ze.streams.streams, w.zb.streams.streams);
     super::unfold::lemma_unfold_v_local_ids(w.ze);
     super::unfold::lemma_unfold_v_local_ids(w.zb);
     super::unfold::lemma_unfold_v_done_state(w.ze);

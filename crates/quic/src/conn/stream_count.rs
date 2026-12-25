@@ -44,6 +44,8 @@ pub open spec fn streams_fresh(s: Streams) -> bool {
     &&& forall|x: u64| !#[trigger] s.is_released(x)
     // Master clause A: nothing received, nothing written.
     &&& hist_fresh(s)
+    // Nothing sent.
+    &&& s.marks_spec() == crate::streams::Marks::none()
 }
 
 /// The frames of a datagram's 1-RTT packets.
@@ -459,6 +461,21 @@ pub open spec fn conn_limits_kept(old: SpecConn, new: SpecConn) -> bool {
 /// frames move it (`conn_frames_judged`), and `poll_transmit`, whose limits sent do (`conn_credits_sent`). Streams it
 /// makes judge as if nothing was received or sent (`streams_tied`).
 pub open spec fn conn_judges_kept(old: SpecConn, new: SpecConn) -> bool {
+    conn_judged(old, new) && streams_told(old.streams.streams, new.streams.streams)
+}
+
+/// RFC 9000 §13.3: no more of the streams' frames counts as sent or acknowledged, nor less: every op but `poll_transmit` and the
+/// report of a packet lost or acknowledged (`backlog_step`).
+pub open spec fn streams_told(o: Option<Streams>, c: Option<Streams>) -> bool {
+    match (o, c) {
+        (Some(s0), Some(s1)) => crate::streams::told_same(s0, s1),
+        (None, Some(s)) => s.marks_spec() == crate::streams::Marks::none(),
+        _ => true,
+    }
+}
+
+/// `conn_judges_kept` but for what was told.
+pub open spec fn conn_judged(old: SpecConn, new: SpecConn) -> bool {
     match (old.streams.streams, new.streams.streams) {
         (Some(s0), Some(s1)) => judges_kept(s0, s1),
         (None, Some(s)) => crate::rfc_close::streams_tied(new.hs.local_tp@, Seq::empty(), Seq::empty(), s),
@@ -1642,6 +1659,7 @@ impl Connection {
         requires
             Connection::streams_app(a, b, fin, rst, w),
             Connection::streams_quiet(b, c),
+            streams_told(b.streams, c.streams),
         ensures
             Connection::streams_app(a, c, fin, rst, w),
     {
@@ -1727,7 +1745,7 @@ impl Connection {
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
-            conn_judges_kept(o.view_spec(), c.view_spec()),
+            conn_judged(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_no_revival(o, c);
         if o.streams is None {

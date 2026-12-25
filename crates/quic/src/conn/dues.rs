@@ -97,6 +97,19 @@ pub(super) proof fn lemma_dues_more(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: 
     ensures
         dues_out(w0, f0, w1, f1),
 {
+    lemma_dues_grew(w0, f0, w1, f1);
+}
+
+/// ... and what more counts as sent is in the new ones.
+proof fn lemma_dues_grew(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>)
+    requires
+        forall|s: u64| #[trigger] w0.rets().contains(s) ==> w1.rets().contains(s),
+        forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q) || framed(f1, q),
+        forall|q: Claim| #[trigger] w1.got(q) ==> w0.got(q),
+        extends(f0, f1),
+    ensures
+        dues_out(w0, f0, w1, f1),
+{
     reveal(rets_out);
     reveal(dues_out);
     lemma_framed_more(f0, f1);
@@ -107,6 +120,34 @@ pub(super) proof fn lemma_dues_more(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: 
             assert(f1[i] == f0[i]);
         }
     }
+}
+
+/// The streams sent the frames `fs`: nothing else of theirs counts as sent that did not.
+pub open spec fn streams_said(o: Option<Streams>, c: Option<Streams>, fs: Seq<SpecFrame>) -> bool {
+    match (o, c) {
+        (Some(s0), Some(s1)) => crate::streams::told_sent(s0, s1, fs),
+        (None, Some(_)) => false,
+        _ => true,
+    }
+}
+
+/// The streams' frames joined those built.
+pub(super) proof fn lemma_dues_said(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>)
+    requires
+        w1.l == w0.l && w1.p == w0.p,
+        streams_said(w0.st, w1.st, f1.skip(f0.len() as int)),
+        extends(f0, f1),
+    ensures
+        dues_out(w0, f0, w1, f1),
+{
+    let n = f1.skip(f0.len() as int);
+    assert forall|q: Claim| #[trigger] w1.out(q) implies w0.out(q) || framed(f1, q) by {
+        if framed(n, q) {
+            let i = choose|i: int| 0 <= i < n.len() && says(#[trigger] n[i], q);
+            assert(says(f1[f0.len() + i], q));
+        }
+    }
+    lemma_dues_grew(w0, f0, w1, f1);
 }
 
 /// A call that touches none of those owed, and sends nothing.

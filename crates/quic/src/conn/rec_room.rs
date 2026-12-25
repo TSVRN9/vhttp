@@ -219,6 +219,7 @@ proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: cr
         c2.hs_done == done_report(c0.hs_done, pump_report(c1.rs.view())),
         Connection::ids_left(c1, c2),
         super::ids_report(c1.peer_cids, c1.local_cids, pump_report(c1.rs.view()), c2.peer_cids, c2.local_cids),
+        super::told_report(c1.streams, pump_report(c1.rs.view()), c2.streams),
     ensures
         Connection::marked_held(c0) ==> Connection::marked_held(c2),
 {

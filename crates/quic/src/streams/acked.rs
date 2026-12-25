@@ -43,6 +43,8 @@ impl Streams {
             // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
             piece_in_flight(*old(self), f@),
         ensures
+            // §13.3: the frame counts as acknowledged.
+            final(self).marks_spec() == old(self).marks_spec().acked_f(f@),
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             // §4.1, §4.6: the credit record stands.
@@ -54,6 +56,12 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        self.marks = Ghost(self.marks@.acked_f(f@));
+        proof {
+            lemma_acked_f(s0.marks@, f@);
+            lemma_told_up(s0.entries@, s0.ids, s0.conn_recv, s0.marks@, self.marks@);
+            lemma_marks_only(s0, *self);
+        }
         let ghost mut work: nat = 0;
         match f {
             Frame::Stream { stream_id, offset, data, fin } => {
@@ -106,6 +114,8 @@ impl Streams {
             // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
             piece_in_flight(*old(self), f@),
         ensures
+            // §13.3: the frame counts no more as sent.
+            final(self).marks_spec() == old(self).marks_spec().lost_f(f@),
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             // §4.1, §4.6: the credit record stands.
@@ -115,7 +125,7 @@ impl Streams {
             peer_quiet(*old(self), *final(self)),
             final(self).measure() <= old(self).measure(),
     {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof { reveal(wf_limits); }
         let ghost s0 = *self;
         match f {
             // A loss removes no entry (`send_op` runs `gc` only on an ack): its cost is 0.
@@ -127,36 +137,95 @@ impl Streams {
             },
             Frame::StopSending { stream_id, .. } => self.recv_lost(*stream_id, 2),
             Frame::MaxStreamData { stream_id, .. } => self.recv_lost(*stream_id, 3),
-            Frame::MaxData(_) => {
-                self.conn_recv.on_lost();
-                proof {
-                    assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
-                    assert(tx_kept_but(s0, *self, None));
-                    lemma_measure_ent(s0, *self);
-                }
-            },
-            Frame::MaxStreams { bidi, .. } => {
-                self.ids.max_streams_lost(*bidi);
-                proof {
-                    s0.ids.lemma_wf();
-                    self.ids.lemma_wf();
-                    lemma_grants_same(s0, *self);
-                    lemma_ids_frame(s0, *self);
-                    assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
-                    lemma_measure_ent(s0, *self);
-                    assert(tx_kept_but(s0, *self, None));
-                }
-            },
+            Frame::MaxData(_) => self.max_data_lost(),
+            Frame::MaxStreams { bidi, .. } => self.max_streams_lost(*bidi),
             _ => {
                 proof {
                     assert(tx_kept_but(s0, *self, None));
                 }
             },
         }
+        let ghost sl = *self;
+        self.marks = Ghost(self.marks@.lost_f(f@));
+        proof {
+            if let Some(d) = crate::rec_frames::desc_spec(f@) {
+                lemma_told_lost(sl, d);
+            }
+            lemma_marks_only(sl, *self);
+        }
         proof {
             s0.ids.lemma_wf();
             self.ids.lemma_wf();
             lemma_quiet_step(s0, *self);
+        }
+    }
+
+    /// Our MAX_DATA was lost: the limit is owed again.
+    pub(super) fn max_data_lost(&mut self)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).failed == old(self).failed,
+            final(self).tx_held() == old(self).tx_held(),
+            final(self).rx_conn == old(self).rx_conn,
+            final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
+            inits_kept(*old(self), *final(self)),
+            qs4_kept(*old(self), *final(self)),
+            forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
+            grants_kept(*old(self), *final(self)),
+            forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
+            forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
+            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            tx_kept_but(*old(self), *final(self), None),
+            final(self).resets == old(self).resets,
+            final(self).measure() == old(self).measure(),
+            final(self).conn_recv.claim() is None,
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost s0 = *self;
+        self.conn_recv.on_lost();
+        proof {
+            lemma_told_conn(s0);
+            lemma_told_set(s0, *self);
+            assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
+            lemma_measure_ent(s0, *self);
+        }
+    }
+
+    /// Our MAX_STREAMS was lost: the count is owed again.
+    pub(super) fn max_streams_lost(&mut self, bidi: bool)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).failed == old(self).failed,
+            final(self).tx_held() == old(self).tx_held(),
+            final(self).rx_conn == old(self).rx_conn,
+            final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
+            inits_kept(*old(self), *final(self)),
+            qs4_kept(*old(self), *final(self)),
+            forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
+            grants_kept(*old(self), *final(self)),
+            forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
+            forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
+            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            tx_kept_but(*old(self), *final(self), None),
+            final(self).resets == old(self).resets,
+            final(self).measure() == old(self).measure(),
+            final(self).ids.peer_credit_spec(bidi).claim() is None,
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost s0 = *self;
+        self.ids.max_streams_lost(bidi);
+        proof {
+            s0.ids.lemma_wf();
+            self.ids.lemma_wf();
+            lemma_told_conn(s0);
+            lemma_grants_same(s0, *self);
+            lemma_ids_frame(s0, *self);
+            assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
+            lemma_measure_ent(s0, *self);
         }
     }
 
@@ -166,6 +235,7 @@ impl Streams {
             old(self).wf(),
             op == 2 || op == 3,
         ensures
+            forall|j: int| 0 <= j < final(self).entries@.len() && (#[trigger] final(self).entries@[j]).id == id ==> recv_untold(final(self).entries@[j], op),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
@@ -200,11 +270,13 @@ impl Streams {
     /// followed by `gc`), 2 data lost, 3 reset lost. Returns `gc`'s cost (0 on a loss, which removes nothing).
     pub(super) fn send_op(&mut self, id: u64, op: u8, off: u64, len: u64, fin: bool) -> (r: Ghost<nat>)
         requires
+            op == 1 ==> reset_got(id, old(self).marks@),
             old(self).wf(),
             (op == 0 || op == 2) && len > 0 && !old(self).send_reset(id) ==> off + len <= VARINT_MAX && old(
                 self,
             ).tx_flight(id).contains((off, (off + len) as u64)),
         ensures
+            op == 3 ==> forall|j: int| 0 <= j < final(self).entries@.len() && (#[trigger] final(self).entries@[j]).id == id ==> untold(final(self).entries@[j], RecFrame::ResetStream { id: 0, code: 0, final_size: 0 }),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
@@ -270,6 +342,7 @@ impl Streams {
     #[verifier::spinoff_prover]
     pub(super) fn send_op_at(&mut self, k: u64, Ghost(i): Ghost<usize>, op: u8, off: u64, len: u64, fin: bool)
         requires
+            op == 1 ==> reset_got(k, old(self).marks@),
             old(self).wf(),
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == k,
@@ -278,6 +351,7 @@ impl Streams {
                 (off, (off + len) as u64),
             ),
         ensures
+            op == 3 ==> untold(final(self).entries@[i as int], RecFrame::ResetStream { id: 0, code: 0, final_size: 0 }),
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -347,6 +421,7 @@ impl Streams {
         let _ = self.entries.em_swap(k, Ghost(i), &mut e);
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
+            lemma_told_ent(s0, i as int);
             lemma_swap_same_rx(s0, *self, i as int, ne);
             lemma_send_swap_measure(s0, *self, i as int, ne);
             lemma_send_op_flight(s0, *self, i as int, e0, ne, op, off, len);
@@ -387,6 +462,8 @@ impl Streams {
             piece_in_flight(*old(self), f@),
             old(bud).n() >= ack_send_cost(*old(self), f@) + ack_gc_room(f@),
         ensures
+            // §13.3: the frame counts as acknowledged.
+            final(self).marks_spec() == old(self).marks_spec().acked_f(f@),
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             // §4.1, §4.6: the credit record stands.
@@ -401,6 +478,12 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        self.marks = Ghost(self.marks@.acked_f(f@));
+        proof {
+            lemma_acked_f(s0.marks@, f@);
+            lemma_told_up(s0.entries@, s0.ids, s0.conn_recv, s0.marks@, self.marks@);
+            lemma_marks_only(s0, *self);
+        }
         match f {
             Frame::Stream { stream_id, offset, data, fin } => {
                 self.send_op_b(*stream_id, 0, *offset, data.len() as u64, *fin, Tracked(bud));
@@ -429,6 +512,8 @@ impl Streams {
             piece_in_flight(*old(self), f@),
             old(bud).n() >= ack_send_cost_lost(*old(self), f@),
         ensures
+            // §13.3: the frame counts no more as sent.
+            final(self).marks_spec() == old(self).marks_spec().lost_f(f@),
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             // §4.1, §4.6: the credit record stands.
@@ -440,7 +525,7 @@ impl Streams {
             old(bud).n() - final(bud).n() <= ack_send_cost_lost(*old(self), f@),
             final(bud).asked() <= old(bud).asked() + frame_ask(),
     {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof { reveal(wf_limits); }
         let ghost s0 = *self;
         match f {
             // A loss removes no entry (`send_op` runs `gc` only on an ack): its cost is 0.
@@ -452,31 +537,21 @@ impl Streams {
             },
             Frame::StopSending { stream_id, .. } => self.recv_lost_b(*stream_id, 2, Tracked(bud)),
             Frame::MaxStreamData { stream_id, .. } => self.recv_lost_b(*stream_id, 3, Tracked(bud)),
-            Frame::MaxData(_) => {
-                self.conn_recv.on_lost();
-                proof {
-                    assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
-                    assert(tx_kept_but(s0, *self, None));
-                    lemma_measure_ent(s0, *self);
-                }
-            },
-            Frame::MaxStreams { bidi, .. } => {
-                self.ids.max_streams_lost(*bidi);
-                proof {
-                    s0.ids.lemma_wf();
-                    self.ids.lemma_wf();
-                    lemma_grants_same(s0, *self);
-                    lemma_ids_frame(s0, *self);
-                    assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
-                    lemma_measure_ent(s0, *self);
-                    assert(tx_kept_but(s0, *self, None));
-                }
-            },
+            Frame::MaxData(_) => self.max_data_lost(),
+            Frame::MaxStreams { bidi, .. } => self.max_streams_lost(*bidi),
             _ => {
                 proof {
                     assert(tx_kept_but(s0, *self, None));
                 }
             },
+        }
+        let ghost sl = *self;
+        self.marks = Ghost(self.marks@.lost_f(f@));
+        proof {
+            if let Some(d) = crate::rec_frames::desc_spec(f@) {
+                lemma_told_lost(sl, d);
+            }
+            lemma_marks_only(sl, *self);
         }
         proof {
             s0.ids.lemma_wf();
@@ -492,6 +567,7 @@ impl Streams {
             op == 2 || op == 3,
             old(bud).n() >= c_find() + 2 * c_swap(),
         ensures
+            forall|j: int| 0 <= j < final(self).entries@.len() && (#[trigger] final(self).entries@[j]).id == id ==> recv_untold(final(self).entries@[j], op),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
@@ -526,6 +602,7 @@ impl Streams {
 
     pub(super) fn send_op_b(&mut self, id: u64, op: u8, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
+            op == 1 ==> reset_got(id, old(self).marks@),
             old(self).wf(),
             (op == 0 || op == 2) && len > 0 && !old(self).send_reset(id) ==> off + len <= VARINT_MAX && old(
                 self,
@@ -536,6 +613,7 @@ impl Streams {
                 0
             }),
         ensures
+            op == 3 ==> forall|j: int| 0 <= j < final(self).entries@.len() && (#[trigger] final(self).entries@[j]).id == id ==> untold(final(self).entries@[j], RecFrame::ResetStream { id: 0, code: 0, final_size: 0 }),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
@@ -600,6 +678,7 @@ impl Streams {
     #[verifier::spinoff_prover]
     pub(super) fn send_op_at_b(&mut self, k: u64, Ghost(i): Ghost<usize>, op: u8, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
+            op == 1 ==> reset_got(k, old(self).marks@),
             old(self).wf(),
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == k,
@@ -613,6 +692,7 @@ impl Streams {
                 0
             }) + 2 * c_swap(),
         ensures
+            op == 3 ==> untold(final(self).entries@[i as int], RecFrame::ResetStream { id: 0, code: 0, final_size: 0 }),
             old(bud).n() - final(bud).n() <= (if op == 0 || op == 2 {
                 entry_ack_cost(old(self).entries@[i as int])
             } else {
@@ -691,6 +771,7 @@ impl Streams {
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
+            lemma_told_ent(s0, i as int);
             lemma_swap_same_rx(s0, *self, i as int, ne);
             lemma_send_swap_measure(s0, *self, i as int, ne);
             lemma_send_op_flight(s0, *self, i as int, e0, ne, op, off, len);
@@ -743,6 +824,8 @@ impl Streams {
             piece_in_flight(*old(self), frame_of_desc(*d)),
             old(bud).n() >= ack_send_cost(*old(self), frame_of_desc(*d)) + ack_gc_room(frame_of_desc(*d)),
         ensures
+            // §13.3: the frame counts as acknowledged.
+            final(self).marks_spec() == old(self).marks_spec().acked(*d),
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             // §4.1, §4.6: the credit record stands.
@@ -757,6 +840,14 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        self.marks = Ghost(self.marks@.acked(*d));
+        proof {
+            if let RecFrame::ResetStream { id, code, final_size } = *d {
+                lemma_reset_got(s0.marks@, id, code, final_size);
+            }
+            lemma_told_up(s0.entries@, s0.ids, s0.conn_recv, s0.marks@, self.marks@);
+            lemma_marks_only(s0, *self);
+        }
         match d {
             RecFrame::Stream { id: stream_id, off: offset, len, fin } => {
                 self.send_op_b(*stream_id, 0, *offset, *len as u64, *fin, Tracked(bud));
@@ -785,6 +876,8 @@ impl Streams {
             piece_in_flight(*old(self), frame_of_desc(*d)),
             old(bud).n() >= ack_send_cost_lost(*old(self), frame_of_desc(*d)),
         ensures
+            // §13.3: the frame counts no more as sent.
+            final(self).marks_spec() == old(self).marks_spec().lost(*d),
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             // §4.1, §4.6: the credit record stands.
@@ -796,7 +889,7 @@ impl Streams {
             old(bud).n() - final(bud).n() <= ack_send_cost_lost(*old(self), frame_of_desc(*d)),
             final(bud).asked() <= old(bud).asked() + frame_ask(),
     {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof { reveal(wf_limits); }
         let ghost s0 = *self;
         match d {
             // A loss removes no entry (`send_op` runs `gc` only on an ack): its cost is 0.
@@ -808,31 +901,19 @@ impl Streams {
             },
             RecFrame::StopSending { id: stream_id, .. } => self.recv_lost_b(*stream_id, 2, Tracked(bud)),
             RecFrame::MaxStreamData { id: stream_id, .. } => self.recv_lost_b(*stream_id, 3, Tracked(bud)),
-            RecFrame::MaxData(_) => {
-                self.conn_recv.on_lost();
-                proof {
-                    assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
-                    assert(tx_kept_but(s0, *self, None));
-                    lemma_measure_ent(s0, *self);
-                }
-            },
-            RecFrame::MaxStreams { bidi, .. } => {
-                self.ids.max_streams_lost(*bidi);
-                proof {
-                    s0.ids.lemma_wf();
-                    self.ids.lemma_wf();
-                    lemma_grants_same(s0, *self);
-                    lemma_ids_frame(s0, *self);
-                    assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
-                    lemma_measure_ent(s0, *self);
-                    assert(tx_kept_but(s0, *self, None));
-                }
-            },
+            RecFrame::MaxData(_) => self.max_data_lost(),
+            RecFrame::MaxStreams { bidi, .. } => self.max_streams_lost(*bidi),
             _ => {
                 proof {
                     assert(tx_kept_but(s0, *self, None));
                 }
             },
+        }
+        let ghost sl = *self;
+        self.marks = Ghost(self.marks@.lost(*d));
+        proof {
+            lemma_told_lost(sl, *d);
+            lemma_marks_only(sl, *self);
         }
         proof {
             s0.ids.lemma_wf();

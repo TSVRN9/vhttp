@@ -177,6 +177,7 @@ impl Streams {
             released: _,
             grants: _,
             ends: _,
+            marks: _,
             gone: _,
             tx_gone: _,
             q: _,

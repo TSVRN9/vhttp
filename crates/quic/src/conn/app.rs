@@ -404,6 +404,7 @@ impl Connection {
                 &&& forall|j: u64| #[trigger] c.fin_written(j) == cw.fin_written(j)
                 &&& c.rx_measure() <= cw.rx_measure()
                 &&& Connection::streams_quiet(cw, c)
+                &&& super::streams_told(cw.streams, c.streams)
             },
         ensures
             c == (Connection { streams: c.streams, ..o }),

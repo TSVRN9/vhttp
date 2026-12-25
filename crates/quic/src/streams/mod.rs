@@ -89,6 +89,10 @@ mod hist;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 pub use hist::*;
+mod told;
+// RFC 9000 §13.3: what counts as sent; spec and proof items only.
+#[allow(unused_imports)]
+pub use told::*;
 mod took;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
@@ -2453,9 +2457,96 @@ spec fn swap_grants(s0: Streams, s1: Streams, e0: Entry, ne: Entry) -> bool {
     &&& ne.send is None ==> e0.send is None
 }
 
+/// Every entry of `s1` is one of `s0`'s, or its claims hold.
+proof fn lemma_told_set(s0: Streams, s1: Streams)
+    requires
+        wf_told(s0.entries@, s0.ids, s0.conn_recv, s0.marks@),
+        marks_up(s0.marks@, s1.marks@),
+        conn_told(s1.ids, s1.conn_recv, s1.marks@),
+        forall|k: int|
+            0 <= k < s1.entries@.len() ==> s0.entries@.contains(#[trigger] s1.entries@[k]) || ent_told(s1.entries@[k], s1.marks@),
+    ensures
+        wf_told(s1.entries@, s1.ids, s1.conn_recv, s1.marks@),
+{
+    reveal(wf_told);
+    assert forall|k: int| 0 <= k < s1.entries@.len() implies ent_told(#[trigger] s1.entries@[k], s1.marks@) by {
+        if s0.entries@.contains(s1.entries@[k]) {
+            let j = choose|j: int| 0 <= j < s0.entries@.len() && s0.entries@[j] == s1.entries@[k];
+            assert(ent_told(s0.entries@[j], s0.marks@));
+        }
+    }
+}
+
+/// Only the record of what was sent differs.
+#[verifier::spinoff_prover]
+proof fn lemma_marks_only(s0: Streams, s1: Streams)
+    requires
+        s0.wf(),
+        s1 == (Streams { marks: s1.marks, ..s0 }),
+        wf_told(s1.entries@, s1.ids, s1.conn_recv, s1.marks@),
+    ensures
+        s1.wf(),
+        s1.failed_spec() == s0.failed_spec(),
+        s1.tx_held() == s0.tx_held(),
+        s1.measure() == s0.measure(),
+        s1.n_entries() == s0.n_entries(),
+        qs4_rest(s0, s1),
+        grants_kept(s0, s1),
+        grants_kept(s1, s0),
+        inits_kept(s0, s1),
+        inits_kept(s1, s0),
+        tx_kept_but(s0, s1, None),
+        hist::tops_kept(s0, s1),
+        ends_up(s0, s1),
+        ends_up(s1, s0),
+        forall|j: u64| #![trigger s1.rx_trace(j)] #![trigger s0.rx_trace(j)] s1.rx_trace(j) == s0.rx_trace(j),
+        forall|j: u64| #![trigger s1.rx_spec(j)] #![trigger s0.rx_spec(j)] s1.rx_spec(j) == s0.rx_spec(j),
+        forall|j: u64| #![trigger s1.reset_rec(j)] #![trigger s0.reset_rec(j)] s1.reset_rec(j) == s0.reset_rec(j),
+        forall|j: u64| #![trigger s1.send_reset(j)] #![trigger s0.send_reset(j)] s1.send_reset(j) == s0.send_reset(j),
+        forall|j: u64| #![trigger s1.is_removed(j)] #![trigger s0.is_removed(j)] s1.is_removed(j) == s0.is_removed(j),
+        forall|j: u64| #![trigger s1.tx_flight(j)] #![trigger s0.tx_flight(j)] s1.tx_flight(j) == s0.tx_flight(j),
+        forall|j: u64| #![trigger s1.tx_part(j)] #![trigger s0.tx_part(j)] s1.tx_part(j) == s0.tx_part(j),
+        forall|b: bool| #[trigger] s1.peer_closed(b) == s0.peer_closed(b),
+        forall|f: SpecFrame| #[trigger] ack_send_cost(s1, f) == ack_send_cost(s0, f),
+        forall|f: SpecFrame| #[trigger] ack_send_cost_lost(s1, f) == ack_send_cost_lost(s0, f),
+{
+    assert forall|j: u64| #[trigger] s1.tx_part(j) == s0.tx_part(j) by {}
+    assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {}
+    assert forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j) by {}
+    assert forall|j: u64| #[trigger] s1.rx_spec(j) == s0.rx_spec(j) by {
+        assert(s1.rx_window(j) == s0.rx_window(j));
+    }
+    assert(s1.rxw() =~= s0.rxw());
+    lemma_tops_refl(s0, s1);
+}
+
+/// Only the record of what was sent grew.
+proof fn lemma_marked(s0: Streams, s1: Streams, s2: Streams, n: int, o: Seq<Frame>)
+    requires
+        kept(s0, s1),
+        out_tx(s1, n, o),
+        s2 == (Streams { marks: s2.marks, ..s1 }),
+        marks_up(s1.marks@, s2.marks@),
+    ensures
+        kept(s0, s2),
+        sends_same(s0, s1) ==> sends_same(s0, s2),
+        out_tx(s2, n, o),
+        forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j),
+{
+    lemma_told_conn(s1);
+    lemma_told_set(s1, s2);
+    assert forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j) by {
+        assert(s2.rx_trace(j) == s1.rx_trace(j) && s2.rx_window(j) == s1.rx_window(j));
+    }
+}
+
 proof fn lemma_grants_update(s0: Streams, s1: Streams, i: int, ne: Entry)
     requires
         wf_grants(s0.entries@, s0.ids, s0.conn_send, s0.tx_bidi, s0.tx_uni, s0.grants@, s0.ends@),
+        wf_told(s0.entries@, s0.ids, s0.conn_recv, s0.marks@),
+        marks_up(s0.marks@, s1.marks@),
+        conn_told(s1.ids, s1.conn_recv, s1.marks@),
+        ent_claims_kept(s0.entries@[i], ne) || ent_told(ne, s1.marks@),
         forall|j: int, k: int| 0 <= j < s0.entries@.len() && 0 <= k < s0.entries@.len() && j != k ==> (#[trigger] s0.entries@[j]).id != (#[trigger] s0.entries@[k]).id,
         0 <= i < s0.entries@.len(),
         created(s0.ids, ne.id),
@@ -2469,9 +2560,19 @@ proof fn lemma_grants_update(s0: Streams, s1: Streams, i: int, ne: Entry)
         s1.conn_send.used_spec() + val(s0.entries@[i], 8) == s0.conn_send.used_spec() + val(ne, 8),
     ensures
         wf_grants(s1.entries@, s1.ids, s1.conn_send, s1.tx_bidi, s1.tx_uni, s1.grants@, s1.ends@),
+        wf_told(s1.entries@, s1.ids, s1.conn_recv, s1.marks@),
         ends_up(s0, s1),
 {
     reveal(wf_grants);
+    assert(ent_told(s0.entries@[i], s0.marks@)) by {
+        reveal(wf_told);
+    }
+    assert forall|k: int| 0 <= k < s1.entries@.len() implies s0.entries@.contains(#[trigger] s1.entries@[k]) || ent_told(s1.entries@[k], s1.marks@) by {
+        if k != i {
+            assert(s1.entries@[k] == s0.entries@[k]);
+        }
+    }
+    lemma_told_set(s0, s1);
     let (a, t) = (s0.entries@, s1.entries@);
     if let Some(p) = ne.send {
         p.lemma_wf();
@@ -2505,6 +2606,10 @@ proof fn lemma_grants_update(s0: Streams, s1: Streams, i: int, ne: Entry)
 proof fn lemma_grants_insert(s0: Streams, s1: Streams, r: int, e: Entry)
     requires
         wf_grants(s0.entries@, s0.ids, s0.conn_send, s0.tx_bidi, s0.tx_uni, s0.grants@, s0.ends@),
+        wf_told(s0.entries@, s0.ids, s0.conn_recv, s0.marks@),
+        marks_up(s0.marks@, s1.marks@),
+        conn_told(s1.ids, s1.conn_recv, s1.marks@),
+        ent_told(e, s1.marks@),
         0 <= r <= s0.entries@.len(),
         !created(s0.ids, e.id),
         forall|y: u64| #[trigger] created(s0.ids, y) ==> created(s1.ids, y),
@@ -2519,9 +2624,16 @@ proof fn lemma_grants_insert(s0: Streams, s1: Streams, r: int, e: Entry)
         e.send is Some ==> created(s1.ids, e.id) && (e.id % 4 == 0 || e.id % 4 == 3),
     ensures
         wf_grants(s1.entries@, s1.ids, s1.conn_send, s1.tx_bidi, s1.tx_uni, s1.grants@, s1.ends@),
+        wf_told(s1.entries@, s1.ids, s1.conn_recv, s1.marks@),
         ends_up(s0, s1),
 {
     reveal(wf_grants);
+    assert forall|k: int| 0 <= k < s1.entries@.len() implies s0.entries@.contains(#[trigger] s1.entries@[k]) || ent_told(s1.entries@[k], s1.marks@) by {
+        if k != r {
+            assert(s1.entries@[k] == s0.entries@[if k < r { k } else { k - 1 }]);
+        }
+    }
+    lemma_told_set(s0, s1);
     let (a, t) = (s0.entries@, s1.entries@);
     let fs = s0.grants@.fs;
     lemma_ends_insert(s0.ends@, e.id, 0);
@@ -2549,6 +2661,9 @@ proof fn lemma_grants_insert(s0: Streams, s1: Streams, r: int, e: Entry)
 proof fn lemma_grants_same(s0: Streams, s1: Streams)
     requires
         wf_grants(s0.entries@, s0.ids, s0.conn_send, s0.tx_bidi, s0.tx_uni, s0.grants@, s0.ends@),
+        wf_told(s0.entries@, s0.ids, s0.conn_recv, s0.marks@),
+        marks_up(s0.marks@, s1.marks@),
+        conn_told(s1.ids, s1.conn_recv, s1.marks@),
         s1.entries@ == s0.entries@,
         s1.tx_bidi == s0.tx_bidi,
         s1.tx_uni == s0.tx_uni,
@@ -2560,14 +2675,19 @@ proof fn lemma_grants_same(s0: Streams, s1: Streams)
         forall|y: u64| #[trigger] created(s0.ids, y) ==> created(s1.ids, y),
     ensures
         wf_grants(s1.entries@, s1.ids, s1.conn_send, s1.tx_bidi, s1.tx_uni, s1.grants@, s1.ends@),
+        wf_told(s1.entries@, s1.ids, s1.conn_recv, s1.marks@),
 {
     reveal(wf_grants);
+    lemma_told_set(s0, s1);
 }
 
 /// Entry `i` removed.
 proof fn lemma_grants_remove(s0: Streams, s1: Streams, i: int)
     requires
         wf_grants(s0.entries@, s0.ids, s0.conn_send, s0.tx_bidi, s0.tx_uni, s0.grants@, s0.ends@),
+        wf_told(s0.entries@, s0.ids, s0.conn_recv, s0.marks@),
+        marks_up(s0.marks@, s1.marks@),
+        conn_told(s1.ids, s1.conn_recv, s1.marks@),
         0 <= i < s0.entries@.len(),
         forall|y: u64| #[trigger] created(s0.ids, y) ==> created(s1.ids, y),
         s1.ids.local_uni_limit_spec() == s0.ids.local_uni_limit_spec(),
@@ -2579,8 +2699,13 @@ proof fn lemma_grants_remove(s0: Streams, s1: Streams, i: int)
         s1.entries@ == s0.entries@.remove(i),
     ensures
         wf_grants(s1.entries@, s1.ids, s1.conn_send, s1.tx_bidi, s1.tx_uni, s1.grants@, s1.ends@),
+        wf_told(s1.entries@, s1.ids, s1.conn_recv, s1.marks@),
 {
     reveal(wf_grants);
+    assert forall|k: int| 0 <= k < s1.entries@.len() implies s0.entries@.contains(#[trigger] s1.entries@[k]) || ent_told(s1.entries@[k], s1.marks@) by {
+        assert(s1.entries@[k] == s0.entries@[if k < i { k } else { k + 1 }]);
+    }
+    lemma_told_set(s0, s1);
     let (a, t) = (s0.entries@, s1.entries@);
     assert forall|k: int| 0 <= k < t.len() implies ((#[trigger] t[k]).send matches Some(p) ==> s1.ends@.contains_key(t[k].id) && s1.ends@[t[k].id] == p.sent_end_spec()) by {
         assert(t[k] == a[if k < i { k } else { k + 1 }]);
@@ -2595,6 +2720,9 @@ proof fn lemma_grants_remove(s0: Streams, s1: Streams, i: int)
 proof fn lemma_grants_push(s0: Streams, s1: Streams, f: SpecFrame)
     requires
         wf_grants(s0.entries@, s0.ids, s0.conn_send, s0.tx_bidi, s0.tx_uni, s0.grants@, s0.ends@),
+        wf_told(s0.entries@, s0.ids, s0.conn_recv, s0.marks@),
+        marks_up(s0.marks@, s1.marks@),
+        conn_told(s1.ids, s1.conn_recv, s1.marks@),
         s1.entries@ == s0.entries@,
         s1.tx_bidi == s0.tx_bidi,
         s1.tx_uni == s0.tx_uni,
@@ -2613,8 +2741,10 @@ proof fn lemma_grants_push(s0: Streams, s1: Streams, f: SpecFrame)
         f matches SpecFrame::MaxStreamData { stream_id, .. } ==> created(s0.ids, stream_id) && !has_id(s0.entries@, stream_id),
     ensures
         wf_grants(s1.entries@, s1.ids, s1.conn_send, s1.tx_bidi, s1.tx_uni, s1.grants@, s1.ends@),
+        wf_told(s1.entries@, s1.ids, s1.conn_recv, s1.marks@),
 {
     reveal(wf_grants);
+    lemma_told_set(s0, s1);
     if is_grant(f) {
         assert(s1.grants@.fs.drop_last() =~= s0.grants@.fs);
     }
@@ -2761,6 +2891,8 @@ pub struct Streams {
     grants: Ghost<Grants>,
     /// The bytes sent on each stream that has or had a sending part (`wf_grants`): no removal forgets them.
     ends: Ghost<Map<u64, nat>>,
+    /// What the frames sent told the client, and what of it was acknowledged (`wf_told`).
+    marks: Ghost<Marks>,
     /// Σ counted (which equals Σ credited: a removed stream is terminal with nothing queued) over the removed streams.
     gone: Ghost<nat>,
     /// Σ bytes sent (`sent_end`) over the removed entries.
@@ -2836,6 +2968,11 @@ impl Streams {
     /// Stream `id`'s receiving part, as specified.
     pub open spec fn rx_spec(&self, id: u64) -> SpecRecv {
         rfc_recv(id, self.rx_window(id), self.rx_trace(id))
+    }
+
+    /// What counts as sent and as acknowledged (`wf_told`).
+    pub closed spec fn marks_spec(&self) -> Marks {
+        self.marks@
     }
 
     /// The peer's limits on what we send (api_spec/grants.rs): what they started at and the credit frames since.
@@ -3144,6 +3281,8 @@ impl Streams {
         &&& wf_rel(self.entries@, self.removed@, self.released@)
         // §4.1, §4.6: every send limit is the largest the peer gave.
         &&& wf_grants(self.entries@, self.ids, self.conn_send, self.tx_bidi, self.tx_uni, self.grants@, self.ends@)
+        // §13.3: what has no frame pending was told.
+        &&& wf_told(self.entries@, self.ids, self.conn_recv, self.marks@)
         // §4.5, §19.9: the connection's count is the credit every stream consumed, off the frames received.
         &&& wf_credit(self.rtr@, self.conn_counted as nat)
         // D13: the delivery queue.
@@ -3447,6 +3586,7 @@ impl Streams {
             stream_tp_ok(peer@),
         ensures
             r.wf(),
+            r.marks_spec() == Marks::none(),
             !r.failed_spec(),
             r.init_max_streams(true) == local.initial_max_streams_bidi,
             r.init_max_streams(false) == local.initial_max_streams_uni,
@@ -3481,7 +3621,7 @@ impl Streams {
             // ruling POLLC-R1: nothing owed yet.
             r.tx_clear(),
     {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); reveal(wf_fins); reveal(wf_rel); reveal(wf_wrote); reveal(wf_grants); }
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); reveal(wf_fins); reveal(wf_rel); reveal(wf_wrote); reveal(wf_told); reveal(wf_grants); }
         let r = Streams {
             ids: StreamIds::new(
                 local.initial_max_streams_bidi,
@@ -3505,6 +3645,7 @@ impl Streams {
             released: Ghost(Set::empty()),
             grants: Ghost(Grants { data: peer.initial_max_data, streams: peer.initial_max_streams_uni, bidi: peer.initial_max_stream_data_bidi_local, uni: peer.initial_max_stream_data_uni, fs: Seq::empty() }),
             ends: Ghost(Map::empty()),
+            marks: Ghost(Marks::none()),
             gone: Ghost(0),
             tx_gone: Ghost(0),
             q: IdQueue::new(),
@@ -3584,6 +3725,7 @@ impl Streams {
         &&& self.fins == o.fins
         &&& self.released == o.released
         &&& self.grants == o.grants
+        &&& self.marks == o.marks
         &&& ends_up(o, *self)
         &&& self.gone == o.gone
         &&& self.tx_gone == o.tx_gone
@@ -4448,6 +4590,7 @@ spec fn fed(
     &&& r1.wf()
     &&& r1.id_spec() == r0.id_spec()
     &&& r1.window_spec() == r0.window_spec()
+    &&& rx_claims_kept(r0, r1)
     &&& s2.err matches Some(c) ==> r == Err::<u64, u64>(c) && r1 == r0 && ev1 == ev0
     &&& (s2.err is None && counted(s2) - counted(s1) > room) ==> r == Err::<u64, u64>(
         FLOW_CONTROL_ERROR,
@@ -4783,6 +4926,7 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
         old(e).recv->0.wf(),
         budget >= 1,
     ensures
+        rx_claims_kept(old(e).recv->0, final(e).recv->0),
         final(e).id == old(e).id,
         final(e).released == old(e).released,
         final(e).send == old(e).send,
@@ -5218,8 +5362,9 @@ proof fn lemma_ids_frame(s0: Streams, s1: Streams)
                 ).window_spec()
             },
         s1.ids.local_uni_spec().used_spec() == s0.ids.local_uni_spec().used_spec(),
-        s1 == (Streams { ids: s1.ids, grants: s1.grants, ..s0 }),
+        s1 == (Streams { ids: s1.ids, grants: s1.grants, marks: s1.marks, ..s0 }),
         wf_grants(s1.entries@, s1.ids, s1.conn_send, s1.tx_bidi, s1.tx_uni, s1.grants@, s1.ends@),
+        wf_told(s1.entries@, s1.ids, s1.conn_recv, s1.marks@),
     ensures
         s1.wf(),
 {
@@ -5260,7 +5405,9 @@ proof fn lemma_max_data_kept(s0: Streams, s1: Streams, s2: Streams, n: int, out:
         s2.conn_recv.consumed_spec() == s1.conn_recv.consumed_spec(),
         s2.conn_recv.window_spec() == s1.conn_recv.window_spec(),
         s2.conn_recv.cap_spec() == s1.conn_recv.cap_spec(),
-        s2 == (Streams { conn_recv: s2.conn_recv, ..s1 }),
+        s2 == (Streams { conn_recv: s2.conn_recv, marks: s2.marks, ..s1 }),
+        marks_up(s1.marks@, s2.marks@),
+        conn_told(s2.ids, s2.conn_recv, s2.marks@),
     ensures
         kept(s0, s2),
         sends_same(s0, s2),
@@ -5270,6 +5417,7 @@ proof fn lemma_max_data_kept(s0: Streams, s1: Streams, s2: Streams, n: int, out:
     reveal(wf_flow);
     reveal(wf_send_buf);
     reveal(wf_entries);
+    lemma_told_set(s1, s2);
     assert(forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j));
 }
 
@@ -5301,7 +5449,9 @@ proof fn lemma_max_streams_kept(
         // QS-4b: MAX_STREAMS only raises the limit (RFC 9000 §4.6).
         s1.ids.pending_max_streams_spec(bidi) is Some,
         s2.ids.peer_limit_spec(bidi) == s1.ids.pending_max_streams_spec(bidi)->0,
-        s2 == (Streams { ids: s2.ids, ..s1 }),
+        s2 == (Streams { ids: s2.ids, marks: s2.marks, ..s1 }),
+        marks_up(s1.marks@, s2.marks@),
+        conn_told(s2.ids, s2.conn_recv, s2.marks@),
     ensures
         kept(s0, s2),
         sends_same(s0, s2),
@@ -5791,6 +5941,8 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
         s1.released == s0.released,
         s1.grants == s0.grants,
         s1.ends == s0.ends,
+        s1.marks == s0.marks,
+        ids_claims_kept(s0.ids, s1.ids),
         // H34-R1: a peer stream is removed only once released.
         e.id % 4 != 3 ==> e.released,
         // QS-4b: `gc`'s condition: the sending part is terminal (RFC 9000 §3.1).
@@ -5815,6 +5967,7 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
         s1.tx_held() <= s0.tx_held(),
         hist::tops_kept(s0, s1),
 {
+    lemma_told_conn(s0);
     reveal(wf_limits);
     reveal(wf_flow);
     reveal(wf_send_buf);
@@ -5882,6 +6035,8 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, r: int, e: Entry)
         !e.released,
         s1.released == s0.released,
         s1.grants == s0.grants,
+        s1.marks == s0.marks,
+        ent_unsaid(e),
         s1.ends@ == if e.send is Some { s0.ends@.insert(e.id, 0) } else { s0.ends@ },
         s1.conn_recv == s0.conn_recv,
         s1.conn_counted == s0.conn_counted,
@@ -5903,6 +6058,7 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, r: int, e: Entry)
         s1.tx_held() == s0.tx_held(),
 {
     lemma_rel_insert(s0.entries@, r, e, s0.removed@, s0.released@);
+    lemma_told_conn(s0);
     reveal(wf_limits);
     reveal(wf_flow);
     reveal(wf_send_buf);
@@ -6375,6 +6531,7 @@ proof fn lemma_poll_post(
         forall|j: u64| #[trigger] s.send_reset(j) == s0.send_reset(j),
         hist_sent(s0, s, ISet::empty(), None, frame_set(frames_view(out.skip(pre.len() as int)))),
         credits_sent(s0, s, frames_view(out.skip(pre.len() as int))),
+        told_sent(s0, s, frames_view(out.skip(pre.len() as int))),
 {
     reveal(wf_limits);
     reveal(wf_flow);
@@ -6682,6 +6839,7 @@ fn poll_stream(
         },
         out_ok(s0, pre, budget, old(out)@, *old(room)),
     ensures
+        tx_claims_kept(*old(p), *final(p)),
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
@@ -6727,6 +6885,7 @@ fn poll_stream(
             },
             out_ok(s0, pre, budget, out@, *room),
             p.reset_spec() == p0.reset_spec(),
+            tx_claims_kept(p0, *p),
             p.fin_written_spec() == p0.fin_written_spec(),
             p.all_written() == p0.all_written(),
             part_of(s0, id, *p),
@@ -6812,6 +6971,7 @@ fn poll_chunk(
         best <= VARINT_MAX,
         hdr + rfc_varint_min_len(best) + best <= *old(room),
     ensures
+        tx_claims_kept(*old(p), *final(p)),
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
@@ -7116,6 +7276,8 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
         }),
         entry_ok(ne, s0.rx_bidi, s0.rx_uni),
         swap_grants(s0, s1, s0.entries@[i], ne),
+        marks_up(s0.marks@, s1.marks@),
+        ent_claims_kept(s0.entries@[i], ne) || ent_told(ne, s1.marks@),
         s1.entries@ == s0.entries@.update(i, ne),
         s1.rtr@ == match ne.recv {
             Some(r) => s0.rtr@.insert(ne.id, r.trace()),
@@ -7172,6 +7334,8 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
             0 <= k < s1.entries@.len() && k != i ==> #[trigger] s1.entries@[k] == s0.entries@[k],
         stop_of(ne) == stop_of(s0.entries@[i]) ==> hist::tops_kept(s0, s1),
 {
+    lemma_told_conn(s0);
+    lemma_told_ent(s0, i);
     reveal(wf_limits);
     reveal(wf_flow);
     reveal(wf_send_buf);
@@ -7254,7 +7418,9 @@ proof fn lemma_recv_op_post(
             &&& ctl_only ==> r.trace() == r0.trace()
         },
         s2.entries.wf(),
-        s2 == (Streams { entries: s2.entries, rtr: s2.rtr, ..s1 }),
+        s2 == (Streams { entries: s2.entries, rtr: s2.rtr, marks: s2.marks, ..s1 }),
+        marks_up(s1.marks@, s2.marks@),
+        ent_claims_kept(s1.entries@[i], ne) || ent_told(ne, s2.marks@),
     ensures
         out_tx(s2, n, o),
         kept(s0, s2),
@@ -7300,7 +7466,8 @@ proof fn lemma_recv_op_credit(
         0 <= i < s1.entries@.len(),
         ne.id == s1.entries@[i].id,
         0 <= n <= o.len(),
-        s2 == (Streams { entries: s2.entries, rtr: s2.rtr, ..s1 }),
+        s2 == (Streams { entries: s2.entries, rtr: s2.rtr, marks: s2.marks, ..s1 }),
+        s2.marks@ == if credit { s1.marks@.sent(o.last()@) } else { s1.marks@ },
         forall|j: u64| j != ne.id ==> #[trigger] s2.rx_trace(j) == s1.rx_trace(j),
         !credit ==> credit_tx(s0, s1, n, o) && forall|j: u64| #[trigger] s2.rx_trace(j) == s1.rx_trace(j),
         credit ==> n < o.len() && credit_tx(s0, s1, n, o.drop_last()) && (s1.entries@[i].recv matches Some(r)
@@ -7667,6 +7834,7 @@ proof fn lemma_swap_same_rx(s0: Streams, s1: Streams, i: int, ne: Entry)
             && p.td_window() == s0.entries@[i].send->0.td_window()
             && p.fin_written_spec() == s0.entries@[i].send->0.fin_written_spec()
             && p.all_written() == s0.entries@[i].send->0.all_written(),
+        ent_claims_kept(s0.entries@[i], ne) || ent_told(ne, s1.marks@),
         s1.entries@ == s0.entries@.update(i, ne),
         s1 == (Streams { entries: s1.entries, ..s0 }),
     ensures
@@ -7774,6 +7942,7 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
         forall|x: u64| #[trigger] s0.ids.local_uni_created_spec(x) ==> s1.ids.local_uni_created_spec(x),
         peer_side_kept(s0.ids, s1.ids),
         e.recv is None,
+        ent_unsaid(e),
         !e.queued,
         !e.released,
         e.send matches Some(p) && p.wf() && p.max_spec() == s0.tx_uni && p.reset_spec() is None && p.sent_end_spec() == 0 && p.td_nodes() == 0,
@@ -7827,6 +7996,8 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
         == 0);
     assert(s1.ids.peer_credit_spec(true) == s0.ids.peer_credit_spec(true));
     assert(s1.ids.peer_credit_spec(false) == s0.ids.peer_credit_spec(false));
+    lemma_told_conn(s0);
+    assert(ids_claims_kept(s0.ids, s1.ids));
     assert forall|y: u64| #[trigger] s1.ids.peer_created_spec(y) == s0.ids.peer_created_spec(y) by {
         assert(s1.ids.peer_opened_spec(true) == s0.ids.peer_opened_spec(true));
         assert(s1.ids.peer_opened_spec(false) == s0.ids.peer_opened_spec(false));
@@ -7984,6 +8155,7 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
         budget >= 1,
         old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1,
     ensures
+        rx_claims_kept(old(e).recv->0, final(e).recv->0),
         final(bud).asked() <= old(bud).asked() + budget,
         final(e).id == old(e).id,
         final(e).released == old(e).released,

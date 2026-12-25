@@ -2918,6 +2918,21 @@ impl Connection {
         reveal(Connection::rec_kept);
     }
 
+    /// Frame `d` reported to the streams, if there are any.
+    proof fn lemma_told_one(o: Connection, lost: bool, d: RecFrame, c: Connection)
+        requires
+            o.streams is None ==> c.streams is None,
+            (o.streams, c.streams) matches (Some(a), Some(b)) ==> b.marks_spec() == if lost { a.marks_spec().lost(d) } else { a.marks_spec().acked(d) },
+        ensures
+            super::told_to(o.streams, lost, seq![d], 1, c.streams),
+    {
+        if let (Some(a), Some(b)) = (o.streams, c.streams) {
+            super::lemma_told_to_one(a, lost, d, b);
+        } else {
+            reveal(super::told_to);
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn on_acked_stream_rec_b(&mut self, k: PacketKind, d: &RecFrame, Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -2929,6 +2944,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + crate::streams::frame_ask(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
+            super::told_to(old(self).streams, false, seq![*d], 1, final(self).streams),
             final(self).events == old(self).events,
             final(self).paths == old(self).paths,
             final(self).wf(),
@@ -2968,6 +2984,7 @@ impl Connection {
         proof {
             Connection::lemma_report_conn(*old(self), *self, k, frame_of_desc(*d), np);
             Connection::lemma_ev_quiet(*old(self), *self);
+            Connection::lemma_told_one(*old(self), false, *d, *self);
         }
         self.pend = Ghost(np);
         proof {
@@ -2986,6 +3003,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + crate::streams::frame_ask(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
+            super::told_to(old(self).streams, false, seq![*d], 1, final(self).streams),
             final(self).events == old(self).events,
             final(self).paths == old(self).paths,
             final(self).wf(),
@@ -3009,7 +3027,7 @@ impl Connection {
             final(self).n_live() <= old(self).n_live(),
             old(bud).n() - final(bud).n() <= c_ack_part() + (old(self).n_live() - final(self).n_live()) * c_gc(),
     {
-        proof { reveal(super::ids_acked_one); }
+        proof { reveal(super::ids_acked_one); crate::rec_frames::lemma_fd_tags(*d); }
         match d {
             RecFrame::ResetStream { .. }
             | RecFrame::StopSending { .. }
@@ -3022,7 +3040,10 @@ impl Connection {
             | RecFrame::StreamsBlocked { .. } => {
                 self.on_acked_stream_rec_b(k, d, Tracked(bud));
             },
-            _ => self.on_acked_other_rec_b(k, d, Tracked(bud)),
+            _ => {
+                self.on_acked_other_rec_b(k, d, Tracked(bud));
+                proof { super::lemma_told_to_other(self.streams, false, *d); }
+            },
         }
     }
 
@@ -3247,6 +3268,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + crate::streams::frame_ask(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
+            super::told_to(old(self).streams, true, seq![*d], 1, final(self).streams),
             final(self).events == old(self).events,
             final(self).crypto_same(*old(self)),
             final(self).wf(),
@@ -3286,7 +3308,7 @@ impl Connection {
             // A CID list's scan, shift and push (`LocalCids::on_frame_lost`, `PeerCids::retire_lost`).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
-        proof { reveal(super::ids_lost_one); }
+        proof { reveal(super::ids_lost_one); crate::rec_frames::lemma_fd_tags(*d); }
         match d {
             RecFrame::ResetStream { .. }
             | RecFrame::StopSending { .. }
@@ -3297,8 +3319,14 @@ impl Connection {
             | RecFrame::DataBlocked(_)
             | RecFrame::StreamDataBlocked { .. }
             | RecFrame::StreamsBlocked { .. } => self.lost_stream_rec_b(k, d, Tracked(bud)),
-            RecFrame::Crypto { .. } => self.lost_crypto_rec_b(k, d, Tracked(bud)),
-            _ => self.lost_other_rec_b(k, d, Tracked(bud)),
+            RecFrame::Crypto { .. } => {
+                self.lost_crypto_rec_b(k, d, Tracked(bud));
+                proof { super::lemma_told_to_other(self.streams, true, *d); }
+            },
+            _ => {
+                self.lost_other_rec_b(k, d, Tracked(bud));
+                proof { super::lemma_told_to_other(self.streams, true, *d); }
+            },
         }
     }
 
@@ -3314,6 +3342,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + crate::streams::frame_ask(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
+            super::told_to(old(self).streams, true, seq![*d], 1, final(self).streams),
             final(self).events == old(self).events,
             final(self).crypto_same(*old(self)),
             final(self).wf(),
@@ -3368,6 +3397,7 @@ impl Connection {
         proof {
             Connection::lemma_report_conn(*old(self), *self, k, frame_of_desc(*d), np);
             Connection::lemma_ev_quiet(*old(self), *self);
+            Connection::lemma_told_one(*old(self), true, *d, *self);
         }
         self.pend = Ghost(np);
         proof {
@@ -3388,6 +3418,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
+            final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             final(self).crypto_same(*old(self)),
             final(self).wf(),
@@ -3474,6 +3505,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + 3 * byteq::avl::node_bytes::<u64>(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
+            final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             final(self).crypto_same(*old(self)),
             final(self).wf(),

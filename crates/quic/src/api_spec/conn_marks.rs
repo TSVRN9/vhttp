@@ -11,9 +11,11 @@ use super::ld_run::LdRun;
 use crate::api_spec::conn_api::SpecRecord;
 use crate::cid::{LocalCids, PeerCids};
 #[cfg(verus_keep_ghost)]
-use crate::conn::{ids_report, peer_ids_held, peer_ids_left, peer_ids_same, rec_retires, retire_due, rets_kept, rets_out, sent_frames};
+use crate::conn::{ids_report, streams_told, told_report, told_to, peer_ids_held, peer_ids_left, peer_ids_same, rec_retires, retire_due, rets_kept, rets_out, sent_frames};
 use crate::datagram::SpecOutPacket;
 use crate::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use crate::streams::strm;
 #[cfg(verus_keep_ghost)]
 use crate::rec_frames::{desc_spec, descs};
 use crate::sent::RecFrame;
@@ -26,11 +28,20 @@ pub open spec fn retire_out(p: PeerCids, s: u64) -> bool {
     s < p.largest_rpt_spec() && !p.retire_pending_spec().contains(s)
 }
 
+/// The streams, if any, count `q` as sent (`Streams::marks_spec`), or as acknowledged.
+pub open spec fn st_out(st: Option<Streams>, q: Claim) -> bool {
+    st matches Some(s) && s.marks_spec().out.contains(q)
+}
+
+pub open spec fn st_got(st: Option<Streams>, q: Claim) -> bool {
+    st matches Some(s) && s.marks_spec().got.contains(q)
+}
+
 /// What counts as sent.
 pub open spec fn marks_out(st: Option<Streams>, l: LocalCids, p: PeerCids) -> spec_fn(Claim) -> bool {
     |q: Claim| match q {
         Claim::Is(RecFrame::RetireConnectionId(s)) => retire_out(p, s),
-        _ => false,
+        _ => strm(q) && st_out(st, q),
     }
 }
 
@@ -38,7 +49,7 @@ pub open spec fn marks_out(st: Option<Streams>, l: LocalCids, p: PeerCids) -> sp
 pub open spec fn marks_got(st: Option<Streams>, l: LocalCids, p: PeerCids) -> spec_fn(Claim) -> bool {
     |q: Claim| match q {
         Claim::Is(RecFrame::RetireConnectionId(s)) => p.acked().contains(s),
-        _ => false,
+        _ => strm(q) && st_got(st, q),
     }
 }
 
@@ -58,7 +69,9 @@ pub open spec fn peer_marks(p: PeerCids, p2: PeerCids) -> bool {
 
 /// Nothing more counts.
 pub open spec fn marks_kept(st: Option<Streams>, l: LocalCids, p: PeerCids, st2: Option<Streams>, l2: LocalCids, p2: PeerCids) -> bool {
-    peer_marks(p, p2)
+    &&& peer_marks(p, p2)
+    &&& forall|q: Claim| #[trigger] st_out(st2, q) ==> st_out(st, q)
+    &&& forall|q: Claim| #[trigger] st_got(st2, q) ==> st_got(st, q)
 }
 
 pub open spec fn conn_marks_kept(o: SpecConn, n: SpecConn) -> bool {
@@ -83,6 +96,7 @@ pub proof fn lemma_marks_reported(r: Option<(bool, SpecRecord)>, st: Option<Stre
     requires
         p.wf(),
         ids_report(p, l, r, p2, l2),
+        told_report(st, r, st2),
         peer_ids_left(p, p2),
         rets_kept(p, p2),
     ensures
@@ -91,21 +105,29 @@ pub proof fn lemma_marks_reported(r: Option<(bool, SpecRecord)>, st: Option<Stre
 {
     p.lemma_wf();
     reveal(ids_report);
+    reveal(told_to);
+    if let Some((_, rec)) = r {
+        assert(rec.frames.take(rec.frames.len() as int) =~= rec.frames);
+    }
     assert forall|q: Claim| #[trigger] marks_out(st2, l2, p2)(q) implies app(q) && (out_after(r, marks_out(st, l, p)(q), q) || marks_got(st, l, p)(q)) by {
-        let s = q->Is_0->RetireConnectionId_0;
-        assert(p.retired(s));
-        if p.retire_pending_spec().contains(s) {
-            assert(p2.retire_pending_spec().contains(s));
-        }
-        if let Some((_, rec)) = r {
-            lemma_rec_retires(rec.frames, s);
+        if q matches Claim::Is(RecFrame::RetireConnectionId(_)) {
+            let s = q->Is_0->RetireConnectionId_0;
+            assert(p.retired(s));
+            if p.retire_pending_spec().contains(s) {
+                assert(p2.retire_pending_spec().contains(s));
+            }
+            if let Some((_, rec)) = r {
+                lemma_rec_retires(rec.frames, s);
+            }
         }
     }
     assert forall|q: Claim| #[trigger] marks_got(st2, l2, p2)(q) implies app(q) && got_after(r, marks_got(st, l, p)(q), q) by {
-        let s = q->Is_0->RetireConnectionId_0;
-        assert(p2.acked().contains(s));
-        if let Some((_, rec)) = r {
-            lemma_rec_retires(rec.frames, s);
+        if q matches Claim::Is(RecFrame::RetireConnectionId(_)) {
+            let s = q->Is_0->RetireConnectionId_0;
+            assert(p2.acked().contains(s));
+            if let Some((_, rec)) = r {
+                lemma_rec_retires(rec.frames, s);
+            }
         }
     }
 }

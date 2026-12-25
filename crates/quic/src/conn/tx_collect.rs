@@ -1301,6 +1301,7 @@ impl Connection {
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), old(self).pend@.o, final(self).pend@.o),
             old(bud).n() - final(bud).n() <= c_tx_poll(left as nat),
             Connection::streams_tx(*old(self), *final(self)),
+            super::streams_said(old(self).streams, final(self).streams, frames_view(final(fs)@).skip(old(fs)@.len() as int)),
             final(self).hs_done == old(self).hs_done,
             // ruling POLLC-R1: nothing polled with a record slot and `POLL_MIN` bytes of room: nothing owed.
             final(fs)@.len() == old(fs)@.len() && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && left
@@ -1555,6 +1556,7 @@ impl Connection {
             c.local_cids == c1.local_cids,
             dues_out(o.dues(), f0, c1.dues(), mid),
             c.peer_cids == c1.peer_cids,
+            super::streams_said(c1.streams, c.streams, f1.skip(mid.len() as int)),
             ids_of(f1) == ids_of(mid),
         ensures
             in_tail(c.polled@, f1, base),
@@ -1562,7 +1564,7 @@ impl Connection {
             ids_out(o.local_cids.sent_spec(), f0, c.local_cids.sent_spec(), f1),
             dues_out(o.dues(), f0, c.dues(), f1),
     {
-        lemma_dues_more(c1.dues(), mid, c.dues(), f1);
+        lemma_dues_said(c1.dues(), mid, c.dues(), f1);
         lemma_dues_trans(o.dues(), f0, c1.dues(), mid, c.dues(), f1);
         assert(o.polled@ =~= Seq::<SpecFrame>::empty());
         lemma_in_tail(c1.polled@, mid, f1, base);

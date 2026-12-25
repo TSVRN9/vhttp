@@ -38,7 +38,7 @@ pub open spec fn held(v: SpecConn) -> bool {
 
 /// None counts, of a connection at its start.
 pub open spec fn none_marked(v: SpecConn) -> bool {
-    unmarked(v.cids.peer_cids)
+    unmarked(v.cids.peer_cids) && crate::conn::streams_told(None, v.streams.streams)
 }
 
 #[verifier::opaque]
@@ -152,6 +152,7 @@ pub proof fn lemma_held_kept(o: SpecConn, n: SpecConn)
         n.hs.hs_done is Acked ==> o.hs.hs_done is Acked,
         n.v_phase_spec() is Open ==> conn_ids_kept(o, n) || n.cids == o.cids,
         n.hs.hs_done is Pending || n.hs.hs_done == o.hs.hs_done && n.live.complete == o.live.complete,
+        n.v_phase_spec() is Open ==> crate::conn::streams_told(o.streams.streams, n.streams.streams),
         ({
             ||| n.ld == o.ld
             ||| conn_rec_same(o, n)
@@ -189,6 +190,7 @@ pub proof fn lemma_held_pumped(o: SpecConn, n: SpecConn)
         conn_cids_ok(o),
         conn_ids_left(o, n),
         o.rs matches Some(v) ==> crate::conn::ids_report(o.cids.peer_cids, o.cids.local_cids, crate::api::recovery::pump_report(v), n.cids.peer_cids, n.cids.local_cids),
+        crate::conn::conn_told_report(o, n),
         n.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         n.live.complete == o.live.complete,
         o.rs matches Some(v) ==> n.hs.hs_done == done_report(o.hs.hs_done, crate::api::recovery::pump_report(v)),
