@@ -12,12 +12,18 @@ use crate::home_rtt::*;
 use crate::home_run::*;
 use crate::judged::*;
 use crate::judged_run::*;
+use crate::live_rx::*;
 use crate::master::*;
 use crate::ruling::*;
+use crate::strip::is_rec;
 use crate::theorem::*;
+use crate::home_unit::*;
+use crate::wrote::*;
 use crate::woven::*;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_gone::gone_told;
 
 verus! {
 
@@ -27,9 +33,87 @@ pub open spec fn all_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) 
     forall|m: int| 0 <= m < a.len() && ((#[trigger] a[m]) is Tick || a[m] is Opened || a[m] is Sent) ==> settled(h, cfg, l, a.take(m))
 }
 
-/// `pn` of `k` left, counts and is undecided after `a`; the last packet opened acknowledged it iff `acked`.
+/// `pn` of `k` left, counts and is undecided after `a`; the last packet opened acknowledged it iff `acked`. If it decided it, its space is in use.
 pub open spec fn verdict_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, acked: bool) -> bool {
     find_pkt(pkts(h, a), k, pn) matches Some(x) && x.counts && !is_acked(a, k, pn) && !is_lost(a, k, pn) && (fated(h, cfg, l, a, x) == Some(false)) == acked
+        && (fated(h, cfg, l, a, x) is Some ==> outstanding(h, cfg, l, a, x))
+}
+
+/// Recovery's acts discard nothing.
+proof fn lemma_rec_keep(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, k: PacketKind)
+    requires
+        forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]) || (ys[i] matches Act::Opened { p, .. } && p.kind == k),
+        !discarded(h, cfg, l, a, k),
+    ensures
+        !discarded(h, cfg, l, a + ys, k),
+    decreases ys.len(),
+{
+    hide(tls::server::spec_on_crypto);
+    let c = a + ys;
+    if ys.len() == 0 {
+        assert(c =~= a);
+    } else {
+        let zs = ys.drop_last();
+        assert forall|i: int| 0 <= i < zs.len() implies is_rec(#[trigger] zs[i]) || (zs[i] matches Act::Opened { p, .. } && p.kind == k) by {
+            assert(zs[i] == ys[i]);
+        }
+        lemma_rec_keep(h, cfg, l, a, zs, k);
+        let y = ys[ys.len() - 1];
+        let b = a + zs;
+        assert(c.drop_last() =~= b && c.last() == y);
+        assert(is_rec(y) || y is Opened);
+        assert(tls(h, cfg, l, c) == tls(h, cfg, l, b));
+        if k is Initial && discarded(h, cfg, l, c, k) {
+            let i = choose|i: int| 0 <= i < c.len() && ((#[trigger] c[i]) matches Act::Opened { p, .. } && p.kind is Handshake);
+            assert(i < b.len() && b[i] == c[i]);
+        }
+    }
+}
+
+/// What the last packet opened decided is of its own space, which it found in use.
+#[verifier::spinoff_prover]
+proof fn lemma_fated_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Pkt)
+    requires
+        opened_live(h, cfg, l, a),
+        fresh(a),
+        !decided(a, x.k, x.pn),
+        fated(h, cfg, l, a, x) is Some,
+    ensures
+        !discarded(h, cfg, l, a, x.k),
+{
+    let q = choose|q: int| 0 <= q < a.len() && (#[trigger] a[q]) is Opened && forall|v: int| q < v < a.len() ==> is_rec(#[trigger] a[v]);
+    let (b, y, ys) = (a.take(q), a[q], a.skip(q + 1));
+    assert(b.push(y) + ys =~= a);
+    assert forall|i: int| 0 <= i < ys.len() implies is_rec(#[trigger] ys[i]) by {
+        assert(ys[i] == a[q + 1 + i]);
+    }
+    lemma_fated_rec(h, cfg, l, b, y, ys);
+    assert(!decided(b, x.k, x.pn)) by {
+        assert(forall|i: int| 0 <= i < b.len() ==> b[i] == a[i]);
+    }
+    if x.k != y->Opened_p.kind {
+        lemma_fate_none(h, cfg, l, b, y, y->Opened_p.frames.len() as int, x);
+    }
+    assert(!discarded(h, cfg, l, b, x.k)) by {
+        reveal(opened_live);
+    }
+    let zs = seq![y] + ys;
+    assert(b + zs =~= a);
+    lemma_rec_keep(h, cfg, l, b, zs, x.k);
+}
+
+proof fn lemma_live_take(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int)
+    requires
+        opened_live(h, cfg, l, a),
+        0 <= m <= a.len(),
+    ensures
+        opened_live(h, cfg, l, a.take(m)),
+{
+    reveal(opened_live);
+    let b = a.take(m);
+    assert forall|i: int| 0 <= i < b.len() && (#[trigger] b[i]) is Opened implies !discarded(h, cfg, l, b.take(i), b[i]->Opened_p.kind) by {
+        assert(b[i] == a[i] && b.take(i) =~= a.take(i));
+    }
 }
 
 /// ... of each packet that `a` acknowledges or loses.
@@ -111,6 +195,7 @@ proof fn lemma_verdict(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pac
         judged(h, a, y),
         ruled_as(h, cfg, l, a, y),
         apart_all(pkts(h, a)),
+        opened_live(h, cfg, l, a),
     ensures
         verdict_ok(h, cfg, l, a, k, pn, y is Acked),
 {
@@ -120,6 +205,10 @@ proof fn lemma_verdict(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pac
     lemma_found(pkts(h, a), i);
     assert(known(h, a, k, pn, i));
     assert(!decided(a, k, pn));
+    let x = pkts(h, a)[i];
+    if fated(h, cfg, l, a, x) is Some {
+        lemma_fated_live(h, cfg, l, a, x);
+    }
 }
 
 /// What `rulings` says, in the model's words.
@@ -129,6 +218,7 @@ pub proof fn lemma_rulings_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         rulings(h, cfg, l, a),
         all_judged(h, a),
         apart_all(pkts(h, a)),
+        opened_live(h, cfg, l, a),
     ensures
         all_settled(h, cfg, l, a),
         settled(h, cfg, l, a),
@@ -152,6 +242,7 @@ pub proof fn lemma_rulings_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     } by {
         assert(ruled_as(h, cfg, l, a.take(m), a[m]) && judged(h, a.take(m), a[m]));
         lemma_apart_take(h, a, m);
+        lemma_live_take(h, cfg, l, a, m);
         match a[m] {
             Act::Acked { k, pn } => lemma_verdict(h, cfg, l, a.take(m), k, pn, a[m]),
             Act::Lost { k, pn } => lemma_verdict(h, cfg, l, a.take(m), k, pn, a[m]),
@@ -200,6 +291,18 @@ pub proof fn lemma_home_settled(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
     assert(all_judged(h, a)) by {
         reveal(judged_at);
     }
+    lemma_led_heard(h, cfg, run, units, k);
+    assert(gone_told(run[k].slots[c].q)) by {
+        crate::home_tally::lemma_tally_upto(h, cfg, ls, run, units, k);
+        reveal(crate::home_tally::tally_at);
+        reveal(crate::home_tally::tally_slot);
+    }
+    assert(run[k].hist.is_prefix_of(h)) by {
+        crate::home_tally::lemma_hist_in(h, cfg, run, units, k);
+    }
+    lemma_seen_at(h, cfg, run, units, k);
+    assert(w.ls[j].tp == l.tp);
+    lemma_view_live(h, cfg, l, run[k], w, fs, c);
     lemma_rulings_say(h, cfg, l, a);
 }
 

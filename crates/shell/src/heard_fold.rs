@@ -114,7 +114,7 @@ proof fn lemma_norm_at(x: Seq<TlsCall>, n: nat) -> (m: int)
 }
 
 /// The entry of `y` that entry `i` of `x` is, when both keep the same.
-proof fn lemma_twin(x: Seq<TlsCall>, y: Seq<TlsCall>, i: int) -> (m: int)
+pub proof fn lemma_twin(x: Seq<TlsCall>, y: Seq<TlsCall>, i: int) -> (m: int)
     requires
         norm(x) == norm(y),
         0 <= i < x.len(),
@@ -404,7 +404,7 @@ proof fn lemma_installed_secrets(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<
 
 // ---- the folds over a life's acts ----------------------------------------------------------------------------------------
 
-proof fn lemma_raw_take(h: Seq<Ev>, a: Seq<Act>, n: int)
+pub proof fn lemma_raw_take(h: Seq<Ev>, a: Seq<Act>, n: int)
     requires
         0 <= n <= a.len(),
     ensures
@@ -605,7 +605,7 @@ proof fn lemma_keys_app(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: na
 
 /// Keys the log says are in use are.
 #[verifier::spinoff_prover]
-proof fn lemma_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, k: PacketKind)
+pub proof fn lemma_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, k: PacketKind)
     requires
         norm(raw(h, a)) == norm(y),
         !gone(cfg.chains, l.tp, y, k),

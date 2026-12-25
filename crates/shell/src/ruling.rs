@@ -27,14 +27,22 @@ use quic::payload::PacketKind;
 verus! {
 
 /// The act `y` after `a` acknowledges or loses what the last packet opened did; and before it is a packet or a clock's reading, nothing
-/// that the last one decided is left (`over`).
+/// that the last one decided is left (`over`). Only acts of recovery came since that packet (`fresh`).
 pub open spec fn ruled_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act) -> bool {
     match y {
-        Act::Acked { k, pn } => !decided(a, k, pn) ==> forall|j: int| #[trigger] known(h, a, k, pn, j) ==> fated(h, cfg, l, a, pkts(h, a)[j]) == Some(false),
-        Act::Lost { k, pn } => !decided(a, k, pn) ==> forall|j: int| #[trigger] known(h, a, k, pn, j) ==> fated(h, cfg, l, a, pkts(h, a)[j]) != Some(false),
+        Act::Acked { k, pn } => !decided(a, k, pn) ==> fresh(a) && forall|j: int| #[trigger] known(h, a, k, pn, j) ==> fated(h, cfg, l, a, pkts(h, a)[j])
+            == Some(false),
+        Act::Lost { k, pn } => !decided(a, k, pn) ==> forall|j: int| #[trigger] known(h, a, k, pn, j) ==> fated(h, cfg, l, a, pkts(h, a)[j]) != Some(
+            false,
+        ) && (fated(h, cfg, l, a, pkts(h, a)[j]) is Some ==> fresh(a)),
         Act::Tick { .. } | Act::Opened { .. } | Act::Sent { .. } => over(h, cfg, l, a),
         _ => true,
     }
+}
+
+/// Since the last packet opened, only recovery acted.
+pub open spec fn fresh(a: Seq<Act>) -> bool {
+    exists|q: int| 0 <= q < a.len() && (#[trigger] a[q]) is Opened && forall|v: int| q < v < a.len() ==> is_rec(#[trigger] a[v])
 }
 
 /// Packet `j` sent is `pn` of `k`, and counts.
@@ -117,7 +125,7 @@ proof fn lemma_rulings_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y
     assert(ruled_as(h, cfg, l, a, y)) by {
         if let Act::Lost { k, pn } = y {
             if !decided(a, k, pn) {
-                assert forall|j: int| #[trigger] known(h, a, k, pn, j) implies fated(h, cfg, l, a, pkts(h, a)[j]) != Some(false) by {
+                assert forall|j: int| #[trigger] known(h, a, k, pn, j) implies fated(h, cfg, l, a, pkts(h, a)[j]) is None by {
                     reveal(over);
                 }
             }
@@ -414,6 +422,12 @@ proof fn lemma_ruled_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
         }
         lemma_fated_rec(h, cfg, l, a, y, us);
         assert(b + (zs + ys.take(n)) =~= (b + us).push(x));
+        assert(fresh(b + us)) by {
+            assert((b + us)[a.len() as int] == y);
+            assert forall|v: int| a.len() < v < (b + us).len() implies is_rec(#[trigger] (b + us)[v]) by {
+                assert((b + us)[v] == us[v - b.len()]);
+            }
+        }
         assert(ruled_as(h, cfg, l, b + us, x)) by {
             lemma_step_is(s, act, t, addrs);
             let d = detects(s, act);
