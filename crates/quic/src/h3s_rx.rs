@@ -152,7 +152,7 @@ pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&m
     proof {
         lemma_header_bounds(d@);
     }
-    parse_header(d, LOCAL_CID_LEN)
+    parse_header(d, LOCAL_CID_LEN, Tracked(b))
 }
 
 /// The datagram opened for a refeed: only the 1-RTT key (`refeed_one_rtt`'s `k1`).

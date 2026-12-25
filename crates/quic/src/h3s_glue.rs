@@ -890,7 +890,7 @@ pub fn accept_conn<C: ConnApi>(
         lemma_conn_cost_values();
         lemma_open_header(d@.len());
     }
-    let (dcid, Ghost(w)) = initial_dcid(d);
+    let (dcid, Ghost(w)) = initial_dcid(d, Tracked(b));
     // the header's parse, `c_header(d)`: `x_open_datagram(d)` holds it with the opening
     if d.len() > 0 {
         tick(Tracked(b), 24);

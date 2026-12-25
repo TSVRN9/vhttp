@@ -418,8 +418,10 @@ pub struct InitialParts {
 }
 
 /// `initial_of`. With the cost of the header's parse, which the caller ticks.
-pub fn initial_parts(d: &[u8]) -> (r: (Option<InitialParts>, Ghost<nat>))
+pub fn initial_parts(d: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<InitialParts>, Ghost<nat>))
     ensures
+        final(bud).n() == old(bud).n(),
+        final(bud).asked() <= old(bud).asked() + d@.len(),
         match r.0 {
             Some(p) => initial_of(d@) == Some((p.dcid@, p.scid@, p.token@)) && p.dcid@.len() <= 20 && p.scid@.len() <= 20
                 && p.token@.len() <= d@.len(),
@@ -430,7 +432,7 @@ pub fn initial_parts(d: &[u8]) -> (r: (Option<InitialParts>, Ghost<nat>))
     proof {
         crate::protect::lemma_header_bounds(d@);
     }
-    let (h, w) = parse_long_header(d);
+    let (h, w) = parse_long_header(d, Tracked(bud));
     match h {
         Some(Header::Long { ty: LongType::Initial, dcid, scid, token, .. }) => (Some(InitialParts { dcid, scid, token }), w),
         _ => (None, w),

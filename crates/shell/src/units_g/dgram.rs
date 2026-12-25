@@ -749,7 +749,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             lemma_dcid_room(d@.len());
         }
-        let (p, Ghost(w)) = initial_parts(d);
+        let (p, Ghost(w)) = initial_parts(d, Tracked(b));
         // The header's parse, `c_header(d)`: out of the Retry's share of `x_adm`, or on a Retry out of `open_conn`'s `x_q`.
         tick(Tracked(b), d.len() as u64 + 24);
         assert(w <= d.len() + 24);

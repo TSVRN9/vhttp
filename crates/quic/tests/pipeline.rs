@@ -92,7 +92,7 @@ fn accepted_a2() -> Connection {
 
 /// Decrypts the server's datagram with the client's keys.
 fn client_open(out: &[u8]) -> Vec<Frame> {
-    match unprotect(out, &lend_keys(&KC), &NL).0 {
+    match unprotect(out, &lend_keys(&KC), &NL, Tracked::assume_new()).0 {
         Ok((Some(p), n)) => {
             assert_eq!(n, out.len());
             p.frames
@@ -107,11 +107,11 @@ fn ack(largest: u64) -> Frame {
 
 #[test]
 fn initial_dcid_reads_initials() {
-    assert_eq!(initial_dcid(&A2).0, Some(S1.to_vec()));
+    assert_eq!(initial_dcid(&A2, Tracked::assume_new()).0, Some(S1.to_vec()));
     let mut hs = A2;
     hs[0] = 0xe3;
-    assert_eq!(initial_dcid(&hs).0, None);
-    assert_eq!(initial_dcid(&[0x43; 30]).0, None);
+    assert_eq!(initial_dcid(&hs, Tracked::assume_new()).0, None);
+    assert_eq!(initial_dcid(&[0x43; 30], Tracked::assume_new()).0, None);
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn accept_transmit_a2() {
         pn: 0,
         frames: vec![ack(2)],
     };
-    assert_eq!(unprotect(&out, &lend_keys(&KC), &NL).0, Ok((Some(want), 42)));
+    assert_eq!(unprotect(&out, &lend_keys(&KC), &NL, Tracked::assume_new()).0, Ok((Some(want), 42)));
     assert_eq!(transmit(&mut c, 0, &K, &mut out), None);
     assert!(out.is_empty());
 }
@@ -198,7 +198,7 @@ fn receive_counts_undecryptable() {
     d.extend(S1);
     d.extend([0, 0, 0x44, 0x9e]);
     d.resize(1200, 0);
-    assert_eq!(unprotect(&d, &lend_keys(&K), &NL).0, Ok((None, 1200)));
+    assert_eq!(unprotect(&d, &lend_keys(&K), &NL, Tracked::assume_new()).0, Ok((None, 1200)));
     receive(&mut c, &d, 0, 5, &rnd(2), &K);
     assert_eq!(c.largest_pn(PacketKind::Initial), Some(2));
     assert_eq!(c.phase(), Phase::Open);

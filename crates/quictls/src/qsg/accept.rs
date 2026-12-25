@@ -721,7 +721,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_qs_cost_values();
             lemma_ledger_accept_refused(d@.len() as nat);
         }
-        let (dcid, Ghost(w)) = initial_dcid(d);
+        let (dcid, Ghost(w)) = initial_dcid(d, Tracked(b));
         // the header's parse, `c_header(d)`
         if d.len() > 0 {
             tick(Tracked(b), 24);
