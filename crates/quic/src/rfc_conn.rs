@@ -943,6 +943,30 @@ pub proof fn lemma_ends_last(old: SpecConn, new: SpecConn, path: PathId, len: us
     }
 }
 
+/// A datagram's packets make an open connection drain only by the peer's CONNECTION_CLOSE, in the last one processed.
+pub proof fn lemma_drained_closed(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
+    requires
+        conn_rx_logged(old, new, path, len, now, ps, err),
+        conn_frames_judged(old, new, path, len, ps, err),
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Draining,
+    ensures
+        new.rx_log.len() > old.rx_log.len(),
+        pkt_closes(new.rx_log.last()),
+{
+    reveal(conn_frames_judged);
+    assert(ps.len() > 0);
+    reveal(conn_rx_logged);
+    let (v0, n, v, a) = choose|v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>| #[trigger] rx_logged_by(old, new, path, len, now, ps, err, v0, n, v, a);
+    assert(n < ps.len());
+    reveal(packet_stops);
+    reveal(frames_end);
+    let p = ps[n];
+    let (j, m) = choose|j: int, m: RxQ| #[trigger] crate::conn::frame_ends(rxq_of(v), p.kind, p.dcid, p.frames, j, m, None, true);
+    assert(new.rx_log.last().p == p);
+    assert(p.frames[j] is ConnectionClose);
+}
+
 /// The packets of `ps` that `took` marks, in order, as `rx_log` keeps them.
 pub open spec fn marked_pkts(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>) -> Seq<RxPkt>
     decreases took.len(),
