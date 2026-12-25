@@ -4,6 +4,8 @@
 //! duplicate or HTTP/2-reserved identifier is a pending flag (D1), reported at the payload's end in
 //! `rfc_frame_payload`'s order. Task 11 drives it from the control stream.
 // Spec-only uses, erased by a plain `cargo build`; `pairs_fs` is named by its path for the same reason.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 #[allow(unused_imports)]
 use crate::codes::*;
 #[allow(unused_imports)]
@@ -495,6 +497,7 @@ impl SetsExec {
             old(self).used() < MAX_SETTINGS_FRAME,
             old(bud).n() >= c_sbyte() + sets_pot(old(self)@),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self)@ == set_step(old(self)@, b),
             final(self).used() == old(self).used() + 1,
@@ -507,6 +510,7 @@ impl SetsExec {
             assert(2 * s0.ps.len() <= self.used@);
             assert(avl::seq(self.ids).len() <= 512);
             avl::lemma_ht_512(self.ids);
+            lemma_ask_sizes();
         }
         tick(Tracked(bud), 1);
         let one = [b];

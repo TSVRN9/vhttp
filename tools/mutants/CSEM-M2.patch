@@ -1,8 +1,8 @@
 diff --git a/crates/byteq/src/avl.rs b/crates/byteq/src/avl.rs
-index 27604f04..96de2eef 100644
+index bc4dd9b80..190fe8672 100644
 --- a/crates/byteq/src/avl.rs
 +++ b/crates/byteq/src/avl.rs
-@@ -338,7 +338,6 @@ pub fn get_le<V>(t: &Tree<V>, k: u64) -> (r: (Option<(u64, &V)>, Ghost<nat>))
+@@ -340,7 +340,6 @@ pub fn get_le<V>(t: &Tree<V>, k: u64) -> (r: (Option<(u64, &V)>, Ghost<nat>))
              if b.key > k {
                  let (r, Ghost(c)) = get_le(&b.left, k);
                  proof {

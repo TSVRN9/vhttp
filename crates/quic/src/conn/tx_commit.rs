@@ -1356,11 +1356,48 @@ impl Connection {
         Connection::lemma_sent_conn(c0, c1, k);
     }
 
+    /// What `commit_record_b` hands `rs_record_b` and `lemma_commit_ends` (split for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_record_ready(self, p: SpecOutPacket, q: PathId, pd: bool)
+        requires
+            self.wf(),
+            self.unrec_fits(p, q, pd),
+        ensures
+            self.rs.wf(),
+            self.rs.view().cc.contains_key(path_slot(q)),
+            self.rs.view().probes_owed.len() == 3,
+            elic(p),
+            out_packet_sized(p),
+            out_packet_len(p) <= MAX_DATAGRAM,
+            p.frames.len() <= MAX_REC_FRAMES,
+            p.pn + 1 == self.rs.store(p.kind).next_pn_spec(),
+            numbered(self.rs.ld().steps, p.kind),
+            forall|i: int| 0 <= i < self.rs.store(p.kind).ents().len() ==> (#[trigger] self.rs.store(p.kind).ents()[i]).0 < p.pn,
+            self.rs.view().records_total < crate::api::recovery::MAX_RECORDS,
+            self.rs.view().space_gen[crate::api::recovery::sp(p.kind)] == 0,
+            !pd && self.rs.view().probes_owed[crate::api::recovery::sp(p.kind)] > 0 || out_packet_len(p)
+                <= crate::api::recovery::send_room_spec(self.rs.view(), path_slot(q)),
+            self.tx_live(p.kind),
+            crate::conn::sizes::log_below(self.out_log@, p.kind, p.pn),
+            frame_pieces(p.frames) == pend_of(self.pend@, p.kind),
+    {
+        let k = p.kind;
+        reveal(parts::wf_pn);
+        reveal(parts::wf_parts);
+        self.paths.lemma_wf();
+        self.rs.lemma_wf();
+        assert(self.paths.ids().contains(q));
+        crate::api_spec::evict::lemma_slots(self.paths.ids());
+        assert(self.rs.store(k).next_pn_spec() == self.sent(k).next_pn_spec()) by {
+            reveal(Connection::sent);
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        }
+    }
+
     /// QC6-CUT5: records ack-eliciting packet `p`, final (`record_built_b`), on `rs` (RFC 9002 A.5 `OnPacketSent`): its
     /// descriptors (D19), sent on path `q` at `max(now, clock)` (QC6A2-R4); an owed probe of its space is
     /// consumed (A.9), else `q`'s window pays for its length (§7), as always for a path datagram (`pd`). The mirrors keep
     /// no record (QC6CUT4-R5).
-    #[verifier::spinoff_prover]
     #[verifier::spinoff_prover]
     pub(super) fn commit_record_b(
         &mut self,
@@ -1402,26 +1439,10 @@ impl Connection {
             rec_left(final(self).rs.view()) < rec_left(old(self).rs.view()),
             old(bud).n() - final(bud).n() <= c_tx_com(),
     {
-        proof {
-            reveal(parts::wf_pn);
-            reveal(parts::wf_parts);
-            self.paths.lemma_wf();
-        }
         let ghost c0 = *self;
         let k = p.kind;
         let ghost r0 = self.rs;
-        proof {
-            self.rs.lemma_wf();
-            assert(self.paths.ids().contains(q));
-            crate::api_spec::evict::lemma_slots(self.paths.ids());
-            assert(self.rs.view().cc.contains_key(path_slot(q)));
-            assert(self.rs.store(k).next_pn_spec() == c0.sent(k).next_pn_spec()) by {
-                reveal(Connection::sent);
-                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-            }
-            assert(c0.tx_live(k) && crate::conn::sizes::log_below(c0.out_log@, k, p@.pn));
-            assert(frame_pieces(p@.frames) == pend_of(c0.pend@, k));
-        }
+        proof { self.lemma_record_ready(p@, q, pd); }
         let t = rs_record_b(&mut self.rs, k, p, now, slot_of(q), pd, Tracked(bud));
         proof {
             lemma_min_packet(p@);

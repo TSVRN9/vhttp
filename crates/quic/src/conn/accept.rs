@@ -145,8 +145,8 @@ impl Connection {
         paths.set_dcid(path, Some(first.scid.as_slice()), Ghost(true));
         // Rule 7: reserved once at its proved bound (`wf_cidq`); `poll_cid_updates` empties it in place.
         let mut cid_updates = Vec::with_capacity(CID_UPDATES_CAP);
-        cid_updates.push(CidUpdate::Add(slice_to_vec(ids.odcid())));
-        cid_updates.push(CidUpdate::Add(slice_to_vec(l0.as_slice())));
+        cid_updates.push(CidUpdate::Add(exact_copy(ids.odcid())));
+        cid_updates.push(CidUpdate::Add(exact_copy(l0.as_slice())));
         let ghost od0 = ids@.odcid;
         let ghost oa0 = seq![od0];
         let ghost ig0 = seq![l0@];
@@ -182,7 +182,7 @@ impl Connection {
             local_cids,
             peer_cids,
             cid_updates,
-            tokens_registered: Vec::new(),
+            tokens_registered: CapVec::new(PEER_CID_CAP as usize),
             issued_g: Ghost(ig0),
             add_mark: Ghost(0),
             od_add: Ghost(oa0),

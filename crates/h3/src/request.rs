@@ -6,6 +6,8 @@
 //! payload still arriving (skipped, or passed on as content), and the invariant `split_ok`: for
 //! every future suffix `t`, the spec of `all + t` is the spec of `buf + t` resumed from the
 //! machine's state, with the events emitted so far (body chunks concatenated) as accumulator.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use byteq::queue::ByteQueue;
@@ -1692,6 +1694,7 @@ fn headers_frame_b(p: &[u8], ph: &mut Phase, events: &mut CapVec<ReqEvent>, Trac
         old(events)@.len() < old(events).cap(),
         old(bud).n() >= c_hf() * (p@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         final(events).wf(),
         final(events).cap() == old(events).cap(),
         match r {
@@ -1780,6 +1783,7 @@ fn flush_b(events: &mut CapVec<ReqEvent>, body: &mut Option<CapVec<u8>>, Tracked
         pend(*old(body)).len() > 0 ==> old(events)@.len() < old(events).cap(),
         old(bud).n() >= 1,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         *final(body) is None,
         final(events).wf(),
         final(events).cap() == old(events).cap(),
@@ -1817,6 +1821,7 @@ fn step_skip_b(
         r@.len() > 0,
         old(bud).n() >= c_st() * (r@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         stepped(r@, *old(mode), ph, acc, *final(mode), ph, acc, res),
         res matches Err(e) ==> allowed_rest_err(smode(*old(mode)), Seq::empty(), ph, acc, r@, e),
         res is Ok && res->Ok_0 is Some,
@@ -1869,6 +1874,7 @@ fn step_data_b(
         r@.len() + more <= usize::MAX,
         room(*old(body), (r@.len() + more) as nat),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         stepped(
             r@,
             *old(mode),
@@ -2005,6 +2011,7 @@ fn step_frame_b(
         0 <= lo <= r@.len(),
         buf_shape(r@.take(lo)),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         final(events).wf(),
         final(events).cap() == old(events).cap(),
         final(events)@.len() >= old(events)@.len(),
@@ -2200,6 +2207,7 @@ fn run_b(
         s@.len() - lo + more <= usize::MAX,
         room(*old(body), (s@.len() - lo + more) as nat),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         final(events).wf(),
         final(events).cap() == old(events).cap(),
         final(events)@.len() >= old(events)@.len(),
@@ -2263,6 +2271,7 @@ fn run_b(
     }
     while pos < s.len()
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
             ev0 == old(events)@,
             m0 == *old(mode),
             ph0 == *old(ph),
@@ -2414,6 +2423,7 @@ impl RequestStream {
             pend(*old(body)).len() > 0 ==> old(events)@.len() < old(events).cap(),
             old(bud).n() >= 1,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             *final(body) is None,
             final(events).wf(),
             final(events).cap() == old(events).cap(),
@@ -2477,6 +2487,7 @@ impl RequestStream {
             ev_ok(old(events)@, base, old(events).cap(), old(self).phase, *old(body)),
             room(*old(body), (data@.len() - j) as nat),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             grew(*old(self), *final(self), old(events)@, final(events)@),
             bodies_from(final(events)@, old(events)@.len() as int),
             !final(self).done,
@@ -2633,6 +2644,7 @@ impl RequestStream {
             ev_ok(old(events)@, base, old(events).cap(), old(self).phase, *old(body)),
             room(*old(body), (data@.len() - j) as nat),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             grew(*old(self), *final(self), old(events)@, final(events)@),
             bodies_from(final(events)@, old(events)@.len() as int),
             !final(self).done,
@@ -2775,6 +2787,7 @@ impl RequestStream {
             old(self).buf@.len() > 0,
             j < data@.len(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             0 < r <= data@.len() - j,
             final(self).buf.wf(),
             final(self).buf@ == old(self).buf@ + data@.subrange(j as int, j + r),
@@ -2852,6 +2865,7 @@ impl RequestStream {
             old(events).wf(),
             old(events)@.len() + MAX_REQ_EVENTS <= old(events).cap(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             fed(*old(self), *final(self), data@, fin, *old(events), *final(events), r, 0),
             r matches Err(e) ==> allowed_req_err(final(self).all(), fin, e),
             old(bud).n() - final(bud).n() <= c_req() * (data@.len() + 16) + c_frame() * old(self).buffered(),
@@ -2882,6 +2896,7 @@ impl RequestStream {
         }
         while j < data.len()
             invariant
+                owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
                 j <= data@.len(),
                 !self.done,
                 ready(*self, acc_of(*self, pend(body))),

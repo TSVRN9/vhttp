@@ -87,7 +87,7 @@ once() {
     fi
 }
 gates() {
-    for g in textgate deps-gate cost-charge gates-wired carryovers requirements proof-callers exec-callers shell-calls stub-gate; do
+    for g in textgate deps-gate cost-charge gates-wired carryovers requirements proof-callers exec-callers ask-sites shell-calls stub-gate; do
         echo "$g scripts/$g.sh ."
     done
     for g in check-quotes acceptance rfc-quantity lint-scripts duvet; do echo "$g scripts/$g.sh"; done

@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index 22bff3a9..fcce0897 100644
+index ee1eac85d..38f796a68 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
 @@ -84,7 +84,13 @@ pub open spec fn ooo_received(s: CryptoStream, off: u64, d: Seq<u8>) -> Set<nat>
@@ -18,10 +18,10 @@ index 22bff3a9..fcce0897 100644
  
  /// The number of maximal runs they form.
 diff --git a/crates/quic/src/frags/insert.rs b/crates/quic/src/frags/insert.rs
-index aef38706..6a611470 100644
+index 6535751f4..054197458 100644
 --- a/crates/quic/src/frags/insert.rs
 +++ b/crates/quic/src/frags/insert.rs
-@@ -2257,7 +2257,7 @@ impl Frags {
+@@ -2259,7 +2259,7 @@ impl Frags {
          let t = self.t.take();
          let (t2, hi, Ghost(c1)) = merge(t, self.hi, _lo, off, data, s, e, Ghost(f));
          self.t = t2;

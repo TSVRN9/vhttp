@@ -289,7 +289,7 @@ pub proof fn lemma_covers_len(names: Seq<Seq<u8>>, a: Seq<u8>)
 }
 
 /// The octets the names of a chain within `tls::config::MAX_CERT_CHAIN` take, at most: 96 for each of the certificate's (a
-/// node of 12 a bit), in a buffer made at the nodes' number (`Trie::fit`).
+/// node of 12 a bit), in a buffer made once for them (`Trie::new`).
 pub const NAMES_MEM: usize = 12 + 96 * 0x1_0000;
 
 /// The names of the server's certificate, as `covers` reads them.
@@ -498,24 +498,26 @@ fn key_of(b: &[u8], t: u8, s: usize, e: usize, Tracked(bu): Tracked<&mut Budget>
 fn gnames(b: &[u8], g0: usize, g1: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Names>)
     requires
         g0 <= g1 <= b@.len() <= 0x100_0000,
-        old(bu).n() >= 10 * (g1 - g0),
+        old(bu).n() >= 18 * (g1 - g0) + 2,
     ensures
         match r {
             None => spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) is None,
-            Some(n) => n.wf() && spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) == Some(n@) && n.t.size() <= 1 + 8 * (
-            g1 - g0),
+            Some(n) => n.wf() && spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) == Some(n@) && n.t.room() == 1 + 8 * (g1
+                - g0),
         },
-        0 <= old(bu).n() - final(bu).n() <= 10 * (g1 - g0),
+        0 <= old(bu).n() - final(bu).n() <= 18 * (g1 - g0) + 2,
 {
-    let mut t = Trie::new();
+    let room = 1 + 8 * (g1 - g0);
+    let mut t = Trie::new(room, Tracked(bu));
     let mut i = g0;
     while i < g1
         invariant
             g0 <= i <= g1 <= b@.len() <= 0x100_0000,
             t.wf(),
+            t.room() == room == 1 + 8 * (g1 - g0),
             t.size() <= 1 + 8 * (i - g0),
-            old(bu).n() >= 10 * (g1 - g0),
-            0 <= old(bu).n() - bu.n() <= 10 * (i - g0),
+            old(bu).n() >= 18 * (g1 - g0) + 2,
+            0 <= old(bu).n() - bu.n() <= room + 1 + 10 * (i - g0),
             spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) == spec_gnames(b@, i as int, g1 as int, t@),
         decreases g1 - i,
     {
@@ -600,7 +602,22 @@ fn san(b: &[u8], l0: usize, l1: usize, Tracked(bu): Tracked<&mut Budget>) -> (r:
     acc
 }
 
+/// `spec_end`.
+fn end_x(b: &[u8], i: usize, tag: u8) -> (r: Option<usize>)
+    ensures
+        match r {
+            None => spec_end(b@, Some(i as int), tag) is None,
+            Some(e) => spec_end(b@, Some(i as int), tag) == Some(e as int),
+        },
+{
+    match ex(b, i, tag) {
+        Some((_, e)) => Some(e),
+        None => None,
+    }
+}
+
 /// `spec_exts_pos`.
+#[verifier::spinoff_prover]
 fn exts_pos(b: &[u8]) -> (r: Option<usize>)
     ensures
         match r {
@@ -611,12 +628,12 @@ fn exts_pos(b: &[u8]) -> (r: Option<usize>)
     let Some((s, _)) = ex(b, 0, 0x30) else { return None };
     let Some((t0, _)) = ex(b, s, 0x30) else { return None };
     let p0 = skip_opt(b, t0, 0xa0);
-    let Some((_, p1)) = ex(b, p0, 0x02) else { return None };
-    let Some((_, p2)) = ex(b, p1, 0x30) else { return None };
-    let Some((_, p3)) = ex(b, p2, 0x30) else { return None };
-    let Some((_, p4)) = ex(b, p3, 0x30) else { return None };
-    let Some((_, p5)) = ex(b, p4, 0x30) else { return None };
-    let Some((_, p6)) = ex(b, p5, 0x30) else { return None };
+    let Some(p1) = end_x(b, p0, 0x02) else { return None };
+    let Some(p2) = end_x(b, p1, 0x30) else { return None };
+    let Some(p3) = end_x(b, p2, 0x30) else { return None };
+    let Some(p4) = end_x(b, p3, 0x30) else { return None };
+    let Some(p5) = end_x(b, p4, 0x30) else { return None };
+    let Some(p6) = end_x(b, p5, 0x30) else { return None };
     let p7 = skip_opt(b, p6, 0x81);
     Some(skip_opt(b, p7, 0x82))
 }
@@ -628,7 +645,7 @@ fn san_range(b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<(usize, 
     ensures
         match r {
             None => spec_san_range(b@) is None,
-            Some((g0, g1)) => spec_san_range(b@) == Some((g0 as int, g1 as int)) && g0 <= g1 <= b@.len(),
+            Some((g0, g1)) => spec_san_range(b@) == Some((g0 as int, g1 as int)) && 1 <= g0 <= g1 <= b@.len(),
         },
         0 <= old(bu).n() - final(bu).n() <= b@.len(),
 {
@@ -664,7 +681,7 @@ pub fn names(b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Names>)
     if n.t.is_empty() {
         None
     } else {
-        Some(Names { t: n.t.fit(Tracked(bu)) })
+        Some(n)
     }
 }
 

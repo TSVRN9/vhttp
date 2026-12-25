@@ -61,3 +61,7 @@ quick.sh and verify.sh), which replaced the script described under Catch (cat-C2
     `os::inputs` turns a failed read into an empty file, so an empty file is refused unless the index records the empty
     blob for it.
   - `scripts/conflict-markers.sh` is now an alias that runs `scripts/textgate.sh`.
+- **Again, 2026-12-24** (phase-cl-memturn, before any merge): a script that resolved conflicts by a regular expression took a row that quotes the marker for a
+  marker, dropped a row and left a marker line, and the commit was pushed with only the inner loop run. The gates refused the branch as they should
+  (`textgate`, then `ratchet_walk.py` on the history). What changes: an append-only table is taken from the base and its new rows added to it, never
+  resolved in the text, and `scripts/carryovers.sh` runs before a commit that touches it.

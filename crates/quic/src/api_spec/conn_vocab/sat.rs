@@ -1982,7 +1982,25 @@ proof fn lemma_sat_open_done_h3(w: SatOpen, p: SatOpenParts)
     assert(crate::conn::ld_drops(sat_ldi(), sat_ld2(), PacketKind::Handshake, true));
 }
 
+/// `lemma_sat_open_done_h2`'s clauses about recovery (split from it: 7.6M on one seed).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_h2_rec(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_rec_kept(w.zq, w.zx),
+        conn_ld_completed(w.zq, w.zx),
+{
+    lemma_sat_only_path0(w.zp);
+    reveal(crate::api::recovery::burst_ok);
+    crate::api::recovery::lemma_sat_rec_chain();
+    reveal(crate::conn::conn_rec_kept);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    crate::conn::lemma_rec_kept_same(w.zq, w.zx);
+}
+
 /// The completion with another protocol, which closes.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_done_h2(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -1990,12 +2008,8 @@ proof fn lemma_sat_open_done_h2(w: SatOpen, p: SatOpenParts)
         conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand()),
 {
     lemma_sat_only_path0(w.zp);
+    lemma_sat_open_h2_rec(w, p);
     crate::conn::lemma_cids_inv_polled(w.zq);
-    reveal(crate::api::recovery::burst_ok);
-    crate::api::recovery::lemma_sat_rec_chain();
-    reveal(crate::conn::conn_rec_kept);
-    crate::api_spec::ld_run::lemma_sat_ld();
-    crate::conn::lemma_rec_kept_same(w.zq, w.zx);
     lemma_sat_crypto(w.zp);
     lemma_sat_crypto(w.zq);
     super::unfold::lemma_unfold_v_done_state(w.zq);

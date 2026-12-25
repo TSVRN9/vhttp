@@ -508,6 +508,9 @@ impl Connection {
                         m == pto_max(v, ids.take(i as int), mad),
                     decreases n - i,
                 {
+                    assert(self.paths.wf()) by {
+                        reveal(parts::wf_parts);
+                    }
                     let q = slot_of(self.paths.id_at(i));
                     proof {
                         assert(ids[i as int] == q);

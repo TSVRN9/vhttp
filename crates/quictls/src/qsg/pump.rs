@@ -688,6 +688,8 @@ proof fn lemma_pump_rel(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         h3_load_ok(v2.h3s.h3),
         h3_load_ok(v4.h3s.h3),
         v1.h3s.conn.v_live(PacketKind::OneRtt) == was,
+        exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refeed_post(was, v2, now, r, s2b, s3, v3),
         h3s_talked(v0.h3s.emitted, v0.h3s.heard, v4.h3s.emitted, v4.h3s.heard),
         h3s_own_kept(v0.h3s, v4.h3s),
         v4.h3s.h3.v_goaways() == v0.h3s.h3.v_goaways(),
@@ -712,6 +714,7 @@ proof fn lemma_pump_rel(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
     lemma_pump_measure(v0, va, v1, v2, v3, v4, drained, refed);
     crate::cids::lemma_settle_cids(v3, v4, Seq::empty(), ev);
     lemma_cids_by_trans(v0.h3s.conn, v3.h3s.conn, v4.h3s.conn, qs_rand_cids(r));
+    crate::latch::lemma_live_settle(v3, v4, Seq::empty(), ev);
 }
 
 /// `pump_backlog`'s relation from its steps' outcomes (`pump_step`, D13).

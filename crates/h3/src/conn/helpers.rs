@@ -1,4 +1,6 @@
 //! Executable helpers: response writing.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use super::*;
 use byteq::budget::{tick, Budget};
 // A spec fn: erased from a plain (non-Verus) build, so imported only where ghost code is kept.
@@ -534,6 +536,7 @@ fn resp_size_b(r: &Response, Tracked(bud): Tracked<&mut Budget>) -> (res: Option
         valid_response_f(r@, false, false) || valid_response_f(r@, true, false),
         old(bud).n() >= lines_size(r@.headers) + 1,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         res matches Some(x) ==> x as int == fields_size(resp_fields(r@)) && x + 2 <= VARINT_MAX,
         res is None ==> fields_size(resp_fields(r@)) + 2 > VARINT_MAX,
         old(bud).n() - final(bud).n() <= lines_size(r@.headers) + 1,
@@ -551,6 +554,7 @@ fn resp_size_b(r: &Response, Tracked(bud): Tracked<&mut Budget>) -> (res: Option
     let mut i: usize = 0;
     while i < r.headers.len()
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
             i <= r.headers.len(),
             fv == r@.headers,
             fv.len() == r.headers@.len(),
@@ -594,6 +598,7 @@ pub(crate) fn new_preamble_c(Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<u
     requires
         old(bud).n() >= 64,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         r.wf(),
         r.cap() == r@.len(),
         r@ == ctrl_preamble(),
@@ -649,6 +654,7 @@ pub(crate) fn new_goaway_c(id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: C
         id <= VARINT_MAX,
         old(bud).n() >= 64,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         r.wf(),
         r.cap() == r@.len(),
         r@ == spec_frame_bytes(FRAME_GOAWAY, spec_varint(id)),
@@ -682,6 +688,7 @@ fn encode_section_c(r: &Response, fs: u64, Tracked(bud): Tracked<&mut Budget>) -
         fs + 2 <= VARINT_MAX,
         old(bud).n() >= 101 * fs + 5,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         enc.wf(),
         enc@.len() <= fs + 2,
         rfc_decode_field_section(enc@) == Ok::<Fields, u64>(resp_fields(r@)),
@@ -718,6 +725,7 @@ fn frame_wire_c(r: &Response, enc: &CapVec<u8>, Tracked(bud): Tracked<&mut Budge
         enc@.len() + r@.body.len() + 32 <= usize::MAX,
         old(bud).n() >= 2 * enc@.len() + 2 * r@.body.len() + 66,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         data.wf(),
         data.cap() == data@.len(),
         data@ == spec_frame_bytes(FRAME_HEADERS, enc@) + body_frames(r@.body),
@@ -762,6 +770,7 @@ pub(crate) fn write_response_b(id: u64, r: &Response, peer: Option<u64>, fin: bo
         old(out)@.len() + 1 <= old(out).cap(),
         old(bud).n() >= c_wr(fields_size(resp_fields(r@)) as nat, r@.body.len()),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         extends(old(out)@, final(out)@),
@@ -833,6 +842,7 @@ pub(crate) fn write_body_b(id: u64, body: &[u8], fin: bool, out: &mut CapVec<Out
         old(out)@.len() + 1 <= old(out).cap(),
         old(bud).n() >= c_wb(body@.len()),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         extends(old(out)@, final(out)@),
