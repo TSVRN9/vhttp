@@ -11,6 +11,8 @@ use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_ensures::qs_ensures_settle;
 #[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_gone::gone_told;
+#[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_kp::{qs_kp_glue, receive_mid_kp};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::receive_step;
@@ -89,6 +91,9 @@ pub proof fn lemma_receive_any_handshake_keys(
 {
     reveal(receive_step);
     let n2 = SpecQuicServer { keys, ..new };
+    assert(gone_told(new) ==> gone_told(n2)) by {
+        reveal(gone_told);
+    }
     let (s1, s2, s2b, s3, s3c) = choose|
         s1: SpecQuicServer,
         s2: SpecQuicServer,
