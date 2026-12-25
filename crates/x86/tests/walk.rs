@@ -240,9 +240,12 @@ fn all_functions() {
                 let c = match i { At::Cut(i) => &t.t.cuts[i], At::Ret(k) => &t.t.rets[k].as_ref().unwrap().r };
                 let mut lg = Lg { left: nodes[c.f], ask: true, ..log() };
                 let t1 = std::time::Instant::now();
+                if std::env::var("STARTS").is_ok() { eprintln!("start {k} {}", ss[at[c.f]].name); }
                 let ok = x86::ef_table::walk_one(&t, c, 5_000, &mut lg);
+                if let (true, Some((a, fs, st, m))) = (std::env::var("STARTS").is_ok(), lg.at.as_ref()) { eprintln!("end {k} arena {} facts {} log {} frames {} locals {} objects {} chunks {} mlog {} slots {}; hits {} pins {} why {}", a.ns.len(), fs.len(), st.log.len(), st.frs.len(), st.frs.iter().map(|f| f.locs.len()).sum::<usize>(), st.obs.len(), st.obs.iter().map(|o| o.cs.len()).sum::<usize>(), m.log.len(), m.stk.len(), lg.hits.len(), lg.pins.len(), lg.why.len()); }
                 if std::env::var("TIME").is_ok() || t1.elapsed().as_secs() > 1 { eprintln!("slow: {:?} {} nodes, {}", t1.elapsed(), nodes[c.f] - lg.left, ss[at[c.f]].name); }
-                if !ok { out.push((i, lg, t1.elapsed())); }
+                let took = t1.elapsed();
+                if !ok { for h in lg.hits.iter_mut().chain(&mut lg.pins) { walks::slim::slim(h); } out.push((i, lg, took)); }
             }
         });
         let mut bads: Vec<(At, Lg, std::time::Duration)> = std::thread::scope(|s| { let hs: Vec<_> = (0..4).map(|_| s.spawn(&work)).collect(); hs.into_iter().flat_map(|h| h.join().unwrap()).collect() });

@@ -230,6 +230,18 @@ pub fn prim_x(a: &mut Arena, c: &Dump, l: &Leaf, t: Option<Ty>, Ghost(g): Ghost<
             }
             Some(r)
         },
+        Leaf::SatAdd | Leaf::SatSub => {
+            let r = crate::ef_sat::sat_x(a, c, l, svs)?;
+            proof {
+                reveal(gives);
+                assert forall|v: Vw, q: Rho, xs: Seq<EV>, io: Io, rt: Ty| svs_ok(v, n0, q, svs@, xs) implies #[trigger] leafs_to(*c.m, *l, g, v, a.ns@, q, r@, xs, io, rt) by {
+                    reveal(leafs_to);
+                    assert(crate::ef_sat::sat_is(*c.m, *l, a.ns@, r@, v, q, xs));
+                    assert(gave(v, a.ns@, q, r@, io, ctmir::sem_eff_leaf::val_res(v.mem, ctmir::sem_eff_leaf::int_leaf(*c.m, *l, xs), io)));
+                }
+            }
+            Some(r)
+        },
         _ => None,
     }
 }

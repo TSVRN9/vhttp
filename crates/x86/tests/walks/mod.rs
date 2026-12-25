@@ -3,6 +3,7 @@
 pub mod args;
 pub mod join;
 pub mod live;
+pub mod slim;
 use ctmir::json::Json;
 use ctmir::mir::*;
 use ctmir::sem_eff_xt::{x_arr_len, x_elem, x_fld_tys, x_layout, x_prim, x_rigid, x_row, x_szal, x_tag_at, x_var_offs, Cx};
