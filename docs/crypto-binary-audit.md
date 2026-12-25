@@ -906,6 +906,7 @@ F crypto::sha256::sha256_cat insns=245 jcc=9
   - `X byteq ... byteq::wipe::wipe_prefix`: the counter in the name of its panic's anonymous constant alone (65 to 67); every instruction equal.
 
   Not updated here: on this machine the base commit too gives another digest than the tracked one for `hkdf_expand_work`, `rsasp1` and `rsa_pss_sha256_sign` and for two imported anonymous constants (`.177`, `.6`), the same as this commit gives. Their cause was not established beyond that no source of theirs changed; they stay as tracked, and so does the `objdump` line, for the machine that recorded them to confirm.
+- **2026-12-25, cl-m3 on phase-cl-m3 (the byte-meter briefs M1 to M7 merged), rustc 1.98.1, GNU objdump 2.42 (Ubuntu's).** No crypto source changed and none of `crates/byteq/src/wipe.rs`; byteq's trees and `CapVec` did. One line of the digests file changed: `X byteq ... byteq::wipe::wipe_prefix`, by the counter in the name of its panic's anonymous constant alone (67 to 81): the new build's text with 81 written as 67 has the tracked digest, so every instruction and operand is equal. `hkdf_expand_work`, `rsasp1`, `rsa_pss_sha256_sign` and the two `I anon` lines (`.6`, `.177`) differ on this machine, the same five as for cl-wipeerr: they depend on the cargo registry's path. They were not read again and stay as tracked, for the machine that recorded them.
 
 ```
 F crypto::ecdsa::attempt insns=410 jcc=3

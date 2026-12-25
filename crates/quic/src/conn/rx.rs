@@ -3469,14 +3469,8 @@ impl Connection {
                 proof { super::rx_frames::lemma_verdict_rec(lim, dcid@, f@, r); }
                 r
             },
-            Frame::Crypto { .. } => {
-                let r = self.on_frame_app_b(k, path, dcid, f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(j));
-                proof {
-                    evs = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(*old(self), *self, e, cx, i, j, r is Ok);
-                }
-                r
-            },
-            Frame::ResetStream { .. }
+            Frame::Crypto { .. }
+            | Frame::ResetStream { .. }
             | Frame::StopSending { .. }
             | Frame::Stream { .. }
             | Frame::MaxData(_)
@@ -3484,14 +3478,9 @@ impl Connection {
             | Frame::MaxStreams { .. }
             | Frame::DataBlocked(_)
             | Frame::StreamDataBlocked { .. }
-            | Frame::StreamsBlocked { .. } => {
-                let r = self.on_frame_app_b(k, path, dcid, f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(j));
-                proof {
-                    evs = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(*old(self), *self, e, cx, i, j, r is Ok);
-                }
-                r
-            },
-            Frame::NewConnectionId { .. } | Frame::RetireConnectionId(_) => {
+            | Frame::StreamsBlocked { .. }
+            | Frame::NewConnectionId { .. }
+            | Frame::RetireConnectionId(_) => {
                 let r = self.on_frame_app_b(k, path, dcid, f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(j));
                 proof {
                     evs = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(*old(self), *self, e, cx, i, j, r is Ok);

@@ -464,6 +464,20 @@ proof fn lemma_rel_cancelled(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: 
 /// response is over.
 pub const SCAN_MAX: u64 = 0x8000;
 
+/// `a` then `b`, in a buffer of their length, which the caller reports.
+fn joined(a: &[u8], b: &[u8]) -> (r: Vec<u8>)
+    requires
+        a@.len() + b@.len() <= usize::MAX,
+    ensures
+        r@ == a@ + b@,
+{
+    let mut r: Vec<u8> = Vec::with_capacity(a.len() + b.len());
+    r.extend_from_slice(a);
+    r.extend_from_slice(b);
+    assert(r@ =~= a@ + b@);
+    r
+}
+
 /// Whether `resp` is over what the glue holds at once (`h3s_resp_over`), by a scan of its header lines that stops once
 /// the size passes `H3S_PIECE_CAP`.
 pub fn resp_over(resp: &Response, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
@@ -1519,9 +1533,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         Some(i) => {
                             let ghost q = self.pend.view();
                             let cur = self.pend.at(i);
-                            let mut nd: Vec<u8> = Vec::with_capacity(cur.data.len() + data.len());
-                            nd.extend_from_slice(cur.data.as_slice());
-                            nd.extend_from_slice(data.as_slice());
+                            let nd = joined(cur.data.as_slice(), data.as_slice());
                             proof {
                                 let e = SpecPending { data: nd@, ..q[i as int] };
                                 assert(q[i as int].data.len() <= h3s_ctrl_cap(g0));

@@ -1260,8 +1260,8 @@ cfresh
 printf 'use vstd::prelude::*;\nuse byteq::budget::Budget;\n\nverus! {\n\nfn spin_demo(n: u64, Tracked(b): Tracked<&mut Budget>) {\n    let mut i: u64 = 0;\n    while i < n\n        invariant\n            i <= n,\n        decreases n - i,\n    {\n        i = i + 1;\n    }\n}\n\n} // verus!\n' >> "$ccq/ring.rs"
 expect_pass "cost-charge: a quic fn taking the Budget is skipped too (FD-7 T17A)" cc
 cfresh
-once '^                let c = join_b\(None, x, v, r, Tracked\(bud\)\);$' "$ccb/avl.rs"
-sed -i 's/^                let c = join_b(None, x, v, r, Tracked(bud));$/                let (c, _) = join(None, x, v, r);/' "$ccb/avl.rs"
+once '^                let c = join_n\(None, n, r, Tracked\(bud\)\);$' "$ccb/avl.rs"
+sed -i 's/^                let c = join_n(None, n, r, Tracked(bud));$/                let (c, _) = join(None, n.key, n.val, r);/' "$ccb/avl.rs"
 expect_fail "cost-charge: a budgeted fn calls an unbudgeted cost fn, its ghost cost unticked (FD-7 T17A)" "split_b takes the Budget but calls the cost fn join" cc
 cfresh
 once '^                work = work \+ cj;$' "$ccq/crypto_stream.rs"

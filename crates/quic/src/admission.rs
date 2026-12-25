@@ -356,6 +356,22 @@ fn put_lv(c: &[u8], out: &mut Vec<u8>)
     assert(out@ =~= old(out)@ + lv(c@));
 }
 
+/// Appends `retry_mac_input(e, addr, odcid)`, at most 62 bytes (split from `pseudo_packet` for the rlimit).
+fn put_mac_input(e: u64, addr: &[u8], odcid: &[u8], out: &mut Vec<u8>)
+    requires
+        addr@.len() <= 32,
+        odcid@.len() <= 20,
+    ensures
+        final(out)@ == old(out)@ + retry_mac_input(e, addr@, odcid@),
+        retry_mac_input(e, addr@, odcid@).len() <= 62,
+{
+    put_be64(e, out);
+    put_lv(odcid, out);
+    put_lv(addr, out);
+    assert(be64(e).len() == 8);
+    assert(out@ =~= old(out)@ + retry_mac_input(e, addr@, odcid@));
+}
+
 /// RFC 9001 §5.8's Retry pseudo-packet: the original DCID with its length, then the packet up to its tag, its token
 /// for `addr` expiring at `e` with the MAC `m`.
 fn pseudo_packet(dcid: &[u8], scid: &[u8], odcid: &[u8], addr: &[u8], e: u64, m: &[u8; 32]) -> (w: Vec<u8>)
@@ -375,11 +391,8 @@ fn pseudo_packet(dcid: &[u8], scid: &[u8], odcid: &[u8], addr: &[u8], e: u64, m:
     put_slice(first.as_slice(), &mut w);
     put_lv(dcid, &mut w);
     put_lv(scid, &mut w);
-    put_be64(e, &mut w);
-    put_lv(odcid, &mut w);
-    put_lv(addr, &mut w);
+    put_mac_input(e, addr, odcid, &mut w);
     put_slice(m.as_slice(), &mut w);
-    assert(be64(e).len() == 8);
     assert(w@ =~= lv(odcid@) + retry_head(dcid@, scid@, retry_mac_input(e, addr@, odcid@) + m@));
     w
 }
