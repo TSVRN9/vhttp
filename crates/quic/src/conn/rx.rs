@@ -2710,6 +2710,7 @@ impl Connection {
             old(self).wf(),
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
             final(self).wf(),
             crate::api::recovery::rec_step_burst_reset(old(self).rs_view()->0, final(self).rs_view()->0),
