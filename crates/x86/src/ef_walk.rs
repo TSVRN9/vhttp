@@ -772,7 +772,7 @@ fn split_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, 
         let ghost (g2, gs, gf, f1) = (m2, st2, fs@, one_of(facts@, t, ks@[j as int]));
         proof { lemma_view(a3.ns@, z.t.funs@[f as int].g.stk, *m, m2); lemma_like_in(a3.ns@, *st, st2); }
         let old = spare(a, lg);
-        if !walk(z, f, bs, a, fs, m2, st2, h, fuel - 1, lg) {
+        if !side_x(z, f, bs, a, fs, facts.len(), m2, st2, h, fuel - 1, lg) {
             if !lg.soft { return false; }
             *a = match old { Some(b) => b, None => return false };
             bad = true;
@@ -805,6 +805,29 @@ fn split_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, 
     if bad { return false; }
     proof { thm_led_cases(*z, f as nat, a0.ns@, facts@, *m, *st, t, ks@, h); }
     true
+}
+
+/// The walk where the facts from the `k`th on have just come.
+fn side_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, k: usize, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
+    requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, m, st),
+    ensures r ==> grown(*old(a), *final(a)) && led(*z, f as nat, old(a).ns@, facts@, m, st, h),
+    decreases fuel, 4nat, 0nat,
+{
+    let ghost (a0, f0) = (*a, facts@);
+    // in the form that `simp` gives them, which is how the terms to come are written
+    let none: Vec<Fact> = Vec::new();
+    let fs = crate::ef_same::restated(a, facts, k, &none);
+    let ghost (a1, f1) = (*a, fs@);
+    proof { lemma_node_ext(*z, f, bs@, a0, a1, f0, m, st); }
+    let ok = walk(z, f, bs, a, fs, m, st, h, fuel, lg);
+    proof {
+        if ok {
+            lemma_led_weaker(*z, f as nat, a1.ns@, f0, f1, m, st, h);
+            lemma_led_back(*z, f as nat, a0, a1, f0, m, st, h);
+            lemma_ext_trans(a0, a1, *a);
+        }
+    }
+    ok
 }
 
 /// After the machine's step from `m0` in `a0` to `m1`.
@@ -845,6 +868,7 @@ fn went_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Ar
             }
             let ghost a2 = *a;
             proof { assert(a2.ns@ == a1.ns@); assert(ext(a1, a2)); lemma_node_ext(*z, f, bs@, a1, a2, f0, gm, s0); }
+            let had = facts.len();
             let mut fa = facts_clone(&facts);
             let mut fb = facts;
             add_fact(a, &mut fa, c, 1);
@@ -858,15 +882,15 @@ fn went_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Ar
                 lemma_like_in(a1.ns@, st, sb);
             }
             let old = spare(a, lg);
-            if !walk(z, f, bs, a, fa, ma, st, h1, fuel - 1, lg) {
+            if !side_x(z, f, bs, a, fa, had, ma, st, h1, fuel - 1, lg) {
                 if !lg.soft { return false; }
                 *a = match old { Some(b) => b, None => return false };
-                if walk(z, f, bs, a, fb, mb, sb, h1, fuel - 1, lg) { lg.soft = true; }
+                if side_x(z, f, bs, a, fb, had, mb, sb, h1, fuel - 1, lg) { lg.soft = true; }
                 return false;
             }
             let ghost a3 = *a;
             proof { lemma_ext_trans(a1, a2, a3); lemma_node_ext(*z, f, bs@, a1, a3, gfb, mb, sb); }
-            if !walk(z, f, bs, a, fb, mb, sb, h1, fuel - 1, lg) { return false; }
+            if !side_x(z, f, bs, a, fb, had, mb, sb, h1, fuel - 1, lg) { return false; }
             proof {
                 lemma_ext_trans(a1, a3, *a);
                 lemma_led_back(*z, f as nat, a1, a3, gfb, gb, gs, h1);
@@ -951,7 +975,7 @@ fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
             proof { lemma_view(a2.ns@, z.t.funs@[f as int].g.stk, *m, m2); }
             let ghost (g2, gf) = (m2, fy@);
             let old = spare(a, lg);
-            if !walk(z, f, bs, a, fy, m2, sy, h1, fuel - 1, lg) {
+            if !side_x(z, f, bs, a, fy, facts.len(), m2, sy, h1, fuel - 1, lg) {
                 if !lg.soft { return false; }
                 *a = match old { Some(b) => b, None => return false };
                 bad = true;

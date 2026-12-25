@@ -95,8 +95,8 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 | E3 the MIR side: bytes as terms; places, operands, rvalues, statements | `ef_val.rs`, `ef_state.rs`, `ef_place.rs`, `ef_rv.rs`, .. | x86-tvtypes; values are proved (`bytes.md`) |
 | E4 terminators: calls unfolded in place, returns, intrinsics, drops | `ef_frame.rs`, `ef_term.rs`, `ef_callee.rs` | proved on memory (`thm_call`, `thm_ret`, `thm_live`, `thm_dead`; `thm_laid`: all else keeps the layout, which the start has, `ef_begin::thm_first_laid`) and on terms: after a call, a return, `StorageLive`, `StorageDead` or a jump the symbolic state is that of MIR's configuration (`thm_called`, `thm_popped`, `thm_alive`, `thm_dead_st`, `thm_jumped`), and values and places mean what they did (`kept`). The callee of a named function with its untupled arguments (`target`), the glue a drop calls (`drop_to`), the sizes of the locals (`sizes`). `Goto`, `SwitchInt` and `Assert` are ways with the facts that lead there (`ef_branch.rs`: `thm_switch`, `thm_assert`). Open: the copy of each argument at its parameter's type and the write of the result (E3: `ef_norm.rs`, `set`); calls through a vtable or a function pointer; `spread_arg`; intrinsics |
 | E5 permission facts in the machine's steps, and frame bytes that others may reach | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs`, `tv_words.rs` | proved for permissions of constant length; `tests/tv_can.rs`. Refused: a load after a write that may meet it, and a length that is a term |
-| E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_go.rs`, `ef_seg.rs`, .. | x86-tvcall. `ef_go.rs` is proved: `goal`, what is left to show from a pair, and its rules from the end of a piece backwards (machine steps, a step of MIR, undefined, a panic, the related pair; `lemma_closed` gives `theorem_main` its premise). `ef_seg.rs`, the same on terms (§2.3), is proved. `ef_act.rs`, `ef_cut.rs`: the relation at a cut with the activations that wait (§2.4), what a piece leaves of them, and arrival, are proved. `ef_call.rs`: a call puts the caller into the chain (`thm_enter`). `ef_ret.rs`, `ef_back.rs`: a return takes it out (`thm_back`, `thm_seg_ret`). The checks of all of these are proved (§2.4). Open: the walk itself, designed in §2.4 |
-| E7 leaves: the allocator, `sys6`, exit (§2.5) | `ef_leaf.rs`, `ef_sys.rs`, `ef_out.rs`, `rt_mid.rs`, `rt_re.rs`, `rt_al.rs`, `ef_re.rs`, `ef_al.rs`, `ef_piece.rs`, `ef_piece_heap.rs`, `ef_piece_sys.rs`; on terms: `ef_left.rs`, `ef_older.rs`, `ef_put.rs`, `ef_toleaf.rs`, `ef_leafcall.rs`, `ef_one.rs`, `ef_stand.rs`, `ef_leaves.rs`, `ef_leaves_sys.rs`, `ef_ending.rs`, `ef_args.rs`, `ef_routine.rs`; the checks: `ef_left_x.rs`, `ef_dest_x.rs`, `ef_routine_x.rs`, `ef_seg_leaf.rs` | x86-tvdiv. Proved, each from the call to the return with MIR's step: `__rust_alloc`, `__rust_alloc_zeroed`, `__rust_dealloc`, `__rust_realloc`, every system call that returns, `mmap`, and `exit`, which ends both runs. No caller yet: the walk of E6 is to apply them |
+| E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_go.rs`, `ef_seg.rs`, .. | x86-tvcall. `ef_go.rs` is proved: `goal`, what is left to show from a pair, and its rules from the end of a piece backwards (machine steps, a step of MIR, undefined, a panic, the related pair; `lemma_closed` gives `theorem_main` its premise). `ef_seg.rs`, the same on terms (§2.3), is proved. `ef_act.rs`, `ef_cut.rs`: the relation at a cut with the activations that wait (§2.4), what a piece leaves of them, and arrival, are proved. `ef_call.rs`: a call puts the caller into the chain (`thm_enter`). `ef_ret.rs`, `ef_back.rs`: a return takes it out (`thm_back`, `thm_seg_ret`). The checks of all of these are proved (§2.4). The walk: §2.4a |
+| E7 leaves: the allocator, `sys6`, exit (§2.5) | `ef_leaf.rs`, `ef_sys.rs`, `ef_out.rs`, `rt_mid.rs`, `rt_re.rs`, `rt_al.rs`, `ef_re.rs`, `ef_al.rs`, `ef_piece.rs`, `ef_piece_heap.rs`, `ef_piece_sys.rs`; on terms: `ef_left.rs`, `ef_older.rs`, `ef_put.rs`, `ef_toleaf.rs`, `ef_leafcall.rs`, `ef_one.rs`, `ef_stand.rs`, `ef_leaves.rs`, `ef_leaves_sys.rs`, `ef_ending.rs`, `ef_args.rs`, `ef_routine.rs`; the checks: `ef_left_x.rs`, `ef_dest_x.rs`, `ef_routine_x.rs`, `ef_seg_leaf.rs` | x86-tvdiv. Proved, each from the call to the return with MIR's step: `__rust_alloc`, `__rust_alloc_zeroed`, `__rust_dealloc`, `__rust_realloc`, every system call that returns, `mmap`, and `exit`, which ends both runs. The walk applies them |
 | E8 after a panic: `check_dies` runs the panic code of the image on known, `rsp`-relative and unknown words, both sides of a branch it cannot decide; what it passes is `panics`: a piece that leads to such an entry shows `dies`. `rust_begin_unwind` first, whose pass ends the runs of the others | `ef_die_fx.rs`, `ef_die.rs` | proved; passes on the shipped file from 12 entries (`tests/image.rs`) |
 
 ### 2.2 The inside of a piece
@@ -123,7 +123,7 @@ seen object meets the allocator's own bytes. A step keeps both, because no point
 ### 2.4 The relation at a cut
 
 A pair at a cut is a chain of activations (`ef_act.rs`): the one that runs, at a cut described by a node over its own variables (`ef_cut::Stop`), and those below, each waiting at
-a call of its code (`Site`, `Act`). No function gets a claim of its own, so recursion and functions that do not return need no measure.
+a call of its code (`Site`, `Act`). No function gets a claim of its own, so functions that do not return need no measure. Recursion needs a bound: the frames have to fit on the stack (`LEVELS`).
 
 - **The machine's frames lie one after the other**: from `rsp` at the call up to the caller's return address (`zone`). An activation of the machine is one or more of MIR, those that LLVM
   inlined; the first of them is marked `SFr::out`, for where its result goes and what runs next is known to the caller alone (`act_dest`).
@@ -150,49 +150,44 @@ over fresh variables for the registers that a callee may change and for the part
 - `mir_sets(w, ns, facts, st0, d, cs, st1)`, owed by the rule for a write: the bytes `cs` written to the place `d` lead from `st0` to `st1`, or the write is undefined.
 - `thm_seg_ret`: with both, for every site that calls the function, `seg` holds before RET.
 
-### 2.4a What the walk starts from
+### 2.4a The walk
 
-**Open: the walk**, one function that goes from a cut to the next ones and ends in `ef_seg::seg` for each; then the cut table for the shipped file, and the gate that runs both. Everything it calls is there:
+**The table** (`ef_led::Tb`) has the functions (`Fun`), the calls in them (`Site`), the cuts (`Stop`), the calls of routines (`Lc`), and for each call the state after its return. `inv_of` is the relation of the
+simulation: the pair is at one of the cuts or right after one of the returns. `ef_led::led` says of a node, a pair of symbolic states, that from every pair it describes, in every run of the program on the image, both sides
+come to a pair of `inv_of` or to a common end. Its rules are `thm_led_*`, one for each check; `theorem_led` puts them together.
 
-| For | Check | Claim |
-|---|---|---|
-| a block of MIR | `ef_block::block_x`, over any `Reads` | `mir_goes`; refused: `CopyNonOverlapping` (3 uses in the shipped MIR), `SetDiscriminant` and `CopyForDeref` (none) |
-| a drop | `ef_drop::end_drop` | nothing, or the glue's activation. Every glue in the file (299) takes a `&mut T`: null or misaligned, the call is undefined |
-| a block with which the piece returns | `ef_block::ret_block_x` | `mir_rets` |
-| places | `ef_path::place_x` | `place_goes`. Nobody has implemented `Reads` with it and the read of a place (`ef_take`) |
-| a leaf | `ef_seg_leaf::leaf_x` | the cut after it (`leaf_goes`) |
-| what a write leaves | `ef_assign::thm_sets` | `mir_sets` |
-| the machine's steps | `ef_seg::thm_seg_mach` | with `thm_seg_mir`, `seg` from what follows |
+**The walk** (`ef_walk::walk`) goes once from each cut and each return. The machine goes first; at an address where a cut, a call or a routine may take the node it waits, and MIR takes blocks until a check accepts the pair. Where
+the machine lacks a fact, MIR goes ahead for it (`ef_ahead`). A way on which the facts contradict one another ends there (`none_x`, by the intervals of `ef_iv::refute`). What the walk accepts is `led`; it may refuse anything.
+`ef_table` checks the table itself.
 
-Also owed: `twins` at the first relation (all copies of a read-only constant have the same bytes), and `sends_plain` for the system calls that send.
-
-**The checks that decide these hypotheses** (each an exec function that may refuse anything; what it accepts holds):
-
-| Check | Decides |
+| For | Check |
 |---|---|
-| `ef_arrive::joins_x` (on `ef_join.rs`, `ef_logs.rs`) | `ef_cut::joins`: the node is the cut, for given substitutions `ids`, `ps` |
-| `ef_enter::calls_x` | `ef_call::calls`: the node is a call at a site, and the callee's entry cut |
-| `ef_exit::gives_x` | `ef_ret::gives`: the node before RET |
-| `ef_after::after` | builds the caller's state after the return from the site; `takes` holds of it whatever `mir_sets` then gives |
-| `ef_few::thm_roomy` (a theorem) | `ef_seg::roomy` from `begun`, `sites_few`, `ample` and `rsp % 16 == 8` |
+| a block of MIR | `ef_block::block_x`, over `ef_reads`; refused: `CopyNonOverlapping`, `SetDiscriminant`, `CopyForDeref` |
+| arrival at a cut | `ef_arrive::joins_x` |
+| a call, and the state after it | `ef_enter::calls_x`, `ef_after::after` |
+| the return | `ef_exit::gives_x`, with `ef_block::ret_block_x` |
+| a routine of the runtime | `ef_seg_leaf::leaf_x` (§2.5) |
+| a panic | `ef_die::panics` |
 
-**Open: the walk** (`ef_walk.rs`, not written). The design:
+**What is proposed and not trusted**: the cuts (`tests/walks`, `tests/walk.rs`), and at each arrival what the cut's variables are (`ef_match`). The checks decide.
 
-- One table: functions, sites, cuts, and for each site its `Rets`. The relation `inv(p)` is: `ef_cut::at` holds of `p` at one of the cuts or of the cuts after the returns. The walk goes once from each of them; if
-  all pass, every pair of `inv` has `goal`, which is (a) of `ef_known::taken_up`. What holds of the first pair, (b), is open too; it has to show that no MIR activation lies below the first (`rooted`).
-- No hints. The machine runs (`tv_glue::one`, both sides of a branch that the facts do not decide) to a cut, to RET, or out of the function; then MIR runs (`ef_block::block_x`, one way after the other) until its activations are
-  those of a cut there, and `joins_x`, `calls_x` or `gives_x` is tried. The substitutions come from a matcher that is not trusted: their check is what counts. Fuel bounds both.
-- An opaque statement over all `w`, `we` of the image and the program, with one lemma per rule of `ef_seg.rs`; `lemma_seg_split` with the same facts twice brings the second way of a branch back to the smaller arena, and `lemma_mir_like`
-  allows a copy of MIR's state.
+**What a cut may say of memory**, beyond permissions: at a place that may be read there is this value (`Rd::w`), as long as the bytes are none of the allocator's, or for so many first bytes plainly (`Rd::h`, the place is
+*held*: alive, in a block the allocator has given out). A call keeps the first where the callee is `still` (`ef_olds`), the second where it `keeps`, that is gives no block back. A new block is apart from all that is held
+(`ef_apart`).
 
-What it finds missing:
+**How the producer joins two ways that meet.** It runs in rounds: walk, take the nodes where the walk stopped, make cuts of them, join those of one place. Three rules decide how much survives:
 
-- `ef_seg::dead_end` has no `hy`, so nothing can show it: that the image is loaded, which `ef_die::panics` asks, follows from `begun` alone. `dead_end` and `thm_seg_mir` need `hy`, and `roomy` may then use `pinned` for `rsp % 16 == 8`.
-- `ef_block::Reads` (places and operands) has no implementation: places are `ef_path::place_x`, `oper_x` is not written.
-  The trait has to change first: its functions have no `self`, and `place_x` needs the table of readable types (`rd`, with `ef_means::rd_ok`). Give both `&self` and a spec fn `ok(&self, m)` that both require.
-- `tv_glue::one` and `facts_clone` are private. A way of a `SwitchInt` whose facts contradict those of the machine needs a check (`tv_case::decide` of each new fact under the old ones).
-- A slice whose length was loaded from memory: `ctmir`'s `norm_ptr` lets the length keep a pointer's provenance, so it need not be the machine's word, and elements behind such a slice are refused. A change
-  there is a change of the MIR semantics, which is trusted: the owner's decision.
+- MIR's dead locals are forgotten first (`tests/walks/live.rs`): what differs between two ways is often a local that nobody reads again.
+- A byte that is a choice between two that have names is written as that choice (`J::larger` in `tests/walks/join.rs`). The balancing of the AVL tree needed it: a height is `max(l, r) + 1`, the two ways know which is larger,
+  and what they have in common does not.
+- A relation between a register and memory is told only when both have a name, so it comes last (`small` in `tests/walks/mod.rs`).
+
+**Open:**
+
+- The functions that are refused, by class: the ledger (`tasks.md`).
+- The first pair, (b) of `ef_known::taken_up`: no activation of MIR lies below the first (`rooted`), and the heap is not set up until `rt::alloc::init` ends, while `ef_led::run_of` asks for `we.heap`.
+- `ef_sim`'s `closed` does not know yet that a run may recurse deeper than the frame of the stack allows (`sunk`): the theorem needs as a hypothesis that no run of MIR does. `byteq::avl::wf` bounds the height by 126.
+- `sends_plain` for the system calls that send, and `twins` at the first relation (all copies of a read-only constant have the same bytes).
 
 ### 2.5 The leaves
 
@@ -220,7 +215,7 @@ the machine goes from `a` to `b` in `h`, and under every environment that follow
 | `holds_at` | the next cut has the invariant | the walk |
 | `we.heap`, `recs`, `env_ok` | the heap is set up, and its table where the image has it | hypotheses on where the simulation begins |
 
-No function calls these checks yet: the walk of E6 has to. `rt_exit` needs a cut after the call though it never returns; any that a return would come to does.
+The walk calls them (`ef_walk::leaf_on`). `rt_exit` needs a cut after the call though it never returns; any that a return would come to does.
 
 **Calls that `leaf_x` refuses**, counted in the static file of 22 December: 73 of the 693 calls of `__rust_dealloc` are a jump; at 12 calls of the allocator (`finish_grow`, `try_allocate_in`) the alignment is a parameter, so the cut
 has to have it as a fact; `Asm::sys6`, one of the 12 callers of `rt_sys6`, takes the number as a parameter. A result stored where others can see it is refused too.
@@ -252,7 +247,8 @@ Open: a length that is not constant (65 of the 212 calls of `memcpy`), which nee
 | `&mut` parameters: entry, writes in MIR, stores and read-modify-write of regions, the return | done for shapes with fixed offsets; a store at an index only bounded is refused |
 | A caller of a row with `&mut` parameters | done (`tv_back`), for pointees of a size the shape gives; `&mut [T]` is refused |
 | Calls of `memcpy`, `memmove`, `memset` | done (`tv_memcall`, `tv_words`) for a constant length up to 4096, and for `memset` a constant byte; no shipped function is accepted by it alone, since those that call them are refused before (89 of 111 at the signature) |
-| Tail jumps: a JMP to a row's address with the stack as at entry | open |
-| Eff rows, stages E1 to E7 above | E0 to E5, E7, E8 proved but for what §2.4a names; E6 is the walk, open |
-| The producer of cuts for loops, unverified | done for `fn_refines` rows with one cut per loop, calls in the loop included (`tests/cuts/mod.rs`); 49 loops are left. The eff side needs its own |
+| Tail jumps | done in the walk (`OUT`): the callee returns to the caller's caller. Refused: a result in a hole of the frame |
+| Arguments on the stack (40 functions) | open. To come: the words are variables fixed for the activation, as `V_RET` is; a clause of the cut's `at` says where they lie, and the call asks for the slots |
+| Eff rows, stages E1 to E7 above | E0 to E5, E7, E8 proved; E6: the walk is proved, and accepts part of the functions (`docs/areas/cl-x86bg.md` has the count) |
+| The producer of cuts for loops, unverified | done for `fn_refines` rows with one cut per loop, calls in the loop included (`tests/cuts/mod.rs`); 49 loops are left. The eff side has its own (`tests/walks`, §2.4a) |
 | `main_refines` from the table | with E1 |

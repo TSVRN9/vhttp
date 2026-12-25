@@ -56,7 +56,69 @@ fn open_cmp(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: Option<usize>)
     best
 }
 
-/// The low bytes of two sums with the same constant: those of what it is added to.
+/// `p + c` with `d` less: `p` itself if that is all.
+fn less(a: &mut Arena, p: usize, c: u64, d: u64) -> (r: usize)
+    requires old(a).wf(), old(a).has(p), d <= c,
+    ensures final(a).wf(), ext(*old(a), *final(a)), final(a).has(r), forall|q: Rho| op_val(Op::Add, #[trigger] val(final(a).ns@, q, r), d) == op_val(Op::Add, val(old(a).ns@, q, p), c),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); }
+    if c == d { return p; }
+    let e = konst(a, c - d);
+    let ghost a1 = *a;
+    let r = bin(a, Op::Add, p, e, 8);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|q: Rho| op_val(Op::Add, #[trigger] val(a.ns@, q, r), d) == op_val(Op::Add, val(a0.ns@, q, p), c) by {
+            lemma_ext_val(a0, a1, q, p);
+            let v = val(a0.ns@, q, p);
+            assert(val(a.ns@, q, r) == op_val(Op::Add, v, (c - d) as u64));
+            lemma_less(v, c, d);
+        }
+    }
+    r
+}
+
+proof fn lemma_less(v: u64, c: u64, d: u64)
+    requires d <= c,
+    ensures op_val(Op::Add, op_val(Op::Add, v, (c - d) as u64), d) == op_val(Op::Add, v, c),
+{
+    let (e, m) = (c - d, 0x1_0000_0000_0000_0000int);
+    // once round at most, on either way
+    if v + e >= m { assert((v + e) % m == v + e - m) by { lemma_round(v + e, m); } assert((v + c) % m == v + c - m) by { lemma_round(v + c, m); } }
+    else if v + c >= m { assert((v + c) % m == v + c - m) by { lemma_round(v + c, m); } }
+}
+
+proof fn lemma_round(x: int, m: int)
+    requires m <= x < 2 * m,
+    ensures x % m == x - m,
+{
+    vstd::arithmetic::div_mod::lemma_sub_mod_noop(x, m, m);
+    vstd::arithmetic::div_mod::lemma_small_mod((x - m) as nat, m as nat);
+    vstd::arithmetic::div_mod::lemma_mod_self_0(m);
+    vstd::arithmetic::div_mod::lemma_mod_twice(x, m);
+}
+
+/// What a sum with a constant under low bytes is made of.
+proof fn lemma_low_sum(ns: Seq<Node>, u: usize, x: usize, p: usize, i: usize, n: u8, c: u64, r: Rho)
+    requires u < ns.len(), x < u, p < x, i < x, ns[u as int] == Node::Low(n, x), ns[x as int] == Node::Bin(Op::Add, p, i), ns[i as int] == Node::Const(c), n == 1 || n == 2 || n == 4,
+    ensures val(ns, r, u) as nat == op_val(Op::Add, val(ns, r, p), c) as nat % bmod(n),
+{
+    assert(val(ns, r, i) == c);
+    assert(val(ns, r, x) == op_val(Op::Add, val(ns, r, p), c));
+    assert(val(ns, r, u) == (val(ns, r, x) as nat % bmod(n)) as u64);
+    assert(bmod(n) <= 0x1_0000_0000);
+}
+
+proof fn lemma_bared(n: u8, vp: u64, vq: u64, m: u64, x: u64, y: u64)
+    requires vp as nat % bmod(n) == vq as nat % bmod(n), x == op_val(Op::Add, vp, m), y == op_val(Op::Add, vq, m), n == 1 || n == 2 || n == 4,
+    ensures x as nat % bmod(n) == y as nat % bmod(n),
+{
+    crate::tv_lows::lemma_mod_arith(n, vp, m, Op::Add);
+    crate::tv_lows::lemma_mod_arith(n, vq, m, Op::Add);
+}
+
+/// The low bytes of two sums with a constant: those of the two with the smaller constant left out of both.
 fn bared(a: &mut Arena, u: usize, w: usize) -> (r: Option<(usize, usize)>)
     requires old(a).wf(), old(a).has(u), old(a).has(w),
     ensures
@@ -67,23 +129,29 @@ fn bared(a: &mut Arena, u: usize, w: usize) -> (r: Option<(usize, usize)>)
     proof { lemma_ext(a0, a0); assert(node_ok(a.ns@[u as int], u as int)); assert(node_ok(a.ns@[w as int], w as int)); }
     let (n, x, y) = match (a.ns[u], a.ns[w]) { (Node::Low(n, x), Node::Low(k, y)) => if n == k && (n == 1 || n == 2 || n == 4) { (n, x, y) } else { return None }, _ => return None };
     proof { assert(node_ok(a.ns@[x as int], x as int)); assert(node_ok(a.ns@[y as int], y as int)); }
-    let (p, q, c) = match (a.ns[x], a.ns[y]) { (Node::Bin(Op::Add, p, c), Node::Bin(Op::Add, q, d)) => if c == d { (p, q, c) } else { return None }, _ => return None };
-    let s = low(a, n, p);
+    let (p, q, i, j) = match (a.ns[x], a.ns[y]) { (Node::Bin(Op::Add, p, c), Node::Bin(Op::Add, q, d)) => (p, q, c, d), _ => return None };
+    let (c, d) = match (a.ns[i], a.ns[j]) { (Node::Const(c), Node::Const(d)) => (c, d), _ => return None };
+    let m = if c < d { c } else { d };
+    let p1 = less(a, p, c, m);
     let ghost a1 = *a;
-    let t = low(a, n, q);
+    proof { lemma_ext(a0, a1); }
+    let q1 = less(a, q, d, m);
+    let ghost a2 = *a;
+    let s = low(a, n, p1);
+    let ghost a3 = *a;
+    let t = low(a, n, q1);
     proof {
-        lemma_ext_trans(a0, a1, *a);
+        lemma_ext_trans(a0, a1, a2);
+        lemma_ext_trans(a0, a2, a3);
+        lemma_ext_trans(a0, a3, *a);
         assert forall|r: Rho| #[trigger] val(a.ns@, r, s) == val(a.ns@, r, t) implies val(a0.ns@, r, u) == val(a0.ns@, r, w) by {
-            lemma_ext_val(a1, *a, r, s);
+            lemma_ext_val(a3, *a, r, s);
+            lemma_ext_val(a1, a2, r, p1);
+            lemma_ext_val(a2, a3, r, q1);
             lemma_ext_val(a0, a1, r, q);
-            let (vp, vq, vc) = (val(a0.ns@, r, p), val(a0.ns@, r, q), val(a0.ns@, r, c));
-            assert(vp as nat % bmod(n) == vq as nat % bmod(n));
-            crate::tv_lows::lemma_mod_arith(n, vp, vc, Op::Add);
-            crate::tv_lows::lemma_mod_arith(n, vq, vc, Op::Add);
-            assert(val(a0.ns@, r, x) == op_val(Op::Add, vp, vc));
-            assert(val(a0.ns@, r, y) == op_val(Op::Add, vq, vc));
-            assert(val(a0.ns@, r, u) == val(a0.ns@, r, x) as nat % bmod(n));
-            assert(val(a0.ns@, r, w) == val(a0.ns@, r, y) as nat % bmod(n));
+            lemma_low_sum(a0.ns@, u, x, p, i, n, c, r);
+            lemma_low_sum(a0.ns@, w, y, q, j, n, d, r);
+            lemma_bared(n, val(a2.ns@, r, p1), val(a2.ns@, r, q1), m, op_val(Op::Add, val(a0.ns@, r, p), c), op_val(Op::Add, val(a0.ns@, r, q), d));
         }
     }
     Some((s, t))
@@ -99,9 +167,16 @@ fn no_other(a: &mut Arena, fs: &Vec<Fact>, u: usize, w: usize) -> (r: bool)
     let ghost a1 = *a;
     proof { lemma_facts_ext(a0, a1, fs@); lemma_ext(a0, a1); }
     let (x, y) = match o { Some(o) => o, None => (u, w) };
-    let r = not_apart(a, fs, x, y);
+    // the bare parts may be what the facts order, neither of them below the other
+    let mut r = o.is_some() && eq_under(a, fs, x, y);
+    let ghost a2 = *a;
+    proof { lemma_ext_trans(a0, a1, a2); lemma_facts_ext(a1, a2, fs@); lemma_ext(a2, a2); lemma_ext(a1, a2); }
+    if !r {
+        r = not_apart(a, fs, x, y);
+        proof { if r { assert forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, fs@) implies val(a1.ns@, q, x) == val(a1.ns@, q, y) by { assert(facts_ok(a2.ns@, q, fs@)); lemma_ext_val(a1, a2, q, x); lemma_ext_val(a1, a2, q, y); } } }
+    }
     proof {
-        lemma_ext_trans(a0, a1, *a);
+        lemma_ext_trans(a0, a2, *a);
         if r {
             assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) implies val(a0.ns@, q, u) == val(a0.ns@, q, w) by {
                 assert(facts_ok(a1.ns@, q, fs@));
@@ -136,6 +211,82 @@ fn not_apart(a: &mut Arena, fs: &Vec<Fact>, u: usize, w: usize) -> (r: bool)
     r
 }
 
+/// `facts`, and what the comparisons among those from the `k`th on say in the form that `simp` gives them under `few` of the facts. Not the others: what is at a place is told by the
+/// shape of a fact, the read first (`ef_match::known_as`).
+pub fn restated(a: &mut Arena, facts: Vec<Fact>, k: usize, few: &Vec<Fact>) -> (r: Vec<Fact>)
+    requires old(a).wf(), facts_in(old(a).ns@, facts@), facts_in(old(a).ns@, few@), forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, facts@) ==> facts_ok(old(a).ns@, q, few@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), forall|q: Rho| #[trigger] facts_ok(final(a).ns@, q, facts@) ==> facts_ok(final(a).ns@, q, r@),
+{
+    let ghost (a0, f0) = (*a, facts@);
+    let n = facts.len();
+    let mut r = facts;
+    let mut i = k;
+    proof { lemma_ext(a0, a0); }
+    while i < n
+        invariant
+            a0.wf(), a.wf(), ext(a0, *a), facts_in(a0.ns@, f0), facts_in(a0.ns@, few@), n == f0.len(), n <= r@.len(), r@.take(n as int) == f0, facts_in(a.ns@, r@),
+            forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, f0) ==> facts_ok(a0.ns@, q, few@),
+            forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) ==> facts_ok(a.ns@, q, r@),
+        decreases n - i,
+    {
+        let x = r[i];
+        proof { assert(r@.take(n as int)[i as int] == f0[i as int]); assert(facts_in(a.ns@, r@)); assert(a.has(r@[i as int].t)); }
+        if !cmp_node(a, x.t) { i += 1; continue; }
+        let ghost (a1, r1) = (*a, r@);
+        proof { lemma_facts_ext(a0, a1, few@); }
+        let d = simp(a, few, x.t, 16);
+        proof { lemma_ext_trans(a0, a1, *a); lemma_facts_ext(a1, *a, r1); }
+        if d != x.t { r.push(Fact { t: d, v: x.v }); }
+        proof {
+            assert(r@.take(n as int) =~= f0);
+            assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) implies facts_ok(a.ns@, q, r@) by {
+                lemma_facts_ext(a0, a1, f0);
+                lemma_facts_ext(a1, *a, f0);
+                assert(facts_ok(a1.ns@, q, f0));
+                assert(facts_ok(a1.ns@, q, r1));
+                assert(val(a1.ns@, q, r1[i as int].t) == r1[i as int].v);
+                assert(facts_ok(a0.ns@, q, f0));
+                assert(facts_ok(a1.ns@, q, few@));
+                assert(val(a.ns@, q, d) == x.v);
+                assert(facts_ok(a.ns@, q, r1));
+            }
+        }
+        i += 1;
+    }
+    r
+}
+
+/// The two facts that make the sides of the comparison `c` the same, if `fs` has them: neither is less than the other.
+fn evens(a: &Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<Vec<Fact>>)
+    requires a.wf(), a.has(c), facts_in(a.ns@, fs@),
+    ensures r matches Some(g) ==> facts_in(a.ns@, g@) && forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> facts_ok(a.ns@, q, g@),
+{
+    let (x, y) = match a.ns[c] { Node::Bin(Op::Lt, x, y) => (x, y), _ => return None };
+    let (mut i, mut j): (Option<usize>, Option<usize>) = (None, None);
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant facts_in(a.ns@, fs@), k <= fs@.len(), i matches Some(i) ==> i < fs@.len(), j matches Some(j) ==> j < fs@.len(),
+        decreases fs.len() - k,
+    {
+        let f = fs[k];
+        proof { assert(a.has(fs@[k as int].t)); }
+        if f.v == 0 {
+            if f.t == c { i = Some(k); }
+            if let Node::Bin(Op::Lt, u, w) = a.ns[f.t] { if u == y && w == x { j = Some(k); } }
+        }
+        k += 1;
+    }
+    let (i, j) = match (i, j) { (Some(i), Some(j)) => (i, j), _ => return None };
+    let mut g: Vec<Fact> = Vec::new();
+    g.push(fs[i]);
+    g.push(fs[j]);
+    proof {
+        assert(a.has(fs@[i as int].t) && a.has(fs@[j as int].t));
+        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies facts_ok(a.ns@, q, g@) by { assert(val(a.ns@, q, fs@[i as int].t) == fs@[i as int].v); assert(val(a.ns@, q, fs@[j as int].t) == fs@[j as int].v); }
+    }
+    Some(g)
+}
+
 /// `u` and `w` are the same if the comparison `c` has the value `v`.
 fn one_case(a: &mut Arena, fs: &Vec<Fact>, c: usize, v: u64, u: usize, w: usize, depth: u8) -> (r: bool)
     requires old(a).wf(), old(a).has(c), old(a).has(u), old(a).has(w), facts_in(old(a).ns@, fs@),
@@ -147,10 +298,31 @@ fn one_case(a: &mut Arena, fs: &Vec<Fact>, c: usize, v: u64, u: usize, w: usize,
     let mut g = facts_clone(fs);
     add_fact(a, &mut g, c, v);
     let ghost a0 = *a;
-    let r = refute(a, &g, 400) || same_val(a, &g, u, w, depth);
+    let ghost g0 = g@;
+    let n = a.ns.len();
+    let mut r = refute(a, &g, 400);
+    if !r {
+        // two that the case makes the same: of one of them the facts may know what is asked of the other
+        let few = if v == 0 { evens(a, &g, c) } else { None };
+        if let Some(few) = few { g = restated(a, g, 0, &few); }
+        let ghost a1 = *a;
+        proof { lemma_ext(a0, a0); lemma_facts_ext(a0, a1, g0); }
+        r = same_val(a, &g, u, w, depth);
+        proof {
+            if r {
+                assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, g0) implies val(a0.ns@, q, u) == val(a0.ns@, q, w) by {
+                    assert(facts_ok(a1.ns@, q, g0));
+                    assert(facts_ok(a1.ns@, q, g@));
+                    lemma_ext_val(a0, a1, q, u);
+                    lemma_ext_val(a0, a1, q, w);
+                }
+            }
+        }
+        back_to(a, n, Ghost(a0));
+    }
     proof {
         if r {
-            assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) && val(a0.ns@, q, c) == v implies val(a0.ns@, q, u) == val(a0.ns@, q, w) by { assert(facts_ok(a0.ns@, q, g@)); }
+            assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) && val(a0.ns@, q, c) == v implies val(a0.ns@, q, u) == val(a0.ns@, q, w) by { assert(facts_ok(a0.ns@, q, g0)); }
         }
     }
     r

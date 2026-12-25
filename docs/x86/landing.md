@@ -147,6 +147,14 @@ hypothesis of `theorem_whole`.
 | "CT check scope", "CT front end ...", "CT semantics" rows | stay; the front end gains `CT_LAYOUTS=all`, read only by `eff` rows | |
 | "Duvet exceptions resting on the unverified shell": "these are claims about the shell, not premises" | the shell's half is a contract in `rt::sys`; the kernel's half stays | A |
 
+**What the MIR semantics says since this branch, for the reader who weighs C.** The refinement is claimed of runs that `sem_eff` defines, and three changes make more MIR undefined, each as the Rust reference has it: a typed copy of a wide
+pointer to a slice or `str` drops the provenance of its length word (`norm_ptr`); an enum whose tag is outside the layout's `valid_range` is no value (`active`); a typed read or write of a place that is not aligned for its type
+is undefined (`Pl::bad`). So "the server's MIR is defined on every run" says more than it did, and it stays a hypothesis of `main_refines` until the claims about the MIR are shown to imply it.
+
+**One more hypothesis, for P-OS 2.** That the stack holds the deepest chain of calls is computed from the binary, and a function that calls itself counts there with at most 127 activations at once (`ef_act::LEVELS`). The theorem
+takes as a hypothesis that no run of the MIR goes deeper. Where the recursion is over AVL trees, `byteq::avl::wf` bounds the height by 126; other recursive functions have not been looked at. The step from the claim about the source to the run is not proved.
+
+
 New rows the landing brings, all statements to be read and none an assumption about our code: the model (`isa`, `state`, `prim`, `decode`, `grp_*`, `step`,
 `leak`), `elf_image` and `handed`, the rows of `sys`, `refine` and `eff`'s relations, `ctmir::sem_eff`.
 

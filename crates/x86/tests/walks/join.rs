@@ -4,8 +4,8 @@ use super::*;
 use x86::tv_term::{bin_c, known, low};
 
 /// The two sides, with the facts and the places that may be read of each, and the terms of the join. `ps[k]`: what variable `V_CUT + k` is on the one side and on the other.
-/// `plain`: the variables by what the facts of each side make of the two terms.
-struct J<'a> { a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize> }
+/// `held`: the bytes that are in memory at places that have names. `plain`: the variables by what the facts of each side make of the two terms.
+struct J<'a> { a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize>, held: [Vec<usize>; 2] }
 
 impl J<'_> {
     /// The term for the pair over the variables that there are.
@@ -74,6 +74,7 @@ impl J<'_> {
                 return r;
             }
         }
+        if top <= 0xff { if let Some(r) = self.larger(o, n) { self.to.insert((o, n), r); return r; } }
         let r = intern(&mut self.out, Node::Var(V_CUT + self.ps.len()));
         self.ps.push((o, n));
         self.ids[0].push(o);
@@ -81,6 +82,41 @@ impl J<'_> {
         self.plain.insert(c, r);
         self.to.insert((o, n), r);
         r
+    }
+    /// The pair as the larger of two bytes and a constant, of which each side may have chosen another.
+    fn larger(&mut self, o: usize, n: usize) -> Option<usize> {
+        let made = |a: &Arena, t: usize| match a.ns[t] { Node::Const(c) => Some((None, c)), Node::Low(1, s) => match a.ns[s] { Node::Bin(Op::Add, x, c) => match a.ns[c] { Node::Const(c) if c < 0x100 => Some((Some(x), c)), _ => None }, _ => None }, _ => None };
+        let of = [made(&self.a[0], o)?, made(&self.a[1], n)?];
+        let c = match (of[0], of[1]) { ((Some(_), c), (Some(_), d)) if c == d => c, ((Some(_), c), (None, _)) | ((None, _), (Some(_), c)) => c, _ => return None };
+        // the bytes that either may be made of
+        let mut on: Vec<(usize, usize, usize, [bool; 2])> = vec![];
+        for i in 0..self.all.len() {
+            let (p, q) = self.all[i];
+            let mut w = [false; 2];
+            let l = [(0, p), (1, q)].map(|(s, t)| {
+                let b = low(&mut self.a[s], 1, t);
+                w[s] = match of[s] {
+                    (Some(u), _) => { let u1 = low(&mut self.a[s], 1, u); u1 == b || reaches(&self.a[s], u, b, 8) || x86::tv_mx::simp(&mut self.a[s], self.f[s], u1, 16) == x86::tv_mx::simp(&mut self.a[s], self.f[s], b, 16) }
+                    (None, k) => k >= c && lows(&mut self.a[s], self.f[s], 1, t) == Some(k - c),
+                };
+                b
+            });
+            // a pointer's low byte is none
+            let wide = (0..2).any(|s| { let t = [p, q][s]; !(w[s] && of[s].0.is_some()) && !self.held[s].contains(&l[s]) && x86::tv_term::range(&self.a[s], self.f[s], t).1 > 0xff && lows(&mut self.a[s], self.f[s], 1, t).is_none() && !self.f[s].iter().any(|f| matches!(self.a[s].ns[f.t], Node::Bin(Op::Lt | Op::Eq | Op::Xor, x, y) if x == l[s] || y == l[s])) });
+            if !wide && !on.iter().any(|e| (e.1, e.2) == (l[0], l[1])) { on.push((i, l[0], l[1], w)); }
+        }
+        for x in 0..on.len() { for y in 0..on.len() {
+            let ((i, p0, p1, v), (j, q0, q1, w)) = (on[x], on[y]);
+            if i == j || !(v[0] && w[1]) && !(v[0] && w[0] && (v[1] || w[1])) && !(v[1] && w[1] && (v[0] || w[0])) { continue; }
+            let ok = [(0, p0, q0, o), (1, p1, q1, n)].into_iter().all(|(s, p, q, t)| {
+                let u = greater(&mut self.a[s], p, q, c);
+                x86::ef_same::same_val(&mut self.a[s], self.f[s], u, t, x86::ef_same::NEST)
+            });
+            if !ok { continue; }
+            let (p, q) = (self.term(p0, p1), self.term(q0, q1));
+            return Some(greater(&mut self.out, p, q, c));
+        } }
+        None
     }
     /// The term for the pair, unless it takes a new variable: one that only the memory has is not found by who arrives.
     fn there(&mut self, o: usize, n: usize) -> Option<usize> {
@@ -172,6 +208,9 @@ impl J<'_> {
         for i in 0..bs.len() { for j in 0..bs.len() {
             let ((x, c), (y, d)) = (bs[i], bs[j]);
             if i == j || x == y { continue; }
+            // what the larger of them is, where the two sides know it of another one
+            let m = [0, 1].map(|s| c[s].max(d[s]));
+            if m[0] == m[1] && c[0] != c[1] && d[0] != d[1] { if let Some(m) = m[0] { let t = greater(&mut self.out, x, y, 1); v.push(Fact { t, v: m + 1 }); } }
             let t = x86::tv_term::bin(&mut self.out, Op::Lt, x, y, 8);
             v.push(Fact { t, v: (0..2).any(|s| matches!((c[s], d[s]), (Some(p), Some(q)) if p < q)) as u64 });
         } }
@@ -261,6 +300,18 @@ impl J<'_> {
 }
 
 /// How many comparisons to look at both outcomes of: only a choice by a condition needs it.
+/// The larger of the bytes `p` and `q`, and `c`, as the machine computes it.
+pub fn greater(a: &mut Arena, p: usize, q: usize, c: u64) -> usize {
+    use x86::tv_term::bin;
+    let z = konst(a, 0);
+    let (d, l) = (bin(a, Op::Xor, p, q, 8), bin(a, Op::Lt, p, q, 8));
+    let m = bin(a, Op::Sub, z, l, 8);
+    let e = bin(a, Op::And, d, m, 8);
+    let t = bin(a, Op::Xor, p, e, 8);
+    let t = bin_c(a, Op::Add, t, c, 8);
+    low(a, 1, t)
+}
+
 fn same_byte(a: &mut Arena, x: usize, y: usize) -> usize { x86::tv_term::bin(a, Op::Eq, x, y, 8) }
 
 fn deep(a: &Arena, t: usize) -> u8 {
@@ -283,11 +334,12 @@ fn pairs(m: [&MS; 2], st: [&SSt; 2]) -> Vec<(usize, usize)> {
 fn start<'a>(a: [&Arena; 2], f: [&'a Vec<Fact>; 2], m: [&MS; 2], st: [&SSt; 2]) -> J<'a> {
     let mut a = a.map(|a| Arena { ns: a.ns.clone() });
     let ids = [0, 1].map(|s| (0..V_CUT).map(|k| var(&mut a[s], k)).collect());
-    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all: pairs(m, st), plain: BTreeMap::new() }
+    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all: pairs(m, st), plain: BTreeMap::new(), held: [vec![], vec![]] }
 }
 
 /// To the pairs what the two know to be in memory at the places that are a pair.
 fn beside(j: &mut J, c: [&Vec<Rd>; 2]) {
+    for s in 0..2 { j.held[s] = c[s].iter().filter_map(|e| e.w).filter(|w| w.n == 1).map(|w| w.t).collect(); }
     let at = |a: &Arena, t: usize| match a.ns[t] { Node::Bin(Op::Add, x, c) => if let Node::Const(c) = a.ns[c] { (x, c) } else { (t, 0) }, _ => (t, 0) };
     loop {
         let mut new = vec![];

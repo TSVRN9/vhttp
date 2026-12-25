@@ -337,11 +337,12 @@ fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
             if !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: 1 }); }
         }
     }
-    // or that of a sum that has a name
-    let sums: Vec<(usize, usize)> = t.to.iter().filter(|(x, y)| **x < h.a.ns.len() && matches!(t.b.ns[**y], Node::Low(1, s) if matches!(t.b.ns[s], Node::Bin(Op::Add, ..)))).map(|(x, y)| (*x, *y)).collect();
-    for &(x, y) in &wide {
-        if !matches!(h.a.ns[x], Node::Bin(..)) { continue; }
+    // or that of a sum that has a name, or got a variable
+    let sums: Vec<(usize, usize)> = t.to.iter().filter(|(x, y)| **x < h.a.ns.len() && matches!(t.b.ns[**y], Node::Low(1, s) if matches!(t.b.ns[s], Node::Bin(Op::Add, ..))) || matches!(t.b.ns[**y], Node::Var(k) if k >= V_CUT) && matches!(h.a.ns[**x], Node::Low(1, s) if matches!(h.a.ns[s], Node::Bin(Op::Add, ..)))).map(|(x, y)| (*x, *y)).collect();
+    let words = vs.iter().filter(|e| matches!(h.a.ns[e.0], Node::Bin(Op::Or, ..)) || matches!(h.a.ns[e.0], Node::Bin(..)) && wide.contains(e));
+    for &(x, y) in words {
         for &(u, w) in &sums {
+            if u == x { continue; }
             let p = x86::tv_term::low(&mut a, 1, x);
             if !x86::ef_same::same_val(&mut a, &h.facts, p, u, 1) { continue; }
             let p = x86::tv_term::low(&mut t.b, 1, y);
@@ -352,7 +353,7 @@ fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
     for (x, y) in vs {
         let top = x86::tv_term::range(&h.a, &h.facts, x).1;
         for (n, m) in [(4, 0xffff_ffff), (2, 0xffff), (1, 0xffu64)] {
-            if top <= m { continue; }
+            if top <= m && n > 1 { continue; }
             if let Some(c) = lows(&mut a, &h.facts, n, x) { let f = x86::tv_term::low(&mut t.b, n, y); if !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: c }); } }
         }
         for c in [0x100, 0x1_0000, 0x1_0000_0000u64] {
@@ -492,6 +493,8 @@ struct Tr<'a> { a: &'a Arena, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize
 pub fn lows(a: &mut Arena, fs: &Vec<Fact>, n: u8, x: usize) -> Option<u64> {
     let l = x86::tv_term::low(a, n, x);
     let l = x86::tv_mx::simp(a, fs, l, 16);
+    // what the rewriting brought to light the facts may tell
+    if let Some(c) = x86::tv_term::known(a, fs, l) { return Some(c); }
     match a.ns[l] {
         Node::Const(c) => Some(c),
         _ if n == 1 && choice(a, x) => consts(a, fs, x, 4).into_iter().filter(|c| *c <= 0xff).find(|&c| { let k = konst(a, c); x86::ef_same::same_val(a, fs, l, k, x86::ef_same::NEST) }),
@@ -539,7 +542,7 @@ impl Tr<'_> {
                 let Some(k) = [(1, 0xff), (2, 0xffff), (4, 0xffff_ffffu64)].into_iter().find(|x| m <= x.1).map(|x| x.0) else { continue };
                 if w == t || m >= top || matches!(a.ns[w], Node::Const(_)) { continue; }
                 let l = x86::tv_term::low(&mut a2, k, t);
-                if x86::ef_same::same_val(&mut a2, fs, l, w, 2) { let c = x86::tv_mx::simp(&mut a2, fs, w, 16); part.insert(c, (k, t)); }
+                if x86::ef_same::same_val(&mut a2, fs, l, w, x86::ef_same::NEST) { let c = x86::tv_mx::simp(&mut a2, fs, w, 16); part.insert(c, (k, t)); }
             }
         }
         // and a sum of these with a constant, which MIR has already where the machine adds later
@@ -552,7 +555,7 @@ impl Tr<'_> {
             let cy = x86::tv_mx::simp(&mut a2, fs, y, 16);
             for &(t, _) in tops.iter().filter(|x| x.0 != w && !matches!(a.ns[x.0], Node::Const(_)) && !matches!(a.ns[x.0], Node::Low(_, s) if matches!(a.ns[s], Node::Bin(Op::Add, ..)))) {
                 let l = x86::tv_term::low(&mut a2, k, t);
-                if l == y || x86::tv_mx::simp(&mut a2, fs, l, 16) == cy || choice(a, t) && x86::ef_same::same_val(&mut a2, fs, l, y, 2) { plus.insert(w, (k, t, c)); break; }
+                if l == y || x86::tv_mx::simp(&mut a2, fs, l, 16) == cy || choice(a, t) && x86::ef_same::same_val(&mut a2, fs, l, y, x86::ef_same::NEST) { plus.insert(w, (k, t, c)); break; }
             }
         }
         Tr { a, a2, fs, part, plus, mem: None, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0, wide }
@@ -640,11 +643,23 @@ impl Tr<'_> {
             _ => None,
         }
     }
+    /// What the facts say is at a place whose word has a name.
+    fn read(&mut self, t: usize) -> Option<usize> {
+        for f in 0..self.fs.len() {
+            let f = self.fs[f];
+            if f.v != 0 { continue; }
+            let Node::Bin(Op::Xor, m, y) = self.a.ns[f.t] else { continue };
+            if y != t || !matches!(self.a.ns[m], Node::Load(..)) { continue; }
+            if let Some(r) = self.old(m) { return Some(r); }
+        }
+        None
+    }
     /// A fact's term, with what is known to be in memory in place of what reads it.
     fn told(&mut self, t: usize) -> Option<usize> {
         if let Some(r) = self.old(t) { return Some(r); }
         let n = match self.a.ns[t] {
             Node::Load(..) => return self.near(t),
+            Node::Var(_) => return self.near(t).or_else(|| self.read(t)),
             Node::Bin(o, x, y) => { let x = self.told(x)?; Node::Bin(o, x, self.told(y)?) }
             Node::Low(n, x) => { if let Some(r) = self.near(t) { return Some(r); } let x = self.told(x)?; return Some(x86::tv_term::low(&mut self.b, n, x)); }
             _ => return None,
@@ -674,6 +689,8 @@ impl Tr<'_> {
             self.to.insert(t, r);
             return r;
         }
+        // the larger of two bytes that have names stays what it is
+        if let Node::Low(1, s) = self.a.ns[t] { if let Node::Bin(Op::Add, x, c) = self.a.ns[s] { if choice(self.a, x) && matches!(self.a.ns[c], Node::Const(_)) { if let Some(r) = self.told(t) { self.to.insert(t, r); return r; } } } }
         // or of what the cut says is in memory, which the machine is yet to read
         if let Some((k, l, c)) = self.unread(t) {
             let x = intern(&mut self.b, Node::Var(V_CUT + self.nv));
@@ -781,8 +798,10 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let mut facts: Vec<Fact> = vec![];
     for f in &h.facts {
         // what is in memory itself is said otherwise
-        let Some(x) = t.old(f.t).or_else(|| if matches!(h.a.ns[f.t], Node::Bin(Op::Lt | Op::Eq | Op::Slt, ..)) { t.told(f.t) } else { None }) else { continue };
-        if !matches!(t.b.ns[x], Node::Const(_)) && !facts.iter().any(|g| (g.t, g.v) == (x, f.v)) { facts.push(Fact { t: x, v: f.v }); }
+        let Some(x) = t.old(f.t).or_else(|| if matches!(h.a.ns[f.t], Node::Bin(Op::Lt | Op::Eq | Op::Slt, ..)) { t.told(f.t).map(|x| x86::tv_mx::simp(&mut t.b, &vec![], x, 16)) } else { None }) else { continue };
+        // as it stands, and as the terms to come are written
+        let y = if matches!(h.a.ns[f.t], Node::Bin(Op::Lt | Op::Eq | Op::Slt, ..)) { x86::tv_mx::simp(&mut t.b, &vec![], x, 16) } else { x };
+        for x in [x, y] { if !matches!(t.b.ns[x], Node::Const(_)) && !facts.iter().any(|g| (g.t, g.v) == (x, f.v)) { facts.push(Fact { t: x, v: f.v }); } }
     }
     small(h, &mut t, &mut facts);
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: vec![], x: vec![], hs: m.hs.clone() };
@@ -837,7 +856,9 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     let o0 = konst(&mut t.b, 0u64.wrapping_sub(k));
     let s0 = if k == 0 { rsp } else { intern(&mut t.b, Node::Bin(Op::Add, rsp, o0)) };
     let ret = ret.map(|pc| { let (base, back) = (var(&mut t.b, V_BASE), konst(&mut t.b, pc)); intern(&mut t.b, Node::Bin(Op::Add, base, back)) });
-    for x in ts { t.term(x); }
+    // a choice between bytes last: the words that they are of have names by then
+    let late = |x: &usize| matches!(h.a.ns[*x], Node::Low(1, s) if matches!(h.a.ns[s], Node::Bin(Op::Add, c, _) if choice(&h.a, c)));
+    for &x in ts.iter().filter(|x| !late(x)).chain(ts.iter().filter(|x| late(x))) { t.term(x); }
     let mut g: Vec<usize> = (0..16).map(|r| t.term(m.g[r])).collect();
     g[4] = s0;
     let pk = |t: &mut Tr, p: &PK| match p { PK::Word(x) => PK::Word(t.term(*x)), PK::Own { ob: o, off } => PK::Own { ob: ob(*o), off: t.term(*off) } };
@@ -860,16 +881,19 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     let mut facts: Vec<Fact> = vec![];
     for f in &h.facts {
         // what is in memory itself is said otherwise
-        let Some(x) = t.old(f.t).or_else(|| if matches!(h.a.ns[f.t], Node::Bin(Op::Lt | Op::Eq | Op::Slt, ..)) { t.told(f.t) } else { None }) else { continue };
-        if !matches!(t.b.ns[x], Node::Const(_)) && !facts.iter().any(|g| (g.t, g.v) == (x, f.v)) { facts.push(Fact { t: x, v: f.v }); }
+        let Some(x) = t.old(f.t).or_else(|| if matches!(h.a.ns[f.t], Node::Bin(Op::Lt | Op::Eq | Op::Slt, ..)) { t.told(f.t).map(|x| x86::tv_mx::simp(&mut t.b, &vec![], x, 16)) } else { None }) else { continue };
+        // as it stands, and as the terms to come are written
+        let y = if matches!(h.a.ns[f.t], Node::Bin(Op::Lt | Op::Eq | Op::Slt, ..)) { x86::tv_mx::simp(&mut t.b, &vec![], x, 16) } else { x };
+        for x in [x, y] { if !matches!(t.b.ns[x], Node::Const(_)) && !facts.iter().any(|g| (g.t, g.v) == (x, f.v)) { facts.push(Fact { t: x, v: f.v }); } }
     }
-    small(h, &mut t, &mut facts);
     let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
     let mut cans = cans(h, &mut t);
 
     if old { olds(h, &mut t, &mut cans); }
     if d.is_none() || old { news(h, &mut t, &mut cans); }
     if d.is_none() || old { stays(h, &mut t, &mut cans); }
+    // last: what has a name by now only because memory has it counts too
+    small(h, &mut t, &mut facts);
     let (nv, mark) = (t.nv, (frs.len(), obs.len()));
     let s = SSt { frs, obs, log: vec![], mark };
     let mut stk0 = stk;

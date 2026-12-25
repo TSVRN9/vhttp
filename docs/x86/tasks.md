@@ -157,9 +157,25 @@ contract. The list is that of `docs/x86/inventory.md` §6.
 | `_Unwind_*`, `dl_iterate_phdr` | gone with `panic = "abort"` |
 | `dup`, `fcntl`, `lseek64`, `stat64`, `statx`, `readlink`, `realpath`, `getcwd`, `getenv`, `writev`, `__xpg_strerror_r` | gone with std's files, environment and backtraces |
 
-## Where the work stopped (2026-12-23)
+## Where the work stands (2026-12-25)
 
-- All five x86 branches are merged into `phase-x86-lead`; the next piece is the walk (`calls.md` §2.4a).
-- The x86 crate does not verify as a whole beside anything else on 16 GB: run its modules in batches.
-- `MAX_UNCALLED` is 247, above the 230 it started from: 19 of the lines are inputs of the walk.
-- Not run at the last head: five seeds of x86 and ctmir (one seed only), the rt crate, ct-check, ct-binary.
+230 of the 852 functions are walked, 125 with all that they call (`ALL=1 SECS=600` on `tests/walk.rs`; one run, all functions at once). The rest by what stops them, counted in stops, of which a function may have several:
+
+| Class | Stops | What it takes |
+|---|---|---|
+| The two sides are at different calls, or one calls and the other does not (`T Call`) | 94 | drop glue that LLVM inlined or merged; recursion |
+| One side panics and the other does not, yet (`a panic`) | 103 | facts that rule the way out |
+| MIR waits at a read it cannot do (`Use(Copy`, `Use(Move`) | 79 | the next section |
+| The machine has no step that MIR's block helps with (`nothing`) | 101 | ways to refute; addresses chosen by a `cmov` |
+| MIR has returned and the machine has not (`T Return`) | 94 | `memcpy` of a length that varies; constants known but not used in addresses |
+| The two results differ | 95 | term rules; writes to the callee's result area |
+| An argument elsewhere: LLVM changed the convention of an internal function | 48 | entry cuts from what all callers pass, more of them |
+| Where both wait, the writes differ (`a pin`) | 42 | term rules |
+| An argument on the stack | 40 | the design in `calls.md` §4 |
+| No fuel, or joins that do not come to rest | 42 | recursion; facts that grow from round to round |
+
+**Aliasing.** `CapVec::push` stores an element and reads its own length back; the machine keeps the length in a register over the store, for rustc tells LLVM `noalias` of a `&mut` parameter. The MIR semantics has no aliasing rule
+(`mir.md`), so nothing shows that the element does not lie over the length, and the walk refuses: about 20 stops. To try: `-Zmutable-noalias=no -Zbox-noalias=no` in `.cargo/static.toml`, which trusts nothing.
+
+Not run at this head: the crate as a whole since `ef_copy` (its last run: 5483 verified, 0 errors; modules touched since were verified one by one, seed 0), five seeds, `tests.sh` in full, `quick.sh`.
+The crate does not verify as a whole beside anything else on 16 GB.

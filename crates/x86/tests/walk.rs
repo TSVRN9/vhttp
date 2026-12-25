@@ -260,6 +260,11 @@ fn all_functions() {
             if lost[f] { continue; }
             let s = &ss[at[f]];
             if let Some(h) = hit.as_ref().filter(|h| h.leaf.is_some()) {
+                let first = |l: &x86::ef_led::Lc, n: usize| if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) {
+                    eprintln!("FIRST {:x} leaf {n}, round {round}, from {}", l.y.c1.m.pc, match i { At::Cut(i) => format!("cut {i} at {:x}, after leaf {:?}", t.t.cuts[i].m.pc, t.t.leafs.iter().position(|l| l.to == i)), At::Ret(k) => format!("site {k}") });
+                    node(&h.a, &h.facts, &h.st, &h.m);
+                    eprintln!("AS"); let c = &l.c0; node(&c.a, &c.facts, &c.st, &c.m);
+                };
                 let bad = match leaf_call(h, &t.t.funs[f], &rts) {
                     Err(e) => e,
                     Ok((l, _)) if calls.iter().any(|y| y.0.c0.f == f && (y.0.y.c1.m.pc, y.0.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc)) => { again.push(i); continue }
@@ -272,7 +277,7 @@ fn all_functions() {
                         let rs: Vec<_> = std::thread::scope(|w| { let hs: Vec<_> = mine.iter().map(|&k| { let with = &with; w.spawn(move || with(k)) }).collect(); hs.into_iter().map(|h| h.join().unwrap()).collect() });
                         let (k, r) = rs.into_iter().min_by_key(|(_, r)| r.as_ref().map_or((1, 0, 0, 0), |(c, _, n)| (0, *n, c.nv, usize::MAX - c.facts.len()))).unwrap();
                         let ways = t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st)).count();
-                        if ways < 3 * WAYS && r.as_ref().is_ok_and(|r| r.2 >= 1000) && [&l.c0, &l.y.c1, &lc].iter().all(|c| x86::ef_table::stop_x(&t.t.funs, c)) { calls.push((l, lc)); again.push(i); continue }
+                        if ways < 3 * WAYS && r.as_ref().is_ok_and(|r| r.2 >= 1000) && [&l.c0, &l.y.c1, &lc].iter().all(|c| x86::ef_table::stop_x(&t.t.funs, c)) { first(&l, t.t.leafs.len() + calls.len()); calls.push((l, lc)); again.push(i); continue }
                         let y = &t.t.leafs[k];
                         let r = r.and_then(|(c0, d, _)| after_leaf(l.r, l.k, l.y.c1.m.pc == x86::ef_seg::OUT, c0, d, Some(t.t.cuts[y.to].st.frs.last().unwrap().bb)));
                         match r {
@@ -300,11 +305,7 @@ fn all_functions() {
                     }
                     Ok((l, c)) if ![&l.c0, &l.y.c1, &c].iter().all(|c| x86::ef_table::stop_x(&t.t.funs, c)) => "a leaf's cut that is none",
                     Ok(x) => {
-                        if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) {
-                            eprintln!("FIRST {:x} leaf {}, round {round}", x.0.y.c1.m.pc, t.t.leafs.len() + calls.len());
-                            node(&h.a, &h.facts, &h.st, &h.m);
-                            eprintln!("AS"); let c = &x.0.c0; node(&c.a, &c.facts, &c.st, &c.m);
-                        }
+                        first(&x.0, t.t.leafs.len() + calls.len());
                         calls.push(x); again.push(i); continue
                     }
                 };
@@ -514,6 +515,7 @@ fn node(a: &x86::tv_term::Arena, fs: &[x86::tv_term::Fact], st: &x86::ef_state::
     for (k, r) in m.g.iter().enumerate() { eprintln!("  r{k} {}", term(a, *r)); }
     for w in &m.log { eprintln!("  wrote {} [{}] {}", w.n, term(a, w.at), term(a, w.t)); }
     for w in &st.log { eprintln!("  mir wrote {} [{}] {}", w.n, term(a, w.at), term(a, w.t)); }
+    for (k, o) in st.obs.iter().enumerate() { for c in &o.cs { if let (1, x86::ef_val::CK::Int(t)) = (c.n, c.k) { eprintln!("  byte of {k}: {}", term(a, t)); } } }
     eprintln!("  frames {:?}", st.frs.iter().map(|x| (x.inst, x.bb)).collect::<Vec<_>>());
     if let Some(f) = st.frs.last() { for (k, l) in f.locs.iter().enumerate() { if let x86::ef_state::LK::Priv(o) = l { eprintln!("  local {k} {}", chunks(a, &st.obs[*o].cs)); } } }
 }

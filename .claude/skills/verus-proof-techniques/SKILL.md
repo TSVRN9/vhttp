@@ -32,6 +32,16 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     five seeds. In `ef_call` it helped all but one lemma, which then failed on three seeds of five and kept its `hide`s; in `ef_sim` three proofs over recursive bodies ran out. So: strip a file, measure on five seeds, put back per lemma.
 14. **Assert the trigger term alone first.** When: `forall|i| #[trigger] A(i) && B(i)` is known and `assert(A(i) && B(i))` fails, or holds in one build and not in the next. Why: the goal is `!A(i) || !B(i)`; if Z3 picks `!B(i)`
     first, `A(i)` is no relevant term and nothing matches. Move: `assert(A(i)); assert(B(i));`. Example `ef_cut::lemma_same_up`: passed `dev.sh`, failed `quick.sh`, passes both since.
+15. **Give the arithmetic its own lemma over numbers only.** When: a proof over sequences, maps or an arena runs out on an assertion that is about a few integers. Why: the quantifiers of the context are matched again for each
+    term the arithmetic makes. Move: a lemma that takes the numbers and nothing else. Examples (crates/x86, seed 0): `ef_same::bared` over 12M to 0.29M with `lemma_low_sum` and `lemma_bared`; `ef_call::lemma_even` 11.3M to 2.5M;
+    `ef_left_x::lemma_sp_at` 10.4M to below 1M; `ef_apart::lemma_far`, a `bit_vector` proof at 12M, to below 1M with integer lemmas.
+16. **Name the big quantified fact.** When: a lemma restates a long `forall` or `exists` in its own body, a loop invariant or an `ensures`. Move: a spec fn for it and a lemma that gives it; `opaque` if callers only pass it on. Examples:
+    `ef_ret::thm_back` over 12M to 1.4M (a nested `forall`/`exists` made opaque), `ef_left_x::lemma_sp_at` 7.45M to 2.34M (the predicate opened in a lemma of its own). A `forall` whose trigger is one conjunct of its body fails as a
+    postcondition until the body has a name (`ef_ahead::from_x`). Seed 0.
+17. **A missing `requires` can look like an exceeded rlimit.** When: a call in a loop or a long proof runs out and no split helps. Look: assert the callee's `requires` one by one before the call. Example: `ef_back::lemma_done_mid`, 12M with one
+    condition missing, 0.23M with it.
+18. **An or-pattern in a spec `match` must not bind the variables of a trigger.** When: `forall|..| #[trigger] f(..)` over `match x { A(u, v) | B(u, v) => .. }` is never instantiated. Move: one arm per variant (`ef_was::is_told`).
+    The same with `A(x) || #[trigger] B(x)`: split the cases.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
