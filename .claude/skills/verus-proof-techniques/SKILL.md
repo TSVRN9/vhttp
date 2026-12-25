@@ -229,6 +229,11 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     conjunction from the start: open, `quictls::qs_drops::lemma_drops_seen` ran out and `lemma_mid_drops` did not end in 7 minutes; opaque, 3%.
 74. **A lemma at 60% in dev can be over the hard cap in the whole crate.** `shell::answers::lemma_reset_owed`: ok in dev, 11.2M in quick.sh. Cut in "the unit" (needs the run) and "the clause" (no run): 15%.
 75. **A filter's exit code is not the tool's.** `dev.sh .. | grep .. && git commit` committed three failing lemmas. Read dev.sh's own `ok`/`FAILED` line.
+81. **An exec fn's error arm in an exec fn of its own, over the old states as ghosts.** When: probes (move 29) show an arm that ends in one more call dear, and scoping its lemma calls or
+    merging the returns only moves the cost between seeds. Move: the last call and its proofs go to a fn whose requires are the state before against the fn's start. `quic::Connection::on_gated_one_b`
+    70% to 105% over five seeds, 32% to 40% with `close_refused` (5%) (dev). Four variants of the first kind stayed at 62% to 86%.
+82. **One seed's dev run hides a dear lemma; the spec behind the fact decides which `hide` pays.** `shell::critic::master_rejects::lemma_keys_of_an_earlier_turn_rejects` 118% on seed 2: `hide(taken_ok)` left 86% to
+    100%, `hide(discarded)` 4% on all five, both 17%.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

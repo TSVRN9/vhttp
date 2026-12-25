@@ -2397,6 +2397,75 @@ impl Connection {
         Connection::lemma_one_after(o, b, c, e, cx, i);
     }
 
+    /// `on_gated_one_b`'s last step when a frame of the packet broke a rule: the close, from `o` over `b` (the packet's path added first) and
+    /// the state the packet left (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    fn close_refused(&mut self, path: PathId, c: u64, Ghost(o): Ghost<Connection>, Ghost(b): Ghost<Connection>, Ghost(len): Ghost<usize>,
+        Ghost(first): Ghost<Seq<u8>>, Ghost(p): Ghost<PlainPacket>, Ghost(cx): Ghost<RxCx>, Ghost(i): Ghost<int>, Ghost(e): Ghost<Seq<RxRecEv>>,
+        Ghost(rand): Ghost<Seq<u8>>)
+        requires
+            0 <= i < cx.packets.len(),
+            cx.packets[i] == p@,
+            cx.path == path,
+            c <= VARINT_MAX,
+            old(self).wf(),
+            old(self).settled(),
+            old(self).out_log() == o.out_log(),
+            old(self).amp_grew(o),
+            old(self).crypto_kept_g(o, frames_crypto(p@.frames)),
+            old(self).now == o.now,
+            Connection::paths_within(o, *old(self), path),
+            // `rs_left` but for the burst, which a close ends.
+            old(self).rec_w() <= o.rec_w(),
+            crate::api_spec::ld_run::ld_quiet(o.rs.ld(), old(self).rs.ld()),
+            old(self).tx_pns_same(o),
+            Connection::streams_rx(o, *old(self), packets_frames(cx.packets)),
+            Connection::dgram_frame(o, *old(self)),
+            Connection::rx_one_work(o, *old(self), e, cx, i),
+            Connection::n9_from(o, *old(self), rand),
+            old(self).records_only(o, true, p@.kind, p@.pn),
+            old(self).close_carried(Err(c)),
+            packet_refused(o.out_log(), p@, c),
+            // What the gate let through, and what the packet did.
+            o.wf(),
+            p@.dcid == first && o.gate_spec(path, len, &p),
+            Connection::admits(o, p@),
+            Connection::marks_one(o, *old(self), path, len, first, p@),
+            b.frames_same(o),
+            b.rxq() == o.rxq(),
+            Connection::packet_judged(b, *old(self), p@, Err(c)),
+        ensures
+            final(self).took_one(o, path, len, first, p@),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == o.out_log(),
+            final(self).amp_grew(o),
+            final(self).crypto_kept_g(o, frames_crypto(p@.frames)),
+            final(self).now == o.now,
+            final(self).open_debt() == 0,
+            Connection::paths_within(o, *final(self), path),
+            Connection::rs_left(o, *final(self)),
+            Connection::streams_rx(o, *final(self), packets_frames(cx.packets)),
+            Connection::ev_load(o, *final(self)) == Connection::ev_load(o, *old(self)),
+            Connection::dgram_frame(o, *final(self)),
+            Connection::rx_one_work(o, *final(self), e, cx, i),
+            Connection::n9_from(o, *final(self), rand),
+            !(final(self).phase_spec() is Open),
+            final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, x, _)) && packet_refused(o.out_log(), p@, x)),
+            Connection::one_judged(o, *final(self), path, len, first, p@, None),
+    {
+        let ghost b3 = *self;
+        self.close_internal(c);
+        proof {
+            assert forall|j: PacketKind| #[trigger] self.recv(j) == b3.recv(j) by {}
+            assert(self.records_only(o, true, p.kind, p.pn));
+            Connection::lemma_gated_shut(o, b3, *self, path, frames_crypto(p@.frames), e, cx, i, rand);
+            Connection::lemma_in_pre(o, b, *self, cx.packets[i], true);
+            Connection::lemma_one(o, *self, path, len, first, cx.packets[i], true);
+            Connection::lemma_one_taken(o, b, b3, *self, path, len, first, p, Err(c), None);
+        }
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
     //# Errors that result in the connection being unusable, such as an
     //# obvious violation of protocol semantics or corruption of state that
@@ -2530,16 +2599,7 @@ impl Connection {
             Connection::lemma_rx_trans(*old(self), b2, *self, packets_frames(cx.packets));
         }
         if let Err(c) = r {
-            let ghost b3 = *self;
-            self.close_internal(c);
-            proof {
-                assert forall|j: PacketKind| #[trigger] self.recv(j) == b3.recv(j) by {}
-                assert(self.records_only(*old(self), true, p0.kind, p0.pn));
-                Connection::lemma_gated_shut(*old(self), b3, *self, path, g, e_add + e1, cx, i, rand@);
-                Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true);
-                Connection::lemma_one(*old(self), *self, path, datagram_len, first, cx.packets[i], true);
-                Connection::lemma_one_taken(*old(self), b2, b3, *self, path, datagram_len, first, p0, r, None);
-            }
+            self.close_refused(path, c, Ghost(*old(self)), Ghost(b2), Ghost(datagram_len), Ghost(first), Ghost(p0), Ghost(cx), Ghost(i), Ghost(e_add + e1), Ghost(rand@));
             return None;
         }
         proof { Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true); }

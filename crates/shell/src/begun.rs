@@ -635,12 +635,30 @@ proof fn lemma_begun_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit
         dcid_retried(h, at + 1) == initial_of(u->Datagram_d)->Some_0.0,
 {
     hide(route_spec);
+    hide(retry_made);
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-    assert(new.hist.len() == at + 2);
-    assert(new.hist.last() == h[at + 1]);
-    assert(new.hist[at + 1] == h[at + 1]);
+    lemma_retry_next(h, old, d, from, now, rnd, new, at);
     assert(answered(h, old, d, from, now, at + 1));
     crate::lifted::lemma_lift_retry(h, cfg, old, d, from, now, rnd, new, at + 1);
+}
+
+/// Where the Retry is in the history: right behind the datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_retry_next(h: Seq<Ev>, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer,
+    at: int)
+    requires
+        new.hist == h.take(new.hist.len() as int),
+        new.hist.len() <= h.len(),
+        at == old.hist.len(),
+        retry_sent(old, d, from, now, rnd, new),
+    ensures
+        new.hist.len() == at + 2,
+        new.hist[at + 1] == h[at + 1],
+        h[at + 1] is Sent && ev_peer(h[at + 1]) == from,
+{
+    hide(unissued);
+    assert(new.hist.len() == at + 2);
+    assert(new.hist.last() == h[at + 1]);
 }
 
 /// A Retry goes to an Initial without a token of ours.
