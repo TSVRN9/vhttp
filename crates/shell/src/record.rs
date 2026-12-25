@@ -72,6 +72,8 @@ pub proof fn lemma_acts_cut(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, i: int) -> 
     ensures
         0 <= m <= a.len(),
         took(h, a.take(m), rx.take(i)),
+        // the longest such prefix
+        m < a.len() ==> a[m] is Opened,
     decreases a.len(),
 {
     if i == rx.len() {

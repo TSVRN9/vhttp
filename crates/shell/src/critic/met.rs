@@ -34,10 +34,11 @@ pub proof fn lemma_lost_packet_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k:
         ({
             let w = led_of(y.run, y.units, k).0;
             let (l, m) = (y.ls[w.who[c]], w.ls[w.who[c]].acts.len());
+            let e = led_of(y.run, y.units, k + 1).0.ls[w.who[c]].acts.len();
             let (a, d) = (l.acts.take(m as int), y.units[k]->Datagram_d);
             &&& opens_under(h, cfg, l, a, d, off, g, p, false)
             &&& tries_it_here(h, cfg, y.run[k].slots[c].q, l, a, d, off, g, p.kind)
-            &&& !act_since(l, m, y.run[k].hist.len() as int, p)
+            &&& !act_since(l, m, e, y.run[k].hist.len() as int, p)
         }),
         no_excuse(y.run[k], y.units[k], y.run[k + 1], c, off, p),
     ensures
@@ -49,18 +50,19 @@ pub proof fn lemma_lost_packet_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k:
         reveal(packets_met);
         let w = led_of(y.run, y.units, k).0;
         let (l, m) = (y.ls[w.who[c]], w.ls[w.who[c]].acts.len());
+        let e = led_of(y.run, y.units, k + 1).0.ls[w.who[c]].acts.len();
         reveal(packets_ok);
-        assert(packet_ok(h, cfg, y.run[k], y.units[k], y.run[k + 1], c, l, m, off, g, p, false));
-        lemma_no_reason(y.run[k], y.units[k], y.run[k + 1], c, l, m, off, p);
+        assert(packet_ok(h, cfg, y.run[k], y.units[k], y.run[k + 1], c, l, m, e, off, g, p, false));
+        lemma_no_reason(y.run[k], y.units[k], y.run[k + 1], c, l, m, e, off, p);
     }
 }
 
-proof fn lemma_no_reason(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: nat, off: nat, p: SpecPlain)
+proof fn lemma_no_reason(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: nat, e: nat, off: nat, p: SpecPlain)
     requires
         no_excuse(old, u, new, c, off, p),
-        !act_since(l, m, old.hist.len() as int, p),
+        !act_since(l, m, e, old.hist.len() as int, p),
     ensures
-        !act_or_why(old, u, new, c, l, m, off, p, false),
+        !act_or_why(old, u, new, c, l, m, e, off, p, false),
 {
     reveal(unmet);
 }

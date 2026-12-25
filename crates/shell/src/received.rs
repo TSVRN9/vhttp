@@ -235,7 +235,18 @@ pub proof fn lemma_packet_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
             &&& tries_it_here(h, cfg, run[k].slots[c].q, ls[j], l.acts, units[k]->Datagram_d, off, g, p.kind)
         }),
     ensures
-        act_or_why(run[k], units[k], run[k + 1], c, ls[j], led_of(run, units, k).0.ls[j].acts.len(), off, p, bad),
+        act_or_why(
+            run[k],
+            units[k],
+            run[k + 1],
+            c,
+            ls[j],
+            led_of(run, units, k).0.ls[j].acts.len(),
+            led_of(run, units, k + 1).0.ls[j].acts.len(),
+            off,
+            p,
+            bad,
+        ),
 {
     reveal(packets_met);
     let w = led_of(run, units, k).0;
@@ -245,7 +256,7 @@ pub proof fn lemma_packet_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     assert(ls[j].acts.take(m as int) =~= l.acts);
     lemma_alike_opens(h, cfg, ls[j], at_read(h, ls[j], run[k].hist.len() as int), l.acts, units[k]->Datagram_d, off, g, p, bad);
     reveal(packets_ok);
-    assert(packet_ok(h, cfg, run[k], units[k], run[k + 1], c, ls[j], m, off, g, p, bad));
+    assert(packet_ok(h, cfg, run[k], units[k], run[k + 1], c, ls[j], m, led_of(run, units, k + 1).0.ls[j].acts.len(), off, g, p, bad));
 }
 
 } // verus!

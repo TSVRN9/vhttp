@@ -30,9 +30,9 @@ use quictls::glue::TlsCall;
 
 verus! {
 
-/// Packet `p` of the datagram `h[at]` is an act of the life, the `m`th or later.
-pub open spec fn act_since(l: Life, m: nat, at: int, p: SpecPlain) -> bool {
-    exists|i: int| m <= i < l.acts.len() && ((#[trigger] l.acts[i]) matches Act::Opened { at: n, p: q, .. } && n == at && q == p)
+/// Packet `p` of the datagram `h[at]` is an act of the life, the `m`th or later and before the `e`th.
+pub open spec fn act_since(l: Life, m: nat, e: nat, at: int, p: SpecPlain) -> bool {
+    exists|i: int| m <= i < e && e <= l.acts.len() && ((#[trigger] l.acts[i]) matches Act::Opened { at: n, p: q, .. } && n == at && q == p)
 }
 
 /// Unit `u` gave its datagram to the open connection of slot `c`, which has room for the address it came from.
@@ -46,16 +46,16 @@ pub open spec fn gave_to(old: SpecServer, u: Unit, c: ConnId) -> bool {
 
 /// The packet at `off` of the datagram that unit `u` gave slot `c`, whose life is `l` and had done `m` acts: it opens as `p`, or is in error with the
 /// header `p` (`bad`), under keys the life has, not discarded, and of a generation that the connection tries. Then it is one of the life's next acts,
-/// or the connection has a reason.
-pub open spec fn packet_ok(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: nat, off: nat, g: nat, p: SpecPlain, bad: bool) -> bool {
+/// up to the `e`th, which are the unit's, or the connection has a reason.
+pub open spec fn packet_ok(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: nat, e: nat, off: nat, g: nat, p: SpecPlain, bad: bool) -> bool {
     let (d, a) = (u->Datagram_d, l.acts.take(m as int));
-    opens_under(h, cfg, l, a, d, off, g, p, bad) && tries_it_here(h, cfg, old.slots[c].q, l, a, d, off, g, p.kind) ==> act_or_why(old, u, new, c, l, m, off, p, bad)
+    opens_under(h, cfg, l, a, d, off, g, p, bad) && tries_it_here(h, cfg, old.slots[c].q, l, a, d, off, g, p.kind) ==> act_or_why(old, u, new, c, l, m, e, off, p, bad)
 }
 
 /// Every packet of the datagram.
 #[verifier::opaque]
-pub open spec fn packets_ok(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: nat) -> bool {
-    forall|off: nat, g: nat, p: SpecPlain, bad: bool| #[trigger] packet_ok(h, cfg, old, u, new, c, l, m, off, g, p, bad)
+pub open spec fn packets_ok(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: nat, e: nat) -> bool {
+    forall|off: nat, g: nat, p: SpecPlain, bad: bool| #[trigger] packet_ok(h, cfg, old, u, new, c, l, m, e, off, g, p, bad)
 }
 
 /// Every datagram given to an open connection: its life is the one that slot leads, `led_of`, with the acts there were then.
@@ -64,7 +64,11 @@ pub open spec fn packets_met(run: Seq<SpecServer>, units: Seq<Unit>, h: Seq<Ev>,
     forall|k: int, c: ConnId| 0 <= k < units.len() && #[trigger] gave_to(run[k], units[k], c) ==> {
         let w = led_of(run, units, k).0;
         let j = w.who[c];
-        0 <= j < ls.len() && w.ls[j].acts.is_prefix_of(ls[j].acts) && packets_ok(h, cfg, run[k], units[k], run[k + 1], c, ls[j], w.ls[j].acts.len())
+        0 <= j < ls.len() && w.ls[j].acts.is_prefix_of(ls[j].acts) && packets_ok(h, cfg, run[k], units[k], run[k + 1], c, ls[j], w.ls[j].acts.len(), led_of(
+            run,
+            units,
+            k + 1,
+        ).0.ls[j].acts.len())
     }
 }
 
@@ -154,7 +158,7 @@ proof fn lemma_entered_act(l: Life, a: Seq<TlsCall>, b: Seq<TlsCall>, m: Life, z
         (l.acts + heard_more(l, a, b, at, r)).is_prefix_of(m.acts),
         m.acts.is_prefix_of(z.acts),
     ensures
-        act_since(z, l.acts.len(), at, p),
+        act_since(z, l.acts.len(), m.acts.len(), at, p),
 {
     let n = a.len() as int;
     assert(b.take(n) =~= a);
@@ -212,8 +216,8 @@ pub proof fn lemma_life_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: S
 }
 
 /// The life did what the packet asks, or the connection has a reason.
-pub open spec fn act_or_why(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: nat, off: nat, p: SpecPlain, bad: bool) -> bool {
-    !bad && act_since(l, m, old.hist.len() as int, p) || exists|path: PathId| path_of(old.slots[c], u->Datagram_from, path, new.slots[c]) && #[trigger] unmet(
+pub open spec fn act_or_why(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: nat, e: nat, off: nat, p: SpecPlain, bad: bool) -> bool {
+    !bad && act_since(l, m, e, old.hist.len() as int, p) || exists|path: PathId| path_of(old.slots[c], u->Datagram_from, path, new.slots[c]) && #[trigger] unmet(
         old.slots[c].q,
         new.slots[c].q,
         u->Datagram_d,
@@ -240,7 +244,7 @@ proof fn lemma_met_act(q: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: P
         (l.acts + heard_more(l, q.log, n.log, at, r)).is_prefix_of(m.acts),
         m.acts.is_prefix_of(z.acts),
     ensures
-        !bad && act_since(z, l.acts.len(), at, p),
+        !bad && act_since(z, l.acts.len(), m.acts.len(), at, p),
 {
     reveal(met);
     lemma_entered_act(l, q.log, n.log, m, z, at, r, p);
@@ -253,7 +257,7 @@ proof fn lemma_packet_or(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         opens_under(h, cfg, l, l.acts, u->Datagram_d, off, g, p, bad),
         tries_it_here(h, cfg, old.slots[c].q, l, l.acts, u->Datagram_d, off, g, p.kind),
     ensures
-        act_or_why(old, u, new, c, z, l.acts.len(), off, p, bad),
+        act_or_why(old, u, new, c, z, l.acts.len(), m.acts.len(), off, p, bad),
 {
     reveal(given_known);
     reveal(tries_it_here);
@@ -299,7 +303,7 @@ proof fn lemma_packet_ok(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
     requires
         given_known(h, cfg, old, u, new, c, l, m, z),
     ensures
-        packet_ok(h, cfg, old, u, new, c, z, l.acts.len(), off, g, p, bad),
+        packet_ok(h, cfg, old, u, new, c, z, l.acts.len(), m.acts.len(), off, g, p, bad),
 {
     lemma_acts_first(h, cfg, old, u, new, c, l, m, z);
     lemma_life_same(h, cfg, l, z, l.acts, u->Datagram_d, off, g, p, bad);
@@ -416,7 +420,11 @@ pub proof fn lemma_packets_met(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     assert forall|k: int, c: ConnId| 0 <= k < units.len() && #[trigger] gave_to(run[k], units[k], c) implies ({
         let w = led_of(run, units, k).0;
         let j = w.who[c];
-        0 <= j < ls.len() && w.ls[j].acts.is_prefix_of(ls[j].acts) && packets_ok(h, cfg, run[k], units[k], run[k + 1], c, ls[j], w.ls[j].acts.len())
+        0 <= j < ls.len() && w.ls[j].acts.is_prefix_of(ls[j].acts) && packets_ok(h, cfg, run[k], units[k], run[k + 1], c, ls[j], w.ls[j].acts.len(), led_of(
+            run,
+            units,
+            k + 1,
+        ).0.ls[j].acts.len())
     }) by {
         lemma_given_known(h, cfg, run, units, ls, k, c);
         let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
@@ -431,11 +439,11 @@ proof fn lemma_datagram_ok(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit
         given_known(h, cfg, old, u, new, c, l, m, z),
     ensures
         l.acts.is_prefix_of(z.acts),
-        packets_ok(h, cfg, old, u, new, c, z, l.acts.len()),
+        packets_ok(h, cfg, old, u, new, c, z, l.acts.len(), m.acts.len()),
 {
     lemma_acts_first(h, cfg, old, u, new, c, l, m, z);
     reveal(packets_ok);
-    assert forall|off: nat, g: nat, p: SpecPlain, bad: bool| #[trigger] packet_ok(h, cfg, old, u, new, c, z, l.acts.len(), off, g, p, bad) by {
+    assert forall|off: nat, g: nat, p: SpecPlain, bad: bool| #[trigger] packet_ok(h, cfg, old, u, new, c, z, l.acts.len(), m.acts.len(), off, g, p, bad) by {
         lemma_packet_ok(h, cfg, old, u, new, c, l, m, z, off, g, p, bad);
     }
 }

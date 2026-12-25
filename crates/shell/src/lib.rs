@@ -101,6 +101,8 @@ pub mod since;
 #[cfg(verus_keep_ghost)]
 pub mod received;
 #[cfg(verus_keep_ghost)]
+pub mod left;
+#[cfg(verus_keep_ghost)]
 pub mod over;
 pub mod lifted;
 pub mod named;
