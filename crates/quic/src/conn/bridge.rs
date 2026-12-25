@@ -2076,6 +2076,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
         conn_paths_within(old.view_spec(), new.view_spec(), path),
+        conn_paths_fresh(old.view_spec(), new.view_spec()),
         conn_chals_drawn(old.view_spec(), new.view_spec(), rand@),
         conn_spin_by(old.view_spec(), new.view_spec(), rand_spin(rand@)),
         conn_moved_asked(old.view_spec(), new.view_spec()),

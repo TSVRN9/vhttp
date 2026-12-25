@@ -1130,6 +1130,7 @@ impl Connection {
             crate::api_spec::conn_step::frame_on_datagram(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): at most the datagram's path added.
             conn_paths_within(old(self).view_spec(), final(self).view_spec(), path),
+            conn_paths_fresh(old(self).view_spec(), final(self).view_spec()),
             conn_chals_drawn(old(self).view_spec(), final(self).view_spec(), rand@),
             // §17.4: the spin bit is kept or drawn.
             conn_spin_by(old(self).view_spec(), final(self).view_spec(), rand_spin(rand@)),
@@ -1973,6 +1974,7 @@ impl Connection {
                     lemma_datagram_refused(s1.out_log(), cx.packets, Some(code), 0, code);
                 }
                 Connection::lemma_dgram_frame_keys(s1, b4);
+                Connection::lemma_within_upto(s1, b4, *self, evs, cx, dn);
                 Connection::lemma_dupto_add(s1, b4, *self, evs, e2, cx, dn);
                 evs = evs + e2;
                 Connection::lemma_dgram_frame_trans(s1, b4, *self);
@@ -2154,6 +2156,7 @@ impl Connection {
                 Connection::lemma_dgram_frame_trans(s1, b, *self);
                 Connection::lemma_dgram_frame_keys(b, *self);
                 let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(b, *self, e, cx, i);
+                Connection::lemma_within_upto(s1, b, *self, evs, cx, i);
                 Connection::lemma_dupto_step(s1, b, *self, evs, e2, cx, i);
                 evs = evs + e2;
                 Connection::lemma_n_step(s1, b, *self, path, datagram_len, first@, cx.packets, i as nat, plains_crypto(crate::protect::plains_view(ps).take(i)), rand@, r);

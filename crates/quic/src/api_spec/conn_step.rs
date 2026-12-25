@@ -561,6 +561,7 @@ pub open spec fn conn_step_on_datagram(
     &&& conn_rx_ended(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_within(old, new, path)
+    &&& conn_paths_fresh(old, new)
     &&& conn_chals_drawn(old, new, rand)
     &&& conn_spin_by(old, new, rand_spin(rand))
     &&& conn_moved_asked(old, new)

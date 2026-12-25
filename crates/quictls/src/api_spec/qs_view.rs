@@ -253,6 +253,18 @@ pub open spec fn qs_paths(v: SpecQuicServer) -> Set<PathId> {
     }
 }
 
+/// The stashed datagram's path is one the connection holds, so `qs_paths` are the connection's own: a packet that opened
+/// came on each.
+pub open spec fn stash_on_path(v: SpecQuicServer) -> bool {
+    qs_paths(v) == conn_paths(v.v_conn_spec())
+}
+
+/// From `a` to `b` no path came or went.
+pub open spec fn qs_paths_same(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    &&& conn_paths(b.v_conn_spec()) == conn_paths(a.v_conn_spec())
+    &&& qs_paths(b) == qs_paths(a)
+}
+
 /// `b` is what arrived at the start of level `k`'s CRYPTO stream (RFC 9000 §19.6), byte for byte.
 pub open spec fn v_crypto_starts(c: SpecConn, k: PacketKind, b: Seq<u8>) -> bool {
     forall|p: nat| p < b.len() ==> #[trigger] c.v_crx_spec(k).arrived().contains_key(p) && c.v_crx_spec(k).arrived()[p]

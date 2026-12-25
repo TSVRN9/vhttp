@@ -1325,6 +1325,24 @@ impl Connection {
     {
         reveal(Connection::rx_dgram_upto);
     }
+
+    /// `paths_within` over the packets done and what comes after them: no path id is forgotten.
+    pub(super) proof fn lemma_within_upto(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx, n: int)
+        requires
+            Connection::rx_dgram_upto(a, b, e, cx, n),
+            Connection::paths_within(a, b, cx.path),
+            Connection::paths_within(b, c, cx.path),
+        ensures
+            Connection::paths_within(a, c, cx.path),
+    {
+        reveal(Connection::rx_dgram_upto);
+        reveal(Connection::rx_work);
+        reveal(crate::api_spec::path_heard::paths_heard);
+        assert forall|q: PathId| #[trigger] c.paths.has(q) implies a.paths.has(q) || !a.paths.ever(q) by {
+            assert(b.paths.has(q) || !b.paths.ever(q));
+            assert(a.paths.ever(q) ==> b.paths.ever(q));
+        }
+    }
 }
 
 /// A sequence of at most one event is in order.

@@ -1040,6 +1040,24 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.s.is_live(PacketKind::OneRtt, Tracked(b))
     }
 
+    /// Path `q` is one of the connection's (RFC 9000 §9): a packet that opened came on it. In O(1).
+    pub fn has_path(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == quic::api_spec::conn_paths::conn_paths(self.view().v_conn_spec()).contains(q),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_getters(self.s.mem_len(), self.mem_len());
+            quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(self.view().h3s.conn, q);
+            quic::api_spec::conn_paths::lemma_conn_paths(self.view().v_conn_spec());
+        }
+        self.s.has_path(q, Tracked(b))
+    }
+
     /// D13's backlog: the connection's (`H3ServerApi::has_backlog`), or, while open, unread CRYPTO bytes at a level at
     /// or above TLS's.
     #[verifier::spinoff_prover]

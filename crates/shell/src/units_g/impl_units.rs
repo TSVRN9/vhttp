@@ -11,6 +11,12 @@ use quictls::api::qs_told;
 use super::costs::*;
 use super::events::*;
 use super::needs::*;
+#[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
+use super::qsg_needs::lemma_qsg_paths;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quictls::api_spec::qs_view::qs_paths_same;
+#[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
+use crate::slot_paths::*;
 use super::state::*;
 use super::draw::*;
 use super::tail::*;
@@ -155,10 +161,10 @@ pub(crate) fn pool_rand_keyed(p: &Pool, key: &[u8; 16]) -> (r: Rand)
     r
 }
 
-/// Path `p` holds `from`, or is free and no path holds it.
-#[verifier::opaque]
-pub(crate) open spec fn path_for_ok(a: [Option<Addr>; MAX_PATHS], from: Addr, p: usize) -> bool {
-    a@[p as int] == Some(from) || a@[p as int] is None && forall|q: int| 0 <= q < MAX_PATHS ==> #[trigger] a@[q] != Some(from)
+/// Path `p` holds `from`; or it is free, and no path holds `from`.
+pub open spec fn path_free(a: [Option<Addr>; MAX_PATHS], from: Addr, p: int) -> bool {
+    ||| a@[p] == Some(from)
+    ||| a@[p] is None && forall|q: int| 0 <= q < MAX_PATHS ==> #[trigger] a@[q] != Some(from)
 }
 
 /// The path a datagram from `from` takes: the one holding `from`, else the first free one; `None` when every path
@@ -168,7 +174,7 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
         old(b).n() >= PATH_SCAN,
     ensures
         old(b).n() - final(b).n() <= PATH_SCAN,
-        r matches Some(p) ==> p < MAX_PATHS && path_for_ok(*a, *from, p),
+        r matches Some(p) ==> p < MAX_PATHS && path_free(*a, *from, p as int),
         r is None ==> forall|p: int| 0 <= p < MAX_PATHS ==> #[trigger] a@[p] is Some && a@[p] != Some(*from),
 {
     let ghost b0 = b.n();
@@ -189,9 +195,6 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
         match &a[i] {
             Some(x) => {
                 if addr_eq(x, from) {
-                    proof {
-                        reveal(path_for_ok);
-                    }
                     return Some(i);
                 }
             },
@@ -202,9 +205,6 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
             },
         }
         i += 1;
-    }
-    proof {
-        reveal(path_for_ok);
     }
     free
 }
@@ -285,7 +285,7 @@ pub open spec fn holed<'a, S: QsNeeds<'a>, R: RouteApi>(
     &&& g.hshake == handshakes(a.v@).contains(c)
     &&& g.q.wf()
     &&& addrs_ok(g.addrs, base0.slots[c].addrs)
-    &&& S::qs_paths(g.q.view()).subset_of(base0.slots[c].addrs.dom())
+    &&& slot_on_paths(base0.slots[c])
     &&& base0.slots[c].q == g.q.view() && slot_from(a.v@.cfg.reset_key, base0.slots[c])
 }
 
@@ -417,14 +417,14 @@ proof fn lemma_timer_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQ
         timeout_step(v0.slots[c].q, now, rand_of(rnd).conn, q, ev),
     ensures
         slot_from(v0.cfg.reset_key, SpecSlot { q, ..v0.slots[c] }),
-        S::qs_paths(q).subset_of(S::qs_paths(v0.slots[c].q)),
+        qs_paths_same(v0.slots[c].q, q),
         tail_pre::<S>(v0.route, c, q, part_ranges(rand_of(rnd).conn)),
 {
     let q0 = v0.slots[c].q;
     let ks = part_ranges(rand_of(rnd).conn);
     quictls::api::lemma_accept_kept(q0, q);
     lemma_slot_at(v0, c, q);
-    S::lemma_paths(q0, q, 0);
+    lemma_qsg_paths(q0, q, 0);
     S::lemma_routed(q0, q, arbitrary(), arbitrary(), arbitrary(), now, arbitrary(), rand_of(rnd).conn, ev, arbitrary(),
         arbitrary(), arbitrary(), arbitrary());
     S::lemma_issues(q0, q, arbitrary(), arbitrary(), now, arbitrary(), rand_of(rnd).conn, ev, arbitrary(), arbitrary(),
@@ -434,7 +434,7 @@ proof fn lemma_timer_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQ
 }
 
 /// `lemma_timer_pre` for the backlog's step.
-proof fn lemma_pump_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQuicServer, now: u64, rnd: Seq<u8>, ev: Seq<AppEvent>, prog: (nat, nat, nat))
+proof fn lemma_pump_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQuicServer, mem: nat, now: u64, rnd: Seq<u8>, ev: Seq<AppEvent>, prog: (nat, nat, nat))
     requires
         units_inv(v0),
         routes_ok::<S>(v0.slots, v0.route),
@@ -442,16 +442,17 @@ proof fn lemma_pump_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQu
         rnd.len() == RAND_POOL,
         fresh_pool(rnd, v0.route, None),
         pump_step(v0.slots[c].q, now, rand_of(rnd), q, ev, prog),
+        slot_on_paths(v0.slots[c]),
     ensures
         slot_from(v0.cfg.reset_key, SpecSlot { q, ..v0.slots[c] }),
-        S::qs_paths(q).subset_of(S::qs_paths(v0.slots[c].q)),
+        slot_on_paths(SpecSlot { q, mem, ..v0.slots[c] }),
         tail_pre::<S>(v0.route, c, q, rand_ranges(rand_of(rnd))),
 {
     let q0 = v0.slots[c].q;
     let ks = rand_ranges(rand_of(rnd));
     quictls::api::lemma_accept_kept(q0, q);
     lemma_slot_at(v0, c, q);
-    S::lemma_paths(q0, q, 0);
+    lemma_qsg_paths(q0, q, 0);
     S::lemma_routed(q0, q, arbitrary(), arbitrary(), arbitrary(), now, rand_of(rnd), arbitrary(), ev, prog, arbitrary(),
         arbitrary(), arbitrary());
     S::lemma_issues(q0, q, arbitrary(), arbitrary(), now, rand_of(rnd), arbitrary(), ev, prog, arbitrary(), arbitrary(),
@@ -469,7 +470,7 @@ proof fn lemma_part_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQu
         part_step(v0.slots[c].q, end, now, q),
     ensures
         slot_from(v0.cfg.reset_key, SpecSlot { q, ..v0.slots[c] }),
-        S::qs_paths(q).subset_of(S::qs_paths(v0.slots[c].q)),
+        qs_paths_same(v0.slots[c].q, q),
         tail_pre::<S>(v0.route, c, q, Seq::empty()),
 {
     let q0 = v0.slots[c].q;
@@ -527,7 +528,7 @@ proof fn lemma_taken_holed<'a, S: QsNeeds<'a>, R: RouteApi>(a: UnitsG<'a, S, R>,
         g.hshake == g0.hshake && g.addrs == g0.addrs,
         g.q.wf(),
         slot_from(a.v@.cfg.reset_key, SpecSlot { q: g.q.view(), ..a.v@.slots[c as u64] }),
-        S::qs_paths(g.q.view()).subset_of(S::qs_paths(a.v@.slots[c as u64].q)),
+        qs_paths_same(a.v@.slots[c as u64].q, g.q.view()),
     ensures
         holed(a, z, c as u64, g, false, slot_left(a.v@, c as u64, g.q.view(), g.q.mem_len())),
 {
@@ -843,7 +844,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& g.q.wf()
         &&& g.q.view() == qs.last()
         &&& addrs_ok(g.addrs, base0.slots[c as u64].addrs)
-        &&& S::qs_paths(qs.last()).subset_of(base0.slots[c as u64].addrs.dom())
+        &&& slot_on_paths(SpecSlot { q: qs.last(), ..base0.slots[c as u64] })
         &&& tail_chain(a.names@, qs, ts, c as u64)
         &&& qs[0] == base0.slots[c as u64].q
         &&& ts[0] == a.v@.route
@@ -1607,6 +1608,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() - final(b).n() <= x_q(3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat)
                 + 2 * x_tm() + x_finish(),
     {
+        hide(slot_on_paths);
         let ghost v0 = self.v@;
         let ghost a = *self;
         let s = match self.backlog.pop(Tracked(b)) {
@@ -1654,7 +1656,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost ks = rand_ranges(rand_of(rnd@));
         proof {
             assert(pump_step(q0, now, qs_rand(rr), g.q.view(), ev@, prog));
-            lemma_pump_pre::<S>(v0, cc, g.q.view(), now, rnd@, ev@, prog);
+            lemma_pump_pre::<S>(v0, cc, g.q.view(), g.q.mem_len(), now, rnd@, ev@, prog);
         }
         let ghost base0 = SpecServer {
             slots: v0.slots.insert(cc, SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..v0.slots[cc] }),
