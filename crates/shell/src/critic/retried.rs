@@ -450,6 +450,7 @@ proof fn lemma_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         sents_for(h, cfg, ls),
         forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k]),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
     ensures
         accounts_woven(h, cfg, ls),
 {

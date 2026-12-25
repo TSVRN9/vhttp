@@ -73,7 +73,8 @@ proof fn lemma_named_last(r: Run)
 #[verifier::spinoff_prover]
 proof fn lemma_well_placed(r: Run)
     requires
-        good_run(r) && bytes_good(r) && !r.idle,
+        good_run(r) && bytes_good(r) && closes(r),
+        r.asked is None,
     ensures
         !misplaced(hist(r), r.cfg, life(r), upto(r, 16), 15, plain(c_close(r))),
 {

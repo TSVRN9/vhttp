@@ -555,7 +555,7 @@ proof fn lemma_known_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, c: 
         ls.len() == 1,
         dcid_of(ev_data(h[at])) == Some(c),
         names(h, cfg, ls[0], at, c),
-        !names_none(h, cfg, ls, at),
+        crate::critic::answers::version_ours(ev_data(h[at])),
         rfc_reset_dcid(ev_data(h[at])) matches Some(d) ==> d == c,
         born(ls[0]) < at && !gone_by(ls[0], at),
         issued_id(h, ls[0], c),
