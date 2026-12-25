@@ -1,28 +1,32 @@
 diff --git a/crates/quictls/src/qsg/pump.rs b/crates/quictls/src/qsg/pump.rs
-index d908ec88f..bdbc55c49 100644
+index d908ec88f..54509a6c2 100644
 --- a/crates/quictls/src/qsg/pump.rs
 +++ b/crates/quictls/src/qsg/pump.rs
-@@ -1227,6 +1227,23 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
-         let ghost v0 = self.view();
-         match self.pump_next(was, Tracked(b)) {
+@@ -1229,9 +1229,27 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
              None => {
-+                proof {
-+                    self.s.lemma_wf();
+                 proof {
+                     self.s.lemma_wf();
 +                    lemma_cost_floor(self.s.mem_len(), 0, 0);
-+                    lemma_pump_idle(v0, now, qs_rand(*r));
-+                }
++                    lemma_h3s_cost_values();
+                     lemma_pump_idle(v0, now, qs_rand(*r));
+                     crate::api_spec::tls_broke::lemma_tls_told_on(v0, self.view());
+                 }
 +                let ph = self.s.phase(Tracked(b));
 +                if matches!(ph, Phase::Open) {
-+                    self.shut(0x1, now, Tracked(b));
++                    let e: [u8; 0] = [];
++                    self.s.close(0x1, false, &e, now, Tracked(b));
 +                    proof {
 +                        self.s.lemma_wf();
-+                        reveal(crypto_post);
-+                        lemma_frames_refl(v0.h3s.conn);
++                        assert(e@ =~= Seq::<u8>::empty());
++                        super::apply::lemma_close_step(v0.h3s.conn, self.view().h3s.conn, 0x1, now);
++                        lemma_core_kept(v0, self.view());
 +                        lemma_kp_same(v0, self.view());
 +                        lemma_ev_fed(self.view().h3s.conn, v0.h3s.conn);
 +                        lemma_held_fed(self.view().h3s.conn, v0.h3s.conn);
++                        reveal(ended_ok);
++                        reveal(crypto_post);
 +                    }
 +                }
+             },
+             Some(l) => {
                  proof {
-                     self.s.lemma_wf();
-                     lemma_pump_idle(v0, now, qs_rand(*r));
