@@ -829,14 +829,14 @@ pub open spec fn close_last(l: Life) -> bool {
 //# The key and IV for the packet are computed as described in
 //# Section 5.1.
 /// B2: a datagram's bytes are its packets `ps`, none left out, each protected under the keys that the acts before it, `a`, give for its
-/// level and generation, and they give them all; B5: none is of a level whose keys are discarded (`keys_in_use`);
+/// level and generation, and they give them all; B5: none is of a level whose keys are discarded;
 /// and B4: what `gen_ok` asks of the generation, but that an update of ours waits for an acknowledgement (`gens_led`). `sent_allowed` asks it of every datagram (`critic::sealed`).
 pub open spec fn sealed_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
     &&& gens.len() == ps.len()
     &&& ev_data(h[at]) == wire(h, cfg, l, a, ps, gens)
     &&& forall|j: int| 0 <= j < ps.len() ==> keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) is Some
     // B5
-    &&& forall|j: int| 0 <= j < ps.len() ==> keys_in_use(h, cfg, l, a, (#[trigger] ps[j]).kind, ps)
+    &&& forall|j: int| 0 <= j < ps.len() ==> !discarded(h, cfg, l, a, (#[trigger] ps[j]).kind)
     // B4
     &&& gens_led(h, cfg, l, a, ps, gens)
 }

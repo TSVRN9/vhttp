@@ -649,8 +649,8 @@ impl Connection {
             final(self).wf(),
             final(self).pend@ == pend_empty(),
             (old(self).settled() || k is Initial) && ((old(self).phase_spec() is Open || old(self).phase_spec() is Closing) && !old(self).complete ==> k is Initial
-                && old(self).live(PacketKind::Handshake) && old(self).recv(PacketKind::Handshake).received_pns()
-                != Set::<u64>::empty()) ==> final(self).settled(),
+                && old(self).live(PacketKind::Handshake) && (old(self).phase_spec() is Open ==> old(self).recv(PacketKind::Handshake).received_pns()
+                != Set::<u64>::empty())) ==> final(self).settled(),
             !final(self).live(k),
             k is Initial ==> final(self).live(PacketKind::Handshake) == old(self).live(
                 PacketKind::Handshake,
@@ -669,7 +669,7 @@ impl Connection {
             final(self).peer_tp == old(self).peer_tp,
             final(self).streams == old(self).streams,
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
-            final(self).crypto_kept(*old(self)),
+            final(self).crypto_kept_g(*old(self), 0) && final(self).pns_same(*old(self)) && final(self).rx_log == old(self).rx_log,
             drained_kept(*final(self), *old(self)),
             crypto_drained(*final(self), k),
             // The store's retire (`CryptoStream::retire`) and the send context's (`SendStream::retire`). Excluded: the

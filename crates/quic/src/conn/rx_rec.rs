@@ -50,7 +50,7 @@ pub enum RxRecEv {
     /// The datagram's path `q`, new to the connection, gets its slot: a free one, or an evicted path's
     /// (`api_spec::evict::rec_path_in`).
     AddPath(PathId),
-    /// The Initial space is discarded (RFC 9001 §4.9.1), once Handshake packet `i` is recorded.
+    /// The Initial space is discarded (RFC 9001 §4.9.1), once Handshake packet `i` is recorded, or once it ended the connection.
     DiscardInitial(nat),
     /// The ACK frame `j` of packet `i`.
     Ack(nat, nat),
@@ -71,6 +71,8 @@ pub struct RxRecReq {
     pub new_path: bool,
     /// The Initial space was live before the call and is not after it.
     pub discarded: bool,
+    /// The connection is not open after the call.
+    pub shut: bool,
     /// Paths validated by this call, other than the handshake path (validated by the handshake itself, RFC 9000
     /// §8.1, not by a PATH_RESPONSE).
     pub validated: spec_fn(PathId) -> bool,
@@ -272,11 +274,13 @@ pub open spec fn rx_rec_ev_ok(
 }
 
 /// An event that runs once its packet is recorded does so for a packet this call recorded: a packet dropped, a
-/// duplicate, or one whose frame failed opens no allowance.
+/// duplicate, or one whose frame failed opens no allowance. The Initial space also goes with a Handshake packet that ended the
+/// connection, which is not recorded.
 pub open spec fn rx_ev_recorded(e: RxRecEv, packets: Seq<SpecPlain>, req: RxRecReq) -> bool {
     match e {
-        RxRecEv::Burst(i) | RxRecEv::DiscardInitial(i) => i < packets.len()
-            && (req.recorded)((packets[i as int].kind, packets[i as int].pn)),
+        RxRecEv::Burst(i) => i < packets.len() && (req.recorded)((packets[i as int].kind, packets[i as int].pn)),
+        RxRecEv::DiscardInitial(i) => i < packets.len() && ((req.recorded)((packets[i as int].kind, packets[i as int].pn))
+            || (req.shut && req.discarded)),
         // A path's slot only for a path the call added.
         RxRecEv::AddPath(_) => req.new_path,
         _ => true,
@@ -286,10 +290,10 @@ pub open spec fn rx_ev_recorded(e: RxRecEv, packets: Seq<SpecPlain>, req: RxRecR
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
 //# Senders MUST either use pacing or limit such bursts.
 /// The burst allowance over the call, exactly: a new one iff the call recorded a packet (one that authenticated, passed
-/// the gate and was processed), else as it was.
+/// the gate and was processed) or the packet that ended the connection took the Initial space with it (RFC 9002 §6.4), else as it was.
 pub open spec fn rx_burst_step(o: Option<SpecRecovery>, n: Option<SpecRecovery>, req: RxRecReq) -> bool {
     match (o, n) {
-        (Some(v), Some(w)) => w.burst_sent == if exists|x: (PacketKind, u64)| #[trigger] (req.recorded)(x) {
+        (Some(v), Some(w)) => w.burst_sent == if (req.shut && req.discarded) || exists|x: (PacketKind, u64)| #[trigger] (req.recorded)(x) {
             0
         } else {
             v.burst_sent
@@ -420,10 +424,12 @@ impl Connection {
         requires
             Connection::dgram_out(o, c),
             rx_rec_steps(o.rs_view(), c.rs_view(), o.ld_run(), c.ld_run(), path, packets, now, tp, c.rx_rec_req(o, path), c.rx_paths(o, len, rand)),
+            exists|took: Seq<bool>, e: Option<(u64, SpecPlain)>| took.len() == packets.len() && #[trigger] c.dgram_in(o, packets, took, e),
         ensures
             crate::api_spec::crypto_log::hs_moved_by(o.view_spec(), c.view_spec(), packets),
     {
         reveal(Connection::dgram_frame);
+        reveal(Connection::dgram_in);
         if forall|i: int| 0 <= i < packets.len() ==> !((#[trigger] packets[i]).kind is Handshake) {
             let a = o.recv_h.received_pns();
             let b = c.recv_h.received_pns();
@@ -529,6 +535,10 @@ pub proof fn lemma_rx_burst(o: Option<SpecRecovery>, n: Option<SpecRecovery>, ol
                 };
             let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::Burst(i as nat);
             assert(evs[y] is Burst);
+        } else if req.shut && req.discarded {
+            let i = choose|i: nat| #[trigger] evs.contains(RxRecEv::DiscardInitial(i));
+            let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::DiscardInitial(i);
+            assert(evs[y] is DiscardInitial);
         } else if exists|y: int| 0 <= y < l && ((#[trigger] evs[y]) is Burst || evs[y] is DiscardInitial) {
             let y = choose|y: int| 0 <= y < l && ((#[trigger] evs[y]) is Burst || evs[y] is DiscardInitial);
             assert(evs.contains(evs[y]));
@@ -584,6 +594,7 @@ impl Connection {
             recorded: |x: (PacketKind, u64)| self.recv(x.0).received_pns().contains(x.1) && !old.recv(x.0).received_pns().contains(x.1),
             new_path: !old.has_path(path) && self.has_path(path),
             discarded: old.live(PacketKind::Initial) && !self.live(PacketKind::Initial),
+            shut: !(self.phase_spec() is Open),
             validated: |q: PathId|
                 q != old.hs_path && old.has_path(q) && !(old.paths.state_spec(q) is Validated)
                     && self.paths.state_spec(q) is Validated,
@@ -755,6 +766,7 @@ pub proof fn lemma_complete_as(e: Seq<RxRecEv>, path: PathId, packets: Seq<SpecP
         rx_rec_complete(e, path, packets, r1),
         r.new_path == r1.new_path,
         r.discarded == r1.discarded,
+        r.shut == r1.shut,
         forall|x: (PacketKind, u64)| #[trigger] (r.recorded)(x) <==> (r1.recorded)(x),
         forall|q: PathId| #[trigger] (r.validated)(q) ==> (r1.validated)(q),
     ensures
@@ -772,7 +784,9 @@ pub proof fn lemma_complete_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, path: PathId
         rx_rec_complete(e1, path, packets, r1),
         rx_rec_complete(e2, path, packets, r2),
         r.new_path == (r1.new_path || r2.new_path),
-        r.discarded ==> r1.discarded || r2.discarded,
+        r.discarded == (r1.discarded || r2.discarded),
+        r1.shut ==> r.shut,
+        r2.shut ==> r.shut,
         forall|x: (PacketKind, u64)| #[trigger] (r.recorded)(x) <==> (r1.recorded)(x) || (r2.recorded)(x),
         forall|q: PathId| #[trigger] (r.validated)(q) ==> (r1.validated)(q) || (r2.validated)(q),
     ensures
@@ -894,6 +908,7 @@ pub fn sat_cack_r1(Tracked(bud): Tracked<&mut Budget>)
                 && !r0.received_pns().contains(x.1),
             new_path: false,
             discarded: true,
+            shut: false,
             validated: |q: PathId| false,
         };
         assert((req.recorded)((PacketKind::Initial, packets[0].pn)));

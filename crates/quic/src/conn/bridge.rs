@@ -1733,6 +1733,7 @@ pub(super) proof fn lemma_bridge_rx_rec_req()
     lemma_bridge_recv();
     lemma_bridge_has_path();
     lemma_bridge_live();
+    lemma_bridge_phase_spec();
     assert forall|cn: Connection, old: Connection, path: PathId| #![trigger cn.view_spec().v_rx_rec_req(old.view_spec(), path)] #![trigger cn.rx_rec_req(old, path)] cn.view_spec().v_rx_rec_req(old.view_spec(), path) == cn.rx_rec_req(old, path) by {
         lemma_unfold_v_rx_rec_req(cn.view_spec(), old.view_spec(), path);
         assert(cn.view_spec().v_rx_rec_req(old.view_spec(), path).recorded =~= cn.rx_rec_req(old, path).recorded);

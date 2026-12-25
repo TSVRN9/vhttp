@@ -67,7 +67,7 @@ pub open spec fn sealed_under(log: Seq<TlsCall>, ps: Seq<SpecOutPacket>, v: Spec
 //# protection keys for previous encryption levels can be discarded.
 /// Each packet of `ps` is of a level whose keys `v` still has in use, as its log tells (RFC 9001 §4.9).
 pub open spec fn sealed_in_use(ps: Seq<SpecOutPacket>, v: SpecQuicServer) -> bool {
-    forall|i: int| 0 <= i < ps.len() ==> in_use(v.tls.cfg, v.tls.tp, v.log, (#[trigger] ps[i]).kind, !(v.h3s.conn.v_phase_spec() is Open))
+    forall|i: int| 0 <= i < ps.len() ==> !gone(v.tls.cfg, v.tls.tp, v.log, (#[trigger] ps[i]).kind)
 }
 
 /// The datagram `out` that `transmit` gave, if any, is the packets logged, sealed under the connection's keys: of the generation held, or
@@ -308,14 +308,8 @@ proof fn lemma_held_used(v: SpecQuicServer, ps: Seq<SpecOutPacket>)
     hide(done_at);
     reveal(taken_same);
     lemma_ran_done(v);
-    let c = v.h3s.conn;
-    assert forall|i: int| 0 <= i < ps.len() implies in_use(v.tls.cfg, v.tls.tp, v.log, (#[trigger] ps[i]).kind, !(c.v_phase_spec() is Open)) by {
+    assert forall|i: int| 0 <= i < ps.len() implies !gone(v.tls.cfg, v.tls.tp, v.log, (#[trigger] ps[i]).kind) by {
         assert(v.keys[space_idx(ps[i].kind)] is Some);
-        if ps[i].kind is Initial && c.v_phase_spec() is Open {
-            assert forall|pn: u64| !#[trigger] was_got(v.log, PacketKind::Handshake, pn) by {
-                assert(!c.v_recv(PacketKind::Handshake).received_pns().contains(pn));
-            }
-        }
     }
 }
 

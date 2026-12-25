@@ -96,18 +96,9 @@ proof fn lemma_act_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     assert forall|j: int| 0 <= j < ps.len() implies keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) is Some by {
         lemma_packet_keyed(h, cfg, l, a, at, ps, gens, j);
     }
-    assert forall|j: int| 0 <= j < ps.len() implies keys_in_use(h, cfg, l, a, (#[trigger] ps[j]).kind, ps) by {
+    assert forall|j: int| 0 <= j < ps.len() implies !discarded(h, cfg, l, a, (#[trigger] ps[j]).kind) by {
         lemma_packet_keyed(h, cfg, l, a, at, ps, gens, j);
-        lemma_kept_in_use(h, cfg, l, a, ps[j].kind, ps);
     }
-}
-
-proof fn lemma_kept_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, ps: Seq<SpecOutPacket>)
-    requires
-        !discarded(h, cfg, l, a, k),
-    ensures
-        keys_in_use(h, cfg, l, a, k, ps),
-{
 }
 
 /// A life that is `life_ok` has its datagrams sealed.
@@ -202,35 +193,16 @@ pub proof fn lemma_late_handshake_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
     assert(!dgrams_sealed(h, cfg, ls[j]));
 }
 
-/// An Initial packet with anything but a close after a Handshake packet was opened (RFC 9001 §4.9.1).
-pub proof fn lemma_late_initial_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int, x: int, y: int)
+/// An Initial packet after a Handshake packet was opened (RFC 9001 §4.9.1), whatever it carries: also a close, in answer to that packet too.
+pub proof fn lemma_late_initial_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int)
     requires
         0 <= j < ls.len(),
         0 <= i < ls[j].acts.len(),
-        ls[j].acts[i] matches Act::Sent { at, ps, .. } && 0 <= m < ps.len() && ps[m].kind is Initial && 0
-            <= x < ps.len() && 0 <= y < ps[x].frames.len() && !(ps[x].frames[y] is ConnectionClose),
+        ls[j].acts[i] matches Act::Sent { at, ps, .. } && 0 <= m < ps.len() && ps[m].kind is Initial,
         discarded(h, cfg, ls[j], ls[j].acts.take(i), PacketKind::Initial),
     ensures
         !accounts_proved(h, cfg, ls),
 {
-    assert(!dgrams_sealed(h, cfg, ls[j]));
-}
-
-/// An Initial packet, also a close, once a datagram was taken up after the one with the Handshake packet: acts `p` and `q` before it.
-pub proof fn lemma_later_initial_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int, p: int, q: int)
-    requires
-        0 <= j < ls.len(),
-        0 <= p < q < i < ls[j].acts.len(),
-        ls[j].acts[i] matches Act::Sent { at, ps, .. } && 0 <= m < ps.len() && ps[m].kind is Initial,
-        ls[j].acts[p] matches Act::Opened { p: x, .. } && x.kind is Handshake,
-        ls[j].acts[q] matches Act::Opened { seen, .. } && seen > p,
-    ensures
-        !accounts_proved(h, cfg, ls),
-{
-    let a = ls[j].acts.take(i);
-    assert(a[p] == ls[j].acts[p] && a[q] == ls[j].acts[q]);
-    assert(discarded(h, cfg, ls[j], a, PacketKind::Initial));
-    assert(!hs_last(a));
     assert(!dgrams_sealed(h, cfg, ls[j]));
 }
 
@@ -272,7 +244,6 @@ proof fn lemma_sealed_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: int, 
         gen_led(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m], l.acts[i]->Sent_gens[m]),
 {
     hide(keys_of);
-    hide(keys_in_use);
     hide(wire);
     hide(gen_led);
     if let Act::Sent { at, ps, gens } = l.acts[i] {

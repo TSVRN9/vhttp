@@ -43,6 +43,11 @@ pub open spec fn taken_crypto(ps: Seq<SpecPlain>, took: Seq<bool>, k: PacketKind
     }
 }
 
+/// `took` marks a Handshake packet: the first one processed ends the Initial space (RFC 9001 §4.9.1).
+pub open spec fn took_hs(ps: Seq<SpecPlain>, took: Seq<bool>) -> bool {
+    exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake
+}
+
 /// `n` carries the bytes `o` and then `cs` do.
 pub open spec fn carries_also(o: Seq<(nat, Seq<u8>)>, n: Seq<(nat, Seq<u8>)>, cs: Seq<(nat, Seq<u8>)>) -> bool {
     rfc_received(n) == rfc_received(o + cs)
@@ -183,6 +188,7 @@ impl Connection {
         &&& c.phase_spec() is Open ==> c.got(o, p.kind, if t { p.frames } else { Seq::empty() })
         &&& c.phase_spec() is Closing ==> t && (c.close_spec() matches Some((app, x, _)) && !app && packet_refused(o.out_log(), p, x))
         &&& c.records_only(o, t, p.kind, p.pn)
+        &&& c.live(PacketKind::Initial) == (o.live(PacketKind::Initial) && !(t && p.kind is Handshake))
     }
 
     /// The packet numbers recorded since `o` are at most `pn` of space `k`, and that only if `t`.
@@ -213,6 +219,8 @@ impl Connection {
         &&& self.odcid_spec() == o.odcid_spec() && self.client_scid_spec() == o.client_scid_spec()
         &&& forall|k: PacketKind, pn: u64| #[trigger] self.recv(k).received_pns().contains(pn) ==> o.recv(k).received_pns().contains(pn)
             || o.phase_spec() is Open && took_pn(ps, took, k, pn)
+        // The Initial space ends with the first Handshake packet processed, whatever became of the connection, and with nothing else.
+        &&& self.live(PacketKind::Initial) == (o.live(PacketKind::Initial) && !took_hs(ps, took))
     }
 
     pub(super) proof fn lemma_got_same(a: Connection, b: Connection, k: PacketKind, fs: Seq<SpecFrame>)
@@ -261,6 +269,7 @@ impl Connection {
             c.records_only(a, t, p.kind, p.pn),
             c.phase_spec() is Open ==> c.got(b, p.kind, if t { p.frames } else { Seq::empty() }),
             c.phase_spec() is Closing ==> t && (c.close_spec() matches Some((app, x, _)) && !app && packet_refused(a.out_log(), p, x)),
+            c.live(PacketKind::Initial) == (a.live(PacketKind::Initial) && !(t && p.kind is Handshake)),
         ensures
             Connection::packet_in(a, c, p, t),
     {
@@ -415,6 +424,7 @@ impl Connection {
             Connection::rx_calm(b, c),
             c.frames_kept(b),
             c.issued_g@ == b.issued_g@,
+            c.live_i == b.live_i,
             forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == b.recv(k).received_pns(),
             c.odcid_spec() == b.odcid_spec() && c.client_scid_spec() == b.client_scid_spec(),
             b.hs_path == o.hs_path,
@@ -588,6 +598,7 @@ impl Connection {
             !(o.phase_spec() is Open),
             !(c.phase_spec() is Open),
             c.rs == o.rs,
+            c.live_i == o.live_i,
             forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == o.recv(k).received_pns(),
             c.odcid_spec() == o.odcid_spec() && c.client_scid_spec() == o.client_scid_spec(),
         ensures
@@ -615,6 +626,7 @@ impl Connection {
             Connection::dgram_frame(o, b),
             Connection::n9_kept(b, c),
             c.phase_spec() is Open ==> c == b,
+            c.live_i == b.live_i,
             crate::api_spec::ld_from::ld_from(b.ld_run(), c.ld_run(), ISet::empty()),
             forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == b.recv(k).received_pns(),
             c.odcid_spec() == b.odcid_spec() && c.client_scid_spec() == b.client_scid_spec(),
@@ -726,6 +738,7 @@ impl Connection {
         requires
             !(o.phase_spec() is Open && c.phase_spec() is Closing),
             c.phase_spec() is Open ==> c.frames_same(o),
+            c.live_i == o.live_i,
             forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == o.recv(k).received_pns(),
             c.odcid_spec() == o.odcid_spec() && c.client_scid_spec() == o.client_scid_spec(),
         ensures
@@ -831,6 +844,19 @@ impl Connection {
                 assert(took2[n]);
             }
         }
+        assert(took_hs(ps, took2) == (took_hs(ps, took) || t && p.kind is Handshake)) by {
+            if took_hs(ps, took) {
+                let i = choose|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake;
+                assert(took2[i]);
+            }
+            if t && p.kind is Handshake {
+                assert(took2[n]);
+            }
+            if took_hs(ps, took2) {
+                let i = choose|i: int| 0 <= i < took2.len() && #[trigger] took2[i] && ps[i].kind is Handshake;
+                assert(i < n ==> took[i]);
+            }
+        }
         if c.phase_spec() is Closing {
             assert(took2[n] && packet_refused(o.out_log(), ps[n], (c.close_spec()->0).1));
         }
@@ -876,6 +902,12 @@ impl Connection {
                 assert(w[i] == w2[i]);
             }
             assert forall|k: PacketKind| #[trigger] taken_crypto(ps, w2, k) == taken_crypto(ps, w, k) by {}
+            assert(took_hs(ps, w2) == took_hs(ps, w)) by {
+                if took_hs(ps, w) {
+                    let i = choose|i: int| 0 <= i < w.len() && #[trigger] w[i] && ps[i].kind is Handshake;
+                    assert(w2[i]);
+                }
+            }
             assert forall|k: PacketKind, q: u64| #[trigger] took_pn(ps, w, k, q) implies took_pn(ps, w2, k, q) by {
                 let i = choose|i: int| 0 <= i < w.len() && #[trigger] w[i] && ps[i].kind == k && ps[i].pn == q;
                 assert(w2[i]);
@@ -890,6 +922,7 @@ impl Connection {
             b.dgram_took(o, path, ps, took),
             b.phase_spec() is Open,
             c.phase_spec() is Open ==> c == b,
+            c.live_i == b.live_i,
             forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == b.recv(k).received_pns(),
             c.odcid_spec() == b.odcid_spec() && c.client_scid_spec() == b.client_scid_spec(),
             c.phase_spec() is Closing ==> Connection::admits(b, h) && (c.close_spec() matches Some((app, y, _)) && !app && y == x),

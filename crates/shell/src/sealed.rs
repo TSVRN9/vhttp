@@ -22,7 +22,7 @@ use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::protect::rfc_protect_g;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_acts::{gone, in_use, key_is};
+use quictls::api_spec::qs_acts::{gone, key_is};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_kp::qs_updated;
 #[cfg(verus_keep_ghost)]
@@ -103,9 +103,6 @@ proof fn lemma_one_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     }
     lemma_keys_all(h, cfg, l, a, q.log, ps, v, gens);
     lemma_wire(h, cfg, l, a, ps, gens, v);
-    if !(q.h3s.conn.v_phase_spec() is Open) {
-        quictls::qsg::recs::lemma_rec_transmit(q, now, q2, Some(path), d);
-    }
     lemma_used_all(h, cfg, l, a, q, ps);
 }
 
@@ -117,25 +114,18 @@ proof fn lemma_used_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: Sp
         q.tls.cfg == cfg.chains,
         q.tls.tp == l.tp,
         sealed_in_use(ps, q),
-        !(q.h3s.conn.v_phase_spec() is Open) ==> forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger]
-            ps[i].frames[j] is ConnectionClose,
     ensures
-        forall|j: int| 0 <= j < ps.len() ==> keys_in_use(h, cfg, l, a, (#[trigger] ps[j]).kind, ps),
+        forall|j: int| 0 <= j < ps.len() ==> !discarded(h, cfg, l, a, (#[trigger] ps[j]).kind),
 {
     hide(quictls::api_spec::qs_acts::gone);
     hide(discarded);
-    hide(crate::master::handshake::hs_last);
-    assert forall|j: int| 0 <= j < ps.len() implies keys_in_use(h, cfg, l, a, (#[trigger] ps[j]).kind, ps) by {
+    assert(norm(raw(h, a)) == norm(q.log)) by {
+        reveal(told_by);
+    }
+    assert forall|j: int| 0 <= j < ps.len() implies !discarded(h, cfg, l, a, (#[trigger] ps[j]).kind) by {
         let k = ps[j].kind;
-        assert(in_use(q.tls.cfg, q.tls.tp, q.log, k, !(q.h3s.conn.v_phase_spec() is Open)));
-        if !gone(cfg.chains, l.tp, q.log, k) {
-            assert(norm(raw(h, a)) == norm(q.log)) by {
-                reveal(told_by);
-            }
-            crate::heard_fold::lemma_in_use(h, cfg, l, a, q.log, k);
-        } else {
-            crate::heard_fold::lemma_hs_last(h, cfg, l, a, q.log);
-        }
+        assert(!gone(q.tls.cfg, q.tls.tp, q.log, k));
+        crate::heard_fold::lemma_in_use(h, cfg, l, a, q.log, k);
     }
 }
 

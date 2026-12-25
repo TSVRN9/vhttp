@@ -424,6 +424,8 @@ impl Connection {
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_add_work(*old(self), *final(self), e, cx),
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
+            // A packet refused was not processed (RFC 9001 §4.9.1).
+            final(self).live_i == old(self).live_i,
     {
         proof {
             reveal(Connection::dgram_frame);
@@ -1200,6 +1202,7 @@ impl Connection {
             Connection::dgram_out(o, c),
             Connection::rx_steps(o, c, cx),
             cx.now == c.now,
+            exists|took: Seq<bool>, e: Option<(u64, SpecPlain)>| took.len() == cx.packets.len() && #[trigger] c.dgram_in(o, cx.packets, took, e),
         ensures
             rx_rec_steps(o.rs_view(), c.rs_view(), o.ld_run(), c.ld_run(), cx.path, cx.packets, c.now_spec(), cx.tp, c.rx_rec_req(o, cx.path), c.rx_paths(o, cx.len, cx.rand)),
             rx_burst_step(o.rs_view(), c.rs_view(), c.rx_rec_req(o, cx.path)),
@@ -2312,7 +2315,7 @@ impl Connection {
     /// A packet's refusal, from `o` to `b`, then the close it makes (`close_internal`, from `b` to `c`): what `on_gated_one_b`
     /// keeps, kept.
     #[verifier::spinoff_prover]
-    proof fn lemma_gated_shut(o: Connection, b: Connection, c: Connection, path: PathId, g: nat, e: Seq<RxRecEv>, cx: RxCx, i: int, rand: Seq<u8>)
+    pub(super) proof fn lemma_gated_shut(o: Connection, b: Connection, c: Connection, path: PathId, g: nat, e: Seq<RxRecEv>, cx: RxCx, i: int, rand: Seq<u8>)
         requires
             b.wf(),
             c.wf(),
@@ -2363,14 +2366,17 @@ impl Connection {
 
     /// `on_gated_one_b`: the packet ran (`m`) and failed, and the connection closed (`c`); split for the rlimit.
     #[verifier::spinoff_prover]
-    proof fn lemma_gated_err(o: Connection, b: Connection, m: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, cx: RxCx, i: int, p: PlainPacket, r: Result<(), u64>)
+    pub(super) proof fn lemma_gated_err(o: Connection, b: Connection, m: Connection, x: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, cx: RxCx, i: int, p: PlainPacket, r: Result<(), u64>)
         requires
             r is Err,
             cx.packets[i] == p@,
             Connection::admits(o, p@),
             b.frames_same(o),
             m.records_only(o, true, p.kind, p.pn),
-            c == (Connection { now: c.now, lc: c.lc, streams: c.streams, dead: c.dead, ..m }),
+            // `x` the connection closed, `c` once its Initial space is gone with a Handshake packet (rx_gone.rs).
+            x == (Connection { now: x.now, lc: x.lc, streams: x.streams, dead: x.dead, ..m }),
+            Connection::initial_gone(x, c, p@.kind is Handshake),
+            m.live(PacketKind::Initial) == o.live(PacketKind::Initial),
             !(c.phase_spec() is Open),
             m.phase_spec() is Open ==> c.phase_spec() is Closing && c.close_spec() == Some((false, r->Err_0, Seq::<u8>::empty())),
             !(m.phase_spec() is Open) ==> c.phase_spec() == m.phase_spec() && c.close_spec() == m.close_spec(),
@@ -2385,7 +2391,43 @@ impl Connection {
             c.took_one(o, path, len, first, p@),
             Connection::one_judged(o, c, path, len, first, p@, None),
     {
-        assert forall|j: PacketKind| #[trigger] c.recv(j) == m.recv(j) by {}
+        reveal(Connection::initial_gone);
+        reveal(Connection::moved_discard);
+        assert forall|j: PacketKind| #[trigger] c.recv(j).received_pns() == m.recv(j).received_pns() by {
+            assert(x.recv(j) == m.recv(j));
+        }
+        assert(c.records_only(o, true, p.kind, p.pn));
+        Connection::lemma_in_pre(o, b, c, p@, true);
+        Connection::lemma_one(o, c, path, len, first, p@, true);
+        Connection::lemma_one_taken(o, b, m, c, path, len, first, p, r, None);
+    }
+
+    /// `on_gated_one_b`: the packet's frames ended the connection (`m`), which then lost its Initial space to a Handshake packet (`c`).
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_gated_ended(o: Connection, b: Connection, m: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, cx: RxCx, i: int, p: PlainPacket, r: Result<(), u64>)
+        requires
+            r is Ok,
+            cx.packets[i] == p@,
+            Connection::admits(o, p@),
+            b.frames_same(o),
+            m.records_only(o, true, p.kind, p.pn),
+            Connection::initial_gone(m, c, p@.kind is Handshake),
+            m.live(PacketKind::Initial) == o.live(PacketKind::Initial),
+            !(m.phase_spec() is Open),
+            Connection::marks_one(o, c, path, len, first, p@),
+            p@.dcid == first && o.gate_spec(path, len, &p),
+            b.rxq() == o.rxq(),
+            Connection::packet_judged(b, m, p@, r),
+            crate::api_spec::ld_from::ld_from(o.ld_run(), c.ld_run(), crate::api_spec::ld_from::took_if(p@, true)),
+        ensures
+            c.took_one(o, path, len, first, p@),
+            Connection::one_judged(o, c, path, len, first, p@, None),
+            !(c.phase_spec() is Open) && !(c.phase_spec() is Closing),
+    {
+        reveal(Connection::initial_gone);
+        reveal(Connection::moved_discard);
+        assert(!(m.phase_spec() is Closing)) by { reveal(Connection::packet_judged); }
+        assert forall|j: PacketKind| #[trigger] c.recv(j).received_pns() == m.recv(j).received_pns() by {}
         assert(c.records_only(o, true, p.kind, p.pn));
         Connection::lemma_in_pre(o, b, c, p@, true);
         Connection::lemma_one(o, c, path, len, first, p@, true);
@@ -2557,39 +2599,34 @@ impl Connection {
             Connection::lemma_crypto_kept_g_refl(*old(self), 0);
             Connection::lemma_room_kept(*old(self), b2, 0, g, g);
         }
+        let hs = matches!(p.kind, PacketKind::Handshake);
         let r = self.on_packet_b(path, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
-        let ghost e1 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_packet_work(b2, *self, e, cx, i);
+        let ghost e1 = if r is Err || !(self.phase_spec() is Open) {
+            choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frames_work(b2, *self, e, cx, i, false)
+        } else {
+            choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_packet_work(b2, *self, e, cx, i)
+        };
         proof {
+            if r is Err || !(self.phase_spec() is Open) {
+                Connection::lemma_packet_frames(b2, *self, e1, cx, i, false);
+            }
             Connection::lemma_gated_ran(*old(self), b2, *self, path, g, e_add, e1, cx, i, rand@);
         }
-        if let Err(c) = r {
-            let ghost b3 = *self;
-            self.close_internal(c);
-            proof {
-                Connection::lemma_gated_shut(*old(self), b3, *self, path, g, e_add + e1, cx, i, rand@);
-                Connection::lemma_one_from(*old(self), *self, e_add + e1, cx, i);
-                Connection::lemma_gated_err(*old(self), b2, b3, *self, path, datagram_len, first, cx, i, p0, r);
-            }
+        // An error, CONNECTION_CLOSE, or a closed connection.
+        if r.is_err() || !matches!(self.lc.phase(), Phase::Open) {
+            self.end_gated_b(r, hs, Tracked(bud), Ghost(*old(self)), Ghost(b2), Ghost(p0), Ghost(path), Ghost(datagram_len), Ghost(first), Ghost(e_add), Ghost(e1), Ghost(cx), Ghost(i));
             return None;
         }
         proof {
             Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true);
             Connection::lemma_one_from(*old(self), *self, e_add + e1, cx, i);
         }
-        // CONNECTION_CLOSE, or a closed connection.
         proof {
-            let res = if self.phase_spec() is Open { Some(known) } else { None };
-            if self.phase_spec() is Open {
-                Connection::lemma_admit_took(*old(self), b2, *self, path, cx.packets[i], true);
-                Connection::lemma_gate_moved(*old(self), b2, *self, path, datagram_len, p0);
-                assert(old(self).paths.wf()) by { reveal(parts::wf_parts); }
-                Connection::lemma_gate_follows(*old(self), b2, *self, path, p0@, r);
-            }
-            Connection::lemma_one_taken(*old(self), b2, *self, *self, path, datagram_len, first, p0, r, res);
-        }
-        if !matches!(self.lc.phase(), Phase::Open) {
-            proof { Connection::lemma_one(*old(self), *self, path, datagram_len, first, cx.packets[i], true); }
-            return None;
+            Connection::lemma_admit_took(*old(self), b2, *self, path, cx.packets[i], true);
+            Connection::lemma_gate_moved(*old(self), b2, *self, path, datagram_len, p0);
+            assert(old(self).paths.wf()) by { reveal(parts::wf_parts); }
+            Connection::lemma_gate_follows(*old(self), b2, *self, path, p0@, r);
+            Connection::lemma_one_taken(*old(self), b2, *self, *self, path, datagram_len, first, p0, r, Some(known));
         }
         proof {
             self.lemma_slack_kept(b2, path);
@@ -2615,7 +2652,7 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).peer_used_kept(*old(self)),
-            final(self).crypto_kept(*old(self)),
+            final(self).crypto_kept_g(*old(self), 0) && final(self).pns_same(*old(self)) && final(self).rx_log == old(self).rx_log,
             old(bud).n() - final(bud).n() <= c_disc(),
             Connection::rs_left(*old(self), *final(self)),
             final(self).streams == old(self).streams,
@@ -2738,6 +2775,13 @@ impl Connection {
             r is Ok && final(self).phase_spec() is Open ==> Connection::recv_others(*old(self), *final(self), p.kind),
             // T4: the frames judged in order, up to the first that ends the connection (frame_stop.rs).
             Connection::packet_judged(*old(self), *final(self), p@, r),
+            // RFC 9001 §4.9.1: the Initial space goes with a Handshake packet recorded. One that failed or ended the connection leaves
+            // it to the caller (`drop_initial_b`): only its frames ran, and the record's cost is left.
+            final(self).live(PacketKind::Initial) == (old(self).live(PacketKind::Initial) && !(p.kind is Handshake && r is Ok && final(self).phase_spec() is Open)),
+            r is Err || !(final(self).phase_spec() is Open) ==> {
+                &&& exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_frames_work(*old(self), *final(self), e, cx, i, false)
+                &&& old(bud).n() + final(self).open_debt() <= final(bud).n() + p@.frames.len() + c_frames(p@.frames) + old(self).open_debt()
+            },
     {
         let ghost g = frames_crypto(p@.frames);
         let k = p.kind;
@@ -2753,6 +2797,9 @@ impl Connection {
         let ghost e1 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frames_work(*old(self), s1, e, cx, i, f is Ok);
         proof {
             Connection::lemma_packet_frames(*old(self), s1, e1, cx, i, f is Ok);
+            if f is Err || !(s1.phase_spec() is Open) {
+                Connection::lemma_frames_end(*old(self), s1, e1, cx, i, f is Ok);
+            }
             Connection::lemma_dgram_frame_keys(*old(self), s1);
             assert(s1.records_only(*old(self), true, k, pn)) by {
                 reveal(Connection::dgram_frame);
@@ -2889,6 +2936,7 @@ impl Connection {
             // T4: what the next packet is judged by (frame_stop.rs).
             packet_settles(k, old(self).rxq(), final(self).rxq()),
             Connection::recv_moved(*old(self), *final(self), k, pn, eliciting),
+            final(self).live(PacketKind::Initial) == (old(self).live(PacketKind::Initial) && !(k is Handshake)),
     {
         proof {
             reveal(parts::wf_parts);
@@ -3049,6 +3097,7 @@ impl Connection {
             // T4: what the next packet is judged by (frame_stop.rs).
             packet_settles(k, old(self).rxq(), final(self).rxq()),
             Connection::recv_moved(*old(self), *final(self), k, pn, eliciting),
+            final(self).live(PacketKind::Initial) == (old(self).live(PacketKind::Initial) && !(k is Handshake)),
     {
         proof {
             reveal(parts::wf_parts);

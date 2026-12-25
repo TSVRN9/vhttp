@@ -134,3 +134,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-24-lawful-closes-refused.md`: the master theorem refused three closes RFC 9000 allows (the handshake ID given again, our number 0 retired early, a gap filled later in the packet); found by lifting D1 (C6).
 - `2026-12-24-complete-but-not-told.md`: a close between TLS's completion and the connection's went out under Handshake keys that had to be gone; the invariant had said so only while Open, and two tests had pinned the wrong level (C12).
 - `2026-12-24-update-after-the-end.md`: a connection that was over could begin a key update on an ACK from the packet that ended it; `qs_initiate` now asks for an open connection (C12).
+- `2026-12-25-close-under-initial.md`: a Handshake packet that ended the connection left the Initial space live, and the close went out in an Initial packet too; every datagram now says exactly when that space goes (C12).

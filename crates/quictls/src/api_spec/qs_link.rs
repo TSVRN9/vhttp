@@ -69,8 +69,8 @@ pub proof fn lemma_none_push(log: Seq<TlsCall>, e: TlsCall)
 pub open spec fn taken_same(c: SpecConn, log: Seq<TlsCall>) -> bool {
     // a packet refused ended the connection
     &&& c.v_phase_spec() is Open ==> none_refused(log)
-    // Initial is live after a Handshake packet only if that one ended the connection
-    &&& c.v_live(PacketKind::Initial) ==> hs_last(log)
+    // Initial is not live once a Handshake packet was taken, whatever that one did to the connection
+    &&& c.v_live(PacketKind::Initial) ==> forall|pn: u64| !#[trigger] was_got(log, PacketKind::Handshake, pn)
     &&& c.v_odcid_spec() == odcid_of(log)
     &&& forall|k: PacketKind, pn: u64| #[trigger] c.v_recv(k).received_pns().contains(pn) ==> was_got(log, k, pn)
     &&& rx_pkts(c) == got_pkts(log)
@@ -162,9 +162,6 @@ pub proof fn lemma_link_tls(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall)
     lemma_got_push(o.log, e);
     lemma_none_push(o.log, e);
     reveal(taken_same);
-    if hs_last(o.log) {
-        lemma_hs_push(o.log, e);
-    }
     assert(odcid_of(n.log) == odcid_of(o.log)) by {
         reveal(acts_ok);
     }

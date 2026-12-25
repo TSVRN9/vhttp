@@ -174,6 +174,7 @@ mod rx_rec;
 pub use rx_rec::*;
 /// The threading of `on_datagram`'s recovery events through rx.rs (QC6-LIFT, CONN-ACK).
 mod rx_ev;
+mod rx_gone;
 mod rx_paths;
 pub use rx_paths::*;
 #[allow(unused_imports)]
@@ -742,13 +743,14 @@ impl Connection {
     }
 
     /// While open or closing, nothing that needs a level's keys began since `o`, itself open or closing: no space came back, no Handshake packet was
-    /// processed, a closing connection did not complete the handshake, and the closes sent were counted on (RFC 9001 §4.9, §6.6).
+    /// processed, so none took the Initial space, a closing connection did not complete the handshake, and the closes sent were counted on (RFC 9001 §4.9, §6.6).
     pub closed spec fn keyed_same(&self, o: Connection) -> bool {
         self.lc.phase_spec() is Open || self.lc.phase_spec() is Closing ==> {
             &&& o.lc.phase_spec() is Open || o.lc.phase_spec() is Closing && self.lc.phase_spec() is Closing
             &&& self.recv_h.received_pns() == o.recv_h.received_pns()
             &&& self.live_i ==> o.live_i
             &&& self.live_h ==> o.live_h
+            &&& self.live_h && !self.live_i ==> !o.live_i
             &&& self.lc.phase_spec() is Closing && o.lc.phase_spec() is Closing ==> (self.complete ==> o.complete) && o.closes() <= self.closes()
         }
     }
@@ -2114,11 +2116,12 @@ impl Connection {
         &&& self.spaces_kept()
     }
 
-    /// An open connection whose handshake is not complete has its Handshake space, and its Initial space until a
-    /// Handshake packet was processed (RFC 9001 §4.9.1, §4.9.2).
+    /// An open or closing connection whose handshake is not complete has its Handshake space, and, open, its Initial space until a
+    /// Handshake packet was processed (RFC 9001 §4.9.1, §4.9.2). One closing may have lost it to a Handshake packet that is not
+    /// recorded: the one that closed it (`dgram_in` says so).
     closed spec fn spaces_kept(&self) -> bool {
-        (self.lc.phase_spec() is Open || self.lc.phase_spec() is Closing) && !self.complete ==> self.live_h && (self.live_i || self.recv_h.received_pns()
-            != Set::<u64>::empty())
+        (self.lc.phase_spec() is Open || self.lc.phase_spec() is Closing) && !self.complete ==> self.live_h && (self.lc.phase_spec() is Open
+            ==> self.live_i || self.recv_h.received_pns() != Set::<u64>::empty())
     }
 
     // -------------------------------------------------------------------------

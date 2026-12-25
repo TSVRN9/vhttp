@@ -61,6 +61,8 @@ pub open spec fn keyed(v: SpecQuicServer) -> bool {
         &&& c.v_live(PacketKind::OneRtt) && installed(v.log, Level::OneRtt) ==> v.kp is Some
         &&& c.v_phase_spec() is Open && installed(v.log, Level::OneRtt) ==> v.kp is Some
         &&& c.v_recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty() ==> installed(v.log, Level::Handshake)
+        // the packet that took the Initial space, even one that ended the connection
+        &&& c.v_live(PacketKind::Handshake) && !c.v_live(PacketKind::Initial) ==> installed(v.log, Level::Handshake)
         &&& seals_in(c, v.kp)
     }
 }
@@ -114,6 +116,8 @@ pub proof fn lemma_none_kept(c: SpecConn, o: SpecConn)
     lemma_unfold_v_phase_spec(c);
     lemma_unfold_v_recv(c, PacketKind::Handshake);
     lemma_unfold_v_recv(o, PacketKind::Handshake);
+    lemma_live3(c);
+    lemma_live3(o);
 }
 
 /// `keyed` reads the log's installs alone.
@@ -190,10 +194,14 @@ pub proof fn lemma_keyed_rx(o: SpecQuicServer, n: SpecQuicServer)
     }
 }
 
-/// No Handshake packet processed from `o` to `c`, if there was none yet and `c` may send.
+/// No Handshake packet processed from `o` to `c`, if there was none yet and `c` may send: none is recorded, and none took the Initial
+/// space.
 pub open spec fn hs_none_kept(c: SpecConn, o: SpecConn) -> bool {
-    sends(c) && o.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty() ==> c.v_recv(PacketKind::Handshake).received_pns()
-        == Set::<u64>::empty()
+    sends(c) ==> {
+        &&& o.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty() ==> c.v_recv(PacketKind::Handshake).received_pns()
+            == Set::<u64>::empty()
+        &&& c.v_live(PacketKind::Handshake) && !c.v_live(PacketKind::Initial) ==> !o.v_live(PacketKind::Initial)
+    }
 }
 
 /// `wrote_ok` over a step that wrote nothing and completed no handshake.

@@ -1283,7 +1283,7 @@ impl Connection {
             Connection::packet_judged(b, m, p@, r),
             r is Err && (m.phase_spec() is Open || m.phase_spec() is Closing) ==> c.phase_spec() is Closing,
             r matches Err(e) ==> c.phase_spec() is Closing ==> c.close_spec() == Some((false, e, Seq::<u8>::empty())),
-            r is Ok ==> c == m,
+            r is Ok ==> c == m || !(m.phase_spec() is Open) && c.phase_spec() == m.phase_spec() && c.close_spec() == m.close_spec(),
             res is Some <==> r is Ok && m.phase_spec() is Open,
             res is Some ==> gate_moves(o.view_spec(), path, p@, c.view_spec()),
             res is Some ==> gate_follows(o.view_spec(), path, p@, c.view_spec()),

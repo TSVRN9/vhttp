@@ -655,6 +655,7 @@ pub proof fn lemma_unfold_v_dgram_in(this: SpecConn, o: SpecConn, ps: Seq<SpecPl
             &&& this.v_odcid_spec() == o.v_odcid_spec() && this.v_client_scid_spec() == o.v_client_scid_spec()
             &&& forall|k: PacketKind, pn: u64| #[trigger] this.v_recv(k).received_pns().contains(pn) ==> o.v_recv(k).received_pns().contains(pn)
                 || o.v_phase_spec() is Open && took_pn(ps, took, k, pn)
+            &&& this.v_live(PacketKind::Initial) == (o.v_live(PacketKind::Initial) && !took_hs(ps, took))
         }),
 {
     reveal(SpecConn::v_dgram_in);
@@ -924,6 +925,7 @@ pub proof fn lemma_unfold_v_keyed_same(this: SpecConn, o: SpecConn)
                 &&& this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
                 &&& this.live.live_i ==> o.live.live_i
                 &&& this.live.live_h ==> o.live.live_h
+                &&& this.live.live_h && !this.live.live_i ==> !o.live.live_i
                 &&& this.lc.lc.phase_spec() is Closing && o.lc.lc.phase_spec() is Closing ==> (this.live.complete ==> o.live.complete) && o.v_closes() <= this.v_closes()
             }
         }),
@@ -1569,6 +1571,7 @@ pub proof fn lemma_unfold_v_rx_rec_req(this: SpecConn, old: SpecConn, path: Path
                 recorded: |x: (PacketKind, u64)| this.v_recv(x.0).received_pns().contains(x.1) && !old.v_recv(x.0).received_pns().contains(x.1),
                 new_path: !old.v_has_path(path) && this.v_has_path(path),
                 discarded: old.v_live(PacketKind::Initial) && !this.v_live(PacketKind::Initial),
+                shut: !(this.v_phase_spec() is Open),
                 validated: |q: PathId|
                     q != old.hs.hs_path && old.v_has_path(q) && !(old.paths.paths.state_spec(q) is Validated)
                         && this.paths.paths.state_spec(q) is Validated,
