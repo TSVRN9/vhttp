@@ -4,7 +4,7 @@
 use vstd::prelude::*;
 
 use crate::closing_frame::took;
-use crate::dropped::slot_sound;
+use crate::dropped::slot_fit;
 use crate::heard::*;
 use crate::heard_fold::*;
 use crate::heard_step::slot_told;
@@ -37,7 +37,7 @@ verus! {
 /// `q` is open, `l` is its life, and its own invariants hold.
 #[verifier::opaque]
 pub open spec fn stands(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer) -> bool {
-    slot_told(h, cfg, l, q) && slot_sound(q) && q.h3s.conn.v_phase_spec() is Open
+    slot_told(h, cfg, l, q) && slot_fit(q) && q.h3s.conn.v_phase_spec() is Open
 }
 
 /// The packet at `off` of `d` opens as `p` under keys that the life has after `a` (`opens_under`), or is in error.

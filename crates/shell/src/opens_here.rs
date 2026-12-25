@@ -4,7 +4,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::dropped::slot_sound;
+use crate::dropped::slot_fit;
 use crate::heard::*;
 use crate::heard_fold::*;
 use crate::heard_step::slot_told;
@@ -154,7 +154,7 @@ pub open spec fn opens_under(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 proof fn lemma_key_ready(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, k: PacketKind, g: nat, key: SpecKeyPair)
     requires
         slot_told(h, cfg, l, q),
-        slot_sound(q),
+        slot_fit(q),
         q.h3s.conn.v_phase_spec() is Open,
         keys_of(h, cfg, l, l.acts, k, g) == Some(key),
         !discarded(h, cfg, l, l.acts, k),
@@ -169,7 +169,7 @@ proof fn lemma_key_ready(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer
     hide(keys_of);
     hide(key_is);
     assert(quictls::api::qs_inv(q) && quic::api::conn::conn_inv(q.v_conn_spec()) && keys_given(q)) by {
-        reveal(slot_sound);
+        reveal(slot_fit);
     }
     lemma_opens_ready(q);
     lemma_key_is(h, cfg, l, q, k, g, key);
@@ -194,7 +194,7 @@ proof fn lemma_there(d: Seq<u8>, off: nat)
 proof fn lemma_life_tries(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, d: Seq<u8>, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
         slot_told(h, cfg, l, q),
-        slot_sound(q),
+        slot_fit(q),
         q.h3s.conn.v_phase_spec() is Open,
         opens_under(h, cfg, l, l.acts, d, off, g, p, bad),
         p.kind is OneRtt ==> tries_here(q, d, off, g, keys_of(h, cfg, l, l.acts, p.kind, g)->0, largest_opened(l.acts, p.kind)),
@@ -221,7 +221,7 @@ proof fn lemma_life_tries(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
 pub proof fn lemma_life_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
         slot_told(h, cfg, l, q),
-        slot_sound(q),
+        slot_fit(q),
         q.h3s.conn.v_phase_spec() is Open,
         d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         drops_told(q, n, d, path, now),

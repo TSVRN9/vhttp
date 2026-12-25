@@ -236,7 +236,7 @@ pub open spec fn tries_it_here(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, l
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_met_act(q: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, l: Life, m: Life, z: Life, at: int, r: int, off: nat, p: SpecPlain, bad: bool)
+pub proof fn lemma_met_act(q: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, l: Life, m: Life, z: Life, at: int, r: int, off: nat, p: SpecPlain, bad: bool)
     requires
         met(q, n, d, path, now, off, p, bad),
         !unmet(q, n, d, path, now, off, p, bad),
@@ -264,6 +264,7 @@ proof fn lemma_packet_or(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
     let (d, from, now) = (u->Datagram_d, u->Datagram_from, u->Datagram_now);
     let (q, n) = (old.slots[c].q, new.slots[c].q);
     let path = choose|path: PathId| path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] drops_told(q, n, d, path, now);
+    crate::dropped::lemma_sound_fit(q);
     lemma_life_met(h, cfg, l, q, n, d, path, now, off, g, p, bad);
     if !unmet(q, n, d, path, now, off, p, bad) {
         lemma_met_act(q, n, d, path, now, l, m, z, old.hist.len() as int, draw_ix(old.hist), off, p, bad);

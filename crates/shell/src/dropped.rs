@@ -58,6 +58,22 @@ pub open spec fn slot_sound(q: SpecQuicServer) -> bool {
     &&& q.v_conn_spec().v_phase_spec() is Open ==> v_tls_going(q)
 }
 
+/// What `received_ok` over the lives reads of them; a connection has these between the two passes of one `receive` as well (`quictls::api_spec::qs_second`).
+#[verifier::opaque]
+pub open spec fn slot_fit(q: SpecQuicServer) -> bool {
+    qs_inv(q) && conn_inv(q.v_conn_spec()) && quictls::api_spec::qs_opens::keys_given(q)
+}
+
+pub proof fn lemma_sound_fit(q: SpecQuicServer)
+    requires
+        slot_sound(q),
+    ensures
+        slot_fit(q),
+{
+    reveal(slot_sound);
+    reveal(slot_fit);
+}
+
 /// Each slot's connection keeps its own invariants, and the backlog ring is no longer than the slot table.
 #[verifier::opaque]
 pub open spec fn slots_sound(s: SpecServer) -> bool {

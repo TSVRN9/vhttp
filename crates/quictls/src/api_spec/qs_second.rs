@@ -650,6 +650,7 @@ proof fn lemma_none_brought(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_not_app(v: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>, stop: nat)
     requires
         v.keys.len() == 3,
@@ -658,8 +659,6 @@ proof fn lemma_not_app(v: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>, 
     ensures
         forall|i: int| 0 <= i < opened_by(v, d, now).len() ==> !((#[trigger] opened_by(v, d, now)[i]).kind is OneRtt),
 {
-    hide(unprotected_at);
-    hide(keys_at);
     reveal(walked);
     reveal(walk_placed);
     reveal(placed);

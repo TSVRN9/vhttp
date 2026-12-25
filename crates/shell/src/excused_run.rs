@@ -7,7 +7,7 @@ use crate::amps::{amp_told, amps_told, lemma_amps_upto, slot_amp};
 use crate::birthplace::*;
 use crate::closing_frame::took;
 use crate::credit::*;
-use crate::dropped::{slot_sound, slots_sound};
+use crate::dropped::{lemma_sound_fit, slot_fit, slot_sound, slots_sound};
 use crate::echo_told::echoes_told;
 use crate::exact::*;
 use crate::excused::*;
@@ -52,10 +52,10 @@ verus! {
 
 /// What the slot's connection says of its peer and itself is what its life's acts say.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
+pub proof fn lemma_slot_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
     requires
         slot_told(h, cfg, l, q),
-        slot_sound(q),
+        slot_fit(q),
         opens_ready(q),
         led_ok(l, q),
         l.acts.len() > 0,
@@ -65,7 +65,7 @@ proof fn lemma_slot_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
 {
     let c = q.h3s.conn;
     assert(quic::rfc_conn::conn_tied(c)) by {
-        reveal(slot_sound);
+        reveal(slot_fit);
     }
     assert(norm(raw(h, l.acts)) == norm(q.log) && l.odcid == odcid_of(q.log)) by {
         reveal(told_by);
@@ -267,6 +267,7 @@ proof fn lemma_turn_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, s: Spec
         reveal(slot_sound);
         lemma_opens_ready(q);
     }
+    lemma_sound_fit(q);
     assert(stands(h, cfg, l, q)) by {
         reveal(stands);
     }
@@ -338,7 +339,7 @@ proof fn lemma_turned_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq
 
 /// `excused` reads of a life its first act, its ID and its parameters.
 #[verifier::spinoff_prover]
-proof fn lemma_excused_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, b: Seq<Act>, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain)
+pub proof fn lemma_excused_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, b: Seq<Act>, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain)
     requires
         excused(h, cfg, l, l.acts, b, d, from, off, p),
         l.odcid == z.odcid && l.tp == z.tp,
@@ -440,7 +441,7 @@ proof fn lemma_one_event(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// Unit `k`.
 #[verifier::spinoff_prover]
-proof fn lemma_turn_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+pub proof fn lemma_turn_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
         one_clock(h),
@@ -594,7 +595,7 @@ proof fn lemma_unit_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_datagram_answered(h, cfg, run[k], units[k], run[k + 1], c, w.ls[j], w2.ls[j], ls[j]);
 }
 
-proof fn lemma_view_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_view_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
