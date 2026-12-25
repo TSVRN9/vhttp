@@ -188,7 +188,7 @@ pub open spec fn kind_at(d: Seq<u8>, off: nat) -> PacketKind {
 
 /// What a packet opens to, or its header in error, is of its header's kind; a header in error has no frames.
 #[verifier::spinoff_prover]
-proof fn lemma_kind_at(d: Seq<u8>, off: nat, k: PacketKind, key: SpecKeyPair, lg: Option<u64>)
+pub(super) proof fn lemma_kind_at(d: Seq<u8>, off: nat, k: PacketKind, key: SpecKeyPair, lg: Option<u64>)
     ensures
         match unprotected_at(d, off, k, key, lg) {
             Ok((Some(p), _)) => p.kind == kind_at(d, off),

@@ -358,7 +358,7 @@ pub proof fn lemma_ran_done(v: SpecQuicServer)
     reveal(ran_ok);
 }
 
-proof fn lemma_not_gone(v: SpecQuicServer, k: PacketKind)
+pub(super) proof fn lemma_not_gone(v: SpecQuicServer, k: PacketKind)
     requires
         rx_ready(v),
         v.h3s.conn.v_live(k),
@@ -431,7 +431,7 @@ proof fn lemma_gen_opens_at(k: SpecKeyPhase, bit: bool, pn: u64)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_key_long(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, off: nat, k: PacketKind) -> (r: (nat, SpecKeyPair))
+pub(super) proof fn lemma_key_long(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, off: nat, k: PacketKind) -> (r: (nat, SpecKeyPair))
     requires
         rx_ready(v),
         keys_from(v, ks),
@@ -450,7 +450,7 @@ proof fn lemma_key_long(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_key_short(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, off: nat) -> (r: (nat, SpecKeyPair))
+pub(super) proof fn lemma_key_short(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, off: nat) -> (r: (nat, SpecKeyPair))
     requires
         rx_ready(v),
         keys_from(v, ks),
