@@ -7,7 +7,11 @@ use crate::master::*;
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
+use h3::conn::critical;
+#[cfg(verus_keep_ghost)]
 use h3::conn::spec_control::ctrl_preamble;
+#[cfg(verus_keep_ghost)]
+use h3::uni::kind_of_bytes;
 #[cfg(verus_keep_ghost)]
 use quic::ack::ack_contains;
 #[cfg(verus_keep_ghost)]
@@ -916,6 +920,11 @@ pub enum Duty {
     Streams(u64),
 }
 
+/// The client reset stream `id`, and its bytes may go unread (RFC 9000 §3.2).
+pub open spec fn dropped(g: Seq<Fr>, id: u64) -> bool {
+    reset_by(g, id) && (id % 4 == 2 && critical(kind_of_bytes(bytes_in(g, id))) ==> cut_short(g, id))
+}
+
 /// `d` is still to be done after `a`, if the connection does nothing more until time `until` (`None`: with no limit). `h` is the
 /// history so far.
 pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty) -> bool {
@@ -946,9 +955,10 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         ) is Some && !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)),
         // everything received is used: by TLS, by HTTP/3, by loss detection
         Duty::Tls(lv, n) => live && tls_fed(a, lv) <= n < in_order_of(crypto_chunks(g, kind_at(lv))).len() && tls(h, cfg, l, a).2 is None,
-        // (what the client reset, or we asked it to stop, may be dropped: RFC 9000 §3.2, §3.5)
-        Duty::Read(id, n) => live && id % 2 == 0 && !reset_by(g, id) && !stopped_by(frames_out(h, a), id) && h3_read(a, id).0 <= n < bytes_in(g, id).len(),
-        Duty::Fin(id) => live && id % 2 == 0 && !reset_by(g, id) && !stopped_by(frames_out(h, a), id) && ended_at(g, id, h3_read(a, id).0)
+        // (what the client reset, or we asked it to stop, may be dropped: RFC 9000 §3.2, §3.5; not so a critical stream that was whole when
+        // the reset came, whose end HTTP/3 must hear of)
+        Duty::Read(id, n) => live && id % 2 == 0 && !dropped(g, id) && !stopped_by(frames_out(h, a), id) && h3_read(a, id).0 <= n < bytes_in(g, id).len(),
+        Duty::Fin(id) => live && id % 2 == 0 && !dropped(g, id) && !stopped_by(frames_out(h, a), id) && ended_at(g, id, h3_read(a, id).0)
             && !h3_read(a, id).1,
         Duty::Settle(i) => live && 0 <= i < pkts(h, a).len() && uncounted(h, cfg, l, a, pkts(h, a)[i]),
         Duty::Persist(to, i, j) => live && persistent_seen(h, cfg, l, a, to, i, j) && !persisted(h, a, to, i, j),

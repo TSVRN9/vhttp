@@ -296,11 +296,27 @@ pub proof fn lemma_must_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         broken(h, cfg, l, a, r.0, r.1),
 {
     if !must_end(h, cfg, l, a) {
-        (true, choose|c: u64| #[trigger] app_ends(h, cfg, l, a, c))
+        let c = choose|c: u64| #[trigger] app_ends(h, cfg, l, a, c);
+        lemma_app_broken(h, cfg, l, a, c);
+        (true, c)
     } else if uni_ends(h, l, a) {
         (true, lemma_uni_broken(h, cfg, l, a))
     } else {
         lemma_end_broken(h, cfg, l, a)
+    }
+}
+
+/// An error of HTTP/3's that must end the connection.
+#[verifier::spinoff_prover]
+proof fn lemma_app_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64)
+    requires
+        app_ends(h, cfg, l, a, c),
+    ensures
+        broken(h, cfg, l, a, true, c),
+{
+    hide(rfc_h3_close);
+    if c == h3::codes::H3_CLOSED_CRITICAL_STREAM && critical_ends(h, a) {
+        crate::critic::cut::lemma_ends_closed(h, a);
     }
 }
 

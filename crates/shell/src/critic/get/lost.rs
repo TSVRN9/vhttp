@@ -30,7 +30,11 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_refused::rfc_h3_close;
 #[cfg(verus_keep_ghost)]
+use h3::conn::critical;
+#[cfg(verus_keep_ghost)]
 use h3::conn::spec_control::ctrl_preamble;
+#[cfg(verus_keep_ghost)]
+use h3::uni::kind_of_bytes;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::*;
 #[cfg(verus_keep_ghost)]
@@ -240,8 +244,16 @@ proof fn lemma_quiet_h3_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     assert forall|id: u64| #[trigger] read_bytes(h, a, id) == read_bytes(h, b, id) by {
         assert(h3_read(a, id) == h3_read(b, id));
     }
-    if critical_closed(h, a, c) {
-        assert(critical_closed(h, b, c));
+    if c == h3::codes::H3_CLOSED_CRITICAL_STREAM && critical_ends(h, a) {
+        assert(critical_ends(h, b)) by {
+            assert(frames_in(h, a) == frames_in(h, b));
+            assert(frames_out(h, a) == frames_out(h, b));
+            if exists|id: u64| id % 4 == 2 && #[trigger] cut_short(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id))) {
+                let id = choose|id: u64| id % 4 == 2 && #[trigger] cut_short(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id)));
+                assert(read_bytes(h, a, id) == read_bytes(h, b, id));
+                assert(cut_short(frames_in(h, b), id));
+            }
+        }
     } else {
         assert(h3_seen(h, l, a).req =~= h3_seen(h, l, b).req);
         assert(h3_seen(h, l, a).uni =~= h3_seen(h, l, b).uni);

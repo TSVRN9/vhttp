@@ -430,6 +430,18 @@ proof fn lemma_heeded_after(h: Seq<Ev>, a: Seq<Act>, id: u64)
     assert(frames_in(h, a) =~= frames_in(h, a.drop_last()));
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_no_app_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
+    requires
+        id % 4 == 0 && !request_ends(h, a, id),
+        forall|y: u64, d: u64| y != id ==> !#[trigger] rfc_h3_close(h3_seen(h, l, a), y, h3_read(a, y).1, d),
+        !critical_ends(h, a),
+    ensures
+        forall|d: u64| !#[trigger] app_ends(h, cfg, l, a, d),
+{
+    hide(rfc_h3_close);
+}
+
 proof fn lemma_one_in_error(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
         id % 4 == 0 && !request_ends(h, a, id),
@@ -438,9 +450,13 @@ proof fn lemma_one_in_error(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     ensures
         !must_close(h, cfg, l, a),
 {
-    assert forall|d: u64| !#[trigger] app_ends(h, cfg, l, a, d) by {
-        assert(!critical_closed(h, a, d));
+    assert(!critical_ends(h, a)) by {
+        assert(!critical_closed(h, a, h3::codes::H3_CLOSED_CRITICAL_STREAM));
+        if critical_ends(h, a) {
+            crate::critic::cut::lemma_ends_closed(h, a);
+        }
     }
+    lemma_no_app_end(h, cfg, l, a, id);
 }
 
 proof fn lemma_may_name(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, c: u64)

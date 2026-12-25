@@ -257,6 +257,31 @@ pub open spec fn critical_closed(h: Seq<Ev>, a: Seq<Act>, c: u64) -> bool {
     }
 }
 
+/// All bytes of the client's stream `id` came, to its end ("Data Recvd", RFC 9000 §3.2).
+pub open spec fn whole_in(g: Seq<Fr>, id: u64) -> bool {
+    exists|n: nat| #[trigger] ended_at(g, id, n) && n <= bytes_in(g, id).len()
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.2
+//# It is possible that all stream data has already been received when a
+//# RESET_STREAM is received (that is, in the "Data Recvd" state).
+//# Similarly, it is possible for remaining stream data to arrive after
+//# receiving a RESET_STREAM frame (the "Reset Recvd" state).  An
+//# implementation is free to manage this situation as it chooses.
+/// A RESET_STREAM closed the client's stream `id` before all its bytes were here. One that comes later may be ignored: the bytes are read to
+/// the stream's end (`Duty::Read`, `Duty::Fin`), and that end closes a critical stream (`uni_ends`).
+pub open spec fn cut_short(g: Seq<Fr>, id: u64) -> bool {
+    exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id) && !whole_in(
+        g.take(i), id)
+}
+
+/// The client closed a critical stream with a frame, and the connection must end: it cut its own short, or refuses ours, of which something
+/// was sent. (`critical_closed` has also the reset that may be ignored: a code to end it with, and no more.)
+pub open spec fn critical_ends(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    ||| exists|id: u64| id % 4 == 2 && #[trigger] cut_short(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id)))
+    ||| stopped_by(frames_in(h, a), 3) && !never_opened(frames_out(h, a), 3)
+}
+
 /// D: a violation that ends the connection, with the code it ends with; `app`: an HTTP/3 or QPACK error.
 pub open spec fn broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, app: bool, c: u64) -> bool {
     if app {
@@ -699,11 +724,11 @@ pub open spec fn request_ends(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
 }
 
 /// What the client sent HTTP/3 must end the connection, with `c`. Of what `broken` allows, an error in the bytes of a request stream only if it is
-/// in those that the server still needed.
+/// in those that the server still needed, and a critical stream's reset only if it cut the stream short.
 pub open spec fn app_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64) -> bool {
     ||| exists|id: u64| h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c) && (id % 4 == 0
         ==> request_ends(h, a, id))
-    ||| critical_closed(h, a, c)
+    ||| c == h3::codes::H3_CLOSED_CRITICAL_STREAM && critical_ends(h, a)
 }
 
 /// Something received must end the connection. (`broken` has also what the RFC says SHOULD end it: a code to end it with, and no more.)
