@@ -385,12 +385,13 @@ pub proof fn lemma_ans_uni(
     reveal(ans_ok);
 }
 
-/// What a GOAWAY promises, from the streams' invariant.
+/// What a GOAWAY promises, and that no unidirectional stream is in error, from the streams' invariant.
 pub proof fn lemma_ans_tops(v: SpecH3Server, es: Option<Streams>)
     requires
         ans_ok(v.conn, v.h3, es, Seq::empty(), v.emitted, v.heard),
     ensures
         tops_ok(v.h3, v.emitted, v.heard),
+        uni_said(v.h3, v.heard),
 {
     reveal(ans_ok);
 }

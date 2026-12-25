@@ -43,6 +43,9 @@ pub mod h3s_drain;
 pub mod h3s_drive;
 pub mod h3s_event;
 pub mod h3s_cut;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod h3s_fine;
 pub mod h3s_fed;
 pub mod h3s_g1;
 pub mod h3s_impl;

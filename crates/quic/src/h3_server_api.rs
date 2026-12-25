@@ -191,6 +191,9 @@ pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& h3_ctrl_ok(v.h3)
     &&& v.h3.v_goaways().len() <= 2
     &&& crate::h3s_tops::tops_ok(v.h3, v.emitted, v.heard)
+    // RFC 9114 §6.2, RFC 9204 §4.2: no unidirectional stream it heard is in error, or h3 is closed.
+    &&& h3::api_spec::h3_refused::h3_seen_ok(v.h3)
+    &&& crate::h3s_fed::uni_said(v.h3, v.heard)
     &&& !v.started ==> h3_fresh(v.h3)
     &&& crate::h3s_resets::resets_ok(v.conn)
     // RFC 9114 §4.1, §4.1.1: each stream we reset, we had a reason to.
@@ -1184,6 +1187,8 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
     reveal(h3s_held_at);
     let v = h3s_around(c);
     crate::h3s_tops::lemma_tops_init(v.h3, v.emitted, v.heard);
+    crate::h3s_fed::lemma_uni_init(v.h3, v.heard);
+    h3::api_spec::h3_refused::lemma_seen_fresh(v.h3);
     reveal(h3s_asked);
     lemma_sat_bytes(h3s_around(c));
     crate::h3s_rxall::lemma_rx_unread(h3s_around(c));

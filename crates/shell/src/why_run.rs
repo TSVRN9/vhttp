@@ -413,7 +413,7 @@ proof fn lemma_sent_told(old: SpecServer, slot: ConnId, now: u64, new: SpecServe
 
 /// What a transmit unit moves of its connection.
 #[verifier::spinoff_prover]
-proof fn lemma_transmit_led(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World)
+pub proof fn lemma_transmit_led(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World)
     requires
         sent_ok(old, c, now, new),
         world_ok(old, w),

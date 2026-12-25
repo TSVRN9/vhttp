@@ -693,13 +693,21 @@ pub open spec fn closes_known(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_closes(h, cfg, l, l.acts.take(n), ps))
 }
 
-/// D2, but for HTTP/3's errors (row mm-end-h3): by the acts `a` the connection must end, for a packet refused, for a frame that breaks a
-/// rule, or for what TLS or the client's transport parameters are.
+/// The bytes that HTTP/3 has read by the acts `a` of a unidirectional stream of the client's are in error: its control stream or a QPACK
+/// stream breaks a rule or ends, is the second of its type, or the stream is a push stream.
+pub open spec fn uni_ends(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
+    exists|id: u64, c: u64| id % 4 == 2 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c)
+}
+
+/// D2: by the acts `a` the connection must end, for a packet refused, for a frame that breaks a rule, for what TLS or the client's
+/// transport parameters are, or for a unidirectional stream of HTTP/3's. Not here: a request stream in error, a critical stream reset,
+/// and our control stream refused (row mm-end-h3).
 pub open spec fn must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let (_, ev, stop) = tls(h, cfg, l, a);
     ||| exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused
     ||| exists|n: int| #[trigger] act_ends(h, cfg, a, n)
     ||| stop is Some
+    ||| uni_ends(h, l, a)
     ||| left_behind(h, cfg, l, a)
     ||| peer_params(ev) matches Some(b) && match rfc_transport_params(b, true) {
         Err(_) => true,

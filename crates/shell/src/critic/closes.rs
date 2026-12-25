@@ -7,6 +7,8 @@ use vstd::prelude::*;
 
 use crate::master::*;
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::api_spec::h3_refused::rfc_h3_close;
 use quic::codes::*;
 use quic::datagram::SpecOutPacket;
 use quic::frame::SpecFrame;
@@ -227,12 +229,39 @@ pub proof fn lemma_must_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     ensures
         broken(h, cfg, l, a, r.0, r.1),
 {
-    hide(act_broken);
-    hide(act_ends);
-    let (_, ev, stop) = tls(h, cfg, l, a);
     if !must_end(h, cfg, l, a) {
         (true, choose|c: u64| #[trigger] broken(h, cfg, l, a, true, c))
-    } else if let Some(c) = stop {
+    } else if uni_ends(h, l, a) {
+        (true, lemma_uni_broken(h, cfg, l, a))
+    } else {
+        lemma_end_broken(h, cfg, l, a)
+    }
+}
+
+/// A unidirectional stream in error.
+#[verifier::spinoff_prover]
+proof fn lemma_uni_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> (c: u64)
+    requires
+        uni_ends(h, l, a),
+    ensures
+        broken(h, cfg, l, a, true, c),
+{
+    hide(rfc_h3_close);
+    let (id, c) = choose|id: u64, c: u64| id % 4 == 2 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c);
+    c
+}
+
+/// Anything else that must end the connection.
+#[verifier::spinoff_prover]
+proof fn lemma_end_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> (r: (bool, u64))
+    requires
+        must_end(h, cfg, l, a),
+        !uni_ends(h, l, a),
+    ensures
+        broken(h, cfg, l, a, r.0, r.1),
+{
+    let (_, ev, stop) = tls(h, cfg, l, a);
+    if let Some(c) = stop {
         (false, c)
     } else if exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused {
         let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused;

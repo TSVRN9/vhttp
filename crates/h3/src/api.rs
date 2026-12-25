@@ -507,6 +507,8 @@ pub trait H3Api: Sized {
             h3_inv(self.view()),
             h3_ctrl_ok(self.view()),
             h3_load_ok(self.view()),
+            // each critical stream the client opened is one, and the first of its type (RFC 9114 §6.2.1, RFC 9204 §4.2)
+            crate::api_spec::h3_refused::h3_seen_ok(self.view()),
     ;
 
     /// One bounded step of h3's teardown (ruling QSG-R3): closes h3 and drops one tracked stream.

@@ -50,13 +50,18 @@ use h3::uni::UniKind;
 verus! {
 
 /// The client's unidirectional stream `y`, on which `hd` was heard: h3's copy of the bytes of one it tracks is `hd`, and one it does
-/// not track (not begun, or ended) is no critical stream.
+/// not track (not begun, or ended) is no critical stream. Neither is in error (`rfc_uni_stream`; a push stream always is).
 pub open spec fn uni_one(h: SpecH3, hd: Seq<u8>, y: u64) -> bool {
     if h.v_uni_known(y) {
-        h.v_uni_hist(y).0 == hd
+        h.v_uni_hist(y).0 == hd && rfc_uni_stream(hd, false, h.v_uni_hist(y).1).1 is None
     } else {
-        !critical(kind_of_bytes(hd))
+        !critical(kind_of_bytes(hd)) && !uni_push(hd)
     }
+}
+
+/// The bytes `b` are a push stream's, which a client must not open.
+pub open spec fn uni_push(b: Seq<u8>) -> bool {
+    wire::varint::rfc_varint_decode(b) matches Some((_, ty)) && ty == STREAM_PUSH
 }
 
 /// `uni_one` of every one, while h3 is open.
@@ -65,9 +70,19 @@ pub open spec fn uni_said(h: SpecH3, hd: spec_fn(u64) -> Seq<u8>) -> bool {
     !h.v_closed() ==> forall|y: u64| y % 4 == 2 ==> #[trigger] uni_one(h, hd(y), y)
 }
 
+/// A push stream is in error from its type on.
+pub proof fn lemma_push_err(b: Seq<u8>, fin: bool, s: h3::uni::SeenUni)
+    requires
+        uni_push(b),
+    ensures
+        rfc_uni_stream(b, fin, s).1 is Some,
+{
+}
+
 proof fn lemma_kind_none()
     ensures
         kind_of_bytes(Seq::<u8>::empty()) is Undetermined,
+        !uni_push(Seq::empty()),
 {
     assert(wire::varint::rfc_varint_decode(Seq::<u8>::empty()) is None);
 }
@@ -153,13 +168,16 @@ pub proof fn lemma_uni_data(h0: SpecH3, h1: SpecH3, hd: spec_fn(u64) -> Seq<u8>,
                 let h = h1.v_uni_hist(id);
                 assert(v_uni_fed(h0, h1, id, data, fin, outs_view(o1)));
                 assert(h.0 =~= hd1(id));
+                let err = rfc_uni_stream(h.0, fin, h.1).1;
+                if err is Some {
+                    assert(outs_view(o1)[0] is CloseConnection);
+                    assert(false);
+                }
+                if uni_push(h.0) {
+                    lemma_push_err(h.0, fin, h.1);
+                }
                 if !h1.v_uni_known(id) && critical(kind_of_bytes(h.0)) {
-                    let err = rfc_uni_stream(h.0, fin, h.1).1;
-                    if err is None {
-                        lemma_uni_no_err(h.0, fin, h.1);
-                    } else {
-                        assert(outs_view(o1)[0] is CloseConnection);
-                    }
+                    lemma_uni_no_err(h.0, fin, h.1);
                     assert(false);
                 }
             }

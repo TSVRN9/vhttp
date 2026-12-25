@@ -132,7 +132,7 @@ proof fn lemma_bytes_even(fs: Seq<SpecFrame>, r: ReadTo, r2: ReadTo, x: u64, c: 
     lemma_seen_even(hd, hd2, x);
 }
 
-proof fn lemma_seen_even(hd: spec_fn(u64) -> Seq<u8>, hd2: spec_fn(u64) -> Seq<u8>, x: u64)
+pub proof fn lemma_seen_even(hd: spec_fn(u64) -> Seq<u8>, hd2: spec_fn(u64) -> Seq<u8>, x: u64)
     requires
         forall|y: u64| y % 2 == 0 ==> #[trigger] hd2(y) == hd(y),
     ensures
@@ -726,7 +726,7 @@ proof fn lemma_new_unsent(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// Only the client's streams are read.
 #[verifier::spinoff_prover]
-proof fn lemma_odd_unread(s: SpecServer, w: World, j: int, x: u64)
+pub proof fn lemma_odd_unread(s: SpecServer, w: World, j: int, x: u64)
     requires
         h3_told(s, w),
         x % 2 == 1,
@@ -767,7 +767,7 @@ proof fn lemma_odd_acts(h: Seq<Ev>, a: Seq<Act>, n: int, x: u64)
 
 /// The bytes read of stream `x`.
 #[verifier::spinoff_prover]
-proof fn lemma_read_same(h: Seq<Ev>, a: Seq<Act>, fs: Seq<SpecFrame>, x: u64)
+pub proof fn lemma_read_same(h: Seq<Ev>, a: Seq<Act>, fs: Seq<SpecFrame>, x: u64)
     requires
         fs == bare(frames_in(h, a)),
         read_upto((0nat, false), fs, read_by(a), x),
@@ -782,7 +782,7 @@ proof fn lemma_read_same(h: Seq<Ev>, a: Seq<Act>, fs: Seq<SpecFrame>, x: u64)
 
 /// The client's critical streams are the same ones.
 #[verifier::spinoff_prover]
-proof fn lemma_opened_same(h: Seq<Ev>, l: Life, a: Seq<Act>, hd: spec_fn(u64) -> Seq<u8>, x: u64, k: UniKind)
+pub proof fn lemma_opened_same(h: Seq<Ev>, l: Life, a: Seq<Act>, hd: spec_fn(u64) -> Seq<u8>, x: u64, k: UniKind)
     requires
         forall|y: u64| #[trigger] hd(y) == read_bytes(h, a, y),
         k != UniKind::Undetermined,
