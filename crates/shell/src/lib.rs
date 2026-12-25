@@ -50,6 +50,8 @@ pub mod requests;
 pub mod given;
 pub mod parted;
 #[cfg(verus_keep_ghost)]
+pub mod early;
+#[cfg(verus_keep_ghost)]
 pub mod rested;
 pub mod goaway;
 pub mod resets;
@@ -70,6 +72,11 @@ pub mod wake;
 pub mod wire;
 pub mod drawn;
 pub mod exact;
+pub mod h3_told;
+pub mod h3_run;
+pub mod owed;
+pub mod sourced;
+pub mod spoken;
 pub mod draws;
 pub mod recovered;
 pub mod ran;

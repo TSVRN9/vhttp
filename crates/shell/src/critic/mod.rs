@@ -40,6 +40,10 @@ pub mod paths;
 pub mod random;
 #[cfg(verus_keep_ghost)]
 pub mod rested;
+pub mod reads;
+pub mod owed;
+pub mod sourced;
+pub mod spoken;
 pub mod retry;
 pub mod retry_run;
 pub mod rtt;

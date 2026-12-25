@@ -332,69 +332,13 @@ proof fn lemma_issued_on(h: Seq<Ev>, l: Life, m: Life, x: Seq<u8>)
 // Over the run
 // =====================================================================================================================
 
-/// The datagram unit's half of `lemma_left_idle`.
-#[verifier::spinoff_prover]
-proof fn lemma_left_dgram(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int)
+proof fn lemma_stayed_idle(a: Seq<Act>, b: Seq<Act>)
     requires
-        u is Datagram,
-        world_ok(old, w),
-        0 <= j < w.ls.len(),
-        0 <= j < dgram_next(old, u, new, w).ls.len(),
-        !led(dgram_next(old, u, new, w), j),
+        crate::parted::stayed(a, b),
     ensures
-        dgram_next(old, u, new, w).ls[j] == w.ls[j],
+        acts_idle(a, b),
 {
-    let w2 = dgram_next(old, u, new, w);
-    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-    if let SpecRoute::Existing(c) = quic::api_spec::conn_api::route_spec(old.route, d) {
-        if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
-            assert(w.who.dom().contains(c));
-            assert(w2.who == w.who);
-            assert(w2.who.contains_key(c));
-            assert(w.who[c] != j);
-        }
-    }
-}
-
-/// A life no slot leads after a unit took nothing in it.
-#[verifier::spinoff_prover]
-proof fn lemma_left_idle(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int)
-    requires
-        unit_ok(old, u, new),
-        world_ok(old, w),
-        0 <= j < w.ls.len(),
-        0 <= j < acts_next(old, u, new, w).ls.len(),
-        !led(acts_next(old, u, new, w), j),
-    ensures
-        acts_idle(w.ls[j].acts, acts_next(old, u, new, w).ls[j].acts),
-{
-    reveal(acts_next);
-    let w2 = acts_next(old, u, new, w);
-    let a = w.ls[j].acts;
-    assert(a =~= a.take(a.len() as int));
-    match u {
-        Unit::Observe { e } => {
-            assert((a + seq![Act::Tick { at: old.hist.len() as int }]).take(a.len() as int) =~= a);
-        },
-        Unit::Datagram { .. } => {
-            lemma_left_dgram(old, u, new, w, j);
-        },
-        Unit::Pump { .. } => {
-            crate::fed_once::lemma_pumped(old, u, new);
-            let c = pumped(old, u, new).0;
-            assert(w.who.dom().contains(c));
-            assert(w2.who.contains_key(c) && w.who[c] != j);
-        },
-        Unit::Transmit { slot, now } => {
-            let k = new.hist.len() - old.hist.len();
-            let xs = sent_acts(old.hist.len() as int, old.slots[slot].q, new.slots[slot].q, k, crate::sealed::unit_gens(old, slot, now, new));
-            assert((a + xs).take(a.len() as int) =~= a);
-        },
-        Unit::Slot { c } => {
-            assert((a + seq![Act::Gone { at: old.hist.len() as int }]).take(a.len() as int) =~= a);
-        },
-        _ => {},
-    }
+    assert(b.take(a.len() as int) =~= a);
 }
 
 /// Every life of `ls` is `acts_rested`.
@@ -427,10 +371,8 @@ proof fn lemma_rested_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         lemma_led_step(h, cfg, run, units, k);
         assert(r2 == led_next(old, u, new, at, r));
         crate::parted::lemma_filled_in(old, u, new, at, r, j);
-        assert(!led(acts_next(old, u, new, w), j)) by {
-            reveal(led_next);
-        }
-        lemma_left_idle(old, u, new, w, j);
+        crate::parted::lemma_left_stays(old, u, new, w, j);
+        lemma_stayed_idle(w.ls[j].acts, w2.ls[j].acts);
         assert(life_grows(w.ls[j], w2.ls[j]));
         reveal(all_rested);
         lemma_rested_kept(h, w.ls[j], w2.ls[j]);

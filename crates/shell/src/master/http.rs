@@ -23,6 +23,7 @@ use h3::uni::UniKind;
 use h3::message::SpecResponse;
 #[allow(unused_imports)]
 use quic::codes::*;
+use quic::frame::SpecFrame;
 
 verus! {
 
@@ -75,6 +76,11 @@ pub open spec fn owed_reply(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: u64) -
     }
 }
 
+/// Stream `id` holds the response its request is owed after the acts `a`, whole.
+pub open spec fn holds_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
+    l.out.contains_key(id) && (owed_reply(h, cfg, a, id) matches Some(r) && response_wire(l.out[id], r))
+}
+
 /// The response to the request on stream `id` was written.
 pub open spec fn was_replied(a: Seq<Act>, id: u64) -> bool {
     exists|i: int| 0 <= i < a.len() && #[trigger] a[i] == (Act::Reply { id })
@@ -87,6 +93,15 @@ pub open spec fn answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id:
         was_replied(a, id) && (owed_reply(h, cfg, a, id) matches Some(r) && response_wire(l.out[id], r))
     } else {
         id == 3 && exists|gs: Seq<u64>| #[trigger] nonincreasing(gs) && l.out[3] == ctrl_preamble() + goaway_frames(gs)
+    }
+}
+
+/// Frame `f`, if a STREAM frame, is a piece of what its stream may hold, and ends only a request's, where the response does.
+pub open spec fn stream_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, f: SpecFrame) -> bool {
+    f matches SpecFrame::Stream { stream_id, offset, data, fin } ==> {
+        &&& answered(h, cfg, l, a, stream_id)
+        &&& is_piece(data, l.out[stream_id], offset)
+        &&& fin ==> stream_id % 4 == 0 && offset + data.len() == l.out[stream_id].len()
     }
 }
 

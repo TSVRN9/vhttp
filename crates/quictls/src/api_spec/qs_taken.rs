@@ -12,8 +12,12 @@ use super::qs_view::*;
 use quic::api_spec::conn_vocab::*;
 use crate::glue::*;
 #[cfg(verus_keep_ghost)]
-use quic::conn::{crypto_chunks, packet_refused, taken_crypto, took_pn};
+use quic::conn::{crypto_chunks, packet_refused, taken_crypto, taken_frames, took_pn};
 use quic::aead::SpecKeyPair;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_rx::conn_rx_run;
+use quic::api_spec::conn_view::SpecConn;
+use quic::frame::SpecFrame;
 use quic::datagram::SpecPlain;
 use quic::payload::PacketKind;
 use tls::config::SpecCertChain;
@@ -314,6 +318,27 @@ pub open spec fn rx_from(e: TlsCall, d: Seq<u8>) -> bool {
     ||| e matches TlsCall::Bad { d: x, .. } && x == d
 }
 
+/// The frames of the packets that the entries of `log` from the `n`th on took, in order.
+pub open spec fn got_frames(log: Seq<TlsCall>, n: int) -> Seq<SpecFrame>
+    decreases log.len(),
+{
+    if log.len() <= n || log.len() == 0 {
+        Seq::empty()
+    } else {
+        got_frames(log.drop_last(), n) + match log.last() {
+            TlsCall::Got { p, .. } => p.frames,
+            _ => Seq::empty(),
+        }
+    }
+}
+
+/// The streams of an accepted connection, now `c`, took the frames of the packets of `log`, each once and in order, and no other
+/// (`conn_rx_run`): it had none when it was accepted.
+#[verifier::opaque]
+pub open spec fn streams_took_log(c: SpecConn, log: Seq<TlsCall>) -> bool {
+    exists|c0: SpecConn| c0.streams.streams is None && #[trigger] conn_rx_run(c0, c, got_frames(log, 0))
+}
+
 /// Entry `e` is why a connection that had sent `sent` closed with `code`: a packet's frames, or the packet itself.
 pub open spec fn closes_for(sent: Seq<quic::datagram::SpecOutDatagram>, e: TlsCall, code: u64) -> bool {
     ||| e matches TlsCall::Got { p, .. } && packet_refused(sent, p, code)
@@ -326,6 +351,8 @@ pub open spec fn closes_for(sent: Seq<quic::datagram::SpecOutDatagram>, e: TlsCa
 pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> bool {
     &&& rx_ext(o.log, n.log, d)
     &&& rest_logged(o.kp, n.kp, n.h3s.conn, o.log, n.log)
+    // the streams took the frames of the packets entered, and no other
+    &&& conn_rx_run(o.h3s.conn, n.h3s.conn, got_frames(n.log, o.log.len() as int))
     &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
         && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c))
 }
@@ -355,7 +382,102 @@ pub open spec fn born_logged(n: SpecQuicServer, d: Seq<u8>) -> bool {
     &&& rx_ext(a, n.log, d)
     &&& rest_logged(None, None, c, a, n.log)
     &&& first_entry(n.log, crate::cids::initial_od(d)->Some_0)
+    &&& streams_took_log(c, n.log)
     &&& c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app && reason_in(Seq::empty(), a, n.log, x))
+}
+
+/// No entry since the `n`th is a packet taken.
+pub proof fn lemma_got_frames_none(log: Seq<TlsCall>, n: int)
+    requires
+        0 <= n,
+        forall|i: int| n <= i < log.len() ==> !(#[trigger] log[i] is Got),
+    ensures
+        got_frames(log, n) == Seq::<SpecFrame>::empty(),
+    decreases log.len(),
+{
+    if !(log.len() <= n || log.len() == 0) {
+        assert forall|i: int| n <= i < log.drop_last().len() implies !(#[trigger] log.drop_last()[i] is Got) by {
+            assert(log[i] == log.drop_last()[i]);
+        }
+        lemma_got_frames_none(log.drop_last(), n);
+        assert(log.last() == log[log.len() - 1]);
+        assert(got_frames(log, n) =~= Seq::<SpecFrame>::empty());
+    }
+}
+
+/// TLS's entries take no frame.
+pub proof fn lemma_got_frames_tls(a: Seq<TlsCall>, b: Seq<TlsCall>)
+    requires
+        no_rx(a, b),
+    ensures
+        got_frames(b, a.len() as int) == Seq::<SpecFrame>::empty(),
+{
+    reveal(no_rx);
+    assert forall|i: int| a.len() <= i < b.len() implies !(#[trigger] b[i] is Got) by {
+        assert(is_tls(b[i]));
+    }
+    lemma_got_frames_none(b, a.len() as int);
+}
+
+/// The frames since the `n`th entry are those up to `b`, then those since.
+pub proof fn lemma_got_frames_cat(b: Seq<TlsCall>, c: Seq<TlsCall>, n: int)
+    requires
+        log_ext(b, c),
+        0 <= n <= b.len(),
+    ensures
+        got_frames(c, n) == got_frames(b, n) + got_frames(c, b.len() as int),
+    decreases c.len(),
+{
+    reveal(log_ext);
+    if c.len() <= b.len() {
+        assert(c =~= b);
+        assert(got_frames(b, n) + Seq::<SpecFrame>::empty() =~= got_frames(b, n));
+    } else {
+        let d = c.drop_last();
+        assert(log_ext(b, d)) by {
+            assert(d.take(b.len() as int) =~= c.take(b.len() as int));
+        }
+        lemma_got_frames_cat(b, d, n);
+        let x = match c.last() {
+            TlsCall::Got { p, .. } => p.frames,
+            _ => Seq::empty(),
+        };
+        assert((got_frames(b, n) + got_frames(d, b.len() as int)) + x =~= got_frames(b, n) + (got_frames(d, b.len() as int) + x));
+    }
+}
+
+/// The run's entries carry the frames of the packets it took.
+pub proof fn lemma_run_frames(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+    ensures
+        got_run(cfg, tp, a, d, gn, ps, took).len() >= a.len(),
+        got_frames(got_run(cfg, tp, a, d, gn, ps, took), a.len() as int) == taken_frames(ps, took),
+    decreases took.len(),
+{
+    if took.len() > 0 {
+        let t = took.drop_last();
+        lemma_run_frames(cfg, tp, a, d, gn, ps, t);
+        let r = got_run(cfg, tp, a, d, gn, ps, t);
+        if took.last() {
+            let e = got_entry(cfg, tp, a, d, gn, ps[took.len() - 1]);
+            assert(r.push(e).drop_last() =~= r);
+            assert(e is Got && e->Got_p == ps[took.len() - 1]);
+        }
+    }
+}
+
+/// `streams_took_log` after a step whose new entries carry the frames it took.
+pub proof fn lemma_streams_took_step(o: SpecConn, c: SpecConn, a: Seq<TlsCall>, b: Seq<TlsCall>)
+    requires
+        streams_took_log(o, a),
+        log_ext(a, b),
+        conn_rx_run(o, c, got_frames(b, a.len() as int)),
+    ensures
+        streams_took_log(c, b),
+{
+    reveal(streams_took_log);
+    let c0 = choose|c0: SpecConn| c0.streams.streams is None && #[trigger] conn_rx_run(c0, o, got_frames(a, 0));
+    quic::api_spec::conn_rx::lemma_rx_run_trans(c0, o, c, got_frames(a, 0), got_frames(b, a.len() as int));
+    lemma_got_frames_cat(a, b, 0);
 }
 
 } // verus!

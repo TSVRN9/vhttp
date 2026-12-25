@@ -619,7 +619,7 @@ proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
 
 /// The glue's part of `accept`: past the pipeline's connection `c`, TLS's step and `settle` issue from the draws only.
 #[verifier::spinoff_prover]
-proof fn lemma_accept_glue(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, new: SpecQuicServer,
+pub proof fn lemma_accept_glue(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, new: SpecQuicServer,
     ev: Seq<AppEvent>) -> (res: (Seq<Option<SpecKeyPair>>, SpecConn))
     requires
         accepted_ok(d, path, now, r, tp, Some(new), ev),

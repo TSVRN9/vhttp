@@ -36,13 +36,11 @@ use tls::flight::Level;
 
 verus! {
 
-/// If the connection is still Open after a step it was before it, a started h3 stays started, and what h3 told only
-/// grew. Transitive (`lemma_told_trans`).
+/// If the connection is still Open after a step it was before it. Whatever its phase, a started h3 stays started, and what h3
+/// told only grew. Transitive (`lemma_told_trans`).
 pub open spec fn h3s_told_kept(o: SpecH3Server, n: SpecH3Server) -> bool {
-    n.conn.v_phase_spec() is Open ==> {
-        &&& o.conn.v_phase_spec() is Open
-        &&& o.started ==> n.started && h3s_h3_grew(o.h3, n.h3)
-    }
+    &&& n.conn.v_phase_spec() is Open ==> o.conn.v_phase_spec() is Open
+    &&& o.started ==> n.started && h3s_h3_grew(o.h3, n.h3)
 }
 
 pub proof fn lemma_told_trans(a: SpecH3Server, b: SpecH3Server, c: SpecH3Server)
@@ -206,6 +204,40 @@ proof fn lemma_told_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: Spe
     lemma_told_trans(old.h3s, m, new.h3s);
 }
 
+/// `pump_backlog`'s steps from `v0` (`lemma_quiet_backlog`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_told_pumped(v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer, v4: SpecQuicServer, now: u64,
+    r: SpecRand, ev: Seq<AppEvent>)
+    requires
+        h3s_told_kept(v0.h3s, v1.h3s),
+        pump_feed(v1, v2, now, r),
+        pump_refeed(v2, v3, now, r),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+    ensures
+        h3s_told_kept(v0.h3s, v4.h3s),
+{
+    assert(h3s_told_kept(v1.h3s, v2.h3s)) by {
+        reveal(pump_feed);
+    }
+    assert(h3s_told_kept(v2.h3s, v3.h3s)) by {
+        reveal(pump_refeed);
+        if !(v3 == (SpecQuicServer { stash: v3.stash, ..v2 })) {
+            let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+                pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
+            lemma_told_pipe(v2.h3s, v2.keys, v2.kp, v2.failed_lh, qs_nn(v2), d, p, now, r.refeed, s2b.h3s, s2b.kp,
+                s2b.failed_lh);
+            lemma_told_conn(s2b.h3s, s3.h3s);
+            lemma_told_aead(s3, v3, now);
+            lemma_told_trans(v2.h3s, s2b.h3s, s3.h3s);
+            lemma_told_trans(v2.h3s, s3.h3s, v3.h3s);
+        }
+    }
+    lemma_told_settle(v3, v4, Seq::empty(), ev);
+    lemma_told_trans(v0.h3s, v1.h3s, v2.h3s);
+    lemma_told_trans(v0.h3s, v2.h3s, v3.h3s);
+    lemma_told_trans(v0.h3s, v3.h3s, v4.h3s);
+}
+
 /// `pump_backlog`: only an Open connection can be Open after it.
 #[verifier::spinoff_prover]
 proof fn lemma_told_backlog(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
@@ -216,31 +248,6 @@ proof fn lemma_told_backlog(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
         h3s_told_kept(old.h3s, new.h3s),
 {
     reveal(pump_step);
-    if old.v_conn_spec().v_phase_spec() is Open {
-        let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
-            pump_mid(old, now, r, new, ev, v1, v2, v3);
-        lemma_told_conn(old.h3s, v1.h3s);
-        assert(h3s_told_kept(v1.h3s, v2.h3s)) by {
-            reveal(pump_feed);
-        }
-        assert(h3s_told_kept(v2.h3s, v3.h3s)) by {
-            reveal(pump_refeed);
-            if !(v3 == (SpecQuicServer { stash: v3.stash, ..v2 })) {
-                let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
-                    pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
-                lemma_told_pipe(v2.h3s, v2.keys, v2.kp, v2.failed_lh, qs_nn(v2), d, p, now, r.refeed, s2b.h3s, s2b.kp,
-                    s2b.failed_lh);
-                lemma_told_conn(s2b.h3s, s3.h3s);
-                lemma_told_aead(s3, v3, now);
-                lemma_told_trans(v2.h3s, s2b.h3s, s3.h3s);
-                lemma_told_trans(v2.h3s, s3.h3s, v3.h3s);
-            }
-        }
-        lemma_told_settle(v3, new, Seq::empty(), ev);
-        lemma_told_trans(old.h3s, v1.h3s, v2.h3s);
-        lemma_told_trans(old.h3s, v2.h3s, v3.h3s);
-        lemma_told_trans(old.h3s, v3.h3s, new.h3s);
-    }
 }
 
 /// Every relation of a live connection keeps `qs_told` and what h3 told (`h3s_told_kept`), and none reopens a connection.

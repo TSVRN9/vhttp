@@ -562,6 +562,8 @@ pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServe
     &&& h3s_own_kept(old.h3s, new.h3s)
     // Only `goaway` sends a GOAWAY.
     &&& new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways()
+    // In any phase, what h3 told only grows.
+    &&& crate::told::h3s_told_kept(old.h3s, new.h3s)
 }
 
 /// `QuicServer::transmit`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the

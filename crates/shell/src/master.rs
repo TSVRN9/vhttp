@@ -151,7 +151,7 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
             && refused_ok(h, cfg, l, a, at, off, gen, seen, p, code),
         Act::Tls { level, data, rand } => tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
         Act::Read { id, n, fin } => id % 2 == 0 && read_ok(h, a, id, n, fin),
-        Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && l.out.contains_key(id),
+        Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id),
         Act::Acked { k, pn } => find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, a, y) && fated(h, cfg, l, a, y)
             == Some(false),
         Act::Lost { k, pn } => lost_ok(h, cfg, l, a, k, pn),
@@ -764,6 +764,64 @@ pub open spec fn close_last(l: Life) -> bool {
         )
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-2.2
+//# Endpoints MUST be able to deliver stream data to an application as an
+//# ordered byte stream.
+/// A1: what HTTP/3 has read of each stream is the first bytes, in order, that the STREAM frames of the packets opened before carry, and
+/// an end only a FIN's. `act_ok` asks it of each read, so a life that is `life_ok` has it (`critic::reads`).
+pub open spec fn reads_heard(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Read { id, n, fin } ==> id % 2 == 0 && read_ok(
+        h, l.acts.take(i), id, n, fin))
+}
+
+/// A3: each response written is the one owed to the bytes read before, once, and every STREAM frame sent is a piece of what its stream
+/// holds (`stream_said`), its FIN at the end of that. `act_ok` asks it of each, so a life that is `life_ok` has it (`critic::owed`).
+pub open spec fn replies_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> says_owed(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
+}
+
+pub open spec fn says_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
+    match x {
+        Act::Reply { id } => id % 4 == 0 && !was_replied(a, id) && holds_owed(h, cfg, l, a, id),
+        Act::Sent { ps, .. } => forall|i: int, j: int|
+            0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> stream_said(h, cfg, l, a, #[trigger] ps[i].frames[j]),
+        _ => true,
+    }
+}
+
+/// C4: the transport parameters TLS sends are the configuration's, with this connection's IDs, the source ID the one that each long
+/// header the life sent carries. `packet_allowed` asks it of each, so a life that is `life_ok` has it (`critic::sourced`).
+pub open spec fn params_told(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int, k: int| #![trigger l.acts[i]->Sent_ps[k]]
+        0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= k < l.acts[i]->Sent_ps.len() ==> l.acts[i]->Sent_ps[k].kind is OneRtt || tp_ok(
+            h, cfg, l, l.acts[i]->Sent_ps[k].scid)
+}
+
+/// C1: every call of TLS gives it the next CRYPTO bytes of a level it had not left, as the packets taken carried them: all in order,
+/// each once (`tls_ok`). `act_ok` asks it of each, so a life that is `life_ok` has it (`critic::spoken`).
+pub open spec fn crypto_given(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> gives_tls(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
+}
+
+pub open spec fn gives_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
+    x matches Act::Tls { level, data, rand } ==> tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level)
+}
+
+/// C3: every CRYPTO frame sent is, at its offset, a piece of the messages TLS had answered with at its packet's level. `act_ok` asks
+/// it of each, so a life that is `life_ok` has it (`critic::spoken`).
+pub open spec fn crypto_said(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> speaks_tls(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
+}
+
+pub open spec fn speaks_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
+    x matches Act::Sent { ps, .. } ==> forall|k: int, j: int|
+        0 <= k < ps.len() && 0 <= j < ps[k].frames.len() ==> crypto_piece(tls(h, cfg, l, a).1, ps[k].kind, #[trigger] ps[k].frames[j])
+}
+
+pub open spec fn crypto_piece(ev: Seq<tls::flight::SpecTlsEvent>, k: PacketKind, f: SpecFrame) -> bool {
+    f matches SpecFrame::Crypto { offset, data } ==> is_piece(data, tls_messages(ev, level_of(k)), offset)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.3
 //# The key and IV for the packet are computed as described in
 //# Section 5.1.
@@ -790,7 +848,11 @@ pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 /// docs/areas/cl-lift.md).
 pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& begins_with(h, cfg)
-    &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j]) && close_last(ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j])
+        && causes_kept(h, ls[j]) && ids_numbered(h, ls[j]) && close_last(ls[j]) && reads_heard(h, ls[j])
+        && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j])
+        // the server's own configuration names no connection (`UnitsApi::lemma_wf`)
+        && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]))
     &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_sealed(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> tokens_ok(h, cfg, #[trigger] ls[j]) && ids_drawn_for(h, ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> goaways_ok(h, #[trigger] ls[j])

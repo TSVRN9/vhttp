@@ -1,8 +1,11 @@
 //! What the GOAWAYs a life sent promise its client (`master::goaways_ok`, RFC 9114 §5.2): each names a request stream past every one
-//! answered. At every view it holds of the connections there (`theorem::goaways_ok`); a life whose connection is gone wrote its last.
+//! answered or, before the operator asked for the stop, read (`early.rs`). At every view it holds of the connections there; a life whose
+//! connection is gone wrote its last.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::early::*;
 use crate::exact::*;
 #[cfg(verus_keep_ghost)]
 use crate::goaway::past_answered;
@@ -161,32 +164,17 @@ proof fn lemma_ctrl_varints(v: h3::api_spec::h3_view::SpecH3)
 /// The GOAWAYs `gs` of life `l` are past every request it answered or, before the stop, read.
 pub open spec fn past_these(h: Seq<Ev>, l: Life, gs: Seq<u64>) -> bool {
     &&& varints(gs) && l.out[3] == ctrl_preamble() + goaway_frames(gs)
-    &&& forall|i: int, id: u64| #![trigger gs[i], l.out.contains_key(id)] 0 <= i < gs.len() ==> gs[i] % 4 == 0 && (id % 4 == 0
-        && l.out.contains_key(id) ==> id < gs[i])
+    &&& forall|i: int, id: u64| 0 <= i < gs.len() ==> #[trigger] past_one(h, l, gs[i], id)
 }
 
-/// No act of `a` is a read of HTTP/3's: the lives of a run have none yet (`exact::act_of`; `cl-fed` adds them).
-pub open spec fn unread(a: Seq<Act>) -> bool {
-    forall|i: int| 0 <= i < a.len() ==> !(#[trigger] a[i] is Read)
+/// The GOAWAY `g` is past request `id`, if `l` answered it or read it before the stop.
+pub open spec fn past_one(h: Seq<Ev>, l: Life, g: u64, id: u64) -> bool {
+    g % 4 == 0 && (id % 4 == 0 && (l.out.contains_key(id) || read_before_stop(h, l.acts, id)) ==> id < g)
 }
 
 #[verifier::opaque]
 pub open spec fn parted(h: Seq<Ev>, l: Life) -> bool {
-    &&& unread(l.acts)
-    &&& l.out.contains_key(3) ==> exists|gs: Seq<u64>| #[trigger] past_these(h, l, gs)
-}
-
-proof fn lemma_unread(a: Seq<Act>, id: u64)
-    requires
-        unread(a),
-    ensures
-        h3_read(a, id) == (0nat, false),
-    decreases a.len(),
-{
-    if a.len() > 0 {
-        assert(!(a[a.len() - 1] is Read));
-        lemma_unread(a.drop_last(), id);
-    }
+    l.out.contains_key(3) ==> exists|gs: Seq<u64>| #[trigger] past_these(h, l, gs)
 }
 
 /// `goaways_ok`.
@@ -206,11 +194,7 @@ proof fn lemma_goaways_life(h: Seq<Ev>, l: Life)
             assert((p + goaway_frames(gs)).skip(p.len() as int) =~= goaway_frames(gs));
             assert((p + goaway_frames(g)).skip(p.len() as int) =~= goaway_frames(g));
             lemma_same_goaways(gs, g);
-            if read_before_stop(h, l.acts, id) {
-                let n = choose|n: int| 0 <= n <= l.acts.len() && (last_tick(#[trigger] l.acts.take(n)) matches Some(t) && !stopped(h, t))
-                    && h3_read(l.acts.take(n), id).0 > 0;
-                lemma_unread(l.acts.take(n), id);
-            }
+            assert(past_one(h, l, g[i], id));
         }
     }
 }
@@ -223,7 +207,7 @@ proof fn lemma_parted_slot(h: Seq<Ev>, s: SpecServer, c: ConnId, l: Life)
         s.slots.contains_key(c),
         past_answered(s.slots[c].q.h3s),
         l.out == out_of(s.slots[c].q),
-        unread(l.acts),
+        taken_early(h, l, s.slots[c].q),
     ensures
         parted(h, l),
 {
@@ -238,11 +222,15 @@ proof fn lemma_parted_slot(h: Seq<Ev>, s: SpecServer, c: ConnId, l: Life)
         assert(past_these(h, l, g)) by {
             reveal(h3_ctrl_ok);
             assert(v.v_emitted(3) == (v.emitted)(3));
-            assert forall|i: int, id: u64| #![trigger g[i], l.out.contains_key(id)] 0 <= i < g.len() implies g[i] % 4 == 0 && (id % 4 == 0
-                && l.out.contains_key(id) ==> id < g[i]) by {
+            assert forall|i: int, id: u64| 0 <= i < g.len() implies #[trigger] past_one(h, l, g[i], id) by {
                 if id % 4 == 0 && l.out.contains_key(id) {
                     assert(v.v_emitted(id).len() > 0);
                     assert(crate::goaway::past(v, id));
+                } else if id % 4 == 0 && read_before_stop(h, l.acts, id) {
+                    assert(took(v, id)) by {
+                        reveal(taken_early);
+                    }
+                    crate::goaway::lemma_accepted_past(v, id);
                 }
             }
         }
@@ -253,84 +241,101 @@ proof fn lemma_parted_slot(h: Seq<Ev>, s: SpecServer, c: ConnId, l: Life)
 // Over the run
 // =====================================================================================================================
 
-proof fn lemma_unread_more(l: Life, xs: Seq<Act>)
+/// `b` are the acts `a`, or the state gone after them.
+pub open spec fn stayed(a: Seq<Act>, b: Seq<Act>) -> bool {
+    b == a || exists|at: int| b == a.push(#[trigger] gone_act(at))
+}
+
+pub open spec fn gone_act(at: int) -> Act {
+    Act::Gone { at }
+}
+
+proof fn lemma_stayed_read(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
-        unread(l.acts),
-        unread(xs),
+        stayed(a, b),
+        read_before_stop(h, b, id),
     ensures
-        unread(more(l, xs).acts),
+        read_before_stop(h, a, id),
 {
-    let a = more(l, xs).acts;
-    assert forall|i: int| 0 <= i < a.len() implies !(#[trigger] a[i] is Read) by {
-        if i < l.acts.len() {
-            assert(a[i] == l.acts[i]);
+    if b != a {
+        let n = choose|n: int| 0 <= n <= b.len() && (last_tick(#[trigger] b.take(n)) matches Some(t) && !stopped(h, t)) && h3_read(b.take(n), id).0 > 0;
+        if n <= a.len() {
+            assert(a.take(n) =~= b.take(n));
         } else {
-            assert(a[i] == xs[i - l.acts.len()]);
+            assert(b.take(n).drop_last() =~= a.take(a.len() as int));
+            assert(b.take(n).last() is Gone);
+            assert(last_tick(a.take(a.len() as int)) == last_tick(b.take(n)));
         }
     }
 }
 
-proof fn lemma_unread_log(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
+/// A life no slot leads after a unit did nothing in it, but for its state being gone.
+#[verifier::spinoff_prover]
+pub proof fn lemma_left_stays(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int)
+    requires
+        unit_ok(old, u, new),
+        world_ok(old, w),
+        0 <= j < w.ls.len(),
+        0 <= j < acts_next(old, u, new, w).ls.len(),
+        !led(acts_next(old, u, new, w), j),
     ensures
-        unread(log_acts(log, n, k, at, r, m)),
-    decreases k,
+        stayed(w.ls[j].acts, acts_next(old, u, new, w).ls[j].acts),
 {
-    if !(k <= n || k <= 0) {
-        lemma_unread_log(log, n, k - 1, at, r, m);
+    let m = moved_next(old, u, new, w);
+    assert(m.who == acts_next(old, u, new, w).who && m.ls.len() == acts_next(old, u, new, w).ls.len() && acts_next(old, u, new, w).ls[j] == m.ls[j]) by {
+        reveal(acts_next);
+        assert(m.who == acts_next(old, u, new, w).who);
+        assert(led(m, j) == led(acts_next(old, u, new, w), j));
+    }
+    assert(!led(m, j));
+    reveal(moved_next);
+    match u {
+        Unit::Observe { e } => {
+            assert(m.who == w.who);
+            assert(led(m, j) == led(w, j));
+        },
+        Unit::Datagram { .. } => {
+            lemma_left_dgram(old, u, new, w, j);
+        },
+        Unit::Pump { .. } => {
+            crate::fed_once::lemma_pumped(old, u, new);
+            let c = pumped(old, u, new).0;
+            assert(w.who.dom().contains(c));
+            assert(m.who.contains_key(c) && w.who[c] != j);
+        },
+        Unit::Transmit { slot, now } => {
+            assert(w.who.dom().contains(slot));
+            assert(m.who.contains_key(slot) && w.who[slot] != j);
+        },
+        Unit::Slot { c } => {
+            if m != w && w.who[c] == j {
+                assert(m.ls[j].acts =~= w.ls[j].acts.push(gone_act(old.hist.len() as int)));
+            }
+        },
+        _ => {},
     }
 }
 
-/// The acts of a unit are no reads.
+/// The datagram unit's half of `lemma_left_stays`.
 #[verifier::spinoff_prover]
-proof fn lemma_unread_unit(old: SpecServer, u: Unit, new: SpecServer, w: World)
+proof fn lemma_left_dgram(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int)
     requires
-        forall|j: int| 0 <= j < w.ls.len() ==> unread(#[trigger] w.ls[j].acts),
+        u is Datagram,
+        world_ok(old, w),
+        0 <= j < w.ls.len(),
+        0 <= j < dgram_next(old, u, new, w).ls.len(),
+        !led(dgram_next(old, u, new, w), j),
     ensures
-        forall|j: int| 0 <= j < acts_next(old, u, new, w).ls.len() ==> unread(#[trigger] acts_next(old, u, new, w).ls[j].acts),
+        dgram_next(old, u, new, w).ls[j] == w.ls[j],
 {
-    reveal(acts_next);
-    let w2 = acts_next(old, u, new, w);
-    assert forall|j: int| 0 <= j < w2.ls.len() implies unread(#[trigger] w2.ls[j].acts) by {
-        if j < w.ls.len() {
-            let l = w.ls[j];
-            assert(unread(l.acts));
-            if w2.ls[j] != l {
-                match u {
-                    Unit::Observe { e } => {
-                        lemma_unread_more(l, seq![Act::Tick { at: old.hist.len() as int }]);
-                    },
-                    Unit::Datagram { d, .. } => {
-                        if let quic::route::SpecRoute::Existing(c) = quic::api_spec::conn_api::route_spec(old.route, d) {
-                            let (n, r) = (old.hist.len() as int, draw_ix(old.hist));
-                            let (a, b) = (old.slots[c].q.log, new.slots[c].q.log);
-                            lemma_unread_log(b, a.len() as int, b.len() as int, n, r, l.acts.len());
-                            lemma_unread_more(l, heard_more(l, a, b, n, r));
-                        }
-                    },
-                    Unit::Pump { .. } => {
-                        let c = pumped(old, u, new).0;
-                        let (n, r) = (stash_ix(old.hist, w.owner, w.who[c], old.slots[c].q), draw_ix(old.hist));
-                        let (a, b) = (old.slots[c].q.log, new.slots[c].q.log);
-                        lemma_unread_log(b, a.len() as int, b.len() as int, n, r, l.acts.len());
-                        lemma_unread_more(l, heard_more(l, a, b, n, r));
-                    },
-                    Unit::Transmit { slot, now } => {
-                        let k = new.hist.len() - old.hist.len();
-                        lemma_unread_more(
-                            l,
-                            sent_acts(old.hist.len() as int, old.slots[slot].q, new.slots[slot].q, k, crate::sealed::unit_gens(old, slot, now, new)),
-                        );
-                    },
-                    Unit::Slot { c } => {
-                        lemma_unread_more(l, seq![Act::Gone { at: old.hist.len() as int }]);
-                    },
-                    _ => {},
-                }
-            }
-        } else if let Unit::Datagram { d, .. } = u {
-            let c = new_slot(old, new);
-            let q = new.slots[c].q;
-            lemma_unread_log(q.log, 1, q.log.len() as int, old.hist.len() as int, draw_ix(old.hist), 0);
+    let w2 = dgram_next(old, u, new, w);
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    if let quic::route::SpecRoute::Existing(c) = quic::api_spec::conn_api::route_spec(old.route, d) {
+        if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
+            assert(w.who.dom().contains(c));
+            assert(w2.who == w.who);
+            assert(w2.who.contains_key(c));
+            assert(w.who[c] != j);
         }
     }
 }
@@ -343,6 +348,7 @@ proof fn lemma_out_kept(old: SpecServer, u: Unit, new: SpecServer, w: World, j: 
             == w.ls[j].out,
 {
     reveal(acts_next);
+    reveal(moved_next);
     let w2 = acts_next(old, u, new, w);
     if j >= w.ls.len() && 0 <= j < w2.ls.len() {
         let c = new_slot(old, new);
@@ -358,6 +364,7 @@ pub proof fn lemma_filled_in(old: SpecServer, u: Unit, new: SpecServer, at: (int
     ensures
         j < acts_next(old, u, new, r.0).ls.len(),
         led_next(old, u, new, at, r).0.ls[j].acts == acts_next(old, u, new, r.0).ls[j].acts,
+        led(led_next(old, u, new, at, r).0, j) == led(acts_next(old, u, new, r.0), j),
         !led(led_next(old, u, new, at, r).0, j) ==> j < r.0.ls.len() && led_next(old, u, new, at, r).0.ls[j].out == r.0.ls[j].out,
 {
     reveal(led_next);
@@ -367,6 +374,10 @@ pub proof fn lemma_filled_in(old: SpecServer, u: Unit, new: SpecServer, at: (int
     if led(m, j) {
         let c = choose|c: ConnId| #[trigger] m.who.contains_key(c) && m.who[c] == j;
         assert(f.who.contains_key(c) && f.who[c] == j);
+    }
+    if led(f, j) {
+        let c = choose|c: ConnId| #[trigger] f.who.contains_key(c) && f.who[c] == j;
+        assert(m.who.contains_key(c) && m.who[c] == j);
     }
 }
 
@@ -415,54 +426,70 @@ spec fn all_parted(h: Seq<Ev>, ls: Seq<Life>) -> bool {
     forall|j: int| 0 <= j < ls.len() ==> parted(h, #[trigger] ls[j])
 }
 
+/// One unit, on a life that a slot leads after it.
 #[verifier::spinoff_prover]
-proof fn lemma_unread_one(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, j: int)
+proof fn lemma_parted_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
-        all_parted(h, w.ls),
-        0 <= j < acts_next(old, u, new, w).ls.len(),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
     ensures
-        unread(acts_next(old, u, new, w).ls[j].acts),
+        parted(h, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]]),
 {
-    assert forall|i: int| 0 <= i < w.ls.len() implies unread(#[trigger] w.ls[i].acts) by {
-        reveal(all_parted);
-        assert(parted(h, w.ls[i]));
-        reveal(parted);
+    hide(server_ok_run);
+    let w = led_of(run, units, k).0;
+    lemma_view(h, cfg, run, units, k);
+    lemma_wrote_outs(h, cfg, run, units, k);
+    lemma_early_upto(h, cfg, run, units, k);
+    assert(taken_early(h, w.ls[w.who[c]], run[k].slots[c].q)) by {
+        reveal(all_early);
     }
-    lemma_unread_unit(old, u, new, w);
+    lemma_parted_slot(h, run[k], c, w.ls[w.who[c]]);
 }
 
-/// One unit, on one life.
+/// And on one that none leads.
 #[verifier::spinoff_prover]
-proof fn lemma_parted_unit(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int)
+proof fn lemma_parted_left(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int)
     requires
+        unit_ok(old, u, new),
+        world_ok(old, r.0),
         all_parted(h, r.0.ls),
         0 <= j < led_next(old, u, new, at, r).0.ls.len(),
-        slots_held(new),
-        slots_answered(new),
-        forall|c: ConnId| #[trigger] new.slots.contains_key(c) ==> past_answered(new.slots[c].q.h3s),
-        forall|c: ConnId| #[trigger] led_next(old, u, new, at, r).0.who.contains_key(c) ==> new.slots.contains_key(c) && led_next(
-            old,
-            u,
-            new,
-            at,
-            r,
-        ).0.ls[led_next(old, u, new, at, r).0.who[c]].out == out_of(new.slots[c].q),
+        !led(led_next(old, u, new, at, r).0, j),
     ensures
         parted(h, led_next(old, u, new, at, r).0.ls[j]),
 {
-    hide(slots_held);
-    hide(slots_answered);
-    hide(past_answered);
     let (w, w2) = (r.0, led_next(old, u, new, at, r).0);
     lemma_filled_in(old, u, new, at, r, j);
-    lemma_unread_one(h, old, u, new, w, j);
-    if led(w2, j) {
-        let c = choose|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j;
-        lemma_parted_slot(h, new, c, w2.ls[j]);
-    } else {
+    assert(parted(h, w.ls[j])) by {
         reveal(all_parted);
-        assert(parted(h, w.ls[j]));
-        lemma_parted_kept(h, w.ls[j], w2.ls[j]);
+    }
+    lemma_left_stays(old, u, new, w, j);
+    lemma_parted_kept(h, w.ls[j], w2.ls[j]);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_parted_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        all_parted(h, led_of(run, units, k).0.ls),
+        0 <= j < led_of(run, units, k + 1).0.ls.len(),
+    ensures
+        parted(h, led_of(run, units, k + 1).0.ls[j]),
+{
+    hide(server_ok_run);
+    let (r, r2) = (led_of(run, units, k), led_of(run, units, k + 1));
+    if led(r2.0, j) {
+        let c = choose|c: ConnId| #[trigger] r2.0.who.contains_key(c) && r2.0.who[c] == j;
+        lemma_parted_led(h, cfg, run, units, k + 1, c);
+    } else {
+        lemma_led_step(h, cfg, run, units, k);
+        let at = place_of(run, units, k);
+        assert(r2 == led_next(run[k], units[k], run[k + 1], at, r));
+        lemma_parted_left(h, run[k], units[k], run[k + 1], at, r, j);
     }
 }
 
@@ -470,7 +497,7 @@ proof fn lemma_parted_unit(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
 proof fn lemma_parted_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
-        run.len() == units.len() + 1,
+        run_ok(h, cfg, run, units),
         0 <= k <= units.len(),
     ensures
         all_parted(h, led_of(run, units, k).0.ls),
@@ -478,20 +505,27 @@ proof fn lemma_parted_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 {
     hide(server_ok_run);
     if k > 0 {
-        let (r, r2) = (led_of(run, units, k - 1), led_of(run, units, k));
-        let at = place_of(run, units, k - 1);
         lemma_parted_upto(h, cfg, run, units, k - 1);
-        lemma_view(h, cfg, run, units, k);
-        lemma_wrote_outs(h, cfg, run, units, k);
-        assert(r2 == led_next(run[k - 1], units[k - 1], run[k], at, r));
-        assert(all_parted(h, r2.0.ls)) by {
-            assert forall|j: int| 0 <= j < r2.0.ls.len() implies parted(h, #[trigger] r2.0.ls[j]) by {
-                lemma_parted_unit(h, run[k - 1], units[k - 1], run[k], at, r, j);
-            }
-            reveal(all_parted);
+        assert forall|j: int| 0 <= j < led_of(run, units, k).0.ls.len() implies parted(h, #[trigger] led_of(run, units, k).0.ls[j]) by {
+            lemma_parted_unit(h, cfg, run, units, k - 1, j);
         }
-    } else {
-        reveal(all_parted);
+    }
+    reveal(all_parted);
+}
+
+proof fn lemma_past_kept(h: Seq<Ev>, l: Life, m: Life, gs: Seq<u64>)
+    requires
+        past_these(h, l, gs),
+        m.out == l.out,
+        stayed(l.acts, m.acts),
+    ensures
+        past_these(h, m, gs),
+{
+    assert forall|i: int, id: u64| 0 <= i < gs.len() implies #[trigger] past_one(h, m, gs[i], id) by {
+        assert(past_one(h, l, gs[i], id));
+        if read_before_stop(h, m.acts, id) {
+            lemma_stayed_read(h, l.acts, m.acts, id);
+        }
     }
 }
 
@@ -499,13 +533,14 @@ proof fn lemma_parted_kept(h: Seq<Ev>, l: Life, m: Life)
     requires
         parted(h, l),
         m.out == l.out,
-        unread(m.acts),
+        stayed(l.acts, m.acts),
     ensures
         parted(h, m),
 {
     reveal(parted);
     if l.out.contains_key(3) {
         let gs = choose|gs: Seq<u64>| #[trigger] past_these(h, l, gs);
+        lemma_past_kept(h, l, m, gs);
         assert(past_these(h, m, gs));
     }
 }

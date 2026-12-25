@@ -679,6 +679,8 @@ pub open spec fn life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& tokens_ok(h, cfg, l) && ids_drawn_for(h, l)
     &&& goaways_ok(h, l)
     &&& crate::rested::acts_rested(h, l)
+    &&& reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l)
+    &&& crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, l)
 }
 
 #[verifier::spinoff_prover]
@@ -705,6 +707,11 @@ proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     lemma_life_given(h, cfg, l);
     crate::critic::goaway::lemma_life_goaways(h, cfg, l);
     crate::critic::rested::lemma_life_rested(h, cfg, l);
+    crate::critic::reads::lemma_life_reads(h, cfg, l);
+    crate::critic::owed::lemma_life_owed(h, cfg, l);
+    crate::critic::spoken::lemma_life_spoken(h, cfg, l);
+    crate::critic::spoken::lemma_life_given(h, cfg, l);
+    crate::critic::sourced::lemma_life_params(h, cfg, l);
     crate::critic::numbers::lemma_life_numbers(h, cfg, l);
     crate::critic::sealed::lemma_life_sealed(h, cfg, l);
     crate::critic::credit::lemma_life_credit(h, cfg, l);
