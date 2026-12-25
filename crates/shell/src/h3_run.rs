@@ -131,7 +131,7 @@ pub proof fn lemma_bare_chunks(g: Seq<Fr>, id: u64)
     }
 }
 
-proof fn lemma_bare_end(g: Seq<Fr>, id: u64, n: nat)
+pub proof fn lemma_bare_end(g: Seq<Fr>, id: u64, n: nat)
     ensures
         ended_at(g, id, n) == fin_in(bare(g), id, n),
 {

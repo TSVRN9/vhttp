@@ -44,6 +44,8 @@ use crate::conn::{B_PUMP, RAND_LEN};
 use crate::h3_server_api::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_ans::ans_ok;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::h3s_quits::quits_ok;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_resets::*;
 #[cfg(verus_keep_ghost)]
@@ -197,7 +199,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// What each request stream heard and was written on, against h3 and the transport (`crate::h3s_ans`), with the
     /// events `bt` still to feed.
     pub open spec fn ans_at(&self, bt: Seq<SpecStreamEvent>) -> bool {
-        ans_ok(self.conn.view(), self.h3.view(), self.es@, bt, self.emitted@, self.heard@)
+        &&& ans_ok(self.conn.view(), self.h3.view(), self.es@, bt, self.emitted@, self.heard@)
+        // None is left silent (`crate::h3s_quits`): h3 still owes it an answer, or our sending part was reset.
+        &&& quits_ok(self.conn.view(), self.h3.view(), self.es@, bt, self.emitted@, self.heard@, None)
     }
 
     /// `wf` with the release invariant (ruling H3W-R18a) taken at batch `bt` (the events being fed) and exemption `ex`
@@ -263,6 +267,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         crate::h3s_tx::lemma_tx_bytes(self.view(), self.es@);
         crate::h3s_rxall::lemma_rx_view(self.view(), self.es@);
         crate::h3s_ans::lemma_ans_heard(self.view(), self.es@);
+        crate::h3s_quits::lemma_quits_view(self.view(), self.es@);
         crate::h3s_ans::lemma_ans_asked(self.view(), self.es@);
     }
 
@@ -1110,12 +1115,14 @@ proof fn lemma_around_tied(c0: SpecConn, c: SpecConn, h: SpecH3, p: Seq<SpecPend
         forall|x: u64| #[trigger] hd(x) == Seq::<u8>::empty(),
     ensures
         ans_ok(c, h, h3s_es_next(c0, c, None), Seq::empty(), em, hd),
+        quits_ok(c, h, h3s_es_next(c0, c, None), Seq::empty(), em, hd, None),
         h3s_es_inv(c, h, h3s_es_next(c0, c, None)),
         h3s_rel_all(c, h, h3s_es_next(c0, c, None), p, Seq::empty(), None),
         h3s_tx_all(c, h, h3s_es_next(c0, c, None), p, em, Seq::empty(), None),
 {
     lemma_es_init(c0, h);
     crate::h3s_ans::lemma_ans_accept(c0, c, h, em, hd);
+    crate::h3s_quits::lemma_quits_accept(c0, c, h, em, hd);
     lemma_ra_accept(c0, c, h, p);
     lemma_tx_accept(c0, c, h, p, em);
 }

@@ -1995,6 +1995,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
     }
 
     fn record(&mut self, e: Ghost<Ev>) {
+        proof {
+            self.lemma_wf();
+        }
         let ghost v0 = self.v@;
         let ghost now = match e@ {
             Ev::Clock { now, .. } => now,
