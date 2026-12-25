@@ -1,12 +1,22 @@
 diff --git a/crates/quictls/src/qsg/pump.rs b/crates/quictls/src/qsg/pump.rs
-index d908ec88f..b9b8d703f 100644
+index d908ec88f..bcd00f372 100644
 --- a/crates/quictls/src/qsg/pump.rs
 +++ b/crates/quictls/src/qsg/pump.rs
-@@ -1227,6 +1227,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
-         let ghost v0 = self.view();
-         match self.pump_next(was, Tracked(b)) {
+@@ -1229,6 +1229,17 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
              None => {
-+                self.shut(0x1, now, Tracked(b));
                  proof {
                      self.s.lemma_wf();
++                    lemma_cost_floor(self.s.mem_len(), 0, 0);
++                }
++                if matches!(self.s.phase(Tracked(b)), Phase::Open) {
++                    self.shut(0x1, now, Tracked(b));
++                }
++                proof {
++                    lemma_frames_refl(v0.h3s.conn);
++                    lemma_kp_same(v0, self.view());
++                    self.s.lemma_wf();
++                    lemma_ev_fed(self.view().h3s.conn, v0.h3s.conn);
++                    lemma_held_fed(self.view().h3s.conn, v0.h3s.conn);
                      lemma_pump_idle(v0, now, qs_rand(*r));
+                     crate::api_spec::tls_broke::lemma_tls_told_on(v0, self.view());
+                 }
