@@ -466,6 +466,7 @@ fn tail_first<'a, S: QsNeeds<'a>, R: RouteApi>(
         final(q).view().v_conn_spec().v_phase_spec() is Closed ==> forall|t: u64| #[trigger] ready(final(q).view(), t),
         cids_in(old(route).view(), final(route).view(), ks),
         old(b).n() - final(b).n() <= x_q(0) + x_q(poll_bytes()) + POLL_OUT_CAP as nat * x_rt(),
+        calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_small() + m_cids() + 34 * m_route_op(),
 {
     let ghost q0 = q.view();
     let ghost t0 = route.view();
