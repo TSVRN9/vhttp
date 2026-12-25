@@ -162,6 +162,32 @@ fn frame(is: &[(u64, Instr)]) -> u64 {
     n
 }
 
+/// Argument `r` at the entry: in its register, or from the seventh on in the words above the return address, which the code may read from now on.
+fn passed(a: &mut Arena, gs: &mut Vec<x86::tv_mem::Rg>, r: usize) -> Result<usize, &'static str> {
+    if let Some(g) = ARGS.get(r) { return Ok(var(a, V_GPR + g)); }
+    let k = r - ARGS.len();
+    if k >= V_CUT - V_ARG { return Err("too many arguments on the stack"); }
+    gs.push(x86::tv_mem::Rg { arg: 0, p: 16, len: x86::tv_mem::RLen::Arg(k), w: 8, x: false });
+    Ok(var(a, V_ARG + k))
+}
+
+/// What the entry's variable `v` is at the node `h`, a call: a register, or a word that the caller put on the stack.
+pub fn entry_at(h: &x86::ef_walk::Hit, v: usize) -> Option<usize> {
+    if !(V_GPR..V_CUT).contains(&v) { return None; }
+    if v < V_ARG { return Some(h.m.g[v - V_GPR]); }
+    let (d, _) = x86::ef_match::called_from(&h.a, &h.m)?;
+    let off = d.checked_sub(8 + 8 * (v - V_ARG) as u64)?;
+    h.m.stk.iter().find(|s| s.off == off && s.n == 8).map(|s| s.t)
+}
+
+/// The variables of a callee's entry at the node `h`.
+pub fn entry_ids(a: &mut Arena, h: &x86::ef_walk::Hit) -> Vec<usize> {
+    let mut ids: Vec<usize> = (0..V_CUT).map(|k| var(a, k)).collect();
+    for v in V_GPR..V_CUT { if let Some(t) = entry_at(h, v) { ids[v] = t; } }
+    ids[V_RSP] = h.m.g[4];
+    ids
+}
+
 /// The function at `s`, and the cut at its entry.
 pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'static str> {
     let inst = s.inst.ok_or("no MIR")?;
@@ -199,7 +225,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
             let (mut v, mut o) = (vec![], 0);
             let Some(way) = travel(c, l.ty).ok_or("an argument")? else {
                 // the caller's copy of it: its address is in the register
-                let t = var(&mut a, V_GPR + *ARGS.get(r).ok_or("an argument on the stack")?);
+                let t = passed(&mut a, &mut u.g.gs, r)?;
                 r += 1;
                 used.push(t);
                 cans.push(Rd { t, n: z as u64, w: None, h: 0 });
@@ -207,7 +233,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
                 continue;
             };
             for bs in way {
-                let t = var(&mut a, V_GPR + *ARGS.get(r).ok_or("an argument on the stack")?);
+                let t = passed(&mut a, &mut u.g.gs, r)?;
                 r += 1;
                 assert!(!used.contains(&t), "two arguments in one register");
                 used.push(t);
@@ -246,7 +272,7 @@ pub fn places(h: &x86::ef_walk::Hit, u2: &Fun, c2: &Stop) -> Vec<(x86::ef_state:
     let mut v: Vec<(x86::ef_state::Spot, u64)> = vec![];
     let of = |o: usize| (0..=n).find_map(|i| st.frs[i].locs.iter().position(|l| matches!(l, LK::Priv(x) if *x == o)).map(|loc| (i, loc)));
     let below = |t: usize| x86::ef_match::past(&h.a, t, V_RSP).map(|p| 0u64.wrapping_sub(p)).filter(|p| *p > 0 && *p < 1 << 28);
-    let reg = |t: usize| match c2.a.ns[t] { Node::Var(k) if k >= V_GPR && k < V_CUT => Some(m.g[k - V_GPR]), _ => None };
+    let reg = |t: usize| match c2.a.ns[t] { Node::Var(k) => entry_at(h, k), _ => None };
     let fixed = |t: usize| x86::tv_term::known(&h.a, &h.facts, t);
     let mut todo: Vec<(usize, u64)> = vec![];
     for (l, k) in st.frs[n].locs.iter().zip(&c2.st.frs[0].locs) {
@@ -287,7 +313,7 @@ fn referent(c: &Cx, t: ctmir::mir::Ty) -> Option<u64> {
 
 /// The places of the entry `c` that the node at a call of it does not know to be readable.
 pub fn unknown(h: &x86::ef_walk::Hit, c: &Stop) -> Vec<usize> {
-    c.cans.iter().filter(|e| e.w.is_none() && !matches!(c.a.ns[e.t], Node::Var(k) if x86::ef_cans::has_can(&h.a, &h.facts, h.m.g[k - V_GPR], e.n))).map(|e| e.t).collect()
+    c.cans.iter().filter(|e| e.w.is_none() && !matches!(c.a.ns[e.t], Node::Var(k) if entry_at(h, k).is_some_and(|t| x86::ef_cans::has_can(&h.a, &h.facts, t, e.n)))).map(|e| e.t).collect()
 }
 
 /// The places that the facts say may be read, over the terms that a cut has anyway.

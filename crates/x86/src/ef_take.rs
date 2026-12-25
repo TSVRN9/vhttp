@@ -76,7 +76,7 @@ proof fn lemma_get_same(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, pl: Pl)
 }
 
 /// The result is one, if the number is settled or none is needed.
-proof fn lemma_one(w: Side, ch1: Ch, mem: Mem, pl: Pl) -> (o: Result<EV, Er>)
+pub proof fn lemma_one(w: Side, ch1: Ch, mem: Mem, pl: Pl) -> (o: Result<EV, Er>)
     requires
         (szal(w.m, pl.ty) matches Some((n, al)) ==> n == 0 || target(mem, pl.p, n) is None) || forall|e: EEnv, u: EEnv| #![trigger under(w, e, ch1), under(w, u, ch1)]
             under(w, e, ch1) && under(w, u, ch1) ==> (e.num->Some_0)(mem, pl.p) == (u.num->Some_0)(mem, pl.p),
@@ -167,7 +167,7 @@ proof fn thm_take_at(w: Side, n0: Seq<Node>, a1: Arena, a0: Arena, f0: Seq<Fact>
 }
 
 /// A read stops as undefined or as `Unsup`.
-proof fn lemma_no_other(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, r: Er)
+pub proof fn lemma_no_other(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, r: Er)
     requires get(m, e, mem, pl) == Err::<EV, Er>(r), !(r is Unsup),
     ensures r is Ub,
 {

@@ -1,5 +1,5 @@
 //! `tv_step`'s reads of the image's constants (`tv_rom`): the address is the load base plus a constant once the path's facts are
-//! put in, so an entry of a jump table is known on each arm; and the indirect JMP to an address known that way.
+//! put in, so an entry of a jump table is known on each arm; of the argument words above the return address; and the indirect JMP to an address known that way.
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
 use crate::grp_ctl::*;
@@ -121,9 +121,100 @@ proof fn lemma_sym_rom(gs: Seq<Rg>, fs: Seq<Fact>, a0: Arena, a1: Arena, a2: Are
     }
 }
 
+/// The argument word at `rsp0 + c`.
+fn find_arg(gs: &Vec<Rg>, c: u64) -> (r: Option<usize>)
+    ensures r matches Some(k) ==> k < V_CUT - V_ARG && c == 8 + 8 * k && exists|j: int| 0 <= j < gs@.len() && (#[trigger] gs@[j]).len == RLen::Arg(k),
+{
+    let mut j: usize = 0;
+    while j < gs.len()
+        decreases gs@.len() - j,
+    {
+        if let RLen::Arg(k) = gs[j].len {
+            if k < V_CUT - V_ARG && c == 8 + 8 * k as u64 { proof { assert(gs@[j as int].len == RLen::Arg(k)); } return Some(k); }
+        }
+        j += 1;
+    }
+    None
+}
+
+/// Nothing in the call writes an argument word.
+proof fn lemma_arg_read(q: Rho, lay: Layout, s0: MState, s: MState, j: int, k: usize, n: u8)
+    requires
+        pin(q, lay, s0), 0 <= j < q.gs.len(), q.gs[j].len == RLen::Arg(k), k < V_CUT - V_ARG, crate::ef_bare::no_x(q.gs), mem_rel(lay, s0, s), same_off(q.gs, q.may, lay, s0, s.mem), n_ok(n),
+    ensures ({
+        let ad = wrap(lay.rsp + (8 + 8 * k));
+        mapped(s, ad, n as nat) && le_bytes(s.mem, ad, n as nat) == q.vars[V_ARG + k] as nat % bmod(n)
+    }),
+{
+    assert(rg_ok(q.gs[j], lay, s0));
+    assert(arg_ok(k as int, lay, s0));
+    assert(q.vars[V_ARG + k] == lay.args[k as int]);
+    let ad = wrap(lay.rsp + (8 + 8 * k));
+    assert(ad == lay.rsp + 8 + 8 * k);
+    crate::ef_bare::lemma_no_x(q.gs, s0);
+    assert forall|i: int| 0 <= i < 8 implies s.mem.dom().contains(#[trigger] wrap(ad + i)) && s.mem[wrap(ad + i)] == s0.mem[wrap(ad + i)] by {
+        let a = (ad + i) as u64;
+        assert(wrap(ad + i) == a);
+        assert(s0.mem.dom().contains(a));
+        assert(!own(lay, a) && !xset(q.gs, s0, a));
+        if q.may.contains((a, true)) { assert(!(lay.rsp <= a < crate::abi::high(lay))); }
+    }
+    crate::mem_run::lemma_le_same(s.mem, s0.mem, ad, 8);
+    lemma_le_low(s.mem, ad, n as nat, 8);
+    lemma_pows();
+}
+
+/// A read of `n` bytes at `ad`, if an argument word begins there.
+#[verifier::spinoff_prover]
+fn sym_arg(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) -> (r: Option<usize>)
+    requires old(a).wf(), old(a).has(ad), facts_in(old(a).ns@, fs@), n_ok(n),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some(t) ==> final(a).has(t) && reads_as(gs@, fs@, old(a).ns@, ad, n, final(a).ns@, t),
+{
+    let ghost a0 = *a;
+    let u = simp(a, fs, ad, 32);
+    let ghost a1 = *a;
+    let c = resolve(a, u)?;
+    let k = find_arg(gs, c)?;
+    if !crate::ef_bare::no_x_x(gs) { return None; }
+    let b = intern(a, Node::Var(V_ARG + k));
+    let ghost a2 = *a;
+    let t = low(a, n, b);
+    proof {
+        lemma_ext_trans(a0, a1, a2);
+        lemma_ext_trans(a0, a2, *a);
+        let j = choose|j: int| 0 <= j < gs@.len() && (#[trigger] gs@[j]).len == RLen::Arg(k);
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #![trigger pin(q, lay, s0), mem_rel(lay, s0, s)]
+            pin(q, lay, s0) && q.gs == gs@ && facts_ok(a0.ns@, q, fs@) && mem_rel(lay, s0, s) && same_off(q.gs, q.may, lay, s0, s.mem)
+            implies mapped(s, val(a0.ns@, q, ad), n as nat) && le_bytes(s.mem, val(a0.ns@, q, ad), n as nat) == val(a.ns@, q, t) by {
+            lemma_arg_read(q, lay, s0, s, j, k, n);
+            assert(val(a1.ns@, q, u) == val(a0.ns@, q, ad));
+            assert(val(a1.ns@, q, u) == wrap(q.vars[3] + c));
+            assert(val(a2.ns@, q, b) == q.vars[V_ARG + k]);
+            assert(val(a.ns@, q, t) == val(a2.ns@, q, b) as nat % bmod(n));
+        }
+    }
+    Some(t)
+}
+
+/// A read of `n` bytes at `ad`, if they are a word of the image or an argument's.
+pub fn sym_rom(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) -> (r: Option<usize>)
+    requires old(a).wf(), old(a).has(ad), facts_in(old(a).ns@, fs@), n_ok(n),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some(t) ==> final(a).has(t) && reads_as(gs@, fs@, old(a).ns@, ad, n, final(a).ns@, t),
+{
+    let n0 = a.ns.len();
+    let ghost a0 = *a;
+    if let Some(t) = sym_word(a, gs, fs, ad, n) { return Some(t); }
+    crate::tv_case::back_to(a, n0, Ghost(a0));
+    sym_arg(a, gs, fs, ad, n)
+}
+
 /// A read of `n` bytes at `ad`, if they are a word of the image.
 #[verifier::spinoff_prover]
-pub fn sym_rom(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) -> (r: Option<usize>)
+fn sym_word(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) -> (r: Option<usize>)
     requires old(a).wf(), old(a).has(ad), facts_in(old(a).ns@, fs@), n_ok(n),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),

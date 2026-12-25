@@ -6,7 +6,7 @@ use crate::abi::Layout;
 use crate::elf::loaded;
 use crate::elf::Image;
 #[cfg(verus_keep_ghost)]
-use crate::state::le_bytes;
+use crate::state::{le_bytes, wrap};
 #[cfg(verus_keep_ghost)]
 use crate::state::MState;
 #[allow(unused_imports)]
@@ -14,7 +14,7 @@ use crate::tv_mem::*;
 #[cfg(verus_keep_ghost)]
 use crate::tv_rom::all_rom;
 #[cfg(verus_keep_ghost)]
-use crate::tv_sym::{n_ok, pin};
+use crate::tv_sym::{n_ok, own, pin};
 use crate::tv_term::*;
 use vstd::prelude::*;
 
@@ -136,44 +136,131 @@ pub fn no_x_x(gs: &Vec<Rg>) -> (r: bool)
 
 // ---- the words of the image ----
 
+/// How many argument words the regions speak of: those up to the last one named.
+pub open spec fn argc(gs: Seq<Rg>) -> nat
+    decreases gs.len(),
+{
+    if gs.len() == 0 { 0 } else {
+        let n = argc(gs.drop_last());
+        match gs.last().len { RLen::Arg(k) => if k + 1 > n { k as nat + 1 } else { n }, _ => n }
+    }
+}
+
+pub proof fn lemma_argc(gs: Seq<Rg>)
+    ensures forall|j: int| 0 <= j < gs.len() ==> ((#[trigger] gs[j]).len matches RLen::Arg(k) ==> k < argc(gs)),
+    decreases gs.len(),
+{
+    if gs.len() > 0 {
+        lemma_argc(gs.drop_last());
+        assert forall|j: int| 0 <= j < gs.len() implies ((#[trigger] gs[j]).len matches RLen::Arg(k) ==> k < argc(gs)) by { if j < gs.len() - 1 { assert(gs.drop_last()[j] == gs[j]); } }
+    }
+}
+
+pub fn argc_x(gs: &Vec<Rg>) -> (n: usize)
+    ensures n < usize::MAX ==> n == argc(gs@),
+{
+    let (mut n, mut k): (usize, usize) = (0, 0);
+    while k < gs.len()
+        invariant k <= gs@.len(), n < usize::MAX, n == argc(gs@.take(k as int)),
+        decreases gs@.len() - k,
+    {
+        proof { assert(gs@.take(k + 1).drop_last() =~= gs@.take(k as int)); }
+        if let RLen::Arg(i) = gs[k].len {
+            if i >= usize::MAX - 1 { return usize::MAX; }
+            if i + 1 > n { n = i + 1; }
+        }
+        k += 1;
+    }
+    proof { assert(gs@.take(k as int) =~= gs@); }
+    n
+}
+
+/// An argument word as the lists have it.
+pub open spec fn arg_rg(g: Rg) -> bool { g.len is Arg && g.p == 16 && !g.x && g.w == 8 }
+
+/// Each region is a word of the image or an argument word.
+pub open spec fn all_fixed(img: Image, gs: Seq<Rg>) -> bool { forall|k: int| 0 <= k < gs.len() ==> arg_rg(#[trigger] gs[k]) || all_rom(img, seq![gs[k]], 0) }
+
+/// The argument words are where the caller put them.
+pub open spec fn args_in(lay: Layout, s: MState) -> bool { forall|k: int| 0 <= k < lay.args.len() ==> #[trigger] arg_ok(k, lay, s) }
+
+/// They are of the memory alone.
+pub proof fn lemma_args_mem(lay: Layout, s: MState, s2: MState)
+    requires args_in(lay, s), s2.mem == s.mem,
+    ensures args_in(lay, s2),
+{
+    assert forall|k: int| 0 <= k < lay.args.len() implies #[trigger] arg_ok(k, lay, s2) by { assert(arg_ok(k, lay, s)); }
+}
+
+/// A piece leaves them there: it writes to its own frame below them and to what `may` lets it.
+pub proof fn lemma_args_kept(q: Rho, lay: Layout, s0: MState, s: MState)
+    requires args_in(lay, s0), no_x(q.gs), same_off(q.gs, q.may, lay, s0, s.mem), may_ok(q.may, lay, s0), s.mem.dom() == s0.mem.dom(),
+    ensures args_in(lay, s),
+{
+    lemma_no_x(q.gs, s0);
+    assert forall|k: int| 0 <= k < lay.args.len() implies #[trigger] arg_ok(k, lay, s) by {
+        assert(arg_ok(k, lay, s0));
+        let ad = (lay.rsp + 8 + 8 * k) as u64;
+        assert forall|i: int| 0 <= i < 8 implies s.mem[#[trigger] wrap(ad + i)] == s0.mem[wrap(ad + i)] by {
+            let a = (ad + i) as u64;
+            assert(wrap(ad + i) == a);
+            assert(s0.mem.dom().contains(a));
+            assert(!own(lay, a) && !xset(q.gs, s0, a));
+            if q.may.contains((a, true)) { assert(!(lay.rsp <= a < crate::abi::high(lay))); }
+        }
+        crate::mem_run::lemma_le_same(s.mem, s0.mem, ad, 8);
+    }
+}
+
 pub proof fn lemma_words(img: Image, gs: Seq<Rg>, lay: Layout, s: MState)
-    requires all_rom(img, gs, 0), loaded(img, lay.base, s),
+    requires all_fixed(img, gs), loaded(img, lay.base, s), args_in(lay, s), lay.args.len() == argc(gs),
     ensures rgs_ok(gs, lay, s), no_x(gs),
 {
     hide(crate::tv_rom::rom_at);
     hide(loaded);
     reveal(no_x);
-    assert(gs.take(0) =~= seq![]);
-    crate::tv_rom::lemma_roms(img, seq![], gs, lay, s);
+    lemma_argc(gs);
+    assert forall|k: int| 0 <= k < gs.len() implies rg_ok(#[trigger] gs[k], lay, s) && !gs[k].x by {
+        if arg_rg(gs[k]) { assert(arg_ok(gs[k].len->Arg_0 as int, lay, s)); } else {
+            let one = seq![gs[k]];
+            assert(one.take(0) =~= seq![]);
+            crate::tv_rom::lemma_roms(img, seq![], one, lay, s);
+            assert(one[0] == gs[k]);
+            assert(rg_ok(one[0], lay, s));
+        }
+    }
 }
 
 /// The list is words of the image, as it says.
 pub fn words_x(img: &Image, gs: &Vec<Rg>) -> (r: bool)
     requires crate::tv_rom::segs_apart(*img),
-    ensures r ==> all_rom(*img, gs@, 0),
+    ensures r ==> all_fixed(*img, gs@),
 {
     hide(crate::tv_rom::rom_at);
     hide(crate::tv_rom::segs_apart);
     let mut k: usize = 0;
     while k < gs.len()
-        invariant k <= gs@.len(), crate::tv_rom::segs_apart(*img), all_rom(*img, gs@.take(k as int), 0),
+        invariant k <= gs@.len(), crate::tv_rom::segs_apart(*img), forall|j: int| 0 <= j < k ==> arg_rg(#[trigger] gs@[j]) || all_rom(*img, seq![gs@[j]], 0),
         decreases gs@.len() - k,
     {
         let g = &gs[k];
+        if let RLen::Arg(_) = g.len {
+            if g.p != 16 || g.x || g.w != 8 { return false; }
+            k += 1;
+            continue;
+        }
         let at = match g.len { RLen::Rom { at, .. } => at, _ => return false };
         let h = match crate::tv_rom::rom_x(img, at, g.w) { Some(h) => h, None => return false };
         let same = match (g.len, h.len) { (RLen::Rom { at, v, rel, al }, RLen::Rom { at: a2, v: v2, rel: r2, al: l2 }) => at == a2 && v == v2 && rel == r2 && al == l2, _ => false };
         if !same || g.arg != h.arg || g.p != h.p || g.w != h.w || g.x != h.x { return false; }
         proof {
-            let t = gs@.take(k as int);
             assert(*g == h);
-            assert forall|j: int| 0 <= j < k + 1 implies exists|at: u64, w: u8, v: u64, rel: bool| #[trigger] gs@.take(k + 1)[j] == #[trigger] crate::tv_rom::rom_rg(*img, at, w, v, rel) && crate::tv_rom::rom_at(*img, at, w, v, rel) by {
-                if j < k { assert(gs@.take(k + 1)[j] == t[j]); }
-            }
+            let one = seq![gs@[k as int]];
+            assert(one[0] == crate::tv_rom::rom_rg(*img, at, h.w, h.len->v, h.len->rel));
+            assert(all_rom(*img, one, 0));
         }
         k += 1;
     }
-    proof { assert(gs@.take(k as int) =~= gs@); }
     true
 }
 

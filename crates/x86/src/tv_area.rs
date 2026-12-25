@@ -36,7 +36,7 @@ pub open spec fn within(g: Rg, s: MState, a: u64) -> bool { s.gpr[g.p as int] <=
 pub open spec fn lies(hs: Seq<Rg>, stk: u64, off: u64, g: Rg, x: Place, lay: Layout, s0: MState, s: MState) -> bool {
     let (p, z) = (s.gpr[g.p as int] as int, span(g, s));
     match x {
-        Place::In { h, c } => h < hs.len() && !(hs[h as int].len is Rom) && (g.x ==> hs[h as int].x) && p + z <= 0x1_0000_0000_0000_0000
+        Place::In { h, c } => h < hs.len() && crate::tv_mem::para(hs[h as int]) && (g.x ==> hs[h as int].x) && p + z <= 0x1_0000_0000_0000_0000
             && (z > 0 ==> p == s0.gpr[hs[h as int].p as int] + c)
             && forall|a: u64| #[trigger] within(g, s, a) ==> rg_has(hs[h as int], s0, a),
         Place::Own { d } => p == lay.rsp - d && z <= d <= off && off <= stk && (g.x ==> d + 8 <= off),
@@ -49,7 +49,7 @@ pub open spec fn placed(hs: Seq<Rg>, stk: u64, off: u64, ns: Seq<Node>, m: MS, g
     forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && q.gs == hs && #[trigger] mrel(ns, q, lay, s0, m, s) ==> lies(hs, stk, off, g, x, lay, s0, s)
 }
 
-pub open spec fn g_ok(g: Rg) -> bool { g.p < 16 && n_ok(g.w) && !(g.len is Rom) && (g.len matches RLen::Reg(r) ==> r < 16) }
+pub open spec fn g_ok(g: Rg) -> bool { g.p < 16 && n_ok(g.w) && crate::tv_mem::para(g) && (g.len matches RLen::Reg(r) ==> r < 16) }
 
 /// The region's size, where the machine state fixes it.
 pub open spec fn size_is(ns: Seq<Node>, m: MS, g: Rg, z: u64) -> bool {
@@ -60,7 +60,7 @@ fn size_x(a: &Arena, m: &MS, g: &Rg) -> (r: Option<u64>)
     requires a.wf(), m.g@.len() == 16, forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < a.ns@.len(), g_ok(*g),
     ensures r matches Some(z) ==> z <= 0xffff_ffff && size_is(a.ns@, *m, *g, z),
 {
-    let n = match g.len { RLen::Fix(n) => n, RLen::One => 1, RLen::Reg(r) => match as_const(a, m.g[r]) { Some(n) => n, None => return None }, RLen::Rom { .. } => return None };
+    let n = match g.len { RLen::Fix(n) => n, RLen::One => 1, RLen::Reg(r) => match as_const(a, m.g[r]) { Some(n) => n, None => return None }, RLen::Rom { .. } | RLen::Arg(_) => return None };
     if n > 0xfff_ffff { return None; }
     proof { assert(0 <= n * g.w <= 0xfff_ffff * 8) by (nonlinear_arith) requires n <= 0xfff_ffff, g.w <= 8; }
     let z = n * g.w as u64;
@@ -140,7 +140,7 @@ fn all_ro(hs: &Vec<Rg>, c: u64, z: u64) -> (r: bool)
 /// The region `g` starts `c` bytes into `h`, and ends in it.
 pub open spec fn sub_ok(ns: Seq<Node>, m: MS, h: Rg, g: Rg, c: u64) -> bool {
     &&& (forall|q: Rho| q.vars.len() >= V_CUT ==> #[trigger] val(ns, q, m.g@[g.p as int]) == wrap(q.vars[V_GPR + h.p] + c))
-    &&& h.p < 16 && !(h.len is Rom) && (g.x ==> h.x)
+    &&& h.p < 16 && crate::tv_mem::para(h) && (g.x ==> h.x)
     &&& match (g.len, h.len) {
         (RLen::Reg(r), RLen::Reg(x)) => c == 0 && g.w == h.w && x < 16 && forall|q: Rho| q.vars.len() >= V_CUT ==> #[trigger] val(ns, q, m.g@[r as int]) == q.vars[V_GPR + x],
         (_, RLen::Reg(_)) => false,
@@ -239,7 +239,7 @@ pub fn place(hs: &Vec<Rg>, stk: u64, off: u64, a: &Arena, m: &MS, g: &Rg) -> (o:
     ensures o matches Some(x) ==> g_ok(*g) && pl_ok(hs@, stk, off, a.ns@, *m, *g, x),
 {
     if g.p >= 16 || !(g.w == 1 || g.w == 2 || g.w == 4 || g.w == 8) { return None; }
-    match g.len { RLen::Reg(r) => if r >= 16 { return None; }, RLen::Rom { .. } => return None, _ => {} }
+    match g.len { RLen::Reg(r) => if r >= 16 { return None; }, RLen::Rom { .. } | RLen::Arg(_) => return None, _ => {} }
     let t = m.g[g.p];
     let zo = size_x(a, m, g);
     if let Some(z) = zo {

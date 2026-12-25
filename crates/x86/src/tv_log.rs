@@ -99,7 +99,7 @@ pub fn log_of(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, k: usize, log: &Vec<Wr>) 
 /// The first region that holds the access.
 fn rg_at(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, at: usize, n: u8) -> (r: Option<usize>)
     requires a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n),
-    ensures r matches Some(k) ==> k < gs@.len() && !(gs@[k as int].len is Rom) && forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
+    ensures r matches Some(k) ==> k < gs@.len() && crate::tv_mem::para(gs@[k as int]) && forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
         pin(q, lay, s0) && rg_ok(gs@[k as int], lay, s0) && facts_ok(a.ns@, q, fs@) ==> inside(q, gs@[k as int], s0, val(a.ns@, q, at), n),
 {
     let mut k: usize = 0;
@@ -107,7 +107,7 @@ fn rg_at(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, at: usize, n: u8) -> (r: Optio
         invariant a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n), k <= gs@.len(),
         decreases gs@.len() - k,
     {
-        if !matches!(gs[k].len, RLen::Rom { .. }) && in_rg(a, fs, gs[k], at, n) { return Some(k); }
+        if !matches!(gs[k].len, RLen::Rom { .. } | RLen::Arg(_)) && in_rg(a, fs, gs[k], at, n) { return Some(k); }
         k += 1;
     }
     None
@@ -116,7 +116,7 @@ fn rg_at(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, at: usize, n: u8) -> (r: Optio
 /// The bytes at `at`, `c` past the start of region `k`, as `x_log` reads them.
 proof fn lemma_rg_src(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, log: Vec<Wr>, k: int, p: usize, at: u64, c: u64, n: u8)
     requires
-        pin(q, lay, s0), 0 <= k < q.gs.len(), !(q.gs[k].len is Rom), val(ns, q, p) == q.vars[V_GPR + q.gs[k].p], inside(q, q.gs[k], s0, at, n), n_ok(n),
+        pin(q, lay, s0), 0 <= k < q.gs.len(), crate::tv_mem::para(q.gs[k]), val(ns, q, p) == q.vars[V_GPR + q.gs[k].p], inside(q, q.gs[k], s0, at, n), n_ok(n),
         at == wrap(val(ns, q, p) + c), c + n <= u64::MAX,
     ensures ({
         let rd = mem_rd(lmem(ns, q, log@), val(ns, q, p) as int);

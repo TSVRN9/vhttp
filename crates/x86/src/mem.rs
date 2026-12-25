@@ -157,7 +157,7 @@ proof fn lemma_mem_entry(img: Image, sym: u64, f: MemFn)
     crate::sys::lemma_env_sat();
     let e = choose|e: Env| env_ok(e);
     let s = state0(img, sym);
-    let lay = Layout { base: 0, fs: 0, ret: le_bytes(s.mem, s.gpr[4], 8) as u64, rsp: s.gpr[4], stk: 0, ptrs: seq![] };
+    let lay = Layout { base: 0, fs: 0, ret: le_bytes(s.mem, s.gpr[4], 8) as u64, rsp: s.gpr[4], stk: 0, ptrs: seq![], args: seq![] };
     crate::xops::lemma_le_bound(s.mem, s.gpr[4], 8);
     assert(vstd::arithmetic::power2::pow2(64) == 0x1_0000_0000_0000_0000) by { vstd::arithmetic::power2::lemma2_to64(); }
     assert(mem_pre(f, s));

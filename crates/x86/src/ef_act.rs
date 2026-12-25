@@ -5,7 +5,13 @@
 //! of the code that waits (`zone`). A function writes to its own frame, to what others may see, and to the area lent to it for its result; so `thm_chain`: what a piece does leaves
 //! the waiting ones as they were.
 #[cfg(verus_keep_ghost)]
+use crate::ef_bare::{argc, args_in};
+#[cfg(verus_keep_ghost)]
+use crate::tv_mem::arg_ok;
+#[cfg(verus_keep_ghost)]
 use crate::ef_place::{lemma_owned, owned};
+#[cfg(verus_keep_ghost)]
+use crate::abi::high;
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
 use crate::abi_pass::byte_of;
@@ -180,7 +186,7 @@ pub open spec fn act_ok(t: Tab, a: Act) -> bool {
     let (c, f) = (site(t, a), fun(t, a));
     &&& a.t < t.sites.len() && c.f < t.funs.len() && c.to < t.funs.len()
     &&& a.vs.len() == V_CUT + c.nv && a.vs[V_RET as int] == a.lay.ret && a.vs[V_RSP as int] == a.lay.rsp && a.vs[V_BASE as int] == a.lay.base && a.vs[V_FS as int] == a.lay.fs
-    &&& facts_ok(c.a.ns@, q_of(a.vs), c.facts@)
+    &&& facts_ok(c.a.ns@, q_of(a.vs), c.facts@) && forall|k: int| 0 <= k < V_CUT - V_ARG && k < a.lay.args.len() ==> #[trigger] a.vs[V_ARG + k] == a.lay.args[k]
     &&& a.lay.rsp % 16 == 8 && a.lay.rsp + 8 <= u64::MAX && f.g.stk <= a.lay.rsp && a.lay.rsp - f.g.stk <= sp_of(t, a) && if c.m.pc == OUT { sp_of(t, a) == a.lay.rsp + 8 } else { sp_of(t, a) <= a.lay.rsp }
     &&& forall|i: int| 0 <= i < c.m.stk@.len() ==> slot_apart(t, a, #[trigger] c.m.stk@[i])
     &&& forall|i: int| 0 <= i < c.kept@.len() ==> kept_apart(t, a, #[trigger] c.kept@[i])
@@ -240,6 +246,14 @@ pub open spec fn act_clear(t: Tab, a: Act, mem: Mem, l: Lie) -> bool {
 
 // ---- the chain ----
 
+/// Slot `j` is the callee's argument word `k`, where the callee's `rsp` is `d` bytes below the return address of the caller.
+pub open spec fn arg_slot(stk: Seq<Slot>, d: int, k: int, j: int) -> bool { 0 <= j < stk.len() && stk[j].off + 8 + 8 * k == d && stk[j].n == 8 }
+
+/// The callee's argument word `k` is one of the slots of the caller's cut after the call: so it stays while the callee runs, and no object that others may see is there.
+pub open spec fn arg_kept(t: Tab, a: Act, args: Seq<u64>, k: int) -> bool {
+    exists|j: int| #[trigger] arg_slot(site(t, a).m.stk@, a.lay.rsp - sp_of(t, a) + 8, k, j) && tv(t, a, site(t, a).m.stk@[j].t) == args[k]
+}
+
 /// `a` waits for `u`.
 #[verifier::opaque]
 pub open spec fn link(t: Tab, a: Act, u: Up) -> bool {
@@ -248,6 +262,7 @@ pub open spec fn link(t: Tab, a: Act, u: Up) -> bool {
     &&& u.lay.ret == ret_to(a.lay, c.m.pc) && u.lay.rsp + 8 == sp_of(t, a) && u.lay.base == a.lay.base && u.lay.fs == a.lay.fs
     &&& forall|r: int| 0 <= r < 16 && saved(r) ==> u.vs[V_GPR + r] == tv(t, a, #[trigger] c.m.g@[r])
     &&& t.funs[u.f as int].area is Some ==> u.vs[V_GPR + 7] == tv(t, a, c.area)
+    &&& u.lay.args.len() == argc(t.funs[u.f as int].g.gs@) && forall|k: int| 0 <= k < u.lay.args.len() ==> #[trigger] arg_kept(t, a, u.lay.args, k)
 }
 
 pub open spec fn up_of(t: Tab, a: Act) -> Up { Up { f: site(t, a).f as nat, lay: a.lay, vs: a.vs, lo: a.lo } }
@@ -260,7 +275,7 @@ pub open spec fn back_of(stk: Seq<EFr>, lo: nat) -> (Option<Pl>, Option<nat>) { 
 /// The function that the program begins with does not return and has none of MIR's activations below it, and each one's objects are counted from its call.
 #[verifier::opaque]
 pub open spec fn rooted(t: Tab, acts: Seq<Act>, u: Up) -> bool {
-    &&& above(t, acts, u, -1).lo == 0 && t.funs[above(t, acts, u, -1).f as int].never && t.funs[above(t, acts, u, -1).f as int].area is None
+    &&& above(t, acts, u, -1).lo == 0 && t.funs[above(t, acts, u, -1).f as int].never && t.funs[above(t, acts, u, -1).f as int].area is None && above(t, acts, u, -1).lay.args.len() == 0
     &&& forall|i: int| 0 <= i < acts.len() ==> since_ok(acts.take(i), (#[trigger] acts[i]).from) && acts[i].given == lent_of(t, acts.take(i))
 }
 
@@ -311,6 +326,68 @@ pub open spec fn since_ok(acts: Seq<Act>, n: nat) -> bool { acts.len() > 0 ==> n
 /// What `Rho::may` is at a cut, and nothing else: the bytes of the seen objects, of the read-only globals, the area lent, the holes of the function's own frame, and to read, more (`ef_cut::may_has`).
 pub open spec fn may_is(may: ISet<(u64, bool)>, hs: Seq<Hole>, lay: Layout, kn: Known, mem: Mem, l: Lie, lent: ISet<u64>) -> bool {
     forall|x: u64, w: bool| #[trigger] may.contains((x, w)) ==> (exists|k: nat| #[trigger] on_obj(mem, l, k, x) && (w ==> mem.objs[k as int].wr)) || !w || lent.contains(x) || in_hole(hs, lay, x)
+}
+
+// ---- the arguments on the stack ----
+
+/// Byte `x` is of an argument that the call at `lay` got on the stack.
+pub open spec fn sent(lay: Layout, x: int) -> bool { lay.rsp + 8 <= x < high(lay) }
+
+/// The slot of the caller's cut that byte `x` is in.
+proof fn lemma_sent_slot(t: Tab, a: Act, u: Up, x: u64) -> (r: (int, int))
+    requires act_ok(t, a), link(t, a, u), sent(u.lay, x as int),
+    ensures ({
+        let (k, j) = r;
+        &&& 0 <= k < u.lay.args.len() && arg_slot(site(t, a).m.stk@, a.lay.rsp - sp_of(t, a) + 8, k, j) && slot_apart(t, a, site(t, a).m.stk@[j])
+        &&& a.lay.rsp - site(t, a).m.stk@[j].off <= x < a.lay.rsp - site(t, a).m.stk@[j].off + 8
+    }),
+{
+    reveal(act_ok);
+    reveal(link);
+    let k = (x - (u.lay.rsp + 8)) / 8;
+    assert(arg_kept(t, a, u.lay.args, k));
+    let j = choose|j: int| #[trigger] arg_slot(site(t, a).m.stk@, a.lay.rsp - sp_of(t, a) + 8, k, j) && tv(t, a, site(t, a).m.stk@[j].t) == u.lay.args[k];
+    assert(slot_apart(t, a, site(t, a).m.stk@[j]));
+    (k, j)
+}
+
+/// **What the running one got on the stack is there**, in the frame of the one that waits for it.
+pub proof fn lemma_sent(t: Tab, a: Act, u: Up, s: MState)
+    requires act_ok(t, a), link(t, a, u), act_mem(t, a, s.mem), forall|x: u64| #[trigger] zone(t, a, x) ==> s.mem.dom().contains(x),
+    ensures args_in(u.lay, s), high(u.lay) <= a.lay.rsp + 8,
+{
+    reveal(act_mem);
+    assert(u.lay.rsp + 8 == sp_of(t, a) && sp_of(t, a) <= a.lay.rsp + 8 && a.lay.rsp + 8 <= u64::MAX) by { reveal(link); reveal(act_ok); }
+    assert forall|k: int| 0 <= k < u.lay.args.len() implies #[trigger] arg_ok(k, u.lay, s) && u.lay.rsp + 16 + 8 * k <= a.lay.rsp by {
+        assert(arg_kept(t, a, u.lay.args, k)) by { reveal(link); }
+        let c = site(t, a).m.stk@;
+        let j = choose|j: int| #[trigger] arg_slot(c, a.lay.rsp - sp_of(t, a) + 8, k, j) && tv(t, a, c[j].t) == u.lay.args[k];
+        assert(slot_apart(t, a, c[j])) by { reveal(act_ok); }
+        assert(le_bytes(s.mem, (a.lay.rsp - c[j].off) as u64, 8) == tv(t, a, c[j].t));
+        assert((a.lay.rsp - c[j].off) as u64 == (u.lay.rsp + 8 + 8 * k) as u64);
+        assert forall|x: u64| u.lay.rsp + 8 + 8 * k <= x < u.lay.rsp + 16 + 8 * k implies #[trigger] s.mem.dom().contains(x) by { assert(zone(t, a, x)); }
+    }
+    if u.lay.args.len() > 0 { assert(arg_ok(u.lay.args.len() - 1, u.lay, s)); }
+}
+
+/// No object that others may see is there, and it is not lent.
+pub proof fn lemma_sent_lone(t: Tab, a: Act, u: Up, mem: Mem, l: Lie)
+    requires act_ok(t, a), link(t, a, u), act_clear(t, a, mem, l),
+    ensures forall|x: u64| sent(u.lay, x as int) ==> !#[trigger] lent(t, a, x), forall|k: nat, x: u64| #[trigger] on_obj(mem, l, k, x) ==> !sent(u.lay, x as int),
+{
+    assert forall|x: u64| sent(u.lay, x as int) implies !#[trigger] lent(t, a, x) by { let _ = lemma_sent_slot(t, a, u, x); }
+    assert forall|k: nat, x: u64| #[trigger] on_obj(mem, l, k, x) implies !sent(u.lay, x as int) by {
+        if sent(u.lay, x as int) {
+            let (i, j) = lemma_sent_slot(t, a, u, x);
+            assert(zone(t, a, x)) by { reveal(link); }
+            reveal(act_clear);
+            assert(on_zone(t, a, mem, k, x));
+            assert(!lent(t, a, x));
+            assert(in_hole(fun(t, a).hs@, a.lay, x));
+            assert(off_holes(fun(t, a).hs@, site(t, a).m.stk@[j].off, 8));
+            assert(forall|h: int| 0 <= h < fun(t, a).hs@.len() ==> (#[trigger] fun(t, a).hs@[h]).n <= fun(t, a).hs@[h].off) by { reveal(act_ok); }
+        }
+    }
 }
 
 // ---- a piece leaves them alone ----

@@ -10,11 +10,11 @@ use crate::ef_end::{oper_at, oper_goes};
 use crate::ef_known::KTab;
 #[cfg(verus_keep_ghost)]
 use crate::ef_known::known_of;
-use crate::ef_may::permit;
+use crate::ef_held::take_held;
+#[cfg(verus_keep_ghost)]
+use crate::ef_held::held_goes;
 #[cfg(verus_keep_ghost)]
 use crate::ef_go::{nums_of, spot};
-#[cfg(verus_keep_ghost)]
-use crate::ef_may::{granted, lemma_has_get};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_ty::szal;
 #[cfg(verus_keep_ghost)]
@@ -28,9 +28,8 @@ use crate::ef_sim::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_site::{place_at, place_goes};
 use crate::ef_state::*;
-use crate::ef_take::take;
 #[cfg(verus_keep_ghost)]
-use crate::ef_take::{get_at, get_goes};
+use crate::ef_take::get_at;
 use crate::ef_val::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_way::*;
@@ -307,11 +306,9 @@ proof fn lemma_place_get(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, x: O
 }
 
 /// The read from one pair, once the place is known.
-proof fn lemma_read_at(w: Side, bd: Body, x: Operand, y: Place, a1: Arena, a2: Arena, a3: Arena, st: SSt, f1: Seq<Fact>, f2: Seq<Fact>, n: usize, d: SPl, sv: SV, b: Bk, v: Vw, p: Pt, ch1: Ch, o1: Result<Pl, Er>)
-    requires
-        x == Operand::Copy(y) || x == Operand::Move(y), get_goes(w, a1.ns@, f1, st, d, a2.ns@, sv.cs@), sv.ty == d.ty, place_at(w, bd, y, a1.ns@, f1, st, d, b, v, p, ch1, o1), knows(w, b),
-        ext(a1, a2), ext(a2, a3), st_in(a2.ns@, st), pl_in(a1.ns@, d), cks_in(a2.ns@, sv.cs@), facts_in(a2.ns@, f1), granted(a3.ns@, st, d, n as nat, false, f1, f2), szal(w.m, d.ty) matches Some((k, _)) && k == n,
-    ensures exists|ch: Ch, o: Result<EV, Er>| #[trigger] oper_at(w, bd, x, a3.ns@, f2, st, sv, b, v, p, ch, o),
+proof fn lemma_read_at(w: Side, bd: Body, x: Operand, y: Place, n1: Seq<Node>, n2: Seq<Node>, st: SSt, f1: Seq<Fact>, f2: Seq<Fact>, d: SPl, sv: SV, b: Bk, v: Vw, p: Pt, ch1: Ch, o1: Result<Pl, Er>)
+    requires x == Operand::Copy(y) || x == Operand::Move(y), held_goes(w, n1, f1, st, d, n2, f2, sv.cs@), sv.ty == d.ty, place_at(w, bd, y, n1, f1, st, d, b, v, p, ch1, o1), knows(w, b),
+    ensures exists|ch: Ch, o: Result<EV, Er>| #[trigger] oper_at(w, bd, x, n2, f2, st, sv, b, v, p, ch, o),
 {
     hide(place);
     hide(get);
@@ -320,55 +317,38 @@ proof fn lemma_read_at(w: Side, bd: Body, x: Operand, y: Place, a1: Arena, a2: A
     hide(under);
     hide(pl_ok);
     hide(cks_ok);
-    let (n1, n2, n3) = (a1.ns@, a2.ns@, a3.ns@);
     let (mem, fr) = (p.c.mem, p.c.stk.last());
     match o1 {
         Err(r) => {
             assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies oper(w.m, e, bd, mem, fr, x) == Err::<EV, Er>(r) by { lemma_place_get(w.m, e, bd, mem, fr, x, y); }
-            assert(oper_at(w, bd, x, n3, f2, st, sv, b, v, p, ch1, Err(r)));
+            assert(oper_at(w, bd, x, n2, f2, st, sv, b, v, p, ch1, Err(r)));
         },
         Ok(pl) => {
             let p1 = Pt { ch: ch1, ..p };
             assert(mir_ok(n1, st, b, v, p1) && pl_ok(v, n1, b.q, d, pl));
-            assert(exists|ch2: Ch, o: Result<EV, Er>| #[trigger] get_at(w, n2, f1, st, sv.cs@, b, v, p1, pl, ch2, o)) by { reveal(get_goes); }
-            let (ch2, o) = choose|ch2: Ch, o: Result<EV, Er>| #[trigger] get_at(w, n2, f1, st, sv.cs@, b, v, p1, pl, ch2, o);
+            assert(exists|ch2: Ch, o: Result<EV, Er>| #[trigger] get_at(w, n2, f2, st, sv.cs@, b, v, p1, pl, ch2, o)) by { reveal(held_goes); }
+            let (ch2, o) = choose|ch2: Ch, o: Result<EV, Er>| #[trigger] get_at(w, n2, f2, st, sv.cs@, b, v, p1, pl, ch2, o);
             lemma_ch_trans(p.ch, ch1, ch2);
             assert forall|e: EEnv| #[trigger] under(w, e, ch2) implies oper(w.m, e, bd, mem, fr, x) == o by {
                 lemma_under(w, e, ch1, ch2);
                 lemma_place_get(w.m, e, bd, mem, fr, x, y);
             }
-            let p2 = Pt { ch: ch2, ..p };
-            assert(Pt { ch: ch2, ..p1 } == p2);
-            if let Ok(z) = o {
-                let e = spot(w.fx, ch2, nums_of(ch2));
-                assert(under(w, e, ch2)) by { crate::ef_take::lemma_under_env(w, ch2); }
-                assert(get(w.m, e, mem, pl) == o);
-                assert(v.mem == mem) by { reveal(mir_ok); crate::ef_store::lemma_st_facts(cx_of(b, v), n2, b.q, st, p2.c); }
-                assert(pl.ty == d.ty) by { reveal(pl_ok); }
-                lemma_has_get(w.m, e, mem, pl);
-                lemma_ext_trans(a1, a2, a3);
-                crate::ef_assign::lemma_pl_same(a1, a3, v, b.q, d, pl);
-                lemma_mir_ext(a2, a3, st, b, v, p2);
-                lemma_facts_ext(a2, a3, f1);
-                lemma_cks_ext(a2, a3, v, b.q, sv.cs@, z.bs);
-                assert(facts_ok(n3, b.q, f2)) by { reveal(granted); assert(mir_ok(n3, st, b, v, p2) && pl_ok(v, n3, b.q, d, pl)); }
-            }
-            assert(oper_at(w, bd, x, n3, f2, st, sv, b, v, p, ch2, o));
+            assert(Pt { ch: ch2, ..p1 } == Pt { ch: ch2, ..p });
+            assert(pl.ty == d.ty) by { reveal(pl_ok); }
+            assert(oper_at(w, bd, x, n2, f2, st, sv, b, v, p, ch2, o));
         },
     }
 }
 
-proof fn lemma_read(w: Side, bd: Body, x: Operand, y: Place, n0: Seq<Node>, a1: Arena, a2: Arena, a3: Arena, f0: Seq<Fact>, st: SSt, f1: Seq<Fact>, f2: Seq<Fact>, n: usize, d: SPl, sv: SV)
-    requires
-        x == Operand::Copy(y) || x == Operand::Move(y), place_goes(w, bd, y, n0, f0, st, a1.ns@, f1, d), get_goes(w, a1.ns@, f1, st, d, a2.ns@, sv.cs@), sv.ty == d.ty,
-        ext(a1, a2), ext(a2, a3), st_in(a2.ns@, st), pl_in(a1.ns@, d), cks_in(a2.ns@, sv.cs@), facts_in(a2.ns@, f1), granted(a3.ns@, st, d, n as nat, false, f1, f2), szal(w.m, d.ty) matches Some((k, _)) && k == n,
-    ensures oper_goes(w, bd, x, n0, f0, st, a3.ns@, f2, sv),
+proof fn lemma_read(w: Side, bd: Body, x: Operand, y: Place, n0: Seq<Node>, n1: Seq<Node>, n2: Seq<Node>, f0: Seq<Fact>, st: SSt, f1: Seq<Fact>, f2: Seq<Fact>, d: SPl, sv: SV)
+    requires x == Operand::Copy(y) || x == Operand::Move(y), place_goes(w, bd, y, n0, f0, st, n1, f1, d), held_goes(w, n1, f1, st, d, n2, f2, sv.cs@), sv.ty == d.ty,
+    ensures oper_goes(w, bd, x, n0, f0, st, n2, f2, sv),
 {
     hide(mir_ok);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, o: Result<EV, Er>| #[trigger] oper_at(w, bd, x, a3.ns@, f2, st, sv, b, v, p, ch1, o) by {
-        assert(exists|ch1: Ch, o: Result<Pl, Er>| #[trigger] place_at(w, bd, y, a1.ns@, f1, st, d, b, v, p, ch1, o)) by { reveal(place_goes); }
-        let (ch1, o1) = choose|ch1: Ch, o: Result<Pl, Er>| #[trigger] place_at(w, bd, y, a1.ns@, f1, st, d, b, v, p, ch1, o);
-        lemma_read_at(w, bd, x, y, a1, a2, a3, st, f1, f2, n, d, sv, b, v, p, ch1, o1);
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, o: Result<EV, Er>| #[trigger] oper_at(w, bd, x, n2, f2, st, sv, b, v, p, ch1, o) by {
+        assert(exists|ch1: Ch, o: Result<Pl, Er>| #[trigger] place_at(w, bd, y, n1, f1, st, d, b, v, p, ch1, o)) by { reveal(place_goes); }
+        let (ch1, o1) = choose|ch1: Ch, o: Result<Pl, Er>| #[trigger] place_at(w, bd, y, n1, f1, st, d, b, v, p, ch1, o);
+        lemma_read_at(w, bd, x, y, n1, n2, st, f1, f2, d, sv, b, v, p, ch1, o1);
     }
     reveal(oper_goes);
 }
@@ -407,25 +387,16 @@ fn read_as(a: &mut Arena, c: &Dump, t: &Tables, bd: &Body, fs: &Vec<Fact>, st: &
     let ghost a1 = *a;
     if !reads_at(&t.rd, d.ty) { return None; }
     proof { crate::ef_seg::lemma_st_ext(a0, a1, arbitrary(), arbitrary(), *st, arbitrary()); }
-    let cs = take(a, c, &f1, st, &d, FUEL)?;
-    let ghost a2 = *a;
-    let (n, _) = x_szal(c, d.ty)?;
-    proof {
-        lemma_ext_trans(a0, a1, a2);
-        lemma_facts_ext(a1, a2, f1@);
-        crate::ef_seg::lemma_st_ext(a1, a2, arbitrary(), arbitrary(), *st, arbitrary());
-        crate::ef_assign::lemma_pl_same(a1, a2, arbitrary(), arbitrary(), d, arbitrary());
-    }
     let ghost g1 = f1@;
-    let f2 = permit(a, f1, Ghost(*st), &d, n, false);
+    let r = take_held(a, c, f1, st, &d, FUEL);
+    proof { lemma_ext_trans(a0, a1, *a); }
+    let (f2, cs) = r?;
     let sv = SV { ty: d.ty, cs };
     proof {
-        lemma_ext_trans(a0, a2, *a);
-        lemma_cks_ext(a2, *a, arbitrary(), arbitrary(), cs@, arbitrary());
         assert forall|w: Side| w.m == *c.m implies #[trigger] oper_goes(w, *bd, x, a0.ns@, fs@, *st, a.ns@, f2@, sv) by {
             assert(place_goes(w, *bd, *y, a0.ns@, fs@, *st, a1.ns@, g1, d));
-            assert(get_goes(w, a1.ns@, g1, *st, d, a2.ns@, sv.cs@));
-            lemma_read(w, *bd, x, *y, a0.ns@, a1, a2, *a, fs@, *st, g1, f2@, n, d, sv);
+            assert(held_goes(w, a1.ns@, g1, *st, d, a.ns@, f2@, sv.cs@));
+            lemma_read(w, *bd, x, *y, a0.ns@, a1.ns@, a.ns@, fs@, *st, g1, f2@, d, sv);
         }
     }
     let ghost s0 = sv;

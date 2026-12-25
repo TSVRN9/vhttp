@@ -93,7 +93,7 @@ pub open spec fn wit_state() -> MState {
 
 pub open spec fn wit_lay() -> Layout {
     Layout { base: 0, fs: 0, ret: le_bytes(wit_mem(), 0x8008, 8) as u64, rsp: 0x8008, stk: 8,
-        ptrs: seq![seq![], seq![0x1000u64, 2u64], seq![]] }
+        ptrs: seq![seq![], seq![0x1000u64, 2u64], seq![]], args: seq![] }
 }
 
 proof fn lemma_wit_mem()

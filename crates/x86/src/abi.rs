@@ -28,9 +28,15 @@ verus! {
 pub struct World { pub img: Image, pub mem: MemTab, pub m: MirCrate, pub cp: CallPolicy }
 
 /// Every address a run's leakage may depend on besides the MIR trace: the load base, the FS base, the entry's return
-/// address, `rsp` and the `stk` stack bytes below it, and the address and length words of each argument.
+/// address, `rsp` and the `stk` stack bytes below it, the address and length words of each argument, and the argument words above the return address.
 pub struct Layout { pub base: u64, pub fs: u64, pub ret: u64, pub rsp: u64, pub stk: u64,
-    pub ptrs: Seq<Seq<u64>> }
+    pub ptrs: Seq<Seq<u64>>, pub args: Seq<u64> }
+
+/// The end of what the caller passed on the stack: the return address and the argument words.
+/// The argument words, of which the terms have one variable each; 0 for one that there is not.
+pub open spec fn arg_word(lay: Layout, k: int) -> u64 { if 0 <= k < lay.args.len() { lay.args[k] } else { 0 } }
+
+pub open spec fn high(lay: Layout) -> int { lay.rsp + 8 + 8 * lay.args.len() }
 
 pub open spec fn ctx_of(img: Image, lay: Layout) -> Ctx {
     Ctx { fs: lay.fs, code: code_of(img, lay.base) }

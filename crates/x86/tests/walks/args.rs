@@ -6,7 +6,7 @@ use vstd::prelude::Ghost;
 use x86::ef_join::{facts_join, ob_join};
 use x86::tv_term::known;
 
-/// Where a chunk is: in a register from this byte on, a constant, somewhere unknown (a variable of the cut), or nothing is said of it.
+/// Where a chunk is: in a register from this byte on (from 16 on: an argument word on the stack), a constant, somewhere unknown (a variable of the cut), or nothing is said of it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum In { Reg(usize, u8), Is(u64), Some, Any }
 
@@ -82,9 +82,7 @@ fn pairs(h: &x86::ef_walk::Hit, c: &Stop) -> Vec<(usize, usize)> {
 pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
     let mut a = Arena { ns: h.a.ns.clone() };
     let fs = &h.facts;
-    let mut ids: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
-    for r in 0..16 { ids[V_GPR + r] = h.m.g[r]; }
-    ids[V_RSP] = h.m.g[4];
+    let ids = entry_ids(&mut a, h);
     let below = |a: &Arena, t: usize| x86::ef_match::past(a, t, V_RSP).map(|p| 0u64.wrapping_sub(p)).is_some_and(|p| p > 0 && p < 1 << 28);
     let mut v = Fits { of: vec![vec![]; c.st.obs.len()], not: vec![], via: vec![] };
     let mut ca = Arena { ns: c.a.ns.clone() };
@@ -100,7 +98,7 @@ pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
                 for e in regs {
                     let ok = match (y.cs[i].k, e) {
                         // a pointer to a local that has no place yet: any address in the frame may be it
-                        (CK::Own { .. }, In::Reg(r, 0)) => below(&a, h.m.g[r]),
+                        (CK::Own { .. }, In::Reg(r, 0)) => below(&a, ids[V_GPR + r]),
                         _ => {
                             let k = put(&mut ca, e, &x.cs[i], &mut 0);
                             let cs = (0..x.cs.len()).map(|j| if j == i { k } else { Ck { n: x.cs[j].n, k: CK::Any } }).collect();
@@ -213,9 +211,7 @@ impl Fits {
 pub fn right(h: &x86::ef_walk::Hit, c: &Stop) -> bool {
     let mut a = Arena { ns: h.a.ns.clone() };
     let fs = &h.facts;
-    let mut ids: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
-    for r in 0..16 { ids[V_GPR + r] = h.m.g[r]; }
-    ids[V_RSP] = h.m.g[4];
+    let ids = entry_ids(&mut a, h);
     let Some((d, _)) = x86::ef_match::called_from(&a, &h.m) else { return true };
     let _ = d;
     let mut i2 = ids.clone();

@@ -361,7 +361,7 @@ fn all_functions() {
                             Ok((_, y)) if !x86::ef_table::site_x(&t.t.funs, &y) => "a joined site that is none",
                             Ok((_, y)) if !t.t.funs[h.to].never && x86::ef_table::back(&t.c, &t.t.funs[f], &t.t.funs[h.to], &y).is_none() => "the state after a joined call",
                             Ok(y) => {
-                                let e = join::missed_call(&y.1, &t.t.cuts[h.to], t.t.funs[h.to].area.is_some(), &h).or_else(|| (!join::enters(&t.t.funs, &x, &t.t.cuts[h.to], &h)).then(|| join::missed_enter(&t.t.funs, &x, &t.t.cuts[h.to], &h)));
+                                let e = join::missed_call(&y.1, &t.t.cuts[h.to], t.t.funs[h.to].area.is_some(), x86::ef_bare::argc_x(&t.t.funs[h.to].g.gs), &h).or_else(|| (!join::enters(&t.t.funs, &x, &t.t.cuts[h.to], &h)).then(|| join::missed_enter(&t.t.funs, &x, &t.t.cuts[h.to], &h)));
                                 if let Some(e) = e { let e = format!("call at {:x}: {e}", y.1.m.pc); if std::env::var("SHOW").is_ok() { eprintln!("  REFUSED {f} {e}"); } missed.insert(f, e); }
                                 joined.push(y); again.push(i); continue
                             }

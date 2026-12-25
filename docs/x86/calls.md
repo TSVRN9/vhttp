@@ -226,6 +226,15 @@ The walk calls them (`ef_walk::leaf_on`). `rt_exit` needs a cut after the call t
 **What the walk has to show at such a call**, the hypotheses that are not about the image: the arguments are MIR's (`num_at`, `args_ok`); the alignment is a power of two (above 2^40 no area has room, so the answer is null: `ef_room::thm_block_room`); the bytes sent to the kernel are no part of a pointer. No theorem here says anything
 of the leaks: `main_refines` has no leakage clause.
 
+**Arguments on the stack.** The words above the return address are variables of the activation (`V_ARG`..`V_CUT`), fixed as `V_RET` is, and `RLen::Arg(k)` is the region that says where word `k` lies
+(`tv_mem::arg_ok`). They are part of the caller's frame, so `link` asks that each be a slot of the caller's cut (`arg_kept`), and all else follows from what is known of one that waits:
+`ef_act::lemma_sent`, they are there in every later memory; `lemma_sent_lone`, no object that others may see and nothing lent lies there. So nothing may write them (`may_ok`, up to `abi::high`). The
+first function has none (`rooted`).
+
+**When an object gets its place** (`ef_walk::meets`, `seen_x`). A local whose address is taken stays MIR's own until both sides are compared or a block of MIR cannot go on without the address. As long
+as it is private no pointer from elsewhere can be one to it, so a read through an argument is not confused with what was written to the local. And a read is worked out knowing that its place may be read
+(`ef_held`): outside every living object it is undefined.
+
 ## 3. Calls of the byte routines
 
 LLVM writes `memcpy` and `memset` where MIR copies or fills, so the MIR path has no call there. `tv_memcall` takes one as a step of the machine alone, with any MIR leaf: from
@@ -251,7 +260,7 @@ Open: a length that is not constant (65 of the 212 calls of `memcpy`), which nee
 | A caller of a row with `&mut` parameters | done (`tv_back`), for pointees of a size the shape gives; `&mut [T]` is refused |
 | Calls of `memcpy`, `memmove`, `memset` | done (`tv_memcall`, `tv_words`) for a constant length up to 4096, and for `memset` a constant byte; no shipped function is accepted by it alone, since those that call them are refused before (89 of 111 at the signature) |
 | Tail jumps | done in the walk (`OUT`): the callee returns to the caller's caller. Refused: a result in a hole of the frame |
-| Arguments on the stack (40 functions) | open. To come: the words are variables fixed for the activation, as `V_RET` is; a clause of the cut's `at` says where they lie, and the call asks for the slots |
+| Arguments on the stack (42 functions) | done in the walk for up to 8 words that are only read (§2.4). Refused: a tail jump to such a function, and one that writes to them |
 | Eff rows, stages E1 to E7 above | E0 to E5, E7, E8 proved; E6: the walk is proved, and accepts part of the functions (`docs/areas/cl-x86bg.md` has the count) |
 | The producer of cuts for loops, unverified | done for `fn_refines` rows with one cut per loop, calls in the loop included (`tests/cuts/mod.rs`); 49 loops are left. The eff side has its own (`tests/walks`, §2.4a) |
 | `main_refines` from the table | with E1 |

@@ -38,7 +38,7 @@ verus! {
 
 /// The call as the routine sees it, of which it uses `need` bytes of stack.
 pub open spec fn lay_leaf(we: We, need: u64, b: Bk, p: Pt) -> Layout {
-    Layout { base: we.base, fs: b.lay.fs, ret: le_bytes(p.s.mem, p.s.gpr[4], 8) as u64, rsp: p.s.gpr[4], stk: need, ptrs: seq![] }
+    Layout { base: we.base, fs: b.lay.fs, ret: le_bytes(p.s.mem, p.s.gpr[4], 8) as u64, rsp: p.s.gpr[4], stk: need, ptrs: seq![], args: seq![] }
 }
 
 pub open spec fn mid_of(p: Pt) -> Mid { Mid { ch: p.ch, mem: p.c.mem, io: p.c.io, s: p.s, k: p.k } }

@@ -174,7 +174,7 @@ one: the crate that defines the allocator is the only one that sees its body. Ei
 | The two results differ | 88 | term rules; writes to the callee's result area |
 | An argument elsewhere: LLVM changed the convention of an internal function | 47 | entry cuts from what all callers pass, more of them |
 | Where both wait, the writes differ (`a pin`) | 43 | term rules |
-| An argument on the stack | 42 | the design in `calls.md` §4 |
+| An argument on the stack | 42 | done since that count: `calls.md` §2.4a |
 | No fuel, or joins that do not come to rest | 105 | recursion; facts that grow from round to round |
 
 **Aliasing.** `CapVec::push` stores an element and reads its own length back; the machine kept the length in a register over the store, for rustc tells LLVM `noalias` of a `&mut` parameter. The MIR semantics

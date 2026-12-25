@@ -430,7 +430,7 @@ proof fn lemma_val(img: Image, k: Seq<(u8, u64)>, o: Opnd, next: u64, v: u64, s:
         Opnd::Reg(g) => { let h = choose|h: int| 0 <= h < k.len() && k[h] == (gpr_index(g) as u8, v); assert(s.gpr[k[h].0 as int] == v); },
         Opnd::Mem(m) => {
             let at = wrap(next + m.disp);
-            let lay = crate::abi::Layout { base: 0, fs: 0, ret: 0, rsp: 0, stk: 0, ptrs: seq![] };
+            let lay = crate::abi::Layout { base: 0, fs: 0, ret: 0, rsp: 0, stk: 0, ptrs: seq![], args: seq![] };
             let rel = rom_at(img, at, 8, v, true);
             crate::tv_rom::lemma_rom(img, at, 8, v, rel, lay, s);
             assert(wrap(0 + v) == v);

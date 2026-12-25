@@ -342,7 +342,7 @@ proof fn lemma_sys6_entry(img: Image, sym: u64)
     let c = sys6_call(s);
     assert(c.gpr[0] == SYS_CLOSE);
     assert(outputs(c).len() == 0);
-    let lay = Layout { base: 0, fs: 0, ret: le_bytes(s.mem, s.gpr[4], 8) as u64, rsp: s.gpr[4], stk: 0, ptrs: seq![] };
+    let lay = Layout { base: 0, fs: 0, ret: le_bytes(s.mem, s.gpr[4], 8) as u64, rsp: s.gpr[4], stk: 0, ptrs: seq![], args: seq![] };
     lemma_le_max(s.mem, s.gpr[4]);
     assert(sys6_pre(s));
     assert(asm_entry(img, sym, sys6_contract(), e, lay, s));

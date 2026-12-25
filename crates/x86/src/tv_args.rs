@@ -254,7 +254,7 @@ pub open spec fn in_h(ns: Seq<Node>, h: Rg, p: usize, n: usize, w: u8, c: u64) -
 
 /// A byte of a region the call may not write, or that no write since the last cut touches, is what it was then.
 proof fn lemma_quiet(e: Ec, a: Arena, v: Nw, h: int, x: u64)
-    requires now(e, v), ready(e, a), 0 <= h < e.cx.gs@.len(), !e.cx.gs@[h].x || e.m.log@.len() == 0, rg_has(e.cx.gs@[h], v.s0, x), !(e.cx.gs@[h].len is Rom),
+    requires now(e, v), ready(e, a), 0 <= h < e.cx.gs@.len(), !e.cx.gs@[h].x || e.m.log@.len() == 0, rg_has(e.cx.gs@[h], v.s0, x), crate::tv_mem::para(e.cx.gs@[h]),
     ensures v.s.mem[x] == v.q.mem[x],
 {
     let (gs, g) = (e.cx.gs@, e.cx.gs@[h]);

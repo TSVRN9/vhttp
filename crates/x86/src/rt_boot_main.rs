@@ -55,7 +55,7 @@ proof fn lemma_main(img: Image, t: Boot, main: u64, base: u64, fs: u64, e: Env, 
     let z = boot_fix(img, t, base, fs, e, s);
     let (s2, t1, n1) = choose|s2: MState, tr: Seq<Leak>, m: nat| #[trigger] goes(z, s, s2, tr, m) && booted(img, t, base, s, s2);
     let r = s2.gpr[4];
-    let lay = Layout { base, fs, ret: boot_ret(t, base), rsp: r, stk: 0, ptrs: seq![] };
+    let lay = Layout { base, fs, ret: boot_ret(t, base), rsp: r, stk: 0, ptrs: seq![], args: seq![] };
     assert(le_bytes(s2.mem, r, 8) == lay.ret) by { lemma_push(s, r, lay.ret); }
     lemma_push(s, r, lay.ret);
     assert(room(s2, r as int, DOWN)) by { assert forall|a: u64| r - DOWN <= a < r implies #[trigger] s2.mem.dom().contains(a) && s2.wr.contains(a) by { assert(s.mem.dom().contains(a)); } }

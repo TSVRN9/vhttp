@@ -43,7 +43,7 @@ pub open spec fn enters(img: Image, sym: u64, lay: Layout, s: MState) -> bool {
 
 /// Its valuation; `more` are variables of the walk's own.
 pub open spec fn vq(gs: Seq<Rg>, lay: Layout, s: MState, more: Seq<u64>) -> Rho {
-    Rho { vars: seq![lay.base, lay.fs, lay.ret, lay.rsp] + s.gpr + more, mem: s.mem, vals: seq![], gs, ..rho0() }
+    Rho { vars: seq![lay.base, lay.fs, lay.ret, lay.rsp] + s.gpr + Seq::new((V_CUT - V_ARG) as nat, |k: int| 0u64) + more, mem: s.mem, vals: seq![], gs, ..rho0() }
 }
 
 /// The register `i` of `g` is variable `reg_v(i)`: its value at entry, `rsp` as `lay` has it.
@@ -133,7 +133,7 @@ pub open spec fn fix_of(img: Image, g: Gl, e: Env, lay: Layout, s: MState) -> Fi
 }
 
 /// The same call with `stk` bytes of stack and no pointers of its own.
-pub open spec fn lay_of(lay: Layout, stk: u64) -> Layout { Layout { stk, ptrs: seq![], ..lay } }
+pub open spec fn lay_of(lay: Layout, stk: u64) -> Layout { Layout { stk, ptrs: seq![], args: seq![], ..lay } }
 
 /// **At a function's entry** the walk's first state describes the machine.
 #[verifier::spinoff_prover]

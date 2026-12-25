@@ -288,7 +288,7 @@ proof fn lemma_rom8(img: Image, at: u64, v: u64, rel: bool, s: MState)
     ensures le_bytes(s.mem, at, 8) == v,
 {
     hide(loaded);
-    let lay = crate::abi::Layout { base: 0, fs: 0, ret: 0, rsp: 0, stk: 0, ptrs: seq![] };
+    let lay = crate::abi::Layout { base: 0, fs: 0, ret: 0, rsp: 0, stk: 0, ptrs: seq![], args: seq![] };
     crate::tv_rom::lemma_rom(img, at, 8, v, rel, lay, s);
     assert(wrap(0 + v) == v);
     assert(wrap(0 + at) == at);

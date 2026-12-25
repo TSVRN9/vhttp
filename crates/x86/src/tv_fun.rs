@@ -186,7 +186,7 @@ proof fn lemma_follow(cx: Cx, cuts: Seq<Cut>, ps: Seq<Prog>, p: Prog, pb: bool, 
 /// The variables the interpreter has at the entry.
 pub open spec fn vars0(gs: Seq<Rg>, lay: Layout) -> Seq<u64> {
     Seq::new(V_CUT as nat, |k: int| if k == 0 { lay.base } else if k == 1 { lay.fs } else if k == 2 { lay.ret } else if k == 3 { lay.rsp }
-        else { match gs_word(gs, lay, k - 4) { Some(x) => x, None => 0 } })
+        else if k < V_ARG { match gs_word(gs, lay, k - 4) { Some(x) => x, None => 0 } } else { 0 })
 }
 
 /// Register `r` at entry, if it is an address or length word of a region: public, for `lay.ptrs` has it.
@@ -253,7 +253,7 @@ pub open spec fn cut0_ok(m: MirCrate, r: Row, c: Cut) -> bool {
             ==> at_cut(c, q, lay, s, mir_entry(m, r.inst as nat, a, sl), s)
 }
 
-pub open spec fn fl0(gs: Seq<Rg>, fl: Seq<bool>) -> bool { fl.len() == V_CUT && fl[0] && forall|k: int| 0 <= k < V_CUT && #[trigger] fl[k] ==> k < 4 || gs_has(gs, k - 4) }
+pub open spec fn fl0(gs: Seq<Rg>, fl: Seq<bool>) -> bool { fl.len() == V_CUT && fl[0] && forall|k: int| 0 <= k < V_CUT && #[trigger] fl[k] ==> k < 4 || k < V_ARG && gs_has(gs, k - 4) }
 
 /// **What a `Sig` says is so of row `r`**: a call as `refine` states it enters it as `tv_run::ent` has it, a return as `at_ret` has it is one of the ABI.
 pub open spec fn sig_ok(img: Image, m: MirCrate, pol: Policy, r: Row, g: Sig) -> bool {
@@ -520,7 +520,7 @@ fn names(gs: &Vec<Rg>, r: usize) -> (b: bool)
         invariant k <= gs@.len(),
         decreases gs@.len() - k,
     {
-        let hit = gs[k].p == r || (match gs[k].len { RLen::Reg(x) => x == r, RLen::Fix(_) | RLen::One | RLen::Rom { .. } => false });
+        let hit = gs[k].p == r || (match gs[k].len { RLen::Reg(x) => x == r, RLen::Fix(_) | RLen::One | RLen::Rom { .. } | RLen::Arg(_) => false });
         if hit { assert(gs@[k as int].p == r || (gs@[k as int].len matches RLen::Reg(x) && x == r)); return true; }
         k += 1;
     }
@@ -562,10 +562,10 @@ fn cut0(m: &MirCrate, tb: &Tabs, r: &Row) -> (o: Option<(Cut, RK, Ends, Vec<Rg>,
     }
     let mut k: usize = 0;
     while k < V_CUT
-        invariant k <= V_CUT, fl@.len() == k, forall|i: int| 0 <= i < k ==> #[trigger] fl@[i] ==> i < 4 || gs_has(gs@, i - 4), k > 0 ==> fl@[0],
+        invariant k <= V_CUT, fl@.len() == k, forall|i: int| 0 <= i < k ==> #[trigger] fl@[i] ==> i < 4 || i < V_ARG && gs_has(gs@, i - 4), k > 0 ==> fl@[0],
         decreases V_CUT - k,
     {
-        let b = k < 4 || names(&gs, k - 4);
+        let b = k < 4 || k < V_ARG && names(&gs, k - 4);
         fl.push(b);
         k += 1;
     }

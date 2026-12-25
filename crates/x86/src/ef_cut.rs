@@ -1,6 +1,8 @@
 //! **Arriving at a cut** (docs/x86/calls.md §2.4): a piece ends where the state that it came to is that of a cut, over the cut's variables. What the piece has done to memory is
 //! then the memory of the next one: the machine's writes are in it, and MIR's writes to seen objects must be the same ones (`logs`).
 #[cfg(verus_keep_ghost)]
+use crate::abi::high;
+#[cfg(verus_keep_ghost)]
 use crate::ef_place::lemma_owned;
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
@@ -52,7 +54,7 @@ use heap::model::theorem_disjoint;
 #[cfg(verus_keep_ghost)]
 use crate::ef_bare::*;
 #[cfg(verus_keep_ghost)]
-use crate::tv_rom::all_rom;
+use crate::ef_bare::all_fixed;
 #[cfg(verus_keep_ghost)]
 use crate::ef_cans::{now, rds_ok};
 use vstd::prelude::*;
@@ -108,7 +110,7 @@ pub open spec fn fun_ok(u: Fun) -> bool {
 #[verifier::opaque]
 pub open spec fn stands(t: Tab, we: We, f: nat, lay: Layout, vs: Seq<u64>, lent: ISet<u64>, since: nat, c: nat) -> bool {
     let u = t.funs[f as int];
-    &&& f < t.funs.len() && fun_ok(u) && lay.stk == u.g.stk && we.floor + u.need <= lay.rsp && c < LEVELS && we.floor + down(u, c) <= lay.rsp && lay.rsp + 8 <= we.top && since >= we.f
+    &&& f < t.funs.len() && fun_ok(u) && lay.stk == u.g.stk && lay.args.len() == argc(u.g.gs@) && high(lay) <= we.top && we.floor + u.need <= lay.rsp && c < LEVELS && we.floor + down(u, c) <= lay.rsp && lay.rsp + 8 <= we.top && since >= we.f
     &&& we.floor % 8 == 0 && we.top % 8 == 0 && forall|x: u64| #[trigger] lent.contains(x) ==> lay.rsp + 8 <= x < we.top
     &&& u.area matches Some(n) ==> vs[V_GPR + 7] + n <= u64::MAX
     &&& forall|x: u64| #[trigger] lent.contains(x) <==> (u.area matches Some(n) && vs[V_GPR + 7] <= x < vs[V_GPR + 7] + n)
@@ -129,11 +131,11 @@ pub proof fn lemma_below(t: Tab, we: We, acts: Seq<Act>)
 
 /// The regions of each function are words of the image.
 #[verifier::opaque]
-pub open spec fn all_words(t: Tab, we: We) -> bool { forall|f: int| 0 <= f < t.funs.len() ==> all_rom(we.img, (#[trigger] t.funs[f]).g.gs@, 0) }
+pub open spec fn all_words(t: Tab, we: We) -> bool { forall|f: int| 0 <= f < t.funs.len() ==> all_fixed(we.img, (#[trigger] t.funs[f]).g.gs@) }
 
 /// So they are in place wherever the image is.
 pub proof fn lemma_at_hand(t: Tab, we: We, f: int, lay: Layout, s: MState)
-    requires all_words(t, we), 0 <= f < t.funs.len(), loaded(we.img, lay.base, s),
+    requires all_words(t, we), 0 <= f < t.funs.len(), loaded(we.img, lay.base, s), args_in(lay, s), lay.args.len() == argc(t.funs[f].g.gs@),
     ensures rgs_ok(t.funs[f].g.gs@, lay, s), no_x(t.funs[f].g.gs@),
 {
     reveal(all_words);
@@ -159,6 +161,52 @@ pub open spec fn me(f: nat, b: Bk) -> Up { Up { f, lay: b.lay, vs: b.q.vars, lo:
 #[verifier::opaque]
 pub open spec fn begun(t: Tab, we: We, f: nat, b: Bk) -> bool {
     footing(t, we, f, b) && exists|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, me(f, b), t.funs[f as int].hs@, b, stk) && all_stood(t, we, acts)
+}
+
+/// What the running one got on the stack is there.
+pub proof fn lemma_args_acts(t: Tab, we: We, acts: Seq<Act>, u: Up, s: MState)
+    requires chain(t, acts, u), acts.len() > 0 ==> act_mem(t, acts.last(), s.mem) && stood(t, we, acts, acts.len() - 1), stack_there(we, s), we.floor <= u.lay.rsp,
+    ensures args_in(u.lay, s),
+{
+    reveal(chain);
+    if acts.len() == 0 { reveal(rooted); assert(above(t, acts, u, -1) == u); } else {
+        let n = acts.len() - 1;
+        let a = acts[n];
+        assert(act_ok(t, acts[n]));
+        assert(link(t, acts[n], above(t, acts, u, n)));
+        assert(above(t, acts, u, n) == u);
+        assert(a.lay.rsp + 8 <= we.top) by { reveal(stands); }
+        assert(u.lay.rsp + 8 == sp_of(t, a)) by { reveal(link); }
+        assert forall|x: u64| #[trigger] zone(t, a, x) implies s.mem.dom().contains(x) by { assert(we.floor <= x < we.top); assert(s.wr.contains(x)); }
+        lemma_sent(t, a, u, s);
+    }
+}
+
+/// It is apart from every object that others may see, and is not lent.
+pub proof fn lemma_args_lone(t: Tab, acts: Seq<Act>, u: Up, mem: Mem, l: Lie)
+    requires chain(t, acts, u), acts.len() > 0 ==> act_clear(t, acts.last(), mem, l),
+    ensures forall|k: nat, x: u64| #[trigger] on_obj(mem, l, k, x) ==> !sent(u.lay, x as int), forall|x: u64| sent(u.lay, x as int) ==> !#[trigger] lent_of(t, acts).contains(x),
+{
+    reveal(chain);
+    if acts.len() == 0 { reveal(rooted); assert(above(t, acts, u, -1) == u); } else {
+        let n = acts.len() - 1;
+        assert(act_ok(t, acts[n]));
+        assert(link(t, acts[n], above(t, acts, u, n)));
+        lemma_sent_lone(t, acts[n], u, mem, l);
+    }
+}
+
+pub proof fn lemma_args_begun(t: Tab, we: We, f: nat, b: Bk)
+    requires begun(t, we, f, b),
+    ensures args_in(b.lay, b.s0), b.lay.args.len() == argc(t.funs[f as int].g.gs@), high(b.lay) <= we.top,
+{
+    assert(footing(t, we, f, b)) by { reveal(begun); }
+    assert(we.floor <= b.lay.rsp && b.lay.args.len() == argc(t.funs[f as int].g.gs@) && high(b.lay) <= we.top) by { reveal(stands); }
+    let u = me(f, b);
+    let (acts, stk) = choose|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, u, t.funs[f as int].hs@, b, stk) && all_stood(t, we, acts);
+    assert(starts(t, acts, u, t.funs[f as int].hs@, b, stk) && all_stood(t, we, acts)) by { reveal(begun); }
+    if acts.len() > 0 { assert(act_mem(t, acts.last(), b.s0.mem)) by { reveal(waits); } assert(stood(t, we, acts, acts.len() - 1)); }
+    lemma_args_acts(t, we, acts, u, b.s0);
 }
 
 /// Both speak of the same run.
@@ -466,10 +514,11 @@ pub proof fn lemma_lent_same(t: Tab, we: We, f: nat, ns: Seq<Node>, b: Bk, log: 
 /// The machine's half.
 proof fn lemma_mac_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>, b: Bk, v: Vw, p: Pt)
     requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p),
-    ensures mac_ok(w, t.funs[c.f as int].g, c.a.ns@, c.m, next(t, c, ns, ids, b, v, p), p), wrote(b, p.s.mem),
+    ensures mac_ok(w, t.funs[c.f as int].g, c.a.ns@, c.m, next(t, c, ns, ids, b, v, p), p), wrote(b, p.s.mem), args_in(b.lay, p.s), b.lay.args.len() == argc(t.funs[c.f as int].g.gs@),
 {
     lemma_sane(t, we, w, c.f as nat, ns, m, b, p);
     reveal(joins);
+    lemma_args_begun(t, we, c.f as nat, b);
     reveal(begun);
     let (b2, hs, cs) = (next(t, c, ns, ids, b, v, p), t.funs[c.f as int].hs@, c.a.ns@);
     let q3 = vars_at(ns, b.q, ids);
@@ -477,8 +526,11 @@ proof fn lemma_mac_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     assert(b2.q.may =~= may_next(b2, hs, v));
     lemma_code(b.q.gs, b.q.may, b.z, b.lay, b.s0, p.s);
     crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s);
-    lemma_at_hand(t, we, c.f as int, b.lay, b2.s0);
+    lemma_at_hand(t, we, c.f as int, b.lay, b.s0);
     lemma_no_x(b.q.gs, b.s0);
+    lemma_args_kept(b.q, b.lay, b.s0, p.s);
+    lemma_args_mem(b.lay, p.s, b2.s0);
+    lemma_at_hand(t, we, c.f as int, b.lay, b2.s0);
     assert forall|i: usize| #[trigger] val(cs, b2.q, i) == val(cs, q3, i) by { lemma_plain(cs, b2.q, q3, i); }
     assert(le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret) by {
         assert forall|k: int| 0 <= k < 8 implies p.s.mem[#[trigger] wrap(b.lay.rsp + k)] == b.s0.mem[wrap(b.lay.rsp + k)] by { let x = wrap(b.lay.rsp + k); assert(x == b.lay.rsp + k); }
@@ -589,6 +641,7 @@ pub proof fn lemma_wrote(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: 
     requires ended(t, we, w, f, ns, facts, m, st, b, v, p),
     ensures wrote(b, p.s.mem), le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret,
 {
+    lemma_args_begun(t, we, f, b);
     reveal(begun);
     lemma_at_hand(t, we, f as int, b.lay, b.s0);
     lemma_no_x(b.q.gs, b.s0);
@@ -767,6 +820,7 @@ pub proof fn thm_arrive(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     let hs = t.funs[f as int].hs@;
     lemma_mac_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
     lemma_foot_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
+    lemma_args_mem(b.lay, p.s, b2.s0);
     lemma_at_hand(t, we, f as int, b2.lay, b2.s0);
     lemma_pinned(w, t.funs[c.f as int].g, c.a.ns@, c.m, b2, p);
     lemma_mir_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);

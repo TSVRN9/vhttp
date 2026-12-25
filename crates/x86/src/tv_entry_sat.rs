@@ -215,7 +215,7 @@ proof fn lemma_witness(w: World, r: Row, ps: Seq<Par>, rk: RK, vs: Seq<u64>, rsp
     let s = MState { gpr: gprs(rsp, vs), ..s0 };
     crate::xops::lemma_le_bound(s.mem, rsp, 8);
     lemma_widths();
-    let lay = Layout { base: 0, fs: 0, ret: le_bytes(s.mem, rsp, 8) as u64, rsp, stk: r.stk, ptrs: wit_ptrs(hid(rk), ps, vs) };
+    let lay = Layout { base: 0, fs: 0, ret: le_bytes(s.mem, rsp, 8) as u64, rsp, stk: r.stk, ptrs: wit_ptrs(hid(rk), ps, vs), args: seq![] };
     assert(loaded(w.img, 0, s));
     lemma_witness_stack(w.img, r.sym, lay, s);
     lemma_witness_zero(w.img, r.sym, s.mem, rsp - r.stk);

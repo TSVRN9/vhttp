@@ -680,7 +680,7 @@ proof fn lemma_entry_int(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>
 /// A shared region that `pointee_ok` accepts is `rg_ok`'s.
 pub proof fn lemma_region(w: World, b: Body, lay: Layout, st: nat, s: MState, g: Rg, al: int)
     requires
-        stack_ok(w.img, lay, st, s), lay.rsp == s.gpr[4], g.p < 16, n_ok(g.w), !g.x, !(g.len is Rom), g.arg < lay.ptrs.len(),
+        stack_ok(w.img, lay, st, s), lay.rsp == s.gpr[4], g.p < 16, n_ok(g.w), !g.x, crate::tv_mem::para(g), g.arg < lay.ptrs.len(),
         lay.ptrs[g.arg as int].len() >= 1, lay.ptrs[g.arg as int][0] == s.gpr[g.p as int],
         g.len matches RLen::Reg(r) ==> r < 16 && lay.ptrs[g.arg as int].len() >= 2 && lay.ptrs[g.arg as int][1] == s.gpr[r as int],
         pointee_ok(s.mem, shared_ok(w, b, lay, st), s.gpr[g.p as int] as int, rg_len(g, s) * g.w, al),

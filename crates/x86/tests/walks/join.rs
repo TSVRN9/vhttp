@@ -587,19 +587,19 @@ pub fn enters(us: &[Fun], s: &Site, c: &Stop, h: &x86::ef_walk::Hit) -> bool {
     let mut a = Arena { ns: h.a.ns.clone() };
     let bs: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
     let Some((d, _)) = x86::ef_match::called_from(&a, &h.m) else { return false };
-    let Some(e) = x86::ef_match::at_call(s, 0, c, d, us[s.to].area.is_some(), &mut a, &h.facts, &h.m, &h.st) else { return false };
+    let Some(e) = x86::ef_match::at_call(s, 0, c, d, us[s.to].area.is_some(), x86::ef_bare::argc_x(&us[s.to].g.gs), &mut a, &h.facts, &h.m, &h.st) else { return false };
     x86::ef_enter::calls_x(Ghost::assume_new(), &us[s.f], &us[s.to], s, c, &e, &bs, &mut a, &h.facts, Ghost::assume_new(), &h.m, &h.st)
 }
 
 /// The same for the call at the node `h` and the site `s`, whose callee begins at the cut `c`.
-pub fn missed_call(s: &Site, c: &Stop, lent: bool, h: &x86::ef_walk::Hit) -> Option<String> {
+pub fn missed_call(s: &Site, c: &Stop, lent: bool, argn: usize, h: &x86::ef_walk::Hit) -> Option<String> {
     use vstd::prelude::*;
     use x86::ef_join::*;
     let mut a = Arena { ns: h.a.ns.clone() };
     let fs = &h.facts;
     let mut ids: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
     let (d, _) = x86::ef_match::called_from(&a, &h.m)?;
-    let Some(e) = x86::ef_match::at_call(s, 0, c, d, lent, &mut a, &h.facts, &h.m, &h.st) else { return Some("no proposal".into()) };
+    let Some(e) = x86::ef_match::at_call(s, 0, c, d, lent, argn, &mut a, &h.facts, &h.m, &h.st) else { return Some("no proposal".into()) };
     ids.extend(e.ids);
     let vars: Vec<String> = ids[V_CUT..].iter().enumerate().map(|(k, x)| format!("v{} = {}", V_CUT + k, show(&a, *x, 6))).collect();
     macro_rules! ts { ($i:expr, $x:expr) => { term_same(&s.a, $i, &ids, Ghost::assume_new(), &mut a, fs, $x) } }
@@ -623,11 +623,9 @@ pub fn missed_enter(us: &[Fun], s: &Site, c: &Stop, h: &x86::ef_walk::Hit) -> St
     let fs = &h.facts;
     let bs: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
     let Some((d, _)) = x86::ef_match::called_from(&a, &h.m) else { return "no return address".into() };
-    let Some(e) = x86::ef_match::at_call(s, 0, c, d, u2.area.is_some(), &mut a, &h.facts, &h.m, &h.st) else { return "no proposal".into() };
+    let Some(e) = x86::ef_match::at_call(s, 0, c, d, u2.area.is_some(), x86::ef_bare::argc_x(&u2.g.gs), &mut a, &h.facts, &h.m, &h.st) else { return "no proposal".into() };
     if !x86::ef_enter::has_left_x(u, u2, s.to == s.f, d) { return format!("the stack: need {:x} of {:x}, at {d:x}, rec {:x}", u2.need, u.need, u2.rec); }
-    let mut s2 = bs.clone();
-    for r in 0..16 { s2[V_GPR + r] = h.m.g[r]; }
-    s2[V_RSP] = h.m.g[4];
+    let mut s2 = entry_ids(&mut a, h);
     s2.extend(e.ids2.iter());
     for r in 0..16 { if !term_same(&c.a, c.m.g[r], &s2, Ghost::assume_new(), &mut a, fs, h.m.g[r]) { return format!("the callee's register {r}"); } }
     let n = s.st.frs.len();

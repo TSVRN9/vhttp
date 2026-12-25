@@ -161,7 +161,7 @@ proof fn lemma_alloc_entry(img: Image, sym: u64, f: AllocFn)
     crate::sys::lemma_env_sat();
     let e = choose|e: Env| env_ok(e);
     let s = wit(img, sym, f);
-    let lay = Layout { base: 0, fs: 0, ret: le_bytes(s.mem, s.gpr[4], 8) as u64, rsp: s.gpr[4], stk: 0, ptrs: seq![] };
+    let lay = Layout { base: 0, fs: 0, ret: le_bytes(s.mem, s.gpr[4], 8) as u64, rsp: s.gpr[4], stk: 0, ptrs: seq![], args: seq![] };
     lemma_le_max(s.mem, s.gpr[4]);
     assert(asm_entry(img, sym, alloc_contract(f), e, lay, s));
 }

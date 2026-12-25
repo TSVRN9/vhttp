@@ -298,7 +298,7 @@ proof fn lemma_elem_inside(p: u64, len: u64, i: u64, w: u8, c: u64, n: u8, sv: u
 
 /// A region does not wrap.
 proof fn lemma_rg_end(g: Rg, lay: Layout, s0: MState)
-    requires rg_ok(g, lay, s0), !(g.len is Rom),
+    requires rg_ok(g, lay, s0), crate::tv_mem::para(g),
     ensures
         s0.gpr[g.p as int] + rg_len(g, s0) * g.w <= 0x1_0000_0000_0000_0000,
         g.w == 1 ==> rg_len(g, s0) * g.w == rg_len(g, s0),
@@ -318,7 +318,7 @@ pub fn in_rg(a: &Arena, fs: &Vec<Fact>, g: Rg, at: usize, n: u8) -> (r: bool)
     if g.p >= 16 || !(g.w == 1 || g.w == 2 || g.w == 4 || g.w == 8) {
         return false;
     }
-    let lr = match g.len { RLen::Reg(r) => if r < 16 { Some(r) } else { return false }, RLen::Fix(_) | RLen::One => None, RLen::Rom { .. } => return false };
+    let lr = match g.len { RLen::Reg(r) => if r < 16 { Some(r) } else { return false }, RLen::Fix(_) | RLen::One => None, RLen::Rom { .. } | RLen::Arg(_) => return false };
     let l = lin(a, at, 4);
     // the atom that is the region's address
     let var = V_GPR + g.p;
@@ -347,7 +347,7 @@ pub fn in_rg(a: &Arena, fs: &Vec<Fact>, g: Rg, at: usize, n: u8) -> (r: bool)
             _ => false,
         },
         RLen::One => rest.is_none() && c <= g.w as u64 && n as u64 <= g.w as u64 - c,
-        RLen::Reg(_) | RLen::Rom { .. } => false,
+        RLen::Reg(_) | RLen::Rom { .. } | RLen::Arg(_) => false,
     };
     if fixed {
         proof {
@@ -572,7 +572,10 @@ pub proof fn lemma_le_word(m: Map<u64, u8>, a: u64, n: u8)
 
 // ---- the read ----
 
-/// Whether the operand is memory whose base is not an address in the stack frame, or which is in a hole of it.
+/// `rsp0 + c` is above the return address, where argument words are.
+fn at_arg(c: u64) -> bool { 8 <= c && c < 8 + 8 * (V_CUT - V_ARG) as u64 }
+
+/// Whether the operand is memory whose base is not an address in the stack frame, or which is in a hole of it or above it.
 pub fn off_stack(a: &Arena, stk: u64, m: &MS, src: Opnd) -> (r: bool)
     requires a.wf(), ms_in(a.ns@, stk, *m),
     ensures r ==> src is Mem,
@@ -582,7 +585,7 @@ pub fn off_stack(a: &Arena, stk: u64, m: &MS, src: Opnd) -> (r: bool)
             Some(g) => {
                 let i = gix(g);
                 proof { assert(m.g@[i as int] < a.ns@.len()); }
-                match resolve(a, m.g[i]) { Some(c) => m.hs.len() > 0 && (mm.index.is_some() || at_hole(&m.hs, c.wrapping_add(i2u(mm.disp)))), None => true }
+                match resolve(a, m.g[i]) { Some(c) => m.hs.len() > 0 && (mm.index.is_some() || at_hole(&m.hs, c.wrapping_add(i2u(mm.disp)))) || mm.index.is_none() && at_arg(c.wrapping_add(i2u(mm.disp))), None => true }
             },
             None => true,
         },

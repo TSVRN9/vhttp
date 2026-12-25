@@ -4,7 +4,7 @@
 #[cfg(verus_keep_ghost)]
 use crate::ef_place::{lemma_owned, lemma_owned_in, owned};
 #[cfg(verus_keep_ghost)]
-use crate::abi::sysv_ret;
+use crate::abi::{high, sysv_ret};
 #[cfg(verus_keep_ghost)]
 use crate::eff_abi::ptr_rep;
 use crate::ef_act::*;
@@ -150,7 +150,7 @@ pub open spec fn known(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b:
     &&& shapes(u, c0, c1, k, need) && turns(u, c0, c1, k, b.q, q_after(b.q, words(p1.s))) && footing(t, we, c0.f as nat, b) && fresh(b, v, p)
     &&& v.mem == b.mem0 && v.l == b.l0 && v.kn == b.kn && p.s.gpr[4] == b.lay.rsp - k && b.q.vars.len() == V_CUT + c0.nv && pinv(b.q, b.lay, b.s0)
     &&& stirs(b.kn.recs, true, may_stir((b.lay.rsp - k) as u64, need, b.mem0, b.l0), b.s0, b_left(t, c0, b, v, l1, p1).s0) && stays(b.mem0, b.l0, p1.c.mem, l1) && b.l0.heap
-    &&& reach(b, v) && calm(b, v) && may_ok(b.q.may, b.lay, b.s0) && holes_ok(u.hs@, b.q.may, b.lay) && le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret
+    &&& args_in(b.lay, b.s0) && reach(b, v) && calm(b, v) && may_ok(b.q.may, b.lay, b.s0) && holes_ok(u.hs@, b.q.may, b.lay) && le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret
 }
 
 pub proof fn lemma_turns(t: Tab, c0: Stop, c1: Stop, k: u64, need: u64, q: Rho, ws: Seq<u64>)
@@ -258,6 +258,8 @@ proof fn lemma_known(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: 
     lemma_turns(t, c0, c1, k, need, b.q, Seq::new(9, |i: int| 0u64));
     assert(val(c0.a.ns@, b.q, c0.m.g@[4]) == wrap(b.q.vars[V_RSP as int] - k)) by { reveal(turns); }
     lemma_known_at(t, we, w, c0, c1, k, need, b, v, p);
+    assert(begun(t, we, c0.f as nat, b)) by { reveal(at); }
+    lemma_args_begun(t, we, c0.f as nat, b);
     assert(v.l.heap) by { reveal(left); }
     if has_held(c1.cans@) { lemma_set_apart(t, we, w, c0, c1, k, need, b, v, p, p1); }
     lemma_turns(t, c0, c1, k, need, b.q, words(p1.s));
@@ -316,6 +318,26 @@ proof fn lemma_stay(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk
         if p1.s.mem[x] != b.s0.mem[x] { lemma_changed(t, we, c0, c1, k, need, b, v, p, l1, p1, x); }
     }
     lemma_le_same(p1.s.mem, p.s.mem, a, n);
+}
+
+/// So are the arguments that the function got on the stack.
+proof fn lemma_args_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
+    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1),
+    ensures args_in(b.lay, p1.s), args_in(b.lay, b_left(t, c0, b, v, l1, p1).s0), b.lay.args.len() == argc(t.funs[c0.f as int].g.gs@), no_x(b.q.gs),
+{
+    hide(shapes);
+    hide(turns);
+    assert(b.lay.args.len() == argc(t.funs[c0.f as int].g.gs@) && high(b.lay) <= we.top) by { reveal(stands); }
+    crate::ef_cut::lemma_at_hand(t, we, c0.f as int, b.lay, b.s0);
+    assert forall|i: int| 0 <= i < b.lay.args.len() implies #[trigger] arg_ok(i, b.lay, p1.s) by {
+        assert(arg_ok(i, b.lay, b.s0));
+        let a = (b.lay.rsp + 8 + 8 * i) as u64;
+        assert forall|x: u64| a <= x < a + 8 implies !#[trigger] b.q.may.contains((x, true)) by {}
+        lemma_stay(t, we, c0, c1, k, need, b, v, p, l1, p1, a, 8);
+        lemma_le_same(p.s.mem, b.s0.mem, a, 8);
+        assert forall|x: u64| a <= x < b.lay.rsp + 16 + 8 * i implies #[trigger] p1.s.mem.dom().contains(x) by { assert(b.s0.mem.dom().contains(x)); reveal(stirs); }
+    }
+    lemma_args_mem(b.lay, p1.s, b_left(t, c0, b, v, l1, p1).s0);
 }
 
 /// So are those of the area lent, where no object is seen.
@@ -532,7 +554,7 @@ proof fn lemma_may_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b
     hide(mem_rep);
     let (b1, v1, hs) = (b_left(t, c0, b, v, l1, p1), v_left(v, l1, p1), t.funs[c0.f as int].hs@);
     assert forall|x: u64, wr: bool| #[trigger] b1.q.may.contains((x, wr)) implies
-        b1.s0.mem.dom().contains(x) && b1.q.may.contains((x, false)) && (wr ==> b1.s0.wr.contains(x) && !(b.lay.rsp <= x < b.lay.rsp + 8)) && (own(b.lay, x) ==> in_hole(hs, b.lay, x)) by {
+        b1.s0.mem.dom().contains(x) && b1.q.may.contains((x, false)) && (wr ==> b1.s0.wr.contains(x) && !(b.lay.rsp <= x < high(b.lay))) && (own(b.lay, x) ==> in_hole(hs, b.lay, x)) by {
         lemma_may_one(t, we, c0, c1, k, need, b, v, p, l1, p1, x, wr);
     }
 }
@@ -540,7 +562,7 @@ proof fn lemma_may_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b
 proof fn lemma_may_one(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt, x: u64, wr: bool)
     requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), mem_rep(b.kn, p1.c.mem, l1, p1.s), whole_objs(p1.c.mem), b_left(t, c0, b, v, l1, p1).q.may.contains((x, wr)),
     ensures
-        p1.s.mem.dom().contains(x), wr ==> p1.s.wr.contains(x) && !(b.lay.rsp <= x < b.lay.rsp + 8), own(b.lay, x) ==> in_hole(t.funs[c0.f as int].hs@, b.lay, x),
+        p1.s.mem.dom().contains(x), wr ==> p1.s.wr.contains(x) && !(b.lay.rsp <= x < high(b.lay)), own(b.lay, x) ==> in_hole(t.funs[c0.f as int].hs@, b.lay, x),
         b_left(t, c0, b, v, l1, p1).q.may.contains((x, false)),
 {
     hide(turns);
@@ -602,6 +624,7 @@ proof fn lemma_mac_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, nee
     lemma_may_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
     lemma_foot_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
     assert forall|i: usize| #[trigger] val(n1, b1.q, i) == val(n1, q3, i) by { lemma_plain(n1, b1.q, q3, i); }
+    lemma_args_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
     crate::ef_cut::lemma_at_hand(t, we, c0.f as int, lay, s1);
     assert(put(g, b1.q, b1.z, lay, s1));
     assert(pinv(b1.q, lay, s1)) by { assert forall|i: int| 0 <= i < 16 implies #[trigger] b1.q.vars[V_GPR + i] == s1.gpr[i] by { assert(b1.q.vars[V_GPR + i] == b.q.vars[V_GPR + i]); } }
@@ -888,7 +911,7 @@ pub proof fn thm_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need:
     assert(mem_rep(b.kn, p1.c.mem, l1, p1.s) && whole_objs(p1.c.mem) && p1.c.stk == p.c.stk) by { reveal(left); reveal(footing); }
     lemma_mac_left(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
     lemma_foot_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
-    assert(no_x(b1.q.gs)) by { reveal(footing); crate::ef_cut::lemma_at_hand(t, we, f as int, b1.lay, b1.s0); }
+    lemma_args_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
     lemma_pinned(w, t.funs[c0.f as int].g, c1.a.ns@, c1.m, b1, p1);
     lemma_mir_left(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
     lemma_quiet(t, we, c0, c1, k, need, b, v, p, l1, p1);

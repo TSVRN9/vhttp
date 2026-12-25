@@ -51,7 +51,7 @@ pub open spec fn sig_in(g: Sig) -> bool { g.cuts@.len() > 0 && cuts_in(g.cuts@, 
 
 /// The valuation at an entry with the MIR arguments `a`.
 pub open spec fn q0(gs: Seq<Rg>, lay: Layout, s: MState, a: Seq<Val>) -> Rho {
-    Rho { vars: Seq::new(V_CUT as nat, |k: int| if k == 0 { lay.base } else if k == 1 { lay.fs } else if k == 2 { lay.ret } else if k == 3 { lay.rsp } else { s.gpr[k - 4] }),
+    Rho { vars: Seq::new(V_CUT as nat, |k: int| if k == 0 { lay.base } else if k == 1 { lay.fs } else if k == 2 { lay.ret } else if k == 3 { lay.rsp } else if k < V_ARG { s.gpr[k - 4] } else { crate::abi::arg_word(lay, k - V_ARG) }),
         mem: s.mem, vals: a, gs, cs: Map::empty(), may: ISet::empty(), lv: ISet::empty() }
 }
 

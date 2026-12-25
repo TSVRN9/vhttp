@@ -159,19 +159,22 @@ pub open spec fn evs_in(ns: Seq<Node>, es: Seq<SE>) -> bool { forall|i: int| 0 <
 // ---- the machine ----
 
 /// The valuation's first variables: the load base, the FS base, the return address, `rsp` at entry, then the 16
-/// registers at entry. Every arena of a function has them; a cut's own variables follow.
+/// registers at entry and the argument words on the stack. Every arena of a function has them; a cut's own variables follow.
 pub const V_BASE: usize = 0;
 pub const V_FS: usize = 1;
 pub const V_RET: usize = 2;
 pub const V_RSP: usize = 3;
 pub const V_GPR: usize = 4;
-pub const V_CUT: usize = 20;
+/// The argument words above the return address, as many as there are.
+pub const V_ARG: usize = 20;
+pub const V_CUT: usize = 28;
 
 /// `q`'s variables are those of the call entered in `s0` at `lay`.
 pub open spec fn pinv(q: Rho, lay: Layout, s0: MState) -> bool {
     &&& q.vars.len() >= V_CUT
     &&& q.vars[0] == lay.base && q.vars[1] == lay.fs && q.vars[2] == lay.ret && q.vars[3] == lay.rsp
     &&& forall|i: int| 0 <= i < 16 ==> #[trigger] q.vars[V_GPR + i] == s0.gpr[i]
+    &&& forall|k: int| 0 <= k < V_CUT - V_ARG && k < lay.args.len() ==> #[trigger] q.vars[V_ARG + k] == lay.args[k]
 }
 
 /// `q` belongs to the call entered in `s0` at `lay`: its memory, that at the last cut, differs from the entry's only where the call may write.

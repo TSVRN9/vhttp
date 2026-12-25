@@ -343,7 +343,7 @@ fn cell_x(m: &MS, off: u64) -> (r: Option<usize>)
 }
 
 /// The variable that is the function's return address.
-pub const V_BACK: usize = 21;
+pub const V_BACK: usize = V_CUT + 1;
 
 /// The offsets are below `rsp + 16`: the return address at 16, the seventh argument of the call at 24, the call's own return address, `back`, at 32.
 pub open spec fn to_way(ns: Seq<Node>, w: Way, to: u64, back: u64) -> bool {
@@ -386,7 +386,7 @@ fn to_way_x(a: &Arena, w: &Way, to: u64) -> (r: Option<u64>)
 
 /// The moved frame: `rsp` 16 higher, 32 bytes of stack, the references as the layout's pointers.
 pub open spec fn lay6(lay: Layout, s: MState) -> Layout {
-    Layout { rsp: (s.gpr[4] + 16) as u64, stk: 32, ret: word_at(s, s.gpr[4] + 16), ptrs: Seq::new(6, |j: int| seq![c_arg(s, j + 1)]), ..lay }
+    Layout { rsp: (s.gpr[4] + 16) as u64, stk: 32, ret: word_at(s, s.gpr[4] + 16), ptrs: Seq::new(6, |j: int| seq![c_arg(s, j + 1)]), args: seq![], ..lay }
 }
 
 /// The entry state with the seventh argument in r11. Memory is the machine's.

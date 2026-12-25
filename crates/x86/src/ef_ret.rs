@@ -4,6 +4,8 @@
 //! may yet have to write it there: so the cut after a return (`Rets::r`) may begin with writes of MIR's.
 #[cfg(verus_keep_ghost)]
 use crate::ef_place::{lemma_owned, owned};
+#[cfg(verus_keep_ghost)]
+use crate::abi::high;
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
 use crate::abi_pass::byte_of;
@@ -49,7 +51,7 @@ use ctmir::sem_eff::{Cfg, EFr, Mem, AB, PV};
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
 #[cfg(verus_keep_ghost)]
-use crate::ef_bare::no_x;
+use crate::ef_bare::{args_in, no_x};
 use vstd::prelude::*;
 
 verus! {
@@ -367,12 +369,37 @@ proof fn lemma_last_ok(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
     assert(acts.take(n) =~= acts.drop_last());
 }
 
+/// What the caller got on its stack is still there, apart from all that others may see.
+proof fn lemma_args_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
+    requires gone(t, we, f, b, v1, acts, stk, s),
+    ensures ({
+        let lay = acts.last().lay;
+        &&& args_in(lay, s) && forall|k: nat, x: u64| #[trigger] on_obj(v1.mem, v1.l, k, x) ==> !sent(lay, x as int)
+        &&& forall|x: u64| sent(lay, x as int) ==> !#[trigger] acts.last().given.contains(x)
+    }),
+{
+    lemma_last_ok(t, we, f, b, v1, acts, stk, s);
+    let (a, dl) = (acts.last(), acts.drop_last());
+    let u = up_of(t, a);
+    lemma_links_to(t, f, b, acts, u);
+    assert(we.floor <= a.lay.rsp) by { reveal(stands); }
+    if dl.len() > 0 {
+        let n = dl.len() - 1;
+        assert(dl[n] == acts[n]);
+        assert(act_mem(t, acts[n], s.mem) && act_clear(t, acts[n], v1.mem, v1.l)) by { reveal(waits); }
+        assert(stood(t, we, acts, n));
+    }
+    assert(stack_there(we, s)) by { assert forall|x: u64| we.floor <= x < we.top implies #[trigger] s.wr.contains(x) && s.mem.dom().contains(x) by { assert(b.s0.wr.contains(x)); } }
+    lemma_args_acts(t, we, dl, u, s);
+    lemma_args_lone(t, dl, u, v1.mem, v1.l);
+}
+
 /// What may be reached from the caller's cut on.
 proof fn lemma_may_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState, y: u64, wr: bool)
     requires gone(t, we, f, b, v1, acts, stk, s), b_to(t, b, v1, acts, stk, s).q.may.contains((y, wr)),
     ensures ({
         let b2 = b_to(t, b, v1, acts, stk, s);
-        &&& s.mem.dom().contains(y) && b2.q.may.contains((y, false)) && (wr ==> s.wr.contains(y) && !(b2.lay.rsp <= y < b2.lay.rsp + 8))
+        &&& s.mem.dom().contains(y) && b2.q.may.contains((y, false)) && (wr ==> s.wr.contains(y) && !(b2.lay.rsp <= y < high(b2.lay)))
         &&& own(b2.lay, y) ==> in_hole(fun(t, acts.last()).hs@, b2.lay, y)
     }),
 {
@@ -383,6 +410,7 @@ proof fn lemma_may_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk
     assert(b.lay.rsp + 8 == sp_of(t, a)) by { reveal(link); }
     reveal(act_ok);
     assert(we.floor + a.lay.stk <= a.lay.rsp && a.lay.rsp + 8 <= we.top && a.lay.stk == fun(t, a).g.stk) by { reveal(stands); }
+    lemma_args_to(t, we, f, b, v1, acts, stk, s);
     let (k, z) = crate::ef_call::lemma_why(b2, b1, hs, v1, y, wr);
     if on_obj(v1.mem, v1.l, k, y) && (wr ==> v1.mem.objs[k as int].wr) {
         assert(b.q.may.contains((y, wr)));
@@ -573,7 +601,7 @@ proof fn lemma_mac_to(t: Tab, we: We, w: Side, f: nat, b: Bk, v1: Vw, acts: Seq<
     lemma_takes(t, a, y, ex, q);
     lemma_terms(t, a, y, ex, q);
     assert(may_ok(q.may, lay, b2.s0) && holes_ok(y.r.m.hs@, q.may, lay)) by {
-        assert forall|z: u64, wr: bool| #[trigger] q.may.contains((z, wr)) implies p.s.mem.dom().contains(z) && q.may.contains((z, false)) && (wr ==> p.s.wr.contains(z) && !(lay.rsp <= z < lay.rsp + 8)) by {
+        assert forall|z: u64, wr: bool| #[trigger] q.may.contains((z, wr)) implies p.s.mem.dom().contains(z) && q.may.contains((z, false)) && (wr ==> p.s.wr.contains(z) && !(lay.rsp <= z < high(lay))) by {
             lemma_may_to(t, we, f, b, v1, acts, stk, p.s, z, wr);
         }
         assert forall|z: u64| own(lay, z) && #[trigger] q.may.contains((z, false)) implies in_hole(y.r.m.hs@, lay, z) by { lemma_may_to(t, we, f, b, v1, acts, stk, p.s, z, false); }
@@ -583,6 +611,9 @@ proof fn lemma_mac_to(t: Tab, we: We, w: Side, f: nat, b: Bk, v1: Vw, acts: Seq<
     lemma_stk_to(t, we, f, b, v1, acts, y, stk, p.s);
     let u = p.s;
     assert(c.f < t.funs.len()) by { reveal(act_ok); }
+    lemma_args_to(t, we, f, b, v1, acts, stk, p.s);
+    crate::ef_bare::lemma_args_mem(lay, p.s, b2.s0);
+    assert(lay.args.len() == crate::ef_bare::argc(g.gs@)) by { reveal(stands); }
     crate::ef_cut::lemma_at_hand(t, we, c.f as int, lay, b2.s0);
     assert(lmem(rn, q, y.r.m.log@) == u.mem) by {
         lemma_lent_to(t, we, f, b, v1, acts, stk, u);
@@ -868,6 +899,7 @@ proof fn lemma_links_to(t: Tab, f: nat, b: Bk, acts: Seq<Act>, u: Up)
     reveal(chain);
     assert(rooted(t, dl, u)) by {
         reveal(rooted);
+        assert(above(t, dl, u, -1).lay == above(t, acts, me(f, b), -1).lay);
         assert forall|i: int| 0 <= i < dl.len() implies since_ok(dl.take(i), (#[trigger] dl[i]).from) && dl[i].given == lent_of(t, dl.take(i)) by { assert(dl[i] == acts[i]); assert(dl.take(i) =~= acts.take(i)); }
     }
     assert forall|i: int| 0 <= i < dl.len() implies #[trigger] act_ok(t, dl[i]) && link(t, dl[i], above(t, dl, u, i)) by {
@@ -1009,7 +1041,7 @@ proof fn lemma_may_ok_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, 
         && forall|x: u64| in_hole(hs, b2.lay, x) || #[trigger] b2.lent.contains(x) ==> b2.q.may.contains((x, true)) && b2.q.lv.contains(x) }),
 {
     let (hs, b2) = (fun(t, acts.last()).hs@, b_to(t, b, v1, acts, stk, s));
-    assert forall|z: u64, wr: bool| #[trigger] b2.q.may.contains((z, wr)) implies s.mem.dom().contains(z) && b2.q.may.contains((z, false)) && (wr ==> s.wr.contains(z) && !(b2.lay.rsp <= z < b2.lay.rsp + 8)) by {
+    assert forall|z: u64, wr: bool| #[trigger] b2.q.may.contains((z, wr)) implies s.mem.dom().contains(z) && b2.q.may.contains((z, false)) && (wr ==> s.wr.contains(z) && !(b2.lay.rsp <= z < high(b2.lay))) by {
         lemma_may_to(t, we, f, b, v1, acts, stk, s, z, wr);
     }
     assert forall|z: u64| own(b2.lay, z) && #[trigger] b2.q.may.contains((z, false)) implies in_hole(hs, b2.lay, z) by { lemma_may_to(t, we, f, b, v1, acts, stk, s, z, false); }
@@ -1117,7 +1149,7 @@ proof fn lemma_regs_kept(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: 
 
 /// The machine wrote only what it may.
 proof fn lemma_unwritten(t: Tab, we: We, f: nat, b: Bk, mm: Map<u64, u8>)
-    requires footing(t, we, f, b), same_off(b.q.gs, b.q.may, b.lay, b.s0, mm), may_ok(b.q.may, b.lay, b.s0),
+    requires footing(t, we, f, b), same_off(b.q.gs, b.q.may, b.lay, b.s0, mm), may_ok(b.q.may, b.lay, b.s0), args_in(b.lay, b.s0),
     ensures forall|x: u64| !b.s0.wr.contains(x) ==> #[trigger] mm[x] == b.s0.mem[x],
 {
     reveal(stands);
@@ -1149,6 +1181,7 @@ proof fn lemma_gone(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<F
     lemma_mem_next(t, we, w, f, ns, facts, m, st, b, v, p, p.s);
     lemma_left(ns, st, b, v, p);
     lemma_wrote(t, we, w, f, ns, facts, m, st, b, v, p);
+    lemma_args_begun(t, we, f, b);
     lemma_unwritten(t, we, f, b, p.s.mem);
     lemma_reach_up(b, v1);
     crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s);
@@ -1263,6 +1296,7 @@ proof fn lemma_pin_to(t: Tab, we: We, w: Side, f: nat, y: Rets, b2: Bk, p: Pt)
     requires begun(t, we, f, b2), mac_ok(w, t.funs[f as int].g, y.r.a.ns@, y.r.m, b2, p),
     ensures no_x(b2.q.gs), pinned(b2),
 {
+    lemma_args_begun(t, we, f, b2);
     assert(no_x(b2.q.gs)) by { reveal(begun); crate::ef_cut::lemma_at_hand(t, we, f as int, b2.lay, b2.s0); }
     lemma_pinned(w, t.funs[f as int].g, y.r.a.ns@, y.r.m, b2, p);
 }

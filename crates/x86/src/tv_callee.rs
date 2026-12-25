@@ -122,7 +122,7 @@ pub open spec fn words_of(gs: Seq<Rg>, s: MState, i: int) -> Seq<u64> {
 
 /// **The callee's layout**, entered in `s` by a CALL whose return address `ra` is `off` bytes below the caller's `rsp` at entry.
 pub open spec fn lay_of(g: Sig, lay: Layout, s: MState, off: u64, ra: u64) -> Layout {
-    Layout { base: lay.base, fs: lay.fs, ret: wrap(lay.base + ra), rsp: (lay.rsp - off) as u64, stk: g.stk, ptrs: Seq::new(0x1_0000_0000_0000_0000, |i: int| words_of(g.gs@, s, i)) }
+    Layout { base: lay.base, fs: lay.fs, ret: wrap(lay.base + ra), rsp: (lay.rsp - off) as u64, stk: g.stk, ptrs: Seq::new(0x1_0000_0000_0000_0000, |i: int| words_of(g.gs@, s, i)), args: seq![] }
 }
 
 #[verifier::spinoff_prover]
@@ -257,7 +257,7 @@ pub struct Site { pub off: u64, pub ra: u64, pub ids: Vec<usize>, pub ps: Vec<Pl
 pub open spec fn site_ok(ns: Seq<Node>, m: MS, x: Site) -> bool {
     &&& ids_in(ns, x.ids@) && x.ids@.len() == V_CUT && ns[x.ids@[0] as int] == Node::Var(V_BASE) && ns[x.ids@[1] as int] == Node::Var(V_FS)
     &&& forall|i: int| 0 <= i < 16 ==> #[trigger] x.ids@[V_GPR + i] == m.g@[i]
-    &&& x.ids@[3] == m.g@[4]
+    &&& x.ids@[3] == m.g@[4] && forall|i: int| V_ARG <= i < V_CUT ==> ns[#[trigger] x.ids@[i] as int] == Node::Const(0)
     &&& forall|q: Rho| q.vars.len() >= V_CUT ==> #[trigger] val(ns, q, x.ids@[2]) == wrap(q.vars[0] + x.ra)
     &&& exists|j: int| 0 <= j < m.stk@.len() && (#[trigger] m.stk@[j]).off == x.off && m.stk@[j].n == 8 && m.stk@[j].t == x.ids@[2]
 }
@@ -294,7 +294,9 @@ fn site(a: &mut Arena, stk: u64, m: &MS) -> (r: Option<Site>)
     let b = intern(a, Node::Var(V_BASE));
     let ghost a1 = *a;
     let f = intern(a, Node::Var(V_FS));
-    proof { lemma_ext_trans(a0, a1, *a); lemma_ext(a0, *a); lemma_ms_ext(a0, *a, stk, *m); }
+    let ghost a2 = *a;
+    let z = intern(a, Node::Const(0));
+    proof { lemma_ext_trans(a1, a2, *a); lemma_ext_trans(a0, a1, *a); lemma_ext(a0, *a); lemma_ms_ext(a0, *a, stk, *m); }
     let mut ids: Vec<usize> = Vec::new();
     ids.push(b);
     ids.push(f);
@@ -311,7 +313,16 @@ fn site(a: &mut Arena, stk: u64, m: &MS) -> (r: Option<Site>)
         ids.push(m.g[k]);
         k += 1;
     }
-    proof { assert(a.ns@[b as int] == a1.ns@[b as int]); }
+    while k < 16 + (V_CUT - V_ARG)
+        invariant
+            16 <= k <= 16 + (V_CUT - V_ARG), ids@.len() == V_GPR + k, m.g@.len() == 16, ids_in(a.ns@, ids@), ids@[0] == b, ids@[1] == f, ids@[2] == t, ids@[3] == m.g@[4],
+            forall|i: int| 0 <= i < 16 ==> #[trigger] ids@[V_GPR + i] == m.g@[i], z < a.ns@.len(), forall|i: int| V_ARG <= i < ids@.len() ==> #[trigger] ids@[i] == z,
+        decreases 16 + (V_CUT - V_ARG) - k,
+    {
+        ids.push(z);
+        k += 1;
+    }
+    proof { assert(a.ns@[b as int] == a1.ns@[b as int] && a.ns@[f as int] == a2.ns@[f as int]); }
     Some(Site { off, ra, ids, ps: Vec::new() })
 }
 
@@ -455,7 +466,8 @@ proof fn lemma_vars(cx: Cx, ns: Seq<Node>, facts: Seq<Fact>, m: MS, sg: Sig, x: 
     let j = choose|j: int| 0 <= j < m.stk@.len() && (#[trigger] m.stk@[j]).off == x.off && m.stk@[j].n == 8 && m.stk@[j].t == x.ids@[2];
     assert(le_bytes(s.mem, (lay.rsp - m.stk@[j].off) as u64, m.stk@[j].n as nat) == val(ns, q, m.stk@[j].t));
     assert forall|k: int| 0 <= k < V_CUT implies xs[k] == valn(ns, q, x.ids@)[k] by {
-        if k >= 4 {
+        if k >= V_ARG { assert(val(ns, q, x.ids@[k]) == 0); }
+        else if k >= 4 {
             assert(x.ids@[V_GPR + (k - 4)] == m.g@[k - 4]);
             assert(s.gpr[k - 4] == val(ns, q, m.g@[k - 4]));
         }
@@ -517,7 +529,7 @@ proof fn lemma_ent(cx: Cx, ns: Seq<Node>, facts: Seq<Fact>, m: MS, sg: Sig, cf: 
     let p = q0(sg.gs@, y, s, a);
     lemma_vars(cx, ns, facts, m, sg, x, q, z, lay, s0, s);
     assert(p.vars == q0(sg.gs@, y, s, seq![]).vars);
-    assert forall|k: int| 0 <= k < sg.gs@.len() implies par_ok(#[trigger] sg.gs@[k], y, s) && !(sg.gs@[k].len is Rom) by {
+    assert forall|k: int| 0 <= k < sg.gs@.len() implies par_ok(#[trigger] sg.gs@[k], y, s) && crate::tv_mem::para(sg.gs@[k]) by {
         assert(at_place(cx.gs@, cx.stk, x.off, ns, m, sg.gs@[k], x.ps@[k]));
         lemma_sub_ok(cx.gs@, cx.stk, x.off, ns, m, q, lay, s0, s, sg, x.ps@, x.ra, k);
     }

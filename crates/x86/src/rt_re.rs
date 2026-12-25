@@ -50,6 +50,8 @@ use crate::state::*;
 use crate::tv_rom::segs_apart;
 #[cfg(verus_keep_ghost)]
 use heap::model::*;
+#[cfg(verus_keep_ghost)]
+use crate::tv_sym::V_CUT;
 use vstd::prelude::*;
 
 verus! {
@@ -316,12 +318,12 @@ pub open spec fn re_ret(k: usize) -> WantV {
     WantV {
         ret: true,
         pc: 0,
-        regs: seq![(0usize, Ex::V(k)), (3, Ex::V(23)), (5, Ex::V(9)), (12, Ex::V(22)), (13, Ex::V(17)), (14, Ex::V(21)), (15, Ex::V(20))],
+        regs: seq![(0usize, Ex::V(k)), (3, Ex::V(31)), (5, Ex::V(9)), (12, Ex::V(30)), (13, Ex::V(17)), (14, Ex::V(29)), (15, Ex::V(28))],
         words: seq![],
     }
 }
 
-pub open spec fn re_words(back: u64) -> Seq<(u64, Ex)> { seq![(8u64, Ex::V(20)), (16, Ex::V(21)), (24, Ex::V(22)), (32, Ex::V(23)), (48, Ex::A(back))] }
+pub open spec fn re_words(back: u64) -> Seq<(u64, Ex)> { seq![(8u64, Ex::V(28)), (16, Ex::V(29)), (24, Ex::V(30)), (32, Ex::V(31)), (48, Ex::A(back))] }
 
 pub open spec fn re_copy(t: ReTab, back: u64) -> WantV {
     WantV {
@@ -363,7 +365,7 @@ pub open spec fn ze_ret() -> WantV {
     WantV {
         ret: true,
         pc: 0,
-        regs: seq![(0usize, Ex::V(4)), (3, Ex::V(20)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))],
+        regs: seq![(0usize, Ex::V(4)), (3, Ex::V(28)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))],
         words: seq![],
     }
 }
@@ -372,7 +374,7 @@ pub open spec fn ze_fill(t: ReTab) -> WantV {
     WantV {
         ret: false,
         pc: t.set,
-        regs: seq![(7usize, Ex::V(4)), (6, Ex::K(0)), (2, Ex::V(7)), (3, Ex::V(20)), (4, Ex::S(0)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))],
+        regs: seq![(7usize, Ex::V(4)), (6, Ex::K(0)), (2, Ex::V(7)), (3, Ex::V(28)), (4, Ex::S(0)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))],
         words: seq![],
     }
 }
@@ -389,7 +391,7 @@ pub proof fn lemma_vars(lay: Layout, t: MState, vals: Seq<u64>)
     ensures ({
         let q = q_mid(seq![], lay, t, vals);
         &&& q.vars[0] == lay.base && q.vars[3] == lay.rsp && (forall|i: int| 4 <= i < 20 ==> #[trigger] q.vars[i] == t.gpr[i - 4])
-        &&& forall|i: int| 20 <= i < 20 + vals.len() ==> #[trigger] q.vars[i] == vals[i - 20]
+        &&& forall|i: int| V_CUT <= i < V_CUT + vals.len() ==> #[trigger] q.vars[i] == vals[i - V_CUT]
     }),
 {
 }
@@ -838,7 +840,7 @@ fn re_ask_x(t: &ReTab, back: u64) -> (w: Want)
 fn re_ret_x(k: usize) -> (w: Want)
     ensures w@ == re_ret(k),
 {
-    let w = Want { ret: true, pc: 0, regs: vec![(0usize, Ex::V(k)), (3, Ex::V(23)), (5, Ex::V(9)), (12, Ex::V(22)), (13, Ex::V(17)), (14, Ex::V(21)), (15, Ex::V(20))], words: Vec::new() };
+    let w = Want { ret: true, pc: 0, regs: vec![(0usize, Ex::V(k)), (3, Ex::V(31)), (5, Ex::V(9)), (12, Ex::V(30)), (13, Ex::V(17)), (14, Ex::V(29)), (15, Ex::V(28))], words: Vec::new() };
     proof { assert(w@ =~= re_ret(k)); }
     w
 }
@@ -846,7 +848,7 @@ fn re_ret_x(k: usize) -> (w: Want)
 fn re_copy_x(t: &ReTab, back: u64) -> (w: Want)
     ensures w@ == re_copy(*t, back),
 {
-    let w = Want { ret: false, pc: t.cpy, regs: vec![(7usize, Ex::V(4)), (6, Ex::V(19)), (2, Ex::Min(18, 16)), (3, Ex::V(7)), (4, Ex::S(48)), (5, Ex::V(9)), (12, Ex::V(4)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))], words: vec![(8u64, Ex::V(20)), (16, Ex::V(21)), (24, Ex::V(22)), (32, Ex::V(23)), (48, Ex::A(back))] };
+    let w = Want { ret: false, pc: t.cpy, regs: vec![(7usize, Ex::V(4)), (6, Ex::V(19)), (2, Ex::Min(18, 16)), (3, Ex::V(7)), (4, Ex::S(48)), (5, Ex::V(9)), (12, Ex::V(4)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))], words: vec![(8u64, Ex::V(28)), (16, Ex::V(29)), (24, Ex::V(30)), (32, Ex::V(31)), (48, Ex::A(back))] };
     proof { assert(w@ =~= re_copy(*t, back)); }
     w
 }
@@ -854,7 +856,7 @@ fn re_copy_x(t: &ReTab, back: u64) -> (w: Want)
 fn re_give_x(t: &ReTab, back: u64) -> (w: Want)
     ensures w@ == re_give(*t, back),
 {
-    let w = Want { ret: false, pc: t.free, regs: vec![(7usize, Ex::A(t.recs)), (6, Ex::V(19)), (2, Ex::V(18)), (1, Ex::V(7)), (4, Ex::S(48)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17))], words: vec![(8u64, Ex::V(20)), (16, Ex::V(21)), (24, Ex::V(22)), (32, Ex::V(23)), (48, Ex::A(back))] };
+    let w = Want { ret: false, pc: t.free, regs: vec![(7usize, Ex::A(t.recs)), (6, Ex::V(19)), (2, Ex::V(18)), (1, Ex::V(7)), (4, Ex::S(48)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17))], words: vec![(8u64, Ex::V(28)), (16, Ex::V(29)), (24, Ex::V(30)), (32, Ex::V(31)), (48, Ex::A(back))] };
     proof { assert(w@ =~= re_give(*t, back)); }
     w
 }
@@ -870,7 +872,7 @@ fn ze_ask_x(t: &ReTab, back: u64) -> (w: Want)
 fn ze_ret_x() -> (w: Want)
     ensures w@ == ze_ret(),
 {
-    let w = Want { ret: true, pc: 0, regs: vec![(0usize, Ex::V(4)), (3, Ex::V(20)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))], words: Vec::new() };
+    let w = Want { ret: true, pc: 0, regs: vec![(0usize, Ex::V(4)), (3, Ex::V(28)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))], words: Vec::new() };
     proof { assert(w@ =~= ze_ret()); }
     w
 }
@@ -878,7 +880,7 @@ fn ze_ret_x() -> (w: Want)
 fn ze_fill_x(t: &ReTab) -> (w: Want)
     ensures w@ == ze_fill(*t),
 {
-    let w = Want { ret: false, pc: t.set, regs: vec![(7usize, Ex::V(4)), (6, Ex::K(0)), (2, Ex::V(7)), (3, Ex::V(20)), (4, Ex::S(0)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))], words: Vec::new() };
+    let w = Want { ret: false, pc: t.set, regs: vec![(7usize, Ex::V(4)), (6, Ex::K(0)), (2, Ex::V(7)), (3, Ex::V(28)), (4, Ex::S(0)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))], words: Vec::new() };
     proof { assert(w@ =~= ze_fill(*t)); }
     w
 }

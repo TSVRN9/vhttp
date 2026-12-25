@@ -13,7 +13,7 @@ The work follows the table in `calls.md` §4, one row after the other:
 | Tail jumps | done, but where the caller's result is in a hole of its frame |
 | `memcpy` of a length that is not constant | open |
 | `&mut [T]` callees | open |
-| Arguments on the stack (40 functions) | open; the design: the words are variables fixed for the activation, as the return address is |
+| Arguments on the stack (42 functions) | done in the walk (`calls.md` §2.4a), for words that are only read; 5-seed runs to come |
 | Cuts for the 49 loops left, and for the eff side | the eff side has a producer (`tests/walks`), which joins what the walk finds at a place; loops with memory of changing length are refused |
 | `main_refines` from the table, and its gate | open |
 

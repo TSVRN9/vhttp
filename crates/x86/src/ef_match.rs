@@ -417,8 +417,27 @@ pub fn called_from(a: &Arena, m: &MS) -> (r: Option<(u64, u64)>) {
     None
 }
 
-/// The proposal for the call at the site `s`, number `k`, of the callee whose entry is the cut `c`; `d` as `called_from` gives it, `lent`: the callee writes its result to an area.
-pub fn at_call(s: &Site, k: usize, c: &Stop, d: u64, lent: bool, a: &mut Arena, fs: &Vec<Fact>, m: &MS, st: &SSt) -> (r: Option<Ent>)
+/// The words that the caller may have put there as arguments, one above the return address `d` after the other.
+fn args_at(m: &MS, d: u64, n: usize) -> (r: Vec<usize>) {
+    let mut r: Vec<usize> = Vec::new();
+    while r.len() < n && r.len() < 0xffff
+        decreases n - r.len(),
+    {
+        let e = 8 + 8 * r.len() as u64;
+        if d < e { return r; }
+        let mut j: usize = 0;
+        while j < m.stk.len() && !(m.stk[j].off == d - e && m.stk[j].n == 8)
+            invariant d >= e, j <= m.stk@.len(),
+            decreases m.stk.len() - j,
+        { j += 1; }
+        if j == m.stk.len() { return r; }
+        r.push(m.stk[j].t);
+    }
+    r
+}
+
+/// The proposal for the call at the site `s`, number `k`, of the callee whose entry is the cut `c`; `d` as `called_from` gives it, `lent`: the callee writes its result to an area; `n2`: so many arguments it gets on the stack.
+pub fn at_call(s: &Site, k: usize, c: &Stop, d: u64, lent: bool, n2: usize, a: &mut Arena, fs: &Vec<Fact>, m: &MS, st: &SSt) -> (r: Option<Ent>)
     requires old(a).wf(),
     ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(x) ==> x.t == k && ids_in(final(a).ns@, x.ids@) && ids_in(final(a).ns@, x.ids2@),
 {
@@ -460,7 +479,7 @@ pub fn at_call(s: &Site, k: usize, c: &Stop, d: u64, lent: bool, a: &mut Arena, 
         lemma_ext_trans(a0, a6, *a);
         lemma_mt_ext(a6, *a, t);
     }
-    Some(Ent { t: k, ids: t.ids, ps: t.ps, ids2: u.ids, ps2: u.ps, d, ar })
+    Some(Ent { args: args_at(m, d, n2), t: k, ids: t.ids, ps: t.ps, ids2: u.ids, ps2: u.ps, d, ar })
 }
 
 } // verus!

@@ -68,7 +68,7 @@ use ctmir::sem_eff_idem::fit;
 use ctmir::sem_eff_xt::cx_ok;
 use ctmir::sem_eff_xt::Cx as Dump;
 #[cfg(verus_keep_ghost)]
-use crate::tv_rom::all_rom;
+use crate::ef_bare::all_fixed;
 #[cfg(verus_keep_ghost)]
 use crate::ef_led::{led_from, opens};
 #[cfg(verus_keep_ghost)]
@@ -334,13 +334,13 @@ pub enum Bad { Fun(usize), Rom(usize), Site(usize), Back(usize), Cut(usize), Rou
 
 /// The regions of each function are words of the image.
 fn roms_x(img: &Image, t: &Vec<Fun>) -> (r: Option<usize>)
-    ensures r is None ==> forall|k: int| 0 <= k < t@.len() ==> all_rom(*img, (#[trigger] t@[k]).g.gs@, 0),
+    ensures r is None ==> forall|k: int| 0 <= k < t@.len() ==> all_fixed(*img, (#[trigger] t@[k]).g.gs@),
 {
     if !crate::mem_img::img_ok_x(img) { return Some(0); }
     proof { assert(crate::tv_rom::segs_apart(*img)) by { reveal(crate::mem_img::img_ok); } }
     let mut k: usize = 0;
     while k < t.len()
-        invariant k <= t@.len(), crate::tv_rom::segs_apart(*img), forall|j: int| 0 <= j < k ==> all_rom(*img, (#[trigger] t@[j]).g.gs@, 0),
+        invariant k <= t@.len(), crate::tv_rom::segs_apart(*img), forall|j: int| 0 <= j < k ==> all_fixed(*img, (#[trigger] t@[j]).g.gs@),
         decreases t.len() - k,
     {
         if !crate::ef_bare::words_x(img, &t[k].g.gs) { return Some(k); }
