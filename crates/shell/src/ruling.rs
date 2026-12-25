@@ -286,6 +286,25 @@ pub open spec fn risen(h: Seq<Ev>, a: Seq<Act>, xs: Seq<Act>) -> bool {
     forall|j: int| 0 <= j < pkts(h, xs).len() && (#[trigger] pkts(h, xs)[j]).counts ==> unnamed(h, a, pkts(h, xs)[j])
 }
 
+/// The packets of a datagram sent come after those before it (split from `lemma_rulings_sent` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_pkts_sent(h: Seq<Ev>, a: Seq<Act>, y: Act)
+    ensures
+        pkts(h, a.push(y)) == pkts(h, a) + pkts(h, seq![y]),
+{
+    let (b, e, z) = (a.push(y), seq![y], Seq::<Act>::empty());
+    assert(b.drop_last() =~= a);
+    assert(e.drop_last() =~= z);
+    assert(pkts(h, z) == Seq::<Pkt>::empty());
+    let m = match y {
+        Act::Sent { at, ps, .. } => ps.map_values(|p: quic::datagram::SpecOutPacket| pkt_of(ev_now(h[at]), ev_peer(h[at]), p)),
+        _ => Seq::empty(),
+    };
+    assert(pkts(h, b) == pkts(h, a) + m);
+    assert(pkts(h, e) == pkts(h, z) + m);
+    assert(pkts(h, e) =~= m);
+}
+
 /// A datagram sent.
 pub proof fn lemma_rulings_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act)
     requires
@@ -300,9 +319,7 @@ pub proof fn lemma_rulings_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
     lemma_unopened_push(h, cfg, l, a, y);
     lemma_one_more(a, y);
     lemma_all_ruled_push(h, cfg, l, at, a, y);
-    assert(b.drop_last() =~= a && e.drop_last() =~= Seq::<Act>::empty() && e.last() == y);
-    reveal_with_fuel(pkts, 2);
-    assert(pkts(h, e) =~= pkts(h, b).skip(n as int));
+    lemma_pkts_sent(h, a, y);
     assert(over(h, cfg, l, b)) by {
         reveal(over);
         reveal(risen);
