@@ -463,3 +463,10 @@ return may leave a copy. Cut where the secret stays with one owner. A lone `hide
 - **A `return` inside a loop does not know that the ghost copy made before the loop is `old(x)`**: put `l0 == old(x)@` in the invariant when the ensures of the early exit needs it.
 - **What a text gate cannot see, ask of the MIR.** `ctmir` decodes the shipped build's dumps; a pass over them is one spec (`marks`, closed under calls), a fixpoint that is checked and not trusted, and a pin file compared both ways
   (`ctmir::asks`). Write the prototype in Python over `target/ct/out/shipped/mir-*.json` first: it settles the rules in an hour and is a second opinion on the result.
+
+**From cl-r9 (dev, seed 0).** A big witness passed in as a parameter and not returned with its ensures: 124% to 41%. A lemma over a huge step relation: one lemma that opens it and gives a flat predicate, a second that does the
+arithmetic. A lemma that names `rx_of_kp(..)` ran out until it was stated over an abstract `rx: SpecRx`. Two `forall`-made closed predicates are equal only with the triggers of both. A `forall` with two parts triggered on
+`w.ls[j].acts[i]` did not match; one `forall` per named spec fn did. `Map::submap_of` may not fire by itself (`lives::lemma_sub`). In an exec fn, a getter pair with its proof in a small fn of its own turned a hang into 67%.
+**`dev.sh` does not compile the modules it is not given.** Two pushed commits were red though every module in them was green: callers of a changed signature (`closing_read.rs`), and a new `pub spec fn` in `master` whose name a glob import of
+another crate already had (E0659, `closed_for`). Before a push: grep the name in all crates (`grep -rnE 'fn NAME\b' crates`) and all callers, and run `cargo check` or `scripts/quick.sh` of the crate and of the ones above it. A `use` that names a
+proof fn fails in the plain `cargo check` too (it is erased): glob the module.

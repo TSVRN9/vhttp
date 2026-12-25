@@ -961,6 +961,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
         !c.v_td_pending(),
         !quic::conn::v_rec_backlog(c),
         crate::api_spec::qs_view::tp_told(c, t),
+        quic::rfc_conn::conn_lawful(c),
     ensures
         q == qs_around(h3s_around(c), t),
         qs_inv(q),
@@ -1507,6 +1508,8 @@ pub proof fn sat_QuicServerApi(
         quic::api_spec::conn_fed::trs_lawful(cp),
         crate::api_spec::qs_view::tp_told(cp, t),
         crate::api_spec::qs_view::tp_told(c, t),
+        quic::rfc_conn::conn_lawful(c),
+        quic::rfc_conn::conn_lawful(cr),
         crate::api_spec::qs_view::tp_told(cr, t),
         crate::api_spec::qs_view::tp_told(ct, t),
         crate::api_spec::qs_view::tp_told(cx, t),
@@ -1569,6 +1572,9 @@ pub proof fn sat_QuicServerApi(
     }
     assert(cr.rx_log == c.rx_log) by {
         lemma_pipe_ended(c, d, path, now, rnd.conn, cr);
+    }
+    assert(crate::api_spec::tls_broke::unbroken(qs_around(h3s_around(cr), t))) by {
+        reveal(crate::api_spec::qs_link::taken_same);
     }
     let _ = sat_qs_receive(c, cr, t, d, path, now, rnd);
     let _ = sat_qs_transmit(c, cp, t, now);

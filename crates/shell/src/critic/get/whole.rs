@@ -764,6 +764,7 @@ pub proof fn lemma_accounts_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<L
         ls.len() == 1 && ls[0] == l,
         life_fine(h, cfg, l),
         close_last(l),
+        closes_first(h, cfg, l),
         one_clock(h),
         clocks(h).len() < 1024,
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
@@ -804,6 +805,7 @@ pub proof fn lemma_proved_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         ls.len() == 1 && ls[0] == l,
         life_ok(h, cfg, l),
         close_last(l),
+        closes_first(h, cfg, l),
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> answered_for(h, cfg, ls, at),
@@ -826,6 +828,7 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         ls.len() == 1 && ls[0] == l,
         life_fine(h, cfg, l),
         close_last(l),
+        closes_first(h, cfg, l),
         one_clock(h),
         clocks(h).len() < 1024,
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
@@ -879,7 +882,7 @@ proof fn lemma_recovery_one(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
 /// The proved clauses of the one life.
 pub open spec fn life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& life_timed(h, l) && numbers_rise(h, l) && credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l) && close_last(l)
-    &&& closes_known(h, cfg, l) && errors_end(h, cfg, l)
+    &&& closes_known(h, cfg, l) && closes_first(h, cfg, l) && errors_end(h, cfg, l)
     &&& dgrams_sealed(h, cfg, l)
     &&& tokens_ok(h, cfg, l) && ids_drawn_for(h, l)
     &&& goaways_ok(h, l)
@@ -907,6 +910,7 @@ pub proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),
         close_last(l),
+        closes_first(h, cfg, l),
     ensures
         life_proved(h, cfg, l),
 {
@@ -939,6 +943,7 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         ls.len() == 1 && ls[0] == l,
         life_ok(h, cfg, l),
         close_last(l),
+        closes_first(h, cfg, l),
         one_clock(h),
         begins_with(h, cfg),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
@@ -1005,6 +1010,21 @@ pub proof fn lemma_good_get(r: Run)
         }
         assert(l.acts.take(n as int) =~= upto(r, n));
         crate::critic::shut::lemma_open_last(h, l, n as int);
+    }
+    assert(closes_first(h, r.cfg, l)) by {
+        let n: nat = if lossy(r) { 19 } else { 16 };
+        if lossy(r) {
+            crate::critic::get::lost::lemma_tail_open(r);
+            let ps = l.acts[19]->Sent_ps;
+            assert(ps == just(o_again(r)));
+            assert forall|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() implies !(#[trigger] ps[m].frames[x] is ConnectionClose) by {
+                assert(m == 0 && x == 0);
+            }
+        } else {
+            crate::critic::get::state::lemma_still_open(r, 16);
+        }
+        assert(l.acts.take(n as int) =~= upto(r, n));
+        crate::critic::first::lemma_open_first(h, r.cfg, l, n as int);
     }
     if r.asked is Some {
         crate::critic::get::asked::lemma_asked(r, ls);

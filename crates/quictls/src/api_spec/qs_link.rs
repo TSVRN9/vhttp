@@ -54,6 +54,50 @@ pub open spec fn none_refused(log: Seq<TlsCall>) -> bool {
     forall|i: int| 0 <= i < log.len() ==> !(#[trigger] log[i] is Bad)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-11
+//# An endpoint that detects an error SHOULD signal the existence of that
+//# error to its peer.
+/// The connection closed with the code of every packet refused in the log: no other reason came before it, or in its place.
+#[verifier::opaque]
+pub open spec fn refused_said(c: SpecConn, log: Seq<TlsCall>) -> bool {
+    forall|i: int| 0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::Bad { code, .. } ==> (c.v_close_spec() matches Some((app, x, _)) && !app && x == code))
+}
+
+/// A log without one, whatever the connection.
+pub proof fn lemma_none_said(c: SpecConn, log: Seq<TlsCall>)
+    requires
+        none_refused(log),
+    ensures
+        refused_said(c, log),
+{
+    reveal(refused_said);
+    reveal(none_refused);
+}
+
+/// One entry more: TLS's, a packet taken, or the one refused.
+pub proof fn lemma_said_push(c: SpecConn, log: Seq<TlsCall>, e: TlsCall)
+    requires
+        refused_said(c, log),
+        e matches TlsCall::Bad { code, .. } ==> (c.v_close_spec() matches Some((app, x, _)) && !app && x == code),
+    ensures
+        refused_said(c, log.push(e)),
+{
+    reveal(refused_said);
+    reveal(none_refused);
+}
+
+/// The close is kept.
+pub proof fn lemma_said_kept(c: SpecConn, o: SpecConn, log: Seq<TlsCall>)
+    requires
+        refused_said(o, log),
+        c.v_close_spec() == o.v_close_spec() || none_refused(log),
+    ensures
+        refused_said(c, log),
+{
+    reveal(refused_said);
+    reveal(none_refused);
+}
+
 /// An entry that is no refusal leaves it.
 pub proof fn lemma_none_push(log: Seq<TlsCall>, e: TlsCall)
     requires
@@ -93,6 +137,7 @@ pub open spec fn initial_taken(c: SpecConn, log: Seq<TlsCall>) -> bool {
 pub open spec fn taken_same(c: SpecConn, log: Seq<TlsCall>) -> bool {
     // a packet refused ended the connection
     &&& c.v_phase_spec() is Open ==> none_refused(log)
+    &&& refused_said(c, log)
     // Initial is not live once a Handshake packet was taken, whatever that one did to the connection
     &&& c.v_live(PacketKind::Initial) ==> forall|pn: u64| !#[trigger] was_got(log, PacketKind::Handshake, pn)
     // and nothing else took it: a Handshake packet did, one that ended the connection too
@@ -179,10 +224,12 @@ pub proof fn lemma_taken_kept(c: SpecConn, o: SpecConn, log: Seq<TlsCall>)
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         c.v_live(PacketKind::Initial) ==> o.v_live(PacketKind::Initial),
         c.v_keyed_same(o),
+        !(o.v_phase_spec() is Open) ==> c.v_close_spec() == o.v_close_spec(),
     ensures
         taken_same(c, log),
 {
     reveal(taken_same);
+    lemma_said_kept(c, o, log);
     lemma_initial_kept(c, o, log);
     unfold::lemma_unfold_v_pns_same(c, o);
     unfold::lemma_unfold_v_odcid_spec(c);
@@ -222,6 +269,7 @@ pub proof fn lemma_link_tls(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall)
     lemma_got_push(o.log, e);
     lemma_none_push(o.log, e);
     reveal(taken_same);
+    lemma_said_push(o.h3s.conn, o.log, e);
     lemma_initial_push(o.h3s.conn, o.log, e);
     assert(odcid_of(n.log) == odcid_of(o.log)) by {
         reveal(acts_ok);

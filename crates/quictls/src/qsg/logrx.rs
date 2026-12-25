@@ -554,6 +554,7 @@ proof fn lemma_taken_step(c0: SpecConn, c1: SpecConn, a: Seq<TlsCall>, b: Seq<Tl
 {
     hide(took_pn);
     reveal(taken_same);
+    lemma_none_said(c1, b);
     lemma_unfold_v_dgram_in(c1, c0, ps, took, e);
     assert forall|k: PacketKind, pn: u64| #[trigger] c1.v_recv(k).received_pns().contains(pn) implies was_got(b, k, pn) by {
         if c0.v_recv(k).received_pns().contains(pn) {
@@ -735,6 +736,7 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         reveal(log_ext);
         lemma_got_push(g, x);
         lemma_initial_push(c1, g, x);
+        lemma_said_push(c1, g, x);
     }
     assert(a.len() <= g.len()) by {
         reveal(rx_ext);
@@ -1269,6 +1271,10 @@ proof fn lemma_dgram_shut(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
     let took = lemma_rx_took(v.h3s.conn, c1, path, len, ps, e, now, rand);
     lemma_unfold_v_dgram_in(c1, v.h3s.conn, ps, took, e);
     lemma_shut_led(v, ks, d, kp2);
+    assert(c1.v_close_spec() == v.h3s.conn.v_close_spec()) by {
+        reveal(conn_step_on_datagram);
+        reveal(quic::rfc_conn::conn_ends_last);
+    }
     lemma_logs_none(v, kp2, c1, d);
     lemma_app_refl(v.log);
     reveal(enters);
@@ -1356,6 +1362,7 @@ proof fn lemma_logs_none(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecCon
         c == v.h3s.conn || !(v.h3s.conn.v_phase_spec() is Open),
         c.v_live(PacketKind::Initial) ==> v.h3s.conn.v_live(PacketKind::Initial),
         c == v.h3s.conn || c.v_keyed_same(v.h3s.conn),
+        c.v_close_spec() == v.h3s.conn.v_close_spec(),
         kp_led(v.kp, kp, v.log, d),
         c.v_odcid_spec() == v.h3s.conn.v_odcid_spec(),
         c.v_client_scid_spec() == v.h3s.conn.v_client_scid_spec(),
@@ -1368,6 +1375,7 @@ proof fn lemma_logs_none(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecCon
     lemma_gens_refl(v.log, top_gen(kp));
     reveal(logs);
     reveal(taken_same);
+    lemma_said_kept(c, v.h3s.conn, v.log);
     if c != v.h3s.conn {
         lemma_initial_kept(c, v.h3s.conn, v.log);
     }
@@ -1744,6 +1752,7 @@ proof fn lemma_born_ready(v: SpecQuicServer, n: SpecQuicServer, c0: SpecConn, od
         assert(rx_pkts(c0) =~= got_pkts(v.log));
         // the Initial space it was accepted in
         lemma_unfold_v_live(c0, PacketKind::Initial);
+        lemma_none_said(c0, v.log);
     }
     assert(largest_ok(c0)) by {
         reveal(largest_ok);
