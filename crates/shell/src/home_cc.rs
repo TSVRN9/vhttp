@@ -210,7 +210,7 @@ proof fn lemma_last_of(xs: Seq<Pkt>, ps: Seq<SpecOutPacket>, t: u64, to: Addr)
 // =====================================================================================================================
 
 /// What the acts call a probe of a path is what recovery does.
-proof fn lemma_probe_is(p: SpecOutPacket)
+pub proof fn lemma_probe_is(p: SpecOutPacket)
     requires
         path_alone(p),
         elic(p),
@@ -236,7 +236,7 @@ pub open spec fn beside(h: Seq<Ev>, a: Seq<Act>, r: LdRun, fs: Seq<Flown>, m: Ma
 }
 
 /// The packets that `a` sent are all ack-eliciting.
-proof fn lemma_beside_elic(h: Seq<Ev>, a: Seq<Act>, r: LdRun, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr)
+pub proof fn lemma_beside_elic(h: Seq<Ev>, a: Seq<Act>, r: LdRun, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr)
     requires
         beside(h, a, r, fs, m, x),
     ensures
@@ -428,7 +428,7 @@ proof fn lemma_window_still(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<F
 
 /// What the controller takes is one act, and one more if the batch showed persistent congestion.
 #[verifier::spinoff_prover]
-proof fn lemma_take_acts(s: LdState, act: LdAct, t: LdState, addrs: Map<PathId, Addr>)
+pub proof fn lemma_take_acts(s: LdState, act: LdAct, t: LdState, addrs: Map<PathId, Addr>)
     requires
         pumps(s, act).len() > 0 && live(s.v, pumps(s, act)[0]),
         rec_inv(s.v),
@@ -478,7 +478,7 @@ proof fn lemma_take_window(h: Seq<Ev>, a: Seq<Act>, c: Act, x: Addr, e: SpecPath
 
 /// What waits first when the controller takes a packet under live keys, and the window after.
 #[verifier::spinoff_prover]
-proof fn lemma_take_front(r: LdRun, i: int)
+pub proof fn lemma_take_front(r: LdRun, i: int)
     requires
         ld_ok(r),
         homed(r, 0),
@@ -595,7 +595,7 @@ pub open spec fn clocked(fs: Seq<Flown>, r: LdRun, i: int, j: int) -> bool {
     forall|n: int| i <= n < j && (#[trigger] r.steps[n]).act is Pump && n_sent(r, n) > 0 ==> on_time(fs, r.at(n).clock)
 }
 
-proof fn lemma_beside_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr)
+pub proof fn lemma_beside_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr)
     requires
         beside(h, a, r, fs, m, x),
         forall|n: int| 0 <= n < ys.len() ==> is_rec(#[trigger] ys[n]) && !(ys[n] is Dropped),
@@ -675,7 +675,7 @@ proof fn lemma_window_range(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int, f
 }
 
 /// No step forgets a path.
-proof fn lemma_not_dropped(r: LdRun, m: Map<PathId, Addr>, i: int, j: int)
+pub proof fn lemma_not_dropped(r: LdRun, m: Map<PathId, Addr>, i: int, j: int)
     ensures
         forall|n: int| 0 <= n < run_acts(r, m, i, j).len() ==> !((#[trigger] run_acts(r, m, i, j)[n]) is Dropped),
     decreases j - i,
@@ -703,7 +703,7 @@ proof fn lemma_not_dropped(r: LdRun, m: Map<PathId, Addr>, i: int, j: int)
     }
 }
 
-proof fn lemma_persist_kind(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+pub proof fn lemma_persist_kind(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
     ensures
         forall|i: int| 0 <= i < persist_acts(v, b, mad, addrs, n).len() ==> (#[trigger] persist_acts(v, b, mad, addrs, n)[i]) is Persist,
     decreases n,
@@ -814,7 +814,7 @@ proof fn lemma_one_time(h: Seq<Ev>, y: Act, q: int)
 }
 
 /// What `starts_at` gives of the packets sent.
-proof fn lemma_starts_flights(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
+pub proof fn lemma_starts_flights(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
     requires
         starts_at(h, r, tx, o, b, xs, m),
         0 <= n <= xs.len(),
@@ -956,7 +956,7 @@ pub open spec fn stayed_by(h: Seq<Ev>, c: Seq<Act>, r: LdRun, m: Map<PathId, Add
 }
 
 /// ... and so are the first of them.
-proof fn lemma_stayed_first(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, c: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr)
+pub proof fn lemma_stayed_first(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, c: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr)
     requires
         stayed_by(h, c, r, m, x),
         a + ys == c,
@@ -1113,7 +1113,7 @@ pub proof fn lemma_windowed_new(h: Seq<Ev>, r: LdRun, x: Addr)
 
 /// At view `k`, of the life that slot `c` leads, its client at `x`.
 #[verifier::spinoff_prover]
-proof fn lemma_view_stayed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_view_stayed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -1238,7 +1238,7 @@ pub proof fn lemma_home_window(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
 
 /// It stayed, open, the view before.
 #[verifier::spinoff_prover]
-proof fn lemma_view_back(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
+pub proof fn lemma_view_back(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

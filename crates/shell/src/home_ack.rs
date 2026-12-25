@@ -69,7 +69,7 @@ proof fn lemma_flying_at(ps: Seq<SpecOutPacket>, i: int) -> (m: int)
     }
 }
 
-proof fn lemma_flying_from(ps: Seq<SpecOutPacket>, m: int) -> (i: int)
+pub proof fn lemma_flying_from(ps: Seq<SpecOutPacket>, m: int) -> (i: int)
     requires
         0 <= m < flying(ps).len(),
     ensures
@@ -88,7 +88,7 @@ proof fn lemma_flying_from(ps: Seq<SpecOutPacket>, m: int) -> (i: int)
     }
 }
 
-proof fn lemma_as_pkt(p: SpecOutPacket, t: u64, to: Addr)
+pub proof fn lemma_as_pkt(p: SpecOutPacket, t: u64, to: Addr)
     ensures
         pkt_of(t, to, p).counts ==> in_flight(p) && flew_as(Flown { p, t, to }, pkt_of(t, to, p)),
         elic(p) ==> pkt_of(t, to, p).counts,

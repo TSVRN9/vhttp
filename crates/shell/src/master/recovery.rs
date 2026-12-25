@@ -569,6 +569,13 @@ pub open spec fn persistent_loss(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     &&& xs[j].time - xs[i].time > quic::api::recovery::pc_duration(r, their_mad(tls(h, cfg, l, a).1))
 }
 
+/// Two packets show persistent congestion on the path to `to` after the acts `a`. `act_ok` asks this of a `Persist`, and that none was counted
+/// since both were lost (row mm-persist-once).
+#[verifier::opaque]
+pub open spec fn lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
+    exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
 //# A sender that does not have state for all packet
 //# number spaces or an implementation that cannot compare send times
