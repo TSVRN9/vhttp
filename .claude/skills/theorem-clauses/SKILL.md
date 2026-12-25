@@ -15,13 +15,27 @@ part and stop ensure of the server's own lives. docs/master-theorem.md has a row
    lifted.rs and numbers.rs are short examples. One new module per clause.
 4. Split a clause proved alone out of `life_ok`, as `life_timed` was; `life_ok` still includes it. Add it to `accounts_proved`.
 
+A clause about what one turn does more than once ("no other Retry of its turn"): a turn takes one datagram, so two datagrams received have two
+clock reads (`once::lemma_one_a_turn`). The other thing is then not there at all, and nothing has to be proved of its bytes.
+A new conjunct of `accounts_proved` also goes into `critic::retried::lemma_proved`, `critic::get::whole::lemma_proved_is` and `lifted::lemma_accounts_proved`.
+
 ## Three ways a statement says too little
 - **None missing.** "Every entry is right" is met by leaving entries out. Say that each thing that happened has its entry, too.
 - **Free witness.** An `exists` or an unbound variable claims nothing. Name the witness from the views before and after the step
   (docs/rca/2026-12-23-free-witness-closes.md).
 - **Wide excuse.** For each "or it was dropped, gone, full", ask what a server that always takes that way out gets past.
 
+## Three ways it says too much
+Until someone tries the proof nothing shows that our own server breaks a clause. For each duty ask what a lawful server does with:
+- **a packet late or twice there**: its ID is retired, its keys are gone, its connection too; or it is a copy of a client's first.
+- **a packet for another**: a second connection ID in one datagram, a reset token beside a packet that opened.
+- **nothing it can do**: the amplification limit, no ID to send with, the client's credit. Use the same excuse in every duty (`may_answer`).
+Never ask for what holds but by chance (HMAC without collisions, random IDs that differ across turns): it cannot be proved.
+
 ## Change master.rs
+A number or a place kept in a `Life` says nothing until a clause ties it to the bytes (docs/rca/2026-12-24-master-refused-and-let-through.md).
+A comment that says what the server does is not a clause: look for the one that says it.
+`stopped`, `was_drawn` and other `exists` over the history make `act_ok`'s users slow: prove them in a lemma of their own.
 It is what a reader must trust. Show the lawful history it refuses or the bad one it accepts, fix it from the RFC's text, and add a
 lemma in crates/shell/src/critic that refuses the bad history. Check that some history meets the critic's premises. Moving a clause must
 leave `accounts` as strong as it was. Push such a change by itself, with the clause in the subject.
@@ -36,3 +50,5 @@ leave `accounts` as strong as it was. Push such a change by itself, with the cla
 - **One word for two questions.** "Which code fits" and "must it end" were one definition, and three SHOULDs became MUSTs. Ask of each use of a definition which one it needs.
 - **A clause proved alone leaves its exceptions out by name** (`close_known`, `may_pass`), each with its row; an `exists` under a `forall` goes in a spec fn of its own.
 - A new conjunct in a step relation breaks the critics that build one step from another (`critic/keys.rs`): run them, they are not callers.
+A lemma that puts an accepted history together: no `hide` (each adds an axiom over every spec fn, see verus-proof-techniques 14), one
+`spinoff_prover` lemma per clause, said of any `at` and `ls` with the facts it needs as `requires`; `critic/retried.rs` is one.

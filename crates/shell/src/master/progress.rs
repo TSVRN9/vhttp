@@ -299,20 +299,37 @@ pub open spec fn owes_stream_data(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: 
     &&& !(exists|m: nat| #[trigger] final_size(g, id, m)) && !stopped_by(s, id)
 }
 
-/// or request streams, and every one it opened is over.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.6
+//# An endpoint MUST NOT wait
+//# to receive this signal before advertising additional credit, since
+//# doing so will mean that the peer will be blocked for at least an
+//# entire round trip, and potentially indefinitely if the peer chooses
+//# not to send STREAMS_BLOCKED frames.
+/// or request streams: it opened all it may, and fewer than half as many as it might at first, or none, are not over yet. One request
+/// that takes long keeps no other from being made.
 pub open spec fn owes_streams(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: u64) -> bool {
-    n == max_streams(kept_out(h, a), true, cfg.params@.initial_max_streams_bidi) && n < pow2(60) && forall|k: u64|
-        k < n ==> #[trigger] stream_over(h, a, (4 * k) as u64)
+    let c = streams_open(h, a, n);
+    &&& n == max_streams(kept_out(h, a), true, cfg.params@.initial_max_streams_bidi) && n < pow2(60)
+    &&& n > 0 ==> opened_up_to(frames_in(h, a), (4 * (n - 1)) as u64)
+    &&& c == 0 || 2 * c < cfg.params@.initial_max_streams_bidi
 }
 
-/// Request stream `id` is over: its end came, and ours went.
+/// The client opened request stream `id`, by a frame of it or of a later one (RFC 9000 §3.2).
+pub open spec fn opened_up_to(g: Seq<Fr>, id: u64) -> bool {
+    exists|i: int| 0 <= i < g.len() && (stream_of((#[trigger] g[i]).f) matches Some(x) && x % 4 == 0 && x >= id)
+}
+
+/// How many of the first `n` request streams are not over.
+pub open spec fn streams_open(h: Seq<Ev>, a: Seq<Act>, n: u64) -> nat {
+    vstd::set_lib::set_int_range(0, n as int).filter(|k: int| !stream_over(h, a, (4 * k) as u64)).len()
+}
+
+/// Request stream `id` is over, in both directions (RFC 9000 §3.1, §3.2): the client reset it or all it sent there is here, and it
+/// acknowledged our end or our reset.
 pub open spec fn stream_over(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
-    &&& exists|n: nat| #[trigger] final_size(frames_in(h, a), id, n)
-    &&& exists|i: int| 0 <= i < frames_out(h, a).len() && match (#[trigger] frames_out(h, a)[i]).f {
-        SpecFrame::Stream { stream_id, fin, .. } => stream_id == id && fin,
-        SpecFrame::ResetStream { stream_id, .. } => stream_id == id,
-        _ => false,
-    }
+    let g = frames_in(h, a);
+    &&& reset_by(g, id) || exists|n: nat| #[trigger] ended_at(g, id, n) && bytes_in(g, id).len() == n
+    &&& all_through(h, a, id)
 }
 
 /// The ack-eliciting packet opened by act `i` is in no ACK frame sent, though the server must remember it.
@@ -663,12 +680,23 @@ pub open spec fn echoes_due(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> int {
     ).len()
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+//# Receivers
+//# SHOULD ignore any subsequent packets with a different Destination
+//# Connection ID than the first packet in the datagram.
+/// The packet `p` of the datagram `h[at]` is one the connection has to look at: it has the connection ID the datagram begins with, and
+/// that one names the connection when the datagram comes (`names`): an ID the client retired, or its own first choice once the
+/// Initial keys are gone, may have been forgotten. The datagram a connection begins with has no name to go by yet.
+pub open spec fn addressed(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: SpecPlain) -> bool {
+    dcid_of(ev_data(h[at])) == Some(p.dcid) && (at == born(l) || names(h, cfg, l, at, p.dcid))
+}
+
 /// The packets of the datagram `h[at]` that open were opened. The acts done before it was taken up are `a`, those by the end
 /// of its turn `b`.
 pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
     forall|off: nat, k: PacketKind, g: nat, p: SpecPlain|
         #![trigger unprotected(h, cfg, l, a, ev_data(h[at]), off, k, g, largest_opened(a, k)), taken_ok(h, cfg, l, a, at, off, g, a.len(), p)]
-        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && p.kind == k && tries_gen(h, cfg, l, a, k, g) && (unprotected(
+        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && p.kind == k && tries_gen(h, cfg, l, a, k, g) && (unprotected(
             h,
             cfg,
             l,
@@ -692,7 +720,7 @@ pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
 
 /// A packet of the datagram `h[at]` that opens to a connection error ends the connection.
 pub open spec fn errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
-    forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && tries_gen(
+    forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p) && tries_gen(
         h,
         cfg,
         l,
@@ -743,7 +771,7 @@ pub open spec fn ptos(a: Seq<Act>, k: PacketKind) -> nat
     }
 }
 
-/// The addresses the connection opened packets from.
+/// The addresses the connection opened packets from, but for those it forgot since (`Act::Dropped`).
 pub open spec fn addrs(h: Seq<Ev>, a: Seq<Act>) -> Set<Addr>
     decreases a.len(),
 {
@@ -752,12 +780,13 @@ pub open spec fn addrs(h: Seq<Ev>, a: Seq<Act>) -> Set<Addr>
     } else {
         match a.last() {
             Act::Opened { at, .. } => addrs(h, a.drop_last()).insert(ev_peer(h[at])),
+            Act::Dropped { to } => addrs(h, a.drop_last()).remove(to),
             _ => addrs(h, a.drop_last()),
         }
     }
 }
 
-/// The connection takes datagrams from `x`: it did before, or has not yet as many addresses as it keeps, `MAX_PATHS`.
+/// The connection takes datagrams from `x`: it knows the address, or knows fewer than it keeps, `MAX_PATHS`.
 pub open spec fn takes_from(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
     addrs(h, a).contains(x) || addrs(h, a).len() < quic::path::MAX_PATHS
 }
@@ -788,8 +817,8 @@ pub enum Duty {
     /// Our control stream.
     Control,
     /// To send: the `n`-th probe of a kind, byte `o` of a stream (or its end), byte `o` of a CRYPTO stream, HANDSHAKE_DONE, a
-    /// PATH_CHALLENGE to an address, a RESET_STREAM, a STOP_SENDING, a RETIRE_CONNECTION_ID, a connection ID (the `n`-th
-    /// NEW_CONNECTION_ID frame), the answer to the challenge `x` that act `n` opened.
+    /// PATH_CHALLENGE to an address, a RESET_STREAM, a STOP_SENDING, a RETIRE_CONNECTION_ID, a connection ID (one more than the `n`
+    /// issued in packets not lost: the same one again is no progress), the answer to the challenge `x` that act `n` opened.
     Probe(PacketKind, nat),
     Stream(u64, nat),
     Crypto(PacketKind, nat),
@@ -858,7 +887,7 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         Duty::Reset(id) => up && owes_reset(h, cfg, l, a, id),
         Duty::Stop(id) => up && owes_stop(h, a, id),
         Duty::Retire(seq) => up && owes_retire(h, a, seq),
-        Duty::NewId(n) => up && owes_id(h, cfg, l, a) && n == frames_out(h, a).filter(|x: Fr| x.f is NewConnectionId).len(),
+        Duty::NewId(n) => up && owes_id(h, cfg, l, a) && n == seqs_issued(kept_out(h, a)).len(),
         Duty::Echo(n, x) => up && owes_echo(h, a, n, x),
         Duty::Data(n) => up && owes_data(h, cfg, a, n),
         Duty::StreamData(id, n) => up && owes_stream_data(h, cfg, a, id, n),

@@ -304,6 +304,16 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-98 a Retry could give an ID of an old draw, or one that names a connection | `retry_made`: of its own turn's draw (`drawn_now`), proved; `retry_apart` in `retry_first`: no connection's there (it follows from RFC 9000 §17.2.5.1 and §5.2; no sentence says it of a server), proved |
 | MM-99 the ID number 0 issued again in the datagram that first carries it | `frame_ok`: nor the ID our transport parameters name (RFC 9000 §5.1) |
 | MM-100 an acknowledgement was due though the amplification limit leaves no room for it | `due_at`: `ack_room` (RFC 9000 §8) |
+| MM-110 a packet to an ID not its datagram's first, or retired, had to be opened | `addressed` in `received_ok` |
+| MM-112 a reset token at the end of another connection's datagram ended the connection | `reset_seen`, `opened_by_one` |
+| MM-113 stream credit was owed by a wrong count of streams over | `owes_streams` |
+| MM-114 the same NEW_CONNECTION_ID sent for ever counted as progress on the ID owed | `Duty::NewId` |
+| MM-115 forgotten addresses took a connection's places for ever | `addrs`, `takes_from` |
+| MM-117 a connection ID was tied to its draw but not to its place in it | `id_made_at`, `spare_for`, proved |
+| MM-118 a server asked to stop could begin a connection | `!stopped` in `act_ok`'s first act |
+| MM-119 a late copy of a client's first Initial was owed a second connection | `remembered` |
+| MM-120 a configuration whose parameters let no request in | `params_ok`, proved at `boot` |
+| MM-121 a Retry's ID given twice in a turn, or that of the turn's new connection | `retry_once`, `retry_gives` in `retry_first`, proved (`once::lemma_lift_once`: a turn takes one datagram) |
 | MM-130 a close for a NEW_CONNECTION_ID that contradicts the client's handshake ID was refused | `may_close`: number 0, which had no token, or that ID under another number (RFC 9000 §19.15) |
 | MM-131 a close for retiring our ID number 0 in a packet to it was refused before our first long header | `may_close`: `names_id`, the ID our transport parameters name (RFC 9000 §7.3, §19.16) |
 | MM-132 a close for CRYPTO data past the buffer was refused when a later frame of the packet fills the gap | `may_close`: judged as each frame came (`past_buffer`, RFC 9000 §7.5) |

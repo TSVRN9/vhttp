@@ -28,7 +28,7 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `ids_apart` of every two lives | T2 | proved | `firsts::lemma_lift_apart` (cl-quicens2.md) |
 | `moves` | E6 | **open** | below |
 | `received_ok` | E4 | **open** | below |
-| `retry_first` | B11 | proved | `lifted::lemma_lift_first`, `firsts.rs` (cl-quicens2.md) |
+| `retry_first` | B11 | proved | `lifted::lemma_lift_first`, `firsts.rs` (cl-quicens2.md), `once.rs` (cl-witness.md) |
 | `close_last` of each life: after a close only that close (was only inside `sent_allowed`) | D3 | proved | `lifted::lemma_lift_close`, `shut.rs` (cl-quicens2.md) |
 
 Twenty are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.

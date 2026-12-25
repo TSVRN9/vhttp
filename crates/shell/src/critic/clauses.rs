@@ -196,6 +196,31 @@ pub proof fn lemma_forgets_address_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 {
 }
 
+/// MM-115 (fixed): a server that forgot a path has room for another, so it takes the client's next address, and may forget no second path
+/// for want of room. Forgotten addresses counted for ever: past `MAX_PATHS` of them a client that moved was lost.
+pub proof fn lemma_forgotten_makes_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, x: Addr, y: Addr)
+    requires
+        addrs(h, a).len() == quic::path::MAX_PATHS && addrs(h, a).contains(to),
+    ensures
+        takes_from(h, a.push(Act::Dropped { to }), x),
+        !act_ok(h, cfg, l, a.push(Act::Dropped { to }), Act::Dropped { to: y }),
+{
+    let b = a.push(Act::Dropped { to });
+    assert(b.drop_last() =~= a);
+    lemma_addrs_finite(h, a);
+    assert(addrs(h, b) == addrs(h, a).remove(to));
+}
+
+proof fn lemma_addrs_finite(h: Seq<Ev>, a: Seq<Act>)
+    ensures
+        addrs(h, a).finite(),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_addrs_finite(h, a.drop_last());
+    }
+}
+
 /// Persistent congestion is declared with none (RFC 9002 §7.6).
 pub proof fn lemma_persist_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
@@ -649,6 +674,37 @@ pub proof fn lemma_reset_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 {
 }
 
+/// So the statement refuses the whole account: no connection opened a packet of that datagram.
+pub proof fn lemma_reset_ignored_by_all_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, a: Seq<Act>, at: int)
+    requires
+        0 <= j < ls.len() && until_tick(ls[j], tick_of(h, at)) == Some(a),
+        !gone_by(ls[j], at) && takes_from(h, a, ev_peer(h[at])),
+        is_reset_to(h, a.push(Act::Tick { at: tick_of(h, at) }), ev_data(h[at]), ev_peer(h[at])),
+        !ending(h, cfg, ls[j], in_turn(h, ls[j], at)),
+        in_turn(h, ls[j], at).is_prefix_of(ls[j].acts),
+        !opened_by_one(ls, at),
+        forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
+    ensures
+        !received_ok(h, cfg, ls, at),
+{
+    let b = in_turn(h, ls[j], at);
+    assert forall|i: int| 0 <= i < b.len() implies !((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at) by {
+        assert(b[i] == ls[j].acts[i]);
+    }
+    lemma_reset_ignored_rejects(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), b, at);
+}
+
+/// MM-112 (fixed), which was too strict: a client ends a datagram for one of its connections, `k`, which opens a packet of it, with the
+/// reset token it gave another, `j`. That one had to end; ours looks no further than the connection that opened it.
+pub proof fn lemma_token_beside_a_packet_unowed(ls: Seq<Life>, k: int, i: int, at: int)
+    requires
+        0 <= k < ls.len() && 0 <= i < ls[k].acts.len(),
+        ls[k].acts[i] is Opened && ls[k].acts[i]->Opened_at == at,
+    ensures
+        opened_by_one(ls, at),
+{
+}
+
 /// The server starts again in the middle of its history.
 pub proof fn lemma_starts_again_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
@@ -657,6 +713,33 @@ pub proof fn lemma_starts_again_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
         !accounts_proved(h, cfg, ls),
 {
     assert(!clock_ok(h, at));
+}
+
+/// MM-118: a server asked to stop (`Ev::Stop`) takes a new connection, so it may never end. That it takes none was said of the
+/// statement and in no clause of it.
+pub proof fn lemma_born_after_the_stop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        l.acts.len() > 0,
+        stopped(h, born(l)),
+    ensures
+        !life_ok(h, cfg, l),
+{
+    if life_ok(h, cfg, l) {
+        assert(act_ok(h, cfg, l, l.acts.take(0), l.acts[0]));
+    }
+}
+
+/// MM-119: a client's first Initial comes a second time, late, when the handshake is over and the Initial keys are gone. A server that
+/// still knows whose it is drops it, and was held to begin a second connection, or send a Retry, for a client that has one.
+pub proof fn lemma_late_first_initial_unowed(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int)
+    requires
+        0 <= j < ls.len(),
+        born(ls[j]) < at && !gone_by(ls[j], at),
+        dcid_of(ev_data(h[at])) == Some(ls[j].odcid),
+    ensures
+        remembered(h, ls, at),
+{
+    assert(alive(h, ls, at).contains(j));
 }
 
 } // verus!

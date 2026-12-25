@@ -722,7 +722,42 @@ proof fn lemma_unbegun(r: Run, n: nat, id: u64)
     lemma_not_through(hist(r), upto(r, n), id);
 }
 
+/// The client's limits have room for the frame `x`, for whatever TLS gave (`ev`) and the client sent (`g`).
+#[verifier::spinoff_prover]
+proof fn lemma_in_limits(ev: Seq<tls::flight::SpecTlsEvent>, g: Seq<Fr>, s: Seq<Fr>, x: Fr, id: u64, data: Seq<u8>, all: nat)
+    requires
+        id == 0 || id == 3,
+        x.f == (SpecFrame::Stream { stream_id: id, offset: 0, data, fin: id == 0 }),
+        roomy_for(their_tp(ev), g, id, data.len(), all),
+        high_all(s.push(x)) == all,
+    ensures
+        frame_within(ev, g, s, x),
+{
+}
+
+/// `frame_ok` of a STREAM frame that begins its stream, part by part: the one place that opens it.
+#[verifier::spinoff_prover]
+proof fn lemma_stream_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, pn: u64, to: Addr, id: u64, data: Seq<u8>, fin: bool)
+    requires
+        answered(h, cfg, l, a, id),
+        !reset_by(s, id) && !all_through(h, a, id),
+        is_piece(data, l.out[id], 0),
+        fin ==> id % 4 == 0 && data.len() == l.out[id].len(),
+        id == 3 ==> data.len() <= ctrl_preamble().len(),
+        frame_within(
+            tls(h, cfg, l, a).1,
+            frames_in(h, a),
+            s,
+            Fr { k: PacketKind::OneRtt, pn, now: 0, peer: arbitrary(), f: SpecFrame::Stream { stream_id: id, offset: 0, data, fin } },
+        ),
+    ensures
+        frame_fine(h, cfg, l, a, s, PacketKind::OneRtt, pn, to, SpecFrame::Stream { stream_id: id, offset: 0, data, fin }),
+{
+    reveal(frame_fine);
+}
+
 /// A whole stream, from its start, within the client's limits.
+#[verifier::spinoff_prover]
 pub proof fn lemma_reply_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, pn: u64, to: Addr, data: Seq<u8>, all: nat)
     requires
         said(h, cfg, l, a, 0),
@@ -734,13 +769,16 @@ pub proof fn lemma_reply_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     ensures
         frame_fine(h, cfg, l, a, s, PacketKind::OneRtt, pn, to, SpecFrame::Stream { stream_id: 0, offset: 0, data, fin: true }),
 {
+    let x = Fr { k: PacketKind::OneRtt, pn, now: 0, peer: arbitrary(), f: SpecFrame::Stream { stream_id: 0, offset: 0, data, fin: true } };
+    lemma_in_limits(tls(h, cfg, l, a).1, frames_in(h, a), s, x, 0, data, all);
     assert(is_piece(data, data, 0)) by {
         assert(data =~= data.subrange(0, data.len() as int));
     }
     reveal(said);
-    reveal(frame_fine);
+    lemma_stream_arm(h, cfg, l, a, s, pn, to, 0, data, true);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_control_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, pn: u64, to: Addr, data: Seq<u8>, all: nat)
     requires
         said(h, cfg, l, a, 3),
@@ -753,11 +791,13 @@ proof fn lemma_control_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     ensures
         frame_fine(h, cfg, l, a, s, PacketKind::OneRtt, pn, to, SpecFrame::Stream { stream_id: 3, offset: 0, data, fin: false }),
 {
+    let x = Fr { k: PacketKind::OneRtt, pn, now: 0, peer: arbitrary(), f: SpecFrame::Stream { stream_id: 3, offset: 0, data, fin: false } };
+    lemma_in_limits(tls(h, cfg, l, a).1, frames_in(h, a), s, x, 3, data, all);
     assert(is_piece(data, data, 0)) by {
         assert(data =~= data.subrange(0, data.len() as int));
     }
     reveal(said);
-    reveal(frame_fine);
+    lemma_stream_arm(h, cfg, l, a, s, pn, to, 3, data, false);
 }
 
 proof fn lemma_limits_theirs(r: Run, n: nat)
@@ -807,6 +847,7 @@ proof fn lemma_unreset(r: Run, id: u64)
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_done_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, to: Addr)
     requires
         hs_complete(h, cfg, l, a),
@@ -817,6 +858,7 @@ proof fn lemma_done_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
 }
 
 /// The STREAM frame of the one packet sent after act `n`.
+#[verifier::spinoff_prover]
 proof fn lemma_second_control(r: Run, n: nat, q: SpecOutPacket, id: u64, data: Seq<u8>)
     requires
         good_run(r),
@@ -1120,6 +1162,7 @@ proof fn lemma_tx(r: Run, n: nat)
     ensures
         tx_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt, r.ak.tx),
 {
+    hide(keys_of);
     lemma_keys(r, n);
 }
 

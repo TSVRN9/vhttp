@@ -44,6 +44,7 @@ pub mod owed;
 pub mod sourced;
 pub mod spoken;
 pub mod retry;
+pub mod retried;
 pub mod retry_run;
 pub mod rtt;
 pub mod runs;
@@ -51,6 +52,7 @@ pub mod settled;
 pub mod silent;
 pub mod stuck;
 pub mod timers;
+pub mod used;
 
 #[cfg(verus_keep_ghost)]
 use crate::compose::explained;
