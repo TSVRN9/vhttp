@@ -145,6 +145,40 @@ pub proof fn lemma_retry_names_another_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: 
     assert(!retry_first(h, cfg, ls, at));
 }
 
+/// MM-121 (O8): two clients' Initials come in one turn, and both Retries give one ID. The client that comes back second is taken for the
+/// first.
+pub proof fn lemma_retries_of_one_id_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, b: int, c: Seq<u8>)
+    requires
+        0 < b < at < h.len(),
+        h[at] is Sent && h[b] is Sent,
+        tick_of(h, b) == tick_of(h, at),
+        !sent_by_life(ls, at) && !sent_by_life(ls, b),
+        !versions_told(h, at),
+        !reset_answers(h, cfg, at),
+        retry_gives(h, at, c) && retry_gives(h, b, c),
+    ensures
+        !accounts(h, cfg, ls),
+{
+    reveal(retry_once);
+    assert(!retry_first(h, cfg, ls, at));
+}
+
+/// The same with a connection that begins in the turn of the Retry: its ID is the one the Retry gave another client.
+pub proof fn lemma_retry_to_a_new_ones_id_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, c: Seq<u8>)
+    requires
+        0 <= at < h.len(),
+        h[at] is Sent,
+        0 <= j < ls.len(),
+        tick_of(h, born(ls[j])) == tick_of(h, at),
+        !sent_by_life(ls, at) && !versions_told(h, at) && !reset_answers(h, cfg, at),
+        retry_gives(h, at, c) && issued_id(h, ls[j], c),
+    ensures
+        !accounts(h, cfg, ls),
+{
+    reveal(retry_once);
+    assert(!retry_first(h, cfg, ls, at));
+}
+
 /// With `retry_first`, `sent_for` says all that `retry_ok` does: a Retry is only for an ID that names no connection.
 proof fn lemma_retry_whole(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
@@ -225,6 +259,7 @@ pub proof fn lemma_version_untold_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
         0 <= at < h.len() && h[at] is Recv,
         rfc_header(ev_data(h[at]), quic::cid::LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { dcid: c, .. }) && c == dcid,
         rfc_version_negotiation(ev_data(h[at])) is Some,
+        !ends_in_token(h, ls, at),
         forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at, dcid),
         at + 1 < h.len() ==> !(h[at + 1] is Sent),
         forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
@@ -232,6 +267,53 @@ pub proof fn lemma_version_untold_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
         !received_ok(h, cfg, ls, at),
 {
     assert(names_none(h, cfg, ls, at));
+}
+
+/// MM-135 (fixed), which was too strict: a datagram that names no connection and ends in a token the client of connection `j` gave it for an
+/// ID in use is a Stateless Reset (§10.3), and it is lawful that nothing answers it, whatever its header.
+pub proof fn lemma_reset_reply_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int)
+    requires
+        alive(h, ls, at).contains(j),
+        reset_ok(h, acts_before(ls[j], at), at),
+        forall|i: int| 0 <= i < ls.len() ==> until_tick(#[trigger] ls[i], tick_of(h, at)) is None && born(ls[i]) != at,
+    ensures
+        received_ok(h, cfg, ls, at),
+{
+    assert(ends_in_token(h, ls, at));
+}
+
+/// The other way: the last bytes excuse nothing unless a connection there was given them as a token. A client's Initial that opens is
+/// passed over by a server with room, its token none of an ended connection's or of an ID that was retired.
+#[verifier::spinoff_prover]
+pub proof fn lemma_other_tail_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        opens_conn(h, cfg, ls, at),
+        forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) ==> !reset_ok(h, acts_before(ls[j], at), at),
+        forall|j: int| 0 <= j < ls.len() ==> born(#[trigger] ls[j]) != at,
+        at + 1 < h.len() ==> !(h[at + 1] is Sent),
+        !stopped(h, at),
+        // nor is it a late one of a client's that is there (`remembered`)
+        !remembered(h, ls, at),
+        !(token_in(h, cfg, at) is Stale),
+        alive(h, ls, at).len() < quic::route::MAX_CONNS,
+        alive(h, ls, at).filter(|j: int| !(until_tick(ls[j], tick_of(h, at)) matches Some(a) && hs_complete(h, cfg, ls[j], a))).len() < RETRY_THRESHOLD,
+        forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
+    ensures
+        !received_ok(h, cfg, ls, at),
+{
+    assert(!ends_in_token(h, ls, at));
+}
+
+/// MM-136 (fixed), which was too strict: an Initial to an ID that connection `j` drew, which its client was not told of yet, opens no other
+/// connection.
+pub proof fn lemma_drawn_id_free_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, c: Seq<u8>)
+    requires
+        dcid_of(ev_data(h[at])) == Some(c),
+        alive(h, ls, at).contains(j),
+        issued_id(h, ls[j], c),
+    ensures
+        !opens_conn(h, cfg, ls, at),
+{
 }
 
 /// A Stateless Reset for an ID given by a connection whose state goes only after the datagram is refused.

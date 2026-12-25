@@ -686,6 +686,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK): the received histories kept (CACK-R1), the clock and handshake path, and `rs`'s step.
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
+            forall|j: PacketKind| (#[trigger] final(self).recv(j)).holds_as(old(self).recv(j)),
             final(self).now == old(self).now && final(self).hs_path == old(self).hs_path,
             old(self).live(k) ==> crate::api::recovery::rec_step_discard(
                 old(self).rs_view()->0, final(self).rs_view()->0, k, old(self).rs.store(k).ents().len()),

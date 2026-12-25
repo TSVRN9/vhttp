@@ -512,6 +512,7 @@ none quic::conn::tx_build::<impl quic::conn::Connection>::poll_closing_b Unsuppo
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_open_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_ready Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_run Unsupported
+none quic::conn::tx_build::<impl quic::conn::Connection>::poll_shut_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_transmit_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_transmit_body_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::send_built_b Unsupported

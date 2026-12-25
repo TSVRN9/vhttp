@@ -11,4 +11,7 @@
 - **Found in review**: the first form of the excuse was too wide. It took any 32 runs, so a server that let a packet go without its ACK (`forgotten`, no ACK owed any more) could name it for ever and drop every later packet; and any
   moment of the turn, so a record that a packet in front had made room in still counted as full. Now the packet that waits is not `forgotten`, and the moment is the packet's own turn (`in_order_at`): `lemma_acked_record_drops_rejects`
   and `lemma_room_again_drops_rejects`.
+- **The server too (row gate-acks-full, cl-quicens3)**: a held record refused every fresh number, also one next to a run it keeps. That one lengthens a run or joins two, so to take it forgets nothing, and §13.2.1 is no reason to
+  drop it. `is_duplicate` refuses, of a held record, only a number that would begin a run; `full_record` excuses no other (`new_run`, `lemma_joining_number_drops_rejects`), and `unreported_never_dropped` (tests/ack_track.rs), which
+  had pinned the old refusal, asks for the new answer. Why it stood: `add_range` was proved from "nothing is taken while held", which is more than it needs.
 - **Evidence**: those lemmas, and `ack_runs.rs`. Not shown: that the server's own lives meet the clause (row cl-quicens2).

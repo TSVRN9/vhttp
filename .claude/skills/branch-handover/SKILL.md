@@ -14,6 +14,8 @@ Stop at a head that can land: three clauses proved and landed beat six half done
 2. `scripts/prepush.sh -k CRATE..` over the crates you changed. Only rfc-quantity's digests may be red: say for each what changed.
    To stop a prepush, kill its whole tree and look again (`pgrep -fa 'rlimit-seeds|rust_verify|incr/'`): a seed run left over kept cargo's lock, and the next prepush
    stood still for 33 minutes with no line in its log.
+   Without leave to run or rekey mutants it stops at its rekey step: run its other steps by hand, and say so. Run them once before the last
+   proof is done: they find a generated file edited by hand, a critic lemma nobody calls and a close code that moved, and each costs a new run of the seeds.
 3. `scripts/rlimit-seeds.sh CRATE 5`: nothing above 7,000,000. Split what is.
 4. ct-check (`scripts/ct-check.sh`) exits 0. ct-binary.sh is red on a machine whose objdump is not 2.47: not yours to fix.
    A new exec fn of a shipped crate that takes `Tracked<&mut Budget>` and is not generic needs a line in tools/ct-driver/expected-budget.txt (sorted by LC_ALL=C), also when nothing calls it; without one ct-check stops at "takes the Budget is no cost-root", after many minutes. The verdict takes seconds: `target/ct/front/release/ct-front costrel MIR.json OUT manifest-parsers.txt MANIFEST`, as the budget section of scripts/ct-check.sh calls it.

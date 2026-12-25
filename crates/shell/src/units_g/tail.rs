@@ -256,6 +256,11 @@ fn tail_poll<'a, S: QsNeeds<'a>, R: RouteApi>(
     apply_all(route, c, &out, Ghost(S::cid_routed(a)), Ghost(S::cid_routed(q.view())), Ghost(ks), Tracked(b));
     proof {
         lemma_applied_in(t0, c, S::cid_routed(a), S::cid_routed(q.view()), ks, out@, route.view());
+        q.lemma_wf();
+        S::lemma_polled_rests(a, q.view(), out@);
+        assert(rested::<S>(q.view())) by {
+            reveal(named);
+        }
         lemma_tail_post_poll::<S>(t0, c, a, q.view(), ks, out@, route.view());
         assert(qs_poll_cids_step(a, q.view(), out@) && route_applied(t0, c, out@, route.view()));
         assert(route_by_poll(a, q.view(), c, t0, route.view()));
@@ -689,6 +694,7 @@ pub proof fn lemma_sent_routes<'a, S: QsNeeds<'a>>(a: SpecQuicServer, z: SpecQui
         S::cid_routed(z) == S::cid_routed(a),
         S::cid_clean(z) == S::cid_clean(a),
         no_adds(qlog(a)) ==> no_adds(qlog(z)),
+        rested::<S>(a) ==> rested::<S>(z),
 {
     S::lemma_routed(a, z, arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(),
         arbitrary(), arbitrary(), arbitrary(), arbitrary());
@@ -700,6 +706,9 @@ pub proof fn lemma_sent_routes<'a, S: QsNeeds<'a>>(a: SpecQuicServer, z: SpecQui
                 assert(Seq::<Seq<u8>>::empty().contains(qlog(z)[i]->Add_0@));
             }
         }
+    }
+    if rested::<S>(a) {
+        lemma_rested_kept::<S>(a, z);
     }
 }
 

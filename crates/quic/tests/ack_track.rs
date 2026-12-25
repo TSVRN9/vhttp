@@ -165,16 +165,22 @@ fn unreported_never_dropped() {
     // Full, and the lowest range (PN 0) is unreported.
     assert!(r.is_duplicate(64, Tracked::assume_new()));
     assert!(r.is_duplicate(100, Tracked::assume_new()));
-    // Extending a range does not drop one, but the list is still full: refused all the same.
-    assert!(r.is_duplicate(63, Tracked::assume_new()));
+    // One that lengthens a range or joins two drops none: taken, and PN 0 is still there to acknowledge.
+    for pn in [63, 1, 5] {
+        assert!(!r.is_duplicate(pn, Tracked::assume_new()));
+    }
+    r.on_packet_b(63, true, 0, Tracked::assume_new());
     let a = r.build_ack(0, 3, 1200).unwrap();
-    assert_eq!((a.ranges.len(), smallest(&a)), (31, 0));
-    r.on_ack_sent(false);
+    assert_eq!((a.ranges.len(), smallest(&a), a.largest), (31, 0, 63));
+    // 64 lengthens the range that 63 ended.
     assert!(!r.is_duplicate(64, Tracked::assume_new()));
-    r.on_packet_b(64, true, 0, Tracked::assume_new());
-    // PN 0 went only after an ACK reported it; 64 is unreported, but above the lowest range.
-    assert!(r.is_duplicate(0, Tracked::assume_new()));
+    assert!(r.is_duplicate(65, Tracked::assume_new()));
+    r.on_ack_sent(false);
     assert!(!r.is_duplicate(66, Tracked::assume_new()));
+    r.on_packet_b(66, true, 0, Tracked::assume_new());
+    // PN 0 went only after an ACK reported it; 66 is unreported, but above the lowest range.
+    assert!(r.is_duplicate(0, Tracked::assume_new()));
+    assert!(!r.is_duplicate(68, Tracked::assume_new()));
 
     // A non-eliciting lowest range may go without an ACK.
     let mut r = RecvPns::new(PacketKind::OneRtt);

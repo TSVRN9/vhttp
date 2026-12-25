@@ -94,12 +94,19 @@ pub open spec fn acks_told(r0: RecvPns, r1: RecvPns, k: PacketKind, s: Seq<SpecO
         && !r1.ack_only_allowed_spec()
     &&& forall|i: int, j: int| 0 <= i < j < s.len() && (#[trigger] s[i]).kind == k && (#[trigger] s[j]).kind == k && only_acks(s[i])
         ==> !only_acks(s[j])
+    // an ACK sent leaves nothing owed, whatever else is in its packet: no number waits for an ACK that has gone
+    &&& forall|i: int| 0 <= i < s.len() && (#[trigger] s[i]).kind == k && has_ack(s[i].frames) ==> r1.unreported() == Set::<u64>::empty()
+}
+
+/// Some frame is an ACK.
+pub open spec fn has_ack(fs: Seq<SpecFrame>) -> bool {
+    exists|j: int| 0 <= j < fs.len() && #[trigger] fs[j] is Ack
 }
 
 /// Packets none of which is a lone ACK of `k`, and a receive state left alone.
 pub proof fn lemma_told_same(r: RecvPns, k: PacketKind, s: Seq<SpecOutPacket>)
     requires
-        forall|i: int| 0 <= i < s.len() && (#[trigger] s[i]).kind == k ==> !only_acks(s[i]),
+        forall|i: int| 0 <= i < s.len() && (#[trigger] s[i]).kind == k ==> !only_acks(s[i]) && !has_ack(s[i].frames),
     ensures
         acks_told(r, r, k, s),
 {
@@ -149,6 +156,7 @@ pub proof fn lemma_told_one(r0: RecvPns, r1: RecvPns, k: PacketKind, p: SpecOutP
     requires
         r1 == r0 || (!r1.ack_only_allowed_spec() && r1.unreported() == Set::<u64>::empty() && ack_tells(p, k, r0)),
         p.kind == k && only_acks(p) ==> r0.ack_only_allowed_spec() && !r1.ack_only_allowed_spec(),
+        p.kind == k && has_ack(p.frames) ==> r1.unreported() == Set::<u64>::empty(),
     ensures
         acks_told(r0, r1, k, seq![p]),
 {

@@ -11,7 +11,7 @@ use vstd::prelude::*;
 verus! {
 
 /// Step `i` of `r` is allowed.
-proof fn lemma_at(r: LdRun, i: int)
+pub proof fn lemma_at(r: LdRun, i: int)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),
@@ -28,15 +28,15 @@ proof fn lemma_at(r: LdRun, i: int)
 }
 
 /// Packet number `pn` of space `k` is spent after `m` steps: no packet will be sent under it.
-spec fn spent(r: LdRun, m: int, k: PacketKind, pn: u64) -> bool {
+pub open spec fn spent(r: LdRun, m: int, k: PacketKind, pn: u64) -> bool {
     pn + (if numbered(r.steps.take(m), k) { 2int } else { 1 }) <= r.at(m).next[sp(k)]
 }
 
-spec fn shaped(s: LdState) -> bool {
+pub open spec fn shaped(s: LdState) -> bool {
     s.fl.len() == 3 && s.la.len() == 3 && s.next.len() == 3 && s.mark.len() == 3
 }
 
-proof fn lemma_shaped(r: LdRun, m: int)
+pub proof fn lemma_shaped(r: LdRun, m: int)
     requires
         ld_ok(r),
         0 <= m <= r.steps.len(),
@@ -51,7 +51,7 @@ proof fn lemma_shaped(r: LdRun, m: int)
 }
 
 /// A number spent stays spent.
-proof fn lemma_spent(r: LdRun, i: int, m: int, k: PacketKind, pn: u64)
+pub proof fn lemma_spent(r: LdRun, i: int, m: int, k: PacketKind, pn: u64)
     requires
         ld_ok(r),
         0 <= i <= m <= r.steps.len(),
@@ -72,7 +72,7 @@ pub open spec fn sent_at(r: LdRun, i: int, k: PacketKind, p: SpecRecord) -> bool
     0 <= i < r.steps.len() && (r.steps[i].act matches LdAct::Sent { k: k2, r: p2, .. } && k2 == k && p2 == p)
 }
 
-proof fn lemma_sent_spent(r: LdRun, i: int, k: PacketKind, p: SpecRecord)
+pub proof fn lemma_sent_spent(r: LdRun, i: int, k: PacketKind, p: SpecRecord)
     requires
         ld_ok(r),
         sent_at(r, i, k, p),
@@ -139,13 +139,13 @@ proof fn lemma_came(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
 }
 
-spec fn in_order(s: Seq<SpecRecord>) -> bool {
+pub open spec fn in_order(s: Seq<SpecRecord>) -> bool {
     forall|x: int, y: int| 0 <= x < y < s.len() ==> (#[trigger] s[x]).pn < (#[trigger] s[y]).pn
 }
 
 /// The packets of space `k` in flight after `m` steps: in number order, each spent, each sent before.
 #[verifier::spinoff_prover]
-proof fn lemma_flight(r: LdRun, m: int, k: PacketKind)
+pub proof fn lemma_flight(r: LdRun, m: int, k: PacketKind)
     requires
         ld_ok(r),
         0 <= m <= r.steps.len(),

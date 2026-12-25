@@ -377,6 +377,8 @@ pub proof fn lemma_accepted_ok(
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
         quic::h3_server_api::h3s_held_ok(q.h3s),
         crate::api_spec::qs_tls::ran_ok(q.log, q.tls),
+        crate::api_spec::tls_broke::unbroken(q),
+        crate::api_spec::qs_link::rx_pkts(q.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(q.log),
     ensures
         accepted_ok(d, path, now, r, tp, Some(q), ev),
 {
@@ -426,6 +428,7 @@ proof fn lemma_first_step(c: SpecConn, k: Seq<Option<SpecKeyPair>>, failed: nat,
         s2.stash == s1.stash,
         kp_pre(s1),
         kp_step(s1, s2),
+        crate::api_spec::tls_broke::tls_told(s1, s2),
     ensures
         first_step(c, k, failed, s1, s2, now, r, d),
         kp_pre(s2),
@@ -489,6 +492,7 @@ proof fn lemma_fresh_held(s0: SpecQuicServer, c: SpecConn, n: nat)
         s0.log == Seq::<TlsCall>::empty(),
         s0.keys.len() == 3 && s0.keys[1] is None && s0.keys[2] is None,
         s0.tls.hs == tls::whole::hs_start(),
+        s0.tls.wire.peer_tp is None,
         s0.tls.wire == tls::rfc8446::wire_start(),
         rfc_transport_params(s0.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@),
         conn_fresh(c, n),
@@ -515,6 +519,7 @@ proof fn lemma_fresh_log(s0: SpecQuicServer, c: SpecConn, failed: nat, x: Accept
         s0.h3s.conn == c,
         s0.kp is None && s0.sec is None,
         s0.tls.hs == tls::whole::hs_start(),
+        s0.tls.wire.peer_tp is None,
         s0.tls.wire == tls::rfc8446::wire_start(),
         conn_from(x.d, x.path, x.now, x.rand, x.tp, s0.keys, c, failed),
         x.d.len() <= MAX_UDP_PAYLOAD,
@@ -570,6 +575,7 @@ proof fn lemma_fresh_start(s0: SpecQuicServer, q: SpecQuicServer, c: SpecConn)
         s0.level is Initial && s0.init_end == 0 && s0.fed_i == 0 && s0.fed_h == 0,
         s0.stash is None,
         s0.tls.hs == tls::whole::hs_start(),
+        s0.tls.wire.peer_tp is None,
         s0.tls.wire == tls::rfc8446::wire_start(),
         rfc_transport_params(s0.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@),
         s0.tls.tp == quic::tp::spec_server_tp_bytes(c.hs.local_tp@),
@@ -594,6 +600,7 @@ proof fn lemma_fresh_server(s0: SpecQuicServer, c: SpecConn, n: nat, failed: nat
         s0.log == Seq::<TlsCall>::empty(),
         s0.keys.len() == 3 && s0.keys[1] is None && s0.keys[2] is None,
         s0.tls.hs == tls::whole::hs_start(),
+        s0.tls.wire.peer_tp is None,
         s0.tls.wire == tls::rfc8446::wire_start(),
         rfc_transport_params(s0.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@),
         s0.tls.tp == quic::tp::spec_server_tp_bytes(c.hs.local_tp@),
@@ -659,6 +666,7 @@ pub open spec fn first_step(c: SpecConn, k: Seq<Option<SpecKeyPair>>, failed: na
     &&& s2.stash == s1.stash
     &&& kp_ok(s1)
     &&& kp_step(s1, s2)
+    &&& crate::api_spec::tls_broke::tls_told(s1, s2)
 }
 
 /// `accepted_ok` from its parts.
@@ -674,6 +682,8 @@ proof fn lemma_started(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: Tran
         quic::h3_server_api::h3s_held_ok(q.h3s),
         qs_ensures_accept(d, path, now, r, tp, Seq::empty(), ev, Some(q)),
         crate::api_spec::qs_tls::ran_ok(q.log, q.tls),
+        crate::api_spec::tls_broke::unbroken(q),
+        crate::api_spec::qs_link::rx_pkts(q.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(q.log),
     ensures
         accepted_ok(d, path, now, r, tp, Some(q), ev),
 {
@@ -1002,6 +1012,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ev = q.settle(Tracked(b));
         proof {
             q.s.lemma_wf();
+            q.lemma_unbroken();
+            q.lemma_credit();
             lemma_started(d@, path, now, qs_rand(*r), tp, q.view(), ev@, k, c, failed as nat, s1@, s2);
         }
         (q, ev)

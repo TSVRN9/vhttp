@@ -667,6 +667,8 @@ fn finished_coalesced_with_one_rtt_crypto_0x10a() {
     assert!(close_in(&log, PacketKind::OneRtt, 0x10a), "{:?}", log);
 }
 
+/// The Finished completed the handshake, so the close goes out in a 1-RTT packet (RFC 9000 §10.2.3) and the Handshake keys
+/// are gone (RFC 9001 §4.9.2).
 #[test]
 fn finished_trailing_bytes_pv() {
     let (mut s, mut c, mut log) = flight();
@@ -678,7 +680,9 @@ fn finished_trailing_bytes_pv() {
     let d = c.dgram(parts);
     send(&mut s, &d, 3);
     pull_server(&mut s, &mut c, &mut log);
-    assert!(close_in(&log, PacketKind::Handshake, 0x0a), "{:?}", log);
+    assert!(close_in(&log, PacketKind::OneRtt, 0x0a), "{:?}", log);
+    assert!(!close_in(&log, PacketKind::Handshake, 0x0a), "{:?}", log);
+    assert_eq!(key_slots(&s), [false, false, true]);
     assert!(!done(&log));
 }
 
@@ -784,7 +788,7 @@ fn closing_datagram_drops_unread_crypto() {
 }
 
 /// RFC 9001 §4.1.3 (M1, Handshake to 1-RTT): Handshake CRYPTO bytes buffered past a gap when the
-/// 1-RTT keys install.
+/// 1-RTT keys install. The handshake is complete by then: as `finished_trailing_bytes_pv`.
 #[test]
 fn gapped_handshake_at_one_rtt_pv() {
     let (mut s, mut c, mut log) = flight();
@@ -794,7 +798,9 @@ fn gapped_handshake_at_one_rtt_pv() {
     let d = c.dgram(parts);
     send(&mut s, &d, 3);
     pull_server(&mut s, &mut c, &mut log);
-    assert!(close_in(&log, PacketKind::Handshake, 0x0a), "{:?}", log);
+    assert!(close_in(&log, PacketKind::OneRtt, 0x0a), "{:?}", log);
+    assert!(!close_in(&log, PacketKind::Handshake, 0x0a), "{:?}", log);
+    assert_eq!(key_slots(&s), [false, false, true]);
     assert!(!done(&log));
 }
 

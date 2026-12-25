@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{ack_tells, acked_done, acked_largest, acks_left, acks_told, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_eliciting_initial, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_if, only_acks, only_close, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
+use crate::conn::{ack_tells, acked_done, acked_largest, acks_left, acks_told, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_if, only_acks, only_close, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
 #[allow(unused_imports)]
 use crate::mem::exact_copy;
 #[allow(unused_imports)]
@@ -518,9 +518,12 @@ impl SpecConn {
             #[trigger] self.v_crypto_frames(k),
             taken_crypto(ps, took, k),
         )
-        &&& self.v_odcid_spec() == o.v_odcid_spec()
+        &&& self.v_odcid_spec() == o.v_odcid_spec() && self.v_client_scid_spec() == o.v_client_scid_spec()
         &&& forall|k: PacketKind, pn: u64| #[trigger] self.v_recv(k).received_pns().contains(pn) ==> o.v_recv(k).received_pns().contains(pn)
             || o.v_phase_spec() is Open && took_pn(ps, took, k, pn)
+        // one recorded stays so, and of the packets processed only the last may be missing: the one that ended the connection
+        &&& forall|k: PacketKind, pn: u64| o.v_recv(k).received_pns().contains(pn) ==> #[trigger] self.v_recv(k).received_pns().contains(pn)
+        &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> self.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
     }
 
     /// The datagram `ps` received on `path` moved `o` to `self`: `took` marks the packets processed, each with a number new
@@ -535,6 +538,8 @@ impl SpecConn {
         &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !o.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
         &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
             && ps[i].pn == ps[j].pn)
+        // RFC 9002 A.7: loss recovery took their ACK frames, and no other, in order (ld_frames.rs).
+        &&& crate::api_spec::ld_frames::ld_frames(o.ld, self.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), self.now, self.v_peer_ack_tp_spec())
     }
 
     /// HANDSHAKE_DONE's state.
@@ -901,13 +906,15 @@ impl SpecConn {
     }
 
     /// No packet was processed since `o`: the packet numbers received are the same, and, while open, when the
-    /// largest 1-RTT one was. Nor did the client's first connection ID change, which its Initial packets name.
+    /// largest 1-RTT one was. Nor did the client's first connection IDs change, which its Initial packets name. No number is refused
+    /// or waits for an ACK that was not (`holds_as`).
     pub closed spec fn v_pns_same(&self, o: SpecConn) -> bool {
-        &&& self.hs.ids@.odcid == o.hs.ids@.odcid
+        &&& self.hs.ids@.odcid == o.hs.ids@.odcid && self.hs.ids@.client_scid == o.hs.ids@.client_scid
         &&& self.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
         &&& self.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
         &&& self.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()
         &&& self.lc.lc.phase_spec() is Open ==> self.spaces.recv_1.top() == o.spaces.recv_1.top()
+        &&& self.lc.lc.phase_spec() is Open ==> self.spaces.recv_i.holds_as(o.spaces.recv_i) && self.spaces.recv_h.holds_as(o.spaces.recv_h) && self.spaces.recv_1.holds_as(o.spaces.recv_1)
     }
 
     /// The datagrams `poll_transmit` may still return before anything else happens to the connection.

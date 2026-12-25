@@ -363,7 +363,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             cost_ok(r.hist(), r.res()),
             U::capped() ==> peak_ok(r.hist(), r.res().asked),
             // what was held before this turn and all it asked for (`crate::peak`): the bytes held at any moment of it, if every
-            // buffer is reported at its size, which is not proved (mem-ask-sites)
+            // buffer is reported at its size, which is not proved (carryover mem-ask-sites)
             U::capped() ==> s.mem_len() + r.res().asked.last() <= MEM_TOTAL() + TURN_MEM(),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
             // timer due moves a due one past the turn's clock.

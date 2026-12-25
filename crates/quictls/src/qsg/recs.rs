@@ -418,6 +418,7 @@ pub proof fn lemma_rec_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServ
         old.h3s.conn.v_phase_spec() is Open ==> rec_at(old.h3s.conn, now),
     ensures
         new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open && rec_at(new.h3s.conn, now),
+        new.h3s.conn.v_phase_spec() is Open ==> new.h3s.conn.ld.grew(old.h3s.conn.ld),
         p matches Some(q) ==> (quic::conn::only_close(last_dgram(new)) && !(new.h3s.conn.v_phase_spec() is Open)) || (
         old.h3s.conn.v_phase_spec() is Open && rec_at(new.h3s.conn, now) && sent_more(
             sents(old.h3s.conn.ld.steps),
@@ -437,12 +438,27 @@ pub proof fn lemma_rec_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServ
         lemma_at_on(old.h3s.conn, m, now);
         if dg is Some || c.v_phase_spec() is Open {
             lemma_at_poll(m, c, now, dg);
+            lemma_on_grew(old.h3s.conn, m);
+            quic::api_spec::ld_run::lemma_grew_trans(old.h3s.conn.ld, m.ld, c.ld);
         }
     }
 }
 
+/// A call that sends nothing leaves the history's steps, and sends none.
+pub proof fn lemma_on_grew(a: SpecConn, b: SpecConn)
+    requires
+        conn_on(a, b),
+    ensures
+        b.ld.grew(a.ld),
+        sents(b.ld.steps) == sents(a.ld.steps),
+{
+    reveal(conn_on);
+    quic::api_spec::ld_run::lemma_quiet_sents(a.ld, b.ld);
+    reveal(quic::api_spec::ld_run::ld_quiet);
+}
+
 /// What a poll that gave a datagram logged, and what it is from a connection not open.
-proof fn lemma_polled_last(m: SpecConn, c: SpecConn, now: u64, dg: Option<SpecOutDatagram>)
+pub proof fn lemma_polled_last(m: SpecConn, c: SpecConn, now: u64, dg: Option<SpecOutDatagram>)
     requires
         conn_step_poll_transmit(m, c, now, dg),
     ensures

@@ -627,9 +627,11 @@ pub proof fn lemma_unfold_v_dgram_in(this: SpecConn, o: SpecConn, ps: Seq<SpecPl
                 #[trigger] this.v_crypto_frames(k),
                 taken_crypto(ps, took, k),
             )
-            &&& this.v_odcid_spec() == o.v_odcid_spec()
+            &&& this.v_odcid_spec() == o.v_odcid_spec() && this.v_client_scid_spec() == o.v_client_scid_spec()
             &&& forall|k: PacketKind, pn: u64| #[trigger] this.v_recv(k).received_pns().contains(pn) ==> o.v_recv(k).received_pns().contains(pn)
                 || o.v_phase_spec() is Open && took_pn(ps, took, k, pn)
+            &&& forall|k: PacketKind, pn: u64| o.v_recv(k).received_pns().contains(pn) ==> #[trigger] this.v_recv(k).received_pns().contains(pn)
+            &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> this.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
         }),
 {
     reveal(SpecConn::v_dgram_in);
@@ -647,6 +649,7 @@ pub proof fn lemma_unfold_v_dgram_took(this: SpecConn, o: SpecConn, path: PathId
             &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !o.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
             &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
                 && ps[i].pn == ps[j].pn)
+            &&& crate::api_spec::ld_frames::ld_frames(o.ld, this.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), this.now, this.v_peer_ack_tp_spec())
         }),
 {
     reveal(SpecConn::v_dgram_took);
@@ -1182,11 +1185,12 @@ pub proof fn lemma_unfold_v_phase_spec(this: SpecConn)
 pub proof fn lemma_unfold_v_pns_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_pns_same(o) == ({
-            &&& this.hs.ids@.odcid == o.hs.ids@.odcid
+            &&& this.hs.ids@.odcid == o.hs.ids@.odcid && this.hs.ids@.client_scid == o.hs.ids@.client_scid
             &&& this.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
             &&& this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
             &&& this.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()
             &&& this.lc.lc.phase_spec() is Open ==> this.spaces.recv_1.top() == o.spaces.recv_1.top()
+            &&& this.lc.lc.phase_spec() is Open ==> this.spaces.recv_i.holds_as(o.spaces.recv_i) && this.spaces.recv_h.holds_as(o.spaces.recv_h) && this.spaces.recv_1.holds_as(o.spaces.recv_1)
         }),
 {
 }

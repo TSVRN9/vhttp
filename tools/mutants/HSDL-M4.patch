@@ -1,8 +1,8 @@
 diff --git a/crates/shell/src/units_g/tail.rs b/crates/shell/src/units_g/tail.rs
-index 775d53a49..1d7991880 100644
+index d5d5ec777..4f51f177b 100644
 --- a/crates/shell/src/units_g/tail.rs
 +++ b/crates/shell/src/units_g/tail.rs
-@@ -786,7 +786,7 @@ pub fn settle<'a, S: QsNeeds<'a>>(
+@@ -795,7 +795,7 @@ pub fn settle<'a, S: QsNeeds<'a>>(
          }
      }
      match nt {

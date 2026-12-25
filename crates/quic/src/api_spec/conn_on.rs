@@ -127,7 +127,7 @@ pub proof fn lemma_on_timeout(a: SpecConn, b: SpecConn, now: u64, rand: Seq<u8>)
 }
 
 /// The paths' half of a received datagram's.
-proof fn lemma_on_heard(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64,
+pub proof fn lemma_on_heard(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64,
     rand: Seq<u8>)
     requires
         a.rs is Some,

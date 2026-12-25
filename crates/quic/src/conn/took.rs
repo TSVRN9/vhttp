@@ -185,11 +185,37 @@ impl Connection {
         &&& c.records_only(o, t, p.kind, p.pn)
     }
 
-    /// The packet numbers recorded since `o` are at most `pn` of space `k`, and that only if `t`.
+    /// The packet numbers recorded are those of `o`, and since then at most `pn` of space `k`, and that only if `t`.
     /// And the client's first connection ID is the same.
+    #[verifier::opaque]
     pub(super) open(super) spec fn records_only(&self, o: Connection, t: bool, k: PacketKind, pn: u64) -> bool {
-        self.odcid_spec() == o.odcid_spec() && forall|j: PacketKind, q: u64| #[trigger] self.recv(j).received_pns().contains(q) ==> o.recv(j).received_pns().contains(q) || t && j == k
+        &&& self.odcid_spec() == o.odcid_spec() && self.client_scid_spec() == o.client_scid_spec()
+        &&& forall|j: PacketKind, q: u64| #[trigger] self.recv(j).received_pns().contains(q) ==> o.recv(j).received_pns().contains(q) || t && j == k
             && q == pn
+        &&& forall|j: PacketKind, q: u64| o.recv(j).received_pns().contains(q) ==> #[trigger] self.recv(j).received_pns().contains(q)
+    }
+
+    /// `records_only` from a state with the records of `a`, to one with those of `c`.
+    pub(super) proof fn lemma_records_from(a: Connection, b: Connection, c: Connection, d: Connection, t: bool, k: PacketKind, pn: u64)
+        requires
+            c.records_only(b, t, k, pn),
+            forall|j: PacketKind| #[trigger] b.recv(j).received_pns() == a.recv(j).received_pns(),
+            b.odcid_spec() == a.odcid_spec() && b.client_scid_spec() == a.client_scid_spec(),
+            forall|j: PacketKind| #[trigger] d.recv(j) == c.recv(j),
+            d.odcid_spec() == c.odcid_spec() && d.client_scid_spec() == c.client_scid_spec(),
+        ensures
+            d.records_only(a, t, k, pn),
+    {
+        reveal(Connection::records_only);
+        assert forall|j: PacketKind, q: u64| #[trigger] d.recv(j).received_pns().contains(q) implies a.recv(j).received_pns().contains(q) || t && j == k
+            && q == pn by {
+            assert(c.recv(j).received_pns().contains(q));
+            assert(b.recv(j).received_pns() == a.recv(j).received_pns());
+        }
+        assert forall|j: PacketKind, q: u64| a.recv(j).received_pns().contains(q) implies #[trigger] d.recv(j).received_pns().contains(q) by {
+            assert(b.recv(j).received_pns() == a.recv(j).received_pns());
+            assert(c.recv(j).received_pns().contains(q));
+        }
     }
 
     /// Of the datagram's packets `ps`, `took` marks those processed: each in a space with keys, with a number new to it, to a
@@ -210,9 +236,12 @@ impl Connection {
             #[trigger] self.crypto_frames(k),
             taken_crypto(ps, took, k),
         )
-        &&& self.odcid_spec() == o.odcid_spec()
+        &&& self.odcid_spec() == o.odcid_spec() && self.client_scid_spec() == o.client_scid_spec()
         &&& forall|k: PacketKind, pn: u64| #[trigger] self.recv(k).received_pns().contains(pn) ==> o.recv(k).received_pns().contains(pn)
             || o.phase_spec() is Open && took_pn(ps, took, k, pn)
+        // one recorded stays so, and of the packets processed only the last may be missing: the one that ended the connection
+        &&& forall|k: PacketKind, pn: u64| o.recv(k).received_pns().contains(pn) ==> #[trigger] self.recv(k).received_pns().contains(pn)
+        &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> self.recv(ps[i].kind).received_pns().contains(ps[i].pn)
     }
 
     pub(super) proof fn lemma_got_same(a: Connection, b: Connection, k: PacketKind, fs: Seq<SpecFrame>)
@@ -300,13 +329,13 @@ impl Connection {
 
     /// `dgram_in` and, while open, `dgram_took`.
     pub(super) open(super) spec fn took_by(&self, o: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
-        self.dgram_in(o, ps, took, e) && (self.phase_spec() is Open ==> self.dgram_took(o, path, ps, took))
+        self.dgram_in(o, ps, took, e) && crate::api_spec::path_by::paths_by(o.paths, self.paths, path, crate::api_spec::path_by::taken_set(ps, took)) && crate::api_spec::path_by::path_held(o.paths, self.paths, path, took.contains(true)) && (self.phase_spec() is Open ==> self.dgram_took(o, path, ps, took))
     }
 
     /// One packet: processed exactly if the gate passed it and its path is held or was added.
     #[verifier::opaque]
     pub(super) open(super) spec fn took_one(&self, o: Connection, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain) -> bool {
-        exists|t: bool| #[trigger] Connection::packet_in(o, *self, p, t) && (self.phase_spec() is Open ==> Connection::packet_took(
+        exists|t: bool| #[trigger] Connection::packet_in(o, *self, p, t) && crate::api_spec::path_by::paths_by(o.paths, self.paths, path, crate::api_spec::path_by::one_if(p, t)) && crate::api_spec::path_by::path_held(o.paths, self.paths, path, t) && (self.phase_spec() is Open ==> Connection::packet_took(
             o,
             *self,
             path,
@@ -322,12 +351,19 @@ impl Connection {
     pub(super) proof fn lemma_one(o: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain, t: bool)
         requires
             Connection::packet_in(o, c, p, t),
+            crate::api_spec::path_by::paths_by(o.paths, c.paths, o.hs_path, crate::api_spec::path_by::one_if(p, t)),
+            crate::api_spec::path_by::path_held(o.paths, c.paths, path, t),
             c.phase_spec() is Open ==> Connection::packet_took(o, c, path, p, t),
             t == Connection::marks_one(o, c, path, len, first, p),
         ensures
             c.took_one(o, path, len, first, p),
     {
         reveal(Connection::took_one);
+        // A Handshake packet passes the gate on the handshake's path alone.
+        if t && p.kind is Handshake {
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_gate_spec(o.view_spec(), path, len, p);
+        }
+        crate::api_spec::path_by::lemma_by_on(o.paths, c.paths, o.hs_path, path, crate::api_spec::path_by::one_if(p, t));
     }
 
     pub(super) proof fn lemma_one_nil(o: Connection, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain)
@@ -343,8 +379,10 @@ impl Connection {
         Connection::lemma_took_nil(o, path, Seq::empty());
         assert(Connection::packet_took(o, o, path, p, false));
         Connection::lemma_got_same(o, o, p.kind, Seq::empty());
+        assert(o.records_only(o, false, p.kind, p.pn)) by { reveal(Connection::records_only); }
         Connection::lemma_in_pre(o, o, o, p, false);
         if !Connection::marks_one(o, o, path, len, first, p) {
+            crate::api_spec::path_by::lemma_by_self(o.paths, o.hs_path, crate::api_spec::path_by::one_if(p, false));
             Connection::lemma_one(o, o, path, len, first, p, false);
         }
     }
@@ -355,6 +393,8 @@ impl Connection {
         ensures
             took.len() == ps.len(),
             self.dgram_in(o, ps, took, e),
+            crate::api_spec::path_by::paths_by(o.paths, self.paths, path, crate::api_spec::path_by::taken_set(ps, took)),
+            crate::api_spec::path_by::path_held(o.paths, self.paths, path, took.contains(true)),
             self.phase_spec() is Open ==> self.dgram_took(o, path, ps, took),
             conn_marked(o.view_spec(), self.view_spec(), path, len, ps, e, took),
     {
@@ -374,17 +414,21 @@ impl Connection {
             b.paths.ids() == o.paths.ids(),
             forall|q: PathId| #[trigger] b.paths.state_spec(q) == o.paths.state_spec(q),
             forall|k: PacketKind| #[trigger] b.recv(k).received_pns() == o.recv(k).received_pns(),
+            crate::api_spec::path_by::paths_by(o.paths, b.paths, path, ISet::empty()),
+            crate::api_spec::path_by::path_held(o.paths, b.paths, path, false),
             b.hs_path == o.hs_path,
             c.amp_grew(b),
             b.frames_same(o),
+            b.rs == o.rs,
             b.live_i == o.live_i,
             b.live_h == o.live_h,
             b.complete == o.complete,
-            b.odcid_spec() == o.odcid_spec(),
+            b.odcid_spec() == o.odcid_spec() && b.client_scid_spec() == o.client_scid_spec(),
             b.rxq() == o.rxq(),
             b.pns_same(o),
             b.paths.has(path) == o.paths.has(path),
             gate_kept(o.view_spec(), b.view_spec(), path, len),
+            gate_reads(o.view_spec(), b.view_spec(), path),
             no_room(b.view_spec(), path) == no_room(o.view_spec(), path),
         ensures
             c.took_all(o, path, len, ps, e),
@@ -396,6 +440,8 @@ impl Connection {
             Connection::lemma_took_arrive(o, b, c, path, ps, took);
         }
         Connection::lemma_marked_counted(o, b, c, path, len, ps, e, took);
+        let src = crate::api_spec::path_by::taken_set(ps, took);
+        crate::api_spec::path_by::lemma_by_cat(o.paths, b.paths, c.paths, path, ISet::empty(), src, src);
         reveal(Connection::took_all);
         assert(c.took_by(o, path, ps, e, took));
     }
@@ -411,8 +457,10 @@ impl Connection {
             Connection::rx_calm(b, c),
             c.frames_kept(b),
             c.issued_g@ == b.issued_g@,
+            crate::api_spec::path_by::paths_by(b.paths, c.paths, path, ISet::empty()),
+            crate::api_spec::path_by::path_held(b.paths, c.paths, path, false),
             forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == b.recv(k).received_pns(),
-            c.odcid_spec() == b.odcid_spec(),
+            c.odcid_spec() == b.odcid_spec() && c.client_scid_spec() == b.client_scid_spec(),
             b.hs_path == o.hs_path,
             b.amp_grew(o),
             c.amp_grew(b),
@@ -438,6 +486,8 @@ impl Connection {
             assert forall|k: PacketKind| #[trigger] c.recv(k) == b.recv(k) by {}
         }
         Connection::lemma_marked_asked(o, b, c, path, len, ps, e, took);
+        let src = crate::api_spec::path_by::taken_set(ps, took);
+        crate::api_spec::path_by::lemma_by_cat(o.paths, b.paths, c.paths, path, src, ISet::empty(), src);
         reveal(Connection::took_all);
         assert(c.took_by(o, path, ps, e, took));
     }
@@ -455,6 +505,7 @@ impl Connection {
         Connection::lemma_in_nil(o, ps, e);
         let took = Seq::<bool>::empty();
         assert(took.len() == 0);
+        crate::api_spec::path_by::lemma_by_self(o.paths, path, crate::api_spec::path_by::taken_set(ps, took));
         assert(o.took_by(o, path, ps, e, took));
         assert(marks_run(o.view_spec(), path, len, first, ps.take(0), took, o.view_spec())) by { reveal(marks_run); }
         if ps.len() == 0 {
@@ -495,14 +546,22 @@ impl Connection {
         let took = choose|took: Seq<bool>| #[trigger] b.took_by(o, path, ps, None, took) && took.len() == n
             && marks_run(o.view_spec(), path, len, first, ps.take(n as int), took, b.view_spec());
         let p = ps[n as int];
-        let t = choose|t: bool| #[trigger] Connection::packet_in(b, c, p, t) && (c.phase_spec() is Open
+        let t = choose|t: bool| #[trigger] Connection::packet_in(b, c, p, t) && crate::api_spec::path_by::paths_by(b.paths, c.paths, path, crate::api_spec::path_by::one_if(p, t)) && crate::api_spec::path_by::path_held(b.paths, c.paths, path, t) && (c.phase_spec() is Open
             ==> Connection::packet_took(b, c, path, p, t)) && t == Connection::marks_one(b, c, path, len, first, p);
         Connection::lemma_live_back(o, b, g);
         Connection::lemma_in_step(o, b, c, path, ps, took, None, t, rand_cids(rand));
         if c.phase_spec() is Open {
             Connection::lemma_took_step(o, b, c, path, ps, took, t);
         }
+        crate::api_spec::path_by::lemma_taken_push(ps, took, t);
+        crate::api_spec::path_by::lemma_by_cat(o.paths, b.paths, c.paths, path, crate::api_spec::path_by::taken_set(ps, took), crate::api_spec::path_by::one_if(p, t), crate::api_spec::path_by::taken_set(ps, took.push(t)));
         assert(took.push(t).len() == n + 1);
+        assert(took.push(t).contains(true) ==> took.contains(true) || t) by {
+            if took.push(t).contains(true) {
+                let i = took.push(t).index_of(true);
+                assert(i < n ==> took[i]);
+            }
+        }
         assert(c.took_by(o, path, ps, None, took.push(t)));
         if r is Some {
             Connection::lemma_mark_went(b, c, path, len, first, p, r->0);
@@ -571,6 +630,16 @@ impl Connection {
         assert(marks_from(v0, path, len, ps, n, v, z, None, w));
         assert(conn_counted(v0, path, len, v0));
         assert(conn_marked(v0, z, path, len, ps, None, w)) by { reveal(conn_marked); }
+        crate::api_spec::path_by::lemma_taken_cat(ps, tk, more);
+        assert(w.contains(true) ==> tk.contains(true)) by {
+            if w.contains(true) {
+                let i = w.index_of(true);
+                assert(i < tk.len() ==> tk[i]);
+                assert(i >= tk.len() ==> !more[i - tk.len()]);
+            }
+        }
+        crate::api_spec::path_by::lemma_by_self(c.paths, path, ISet::empty());
+        crate::api_spec::path_by::lemma_by_cat(o.paths, c.paths, c.paths, path, crate::api_spec::path_by::taken_set(ps, tk), ISet::empty(), crate::api_spec::path_by::taken_set(ps, w));
         assert(c.took_by(o, path, ps, None, w));
         reveal(Connection::took_all);
     }
@@ -580,8 +649,9 @@ impl Connection {
         requires
             !(o.phase_spec() is Open),
             !(c.phase_spec() is Open),
+            c.paths == o.paths,
             forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == o.recv(k).received_pns(),
-            c.odcid_spec() == o.odcid_spec(),
+            c.odcid_spec() == o.odcid_spec() && c.client_scid_spec() == o.client_scid_spec(),
         ensures
             c.took_all(o, path, len, ps, e),
     {
@@ -589,6 +659,7 @@ impl Connection {
         let took = Seq::new(ps.len(), |i: int| false);
         super::bridge::lemma_bridge_phase_spec();
         assert(conn_marked(o.view_spec(), c.view_spec(), path, len, ps, e, took)) by { reveal(conn_marked); }
+        crate::api_spec::path_by::lemma_by_self(o.paths, path, crate::api_spec::path_by::taken_set(ps, took));
         assert(c.took_by(o, path, ps, e, took));
         reveal(Connection::took_all);
     }
@@ -606,8 +677,10 @@ impl Connection {
             Connection::dgram_frame(o, b),
             Connection::n9_kept(b, c),
             c.phase_spec() is Open ==> c == b,
+            crate::api_spec::path_by::paths_by(b.paths, c.paths, path, ISet::empty()),
+            crate::api_spec::path_by::path_held(b.paths, c.paths, path, false),
             forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == b.recv(k).received_pns(),
-            c.odcid_spec() == b.odcid_spec(),
+            c.odcid_spec() == b.odcid_spec() && c.client_scid_spec() == b.client_scid_spec(),
             !(c.phase_spec() is Open) ==> Connection::err_ended(b, c, path, len, first, e),
             c.phase_spec() is Closing ==> (e matches Some((_, h)) && Connection::admits(b, h)),
         ensures
@@ -627,6 +700,8 @@ impl Connection {
             },
             None => {},
         }
+        let src = crate::api_spec::path_by::taken_set(ps, took);
+        crate::api_spec::path_by::lemma_by_cat(o.paths, b.paths, c.paths, path, src, ISet::empty(), src);
         assert(c.took_by(o, path, ps, e, took));
         assert(took.take(ps.len() as int) =~= took);
         super::bridge::lemma_bridge_phase_spec();
@@ -640,6 +715,9 @@ impl Connection {
             if ps.len() > 0 {
                 assert(packets_from(v0, path, len, ps, ps.len() as int, v, z, e));
                 assert(marks_from(v0, path, len, ps, ps.len() as int, v, z, e, took));
+                assert(err_new(v0, z, ps, ps.len() as int, e, took)) by {
+                    super::bridge::lemma_bridge_refused_new();
+                }
                 assert(conn_counted(v0, path, len, v0));
             }
         }
@@ -660,7 +738,8 @@ impl Connection {
         assert(conn_marked(v, z, path, len, ps, e, took)) by {
             reveal(conn_marked);
             if v.v_phase_spec() is Open && ps.len() > 0 {
-                let (v0, n, m) = choose|v0: SpecConn, n: int, m: SpecConn| conn_counted(v, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, m, z, None, took);
+                let (v0, n, m) = choose|v0: SpecConn, n: int, m: SpecConn| conn_counted(v, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, m, z, None, took)
+                    && err_new(v, z, ps, n, None, took);
                 assert(packets_from(v0, path, len, ps, n, m, z, e));
                 assert(marks_from(v0, path, len, ps, n, m, z, e, took));
             }
@@ -710,7 +789,7 @@ impl Connection {
             !(o.phase_spec() is Open && c.phase_spec() is Closing),
             c.phase_spec() is Open ==> c.frames_same(o),
             forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == o.recv(k).received_pns(),
-            c.odcid_spec() == o.odcid_spec(),
+            c.odcid_spec() == o.odcid_spec() && c.client_scid_spec() == o.client_scid_spec(),
         ensures
             c.dgram_in(o, ps, Seq::new(ps.len(), |i: int| false), e),
     {
@@ -754,7 +833,7 @@ impl Connection {
             Connection::dgram_frame(a, b),
         ensures
             forall|k: PacketKind| #[trigger] b.live(k) ==> a.live(k),
-            b.odcid_spec() == a.odcid_spec(),
+            b.odcid_spec() == a.odcid_spec() && b.client_scid_spec() == a.client_scid_spec(),
     {
         reveal(Connection::dgram_frame);
     }
@@ -770,7 +849,7 @@ impl Connection {
             took.len() < ps.len(),
             Connection::packet_in(b, c, ps[took.len() as int], t),
             forall|k: PacketKind| #[trigger] b.live(k) ==> o.live(k),
-            b.odcid_spec() == o.odcid_spec(),
+            b.odcid_spec() == o.odcid_spec() && b.client_scid_spec() == o.client_scid_spec(),
             issued_from(b.issued_g@, c.issued_g@, ks),
         ensures
             c.dgram_in(o, ps, took.push(t), e),
@@ -778,6 +857,7 @@ impl Connection {
         reveal(Connection::dgram_in);
         reveal(Connection::dgram_took);
         reveal(Connection::packet_in);
+        reveal(Connection::records_only);
         let n = took.len() as int;
         let took2 = took.push(t);
         let p = ps[n];
@@ -813,6 +893,13 @@ impl Connection {
             } else {
                 assert(took2[n]);
             }
+        }
+        assert forall|i: int, j: int| 0 <= i < j < took2.len() && #[trigger] took2[i] && #[trigger] took2[j] implies c.recv(
+            ps[i].kind,
+        ).received_pns().contains(ps[i].pn) by {
+            assert(took[i]);
+            assert(took_pn(ps, took, ps[i].kind, ps[i].pn));
+            assert(b.recv(ps[i].kind).received_pns().contains(ps[i].pn));
         }
         if c.phase_spec() is Closing {
             assert(took2[n] && packet_refused(o.out_log(), ps[n], (c.close_spec()->0).1));
@@ -874,13 +961,14 @@ impl Connection {
             b.phase_spec() is Open,
             c.phase_spec() is Open ==> c == b,
             forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == b.recv(k).received_pns(),
-            c.odcid_spec() == b.odcid_spec(),
+            c.odcid_spec() == b.odcid_spec() && c.client_scid_spec() == b.client_scid_spec(),
             c.phase_spec() is Closing ==> Connection::admits(b, h) && (c.close_spec() matches Some((app, y, _)) && !app && y == x),
             c.issued_g == b.issued_g,
             forall|k: PacketKind| #[trigger] b.live(k) ==> o.live(k),
-            b.odcid_spec() == o.odcid_spec(),
+            b.odcid_spec() == o.odcid_spec() && b.client_scid_spec() == o.client_scid_spec(),
         ensures
             c.dgram_in(o, ps, took, Some((x, h))),
+            c.phase_spec() is Closing ==> c.refused_new(o, ps, took, h),
     {
         reveal(Connection::dgram_in);
         if c.phase_spec() is Closing {
@@ -902,7 +990,7 @@ impl Connection {
             b.live_i == o.live_i,
             b.live_h == o.live_h,
             b.complete == o.complete,
-            b.odcid_spec() == o.odcid_spec(),
+            b.odcid_spec() == o.odcid_spec() && b.client_scid_spec() == o.client_scid_spec(),
             forall|k: PacketKind| #[trigger] b.recv(k).received_pns() == o.recv(k).received_pns(),
         ensures
             c.dgram_in(o, ps, took, e),

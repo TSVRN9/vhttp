@@ -1807,7 +1807,6 @@ impl Connection {
     {
         proof {
             Connection::lemma_parts_facts(*old(self));
-            Connection::lemma_streams_facts(*old(self));
         }
         let pn_len = match pn_encode_len(self.sent_next_pn(k), self.sent_largest_acked(k)) {
             Some(n) => n,
@@ -1820,12 +1819,14 @@ impl Connection {
         let eliciting = is_ack_eliciting(fs.as_slice());
         proof {
             lemma_eliciting(fs@, head as int);
-            lemma_polled_empty(self.polled@, frames_view(fs@), head as int);
-            lemma_pend_kept(old(self).pend@, self.pend@, k);
         }
         if !eliciting && !(head == 1 && self.ack_due(k, now)) {
             proof {
                 lemma_quiet_ids(fs@, head as int);
+                lemma_polled_empty(self.polled@, frames_view(fs@), head as int);
+                lemma_pend_kept(old(self).pend@, self.pend@, k);
+                assert(fs@.len() == head);
+                assert(self.pend@ == old(self).pend@ && self.polled@.len() == 0);
             }
             return None;
         }

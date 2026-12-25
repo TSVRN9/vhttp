@@ -205,7 +205,7 @@ pub open spec fn asked_at(t: Seq<AmpEv>, i: int, c: ([u8; 8], u64, bool)) -> boo
     &&& forall|j: int| i < j < t.len() ==> !(#[trigger] t[j] is Answered) && !(t[j] is Expired) && !(t[j] is Started)
 }
 
-proof fn lemma_asked(t: Seq<AmpEv>) -> (i: int)
+pub proof fn lemma_asked(t: Seq<AmpEv>) -> (i: int)
     requires
         run_may(t),
         val_run(t).challenge is Some,

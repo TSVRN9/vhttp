@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/qsg/ops.rs b/crates/quictls/src/qsg/ops.rs
-index a6cad1bf6..95e91d2dc 100644
+index 05ceed650..3824fcccf 100644
 --- a/crates/quictls/src/qsg/ops.rs
 +++ b/crates/quictls/src/qsg/ops.rs
-@@ -357,7 +357,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+@@ -385,7 +385,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                  proof {
                      assert(hp_same(k0.next, nn@));
                  }
@@ -10,4 +10,4 @@ index a6cad1bf6..95e91d2dc 100644
 +                let did = k.initiate(&nn, true, acked, now, pto, Tracked(b));
                  proof {
                      quic::key_phase::KeyPhase::lemma_wf(&k);
-                     assert(did == (ku_due(k0) && qs_may(v0, k0, now)));
+                     assert(did == (v0.h3s.conn.v_phase_spec() is Open && ku_due(k0) && qs_may(v0, k0, now)));

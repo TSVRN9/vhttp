@@ -508,7 +508,7 @@ pub proof fn lemma_none_sent(a: Seq<Act>, b: Seq<Act>, i: int)
     }
 }
 
-proof fn lemma_sents_len(a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_sents_len(a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
     ensures
@@ -531,7 +531,7 @@ proof fn lemma_sents_len(a: Seq<Act>, b: Seq<Act>)
 
 /// After a transmit, all the connection of its slot has sent is within the credit in its log.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_credit(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
+pub proof fn lemma_slot_credit(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, slot, now, new),
     ensures
@@ -554,7 +554,7 @@ proof fn lemma_slot_credit(old: SpecServer, slot: ConnId, now: u64, new: SpecSer
 
 /// The same of the life that the slot leads.
 #[verifier::spinoff_prover]
-proof fn lemma_led_within(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, h1: Seq<Ev>)
+pub proof fn lemma_led_within(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, h1: Seq<Ev>)
     requires
         slot_told(h1, cfg, l, q),
         h1.is_prefix_of(h),
@@ -597,7 +597,7 @@ proof fn lemma_transmit_within(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
     let i = r.0.who[c];
     assert(w2.who.contains_key(c) && w2.who[c] == i && forall|j: int| 0 <= j < w2.ls.len() && j != i ==> (#[trigger] w2.ls[j]).acts == r.0.ls[j].acts) by {
         reveal(led_next);
-        reveal(acts_next);
+        crate::h3_told::lemma_moved(old, u, new, r.0);
         reveal(moved_next);
         assert(old.slots.dom().contains(c));
         assert(r.0.who.dom().contains(c));
