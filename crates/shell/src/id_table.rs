@@ -57,7 +57,7 @@ pub open spec fn ids_tied(s: SpecServer, w: World) -> bool {
 // One update
 // =====================================================================================================================
 
-proof fn lemma_member_in(s: Seq<ConnId>, x: ConnId)
+pub proof fn lemma_member_in(s: Seq<ConnId>, x: ConnId)
     ensures
         member(s, x) <==> s.contains(x),
     decreases s.len(),

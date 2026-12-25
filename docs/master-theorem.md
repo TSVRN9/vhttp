@@ -319,6 +319,8 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-131 a datagram that is a Stateless Reset of a connection there was owed an answer | `ends_in_token` in `received_ok` (RFC 9000 §10.3) |
 | MM-132 an Initial to an ID drawn and not told yet was owed a connection | `opens_conn`: `issued_id` |
 | MM-133 a packet that no client sends so was owed an opening, and what a later datagram did excused a drop | `misplaced` in `passed_over`; `opened_before` (RFC 9000 §5.1.2, §7.2, §12.2, RFC 9001 §4.9) |
+| MM-134 a connection that its client's Finished ended at once did not count as a handshake in progress | `unfinished`: until its client was sent HANDSHAKE_DONE (RFC 9001 §4.1.2, §4.1.3) |
+| MM-135 a run could begin asked to stop, with no `Stop` in the history, and refuse everyone | `!s.stop` in `first_view` |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |

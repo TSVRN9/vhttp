@@ -911,6 +911,8 @@ pub open spec fn first_view(s: SpecServer) -> bool {
     &&& s.backlog == Seq::<ConnId>::empty()
     &&& s.route == quic::api::route::route_empty()
     &&& s.last_now == 0
+    // nobody asked it to stop before it began: one that says so refuses every client (`has_room`)
+    &&& !s.stop
 }
 
 /// Unit `u` runs at the turn's clock (the last one read), on a part of the random pool the turn drew after it: its

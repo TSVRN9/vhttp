@@ -144,6 +144,26 @@ proof fn lemma_over_stays(h: Seq<Ev>, h2: Seq<Ev>, l: Life, m: Life)
     assert(e == m.acts.len() - 1);
 }
 
+/// One unit of the run.
+#[verifier::spinoff_prover]
+proof fn lemma_gone_unit_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k0 < k <= units.len(),
+        gone_later(run[k0].hist.len() as int, led_of(run, units, k0).0.ls, led_of(run, units, k - 1).0.ls),
+    ensures
+        gone_later(run[k0].hist.len() as int, led_of(run, units, k0).0.ls, led_of(run, units, k).0.ls),
+{
+    hide(server_ok_run);
+    lemma_later(h, cfg, run, units, k0, k - 1);
+    lemma_led_step(h, cfg, run, units, k - 1);
+    let r = led_of(run, units, k - 1);
+    assert(grows(led_of(run, units, k0).0.ls, r.0.ls)) by {
+        reveal(later);
+    }
+    lemma_gone_step(run[k0].hist.len() as int, led_of(run, units, k0).0.ls, run[k - 1], units[k - 1], run[k], place_of(run, units, k - 1), r);
+}
+
 /// From view `k0` on.
 #[verifier::spinoff_prover]
 pub proof fn lemma_gone_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, k: int)
@@ -157,13 +177,7 @@ pub proof fn lemma_gone_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     hide(server_ok_run);
     if k > k0 {
         lemma_gone_later(h, cfg, run, units, k0, k - 1);
-        lemma_later(h, cfg, run, units, k0, k - 1);
-        lemma_led_step(h, cfg, run, units, k - 1);
-        let r = led_of(run, units, k - 1);
-        assert(grows(led_of(run, units, k0).0.ls, r.0.ls)) by {
-            reveal(later);
-        }
-        lemma_gone_step(run[k0].hist.len() as int, led_of(run, units, k0).0.ls, run[k - 1], units[k - 1], run[k], place_of(run, units, k - 1), r);
+        lemma_gone_unit_of(h, cfg, run, units, k0, k);
     } else {
         reveal(gone_later);
     }
@@ -330,7 +344,7 @@ proof fn lemma_token_act(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, l:
 
 /// A token that a slot's connection registered is one the master's life was given.
 #[verifier::spinoff_prover]
-proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, t: Seq<u8>)
+pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, t: Seq<u8>)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -414,7 +428,7 @@ proof fn lemma_eights(g: Seq<Seq<u8>>)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_draw_place(h: Seq<Ev>, tk: IdPlaces, j: int, g: Seq<Seq<u8>>, l: Life, i: int)
+pub proof fn lemma_draw_place(h: Seq<Ev>, tk: IdPlaces, j: int, g: Seq<Seq<u8>>, l: Life, i: int)
     requires
         conn_ids(h, tk, j, g),
         g.no_duplicates(),
@@ -553,19 +567,42 @@ proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
             alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) ==> at + 1 < h.len()
             && h[at + 1] is Sent && stateless_reset(h, cfg, ls, at + 1)),
 {
-    hide(server_ok_run);
-    let (old, u, new) = (run[k], units[k], run[k + 1]);
-    let d = ev_data(h[at]);
-    if let Some(x) = rfc_reset_dcid(d) {
+    if let Some(x) = rfc_reset_dcid(ev_data(h[at])) {
         if forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), x) && !issued_id(h, ls[j], x) {
             lemma_reset_unit(h, cfg, run, units, ls, k, at, x);
-            lemma_led_heard(h, cfg, run, units, k);
-            crate::compose::lemma_run_cfg(h, cfg, run, units, k);
-            lemma_reset_sent(h, cfg, old, u, new, at, x);
-            lemma_unnamed(h, cfg, run, units, k, ls, x);
-            assert(stateless_reset(h, cfg, ls, at + 1));
+            lemma_reset_owed(h, cfg, run, units, ls, k, at, x);
         }
     }
+}
+
+/// The unit sent it, and nobody there has the ID.
+#[verifier::spinoff_prover]
+proof fn lemma_reset_owed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int, x: Seq<u8>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        0 <= k < units.len(),
+        run[k].hist.is_prefix_of(h),
+        run[k + 1].hist == h.take(run[k + 1].hist.len() as int),
+        run[k + 1].hist.len() <= h.len(),
+        at == run[k].hist.len(),
+        h[at] == (Ev::Recv { now: units[k]->Datagram_now, from: units[k]->Datagram_from, bytes: units[k]->Datagram_d }),
+        units[k] is Datagram,
+        route_spec(run[k].route, units[k]->Datagram_d) is Drop,
+        unit_step(run[k], units[k], run[k + 1]),
+        unit_turn(run[k], units[k]),
+        rfc_reset_dcid(units[k]->Datagram_d) == Some(x),
+    ensures
+        at + 1 < h.len() && h[at + 1] is Sent && stateless_reset(h, cfg, ls, at + 1),
+{
+    hide(server_ok_run);
+    lemma_led_heard(h, cfg, run, units, k);
+    crate::compose::lemma_run_cfg(h, cfg, run, units, k);
+    lemma_reset_sent(h, cfg, run[k], units[k], run[k + 1], at, x);
+    lemma_unnamed(h, cfg, run, units, k, ls, x);
+    assert(stateless_reset(h, cfg, ls, at + 1));
 }
 
 /// The unit that took it up is its datagram's, and has no connection for it.
@@ -578,12 +615,14 @@ proof fn lemma_reset_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         0 <= k < units.len(),
         run[k].hist.is_prefix_of(h),
         at == run[k].hist.len(),
+        h[at] is Recv,
         took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
         !(route_spec(run[k].route, ev_data(h[at])) is Reset),
         rfc_reset_dcid(ev_data(h[at])) == Some(x),
         forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) ==> x != ls[j].odcid && !issued_id(h, ls[j], x),
     ensures
         units[k] is Datagram,
+        h[at] == (Ev::Recv { now: units[k]->Datagram_now, from: units[k]->Datagram_from, bytes: units[k]->Datagram_d }),
         route_spec(run[k].route, ev_data(h[at])) is Drop,
         unit_step(run[k], units[k], run[k + 1]),
         unit_turn(run[k], units[k]),

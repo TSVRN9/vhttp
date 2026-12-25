@@ -166,6 +166,21 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::rfc_conn::conn_tied(v)
 }
 
+/// A connection that sent a HANDSHAKE_DONE frame is past its handshake (RFC 9001 §4.1.2).
+pub proof fn lemma_done_live(v: SpecConn, i: int, a: int, j: int)
+    requires
+        conn_inv(v),
+        0 <= i < v.v_out_log().len(),
+        0 <= a < v.v_out_log()[i].packets.len(),
+        0 <= j < v.v_out_log()[i].packets[a].frames.len(),
+        v.v_out_log()[i].packets[a].frames[j] is HandshakeDone,
+    ensures
+        v.v_live(PacketKind::OneRtt),
+{
+    crate::api_spec::conn_vocab::lemma_done_fields(v);
+    crate::api_spec::crypto_log::lemma_done_said(v.out_log, v.live.complete, i, a, j);
+}
+
 /// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown
 /// slot, or (D18, CONN-IF ruling QC6A2-R10) acknowledged or lost records or teardown nodes the recovery pump has left.
 /// `backlog_step` lowers the progress measure `v_rx_measure() + v_rec_measure()` while it holds

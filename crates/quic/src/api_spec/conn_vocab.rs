@@ -1503,6 +1503,14 @@ pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> 
     &&& o.v_phase_spec() is Open ==> no_close(d)
 }
 
+/// The two fields `log_done` is said of, by their public names.
+pub proof fn lemma_done_fields(v: SpecConn)
+    ensures
+        v.v_out_log() == v.out_log,
+        v.v_live(PacketKind::OneRtt) == v.live.complete,
+{
+}
+
 } // verus!
 
 /// Findings against the relations over the closed bodies above (`shell::critic` holds the server's).

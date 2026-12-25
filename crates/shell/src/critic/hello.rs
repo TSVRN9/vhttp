@@ -423,7 +423,7 @@ proof fn lemma_hello_untold(l: Life, p: SpecPlain)
 /// A datagram that began the one connection there is was taken up.
 pub proof fn lemma_received_by_birth(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
-        exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at,
+        begins_at(ls, at),
         forall|j: int| 0 <= j < ls.len() ==> first_whole(h, cfg, #[trigger] ls[j], at),
         forall|j: int| 0 <= j < ls.len() ==> until_tick(#[trigger] ls[j], tick_of(h, at)) is None,
         crate::critic::answers::version_ours(ev_data(h[at])),
@@ -490,6 +490,7 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         accounts(h, cfg, ls),
 {
     lemma_alone(h, cfg, ls);
+    crate::critic::begun::lemma_received_begun(h, cfg, ls, 3);
     crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
 }
 

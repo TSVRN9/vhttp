@@ -281,7 +281,7 @@ proof fn lemma_same_leader(old: SpecServer, new: SpecServer, w: World, w2: World
 
 /// A life that a unit added is led by the slot it made, so it began with the unit's datagram.
 #[verifier::spinoff_prover]
-proof fn lemma_new_born(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int)
+pub proof fn lemma_new_born(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int)
     requires
         world_ok(old, r.0),
         sends_new(old, new, r.0, led_next(old, u, new, at, r).0),

@@ -1111,7 +1111,7 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
-        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
     ensures
         accounts_proved(h, cfg, ls),
 {
@@ -1139,6 +1139,7 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
     hide(life_ok);
     reveal(life_fine);
     lemma_alone(h, cfg, ls);
+    crate::critic::begun::lemma_received_begun(h, cfg, ls, 3);
     lemma_alert_proved(h, cfg, l, ls);
     assert(sent_by_life(ls, 4)) by {
         assert(takes(ls[0].acts[2], 4));
@@ -1180,6 +1181,7 @@ proof fn lemma_alert_lives(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c
 pub proof fn lemma_alert_taken_up(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life, d: Seq<u8>, p: SpecPlain)
     requires
         ls.len() == 1 && ls[0] == l,
+        l.acts.len() > 0,
         born(l) == 3,
         forall|at: int| #[trigger] until_tick(l, at) is None,
         ev_data(h[3]) == d,

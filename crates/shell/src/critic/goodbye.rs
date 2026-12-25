@@ -517,7 +517,7 @@ pub open spec fn heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 
 proof fn lemma_parted_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, p: SpecPlain)
     requires
-        ls.len() == 1 && born(ls[0]) == 3,
+        ls.len() == 1 && ls[0].acts.len() > 0 && born(ls[0]) == 3,
         h.len() > 3 && tick_of(h, 3) == 1,
         until_tick(ls[0], 1) is None,
         plain_header(ev_data(h[3]), p),

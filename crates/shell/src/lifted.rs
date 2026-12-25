@@ -248,7 +248,7 @@ proof fn lemma_retry_one(scid: Seq<u8>, c: Seq<u8>, t: Seq<u8>, d: Seq<u8>, u: S
 
 /// A Retry.
 #[verifier::spinoff_prover]
-proof fn lemma_lift_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: int)
+pub proof fn lemma_lift_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: int)
     requires
         old.cfg == cfg,
         old.hist.len() > 0 && old.hist[0] is Start,
@@ -648,8 +648,9 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         }
         lemma_lift_first(h, cfg, run, units, ls, k, at);
     }
-    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies answered_ok(h, cfg, ls, at) by {
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at) by {
         crate::answers::lemma_lift_answered(h, cfg, run, units, ls, at);
+        crate::begun::lemma_lift_begun(h, cfg, run, units, ls, at);
     }
     assert forall|j: int, k: int| 0 <= j < k < ls.len() implies ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k]) by {
         crate::firsts::lemma_lift_apart(h, cfg, run, units, ls, j, k);
