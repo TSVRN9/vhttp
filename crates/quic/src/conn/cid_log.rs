@@ -668,7 +668,14 @@ impl Connection {
     /// `conn_ids_kept` of the connection.
     pub(super) open(super) spec fn ids_kept(o: Connection, c: Connection) -> bool {
         &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
-        &&& peer_ids_same(o.peer_cids, c.peer_cids)
+        &&& peer_ids_held(o.peer_cids, c.peer_cids)
+    }
+
+    /// `conn_ids_left` of the connection.
+    pub(super) open(super) spec fn ids_left(o: Connection, c: Connection) -> bool {
+        &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
+        &&& peer_ids_left(o.peer_cids, c.peer_cids)
+        &&& rets_kept(o.peer_cids, c.peer_cids)
     }
 
     /// N9: the CIDs issued, in order.
@@ -689,6 +696,7 @@ impl Connection {
     /// N9's ghost fields kept: no CID issued, none polled; and the handshake deadline.
     pub(super) open(super) spec fn n9_kept(o: Connection, c: Connection) -> bool {
         &&& Connection::n9_tx(o, c)
+        &&& rets_kept(o.peer_cids, c.peer_cids)
         &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
     }
 
@@ -832,7 +840,7 @@ impl Connection {
             c1.wf(),
             issued_from(c0.issued_g@, c1.issued_g@, ks),
             c1.local_cids.sent_spec() == c0.local_cids.sent_spec(),
-            peer_ids_same(c0.peer_cids, c1.peer_cids),
+            peer_ids_held(c0.peer_cids, c1.peer_cids),
         ensures
             conn_ids_kept(c0.view_spec(), c1.view_spec()),
     {

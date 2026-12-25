@@ -49,8 +49,6 @@ use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, r
 use quic::api_spec::p10a::Token;
 #[allow(unused_imports)]
 use quic::codes::*;
-#[cfg(verus_keep_ghost)]
-use quic::datagram::packets_len;
 #[allow(unused_imports)]
 use quic::datagram::{SpecOutPacket, SpecPlain};
 #[allow(unused_imports)]
@@ -825,14 +823,12 @@ pub open spec fn crypto_piece(ev: Seq<tls::flight::SpecTlsEvent>, k: PacketKind,
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.3
 //# The key and IV for the packet are computed as described in
 //# Section 5.1.
-/// B2, of a datagram as long as its packets: its bytes are `ps`, each protected under the keys that the acts before it, `a`, give for its
+/// B2: a datagram's bytes are its packets `ps`, none left out, each protected under the keys that the acts before it, `a`, give for its
 /// level and generation, and they give them all. `sent_allowed` asks it of every datagram (`critic::sealed`).
 pub open spec fn sealed_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
     &&& gens.len() == ps.len()
-    &&& ev_data(h[at]).len() == packets_len(ps) ==> {
-        &&& ev_data(h[at]) == wire(h, cfg, l, a, ps, gens)
-        &&& forall|j: int| 0 <= j < ps.len() ==> keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) is Some
-    }
+    &&& ev_data(h[at]) == wire(h, cfg, l, a, ps, gens)
+    &&& forall|j: int| 0 <= j < ps.len() ==> keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) is Some
 }
 
 pub open spec fn dgrams_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {

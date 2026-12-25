@@ -17,8 +17,6 @@ use crate::outs::*;
 use crate::recovered::chain_of;
 use crate::theorem::*;
 use crate::wrote::*;
-#[cfg(verus_keep_ghost)]
-use quic::datagram::packets_len;
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 #[cfg(verus_keep_ghost)]
 use quic::protect::rfc_protect_g;
@@ -95,14 +93,12 @@ proof fn lemma_one_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     let (ps, d) = (last_dgram(q2).packets, ev_data(h[at]));
     let gens = gens_from(q, now, ps);
     let v = qs_updated(q, now, true);
-    if d.len() == packets_len(ps) {
-        assert(d == sealed_all(ps, v) && sealed_under(q.log, ps, v)) by {
-            reveal(transmit_step);
-            reveal(tx_sealed);
-        }
-        lemma_keys_all(h, cfg, l, a, q.log, ps, v, gens);
-        lemma_wire(h, cfg, l, a, ps, gens, v);
+    assert(d == sealed_all(ps, v) && sealed_under(q.log, ps, v)) by {
+        reveal(transmit_step);
+        reveal(tx_sealed);
     }
+    lemma_keys_all(h, cfg, l, a, q.log, ps, v, gens);
+    lemma_wire(h, cfg, l, a, ps, gens, v);
 }
 
 /// The keys of the log are those of the acts.

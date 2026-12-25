@@ -417,7 +417,7 @@ proof fn lemma_kept_frames(c: SpecConn, o: SpecConn)
         v_fed_kept(c, o),
     ensures
         c.v_frames_same(o),
-        c.v_pns_same(o),
+        c.v_pns_keyed(o),
         c.rx_log == o.rx_log,
         !(o.v_phase_spec() is Open) ==> !(c.v_phase_spec() is Open),
 {
@@ -577,6 +577,63 @@ pub proof fn lemma_superseded_rfc(s: SpecQuicServer)
     }
 }
 
+/// `tls_step`'s end: its postcondition, and the Initial half of `ended_ok` kept (one call of it, for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_tls_step_end(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicServer, v: SpecQuicServer,
+    now: u64, r: SpecRand, max: nat, was: bool, cont: bool)
+    requires
+        was == v0.h3s.conn.v_live(PacketKind::OneRtt),
+        v_loads_ok(v0.h3s.conn),
+        !cont && v0.h3s.conn.v_phase_spec() is Open ==> rfc_crypto_late(initial_trace(v0)),
+        va == (SpecQuicServer { h3s: h3s_moved(v0.h3s, va.h3s), ..v0 }),
+        v_fed_kept(va.h3s.conn, v0.h3s.conn),
+        h3s_conn_only(v0.h3s, va.h3s),
+        va.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
+        !(v0.level is Initial) && v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) > v0.init_end
+            ==> !(va.h3s.conn.v_phase_spec() is Open) && vb == va,
+        levels_post(va, vb, was, r.tls),
+        cont ==> va == v0,
+        !cont ==> !(v0.level is Initial) && v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) > v0.init_end,
+        !cont && v0.h3s.conn.v_phase_spec() is Open ==> va.h3s.conn.v_phase_spec() is Closing
+            && va.h3s.conn.v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty())),
+        feed_stop_ok(va, vb, now, r, max, was),
+        feeds_stopped(va, vb, now, r, max, was),
+        cids_kept(v0.h3s.conn, va.h3s.conn),
+        conn_cids_by(va.h3s.conn, vb.h3s.conn, qs_rand_cids(r)),
+        conn_inv(vb.h3s.conn),
+        v.h3s == vb.h3s,
+        v == (SpecQuicServer { keys: v.keys, kp: v.kp, sec: v.sec, ..vb }),
+        vb.h3s.conn.v_live(PacketKind::OneRtt) || vb.h3s.conn.v_phase_spec() is Open ==> v.keys[2] == vb.keys[2],
+        forall|i: int| 0 <= i < 3 ==> #[trigger] v.keys[i] == vb.keys[i] || v.keys[i] is None,
+        kp_step(vb, v),
+        qsg_core_ok(v0),
+        conn_inv(v0.h3s.conn),
+        cont && !(v0.level is Initial) ==> v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= v0.init_end,
+    ensures
+        kp_step(v0, v),
+        qs_ensures_tls_step(v0, v, now, r, max),
+        qsg_core_ok(v),
+        v.tls.cfg == v0.tls.cfg,
+        v == (SpecQuicServer {
+            h3s: h3s_moved(v0.h3s, v.h3s),
+            tls: v.tls,
+            keys: v.keys, kp: v.kp, sec: v.sec,
+            level: v.level,
+            init_end: v.init_end,
+            fed_i: v.fed_i,
+            fed_h: v.fed_h,
+            init_rx: v.init_rx,
+            log: v.log,
+            ..v0
+        }),
+        ended_hs(v0) ==> ended_ok(v),
+{
+    lemma_tls_step_post(v0, va, vb, v, now, r, max, was, cont);
+    if ended_hs(v0) {
+        lemma_ended_again(v0, va, vb, v, was, r.tls, cont);
+    }
+}
+
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
     //# *  If the packet is from a previously installed encryption level, it
@@ -707,6 +764,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             go ==> level_rank(l) >= level_rank(old(self).view().level),
             go ==> on_level(old(self).view(), l),
             !(l is OneRtt),
+            // TLS is at Initial only before the handshake completes.
+            go && l is Initial ==> !old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             max <= MAX_FEED,
             old(b).n() >= x_feed(l, max as nat),
         ensures
@@ -875,10 +934,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         self.sync_keys(Tracked(b));
         proof {
-            lemma_tls_step_post(v0, va, vb, self.view(), now, qs_rand(*r), max as nat, was, cont);
-            if ended_hs(v0) {
-                lemma_ended_again(v0, va, vb, self.view(), was, r.tls@, cont);
-            }
+            lemma_tls_step_end(v0, va, vb, self.view(), now, qs_rand(*r), max as nat, was, cont);
         }
     }
 }

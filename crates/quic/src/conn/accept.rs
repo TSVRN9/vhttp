@@ -117,7 +117,7 @@ impl Connection {
             r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_written_spec(k) == Seq::<u8>::empty(),
             r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_frames(k) == Seq::<(nat, Seq<u8>)>::empty(),
             r matches Some(c) ==> c.phase_spec() is Open,
-            r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.recv(k)).received_pns() == Set::<u64>::empty() && c.recv(k).largest_spec() is None && c.recv(k).top() is None,
+            r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.recv(k)).received_pns() == Set::<u64>::empty() && c.recv(k).largest_spec() is None && c.recv(k).top() is None && c.recv(k).first_unacked() is None,
             conn_accept_rx(match r { Some(c) => Some(c.view_spec()), None => None }, path),
             // Each side has given its handshake connection ID and no other (RFC 9000 §5.1.1).
             r matches Some(c) ==> crate::rfc_conn::conn_cids_fresh(c.view_spec()),
@@ -306,6 +306,9 @@ impl Connection {
                         assert(r.view_spec().v_recv(k) == r.recv(k));
                     }
                     assert(r.view_spec().v_recv(PacketKind::OneRtt) == r.recv(PacketKind::OneRtt));
+                    assert forall|k: PacketKind| (#[trigger] r.view_spec().v_recv(k)).first_unacked() is None by {
+                        assert(r.view_spec().v_recv(k) == r.recv(k));
+                    }
                     crate::rfc_conn::lemma_new_tied(r.view_spec());
                     crate::api::recovery::lemma_burst_open(r.rs.view());
                     assert forall|q: PathId| #[trigger] r.paths.has(q) == (q == path) by {

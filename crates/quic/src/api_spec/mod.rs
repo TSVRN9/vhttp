@@ -34,6 +34,9 @@ pub mod grants;
 pub mod credit;
 /// Proof only: RFC 9000 §13 of every datagram sent.
 pub mod acks;
+/// Proof only: what a packet makes us owe is sent (RFC 9000 §13.2.1).
+#[cfg(verus_keep_ghost)]
+pub mod owed;
 /// Round-robin vocabulary (ruling H34F6-R1).
 pub mod h3s_rr;
 pub mod h3s_view;

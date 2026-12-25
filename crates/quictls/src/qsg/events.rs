@@ -3,6 +3,10 @@
 //! `allowed_qs_apply_err` names on `s`.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_keyed::*;
+#[cfg(verus_keep_ghost)]
+use super::hello::{gives_app, no_complete};
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_heard::*;
@@ -215,7 +219,53 @@ pub open spec fn events_ok(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
 /// The batch that gives the Handshake keys takes the glue's level past Initial (`level_told`).
 #[verifier::opaque]
 pub open spec fn level_due(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
-    s.tls.wire.hs is Some ==> !(s.level is Initial) || v_spec_key_events(dv).0
+    &&& s.tls.wire.hs is Some ==> !(s.level is Initial) || v_spec_key_events(dv).0
+    &&& !(s.tls.hs.phase is Failed)
+    &&& past_hello(s.tls.hs.phase) ==> installed(s.log, Level::OneRtt) || (gives_app(dv, 0) && no_complete(dv, 0))
+}
+
+/// The pre-checks keep what the batch owes the level.
+#[verifier::spinoff_prover]
+proof fn lemma_due_kept(o: SpecQuicServer, n: SpecQuicServer, dv: Seq<SpecTlsEvent>)
+    requires
+        level_due(o, dv),
+        n.tls == o.tls,
+        n.level == o.level,
+        tls_only(o.log, n.log),
+    ensures
+        level_due(n, dv),
+{
+    reveal(level_due);
+    reveal(tls_only);
+    reveal(log_by);
+    assert(log_by(o.log, n.log, None, Seq::empty()));
+    if installed(o.log, Level::OneRtt) {
+        lemma_ext_installed(o.log, n.log, Level::OneRtt);
+    }
+}
+
+/// What was installed when the batch began, or what its first `i` events gave, is installed after them.
+proof fn lemma_after_installed(log: Seq<TlsCall>, dv: Seq<SpecTlsEvent>, i: int, l: Level)
+    requires
+        0 <= i <= dv.len(),
+        installed(log, l) || exists|j: int| 0 <= j < i && #[trigger] spec_secrets_level(dv[j], l),
+    ensures
+        installed(log_after(log, dv, i), l),
+    decreases i,
+{
+    if i > 0 {
+        let (p, q) = (log_after(log, dv, i - 1), log_after(log, dv, i));
+        if spec_secrets_level(dv[i - 1], l) {
+            reveal(installed);
+            assert(installs(q, p.len() as int, l));
+        } else {
+            lemma_after_installed(log, dv, i - 1, l);
+            if let Some(c) = ev_call(dv[i - 1]) {
+                lemma_ext_push(p, c);
+                lemma_ext_installed(p, q, l);
+            }
+        }
+    }
 }
 
 /// The connection facts `allowed_qs_apply_err` reads, carried from `s`: the client's Source Connection ID and the peer's
@@ -557,11 +607,14 @@ pub proof fn lemma_frames_same_trans(c: SpecConn, b: SpecConn, a: SpecConn)
         b.v_frames_same(a),
     ensures
         c.v_frames_same(a),
-        (c.v_phase_spec() is Open ==> b.v_phase_spec() is Open) && c.v_pns_same(b) && b.v_pns_same(a) ==> c.v_pns_same(a),
+        c.v_pns_keyed(b) && b.v_pns_keyed(a) ==> c.v_pns_keyed(a),
 {
     lemma_unfold_v_pns_same(c, b);
     lemma_unfold_v_pns_same(b, a);
     lemma_unfold_v_pns_same(c, a);
+    lemma_unfold_v_keyed_same(c, b);
+    lemma_unfold_v_keyed_same(b, a);
+    lemma_unfold_v_keyed_same(c, a);
     lemma_unfold_v_phase_spec(c);
     lemma_unfold_v_phase_spec(b);
     lemma_unfold_v_frames_same(c, b);
@@ -625,6 +678,9 @@ pub proof fn lemma_batch_end(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecT
     lemma_told_end(v, dv);
     lemma_batch_out_end(v.h3s.conn, s.h3s.conn, s.tls, dv);
     if past_hello(s.tls.hs.phase) {
+        lemma_after_installed(s.log, dv, dv.len() as int, Level::OneRtt);
+    }
+    if past_hello(s.tls.hs.phase) {
         lemma_batch_known(s, v, dv, dv.len() as int);
     }
 }
@@ -653,7 +709,7 @@ proof fn lemma_kp_wrote(s: SpecQuicServer, v0: SpecQuicServer, v1: SpecQuicServe
         super::kp::kp_step(s, v0),
         v1 == (SpecQuicServer { h3s: v1.h3s, ..v0 }),
         v1.h3s.conn.v_frames_same(v0.h3s.conn),
-        v1.h3s.conn.v_pns_same(v0.h3s.conn),
+        v1.h3s.conn.v_pns_keyed(v0.h3s.conn),
         v1.h3s.conn.rx_log == v0.h3s.conn.rx_log,
         v1.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
         !(v0.h3s.conn.v_phase_spec() is Open) ==> !(v1.h3s.conn.v_phase_spec() is Open),
@@ -669,6 +725,85 @@ proof fn lemma_kp_wrote(s: SpecQuicServer, v0: SpecQuicServer, v1: SpecQuicServe
 }
 
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
+    /// What `ev_send` leaves of the batch (split off it for the rlimit): TLS's bytes queued (`on_send`) from `v0` to `v1`, and logged.
+    #[verifier::spinoff_prover]
+    proof fn lemma_ev_sent(s: SpecQuicServer, v0: SpecQuicServer, v1: SpecQuicServer, dv: Seq<SpecTlsEvent>, i: int, l: Level, data: Seq<u8>)
+        requires
+            0 <= i < dv.len(),
+            dv[i] == (SpecTlsEvent::Send { level: l, data }),
+            !(l is OneRtt),
+            events_ok(s, dv),
+            s.h3s.conn.v_phase_spec() is Open,
+            apply_inv(s, v0, dv, i),
+            v0.h3s.conn.v_live(level_kind(l)),
+            cids_kept(v0.h3s.conn, v1.h3s.conn),
+            v1 == (SpecQuicServer { h3s: h3s_moved(v0.h3s, v1.h3s), ..v0 }),
+            qsg_batch_ok(v1),
+            v1.h3s.conn.v_crypto_kept_sent(v0.h3s.conn),
+            v1.h3s.conn.v_tls_left_spec() == v0.h3s.conn.v_tls_left_spec() - data.len(),
+            v1.h3s.conn.live == v0.h3s.conn.live,
+            v0.h3s.conn.v_phase_spec() is Open ==> written_by(
+                v1.h3s.conn,
+                v0.h3s.conn,
+                level_kind(l),
+                data,
+            ),
+            v_fed_kept(v1.h3s.conn, v0.h3s.conn),
+            h3s_conn_only(v0.h3s, v1.h3s),
+            v1.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
+            v1.h3s.conn.v_crypto_end_spec(PacketKind::Initial) == v0.h3s.conn.v_crypto_end_spec(
+                PacketKind::Initial,
+            ),
+            v1.h3s.conn.v_hs_known_same(v0.h3s.conn),
+            v1.h3s.conn.v_live(PacketKind::OneRtt) == v0.h3s.conn.v_live(
+                PacketKind::OneRtt,
+            ),
+            v1.h3s.conn.v_phase_spec() == v0.h3s.conn.v_phase_spec(),
+            quiet_kept(v1.h3s.conn, v0.h3s.conn),
+            done_kept(v1.h3s.conn, v0.h3s.conn),
+            v1.h3s.conn.v_tls_out() == if v0.h3s.conn.v_phase_spec() is Open
+                && v0.h3s.conn.v_live(level_kind(l)) {
+                v0.h3s.conn.v_tls_out().wrote(level_kind(l), data)
+            } else {
+                v0.h3s.conn.v_tls_out()
+            },
+        ensures
+            apply_inv(s, SpecQuicServer { log: v1.log.push(TlsCall::Sent { level: l }), ..v1 }, dv, i + 1),
+    {
+        reveal(apply_inv);
+        let e = TlsCall::Sent { level: l };
+        let v2 = SpecQuicServer { log: v1.log.push(e), ..v1 };
+        lemma_send_prefix(dv, i);
+        assert(spec_send_of(dv[i]) == Some(l));
+        lemma_may_send(s, dv, i, l);
+        lemma_new_data_push(v1.log, v1.tls, v1.tls, TlsCall::Sent { level: l });
+        lemma_ext_push(v1.log, e);
+        lemma_wrote_log(v1.h3s.conn, v1.log, v2.log);
+        lemma_log_push_other(v1.log, TlsCall::Sent { level: l });
+        let c = v2.h3s.conn;
+        let c0 = v0.h3s.conn;
+        lemma_sent_elim(c, c0);
+        lemma_kp_wrote(s, v0, v1, v2, e);
+        lemma_other_kept(v1.log, e, v1.keys, v1.tls.cfg, v1.tls.tp);
+        lemma_fed_kept_trans(c, c0, s.h3s.conn);
+        lemma_hs_known_ids(c, c0);
+        lemma_sent_send(c, c0, s.h3s.conn, dv, i, l, data);
+        lemma_unfold_v_crypto_kept_sent(c, c0);
+        lemma_recv_told(c, c0, None, 0);
+        assert(crate::api_spec::qs_tls::told_at(v2, dv, i + 1)) by {
+            lemma_told_sent(v0, v1, l, data, answers(v0.log).len() - dv.len() + i);
+            lemma_told_next(v0, v1, dv, i);
+            lemma_told_log(v1, v2, dv, i + 1, e);
+        }
+        lemma_push_other(v1.log, e);
+        assert(batch_installs(s.log, v2.log, dv, i + 1)) by {
+            lemma_batch_installs(s.log, v0.log, v2.log, dv, i);
+        }
+        lemma_done_before(dv, i);
+        lemma_batch_out_send(c, c0, s.h3s.conn, dv, i, l, data);
+        lemma_pp_before(dv, i);
+    }
+
     /// `Send` at index `i`.
     #[verifier::spinoff_prover]
     fn ev_send(&mut self, l: Level, data: &Vec<u8>, Ghost(s): Ghost<SpecQuicServer>, Ghost(dv): Ghost<Seq<SpecTlsEvent>>,
@@ -700,36 +835,22 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_send_le(dv, i + 1);
             self.s.lemma_wf();
             lemma_send_live(v0.h3s.conn, s.h3s.conn, s.tls, dv, i, l, data@);
+            assert(spec_send_of(dv[i]) == Some(l));
+            lemma_may_send(s, dv, i, l);
+            if l is Handshake {
+                assert(installed(v0.log, l)) by {
+                    reveal(installed);
+                    let n = choose|n: int| 0 <= n < v0.log.len() && #[trigger] installs(v0.log, n, l);
+                    assert(installs(v0.log, n, l));
+                }
+            }
         }
         self.on_send(l, data, Tracked(b));
         let ghost v1 = self.view();
         let ghost e = TlsCall::Sent { level: l };
         self.log = Ghost(self.log@.push(e));
         proof {
-            assert(spec_send_of(dv[i]) == Some(l));
-            lemma_may_send(s, dv, i, l);
-            lemma_new_data_push(v1.log, v1.tls, v1.tls, TlsCall::Sent { level: l });
-            lemma_log_push_other(v1.log, TlsCall::Sent { level: l });
-            let c = self.view().h3s.conn;
-            let c0 = v0.h3s.conn;
-            self.s.lemma_wf();
-            lemma_sent_elim(c, c0);
-            lemma_kp_wrote(s, v0, v1, self.view(), e);
-            lemma_other_kept(v1.log, e, v1.keys, v1.tls.cfg, v1.tls.tp);
-            lemma_fed_kept_trans(c, c0, s.h3s.conn);
-            lemma_hs_known_ids(c, c0);
-            lemma_sent_send(c, c0, s.h3s.conn, dv, i, l, data@);
-            lemma_unfold_v_crypto_kept_sent(c, c0);
-            lemma_recv_told(c, c0, None, 0);
-            lemma_told_sent(v0, v1, l, data@, answers(v0.log).len() - dv.len() + i);
-            lemma_told_next(v0, v1, dv, i);
-            lemma_told_log(v1, self.view(), dv, i + 1, e);
-            lemma_push_other(v1.log, e);
-            lemma_batch_installs(s.log, v0.log, self.view().log, dv, i);
-            lemma_done_before(dv, i);
-            lemma_batch_out_send(c, c0, s.h3s.conn, dv, i, l, data@);
-            lemma_pp_before(dv, i);
-            reveal(apply_inv);
+            Self::lemma_ev_sent(s, v0, v1, dv, i, l, data@);
         }
     }
 
@@ -881,6 +1002,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             0 <= i < dv.len(),
             dv[i] is Complete,
             events_ok(s, dv),
+            level_due(s, dv),
             s.h3s.conn.v_phase_spec() is Open,
             apply_inv(s, old(self).view(), dv, i),
             old(b).n() >= u_ev(),
@@ -903,6 +1025,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(v_spec_key_events(dv).1);
             assert(tp_known(s.h3s.conn));
             lemma_batch_known(s, v0, dv, i);
+            // The flight that gave the 1-RTT keys came before: a batch that gives them does not complete.
+            reveal(level_due);
+            lemma_after_installed(s.log, dv, i, Level::OneRtt);
         }
         self.on_complete(now, r, Tracked(b));
         proof {
@@ -945,6 +1070,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             dv == tls_events(ev@),
             old(self).tls.ready(dv),
             events_ok(s, dv),
+            level_due(s, dv),
             s.h3s.conn.v_phase_spec() is Open,
             apply_inv(s, old(self).view(), dv, i as int),
             old(b).n() >= u_ev() + 0x10_0000 * send_len(dv[i as int]),
@@ -992,6 +1118,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ev.wf(),
             dv == tls_events(ev@),
             events_ok(old(self).view(), dv),
+            level_due(old(self).view(), dv),
             readers_empty(old(self).view().tls.hs),
             old(self).tls.ready(dv),
             old(self).view().h3s.conn.v_phase_spec() is Open,
@@ -1026,6 +1153,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 dv == tls_events(ev@),
                 i <= ev@.len(),
                 events_ok(s1, dv),
+                level_due(s1, dv),
                 readers_empty(s1.tls.hs),
                 old(self).tls.ready(dv),
                 s1.h3s.conn.v_phase_spec() is Open,
@@ -1145,6 +1273,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(!allowed_qs_key_changes_err(s0, dv));
             assert(s1.h3s == s0.h3s);
             lemma_send_le(dv, 0);
+            lemma_due_kept(s0, s1, dv);
         }
         if !self.apply_events(ev, now, r, Ghost(dv), Tracked(b)) {
             proof {
@@ -1159,9 +1288,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         proof {
             self.s.lemma_wf();
-            assert(level_due(s1, dv)) by {
-                reveal(level_due);
-            }
             lemma_batch_end(s1, self.view(), dv);
             reveal(apply_inv);
             lemma_only_after(s1.log, dv, dv.len() as int);

@@ -358,6 +358,7 @@ proof fn lemma_none_sealed(a: Seq<Act>, k: PacketKind, g: nat)
 }
 
 /// Nothing was sent before.
+#[verifier::spinoff_prover]
 pub proof fn lemma_nothing_out(h: Seq<Ev>, a: Seq<Act>)
     requires
         a.len() == 2,
@@ -377,7 +378,9 @@ pub proof fn lemma_nothing_out(h: Seq<Ev>, a: Seq<Act>)
         lemma_none_sealed(a, k, g);
     }
     assert forall|x: Addr| #[trigger] bytes_to(h, a, x) == 0 by {
-        assert(bytes_to(h, b.drop_last(), x) == 0 && bytes_to(h, b, x) == 0);
+        assert(b.drop_last().len() == 0 && a.last() == a[1]);
+        assert(bytes_to(h, b.drop_last(), x) == 0);
+        assert(bytes_to(h, b, x) == 0);
     }
 }
 
@@ -530,6 +533,7 @@ proof fn lemma_first_len(h: Seq<Ev>, a: Seq<Act>, q: SpecOutPacket)
 }
 
 /// `packet_allowed` of a first Initial packet with one frame, from its parts.
+#[verifier::spinoff_prover]
 proof fn lemma_packet_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         ps.len() == 1 && gens.len() == 1 && gens[0] == 0,
@@ -806,6 +810,7 @@ proof fn lemma_alert_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: 
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_alert_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, ps: Seq<SpecOutPacket>)
     requires
         ps.len() == 1,
@@ -834,7 +839,18 @@ proof fn lemma_alert_from(h: Seq<Ev>, a: Seq<Act>, from: Addr)
     assert(a[0] is Opened);
 }
 
+/// `fits`, read. A `reveal` in the proof below would cost it a case split on every definition in reach.
+proof fn lemma_fits_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        fits(h, cfg, l, a, now, to, ps, gens),
+    ensures
+        forall|j: int| 0 <= j < ps.len() ==> packet_allowed(h, cfg, l, a, now, to, ps, #[trigger] gens_at(gens, j), j),
+{
+    reveal(fits);
+}
+
 /// `sent_allowed` of a datagram `h[4]` that holds closes only, clause by clause.
+#[verifier::spinoff_prover]
 proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         h.len() >= 5 && h[4] is Sent && ev_now(h[4]) == time_of(h, a),
@@ -861,10 +877,11 @@ proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps:
     ensures
         sent_allowed(h, cfg, l, a, 4, ps, gens),
 {
-    reveal(fits);
+    lemma_fits_open(h, cfg, l, a, ev_now(h[4]), ev_peer(h[4]), ps, gens);
 }
 
 /// `sent_allowed`, from its parts.
+#[verifier::spinoff_prover]
 proof fn lemma_alert_sizes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>, from: Addr, read: u64,
     w: Seq<u8>)
     requires

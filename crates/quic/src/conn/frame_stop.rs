@@ -157,6 +157,7 @@ pub open spec fn new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: u64, cid:
     &&& p2.largest_rpt_spec() == if rpt > p.largest_rpt_spec() { rpt } else { p.largest_rpt_spec() }
     &&& p2.retire_pending_spec() == p.retire_pending_spec() + crate::cid::seq_range(p.largest_rpt_spec(), rpt)
     &&& p2.retire_unacked_spec() == p.retire_unacked_spec()
+    &&& p2.acked() == p.acked()
     &&& forall|s: u64| s >= p2.largest_rpt_spec() ==> #[trigger] p2.evicted(s) == p.evicted(s)
     &&& if peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq) {
         m2 == m
@@ -177,6 +178,7 @@ pub(super) proof fn lemma_new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: 
         peer_ids_same(p1, p2),
         p.entries().len() <= limit ==> p1.entries().len() <= limit,
         p1.zero_len_spec() == p.zero_len_spec(),
+        p1.acked() == p.acked(),
         p1.largest_rpt_spec() == if rpt > p.largest_rpt_spec() { rpt } else { p.largest_rpt_spec() },
         p1.retire_pending_spec() == p.retire_pending_spec() + crate::cid::seq_range(p.largest_rpt_spec(), rpt),
         p1.retire_unacked_spec() == p.retire_unacked_spec(),
@@ -203,7 +205,7 @@ pub(super) proof fn lemma_new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: 
 
 /// Which of the client's connection IDs are in use may change, nothing it gave does.
 pub open spec fn peer_uses(p: PeerCids, p2: PeerCids) -> bool {
-    p2.wf() && peer_ids_same(p, p2)
+    p2.wf() && peer_ids_held(p, p2)
 }
 
 /// Our connection IDs retired and issued; none sent.
@@ -718,7 +720,7 @@ proof fn lemma_marks_first(v: SpecConn, path: PathId, len: usize, first: Seq<u8>
 pub open spec fn conn_counted(old: SpecConn, path: PathId, len: usize, v0: SpecConn) -> bool {
     &&& rxq_of(v0) == rxq_of(old)
     &&& v0.v_phase_spec() is Open
-    &&& v0.v_pns_same(old)
+    &&& v0.v_pns_keyed(old)
     &&& gate_kept(old, v0, path, len)
     &&& no_room(v0, path) == no_room(old, path)
 }
@@ -736,19 +738,23 @@ pub open spec fn err_taken(v: SpecConn, path: PathId, len: usize, first: Seq<u8>
 
 /// No packet was processed from `b` to `a`, nor did the connection's clock move.
 pub open spec fn rx_same(a: SpecConn, b: SpecConn) -> bool {
-    a.v_pns_same(b) && a.v_now_spec() == b.v_now_spec()
+    a.v_pns_keyed(b) && a.v_now_spec() == b.v_now_spec()
 }
 
 pub proof fn lemma_pns_chain(a: SpecConn, b: SpecConn, c: SpecConn)
     ensures
-        a.v_pns_same(a),
-        a.v_pns_same(b) && b.v_pns_same(c) && b.v_phase_spec() is Open ==> a.v_pns_same(c),
+        a.v_pns_keyed(a),
+        a.v_pns_keyed(b) && b.v_pns_keyed(c) && b.v_phase_spec() is Open ==> a.v_pns_keyed(c),
 {
     use crate::api_spec::conn_vocab::unfold::*;
     lemma_unfold_v_pns_same(a, a);
     lemma_unfold_v_pns_same(a, b);
     lemma_unfold_v_pns_same(b, c);
     lemma_unfold_v_pns_same(a, c);
+    lemma_unfold_v_keyed_same(a, a);
+    lemma_unfold_v_keyed_same(a, b);
+    lemma_unfold_v_keyed_same(b, c);
+    lemma_unfold_v_keyed_same(a, c);
     lemma_unfold_v_phase_spec(b);
 }
 
@@ -783,7 +789,7 @@ pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, 
     &&& old.v_phase_spec() is Open && ps.len() > 0 ==> exists|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0)
         && #[trigger] packets_from(v0, path, len, ps, n, v, new, err)
     &&& new.v_phase_spec() is Open && ps.len() == 0 ==> rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len)
-        && (old.v_phase_spec() is Open ==> new.v_pns_same(old))
+        && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) && ps.len() == 0 ==> ended_by(new, error_code_v(err)) && err_taken(
         old, path, len, (err->0).1.dcid, err)
 }
@@ -825,7 +831,7 @@ pub proof fn lemma_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len
 pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len: usize, err: Option<(u64, SpecPlain)>)
     requires
         if new.v_phase_spec() is Open {
-            rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len) && (old.v_phase_spec() is Open ==> new.v_pns_same(old))
+            rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len) && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
         } else {
             old.v_phase_spec() is Open ==> ended_by(new, error_code_v(err)) && err_taken(old, path, len, (err->0).1.dcid, err)
         },
@@ -1121,9 +1127,10 @@ impl Connection {
         reveal(Connection::one_judged);
         reveal(packet_stops);
         super::bridge::lemma_bridge_phase_spec();
-        super::bridge::lemma_bridge_pns_same();
+        super::bridge::lemma_bridge_pns_keyed();
         super::bridge::lemma_bridge_now_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
         super::bridge::lemma_bridge_has_path();
     }
 
@@ -1199,7 +1206,7 @@ impl Connection {
         super::bridge::lemma_bridge_gate_spec();
         super::bridge::lemma_bridge_has_path();
         super::bridge::lemma_bridge_phase_spec();
-        super::bridge::lemma_bridge_pns_same();
+        super::bridge::lemma_bridge_pns_keyed();
         super::bridge::lemma_bridge_now_spec();
     }
 
@@ -1282,9 +1289,10 @@ impl Connection {
         reveal(packet_stops);
         super::bridge::lemma_bridge_gate_spec();
         super::bridge::lemma_bridge_phase_spec();
-        super::bridge::lemma_bridge_pns_same();
+        super::bridge::lemma_bridge_pns_keyed();
         super::bridge::lemma_bridge_now_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
         o.lemma_rxq();
         c.lemma_rxq();
     }
@@ -1310,7 +1318,7 @@ impl Connection {
         reveal(Connection::one_judged);
         reveal(Connection::pkts_judged);
         super::bridge::lemma_bridge_phase_spec();
-        super::bridge::lemma_bridge_pns_same();
+        super::bridge::lemma_bridge_pns_keyed();
         super::bridge::lemma_bridge_now_spec();
         if r is Some {
             lemma_packets_next(o.view_spec(), path, len, first, ps, n, a.view_spec(), c.view_spec());
@@ -1346,9 +1354,10 @@ impl Connection {
     {
         reveal(Connection::pkts_judged);
         super::bridge::lemma_bridge_phase_spec();
-        super::bridge::lemma_bridge_pns_same();
+        super::bridge::lemma_bridge_pns_keyed();
         super::bridge::lemma_bridge_now_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
         let f = ps[0].dcid;
         let (n, v) = if r is Some {
             m.lemma_rxq();
@@ -1372,9 +1381,10 @@ impl Connection {
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
     {
         super::bridge::lemma_bridge_phase_spec();
-        super::bridge::lemma_bridge_pns_same();
+        super::bridge::lemma_bridge_pns_keyed();
         super::bridge::lemma_bridge_now_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
         o.lemma_rxq();
         c.lemma_rxq();
         lemma_judged_empty(o.view_spec(), c.view_spec(), path, len, err);
@@ -1386,7 +1396,7 @@ impl Connection {
         requires
             c.rxq() == m.rxq(),
             c.lc == m.lc,
-            c.pns_same(m),
+            c.pns_keyed(m),
             c.now == m.now,
             gate_kept(m.view_spec(), c.view_spec(), path, len),
             conn_frames_judged(o.view_spec(), m.view_spec(), path, len, ps, err),
@@ -1397,9 +1407,10 @@ impl Connection {
         reveal(conn_frames_judged);
         reveal(packet_stops);
         super::bridge::lemma_bridge_phase_spec();
-        super::bridge::lemma_bridge_pns_same();
+        super::bridge::lemma_bridge_pns_keyed();
         super::bridge::lemma_bridge_now_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
         super::bridge::lemma_bridge_has_path();
         m.lemma_rxq();
         c.lemma_rxq();
@@ -1416,7 +1427,7 @@ impl Connection {
         requires
             c.rxq() == m.rxq(),
             c.lc == m.lc,
-            c.pns_same(m),
+            c.pns_keyed(m),
             c.now == m.now,
             gate_kept(m.view_spec(), c.view_spec(), path, len),
             conn_marked(o.view_spec(), m.view_spec(), path, len, ps, err, took),
@@ -1426,9 +1437,10 @@ impl Connection {
         reveal(conn_marked);
         reveal(packet_stops);
         super::bridge::lemma_bridge_phase_spec();
-        super::bridge::lemma_bridge_pns_same();
+        super::bridge::lemma_bridge_pns_keyed();
         super::bridge::lemma_bridge_now_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
         super::bridge::lemma_bridge_has_path();
         m.lemma_rxq();
         c.lemma_rxq();
@@ -1446,7 +1458,7 @@ impl Connection {
         requires
             s.rxq() == o.rxq(),
             s.phase_spec() == o.phase_spec(),
-            s.pns_same(o),
+            s.pns_keyed(o),
             s.paths.has(path) == o.paths.has(path),
             gate_kept(o.view_spec(), s.view_spec(), path, len),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),
@@ -1456,7 +1468,7 @@ impl Connection {
     {
         reveal(conn_marked);
         super::bridge::lemma_bridge_phase_spec();
-        super::bridge::lemma_bridge_pns_same();
+        super::bridge::lemma_bridge_pns_keyed();
         super::bridge::lemma_bridge_now_spec();
         super::bridge::lemma_bridge_has_path();
         o.lemma_rxq();
@@ -1474,7 +1486,7 @@ impl Connection {
         requires
             s.rxq() == o.rxq(),
             s.phase_spec() == o.phase_spec(),
-            s.pns_same(o),
+            s.pns_keyed(o),
             s.paths.has(path) == o.paths.has(path),
             gate_kept(o.view_spec(), s.view_spec(), path, len),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),
@@ -1485,7 +1497,7 @@ impl Connection {
         lemma_pns_chain(c.view_spec(), s.view_spec(), o.view_spec());
         reveal(conn_frames_judged);
         super::bridge::lemma_bridge_phase_spec();
-        super::bridge::lemma_bridge_pns_same();
+        super::bridge::lemma_bridge_pns_keyed();
         super::bridge::lemma_bridge_now_spec();
         super::bridge::lemma_bridge_has_path();
         o.lemma_rxq();

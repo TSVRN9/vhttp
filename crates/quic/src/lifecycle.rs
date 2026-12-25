@@ -305,13 +305,21 @@ pub open spec fn phase_le(a: Phase, b: Phase) -> bool {
 
 // §11: a stateless reset is for a connection with no state; this one keeps its state, and its
 // connection IDs routed, in Closing and Draining (conn/cid_route.rs; shell's `unmatched_ok`).
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# An endpoint SHOULD limit the rate at which it generates packets in
+//# the closing state.
+/// The most closes a connection sends: past them it drops what still arrives until its closing period ends. It is below
+/// the 2^10 packets that `ku_close_at` keeps back of the AEAD's confidentiality limit (RFC 9001 §6.6), so a close under
+/// 1-RTT keys never lacks a packet the keys may still protect (docs/rca/2026-12-24-logged-not-sent.md).
+pub const CLOSES_MAX: u16 = 1000;
+
 /// The connection's lifecycle. `budget` counts only the closing state's own receives and
 /// repeat sends; the first CONNECTION_CLOSE is covered by the connection's budget (3d2).
 pub struct Lifecycle {
     phase: Phase,
     deadline: Option<u64>,
     close: Option<(bool, u64, Vec<u8>)>,
-    first_sent: bool,
+    closes: u16,
     owed: bool,
     budget: AmpBudget,
 }
@@ -319,7 +327,7 @@ pub struct Lifecycle {
 impl Lifecycle {
     /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
     pub closed spec fn drop_work(&self) -> nat {
-        let Lifecycle { phase: _, deadline: _, close: _close, first_sent: _, owed: _, budget } = *self;
+        let Lifecycle { phase: _, deadline: _, close: _close, closes: _, owed: _, budget } = *self;
         // `close`: the reason phrase.
         1 + budget.drop_work()
     }
@@ -346,8 +354,25 @@ impl Lifecycle {
         }
     }
 
-    pub closed spec fn first_sent_spec(&self) -> bool {
-        self.first_sent
+    pub open spec fn first_sent_spec(&self) -> bool {
+        self.closes_spec() > 0
+    }
+
+    /// The closes sent.
+    pub closed spec fn closes_spec(&self) -> nat {
+        self.closes as nat
+    }
+
+    /// A Closing connection that has not sent its close owes it (RFC 9000 §10.2); no more than `CLOSES_MAX` are sent.
+    pub proof fn lemma_close_owed(&self)
+        requires
+            self.wf(),
+        ensures
+            self.phase_spec() is Closing ==> self.close_spec() is Some,
+            self.phase_spec() is Closing && !self.first_sent_spec() ==> self.owed_spec(),
+            self.phase_spec() is Open ==> self.closes_spec() == 0,
+            self.closes_spec() <= CLOSES_MAX,
+    {
     }
 
     pub closed spec fn owed_spec(&self) -> bool {
@@ -367,7 +392,9 @@ impl Lifecycle {
         &&& self.budget.wf()
         &&& amp_ok(self.budget.trace())
         &&& self.phase is Closing ==> self.close is Some && self.deadline is Some
-        &&& self.phase is Open ==> !self.first_sent && self.close is None
+        &&& self.phase is Open ==> self.closes == 0 && self.close is None
+        &&& self.phase is Closing && self.closes == 0 ==> self.owed
+        &&& self.closes <= CLOSES_MAX
         &&& self.close matches Some((_, c, r)) ==> c <= VARINT_MAX && r@.len() <= 64
     }
 
@@ -386,19 +413,31 @@ impl Lifecycle {
 
     /// The closing state's send decision, as the RFC states it.
     pub closed spec fn may_send_spec(&self, n: u64) -> bool {
-        self.phase is Closing && self.owed && (!self.first_sent || n <= self.budget.budget_spec())
+        self.phase is Closing && self.owed && (self.closes == 0 || self.closes < CLOSES_MAX && n <= self.budget.budget_spec())
+    }
+
+    /// A close that may go may go shorter; and the first may always go.
+    pub proof fn lemma_may_send(&self, n: u64, m: u64)
+        requires
+            self.wf(),
+            n <= m,
+        ensures
+            self.may_send_spec(m) ==> self.may_send_spec(n),
+            self.phase_spec() is Closing && self.closes_spec() == 0 ==> self.may_send_spec(n),
+    {
     }
 
     pub fn new() -> (r: Lifecycle)
         ensures
             r.wf(),
             r.phase_spec() == Phase::Open,
+            r.closes_spec() == 0,
     {
         Lifecycle {
             phase: Phase::Open,
             deadline: None,
             close: None,
-            first_sent: false,
+            closes: 0,
             owed: false,
             budget: AmpBudget::new(),
         }
@@ -470,7 +509,7 @@ impl Lifecycle {
                 &&& final(self).deadline_spec() == old(self).deadline_spec()
                 &&& final(self).close_spec() == old(self).close_spec()
                 &&& final(self).owed_spec() == old(self).owed_spec()
-                &&& final(self).first_sent_spec() == old(self).first_sent_spec()
+                &&& final(self).closes_spec() == old(self).closes_spec()
                 &&& final(self).budget_trace() == old(self).budget_trace()
             },
             amp_ok(final(self).budget_trace()),
@@ -506,6 +545,7 @@ impl Lifecycle {
                 &&& final(self).deadline_spec() == old(self).deadline_spec()
             },
             final(self).close_spec() == old(self).close_spec(),
+            final(self).closes_spec() == old(self).closes_spec(),
             amp_ok(final(self).budget_trace()),
     {
         match self.phase {
@@ -526,6 +566,7 @@ impl Lifecycle {
             phase_le(old(self).phase_spec(), final(self).phase_spec()),
             final(self).owed_spec() == old(self).owed_spec(),
             final(self).close_spec() == old(self).close_spec(),
+            final(self).closes_spec() == old(self).closes_spec(),
     {
         self.phase = Phase::Closed;
     }
@@ -542,7 +583,7 @@ impl Lifecycle {
             phase_le(old(self).phase_spec(), final(self).phase_spec()),
             final(self).close_spec() == old(self).close_spec(),
             final(self).deadline_spec() == old(self).deadline_spec(),
-            final(self).first_sent_spec() == old(self).first_sent_spec(),
+            final(self).closes_spec() == old(self).closes_spec(),
             amp_ok(final(self).budget_trace()),
     {
         if let Phase::Closing = self.phase {
@@ -576,9 +617,11 @@ impl Lifecycle {
             r == self.may_send_spec(n),
             r ==> self.phase_spec() is Closing,
             r && self.first_sent_spec() ==> self.within_budget(n),
+            // §10.2: the first close goes whenever the path's own limit lets it.
+            self.phase_spec() is Closing && !self.first_sent_spec() ==> r,
     {
         match self.phase {
-            Phase::Closing => self.owed && (!self.first_sent || n <= self.budget.budget()),
+            Phase::Closing => self.owed && (self.closes == 0 || self.closes < CLOSES_MAX && n <= self.budget.budget()),
             _ => false,
         }
     }
@@ -593,17 +636,17 @@ impl Lifecycle {
             phase_le(old(self).phase_spec(), final(self).phase_spec()),
             old(self).owed_spec(),
             !final(self).owed_spec(),
-            final(self).first_sent_spec(),
+            final(self).closes_spec() == old(self).closes_spec() + 1,
             final(self).close_spec() == old(self).close_spec(),
             final(self).deadline_spec() == old(self).deadline_spec(),
             amp_ok(final(self).budget_trace()),
             old(self).first_sent_spec() ==> final(self).budget_trace()
                 == old(self).budget_trace().push(AmpEv::Sent(n as nat)),
     {
-        if self.first_sent {
+        if self.closes > 0 {
             self.budget.on_sent(n);
         }
-        self.first_sent = true;
+        self.closes = self.closes + 1;
         self.owed = false;
     }
 
@@ -612,6 +655,7 @@ impl Lifecycle {
             old(self).wf(),
         ensures
             final(self).close_spec() == old(self).close_spec(),
+            final(self).closes_spec() == old(self).closes_spec(),
             final(self).wf(),
             phase_le(old(self).phase_spec(), final(self).phase_spec()),
             (old(self).phase_spec() is Closing || old(self).phase_spec() is Draining)
