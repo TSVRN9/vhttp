@@ -37,4 +37,5 @@ mem-turn-peak stays open and the server claims no peak.
 
 ## Changed in exec code
 
-`RetryKey::decide` and `retry` copy with `exact_copy` in place of `with_capacity` and `put_slice`: the same bytes, a buffer of the exact length.
+The original DCID read from a Retry token is copied with `exact_copy` in place of `with_capacity` and `put_slice`: the same bytes, a buffer of
+the exact length. The rest is ghost: `Tracked<&mut Budget>` parameters and `ask`s, and allocations moved from a struct literal into `let`s before it.
