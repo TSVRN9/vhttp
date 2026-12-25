@@ -1442,6 +1442,7 @@ impl Connection {
     }
 
     /// `streams_rx` is `conn_peer_step` and `conn_limits_kept` over the view.
+    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_conn_rx(o: Connection, c: Connection, src: ISet<SpecFrame>)
         requires
             c.wf(),
@@ -1453,12 +1454,17 @@ impl Connection {
     {
         Connection::lemma_no_revival(o, c);
         let n = ev_pushed(o.events@, c.events@);
+        let (ov, cv) = (o.view_spec(), c.view_spec());
+        assert(ov.streams.streams == o.streams && cv.streams.streams == c.streams);
+        assert(ev_pushed(ov.streams.events, cv.streams.events) == n);
+        assert(conn_no_revival(ov, cv));
         if let Some(s0) = o.streams {
             if c.streams is None {
                 let s1 = choose|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, n);
                 assert(s1.wf() && peer_step(s0, s1, n));
             }
         }
+        assert(conn_peer_step(ov, cv));
     }
 
     /// QS4-R2: the transmit chain's streams (`poll_transmit_b`): nothing appended, the streams kept, stepped without a
