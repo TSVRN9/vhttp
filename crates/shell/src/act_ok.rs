@@ -21,7 +21,11 @@ use crate::sent_from::*;
 use crate::sent_order::*;
 #[allow(unused_imports)]
 use crate::sent_ids::*;
+#[allow(unused_imports)]
+use crate::sent_shut::*;
+#[allow(unused_imports)]
 use crate::sent_known::*;
+use vstd::arithmetic::power2::pow2;
 use crate::story::{accounted_by, Story};
 #[allow(unused_imports)]
 use crate::strip::{same_life, same_lives};
@@ -47,6 +51,8 @@ use quic::datagram::SpecOutPacket;
 use quic::frame::SpecFrame;
 #[allow(unused_imports)]
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quic::pn::pn_len_ok;
 #[cfg(verus_keep_ghost)]
 use quic::protect::protect_ok;
 
@@ -121,11 +127,19 @@ pub open spec fn packet_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     )
 }
 
-/// The connection ends for what is not shown to leave its datagrams nothing but their close: the client closed it, an error only HTTP/3
-/// sees (rows mm-end-request, mm-end-reset), a key or the numbers used up (row mm-spent-silent).
+/// The connection ends for what is not shown to leave its datagrams nothing but their close: an error only HTTP/3 sees (rows mm-end-request,
+/// mm-end-reset).
 #[verifier::opaque]
 pub open spec fn ends_else(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    closed_by_them(h, a) || (exists|c: u64| #[trigger] app_ends(h, cfg, l, a, c)) || spent(h, cfg, l, a)
+    exists|c: u64| #[trigger] app_ends(h, cfg, l, a, c)
+}
+
+/// Of `spent` (row cl-spent-ack): four bytes tell no number of a space in use any more; or the Handshake key sealed all it may and TLS,
+/// after it had completed the handshake, refused a later message, which `discarded` reads as not complete.
+#[verifier::opaque]
+pub open spec fn unnumbered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    ||| exists|k: PacketKind| !#[trigger] discarded(h, cfg, l, a, k) && sent_since_ack(h, a, k) + 1 >= pow2(31)
+    ||| exists|k: PacketKind| !#[trigger] discarded(h, cfg, l, a, k) && crate::spent::space_done(h, cfg, l, a, k) && sealed(a, k, 0) >= conf_limit()
 }
 
 /// Of the datagram `h[at]`: what of `sent_allowed` is not proved, but for its packets (`packet_left`).
@@ -143,9 +157,10 @@ pub open spec fn dgram_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
     &&& counts ==> burst(h, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
     &&& (exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames)) || ending(h, cfg, l, a) || acks_news(a, ps)
     &&& ends_else(h, cfg, l, a) ==> only_closes(ps)
-    &&& closed_by_them(h, a) ==> closed_by_us(h, a) is None
+    // it repeats its close, too, for a packet that held the client's behind the frame it closed for (row mm-close-milder)
+    &&& last_close(frames_in(h, a)) is Some ==> closed_by_us(h, a) is None
     &&& closed_by_us(h, a) is Some ==> heard_since(h, cfg, l, a, at)
-    &&& !was_reset(a) && !spent(h, cfg, l, a)
+    &&& !unnumbered(h, cfg, l, a)
 }
 
 pub open spec fn sent_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
@@ -212,7 +227,7 @@ pub open spec fn gone_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     &&& order_left(h, cfg, l, n)
     &&& match l.acts[n] {
-        Act::Tick { .. } | Act::Opened { .. } | Act::Tls { .. } | Act::Read { .. } | Act::Reply { .. } => true,
+        Act::Tick { .. } | Act::Opened { .. } | Act::Tls { .. } | Act::Read { .. } | Act::Reply { .. } | Act::Reset { .. } => true,
         Act::Refused { .. } => refused_left(h, cfg, l, l.acts.take(n)),
         // mm-rec-paths: all of it, of a client that does not stay at one address
         Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => verdict_left(h, cfg, l, n) || act_fine(
@@ -222,8 +237,8 @@ pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
             n,
         ),
         Act::Sent { at, ps, gens } => sent_left(h, cfg, l, l.acts.take(n), at, ps, gens),
-        // mm-dropped-act and mm-path-act: no run writes the first two yet; `Reset` is cl-r9's
-        Act::Dropped { .. } | Act::Path { .. } | Act::Reset { .. } => act_fine(h, cfg, l, n),
+        // mm-dropped-act and mm-path-act: no run writes them yet
+        Act::Dropped { .. } | Act::Path { .. } => act_fine(h, cfg, l, n),
         // e5-deadlines (cl-r7)
         Act::Gone { .. } => gone_left(h, cfg, l, l.acts.take(n)),
     }
@@ -243,6 +258,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& room_kept(h, l) && amp_kept(h, l)
     &&& rulings_kept(h, cfg, l) && (stays(h, l) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l))
     &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
+    &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l)
 }
 
 // =====================================================================================================================
@@ -457,6 +473,35 @@ proof fn lemma_frames_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now
     }
 }
 
+/// `packet_allowed` but for the frames.
+#[verifier::opaque]
+spec fn packet_plain(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int) -> bool {
+    let (p, g) = (ps[j], frames_in(h, a));
+    &&& protect_ok(p)
+    &&& pn_len_ok(p.pn, top_named(g, p.kind), p.pn_len as nat)
+    &&& keys_of(h, cfg, l, a, p.kind, gens[j]) is Some && !discarded(h, cfg, l, a, p.kind)
+    &&& gen_ok(h, cfg, l, a, p, gens[j])
+    &&& sealed(a, p.kind, gens[j]) < conf_limit()
+    &&& forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == p.kind ==> pkts(h, a)[i].pn < p.pn
+    &&& forall|i: int| 0 <= i < j ==> (#[trigger] ps[i]).kind != p.kind && ps[i].dcid == p.dcid
+    &&& forall|i: int| 0 <= i < j ==> !((#[trigger] ps[i]).kind is OneRtt)
+    &&& p.kind is OneRtt || tp_ok(h, cfg, l, p.scid)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_plain_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
+    requires
+        0 <= j < ps.len(),
+        packet_had(h, cfg, l, a, now, to, ps, gens, j),
+        packet_left(h, cfg, l, a, now, to, ps, gens, j),
+    ensures
+        packet_plain(h, cfg, l, a, to, ps, gens, j),
+{
+    reveal(packet_had);
+    reveal(packet_left);
+    reveal(packet_plain);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_packet_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
     requires
@@ -467,12 +512,12 @@ proof fn lemma_packet_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now
     ensures
         packet_fine(h, cfg, l, a, now, to, ps, gens, j),
 {
-    reveal(packet_had);
-    reveal(packet_left);
+    lemma_plain_arm(h, cfg, l, a, now, to, ps, gens, j);
+    lemma_id_arm(h, cfg, l, a, now, to, ps, gens, j);
+    reveal(packet_plain);
     reveal(packet_fine);
     reveal(frames_fine);
     reveal(frame_fine);
-    lemma_id_arm(h, cfg, l, a, now, to, ps, gens, j);
 }
 
 /// Its Destination Connection ID.
@@ -566,6 +611,33 @@ proof fn lemma_closed_at(h: Seq<Ev>, a: Seq<Act>) -> (i: int)
     }
 }
 
+/// The client had not reset the connection, nor was it used up; and if the client had closed it, `ps` only close.
+#[verifier::opaque]
+spec fn shut_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
+    &&& !was_reset(a) && !spent(h, cfg, l, a)
+    &&& closed_by_them(h, a) ==> only_closes(ps)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_shut_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+        !unnumbered(h, cfg, l, l.acts.take(n)),
+    ensures
+        shut_had(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_ps),
+{
+    let a = l.acts.take(n);
+    assert(dgram_shut(h, a, l.acts[n]->Sent_ps)) by {
+        reveal(dgrams_shut);
+    }
+    assert(crate::spent::unspent(h, cfg, l, a));
+    reveal(dgram_shut);
+    reveal(unnumbered);
+    reveal(shut_had);
+}
+
 /// Once the connection is ending its datagrams have only closes.
 #[verifier::spinoff_prover]
 proof fn lemma_ending_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
@@ -575,11 +647,13 @@ proof fn lemma_ending_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
         ends_else(h, cfg, l, l.acts.take(n)) ==> only_closes(l.acts[n]->Sent_ps),
+        shut_had(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_ps),
         ending(h, cfg, l, l.acts.take(n)),
     ensures
         only_closes(l.acts[n]->Sent_ps),
 {
     reveal(ends_else);
+    reveal(shut_had);
     let a = l.acts.take(n);
     if closed_by_us(h, a) is Some {
         let i = lemma_closed_at(h, a);
@@ -601,6 +675,7 @@ spec fn dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps
     &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, cfg, l, at, #[trigger] ps[j])
     &&& amp_ok(h, l, a, at)
     &&& ending(h, cfg, l, a) ==> only_closes(ps)
+    &&& shut_had(h, cfg, l, a, ps)
     &&& dgram_known(h, cfg, l, a, at, ps) && dgram_from(h, cfg, a, at, ps)
 }
 
@@ -635,6 +710,7 @@ proof fn lemma_dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
         ends_else(h, cfg, l, l.acts.take(n)) ==> only_closes(l.acts[n]->Sent_ps),
+        shut_had(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_ps),
     ensures
         dgram_had(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens),
 {
@@ -649,6 +725,39 @@ proof fn lemma_dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     }
 }
 
+/// `sent_allowed`, but for the packets and what is left.
+#[verifier::opaque]
+spec fn dgram_plain(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    let to = ev_peer(h[at]);
+    let d = ev_data(h[at]);
+    &&& 0 <= at < h.len() && h[at] is Sent && ev_now(h[at]) == time_of(h, a)
+    &&& ps.len() > 0 && gens.len() == ps.len()
+    &&& d == wire(h, cfg, l, a, ps, gens)
+    &&& forall|i: int| 0 <= i < a.len() ==> before(#[trigger] a[i], at)
+    &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, cfg, l, at, #[trigger] ps[j])
+    &&& d.len() <= quic::datagram::MAX_DATAGRAM && d.len() <= their_tp(tls(h, cfg, l, a).1).max_udp_payload_size
+    &&& (exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is Initial && eliciting(ps[i].frames)) ==> d.len() >= MIN_INITIAL_DATAGRAM
+    &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to || a[i] is Refused && ev_peer(
+        h[a[i]->Refused_at]) == to)
+    &&& amp_ok(h, l, a, at)
+    &&& ending(h, cfg, l, a) ==> only_closes(ps)
+    &&& !was_reset(a) && !spent(h, cfg, l, a)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_plain_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        dgram_had(h, cfg, l, a, at, ps, gens),
+    ensures
+        dgram_plain(h, cfg, l, a, at, ps, gens),
+{
+    reveal(dgram_had);
+    reveal(shut_had);
+    reveal(dgram_known);
+    lemma_used_said(h, cfg, a, at, ps);
+    reveal(dgram_plain);
+}
+
 /// `Sent`: B, from its parts.
 #[verifier::spinoff_prover]
 proof fn lemma_sent_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
@@ -659,12 +768,11 @@ proof fn lemma_sent_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
     ensures
         sent_allowed(h, cfg, l, a, at, ps, gens),
 {
+    lemma_plain_let(h, cfg, l, a, at, ps, gens);
+    reveal(dgram_plain);
     reveal(packets_fine);
     reveal(packet_fine);
-    reveal(dgram_had);
     reveal(dgram_left);
-    reveal(dgram_known);
-    lemma_used_said(h, cfg, a, at, ps);
 }
 
 /// The client has used the address, in the master's words.
@@ -738,7 +846,6 @@ proof fn lemma_is_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
     ensures
         act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
 {
-    hide(opened_ok);
     reveal(may_go_on);
     reveal(taken_fine);
 }
@@ -752,7 +859,6 @@ proof fn lemma_is_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     ensures
         act_ok(h, cfg, l, a, Act::Refused { at, off, gen, seen, p, code }),
 {
-    hide(refused_ok);
     reveal(refused_left);
     reveal(taken_fine);
 }
@@ -823,7 +929,6 @@ proof fn lemma_is_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: in
     ensures
         act_ok(h, cfg, l, a, Act::Gone { at }),
 {
-    hide(gone_ok);
     reveal(gone_left);
 }
 
@@ -864,6 +969,20 @@ proof fn lemma_is_reply(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
 {
     assert(says_owed(h, cfg, l, l.acts.take(n), l.acts[n]));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_is_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        crate::client_reset::acts_reset(h, l),
+        0 < n < l.acts.len(),
+        !(l.acts[n - 1] is Gone),
+        l.acts[n] is Reset,
+    ensures
+        act_fine(h, cfg, l, n),
+{
+    reveal(crate::client_reset::acts_reset);
+    reveal(act_fine);
 }
 
 /// `ruled_right` of act `n`.
@@ -927,7 +1046,6 @@ proof fn lemma_is_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
 {
-    hide(lost_ok);
 }
 
 #[verifier::spinoff_prover]
@@ -940,7 +1058,6 @@ proof fn lemma_was_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn),
 {
-    hide(lost_ok);
     reveal(ruled);
     reveal(verdict_left);
 }
@@ -1027,7 +1144,6 @@ proof fn lemma_due_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pac
     ensures
         probe_fine(h, cfg, l, a, k),
 {
-    hide(pto_at);
     reveal(pto_due);
     reveal(probe_fine);
 }
@@ -1053,7 +1169,6 @@ proof fn lemma_is_persist(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
 {
-    hide(lasts_anew);
 }
 
 #[verifier::spinoff_prover]
@@ -1128,6 +1243,10 @@ proof fn lemma_sent_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
             reveal(dgram_left);
         }
         reveal(life_had);
+        assert(!unnumbered(h, cfg, l, a)) by {
+            reveal(dgram_left);
+        }
+        lemma_shut_arm(h, cfg, l, n);
         lemma_dgram_had(h, cfg, l, n);
     }
     lemma_sent_let(h, cfg, l, a, at, ps, gens);
@@ -1202,7 +1321,11 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
             reveal(act_fine);
             lemma_is_gone(h, cfg, l, l.acts.take(n), at);
         },
-        Act::Dropped { .. } | Act::Path { .. } | Act::Reset { .. } => {},
+        Act::Reset { .. } => {
+            reveal(life_had);
+            lemma_is_reset(h, cfg, l, n);
+        },
+        Act::Dropped { .. } | Act::Path { .. } => {},
     }
 }
 
@@ -1301,6 +1424,8 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     lemma_ordered_whole(h, cfg, l, m);
     lemma_dgrams_under(h, cfg, y.run, y.units, y.ls, j);
     lemma_under_whole(h, cfg, l, m);
+    lemma_dgrams_shut(h, cfg, y.run, y.units, y.ls, j);
+    lemma_shut_whole(h, cfg, l, m);
     reveal(life_had);
 }
 

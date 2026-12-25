@@ -690,7 +690,28 @@ pub open spec fn lawful_at(v: SpecConn, end: Option<int>) -> bool {
 /// one processed, and ended the connection with a code an RFC gives for it.
 #[verifier::opaque]
 pub open spec fn conn_lawful(v: SpecConn) -> bool {
-    exists|end: Option<int>| #[trigger] lawful_at(v, end)
+    &&& exists|end: Option<int>| #[trigger] lawful_at(v, end)
+    &&& v.v_phase_spec() is Open ==> none_closes(v.rx_log)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
+//# An endpoint that receives a
+//# CONNECTION_CLOSE frame MAY send a single packet containing a
+//# CONNECTION_CLOSE frame before entering the draining state
+/// None of the packets processed has the peer's CONNECTION_CLOSE: so of every connection that is open.
+pub open spec fn none_closes(l: Seq<RxPkt>) -> bool {
+    forall|i: int| 0 <= i < l.len() ==> !pkt_closes(#[trigger] l[i])
+}
+
+/// `conn_lawful` says so.
+pub proof fn lemma_open_unclosed(v: SpecConn)
+    requires
+        conn_lawful(v),
+        v.v_phase_spec() is Open,
+    ensures
+        none_closes(v.rx_log),
+{
+    reveal(conn_lawful);
 }
 
 pub proof fn lemma_judged_longer(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, log2: Seq<SpecOutDatagram>)
@@ -1795,6 +1816,7 @@ proof fn lemma_dgram_tied_all(old: SpecConn, new: SpecConn, path: PathId, len: u
     assert(rx_step_ok(old, new, error_code_v(err), None));
     lemma_judged_more(p, l0, a, log);
     assert(lawful_at(new, None));
+    lemma_got_unclosed(v0, path, len, rx_time(old, now), log.len(), first, ps.take(n), v, a);
 }
 
 /// Any step that neither receives nor sends a frame.

@@ -110,7 +110,7 @@ proof fn lemma_poll_ends(o: SpecConn, v: SpecConn, now: u64, d: SpecOutDatagram)
 // =====================================================================================================================
 
 /// The connection's packets, as a list of frames.
-proof fn lemma_rx_frames(l: Seq<RxPkt>)
+pub proof fn lemma_rx_frames(l: Seq<RxPkt>)
     ensures
         quic::rfc_conn::frames_of(rx_of(l)) == plain_frames(l.map_values(|x: RxPkt| x.p)),
     decreases l.len(),

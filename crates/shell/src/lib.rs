@@ -29,6 +29,9 @@ pub mod sent_ids;
 pub mod sent_known;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod sent_shut;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod sent_from;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
