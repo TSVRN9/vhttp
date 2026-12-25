@@ -1,7 +1,7 @@
 # The address slots of a connection are its paths (cl-slotfix)
 
 Out of phase-srv-int with phase-cl-quicens2 (874e34ac4) merged. The bug, why it was possible and what else a call keeps: docs/rca/2026-12-24-slot-before-open.md.
-Row cl-slot-unopened closed, row cl-stash-cleared opened.
+Row cl-slot-unopened closed, rows cl-stash-cleared and cl-path-opened opened.
 
 ## What holds
 
@@ -22,9 +22,11 @@ What it does not say, and `takes_from` needs: that each of these addresses is on
 - a path is new in quic only in `admit_count`, called for a packet that passed the gate (`on_counted_b`; `conn_frames_judged` leaves the view as it was for a dropped one), and that packet is then in the log of what was received;
 - the first path is the first Initial's, whose act is `Opened` with the address of its datagram;
 - so by induction over the run each held address is the peer of some `Opened` act's datagram. `path_of` gives the step: the only address a unit adds is `from`, and only if the path is new.
-The missing piece is one ensures of quic's `on_datagram`: a path that is new after it means a packet of this datagram was logged. It is not stated anywhere yet, and this branch does not state it.
+What quic's step already refuses: an open connection that takes a path for a datagram no packet of which opened (`critic::lemma_unopened_path_rejects`, from `gate_kept` in
+`conn_frames_judged`). The missing piece is the positive one: a path that is new after `on_datagram` means a packet of this datagram was logged, in every phase, and that lifted
+over the run. Row cl-path-opened.
 
 ## For the merge
 
 `quic::H3ServerG::around` ran out on seed 4 once a method was added to its file, so its proof is two lemmas now (`lemma_around_conn`, `lemma_around_tied`). tools/exec-uncalled.txt lost the line of
-`ConnApi::path_state`, which `has_path` calls; the MAX_UNCALLED of tools/exec_callers.py can go from 15 to 14.
+`ConnApi::path_state`, which `has_path` calls; the MAX_UNCALLED of tools/exec_callers.py is now 13, the lines it has.
