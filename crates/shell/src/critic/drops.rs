@@ -79,6 +79,39 @@ pub proof fn lemma_retired_unseen_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     vstd::set_lib::lemma_len_subset(r, y);
 }
 
+/// MM-156 (fixed), which was too strict: with twice our limit of RETIRE_CONNECTION_IDs on their way, the next one to retire was owed at
+/// once, however many the client asked for in one frame. RFC 9000 §5.1.2 has us limit those not acknowledged.
+#[verifier::spinoff_prover]
+pub proof fn lemma_every_retirement_at_once_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, seq: u64)
+    requires
+        retires_out(h, cfg, a),
+    ensures
+        !owes(h, cfg, l, a, until, Duty::Retire(seq)),
+{
+    hide(able);
+}
+
+/// And one is owed while the client has been told of fewer: nothing of ours is on its way.
+#[verifier::spinoff_prover]
+pub proof fn lemma_retirement_unsent_rejects(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, seq: u64)
+    requires
+        cfg.params@.active_connection_id_limit >= 1,
+        frames_out(h, a).len() == 0,
+        seq == 0,
+        exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches SpecFrame::NewConnectionId {
+            retire_prior_to,
+            ..
+        } && seq < retire_prior_to),
+    ensures
+        owes_retire(h, cfg, a, seq),
+{
+    reveal(retires_out);
+    let x = told_seqs(frames_in(h, a)).filter(
+        |q: int| carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64)) && !retire_acked(h, a, q as u64),
+    );
+    assert(x =~= Set::empty());
+}
+
 /// MM-33 (fixed): so has the close of a client that retires the ID its packet came to (§19.16).
 pub proof fn lemma_no_retired_own_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int, q: u64)
     requires

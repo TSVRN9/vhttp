@@ -257,13 +257,26 @@ pub open spec fn owes_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
 //# stop using the corresponding connection IDs and retire them with
 //# RETIRE_CONNECTION_ID frames before adding the newly provided
 //# connection ID to the set of active connection IDs.
-/// The client told us to retire its ID number `seq`, and no packet not lost says that we did.
-pub open spec fn owes_retire(h: Seq<Ev>, a: Seq<Act>, seq: u64) -> bool {
+/// The client told us to retire its ID number `seq`, and no packet not lost says that we did; enough others are not on their way.
+pub open spec fn owes_retire(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, seq: u64) -> bool {
     let g = frames_in(h, a);
     &&& seq == 0 || exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::NewConnectionId { seq: q, .. } && q == seq)
     &&& exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::NewConnectionId { retire_prior_to, .. } && seq
         < retire_prior_to)
     &&& !carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(seq))
+    &&& !retires_out(h, cfg, a)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.2
+//# An endpoint SHOULD allow for sending and tracking a number of
+//# RETIRE_CONNECTION_ID frames of at least twice the value of the
+//# active_connection_id_limit transport parameter.
+/// That many are on their way, neither acknowledged nor lost: the next may wait, as we SHOULD limit those not acknowledged (§5.1.2).
+#[verifier::opaque]
+pub open spec fn retires_out(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
+    told_seqs(frames_in(h, a)).filter(
+        |q: int| carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64)) && !retire_acked(h, a, q as u64),
+    ).len() >= 2 * cfg.params@.active_connection_id_limit
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
@@ -990,7 +1003,7 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         Duty::Challenge(x) => up && (x == current_path(h, cfg, l, a) && owes_challenge(h, cfg, l, a) || owes_left(h, cfg, l, a, x)),
         Duty::Reset(id) => up && owes_reset(h, cfg, l, a, id),
         Duty::Stop(id) => up && owes_stop(h, a, id),
-        Duty::Retire(seq) => up && owes_retire(h, a, seq),
+        Duty::Retire(seq) => up && owes_retire(h, cfg, a, seq),
         Duty::NewId(n) => up && owes_id(h, cfg, l, a) && n == seqs_issued(kept_out(h, a)).len(),
         Duty::Echo(n, x) => up && owes_echo(h, a, n, x),
         Duty::Data(n) => up && owes_data(h, cfg, a, n),
