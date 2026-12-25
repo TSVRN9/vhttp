@@ -102,6 +102,7 @@ pub trait PathEvictApi: Sized {
             old(self).paths().wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             final(self).paths().wf(),
             r == first_evictable(old(self).paths().ids(), old(self).paths()),
             r matches Some(q) ==> {

@@ -868,6 +868,7 @@ fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mu
         classified(d@, *h),
         old(bud).n() >= c_vn(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         r is Some <==> (rfc_header(d@, LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })
             && rfc_version_negotiation(d@) is Some),
         r matches Some(v) ==> rfc_version_negotiation(d@) == Some(v@),

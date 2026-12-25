@@ -268,6 +268,7 @@ pub(super) fn scan_frames_b(frames: &[Frame], Tracked(bud): Tracked<&mut Budget>
     requires
         old(bud).n() >= frames@.len(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         old(bud).n() - final(bud).n() == frames@.len(),
         r.0 == exists|i: int| 0 <= i < frames.len() && ack_eliciting(spec_frame_type(#[trigger] frames@[i]@)),
         r.1 == exists|i: int|
@@ -285,6 +286,7 @@ pub(super) fn scan_frames_b(frames: &[Frame], Tracked(bud): Tracked<&mut Budget>
     }
     while i < frames.len()
         invariant
+            bud.asked() <= old(bud).asked(),
             old(bud).n() >= frames@.len(),
             old(bud).n() - bud.n() == i,
             n <= i <= frames@.len(),
@@ -633,6 +635,7 @@ pub fn tick_pdrop(packets: &Vec<PlainPacket>, Tracked(bud): Tracked<&mut Budget>
     requires
         old(bud).n() >= c_pdrop(crate::protect::plains_view(packets@)),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         old(bud).n() - final(bud).n() == c_pdrop(crate::protect::plains_view(packets@)),
 {
     let ghost pv = crate::protect::plains_view(packets@);
@@ -643,6 +646,7 @@ pub fn tick_pdrop(packets: &Vec<PlainPacket>, Tracked(bud): Tracked<&mut Budget>
     }
     while i < packets.len()
         invariant
+            bud.asked() <= old(bud).asked(),
             i <= packets@.len(),
             pv == crate::protect::plains_view(packets@),
             b0 == old(bud).n(),

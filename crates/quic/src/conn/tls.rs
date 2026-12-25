@@ -1493,6 +1493,7 @@ impl Connection {
             old(self).dead matches Some(d) && d.len_spec() == 0,
             old(bud).n() >= B_PUMP,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),

@@ -163,6 +163,7 @@ fn tree_swap_b<V>(t: &mut avl::Tree<V>, k: u64, v: &mut V, Ghost(i): Ghost<int>,
         avl::seq(*old(t))[i].0 == k,
         old(bud).n() >= avl::ht(*old(t)),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         avl::wf(*final(t)),
         avl::ht(*final(t)) == avl::ht(*old(t)),
         avl::seq(*final(t)) == avl::seq(*old(t)).update(i, (k, *old(v))),
@@ -332,6 +333,7 @@ pub(super) fn tree_gt_b<V>(t: &avl::Tree<V>, k: u64, Tracked(bud): Tracked<&mut 
         avl::wf(*t),
         old(bud).n() >= avl::ht(*t) + 1,
     ensures
+        final(bud).asked() <= old(bud).asked(),
         r is Some ==> exists|i: int| #[trigger] first_gt(avl::seq(*t), k, i, r->0),
         r is None ==> forall|j: int| 0 <= j < avl::seq(*t).len() ==> #[trigger] avl::seq(*t)[j].0 <= k,
         old(bud).n() - final(bud).n() <= avl::ht(*t) + 1,
@@ -1096,6 +1098,7 @@ impl EntryMap {
             ent_ok(*old(e)),
             old(bud).n() >= c_swap_d(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf_dead(),
             final(self).ctl_set() == old(self).ctl_set(),
             final(self).own_set() == old(self).own_set(),
@@ -1961,6 +1964,7 @@ impl EntryMap {
             self@[i as int].id == k,
             old(bud).n() >= c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r == if i + 1 < self@.len() {
                 Some(self@[i + 1].id)
             } else {

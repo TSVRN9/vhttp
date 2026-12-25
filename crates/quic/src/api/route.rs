@@ -105,6 +105,7 @@ pub trait RouteApi: Sized {
         requires
             old(b).n() >= x_route_op(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r.wf(),
             r.view() == route_empty(),
             old(b).n() - final(b).n() <= x_route_op(0),
@@ -158,6 +159,7 @@ pub trait RouteApi: Sized {
             self.wf(),
             old(b).n() >= x_route_op(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == table_room(self.view()),
             old(b).n() - final(b).n() <= x_route_op(0),
     ;

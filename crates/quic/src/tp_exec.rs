@@ -422,6 +422,7 @@ impl TpParser {
             self.fed().len() == self.total(),
             old(bud).n() >= c_tp_end(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             match r {
                 Ok(t) => rfc_transport_params(self.fed(), true) == Ok::<SpecTp, u64>(t@),
                 Err(e) => rfc_transport_params(self.fed(), true) == Err::<SpecTp, u64>(e),
@@ -451,6 +452,7 @@ impl TpParser {
         requires
             old(bud).n() >= c_tp_end(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_tp_end(),
     {
         tick(Tracked(bud), 0x110);
