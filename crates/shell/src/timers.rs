@@ -271,12 +271,14 @@ impl TimerIndex {
             final(self).cap() == old(self).cap(),
             final(self).view() == old(self).view(),
             old(b).n() - final(b).n() <= lg(i0 as nat + 1),
+            final(b).asked() <= old(b).asked(),
     {
         let ghost n0 = b.n();
         let mut i = i0;
         let mut done = false;
         while i > 0 && !done
             invariant
+                b.asked() <= old(b).asked(),
                 self.sound(),
                 self.n == old(self).n,
                 self.heap@.len() == old(self).heap@.len(),
@@ -393,6 +395,7 @@ impl TimerIndex {
             final(self).cap() == old(self).cap(),
             final(self).view() == old(self).view(),
             old(b).n() - final(b).n() + lg(i0 as nat + 1) <= lg(old(self).n as nat),
+            final(b).asked() <= old(b).asked(),
     {
         let ghost n0 = b.n();
         proof {
@@ -402,6 +405,7 @@ impl TimerIndex {
         let mut done = false;
         while !done && 2 * i + 1 < self.n
             invariant
+                b.asked() <= old(b).asked(),
                 self.sound(),
                 self.n == old(self).n,
                 self.heap@.len() == old(self).heap@.len(),
@@ -508,6 +512,7 @@ impl TimerIndex {
             final(self).cap() == old(self).cap(),
             final(self).view() == old(self).view().insert(s, d),
             old(b).n() - final(b).n() <= tcost(old(self).count()),
+            final(b).asked() <= old(b).asked(),
     {
         let ghost h0 = *self;
         let p = self.pos[s as usize];
@@ -601,6 +606,7 @@ impl TimerIndex {
             final(self).cap() == old(self).cap(),
             final(self).view() == old(self).view().remove(s),
             old(b).n() - final(b).n() <= tcost(old(self).count()),
+            final(b).asked() <= old(b).asked(),
     {
         let ghost h0 = *self;
         let p = self.pos[s as usize];

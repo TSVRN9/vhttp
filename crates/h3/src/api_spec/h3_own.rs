@@ -340,6 +340,54 @@ pub proof fn lemma_own_on_stream_data(old: SpecH3, new: SpecH3, id: u64, data: S
     }
 }
 
+/// Every write of `o` has bytes: h3 ends no stream it said nothing on.
+pub open spec fn writes_say(o: Seq<SpecOutput>) -> bool {
+    forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite ==> o[i]->StreamWrite_data.len() > 0
+}
+
+/// A response on the wire is not empty: it begins with a HEADERS frame.
+pub proof fn lemma_wire_says(w: Seq<u8>, r: SpecResponse)
+    requires
+        response_wire(w, r),
+    ensures
+        w.len() > 0,
+{
+    if w.len() == 0 {
+        assert(rfc_frame_header(w) is None);
+    }
+}
+
+/// `writes_say` of what `on_stream_data` writes on a request stream.
+#[verifier::spinoff_prover]
+pub proof fn lemma_own_says(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>)
+    requires
+        h3_step_on_stream_data(old, new, id, data, fin, Seq::empty(), o1),
+        !old.v_closed(),
+        id % 4 == 0,
+    ensures
+        writes_say(outs_view(o1)),
+{
+    hide(v_req_fed);
+    hide(response_wire);
+    let o = outs_view(o1);
+    super::h3_codes::lemma_added_empty(o1);
+    assert(v_req_call(old, new, id, data, fin, o));
+    assert forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite implies o[i]->StreamWrite_data.len() > 0 by {
+        if old.v_req_receiving(id) || (!old.v_req_known(id) && !v_rejected_id(old, id)) {
+            lemma_own_fed(old, new, id, data, fin, o, i);
+            let b = new.v_req_hist(id).0;
+            lemma_wire_says(o[i]->StreamWrite_data, empty_response(rfc_own_status(b)->0));
+        } else if old.v_req_known(id) {
+            assert(o.len() == 0);
+        } else {
+            let s = stop_outs(id, H3_REQUEST_REJECTED, fin);
+            if i > 0 {
+                assert(o[i] == s[i - 1]);
+            }
+        }
+    }
+}
+
 /// The bytes of request stream `id` once `data` more are fed: h3's own copy while it receives the stream, else none.
 pub open spec fn bytes_fed(v: SpecH3, id: u64, data: Seq<u8>) -> Seq<u8> {
     if v.v_req_receiving(id) {
@@ -354,7 +402,8 @@ pub open spec fn bytes_fed(v: SpecH3, id: u64, data: Seq<u8>) -> Seq<u8> {
 ///   response had not been closed off.
 /// - A stream received after the call was received before or is new, and h3's copy of its bytes grew by `data`.
 /// - A stream whose head arrived has that copy, or the copy it had.
-/// - A stream whose response may still begin was not written, and its response might have begun before.
+/// - A stream whose response may still begin was not written, and its response might have begun before; one whose body is to follow
+///   had its head written before.
 pub open spec fn data_kept(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, w: Seq<u8>) -> bool {
     let fed = old.v_req_receiving(id) || !old.v_req_known(id);
     &&& w.len() > 0 ==> fed && own_answer(bytes_fed(old, id, data), w) && (old.v_req_known(id) ==> old.v_req_state(id)->0.send_open)
@@ -365,6 +414,7 @@ pub open spec fn data_kept(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, w: 
             && old.v_req_state(id)->0.head && new.v_req_hist(id) == old.v_req_hist(id))
         &&& s.send_open && !s.resp_open ==> w.len() == 0 && (old.v_req_known(id) ==> old.v_req_state(id)->0.send_open
             && !old.v_req_state(id)->0.resp_open)
+        &&& s.resp_open ==> old.v_req_known(id) && old.v_req_state(id)->0.resp_open
     }
 }
 

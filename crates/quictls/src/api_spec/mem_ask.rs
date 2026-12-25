@@ -1,4 +1,4 @@
-//! What one call of `QuicServerApi` may ask of the allocator, in bytes (row mem-turn-peak; docs/areas/cl-mem0.md). The clauses
+//! What one call of `QuicServerApi` may ask of the allocator, in bytes (row mem-turn-peak). The clauses
 //! and `sized()` are those of `h3::api_spec::mem_ask`.
 use vstd::prelude::*;
 
@@ -6,7 +6,7 @@ use vstd::prelude::*;
 use quic::api_spec::mem_ask::*;
 #[cfg(verus_keep_ghost)]
 pub use quic::api_spec::mem_ask::{
-    m_h3s_accept, m_h3s_backlog, m_h3s_close, m_h3s_complete, m_h3s_crypto_read, m_h3s_crypto_write, m_h3s_params, m_h3s_protect, m_h3s_pump,
+    m_h3s_accept, m_h3s_backlog, m_h3s_close, m_h3s_complete, m_h3s_crypto_read, m_h3s_crypto_write, m_h3s_params, m_seal, m_h3s_pump,
     m_h3s_receive, m_h3s_small, m_h3s_transmit,
 };
 #[cfg(verus_keep_ghost)]
@@ -150,33 +150,41 @@ pub open spec fn m_small() -> nat {
 /// The caps' values.
 pub proof fn lemma_m_values()
     ensures
-        m_h3s_pump() == 88_235_904,
-        m_feed() == 5_835_752,
-        m_pump() == 294_202_448,
-        m_timeout() == 96_919_424,
-        m_transmit() == 57_344,
-        m_respond(0x400) == 6_012_928,
+        m_h3s_pump() == 103_513_984,
+        m_feed() == 6_671_336,
+        m_pump() == 310_187_087,
+        m_timeout() == 103_548_800,
+        m_transmit() == 172_032,
+        m_respond(0x400) == 9_420_800,
 {
-    assert(m_h3s_pump() == 88_235_904) by (compute_only);
-    assert(m_feed() == 5_835_752) by (compute_only);
-    assert(m_pump() == 294_202_448) by (compute_only);
-    assert(m_timeout() == 96_919_424) by (compute_only);
-    assert(m_transmit() == 57_344) by (compute_only);
-    assert(m_respond(0x400) == 6_012_928) by (compute_only);
+    assert(m_h3s_pump() == 103_513_984) by (compute_only);
+    assert(m_feed() == 6_671_336) by (compute_only);
+    assert(m_pump() == 310_187_087) by (compute_only);
+    assert(m_timeout() == 103_548_800) by (compute_only);
+    assert(m_transmit() == 172_032) by (compute_only);
+    assert(m_respond(0x400) == 9_420_800) by (compute_only);
 }
 
-/// `m_receive` as a line: 5,633 for each byte, 128,945,952 apart from them.
+/// `m_receive` as a line: 5,635 for each byte, 147,570,464 apart from them.
 pub proof fn lemma_m_receive_line(d: nat)
     ensures
-        m_receive(d) == 128_945_952 + 5_633 * d,
+        m_receive(d) == 147_570_464 + 5_635 * d,
 {
     lemma_m_values();
 }
 
-/// `receive` is the dearest of the calls a datagram leads to.
-pub proof fn lemma_m_receive_most(d: nat)
+/// `m_accept` as a line: 5,639 for each byte, 148,212,272 apart from them.
+pub proof fn lemma_m_accept_line(d: nat)
     ensures
-        m_accept(d) <= m_receive(d),
+        m_accept(d) == 148_212_272 + 5_639 * d,
+{
+    lemma_m_values();
+}
+
+/// `accept` is the dearest of the calls a datagram leads to: it makes the connection, then processes the datagram as `receive`.
+pub proof fn lemma_m_accept_most(d: nat)
+    ensures
+        m_receive(d) <= m_accept(d),
         m_reset() <= m_receive(d),
 {
 }

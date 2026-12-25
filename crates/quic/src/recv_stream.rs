@@ -2724,6 +2724,7 @@ impl RecvStream {
             off + data@.len() <= VARINT_MAX,
             old(bud).n() >= (c_ri() + 1) * (data@.len() + 2 * PAGE) + NP_MAX,
         ensures
+            final(bud).asked() <= old(bud).asked() + m_ring(data@.len(), true),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
             final(self).wf(),
@@ -2799,6 +2800,7 @@ impl RecvStream {
             recv_data(old(self).id_spec(), old(self).rfc(), off as nat, data@, fin).err is None,
             old(bud).n() >= (c_ri() + 1) * (data@.len() + 2 * PAGE) + NP_MAX,
         ensures
+            final(bud).asked() <= old(bud).asked() + m_ring(data@.len(), true),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
             final(self).wf(),
@@ -2871,6 +2873,7 @@ impl RecvStream {
             old(self).wf(),
             old(bud).n() >= c_rd() * (max + max as nat / (PAGE as nat) + 2) + 1,
         ensures
+            final(bud).asked() <= old(bud).asked() + max,
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
             final(self).wf(),
@@ -2982,6 +2985,7 @@ impl RecvStream {
             old(self).wf(),
             old(bud).n() >= c_rfree(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
             final(self).wf(),

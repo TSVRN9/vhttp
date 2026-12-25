@@ -1,5 +1,4 @@
-//! Row mem-crypto-table: what the glue reports for calls that take no `Budget` (`keys::A_INITIAL`, nothing for the packet keys, the
-//! datagram's length for `initial_dcid`), against the bytes each call asks a counting allocator for. Verus does not see their buffers.
+//! Row mem-crypto-table: what the glue reports for calls that take no `Budget` (`keys::A_INITIAL`, nothing for the packet keys), against the bytes each call asks a counting allocator for. Verus does not see their buffers.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use quictls::keys::*;
@@ -51,30 +50,5 @@ fn keys_ask() {
     assert_eq!(asked(|| tls::label_block::label_1(&k, &LABEL_QUIC_KU, 32)), 0);
     for n in [0usize, 8, 20] {
         assert_eq!(asked(|| initial_keys_w(&vec![9u8; n][..])) - n, A_INITIAL);
-    }
-}
-
-/// An Initial with connection IDs of `c` bytes and a token of `t`, then `rest` bytes.
-fn initial(c: usize, t: usize, rest: usize) -> Vec<u8> {
-    let mut d = vec![0xc0, 0, 0, 0, 1, c as u8];
-    d.extend(vec![1; c]);
-    d.push(c as u8);
-    d.extend(vec![2; c]);
-    d.extend([0x40 | (t >> 8) as u8, t as u8]);
-    d.extend(vec![3; t]);
-    d.extend([0x40 | (rest >> 8) as u8, rest as u8]);
-    d.extend(vec![4; rest]);
-    d
-}
-
-#[test]
-fn initial_dcid_asks() {
-    for (c, t, rest) in [(0, 0, 1100), (20, 0, 1100), (20, 1100, 40), (8, 64, 1100)] {
-        let d = initial(c, t, rest);
-        let mut some = false;
-        let n = asked(|| some = quic::header::initial_dcid(&d).0.is_some());
-        assert!(some);
-        assert_eq!(n, 2 * c + t);
-        assert!(n <= d.len());
     }
 }

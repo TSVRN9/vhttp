@@ -14,14 +14,14 @@ Rows: mem-turn-peak, mem-ask-sites. Base: `phase-cl-memturn` 2548fe34d. The caps
 
 | Cap | Bytes |
 |---|---|
-| `m_receive(d)` | 128,945,952 + 5,633 d (the datagram read twice) |
-| `m_h3s_pump` | 88,235,904 (336 events of 180,224, 20 MiB for 1 MiB of data) |
-| `m_pump` | 294,202,448 (the kept datagram at 65,535 bytes) |
-| `m_timeout` | 96,919,424 |
-| `m_transmit` | 57,344 a datagram |
-| `TURN_MEM` | 789,882,907 = 753 MiB (`lemma_turn_mem`) |
+| `m_receive(d)` | 147,570,464 + 5,635 d (the datagram read twice) |
+| `m_h3s_pump` | 103,513,984 (336 events of 180,224, 20 MiB for 1 MiB of data) |
+| `m_pump` | 310,187,087 (the kept datagram at 65,535 bytes) |
+| `m_timeout` | 103,548,800 |
+| `m_transmit` | 172,032 a datagram |
+| `TURN_MEM` | 957,684,379 = 913 MiB (`lemma_turn_mem`) |
 
-It is above the plan's target of 256 MiB and within the 1 GiB it allows. 270 MiB are left for caps that turn out too low.
+It is above the plan's target of 256 MiB and within the 1 GiB it allows. 110 MiB are left for caps that turn out too low.
 Two terms make most of it: the datagram read twice, and three pumps, each charged as if all 336 events ended a head and its trailers.
 
 ## The clause
@@ -46,8 +46,8 @@ A cap too low is raised by a message to M7, who keeps `TURN_MEM`.
 | a head and its trailers, worst of 14 shapes | 77,928 | 163,840 + 16 n |
 | 40,000 bytes of unidirectional stream | 322,072 | 803,840 |
 | `accept`, 1,200 bytes | 283,531 | over 100 MB (the constants of the whole call) |
-| `transmit`, one datagram | 14,239 | 57,344 |
-| 60,000 PING frames | 98 a byte | 5,633 a byte |
+| `transmit`, one datagram | 14,239 | 172,032 |
+| 60,000 PING frames | 98 a byte | 5,635 a byte |
 | 8,000 CRYPTO frames of one byte, apart | 392 a byte | the same |
 
 - **No clause is quadratic.** `remove_hp` and `unprotect_kp` cut a long header's packet to its own end first, and a short header's

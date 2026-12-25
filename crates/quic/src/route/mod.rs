@@ -1,6 +1,7 @@
 //! Datagram routing (RFC 9000 §5.2.2): the table from our connection IDs and the peers'
 //! stateless reset tokens to connections, and the decision for an incoming datagram: an
 //! existing connection, a new one, Version Negotiation, a Stateless Reset, or drop. Sans-IO.
+use byteq::budget::Budget;
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 
@@ -1218,12 +1219,14 @@ proof fn lemma_find_none_len(s: Seq<(Seq<u8>, ConnId)>, k: Seq<u8>)
 
 /// Where `datagram` goes. 3e calls `version_negotiation` only through here, so at most one
 /// Version Negotiation packet answers a datagram (§17.2.1).
-pub fn route(datagram: &[u8], table: &CidTable) -> (r: Route)
+pub fn route(datagram: &[u8], table: &CidTable, Tracked(bud): Tracked<&mut Budget>) -> (r: Route)
     ensures
+        final(bud).n() == old(bud).n(),
+        final(bud).asked() <= old(bud).asked() + 2 * datagram@.len() + 521,
         r@ == rfc_route(datagram@, table@),
 {
-    // No Budget here, so the parses' costs are dropped: only tests call this one, the server's is `RouteTable::lookup`.
-    let h = parse_header(datagram, LOCAL_CID_LEN).0;
+    // The parses' costs are dropped: only tests call this one, the server's is `RouteTable::lookup`.
+    let h = parse_header(datagram, LOCAL_CID_LEN, Tracked(bud)).0;
     let owner = match &h {
         Some(Header::Long { dcid, .. }) => table.lookup(dcid.as_slice()),
         Some(Header::Short { dcid, .. }) => table.lookup(dcid.as_slice()),
@@ -1247,7 +1250,7 @@ pub fn route(datagram: &[u8], table: &CidTable) -> (r: Route)
         return Route::NewInitial;
     }
     if let Some(Header::UnsupportedVersion { .. }) = &h {
-        if let Some(v) = version_negotiation(datagram).0 {
+        if let Some(v) = version_negotiation(datagram, Tracked(bud)).0 {
             return Route::VersionNegotiation(v);
         }
     }

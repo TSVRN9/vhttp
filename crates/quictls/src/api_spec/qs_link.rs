@@ -39,10 +39,13 @@ pub open spec fn rx_pkts(c: SpecConn) -> Seq<SpecPlain> {
     c.rx_log.map_values(|x: RxPkt| x.p)
 }
 
-/// The packets the connection processed are those the log took, in order, whatever became of it; and while it is open, so are the
-/// packet numbers it holds and the CRYPTO bytes.
+/// The packets the connection processed are those the log took, in order, whatever became of it; while it is open, so are the packet
+/// numbers it holds and the CRYPTO bytes. An ended connection's record holds no number the log has not; the log may have one more, the
+/// packet that ended it. And the client's first connection ID is the one the log begins with.
 #[verifier::opaque]
 pub open spec fn taken_same(c: SpecConn, log: Seq<TlsCall>) -> bool {
+    &&& c.v_odcid_spec() == odcid_of(log)
+    &&& forall|k: PacketKind, pn: u64| #[trigger] c.v_recv(k).received_pns().contains(pn) ==> was_got(log, k, pn)
     &&& rx_pkts(c) == got_pkts(log)
     &&& c.v_phase_spec() is Open ==> {
         &&& forall|k: PacketKind, pn: u64| #[trigger] was_got(log, k, pn) <==> c.v_recv(k).received_pns().contains(pn)
@@ -70,18 +73,20 @@ pub proof fn lemma_taken_kept(c: SpecConn, o: SpecConn, log: Seq<TlsCall>)
 {
     reveal(taken_same);
     unfold::lemma_unfold_v_pns_same(c, o);
+    unfold::lemma_unfold_v_odcid_spec(c);
+    unfold::lemma_unfold_v_odcid_spec(o);
     unfold::lemma_unfold_v_frames_same(c, o);
     unfold::lemma_unfold_v_phase_spec(c);
+    assert forall|k: PacketKind| (#[trigger] c.v_recv(k)).received_pns() == o.v_recv(k).received_pns() by {
+        unfold::lemma_unfold_v_recv(c, k);
+        unfold::lemma_unfold_v_recv(o, k);
+    }
     if c.v_phase_spec() is Open {
         assert forall|k: PacketKind| #[trigger] c.v_crypto_frames(k) == o.v_crypto_frames(k) by {
             unfold::lemma_unfold_v_crypto_frames(c, k);
             unfold::lemma_unfold_v_crypto_frames(o, k);
             unfold::lemma_unfold_v_crx_spec(c, k);
             unfold::lemma_unfold_v_crx_spec(o, k);
-        }
-        assert forall|k: PacketKind| (#[trigger] c.v_recv(k)).received_pns() == o.v_recv(k).received_pns() by {
-            unfold::lemma_unfold_v_recv(c, k);
-            unfold::lemma_unfold_v_recv(o, k);
         }
     }
 }
@@ -104,6 +109,9 @@ pub proof fn lemma_link_tls(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall)
     lemma_acts_push(o.tls.cfg, o.tls.tp, o.log, e);
     lemma_got_push(o.log, e);
     reveal(taken_same);
+    assert(odcid_of(n.log) == odcid_of(o.log)) by {
+        reveal(acts_ok);
+    }
 }
 
 /// The bytes read at `l` for TLS are the next of the client's, as the packets taken carried them.
@@ -112,7 +120,6 @@ pub proof fn lemma_fed_next(v: SpecQuicServer, l: Level, data: Seq<u8>, m: int)
         link_ok(v),
         v.h3s.conn.v_phase_spec() is Open,
         told_upto(v, l, data, m),
-        !(l is OneRtt),
     ensures
         next_ok(v.log, l, data),
 {

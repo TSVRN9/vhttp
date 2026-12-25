@@ -320,11 +320,13 @@ fn syms_x(v: &[u8], i: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r
     ensures
         r == syms(v@.subrange(0, e as int), i as int),
         0 <= old(bu).n() - final(bu).n() <= e - i,
+        final(bu).asked() <= old(bu).asked(),
 {
     let ghost h = v@.subrange(0, e as int);
     let mut k = i;
     while k < e
         invariant
+            bu.asked() <= old(bu).asked(),
             i <= k <= e <= v@.len(),
             h == v@.subrange(0, e as int),
             old(bu).n() >= e - i,
@@ -373,7 +375,11 @@ fn key_x(pre: Option<u8>, v: &[u8], s: usize, e: usize, Tracked(bu): Tracked<&mu
             None => Seq::<u8>::empty(),
         }) + lower(v@.subrange(s as int, e as int)),
         old(bu).n() - final(bu).n() == e - s,
+        final(bu).asked() == old(bu).asked() + (e - s) + 1,
 {
+    proof {
+        bu.ask((e - s + 1) as nat);
+    }
     let mut out: Vec<u8> = Vec::with_capacity(e - s + 1);
     if let Some(c) = pre {
         out.push(c);
@@ -388,6 +394,7 @@ fn key_x(pre: Option<u8>, v: &[u8], s: usize, e: usize, Tracked(bu): Tracked<&mu
     }
     while k < e
         invariant
+            bu.asked() == old(bu).asked() + (e - s) + 1,
             s <= k <= e <= v@.len(),
             old(bu).n() >= e - s,
             bu.n() == old(bu).n() - (k - s),
@@ -422,12 +429,17 @@ fn ip_key_x(v: &[u8], s: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> 
     ensures
         out@ == ip_key(v@.subrange(s as int, e as int)),
         old(bu).n() - final(bu).n() == e - s,
+        final(bu).asked() == old(bu).asked() + (e - s) + 1,
 {
+    proof {
+        bu.ask((e - s + 1) as nat);
+    }
     let mut out: Vec<u8> = Vec::with_capacity(e - s + 1);
     out.push(0);
     let mut k = s;
     while k < e
         invariant
+            bu.asked() == old(bu).asked() + (e - s) + 1,
             s <= k <= e <= v@.len(),
             old(bu).n() >= e - s,
             bu.n() == old(bu).n() - (k - s),
@@ -693,6 +705,7 @@ fn port_ok_x(s: &[u8], i: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
     ensures
         r == port_ok(s@, i as int),
         0 <= old(bu).n() - final(bu).n() <= s@.len() - i,
+        final(bu).asked() <= old(bu).asked(),
 {
     if i == s.len() {
         return true;
@@ -703,6 +716,7 @@ fn port_ok_x(s: &[u8], i: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
     let mut k = i + 1;
     while k < s.len()
         invariant
+            bu.asked() <= old(bu).asked(),
             i < k <= s@.len(),
             old(bu).n() >= s@.len() - i,
             bu.n() == old(bu).n() - (k - i - 1),
@@ -725,13 +739,18 @@ fn v6_key(g: &[u16; 8], Tracked(bu): Tracked<&mut Budget>) -> (r: Vec<u8>)
     ensures
         r@ == ip_key(spec_gbytes(gseq(*g, 8int))),
         old(bu).n() - final(bu).n() == 8,
+        final(bu).asked() == old(bu).asked() + 17,
 {
+    proof {
+        bu.ask(17);
+    }
     let mut out: Vec<u8> = Vec::with_capacity(17);
     out.push(0);
     let mut k: usize = 0;
     let ghost all = ip_key(spec_gbytes(gseq(*g, 8int)));
     while k < 8
         invariant
+            bu.asked() == old(bu).asked() + 17,
             k <= 8,
             old(bu).n() >= 8,
             bu.n() == old(bu).n() - k,
@@ -770,6 +789,7 @@ impl Names {
         ensures
             r == covers_dns(self@, lower(s@.subrange(0, e as int))),
             0 <= old(bu).n() - final(bu).n() <= 19 * e + 8,
+            final(bu).asked() <= old(bu).asked() + 2 * e + 2,
     {
         let ghost h = lower(s@.subrange(0, e as int));
         let k = key_x(None, s, 0, e, Tracked(bu));
@@ -798,6 +818,7 @@ impl Names {
         ensures
             r == covers(self@, a@),
             0 <= old(bu).n() - final(bu).n() <= C_COVERS,
+            final(bu).asked() <= old(bu).asked() + 2 * MAX_AUTHORITY + 2,
     {
         proof {
             reveal(covers);

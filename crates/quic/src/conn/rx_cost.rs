@@ -4,6 +4,8 @@
 //! them twice. Exact sums, so work added to one kind of frame shows at `Connection::on_datagram_b`.
 
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{lemma_sized, m_c_load, m_frags, sized};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::streams::{c_open, c_sframe};
 
@@ -197,11 +199,20 @@ impl Connection {
         }
     }
 
+    /// What the entries of those streams can ask for (`Streams::open_ask`).
+    pub open(super) spec fn open_ask(&self) -> nat {
+        match self.streams {
+            Some(s) => s.open_ask(),
+            None => 0,
+        }
+    }
+
     pub(super) proof fn lemma_conn_open_debt(&self)
         requires
             self.wf(),
         ensures
             self.open_debt() <= c_open(),
+            self.open_ask() <= (max_entries() + 1) * crate::streams::entry_node(),
     {
         reveal(parts::wf_streams);
         assert(self.wf_streams());
@@ -209,6 +220,74 @@ impl Connection {
             Streams::lemma_open_debt(&s);
         }
     }
+}
+
+/// A frame asks for at most `m_c_load()` for each unit of its load, the streams it opens apart. The dearest is a STREAM frame of
+/// one byte: two pages, the slots of its ring, its copy and six index nodes, 3,279 for a load of 2.
+pub(super) proof fn lemma_frame_ask(f: SpecFrame)
+    ensures
+        m_c_load() * frame_load(f) >= 5 * crate::ask::m_cid() + 320,
+        sized() ==> 6 * crate::avl::node_bytes::<()>() + crate::streams::feed_ask(f) <= m_c_load() * frame_load(f),
+        f matches SpecFrame::Crypto { data, .. } ==> m_frags(data.len()) <= m_c_load() * frame_load(f),
+        f matches SpecFrame::Ack(a) ==> (sized() ==> super::rec_ack::ack_ask(a.ranges.len()) <= m_c_load() * frame_load(f)),
+{
+    if sized() {
+        lemma_sized();
+        if let SpecFrame::Ack(a) = f {
+            let z = super::rec_ack::range_ask();
+            assert((a.ranges.len() + 2) * z <= (a.ranges.len() + 2) * 208) by (nonlinear_arith)
+                requires
+                    z <= 208,
+            ;
+        }
+    }
+}
+
+/// What the first `i` frames of `fs` may ask for. Opaque, for the walks' rlimit.
+#[verifier::opaque]
+pub(super) open spec fn frames_ask(fs: Seq<SpecFrame>, i: int) -> nat {
+    m_c_load() * frames_load(fs.take(i))
+}
+
+/// Nothing at the start, the next frame's share at each step, and no more than the whole at any of them.
+pub(super) proof fn lemma_frames_ask(fs: Seq<SpecFrame>, i: int)
+    requires
+        0 <= i <= fs.len(),
+    ensures
+        frames_ask(fs, 0) == 0,
+        frames_ask(fs, i) <= m_c_load() * frames_load(fs),
+        i < fs.len() ==> frames_ask(fs, i + 1) == frames_ask(fs, i) + m_c_load() * frame_load(fs[i]),
+        i < fs.len() ==> frames_ask(fs, i + 1) <= m_c_load() * frames_load(fs),
+{
+    reveal(frames_ask);
+    crate::crypto_count::lemma_frames_load_take(fs, i);
+    if i < fs.len() {
+        crate::crypto_count::lemma_frames_load_take(fs, i + 1);
+    }
+    assert(fs.take(0) =~= Seq::<SpecFrame>::empty());
+}
+
+/// What the first `i` packets of `ps` may ask for. Opaque, for the walk's rlimit.
+#[verifier::opaque]
+pub(super) open spec fn plains_ask(ps: Seq<SpecPlain>, i: int) -> nat {
+    m_c_load() * crate::crypto_count::plains_load(ps.take(i))
+}
+
+pub(super) proof fn lemma_plains_ask(ps: Seq<SpecPlain>, i: int)
+    requires
+        0 <= i <= ps.len(),
+    ensures
+        plains_ask(ps, 0) == 0,
+        plains_ask(ps, i) <= m_c_load() * crate::crypto_count::plains_load(ps),
+        i < ps.len() ==> plains_ask(ps, i + 1) == plains_ask(ps, i) + m_c_load() * crate::crypto_count::plain_load(ps[i]),
+        i < ps.len() ==> plains_ask(ps, i + 1) <= m_c_load() * crate::crypto_count::plains_load(ps),
+{
+    reveal(plains_ask);
+    crate::crypto_count::lemma_plains_load_take(ps, i);
+    if i < ps.len() {
+        crate::crypto_count::lemma_plains_load_take(ps, i + 1);
+    }
+    assert(ps.take(0) =~= Seq::<SpecPlain>::empty());
 }
 
 } // verus!

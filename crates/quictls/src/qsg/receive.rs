@@ -661,7 +661,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(final(self).kp),
             refed(old(self).view(), final(self).view(), d@, path, now, r.refeed@),
             old(b).n() - final(b).n() <= k_rx(d@.len() as nat),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat),
     {
         let ghost v0 = self.view();
         proof {
@@ -730,7 +730,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_core_ok(final(self).view()),
             ended_ok(old(self).view()) ==> ended_ok(final(self).view()),
             old(b).n() - final(b).n() <= k_rx(d@.len() as nat),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat),
     {
         let ghost v0 = self.view();
         proof {
@@ -772,7 +772,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 refeed_post(old(self).view(), final(self).view(), d@, path, now, qs_rand(*r), max as nat, s2b),
             kp_ok(final(self).view()),
             old(b).n() - final(b).n() <= x_refeed(d@.len() as nat, max as nat),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat) + m_feed(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat) + m_feed(),
     {
         let ghost v0 = self.view();
         proof {
@@ -820,7 +820,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_loads_ok(final(self).view().h3s.conn),
             ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + d@.len(),
             old(b).n() - final(b).n() <= k_rx(d@.len() as nat),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat),
     {
         let ghost v0 = self.view();
         proof {
@@ -883,7 +883,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             refeed_maybe(old(self).view(), final(self).view(), d@, path, now, qs_rand(*r), was, res.0, res.1@),
             kp_ok(final(self).view()),
             old(b).n() - final(b).n() <= k_h3s() + x_refeed(d@.len() as nat, max as nat),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat) + m_feed(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat) + m_feed(),
     {
         proof {
             self.s.lemma_wf();
@@ -933,7 +933,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(final(self).view().h3s.conn),
             v_loads_ok(final(self).view().h3s.conn),
             old(b).n() - final(b).n() <= k_rx(d@.len() as nat) + x_tls_step(feed_max(d@)),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat) + 2 * m_feed() + m_h3s_close(0),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat) + 2 * m_feed() + m_h3s_close(0),
     {
         self.rx_pipe(d, path, now, r, Tracked(b));
         let max = if d.len() <= MAX_FEED {
@@ -966,7 +966,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             rx_post(old(self).view(), final(self).view(), d@, path, now, qs_rand(*r), res@.0, res@.1, res@.2),
             old(b).n() - final(b).n() <= x_rx(d@.len() as nat, feed_max(d@)),
-            sized() ==> final(b).asked() <= old(b).asked() + 2 * m_h3s_receive(d@.len() as nat) + 3 * m_feed() + m_h3s_close(0),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + 2 * m_h3s_receive(d@.len() as nat) + 3 * m_feed() + m_h3s_close(0),
     {
         let ghost v0 = self.view();
         proof {
@@ -1067,7 +1067,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qs_events(final(self).view()) <= qs_events(old(self).view()) + 2 * d@.len(),
             rx_kept(old(self).view(), final(self).view(), d@, path, now, qs_rand(*r), res@.0, res@.1, res@.2),
             old(b).n() - final(b).n() <= x_rx(d@.len() as nat, feed_max(d@)) + x_aead() + x_stash(d@.len() as nat),
-            sized() ==> final(b).asked() <= old(b).asked() + 2 * m_h3s_receive(d@.len() as nat) + 3 * m_feed() + 2 * m_h3s_close(0) + d@.len(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + 2 * m_h3s_receive(d@.len() as nat) + 3 * m_feed() + 2 * m_h3s_close(0) + d@.len(),
     {
         let ghost v0 = self.view();
         let Ghost(mid) = self.receive_tls(d, path, now, r, Tracked(b));
@@ -1103,7 +1103,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ev.cap() <= qs_ev_cap(),
             receive_step(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), ev@),
             old(b).n() - final(b).n() <= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
-            sized() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len() as nat),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len() as nat),
     {
         let ghost v0 = self.view();
         proof {

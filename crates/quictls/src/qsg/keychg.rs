@@ -233,7 +233,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().h3s.conn.v_phase_spec() is Open ==> final(self).view().h3s.conn.v_phase_spec() is Closing
                 && final(self).view().h3s.conn.v_close_spec() == Some((false, code, Seq::<u8>::empty())),
             old(b).n() - final(b).n() <= k_bytes(0),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
     {
         let ghost v0 = self.view();
         self.shut(code, now, Tracked(b));
@@ -306,7 +306,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().h3s.conn.v_phase_spec() is Open && allowed_qs_key_changes_err(old(self).view(), tls_events(ev@))
                 ==> !ok,
             old(b).n() - final(b).n() <= 2 * k_h3s() + k_bytes(0),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
     {
         let ghost v0 = self.view();
         let (to_hs, done) = key_events(ev);

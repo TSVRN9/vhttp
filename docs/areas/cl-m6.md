@@ -22,23 +22,18 @@ Every fn of tls that takes a `Budget` says how many bytes it asks for (47 fns). 
 
 The cap is now 1 MiB + 4 n (`m_tls_on_crypto`), which pays for quictls's raises below.
 
-## quictls: every clause stated
+## quictls: every fn has a clause, and `QuicServerG::capped()` is real
 
-`QuicServerApi`'s caps are the `m_*` of `quictls::api_spec::mem_ask`; the getters, `next_request` and `drop_empty` ask for nothing.
-Every fn below it says its bytes too: a constant (`A_INITIAL`, `MAX_DATAGRAM`), or the sum of what it calls.
+`QuicServerApi`'s clauses are M7's, under `Self::capped()`. The glue now says `capped() = sized() && S::capped()`, where `S` is quic's
+`H3sKpApi`, whose calls M5 proved. The getters, `next_request` and `drop_empty` ask for nothing. Every fn below the trait says its
+bytes too: a constant (`A_INITIAL`, `MAX_DATAGRAM`), or the sum of what it calls.
 
-- **Raised**: `m_feed` now adds up what it calls (the transport parameters' parser was missing); `m_transmit` 49,152 to
-  57,344 (three packets protected, and the close past the AEAD's limits); `m_small` 16,384 to 32,768 (`retire` is two small calls).
-  `TURN_MEM` goes from 785,512,571 to 789,882,907 = 753 MiB, under its 1 GiB.
+- **Caps**: `m_feed` now adds up what it calls (the transport parameters' parser was missing), and falls from 8,388,608 to 6,671,336 with
+  `m_tls_on_crypto`. `m_transmit`'s own part goes from 16,384 to 24,576 (three packets sealed, and the close past the AEAD's limits), and
+  `m_small` from 16,384 to 32,768 (`retire` is two small calls). `TURN_MEM` falls from 937 MiB to 913 MiB.
 - `sized()` is open: every fn here passes on clauses of quic and of tls.
-- `initial_dcid` and `initial_keys_w` take no `Budget`. Their callers report `d` and 206 bytes, and crates/quictls/tests/ask.rs counts
-  them (row mem-crypto-table). Every later key is derived on the stack and asks for nothing.
-- `pump_crypto` was near its cap for a reason that was not bytes: choosing the level and feeding it in one body. `pump_next` now
-  chooses, and `pump_crypto` costs half of what it did.
-
-## quic: clauses stated here, proved elsewhere
-
-- `H3ServerApi` and `H3sKpApi` have a byte clause on every method, as quictls is proved over them. **`H3ServerG` does not prove them
-  yet**: that is brief M5's. Until its commits are merged, quic does not verify whole.
-- `m_h3s_protect(k)` is new: 4,096 for each packet protected.
-- `transmit` returns a datagram of at most 3 packets (proved), so `m_h3s_protect(3)` bounds it.
+- `initial_keys_w` takes no `Budget`. Its caller reports 206 bytes, and crates/quictls/tests/ask.rs counts them (row mem-crypto-table).
+  Every later key is derived on the stack and asks for nothing.
+- A datagram polled holds at most 3 packets (proved, up to `H3ServerApi::transmit`), so `m_seal(3, ..)` bounds its sealing.
+- `pump_crypto` went over the rlimit with the clause, and no `hide` made it steady. `pump_next` now chooses the level and
+  `pump_crypto` only feeds it, at half of its old cost.

@@ -1,6 +1,8 @@
 //! Transmit: committing a built packet or datagram to the connection state.
 
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{lemma_sized, m_frames, m_record, measure, sized};
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use super::tx_record::elic;
 #[cfg(verus_keep_ghost)]
@@ -455,7 +457,7 @@ impl Connection {
         &&& p.dcid == self.space_dcid(p.kind)
         &&& p.kind is OneRtt ==> p.spin == self.spin
         &&& self.complete ==> p.kind is OneRtt
-        &&& no_path_frames(p.frames)
+        &&& phase_frames(self.phase_spec() is Open, p.frames)
         &&& forall|j: int|
             0 <= j < p.frames.len() ==> (#[trigger] p.frames[j] matches SpecFrame::Ack(a) ==> forall|pn: u64|
                 #[trigger] ack_contains(a, pn) ==> self.recv(p.kind).seen().contains(pn))
@@ -649,7 +651,7 @@ impl Connection {
             p.kind is OneRtt ==> p.spin == c.spin,
             out_packet_wf(p, c.sent(p.kind).largest_acked_spec()),
             ack_ok(p.frames, c.recv(p.kind)),
-            no_path_frames(p.frames),
+            phase_frames(c.phase_spec() is Open, p.frames),
             crypto_of(p.frames, p.kind, c.tls_out@),
             frames_retire(p.frames, c.peer_cids),
             told_same(self.peer_cids, c.peer_cids),
@@ -861,6 +863,20 @@ impl Connection {
         }
     }
 
+    /// Nor does a datagram built by an open connection carry a CONNECTION_CLOSE.
+    pub(super) proof fn lemma_built_no_close(&self, o: Connection, d: SpecOutDatagram)
+        requires
+            self.built_ok(o, d.packets),
+            o.phase_spec() is Open,
+        ensures
+            no_close(d),
+    {
+        assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies !(#[trigger] d.packets[i].frames[j]
+            is ConnectionClose) by {
+            assert(o.packet_built(d.packets[i]));
+        }
+    }
+
     pub(super) proof fn lemma_built_sent(&self, c: Connection, o: Connection, d: SpecOutDatagram)
         requires
             c.built_ok(o, d.packets),
@@ -884,6 +900,9 @@ impl Connection {
     {
         self.lemma_built_rules(c, o, d);
         c.lemma_built_crypto(o, d);
+        if o.phase_spec() is Open {
+            c.lemma_built_no_close(o, d);
+        }
         assert forall|i: int| 0 <= i < d.packets.len() implies out_packet_wf(
             #[trigger] d.packets[i],
             self.sent(d.packets[i].kind).largest_acked_spec(),
@@ -1213,6 +1232,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
             <= crate::api::recovery::send_room_spec(old(rs).view(), q),
         old(bud).n() >= c_tx_com(),
     ensures
+        sized() ==> final(bud).asked() <= old(bud).asked() + m_record(),
         final(rs).wf(),
         crate::api_spec::ld_run::ld_dry(old(rs).ld(), final(rs).ld()),
         forall|j: PacketKind| sp(j) != sp(k) ==> #[trigger] numbered(final(rs).ld().steps, j) == numbered(old(rs).ld().steps, j),
@@ -1245,6 +1265,11 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         old(bud).n() - final(bud).n() <= c_tx_com(),
 {
     proof {
+        if sized() {
+            lemma_sized();
+        }
+    }
+    proof {
         crate::rec_frames::lemma_frames_fit(p@.frames);
         crate::rec_frames::lemma_descs_len(p@.frames);
         crate::api::cost::lemma_rec_cost_values();
@@ -1255,12 +1280,23 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
             assert(p@.frames[i] == p.frames@[i]@);
         }
     }
+    proof { Budget::ask(bud, measure()); }
     let size = packet_len(p);
     let c = rs.clock_val();
     let t = if now > c { now } else { c };
     let epoch = rs.epoch_core(q);
     let (owed, _) = rs.probe_state_core(k, 0);
     let frames = crate::rec_frames::record_frames_b(p.frames.as_slice(), Tracked(bud));
+    proof {
+        if sized() {
+            let z = byteq::capvec::slot_bytes::<crate::sent::RecFrame>();
+            assert(frames@.len() * z <= 16 * 32) by (nonlinear_arith)
+                requires
+                    frames@.len() <= 16,
+                    z <= 32,
+            ;
+        }
+    }
     let rec = SentRecord {
         pn: p.pn,
         time: t,
@@ -1358,6 +1394,7 @@ impl Connection {
             old(self).unrec_fits(p@, q, pd),
             old(bud).n() >= c_tx_com(),
         ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_record(),
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -1634,6 +1671,7 @@ impl Connection {
             // Ruling P6F3-R1: room for an eliciting Initial's Length padding (at most 114 bytes).
             k is Initial && can_pad ==> room + old(self).header_bytes_spec(k) + 1 + AEAD_TAG_LEN + 3 >= 114,
         ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_frames(k) + 0x2A00,
             r matches Some((p, _, _)) ==> p@.kind == k,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -1687,6 +1725,7 @@ impl Connection {
                 return None;
             },
         };
+        proof { Budget::ask(bud, measure()); }
         Connection::pad_initial(&mut p, k, eliciting, Ghost(s0), Ghost(room as nat));
         proof {
             self.lemma_tx_kept_timers(s0, now);

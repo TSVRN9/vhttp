@@ -1,5 +1,5 @@
 //! What one call of `ConnApi` (`m_c_*`) and of `H3ServerApi` (`m_h3s_*`) may ask of the allocator, in bytes (row
-//! mem-turn-peak; docs/areas/cl-mem0.md). The clauses and `sized()` are those of `h3::api_spec::mem_ask`.
+//! mem-turn-peak; the area doc of M0). The clauses and `sized()` are those of `h3::api_spec::mem_ask`.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -22,6 +22,7 @@ pub closed spec fn sized() -> bool {
     &&& slot_bytes::<(u64, CapVec<u8>)>() <= 40
     &&& slot_bytes::<CapVec<u8>>() <= 32
     &&& slot_bytes::<(u64, u64)>() <= 16
+    &&& slot_bytes::<[u8; 16]>() <= 16
     &&& node_bytes::<CapVec<u8>>() <= 64
     &&& node_bytes::<u64>() <= 40
     &&& node_bytes::<()>() <= 32
@@ -30,6 +31,8 @@ pub closed spec fn sized() -> bool {
     &&& slot_bytes::<crate::recovery::state::Batch>() <= 24
     &&& node_bytes::<crate::sent::SentRecord>() <= 104
     &&& crate::route::table::nodes_sized()
+    &&& slot_bytes::<crate::h3s_glue::PEntry>() <= 48
+    &&& node_bytes::<Box<h3::head::SecRequest>>() <= 40
 }
 
 pub proof fn lemma_sized()
@@ -45,6 +48,7 @@ pub proof fn lemma_sized()
         slot_bytes::<(u64, CapVec<u8>)>() <= 40,
         slot_bytes::<CapVec<u8>>() <= 32,
         slot_bytes::<(u64, u64)>() <= 16,
+        slot_bytes::<[u8; 16]>() <= 16,
         node_bytes::<CapVec<u8>>() <= 64,
         node_bytes::<u64>() <= 40,
         node_bytes::<()>() <= 32,
@@ -53,6 +57,8 @@ pub proof fn lemma_sized()
         slot_bytes::<crate::recovery::state::Batch>() <= 24,
         node_bytes::<crate::sent::SentRecord>() <= 104,
         crate::route::table::nodes_sized(),
+        slot_bytes::<crate::h3s_glue::PEntry>() <= 48,
+        node_bytes::<Box<h3::head::SecRequest>>() <= 40,
         slot_bytes::<u8>() == 1,
         slot_bytes::<u64>() == 8,
 {
@@ -69,12 +75,210 @@ pub open spec fn ctl_scratch() -> nat {
     64
 }
 
+// ---- a datagram sent: at most `MAX_DATAGRAM` = 1200 bytes, 3 packets, 16 frames in each ----
+
+/// Packets, or one, serialized to learn their length, each in a buffer grown by doubling from 8 bytes: under 4 for a byte and
+/// 24 for a packet, 1200 bytes in all.
+pub open spec fn measure() -> nat {
+    0x1400
+}
+
+/// `try_place`: a frame of at most 54 bytes (NEW_CONNECTION_ID) measured, 8 + 16 + 32 + 64, and pushed.
+pub open spec fn place() -> nat {
+    128 + frame_push()
+}
+
+/// `ping_start`: an ACK of at most `MAX_ACK_RANGES` = 32 ranges, so 529 bytes, measured in 8 + .. + 1024 and pushed, and a PING.
+pub open spec fn start() -> nat {
+    32 * slot_bytes::<(u64, u64)>() + 2048 + frame_push() + place()
+}
+
+/// The list of a datagram's packets: 4 slots at its first push, and no more for 3 packets.
+pub open spec fn packet_list() -> nat {
+    512
+}
+
+/// What `frames_b` asks for the frames of a packet of space `k`: `start`, then the control and stream frames of 1-RTT, or CRYPTO.
+pub open spec fn m_frames(k: crate::payload::PacketKind) -> nat {
+    if k is OneRtt {
+        20_000
+    } else {
+        5_100
+    }
+}
+
+/// A packet built and put in its datagram, the datagram so far measured.
+pub open spec fn m_packet(k: crate::payload::PacketKind) -> nat {
+    m_frames(k) + 0x4000
+}
+
+/// A record of a packet sent: measured, a node, and a descriptor for each frame.
+pub open spec fn m_record() -> nat {
+    0x1800
+}
+
+/// A PATH_CHALLENGE or PATH_RESPONSE datagram: 5 frames, the ID, the packet's list; measured to pad it; recorded; measured.
+pub open spec fn m_path() -> nat {
+    0x4800
+}
+
+/// A CONNECTION_CLOSE datagram: the reason of at most 64 bytes three times, the spaces, at most 2 packets of a frame, each
+/// measured, their list, and the datagram measured twice.
+pub open spec fn m_closing() -> nat {
+    0x6000
+}
+
+/// h3's clauses hold under quic's `sized()`.
+pub proof fn lemma_asks()
+    ensures
+        sized() ==> h3::api_spec::mem_ask::sized(),
+{
+}
+
+/// A list of `c` application events.
+pub proof fn lemma_app_list(c: nat)
+    ensures
+        sized() ==> c * slot_bytes::<crate::h3s_event::AppEvent>() <= 296 * c,
+{
+    if sized() {
+        let s = slot_bytes::<crate::h3s_event::AppEvent>();
+        assert(c * s <= 296 * c) by (nonlinear_arith)
+            requires
+                s <= 296,
+        ;
+    }
+}
+
+/// One step more of a loop whose step asks for `m`, and a loop of at most `n` steps.
+pub proof fn lemma_asks_step(k: nat, m: nat, n: nat)
+    ensures
+        (k + 1) * m == k * m + m,
+        k <= n ==> k * m <= n * m,
+{
+    assert((k + 1) * m == k * m + m) by (nonlinear_arith);
+    if k <= n {
+        assert(k * m <= n * m) by (nonlinear_arith)
+            requires
+                k <= n,
+        ;
+    }
+}
+
+/// The box of a request head held for the application (`size_of::<SecRequest>()`, checked by rustc below).
+pub const HELD_BOX: usize = 512;
+
 // ---- opening a datagram ----
+
+/// The list of the frames of a payload of `n` bytes, 88 a slot: one slot for each byte, and above `FEW_FRAMES` = 16 also the
+/// first list of 16 and the one its frames pass through (`payload::more_room`).
+pub open spec fn m_frame_list(n: nat) -> nat {
+    if n <= 16 {
+        88 * n
+    } else {
+        88 * (n + 32)
+    }
+}
+
+/// The buffers of the frames themselves, `n` the bytes they were read from: an ACK range takes 2 bytes at least and asks for
+/// 16; data, a connection ID and a reason are copied.
+pub open spec fn m_frame_bufs(n: nat) -> nat {
+    8 * n
+}
+
+/// `parse_payload` on `n` bytes.
+pub open spec fn m_payload(n: nat) -> nat {
+    m_frame_list(n) + m_frame_bufs(n)
+}
+
+/// `open_ct` on a packet of `n` bytes (its signature is pinned by ct-check, so the caller asks): the copy header protection is
+/// removed from (`hp::remove_hp`), and in `crypto::gcm_sel` the shifted ciphertext, its decryption and the plaintext kept.
+pub open spec fn m_open_ct(n: nat) -> nat {
+    4 * n
+}
+
+/// `open_sel_ct`: `select_ct`'s own copy too.
+pub open spec fn m_open_sel(n: nat) -> nat {
+    5 * n
+}
+
+/// One packet of `n` bytes opened after its header. With the header's fields it is within `240 * n`, since a packet that is
+/// opened has 21 bytes.
+pub open spec fn m_open_pkt(n: nat) -> nat {
+    m_open_sel(n) + m_payload(n)
+}
 
 /// Opening a datagram of `d` bytes: the copies of its bytes, one packet slot for 21 bytes, one frame slot for a byte (twice
 /// while the list is short), and the keys of an update. 173 for a byte by the code.
 pub open spec fn m_open(d: nat) -> nat {
     0x4000 + 0x100 * d
+}
+
+/// A datagram's packet list of `c` slots.
+pub proof fn lemma_packet_slots(c: nat)
+    ensures
+        sized() ==> c * slot_bytes::<crate::datagram::PlainPacket>() <= 112 * c,
+{
+    if sized() {
+        assert(c * slot_bytes::<crate::datagram::PlainPacket>() <= 112 * c) by (nonlinear_arith)
+            requires
+                slot_bytes::<crate::datagram::PlainPacket>() <= 112,
+        ;
+    }
+}
+
+// ---- the route table and the admission ----
+
+/// The Version Negotiation packet of `RouteApi::lookup`, 11 bytes and its two IDs, and the copies of the IDs, each of at most
+/// 255; a lookup with another result asks for nothing.
+pub open spec fn m_vn() -> nat {
+    0x1000
+}
+
+/// `AdmissionApi::decide`: the token's copy of the original DCID and the MAC's input.
+pub open spec fn m_decide() -> nat {
+    0x1000
+}
+
+/// `AdmissionApi::retry`: the MAC's input, the pseudo-packet and its tag; the packet's own buffer is the caller's.
+pub open spec fn m_retry() -> nat {
+    0x4000
+}
+
+// ---- what arrives out of order, and the seal ----
+
+/// `Frags::insert` of `n` bytes: the list of the runs it merges (40 a run, at most (n + 9) / 2 of them), the bytes written anew
+/// (at most 4 * 128 more than `n`), and a slot and a node for each chunk of 256.
+pub open spec fn m_frags(n: nat) -> nat {
+    22 * n + 0x500
+}
+
+/// A list of `c` runs.
+pub proof fn lemma_run_slots(c: nat)
+    ensures
+        sized() ==> c * slot_bytes::<(u64, CapVec<u8>)>() <= 40 * c,
+{
+    if sized() {
+        assert(c * slot_bytes::<(u64, CapVec<u8>)>() <= 40 * c) by (nonlinear_arith)
+            requires
+                slot_bytes::<(u64, CapVec<u8>)>() <= 40,
+        ;
+    }
+}
+
+/// `seal_ct` on a packet of `t` bytes (pinned by ct-check, so the caller asks): the packet in the clear, and in
+/// `crypto::gcm_sel` the shifted plaintext, its encryption and the packet sealed.
+pub open spec fn m_seal_ct(t: nat) -> nat {
+    4 * t
+}
+
+/// One packet of `t` bytes sealed: the buffers of its frames (`MAX_DATAGRAM` = 1200) and of its header (64) too.
+pub open spec fn m_seal_pkt(t: nat) -> nat {
+    1264 + m_seal_ct(t)
+}
+
+/// A datagram of `d` bytes in `c` packets sealed.
+pub open spec fn m_seal(c: nat, d: nat) -> nat {
+    1264 * c + 4 * d
 }
 
 // ---- ConnApi ----
@@ -90,9 +294,10 @@ pub open spec fn m_c_records() -> nat {
     0x80_0000
 }
 
-/// `accept` on a first packet of load `l`.
-pub open spec fn m_c_accept(l: nat) -> nat {
-    0x8_0000 + m_c_load() * l
+/// `accept` on a first datagram of `d` bytes: the connection made. It processes nothing (`ConnApi::accept`): the datagram goes to
+/// `on_datagram`, which `m_h3s_accept` counts too.
+pub open spec fn m_c_accept(d: nat) -> nat {
+    0x8_0000 + 4 * d
 }
 
 /// `on_datagram` on packets of load `l`: the streams they open, the records they acknowledge, and `m_c_load` for each unit.
@@ -100,14 +305,28 @@ pub open spec fn m_c_datagram(l: nat) -> nat {
     0x4_0000 + m_c_records() + m_c_load() * l
 }
 
-/// `on_timeout`.
+/// `on_timeout`: six nodes of records marked lost, an ACK's list, two connection IDs.
 pub open spec fn m_c_timeout() -> nat {
-    0x4_0000 + m_c_records()
+    0x800
 }
 
-/// `poll_transmit`: one datagram of at most `MAX_DATAGRAM` bytes.
+/// The packets of a datagram of `d` bytes have a load of at most `d`.
+pub proof fn lemma_load_le(l: nat, d: nat)
+    requires
+        l <= d,
+    ensures
+        m_c_datagram(l) <= m_c_datagram(d),
+{
+    assert(m_c_load() * l <= m_c_load() * d) by (nonlinear_arith)
+        requires
+            l <= d,
+    ;
+}
+
+/// `poll_transmit`: room made in the records, 15,360 (three records' handlers), a path datagram, and one of at most three
+/// packets, 108,544: each packet's payload is serialized up to five times to learn its length.
 pub open spec fn m_c_transmit() -> nat {
-    0x8000
+    0x2_4000
 }
 
 /// `crypto_read` of at most `n` bytes.
@@ -115,9 +334,15 @@ pub open spec fn m_c_crypto_read(n: nat) -> nat {
     0x2000 + 4 * n
 }
 
-/// `crypto_write` and `stream_write` of `n` bytes: pages of 256 and their vector.
+/// `stream_write` of `n` bytes: a stream's first write makes its queue, pages for `STREAM_SEND_CAP` = 16,384 bytes and their
+/// vector, under twice that; and the entry with its index nodes.
 pub open spec fn m_c_write(n: nat) -> nat {
-    0x2000 + 4 * n
+    0xA000 + 4 * n
+}
+
+/// `crypto_write` of `n` bytes: the same with `CRYPTO_SEND_CAP` = 67,584.
+pub open spec fn m_c_crypto_write(n: nat) -> nat {
+    0x2_4000 + 4 * n
 }
 
 /// `on_peer_params`.
@@ -135,9 +360,9 @@ pub open spec fn m_c_close(n: nat) -> nat {
     0x2000 + 2 * n
 }
 
-/// `poll_stream_events`: two lists of at most `EV_CAP` = 336 events of 40.
+/// `poll_stream_events`: three lists of at most `EV_CAP` = 336 events of 40, and six index nodes of 32 for each event.
 pub open spec fn m_c_events() -> nat {
-    0x1_0000
+    0x1_A000
 }
 
 /// `poll_cid_updates`.
@@ -145,9 +370,9 @@ pub open spec fn m_c_cids() -> nat {
     0x1000
 }
 
-/// `backlog_step`: at most `B_PUMP` = 4096 bytes delivered, or one step of a discard.
+/// `backlog_step`: at most `B_PUMP` = 4096 bytes delivered, one record's 16 frames handled, and index nodes.
 pub open spec fn m_c_backlog() -> nat {
-    0x10_0000
+    0x4000
 }
 
 /// `stream_reset`, `stream_release`, `stream_stop_sending`, `crypto_drop`, `on_reset_candidate`, `retire`.
@@ -157,7 +382,7 @@ pub open spec fn m_c_small() -> nat {
 
 // ---- RouteApi ----
 
-/// `lookup` and `apply`: a Version Negotiation answer (`m_vn`), or seven nodes of 64.
+/// `apply`: seven nodes of 64.
 pub open spec fn m_route_op() -> nat {
     0x800
 }
@@ -174,9 +399,30 @@ pub open spec fn m_h3s_flush() -> nat {
     104 * (m_c_write(0) + 4 * m_c_small()) + 4 * 0x10_0000 + 0x1000
 }
 
-/// One of the held stream events fed to h3 and its outputs applied (at most `MAX_OUTS` = 6 calls, a held head), its data apart.
+/// One of h3's outputs applied: a close at most.
+pub open spec fn m_h3s_out() -> nat {
+    m_c_close(0)
+}
+
+/// One call's outputs applied, at most `MAX_OUTS` = 6.
+pub open spec fn m_h3s_outs() -> nat {
+    6 * m_h3s_out()
+}
+
+/// One held stream event of load `l` (a byte of its data, and 1) fed to h3 and its outputs applied.
+pub open spec fn m_h3s_fed(l: nat) -> nat {
+    m_h3_data(l) + m_h3s_outs()
+}
+
+/// One of the held stream events fed to h3, its outputs applied (at most `MAX_OUTS` = 6) and its stream released, 16 for a byte of
+/// its data apart.
 pub open spec fn m_h3s_event() -> nat {
-    m_h3_data(0) + 7 * m_c_small() + 0x800
+    m_h3_data(0) + m_h3s_outs() + m_c_small()
+}
+
+/// `poll_feed`: the events polled, at most 336 with 1 MiB of data, their application events, and each fed.
+pub open spec fn m_h3s_feed() -> nat {
+    m_c_events() + 7 * 336 * 296 + 336 * m_h3s_event() + 17 * 0x10_0000
 }
 
 /// `pump`: h3 started; the events polled, at most 336 with 1 MiB of data (`EV_DATA_CAP`); a list of 7 * 336 `AppEvent`s of 296;
@@ -185,14 +431,15 @@ pub open spec fn m_h3s_pump() -> nat {
     m_h3_start() + 4 * m_c_write(0) + m_c_events() + 7 * 336 * 296 + 336 * m_h3s_event() + 20 * 0x10_0000 + m_c_close(0) + m_h3s_flush()
 }
 
-/// `accept` on a first datagram of `d` bytes.
+/// `accept` on a first datagram of `d` bytes: opened, its header's IDs copied, the connection made
+/// and the datagram processed, h3 and its queue made.
 pub open spec fn m_h3s_accept(d: nat) -> nat {
-    m_open(d) + m_c_accept(d) + m_h3_new() + 0x4000
+    m_open(d) + d + m_c_accept(d) + m_c_datagram(d) + m_h3_new() + 0x4000
 }
 
-/// `receive`, `refeed`, `receive_kp`, `refeed_kp` on `d` bytes: opened and processed, no pump.
+/// `receive`, `refeed`, `receive_kp`, `refeed_kp` on `d` bytes: a refeed's header, opened, processed, a reset tail; no pump.
 pub open spec fn m_h3s_receive(d: nat) -> nat {
-    m_open(d) + m_c_datagram(d)
+    d + m_open(d) + m_c_datagram(d) + m_c_small()
 }
 
 /// `on_datagram` on packets of load `l`: processed, then a pump.
@@ -208,12 +455,6 @@ pub open spec fn m_h3s_timeout() -> nat {
 /// `transmit`.
 pub open spec fn m_h3s_transmit() -> nat {
     m_c_transmit()
-}
-
-/// `protect_kp` on a datagram of `k` packets, for each: the frames' buffer (1,200), the header's (64), and the packet twice, as
-/// built and as sealed.
-pub open spec fn m_h3s_protect(k: nat) -> nat {
-    0x1000 * k
 }
 
 /// `send_response`, `n` the bytes of its names, values and body.
@@ -238,7 +479,7 @@ pub open spec fn m_h3s_crypto_read(n: nat) -> nat {
 
 /// `crypto_write` of `n` bytes.
 pub open spec fn m_h3s_crypto_write(n: nat) -> nat {
-    m_c_write(n)
+    m_c_crypto_write(n)
 }
 
 /// `on_peer_params`.
@@ -275,15 +516,21 @@ pub open spec fn m_h3s_small() -> nat {
 
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::frame::Frame>>() <= 88);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::datagram::PlainPacket>>() <= 112);
+const _: () = assert!(crate::send_stream::STREAM_SEND_CAP == 16_384 && crate::send_stream::CRYPTO_SEND_CAP == 67_584);
+const _: () = assert!(4 * core::mem::size_of::<crate::datagram::OutPacket>() <= 512);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::recv_stream::StreamEvent>>() <= 40);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::route::CidUpdate>>() <= 32);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::h3s_event::AppEvent>>() <= 296);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<(u64, byteq::capvec::CapVec<u8>)>>() <= 40);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<byteq::capvec::CapVec<u8>>>() <= 32);
 const _: () = assert!(core::mem::size_of::<<(u64, u64) as byteq::capvec::Elem>::S>() <= 16);
+const _: () = assert!(core::mem::size_of::<<[u8; 16] as byteq::capvec::Elem>::S>() <= 16);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<byteq::capvec::CapVec<u8>>>() <= 64);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<u64>>() <= 40);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<crate::sent::SentRecord>>() <= 104);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<()>>() <= 32);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::sent::RecFrame>>() <= 32);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::recovery::state::Batch>>() <= 24);
+const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::h3s_glue::PEntry>>() <= 48);
+const _: () = assert!(core::mem::size_of::<byteq::avl::Node<Box<h3::head::SecRequest>>>() <= 40);
+const _: () = assert!(core::mem::size_of::<h3::head::SecRequest>() <= HELD_BOX);

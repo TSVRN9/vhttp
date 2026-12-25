@@ -966,7 +966,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
             final(self).view().h3s.conn == old(self).view().h3s.conn,
             old(b).n() - final(b).n() <= x_pump_drain(),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
     {
         reveal(drain_post);
         proof {
@@ -1012,7 +1012,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ended_ok(final(self).view()),
             qsg_keys_ok(final(self).view()),
             old(b).n() - final(b).n() <= x_pump_step(),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_backlog(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_backlog(),
     {
         let ghost v0 = self.view();
         proof {
@@ -1168,7 +1168,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             h3_load_ok(final(self).view().h3s.h3),
             ev_load(final(self).view().h3s.conn) == ev_load(old(self).view().h3s.conn),
             old(b).n() - final(b).n() <= x_pump_crypto(),
-            sized() ==> final(b).asked() <= old(b).asked() + m_feed(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_feed(),
     {
         let ghost v0 = self.view();
         match self.pump_next(was, Tracked(b)) {
@@ -1230,7 +1230,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_pre(final(self).view()),
             ev_load(final(self).view().h3s.conn) <= ev_load(v0.h3s.conn) + MAX_UDP_PAYLOAD,
             old(b).n() - final(b).n() <= x_refeed(MAX_UDP_PAYLOAD as nat, MAX_UDP_PAYLOAD as nat) + x_aead(),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(65_535) + m_feed() + m_h3s_close(0),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(65_535) + m_feed() + m_h3s_close(0),
     {
         let ghost v1 = self.view();
         proof {
@@ -1288,7 +1288,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_pre(final(self).view()),
             ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + MAX_UDP_PAYLOAD,
             old(b).n() - final(b).n() <= x_pump_refeed(),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(65_535) + m_feed() + m_h3s_close(0),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(65_535) + m_feed() + m_h3s_close(0),
     {
         let ghost v0 = self.view();
         proof {
@@ -1371,7 +1371,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_step(old(self).view(), final(self).view()),
             kp_pre(final(self).view()),
             old(b).n() - final(b).n() <= x_pump_drain() + x_pump_step() + x_pump_crypto(),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_small() + m_h3s_backlog() + m_feed(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_small() + m_h3s_backlog() + m_feed(),
     {
         let ghost v0 = self.view();
         let drained = self.pump_drain(Tracked(b));
@@ -1409,7 +1409,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             res.0.cap() <= qs_ev_cap(),
             pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
             old(b).n() - final(b).n() <= x_pump_run(qs_events(old(self).view())),
-            sized() ==> final(b).asked() <= old(b).asked() + m_pump(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_pump(),
     {
         let ghost v0 = self.view();
         proof {
@@ -1455,7 +1455,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             res.0.cap() <= qs_ev_cap(),
             pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
             old(b).n() - final(b).n() <= x_qs_pump(old(self).view(), old(self).mem_len()),
-            sized() ==> final(b).asked() <= old(b).asked() + m_pump(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_pump(),
     {
         // the contract is `pump_run`'s, word for word but for the charge
         proof {

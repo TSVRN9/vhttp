@@ -322,7 +322,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 && final(self).view().h3s.conn.v_close_spec() == Some((false, code, Seq::<u8>::empty())),
             !(final(self).view().h3s.conn.v_phase_spec() is Open),
             old(b).n() - final(b).n() <= k_bytes(0),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
     {
         let ghost v0 = self.view();
         proof {
@@ -400,7 +400,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 old(self).view().h3s.conn.v_tls_out()
             },
             old(b).n() - final(b).n() <= k_bytes(data@.len() as nat),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_write(data@.len() as nat),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_write(data@.len() as nat),
     {
         let ghost v0 = self.view();
         proof {
@@ -477,7 +477,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             old(self).view().h3s.conn.v_phase_spec() is Open && allowed_qs_tp_err(old(self).view().h3s.conn, tp) ==> !ok,
             old(b).n() - final(b).n() <= 2 * k_bytes(0),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_params() + m_h3s_close(0),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_params() + m_h3s_close(0),
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
@@ -779,7 +779,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             // No stop: `v_complete_close_ok`'s two refusals need another ALPN or missing parameters.
             final(self).view().h3s.conn.v_phase_spec() is Open,
             old(b).n() - final(b).n() <= k_bytes(2) + 2 * k_h3s(),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_complete(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_complete(),
     {
         let ghost v0 = self.view();
         proof {

@@ -414,6 +414,13 @@ pub proof fn lemma_read_told(v0: SpecQuicServer, w: SpecQuicServer, l: Level, ma
             assert(v_crypto_drained(o, k));
         }
     }
+    if out.len() > 0 && l is OneRtt {
+        assert(o.v_crypto_base_spec(k) == read_of(v0.log, l).len()) by {
+            reveal(super::rx::qsg_rx_ok);
+            reveal(qsg_known_ok);
+            reveal(ran_ok);
+        }
+    }
     lemma_told_read(v0, w, l, out);
 }
 
@@ -861,9 +868,7 @@ proof fn lemma_called_kp(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, data:
 {
     hide(spec_on_crypto);
     if kp_ok(v0) {
-        if !(l is OneRtt) {
-            lemma_fed_next(v0, l, data, answers(v0.log).len() as int);
-        }
+        lemma_fed_next(v0, l, data, answers(v0.log).len() as int);
     }
     lemma_kp_logged(v0, v1, called_entry(v0, l, data, rand));
 }
@@ -966,7 +971,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             r.wf(),
             r@.len() <= max,
             old(b).n() - final(b).n() <= x_feed_read(max as nat),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_read(max as nat),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_read(max as nat),
     {
         let ghost v0 = self.view();
         proof {
@@ -1046,7 +1051,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             res.1@.len() <= EV_CAP,
             final(self).tls.ready(tls_events(res.1@)),
             old(b).n() - final(b).n() <= x_tls_tp(data@.len() as nat),
-            sized() ==> final(b).asked() <= old(b).asked() + a_tls(data@.len() as nat),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + a_tls(data@.len() as nat),
     {
         hide(spec_on_crypto);
         let ghost v0 = self.view();
@@ -1107,7 +1112,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             !was ==> final(self).view().keys[2] is None,
             was ==> final(self).view().keys[2] == old(self).view().keys[2],
             old(b).n() - final(b).n() <= k_bytes(0),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
     {
         //= https://www.rfc-editor.org/rfc/rfc8446#section-6
         //# Servers and
@@ -1171,7 +1176,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             feed_tls_post(v0, final(self).view(), l, data, rt, was, false),
             old(b).n() - final(b).n() <= k_bytes(0),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
     {
         let ghost v1 = self.view();
         proof {
@@ -1227,7 +1232,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             // Every byte TLS sent is queued, in order (`batch_sent`).
             ok ==> batch_sent(final(self).view().h3s.conn, v0.h3s.conn, tls_events(ev@)),
             old(b).n() - final(b).n() <= x_apply(EV_CAP as nat, send_max(l)),
-            sized() ==> final(b).asked() <= old(b).asked() + a_apply(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + a_apply(),
     {
         let ghost v1 = self.view();
         proof {
@@ -1277,7 +1282,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 spec_on_crypto(old(self).view().tls.cfg, old(self).view().tls.tp, old(self).view().tls.hs, l, data@, r.tls@).1->Ok_0,
             ),
             old(b).n() - final(b).n() <= x_feed_tls(l, data@.len() as nat),
-            sized() ==> final(b).asked() <= old(b).asked() + a_tls(0x1_0000) + a_apply(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + a_tls(0x1_0000) + a_apply(),
     {
         let ghost v0 = self.view();
         let (tr, ev) = self.tls_call(l, data, r, Tracked(b));
@@ -1334,7 +1339,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             r.wf(),
             r@.len() <= max,
             old(b).n() - final(b).n() <= x_feed_read(max as nat) + 1,
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_read(max as nat),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_read(max as nat),
     {
         let ghost v0 = self.view();
         proof {
@@ -1404,7 +1409,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 res.1@.1),
             kp_step(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_feed(l, max as nat),
-            sized() ==> final(b).asked() <= old(b).asked() + m_feed(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_feed(),
     {
         hide(qs_ensures_feed);
         let ghost v0 = self.view();

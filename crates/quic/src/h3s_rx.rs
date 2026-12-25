@@ -2,6 +2,8 @@
 //! opening (`pipeline::receive_b`, `refeed_one_rtt_b` over any `ConnApi`), with G1 carried by `lemma_g1_step` and the
 //! ghost streams `es` (rulings H34F-R5, H34F-R10). The datagram's opening is not charged (Q22-Q25, as `pipeline::receive_b`).
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 
 use crate::aead::KeyPair;
@@ -133,6 +135,7 @@ pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&m
         conn.wf(),
         old(b).n() >= 2 * x_conn(0),
     ensures
+        final(b).asked() <= old(b).asked() + d@.len(),
         match r.0 {
             Some(h) => conn.view().v_live(PacketKind::OneRtt) && conn.view().v_phase_spec() is Open
                 && rfc_header(d@, LOCAL_CID_LEN as nat) == Some(h@),
@@ -152,7 +155,7 @@ pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&m
     proof {
         lemma_header_bounds(d@);
     }
-    parse_header(d, LOCAL_CID_LEN)
+    parse_header(d, LOCAL_CID_LEN, Tracked(b))
 }
 
 /// The datagram opened for a refeed: only the 1-RTT key (`refeed_one_rtt`'s `k1`).
@@ -162,6 +165,7 @@ fn open_one_rtt<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tra
         // four conn reads, and the datagram's opening (AEAD-COST)
         old(b).n() >= 4 * x_conn(0) + x_open_datagram(d@.len()),
     ensures
+        sized() ==> final(b).asked() <= old(b).asked() + m_open(d@.len()),
         rx@ == rx_of(conn.view(), seq![None, None, keys.deep_view()[2]], d@),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
         rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
@@ -178,6 +182,7 @@ fn open_gen<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<&KeyPair>; 3], Tracke
         // four conn reads, and the datagram's opening (AEAD-COST)
         old(b).n() >= 4 * x_conn(0) + x_open_datagram(d@.len()),
     ensures
+        sized() ==> final(b).asked() <= old(b).asked() + m_open(d@.len()),
         rx@ == rx_of(conn.view(), keys.deep_view(), d@),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
         rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
@@ -235,6 +240,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             v_crypto_room(old(self).view().conn, plains_crypto(rx@.packets)),
             old(b).n() >= x_conn(plains_load(rx@.packets)) + x_conn(0),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(plains_load(rx@.packets)) + m_c_small(),
             final(self).wf(),
             pipe_receive_rx(old(self).view().conn, rx@, d@, path, now, rand@, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
@@ -285,6 +291,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             v_crypto_room(old(self).view().conn, plains_crypto(rx@.packets)),
             old(b).n() >= x_conn(plains_load(rx@.packets)),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(plains_load(rx@.packets)),
             final(self).wf(),
             all_to_spec(rx@, first@) ==> conn_step_on_datagram(
                 old(self).view().conn,
@@ -331,6 +338,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
             old(b).n() >= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len()),
             final(self).wf(),
             h3s_step_receive(old(self).view(), keys.deep_view(), d@, path, now, rand@, final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
@@ -347,6 +355,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_open_datagram_load(d@, ks, largest3(c0));
             lemma_open_datagram_crypto(d@, ks, largest3(c0));
             reveal(rx_of);
+            lemma_load_le(plains_load(rx@.packets), d@.len());
             lemma_rx_fits(c0, rx@.packets, d@.len() as nat);
         }
         self.receive_rx(rx, d, path, now, rand, Tracked(b));
@@ -361,6 +370,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             old(b).n() >= x_h3s_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_transmit(),
             final(self).wf(),
             h3s_step_transmit(old(self).view(), final(self).view(), now, h3s_out_view(r)),
             old(b).n() - final(b).n() <= x_h3s_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
@@ -398,6 +408,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
             old(b).n() >= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len()),
             final(self).wf(),
             h3s_step_refeed(old(self).view(), keys.deep_view(), d@, path, now, rand@, final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
@@ -445,6 +456,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_open_datagram_load(d@, ks, largest3(c0));
             lemma_open_datagram_crypto(d@, ks, largest3(c0));
             reveal(rx_of);
+            lemma_load_le(plains_load(rxv.packets), d@.len());
             lemma_rx_fits(c0, rxv.packets, d@.len() as nat);
         }
         self.refeed_rx(rx, first.as_slice(), path, now, rand, Tracked(b));

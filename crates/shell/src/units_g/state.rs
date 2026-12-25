@@ -4,7 +4,7 @@ use vstd::prelude::*;
 
 use super::needs::QsNeeds;
 #[cfg(verus_keep_ghost)]
-use super::routes::routes_ok;
+use super::routes::{routes_ok, slots_inv_held};
 use crate::backlog::IdRing;
 use crate::handler::StaticHandler;
 #[allow(unused_imports)]
@@ -361,6 +361,19 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.view_ok()
         &&& routes_ok::<S>(self.v@.slots, self.v@.route)
         &&& timers_armed(self.v@)
+    }
+
+    /// Every slot's connection keeps its own invariant.
+    pub proof fn lemma_slots_inv(&self)
+        requires
+            self.inv(),
+        ensures
+            slots_inv_held(self.v@),
+    {
+        assert forall|c: ConnId| #[trigger] self.v@.slots.contains_key(c) implies quictls::api::qs_inv(self.v@.slots[c].q) by {
+            assert(slot_ok(self.slots@[c as int]->Some_0, self.v@.slots[c]));
+            self.slots@[c as int]->Some_0.q.lemma_wf();
+        }
     }
 
     /// T7: the slot table, the route table, the timer index and the two rings (their `mem_len`, by capacity), our transport

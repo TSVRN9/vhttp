@@ -15,6 +15,12 @@ part and stop ensure of the server's own lives. docs/master-theorem.md has a row
    lifted.rs and numbers.rs are short examples. One new module per clause.
 4. Split a clause proved alone out of `life_ok`, as `life_timed` was; `life_ok` still includes it. Add it to `accounts_proved`.
 
+## A clause the layer below has not proved yet
+Do not wait for it and do not leave its clause out. Give the trait a `spec fn capped() -> bool` (or such a name), put the clause on every method as
+`Self::capped() ==> ..`, and let the implementation say `false` with the row's id. The layer above is then proved now, under the flag, and the day
+the implementation says `true` nothing above it changes. While it is false the clause claims nothing: the row stays open, and the clause is no
+conjunct of `master` (`peak_ok`, docs/areas/cl-m7.md).
+
 ## Three ways a statement says too little
 - **None missing.** "Every entry is right" is met by leaving entries out. Say that each thing that happened has its entry, too.
 - **Free witness.** An `exists` or an unbound variable claims nothing. Name the witness from the views before and after the step

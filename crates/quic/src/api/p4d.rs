@@ -20,8 +20,6 @@ use crate::api_spec::conn_vocab::*;
 use crate::api_spec::conn_vocab::trans::v_crypto_room;
 #[allow(unused_imports)]
 use crate::api_spec::p4d_pipe::*;
-#[cfg(verus_keep_ghost)]
-use crate::api_spec::mem_ask::*;
 #[allow(unused_imports)]
 use crate::api_spec::pipe_step::*;
 use crate::conn::RAND_LEN;
@@ -77,6 +75,7 @@ pub trait KeyPhaseApi: Sized {
             hp_same(old(self).view().next, nn@),
             old(b).n() >= crate::protect::c_open_pkt(pkt.len() as nat),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_open_pkt(pkt@.len()),
             final(self).wf(),
             ({
                 let s = rfc_open_1rtt(pkt@, o as nat, old(self).view(), largest);
@@ -134,6 +133,7 @@ pub trait KeyPhaseApi: Sized {
             old(b).n() >= crate::protect_b::c_protect_pkt() + crate::protect_b::c_protect_byte()
                 * crate::datagram::plaintext_len(p@),
         ensures
+            final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_seal_pkt(crate::datagram::out_packet_len(p@)),
             final(self).wf(),
             final(out).wf(),
             final(out).cap() == old(out).cap(),
@@ -307,6 +307,7 @@ pub trait H3sKpApi: H3ServerApi {
         requires
             old(b).n() >= x_h3s_accept(d@.len() as nat) + crate::protect::x_open_datagram(d@.len() as nat),
         ensures
+            crate::api_spec::mem_ask::sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_h3s_accept(d@.len()),
             r matches Some((s, n)) ==> s.wf() && h3s_fresh(s.view()) && accept_datagram_step(
                 d@,
                 path,
@@ -320,7 +321,6 @@ pub trait H3sKpApi: H3ServerApi {
             old(b).n() - final(b).n() <= x_h3s_accept(d@.len() as nat) + crate::protect::x_open_datagram(
                 d@.len() as nat,
             ),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_accept(d@.len() as nat),
     ;
 
     /// `H3ServerApi::receive` with the key phase: the datagram opened by `rx_of_kp` (1-RTT through
@@ -348,6 +348,7 @@ pub trait H3sKpApi: H3ServerApi {
                 d@.len() as nat,
             ),
         ensures
+            crate::api_spec::mem_ask::sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_h3s_receive(d@.len()),
             final(self).wf(),
             opt_kp_wf(*final(kp)),
             h3s_step_receive_kp(
@@ -366,7 +367,6 @@ pub trait H3sKpApi: H3ServerApi {
             ),
             old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len())
                 + crate::protect::x_open_datagram(d@.len() as nat),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat),
     ;
 
     /// `H3ServerApi::refeed` with the key phase.
@@ -391,6 +391,7 @@ pub trait H3sKpApi: H3ServerApi {
                 d@.len() as nat,
             ),
         ensures
+            crate::api_spec::mem_ask::sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_h3s_receive(d@.len()),
             final(self).wf(),
             opt_kp_wf(*final(kp)),
             h3s_step_refeed_kp(
@@ -409,7 +410,6 @@ pub trait H3sKpApi: H3ServerApi {
             ),
             old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len())
                 + crate::protect::x_open_datagram(d@.len() as nat),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len() as nat),
     ;
 
     /// `protect_datagram_b` with the key phase (`rfc_protect_datagram_kp`): each keyed 1-RTT packet through
@@ -430,6 +430,7 @@ pub trait H3sKpApi: H3ServerApi {
             old(b).n() >= crate::protect_b::x_protect_datagram(d@) + crate::protect_b::c_protect_pkt()
                 * d@.packets.len(),
         ensures
+            final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_seal(d@.packets.len(), crate::datagram::out_datagram_len(d@)),
             final(out).wf(),
             final(out).cap() == old(out).cap(),
             final(out)@ == old(out)@ + rfc_protect_datagram_kp(d@, keys.deep_view(), opt_kp_view(*old(kp))).0,
@@ -438,7 +439,6 @@ pub trait H3sKpApi: H3ServerApi {
             final(out)@.len() <= old(out)@.len() + crate::datagram::out_datagram_len(d@),
             old(b).n() - final(b).n() <= crate::protect_b::x_protect_datagram(d@) + crate::protect_b::c_protect_pkt()
                 * d@.packets.len(),
-            final(b).asked() <= old(b).asked() + m_h3s_protect(d@.packets.len()),
     ;
 
     /// The key phase's inputs from the connection: the handshake confirmed (a server's: complete, RFC 9001 §4.1.2; the
@@ -448,13 +448,13 @@ pub trait H3sKpApi: H3ServerApi {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == (
                 self.view().conn.v_live(PacketKind::OneRtt),
                 self.view().conn.v_sent(PacketKind::OneRtt).largest_acked,
                 self.view().conn.v_pto_spec(),
             ),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
-            final(b).asked() <= old(b).asked(),
     ;
 }
 

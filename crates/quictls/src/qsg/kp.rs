@@ -992,7 +992,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_step(old(self).view(), final(self).view()),
             kp_pre(final(self).view()),
             old(b).n() - final(b).n() <= k_bytes(0) + 3 * k_h3s(),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
     {
         let ghost v0 = self.view();
         proof {

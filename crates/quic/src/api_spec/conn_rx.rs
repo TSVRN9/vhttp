@@ -75,6 +75,38 @@ pub open spec fn conn_rx_run(o: SpecConn, c: SpecConn, fs: Seq<SpecFrame>) -> bo
     }
 }
 
+/// Nothing more was read of any stream from `o` to `c`, if `c` is still open.
+#[verifier::opaque]
+pub open spec fn conn_read_still(o: SpecConn, c: SpecConn) -> bool {
+    c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && forall|x: u64| #[trigger] still_one(o, c, x)
+}
+
+pub open spec fn still_one(o: SpecConn, c: SpecConn, x: u64) -> bool {
+    conn_read_ok(o, x) == conn_read_ok(c, x) && (conn_read_ok(o, x) ==> conn_read(c, x) == conn_read(o, x))
+}
+
+pub proof fn lemma_still_refl(c: SpecConn)
+    ensures
+        conn_read_still(c, c),
+{
+    reveal(conn_read_still);
+}
+
+pub proof fn lemma_still_trans(a: SpecConn, b: SpecConn, c: SpecConn)
+    requires
+        conn_read_still(a, b),
+        conn_read_still(b, c),
+    ensures
+        conn_read_still(a, c),
+{
+    reveal(conn_read_still);
+    if c.v_phase_spec() is Open {
+        assert forall|x: u64| #[trigger] still_one(a, c, x) by {
+            assert(still_one(a, b, x) && still_one(b, c, x));
+        }
+    }
+}
+
 pub proof fn lemma_rx_run_refl(c: SpecConn)
     ensures
         conn_rx_run(c, c, Seq::empty()),
@@ -141,7 +173,7 @@ proof fn lemma_read_pushed(o: SpecConn, c: SpecConn, n: Seq<SpecStreamEvent>, x:
         conn_rx(c, x).events == conn_rx(o, x).events + rx_of(n, x),
         event_views(c.streams.events) == event_views(o.streams.events) + n,
     ensures
-        conn_read_ok(o, x) ==> conn_read_ok(c, x) && conn_read(c, x) == conn_read(o, x),
+        still_one(o, c, x),
 {
     lemma_rx_of_add(event_views(o.streams.events), n, x);
     if conn_read_ok(o, x) {
@@ -178,14 +210,17 @@ pub proof fn lemma_rx_run_op(o: SpecConn, c: SpecConn, w: Option<(u64, Seq<u8>)>
         conn_peer_step(o, c) || conn_peer_step_by(o, c, fin, rst),
     ensures
         conn_rx_run(o, c, Seq::empty()),
+        conn_read_still(o, c),
 {
     reveal(conn_rx_run);
+    reveal(conn_read_still);
     reveal(peer_step);
     reveal(peer_step_by);
     reveal(hist_by);
     let n = ev_pushed(o.streams.events, c.streams.events);
     if c.v_phase_spec() is Open {
-        assert forall|x: u64| #[trigger] rx_run_one(o, c, Seq::empty(), x) by {
+        assert forall|x: u64| #![trigger rx_run_one(o, c, Seq::empty(), x)] #![trigger still_one(o, c, x)] rx_run_one(o, c, Seq::empty(), x)
+            && still_one(o, c, x) by {
             lemma_fresh_part(x);
             match (o.streams.streams, c.streams.streams) {
                 (Some(s0), Some(s1)) => {
@@ -303,11 +338,37 @@ pub proof fn lemma_rx_run_dgram(
         c.v_phase_spec() is Open ==> c.v_dgram_took(o, path, ps, took),
         conn_rx_run(o, c, taken_frames(ps, took)),
 {
+    let took = if c.v_phase_spec() is Open {
+        choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] c.v_dgram_took(o, path, ps, took)
+    } else {
+        Seq::new(ps.len(), |i: int| false)
+    };
+    lemma_rx_run_took(o, c, path, len, ps, error, now, rand, took);
+    took
+}
+
+/// The same of the packets processed as a caller names them.
+pub proof fn lemma_rx_run_took(
+    o: SpecConn,
+    c: SpecConn,
+    path: PathId,
+    len: usize,
+    ps: Seq<SpecPlain>,
+    error: Option<(u64, SpecPlain)>,
+    now: u64,
+    rand: Seq<u8>,
+    took: Seq<bool>,
+)
+    requires
+        conn_step_on_datagram(o, c, path, len, ps, error, now, rand),
+        c.v_phase_spec() is Open ==> c.v_dgram_took(o, path, ps, took),
+    ensures
+        conn_rx_run(o, c, taken_frames(ps, took)),
+{
     reveal(conn_rx_run);
     reveal(peer_step);
     reveal(rx_took);
     if c.v_phase_spec() is Open {
-        let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] c.v_dgram_took(o, path, ps, took);
         lemma_unfold_v_dgram_took(c, o, path, ps, took);
         let fs = taken_frames(ps, took);
         let n = ev_pushed(o.streams.events, c.streams.events);
@@ -329,9 +390,6 @@ pub proof fn lemma_rx_run_dgram(
             }
             lemma_read_pushed(o, c, n, x);
         }
-        took
-    } else {
-        Seq::new(ps.len(), |i: int| false)
     }
 }
 

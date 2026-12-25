@@ -9,6 +9,8 @@
 //! (`t` empty) is what each call reports.
 #[cfg(verus_keep_ghost)]
 use crate::ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 use byteq::budget::{tick, Budget};
@@ -2517,6 +2519,10 @@ fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, 
         b@.len() + tok(*old(st)) >= 3 ==> old(events)@.len() < old(events).cap(),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 16 * (match r {
+            Ok((k, _)) => k as nat,
+            Err(_) => b@.len(),
+        }),
         final(events).wf(),
         final(events).cap() == old(events).cap(),
         final(events)@.len() >= old(events)@.len(),
@@ -2741,6 +2747,10 @@ fn control_frames_b(buf: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent
         old(events)@.len() + (buf@.len() + tok(*old(st))) / 3 <= old(events).cap(),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 16 * (match r {
+            Ok((k, _)) => k as nat,
+            Err(_) => buf@.len(),
+        }),
         final(events).wf(),
         final(events).cap() == old(events).cap(),
         final(events)@.len() >= old(events)@.len(),
@@ -2801,6 +2811,7 @@ fn control_frames_b(buf: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent
     while pos < buf.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> bud.asked() <= old(bud).asked() + 16 * pos,
             ev0 == old(events)@,
             st0 == *old(st),
             pos <= buf@.len(),
@@ -2957,6 +2968,7 @@ impl UniStream {
             old(bud).n() >= c_uni_frame() * old(self).buf@.len() + c_csm() * (data@.len() - i + 1) + 1,
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + 16 * (old(self).buf@.len() + data@.len() - i),
             fed(s0, *final(self), data@, fin, seen0, seen1, *old(events), *final(events), r, 0),
             r matches Err(e) ==> allowed_uni_err(final(self).all(), fin, final(self).seen_before(), e),
             old(bud).n() - final(bud).n() <= c_uni_frame() * old(self).buf@.len() + c_csm() * (data@.len() - i + 1) + 1,
@@ -3000,6 +3012,7 @@ impl UniStream {
             old(events)@.len() + data@.len() / 3 + 1 <= old(events).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + 16 * (old(self).buffered() + data@.len()),
             fed(*old(self), *final(self), data@, fin, *old(seen), *final(seen), *old(events), *final(events), r, 0),
             r matches Err(e) ==> allowed_uni_err(final(self).all(), fin, final(self).seen_before(), e),
             old(bud).n() - final(bud).n() <= c_uni() * (data@.len() + 16) + c_uni_frame() * old(self).buffered(),
@@ -3076,6 +3089,7 @@ impl UniStream {
             wf_live(*old(self)),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             determined(*old(self), *final(self), data@, *old(seen), *final(seen), r, 0),
             r matches Err(e) ==> forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e),
             old(bud).n() - final(bud).n() <= c_det(),
@@ -3176,6 +3190,7 @@ impl UniStream {
             old(events)@.len() + seg@.len() / 3 + 1 <= old(events).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + 16 * (old(self).buf@.len() + seg@.len()),
             consumed(*old(self), *final(self), seg@, old(events)@, final(events)@, fin, r),
             r matches Err(e) ==> allowed_uni_err(final(self).all@, fin, final(self).seen0@, e),
             final(events).wf(),
@@ -3212,6 +3227,7 @@ impl UniStream {
             old(events)@.len() + seg@.len() / 3 + 1 <= old(events).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + 16 * (old(self).buf@.len() + seg@.len()),
             consumed(*old(self), *final(self), seg@, old(events)@, final(events)@, fin, r),
             r matches Err(e) ==> allowed_uni_err(final(self).all@, fin, final(self).seen0@, e),
             final(events).wf(),
@@ -3236,6 +3252,7 @@ impl UniStream {
         while j < seg.len()
             invariant
                 owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+                sized() ==> bud.asked() + 16 * self.buf@.len() <= old(bud).asked() + 16 * (old(self).buf@.len() + j),
                 j <= seg@.len(),
                 self.kind is Control,
                 same_id(*old(self), *self),
@@ -3317,6 +3334,10 @@ impl UniStream {
                 <= old(events).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> match r {
+                Ok(j2) => final(bud).asked() + 16 * final(self).buf@.len() <= old(bud).asked() + 16 * (old(self).buf@.len() + j2 - j),
+                Err(_) => final(bud).asked() <= old(bud).asked() + 16 * (old(self).buf@.len() + seg@.len() - j),
+            },
             same_id(*old(self), *final(self)),
             grew(*old(self), *final(self), old(events)@, final(events)@),
             final(self).buf.wf(),
@@ -3396,6 +3417,10 @@ impl UniStream {
                 <= old(events).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> match r {
+                Ok(j2) => final(bud).asked() + 16 * final(self).buf@.len() <= old(bud).asked() + 16 * (old(self).buf@.len() + j2 - j),
+                Err(_) => final(bud).asked() <= old(bud).asked() + 16 * (old(self).buf@.len() + seg@.len() - j),
+            },
             same_id(*old(self), *final(self)),
             grew(*old(self), *final(self), old(events)@, final(events)@),
             final(self).buf.wf(),
@@ -3495,6 +3520,10 @@ impl UniStream {
             old(events)@.len() < old(events).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> match r {
+                Ok(()) => final(bud).asked() + 16 * final(self).buf@.len() <= old(bud).asked() + 16 * old(self).buf@.len(),
+                Err(_) => final(bud).asked() <= old(bud).asked() + 16 * old(self).buf@.len(),
+            },
             same_id(*old(self), *final(self)),
             grew(*old(self), *final(self), old(events)@, final(events)@),
             final(self).all@ == old(self).all@,
@@ -3631,6 +3660,10 @@ impl UniStream {
             old(events)@.len() + ((seg@.len() - j) as nat + tok(old(self).ctrl)) / 3 <= old(events).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> match r {
+                Ok(()) => final(bud).asked() + 16 * final(self).buf@.len() <= old(bud).asked() + 16 * (seg@.len() - j),
+                Err(_) => final(bud).asked() <= old(bud).asked() + 16 * (seg@.len() - j),
+            },
             same_id(*old(self), *final(self)),
             grew(*old(self), *final(self), old(events)@, final(events)@),
             final(self).all@ == old(self).all@ + seg@.skip(j as int),
@@ -3729,6 +3762,7 @@ impl UniStream {
             j < seg@.len(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             same_id(*old(self), *final(self)),
             final(self).emitted@ == old(self).emitted@,
             final(self).ctrl == old(self).ctrl,
@@ -3804,6 +3838,7 @@ impl UniStream {
             old(self).kind is QpackEncoder || old(self).kind is QpackDecoder,
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             final(self).all@ == old(self).all@ + seg@,
             final(self).seen0@ == old(self).seen0@,
             final(self).kind == old(self).kind,
@@ -3829,6 +3864,7 @@ impl UniStream {
         while j < seg.len() && self.buf.len() > 0
             invariant
                 owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+                bud.asked() <= old(bud).asked(),
                 j <= seg@.len(),
                 all0 == old(self).all@,
                 self.kind == old(self).kind,

@@ -9,6 +9,8 @@ use vstd::prelude::*;
 
 use super::cost::*;
 use crate::api_spec::p10a::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use crate::datagram::PathId;
 use crate::path::Paths;
 use byteq::budget::Budget;
@@ -21,6 +23,10 @@ pub trait AdmissionApi: Sized {
     spec fn key(&self) -> Seq<u8>;
 
     spec fn wf(&self) -> bool;
+
+    /// Whether each call keeps its cap of `mem_ask` in the bytes it asks the allocator for (mem-turn-peak). An implementation
+    /// whose calls are proved to says `mem_ask::sized()`; `false` claims nothing.
+    spec fn capped() -> bool;
 
     proof fn lemma_wf(&self)
         requires
@@ -52,6 +58,7 @@ pub trait AdmissionApi: Sized {
             r.0 == admission_spec(hs as nat, live as nat, cap as nat, token_check(self.key(), token@, addr@, now)),
             token_view(r.1) == token_check(self.key(), token@, addr@, now),
             old(b).n() - final(b).n() <= x_conn((token.len() + addr.len()) as nat),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_decide(),
     ;
 
     /// The Retry packet for a client Initial (RFC 9000 §17.2.5, RFC 9001 §5.8), appended to `out`'s free slots: to
@@ -87,6 +94,7 @@ pub trait AdmissionApi: Sized {
                 odcid@,
             ),
             old(b).n() - final(b).n() <= x_conn(256),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_retry(),
     ;
 }
 
