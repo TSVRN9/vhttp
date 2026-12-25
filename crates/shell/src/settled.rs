@@ -11,7 +11,7 @@ use crate::dropped::{slot_sound, slots_sound};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::fair::{run_fair, sleep_ok, step_fair, view_sound, woven, woven_at, Run};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::flushed::{flushed, spent_at};
+use crate::flushed::{flushed, spent_at, swept_at};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::requests::at_rest;
 use crate::theorem::*;
@@ -22,6 +22,10 @@ use crate::wake::{armed, timer_of, timers_armed};
 use crate::wire::Ask;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_vocab::unfold::*;
+#[cfg(verus_keep_ghost)]  // a lemma: erased in a plain build
+use quic::api_spec::conn_vocab::trans::lemma_polled_quiet;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quictls::api::qs_poll_cids_step;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -119,6 +123,20 @@ proof fn lemma_spent_none(a: SpecQuicServer, now: u64, b: SpecQuicServer)
     reveal(owes_none);
 }
 
+/// Nor does the poll of the CID updates after it.
+proof fn lemma_swept_none(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        owes_none(a),
+        exists|out: Seq<quic::route::CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out),
+    ensures
+        owes_none(b),
+{
+    reveal(qs_poll_cids_step);
+    reveal(owes_none);
+    let out = choose|out: Seq<quic::route::CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out);
+    lemma_polled_quiet(a.v_conn_spec(), b.v_conn_spec(), Seq::empty(), out);
+}
+
 proof fn lemma_flushed_none(run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId)
     requires
         flushed(run, units, n),
@@ -127,8 +145,10 @@ proof fn lemma_flushed_none(run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: C
         owes_none(run[n].slots[c].q),
 {
     reveal(flushed);
-    let k = choose|k: int| 0 <= k < n && #[trigger] spent_at(run, units, k, c) && run[k + 1].slots[c] == run[n].slots[c];
-    lemma_spent_none(run[k].slots[c].q, run[k].last_now, run[k + 1].slots[c].q);
+    let k = choose|k: int| 0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c];
+    let (a, b) = (run[k + 1].slots[c].q, run[k + 2].slots[c].q);
+    lemma_spent_none(run[k].slots[c].q, run[k].last_now, a);
+    lemma_swept_none(a, b);
 }
 
 /// A wait that ends by a timer `r` ends by all that `r` covers.

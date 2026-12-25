@@ -94,9 +94,10 @@ pub open spec fn m_unit_part() -> nat {
     m_goaway() + m_small() + m_tail()
 }
 
-/// A transmit that sends `k` datagrams, and its empty poll.
+/// A transmit that sends `k` datagrams, its empty poll, and the poll of the CID updates with its route operations, which ask for less than
+/// one more (`lemma_m_poll`).
 pub open spec fn m_unit_transmit(k: nat) -> nat {
-    (k + 1) * m_transmit()
+    (k + 2) * m_transmit()
 }
 
 /// How many events `h1` has more than `h0`.
@@ -119,7 +120,15 @@ pub open spec fn m_middle(d: nat) -> nat {
 
 /// A turn that takes in `d` bytes and sends `k` datagrams in its two transmits.
 pub open spec fn m_turn(d: nat, k: nat) -> nat {
-    2 * m_timer() + m_middle(d) + (k + 2) * m_transmit()
+    2 * m_timer() + m_middle(d) + (k + 4) * m_transmit()
+}
+
+/// The poll of the CID updates after a transmit.
+pub proof fn lemma_m_poll()
+    ensures
+        m_cids() + 34 * m_route_op() <= m_transmit(),
+{
+    lemma_m_values();
 }
 
 /// `m_turn` at the longest datagram and at `2 * MAX_POLL_DGRAMS` = 1346 datagrams.
@@ -135,7 +144,7 @@ pub proof fn lemma_turn_mem(d: nat, k: nat)
         k <= 1346,
     ensures
         m_turn(d, k) <= TURN_MEM(),
-        TURN_MEM() == 986_555_173,
+        TURN_MEM() == 986_899_237,
 {
     lemma_m_values();
     lemma_m_accept_line(d);
