@@ -276,6 +276,7 @@ impl DeadStreams {
             crate::avl::c_pop() * 127 + 2 <= budget,
             old(bud).n() >= budget + c_dstep(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             final(self).measure() < old(self).measure(),
             final(self).heap_bytes() <= old(self).heap_bytes(),
