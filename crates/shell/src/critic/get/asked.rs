@@ -118,23 +118,53 @@ proof fn lemma_unnamed(r: Run, c: Seq<u8>)
     lemma_turn(r);
 }
 
+/// `retry_ok`, opaque.
+#[verifier::opaque]
+spec fn retry_fine(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    retry_ok(h, cfg, ls, at)
+}
+
+proof fn lemma_retry_is_fine(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        retry_made(h, cfg, at),
+        forall|j: int, c: Seq<u8>| 0 <= j < ls.len() ==> !#[trigger] names(h, cfg, ls[j], at - 1, c),
+    ensures
+        retry_fine(h, cfg, ls, at),
+{
+    reveal(retry_fine);
+    lemma_is_ok(h, cfg, ls, at);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_taken_by_retry(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        0 <= at && at + 1 < h.len() && h[at + 1] is Sent,
+        retry_fine(h, cfg, ls, at + 1),
+        forall|j: int| 0 <= j < ls.len() ==> until_tick(#[trigger] ls[j], tick_of(h, at)) is None && born(ls[j]) != at,
+        !names_none(h, cfg, ls, at),
+        quic::stateless::rfc_reset_dcid(ev_data(h[at])) is None,
+    ensures
+        received_fine(h, cfg, ls, at),
+{
+    reveal(retry_fine);
+    lemma_received_by_retry(h, cfg, ls, at);
+    lemma_received_is_fine(h, cfg, ls, at);
+}
+
 /// Of any history that begins so: the Initial is taken up.
 #[verifier::spinoff_prover]
 proof fn lemma_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         first_turn(h),
-        retry_made(h, cfg, 4),
+        retry_fine(h, cfg, ls, 4),
         initial_of(ev_data(h[3])) is Some && ev_data(h[3]).len() > 0,
-        tick_of(h, 3) == 1 && tick_of(h, 4) == 1 && tick_of(h, 7) == 5,
+        tick_of(h, 3) == 1,
         ls.len() == 1 && born(ls[0]) == 7 && until_tick(ls[0], 1) is None,
-        forall|j: int, c: Seq<u8>| 0 <= j < ls.len() ==> !#[trigger] names(h, cfg, ls[j], 4 - 1, c),
     ensures
         received_fine(h, cfg, ls, 3),
 {
-    lemma_is_ok(h, cfg, ls, 4);
     lemma_first_header(h, cfg, ls);
-    lemma_received_by_retry(h, cfg, ls, 3);
-    lemma_received_is_fine(h, cfg, ls, 3);
+    lemma_taken_by_retry(h, cfg, ls, 3);
 }
 
 /// And the Retry has its cause.
@@ -177,6 +207,7 @@ pub proof fn lemma_asked(r: Run, ls: Seq<Life>)
     assert forall|j: int, c: Seq<u8>| 0 <= j < ls.len() implies !#[trigger] names(h, cfg, ls[j], 4 - 1, c) by {
         lemma_unnamed(r, c);
     }
+    lemma_retry_is_fine(h, cfg, ls, 4);
     lemma_heard(h, cfg, ls);
     lemma_caused(h, cfg, ls);
 }
