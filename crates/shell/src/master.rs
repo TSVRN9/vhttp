@@ -1152,6 +1152,7 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::rested::acts_rested(h, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::client_reset::acts_reset(h, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::spent::dgrams_unspent(h, cfg, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> closes_first(h, cfg, #[trigger] ls[j])
 }
 
 pub proof fn lemma_proved_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)

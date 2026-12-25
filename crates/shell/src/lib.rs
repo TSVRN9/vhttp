@@ -113,6 +113,9 @@ pub mod phases;
 pub mod aead_worn;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod first_ended;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod key_early;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

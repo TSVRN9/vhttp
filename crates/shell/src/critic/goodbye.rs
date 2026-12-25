@@ -537,6 +537,7 @@ proof fn lemma_parted_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         l.acts.len() == 5 && takes(l.acts[2], 4),
         forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
+        closes_first(h, cfg, l),
         one_clock(h),
         clocks(h).len() == 2,
         heard(h, cfg, ls),
@@ -578,6 +579,10 @@ proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
         assert(l.acts[0] is Opened && l.acts[1] is Tls && l.acts[3] is Tick && l.acts[4] is Gone);
         crate::critic::shut::lemma_one_datagram(l, 2);
     }
+    assert(crate::critic::first::only_hello(l)) by {
+        assert(l.acts[0] is Opened && l.acts[0]->Opened_p == p && l.acts[1] is Tls && l.acts[2] is Sent && l.acts[3] is Tick && l.acts[4] is Gone);
+    }
+    crate::critic::first::lemma_hello_first(h, cfg, l);
     assert forall|i: int| 0 <= i < l.acts.len() implies !(#[trigger] l.acts[i] is Pto) by {
         assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
         assert(l.acts[0] is Opened && l.acts[1] is Tls && l.acts[2] is Sent && l.acts[3] is Tick && l.acts[4] is Gone);

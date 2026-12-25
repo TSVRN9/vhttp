@@ -527,6 +527,7 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
     crate::critic::get::whole::lemma_no_probe(h, cfg, l);
     crate::critic::get::whole::lemma_recovery_is(h, cfg, l, ls);
     crate::critic::shut::lemma_one_datagram(l, 0);
+    crate::critic::first::lemma_open_first(h, cfg, l, 0);
     crate::critic::get::whole::lemma_life_proved(h, cfg, l);
     lemma_proved(h, cfg, l, ls);
     lemma_together(h, cfg, l, ls);
