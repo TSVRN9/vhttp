@@ -8,7 +8,7 @@ Goes on from [cl-recov](cl-recov.md). Rows B6, B7, B8, D4 and D5 of [the master 
 | B6 over the lives | done: `amp_kept` in `accounts_proved` (`master/limits.rs`, `attributed.rs`, `critic/amp.rs`; docs/rca/2026-12-24-amp-count-refused.md), of the lives with recovery's acts too (`blind.rs`) |
 | B7, B8: `Acked`, `Counted`, `Lost`, `Persist` | open: pieces 1 to 3 of 4 done, below |
 | D4 | `room_kept`: no key seals past its limit, no 1-RTT packet goes when no number is left. Of a 1-RTT key it counts the datagrams that are as long as their packets (`wired`), which every one is (`wired_ok`). Open: that nothing at all goes once a key or the numbers are `spent` (below; row mm-spent-silent) |
-| D5 | open: the server's own lives have no `Reset` act (below; row mm-client-reset) |
+| D5 | done (cl-r9): `acts_reset` in `accounts_proved`, below; corners in row cl-reset-corners |
 
 ## B6: the address question
 
@@ -62,16 +62,17 @@ The acts `Acked`, `Lost`, `Counted`, `Persist` are to be read off the steps of t
    A closing connection keeps its spaces. And complete only if TLS's run over the log is.
 3. **shell.** `!discarded` of the acts gives `v_live` (`told_by`, as `numbers.rs` and `heard_fold.rs` do for the rest); `sealed` is at most the numbers used (`numbers.rs`); `top_named` is the largest acknowledged (`acked_run.rs`).
 
-## D5: what is left
+## D5: done (cl-r9)
 
-`exact::dgram_next` puts no act for a datagram routed as `SpecRoute::Reset`, nor for one whose first packet did not open and whose last 16 bytes ended the connection (`pipe_step`'s tail). So `reset_ok`, which says that only a token of the
-client's makes a `Reset`, holds of the server's own lives for want of one, and the life of a connection that the client reset does not say why it ended. In order:
+A `Reset` act is said at the end of the unit that took the datagram up (`exact::said_acts`), when the connection was open before it and drains after it with no close of either side (`reset_now`). It is in `said_acts` and not in `dgram_next`,
+so the inductions over the acts carry it as they carry `Read` and `Reply` (`h3_told::is_said`).
 
-1. **shell.** `Act::Reset { at }` in `exact`: the connection was open before the datagram and is draining after it, and its log is as it was. The inductions over the acts take it as they take a `Tick`.
-2. **quictls.** Of such a step: the datagram's last 16 bytes are a token `v_reset_matches`, and it is 21 bytes at least.
-3. **quic.** A peer ID's entry with a token came in a NEW_CONNECTION_ID frame received, and it goes when its RETIRE_CONNECTION_ID is due or the client says so (`we_retired`).
-4. **The question of "used".** quic marks an ID used once a path holds it; `is_reset_to` asks for a packet sent with it, as RFC 9000 §10.3.1 does ("MUST NOT check for any stateless reset tokens associated with connection IDs it has not
-   used"). Between the two is an ID given to a path to which nothing went yet. The code is what should change: `on_reset_candidate` should pass over an entry with which no packet was sent.
+1. **quic** (`rfc_resets.rs`). An ID of the client's is marked when a datagram goes under it (`mark_sent`), and `on_reset_candidate` and the table take marked ones only. `used_sent`: a marked one is in the send log. `reset_told`: the token
+   came in a NEW_CONNECTION_ID frame received, for an ID sent with, that no Retire Prior To received nor RETIRE_CONNECTION_ID sent retires.
+2. **quictls** (`resets.rs`). An open connection drains by `receive` or `on_reset_candidate` only for the peer's close, or for such a token at the end of 21 bytes or more. Proved from the step relations, no exec change.
+3. **shell** (`client_reset.rs`). By induction over the run: each `Reset` is of this turn's datagram (`this_turns`), `reset_ok` holds of the acts before it, and no datagram is two connections'. The datagram has no `owner`: it is no packet of
+   the connection's, and an owner would count it for the amplification limit; `lives::owns` exempts it and `lemma_lift_resets` proves `owned_once` of all acts.
+4. **The table.** The token goes into the route table when its ID is first sent with, so `Units::transmit` ends with a poll of the CID updates (`units_g/slot_poll.rs`). RCA: docs/rca/2026-12-25-token-before-use.md.
 
 ## Since cl-slotfix (merged in phase-land-batch11)
 

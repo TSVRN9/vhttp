@@ -40,6 +40,7 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 - `2026-12-23-left-path-unasked.md`: the path a client left was challenged only when it was validated already and a challenge was free, and the `ensures` repeated that guard; the duty is now stated without it at `ConnApi` (C6).
 - `2026-12-22-gate-past-persistent.md`: while lost packets waited to be declared, sends went by half the window even when persistent congestion was about to leave the minimum (C1).
 - `2026-12-22-budget-fill-beside-tick.md`: 26 budgeted fns ticked a fill beside the budget-less `CapVec::new` that did it, and the relative-cost run skipped trait-impl roots; every shipped budgeted fn is now a cost root, the coverage proved (C15).
+- `2026-12-25-token-before-use.md`: a client's reset token counted before anything was sent to its connection ID; the mark is now tied to the send log, and the server's own lives have the `Reset` act that `reset_ok` is about (C6).
 - `catalog.md`: root causes of every bug found by review so far, the 22 classes with their catches and owners.
 - `2026-11-06-empty-crypto.md`: first RCA entry.
 - `2026-11-06-acceptance-parser.md`: RCA of the R4 parser's own bugs; the baseline history walk (closed, 9r2 R5).
