@@ -373,6 +373,7 @@ mod crates/quic/src/conn/mod.rs rec_ack ;
 mod crates/quic/src/conn/mod.rs ack_exact ;
 mod crates/quic/src/conn/mod.rs pub bridge ;
 mod crates/quic/src/conn/mod.rs pub api_lemmas ;
+mod crates/quic/src/conn/mod.rs asks ;
 mod crates/quic/src/conn/mod.rs api_impl ;
 mod crates/quic/src/conn/mod.rs rx_cost ;
 mod crates/quic/src/conn/mod.rs rx_rec ;
