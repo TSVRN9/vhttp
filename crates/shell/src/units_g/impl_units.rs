@@ -540,6 +540,34 @@ proof fn lemma_taken_holed<'a, S: QsNeeds<'a>, R: RouteApi>(a: UnitsG<'a, S, R>,
     assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
 }
 
+/// `lemma_taken_holed` for the backlog unit: the slot was the ring's first, now popped.
+#[verifier::spinoff_prover]
+proof fn lemma_popped_holed<'a, S: QsNeeds<'a>, R: RouteApi>(a: UnitsG<'a, S, R>, z: UnitsG<'a, S, R>, c: usize, g0: SlotG<S>, g: SlotG<S>)
+    requires
+        a.inv(),
+        a.v@.slots.contains_key(c as u64),
+        c < a.slots@.len(),
+        a.slots@[c as int] == Some(g0),
+        z == (UnitsG { slots: z.slots, backlog: z.backlog, ..a }),
+        z.slots@ == a.slots@.update(c as int, None),
+        z.backlog.wf() && z.backlog.cap() == MAX_CONNS,
+        a.backlog.items().len() > 0 && a.backlog.items()[0] == c as u32,
+        z.backlog.items() == a.backlog.items().drop_first(),
+        g.hshake == g0.hshake && g.addrs == g0.addrs,
+        g.q.wf(),
+        slot_from(a.v@.cfg.reset_key, SpecSlot { q: g.q.view(), ..a.v@.slots[c as u64] }),
+        slot_on_paths(SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..a.v@.slots[c as u64] }),
+    ensures
+        holed(a, z, c as u64, g, true, slot_left(a.v@, c as u64, g.q.view(), g.q.mem_len())),
+{
+    let v0 = a.v@;
+    let cc = c as u64;
+    let base0 = slot_left(v0, cc, g.q.view(), g.q.mem_len());
+    assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
+    assert(v0.slots.dom().insert(cc) =~= v0.slots.dom());
+    assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
+}
+
 /// A stopping server's step (`unit_step`'s `Part` arm) from its main step's view `s1`.
 #[verifier::spinoff_prover]
 proof fn lemma_part_end(v0: SpecServer, s1: SpecServer, cc: ConnId, end: bool, now: u64)
@@ -1691,11 +1719,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 return self.no_slot(Ghost(v0.hist));
             },
         };
+        let ghost g0 = g;
         let rr = pool_rand(rnd);
         let ghost q0 = g.q.view();
         proof {
             lemma_unit_covers(0, v0.size);
-            g.q.lemma_wf();
             g.q.lemma_wf();
             lemma_q_le(
                 3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + quictls::api::qs_events(q0),
@@ -1713,13 +1741,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(pump_step(q0, now, qs_rand(rr), g.q.view(), ev@, prog));
             lemma_pump_pre::<S>(v0, cc, g.q.view(), g.q.mem_len(), now, rnd@, ev@, prog);
         }
-        let ghost base0 = SpecServer {
-            slots: v0.slots.insert(cc, SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..v0.slots[cc] }),
-            ..v0
-        };
+        let ghost base0 = slot_left(v0, cc, g.q.view(), g.q.mem_len());
         proof {
-            assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
-            assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
+            lemma_popped_holed(a, *self, c, g0, g);
         }
         let r = self.finish(c, g, true, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
