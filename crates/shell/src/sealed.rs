@@ -306,6 +306,7 @@ pub open spec fn unsent(xs: Seq<Act>) -> bool {
 }
 
 /// `went_ok` reads a life's `tp` and `odcid`, and no act but those given.
+#[verifier::spinoff_prover]
 proof fn lemma_sealed_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         went_ok(h, cfg, l, a, at, ps, gens),
@@ -313,11 +314,36 @@ proof fn lemma_sealed_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
     ensures
         went_ok(h, cfg, m, a, at, ps, gens),
 {
+    lemma_bytes_life(h, cfg, l, m, a, at, ps, gens);
+    lemma_unspent_life(h, cfg, l, m, a);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_bytes_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        sealed_ok(h, cfg, l, a, at, ps, gens),
+        m.tp == l.tp && m.odcid == l.odcid,
+    ensures
+        sealed_ok(h, cfg, m, a, at, ps, gens),
+{
     hide(keys_of);
     lemma_keys_life(h, cfg, l, m, a);
     lemma_wire_life(h, cfg, l, m, a, ps, gens);
     lemma_tls_life(h, cfg, l, m, a);
     lemma_led_life(h, cfg, l, m, a, ps, gens);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_unspent_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
+    requires
+        crate::spent::unspent(h, cfg, l, a),
+        m.tp == l.tp && m.odcid == l.odcid,
+    ensures
+        crate::spent::unspent(h, cfg, m, a),
+{
+    hide(keys_of);
+    lemma_keys_life(h, cfg, l, m, a);
+    lemma_tls_life(h, cfg, l, m, a);
 }
 
 #[verifier::spinoff_prover]

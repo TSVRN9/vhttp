@@ -456,12 +456,19 @@ proof fn lemma_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
 {
 }
 
-/// The clauses of `accounts_proved` beside `accounts_woven`, of one life.
+/// The clauses of `accounts_proved` beside `accounts_woven`, of one life: named one by one, so that nothing else of `life_proved` is opened here.
 #[verifier::spinoff_prover]
 proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
-        crate::critic::get::whole::life_proved(h, cfg, l),
+        closes_known(h, cfg, l) && errors_end(h, cfg, l) && dgrams_sealed(h, cfg, l),
+        tokens_ok(h, cfg, l) && ids_drawn_for(h, l),
+        goaways_ok(h, l),
+        crate::rested::acts_rested(h, l),
+        crate::client_reset::acts_reset(h, l),
+        gone_known(h, cfg, l),
+        crate::spent::dgrams_unspent(h, cfg, l),
+        closes_first(h, cfg, l),
         accounts_woven(h, cfg, ls),
     ensures
         accounts_proved(h, cfg, ls),
