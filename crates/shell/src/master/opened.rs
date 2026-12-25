@@ -49,7 +49,7 @@ pub open spec fn issued_to(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>) -> bool {
 //# accordingly.
 /// `c` is an ID connection `l` drew for itself (`l.ids`), whether or not the client was told of it yet.
 pub open spec fn issued_id(h: Seq<Ev>, l: Life, c: Seq<u8>) -> bool {
-    exists|n: u64, o: int| l.ids.contains_key(n) && #[trigger] drawn_at(h, h.len() as int, Use::Id, c, l.ids[n].0, o)
+    exists|n: u64| #[trigger] l.ids.contains_key(n) && id_made_at(h, c, l.ids[n])
 }
 
 /// `c` is an ID of ours the client may still use after `a`: its first choice until the Initial keys go, and the others

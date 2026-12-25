@@ -293,7 +293,7 @@ proof fn lemma_gone_more(h: Seq<Ev>, h2: Seq<Ev>, l: Life, xs: Seq<Act>)
 
 /// `ticks_ok` over a longer history that read no clock, for a life with more acts that are none.
 #[verifier::spinoff_prover]
-proof fn lemma_ticks_more(h: Seq<Ev>, h2: Seq<Ev>, l: Life, xs: Seq<Act>)
+pub proof fn lemma_ticks_more(h: Seq<Ev>, h2: Seq<Ev>, l: Life, xs: Seq<Act>)
     requires
         ticks_ok(h, l),
         h.is_prefix_of(h2),

@@ -104,7 +104,7 @@ proof fn lemma_no_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g
 }
 
 /// Opening the one packet of `d` with any keys gives it, or nothing.
-proof fn lemma_opens_or_not(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, k: PacketKind, g: nat, lg: Option<u64>, key: SpecKeyPair,
+pub proof fn lemma_opens_or_not(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, k: PacketKind, g: nat, lg: Option<u64>, key: SpecKeyPair,
     p: SpecPlain)
     requires
         holds(d, key, p),
@@ -314,7 +314,7 @@ pub open spec fn place(i: nat) -> int {
     }
 }
 
-proof fn lemma_opening(r: Run, i: nat)
+pub proof fn lemma_opening(r: Run, i: nat)
     requires
         opening(i),
         i == 16 ==> !r.idle,
@@ -336,7 +336,7 @@ proof fn lemma_opening(r: Run, i: nat)
 }
 
 /// The ID is ours, its keys are there, it is new.
-proof fn lemma_take_new(r: Run, i: nat)
+pub proof fn lemma_take_new(r: Run, i: nat)
     requires
         opening(i),
         i == 16 ==> !r.idle,
@@ -372,7 +372,7 @@ pub proof fn lemma_issued_first(r: Run)
 }
 
 /// It may be taken.
-proof fn lemma_may_take(r: Run, i: nat)
+pub proof fn lemma_may_take(r: Run, i: nat)
     requires
         opening(i),
         i == 16 ==> !r.idle,
@@ -469,7 +469,7 @@ pub proof fn lemma_open_seen(r: Run, i: nat, b: nat)
 }
 
 /// Packet numbers so far are small.
-proof fn lemma_first_small(r: Run, n: nat)
+pub proof fn lemma_first_small(r: Run, n: nat)
     requires
         n <= 17,
         r.idle ==> n <= 16,
@@ -575,7 +575,7 @@ pub proof fn lemma_reply_act(r: Run)
 {
     lemma_read(r, 11);
     assert(upto(r, 11).last() == act(r, 10));
-    assert(owed_reply(hist(r), r.cfg, upto(r, 11), 0) is Some) by {
+    assert(holds_owed(hist(r), r.cfg, life(r), upto(r, 11), 0)) by {
         reveal(http_good);
     }
     assert forall|i: int| 0 <= i < 11 implies #[trigger] upto(r, 11)[i] != (Act::Reply { id: 0 }) by {

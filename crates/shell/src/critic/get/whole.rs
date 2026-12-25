@@ -44,7 +44,7 @@ verus! {
 // Turns
 // ---------------------------------------------------------------------------------------------------------------------
 
-proof fn lemma_until_one(r: Run, at: int, n: nat)
+pub proof fn lemma_until_one(r: Run, at: int, n: nat)
     requires
         at == 5 && n == 3 || at == 9 && n == 7 || at == 13 && n == 15,
     ensures
@@ -408,7 +408,7 @@ proof fn lemma_received_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     reveal(received_fine);
 }
 
-proof fn lemma_named(r: Run, n: nat)
+pub proof fn lemma_named(r: Run, n: nat)
     requires
         n == 3 || n == 7 || n == 15,
         roomy_run(r),
@@ -426,7 +426,7 @@ proof fn lemma_named(r: Run, n: nat)
     assert(upto(r, n)[2]->Sent_ps[0].scid == our_cid(r));
 }
 
-proof fn lemma_unretired(g: Seq<Fr>)
+pub proof fn lemma_unretired(g: Seq<Fr>)
     requires
         forall|i: int| 0 <= i < g.len() ==> !((#[trigger] g[i]).f is RetireConnectionId),
     ensures
@@ -442,7 +442,7 @@ proof fn lemma_unretired(g: Seq<Fr>)
     }
 }
 
-proof fn lemma_heading(r: Run, i: nat)
+pub proof fn lemma_heading(r: Run, i: nat)
     requires
         !r.short,
         opening(i),
@@ -477,7 +477,7 @@ proof fn lemma_run_takes(r: Run, i: nat, b: nat)
     lemma_takes_it(h, r.cfg, life(r), place(i), upto(r, n));
 }
 
-proof fn lemma_not_gone(r: Run, at: int)
+pub proof fn lemma_not_gone(r: Run, at: int)
     requires
         r.idle ==> at < 15,
     ensures
@@ -515,7 +515,7 @@ proof fn lemma_run_names(r: Run, ls: Seq<Life>, i: nat)
     reveal(known);
 }
 
-proof fn lemma_names_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, a: Seq<Act>, c: Seq<u8>)
+pub proof fn lemma_names_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, a: Seq<Act>, c: Seq<u8>)
     requires
         until_tick(l, tick_of(h, at)) == Some(a),
         in_use(h, cfg, l, a, c),
@@ -687,6 +687,11 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
 {
     lemma_alone(h, cfg, ls);
     crate::critic::numbers::lemma_life_numbers(h, cfg, l);
+    crate::critic::reads::lemma_life_reads(h, cfg, l);
+    crate::critic::owed::lemma_life_owed(h, cfg, l);
+    crate::critic::spoken::lemma_life_spoken(h, cfg, l);
+    crate::critic::spoken::lemma_life_given(h, cfg, l);
+    crate::critic::sourced::lemma_life_params(h, cfg, l);
     crate::critic::sealed::lemma_life_sealed(h, cfg, l);
     crate::critic::credit::lemma_life_credit(h, cfg, l);
     crate::critic::causes::lemma_life_causes(h, cfg, l);

@@ -10,6 +10,7 @@ does it let through. Everything here is ghost.
 | start, whole handshake, one GET answered, an ACK counted, a sleep, the client's close | `get::built::lemma_good_get_page` |
 | the same, then silence: the state goes by the idle timeout, and a stray byte that comes later is owed nothing (`Run::idle`, `get/idle.rs`) | the same |
 | start, an Initial without a token, the Retry (`lemma_a_is_first`: RFC 9001 A.2's Initial is such a one) | `retry_run::lemma_master_good_retry` |
+| the same, then the client's second Initial with the Retry's ID and token, and the connection it begins; the token is `Valid` of its first ID | `retried::lemma_good_retried` |
 | start, an unknown version, Version Negotiation | `master_runs::lemma_master_good_vn` |
 | an Initial that opens to an error, its close, the closing period, the end | `alert::lemma_good_alert`, `goodbye::lemma_good_end` |
 
@@ -19,9 +20,9 @@ three PTOs. `late` bounds the PTO for any round trip there was (`idle::lemma_rtt
 
 Not witnessed (carryover `cl-witness`):
 
-- **W1, a connection after a Retry.** The Retry's run has no connection. The next Initial carries the token, so `token_in` is `Valid(o)`: that
-  needs `is_token` to fix `o` and the expiry (`admission::lemma_mac_input_inj` has the injectivity), and a run whose `b_params` has
-  `retry_source_connection_id`.
+- **W1, the rest of a connection after a Retry.** `retried` has its beginning, and `lemma_retried_params` that the parameters the RFC wants of it
+  are the ones `tp_ok` asks for. No run goes on from there to a response: `critic/get` has the first Initial at event 3 and no token in it. That
+  a datagram opens as the second Initial is a premise (`comes_back`): quic's `rfc_protect` writes no token.
 - **W2, a key update.** Act 16 of the good run opened with generation 1. It needs of quic the round trip of `rfc_protect_g(p, k, true)`:
   `protect::theorem_unprotect_protect` is for `rfc_protect`, phase 0. In shell, `bytes::holds` says the Key Phase bit is 0 and
   `opens::lemma_one_taken` tries generation 0 first; both need the bit as a parameter.
@@ -40,12 +41,17 @@ breach alone.
 | `life_timed`, `numbers_rise` | `fixed`: `deaf_life`; `received`: `ticks_back`; `numbers`: `number_twice` |
 | `owned_once`, `draws_apart` | `owned_twice`; `fixed`: `id_twice` |
 | `resets_apart`, `sents_for` | `caused`: `reset_shows_a_tls_draw`, `uncaused`, `retry_to_given`, `reset_to_living` |
+| `rand_apart` (`id_made_at`) | `fixed`: `id_reused` |
 | `ids_apart` | `id_shared` |
-| `moves` | `busy`: `never_answered`, `excused_by_others`, `excused_later`, `pings_are_no_progress`, `same_bytes_again` |
-| `retry_first`, `retry_made` | `caused`: `retry_names_another`, `retry_of_an_old_draw`, `retry_unlawful` |
-| `received_ok` | `caused`: `dead_unreset`, `version_untold`; `drops`: `first_datagram_rest`; `ends`: `move_ignored`; `fixed`: `error_ignored`; `reset_ignored` |
+| `close_last` | `shut`: `data_after_close`, `other_close` |
+| `reads_heard`, `replies_owed` | `reads`: `unheard`, `read_unheard`, `read_twice`; `owed`: `wrong_reply`, `reply_twice`, `unsaid_frame` |
+| `crypto_given`, `crypto_said`, `params_told` | `spoken`: `ungiven`, `unspoken`; `sourced`: `other_params` |
+| `moves` | `busy`: `never_answered`, `excused_by_others`, `excused_later`, `pings_are_no_progress`, `same_bytes_again`; `debt`: `same_id_again` |
+| `retry_first`, `retry_made` | `caused`: `retry_names_another`, `retry_of_an_old_draw`, `retry_unlawful`, `retries_of_one_id`, `retry_to_a_new_ones_id` |
+| `passed_over` in `received_ok` | `acks`: `acked_record_drops`, `filled_behind_drops`, `room_again_drops`, `short_record_drops` |
+| `received_ok` | `caused`: `dead_unreset`, `version_untold`; `drops`: `first_datagram_rest`; `ends`: `move_ignored`; `fixed`: `error_ignored`; `reset_ignored`, `reset_ignored_by_all` |
 | `life_ok`: `tokens_ok`, `goaways_ok` | `fixed`: `any_reset_token`; `goaway`: `any_goaway`, `goaway_serves_none` |
-| `act_ok`: the first act; after the last | `received`: `first_elsewhere`, `first_left_out`; `after_gone` |
+| `act_ok`: the first act; after the last | `received`: `first_elsewhere`, `first_left_out`; `born_after_the_stop`; `after_gone` |
 | `settled` before the next | `unsettled` |
 | `Tick` | `tick_no_clock` |
 | `Opened`, `Refused` | `master_rejects`: `replay`, `taken_rest`, `keys_of_an_earlier_turn`; `acts`: `opened_early`, `kept_too_long`, `refused_again`; `received`: `other_turn`, `untimed_packet`, `other_than_the_refused`; `drops`: `small_initial_owed`, `other_scid_owed`, `counted_twice` |
@@ -81,28 +87,43 @@ breach alone.
 | `close_ok`: its ground | `master_rejects`: `groundless_close`; `fixed`: `hang_up`, `any_reason`; `drops`: `stop_without_goaway`, `integrity_by_history`; `close_misnamed` |
 | in the clear; the second | `app_close_in_clear`, `close_changes` |
 | `ending`, `must_close` | `fixed`: `silent_violation`; `ends`: `close_unreadable`; `drops`: `late_crypto` |
-| `asleep_ok`, each duty | `sleeps_on` for any; `master_rejects`: `sleeps_on_request`, `oversleeps`; `fixed`: `no_probe`, `no_reset`, `no_settings`; `debt`: `no_spare_id`, `uni_credit_never`, `lost_reset`, `lost_stop`, `left_path_unasked`; `stuck`: `unanswered` |
-| `master`: `params_ok`, `key_drawn` | `drops`: `no_uni_streams`; `retry`: `known_key` |
+| `asleep_ok`, each duty | `sleeps_on` for any; `master_rejects`: `sleeps_on_request`, `oversleeps`; `fixed`: `no_probe`, `no_reset`, `no_settings`; `debt`: `no_spare_id`, `uni_credit_never`, `one_stream_holds_all`, `lost_reset`, `lost_stop`, `left_path_unasked`; `stuck`: `unanswered` |
+| `master`: `params_ok`, `key_drawn` | `drops`: `no_uni_streams`, `no_requests`; `retry`: `known_key` |
 
-No critic, since no breach is known to matter: `ids_drawn_for`'s offset (O4).
+And lawful histories that are owed nothing, `lemma_*_unowed`: `drops`: `misaddressed` (with `lemma_retired_unnamed`); `stuck`: `ack_held_back`;
+`clauses`: `token_beside_a_packet`, `late_first_initial`.
 
 ## What the audit found
 
 Fixed, each with its critic (docs/rca/2026-12-24-clauses-that-left-room.md): MM-94 `moves`, MM-95 `taken_ok`, MM-96 `resets_apart`, MM-97
 `this_turns`, MM-98 `retry_made`/`retry_first`, MM-99 `frame_ok` for NEW_CONNECTION_ID.
 
-Open (carryover `cl-witness-audit`):
+MM-110 and MM-112 to MM-121 (docs/rca/2026-12-24-master-refused-and-let-through.md; `due_at` is cl-owes's MM-100, and its text): `addressed`, `opened_by_one`, `owes_streams`, `NewId`, `addrs`,
+`tokens_ok` (made on phase-cl-quicens2), `id_made_at`, a stopped server, `remembered`, `params_ok`, `retry_once`. O2, O4, O6, O7 and O8 of the first pass are among them.
+`critic/used.rs` has the too strict ones each on one history: what was asked wrongly is not asked there, and the breach is still refused.
 
-- **O1** `received_ok`: a second datagram taken in the turn a connection was born in is owed nothing. Our server takes one datagram a turn, so no
-  history of it has one; another server's could drop it. With `acts.take(1)` as the acts before it, a lawful packet number decode can be refused.
-- **O2** `tokens_ok`, no two IDs with one token: true of a MAC but for collisions, so not provable for every history. Closed (cl-quicens2, by ruling): the clause is gone, and no ID is given twice in its place (docs/master-theorem.md).
-- **O3** `retry_apart` is no RFC's own sentence (it follows from RFC 9000 §17.2.5.1 and §5.2) Closed (cl-quicens2): proved, `lifted::lemma_lift_apart_id`, from `retry_sent`, which looks the ID up in the table.
-- **O4** `id_made_at` ignores the offset that `l.ids` records, and `l.ids` may hold keys never given. `rand_apart` is only stronger for it.
+Closed: **O2** (`tokens_ok`: cl-quicens2 took out the clause on two IDs with one token, by ruling, and has no ID given twice in its place) and
+**O3**: `retry_apart` and `retry_once` are no RFC's own sentence (they follow from RFC 9000 §17.2.5.1 and §5.2), and the server is proved to
+meet both, in `accounts_proved`: `retry_sent` looks the ID up in the table (`lifted::lemma_lift_apart_id`), and a turn takes one datagram, so
+no other Retry and no connection comes of the Retry's turn (`once::lemma_lift_once`).
+
+Open (carryover `cl-witness-audit`, and `cl-slot-unopened` for the last):
+
+- **O1** a second datagram taken in the turn a connection was born in is owed nothing, and `this_turns` lets no packet of it be opened then.
+  Our server takes one datagram a turn. Another's may only pass it over, which its client cannot tell from a loss on the way.
 - **O5** a server may take an Initial and also answer it with a Retry; the client then drops the Retry (RFC 9000 §17.2.5.2) and nothing is lost.
-- **O6** an ACK's `Wake` is not excused while the amplification limit holds it back: too strict, and a client's own doing.
-- **O7** `takes_from` counts addresses the server forgot (`Dropped`), so it asks less than it could.
-- **O8** `retry_made` asks for an ID of the turn's draw, not for one no other datagram of that turn gave: a server that takes several
-  datagrams a turn could give two clients one ID, or a client the ID of a connection born later in the turn. Ours takes one a turn.
+- **O9** `id_made_at`: a spare of a pool may stand for more than one of its IDs. Two parts of a pool are drawn for by two timer units; that
+  they take different spares is not said by `drew_at`, as each unit has a redrawn pool of its own there.
+- **O10** `gone_ok`: a connection that broke a rule, or that we close, may go three PTOs later with its CONNECTION_CLOSE never sent though it could have
+  been. `asleep_ok` and `moves` owe the close, so only a server that is busy all that time gets by. To close it, `end_at` would begin at the
+  close sent, or where none can be.
+- **O11** nothing has a server that was asked to stop send a GOAWAY (RFC 9114 §5.2, SHOULD), nor keeps it from closing with H3_NO_ERROR
+  right after it while requests are unanswered.
+- **O12** a server that refuses a connection with CONNECTION_REFUSED (RFC 9000 §5.2.2, SHOULD for no room) has no ground for that close. Ours
+  drops the Initial or sends a Retry.
+- **O13** `owes_streams` asks for credit once half of it is used, so a client may have as few as 50 request streams at a time, where RFC 9114
+  §6.1 SHOULD has 100.
+- **The server breaks `received_ok`**: docs/rca/2026-12-24-slot-before-open.md.
 - MM-90's proof over the lives, MM-91 and MM-93 are open as cl-mastercheck has them.
 
 ## Needed of other crates
@@ -111,5 +132,10 @@ quic: the round trip of `rfc_protect_g` with `kp` true (W2).
 
 ## Where it stopped (2026-12-24)
 
-`scripts/prepush.sh -k shell` exits 0 on 4f027352e: the gates, the tests of os and shell, ct-check, five seeds of shell (highest 6,834,078,
-`UnitsG::pump_unit`, as before this area). `scripts/verify.sh`, mutants and `quick.sh` of other crates were not run. Next: W2, once quic has the round trip.
+Witness3 has cl-quicens2, cl-fed and phase-srv-int 4ac9de577, and `retry_once` proved (O3). `scripts/prepush.sh -k shell quictls quic h3`
+on 119dd94c4: the tests, ct-check and five seeds of each crate pass, and every gate but rfc-quantity, red for three digests that are
+cl-fed's (allowed_qs_superseded_err, allowed_qs_key_changes_err, allowed_qs_tp_err) and left to the merge. Highest of five seeds: shell
+6,642,175 (`master_proof::lemma_clocked_unit`), quictls 6,909,338 (`QuicServerG::tls_step`: the next clause on it should split it first),
+quic 6,790,782 (`Connection::collect_frames_b`), h3 5,790,847 (`request::run_b`). `scripts/verify.sh`, mutants (beyond their registry and
+types) and interop were not run. Next: W2, once quic has the round trip. Who adds a conjunct to `accounts_proved` also adds it to
+`retried::lemma_proved` and `get::whole::lemma_proved_is`.

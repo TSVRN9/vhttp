@@ -36,7 +36,7 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 22. **One `hide` may cost more than none; try the set.** `conn::ping_start`, dev loop: none 80%, `hide(ack_ok)` alone 108%, `hide(Connection::wf)` alone 70%, both with `spec_frame_bytes` and `spec_frame_type` 18%. Against entry 14: measure both.
 23. **After a relation gains a conjunct, prove its witnesses.** `scripts/dev.sh` does not recheck the users of a changed spec: `sat.rs`'s trace failed only in the full run. Run every `sat*`/`*_rejects` module that names the relation too.
 24. **Drop the hides, one at a time.** When: a fn or lemma with several `hide(..)` is near the cap or its seeds differ. Any `hide` in a body adds an axiom quantified over every spec fn of the crate, which Z3 instantiates again on each case split (`_nondefault_fuel_definition` in `z3 smt.qi.profile=true`; Verus's `--profile` does not show it). Move: measure without all of them, then without each; keep only what pays. `quic::Connection::add_built_b` 5.4M to 2.4M, `add_spaces_b` 5.5M to 3.0M with none left (seed 0). Pitfall: many bodies need them: `migrate_to` got worse without, `h3::request::RequestStream::on_data_b` went from 4.9M to 21.6M. For a spec hidden in many places, `#[verifier::opaque]` with `reveal` where it is read has no such cost. Measured on one trivial `assert` in `tls::flight_rest_b` (seed 0): 0.08M with one hide, 1.35M with two, 1.7M with four, 2.2M with eleven, 1.0M with eleven and `spinoff_prover`. So a second hide is what costs, before any proof is done.
-25. **Pass a state on as one opaque fact.** When: a fn's `requires` is a list of 20 or 30 facts it only forwards to the lemma that ends the step, over large ghost records. Move: `#[verifier::opaque] spec fn step_pre(..)` holding the list; the caller reveals it to establish it, the last lemma to use it, and the fn between sees one term. `UnitsG::put_back` 5.4M to 1.8M, `transmit_unit` 5.8M to 0.9M (crates/shell/src/units_g, seed 0). Pitfall: `reveal(Self::f)` is refused; write the type's name.
+25. **Pass a state on as one opaque fact.** When: a fn's `requires` is a list of 20 or 30 facts it only forwards to the lemma that ends the step, over large ghost records. Move: `#[verifier::opaque] spec fn step_pre(..)` holding the list; the caller reveals it to establish it, the last lemma to use it, and the fn between sees one term. `UnitsG::put_back` 5.4M to 1.8M, `transmit_unit` 5.8M to 0.9M (crates/shell/src/units_g, seed 0). Pitfall: `reveal(Self::f)` is refused; write the type's name. `UnitsG::pump_unit` 97.5% to under 50% (dev.sh, seed 0) once its call, the `holed` of what it took out and its closing lemmas were a fn and two lemmas (`pump_call`, `lemma_popped_holed`, `lemma_pump_done`).
 26. **Give each arm of a dispatch its own fn, with the whole contract.** When: a `match` ends in calls whose contracts are already the caller's, but one arm proves its own. `UnitsG::datagram` 7.7M on its worst seed to 1.7M (seed 0) once the arms with no slot became `undelivered`.
 27. **A loop's invariant as one opaque predicate, stepped by a lemma.** When: a loop's body only passes a dozen predicates on, and the fn stays near the cap even with the body in its own fn. Move: put them in `#[verifier::opaque] spec fn at_step(&self, start, k, ..)`; the body reveals it before the call, a `proof fn` with its own query takes the call's ensures to `at_step(k + 1)`, and the exit reveals it once. A loop's cost arithmetic goes the same way, into one opaque quantity (`x_fed`) with a step lemma. `H3ServerG::feed_all` ran out at 12M on seed 1; its body alone in `feed_one` left 12.2M in dev, `hide` of the same predicates 10.8M, the opaque `fed_to` 0.5M.
 28. **A scoped `assert .. by` states everything the rest needs.** When: you wrap a lemma call in `assert(P) by { lemma(); }` to keep its other facts out. Pitfall: a fact left out of `P` is not an error at once; Z3 may find it again under some seeds. `lemma_fed_facts` passed five seeds, then failed (17M) after a merge, for one implication missing from `P`; stated, it takes 0.04M.
@@ -215,6 +215,9 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 71. **An entry fn whose exits each prove a long contract: one exit fn for all that end early.** `quic::Connection::poll_transmit_body_b` 7.57M (seed 3): each of four returns cost about a third. One fn for a connection that is not open
     (`poll_shut_b`, which ensures the contract's bundle) took it from 92% to 41% (dev, seed 3); asserts before each return had gained 10%. In `collect_frames_b` the two lemma calls that only the early return reads went
     into its arm: 89% to 72% (seed 2). Lemma calls nothing reads: `sat::lemma_sat_open_released` had four, 81% to under 50% without them (seed 3).
+72. **A lemma that must use one more big relation: take what it gives as a `requires`, and call the other lemma in the parent.** `shell::lifted::lemma_lift_first` ran out (150%) when it called
+    `once::lemma_lift_once`, which needs `run_ok` beside `server_ok_run` (a second `hide`); with `!sent_by_life(ls, at) ==> retry_once(h, ls, at)` as its premise and the call in
+    `lemma_accounts_proved` it is not among the dear ones (dev, seed 0).
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
@@ -234,6 +237,27 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 
 - A seed run can fail with no Verus error: a fn between 8M and the hard limit verifies and is still over the cap. The gate's tail may cut the names off; `python3 -I tools/rlseeds.py <crate> --pin tools/verus-pin.txt --ceilings tools/rlimit-ceilings.txt target/rlimit-seeds/<crate>/seed-{0,1,2,3,4}.json` prints them, and the first seeds' files can be read while the rest still run.
 
+- A lemma for one arm of a big `match` spec (`master::frame_ok`, STREAM): one lemma opens the spec and takes each conjunct of the arm as a
+  `requires`, with no `hide` (25 hides: over 12M; none: under 0.4M), another proves the hard conjunct over plain variables, and the caller
+  keeps the spec folded with one `hide`. `critic::get::sends::lemma_stream_arm`; `lemma_control_frame` over 12M on four seeds, 3.4M after.
+
 ## Adding to this file
 Found a move that worked and is not here, or a pitfall in one that is? Add it: when it applies, the move, one example with its fn, commit and
 rlimit before and after. Say what you did not measure.
+
+**A relation over whole servers: say it of one connection, opaque, and take every `hide` out.** When: lemmas that only pass facts on (`unit_ok`,
+`world_ok`, `conns_on`, `heard_ok`) run out with five to nine `hide`s, and splitting them makes new ones run out. Move: delete all the
+hides; bundle what is passed on in opaque predicates (`stepped`, `worlds_on`), and state the step for one slot's two views `p`, `q`
+(`went_on(p, q)`, `stood_still(p, q)`) with no `SpecServer` in it. `shell::h3_run`: four lemmas over 150% and two over 125% to none
+above 20%, the module from 167 s to 25 s (dev, seed 0).
+
+**One step of one connection as an opaque fact, and one lemma that gives it.** When: an induction over the run whose cases each reveal the step fn, the invariant and the account. Move: an opaque `known(h, cfg, l, q)` (a view and its
+life) and an opaque `step_known(old, u, new, w, g)`, both ensured by one lemma over the run; the clause's own lemmas reveal those two alone. `shell::owed`: three lemmas from 150% to under 50% (dev, seed 0); the next
+clauses, `shell::sourced` and `shell::spoken`, took them as they are and stayed under 20% and 36%. Not measured: the other seeds.
+
+**A clause under a `match` over acts: a lemma for one act of one kind.** `shell::spoken::lemma_lift_given` 150% with two `hide`s and a `forall` over all kinds; with the act's kind in a helper's requires (`lemma_given_at`), none
+above 15% (dev, seed 0).
+
+**An induction over the run: the step in a lemma over two views, not over the run.** `shell::sourced::lemma_sourced_upto` passed on seeds 0, 1 and 4 (under 20% in dev) and ran out on seed 2 in the whole crate, with the step's two
+`forall`s in the induction's own body. The induction, the step at index `i` with `hide(server_ok_run)`, and the step over `old`, `new` in three lemmas: none above 11% on seeds 2 and 3 (dev). Try the seeds of a new module this way before
+the long run.

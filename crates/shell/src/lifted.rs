@@ -57,7 +57,8 @@ pub proof fn lemma_sent_step(old: SpecServer, u: Unit, new: SpecServer, p: (int,
         }),
 {
     reveal(led_next);
-    reveal(acts_next);
+    crate::h3_told::lemma_moved(old, u, new, r.0);
+    reveal(moved_next);
     let c = u->Transmit_slot;
     assert(old.slots.dom().contains(c));
     assert(r.0.who.dom().contains(c));
@@ -451,6 +452,7 @@ proof fn lemma_lift_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         lives_are(run, units, ls),
         forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
         sent_how(h, cfg, run, units, ls, k, at),
+        !sent_by_life(ls, at) ==> retry_once(h, ls, at),
     ensures
         retry_first(h, cfg, ls, at),
 {
@@ -533,9 +535,9 @@ proof fn lemma_lift_credit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     crate::id_nums::lemma_life_numbered(h, ls[j]);
 }
 
-/// `h[at]` is no connection's: the unit that sent it, `k`, answered a datagram, in the turn that drew `h[q]`.
+/// `h[at]` is no connection's: the unit that sent it, `k`, answered the datagram before it, and made no connection.
 #[verifier::spinoff_prover]
-proof fn lemma_answerer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, q: int) -> (k: int)
+pub proof fn lemma_answerer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int) -> (k: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -550,6 +552,8 @@ proof fn lemma_answerer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         run[k + 1].hist.len() == at + 1,
         run[k].hist == h.take(at - 1),
         run[k].hist.len() > 0 && run[k].hist[0] is Start,
+        run[k + 1].slots == run[k].slots,
+        at >= 2 && h[0] is Start && h[at - 1] is Recv,
 {
     hide(server_ok_run);
     let k = lemma_added(h, cfg, run, units, at);
@@ -577,7 +581,7 @@ proof fn lemma_lift_reset_draw(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         crate::fed_once::unfed(ls, q),
 {
     hide(server_ok_run);
-    let k = lemma_answerer(h, cfg, run, units, ls, at, q);
+    let k = lemma_answerer(h, cfg, run, units, ls, at);
     let x = run[k].hist;
     assert(turn_draw(x, q) && work_free(x, q)) by {
         let pool = choose|pool: Seq<u8>| at > 1 && #[trigger] half_at(h.take(at - 1), q, false, pool);
@@ -622,15 +626,26 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
 {
     hide(server_ok_run);
     lemma_begins(h, cfg, run, units);
-    assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j]) && close_last(ls[j]) by {
+    assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j]) && close_last(ls[j]) && reads_heard(h, ls[j])
+        && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]) && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j])) by {
         lemma_lift_timed(h, ls, j);
         lemma_lift_numbers(h, cfg, run, units, ls, j);
         lemma_lift_credit(h, cfg, run, units, ls, j);
         lemma_lift_close(h, cfg, run, units, ls, j);
+        crate::h3_run::lemma_lift_reads(h, cfg, run, units, ls, j);
+        crate::owed::lemma_lift_replies(h, cfg, run, units, ls, j);
+        crate::spoken::lemma_lift_crypto(h, cfg, run, units, ls, j);
+        crate::spoken::lemma_lift_given(h, cfg, ls[j]);
+        if crate::tp_ids::params_plain(cfg) {
+            crate::sourced::lemma_lift_params(h, cfg, run, units, ls, j);
+        }
     }
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) && retry_first(h, cfg, ls, at) by {
         let k = lemma_sent_how(h, cfg, run, units, ls, at);
         lemma_lift_sent(h, cfg, run, units, ls, k, at);
+        if !sent_by_life(ls, at) {
+            crate::once::lemma_lift_once(h, cfg, run, units, ls, at);
+        }
         lemma_lift_first(h, cfg, run, units, ls, k, at);
     }
     assert forall|j: int, k: int| 0 <= j < k < ls.len() implies ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k]) by {

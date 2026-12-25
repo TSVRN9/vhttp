@@ -1493,6 +1493,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         assert(pkt.dcid =~= zo.hs.ids@.odcid);
         assert(local_cids.issued()[0] =~= pkt.dcid);
         assert(local_cids.issued()[0] =~= sat_ping().packets[0].scid);
+        assert(tp@.initial_source_connection_id->0 =~= local_cids.issued()[0]);
         assert(sat_open_zp(w));
         assert(sat_open_views(w, p));
         assert(sat_open_streams(w, p));
