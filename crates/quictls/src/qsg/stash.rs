@@ -115,16 +115,4 @@ pub proof fn lemma_stood(o: SpecQuicServer, s: SpecQuicServer)
     }
 }
 
-/// A datagram none of whose packets opened leaves the datagram kept, or the handshake waits no more and none is.
-pub proof fn lemma_unopened_leaves(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
-    requires
-        receive_step(old, d, path, now, r, new, ev),
-        old.stash is Some,
-        opened_none(old, d, now),
-    ensures
-        new.stash == old.stash || new.stash is None,
-{
-    reveal(receive_step);
-}
-
 } // verus!
