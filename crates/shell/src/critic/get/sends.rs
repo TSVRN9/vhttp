@@ -276,6 +276,28 @@ proof fn lemma_params_say(r: Run)
     quic::tp::theorem_server_tp_roundtrip(our_tp(r));
 }
 
+/// The token of the connection's first datagram: the Retry's, or none of ours.
+#[verifier::spinoff_prover]
+proof fn lemma_token_told(r: Run)
+    requires
+        good_run(r),
+        bytes_good(r),
+    ensures
+        r.asked matches Some(x) ==> token_in(hist(r), r.cfg, 3 + z(r)) == Token::Valid(crate::critic::retried::first_id(x.d)),
+        r.asked is None ==> !(token_in(hist(r), r.cfg, 3 + z(r)) is Valid),
+{
+    reveal(bytes_good);
+    reveal(led);
+    lemma_event(r);
+    if let Some(x) = r.asked {
+        crate::critic::retried::lemma_token_back(hist(r), r.cfg, 3 + z(r), x.t, r.from, x.d);
+    } else if initial_of(r.d1) is Some {
+        let tok = initial_of(r.d1)->Some_0.2;
+        assert(tok.len() == 0);
+        lemma_no_token(r.cfg.retry_key, tok, r.from.b@, r.t1);
+    }
+}
+
 /// The transport parameters TLS sends are this connection's.
 pub proof fn lemma_params(r: Run)
     requires
@@ -285,22 +307,11 @@ pub proof fn lemma_params(r: Run)
         tp_ok(hist(r), r.cfg, life(r), our_cid(r)),
         rfc_transport_params(life(r).tp, false) == Ok::<SpecTp, u64>(our_tp(r)),
 {
-    reveal(bytes_good);
-    let h = hist(r);
     reveal(tp_of);
     reveal(ours_wf);
     quic::tp::theorem_server_tp_roundtrip(our_tp(r));
-    lemma_event(r);
     assert(life(r).acts[0] == act(r, 0));
-    reveal(led);
-    if let Some(x) = r.asked {
-        crate::critic::retried::lemma_token_back(h, r.cfg, 3 + z(r), x.t, r.from, x.d);
-    } else if initial_of(r.d1) is Some {
-        let tok = initial_of(r.d1)->Some_0.2;
-        assert(tok.len() == 0);
-        lemma_no_token(r.cfg.retry_key, tok, r.from.b@, r.t1);
-        assert(!(token_in(h, r.cfg, 3 + z(r)) is Valid));
-    }
+    lemma_token_told(r);
 }
 
 proof fn lemma_to_client(r: Run, n: nat)

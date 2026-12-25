@@ -583,7 +583,23 @@ proof fn lemma_unstopped(r: Run)
     lemma_event(r);
 }
 
+/// What the acts before and after say of its keys and its number.
+#[verifier::spinoff_prover]
+proof fn lemma_open_marks(r: Run, i: nat, b: nat)
+    requires
+        opening(i),
+        i == 16 ==> closes(r),
+        i < b <= 17,
+    ensures
+        gen_next(upto(r, i), from_client(r, i).kind, gen_for(r, i)),
+        was_opened(upto(r, b), from_client(r, i).kind, from_client(r, i).pn),
+{
+    lemma_gens(r, i);
+    assert(upto(r, b)[i as int] == act(r, i as int));
+}
+
 /// Its datagram is taken up by the end of the turn, after act `b`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_open_seen(r: Run, i: nat, b: nat)
     requires
         opening(i),
@@ -595,10 +611,8 @@ pub proof fn lemma_open_seen(r: Run, i: nat, b: nat)
         taken_up(hist(r), r.cfg, life(r), upto(r, i), upto(r, b), place(r, i)),
 {
     lemma_opening(r, i);
-    lemma_gens(r, i);
-    lemma_largest(r, i);
+    lemma_open_marks(r, i, b);
     lemma_first_small(r, i);
-    assert(upto(r, b)[i as int] == act(r, i as int));
     lemma_taken_up(
         hist(r),
         r.cfg,

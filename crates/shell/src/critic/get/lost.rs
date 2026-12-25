@@ -635,7 +635,52 @@ proof fn lemma_count_act(r: Run)
 // The response again
 // ---------------------------------------------------------------------------------------------------------------------
 
+/// None of the frames sent resets a stream or retires an ID, and stream 0's are of packet 1.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_are(r: Run)
+    ensures
+        forall|i: int| 0 <= i < sent(r, 16).len() ==> sent_is(#[trigger] sent(r, 16)[i]),
+{
+    let s = sent(r, 16);
+    assert forall|i: int| 0 <= i < s.len() implies sent_is(#[trigger] s[i]) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7);
+    }
+}
+
+spec fn sent_is(x: Fr) -> bool {
+    &&& !(x.f is ResetStream) && !(x.f is RetireConnectionId)
+    &&& x.f matches SpecFrame::Stream { stream_id, .. } ==> x.k is OneRtt && (stream_id == 0 ==> x.pn == 1)
+}
+
+/// None of the client's gives an ID.
+#[verifier::spinoff_prover]
+proof fn lemma_got_are(r: Run)
+    requires
+        roomy_run(r),
+    ensures
+        forall|i: int| 0 <= i < got(r, 16).len() ==> !((#[trigger] got(r, 16)[i]).f is NewConnectionId),
+{
+    let g = got(r, 16);
+    assert forall|i: int| 0 <= i < g.len() implies !((#[trigger] g[i]).f is NewConnectionId) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5);
+    }
+}
+
+/// Where only packet 1 had anything of stream 0 and is not acknowledged, the stream is not through.
+#[verifier::spinoff_prover]
+proof fn lemma_none_reached(h: Seq<Ev>, a: Seq<Act>)
+    requires
+        forall|i: int| 0 <= i < frames_out(h, a).len() ==> sent_is(#[trigger] frames_out(h, a)[i]),
+        !is_acked(a, PacketKind::OneRtt, 1),
+    ensures
+        !all_through(h, a, 0),
+        !reset_by(frames_out(h, a), 0),
+{
+    assert(!byte_reached(h, a, 0, 0));
+}
+
 /// The client acknowledged nothing of the response, so its stream is not through.
+#[verifier::spinoff_prover]
 proof fn lemma_not_there(r: Run)
     requires
         good_run(r),
@@ -644,14 +689,10 @@ proof fn lemma_not_there(r: Run)
         !all_through(hist(r), upto(r, 19), 0),
         !reset_by(sent(r, 16), 0),
 {
-    let (h, a, s) = (hist(r), upto(r, 19), sent(r, 16));
     lemma_tail_state(r, 19);
     lemma_tail_marks(r, 19);
-    assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).f is ResetStream) && (s[i].f matches SpecFrame::Stream { stream_id, .. } ==> (
-    stream_id == 0 ==> s[i].pn == 1)) by {
-        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7);
-    }
-    assert(!byte_reached(h, a, 0, 0));
+    lemma_sent_are(r);
+    lemma_none_reached(hist(r), upto(r, 19));
 }
 
 /// Sent again, it takes no more of the client's credit.
@@ -722,6 +763,7 @@ proof fn lemma_again_frame(r: Run)
 }
 
 /// The client's empty connection ID is still the one to send to.
+#[verifier::spinoff_prover]
 proof fn lemma_tail_id(r: Run)
     requires
         good_run(r),
@@ -731,16 +773,11 @@ proof fn lemma_tail_id(r: Run)
 {
     let a = upto(r, 19);
     lemma_tail_state(r, 19);
-    let (g, s) = (got(r, 16), sent(r, 16));
     assert(a[0] == act(r, 0));
     assert(first_scid(a) =~= Seq::<u8>::empty());
-    assert forall|i: int| 0 <= i < s.len() implies (#[trigger] s[i]).f != SpecFrame::RetireConnectionId(0) by {
-        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7);
-    }
-    lemma_untold(s, SpecFrame::RetireConnectionId(0));
-    assert forall|i: int| 0 <= i < g.len() implies !((#[trigger] g[i]).f is NewConnectionId) by {
-        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5);
-    }
+    lemma_sent_are(r);
+    lemma_untold(sent(r, 16), SpecFrame::RetireConnectionId(0));
+    lemma_got_are(r);
     assert(!we_retired(hist(r), a, 0));
 }
 

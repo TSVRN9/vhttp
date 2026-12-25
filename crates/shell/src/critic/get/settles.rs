@@ -280,6 +280,25 @@ pub proof fn lemma_settled(r: Run, n: nat)
     }
 }
 
+/// HANDSHAKE_DONE's packet is the one of its number, the last sent or the last but one.
+#[verifier::spinoff_prover]
+proof fn lemma_done_found(r: Run, n: nat)
+    requires
+        n == 12 || n == 14,
+    ensures
+        find_pkt(packets(r, n), PacketKind::OneRtt, 0) == Some(pkt_of(r.t2, r.from, o_done(r))),
+        pkt_of(r.t2, r.from, o_done(r)).counts,
+{
+    let xs = packets(r, 12);
+    assert(xs.last() == pkt_of(r.t2, r.from, o_done(r)));
+    if n == 14 {
+        let y = pkt_of(r.t3, r.from, o_resp(r));
+        assert(packets(r, 14) == xs.push(y));
+        assert(xs.push(y).last() == y && xs.push(y).drop_last() =~= xs);
+    }
+    crate::critic::get::sends::lemma_asks(o_done(r).frames, 0);
+}
+
 /// HANDSHAKE_DONE's packet, by the client's ACK of it: the last sent, and in flight.
 #[verifier::spinoff_prover]
 proof fn lemma_done_flies(r: Run)
@@ -294,10 +313,7 @@ proof fn lemma_done_flies(r: Run)
     lemma_packets(r, 12);
     lemma_opened(r, 12);
     lemma_discarded(r, 12);
-    let xs = packets(r, 12);
-    let x = pkt_of(r.t2, r.from, o_done(r));
-    assert(xs.last() == x);
-    crate::critic::get::sends::lemma_asks(o_done(r).frames, 0);
+    lemma_done_found(r, 12);
 }
 
 /// The client's ACK of HANDSHAKE_DONE is taken.
@@ -352,14 +368,8 @@ pub proof fn lemma_counted_act(r: Run)
     lemma_packets(r, 14);
     lemma_opened(r, 14);
     lemma_discarded(r, 14);
-    let xs = packets(r, 14);
+    lemma_done_found(r, 14);
     let x = pkt_of(r.t2, r.from, o_done(r));
-    assert(xs.last() == pkt_of(r.t3, r.from, o_resp(r)) && xs.drop_last().last() == x);
-    assert(find_pkt(xs.drop_last(), PacketKind::OneRtt, 0) == Some(x));
-    assert(find_pkt(xs, PacketKind::OneRtt, 0) == Some(x));
-    assert(eliciting(o_done(r).frames)) by {
-        assert(o_done(r).frames[0] is HandshakeDone);
-    }
     assert(a[12] == act(r, 12));
     assert(is_acked(a, PacketKind::OneRtt, 0));
     assert(a.last() == act(r, 13));
