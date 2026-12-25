@@ -211,18 +211,18 @@ proof fn lemma_quiet_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: 
 
 /// Nor what HTTP/3 had read of a request when it needed no more of it.
 #[verifier::spinoff_prover]
-proof fn lemma_quiet_heeded(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
+proof fn lemma_quiet_heeded(h: Seq<Ev>, l: Life, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         quieted(a, b),
     ensures
-        heeded(h, a, id) == heeded(h, b, id),
+        heeded(h, l, a, id) == heeded(h, l, b, id),
     decreases a.len(),
 {
     if a.len() == b.len() {
         lemma_quieted_whole(a, b);
     } else {
         lemma_quieted_step(a, b);
-        lemma_quiet_heeded(h, a.drop_last(), b, id);
+        lemma_quiet_heeded(h, l, a.drop_last(), b, id);
     }
 }
 
@@ -247,20 +247,20 @@ proof fn lemma_quiet_h3_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         assert(h3_seen(h, l, a).uni =~= h3_seen(h, l, b).uni);
         assert(h3_seen(h, l, a) == h3_seen(h, l, b));
         let id = choose|id: u64| h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c) && (id % 4 == 0
-            ==> request_ends(h, a, id));
+            ==> request_ends(h, l, a, id));
         assert(h3_read(a, id) == h3_read(b, id));
-        lemma_quiet_heeded(h, a, b, id);
-        lemma_quiet_request(h, a, b, id);
+        lemma_quiet_heeded(h, l, a, b, id);
+        lemma_quiet_request(h, l, a, b, id);
         assert(rfc_h3_close(h3_seen(h, l, b), id, h3_read(b, id).1, c));
     }
 }
 
-proof fn lemma_quiet_request(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
+proof fn lemma_quiet_request(h: Seq<Ev>, l: Life, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
-        heeded(h, a, id) == heeded(h, b, id),
+        heeded(h, l, a, id) == heeded(h, l, b, id),
         frames_in(h, a) == frames_in(h, b),
     ensures
-        request_ends(h, a, id) == request_ends(h, b, id),
+        request_ends(h, l, a, id) == request_ends(h, l, b, id),
 {
 }
 
