@@ -36,6 +36,67 @@ pub open spec fn bytes_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: nat, from: 
     }
 }
 
+/// An ID drawn for the connection, by its place in `l.ids`, before `h[at]`: whether the client was told of it, and whether it retired
+/// it since, is no matter, for the ID leads to this connection and to no other.
+pub open spec fn id_drawn_by(h: Seq<Ev>, l: Life, at: int, c: Seq<u8>) -> bool {
+    exists|n: u64, o: int| l.ids.contains_key(n) && #[trigger] drawn_at(h, at, Use::Id, c, l.ids[n].0, o)
+}
+
+/// No packet was opened after a Handshake packet.
+pub open spec fn hs_ends(a: Seq<Act>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < a.len() && ((#[trigger] a[i]) matches Act::Opened { p, .. } && p.kind is Handshake) ==> !((
+    #[trigger] a[j]) is Opened)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# For the purposes of
+//# avoiding amplification prior to address validation, servers MUST
+//# count all of the payload bytes received in datagrams that are
+//# uniquely attributed to a single connection.
+/// The ID `c` attributes the datagram `h[at]` to connection `l`: one drawn for it, or the client's first, by which the connection may
+/// be found until it goes on from a Handshake packet (that packet may be the one that ended it).
+pub open spec fn attributed(h: Seq<Ev>, l: Life, at: int, c: Seq<u8>) -> bool {
+    id_drawn_by(h, l, at, c) || c == l.odcid && match until_tick(l, tick_of(h, at)) {
+        Some(a) => hs_ends(a),
+        None => tick_of(h, at) < born(l) < at,
+    }
+}
+
+/// The datagram `h[at]` is `l`'s: it began the connection, or its Destination Connection ID says so.
+pub open spec fn came_for(h: Seq<Ev>, l: Life, at: int) -> bool {
+    at == born(l) || (dcid_of(ev_data(h[at])) matches Some(c) && attributed(h, l, at, c))
+}
+
+/// The bytes received from `from`, in the first `n` events, in datagrams attributed to this connection: what the amplification limit
+/// counts. `bytes_from` counts less, those whose ID the client may use, and is what an excuse for silence may rest on.
+pub open spec fn bytes_for(h: Seq<Ev>, l: Life, n: nat, from: Addr) -> nat
+    decreases n,
+{
+    if n == 0 || n > h.len() {
+        0
+    } else {
+        bytes_for(h, l, (n - 1) as nat, from) + match h[n - 1] {
+            Ev::Recv { from: f, bytes, .. } if f == from && came_for(h, l, n - 1) => bytes.len(),
+            _ => 0,
+        }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# Prior to validating the client address, servers MUST NOT send more
+//# than three times as many bytes as the number of bytes they have
+//# received.
+/// B6, of the datagram `h[at]`, after `a`.
+pub open spec fn amp_ok(h: Seq<Ev>, l: Life, a: Seq<Act>, at: int) -> bool {
+    let to = ev_peer(h[at]);
+    validated(h, a, to) || bytes_to(h, a, to) + ev_data(h[at]).len() <= 3 * bytes_for(h, l, at as nat, to)
+}
+
+/// B6: every datagram of the connection's is within the limit. `sent_allowed` asks it of each (`critic::amp`).
+pub open spec fn amp_kept(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, .. } ==> amp_ok(h, l, l.acts.take(i), at))
+}
+
 pub open spec fn bytes_to(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> nat
     decreases a.len(),
 {

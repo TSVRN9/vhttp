@@ -115,6 +115,36 @@ pub open spec fn missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Se
     &&& !passed_over(h, cfg, l, a, b, at, off, p)
 }
 
+/// MM-137 (fixed), which was too strict: these drops of a packet that opens are lawful. It is to another ID than the first of its datagram
+/// (§12.2), to one that is not in use, or its keys went with a packet before it (RFC 9001 §4.9): `misplaced` after some act `n`.
+pub proof fn lemma_misplaced_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain, n: int)
+    requires
+        a.len() <= n <= b.len(),
+        misplaced(h, cfg, l, b.take(n), at, p),
+        opened_before(b.take(n), at, off),
+    ensures
+        passed_over(h, cfg, l, a, b, at, off, p),
+{
+}
+
+/// The other way: what a packet of a later datagram did, `b[m]`, is no reason to have dropped this one.
+pub proof fn lemma_misplaced_later_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain, m: int)
+    requires
+        a.len() <= m < b.len(),
+        b[m] matches Act::Opened { at: i, .. } && at < i,
+        forall|n: int| a.len() <= n <= m ==> !#[trigger] misplaced(h, cfg, l, b.take(n), at, p),
+        forall|n: int| a.len() <= n <= m ==> !#[trigger] full_record(h, b.take(n), p.kind, p.pn),
+        p.kind is OneRtt || ev_peer(h[at]) == current_path(h, cfg, l, a),
+        forall|n: int| a.len() <= n <= b.len() ==> #[trigger] echoes_due(h, b.take(n), ev_peer(h[at])) + p.frames.filter(|f: SpecFrame| f is PathChallenge).len()
+            <= quic::path::MAX_RESPONSES,
+    ensures
+        !passed_over(h, cfg, l, a, b, at, off, p),
+{
+    assert forall|n: int| m < n <= b.len() implies !opened_before(#[trigger] b.take(n), at, off) by {
+        assert(b.take(n)[m] == b[m]);
+    }
+}
+
 /// `missed` from its clauses.
 pub proof fn lemma_missed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain)
     requires

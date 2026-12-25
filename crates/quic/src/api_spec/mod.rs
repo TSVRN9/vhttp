@@ -14,6 +14,8 @@ pub mod conn_ended;
 /// N7 (ruling COORD-R3).
 pub mod conn_paths;
 #[cfg(verus_keep_ghost)]
+pub mod conn_fed;
+#[cfg(verus_keep_ghost)]
 pub mod conn_on;
 pub mod conn_rx;
 /// Proof only (ruling H34F-R14).
@@ -37,6 +39,8 @@ pub mod acks;
 /// Proof only: what a packet makes us owe is sent (RFC 9000 §13.2.1).
 #[cfg(verus_keep_ghost)]
 pub mod owed;
+/// Proof only: why a packet number is refused, by the logs (RFC 9000 §12.3).
+pub mod refusals;
 /// Round-robin vocabulary (ruling H34F6-R1).
 pub mod h3s_rr;
 pub mod h3s_view;
@@ -55,10 +59,17 @@ pub mod ld_heard;
 #[cfg(verus_keep_ghost)]
 pub mod ld_from;
 #[cfg(verus_keep_ghost)]
+pub mod ld_named;
+#[cfg(verus_keep_ghost)]
+pub mod ld_frames;
+#[cfg(verus_keep_ghost)]
 pub mod rec_at;
+#[cfg(verus_keep_ghost)]
+pub mod ld_fate;
 #[cfg(verus_keep_ghost)]
 pub mod ld_fold;
 pub mod path_run;
+pub mod path_by;
 pub mod path_heard;
 #[cfg(verus_keep_ghost)]
 pub mod ld_thm;

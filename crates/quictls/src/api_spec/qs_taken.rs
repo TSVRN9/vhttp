@@ -7,12 +7,18 @@ use super::qs_acts::*;
 use super::qs_gen::*;
 use super::qs_held::*;
 use super::qs_rest::*;
+#[cfg(verus_keep_ghost)]
+use super::qs_link::rx_pkts;
+use super::qs_ran::*;
 use super::qs_tls::*;
+use quic::api_spec::ld_run::LdRun;
 use super::qs_view::*;
 use super::qs_walk::*;
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::opened::*;
 use quic::api_spec::p4d::SpecKeyPhase;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::refusals::{rec_tied, recs_plain};
 use crate::glue::*;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{crypto_chunks, packet_refused, taken_crypto, taken_frames, took_pn};
@@ -440,7 +446,9 @@ pub open spec fn closes_for(sent: Seq<quic::datagram::SpecOutDatagram>, e: TlsCa
 }
 
 /// The log over the datagram `d`, from `o` to `n`: entries of `d` only, each addressed to us and in its keys' order
-/// (`rest_logged`), under keys not newer than those `n` has in use, and if the datagram closed the connection, the reason.
+/// (`rest_logged`), under keys not newer than those `n` has in use, and if the datagram closed the connection, the reason. The records of packet
+/// numbers that `d`'s packets were held against are the log's, and the log's packets those processed (`qs_drops::lemma_receive_drops`
+/// reads the drops off them).
 #[verifier::opaque]
 pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> bool {
     &&& rx_ext(o.log, n.log, d)
@@ -449,6 +457,8 @@ pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> 
     &&& n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open
     // the key phase, whatever became of the connection
     &&& kp_led(o.kp, n.kp, n.log, d)
+    // RFC 9002 A.7: loss recovery took the ACK frames of the packets entered, and no other.
+    &&& conn_ran(o.h3s.conn.ld, n.h3s.conn, o.log, n.log)
     // the streams took the frames of the packets entered, and no other
     &&& conn_rx_run(o.h3s.conn, n.h3s.conn, got_frames(n.log, o.log.len() as int))
     &&& n.h3s.conn.v_client_scid_spec() == o.h3s.conn.v_client_scid_spec()
@@ -458,6 +468,14 @@ pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> 
     &&& super::qs_link::pkts_told(o) ==> super::qs_link::pkts_told(n)
     &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
         && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c) && closed_told(n.h3s.conn, o.log, n.log, c))
+    &&& recs_told(o, n)
+}
+
+/// The records of packet numbers an open `o` holds packets against are its logs', and the log's packets are those processed.
+#[verifier::opaque]
+pub open spec fn recs_told(o: SpecQuicServer, n: SpecQuicServer) -> bool {
+    &&& o.h3s.conn.v_phase_spec() is Open ==> o.keys.len() == 3 && rec_tied(o.h3s.conn) && recs_plain(o.h3s.conn)
+    &&& rx_pkts(o.h3s.conn) == got_pkts(o.log) && rx_pkts(n.h3s.conn) == got_pkts(n.log)
 }
 
 /// `sent` and the log's new entries give the reason a connection closed.
@@ -491,6 +509,8 @@ pub open spec fn born_logged(n: SpecQuicServer, d: Seq<u8>) -> bool {
     let c = n.h3s.conn;
     &&& rx_ext(a, n.log, d)
     &&& rest_logged(None, None, c, a, n.log)
+    // Loss recovery took the ACK frames of those packets, from its start on some path.
+    &&& c.v_phase_spec() is Open ==> exists|q: u64| #[trigger] conn_ran(LdRun { first: q, steps: Seq::empty() }, c, a, n.log)
     &&& first_entry(n.log, crate::cids::initial_od(d)->Some_0)
     &&& streams_took_log(c, n.log)
     &&& c.v_client_scid_spec() == scid_of(n.log)

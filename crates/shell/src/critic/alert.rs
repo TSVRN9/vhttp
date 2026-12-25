@@ -373,7 +373,9 @@ pub proof fn lemma_nothing_out(h: Seq<Ev>, a: Seq<Act>)
     let b = a.drop_last();
     assert(b.last() == a[0]);
     assert(frames_out(h, b.drop_last()).len() == 0 && frames_out(h, b).len() == 0);
-    assert(pkts(h, b.drop_last()).len() == 0 && pkts(h, b).len() == 0);
+    assert(b.drop_last() =~= Seq::<Act>::empty());
+    assert(pkts(h, b.drop_last()) =~= Seq::empty());
+    assert(pkts(h, b) =~= Seq::empty());
     assert forall|k: PacketKind, g: nat| #[trigger] sealed(a, k, g) == 0 by {
         lemma_none_sealed(a, k, g);
     }
@@ -658,6 +660,7 @@ pub proof fn lemma_alert_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         current_path(h, cfg, l, a) == from,
         bytes_from(h, cfg, l, 4, from) >= 1200,
+        bytes_for(h, l, 4, from) >= 1200,
         time_of(h, a) == read,
 {
     let b = a.drop_last();
@@ -868,6 +871,7 @@ proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps:
         current_path(h, cfg, l, a) == ev_peer(h[4]),
         bytes_to(h, a, ev_peer(h[4])) == 0,
         bytes_from(h, cfg, l, 4, ev_peer(h[4])) >= 1200,
+        bytes_for(h, l, 4, ev_peer(h[4])) >= 1200,
         !closed_by_them(h, a),
         closed_by_us(h, a) is None,
         !was_reset(a),
@@ -903,6 +907,7 @@ proof fn lemma_alert_sizes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps
         current_path(h, cfg, l, a) == from,
         bytes_to(h, a, from) == 0,
         bytes_from(h, cfg, l, 4, from) >= 1200,
+        bytes_for(h, l, 4, from) >= 1200,
         !closed_by_them(h, a),
         closed_by_us(h, a) is None,
         !was_reset(a),
@@ -1107,6 +1112,7 @@ proof fn lemma_alert_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 proof fn lemma_accounts_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         accounts_proved(h, cfg, ls),
+        recovery_proved(h, ls),
         forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j]),
         ls.len() == 1,
         forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d),
@@ -1130,12 +1136,14 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
     ensures
         accounts_proved(h, cfg, ls),
+        recovery_proved(h, ls),
 {
     hide(life_ok);
     reveal(life_fine);
     crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
 }
 
+/// The whole history is accounted for: its one connection is, and it sent the one datagram.
 #[verifier::spinoff_prover]
 proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires

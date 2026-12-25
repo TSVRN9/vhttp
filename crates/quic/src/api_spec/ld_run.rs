@@ -415,7 +415,7 @@ pub enum LdCause {
     Ack { k: PacketKind, a: SpecAck, now: u64, q: PathId, mad: u64 },
 }
 
-/// `act` is one that `c` may cause.
+/// `act` is one that `c` may cause; an ACK frame's own first step, `Named`, is not among them (`ld_heard::ld_ack`).
 pub open spec fn caused(c: LdCause, act: LdAct) -> bool {
     match c {
         //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2
@@ -429,7 +429,6 @@ pub open spec fn caused(c: LdCause, act: LdAct) -> bool {
             _ => false,
         },
         LdCause::Ack { k, a, now, q, mad } => match act {
-            LdAct::Named { k: k2, largest } => k2 == k && largest == a.largest,
             LdAct::Acked { k: k2, lo, hi, i, j } => k2 == k && forall|p: u64| lo <= p <= hi ==> #[trigger] crate::ack::ack_contains(a, p),
             LdAct::Sample { k: k2, r, ack_delay, mad: m2, now: t } => k2 == k && r.pn == a.largest && r.ack_eliciting && m2 == mad && t == now,
             LdAct::Newly { k: k2, now: t } => k2 == k && t == now,
@@ -550,15 +549,6 @@ pub broadcast proof fn lemma_grew_refl(a: LdRun)
 {
     reveal(LdRun::grew);
     assert(a.steps.subrange(0, a.steps.len() as int) =~= a.steps);
-}
-
-pub broadcast proof fn lemma_by_grew(o: LdRun, n: LdRun, c: LdCause)
-    requires
-        #[trigger] ld_by(o, n, c),
-    ensures
-        n.grew(o),
-{
-    reveal(ld_by);
 }
 
 /// The steps of a poll for a datagram to send: numbers, packets sent, the window's use known, and room made for a probe

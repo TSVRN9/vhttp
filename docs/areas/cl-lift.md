@@ -11,13 +11,16 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `life_timed` of each life: every clock read of its life, once, in order (was inside `life_ok`) | B1, E1 | proved | `lifted::lemma_lift_timed` |
 | `numbers_rise` of each life: no packet number twice (was only inside `packet_allowed`) | B3 | proved | `numbers.rs` |
 | `dgrams_sealed` of each life: a datagram is its packets, under the keys and generations its act names (was only inside `sent_allowed`) | B2 | proved | `sealed.rs` |
+| `room_kept` of each life: no key seals more than its limit (a 1-RTT key: by the datagrams as long as their packets), and no more 1-RTT packets go than there are packet numbers (was only inside `sent_allowed`) | D4, in part | proved | `numbers.rs`, `worn.rs` |
 | `credit_kept` of each life: no STREAM frame past the client's limits (named out of `frame_ok`) | B9 | proved | `credit.rs` |
 | `causes_kept` of each life: what an ACK or RETIRE_CONNECTION_ID names came (named out of `frame_ok`) | B10, in part | proved | `causes.rs` |
 | `ids_numbered` of each life: the IDs it issued are numbered in order (named out of `frame_ok`) | B10, in part | proved | `id_nums.rs` |
+| `decided_once` of each whole life (`woven::whole`): a packet is acknowledged or lost once, after it was sent, counted once at most, after that, and acknowledged only if an ACK frame received before names it (`recovery_proved`; was only inside `act_ok`) | B7, B8, in part | proved | `decided.rs`, `judged_run.rs`, `acked_run.rs` |
 | `owned_once`: each datagram is one connection's | | proved | `outs.rs` |
 | `one_clock` | T1 | proved | `master_proof.rs` |
 | `draws_apart`: `rand_apart` of every two lives, the draws given to TLS too | T2 | proved | `lifted.rs`, `fed_once.rs` |
 | `resets_apart`: no Stateless Reset shows bytes of a draw given to TLS | T2, B11 | proved | `lifted::lemma_lift_reset_draw` |
+| `amp_kept` of each life: at most three times what came for the connection from an address not validated (was only inside `sent_allowed`) | B6 | proved | `amps.rs`, `attributed.rs` |
 | `sents_for`: every datagram sent has its cause | B11 | proved | `lifted::lemma_lift_sent`, `named.rs` |
 | `reads_heard`, `replies_owed` of each life: what HTTP/3 read, and the response owed to it (were only in `act_ok`) | A1, A3 | proved | `h3_run.rs`, `owed.rs` |
 | `crypto_given`, `crypto_said` of each life: TLS's calls and the CRYPTO frames sent (were only in `act_ok`) | C1, C3 | proved | `fed.rs`, `spoken.rs` |
@@ -34,7 +37,7 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `retry_first` | B11 | proved | `lifted::lemma_lift_first`, `firsts.rs` (cl-quicens2.md), `once.rs` (cl-witness.md) |
 | `close_last` of each life: after a close only that close (was only inside `sent_allowed`) | D3 | proved | `lifted::lemma_lift_close`, `shut.rs` (cl-quicens2.md) |
 
-Twenty-four are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
+Twenty-six are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
 
 ## What each open one needs
 
@@ -44,7 +47,7 @@ Twenty-four are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life
 - **E5** (`gone_ok`): `ends_ok` gives a passed deadline; the clause asks for the time in the acts (`end_at`, `idle_at`). Needs of quic: the idle and closing deadlines (`v_idle_term`, closed) as functions of the two logs.
 - **E2** (`Duty::Reply`, `Duty::Tls`): what it needs is in docs/areas/cl-fed.md.
 - **E6** (`moves`): row moves-lift; docs/areas/cl-tlsens3.md, E6, says what each duty needs.
-- **E4** (`received_ok`): `all_came` gives that each act was in time. Needs of quic: a packet dropped as a duplicate is one that its space's record holds.
+- **E4** (`received_ok`): `all_came` gives that each act was in time. The reason of every drop is proved over the run (cl-quicens3.md); what the lives still need is there.
 
 ## Decisions
 

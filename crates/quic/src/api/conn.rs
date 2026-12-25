@@ -134,6 +134,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.v_rx_measure() <= crate::conn::rx_cap()
     // §8.2.2 (ruling CONN-IF2-R4): on every path, no more PATH_RESPONSE datagrams than datagrams received.
     &&& crate::api_spec::p6::resp_ratio_ok(v)
+    // §8.1, §8.2: every path's history is within three times what it received, and each event of it allowed.
+    &&& crate::api_spec::conn_fed::trs_lawful(v)
     // §9.5: over every datagram ever sent, one peer CID to two addresses only on the peer's own reuse.
     &&& crate::api_spec::cid_hist::cid_reuse_ok(v)
     // RFC 9000 §12.3, RFC 9001 §6.6: each packet sent has its own number, below its space's cap.
@@ -990,6 +992,10 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         assert(1u64 << 60 == 0x1000_0000_0000_0000u64) by (bit_vector);
         assert(local_tp_ok(tp@));
         assert(peer_tp_wf(tp_peer@));
+        crate::api_spec::refusals::lemma_plain(recv_i);
+        crate::api_spec::refusals::lemma_plain(recv_h);
+        crate::api_spec::refusals::lemma_plain(recv_1);
+        crate::api_spec::refusals::lemma_recs_plain(z);
         lemma_sat_conn(z, zc, tp, tp_peer);
     }
     (Ghost(z), Ghost(zc), tp, tp_peer)
@@ -1483,6 +1489,11 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
             reveal(sat_owed);
         }
         assert(reason@.take(0) =~= Seq::<u8>::empty());
+        crate::api_spec::refusals::lemma_plain(recv_i);
+        crate::api_spec::refusals::lemma_plain(recv_h);
+        crate::api_spec::refusals::lemma_plain(recv_1);
+        crate::api_spec::refusals::lemma_plain(rx1);
+        crate::api_spec::refusals::lemma_recs_plain(zp);
         assert(crate::rfc_conn::conn_cids_fresh(zp)) by {
             assert(tp@.initial_source_connection_id->0 =~= local_cids.issued()[0]);
         }

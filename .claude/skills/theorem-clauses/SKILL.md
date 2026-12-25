@@ -27,6 +27,7 @@ A new conjunct of `accounts_proved` also goes into `critic::get::whole::life_pro
 
 ## Three ways a statement says too little
 - **None missing.** "Every entry is right" is met by leaving entries out. Say that each thing that happened has its entry, too.
+  "Each packet in the list opened" (`walk_ok`) is met by an empty list: let the list be a function of the state and the datagram (`qs_drops::opened_by`), not a bound variable.
 - **Free witness.** An `exists` or an unbound variable claims nothing. Name the witness from the views before and after the step
   (docs/rca/2026-12-23-free-witness-closes.md).
 - **Wide excuse.** For each "or it was dropped, gone, full", ask what a server that always takes that way out gets past.
@@ -44,7 +45,8 @@ A comment that says what the server does is not a clause: look for the one that 
 `stopped`, `was_drawn` and other `exists` over the history make `act_ok`'s users slow: prove them in a lemma of their own.
 It is what a reader must trust. Show the lawful history it refuses or the bad one it accepts, fix it from the RFC's text, and add a
 lemma in crates/shell/src/critic that refuses the bad history. Check that some history meets the critic's premises. Moving a clause must
-leave `accounts` as strong as it was. Push such a change by itself, with the clause in the subject.
+leave `accounts` as strong as it was. For a clause that was too strict, name the lemma after the old rule it
+refuses (`lemma_every_number_kept_rejects`): tools/proof_callers.py wants a caller for every other name. Push such a change by itself, with the clause in the subject.
 A lemma that puts an accepted history together: no `hide` (each adds an axiom over every spec fn, see verus-proof-techniques 14), one
 `spinoff_prover` lemma per clause, said of any `at` and `ls` with the facts it needs as `requires`; `critic/retried.rs` is one.
 
@@ -61,3 +63,18 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **An invariant over a history beats a clause on each step.** "Every number acknowledged is one a packet processed names" went into `conn_inv` (`named_told`), and quictls and the shell needed no step lemma for it; the plan had been
   to say of each call of three crates how those numbers move. Look for the fact that holds of every state before lifting how one step changes it.
 - **Two layers that name one thing differently** (a key phase by its first packet number, a generation by its count) are joined by an invariant of the outer one, with the inner one's fields in it (`phase::in_phase`).
+
+## From cl-recov2
+- An upper count for a limit and a lower count for an excuse are two folds. One fold for both makes the clause refuse a lawful run (B6: `bytes_from`).
+- Put a fact of a table into the step that uses it, not into an invariant of every view.
+- Before threading a new relation through a crate's ops, read what each `conn_step_*` says already.
+- Where acts of two sources share one list, order them so that the act a verdict is about stands first (a datagram before the steps that send its packets): then "sent before" is a prefix fact.
+- An invariant between acts and a state: say it for one step in one module, carry it over the order of the steps and over the run in another that never reveals it (`shell::decided`, `judged_run`).
+- **Look for the act before you lift the clause about it.** `forall|i| acts[i] is X ==> ok(..)` holds of any list with no `X`. `reset_ok` looked ready to lift; `shell::exact` never writes a `Reset` act (docs/areas/cl-recov2.md, D5). Grep the
+  step fn that makes the acts for the constructor first.
+- **A `forall` over a fold's values, in an induction over that fold: an opaque name.** `forall|j| .. led_of(run, units, k).0.ls[j] ..` as a loose premise made Z3 unfold the fold (`acked_run::lemma_named_upto` 150% to 179% of the cap); named
+  `none_opened(w, w2)` and opaque it passed (dev, seed 0).
+- **A tally of the acts against a counter of the state: relate call by call, transitively.** `quictls::qsg::worn::worn_on(a, b)` (the count does not fall, the generation does not go back) is opaque, has a lemma for each call, and the shell
+  carries `tally <= count` over any unit by the one relation; only the send opens the counter (`shell::worn`).
+- **When a merge puts new acts after a unit's, keep the unit lemma over the old step and add one lemma for what was appended.** `exact::acts_next` became `said_next(moved_next(..))`: `amps`, `plain`, `attributed` now reveal `moved_next`
+  alone, and `lemma_said_amp`, `lemma_said_plain` carry the fact over the appended acts through `h3_told::says`. The induction then needs a step lemma of its own (`amps::lemma_amps_step`; 150% to under 40%, dev, seed 0).

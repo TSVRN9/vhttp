@@ -788,6 +788,7 @@ pub proof fn lemma_proved_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> answered_for(h, cfg, ls, at),
     ensures
         accounts_proved(h, cfg, ls),
+        recovery_proved(h, ls),
 {
     lemma_one_of_each(h, cfg, ls);
     lemma_no_draw_shown(h, cfg, ls);
@@ -823,6 +824,7 @@ pub open spec fn life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& dgrams_sealed(h, cfg, l)
     &&& tokens_ok(h, cfg, l) && ids_drawn_for(h, l)
     &&& goaways_ok(h, l)
+    &&& room_kept(h, l) && amp_kept(h, l) && decided_once(h, l)
     &&& crate::rested::acts_rested(h, l)
     &&& reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l)
     &&& crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, l)
@@ -852,6 +854,9 @@ pub proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     lemma_life_given(h, cfg, l);
     crate::critic::goaway::lemma_life_goaways(h, cfg, l);
     crate::critic::rested::lemma_life_rested(h, cfg, l);
+    crate::critic::decided::lemma_life_decided(h, cfg, l);
+    crate::critic::room::lemma_life_room(h, cfg, l);
+    crate::critic::amp::lemma_life_amp(h, cfg, l);
     crate::critic::reads::lemma_life_reads(h, cfg, l);
     crate::critic::owed::lemma_life_owed(h, cfg, l);
     crate::critic::spoken::lemma_life_spoken(h, cfg, l);
@@ -873,10 +878,11 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         life_ok(h, cfg, l),
         close_last(l),
         one_clock(h),
-        h.len() > 0 && h[0] == (Ev::Start { cfg }),
+        begins_with(h, cfg),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
     ensures
         accounts_proved(h, cfg, ls),
+        recovery_proved(h, ls),
 {
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies answered_for(h, cfg, ls, at) by {
         lemma_sent_alone(h, cfg, l, ls, at);

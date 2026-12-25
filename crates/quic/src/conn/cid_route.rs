@@ -317,7 +317,13 @@ pub proof fn lemma_fold_tokens(s: Set<Seq<u8>>, l: Seq<CidUpdate>, out: Seq<CidU
     }
 }
 
-/// What the invariant gives a reset: while every `Add` was fresh, the log leaves every CID issued routed.
+/// Every CID of `s` was issued, or is the original while that is in use.
+#[verifier::opaque]
+pub open spec fn routed_ours(s: Set<Seq<u8>>, live: bool, od: Seq<u8>, a: Seq<Seq<u8>>) -> bool {
+    forall|x: Seq<u8>| #[trigger] s.contains(x) ==> a.contains(x) || live && x == od
+}
+
+/// What the invariant gives a reset: while every `Add` was fresh, the log leaves every CID issued routed, and no other but the original.
 pub proof fn lemma_issued_routed(r: Set<Seq<u8>>, clean: bool, l: Seq<CidUpdate>, live: bool, od: Seq<u8>, a: Seq<Seq<u8>>)
     requires
         routed_inv(r, clean, l, routed_seq(live, od, a)),
@@ -325,7 +331,9 @@ pub proof fn lemma_issued_routed(r: Set<Seq<u8>>, clean: bool, l: Seq<CidUpdate>
     ensures
         forall|i: int| 0 <= i < a.len() ==> route_fold(r, l).contains(#[trigger] a[i]),
         live ==> route_fold(r, l).contains(od),
+        routed_ours(route_fold(r, l), live, od, a),
 {
+    reveal(routed_ours);
     let s = routed_seq(live, od, a);
     let off: int = if live { 1 } else { 0 };
     if live {
@@ -335,6 +343,13 @@ pub proof fn lemma_issued_routed(r: Set<Seq<u8>>, clean: bool, l: Seq<CidUpdate>
     assert forall|i: int| 0 <= i < a.len() implies route_fold(r, l).contains(#[trigger] a[i]) by {
         assert(s[off + i] == a[i]);
         assert(s.to_set().contains(a[i]));
+    }
+    assert forall|x: Seq<u8>| #[trigger] route_fold(r, l).contains(x) implies a.contains(x) || live && x == od by {
+        assert(s.contains(x));
+        let i = choose|i: int| 0 <= i < s.len() && s[i] == x;
+        if i >= off {
+            assert(a[i - off] == x);
+        }
     }
 }
 
@@ -361,6 +376,24 @@ pub proof fn lemma_fold_none(s: Set<Seq<u8>>, l: Seq<CidUpdate>)
         }
         assert(!(l[l.len() - 1] is Add));
         lemma_fold_none(s, p);
+    }
+}
+
+/// The fold over a log that moves no route.
+pub proof fn lemma_fold_still(s: Set<Seq<u8>>, l: Seq<CidUpdate>)
+    requires
+        forall|i: int| 0 <= i < l.len() ==> !((#[trigger] l[i]) is Add) && !(l[i] is Remove),
+    ensures
+        route_fold(s, l) == s,
+    decreases l.len(),
+{
+    if l.len() > 0 {
+        let p = l.drop_last();
+        assert forall|i: int| 0 <= i < p.len() implies !((#[trigger] p[i]) is Add) && !(p[i] is Remove) by {
+            assert(p[i] == l[i]);
+        }
+        assert(!(l[l.len() - 1] is Add) && !(l[l.len() - 1] is Remove));
+        lemma_fold_still(s, p);
     }
 }
 

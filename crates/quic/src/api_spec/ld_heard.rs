@@ -25,12 +25,10 @@ pub open spec fn pumped(o: LdRun, n: LdRun, mad: u64, closed: bool) -> bool {
 }
 
 /// The ACK frame `a` of space `k` processed at `now`, the peer's `mad`, took the history from `o` to `n`: first its
-/// Largest Acknowledged, then only what the frame causes, and no packet in flight that it acknowledges is left.
+/// Largest Acknowledged, once, then only what the frame causes, and no packet in flight that it acknowledges is left.
 #[verifier::opaque]
 pub open spec fn ld_ack(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, mad: u64) -> bool {
-    &&& exists|q: u64| #[trigger] ld_by(o, n, LdCause::Ack { k, a, now, q, mad })
-    &&& o.steps.len() < n.steps.len()
-    &&& n.steps[o.steps.len() as int].act == LdAct::Named { k, largest: a.largest }
+    &&& exists|m: LdRun, q: u64| #[trigger] ld_by(m, n, LdCause::Ack { k, a, now, q, mad }) && did_one(o, m, LdAct::Named { k, largest: a.largest })
     &&& forall|x: int| 0 <= x < n.now_state().fl[sp(k)].len() ==> !ack_contains(a, (#[trigger] n.now_state().fl[sp(k)][x]).pn)
 }
 
@@ -111,22 +109,18 @@ pub proof fn lemma_ended(s: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck
 pub proof fn lemma_ld_ack(o: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, q: u64, mad: u64)
     requires
         did_one(o, m, LdAct::Named { k, largest: a.largest }),
-        n.grew(m),
-        ld_by(o, n, LdCause::Ack { k, a, now, q, mad }),
+        ld_by(m, n, LdCause::Ack { k, a, now, q, mad }),
         forall|x: int| 0 <= x < n.now_state().fl[sp(k)].len() ==> !ack_contains(a, (#[trigger] n.now_state().fl[sp(k)][x]).pn),
     ensures
         ld_ack(o, n, k, a, now, mad),
 {
     reveal(ld_ack);
-    reveal(LdRun::grew);
-    let i = o.steps.len() as int;
-    assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
 }
 
-/// Frame `j` of packet `i` is an ACK frame that causes `act` at some time.
+/// Frame `j` of packet `i` is an ACK frame that `act` begins with, or that causes it at some time.
 pub open spec fn ack_causes(packets: Seq<SpecPlain>, i: nat, j: nat, act: LdAct) -> bool {
-    rx_frame(packets, i, j) matches Some(SpecFrame::Ack(a)) && exists|now: u64, q: PathId, mad: u64| #[trigger]
-        caused(LdCause::Ack { k: packets[i as int].kind, a, now, q, mad }, act)
+    rx_frame(packets, i, j) matches Some(SpecFrame::Ack(a)) && (act == (LdAct::Named { k: packets[i as int].kind, largest: a.largest }) || exists|now: u64, q: PathId, mad: u64| #[trigger]
+        caused(LdCause::Ack { k: packets[i as int].kind, a, now, q, mad }, act))
 }
 
 /// A step that the datagram `packets` may make loss recovery take: a path's start or restart, the Initial space's discard,
@@ -159,6 +153,16 @@ proof fn lemma_heard_cat(a: LdRun, b: LdRun, c: LdRun, packets: Seq<SpecPlain>)
     }
 }
 
+pub proof fn lemma_heard_one_grew(o: LdRun, n: LdRun, act: LdAct)
+    requires
+        did_one(o, n, act),
+    ensures
+        n.grew(o),
+{
+    reveal(LdRun::grew);
+    assert(n.steps.subrange(0, o.steps.len() as int) =~= o.steps);
+}
+
 proof fn lemma_heard_one(o: LdRun, n: LdRun, act: LdAct, packets: Seq<SpecPlain>)
     requires
         did_one(o, n, act),
@@ -184,9 +188,19 @@ proof fn lemma_heard_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: S
             let a = rx_frame(packets, i, j)->0->Ack_0;
             let k = packets[i as int].kind;
             let t = clamped(now, o.ld.now_state().clock);
-            let q = choose|q: u64| #[trigger] ld_by(o.ld, n.ld, LdCause::Ack { k, a, now: t, q, mad: tp.mad });
+            let (m, q) = choose|m: LdRun, q: u64| #[trigger] ld_by(m, n.ld, LdCause::Ack { k, a, now: t, q, mad: tp.mad })
+                && did_one(o.ld, m, LdAct::Named { k, largest: a.largest });
+            assert(n.ld.grew(o.ld)) by {
+                lemma_heard_one_grew(o.ld, m, LdAct::Named { k, largest: a.largest });
+                lemma_grew_trans(o.ld, m, n.ld);
+            }
             assert forall|x: int| o.ld.steps.len() <= x < n.ld.steps.len() implies heard(packets, (#[trigger] n.ld.steps[x]).act) by {
-                assert(caused(LdCause::Ack { k, a, now: t, q, mad: tp.mad }, n.ld.steps[x].act));
+                if x == o.ld.steps.len() {
+                    reveal(LdRun::grew);
+                    assert(n.ld.steps.subrange(0, m.steps.len() as int)[x] == m.steps[x]);
+                } else {
+                    assert(caused(LdCause::Ack { k, a, now: t, q, mad: tp.mad }, n.ld.steps[x].act));
+                }
                 assert(ack_causes(packets, i, j, n.ld.steps[x].act));
             }
         },

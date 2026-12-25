@@ -1,0 +1,305 @@
+//! What a datagram's processed packets make loss recovery do, frame by frame (RFC 9002 A.7): the recovery's history takes the
+//! ACK frames of exactly those packets, each once and in order; between two frames it takes only what no frame decides.
+use super::ld_heard::{did_one, ld_ack, ld_acked};
+use super::ld_run::*;
+use crate::ack::SpecAck;
+use crate::api::recovery::AckTp;
+use super::conn_view::SpecConn;
+use crate::conn::{conn_ld_closed, conn_ld_completed, conn_rec_same, ld_drops, ld_emptied};
+use crate::conn::{rx_ev_pos, rx_frame, rx_frame_has, rx_rec_ev_ok, rx_sound, rx_sound_t, RecSt, RxCx, RxRecEv};
+use crate::datagram::SpecPlain;
+use crate::frame::SpecFrame;
+use crate::payload::PacketKind;
+use vstd::prelude::*;
+
+verus! {
+
+/// The frames `fs` of a packet of space `k`.
+pub open spec fn of_kind(k: PacketKind, fs: Seq<SpecFrame>) -> Seq<(PacketKind, SpecFrame)> {
+    fs.map_values(|f: SpecFrame| (k, f))
+}
+
+/// The frames of the packets of `ps` that `took` marks, in order, each with its packet's space.
+pub open spec fn taken_kinds(ps: Seq<SpecPlain>, took: Seq<bool>) -> Seq<(PacketKind, SpecFrame)>
+    decreases took.len(),
+{
+    if took.len() == 0 {
+        Seq::empty()
+    } else {
+        let n = took.len() - 1;
+        let r = taken_kinds(ps, took.drop_last());
+        if took[n] { r + of_kind(ps[n].kind, ps[n].frames) } else { r }
+    }
+}
+
+/// What no frame decides: a new path's start, a space given up with its keys, a new burst allowance.
+pub open spec fn no_frames(act: LdAct) -> bool {
+    act is Path || act is Burst || act is Discard
+}
+
+/// The history went on from `o` to `n` by such steps alone, if by any.
+#[verifier::opaque]
+pub open spec fn ld_idle(o: LdRun, n: LdRun) -> bool {
+    &&& n.first == o.first
+    &&& o.steps.len() <= n.steps.len()
+    &&& n.steps.take(o.steps.len() as int) == o.steps
+    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> no_frames((#[trigger] n.steps[i]).act)
+}
+
+/// Frame `x.1`, of a packet of space `x.0`, processed at `now`: an ACK does what RFC 9002 A.7 says, a PATH_RESPONSE may
+/// start a path's controller and RTT estimate again (RFC 9000 §9.4), and no other frame does anything.
+pub open spec fn ld_frame(o: LdRun, n: LdRun, x: (PacketKind, SpecFrame), now: u64, tp: AckTp) -> bool {
+    match x.1 {
+        SpecFrame::Ack(a) => ld_acked(o, n, x.0, a, now, tp),
+        SpecFrame::PathResponse(_) => n == o || exists|q: u64| #[trigger] did_one(o, n, LdAct::Reset { q }),
+        _ => n == o,
+    }
+}
+
+/// The frames `xs`, processed at `now` in this order, took the history from `o` to `n`.
+#[verifier::opaque]
+pub open spec fn ld_frames(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp) -> bool
+    decreases xs.len(),
+{
+    if xs.len() == 0 {
+        ld_idle(o, n)
+    } else {
+        exists|a: LdRun, b: LdRun| ld_frames(o, a, xs.drop_last(), now, tp) && #[trigger] ld_frame(a, b, xs.last(), now, tp) && ld_idle(b, n)
+    }
+}
+
+pub proof fn lemma_idle_refl(o: LdRun)
+    ensures
+        ld_idle(o, o),
+{
+    reveal(ld_idle);
+    assert(o.steps.take(o.steps.len() as int) =~= o.steps);
+}
+
+pub proof fn lemma_idle_one(o: LdRun, n: LdRun, act: LdAct)
+    requires
+        did_one(o, n, act),
+        no_frames(act),
+    ensures
+        ld_idle(o, n),
+{
+    reveal(ld_idle);
+    assert(n.steps.take(o.steps.len() as int) =~= o.steps);
+}
+
+pub proof fn lemma_idle_cat(a: LdRun, b: LdRun, c: LdRun)
+    requires
+        ld_idle(a, b),
+        ld_idle(b, c),
+    ensures
+        ld_idle(a, c),
+{
+    reveal(ld_idle);
+    let (i, j) = (a.steps.len() as int, b.steps.len() as int);
+    assert(c.steps.take(i) =~= c.steps.take(j).take(i));
+    assert forall|x: int| i <= x < c.steps.len() implies no_frames((#[trigger] c.steps[x]).act) by {
+        if x < j {
+            assert(c.steps.take(j)[x] == b.steps[x]);
+        }
+    }
+}
+
+/// No frame.
+pub proof fn lemma_frames_nil(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_idle(o, n),
+        xs.len() == 0,
+    ensures
+        ld_frames(o, n, xs, now, tp),
+{
+    reveal(ld_frames);
+}
+
+pub proof fn lemma_frames_one(o: LdRun, n: LdRun, x: (PacketKind, SpecFrame), now: u64, tp: AckTp)
+    requires
+        ld_frame(o, n, x, now, tp),
+    ensures
+        ld_frames(o, n, seq![x], now, tp),
+{
+    let xs = seq![x];
+    lemma_idle_refl(o);
+    lemma_idle_refl(n);
+    lemma_frames_nil(o, o, xs.drop_last(), now, tp);
+    assert(ld_frame(o, n, xs.last(), now, tp));
+    reveal_with_fuel(ld_frames, 1);
+}
+
+/// The calls that leave loss recovery alone, or give up spaces, take no other steps.
+pub proof fn lemma_idle_op(o: SpecConn, n: SpecConn)
+    requires
+        conn_rec_same(o, n) || conn_ld_completed(o, n) || conn_ld_closed(o, n),
+    ensures
+        ld_idle(o.ld, n.ld),
+{
+    if n.ld == o.ld {
+        lemma_idle_refl(o.ld);
+    } else {
+        let (a, b, li, lh) = (o.ld, n.ld, o.live.live_i, o.live.live_h);
+        assert(ld_emptied(a, b, li, lh));
+        let m = choose|m: LdRun| #[trigger] ld_drops(a, m, PacketKind::Initial, li) && ld_drops(m, b, PacketKind::Handshake, lh);
+        lemma_idle_drop(a, m, PacketKind::Initial, li);
+        lemma_idle_drop(m, b, PacketKind::Handshake, lh);
+        lemma_idle_cat(a, m, b);
+    }
+}
+
+proof fn lemma_idle_drop(o: LdRun, n: LdRun, k: PacketKind, live: bool)
+    requires
+        ld_drops(o, n, k, live),
+    ensures
+        ld_idle(o, n),
+{
+    if live {
+        lemma_idle_one(o, n, LdAct::Discard { k });
+    } else {
+        lemma_idle_refl(o);
+    }
+}
+
+/// The frames `xs` and `ys`: the history between them.
+pub proof fn lemma_frames_split(a: LdRun, c: LdRun, xs: Seq<(PacketKind, SpecFrame)>, ys: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp) -> (b: LdRun)
+    requires
+        ld_frames(a, c, xs + ys, now, tp),
+    ensures
+        ld_frames(a, b, xs, now, tp),
+        ld_frames(b, c, ys, now, tp),
+    decreases ys.len(),
+{
+    let zs = xs + ys;
+    if ys.len() == 0 {
+        assert(zs =~= xs);
+        lemma_idle_refl(c);
+        lemma_frames_nil(c, c, ys, now, tp);
+        c
+    } else {
+        reveal_with_fuel(ld_frames, 1);
+        let (m, r) = choose|m: LdRun, r: LdRun| ld_frames(a, m, zs.drop_last(), now, tp) && #[trigger] ld_frame(m, r, zs.last(), now, tp) && ld_idle(r, c);
+        assert(zs.drop_last() =~= xs + ys.drop_last());
+        assert(zs.last() == ys.last());
+        lemma_frames_split(a, m, xs, ys.drop_last(), now, tp)
+    }
+}
+
+/// Steps of no frame after the last.
+pub proof fn lemma_frames_idle(a: LdRun, b: LdRun, c: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_frames(a, b, xs, now, tp),
+        ld_idle(b, c),
+    ensures
+        ld_frames(a, c, xs, now, tp),
+{
+    reveal_with_fuel(ld_frames, 1);
+    if xs.len() == 0 {
+        lemma_idle_cat(a, b, c);
+    } else {
+        let (m, r) = choose|m: LdRun, r: LdRun| ld_frames(a, m, xs.drop_last(), now, tp) && #[trigger] ld_frame(m, r, xs.last(), now, tp) && ld_idle(r, b);
+        lemma_idle_cat(r, b, c);
+    }
+}
+
+/// The frames `xs`, then `ys`.
+pub proof fn lemma_frames_cat(a: LdRun, b: LdRun, c: LdRun, xs: Seq<(PacketKind, SpecFrame)>, ys: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_frames(a, b, xs, now, tp),
+        ld_frames(b, c, ys, now, tp),
+    ensures
+        ld_frames(a, c, xs + ys, now, tp),
+    decreases ys.len(),
+{
+    let zs = xs + ys;
+    if ys.len() == 0 {
+        assert(ld_idle(b, c)) by { reveal(ld_frames); }
+        lemma_frames_idle(a, b, c, xs, now, tp);
+        assert(zs =~= xs);
+    } else {
+        reveal_with_fuel(ld_frames, 1);
+        let (m, r) = choose|m: LdRun, r: LdRun| ld_frames(b, m, ys.drop_last(), now, tp) && #[trigger] ld_frame(m, r, ys.last(), now, tp) && ld_idle(r, c);
+        lemma_frames_cat(a, b, m, xs, ys.drop_last(), now, tp);
+        assert(zs.drop_last() =~= xs + ys.drop_last());
+        assert(zs.last() == ys.last());
+    }
+}
+
+/// Packet `took.len()`, taken (`t`) or not.
+pub proof fn lemma_kinds_push(ps: Seq<SpecPlain>, took: Seq<bool>, t: bool)
+    requires
+        took.len() < ps.len(),
+    ensures
+        taken_kinds(ps, took.push(t)) == taken_kinds(ps, took) + (if t {
+            of_kind(ps[took.len() as int].kind, ps[took.len() as int].frames)
+        } else {
+            Seq::empty()
+        }),
+{
+    assert(took.push(t).drop_last() =~= took);
+    assert(taken_kinds(ps, took) + Seq::<(PacketKind, SpecFrame)>::empty() =~= taken_kinds(ps, took));
+}
+
+/// Frame `j` of packet `i`: its event, if it has one, is all that recovery did for it.
+pub proof fn lemma_frame_did(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, cx: RxCx, i: int, j: int)
+    requires
+        0 <= i < cx.packets.len(),
+        0 <= j < cx.packets[i].frames.len(),
+        rx_sound(o, n, evs, cx),
+        evs.len() <= 1,
+        forall|x: int| 0 <= x < evs.len() ==> rx_ev_pos(cx.packets, #[trigger] evs[x]) == (i, j),
+        rx_frame_has(evs, cx.packets[i].frames[j], i as nat, j as nat),
+    ensures
+        ld_frame(o.ld, n.ld, (cx.packets[i].kind, cx.packets[i].frames[j]), cx.now, cx.tp),
+{
+    let f = cx.packets[i].frames[j];
+    let t = choose|t: Seq<RecSt>| #[trigger] rx_sound_t(o, n, evs, t, cx);
+    assert(rx_frame(cx.packets, i as nat, j as nat) == Some(f));
+    if evs.len() == 0 {
+        assert(!evs.contains(RxRecEv::Ack(i as nat, j as nat)));
+        assert(t.len() == 1 && n == o);
+    } else {
+        let e = evs[0];
+        assert(t[1] == n);
+        assert(rx_ev_pos(cx.packets, e) == (i, j));
+        assert(rx_rec_ev_ok(o, n, e, cx.path, cx.packets, cx.now, cx.tp));
+        if f is Ack {
+            let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::Ack(i as nat, j as nat);
+            assert(y == 0);
+        }
+    }
+}
+
+/// Events that are no frame's.
+pub proof fn lemma_idle_did(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, cx: RxCx)
+    requires
+        rx_sound(o, n, evs, cx),
+        forall|x: int| 0 <= x < evs.len() ==> (#[trigger] evs[x]) is Burst || evs[x] is DiscardInitial,
+    ensures
+        ld_idle(o.ld, n.ld),
+{
+    let t = choose|t: Seq<RecSt>| #[trigger] rx_sound_t(o, n, evs, t, cx);
+    lemma_idle_upto(o, n, evs, t, cx, evs.len() as int);
+}
+
+proof fn lemma_idle_upto(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>, cx: RxCx, x: int)
+    requires
+        rx_sound_t(o, n, evs, t, cx),
+        0 <= x <= evs.len(),
+        forall|x: int| 0 <= x < evs.len() ==> (#[trigger] evs[x]) is Burst || evs[x] is DiscardInitial,
+    ensures
+        ld_idle(o.ld, t[x].ld),
+    decreases x,
+{
+    if x == 0 {
+        lemma_idle_refl(o.ld);
+    } else {
+        lemma_idle_upto(o, n, evs, t, cx, x - 1);
+        let e = evs[x - 1];
+        assert(rx_rec_ev_ok(t[x - 1], t[x - 1 + 1], e, cx.path, cx.packets, cx.now, cx.tp));
+        lemma_idle_one(t[x - 1].ld, t[x].ld, if e is Burst { LdAct::Burst } else { LdAct::Discard { k: PacketKind::Initial } });
+        lemma_idle_cat(o.ld, t[x - 1].ld, t[x].ld);
+    }
+}
+
+} // verus!

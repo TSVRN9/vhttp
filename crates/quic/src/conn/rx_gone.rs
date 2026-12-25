@@ -322,6 +322,8 @@ impl Connection {
                 }
             }
             Connection::lemma_gated_gone(o, b, m, x, *self, path, g, e0, e1, cx, i, hs, cx.rand);
+            let e = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(o, *self, e, cx, i);
+            Connection::lemma_one_by(o, *self, e, cx, i);
             if r is Err {
                 Connection::lemma_gated_err(o, b, m, x, *self, path, len, first, cx, i, p, r);
             } else {

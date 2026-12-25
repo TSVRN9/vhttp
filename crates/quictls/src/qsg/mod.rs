@@ -52,7 +52,12 @@ pub mod paths;
 pub mod reads;
 pub mod sends;
 #[cfg(verus_keep_ghost)]
+pub mod feds;
+#[cfg(verus_keep_ghost)]
 pub mod recs;
+pub mod acked;
+pub mod worn;
+pub mod rans;
 pub mod pipe;
 pub mod pump;
 pub mod receive;

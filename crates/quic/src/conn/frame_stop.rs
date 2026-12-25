@@ -453,7 +453,7 @@ pub proof fn lemma_frames_end(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<Spec
 }
 
 /// The frames of an Initial or Handshake packet change no connection ID of ours, end no level and answer no path.
-proof fn lemma_run_long(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, q2: RxQ)
+pub(crate) proof fn lemma_run_long(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, q2: RxQ)
     requires
         !(k is OneRtt),
         crate::payload::frames_received(fs, k),
@@ -522,6 +522,7 @@ pub open spec fn gate_moves(v: SpecConn, path: PathId, p: SpecPlain, v2: SpecCon
     &&& v2.v_recv(p.kind).noted(v.v_recv(p.kind), p.pn, v.v_now_spec(), crate::payload::frames_elicit(p.frames))
     &&& forall|j: PacketKind| j != p.kind && !(j is Initial && p.kind is Handshake) ==> #[trigger] v2.v_recv(j) == v.v_recv(j)
     &&& p.kind is Handshake ==> v2.v_recv(PacketKind::Initial).received_pns() == v.v_recv(PacketKind::Initial).received_pns()
+    &&& p.kind is Handshake ==> v2.v_recv(PacketKind::Initial).holds_as(v.v_recv(PacketKind::Initial))
     &&& p.kind is Handshake ==> v2.v_recv(PacketKind::Initial) == v.v_recv(PacketKind::Initial) || !v2.v_live(PacketKind::Initial)
     &&& v2.v_has_path(path)
     &&& v2.paths.paths.path(path).responses.len() == (if v.v_has_path(path) {
@@ -568,6 +569,7 @@ pub proof fn lemma_gate_kept(v: SpecConn, v2: SpecConn, path: PathId, len: usize
         v.paths.paths.has(path) ==> v2.paths.paths.path(path).responses == v.paths.paths.path(path).responses,
     ensures
         gate_kept(v, v2, path, len),
+        gate_reads(v, v2, path),
 {
     unfold::lemma_unfold_v_has_path(v, path);
     unfold::lemma_unfold_v_has_path(v2, path);
@@ -797,6 +799,21 @@ pub open spec fn conn_counted(old: SpecConn, path: PathId, len: usize, v0: SpecC
     &&& v0.v_pns_keyed(old)
     &&& gate_kept(old, v0, path, len)
     &&& no_room(v0, path) == no_room(old, path)
+    &&& gate_reads(old, v0, path)
+}
+
+/// What the gate reads beside the records of packet numbers and our connection IDs is as in `v`.
+pub open spec fn gate_reads(v: SpecConn, v2: SpecConn, path: PathId) -> bool {
+    v2.hs == v.hs && v2.live == v.live && owed_ch(v2, path) == owed_ch(v, path)
+}
+
+/// The PATH_CHALLENGEs of `path` not answered yet.
+pub open spec fn owed_ch(v: SpecConn, path: PathId) -> nat {
+    if v.v_has_path(path) {
+        v.paths.paths.path(path).responses.len()
+    } else {
+        0
+    }
 }
 
 /// The connection closed with `err`, the packet pipeline's error.
@@ -1264,6 +1281,7 @@ impl Connection {
         &&& c.recv(k).noted(o.recv(k), pn, o.now, elicits)
         &&& forall|j: PacketKind| j != k && !(j is Initial && k is Handshake) ==> #[trigger] c.recv(j) == o.recv(j)
         &&& k is Handshake ==> c.recv(PacketKind::Initial).received_pns() == o.recv(PacketKind::Initial).received_pns()
+        &&& k is Handshake ==> c.recv(PacketKind::Initial).holds_as(o.recv(PacketKind::Initial))
     }
 
     /// The packet's path could not be added.
@@ -1540,6 +1558,7 @@ impl Connection {
             s.pns_keyed(o),
             s.paths.has(path) == o.paths.has(path),
             gate_kept(o.view_spec(), s.view_spec(), path, len),
+            gate_reads(o.view_spec(), s.view_spec(), path),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),
             s.live_i == o.live_i,
             s.live_h == o.live_h,
@@ -1578,6 +1597,7 @@ impl Connection {
             s.pns_keyed(o),
             s.paths.has(path) == o.paths.has(path),
             gate_kept(o.view_spec(), s.view_spec(), path, len),
+            gate_reads(o.view_spec(), s.view_spec(), path),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),
             conn_frames_judged(s.view_spec(), c.view_spec(), path, len, ps, err),
         ensures

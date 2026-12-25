@@ -283,6 +283,8 @@ pub open spec fn h3s_step_send_body(
     &&& crate::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
     // RFC 9002: loss recovery takes no step.
     &&& crate::conn::conn_rec_same(old.v_conn_spec(), new.v_conn_spec())
+    // Nothing is received (api_spec/conn_fed.rs).
+    &&& crate::api_spec::conn_fed::conn_fed(old.v_conn_spec(), new.v_conn_spec(), None, 0)
     &&& new.v_conn_spec().now == old.v_conn_spec().now
 }
 

@@ -771,6 +771,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         v4.h3s.h3.v_goaways() == v0.h3s.h3.v_goaways(),
         crate::api_spec::qs_tls::ran_ok(v4.log, v4.tls),
         crate::api_spec::tls_broke::unbroken(v4),
+        crate::api_spec::qs_link::rx_pkts(v4.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v4.log),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {
@@ -804,6 +805,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     lemma_pump_kp(v0, v2, v3, v4, was, now, r);
     super::sends::lemma_pump_sent(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     super::recs::lemma_pump_recs(v0, va, v1, v2, v3, v4, drained, now, r, ev);
+    super::feds::lemma_pump_feds(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     reveal(pump_step);
 }
 
@@ -844,6 +846,7 @@ proof fn lemma_pump_end(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         kp_step(v3, v4),
         crate::api_spec::qs_tls::ran_ok(v4.log, v4.tls),
         crate::api_spec::tls_broke::unbroken(v4),
+        crate::api_spec::qs_link::rx_pkts(v4.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v4.log),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {
@@ -879,6 +882,7 @@ proof fn lemma_unstashed_logged(v0: SpecQuicServer, v1: SpecQuicServer, n: SpecQ
 {
     reveal(crate::api_spec::qs_taken::rx_logged);
     reveal(crate::api_spec::qs_link::pkts_told);
+    reveal(crate::api_spec::qs_taken::recs_told);
 }
 
 /// `lemma_pump_refed`'s step relations, from the refeed's `s2b` (split from it for the rlimit).
@@ -1469,6 +1473,23 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         (drained, was, Ghost((va, v1)))
     }
 
+    /// What `lemma_pump_end` reads of the server `pump_run` leaves.
+    #[verifier::spinoff_prover]
+    proof fn lemma_run_told(&self)
+        requires
+            self.wf(),
+        ensures
+            h3_load_ok(self.view().h3s.h3),
+            quic::h3_server_api::h3s_held_ok(self.view().h3s),
+            crate::api_spec::qs_tls::ran_ok(self.view().log, self.view().tls),
+            crate::api_spec::tls_broke::unbroken(self.view()),
+            crate::api_spec::qs_link::rx_pkts(self.view().v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(self.view().log),
+    {
+        self.s.lemma_wf();
+        self.lemma_unbroken();
+        self.lemma_credit();
+    }
+
     /// `pump_backlog` within its parts' charges.
     #[verifier::spinoff_prover]
     fn pump_run(&mut self, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (res: (
@@ -1504,8 +1525,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let ev = self.settle(Tracked(b));
         proof {
-            self.s.lemma_wf();
-            self.lemma_unbroken();
+            self.lemma_run_told();
             lemma_pump_end(v0, gs@.0, gs@.1, v2, v3, self.view(), drained, refed, was, now, qs_rand(*r), ev@);
         }
         (ev, Ghost(pump_prog(gs@.0, gs@.1, v2, drained)))

@@ -758,13 +758,15 @@ impl Connection {
     }
 
     /// No packet was processed since `o`: the packet numbers received are the same, and, while open, when the
-    /// largest 1-RTT one was. Nor did the client's first connection IDs change, which its Initial packets name.
+    /// largest 1-RTT one was. Nor did the client's first connection IDs change, which its Initial packets name. No number is refused
+    /// or waits for an ACK that was not (`holds_as`).
     pub closed spec fn pns_same(&self, o: Connection) -> bool {
         &&& self.ids@.odcid == o.ids@.odcid && self.ids@.client_scid == o.ids@.client_scid
         &&& self.recv_i.received_pns() == o.recv_i.received_pns()
         &&& self.recv_h.received_pns() == o.recv_h.received_pns()
         &&& self.recv_1.received_pns() == o.recv_1.received_pns()
         &&& self.lc.phase_spec() is Open ==> self.recv_1.top() == o.recv_1.top()
+        &&& self.lc.phase_spec() is Open ==> self.recv_i.holds_as(o.recv_i) && self.recv_h.holds_as(o.recv_h) && self.recv_1.holds_as(o.recv_1)
     }
 
     /// `pns_same`, and what keys a connection open or closing needs did not grow either.
