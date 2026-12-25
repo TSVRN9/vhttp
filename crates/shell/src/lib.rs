@@ -180,6 +180,9 @@ pub mod drawn;
 pub mod exact;
 pub mod h3_told;
 pub mod h3_run;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod used;
 pub mod owed;
 pub mod sourced;
 pub mod spoken;

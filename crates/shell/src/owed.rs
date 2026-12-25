@@ -374,7 +374,7 @@ pub open spec fn owed_told(s: SpecServer, w: World) -> bool {
 
 /// What is known of slot `c` at view `k` and of its life, for `lemma_open_owed`.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_slot_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
