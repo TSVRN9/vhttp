@@ -2307,7 +2307,7 @@ impl Connection {
 
     /// A packet processed, from `o` over `b` (its path added first, if it was new) to `c`: what it leaves of what the gate reads.
     #[verifier::spinoff_prover]
-    proof fn lemma_gated_ran(o: Connection, b: Connection, c: Connection, path: PathId, len: usize, p: PlainPacket, r: Result<(), u64>)
+    proof fn lemma_gated_moved(o: Connection, b: Connection, c: Connection, path: PathId, len: usize, p: PlainPacket, r: Result<(), u64>)
         requires
             o.wf(),
             o.gate_spec(path, len, &p),
@@ -2604,7 +2604,7 @@ impl Connection {
         proof {
             let res = if self.phase_spec() is Open { Some(known) } else { None };
             if self.phase_spec() is Open {
-                Connection::lemma_gated_ran(*old(self), b2, *self, path, datagram_len, p0, r);
+                Connection::lemma_gated_moved(*old(self), b2, *self, path, datagram_len, p0, r);
             }
             Connection::lemma_one_taken(*old(self), b2, *self, *self, path, datagram_len, first, p0, r, res);
         }

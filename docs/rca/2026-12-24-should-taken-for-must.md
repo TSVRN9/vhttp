@@ -8,4 +8,7 @@
 - **Fix**: `must_end` with `act_ends`: `frame_broken` but for `may_pass`, which has those three and the credit counted past a final size that was broken. `broken` still gives the codes of a close.
 - **Catch**: the proof of `errors_end` for every life compares the whole list with quic's (`frame_ends.rs`, `lemma_none_ends`): a SHOULD among the MUSTs breaks it. That a MUST still ends the connection:
   `critic/closes.rs`, `lemma_past_credit_rejects`.
+- **Narrowed in review**: the first `may_pass` excused STOP_SENDING and MAX_STREAM_DATA for every server-initiated ID, also one that no server of ours opens (past `MAX_OWN_UNI`), and after one broken final size every flow control
+  error on every stream. §19.5, §19.10 and §4.1 are MUSTs there, and quic keeps them. Now only the streams that may be ours, and only the connection's credit: `lemma_stop_of_no_stream_rejects`, and
+  `lemma_past_credit_rejects` without its premise on the other streams.
 - **Evidence**: those lemmas.
