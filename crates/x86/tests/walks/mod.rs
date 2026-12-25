@@ -304,12 +304,40 @@ fn olds(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
     let mut a = Arena { ns: h.a.ns.clone() };
     for (l, x) in ls {
         let Node::Load(n, at) = h.a.ns[l] else { continue };
-        if n < 8 || matches!(t.b.ns[x], Node::Const(_)) { continue; }
+        if matches!(t.b.ns[x], Node::Const(_)) { continue; }
         let Some(p) = t.old(at) else { continue };
         if p >= x && !matches!(t.b.ns[x], Node::Var(_)) { continue; }
         if !x86::ef_cans::has_can(&h.a, &h.facts, at, n as u64) || x86::ef_logs::read(&mut a, &h.facts, &h.m.log, at, n) != Some(l) { continue; }
         let w = Some(x86::ef_act::Old { n, t: x });
         match cans.iter_mut().find(|e| e.t == p) { Some(e) => e.w = w, None => cans.push(Rd { t: p, n: n as u64, w }) }
+    }
+}
+
+/// How large a value that was read may be, which its variable no longer tells.
+fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
+    let vs: Vec<(usize, usize)> = t.to.iter().filter(|(x, y)| **x < h.a.ns.len() && matches!(t.b.ns[**y], Node::Var(k) if k >= V_CUT)).map(|(x, y)| (*x, *y)).collect();
+    for (x, y) in vs {
+        let top = x86::tv_term::range(&h.a, &h.facts, x).1;
+        for c in [0x100, 0x1_0000, 0x1_0000_0000u64] {
+            if top >= c { continue; }
+            let f = x86::tv_term::bin_c(&mut t.b, Op::Lt, y, c, 8);
+            if !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: 1 }); }
+        }
+    }
+}
+
+/// The same of what was written since the last cut.
+fn news(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
+    let mut a = Arena { ns: h.a.ns.clone() };
+    for w in &h.m.log {
+        if !x86::ef_cans::has_can(&h.a, &h.facts, w.at, w.n as u64) { continue; }
+        let Some(r) = x86::ef_logs::read(&mut a, &h.facts, &h.m.log, w.at, w.n) else { continue };
+        if r != w.t && !x86::ef_same::same_val(&mut a, &h.facts, r, w.t, 1) { continue; }
+        let (p, x) = (t.near(w.at), t.near(w.t));
+        if std::env::var("NEWS").is_ok() { eprintln!("  NEWS {:x} {} := {} : {p:?} {x:?}", h.m.pc, show(&h.a, w.at, 8), show(&h.a, w.t, 8)); }
+        let (Some(p), Some(x)) = (p, x) else { continue };
+        let o = Some(x86::ef_act::Old { n: w.n, t: x });
+        match cans.iter_mut().find(|e| e.t == p) { Some(e) => { e.w = o; e.n = e.n.max(w.n as u64); } None => cans.push(Rd { t: p, n: w.n as u64, w: o }) }
     }
 }
 
@@ -394,15 +422,22 @@ pub fn needs(us: &mut [Fun], to: &[Vec<usize>]) {
     for (u, n) in us.iter_mut().zip(ns) { u.need = n + 48; }
 }
 
-/// Terms of one arena in another without memory: what reads memory, or is a variable of the piece, becomes a new variable.
-struct Tr<'a> { a: &'a Arena, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)> }
+/// Terms of one arena in another without memory: what reads memory, or is a variable of the piece, becomes a new variable. `part`: what the facts make of a term, for the terms to be
+/// named (0 bytes) and the low bytes of those; terms of one value get one variable.
+struct Tr<'a> { a: &'a Arena, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)> }
 
 impl Tr<'_> {
     /// `ts` are to be named. Of several loads at one address the widest gets a variable.
-    fn new<'a>(a: &'a Arena, ts: &[usize]) -> Tr<'a> {
+    fn new<'a>(a: &'a Arena, fs: &'a Vec<Fact>, ts: &[usize]) -> Tr<'a> {
         let mut wide = BTreeMap::new();
         for &t in ts { if let Node::Load(n, x) = a.ns[t] { let e = wide.entry(x).or_insert((n, t)); if e.0 < n { *e = (n, t); } } }
-        Tr { a, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0, wide }
+        let (mut a2, mut part) = (Arena { ns: a.ns.clone() }, BTreeMap::new());
+        for &t in ts { let c = x86::tv_mx::simp(&mut a2, fs, t, 16); part.entry(c).or_insert((0, t)); }
+        for &t in ts {
+            let top = x86::tv_term::range(&a2, fs, t).1;
+            for (k, m) in [(4, 0xffff_ffff), (2, 0xffff), (1, 0xffu64)] { if top > m { let l = x86::tv_term::low(&mut a2, k, t); let c = x86::tv_mx::simp(&mut a2, fs, l, 16); part.entry(c).or_insert((k, t)); } }
+        }
+        Tr { a, a2, fs, part, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0, wide }
     }
     /// From the terms that are there already.
     fn old(&mut self, t: usize) -> Option<usize> {
@@ -419,11 +454,25 @@ impl Tr<'_> {
         self.to.insert(t, r);
         Some(r)
     }
+    /// The value of another, or its low bytes.
+    fn like(&mut self, t: usize) -> Option<(u8, usize)> {
+        let c = x86::tv_mx::simp(&mut self.a2, self.fs, t, 16);
+        if matches!(self.a2.ns[c], Node::Const(_)) { return None; }
+        self.part.get(&c).copied().filter(|x| x.1 != t)
+    }
+    /// The term without a new variable.
+    fn near(&mut self, t: usize) -> Option<usize> {
+        if let Some(r) = self.old(t) { return Some(r); }
+        let (k, w) = self.like(t)?;
+        let x = self.old(w)?;
+        Some(if k == 0 { x } else { intern(&mut self.b, Node::Low(k, x)) })
+    }
     fn term(&mut self, t: usize) -> usize {
         if let Node::Load(n, x) = self.a.ns[t] { if let Some(&(k, w)) = self.wide.get(&x) { if n < k { self.term(w); } } }
         if let Some(r) = self.old(t) { return r; }
         // `p + k` stays one, for what else is known of `p`
         if let Node::Bin(Op::Add, x, y) = self.a.ns[t] { if let Node::Const(_) = self.a.ns[y] { let x = self.term(x); let y = self.term(y); return intern(&mut self.b, Node::Bin(Op::Add, x, y)); } }
+        if let Some((k, w)) = self.like(t) { let x = self.term(w); let r = if k == 0 { x } else { intern(&mut self.b, Node::Low(k, x)) }; self.to.insert(t, r); return r; }
         let r = intern(&mut self.b, Node::Var(V_CUT + self.nv));
         self.nv += 1;
         self.to.insert(t, r);
@@ -495,7 +544,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     if let Some(d) = dest { pl_terms(d, &mut ts); }
     ts.sort();
     ts.dedup();
-    let mut t = Tr::new(&h.a, &ts);
+    let mut t = Tr::new(&h.a, &h.facts, &ts);
     let rsp = var(&mut t.b, V_RSP);
     let off = konst(&mut t.b, 8u64.wrapping_sub(d));
     let sp = intern(&mut t.b, Node::Bin(Op::Add, rsp, off));
@@ -515,7 +564,8 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     } }).collect() }).collect();
     let dest = dest.as_ref().map(|d| pl(&mut t, d));
     let area = if u2.area.is_some() { t.term(m.g[7]) } else { zero };
-    let facts = h.facts.iter().filter_map(|f| Some(Fact { t: t.old(f.t)?, v: f.v })).collect();
+    let mut facts: Vec<Fact> = h.facts.iter().filter_map(|f| Some(Fact { t: t.old(f.t)?, v: f.v })).collect();
+    small(h, &mut t, &mut facts);
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: vec![], x: vec![], hs: m.hs.clone() };
     let mark = (n, obs.len());
     let mut cans = cans(h, &mut t);
@@ -535,6 +585,70 @@ pub fn runtime(img: &Image, ss: &[Sym], nm: &BTreeMap<String, u64>) -> (ReTab, V
     (re, vec![(Rou::Alloc { j: 0 }, of("12___rust_alloc")), (Rou::Dealloc, of("14___rust_dealloc")), (Rou::Free { recs: re.recs }, re.free), (zeroed, ze), (realloc, ra), (Rou::Sys { nr: 0, last: 0 }, nm["rt_sys6"]), (Rou::Exit, nm["rt_exit"])])
 }
 
+/// A cut at the node `h`, whose stack pointer is `k` below the entry's: its terms are variables where no register, slot or object is left of what they are made of. `ret`: the return
+/// address to be at the stack pointer; `d`: a place of MIR to have on the cut's terms; `old`: with what is known to be in memory.
+pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Option<&SPl>, old: bool) -> (Stop, Option<SPl>) {
+    let (st, m, pc) = (&h.st, &h.m, ret.unwrap_or(h.m.pc));
+    let own = |p: &PK, k: &mut Vec<usize>| if let PK::Own { ob, .. } = p { if !k.contains(ob) { k.push(*ob); } };
+    let mut keep: Vec<usize> = vec![];
+    for f in &st.frs {
+        for l in &f.locs { if let LK::Priv(o) = l { if !keep.contains(o) { keep.push(*o); } } }
+        if let Some(p) = &f.dest { own(&p.p, &mut keep); if let Some(q) = &p.meta { own(q, &mut keep); } }
+    }
+    if let Some(d) = d { own(&d.p, &mut keep); }
+    let mut i = 0;
+    while i < keep.len() { for c in &st.obs[keep[i]].cs { if let CK::Own { ob, .. } = c.k { if !keep.contains(&ob) { keep.push(ob); } } } i += 1; }
+    let ob = |o: usize| keep.iter().position(|x| *x == o).unwrap();
+    let slots: Vec<&Slot> = m.stk.iter().filter(|s| x86::ef_enter::inside_x(u, if d.is_none() { k + 8 } else { k }, s.off, s.n as u64)).collect();
+    let mut ts: Vec<usize> = m.g.clone();
+    ts.extend(slots.iter().map(|s| s.t));
+    let kept = in_area(&h.a, m, u, None);
+    ts.extend(kept.iter().map(|s| s.t));
+    for f in &st.frs { for l in &f.locs { if let LK::Pub(t, _) = l { ts.push(*t); } } if let Some(p) = &f.dest { pl_terms(p, &mut ts); } }
+    for &o in &keep { for c in &st.obs[o].cs { match c.k { CK::Int(t) | CK::Word(t) | CK::Nil(t) => ts.push(t), CK::Own { off, .. } => ts.push(off), _ => {} } } }
+    if let Some(d) = d { pl_terms(d, &mut ts); }
+    ts.sort();
+    ts.dedup();
+    let mut t = Tr::new(&h.a, &h.facts, &ts);
+    let rsp = var(&mut t.b, V_RSP);
+    let o0 = konst(&mut t.b, 0u64.wrapping_sub(k));
+    let s0 = if k == 0 { rsp } else { intern(&mut t.b, Node::Bin(Op::Add, rsp, o0)) };
+    let ret = ret.map(|pc| { let (base, back) = (var(&mut t.b, V_BASE), konst(&mut t.b, pc)); intern(&mut t.b, Node::Bin(Op::Add, base, back)) });
+    for x in ts { t.term(x); }
+    let mut g: Vec<usize> = (0..16).map(|r| t.term(m.g[r])).collect();
+    g[4] = s0;
+    let pk = |t: &mut Tr, p: &PK| match p { PK::Word(x) => PK::Word(t.term(*x)), PK::Own { ob: o, off } => PK::Own { ob: ob(*o), off: t.term(*off) } };
+    let pl = |t: &mut Tr, p: &SPl| { let q = pk(t, &p.p); let meta = p.meta.as_ref().map(|d| pk(t, d)); SPl { p: q, meta, ty: p.ty, var: p.var } };
+    let stk: Vec<Slot> = slots.iter().map(|s| Slot { off: s.off, n: s.n, t: t.term(s.t) }).collect();
+    let frs: Vec<SFr> = st.frs.iter().map(|f| SFr {
+        inst: f.inst, bb: f.bb, out: f.out, next: f.next, dest: f.dest.as_ref().map(|p| pl(&mut t, p)),
+        locs: f.locs.iter().map(|l| match l { LK::Priv(o) => LK::Priv(ob(*o)), LK::Pub(x, n) => LK::Pub(t.term(*x), *n) }).collect(),
+    }).collect();
+    let obs: Vec<Ob> = keep.iter().map(|&o| Ob { live: st.obs[o].live, al: st.obs[o].al, pos: st.obs[o].pos, cs: st.obs[o].cs.iter().map(|c| Ck { n: c.n, k: match c.k {
+        CK::Int(x) => CK::Int(t.term(x)), CK::Word(x) => CK::Word(t.term(x)), CK::Nil(x) => CK::Nil(t.term(x)), CK::Own { ob: o, off } => CK::Own { ob: ob(o), off: t.term(off) }, k => k,
+    } }).collect() }).collect();
+    let d1 = d.map(|d| pl(&mut t, d));
+    let rdi = var(&mut t.b, V_GPR + 7);
+    let log: Vec<Wr> = kept.iter().map(|s| {
+        let o = konst(&mut t.b, s.off);
+        Wr { at: if s.off == 0 { rdi } else { intern(&mut t.b, Node::Bin(Op::Add, rdi, o)) }, n: s.n, t: t.term(s.t) }
+    }).collect();
+    let mut facts: Vec<Fact> = h.facts.iter().filter_map(|f| Some(Fact { t: t.old(f.t)?, v: f.v })).collect();
+    small(h, &mut t, &mut facts);
+    let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
+    let mut cans = cans(h, &mut t);
+
+    if old { olds(h, &mut t, &mut cans); }
+    if d.is_none() { news(h, &mut t, &mut cans); }
+    let (nv, mark) = (t.nv, (frs.len(), obs.len()));
+    let s = SSt { frs, obs, log: vec![], mark };
+    let mut stk0 = stk;
+    if let Some(t) = ret { stk0.push(Slot { off: k, n: 8, t }); }
+    if std::env::var("VARS").is_ok_and(|d| d == "all") || std::env::var("VARS").is_ok_and(|d| u64::from_str_radix(&d, 16).is_ok_and(|d| d == pc)) { for (x, y) in &t.to { if let Some(Node::Var(k)) = t.b.ns.get(*y) { eprintln!("  VAR {pc:x} v{k} = {}", if *x < h.a.ns.len() { show(&h.a, *x, 12) } else { "?".into() }); } } }
+    let c0 = Stop { f: h.f, a: std::mem::replace(&mut t.b, Arena { ns: vec![] }), facts, m: MS { g, fl, stk: stk0, pc: m.pc, log, x: vec![], hs: m.hs.clone() }, st: s, nv, cans };
+    (c0, d1)
+}
+
 /// The call of a routine at the node `h`, and the cut after it, which `Lc::to` is to number.
 pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(Lc, Stop), &'static str> {
     let (st, m, (l, c)) = (&h.st, &h.m, h.leaf.as_ref().unwrap());
@@ -550,62 +664,8 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
         (Leaf::Syscall, Rou::Sys { .. }) => Rou::Sys { nr: known(7).ok_or("a system call's number")?, last: m.stk.iter().find(|s| s.off + 8 == k && s.n == 8).ok_or("a system call's last argument")?.t },
         _ => return Err("another routine than MIR's"),
     };
-    let own = |p: &PK, k: &mut Vec<usize>| if let PK::Own { ob, .. } = p { if !k.contains(ob) { k.push(*ob); } };
-    let mut keep: Vec<usize> = vec![];
-    for f in &st.frs {
-        for l in &f.locs { if let LK::Priv(o) = l { if !keep.contains(o) { keep.push(*o); } } }
-        if let Some(p) = &f.dest { own(&p.p, &mut keep); if let Some(q) = &p.meta { own(q, &mut keep); } }
-    }
-    own(&c.d.p, &mut keep);
-    let mut i = 0;
-    while i < keep.len() { for c in &st.obs[keep[i]].cs { if let CK::Own { ob, .. } = c.k { if !keep.contains(&ob) { keep.push(ob); } } } i += 1; }
-    let ob = |o: usize| keep.iter().position(|x| *x == o).unwrap();
-    let slots: Vec<&Slot> = m.stk.iter().filter(|s| x86::ef_enter::inside_x(u, k, s.off, s.n as u64)).collect();
-    let mut ts: Vec<usize> = m.g.clone();
-    ts.extend(slots.iter().map(|s| s.t));
-    let kept = in_area(&h.a, m, u, None);
-    ts.extend(kept.iter().map(|s| s.t));
-    for f in &st.frs { for l in &f.locs { if let LK::Pub(t, _) = l { ts.push(*t); } } if let Some(p) = &f.dest { pl_terms(p, &mut ts); } }
-    for &o in &keep { for c in &st.obs[o].cs { match c.k { CK::Int(t) | CK::Word(t) | CK::Nil(t) => ts.push(t), CK::Own { off, .. } => ts.push(off), _ => {} } } }
-    pl_terms(&c.d, &mut ts);
-    ts.sort();
-    ts.dedup();
-    let mut t = Tr::new(&h.a, &ts);
-    let rsp = var(&mut t.b, V_RSP);
-    let (o0, o1) = (konst(&mut t.b, 0u64.wrapping_sub(k)), konst(&mut t.b, 8u64.wrapping_sub(k)));
-    let (s0, s1) = (intern(&mut t.b, Node::Bin(Op::Add, rsp, o0)), intern(&mut t.b, Node::Bin(Op::Add, rsp, o1)));
-    let (base, back) = (var(&mut t.b, V_BASE), konst(&mut t.b, pc));
-    let ret = intern(&mut t.b, Node::Bin(Op::Add, base, back));
-    for x in ts { t.term(x); }
-    let mut g: Vec<usize> = (0..16).map(|r| t.term(m.g[r])).collect();
-    g[4] = s0;
-    let pk = |t: &mut Tr, p: &PK| match p { PK::Word(x) => PK::Word(t.term(*x)), PK::Own { ob: o, off } => PK::Own { ob: ob(*o), off: t.term(*off) } };
-    let pl = |t: &mut Tr, p: &SPl| { let q = pk(t, &p.p); let meta = p.meta.as_ref().map(|d| pk(t, d)); SPl { p: q, meta, ty: p.ty, var: p.var } };
-    let stk: Vec<Slot> = slots.iter().map(|s| Slot { off: s.off, n: s.n, t: t.term(s.t) }).collect();
-    let frs: Vec<SFr> = st.frs.iter().map(|f| SFr {
-        inst: f.inst, bb: f.bb, out: f.out, next: f.next, dest: f.dest.as_ref().map(|p| pl(&mut t, p)),
-        locs: f.locs.iter().map(|l| match l { LK::Priv(o) => LK::Priv(ob(*o)), LK::Pub(x, n) => LK::Pub(t.term(*x), *n) }).collect(),
-    }).collect();
-    let obs: Vec<Ob> = keep.iter().map(|&o| Ob { live: st.obs[o].live, al: st.obs[o].al, pos: st.obs[o].pos, cs: st.obs[o].cs.iter().map(|c| Ck { n: c.n, k: match c.k {
-        CK::Int(x) => CK::Int(t.term(x)), CK::Word(x) => CK::Word(t.term(x)), CK::Nil(x) => CK::Nil(t.term(x)), CK::Own { ob: o, off } => CK::Own { ob: ob(o), off: t.term(off) }, k => k,
-    } }).collect() }).collect();
-    let d1 = pl(&mut t, &c.d);
-    let rdi = var(&mut t.b, V_GPR + 7);
-    let log: Vec<Wr> = kept.iter().map(|s| {
-        let o = konst(&mut t.b, s.off);
-        Wr { at: if s.off == 0 { rdi } else { intern(&mut t.b, Node::Bin(Op::Add, rdi, o)) }, n: s.n, t: t.term(s.t) }
-    }).collect();
-    let facts: Vec<Fact> = h.facts.iter().filter_map(|f| Some(Fact { t: t.old(f.t)?, v: f.v })).collect();
-    let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
-    let mut cans = cans(h, &mut t);
-    if matches!(r, Rou::Dealloc | Rou::Free { .. }) { olds(h, &mut t, &mut cans); }
-    let (nv, mark) = (t.nv, (frs.len(), obs.len()));
-    let s = SSt { frs, obs, log: vec![], mark };
-    let mut stk0 = stk;
-    if !tail { stk0.push(Slot { off: k, n: 8, t: ret }); }
-    if std::env::var("VARS").is_ok_and(|d| d == "all") || std::env::var("VARS").is_ok_and(|d| u64::from_str_radix(&d, 16).is_ok_and(|d| d == pc)) { for (x, y) in &t.to { if let Some(Node::Var(k)) = t.b.ns.get(*y) { eprintln!("  VAR {pc:x} v{k} = {}", if *x < h.a.ns.len() { show(&h.a, *x, 12) } else { "?".into() }); } } }
-    let c0 = Stop { f: h.f, a: std::mem::replace(&mut t.b, Arena { ns: vec![] }), facts, m: MS { g, fl, stk: stk0, pc: m.pc, log, x: vec![], hs: m.hs.clone() }, st: s, nv, cans };
-    after_leaf(r, k, tail, c0, d1, c.k)
+    let (c0, d1) = cut_of(h, u, k, (!tail).then_some(pc), Some(&c.d), matches!(r, Rou::Dealloc | Rou::Free { .. }));
+    after_leaf(r, k, tail, c0, d1.unwrap(), c.k)
 }
 
 /// The call of the routine `r` at the cut `c0`, whose result goes to `d1`, before MIR goes on at `block`: the return address is `k` below the entry's.

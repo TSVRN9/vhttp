@@ -12,34 +12,65 @@ mod known;
 mod walks;
 use walks::*;
 
-/// How many ways to one call are told apart.
 /// How many nodes a walk from one cut may have: more where the code has no loop, as there it ends.
 const NODES: [u64; 2] = [400, 900];
 
-/// Whether the code of `is` comes to a place twice, as far as its direct jumps tell.
-fn loops(is: &[(u64, x86::isa::Instr)]) -> bool {
-    use x86::isa::{Instr, Target};
-    let at: BTreeMap<u64, usize> = is.iter().enumerate().map(|(k, x)| (x.0, k)).collect();
-    let next = |k: usize| -> Vec<usize> {
-        let t = match is[k].1 { Instr::Jmp { t: Target::Direct(t) } | Instr::Jcc { t, .. } => at.get(&t).copied(), _ => None };
-        let ends = matches!(is[k].1, Instr::Jmp { .. } | Instr::Ret | Instr::Ud2);
-        t.into_iter().chain((!ends && k + 1 < is.len()).then_some(k + 1)).collect()
-    };
+/// Where a search along `next` from each of the `n` places comes back to a place it is on the way from.
+fn heads(n: usize, next: impl Fn(usize) -> Vec<usize>) -> Vec<usize> {
     // 1: on the way from where the search began; 2: seen with all that follows
-    let mut c = vec![0u8; is.len()];
-    for r in 0..is.len() {
+    let (mut c, mut v) = (vec![0u8; n], vec![]);
+    for r in 0..n {
         if c[r] != 0 { continue; }
         let mut way = vec![(r, 0)];
         c[r] = 1;
         while let Some((k, i)) = way.pop() {
             let Some(&n) = next(k).get(i) else { c[k] = 2; continue };
             way.push((k, i + 1));
-            if c[n] == 1 { return true; }
+            if c[n] == 1 && !v.contains(&n) { v.push(n); }
             if c[n] == 0 { c[n] = 1; way.push((n, 0)); }
         }
     }
-    false
+    v
 }
+
+/// Where the code of `is` comes to twice, as far as its direct jumps tell.
+fn loops(is: &[(u64, x86::isa::Instr)]) -> Vec<u64> {
+    use x86::isa::{Instr, Target};
+    let at: BTreeMap<u64, usize> = is.iter().enumerate().map(|(k, x)| (x.0, k)).collect();
+    heads(is.len(), |k| {
+        let t = match is[k].1 { Instr::Jmp { t: Target::Direct(t) } | Instr::Jcc { t, .. } => at.get(&t).copied(), _ => None };
+        let ends = matches!(is[k].1, Instr::Jmp { .. } | Instr::Ret | Instr::Ud2);
+        t.into_iter().chain((!ends && k + 1 < is.len()).then_some(k + 1)).collect()
+    }).into_iter().map(|k| is[k].0).collect()
+}
+
+/// The blocks of a body that a loop begins at.
+fn rounds(b: &ctmir::mir::Body) -> Vec<usize> {
+    use ctmir::mir::TerminatorKind::*;
+    heads(b.blocks.len(), |k| match &b.blocks[k].terminator.kind {
+        Goto { target } | Drop { target, .. } | Assert { target, .. } => vec![*target],
+        SwitchInt { targets, .. } => targets.branches.iter().map(|b| b.1).chain([targets.otherwise]).collect(),
+        Call { target, .. } => target.iter().copied().collect(),
+        _ => vec![],
+    })
+}
+
+/// The activations that MIR is in, and the block of each.
+fn way(st: &x86::ef_state::SSt) -> Vec<(usize, usize)> { st.frs.iter().map(|f| (f.inst, f.bb)).collect() }
+
+/// A cut at one of the nodes `v` with the machine at one stop: one like a cut `on` that there is, else one where a loop of MIR begins, else the last, where MIR could not go on; but only
+/// where both have written the same.
+fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], on: &[(usize, &x86::ef_cut::Stop)]) -> Result<(Option<usize>, x86::ef_cut::Stop), &'static str> {
+    let same: Vec<&x86::ef_walk::Hit> = v.iter().filter(|h| { let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() }; x86::ef_logs::logs_same(&mut a, &h.facts, &h.m.log, &h.st.log, x86::ef_arrive::but_x(u)) }).collect();
+    let make = |h: &x86::ef_walk::Hit| -> Result<x86::ef_cut::Stop, &'static str> {
+        let k = x86::ef_match::past(&h.a, h.m.g[4], x86::tv_sym::V_RSP).ok_or("a pin: the stack pointer")?;
+        Ok(cut_of(h, u, 0u64.wrapping_sub(k), None, None, true).0)
+    };
+    for h in &same { for (k, c) in on { if way(&h.st) == way(&c.st) { return Ok((Some(*k), join::stops(c, &make(h)?, None)?.0)); } } }
+    let h = same.iter().find(|h| { let f = h.st.frs.last().unwrap(); m.insts[f.inst].body.as_ref().is_some_and(|b| rounds(b).contains(&f.bb)) }).or(same.last()).ok_or("a pin: the writes differ")?;
+    Ok((None, make(h)?))
+}
+/// How many ways to one call are told apart.
 const WAYS: usize = 4;
 
 struct In { m: ctmir::mir::MirCrate, img: Image, ss: Vec<Sym>, nm: BTreeMap<String, u64> }
@@ -66,7 +97,7 @@ fn ready<'a>(m: &'a ctmir::mir::MirCrate, img: &Image, ss: &[Sym]) -> Ready<'a> 
     Ready { z, r: Tables { rd, k, spots: vec![] }, ds: dies(img, ss) }
 }
 
-fn log() -> Lg { Lg { left: 0, why: vec![], keep: true, at: None, ask: false, hit: None } }
+fn log() -> Lg { Lg { left: 0, why: vec![], keep: true, at: None, ask: false, hit: None, pins: vec![] } }
 
 /// Runs `f` on a thread with a deep stack.
 fn deep<T: Send>(f: impl FnOnce() -> T + Send) -> T { std::thread::scope(|s| std::thread::Builder::new().stack_size(1 << 30).spawn_scoped(s, f).unwrap().join().unwrap()) }
@@ -145,7 +176,7 @@ fn all_functions() {
     if std::env::var("SHOW").is_ok() { eprintln!("{} still", us.iter().filter(|u| u.still).count()); }
     let calls_of = calls;
     let (n, mut sites, mut todo, mut lost) = (us.len(), vec![], (0..us.len()).map(At::Cut).collect::<Vec<At>>(), vec![false; us.len()]);
-    let nodes: Vec<u64> = at.iter().map(|k| NODES[!loops(&dis(&bytes(&img, ss[*k].at, ss[*k].size), ss[*k].at)) as usize]).collect();
+    let nodes: Vec<u64> = at.iter().map(|k| NODES[loops(&dis(&bytes(&img, ss[*k].at, ss[*k].size), ss[*k].at)).is_empty() as usize]).collect();
     let mut leafs: Vec<x86::ef_led::Lc> = vec![];
     let mut missed = BTreeMap::<usize, String>::new();
     let mut round = 0;
@@ -178,6 +209,8 @@ fn all_functions() {
         // the locals that got a place: the function is walked again from its entry
         let (mut moved, mut fresh) = (Vec::<(x86::ef_state::Spot, u64)>::new(), std::collections::BTreeSet::new());
         let mut calls: Vec<(x86::ef_led::Lc, x86::ef_cut::Stop)> = vec![];
+        // cuts in a function's own code, new or in place of one that there is; and places for them
+        let (mut pinned, mut stop) = (Vec::<(Option<usize>, x86::ef_cut::Stop)>::new(), Vec::<(usize, u64)>::new());
         let mut merged: Vec<(usize, &x86::ef_led::Lc, (x86::ef_led::Lc, x86::ef_cut::Stop))> = vec![];
         let mut joined: Vec<(usize, x86::ef_act::Site)> = vec![];
         let mut refit = std::collections::BTreeSet::new();
@@ -189,11 +222,11 @@ fn all_functions() {
                 let bad = match leaf_call(h, &t.t.funs[f], &rts) {
                     Err(e) => e,
                     Ok((l, _)) if calls.iter().any(|y| y.0.c0.f == f && (y.0.y.c1.m.pc, y.0.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc)) => { again.push(i); continue }
-                    Ok((l, _)) if t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc)).count() >= WAYS => {
+                    Ok((l, _)) if t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st)).count() >= WAYS => {
                         // one call instead of several, on what they have in common
-                        let Some(k) = t.t.leafs.iter().position(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && !merged.iter().any(|(_, x, _)| std::ptr::eq(*x, y))) else { again.push(i); continue };
+                        let Some(k) = t.t.leafs.iter().position(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st) && !merged.iter().any(|(_, x, _)| std::ptr::eq(*x, y))) else { again.push(i); continue };
                         let y = &t.t.leafs[k];
-                        let r = if matches!(l.r, Rou::Exit | Rou::Sys { .. }) || l.r != y.r { Err("too many calls of a leaf") } else { join::stops(&y.c0, &l.c0, [&y.y.d1, &l.y.d1]) }
+                        let r = if matches!(l.r, Rou::Exit | Rou::Sys { .. }) || l.r != y.r { Err("too many calls of a leaf") } else { join::stops(&y.c0, &l.c0, Some([&y.y.d1, &l.y.d1])).map(|(c, d)| (c, d.unwrap())) }
                             .and_then(|(c0, d)| after_leaf(l.r, l.k, l.y.c1.m.pc == x86::ef_seg::OUT, c0, d, Some(t.t.cuts[y.to].st.frs.last().unwrap().bb)));
                         match r {
                             Ok((n, c)) if [&n.c0, &n.y.c1, &c].iter().all(|c| x86::ef_table::stop_x(&t.t.funs, c)) => {
@@ -240,8 +273,8 @@ fn all_functions() {
                 if !gone.is_empty() { drops.push((h.to, gone)); again.push(i); continue; }
                 let bad = match site(&h, &t.t.funs[f], &t.t.funs[h.to]) {
                     None => "no site",
-                    Some(x) if t.t.sites.iter().filter(|y| (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc)).count() >= WAYS => {
-                        let mine: Vec<usize> = (0..t.t.sites.len()).filter(|&k| { let y = &t.t.sites[k]; (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc) && !joined.iter().any(|(j, _)| *j == k) }).collect();
+                    Some(x) if t.t.sites.iter().filter(|y| (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc) && way(&y.st) == way(&x.st)).count() >= WAYS => {
+                        let mine: Vec<usize> = (0..t.t.sites.len()).filter(|&k| { let y = &t.t.sites[k]; (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc) && way(&y.st) == way(&x.st) && !joined.iter().any(|(j, _)| *j == k) }).collect();
                         if mine.is_empty() { again.push(i); continue }
                         let v: Vec<_> = mine.iter().map(|&k| (k, join::sites(&t.t.sites[k], &x))).collect();
                         match v.into_iter().map(|(k, r)| r.map(|r| (k, r))).reduce(|a, b| match (a, b) { (Ok(a), Ok(b)) => Ok(if (a.1.nv, usize::MAX - a.1.facts.len()) <= (b.1.nv, usize::MAX - b.1.facts.len()) { a } else { b }), (Ok(a), _) => Ok(a), (_, b) => b }).unwrap() {
@@ -265,6 +298,33 @@ fn all_functions() {
                 why.entry(bad.into()).or_default().push(format!("{:x} {}", h.m.pc, s.name));
                 continue;
             }
+            // the machine waits at a stop of its own for MIR: a cut there
+            if let Some(pc) = lg.pins.last().map(|h| h.m.pc).filter(|p| *p >= s.at && *p - s.at < s.size) {
+                let v: Vec<x86::ef_walk::Hit> = lg.pins.drain(..).filter(|h| h.m.pc == pc).collect();
+                if pinned.iter().any(|p: &(Option<usize>, x86::ef_cut::Stop)| p.1.f == f && p.1.m.pc == pc) { again.push(i); continue; }
+                let on: Vec<(usize, &x86::ef_cut::Stop)> = (n..t.t.cuts.len()).filter(|k| t.t.cuts[*k].f == f && t.t.cuts[*k].m.pc == pc && !t.t.leafs.iter().any(|l| l.to == *k)).map(|k| (k, &t.t.cuts[k])).collect();
+                match pin(&m, &t.t.funs[f], &v, &on) {
+                    Ok((_, c)) if !x86::ef_table::stop_x(&t.t.funs, &c) => { lost[f] = true; why.entry("a pin that is no cut".into()).or_default().push(format!("{pc:x} {}", s.name)); continue }
+                    Ok(x) => { if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { node(&x.1.a, &x.1.facts, &x.1.st, &x.1.m); for e in &x.1.cans { eprintln!("  can [{}]{} {}", term(&x.1.a, e.t), e.n, e.w.map_or(String::new(), |o| format!("is {} {}", o.n, term(&x.1.a, o.t)))); } }
+                        if std::env::var("SHOW").is_ok() { eprintln!("  PIN {pc:x} {:?} {} {}", way(&x.1.st).last().unwrap(), x.0.is_some(), s.name); } pinned.push(x); again.push(i); continue }
+                    Err(e) => if on.is_empty() { lost[f] = true; why.entry(e.into()).or_default().push(format!("{pc:x} {}", s.name)); continue }
+                }
+            }
+            else if let Some(l) = last(&lg).filter(|_| tries[f] <= 40) {
+                let own = |p: &u64| *p >= s.at && *p - s.at < s.size;
+                let stops = &t.t.funs[f].g.stops;
+                // where the machine is, or the call it has made
+                let here = || lg.at.iter().filter_map(|(a, _, _, m)| if own(&l.pc) { Some(l.pc) } else {
+                    let to = x86::ef_match::called_from(a, m)?.1;
+                    dis(&bytes(&img, s.at, s.size), s.at).windows(2).find(|w| w[1].0 == to).map(|w| w[0].0)
+                }).filter(|p| own(p) && !stops.contains(p)).collect::<Vec<u64>>();
+                let ps: Vec<u64> = match l.sort {
+                    Sort::Fuel => { let v: Vec<u64> = loops(&dis(&bytes(&img, s.at, s.size), s.at)).into_iter().filter(|p| !stops.contains(p)).collect(); if v.is_empty() { here() } else { v } }
+                    Sort::Block if lg.at.as_ref().is_some_and(|x| !x.3.log.is_empty()) => here(),
+                    _ => vec![],
+                };
+                if !ps.is_empty() { again.push(i); stop.extend(ps.into_iter().map(|p| (f, p))); continue; }
+            }
             lost[f] = true;
             if last(&lg).is_none() && std::env::var("SHOW").is_ok() {
                 let c = match i { At::Cut(i) => &t.t.cuts[i], At::Ret(k) => &t.t.rets[k].as_ref().unwrap().r };
@@ -275,7 +335,7 @@ fn all_functions() {
             let is = dis(&bytes(&img, s.at, s.size), s.at);
             let mach = match is.iter().find(|x| x.0 == l.pc).map(|x| x.1) { Some(Instr::Call { .. }) => "call", Some(Instr::Jmp { .. }) => "jump", Some(Instr::Jcc { .. }) => "branch", Some(Instr::Ret) => "ret", Some(_) => "step", None => "outside" };
             let at = lg.at.take();
-            if let Some((a, fs, st, m1)) = at.as_ref().filter(|_| std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d))) { node(a, fs, st, m1); if matches!(l.sort, Sort::Gives) { gives(&t.rd, &x86::tv_term::Arena { ns: a.ns.clone() }, &t.c, fs, st, &t.t.funs[f].res); } eprintln!("  why {mach} / {:?} in {}", sort(l.sort), s.name); }
+            if let Some((a, fs, st, m1)) = at.as_ref().filter(|_| std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d))) { let c = match i { At::Cut(i) => &t.t.cuts[i], At::Ret(k) => &t.t.rets[k].as_ref().unwrap().r }; eprintln!("==== from"); node(&c.a, &c.facts, &c.st, &c.m); eprintln!("==== to"); node(a, fs, st, m1); if matches!(l.sort, Sort::Gives) { gives(&t.rd, &x86::tv_term::Arena { ns: a.ns.clone() }, &t.c, fs, st, &t.t.funs[f].res); } eprintln!("  why {mach} / {:?} in {}", sort(l.sort), s.name); }
             let w = match (l.sort, at) { (Sort::Block, Some((mut a, f, st, m1))) => { let _ = m1; deep(|| refused(&t.rd, &mut a, &t.c, f, st)) }
                 (Sort::End, Some((mut a, f, st, _))) => deep(|| format!("{}{}", if st.frs.len() != 1 { "" } else { "last: " }, refused(&t.rd, &mut a, &t.c, f, st))),
                 (Sort::Gives, Some((a, fs, st, m1))) => format!("result: {}", deep(|| ungiven(&t.rd, a, &t.c, &fs, &st, &m1, &t.t.funs[f]))),
@@ -314,6 +374,11 @@ fn all_functions() {
         // a joined one stands where the first stood, and the function is looked at again from its entry
         let mut anew = std::collections::BTreeSet::new();
         for (k, y) in joined { if lost[y.f] { continue; } anew.insert(y.f); sites[k] = y; }
+        for (f, p) in stop { if !us[f].g.stops.contains(&p) { us[f].g.stops.push(p); anew.insert(f); } }
+        for (k, c) in pinned {
+            if lost[c.f] { continue; }
+            match k { Some(k) => { anew.insert(c.f); cuts[k] = c; } None => { again.push(At::Cut(cuts.len())); cuts.push(c); } }
+        }
         for (k, (mut l, c)) in merged { if lost[c.f] { continue; } anew.insert(c.f); l.to = leafs[k].to; cuts[l.to] = c; leafs[k] = l; }
         for &f in &anew { tries[f] += 1; if tries[f] > 40 && !lost[f] { lost[f] = true; why.entry("joins without end".into()).or_default().push(format!("{} {}", ss[at[f]].name, missed.get(&f).map_or("", |e| e))); } }
         for &f in anew.iter().filter(|f| !lost[**f]) { again.extend((0..cuts.len()).filter(|&i| cuts[i].f == f).map(At::Cut)); again.extend((0..old).filter(|&i| sites[i].f == f && !us[sites[i].to].never).map(At::Ret)); }
@@ -349,7 +414,7 @@ fn all_functions() {
             again.dedup();
         }
         todo = again;
-        if todo.is_empty() || t0.elapsed().as_secs() > 70 { break; }
+        if todo.is_empty() || t0.elapsed().as_secs() > 95 { break; }
     }
     for &i in &todo { lost[match i { At::Cut(i) => cuts[i].f, At::Ret(k) => sites[k].f }] = true; }
     // accepted: with all that they call

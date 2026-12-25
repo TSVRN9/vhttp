@@ -74,7 +74,8 @@ pub struct Why { pub pc: u64, pub inst: usize, pub bb: usize, pub sort: Sort }
 
 /// How many nodes may still be looked at, and where the walk refused. `at`, if `keep`: what was known at the last refused block.
 /// `ask`: stop at the first call that no site takes, and keep the node in `hit`, for the producer of sites.
-pub struct Lg { pub left: u64, pub why: Vec<Why>, pub keep: bool, pub at: Option<(Arena, Vec<Fact>, SSt, MS)>, pub ask: bool, pub hit: Option<Hit> }
+/// `pins`: the nodes with the machine at a stop in the function's own code at which no cut took them, on the way to where the walk refused.
+pub struct Lg { pub left: u64, pub why: Vec<Why>, pub keep: bool, pub at: Option<(Arena, Vec<Fact>, SSt, MS)>, pub ask: bool, pub hit: Option<Hit>, pub pins: Vec<Hit> }
 
 /// A node at the entry of a function: the function whose code runs, the one called, and what is known. `leaf`: it is a routine of the runtime (`to` says nothing), and MIR is at the
 /// call.
@@ -646,7 +647,7 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
 {
     let ghost a0 = *a;
     proof { lemma_ext_refl(*a); }
-    if fuel == 0 || lg.left == 0 || st.frs.len() > DEEP { say(lg, &m, &st, Sort::Fuel); return false; }
+    if fuel == 0 || lg.left == 0 || st.frs.len() > DEEP { keep_node(lg, a, &facts, &m, &st); say(lg, &m, &st, Sort::Fuel); return false; }
     lg.left = lg.left - 1;
     if m.pc == OUT {
         let r = if h.mach { out_x(z, f, bs, a, &facts, &m, &st, h, lg) } else { false };
@@ -682,7 +683,10 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
             if lg.hit.is_some() { say(lg, &m, &st, Sort::Call); return false; }
         }
         let ghost a1 = *a;
+        let pins = lg.pins.len();
+        if lg.ask && h.mir { lg.pins.push(Hit { f, to: 0, leaf: None, a: Arena { ns: a.ns.clone() }, facts: facts.clone(), m: ms_clone(&m, m.pc), st: st_copy(&st) }); }
         let ok = mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg);
+        if ok { lg.pins.truncate(pins); }
         proof { if ok { lemma_ext_trans(a0, a1, *a); lemma_led_back(*z, f as nat, a0, a1, facts@, m, st, h); } }
         return ok;
     }

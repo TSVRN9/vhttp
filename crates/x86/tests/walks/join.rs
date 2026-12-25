@@ -4,7 +4,8 @@ use super::*;
 use x86::tv_term::{bin_c, known, low};
 
 /// The two sides, with the facts and the places that may be read of each, and the terms of the join. `ps[k]`: what variable `V_CUT + k` is on the one side and on the other.
-struct J<'a> { a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)> }
+/// `plain`: the variables by what the facts of each side make of the two terms.
+struct J<'a> { a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize> }
 
 impl J<'_> {
     /// The term for the pair over the variables that there are.
@@ -38,13 +39,16 @@ impl J<'_> {
                 }
             }
         }
+        // the same two values, written otherwise
+        let c = (x86::tv_mx::simp(&mut self.a[0], self.f[0], o, 16), x86::tv_mx::simp(&mut self.a[1], self.f[1], n, 16));
+        if let Some(r) = self.plain.get(&c).copied().or_else(|| (c != (o, n)).then(|| self.to.get(&c).copied()).flatten()) { self.to.insert((o, n), r); return r; }
         // one is a sum with a constant: the same sum of a pair that there is, though on the other side it may be written otherwise, or be a constant itself
         let sum = |a: &Arena, t: usize| { let (k, x) = match a.ns[t] { Node::Low(k, x) => (k, x), _ => (8, t) }; match a.ns[x] { Node::Bin(Op::Add, _, c) => if let Node::Const(c) = a.ns[c] { Some((k, c)) } else { None }, _ => None } };
         for (k, c) in [sum(&self.a[0], o), sum(&self.a[1], n)].into_iter().flatten() {
             for i in 0..self.all.len() {
                 let (p, q) = self.all[i];
                 if (p, q) == (o, n) { continue; }
-                let mut same = |s: usize, u: usize, t: usize| { let y = bin_c(&mut self.a[s], Op::Add, u, c, 8); let y = low(&mut self.a[s], k, y); x86::tv_mx::eq_under(&mut self.a[s], self.f[s], y, t) };
+                let mut same = |s: usize, u: usize, t: usize| { let y = bin_c(&mut self.a[s], Op::Add, u, c, 8); let y = low(&mut self.a[s], k, y); x86::ef_same::same_val(&mut self.a[s], self.f[s], y, t, 1) };
                 if !same(0, p, o) || !same(1, q, n) { continue; }
                 let x = self.term(p, q);
                 let r = bin_c(&mut self.out, Op::Add, x, c, 8);
@@ -53,10 +57,25 @@ impl J<'_> {
                 return r;
             }
         }
+        // the low bytes of a pair that there is, as the facts tell
+        let top = [(0, o), (1, n)].into_iter().map(|(s, t)| x86::tv_term::range(&self.a[s], self.f[s], t).1).max().unwrap();
+        if let Some(k) = [(1, 0xff), (2, 0xffff), (4, 0xffff_ffffu64)].into_iter().find(|x| top <= x.1).map(|x| x.0) {
+            for i in 0..self.all.len() {
+                let (p, q) = self.all[i];
+                if (p, q) == (o, n) || x86::tv_term::range(&self.a[0], self.f[0], p).1.max(x86::tv_term::range(&self.a[1], self.f[1], q).1) <= top { continue; }
+                let mut same = |s: usize, u: usize, t: usize| { let y = low(&mut self.a[s], k, u); x86::ef_same::same_val(&mut self.a[s], self.f[s], y, t, 1) };
+                if !same(0, p, o) || !same(1, q, n) { continue; }
+                let x = self.term(p, q);
+                let r = low(&mut self.out, k, x);
+                self.to.insert((o, n), r);
+                return r;
+            }
+        }
         let r = intern(&mut self.out, Node::Var(V_CUT + self.ps.len()));
         self.ps.push((o, n));
         self.ids[0].push(o);
         self.ids[1].push(n);
+        self.plain.insert(c, r);
         self.to.insert((o, n), r);
         r
     }
@@ -183,7 +202,7 @@ fn pairs(m: [&MS; 2], st: [&SSt; 2]) -> Vec<(usize, usize)> {
 fn start<'a>(a: [&Arena; 2], f: [&'a Vec<Fact>; 2], all: Vec<(usize, usize)>) -> J<'a> {
     let mut a = a.map(|a| Arena { ns: a.ns.clone() });
     let ids = [0, 1].map(|s| (0..V_CUT).map(|k| var(&mut a[s], k)).collect());
-    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all }
+    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all, plain: BTreeMap::new() }
 }
 
 /// Two calls at one place.
@@ -202,14 +221,15 @@ pub fn sites(x: &Site, y: &Site) -> Result<Site, &'static str> {
 }
 
 /// Two cuts at one place, with a place of MIR on the terms of each.
-pub fn stops(x: &Stop, y: &Stop, d: [&SPl; 2]) -> Result<(Stop, SPl), &'static str> {
+pub fn stops(x: &Stop, y: &Stop, d: Option<[&SPl; 2]>) -> Result<(Stop, Option<SPl>), &'static str> {
     if x.f != y.f { return Err("join: a function"); }
     let mut j = start([&x.a, &y.a], [&x.facts, &y.facts], pairs([&x.m, &y.m], [&x.st, &y.st]));
     let m = j.ms(&x.m, &y.m)?;
     let st = j.st(&x.st, &y.st)?;
-    let d = j.pl(d[0], d[1]).ok_or("join: a result's place")?;
+    let d = match d { Some(d) => Some(j.pl(d[0], d[1]).ok_or("join: a result's place")?), None => None };
     let facts = j.facts();
     let cans = j.cans([&x.cans, &y.cans]);
+    if std::env::var("MERGE").is_ok() { eprintln!("  PAIRS {:x} {}", m.pc, j.ps.iter().enumerate().map(|(k, (o, n))| format!("v{} = {} | {}", V_CUT + k, show(&j.a[0], *o, 6), show(&j.a[1], *n, 6))).collect::<Vec<_>>().join("; ")); }
     let c = Stop { f: x.f, facts, m, st, nv: j.ps.len(), cans, a: j.out };
     for y in [x, y] { if let Some(e) = missed(&c, &y.a, &y.facts, &y.m, &y.st, &y.cans) { if std::env::var("SHOW").is_ok() { eprintln!("  MISSED {e} at {:x}", c.m.pc); } } }
     if std::env::var("SHOW").is_ok() { eprintln!("  STOP {} {:x}: vars {} {} -> {}, facts {} {} -> {}, cans {} {} -> {}, slots {} {} -> {}", c.f, c.m.pc, x.nv, y.nv, c.nv, x.facts.len(), y.facts.len(), c.facts.len(), x.cans.len(), y.cans.len(), c.cans.len(), x.m.stk.len(), y.m.stk.len(), c.m.stk.len()); }

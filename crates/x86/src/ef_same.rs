@@ -91,7 +91,11 @@ pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) ->
     let w = simp(a, fs, y, 32);
     let ghost a2 = *a;
     proof { lemma_ext_trans(a0, a1, a2); lemma_facts_ext(a0, a2, fs@); }
-    let mut r = one_val(a, fs, u, w);
+    // what the first rewriting brought to light the facts may tell more of
+    let r1 = one_val(a, fs, u, w) || ((u != x || w != y) && eq_under(a, fs, u, w));
+    let ghost a3 = *a;
+    proof { lemma_ext(a2, a2); lemma_ext_trans(a0, a2, a3); lemma_facts_ext(a0, a3, fs@); }
+    let mut r = r1;
     if !r {
         if let Some(c) = open_cmp(a, fs, u, w) {
             r = one_case(a, fs, c, 1, u, w, depth - 1);
@@ -99,7 +103,7 @@ pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) ->
         }
     }
     proof {
-        assert(a.ns@ == a2.ns@);
+        assert(a.ns@ == a3.ns@);
         if r {
             assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) implies val(a0.ns@, q, x) == val(a0.ns@, q, y) by {
                 assert(facts_ok(a1.ns@, q, fs@));
@@ -108,6 +112,12 @@ pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) ->
                 lemma_ext_val(a1, a2, q, u);
                 assert(val(a2.ns@, q, w) == val(a1.ns@, q, y));
                 lemma_ext_val(a0, a1, q, y);
+                if !r1 {
+                    assert(facts_ok(a3.ns@, q, fs@));
+                    lemma_ext_val(a2, a3, q, u);
+                    lemma_ext_val(a2, a3, q, w);
+                    assert(val(a3.ns@, q, u) == val(a3.ns@, q, w));
+                }
                 assert(val(a2.ns@, q, u) == val(a2.ns@, q, w));
             }
         }

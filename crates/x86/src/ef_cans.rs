@@ -14,6 +14,7 @@ use crate::ef_cut::{footing, lemma_plain, plain, We};
 #[cfg(verus_keep_ghost)]
 use crate::state::{le_bytes, wrap, MState};
 use crate::tv_mem::*;
+use crate::tv_ret::x_off;
 #[cfg(verus_keep_ghost)]
 use crate::tv_mt::lemma_ext_refl;
 use crate::tv_sym::*;
@@ -89,7 +90,9 @@ pub fn has_can(a: &Arena, fs: &Vec<Fact>, y: usize, n: u64) -> (r: bool)
             if let Node::Can(w, p, l) = a.ns[t] {
                 proof { assert(node_ok(a.ns@[t as int], t as int)); }
                 if let Some(z) = as_const(a, l) {
-                    if n <= z && one_val(a, fs, y, p) {
+                    let d = if one_val(a, fs, y, p) { Some(0u64) } else { x_off(a, y, p) };
+                    if n <= z && d.is_some() && d.unwrap() <= z - n {
+                        let ghost d = d->0;
                         proof {
                             assert forall|q: Rho| lit(q, None) && #[trigger] facts_ok(a.ns@, q, fs@) implies may_at(q.may, val(a.ns@, q, y), n, false) by {
                                 assert(val(a.ns@, q, fs@[k as int].t) == 1);
@@ -98,6 +101,14 @@ pub fn has_can(a: &Arena, fs: &Vec<Fact>, y: usize, n: u64) -> (r: bool)
                                 let (lay, s0) = choose|lay: crate::abi::Layout, s0: MState| #[trigger] pin(q, lay, s0);
                                 assert(may_ok(q.may, lay, s0));
                                 let x = val(a.ns@, q, y);
+                                let e = val(a.ns@, q, p);
+                                crate::tv_step_rg::lemma_wrap_id(e);
+                                assert(x == wrap(e + d));
+                                assert(e + d + n <= 0x1_0000_0000_0000_0000);
+                                if n > 0 {
+                                    crate::tv_step_rg::lemma_wrap_id((e + d) as u64);
+                                    assert(x == e + d);
+                                }
                                 assert forall|b: u64| x <= b < x + n implies #[trigger] q.may.contains((b, false)) by { assert(q.may.contains((b, w))); }
                             }
                         }
