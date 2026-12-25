@@ -325,6 +325,7 @@ impl Streams {
 
 // ---- The budget forms (FD-7, T17-template.md): `NAME_b` is `NAME` with its ghost cost ticked on `bud`.
 impl Streams {
+    #[verifier::spinoff_prover]
     pub(super) fn gc_b(&mut self, id: u64, Ghost(i): Ghost<usize>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

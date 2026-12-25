@@ -60,6 +60,9 @@ pub mod h3s_own;
 pub mod h3s_said;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod h3s_credit;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod h3s_rest;
 pub mod h3s_resets;
 pub mod h3s_tops;

@@ -1767,6 +1767,24 @@ proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv_done(w, p);
 }
 
+/// The streams of the view after the send, and their events (for the rlimit of its user).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_zy_streams(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        w.zy.streams.streams matches Some(s) ==> {
+            &&& s.wf()
+            &&& s.peer_limit(true) == w.tp.initial_max_streams_bidi && s.peer_limit(false) == w.tp.initial_max_streams_uni
+            &&& (w.zy.hs.peer_tp matches Some(q) && grants_from(s.grants_spec(), q@))
+            &&& ev_match(s, event_views(w.zy.streams.events))
+        },
+        crate::streams::ev_bytes(w.zy.streams.events) <= crate::streams::EV_DATA_CAP as nat,
+{
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+}
+
 /// After the send.
 #[verifier::spinoff_prover]
 proof fn lemma_sat_open_inv_sent(w: SatOpen, p: SatOpenParts)
@@ -1779,8 +1797,7 @@ proof fn lemma_sat_open_inv_sent(w: SatOpen, p: SatOpenParts)
         lemma_sat_open_ld(w, p);
         crate::api_spec::ld_run::lemma_sat_ld();
     }
-    lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_zy_streams(w, p);
     assert(crate::rfc_conn::conn_tied(w.zy)) by {
         lemma_sat_open_tied(w, p);
     }

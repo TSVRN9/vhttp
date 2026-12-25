@@ -746,6 +746,7 @@ impl Streams {
             self.is_removed(id),
         ensures
             self.rx_spec(id).final_size is Some,
+            terminal(self.rx_spec(id).state),
     {
         self.lemma_rx_history();
         assert(self.rx_ended(id) && self.rx_spec(id).err is None);

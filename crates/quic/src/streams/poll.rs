@@ -1266,6 +1266,21 @@ proof fn lemma_tx_clear(s: Streams)
     }
 }
 
+/// What `tx_clear` says of the entries and the credit.
+pub(super) proof fn lemma_clear_of(s: Streams)
+    requires
+        s.tx_clear(),
+    ensures
+        s.conn_recv.pending_spec() is None,
+        forall|bidi: bool| #[trigger] s.ids.pending_max_streams_spec(bidi) is None,
+        forall|i: int| 0 <= i < s.entries@.len() ==> !ent_ctl(#[trigger] s.entries@[i]) && !ent_own(s.entries@[i]) && (ent_dat(s.entries@[i])
+            ==> s.conn_send.available_spec() < crate::ranges::FLOOR),
+{
+    assert forall|bidi: bool| #[trigger] s.ids.pending_max_streams_spec(bidi) is None by {
+        assert(bidi == true || bidi == false);
+    }
+}
+
 /// A table with no entry and no MAX_DATA or MAX_STREAMS pending owes nothing (`Streams::new`).
 pub(super) proof fn lemma_clear_empty(s: Streams)
     requires

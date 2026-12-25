@@ -1775,6 +1775,19 @@ impl RecvStream {
         &&& self.buffered_len_spec() <= counted(s) - retired(s)
     }
 
+    /// In Recv, not stopped and with no update pending: half the window or more is left to the client, or there is no larger limit.
+    pub proof fn lemma_undue(&self)
+        requires
+            self.wf(),
+            self.rfc().state is Recv,
+            self.stop_code() is None,
+            self.pending_credit_spec() is None,
+        ensures
+            2 * (self.rfc().limit - polled(self.rfc())) >= self.window_spec() || self.rfc().limit == VARINT_MAX,
+    {
+        self.credit.lemma_undue();
+    }
+
     /// The invariant, in terms of the accessors.
     pub proof fn lemma_wf(&self)
         requires

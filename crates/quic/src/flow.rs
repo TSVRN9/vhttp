@@ -63,6 +63,16 @@ impl RecvCredit {
         &&& self.limit <= self.consumed + self.window
         &&& self.next matches Some(v) ==> self.limit <= v <= self.cap && v <= self.consumed
             + self.window
+        &&& self.undue()
+    }
+
+    /// No larger limit is due than the one pending, or, with none pending, the one sent.
+    closed spec fn undue(&self) -> bool {
+        let v = match self.next {
+            Some(v) => v,
+            None => self.limit,
+        };
+        !(credit_due(v, self.consumed, self.window) && credit_target(self.consumed, self.window, self.cap) > v)
     }
 
     pub closed spec fn limit_spec(&self) -> u64 {
@@ -104,6 +114,16 @@ impl RecvCredit {
             self.limit_spec() <= self.consumed_spec() + self.window_spec(),
             self.pending_spec() matches Some(v) ==> self.limit_spec() <= v <= self.cap_spec() && v
                 <= self.consumed_spec() + self.window_spec(),
+    {
+    }
+
+    /// Nothing pending: half the window or more is left to the peer, or there is no larger limit.
+    pub proof fn lemma_undue(&self)
+        requires
+            self.wf(),
+            self.pending_spec() is None,
+        ensures
+            2 * (self.limit_spec() - self.consumed_spec()) >= self.window_spec() || self.limit_spec() == self.cap_spec(),
     {
     }
 

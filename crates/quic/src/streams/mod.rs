@@ -93,6 +93,9 @@ mod told;
 // RFC 9000 §13.3: what counts as sent; spec and proof items only.
 #[allow(unused_imports)]
 pub use told::*;
+mod told_use;
+#[cfg(verus_keep_ghost)]
+pub use told_use::*;
 mod took;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
@@ -2438,6 +2441,14 @@ spec fn wf_grants(entries: Seq<Entry>, ids: StreamIds, conn_send: SendCredit, tx
 pub open spec fn ends_up(s0: Streams, s1: Streams) -> bool {
     &&& forall|j: u64| #[trigger] s0.ends_spec().contains_key(j) ==> s1.ends_spec().contains_key(j) && s0.ends_spec()[j] <= s1.ends_spec()[j]
     &&& forall|j: u64| #[trigger] s0.send_reset(j) ==> s1.send_reset(j)
+    &&& windows_same(s0, s1)
+}
+
+/// The windows our transport parameters gave the client, which no op changes.
+pub open spec fn windows_same(s0: Streams, s1: Streams) -> bool {
+    &&& s1.init_max_data() == s0.init_max_data()
+    &&& forall|b: bool| #[trigger] s1.init_max_streams(b) == s0.init_max_streams(b)
+    &&& forall|j: u64| #[trigger] s1.rx_window(j) == s0.rx_window(j)
 }
 
 /// Entry `i` becomes `ne`, its sending part's limit and the credit frames as they were, or both moved by a MAX_STREAM_DATA.
@@ -2552,6 +2563,7 @@ proof fn lemma_grants_update(s0: Streams, s1: Streams, i: int, ne: Entry)
         0 <= i < s0.entries@.len(),
         created(s0.ids, ne.id),
         ne.id == s0.entries@[i].id,
+        windows_same(s0, s1),
         forall|j: u64| #[trigger] s0.send_reset(j) ==> s1.send_reset(j),
         s1.ids == s0.ids,
         s1.tx_bidi == s0.tx_bidi,
@@ -2616,6 +2628,7 @@ proof fn lemma_grants_insert(s0: Streams, s1: Streams, r: int, e: Entry)
         !created(s0.ids, e.id),
         forall|y: u64| #[trigger] created(s0.ids, y) ==> created(s1.ids, y),
         s1.ids.local_uni_limit_spec() == s0.ids.local_uni_limit_spec(),
+        windows_same(s0, s1),
         forall|j: u64| #[trigger] s0.send_reset(j) ==> s1.send_reset(j),
         s1.conn_send == s0.conn_send,
         s1.tx_bidi == s0.tx_bidi,
@@ -3242,6 +3255,11 @@ impl Streams {
         self.ids.peer_credit_spec(bidi).window_spec()
     }
 
+    /// Our `initial_max_data`: the MAX_DATA window, which never changes.
+    pub closed spec fn init_max_data(&self) -> u64 {
+        self.rx_conn@
+    }
+
     /// Σ `buffered_len()` over the receiving parts.
     pub closed spec fn rx_buffered(&self) -> int {
         sum(self.entries@, 2)
@@ -3593,6 +3611,7 @@ impl Streams {
             !r.failed_spec(),
             r.init_max_streams(true) == local.initial_max_streams_bidi,
             r.init_max_streams(false) == local.initial_max_streams_uni,
+            r.init_max_data() == local.initial_max_data,
             // QS-4: the limit `StreamIds::on_peer_stream` enforces starts at what our transport parameters advertise.
             r.peer_limit(true) == local.initial_max_streams_bidi,
             r.peer_limit(false) == local.initial_max_streams_uni,
@@ -5975,6 +5994,7 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
             &&& s1.gone@ == s0.gone@ + val(e, 0)
         },
     ensures
+        grants_kept(s0, s1),
         s1.wf(),
         s1.tx_held() <= s0.tx_held(),
         hist::tops_kept(s0, s1),

@@ -271,9 +271,15 @@ pub open spec fn rx_judges_same(a: SpecRecv, b: SpecRecv) -> bool {
     b.high == a.high && b.final_size == a.final_size && b.limit == a.limit && stop_stays(a, b)
 }
 
-/// A stream we stopped stays stopped, by the same STOP_SENDING.
+/// A stream we stopped stays stopped, by the same STOP_SENDING, and one that is here whole, or was reset, stays so.
 pub open spec fn stop_stays(a: SpecRecv, b: SpecRecv) -> bool {
-    a.stop is Some ==> b.stop == a.stop
+    &&& a.stop is Some ==> b.stop == a.stop
+    &&& all_here(a) ==> all_here(b)
+}
+
+/// The client reset the stream, or all it sent there came (RFC 9000 §3.2: "Data Recvd", "Data Read", "Reset Read").
+pub open spec fn all_here(r: SpecRecv) -> bool {
+    !(r.state is Recv) && !(r.state is SizeKnown)
 }
 
 /// No stream received anything and no stream's limit moved: every op but a received frame and `poll_frames`.
