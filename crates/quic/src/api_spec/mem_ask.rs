@@ -77,14 +77,40 @@ pub open spec fn measure() -> nat {
     0x1400
 }
 
-/// `try_place`: a frame of at most 54 bytes (NEW_CONNECTION_ID) measured, 8 + 16 + 32 + 64, and pushed.
-pub open spec fn place() -> nat {
-    128 + frame_push()
+/// The buffer that `n` bytes are serialized into to learn their length, grown from nothing: each growth asks for at least twice the
+/// last, so the last is under `2 n` (or 8) and those before it under that.
+pub open spec fn scratch(n: nat) -> nat {
+    4 * n + 8
 }
 
-/// `ping_start`: an ACK of at most `MAX_ACK_RANGES` = 32 ranges, so 529 bytes, measured in 8 + .. + 1024 and pushed, and a PING.
+/// `try_place`: a frame of at most 58 bytes (NEW_CONNECTION_ID) measured and pushed.
+pub open spec fn place() -> nat {
+    scratch(58) + frame_push()
+}
+
+/// The ranges of an ACK: a slot for each run of the record, at most `MAX_ACK_RANGES` = 32.
+pub open spec fn ack_list() -> nat {
+    32 * slot_bytes::<(u64, u64)>()
+}
+
+/// `ping_start`: an ACK, measured and pushed, and a PING.
 pub open spec fn start() -> nat {
-    32 * slot_bytes::<(u64, u64)>() + 2048 + frame_push() + place()
+    ack_list() + scratch(crate::ack_track::FULL_ACK_LEN as nat) + frame_push() + scratch(1) + frame_push()
+}
+
+/// The frames of a path's datagram: `MAX_RESPONSES` = 4 PATH_RESPONSEs and a PATH_CHALLENGE.
+pub open spec fn path_list() -> nat {
+    5 * slot_bytes::<crate::frame::Frame>()
+}
+
+/// The number spaces a close goes out in: one byte each, 8 at the first push.
+pub open spec fn spaces_list() -> nat {
+    8
+}
+
+/// One packet of a close: the reason, a list for its one frame, and `make_packet`.
+pub open spec fn close_one() -> nat {
+    64 + frame_push() + 2 * crate::ask::m_cid() + measure()
 }
 
 /// The list of a datagram's packets: 4 slots at its first push, and no more for 3 packets.
