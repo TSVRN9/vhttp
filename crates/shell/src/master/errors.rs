@@ -59,11 +59,6 @@ pub open spec fn told_seqs(g: Seq<Fr>) -> Set<int> {
     vstd::set_lib::set_int_range(0, u64::MAX + 1).filter(|q: int| told_to_retire(g, q as u64))
 }
 
-/// More than twice as many as we take active were told to be retired, their retirement acknowledged or not (row mm-close-ids).
-pub open spec fn ids_piled(cfg: SpecConfig, g: Seq<Fr>) -> bool {
-    told_seqs(g).len() > 2 * cfg.params@.active_connection_id_limit
-}
-
 /// The client reset stream `id`.
 pub open spec fn reset_by(g: Seq<Fr>, id: u64) -> bool {
     exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id)
@@ -264,14 +259,13 @@ pub open spec fn ids_contradict(cs: Seq<u8>, g: Seq<Fr>) -> bool {
 }
 
 /// Why frame `x` of a packet sent to `dcid`, received after `g` when `s` had been sent, ends the connection with `c`: it breaks a rule, or
-/// an RFC permits it (`may_close`; the client's IDs to be retired as `ids_piled` counts them, row mm-close-ids). `cs`: the client's first ID; `tp`: our
+/// an RFC permits it (`may_close`, but for IDs to be retired that pile up: a permission our server does not use). `cs`: the client's first ID; `tp`: our
 /// transport parameters.
 pub open spec fn frame_why(cfg: SpecConfig, tp: Seq<u8>, cs: Seq<u8>, dcid: Seq<u8>, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c: u64) -> bool {
     ||| frame_broken(cfg, cs.len() == 0, g, s, x, c)
     ||| c == PROTOCOL_VIOLATION && x.f is RetireConnectionId && retires_own(tp, s, dcid, x.f->RetireConnectionId_0)
     ||| c == PROTOCOL_VIOLATION && ids_contradict(cs, g.push(x))
     ||| c == CRYPTO_BUFFER_EXCEEDED && exists|k: PacketKind, i: int| #[trigger] past_buffer(g.push(x), k, i)
-    ||| c == CONNECTION_ID_LIMIT_ERROR && x.f is NewConnectionId && ids_piled(cfg, g.push(x))
 }
 
 /// Frame `i` of those received by the acts `a`, one of act `n`'s packet, the last to be opened, ended the connection with `c`, and no frame
@@ -913,18 +907,16 @@ pub open spec fn app_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c:
 }
 
 /// D1, as far as the server's lives are proved to keep it: code `c` of a CONNECTION_CLOSE sent after the acts `a` in a packet of kind `k`
-/// is one an RFC gives. What it leaves open of `close_ok` is named here (row mm-close-ids).
+/// is one an RFC gives. For IDs to be retired that pile up it never closes, though it may (RFC 9000 §5.1.2).
 pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64) -> bool {
     if app {
         k is OneRtt && app_known(h, cfg, l, a, c)
     } else {
         ||| broken(h, cfg, l, a, false, c)
-        ||| may_close(h, cfg, l, a, false, c)
+        ||| c != CONNECTION_ID_LIMIT_ERROR && may_close(h, cfg, l, a, false, c)
         ||| closed_by_them(h, a) && c == NO_ERROR
         // which error of HTTP/3's stands behind it (RFC 9000 §10.2.3)
         ||| !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] app_known(h, cfg, l, a, y)
-        // `may_close` leaves out those whose RETIRE_CONNECTION_ID was acknowledged (row mm-close-ids)
-        ||| c == CONNECTION_ID_LIMIT_ERROR && ids_piled(cfg, frames_in(h, a))
     }
 }
 

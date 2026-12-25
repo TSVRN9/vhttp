@@ -159,6 +159,7 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-25-update-early-unread.md`: the statement refused the close for an early key update when the packet did not parse or the first update's packet had been dropped; it now speaks of the keys packets came under, not of packets taken.
 - `2026-12-25-aead-limit-close-refused.md`: the statement refused the close for the AEAD's limits when packets came to an ID retired but still held, and when the last keys were acknowledged by a client that never used them.
 - `2026-12-25-retired-ids-unseen.md`: the statement counted, of the client's IDs to be retired, only those whose own frame had come, and refused the close for the rest.
+- `2026-12-25-retirements-acked-counted.md`: the server closed for retirements outstanding by a count that lagged the client's ACKs; it now sends sixteen at a time and lets the rest wait.
 - `2026-12-25-frames-taken-at-once.md`: the statement took a packet's ACK frames at once where RFC 9002 A.7 takes them one by one, and refused a lawful probe timeout (C6).
 - `2026-12-24-amp-count-refused.md`: the master theorem's amplification clause left out datagrams that the connection counts, so it refused a lawful server; it now counts all that are attributed to the connection (C12).
 - `2026-12-25-refused-clients.md`: the master theorem refused a server that counts a handshake that ended in an error as one in progress, and let through a run that began asked to stop (C6).

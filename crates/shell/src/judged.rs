@@ -1,6 +1,5 @@
 //! D1 for frames (docs/master-theorem.md), read off frames alone: what quic says a frame may end the connection with (`rfc_conn::frame_may`,
-//! of the frames it processed and sent) is a violation or a permission as the master theorem has them (`frame_broken`, `may_close`), but for
-//! the count of the client's connection IDs to be retired (`ids_counted`).
+//! of the frames it processed and sent) is a violation or a permission as the master theorem has them (`frame_broken`, `may_close`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -239,11 +238,6 @@ proof fn lemma_retire_judged(cfg: SpecConfig, no_id: bool, tp: Seq<u8>, us: Spec
     }
 }
 
-/// The client made us retire more of its IDs than twice our limit; whether it acknowledged that is not asked.
-pub open spec fn ids_counted(limit: u64, g: Seq<Fr>, x: Fr, c: u64) -> bool {
-    c == CONNECTION_ID_LIMIT_ERROR && told_prior(bare(g.push(x))) > 2 * limit
-}
-
 /// We retired no ID unasked, so the master theorem counts the active ones as quic does.
 #[verifier::spinoff_prover]
 proof fn lemma_active_same(g: Seq<Fr>, s: Seq<Fr>, x: Fr)
@@ -273,7 +267,7 @@ proof fn lemma_new_judged(cfg: SpecConfig, cs: Seq<u8>, limit: u64, g: Seq<Fr>, 
         limit == cfg.params@.active_connection_id_limit <= PEER_CID_CAP,
         rets_told(bare(s), bare(g)),
     ensures
-        frame_broken(cfg, cs.len() == 0, g, s, x, c) || c == PROTOCOL_VIOLATION && ids_contradict(cs, g.push(x)) || ids_counted(limit, g, x, c),
+        frame_broken(cfg, cs.len() == 0, g, s, x, c) || c == PROTOCOL_VIOLATION && ids_contradict(cs, g.push(x)),
 {
     let all = g.push(x);
     assert(bare(all) =~= bare(g).push(x.f));
@@ -372,12 +366,7 @@ proof fn lemma_crypto_judged(g: Seq<RxFr>, f: Seq<Fr>, k: PacketKind) -> (i: int
 
 // ---- one frame ----
 
-/// The frame `x`, received after `g`, ends the connection with `c`, and the master theorem counts otherwise (`ids_counted`).
-pub open spec fn frame_excepted(cfg: SpecConfig, g: Seq<Fr>, x: Fr, c: u64) -> bool {
-    x.f is NewConnectionId && ids_counted(cfg.params@.active_connection_id_limit, g, x, c)
-}
-
-/// Frame `x` of a packet to `dcid`, received after `g` when `s` had been sent, is a violation or a permission with code `c`, or excepted;
+/// Frame `x` of a packet to `dcid`, received after `g` when `s` had been sent, is a violation or a permission with code `c`;
 /// `cs`: the client's first connection ID.
 #[verifier::opaque]
 pub open spec fn frame_so(cfg: SpecConfig, tp: Seq<u8>, cs: Seq<u8>, dcid: Seq<u8>, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c: u64) -> bool {
@@ -385,7 +374,6 @@ pub open spec fn frame_so(cfg: SpecConfig, tp: Seq<u8>, cs: Seq<u8>, dcid: Seq<u
     ||| c == PROTOCOL_VIOLATION && x.f is RetireConnectionId && retires_own(tp, s, dcid, x.f->RetireConnectionId_0)
     ||| c == PROTOCOL_VIOLATION && ids_contradict(cs, g.push(x))
     ||| c == CRYPTO_BUFFER_EXCEEDED && exists|k: PacketKind, i: int| #[trigger] past_buffer(g.push(x), k, i)
-    ||| frame_excepted(cfg, g, x, c)
 }
 
 /// What quic lets the frame `y` end the connection with is, of the same frames as the master theorem has them (`g`, `s`, `x`), one of these.

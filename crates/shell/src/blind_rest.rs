@@ -377,9 +377,7 @@ proof fn lemma_known_ids(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
         close_known(h, cfg, m, b, k, false, CONNECTION_ID_LIMIT_ERROR),
 {
     lemma_folds(h, cfg, l, m, a, b);
-    if may_close(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR) {
-        crate::blind_early::lemma_piled(h, cfg, l, a);
-    } else if broken(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR) {
+    if broken(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR) {
         lemma_broken(h, cfg, l, m, a, b, false, CONNECTION_ID_LIMIT_ERROR);
     }
 }

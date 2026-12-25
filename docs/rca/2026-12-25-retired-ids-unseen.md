@@ -7,4 +7,4 @@
 - **Fix**: `told_seqs`: every number below a Retire Prior To received.
 - **Catch**: `lemma_retired_unseen_rejects`. The proof now rests on `rets_told` (quic `rfc_cids.rs`): each RETIRE_CONNECTION_ID sent is of an ID told to be retired, so `broken`'s count of the active IDs is quic's, and the arm that stood in for it is gone.
 - **Evidence**: `critic/drops.rs`: `lemma_retired_unseen_rejects` (accepted now, and the old count is at most 16 there), `lemma_no_retirement_limit_rejects`.
-- **Left**: the server counts a retirement as outstanding until loss recovery's queue has reported its acknowledgment, which can be later than the ACK (row mm-close-ids).
+- **Left**: nothing; the server's own count is the bug of docs/rca/2026-12-25-retirements-acked-counted.md.

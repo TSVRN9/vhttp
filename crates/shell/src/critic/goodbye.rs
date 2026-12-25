@@ -591,6 +591,7 @@ proof fn lemma_parted_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         closes_first(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
         one_clock(h),
         clocks(h).len() == 2,
         heard(h, cfg, ls),

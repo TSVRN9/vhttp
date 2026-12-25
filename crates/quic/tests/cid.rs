@@ -278,7 +278,7 @@ fn seq_below_rpt() {
 }
 
 #[test]
-fn replay_of_retired_seq_with_full_backlog() {
+fn replay_of_retired_seq_with_many_owed() {
     // Review Important 1: a byte-identical replay is never a connection error (§19.15).
     let mut p = peer();
     assert_eq!(N(&mut p, 1, 0, &A, T(1)), Ok(()));
@@ -286,15 +286,16 @@ fn replay_of_retired_seq_with_full_backlog() {
     p.commit_retire();
     p.commit_retire();
     p.retire_acked(1, Tracked::assume_new());
-    // Backlog: seq 0 unacked plus 3..=17 queued one by one = 16 = 2 * PEER_CID_CAP.
-    for k in 3..=17u8 {
+    // Seq 0 unacknowledged and 2..=17 owed: 17, more than the 16 that may go unacknowledged. No error: one waits.
+    for k in 3..=18u8 {
         assert_eq!(N(&mut p, k as u64, k as u64, &[k; 8], T(k)), Ok(()), "k = {k}");
     }
-    assert_eq!(N(&mut p, 18, 18, &[18; 8], T(18)), Err(CONNECTION_ID_LIMIT_ERROR));
     assert_eq!(N(&mut p, 1, 0, &A, T(1)), Ok(()));
     assert_eq!(N(&mut p, 2, 2, &B, T(2)), Ok(()));
     assert_eq!(retires(&mut p), (2..=16).collect::<Vec<u64>>());
-    assert_eq!(p.current(Tracked::assume_new()), &[17; 8]);
+    assert_eq!(p.current(Tracked::assume_new()), &[18; 8]);
+    p.retire_acked(0, Tracked::assume_new());
+    assert_eq!(retires(&mut p), vec![17]);
 }
 
 #[test]
@@ -311,16 +312,25 @@ fn rpt_jump_retires_unseen() {
     for s in 0..3 {
         p.retire_acked(s, Tracked::assume_new());
     }
-    // The budget is 2 * PEER_CID_CAP = 16 outstanding retirements, whatever local_limit
-    // (2 here): a jump retiring 17 is CONNECTION_ID_LIMIT_ERROR with nothing changed
-    // (§5.1.2 MAY), one retiring 16 fits.
-    assert_eq!(N(&mut p, 20, 20, &[20; 8], T(20)), Err(CONNECTION_ID_LIMIT_ERROR));
-    assert_eq!(p.largest_rpt(), 3);
-    assert_eq!(p.pending_retire(), None);
-    assert!(p.is_active(&[3; 8], Tracked::assume_new()));
-    assert_eq!(N(&mut p, 19, 19, &[19; 8], T(19)), Ok(()));
-    assert_eq!(retires(&mut p), (3..19).collect::<Vec<u64>>());
-    assert_eq!(p.current(Tracked::assume_new()), &[19; 8]);
+    // A jump by any number is no error (§5.1.2 MAY): 16 = 2 * PEER_CID_CAP go, and each acknowledgment lets one more go.
+    assert_eq!(N(&mut p, 1000, 1000, &[20; 8], T(20)), Ok(()));
+    assert_eq!(p.largest_rpt(), 1000);
+    assert!(!p.is_active(&[3; 8], Tracked::assume_new()));
+    assert_eq!(p.current(Tracked::assume_new()), &[20; 8]);
+    let mut went = Vec::new();
+    loop {
+        let now = retires(&mut p);
+        if now.is_empty() {
+            break;
+        }
+        assert!(now.len() <= 16);
+        for s in &now {
+            p.retire_acked(*s, Tracked::assume_new());
+        }
+        went.extend(now);
+    }
+    assert_eq!(went, (3..1000).collect::<Vec<u64>>());
+    assert!(p.retire_capacity() <= 33);
 }
 
 #[test]
@@ -339,20 +349,22 @@ fn retire_lost_requeues() {
 #[test]
 fn retire_backlog() {
     let mut p = peer();
-    // 2 * PEER_CID_CAP = 16 retirements may be outstanding, whatever local_limit (2 here).
-    for k in 1..=16u8 {
+    // 2 * PEER_CID_CAP = 16 retirements may go unacknowledged, whatever local_limit (2 here); the 17th waits.
+    for k in 1..=17u8 {
         assert_eq!(p.on_new_cid(k as u64, k as u64, &[k; 8], T(k), 2, Tracked::assume_new()), Ok(()), "k = {k}");
     }
-    assert_eq!(p.on_new_cid(17, 17, &[17; 8], T(17), 2, Tracked::assume_new()), Err(CONNECTION_ID_LIMIT_ERROR));
-    assert_eq!(p.current(Tracked::assume_new()), &[16; 8]);
+    assert_eq!(p.current(Tracked::assume_new()), &[17; 8]);
     // A late or replayed sequence number below Retire Prior To is already retired: Ok, and
     // it adds nothing to the backlog.
     assert_eq!(p.on_new_cid(0, 0, &[9; 8], T(9), 2, Tracked::assume_new()), Ok(()));
     assert_eq!(p.on_new_cid(3, 0, &[3; 8], T(3), 2, Tracked::assume_new()), Ok(()));
     assert_eq!(retires(&mut p), (0..16).collect::<Vec<u64>>());
+    // One lost goes again before the one that waits.
+    p.retire_lost(5, Tracked::assume_new());
+    assert_eq!(retires(&mut p), vec![5]);
     p.retire_acked(3, Tracked::assume_new());
     assert_eq!(p.on_new_cid(3, 0, &[3; 8], T(3), 2, Tracked::assume_new()), Ok(()));
-    assert_eq!(p.pending_retire(), None);
+    assert_eq!(retires(&mut p), vec![16]);
     p.retire_acked(0, Tracked::assume_new());
     // Each list's length is at most 2 * PEER_CID_CAP, so each allocation is at most 16 (the pending ring has 17 slots).
     assert!(p.retire_capacity() <= 33);
@@ -372,11 +384,15 @@ fn reset_token_used_only() {
     assert!(p.has_unused());
     assert_eq!(N(&mut p, 2, 1, &B, T(2)), Ok(()));
     assert_eq!(p.current(Tracked::assume_new()), &A);
+    // Used, but only one that a packet went to is asked for (RFC 9000 §10.3.1).
+    assert!(!p.matches_reset(&T(1)));
+    p.mark_sent(&A, Tracked::assume_new());
     assert!(p.matches_reset(&T(1)));
     assert!(!p.matches_reset(&T(2)));
     assert!(!p.matches_reset(&[0; 16]));
     assert_eq!(tokens(&p), vec![T(1)]);
     assert_eq!(p.use_next(Tracked::assume_new()), Some(B.to_vec()));
+    p.mark_sent(&B, Tracked::assume_new());
     assert!(p.matches_reset(&T(2)));
     assert!(!p.has_unused());
     let mut u = tokens(&p);
@@ -432,10 +448,11 @@ fn evictions_leave_the_peers_room() {
     p.commit_retire();
     p.retire_acked(1, Tracked::assume_new());
     assert!(p.evict_cid(&[9; 8], Tracked::assume_new()));
-    // Sixteen retirements by Retire Prior To fit, as without evictions; the seventeenth is the limit error.
+    // Retirements by Retire Prior To are no error, however many, with evictions as without.
     assert_eq!(p.on_new_cid(17, 16, &[17; 8], T(17), 8, Tracked::assume_new()), Ok(()));
     assert_eq!(p.current(Tracked::assume_new()), &[17; 8]);
-    assert_eq!(p.on_new_cid(18, 17, &[18; 8], T(18), 8, Tracked::assume_new()), Err(CONNECTION_ID_LIMIT_ERROR));
+    assert_eq!(p.on_new_cid(18, 17, &[18; 8], T(18), 8, Tracked::assume_new()), Ok(()));
+    assert_eq!(p.current(Tracked::assume_new()), &[17; 8]);
 }
 
 /// Out-of-order evictions share ranges, so a long-lived connection does not run out of them.

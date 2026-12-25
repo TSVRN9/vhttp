@@ -2855,7 +2855,7 @@ impl Connection {
             p2.acked() == p.acked(),
             l2.active_spec() == l.active_spec(),
             f matches RecFrame::RetireConnectionId(s) ==> if p.retire_unacked_spec().contains(s) {
-                &&& p2.retire_pending_spec() == p.retire_pending_spec().push(s)
+                &&& crate::cid::owed_again(p.retire_pending_spec(), p2.retire_pending_spec(), s)
                 &&& exists|i: int|
                     0 <= i < p.retire_unacked_spec().len() && #[trigger] p.retire_unacked_spec()[i] == s && p2.retire_unacked_spec()
                         == p.retire_unacked_spec().remove(i)
@@ -2877,12 +2877,7 @@ impl Connection {
         if let RecFrame::RetireConnectionId(s) = f {
             let (a, u) = (p.retire_pending_spec(), p.retire_unacked_spec());
             if u.contains(s) {
-                let b = a.push(s);
-                assert(b[a.len() as int] == s);
-                assert forall|x: u64| #[trigger] a.contains(x) implies b.contains(x) by {
-                    let i = choose|i: int| 0 <= i < a.len() && a[i] == x;
-                    assert(b[i] == x);
-                }
+                crate::cid::lemma_owed_again(a, p2.retire_pending_spec(), s);
                 let i = choose|i: int| 0 <= i < u.len() && #[trigger] u[i] == s && p2.retire_unacked_spec() == u.remove(i);
                 let w = u.remove(i);
                 assert forall|x: u64| #[trigger] u.contains(x) implies p2.retire_queued(x) by {
@@ -3274,9 +3269,7 @@ impl Connection {
             !(frame_of_desc(*d) is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
             frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
                 s,
-            ) ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec().push(s),
+            ) ==> crate::cid::owed_again(old(self).peer_cids.retire_pending_spec(), final(self).peer_cids.retire_pending_spec(), s),
             // RFC 9000 §13.3, for one retired with an evicted path.
             frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> !old(self).peer_cids.retire_unacked_spec().contains(
                 s,
@@ -3341,9 +3334,7 @@ impl Connection {
             !(frame_of_desc(*d) is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
             frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
                 s,
-            ) ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec().push(s),
+            ) ==> crate::cid::owed_again(old(self).peer_cids.retire_pending_spec(), final(self).peer_cids.retire_pending_spec(), s),
             // RFC 9000 §13.3, for one retired with an evicted path.
             frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> !old(self).peer_cids.retire_unacked_spec().contains(
                 s,
@@ -3415,9 +3406,7 @@ impl Connection {
             !(frame_of_desc(*d) is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
             frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
                 s,
-            ) ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec().push(s),
+            ) ==> crate::cid::owed_again(old(self).peer_cids.retire_pending_spec(), final(self).peer_cids.retire_pending_spec(), s),
             // RFC 9000 §13.3, for one retired with an evicted path.
             frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> !old(self).peer_cids.retire_unacked_spec().contains(
                 s,
@@ -3458,9 +3447,10 @@ impl Connection {
             // One lost is owed again, behind those owed.
             assert(super::rets_kept(old(self).peer_cids, self.peer_cids)) by {
                 let (a, b) = (old(self).peer_cids.retire_pending_spec(), self.peer_cids.retire_pending_spec());
-                assert forall|s: u64| #[trigger] a.contains(s) implies b.contains(s) by {
-                    let i = choose|i: int| 0 <= i < a.len() && a[i] == s;
-                    assert(b[i] == s);
+                if let SpecFrame::RetireConnectionId(x) = frame_of_desc(*d) {
+                    if old(self).peer_cids.retire_unacked_spec().contains(x) {
+                        crate::cid::lemma_owed_again(a, b, x);
+                    }
                 }
             }
             assert(super::ids_lost_one(old(self).peer_cids, old(self).local_cids, *d, self.peer_cids, self.local_cids)) by {
@@ -3501,9 +3491,7 @@ impl Connection {
             !(frame_of_desc(*d) is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
             frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
                 s,
-            ) ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec().push(s),
+            ) ==> crate::cid::owed_again(old(self).peer_cids.retire_pending_spec(), final(self).peer_cids.retire_pending_spec(), s),
             // RFC 9000 §13.3, for one retired with an evicted path.
             frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> !old(self).peer_cids.retire_unacked_spec().contains(
                 s,

@@ -11,7 +11,7 @@ use crate::exact::*;
 use crate::grounds::*;
 use crate::heard::*;
 use crate::heard_fold::*;
-use crate::judged::{frame_excepted, opened_none};
+use crate::judged::opened_none;
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
@@ -101,32 +101,6 @@ proof fn lemma_known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pa
 {
     reveal(known_so);
     reveal(acts_so);
-    if !app && ids_excepted(h, cfg, a, c) {
-        lemma_ids_piled(h, cfg, a, c);
-    }
-}
-
-/// quic's count of the client's IDs (`ids_counted`), by the frames as the master theorem has them.
-#[verifier::spinoff_prover]
-proof fn lemma_ids_piled(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, c: u64)
-    requires
-        ids_excepted(h, cfg, a, c),
-    ensures
-        c == quic::codes::CONNECTION_ID_LIMIT_ERROR,
-        ids_piled(cfg, frames_in(h, a)),
-{
-    let all = frames_in(h, a);
-    let i = choose|i: int| 0 <= i < all.len() && frame_excepted(cfg, all.take(i), #[trigger] all[i], c);
-    let g = all.take(i + 1);
-    assert(all.take(i).push(all[i]) =~= g);
-    crate::first_ended::lemma_counted_over(cfg, all.take(i), all[i], c);
-    assert forall|q: int| told_seqs(g).contains(q) implies told_seqs(all).contains(q) by {
-        let k = choose|k: int| 0 <= k < g.len() && ((#[trigger] g[k]).f matches SpecFrame::NewConnectionId { retire_prior_to, .. } && (q as u64)
-            < retire_prior_to);
-        assert(all[k] == g[k]);
-        assert(told_to_retire(all, q as u64));
-    }
-    vstd::set_lib::lemma_len_subset(told_seqs(g), told_seqs(all));
 }
 
 /// The connection behind a close: it recorded that close, and why.

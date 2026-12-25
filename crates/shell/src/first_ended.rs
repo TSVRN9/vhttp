@@ -22,7 +22,6 @@ use quic::api_spec::conn_paths::tp_rest;
 use quic::api_spec::conn_view::{RxPkt, SpecConn};
 use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log;
 use quic::datagram::{SpecOutDatagram, SpecOutPacket};
-use quic::rfc_cids::told_prior;
 use quic::rfc_conn::{all_judged, conn_lawful, ends_of, frame_may, frame_must, lawful_at, none_must, pkt_cut, pkt_frames, rx_of, Ends, RxFr};
 use quic::tp::SpecTp;
 use quictls::api_spec::qs_acts::scid_of;
@@ -30,26 +29,6 @@ use quictls::api_spec::qs_link::{ends_told, pkts_told};
 use quictls::api_spec::qs_view::SpecQuicServer;
 
 verus! {
-
-/// quic's count of the client's IDs, by the frames as the master theorem has them.
-#[verifier::spinoff_prover]
-pub proof fn lemma_counted_over(cfg: SpecConfig, g: Seq<Fr>, x: Fr, c: u64)
-    requires
-        frame_excepted(cfg, g, x, c),
-    ensures
-        c == quic::codes::CONNECTION_ID_LIMIT_ERROR,
-        ids_piled(cfg, g.push(x)),
-{
-    let g = g.push(x);
-    let limit = cfg.params@.active_connection_id_limit;
-    lemma_seqs(g);
-    let r = vstd::set_lib::set_int_range(0, 2 * limit + 1);
-    vstd::set_lib::lemma_int_range(0, 2 * limit + 1);
-    assert forall|q: int| r.contains(q) implies told_seqs(g).contains(q) by {
-        assert(told_to_retire(g, q as u64) <==> (q as u64) < told_prior(bare(g)));
-    }
-    vstd::set_lib::lemma_len_subset(r, told_seqs(g));
-}
 
 proof fn lemma_so_why(cfg: SpecConfig, tp: Seq<u8>, cs: Seq<u8>, dcid: Seq<u8>, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c: u64)
     requires
@@ -61,11 +40,7 @@ proof fn lemma_so_why(cfg: SpecConfig, tp: Seq<u8>, cs: Seq<u8>, dcid: Seq<u8>, 
     hide(ids_contradict);
     hide(retires_own);
     hide(past_buffer);
-    hide(ids_piled);
     reveal(frame_so);
-    if frame_excepted(cfg, g, x, c) {
-        lemma_counted_over(cfg, g, x, c);
-    }
 }
 
 /// `lawful_at` of the frame that ended the connection, opened.

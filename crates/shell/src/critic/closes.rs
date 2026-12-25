@@ -16,11 +16,12 @@ use quic::payload::PacketKind;
 
 verus! {
 
-/// `close_ok` gives it.
+/// `close_ok` gives it, but where a server closes for the IDs that wait to be retired: it may, and ours does not.
 #[verifier::spinoff_prover]
 proof fn lemma_ok_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64)
     requires
         close_ok(h, cfg, l, a, k, app, c),
+        app || c != CONNECTION_ID_LIMIT_ERROR || !may_close(h, cfg, l, a, false, c),
     ensures
         close_known(h, cfg, l, a, k, app, c),
 {
@@ -48,6 +49,7 @@ proof fn lemma_one_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
         0 <= j < ps.len(),
         0 <= i < ps[j].frames.len(),
+        has_close(ps) ==> !may_close(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR),
     ensures
         ps[j].frames[i] matches SpecFrame::ConnectionClose { app, error_code, frame_type, .. } ==> frame_type == 0 && close_known(
             h, cfg, l, a, ps[j].kind, app, error_code),
@@ -67,6 +69,7 @@ proof fn lemma_one_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
 proof fn lemma_dgram_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+        has_close(ps) ==> !may_close(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR),
     ensures
         dgram_closes(h, cfg, l, a, ps),
 {
@@ -82,10 +85,12 @@ proof fn lemma_dgram_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 pub proof fn lemma_life_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
     ensures
         closes_known(h, cfg, l),
 {
     hide(act_ok);
+    reveal(crate::critic::first::none_piled);
     assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_closes(
         h, cfg, l, l.acts.take(n), ps)) by {
         if let Act::Sent { at, ps, gens } = l.acts[n] {
@@ -104,10 +109,9 @@ pub proof fn lemma_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
         ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() && (ps[j].frames[i]
             matches SpecFrame::ConnectionClose { app, error_code, .. } && !app && error_code == c) && (ps[j].kind is OneRtt || c != APPLICATION_ERROR),
         !broken(h, cfg, ls[k], ls[k].acts.take(n), false, c),
-        !may_close(h, cfg, ls[k], ls[k].acts.take(n), false, c),
+        // that many IDs wait to be retired is no ground (§5.1.2: it MAY be)
+        c != CONNECTION_ID_LIMIT_ERROR ==> !may_close(h, cfg, ls[k], ls[k].acts.take(n), false, c),
         !closed_by_them(h, ls[k].acts.take(n)),
-        // whether a retirement was acknowledged is not asked (row mm-close-ids)
-        c == CONNECTION_ID_LIMIT_ERROR ==> !ids_piled(cfg, frames_in(h, ls[k].acts.take(n))),
     ensures
         !accounts_proved(h, cfg, ls),
 {

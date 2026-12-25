@@ -765,6 +765,7 @@ pub proof fn lemma_accounts_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<L
         life_fine(h, cfg, l),
         close_last(l),
         closes_first(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
         one_clock(h),
         clocks(h).len() < 1024,
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
@@ -805,6 +806,7 @@ pub proof fn lemma_proved_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         life_ok(h, cfg, l),
         close_last(l),
         closes_first(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> answered_for(h, cfg, ls, at),
@@ -827,6 +829,7 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         life_fine(h, cfg, l),
         close_last(l),
         closes_first(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
         one_clock(h),
         clocks(h).len() < 1024,
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
@@ -905,6 +908,7 @@ pub proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         life_ok(h, cfg, l),
         close_last(l),
         closes_first(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
     ensures
         life_proved(h, cfg, l),
 {
@@ -939,6 +943,7 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         life_ok(h, cfg, l),
         close_last(l),
         closes_first(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
         one_clock(h),
         begins_with(h, cfg),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
@@ -1005,7 +1010,7 @@ pub proof fn lemma_good_get(r: Run)
         assert(l.acts.take(n as int) =~= upto(r, n));
         crate::critic::shut::lemma_open_last(h, l, n as int);
     }
-    assert(closes_first(h, r.cfg, l)) by {
+    assert(closes_first(h, r.cfg, l) && crate::critic::first::none_piled(h, r.cfg, l)) by {
         let n: nat = if lossy(r) { 19 } else { 16 };
         if lossy(r) {
             crate::critic::get::lost::lemma_tail_open(r);

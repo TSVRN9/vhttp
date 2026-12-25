@@ -156,21 +156,6 @@ pub proof fn lemma_worn(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
     }
 }
 
-/// The close for IDs that pile up, by a count that reads no act of recovery's.
-#[verifier::spinoff_prover]
-pub proof fn lemma_piled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
-    requires
-        may_close(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR),
-    ensures
-        ids_piled(cfg, frames_in(h, a)),
-{
-    let g = frames_in(h, a);
-    let y = told_seqs(g);
-    let x = y.filter(|q: int| !retire_acked(h, a, q as u64));
-    assert(x.subset_of(y));
-    vstd::set_lib::lemma_len_subset(x, y);
-}
-
 /// What a Stateless Reset needs of the acts before it.
 #[verifier::spinoff_prover]
 proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
