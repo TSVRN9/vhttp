@@ -343,6 +343,8 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-150 the idle end was due after three PTOs without the backoff | `kept_for`: the `long` bound times `pow2(pto_count)` (RFC 9000 §10.1, RFC 9002 §6.2.1) |
 | MM-151 bytes past the end of a stream read to its end were owed a reading | `debt` of `Read`: not once the end was read (RFC 9000 §4.5) |
 | MM-152 a burst that a probe's datagrams had spent did not let the server wait | `room_on`: `burst_most` (RFC 9002 §7.7), as `window_met` (MM-140) |
+| MM-153 a probe, a stream's bytes or an answer were owed by a connection with no packet number left | `able`: `!spent` for each duty that sends (`puts_out`; RFC 9000 §12.3) |
+| MM-154 past a clock of 2^62 microseconds a 1-RTT probe timeout passed before the handshake was complete | `pto_due`: `hs_complete` for 1-RTT at any clock (RFC 9002 §6.2.1) |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |

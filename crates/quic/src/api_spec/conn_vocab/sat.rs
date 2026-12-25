@@ -1279,15 +1279,18 @@ pub open spec fn sat_trace(t: Seq<AmpEv>) -> bool {
     ||| t == seq![AmpEv::Recv(400), AmpEv::Sent(1200), AmpEv::Recv(1200)]
 }
 
-/// Each is within the limit.
+/// Each is within the limit, and none is validated.
 proof fn lemma_sat_trs(z: SpecConn)
     requires
+        z.spaces.recv_h.received_pns() == Set::<u64>::empty(),
         crate::conn::conn_ld_ok(z),
         z.paths.paths.ids() == seq![0u64],
+        z.paths.paths.active_spec() == 0,
         z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty(),
         sat_trace(z.paths.paths.path(0).amp_trace),
     ensures
         crate::api_spec::conn_fed::trs_lawful(z),
+        crate::api_spec::road::road_ok(z),
 {
     use crate::amp::{amp_ok, lemma_amp_push, recv_sum, sent_sum};
     use crate::api_spec::path_run::run_may;
@@ -1317,6 +1320,18 @@ proof fn lemma_sat_trs(z: SpecConn)
             assert(z.paths.paths.ids().contains(q));
         }
     }
+    assert forall|q: u64| !crate::amp::validated_in(#[trigger] crate::api_spec::path_heard::tr(z.paths.paths, q)) by {
+        assert(!crate::amp::validated_in(t0));
+        assert(!crate::amp::validated_in(t1));
+        assert(!crate::amp::validated_in(t2));
+        assert(!crate::amp::validated_in(t3));
+        if z.paths.paths.has(q) {
+            assert(z.paths.paths.ids().contains(q));
+        }
+    }
+    assert(z.paths.paths.ids()[0] == 0);
+    assert(z.paths.paths.has(0));
+    crate::api_spec::road::lemma_road_none(z);
 }
 
 /// `conn_inv` of a view whose CRYPTO state is fresh and whose streams, if any, keep the limits of `tp`.
@@ -1354,6 +1369,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.spaces.recv_h.received_pns() == Set::<u64>::empty(),
         // RFC 9001 §4.9: open or closing and not complete, both handshake spaces are live.
         (z.lc.lc.phase_spec() is Open || z.lc.lc.phase_spec() is Closing) && !z.live.complete ==> z.live.live_i && z.live.live_h,
+        z.paths.paths.active_spec() == 0,
         z.paths.paths.ids() == seq![0u64],
         z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty(),
         sat_trace(z.paths.paths.path(0).amp_trace),

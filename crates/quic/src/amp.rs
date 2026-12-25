@@ -145,7 +145,7 @@ pub proof fn lemma_room_still(a: Seq<AmpEv>, b: Seq<AmpEv>)
     }
 }
 
-/// The amplification state of one connection.
+/// The amplification state of one connection. `sent` is counted until the address is validated: after that nothing limits it.
 pub struct AmpBudget {
     recv: u64,
     sent: u64,
@@ -182,12 +182,12 @@ impl AmpBudget {
         self.trace@
     }
 
-    /// `u64::MAX - sent` once validated; before, `min(3·recv - sent, u64::MAX - sent)`.
+    /// No limit once validated, however much was sent; before, `min(3·recv - sent, u64::MAX - sent)`.
     pub closed spec fn budget_spec(&self) -> u64 {
-        let room = u64::MAX - self.sent;
         if self.validated {
-            room as u64
+            u64::MAX
         } else {
+            let room = u64::MAX - self.sent;
             let three = 3 * self.recv - self.sent;
             if three < room {
                 three as u64
@@ -207,6 +207,16 @@ impl AmpBudget {
         ensures
             self.budget_spec() > 0,
             self.budget_spec() == 3 * recv_sum(self.trace()) - sent_sum(self.trace()),
+    {
+    }
+
+    /// Once the address is validated the budget holds nothing back.
+    pub proof fn lemma_budget_free(&self)
+        requires
+            self.wf(),
+            validated_in(self.trace()),
+        ensures
+            self.budget_spec() == u64::MAX,
     {
     }
 
@@ -275,14 +285,14 @@ impl AmpBudget {
                 self.trace(),
             ),
     {
-        let room = u64::MAX - self.sent;
         if self.validated {
-            room
+            u64::MAX
         } else {
             proof {
                 let t = self.trace@;
                 assert(t.take(t.len() as int) =~= t);
             }
+            let room = u64::MAX - self.sent;
             let three = 3 * (self.recv as u128) - (self.sent as u128);
             if three < room as u128 {
                 three as u64
@@ -311,7 +321,9 @@ impl AmpBudget {
         proof {
             assert(t.take(t.len() as int) =~= t);
         }
-        self.sent = self.sent + n;
+        if !self.validated {
+            self.sent = self.sent + n;
+        }
         self.trace = Ghost(t.push(AmpEv::Sent(n as nat)));
         proof {
             let u = t.push(AmpEv::Sent(n as nat));

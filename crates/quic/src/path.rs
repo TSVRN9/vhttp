@@ -11,7 +11,7 @@ use crate::smallq::SmallQ;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::p10a::first_evictable;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::path_run::{lemma_ran_new, lemma_ran_same, lemma_ran_step, path_ran};
+use crate::api_spec::path_run::{lemma_ran_new, lemma_ran_same, lemma_ran_step, path_ran, val_of, val_run};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::evict::{path_id_max, path_slot, paths_replace, slot_free};
 use crate::amp::*;
@@ -1434,6 +1434,25 @@ impl Paths {
         assert(self.ids()[i] == id);
         assert(path_wf(self.paths@[i]));
         AmpBudget::lemma_budget_open(&self.paths@[i].amp);
+    }
+
+    /// A validated path's budget holds nothing back, however much went to it (§8.1 limits what goes "Prior to validating").
+    pub proof fn lemma_free(&self, id: PathId)
+        requires
+            self.wf(),
+            self.has(id),
+            self.path(id).state is Validated,
+        ensures
+            self.path(id).budget == u64::MAX,
+            validated_in(self.path(id).amp_trace),
+            val_of(self.path(id)) == val_run(self.path(id).amp_trace),
+            self.path(id).dcid matches Some(c) ==> c.len() <= MAX_CID_LEN,
+    {
+        reveal(path_ran);
+        let i = self.index_spec(id)->0 as int;
+        assert(self.ids()[i] == id);
+        assert(path_wf(self.paths@[i]));
+        self.paths@[i].amp.lemma_budget_free();
     }
 
     /// A path that is validated or has a budget has room by its history (§8.1).

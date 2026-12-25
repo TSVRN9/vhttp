@@ -209,6 +209,10 @@ proof fn lemma_idle_step(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq<Spe
             assert(h.push(e).drop_last() =~= h);
             if let Ev::Clock { slept, .. } = e {
                 lemma_clocked_empty(v, slept);
+                assert(v.slots.dom() =~= Set::<ConnId>::empty());
+                assert(slots_sound(v)) by {
+                    reveal(slots_sound);
+                }
             }
             lemma_unit_preserves_observe(v, run, units, e, new);
             (run.push(new), units.push(Unit::Observe { e }))
@@ -436,6 +440,11 @@ proof fn lemma_dead_reads(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>,
     let e = g.last();
     assert(g.take(g.len() - 1) =~= g.drop_last());
     assert(b.hist =~= a.hist.push(e));
+    if let Ev::Clock { slept: Some(until), .. } = e {
+        assert(crate::requests::at_rest(a) && slots_sound(a)) by {
+            reveal(crate::settled::clocked_ok);
+        }
+    }
     lemma_unit_preserves_observe(a, run, units, e, b);
     Unit::Observe { e }
 }

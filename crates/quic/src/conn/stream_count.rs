@@ -870,6 +870,24 @@ pub proof fn lemma_poll_judges(old: SpecConn, new: SpecConn)
 {
 }
 
+/// Of one type: what `lemma_v_peer_open_le_limit` says of both.
+proof fn lemma_v_peer_open_at(v: SpecConn, b: bool)
+    requires
+        conn_peer_inv(v),
+    ensures
+        v_peer_room(v, b).len() <= local_streams_max(b),
+        v_peer_open(v, b).subset_of(v_peer_room(v, b)),
+        v_peer_open(v, b).len() <= v_peer_room(v, b).len(),
+{
+    if let Some(s) = v.streams.streams {
+        s.lemma_peer_room();
+        assert(s.peer_room(b).len() <= s.init_max_streams(b));
+    } else {
+        assert(v_peer_open(v, b) =~= Set::<u64>::empty());
+        assert(v_peer_room(v, b) =~= Set::<u64>::empty());
+    }
+}
+
 /// (a) over the view: per type, open <= room <= our `initial_max_streams_*` <= `local_streams_max(b)`:
 /// `H3_MAX_PEER_STREAMS`, `H3_MAX_PEER_UNI` (RFC 9000 §4.6, RFC 9114 §6.2).
 pub proof fn lemma_v_peer_open_le_limit(v: SpecConn)
@@ -886,20 +904,8 @@ pub proof fn lemma_v_peer_open_le_limit(v: SpecConn)
         MAX_LOCAL_UNI == h3::limits::H3_MAX_PEER_UNI,
 {
     crate::h3_server_compose::lemma_h3_peer_streams();
-    assert forall|b: bool|
-        {
-            &&& #[trigger] v_peer_room(v, b).len() <= local_streams_max(b)
-            &&& v_peer_open(v, b).subset_of(v_peer_room(v, b))
-            &&& v_peer_open(v, b).len() <= v_peer_room(v, b).len()
-        } by {
-        if let Some(s) = v.streams.streams {
-            s.lemma_peer_room();
-            assert(s.peer_room(b).len() <= s.init_max_streams(b));
-        } else {
-            assert(v_peer_open(v, b) =~= Set::<u64>::empty());
-            assert(v_peer_room(v, b) =~= Set::<u64>::empty());
-        }
-    }
+    lemma_v_peer_open_at(v, true);
+    lemma_v_peer_open_at(v, false);
 }
 
 /// Two ops in a row are one. The peer limits are kept across the first while it has streams, and across the

@@ -2547,7 +2547,7 @@ impl Connection {
             self.wf_log_paths(),
             self.wf_dcids(),
             self.wf_hist(),
-            self.rs == o.rs ==> self.wf_epoch(),
+            self.rs == o.rs && self.recv_h == o.recv_h ==> self.wf_epoch(),
     {
         reveal(parts::wf_dcids);
         self.lemma_active_set_rest(o, path);
@@ -2587,7 +2587,7 @@ impl Connection {
             self.wf_amp(),
             self.wf_log_paths(),
             self.wf_hist(),
-            self.rs == o.rs ==> self.wf_epoch(),
+            self.rs == o.rs && self.recv_h == o.recv_h ==> self.wf_epoch(),
     {
         reveal(parts::wf_amp); reveal(parts::wf_log_paths);
         assert(super::hist::hist_kept(o.paths, self.paths));
@@ -2599,7 +2599,7 @@ impl Connection {
                 assert(crate::api_spec::cid_hist::cid_held(o.paths, self.out_log@[i].path, self.out_log@[i].packets[j].dcid));
             }
         }
-        if self.rs == o.rs {
+        if self.rs == o.rs && self.recv_h == o.recv_h {
             Connection::lemma_epoch_kept(o, *self);
         }
         assert forall|q: PathId| #[trigger] self.paths.ever(q) implies amp_ok(self.paths.amp_trace(q))

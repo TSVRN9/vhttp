@@ -107,6 +107,7 @@ pub proof fn lemma_conn_inv(c: Connection)
     c.lemma_rx_measure();
     c.lemma_left_ok();
     c.lemma_resp_ratio();
+    c.lemma_road();
     c.lemma_cid_reuse();
     c.lemma_pn_inv();
     assert(crate::api_spec::pipe_step::largest_ok(v)) by {

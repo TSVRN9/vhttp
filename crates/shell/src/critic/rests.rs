@@ -8,6 +8,8 @@ use crate::critic::slept::*;
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use quic::payload::PacketKind;
 
 verus! {
 
@@ -69,6 +71,26 @@ pub proof fn lemma_waited_uncounted_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         !rests(h, cfg, l),
 {
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Settle(m));
+}
+
+/// And one whose probe timeout expired, with no 1-RTT packet that elicits an acknowledgement sent since.
+pub proof fn lemma_waited_unprobed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        ({
+            let (g, a) = (h.take(at), l.acts.take(i));
+            &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a)
+            &&& may_answer(g, cfg, l, a) && !too_small(g, cfg, l, a, current_path(g, cfg, l, a))
+            &&& owes_probe(a, PacketKind::OneRtt)
+        }),
+    ensures
+        !rests(h, cfg, l),
+{
+    let (g, a, k) = (h.take(at), l.acts.take(i), PacketKind::OneRtt);
+    crate::critic::debt::lemma_probe_debt(g, cfg, l, a, until, k);
+    reveal(crate::critic::debt::owing);
+    lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Probe(k, ptos(a, k)));
 }
 
 /// So the master statement refuses the history, if the client stayed at one address.

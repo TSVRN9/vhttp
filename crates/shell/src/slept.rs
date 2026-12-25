@@ -840,7 +840,7 @@ proof fn lemma_pto_one(v: quic::api_spec::conn_api::SpecRecovery, ids: Seq<PathI
 
 /// What an open connection's own invariants say of its transport parameters and of its handshake.
 #[verifier::spinoff_prover]
-proof fn lemma_sound_told(q: SpecQuicServer)
+pub proof fn lemma_sound_told(q: SpecQuicServer)
     requires
         crate::dropped::slot_sound(q),
         q.h3s.conn.v_phase_spec() is Open,

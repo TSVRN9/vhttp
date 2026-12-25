@@ -215,6 +215,39 @@ proof fn lemma_settled_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     reveal(none_unsettled);
 }
 
+/// A 1-RTT probe that is due went out, by the history as it was at the wait.
+#[verifier::spinoff_prover]
+proof fn lemma_probed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+    ensures
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let a = whole_of(run, units, k)[j];
+            owes_probe(a, PacketKind::OneRtt) ==> spent(run[k].hist, cfg, ls[j], a)
+        }),
+{
+    hide(server_ok_run);
+    let (r2, u2) = cut(run, units, k);
+    lemma_cut_home(h, cfg, run, units, k, c, x);
+    lemma_waited(h, cfg, run, units, k);
+    lemma_read_state(h, cfg, run, units, k, c, until);
+    let q = run[k].slots[c].q;
+    assert(crate::home_road::slot_waits(q)) by {
+        reveal(crate::settled::clocked_ok);
+        reveal(crate::settled::owes_none);
+        assert(crate::settled::owes_none(q));
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(q.h3s.conn);
+    }
+    crate::home_road::lemma_probe_spent(run[k].hist, cfg, ls, r2, u2, k, c, x);
+}
+
 /// Every packet acknowledged or lost is counted.
 #[verifier::opaque]
 pub open spec fn none_unsettled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
@@ -256,6 +289,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
     requires
         all_taken(h, a),
         none_unsettled(h, cfg, l, a),
+        owes_probe(a, PacketKind::OneRtt) ==> spent(h, cfg, l, a),
     ensures
         rested_ok(h, cfg, l, a, until),
 {
@@ -270,10 +304,20 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             },
             Duty::Tls(lv, n) => assert(!owes(h, cfg, l, a, until, Duty::Tls(lv, n))),
             Duty::Read(id, n) => assert(!owes(h, cfg, l, a, until, Duty::Read(id, n))),
+            Duty::Probe(k, n) => lemma_probe_debt(h, cfg, l, a, until, n),
             Duty::Fin(id) => assert(!owes(h, cfg, l, a, until, Duty::Fin(id))),
             _ => {},
         }
     }
+}
+
+proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: nat)
+    requires
+        owes_probe(a, PacketKind::OneRtt) ==> spent(h, cfg, l, a),
+    ensures
+        !owes(h, cfg, l, a, until, Duty::Probe(PacketKind::OneRtt, n)),
+{
+    hide(spent);
 }
 
 proof fn lemma_settle_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
@@ -302,6 +346,7 @@ proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let j = led_of(run, units, k).0.who[c];
     lemma_settled_at(h, cfg, run, units, ls, k, c, x, until);
     lemma_taken_at(h, cfg, run, units, k, c);
+    lemma_probed_at(h, cfg, run, units, ls, k, c, x, until);
     lemma_duties(run[k].hist, cfg, ls[j], whole_of(run, units, k)[j], until);
 }
 

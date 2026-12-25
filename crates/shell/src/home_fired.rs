@@ -821,6 +821,7 @@ pub proof fn lemma_pto_some(o: LdRun, r: LdRun, e: LdEnv, t: u64, i: int) -> (k:
         r.steps[i].act == (LdAct::Pto { e, t }),
     ensures
         quic::api::ld_timer::rfc_pto_time_and_space(r.at(i).v, e) matches Some(y) && y.1 == k,
+        e.live[sp(k)],
 {
     quic::api_spec::ld_thm::lemma_at(r, i);
     let y = quic::api::ld_timer::rfc_pto_time_and_space(r.at(i).v, e)->0;

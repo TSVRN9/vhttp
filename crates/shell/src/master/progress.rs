@@ -1055,9 +1055,21 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
     }
 }
 
-/// Nothing but the server itself keeps it from doing `d`: the client's credit and the limits on sending leave room.
+/// Doing `d` sends a packet, other than one that closes (`debt` of `Duty::Close` says when that may go).
+pub open spec fn puts_out(d: Duty) -> bool {
+    !(d is Wake || d is Tls || d is Read || d is Fin || d is Settle || d is Persist || d is Control || d is Reply || d is Close)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+//# If the packet number for sending
+//# reaches 2^62-1, the sender MUST close the connection without sending
+//# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
+//# a Stateless Reset (Section 10.3) in response to further packets that
+//# it receives.
+/// Nothing but the server itself keeps it from doing `d`: the client's credit and the limits on sending leave room, and what sends a packet has
+/// a key and a number for it.
 pub open spec fn able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
-    match d {
+    (puts_out(d) ==> !spent(h, cfg, l, a)) && match d {
         Duty::Wake(_) | Duty::Tls(..) | Duty::Read(..) | Duty::Fin(_) | Duty::Settle(_) | Duty::Persist(..) | Duty::Control => true,
         // a response may wait while bytes of another wait to be sent: a client that takes no response in could else have us
         // hold any number of them

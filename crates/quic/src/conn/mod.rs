@@ -78,6 +78,7 @@ use crate::amp::*;
 #[allow(unused_imports)]
 use wire::varint::*;
 
+mod open_road;
 mod parts;
 // COORD-CT121: records' sizes against the logged packets.
 mod sizes;
@@ -1391,8 +1392,13 @@ impl Connection {
         parts::wf_log_paths(self.out_log@, self.paths)
     }
 
+    /// A Handshake packet was processed.
+    closed spec fn hs_seen(&self) -> bool {
+        self.recv_h.received_pns() != Set::<u64>::empty()
+    }
+
     closed spec fn wf_epoch(&self) -> bool {
-        parts::wf_epoch(self.rs, self.paths)
+        parts::wf_epoch(self.rs, self.paths, self.hs_seen(), self.hs_path)
     }
 
     closed spec fn wf_hist(&self) -> bool {
@@ -1453,6 +1459,8 @@ impl Connection {
             forall|q: PathId| #[trigger] c.paths.has(q) ==> o.paths.has(q),
             forall|q: PathId| #[trigger] o.paths.state_spec(q) is Validated ==> c.paths.state_spec(q) is Validated,
             c.rs == o.rs || crate::recovery::spaces::epochs_kept(o.rs.view(), c.rs.view()),
+            c.hs_path == o.hs_path,
+            c.recv_h.received_pns() == o.recv_h.received_pns(),
         ensures
             c.wf_epoch(),
     {
@@ -1472,6 +1480,8 @@ impl Connection {
             o.wf_epoch(),
             c.paths == o.paths,
             c.rs_view() == o.rs_view(),
+            c.hs_path == o.hs_path,
+            c.recv_h.received_pns() == o.recv_h.received_pns(),
         ensures
             c.wf_epoch(),
     {
@@ -1884,7 +1894,7 @@ impl Connection {
             np == pend_with(c0.pend@, k, pend_of(c0.pend@, k).sub(ms_of(piece_of(f)))),
         ensures
             c1.pieces_with(np),
-            c1.paths == c0.paths ==> c1.wf_epoch() == c0.wf_epoch(),
+            c1.paths == c0.paths && c1.hs_path == c0.hs_path && c1.recv_h == c0.recv_h ==> c1.wf_epoch() == c0.wf_epoch(),
     {
         reveal(parts::wf_pieces);
         let x = c0.rs_pend();

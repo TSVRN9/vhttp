@@ -70,6 +70,7 @@ proof fn lemma_due_byte(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u
 proof fn lemma_byte_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat)
     requires
         may_go(h, cfg, l, a),
+        !spent(h, cfg, l, a),
         has_credit(h, cfg, l, a, id, n),
         !kept_back(h, cfg, l, a, id),
     ensures
@@ -109,6 +110,9 @@ proof fn lemma_byte_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
     hide(may_go);
     hide(has_credit);
     lemma_free_go(h, cfg, l, a);
+    assert(!spent(h, cfg, l, a)) by {
+        reveal(free);
+    }
     lemma_byte_goes(h, cfg, l, a, id, n);
 }
 
@@ -314,6 +318,7 @@ pub proof fn lemma_echo_behind_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         !may_go(h, cfg, l, a),
+        !spent(h, cfg, l, a),
         owes_echo(h, a, n, x),
         may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
     ensures
@@ -412,6 +417,59 @@ pub proof fn lemma_past_end_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
         !owing(h, cfg, l, a, until, Duty::Read(id, n)),
 {
     reveal(owing);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+//# If the packet number for sending
+//# reaches 2^62-1, the sender MUST close the connection without sending
+//# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
+//# a Stateless Reset (Section 10.3) in response to further packets that
+//# it receives.
+/// MM-153 (fixed), which was too strict: the connection has sent as many 1-RTT packets as there are packet numbers, or a key that has no update
+/// sealed all it may. A probe, a stream's bytes, an answer to a challenge were still owed, and MUST NOT go. Nothing that sends is owed then;
+#[verifier::spinoff_prover]
+pub proof fn lemma_spent_owes_nothing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
+    requires
+        spent(h, cfg, l, a),
+        puts_out(d),
+    ensures
+        !owes(h, cfg, l, a, until, d),
+{
+    assert(!able(h, cfg, l, a, d)) by {
+        lemma_spent_unable(h, cfg, l, a, d);
+    }
+    lemma_unable(h, cfg, l, a, until, d);
+}
+
+proof fn lemma_unable(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
+    requires
+        !able(h, cfg, l, a, d),
+    ensures
+        !owes(h, cfg, l, a, until, d),
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_spent_unable(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty)
+    requires
+        spent(h, cfg, l, a),
+        puts_out(d),
+    ensures
+        !able(h, cfg, l, a, d),
+{
+    hide(spent);
+}
+
+/// but what was received is still to be used: a server that sleeps on a verdict is refused, spent or not.
+pub proof fn lemma_spent_settles_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        0 <= i < pkts(h, a).len() && uncounted(h, cfg, l, a, pkts(h, a)[i]),
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    hide(spent);
+    assert(owes(h, cfg, l, a, until, Duty::Settle(i)));
 }
 
 } // verus!

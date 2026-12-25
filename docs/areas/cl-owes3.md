@@ -7,6 +7,8 @@
 | (none) | MM-148, `may_reach` by the room of the path the datagram goes to; MM-149, the probe timer by the amplification limit alone | done |
 | (none) | MM-150, the idle end with the PTO backoff; MM-151, no reading owed past a stream's end; MM-152, a probe's datagrams in the burst | done |
 | owes-lift | `Settle`, `Tls`, `Read`, `Fin` over the lives, at every wait the open connection outlived (`master::rests`) | done, for a client at one address |
+| (none) | MM-153, nothing that sends is owed with no packet number left; MM-154, a 1-RTT timeout waits for the handshake at any clock | done |
+| owes-lift | `Probe` of 1-RTT over the lives (`home_probe.rs`, `home_road.rs`; quic's api_spec/road.rs) | done, for a client at one address |
 | owes-lift | the other duties | open |
 | mm-left-path | `owes_left` over the lives | open |
 

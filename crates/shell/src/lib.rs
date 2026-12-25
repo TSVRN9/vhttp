@@ -86,6 +86,12 @@ pub mod tally;
 #[cfg(verus_keep_ghost)]
 pub mod home_tally;
 #[cfg(verus_keep_ghost)]
+pub mod probed;
+#[cfg(verus_keep_ghost)]
+pub mod home_probe;
+#[cfg(verus_keep_ghost)]
+pub mod home_road;
+#[cfg(verus_keep_ghost)]
 pub mod home_pto;
 #[cfg(verus_keep_ghost)]
 pub mod idled;

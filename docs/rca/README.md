@@ -150,6 +150,8 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-25-goaway-zero-refused.md`: the master theorem refused a lawful GOAWAY of 0, whose bytes are also those of a number no varint holds; the clause now reads varints only (C12).
 - `2026-12-24-slot-before-open.md`: a datagram no packet of which opened took one of a connection's 4 address slots for good, so three made-up addresses shut out a client whose address changes; the slots are now quic's paths, by an invariant that is an equality (C6).
 - `2026-12-25-room-of-another-path.md`: one predicate for "it may send" served duties that go to different paths under different limits, so waiting was refused where it is lawful and let through where it is not (C6).
+- `2026-12-25-budget-ran-out-validated.md`: a validated path kept an amplification budget that ran out after 2^64 bytes, and the connection fell silent (C12).
+- `2026-12-25-owed-with-no-number-left.md`: a probe was owed by a connection with no packet number left, and past a clock of 2^62 a 1-RTT timeout before the handshake passed (C6).
 - `2026-12-25-idle-without-backoff.md`: the idle end that wakes a server left out the PTO backoff, and bytes past the end of a stream were owed a reading (C6).
 - `2026-12-25-count-of-another-moment.md`: three clauses on loss recovery's acts counted a burst, the bytes come and the losses judged by another fold than the RFC's limit does, and refused our server (C6).
 - `2026-12-25-path-it-cannot-use.md`: the statement had the connection follow its client to a path it has no connection ID for, or one too small, and read the timers there; `Act::Path` says that it stayed, and why (C6).
