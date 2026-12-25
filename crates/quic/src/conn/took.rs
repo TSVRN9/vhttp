@@ -338,13 +338,13 @@ impl Connection {
 
     /// `dgram_in` and, while open, `dgram_took`.
     pub(super) open(super) spec fn took_by(&self, o: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
-        self.dgram_in(o, ps, took, e) && crate::api_spec::ld_from::ld_from(o.ld_run(), self.ld_run(), crate::api_spec::ld_from::took_set(ps, took)) && crate::api_spec::path_by::paths_by(o.paths, self.paths, path, crate::api_spec::path_by::taken_set(ps, took)) && crate::api_spec::path_by::path_held(o.paths, self.paths, path, took.contains(true), self.phase_spec() is Closing) && (self.phase_spec() is Open ==> self.dgram_took(o, path, ps, took))
+        self.dgram_in(o, ps, took, e) && crate::api_spec::ld_from::ld_from(o.ld_run(), self.ld_run(), crate::api_spec::ld_from::took_set(ps, took)) && crate::api_spec::path_by::paths_by(o.paths, self.paths, path, crate::api_spec::path_by::taken_set(ps, took)) && crate::api_spec::path_by::path_held(o.paths, self.paths, path, took.contains(true), o.phase_spec() is Open && self.phase_spec() is Closing) && (self.phase_spec() is Open ==> self.dgram_took(o, path, ps, took))
     }
 
     /// One packet: processed exactly if the gate passed it and its path is held or was added.
     #[verifier::opaque]
     pub(super) open(super) spec fn took_one(&self, o: Connection, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain) -> bool {
-        exists|t: bool| #[trigger] Connection::packet_in(o, *self, p, t) && crate::api_spec::ld_from::ld_from(o.ld_run(), self.ld_run(), crate::api_spec::ld_from::took_if(p, t)) && crate::api_spec::path_by::paths_by(o.paths, self.paths, path, crate::api_spec::path_by::one_if(p, t)) && crate::api_spec::path_by::path_held(o.paths, self.paths, path, t, self.phase_spec() is Closing) && (self.phase_spec() is Open ==> Connection::packet_took(
+        exists|t: bool| #[trigger] Connection::packet_in(o, *self, p, t) && crate::api_spec::ld_from::ld_from(o.ld_run(), self.ld_run(), crate::api_spec::ld_from::took_if(p, t)) && crate::api_spec::path_by::paths_by(o.paths, self.paths, path, crate::api_spec::path_by::one_if(p, t)) && crate::api_spec::path_by::path_held(o.paths, self.paths, path, t, o.phase_spec() is Open && self.phase_spec() is Closing) && (self.phase_spec() is Open ==> Connection::packet_took(
             o,
             *self,
             path,
@@ -362,7 +362,7 @@ impl Connection {
             Connection::packet_in(o, c, p, t),
             crate::api_spec::ld_from::ld_from(o.ld_run(), c.ld_run(), crate::api_spec::ld_from::took_if(p, t)),
             crate::api_spec::path_by::paths_by(o.paths, c.paths, o.hs_path, crate::api_spec::path_by::one_if(p, t)),
-            crate::api_spec::path_by::path_held(o.paths, c.paths, path, t, c.phase_spec() is Closing),
+            crate::api_spec::path_by::path_held(o.paths, c.paths, path, t, o.phase_spec() is Open && c.phase_spec() is Closing),
             c.phase_spec() is Open ==> Connection::packet_took(o, c, path, p, t),
             t == Connection::marks_one(o, c, path, len, first, p),
         ensures
@@ -406,7 +406,7 @@ impl Connection {
             self.dgram_in(o, ps, took, e),
             crate::api_spec::ld_from::ld_from(o.ld_run(), self.ld_run(), crate::api_spec::ld_from::took_set(ps, took)),
             crate::api_spec::path_by::paths_by(o.paths, self.paths, path, crate::api_spec::path_by::taken_set(ps, took)),
-            crate::api_spec::path_by::path_held(o.paths, self.paths, path, took.contains(true), self.phase_spec() is Closing),
+            crate::api_spec::path_by::path_held(o.paths, self.paths, path, took.contains(true), o.phase_spec() is Open && self.phase_spec() is Closing),
             self.phase_spec() is Open ==> self.dgram_took(o, path, ps, took),
             conn_marked(o.view_spec(), self.view_spec(), path, len, ps, e, took),
     {
@@ -472,7 +472,7 @@ impl Connection {
             c.issued_g@ == b.issued_g@,
             c.live_i == b.live_i,
             crate::api_spec::path_by::paths_by(b.paths, c.paths, path, ISet::empty()),
-            crate::api_spec::path_by::path_held(b.paths, c.paths, path, false, c.phase_spec() is Closing),
+            crate::api_spec::path_by::path_held(b.paths, c.paths, path, false, b.phase_spec() is Open && c.phase_spec() is Closing),
             forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == b.recv(k).received_pns(),
             c.odcid_spec() == b.odcid_spec() && c.client_scid_spec() == b.client_scid_spec(),
             b.hs_path == o.hs_path,
@@ -561,7 +561,7 @@ impl Connection {
         let took = choose|took: Seq<bool>| #[trigger] b.took_by(o, path, ps, None, took) && took.len() == n
             && marks_run(o.view_spec(), path, len, first, ps.take(n as int), took, b.view_spec());
         let p = ps[n as int];
-        let t = choose|t: bool| #[trigger] Connection::packet_in(b, c, p, t) && crate::api_spec::ld_from::ld_from(b.ld_run(), c.ld_run(), crate::api_spec::ld_from::took_if(p, t)) && crate::api_spec::path_by::paths_by(b.paths, c.paths, path, crate::api_spec::path_by::one_if(p, t)) && crate::api_spec::path_by::path_held(b.paths, c.paths, path, t, c.phase_spec() is Closing) && (c.phase_spec() is Open
+        let t = choose|t: bool| #[trigger] Connection::packet_in(b, c, p, t) && crate::api_spec::ld_from::ld_from(b.ld_run(), c.ld_run(), crate::api_spec::ld_from::took_if(p, t)) && crate::api_spec::path_by::paths_by(b.paths, c.paths, path, crate::api_spec::path_by::one_if(p, t)) && crate::api_spec::path_by::path_held(b.paths, c.paths, path, t, b.phase_spec() is Open && c.phase_spec() is Closing) && (c.phase_spec() is Open
             ==> Connection::packet_took(b, c, path, p, t)) && t == Connection::marks_one(b, c, path, len, first, p);
         Connection::lemma_live_back(o, b, g);
         Connection::lemma_in_step(o, b, c, path, ps, took, None, t, rand_cids(rand));
@@ -731,7 +731,7 @@ impl Connection {
             c.live_i == b.live_i,
             crate::api_spec::ld_from::ld_from(b.ld_run(), c.ld_run(), ISet::empty()),
             crate::api_spec::path_by::paths_by(b.paths, c.paths, path, ISet::empty()),
-            crate::api_spec::path_by::path_held(b.paths, c.paths, path, false, c.phase_spec() is Closing),
+            crate::api_spec::path_by::path_held(b.paths, c.paths, path, false, b.phase_spec() is Open && c.phase_spec() is Closing),
             forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == b.recv(k).received_pns(),
             c.odcid_spec() == b.odcid_spec() && c.client_scid_spec() == b.client_scid_spec(),
             !(c.phase_spec() is Open) ==> Connection::err_ended(b, c, path, len, first, e),

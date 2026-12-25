@@ -76,7 +76,7 @@ pub proof fn lemma_logged_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQui
 }
 
 /// A datagram's pass.
-proof fn lemma_logged_rx(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
+pub(super) proof fn lemma_logged_rx(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
     requires
         rx_logged(o, n, d),
     ensures
@@ -89,7 +89,7 @@ proof fn lemma_logged_rx(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
 
 /// AEAD_LIMIT_REACHED's check, then `settle`.
 #[verifier::spinoff_prover]
-proof fn lemma_logged_settle(s3: SpecQuicServer, s3c: SpecQuicServer, new: SpecQuicServer, now: u64, ev: Seq<AppEvent>)
+pub(super) proof fn lemma_logged_settle(s3: SpecQuicServer, s3c: SpecQuicServer, new: SpecQuicServer, now: u64, ev: Seq<AppEvent>)
     requires
         qs_aead_close(s3, s3c, now),
         qs_ensures_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev),

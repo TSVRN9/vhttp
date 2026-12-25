@@ -49,7 +49,7 @@ pub open spec fn paths_by(a: Paths, b: Paths, hs: PathId, src: ISet<SpecPlain>) 
 }
 
 /// From `a` to `b`, by a datagram on `path`: the connection holds `path` if it did and if a packet was processed (`t`). It is new only if
-/// one was, or if a packet from there closed the connection (`shut`), and is then held. So the packets processed came on paths held, no
+/// one was, or if a packet from there closed the open connection (`shut`), and is then held. So the packets processed came on paths held, no
 /// path is taken and given up unseen, and a datagram that did neither takes none (RFC 9000 §9).
 pub open spec fn path_held(a: Paths, b: Paths, path: PathId, t: bool, shut: bool) -> bool {
     &&& a.has(path) ==> b.has(path)
