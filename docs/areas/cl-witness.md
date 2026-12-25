@@ -131,12 +131,11 @@ None. quic has the Initial with a token (`protect_token::theorem_unprotect_token
 so `retried::comes_back` is met by bytes (`token::lemma_comes_back`) and W1's one premise over W2 is that the first
 datagram is an Initial without a token (`retry_run::first_initial`), which RFC 9001 A.2's is.
 
-## Where it stopped (2026-12-24)
+## Where it stopped (2026-12-25)
 
-Witness3 has cl-quicens2, cl-fed and phase-srv-int 4ac9de577, and `retry_once` proved (O3). `scripts/prepush.sh -k shell quictls quic h3`
-on 119dd94c4: the tests, ct-check and five seeds of each crate pass, and every gate but rfc-quantity, red for three digests that are
-cl-fed's (allowed_qs_superseded_err, allowed_qs_key_changes_err, allowed_qs_tp_err) and left to the merge. Highest of five seeds: shell
-6,642,175 (`master_proof::lemma_clocked_unit`), quictls 6,909,338 (`QuicServerG::tls_step`: the next clause on it should split it first),
-quic 6,790,782 (`Connection::collect_frames_b`), h3 5,790,847 (`request::run_b`). `scripts/verify.sh`, mutants (beyond their registry and
-types) and interop were not run. Who adds a conjunct to `accounts_proved` also adds it to
+W1, W2 and W3 are accepted against the whole `accounts` (phase-cl-histories, with witness3 and cl-slotfix in it). `scripts/prepush.sh -k shell
+quictls quic` on 406276525 exits 0: gates, tests, ct-check and five seeds of each crate. Highest of five seeds: shell 6,661,655
+(`phases::lemma_moved_keys`), quictls 6,909,338 (`QuicServerG::tls_step`: the next clause on it should split it first), quic 6,790,782
+(`Connection::collect_frames_b`). `scripts/verify.sh`, mutants (beyond their registry and types) and interop were not run. No clause was
+found stricter than the RFC, and none was changed for these histories. Who adds a conjunct to `accounts_proved` also adds it to
 `retried::lemma_proved` and `get::whole::lemma_proved_each`.
