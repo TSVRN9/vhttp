@@ -104,7 +104,7 @@ pub open spec fn met(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: Pat
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_walked(o: SpecQuicServer, d: Seq<u8>, now: u64) -> (r: (Seq<nat>, nat))
+pub proof fn lemma_walked(o: SpecQuicServer, d: Seq<u8>, now: u64) -> (r: (Seq<nat>, nat))
     requires
         o.keys.len() == 3,
         d.len() <= quic::aead::MAX_UDP_PAYLOAD,

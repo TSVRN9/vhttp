@@ -79,7 +79,7 @@ pub open spec fn why_unmet(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, pat
 
 /// The key that the walk uses at `off`, the log gives.
 #[verifier::spinoff_prover]
-proof fn lemma_walk_key(v: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKind) -> (r: (nat, SpecKeyPair))
+pub proof fn lemma_walk_key(v: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKind) -> (r: (nat, SpecKeyPair))
     requires
         opens_ready(v),
         qs_keys_discarded(v),
@@ -114,7 +114,7 @@ proof fn lemma_walk_key(v: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKind) 
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_opened_lies(v: SpecQuicServer, d: Seq<u8>, off: nat, p: SpecPlain)
+pub proof fn lemma_opened_lies(v: SpecQuicServer, d: Seq<u8>, off: nat, p: SpecPlain)
     requires
         opens_ready(v),
         qs_keys_discarded(v),
@@ -135,6 +135,34 @@ proof fn lemma_refused_lies(v: SpecQuicServer, d: Seq<u8>, off: nat, c: u64, h: 
         refused_at(d, off, rx_keys(v.keys, opens_1rtt(v.h3s.conn)), v.kp, largest3(v.h3s.conn), c, h),
     ensures
         errs_at(v, d, off),
+{
+    reveal(lies_at);
+    let k = h.kind;
+    let r = lemma_walk_key(v, d, off, k);
+    match unprotected_at(d, off, k, r.1, largest_got(v.log, k)) {
+        Ok((Some(q), _)) => {
+            assert(h == SpecPlain { frames: Seq::empty(), ..q });
+            assert(lies_under(v, d, off, q, false, r.1));
+            assert(lies_at(v, d, off, q, false));
+        },
+        Ok((None, _)) => {},
+        Err((_, q)) => {
+            assert(q == h);
+            assert(lies_under(v, d, off, q, true, r.1));
+            assert(lies_at(v, d, off, q, true));
+        },
+    }
+}
+
+/// The packet in error, by its header.
+#[verifier::spinoff_prover]
+pub proof fn lemma_refused_head(v: SpecQuicServer, d: Seq<u8>, off: nat, c: u64, h: SpecPlain)
+    requires
+        opens_ready(v),
+        qs_keys_discarded(v),
+        refused_at(d, off, rx_keys(v.keys, opens_1rtt(v.h3s.conn)), v.kp, largest3(v.h3s.conn), c, h),
+    ensures
+        exists|q: SpecPlain, b: bool| #[trigger] lies_at(v, d, off, q, b) && q.kind == h.kind && q.dcid == h.dcid,
 {
     reveal(lies_at);
     let k = h.kind;

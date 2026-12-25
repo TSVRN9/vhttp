@@ -130,7 +130,7 @@ proof fn lemma_feds_fed(o: SpecQuicServer, n: SpecQuicServer, l: Level, was: boo
 }
 
 /// Two calls, the second with no bytes and perhaps no path.
-proof fn lemma_feds_then(a: SpecConn, b: SpecConn, c: SpecConn, path: Option<PathId>, n: nat)
+pub proof fn lemma_feds_then(a: SpecConn, b: SpecConn, c: SpecConn, path: Option<PathId>, n: nat)
     requires
         conn_fed(a, b, path, n),
         conn_fed(b, c, None, 0) || conn_fed(b, c, path, 0),

@@ -102,7 +102,7 @@ pub open spec fn fails_on(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     }
 }
 
-proof fn lemma_fails_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer)
+pub proof fn lemma_fails_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer)
     requires
         fails_on(a, b),
         fails_on(b, c),
@@ -112,7 +112,7 @@ proof fn lemma_fails_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServ
     reveal(fails_on);
 }
 
-proof fn lemma_fails_glue(a: SpecQuicServer, b: SpecQuicServer)
+pub proof fn lemma_fails_glue(a: SpecQuicServer, b: SpecQuicServer)
     requires
         qs_kp_glue(a, b),
     ensures
@@ -179,7 +179,7 @@ proof fn lemma_walk_fails(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, 
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_fails_refed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+pub proof fn lemma_fails_refed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_refeed_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
         rx_logged(a, b, d),
@@ -202,7 +202,7 @@ proof fn lemma_fails_refed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, pat
 }
 
 /// The close when the limit is passed.
-proof fn lemma_limit_ends(s1: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer, new: SpecQuicServer, now: u64)
+pub proof fn lemma_limit_ends(s1: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer, new: SpecQuicServer, now: u64)
     requires
         fails_on(s1, s3),
         fails_on(s3, new),

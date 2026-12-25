@@ -217,7 +217,7 @@ proof fn lemma_received_moved(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, 
 }
 
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_worn_received(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+pub proof fn lemma_worn_received(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
         rx_logged(a, b, d),

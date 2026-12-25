@@ -82,7 +82,7 @@ pub open spec fn last_retires(o: SpecConn, n: SpecConn) -> bool {
     n.rx_log.len() > o.rx_log.len() && pkt_retires(n.rx_log.last())
 }
 
-proof fn lemma_drained_trans(a: SpecConn, b: SpecConn, c: SpecConn, t: Option<Seq<u8>>)
+pub proof fn lemma_drained_trans(a: SpecConn, b: SpecConn, c: SpecConn, t: Option<Seq<u8>>)
     requires
         drained_by(a, b, t),
         drained_by(b, c, t),
@@ -196,7 +196,7 @@ proof fn lemma_drained_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
 
 /// TLS's step closes with a code.
 #[verifier::spinoff_prover]
-proof fn lemma_drained_tls(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+pub proof fn lemma_drained_tls(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRand, max: nat)
     requires
         qs_ensures_tls_step(o, n, now, r, max),
     ensures
@@ -238,6 +238,29 @@ pub open spec fn tail_of(d: Seq<u8>) -> Option<Seq<u8>> {
     }
 }
 
+/// The pipeline's pass over `d`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_drained_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
+    requires
+        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+    ensures
+        drained_by(old.h3s.conn, s1.h3s.conn, tail_of(d)),
+{
+    let t = tail_of(d);
+    let (a, b) = (old.h3s.conn, s1.h3s.conn);
+    reveal(h3s_step_receive_kp);
+    let rx = rx_of_kp(a, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
+    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, c1, b);
+    crate::cids::lemma_mid_cids(a, rx, d, path, now, rand, c1, b);
+    lemma_drained_packets(a, c1, path, d.len() as usize, rx, now, rand);
+    lemma_drained_more(a, c1, t);
+    if rx.reset_tail is Some {
+        assert(rx.reset_tail == t);
+        lemma_drained_tail(c1, b, t->Some_0, now);
+        lemma_drained_trans(a, c1, b, t);
+    }
+}
+
 /// `receive`: whatever ended the connection, it drains only for the peer's close or a token to take.
 #[verifier::spinoff_prover]
 pub proof fn lemma_receive_drained(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
@@ -251,19 +274,7 @@ pub proof fn lemma_receive_drained(old: SpecQuicServer, d: Seq<u8>, path: PathId
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     let t = tail_of(d);
     let (a, b) = (old.h3s.conn, s1.h3s.conn);
-    assert(drained_by(a, b, t)) by {
-        reveal(h3s_step_receive_kp);
-        let rx = rx_of_kp(a, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-        let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, r.conn, c1, b);
-        crate::cids::lemma_mid_cids(a, rx, d, path, now, r.conn, c1, b);
-        lemma_drained_packets(a, c1, path, d.len() as usize, rx, now, r.conn);
-        lemma_drained_more(a, c1, t);
-        if rx.reset_tail is Some {
-            assert(rx.reset_tail == t);
-            lemma_drained_tail(c1, b, t->Some_0, now);
-            lemma_drained_trans(a, c1, b, t);
-        }
-    }
+    lemma_drained_pass(old, d, path, now, r.conn, s1);
     lemma_drained_tls(s1, s2, now, r, feed_max(d));
     if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
         lemma_drained_refed(s2, d, path, now, r, s2b, s3, feed_max(d));
