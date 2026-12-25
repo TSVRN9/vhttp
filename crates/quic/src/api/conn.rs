@@ -231,6 +231,7 @@ pub open spec fn conn_step_crypto_drop(old: SpecConn, new: SpecConn) -> bool {
     &&& frame_crypto_drop(old, new)
     // QS-G: the recovery is kept as by every other op that does not send (`rs` is in no frame).
     &&& conn_rec_kept(old, new)
+    &&& crate::conn::conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground, and an ended connection has no more left to free.
     &&& crate::conn::conn_rx_ended(old, new)
 }

@@ -2484,6 +2484,9 @@ proof fn lemma_sat_open_judged(w: SatOpen, p: SatOpenParts)
         reveal(crate::conn::gate_follows);
         super::unfold::lemma_unfold_v_recv(zs, k.kind);
     }
+    crate::api_spec::ld_run::lemma_sat_ld();
+    assert(z.ld == sat_ld2());
+    crate::api_spec::ld_from::lemma_from_one(z.ld, zs.ld, crate::api_spec::ld_run::LdAct::Burst, crate::api_spec::ld_from::took_set(seq![k], seq![true]));
     crate::rfc_conn::lemma_logged_one(z, zs, 0, 1200, 0, k);
     crate::rfc_conn::lemma_ends_last(z, zs, 0, 1200, 0, seq![k], None);
 }

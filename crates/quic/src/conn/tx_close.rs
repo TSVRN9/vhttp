@@ -177,6 +177,8 @@ impl Connection {
         &&& spaces.len() <= 2
         &&& forall|i: int| 0 <= i < spaces.len() ==> self.live(#[trigger] spaces[i]) && self.tx_keyed(spaces[i])
         &&& forall|i: int, j: int| 0 <= i < j < spaces.len() ==> #[trigger] spaces[i] != #[trigger] spaces[j]
+        // §12.2: a short header can only be the last.
+        &&& forall|i: int| 0 <= i < spaces.len() - 1 ==> !(#[trigger] spaces[i] is OneRtt)
     }
 
     pub(super) proof fn lemma_spaces_ok(&self, spaces: Seq<PacketKind>)
@@ -372,6 +374,10 @@ impl Connection {
                 assert(frames_retire(v.frames, c.peer_cids)) by { reveal(frames_retire); }
                 assert(c.packet_timed(v)) by { reveal(frames_timed); }
                 assert(c.phase_spec() == o.phase_spec());
+                assert forall|i: int| 0 <= i < j implies !(#[trigger] s.take(j as int)[i].kind is OneRtt) by {
+                    assert(c0.close_built(s[i], spaces@[i]));
+                    assert(!(spaces@[i] is OneRtt));
+                }
                 self.lemma_built_push(c, o, s.take(j as int), v);
                 assert(s.take(j as int + 1) =~= s.take(j as int).push(v));
                 assert forall|i: int| j + 1 <= i < s.len() implies self.sent(#[trigger] spaces@[i]).next_pn_spec()

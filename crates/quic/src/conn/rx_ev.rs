@@ -1105,6 +1105,33 @@ impl Connection {
         assert(e + Seq::<RxRecEv>::empty() =~= e);
     }
 
+    /// What a packet processed made the recovery do is by its own ACK frames.
+    pub(super) proof fn lemma_one_from(a: Connection, b: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int)
+        requires
+            Connection::rx_one_work(a, b, e, cx, i),
+        ensures
+            crate::api_spec::ld_from::ld_from(a.ld_run(), b.ld_run(), crate::api_spec::ld_from::took_if(cx.packets[i], true)),
+    {
+        reveal(Connection::rx_one_work);
+        reveal(Connection::rx_work);
+        assert forall|x: int| 0 <= x < e.len() implies crate::api_spec::ld_from::ev_of(#[trigger] e[x], i) by {
+            assert(rx_ev_pos(cx.packets, e[x]).0 == i || e[x] == RxRecEv::AddPath(cx.path));
+        }
+        crate::api_spec::ld_from::lemma_from_evs(a.rec_st(), b.rec_st(), e, cx, i, crate::api_spec::ld_from::took_if(cx.packets[i], true));
+    }
+
+    /// A path's admission takes no ACK frame.
+    pub(super) proof fn lemma_add_from(a: Connection, b: Connection, e: Seq<RxRecEv>, cx: RxCx)
+        requires
+            Connection::rx_add_work(a, b, e, cx),
+        ensures
+            crate::api_spec::ld_from::ld_from(a.ld_run(), b.ld_run(), ISet::empty()),
+    {
+        reveal(Connection::rx_add_work);
+        reveal(Connection::rx_work);
+        crate::api_spec::ld_from::lemma_from_evs(a.rec_st(), b.rec_st(), e, cx, 0, ISet::empty());
+    }
+
     // ---- The datagram's packets (`on_counted_b`).
 
     /// The packets before `n`: every event at one of them; none while the path is unknown.

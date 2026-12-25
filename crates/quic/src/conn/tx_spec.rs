@@ -19,6 +19,8 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     &&& out_datagram_len(d) <= MAX_DATAGRAM
     // One packet a level at most, and one at least: an empty datagram says nothing to anyone.
     &&& 1 <= d.packets.len() <= 3
+    // RFC 9000 §12.2: nothing can follow a short header.
+    &&& one_rtt_last(d.packets)
     // P7.
     &&& forall|i: int|
         0 <= i < d.packets.len() ==> out_packet_wf(
@@ -902,6 +904,14 @@ pub(super) open spec fn data_frames(sf: Seq<SpecFrame>) -> bool {
 /// The frames of a packet of a connection that is open, or is closing.
 pub(super) open spec fn phase_frames(open: bool, sf: Seq<SpecFrame>) -> bool {
     if open { data_frames(sf) } else { no_path_frames(sf) }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+//# A packet with a short header does not include a length,
+//# so it can only be the last packet included in a UDP datagram.
+/// A 1-RTT packet is the last of the datagram `s`.
+pub open spec fn one_rtt_last(s: Seq<SpecOutPacket>) -> bool {
+    forall|i: int| 0 <= i < s.len() - 1 ==> !((#[trigger] s[i]).kind is OneRtt)
 }
 
 /// No packet of `d` closes the connection.

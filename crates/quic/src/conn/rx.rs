@@ -1256,6 +1256,7 @@ impl Connection {
             }),
     {
         let took = m.lemma_n_open(o, path, len, ps, e);
+        assert(o.view_spec().ld == o.ld_run() && m.view_spec().ld == m.ld_run());
         let l = crate::rfc_conn::lemma_rx_logged(o.view_spec(), m.view_spec(), path, len, now, ps, e, took);
         let c = Connection { rx_log: Ghost(l), ..m };
         Connection::lemma_relogged(o, m, c, path);
@@ -1977,6 +1978,7 @@ impl Connection {
                     Connection::lemma_gate_taken(b4, path, datagram_len, first@, h);
                     assert(Connection::err_ended(b4, *self, path, datagram_len, first@, Some((code, h@))));
                 }
+                Connection::lemma_add_from(b4, *self, e2, cx);
                 assert(b4.took_n(s1, path, datagram_len, first@, cx.packets, None, cx.packets.len()));
                 Connection::lemma_n_after(s1, b4, *self, path, datagram_len, first@, cx.packets, Some((code, h@)), g);
             }
@@ -1984,6 +1986,7 @@ impl Connection {
         proof {
             Connection::lemma_dupto_work(s1, *self, evs, cx, dn);
             if error is None {
+                crate::api_spec::ld_from::lemma_from_refl(self.ld_run(), ISet::empty());
                 Connection::lemma_n_after(s1, *self, *self, path, datagram_len, first@, cx.packets, None, g);
             }
         }
@@ -2302,6 +2305,7 @@ impl Connection {
         Connection::lemma_admitted_took(o, o, path, cx.packets[i]);
         Connection::lemma_got_same(o, o, cx.packets[i].kind, Seq::empty());
         Connection::lemma_in_pre(o, o, o, cx.packets[i], false);
+        crate::api_spec::ld_from::lemma_from_refl(o.ld_run(), crate::api_spec::ld_from::took_if(cx.packets[i], false));
         Connection::lemma_one(o, o, path, len, first, cx.packets[i], false);
     }
 
@@ -2376,6 +2380,7 @@ impl Connection {
             p@.dcid == first && o.gate_spec(path, len, &p),
             b.rxq() == o.rxq(),
             Connection::packet_judged(b, m, p@, r),
+            crate::api_spec::ld_from::ld_from(o.ld_run(), c.ld_run(), crate::api_spec::ld_from::took_if(p@, true)),
         ensures
             c.took_one(o, path, len, first, p@),
             Connection::one_judged(o, c, path, len, first, p@, None),
@@ -2562,11 +2567,15 @@ impl Connection {
             self.close_internal(c);
             proof {
                 Connection::lemma_gated_shut(*old(self), b3, *self, path, g, e_add + e1, cx, i, rand@);
+                Connection::lemma_one_from(*old(self), *self, e_add + e1, cx, i);
                 Connection::lemma_gated_err(*old(self), b2, b3, *self, path, datagram_len, first, cx, i, p0, r);
             }
             return None;
         }
-        proof { Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true); }
+        proof {
+            Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true);
+            Connection::lemma_one_from(*old(self), *self, e_add + e1, cx, i);
+        }
         // CONNECTION_CLOSE, or a closed connection.
         proof {
             let res = if self.phase_spec() is Open { Some(known) } else { None };

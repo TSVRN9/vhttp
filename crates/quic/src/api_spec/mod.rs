@@ -52,6 +52,8 @@ pub mod ld_sent;
 #[cfg(verus_keep_ghost)]
 pub mod ld_heard;
 #[cfg(verus_keep_ghost)]
+pub mod ld_from;
+#[cfg(verus_keep_ghost)]
 pub mod rec_at;
 #[cfg(verus_keep_ghost)]
 pub mod ld_fold;

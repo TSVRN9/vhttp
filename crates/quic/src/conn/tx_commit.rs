@@ -497,6 +497,7 @@ impl Connection {
         &&& forall|i: int| 0 <= i < s.len() ==> o.packet_built(#[trigger] s[i])
         &&& forall|i: int| 0 <= i < s.len() ==> self.packet_timed(#[trigger] s[i])
         &&& lone_early(o.complete, s)
+        &&& one_rtt_last(s)
         &&& forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s)
         &&& forall|k: PacketKind|
             pns_built(#[trigger] packets_pns(s, k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec())
@@ -640,10 +641,11 @@ impl Connection {
         requires
             c.wf(),
             c.built_ok(o, s),
+            // §12.2: it can only be the last.
+            forall|i: int| 0 <= i < s.len() ==> !(#[trigger] s[i].kind is OneRtt),
             c.tx_live(p.kind),
             c.tx_keyed(p.kind),
             // Before the handshake completes a 1-RTT packet goes alone.
-            c.complete || forall|i: int| 0 <= i < s.len() ==> !(#[trigger] s[i].kind is OneRtt),
             p.kind is OneRtt ==> c.complete || s.len() == 0,
             hd_ok(p.frames, c.complete),
             self.written_same(c),
@@ -705,6 +707,9 @@ impl Connection {
                     assert(s2[i] == s[i]);
                 }
             }
+        }
+        assert forall|i: int| 0 <= i < s2.len() - 1 implies !((#[trigger] s2[i]).kind is OneRtt) by {
+            assert(s2[i] == s[i]);
         }
         assert forall|j: int| 0 <= j < p.frames.len() implies (#[trigger] p.frames[j] matches SpecFrame::Ack(a)
             ==> forall|pn: u64| #[trigger] ack_contains(a, pn) ==> o.recv(k).seen().contains(pn)) by {
@@ -783,6 +788,9 @@ impl Connection {
             assert(out_packet_wf(s2[m], o.sent(s[m].kind).largest_acked_spec()));
         }
         assert forall|m: int| 0 <= m < s2.len() implies (#[trigger] s2[m].kind is OneRtt ==> o.complete || s2.len() == 1) by {
+            assert(s2[m].kind == s[m].kind);
+        }
+        assert forall|m: int| 0 <= m < s2.len() - 1 implies !((#[trigger] s2[m]).kind is OneRtt) by {
             assert(s2[m].kind == s[m].kind);
         }
         assert forall|k: PacketKind|

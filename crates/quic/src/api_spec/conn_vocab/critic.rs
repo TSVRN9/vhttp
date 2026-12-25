@@ -391,6 +391,31 @@ pub proof fn lemma_datagram_invents_packet_rejects(old: SpecConn, new: SpecConn,
     }
 }
 
+/// An acknowledgement from a packet not processed: the datagram's one packet does not pass the gate, and the recovery took its ACK
+/// frame all the same (RFC 9001 §6.1 would let a key update start on it). Refused, also where the connection closed.
+pub proof fn lemma_datagram_acks_unprocessed_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64,
+    rand: Seq<u8>, i: int)
+    requires
+        old.v_phase_spec() is Open,
+        old.v_has_path(path),
+        packets.len() == 1,
+        !old.v_gate_spec(path, len, packets[0]),
+        old.ld.steps.len() <= i < new.ld.steps.len(),
+        new.ld.steps[i].act is Named,
+    ensures
+        !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
+{
+    if conn_step_on_datagram(old, new, path, len, packets, error, now, rand) {
+        let took = choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_in(old, packets, took, error)
+            && crate::rfc_conn::conn_took_logged(old, new, path, len, now, packets, error, took);
+        let (k, a) = crate::api_spec::ld_from::theorem_named_logged_rfc9001_6_1(old, new, path, len, now, packets, error, took, i);
+        if new.rx_log == old.rx_log {
+            assert(false);
+        }
+        lemma_datagram_invents_packet_rejects(old, new, path, len, packets, error, now, rand);
+    }
+}
+
 /// A later packet left out: an Initial packet with a PING and, coalesced behind it, a Handshake packet, both of which pass the
 /// gate. The connection goes on and the log has not grown by both. Refused: what the gate reads between two packets is
 /// pinned (`gate_moves`), so the second cannot be called a duplicate, or its key gone.

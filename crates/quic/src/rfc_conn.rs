@@ -950,11 +950,13 @@ pub open spec fn marked_pkts(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlai
 
 /// `on_datagram`'s clause on the packets it processed: `took` marks each packet the gate passes, as the packets before it left
 /// the connection, up to the one that ends the connection, and no other (`conn_marked`); and `rx_log` grows by exactly
-/// the packets marked.
+/// the packets marked, and loss recovery took the ACK frames of no other (`ld_from`).
 #[verifier::opaque]
 pub open spec fn conn_took_logged(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
     &&& crate::conn::conn_marked(old, new, path, len, ps, err, took)
     &&& new.rx_log == old.rx_log + marked_pkts(path, rx_time(old, now), old.out_log.len(), ps, took)
+    // RFC 9001 §6.1, RFC 9002 A.7: what was acknowledged is by one of them.
+    &&& crate::api_spec::ld_from::ld_from(old.ld, new.ld, crate::api_spec::ld_from::took_set(ps, took))
 }
 
 /// `marked_pkts` reads the packets marked, and no other.
@@ -1044,6 +1046,7 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
     requires
         conn_frames_judged(old, new, path, len, ps, err),
         crate::conn::conn_marked(old, new, path, len, ps, err, took),
+        crate::api_spec::ld_from::ld_from(old.ld, new.ld, crate::api_spec::ld_from::took_set(ps, took)),
     ensures
         conn_frames_judged(old, SpecConn { rx_log: l, ..new }, path, len, ps, err),
         conn_rx_logged(old, SpecConn { rx_log: l, ..new }, path, len, now, ps, err),
@@ -1115,6 +1118,7 @@ pub proof fn lemma_logged_none(old: SpecConn, new: SpecConn, path: PathId, len: 
     requires
         !(old.v_phase_spec() is Open) || ps.len() == 0,
         new.rx_log == old.rx_log,
+        new.ld == old.ld,
     ensures
         conn_rx_logged(old, new, path, len, now, ps, err),
         conn_took_logged(old, new, path, len, now, ps, err, Seq::new(ps.len(), |i: int| false)),
@@ -1123,6 +1127,7 @@ pub proof fn lemma_logged_none(old: SpecConn, new: SpecConn, path: PathId, len: 
     reveal(conn_took_logged);
     reveal(crate::conn::conn_marked);
     let (took, sent) = (Seq::new(ps.len(), |i: int| false), old.out_log.len());
+    crate::api_spec::ld_from::lemma_from_refl(old.ld, crate::api_spec::ld_from::took_set(ps, took));
     lemma_marked_tail(path, rx_time(old, now), sent, ps, took, 0);
     assert(old.rx_log + marked_pkts(path, rx_time(old, now), sent, ps, took.take(0)) =~= old.rx_log);
 }
@@ -1139,6 +1144,7 @@ pub proof fn lemma_logged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
         frame_runs(rxq_of(old), p.kind, p.dcid, p.frames[0], rxq_of(new)),
         crate::conn::gate_moves(old, path, p, new),
         crate::conn::gate_follows(old, path, p, new),
+        crate::api_spec::ld_from::ld_from(old.ld, new.ld, crate::api_spec::ld_from::took_set(seq![p], seq![true])),
         new.rx_log == old.rx_log.push(RxPkt { path, now: rx_time(old, now), sent: old.out_log.len(), p }),
     ensures
         conn_frames_judged(old, new, path, len, seq![p], None),
