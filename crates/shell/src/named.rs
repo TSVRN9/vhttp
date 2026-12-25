@@ -290,7 +290,8 @@ proof fn lemma_new_born(old: SpecServer, u: Unit, new: SpecServer, at: (int, int
         begun_as(old, led_next(old, u, new, at, r).0.ls[j]),
 {
     reveal(led_next);
-    reveal(acts_next);
+    crate::h3_told::lemma_moved(old, u, new, r.0);
+    reveal(moved_next);
     let w = r.0;
     let w2 = led_next(old, u, new, at, r).0;
     if let Unit::Datagram { .. } = u {

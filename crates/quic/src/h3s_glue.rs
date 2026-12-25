@@ -260,6 +260,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         lemma_held_max(self.held);
         crate::h3s_tx::lemma_tx_bytes(self.view(), self.es@);
         crate::h3s_rxall::lemma_rx_view(self.view(), self.es@);
+        crate::h3s_ans::lemma_ans_heard(self.view(), self.es@);
         crate::h3s_ans::lemma_ans_asked(self.view(), self.es@);
     }
 
@@ -277,6 +278,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         lemma_held_max(self.held);
         crate::h3s_tx::lemma_tx_bytes(self.view(), self.es@);
         crate::h3s_rxall::lemma_rx_view(self.view(), self.es@);
+        crate::h3s_ans::lemma_ans_heard(self.view(), self.es@);
     }
 }
 
