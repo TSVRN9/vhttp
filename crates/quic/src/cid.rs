@@ -636,12 +636,14 @@ impl LocalCids {
             self.ever.wf(),
             old(bud).n() >= self.ever@.len(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= self.ever@.len(),
             r == (ever_has_cid(self.ever@, cid@) || ever_has_token(self.ever@, token@)),
     {
         let mut i: usize = 0;
         while i < self.ever.len()
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.ever.wf(),
                 i <= self.ever@.len(),
                 forall|j: int|
@@ -669,6 +671,7 @@ impl LocalCids {
             self.active.wf(),
             old(bud).n() >= self.active@.len(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= self.active@.len(),
             r matches Some(i) ==> i < self.active@.len() && self.active@[i as int].0 == s,
             r is None ==> !local_has_seq(self.active@, s),
@@ -676,6 +679,7 @@ impl LocalCids {
         let mut i: usize = 0;
         while i < self.active.len()
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.active.wf(),
                 i <= self.active@.len(),
                 forall|j: int| 0 <= j < i ==> (#[trigger] self.active@[j]).0 != s,
@@ -698,6 +702,7 @@ impl LocalCids {
             self.active.wf(),
             old(bud).n() >= self.active@.len(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= self.active@.len(),
             r matches Some(i) ==> i < self.active@.len() && self.active@[i as int].1@ == cid@,
             r is None ==> !local_has_cid(self.active@, cid@),
@@ -705,6 +710,7 @@ impl LocalCids {
         let mut i: usize = 0;
         while i < self.active.len()
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.active.wf(),
                 i <= self.active@.len(),
                 forall|j: int| 0 <= j < i ==> (#[trigger] self.active@[j]).1@ != cid@,
@@ -848,6 +854,7 @@ impl LocalCids {
             old(bud).n() >= c_lc_issue(),
             rand@.len() >= 8,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             old(bud).n() - final(bud).n() <= c_lc_issue(),
             r == (old(self).active_spec().len() < peer_limit && old(self).active_spec().len()
@@ -1027,6 +1034,7 @@ impl LocalCids {
             old(self).wf(),
             old(bud).n() >= c_lc_lost(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_lc_lost(),
             final(self).wf(),
             final(self).pending_spec() == if seq != 0 && local_has_seq(
@@ -1129,6 +1137,7 @@ impl LocalCids {
             old(self).wf(),
             old(bud).n() >= c_lc_retire(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_lc_retire(),
             final(self).wf(),
             (r == Err::<Option<[u8; 8]>, u64>(PROTOCOL_VIOLATION)) <==> (seq > old(self).max_sent_spec() || exists|i: int|
@@ -1262,6 +1271,7 @@ impl LocalCids {
                 0 <= i < old(self).pending@.len() ==> (#[trigger] old(self).pending@[i]) == seq
                     || local_has_seq(old(self).active@, old(self).pending@[i]),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= 2 * old(self).pending@.len(),
             final(self).pending.wf(),
             final(self).pending.cap_spec() == ISSUE_CAP_LIFETIME + 1,
@@ -1356,6 +1366,7 @@ impl LocalCids {
             self.wf(),
             old(bud).n() >= c_lc_find(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_lc_find(),
             r == self.is_active_spec(cid),
     {
@@ -1368,6 +1379,7 @@ impl LocalCids {
             self.wf(),
             old(bud).n() >= c_lc_find(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_lc_find(),
             r matches Some(s) ==> exists|i: int|
                 0 <= i < self.active_spec().len() && (#[trigger] self.active_spec()[i]).0 == s
@@ -2035,6 +2047,7 @@ impl PeerCids {
                 0
             }) <= 2 * PEER_CID_CAP,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_pc_prefix(),
             final(self).wf_parts(),
             final(self).active@ == old(self).active@.skip(k as int),
@@ -2064,6 +2077,7 @@ impl PeerCids {
         let mut s = self.largest_rpt;
         while s < rpt
             invariant
+                bud.asked() <= old(bud).asked(),
                 l0 <= s,
                 s <= if rpt > l0 {
                     rpt
@@ -2241,6 +2255,7 @@ impl PeerCids {
             1 <= old(self).active@.len(),
             old(bud).n() >= c_pc_walk() + 1,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_pc_walk() + 1,
             final(self).wf(),
             final(self).active@.len() == old(self).active@.len(),
@@ -2269,6 +2284,7 @@ impl PeerCids {
         let mut i: usize = 0;
         while i < self.active.len()
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.rings_ok(),
                 e0 == self.active@,
                 *self == *old(self),
@@ -2769,6 +2785,7 @@ impl PeerCids {
             old(self).retire_pending@.len() + old(self).retire_unacked@.len() + (rpt - old(
                 self).largest_rpt) <= 2 * PEER_CID_CAP,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_pc_prefix() + c_pc_walk() + 1,
             final(self).wf(),
             final(self).largest_rpt == rpt,
@@ -2848,6 +2865,7 @@ impl PeerCids {
             old(self).retire_pending@.len() + old(self).retire_unacked@.len() + (rpt - old(
                 self).largest_rpt) <= 2 * PEER_CID_CAP,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_pc_prefix() + c_pc_walk() + 1,
             final(self).wf(),
             cids_raised(*old(self), *final(self), rpt),
@@ -2911,6 +2929,7 @@ impl PeerCids {
             old(self).wf(),
             old(bud).n() >= c_evict_cid(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_evict_cid(),
             final(self).wf(),
             r == old(self).evict_fits(cid@),
@@ -2959,6 +2978,7 @@ impl PeerCids {
             old(self).active@[j as int].3,
             old(self).ev.room_spec(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_evict_entry(),
             final(self).wf(),
             cid_evicted(*old(self), *final(self), old(self).active@[i as int].1@),
@@ -3016,6 +3036,7 @@ impl PeerCids {
             self.wf(),
             old(bud).n() >= c_pc_walk(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_pc_walk(),
             r < self.active@.len(),
             self.active@[r as int].0 == self.current,
@@ -3025,6 +3046,7 @@ impl PeerCids {
         let mut i: usize = 0;
         while i < self.active.len()
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.rings_ok(),
                 i <= self.active@.len(),
                 peer_used(self.active@, self.current),
@@ -3066,6 +3088,7 @@ impl PeerCids {
             self.wf(),
             old(bud).n() >= c_pc_walk(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_pc_walk(),
             exists|i: int|
                 0 <= i < self.entries().len() && (#[trigger] self.entries()[i]).0
@@ -3092,6 +3115,7 @@ impl PeerCids {
             self.wf(),
             old(bud).n() >= c_pc_walk(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_pc_walk(),
             r == self.is_active_spec(cid),
     {
@@ -3099,6 +3123,7 @@ impl PeerCids {
         let mut i: usize = 0;
         while i < self.active.len()
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.rings_ok(),
                 i <= self.active@.len(),
                 forall|j: int| 0 <= j < i ==> (#[trigger] self.active@[j]).1@ != cid@,
@@ -3228,6 +3253,7 @@ impl PeerCids {
             old(self).wf(),
             old(bud).n() >= c_pc_retired(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_pc_retired(),
             final(self).wf(),
             !old(self).retire_unacked_spec().contains(seq) && !old(self).evict_unacked_spec().contains(seq) ==> *final(self) == *old(self),
@@ -3315,6 +3341,7 @@ impl PeerCids {
             old(self).wf(),
             old(bud).n() >= c_pc_retired(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_pc_retired(),
             final(self).wf(),
             !old(self).retire_unacked_spec().contains(seq) && !old(self).evict_unacked_spec().contains(seq) ==> *final(self) == *old(self),
@@ -3864,6 +3891,7 @@ fn match_scan(v: &SmallQ<PeerEntry>, seq: u64, cid: &[u8], token: &[u8; 16], Tra
         v.wf(),
         old(bud).n() >= v@.len(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         old(bud).n() - final(bud).n() == v@.len(),
         r.0 == peer_same(v@, seq, cid@, token@),
         r.1 == peer_clash(v@, seq, cid@, token@),
@@ -3873,6 +3901,7 @@ fn match_scan(v: &SmallQ<PeerEntry>, seq: u64, cid: &[u8], token: &[u8; 16], Tra
     let mut i: usize = 0;
     while i < v.len()
         invariant
+            bud.asked() <= old(bud).asked(),
             v.wf(),
             i <= v@.len(),
             same == exists|j: int| 0 <= j < i && same_at(#[trigger] v@[j], seq, cid@, token@),
@@ -3912,6 +3941,7 @@ fn count_prefix(v: &SmallQ<PeerEntry>, rpt: u64, Tracked(bud): Tracked<&mut Budg
         peer_sorted(v@),
         old(bud).n() >= v@.len(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         old(bud).n() - final(bud).n() == v@.len(),
         k == count_below(v@, rpt),
         k <= v@.len(),
@@ -3923,6 +3953,7 @@ fn count_prefix(v: &SmallQ<PeerEntry>, rpt: u64, Tracked(bud): Tracked<&mut Budg
     let mut i: usize = 0;
     while i < v.len()
         invariant
+            bud.asked() <= old(bud).asked(),
             v.wf(),
             e == v@,
             peer_sorted(e),
@@ -4856,6 +4887,7 @@ fn contains_q(v: &SmallQ<u64>, x: u64, Tracked(bud): Tracked<&mut Budget>) -> (r
         v.wf(),
         old(bud).n() >= v@.len(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         old(bud).n() - final(bud).n() <= v@.len(),
         r == v@.contains(x),
 {
@@ -4867,6 +4899,7 @@ fn index_of_q(v: &SmallQ<u64>, x: u64, Tracked(bud): Tracked<&mut Budget>) -> (r
         v.wf(),
         old(bud).n() >= v@.len(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         old(bud).n() - final(bud).n() <= v@.len(),
         r matches Some(i) ==> i < v@.len() && v@[i as int] == x,
         r is None ==> !v@.contains(x),
@@ -4875,6 +4908,7 @@ fn index_of_q(v: &SmallQ<u64>, x: u64, Tracked(bud): Tracked<&mut Budget>) -> (r
     let mut i: usize = 0;
     while i < v.len()
         invariant
+            bud.asked() <= old(bud).asked(),
             v.wf(),
             i <= v@.len(),
             forall|j: int| 0 <= j < i ==> v@[j] != x,
@@ -4896,6 +4930,7 @@ fn contains_u64(v: &CapVec<u64>, x: u64, Tracked(bud): Tracked<&mut Budget>) -> 
         v.wf(),
         old(bud).n() >= v@.len(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         old(bud).n() - final(bud).n() <= v@.len(),
         r == v@.contains(x),
 {
@@ -4907,6 +4942,7 @@ pub(crate) fn index_of_u64(v: &CapVec<u64>, x: u64, Tracked(bud): Tracked<&mut B
         v.wf(),
         old(bud).n() >= v@.len(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         old(bud).n() - final(bud).n() <= v@.len(),
         r matches Some(i) ==> i < v@.len() && v@[i as int] == x,
         r is None ==> !v@.contains(x),
@@ -4915,6 +4951,7 @@ pub(crate) fn index_of_u64(v: &CapVec<u64>, x: u64, Tracked(bud): Tracked<&mut B
     let mut i: usize = 0;
     while i < v.len()
         invariant
+            bud.asked() <= old(bud).asked(),
             v.wf(),
             i <= v@.len(),
             forall|j: int| 0 <= j < i ==> v@[j] != x,
