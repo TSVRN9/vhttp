@@ -54,7 +54,7 @@ RFC 9000 §13.1: an acknowledgment for a packet the endpoint did not send is a P
 - What the entry point now says: a datagram handed over with no pipeline error, whose frames are only PADDING, PING,
   PATH_RESPONSE, CONNECTION_CLOSE, and ACKs whose Largest Acknowledged was sent, never moves an open connection to closing.
 - Mutants: `RFCQ-M1` (the old predicate off by one) fails the link lemma; `RFCQ-M2` (the RFC rule loses its "not sent"
-  half) fails its non-vacuity lemma; `RFCQ-M3` (the close uses another code) fails `on_counted_one_b`.
+  half) fails its non-vacuity lemma; `RFCQ-M3` (the close uses another code) fails `close_refused`.
 
 The old predicate, its `ensures` and its lines in the allowlist are untouched.
 

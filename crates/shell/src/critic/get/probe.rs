@@ -21,6 +21,21 @@ use vstd::arithmetic::power2::pow2;
 
 verus! {
 
+/// The response's packet is outstanding after the sleep, and is the last one sent.
+#[verifier::spinoff_prover]
+proof fn lemma_resp_waits(r: Run)
+    requires
+        good_run(r),
+    ensures
+        packets(r, 16).len() > 0 && packets(r, 16).last() == pkt_of(r.t3, r.from, o_resp(r)),
+        packets(r, 16).last().k is OneRtt && packets(r, 16).last().eliciting,
+        outstanding(hist(r), r.cfg, life(r), upto(r, 16), packets(r, 16).last()),
+{
+    lemma_discarded(r, 16);
+    lemma_opened(r, 16);
+    lemma_stream_elicits(o_resp(r).frames);
+}
+
 /// The response's packet is still out after the sleep.
 #[verifier::spinoff_prover]
 pub proof fn lemma_resp_out(r: Run)
@@ -31,13 +46,9 @@ pub proof fn lemma_resp_out(r: Run)
             pkt_of(r.t3, r.from, o_resp(r)),
         ),
 {
-    let xs = packets(r, 16);
     lemma_packets(r, 16);
-    lemma_discarded(r, 16);
-    lemma_opened(r, 16);
-    assert(xs.last() == pkt_of(r.t3, r.from, o_resp(r)));
-    lemma_stream_elicits(o_resp(r).frames);
-    lemma_newest(hist(r), r.cfg, life(r), upto(r, 16), xs, PacketKind::OneRtt);
+    lemma_resp_waits(r);
+    lemma_newest(hist(r), r.cfg, life(r), upto(r, 16), packets(r, 16), PacketKind::OneRtt);
 }
 
 /// No packet waits for its loss time: the only one acknowledged is the first of its space.

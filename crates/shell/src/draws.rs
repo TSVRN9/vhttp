@@ -12,7 +12,7 @@ verus! {
 
 /// Unit `u` takes a part of the turn's random pool.
 pub open spec fn draws(u: Unit) -> bool {
-    u is Datagram || u is Timer || u is Pump
+    u is Datagram || u is Timer || u is Pump || u is Dropped
 }
 
 /// Unit `i` drew at `ks[i]`, each unit that draws after the ones before it, and all before rank `b`.
@@ -491,6 +491,7 @@ pub proof fn lemma_draw_unit(
         match u {
             Unit::Datagram { rnd, .. } | Unit::Pump { rnd, .. } => y == 1 && z == 1 && p2 == p && drawn_pool(m2, m)
                 && rnd == crate::io::rand_of(m2),
+            Unit::Dropped { pool, .. } => y == 1 && z == 1 && p2 == p && pool == m,
             Unit::Timer { rnd, .. } => if y == 0 {
                 drawn_pool(p2, p) && rnd.conn == p2.subrange(0, quic::conn::RAND_LEN as int)
             } else {
@@ -516,7 +517,8 @@ pub proof fn lemma_draw_unit(
     assert(half_at(h, q, true, p0) && drawn_pool(p2, p0));
     assert(drew_at(h, u, at)) by {
         if y == 1 {
-            assert(half_at(h, q, false, m) && drawn_pool(m2, m));
+            assert(half_at(h, q, false, m));
+            assert(!(u is Dropped) ==> drawn_pool(m2, m));
         }
     }
     lemma_taken_unit(run, units, 3 * q + z, u, at, new);

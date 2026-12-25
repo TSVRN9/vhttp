@@ -1060,4 +1060,11 @@ pub proof fn lemma_reset_recorded(s0: Streams, s1: Streams, id: u64)
     }
 }
 
+/// A sending part is reset exactly when its reset is on record.
+pub proof fn lemma_reset_rec(s: Streams, id: u64)
+    ensures
+        s.reset_rec(id) is Some == s.send_reset(id),
+{
+}
+
 } // verus!

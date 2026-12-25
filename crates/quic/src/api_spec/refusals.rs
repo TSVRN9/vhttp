@@ -732,7 +732,7 @@ proof fn lemma_walk_ran(old: SpecConn, v0: SpecConn, path: PathId, len: usize, n
         conn_counted(old, path, len, v0),
         0 <= n <= ps.len(),
         marks_run(v0, path, len, first, ps.take(n), took, v),
-        forall|i: int| 0 <= i < ps.len() ==> crate::payload::frames_received((#[trigger] ps[i]).frames, ps[i].kind),
+        forall|i: int| 0 <= i < n ==> crate::payload::frames_received((#[trigger] ps[i]).frames, ps[i].kind),
     ensures
         ran(old, v0, path, now, ps, took, v),
         took.len() == n,
@@ -842,6 +842,87 @@ pub proof fn lemma_dropped_why(old: SpecConn, new: SpecConn, path: PathId, len: 
             assert(ended_before(new, took, i));
         }
     }
+}
+
+/// A packet in error that did not close the connection was dropped for one of the same reasons, as the packet after those opened.
+#[verifier::spinoff_prover]
+pub proof fn lemma_error_why(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, c: u64, h: SpecPlain, took: Seq<bool>)
+    requires
+        rec_tied(old),
+        recs_plain(old),
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Open,
+        conn_marked(old, new, path, len, ps, Some((c, h)), took),
+        crate::conn::conn_frames_judged(old, new, path, len, ps, Some((c, h))),
+        crate::conn::conn_error_ends(new, path, len, ps, Some((c, h))),
+        forall|i: int| 0 <= i < ps.len() ==> crate::payload::frames_received((#[trigger] ps[i]).frames, ps[i].kind),
+    ensures
+        dropped_for(old, new, path, len, now, ps.push(h), took.push(false), ps.len() as int),
+{
+    let (qs, tk, n) = (ps.push(h), took.push(false), ps.len() as int);
+    assert(took.len() == ps.len()) by {
+        reveal(conn_marked);
+    }
+    assert(qs.take(n) =~= ps && tk.take(n) =~= took);
+    if ps.len() == 0 {
+        reveal(crate::conn::conn_frames_judged);
+        assert(ran(old, old, path, now, qs, took, old)) by {
+            reveal(ran);
+            reveal(rec_tied);
+            reveal(recs_plain);
+            assert(old.rx_log + marked_pkts(path, now, old.out_log.len(), qs, took) =~= old.rx_log);
+        }
+        lemma_error_shut(old, new, old, path, len, now, qs, tk, old);
+    } else {
+        reveal(conn_marked);
+        let (v0, m, v) = choose|v0: SpecConn, m: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, m, v, new, Some((c, h)), took);
+        assert(ps.take(m) =~= qs.take(m));
+        assert forall|i: int| 0 <= i < m implies crate::payload::frames_received((#[trigger] qs[i]).frames, qs[i].kind) by {
+            assert(qs[i] == ps[i]);
+        }
+        assert(took.take(m) =~= tk.take(m));
+        lemma_walk_ran(old, v0, path, len, now, ps[0].dcid, qs, m, tk.take(m), v);
+        if m < n {
+            reveal(crate::conn::packet_stops);
+            reveal(ran);
+            reveal(dropped_for);
+            assert(no_room(old, path));
+        } else {
+            lemma_error_shut(old, new, v0, path, len, now, qs, tk, v);
+        }
+    }
+}
+
+/// From where the packets before it left the connection.
+#[verifier::spinoff_prover]
+proof fn lemma_error_shut(old: SpecConn, new: SpecConn, v0: SpecConn, path: PathId, len: usize, now: u64, qs: Seq<SpecPlain>, tk: Seq<bool>, m: SpecConn)
+    requires
+        0 < qs.len() == tk.len(),
+        ran(old, v0, path, now, qs, tk.take(qs.len() - 1), m),
+        no_room(v0, path) == no_room(old, path),
+        crate::conn::gate_kept(m, new, path, len),
+        !(qs.last().dcid == qs[0].dcid && !no_room(new, path) && new.v_gate_spec(path, len, qs.last())),
+    ensures
+        dropped_for(old, new, path, len, now, qs, tk, qs.len() - 1),
+{
+    let n = qs.len() - 1;
+    if no_room(new, path) {
+        reveal(ran);
+        reveal(dropped_for);
+    } else {
+        assert(new.v_gate_spec(path, len, qs[n]) == m.v_gate_spec(path, len, qs[n]));
+        lemma_shut(old, new, v0, path, len, now, qs, tk, n, m);
+    }
+}
+
+/// The two fields `log_done` is said of, by their public names.
+pub proof fn lemma_done_fields(v: SpecConn)
+    ensures
+        v.v_out_log() == v.out_log,
+        v.v_live(PacketKind::OneRtt) == v.live.complete,
+{
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, PacketKind::OneRtt);
 }
 
 } // verus!

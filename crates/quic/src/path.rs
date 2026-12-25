@@ -1418,7 +1418,6 @@ impl Paths {
         assert(ok);
     }
 
-    /// A datagram of `n` bytes arrived on path `id` (§8.1, per path).
     /// Path `id`'s budget is open while, unvalidated, it received more than a third of what it sent (§8.1).
     pub proof fn lemma_budget_open(&self, id: PathId)
         requires
@@ -1437,6 +1436,26 @@ impl Paths {
         AmpBudget::lemma_budget_open(&self.paths@[i].amp);
     }
 
+    /// A path that is validated or has a budget has room by its history (§8.1).
+    pub proof fn lemma_room_of(&self, id: PathId)
+        requires
+            self.wf(),
+            self.has(id),
+            self.path(id).state is Validated || self.path(id).budget > 0,
+        ensures
+            crate::amp::has_room(self.path(id).amp_trace),
+            crate::api_spec::path_run::run_may(self.path(id).amp_trace),
+    {
+        reveal(path_ran);
+        let i = self.index_spec(id)->0 as int;
+        assert(self.ids()[i] == id);
+        assert(path_wf(self.paths@[i]));
+        if !(self.path(id).state is Validated) {
+            AmpBudget::lemma_budget_room(&self.paths@[i].amp);
+        }
+    }
+
+    /// A datagram of `n` bytes arrived on path `id` (§8.1, per path).
     pub fn on_recv(&mut self, id: PathId, n: u64)
         requires
             old(self).wf(),
@@ -1681,6 +1700,7 @@ impl Paths {
             kept(*old(self), *final(self), id),
             final(self).last_validated_spec() == old(self).last_validated_spec(),
             final(self).hist_spec() == old(self).hist_spec(),
+            forall|q: PathId| #[trigger] final(self).fresh_id(q) == old(self).fresh_id(q),
             final(self).path(id) == (SpecPath {
                 challenge: Some(
                     (data, now, false),
@@ -1711,6 +1731,13 @@ impl Paths {
         proof {
             lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Started { data, now });
             Paths::lemma_set(a, *self, i as int);
+            assert forall|q: PathId| #![trigger self.has(q)] #![trigger a.has(q)] self.has(q) == a.has(q) by {
+                assert(self.ids() =~= a.ids());
+            }
+            assert forall|q: PathId| #[trigger] self.fresh_id(q) == a.fresh_id(q) by {
+                assert(self.next_id(path_slot(q)) == a.next_id(path_slot(q)));
+                assert(slot_free(*self, path_slot(q)) == slot_free(a, path_slot(q)));
+            }
         }
     }
 

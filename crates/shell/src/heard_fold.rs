@@ -406,7 +406,7 @@ proof fn lemma_installed_secrets(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<
 
 // ---- the folds over a life's acts ----------------------------------------------------------------------------------------
 
-proof fn lemma_raw_take(h: Seq<Ev>, a: Seq<Act>, n: int)
+pub proof fn lemma_raw_take(h: Seq<Ev>, a: Seq<Act>, n: int)
     requires
         0 <= n <= a.len(),
     ensures

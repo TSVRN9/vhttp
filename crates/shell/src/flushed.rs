@@ -28,11 +28,68 @@ pub open spec fn spent_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: Con
     &&& transmit_step(a.slots[c].q, a.last_now, b.slots[c].q, None, Seq::empty())
 }
 
-/// At view `n` of the run every connection is as such a poll left it.
+/// Step `i` of the run is no transmit, or it found nothing to send, or the next step goes on with it.
+pub open spec fn poll_goes_on(run: Seq<SpecServer>, units: Seq<Unit>, i: int, n: int) -> bool {
+    units[i] matches Unit::Transmit { slot: c, .. } ==> spent_at(run, units, i, c) || i + 1 < n && (units[i + 1] matches Unit::Transmit {
+        slot: d,
+        ..
+    } && d == c)
+}
+
+/// Every transmit among the steps from `m` to `n` went on, step after step, until its connection had nothing to send.
+#[verifier::opaque]
+pub open spec fn polls_end(run: Seq<SpecServer>, units: Seq<Unit>, m: int, n: int) -> bool {
+    forall|i: int| m <= i < n ==> #[trigger] poll_goes_on(run, units, i, n)
+}
+
+/// At view `n` of the run every connection is as such a poll left it, and no transmit before was left off.
 #[verifier::opaque]
 pub open spec fn flushed(run: Seq<SpecServer>, units: Seq<Unit>, n: int) -> bool {
-    forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) ==> exists|k: int|
+    &&& forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) ==> exists|k: int|
         0 <= k < n && #[trigger] spent_at(run, units, k, c) && run[k + 1].slots[c] == run[n].slots[c]
+    &&& polls_end(run, units, 0, n)
+}
+
+pub proof fn lemma_flushed_polls(run: Seq<SpecServer>, units: Seq<Unit>, n: int)
+    requires
+        flushed(run, units, n),
+    ensures
+        polls_end(run, units, 0, n),
+{
+    reveal(flushed);
+}
+
+/// The steps of a run that goes on, and those after them.
+#[verifier::spinoff_prover]
+pub proof fn lemma_polls_join(run1: Seq<SpecServer>, units1: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
+    requires
+        run1.len() == units1.len() + 1 && run.len() == units.len() + 1 && run1.len() <= run.len(),
+        run.take(run1.len() as int) == run1 && units.take(units1.len() as int) == units1,
+        0 <= m <= units1.len(),
+        polls_end(run1, units1, m, units1.len() as int),
+        polls_end(run, units, units1.len() as int, units.len() as int),
+    ensures
+        polls_end(run, units, m, units.len() as int),
+{
+    reveal(polls_end);
+    let (k, n) = (units1.len() as int, units.len() as int);
+    assert forall|i: int| 0 <= i < run1.len() implies #[trigger] run[i] == run1[i] by {
+        assert(run.take(run1.len() as int)[i] == run[i]);
+    }
+    assert forall|i: int| 0 <= i < k implies #[trigger] units[i] == units1[i] by {
+        assert(units.take(k)[i] == units[i]);
+    }
+    assert forall|i: int| m <= i < n implies #[trigger] poll_goes_on(run, units, i, n) by {
+        if i < k {
+            assert(poll_goes_on(run1, units1, i, k));
+            assert(units[i] == units1[i] && run[i] == run1[i] && run[i + 1] == run1[i + 1]);
+            if i + 1 < k {
+                assert(units[i + 1] == units1[i + 1]);
+            }
+        } else {
+            assert(poll_goes_on(run, units, i, n));
+        }
+    }
 }
 
 /// From `old` to `new` no slot but `t` was made or changed.
@@ -45,10 +102,12 @@ pub open spec fn others_kept(old: SpecServer, t: Option<ConnId>, new: SpecServer
 pub proof fn lemma_flushed_new(run: Seq<SpecServer>, units: Seq<Unit>, n: int)
     requires
         forall|c: ConnId| !#[trigger] run[n].slots.contains_key(c),
+        forall|i: int| 0 <= i < n ==> !(#[trigger] units[i] is Transmit),
     ensures
         flushed(run, units, n),
 {
     reveal(flushed);
+    reveal(polls_end);
 }
 
 /// A longer run says the same of its earlier views.
@@ -69,6 +128,14 @@ pub proof fn lemma_flushed_prefix(run0: Seq<SpecServer>, units0: Seq<Unit>, run:
         let k = choose|k: int| 0 <= k < n && #[trigger] spent_at(run0, units0, k, c) && run0[k + 1].slots[c] == run0[n].slots[c];
         assert(units[k] == units0[k] && run[k] == run0[k] && run[k + 1] == run0[k + 1]);
         assert(spent_at(run, units, k, c));
+    }
+    reveal(polls_end);
+    assert forall|i: int| 0 <= i < n implies #[trigger] poll_goes_on(run, units, i, n) by {
+        assert(poll_goes_on(run0, units0, i, n));
+        assert(units[i] == units0[i] && run[i] == run0[i] && run[i + 1] == run0[i + 1]);
+        if i + 1 < n {
+            assert(units[i + 1] == units0[i + 1]);
+        }
     }
 }
 
@@ -94,6 +161,7 @@ pub proof fn lemma_flushed_on(
         flushed(run, units, run.len() - 1),
 {
     reveal(ran);
+    reveal(crate::compose::ran_part);
     reveal(explained);
     let (m, n) = (run0.len() - 1, run.len() - 1);
     assert forall|i: int| 0 <= i < run0.len() implies #[trigger] run[i] == run0[i] by {
@@ -102,6 +170,8 @@ pub proof fn lemma_flushed_on(
     assert forall|i: int| 0 <= i < units0.len() implies #[trigger] units[i] == units0[i] by {
         assert(units.take(units0.len() as int)[i] == units[i]);
     }
+    lemma_flushed_polls(run0, units0, m);
+    lemma_polls_join(run0, units0, run, units, 0);
     lemma_flushed_prefix(run0, units0, run, units, m);
     reveal(flushed);
     reveal(others_kept);

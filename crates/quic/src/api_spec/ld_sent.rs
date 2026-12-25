@@ -45,6 +45,11 @@ pub open spec fn on_path(p: SpecOutPacket) -> bool {
     exists|i: int| 0 <= i < p.frames.len() && (#[trigger] p.frames[i] is PathChallenge || p.frames[i] is PathResponse)
 }
 
+/// A packet that carries one carries nothing else (`build_path_datagram` alone sends them).
+pub open spec fn path_alone(p: SpecOutPacket) -> bool {
+    on_path(p) ==> forall|i: int| 0 <= i < p.frames.len() ==> #[trigger] p.frames[i] is PathChallenge || p.frames[i] is PathResponse
+}
+
 /// `x`, a record of its space, is packet `p` sent on `q` at `t`.
 pub open spec fn carries(x: (PacketKind, SpecRecord), p: SpecOutPacket, q: PathId, t: u64) -> bool {
     &&& x.0 == p.kind
@@ -54,6 +59,7 @@ pub open spec fn carries(x: (PacketKind, SpecRecord), p: SpecOutPacket, q: PathI
     &&& x.1.path == q
     &&& x.1.time == t
     &&& x.1.path_datagram == on_path(p)
+    &&& path_alone(p)
 }
 
 /// The records sent went from `a` to `b` by the packets of `ps` in flight, on `q` at `t`, and no other.

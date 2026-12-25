@@ -340,7 +340,7 @@ proof fn lemma_step_for(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 
 /// At every view.
 #[verifier::spinoff_prover]
-proof fn lemma_for_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, ls: Seq<Life>)
+pub proof fn lemma_for_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, ls: Seq<Life>)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
