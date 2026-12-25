@@ -1400,10 +1400,8 @@ proof fn lemma_timer_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: Sp
         timer_unit(h, cfg, l, s, n, a, t, x, e),
         a.len() > 0,
 {
-    hide(seen_all);
     assert(a.len() > 0 && lone(s.q, 0)) by {
         reveal(home_slot);
-        reveal(stands);
     }
     reveal(timer_unit);
 }
