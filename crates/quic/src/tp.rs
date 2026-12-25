@@ -1978,6 +1978,7 @@ fn put_tp_entry_c(
         old(out)@.len() + 2 + v.len() <= old(out).cap(),
         old(bud).n() >= 16 + v.len(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ + rest == old(out)@ + (spec_tp_entry(id, v@) + rest),
@@ -2016,6 +2017,7 @@ fn put_tp_int_c(
         old(out)@.len() + 10 <= old(out).cap(),
         old(bud).n() >= 24,
     ensures
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ + rest == old(out)@ + (spec_tp_int(id, x) + rest),
@@ -2047,6 +2049,7 @@ fn put_server_end_c(p: &TransportParams, out: &mut CapVec<u8>, Tracked(bud): Tra
         old(out)@.len() + 34 <= old(out).cap(),
         old(bud).n() >= 76,
     ensures
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_server_end(p@),
@@ -2087,6 +2090,7 @@ fn put_server_tail_c(p: &TransportParams, out: &mut CapVec<u8>, Tracked(bud): Tr
         old(out)@.len() + 124 <= old(out).cap(),
         old(bud).n() >= 292,
     ensures
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_server_tail(p@),
@@ -2155,6 +2159,7 @@ pub fn serialize_server_params_c(p: &TransportParams, out: &mut CapVec<u8>, Trac
         old(out)@.len() + MAX_SERVER_TP_LEN <= old(out).cap(),
         old(bud).n() >= x_tp_ser(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_server_tp_bytes(p@),

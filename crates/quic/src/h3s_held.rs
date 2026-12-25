@@ -179,6 +179,7 @@ fn held_take(t: Held, id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Held,
         old(bud).n() >= c_take() * (ht(t) + 1),
         tbl(t, 0),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         tbl(r.0, 0),
         tbl(r.2, 0),
         keys_lt(r.0, id),
@@ -236,6 +237,7 @@ pub fn held_put(t: &mut Held, id: u64, h: Box<SecRequest>, Tracked(bud): Tracked
         tv(*old(t)).contains_key(id) || seq(*old(t)).len() < H3_MAX_PEER_STREAMS,
         old(bud).n() >= c_held_op(),
     ensures
+        final(bud).asked() <= old(bud).asked() + byteq::avl::node_bytes::<Box<SecRequest>>(),
         held_wf(*final(t)),
         held_view(*final(t)) == held_view(*old(t)).insert(id, h@),
         seq(*final(t)).len() <= seq(*old(t)).len() + 1,
@@ -284,6 +286,7 @@ pub fn held_remove(t: &mut Held, id: u64, Tracked(bud): Tracked<&mut Budget>)
         held_wf(*old(t)),
         old(bud).n() >= c_held_op(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         held_wf(*final(t)),
         held_view(*final(t)) == held_view(*old(t)).remove(id),
         held_bytes(*final(t)) <= held_bytes(*old(t)),
@@ -348,6 +351,7 @@ pub fn held_first<'a>(t: &'a Held, Tracked(bud): Tracked<&mut Budget>) -> (r: Op
         held_wf(*t),
         old(bud).n() >= c_held_op(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         (r is Some) == (held_view(*t).dom().len() > 0),
         r matches Some(p) ==> held_view(*t).contains_key(p.0) && held_view(*t)[p.0] == p.1@ && p.1.wf(),
         r matches Some(p) ==> forall|k: u64| #[trigger] held_view(*t).contains_key(k) ==> p.0 <= k,

@@ -25,6 +25,8 @@ use crate::streams::PieceKey;
 use vstd::multiset::Multiset;
 use byteq::avl::Tree;
 #[cfg(verus_keep_ghost)]
+use byteq::avl::node_bytes;
+#[cfg(verus_keep_ghost)]
 use byteq::avl::{lemma_seq_node, seq, wf as avl_wf};
 use byteq::budget::{tick, Budget};
 
@@ -1004,6 +1006,7 @@ fn sent_w(
         !final(st).mark_next_spec(),
         final(st).largest_acked_spec() == old(st).largest_acked_spec(),
         old(bud).n() - final(bud).n() <= c_st_sent() + x_rec(0),
+        final(bud).asked() <= old(bud).asked() + node_bytes::<SentRecord>(),
 {
     let ghost v = rec.v();
     let ghost e0 = st.ents();
@@ -1067,6 +1070,7 @@ fn range_w(
                 }
             },
         old(bud).n() - final(bud).n() <= c_st_range() + x_rec(0),
+        final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<SentRecord>(),
 {
     let ghost v = rec.v();
     let ghost e0 = st.ents();
@@ -1233,6 +1237,7 @@ fn lost_w(
                 }
             },
         old(bud).n() - final(bud).n() <= c_st_lost() + x_rec(0),
+        final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<SentRecord>(),
 {
     let ghost v = rec.v();
     let ghost e0 = st.ents();
@@ -1303,6 +1308,7 @@ fn evict_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock): 
         final(st).ents() == old(st).ents().skip(1),
         rec_step_push(old(rec).v(), final(rec).v(), k, true, recs_view(old(st).ents().take(1))),
         old(bud).n() - final(bud).n() <= c_st_pop() + x_rec(0),
+        final(bud).asked() <= old(bud).asked() + node_bytes::<SentRecord>(),
 {
     let ghost v = rec.v();
     let ghost e0 = st.ents();
@@ -2100,6 +2106,7 @@ impl RecSpaces {
             forall|k: PacketKind| (#[trigger] r.store(k)).next_pn_spec() == 0,
             forall|k: PacketKind| (#[trigger] r.store(k)).largest_acked_spec() is None,
             old(bud).n() - final(bud).n() <= x_rec_new(),
+            final(bud).asked() <= old(bud).asked() + rec_new_ask(),
     {
         let rec = Recovery::new(first, Tracked(bud));
         let r = RecSpaces {
@@ -2306,6 +2313,7 @@ impl RecSpaces {
             r matches Some((_, q, _)) ==> self.view().rtt.contains_key(q),
             r is None ==> forall|i: int| 0 <= i < self.store(k).ents().len() ==> #[trigger] self.store(k).ents()[i].0 != pn,
             old(bud).n() - final(bud).n() <= byteq::avl::c_get() * (crate::sent_store::h_st() + 1),
+            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             self.lemma_wf();
@@ -2364,6 +2372,7 @@ impl RecSpaces {
             final(self).pieces(k) == old(self).pieces(k).add(desc_pieces(p.frames@)),
             forall|k2: PacketKind| sp(k2) != sp(k) ==> #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= c_st_sent() + x_rec(0),
+            final(bud).asked() <= old(bud).asked() + node_bytes::<SentRecord>(),
     {
         let ghost o = *self;
         let ghost c = self.clock;
@@ -2462,6 +2471,7 @@ impl RecSpaces {
                 },
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= c_st_range() + x_rec(0),
+            final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<SentRecord>(),
     {
         let ghost o = *self;
         let ghost c = self.clock;
@@ -2552,6 +2562,7 @@ impl RecSpaces {
                 },
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= c_st_lost() + x_rec(0),
+            final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<SentRecord>(),
     {
         let ghost o = *self;
         let ghost c = self.clock;
@@ -2620,6 +2631,7 @@ impl RecSpaces {
             final(self).view().records_total == old(self).view().records_total,
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= c_st_pop() + x_rec(0),
+            final(bud).asked() <= old(bud).asked() + node_bytes::<SentRecord>(),
     {
         let ghost o = *self;
         let ghost c = self.clock;
@@ -2691,6 +2703,7 @@ impl RecSpaces {
             final(self).pieces(k) == Multiset::<PieceKey>::empty(),
             forall|k2: PacketKind| sp(k2) != sp(k) ==> #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= x_rec(0),
+            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -2812,6 +2825,7 @@ impl RecSpaces {
             rec_has_backlog(old(self).view()) ==> final(self).view().records_total + 1 == old(self).view().records_total,
             !rec_has_backlog(old(self).view()) ==> final(self).view() == old(self).view(),
             old(bud).n() - final(bud).n() <= x_rec(2),
+            final(bud).asked() <= old(bud).asked(),
     {
         let ghost v = self.rec.v();
         let ghost o = *self;
@@ -2889,6 +2903,7 @@ impl RecSpaces {
             rec_step_sample(old(self).view(), final(self).view(), k, q, latest, ack_delay, mad, now),
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= x_rec(0),
+            final(bud).asked() <= old(bud).asked(),
     {
         let ghost v = self.rec.v();
         let ghost o = *self;
@@ -2933,6 +2948,7 @@ impl RecSpaces {
             rec_step_newly(old(self).view(), final(self).view(), k, now),
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= x_rec(0),
+            final(bud).asked() <= old(bud).asked(),
     {
         let ghost v = self.rec.v();
         let ghost o = *self;
@@ -3019,6 +3035,7 @@ impl RecSpaces {
             rec_step_validated(old(self).view(), final(self).view(), q),
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= x_rec(0),
+            final(bud).asked() <= old(bud).asked(),
     {
         let ghost v = self.rec.v();
         let ghost o = *self;
@@ -3065,6 +3082,7 @@ impl RecSpaces {
             rec_step_pto_fired(old(self).view(), final(self).view(), k, others@),
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= x_rec(0),
+            final(bud).asked() <= old(bud).asked(),
     {
         let ghost v = self.rec.v();
         let ghost o = *self;
@@ -3106,6 +3124,7 @@ impl RecSpaces {
             forall|full: bool| #[trigger] burst_ok(final(self).view(), full),
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= x_rec(0),
+            final(bud).asked() <= old(bud).asked(),
     {
         let ghost v = self.rec.v();
         let ghost o = *self;
@@ -3149,6 +3168,7 @@ impl RecSpaces {
             rec_step_app_limited(old(self).view(), final(self).view(), q, under_used(old(self).view(), q)),
             rec_limited(final(self).view(), q),
             old(bud).n() - final(bud).n() <= 2 * x_rec(0),
+            final(bud).asked() <= old(bud).asked(),
     {
         let ghost v = self.rec.v();
         let ghost o = *self;
@@ -3222,6 +3242,7 @@ impl RecSpaces {
             rec_step_loss_time(old(self).view(), final(self).view(), k, loss_time_of(old(self).store(k), delay)),
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= c_st_first() + x_rec(0),
+            final(bud).asked() <= old(bud).asked(),
     {
         let ghost v = self.rec.v();
         let ghost o = *self;

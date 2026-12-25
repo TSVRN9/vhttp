@@ -45,6 +45,8 @@
 //! - **Receive window pinned (3d D8):** every mutator keeps the connection window at
 //!   `initial_max_data`, and `lemma_wf` bounds receive memory (ring positions) by the window plus
 //!   two pages per stream (9b2 D11).
+#[cfg(verus_keep_ghost)]
+use crate::ask::{node_bytes, slot_bytes};
 use vstd::prelude::*;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
@@ -131,6 +133,17 @@ struct Entry {
     queued: bool,
     /// H34-R1: the application released this peer stream (`Streams::release`); `gc` removes a peer stream only then.
     released: bool,
+}
+
+/// The bytes of a node of the entry map; `api_spec::mem_ask::sized` caps it.
+pub closed spec fn entry_node() -> nat {
+    crate::avl::node_bytes::<Entry>()
+}
+
+/// What an acknowledged or lost frame asks of the allocator at most: the entry's two swaps (three index sets each) and three
+/// nodes of its sending part's ranges. An entry that goes asks for nothing: the trees keep their boxes.
+pub open spec fn frame_ask() -> nat {
+    6 * crate::avl::node_bytes::<()>() + 3 * crate::avl::node_bytes::<u64>()
 }
 
 /// The most bidirectional streams we let the peer have open (our `initial_max_streams_bidi`). The map's height bound
@@ -3626,6 +3639,15 @@ proof fn lemma_ins_step_b(b0: nat, b1: nat, b2: nat, n0: nat, n1: nat, n2: nat)
     ;
 }
 
+/// What feeding a receive frame to its stream asks for: the bytes of a STREAM frame stored (`m_ring`, a page or two and the
+/// slots) and delivered.
+pub open spec fn feed_ask(f: SpecFrame) -> nat {
+    match f {
+        SpecFrame::Stream { data, .. } => m_ring(data.len(), true) + data.len(),
+        _ => 0,
+    }
+}
+
 impl Streams {
     /// What the implicit opens still allowed can cost: `c_open1()` for each stream the peer may open within the limits
     /// we sent (RFC 9000 §4.6). An open lowers it by its cost; only a MAX_STREAMS we send raises it.
@@ -3634,18 +3656,29 @@ impl Streams {
             - self.ids.peer_opened_spec(false)) as nat) * c_open1()
     }
 
+    /// The entries that the implicit opens still allowed can ask for: `open_debt` in bytes.
+    pub closed spec fn open_ask(&self) -> nat {
+        ((self.ids.peer_limit_spec(true) - self.ids.peer_opened_spec(true) + self.ids.peer_limit_spec(false)
+            - self.ids.peer_opened_spec(false)) as nat) * entry_node()
+    }
+
     /// The streams the peer may still open number at most `max_entries()`.
     pub proof fn lemma_open_debt(&self)
         requires
             self.wf(),
         ensures
             self.open_debt() <= c_open(),
+            self.open_ask() <= (max_entries() + 1) * entry_node(),
     {
         reveal(wf_limits);
         self.ids.lemma_wf();
         let n = (self.ids.peer_limit_spec(true) - self.ids.peer_opened_spec(true) + self.ids.peer_limit_spec(false)
             - self.ids.peer_opened_spec(false)) as nat;
         assert(n * c_open1() <= (max_entries() + 1) * c_open1()) by (nonlinear_arith)
+            requires
+                n <= max_entries() + 1,
+        ;
+        assert(n * entry_node() <= (max_entries() + 1) * entry_node()) by (nonlinear_arith)
             requires
                 n <= max_entries() + 1,
         ;
@@ -3661,6 +3694,7 @@ impl Streams {
             s1.ids.peer_opened_spec(!b) == s0.ids.peer_opened_spec(!b),
         ensures
             s0.open_debt() == s1.open_debt() + c_open1(),
+            s0.open_ask() == s1.open_ask() + entry_node(),
     {
         reveal(wf_limits);
         s0.ids.lemma_wf();
@@ -3670,6 +3704,7 @@ impl Streams {
         let n = (s1.ids.peer_limit_spec(true) - s1.ids.peer_opened_spec(true) + s1.ids.peer_limit_spec(false)
             - s1.ids.peer_opened_spec(false)) as nat;
         assert((n + 1) * c_open1() == n * c_open1() + c_open1()) by (nonlinear_arith);
+        assert((n + 1) * entry_node() == n * entry_node() + entry_node()) by (nonlinear_arith);
     }
 }
 
@@ -5573,6 +5608,128 @@ proof fn lemma_part_push(s0: Streams, s1: Streams, r: int, e: Entry)
     }
 }
 
+/// `lemma_gc`'s entries and records (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_gc_entries(s0: Streams, s1: Streams, i: int, e: Entry)
+    requires
+        s1.entries.wf(),
+        s0.wf(),
+        0 <= i < s0.entries@.len(),
+        e == s0.entries@[i],
+        !e.queued,
+        e.recv matches Some(r) ==> terminal(r.rfc().state) && recv_queued(r.rfc()).len() == 0 && !r.rfc().stop_ev,
+        s1.entries@ == s0.entries@.remove(i),
+        s1.q == s0.q,
+        s1.conn_recv == s0.conn_recv,
+        s1.conn_counted == s0.conn_counted,
+        s1.conn_send == s0.conn_send,
+        s1.rx_conn == s0.rx_conn,
+        s1.rx_bidi == s0.rx_bidi,
+        s1.rx_uni == s0.rx_uni,
+        s1.tx_bidi == s0.tx_bidi,
+        s1.tx_uni == s0.tx_uni,
+        s1.tx_gone@ == s0.tx_gone@ + val(e, 8),
+        s1.failed == s0.failed,
+        s1.rtr == s0.rtr,
+        s1.resets == s0.resets,
+        s1.fins == s0.fins,
+        s1.released == s0.released,
+        s1.grants == s0.grants,
+        s1.ends == s0.ends,
+        // H34-R1: a peer stream is removed only once released.
+        e.id % 4 != 3 ==> e.released,
+        // QS-4b: `gc`'s condition: the sending part is terminal (RFC 9000 §3.1).
+        e.send matches Some(p) ==> p.state() is DataRecvd || p.state() is ResetRecvd,
+        e.id % 4 == 3 ==> s1.ids == s0.ids && s1.removed == s0.removed && s1.gone == s0.gone,
+        e.id % 4 != 3 ==> {
+            let b = e.id % 4 == 0;
+            let c0 = s0.ids.peer_credit_spec(b);
+            let c1 = s1.ids.peer_credit_spec(b);
+            &&& s1.ids.wf()
+            &&& forall|bb: bool| #[trigger]
+                s1.ids.peer_opened_spec(bb) == s0.ids.peer_opened_spec(bb)
+            &&& s1.ids.peer_credit_spec(!b) == s0.ids.peer_credit_spec(!b)
+            &&& s1.ids.local_uni_spec() == s0.ids.local_uni_spec()
+            &&& c1.consumed_spec() == c0.consumed_spec() + 1
+            &&& c1.window_spec() == c0.window_spec()
+            &&& s1.removed@ == s0.removed@.insert(e.id)
+            &&& s1.gone@ == s0.gone@ + val(e, 0)
+        },
+    ensures
+        wf_entries(s1.entries@, s1.ids, s1.rx_bidi, s1.rx_uni, s1.rtr@, s1.removed@, s1.resets@),
+{
+    reveal(wf_entries);
+    assert(s0.ids.wf() && s1.ids.wf()) by {
+        reveal(wf_limits);
+    }
+    s0.ids.lemma_wf();
+    s1.ids.lemma_wf();
+    let a = s0.entries@;
+    let t = s1.entries@;
+    let id = e.id;
+    assert(entry_ok(e, s0.rx_bidi, s0.rx_uni));
+    if let Some(r) = e.recv {
+        r.lemma_wf();
+        let w = if id % 4 == 0 {
+            s0.rx_bidi
+        } else {
+            s0.rx_uni
+        };
+        assert(r.rfc() == rfc_recv(id, w, s0.rtr@[id]));
+    }
+    assert forall|k: int| 0 <= k < t.len() implies t[k] == a[if k < i { k } else { k + 1 }] by {}
+    assert forall|y: u64| #[trigger] created(s1.ids, y) == created(s0.ids, y) by {}
+    assert forall|k: int| 0 <= k < t.len() implies (#[trigger] t[k]).id != id by {
+        let kk = if k < i { k } else { k + 1 };
+        assert(t[k] == a[kk]);
+    }
+    assert forall|j: int, k: int|
+        0 <= j < t.len() && 0 <= k < t.len() && j != k implies (#[trigger] t[j]).id != (
+        #[trigger] t[k]).id by {
+        let jj = if j < i { j } else { j + 1 };
+        let kk = if k < i { k } else { k + 1 };
+        assert(t[j] == a[jj] && t[k] == a[kk]);
+    }
+    assert forall|k: int| 0 <= k < t.len() implies {
+        &&& entry_ok(#[trigger] t[k], s1.rx_bidi, s1.rx_uni)
+        &&& created(s1.ids, t[k].id)
+        &&& !s1.removed@.contains(t[k].id)
+        &&& (t[k].recv matches Some(r) ==> s1.rtr@.contains_key(t[k].id) && s1.rtr@[t[k].id]
+            == r.trace())
+        &&& (t[k].send matches Some(p) ==> (p.reset_spec() matches Some(c)
+            ==> s1.resets@.contains_key(t[k].id) && s1.resets@[t[k].id].0 == c.0) && (
+        s1.resets@.contains_key(t[k].id) ==> p.reset_spec() is Some))
+    } by {
+        let kk = if k < i { k } else { k + 1 };
+        assert(t[k] == a[kk]);
+    }
+    assert forall|y: u64| #[trigger] s1.rtr@.contains_key(y) == s1.ids.peer_created_spec(y) by {
+        assert(s0.rtr@.contains_key(y) == s0.ids.peer_created_spec(y));
+    }
+    assert forall|y: u64| #[trigger] s1.removed@.contains(y) implies s1.rtr@.contains_key(y)
+        && removed_ok(rfc_recv(y, if y % 4 == 0 { s1.rx_bidi } else { s1.rx_uni }, s1.rtr@[y]))
+        by {
+        if y != id {
+            assert(s0.removed@.contains(y));
+        }
+    }
+    assert forall|y: u64| #[trigger]
+        s1.rtr@.contains_key(y) && !s1.removed@.contains(y) implies has_id(t, y) by {
+        assert(y != id) by {
+            if y == id {
+                assert(id % 4 == 0 || id % 4 == 2);
+            }
+        }
+        let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == y;
+        assert(k != i);
+        let kk = if k < i { k } else { k - 1 };
+        assert(t[kk] == a[k]);
+    }
+    assert forall|y: u64| #[trigger] s1.resets@.contains_key(y) implies created(s1.ids, y) by {
+        assert(created(s0.ids, y));
+    }
+}
+
 /// `gc`'s removal preserves the invariant.
 proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
     requires
@@ -5653,57 +5810,7 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
         };
         assert(r.rfc() == rfc_recv(id, w, s0.rtr@[id]));
     }
-    assert forall|k: int| 0 <= k < t.len() implies t[k] == a[if k < i { k } else { k + 1 }] by {}
-    assert forall|y: u64| #[trigger] created(s1.ids, y) == created(s0.ids, y) by {}
-    assert forall|k: int| 0 <= k < t.len() implies (#[trigger] t[k]).id != id by {
-        let kk = if k < i { k } else { k + 1 };
-        assert(t[k] == a[kk]);
-    }
-    assert forall|j: int, k: int|
-        0 <= j < t.len() && 0 <= k < t.len() && j != k implies (#[trigger] t[j]).id != (
-        #[trigger] t[k]).id by {
-        let jj = if j < i { j } else { j + 1 };
-        let kk = if k < i { k } else { k + 1 };
-        assert(t[j] == a[jj] && t[k] == a[kk]);
-    }
-    assert forall|k: int| 0 <= k < t.len() implies {
-        &&& entry_ok(#[trigger] t[k], s1.rx_bidi, s1.rx_uni)
-        &&& created(s1.ids, t[k].id)
-        &&& !s1.removed@.contains(t[k].id)
-        &&& (t[k].recv matches Some(r) ==> s1.rtr@.contains_key(t[k].id) && s1.rtr@[t[k].id]
-            == r.trace())
-        &&& (t[k].send matches Some(p) ==> (p.reset_spec() matches Some(c)
-            ==> s1.resets@.contains_key(t[k].id) && s1.resets@[t[k].id].0 == c.0) && (
-        s1.resets@.contains_key(t[k].id) ==> p.reset_spec() is Some))
-    } by {
-        let kk = if k < i { k } else { k + 1 };
-        assert(t[k] == a[kk]);
-    }
-    assert forall|y: u64| #[trigger] s1.rtr@.contains_key(y) == s1.ids.peer_created_spec(y) by {
-        assert(s0.rtr@.contains_key(y) == s0.ids.peer_created_spec(y));
-    }
-    assert forall|y: u64| #[trigger] s1.removed@.contains(y) implies s1.rtr@.contains_key(y)
-        && removed_ok(rfc_recv(y, if y % 4 == 0 { s1.rx_bidi } else { s1.rx_uni }, s1.rtr@[y]))
-        by {
-        if y != id {
-            assert(s0.removed@.contains(y));
-        }
-    }
-    assert forall|y: u64| #[trigger]
-        s1.rtr@.contains_key(y) && !s1.removed@.contains(y) implies has_id(t, y) by {
-        assert(y != id) by {
-            if y == id {
-                assert(id % 4 == 0 || id % 4 == 2);
-            }
-        }
-        let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == y;
-        assert(k != i);
-        let kk = if k < i { k } else { k - 1 };
-        assert(t[kk] == a[k]);
-    }
-    assert forall|y: u64| #[trigger] s1.resets@.contains_key(y) implies created(s1.ids, y) by {
-        assert(created(s0.ids, y));
-    }
+    lemma_gc_entries(s0, s1, i, e);
     if let Some(p) = e.send {
         p.lemma_wf();
     }
@@ -7756,6 +7863,7 @@ fn feed_recv_b(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEve
         frame_recv_in(f@) is Some,
         old(bud).n() >= c_feed(f@),
     ensures
+        final(bud).asked() <= old(bud).asked() + feed_ask(f@),
         fed(*old(rs), *final(rs), f@, room, old(ev)@, final(ev)@, r),
         old(bud).n() - final(bud).n() <= c_feed(f@),
         // Rule 5: `on_data`'s errors, or `on_reset`'s, a RESET_STREAM judged as a FIN at its Final Size (RFC 9000 §4.5).
@@ -7797,6 +7905,7 @@ fn feed_stream_b(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamE
         f@ is Stream,
         old(bud).n() >= c_feed(f@),
     ensures
+        final(bud).asked() <= old(bud).asked() + feed_ask(f@),
         fed(*old(rs), *final(rs), f@, room, old(ev)@, final(ev)@, r),
         old(bud).n() - final(bud).n() <= c_feed(f@),
         r matches Err(c) ==> match f@ {
@@ -7841,6 +7950,7 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
         budget >= 1,
         old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1,
     ensures
+        final(bud).asked() <= old(bud).asked() + budget,
         final(e).id == old(e).id,
         final(e).released == old(e).released,
         final(e).send == old(e).send,
@@ -7919,6 +8029,7 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
         eready(*old(e)) ==> old(e).queued,
         old(bud).n() >= c_feed(f@),
     ensures
+        final(bud).asked() <= old(bud).asked() + feed_ask(f@),
         final(e).id == old(e).id,
         final(e).released == old(e).released,
         final(e).send == old(e).send,
@@ -8125,3 +8236,5 @@ pub closed spec fn write_cap(s: Streams, id: u64) -> nat {
 
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<byteq::avl::Node<Entry>>() <= 640);

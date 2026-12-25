@@ -452,7 +452,7 @@ impl Client {
                     p += m;
                     continue;
                 }
-                let (f, q) = parse_frame_body(ty, &pt[p + m..]).0.unwrap();
+                let (f, q) = parse_frame_body(ty, &pt[p + m..], Tracked::assume_new()).0.unwrap();
                 p += m + q;
                 frames.push(f);
             }

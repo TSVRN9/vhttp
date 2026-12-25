@@ -795,6 +795,7 @@ impl Reassembly {
             self.base() <= lo <= end <= self.base() + self.window(),
             old(bud).n() >= end - lo,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r as nat == Set::<nat>::range(lo as nat, end as nat).filter(
                 |q: nat| !rfc_received(self.inserted()).contains_key(q),
             ).len(),
@@ -811,6 +812,7 @@ impl Reassembly {
         }
         while p < end
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.wf(),
                 m == rfc_received(self.ins@),
                 nf == (|q: nat| !m.contains_key(q)),
@@ -846,6 +848,44 @@ impl Reassembly {
         fresh
     }
 
+    /// What `insert_b` leaves (split for the rlimit).
+    proof fn lemma_inserted(a: Reassembly, c: Reassembly, off: u64, data: Seq<u8>)
+        requires
+            a.wf(),
+            off + data.len() <= VARINT_MAX,
+            off + data.len() <= a.base() + a.window(),
+            c.r.wf(),
+            c.r.base_spec() == a.r.base_spec(),
+            c.r.window() == a.r.window(),
+            data.len() == 0 ==> c.r == a.r,
+            data.len() > 0 ==> c.r.view() == put(a.r.view(), a.r.base_spec(), off as nat, data),
+            c.end == (if data.len() > 0 && off + data.len() > a.end { (off + data.len()) as u64 } else { a.end }),
+            c.ins@ == a.ins@.push((off as nat, data)),
+            c.cnt as nat == rfc_received(c.ins@).dom().len(),
+        ensures
+            c.wf(),
+            data.len() == 0 ==> rfc_received(c.ins@) == rfc_received(a.ins@),
+    {
+        hide(rfc_received);
+        hide(rfc_contiguous);
+        hide(from);
+        hide(put);
+        let b = a.r.base_spec();
+        let m = rfc_received(a.ins@);
+        let m2 = rfc_received(c.ins@);
+        lemma_from_put(a.ins@, b, off as nat, data);
+        lemma_received_push(a.ins@, off as nat, data);
+        lemma_contiguous_mono(m, m2);
+        if data.len() > 0 && off + data.len() > a.end {
+            assert(m2.contains_key((c.end - 1) as nat));
+        } else if c.end > b {
+            assert(m.contains_key((c.end - 1) as nat));
+        }
+        if data.len() == 0 {
+            assert(m2 =~= m);
+        }
+    }
+
     pub fn insert_b(&mut self, off: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -853,6 +893,7 @@ impl Reassembly {
             off + data@.len() <= old(self).base() + old(self).window(),
             old(bud).n() >= (c_ri() + 1) * (data@.len() + 2 * PAGE) + NP_MAX,
         ensures
+            final(bud).asked() <= old(bud).asked() + m_ring(data@.len(), true),
             final(self).wf(),
             final(self).inserted() == old(self).inserted().push((off as nat, data@)),
             final(self).base() == old(self).base(),
@@ -872,7 +913,9 @@ impl Reassembly {
             },
             old(bud).n() - final(bud).n() <= (c_ri() + 1) * (data@.len() + 2 * PAGE) + NP_MAX,
     {
-        let ghost m = rfc_received(self.ins@);
+        hide(rfc_received);
+        hide(rfc_contiguous);
+        hide(from);
         let ghost b = self.r.base_spec();
         let end = off + data.len() as u64;
         let base = self.r.base_exec();
@@ -906,22 +949,7 @@ impl Reassembly {
         }
         self.ins = Ghost(self.ins@.push((off as nat, data@)));
         proof {
-            let m2 = rfc_received(self.ins@);
-            lemma_from_put(old(self).ins@, b, off as nat, data@);
-            lemma_received_push(old(self).ins@, off as nat, data@);
-            lemma_contiguous_exists(m);
-            lemma_contiguous_exists(m2);
-            if rfc_contiguous(m2) < b {
-                assert(m.contains_key(rfc_contiguous(m2)));
-            }
-            if data@.len() > 0 && end > old(self).end {
-                assert(m2.contains_key((end - 1) as nat));
-            } else if self.end > b {
-                assert(m.contains_key((self.end - 1) as nat));
-            }
-            if data@.len() == 0 {
-                assert(m2 =~= m);
-            }
+            Self::lemma_inserted(*old(self), *self, off, data@);
         }
     }
 
@@ -930,6 +958,7 @@ impl Reassembly {
             old(self).wf(),
             old(bud).n() >= c_rd() * (max + max as nat / (PAGE as nat) + 2),
         ensures
+            final(bud).asked() <= old(bud).asked() + r@.len(),
             final(self).wf(),
             final(self).inserted() == old(self).inserted(),
             final(self).window() == old(self).window(),

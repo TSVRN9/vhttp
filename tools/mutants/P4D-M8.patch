@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/key_phase.rs b/crates/quic/src/key_phase.rs
-index 3ca5d3875..f9798c43a 100644
+index 0fb56cc47..fe30c851b 100644
 --- a/crates/quic/src/key_phase.rs
 +++ b/crates/quic/src/key_phase.rs
-@@ -408,8 +408,7 @@ impl KeyPhase {
+@@ -412,8 +412,7 @@ impl KeyPhase {
              (Some(f), Some(a)) => a >= f,
              _ => false,
          };

@@ -492,6 +492,7 @@ impl SentStore {
             final(self).issued() == old(self).issued(),
             final(self).largest_acked_spec() == old(self).largest_acked_spec(),
             old(bud).n() - final(bud).n() <= c_st_sent(),
+            final(bud).asked() <= old(bud).asked() + node_bytes::<SentRecord>(),
     {
         let ghost s = seq(self.t);
         let pn = p.pn;
@@ -613,6 +614,7 @@ impl SentStore {
             final(self).largest_acked_spec() == old(self).largest_acked_spec(),
             final(self).t_last_spec() == old(self).t_last_spec(),
             old(bud).n() - final(bud).n() <= c_st_range(),
+            final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<SentRecord>(),
     {
         let ghost s = seq(self.t);
         proof {
@@ -666,6 +668,7 @@ impl SentStore {
             final(self).mark_next_spec() == old(self).mark_next_spec(),
             final(self).t_last_spec() == old(self).t_last_spec(),
             old(bud).n() - final(bud).n() <= c_st_lost(),
+            final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<SentRecord>(),
     {
         let ghost s = seq(self.t);
         let la = match self.largest_acked {
@@ -715,6 +718,7 @@ impl SentStore {
             final(self).mark_next_spec() == old(self).mark_next_spec(),
             final(self).t_last_spec() == old(self).t_last_spec(),
             old(bud).n() - final(bud).n() <= c_st_pop(),
+            final(bud).asked() <= old(bud).asked() + node_bytes::<SentRecord>(),
     {
         let ghost s = seq(self.t);
         proof {
@@ -750,6 +754,7 @@ impl SentStore {
             (r is Some) == (self.ents().len() > 0),
             r matches Some((k, time)) ==> k == self.ents()[0].0 && time == self.ents()[0].1.time,
             old(bud).n() - final(bud).n() <= c_st_first(),
+            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             lemma_h21(self.t);
@@ -774,6 +779,7 @@ impl SentStore {
                     && self.ents()[i].1.epoch == e,
             r is None ==> forall|i: int| 0 <= i < self.ents().len() ==> #[trigger] self.ents()[i].0 != pn,
             old(bud).n() - final(bud).n() <= c_get() * (h_st() + 1),
+            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             lemma_h21(self.t);
@@ -862,6 +868,7 @@ fn cut3_b(t: Tree<SentRecord>, lo: u64, hi: u64, Tracked(bud): Tracked<&mut Budg
         seq(t) == seq(r.0) + seq(r.1) + seq(r.2),
         range_cut(seq(t), lo, hi, seq(r.0).len() as int, (seq(r.0).len() + seq(r.1).len()) as int),
         old(bud).n() - final(bud).n() <= 2 * c_split6() * (h_st() + 1),
+        final(bud).asked() <= old(bud).asked(),
 {
     let ghost s = seq(t);
     let ghost n0 = bud.n();
@@ -912,6 +919,7 @@ fn mark_join_b(a: Tree<SentRecord>, c: Tree<SentRecord>, Tracked(bud): Tracked<&
         wf(r),
         seq(r) == seq(a) + mark_first(seq(c)),
         old(bud).n() - final(bud).n() <= (c_pop() + c_join() + c_join2()) * (h_st() + 1),
+        final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<SentRecord>(),
 {
     let ghost c0 = seq(c);
     let ghost n0 = bud.n();
@@ -986,6 +994,7 @@ fn lost_split_b(t: Tree<SentRecord>, la: u64, now: u64, delay: u64, Tracked(bud)
         seq(t) == seq(r.0) + seq(r.1),
         lost_cut(seq(t), la, now, delay, seq(r.0).len() as int),
         old(bud).n() - final(bud).n() <= c_st_lost(),
+        final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<SentRecord>(),
 {
     let ghost s = seq(t);
     let ghost n0 = bud.n();
@@ -1053,6 +1062,7 @@ fn pop2_lost(
         lost_cut(s, la, now, delay, seq(r.0).len() as int),
         old(bud).n() - final(bud).n() <= 2 * (c_first() * (h_st() + 1) + c_pop() * (h_st() + 1) + c_join() * (h_st()
             + 1)),
+        final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<SentRecord>(),
 {
     let (lost, rest, more) = pop_if_lost(lost, rest, la, k0, now, delay, Ghost(s), Tracked(bud));
     let (lost, rest, more2) = if more {
@@ -1110,6 +1120,7 @@ fn pop_if_lost(
         r.2 && seq(lost).len() > 0 && seq(lost)[seq(lost).len() - 1].0 >= k0 ==> keys_ge(r.1, la),
         r.2 ==> seq(r.0)[seq(r.0).len() - 1].0 >= k0,
         old(bud).n() - final(bud).n() <= c_first() * (h_st() + 1) + c_pop() * (h_st() + 1) + c_join() * (h_st() + 1),
+        final(bud).asked() <= old(bud).asked() + node_bytes::<SentRecord>(),
 {
     proof {
         lemma_h21(lost);

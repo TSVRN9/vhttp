@@ -86,6 +86,9 @@ use tls::hs_exec::EV_CAP;
 
 #[cfg(verus_keep_ghost)]
 use tls::rfc8446_run::{lemma_fed_none, lemma_fed_trans, tls_fed_by};
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use crate::api_spec::mem_ask::*;
 
 verus! {
 
@@ -949,6 +952,57 @@ pub proof fn lemma_pump_kp(v0: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicS
     assert(pump_mid_kp(v0, now, r, v4, v2, s2b, s3, v3));
 }
 
+/// `pump_crypto`'s relation when it feeds nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_idle(v0: SpecQuicServer, now: u64, r: SpecRand)
+    requires
+        v_crypto_held_ok(v0.h3s.conn),
+        conn_inv(v0.h3s.conn),
+        v0.h3s.conn.v_phase_spec() is Open ==> !v0.v_crypto_pending_spec(),
+    ensures
+        crypto_post(v0, v0),
+        pump_feed(v0, v0, now, r),
+        kp_step(v0, v0),
+        v_loads_ok(v0.h3s.conn),
+        conn_cids_by(v0.h3s.conn, v0.h3s.conn, qs_rand_cids(r)),
+{
+    reveal(crypto_post);
+    reveal(pump_feed);
+    lemma_kept_refl(v0.h3s.conn);
+    lemma_frames_refl(v0.h3s.conn);
+    lemma_kp_same(v0, v0);
+    lemma_held_fed(v0.h3s.conn, v0.h3s.conn);
+}
+
+/// `pump_crypto`'s relation from its feed's.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_fed(v0: SpecQuicServer, v: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, ok: bool, w: SpecQuicServer,
+    wb: Seq<u8>)
+    requires
+        qs_ensures_feed(v0, v, l, now, r, was, B_PUMP as nat, ok, w, wb),
+        was == v0.h3s.conn.v_live(PacketKind::OneRtt),
+        pump_level(v0, l),
+        v_crypto_held_ok(v0.h3s.conn),
+        v0.h3s.conn.v_phase_spec() is Open,
+        v.stash == v0.stash,
+        conn_inv(v.h3s.conn),
+        v0.v_crypto_pending_spec() ==> v_crypto_read_len(v0.h3s.conn, level_kind(l), B_PUMP) == pu_min(v0),
+    ensures
+        crypto_post(v0, v),
+        pump_feed(v0, v, now, r),
+        v_crypto_held_ok(v.h3s.conn),
+        conn_cids_by(v0.h3s.conn, v.h3s.conn, qs_rand_cids(r)),
+        ev_load(v.h3s.conn) == ev_load(v0.h3s.conn),
+        v_loads_ok(v.h3s.conn),
+        v.h3s.h3 == v0.h3s.h3,
+{
+    reveal(crypto_post);
+    reveal(pump_feed);
+    reveal(qs_ensures_feed);
+    lemma_ev_fed(v.h3s.conn, v0.h3s.conn);
+    lemma_held_fed(v.h3s.conn, v0.h3s.conn);
+}
+
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// h3's drain once the connection has left Open and h3 still tracks a stream (ruling QSG-R3).
     #[verifier::spinoff_prover]
@@ -967,6 +1021,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
             final(self).view().h3s.conn == old(self).view().h3s.conn,
             old(b).n() - final(b).n() <= x_pump_drain(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
     {
         reveal(drain_post);
         proof {
@@ -1012,6 +1067,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ended_ok(final(self).view()),
             qsg_keys_ok(final(self).view()),
             old(b).n() - final(b).n() <= x_pump_step(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_backlog(),
     {
         let ghost v0 = self.view();
         proof {
@@ -1052,6 +1108,77 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
         }
         self.s.is_live(PacketKind::OneRtt, Tracked(b))
+    }
+
+    /// The level `pump_crypto` feeds: none if the connection has left Open or no bytes wait there.
+    #[verifier::spinoff_prover]
+    fn pump_next(&self, was: bool, Tracked(b): Tracked<&mut Budget>) -> (res: Option<Level>)
+        requires
+            self.s.wf(),
+            qsg_core_ok(self.view()),
+            was == self.view().h3s.conn.v_live(PacketKind::OneRtt),
+            ended_ok(self.view()),
+            v_crypto_held_ok(self.view().h3s.conn),
+            old(b).n() >= 3 * k_h3s(),
+        ensures
+            res matches Some(l) ==> self.view().h3s.conn.v_phase_spec() is Open && on_level(self.view(), l) && (was ==> l is OneRtt)
+                && level_rank(l) >= level_rank(self.view().level) && pump_level(self.view(), l)
+                && (self.view().v_crypto_pending_spec() ==> v_crypto_read_len(self.view().h3s.conn, level_kind(l), B_PUMP) == pu_min(
+                self.view(),
+            )),
+            res is None && self.view().h3s.conn.v_phase_spec() is Open ==> !self.view().v_crypto_pending_spec(),
+            old(b).n() - final(b).n() <= 3 * k_h3s(),
+            final(b).asked() <= old(b).asked(),
+    {
+        let ghost v0 = self.view();
+        let ghost c0 = v0.h3s.conn;
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+            assert(v_crypto_drained(c0, PacketKind::Initial) || c0.v_live(PacketKind::Initial));
+            assert(v_crypto_drained(c0, PacketKind::Handshake) || c0.v_live(PacketKind::Handshake));
+            assert(v_crypto_drained(c0, PacketKind::OneRtt) || c0.v_live(PacketKind::OneRtt));
+        }
+        let ph = self.s.phase(Tracked(b));
+        if !matches!(ph, Phase::Open) {
+            return None;
+        }
+        let l: Level;
+        let fed: bool;
+        if was {
+            let u1 = self.s.crypto_unread(PacketKind::OneRtt, Tracked(b));
+            l = Level::OneRtt;
+            fed = u1 > 0;
+        } else {
+            let ui = if matches!(self.level, Level::Initial) {
+                self.s.crypto_unread(PacketKind::Initial, Tracked(b))
+            } else {
+                0
+            };
+            if ui > 0 {
+                l = Level::Initial;
+                fed = true;
+            } else {
+                let uh = if !matches!(self.level, Level::OneRtt) {
+                    self.s.crypto_unread(PacketKind::Handshake, Tracked(b))
+                } else {
+                    0
+                };
+                l = Level::Handshake;
+                fed = uh > 0;
+            }
+        }
+        proof {
+            if v0.v_crypto_pending_spec() {
+                assert(fed);
+                assert(v_crypto_read_len(c0, level_kind(l), B_PUMP) == pu_min(v0));
+            }
+        }
+        if fed {
+            Some(l)
+        } else {
+            None
+        }
     }
 
     /// One level's CRYPTO bytes to TLS, `B_PUMP` at most (legacy `pump_crypto_b`): the lowest level at or above TLS's
@@ -1097,80 +1224,27 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             h3_load_ok(final(self).view().h3s.h3),
             ev_load(final(self).view().h3s.conn) == ev_load(old(self).view().h3s.conn),
             old(b).n() - final(b).n() <= x_pump_crypto(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_feed(),
     {
-        reveal(crypto_post);
-        reveal(pump_feed);
         let ghost v0 = self.view();
-        let ghost c0 = v0.h3s.conn;
-        proof {
-            self.s.lemma_wf();
-            lemma_cost_floor(self.s.mem_len(), 0, 0);
-            lemma_kept_refl(c0);
-            assert(v_crypto_drained(c0, PacketKind::Initial) || c0.v_live(PacketKind::Initial));
-            assert(v_crypto_drained(c0, PacketKind::Handshake) || c0.v_live(PacketKind::Handshake));
-            assert(v_crypto_drained(c0, PacketKind::OneRtt) || c0.v_live(PacketKind::OneRtt));
-        }
-        let ph = self.s.phase(Tracked(b));
-        if !matches!(ph, Phase::Open) {
-            proof {
-                lemma_held_fed(c0, c0);
-                lemma_frames_refl(c0);
-                lemma_kp_same(v0, self.view());
-                crate::api_spec::tls_broke::lemma_tls_told_on(v0, self.view());
-            }
-            return;
-        }
-        let l: Level;
-        let fed: bool;
-        if was {
-            let u1 = self.s.crypto_unread(PacketKind::OneRtt, Tracked(b));
-            l = Level::OneRtt;
-            fed = u1 > 0;
-        } else {
-            let ui = if matches!(self.level, Level::Initial) {
-                self.s.crypto_unread(PacketKind::Initial, Tracked(b))
-            } else {
-                0
-            };
-            if ui > 0 {
-                l = Level::Initial;
-                fed = true;
-            } else {
-                let uh = if !matches!(self.level, Level::OneRtt) {
-                    self.s.crypto_unread(PacketKind::Handshake, Tracked(b))
-                } else {
-                    0
-                };
-                l = Level::Handshake;
-                fed = uh > 0;
-            }
-        }
-        proof {
-            if v0.v_crypto_pending_spec() {
-                assert(fed);
-                reveal(qs_ensures_feed);
-                assert(v_crypto_read_len(c0, level_kind(l), B_PUMP) == pu_min(v0));
-            }
-        }
-        if fed {
-            proof {
-                lemma_feed_cost_le(l, B_PUMP as nat);
-            }
-            let _res = self.feed(l, now, r, was, B_PUMP as usize, Tracked(b));
-            proof {
-                assert(qs_ensures_feed(v0, self.view(), l, now, qs_rand(*r), was, B_PUMP as nat, _res.0, _res.1@.0, _res.1@.1));
-                reveal(qs_ensures_feed);
-                self.s.lemma_wf();
-                lemma_ev_fed(self.view().h3s.conn, c0);
-                lemma_held_fed(self.view().h3s.conn, c0);
-            }
-        } else {
-            proof {
-                lemma_frames_refl(c0);
-                lemma_kp_same(v0, self.view());
-                lemma_held_fed(c0, c0);
-                crate::api_spec::tls_broke::lemma_tls_told_on(v0, self.view());
-            }
+        match self.pump_next(was, Tracked(b)) {
+            None => {
+                proof {
+                    self.s.lemma_wf();
+                    lemma_pump_idle(v0, now, qs_rand(*r));
+                    crate::api_spec::tls_broke::lemma_tls_told_on(v0, self.view());
+                }
+            },
+            Some(l) => {
+                proof {
+                    lemma_feed_cost_le(l, B_PUMP as nat);
+                }
+                let _res = self.feed(l, now, r, was, B_PUMP as usize, Tracked(b));
+                proof {
+                    self.s.lemma_wf();
+                    lemma_pump_fed(v0, self.view(), l, now, qs_rand(*r), was, _res.0, _res.1@.0, _res.1@.1);
+                }
+            },
         }
     }
 
@@ -1213,10 +1287,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_pre(final(self).view()),
             ev_load(final(self).view().h3s.conn) <= ev_load(v0.h3s.conn) + MAX_UDP_PAYLOAD,
             old(b).n() - final(b).n() <= x_refeed(MAX_UDP_PAYLOAD as nat, MAX_UDP_PAYLOAD as nat) + x_aead(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(65_535) + m_feed() + m_h3s_close(0),
     {
         let ghost v1 = self.view();
         proof {
             self.s.lemma_wf();
+            lemma_receive_mono(d@.len(), 65_535);
             lemma_refeed_cost_le(d@.len());
         }
         self.refeed(d, p, now, r, d.len(), Tracked(b));
@@ -1269,6 +1345,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_pre(final(self).view()),
             ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + MAX_UDP_PAYLOAD,
             old(b).n() - final(b).n() <= x_pump_refeed(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(65_535) + m_feed() + m_h3s_close(0),
     {
         let ghost v0 = self.view();
         proof {
@@ -1352,6 +1429,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             crate::api_spec::tls_broke::tls_told(old(self).view(), final(self).view()),
             kp_pre(final(self).view()),
             old(b).n() - final(b).n() <= x_pump_drain() + x_pump_step() + x_pump_crypto(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_small() + m_h3s_backlog() + m_feed(),
     {
         let ghost v0 = self.view();
         let drained = self.pump_drain(Tracked(b));
@@ -1390,6 +1468,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             res.0.cap() <= qs_ev_cap(),
             pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
             old(b).n() - final(b).n() <= x_pump_run(qs_events(old(self).view())),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_pump(),
     {
         let ghost v0 = self.view();
         proof {
@@ -1438,6 +1517,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             res.0.cap() <= qs_ev_cap(),
             pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
             old(b).n() - final(b).n() <= x_qs_pump(old(self).view(), old(self).mem_len()),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_pump(),
     {
         // the contract is `pump_run`'s, word for word but for the charge
         proof {

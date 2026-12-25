@@ -1,0 +1,145 @@
+//! What one unit and one turn may ask of the allocator, in bytes (carryover mem-turn-peak). At any
+//! moment of a turn the bytes held are at most those held at its start and those asked for since, so `MEM_TOTAL + TURN_MEM` bounds
+//! the peak (`crate::peak`), if every buffer is reported at its size (carryover mem-ask-sites: not proved). Every unit ensures its cap here if the calls below it keep theirs (`calls_capped`); the shipped
+//! connection, route table and Retry key do, under `sized()`. Boot has mints of its own and is not covered.
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use byteq::capvec::slot_bytes;
+#[cfg(verus_keep_ghost)]
+use quic::admission::RetryKey;
+#[cfg(verus_keep_ghost)]
+use quic::api::p10a::AdmissionApi;
+#[cfg(verus_keep_ghost)]
+use quic::api::route::RouteApi;
+#[cfg(verus_keep_ghost)]
+pub use quic::api_spec::mem_ask::{m_decide, m_retry, m_route_op, m_route_remove, m_vn};
+#[cfg(verus_keep_ghost)]
+use quictls::api::QuicServerApi;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::mem_ask::*;
+#[allow(unused_imports)]
+use crate::theorem::Ev;
+
+verus! {
+
+/// Every call the units make below them keeps its cap, and the sizes the caps are stated with are rustc's.
+pub open spec fn calls_capped<'a, S: QuicServerApi<'a>, R: RouteApi>() -> bool {
+    &&& S::capped()
+    &&& R::capped()
+    &&& RetryKey::capped()
+    &&& sized()
+}
+
+/// A header line's slot.
+pub proof fn lemma_line_size()
+    requires
+        sized(),
+    ensures
+        slot_bytes::<h3::qpack::field_section::FieldLine>() <= 48,
+{
+    lemma_sized();
+    quic::api_spec::mem_ask::lemma_sized();
+    h3::api_spec::mem_ask::lemma_sized();
+}
+
+/// `Handler::respond`.
+pub open spec fn m_handler() -> nat {
+    0x8000
+}
+
+/// Judging a request's authority, and the handler's response.
+pub open spec fn m_answer() -> nat {
+    0x1_0000
+}
+
+/// `units_g::tail`: `m_tail` without the removal of a slot.
+pub open spec fn m_tail_calls() -> nat {
+    m_cids() + 34 * m_route_op() + m_respond(0x400) + m_answer() + 2 * m_small()
+}
+
+/// A response of at most `RESP_MAX` bytes.
+pub proof fn lemma_m_respond(n: nat)
+    requires
+        n <= 0x400,
+    ensures
+        m_respond(n) <= m_respond(0x400),
+{
+}
+
+/// What follows the connection's call in a unit: one `poll_cid_updates` with at most `POLL_OUT_CAP` = 34 route operations, one
+/// response of at most `RESP_MAX` = 1024 bytes, the retires, and a removal.
+pub open spec fn m_tail() -> nat {
+    m_cids() + 34 * m_route_op() + m_route_remove() + m_respond(0x400) + 0x1_0000 + 3 * m_small()
+}
+
+/// A unit on a datagram of `d` bytes: the header's copies or a reply of the shell's own, and `accept`, the dearest
+/// call (`lemma_m_accept_most`).
+pub open spec fn m_datagram(d: nat) -> nat {
+    0x1_0000 + 4 * d + m_accept(d) + m_tail()
+}
+
+/// A timer's unit.
+pub open spec fn m_timer() -> nat {
+    m_timeout() + m_tail()
+}
+
+/// A backlog unit.
+pub open spec fn m_unit_pump() -> nat {
+    m_pump() + m_tail()
+}
+
+/// `part` or `stop` on one connection.
+pub open spec fn m_unit_part() -> nat {
+    m_goaway() + m_small() + m_tail()
+}
+
+/// A transmit that sends `k` datagrams, and its empty poll.
+pub open spec fn m_unit_transmit(k: nat) -> nat {
+    (k + 1) * m_transmit()
+}
+
+/// How many events `h1` has more than `h0`.
+pub open spec fn grown(h0: Seq<Ev>, h1: Seq<Ev>) -> nat {
+    if h1.len() >= h0.len() {
+        (h1.len() - h0.len()) as nat
+    } else {
+        0
+    }
+}
+
+/// The unit between a turn's two timers: a datagram's or a pump.
+pub open spec fn m_middle(d: nat) -> nat {
+    if m_datagram(d) >= m_unit_pump() {
+        m_datagram(d)
+    } else {
+        m_unit_pump()
+    }
+}
+
+/// A turn that takes in `d` bytes and sends `k` datagrams in its two transmits.
+pub open spec fn m_turn(d: nat, k: nat) -> nat {
+    2 * m_timer() + m_middle(d) + (k + 2) * m_transmit()
+}
+
+/// `m_turn` at the longest datagram and at `2 * MAX_POLL_DGRAMS` = 1346 datagrams.
+#[allow(non_snake_case)]
+pub open spec fn TURN_MEM() -> nat {
+    m_turn(65_535, 1346)
+}
+
+/// `m_turn` rises in both arguments, so `TURN_MEM` bounds every turn: 941 MiB, within the 1 GiB the plan allows.
+pub proof fn lemma_turn_mem(d: nat, k: nat)
+    requires
+        d <= 65_535,
+        k <= 1346,
+    ensures
+        m_turn(d, k) <= TURN_MEM(),
+        TURN_MEM() == 986_555_173,
+{
+    lemma_m_values();
+    lemma_m_accept_line(d);
+    lemma_m_accept_line(65_535);
+}
+
+} // verus!

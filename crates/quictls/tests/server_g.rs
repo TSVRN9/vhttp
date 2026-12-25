@@ -103,7 +103,7 @@ fn id(_: &mut Vec<(u16, Vec<u8>)>) {}
 /// for lack of keys).
 fn open_pkts(out: &[u8]) -> Vec<PlainPacket> {
     let ik = initial_keys(&qc::S1);
-    let rx = open_datagram(out, &lend_keys(&[Some(KeyPair { rx: ik.tx, tx: ik.rx }), None, None]), &[None; 3]);
+    let rx = open_datagram(out, &lend_keys(&[Some(KeyPair { rx: ik.tx, tx: ik.rx }), None, None]), &[None; 3], Tracked::assume_new());
     assert!(rx.error.is_none(), "error {:?}", rx.error);
     for p in &rx.packets {
         assert_eq!(p.kind, PacketKind::Initial);

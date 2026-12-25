@@ -163,6 +163,7 @@ fn tree_swap_b<V>(t: &mut avl::Tree<V>, k: u64, v: &mut V, Ghost(i): Ghost<int>,
         avl::seq(*old(t))[i].0 == k,
         old(bud).n() >= avl::ht(*old(t)),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         avl::wf(*final(t)),
         avl::ht(*final(t)) == avl::ht(*old(t)),
         avl::seq(*final(t)) == avl::seq(*old(t)).update(i, (k, *old(v))),
@@ -331,6 +332,7 @@ pub(super) fn tree_gt_b<V>(t: &avl::Tree<V>, k: u64, Tracked(bud): Tracked<&mut 
         avl::wf(*t),
         old(bud).n() >= avl::ht(*t) + 1,
     ensures
+        final(bud).asked() <= old(bud).asked(),
         r is Some ==> exists|i: int| #[trigger] first_gt(avl::seq(*t), k, i, r->0),
         r is None ==> forall|j: int| 0 <= j < avl::seq(*t).len() ==> #[trigger] avl::seq(*t)[j].0 <= k,
         old(bud).n() - final(bud).n() <= avl::ht(*t) + 1,
@@ -738,6 +740,7 @@ impl EntryMap {
             self@.len() <= max_entries(),
             old(bud).n() >= emap_ht1(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r is None ==> forall|x: u64| #[trigger] avl::has_key(self.ix_set_of(kind as int), x) ==> x < c,
             r matches Some(k) ==> avl::has_key(self.ix_set_of(kind as int), k) && c <= k && forall|x: u64|
                 #[trigger] avl::has_key(self.ix_set_of(kind as int), x) && c <= x ==> k <= x,
@@ -1093,6 +1096,7 @@ impl EntryMap {
             ent_ok(*old(e)),
             old(bud).n() >= c_swap_d(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf_dead(),
             final(self).ctl_set() == old(self).ctl_set(),
             final(self).own_set() == old(self).own_set(),
@@ -1560,6 +1564,7 @@ impl EntryMap {
             self@.len() <= max_entries(),
             old(bud).n() >= c_find(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r.0 == has_id(self@, k),
             r.0 ==> r.1@ < self@.len() && self@[r.1@ as int].id == k,
             old(bud).n() - final(bud).n() <= c_find(),
@@ -1617,6 +1622,7 @@ impl EntryMap {
             self@[i as int].id == k,
             old(bud).n() >= c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             *r == self@[i as int],
             old(bud).n() - final(bud).n() <= c_swap(),
     {
@@ -1660,6 +1666,7 @@ impl EntryMap {
             ent_ok(*final(e)),
             final(self).root_rank() == old(self).root_rank(),
             old(bud).n() - final(bud).n() <= c_swap(),
+            final(bud).asked() <= old(bud).asked() + 3 * avl::node_bytes::<()>(),
     {
         proof {
             self.lemma_ht();
@@ -1715,6 +1722,7 @@ impl EntryMap {
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
             old(bud).n() - final(bud).n() <= c_ins(),
+            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Entry>(),
     {
         let ghost m0 = *self;
         let r = self.em_ins_raw_b(e, Tracked(bud));
@@ -1739,6 +1747,7 @@ impl EntryMap {
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
             old(bud).n() - final(bud).n() <= c_ins() + 3 * c_ixu(),
+            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Entry>() + 3 * avl::node_bytes::<()>(),
     {
         let ghost m0 = *self;
         proof {
@@ -1782,6 +1791,7 @@ impl EntryMap {
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
             old(bud).n() - final(bud).n() <= c_ins(),
+            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Entry>(),
     {
         proof {
             self.lemma_ht();
@@ -1845,6 +1855,7 @@ impl EntryMap {
             ent_idle(old(self)@[i as int]),
             old(bud).n() >= c_rm(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             final(self)@ == old(self)@.remove(i as int),
             r == old(self)@[i as int],
@@ -1924,6 +1935,7 @@ impl EntryMap {
             self@.len() <= max_entries(),
             old(bud).n() >= c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r == if self@.len() > 0 {
                 Some(self@[0].id)
             } else {
@@ -1949,6 +1961,7 @@ impl EntryMap {
             self@[i as int].id == k,
             old(bud).n() >= c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r == if i + 1 < self@.len() {
                 Some(self@[i + 1].id)
             } else {
@@ -1994,6 +2007,7 @@ impl EntryMap {
             self@.len() <= max_entries(),
             old(bud).n() >= c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r.0 matches Some(k) ==> r.1@ < self@.len() && self@[r.1@ as int].id == k,
             old(bud).n() - final(bud).n() <= c_swap(),
     {
@@ -2024,6 +2038,7 @@ impl EntryMap {
             old(self)@.len() <= max_entries(),
             old(bud).n() >= c_rm_root(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf_dead(),
             final(self)@ == old(self)@.remove(old(self).root_rank()),
             r == old(self)@[old(self).root_rank()],

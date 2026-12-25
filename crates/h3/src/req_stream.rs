@@ -6,6 +6,8 @@
 //! and `SecTrailers`). The result is `rfc_request_stream` of everything received, exactly as `RequestStream` (9b5).
 #[cfg(verus_keep_ghost)]
 use crate::ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{lemma_sized, sized};
 use crate::codes::*;
 use crate::frame::*;
 use crate::head::*;
@@ -83,6 +85,7 @@ pub trait HeadDec: Sized {
             old(bud).n() >= c_hd_byte() * c@.len() + c_hd_call(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self).wf(),
             final(self).q() == old(self).q() + c@,
             old(bud).n() - final(bud).n() <= c_hd_byte() * c@.len() + c_hd_call(),
@@ -95,6 +98,7 @@ pub trait HeadDec: Sized {
             old(bud).n() >= c_head_done(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             match r {
                 Ok((h, cl)) => h.wf() && rfc_headers(Phase::AwaitHeaders, self.q()) == Ok::<
                     (SpecReqEvent, Phase),
@@ -112,6 +116,7 @@ pub trait HeadDec: Sized {
             old(bud).n() >= c_tr_done(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             match r {
                 Ok(s) => s.wf() && rfc_headers(Phase::Body { cl_left: cl }, self.q()) == Ok::<
                     (SpecReqEvent, Phase),
@@ -128,6 +133,7 @@ pub trait HeadDec: Sized {
             old(bud).n() >= c_hd_drop(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_hd_drop(),
     ;
 }
@@ -310,6 +316,7 @@ impl<H: HeadDec> ReqStream<H> {
             old(bud).n() >= c_hd_drop(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_hd_drop(),
     {
         match self.hd {
@@ -363,6 +370,29 @@ pub open spec fn need(ph: Phase, o: ReqOut, d: nat, j: nat) -> nat {
         reserve(ph)
     } else {
         0
+    }
+}
+
+/// The bytes a call may still ask for at byte `j` of `d`: what the decoders of the HEADERS frames still possible may come to hold,
+/// less what the one at work holds, and the call's content.
+spec fn may_ask<H: HeadDec>(s: ReqStream<H>, o: ReqOut, d: nat, j: nat) -> int {
+    (match s.ph {
+        Phase::AwaitHeaders => 2 * hd_bytes_max(),
+        Phase::Body { .. } => hd_bytes_max(),
+        Phase::Trailers { .. } => 0,
+    }) - s.bytes() + credit(o.body, (d - j) as nat)
+}
+
+proof fn lemma_may_ask<H: HeadDec>(s: ReqStream<H>, o: ReqOut, acc0: Seq<SpecReqEvent>, all0: Seq<u8>, data: Seq<u8>, j: int)
+    requires
+        at(s, o, acc0, all0, data, j),
+    ensures
+        0 <= may_ask(s, o, data.len(), j as nat),
+        s.hd matches Some(h) ==> h.bytes() <= hd_bytes_max(),
+{
+    reveal(at);
+    if let Some(h) = s.hd {
+        H::lemma_wf(&h);
     }
 }
 
@@ -531,6 +561,11 @@ impl<H: HeadDec> ReqStream<H> {
             old(bud).n() >= c_done(old(self).ph),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + (match r {
+                Ok(j1) => may_ask(*final(self), *final(out), data@.len(), j1 as nat),
+                Err(_) => 0,
+            }) <= old(bud).asked() + may_ask(*old(self), *old(out), data@.len(), j as nat),
+            final(bud).asked() <= old(bud).asked(),
             match r {
                 Ok(j1) => {
                     &&& j1 == j
@@ -547,6 +582,9 @@ impl<H: HeadDec> ReqStream<H> {
             old(bud).n() - final(bud).n() <= c_done(old(self).ph),
     {
         reveal(at);
+        proof {
+            lemma_may_ask(*self, *out, acc0, all0, data@, j as int);
+        }
         let ghost a = push_all(acc0, out.events());
         let ghost q = self.q();
         let ghost ph0 = self.ph;
@@ -852,6 +890,11 @@ impl<H: HeadDec> ReqStream<H> {
             old(bud).n() >= need(old(self).ph, *old(out), data@.len(), j as nat),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + (match r {
+                Ok(j1) => may_ask(*final(self), *final(out), data@.len(), j1 as nat),
+                Err(_) => 0,
+            }) <= old(bud).asked() + may_ask(*old(self), *old(out), data@.len(), j as nat),
+            final(bud).asked() <= old(bud).asked(),
             stepped(
                 *old(self),
                 *old(out),
@@ -873,6 +916,9 @@ impl<H: HeadDec> ReqStream<H> {
         hide(push_all);
         hide(rest2);
         reveal(at);
+        proof {
+            lemma_may_ask(*self, *out, acc0, all0, data@, j as int);
+        }
         let ghost a = push_all(acc0, out.events());
         let ghost t0 = tokv(self.tok, self.tlen);
         let ghost q = self.q();
@@ -935,6 +981,11 @@ impl<H: HeadDec> ReqStream<H> {
             old(bud).n() >= need(old(self).ph, *old(out), data@.len(), j as nat),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + (match r {
+                Ok(j1) => may_ask(*final(self), *final(out), data@.len(), j1 as nat),
+                Err(_) => 0,
+            }) <= old(bud).asked() + may_ask(*old(self), *old(out), data@.len(), j as nat),
+            final(bud).asked() <= old(bud).asked(),
             stepped(
                 *old(self),
                 *old(out),
@@ -955,6 +1006,9 @@ impl<H: HeadDec> ReqStream<H> {
         hide(rfc_request_stream);
         hide(push_all);
         reveal(at);
+        proof {
+            lemma_may_ask(*self, *out, acc0, all0, data@, j as int);
+        }
         let ghost a = push_all(acc0, out.events());
         let ghost t0 = tokv(self.tok, self.tlen);
         let ghost q = self.q();
@@ -992,6 +1046,10 @@ impl<H: HeadDec> ReqStream<H> {
             old(bud).n() >= need(old(self).ph, *old(out), data@.len(), j as nat),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + (match r {
+                Ok(j1) => may_ask(*final(self), *final(out), data@.len(), j1 as nat),
+                Err(_) => 0,
+            }) <= old(bud).asked() + may_ask(*old(self), *old(out), data@.len(), j as nat),
             stepped(
                 *old(self),
                 *old(out),
@@ -1012,6 +1070,9 @@ impl<H: HeadDec> ReqStream<H> {
         hide(rfc_request_stream);
         hide(push_all);
         reveal(at);
+        proof {
+            lemma_may_ask(*self, *out, acc0, all0, data@, j as int);
+        }
         let ghost a = push_all(acc0, out.events());
         let ghost ah = acc_head(acc0, *out);
         let ghost t0 = tokv(self.tok, self.tlen);
@@ -1081,6 +1142,10 @@ impl<H: HeadDec> ReqStream<H> {
             old(bud).n() >= need(old(self).ph, *old(out), data@.len(), j as nat),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + (match r {
+                Ok(j1) => may_ask(*final(self), *final(out), data@.len(), j1 as nat),
+                Err(_) => 0,
+            }) <= old(bud).asked() + may_ask(*old(self), *old(out), data@.len(), j as nat),
             stepped(
                 *old(self),
                 *old(out),
@@ -1097,6 +1162,9 @@ impl<H: HeadDec> ReqStream<H> {
             old(self).ph is Trailers ==> final(self).ph is Trailers,
     {
         reveal(at);
+        proof {
+            lemma_may_ask(*self, *out, acc0, all0, data@, j as int);
+        }
         let ghost a = push_all(acc0, out.events());
         let ghost t0 = tokv(self.tok, self.tlen);
         let ghost q = self.q();
@@ -1172,6 +1240,7 @@ impl<H: HeadDec> ReqStream<H> {
             old(bud).n() >= c_hd_drop(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             final(self).done(),
             final(self).all() == all0 + data,
@@ -1224,6 +1293,7 @@ impl<H: HeadDec> ReqStream<H> {
             old(bud).n() >= c_hd_drop(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             final(self).all() == all0 + data,
             final(self).done() == (r is Err || fin),
@@ -1312,6 +1382,7 @@ impl<H: HeadDec> ReqStream<H> {
             old(bud).n() >= c_rq_byte() * data@.len() + c_rq_call(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + 2 * hd_bytes_max() + data@.len() + 1,
             final(self).wf(),
             final(self).all() == old(self).all() + data@,
             final(self).done() == (r.1 is Err || fin),
@@ -1335,10 +1406,14 @@ impl<H: HeadDec> ReqStream<H> {
             assert(push_all(acc0, out.events()) == acc0);
             lemma_need0(self.ph, out0, d);
         }
+        proof {
+            lemma_may_ask(*self, out, acc0, all0, data@, 0);
+        }
         let mut j: usize = 0;
         while j < data.len()
             invariant
                 owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+                sized() ==> bud.asked() + may_ask(*self, out, d, j as nat) <= old(bud).asked() + may_ask(*old(self), out0, d, 0),
                 at(*self, out, acc0, all0, data@, j as int),
                 settled(self.mode),
                 acc0 == old(self).emitted(),
@@ -1365,6 +1440,9 @@ impl<H: HeadDec> ReqStream<H> {
                     return self.fail_b(out, e, Ghost(acc0), Ghost(all0), Ghost(data@), Tracked(bud));
                 },
             }
+        }
+        proof {
+            lemma_may_ask(*self, out, acc0, all0, data@, j as int);
         }
         let r = self.end_b(&mut out, fin, Ghost(acc0), Ghost(all0), Ghost(data@), Tracked(bud));
         (out, r)

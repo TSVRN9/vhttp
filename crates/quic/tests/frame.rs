@@ -1,3 +1,4 @@
+use vstd::prelude::Tracked;
 use quic::ack::AckFrame;
 use quic::codes::{FRAME_ENCODING_ERROR, PROTOCOL_VIOLATION};
 use quic::frame::*;
@@ -16,36 +17,36 @@ fn frame_type_encoding() {
     assert_eq!(parse_frame_type(&[0x40, 0x01]).0, Err(PV));
     assert_eq!(parse_frame_type(&[]).0, Err(FEE));
     assert_eq!(parse_frame_type(&[0x40]).0, Err(FEE));
-    assert_eq!(parse_frame(&[0x1f]).0, Err(FEE));
-    assert_eq!(parse_frame(&[0x7f, 0xff]).0, Err(FEE));
+    assert_eq!(parse_frame(&[0x1f], Tracked::assume_new()).0, Err(FEE));
+    assert_eq!(parse_frame(&[0x7f, 0xff], Tracked::assume_new()).0, Err(FEE));
     // A non-minimal type is PROTOCOL_VIOLATION before the body is looked at.
-    assert_eq!(parse_frame(&[0x40, 0x01]).0, Err(PV));
+    assert_eq!(parse_frame(&[0x40, 0x01], Tracked::assume_new()).0, Err(PV));
 }
 
 #[test]
 fn stream_variants() {
-    assert_eq!(parse_frame(&[0x08, 0x04, 0x61, 0x62]).0, Ok((stream(4, 0, b"ab", false), 4)));
+    assert_eq!(parse_frame(&[0x08, 0x04, 0x61, 0x62], Tracked::assume_new()).0, Ok((stream(4, 0, b"ab", false), 4)));
     assert_eq!(
-        parse_frame(&[0x0f, 0x04, 0x05, 0x01, 0x61, 0x99]).0,
+        parse_frame(&[0x0f, 0x04, 0x05, 0x01, 0x61, 0x99], Tracked::assume_new()).0,
         Ok((stream(4, 5, b"a", true), 5))
     );
-    assert_eq!(parse_frame(&[0x0a, 0x04, 0x05, 0x61]).0, Err(FEE));
+    assert_eq!(parse_frame(&[0x0a, 0x04, 0x05, 0x61], Tracked::assume_new()).0, Err(FEE));
 }
 
 #[test]
 fn offset_limit() {
     let m = [0xff; 8];
     let ok = [&[0x0e, 0x00][..], &m, &[0x00]].concat();
-    assert_eq!(parse_frame(&ok).0, Ok((stream(0, VMAX, b"", false), 11)));
+    assert_eq!(parse_frame(&ok, Tracked::assume_new()).0, Ok((stream(0, VMAX, b"", false), 11)));
     let over = [&[0x0e, 0x00][..], &m, &[0x01, 0x61]].concat();
-    assert_eq!(parse_frame(&over).0, Err(FEE));
+    assert_eq!(parse_frame(&over, Tracked::assume_new()).0, Err(FEE));
     let crypto = [&[0x06][..], &m, &[0x01, 0x61]].concat();
-    assert_eq!(parse_frame(&crypto).0, Err(FEE));
+    assert_eq!(parse_frame(&crypto, Tracked::assume_new()).0, Err(FEE));
     // Without LEN the data runs to the end, and the same limit applies.
     let nolen = [&[0x0c, 0x00][..], &m, &[0x61]].concat();
-    assert_eq!(parse_frame(&nolen).0, Err(FEE));
+    assert_eq!(parse_frame(&nolen, Tracked::assume_new()).0, Err(FEE));
     let crypto_ok = [&[0x06][..], &m, &[0x00]].concat();
-    assert_eq!(parse_frame(&crypto_ok).0, Ok((Frame::Crypto { offset: VMAX, data: vec![] }, 10)));
+    assert_eq!(parse_frame(&crypto_ok, Tracked::assume_new()).0, Ok((Frame::Crypto { offset: VMAX, data: vec![] }, 10)));
 }
 
 #[test]
@@ -57,78 +58,78 @@ fn ncid_rules() {
         cid: vec![0x11; 8],
         reset_token: [0x22; 16],
     };
-    assert_eq!(parse_frame(&b).0, Ok((want, b.len())));
+    assert_eq!(parse_frame(&b, Tracked::assume_new()).0, Ok((want, b.len())));
     let zero = [&[0x18, 0x01, 0x00, 0x00][..], &[0x22; 16]].concat();
-    assert_eq!(parse_frame(&zero).0, Err(FEE));
+    assert_eq!(parse_frame(&zero, Tracked::assume_new()).0, Err(FEE));
     let long = [&[0x18, 0x01, 0x00, 21][..], &[0x11; 21], &[0x22; 16]].concat();
-    assert_eq!(parse_frame(&long).0, Err(FEE));
+    assert_eq!(parse_frame(&long, Tracked::assume_new()).0, Err(FEE));
     let rpt = [&[0x18, 0x01, 0x02, 0x08][..], &[0x11; 8], &[0x22; 16]].concat();
-    assert_eq!(parse_frame(&rpt).0, Err(FEE));
+    assert_eq!(parse_frame(&rpt, Tracked::assume_new()).0, Err(FEE));
     // One token byte short.
-    assert_eq!(parse_frame(&b[..b.len() - 1]).0, Err(FEE));
+    assert_eq!(parse_frame(&b[..b.len() - 1], Tracked::assume_new()).0, Err(FEE));
 }
 
 #[test]
 fn stream_count_limit() {
     let at = [0x12, 0xd0, 0, 0, 0, 0, 0, 0, 0];
     let over = [0x12, 0xd0, 0, 0, 0, 0, 0, 0, 0x01];
-    assert_eq!(parse_frame(&at).0, Ok((Frame::MaxStreams { bidi: true, max: 1 << 60 }, 9)));
-    assert_eq!(parse_frame(&over).0, Err(FEE));
+    assert_eq!(parse_frame(&at, Tracked::assume_new()).0, Ok((Frame::MaxStreams { bidi: true, max: 1 << 60 }, 9)));
+    assert_eq!(parse_frame(&over, Tracked::assume_new()).0, Err(FEE));
     let (mut at, mut over) = (at, over);
     at[0] = 0x17;
     over[0] = 0x17;
-    assert_eq!(parse_frame(&at).0, Ok((Frame::StreamsBlocked { bidi: false, max: 1 << 60 }, 9)));
-    assert_eq!(parse_frame(&over).0, Err(FEE));
+    assert_eq!(parse_frame(&at, Tracked::assume_new()).0, Ok((Frame::StreamsBlocked { bidi: false, max: 1 << 60 }, 9)));
+    assert_eq!(parse_frame(&over, Tracked::assume_new()).0, Err(FEE));
 }
 
 #[test]
 fn server_receive_rules() {
-    assert_eq!(parse_frame(&[0x07, 0x01, 0xaa]).0, Err(PV));
-    assert_eq!(parse_frame(&[0x1e]).0, Err(PV));
+    assert_eq!(parse_frame(&[0x07, 0x01, 0xaa], Tracked::assume_new()).0, Err(PV));
+    assert_eq!(parse_frame(&[0x1e], Tracked::assume_new()).0, Err(PV));
 }
 
 #[test]
 fn close_frames() {
     let transport = Frame::ConnectionClose { app: false, error_code: 0x0a, frame_type: 6, reason: b"hi".to_vec() };
-    assert_eq!(parse_frame(&[0x1c, 0x0a, 0x06, 0x02, 0x68, 0x69]).0, Ok((transport, 6)));
+    assert_eq!(parse_frame(&[0x1c, 0x0a, 0x06, 0x02, 0x68, 0x69], Tracked::assume_new()).0, Ok((transport, 6)));
     let app = Frame::ConnectionClose { app: true, error_code: 1, frame_type: 0, reason: vec![] };
-    assert_eq!(parse_frame(&[0x1d, 0x01, 0x00]).0, Ok((app, 3)));
-    assert_eq!(parse_frame(&[0x1c, 0x00, 0x00, 0x05, 0x68]).0, Err(FEE));
+    assert_eq!(parse_frame(&[0x1d, 0x01, 0x00], Tracked::assume_new()).0, Ok((app, 3)));
+    assert_eq!(parse_frame(&[0x1c, 0x00, 0x00, 0x05, 0x68], Tracked::assume_new()).0, Err(FEE));
 }
 
 #[test]
 fn path_frames() {
     let b = [0x1a, 1, 2, 3, 4, 5, 6, 7, 8];
-    assert_eq!(parse_frame(&b).0, Ok((Frame::PathChallenge([1, 2, 3, 4, 5, 6, 7, 8]), 9)));
-    assert_eq!(parse_frame(&b[..8]).0, Err(FEE));
+    assert_eq!(parse_frame(&b, Tracked::assume_new()).0, Ok((Frame::PathChallenge([1, 2, 3, 4, 5, 6, 7, 8]), 9)));
+    assert_eq!(parse_frame(&b[..8], Tracked::assume_new()).0, Err(FEE));
     let mut r = b;
     r[0] = 0x1b;
-    assert_eq!(parse_frame(&r).0, Ok((Frame::PathResponse([1, 2, 3, 4, 5, 6, 7, 8]), 9)));
+    assert_eq!(parse_frame(&r, Tracked::assume_new()).0, Ok((Frame::PathResponse([1, 2, 3, 4, 5, 6, 7, 8]), 9)));
 }
 
 #[test]
 fn small_frames() {
-    assert_eq!(parse_frame(&[0x00, 0x01]).0, Ok((Frame::Padding, 1)));
-    assert_eq!(parse_frame(&[0x01]).0, Ok((Frame::Ping, 1)));
+    assert_eq!(parse_frame(&[0x00, 0x01], Tracked::assume_new()).0, Ok((Frame::Padding, 1)));
+    assert_eq!(parse_frame(&[0x01], Tracked::assume_new()).0, Ok((Frame::Ping, 1)));
     let rs = Frame::ResetStream { stream_id: 4, error_code: 7, final_size: 0x1234 };
-    assert_eq!(parse_frame(&[0x04, 0x04, 0x07, 0x52, 0x34]).0, Ok((rs, 5)));
-    assert_eq!(parse_frame(&[0x04, 0x04, 0x07]).0, Err(FEE));
-    assert_eq!(parse_frame(&[0x05, 0x04, 0x07]).0, Ok((Frame::StopSending { stream_id: 4, error_code: 7 }, 3)));
-    assert_eq!(parse_frame(&[0x10, 0x05]).0, Ok((Frame::MaxData(5), 2)));
-    assert_eq!(parse_frame(&[0x11, 0x04, 0x05]).0, Ok((Frame::MaxStreamData { stream_id: 4, max: 5 }, 3)));
-    assert_eq!(parse_frame(&[0x14, 0x05]).0, Ok((Frame::DataBlocked(5), 2)));
-    assert_eq!(parse_frame(&[0x15, 0x04, 0x05]).0, Ok((Frame::StreamDataBlocked { stream_id: 4, max: 5 }, 3)));
-    assert_eq!(parse_frame(&[0x19, 0x03]).0, Ok((Frame::RetireConnectionId(3), 2)));
-    assert_eq!(parse_frame(&[0x19]).0, Err(FEE));
+    assert_eq!(parse_frame(&[0x04, 0x04, 0x07, 0x52, 0x34], Tracked::assume_new()).0, Ok((rs, 5)));
+    assert_eq!(parse_frame(&[0x04, 0x04, 0x07], Tracked::assume_new()).0, Err(FEE));
+    assert_eq!(parse_frame(&[0x05, 0x04, 0x07], Tracked::assume_new()).0, Ok((Frame::StopSending { stream_id: 4, error_code: 7 }, 3)));
+    assert_eq!(parse_frame(&[0x10, 0x05], Tracked::assume_new()).0, Ok((Frame::MaxData(5), 2)));
+    assert_eq!(parse_frame(&[0x11, 0x04, 0x05], Tracked::assume_new()).0, Ok((Frame::MaxStreamData { stream_id: 4, max: 5 }, 3)));
+    assert_eq!(parse_frame(&[0x14, 0x05], Tracked::assume_new()).0, Ok((Frame::DataBlocked(5), 2)));
+    assert_eq!(parse_frame(&[0x15, 0x04, 0x05], Tracked::assume_new()).0, Ok((Frame::StreamDataBlocked { stream_id: 4, max: 5 }, 3)));
+    assert_eq!(parse_frame(&[0x19, 0x03], Tracked::assume_new()).0, Ok((Frame::RetireConnectionId(3), 2)));
+    assert_eq!(parse_frame(&[0x19], Tracked::assume_new()).0, Err(FEE));
     let ack = AckFrame { largest: 5, delay: 0, first_range: 2, ranges: vec![].into(), ecn: None };
-    assert_eq!(parse_frame(&[0x02, 0x05, 0x00, 0x00, 0x02]).0, Ok((Frame::Ack(ack), 5)));
-    assert_eq!(parse_frame(&[0x02, 0x02, 0x00, 0x00, 0x03]).0, Err(FEE));
+    assert_eq!(parse_frame(&[0x02, 0x05, 0x00, 0x00, 0x02], Tracked::assume_new()).0, Ok((Frame::Ack(ack), 5)));
+    assert_eq!(parse_frame(&[0x02, 0x02, 0x00, 0x00, 0x03], Tracked::assume_new()).0, Err(FEE));
 }
 
 #[test]
 fn non_minimal_body_varints() {
     // §16: body fields may use a longer varint than needed; only the type must be minimal.
-    assert_eq!(parse_frame(&[0x10, 0x40, 0x05]).0, Ok((Frame::MaxData(5), 3)));
+    assert_eq!(parse_frame(&[0x10, 0x40, 0x05], Tracked::assume_new()).0, Ok((Frame::MaxData(5), 3)));
     let b = [&[0x18, 0x41, 0x00, 0x40, 0x00, 0x01, 0xaa][..], &[0; 16]].concat();
     let want = Frame::NewConnectionId {
         seq: 256,
@@ -136,7 +137,7 @@ fn non_minimal_body_varints() {
         cid: vec![0xaa],
         reset_token: [0; 16],
     };
-    assert_eq!(parse_frame(&b).0, Ok((want, b.len())));
+    assert_eq!(parse_frame(&b, Tracked::assume_new()).0, Ok((want, b.len())));
 }
 
 #[test]
@@ -177,7 +178,7 @@ fn frame_roundtrip() {
         assert_eq!(bytes[0] as u64, frame_type_of(&f), "{f:?}");
         let n = bytes.len();
         bytes.push(0x01);
-        assert_eq!(parse_frame(&bytes).0, Ok((f, n)));
+        assert_eq!(parse_frame(&bytes, Tracked::assume_new()).0, Ok((f, n)));
     }
     let mut out = vec![];
     serialize_frame(&Frame::HandshakeDone, &mut out);

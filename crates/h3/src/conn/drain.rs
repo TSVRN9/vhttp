@@ -42,6 +42,7 @@ impl H3Conn {
             old(bud).n() >= c_h3_drain(ht(old(self).unis)),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             final(self).wf(),
             crate::api::h3_step_drain(old(self).spec_h3(), final(self).spec_h3()),
             old(bud).n() - final(bud).n() <= c_h3_drain(ht(old(self).reqs)) || old(bud).n() - final(bud).n() <= c_h3_drain(
@@ -82,6 +83,7 @@ impl H3Conn {
             old(bud).n() >= c_h3_drain(ht(c0.reqs)),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             final(self).wf(),
             crate::api::h3_step_drain(c0.spec_h3(), final(self).spec_h3()),
             old(bud).n() - final(bud).n() <= c_h3_drain(ht(c0.reqs)),
@@ -138,6 +140,7 @@ impl H3Conn {
             old(bud).n() >= c_h3_drain(ht(c0.unis)),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             final(self).wf(),
             crate::api::h3_step_drain(c0.spec_h3(), final(self).spec_h3()),
             old(bud).n() - final(bud).n() <= c_h3_drain(ht(c0.unis)),
@@ -192,6 +195,7 @@ impl H3Conn {
             old(bud).n() >= 1,
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             r == (self.rstate@.dom().len() == 0 && self.uset@.len() == 0),
             old(bud).n() - final(bud).n() <= 1,
     {
@@ -217,6 +221,7 @@ impl H3Conn {
             old(bud).n() >= 1,
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= 1,
     {
         proof {

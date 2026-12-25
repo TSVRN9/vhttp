@@ -290,10 +290,12 @@ pub fn find(b: &[u8], i: usize, e: usize, c: u8, Tracked(bu): Tracked<&mut Budge
             }),
             Some(j) => spec_find_octet(b@, i as int, e as int, c) == Some(j as int) && i <= j < e && old(bu).n() - final(bu).n() == j - i + 1,
         },
+        final(bu).asked() <= old(bu).asked(),
 {
     let mut k = i;
     while k < e
         invariant
+            bu.asked() <= old(bu).asked(),
             e <= b@.len(),
             i <= k || i > e,
             i <= k,
@@ -339,6 +341,7 @@ fn dec(b: &[u8], a: usize, e: usize, lo: usize, hi: usize, Tracked(bu): Tracked<
                 e as int,
             ),
         },
+        final(bu).asked() <= old(bu).asked(),
 {
     if e - a < lo || e - a > hi {
         return None;
@@ -347,6 +350,7 @@ fn dec(b: &[u8], a: usize, e: usize, lo: usize, hi: usize, Tracked(bu): Tracked<
     let mut k = a;
     while k < e
         invariant
+            bu.asked() <= old(bu).asked(),
             a <= k <= e <= b@.len(),
             bu.n() == old(bu).n() - (k - a),
             old(bu).n() >= e - a,
@@ -384,6 +388,7 @@ pub fn oct(b: &[u8], a: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (
             None => spec_oct(b@, a as int, e as int) is None,
             Some(v) => spec_oct(b@, a as int, e as int) == Some(v as int),
         },
+        final(bu).asked() <= old(bu).asked(),
 {
     let d = dec(b, a, e, 1, 3, Tracked(bu));
     match d {
@@ -444,10 +449,12 @@ fn dc(b: &[u8], i: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Op
             None => spec_dc(b@, i as int, e as int) is None,
             Some(d) => spec_dc(b@, i as int, e as int) == Some(d as int) && i <= d && d + 2 <= e,
         },
+        final(bu).asked() <= old(bu).asked(),
 {
     let mut k = i;
     while k < e && e - k >= 2
         invariant
+            bu.asked() <= old(bu).asked(),
             e <= b@.len(),
             i <= k || i > e,
             i <= k,
@@ -478,6 +485,7 @@ fn group(b: &[u8], a: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r:
             None => spec_group(b@, a as int, e as int) is None,
             Some(v) => spec_group(b@, a as int, e as int) == Some(v as int),
         },
+        final(bu).asked() <= old(bu).asked(),
 {
     if e - a < 1 || e - a > 4 {
         return None;
@@ -486,6 +494,7 @@ fn group(b: &[u8], a: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r:
     let mut k = a;
     while k < e
         invariant
+            bu.asked() <= old(bu).asked(),
             a <= k <= e <= b@.len(),
             bu.n() == old(bu).n() - (k - a),
             old(bu).n() >= e - a,
@@ -538,6 +547,7 @@ pub fn v4(s: &[u8], a: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r
             None => spec_v4(s@, a as int, e as int) is None,
             Some(q) => spec_v4(s@, a as int, e as int) == Some(q@),
         },
+        final(bu).asked() <= old(bu).asked(),
 {
     let Some(p1) = find(s, a, e, 46, Tracked(bu)) else { return None };
     let Some(p2) = find(s, p1 + 1, e, 46, Tracked(bu)) else { return None };
@@ -565,6 +575,7 @@ fn groups(b: &[u8], s: usize, e: usize, tail: bool, Tracked(bu): Tracked<&mut Bu
             None => spec_glist(b@, s as int, e as int, tail) is None,
             Some((g, n)) => n <= 8 && spec_glist(b@, s as int, e as int, tail) == Some(gseq(g, n as int)),
         },
+        final(bu).asked() <= old(bu).asked(),
 {
     let mut g: [u16; 8] = [0; 8];
     proof {
@@ -577,6 +588,7 @@ fn groups(b: &[u8], s: usize, e: usize, tail: bool, Tracked(bu): Tracked<&mut Bu
     let mut i: usize = s;
     loop
         invariant
+            bu.asked() <= old(bu).asked(),
             s <= i <= e <= b@.len(),
             0 <= old(bu).n() - bu.n() <= 2 * (i - s),
             old(bu).n() >= 4 * (e - s) + 2,
@@ -629,6 +641,7 @@ pub fn v6(b: &[u8], a: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r
             None => spec_v6(b@, a as int, e as int) is None,
             Some(g) => spec_v6(b@, a as int, e as int) == Some(gseq(g, 8int)),
         },
+        final(bu).asked() <= old(bu).asked(),
 {
     let Some(d) = dc(b, a, e, Tracked(bu)) else {
         let Some((g, n)) = groups(b, a, e, true, Tracked(bu)) else { return None };
@@ -649,6 +662,7 @@ pub fn v6(b: &[u8], a: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r
     let mut k: usize = 0;
     while k < 8
         invariant
+            bu.asked() <= old(bu).asked(),
             k <= 8,
             bu.n() == b0 - k,
             b0 >= 8,

@@ -2,6 +2,8 @@
 //! `receive_kp` and `refeed_kp` are h3s_rx.rs's `receive` and `refeed` with the datagram opened by
 //! `protect_kp::open_datagram_kp_b`; the connection's half (`receive_rx`, `refeed_rx`) is shared.
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 
 use crate::aead::{KeyPair, PacketKeys};
@@ -60,6 +62,7 @@ fn open_gen_kp<C: ConnKpApi>(
         // five conn reads, and the datagram's opening (AEAD-COST)
         old(b).n() >= 5 * x_conn(0) + x_open_datagram(d@.len()),
     ensures
+        sized() ==> final(b).asked() <= old(b).asked() + m_open(d@.len()),
         opt_kp_wf(*final(kp)),
         (rx@, opt_kp_view(*final(kp)), *final(f) as nat) == rx_of_kp(
             conn.view(),
@@ -106,6 +109,7 @@ pub(crate) fn open_accept(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tra
         d@.len() <= crate::aead::MAX_UDP_PAYLOAD,
         old(b).n() >= x_open_work(d@.len()),
     ensures
+        sized() ==> final(b).asked() <= old(b).asked() + m_open(d@.len()),
         r.0@ == rfc_open_datagram(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]),
         r.1 as nat == accept_failed(d@, keys.deep_view()),
         forall|i: int| 0 <= i < r.0.packets.len() ==> plain_wf(#[trigger] r.0.packets@[i]@),
@@ -163,6 +167,7 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         let rx = open_gen_kp(&self.conn, d, &lend_keys(keys), kp, f, nn, now, Tracked(b));
         proof {
+            lemma_load_le(plains_load(rx@.packets), d@.len());
             lemma_rx_fits(c0, rx@.packets, d@.len() as nat);
         }
         self.receive_rx(rx, d, path, now, rand, Tracked(b));
@@ -215,6 +220,7 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
         let k1 = one_rtt_only(keys);
         let rx = open_gen_kp(&self.conn, d, &k1, kp, f, nn, now, Tracked(b));
         proof {
+            lemma_load_le(plains_load(rx@.packets), d@.len());
             lemma_rx_fits(c0, rx@.packets, d@.len() as nat);
         }
         self.refeed_rx(rx, first.as_slice(), path, now, rand, Tracked(b));

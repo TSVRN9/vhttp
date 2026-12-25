@@ -41,6 +41,9 @@ use tls::flight::{SpecTlsEvent, TlsEvent};
 use tls::server::{spec_reader, spec_secrets_level};
 #[cfg(verus_keep_ghost)]
 use crate::glue::level_rank;
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use crate::api_spec::mem_ask::*;
 
 verus! {
 
@@ -143,6 +146,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         ensures
             r == v_tls_unconsumed(self.view(), l, k),
             old(b).n() - final(b).n() <= k_h3s(),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             self.s.lemma_wf();
@@ -236,6 +240,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).view().h3s.conn.v_phase_spec() is Closing,
             final(self).view().h3s.conn.v_close_spec() == Some((false, code, Seq::<u8>::empty())),
             old(b).n() - final(b).n() <= k_bytes(0) + (if done { k_bytes(2) } else { 0 }),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0) + (if done { m_h3s_complete() } else { 0 }),
     {
         hide(qsg_calls_ok);
         let ghost v0 = self.view();
@@ -334,6 +339,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 ==> !ok,
             old(b).n() - final(b).n() <= 2 * k_h3s() + k_bytes(0) + (if v_spec_key_events(tls_events(ev@)).1 { k_bytes(2) } else { 0 }),
             ok ==> old(b).n() - final(b).n() <= 2 * k_h3s() + k_bytes(0),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0) + (if v_spec_key_events(tls_events(ev@)).1 { m_h3s_complete() } else { 0 }),
+            ok && sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
     {
         let ghost v0 = self.view();
         let (to_hs, done) = key_events(ev);

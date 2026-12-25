@@ -28,6 +28,10 @@ use crypto::hmac::*;
 use crypto::p256::*;
 #[allow(unused_imports)]
 use crypto::sha256::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::sized;
+#[allow(unused_imports)]
+use crate::ask::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use byteq::wipe::*;
@@ -392,6 +396,7 @@ pub(crate) fn snap_b(h: &Sha256Stream, Tracked(b): Tracked<&mut Budget>) -> (r: 
     ensures
         r@ == spec_sha256(h@),
         old(b).n() - final(b).n() <= c_snap(),
+        final(b).asked() <= old(b).asked(),
 {
     h.snapshot_b(Tracked(b))
 }
@@ -608,6 +613,7 @@ fn c_vec_b(out: &mut CapVec<u8>, ceiling: usize, c: &[u8], Tracked(b): Tracked<&
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_vec_bytes(ceiling as nat, c@),
         old(b).n() - final(b).n() <= c@.len(),
+        final(b).asked() <= old(b).asked(),
 {
     c_len(out, ceiling, c.len());
     let _ = out.push_slice_b(c, Tracked(b));
@@ -626,6 +632,7 @@ pub fn ser_server_hello_b(random: &[u8], pk: &[u8], Tracked(b): Tracked<&mut Bud
         r@ == spec_server_hello_bytes(random@, seq![], SECP256R1, pk@),
         r.cap() == SH_LEN,
         old(b).n() - final(b).n() <= 3 * SH_LEN,
+        final(b).asked() <= old(b).asked() + SH_LEN,
 {
     proof {
         lemma_sh_bytes_len(random@, pk@);
@@ -688,6 +695,7 @@ pub fn ser_hrr_b(Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
         r@ == spec_hello_retry_request_bytes(seq![], SECP256R1),
         r.cap() == HRR_LEN,
         old(b).n() - final(b).n() <= 3 * HRR_LEN,
+        final(b).asked() <= old(b).asked() + HRR_LEN,
 {
     proof {
         lemma_hrr_bytes_len();
@@ -733,9 +741,11 @@ pub fn ser_ee_b(tp: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
         r@ == spec_encrypted_extensions_bytes(tp@),
         r.cap() == 19 + tp@.len(),
         old(b).n() - final(b).n() <= 2 * tp@.len() + 64,
+        final(b).asked() <= old(b).asked() + 19 + tp@.len(),
 {
     proof {
         lemma_ee_bytes_len(tp@);
+        crate::ask::lemma_octets((19 + tp@.len()) as nat);
     }
     let n = 19 + tp.len();
     let mut out: CapVec<u8> = CapVec::with_slots_b(n, Tracked(b));
@@ -763,9 +773,11 @@ pub fn ser_cv_b(scheme: u16, sig: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r
         r@ == spec_certificate_verify_bytes(scheme, sig@),
         r.cap() == 8 + sig@.len(),
         old(b).n() - final(b).n() <= 2 * sig@.len() + 32,
+        final(b).asked() <= old(b).asked() + 8 + sig@.len(),
 {
     proof {
         lemma_cv_bytes_len(scheme, sig@);
+        crate::ask::lemma_octets((8 + sig@.len()) as nat);
     }
     let n = 8 + sig.len();
     let mut out: CapVec<u8> = CapVec::with_slots_b(n, Tracked(b));
@@ -793,6 +805,7 @@ pub fn ser_36_b(ty: u8, v: &[u8; 32], Tracked(b): Tracked<&mut Budget>) -> (r: C
         r@ == seq![ty, 0u8, 0u8, 32u8] + v@,
         r.cap() == 36,
         old(b).n() - final(b).n() <= 80,
+        final(b).asked() <= old(b).asked() + 36,
 {
     let mut out: CapVec<u8> = CapVec::with_slots_b(36, Tracked(b));
     tick(Tracked(b), 4);
@@ -828,6 +841,7 @@ fn kx_b(random: &[u8; 32], d: &mut [u8; 32], z: &mut [u8; 32], peer: &[u8], Ghos
             },
         },
         old(b).n() - final(b).n() + 32 <= x_kx(),
+        final(b).asked() <= old(b).asked() + SH_LEN,
 {
     tick(Tracked(b), K_P256);
     let (pk, Ghost(w1)) = p256_public_key(d.as_slice());
@@ -904,6 +918,7 @@ fn flight_kx_b(
             }
         }),
         old(b).n() - final(b).n() <= x_kx(),
+        final(b).asked() <= old(b).asked() + SH_LEN,
 {
     proof {
         rand.lemma_parts();
@@ -989,6 +1004,7 @@ fn flight_mid_b(
             &&& t2.len() <= 0x2_0000 + SH_LEN + 1043 + MAX_CERT_CHAIN + 8
         }),
         old(b).n() - final(b).n() <= x_mid(),
+        final(b).asked() <= old(b).asked() + m_mid(),
 {
     hide(spec_sha256);
     hide(spec_hkdf_expand_label);
@@ -1004,6 +1020,9 @@ fn flight_mid_b(
     let th1 = snap_b(hash, Tracked(b));
     tick(Tracked(b), 6 * K_KDF);
     let hs = handshake_secrets(z, &th1);
+    proof {
+        Budget::ask(b, A_HS_SECRETS as nat);
+    }
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
     //# In all handshakes, the server MUST send the EncryptedExtensions
     //# message immediately after the ServerHello message.
@@ -1070,6 +1089,7 @@ fn flight_tail_b(
             &&& data@ == ee@ + cert@ + spec_certificate_verify_bytes(scheme, sig@) + spec_finished_bytes(sfin@)
         }),
         old(b).n() - final(b).n() <= x_tail(),
+        final(b).asked() <= old(b).asked() + m_tail(),
 {
     hide(spec_sha256);
     hide(spec_hkdf_expand_label);
@@ -1087,6 +1107,9 @@ fn flight_tail_b(
     let th3 = snap_b(hash, Tracked(b));
     tick(Tracked(b), 3 * K_KDF);
     let sfin = verify_data(&hs.server, &th3);
+    proof {
+        Budget::ask(b, A_VERIFY as nat);
+    }
     let fin = ser_36_b(HT_FINISHED, &sfin, Tracked(b));
     proof {
         reveal(spec_finished_bytes);
@@ -1096,9 +1119,18 @@ fn flight_tail_b(
     let th4 = snap_b(hash, Tracked(b));
     tick(Tracked(b), 7 * K_KDF);
     let mut master = master_secret(&hs.hs);
+    proof {
+        Budget::ask(b, A_MASTER as nat);
+    }
     let ghost master_v = master@;
     let (c_ap, s_ap) = app_secrets(&master, &th4);
+    proof {
+        Budget::ask(b, A_APP as nat);
+    }
     let cfin = verify_data(&hs.client, &th4);
+    proof {
+        Budget::ask(b, A_VERIFY as nat);
+    }
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
     //# When sent, this message MUST appear immediately after
     //# the Certificate message and immediately prior to the Finished
@@ -1119,8 +1151,12 @@ fn concat4_b(a: &[u8], c: &[u8], d: &[u8], e: &[u8], Tracked(b): Tracked<&mut Bu
         r.wf(),
         r@ == a@ + c@ + d@ + e@,
         old(b).n() - final(b).n() <= 2 * (a@.len() + c@.len() + d@.len() + e@.len()) + 1,
+        final(b).asked() <= old(b).asked() + a@.len() + c@.len() + d@.len() + e@.len(),
 {
     let n = a.len() + c.len() + d.len() + e.len();
+    proof {
+        crate::ask::lemma_octets(n as nat);
+    }
     let mut out: CapVec<u8> = CapVec::with_slots_b(n, Tracked(b));
     let _ = out.push_slice_b(a, Tracked(b));
     let _ = out.push_slice_b(c, Tracked(b));
@@ -1143,6 +1179,7 @@ fn flight_sig_b(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &TlsRand
             None => spec_cv_signature(cfg@[chain as int].key, th2@, rand@.subrange(64, 96)) is None,
         },
         old(b).n() - final(b).n() <= K_SIGN,
+        final(b).asked() <= old(b).asked() + A_SIGN,
 {
     hide(spec_cv_signature);
     let salt = rand.salt;
@@ -1155,6 +1192,7 @@ fn flight_sig_b(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &TlsRand
     // the signing key's failure becomes internal_error at the caller (flight_rest_b, allowed_flight_err)
     let (sg, Ghost(w)) = sign_cv(cfg.key_at(chain), th2, &salt);
     proof {
+        Budget::ask(b, A_SIGN as nat);
         assert(c_sign_pk() <= K_SIGN) by (compute);
         assert(w <= K_SIGN);
     }
@@ -1201,11 +1239,15 @@ fn flight_events_b(
             SpecTlsEvent::Secrets { level: Level::OneRtt, client: old(c_ap)@, server: old(s_ap)@ },
         ],
         old(b).n() - final(b).n() <= x_ev(),
+        sized() ==> final(b).asked() <= old(b).asked() + m_ev(),
 {
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4
     //# Protocol messages MUST be sent in the order defined in Section 4.4.1
     //# and shown in the diagrams in Section 2.
     // by construction: SH, then EE, Certificate, CertificateVerify, Finished, in spec_flight's order (theorem_flight_order)
+    proof {
+        crate::ask::lemma_octets(peer_tp@.len() as nat);
+    }
     let mut tpv: CapVec<u8> = CapVec::with_slots_b(peer_tp.len(), Tracked(b));
     let _ = tpv.push_slice_b(peer_tp, Tracked(b));
     let tpv = tpv.into_vec();
@@ -1213,14 +1255,25 @@ fn flight_events_b(
     tick(Tracked(b), 5);
     let e0 = TlsEvent::PeerParams(tpv);
     let e1 = TlsEvent::Send { level: Level::Initial, data: sh.into_vec() };
-    let e2 = TlsEvent::Secrets { level: Level::Handshake, keys: Box::new(Traffic { client: hs.client, server: hs.server }) };
+    let k2 = Box::new(Traffic { client: hs.client, server: hs.server });
+    proof {
+        Budget::ask(b, vstd::layout::size_of::<Traffic>());
+    }
+    let e2 = TlsEvent::Secrets { level: Level::Handshake, keys: k2 };
     let e3 = TlsEvent::Send { level: Level::Handshake, data: data.into_vec() };
     //= https://www.rfc-editor.org/rfc/rfc8446#section-2
     //# Application Data MUST NOT be sent prior to sending the Finished
     //# message, except as specified in Section 2.3.
     // The 1-RTT secrets are the last event, after the Finished; QUIC sends no 1-RTT packet before the
     // whole flight went out (quic conn/half_rtt.rs).
-    let e4 = TlsEvent::Secrets { level: Level::OneRtt, keys: Box::new(Traffic { client: *c_ap, server: *s_ap }) };
+    let k4 = Box::new(Traffic { client: *c_ap, server: *s_ap });
+    proof {
+        Budget::ask(b, vstd::layout::size_of::<Traffic>());
+        if sized() {
+            lemma_event_sizes();
+        }
+    }
+    let e4 = TlsEvent::Secrets { level: Level::OneRtt, keys: k4 };
     wipe32(c_ap);
     wipe32(s_ap);
     let ghost (s0, s1, s2, s3, s4) = (e0.deep_view(), e1.deep_view(), e2.deep_view(), e3.deep_view(), e4.deep_view());
@@ -1333,6 +1386,7 @@ fn flight_rest_b(
                 + f.events,
         },
         old(b).n() - final(b).n() <= x_flight() - x_kx(),
+        sized() ==> final(b).asked() <= old(b).asked() + m_flight() - SH_LEN,
 {
     hide(spec_sha256);
     hide(spec_hkdf_expand_label);
@@ -1407,6 +1461,7 @@ fn flight_signed_b(
                 + f.events,
         },
         old(b).n() - final(b).n() <= x_flight() - x_kx() - x_mid(),
+        sized() ==> final(b).asked() <= old(b).asked() + m_flight() - SH_LEN - m_mid(),
 {
     hide(spec_sha256);
     hide(spec_hkdf_expand_label);
@@ -1474,6 +1529,7 @@ pub fn build_flight_s_b(
                 + f.events,
         },
         old(b).n() - final(b).n() <= x_flight(),
+        sized() ==> final(b).asked() <= old(b).asked() + m_flight(),
 {
     let mut z = [0u8; 32];
     assert(z@ =~= zeroed(32));
@@ -1521,6 +1577,7 @@ fn flight_z_b(
                 + f.events,
         },
         old(b).n() - final(b).n() <= x_flight(),
+        sized() ==> final(b).asked() <= old(b).asked() + m_flight(),
 {
     proof {
         lemma_flight_kx_err(cfg@, local_tp@, hash@, ch, chain as nat, scheme, share as nat, rand@);
@@ -1594,6 +1651,7 @@ fn flight_end_b(
             },
         ),
         old(b).n() - final(b).n() <= x_tail(),
+        final(b).asked() <= old(b).asked() + m_tail(),
 {
     hide(spec_server_hello_bytes);
     hide(spec_sha256);
