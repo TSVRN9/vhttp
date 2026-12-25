@@ -7,9 +7,9 @@
 //!   `Server::part` may run (`Src::Aside`): they only let the ring grow, and record sends and the stop.
 //! - `backlog_served`, over the whole run (`turn` ensures it, and the next one): a connection at place `i` of the
 //!   backlog ring gets to its head and is pumped there within `2 * i + 2` turns that did their work, whatever the other
-//!   connections do, unless one of those turns found no fresh connection IDs (`starved`).
+//!   connections do. A turn that found no fresh connection IDs (`starved`) did no work.
 //! - `socket_asked`: of any two turns that did their work, one takes a datagram or asks the socket and gets
-//!   none.
+//!   none; and so of any two turns, unless the first was a backlog step put off for its draw on the backlog's own turn.
 //! - `timers_looked`: of any `MAX_CONNS` turns in a row, one looks at a given slot's timer, and serves it if it is due.
 //! - `sleep_ok`, of every turn: it waits for a datagram only with an empty backlog, no request owed an answer and no timer due, and for no longer than
 //!   to the earliest timer.
@@ -29,6 +29,8 @@ use crate::dropped::{ended_dropped, ended_ok, half_left, left_kept, none_new, pu
 use crate::compose::{
     all_sent, dispatch_hist, explained, has_work, is_work, lemma_ran_aside, lemma_ran_trans, ran, served_at, slot_tail, stretch, works_as,
 };
+#[cfg(verus_keep_ghost)]
+use crate::story::clocked_first;
 #[cfg(verus_keep_ghost)]
 use crate::wake::{timer_served, timers_armed, woke_ok};
 #[cfg(verus_keep_ghost)]
@@ -85,6 +87,8 @@ pub ghost struct Turn {
     pub ask: Option<Ask>,
     /// The work was put off: its random pool gave no fresh connection IDs (`theorem::starved`).
     pub starved: bool,
+    /// The due timer was put off for the same reason: the slot looked at first is looked at again by the next turn.
+    pub late: bool,
 }
 
 impl Turn {
@@ -323,6 +327,7 @@ pub open spec fn turn_tied(v0: SpecServer, v1: SpecServer, t: Turn) -> bool {
         first_of(bytes),
         second_of(bytes),
     ))
+    &&& t.late ==> v1.hist.len() > n + 1 && (v1.hist[n + 1] matches Ev::Rand { bytes } && starved(first_of(bytes), v0.route, None))
     &&& t.src is Datagram <==> exists|i: int| n <= i < v1.hist.len() && #[trigger] v1.hist[i] is Recv
 }
 
@@ -332,6 +337,7 @@ pub open spec fn unit_tied(v2: SpecServer, now: u64, pool: Seq<u8>, t: Turn, tou
     &&& t.pumped matches Some(c) ==> pump_less(v2, v3, c) && (touched matches Some(x) ==> x == c) && exists|rnd: SpecRand, vs: Seq<SpecServer>|
         #[trigger] head_pumped(v2, now, rnd, c, vs[0]) && slot_tail(c, vs) && vs.last() == v3
     &&& t.starved ==> starved(pool, v2.route, None)
+    &&& !t.late
     &&& !(t.src is Datagram) ==> v3.hist == v2.hist
     &&& t.src is Datagram ==> exists|e: Ev| e is Recv && #[trigger] dispatch_hist(v2.hist, e, v3.hist)
 }
@@ -476,6 +482,7 @@ pub proof fn lemma_turn_tied(
         } else {
             work_tied(vt, v4, now, q, t, timer_due(v2, now))
         },
+        t.late ==> starved(p, v2.route, None),
         half_left(v2, vt),
     ensures
         turn_tied(v0, v4, t),
@@ -534,10 +541,11 @@ pub proof fn lemma_turn_tied(
     }
 }
 
-/// Whose turn it is after a unit `src`: a backlog step hands over to the datagrams, a datagram to the backlog.
-pub open spec fn next_after(src: Src, an: bool) -> bool {
-    match src {
-        Src::Backlog => true,
+/// Whose turn it is after the work of `t`: a backlog step hands over to the datagrams, a datagram to the backlog. A backlog step
+/// that was put off hands over nothing: a bad draw costs no slot its place.
+pub open spec fn next_after(t: Turn, an: bool) -> bool {
+    match t.src {
+        Src::Backlog => if t.starved { an } else { true },
         Src::Datagram => false,
         _ => an,
     }
@@ -559,7 +567,7 @@ pub open spec fn work_fair(an: bool, t: Turn, zn: bool) -> bool {
     &&& t.pumped matches Some(c) ==> a.len() > 0 && c == a[0] && ring_popped(a, t.mid, c)
     // and no other unit takes a connection out of the ring
     &&& t.pumped is None ==> ring_grew(a, t.mid)
-    &&& zn == next_after(t.src, an)
+    &&& zn == next_after(t, an)
 }
 
 /// One turn's schedule: ring `a` and `an` (it is the datagrams' turn) before, `z` and `zn` after; `due`: a timer was due. A due
@@ -589,6 +597,7 @@ pub open spec fn turn_of_unit(src: Src, ran: bool, c: ConnId, fore: Seq<ConnId>,
         mid,
         ask,
         starved: src is Backlog && !ran,
+        late: false,
     }
 }
 
@@ -616,7 +625,7 @@ pub proof fn lemma_unit_fair(
         an || a.len() == 0 ==> held || nothing_came(ask),
         !(src is Backlog) ==> ring_grew(a, b),
     ensures
-        work_fair(an, turn_of_unit(src, ran, c, a, b, ask), next_after(src, an)),
+        work_fair(an, turn_of_unit(src, ran, c, a, b, ask), next_after(turn_of_unit(src, ran, c, a, b, ask), an)),
 {
     reveal(work_fair);
     reveal(ring_grew);
@@ -656,10 +665,17 @@ pub proof fn lemma_halves_fair(a: Seq<ConnId>, an: bool, due: bool, t: Turn, z: 
 /// and nothing is received.
 #[verifier::opaque]
 pub open spec fn aside_ok(v0: SpecServer, an: bool, t: Turn, v1: SpecServer, zn: bool) -> bool {
-    &&& t.src is Aside && t.pumped is None && !t.starved && t.ask is None
+    &&& t.src is Aside && t.pumped is None && !t.starved && !t.late && t.ask is None
     &&& ring_grew(v0.backlog, t.mid) && ring_grew(t.mid, v1.backlog)
     &&& zn == an
     &&& aside_events(v0.hist, v1.hist, v0.last_now, v1.last_now)
+    // one that reads no clock runs no connection
+    &&& !clocked(v0, v1) ==> v1.timers == v0.timers
+}
+
+/// The step from `v0` to `v1` began with a clock read.
+pub open spec fn clocked(v0: SpecServer, v1: SpecServer) -> bool {
+    v1.hist.len() > v0.hist.len() && v1.hist[v0.hist.len() as int] is Clock
 }
 
 /// One step of the run, from `v0` to `v1`: a turn, at the clock it read, with its schedule, what its labels mean and its
@@ -702,38 +718,45 @@ pub open spec fn run_part(r: Run, m: int, n: int) -> Run {
     Run { views: r.views.subrange(m, n + 1), nexts: r.nexts.subrange(m, n + 1), ts: r.ts.subrange(m, n) }
 }
 
-/// No unit of `ts` was put off for want of connection IDs.
-pub open spec fn none_starved(ts: Seq<Turn>) -> bool {
-    forall|k: int| 0 <= k < ts.len() ==> !(#[trigger] ts[k]).starved
-}
-
 /// E6 over the run, the backlog: from any turn `m` on, a connection at place `i` of the ring gets to its head and is
 /// pumped there before `2 * i + 2` turns that did their work have passed. Being served by a datagram or a timer does not
 /// count: neither takes a connection out of the ring.
 #[verifier::opaque]
 pub open spec fn backlog_served(r: Run) -> bool {
     forall|m: int, n: int, d: ConnId, i: int|
-        0 <= m <= n <= r.ts.len() && #[trigger] waits(r.views[m].backlog, d, i) && none_starved(r.ts.subrange(m, n)) && #[trigger] worked(
+        0 <= m <= n <= r.ts.len() && #[trigger] waits(r.views[m].backlog, d, i) && #[trigger] worked(
             r.ts.subrange(m, n),
         ) >= 2 * i + 2 ==> exists|k: int| m <= k < n && (#[trigger] r.ts[k]).pumped == Some(d)
 }
 
+/// The last of `ts` had its work put off.
+pub open spec fn last_starved(ts: Seq<Turn>) -> nat {
+    if ts.len() > 0 && ts.last().starved {
+        1
+    } else {
+        0
+    }
+}
+
 /// E6 over the run, the datagrams: of any two turns that did their work, one takes a datagram or asks the socket and gets none.
+/// The second may have had its work put off, and one alone does it on the datagrams' turn. Only a backlog step put off on the backlog's
+/// turn promises nothing of the next: that turn is the backlog's again.
 #[verifier::opaque]
 pub open spec fn socket_asked(r: Run) -> bool {
     forall|m: int, n: int|
-        0 <= m <= n <= r.ts.len() && #[trigger] worked(r.ts.subrange(m, n)) >= 2 ==> exists|k: int|
+        0 <= m <= n <= r.ts.len() && #[trigger] worked(r.ts.subrange(m, n)) + last_starved(r.ts.subrange(m, n)) >= (if r.nexts[m] { 1nat } else { 2nat }) ==> exists|k: int|
             m <= k < n && ((#[trigger] r.ts[k]).src is Datagram || r.ts[k].found_none())
 }
 
-/// The turns among `ts` that did their work: all but those whose draw's two pools clash (`turn_tied`; an aside is no turn).
+/// The turns among `ts` that did their work: all but those whose draw's two pools clash and those whose work was put off, each for
+/// its draw (`turn_tied`; an aside is no turn).
 pub open spec fn worked(ts: Seq<Turn>) -> nat
     decreases ts.len(),
 {
     if ts.len() == 0 {
         0
     } else {
-        worked(ts.drop_first()) + if ts[0].src is Timer || ts[0].src is Aside {
+        worked(ts.drop_first()) + if ts[0].src is Timer || ts[0].src is Aside || ts[0].starved {
             0nat
         } else {
             1nat
@@ -756,7 +779,7 @@ pub open spec fn wait_left(i: int, next: bool) -> int {
 }
 
 /// One step that does not pump `d`: it still waits, and for less after a turn that did its work. A turn whose work was put off
-/// costs two: itself, and the datagrams' turn it is followed by.
+/// costs nothing.
 pub proof fn lemma_turn_waits(v0: SpecServer, an: bool, t: Turn, v1: SpecServer, zn: bool, d: ConnId, i: int) -> (j: int)
     requires
         step_fair(v0, an, t, v1, zn),
@@ -764,7 +787,7 @@ pub proof fn lemma_turn_waits(v0: SpecServer, an: bool, t: Turn, v1: SpecServer,
         t.pumped != Some(d),
     ensures
         waits(v1.backlog, d, j),
-        wait_left(j, zn) + worked(seq![t]) <= wait_left(i, an) + if t.starved { 2int } else { 0 },
+        wait_left(j, zn) + worked(seq![t]) <= wait_left(i, an),
 {
     reveal(step_fair);
     reveal(aside_ok);
@@ -795,7 +818,6 @@ proof fn lemma_backlog_served(r: Run, d: ConnId, i: int)
     requires
         run_fair(r),
         waits(r.views[0].backlog, d, i),
-        forall|k: int| 0 <= k < r.ts.len() ==> !(#[trigger] r.ts[k]).starved,
         worked(r.ts) >= wait_left(i, r.nexts[0]),
     ensures
         exists|k: int| 0 <= k < r.ts.len() && (#[trigger] r.ts[k]).pumped == Some(d),
@@ -810,9 +832,6 @@ proof fn lemma_backlog_served(r: Run, d: ConnId, i: int)
         assert(us =~= r.ts.drop_first());
         lemma_part(r, 1, r.ts.len() as int);
         reveal_with_fuel(worked, 2);
-        assert forall|k: int| 0 <= k < us.len() implies !(#[trigger] us[k]).starved by {
-            assert(us[k] == r.ts[k + 1]);
-        }
         lemma_backlog_served(q, d, j);
         let k = choose|k: int| 0 <= k < us.len() && (#[trigger] us[k]).pumped == Some(d);
         assert(r.ts[k + 1].pumped == Some(d));
@@ -822,7 +841,7 @@ proof fn lemma_backlog_served(r: Run, d: ConnId, i: int)
 proof fn lemma_socket_asked(r: Run)
     requires
         run_fair(r),
-        worked(r.ts) >= if r.nexts[0] { 1nat } else { 2nat },
+        worked(r.ts) + last_starved(r.ts) >= if r.nexts[0] { 1nat } else { 2nat },
     ensures
         exists|k: int| 0 <= k < r.ts.len() && ((#[trigger] r.ts[k]).src is Datagram || r.ts[k].found_none()),
     decreases r.ts.len(),
@@ -838,7 +857,11 @@ proof fn lemma_socket_asked(r: Run)
         let us = q.ts;
         assert(us =~= r.ts.drop_first());
         lemma_part(r, 1, r.ts.len() as int);
-        assert(worked(us) > 0);
+        if us.len() == 0 {
+            assert(worked(us) == 0);
+            assert(r.ts.last() == r.ts[0]);
+        }
+        assert(us.last() == r.ts.last());
         lemma_socket_asked(q);
         let k = choose|k: int| 0 <= k < us.len() && ((#[trigger] us[k]).src is Datagram || us[k].found_none());
         assert(r.ts[k + 1].src is Datagram || r.ts[k + 1].found_none());
@@ -879,7 +902,8 @@ pub open spec fn run_at(r: Run, v: SpecServer, next: bool) -> bool {
     run_fair(r) && slots_looked(r) && just_booted(r.views[0]) && r.views.last() == v && r.nexts.last() == next
 }
 
-/// The turns among `ts` (an aside is none).
+/// The turns among `ts` that looked at their slot's timer: an aside is no turn, and one whose timer was put off for its draw
+/// (`Turn::late`) leaves the slot to the next.
 #[verifier::opaque]
 pub open spec fn turn_count(ts: Seq<Turn>) -> nat
     decreases ts.len(),
@@ -887,7 +911,7 @@ pub open spec fn turn_count(ts: Seq<Turn>) -> nat
     if ts.len() == 0 {
         0
     } else {
-        turn_count(ts.drop_last()) + if ts.last().src is Aside {
+        turn_count(ts.drop_last()) + if ts.last().src is Aside || ts.last().late {
             0nat
         } else {
             1nat
@@ -901,19 +925,18 @@ pub open spec fn slot_at(ts: Seq<Turn>) -> ConnId {
 }
 
 /// What the turn from `v0` to `v1` did for slot `c`'s timer, having looked at it: it was not due at the turn's clock, or it was
-/// served and is due no more. But for the clock's last value, and a draw with no fresh connection IDs (as `wake::woke_ok`).
+/// served and is due no more. But for the clock's last value.
 pub open spec fn slot_looked(v0: SpecServer, v1: SpecServer, c: ConnId) -> bool {
-    let n = v0.hist.len() as int;
     ||| !slot_due(v0, c, v1.last_now)
     ||| timer_served(v0, v1, c)
     ||| v1.last_now == u64::MAX
-    ||| v1.hist.len() > n + 1 && (v1.hist[n + 1] matches Ev::Rand { bytes } && starved(bytes, v0.route, None))
 }
 
-/// Every turn of the run looked at the slot whose turn it was.
+/// Every turn of the run looked at the slot whose turn it was, but for one whose draw had no fresh connection IDs: the next turn
+/// looks at that slot.
 #[verifier::opaque]
 pub open spec fn slots_looked(r: Run) -> bool {
-    forall|k: int| 0 <= k < r.ts.len() ==> !((#[trigger] r.ts[k]).src is Aside) ==> slot_looked(
+    forall|k: int| 0 <= k < r.ts.len() ==> !((#[trigger] r.ts[k]).src is Aside) && !r.ts[k].late ==> slot_looked(
         r.views[k],
         r.views[k + 1],
         slot_at(r.ts.take(k)),
@@ -922,11 +945,11 @@ pub open spec fn slots_looked(r: Run) -> bool {
 
 /// One of the turns `m` to `n` of `r` looked at slot `c`'s timer.
 pub open spec fn looked_in(r: Run, m: int, n: int, c: ConnId) -> bool {
-    exists|k: int| m <= k < n && !((#[trigger] r.ts[k]).src is Aside) && slot_looked(r.views[k], r.views[k + 1], c)
+    exists|k: int| m <= k < n && !((#[trigger] r.ts[k]).src is Aside) && !r.ts[k].late && slot_looked(r.views[k], r.views[k + 1], c)
 }
 
-/// E6 over the run, the timers: of any `MAX_CONNS` turns in a row, one looked at slot `c`'s timer (`slot_looked`), whatever the
-/// other connections' timers do. So a due timer waits for fewer turns than there are slots.
+/// E6 over the run, the timers: of any turns in a row, `MAX_CONNS` of them with a draw that served, one looked at slot `c`'s timer
+/// (`slot_looked`), whatever the other connections' timers do. So a due timer waits for fewer such turns than there are slots.
 #[verifier::opaque]
 pub open spec fn timers_looked(r: Run) -> bool {
     forall|m: int, n: int, c: ConnId|
@@ -936,7 +959,7 @@ pub open spec fn timers_looked(r: Run) -> bool {
 
 pub proof fn lemma_count_push(ts: Seq<Turn>, t: Turn)
     ensures
-        turn_count(ts.push(t)) == turn_count(ts) + if t.src is Aside { 0nat } else { 1nat },
+        turn_count(ts.push(t)) == turn_count(ts) + if t.src is Aside || t.late { 0nat } else { 1nat },
 {
     reveal_with_fuel(turn_count, 2);
     assert(ts.push(t).drop_last() =~= ts);
@@ -946,7 +969,7 @@ pub proof fn lemma_count_push(ts: Seq<Turn>, t: Turn)
 pub proof fn lemma_slot_push(ts: Seq<Turn>, t: Turn)
     ensures
         slot_at(ts) < MAX_CONNS,
-        slot_at(ts.push(t)) == if t.src is Aside {
+        slot_at(ts.push(t)) == if t.src is Aside || t.late {
             slot_at(ts)
         } else if slot_at(ts) + 1 >= MAX_CONNS {
             0u64
@@ -964,7 +987,7 @@ proof fn lemma_turn_number(ts: Seq<Turn>, m: int, n: int, x: nat) -> (k: int)
         turn_count(ts.take(m)) <= x < turn_count(ts.take(n)),
     ensures
         m <= k < n,
-        !(ts[k].src is Aside),
+        !(ts[k].src is Aside) && !ts[k].late,
         turn_count(ts.take(k)) == x,
     decreases n,
 {
@@ -1037,6 +1060,7 @@ pub open spec fn both_aside(ts: Seq<Turn>, k: int) -> bool {
 pub proof fn lemma_apart_new(v: SpecServer, next: bool)
     ensures
         asides_apart(run_new(v, next).ts),
+        asides(run_new(v, next).ts) == 0,
 {
     reveal(asides_apart);
 }
@@ -1076,10 +1100,15 @@ proof fn lemma_apart_push(ts: Seq<Turn>, t: Turn)
 }
 
 /// What holds of the server between any two steps: every timer and every backlogged slot is a connection's, the timers are the
-/// connections' own deadlines (`wake`), only connections with nothing to do are off the ring (`requests`), and each connection keeps
+/// connections' own deadlines (`wake`), a slot is one that a turn looks at, only connections with nothing to do are off the ring (`requests`), and each connection keeps
 /// its own invariants (`dropped`).
 pub open spec fn view_sound(v: SpecServer) -> bool {
-    units_inv(v) && timers_armed(v) && rested(v) && crate::dropped::slots_sound(v)
+    units_inv(v) && timers_armed(v) && rested(v) && crate::dropped::slots_sound(v) && slots_named(v)
+}
+
+/// The slots are the first `MAX_CONNS`.
+pub open spec fn slots_named(v: SpecServer) -> bool {
+    forall|c: ConnId| #[trigger] v.slots.contains_key(c) ==> c < MAX_CONNS
 }
 
 /// The schedule is the server's own: `r.views` are views of `run`, in its order, the last its last, and the steps between two
@@ -1098,6 +1127,12 @@ pub open spec fn woven_at(r: Run, run: Seq<SpecServer>, units: Seq<Unit>, at: Se
     &&& forall|j: int, k: int| 0 <= j <= k < at.len() ==> #[trigger] at[j] <= #[trigger] at[k]
     &&& forall|k: int| 0 <= k < r.ts.len() ==> stretch(run, units, at[k], at[k + 1], Some(#[trigger] r.ts[k]))
     &&& forall|k: int| 0 <= k < at.len() ==> flushed(run, units, #[trigger] at[k])
+    &&& forall|k: int| 0 <= k < r.ts.len() ==> clock_first(#[trigger] r.ts[k], units, at[k])
+}
+
+/// A turn whose steps begin with unit `m` begins with its clock read.
+pub open spec fn clock_first(t: Turn, units: Seq<Unit>, m: int) -> bool {
+    t.src is Aside || 0 <= m < units.len() && (units[m] matches Unit::Observe { e } && e is Clock)
 }
 
 /// The schedule `r` is that of a run the server theorem holds of (`server_ok`'s), ending at `v`.
@@ -1183,6 +1218,35 @@ proof fn lemma_woven_flushed(r: Run, run0: Seq<SpecServer>, units0: Seq<Unit>, r
     }
 }
 
+/// Each turn of a schedule begins with its clock read, in a longer run too, and so does the new one.
+#[verifier::spinoff_prover]
+proof fn lemma_woven_clocked(r: Run, q: Run, run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, t: Turn, at0: Seq<int>)
+    requires
+        woven_at(r, run0, units0, at0),
+        run0.len() == units0.len() + 1 && units0.len() <= units.len(),
+        units.take(units0.len() as int) == units0,
+        t.src is Aside || clocked_first(units0, units),
+        q.ts == r.ts.push(t),
+    ensures
+        ({
+            let at = at0.push(run.len() - 1);
+            forall|k: int| 0 <= k < q.ts.len() ==> clock_first(#[trigger] q.ts[k], units, at[k])
+        }),
+{
+    let at = at0.push(run.len() - 1);
+    let ts = q.ts;
+    assert forall|k: int| 0 <= k < ts.len() implies clock_first(#[trigger] ts[k], units, at[k]) by {
+        assert(at[k] == at0[k]);
+        if k < r.ts.len() {
+            let m = at0[k];
+            assert(ts[k] == r.ts[k] && clock_first(r.ts[k], units0, m));
+            if 0 <= m < units0.len() {
+                assert(units.take(units0.len() as int)[m] == units[m]);
+            }
+        }
+    }
+}
+
 /// One more step of the schedule, over a longer run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_woven_push(
@@ -1203,30 +1267,58 @@ pub proof fn lemma_woven_push(
         q.ts == r.ts.push(t),
         view_sound(v),
         flushed(run, units, run.len() - 1),
+        t.src is Aside || clocked_first(units0, units),
     ensures
         woven(q, run, units),
         sched_real(q, v),
 {
-    reveal(explained);
-    reveal(woven);
+    assert(run.len() > 0 && run.last() == v) by {
+        reveal(explained);
+    }
+    lemma_woven_longer(r, q, run0, units0, run, units, v, t);
     reveal(sched_real);
-    reveal(ran);
-    reveal(crate::compose::ran_part);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_woven_longer(r: Run, q: Run, run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, v: SpecServer, t: Turn)
+    requires
+        woven(r, run0, units0),
+        ran(run0, units0, run, units, Some(t)),
+        run.len() > 0 && run.last() == v,
+        q.views == r.views.push(v),
+        q.ts == r.ts.push(t),
+        view_sound(v),
+        flushed(run, units, run.len() - 1),
+        t.src is Aside || clocked_first(units0, units),
+    ensures
+        woven(q, run, units),
+{
+    hide(view_sound);
+    hide(clocked_first);
+    hide(stretch);
+    hide(clock_first);
+    assert(run0.len() == units0.len() + 1 && run.len() == units.len() + 1 && run0.len() <= run.len() && run.take(run0.len() as int) == run0
+        && units.take(units0.len() as int) == units0) by {
+        reveal(ran);
+        reveal(crate::compose::ran_part);
+    }
+    reveal(woven);
     let at0 = choose|at: Seq<int>| #[trigger] woven_at(r, run0, units0, at);
     let at = at0.push(run.len() - 1);
-    assert forall|i: int| 0 <= i < run0.len() implies #[trigger] run[i] == run0[i] by {
-        assert(run.take(run0.len() as int)[i] == run[i]);
-    }
-    assert forall|i: int| 0 <= i < units0.len() implies #[trigger] units[i] == units0[i] by {
-        assert(units.take(units0.len() as int)[i] == units[i]);
-    }
     assert forall|k: int| 0 <= k < at.len() implies 0 <= #[trigger] at[k] < run.len() && run[at[k]] == q.views[k] by {
         if k < at0.len() {
             assert(at[k] == at0[k]);
+            assert(run.take(run0.len() as int)[at0[k]] == run[at0[k]]);
         }
+    }
+    assert forall|j: int, k: int| 0 <= j <= k < at.len() implies #[trigger] at[j] <= #[trigger] at[k] by {
+        assert(j < at0.len() ==> at[j] == at0[j]);
+        assert(k < at0.len() ==> at[k] == at0[k]);
     }
     lemma_woven_stretch(r, q, run0, units0, run, units, t, at0);
     lemma_woven_flushed(r, run0, units0, run, units, at0);
+    lemma_woven_clocked(r, q, run0, units0, run, units, t, at0);
+    assert(at.len() == q.views.len() && at.len() == q.ts.len() + 1);
     assert(woven_at(q, run, units, at));
 }
 
@@ -1333,7 +1425,7 @@ proof fn lemma_run_push(r: Run, v0: SpecServer, an: bool, t: Turn, v1: SpecServe
     requires
         run_at(r, v0, an),
         step_fair(v0, an, t, v1, zn),
-        t.src is Aside || slot_looked(v0, v1, slot_at(r.ts)),
+        t.src is Aside || t.late || slot_looked(v0, v1, slot_at(r.ts)),
     ensures
         q == run_push(r, t, v1, zn),
         run_at(q, v1, zn),
@@ -1354,7 +1446,7 @@ proof fn lemma_run_push(r: Run, v0: SpecServer, an: bool, t: Turn, v1: SpecServe
     assert(asks_of(q.ts) =~= asks_of(r.ts) + ask_seq(t.ask));
     assert(slots_looked(q)) by {
         reveal(slots_looked);
-        assert forall|k: int| 0 <= k < q.ts.len() && !((#[trigger] q.ts[k]).src is Aside) implies slot_looked(
+        assert forall|k: int| 0 <= k < q.ts.len() && !((#[trigger] q.ts[k]).src is Aside) && !q.ts[k].late implies slot_looked(
             q.views[k],
             q.views[k + 1],
             slot_at(q.ts.take(k)),
@@ -1401,7 +1493,7 @@ pub proof fn lemma_sched_push(r: Run, v0: SpecServer, an: bool, t: Turn, v1: Spe
         turn_events_ok(v0.hist, v1.hist, v0.last_now),
         sleep_ok(v0, t.ask),
         timer_due(v0, v1.last_now) && v1.last_now < u64::MAX ==> woke_ok(v0, v1),
-        slot_looked(v0, v1, slot_at(r.ts)),
+        t.late || slot_looked(v0, v1, slot_at(r.ts)),
         ended_ok(v0, v1),
     ensures
         run_at(q, v1, zn),
@@ -1462,6 +1554,7 @@ pub proof fn lemma_sched_turn(
         run_at(r, v0, an),
         woven(r, run0, units0),
         ran(run0, units0, run2, units2, None) && ran(run2, units2, runt, unitst, None),
+        clocked_first(units0, units2),
         ran(runt, unitst, run4, units4, Some(t)),
         explained(v4, run4, units4),
         view_sound(v4),
@@ -1484,7 +1577,8 @@ pub proof fn lemma_sched_turn(
         turn_events_ok(v0.hist, v4.hist, v0.last_now),
         sleep_ok(v0, t.ask),
         timer_due(v0, now) && now < u64::MAX ==> woke_ok(v0, v4),
-        slot_looked(v0, v4, slot_at(r.ts)),
+        t.late || slot_looked(v0, v4, slot_at(r.ts)),
+        t.late ==> starved(p, v2.route, None),
     ensures
         run_at(q, v4, zn),
         run_step(r, q, timer_due(v0, now)),
@@ -1506,6 +1600,12 @@ pub proof fn lemma_sched_turn(
         reveal(run_step);
         reveal(run_at);
     }
+    assert(clocked_first(units0, units4)) by {
+        lemma_ran_trans(run2, units2, runt, unitst, run4, units4, None, Some(t));
+        reveal(ran);
+        reveal(crate::compose::ran_part);
+        assert(units4.take(units2.len() as int)[units0.len() as int] == units4[units0.len() as int]);
+    }
     lemma_woven_push(r, q, run0, units0, run4, units4, v4, t);
     if placed(r) && (t.ask matches Some(a) ==> a.after == reads_of(v0.hist).len()) {
         reveal(run_step);
@@ -1516,7 +1616,7 @@ pub proof fn lemma_sched_turn(
 
 /// The label of an aside's steps, before its rings are known.
 pub open spec fn aside() -> Turn {
-    Turn { src: Src::Aside, pumped: None, fore: Seq::empty(), mid: Seq::empty(), ask: None, starved: false }
+    Turn { src: Src::Aside, pumped: None, fore: Seq::empty(), mid: Seq::empty(), ask: None, starved: false, late: false }
 }
 
 /// One more aside; `mid`: the ring before its transmit.
@@ -1527,6 +1627,7 @@ pub proof fn lemma_sched_aside(r: Run, v0: SpecServer, an: bool, mid: Seq<ConnId
         ring_grew(v0.backlog, mid),
         ring_grew(mid, v1.backlog),
         aside_events(v0.hist, v1.hist, v0.last_now, v1.last_now),
+        !clocked(v0, v1) ==> v1.timers == v0.timers,
         ended_ok(v0, v1),
     ensures
         run_at(q, v1, an),
@@ -1540,7 +1641,7 @@ pub proof fn lemma_sched_aside(r: Run, v0: SpecServer, an: bool, mid: Seq<ConnId
         ended_dropped(q),
         socket_asked(q),
 {
-    let t = Turn { src: Src::Aside, pumped: None, fore: v0.backlog, mid, ask: None, starved: false };
+    let t = Turn { src: Src::Aside, pumped: None, fore: v0.backlog, mid, ask: None, starved: false, late: false };
     assert(step_fair(v0, an, t, v1, an)) by {
         reveal(aside_ok);
         reveal(step_fair);
@@ -1577,6 +1678,7 @@ pub proof fn lemma_sched_part(
         ring_grew(v0.backlog, mid),
         ring_grew(mid, v1.backlog),
         aside_events(v0.hist, v1.hist, v0.last_now, v1.last_now),
+        !clocked(v0, v1) ==> v1.timers == v0.timers,
         ended_ok(v0, v1),
     ensures
         run_at(q, v1, an),
@@ -1602,6 +1704,39 @@ pub proof fn lemma_sched_part(
         lemma_placed_push(r, q, v0, an);
     }
     q
+}
+
+/// The asides among `ts`.
+pub open spec fn asides(ts: Seq<Turn>) -> nat
+    decreases ts.len(),
+{
+    if ts.len() == 0 {
+        0
+    } else {
+        asides(ts.drop_last()) + if ts.last().src is Aside {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// The asides of a stopping server are few: one that says so, and one for each slot when the clients are told and one when they are ended.
+pub open spec fn asides_few(ts: Seq<Turn>) -> bool {
+    asides(ts) <= 1 + 2 * MAX_CONNS
+}
+
+/// A turn is no aside, and an aside is one more.
+pub proof fn lemma_asides_push(r0: Run, r1: Run, due: bool)
+    ensures
+        run_step(r0, r1, due) ==> asides(r1.ts) == asides(r0.ts),
+        run_aside(r0, r1) ==> asides(r1.ts) == asides(r0.ts) + 1,
+{
+    reveal(run_step);
+    reveal(run_aside);
+    if run_step(r0, r1, due) || run_aside(r0, r1) {
+        assert(r1.ts.drop_last() =~= r0.ts);
+    }
 }
 
 /// What the run says of step `k`, for a reader of the history: its labels hold between the views it goes from and to.
@@ -1714,7 +1849,7 @@ pub proof fn theorem_fair(r: Run)
     reveal(backlog_served);
     reveal(socket_asked);
     assert forall|m: int, n: int, d: ConnId, i: int|
-        0 <= m <= n <= r.ts.len() && #[trigger] waits(r.views[m].backlog, d, i) && none_starved(r.ts.subrange(m, n)) && #[trigger] worked(
+        0 <= m <= n <= r.ts.len() && #[trigger] waits(r.views[m].backlog, d, i) && #[trigger] worked(
             r.ts.subrange(m, n),
         ) >= 2 * i + 2 implies exists|k: int| m <= k < n && (#[trigger] r.ts[k]).pumped == Some(d) by {
         let q = run_part(r, m, n);
@@ -1723,7 +1858,8 @@ pub proof fn theorem_fair(r: Run)
         let k = choose|k: int| 0 <= k < q.ts.len() && (#[trigger] q.ts[k]).pumped == Some(d);
         assert(r.ts[m + k].pumped == Some(d));
     }
-    assert forall|m: int, n: int| 0 <= m <= n <= r.ts.len() && #[trigger] worked(r.ts.subrange(m, n)) >= 2 implies exists|k: int|
+    assert forall|m: int, n: int|
+        0 <= m <= n <= r.ts.len() && #[trigger] worked(r.ts.subrange(m, n)) + last_starved(r.ts.subrange(m, n)) >= (if r.nexts[m] { 1nat } else { 2nat }) implies exists|k: int|
         m <= k < n && ((#[trigger] r.ts[k]).src is Datagram || r.ts[k].found_none()) by {
         let q = run_part(r, m, n);
         lemma_part(r, m, n);

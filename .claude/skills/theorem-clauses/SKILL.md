@@ -108,6 +108,8 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **An act for what the server could not do** (`Act::Path`): where a duty has an exception, let the acts say that it was used, and check the exception there.
 - **Each arm added to `act_ok` puts some lemma over the cap that unfolds it whole.** Split at once: the part's lemma (`opened_ok`, `sent_allowed`), then one step with that part hidden, to `act_ok`.
   The modules you changed do not show them all: only the whole-crate run does.
+- **After you loosen a clause, ask what else it lets through now.** Two of eight had to be tightened at the merge: `path_ok` let the connection jump to any validated address
+  though its own path was usable, and `unneeded` excused every request after a stop, also those below the GOAWAY. For each new arm write the breach nearest to the lawful history, not the old breach alone.
 - **An `exists` over a place in the acts carries over to the lives with recovery's acts by `blind_rest::lemma_cut`**; the places need not be equal. A new conjunct of `accounts_proved` needs a lemma in blind_rest.rs.
 
 ## From cl-r8
@@ -124,3 +126,9 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **Read each excuse of the statement against the gate it stands for, term by term, before proving.** Five clauses of `asleep_ok` refused our lawful server and none had been seen, for no proof met them: a table of quic's gates and
   the statement's words (docs/areas/cl-owes3.md) found each in minutes. Look also for the twin: `window_met` had been put right (MM-140) and `room_on`, which reads the same limit, had not.
 - **Hides, once more (moves 14 and 24 of verus-proof-techniques).** `resting::lemma_taken_at`: 105% of the cap with three `hide`s, 9% with one. `cut_run::lemma_cut_closes`: over 150% with three, 26% with none.
+
+**A liveness bound that leaves out bad steps one by one needs a server that loses one step for each.** `master::moves` drops each unlucky turn from its count; the rotation went on after such a turn, so each cost a round, and the clause was
+false of the code while `no_wait_over` (which priced a round) was true. Compare the price in the run's bound with the clause's exclusion before the lift. A bound on extra steps relative to the turns (`few_asides`) does not help either, since the
+left-out turns count in it: use one over the whole run (`asides_few`).
+
+**`asleep_ok` at a real sleep is not enough for a bound under load.** A loaded server never sleeps. State it at every clock read, with what the queue and a due timer have in hand left out by kind (`moves::lives_asleep`, `keeps`).

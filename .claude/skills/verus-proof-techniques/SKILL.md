@@ -400,6 +400,13 @@ out again: textgate refuses it); the step between two points is what the stretch
 definitions hidden (`x_turn`, `m_timer`, `units_inv`, `turn_events_ok`, ..) 61% to 63% on all five. One group alone made it worse (145%), so
 measure each on seeds 0, 2 and 4. In `part_work` every such hide ran out.
 
+**Bundle what an exec fn only hands from its callee to its last lemma.** `shell::server::halves` stood at 98% to 108%; more `hide`s, one closing lemma and asserting the callee's requires one by one all made it worse (up to 130%). To find
+where the cost is, cut the body with a temporary `assume(false)` (on a kept copy of the file) before and after each call: here it was all in assuming the second call's ensures. Six ensures of each callee went into one opaque spec fn
+(`half_one`, `half_two`), revealed only in the callee and in the closing lemma: 38%. The same move on `second_half`'s own callee did nothing: measure each.
+
+**A matching loop between two clauses of one relation.** `forall|k| p(ts[k], #[trigger] at[k])` beside `forall|k| q(at[k], at[k + 1], #[trigger] ts[k])` runs for ever: each term makes the other's trigger, one step on. Give both the same
+trigger (`ts[k]`): `fair::lemma_woven_longer` went from out of budget to 5%.
+
 **`hide`: measure, do not guess.** A `hide` of a spec that the body only passes on (a callee's ensures that is a lemma's requires) can halve a fn: `QuicServerG::refeed` 87% to 55% with `hide(qs_ensures_feed)`. Two more beside it
 (`h3s_step_refeed_kp`, `kp_step`) ran it out. So try each alone, then sets, with a script that puts the line in, runs dev.sh and reads the figure. In a critic lemma over `sent_allowed` or `act_ok`, five `hide`s ran out (150%) and none
 at all passed under 5%. What did help there: `hide` of a spec needed only as an atom (`discarded`: 90% to 42%).
@@ -431,6 +438,11 @@ return may leave a copy. Cut where the secret stays with one owner. A lone `hide
   taking it out of a group, run `quick.sh CRATE` whole; better, call it by name where it is needed and keep it out of the group.
 - **A cut that shows on seed 0 can raise the dearest seed.** `QuicServerG::accept` without one `hide`: 65.6% to 59.1% in dev.sh, and 7.03M to 7.15M over the seeds. A split (`open_first`) took it off the list. For a fn
   near 7M judge only by `rlimit-seeds.sh`. When the part split off makes keys, let the caller own the slots and pass `&mut`: a key returned by value is one more copy nobody wipes.
+
+60. **Print the whole spec before you trim a lemma's `requires`.** A lemma cut below what its spec asks runs out of rlimit, it does not say "false", so each
+    try after that measures nothing (move 39). `shell::critic::alert::lemma_sent_parts`: `sent_allowed` was read up to a page's end, five clauses short, and
+    all of ten tries with other hides ended at 150%. With the facts back: 77% as it was, 39% with the witness in place of an `exists`, 12% with `hide(wire)` too (all in
+    dev); a second hide put it over again. What named `wire` was the profile (move 15): thousands of `crypto!aes` instantiations in a lemma about frames.
 
 ## From cl-r8
 - **Out of rlimit at a call: first ask whether each premise is there.** `H3ServerG::cancel` went from 3.0M to over 12M with a lemma call that asked for a fact true only with an exemption (`h3s_tx_all` at `None`) and

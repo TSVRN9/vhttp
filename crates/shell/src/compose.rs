@@ -353,6 +353,18 @@ pub proof fn lemma_ran_idle(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<S
     reveal(ran_part);
 }
 
+/// A turn's steps are its own whether or not its timer was put off.
+pub proof fn lemma_ran_late(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, t: Turn, z: Turn)
+    requires
+        ran(run0, units0, run, units, Some(t)),
+        z == (Turn { late: z.late, ..t }),
+    ensures
+        ran(run0, units0, run, units, Some(z)),
+{
+    reveal(ran);
+    reveal(ran_part);
+}
+
 /// An aside's steps are those of any aside.
 pub proof fn lemma_ran_aside(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, t: Turn, z: Turn)
     requires

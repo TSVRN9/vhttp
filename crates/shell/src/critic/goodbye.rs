@@ -473,6 +473,33 @@ proof fn lemma_parted_tokens(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain,
     reveal(tokens_fine);
 }
 
+/// An act that is no datagram adds no frame sent.
+#[verifier::spinoff_prover]
+proof fn lemma_unsent_last(h: Seq<Ev>, a: Seq<Act>)
+    requires
+        a.len() > 0 && !(a.last() is Sent),
+    ensures
+        frames_out(h, a) == frames_out(h, a.drop_last()),
+{
+    assert(frames_out(h, a) =~= frames_out(h, a.drop_last()));
+}
+
+/// A datagram of one packet that holds a close only, sent when nothing was, is all that was sent.
+#[verifier::spinoff_prover]
+proof fn lemma_close_out(h: Seq<Ev>, a: Seq<Act>, q: quic::datagram::SpecOutPacket)
+    requires
+        a.len() > 0 && frames_out(h, a.drop_last()).len() == 0,
+        a.last() == (Act::Sent { at: 4, ps: Seq::empty().push(q), gens: Seq::empty().push(0) }),
+        q.frames.len() == 1 && q.frames[0] is ConnectionClose,
+    ensures
+        frames_out(h, a).len() == 1 && frames_out(h, a)[0].f is ConnectionClose,
+{
+    let ps = Seq::empty().push(q);
+    assert(ps.last() == q && ps.drop_last().len() == 0);
+    assert(frames_of(ev_now(h[4]), ev_peer(h[4]), ps.drop_last()).len() == 0);
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_parted_out(h: Seq<Ev>, l: Life, q: quic::datagram::SpecOutPacket)
     requires
         l.acts.len() == 5,
@@ -482,17 +509,16 @@ proof fn lemma_parted_out(h: Seq<Ev>, l: Life, q: quic::datagram::SpecOutPacket)
     ensures
         forall|i: int| 0 <= i < frames_out(h, l.acts).len() ==> (#[trigger] frames_out(h, l.acts)[i]).f is ConnectionClose,
 {
+    hide(frames_out);
     let a3 = l.acts.take(3);
     let a4 = l.acts.take(4);
     let b = l.acts.take(2);
     lemma_nothing_out(h, b);
     assert(l.acts.drop_last() =~= a4 && a4.drop_last() =~= a3 && a3.drop_last() =~= b);
     assert(a4.last() is Tick && a3.last() == l.acts[2]);
-    let ps = Seq::empty().push(q);
-    assert(frames_of(ev_now(h[4]), ev_peer(h[4]), ps.drop_last()).len() == 0);
-    assert(frames_out(h, a4) =~= frames_out(h, a3));
-    assert(frames_out(h, l.acts) =~= frames_out(h, a4));
-    assert(frames_out(h, a3).len() == 1);
+    lemma_unsent_last(h, l.acts);
+    lemma_unsent_last(h, a4);
+    lemma_close_out(h, a3, q);
 }
 
 proof fn lemma_parted_clocks(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,

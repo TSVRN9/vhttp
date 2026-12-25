@@ -1,7 +1,7 @@
 //! Clause E6 as one bound: how many turns any connection waits, whatever the others do (`no_wait_over`). It joins the three
 //! bounds of `crate::fair` over one count, that of all turns, and says what a bad draw costs: the turns that found no fresh
-//! connection IDs, or the same one twice, are read off the history (`bad_draw`), and each may add one round of 204
-//! turns. A draw is 1158 random bytes, so such a turn needs 8 of them
+//! connection IDs, or the same one twice, are read off the history (`bad_draw`), and each adds itself and no more: the next turn
+//! goes on where it left off (`fair::next_after`, `fair::slot_at`). A draw is 1158 random bytes, so such a turn needs 8 of them
 //! to come twice, or to be a connection ID already in the table.
 use vstd::prelude::*;
 
@@ -29,7 +29,7 @@ pub open spec fn round() -> nat {
 pub open spec fn bad_draw(v0: SpecServer, v1: SpecServer) -> bool {
     let n = v0.hist.len() as int;
     v1.hist.len() > n + 1 && (v1.hist[n + 1] matches Ev::Rand { bytes } && {
-        ||| starved(bytes, v0.route, None)
+        ||| starved(first_of(bytes), v0.route, None)
         ||| work_starved(v0, timer_due(v0, v1.last_now), bytes)
         ||| pools_clash(first_of(bytes), second_of(bytes))
     })
@@ -97,17 +97,17 @@ pub open spec fn served_in(r: Run, m: int, n: int, c: ConnId) -> bool {
     &&& socket_in(r, m, n)
 }
 
-/// Clause E6: no connection waits longer than `round()` turns (204), and as many more for each bad draw among them, whatever
+/// Clause E6: no connection waits longer than `round()` turns (204), not counting those with a bad draw, whatever
 /// the other connections do. (At the clock's last value, 2^64 - 1 microseconds, no timer can be moved past it.)
 /// It counts turns. An aside (`Server::stop`, or a stopping server's `Server::part`) is none; `few_asides` bounds them.
 #[verifier::opaque]
 pub open spec fn no_wait_over(r: Run) -> bool {
     forall|m: int, n: int, c: ConnId|
-        0 <= m <= n <= r.ts.len() && c < MAX_CONNS && r.views[n].last_now < u64::MAX && turns(r, m, n) >= round() * (bad_draws(
+        0 <= m <= n <= r.ts.len() && c < MAX_CONNS && r.views[n].last_now < u64::MAX && turns(r, m, n) >= round() + bad_draws(
             r,
             m,
             n,
-        ) + 1) ==> #[trigger] served_in(r, m, n, c)
+        ) ==> #[trigger] served_in(r, m, n, c)
 }
 
 /// The asides are no more than the turns, and one: any stretch of the run is at most `2 * turns + 1` steps long.
@@ -146,7 +146,7 @@ proof fn lemma_few_asides(r: Run, m: int, n: int)
 }
 
 /// What the run says of its step `k`.
-proof fn lemma_step(r: Run, k: int)
+pub proof fn lemma_step(r: Run, k: int)
     requires
         run_fair(r),
         0 <= k < r.ts.len(),
@@ -154,8 +154,7 @@ proof fn lemma_step(r: Run, k: int)
         step_fair(r.views[k], r.nexts[k], r.ts[k], r.views[k + 1], r.nexts[k + 1]),
         r.views[k].last_now <= r.views[k + 1].last_now,
         is_turn(r, k) ==> turn_tied(r.views[k], r.views[k + 1], r.ts[k]),
-        r.ts[k].starved || r.ts[k].src is Timer ==> is_turn(r, k) && bad_draw(r.views[k], r.views[k + 1]),
-        r.ts[k].starved ==> !(r.ts[k].src is Timer),
+        r.ts[k].starved || r.ts[k].late || r.ts[k].src is Timer ==> is_turn(r, k) && bad_draw(r.views[k], r.views[k + 1]),
 {
     reveal(run_fair);
     assert(step_fair(r.views[k], r.nexts[k], r.ts[k], r.views[k + 1], r.nexts[k + 1]));
@@ -165,7 +164,7 @@ proof fn lemma_step(r: Run, k: int)
     reveal(turn_fair);
 }
 
-proof fn lemma_split(r: Run, m: int, p: int, n: int)
+pub proof fn lemma_split(r: Run, m: int, p: int, n: int)
     requires
         m <= p <= n,
     ensures
@@ -178,47 +177,30 @@ proof fn lemma_split(r: Run, m: int, p: int, n: int)
     }
 }
 
-/// `turns` counts as `fair::turn_count` does.
+/// `fair::turn_count` leaves out turns with a bad draw alone.
 proof fn lemma_turns_count(r: Run, m: int, n: int)
     requires
+        run_fair(r),
         0 <= m <= n <= r.ts.len(),
     ensures
-        turn_count(r.ts.take(n)) == turn_count(r.ts.take(m)) + turns(r, m, n),
+        turn_count(r.ts.take(n)) + bad_draws(r, m, n) >= turn_count(r.ts.take(m)) + turns(r, m, n),
     decreases n - m,
 {
     if m < n {
+        lemma_step(r, m);
         lemma_turns_count(r, m + 1, n);
         assert(r.ts.take(m + 1) =~= r.ts.take(m).push(r.ts[m]));
         lemma_count_push(r.ts.take(m), r.ts[m]);
     }
 }
 
-/// The step after which `x` turns have passed since `m`.
-proof fn lemma_turns_reach(r: Run, m: int, n: int, x: nat) -> (p: int)
-    requires
-        m <= n,
-        turns(r, m, n) >= x,
-    ensures
-        m <= p <= n,
-        turns(r, m, p) == x,
-    decreases n - m,
-{
-    if turns(r, m, n) == x {
-        n
-    } else {
-        lemma_split(r, m, n - 1, n);
-        reveal_with_fuel(turns, 2);
-        lemma_turns_reach(r, m, n - 1, x)
-    }
-}
-
-/// A connection at place `i`: each turn brings it on, and a bad draw costs two.
-proof fn lemma_wait_backlog(r: Run, m: int, n: int, c: ConnId, i: int)
+/// A connection at place `i`: each turn but one with a bad draw brings it on.
+pub proof fn lemma_wait_backlog(r: Run, m: int, n: int, c: ConnId, i: int)
     requires
         run_fair(r),
         0 <= m <= n <= r.ts.len(),
         waits(r.views[m].backlog, c, i),
-        turns(r, m, n) >= wait_left(i, r.nexts[m]) + 2 * bad_draws(r, m, n),
+        turns(r, m, n) >= wait_left(i, r.nexts[m]) + bad_draws(r, m, n),
     ensures
         pumped_in(r, m, n, c),
     decreases n - m,
@@ -228,7 +210,7 @@ proof fn lemma_wait_backlog(r: Run, m: int, n: int, c: ConnId, i: int)
         lemma_step(r, m);
         let j = lemma_turn_waits(r.views[m], r.nexts[m], r.ts[m], r.views[m + 1], r.nexts[m + 1], c, i);
         let one = seq![r.ts[m]];
-        assert(worked(one) == if r.ts[m].src is Timer || r.ts[m].src is Aside { 0nat } else { 1nat }) by {
+        assert(worked(one) == if r.ts[m].src is Timer || r.ts[m].src is Aside || r.ts[m].starved { 0nat } else { 1nat }) by {
             reveal_with_fuel(worked, 2);
             assert(one.drop_first().len() == 0);
         }
@@ -256,39 +238,26 @@ proof fn lemma_worked(r: Run, m: int, n: int)
     }
 }
 
-/// Of the rounds of `MAX_CONNS` turns one has no bad draw, and the turn in it that looks at slot `c` leaves it not due.
-proof fn lemma_wait_timer(r: Run, m: int, n: int, c: ConnId)
+/// `MAX_CONNS` turns with a good draw look at every slot, and the one that looks at slot `c` leaves it not due.
+pub proof fn lemma_wait_timer(r: Run, m: int, n: int, c: ConnId)
     requires
         run_fair(r),
         timers_looked(r),
         0 <= m <= n <= r.ts.len(),
         c < MAX_CONNS,
         r.views[n].last_now < u64::MAX,
-        turns(r, m, n) >= MAX_CONNS * (bad_draws(r, m, n) + 1),
+        turns(r, m, n) >= MAX_CONNS + bad_draws(r, m, n),
     ensures
         undue_in(r, m, n, c),
-    decreases bad_draws(r, m, n),
 {
-    let p = lemma_turns_reach(r, m, n, MAX_CONNS as nat);
-    lemma_split(r, m, p, n);
-    lemma_turns_count(r, m, p);
-    assert(looked_in(r, m, p, c)) by {
+    lemma_turns_count(r, m, n);
+    assert(looked_in(r, m, n, c)) by {
         reveal(timers_looked);
     }
-    let k = choose|k: int| m <= k < p && !((#[trigger] r.ts[k]).src is Aside) && slot_looked(r.views[k], r.views[k + 1], c);
+    let k = choose|k: int| m <= k < n && !((#[trigger] r.ts[k]).src is Aside) && !r.ts[k].late && slot_looked(r.views[k], r.views[k + 1], c);
     lemma_step(r, k);
     lemma_clock_up(r, k + 1, n);
-    if bad_draw(r.views[k], r.views[k + 1]) {
-        lemma_split(r, m, k, p);
-        assert(bad_draws(r, k, p) >= 1);
-        assert(MAX_CONNS * (bad_draws(r, m, n) + 1) >= MAX_CONNS * (bad_draws(r, p, n) + 1) + MAX_CONNS) by (nonlinear_arith)
-            requires
-                bad_draws(r, m, n) >= bad_draws(r, p, n) + 1,
-        ;
-        lemma_wait_timer(r, p, n, c);
-        let j = choose|j: int| p <= j <= n && !slot_due(#[trigger] r.views[j], c, r.views[j].last_now);
-        assert(m <= j <= n);
-    } else if timer_served(r.views[k], r.views[k + 1], c) {
+    if timer_served(r.views[k], r.views[k + 1], c) {
         assert(!slot_due(r.views[k + 1], c, r.views[k + 1].last_now));
     } else {
         assert(!slot_due(r.views[k], c, r.views[k].last_now));
@@ -296,7 +265,7 @@ proof fn lemma_wait_timer(r: Run, m: int, n: int, c: ConnId)
 }
 
 /// The clock never goes back.
-proof fn lemma_clock_up(r: Run, m: int, n: int)
+pub proof fn lemma_clock_up(r: Run, m: int, n: int)
     requires
         run_fair(r),
         0 <= m <= n <= r.ts.len(),
@@ -321,17 +290,11 @@ pub proof fn theorem_waits(r: Run)
 {
     reveal(no_wait_over);
     assert forall|m: int, n: int, c: ConnId|
-        0 <= m <= n <= r.ts.len() && c < MAX_CONNS && r.views[n].last_now < u64::MAX && turns(r, m, n) >= round() * (bad_draws(
+        0 <= m <= n <= r.ts.len() && c < MAX_CONNS && r.views[n].last_now < u64::MAX && turns(r, m, n) >= round() + bad_draws(
             r,
             m,
             n,
-        ) + 1) implies #[trigger] served_in(r, m, n, c) by {
-        let b = bad_draws(r, m, n);
-        assert(round() * (b + 1) == 204 * b + 204 && MAX_CONNS * (b + 1) == 102 * b + 102) by (nonlinear_arith)
-            requires
-                round() == 204,
-                MAX_CONNS == 102,
-        ;
+        ) implies #[trigger] served_in(r, m, n, c) by {
         assert(r.views.len() == r.ts.len() + 1) by {
             reveal(run_fair);
         }
