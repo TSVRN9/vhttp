@@ -35,7 +35,10 @@ impl Connection {
         let ghost c0 = *self;
         match self.lc.phase() {
             Phase::Open => {},
-            _ => return,
+            _ => {
+                proof { crate::api_spec::ld_run::lemma_marked_refl(self.rs.ld()); }
+                return;
+            },
         }
         let q = self.paths.active();
         proof {
@@ -58,7 +61,7 @@ impl Connection {
     /// `n` is `m` but for the active path's mark.
     pub open(super) spec fn marked(m: Connection, n: Connection) -> bool {
         &&& n == (Connection { rs: n.rs, ..m })
-        &&& crate::api_spec::ld_run::ld_dry(m.rs.ld(), n.rs.ld())
+        &&& crate::api_spec::ld_run::ld_marked(m.rs.ld(), n.rs.ld())
         &&& crate::api_spec::ld_run::sents(n.rs.ld().steps) == crate::api_spec::ld_run::sents(m.rs.ld().steps)
         &&& forall|k: PacketKind| #[trigger] n.rs.store(k) == m.rs.store(k)
         &&& forall|k: PacketKind| #[trigger] n.rs.pieces(k) == m.rs.pieces(k)
@@ -123,7 +126,7 @@ impl Connection {
         }
         assert(rs_freed(m.rs, n.rs));
         lemma_rets_acked_same(m.rs_view(), m.peer_cids, n.peer_cids);
-        assert(Connection::freed_frame(m, n));
+        assert(Connection::freed_part(m, n));
         Connection::lemma_freed_timers(m, n);
         assert forall|k: PacketKind| #[trigger] n.sent(k) == m.sent(k) && n.live(k) == m.live(k) by {}
         assert(o.phase_spec() is Open ==> n.send_ends(o, false)) by {

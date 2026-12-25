@@ -50,12 +50,41 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
     &&& a.rx_log.len() <= b.rx_log.len() && b.rx_log.take(a.rx_log.len() as int) == a.rx_log
     &&& forall|k: int| a.rx_log.len() <= k < b.rx_log.len() ==> path == Some((#[trigger] b.rx_log[k]).path)
     &&& forall|i: PathId| #[trigger] b.paths.paths.ever(i) ==> a.paths.paths.ever(i) || path == Some(i)
+    &&& forall|i: PathId| #[trigger] a.paths.paths.ever(i) ==> b.paths.paths.ever(i)
+    // a path held now was held, or is the datagram's, under an id new to the connection
+    &&& forall|i: PathId| #[trigger] b.paths.paths.has(i) ==> a.paths.paths.has(i) || path == Some(i) && !a.paths.paths.ever(i)
     &&& forall|i: PathId| tr_grew(tr(a.paths.paths, i), #[trigger] tr(b.paths.paths, i))
     &&& forall|i: PathId, m: int|
-        tr(a.paths.paths, i).len() <= m < tr(b.paths.paths, i).len() ==> !of_send(#[trigger] tr(b.paths.paths, i)[m]) && backed(b.rx_log, i, tr(b.paths.paths, i)[m])
+        tr(a.paths.paths, i).len() <= m < tr(b.paths.paths, i).len() ==> !of_send(#[trigger] tr(b.paths.paths, i)[m]) && backed(
+            b.rx_log.skip(a.rx_log.len() as int),
+            i,
+            tr(b.paths.paths, i)[m],
+        )
     &&& forall|i: PathId| recv_sum(#[trigger] tr(b.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if path == Some(i) { n } else { 0 }
     &&& forall|i: PathId| #[trigger] a.paths.paths.has(i) ==> b.paths.paths.has(i)
     &&& path matches Some(p) ==> path_held(a.paths.paths, b.paths.paths, p, b.rx_log.len() > a.rx_log.len())
+}
+
+/// What backs `e` from `n` on backs it in the whole log.
+pub proof fn lemma_backed_skip(l: Seq<RxPkt>, n: int, q: PathId, e: AmpEv)
+    requires
+        0 <= n <= l.len(),
+        backed(l.skip(n), q, e),
+    ensures
+        backed(l, q, e),
+{
+    let m = l.skip(n);
+    match e {
+        AmpEv::Validated => {
+            let k = choose|k: int| 0 <= k < m.len() && #[trigger] hs_on(m[k], q);
+            assert(hs_on(l[n + k], q));
+        },
+        AmpEv::Answered(x) => {
+            let k = choose|k: int| 0 <= k < m.len() && #[trigger] answers(m[k], x@);
+            assert(answers(l[n + k], x@));
+        },
+        _ => {},
+    }
 }
 
 pub proof fn lemma_backed_more(l: Seq<RxPkt>, m: Seq<RxPkt>, q: PathId, e: AmpEv)
@@ -150,12 +179,30 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
             assert(tr(q, i)[m] == tr(p, i)[m]);
         }
     }
-    assert forall|i: PathId, m: int| tr(p, i).len() <= m < tr(r, i).len() implies !of_send(#[trigger] tr(r, i)[m]) && backed(lc, i, tr(r, i)[m]) by {
+    let (sb, sc) = (lb.skip(la.len() as int), lc.skip(la.len() as int));
+    assert(sc.take(sb.len() as int) =~= sb) by {
+        assert forall|k: int| 0 <= k < sb.len() implies #[trigger] sc[k] == sb[k] by {
+            assert(lc.take(lb.len() as int)[k + la.len()] == lb[k + la.len()]);
+        }
+    }
+    assert(sc.skip(sb.len() as int) =~= lc.skip(lb.len() as int));
+    assert forall|i: PathId, m: int| tr(p, i).len() <= m < tr(r, i).len() implies !of_send(#[trigger] tr(r, i)[m]) && backed(sc, i, tr(r, i)[m]) by {
         assert(tr_grew(tr(q, i), tr(r, i)));
         if m < tr(q, i).len() {
             assert(tr(r, i)[m] == tr(q, i)[m]);
-            assert(backed(lb, i, tr(q, i)[m]));
-            lemma_backed_more(lb, lc, i, tr(q, i)[m]);
+            assert(backed(sb, i, tr(q, i)[m]));
+            lemma_backed_more(sb, sc, i, tr(q, i)[m]);
+        } else {
+            lemma_backed_skip(sc, sb.len() as int, i, tr(r, i)[m]);
+        }
+    }
+    assert forall|i: PathId| #[trigger] p.ever(i) implies r.ever(i) by {
+        assert(q.ever(i));
+    }
+    assert forall|i: PathId| #[trigger] r.has(i) implies p.has(i) || path == Some(i) && !p.ever(i) by {
+        if q.has(i) {
+        } else {
+            assert(p.ever(i) ==> q.ever(i));
         }
     }
     assert forall|i: PathId| recv_sum(#[trigger] tr(r, i)) <= recv_sum(tr(p, i)) + if path == Some(i) { n + m } else { 0 } by {
@@ -221,7 +268,8 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         crate::rfc_conn::conn_took_logged(a, b, cx.path, len, now, cx.packets, error, took),
         paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, true),
         cx.len == len as nat,
-        conn_paths_within(a, b, cx.path),
+        super::conn_paths::conn_paths_within(a, b, cx.path),
+        super::conn_paths::conn_paths_fresh(a, b),
     ensures
         conn_fed(a, b, Some(cx.path), len as nat),
 {
@@ -229,14 +277,20 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
     let (la, lb) = (a.rx_log, b.rx_log);
     crate::rfc_conn::lemma_took_held(a, b, cx.path, len, now, cx.packets, error, took);
     crate::rfc_conn::lemma_took_rx(a, b, cx.path, len, now, cx.packets, error, took);
-    assert forall|i: PathId, m: int| tr(p, i).len() <= m < tr(q, i).len() implies !of_send(#[trigger] tr(q, i)[m]) && backed(lb, i, tr(q, i)[m]) by {
+    assert forall|i: PathId, m: int| tr(p, i).len() <= m < tr(q, i).len() implies !of_send(#[trigger] tr(q, i)[m]) && backed(
+        lb.skip(la.len() as int),
+        i,
+        tr(q, i)[m],
+    ) by {
         reveal(paths_heard);
         let e = tr(q, i)[m];
         assert(path_ev_ok(e, i, evs, hs, cx));
         if e is Validated || e is Answered {
             let k = crate::rfc_conn::lemma_validated_by(a, b, cx.path, len, now, cx.packets, error, took, i, m);
-            assert(lb[k].path == cx.path);
-            assert(hs_on(lb[k], i) || (e matches AmpEv::Answered(x) && answers(lb[k], x@)));
+            let s = lb.skip(la.len() as int);
+            let z = k - la.len();
+            assert(s[z] == lb[k] && lb[k].path == cx.path);
+            assert(hs_on(s[z], i) || (e matches AmpEv::Answered(x) && answers(s[z], x@)));
         }
     }
     assert forall|i: PathId| #[trigger] q.ever(i) implies p.ever(i) || i == cx.path by {
@@ -285,7 +339,8 @@ pub proof fn lemma_fed_some(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
 
 /// One poll's step: nothing was received, the datagram's path has its PATH frames and its bytes, and no path came or went.
 pub open spec fn conn_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>, now: u64) -> bool {
-    b.rx_log == a.rx_log && paths_sent(a.paths.paths, b.paths.paths, r, now) && forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q)
+    b.rx_log == a.rx_log && super::conn_paths::conn_paths_kept(a, b) && paths_sent(a.paths.paths, b.paths.paths, r, now)
+        && forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q)
 }
 
 pub proof fn lemma_fed_poll(a: SpecConn, b: SpecConn, now: u64, r: Option<SpecOutDatagram>)

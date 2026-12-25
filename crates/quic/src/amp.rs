@@ -121,6 +121,30 @@ pub proof fn lemma_amp_push(t: Seq<AmpEv>, e: AmpEv)
     }
 }
 
+/// §8.1 lets something go to the address: it is validated, or was sent less than three times what came from it.
+pub open spec fn has_room(t: Seq<AmpEv>) -> bool {
+    validated_in(t) || sent_sum(t) < 3 * recv_sum(t)
+}
+
+/// Events that receive and send nothing and validate nothing leave the room as it is.
+pub proof fn lemma_room_still(a: Seq<AmpEv>, b: Seq<AmpEv>)
+    requires
+        a.len() <= b.len(),
+        forall|i: int| 0 <= i < a.len() ==> #[trigger] b[i] == a[i],
+        forall|i: int| a.len() <= i < b.len() ==> (#[trigger] b[i]) is Expired,
+    ensures
+        has_room(b) == has_room(a),
+        recv_sum(b) == recv_sum(a) && sent_sum(b) == sent_sum(a) && validated_in(b) == validated_in(a),
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        assert(b.last() is Expired);
+        lemma_room_still(a, b.drop_last());
+    }
+}
+
 /// The amplification state of one connection.
 pub struct AmpBudget {
     recv: u64,
@@ -184,6 +208,17 @@ impl AmpBudget {
             self.budget_spec() > 0,
             self.budget_spec() == 3 * recv_sum(self.trace()) - sent_sum(self.trace()),
     {
+    }
+
+    /// A budget is room by the history.
+    pub proof fn lemma_budget_room(&self)
+        requires
+            self.wf(),
+            self.budget_spec() > 0,
+        ensures
+            has_room(self.trace()),
+    {
+        assert(self.trace@.take(self.trace@.len() as int) =~= self.trace@);
     }
 
     pub fn new() -> (r: AmpBudget)

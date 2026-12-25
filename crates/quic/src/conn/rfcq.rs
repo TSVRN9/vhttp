@@ -125,10 +125,10 @@ pub open spec fn first_dcid(ps: Seq<SpecPlain>, h: SpecPlain) -> Seq<u8> {
 //# affects an entire connection, MUST be signaled using a
 //# CONNECTION_CLOSE frame (Section 19.19).
 /// Rule 6, the detection half: a datagram that carried a packet in error leaves the connection open only if that packet
-/// is one to discard: another destination, a path not held, or a packet the gate refuses (`v_gate_spec`). With
+/// is one to discard: another destination, a path there is no room for, or a packet the gate refuses (`v_gate_spec`). With
 /// `conn_close_refused`, the connection closed with the error's code, or a packet before it ended the connection.
 pub open spec fn conn_error_ends(new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>) -> bool {
-    error matches Some((_, h)) ==> new.v_phase_spec() is Open ==> !(h.dcid == first_dcid(ps, h) && new.v_has_path(path)
+    error matches Some((_, h)) ==> new.v_phase_spec() is Open ==> !(h.dcid == first_dcid(ps, h) && !super::no_room(new, path)
         && new.v_gate_spec(path, len, h))
 }
 
@@ -166,9 +166,21 @@ pub(super) proof fn lemma_error_ends(n: Connection, path: PathId, len: usize, ps
 }
 
 impl Connection {
+    /// `no_room` on the connection.
+    pub open(super) spec fn path_shut(&self, path: PathId) -> bool {
+        !self.paths.has(path) && (self.paths.ids().len() >= crate::path::MAX_PATHS || !self.paths.fresh_id(path))
+    }
+
+    pub(super) proof fn lemma_path_shut(&self, path: PathId)
+        ensures
+            super::no_room(self.view_spec(), path) == self.path_shut(path),
+    {
+        super::bridge::lemma_bridge_has_path();
+    }
+
     /// `conn_error_ends` on the connection.
     pub open(super) spec fn error_ends(&self, path: PathId, len: usize, ps: Seq<SpecPlain>, error: Option<(u64, PlainPacket)>) -> bool {
-        error matches Some((_, h)) ==> self.phase_spec() is Open ==> !(h@.dcid == first_dcid(ps, h@) && self.has_path(path)
+        error matches Some((_, h)) ==> self.phase_spec() is Open ==> !(h@.dcid == first_dcid(ps, h@) && !self.path_shut(path)
             && self.gate_spec(path, len, &h))
     }
 

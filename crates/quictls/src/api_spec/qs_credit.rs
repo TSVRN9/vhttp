@@ -15,9 +15,9 @@ use crate::api_spec::qs_view::SpecQuicServer;
 use crate::glue::*;
 use quic::api_spec::conn_view::{RxPkt, SpecConn};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::credit::{credit_by, credit_ok, no_data, within_credit};
+use quic::api_spec::credit::{credit_by, credit_ok, few_uni, no_data, within_credit};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::grants::{on_stream, rfc_high};
+use quic::api_spec::grants::{on_stream, rfc_high, rfc_max_streams};
 use quic::datagram::{SpecOutDatagram, SpecPlain};
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -55,6 +55,40 @@ pub open spec fn log_credit(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCa
         },
         None => no_data(log_frames(out)),
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
+//# Therefore, the transport parameters sent by both clients
+//# and servers MUST allow the peer to create at least three
+//# unidirectional streams.
+/// The transport parameters in the ClientHello and the frames of the packets the log took allow us fewer streams than HTTP/3 needs.
+#[verifier::opaque]
+pub open spec fn log_few(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>) -> bool {
+    params_in(tls_fold(cfg, tp, log).1) matches Some(b) && rfc_transport_params(b, true) matches Ok(p) && rfc_max_streams(
+        plain_frames(got_pkts(log)), false, p.initial_max_streams_uni) < h3::limits::MIN_PEER_UNI_STREAMS
+}
+
+/// A connection whose client allows too few streams (`few_uni`) has that in its log.
+pub open spec fn few_told(v: SpecQuicServer) -> bool {
+    few_uni(v.h3s.conn) ==> log_few(v.tls.cfg, v.tls.tp, v.log)
+}
+
+/// Of a connection as its invariant has it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_few_told(v: SpecQuicServer)
+    requires
+        taken_same(v.h3s.conn, v.log),
+        ran_ok(v.log, v.tls),
+        tp_told(v.h3s.conn, v.tls),
+    ensures
+        few_told(v),
+{
+    hide(tls_fold);
+    reveal(log_few);
+    reveal(taken_same);
+    reveal(ran_ok);
+    assert(fold_ok(v.log, v.tls) && params_ok(v.log, v.tls));
+    lemma_rx_plain(v.h3s.conn.rx_log);
 }
 
 proof fn lemma_rx_plain(l: Seq<RxPkt>)

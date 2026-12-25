@@ -212,7 +212,7 @@ pub proof fn lemma_acks_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
     let i = qs_updated(old, now, p is Some);
     let m = lemma_tx_mid(old, now, new, p, out);
     if new.h3s.conn.v_phase_spec() is Open {
-        lemma_named_sent(old.h3s.conn.ld, new.h3s.conn.ld, m.h3s.conn.v_peer_mad_spec(), acks_got(old.log));
+        lemma_named_sent(old.h3s.conn.ld, new.h3s.conn.ld, m.h3s.conn.v_peer_mad_spec(), acks_got(old.log), p is None);
         assert(i.log == old.log);
     }
 }
@@ -234,14 +234,16 @@ pub proof fn lemma_acks_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new:
 
 /// The poll of a transmit that left the connection open.
 #[verifier::spinoff_prover]
-proof fn lemma_tx_mid(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>) -> (m: SpecQuicServer)
+pub proof fn lemma_tx_mid(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>) -> (m: SpecQuicServer)
     requires
         transmit_step(old, now, new, p, out),
     ensures
+        new.stash == old.stash && new.log == old.log,
         new.h3s.conn.v_phase_spec() is Open ==> {
             &&& old.h3s.conn.v_phase_spec() is Open
             &&& m.h3s.conn.ld == old.h3s.conn.ld
-            &&& quic::api_spec::ld_run::ld_sent(m.h3s.conn.ld, new.h3s.conn.ld, m.h3s.conn.v_peer_mad_spec())
+            &&& m.h3s.conn.v_peer_mad_spec() == old.h3s.conn.v_peer_mad_spec()
+            &&& quic::api_spec::ld_run::ld_polled(m.h3s.conn.ld, new.h3s.conn.ld, m.h3s.conn.v_peer_mad_spec(), p is None)
             &&& new.log == qs_updated(old, now, p is Some).log
         },
 {
@@ -252,6 +254,8 @@ proof fn lemma_tx_mid(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Opt
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
     reveal(h3s_step_transmit);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_mad_spec(m.h3s.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_mad_spec(old.h3s.conn);
     m
 }
 

@@ -55,6 +55,31 @@ pub proof fn lemma_reset_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     lemma_free_owes(h, cfg, l, a, until, Duty::Reset(id));
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_reply_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        owed_reply(h, cfg, a, id) is Some,
+        !stream_stopped(h, a, id) && !reset_by(frames_in(h, a), id) && !answered(h, cfg, l, a, id) && !clogged(h, l, a),
+        !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id),
+    ensures
+        debt(h, cfg, l, a, until, Duty::Reply(id)),
+{
+    hide(crate::master::http::owed_reply);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_reply_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        owed_reply(h, cfg, a, id) is Some,
+        !stream_stopped(h, a, id) && !reset_by(frames_in(h, a), id) && !answered(h, cfg, l, a, id) && !clogged(h, l, a),
+        !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id),
+    ensures
+        able(h, cfg, l, a, Duty::Reply(id)),
+{
+}
+
 /// A response still to be written is a debt.
 #[verifier::spinoff_prover]
 pub proof fn lemma_reply_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
@@ -66,7 +91,8 @@ pub proof fn lemma_reply_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         owing(h, cfg, l, a, until, Duty::Reply(id)),
 {
-    hide(ending);
+    lemma_reply_due(h, cfg, l, a, until, id);
+    lemma_reply_able(h, cfg, l, a, id);
     reveal(owing);
 }
 
@@ -78,6 +104,7 @@ proof fn lemma_control_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     ensures
         debt(h, cfg, l, a, until, Duty::Control),
 {
+    hide(tls);
 }
 
 #[verifier::spinoff_prover]
@@ -101,6 +128,7 @@ pub proof fn lemma_control_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     ensures
         owing(h, cfg, l, a, until, Duty::Control),
 {
+    hide(ending);
     lemma_control_due(h, cfg, l, a, until);
     lemma_control_able(h, cfg, l, a);
     reveal(owing);
@@ -235,6 +263,7 @@ proof fn lemma_due_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     ensures
         debt(h, cfg, l, a, until, Duty::Challenge(y)),
 {
+    hide(tls);
 }
 
 #[verifier::spinoff_prover]
@@ -245,6 +274,7 @@ proof fn lemma_due_data(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     ensures
         debt(h, cfg, l, a, until, Duty::StreamData(id, n)),
 {
+    hide(tls);
 }
 
 #[verifier::spinoff_prover]
@@ -255,6 +285,7 @@ proof fn lemma_due_streams(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     ensures
         debt(h, cfg, l, a, until, Duty::Streams(n)),
 {
+    hide(tls);
 }
 
 #[verifier::spinoff_prover]
@@ -280,6 +311,16 @@ proof fn lemma_free_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
 }
 
 #[verifier::spinoff_prover]
+proof fn lemma_free_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        free(h, cfg, l, a),
+    ensures
+        may_go(h, cfg, l, a),
+{
+    reveal(free);
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_free_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         free(h, cfg, l, a),
@@ -287,7 +328,7 @@ proof fn lemma_free_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     ensures
         able(h, cfg, l, a, d),
 {
-    reveal(free);
+    lemma_free_go(h, cfg, l, a);
 }
 
 pub proof fn lemma_free_owes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)

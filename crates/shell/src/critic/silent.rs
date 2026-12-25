@@ -12,6 +12,8 @@ use crate::compose::*;
 #[cfg(verus_keep_ghost)]
 use crate::draws::*;
 #[cfg(verus_keep_ghost)]
+use crate::dropped::slots_sound;
+#[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use crate::wake::*;
@@ -169,6 +171,9 @@ proof fn lemma_idle_datagram(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq
     if route_spec(t, bytes) is NewInitial {
         super::frames::lemma_no_load(v, bytes, from, now);
         super::frames::lemma_refused_unasked(v, bytes, from, now, rnd);
+    }
+    assert(slots_sound(v)) by {
+        reveal(slots_sound);
     }
     lemma_unit_preserves_datagram(v, run, units, bytes, from, now, rnd, new);
     (run.push(new), units.push(Unit::Datagram { d: bytes, from, now, rnd }))
@@ -380,6 +385,7 @@ proof fn lemma_dead_hears(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>,
         g.len() > 0 && g.last() is Recv,
         explained(deaf(v, g.drop_last()), run, units),
         v.slots.dom().len() <= quic::route::MAX_CONNS,
+        slots_sound(v),
         unheard(v, g, g.len() - 1),
         g.len() > 1 && !(g[g.len() - 2] is Recv) ==> taken(run, units, 3 * (v.hist.len() + g.len() - 2)),
     ensures
@@ -400,6 +406,9 @@ proof fn lemma_dead_hears(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>,
     let rnd = work_rand(a.hist);
     assert(handshakes(a) =~= handshakes(v));
     super::frames::lemma_refused_unasked(a, bytes, from, now, rnd);
+    assert(slots_sound(a)) by {
+        reveal(slots_sound);
+    }
     lemma_unit_preserves_datagram(a, run, units, bytes, from, now, rnd, b);
     Unit::Datagram { d: bytes, from, now, rnd }
 }
@@ -433,6 +442,7 @@ pub proof fn lemma_stop_dead(v: SpecServer, run: Seq<SpecServer>, units: Seq<Uni
     requires
         explained(v, run, units),
         v.slots.dom().len() <= quic::route::MAX_CONNS,
+        slots_sound(v),
         forall|i: int| 0 <= i < g.len() ==> #[trigger] unheard(v, g, i),
     ensures
         explained(deaf(v, g), r.0, r.1),

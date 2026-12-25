@@ -135,19 +135,57 @@ pub open spec fn conn_ld_closed(old: SpecConn, new: SpecConn) -> bool {
     }
 }
 
-/// A poll's steps of loss recovery are a sender's: numbers, packets sent, room made for a probe, the window's use known.
-pub open spec fn conn_ld_sent(old: SpecConn, new: SpecConn) -> bool {
+/// A poll's steps of loss recovery are a sender's: numbers, packets sent, room made for a probe; and last, if it sent nothing (`none`), the
+/// window's use known.
+pub open spec fn conn_ld_sent(old: SpecConn, new: SpecConn, none: bool) -> bool {
     &&& (new.rs is Some) == (old.rs is Some)
-    &&& crate::api_spec::ld_run::ld_sent(old.ld, new.ld, old.v_peer_mad_spec())
+    &&& crate::api_spec::ld_run::ld_polled(old.ld, new.ld, old.v_peer_mad_spec(), none)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2
 //# A PTO timer expiration event does not indicate packet loss and MUST
 //# NOT cause prior unacknowledged packets to be marked as lost.
 /// A timeout takes the steps of A.9 and no other (`caused`): it declares lost what §6.1 does at its time, by the active
-/// path's time threshold, and a PTO marks nothing.
+/// path's time threshold, and a PTO marks nothing. The active path has an estimator, and room where a probe is let out.
 pub open spec fn conn_ld_timed(old: SpecConn, new: SpecConn) -> bool {
-    ld_by(old.ld, new.ld, LdCause::Timer { e: new.v_ld_env(), t: new.v_now_spec() })
+    &&& ld_by(old.ld, new.ld, LdCause::Timer { e: new.v_ld_env(), t: new.v_now_spec() })
+    &&& new.v_phase_spec() is Open ==> new.ld.now_state().v.rtt.contains_key(new.v_ld_env().active)
+    &&& new.v_phase_spec() is Open ==> let_out(new, new.v_ld_env())
+    // RFC 9002 §7.7: a timer that did anything gave a new burst.
+    &&& new.ld == old.ld || new.ld.now_state().v.burst_sent == 0
+}
+
+/// If §8.1's limit lets a probe of some space out by `e`, the active path has room by its history.
+#[verifier::opaque]
+pub open spec fn let_out(c: SpecConn, e: crate::api::ld_timer::LdEnv) -> bool {
+    (exists|i: int| 0 <= i < 3 && !#[trigger] e.blocked[i]) ==> exists|q: PathId| #[trigger] c.paths.paths.has(q) && crate::api_spec::evict::path_slot(q) == e.active
+        && crate::amp::has_room(crate::api_spec::path_heard::tr(c.paths.paths, q)) && crate::api_spec::path_run::run_may(crate::api_spec::path_heard::tr(c.paths.paths, q))
+}
+
+/// The timer makes no room.
+pub proof fn lemma_let_before(o: SpecConn, n: SpecConn, e: crate::api::ld_timer::LdEnv)
+    requires
+        crate::api_spec::conn_paths::conn_paths_kept(o, n),
+        crate::api_spec::conn_paths::conn_paths_timed(o, n),
+        let_out(n, e),
+    ensures
+        let_out(o, e),
+{
+    reveal(crate::api_spec::path_heard::paths_step);
+    reveal(let_out);
+    if exists|i: int| 0 <= i < 3 && !#[trigger] e.blocked[i] {
+        let q = choose|q: PathId| #[trigger] n.paths.paths.has(q) && crate::api_spec::evict::path_slot(q) == e.active && crate::amp::has_room(crate::api_spec::path_heard::tr(n.paths.paths, q))
+            && crate::api_spec::path_run::run_may(crate::api_spec::path_heard::tr(n.paths.paths, q));
+        let (x, y) = (crate::api_spec::path_heard::tr(o.paths.paths, q), crate::api_spec::path_heard::tr(n.paths.paths, q));
+        assert(crate::api_spec::path_heard::tr_grew(x, y));
+        assert forall|i: int| x.len() <= i < y.len() implies (#[trigger] y[i]) is Expired by {
+            let w = crate::api_spec::path_heard::PathWhy::Timer(o.v_pto_spec());
+            assert(crate::api_spec::path_heard::why_ok(w, crate::api_spec::path_heard::tr(n.paths.paths, q)[i], n.now, Seq::empty()));
+        }
+        crate::api_spec::path_run::lemma_may_before(x, y);
+        crate::amp::lemma_room_still(crate::api_spec::path_heard::tr(o.paths.paths, q), crate::api_spec::path_heard::tr(n.paths.paths, q));
+        assert(o.paths.paths.has(q));
+    }
 }
 
 /// A backlog step declares the oldest packet waiting, by the peer's `max_ack_delay` (RFC 9002 B.4 to B.8): no step skips it.

@@ -28,6 +28,8 @@ use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_refused::rfc_h3_close;
+#[cfg(verus_keep_ghost)]
 use h3::conn::spec_control::ctrl_preamble;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::*;
@@ -240,6 +242,28 @@ proof fn lemma_quiet_act_ends(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, b: Seq<A
     assert(a[0] == b[0]);
 }
 
+/// Nor does it change what HTTP/3 has read of the client's unidirectional streams.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_uni_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        quieted(a, b),
+        uni_ends(h, l, a),
+    ensures
+        uni_ends(h, l, b),
+{
+    lemma_quiet_wire(h, cfg, l, a, b);
+    lemma_quiet_counts(h, a, b);
+    assert forall|id: u64| #[trigger] read_bytes(h, a, id) == read_bytes(h, b, id) by {
+        assert(h3_read(a, id) == h3_read(b, id));
+    }
+    assert(h3_seen(h, l, a).req =~= h3_seen(h, l, b).req);
+    assert(h3_seen(h, l, a).uni =~= h3_seen(h, l, b).uni);
+    assert(h3_seen(h, l, a) == h3_seen(h, l, b));
+    let (id, c) = choose|id: u64, c: u64| id % 4 == 2 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c);
+    assert(h3_read(a, id) == h3_read(b, id));
+    assert(rfc_h3_close(h3_seen(h, l, b), id, h3_read(b, id).1, c));
+}
+
 /// Nor does one make the connection end for what the client did.
 #[verifier::spinoff_prover]
 proof fn lemma_quiet_must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
@@ -249,12 +273,16 @@ proof fn lemma_quiet_must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         must_end(h, cfg, l, b),
 {
+    hide(uni_ends);
     lemma_quieted_acts(a, b);
     lemma_quiet_wire(h, cfg, l, a, b);
     lemma_quiet_counts(h, a, b);
     if exists|n: int| #[trigger] act_ends(h, cfg, a, n) {
         let n = choose|n: int| #[trigger] act_ends(h, cfg, a, n);
         lemma_quiet_act_ends(h, cfg, a, b, n);
+    }
+    if uni_ends(h, l, a) {
+        lemma_quiet_uni_ends(h, cfg, l, a, b);
     }
 }
 
@@ -909,6 +937,7 @@ proof fn lemma_again_packet(r: Run)
     ensures
         pkt_fine(hist(r), r.cfg, life(r), upto(r, 19), r.t4, r.from, just(o_again(r)), Seq::empty().push(late_gen(r)), 0),
 {
+    hide(packet_allowed);
     lemma_again_frame(r);
     lemma_tail_id(r);
     lemma_again_numbered(r);

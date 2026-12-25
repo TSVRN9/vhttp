@@ -61,6 +61,9 @@ pub proof fn lemma_conn_inv(c: Connection)
     lemma_bridge_live();
     lemma_bridge_phase_spec();
     let v = c.view_spec();
+    assert(v.streams.streams matches Some(s) ==> crate::streams::ev_match(s, crate::recv_stream::event_views(v.streams.events))) by {
+        reveal(super::parts::wf_ev);
+    }
     assert forall|k: PacketKind| #[trigger]
         v.v_crypto_base_spec(k) <= v.v_crypto_contiguous_spec(k) <= v.v_crypto_end_spec(k) by {
         lemma_crypto_facts(c, k);

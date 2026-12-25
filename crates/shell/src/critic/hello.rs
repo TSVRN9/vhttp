@@ -424,15 +424,17 @@ proof fn lemma_hello_untold(l: Life, p: SpecPlain)
 /// A datagram that began the one connection there is was taken up.
 pub proof fn lemma_received_by_birth(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
-        exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at,
+        begins_at(ls, at),
         forall|j: int| 0 <= j < ls.len() ==> first_whole(h, cfg, #[trigger] ls[j], at),
         forall|j: int| 0 <= j < ls.len() ==> until_tick(#[trigger] ls[j], tick_of(h, at)) is None,
-        !names_none(h, cfg, ls, at),
+        crate::critic::answers::version_ours(ev_data(h[at])),
         // a long header: no reset is owed (RFC 9000 §10.3)
         quic::stateless::rfc_reset_dcid(ev_data(h[at])) is None,
     ensures
-        received_ok(h, cfg, ls, at),
+        received_ok(h, cfg, ls, at) && answered_ok(h, cfg, ls, at),
 {
+    crate::critic::answers::lemma_no_answer(h, cfg, ls, at);
+    crate::critic::answers::lemma_version_ours(h, cfg, ls, at);
     reveal(first_whole);
 }
 
@@ -441,7 +443,9 @@ pub proof fn lemma_no_name(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
         !(rfc_header(ev_data(h[at]), LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })),
     ensures
         !names_none(h, cfg, ls, at),
+        crate::critic::answers::version_ours(ev_data(h[at])),
 {
+    reveal(crate::critic::answers::version_ours);
 }
 
 /// The clauses between connections, when there is one.
@@ -476,10 +480,11 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
     requires
         ls.len() == 1 && ls[0] == l,
         life_ok(h, cfg, l),
+        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         one_clock(h),
         clocks(h).len() == 1,
-        received_ok(h, cfg, ls, 3),
+        received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> at == 3,
         forall|at: int| 0 <= at < h.len() ==> !(#[trigger] h[at] is Sent),
@@ -487,6 +492,7 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         accounts(h, cfg, ls),
 {
     lemma_alone(h, cfg, ls);
+    crate::critic::begun::lemma_received_begun(h, cfg, ls, 3);
     crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
 }
 
@@ -558,11 +564,11 @@ proof fn lemma_hello_receives(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         h.len() == 4,
         hello_life(l, p),
         ls.len() == 1 && ls[0] == l,
-        !names_none(h, cfg, ls, 3),
+        crate::critic::answers::version_ours(ev_data(h[3])),
         quic::stateless::rfc_reset_dcid(ev_data(h[3])) is None,
         first_whole(h, cfg, l, 3),
     ensures
-        received_ok(h, cfg, ls, 3),
+        received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3),
 {
     lemma_hello_untold(l, p);
     lemma_received_by_birth(h, cfg, ls, 3);
@@ -577,7 +583,7 @@ proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
         ls.len() == 1 && ls[0] == l,
         tokens_ok(h, cfg, l) && ids_drawn_for(h, l),
         crate::critic::alert::act_fine(h, cfg, l, l.acts.take(0), l.acts[0]),
-        !names_none(h, cfg, ls, 3),
+        crate::critic::answers::version_ours(ev_data(h[3])),
         quic::stateless::rfc_reset_dcid(ev_data(h[3])) is None,
         first_whole(h, cfg, l, 3),
     ensures
@@ -588,6 +594,9 @@ proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
     lemma_hello_receives(h, cfg, l, ls, p, read, from, d);
     lemma_hello_events(h, cfg, read, from, d);
     crate::critic::shut::lemma_one_datagram(l, 0);
+    assert forall|i: int| 0 <= i < l.acts.len() implies !(#[trigger] l.acts[i] is Pto) by {
+        assert(i == 0);
+    }
     lemma_hello_accounts(h, cfg, l, ls);
 }
 

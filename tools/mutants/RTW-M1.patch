@@ -1,5 +1,5 @@
 diff --git a/crates/shell/src/units_g/dgram.rs b/crates/shell/src/units_g/dgram.rs
-index 346a9904d..e3f1b18ae 100644
+index 664d9f4..baaeabd 100644
 --- a/crates/shell/src/units_g/dgram.rs
 +++ b/crates/shell/src/units_g/dgram.rs
 @@ -209,7 +209,7 @@ fn gate<'a, S: QsNeeds<'a>, R: RouteApi>(
