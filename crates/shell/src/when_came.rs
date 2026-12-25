@@ -1219,6 +1219,17 @@ proof fn lemma_come_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
     lemma_come_same(h, new, b, w2);
 }
 
+/// The next world has the acts that the unit writes.
+#[verifier::spinoff_prover]
+proof fn lemma_led_as(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        0 <= i,
+    ensures
+        acts_as(led_of(run, units, i + 1).0, acts_next(run[i], units[i], run[i + 1], led_of(run, units, i).0)),
+{
+    reveal(led_next);
+}
+
 /// At every view of a run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_come_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
@@ -1240,11 +1251,12 @@ pub proof fn lemma_come_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         lemma_amps_upto(h, cfg, run, units, i);
         lemma_amps_upto(h, cfg, run, units, k);
         let v = lemma_moved_at(h, cfg, run, units, i);
-        assert(acts_as(w2, acts_next(run[i], units[i], run[k], w))) by {
-            reveal(led_next);
-        }
+        lemma_led_as(run, units, i);
         lemma_led_recs(h, cfg, run, units, i);
-        crate::taken::lemma_prefix(h, cfg, run, units, k);
+        assert(run[k].hist.len() <= h.len() && run[k].hist == h.take(run[k].hist.len() as int) && run[i].hist.is_prefix_of(run[k].hist)) by {
+            reveal(run_ok);
+            crate::taken::lemma_prefix(h, cfg, run, units, k);
+        }
         lemma_come_step(h, cfg, run[i], units[i], run[k], w, v, w2);
     } else {
         reveal(all_come);

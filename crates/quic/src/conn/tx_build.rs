@@ -55,7 +55,6 @@ impl Connection {
             conn_ld_sent(o.view_spec(), f.view_spec(), r is None),
             crate::api_spec::ld_sent::conn_sent_counted(o.view_spec(), f.view_spec(), match r { Some(d) => Some(d@), None => None }),
     {
-        assert(one_a_level(d.packets)) by { reveal(one_a_level); }
         broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
         reveal(Connection::tx_frame);
@@ -634,6 +633,9 @@ impl Connection {
             reveal(retires_other);
         }
         let s = d.packets;
+        assert(one_a_level(s)) by {
+            reveal(one_a_level);
+        }
         assert(forall|i: int| 0 <= i < s.len() ==> i == 0 && #[trigger] s[i] == p);
         assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s) by {
             assert(!(p.frames[0] is Ack) && !(p.frames[0] is Padding));
@@ -3275,7 +3277,7 @@ impl Connection {
                 reveal(parts::wf_pn);
                 assert(self.wf_pn());
                 assert(self.sent(o).next_pn_spec() == 0);
-                vstd::arithmetic::power2::lemma_pow2_pos(32);
+                vstd::arithmetic::power2::lemma2_to64();
             }
             assert forall|k: PacketKind| #[trigger] self.no_pn(k) implies !self.live(k) && !(k is OneRtt) by {
                 match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
