@@ -645,6 +645,9 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     assert forall|j: int| 0 <= j < ls.len() implies goaways_ok(h, #[trigger] ls[j]) by {
         crate::parted::lemma_lift_goaways(h, cfg, run, units, ls, j);
     }
+    assert forall|j: int| 0 <= j < ls.len() implies crate::rested::acts_rested(h, #[trigger] ls[j]) by {
+        crate::rested::lemma_lift_rested(h, cfg, run, units, ls, j);
+    }
     assert(resets_apart(h, cfg, ls)) by {
         assert forall|at: int, q: int, j: int, i: int| #![trigger reset_drew(h, cfg, at, q), ls[j].acts[i]]
             0 <= at < h.len() && h[at] is Sent && !sent_by_life(ls, at) && reset_drew(h, cfg, at, q) && 0 <= j < ls.len() && 0 <= i

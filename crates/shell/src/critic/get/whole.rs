@@ -678,6 +678,7 @@ pub open spec fn life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& dgrams_sealed(h, cfg, l)
     &&& tokens_ok(h, cfg, l) && ids_drawn_for(h, l)
     &&& goaways_ok(h, l)
+    &&& crate::rested::acts_rested(h, l)
 }
 
 #[verifier::spinoff_prover]
@@ -703,6 +704,7 @@ proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     hide(life_ok);
     lemma_life_given(h, cfg, l);
     crate::critic::goaway::lemma_life_goaways(h, cfg, l);
+    crate::critic::rested::lemma_life_rested(h, cfg, l);
     crate::critic::numbers::lemma_life_numbers(h, cfg, l);
     crate::critic::sealed::lemma_life_sealed(h, cfg, l);
     crate::critic::credit::lemma_life_credit(h, cfg, l);

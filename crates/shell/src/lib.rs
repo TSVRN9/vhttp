@@ -49,6 +49,8 @@ pub mod reads;
 pub mod requests;
 pub mod given;
 pub mod parted;
+#[cfg(verus_keep_ghost)]
+pub mod rested;
 pub mod goaway;
 pub mod resets;
 pub mod said;

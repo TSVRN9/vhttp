@@ -352,7 +352,7 @@ proof fn lemma_out_kept(old: SpecServer, u: Unit, new: SpecServer, w: World, j: 
 
 /// The filling adds what the connections there wrote.
 #[verifier::spinoff_prover]
-proof fn lemma_filled_in(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int)
+pub proof fn lemma_filled_in(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int)
     requires
         0 <= j < led_next(old, u, new, at, r).0.ls.len(),
     ensures

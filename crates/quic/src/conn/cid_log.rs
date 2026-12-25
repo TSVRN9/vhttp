@@ -105,6 +105,7 @@ pub open spec fn v_cids_inv(v: SpecConn) -> bool {
         v.cids.issued_g.len() as int,
     )
     &&& v.cids.issued_g.no_duplicates()
+    &&& v.cids.issued_g.len() <= crate::cid::ISSUE_CAP_LIFETIME
     &&& reset_inv(v)
 }
 

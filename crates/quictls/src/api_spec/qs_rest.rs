@@ -101,6 +101,12 @@ pub open spec fn rest_ok(v: SpecQuicServer) -> bool {
     rest_of(v.h3s.conn, v.kp, v.log)
 }
 
+/// The log begins with the client's first Destination Connection ID, as the connection has it, which issued few IDs.
+pub open spec fn named_ok(v: SpecQuicServer) -> bool {
+    &&& v.log.len() > 0 && super::qs_acts::odcid_of(v.log) == v.h3s.conn.v_odcid_spec()
+    &&& v.h3s.conn.cids.issued_g.len() <= quic::cid::ISSUE_CAP_LIFETIME
+}
+
 pub proof fn lemma_rest_none(o: Option<SpecKeyPhase>, n: Option<SpecKeyPhase>, c: SpecConn, a: Seq<TlsCall>)
     ensures
         rest_logged(o, n, c, a, a),

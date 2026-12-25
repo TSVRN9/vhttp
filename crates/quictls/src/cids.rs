@@ -102,6 +102,9 @@ pub open spec fn drew(a: SpecQuicServer, b: SpecQuicServer, ks: Seq<Seq<u8>>) ->
     &&& quic::conn::issued_from(a.h3s.conn.cids.issued_g, b.h3s.conn.cids.issued_g, ks)
     // the CIDs stay distinct
     &&& a.h3s.conn.cids.issued_g.no_duplicates() ==> b.h3s.conn.cids.issued_g.no_duplicates()
+    // the client's first connection IDs stay
+    &&& b.h3s.conn.hs.ids == a.h3s.conn.hs.ids
+    &&& a.h3s.conn.cids.issued_g.len() <= quic::cid::ISSUE_CAP_LIFETIME ==> b.h3s.conn.cids.issued_g.len() <= quic::cid::ISSUE_CAP_LIFETIME
 }
 
 /// The client's original DCID: the first header's, when it is a long-header Initial.
@@ -268,6 +271,41 @@ pub proof fn lemma_issues_of(a: SpecQuicServer, b: SpecQuicServer, ks: Seq<Seq<u
     lemma_unfold_v_updates_spec(b.h3s.conn);
     lemma_cids_by_log(a.h3s.conn, b.h3s.conn, ks);
     lemma_cids_by_reset(a.h3s.conn, b.h3s.conn, ks);
+}
+
+/// The connection past `receive`'s opens and its end: the IDs issued between them are the draws'.
+#[verifier::spinoff_prover]
+pub proof fn lemma_receive_ids(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
+    new: SpecQuicServer, ev: Seq<AppEvent>) -> (s: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer))
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        receive_mid_kp(old, d, path, now, r, new, ev, s.0, s.1, s.2, s.3, s.4),
+        conn_cids_by(s.0.h3s.conn, new.h3s.conn, qs_rand_cids(r)),
+        !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s.1.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt)
+            ==> conn_cids_by(s.2.h3s.conn, new.h3s.conn, qs_rand_cids(r)),
+{
+    reveal(receive_step);
+    let ks = qs_rand_cids(r);
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    let s4 = SpecQuicServer { stash: new.stash, ..s3c };
+    crate::qsg::kp::lemma_aead_close_kept(s3, s3c, now);
+    lemma_settle_cids(s4, new, Seq::empty(), ev);
+    lemma_cids_by_trans(s3.h3s.conn, s3c.h3s.conn, new.h3s.conn, ks);
+    if !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s2.v_conn_spec().v_live(
+        quic::payload::PacketKind::OneRtt,
+    ) {
+        lemma_refeed_cids(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp,
+            s2b.failed_lh);
+        lemma_cids_by_rand(s2.h3s.conn, s2b.h3s.conn, r.refeed, r);
+        let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(s2b, s3, tls::flight::Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
+        lemma_cids_by_trans(s2b.h3s.conn, s3.h3s.conn, new.h3s.conn, ks);
+        lemma_cids_by_trans(s2.h3s.conn, s2b.h3s.conn, new.h3s.conn, ks);
+    }
+    lemma_cids_by_trans(s1.h3s.conn, s2.h3s.conn, new.h3s.conn, ks);
+    (s1, s2, s2b, s3, s3c)
 }
 
 /// `receive`: the pipeline (`r.conn`), TLS's step, the refeed (`r.refeed`) and its feed, then `settle`.
@@ -569,6 +607,7 @@ proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
         c0.v_phase_spec() is Open,
         log_crypto(c0.out_log, c0.tls_out),
         c0.tls_out.key == c0.cids.local_cids.reset_key_spec(),
+        initial_od(d) == Some(c0.v_odcid_spec()),
 {
     hide(quic::protect::rfc_open_datagram);
     reveal(accept_datagram_step);
@@ -599,6 +638,29 @@ proof fn lemma_accept_glue(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
     (k, c)
 }
 
+/// The connection past `accept`'s opens and its end, as `lemma_receive_ids`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_accept_ids(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, new: SpecQuicServer,
+    ev: Seq<AppEvent>) -> (s: (SpecQuicServer, SpecQuicServer))
+    requires
+        accepted_ok(d, path, now, r, tp, Some(new), ev),
+    ensures
+        s.0.kp is None,
+        crate::api_spec::qs_taken::born_logged(s.0, d),
+        qs_kp_glue(s.0, s.1),
+        qs_kp_glue(s.1, new),
+        conn_cids_by(s.0.h3s.conn, new.h3s.conn, qs_rand_cids(r)),
+{
+    hide(crate::api_spec::qs_ensures::qs_ensures_settle);
+    reveal(accepted_ok);
+    let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
+        #[trigger] crate::api_spec::qs_kp::accept_mid_kp(d, path, now, r, tp, new, ev, k, c, s1, s2);
+    reveal(crate::api_spec::qs_kp::accept_mid_kp);
+    lemma_settle_cids(s2, new, Seq::empty(), ev);
+    lemma_cids_by_trans(s1.h3s.conn, s2.h3s.conn, new.h3s.conn, qs_rand_cids(r));
+    (s1, s2)
+}
+
 /// `accept`'s connection: the client's original DCID's `Add` unpolled, the issued CIDs distinct and the draws' only.
 #[verifier::spinoff_prover]
 pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams,
@@ -624,7 +686,9 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         qs_reset_key(new) == r.conn.subrange(8, 24),
         qs_resets_with(new, r.conn.subrange(8, 24)),
         new.h3s.conn.v_phase_spec() is Closed ==> quic::conn::conn_stranded(new.h3s.conn),
+        initial_od(d) == Some(new.h3s.conn.v_odcid_spec()),
 {
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_odcid_spec(new.h3s.conn);
     let (k, c) = lemma_accept_glue(d, path, now, r, tp, new, ev);
     let c0 = lemma_accept_pipe(d, path, now, r.conn, tp, k, c);
     assert(quic::conn::crypto_carried(c0));
@@ -633,6 +697,7 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     lemma_cids_by_mono(c0, c, rand_cids(r.conn), ks);
     lemma_cids_by_trans(c0, c, new.h3s.conn, ks);
     let cn = new.h3s.conn;
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_odcid_spec(c0);
     lemma_unfold_v_updates_spec(cn);
     let g = cn.cids.issued_g;
     assert(v_cids_inv(cn));
