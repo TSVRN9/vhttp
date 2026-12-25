@@ -5,6 +5,8 @@
 //! Duvet config.
 #[cfg(verus_keep_ghost)]
 use crate::ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use crate::codes::H3_MESSAGE_ERROR;
 // Read only by `validate_request`'s requires, erased by a plain `cargo build`.
 #[allow(unused_imports)]
@@ -3855,6 +3857,7 @@ fn request_authority_x_b(a: Option<&[u8]>, h: Option<&[u8]>, Tracked(bud): Track
         old(bud).n() >= 2 * (olen(opt_view(a)) + olen(opt_view(h))) + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked() + olen(opt_view(a)) + olen(opt_view(h)),
         r@ == request_authority(opt_view(a), opt_view(h)),
         old(bud).n() - final(bud).n() <= 2 * (olen(opt_view(a)) + olen(opt_view(h))) + 1,
 {
@@ -3876,9 +3879,13 @@ fn copy_line_b(f: &FieldLine, Tracked(bud): Tracked<&mut Budget>) -> (r: FieldLi
         old(bud).n() >= 2 * (f.name@.len() + f.value@.len()) + 2,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked() + f.name@.len() + f.value@.len(),
         r@ == f@,
         old(bud).n() - final(bud).n() == 2 * (f.name@.len() + f.value@.len()) + 2,
 {
+    proof {
+        byteq::capvec::lemma_slot_bytes();
+    }
     // the two allocations and their zero-fills (ruling R8), then the copies
     let mut n = CapVec::with_slots_b(f.name.len(), Tracked(bud));
     let Ghost(_cn) = n.push_slice_b(f.name.as_slice(), Tracked(bud));
@@ -3949,6 +3956,7 @@ pub fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>)
         old(bud).n() >= c_bh() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 2 * fields_bytes(fields_view(fields@)) + 50 * fields@.len() + 6,
         fields_view(r@) == request_headers(fields_view(fields@)),
         old(bud).n() - final(bud).n() <= c_bh() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
 {
@@ -3970,6 +3978,7 @@ pub fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>)
     proof {
         lemma_ask_sizes();
         Budget::ask_slots(bud, ask0, fields.len() as nat, slot_bytes::<FieldLine>());
+        crate::qpack::field_section::lemma_line_slots(fields@.len());
     }
     let mut merged: CapVec<u8> = CapVec::with_slots_b(tot, Tracked(bud));
     let ck = x_cookie();
@@ -3979,6 +3988,7 @@ pub fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>)
     while i < fields.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> bud.asked() <= old(bud).asked() + 48 * fields@.len() + tot + fields_bytes(fv.take(i as int)),
             i <= fields.len(),
             fv == fields_view(fields@),
             ck@ == lit_cookie(),
@@ -4074,6 +4084,7 @@ fn connect_x_b(av: Option<&[u8]>, Tracked(bud): Tracked<&mut Budget>) -> (r: Res
         old(bud).n() >= 5 * olen(opt_view(av)) + 4,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked() + olen(opt_view(av)),
         match r {
             Ok(h) => opt_view(av) matches Some(a) && authority_form(a) && h@ == SpecRequestHead::Connect {
                 authority: a,
@@ -4185,6 +4196,7 @@ fn request_x_b(
         old(bud).n() >= 40 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1) + 20,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 7 * fields_bytes(fields_view(fields@)) + 50 * fields@.len() + 6,
         ({
             let (meth, scheme, path) = (fields@[m as int].value@, fields@[sc as int].value@, fields@[pa as int].value@);
             let (a, h) = (opt_view(av), opt_view(hv));
@@ -4250,6 +4262,7 @@ pub fn validate_request_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budge
         old(bud).n() >= c_vr() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 7 * fields_bytes(fields_view(fields@)) + 50 * fields@.len() + 6,
         match r {
             Ok(h) => rfc_validate_request(fields_view(fields@)) == Ok::<SpecRequestHead, u64>(h@),
             Err(c) => rfc_validate_request(fields_view(fields@)) == Err::<SpecRequestHead, u64>(c),

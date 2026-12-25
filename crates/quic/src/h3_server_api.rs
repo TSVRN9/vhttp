@@ -527,6 +527,7 @@ pub trait H3ServerApi: Sized {
         requires
             old(b).n() >= x_h3s_accept(d@.len() as nat),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_accept(d@.len()),
             r matches Some(s) ==> s.wf() && h3s_fresh(s.view()) && accept_datagram_step(
                 d@,
                 path,
@@ -557,6 +558,7 @@ pub trait H3ServerApi: Sized {
             v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
             old(b).n() >= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len()),
             final(self).wf(),
             h3s_step_receive(old(self).view(), keys.deep_view(), d@, path, now, rand@, final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
@@ -578,6 +580,7 @@ pub trait H3ServerApi: Sized {
             v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
             old(b).n() >= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
         ensures
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len()),
             final(self).wf(),
             h3s_step_refeed(old(self).view(), keys.deep_view(), d@, path, now, rand@, final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),

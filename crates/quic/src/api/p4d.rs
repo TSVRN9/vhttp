@@ -307,6 +307,7 @@ pub trait H3sKpApi: H3ServerApi {
         requires
             old(b).n() >= x_h3s_accept(d@.len() as nat) + crate::protect::x_open_datagram(d@.len() as nat),
         ensures
+            crate::api_spec::mem_ask::sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_h3s_accept(d@.len()),
             r matches Some((s, n)) ==> s.wf() && h3s_fresh(s.view()) && accept_datagram_step(
                 d@,
                 path,
@@ -347,6 +348,7 @@ pub trait H3sKpApi: H3ServerApi {
                 d@.len() as nat,
             ),
         ensures
+            crate::api_spec::mem_ask::sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_h3s_receive(d@.len()),
             final(self).wf(),
             opt_kp_wf(*final(kp)),
             h3s_step_receive_kp(
@@ -389,6 +391,7 @@ pub trait H3sKpApi: H3ServerApi {
                 d@.len() as nat,
             ),
         ensures
+            crate::api_spec::mem_ask::sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_h3s_receive(d@.len()),
             final(self).wf(),
             opt_kp_wf(*final(kp)),
             h3s_step_refeed_kp(
@@ -427,6 +430,7 @@ pub trait H3sKpApi: H3ServerApi {
             old(b).n() >= crate::protect_b::x_protect_datagram(d@) + crate::protect_b::c_protect_pkt()
                 * d@.packets.len(),
         ensures
+            final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_seal(d@.packets.len(), crate::datagram::out_datagram_len(d@)),
             final(out).wf(),
             final(out).cap() == old(out).cap(),
             final(out)@ == old(out)@ + rfc_protect_datagram_kp(d@, keys.deep_view(), opt_kp_view(*old(kp))).0,
@@ -444,6 +448,7 @@ pub trait H3sKpApi: H3ServerApi {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == (
                 self.view().conn.v_live(PacketKind::OneRtt),
                 self.view().conn.v_sent(PacketKind::OneRtt).largest_acked,

@@ -908,6 +908,7 @@ pub fn accept_conn<C: ConnApi>(
         // the datagram's opening (AEAD-COST), the connection's construction and its first datagram
         old(b).n() >= x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat),
     ensures
+        sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_open(d@.len()) + d@.len() + m_c_accept(d@.len()) + m_c_datagram(d@.len()),
         r matches Some((c, n)) ==> c.wf() && accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), Some(c.view()))
             && n as nat == accept_failed(d@, keys.deep_view()),
         r is None ==> accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), None),
@@ -963,6 +964,7 @@ pub fn accept_conn<C: ConnApi>(
     proof {
         lemma_conn_cost_values();
         assert(plains_view(packets@) == rxv.packets);
+        lemma_load_le(plains_load(plains_view(packets@)), d@.len());
         assert(x_conn(plains_load(plains_view(packets@))) <= x_conn(d@.len() as nat)) by (nonlinear_arith)
             requires
                 plains_load(plains_view(packets@)) <= d@.len(),
@@ -1122,6 +1124,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         requires
             old(b).n() >= x_h3s_accept(d@.len() as nat),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_accept(d@.len()),
             r matches Some((s, n)) ==> n as nat == accept_failed(d@, keys.deep_view()) && s.wf() && h3s_fresh(s.view()) && accept_datagram_step(
                 d@,
                 path,
@@ -1149,6 +1152,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             Some(c) => c,
             None => return None,
         };
+        proof {
+            lemma_asks();
+        }
         let h3 = H::new(Tracked(b));
         tick(Tracked(b), 1);
         let pend = PendQ::new(Tracked(b));
