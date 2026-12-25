@@ -926,6 +926,7 @@ impl LocalCids {
             self.wf(),
             old(bud).n() >= c_lc_find(),
         ensures
+            final(bud).asked() <= old(bud).asked() + m_cid(),
             old(bud).n() - final(bud).n() <= c_lc_find(),
             (r is None) == (self.pending_spec().len() == 0),
             r matches Some(f) ==> {
@@ -954,7 +955,10 @@ impl LocalCids {
                     Frame::NewConnectionId {
                         seq: e.0,
                         retire_prior_to: 0,
-                        cid: slice_to_vec(e.1.as_slice()),
+                        cid: {
+                            proof { Budget::ask(bud, m_cid()); }
+                            slice_to_vec(e.1.as_slice())
+                        },
                         reset_token: e.2,
                     },
                 )
