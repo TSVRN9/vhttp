@@ -4,7 +4,7 @@
 
 use super::*;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::mem_ask::{lemma_sized, m_record, sized};
+use crate::api_spec::mem_ask::{m_record, sized};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::{SpecPathCc, SpecRecovery};
 #[cfg(verus_keep_ghost)]
@@ -906,11 +906,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_com(),
     {
         hide(Connection::streams_tx_in);
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         let ghost s = d@.packets;
         let p = &d.packets[i];
         proof {
@@ -991,11 +986,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 3 * c_tx_com(),
     {
         hide(Connection::streams_tx_in);
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         let ghost o = *self;
         let ghost s = d@.packets;
         proof {

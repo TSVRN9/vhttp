@@ -1,7 +1,7 @@
-//! What one unit and one turn may ask of the allocator, in bytes (row mem-turn-peak; docs/areas/cl-mem0.md). At any moment of
-//! a turn the bytes held are at most those held at its start and those asked for since, so `MEM_TOTAL + TURN_MEM` bounds the
-//! peak once each unit ensures its cap here. Nothing proves that yet: these are the caps, with the clauses of
-//! `h3::api_spec::mem_ask`. Boot has mints of its own and is not covered.
+//! What one unit and one turn may ask of the allocator, in bytes (carryover mem-turn-peak). At any
+//! moment of a turn the bytes held are at most those held at its start and those asked for since, so `MEM_TOTAL + TURN_MEM` bounds
+//! the peak (`crate::peak`). Every unit ensures its cap here if the calls below it keep theirs (`calls_capped`), which is not proved
+//! yet of the shipped connection, route table and Retry key. Boot has mints of its own and is not covered.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -73,10 +73,10 @@ pub open spec fn m_tail() -> nat {
     m_cids() + 34 * m_route_op() + m_route_remove() + m_respond(0x400) + 0x1_0000 + 3 * m_small()
 }
 
-/// A unit on a datagram of `d` bytes: the header's copies or a reply of the shell's own, and `receive`, the dearest
-/// call (`lemma_m_receive_most`).
+/// A unit on a datagram of `d` bytes: the header's copies or a reply of the shell's own, and `accept`, the dearest
+/// call (`lemma_m_accept_most`).
 pub open spec fn m_datagram(d: nat) -> nat {
-    0x1_0000 + 4 * d + m_receive(d) + m_tail()
+    0x1_0000 + 4 * d + m_accept(d) + m_tail()
 }
 
 /// A timer's unit.
@@ -128,18 +128,18 @@ pub open spec fn TURN_MEM() -> nat {
     m_turn(65_535, 1346)
 }
 
-/// `m_turn` rises in both arguments, so `TURN_MEM` bounds every turn: 898 MiB, within the 1 GiB the plan allows.
+/// `m_turn` rises in both arguments, so `TURN_MEM` bounds every turn: 937 MiB, within the 1 GiB the plan allows.
 pub proof fn lemma_turn_mem(d: nat, k: nat)
     requires
         d <= 65_535,
         k <= 1346,
     ensures
         m_turn(d, k) <= TURN_MEM(),
-        TURN_MEM() == 941_197_435,
+        TURN_MEM() == 982_051_719,
 {
     lemma_m_values();
-    lemma_m_receive_line(d);
-    lemma_m_receive_line(65_535);
+    lemma_m_accept_line(d);
+    lemma_m_accept_line(65_535);
 }
 
 } // verus!

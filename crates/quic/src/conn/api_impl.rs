@@ -24,6 +24,10 @@ use crate::rfc_conn::{conn_tied, lemma_same_pns_tied, lemma_dgram_tied, lemma_la
 verus! {
 
 impl ConnApi for Connection {
+    open spec fn capped() -> bool {
+        sized()
+    }
+
     closed spec fn view(&self) -> SpecConn {
         self.view_spec()
     }

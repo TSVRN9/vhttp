@@ -1117,6 +1117,7 @@ fn scan_m_b(
             None => scan_chain(cfg@, ch, pass, 0) is None,
         },
         old(b).n() - final(b).n() <= MAX_CHAINS,
+        final(b).asked() <= old(b).asked(),
 {
     hide(chain_ok);
     proof {
@@ -1135,6 +1136,7 @@ fn scan_m_b(
             n <= MAX_CHAINS,
             old(b).n() >= MAX_CHAINS,
             old(b).n() - b.n() == i,
+            b.asked() <= old(b).asked(),
         decreases n - i,
     {
         tick(Tracked(b), 1);
@@ -1165,6 +1167,7 @@ fn select_chain_m_b(
             None => rfc_select_chain(cfg@, ch) is None,
         },
         old(b).n() - final(b).n() <= 4 * MAX_CHAINS,
+        final(b).asked() <= old(b).asked(),
 {
     proof {
         lemma_scan_chain(cfg@, ch, 0, 0);
@@ -1219,6 +1222,7 @@ pub fn negotiate_ch_b(
         r == rfc_negotiate(ch, cfg@, after_hrr),
         r matches Err(e) ==> allowed_negotiate_err(ch, cfg@, after_hrr, e),
         old(b).n() - final(b).n() <= 4 * MAX_CHAINS,
+        final(b).asked() <= old(b).asked(),
 {
     if !aes {
         return Err(ALERT_HANDSHAKE_FAILURE);

@@ -159,7 +159,7 @@ pub fn accept_datagram_b(
     requires
         old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + crate::conn::c_accept(),
     ensures
-        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_open(d@.len()) + crate::api_spec::mem_ask::m_c_accept(d@.len()) + 2 * d@.len() + crate::ask::m_cid(),
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_open(d@.len()) + crate::api_spec::mem_ask::m_c_accept(0) + crate::api_spec::mem_ask::m_c_load() * d@.len() + 2 * d@.len() + crate::ask::m_cid() + crate::ask::m_new_path(),
         r matches Some(c) ==> c.wf(),
         r matches Some(c) ==> c.settled(),
         r is Some ==> rfc_long_header(d@) matches Some(SpecHeader::Long { ty: LongType::Initial, .. }),
@@ -179,7 +179,6 @@ pub fn accept_datagram_b(
     hide(rfc_open_datagram);
     proof {
         lemma_open_header(d@.len());
-        Connection::lemma_accept_ask();
     }
     let (dcid, Ghost(w)) = initial_dcid(d, Tracked(bud));
     // the header's parse, `c_header(d)`: `x_open_datagram(d)` holds it with the opening
@@ -214,7 +213,6 @@ pub fn accept_datagram_b(
     };
     proof {
         assert(c.odcid_spec() == dcid@);
-        assert(c.streams_view() is None);
     }
     let ghost c0 = c;
     let ghost g = plains_crypto(plains_view(rx.packets@));

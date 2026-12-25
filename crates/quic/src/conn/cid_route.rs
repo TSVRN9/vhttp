@@ -1,7 +1,7 @@
 //! N11 (SCT-R10, ruling COORD-R5): the CIDs the shell's table routes to this connection. `routed_g` is the set a
 //! poll last left routed (`route_fold` of the log over it; only `poll_cid_updates` writes it). The log, applied in
 //! order, removes only routed CIDs and keeps at most `PER_CONN` routed after every update, and its result is the
-//! CIDs now routed: the client's original DCID while Initial keys live, then every CID issued, retired ones too
+//! CIDs now routed: the client's original DCID until a Handshake packet is processed, then every CID issued, retired ones too
 //! (`routed_seq`): a packet to a retired CID still reaches the connection, which drops it, so it is never answered with
 //! a Stateless Reset while the connection lives (RFC 9000 §11, §21.11). That
 //! holds while every `Add` so far was of a CID not routed at its point (`log_fresh`), which the shell's fresh draws
@@ -43,7 +43,7 @@ pub closed spec fn log_fresh(s: Set<Seq<u8>>, l: Seq<CidUpdate>) -> bool {
     forall|j: int| 0 <= j < l.len() && (#[trigger] l[j]) is Add ==> !route_fold(s, l.take(j)).contains(l[j]->Add_0@)
 }
 
-/// The CIDs in use: the client's original DCID while Initial keys live, then the CIDs issued, `a`.
+/// The CIDs in use: the client's original DCID while it is (`live`), then the CIDs issued, `a`.
 pub closed spec fn routed_seq(live: bool, od: Seq<u8>, a: Seq<Seq<u8>>) -> Seq<Seq<u8>> {
     (if live {
         seq![od]
@@ -324,9 +324,14 @@ pub proof fn lemma_issued_routed(r: Set<Seq<u8>>, clean: bool, l: Seq<CidUpdate>
         clean && log_fresh(r, l),
     ensures
         forall|i: int| 0 <= i < a.len() ==> route_fold(r, l).contains(#[trigger] a[i]),
+        live ==> route_fold(r, l).contains(od),
 {
     let s = routed_seq(live, od, a);
     let off: int = if live { 1 } else { 0 };
+    if live {
+        assert(s[0] == od);
+        assert(s.to_set().contains(od));
+    }
     assert forall|i: int| 0 <= i < a.len() implies route_fold(r, l).contains(#[trigger] a[i]) by {
         assert(s[off + i] == a[i]);
         assert(s.to_set().contains(a[i]));
@@ -408,7 +413,7 @@ pub proof fn lemma_route_issue(r: Set<Seq<u8>>, clean: bool, l: Seq<CidUpdate>, 
     lemma_route_add(r, clean, l, routed_seq(live, od, a0), u);
 }
 
-/// The Initial keys discarded: the original DCID out of use and its `Remove` logged.
+/// The first Handshake packet processed: the original DCID out of use and its `Remove` logged.
 pub proof fn lemma_route_drop_od(r: Set<Seq<u8>>, clean: bool, l: Seq<CidUpdate>, od: Seq<u8>, a: Seq<Seq<u8>>,
     u: CidUpdate)
     requires

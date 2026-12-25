@@ -614,7 +614,7 @@ impl Connection {
                     assert(self.issued_g@.subrange(self.add_mark@ as int, self.issued_g@.len() as int)
                         =~= g0.subrange(self.add_mark@ as int, g0.len() as int).push(x));
                     // N11: the new CID put in use.
-                    super::cid_route::lemma_route_issue(self.routed_g@, self.dirty_g@ == 0, l0, self.live_i,
+                    super::cid_route::lemma_route_issue(self.routed_g@, self.dirty_g@ == 0, l0, self.od_used(),
                         self.ids@.odcid, g0, self.issued_g@, self.cid_updates@.last());
                 }
             }
@@ -632,7 +632,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= 2 * c_disc(),
         ensures
-            final(bud).asked() <= old(bud).asked() + 3 * crate::conn::m_pns() + 2 * crate::ask::m_cid(),
+            final(bud).asked() <= old(bud).asked() + 3 * crate::conn::m_pns(),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_discard_closed(old(self).view_spec(), final(self).view_spec()),
             Self::discard_closed_ensures_b(*old(self), *final(self)),
@@ -662,6 +662,7 @@ impl Connection {
             old(out).cap() >= crypto_read_len(*old(self), level, max),
             old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 320,
             conn_ins_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_crypto_read(old(self).view_spec(), final(self).view_spec()),
@@ -773,7 +774,7 @@ impl Connection {
                 0
             }),
         ensures
-            final(bud).asked() <= old(bud).asked() + 2 * (crate::conn::m_pns() + crate::ask::m_cid()) + 32,
+            final(bud).asked() <= old(bud).asked() + 2 * crate::conn::m_pns() + 32,
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_handshake_complete(old(self).view_spec(), final(self).view_spec()),
             Self::on_handshake_complete_ensures_b(*old(self), *final(self), alpn, now, rand),
@@ -815,7 +816,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= 2 * c_disc(),
         ensures
-            final(bud).asked() <= old(bud).asked() + 3 * crate::conn::m_pns() + 2 * crate::ask::m_cid(),
+            final(bud).asked() <= old(bud).asked() + 3 * crate::conn::m_pns(),
             // The frame (G2): `discard_b`'s, twice.
             *final(self) == (Connection {
                 live_i: final(self).live_i,
@@ -957,6 +958,7 @@ impl Connection {
             old(out).cap() >= crypto_read_len(*old(self), level, max),
             old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 320,
             Connection::ins_kept(*old(self), *final(self)),
             final(out)@ == crypto_read_bytes(*old(self), level, final(out)@.len()),
             forall|p: nat| old(self).crypto_base_spec(level) <= p < old(self).crypto_base_spec(level) + final(out)@.len()
@@ -1020,6 +1022,7 @@ impl Connection {
             old(out).cap() >= crypto_take(old(self).crx_spec(level), max),
             old(bud).n() >= 18 * crypto_take(old(self).crx_spec(level), max) + 5608,
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 320,
             *final(self) == (match level {
                 PacketKind::Initial => Connection { crx_i: final(self).crx_i, ..*old(self) },
                 PacketKind::Handshake => Connection { crx_h: final(self).crx_h, ..*old(self) },
@@ -1066,6 +1069,7 @@ impl Connection {
             old(out).cap() >= crypto_read_len(*old(self), level, max),
             old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 320,
             Connection::ins_kept(*old(self), *final(self)),
             final(out)@ == crypto_read_bytes(*old(self), level, final(out)@.len()),
             forall|p: nat| old(self).crypto_base_spec(level) <= p < old(self).crypto_base_spec(level) + final(out)@.len()
@@ -1598,7 +1602,7 @@ impl Connection {
                 0
             }),
         ensures
-            final(bud).asked() <= old(bud).asked() + 2 * (crate::conn::m_pns() + crate::ask::m_cid()) + 32,
+            final(bud).asked() <= old(bud).asked() + 2 * crate::conn::m_pns() + 32,
             final(self).phase_spec() is Open ==> final(self).now == old(self).now,
             // The frame (G2): `complete_checked_b`'s.
             *final(self) == (Connection {
@@ -1697,7 +1701,7 @@ impl Connection {
                 0
             }),
         ensures
-            final(bud).asked() <= old(bud).asked() + 2 * (crate::conn::m_pns() + crate::ask::m_cid()) + 32,
+            final(bud).asked() <= old(bud).asked() + 2 * crate::conn::m_pns() + 32,
             final(self).phase_spec() is Open ==> final(self).now == old(self).now,
             // The frame (G2): `complete_open_b`'s or a close's fields, and the stamp.
             *final(self) == (Connection {
@@ -1793,7 +1797,7 @@ impl Connection {
             old(self).streams is Some,
             old(bud).n() >= c_complete(),
         ensures
-            final(bud).asked() <= old(bud).asked() + 2 * (crate::conn::m_pns() + crate::ask::m_cid()) + 32,
+            final(bud).asked() <= old(bud).asked() + 2 * crate::conn::m_pns() + 32,
             // The frame (G2): the two discards, the completion flags and the issued CIDs.
             *final(self) == (Connection {
                 live_i: final(self).live_i,

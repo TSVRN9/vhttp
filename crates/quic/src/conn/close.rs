@@ -643,7 +643,7 @@ impl Connection {
             old(self).pend@ == pend_empty(),
             old(bud).n() >= c_disc_one(),
         ensures
-            final(bud).asked() <= old(bud).asked() + crate::conn::m_pns() + crate::ask::m_cid(),
+            final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
             // The frame (G2).
             Connection::moved_discard(*old(self), *final(self)),
             // CONN-IF (G1): no stream state moves.
@@ -664,6 +664,8 @@ impl Connection {
                 PacketKind::Initial,
             ),
             k is Initial ==> final(self).recv_h == old(self).recv_h,
+            // N11: no ID of ours goes out of use; the client's first does with its first Handshake packet (`record_packet`).
+            final(self).cid_updates == old(self).cid_updates,
             final(self).recv_1 == old(self).recv_1,
             final(self).out_log() == old(self).out_log(),
             final(self).paths == old(self).paths,
@@ -709,16 +711,6 @@ impl Connection {
                 self.ctx_i.retire_b(Tracked(bud));
                 proof { Budget::ask(bud, crate::conn::m_pns()); }
                 self.recv_i.restart(k);
-                let ghost l0 = self.cid_updates@;
-                proof { Budget::ask(bud, crate::ask::m_cid()); }
-                self.cid_updates.push(CidUpdate::Remove(exact_copy(self.ids.odcid())));
-                proof {
-                    lemma_adds_push(l0, self.cid_updates@.last());
-                    assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
-                    // N11: the original DCID put out of use with the Initial keys.
-                    super::cid_route::lemma_route_drop_od(self.routed_g@, self.dirty_g@ == 0, l0, self.ids@.odcid,
-                        self.issued_g@, self.cid_updates@.last());
-                }
             },
             PacketKind::Handshake => {
                 if !self.live_h {
@@ -758,10 +750,6 @@ impl Connection {
             Connection::lemma_drop_conn(*old(self), *self, k);
             lemma_ctx_both(*old(self));
             lemma_ctx_both(*self);
-            assert(cids_only(self.cid_updates@));
-            if k is Initial {
-                assert(self.cid_updates@.last()->Remove_0@ == self.ids@.odcid);
-            }
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
             lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
             // The discard may take the last record out of flight, so it opens a new burst allowance.
