@@ -1,8 +1,8 @@
 diff --git a/crates/shell/src/units_g/dgram.rs b/crates/shell/src/units_g/dgram.rs
-index d4bad9f37..74dbc8562 100644
+index b6d9f428b..0f8a59f95 100644
 --- a/crates/shell/src/units_g/dgram.rs
 +++ b/crates/shell/src/units_g/dgram.rs
-@@ -198,7 +198,7 @@ fn gate<'a, S: QsNeeds<'a>, R: RouteApi>(
+@@ -202,7 +202,7 @@ fn gate<'a, S: QsNeeds<'a>, R: RouteApi>(
          assert(live == v0.slots.dom().len());
          assert(addr@ == from.b@);
      }
