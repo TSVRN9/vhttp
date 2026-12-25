@@ -6,6 +6,8 @@ use vstd::prelude::*;
 use crate::master::handshake::*;
 use crate::master::*;
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_paths::tp_rest;
 use quic::api_spec::p10a::*;
 #[cfg(verus_keep_ghost)]
 use quic::tp::rfc_transport_params;
@@ -21,13 +23,17 @@ pub open spec fn params_plain(cfg: SpecConfig) -> bool {
     cfg.params@.original_destination_connection_id is None
 }
 
-/// `tp_ok`'s clause on the two IDs that are the client's, for a life of `tp` and `od` that `h[at]` began.
+/// `tp_ok` but for the source ID, for a life of `tp` and `od` that `h[at]` began: the two IDs that are the client's, and that all but
+/// the IDs and the reset token is the configuration's.
 #[verifier::opaque]
 pub open spec fn ids_told(h: Seq<Ev>, cfg: SpecConfig, tp: Seq<u8>, od: Seq<u8>, at: int) -> bool {
-    params_plain(cfg) ==> (rfc_transport_params(tp, false) matches Ok(t) && match token_in(h, cfg, at) {
-        Token::Valid(o) => t.original_destination_connection_id == Some(o) && t.retry_source_connection_id == Some(od),
-        _ => t.original_destination_connection_id == Some(od) && t.retry_source_connection_id is None,
-    })
+    rfc_transport_params(tp, false) matches Ok(t) && {
+        &&& params_plain(cfg) ==> match token_in(h, cfg, at) {
+            Token::Valid(o) => t.original_destination_connection_id == Some(o) && t.retry_source_connection_id == Some(od),
+            _ => t.original_destination_connection_id == Some(od) && t.retry_source_connection_id is None,
+        }
+        &&& tp_rest(t, cfg.params@)
+    }
 }
 
 pub proof fn lemma_ids_on(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, tp: Seq<u8>, od: Seq<u8>, at: int)

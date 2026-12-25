@@ -575,7 +575,7 @@ pub proof fn lemma_reply_act(r: Run)
 {
     lemma_read(r, 11);
     assert(upto(r, 11).last() == act(r, 10));
-    assert(owed_reply(hist(r), r.cfg, upto(r, 11), 0) is Some) by {
+    assert(holds_owed(hist(r), r.cfg, life(r), upto(r, 11), 0)) by {
         reveal(http_good);
     }
     assert forall|i: int| 0 <= i < 11 implies #[trigger] upto(r, 11)[i] != (Act::Reply { id: 0 }) by {

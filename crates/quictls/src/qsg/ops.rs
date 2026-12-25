@@ -597,6 +597,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             assert(h3s_held_ok(self.view().h3s));
             lemma_inv_pn(self.view().h3s.conn);
+            assert(v_tls_sent(self.view())) by { self.lemma_wf(); }
             self.lemma_credit();
             lemma_close_then_update(v0, m0, now, r is Some);
             crate::api_spec::qs_sealed::lemma_tx_sealed_of(v0, now, with_kp(m0, qs_updated(v0, now, r is Some)), self.view(), r, out@);
@@ -626,6 +627,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// `on_timeout`'s last step: the key phase's timer (RFC 9001 §6.5).
+    #[verifier::spinoff_prover]
     fn kp_timeout(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
