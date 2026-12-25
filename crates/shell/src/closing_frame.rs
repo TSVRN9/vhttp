@@ -82,7 +82,7 @@ pub proof fn lemma_took_alike(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>)
 }
 
 /// The last packet is act `n`'s, and those before it were taken in before.
-proof fn lemma_took_end(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>) -> (n: int)
+pub proof fn lemma_took_end(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>) -> (n: int)
     requires
         took(h, a, rx),
         rx.len() > 0,
@@ -320,7 +320,7 @@ proof fn lemma_excepted_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// Where frame `j` of the packet of act `n`, the last to open one, is among all received.
-proof fn lemma_frame_place(h: Seq<Ev>, a: Seq<Act>, n: int)
+pub proof fn lemma_frame_place(h: Seq<Ev>, a: Seq<Act>, n: int)
     requires
         0 <= n < a.len(),
         a[n] is Opened,
@@ -405,7 +405,7 @@ pub proof fn lemma_sent_then(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, log: Seq<S
 
 /// The frames before the `j`th of the last packet, as quic and the acts have them.
 #[verifier::spinoff_prover]
-proof fn lemma_before(h: Seq<Ev>, a: Seq<Act>, n: int, l0: Seq<RxPkt>, x: RxPkt, j: int)
+pub proof fn lemma_before(h: Seq<Ev>, a: Seq<Act>, n: int, l0: Seq<RxPkt>, x: RxPkt, j: int)
     requires
         0 <= n < a.len(),
         a[n] matches Act::Opened { p, .. } && p == x.p,

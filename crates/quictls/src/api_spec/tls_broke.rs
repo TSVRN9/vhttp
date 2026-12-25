@@ -92,10 +92,12 @@ pub open spec fn clean(v: SpecQuicServer) -> bool {
     &&& quic::rfc_conn::all_judged(quic::rfc_conn::ends_of(c), c.rx_log, c.out_log)
 }
 
-/// While the connection is open its record is `clean`, and HTTP/3 was told all the streams had for it (`h3_on`).
+/// While the connection is open its record is `clean`, and HTTP/3 was told all the streams had for it (`h3_on`); and always, no frame it
+/// processed broke a MUST but the last, for which it closed (`conn_lawful`).
 pub open spec fn unbroken(v: SpecQuicServer) -> bool {
     &&& v.h3s.conn.v_phase_spec() is Open ==> clean(v)
     &&& h3_on(v)
+    &&& quic::rfc_conn::conn_lawful(v.h3s.conn)
 }
 
 /// The connection keeps why it ended (`conn_why_kept`), and what it had sent.

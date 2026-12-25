@@ -14,6 +14,7 @@ pub mod backlog;
 pub mod blind;
 pub mod blind_recv;
 pub mod blind_early;
+pub mod blind_first;
 pub mod blind_rest;
 pub mod came;
 pub mod challenged;
@@ -113,6 +114,9 @@ pub mod phases;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod aead_worn;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod first_ended;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod key_early;

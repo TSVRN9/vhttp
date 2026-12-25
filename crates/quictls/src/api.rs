@@ -971,6 +971,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
         !c.v_td_pending(),
         !quic::conn::v_rec_backlog(c),
         crate::api_spec::qs_view::tp_told(c, t),
+        quic::rfc_conn::conn_lawful(c),
     ensures
         q == qs_around(h3s_around(c), t),
         qs_inv(q),
@@ -1511,6 +1512,8 @@ pub proof fn sat_QuicServerApi(
         quic::api_spec::conn_fed::trs_lawful(cp),
         crate::api_spec::qs_view::tp_told(cp, t),
         crate::api_spec::qs_view::tp_told(c, t),
+        quic::rfc_conn::conn_lawful(c),
+        quic::rfc_conn::conn_lawful(cr),
         crate::api_spec::qs_view::tp_told(cr, t),
         crate::api_spec::qs_view::tp_told(ct, t),
         crate::api_spec::qs_view::tp_told(cx, t),

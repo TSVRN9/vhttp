@@ -823,6 +823,10 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         crate::blind_early::lemma_rest_reset(h, cfg, l, m);
         crate::blind_early::lemma_rest_unspent(h, cfg, l, m);
     }
+    assert forall|j: int| 0 <= j < ms.len() implies closes_first(h, cfg, #[trigger] ms[j]) by {
+        assert(closes_first(h, cfg, ls[j]));
+        crate::blind_first::lemma_rest_first(h, cfg, ls[j], ms[j]);
+    }
 }
 
 } // verus!

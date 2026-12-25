@@ -246,6 +246,52 @@ pub open spec fn frame_ends(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<Fr>
     exists|c: u64| #[trigger] frame_broken(cfg, no_id, g, s, x, c) && !may_pass(cfg, g, s, x, c)
 }
 
+/// What may end the connection at a RETIRE_CONNECTION_ID frame for the ID its own packet went to, `dcid`: `s` are the frames sent, `tp` our
+/// transport parameters.
+pub open spec fn retires_own(tp: Seq<u8>, s: Seq<Fr>, dcid: Seq<u8>, q: u64) -> bool {
+    ||| q == 0 && names_id(tp, dcid)
+    ||| exists|i: int| 0 <= i < s.len() && ((#[trigger] s[i]).f matches SpecFrame::NewConnectionId { seq, cid, .. } && seq == q && cid == dcid)
+}
+
+/// A NEW_CONNECTION_ID frame among `g` contradicts another, or the ID `cs` of the client's first packet.
+pub open spec fn ids_contradict(cs: Seq<u8>, g: Seq<Fr>) -> bool {
+    ||| exists|i: int, j: int| 0 <= i < j < g.len() && (#[trigger] g[i].f matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && (
+    #[trigger] g[j].f matches SpecFrame::NewConnectionId { seq: q, cid: d, reset_token: t, .. } && !(seq == q && cid == d && reset_token == t) && (
+    seq == q || cid == d || reset_token == t)))
+    ||| exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::NewConnectionId { seq, cid, .. } && (seq == 0 || cid == cs))
+}
+
+/// Why frame `x` of a packet sent to `dcid`, received after `g` when `s` had been sent, ends the connection with `c`: it breaks a rule, or
+/// an RFC permits it (`may_close`; the client's IDs to be retired as `ids_piled` counts them, row mm-close-ids). `cs`: the client's first ID; `tp`: our
+/// transport parameters.
+pub open spec fn frame_why(cfg: SpecConfig, tp: Seq<u8>, cs: Seq<u8>, dcid: Seq<u8>, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c: u64) -> bool {
+    ||| frame_broken(cfg, cs.len() == 0, g, s, x, c)
+    ||| c == PROTOCOL_VIOLATION && x.f is RetireConnectionId && retires_own(tp, s, dcid, x.f->RetireConnectionId_0)
+    ||| c == PROTOCOL_VIOLATION && ids_contradict(cs, g.push(x))
+    ||| c == CRYPTO_BUFFER_EXCEEDED && exists|k: PacketKind, i: int| #[trigger] past_buffer(g.push(x), k, i)
+    ||| c == CONNECTION_ID_LIMIT_ERROR && x.f is NewConnectionId && ids_piled(cfg, g.push(x))
+}
+
+/// Frame `i` of those received by the acts `a`, one of act `n`'s packet, the last to be opened, ended the connection with `c`, and no frame
+/// before it had to end it. The rest of the packet was not processed.
+pub open spec fn closed_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, i: int, c: u64) -> bool {
+    let (g, all, s) = (frames_in(h, a.take(n)), frames_in(h, a), frames_out(h, a.take(n)));
+    &&& 0 <= n < a.len() && a[n] is Opened && g.len() <= i < all.len()
+    &&& frame_why(cfg, l.tp, first_scid(a), a[n]->Opened_p.dcid, all.take(i), s, all[i], c)
+    &&& forall|k: int| k != n ==> !#[trigger] act_ends(h, cfg, a, k)
+    &&& forall|m: int| g.len() <= m < i ==> !frame_ends(cfg, first_scid(a).len() == 0, all.take(m), s, #[trigger] all[m])
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-11
+//# An endpoint that detects an error SHOULD signal the existence of that
+//# error to its peer.
+/// D1's "never passed over for a milder code", of the frames: a close with code `c` after `a`, HTTP/3's if `app`, is for the first frame
+/// that had to end the connection or for one before it, or no frame received had to.
+pub open spec fn first_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, app: bool, c: u64) -> bool {
+    ||| forall|n: int| !#[trigger] act_ends(h, cfg, a, n)
+    ||| !app && exists|n: int, i: int| #[trigger] closed_for(h, cfg, l, a, n, i, c)
+}
+
 /// One of the frames opened by act `n` must end the connection.
 pub open spec fn act_ends(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: int) -> bool {
     0 <= n < a.len() && a[n] is Opened && {
@@ -863,6 +909,20 @@ pub open spec fn dgram_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 /// Of every datagram of the life.
 pub open spec fn closes_known(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_closes(h, cfg, l, l.acts.take(n), ps))
+}
+
+/// Each CONNECTION_CLOSE among `ps`, sent after the acts `a`, is `first_ended`.
+pub open spec fn dgram_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
+    forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() ==> (#[trigger] ps[j].frames[i] matches SpecFrame::ConnectionClose {
+        app,
+        error_code,
+        ..
+    } ==> first_ended(h, cfg, l, a, app, error_code))
+}
+
+/// No close of the life passes over a frame that had to end the connection for a later one (row mm-close-milder).
+pub open spec fn closes_first(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_first(h, cfg, l, l.acts.take(n), ps))
 }
 
 /// The bytes that HTTP/3 has read by the acts `a` of a unidirectional stream of the client's are in error: its control stream or a QPACK

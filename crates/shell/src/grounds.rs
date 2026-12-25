@@ -66,6 +66,7 @@ pub open spec fn led_ok_by(a: Seq<Act>, q: SpecQuicServer) -> bool {
     &&& why_told(q)
     &&& pkts_told(q)
     &&& placed(a, q.h3s.conn.rx_log)
+    &&& quic::rfc_conn::conn_lawful(q.h3s.conn)
 }
 
 /// A close that is act `i` of `l` has its ground.
@@ -384,7 +385,12 @@ proof fn lemma_lives_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     crate::wrote::lemma_wrote_upto(h, cfg, run, units, k);
     assert(crate::wrote::wrote(s, w)) by { reveal(crate::wrote::led_at) }
     assert forall|c: ConnId| #[trigger] w.who.contains_key(c) implies out_in(s.slots[c].q, w.ls[w.who[c]]) by {
-        crate::wrote::lemma_out_of(s.slots[c].q);
+        let q = s.slots[c].q;
+        crate::wrote::lemma_out_of(q);
+        assert(w.ls[w.who[c]].out == crate::wrote::out_of(q));
+        if (q.h3s.emitted)(3).len() > 0 {
+            assert(crate::wrote::out_of(q).contains_key(3));
+        }
     }
     reveal(lives_out);
 }

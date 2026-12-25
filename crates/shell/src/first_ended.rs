@@ -1,0 +1,251 @@
+//! D1 of frames, "never passed over for a milder code" (`master::first_ended`): the frame that a life's connection closed for came before
+//! every other that had to end it. From quic's record of the packets it processed (`conn_lawful`): none before the last broke a MUST, and in
+//! the last none before the frame it closed for. Row mm-close-milder.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::closing_frame::*;
+use crate::credit::{bare, lemma_pkts_norm};
+use crate::frame_ends::{lemma_frame_must, lemma_none_ends, lemma_seqs};
+use crate::grounds::*;
+use crate::heard::*;
+use crate::judged::*;
+use crate::master::*;
+use crate::outs::*;
+use crate::exact::*;
+use crate::heard_fold::*;
+use crate::theorem::*;
+use crate::tls_judged::*;
+use crate::tp_ids::ids_told;
+use crate::why_run::*;
+use quic::api_spec::conn_paths::tp_rest;
+use quic::api_spec::conn_view::{RxPkt, SpecConn};
+use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log;
+use quic::datagram::{SpecOutDatagram, SpecOutPacket};
+use quic::rfc_cids::told_prior;
+use quic::rfc_conn::{all_judged, conn_lawful, ends_of, frame_may, frame_must, lawful_at, none_must, pkt_cut, pkt_frames, rx_of, Ends, RxFr};
+use quic::tp::SpecTp;
+use quictls::api_spec::qs_acts::scid_of;
+use quictls::api_spec::qs_link::{ends_told, pkts_told};
+use quictls::api_spec::qs_view::SpecQuicServer;
+
+verus! {
+
+/// quic's count of the client's IDs, by the frames as the master theorem has them.
+#[verifier::spinoff_prover]
+pub proof fn lemma_counted_over(cfg: SpecConfig, g: Seq<Fr>, x: Fr, c: u64)
+    requires
+        frame_excepted(cfg, g, x, c),
+    ensures
+        c == quic::codes::CONNECTION_ID_LIMIT_ERROR,
+        ids_piled(cfg, g.push(x)),
+{
+    let g = g.push(x);
+    let limit = cfg.params@.active_connection_id_limit;
+    lemma_seqs(g);
+    let r = vstd::set_lib::set_int_range(0, 2 * limit + 1);
+    vstd::set_lib::lemma_int_range(0, 2 * limit + 1);
+    assert forall|q: int| r.contains(q) implies told_seqs(g).contains(q) by {
+        assert(told_to_retire(g, q as u64) <==> (q as u64) < told_prior(bare(g)));
+    }
+    vstd::set_lib::lemma_len_subset(r, told_seqs(g));
+}
+
+proof fn lemma_so_why(cfg: SpecConfig, tp: Seq<u8>, cs: Seq<u8>, dcid: Seq<u8>, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c: u64)
+    requires
+        frame_so(cfg, tp, cs, dcid, g, s, x, c),
+    ensures
+        frame_why(cfg, tp, cs, dcid, g, s, x, c),
+{
+    hide(frame_broken);
+    hide(ids_contradict);
+    hide(retires_own);
+    hide(past_buffer);
+    hide(ids_piled);
+    reveal(frame_so);
+    if frame_excepted(cfg, g, x, c) {
+        lemma_counted_over(cfg, g, x, c);
+    }
+}
+
+/// `lawful_at` of the frame that ended the connection, opened.
+#[verifier::spinoff_prover]
+proof fn lemma_at_frame(v: SpecConn, j: int, app: bool, c: u64)
+    requires
+        lawful_at(v, Some(j)),
+        v.v_close_spec() matches Some((b, x, _)) && b == app && x == c,
+    ensures
+        ({
+            let (l0, x, p) = (v.rx_log.drop_last(), v.rx_log.last(), ends_of(v));
+            let (add, out) = (pkt_frames(pkt_cut(x, j + 1)), v.out_log.take(x.sent as int));
+            &&& !app && v.rx_log.len() > 0 && 0 <= j < x.p.frames.len() && x.sent <= v.out_log.len()
+            &&& all_judged(p, l0, v.out_log)
+            &&& none_must(p, rx_of(l0), out, rx_of(l0) + add.drop_last())
+            &&& frame_may(p, rx_of(l0) + add.drop_last(), out, add.last(), c)
+        }),
+{
+    hide(none_must);
+    hide(all_judged);
+    hide(frame_may);
+}
+
+/// No act but `n`, the last to open a packet, took in a frame that had to end the connection.
+#[verifier::spinoff_prover]
+proof fn lemma_others(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, p: Ends, rx: Seq<RxPkt>, log: Seq<SpecOutDatagram>, n: int, k: int)
+    requires
+        rx.len() > 0,
+        all_judged(p, rx.drop_last(), log),
+        placed(a, rx),
+        0 <= n < a.len(),
+        a[n] is Opened,
+        took(h, a.take(n), rx.drop_last()),
+        packets_opened(a.take(n)) == rx.len() - 1,
+        sents(a).is_prefix_of(log.map_values(|l: SpecOutDatagram| l.packets)),
+        tp_rest(p.us, cfg.params@),
+        p.cs == first_scid(a),
+        k != n,
+    ensures
+        !act_ends(h, cfg, a, k),
+{
+    hide(all_judged);
+    hide(frame_ends);
+    let (b, r) = (a.take(n), rx.drop_last());
+    if act_ends(h, cfg, a, k) {
+        if k > n {
+            let d = a.take(k);
+            assert(packets_opened(a) == rx.len()) by { reveal(placed) }
+            lemma_counts(a, k);
+            lemma_counts(d, n);
+            assert(d.take(n) =~= b && d[n] == a[n]);
+            assert(false);
+        }
+        assert(placed(b, r)) by {
+            assert forall|j: int| 0 <= j < b.len() implies #[trigger] placed_at(b, r, j) by {
+                assert(b.take(j) =~= a.take(j));
+                assert(placed_at(a, rx, j)) by { reveal(placed) }
+                lemma_counts(b, j);
+            }
+            reveal(placed);
+        }
+        lemma_sent_start(h, a, n);
+        assert(first_scid(b) == first_scid(a)) by {
+            assert(b[0] == a[0]);
+        }
+        lemma_none_ends(h, cfg, b, p, r, log, k);
+        assert(b.take(k) =~= a.take(k) && b.take(k + 1) =~= a.take(k + 1));
+    }
+}
+
+/// No frame before the `j`th of the last packet had to end the connection.
+#[verifier::spinoff_prover]
+proof fn lemma_none_sooner(cfg: SpecConfig, p: Ends, g0: Seq<RxFr>, log: Seq<SpecOutDatagram>, y: Seq<RxFr>, all: Seq<Fr>, s: Seq<Fr>, i: int, m: int)
+    requires
+        none_must(p, g0, log, y),
+        y.len() == i <= all.len(),
+        alike(y, all.take(i)),
+        g0.len() <= m < i,
+        tp_rest(p.us, cfg.params@),
+        bare(s) == quic::rfc_conn::log_frames(log),
+    ensures
+        !frame_ends(cfg, p.cs.len() == 0, all.take(m), s, all[m]),
+{
+    hide(frame_ends);
+    hide(frame_must);
+    if frame_ends(cfg, p.cs.len() == 0, all.take(m), s, all[m]) {
+        assert(y[m].k == all.take(i)[m].k && y[m].f == all.take(i)[m].f);
+        assert(alike(y.take(m), all.take(m))) by {
+            assert forall|j: int| 0 <= j < m implies (#[trigger] y.take(m)[j]).k == all.take(m)[j].k && y.take(m)[j].f == all.take(m)[j].f by {
+                assert(y[j].k == all.take(i)[j].k);
+            }
+        }
+        let c = lemma_frame_must(cfg, p, y.take(m), log, y[m], all.take(m), s, all[m]);
+        assert(!frame_must(p, y.take(m), log, y[m], c));
+    }
+}
+
+/// The connection `v`, whose packets `a` took in, closed for the first frame that had to end it, or one before.
+#[verifier::spinoff_prover]
+proof fn lemma_first_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecConn, app: bool, c: u64)
+    requires
+        conn_lawful(v),
+        v.v_close_spec() matches Some((b, x, _)) && b == app && x == c,
+        took(h, a, v.rx_log),
+        placed(a, v.rx_log),
+        sents(a).is_prefix_of(v.out_log.map_values(|l: SpecOutDatagram| l.packets)),
+        quic::tp::rfc_transport_params(l.tp, false) == Ok::<SpecTp, u64>(ends_of(v).us),
+        tp_rest(ends_of(v).us, cfg.params@),
+        ends_of(v).cs == first_scid(a),
+        opened_none(frames_out(h, a)),
+    ensures
+        first_ended(h, cfg, l, a, app, c),
+{
+    hide(all_judged);
+    hide(none_must);
+    hide(frame_may);
+    hide(frame_ends);
+    hide(frame_why);
+    hide(act_ends);
+    reveal(conn_lawful);
+    let end = choose|end: Option<int>| #[trigger] lawful_at(v, end);
+    let (rx, log, p) = (v.rx_log, v.out_log, ends_of(v));
+    if end is None {
+        assert forall|n: int| !#[trigger] act_ends(h, cfg, a, n) by {
+            lemma_none_ends(h, cfg, a, p, rx, log, n);
+        }
+    } else {
+        let j = end->0;
+        lemma_at_frame(v, j, app, c);
+        let (l0, x) = (rx.drop_last(), rx.last());
+        let out = log.take(x.sent as int);
+        let n = lemma_took_end(h, a, rx);
+        lemma_sent_then(h, a, rx, log, n, out);
+        lemma_none_start(h, a, n);
+        lemma_before(h, a, n, l0, x, j);
+        lemma_took_alike(h, a.take(n), l0);
+        let add = pkt_frames(pkt_cut(x, j + 1));
+        let (g, all, s) = (frames_in(h, a.take(n)), frames_in(h, a), frames_out(h, a.take(n)));
+        let i = g.len() + j;
+        lemma_frame_judged(cfg, l.tp, p, rx_of(l0) + add.drop_last(), out, add.last(), all.take(i), s, all[i], c);
+        lemma_so_why(cfg, l.tp, p.cs, x.p.dcid, all.take(i), s, all[i], c);
+        assert forall|k: int| k != n implies !#[trigger] act_ends(h, cfg, a, k) by {
+            lemma_others(h, cfg, a, p, rx, log, n, k);
+        }
+        assert forall|m: int| g.len() <= m < i implies !frame_ends(cfg, first_scid(a).len() == 0, all.take(m), s, #[trigger] all[m]) by {
+            lemma_none_sooner(cfg, p, rx_of(l0), out, rx_of(l0) + add.drop_last(), all, s, i, m);
+        }
+        assert(closed_for(h, cfg, l, a, n, i, c));
+    }
+}
+
+/// So of the connection behind a close.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ground_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, q: SpecQuicServer, app: bool, c: u64)
+    requires
+        ground(h, cfg.chains, l.tp, a, ps, q),
+        conn_lawful(q.h3s.conn),
+        a.len() > 0,
+        a[0] is Opened || a[0] is Refused,
+        q.h3s.conn.v_close_spec() matches Some((b, x, _)) && b == app && x == c,
+        exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
+    ensures
+        first_ended(h, cfg, l, a, app, c),
+{
+    hide(first_ended);
+    reveal(ground);
+    let v = q.h3s.conn;
+    assert(first_scid(a) == scid_of(q.log)) by {
+        reveal(first_rx);
+        lemma_scid_first(h, a, q.log);
+    }
+    assert(took(h, a, v.rx_log)) by {
+        reveal(pkts_told);
+        lemma_pkts_norm(raw(h, a));
+        lemma_pkts_norm(q.log);
+    }
+    lemma_unfold_v_out_log(v);
+    reveal(ends_told);
+    reveal(ids_told);
+    lemma_first_frame(h, cfg, l, a, v, app, c);
+}
+
+} // verus!

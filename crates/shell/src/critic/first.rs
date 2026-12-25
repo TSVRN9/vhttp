@@ -1,0 +1,168 @@
+//! What `master::closes_first` refuses (D1, RFC 9000 §11): a close for a later frame, or for HTTP/3's own reasons, when an earlier frame had
+//! to end the connection. And two kinds of life that have it: one that sent no close, and one that took in only frames that end nothing.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::critic::shut::*;
+use crate::master::*;
+use crate::outs::*;
+use crate::theorem::*;
+use quic::frame::SpecFrame;
+
+verus! {
+
+/// A life that sent no CONNECTION_CLOSE before act `n`, nor in it, nor any datagram after.
+pub proof fn lemma_open_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 <= n <= l.acts.len(),
+        closed_by_us(h, l.acts.take(n)) is None,
+        n < l.acts.len() && l.acts[n] is Sent ==> !has_close(l.acts[n]->Sent_ps),
+        forall|i: int| n < i < l.acts.len() ==> !(#[trigger] l.acts[i] is Sent),
+    ensures
+        closes_first(h, cfg, l),
+{
+    hide(first_ended);
+    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { ps, .. } ==> dgram_first(
+        h, cfg, l, l.acts.take(i), ps)) by {
+        if l.acts[i] is Sent && has_close(l.acts[i]->Sent_ps) {
+            assert(l.acts.take(n)[i] == l.acts[i]);
+            lemma_closed_seen(h, l.acts.take(n), i);
+        }
+    }
+}
+
+/// Every frame the life took in is a CRYPTO, PADDING or PING frame.
+pub open spec fn only_hello(l: Life) -> bool {
+    forall|i: int, x: int| #![trigger l.acts[i]->Opened_p.frames[x]] 0 <= i < l.acts.len() && l.acts[i] is Opened && 0 <= x < l.acts[i]->Opened_p.frames.len() ==> {
+        ||| l.acts[i]->Opened_p.frames[x] is Crypto
+        ||| l.acts[i]->Opened_p.frames[x] is Padding
+        ||| l.acts[i]->Opened_p.frames[x] is Ping
+    }
+}
+
+/// None of them had to end the connection.
+pub proof fn lemma_hello_first(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        only_hello(l),
+    ensures
+        closes_first(h, cfg, l),
+{
+    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { ps, .. } ==> dgram_first(
+        h, cfg, l, l.acts.take(i), ps)) by {
+        let a = l.acts.take(i);
+        assert forall|n: int| !#[trigger] act_ends(h, cfg, a, n) by {
+            if act_ends(h, cfg, a, n) {
+                let (g, all) = (frames_in(h, a.take(n)), frames_in(h, a.take(n + 1)));
+                assert(a.take(n + 1).drop_last() =~= a.take(n) && a.take(n + 1).last() == a[n]);
+                let k = choose|k: int| g.len() <= k < all.len() && frame_ends(cfg, first_scid(a).len() == 0, all.take(k), frames_out(h, a.take(n)), #[trigger] all[k]);
+                assert(a[n] == l.acts[n]);
+                assert(all[k].f == l.acts[n]->Opened_p.frames[k - g.len()]);
+            }
+        }
+    }
+}
+
+/// Act `k` took in a packet whose frame `i0` (of all received by `a`) had to end the connection, and neither that frame nor one before it in
+/// the packet gives the code `c`.
+#[verifier::opaque]
+pub open spec fn passed_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int, i0: int, c: u64) -> bool {
+    let (all, g, s) = (frames_in(h, a), frames_in(h, a.take(k)), frames_out(h, a.take(k)));
+    &&& act_ends(h, cfg, a, k)
+    &&& g.len() <= i0 < all.len() && frame_ends(cfg, first_scid(a).len() == 0, all.take(i0), s, all[i0])
+    &&& forall|i: int| g.len() <= i <= i0 ==> !#[trigger] frame_why(cfg, l.tp, first_scid(a), a[k]->Opened_p.dcid, all.take(i), s, all[i], c)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_not_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int, i0: int, c: u64, y: int, i: int)
+    requires
+        passed_over(h, cfg, l, a, k, i0, c),
+    ensures
+        !closed_for(h, cfg, l, a, y, i, c),
+{
+    hide(frame_ends);
+    hide(frame_why);
+    hide(act_ends);
+    hide(frames_in);
+    hide(frames_out);
+    reveal(passed_over);
+    if closed_for(h, cfg, l, a, y, i, c) {
+        assert(y == k);
+        let (all, s) = (frames_in(h, a), frames_out(h, a.take(k)));
+        assert(frame_why(cfg, l.tp, first_scid(a), a[k]->Opened_p.dcid, all.take(i), s, all[i], c));
+        assert(i > i0);
+        assert(!frame_ends(cfg, first_scid(a).len() == 0, all.take(i0), s, all[i0]));
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_not_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int, i0: int, c: u64)
+    requires
+        passed_over(h, cfg, l, a, k, i0, c),
+    ensures
+        !first_ended(h, cfg, l, a, false, c),
+{
+    hide(closed_for);
+    hide(act_ends);
+    assert(act_ends(h, cfg, a, k)) by {
+        reveal(passed_over);
+    }
+    assert forall|y: int, i: int| !#[trigger] closed_for(h, cfg, l, a, y, i, c) by {
+        lemma_not_for(h, cfg, l, a, k, i0, c, y, i);
+    }
+}
+
+/// Frame `x` of packet `m` that act `n` of a `closes_first` life sent.
+#[verifier::spinoff_prover]
+proof fn lemma_first_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, m: int, x: int)
+    requires
+        closes_first(h, cfg, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len(),
+    ensures
+        l.acts[n]->Sent_ps[m].frames[x] matches SpecFrame::ConnectionClose { app, error_code, .. } ==> first_ended(h, cfg, l, l.acts.take(n), app, error_code),
+{
+    hide(first_ended);
+    let ps = l.acts[n]->Sent_ps;
+    assert(dgram_first(h, cfg, l, l.acts.take(n), ps));
+    let f = ps[m].frames[x];
+}
+
+/// A transport close with `c`, after whatever came later, is then refused.
+#[verifier::spinoff_prover]
+pub proof fn lemma_passed_over_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, n: int, m: int, x: int, k: int, i0: int, c: u64)
+    requires
+        0 <= j < ls.len(),
+        0 <= n < ls[j].acts.len(),
+        ls[j].acts[n] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && (ps[m].frames[x]
+            matches SpecFrame::ConnectionClose { app, error_code, .. } && !app && error_code == c),
+        passed_over(h, cfg, ls[j], ls[j].acts.take(n), k, i0, c),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    lemma_not_first(h, cfg, ls[j], ls[j].acts.take(n), k, i0, c);
+    if closes_first(h, cfg, ls[j]) {
+        lemma_first_at(h, cfg, ls[j], n, m, x);
+        assert(ls[j].acts[n]->Sent_ps[m].frames[x] is ConnectionClose);
+    }
+}
+
+/// HTTP/3's close after a frame that had to end the connection is refused.
+pub proof fn lemma_app_passed_over_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, n: int, m: int, x: int, k: int)
+    requires
+        0 <= j < ls.len(),
+        0 <= n < ls[j].acts.len(),
+        ls[j].acts[n] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && (ps[m].frames[x]
+            matches SpecFrame::ConnectionClose { app, .. } && app),
+        act_ends(h, cfg, ls[j].acts.take(n), k),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    hide(act_ends);
+    if closes_first(h, cfg, ls[j]) {
+        let ps = ls[j].acts[n]->Sent_ps;
+        assert(dgram_first(h, cfg, ls[j], ls[j].acts.take(n), ps));
+        assert(ps[m].frames[x] is ConnectionClose);
+    }
+}
+
+} // verus!
