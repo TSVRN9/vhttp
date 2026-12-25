@@ -28,7 +28,7 @@ use crate::h3s_queue::*;
 #[cfg(verus_keep_ghost)]
 use crate::recv_stream::{event_views, ends_stream, recv_events_ok};
 #[cfg(verus_keep_ghost)]
-use crate::streams::{ev_pushed, peer_rx, release_step, rx_event_id, rx_of};
+use crate::streams::{ev_pushed, peer_rx, poll_steps, release_step, rx_event_id, rx_of, stop_id, stop_in};
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_vocab::v_frame;
 
@@ -52,7 +52,13 @@ pub open spec fn h3s_owed(
     &&& !pq_has(p, x)
 }
 
-/// While h3 is open, every stream owed its release but `ex` has it.
+/// While h3 is open, a reset of our control stream (RFC 9000 §3.5: the client's STOP_SENDING is its only cause) is one h3 has yet to
+/// be told of: its event is held, or in the batch `bt`. h3 closes when it is fed (RFC 9114 §6.2.1).
+pub open spec fn stop_waits(c: SpecConn, h: SpecH3, bt: Seq<SpecStreamEvent>) -> bool {
+    !h.v_closed() ==> (c.streams.streams matches Some(s) ==> (s.send_reset(3) ==> stop_in(bt, 3) || stop_in(event_views(c.streams.events), 3)))
+}
+
+/// While h3 is open, every stream owed its release but `ex` has it, and a stopped control stream is still to be told (`stop_waits`).
 #[verifier::opaque]
 pub open spec fn h3s_own_all(
     c: SpecConn,
@@ -62,7 +68,54 @@ pub open spec fn h3s_own_all(
     bt: Seq<SpecStreamEvent>,
     ex: Option<u64>,
 ) -> bool {
-    !h.v_closed() ==> forall|x: u64| #[trigger] h3s_owed(c, h, es, p, bt, x) && ex != Some(x) ==> es->0.is_released(x)
+    &&& !h.v_closed() ==> forall|x: u64| #[trigger] h3s_owed(c, h, es, p, bt, x) && ex != Some(x) ==> es->0.is_released(x)
+    &&& stop_waits(c, h, bt)
+}
+
+/// `stop_waits` read off the invariant.
+pub proof fn lemma_stop_waits(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, bt: Seq<SpecStreamEvent>, ex: Option<u64>)
+    requires
+        h3s_own_all(c, h, es, p, bt, ex),
+    ensures
+        stop_waits(c, h, bt),
+{
+    reveal(h3s_own_all);
+}
+
+/// Events pushed: those that waited wait on, and a reset of our control stream has its own.
+proof fn lemma_stop_pushed(c0: SpecConn, c1: SpecConn, h: SpecH3, bt: Seq<SpecStreamEvent>)
+    requires
+        h3s_rx_step(c0, c1),
+        stop_waits(c0, h, bt),
+    ensures
+        stop_waits(c1, h, bt),
+{
+    let n = ev_pushed(c0.streams.events, c1.streams.events);
+    let (v0, v1) = (event_views(c0.streams.events), event_views(c1.streams.events));
+    assert(v1 == v0 + n);
+    if stop_in(v0, 3) {
+        let k = choose|k: int| 0 <= k < v0.len() && stop_id(#[trigger] v0[k]) == Some(3u64);
+        assert(v1[k] == v0[k]);
+    }
+    if stop_in(n, 3) {
+        let k = choose|k: int| 0 <= k < n.len() && stop_id(#[trigger] n[k]) == Some(3u64);
+        assert(v1[v0.len() + k] == n[k]);
+    }
+}
+
+/// Past the batch's first event, which is no `StopSending` of our control stream, or closed h3.
+proof fn lemma_stop_skip(c: SpecConn, h: SpecH3, bt: Seq<SpecStreamEvent>)
+    requires
+        bt.len() > 0,
+        stop_id(bt[0]) == Some(3u64) ==> h.v_closed(),
+        stop_waits(c, h, bt),
+    ensures
+        stop_waits(c, h, bt.skip(1)),
+{
+    if !h.v_closed() && stop_in(bt, 3) {
+        let k = choose|k: int| 0 <= k < bt.len() && stop_id(#[trigger] bt[k]) == Some(3u64);
+        assert(bt.skip(1)[k - 1] == bt[k]);
+    }
 }
 
 /// The glue's receive side: every stream owed its release has it, and h3 read the streams' bytes in order
@@ -83,6 +136,7 @@ pub open spec fn h3s_rel_all(
 proof fn lemma_ra_none(c: SpecConn, h: SpecH3, p: Seq<SpecPending>)
     requires
         h.v_highest_accepted() is None,
+        c.streams.streams is None,
     ensures
         h3s_rel_all(c, h, None, p, Seq::empty(), None),
 {
@@ -245,6 +299,7 @@ pub proof fn lemma_ra_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
 {
     lemma_rx_step(c0, c1, h, es, bt, ex);
     reveal(h3s_own_all);
+    lemma_stop_pushed(c0, c1, h, bt);
     let es1 = h3s_es_next(c0, c1, es);
     if !h.v_closed() {
         assert forall|x: u64| #[trigger] h3s_owed(c1, h, es1, p, bt, x) && ex != Some(x) implies es1->0.is_released(x) by {
@@ -269,6 +324,10 @@ pub proof fn lemma_ra_poll(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
     reveal(h3s_own_all);
     let es1 = h3s_es_next(c0, c1, es);
     let v0 = event_views(c0.streams.events);
+    if let (Some(s0), Some(s1)) = (c0.streams.streams, c1.streams.streams) {
+        assert(poll_steps(s0, s1, v0));
+        assert(s1.send_reset(3) ==> s0.send_reset(3));
+    }
     if !h.v_closed() {
         assert forall|x: u64| #[trigger] h3s_owed(c1, h, es1, p, v0, x) && None::<u64> != Some(x) implies es1->0.is_released(
             x,
@@ -286,6 +345,7 @@ pub proof fn lemma_ra_skip(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<S
     requires
         rk.len() > 0,
         rx_event_id(rk[0]) is Some ==> rx_event_id(rk[0]) == ex,
+        stop_id(rk[0]) == Some(3u64) ==> h.v_closed(),
         h3s_rel_all(c, h, es, p, rk, ex),
     ensures
         h3s_own_all(c, h, es, p, rk.skip(1), ex),
@@ -297,6 +357,7 @@ pub proof fn lemma_ra_skip(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<S
     }
     lemma_rx_skip(c, h, es, rk, ex);
     reveal(h3s_own_all);
+    lemma_stop_skip(c, h, rk);
     if !h.v_closed() {
         assert forall|x: u64| #[trigger] h3s_owed(c, h, es, p, rk.skip(1), x) && ex != Some(x) implies es->0.is_released(x) by {
             lemma_rx_of_skip(rk, x);
@@ -361,6 +422,10 @@ pub proof fn lemma_ra_release(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<
     lemma_rx_release(c0, c1, h, es, bt, id);
     reveal(h3s_own_all);
     let es1 = h3s_es_next(c0, c1, es);
+    if let (Some(s0), Some(s1)) = (c0.streams.streams, c1.streams.streams) {
+        assert(release_step(s0, s1, id));
+        assert(s1.send_reset(3) ==> s0.send_reset(3));
+    }
     if !h.v_closed() {
         assert forall|x: u64| #[trigger] h3s_owed(c1, h, es1, p, bt, x) && None::<u64> != Some(x) implies es1->0.is_released(x) by {
             let s0 = c0.streams.streams->0;

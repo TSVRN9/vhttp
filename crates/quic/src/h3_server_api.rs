@@ -200,6 +200,8 @@ pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& crate::h3s_resets::resets_ok(v.conn)
     // RFC 9114 §4.1, §4.1.1: each stream we reset, we had a reason to.
     &&& crate::h3s_why::h3s_why(v.conn, v.h3.v_goaways())
+    // RFC 9114 §6.2.1: a STOP_SENDING for our control stream closed h3, or its event is held for it.
+    &&& crate::h3s_relall::stop_waits(v.conn, v.h3, Seq::empty())
 }
 
 /// h3 closes only with the connection (RFC 9114 §8: an HTTP/3 connection error closes the QUIC connection), so an open
@@ -1221,6 +1223,7 @@ pub open spec fn h3s_silent(c: SpecConn) -> bool {
     &&& c.streams.streams matches Some(s) ==> {
         &&& forall|x: u64| (#[trigger] s.wrote(x)).len() == 0 && !s.fin_sent(x)
         &&& forall|x: u64| (#[trigger] s.rx_spec(x)).events.len() == rx_left(c, Seq::empty(), x)
+        &&& !s.send_reset(3)
     }
     &&& crate::h3s_resets::resets_ok(c)
     &&& crate::h3s_why::h3s_why(c, Seq::empty())

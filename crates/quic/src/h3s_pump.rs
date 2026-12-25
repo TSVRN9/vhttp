@@ -2419,6 +2419,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c_mid = self.conn.view();
         proof {
             crate::api_spec::h3s_closes::lemma_fed_closed(h_cur, self.h3.view(), rk[0], c0, c_mid);
+            if rk[0] is StopSending && id_t == 3 && !h_cur.v_closed() {
+                crate::api_spec::h3s_closes::lemma_fed_stop3(h_cur, self.h3.view(), rk[0], c0, c_mid);
+            }
         }
         self.release_fed(id_t, term, tr0, Ghost(rk), Ghost(h_cur), Tracked(b));
         proof {
@@ -2569,6 +2572,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             rk[0] is Data && !term && id % 4 == 0 ==> old(self).h3.view().v_closed() || old(self).h3.view().v_req_known(id),
             rx_event_id(rk[0]) is Some ==> rx_event_id(rk[0]) == Some(id),
             rk[0] is StopSending ==> rk[0]->StopSending_id == id,
+            // RFC 9114 §6.2.1: h3 closed at a STOP_SENDING for our control stream.
+            rk[0] is StopSending && id == 3 ==> old(self).h3.view().v_closed(),
             tr0 == (rk[0] is StopSending && id % 4 == 0 && !h_pre.v_closed() && h_pre.v_req_known(id)),
             tr0 && !old(self).h3.view().v_req_known(id) && !old(self).h3.view().v_closed() ==> h3s_drained(
                 old(self).conn.view(),
