@@ -3,6 +3,8 @@
 //! and abandoned with RESET_STREAM (§3.3, §3.5).
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
+#[cfg(verus_keep_ghost)]
+use byteq::avl::node_bytes;
 use byteq::budget::{tick, Budget};
 use byteq::queue::ByteQueue;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
@@ -3349,6 +3351,14 @@ pub open spec fn chunk_len(r: Option<Chunk>) -> nat {
     }
 }
 
+/// The bytes `poll_data_b` asks of the allocator: the chunk's data and two nodes of the ranges, or none without a chunk.
+pub open spec fn chunk_ask(r: Option<Chunk>) -> nat {
+    match r {
+        Some(c) => c@.data.len() + 2 * node_bytes::<u64>(),
+        None => 0,
+    }
+}
+
 impl SendStream {
     pub fn write_b(&mut self, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), ()>)
         requires
@@ -3386,6 +3396,7 @@ impl SendStream {
             },
             final(self).flight_spec() == old(self).flight_spec(),
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).cap_spec() + 1,
+            final(bud).asked() <= old(bud).asked() + 2 * old(self).cap_spec(),
     {
         let open = match self.state {
             SendState::Ready | SendState::Send => true,
@@ -3402,6 +3413,9 @@ impl SendStream {
             let ghost v0 = self.buf@;
             // The queue's allocation: `2·cap` zero-filled bytes and the allocation (ruling R8), charged here.
             tick(Tracked(bud), 2 * self.cap as u64 + 1);
+            proof {
+                Budget::ask(bud, 2 * self.cap as nat);
+            }
             self.buf = ByteQueue::new(self.cap);
             self.peak = self.cap as u64;
             assert(self.buf@ =~= v0);
@@ -3458,6 +3472,7 @@ impl SendStream {
             )),
             final(self).flush_point() == old(self).flush_point(),
             old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + chunk_len(r),
+            final(bud).asked() <= old(bud).asked() + chunk_ask(r),
     {
         self.poll_data_w_b(max_len, conn_avail, Tracked(bud))
     }
@@ -3497,6 +3512,7 @@ impl SendStream {
             )),
             final(self).flush_point() == old(self).flush_point(),
             old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + chunk_len(r),
+            final(bud).asked() <= old(bud).asked() + chunk_ask(r),
     {
         match self.state {
             SendState::DataRecvd | SendState::ResetSent | SendState::ResetRecvd => return None,
@@ -3552,6 +3568,7 @@ impl SendStream {
                     - c@.data.len() >= FLOOR)
             }),
             old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + chunk_len(r),
+            final(bud).asked() <= old(bud).asked() + chunk_ask(r),
     {
         let ghost s0 = *self;
         proof {
@@ -3589,6 +3606,9 @@ impl SendStream {
             assert(data@ =~= aw.subrange(s as int, end as int));
         }
         tick(Tracked(bud), k);
+        proof {
+            Budget::ask(bud, k as nat);
+        }
         self.resend_piece_b(k, Tracked(bud));
         let fin = end == self.written && self.fin_written;
         if fin {
@@ -3621,6 +3641,7 @@ impl SendStream {
             old(bud).n() - final(bud).n() <= c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(
                 self,
             ).flight.ht() + 1),
+            final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<u64>(),
     {
         let ghost s0 = *self;
         proof {
@@ -3685,6 +3706,7 @@ impl SendStream {
             )),
             final(self).flush_point() == old(self).flush_point(),
             old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + chunk_len(r),
+            final(bud).asked() <= old(bud).asked() + chunk_ask(r),
     {
         let ghost s0 = *self;
         proof {
@@ -3714,6 +3736,9 @@ impl SendStream {
         );
         proof {
             assert(data@ =~= aw.subrange(off as int, end as int));
+        }
+        proof {
+            Budget::ask(bud, len as nat);
         }
         if len > 0 {
             tick(Tracked(bud), len);
@@ -3762,6 +3787,7 @@ impl SendStream {
             final(self).flight_spec() == old(self).flight_spec().insert((old(self).sent_end, end)),
             !old(self).flight_spec().contains((old(self).sent_end, end)),
             old(bud).n() - final(bud).n() <= c_rs() * (old(self).flight.ht() + 1),
+            final(bud).asked() <= old(bud).asked() + node_bytes::<u64>(),
     {
         let ghost s0 = *self;
         let off = self.sent_end;
@@ -3802,6 +3828,7 @@ impl SendStream {
             r == self.next_off_spec(),
             r matches Some(o) ==> o <= self.all_written().len(),
             old(bud).n() - final(bud).n() <= c_rs() * (self.ht() + 1),
+            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             assert(c_rs() == 100);
@@ -3839,6 +3866,7 @@ impl SendStream {
         ensures
             r == self.want_spec(),
             old(bud).n() - final(bud).n() <= c_rs() * (self.ht() + 1),
+            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             assert(c_rs() == 100);
@@ -3881,6 +3909,7 @@ impl SendStream {
                 && final(self).held_spec() == 0,
             !fresh ==> *final(self) == *old(self),
             old(bud).n() - final(bud).n() <= c_sfree(),
+            final(bud).asked() <= old(bud).asked(),
     {
         self.reset_w_b(code, Tracked(bud))
     }
@@ -3912,6 +3941,7 @@ impl SendStream {
                 && final(self).held_spec() == 0,
             !r ==> *final(self) == *old(self),
             old(bud).n() - final(bud).n() <= c_sfree(),
+            final(bud).asked() <= old(bud).asked(),
     {
         match self.state {
             SendState::Ready | SendState::Send | SendState::DataSent => {},
@@ -3987,6 +4017,7 @@ impl SendStream {
             final(self).td_nodes() == old(self).td_nodes() + old(self).ranges_held(),
             final(self).heap_bytes() <= old(self).heap_bytes(),
             old(bud).n() - final(bud).n() <= c_sfree(),
+            final(bud).asked() <= old(bud).asked(),
     {
         let fresh = self.reset_w_b(0, Tracked(bud));
         proof {
@@ -4024,6 +4055,7 @@ impl SendStream {
             final(self).td_window() <= old(self).td_window(),
             final(self).heap_bytes() <= old(self).heap_bytes(),
             old(bud).n() - final(bud).n() <= budget,
+            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             reveal(td_ok);
@@ -4072,6 +4104,7 @@ impl SendStream {
             !r ==> *final(self) == *old(self),
             // The old queue's buffers freed (`reset_w`), charged on the frame path (9b2 Task 10d).
             old(bud).n() - final(bud).n() <= c_sfree(),
+            final(bud).asked() <= old(bud).asked(),
     {
         self.reset_w_b(code, Tracked(bud))
     }
@@ -4090,6 +4123,7 @@ impl SendStream {
             forall|k: int| 0 <= k < r ==> #[trigger] old(self).open_slots()[k].1 <= b,
             forall|k: int| r <= k < old(self).nslots ==> #[trigger] old(self).open_slots()[k].1 > b,
             old(bud).n() - final(bud).n() <= 2 * MAX_FLUSH + 1,
+            final(bud).asked() <= old(bud).asked(),
     {
         let ghost b0 = bud.n();
         tick(Tracked(bud), 1);
@@ -4099,6 +4133,7 @@ impl SendStream {
         let mut c: usize = 0;
         while c < n && self.slots[c].1 <= b
             invariant
+                bud.asked() <= old(bud).asked(),
                 c <= n,
                 n == self.nslots,
                 n <= MAX_FLUSH,
@@ -4126,6 +4161,7 @@ impl SendStream {
         let mut i: usize = 0;
         while i + c < n
             invariant
+                bud.asked() <= old(bud).asked(),
                 i + c <= n,
                 n <= MAX_FLUSH,
                 self.slots@.len() == MAX_FLUSH,
@@ -4193,6 +4229,7 @@ impl SendStream {
             final(self).ranges_held() <= old(self).ranges_held(),
             final(self).acked.ht() <= old(self).acked.ht() + 1,
             old(bud).n() - final(bud).n() <= c_rs() * (old(self).acked.ht() + 1) + 2 * MAX_FLUSH + 3,
+            final(bud).asked() <= old(bud).asked() + node_bytes::<u64>(),
     {
         let ghost s0 = *self;
         let ab = self.acked_base;
@@ -4275,6 +4312,7 @@ impl SendStream {
                 && final(self).acked_base_spec() == old(self).acked_base_spec(),
             len == 0 ==> final(self).flight_spec() == old(self).flight_spec(),
             old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
+            final(bud).asked() <= old(bud).asked() + 3 * node_bytes::<u64>(),
     {
         self.on_data_acked_w_b(off, len, fin, Tracked(bud));
     }
@@ -4314,6 +4352,7 @@ impl SendStream {
                 && final(self).acked_base_spec() == old(self).acked_base_spec(),
             len == 0 ==> final(self).flight_spec() == old(self).flight_spec(),
             old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
+            final(bud).asked() <= old(bud).asked() + 3 * node_bytes::<u64>(),
     {
         match self.state {
             SendState::Send | SendState::DataSent => {},
@@ -4373,6 +4412,7 @@ impl SendStream {
                 == old(self).acked_base,
             r == old(self).flight@.contains((off, end)),
             old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
+            final(bud).asked() <= old(bud).asked() + 3 * node_bytes::<u64>(),
     {
         let ghost s0 = *self;
         proof {
@@ -4458,6 +4498,7 @@ impl SendStream {
                 && final(self).acked_base_spec() == old(self).acked_base_spec(),
             len == 0 ==> final(self).flight_spec() == old(self).flight_spec(),
             old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
+            final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<u64>(),
     {
         self.on_data_lost_w_b(off, len, fin, Tracked(bud));
     }
@@ -4493,6 +4534,7 @@ impl SendStream {
                 && final(self).acked_base_spec() == old(self).acked_base_spec(),
             len == 0 ==> final(self).flight_spec() == old(self).flight_spec(),
             old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
+            final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<u64>(),
     {
         match self.state {
             SendState::Send | SendState::DataSent => {},

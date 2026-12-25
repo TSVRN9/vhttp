@@ -74,6 +74,7 @@ impl Connection {
             plain_wf(first@),
             old(bud).n() >= TOKEN_WORK + crate::api::cost::x_rec_new(),
         ensures
+            final(bud).asked() <= old(bud).asked() + crate::conn::m_conn_new() + crate::api::recovery::rec_new_ask(),
             old(bud).n() - final(bud).n() <= TOKEN_WORK + crate::api::cost::x_rec_new(),
             r is None <==> (!(first.kind is Initial) || datagram_len < MIN_INITIAL_DATAGRAM
                 || first.dcid@.len() < 8 || first.dcid@.len() > MAX_CID_LEN || first.scid@.len()
@@ -129,30 +130,51 @@ impl Connection {
             return None;
         }
         let l0 = first_draw(rand);
+        proof { Budget::ask(bud, 2 * crate::ask::m_cid()); }
         let ids = match from_first(first.kind, first.dcid.as_slice(), first.scid.as_slice(), l0) {
             Some(h) => h,
             None => return None,
         };
         // Never true (§8.1.3): the client stays unvalidated.
         let _ = token_validates(first.token.as_slice());
+        proof { Budget::ask(bud, m_local_cids()); }
         let (local_cids, token0, _w) = LocalCids::new(l0, slice_subrange(rand.as_slice(), 8, 24));
         tick(Tracked(bud), TOKEN_WORK as u64);
+        proof { Budget::ask(bud, 3 * crate::ask::m_cid()); }
         let filled = ids.fill_local_tp(local_tp, token0);
+        proof { Budget::ask(bud, m_paths()); }
         let mut paths = Paths::new(path);
         proof {
             assert(paths.ids()[0] == path);
         }
+        proof { Budget::ask(bud, crate::ask::m_cid()); }
         paths.set_dcid(path, Some(first.scid.as_slice()), Ghost(true));
         // Rule 7: reserved once at its proved bound (`wf_cidq`); `poll_cid_updates` empties it in place.
+        proof { Budget::ask(bud, m_updates()); }
         let mut cid_updates = Vec::with_capacity(CID_UPDATES_CAP);
+        proof { Budget::ask(bud, crate::ask::m_cid()); }
         cid_updates.push(CidUpdate::Add(exact_copy(ids.odcid())));
+        proof { Budget::ask(bud, crate::ask::m_cid()); }
         cid_updates.push(CidUpdate::Add(exact_copy(l0.as_slice())));
         let ghost od0 = ids@.odcid;
         let ghost oa0 = seq![od0];
         let ghost ig0 = seq![l0@];
+        proof { Budget::ask(bud, m_peer_cids()); }
         let peer_cids = PeerCids::new(first.scid.as_slice());
         // QC-6a1 (T24C-R1): the recovery, fresh (RFC 9002 §6.1, A.4).
         let rs = RecSpaces::new_b(slot_of(path), Tracked(bud));
+        proof {
+            Budget::ask(bud, 3 * m_pns());
+            Budget::ask(bud, m_events());
+            Budget::ask(bud, 8 * super::mem::TOKEN_BYTES as nat);
+        }
+        let (recv_i, recv_h, recv_1) = (
+            RecvPns::new(PacketKind::Initial),
+            RecvPns::new(PacketKind::Handshake),
+            RecvPns::new(PacketKind::OneRtt),
+        );
+        let events = Vec::with_capacity(EV_CAP);
+        let tokens_registered = CapVec::new(PEER_CID_CAP as usize);
         let c = Connection {
             now,
             hs_path: path,
@@ -163,9 +185,9 @@ impl Connection {
             lc: Lifecycle::new(),
             idle: IdleTimer::new(now),
             hs_dl: hs_deadline_at(now),
-            recv_i: RecvPns::new(PacketKind::Initial),
-            recv_h: RecvPns::new(PacketKind::Handshake),
-            recv_1: RecvPns::new(PacketKind::OneRtt),
+            recv_i,
+            recv_h,
+            recv_1,
             live_i: true,
             live_h: true,
             complete: false,
@@ -178,11 +200,11 @@ impl Connection {
             streams: None,
             dead: None,
             // H34F-R15 (rule 7): reserved once at its proved bound; `poll_stream_events` empties it in place.
-            events: Vec::with_capacity(EV_CAP),
+            events,
             local_cids,
             peer_cids,
             cid_updates,
-            tokens_registered: CapVec::new(PEER_CID_CAP as usize),
+            tokens_registered,
             issued_g: Ghost(ig0),
             add_mark: Ghost(0),
             od_add: Ghost(oa0),
@@ -275,6 +297,10 @@ impl Connection {
             plain_wf(first@),
             old(bud).n() >= c_accept(),
         ensures
+            final(bud).asked() <= old(bud).asked() + crate::conn::m_conn_new() + crate::api::recovery::rec_new_ask(),
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_c_accept(0),
+            // No stream yet, so its first datagram pays for none left open before it.
+            r matches Some(c) ==> c.open_ask() == 0,
             Self::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
             // N9 (conn/cid_log.rs): the one CID issued is the draw's first; none polled; the original DCID's `Add` waits.
             r matches Some(c) ==> conn_accept_cids(first@, rand@, c.view_spec()),
@@ -293,6 +319,9 @@ impl Connection {
             conn_accept_ld(match r { Some(c) => Some(c.view_spec()), None => None }, path, now),
             conn_accept_rx(match r { Some(c) => Some(c.view_spec()), None => None }, path),
     {
+        proof {
+            Connection::lemma_accept_ask();
+        }
         let r = Self::accept_body(first, datagram_len, path, now, rand, local_tp, Tracked(bud));
         match r {
             Some(r) => {

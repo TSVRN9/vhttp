@@ -80,6 +80,22 @@ proof fn lemma_wire(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<S
     }
 }
 
+/// The bytes `d` are the packets under the keys of the log.
+#[verifier::spinoff_prover]
+proof fn lemma_bytes_wired(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, log: Seq<TlsCall>, v: SpecQuicServer)
+    requires
+        told_by(h, cfg.chains, Life { acts: a, ..l }, log),
+        ev_data(h[at]) == sealed_all(ps, v),
+        sealed_under(log, ps, v),
+        gens.len() == ps.len(),
+        forall|j: int| 0 <= j < ps.len() ==> #[trigger] gens[j] == gen_now(v.kp, ps[j].kind),
+    ensures
+        wired_ok(h, cfg, l, a, at, ps, gens),
+{
+    lemma_keys_all(h, cfg, l, a, log, ps, v, gens);
+    lemma_wire(h, cfg, l, a, ps, gens, v);
+}
+
 /// One transmit of a life whose log is `q.log`.
 #[verifier::spinoff_prover]
 proof fn lemma_one_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, q: SpecQuicServer, now: u64, q2: SpecQuicServer, path: PathId)
@@ -93,16 +109,10 @@ proof fn lemma_one_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     ensures
         sealed_ok(h, cfg, l, a, at, last_dgram(q2).packets, gens_from(q, now, last_dgram(q2).packets)),
 {
-    hide(gens_led);
-    let (ps, d) = (last_dgram(q2).packets, ev_data(h[at]));
+    let ps = last_dgram(q2).packets;
     let gens = gens_from(q, now, ps);
-    let v = qs_updated(q, now, true);
-    assert(d == sealed_all(ps, v) && sealed_under(q.log, ps, v) && sealed_in_use(ps, q)) by {
-        reveal(transmit_step);
-        reveal(tx_sealed);
-    }
-    lemma_keys_all(h, cfg, l, a, q.log, ps, v, gens);
-    lemma_wire(h, cfg, l, a, ps, gens, v);
+    quictls::api_spec::qs_step::lemma_step_sealed(q, now, q2, path, ev_data(h[at]));
+    lemma_bytes_wired(h, cfg, l, a, at, ps, gens, q.log, qs_updated(q, now, true));
     lemma_used_all(h, cfg, l, a, q, ps);
 }
 

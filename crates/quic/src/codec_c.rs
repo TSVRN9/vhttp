@@ -43,6 +43,7 @@ pub(crate) fn put_v(v: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Bud
     ensures
         wrote(*old(out), *final(out), spec_varint(v)),
         old(bud).n() - final(bud).n() <= 8 * spec_varint(v).len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     proof {
         lemma_vlen(v);
@@ -58,6 +59,7 @@ pub(crate) fn put_s(s: &[u8], out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut B
     ensures
         wrote(*old(out), *final(out), s@),
         old(bud).n() - final(bud).n() == s@.len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     let _ = out.push_slice_b(s, Tracked(bud));
 }
@@ -70,6 +72,7 @@ pub(crate) fn put_u8(x: u8, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Bud
     ensures
         wrote(*old(out), *final(out), seq![x]),
         old(bud).n() - final(bud).n() == 1,
+        final(bud).asked() <= old(bud).asked(),
 {
     tick(Tracked(bud), 1);
     out.push(x);
@@ -85,6 +88,7 @@ pub(crate) fn put_varints2_c(x: u64, y: u64, out: &mut CapVec<u8>, Tracked(bud):
     ensures
         wrote(*old(out), *final(out), spec_varint(x) + spec_varint(y)),
         old(bud).n() - final(bud).n() <= 8 * (spec_varint(x) + spec_varint(y)).len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     put_v(x, out, Tracked(bud));
     put_v(y, out, Tracked(bud));
@@ -101,6 +105,7 @@ fn put_varints3_c(x: u64, y: u64, z: u64, out: &mut CapVec<u8>, Tracked(bud): Tr
     ensures
         wrote(*old(out), *final(out), spec_varint(x) + (spec_varint(y) + spec_varint(z))),
         old(bud).n() - final(bud).n() <= 8 * (spec_varint(x) + (spec_varint(y) + spec_varint(z))).len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     put_v(x, out, Tracked(bud));
     put_varints2_c(y, z, out, Tracked(bud));
@@ -124,6 +129,7 @@ fn put_opt_len_bytes_c(present: bool, v: u64, data: &[u8], out: &mut CapVec<u8>,
     ensures
         wrote(*old(out), *final(out), opt_v(present, v) + (spec_varint(data.len() as u64) + data@)),
         old(bud).n() - final(bud).n() <= 8 * (opt_v(present, v) + (spec_varint(data.len() as u64) + data@)).len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     let ghost start = old(out)@;
     if present {
@@ -147,6 +153,7 @@ fn put_stream_body_c(stream_id: u64, offset: u64, data: &[u8], out: &mut CapVec<
         old(bud).n() - final(bud).n() <= 8 * (spec_varint(stream_id) + (opt_v(offset > 0, offset) + (spec_varint(
             data.len() as u64,
         ) + data@))).len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     let ghost start = old(out)@;
     put_v(stream_id, out, Tracked(bud));
@@ -178,6 +185,7 @@ fn put_close_body_c(
         old(bud).n() - final(bud).n() <= 8 * (spec_varint(error_code) + (opt_v(!app, frame_type) + (spec_varint(
             reason.len() as u64,
         ) + reason@))).len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     let ghost start = old(out)@;
     put_v(error_code, out, Tracked(bud));
@@ -206,6 +214,7 @@ fn put_ncid_body_c(
     ensures
         wrote(*old(out), *final(out), ncid_bytes(seq, retire_prior_to, cid@, token@)),
         old(bud).n() - final(bud).n() <= 8 * ncid_bytes(seq, retire_prior_to, cid@, token@).len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     let ghost start = old(out)@;
     put_varints2_c(seq, retire_prior_to, out, Tracked(bud));
@@ -227,6 +236,7 @@ fn serialize_body_a_c(f: &Frame, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mu
     ensures
         wrote(*old(out), *final(out), spec_frame_body(f@)),
         old(bud).n() - final(bud).n() <= 8 * spec_frame_body(f@).len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     proof {
         lemma_streams_limit();
@@ -271,6 +281,7 @@ fn serialize_body_b_c(f: &Frame, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mu
     ensures
         wrote(*old(out), *final(out), spec_frame_body(f@)),
         old(bud).n() - final(bud).n() <= 8 * spec_frame_body(f@).len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     proof {
         lemma_streams_limit();
@@ -312,6 +323,7 @@ fn put_ranges_c(r: &AckRanges, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut 
     ensures
         wrote(*old(out), *final(out), spec_pairs_bytes(r@)),
         old(bud).n() - final(bud).n() <= 8 * spec_pairs_bytes(r@).len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     let ghost head = out@;
     let ghost n0 = bud.n();
@@ -323,6 +335,7 @@ fn put_ranges_c(r: &AckRanges, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut 
     }
     while i < r.len()
         invariant
+            bud.asked() <= old(bud).asked(),
             i <= r@.len(),
             forall|j: int| 0 <= j < r@.len() ==> (#[trigger] r@[j]).0 <= VARINT_MAX && r@[j].1 <= VARINT_MAX,
             out.wf(),
@@ -405,6 +418,7 @@ fn put_ack_head_c(ty: u64, a: &AckFrame, out: &mut CapVec<u8>, Tracked(bud): Tra
     ensures
         wrote(*old(out), *final(out), ack_head(ty, a@)),
         old(bud).n() - final(bud).n() <= 8 * ack_head(ty, a@).len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     hide(ack_encodable);
     hide(spec_varint);
@@ -429,6 +443,7 @@ fn put_ecn_c(ecn: Option<(u64, u64, u64)>, out: &mut CapVec<u8>, Tracked(bud): T
     ensures
         wrote(*old(out), *final(out), spec_ecn_bytes(ecn)),
         old(bud).n() - final(bud).n() <= 8 * spec_ecn_bytes(ecn).len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     match ecn {
         Some((e0, e1, ce)) => {
@@ -481,6 +496,7 @@ pub fn serialize_ack_c(a: &AckFrame, out: &mut CapVec<u8>, Tracked(bud): Tracked
     ensures
         wrote(*old(out), *final(out), spec_ack_bytes(a@)),
         old(bud).n() - final(bud).n() <= 8 * spec_ack_bytes(a@).len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     hide(spec_ack_bytes);
     hide(ack_head);
@@ -513,6 +529,7 @@ pub fn serialize_frame_c(f: &Frame, out: &mut CapVec<u8>, Tracked(bud): Tracked<
     ensures
         wrote(*old(out), *final(out), spec_frame_bytes(f@)),
         old(bud).n() - final(bud).n() <= 8 * spec_frame_bytes(f@).len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     if let Frame::Ack(a) = f {
         serialize_ack_c(a, out, Tracked(bud));
@@ -547,6 +564,7 @@ pub fn serialize_payload_c(frames: &[Frame], k: PacketKind, out: &mut CapVec<u8>
     ensures
         wrote(*old(out), *final(out), spec_frames_bytes(frames_view(frames@))),
         old(bud).n() - final(bud).n() <= 8 * spec_frames_bytes(frames_view(frames@)).len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     let ghost fs = frames_view(frames@);
     let ghost start = out@;
@@ -559,6 +577,7 @@ pub fn serialize_payload_c(frames: &[Frame], k: PacketKind, out: &mut CapVec<u8>
     }
     while i < frames.len()
         invariant
+            bud.asked() <= old(bud).asked(),
             i <= frames.len(),
             fs == frames_view(frames@),
             frames_sendable(fs, k),
@@ -617,6 +636,7 @@ pub fn put_long_head_c(
         wrote(*old(out), *final(out), spec_long_head(ty, dcid@, scid@, pn_len)),
         old(bud).n() - final(bud).n() == spec_long_head(ty, dcid@, scid@, pn_len).len(),
         spec_long_head(ty, dcid@, scid@, pn_len).len() == 7 + dcid.len() + scid.len(),
+        final(bud).asked() <= old(bud).asked(),
 {
     let code: u8 = match ty {
         LongType::Initial => 0,

@@ -7,6 +7,8 @@ use vstd::prelude::*;
 use crate::frame::*;
 use crate::sent::{RecFrame, MAX_REC_FRAMES};
 use byteq::budget::{tick, Budget};
+#[cfg(verus_keep_ghost)]
+use byteq::capvec::slot_bytes;
 use byteq::capvec::CapVec;
 
 verus! {
@@ -198,6 +200,7 @@ pub fn record_frames_b(fs: &[Frame], Tracked(b): Tracked<&mut Budget>) -> (r: Ca
         r@ == descs(fs@.map_values(|f: Frame| f@)),
         r.cap() == r@.len(),
         old(b).n() - final(b).n() <= c_rec_frames(fs@.len()),
+        final(b).asked() <= old(b).asked() + r@.len() * slot_bytes::<RecFrame>(),
 {
     let ghost vs = fs@.map_values(|f: Frame| f@);
     let ghost n0 = b.n();
@@ -211,6 +214,7 @@ pub fn record_frames_b(fs: &[Frame], Tracked(b): Tracked<&mut Budget>) -> (r: Ca
             n == descs(vs.take(i as int)).len(),
             n <= i,
             n0 - b.n() == i,
+            b.asked() <= old(b).asked(),
             n0 >= c_rec_frames(fs@.len()),
         decreases fs@.len() - i,
     {
@@ -228,6 +232,7 @@ pub fn record_frames_b(fs: &[Frame], Tracked(b): Tracked<&mut Budget>) -> (r: Ca
         assert(vs.take(fs@.len() as int) =~= vs);
     }
     tick(Tracked(b), (MAX_REC_FRAMES + 1) as u64);
+    proof { Budget::ask(b, n as nat * slot_bytes::<RecFrame>()); }
     let mut r = CapVec::new(n);
     let mut j: usize = 0;
     while j < fs.len()
@@ -241,6 +246,7 @@ pub fn record_frames_b(fs: &[Frame], Tracked(b): Tracked<&mut Budget>) -> (r: Ca
             r.cap() == n,
             r@ == descs(vs.take(j as int)),
             n0 - b.n() == fs@.len() + MAX_REC_FRAMES + 1 + j,
+            b.asked() <= old(b).asked() + n * slot_bytes::<RecFrame>(),
             n0 >= c_rec_frames(fs@.len()),
         decreases fs@.len() - j,
     {

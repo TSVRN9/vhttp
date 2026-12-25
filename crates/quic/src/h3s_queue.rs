@@ -3,6 +3,8 @@
 //! (the back entry takes its place, no shift), and from the front by `flush` (popped when written whole, else moved to
 //! the back). No operation grows a buffer: an entry is created once with its data whole.
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 
 use crate::api_spec::h3s_view::SpecPending;
@@ -202,12 +204,25 @@ impl PendQ {
         requires
             old(b).n() >= 2 * H3S_PENDING_CAP,
         ensures
+            sized() ==> final(b).asked() <= old(b).asked() + 0x1400,
             r.wf(),
             r.view() == Seq::<SpecPending>::empty(),
             old(b).n() - final(b).n() <= 2 * H3S_PENDING_CAP,
     {
         tick(Tracked(b), 2 * H3S_PENDING_CAP);
         let mut entries: CapVec<PEntry> = CapVec::new(H3S_PENDING_CAP as usize);
+        proof {
+            let s = byteq::capvec::slot_bytes::<PEntry>();
+            Budget::ask(b, H3S_PENDING_CAP as nat * s);
+            lemma_asks();
+            if sized() {
+                lemma_sized();
+                assert(H3S_PENDING_CAP as nat * s <= H3S_PENDING_CAP as nat * 48) by (nonlinear_arith)
+                    requires
+                        s <= 48,
+                ;
+            }
+        }
         let mut i: usize = 0;
         while i < H3S_PENDING_CAP as usize
             invariant

@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/key_phase.rs b/crates/quic/src/key_phase.rs
-index 3ca5d3875..6626e8c42 100644
+index 0fb56cc47..cae9b9621 100644
 --- a/crates/quic/src/key_phase.rs
 +++ b/crates/quic/src/key_phase.rs
-@@ -566,7 +566,7 @@ impl KeyPhaseApi for KeyPhase {
+@@ -573,7 +573,7 @@ impl KeyPhaseApi for KeyPhase {
                  } else {
                      KeySel::Prev
                  };

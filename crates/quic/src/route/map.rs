@@ -259,6 +259,7 @@ pub fn m_get_b<'a, V>(t: &'a Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>
         small(*t),
         old(bud).n() >= c_mget(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         r is Some <==> mget(*t, k) is Some,
         r matches Some(v) ==> mget(*t, k) == Some(*v),
         old(bud).n() - final(bud).n() <= c_mget(),
@@ -312,6 +313,7 @@ pub fn m_take_b<V>(t: Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r
         small(t),
         old(bud).n() >= c_mtake(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         small(r.0),
         small(r.2),
         keys_lt(r.0, k),
@@ -379,6 +381,7 @@ pub fn m_put_b<V>(lo: Tree<V>, k: u64, v: V, hi: Tree<V>, Tracked(bud): Tracked<
         seq(lo).len() + seq(hi).len() + 1 <= cap(),
         old(bud).n() >= c_mput(),
     ensures
+        final(bud).asked() <= old(bud).asked() + node_bytes::<V>(),
         small(r),
         seq(r) == seq(lo) + seq![(k, v)] + seq(hi),
         old(bud).n() - final(bud).n() <= c_mput(),
@@ -402,6 +405,7 @@ pub fn m_join_b<V>(lo: Tree<V>, hi: Tree<V>, Ghost(k): Ghost<u64>, Tracked(bud):
         seq(lo).len() + seq(hi).len() <= cap(),
         old(bud).n() >= c_mjoin(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         small(r),
         seq(r) == seq(lo) + seq(hi),
         old(bud).n() - final(bud).n() <= c_mjoin(),
@@ -426,6 +430,7 @@ pub fn m_pop_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: (Tree<V
         seq(t).len() > 0,
         old(bud).n() >= c_mpop(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         small(r.0),
         keys_gt(r.0, r.1),
         seq(t) == seq![(r.1, r.2)] + seq(r.0),

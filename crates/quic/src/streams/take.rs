@@ -557,6 +557,7 @@ impl Streams {
             }),
             old(bud).n() >= 2 * c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>(),
             final(self).wf(),
             take_post(*old(self), *final(self), i as int, r@, stop),
             old(bud).n() - final(bud).n() <= 2 * c_swap(),
@@ -683,6 +684,7 @@ impl Streams {
             old(self).wf(),
             old(bud).n() >= c_polled(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>(),
             final(self).wf(),
             poll_step(*old(self), *final(self), e@),
             old(bud).n() - final(bud).n() <= c_polled(),
@@ -916,6 +918,7 @@ impl Streams {
             old(self).wf(),
             old(bud).n() >= evs@.len() * c_polled(),
         ensures
+            final(bud).asked() <= old(bud).asked() + evs@.len() * (6 * node_bytes::<()>()),
             final(self).wf(),
             poll_steps(*old(self), *final(self), event_views(evs@)),
             old(bud).n() - final(bud).n() <= evs@.len() * c_polled(),
@@ -930,6 +933,7 @@ impl Streams {
         let mut k: usize = 0;
         while k < n
             invariant
+                bud.asked() <= old(bud).asked() + k * (6 * node_bytes::<()>()),
                 n == evs@.len(),
                 k <= n,
                 s0.wf(),
@@ -956,6 +960,7 @@ impl Streams {
                 lemma_poll_steps_push(s0, s1, *self, v.take(k as int), v[k as int]);
                 assert(v.take(k as int).push(v[k as int]) =~= v.take(k + 1));
                 assert(k * c_polled() + c_polled() == (k + 1) * c_polled()) by (nonlinear_arith);
+                assert(k * (6 * node_bytes::<()>()) + 6 * node_bytes::<()>() == (k + 1) * (6 * node_bytes::<()>())) by (nonlinear_arith);
             }
             k = k + 1;
         }

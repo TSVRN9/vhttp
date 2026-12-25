@@ -20,6 +20,27 @@ pub open spec fn c_pump_rec() -> nat {
     crate::api::cost::x_rec(2) + (max_entries() + 1) * c_gc() + (crate::sent::MAX_REC_FRAMES as nat) * c_ack_part()
 }
 
+/// The bytes the handlers of one record ask for at most: `frame_ask` for each of its frames.
+pub open spec fn rec_ask() -> nat {
+    crate::sent::MAX_REC_FRAMES as nat * crate::streams::frame_ask()
+}
+
+proof fn lemma_frames_step(j: nat)
+    ensures
+        (j + 1) * crate::streams::frame_ask() == j * crate::streams::frame_ask() + crate::streams::frame_ask(),
+{
+    vstd::arithmetic::mul::lemma_mul_is_distributive_add_other_way(crate::streams::frame_ask() as int, j as int, 1);
+}
+
+proof fn lemma_frames_ask(n: nat)
+    requires
+        n <= crate::sent::MAX_REC_FRAMES,
+    ensures
+        n * crate::streams::frame_ask() <= rec_ask(),
+{
+    vstd::arithmetic::mul::lemma_mul_inequality(n as int, crate::sent::MAX_REC_FRAMES as int, crate::streams::frame_ask() as int);
+}
+
 /// One `backlog_step`: the streams' delivery and the teardown (`B_PUMP + c_dsome()`), the recovery pump's, and a Closed
 /// connection's 1-RTT store's move to the teardown (`x_rec(0)`, N8).
 pub open spec fn c_bstep() -> nat {
@@ -104,6 +125,7 @@ impl Connection {
             old(bud).n() >= (old(self).n_live() + 1) * c_gc() + c_ack_part() * p.frames@.len(),
         ensures
             super::ids_acked_to(old(self).peer_cids, p.frames@, p.frames@.len() as int, final(self).peer_cids),
+            final(bud).asked() <= old(bud).asked() + p.frames@.len() * crate::streams::frame_ask(),
             final(self).hs_done == (if done_rec(p.frames@) { HsDone::Acked } else { old(self).hs_done }),
             final(self).wf(),
             Connection::rec_kept(*old(self), *final(self)),
@@ -147,6 +169,7 @@ impl Connection {
                 b0 == old(bud).n(),
                 b0 >= (pre.n_live() + 1) * c_gc() + c_ack_part() * fs.len(),
                 b0 - bud.n() <= (pre.n_live() - self.n_live()) * c_gc() + c_ack_part() * j,
+                bud.asked() <= old(bud).asked() + j * crate::streams::frame_ask(),
             decreases n - j,
         {
             proof {
@@ -166,6 +189,7 @@ impl Connection {
             proof {
                 lemma_ack_step(b0, u0, bud.n(), pre.n_live(), n0, self.n_live(), c_gc(), c_ack_part(), j as nat, 1);
                 super::lemma_ids_acked_step(pre.peer_cids, fs, j as int, m.peer_cids, self.peer_cids);
+                lemma_frames_step(j as nat);
                 Connection::lemma_rec_kept_trans(pre, m, *self);
                 Connection::lemma_quiet_trans(pre, m, *self);
                 let rest = desc_pieces(fs.subrange(j as int + 1, fs.len() as int));
@@ -192,6 +216,7 @@ impl Connection {
             old(bud).n() >= c_ack_part() * p.frames@.len(),
         ensures
             super::ids_lost_to(old(self).peer_cids, old(self).local_cids, p.frames@, p.frames@.len() as int, final(self).peer_cids, final(self).local_cids),
+            final(bud).asked() <= old(bud).asked() + p.frames@.len() * crate::streams::frame_ask(),
             final(self).hs_done == (if done_rec(p.frames@) && !(old(self).hs_done is Acked) {
                 HsDone::Pending
             } else {
@@ -236,6 +261,7 @@ impl Connection {
                 b0 == old(bud).n(),
                 b0 >= c_ack_part() * fs.len(),
                 b0 - bud.n() <= c_ack_part() * j,
+                bud.asked() <= old(bud).asked() + j * crate::streams::frame_ask(),
             decreases n - j,
         {
             proof {
@@ -250,6 +276,7 @@ impl Connection {
             self.on_lost_frame_rec_b(k, d, Tracked(bud));
             proof {
                 super::lemma_ids_lost_step(pre.peer_cids, pre.local_cids, fs, j as int, m.peer_cids, m.local_cids, self.peer_cids, self.local_cids);
+                lemma_frames_step(j as nat);
                 Connection::lemma_rec_kept_trans(pre, m, *self);
                 Connection::lemma_quiet_trans(pre, m, *self);
                 let rest = desc_pieces(fs.subrange(j as int + 1, fs.len() as int));
@@ -323,6 +350,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= crate::api::cost::x_rec(2),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             *final(self) == (Connection { rs: final(self).rs, pend: final(self).pend, ..*old(self) }),
             final(self).rec_w() <= old(self).rec_w(),
@@ -410,6 +438,7 @@ impl Connection {
         ensures
             lost ==> super::ids_lost_to(old(self).peer_cids, old(self).local_cids, p.frames@, p.frames@.len() as int, final(self).peer_cids, final(self).local_cids),
             !lost ==> super::ids_acked_to(old(self).peer_cids, p.frames@, p.frames@.len() as int, final(self).peer_cids),
+            final(bud).asked() <= old(bud).asked() + rec_ask(),
             final(self).hs_done == (if !done_rec(p.frames@) {
                 old(self).hs_done
             } else if lost && !(old(self).hs_done is Acked) {
@@ -425,6 +454,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= (max_entries() + 1) * c_gc() + crate::sent::MAX_REC_FRAMES as nat * c_ack_part(),
     {
         proof {
+            lemma_frames_ask(p.frames@.len());
             self.lemma_n_live();
             lemma_pump_room(bud.n(), self.n_live(), p.frames@.len() as nat, max_entries(), crate::sent::MAX_REC_FRAMES as nat,
                 c_gc(), c_ack_part());
@@ -466,6 +496,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_pump_rec(),
         ensures
+            final(bud).asked() <= old(bud).asked() + rec_ask(),
             final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),

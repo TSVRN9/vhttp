@@ -5,6 +5,10 @@ use vstd::prelude::*;
 use super::*;
 use super::bridge::*;
 use super::api_lemmas::*;
+#[cfg(verus_keep_ghost)]
+use super::asks::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use crate::api::conn::*;
 use crate::api::cost::*;
 use crate::api_spec::conn_view::*;
@@ -22,6 +26,10 @@ use crate::rfc_conn::{conn_tied, lemma_same_pns_tied, lemma_dgram_tied, lemma_la
 verus! {
 
 impl ConnApi for Connection {
+    open spec fn capped() -> bool {
+        sized()
+    }
+
     closed spec fn view(&self) -> SpecConn {
         self.view_spec()
     }
@@ -55,6 +63,7 @@ impl ConnApi for Connection {
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: Option<Self>) {
         proof { lemma_conn_cost_values(); lemma_api_costs(); }
+        proof { Connection::lemma_accept_ask(); }
         let r = Connection::accept_b(first, datagram_len, path, now, rand, local_tp, Tracked(b));
         proof {
             lemma_step_accept(first, datagram_len, path, now, rand, local_tp, r);
@@ -147,6 +156,7 @@ impl ConnApi for Connection {
     fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(b): Tracked<&mut Budget>) {
         proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
+        proof { if sized() { lemma_conn_asks(); } }
         self.on_timeout_b(now, rand, Tracked(b));
         proof { lemma_step_on_timeout(o, *self, now, rand); self.lemma_conn_peer_inv(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_op_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); }
     }
@@ -162,6 +172,7 @@ impl ConnApi for Connection {
     fn crypto_write(&mut self, level: PacketKind, data: &[u8], Tracked(b): Tracked<&mut Budget>) {
         proof { lemma_conn_cost_values(); self.lemma_crypto_cap_le(level); lemma_bridge_tls_left_spec(); }
         let ghost o = *self;
+        proof { if sized() { lemma_conn_asks(); } }
         self.crypto_write_b(level, data, Tracked(b));
         proof { Connection::lemma_crypto_step(o, *self); lemma_step_crypto_write(o, *self, level, data); lemma_bridge_phase_spec(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_still_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); }
     }
@@ -193,6 +204,10 @@ impl ConnApi for Connection {
 
     fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>) {
         let ghost o = *self;
+        proof {
+            // the client's connection ID in the copy kept (`copy_tp`; `peer_tp_wf`: no other)
+            Budget::ask(b, crate::ask::m_cid());
+        }
         Connection::on_peer_params(self, tp, now);
         proof { lemma_step_on_peer_params(o, *self, tp, now); self.lemma_conn_peer_inv(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_op_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); }
     }
@@ -206,6 +221,7 @@ impl ConnApi for Connection {
     ) {
         proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
+        proof { if sized() { lemma_conn_asks(); } }
         self.on_handshake_complete_b(alpn, now, rand, Tracked(b));
         proof { lemma_step_on_handshake_complete(o, *self, alpn, now, rand, Ghost(0)); lemma_bridge_phase_spec(); lemma_bridge_live(); self.lemma_conn_peer_inv(); self.lemma_rx_ok(); assert(self.view_spec().v_phase_spec() is Open ==> self.live(PacketKind::OneRtt)); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_op_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); }
     }
@@ -222,6 +238,7 @@ impl ConnApi for Connection {
     >) {
         proof { lemma_conn_cost_values(); lemma_api_costs(); self.lemma_write_cap_le(id); }
         let ghost o = *self;
+        proof { if sized() { lemma_conn_asks(); } }
         let r = self.stream_write_b(id, data, fin, Tracked(b));
         proof { lemma_step_stream_write(o, *self, id, data, fin, r); self.lemma_conn_peer_inv(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_op_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); }
         r
@@ -230,6 +247,7 @@ impl ConnApi for Connection {
     fn stream_reset(&mut self, id: u64, code: u64, Tracked(b): Tracked<&mut Budget>) {
         proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
+        proof { if sized() { lemma_conn_asks(); } }
         self.stream_reset_b(id, code, Tracked(b));
         proof { lemma_step_stream_reset(o, *self, id, code); self.lemma_conn_peer_inv(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_op_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); }
     }
@@ -237,6 +255,7 @@ impl ConnApi for Connection {
     fn stream_release(&mut self, id: u64, Tracked(b): Tracked<&mut Budget>) {
         proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
+        proof { if sized() { lemma_conn_asks(); } }
         self.stream_release_b(id, Tracked(b));
         proof { lemma_step_stream_release(o, *self, id); self.lemma_conn_peer_inv(); lemma_bridge_phase_spec(); lemma_bridge_close_spec();
         lemma_bridge_closes(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_op_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); }
@@ -244,6 +263,13 @@ impl ConnApi for Connection {
 
     fn stream_stop_sending(&mut self, id: u64, code: u64, Tracked(b): Tracked<&mut Budget>) {
         let ghost o = *self;
+        proof {
+            if sized() {
+                lemma_conn_asks();
+            }
+            // the entry's two swaps, three index sets each
+            Budget::ask(b, 6 * byteq::avl::node_bytes::<()>());
+        }
         Connection::stream_stop_sending(self, id, code);
         proof { lemma_step_stream_stop_sending(o, *self, id, code); self.lemma_conn_peer_inv(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_op_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); }
     }
@@ -251,6 +277,12 @@ impl ConnApi for Connection {
     fn poll_stream_events(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<StreamEvent>) {
         proof { lemma_api_costs(); lemma_bridge_events_spec(); }
         let ghost o = *self;
+        proof {
+            self.lemma_ev_len();
+            if sized() {
+                lemma_events_ask(self.events_spec().len());
+            }
+        }
         let r = self.poll_stream_events_b(Tracked(b));
         proof {
             self.lemma_conn_peer_inv();
@@ -266,6 +298,12 @@ impl ConnApi for Connection {
     fn poll_cid_updates(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<CidUpdate>) {
         proof { lemma_api_costs(); lemma_bridge_updates_spec(); }
         let ghost o = *self;
+        proof {
+            if sized() {
+                self.lemma_cid_upd_len();
+                lemma_cids_ask(self.updates_spec().len());
+            }
+        }
         let r = self.poll_cid_updates_b(Tracked(b));
         proof { lemma_bridge_phase_spec(); lemma_bridge_close_spec();
         lemma_bridge_closes(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_still_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); }
@@ -280,6 +318,10 @@ impl ConnApi for Connection {
 
     fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64, Tracked(b): Tracked<&mut Budget>) {
         let ghost o = *self;
+        proof {
+            // at most 64 bytes of the reason (`Lifecycle::enter_closing`)
+            Budget::ask(b, 64);
+        }
         Connection::close(self, code, app, reason, now);
         proof { lemma_step_close(o, *self, code, app, reason, now); self.lemma_conn_peer_inv(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_op_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); }
     }
@@ -293,6 +335,7 @@ impl ConnApi for Connection {
     fn backlog_step(&mut self, Tracked(b): Tracked<&mut Budget>) {
         proof { lemma_conn_cost_values(); lemma_bstep_fits(); }
         let ghost o = *self;
+        proof { if sized() { lemma_conn_asks(); } }
         self.backlog_step_b(Tracked(b));
         proof { Connection::lemma_crypto_step(o, *self); lemma_step_backlog_step(o, *self, Ghost(0)); self.lemma_conn_peer_inv(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_same_pns_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); }
     }
@@ -300,6 +343,7 @@ impl ConnApi for Connection {
     fn retire(&mut self, Tracked(b): Tracked<&mut Budget>) {
         proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
+        proof { if sized() { lemma_conn_asks(); } }
         self.discard_closed_b(Tracked(b));
         proof { lemma_step_discard_closed(o, *self, Ghost(0)); lemma_bridge_phase_spec(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_still_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); }
     }

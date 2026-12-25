@@ -20,6 +20,12 @@ part and stop ensure of the server's own lives. docs/master-theorem.md has a row
 6. A clause must outlive the connection's Open phase and its slot: a step fact stated only "while Open" (`h3s_told_kept` was) is
    lost at the close, and a life whose slot is gone keeps only what the predicate itself carries (`parted::stayed`: the same acts, or `Gone` after them).
 
+## A clause the layer below has not proved yet
+Do not wait for it and do not leave its clause out. Give the trait a `spec fn capped() -> bool` (or such a name), put the clause on every method as
+`Self::capped() ==> ..`, and let the implementation say `false` with the row's id. The layer above is then proved now, under the flag, and the day
+the implementation says `true` nothing above it changes. While it is false the clause claims nothing: the row stays open, and the clause is no
+conjunct of `master` (`peak_ok`, docs/areas/cl-m7.md).
+
 A clause about what one turn does more than once ("no other Retry of its turn"): a turn takes one datagram, so two datagrams received have two
 clock reads (`once::lemma_one_a_turn`). The other thing is then not there at all, and nothing has to be proved of its bytes.
 A new conjunct of `accounts_proved` also goes into `critic::get::whole::life_proved` with its lemma (both accepted histories, `critic/retried.rs` and `critic/get`, take it from there) and
