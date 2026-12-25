@@ -490,13 +490,13 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# (see Appendix B.2) to be larger than the congestion window, unless
     //# the packet is sent on a PTO timer expiration (see Section 6.2) or
     //# when entering recovery (see Section 7.3.2).
-    &&& counts ==> losses_counted(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || probes(h, a) > 0 && some
+    &&& counts ==> losses_counted(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || probes(h, a) > 0 && can_probe(ps)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
-    &&& counts ==> burst(h, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && some
+    &&& counts ==> burst(h, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
     //# All probe packets sent on a PTO MUST be ack-eliciting.
-    // so what a PTO lets past the window and the burst limit is (`some`)
+    // so what a PTO lets past the window and the burst limit is (`can_probe`)
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
     //# An endpoint MUST NOT send a non-ack-eliciting packet in response to a
     //# non-ack-eliciting packet, even if there are packet gaps that precede

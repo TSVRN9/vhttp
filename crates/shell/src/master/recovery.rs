@@ -553,8 +553,38 @@ pub open spec fn lost_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
             time_of(h, a),
             loss_delay_spec(rtt(h, cfg, l, a, current_path(h, cfg, l, a))),
         )
-        ||| fated(h, cfg, l, a, x) is None && probes(h, a) > 0 && x.eliciting
+        ||| fated(h, cfg, l, a, x) is None && x.eliciting && exists|j: PacketKind| #[trigger] unprobed(h, cfg, l, a, j) && !discarded(h, cfg, l, a, j)
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
+//# When a PTO timer expires, a sender MUST send at least one ack-
+//# eliciting packet in the packet number space as a probe.
+/// Space `k` waits for its probe: a probe timeout expired, of `k` or while `k` had a packet in flight, and no ack-eliciting packet of `k` left since
+/// but such as only validate a path, which are no probes.
+pub open spec fn unprobed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool
+    decreases a.len(),
+{
+    a.len() > 0 && match a.last() {
+        Act::Pto { k: j } => unprobed(h, cfg, l, a.drop_last(), k) || j == k || in_wait(h, cfg, l, a.drop_last(), k),
+        Act::Sent { ps, .. } => unprobed(h, cfg, l, a.drop_last(), k) && !probed_in(ps, k),
+        _ => unprobed(h, cfg, l, a.drop_last(), k),
+    }
+}
+
+/// An ack-eliciting packet of `k` is in flight after `a`.
+pub open spec fn in_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
+    exists|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == k && pkts(h, a)[i].eliciting && outstanding(h, cfg, l, a, pkts(h, a)[i])
+}
+
+/// The datagram `ps` has an ack-eliciting packet of `k` that does more than validate a path.
+pub open spec fn probed_in(ps: Seq<SpecOutPacket>, k: PacketKind) -> bool {
+    exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind == k && eliciting(ps[i].frames) && !path_probe(ps[i].frames)
+}
+
+/// The datagram `ps` can be the probe of a PTO: one of its packets can.
+pub open spec fn can_probe(ps: Seq<SpecOutPacket>) -> bool {
+    exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames) && !path_probe(ps[i].frames)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
@@ -657,8 +687,8 @@ pub open spec fn probes(h: Seq<Ev>, a: Seq<Act>) -> nat
             //# expiration due to a single lost datagram or to transmit data from
             //# multiple packet number spaces.
             Act::Pto { .. } => 2,
-            Act::Sent { ps, .. } if n > 0 && exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames) => (n
-                - 1) as nat,
+            // a datagram that only validates a path is none of the two, and the window holds it
+            Act::Sent { ps, .. } if n > 0 && can_probe(ps) => (n - 1) as nat,
             _ => n,
         }
     }
@@ -686,7 +716,7 @@ pub open spec fn burst(h: Seq<Ev>, a: Seq<Act>, most: bool) -> nat
         match a.last() {
             Act::Opened { .. } | Act::Pto { .. } => 0,
             Act::Lost { .. } if !most => 0,
-            Act::Sent { ps, .. } if probes(h, a.drop_last()) == 0 => burst(h, a.drop_last(), most) + ps_flight(ps),
+            Act::Sent { ps, .. } if probes(h, a.drop_last()) == 0 || !can_probe(ps) => burst(h, a.drop_last(), most) + ps_flight(ps),
             _ => burst(h, a.drop_last(), most),
         }
     }

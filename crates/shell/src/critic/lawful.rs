@@ -14,6 +14,8 @@ use h3::request::ReqError;
 #[cfg(verus_keep_ghost)]
 use h3::request::rfc_request_stream;
 use quic::ack::SpecAck;
+#[cfg(verus_keep_ghost)]
+use quic::api::recovery::loss_delay_spec;
 use quic::api::recovery::BURST;
 use quic::datagram::{SpecOutPacket, MAX_DATAGRAM};
 use quic::frame::SpecFrame;
@@ -33,7 +35,7 @@ verus! {
 pub proof fn lemma_probe_no_burst_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, x: Act, k: PacketKind, pn: u64)
     requires
         x matches Act::Sent { ps, .. } && burst_most(h, b) + ps_flight(ps) + MAX_DATAGRAM > BURST,
-        probes(h, b) > 0,
+        probes(h, b) > 0 && can_probe(x->Sent_ps),
         find_pkt(pkts(h, b.push(x)), k, pn) matches Some(y) && uncounted(h, cfg, l, b.push(x), y),
         is_acked(b.push(x), k, pn),
     ensures
@@ -207,6 +209,86 @@ pub proof fn lemma_pto_beside_news_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     let t = pkts(h, a)[i].time + w.1;
     assert(lost_at(h, cfg, l, a, t));
     crate::critic::timers::lemma_pto_beside_loss_rejects(h, cfg, l, a, k, t);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
+//# Alternatively, instead of sending an ack-eliciting packet, the sender
+//# MAY mark any packets still in flight as lost.
+/// MM-147 (fixed), which was too strict: a probe timeout of `k` expired (`a`), and the client had two paths validated meanwhile: `x` and `y` answer
+/// it, and are no probes. The server then gives a packet up in place of the probe it still owes.
+pub proof fn lemma_path_pays_probe_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, y: Act, k: PacketKind)
+    requires
+        a.len() > 0 && a.last() == (Act::Pto { k }),
+        x matches Act::Sent { ps, .. } && !can_probe(ps),
+        y matches Act::Sent { ps, .. } && !can_probe(ps),
+    ensures
+        unprobed(h, cfg, l, a.push(x).push(y), k),
+        probes(h, a.push(x).push(y)) == 2,
+{
+    let b = a.push(x);
+    let c = b.push(y);
+    assert(b.drop_last() =~= a && c.drop_last() =~= b);
+    assert(unprobed(h, cfg, l, a, k));
+    assert(!probed_in(x->Sent_ps, k) && !probed_in(y->Sent_ps, k));
+    assert(unprobed(h, cfg, l, b, k));
+    assert(probes(h, a) == 2);
+    assert(b.last() == x && c.last() == y);
+    assert(probes(h, b) == 2);
+}
+
+/// Then a packet that nothing else decided may be given up.
+pub proof fn lemma_evict_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, x: Pkt, j: PacketKind)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+        find_pkt(pkts(h, a), k, pn) == Some(x) && x.counts && x.eliciting && outstanding(h, cfg, l, a, x) && fated(h, cfg, l, a, x) is None,
+        unprobed(h, cfg, l, a, j) && !discarded(h, cfg, l, a, j),
+    ensures
+        act_ok(h, cfg, l, a, Act::Lost { k, pn }),
+{
+}
+
+/// The breach: the probe went out, and packets are given up all the same. `a` is after a timeout of `k`, the only space with a packet in flight.
+pub proof fn lemma_evict_probed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, k: PacketKind, pn: u64)
+    requires
+        a.len() > 0 && a.last() == (Act::Pto { k }),
+        forall|j: PacketKind| !#[trigger] unprobed(h, cfg, l, a.drop_last(), j),
+        forall|j: PacketKind| j != k ==> !#[trigger] in_wait(h, cfg, l, a.drop_last(), j),
+        x matches Act::Sent { ps, .. } && probed_in(ps, k),
+        find_pkt(pkts(h, a.push(x)), k, pn) matches Some(y) ==> fated(h, cfg, l, a.push(x), y) is None && !overtaken(
+            y,
+            top_named(frames_in(h, a.push(x)), k),
+            time_of(h, a.push(x)),
+            loss_delay_spec(rtt(h, cfg, l, a.push(x), current_path(h, cfg, l, a.push(x)))),
+        ),
+    ensures
+        !act_ok(h, cfg, l, a.push(x), Act::Lost { k, pn }),
+{
+    let b = a.push(x);
+    assert(b.drop_last() =~= a);
+    assert forall|j: PacketKind| !#[trigger] unprobed(h, cfg, l, b, j) by {
+        assert(!unprobed(h, cfg, l, a.drop_last(), j));
+        if j != k {
+            assert(!in_wait(h, cfg, l, a.drop_last(), j));
+            assert(!unprobed(h, cfg, l, a, j));
+        }
+    }
+    crate::critic::clauses::lemma_loss_invented_rejects(h, cfg, l, b, k, pn);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7
+//# An endpoint MUST NOT send a packet if it would cause bytes_in_flight
+//# (see Appendix B.2) to be larger than the congestion window, unless
+//# the packet is sent on a PTO timer expiration (see Section 6.2) or
+//# when entering recovery (see Section 7.3.2).
+/// The breach: a datagram that only validates a path goes past the window, as a probe timeout expired.
+pub proof fn lemma_path_past_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, i: int)
+    requires
+        0 <= i < ps.len() && pkt_of(ev_now(h[at]), ev_peer(h[at]), ps[i]).counts,
+        !can_probe(ps),
+        flight_bytes(h, cfg, l, a, ev_peer(h[at])) + ps_flight(ps) > cc(h, a, ev_peer(h[at])).cwnd,
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+{
 }
 
 // =====================================================================================================================

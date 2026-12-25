@@ -1635,7 +1635,7 @@ proof fn lemma_sendable_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
     lemma_allowed_act(h, cfg, l, a, at, ps, gens);
 }
 
-proof fn lemma_allowed_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+pub proof fn lemma_allowed_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         a.len() > 0 && !(a.last() is Gone),
         settled(h, cfg, l, a),

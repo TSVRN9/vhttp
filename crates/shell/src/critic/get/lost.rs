@@ -567,6 +567,7 @@ proof fn lemma_tail_probes(r: Run, n: nat)
         n >= 17,
     ensures
         probes(hist(r), upto(r, n)) == 2,
+        n == 17 ==> unprobed(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt),
     decreases n,
 {
     lemma_upto(r, (n - 1) as nat);
@@ -700,7 +701,7 @@ proof fn lemma_lost_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
         find_pkt(pkts(h, a), k, pn) == Some(x),
         x.counts && x.eliciting && outstanding(h, cfg, l, a, x),
         fated(h, cfg, l, a, x) is None,
-        probes(h, a) > 0,
+        unprobed(h, cfg, l, a, PacketKind::OneRtt) && !discarded(h, cfg, l, a, PacketKind::OneRtt),
     ensures
         act_fine(h, cfg, l, a, Act::Lost { k, pn }),
 {
@@ -1029,7 +1030,7 @@ proof fn lemma_probe_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
         forall|j: int| 0 <= j < ps.len() ==> fresh_fine(h, cfg, l, at, #[trigger] ps[j]),
         pathless(ps),
         probe_open(h, cfg, l, a, ev_peer(h[at])),
-        exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames),
+        can_probe(ps),
         !ending(h, cfg, l, a),
         !was_reset(a),
     ensures
@@ -1137,8 +1138,10 @@ proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
     ensures
         act_fine(h, cfg, l, a, Act::Sent { at, ps, gens }),
 {
-    reveal(sendable);
-    reveal(act_fine);
+    assert(sent_allowed(h, cfg, l, a, at, ps, gens)) by {
+        reveal(sendable);
+    }
+    crate::critic::get::sends::lemma_allowed_act(h, cfg, l, a, at, ps, gens);
 }
 
 /// The same of one packet.
