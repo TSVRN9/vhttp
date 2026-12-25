@@ -65,3 +65,7 @@ and in the midst of a poll one before which all that is acknowledged left (`met`
 
 Rows `mm-loss-frames`, `mm-active-path`, `mm-evict-probes`, `mm-persist-once`, `mm-pto-room` and `mm-burst-used` have histories that show a clause too strict, for cl-witness. Rows
 `mm-dropped-act`, `mm-rec-paths` and `mm-loss-sat` say what is missing.
+
+## Handed over
+
+At c31ee21ca: quic, quictls and shell on 5 seeds (6.70M, 6.89M and 6.93M at most), their tests, and ct-check. mm-rec-acts stays open for what its row says.
