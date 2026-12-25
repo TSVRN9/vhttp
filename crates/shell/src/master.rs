@@ -110,6 +110,9 @@ pub enum Act {
     Persist { to: Addr },
     /// The path to `to`, never validated, is forgotten to make room for another.
     Dropped { to: Addr },
+    /// The connection goes on on the path to `to`, not on that of the packet just opened: no connection ID of the client's is left for that one,
+    /// or it is too small for a QUIC packet (RFC 9000 §9.5, §14.2).
+    Path { to: Addr },
     /// The datagram `h[at]`, with the key generation of each packet.
     Sent { at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat> },
     /// The datagram `h[at]` is the client's stateless reset (RFC 9000 §10.3.1).
@@ -163,10 +166,11 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
             == Some(false),
         Act::Lost { k, pn } => lost_ok(h, cfg, l, a, k, pn),
         Act::Counted { k, pn, grow } => find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y) && (grow ==> is_acked(a, k, pn)
-            && window_used(h, cfg, l, a, k, pn)),
+            && window_met(h, cfg, l, a, k, pn)),
         Act::Dropped { to } => drop_ok(h, cfg, l, a, to),
-        Act::Pto { k } => (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && !shut_in(h, cfg, l, a),
-        Act::Persist { to } => exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) && !persisted(h, a, to, i, j),
+        Act::Path { to } => path_ok(h, cfg, l, a, to),
+        Act::Pto { k } => (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && probe_let(h, cfg, l, a),
+        Act::Persist { to } => lasts_anew(h, cfg, l, a, to),
         Act::Sent { at, ps, gens } => sent_allowed(h, cfg, l, a, at, ps, gens),
         Act::Reset { at } => this_turns(h, a, at) && reset_ok(h, a, at),
         Act::Gone { at } => gone_in(h, a, at) && gone_ok(h, cfg, l, a),
@@ -1058,7 +1062,7 @@ pub open spec fn one_address(h: Seq<Ev>, l: Life, x: Addr) -> bool {
     &&& forall|i: int| 0 <= i < l.acts.len() ==> match #[trigger] l.acts[i] {
         Act::Opened { at, p, .. } => ev_peer(h[at]) == x && forall|n: int| 0 <= n < p.frames.len() ==> !((#[trigger] p.frames[n]) is PathResponse),
         Act::Refused { at, .. } => ev_peer(h[at]) == x,
-        Act::Dropped { .. } => false,
+        Act::Dropped { .. } | Act::Path { .. } => false,
         _ => true,
     }
 }
@@ -1078,33 +1082,22 @@ pub open spec fn to_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
     find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y)
 }
 
-/// At most one of the frames is an ACK.
-pub open spec fn one_ack(fs: Seq<SpecFrame>) -> bool {
-    forall|i: int, j: int| 0 <= i < j < fs.len() ==> !((#[trigger] fs[i]) is Ack && (#[trigger] fs[j]) is Ack)
-}
-
-/// Each packet that `a` opened has at most one ACK frame.
-#[verifier::opaque]
-pub open spec fn singles(a: Seq<Act>) -> bool {
-    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { p, .. } ==> one_ack(p.frames))
-}
-
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
 //# The PTO period is the amount of time that a sender ought to wait for
 //# an acknowledgment of a sent packet.
-/// The probe timeout of `k` has expired after the acts `a`, if each packet they opened has one ACK frame at most. `act_ok` asks it of any, and
-/// that the anti-amplification limit let the probe out (row mm-rec-acts). A clock past 2^62 microseconds (some 146,000 years) is out of what 64
+/// The probe timeout of `k` has expired after the acts `a`. `act_ok` asks it too, and that the anti-amplification limit let the probe out
+/// (`probes_let`). A clock past 2^62 microseconds (some 146,000 years) is out of what 64
 /// bits reckon (row mm-loss-sat).
 #[verifier::opaque]
 pub open spec fn pto_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
-    singles(a) ==> (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) || time_of(h, a) >= 0x4000_0000_0000_0000
+    (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) || time_of(h, a) >= 0x4000_0000_0000_0000
 }
 
 /// Act `i` of `a`, if it acknowledges a packet, says what the last packet opened does; if it loses one, `lost_ok` allows it, or a probe timeout
 /// expired before and the last packet opened did not acknowledge it; if a probe timeout expires, it was due (`pto_due`); if it counts
 /// persistent congestion, two packets show it (`lasts`); and before a clock is read, a packet opened or a datagram sent all that the last
 /// packet decided is done, unless the connection ends or has ended. `act_ok` asks this and more: rows
-/// mm-evict-probes, mm-persist-once and mm-rec-acts say what is between.
+/// mm-evict-owed and mm-rec-acts say what is between.
 pub open spec fn ruled_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int) -> bool {
     let b = a.take(i);
     match a[i] {
@@ -1152,17 +1145,9 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::rested::acts_rested(h, #[trigger] ls[j])
 }
 
-pub proof fn lemma_proved_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
-    requires
-        accounts_proved(h, cfg, ls),
-    ensures
-        accounts_woven(h, cfg, ls),
-{
-    hide(accounts_woven);
-}
-
-/// Those of them that are proved of the server's whole lives too, with loss recovery's acts (`blind::lemma_blind_accounts`): why it
-/// closed, that an error ended it, which keys were in use, whose its tokens and IDs are, its GOAWAYs and what it did as it ended are proved only of the same lives without these acts (row mm-woven-rest).
+/// The first part of them: all but why the server closed, that an error ended a connection, which keys were in use, whose the tokens and IDs
+/// are, the GOAWAYs and what is left of a packet taken. All of `accounts_proved` is proved of the server's whole lives too, with loss recovery's acts
+/// (`blind::lemma_blind_accounts`, `blind_rest::lemma_blind_proved`).
 pub open spec fn accounts_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& begins_with(h, cfg)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j])
