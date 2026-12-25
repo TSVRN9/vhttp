@@ -375,6 +375,9 @@ the long run.
 **A new conjunct in a step relation of quic needs its witness.** `conn_vocab::sat` builds an open connection; `dev.sh` lists it as NOT RECHECKED. Run `scripts/quick.sh quic/api_spec::conn_vocab::sat` at once; for a conjunct of
 `master::recovery_proved` or `accounts_proved`: `shell/critic::{get::whole, alert, hello, goodbye, decided}` and `shell/story`.
 
+Measured on small lemmas too: `shell::gone_waited::lemma_waited_here`, three lines, 150% with `hide` of three specs (two of them recursive), 1.5% with none; `lemma_slot_waited` and `lemma_timed_waited` of the same file
+150% with seven and nine, 9% with none and with `hide(server_ok_run)` alone (dev, seed 0). Write a new lemma without any, and only then try one.
+
 **A body whose cost jumps at any edit: split the exec code, do not `hide`.** When: one more linear clause in a callee's ensures (a byte clause) takes a fn from 57% to over 150%, and each set of `hide`s gives another number, most of
 them worse. Move: first take the new clause out of the fn alone; if it still fails, the arithmetic is not the cause. Then move the exec choice into a fn of its own that returns the decision (`Option<Level>`), and each arm's proof
 into one lemma over views, so the fn is a `match` of a call and a lemma. `quictls::qsg::pump::pump_crypto` 57% before the clause, 133.5% with it, 51% to 150% under nine sets of hides, 27% as `pump_next` + `lemma_pump_idle` +

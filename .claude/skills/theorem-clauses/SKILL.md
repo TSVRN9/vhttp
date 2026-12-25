@@ -31,6 +31,15 @@ clock reads (`once::lemma_one_a_turn`). The other thing is then not there at all
 A new conjunct of `accounts_proved` also goes into `critic::get::whole::life_proved` with its lemma (both accepted histories, `critic/retried.rs` and `critic/get`, take it from there) and
 `lifted::lemma_accounts_proved`.
 
+## A clause about when (a deadline, a wait)
+- The log of what was sent has no time. The units have it: fold over them, and change no type below.
+- Which list of lives: a PTO is read off the recovery acts, which only the whole lives have (`woven::whole`), so a clause with a PTO in it goes in `recovery_proved` (its lemma in home_end.rs, and
+  `lemma_recovery_is` of critic/get/whole.rs). One without goes in `accounts_proved`, and then needs a lemma in `blind_*.rs` too, called in `blind_rest::lemma_blind_proved`.
+- A timer unit ends in the state it leaves, but its ground (`v_deadline_passed`) is of the state before it. Read it there.
+- A unit that ended the connection has no recovery acts. If a later act shows that the connection was open (`works_on`), the acts at the earlier point are settled; use that in place of "it is open".
+- Put what every lemma of the induction takes of the run into one opaque predicate (`gone_told::run_told`) and make each conclusion opaque. The lemma that joins them then has only atoms.
+- "Dropped with a ground" as a disjunction: show with a history that none of its arms is always there (`critic::gone::lemma_hasty_rejects`).
+
 ## Three ways a statement says too little
 - **None missing.** "Every entry is right" is met by leaving entries out. Say that each thing that happened has its entry, too.
   "Each packet in the list opened" (`walk_ok`) is met by an empty list: let the list be a function of the state and the datagram (`qs_drops::opened_by`), not a bound variable.
