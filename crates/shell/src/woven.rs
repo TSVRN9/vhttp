@@ -321,7 +321,7 @@ pub open spec fn whole(run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>) ->
 // =====================================================================================================================
 
 /// `a` begins with an act that is not recovery's, and `ys` are recovery's.
-proof fn lemma_strip_add(a: Seq<Act>, ys: Seq<Act>)
+pub proof fn lemma_strip_add(a: Seq<Act>, ys: Seq<Act>)
     requires
         forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]),
     ensures

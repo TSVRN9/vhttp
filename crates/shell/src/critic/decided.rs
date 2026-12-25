@@ -113,6 +113,9 @@ pub proof fn lemma_life_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         if l.acts[i] is Counted {
             reveal(to_count);
         }
+        if l.acts[i] is Pto {
+            reveal(pto_due);
+        }
     }
 }
 
@@ -127,6 +130,26 @@ pub proof fn lemma_acked_unfated_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
     ensures
         !recovery_proved(h, cfg, ls),
 {
+    assert(!ruled_right(h, cfg, ls[j], ls[j].acts, m));
+    assert(!rulings_kept(h, cfg, ls[j])) by {
+        reveal(rulings_kept);
+    }
+}
+
+/// A probe timeout that is not due is refused.
+pub proof fn lemma_pto_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, k: PacketKind, x: Addr)
+    requires
+        0 <= j < ls.len(),
+        0 <= m < ls[j].acts.len(),
+        one_address(h, ls[j], x),
+        ls[j].acts[m] == (Act::Pto { k }),
+        singles(ls[j].acts.take(m)),
+        time_of(h, ls[j].acts.take(m)) < 0x4000_0000_0000_0000,
+        pto_at(h, cfg, ls[j], ls[j].acts.take(m), k) matches Some(t) ==> t > time_of(h, ls[j].acts.take(m)),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    reveal(pto_due);
     assert(!ruled_right(h, cfg, ls[j], ls[j].acts, m));
     assert(!rulings_kept(h, cfg, ls[j])) by {
         reveal(rulings_kept);

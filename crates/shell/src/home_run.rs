@@ -191,7 +191,7 @@ proof fn lemma_rx_slot(g: Rx, s: SpecSlot)
 }
 
 /// The packets heard are the acts'.
-proof fn lemma_heard_home(h: Seq<Ev>, log: Seq<TlsCall>, n: int, at: int, rd: int, m: nat, x: Addr, k: int)
+pub proof fn lemma_heard_home(h: Seq<Ev>, log: Seq<TlsCall>, n: int, at: int, rd: int, m: nat, x: Addr, k: int)
     requires
         homebody(h, log_acts(log, n, log.len() as int, at, rd, m), x),
         0 <= n <= k < log.len(),

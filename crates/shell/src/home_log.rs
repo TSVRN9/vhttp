@@ -492,7 +492,7 @@ proof fn lemma_got_tp(g: Rx, k: int, a: Seq<Act>)
 
 /// The parameters of a log and of the events it has.
 #[verifier::spinoff_prover]
-proof fn lemma_tp_same(c: Seq<TlsCall>)
+pub proof fn lemma_tp_same(c: Seq<TlsCall>)
     ensures
         ack_tp_in(c).exp == their_tp(answers(c)).ack_delay_exponent,
         ack_tp_in(c).mad == their_mad(answers(c)),

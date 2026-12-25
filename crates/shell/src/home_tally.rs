@@ -125,20 +125,15 @@ pub open spec fn tally_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: SpecSer
 // The spaces
 // =====================================================================================================================
 
-/// Whether a Handshake packet was opened does not depend on recovery's acts.
-proof fn lemma_blind_hs(a: Seq<Act>)
+/// Whether a packet of `k` was opened does not depend on recovery's acts.
+proof fn lemma_blind_kind(a: Seq<Act>, k: PacketKind)
     ensures
-        (exists|pn: u64| #[trigger] was_opened(a, PacketKind::Handshake, pn)) == (exists|pn: u64| #[trigger] was_opened(
-            strip(a),
-            PacketKind::Handshake,
-            pn,
-        )),
+        (exists|pn: u64| #[trigger] was_opened(a, k, pn)) == (exists|pn: u64| #[trigger] was_opened(strip(a), k, pn)),
     decreases a.len(),
 {
-    let k = PacketKind::Handshake;
     if a.len() > 0 {
         let (b, e) = (a.drop_last(), a.last());
-        lemma_blind_hs(b);
+        lemma_blind_kind(b, k);
         lemma_opened_push(b, e);
         assert(b.push(e) =~= a);
         if !is_rec(e) {
@@ -195,8 +190,8 @@ proof fn lemma_hs_told(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, m: L
 {
     let k = PacketKind::Handshake;
     reveal(told_by);
-    lemma_blind_hs(a);
-    lemma_blind_hs(m.acts);
+    lemma_blind_kind(a, k);
+    lemma_blind_kind(m.acts, k);
     crate::heard_fold::lemma_got_same(raw(h, m.acts), log, k);
     assert forall|pn: u64| #[trigger] was_opened(m.acts, k, pn) == was_got(log, k, pn) by {
         crate::heard_fold::lemma_opened_raw(h, m.acts, k, pn);
@@ -213,6 +208,106 @@ proof fn lemma_hs_told(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, m: L
         let n = choose|n: u64| #[trigger] was_opened(a, k, n);
         let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { p, .. } && p.kind == k && p.pn == n);
         assert(a[i]->Opened_p.kind is Handshake);
+    }
+}
+
+/// An ACK frame of `k` came in a packet of `k`.
+proof fn lemma_named_open(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
+    requires
+        top_named(frames_in(h, a), k) is Some,
+    ensures
+        exists|pn: u64| #[trigger] was_opened(a, k, pn),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let (b, e) = (a.drop_last(), a.last());
+        assert(b.push(e) =~= a);
+        lemma_opened_push(b, e);
+        if top_named(frames_in(h, b), k) is Some {
+            lemma_named_open(h, b, k);
+            let pn = choose|pn: u64| #[trigger] was_opened(b, k, pn);
+            assert(was_opened(a, k, pn));
+        } else if e is Opened {
+            let xs = frs(e->Opened_p.kind, e->Opened_p.pn, time_of(h, a), ev_peer(h[e->Opened_at]), e->Opened_p.frames);
+            if e->Opened_p.kind != k {
+                lemma_named_none(frames_in(h, b), xs, k);
+            }
+            assert(was_opened(a, k, e->Opened_p.pn));
+        } else {
+            assert(frames_in(h, a) =~= frames_in(h, b));
+        }
+    }
+}
+
+/// Frames of other kinds name nothing in `k`.
+proof fn lemma_named_none(fs: Seq<Fr>, xs: Seq<Fr>, k: PacketKind)
+    requires
+        forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]).k != k,
+    ensures
+        top_named(fs + xs, k) == top_named(fs, k),
+    decreases xs.len(),
+{
+    if xs.len() == 0 {
+        assert(fs + xs =~= fs);
+    } else {
+        assert((fs + xs).drop_last() =~= fs + xs.drop_last());
+        assert(xs[xs.len() - 1].k != k);
+        lemma_named_none(fs, xs.drop_last(), k);
+    }
+}
+
+/// At a view: an ACK frame of a 1-RTT packet came only once the handshake was complete.
+#[verifier::spinoff_prover]
+pub proof fn lemma_app_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
+    requires
+        seen_at(h, cfg, s, w, fs),
+        world_ok(s, w),
+        s.hist.is_prefix_of(h),
+        w.who.contains_key(c),
+        s.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        l.tp == w.ls[w.who[c]].tp,
+        spaces_told(h, cfg, l, fs[w.who[c]], s.slots[c].q.h3s.conn.ld),
+    ensures
+        top_named(frames_in(h, fs[w.who[c]]), PacketKind::OneRtt) is Some ==> hs_complete(h, cfg, l, fs[w.who[c]]),
+        hs_complete(h, cfg, l, fs[w.who[c]]) == (s.slots[c].q.tls.hs.phase is Complete),
+{
+    hide(tls::server::spec_on_crypto);
+    let k = PacketKind::OneRtt;
+    let j = w.who[c];
+    let (a, m, q) = (fs[j], w.ls[j], s.slots[c].q);
+    assert(strip(a) == strip(m.acts) && starts(a)) by {
+        reveal(wholes);
+    }
+    assert(starts(m.acts) && m.acts.len() > 0) by {
+        assert(ticks_ok(s.hist, m));
+    }
+    assert(slot_told(s.hist, s.cfg, m, q)) by {
+        reveal(heard_ok);
+    }
+    assert(m.acts.is_prefix_of(m.acts)) by {
+        assert(m.acts.take(m.acts.len() as int) =~= m.acts);
+    }
+    lemma_told_idle(s.hist, h, cfg.chains, m, m, q.log);
+    crate::ran::lemma_tls_told(h, cfg, m, q.log);
+    lemma_blind_tls(h, cfg, l, m, a);
+    lemma_blind_tls(h, cfg, m, m, m.acts);
+    assert(tls(h, cfg, l, a) == tls_fold(cfg.chains, l.tp, q.log));
+    assert(tls_fold(cfg.chains, l.tp, q.log).0 == q.tls.hs && (tls_fold(cfg.chains, l.tp, q.log).2 is Some) == (q.tls.hs.phase is Failed)) by {
+        reveal(ran_ok);
+    }
+    assert(!(q.tls.hs.phase is Failed)) by {
+        reveal(spaces_told);
+    }
+    if top_named(frames_in(h, a), k) is Some {
+        lemma_named_open(h, a, k);
+        reveal(told_by);
+        lemma_blind_kind(a, k);
+        lemma_blind_kind(m.acts, k);
+        crate::heard_fold::lemma_got_same(raw(h, m.acts), q.log, k);
+        let pn = choose|pn: u64| #[trigger] was_opened(m.acts, k, pn);
+        crate::heard_fold::lemma_opened_raw(h, m.acts, k, pn);
+        assert(was_got(q.log, k, pn));
+        quictls::api_spec::qs_fed::lemma_app_done(cfg.chains, l.tp, q.log, pn);
     }
 }
 
@@ -284,7 +379,7 @@ pub proof fn lemma_spaces(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w
 
 /// The backoff over a unit's acts, woven, is that over its steps.
 #[verifier::spinoff_prover]
-proof fn lemma_tally_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Act>, o: LdRun, n: LdRun, m: Map<PathId, Addr>, tx: bool)
+pub proof fn lemma_tally_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Act>, o: LdRun, n: LdRun, m: Map<PathId, Addr>, tx: bool)
     requires
         ld_ok(n),
         paired(o, n) || calm(o, n),
@@ -447,7 +542,7 @@ proof fn lemma_tally_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
 
 /// Loss recovery of a slot that the datagram made, from its first path on.
 #[verifier::spinoff_prover]
-proof fn lemma_born_ran(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (o: LdRun)
+pub proof fn lemma_born_ran(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (o: LdRun)
     requires
         unit_at(h, old, u, new, w, w2),
         !w.who.contains_key(c) && w2.who.contains_key(c),

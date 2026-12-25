@@ -100,9 +100,9 @@ pub open spec fn probing(s: LdState, k: PacketKind, full: bool) -> bool {
     !given_up(s, k) && s.fl[sp(k)].len() > 0 && (k is OneRtt ==> full)
 }
 
-/// No space in use has a loss time.
-pub open spec fn unhurried(s: LdState) -> bool {
-    forall|k: PacketKind| !given_up(s, k) ==> #[trigger] s.v.loss_time[sp(k)] is None
+/// No space in use has a loss time: the 1-RTT space is in use once the handshake is complete (`full`).
+pub open spec fn unhurried(s: LdState, full: bool) -> bool {
+    forall|k: PacketKind| !given_up(s, k) && (k is OneRtt ==> full) ==> #[trigger] s.v.loss_time[sp(k)] is None
 }
 
 /// When the probe timeout of `k` expires, by recovery's state: the last packet's time and the period, backed off (RFC 9002 A.8).
@@ -122,6 +122,8 @@ pub open spec fn seen_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
     &&& current_path(h, cfg, l, a) == x
     &&& s.v.pto_count == pto_count(h, cfg, l, a)
     &&& forall|k: PacketKind| #[trigger] discarded(h, cfg, l, a, k) == given_up(s, k)
+    // RFC 9001 §5.7: no 1-RTT packet, and so no ACK frame of one, before the handshake is complete.
+    &&& s.la[sp(PacketKind::OneRtt)] is Some ==> hs_complete(h, cfg, l, a)
 }
 
 // =====================================================================================================================
@@ -264,7 +266,7 @@ proof fn lemma_none_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     requires
         seen_all(h, cfg, l, a, r, m, x),
         singles(a),
-        unhurried(r.now_state()),
+        unhurried(r.now_state(), hs_complete(h, cfg, l, a)),
     ensures
         forall|t: int| !#[trigger] lost_at(h, cfg, l, a, t),
 {
@@ -285,6 +287,7 @@ proof fn lemma_none_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
             }
             lemma_aloft_is(h, a, r, n, m, 0, x, k, i);
             let w = choose|w: int| 0 <= w < s.fl[sp(k)].len() && rec_is(#[trigger] s.fl[sp(k)][w], xs[i], 0);
+            assert(k is OneRtt ==> hs_complete(h, cfg, l, a));
             assert(s.v.loss_time[sp(k)] is None);
             assert(false);
         }
@@ -301,7 +304,7 @@ pub proof fn lemma_pto_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
         ({
             let s = r.now_state();
             let z = probe_at(s, k, their_mad(tls(h, cfg, l, a).1));
-            &&& unhurried(s) && probing(s, k, hs_complete(h, cfg, l, a)) ==> pto_at(h, cfg, l, a, k) == Some(z)
+            &&& unhurried(s, hs_complete(h, cfg, l, a)) && probing(s, k, hs_complete(h, cfg, l, a)) ==> pto_at(h, cfg, l, a, k) == Some(z)
             &&& pto_at(h, cfg, l, a, k) matches Some(t) ==> probing(s, k, hs_complete(h, cfg, l, a)) && (s.v.loss_time[sp(k)] is None ==> t == z)
         }),
 {
@@ -317,7 +320,7 @@ pub proof fn lemma_pto_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
     if !given_up(s, k) {
         lemma_last_aloft(h, cfg, l, a, r, m, x, k);
     }
-    if unhurried(s) {
+    if unhurried(s, hs_complete(h, cfg, l, a)) {
         lemma_none_lost(h, cfg, l, a, r, m, x);
     }
 }
@@ -367,7 +370,7 @@ proof fn lemma_view_stands(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, 
     lemma_stand(h, a, r, s.slots[c].addrs, x);
 }
 
-proof fn lemma_stand(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr)
+pub proof fn lemma_stand(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr)
     requires
         ld_ok(r),
         homed(r, 0),
@@ -405,6 +408,33 @@ proof fn lemma_view_rises(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w
     lemma_blind(h, a);
     lemma_blind(h, w.ls[j].acts);
     crate::numbers::lemma_numbers_rise(h, w.ls[j]);
+}
+
+/// Before the handshake is complete no ACK frame names a 1-RTT packet.
+#[verifier::spinoff_prover]
+proof fn lemma_view_app(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
+    requires
+        seen_at(h, cfg, s, w, fs),
+        world_ok(s, w),
+        s.hist.is_prefix_of(h),
+        w.who.contains_key(c),
+        s.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        l.tp == w.ls[w.who[c]].tp,
+        home_slot(h, cfg, l, s.slots[c], fs[w.who[c]], s.last_now, x),
+        !(tls(h, cfg, l, fs[w.who[c]]).0.phase is Failed),
+        forall|k: PacketKind| #[trigger] discarded(h, cfg, l, fs[w.who[c]], k) == given_up(s.slots[c].q.h3s.conn.ld.now_state(), k),
+    ensures
+        s.slots[c].q.h3s.conn.ld.now_state().la[sp(PacketKind::OneRtt)] is Some ==> hs_complete(h, cfg, l, fs[w.who[c]]),
+{
+    let j = w.who[c];
+    assert(s.slots[c].q.h3s.conn.ld.now_state().la[sp(PacketKind::OneRtt)] == top_named(frames_in(h, fs[j]), PacketKind::OneRtt)) by {
+        reveal(home_slot);
+        reveal(sync);
+    }
+    assert(spaces_told(h, cfg, l, fs[j], s.slots[c].q.h3s.conn.ld)) by {
+        reveal(spaces_told);
+    }
+    lemma_app_told(h, cfg, l, s, w, fs, c);
 }
 
 /// Of slot `c` at view `k`, its client at `x`.
@@ -445,6 +475,7 @@ pub proof fn lemma_seen_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     }
     lemma_view_stands(h, cfg, l, s, w, fs, c, x);
     lemma_view_rises(h, cfg, l, s, w, fs, j);
+    lemma_view_app(h, cfg, l, s, w, fs, c, x);
     reveal(seen_all);
 }
 
@@ -486,7 +517,7 @@ pub proof fn lemma_home_pto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
             let (a, s) = (whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld.now_state());
             let z = probe_at(s, kd, their_mad(tls(h, cfg, ls[j], a).1));
             &&& 0 <= j < ls.len()
-            &&& unhurried(s) && probing(s, kd, hs_complete(h, cfg, ls[j], a)) ==> pto_at(h, cfg, ls[j], a, kd) == Some(z)
+            &&& unhurried(s, hs_complete(h, cfg, ls[j], a)) && probing(s, kd, hs_complete(h, cfg, ls[j], a)) ==> pto_at(h, cfg, ls[j], a, kd) == Some(z)
             &&& pto_at(h, cfg, ls[j], a, kd) matches Some(t) ==> probing(s, kd, hs_complete(h, cfg, ls[j], a)) && (s.v.loss_time[sp(kd)] is None
                 ==> t == z)
         }),

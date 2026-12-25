@@ -326,7 +326,7 @@ proof fn lemma_next_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServ
 
 /// At a view, loss recovery gave up the spaces the acts discarded.
 #[verifier::spinoff_prover]
-proof fn lemma_tally_use(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_tally_use(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         seen_at(h, cfg, s, w, fs),
         world_ok(s, w),
@@ -484,7 +484,7 @@ pub proof fn lemma_risen(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRu
 }
 
 /// Only the clock's reading moves the time.
-proof fn lemma_quiet_now(old: SpecServer, u: Unit, new: SpecServer)
+pub proof fn lemma_quiet_now(old: SpecServer, u: Unit, new: SpecServer)
     requires
         unit_ok(old, u, new),
     ensures
@@ -602,7 +602,7 @@ proof fn lemma_next_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
 
 /// Where and when the slot was made, and its acts.
 #[verifier::spinoff_prover]
-proof fn lemma_born_place(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, x: Addr) -> (ss: Seq<Act>)
+pub proof fn lemma_born_place(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, x: Addr) -> (ss: Seq<Act>)
     requires
         unit_at(h, old, u, new, w, w2),
         acts_as(w2, acts_next(old, u, new, w)),
@@ -639,7 +639,7 @@ proof fn lemma_born_place(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
 
 /// What the unit that made slot `c` says of its connection.
 #[verifier::spinoff_prover]
-proof fn lemma_accept_says(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (o: LdRun)
+pub proof fn lemma_accept_says(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (o: LdRun)
     requires
         unit_ok(old, u, new),
         new.slots.contains_key(c) && !old.slots.contains_key(c),
@@ -665,7 +665,7 @@ proof fn lemma_accept_says(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 }
 
 /// What the run says of a unit that made slot `c`.
-proof fn lemma_unit_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub proof fn lemma_unit_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         !w.who.contains_key(c) && w2.who.contains_key(c),

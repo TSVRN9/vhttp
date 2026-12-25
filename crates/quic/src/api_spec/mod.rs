@@ -76,6 +76,8 @@ pub mod ld_path;
 #[cfg(verus_keep_ghost)]
 pub mod ld_rtt;
 #[cfg(verus_keep_ghost)]
+pub mod ld_fired;
+#[cfg(verus_keep_ghost)]
 pub mod ld_sane;
 #[cfg(verus_keep_ghost)]
 pub mod ld_frames;

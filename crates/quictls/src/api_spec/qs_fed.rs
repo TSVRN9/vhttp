@@ -184,4 +184,42 @@ pub proof fn lemma_done_got(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCa
     }
 }
 
+/// A 1-RTT packet is taken only once the handshake is complete (RFC 9001 §5.7), and it stays so.
+#[verifier::spinoff_prover]
+pub proof fn lemma_app_done(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, pn: u64)
+    requires
+        acts_ok(cfg, tp, log),
+        tls_fold(cfg, tp, log).2 is None,
+        was_got(log, PacketKind::OneRtt, pn),
+    ensures
+        done_at(cfg, tp, log),
+{
+    hide(spec_on_crypto);
+    hide(tls_fold);
+    hide(done_at);
+    let i = lemma_app_at(cfg, tp, log, pn);
+    super::qs_late::lemma_done_stays(cfg, tp, log, i);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_app_at(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, pn: u64) -> (i: int)
+    requires
+        acts_ok(cfg, tp, log),
+        was_got(log, PacketKind::OneRtt, pn),
+    ensures
+        0 <= i < log.len(),
+        done_at(cfg, tp, log.take(i)),
+{
+    hide(done_at);
+    reveal(was_got);
+    let i = choose|i: int| 0 <= i < log.len() && got_is(#[trigger] log[i], PacketKind::OneRtt, pn);
+    assert(got_is(log[i], PacketKind::OneRtt, pn));
+    assert(may_follow(cfg, tp, log.take(i), log[i])) by {
+        reveal(acts_ok);
+    }
+    reveal(got_ok);
+    reveal(may_take);
+    i
+}
+
 } // verus!

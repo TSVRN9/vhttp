@@ -29,17 +29,6 @@ use quic::payload::PacketKind;
 
 verus! {
 
-/// At most one of the frames is an ACK.
-pub open spec fn one_ack(fs: Seq<SpecFrame>) -> bool {
-    forall|i: int, j: int| 0 <= i < j < fs.len() ==> !((#[trigger] fs[i]) is Ack && (#[trigger] fs[j]) is Ack)
-}
-
-/// Each packet that `a` opened has at most one ACK frame.
-#[verifier::opaque]
-pub open spec fn singles(a: Seq<Act>) -> bool {
-    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { p, .. } ==> one_ack(p.frames))
-}
-
 /// In each space not given up: with no loss time set in `s`, nothing in flight is below the number that `loss_wait` keeps.
 pub open spec fn waits_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, k: PacketKind) -> bool {
     !given_up(s, k) ==> (loss_wait(h, cfg, l, a, k) matches Some((m, _)) ==> past(s, k, m))
