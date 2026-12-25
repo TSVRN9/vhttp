@@ -409,27 +409,19 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
     //# An
     //# endpoint MAY treat such consecutive key updates as a connection error
     //# of type KEY_UPDATE_ERROR.
-    // a packet of the generation after the client's newest, which we have not acknowledged under its own keys
-    ||| !app && c == KEY_UPDATE_ERROR && gen_got(a) > 0 && !update_acked(a, gen_got(a)) && exists|at: int, off: nat, p: SpecPlain| {
-        &&& #[trigger] taken_ok(h, cfg, l, a, at, off, gen_got(a) + 1, a.len(), p) && p.kind is OneRtt && ev_now(h[at]) <= time_of(h, a)
-        &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen_got(a) + 1, largest_opened(a, p.kind)) matches Ok((Some(q), _))
-            && q == p
-    }
+    ||| !app && c == KEY_UPDATE_ERROR && update_early(h, cfg, l, a)
     //= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
     //# An endpoint that successfully removes protection with old
     //# keys when newer keys were used for packets with lower packet numbers
     //# MUST treat this as a connection error of type KEY_UPDATE_ERROR.
     // allowed here and not demanded: a server that picks the keys by the packet number never removes that protection
-    ||| !app && c == KEY_UPDATE_ERROR && exists|at: int, off: nat, g: nat, p: SpecPlain| #[trigger] under_old_keys(h, cfg, l, a, at, off, g, p)
+    ||| !app && c == KEY_UPDATE_ERROR && keys_crossed(h, cfg, l, a)
     //= https://www.rfc-editor.org/rfc/rfc9001#section-6.2
     //# An endpoint that receives an acknowledgment that is carried in a
     //# packet protected with old keys where any acknowledged packet was
     //# protected with newer keys MAY treat that as a connection error of
     //# type KEY_UPDATE_ERROR.
-    ||| !app && c == KEY_UPDATE_ERROR && exists|i: int, j: int, r: int, m: int| #![trigger a[i]->Sent_ps[j], a[r]->Opened_p.frames[m]]
-        0 <= i < r < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && a[i]->Sent_ps[j].kind is OneRtt && a[r] is Opened
-            && a[r]->Opened_p.kind is OneRtt && a[r]->Opened_gen < a[i]->Sent_gens[j] && 0 <= m < a[r]->Opened_p.frames.len() && (
-        a[r]->Opened_p.frames[m] matches SpecFrame::Ack(x) && ack_contains(x, a[i]->Sent_ps[j].pn))
+    ||| !app && c == KEY_UPDATE_ERROR && old_ack(a)
     ||| app && app_may(h, cfg, l, a, c)
 }
 
@@ -471,14 +463,12 @@ pub open spec fn last_used(a: Seq<Act>) -> bool {
     exists|id: u64| id % 4 == 0 && id + 4 > h3::frame::VARINT_MAX && #[trigger] h3_read(a, id) != (0nat, false)
 }
 
-/// The 1-RTT packet `p` at `off` of `h[at]`, received by now, opens under keys of generation `g`, though the client used newer
-/// ones for a lower packet number.
-pub open spec fn under_old_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain) -> bool {
-    &&& 0 <= at < h.len() && h[at] is Recv && ev_now(h[at]) <= time_of(h, a)
-    &&& packet_at(ev_data(h[at]), off) && (p.dcid == l.odcid || issued_id(h, l, p.dcid))
-    &&& p.kind is OneRtt && hs_complete(h, cfg, l, a)
-    &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { gen, p: q, .. } && q.kind is OneRtt && gen > g && q.pn < p.pn)
-    &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p
+/// An ACK came in a 1-RTT packet under older keys than a packet it acknowledges was sent with.
+pub open spec fn old_ack(a: Seq<Act>) -> bool {
+    exists|i: int, j: int, r: int, m: int| #![trigger a[i]->Sent_ps[j], a[r]->Opened_p.frames[m]]
+        0 <= i < r < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && a[i]->Sent_ps[j].kind is OneRtt && a[r] is Opened
+            && a[r]->Opened_p.kind is OneRtt && a[r]->Opened_gen < a[i]->Sent_gens[j] && 0 <= m < a[r]->Opened_p.frames.len() && (
+        a[r]->Opened_p.frames[m] matches SpecFrame::Ack(x) && ack_contains(x, a[i]->Sent_ps[j].pn))
 }
 
 /// We had acknowledged, in a packet of key generation `n` sent before `h[at]`, a packet of that generation (`update_acked`).
@@ -842,7 +832,7 @@ pub open spec fn app_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c:
 }
 
 /// D1, as far as the server's lives are proved to keep it: code `c` of a CONNECTION_CLOSE sent after the acts `a` in a packet of kind `k`
-/// is one an RFC gives. What it leaves open of `close_ok` is named here (rows mm-close-aead, mm-close-early and mm-close-ids).
+/// is one an RFC gives. What it leaves open of `close_ok` is named here (rows mm-close-aead and mm-close-ids).
 pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64) -> bool {
     if app {
         k is OneRtt && app_known(h, cfg, l, a, c)
@@ -854,8 +844,6 @@ pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         ||| !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] app_known(h, cfg, l, a, y)
         // open: how many packets a key sealed or failed to open
         ||| c == AEAD_LIMIT_REACHED
-        // what was wrong with the client's keys; `may_close` asks more of the packet (row mm-close-early)
-        ||| c == KEY_UPDATE_ERROR && (update_early(h, cfg, l, a) || keys_crossed(h, cfg, l, a))
         // the frame it closed for is the last that `ids_over` counts; how it counts is open (row mm-close-ids)
         ||| c == CONNECTION_ID_LIMIT_ERROR && exists|n: int| 0 < n <= frames_in(h, a).len() && frames_in(h, a)[n - 1].f is NewConnectionId && #[trigger] ids_over(
             cfg, frames_in(h, a).take(n))

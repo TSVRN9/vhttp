@@ -245,26 +245,57 @@ pub proof fn lemma_counted_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Life, a
 //# An endpoint that successfully removes protection with old
 //# keys when newer keys were used for packets with lower packet numbers
 //# MUST treat this as a connection error of type KEY_UPDATE_ERROR.
-/// The packet `p` at `off` of `h[at]` opens under the keys before the client's newest, which it used for a lower number.
-pub open spec fn older_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, i: int, p: SpecPlain) -> bool {
-    &&& p.kind is OneRtt && gen_got(a) > 0
-    &&& 0 <= i < a.len() && a[i] is Opened && a[i]->Opened_p.kind is OneRtt && a[i]->Opened_gen == gen_got(a) && a[i]->Opened_p.pn < p.pn
-    &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, (gen_got(a) - 1) as nat, largest_opened(a, p.kind)) matches Ok((Some(q), _))
-        && q == p
-}
-
-/// MM-67 (fixed), which was too strict: the close with KEY_UPDATE_ERROR that §6.4 demands for it was refused, once the client's
-/// newest keys were acknowledged. (Ours never removes that protection: it picks the keys by the packet number.)
-pub proof fn lemma_old_keys_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, i: int, p: SpecPlain)
+/// MM-67 (fixed), which was too strict: the close with KEY_UPDATE_ERROR that §6.4 demands for a packet under the keys before the client's newest,
+/// which it used for a lower number, was refused. (Ours never removes that protection: it picks the keys by the packet number.)
+pub proof fn lemma_old_keys_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, pn: u64, x: int, n: u64)
     requires
-        older_keys(h, cfg, l, a, at, off, i, p),
-        0 <= at < h.len() && h[at] is Recv && ev_now(h[at]) <= time_of(h, a),
-        packet_at(ev_data(h[at]), off) && (p.dcid == l.odcid || issued_id(h, l, p.dcid)) && hs_complete(h, cfg, l, a),
+        g > 0,
+        came_under(h, cfg, l, a, at, g, pn),
+        came_under(h, cfg, l, a, x, (g - 1) as nat, n),
+        n > pn,
     ensures
         may_close(h, cfg, l, a, false, KEY_UPDATE_ERROR),
 {
-    assert(a[i] is Opened);
-    assert(under_old_keys(h, cfg, l, a, at, off, (gen_got(a) - 1) as nat, p));
+    assert(keys_crossed(h, cfg, l, a));
+}
+
+/// MM-149 (fixed), which was too strict: §6.2's close was refused where the packet of the second update held no frames that parse, or the packet
+/// that began the first was dropped once its keys had opened it, for want of a place. All that counts is under which keys packets came, and what we
+/// had acknowledged.
+pub proof fn lemma_early_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, pn: u64, x: int, off: nat, seen: nat)
+    requires
+        g > 1,
+        came_under(h, cfg, l, a, at, g, pn),
+        !acked_before(a, (g - 1) as nat, at),
+        authentic(h, cfg, l, a, x, off, seen, (g - 1) as nat),
+    ensures
+        may_close(h, cfg, l, a, false, KEY_UPDATE_ERROR),
+{
+    assert(update_early(h, cfg, l, a));
+}
+
+/// It is no wider than that: with no update early, no number crossed, and no ACK under old keys for a packet under newer ones, there is no
+/// ground for the close.
+#[verifier::spinoff_prover]
+pub proof fn lemma_updates_awaited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        !update_early(h, cfg, l, a),
+        !keys_crossed(h, cfg, l, a),
+        !old_ack(a),
+    ensures
+        !may_close(h, cfg, l, a, false, KEY_UPDATE_ERROR),
+{
+}
+
+/// Nor is a second update early, once the first was acknowledged under its own keys before the packet came.
+#[verifier::spinoff_prover]
+pub proof fn lemma_awaited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        forall|at: int, g: nat, pn: u64| #[trigger] came_under(h, cfg, l, a, at, g, pn) && g > 1 ==> acked_before(a, (g - 1) as nat, at),
+    ensures
+        !update_early(h, cfg, l, a),
+{
+    hide(came_under);
 }
 
 /// MM-76 (fixed): CRYPTO bytes came at a level TLS has left, past what it was handed, or it holds them unread (RFC 9001 §4.1.3, quoted at

@@ -94,6 +94,26 @@ pub proof fn lemma_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
     }
 }
 
+/// An ACK under old keys for a packet under newer ones came in both.
+#[verifier::spinoff_prover]
+pub proof fn lemma_old_ack(a: Seq<Act>, b: Seq<Act>)
+    requires
+        strip(a) == strip(b),
+        old_ack(a),
+    ensures
+        old_ack(b),
+{
+    let (i, j, r, m) = choose|i: int, j: int, r: int, m: int| #![trigger a[i]->Sent_ps[j], a[r]->Opened_p.frames[m]]
+        0 <= i < r < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && a[i]->Sent_ps[j].kind is OneRtt && a[r] is Opened
+            && a[r]->Opened_p.kind is OneRtt && a[r]->Opened_gen < a[i]->Sent_gens[j] && 0 <= m < a[r]->Opened_p.frames.len() && (
+        a[r]->Opened_p.frames[m] matches SpecFrame::Ack(x) && ack_contains(x, a[i]->Sent_ps[j].pn));
+    let u = lemma_place(b, a, i);
+    let v = lemma_place(b, a, r);
+    lemma_place_order(b, a, i, r, u, v);
+    assert(b[u] == a[i] && b[u]->Sent_ps[j] == a[i]->Sent_ps[j]);
+    assert(b[v] is Opened && b[v]->Opened_p.frames[m] == a[r]->Opened_p.frames[m] && b[v]->Opened_gen == a[r]->Opened_gen);
+}
+
 /// The close for IDs that pile up, by a count that reads no act of recovery's.
 #[verifier::spinoff_prover]
 pub proof fn lemma_piled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)

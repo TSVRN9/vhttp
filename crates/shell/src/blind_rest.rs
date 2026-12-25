@@ -306,7 +306,7 @@ proof fn lemma_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b
     requires
         alike(l, m, a, b),
         may_close(h, cfg, l, a, app, c),
-        app || c != AEAD_LIMIT_REACHED && c != KEY_UPDATE_ERROR && c != CONNECTION_ID_LIMIT_ERROR,
+        app || c != AEAD_LIMIT_REACHED && c != CONNECTION_ID_LIMIT_ERROR,
     ensures
         may_close(h, cfg, m, b, app, c),
 {
@@ -314,6 +314,11 @@ proof fn lemma_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b
     lemma_folds(h, cfg, l, m, a, b);
     if app {
         lemma_app_may(h, cfg, l, m, a, b, c);
+    } else if c == KEY_UPDATE_ERROR {
+        crate::blind_early::lemma_early(h, cfg, l, m, a, b);
+        if !update_early(h, cfg, l, a) && !keys_crossed(h, cfg, l, a) {
+            crate::blind_early::lemma_old_ack(a, b);
+        }
     } else if c == PROTOCOL_VIOLATION && exists|i: int, j: int| #![trigger a[i]->Opened_p.frames[j]]
         0 <= i < a.len() && a[i] is Opened && 0 <= j < a[i]->Opened_p.frames.len() && (a[i]->Opened_p.frames[j] matches
             SpecFrame::RetireConnectionId(q) && (our_id(h, a, q, a[i]->Opened_p.dcid) || q == 0 && names_id(l.tp, a[i]->Opened_p.dcid))) {
@@ -364,8 +369,6 @@ proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>,
         } else if broken(h, cfg, l, a, false, c) {
             lemma_broken(h, cfg, l, m, a, b, false, c);
         }
-    } else if c == KEY_UPDATE_ERROR && (update_early(h, cfg, l, a) || keys_crossed(h, cfg, l, a)) {
-        crate::blind_early::lemma_early(h, cfg, l, m, a, b);
     } else if broken(h, cfg, l, a, false, c) {
         lemma_broken(h, cfg, l, m, a, b, false, c);
     } else if may_close(h, cfg, l, a, false, c) {
