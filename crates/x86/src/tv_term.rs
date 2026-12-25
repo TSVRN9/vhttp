@@ -888,6 +888,8 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_lin(a, op, x, y);
     if r.is_some() { return r; }
+    let r = crate::tv_rule_lin::r_undo(a, op, x, y);
+    if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_compl(a, op, x, y);
     if r.is_some() { return r; }
     // before the chains, which would take the bytes of one load apart

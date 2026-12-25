@@ -77,6 +77,10 @@ use crate::ef_raw::{lemma_raised_ext, lemma_raised_like};
 use crate::ef_back::mir_puts;
 #[cfg(verus_keep_ghost)]
 use crate::state::wrap;
+use crate::ef_haul_x::Hc;
+#[cfg(verus_keep_ghost)]
+use crate::ef_led_haul::hc_ok;
+use crate::mem_img::cpy_code_x;
 use vstd::prelude::*;
 
 verus! {
@@ -334,7 +338,7 @@ pub fn back(c: &Dump, u: &Fun, u2: &Fun, s: &Site) -> (r: Option<Rets>)
 
 /// Which row of the table is refused.
 #[derive(Clone, Copy)]
-pub enum Bad { Fun(usize), Rom(usize), Site(usize), Back(usize), Cut(usize), Routine(usize), Leaf(usize), Die }
+pub enum Bad { Fun(usize), Rom(usize), Site(usize), Back(usize), Cut(usize), Routine(usize), Leaf(usize), Haul(usize), Die }
 
 /// The regions of each function are words of the image.
 fn roms_x(img: &Image, t: &Vec<Fun>) -> (r: Option<usize>)
@@ -488,8 +492,30 @@ fn leafs_x(img: &Image, re: &ReTab, rts: &Vec<(Rou, u64)>, t: &Vec<Fun>, cs: &Ve
     None
 }
 
+/// A copy whose routine has the code of `memcpy`.
+fn hc_x(img: &Image, t: &Vec<Fun>, cs: &Vec<Stop>, l: &Hc) -> (r: bool)
+    ensures r ==> forall|z: Wk| z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img ==> #[trigger] hc_ok(z, *l),
+{
+    let c = cpy_code_x();
+    stop_x(t, &l.c0) && stop_x(t, &l.c1) && l.c1.f == l.c0.f && l.to < cs.len() && holds_x(img, l.c0.m.pc, &c)
+}
+
+fn hauls_x(img: &Image, t: &Vec<Fun>, cs: &Vec<Stop>, ls: &Vec<Hc>) -> (r: Option<usize>)
+    ensures r is None ==> forall|k: int, z: Wk| 0 <= k < ls@.len() && z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img ==> #[trigger] hc_ok(z, ls@[k]),
+{
+    let mut k: usize = 0;
+    while k < ls.len()
+        invariant k <= ls@.len(), forall|j: int, z: Wk| 0 <= j < k && z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img ==> #[trigger] hc_ok(z, ls@[j]),
+        decreases ls.len() - k,
+    {
+        if !hc_x(img, t, cs, &ls[k]) { return Some(k); }
+        k += 1;
+    }
+    None
+}
+
 /// **The table, checked.** `re`, `rts`: where the runtime is. `dies`: entries of the panic code, in an order in which each one's runs end in those before it; `fuel`: the steps of `check_dies`.
-pub fn table<'a>(c: Dump<'a>, rd: Tables, img: &'a Image, funs: Vec<Fun>, sites: Vec<Site>, cuts: Vec<Stop>, leafs: Vec<Lc>, re: ReTab, rts: Vec<(Rou, u64)>, dies: Vec<u64>, fuel: u64) -> (r: Result<Wk<'a>, Bad>)
+pub fn table<'a>(c: Dump<'a>, rd: Tables, img: &'a Image, funs: Vec<Fun>, sites: Vec<Site>, cuts: Vec<Stop>, leafs: Vec<Lc>, hauls: Vec<Hc>, re: ReTab, rts: Vec<(Rou, u64)>, dies: Vec<u64>, fuel: u64) -> (r: Result<Wk<'a>, Bad>)
     requires cx_ok(c), fit(*c.m), rd.ok(c),
     ensures r matches Ok(z) ==> z_ok(z) && z.c == c && z.rd == rd && z.img == img && z.t.funs@ == funs@ && z.t.sites@ == sites@ && z.t.cuts@ == cuts@,
 {
@@ -499,8 +525,9 @@ pub fn table<'a>(c: Dump<'a>, rd: Tables, img: &'a Image, funs: Vec<Fun>, sites:
     let rets = match backs(&c, &funs, &sites) { Ok(o) => o, Err(e) => return Err(e) };
     if let Some(k) = rows_x(img, &re, &rts) { return Err(Bad::Routine(k)); }
     if let Some(k) = leafs_x(img, &re, &rts, &funs, &cuts, &leafs) { return Err(Bad::Leaf(k)); }
+    if let Some(k) = hauls_x(img, &funs, &cuts, &hauls) { return Err(Bad::Haul(k)); }
     if !check_dies(img, &dies, fuel) { return Err(Bad::Die); }
-    let z = Wk { c, rd, img, re, rts, t: Tb { funs, sites, cuts, rets, leafs, dies } };
+    let z = Wk { c, rd, img, re, rts, t: Tb { funs, sites, cuts, rets, leafs, hauls, dies } };
     proof {
         assert(sites_few(tab(z.t))) by { assert forall|k: int| 0 <= k < z.t.sites@.len() implies count((#[trigger] z.t.sites@[k]).st.frs@) <= PER by { assert(row_ok(c, funs@, sites@[k], rets@[k])); } }
         assert(tb_ok(z)) by {
@@ -688,7 +715,7 @@ proof fn lemma_area_can(t: Tab, we: We, f: nat, b: Bk, n: u64)
     assert forall|y: u64| x <= y < x + n implies #[trigger] b.q.may.contains((y, true)) by { assert(b.lent.contains(y)); }
 }
 
-proof fn lemma_entry_ext(a: Arena, b: Arena, bs: Seq<usize>)
+pub proof fn lemma_entry_ext(a: Arena, b: Arena, bs: Seq<usize>)
     requires ext(a, b), entry_ids(a.ns@, bs),
     ensures entry_ids(b.ns@, bs),
 {

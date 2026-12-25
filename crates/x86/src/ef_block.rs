@@ -453,6 +453,17 @@ pub fn stmts_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fa
         r matches Some((f1, s1)) ==> facts_in(final(a).ns@, f1@) && st_in(final(a).ns@, s1)
             && forall|w: Side| w.m == *c.m && rd.sees(*c, w) ==> #[trigger] stmts_go(w, *bd, ss@, ss@.len(), old(a).ns@, fs@, st, final(a).ns@, f1@, s1),
 {
+    stmts_n_x(rd, a, c, bd, fs, st, ss, ss.len())
+}
+
+/// The first `n` statements.
+pub fn stmts_n_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: SSt, ss: &Vec<Statement>, n: usize) -> (r: Option<(Vec<Fact>, SSt)>)
+    requires n <= ss@.len(), old(a).wf(), cx_ok(*c), rd.ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, st),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some((f1, s1)) ==> facts_in(final(a).ns@, f1@) && st_in(final(a).ns@, s1)
+            && forall|w: Side| w.m == *c.m && rd.sees(*c, w) ==> #[trigger] stmts_go(w, *bd, ss@, n as nat, old(a).ns@, fs@, st, final(a).ns@, f1@, s1),
+{
     let ghost (a0, s0) = (*a, st);
     let mut f = facts_copy(fs);
     let mut s = st;
@@ -461,11 +472,11 @@ pub fn stmts_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fa
         lemma_ext_refl(*a);
         assert forall|w: Side| w.m == *c.m && rd.sees(*c, w) implies #[trigger] stmts_go(w, *bd, ss@, 0, a0.ns@, fs@, s0, a.ns@, f@, s) by { lemma_none(w, *bd, ss@, a0.ns@, fs@, s0); }
     }
-    while i < ss.len()
+    while i < n
         invariant
-            i <= ss@.len(), a.wf(), a0 == *old(a), ext(a0, *a), cx_ok(*c), rd.ok(*c), facts_in(a.ns@, f@), st_in(a.ns@, s),
+            i <= n <= ss@.len(), a.wf(), a0 == *old(a), ext(a0, *a), cx_ok(*c), rd.ok(*c), facts_in(a.ns@, f@), st_in(a.ns@, s),
             forall|w: Side| w.m == *c.m && rd.sees(*c, w) ==> #[trigger] stmts_go(w, *bd, ss@, i as nat, a0.ns@, fs@, s0, a.ns@, f@, s),
-        decreases ss.len() - i,
+        decreases n - i,
     {
         let ghost (a1, f1, s1) = (*a, f@, s);
         let r = stmt_x(rd, a, c, bd, &f, s, &ss[i].kind);

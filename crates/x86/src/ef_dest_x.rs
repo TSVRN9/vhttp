@@ -135,7 +135,7 @@ proof fn lemma_dest_at(c1: Stop, ns: Seq<Node>, fs: Seq<Fact>, bs: Seq<usize>, i
 }
 
 /// The nodes `bs` are the entry's variables.
-fn entry_ids_x(a: &Arena, bs: &Vec<usize>) -> (r: bool)
+pub fn entry_ids_x(a: &Arena, bs: &Vec<usize>) -> (r: bool)
     ensures r ==> entry_ids(a.ns@, bs@),
 {
     if bs.len() != V_CUT { return false; }
@@ -151,7 +151,7 @@ fn entry_ids_x(a: &Arena, bs: &Vec<usize>) -> (r: bool)
     true
 }
 
-fn ids_in_x(a: &Arena, ids: &Vec<usize>) -> (r: bool)
+pub fn ids_in_x(a: &Arena, ids: &Vec<usize>) -> (r: bool)
     ensures r ==> ids_in(a.ns@, ids@),
 {
     let mut k: usize = 0;

@@ -12,7 +12,8 @@ use x86::ef_act::*;
 use x86::ef_cut::Stop;
 use ctmir::sem_eff_leaf::Leaf;
 use x86::ef_die::check_dies;
-use x86::ef_led::Lc;
+use x86::ef_haul_x::Hc;
+use x86::ef_led::{Lc, Wk};
 use x86::ef_routine_x::Rou;
 use x86::ef_seg::OUT;
 use x86::ef_seg_leaf::Back;
@@ -1134,6 +1135,37 @@ pub fn after_leaf(r: Rou, k: u64, tail: bool, c0: Stop, d1: SPl, block: Option<u
     let next = Stop { f: c0.f, a: a2, facts: f2, m: m1(g1.clone()), st: c2.unwrap_or_else(|| copy(&c0.st)), nv: nv + 9, cans: again() };
     let c1 = Stop { f: c0.f, a, facts: f1, m: m1(g1), st: copy(&c0.st), nv: nv + 9, cans: again() };
     Ok((Lc { r, k, c0, y: Back { c1, d1, bs, ids, ps }, to: 0 }, next))
+}
+
+/// The copy of variable length at the node `h`, and the cut that MIR's terminator leads to, which `Hc::to` is to number.
+pub fn haul_call(z: &Wk, h: &x86::ef_walk::Hit, u: &Fun) -> Result<(Hc, Stop), &'static str> {
+    let (k, pc) = x86::ef_match::called_from(&h.a, &h.m).ok_or("no return address")?;
+    let (c0, _) = cut_of(h, u, k, (pc != OUT).then_some(pc), None, true);
+    after_haul(z, k, pc == OUT, c0)
+}
+
+/// The copy at the cut `c0`, whose return address is `k` below the entry's.
+pub fn after_haul(z: &Wk, k: u64, tail: bool, c0: Stop) -> Result<(Hc, Stop), &'static str> {
+    let nv = c0.nv;
+    let mut a = Arena { ns: c0.a.ns.clone() };
+    let pc = if tail { OUT } else { let t = c0.m.stk.iter().find(|s| (s.off, s.n) == (k, 8)).ok_or("no return address")?.t; let Node::Bin(Op::Add, _, c) = a.ns[t] else { return Err("no return address") }; let Node::Const(c) = a.ns[c] else { return Err("no return address") }; c };
+    let (rsp, o1) = (var(&mut a, V_RSP), konst(&mut a, 8u64.wrapping_sub(k)));
+    let s1 = intern(&mut a, Node::Bin(Op::Add, rsp, o1));
+    let g: Vec<usize> = (0..16).map(|r| match r { 0..=2 => var(&mut a, V_CUT + nv + r), 6..=11 => var(&mut a, V_CUT + nv + r - 3), 4 => s1, _ => c0.m.g[r] }).collect();
+    let bs: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
+    let m1 = || MS { g: g.clone(), fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: c0.m.stk.iter().filter(|s| tail || (s.off, s.n) != (k, 8)).map(|s| Slot { off: s.off, n: s.n, t: s.t }).collect(), pc,
+        log: c0.m.log.iter().map(|w| Wr { at: w.at, n: w.n, t: w.t }).collect(), x: vec![], hs: c0.m.hs.clone() };
+    let cans = || -> Vec<Rd> { c0.cans.iter().map(|e| Rd { t: e.t, n: e.n, w: None, h: 0 }).collect() };
+    let mut a2 = Arena { ns: a.ns.clone() };
+    let (bd, bb) = x86::ef_block::here_x(&z.c, &c0.st).ok_or("no block")?;
+    let (mut ws, die) = x86::ef_block::term_x(&z.rd, &mut a2, &z.c, bd, &c0.facts, &c0.st, &bb.terminator.kind).ok_or("what follows a copy")?;
+    if die || ws.len() != 1 { return Err("what follows a copy"); }
+    let w = ws.pop().unwrap();
+    let next = Stop { f: c0.f, a: a2, facts: w.facts, m: m1(), st: w.st, nv: nv + 9, cans: cans() };
+    let c1 = Stop { f: c0.f, a: Arena { ns: vec![] }, facts: c0.facts.clone(), m: m1(), st: x86::ef_end::st_copy(&c0.st), nv: nv + 9, cans: cans() };
+    let (ids, ps) = ((0..nv + 9).map(|k| var(&mut a, V_CUT + k)).collect(), (0..c0.st.obs.len()).collect());
+    let c1 = Stop { a, ..c1 };
+    Ok((Hc { k, c0, c1, bs, ids, ps, to: 0 }, next))
 }
 
 /// A term, for a look.

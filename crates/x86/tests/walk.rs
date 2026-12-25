@@ -204,7 +204,7 @@ fn functions_without_calls() {
             n += 1;
             let (mut u, cut) = match row(&z, &img, s, 0) { Ok(x) => x, Err(e) => { why.entry(e.into()).or_default().push(s.name.clone()); continue } };
             u.g.stops = ds.clone();
-            let t = match table(z, Tables { rd: r.rd.clone(), k: known::again(&r.k), spots: r.spots.clone() }, &img, vec![u], vec![], vec![cut], vec![], re, rts.clone(), ds.clone(), 10_000) { Ok(t) => t, Err(e) => panic!("{}: {}", s.name, bad(e)) };
+            let t = match table(z, Tables { rd: r.rd.clone(), k: known::again(&r.k), spots: r.spots.clone() }, &img, vec![u], vec![], vec![cut], vec![], vec![], re, rts.clone(), ds.clone(), 10_000) { Ok(t) => t, Err(e) => panic!("{}: {}", s.name, bad(e)) };
             let mut lg = log();
             if walk_all(&t, 5_000, 20_000, &mut lg) { ok += 1; } else {
                 let w = last(&lg).map_or("no reason".into(), |w| format!("{} at block {} of {}", sort(w.sort), w.bb, w.inst));
@@ -261,6 +261,7 @@ fn all_functions() {
     let mut stale = std::collections::BTreeSet::<usize>::new();
     let mut nodes: Vec<u64> = at.iter().map(|k| NODES[loops(&dis(&bytes(&img, ss[*k].at, ss[*k].size), ss[*k].at)).is_empty() as usize]).collect();
     let mut leafs: Vec<x86::ef_led::Lc> = vec![];
+    let mut hauls: Vec<x86::ef_haul_x::Hc> = vec![];
     let mut unfit = BTreeMap::<usize, usize>::new();
     let mut missed = BTreeMap::<usize, String>::new();
     let mut round = 0;
@@ -277,7 +278,7 @@ fn all_functions() {
     let (lives, dim) = (walks::live::Lives::new(z.m), std::env::var("FULL").is_err());
     loop {
         round += 1;
-        let t = match table(z, r, &img, us, sites, cuts, leafs, re, rts.clone(), ds.clone(), 10_000) { Ok(t) => t, Err(e) => panic!("{}", bad(e)) };
+        let t = match table(z, r, &img, us, sites, cuts, leafs, hauls, re, rts.clone(), ds.clone(), 10_000) { Ok(t) => t, Err(e) => panic!("{}", bad(e)) };
         let t1 = std::time::Instant::now();
         let next = std::sync::atomic::AtomicUsize::new(0);
         let work = || deep(|| {
@@ -304,6 +305,7 @@ fn all_functions() {
         // the locals that got a place: the function is walked again from its entry
         let (mut moved, mut fresh) = (Vec::<(x86::ef_state::Spot, u64)>::new(), std::collections::BTreeSet::new());
         let mut calls: Vec<(x86::ef_led::Lc, x86::ef_cut::Stop)> = vec![];
+        let (mut copies, mut copied) = (Vec::<(x86::ef_haul_x::Hc, x86::ef_cut::Stop)>::new(), Vec::<(usize, (x86::ef_haul_x::Hc, x86::ef_cut::Stop))>::new());
         // cuts in a function's own code, new or in place of one that there is; and places for them
         let mut raw: Vec<(usize, u64)> = vec![];
         let (mut pinned, mut stop) = (Vec::<(Option<usize>, x86::ef_cut::Stop)>::new(), Vec::<(usize, u64)>::new());
@@ -385,6 +387,30 @@ fn all_functions() {
                 why.entry(bad.into()).or_default().push(format!("{:x} {}", h.m.pc, s.name));
                 continue;
             }
+            if let Some(h) = hit.as_ref().filter(|h| h.haul) {
+                let like = |y: &x86::ef_haul_x::Hc, l: &x86::ef_haul_x::Hc| y.c0.f == f && (y.c1.m.pc, y.c0.m.pc) == (l.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st);
+                let sound = |x: &(x86::ef_haul_x::Hc, x86::ef_cut::Stop)| [&x.0.c0, &x.0.c1, &x.1].iter().all(|c| x86::ef_table::stop_x(&t.t.funs, c));
+                let bad = match haul_call(&t, h, &t.t.funs[f]) {
+                    Err(e) => e,
+                    Ok((l, _)) if copies.iter().any(|y| like(&y.0, &l)) => { again.push(i); continue }
+                    Ok(x) if !sound(&x) => "a copy's cut that is none",
+                    Ok((l, _)) if t.t.hauls.iter().filter(|y| like(y, &l)).count() >= WAYS => {
+                        let Some(k) = (0..t.t.hauls.len()).find(|k| like(&t.t.hauls[*k], &l) && !copied.iter().any(|x| x.0 == *k)) else { again.push(i); continue };
+                        match join::together(&t.t.hauls[k].c0, &l.c0, None).and_then(|(c, _, _)| after_haul(&t, l.k, l.c1.m.pc == x86::ef_seg::OUT, c)) {
+                            Ok(x) if sound(&x) => { copied.push((k, x)); again.push(i); continue }
+                            Ok(_) => "a copy's cut that is none",
+                            Err(e) => e,
+                        }
+                    }
+                    Ok(mut x) => {
+                        if std::env::var("SHOW").is_ok() { eprintln!("COPY {} {:x}: {}", s.name, x.0.c1.m.pc, { x.0.to = 0; join::missed_haul(&t, &x.0, &x.1, h) }); }
+                        copies.push(x); again.push(i); continue
+                    }
+                };
+                lost[f] = true;
+                why.entry(format!("copy: {bad}")).or_default().push(format!("{:x} {}", h.m.pc, s.name));
+                continue;
+            }
             if let Some(h) = hit.take() {
                 // the arguments are not where the callee's cut has them
                 let first = fit[h.to].is_none() && !firm[h.to];
@@ -450,7 +476,7 @@ fn all_functions() {
             if let Some(pc) = lg.pins.last().map(|h| h.m.pc).filter(|p| *p >= s.at && *p - s.at < s.size) {
                 let v: Vec<x86::ef_walk::Hit> = lg.pins.drain(..).filter(|h| h.m.pc == pc).collect();
                 if pinned.iter().any(|p: &(Option<usize>, x86::ef_cut::Stop)| p.1.f == f && p.1.m.pc == pc) { again.push(i); continue; }
-                let on: Vec<(usize, &x86::ef_cut::Stop)> = (n..t.t.cuts.len()).filter(|k| t.t.cuts[*k].f == f && t.t.cuts[*k].m.pc == pc && !t.t.leafs.iter().any(|l| l.to == *k)).map(|k| (k, &t.t.cuts[k])).collect();
+                let on: Vec<(usize, &x86::ef_cut::Stop)> = (n..t.t.cuts.len()).filter(|k| t.t.cuts[*k].f == f && t.t.cuts[*k].m.pc == pc && !t.t.leafs.iter().any(|l| l.to == *k) && !t.t.hauls.iter().any(|l| l.to == *k)).map(|k| (k, &t.t.cuts[k])).collect();
                 let own = |h: &x86::ef_walk::Hit| { let f = h.st.frs.last().unwrap(); m.insts[f.inst].body.as_ref().is_some_and(|b| rounds(b).contains(&f.bb)) };
                 let lap = on.is_empty() && !v.iter().any(own) && counted(&dis(&bytes(&img, s.at, s.size), s.at), pc, |r| v.iter().all(|h| matches!(h.a.ns[h.m.g[r]], x86::tv_term::Node::Const(_))));
                 match if lap { Err(WRITES) } else { pin(&m, &t.t.funs[f], &v, &on) } {
@@ -521,7 +547,7 @@ fn all_functions() {
         }
         eprintln!("round {round}: {:?} (walk {walked:?} of {:?}), {} looked at, {} sites, {} leaf calls, {} new, {} functions lost", t0.elapsed(), t1.elapsed(), todo.len(), t.t.sites.len(), t.t.leafs.len(), new.len() + calls.len(), lost.iter().filter(|x| **x).count());
         let merged: Vec<(usize, (x86::ef_led::Lc, x86::ef_cut::Stop))> = merged.into_iter().map(|(k, _, x)| (k, x)).collect();
-        (us, sites, cuts, leafs) = (t.t.funs, t.t.sites, t.t.cuts, t.t.leafs);
+        (us, sites, cuts, leafs, hauls) = (t.t.funs, t.t.sites, t.t.cuts, t.t.leafs, t.t.hauls);
         (z, r) = (t.c, t.rd);
         let old = sites.len();
         for k in 0..n {
@@ -575,6 +601,7 @@ fn all_functions() {
             if !matches!(l.r, x86::ef_routine_x::Rou::Exit) { l.to = cuts.len(); again.push(At::Cut(cuts.len())); cuts.push(c); }
             leafs.push(l);
         }
+        for (mut l, c) in copies { if lost[c.f] { continue; } l.to = cuts.len(); again.push(At::Cut(cuts.len())); cuts.push(c); hauls.push(l); }
         // a joined one stands where the first stood, and the function is looked at again from its entry
         let mut anew = std::collections::BTreeSet::new();
         // a join that leaves the site as it was, though the callee's entry was refused, will not do better the next time
@@ -592,6 +619,7 @@ fn all_functions() {
             match k { Some(k) => { anew.insert(c.f); again.push(At::Cut(k)); cuts[k] = c; } None => { again.push(At::Cut(cuts.len())); cuts.push(c); } }
         }
         for (k, (mut l, c)) in merged { if lost[c.f] { continue; } anew.insert(c.f); l.to = leafs[k].to; if !matches!(l.r, x86::ef_routine_x::Rou::Exit) { again.push(At::Cut(l.to)); cuts[l.to] = c; } leafs[k] = l; }
+        for (k, (mut l, c)) in copied { if lost[c.f] { continue; } anew.insert(c.f); l.to = hauls[k].to; again.push(At::Cut(l.to)); cuts[l.to] = c; hauls[k] = l; }
         for &f in &anew { tries[f] += 1; if tries[f] > 40 && !lost[f] { lost[f] = true; why.entry("joins without end".into()).or_default().push(format!("{} {}", ss[at[f]].name, missed.get(&f).map_or("", |e| e))); } }
         stale.extend(anew);
         drops.retain(|d| !refit.contains(&d.0));
@@ -617,6 +645,8 @@ fn all_functions() {
             again = again.into_iter().filter_map(|i| match i { At::Cut(i) => cs[i].then(|| At::Cut(nth(&cs, i))), At::Ret(k) => ks[k].then(|| At::Ret(nth(&ks, k))) }).collect();
             again.extend(fresh.iter().map(|&f| At::Cut(f)));
             leafs.retain(|l| !fresh.contains(&l.c0.f));
+            hauls.retain(|l| !fresh.contains(&l.c0.f));
+            for l in &mut hauls { l.to = nth(&cs, l.to); }
             for l in &mut leafs { if !matches!(l.r, x86::ef_routine_x::Rou::Exit) { l.to = nth(&cs, l.to); } }
             let mut i = 0;
             sites.retain(|_| { i += 1; ks[i - 1] });
@@ -725,7 +755,7 @@ fn z_body(m: &ctmir::mir::MirCrate, i: usize) -> &ctmir::mir::Body { m.insts[i].
 /// Where the walk gave up: a refused return comes before the block that shows it was none.
 fn last(lg: &Lg) -> Option<&x86::ef_walk::Why> { let w = lg.why.last()?; if lg.why.len() > 1 { let v = &lg.why[lg.why.len() - 2]; if matches!(w.sort, Sort::Block) && matches!(v.sort, Sort::Gives | Sort::End) && (v.inst, v.bb) == (w.inst, w.bb) { return Some(v); } } Some(w) }
 fn sort(s: Sort) -> &'static str { match s { Sort::Call => "a call", Sort::Fuel => "fuel", Sort::Block => "a block", Sort::Panic => "a panic", Sort::Lost => "lost", Sort::Back => "returns to a site", Sort::End => "the last block", Sort::Gives => "the result" } }
-fn bad(b: x86::ef_table::Bad) -> String { use x86::ef_table::Bad::*; match b { Fun(k) => format!("function {k}"), Rom(k) => format!("words of function {k}"), Site(k) => format!("site {k}"), Back(k) => format!("back {k}"), Routine(k) => format!("routine {k}"), Leaf(k) => format!("leaf call {k}"), Cut(k) => format!("cut {k}"), Die => "dies".into() } }
+fn bad(b: x86::ef_table::Bad) -> String { use x86::ef_table::Bad::*; match b { Fun(k) => format!("function {k}"), Rom(k) => format!("words of function {k}"), Site(k) => format!("site {k}"), Back(k) => format!("back {k}"), Routine(k) => format!("routine {k}"), Leaf(k) => format!("leaf call {k}"), Haul(k) => format!("copy {k}"), Cut(k) => format!("cut {k}"), Die => "dies".into() } }
 
 /// The first steps of the function `STEPS`, side by side, to see why a walk stops.
 #[test]

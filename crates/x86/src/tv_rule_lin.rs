@@ -5,6 +5,8 @@ use crate::state::wrap;
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::lemma2_to64;
 use vstd::prelude::*;
 
 verus! {
@@ -87,6 +89,33 @@ pub fn r_lin(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
         return Some(Rw::Ms(y, z, e));
     }
     None
+}
+
+proof fn lemma_undo(p: u64, w: u64)
+    ensures wrap(wrap(p + w) - p) == w, wrap(wrap(p + w) - w) == p,
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    let s = wrap(p + w) as int;
+    assert(s == p + w || s == p + w - m);
+    assert((s - p) % m == w) by (nonlinear_arith) requires s == p + w || s == p + w - m, 0 <= w < m, m == 0x1_0000_0000_0000_0000int;
+    assert((s - w) % m == p) by (nonlinear_arith) requires s == p + w || s == p + w - m, 0 <= p < m, m == 0x1_0000_0000_0000_0000int;
+}
+
+/// `(p + w) - p` is `w`, and `(p + w) - w` is `p`: a length from the two ends of a range.
+pub fn r_undo(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    match (op, a.ns[x]) {
+        (Op::Sub, Node::Bin(Op::Add, p, w)) if p == y || w == y => {
+            proof {
+                lemma_node_bin(*a, x, Op::Add, p, w);
+                assert forall|q: Rho| #[trigger] op_val(Op::Sub, val(a.ns@, q, x), val(a.ns@, q, y)) == val(a.ns@, q, if p == y { w } else { p }) by { reveal(op_val); lemma_undo(val(a.ns@, q, p), val(a.ns@, q, w)); }
+            }
+            Some(Rw::Is(if p == y { w } else { p }))
+        },
+        _ => None,
+    }
 }
 
 /// `x - (p + c)` is `(x - p) - c`: a constant goes to the outside, as it does from the left.

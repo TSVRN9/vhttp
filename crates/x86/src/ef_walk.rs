@@ -109,8 +109,8 @@ pub struct Why { pub pc: u64, pub inst: usize, pub bb: usize, pub sort: Sort }
 pub struct Lg { pub left: u64, pub why: Vec<Why>, pub keep: bool, pub at: Option<(Arena, Vec<Fact>, SSt, MS)>, pub ask: bool, pub soft: bool, pub hits: Vec<Hit>, pub pins: Vec<Hit> }
 
 /// A node at the entry of a function: the function whose code runs, the one called, and what is known. `leaf`: it is a routine of the runtime (`to` says nothing), and MIR is at the
-/// call.
-pub struct Hit { pub f: usize, pub to: usize, pub leaf: Option<(Leaf, LCall)>, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt }
+/// call. `haul`: it is `memcpy`, with a length that nothing decides, and MIR is before its copy.
+pub struct Hit { pub f: usize, pub to: usize, pub leaf: Option<(Leaf, LCall)>, pub haul: bool, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt }
 
 /// The function whose entry is a cut at which the machine is and whose first block MIR is to run, just called.
 fn called(z: &Wk, m: &MS, st: &SSt) -> (r: Option<usize>) {
@@ -133,7 +133,7 @@ fn keep_node(lg: &mut Lg, a: &Arena, facts: &Vec<Fact>, m: &MS, st: &SSt) {
     if lg.keep { lg.at = Some((Arena { ns: a.ns.clone() }, facts.clone(), st_copy(st), ms_clone(m, m.pc))); }
 }
 
-fn say(lg: &mut Lg, m: &MS, st: &SSt, sort: Sort) {
+pub fn say(lg: &mut Lg, m: &MS, st: &SSt, sort: Sort) {
     let n = st.frs.len();
     let (inst, bb) = if n > 0 { (st.frs[n - 1].inst, st.frs[n - 1].bb) } else { (0, 0) };
     if lg.why.len() < 64 { lg.why.push(Why { pc: m.pc, inst, bb, sort }); }
@@ -147,6 +147,7 @@ pub open spec fn z_ok(z: Wk) -> bool {
     &&& forall|i: int| 0 <= i < z.t.cuts@.len() ==> stop_ok(z.t, #[trigger] z.t.cuts@[i])
     &&& forall|k: int| 0 <= k < z.t.sites@.len() ==> site_in(z.t, #[trigger] z.t.sites@[k])
     &&& forall|k: int| 0 <= k < z.t.leafs@.len() ==> lc_ok(z, #[trigger] z.t.leafs@[k])
+    &&& forall|k: int| 0 <= k < z.t.hauls@.len() ==> crate::ef_led_haul::hc_ok(z, #[trigger] z.t.hauls@[k])
     &&& forall|k: int| 0 <= k < z.t.funs@.len() ==> fun_ok(#[trigger] z.t.funs@[k])
     &&& forall|k: int| 0 <= k < z.t.funs@.len() ==> all_fixed(*z.img, (#[trigger] z.t.funs@[k]).g.gs@)
 }
@@ -162,7 +163,7 @@ pub open spec fn node(z: Wk, f: usize, bs: Seq<usize>, a: Arena, facts: Seq<Fact
 pub open spec fn grown(a0: Arena, a1: Arena) -> bool { a1.wf() && ext(a0, a1) }
 
 /// The rest of the node in a larger arena.
-proof fn lemma_node_ext(z: Wk, f: usize, bs: Seq<usize>, a0: Arena, a1: Arena, facts: Seq<Fact>, m: MS, st: SSt)
+pub proof fn lemma_node_ext(z: Wk, f: usize, bs: Seq<usize>, a0: Arena, a1: Arena, facts: Seq<Fact>, m: MS, st: SSt)
     requires node(z, f, bs, a0, facts, m, st), grown(a0, a1),
     ensures node(z, f, bs, a1, facts, m, st),
 {
@@ -338,7 +339,7 @@ fn leaf_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, 
     }
     // of another leaf (`ef_prim`), MIR has steps to go before it is at the call
     let known = matches!(l, Leaf::Alloc | Leaf::AllocZ | Leaf::Realloc | Leaf::Dealloc | Leaf::Exit | Leaf::Syscall);
-    if lg.ask && known { lg.hits.push(Hit { f, to: 0, leaf: Some((l, c)), a: Arena { ns: a.ns.clone() }, facts: f2, m: ms_clone(m, m.pc), st: s2 }); }
+    if lg.ask && known { lg.hits.push(Hit { f, to: 0, leaf: Some((l, c)), haul: false, a: Arena { ns: a.ns.clone() }, facts: f2, m: ms_clone(m, m.pc), st: s2 }); }
     false
 }
 
@@ -834,7 +835,7 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
                 if let Some(to) = called(z, &m, &st) {
                     say(lg, &m, &st, Sort::Call);
                     lg.soft = true;
-                    lg.hits.push(Hit { f, to, leaf: None, a: Arena { ns: a.ns.clone() }, facts, m, st });
+                    lg.hits.push(Hit { f, to, leaf: None, haul: false, a: Arena { ns: a.ns.clone() }, facts, m, st });
                     return false;
                 }
             }
@@ -849,7 +850,7 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
         }
         let ghost a1 = *a;
         let pins = lg.pins.len();
-        if lg.ask && h.mir && pins < PINS { lg.pins.push(Hit { f, to: 0, leaf: None, a: Arena { ns: a.ns.clone() }, facts: facts.clone(), m: ms_clone(&m, m.pc), st: st_copy(&st) }); }
+        if lg.ask && h.mir && pins < PINS { lg.pins.push(Hit { f, to: 0, leaf: None, haul: false, a: Arena { ns: a.ns.clone() }, facts: facts.clone(), m: ms_clone(&m, m.pc), st: st_copy(&st) }); }
         let ok = mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg, &m.log);
         if ok || lg.soft { lg.pins.truncate(pins); }
         proof { lemma_ext_trans(a0, a1, *a); if ok { lemma_led_back(*z, f as nat, a0, a1, facts@, m, st, h); } }
@@ -863,6 +864,14 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
         None => {
             // the walk goes on without the copy
             a1 = Arena { ns: Vec::new() };
+            if h.mir && h.mach {
+                let hits = lg.hits.len();
+                let ok = crate::ef_led_haul::haul_on(z, f, bs, a, &facts, &m, &st, lg);
+                if ok { return true; }
+                if lg.hits.len() > hits { say(lg, &m, &st, Sort::Call); lg.soft = true; return false; }
+            }
+            let ghost b0 = *a;
+            proof { lemma_node_ext(*z, f, bs@, a0, b0, facts@, m, st); }
             let c = crate::tv_case::cases_of(&g.code, g.sym, Ghost(g.stk), a, &facts, &m);
             let ghost g1 = *a;
             proof { lemma_node_ext(*z, f, bs@, a0, g1, facts@, m, st); }

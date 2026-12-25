@@ -25,6 +25,9 @@ use crate::ef_end::*;
 use crate::ef_few::*;
 use crate::ef_go::Went;
 #[cfg(verus_keep_ghost)]
+use crate::ef_haul::torn_at;
+use crate::ef_haul_x::Hc;
+#[cfg(verus_keep_ghost)]
 use crate::ef_go::*;
 use crate::ef_reads::Tables;
 use crate::ef_ret::Rets;
@@ -83,8 +86,8 @@ verus! {
 /// the number of the cut that MIR and the machine then come to.
 pub struct Lc { pub r: Rou, pub k: u64, pub c0: Stop, pub y: Back, pub to: usize }
 
-/// `rets[k]`: the state after the return to `sites[k]`, if its callee returns; `leafs`: the calls of the runtime; `dies`: the entries of the panic code.
-pub struct Tb { pub funs: Vec<Fun>, pub sites: Vec<Site>, pub cuts: Vec<Stop>, pub rets: Vec<Option<Rets>>, pub leafs: Vec<Lc>, pub dies: Vec<u64> }
+/// `rets[k]`: the state after the return to `sites[k]`, if its callee returns; `leafs`: the calls of the runtime; `hauls`: the copies of variable length; `dies`: the entries of the panic code.
+pub struct Tb { pub funs: Vec<Fun>, pub sites: Vec<Site>, pub cuts: Vec<Stop>, pub rets: Vec<Option<Rets>>, pub leafs: Vec<Lc>, pub hauls: Vec<Hc>, pub dies: Vec<u64> }
 
 /// The program, how its places and operands are read, the image, the parts of the allocator in it, the routines of the runtime and where they are, and the table.
 pub struct Wk<'a> { pub c: Dump<'a>, pub rd: Tables, pub img: &'a Image, pub re: ReTab, pub rts: Vec<(Rou, u64)>, pub t: Tb }
@@ -108,8 +111,9 @@ pub open spec fn stands_at(t: Tb, we: We, w: Side, i: int, b: Bk, v: Vw, p: Pt) 
 /// The pairs that are at a cut.
 pub open spec fn rel_of(t: Tb, we: We, w: Side) -> spec_fn(Pt) -> bool { |p: Pt| exists|i: int, b: Bk, v: Vw| #[trigger] stands_at(t, we, w, i, b, v, p) }
 
-/// **The relation of the simulation**: a pair at a cut, or one whose MIR side is `ef_act::sunk`, of which nothing is said: that no run of MIR comes to one is a hypothesis of the simulation.
-pub open spec fn inv_of(t: Tb, we: We, w: Side) -> spec_fn(Pt) -> bool { |p: Pt| rel_of(t, we, w)(p) || sunk(p.c.stk) }
+/// **The relation of the simulation**: a pair at a cut, or one whose MIR side is `ef_act::sunk` or about to make a copy that may cut a pointer in two (`ef_haul::torn_at`), of which nothing is said:
+/// that no run of MIR comes to one is a hypothesis of the simulation.
+pub open spec fn inv_of(t: Tb, we: We, w: Side) -> spec_fn(Pt) -> bool { |p: Pt| rel_of(t, we, w)(p) || sunk(p.c.stk) || torn_at(w, p) }
 
 /// How the piece began, with what the machine's state then says of its place.
 pub open spec fn hy_of(t: Tb, we: We, f: nat) -> spec_fn(Bk) -> bool { |b: Bk| begun(tab(t), we, f, b) && b.lay.rsp % 16 == 8 }
@@ -173,7 +177,7 @@ pub proof fn lemma_hy(z: Wk, f: nat, w: Side, we: We)
 }
 
 /// `seg` with less known of how the piece began: the machine's half has `pinned` itself.
-proof fn lemma_seg_hy(z: Wk, f: nat, w: Side, we: We, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, h: Went)
+pub proof fn lemma_seg_hy(z: Wk, f: nat, w: Side, we: We, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, h: Went)
     requires seg(w, inv_of(z.t, we, w), |b: Bk| begun(tab(z.t), we, f, b), gl(z, f), ns, facts, m, st, h),
     ensures seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, facts, m, st, h),
 {

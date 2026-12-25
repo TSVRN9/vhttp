@@ -274,18 +274,19 @@ What it knows afterwards: the source is read as a list of words, the widest the 
 of a struct costs a term for 8 bytes. A byte that nothing is known of, such as padding or a `MaybeUninit`, becomes a variable of its own under the
 valuation at the return; it is refused only if the MIR result needs it. Overlap needs no case, for all is read before anything is written.
 
-**A length that is not constant** (65 of the 212 calls of `memcpy`) is no step of the machine alone: a write of symbolic length has no place in the log. The walk is to take it as it takes an allocation, with a cut
+**A length that is not constant** (65 of the 212 calls of `memcpy`) is no step of the machine alone: a write of symbolic length has no place in the log. The walk takes it as it takes an allocation, with a cut
 before and one after. MIR makes the copy in the middle of a block, `CopyNonOverlapping` as the last statement, and the cut after it stands there.
 
 - `ef_bulk::thm_copied`: MIR's read and write of `n` bytes against a copy of bytes keeps `mem_rep`.
 - `ef_bulk_run::thm_moved`: the routine runs from its first instruction to its return and leaves what a leaf leaves (`ef_left::left`).
 - `ef_haul`: MIR's step cut in three, before the copy, the copy, the terminator.
 - `ef_bulk_seg::thm_seg_haul`: from every pair at the start of the block, the machine at the routine, the runs come to the cut that the terminator leads to, or to a common end.
+- `ef_haul_x::haul_x`: the check; `ef_led::Tb::hauls`: the copies in the table; `ef_led_haul::haul_on`: the walk, where the machine is at `memcpy` and cannot step.
 
 A copy of single bytes may cut a pointer in two: MIR then keeps the bytes' provenance, and the relation has no word for a part of a pointer. `ef_haul::torn_at` says that a state is about to make such a
 copy; it is a state of the relation that nothing goes on from, as `sunk` is, and that no run of MIR comes to one is a hypothesis of the simulation, still to be shown. It is false for a type whose alignment and size are multiples of 8.
 
-Open: the check of it, its place in the table and in the walk; `memmove` and `memset` of such a length; `bcmp`, which no shipped code calls; the tail jumps
+Open: `memmove` and `memset` of such a length; a copy that MIR makes with `intrinsics::copy` or `write_bytes`; `bcmp`, which no shipped code calls; the tail jumps
 `jmp memcpy` and `jmp memset` (one of each).
 
 ## 4. The order
