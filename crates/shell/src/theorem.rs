@@ -270,13 +270,18 @@ pub open spec fn in_handshake(q: SpecQuicServer) -> bool {
     ).v_live(PacketKind::OneRtt)  // rfc-quantity: (..).v_live(PacketKind::OneRtt): 1-RTT keys installed, which RFC 9001 §4.1.1 ties to the handshake's completion
 }
 
-/// The path `from` takes on slot `c`: one it already has, or a free one now recorded (aud-s6: at most MAX_PATHS).
+/// The path `from` takes on slot `c`: one it already has, or a free one (aud-s6: at most MAX_PATHS). Its address is held iff
+/// the path is the connection's after the step: a datagram no packet of which opened leaves no trace here (RFC 9000 §9;
+/// docs/rca/2026-12-24-slot-before-open.md; `slot_paths::lemma_slots_on_paths`).
 pub open spec fn path_of(old: SpecSlot, from: Addr, path: PathId, new: SpecSlot) -> bool {
     &&& path < MAX_PATHS
-    &&& new.addrs.contains_key(path) && new.addrs[path] == from
     &&& old.addrs.contains_key(path) ==> old.addrs[path] == from
-    &&& forall|q: PathId| q != path ==> (#[trigger] new.addrs.contains_key(q) <==> old.addrs.contains_key(q))
-    &&& forall|q: PathId| q != path && #[trigger] old.addrs.contains_key(q) ==> new.addrs[q] == old.addrs[q]
+    &&& !old.addrs.contains_key(path) ==> forall|q: PathId| #[trigger] old.addrs.contains_key(q) ==> old.addrs[q] != from
+    &&& new.addrs == if quic::api_spec::conn_paths::conn_paths(new.q.v_conn_spec()).contains(path) {
+        old.addrs.insert(path, from)
+    } else {
+        old.addrs
+    }
 }
 
 /// Every path of slot `s` is taken by an address other than `from` (aud-s6): a datagram from a further address has

@@ -135,3 +135,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-24-complete-but-not-told.md`: a close between TLS's completion and the connection's went out under Handshake keys that had to be gone; the invariant had said so only while Open, and two tests had pinned the wrong level (C12).
 - `2026-12-24-update-after-the-end.md`: a connection that was over could begin a key update on an ACK from the packet that ended it; `qs_initiate` now asks for an open connection (C12).
 - `2026-12-25-open-arm-as-witness.md`: two arms that named an open part had no condition, and under an `exists` over the code each was a witness for any server; each now has the part that is proved (C6).
+- `2026-12-24-slot-before-open.md`: a datagram no packet of which opened took one of a connection's 4 address slots for good, so three made-up addresses shut out a client whose address changes; the slots are now quic's paths, by an invariant that is an equality (C6).

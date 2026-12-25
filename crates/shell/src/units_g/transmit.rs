@@ -7,6 +7,12 @@ use vstd::prelude::*;
 use super::costs::*;
 use super::impl_units::*;
 use super::needs::*;
+#[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
+use super::qsg_needs::lemma_qsg_paths;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quictls::api_spec::qs_view::qs_paths_same;
+#[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
+use crate::slot_paths::*;
 use super::state::*;
 use super::tail::settle;
 #[allow(unused_imports)]
@@ -310,7 +316,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.free == a.free && self.route == a.route && self.timers == a.timers && self.backlog == a.backlog
         &&& self.hs == a.hs && self.v == a.v
         &&& g.q.wf()
-        &&& S::qs_paths(g.q.view()).subset_of(S::qs_paths(s0.q))
+        &&& qs_paths_same(s0.q, g.q.view())
         &&& S::cid_routed(g.q.view()) == S::cid_routed(s0.q)
         &&& S::cid_clean(g.q.view()) == S::cid_clean(s0.q)
         &&& no_adds(qlog(g.q.view()))
@@ -339,7 +345,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.slots@[c as int]->Some_0.hshake == handshakes(self.v@).contains(c),
             self.slots@[c as int]->Some_0.hshake ==> self.hs >= 1,
             addrs_ok(self.slots@[c as int]->Some_0.addrs, self.v@.slots[c].addrs),
-            S::qs_paths(self.v@.slots[c].q).subset_of(self.v@.slots[c].addrs.dom()),
+            slot_on_paths(self.v@.slots[c]),
             slot_from(self.v@.cfg.reset_key, SpecSlot { q, ..self.v@.slots[c] }),
             self.v@.backlog == ring_view(self.backlog.items()),
     {
@@ -461,7 +467,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(g).q.wf(),
             old(g).q.view() == s0.q,
             addrs_ok(old(g).addrs, s0.addrs),
-            S::qs_paths(s0.q).subset_of(s0.addrs.dom()),
+            slot_on_paths(s0),
             no_adds(qlog(s0.q)),
             old(b).n() >= MAX_POLLS as nat * x_unit(n),
         ensures
@@ -473,7 +479,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(g).q.wf(),
             final(g).addrs == old(g).addrs,
             final(g).hshake == old(g).hshake,
-            S::qs_paths(final(g).q.view()).subset_of(S::qs_paths(s0.q)),
+            qs_paths_same(s0.q, final(g).q.view()),
             S::cid_routed(final(g).q.view()) == S::cid_routed(s0.q),
             S::cid_clean(final(g).q.view()) == S::cid_clean(s0.q),
             no_adds(qlog(final(g).q.view())),
@@ -510,8 +516,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 g.addrs == old(g).addrs,
                 g.hshake == old(g).hshake,
                 addrs_ok(g.addrs, s0.addrs),
-                S::qs_paths(g.q.view()).subset_of(S::qs_paths(s0.q)),
-                S::qs_paths(s0.q).subset_of(s0.addrs.dom()),
+                qs_paths_same(s0.q, g.q.view()),
+                slot_on_paths(s0),
                 S::cid_routed(g.q.view()) == S::cid_routed(s0.q),
                 S::cid_clean(g.q.view()) == S::cid_clean(s0.q),
                 no_adds(qlog(g.q.view())),
@@ -554,13 +560,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             match p {
                 None => {
                     proof {
-                        S::lemma_paths(a1, g.q.view(), 0);
+                        lemma_qsg_paths(a1, g.q.view(), 0);
                     }
                     done = true;
                 },
                 Some(p) => {
                     proof {
-                        S::lemma_paths(a1, g.q.view(), p);
+                        lemma_qsg_paths(a1, g.q.view(), p);
                         assert(s0.addrs.contains_key(p));
                     }
                     let to = match g.addrs[p as usize] {
