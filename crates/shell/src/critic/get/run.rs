@@ -26,7 +26,7 @@ use quic::stateless::rfc_reset_token;
 #[allow(unused_imports)]
 use quic::tp::SpecTp;
 #[cfg(verus_keep_ghost)]
-use quictls::keys::{rfc_next_keys, rfc_packet_keys};
+use quictls::keys::{rfc_next_keys, rfc_next_secret, rfc_packet_keys};
 #[allow(unused_imports)]
 use tls::flight::{Level, SpecTlsEvent};
 #[allow(unused_imports)]
@@ -64,6 +64,8 @@ pub struct Run {
     pub pad: nat,
     pub hk: SpecKeyPair,
     pub ak: SpecKeyPair,
+    /// The next 1-RTT keys (RFC 9001 §6.1).
+    pub nk: SpecKeyPair,
     pub req: Seq<u8>,
     pub resp: Seq<u8>,
     pub d1: Seq<u8>,
@@ -77,6 +79,26 @@ pub struct Run {
     pub short: bool,
     /// The client falls silent once it has its page: the state goes by the idle timeout, before a stray byte comes.
     pub idle: bool,
+    /// The client updates its keys before its request (RFC 9001 §6.1), which HANDSHAKE_DONE allows: the request, the response and
+    /// the close are of generation 1.
+    pub upd: bool,
+}
+
+/// The key generation of the 1-RTT packets from the request on, and its keys.
+pub open spec fn late_gen(r: Run) -> nat {
+    if r.upd {
+        1
+    } else {
+        0
+    }
+}
+
+pub open spec fn late_keys(r: Run) -> SpecKeyPair {
+    if r.upd {
+        r.nk
+    } else {
+        r.ak
+    }
 }
 
 /// The acknowledgment of packet `n` alone, at once.
@@ -277,7 +299,7 @@ pub open spec fn act(r: Run, i: int) -> Act {
     } else if i == 7 {
         Act::Tick { at: 9 }
     } else if i == 8 {
-        Act::Opened { at: 11, off: 0, gen: 0, seen: 8, p: plain(c_get(r)) }
+        Act::Opened { at: 11, off: 0, gen: late_gen(r), seen: 8, p: plain(c_get(r)) }
     } else if i == 9 {
         Act::Read { id: 0, n: r.req.len(), fin: true }
     } else if i == 10 {
@@ -287,7 +309,7 @@ pub open spec fn act(r: Run, i: int) -> Act {
     } else if i == 12 {
         Act::Acked { k: PacketKind::OneRtt, pn: 0 }
     } else if i == 13 {
-        Act::Sent { at: 12, ps: just(o_resp(r)), gens: Seq::empty().push(0) }
+        Act::Sent { at: 12, ps: just(o_resp(r)), gens: Seq::empty().push(late_gen(r)) }
     } else if i == 14 {
         Act::Counted { k: PacketKind::OneRtt, pn: 0, grow: false }
     } else if i == 15 {
@@ -295,7 +317,7 @@ pub open spec fn act(r: Run, i: int) -> Act {
     } else if r.idle {
         Act::Gone { at: 15 }
     } else {
-        Act::Opened { at: 15, off: 0, gen: 0, seen: 16, p: plain(c_close(r)) }
+        Act::Opened { at: 15, off: 0, gen: late_gen(r), seen: 16, p: plain(c_close(r)) }
     }
 }
 
@@ -358,6 +380,19 @@ pub open spec fn keys_from(ev: Seq<SpecTlsEvent>, k: PacketKind) -> Option<SpecK
     }
 }
 
+/// The 1-RTT keys after one key update (RFC 9001 §6.1: the secrets move on, "The header protection key is not updated").
+pub open spec fn next_from(ev: Seq<SpecTlsEvent>) -> Option<SpecKeyPair> {
+    match secrets(ev, Level::OneRtt) {
+        Some((c, s)) => Some(
+            SpecKeyPair {
+                rx: rfc_next_keys(rfc_next_secret(c), rfc_packet_keys(c).hp),
+                tx: rfc_next_keys(rfc_next_secret(s), rfc_packet_keys(s).hp),
+            },
+        ),
+        None => None,
+    }
+}
+
 /// TLS takes the ClientHello and the Finished (RFC 8446 §2), and the client's transport parameters are lawful and its limits
 /// have room for the run.
 #[verifier::opaque]
@@ -385,6 +420,7 @@ pub open spec fn events_good(r: Run) -> bool {
     &&& tls_messages(r.e1 + r.e2, Level::OneRtt).len() == 0
     &&& keys_from(r.e1, PacketKind::Handshake) == Some(r.hk)
     &&& keys_from(r.e1 + r.e2, PacketKind::OneRtt) == Some(r.ak)
+    &&& next_from(r.e1 + r.e2) == Some(r.nk)
     &&& peer_params(r.e1) matches Some(b) && peer_params(r.e1 + r.e2) == Some(b) && quic::tp::rfc_transport_params(b, true) == Ok::<SpecTp, u64>(r.tp)
 }
 

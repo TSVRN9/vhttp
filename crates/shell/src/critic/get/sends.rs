@@ -57,7 +57,7 @@ pub open spec fn shapes_good(r: Run) -> bool {
 pub open spec fn sends_good(r: Run) -> bool {
     &&& r.w1 == rfc_protect_g(o_hello(r), rfc_initial_keys(r.p.dcid).tx, false) + rfc_protect_g(o_flight(r), r.hk.tx, false)
     &&& r.w2 == rfc_protect_g(o_done(r), r.ak.tx, false)
-    &&& r.w3 == rfc_protect_g(o_resp(r), r.ak.tx, false)
+    &&& r.w3 == rfc_protect_g(o_resp(r), late_keys(r).tx, r.upd)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -181,6 +181,15 @@ proof fn lemma_flight_le(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: 
 /// The acts after which something is sent.
 pub open spec fn sending(n: nat) -> bool {
     n == 2 || n == 6 || n == 13
+}
+
+/// The key generation of what is sent then.
+pub open spec fn gen_out(r: Run, n: nat) -> nat {
+    if n == 13 {
+        late_gen(r)
+    } else {
+        0
+    }
 }
 
 /// The event of what is sent then.
@@ -338,7 +347,7 @@ proof fn lemma_keyed(r: Run, n: nat, q: SpecOutPacket)
         good_run(r),
         numbered(n, q),
     ensures
-        keys_of(hist(r), r.cfg, life(r), upto(r, n), q.kind, 0) is Some,
+        keys_of(hist(r), r.cfg, life(r), upto(r, n), q.kind, gen_out(r, n)) is Some,
         !discarded(hist(r), r.cfg, life(r), upto(r, n), q.kind),
 {
     lemma_keys(r, n);
@@ -354,8 +363,8 @@ proof fn lemma_newer(r: Run, n: nat, q: SpecOutPacket)
             hist(r),
             upto(r, n),
         )[i].pn < q.pn,
-        gen_ok(hist(r), r.cfg, life(r), upto(r, n), q, 0),
-        sealed(upto(r, n), q.kind, 0) < quic::api_spec::p4d::conf_limit(),
+        gen_ok(hist(r), r.cfg, life(r), upto(r, n), q, gen_out(r, n)),
+        sealed(upto(r, n), q.kind, gen_out(r, n)) < quic::api_spec::p4d::conf_limit(),
 {
     lemma_packets(r, n);
     lemma_gens(r, n);
@@ -419,7 +428,7 @@ proof fn lemma_may_send(r: Run, n: nat, ps: Seq<SpecOutPacket>, gens: Seq<nat>, 
         sending(n),
         good_run(r),
         bytes_good(r),
-        0 <= j < ps.len() && gens.len() == ps.len() && gens[j] == 0,
+        0 <= j < ps.len() && gens.len() == ps.len() && gens[j] == gen_out(r, n),
         protect_ok(ps[j]),
         ps[j].dcid == Seq::<u8>::empty(),
         ps[j].pn_len == 4 && forall|i: int| 0 <= i < ps[j].frames.len() ==> !((#[trigger] ps[j].frames[i]) is RetireConnectionId),
@@ -1075,41 +1084,41 @@ proof fn lemma_fresh(r: Run)
 }
 
 /// The keys our packet of kind `k` is protected with.
-pub open spec fn tx_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, x: quic::aead::SpecKeys) -> bool {
-    keys_of(h, cfg, l, a, k, 0) matches Some(y) && y.tx == x
+pub open spec fn tx_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, g: nat, x: quic::aead::SpecKeys) -> bool {
+    keys_of(h, cfg, l, a, k, g) matches Some(y) && y.tx == x
 }
 
 /// `rfc_protect_g`, opaque.
 #[verifier::opaque]
-pub open spec fn shut(p: SpecOutPacket, x: quic::aead::SpecKeys) -> Seq<u8> {
-    rfc_protect_g(p, x, false)
+pub open spec fn shut(p: SpecOutPacket, x: quic::aead::SpecKeys, kp: bool) -> Seq<u8> {
+    rfc_protect_g(p, x, kp)
 }
 
 /// One more packet, `wire`'s own step.
 proof fn lemma_wire_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, qs: Seq<SpecOutPacket>, gs: Seq<nat>, w: Seq<u8>, x: quic::aead::SpecKeys)
     requires
-        qs.len() > 0 && qs.len() == gs.len() && gs.last() == 0,
+        qs.len() > 0 && qs.len() == gs.len(),
         wired(h, cfg, l, a, qs.drop_last(), gs.drop_last(), w),
-        tx_of(h, cfg, l, a, qs.last().kind, x),
+        tx_of(h, cfg, l, a, qs.last().kind, gs.last(), x),
     ensures
-        wired(h, cfg, l, a, qs, gs, w + shut(qs.last(), x)),
+        wired(h, cfg, l, a, qs, gs, w + shut(qs.last(), x, gs.last() % 2 == 1)),
 {
     reveal(wired);
     reveal(shut);
 }
 
 proof fn lemma_wire_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>, w: Seq<u8>, p: SpecOutPacket,
-    x: quic::aead::SpecKeys)
+    g: nat, x: quic::aead::SpecKeys)
     requires
         ps.len() == gens.len(),
         wired(h, cfg, l, a, ps, gens, w),
-        tx_of(h, cfg, l, a, p.kind, x),
+        tx_of(h, cfg, l, a, p.kind, g, x),
     ensures
-        wired(h, cfg, l, a, ps.push(p), gens.push(0), w + shut(p, x)),
+        wired(h, cfg, l, a, ps.push(p), gens.push(g), w + shut(p, x, g % 2 == 1)),
 {
     assert(ps.push(p).drop_last() =~= ps);
-    assert(gens.push(0).drop_last() =~= gens);
-    lemma_wire_last(h, cfg, l, a, ps.push(p), gens.push(0), w, x);
+    assert(gens.push(g).drop_last() =~= gens);
+    lemma_wire_last(h, cfg, l, a, ps.push(p), gens.push(g), w, x);
 }
 
 proof fn lemma_wire_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
@@ -1126,14 +1135,14 @@ proof fn lemma_none_first(w: Seq<u8>)
     assert(Seq::<u8>::empty() + w =~= w);
 }
 
-proof fn lemma_len_g(p: SpecOutPacket, k: quic::aead::SpecKeys)
+proof fn lemma_len_g(p: SpecOutPacket, k: quic::aead::SpecKeys, kp: bool)
     requires
         protect_ok(p),
     ensures
-        shut(p, k).len() == out_packet_len(p),
+        shut(p, k, kp).len() == out_packet_len(p),
 {
     reveal(shut);
-    quic::protect::lemma_rfc_protect_len(p, k);
+    quic::protect::lemma_rfc_protect_g_len(p, k, kp);
 }
 
 #[verifier::spinoff_prover]
@@ -1142,7 +1151,7 @@ proof fn lemma_tx(r: Run, n: nat, k: PacketKind)
         good_run(r),
         n == 2 && k is Handshake || (n == 6 || n == 13) && k is OneRtt,
     ensures
-        tx_of(hist(r), r.cfg, life(r), upto(r, n), k, if k is Handshake { r.hk.tx } else { r.ak.tx }),
+        tx_of(hist(r), r.cfg, life(r), upto(r, n), k, gen_out(r, n), if k is Handshake { r.hk.tx } else if n == 6 { r.ak.tx } else { late_keys(r).tx }),
 {
     hide(keys_of);
     lemma_keys(r, n);
@@ -1152,7 +1161,7 @@ proof fn lemma_tx_initial(r: Run)
     requires
         good_run(r),
     ensures
-        tx_of(hist(r), r.cfg, life(r), upto(r, 2), PacketKind::Initial, rfc_initial_keys(r.p.dcid).tx),
+        tx_of(hist(r), r.cfg, life(r), upto(r, 2), PacketKind::Initial, 0, rfc_initial_keys(r.p.dcid).tx),
 {
     lemma_keys(r, 2);
 }
@@ -1162,10 +1171,10 @@ proof fn lemma_txs(r: Run)
     requires
         good_run(r),
     ensures
-        tx_of(hist(r), r.cfg, life(r), upto(r, 2), PacketKind::Initial, rfc_initial_keys(r.p.dcid).tx),
-        tx_of(hist(r), r.cfg, life(r), upto(r, 2), PacketKind::Handshake, r.hk.tx),
-        tx_of(hist(r), r.cfg, life(r), upto(r, 6), PacketKind::OneRtt, r.ak.tx),
-        tx_of(hist(r), r.cfg, life(r), upto(r, 13), PacketKind::OneRtt, r.ak.tx),
+        tx_of(hist(r), r.cfg, life(r), upto(r, 2), PacketKind::Initial, 0, rfc_initial_keys(r.p.dcid).tx),
+        tx_of(hist(r), r.cfg, life(r), upto(r, 2), PacketKind::Handshake, 0, r.hk.tx),
+        tx_of(hist(r), r.cfg, life(r), upto(r, 6), PacketKind::OneRtt, 0, r.ak.tx),
+        tx_of(hist(r), r.cfg, life(r), upto(r, 13), PacketKind::OneRtt, late_gen(r), late_keys(r).tx),
 {
     lemma_tx_initial(r);
     lemma_tx(r, 2, PacketKind::Handshake);
@@ -1177,9 +1186,9 @@ proof fn lemma_shut(r: Run)
     requires
         sends_good(r),
     ensures
-        r.w1 == shut(o_hello(r), rfc_initial_keys(r.p.dcid).tx) + shut(o_flight(r), r.hk.tx),
-        r.w2 == shut(o_done(r), r.ak.tx),
-        r.w3 == shut(o_resp(r), r.ak.tx),
+        r.w1 == shut(o_hello(r), rfc_initial_keys(r.p.dcid).tx, false) + shut(o_flight(r), r.hk.tx, false),
+        r.w2 == shut(o_done(r), r.ak.tx, false),
+        r.w3 == shut(o_resp(r), late_keys(r).tx, r.upd),
 {
     reveal(sends_good);
     reveal(shut);
@@ -1194,7 +1203,7 @@ proof fn lemma_wires(r: Run)
     ensures
         wired(hist(r), r.cfg, life(r), upto(r, 2), two(o_hello(r), o_flight(r)), Seq::empty().push(0nat).push(0nat), r.w1),
         wired(hist(r), r.cfg, life(r), upto(r, 6), just(o_done(r)), Seq::empty().push(0nat), r.w2),
-        wired(hist(r), r.cfg, life(r), upto(r, 13), just(o_resp(r)), Seq::empty().push(0nat), r.w3),
+        wired(hist(r), r.cfg, life(r), upto(r, 13), just(o_resp(r)), Seq::empty().push(late_gen(r)), r.w3),
         r.w1.len() == 1200 && r.w2.len() <= 1200 && r.w3.len() <= 1200,
 {
     let (h, l) = (hist(r), life(r));
@@ -1204,20 +1213,20 @@ proof fn lemma_wires(r: Run)
     reveal(shapes_good);
     lemma_txs(r);
     lemma_shut(r);
-    lemma_none_first(shut(o_hello(r), ik));
+    lemma_none_first(shut(o_hello(r), ik, false));
     lemma_none_first(r.w2);
     lemma_none_first(r.w3);
     lemma_wire_none(h, r.cfg, l, upto(r, 2));
     lemma_wire_none(h, r.cfg, l, upto(r, 6));
     lemma_wire_none(h, r.cfg, l, upto(r, 13));
-    lemma_wire_step(h, r.cfg, l, upto(r, 2), e, g, Seq::empty(), o_hello(r), ik);
-    lemma_wire_step(h, r.cfg, l, upto(r, 2), just(o_hello(r)), g.push(0), shut(o_hello(r), ik), o_flight(r), r.hk.tx);
-    lemma_wire_step(h, r.cfg, l, upto(r, 6), e, g, Seq::empty(), o_done(r), r.ak.tx);
-    lemma_wire_step(h, r.cfg, l, upto(r, 13), e, g, Seq::empty(), o_resp(r), r.ak.tx);
-    lemma_len_g(o_hello(r), ik);
-    lemma_len_g(o_flight(r), r.hk.tx);
-    lemma_len_g(o_done(r), r.ak.tx);
-    lemma_len_g(o_resp(r), r.ak.tx);
+    lemma_wire_step(h, r.cfg, l, upto(r, 2), e, g, Seq::empty(), o_hello(r), 0, ik);
+    lemma_wire_step(h, r.cfg, l, upto(r, 2), just(o_hello(r)), g.push(0), shut(o_hello(r), ik, false), o_flight(r), 0, r.hk.tx);
+    lemma_wire_step(h, r.cfg, l, upto(r, 6), e, g, Seq::empty(), o_done(r), 0, r.ak.tx);
+    lemma_wire_step(h, r.cfg, l, upto(r, 13), e, g, Seq::empty(), o_resp(r), late_gen(r), late_keys(r).tx);
+    lemma_len_g(o_hello(r), ik, false);
+    lemma_len_g(o_flight(r), r.hk.tx, false);
+    lemma_len_g(o_done(r), r.ak.tx, false);
+    lemma_len_g(o_resp(r), late_keys(r).tx, r.upd);
 }
 
 /// Everything before act `n` happened before its datagram went.
@@ -1387,7 +1396,7 @@ proof fn lemma_one_packet(r: Run, n: nat, q: SpecOutPacket, gens: Seq<nat>)
         sending(n),
         good_run(r),
         bytes_good(r),
-        gens.len() == 1 && gens[0] == 0,
+        gens.len() == 1 && gens[0] == gen_out(r, n),
         protect_ok(q),
         q.kind is OneRtt,
         q.dcid == Seq::<u8>::empty(),
@@ -1474,7 +1483,7 @@ proof fn lemma_resp_shape(r: Run)
     ensures
         ({
             let (q, gens) = (o_resp(r), act(r, 13)->Sent_gens);
-            &&& gens.len() == 1 && gens[0] == 0
+            &&& gens.len() == 1 && gens[0] == late_gen(r)
             &&& q.kind is OneRtt
             &&& q.dcid == Seq::<u8>::empty()
             &&& q.pn_len == 4 && forall|i: int| 0 <= i < q.frames.len() ==> !((#[trigger] q.frames[i]) is RetireConnectionId)

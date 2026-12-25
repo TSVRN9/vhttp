@@ -105,7 +105,8 @@ pub proof fn lemma_stream_elicits(fs: Seq<SpecFrame>)
     assert(quic::payload::ack_eliciting(spec_frame_type(fs[1])));
 }
 
-proof fn lemma_newest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Pkt>, k: PacketKind)
+/// The last of `xs`, if it is outstanding and elicits an ACK, is the last that does.
+pub proof fn lemma_newest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Pkt>, k: PacketKind)
     requires
         xs.len() > 0,
         xs.last().k == k && xs.last().eliciting,
@@ -198,7 +199,9 @@ proof fn lemma_sent_active(h: Seq<Ev>, a: Seq<Act>)
     let q4 = q3.drop_last();
     assert(q4.last() == a[a.len() - 6]);
     assert(!eliciting_since(q4));
-    assert(!eliciting_since(q3) && !eliciting_since(q2) && !eliciting_since(q1));
+    assert(!eliciting_since(q3));
+    assert(!eliciting_since(q2));
+    assert(!eliciting_since(q1));
     assert(!eliciting_since(q));
 }
 

@@ -116,6 +116,9 @@ pub proof fn lemma_open_findings(
 ) {
     if get::calm::good_run(r) && get::built::sized(r) && get::built::wired_up(r) {
         get::probe::lemma_good_pto(r);
+        if r.upd && (r.idle ==> get::idle::late(r)) {
+            get::built::lemma_good_get_updated(r);
+        }
     }
     if get::run::roomy_run(r) && get::run::tls_good(r) && get::run::events_good(r) && !r.short && r.req == get::http::get_bytes() && r.resp
         == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) && (r.idle ==> get::idle::late(r)) {

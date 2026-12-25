@@ -211,7 +211,7 @@ pub open spec fn hello_life(l: Life, p: SpecPlain) -> bool {
 /// `d` opens to `p` with the client's Initial keys for `odcid`, whatever other keys there are.
 #[verifier::opaque]
 pub open spec fn opens_to(d: Seq<u8>, odcid: Seq<u8>, p: SpecPlain, n: nat) -> bool {
-    &&& p.pn < 10 && crate::critic::get::bytes::holds(d, rfc_initial_keys(odcid), p)
+    &&& p.pn < 10 && crate::critic::get::bytes::holds(d, rfc_initial_keys(odcid), false, p)
     &&& forall|ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>|
         ks.len() == 3 && lg.len() == 3 && ks[0] == Some(rfc_initial_keys(odcid)) && lg[0] is None ==> #[trigger] rfc_unprotect(d, ks, lg)
             == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((Some(p), n))
@@ -227,7 +227,8 @@ pub proof fn lemma_a_opens_to(ch: Seq<u8>)
     lemma_a_is(ch);
     lemma_a_len(ch);
     lemma_a_unpadded(ch);
-    crate::critic::get::bytes::lemma_holds_one(a_packet(ch), rfc_initial_keys(a_dcid()), a_plain(ch));
+    crate::critic::get::bytes::lemma_holds_one(a_packet(ch), rfc_initial_keys(a_dcid()), false, a_plain(ch));
+    quic::protect::lemma_protect_g(a_packet(ch), rfc_initial_keys(a_dcid()).rx, false);
     assert forall|ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>|
         ks.len() == 3 && lg.len() == 3 && ks[0] == Some(rfc_initial_keys(a_dcid())) && lg[0] is None implies #[trigger] rfc_unprotect(
         a_datagram(ch),
@@ -517,7 +518,7 @@ pub proof fn lemma_opens_names(d: Seq<u8>, odcid: Seq<u8>, p: SpecPlain, n: nat)
         dcid_of(d) == Some(p.dcid),
 {
     reveal(opens_to);
-    crate::critic::get::bytes::lemma_holds_header(d, rfc_initial_keys(odcid), p);
+    crate::critic::get::bytes::lemma_holds_header(d, rfc_initial_keys(odcid), false, p);
 }
 
 /// The datagram `h[at]` that began `l` had nothing else for it.

@@ -33,7 +33,7 @@ use quic::frame::{spec_frame_bytes, spec_frame_type, SpecFrame};
 #[cfg(verus_keep_ghost)]
 use quic::payload::{frame_permitted, spec_frames_bytes, PacketKind};
 #[cfg(verus_keep_ghost)]
-use quic::protect::{protect_ok, rfc_protect, rfc_protect_g};
+use quic::protect::{protect_ok, rfc_protect_g};
 #[cfg(verus_keep_ghost)]
 use quictls::keys::rfc_initial_keys;
 
@@ -58,11 +58,11 @@ pub open spec fn padding_for(r: Run) -> nat {
 pub open spec fn wired_up(r: Run) -> bool {
     &&& r.p == a_plain(r.ch) && r.d1 == a_datagram(r.ch)
     &&& r.w1 == rfc_protect_g(o_hello(r), rfc_initial_keys(r.p.dcid).tx, false) + rfc_protect_g(o_flight(r), r.hk.tx, false)
-    &&& r.d2 == rfc_protect(c_fin(r), r.hk.rx)
+    &&& r.d2 == rfc_protect_g(c_fin(r), r.hk.rx, false)
     &&& r.w2 == rfc_protect_g(o_done(r), r.ak.tx, false)
-    &&& r.d3 == rfc_protect(c_get(r), r.ak.rx)
-    &&& r.w3 == rfc_protect_g(o_resp(r), r.ak.tx, false)
-    &&& r.d4 == rfc_protect(c_close(r), r.ak.rx)
+    &&& r.d3 == rfc_protect_g(c_get(r), late_keys(r).rx, r.upd)
+    &&& r.w3 == rfc_protect_g(o_resp(r), late_keys(r).tx, r.upd)
+    &&& r.d4 == rfc_protect_g(c_close(r), late_keys(r).rx, r.upd)
 }
 
 proof fn lemma_two_len(q: SpecOutPacket)
@@ -239,27 +239,27 @@ proof fn lemma_shapes(r: Run)
     reveal(shapes_good);
 }
 
-/// `d` is packet `q` protected with `key`.
+/// `d` is packet `q` protected with `key` under Key Phase bit `kp`.
 #[verifier::opaque]
-pub open spec fn shut_as(d: Seq<u8>, q: SpecOutPacket, key: quic::aead::SpecKeyPair) -> bool {
-    d == rfc_protect(q, key.rx)
+pub open spec fn shut_as(d: Seq<u8>, q: SpecOutPacket, key: quic::aead::SpecKeyPair, kp: bool) -> bool {
+    d == rfc_protect_g(q, key.rx, kp)
 }
 
 proof fn lemma_shut_as(r: Run)
     requires
         wired_up(r),
     ensures
-        shut_as(r.d2, c_fin(r), r.hk),
-        shut_as(r.d3, c_get(r), r.ak),
-        shut_as(r.d4, c_close(r), r.ak),
+        shut_as(r.d2, c_fin(r), r.hk, false),
+        shut_as(r.d3, c_get(r), late_keys(r), r.upd),
+        shut_as(r.d4, c_close(r), late_keys(r), r.upd),
 {
     reveal(wired_up);
     reveal(shut_as);
 }
 
-proof fn lemma_holds_as(d: Seq<u8>, q: SpecOutPacket, key: quic::aead::SpecKeyPair)
+proof fn lemma_holds_as(d: Seq<u8>, q: SpecOutPacket, key: quic::aead::SpecKeyPair, kp: bool)
     requires
-        shut_as(d, q, key),
+        shut_as(d, q, key, kp),
         protect_ok(q),
         q.pn < 10 && q.pn_len == 4,
         2 <= q.frames.len() <= 3,
@@ -267,25 +267,25 @@ proof fn lemma_holds_as(d: Seq<u8>, q: SpecOutPacket, key: quic::aead::SpecKeyPa
         q.kind is OneRtt ==> q.dcid.len() == quic::cid::LOCAL_CID_LEN,
         out_packet_len(q) <= 1200,
     ensures
-        holds(d, key, plain(q)),
+        holds(d, key, kp, plain(q)),
 {
     reveal(shut_as);
-    lemma_holds(q, key);
+    lemma_holds(q, key, kp);
 }
 
 /// One of the client's datagrams.
-proof fn lemma_one_datagram(r: Run, d: Seq<u8>, q: SpecOutPacket, key: quic::aead::SpecKeyPair)
+proof fn lemma_one_datagram(r: Run, d: Seq<u8>, q: SpecOutPacket, key: quic::aead::SpecKeyPair, kp: bool)
     requires
         q == c_fin(r) || q == c_get(r) || q == c_close(r),
         r.pool1.len() == crate::io::RAND_POOL,
-        shut_as(d, q, key),
+        shut_as(d, q, key, kp),
         protect_ok(q),
         out_packet_len(q) <= 1200,
     ensures
-        holds(d, key, plain(q)),
+        holds(d, key, kp, plain(q)),
 {
     lemma_client_small(r, q);
-    lemma_holds_as(d, q, key);
+    lemma_holds_as(d, q, key, kp);
 }
 
 /// The frames of the client's packets: few, and none that `lemma_holds_as` leaves out.
@@ -309,15 +309,15 @@ proof fn lemma_client_bytes(r: Run)
         sized(r),
         wired_up(r),
     ensures
-        holds(r.d2, r.hk, plain(c_fin(r))),
-        holds(r.d3, r.ak, plain(c_get(r))),
-        holds(r.d4, r.ak, plain(c_close(r))),
+        holds(r.d2, r.hk, false, plain(c_fin(r))),
+        holds(r.d3, late_keys(r), r.upd, plain(c_get(r))),
+        holds(r.d4, late_keys(r), r.upd, plain(c_close(r))),
 {
     lemma_client_shapes(r);
     lemma_shut_as(r);
-    lemma_one_datagram(r, r.d2, c_fin(r), r.hk);
-    lemma_one_datagram(r, r.d3, c_get(r), r.ak);
-    lemma_one_datagram(r, r.d4, c_close(r), r.ak);
+    lemma_one_datagram(r, r.d2, c_fin(r), r.hk, false);
+    lemma_one_datagram(r, r.d3, c_get(r), late_keys(r), r.upd);
+    lemma_one_datagram(r, r.d4, c_close(r), late_keys(r), r.upd);
 }
 
 proof fn lemma_first_bytes(r: Run)
@@ -337,9 +337,9 @@ proof fn lemma_bytes_are(r: Run)
         r.d1.len() == 1200,
         crate::critic::hello::opens_to(r.d1, r.p.dcid, r.p, 1200),
         plain_header(r.d1, r.p),
-        holds(r.d2, r.hk, plain(c_fin(r))),
-        holds(r.d3, r.ak, plain(c_get(r))),
-        holds(r.d4, r.ak, plain(c_close(r))),
+        holds(r.d2, r.hk, false, plain(c_fin(r))),
+        holds(r.d3, late_keys(r), r.upd, plain(c_get(r))),
+        holds(r.d4, late_keys(r), r.upd, plain(c_close(r))),
     ensures
         bytes_good(r),
 {
@@ -381,6 +381,23 @@ pub proof fn lemma_good_get_page(r: Run)
 {
     http::lemma_http_good(r);
     lemma_good_get_wire(r);
+}
+
+/// W2: a key update (RFC 9001 §6). The client's request is the first packet of generation 1, and the server's response is of the
+/// same generation: the account takes that history too.
+pub proof fn lemma_good_get_updated(r: Run)
+    requires
+        good_run(r),
+        sized(r),
+        wired_up(r),
+        r.idle ==> crate::critic::get::idle::late(r),
+        r.upd,
+    ensures
+        accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
+        gen_got(life(r).acts) == 1 && gen_sent(life(r).acts) == 1,
+{
+    lemma_good_get_wire(r);
+    lemma_gens(r, 17);
 }
 
 } // verus!

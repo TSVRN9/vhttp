@@ -25,7 +25,7 @@ use quic::header::{rfc_header, SpecHeader};
 #[cfg(verus_keep_ghost)]
 use quic::payload::{non_padding, PacketKind};
 #[cfg(verus_keep_ghost)]
-use quic::protect::{protect_ok, rfc_protect, rfc_unprotect, theorem_unprotect_protect};
+use quic::protect::{protect_ok, rfc_protect_g, rfc_unprotect, theorem_unprotect_protect_g};
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
 
@@ -36,16 +36,17 @@ pub open spec fn low(lg: Seq<Option<u64>>, k: PacketKind) -> bool {
     lg.len() == 3 && (lg[space_idx(k)] matches Some(n) ==> n < 10)
 }
 
-/// `d` is one packet: with the client's keys `key` it opens to `p`, and with no key of its kind it is dropped.
+/// `d` is one packet: with the client's keys `key` it opens to `p`, and with no key of its kind it is dropped. `kp` is a 1-RTT
+/// packet's Key Phase bit.
 #[verifier::opaque]
-pub open spec fn holds(d: Seq<u8>, key: SpecKeyPair, p: SpecPlain) -> bool {
+pub open spec fn holds(d: Seq<u8>, key: SpecKeyPair, kp: bool, p: SpecPlain) -> bool {
     &&& d.len() > 0
     &&& forall|ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>|
         ks.len() == 3 && low(lg, p.kind) ==> match ks[space_idx(p.kind)] {
             Some(x) => x == key ==> #[trigger] rfc_unprotect(d, ks, lg) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((Some(p), d.len())),
             None => rfc_unprotect(d, ks, lg) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((None, d.len())),
         }
-    &&& p.kind is OneRtt ==> !kp_bit(d, 1 + LOCAL_CID_LEN as nat, key.rx.hp)
+    &&& p.kind is OneRtt ==> kp_bit(d, 1 + LOCAL_CID_LEN as nat, key.rx.hp) == kp
 }
 
 /// Its header.
@@ -101,7 +102,7 @@ pub proof fn lemma_unpadded_three(fs: Seq<SpecFrame>)
 }
 
 /// A packet the client protected is `p` to us.
-pub proof fn lemma_holds_one(q: SpecOutPacket, key: SpecKeyPair, p: SpecPlain)
+pub proof fn lemma_holds_one(q: SpecOutPacket, key: SpecKeyPair, kp: bool, p: SpecPlain)
     requires
         protect_ok(q),
         q.pn < 10 && q.pn_len == 4,
@@ -110,11 +111,11 @@ pub proof fn lemma_holds_one(q: SpecOutPacket, key: SpecKeyPair, p: SpecPlain)
         q.kind is OneRtt ==> q.dcid.len() == LOCAL_CID_LEN,
         out_packet_len(q) <= 1200,
     ensures
-        holds(rfc_protect(q, key.rx), key, p),
-        rfc_protect(q, key.rx).len() == out_packet_len(q),
+        holds(rfc_protect_g(q, key.rx, kp), key, kp, p),
+        rfc_protect_g(q, key.rx, kp).len() == out_packet_len(q),
 {
-    let d = rfc_protect(q, key.rx);
-    quic::protect::lemma_rfc_protect_len(q, key.rx);
+    let d = rfc_protect_g(q, key.rx, kp);
+    quic::protect::lemma_rfc_protect_g_len(q, key.rx, kp);
     assert(pow2(31) > 100) by {
         vstd::arithmetic::power2::lemma2_to64();
     }
@@ -124,7 +125,7 @@ pub proof fn lemma_holds_one(q: SpecOutPacket, key: SpecKeyPair, p: SpecPlain)
         (Option<SpecPlain>, nat),
         (u64, SpecPlain),
     >((Some(p), d.len())) by {
-        theorem_unprotect_protect(q, key, ks, lg, Seq::empty());
+        theorem_unprotect_protect_g(q, key, kp, ks, lg, Seq::empty());
     }
     let k0 = Seq::new(3, |i: int| Some(key));
     let l0 = Seq::new(3, |i: int| None::<u64>);
@@ -137,13 +138,13 @@ pub proof fn lemma_holds_one(q: SpecOutPacket, key: SpecKeyPair, p: SpecPlain)
         lemma_keyless(d, k0, l0, ks, lg, p);
     }
     if q.kind is OneRtt {
-        quic::api_spec::conn_vocab::critic::lemma_first_phase(q, key.rx);
+        quic::api_spec::conn_vocab::critic::lemma_phase_kept(q, key.rx, kp);
     }
     reveal(holds);
 }
 
 /// A packet the client protected is that to us.
-pub proof fn lemma_holds(q: SpecOutPacket, key: SpecKeyPair)
+pub proof fn lemma_holds(q: SpecOutPacket, key: SpecKeyPair, kp: bool)
     requires
         protect_ok(q),
         q.pn < 10 && q.pn_len == 4,
@@ -152,20 +153,20 @@ pub proof fn lemma_holds(q: SpecOutPacket, key: SpecKeyPair)
         q.kind is OneRtt ==> q.dcid.len() == LOCAL_CID_LEN,
         out_packet_len(q) <= 1200,
     ensures
-        holds(rfc_protect(q, key.rx), key, crate::critic::get::run::plain(q)),
-        rfc_protect(q, key.rx).len() == out_packet_len(q),
+        holds(rfc_protect_g(q, key.rx, kp), key, kp, crate::critic::get::run::plain(q)),
+        rfc_protect_g(q, key.rx, kp).len() == out_packet_len(q),
 {
     if q.frames.len() == 2 {
         lemma_unpadded_two(q.frames);
     } else {
         lemma_unpadded_three(q.frames);
     }
-    lemma_holds_one(q, key, crate::critic::get::run::plain(q));
+    lemma_holds_one(q, key, kp, crate::critic::get::run::plain(q));
 }
 
-pub proof fn lemma_holds_header(d: Seq<u8>, key: SpecKeyPair, p: SpecPlain)
+pub proof fn lemma_holds_header(d: Seq<u8>, key: SpecKeyPair, kp: bool, p: SpecPlain)
     requires
-        holds(d, key, p),
+        holds(d, key, kp, p),
     ensures
         headed(d, p),
         d.len() > 0,
@@ -184,12 +185,12 @@ pub open spec fn phase_bit(d: Seq<u8>, hp: Seq<u8>) -> bool {
     kp_bit(d, 1 + LOCAL_CID_LEN as nat, hp)
 }
 
-pub proof fn lemma_clear_bit(d: Seq<u8>, key: SpecKeyPair, p: SpecPlain)
+pub proof fn lemma_bit_is(d: Seq<u8>, key: SpecKeyPair, kp: bool, p: SpecPlain)
     requires
-        holds(d, key, p),
+        holds(d, key, kp, p),
         p.kind is OneRtt,
     ensures
-        !phase_bit(d, key.rx.hp),
+        phase_bit(d, key.rx.hp) == kp,
 {
     reveal(holds);
     reveal(phase_bit);

@@ -453,7 +453,7 @@ pub proof fn lemma_heading(r: Run, i: nat)
 {
     reveal(bytes_good);
     lemma_event(r);
-    lemma_holds_header(ev_data(hist(r)[place(i)]), key_for(r, i), from_client(r, i));
+    lemma_holds_header(ev_data(hist(r)[place(i)]), key_for(r, i), gen_for(r, i) % 2 == 1, from_client(r, i));
 }
 
 /// The connection takes up datagram `i`.

@@ -140,6 +140,61 @@ proof fn lemma_unforgotten(r: Run)
     }
 }
 
+/// The run's last packet opens under keys to be tried.
+#[verifier::spinoff_prover]
+proof fn lemma_close_opens(r: Run)
+    requires
+        good_run(r) && bytes_good(r) && !r.idle,
+    ensures
+        unprotected(hist(r), r.cfg, life(r), upto(r, 16), ev_data(hist(r)[15]), 0, PacketKind::OneRtt, late_gen(r), largest_opened(
+            upto(r, 16),
+            PacketKind::OneRtt,
+        )) matches Ok((Some(q), _)) && q == plain(c_close(r)),
+{
+    lemma_opening(r, 16);
+    lemma_first_small(r, 16);
+    lemma_opens_or_not(
+        hist(r),
+        r.cfg,
+        life(r),
+        upto(r, 16),
+        ev_data(hist(r)[15]),
+        PacketKind::OneRtt,
+        late_gen(r),
+        largest_opened(upto(r, 16), PacketKind::OneRtt),
+        late_keys(r),
+        late_gen(r) % 2 == 1,
+        plain(c_close(r)),
+    );
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_close_tried(r: Run)
+    ensures
+        tries_gen(hist(r), r.cfg, life(r), upto(r, 16), PacketKind::OneRtt, late_gen(r)),
+{
+    lemma_gens(r, 16);
+}
+
+/// Were it left, it is missed.
+#[verifier::spinoff_prover]
+proof fn lemma_close_missed(r: Run)
+    requires
+        good_run(r) && bytes_good(r) && !r.idle,
+    ensures
+        missed(hist(r), r.cfg, life(r), upto(r, 16), upto(r, 16), 15, 0, late_gen(r), plain(c_close(r))),
+{
+    lemma_close_opens(r);
+    lemma_close_tried(r);
+    lemma_named_last(r);
+    lemma_take_new(r, 16);
+    lemma_may_take(r, 16);
+    lemma_unforgotten(r);
+    lemma_calm(r, 16);
+    lemma_not_passed(r);
+    lemma_missed_is(hist(r), r.cfg, life(r), upto(r, 16), upto(r, 16), 15, 0, late_gen(r), plain(c_close(r)));
+}
+
 /// MM-110's first half. A packet for our other ID in that datagram is owed nothing; the one that is there, to the ID the datagram begins
 /// with, has to be opened: a server that leaves it is refused.
 #[verifier::spinoff_prover]
@@ -154,18 +209,8 @@ pub proof fn lemma_addressed_dropped_rejects(r: Run)
     lemma_named_last(r);
     assert(spare_cid(r) != our_cid(r));
     lemma_misaddressed_unowed(h, r.cfg, l, 15, astray(r));
-    lemma_gens(r, 16);
-    lemma_opening(r, 16);
-    lemma_take_new(r, 16);
-    lemma_may_take(r, 16);
-    lemma_first_small(r, 16);
-    lemma_opens_or_not(h, r.cfg, l, a, ev_data(h[15]), p.kind, 0, largest_opened(a, p.kind), r.ak, p);
-    lemma_unforgotten(r);
-    lemma_calm(r, 16);
-    lemma_not_passed(r);
-    reveal(missed);
-    assert(from_client(r, 16) == p);
-    lemma_packet_missed(h, r.cfg, l, a, a, 15, 0, p);
+    lemma_close_missed(r);
+    lemma_packet_missed(h, r.cfg, l, a, a, 15, 0, late_gen(r), p);
 }
 
 /// The client retires our spare ID in place of asking for its page.

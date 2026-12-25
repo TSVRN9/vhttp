@@ -143,10 +143,11 @@ proof fn lemma_keys_late(r: Run, n: nat)
         events_good(r),
     ensures
         keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt, 0) == Some(r.ak),
+        keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt, 1) == Some(r.nk),
 {
     lemma_tls(r, n);
     reveal(events_good);
-    reveal_with_fuel(nth_secret, 1);
+    reveal_with_fuel(nth_secret, 2);
 }
 
 /// The keys each kind has.
@@ -159,6 +160,7 @@ pub proof fn lemma_keys(r: Run, n: nat)
         keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::Initial, 0) == Some(rfc_initial_keys(r.p.dcid)),
         2 <= n <= 5 ==> keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::Handshake, 0) == Some(r.hk),
         n >= 6 ==> keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt, 0) == Some(r.ak),
+        n >= 6 ==> keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt, late_gen(r)) == Some(late_keys(r)),
 {
     lemma_keys_early(r, n);
     if n >= 6 {

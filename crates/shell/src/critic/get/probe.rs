@@ -3,7 +3,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::critic::get::asleep::lemma_stream_elicits;
+use crate::critic::get::asleep::{lemma_newest, lemma_stream_elicits};
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::calm::*;
 #[cfg(verus_keep_ghost)]
@@ -22,6 +22,7 @@ use vstd::arithmetic::power2::pow2;
 verus! {
 
 /// The response's packet is still out after the sleep.
+#[verifier::spinoff_prover]
 proof fn lemma_resp_out(r: Run)
     requires
         good_run(r),
@@ -36,6 +37,7 @@ proof fn lemma_resp_out(r: Run)
     lemma_opened(r, 16);
     assert(xs.last() == pkt_of(r.t3, r.from, o_resp(r)));
     lemma_stream_elicits(o_resp(r).frames);
+    lemma_newest(hist(r), r.cfg, life(r), upto(r, 16), xs, PacketKind::OneRtt);
 }
 
 /// No packet waits for its loss time: the only one acknowledged is the first of its space.
