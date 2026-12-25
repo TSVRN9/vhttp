@@ -1928,6 +1928,7 @@ impl Connection {
             old(self).wf(),
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             paths_idle(old(self).paths, final(self).paths),
             // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
             response_data(old(self).paths, final(self).paths, data),
@@ -2156,6 +2157,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(path),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,

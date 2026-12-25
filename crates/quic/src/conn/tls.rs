@@ -739,6 +739,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= B_PUMP,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             Self::free_teardown_ensures_b(*old(self), *final(self)),
             crate::api_spec::conn_step::conn_step_free_teardown(old(self).view_spec(), final(self).view_spec()),
             old(bud).n() - final(bud).n() <= B_PUMP,
@@ -1244,6 +1245,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= B_PUMP,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             Connection::ins_kept(*old(self), *final(self)),
             // The frame (G2): only the CRYPTO teardown slots and `dead` move.
             *final(self) == (Connection {
@@ -1308,6 +1310,7 @@ impl Connection {
             old(bud).n() >= B_PUMP,
             old(self).crx_i.td_nodes() > 0 || old(self).crx_h.td_nodes() > 0 || old(self).crx_1.td_nodes() > 0,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             Connection::ins_kept(*old(self), *final(self)),
             *final(self) == (Connection { crx_i: final(self).crx_i, crx_h: final(self).crx_h, crx_1: final(self).crx_1, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -1361,6 +1364,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= B_PUMP,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -1393,6 +1397,7 @@ impl Connection {
             old(self).ctx_i.td_nodes() > 0,
             old(bud).n() >= B_PUMP,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -1428,6 +1433,7 @@ impl Connection {
             old(self).ctx_h.td_nodes() > 0,
             old(bud).n() >= B_PUMP,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -1463,6 +1469,7 @@ impl Connection {
             old(self).ctx_h.td_nodes() == 0,
             old(bud).n() >= B_PUMP,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -1535,6 +1542,7 @@ impl Connection {
             !(old(self).dead matches Some(d) && d.len_spec() == 0),
             old(bud).n() >= B_PUMP,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -1893,6 +1901,7 @@ impl Connection {
             data@.len() <= old(self).tls_left_spec(),
             old(bud).n() >= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * CRYPTO_SEND_CAP,
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_crypto_write(old(self).view_spec(), final(self).view_spec()),
             conn_close_kept(old(self).view_spec(), final(self).view_spec()),
@@ -1924,6 +1933,7 @@ impl Connection {
             data@.len() <= old(self).tls_left_spec(),
             old(bud).n() >= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * CRYPTO_SEND_CAP,
             // The frame (G2): no other field moves.
             *final(self) == (Connection {
                 ctx_i: final(self).ctx_i,
@@ -1995,6 +2005,7 @@ impl Connection {
             old(self).live_i ==> old(self).ctx_i.reset_spec() is None && !old(self).ctx_i.fin_written_spec(),
             old(self).live_h ==> old(self).ctx_h.reset_spec() is None && !old(self).ctx_h.fin_written_spec(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * CRYPTO_SEND_CAP,
             // The frame (G2): no other field moves.
             *final(self) == (Connection {
                 ctx_i: final(self).ctx_i,

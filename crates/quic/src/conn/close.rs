@@ -96,6 +96,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
             final(self).wf(),
             final(self).rec_w() <= old(self).rec_w(),

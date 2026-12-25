@@ -98,6 +98,7 @@ impl Streams {
             old(self).wf(),
             old(bud).n() >= c_release(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>(),
             final(self).wf(),
             release_step(*old(self), *final(self), id),
             old(bud).n() - final(bud).n() <= c_release(),
