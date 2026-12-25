@@ -231,6 +231,9 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 89. **A machine that grows by what it is fed: `asked + old(self).bytes() <= old(asked) + final(self).bytes()`.** `bytes()` counts what the state has asked for so far. It chains through calls with no term for the
     input, and the bound on `bytes()` closes it once, at the API (`h3::qpack::section_dec`, `h3::req_stream`).
 90. **Reports stand in the block of the step** (`Budget::ask`). A struct literal's braces are a block: move the fields that allocate into `let`s before it (`accept_body`). One `ask` a step, or scripts/ask-sites.sh names it.
+    A fn that returns its cost and ticks nothing must not take the `Budget`, even to report bytes: ct-check calls each fn that takes it a cost
+    root and wants its steps ticked inside ("unpaid", at most three). Leave it quiet; the caller that ticks its cost reports its buffers. Each other
+    fn that newly takes the `Budget` needs a line in tools/ct-driver/expected-budget.txt: run ct-check once before the handover, not at the merge.
 91. **Find what costs before hiding.** `on_gated_one_b` was at 100% and up; seven sets of `hide` made it fail or run to 150% and more. Cutting the body at one point after another (`assume(false)` in a scratch copy, 8 s each, never committed) showed that the branch that closes was 60% of it; three lemma calls of that branch went into one lemma (`lemma_one_shut`): 105% to 73% (dev, seed 0; other seeds not measured).
 92. **`lemma_wf` for one bound brings every invariant.** When: a fn that only adds up costs runs out as soon as one more sum is stated. Its `q.lemma_wf()` was there for `mem_len() <= mem_qs()` and gave some
     fifteen invariants of the connection besides. Move: a lemma that ensures the one fact and calls `lemma_wf` in its own body (`shell::units_g::tail::lemma_qs_mem`): `tail_reply` 150% to 12%, `tail` 150% to
