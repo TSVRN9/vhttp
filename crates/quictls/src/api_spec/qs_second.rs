@@ -6,11 +6,13 @@ use vstd::prelude::*;
 use super::qs_acts::got_pkts;
 use super::qs_kp::*;
 use super::qs_tls::ran_ok;
+use super::qs_acts::*;
 use super::qs_drops::*;
 use super::qs_ensures::*;
 use super::qs_heard::*;
 use super::qs_held::*;
 use super::qs_keyed::keyed;
+use super::qs_tls::tls_fold;
 use super::qs_link::*;
 use super::qs_met::*;
 use super::qs_opens::*;
@@ -19,6 +21,7 @@ use super::qs_taken::*;
 use super::qs_view::*;
 use super::qs_where::*;
 use super::tls_broke::*;
+use crate::updates::kp_sum;
 use crate::why_known::*;
 use crate::glue::*;
 use crate::qsg::feds::*;
@@ -33,6 +36,7 @@ use quic::api_spec::pipe_step::*;
 use quic::api_spec::refusals::*;
 use quic::api_spec::walk_order::*;
 use quic::aead::SpecKeyPair;
+use quic::api_spec::p4d::SpecKeyPhase;
 use quic::cid::LOCAL_CID_LEN;
 use quic::datagram::{PathId, SpecPlain};
 use quic::h3s_event::AppEvent;
@@ -91,6 +95,19 @@ pub open spec fn second_told(old: SpecQuicServer, v: SpecQuicServer, new: SpecQu
     &&& v.tls.cfg == old.tls.cfg && v.tls.tp == old.tls.tp
     &&& ends_told(v)
     &&& other_dcid(v, d) || drops_told(v, new, d, path, now)
+}
+
+/// No 1-RTT packet was taken by the log.
+pub open spec fn no_app(log: Seq<crate::glue::TlsCall>) -> bool {
+    forall|i: int| 0 <= i < got_pkts(log).len() ==> !((#[trigger] got_pkts(log)[i]).kind is OneRtt)
+}
+
+/// What `v` of `second_told` had then: no 1-RTT packet, the key phase the keys came with, and it stays within the integrity limit (RFC 9001 §6.6).
+#[verifier::opaque]
+pub open spec fn second_had(old: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, now: u64) -> bool {
+    &&& no_app(v.log)
+    &&& v.kp is Some ==> kp_sum(v.kp).0 == kp_sum(old.kp).0 && (old.kp is Some || !installed(old.log, Level::OneRtt))
+    &&& !past_limit(v, d, now)
 }
 
 // ---- the pass --------------------------------------------------------------------------------------------------------
@@ -289,6 +306,7 @@ proof fn lemma_no_header(v: SpecQuicServer, d: Seq<u8>, now: u64)
     ensures
         opened_by(v, d, now).len() == 0,
         error_by(v, d, now) is None,
+        !rx_over(v.kp, v.failed_lh) ==> !past_limit(v, d, now),
 {
     assert(d.skip(0) =~= d);
     let c = v.h3s.conn;
@@ -477,10 +495,12 @@ pub proof fn lemma_second(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
         !old.h3s.conn.v_live(PacketKind::OneRtt),
         new.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_live(PacketKind::OneRtt),
         ends_told(old) && kept_of(old) && old.h3s.conn.rs is Some,
+        old.h3s.conn.v_phase_spec() is Open && opens_ready(old) && pkts_told(old) && !(old.tls.hs.phase is Failed),
         keyed(new),
         d.len() <= quic::aead::MAX_UDP_PAYLOAD,
     ensures
         second_told(old, v, new, d, path, now, r.tls),
+        second_had(old, v, d, now),
 {
     hide(receive_mid_kp);
     assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer|
@@ -499,7 +519,14 @@ pub proof fn lemma_second(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
     lemma_to_mid_ends(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_to_mid_fed(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_from_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_had(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    assert(s2.keys.len() == 3) by {
+        reveal(opens_ready);
+        reveal(rx_ready);
+    }
+    lemma_within_two(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     reveal(second_told);
+    reveal(second_had);
     s2
 }
 
@@ -521,6 +548,260 @@ proof fn lemma_mid_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
     }
     reveal(mid_sound);
     lemma_sound_ready(s2);
+}
+
+// ---- what it had then --------------------------------------------------------------------------------------------------
+
+/// Without 1-RTT keys to open with, a datagram moves no key phase.
+#[verifier::spinoff_prover]
+proof fn lemma_walk_same(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>, nn: SpecKeyPair, now: u64, pto: u64)
+    requires
+        keys.len() == 3 && keys[2] is None,
+    ensures
+        open_from_kp(d, off, keys, kp, f, largest, nn, now, pto).2 == kp,
+    decreases d.len() - off,
+{
+    hide(quic::protect::rfc_open);
+    if off < d.len() && !rx_over(kp, f) {
+        let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
+        assert(u.1 == kp);
+        if let Ok((p, n)) = u.0 {
+            if n != 0 && off + n <= d.len() {
+                lemma_walk_same(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+            }
+        }
+    }
+}
+
+/// Before the handshake is complete the log has no 1-RTT packet.
+#[verifier::spinoff_prover]
+proof fn lemma_none_yet(v: SpecQuicServer)
+    requires
+        opens_ready(v),
+        !(v.tls.hs.phase is Failed),
+        !v.h3s.conn.v_live(PacketKind::OneRtt),
+    ensures
+        no_app(v.log),
+{
+    hide(tls_fold);
+    let log = v.log;
+    assert(!done_at(v.tls.cfg, v.tls.tp, log)) by {
+        reveal(opens_ready);
+        reveal(rx_ready);
+        lemma_ran_done(v);
+    }
+    assert(acts_ok(v.tls.cfg, v.tls.tp, log)) by {
+        reveal(opens_ready);
+        reveal(rx_ready);
+        reveal(link_ok);
+    }
+    assert(tls_fold(v.tls.cfg, v.tls.tp, log).2 is None) by {
+        reveal(opens_ready);
+        reveal(rx_ready);
+        reveal(ran_ok);
+    }
+    assert forall|j: int| 0 <= j < got_pkts(log).len() implies !((#[trigger] got_pkts(log)[j]).kind is OneRtt) by {
+        let i = super::qs_sealed::lemma_got_at(log, j);
+        if got_pkts(log)[j].kind is OneRtt {
+            assert(was_got(log, PacketKind::OneRtt, got_pkts(log)[j].pn)) by {
+                reveal(was_got);
+                assert(got_is(log[i], PacketKind::OneRtt, got_pkts(log)[j].pn));
+            }
+            super::qs_fed::lemma_app_done(v.tls.cfg, v.tls.tp, log, got_pkts(log)[j].pn);
+        }
+    }
+}
+
+/// Nor does the pass over a datagram bring one.
+#[verifier::spinoff_prover]
+proof fn lemma_none_brought(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
+    requires
+        old.h3s.conn.v_phase_spec() is Open,
+        !old.h3s.conn.v_live(PacketKind::OneRtt),
+        no_app(old.log),
+        pkts_told(old),
+        rx_logged(old, s1, d),
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+    ensures
+        forall|i: int| 0 <= i < s1.h3s.conn.rx_log.len() ==> !((#[trigger] s1.h3s.conn.rx_log[i]).p.kind is OneRtt),
+        s1.kp == old.kp,
+{
+    let took = lemma_pass_drops(old, d, path, now, rand, s1);
+    let (c, ps) = (old.h3s.conn, opened_by(old, d, now));
+    let (offs, stop) = lemma_walked(old, d, now);
+    let ks = rx_keys(old.keys, opens_1rtt(c));
+    assert(forall|i: int| 0 <= i < ps.len() ==> !((#[trigger] ps[i]).kind is OneRtt)) by {
+        lemma_not_app(old, d, now, offs, stop);
+    }
+    lemma_marked_none(path, rx_time(c, now), c.out_log.len(), ps, took);
+    let (a, x) = (c.rx_log, marked_pkts(path, rx_time(c, now), c.out_log.len(), ps, took));
+    assert forall|i: int| 0 <= i < s1.h3s.conn.rx_log.len() implies !((#[trigger] s1.h3s.conn.rx_log[i]).p.kind is OneRtt) by {
+        reveal(pkts_told);
+        if i < a.len() {
+            assert(rx_pkts(c)[i] == a[i].p);
+        } else {
+            assert((a + x)[i] == x[i - a.len()]);
+        }
+    }
+    assert(s1.kp == old.kp) by {
+        reveal(quic::api_spec::p4d_pipe::h3s_step_receive_kp);
+        lemma_walk_same(d, 0, ks, old.kp, old.failed_lh, largest3(c), qs_nn(old), now, c.v_pto_spec());
+    }
+}
+
+proof fn lemma_not_app(v: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>, stop: nat)
+    requires
+        v.keys.len() == 3,
+        !v.h3s.conn.v_live(PacketKind::OneRtt),
+        walked(v, d, now, offs, stop),
+    ensures
+        forall|i: int| 0 <= i < opened_by(v, d, now).len() ==> !((#[trigger] opened_by(v, d, now)[i]).kind is OneRtt),
+{
+    hide(unprotected_at);
+    hide(keys_at);
+    reveal(walked);
+    reveal(walk_placed);
+    reveal(placed);
+    let ps = opened_by(v, d, now);
+    assert forall|i: int| 0 <= i < ps.len() implies !((#[trigger] ps[i]).kind is OneRtt) by {
+        assert(rx_keys(v.keys, opens_1rtt(v.h3s.conn))[quic::conn::space_idx(ps[i].kind)] is Some);
+    }
+}
+
+proof fn lemma_marked_none(path: PathId, t: u64, n: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        took.len() <= ps.len(),
+        forall|i: int| 0 <= i < ps.len() ==> !((#[trigger] ps[i]).kind is OneRtt),
+    ensures
+        forall|i: int| 0 <= i < marked_pkts(path, t, n, ps, took).len() ==> !((#[trigger] marked_pkts(path, t, n, ps, took)[i]).p.kind is OneRtt),
+    decreases took.len(),
+{
+    if took.len() > 0 {
+        lemma_marked_none(path, t, n, ps, took.drop_last());
+    }
+}
+
+/// What the first pass and TLS's step left, for the lemma below.
+#[verifier::spinoff_prover]
+proof fn lemma_first_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer,
+    s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        mids(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        rx_logged(old, s1, d),
+        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh),
+        s2.h3s.conn.rx_log == s1.h3s.conn.rx_log,
+        s1.kp is Some ==> s2.kp is None || s2.kp == s1.kp,
+        s1.kp is None && s2.kp is Some ==> kp_sum(s2.kp).0 == 0 && !installed(s1.log, Level::OneRtt),
+{
+    reveal(mids);
+}
+
+/// The connection when its 1-RTT keys were there.
+#[verifier::spinoff_prover]
+proof fn lemma_had(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer,
+    s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        mids(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        old.h3s.conn.v_phase_spec() is Open,
+        !old.h3s.conn.v_live(PacketKind::OneRtt),
+        opens_ready(old) && !(old.tls.hs.phase is Failed),
+        pkts_told(old),
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        sound_here(s2),
+    ensures
+        no_app(s2.log),
+        s2.kp is Some ==> kp_sum(s2.kp).0 == kp_sum(old.kp).0 && (old.kp is Some || !installed(old.log, Level::OneRtt)),
+{
+    lemma_first_pass(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_none_yet(old);
+    lemma_none_brought(old, d, path, now, r.conn, s1);
+    lemma_no_app_log(s2);
+    if s2.kp is Some && old.kp is None {
+        lemma_not_yet(old, s1, d);
+    }
+}
+
+proof fn lemma_no_app_log(v: SpecQuicServer)
+    requires
+        sound_here(v),
+        forall|i: int| 0 <= i < v.h3s.conn.rx_log.len() ==> !((#[trigger] v.h3s.conn.rx_log[i]).p.kind is OneRtt),
+    ensures
+        no_app(v.log),
+{
+    let (x, y) = (v.h3s.conn.rx_log, got_pkts(v.log));
+    assert(rx_pkts(v.h3s.conn) == y) by {
+        reveal(sound_here);
+    }
+    assert forall|i: int| 0 <= i < y.len() implies !((#[trigger] y[i]).kind is OneRtt) by {
+        assert(rx_pkts(v.h3s.conn)[i] == x[i].p);
+    }
+}
+
+proof fn lemma_not_yet(old: SpecQuicServer, s1: SpecQuicServer, d: Seq<u8>)
+    requires
+        rx_logged(old, s1, d),
+        !installed(s1.log, Level::OneRtt),
+    ensures
+        !installed(old.log, Level::OneRtt),
+{
+    assert(log_ext(old.log, s1.log)) by {
+        reveal(rx_logged);
+        reveal(rx_ext);
+    }
+    reveal(log_ext);
+    reveal(installed);
+    if installed(old.log, Level::OneRtt) {
+        let i = choose|i: int| #[trigger] installs(old.log, i, Level::OneRtt);
+        assert(installs(s1.log, i, Level::OneRtt));
+    }
+}
+
+/// Past the limit by the second pass, the connection would not be open.
+#[verifier::spinoff_prover]
+proof fn lemma_within_two(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer,
+    s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        mids(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        !old.h3s.conn.v_live(PacketKind::OneRtt) && s2.h3s.conn.v_live(PacketKind::OneRtt),
+        s2.h3s.conn.v_phase_spec() is Open,
+        s3c.h3s.conn.v_phase_spec() is Open,
+        new.h3s.conn.v_phase_spec() is Open,
+        kept_of(old),
+        keyed(new),
+        qs_keys_discarded(s2),
+        s2.keys.len() == 3,
+        !rx_over(s2.kp, s2.failed_lh),
+    ensures
+        !past_limit(s2, d, now),
+{
+    hide(rx_of_kp);
+    reveal(mids);
+    lemma_keys_left(s2, d, now);
+    if rfc_header(d, LOCAL_CID_LEN as nat) is None {
+        lemma_no_header(s2, d, now);
+        return;
+    }
+    assert(past_limit(s2, d, now) == rx_over(s2b.kp, s2b.failed_lh)) by {
+        reveal(quic::api_spec::p4d_pipe::h3s_step_refeed_kp);
+    }
+    lemma_worn_received(old, s1, d, path, now, r.conn);
+    lemma_fails_glue(s1, s2);
+    lemma_fails_refed(s2, s2b, d, path, now, r.refeed);
+    assert(kept_of(s2b)) by {
+        reveal(worn_on);
+        reveal(fails_on);
+    }
+    lemma_fails_glue(s2b, s3);
+    lemma_fails_glue(s3c, new);
+    assert(fails_on(s3, new)) by {
+        reveal(fails_on);
+        assert(s3c.kp == s3.kp && s3c.log == s3.log && s3c.failed_lh == s3.failed_lh);
+    }
+    if rx_over(s2b.kp, s2b.failed_lh) {
+        lemma_limit_ends(s2b, s3, s3c, new, now);
+    }
 }
 
 /// `sound_here`, for the reader of a datagram.

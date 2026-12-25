@@ -198,7 +198,7 @@ proof fn lemma_tail_quiet(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>, p
 
 /// The pipeline's pass: the datagram, then a reset tail, which processes no packet.
 #[verifier::spinoff_prover]
-proof fn lemma_pass_drops(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (took: Seq<bool>)
+pub proof fn lemma_pass_drops(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (took: Seq<bool>)
     requires
         o.h3s.conn.v_phase_spec() is Open,
         rx_logged(o, s1, d),
