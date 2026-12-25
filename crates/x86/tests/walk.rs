@@ -383,6 +383,7 @@ fn all_functions() {
                     let to = x86::ef_match::called_from(a, m)?.1;
                     dis(&bytes(&img, s.at, s.size), s.at).windows(2).find(|w| w[1].0 == to).map(|w| w[0].0)
                 }).filter(|p| own(p) && !stops.contains(p)).collect::<Vec<u64>>();
+                if std::env::var("SHOW").is_ok() { eprintln!("  LAST {:x} {:?} left {} of {} took {:?} {}", l.pc, matches!(l.sort, Sort::Fuel), lg.left, nodes[f], took, s.name); }
                 let bare = |f: usize| loops(&dis(&bytes(&img, s.at, s.size), s.at)).is_empty() && f < nodes.len();
                 if matches!(l.sort, Sort::Fuel) && lg.left == 0 && bare(f) && nodes[f] < MOST && took.as_millis() < 400 { nodes[f] *= 2; again.push(i); continue; }
                 let ps: Vec<u64> = match l.sort {

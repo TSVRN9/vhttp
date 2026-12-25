@@ -66,8 +66,27 @@ verus! {
 #[derive(Clone, Copy)]
 pub enum Sort { Fuel, Block, Panic, Lost, Back, End, Gives, Call }
 
-/// More frames of MIR than LLVM inlines into one function: MIR goes round where the machine calls.
-pub const DEEP: usize = 24;
+/// More frames of MIR than LLVM inlines into one function.
+pub const DEEP: usize = 48;
+
+/// How often a function is among them: from there on MIR goes round where the machine calls. What is refused here is only not looked at.
+pub const AGAIN: usize = 3;
+
+fn deep(st: &SSt) -> bool {
+    let n = st.frs.len();
+    if n > DEEP { return true; }
+    if n < AGAIN { return false; }
+    let i = st.frs[n - 1].inst;
+    let (mut k, mut c): (usize, usize) = (0, 0);
+    while k < n
+        invariant n == st.frs@.len(), k <= n, c <= k,
+        decreases n - k,
+    {
+        if st.frs[k].inst == i { c += 1; }
+        k += 1;
+    }
+    c >= AGAIN
+}
 
 #[derive(Clone, Copy)]
 pub struct Why { pub pc: u64, pub inst: usize, pub bb: usize, pub sort: Sort }
@@ -657,7 +676,7 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
 {
     let ghost a0 = *a;
     proof { lemma_ext_refl(*a); }
-    if fuel == 0 || lg.left == 0 || st.frs.len() > DEEP { keep_node(lg, a, &facts, &m, &st); say(lg, &m, &st, Sort::Fuel); return false; }
+    if fuel == 0 || lg.left == 0 || deep(&st) { keep_node(lg, a, &facts, &m, &st); say(lg, &m, &st, Sort::Fuel); return false; }
     lg.left = lg.left - 1;
     if m.pc == OUT {
         let r = if h.mach { out_x(z, f, bs, a, &facts, &m, &st, h, lg) } else { false };

@@ -5,6 +5,8 @@
 # The code is compiled as for the std build (the first flag): only the link differs. The last flag puts every body in the metadata,
 # where the dump of the executable's MIR reads it; no code changes. The one before keeps LLVM from giving a function the code of another
 # with an equal body, so each symbol is one MIR function's (docs/x86/mir.md §9); it adds 4% of text.
+# The two `noalias` flags keep rustc from telling LLVM that a `&mut` or a `Box` has no alias: the MIR semantics has no aliasing rule (docs/x86/mir.md §2),
+# so code that rests on one could not be shown to refine it. They add 1% of text.
 [unstable]
 build-std = ["core", "alloc"]
 
@@ -16,5 +18,5 @@ rustflags = [
     "-Crelocation-model=pie", "-Ctarget-feature=+crt-static", "-Cforce-unwind-tables=no",
     "-Clink-arg=-nostartfiles", "-Clink-arg=-nostdlib", "-Clink-arg=-static", "-Clink-arg=-no-pie", "-Clink-arg=-Wl,-z,noexecstack",
     "-Clink-arg=-Wl,-z,norelro", "-Clink-arg=-Wl,-T,crates/rt/static.ld", "-Clink-arg=-Wl,--orphan-handling=error",
-    "-Zmerge-functions=disabled", "-Zalways-encode-mir",
+    "-Zmerge-functions=disabled", "-Zmutable-noalias=no", "-Zbox-noalias=no", "-Zalways-encode-mir",
 ]

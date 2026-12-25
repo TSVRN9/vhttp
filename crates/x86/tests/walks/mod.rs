@@ -626,9 +626,11 @@ impl Tr<'_> {
         match self.a.ns[t] {
             Node::Bin(_, x, y) => { self.bytes(x, seen); self.bytes(y, seen); }
             Node::Low(_, x) => if self.near(t).is_none() { self.bytes(x, seen) },
-            Node::Var(_) | Node::Load(1, _) => {
+            Node::Var(_) | Node::Load(..) => {
                 if self.near(t).is_some() { return; }
-                let Some((x, 1)) = self.kept(t, log) else { return };
+                let size = if let Node::Load(n, _) = self.a.ns[t] { n } else { 1 };
+                let Some((x, n)) = self.kept(t, log) else { return };
+                if n != size { return; }
                 let r = intern(&mut self.b, Node::Var(V_CUT + self.nv));
                 self.nv += 1;
                 self.to.insert(x, r);

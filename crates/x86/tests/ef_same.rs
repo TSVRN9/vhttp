@@ -263,3 +263,22 @@ fn a_difference_from_the_larger() {
         }
     }
 }
+
+/// The last two values are ruled out one by one, and by one comparison of what was read.
+#[test]
+fn the_last_two_values() {
+    let mut t = T::new();
+    let (p, v) = (t.var(11), t.var(23));
+    let l = x86::tv_term::intern(&mut t.a, x86::tv_term::Node::Load(8, p));
+    let (m1, m2) = (t.c(u64::MAX), t.c(u64::MAX - 1));
+    for m in [m2, m1] { let c = t.b(Op::Eq, v, m); t.fact(c, 0); }
+    let x = t.b(Op::Lt, v, m2);
+    for x in [x, t.b(Op::Lt, l, m2)] {
+        let mut fs: Vec<Fact> = t.fs.iter().map(|f| Fact { t: f.t, v: f.v }).collect();
+        let e = x86::tv_term::intern(&mut t.a, x86::tv_term::Node::Bin(Op::Xor, l, v));
+        fs.push(Fact { t: e, v: 0 });
+        assert!(!x86::ef_iv::refute(&t.a, &fs, 400));
+        fs.push(Fact { t: x, v: 0 });
+        assert!(x86::ef_iv::refute(&t.a, &fs, 400));
+    }
+}

@@ -280,6 +280,13 @@ fn rv_vals<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>,
             thm_rval_vals(w, *bd, *rv, dt, a0.ns@, fs@, *st, a1, g1, vs@, a2, cs@, *a, f2@);
         }
     }
+    let ghost c0 = cs@;
+    let cs = crate::ef_trim::trim(a, &f2, cs);
+    proof {
+        assert forall|w: Side| w.m == *c.m && rd.sees(*c, w) implies #[trigger] rval_goes(w, *bd, *rv, dt, a0.ns@, fs@, *st, a.ns@, f2@, cs@) by {
+            crate::ef_trim::lemma_told_goes(w, *bd, *rv, dt, a0.ns@, fs@, *st, a.ns@, f2@, c0, cs@);
+        }
+    }
     Some((f2, cs))
 }
 

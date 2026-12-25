@@ -27,7 +27,9 @@ its bytes with the ones the proofs ran. The addresses come from the symbol table
 ## 1. The build
 
 - `.cargo/static.toml` adds `-nostartfiles -nostdlib -static -no-pie`, `panic = "abort"` and `-Zbuild-std=core,alloc` to the
-  shipped flags. The code is still compiled position-independent, as for the std build; only the link differs.
+  shipped flags. The code is still compiled position-independent, as for the std build.
+- It also adds `-Zmerge-functions=disabled` and `-Zmutable-noalias=no -Zbox-noalias=no`, which change the code: LLVM gives no function another's code, and is not told that
+  a `&mut` or a `Box` has no alias, which the MIR semantics does not say either (`mir.md` §2, §9). 4% and 1% of text.
 - `crates/rt/static.ld` is the whole linker script: one segment for constants, one for code, one for data, from 0x200000 up. A
   section it does not name is an error.
 - **The verified crates keep their source.** They name `std::..` paths that `core` and `alloc` also have. Feature `nostd` links

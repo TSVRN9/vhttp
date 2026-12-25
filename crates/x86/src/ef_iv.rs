@@ -245,8 +245,9 @@ fn down1(ls: &Vec<Ln>, s: &mut St, k: usize, Ghost(a): Ghost<Arena>, Ghost(fs): 
             }
             narrow(s, x, c, Ghost(ns), Ghost(fs), Ghost(ks));
             narrow(s, y, d, Ghost(ns), Ghost(fs), Ghost(ks));
-            if op_eq(op, Op::Eq) && r.lo >= 1 {
+            if (op_eq(op, Op::Eq) && r.lo >= 1) || (op_eq(op, Op::Xor) && r.hi == 0) {
                 proof {
+                    assert(forall|c: u64, d: u64| #[trigger] (c ^ d) == 0 ==> c == d) by (bit_vector);
                     assert forall|q: Rho| #[trigger] facts_ok(ns, q, fs) implies at(ns, ks, q, x as int) == at(ns, ks, q, y as int) by {
                         assert(holds(ns, ks, s0, q));
                         lemma_ln(a, ks, ls@, q, k as int);

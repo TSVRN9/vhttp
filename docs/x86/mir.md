@@ -54,6 +54,7 @@ A field of a packed struct whose alignment is above the struct's is `Unsup`: the
 misaligned would be false. An aggregate of a union type is `Unsup` too. The server uses neither.
 
 Not modelled: Rust's aliasing rules (Stacked or Tree Borrows). A program that breaks only those is given its plain meaning in memory.
+So the executable is built with `-Zmutable-noalias=no -Zbox-noalias=no` (`.cargo/static.toml`): LLVM is not told of them, and no code rests on them.
 `EEnv::strict` adds a simple form of them: reads through a shared reference of bytes written since, writes through one, `&mut`
 arguments that overlap or point to no live object, the following of a dangling pointer, a pointer into an enum's payload after the enum
 changed variant. It is a device of the agreement theorem, and `eff_run`'s claims are made without it. `thm_strict`: a run with it is

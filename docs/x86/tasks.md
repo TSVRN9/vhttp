@@ -159,23 +159,24 @@ contract. The list is that of `docs/x86/inventory.md` §6.
 
 ## Where the work stands (2026-12-25)
 
-240 of the 852 functions are walked, 164 with all that they call (`ALL=1 SECS=600` on `tests/walk.rs`; one run, all functions at once). The rest by what stops them, counted in stops, of which a function may have several:
+209 of the 878 functions are walked, 131 with all that they call (`ALL=1` on `tests/walk.rs`; one run, all functions at once, 5 minutes). Before `noalias` was switched off (below) it was 240 of 852, 164 with all that they call: other functions are inlined now, and what that cost is being regained. The rest by what stops them, counted in stops, of which a function may have several:
 
 | Class | Stops | What it takes |
 |---|---|---|
-| The two sides are at different calls, or one calls and the other does not (`T Call`) | 94 | drop glue that LLVM inlined or merged; recursion |
-| One side panics and the other does not, yet (`a panic`) | 103 | facts that rule the way out |
-| MIR waits at a read it cannot do (`Use(Copy`, `Use(Move`) | 79 | the next section |
-| The machine has no step that MIR's block helps with (`nothing`) | 101 | ways to refute; addresses chosen by a `cmov` |
-| MIR has returned and the machine has not (`T Return`) | 94 | `memcpy` of a length that varies; constants known but not used in addresses |
-| The two results differ | 95 | term rules; writes to the callee's result area |
-| An argument elsewhere: LLVM changed the convention of an internal function | 48 | entry cuts from what all callers pass, more of them |
-| Where both wait, the writes differ (`a pin`) | 42 | term rules |
-| An argument on the stack | 40 | the design in `calls.md` §4 |
-| No fuel, or joins that do not come to rest | 42 | recursion; facts that grow from round to round |
+| The two sides are at different calls, or one calls and the other does not (`T Call`) | 90 | drop glue that LLVM inlined or merged; recursion |
+| One side panics and the other does not, yet (`a panic`) | 101 | facts that rule the way out |
+| MIR waits at a read it cannot do (`Use(Copy`, `Use(Move`) | 97 | the next section |
+| The machine has no step that MIR's block helps with (`nothing`) | 91 | ways to refute; addresses chosen by a `cmov` |
+| MIR has returned and the machine has not (`T Return`) | 99 | `memcpy` of a length that varies; constants known but not used in addresses |
+| The two results differ | 88 | term rules; writes to the callee's result area |
+| An argument elsewhere: LLVM changed the convention of an internal function | 47 | entry cuts from what all callers pass, more of them |
+| Where both wait, the writes differ (`a pin`) | 43 | term rules |
+| An argument on the stack | 42 | the design in `calls.md` §4 |
+| No fuel, or joins that do not come to rest | 105 | recursion; facts that grow from round to round |
 
-**Aliasing.** `CapVec::push` stores an element and reads its own length back; the machine keeps the length in a register over the store, for rustc tells LLVM `noalias` of a `&mut` parameter. The MIR semantics has no aliasing rule
-(`mir.md`), so nothing shows that the element does not lie over the length, and the walk refuses: about 20 stops. To try: `-Zmutable-noalias=no -Zbox-noalias=no` in `.cargo/static.toml`, which trusts nothing.
+**Aliasing.** `CapVec::push` stores an element and reads its own length back; the machine kept the length in a register over the store, for rustc tells LLVM `noalias` of a `&mut` parameter. The MIR semantics
+has no aliasing rule (`mir.md` §2), so nothing showed that the element does not lie over the length: about 20 stops, now gone. `-Zmutable-noalias=no -Zbox-noalias=no` in `.cargo/static.toml` trust nothing
+and add 1% of text.
 
 Not run at this head: the crate as a whole since `ef_copy` (its last run: 5483 verified, 0 errors; modules touched since were verified one by one, seed 0), five seeds, `tests.sh` in full, `quick.sh`.
 The crate does not verify as a whole beside anything else on 16 GB.

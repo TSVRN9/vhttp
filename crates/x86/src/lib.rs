@@ -120,6 +120,7 @@ pub mod ef_place;
 pub mod ef_sight;
 pub mod ef_store;
 pub mod ef_told;
+pub mod ef_trim;
 pub mod ef_settle;
 pub mod ef_may;
 pub mod ef_means;

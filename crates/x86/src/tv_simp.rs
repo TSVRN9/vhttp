@@ -161,7 +161,7 @@ fn narrower(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
 pub open spec fn ones(k: u64) -> bool { k == 1 || k == 0xff || k == 0xffff || k == 0xffff_ffff }
 
 /// The facts keep `x` within the ones of `k`: `x` itself, or both parts of an `^` or `|`.
-fn within(a: &Arena, fs: &Vec<Fact>, x: usize, k: u64) -> (r: bool)
+pub fn within(a: &Arena, fs: &Vec<Fact>, x: usize, k: u64) -> (r: bool)
     requires a.wf(), a.has(x), facts_in(a.ns@, fs@), ones(k),
     ensures r ==> forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, x) <= k,
 {

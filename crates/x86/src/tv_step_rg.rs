@@ -693,6 +693,10 @@ pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS
         lemma_lmem_ext(a1, a2, rho0(), m.log@);
     }
     let t = log_read(a, gs, fs, &m.log, ad, n)?;
+    let ghost read = t;
+    // by the name it has: what is known of an address is known by that
+    proof { lemma_facts_ext(a2, *a, fs@); }
+    let t = crate::tv_was::told(a, fs, t);
     proof {
         lemma_ext_trans(a0, a1, a2);
         lemma_ext_trans(a0, a2, *a);
@@ -712,7 +716,9 @@ pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS
             lemma_off_read(a0.ns@, q, lay, s0, m.log@, s, v, n);
             lemma_lmem_ext(a0, a1, q, m.log@);
             assert(lmem(a2.ns@, q, m.log@) == lmem(a1.ns@, q, m.log@)) by { lemma_lmem_ext(a1, a2, q, m.log@); }
-            assert(le_bytes(lmem(a2.ns@, q, m.log@), v, n as nat) == val(a.ns@, q, t));
+            assert(le_bytes(lmem(a2.ns@, q, m.log@), v, n as nat) == val(a.ns@, q, read));
+            assert(facts_ok(a.ns@, q, fs@));
+            assert(val(a.ns@, q, t) == val(a.ns@, q, read));
             assert(val(a.ns@, q, ad) == v);
             assert(n as nat == width_bytes(w));
             assert(mapped(s, v, n as nat)) by { reveal(off_own); }

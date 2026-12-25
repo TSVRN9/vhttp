@@ -100,6 +100,27 @@ pub fn ordered(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<u64>)
     None
 }
 
+/// `i` loads the first bytes of what `x` loads, and if that is `y` they are all of it.
+fn shorter(a: &Arena, fs: &Vec<Fact>, i: usize, x: usize, y: usize) -> (r: bool)
+    requires a.wf(), a.has(i), a.has(x), a.has(y), facts_in(a.ns@, fs@),
+    ensures r ==> forall|q: Rho| facts_ok(a.ns@, q, fs@) && val(a.ns@, q, x) == val(a.ns@, q, y) ==> #[trigger] val(a.ns@, q, i) == val(a.ns@, q, y),
+{
+    let ((n, p), (m, o)) = match (a.ns[i], a.ns[x]) { (Node::Load(n, p), Node::Load(m, o)) => ((n, p), (m, o)), _ => return false };
+    if p != o || !(n == 1 || n == 2 || n == 4) || !(m == 2 || m == 4 || m == 8) || n >= m { return false; }
+    let k = if n == 1 { 0xff } else if n == 2 { 0xffff } else { 0xffff_ffffu64 };
+    let r = crate::tv_simp::within(a, fs, y, k);
+    proof {
+        assert(node_ok(a.ns@[i as int], i as int) && node_ok(a.ns@[x as int], x as int));
+        if r {
+            assert forall|q: Rho| facts_ok(a.ns@, q, fs@) && val(a.ns@, q, x) == val(a.ns@, q, y) implies #[trigger] val(a.ns@, q, i) == val(a.ns@, q, y) by {
+                lemma_low_load(q.mem, val(a.ns@, q, p), n, m);
+                assert(val(a.ns@, q, y) <= k);
+            }
+        }
+    }
+    r
+}
+
 /// The term that the facts say `i` is, or `i`: what a load is, and of two terms known to be equal, or neither less than the other, the older one.
 pub fn told(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
     requires a.wf(), a.has(i), facts_in(a.ns@, fs@),
@@ -117,6 +138,15 @@ pub fn told(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
             if let Node::Bin(Op::Xor, x, y) = a.ns[t] {
                 proof { assert(node_ok(a.ns@[t as int], t as int)); }
                 if x == i {
+                    proof {
+                        assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, y) == val(a.ns@, q, i) by {
+                            assert(val(a.ns@, q, fs@[k as int].t) == 0);
+                            lemma_xor_zero(val(a.ns@, q, x), val(a.ns@, q, y));
+                        }
+                    }
+                    return y;
+                }
+                if shorter(a, fs, i, x, y) {
                     proof {
                         assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, y) == val(a.ns@, q, i) by {
                             assert(val(a.ns@, q, fs@[k as int].t) == 0);
