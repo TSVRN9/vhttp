@@ -78,10 +78,13 @@ pub fn permit(a: &mut Arena, fs: Vec<Fact>, Ghost(st): Ghost<SSt>, d: &SPl, n: u
     let k = konst(a, n as u64);
     let ghost a1 = *a;
     let t = intern(a, Node::Can(w, x, k));
-    proof { lemma_ext_trans(a0, a1, *a); lemma_facts_ext(a0, *a, fs@); }
+    let ghost a2 = *a;
+    let l = intern(a, Node::Live(x, k));
+    proof { lemma_ext_trans(a1, a2, *a); lemma_ext_trans(a0, a1, *a); lemma_facts_ext(a0, *a, fs@); }
     let mut m = crate::tv_was::woken(a, &fs, x, n as u64);
     let ghost m0 = m@;
     m.push(Fact { t, v: 1 });
+    m.push(Fact { t: l, v: 1 });
     proof { assert forall|j: int| 0 <= j < m@.len() implies (#[trigger] m@[j]).t < a.ns@.len() by { if j < m0.len() { assert(m@[j] == m0[j]); } } }
     let ghost f0 = fs@;
     let r = crate::tv_was::with_facts(a, fs, &m);
@@ -93,7 +96,9 @@ pub fn permit(a: &mut Arena, fs: Vec<Fact>, Ghost(st): Ghost<SSt>, d: &SPl, n: u
                 crate::ef_store::lemma_st_facts(cx_of(b, v), ns, b.q, st, p.c);
                 lemma_may(b, v, virt(cx_of(b, v), ns, b.q, st.log@), pl.p, val(ns, b.q, x), n as u64, w);
                 lemma_ext_val(a1, *a, b.q, k);
+                lemma_ext_val(a2, *a, b.q, t);
                 assert(val(ns, b.q, t) == 1);
+                assert(val(ns, b.q, l) == 1);
                 assert(facts_ok(ns, b.q, m0));
                 assert(facts_ok(ns, b.q, m@)) by { assert forall|j: int| 0 <= j < m@.len() implies val(ns, b.q, (#[trigger] m@[j]).t) == m@[j].v by { if j < m0.len() { assert(m@[j] == m0[j]); } } }
             }

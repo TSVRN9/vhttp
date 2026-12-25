@@ -56,8 +56,65 @@ fn open_cmp(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: Option<usize>)
     best
 }
 
+/// The low bytes of two sums with the same constant: those of what it is added to.
+fn bared(a: &mut Arena, u: usize, w: usize) -> (r: Option<(usize, usize)>)
+    requires old(a).wf(), old(a).has(u), old(a).has(w),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some((x, y)) ==> final(a).has(x) && final(a).has(y) && forall|q: Rho| #[trigger] val(final(a).ns@, q, x) == val(final(a).ns@, q, y) ==> val(old(a).ns@, q, u) == val(old(a).ns@, q, w),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); assert(node_ok(a.ns@[u as int], u as int)); assert(node_ok(a.ns@[w as int], w as int)); }
+    let (n, x, y) = match (a.ns[u], a.ns[w]) { (Node::Low(n, x), Node::Low(k, y)) => if n == k && (n == 1 || n == 2 || n == 4) { (n, x, y) } else { return None }, _ => return None };
+    proof { assert(node_ok(a.ns@[x as int], x as int)); assert(node_ok(a.ns@[y as int], y as int)); }
+    let (p, q, c) = match (a.ns[x], a.ns[y]) { (Node::Bin(Op::Add, p, c), Node::Bin(Op::Add, q, d)) => if c == d { (p, q, c) } else { return None }, _ => return None };
+    let s = low(a, n, p);
+    let ghost a1 = *a;
+    let t = low(a, n, q);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|r: Rho| #[trigger] val(a.ns@, r, s) == val(a.ns@, r, t) implies val(a0.ns@, r, u) == val(a0.ns@, r, w) by {
+            lemma_ext_val(a1, *a, r, s);
+            lemma_ext_val(a0, a1, r, q);
+            let (vp, vq, vc) = (val(a0.ns@, r, p), val(a0.ns@, r, q), val(a0.ns@, r, c));
+            assert(vp as nat % bmod(n) == vq as nat % bmod(n));
+            crate::tv_lows::lemma_mod_arith(n, vp, vc, Op::Add);
+            crate::tv_lows::lemma_mod_arith(n, vq, vc, Op::Add);
+            assert(val(a0.ns@, r, x) == op_val(Op::Add, vp, vc));
+            assert(val(a0.ns@, r, y) == op_val(Op::Add, vq, vc));
+            assert(val(a0.ns@, r, u) == val(a0.ns@, r, x) as nat % bmod(n));
+            assert(val(a0.ns@, r, w) == val(a0.ns@, r, y) as nat % bmod(n));
+        }
+    }
+    Some((s, t))
+}
+
 /// That the two differ goes with no valuation that meets the facts: `1`, and an `h` below 2 that is not 0.
 fn no_other(a: &mut Arena, fs: &Vec<Fact>, u: usize, w: usize) -> (r: bool)
+    requires old(a).wf(), old(a).has(u), old(a).has(w), facts_in(old(a).ns@, fs@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r ==> same(old(a).ns@, fs@, u, w),
+{
+    let ghost a0 = *a;
+    let o = bared(a, u, w);
+    let ghost a1 = *a;
+    proof { lemma_facts_ext(a0, a1, fs@); lemma_ext(a0, a1); }
+    let (x, y) = match o { Some(o) => o, None => (u, w) };
+    let r = not_apart(a, fs, x, y);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        if r {
+            assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) implies val(a0.ns@, q, u) == val(a0.ns@, q, w) by {
+                assert(facts_ok(a1.ns@, q, fs@));
+                assert(val(a1.ns@, q, x) == val(a1.ns@, q, y));
+                lemma_ext_val(a0, a1, q, u);
+                lemma_ext_val(a0, a1, q, w);
+            }
+        }
+    }
+    r
+}
+
+fn not_apart(a: &mut Arena, fs: &Vec<Fact>, u: usize, w: usize) -> (r: bool)
     requires old(a).wf(), old(a).has(u), old(a).has(w), facts_in(old(a).ns@, fs@),
     ensures final(a).wf(), ext(*old(a), *final(a)), r ==> same(old(a).ns@, fs@, u, w),
 {

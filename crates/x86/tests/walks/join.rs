@@ -82,6 +82,17 @@ impl J<'_> {
         self.to.insert((o, n), r);
         r
     }
+    /// The term for the pair, unless it takes a new variable: one that only the memory has is not found by who arrives.
+    fn there(&mut self, o: usize, n: usize) -> Option<usize> {
+        let (k, l, to, plain) = (self.ps.len(), self.out.ns.len(), self.to.clone(), self.plain.clone());
+        let r = self.term(o, n);
+        if self.ps.len() == k { return Some(r); }
+        self.ps.truncate(k);
+        self.out.ns.truncate(l);
+        for i in &mut self.ids { i.truncate(V_CUT + k); }
+        (self.to, self.plain) = (to, plain);
+        None
+    }
     /// The term of side `s` over the variables of the join.
     fn over(&mut self, s: usize, t: usize) -> Option<usize> {
         if let Some(r) = self.to.iter().find(|(p, _)| [p.0, p.1][s] == t).map(|x| *x.1) { return Some(r); }
@@ -100,6 +111,17 @@ impl J<'_> {
     fn holds(&mut self, f: &Fact) -> bool {
         let byte = |a: &Arena, t: usize| matches!(a.ns[t], Node::Low(1, _));
         let deep = byte(&self.out, f.t) || matches!(self.out.ns[f.t], Node::Bin(Op::Eq, x, y) if byte(&self.out, x) && byte(&self.out, y));
+        let (mul, below) = match self.out.ns[f.t] { Node::Bin(Op::Mul, ..) => (f.v == 0, false), Node::Bin(Op::Lt, _, y) => (false, matches!(self.out.ns[y], Node::Const(_))), _ => (false, false) };
+        // what is said of a new block and the others is known as it stands or not at all, and a bound is a matter of ranges: a search for these costs more than all else
+        if mul && !deep {
+            return (0..2).all(|s| x86::ef_join::plainly(&self.out, f.t, &self.ids[s], &mut self.a[s], 40).is_some_and(|t| known(&self.a[s], self.f[s], t) == Some(0)) || self.back(s, f.t).is_some_and(|t| known(&self.a[s], self.f[s], t) == Some(0)));
+        }
+        if below && !deep {
+            return (0..2).all(|s| self.back(s, f.t).is_some_and(|t| known(&self.a[s], self.f[s], t) == Some(f.v) || match self.a[s].ns[t] {
+                Node::Bin(Op::Lt, x, y) => { let (r, c) = (x86::tv_term::range(&self.a[s], self.f[s], x), x86::tv_term::range(&self.a[s], self.f[s], y)); if f.v == 1 { r.1 < c.0 } else { r.0 >= c.1 } }
+                _ => false,
+            } || matches!(self.a[s].ns[t], Node::Bin(Op::Lt, x, _) if matches!(self.a[s].ns[x], Node::Low(1, _))) && x86::ef_same::is_val(&mut self.a[s], self.f[s], t, f.v)));
+        }
         (0..2).all(|s| self.back(s, f.t).is_some_and(|t| if deep { x86::ef_same::is_val(&mut self.a[s], self.f[s], t, f.v) } else { known(&self.a[s], self.f[s], t).or_else(|| x86::tv_case::decide(&mut self.a[s], self.f[s], t)) == Some(f.v) }))
     }
     fn facts(&mut self) -> Vec<Fact> {
@@ -107,10 +129,17 @@ impl J<'_> {
         for s in 0..2 { for f in self.f[s] { if let Some(t) = self.over(s, f.t) { v.push(Fact { t, v: f.v }); } } }
         for k in 0..self.ps.len() {
             let x = var(&mut self.out, V_CUT + k);
-            for c in [2, 0x100, 0x1_0000, 0x1_0000_0000] { let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 1 }); }
-            let t = bin_c(&mut self.out, Op::Eq, x, 0, 8);
-            v.push(Fact { t, v: 0 });
+            let sides = [self.ps[k].0, self.ps[k].1];
+            // what no range of the two shows is not worth the search
+            let top = (0..2).map(|s| x86::tv_term::range(&self.a[s], self.f[s], sides[s]).1).max().unwrap();
+            for c in [2, 0x100, 0x1_0000, 0x1_0000_0000] { if top >= c { continue; } let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 1 }); }
+            // of what is a variable on both sides the facts tell already
+            let made = (0..2).any(|s| !matches!(self.a[s].ns[sides[s]], Node::Var(_)));
+            if made { let t = bin_c(&mut self.out, Op::Eq, x, 0, 8); v.push(Fact { t, v: 0 }); }
             for c in [7, 3] { let t = bin_c(&mut self.out, Op::And, x, c, 8); v.push(Fact { t, v: 0 }); }
+            let l = low(&mut self.out, 1, x);
+            let t = bin_c(&mut self.out, Op::Eq, l, 0, 8);
+            if made && self.holds(&Fact { t, v: 0 }) { let t = bin_c(&mut self.out, Op::Lt, l, 1, 8); v.push(Fact { t, v: 0 }); }
             // the low bytes that both know
             for n in [4, 2, 1] {
                 if let Some(c) = lows(&mut self.a[0], self.f[0], n, self.ps[k].0) { if lows(&mut self.a[1], self.f[1], n, self.ps[k].1) == Some(c) { let t = low(&mut self.out, n, x); v.push(Fact { t, v: c }); } }
@@ -130,7 +159,7 @@ impl J<'_> {
                 // what is there, if both know it
                 let (Some(p), Some(q)) = (self.back(0, t), self.back(1, t)) else { continue };
                 let w = |s: usize, t: usize| c[s].iter().find(|e| e.t == t).and_then(|e| e.w.map(|w| (w, e.h)));
-                if let (Some((x, h)), Some((y, k))) = (w(0, p), w(1, q)) { if x.n == y.n { let u = self.term(x.t, y.t); if let Some(e) = v.iter_mut().find(|e| e.t == t) { e.w = Some(x86::ef_act::Old { n: x.n, t: u }); e.h = h.min(k); } } }
+                if let (Some((x, h)), Some((y, k))) = (w(0, p), w(1, q)) { if x.n == y.n { let Some(u) = self.there(x.t, y.t) else { continue }; if let Some(e) = v.iter_mut().find(|e| e.t == t) { e.w = Some(x86::ef_act::Old { n: x.n, t: u }); e.h = h.min(k); } } }
             }
         }
         v
@@ -241,7 +270,17 @@ pub fn sites(x: &Site, y: &Site) -> Result<Site, &'static str> {
 }
 
 /// Two cuts at one place, with a place of MIR on the terms of each.
-pub fn stops(x: &Stop, y: &Stop, d: Option<[&SPl; 2]>) -> Result<(Stop, Option<SPl>), &'static str> {
+pub fn stops(x: &Stop, y: &Stop, d: Option<[&SPl; 2]>) -> Result<(Stop, Option<SPl>), &'static str> { together(x, y, d).map(|(c, d, _)| (c, d)) }
+
+/// The same, and how many terms that were made of others are now variables of which nothing tells so.
+pub fn together(x: &Stop, y: &Stop, d: Option<[&SPl; 2]>) -> Result<(Stop, Option<SPl>, usize), &'static str> {
+    let t = std::time::Instant::now();
+    let r = one_of(x, y, d);
+    if t.elapsed().as_millis() >= 100 { eprintln!("slow join: {} ms at {:x} of {}, facts {} {}, terms {} {}", t.elapsed().as_millis(), x.m.pc, x.f, x.facts.len(), y.facts.len(), x.a.ns.len(), y.a.ns.len()); }
+    r
+}
+
+fn one_of(x: &Stop, y: &Stop, d: Option<[&SPl; 2]>) -> Result<(Stop, Option<SPl>, usize), &'static str> {
     if x.f != y.f { return Err("join: a function"); }
     let mut j = start([&x.a, &y.a], [&x.facts, &y.facts], [&x.m, &y.m], [&x.st, &y.st]);
     let m = j.ms(&x.m, &y.m)?;
@@ -251,9 +290,11 @@ pub fn stops(x: &Stop, y: &Stop, d: Option<[&SPl; 2]>) -> Result<(Stop, Option<S
     let cans = j.cans([&x.cans, &y.cans]);
     if std::env::var("MERGE").is_ok() { eprintln!("  PAIRS {:x} {}", m.pc, j.ps.iter().enumerate().map(|(k, (o, n))| format!("v{} = {} | {}", V_CUT + k, show(&j.a[0], *o, 6), show(&j.a[1], *n, 6))).collect::<Vec<_>>().join("; ")); }
     let c = Stop { f: x.f, facts, m, st, nv: j.ps.len(), cans, a: j.out };
-    for y in [x, y] { if let Some(e) = missed(&c, &y.a, &y.facts, &y.m, &y.st, &y.cans) { if std::env::var("SHOW").is_ok() { eprintln!("  MISSED {e} at {:x}", c.m.pc); } } }
+    if std::env::var("MERGE").is_ok() { for y in [x, y] { if let Some(e) = missed(&c, &y.a, &y.facts, &y.m, &y.st, &y.cans) { if std::env::var("SHOW").is_ok() { eprintln!("  MISSED {e} at {:x}", c.m.pc); } } } }
     if std::env::var("SHOW").is_ok() { eprintln!("  STOP {} {:x}: vars {} {} -> {}, facts {} {} -> {}, cans {} {} -> {}, slots {} {} -> {}", c.f, c.m.pc, x.nv, y.nv, c.nv, x.facts.len(), y.facts.len(), c.facts.len(), x.cans.len(), y.cans.len(), c.cans.len(), x.m.stk.len(), y.m.stk.len(), c.m.stk.len()); }
-    Ok((c, d))
+    let made = |a: &Arena, t: usize| !matches!(a.ns[t], Node::Var(_) | Node::Const(_));
+    let lost = j.ps.iter().filter(|(o, n)| made(&j.a[0], *o) && made(&j.a[1], *n) || matches!(j.a[0].ns[*o], Node::Low(..)) || matches!(j.a[1].ns[*n], Node::Low(..))).count();
+    Ok((c, d, lost))
 }
 
 /// Which part of the check that a state arrives at `c` refuses it.
@@ -275,7 +316,13 @@ pub fn missed(c: &Stop, a: &Arena, fs: &Vec<Fact>, m: &MS, st: &SSt, cans: &Vec<
         }
         return Some("MIR");
     }
-    if !facts_join(&c.a, &c.facts, &ids, Ghost::assume_new(), &mut a, &fs) { return Some("a fact"); }
+    if !facts_join(&c.a, &c.facts, &ids, Ghost::assume_new(), &mut a, &fs) {
+        if std::env::var("MERGE").is_ok() { for f in &c.facts { if !facts_join(&c.a, &vec![Fact { t: f.t, v: f.v }], &ids, Ghost::assume_new(), &mut a, &fs) {
+            let y = x86::ef_join::build(&c.a, f.t, &ids, &mut a, 40);
+            eprintln!("  FACT {} = {} is not: {}", show(&c.a, f.t, 7), f.v, y.map_or("nothing".into(), |y| show(&a, y, 9)));
+        } } }
+        return Some("a fact");
+    }
     if !x86::ef_cans::rds_join(&c.a, &c.cans, &ids, Ghost::assume_new(), &mut a, &fs, &m.log) { return Some("what may be read"); }
     None
 }

@@ -122,8 +122,8 @@ pub open spec fn kept_same(sa: Seq<Node>, r1: Rho, k: Slot, ns: Seq<Node>, q: Rh
     le_bytes(lmem(ns, q, log), wrap(q.vars[V_GPR + 7] + k.off), k.n as nat) == val(sa, r1, k.t)
 }
 
-/// A still function calls only such, and so does a site that says what is in memory.
-pub open spec fn still_calls(u: Fun, u2: Fun, s: Site, m: MS) -> bool { (u.still ==> m.log@.len() == 0) && (has_old(s.cans@) || u.still ==> u2.still) && !has_held(s.cans@) }
+/// A still function calls only such, and so does a site that says what is in memory; the same of those that give no block back, and a site that says what is held.
+pub open spec fn still_calls(u: Fun, u2: Fun, s: Site, m: MS) -> bool { (u.still ==> m.log@.len() == 0) && (has_old(s.cans@) || u.still ==> u2.still) && (has_held(s.cans@) || u.keeps ==> u2.keeps) }
 
 /// The part of the check that is about numbers.
 pub open spec fn sizes(t: Tab, c: Stop, x: Ent, m: MS, st: SSt) -> bool {
@@ -1172,6 +1172,11 @@ proof fn lemma_act_olds(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, s
     let (a, s) = (act_of(x, ns, st, b, v), t.sites[x.t as int]);
     let (e, q, lb) = (s.cans@[i], now(ns, b.q, m.log@), lv_of(t, a, b.kn, b.l0.heap, p.s.mem));
     assert(crate::ef_cans::rd_ok(s.a.ns@, vars_at(ns, b.q, x.ids@), e, q));
+    if e.h > 0 {
+        let at = tv(t, a, e.t);
+        crate::ef_olds::lemma_lv_ours(t, we, s.f as nat, b);
+        assert forall|y: u64| at <= y < at + e.h implies #[trigger] lb.contains(y) by { assert(q.lv.contains(y)); assert(ours(b.kn, b.l0.heap, p.s.mem, y)); }
+    }
     if let Some(o) = e.w {
         let at = tv(t, a, e.t);
         let q2 = Rho { mem: p.s.mem, lv: lb, ..b.q };
@@ -1208,8 +1213,8 @@ proof fn lemma_starts_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>
     lemma_reach_up(b, v);
     thm_chain(t, acts, me(f, b), hs, b, stk, v, p.c.stk, p.s.mem);
     if t.funs[f as int].still { crate::ef_olds::lemma_idle(t, we, w, f, ns, facts, m, st, b, v, p); }
-    crate::ef_olds::thm_olds(t, we, acts, me(f, b), hs, b, stk, p.s.mem);
     lemma_mem_next(t, we, w, f, ns, facts, m, st, b, v, p, p.s);
+    crate::ef_olds::thm_olds(t, we, acts, me(f, b), hs, b, stk, p.s.mem);
     lemma_olds_in(t, we, c, x, ns, m, st, b, v, p, acts);
     lemma_deep_next(t, we, f, b, v);
     lemma_kept_now(t, we, c, x, ns, m, st, b, v, p);

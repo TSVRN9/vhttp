@@ -68,7 +68,22 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
         let k = x86::ef_match::past(&h.a, h.m.g[4], x86::tv_sym::V_RSP).ok_or("a pin: the stack pointer")?;
         Ok(cut_of(h, u, 0u64.wrapping_sub(k), None, None, true).0)
     };
-    for h in &same { for (k, c) in on { if way(&h.st) == way(&c.st) { return Ok((Some(*k), join::stops(c, &make(h)?, None)?.0)); } } }
+    // one with the cut that is there, unless that forgets what a term of each is made of, and there are not too many yet
+    let mut apart = None;
+    for h in &same {
+        let of: Vec<_> = on.iter().filter(|(_, c)| way(&h.st) == way(&c.st)).collect();
+        if of.is_empty() { continue; }
+        let y = make(h)?;
+        let mut best: Option<(usize, usize, x86::ef_cut::Stop)> = None;
+        let mut bad = None;
+        for (k, c) in &of { match join::together(c, &y, None) { Ok((c, _, n)) => if best.as_ref().is_none_or(|b| n < b.0) { best = Some((n, *k, c)); }, Err(e) => bad = Some(e) } }
+        match best {
+            Some((n, k, c)) if n == 0 || of.len() >= WAYS => return Ok((Some(k), c)),
+            Some(_) => { apart.get_or_insert(y); },
+            None => return Err(bad.unwrap()),
+        }
+    }
+    if let Some(y) = apart { return Ok((None, y)); }
     let h = same.iter().find(|h| { let f = h.st.frs.last().unwrap(); m.insts[f.inst].body.as_ref().is_some_and(|b| rounds(b).contains(&f.bb)) }).or(same.last()).ok_or("a pin: the writes differ")?;
     Ok((None, make(h)?))
 }
@@ -235,7 +250,10 @@ fn all_functions() {
             let hs: Vec<_> = lg.hits.drain(..).collect();
             if hs.is_empty() { vec![(i, None, lg, took)] } else { hs.into_iter().map(|h| (i, Some(h), log(), took)).collect() }
         });
+        let (mut t2, mut prev) = (std::time::Instant::now(), None);
         for (i, mut hit, mut lg, took) in bads {
+            if t2.elapsed().as_secs() >= 1 { eprintln!("slow step: {:?} for {prev:?}", t2.elapsed()); }
+            (t2, prev) = (std::time::Instant::now(), Some((ss[at[match i { At::Cut(i) => t.t.cuts[i].f, At::Ret(k) => t.t.sites[k].f }]].name.clone(), hit.as_ref().map(|h: &x86::ef_walk::Hit| (format!("{:x}", h.m.pc), h.leaf.is_some())))));
             let f = match i { At::Cut(i) => t.t.cuts[i].f, At::Ret(k) => t.t.sites[k].f };
             if lost[f] { continue; }
             let s = &ss[at[f]];
@@ -248,11 +266,11 @@ fn all_functions() {
                         let mine: Vec<usize> = (0..t.t.leafs.len()).filter(|&k| { let y = &t.t.leafs[k]; y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st) && !merged.iter().any(|(j, _, _)| *j == k) }).collect();
                         if mine.is_empty() { again.push(i); continue }
                         // with the one that has most in common with it
-                        let with = |k: usize| { let y = &t.t.leafs[k]; (k, if matches!(l.r, Rou::Exit | Rou::Sys { .. }) || l.r != y.r { Err("too many calls of a leaf") } else { join::stops(&y.c0, &l.c0, Some([&y.y.d1, &l.y.d1])).map(|(c, d)| (c, d.unwrap())) }) };
+                        let with = |k: usize| { let y = &t.t.leafs[k]; (k, if matches!(l.r, Rou::Exit | Rou::Sys { .. }) || l.r != y.r { Err("too many calls of a leaf") } else { join::together(&y.c0, &l.c0, Some([&y.y.d1, &l.y.d1])).map(|(c, d, n)| (c, d.unwrap(), n)) }) };
                         let rs: Vec<_> = std::thread::scope(|w| { let hs: Vec<_> = mine.iter().map(|&k| { let with = &with; w.spawn(move || with(k)) }).collect(); hs.into_iter().map(|h| h.join().unwrap()).collect() });
-                        let (k, r) = rs.into_iter().min_by_key(|(_, r)| r.as_ref().map_or((1, 0, 0), |(c, _)| (0, c.nv, usize::MAX - c.facts.len()))).unwrap();
+                        let (k, r) = rs.into_iter().min_by_key(|(_, r)| r.as_ref().map_or((1, 0, 0, 0), |(c, _, n)| (0, *n, c.nv, usize::MAX - c.facts.len()))).unwrap();
                         let y = &t.t.leafs[k];
-                        let r = r.and_then(|(c0, d)| after_leaf(l.r, l.k, l.y.c1.m.pc == x86::ef_seg::OUT, c0, d, Some(t.t.cuts[y.to].st.frs.last().unwrap().bb)));
+                        let r = r.and_then(|(c0, d, _)| after_leaf(l.r, l.k, l.y.c1.m.pc == x86::ef_seg::OUT, c0, d, Some(t.t.cuts[y.to].st.frs.last().unwrap().bb)));
                         match r {
                             Ok((n, c)) if [&n.c0, &n.y.c1, &c].iter().all(|c| x86::ef_table::stop_x(&t.t.funs, c)) => {
                                 if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) {
@@ -347,7 +365,7 @@ fn all_functions() {
                 let on: Vec<(usize, &x86::ef_cut::Stop)> = (n..t.t.cuts.len()).filter(|k| t.t.cuts[*k].f == f && t.t.cuts[*k].m.pc == pc && !t.t.leafs.iter().any(|l| l.to == *k)).map(|k| (k, &t.t.cuts[k])).collect();
                 match pin(&m, &t.t.funs[f], &v, &on) {
                     Ok((_, c)) if !x86::ef_table::stop_x(&t.t.funs, &c) => { lost[f] = true; why.entry("a pin that is no cut".into()).or_default().push(format!("{pc:x} {}", s.name)); continue }
-                    Ok(x) => { if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { node(&x.1.a, &x.1.facts, &x.1.st, &x.1.m); for e in &x.1.cans { eprintln!("  can [{}]{} {}", term(&x.1.a, e.t), e.n, e.w.map_or(String::new(), |o| format!("is {} {}", o.n, term(&x.1.a, o.t)))); } }
+                    Ok(x) => { if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { node(&x.1.a, &x.1.facts, &x.1.st, &x.1.m); for e in &x.1.cans { eprintln!("  can [{}]{} h{} {}", term(&x.1.a, e.t), e.n, e.h, e.w.map_or(String::new(), |o| format!("is {} {}", o.n, term(&x.1.a, o.t)))); } }
                         if std::env::var("SHOW").is_ok() { eprintln!("  PIN {pc:x} {:?} {} {}", way(&x.1.st).last().unwrap(), x.0.is_some(), s.name); } pinned.push(x); again.push(i); continue }
                     Err(e) => if on.is_empty() { lost[f] = true; if std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d)) { for h in &v { eprintln!("==== pin {:?}", way(&h.st)); node(&h.a, &h.facts, &h.st, &h.m); } } why.entry(e.into()).or_default().push(format!("{pc:x} {}", s.name)); continue }
                 }
@@ -471,7 +489,7 @@ fn all_functions() {
             again.sort();
         }
         todo = again;
-        if todo.is_empty() || t0.elapsed().as_secs() > 95 { break; }
+        if todo.is_empty() || t0.elapsed().as_secs() > std::env::var("SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(95) { break; }
     }
     for &i in &todo { lost[match i { At::Cut(i) => cuts[i].f, At::Ret(k) => sites[k].f }] = true; }
     // accepted: with all that they call

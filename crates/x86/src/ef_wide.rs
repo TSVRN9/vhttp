@@ -94,10 +94,29 @@ proof fn lemma_mask(y: u64, g: u64)
     if g == 4 { assert(y & 3 == 0 ==> y % 4 == 0) by (bit_vector); } else { assert(y & 7 == 0 ==> y % 8 == 0) by (bit_vector); }
 }
 
-proof fn lemma_sum(x: u64, y: u64)
+pub proof fn lemma_sum(x: u64, y: u64)
     ensures wrap(x + y) == add(x, y),
 {
     assert(add(x, y) == ((x as u128 + y as u128) % 0x1_0000_0000_0000_0000) as u64) by (bit_vector);
+}
+
+pub proof fn lemma_diff(x: u64, y: u64)
+    ensures wrap(x - y) == sub(x, y),
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    assert(sub(x, y) == ((x as u128 + 0x1_0000_0000_0000_0000 - y as u128) % 0x1_0000_0000_0000_0000) as u64) by (bit_vector);
+    vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(x - y, m);
+}
+
+/// What the machine's subtraction gives.
+pub proof fn lemma_wrap_sub(x: u64, y: u64)
+    ensures wrap(x - y) == if x >= y { x - y } else { x - y + 0x1_0000_0000_0000_0000 },
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    if x >= y { vstd::arithmetic::div_mod::lemma_small_mod((x - y) as nat, m as nat); } else {
+        vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(x - y, m);
+        vstd::arithmetic::div_mod::lemma_small_mod((x - y + m) as nat, m as nat);
+    }
 }
 
 /// The block about `y + c`, where `y` is a multiple of `g`.

@@ -171,7 +171,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
     x86::tv_rom::roms(img, &code, s.at, &mut gs);
     let ret = travel(c, b.locals[0].ty).ok_or("result")?;
     let z = x_szal(c, b.locals[0].ty).ok_or("result")?.0;
-    let mut u = Fun { inst, g: Gl { code, sym: s.at, stk, up: 0, gs, stops: vec![] }, hs: vec![], need: stk, rec: 0, area: None, sees: false, never: false, still: false, res: vec![] };
+    let mut u = Fun { inst, g: Gl { code, sym: s.at, stk, up: 0, gs, stops: vec![] }, hs: vec![], need: stk, rec: 0, area: None, sees: false, never: false, still: false, keeps: false, res: vec![] };
     let mut r = 0;
     match ret {
         Some(rs) => { let v: Vec<(Bit, Rl)> = rs.iter().enumerate().flat_map(|(k, bs)| bs.iter().map(move |b| (*b, Rl::Reg { d: k == 1, s: b.s }))).collect(); u.res = parts(z, &v); }
@@ -353,9 +353,10 @@ fn stays(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
     let mut a = Arena { ns: h.a.ns.clone() };
     for f in &h.facts {
         if f.v != 0 { continue; }
-        let Node::Bin(Op::Mul, v, d) = h.a.ns[f.t] else { continue };
-        let (Node::Live(at, _), Node::Bin(Op::Xor, l, x)) = (h.a.ns[v], h.a.ns[d]) else { continue };
-        let Node::Load(n, _) = h.a.ns[l] else { continue };
+        // of what is held it is known outright
+        let d = match h.a.ns[f.t] { Node::Bin(Op::Mul, v, d) if matches!(h.a.ns[v], Node::Live(..)) => d, _ => f.t };
+        let Node::Bin(Op::Xor, l, x) = h.a.ns[d] else { continue };
+        let Node::Load(n, at) = h.a.ns[l] else { continue };
         let Some(p) = t.near(at) else { continue };
         if cans.iter().any(|e| e.t == p && e.w.is_some_and(|w| w.n >= n)) { continue; }
         let Some(x) = t.near(x) else { continue };
@@ -395,7 +396,16 @@ pub fn stills(img: &Image, ss: &[Sym], us: &mut [Fun], at: &[usize], calls: &[Ve
             Instr::Call { t: Target::Ind(_) } | Instr::Jmp { t: Target::Ind(_) } => ts[k].iter().all(|t| quiet(t) || (s.at..s.at + s.size).contains(t) || !ss.iter().any(|x| x.at == *t) && !rts.iter().any(|r| r.1 == *t)),
             _ => true,
         });
+        // and which give no block back
+        let mine = |t: &u64| ds.contains(t) || at.iter().any(|&k| ss[k].at == *t) || rts.iter().any(|r| r.1 == *t && matches!(r.0, Rou::Alloc { .. } | Rou::Zeroed { .. } | Rou::Exit));
+        us[k].keeps = dis(&bytes(img, s.at, s.size), s.at).iter().all(|(_, i)| match i {
+            Instr::Syscall => false,
+            Instr::Call { t: Target::Direct(t) } | Instr::Jmp { t: Target::Direct(t) } | Instr::Jcc { t, .. } => (s.at <= *t && *t < s.at + s.size) || mine(t),
+            Instr::Call { t: Target::Ind(_) } | Instr::Jmp { t: Target::Ind(_) } => ts[k].iter().all(|t| mine(t) || (s.at..s.at + s.size).contains(t) || !ss.iter().any(|x| x.at == *t) && !rts.iter().any(|r| r.1 == *t)),
+            _ => true,
+        });
     }
+    while let Some(k) = (0..us.len()).find(|&k| us[k].keeps && calls[k].iter().any(|&j| !us[j].keeps)) { us[k].keeps = false; }
     settle(us, calls);
 }
 
@@ -461,7 +471,7 @@ pub fn needs(us: &mut [Fun], to: &[Vec<usize>]) {
 
 /// Terms of one arena in another without memory: what reads memory, or is a variable of the piece, becomes a new variable. `part`: what the facts make of a term, for the terms to be
 /// named (0 bytes) and the low bytes of those; terms of one value get one variable.
-struct Tr<'a> { a: &'a Arena, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)> }
+struct Tr<'a> { a: &'a Arena, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, plus: BTreeMap<usize, (u8, usize, u64)>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)> }
 
 /// The low `n` bytes of `x`, if the facts fix them: of a choice by a condition, that both cases are the one constant, too.
 pub fn lows(a: &mut Arena, fs: &Vec<Fact>, n: u8, x: usize) -> Option<u64> {
@@ -517,7 +527,20 @@ impl Tr<'_> {
                 if x86::ef_same::same_val(&mut a2, fs, l, w, 2) { let c = x86::tv_mx::simp(&mut a2, fs, w, 16); part.insert(c, (k, t)); }
             }
         }
-        Tr { a, a2, fs, part, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0, wide }
+        // and a sum of these with a constant, which MIR has already where the machine adds later
+        let mut plus = BTreeMap::new();
+        for &w in ts {
+            let Node::Low(k, s) = a.ns[w] else { continue };
+            let Node::Bin(Op::Add, y, c) = a.ns[s] else { continue };
+            let Node::Const(c) = a.ns[c] else { continue };
+            let y = x86::tv_term::low(&mut a2, k, y);
+            let cy = x86::tv_mx::simp(&mut a2, fs, y, 16);
+            for &(t, _) in tops.iter().filter(|x| x.0 != w && !matches!(a.ns[x.0], Node::Const(_)) && !matches!(a.ns[x.0], Node::Low(_, s) if matches!(a.ns[s], Node::Bin(Op::Add, ..)))) {
+                let l = x86::tv_term::low(&mut a2, k, t);
+                if l == y || x86::tv_mx::simp(&mut a2, fs, l, 16) == cy || choice(a, t) && x86::ef_same::same_val(&mut a2, fs, l, y, 2) { plus.insert(w, (k, t, c)); break; }
+            }
+        }
+        Tr { a, a2, fs, part, plus, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0, wide }
     }
     /// From the terms that are there already.
     fn old(&mut self, t: usize) -> Option<usize> {
@@ -540,6 +563,17 @@ impl Tr<'_> {
         if matches!(self.a2.ns[c], Node::Const(_)) { return None; }
         self.part.get(&c).copied().filter(|x| x.1 != t)
     }
+    /// A fact's term, with what is known to be in memory in place of what reads it.
+    fn told(&mut self, t: usize) -> Option<usize> {
+        if let Some(r) = self.old(t) { return Some(r); }
+        let n = match self.a.ns[t] {
+            Node::Load(..) => return self.near(t),
+            Node::Bin(o, x, y) => { let x = self.told(x)?; Node::Bin(o, x, self.told(y)?) }
+            Node::Low(n, x) => { if let Some(r) = self.near(t) { return Some(r); } let x = self.told(x)?; return Some(x86::tv_term::low(&mut self.b, n, x)); }
+            _ => return None,
+        };
+        Some(intern(&mut self.b, n))
+    }
     /// The term without a new variable.
     fn near(&mut self, t: usize) -> Option<usize> {
         if let Some(r) = self.old(t) { return Some(r); }
@@ -555,6 +589,14 @@ impl Tr<'_> {
         // `p + k` stays one, for what else is known of `p`
         if let Node::Bin(Op::Add, x, y) = self.a.ns[t] { if let Node::Const(_) = self.a.ns[y] { let x = self.term(x); let y = self.term(y); return intern(&mut self.b, Node::Bin(Op::Add, x, y)); } }
         if let Some((k, w)) = self.like(t) { let x = self.term(w); let r = if k == 0 { x } else { intern(&mut self.b, Node::Low(k, x)) }; self.to.insert(t, r); return r; }
+        if let Some(&(k, x, c)) = self.plus.get(&t) {
+            let x = self.term(x);
+            let c = konst(&mut self.b, c);
+            let r = intern(&mut self.b, Node::Bin(Op::Add, x, c));
+            let r = intern(&mut self.b, Node::Low(k, r));
+            self.to.insert(t, r);
+            return r;
+        }
         let r = intern(&mut self.b, Node::Var(V_CUT + self.nv));
         self.nv += 1;
         self.to.insert(t, r);
@@ -646,7 +688,12 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     } }).collect() }).collect();
     let dest = dest.as_ref().map(|d| pl(&mut t, d));
     let area = if u2.area.is_some() { t.term(m.g[7]) } else { zero };
-    let mut facts: Vec<Fact> = h.facts.iter().filter_map(|f| Some(Fact { t: t.old(f.t)?, v: f.v })).collect();
+    let mut facts: Vec<Fact> = vec![];
+    for f in &h.facts {
+        // what is in memory itself is said otherwise
+        let Some(x) = t.old(f.t).or_else(|| if matches!(h.a.ns[f.t], Node::Bin(Op::Lt | Op::Eq | Op::Slt, ..)) { t.told(f.t) } else { None }) else { continue };
+        if !matches!(t.b.ns[x], Node::Const(_)) && !facts.iter().any(|g| (g.t, g.v) == (x, f.v)) { facts.push(Fact { t: x, v: f.v }); }
+    }
     small(h, &mut t, &mut facts);
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: vec![], x: vec![], hs: m.hs.clone() };
     let mark = (n, obs.len());
@@ -654,7 +701,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     if u2.still { olds(h, &mut t, &mut cans); }
     if u2.still { stays(h, &mut t, &mut cans); }
     // the callee may give any block back
-    for e in &mut cans { e.h = 0; }
+    if !u2.keeps { for e in &mut cans { e.h = 0; } }
     Some(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark }, nv: t.nv, area, dest, next, kept, cans })
 }
 
@@ -718,7 +765,12 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
         let o = konst(&mut t.b, s.off);
         Wr { at: if s.off == 0 { rdi } else { intern(&mut t.b, Node::Bin(Op::Add, rdi, o)) }, n: s.n, t: t.term(s.t) }
     }).collect();
-    let mut facts: Vec<Fact> = h.facts.iter().filter_map(|f| Some(Fact { t: t.old(f.t)?, v: f.v })).collect();
+    let mut facts: Vec<Fact> = vec![];
+    for f in &h.facts {
+        // what is in memory itself is said otherwise
+        let Some(x) = t.old(f.t).or_else(|| if matches!(h.a.ns[f.t], Node::Bin(Op::Lt | Op::Eq | Op::Slt, ..)) { t.told(f.t) } else { None }) else { continue };
+        if !matches!(t.b.ns[x], Node::Const(_)) && !facts.iter().any(|g| (g.t, g.v) == (x, f.v)) { facts.push(Fact { t: x, v: f.v }); }
+    }
     small(h, &mut t, &mut facts);
     let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
     let mut cans = cans(h, &mut t);
@@ -751,6 +803,10 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
         _ => return Err("another routine than MIR's"),
     };
     let (c0, d1) = cut_of(h, u, k, (!tail).then_some(pc), Some(&c.d), !matches!(r, Rou::Sys { .. }));
+    if std::env::var("CANS").is_ok_and(|d| u64::from_str_radix(&d, 16).is_ok_and(|d| d == pc)) {
+        eprintln!("CANS {pc:x} {}", c0.cans.iter().map(|e| format!("[{}]{} h{} {}", show(&c0.a, e.t, 5), e.n, e.h, e.w.map_or(String::new(), |o| format!("is {} {}", o.n, show(&c0.a, o.t, 5))))).collect::<Vec<_>>().join("; "));
+        eprintln!("FROM {pc:x} log {}; facts {}", h.m.log.iter().map(|w| format!("{}@{} = {}", w.n, show(&h.a, w.at, 5), show(&h.a, w.t, 5))).collect::<Vec<_>>().join("; "), h.facts.iter().map(|f| format!("{} = {}", show(&h.a, f.t, 6), f.v)).filter(|f| !f.contains('?') && !f.contains("= 1; can")).collect::<Vec<_>>().join("; "));
+    }
     after_leaf(r, k, tail, c0, d1.unwrap(), c.k)
 }
 

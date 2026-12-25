@@ -15,6 +15,8 @@ use crate::tv_sym::*;
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
 use crate::state::wrap;
+#[cfg(verus_keep_ghost)]
+use crate::tv_mt::lemma_ext_refl;
 use vstd::prelude::*;
 
 verus! {
@@ -104,6 +106,54 @@ pub fn build(cs: &Arena, i: usize, ids: &Vec<usize>, a: &mut Arena, fuel: u8) ->
     }
 }
 
+/// The same, with nothing made simpler: a fact stated so is found again among the node's own (`ef_apart`).
+pub fn plainly(cs: &Arena, i: usize, ids: &Vec<usize>, a: &mut Arena, fuel: u8) -> (r: Option<usize>)
+    requires old(a).wf(), ids_in(old(a).ns@, ids@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(y) ==> final(a).has(y) && sub_is(cs.ns@, i, ids@, old(a).ns@, final(a).ns@, y),
+    decreases fuel,
+{
+    if fuel == 0 || i >= cs.ns.len() { return None; }
+    let ghost a0 = *a;
+    match cs.ns[i] {
+        Node::Var(k) => if k < ids.len() { proof { assert(ids@[k as int] < a.ns@.len()); } Some(ids[k]) } else { None },
+        Node::Const(c) => Some(konst(a, c)),
+        Node::Bin(op, x, y) => {
+            if x >= i || y >= i { return None; }
+            let u = match plainly(cs, x, ids, a, fuel - 1) { Some(u) => u, None => return None };
+            let ghost a1 = *a;
+            proof { lemma_ids_ext(a0, a1, ids@); }
+            let v = match plainly(cs, y, ids, a, fuel - 1) { Some(v) => v, None => { proof { lemma_ext_trans(a0, a1, *a); } return None; } };
+            let ghost a2 = *a;
+            proof { lemma_ext_trans(a0, a1, a2); }
+            let r = intern(a, Node::Bin(op, u, v));
+            proof {
+                lemma_ext_trans(a0, a2, *a);
+                assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == val(cs.ns@, sq(a0.ns@, q, ids@), i) by {
+                    lemma_ext_val(a1, a2, q, u);
+                    lemma_ext_val(a2, *a, q, u);
+                    lemma_ext_val(a2, *a, q, v);
+                    assert(valn(a1.ns@, q, ids@) == valn(a0.ns@, q, ids@));
+                    assert(val(a1.ns@, q, u) == val(cs.ns@, sq(a0.ns@, q, ids@), x));
+                    assert(val(a2.ns@, q, v) == val(cs.ns@, sq(a0.ns@, q, ids@), y));
+                }
+            }
+            Some(r)
+        },
+        Node::Low(n, x) => {
+            if x >= i { return None; }
+            let u = match plainly(cs, x, ids, a, fuel - 1) { Some(u) => u, None => return None };
+            let ghost a1 = *a;
+            let r = low(a, n, u);
+            proof {
+                lemma_ext_trans(a0, a1, *a);
+                assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == val(cs.ns@, sq(a0.ns@, q, ids@), i) by { assert(val(a1.ns@, q, u) == val(cs.ns@, sq(a0.ns@, q, ids@), x)); }
+            }
+            Some(r)
+        },
+        Node::Can(_, _, _) | Node::Live(_, _) | Node::Load(_, _) => None,
+    }
+}
+
 pub fn term_same(cs: &Arena, i: usize, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, fs: &Vec<Fact>, x: usize) -> (r: bool)
     requires jn_ok(*cs, ids@, a0, *old(a), fs@), a0.has(x),
     ensures jn_ok(*cs, ids@, a0, *final(a), fs@), r ==> term_is(cs.ns@, i, ids@, a0.ns@, fs@, x),
@@ -140,14 +190,27 @@ pub fn facts_join(cs: &Arena, gs: &Vec<Fact>, ids: &Vec<usize>, Ghost(a0): Ghost
     {
         let ghost a1 = *a;
         proof { lemma_ids_ext(a0, a1, ids@); }
-        let y = match build(cs, gs[k].t, ids, a, IDEPTH) { Some(y) => y, None => { proof { lemma_ext_trans(a0, a1, *a); } return false; } };
-        proof { lemma_ext_trans(a0, a1, *a); crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
-        if !crate::ef_same::is_val(a, fs, y, gs[k].v) { return false; }
+        let ghost mut a3 = a1;
+        proof { lemma_ext_refl(a1); }
+        // as it stands
+        let mut y0: Option<usize> = None;
+        if gs[k].t < cs.ns.len() && gs[k].v == 0 && matches!(cs.ns[gs[k].t], Node::Bin(Op::Mul, _, _)) {
+            y0 = plainly(cs, gs[k].t, ids, a, IDEPTH);
+            proof { a3 = *a; lemma_ext_trans(a0, a1, a3); crate::tv_cut::lemma_facts_ext(a0, a3, fs@); lemma_ids_ext(a0, a3, ids@); }
+            if let Some(y) = y0 { if known(a, fs, y) != Some(0) { y0 = None; } }
+        }
+        let y = match y0 { Some(y) => y, None => {
+            let y = match build(cs, gs[k].t, ids, a, IDEPTH) { Some(y) => y, None => { proof { lemma_ext_trans(a0, a3, *a); } return false; } };
+            proof { lemma_ext_trans(a0, a3, *a); crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
+            if !crate::ef_same::is_val(a, fs, y, gs[k].v) { return false; }
+            y
+        } };
         proof {
             assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) implies val(cs.ns@, sq(a0.ns@, q, ids@), gs@[k as int].t) == gs@[k as int].v by {
                 assert(facts_ok(a.ns@, q, fs@));
                 assert(valn(a1.ns@, q, ids@) == valn(a0.ns@, q, ids@));
-                assert(val(a.ns@, q, y) == val(cs.ns@, sq(a1.ns@, q, ids@), gs@[k as int].t));
+                assert(valn(a3.ns@, q, ids@) == valn(a0.ns@, q, ids@));
+                assert(val(a.ns@, q, y) == val(cs.ns@, sq(a0.ns@, q, ids@), gs@[k as int].t));
             }
         }
         k += 1;

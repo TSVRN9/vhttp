@@ -8,8 +8,6 @@ use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
 use crate::abi_pass::byte_of;
 use crate::ef_act::*;
-#[cfg(verus_keep_ghost)]
-use crate::ef_act::has_held;
 use crate::ef_cut::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_frame::*;
@@ -1285,8 +1283,6 @@ proof fn lemma_cans_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y:
     reveal(crate::ef_cans::rds_off);
     assert forall|i: int| 0 <= i < y.r.cans@.len() implies crate::ef_cans::rd_ok(y.r.a.ns@, b2.q, #[trigger] y.r.cans@[i], b2.q) by {
         let e = c.cans@[i];
-        assert(!has_held(c.cans@)) by { reveal(act_ok); assert(act_ok(t, a)); }
-        assert(e.h == 0);
         let z = tv(t, a, e.t);
         assert(mapped(s.mem, z, e.n));
         assert forall|x: u64| z <= x < z + e.n implies #[trigger] b2.q.may.contains((x, false)) by {
@@ -1295,10 +1291,8 @@ proof fn lemma_cans_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y:
             assert(crate::ef_cans::rd_off(t, we, a, i, x));
             assert(crate::ef_seg::free(b2, x) || in_hole(fun(t, a).hs@, b2.lay, x));
         }
-        if let Some(o) = e.w {
-            assert(old_waits(t, a, e, lv_of(t, a, b.kn, v1.l.heap, s.mem), s.mem)) by { reveal(olds_wait); assert(acts[acts.len() - 1] == a); let _ = site(t, acts[acts.len() - 1]).cans@[i]; }
-            assert(b2.q.lv =~= lv_of(t, a, b.kn, v1.l.heap, s.mem));
-        }
+        assert(old_waits(t, a, e, lv_of(t, a, b.kn, v1.l.heap, s.mem), s.mem)) by { reveal(olds_wait); assert(acts[acts.len() - 1] == a); let _ = site(t, acts[acts.len() - 1]).cans@[i]; }
+        assert(b2.q.lv =~= lv_of(t, a, b.kn, v1.l.heap, s.mem));
     }
 }
 

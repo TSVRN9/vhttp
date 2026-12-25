@@ -87,6 +87,27 @@ pub open spec fn idle(b: Bk, mm: Map<u64, u8>) -> bool {
     &&& forall|x: u64| #[trigger] higher(b, x) ==> mm[x] == b.s0.mem[x]
 }
 
+/// **What a piece leaves that gives no block back**: what is none of the allocator's stays so.
+#[verifier::opaque]
+pub open spec fn stock(b: Bk, mm: Map<u64, u8>) -> bool {
+    forall|x: u64| #[trigger] ours(b.kn, b.l0.heap, b.s0.mem, x) && b.s0.mem.dom().contains(x) && !(b.floor <= x < b.lay.rsp) ==> ours(b.kn, b.l0.heap, mm, x)
+}
+
+/// Above a site whose callee gives no block back nothing does.
+proof fn lemma_keeps(t: Tab, acts: Seq<Act>, u: Up, i: int)
+    requires chain(t, acts, u), 0 <= i < acts.len(), t.funs[site(t, acts[i]).to as int].keeps,
+    ensures t.funs[u.f as int].keeps,
+    decreases acts.len() - i,
+{
+    assert(act_ok(t, acts[i]) && link(t, acts[i], above(t, acts, u, i))) by { reveal(chain); assert(act_ok(t, acts[i])); }
+    assert(site(t, acts[i]).to == above(t, acts, u, i).f) by { reveal(link); }
+    if i + 1 < acts.len() {
+        assert(act_ok(t, acts[i + 1])) by { reveal(chain); }
+        assert(t.funs[site(t, acts[i + 1]).to as int].keeps) by { reveal(act_ok); }
+        lemma_keeps(t, acts, u, i + 1);
+    }
+}
+
 /// Above a site whose callee is still everything is.
 proof fn lemma_still(t: Tab, acts: Seq<Act>, u: Up, i: int)
     requires chain(t, acts, u), 0 <= i < acts.len(), t.funs[site(t, acts[i]).to as int].still,
@@ -121,15 +142,46 @@ proof fn lemma_byte(t: Tab, we: We, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk,
     if in_hole(hh, a.lay, y) || a.given.contains(y) { assert(higher(b, y)); } else { assert(ours(b.kn, b.l0.heap, mm, y)); }
 }
 
-/// **A piece leaves what the sites say of the memory**, if it is still or none says anything.
+/// A byte that a site says is held is so after the piece.
+proof fn lemma_held_byte(t: Tab, we: We, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Seq<EFr>, mm: Map<u64, u8>, i: int, j: int, y: u64)
+    requires
+        starts(t, acts, u, hs, b, stk), all_stood(t, we, acts), b.floor == we.floor, stock(b, mm), 0 <= i < acts.len(), 0 <= j < site(t, acts[i]).cans@.len(), rd_has(t, acts[i], j, y),
+        lv_of(t, acts[i], b.kn, b.l0.heap, b.s0.mem).contains(y),
+    ensures lv_of(t, acts[i], b.kn, b.l0.heap, mm).contains(y),
+{
+    let (a, hh) = (acts[i], fun(t, acts[i]).hs@);
+    lemma_zones(t, acts, u, i);
+    assert(stood(t, we, acts, i));
+    assert(rd_off(t, we, a, j, y)) by { reveal(crate::ef_cans::rds_off); }
+    assert(off_at(we, hh, a.lay, y));
+    assert(a.lay.rsp + 8 <= b.z.rsp0 + 8);
+    assert(b.s0.mem.dom().contains(y)) by { reveal(waits); reveal(act_mem); assert(act_mem(t, acts[i], b.s0.mem)); assert(mapped(b.s0.mem, tv(t, a, site(t, a).cans@[j].t), site(t, a).cans@[j].n)); }
+    reveal(stock);
+    if !in_hole(hh, a.lay, y) && !a.given.contains(y) { assert(ours(b.kn, b.l0.heap, b.s0.mem, y)); }
+}
+
+/// **A piece leaves what the sites say of the memory**, if it is still or none says anything, and what they hold, if it gives no block back or none holds anything.
 pub proof fn thm_olds(t: Tab, we: We, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Seq<EFr>, mm: Map<u64, u8>)
     requires starts(t, acts, u, hs, b, stk), all_stood(t, we, acts), b.floor == we.floor, t.funs[u.f as int].still ==> idle(b, mm),
+        t.funs[u.f as int].keeps && !ours_same(b.kn, b.l0.heap, b.s0.mem, mm) ==> stock(b, mm),
     ensures olds_wait(t, acts, b.kn, b.l0.heap, mm),
 {
     reveal(olds_wait);
     assert forall|i: int, j: int| 0 <= i < acts.len() && 0 <= j < site(t, acts[i]).cans@.len() implies old_waits(t, acts[i], #[trigger] site(t, #[trigger] acts[i]).cans@[j], lv_of(t, acts[i], b.kn, b.l0.heap, mm), mm) by {
         let (a, e) = (acts[i], site(t, acts[i]).cans@[j]);
         assert(old_waits(t, a, e, lv_of(t, a, b.kn, b.l0.heap, b.s0.mem), b.s0.mem));
+        if e.h > 0 {
+            assert(act_ok(t, a)) by { reveal(chain); }
+            assert(t.funs[site(t, a).to as int].keeps) by { reveal(act_ok); assert(has_held(site(t, a).cans@)); }
+            lemma_keeps(t, acts, u, i);
+            if ours_same(b.kn, b.l0.heap, b.s0.mem, mm) { reveal(stock); }
+            let at = tv(t, a, e.t);
+            assert forall|y: u64| at <= y < at + e.h implies #[trigger] lv_of(t, a, b.kn, b.l0.heap, mm).contains(y) by {
+                assert(lv_of(t, a, b.kn, b.l0.heap, b.s0.mem).contains(y));
+                assert(rd_has(t, a, j, y));
+                lemma_held_byte(t, we, acts, u, hs, b, stk, mm, i, j, y);
+            }
+        }
         if let Some(o) = e.w {
             assert(act_ok(t, a)) by { reveal(chain); }
             assert(t.funs[site(t, a).to as int].still) by { reveal(act_ok); assert(has_old(site(t, a).cans@)); }

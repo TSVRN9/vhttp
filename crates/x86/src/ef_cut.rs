@@ -778,6 +778,7 @@ pub proof fn thm_arrive(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     lemma_ended(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
     if t.funs[f as int].still { crate::ef_olds::lemma_idle(t, we, w, f, ns, facts, m, st, b, v, p); }
     assert(b.floor == we.floor) by { reveal(begun); }
+    lemma_mem_next(t, we, w, f, ns, facts, m, st, b, v, p, p.s);
     crate::ef_olds::thm_olds(t, we, acts, me(f, b), hs, b, stk, p.s.mem);
     lemma_same_up(t, acts, me(f, b), me(f, b2), b.kn, v.mem, v.l, s1, p.s.mem);
     assert(starts(t, acts, me(f, b2), hs, b2, s1));

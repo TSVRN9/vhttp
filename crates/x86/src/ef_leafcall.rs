@@ -255,10 +255,10 @@ pub open spec fn v_back(x: Way, v: Vw, l1: crate::eff_abi::Lie, p1: Pt) -> Vw { 
 
 pub open spec fn b_back(t: Tab, x: Way, ns: Seq<Node>, b: Bk, v: Vw, pm: Pt, l1: crate::eff_abi::Lie, p1: Pt) -> Bk { b_left(t, x.c0, b_at(t, x.c0, ns, x.ids, b, v, pm), v_next(v, x.ps), l1, p1) }
 
-/// A leaf from which the caller must find the memory as it was is one that does no more than give a block back.
+/// A leaf from which the caller must find the memory as it was is one that does no more than give a block back; one from which it must find what it holds, a new block.
 pub open spec fn soft_ok(t: Tab, x: Way, l: Leaf) -> bool {
-    let (still, es) = (t.funs[x.c0.f as int].still, x.c1.cans@);
-    l is Exit || (still ==> l is Dealloc) && if l is Dealloc { !has_held(es) } else if l is Alloc || l is AllocZ { backed(es) } else { !has_old(es) && !has_held(es) }
+    let (u, es) = (t.funs[x.c0.f as int], x.c1.cans@);
+    l is Exit || (u.still ==> l is Dealloc) && (u.keeps ==> l is Alloc || l is AllocZ) && if l is Dealloc { !has_held(es) } else if l is Alloc || l is AllocZ { backed(es) } else { !has_old(es) && !has_held(es) }
 }
 
 /// The pair at the cut after the return, with the place of the result.

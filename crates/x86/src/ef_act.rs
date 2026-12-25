@@ -52,7 +52,7 @@ pub struct Rp { pub n: usize, pub k: Rk, pub at: Rl }
 /// stack below its return address, those of the calls it makes counted; those that it makes of itself take `rec` bytes each instead, and there are never more than `LEVELS` activations of it. `area`: it writes its result to that many bytes at the address in `rdi`, and if `sees`, it has objects
 /// there that others may see before it returns. `never`: it does not return. `res`: the bytes of
 /// its result from the first on. `still`: it writes to its own frame alone, frees blocks and makes none, and so do all that it calls.
-pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, pub rec: u64, pub area: Option<u64>, pub sees: bool, pub never: bool, pub still: bool, pub res: Vec<Rp> }
+pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, pub rec: u64, pub area: Option<u64>, pub sees: bool, pub never: bool, pub still: bool, pub keeps: bool, pub res: Vec<Rp> }
 
 /// A call in the code of `funs[f]`, to `funs[to]`, and what is known of the caller until it returns, over an arena of its own whose variables past the entry's are `nv` in number:
 /// `m` is the machine's state after the return (of the registers only those are known that a callee preserves), `st` MIR's, with the caller at the block of the call. The result
@@ -188,7 +188,7 @@ pub open spec fn act_ok(t: Tab, a: Act) -> bool {
     &&& forall|i: int| 0 <= i < a.ob.len() ==> a.from <= #[trigger] a.ob[i] < a.len
     &&& forall|x: u64| #[trigger] lent(t, a, x) ==> !(a.lay.rsp <= x < a.lay.rsp + 8)
     &&& a.from <= a.len && c.st.frs@.len() > 0 && c.st.frs@[0].inst == f.inst && has_left(f, t.funs[c.to as int], c.to == c.f, 0)
-    &&& (has_old(c.cans@) || f.still ==> t.funs[c.to as int].still) && !has_held(c.cans@)
+    &&& (has_old(c.cans@) || f.still ==> t.funs[c.to as int].still) && (has_held(c.cans@) || f.keeps ==> t.funs[c.to as int].keeps)
     &&& forall|j: int| 0 <= j < f.hs@.len() ==> sp_of(t, a) + (#[trigger] f.hs@[j]).off <= a.lay.rsp
 }
 
@@ -290,7 +290,9 @@ pub open spec fn old_at(lv: ISet<u64>, mem: Map<u64, u8>, at: u64, n: u8, x: u64
 /// `Rho::lv` of the caller's next piece when the callee returns to `a`.
 pub open spec fn lv_of(t: Tab, a: Act, kn: Known, heap: bool, mm: Map<u64, u8>) -> ISet<u64> { ISet::new(|x: u64| ours(kn, heap, mm, x) || a.given.contains(x) || in_hole(fun(t, a).hs@, a.lay, x)) }
 
-pub open spec fn old_waits(t: Tab, a: Act, e: Rd, lv: ISet<u64>, mm: Map<u64, u8>) -> bool { e.w matches Some(o) ==> n_ok(o.n) && o.n <= e.n && old_at(lv, mm, tv(t, a, e.t), o.n, tv(t, a, o.t)) }
+pub open spec fn old_waits(t: Tab, a: Act, e: Rd, lv: ISet<u64>, mm: Map<u64, u8>) -> bool {
+    e.h <= e.n && lv_at(lv, tv(t, a, e.t), e.h) && (e.w matches Some(o) ==> n_ok(o.n) && o.n <= e.n && old_at(lv, mm, tv(t, a, e.t), o.n, tv(t, a, o.t)))
+}
 
 /// What the sites say is in the places that may be read is there.
 #[verifier::opaque]

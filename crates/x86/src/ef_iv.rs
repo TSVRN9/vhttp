@@ -3,7 +3,7 @@
 //! the comparisons that are left: a value that leads to an empty interval is not the one.
 use crate::iv::*;
 #[cfg(verus_keep_ghost)]
-use crate::state::le_bytes;
+use crate::state::{le_bytes, wrap};
 use crate::tv_term::*;
 use vstd::prelude::*;
 
@@ -310,6 +310,110 @@ proof fn lemma_part(m: Map<u64, u8>, a: u64, n: u8, k: u8)
     vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse((u + b * x) as int, b as int, x as int, u as int);
 }
 
+/// The low `n` bytes of a sum by those of another with the same first part.
+proof fn lemma_shift(v: u64, c: u64, d: u64, n: u8)
+    requires n == 1 || n == 2 || n == 4,
+    ensures ({
+        let m = bmod(n);
+        wrap(v + c) as nat % m == (wrap(v + d) as nat % m + wrap(c - d) as nat % m) % m
+    }),
+{
+    crate::ef_wide::lemma_sum(v, c);
+    crate::ef_wide::lemma_sum(v, d);
+    crate::ef_wide::lemma_diff(c, d);
+    let (x, y, z) = (add(v, c), add(v, d), sub(c, d));
+    assert(x % 0x100 == ((y % 0x100) + (z % 0x100)) % 0x100 && x % 0x1_0000 == ((y % 0x1_0000) + (z % 0x1_0000)) % 0x1_0000 && x % 0x1_0000_0000 == ((y % 0x1_0000_0000) + (z % 0x1_0000_0000)) % 0x1_0000_0000) by (bit_vector)
+        requires x == add(v, c), y == add(v, d), z == sub(c, d);
+}
+
+/// So with the numbers that `lows1` has.
+proof fn lemma_lows(b: u64, c: u64, d: u64, n: u8, m: u64, e: u64, vk: u64, vj: u64)
+    requires n == 1 || n == 2 || n == 4, m == bmod(n), e == sub(c, d) % m, vk == (wrap(b + c) as nat % bmod(n)) as u64, vj == (wrap(b + d) as nat % bmod(n)) as u64,
+    ensures vk < m, vk == ((vj as nat + e as nat) % (m as nat)) as u64,
+{
+    lemma_shift(b, c, d, n);
+    crate::ef_wide::lemma_diff(c, d);
+}
+
+/// `(v + d) % m` for the `v` of an interval below `m`.
+fn turned(i: Iv, d: u64, m: u64) -> (r: Iv)
+    requires d < m <= 0x1_0000_0000,
+    ensures forall|v: u64| isin(i, v) && v < m ==> isin(r, #[trigger] ((v as nat + d as nat) % (m as nat)) as u64),
+{
+    let hi = if i.hi < m { i.hi } else { m - 1 };
+    let r = if i.lo > hi { top() } else if hi + d < m { Iv { lo: i.lo + d, hi: hi + d } } else if i.lo + d >= m { Iv { lo: i.lo + d - m, hi: hi + d - m } } else { Iv { lo: 0, hi: m - 1 } };
+    proof {
+        assert forall|v: u64| isin(i, v) && v < m implies isin(r, #[trigger] ((v as nat + d as nat) % (m as nat)) as u64) by {
+            let t = v as nat + d as nat;
+            if t < m { vstd::arithmetic::div_mod::lemma_small_mod(t, m as nat); } else {
+                vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(t - m, m as int);
+                vstd::arithmetic::div_mod::lemma_small_mod((t - m) as nat, m as nat);
+            }
+        }
+    }
+    r
+}
+
+/// The `x`th as the sum of another and a constant.
+fn as_sum(ls: &Vec<Ln>, x: usize, Ghost(a): Ghost<Arena>, Ghost(ks): Ghost<Seq<usize>>) -> (r: (usize, u64))
+    requires listed(a, ks, ls@), x < ks.len(),
+    ensures r.0 < ks.len(), forall|q: Rho| #[trigger] at(a.ns@, ks, q, x as int) == wrap(at(a.ns@, ks, q, r.0 as int) + r.1),
+{
+    if let Ln::Bin(Op::Add, y, z) = ls[x] {
+        proof { assert(like(a.ns@, ks, ls@[x as int], x as int)); }
+        if let Ln::Is(c) = ls[z] {
+            proof {
+                assert(like(a.ns@, ks, ls@[z as int], z as int));
+                assert forall|q: Rho| #[trigger] at(a.ns@, ks, q, x as int) == wrap(at(a.ns@, ks, q, y as int) + c) by { lemma_ln(a, ks, ls@, q, x as int); lemma_ln(a, ks, ls@, q, z as int); }
+            }
+            return (y, c);
+        }
+    }
+    proof { assert forall|q: Rho| #[trigger] at(a.ns@, ks, q, x as int) == wrap(at(a.ns@, ks, q, x as int) + 0u64) by { crate::tv_step_rg::lemma_wrap_id(at(a.ns@, ks, q, x as int)); } }
+    (x, 0)
+}
+
+fn minus(c: u64, d: u64) -> (r: u64)
+    ensures r == sub(c, d),
+{
+    let r = c.wrapping_sub(d);
+    proof { crate::ef_wide::lemma_diff(c, d); crate::ef_wide::lemma_wrap_sub(c, d); }
+    r
+}
+
+/// The low bytes `k` of a sum and those, `j`, of another that differs by a constant.
+fn lows1(ls: &Vec<Ln>, s: &mut St, k: usize, j: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>)
+    requires listed(a, ks, ls@), so(a.ns@, fs, ks, *old(s)), k < ks.len(), j < ks.len(),
+    ensures so(a.ns@, fs, ks, *final(s)),
+{
+    let ghost ns = a.ns@;
+    let ghost s0 = *s;
+    proof { assert(like(ns, ks, ls@[k as int], k as int) && like(ns, ks, ls@[j as int], j as int)); }
+    let (n, x, y) = match (ls[k], ls[j]) { (Ln::Low(n, x), Ln::Low(w, y)) => if n == w && (n == 1 || n == 2 || n == 4) { (n, x, y) } else { return }, _ => return };
+    let ((u, c), (v, d)) = (as_sum(ls, x, Ghost(a), Ghost(ks)), as_sum(ls, y, Ghost(a), Ghost(ks)));
+    if s.al[u] != s.al[v] { return; }
+    let m = mask_of(n) + 1;
+    let (e, g) = (minus(c, d) % m, minus(d, c) % m);
+    let (r, i) = (turned(s.iv[j], e, m), turned(s.iv[k], g, m));
+    proof {
+        assert(m == bmod(n));
+        assert forall|q: Rho| #[trigger] facts_ok(ns, q, fs) implies isin(r, at(ns, ks, q, k as int)) && isin(i, at(ns, ks, q, j as int)) by {
+            assert(holds(ns, ks, s0, q));
+            lemma_ln(a, ks, ls@, q, k as int);
+            lemma_ln(a, ks, ls@, q, j as int);
+            assert(at(ns, ks, q, s0.al@[u as int] as int) == at(ns, ks, q, u as int) && at(ns, ks, q, s0.al@[v as int] as int) == at(ns, ks, q, v as int));
+            let b = at(ns, ks, q, u as int);
+            assert(at(ns, ks, q, x as int) == wrap(b + c) && at(ns, ks, q, y as int) == wrap(b + d));
+            let (vk, vj) = (at(ns, ks, q, k as int), at(ns, ks, q, j as int));
+            lemma_lows(b, c, d, n, m, e, vk, vj);
+            lemma_lows(b, d, c, n, m, g, vj, vk);
+            assert(isin(s0.iv@[k as int], vk) && isin(s0.iv@[j as int], vj));
+        }
+    }
+    narrow(s, k, r, Ghost(ns), Ghost(fs), Ghost(ks));
+    narrow(s, j, i, Ghost(ns), Ghost(fs), Ghost(ks));
+}
+
 /// Two comparisons of the same values, and two loads of one place.
 fn pair1(ls: &Vec<Ln>, s: &mut St, k: usize, j: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>)
     requires listed(a, ks, ls@), so(a.ns@, fs, ks, *old(s)), k < ks.len(), j < ks.len(),
@@ -357,6 +461,7 @@ fn pair1(ls: &Vec<Ln>, s: &mut St, k: usize, j: usize, Ghost(a): Ghost<Arena>, G
                 if whole { join(s, k, j, Ghost(ns), Ghost(fs), Ghost(ks)); }
             }
         },
+        (Ln::Low(..), Ln::Low(..)) => { lows1(ls, s, k, j, Ghost(a), Ghost(fs), Ghost(ks)); },
         _ => {},
     }
 }
@@ -403,23 +508,38 @@ fn carry(ls: &Vec<Ln>, s: &mut St, ps: &Vec<(usize, usize)>, cs: &Vec<usize>, n:
     }
 }
 
+/// Each comparison with those before it whose left side has the same value: `head` has the last one of these by the value's number, `prev` the one before.
 fn twins(ls: &Vec<Ln>, s: &mut St, cs: &Vec<usize>, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>)
     requires listed(a, ks, ls@), so(a.ns@, fs, ks, *old(s)),
     ensures so(a.ns@, fs, ks, *final(s)),
 {
     let l = ls.len();
+    let (mut head, mut prev): (Vec<usize>, Vec<usize>) = (Vec::with_capacity(l), Vec::with_capacity(cs.len()));
+    while head.len() < l
+        decreases l - head.len(),
+    {
+        head.push(0);
+    }
     let mut i = 0;
     while i < cs.len()
-        invariant listed(a, ks, ls@), so(a.ns@, fs, ks, *s), l == ks.len(), i <= cs@.len(),
+        invariant listed(a, ks, ls@), so(a.ns@, fs, ks, *s), l == ks.len(), i <= cs@.len(), prev@.len() == i,
         decreases cs.len() - i,
     {
-        let mut j = 0;
-        while j < i
-            invariant listed(a, ks, ls@), so(a.ns@, fs, ks, *s), l == ks.len(), i < cs@.len(),
-            decreases i - j,
+        let c = cs[i];
+        let x = if c < l { if let Ln::Bin(_, x, _) = ls[c] { if x < s.al.len() { s.al[x] } else { l } } else { l } } else { l };
+        // one more than the place in `cs`
+        let mut j = if x < head.len() { head[x] } else { 0 };
+        prev.push(j);
+        if x < head.len() { head.set(x, i + 1); }
+        while j > 0
+            invariant listed(a, ks, ls@), so(a.ns@, fs, ks, *s), l == ks.len(), i < cs@.len(), prev@.len() == i + 1, c == cs@[i as int],
+            decreases j,
         {
-            if cs[i] < l && cs[j] < l { pair1(ls, s, cs[i], cs[j], Ghost(a), Ghost(fs), Ghost(ks)); }
-            j += 1;
+            if j - 1 >= prev.len() { break; }
+            let d = cs[j - 1];
+            if c < l && d < l { pair1(ls, s, c, d, Ghost(a), Ghost(fs), Ghost(ks)); }
+            let k = prev[j - 1];
+            j = if k < j { k } else { 0 };
         }
         i += 1;
     }
@@ -477,6 +597,12 @@ fn not_so(ls: &Vec<Ln>, s: &St, ps: &Vec<(usize, usize)>, cs: &Vec<usize>, k: us
 /// The places of the terms that the facts speak of.
 struct Lst { ks: Vec<usize>, ls: Vec<Ln>, pos: Vec<usize> }
 
+/// A product of two terms of which none is a constant: `this * that == 0` says that one of the two is.
+fn product(a: &Arena, t: usize) -> (r: bool) {
+    if t >= a.ns.len() { return false; }
+    match a.ns[t] { Node::Bin(Op::Mul, x, y) => x < a.ns.len() && y < a.ns.len() && !matches!(a.ns[x], Node::Const(_)) && !matches!(a.ns[y], Node::Const(_)), _ => false }
+}
+
 fn list(a: &Arena, fs: &Vec<Fact>) -> (r: Lst)
     requires a.wf(), facts_in(a.ns@, fs@),
     ensures listed(*a, r.ks@, r.ls@), r.pos@.len() == a.ns@.len(),
@@ -498,7 +624,8 @@ fn list(a: &Arena, fs: &Vec<Fact>) -> (r: Lst)
         invariant on@.len() == n, n == a.ns@.len(), facts_in(a.ns@, fs@),
         decreases fs.len() - j,
     {
-        on.set(fs[j].t, true);
+        // what is so only if something else is tells of memory: that a new block is apart from the others, what is in a place
+        if !(fs[j].v == 0 && product(a, fs[j].t)) { on.set(fs[j].t, true); }
         j += 1;
     }
     while i > 0
@@ -541,10 +668,17 @@ fn list(a: &Arena, fs: &Vec<Fact>) -> (r: Lst)
     Lst { ks, ls, pos }
 }
 
-/// The comparisons, and the pairs of loads of one place.
+/// What the `x`th is, without a constant that is added.
+fn first(ls: &Vec<Ln>, x: usize) -> (r: usize) {
+    if x < ls.len() { if let Ln::Bin(Op::Add, y, z) = ls[x] { if z < ls.len() { if let Ln::Is(_) = ls[z] { return y; } } } }
+    x
+}
+
+/// The comparisons, and the pairs of loads of one place and of low bytes of sums that differ by a constant.
 fn picks(ls: &Vec<Ln>) -> (r: (Vec<usize>, Vec<(usize, usize)>))
 {
     let (mut cs, mut ld, mut ps): (Vec<usize>, Vec<usize>, Vec<(usize, usize)>) = (Vec::new(), Vec::new(), Vec::new());
+    let mut lo: Vec<usize> = Vec::new();
     let mut k = 0;
     while k < ls.len()
         decreases ls.len() - k,
@@ -562,6 +696,19 @@ fn picks(ls: &Vec<Ln>) -> (r: (Vec<usize>, Vec<(usize, usize)>))
                     j += 1;
                 }
                 ld.push(k);
+            },
+            Ln::Low(n, x) => {
+                let b = first(ls, x);
+                let mut j = 0;
+                while j < lo.len()
+                    invariant k < ls@.len(),
+                    decreases lo.len() - j,
+                {
+                    let i = lo[j];
+                    if i < ls.len() { if let Ln::Low(w, y) = ls[i] { if n == w && first(ls, y) == b { ps.push((k, i)); } } }
+                    j += 1;
+                }
+                lo.push(k);
             },
             _ => {},
         }
