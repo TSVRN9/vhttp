@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index cbf9e17d8..920ea73b3 100644
+index 65be26195..c65b157de 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -2941,7 +2941,6 @@ impl Connection {
+@@ -2989,7 +2989,6 @@ impl Connection {
                  assert(!(k is Handshake) ==> s00.recv(PacketKind::Initial) == old(self).recv(PacketKind::Initial));
              }
          }
