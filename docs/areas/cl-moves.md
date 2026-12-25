@@ -6,8 +6,9 @@ What this branch did for row `moves-lift` (brief R12): `master::moves` for each 
 
 A turn whose random draw did not serve costs nobody a turn (docs/rca/2026-12-25-bad-draw-cost-a-turn.md). `waits::no_wait_over` has 204 turns and one more for each bad draw; it was 204 more.
 
-One statement claims less in one corner. `fair::socket_asked` says that of any two turns that did their work, one asks the socket. A backlog turn put off for its draw keeps the backlog's turn, and it no longer counts as
-work (`fair::worked`). So of two put-off backlog turns in a row nothing is said. This follows from the ruling: the slot keeps its turn, and the socket waits for it.
+One statement claims less in one corner. `fair::socket_asked` says that of any two turns, one asks the socket, unless the first is a backlog step put off for its draw on the backlog's own turn: the next turn is then the backlog's again, and
+asks nothing. The old claim, of any two turns, is false of this code (two such draws in a row). A turn does one unit of work, so no order of turns keeps both: were the turn after a put-off step the datagrams', draws that go bad at each
+backlog turn would leave the slot unserved for ever while every other turn is good, which `master::moves` refuses. `no_wait_over` still bounds the wait for the socket: 204 turns and one for each bad draw.
 
 ## The lift
 

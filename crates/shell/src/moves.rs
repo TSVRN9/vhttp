@@ -1,6 +1,6 @@
 //! Clause E6 of the master statement over the lives: whatever the others do, a connection that owes something is not passed over for
 //! more than `stall_turns` turns a round (`master::moves`), from two things said of each connection by itself.
-//! - `lives_rest`: `asleep_ok`, at every clock read and not only at the end of a wait: what a connection owes there and could do, the
+//! - `slots_rest`: `asleep_ok`, at every clock read and not only at the end of a wait: what a connection owes there and could do, the
 //!   backlog has it queued for or its timer is due for (`keeps`). Where neither is, it owes nothing: that is `asleep_ok` of its life
 //!   until its own timer (`lemma_rests_asleep`), and so of every wait that ends sooner (`lemma_asleep_sooner`).
 //! - `done_soon`: a connection queued to use what it received has used it after a few pumps (`tries`), so many as `rounds` allows. It is what
@@ -81,7 +81,7 @@ pub open spec fn rests(h: Seq<Ev>, cfg: SpecConfig, l: Life, v: SpecServer, c: C
 
 /// So at every clock read, of every connection.
 #[verifier::opaque]
-pub open spec fn lives_rest(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+pub open spec fn slots_rest(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|k: int, c: ConnId, j: int|
         reads_at(t.r, k) && #[trigger] leads(t.run, t.units, t.at[k], c, j) ==> rests(h, cfg, ls[j], t.r.views[k], c)
 }
@@ -164,14 +164,14 @@ pub open spec fn lives_asleep(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
     }
 }
 
-proof fn lemma_lives_rest(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+proof fn lemma_slots_rest(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         lives_asleep(t, h, cfg, ls),
     ensures
-        lives_rest(t, h, cfg, ls),
+        slots_rest(t, h, cfg, ls),
 {
     reveal(lives_asleep);
-    reveal(lives_rest);
+    reveal(slots_rest);
     assert forall|k: int, c: ConnId, j: int| reads_at(t.r, k) && #[trigger] leads(t.run, t.units, t.at[k], c, j) implies rests(h, cfg, ls[j], t.r.views[k], c) by {
         let (v, l) = (t.r.views[k], ls[j]);
         let n = v.hist.len() as int;
@@ -872,7 +872,7 @@ proof fn lemma_few_of(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
     requires
         told_ok(t, h, cfg, ls, ms),
         over_all(t.r, h),
-        lives_rest(t, h, cfg, ms),
+        slots_rest(t, h, cfg, ms),
         uses(d) ==> done_soon(t, h, cfg, ms),
         0 <= j < ms.len(),
         reads_at(t.r, x) && reads_at(t.r, y) && x <= y,
@@ -885,7 +885,7 @@ proof fn lemma_few_of(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
     assert(leads(t.run, t.units, t.at[x], c, j));
     assert(rests_all(t.r, h, cfg, ms[j], c, x, y)) by {
         reveal(rests_all);
-        reveal(lives_rest);
+        reveal(slots_rest);
         assert forall|k: int| x <= k <= y && reads_at(t.r, k) implies rests(h, cfg, ms[j], #[trigger] t.r.views[k], c) by {
             assert(leads(t.run, t.units, t.at[k], c, j));
         }
@@ -902,7 +902,7 @@ proof fn lemma_few_of(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
 pub proof fn lemma_moves(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, m: int, n: int, d: Duty)
     requires
         told_ok(t, h, cfg, ls, ms),
-        lives_rest(t, h, cfg, ms),
+        slots_rest(t, h, cfg, ms),
         uses(d) ==> done_soon(t, h, cfg, ms),
         0 <= j < ms.len(),
         by_time(d) && 0 <= n < clocks(h).len() ==> ev_now(h[clocks(h)[n]]) < u64::MAX,
@@ -920,7 +920,7 @@ pub proof fn lemma_moves(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
 proof fn lemma_moves_in(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, m: int, n: int, d: Duty)
     requires
         told_ok(t, h, cfg, ls, ms),
-        lives_rest(t, h, cfg, ms),
+        slots_rest(t, h, cfg, ms),
         uses(d) ==> done_soon(t, h, cfg, ms),
         0 <= j < ms.len(),
         0 <= m <= n < clocks(h).len(),
@@ -1042,7 +1042,7 @@ pub proof fn theorem_moves(r: Run, v: SpecServer, next: bool, y: Story)
 {
     let (h, cfg, t, ms) = (v.hist, v.cfg, told_of(r, y), y.whole());
     lemma_told_ok(r, v, next, y);
-    lemma_lives_rest(t, h, cfg, ms);
+    lemma_slots_rest(t, h, cfg, ms);
     lemma_clocks(h);
     assert forall|j: int, m: int, n: int, d: Duty| 0 <= j < ms.len() implies #[trigger] moves(h, cfg, ms, j, m, n, d) by {
         lemma_moves(t, h, cfg, y.ls, ms, j, m, n, d);
