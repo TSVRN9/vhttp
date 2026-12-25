@@ -405,7 +405,7 @@ proof fn lemma_end_part(o: SpecQuicServer, d: Option<Seq<u8>>, a: SpecQuicServer
 
 /// `receive_mid_kp`'s steps that bear on the key phase.
 #[verifier::spinoff_prover]
-proof fn lemma_receive_front(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+pub proof fn lemma_receive_front(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer) -> (refed: bool)
     requires
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
@@ -443,7 +443,7 @@ proof fn lemma_receive_updates(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
 
 /// `pump_mid_kp`'s.
 #[verifier::spinoff_prover]
-proof fn lemma_pump_front(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer,
+pub proof fn lemma_pump_front(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer,
     s3: SpecQuicServer, s3c: SpecQuicServer) -> (refed: bool)
     requires
         pump_mid_kp(old, now, r, new, s2, s2b, s3, s3c),
@@ -661,7 +661,7 @@ proof fn lemma_close_live(a: SpecQuicServer, b: SpecQuicServer, now: u64)
 
 /// The key phase after the packets `ps` were sealed: the same generation, and the same altogether if none was a 1-RTT packet.
 #[verifier::spinoff_prover]
-proof fn lemma_sealed_sum(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>, k: SpecKeyPhase)
+pub proof fn lemma_sealed_sum(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>, k: SpecKeyPhase)
     ensures
         ({
             let z = protect_keyed_kp(ps, keys, k).1;

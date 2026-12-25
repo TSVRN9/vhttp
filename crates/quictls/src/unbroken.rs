@@ -226,7 +226,7 @@ pub proof fn lemma_clean_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer
         clean(new),
 {
     lemma_plain_known(old);
-    lemma_transmit_known(false, old, now, new, p, o);
+    lemma_transmit_known(false, true, old, now, new, p, o);
     // it processed no packet: it has those of its log, which is as it was
     let (a, b) = (old.h3s.conn, new.h3s.conn);
     assert(rx_pkts(a).len() == rx_pkts(b).len()) by {
@@ -241,7 +241,7 @@ proof fn lemma_plain_known(v: SpecQuicServer)
     requires
         why_told(v),
     ensures
-        why_so(false, v),
+        why_so(false, true, v),
 {
     reveal(why_so);
 }
@@ -280,7 +280,7 @@ pub proof fn lemma_unbroken_step(old: SpecQuicServer, new: SpecQuicServer)
 /// The calls that neither take a datagram, nor pump, nor send.
 proof fn lemma_rest_known(old: SpecQuicServer, new: SpecQuicServer)
     requires
-        why_so(false, old),
+        why_so(false, true, old),
         ({
             ||| exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev)
             ||| exists|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev)
@@ -293,12 +293,12 @@ proof fn lemma_rest_known(old: SpecQuicServer, new: SpecQuicServer)
 {
     if exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev) {
         let (now, rand, ev) = choose|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev);
-        lemma_timeout_known(false, old, now, rand, new, ev);
+        lemma_timeout_known(false, true, old, now, rand, new, ev);
     } else if exists|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev) {
         let (d, now, ev) = choose|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev);
-        lemma_reset_known(false, old, d, now, new, ev);
+        lemma_reset_known(false, true, old, d, now, new, ev);
     } else {
-        lemma_app_known(false, old, new);
+        lemma_app_known(false, true, old, new);
     }
 }
 
