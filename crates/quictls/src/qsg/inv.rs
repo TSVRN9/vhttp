@@ -582,6 +582,8 @@ pub proof fn lemma_h3_on_pumped(o: SpecQuicServer, n: SpecQuicServer)
         n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
         o.h3s.started ==> n.h3s.started,
         told_all(n),
+        qsg_done_ok(n.h3s.conn, n.tls),
+        n.h3s.conn.v_phase_spec() is Open ==> !(n.tls.hs.phase is Failed),
     ensures
         h3_on(n),
 {

@@ -744,7 +744,7 @@ pub open spec fn sat_tls_ok(c: SpecConn, t: SpecTls) -> bool {
     &&& crate::api_spec::qs_tls::ran_ok(sat_log(), t)
 }
 
-/// TLS at its start has not completed.
+/// TLS at its start has neither completed nor failed.
 #[verifier::spinoff_prover]
 proof fn lemma_sat_unfinished(r: SpecQuicServer)
     requires
@@ -752,8 +752,11 @@ proof fn lemma_sat_unfinished(r: SpecQuicServer)
         crate::api_spec::qs_tls::ran_ok(sat_log(), r.tls),
     ensures
         !(r.tls.hs.phase is Complete),
+        !(r.tls.hs.phase is Failed),
 {
     crate::api_spec::qs_link::lemma_ran_done(r);
+    reveal(crate::api_spec::qs_tls::ran_ok);
+    assert(crate::api_spec::qs_tls::fold_ok(r.log, r.tls));
     reveal_with_fuel(crate::api_spec::qs_tls::tls_fold, 2);
 }
 
@@ -763,7 +766,7 @@ proof fn lemma_sat_on(c: SpecConn, t: SpecTls)
     requires
         sat_tls_ok(c, t),
     ensures
-        forall|v: SpecQuicServer| v.h3s.conn == c && !v.h3s.started ==> #[trigger] h3_on(v),
+        forall|v: SpecQuicServer| v.h3s.conn == c && !v.h3s.started && v.tls == t ==> #[trigger] h3_on(v),
 {
     lemma_sat_unfinished(qs_around(h3s_around(c), t));
     reveal(h3_on);
@@ -799,7 +802,7 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
         // whatever else a view around `c` holds
         forall|v: SpecQuicServer|
             v.h3s.conn == c && v.keys == r.keys && v.kp == r.kp && v.log == r.log ==> #[trigger] crate::api_spec::qs_keyed::keyed(v),
-        forall|v: SpecQuicServer| v.h3s.conn == c && !v.h3s.started ==> #[trigger] h3_on(v),
+        forall|v: SpecQuicServer| v.h3s.conn == c && !v.h3s.started && v.tls == t ==> #[trigger] h3_on(v),
 {
     sat_h3s_fresh(c);
     lemma_sat_on(c, t);
@@ -1448,7 +1451,6 @@ pub proof fn sat_qs_end(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64) -> (r: 
 {
     let q = sat_qs_inv(c, t);
     lemma_sat_unfinished(q);
-    assert(h3_on(q)) by { reveal(h3_on) }
     crate::api_spec::qs_credit::lemma_on_told(q);
     (q, sat_qs_forward(c, c1, t))
 }
