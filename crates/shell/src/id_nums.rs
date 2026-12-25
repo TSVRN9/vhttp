@@ -52,7 +52,7 @@ pub open spec fn in_step(s: Seq<Seq<SpecOutPacket>>) -> bool {
     ids_in_step(ids_of(flat(s)))
 }
 
-proof fn lemma_log_flat(log: Seq<SpecOutDatagram>)
+pub proof fn lemma_log_flat(log: Seq<SpecOutDatagram>)
     ensures
         flat(log.map_values(|l: SpecOutDatagram| l.packets)) == log_frames(log),
     decreases log.len(),
@@ -66,7 +66,7 @@ proof fn lemma_log_flat(log: Seq<SpecOutDatagram>)
 }
 
 /// The frames of a life's acts are those of its datagrams.
-proof fn lemma_acts_flat(h: Seq<Ev>, a: Seq<Act>)
+pub proof fn lemma_acts_flat(h: Seq<Ev>, a: Seq<Act>)
     ensures
         bare(frames_out(h, a)) == flat(sents(a)),
     decreases a.len(),
@@ -364,7 +364,7 @@ proof fn lemma_unit_issued(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit
 
 /// The life of a transmit's slot sent what the connection logged.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_log(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
+pub proof fn lemma_slot_log(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
     requires
         u is Transmit,
         world_ok(old, r.0),

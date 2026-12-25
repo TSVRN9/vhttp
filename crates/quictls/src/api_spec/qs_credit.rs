@@ -21,6 +21,8 @@ use quic::api_spec::grants::{on_stream, rfc_high, rfc_max_streams};
 use quic::datagram::{SpecOutDatagram, SpecPlain};
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
+use quic::rfc_close::credit_rises;
+#[cfg(verus_keep_ghost)]
 use quic::rfc_conn::{frames_of, log_frames, pkt_frames, rx_of};
 #[cfg(verus_keep_ghost)]
 use quic::tp::rfc_transport_params;
@@ -45,16 +47,17 @@ pub open spec fn plain_frames(ps: Seq<SpecPlain>) -> Seq<SpecFrame>
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
 //# Senders MUST NOT send data in excess of either limit.
 /// All the datagrams `out` carry is within the credit of the client: what the transport parameters that TLS read in its ClientHello
-/// gave, and the frames of the packets the log took. Without parameters the server can read, they carry no stream's data.
+/// gave, and the frames of the packets the log took. Without parameters the server can read, they carry no stream's data. And the credit
+/// that they give rises from what the server's own parameters `tp` gave.
 #[verifier::opaque]
 pub open spec fn log_credit(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, out: Seq<SpecOutDatagram>) -> bool {
-    match params_in(tls_fold(cfg, tp, log).1) {
+    (match params_in(tls_fold(cfg, tp, log).1) {
         Some(b) => match rfc_transport_params(b, true) {
             Ok(p) => within_credit(p, plain_frames(got_pkts(log)), log_frames(out)),
             Err(_) => no_data(log_frames(out)),
         },
         None => no_data(log_frames(out)),
-    }
+    }) && (rfc_transport_params(tp, false) matches Ok(u) ==> credit_rises(u, log_frames(out)))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
