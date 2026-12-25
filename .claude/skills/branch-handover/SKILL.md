@@ -7,12 +7,18 @@ description: Use when a branch of this repo is about to be handed over for revie
 
 Stop at a head that can land: three clauses proved and landed beat six half done. What is left goes in an open row of docs/carryovers.tsv.
 
-1. Merge origin/phase-srv-int.
+1. Merge origin/phase-srv-int. Write the subject `Merge phase-X into phase-YOURS`: without `into`, carryovers.sh takes it for a merge into main and stops
+   before its check of the rows. A pushed subject cannot be mended, and every branch that merges yours inherits it. After any merge, and before the push: `comm -23` of the ids of docs/carryovers.tsv on each side against yours is empty.
+   A script that keeps both sides of a conflict matches the markers at the start of a line (`^=======$`): one that did not cut 161 rows, and
+   was pushed. Two equal clauses that each side moved can both go: count the `ensures` of the fns in conflict on each side and in the result.
 2. `scripts/prepush.sh -k CRATE..` over the crates you changed. Only rfc-quantity's digests may be red: say for each what changed.
+   To stop a prepush, kill its whole tree and look again (`pgrep -fa 'rlimit-seeds|rust_verify|incr/'`): a seed run left over kept cargo's lock, and the next prepush
+   stood still for 33 minutes with no line in its log.
    Without leave to run or rekey mutants it stops at its rekey step: run its other steps by hand, and say so. Run them once before the last
    proof is done: they find a generated file edited by hand, a critic lemma nobody calls and a close code that moved, and each costs a new run of the seeds.
 3. `scripts/rlimit-seeds.sh CRATE 5`: nothing above 7,000,000. Split what is.
 4. ct-check (`scripts/ct-check.sh`) exits 0. ct-binary.sh is red on a machine whose objdump is not 2.47: not yours to fix.
+   A new exec fn of a shipped crate that takes `Tracked<&mut Budget>` and is not generic needs a line in tools/ct-driver/expected-budget.txt (sorted by LC_ALL=C), also when nothing calls it; without one ct-check stops at "takes the Budget is no cost-root", after many minutes. The verdict takes seconds: `target/ct/front/release/ct-front costrel MIR.json OUT manifest-parsers.txt MANIFEST`, as the budget section of scripts/ct-check.sh calls it.
 5. MAX_UNCALLED and MAX_UNSHIPPED have not gone up.
 6. A last commit whose body has, each on lines of its own:
    - `Ready: <sha that was checked>`

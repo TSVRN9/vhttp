@@ -22,6 +22,12 @@ use loader::load::names::{Names, MAX_AUTHORITY};
 use vstd::slice::slice_to_vec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use h3::conn::spec_responses::{fields_size, resp_fields};
+#[cfg(verus_keep_ghost)]
+use byteq::capvec::slot_bytes;
+#[cfg(verus_keep_ghost)]
+use crate::mem_ask::{lemma_line_size, m_answer, m_handler};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::mem_ask::sized;
 
 verus! {
 
@@ -61,6 +67,7 @@ pub trait Handler {
         ensures
             old(b).n() - final(b).n() <= c_resp(),
             resp_size(r) <= RESP_MAX,
+            sized() ==> final(b).asked() <= old(b).asked() + m_handler(),
     ;
 }
 
@@ -240,6 +247,7 @@ fn name_is(sec: &Section, l: usize, lit: &[u8], Tracked(b): Tracked<&mut Budget>
     ensures
         r == (sec@[l as int].0 == lit@),
         old(b).n() - final(b).n() <= lit@.len() + 1,
+        final(b).asked() <= old(b).asked(),
 {
     tick(Tracked(b), 1);
     let ghost n = sec@[l as int].0;
@@ -249,6 +257,7 @@ fn name_is(sec: &Section, l: usize, lit: &[u8], Tracked(b): Tracked<&mut Budget>
     let mut j: usize = 0;
     while j < lit.len()
         invariant
+            b.asked() <= old(b).asked(),
             sec.wf(),
             l < sec@.len(),
             n == sec@[l as int].0,
@@ -280,6 +289,7 @@ fn value_is(sec: &Section, l: usize, lit: &[u8], Tracked(b): Tracked<&mut Budget
     ensures
         r == (sec@[l as int].1 == lit@),
         old(b).n() - final(b).n() <= lit@.len() + 1,
+        final(b).asked() <= old(b).asked(),
 {
     tick(Tracked(b), 1);
     let ghost v = sec@[l as int].1;
@@ -289,6 +299,7 @@ fn value_is(sec: &Section, l: usize, lit: &[u8], Tracked(b): Tracked<&mut Budget
     let mut j: usize = 0;
     while j < lit.len()
         invariant
+            b.asked() <= old(b).asked(),
             sec.wf(),
             l < sec@.len(),
             v == sec@[l as int].1,
@@ -317,6 +328,7 @@ fn method_known(req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
     ensures
         r == rfc_method_known(req@.method),
         old(b).n() - final(b).n() <= 64,
+        final(b).asked() <= old(b).asked(),
 {
     let s = req.section();
     let l = req.method_line();
@@ -334,6 +346,7 @@ fn method_served(req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: bool
     ensures
         r == served_method(req@.method),
         old(b).n() - final(b).n() <= 16,
+        final(b).asked() <= old(b).asked(),
 {
     let s = req.section();
     let l = req.method_line();
@@ -410,6 +423,7 @@ fn precondition(req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: u16)
     ensures
         r == rfc_precondition(req@.headers),
         old(b).n() - final(b).n() <= 25 * MAX_LINES,
+        final(b).asked() <= old(b).asked(),
 {
     let s = req.section();
     let l = req.method_line();
@@ -426,6 +440,7 @@ fn precondition(req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: u16)
     }
     while i < n
         invariant
+            b.asked() <= old(b).asked(),
             req.wf(),
             s.wf(),
             s@ == req.lines(),
@@ -468,15 +483,28 @@ fn precondition(req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: u16)
 }
 
 /// `status` with one header line and the body, at most `RESP_MAX`.
-fn reply(status: u16, name: &[u8], value: &[u8], body: Vec<u8>) -> (r: Response)
+fn reply(status: u16, name: &[u8], value: &[u8], body: Vec<u8>, Tracked(b): Tracked<&mut Budget>) -> (r: Response)
     requires
         name@.len() + value@.len() + body@.len() <= 128,
     ensures
         r@ == (SpecResponse { status, headers: seq![(name@, value@)], body: body@ }),
         resp_size(r) <= RESP_MAX,
+        final(b).n() == old(b).n(),
+        sized() ==> final(b).asked() <= old(b).asked() + 0x100,
 {
-    let mut headers = Vec::new();
-    headers.push(FieldLine { name: slice_to_vec(name), value: slice_to_vec(value) });
+    // one line, made with its room: a push into an empty list asks for more than a line
+    let mut headers = Vec::with_capacity(1);
+    proof {
+        if sized() {
+            lemma_line_size();
+        }
+        b.ask(slot_bytes::<FieldLine>());
+        b.ask(name@.len());
+        b.ask(value@.len());
+    }
+    let name = slice_to_vec(name);
+    let value = slice_to_vec(value);
+    headers.push(FieldLine { name, value });
     let r = Response { status, headers, body };
     proof {
         assert(r@.headers =~= seq![(name@, value@)]);
@@ -628,14 +656,17 @@ impl Handler for StaticHandler {
             return reply_bare(501);
         }
         if !method_served(req, Tracked(b)) {
-            return reply(405, ALLOW_NAME.as_slice(), ALLOW_VALUE.as_slice(), Vec::new());
+            return reply(405, ALLOW_NAME.as_slice(), ALLOW_VALUE.as_slice(), Vec::new(), Tracked(b));
         }
         let status = precondition(req, Tracked(b));
         if status != 200 {
             return reply_bare(status);
         }
+        proof {
+            b.ask(RESPONSE_BODY@.len());
+        }
         let body = if req.is_head_method() { Vec::new() } else { slice_to_vec(RESPONSE_BODY.as_slice()) };
-        reply(200, CT_NAME.as_slice(), CT_VALUE.as_slice(), body)
+        reply(200, CT_NAME.as_slice(), CT_VALUE.as_slice(), body, Tracked(b))
     }
 }
 
@@ -663,6 +694,7 @@ fn authority_covered(names: &Names, req: &SecRequest, Tracked(b): Tracked<&mut B
     ensures
         r == covers(names@, req@.authority),
         old(b).n() - final(b).n() <= c_authority(),
+        final(b).asked() <= old(b).asked() + 0x800,
 {
     let l = match req.authority_line() {
         Some(l) => l,
@@ -684,10 +716,14 @@ fn authority_covered(names: &Names, req: &SecRequest, Tracked(b): Tracked<&mut B
         }
         return false;
     }
+    proof {
+        b.ask(n as nat);
+    }
     let mut a: Vec<u8> = Vec::with_capacity(n);
     let mut i: usize = 0;
     while i < n
         invariant
+            b.asked() <= old(b).asked() + n,
             req.wf(),
             s.wf(),
             s@ == req.lines(),
@@ -729,6 +765,7 @@ pub fn answer(handler: &mut StaticHandler, names: &Names, req: &SecRequest, Trac
         r@ == spec_answer(names@, req@),
         old(b).n() - final(b).n() <= c_authority() + c_resp(),
         resp_size(r) <= RESP_MAX,
+        sized() ==> final(b).asked() <= old(b).asked() + m_answer(),
 {
     if authority_covered(names, req, Tracked(b)) {
         handler.respond(req, Tracked(b))

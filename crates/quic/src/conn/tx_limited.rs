@@ -24,6 +24,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= 2 * crate::api::cost::x_rec(0),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             Connection::marked(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),

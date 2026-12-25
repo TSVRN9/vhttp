@@ -673,7 +673,8 @@ pub open spec fn header_used(b: Seq<u8>, r: Option<Header>) -> nat {
     }
 }
 
-/// `rfc_long_header`, with its cost.
+/// `rfc_long_header`, with its cost. It takes no Budget: the caller ticks the cost and reports the buffers, copies of
+/// parts of the header that do not overlap, so of `header_used` bytes at most.
 pub fn parse_long_header(b: &[u8]) -> (r: (Option<Header>, Ghost<nat>))
     ensures
         match r.0 {

@@ -29,3 +29,5 @@ pub mod qs_walk;
 #[cfg(verus_keep_ghost)]
 pub mod tls_broke;
 pub mod tls_stop;
+/// The bytes a call may ask of the allocator.
+pub mod mem_ask;

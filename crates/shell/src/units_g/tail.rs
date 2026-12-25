@@ -74,6 +74,10 @@ use quic::api_spec::conn_vocab::unfold::{
     lemma_unfold_v_hs_dl_spec, lemma_unfold_v_hs_term, lemma_unfold_v_live, lemma_unfold_v_phase_spec,
     lemma_unfold_v_closed_retired, lemma_unfold_v_crx_spec, lemma_unfold_v_crypto_held, lemma_unfold_v_timers_cover, lemma_unfold_v_timers_later,
 };
+#[cfg(verus_keep_ghost)]
+use crate::mem_ask::*;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::mem_ask::*;
 
 verus! {
 
@@ -99,6 +103,7 @@ pub fn apply_all<R: RouteApi>(
         route_applied(old(route).view(), c, out@, final(route).view()),
         applied_ok(old(route).view(), c, s0, ks, out@, final(route).view()),
         old(b).n() - final(b).n() <= POLL_OUT_CAP as nat * x_rt(),
+        R::capped() ==> final(b).asked() <= old(b).asked() + 34 * m_route_op(),
 {
     let ghost t0 = route.view();
     let ghost b0 = b.n();
@@ -112,6 +117,7 @@ pub fn apply_all<R: RouteApi>(
     }
     while j < n
         invariant
+            R::capped() ==> b.asked() <= old(b).asked() + m_route_op() * j,
             route.wf(),
             out.wf(),
             n == out@.len(),
@@ -227,6 +233,7 @@ fn tail_poll<'a, S: QsNeeds<'a>, R: RouteApi>(
         forall|t: u64| t < u64::MAX && #[trigger] woken(old(q).view(), t) ==> woken(final(q).view(), t),
         cids_in(old(route).view(), final(route).view(), ks),
         old(b).n() - final(b).n() <= x_q(poll_bytes()) + POLL_OUT_CAP as nat * x_rt(),
+        calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_cids() + 34 * m_route_op(),
 {
     let ghost t0 = route.view();
     proof {
@@ -319,11 +326,13 @@ fn tail_send<'a, S: QsNeeds<'a>>(
         authority_judged(names, old(q).view(), final(q).view()),
         forall|t: u64| t < u64::MAX && #[trigger] woken(old(q).view(), t) ==> woken(final(q).view(), t),
         old(b).n() - final(b).n() <= x_q(RESP_MAX as nat + B_PUMP as nat) + 1,
+        S::capped() ==> final(b).asked() <= old(b).asked() + m_respond(0x400),
 {
     proof {
         q.lemma_wf();
         lemma_fields_nonneg(h3::conn::spec_responses::resp_fields(resp@));
         lemma_q_le(resp_size(*resp) as nat + B_PUMP as nat, RESP_MAX as nat + B_PUMP as nat, q.mem_len());
+        lemma_m_respond(resp_size(*resp) as nat);
         lemma_ev_drop_values();
     }
     let ghost a = q.view();
@@ -360,6 +369,7 @@ fn tail_retire<'a, S: QsNeeds<'a>>(
         tail_chain(names, seq![old(q).view()].push(final(q).view()), seq![t0].push(t0), c),
         qs_paths_same(old(q).view(), final(q).view()),
         old(b).n() - final(b).n() <= x_q(0),
+        S::capped() ==> final(b).asked() <= old(b).asked() + m_small(),
 {
     let ghost q0 = q.view();
     proof {
@@ -375,6 +385,16 @@ fn tail_retire<'a, S: QsNeeds<'a>>(
         lemma_route_shell(q0, q.view(), c, t0, t0);
         lemma_qsg_paths(q0, q.view(), 0);
     }
+}
+
+/// Of `QuicServerApi::lemma_wf` only the memory bound: the rest is every invariant of the connection, which a fn that adds up costs has no use for.
+proof fn lemma_qs_mem<'a, S: QsNeeds<'a>>(q: S)
+    requires
+        q.wf(),
+    ensures
+        q.mem_len() <= quictls::api::mem_qs(),
+{
+    q.lemma_wf();
 }
 
 /// `tail`'s answer to the request on `stream_id`, then `retire`, for the answer may have ended the connection: two steps on `qs`, `ts`.
@@ -410,18 +430,19 @@ fn tail_reply<'a, S: QsNeeds<'a>>(
         qs_paths_same(old(q).view(), final(q).view()),
         forall|t: u64| t < u64::MAX && #[trigger] woken(old(q).view(), t) ==> ready(final(q).view(), t),
         old(b).n() - final(b).n() <= x_q(RESP_MAX as nat + B_PUMP as nat) + 1 + x_q(0) - SHELL_OPS,
+        S::capped() ==> final(b).asked() <= old(b).asked() + m_respond(0x400) + m_small(),
 {
     let ghost q1 = q.view();
     let ghost t = ts.last();
     proof {
-        q.lemma_wf();
+        lemma_qs_mem(*q);
         lemma_q_le(0, 0, q.mem_len());
     }
     tail_send(q, Ghost(names), stream_id, resp, Tracked(b));
     let ghost z0 = q.view();
     proof {
         lemma_sent_push::<S>(names, t0, qs, ts, c, q1, z0, t);
-        q.lemma_wf();
+        lemma_qs_mem(*q);
         lemma_q_le(0, 0, q.mem_len());
     }
     q.retire(Tracked(b));
@@ -464,6 +485,7 @@ fn tail_first<'a, S: QsNeeds<'a>, R: RouteApi>(
         final(q).view().v_conn_spec().v_phase_spec() is Closed ==> forall|t: u64| #[trigger] ready(final(q).view(), t),
         cids_in(old(route).view(), final(route).view(), ks),
         old(b).n() - final(b).n() <= x_q(0) + x_q(poll_bytes()) + POLL_OUT_CAP as nat * x_rt(),
+        calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_small() + m_cids() + 34 * m_route_op(),
 {
     let ghost q0 = q.view();
     let ghost t0 = route.view();
@@ -522,6 +544,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         // the table's new keys are the main call's
         cids_in(old(route).view(), final(route).view(), ks),
         old(b).n() - final(b).n() <= x_tail(),
+        calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_tail_calls(),
 {
     let ghost b0 = b.n();
     let ghost q0 = q.view();
@@ -534,7 +557,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     let ghost q1 = q.view();
     let ghost b1 = b.n();
     proof {
-        q.lemma_wf();
+        lemma_qs_mem(*q);
         lemma_q_le(0, 0, q.mem_len());
     }
     // C34 (ruling COORD-R6): the glue holds every request head until it is answered; one per unit (`RESP_PER_UNIT`),
@@ -558,7 +581,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     proof {
         assert(b1 - b2 + SHELL_OPS <= x_q(0));
         assert(b2 - b.n() <= resp_part + 1 + x_q(0) - SHELL_OPS);
-        q.lemma_wf();
+        lemma_qs_mem(*q);
         lemma_q_le(0, 0, q.mem_len());
     }
     proof {
@@ -749,6 +772,7 @@ pub fn settle<'a, S: QsNeeds<'a>>(
         quictls::api::hs_open(final(g).q.view()) ==> final(timers).view().contains_key(c)
             && final(timers).view()[c] <= final(g).q.view().v_conn_spec().v_hs_dl_spec(),
         old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm(),
+        S::capped() ==> final(b).asked() <= old(b).asked(),
 {
     proof {
         g.q.lemma_wf();

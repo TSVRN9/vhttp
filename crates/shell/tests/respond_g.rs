@@ -3,6 +3,7 @@
 #![allow(dead_code, non_snake_case)]
 #[path = "../../quic/tests/common/mod.rs"]
 mod qc;
+use vstd::prelude::Tracked;
 use quic::ack::AckFrame;
 use quic::aead::{open_packet, seal_packet, KeyPair};
 use quic::datagram::OutPacket;
@@ -432,7 +433,7 @@ impl Client {
                     p += m;
                     continue;
                 }
-                let (f, q) = parse_frame_body(ty, &pt[p + m..]).0.unwrap();
+                let (f, q) = parse_frame_body(ty, &pt[p + m..], Tracked::assume_new()).0.unwrap();
                 p += m + q;
                 frames.push(f);
             }
@@ -461,7 +462,6 @@ use shell::theorem::{Addr, MAX_RECV};
 use shell::units::Units;
 use shell::units_g::qsg_needs::ShippedUnits;
 use std::collections::VecDeque;
-use vstd::prelude::Tracked;
 
 
 fn addr(port: u16) -> Addr {
@@ -970,7 +970,7 @@ fn loader_fails_closed() {
 fn assert_a2_close(d: &[u8]) {
     use quic::aead::KeyPair;
     let kc = [Some(KeyPair { rx: qc::SERVER, tx: qc::CLIENT }), None, None];
-    let (p, used) = quic::protect::unprotect(d, &quic::protect::lend_keys(&kc), &[None; 3]).0.ok().unwrap();
+    let (p, used) = quic::protect::unprotect(d, &quic::protect::lend_keys(&kc), &[None; 3], Tracked::assume_new()).0.ok().unwrap();
     assert_eq!(used, d.len());
     let p = p.unwrap();
     assert!(matches!(p.kind, PacketKind::Initial));
