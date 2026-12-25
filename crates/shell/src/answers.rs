@@ -300,7 +300,7 @@ proof fn lemma_frame_from(h: Seq<Ev>, a: Seq<Act>, i: int) -> (x: (int, int))
 }
 
 /// And the other way.
-proof fn lemma_frame_there(h: Seq<Ev>, a: Seq<Act>, m: int, n: int) -> (i: int)
+pub proof fn lemma_frame_there(h: Seq<Ev>, a: Seq<Act>, m: int, n: int) -> (i: int)
     requires
         0 <= m < a.len(),
         a[m] matches Act::Opened { p, .. } && 0 <= n < p.frames.len(),
@@ -320,7 +320,7 @@ proof fn lemma_frame_there(h: Seq<Ev>, a: Seq<Act>, m: int, n: int) -> (i: int)
 
 /// A token the connection's log has is in one of the packets its life opened.
 #[verifier::spinoff_prover]
-proof fn lemma_token_act(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, l: Life, log: Seq<quictls::glue::TlsCall>, t: Seq<u8>) -> (x: (int, int))
+pub proof fn lemma_token_act(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, l: Life, log: Seq<quictls::glue::TlsCall>, t: Seq<u8>) -> (x: (int, int))
     requires
         told_by(h, chains, l, log),
         token_given(log, t),
@@ -347,6 +347,7 @@ proof fn lemma_token_act(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, l:
 pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, t: Seq<u8>)
     requires
         server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
         0 <= k < units.len(),
         units[k] is Datagram,
@@ -355,6 +356,10 @@ pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         held_token(run[k].slots[c].q, t),
         ev_data(h[run[k].hist.len() as int]).len() >= 21,
         t == ev_data(h[run[k].hist.len() as int]).skip(ev_data(h[run[k].hist.len() as int]).len() - 16),
+        run[k].hist.is_prefix_of(h),
+        run[k].hist.len() < h.len(),
+        h[run[k].hist.len() as int] is Recv,
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
     ensures
         ends_in_given(h, ls, run[k].hist.len() as int),
 {
@@ -362,29 +367,32 @@ pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let (s, w) = (run[k], led_of(run, units, k).0);
     let n = s.hist.len() as int;
     let q = s.slots[c].q;
+    let d = ev_data(h[n]);
     lemma_slot_alive(h, cfg, run, units, ls, k, c);
-    lemma_led_heard(h, cfg, run, units, k);
+    crate::compose::lemma_run_cfg(h, cfg, run, units, k);
+    crate::excused_run::lemma_view_known(h, cfg, run, units, k, c);
     let j = w.who[c];
     let (l, m) = (w.ls[j], ls[j]);
-    assert(token_given(q.log, t)) by {
+    let e = l.acts.len() as int;
+    assert(had_by(m, n, e)) by {
+        lemma_led_step(h, cfg, run, units, k);
+        lemma_later(h, cfg, run, units, k, units.len() as int);
+        reveal(lives_are);
+        assert(s.slots.dom().contains(c) && w.who.dom().contains(c));
+        crate::tokens_here::lemma_had(s, w, h, ls, j);
+    }
+    assert(m.acts.take(e) == l.acts);
+    assert(slot_sound(q)) by {
         reveal(slots_sound);
-        reveal(slot_sound);
-        let k16 = choose|k: [u8; 16]| #[trigger] q.v_conn_spec().cids.tokens_registered.contains(k) && k@ == t;
-        lemma_token_given(q, k16);
     }
-    assert(told_by(s.hist, s.cfg.chains, l, q.log)) by {
-        reveal(heard_ok);
+    crate::tokens_here::lemma_held_here(h, cfg, l, s.slots[c], d);
+    if q.h3s.conn.v_phase_spec() is Open {
+        assert(reset_ok(h, m.acts.take(e), n));
+        assert(ends_in_token(h, ls, n));
+    } else {
+        crate::over::lemma_over(h, cfg, run, units, ls, k, c, j);
+        assert(had_by(ls[j], n, e) && token_came(h, ls[j].acts.take(e), d));
     }
-    let (i, f) = lemma_token_act(s.hist, s.cfg.chains, l, q.log, t);
-    let x = l.acts[i];
-    assert(m.acts.take(l.acts.len() as int)[i] == x);
-    let b = |y: Act| before(y, n);
-    assert(b(x));
-    let a = acts_before(m, n);
-    lemma_kept_act(m.acts, n, i);
-    let e = choose|e: int| 0 <= e < a.len() && a[e] == x;
-    let g = lemma_frame_there(h, a, e, f);
-    assert(frames_in(h, a)[g].f == x->Opened_p.frames[f]);
 }
 
 /// An act before event `n` is among them.

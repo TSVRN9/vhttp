@@ -271,10 +271,11 @@ pub proof fn lemma_version_untold_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
 
 /// MM-135 (fixed), which was too strict: a datagram that names no connection and ends in a token the client of connection `j` gave it for an
 /// ID in use is a Stateless Reset (§10.3), and it is lawful that nothing answers it, whatever its header.
-pub proof fn lemma_reset_reply_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int)
+pub proof fn lemma_reset_reply_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, m: int)
     requires
         alive(h, ls, at).contains(j),
-        reset_ok(h, acts_before(ls[j], at), at),
+        had_by(ls[j], at, m),
+        reset_ok(h, ls[j].acts.take(m), at),
         forall|i: int| 0 <= i < ls.len() ==> until_tick(#[trigger] ls[i], tick_of(h, at)) is None && born(ls[i]) != at,
     ensures
         received_ok(h, cfg, ls, at),
@@ -288,7 +289,7 @@ pub proof fn lemma_reset_reply_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq
 pub proof fn lemma_other_tail_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         opens_conn(h, cfg, ls, at),
-        forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) ==> !reset_ok(h, acts_before(ls[j], at), at),
+        forall|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) ==> !reset_ok(h, ls[j].acts.take(m), at),
         forall|j: int| 0 <= j < ls.len() ==> born(#[trigger] ls[j]) != at,
         at + 1 < h.len() ==> !(h[at + 1] is Sent),
         !stopped(h, at),

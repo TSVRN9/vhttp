@@ -225,7 +225,7 @@ proof fn lemma_open_slot_findings(
     }
     if conns::open_slot(s, c) {
         let q = s.slots[c].q;
-        if receive_step(q, d, path, now, rnd, new, ev) && new.v_conn_spec().v_phase_spec() is Open {
+        if receive_step(q, d, path, now, rnd, new, ev) && new.v_conn_spec().v_phase_spec() is Open && new.keys.len() == 3 {
             keys::lemma_receive_any_handshake_keys(q, d, path, now, rnd, new, ev, new.keys.update(1, Some(k)));
         }
     }

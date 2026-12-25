@@ -528,6 +528,10 @@ proof fn lemma_begun_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         units[k] is Datagram,
         slots_sound(run[k]),
         at == run[k].hist.len(),
+        run[k].hist.is_prefix_of(h),
+        at < h.len(),
+        h[at] is Recv,
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
         route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Reset(c),
     ensures
         ends_in_given(h, ls, at),

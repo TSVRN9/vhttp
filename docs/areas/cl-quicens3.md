@@ -6,7 +6,7 @@
 | 2. quic, quictls, shell: every packet of a datagram that opened and was dropped has its reason, over the run | proved (`lemma_receive_drops`, `taken::drops_known`) |
 | 3. `received_ok` against the RFC: four findings, MM-134 to MM-137 | fixed (docs/rca/2026-12-24-lawful-drops-refused.md) |
 | 3b. Row gate-acks-full: a held record takes a number that lengthens a run or joins two; the number that waits lies below no 32 runs (`held_by`, `ack_runs::lemma_few_above`) | proved, closed |
-| 4. `received_ok` over the lives, in `accounts_proved` | open: rows cl-quicens2, e4-token-table and cl-path-opened |
+| 4. `received_ok` over the lives, in `accounts_proved` | open: rows cl-quicens2, e4-over-early and e4-gen-tried (docs/areas/cl-received.md) |
 | 5. E5: the idle and the closing deadline as folds | open: row e5-deadlines |
 
 ## Piece 2
@@ -24,7 +24,7 @@
   and `addressed`, `refused_for` to `full_record` and `forgotten` (both are over the packets processed and the ACKs sent, which the lives have: `acts_heard`), `no_room` to `takes_from`, the connection's path of the
   handshake to `current_path`; and that `opened_by` is every packet that opens, which it is not where the walk ends early (row gate-walk-ends).
 - **Version Negotiation, Stateless Reset, a new connection.** `took` has them by the table's route. The step to the lives fails at one fact: a datagram routed to `Reset(c)` ends in a token that the client gave with an ID we
-  have used (`ends_in_token`). Row e4-token-table.
+  have used (`ends_in_token`). Row e4-token-table, closed since.
 - With cl-witness2 merged, `addressed` has part of `misplaced` (another ID than the datagram's first; an ID not in use). Both stand: `misplaced` also has the keys that went.
 
 ## E5

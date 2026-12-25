@@ -77,14 +77,24 @@ pub proof fn lemma_token_is_given(h: Seq<Ev>, ls: Seq<Life>, at: int)
     ensures
         ends_in_given(h, ls, at),
 {
-    let j = choose|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) && reset_ok(h, acts_before(ls[j], at), at);
-    let a = acts_before(ls[j], at);
-    let d = ev_data(h[at]);
-    let to = choose|to: Addr| #[trigger] is_reset_to(h, a, d, to);
-    let i = choose|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches
-        SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && reset_token == d.skip(d.len() - 16) && !we_retired(h, a, seq)
-        && exists|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to));
-    assert(frames_in(h, acts_before(ls[j], at))[i].f is NewConnectionId);
+}
+
+/// A token excuses nothing if the connection there whose client gave it could not take it (nothing was sent to its ID, or the ID is retired) and
+/// was not over: it took in a packet of a datagram that came later.
+#[verifier::spinoff_prover]
+pub proof fn lemma_spent_token_rejects(h: Seq<Ev>, ls: Seq<Life>, at: int)
+    requires
+        forall|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) ==> !reset_ok(h, ls[j].acts.take(m), at),
+        forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) ==> exists|i: int| 0 <= i < ls[j].acts.len() && (#[trigger] ls[j].acts[i]) is Opened
+            && !before(ls[j].acts[i], at),
+    ensures
+        !ends_in_given(h, ls, at),
+{
+    assert forall|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) implies !crate::over::over_since(ls[j], m) by {
+        let i = choose|i: int| 0 <= i < ls[j].acts.len() && (#[trigger] ls[j].acts[i]) is Opened && !before(ls[j].acts[i], at);
+        assert(m <= i);
+        assert(crate::heard::is_rx(ls[j].acts[i]));
+    }
 }
 
 /// With no connection there, nobody gave a token.

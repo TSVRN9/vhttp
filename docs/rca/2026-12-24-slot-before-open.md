@@ -17,7 +17,7 @@
   invariant, `slot_base`). `path_of` says so of each datagram; `slots_on_paths` says it, and that no two addresses are the same, at every view of every run
   (`lemma_slots_on_paths`, a conjunct of `datagrams_ok`, which `host::served` states of the program). A slot recorded for any other reason, in any call, does not verify.
   That quic takes no path for a datagram that opened nothing is its own step's clause (`gate_kept` in `conn_frames_judged`, open connections):
-  `critic::lemma_unopened_path_rejects`. What is not yet said over a run, or of a closing connection: row cl-path-opened.
+  `critic::lemma_unopened_path_rejects`. What is not yet said over a run, or of a closing connection: row cl-path-opened (closed since: shell `opened_from.rs`).
 - **The other way round**: quic forgets no path (`conn_paths_within` now ensures it of a datagram, `conn_paths_kept` of the rest), so there is no slot to free. If eviction is
   wired in (sc-cf-path-evict), the same equality forces the shell to free the slot with the path.
 - **Evidence**: crates/shell/tests/respond_g.rs `unopened_datagrams_take_no_address` counts the slots; with the old record put back it fails at the first made-up address (`[1, 2]`, not `[1]`).

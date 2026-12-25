@@ -399,16 +399,32 @@ pub open spec fn names_none(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 /// The datagram `h[at]` ends in a reset token that the client of a connection there gave it, for an ID in use (`is_reset_to`): it is a
 /// Stateless Reset, whatever its header, and nothing answers it.
 pub open spec fn ends_in_token(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
-    exists|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) && reset_ok(h, acts_before(ls[j], at), at)
+    exists|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && reset_ok(h, ls[j].acts.take(m), at)
 }
 
-/// The datagram `h[at]` ends in a reset token that the client of a connection there gave in a NEW_CONNECTION_ID frame, whether or not
-/// anything was sent to the connection ID it is for, and whether or not that ID is retired: `ends_in_token` and more.
+/// The first `m` acts of life `l` are those it had when `h[at]` came: each is of an event before it, and no clock read of before it, nor datagram
+/// sent before it, comes later. (A packet that was kept for its keys may be processed later, though its datagram came before.)
+pub open spec fn had_by(l: Life, at: int, m: int) -> bool {
+    &&& 0 <= m <= l.acts.len()
+    &&& forall|i: int| 0 <= i < m ==> before(#[trigger] l.acts[i], at) || l.acts[i] is Tls
+    &&& forall|i: int| m <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) is Tick || l.acts[i] is Sent ==> !before(l.acts[i], at))
+}
+
+/// The datagram `h[at]` ends in a reset token that a connection there takes for one of its client's (`ends_in_token`); or in one that the client of
+/// a connection there gave in a NEW_CONNECTION_ID frame, and that connection was over (`over_since`): from then on it took in nothing, and sent
+/// nothing but its close.
 pub open spec fn ends_in_given(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
-    let d = ev_data(h[at]);
-    d.len() >= 21 && exists|j: int, i: int| #![trigger frames_in(h, acts_before(ls[j], at))[i]]
-        alive(h, ls, at).contains(j) && 0 <= i < frames_in(h, acts_before(ls[j], at)).len() && (frames_in(h, acts_before(ls[j], at))[i].f matches
-            SpecFrame::NewConnectionId { reset_token, .. } && reset_token == d.skip(d.len() - 16))
+    ends_in_token(h, ls, at) || exists|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && token_came(
+        h,
+        ls[j].acts.take(m),
+        ev_data(h[at]),
+    ) && crate::over::over_since(ls[j], m)
+}
+
+/// `d` ends in a token that the client gave by the acts `a`, whatever became of the ID it is for.
+pub open spec fn token_came(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>) -> bool {
+    d.len() >= 21 && exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches
+        SpecFrame::NewConnectionId { reset_token, .. } && reset_token == d.skip(d.len() - 16))
 }
 
 /// The turns in which a connection that has something to do may be passed over for others.
@@ -717,14 +733,14 @@ pub open spec fn unfinished(h: Seq<Ev>, ls: Seq<Life>, at: int) -> Set<int> {
 }
 
 /// The client whose datagram `h[at]` opens a connection was met (`client_met`), as `received_ok` asks, but that a server may leave the datagram if it
-/// ends in any reset token a client there gave (`ends_in_given`).
+/// ends in the reset token of a connection there, one that is over included (`ends_in_given`).
 #[verifier::opaque]
 pub open spec fn begun_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     opens_conn(h, cfg, ls, at) && !ends_in_given(h, ls, at) && !unlucky_turn(h, ls, at) ==> client_met(h, cfg, ls, at)
 }
 
 /// The datagram `h[at]` was answered as `received_ok` asks of one that no connection takes, but that a server may leave it if it ends in
-/// any reset token a client there gave (`ends_in_given`). An unsupported version gets its Version Negotiation packet, whatever connection
+/// the reset token of a connection there, one that is over included (`ends_in_given`). An unsupported version gets its Version Negotiation packet, whatever connection
 /// IDs the datagram has (RFC 9000 §6.1); a packet for a connection ID that is none of ours, a Stateless Reset (§10.3).
 #[verifier::opaque]
 pub open spec fn answered_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {

@@ -103,7 +103,7 @@ proof fn lemma_twin_frames(h: Seq<Ev>, l: Life, m: Life, at: int)
     lemma_came_strip(b);
 }
 
-/// A token that a client gave is one that it gave.
+/// A token that excuses a datagram by the one list of lives does by the other.
 #[verifier::spinoff_prover]
 proof fn lemma_twin_token(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, at: int)
     requires
@@ -112,14 +112,17 @@ proof fn lemma_twin_token(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, at: int)
     ensures
         ends_in_given(h, ms, at),
 {
-    let d = ev_data(h[at]);
-    let (j, i) = choose|j: int, i: int| #![trigger frames_in(h, acts_before(ls[j], at))[i]]
-        alive(h, ls, at).contains(j) && 0 <= i < frames_in(h, acts_before(ls[j], at)).len() && (frames_in(h, acts_before(ls[j], at))[i].f matches
-            SpecFrame::NewConnectionId { reset_token, .. } && reset_token == d.skip(d.len() - 16));
     lemma_twin_alive(h, ls, ms, at);
+    let token = ends_in_token(h, ls, at);
+    let (j, e) = if token {
+        choose|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && reset_ok(h, ls[j].acts.take(m), at)
+    } else {
+        choose|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && token_came(h, ls[j].acts.take(m), ev_data(h[at]))
+            && crate::over::over_since(ls[j], m)
+    };
     lemma_twin(h, ls, ms, j);
-    lemma_twin_frames(h, ls[j], ms[j], at);
-    assert(frames_in(h, acts_before(ms[j], at))[i].f == frames_in(h, acts_before(ls[j], at))[i].f);
+    let n = crate::tokens_here::lemma_blind_given(h, arbitrary(), ls[j], ms[j], at, e);
+    assert(had_by(ms[j], at, n));
 }
 
 /// `answered_ok`, by the lives without loss recovery's acts.

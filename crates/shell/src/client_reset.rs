@@ -105,7 +105,7 @@ proof fn lemma_times_in(fs: Seq<Fr>, f: SpecFrame) -> (i: int)
 
 /// The connection `q`, whose logs are the acts `a`, was told the token `t`: the acts have it as `is_reset_to` does.
 #[verifier::spinoff_prover]
-proof fn lemma_token_acts(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq<u8>)
+pub proof fn lemma_token_acts(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq<u8>)
     requires
         bare(frames_in(h, a)) == rx_specs(rx_of(q.h3s.conn.rx_log)),
         sents(a) == sent_log(q),

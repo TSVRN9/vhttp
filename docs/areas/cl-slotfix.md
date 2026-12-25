@@ -24,7 +24,7 @@ What it does not say, and `takes_from` needs: that each of these addresses is on
 - so by induction over the run each held address is the peer of some `Opened` act's datagram. `path_of` gives the step: the only address a unit adds is `from`, and only if the path is new.
 What quic's step already refuses: an open connection that takes a path for a datagram no packet of which opened (`critic::lemma_unopened_path_rejects`, from `gate_kept` in
 `conn_frames_judged`). The missing piece is the positive one: a path that is new after `on_datagram` means a packet of this datagram was logged, in every phase, and that lifted
-over the run. Row cl-path-opened.
+over the run. Row cl-path-opened, closed since (shell `opened_from.rs`).
 
 ## For the merge
 
