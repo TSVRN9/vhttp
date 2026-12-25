@@ -3138,6 +3138,7 @@ impl Connection {
         proof {
             crate::api_spec::path_heard::lemma_sent_none(self.paths, self.now);
             lemma_rets_none(self.peer_cids.retire_pending_spec());
+            lemma_rets_acked_same(o.rs_view(), o.peer_ids(), self.peer_ids());
             Connection::lemma_poll_ended(o, *self);
             assert(self.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= o.local_cids.sent_spec());
         }
