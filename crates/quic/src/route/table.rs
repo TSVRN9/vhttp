@@ -1137,7 +1137,7 @@ impl RouteApi for RouteTable {
         NODE_BYTES * (nod3(cidx) + nod3(tidx) + nod3(tbc) + conn_nodes(seq(conns))) + TABLE_BYTES
     }
 
-    /// Not proved yet (row mem-turn-peak).
+    /// Not proved yet (carryover mem-turn-peak).
     open spec fn capped() -> bool {
         false
     }

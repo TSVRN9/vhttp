@@ -1,4 +1,4 @@
-//! What one unit and one turn may ask of the allocator, in bytes (row mem-turn-peak; docs/areas/cl-mem0.md, cl-m7.md). At any
+//! What one unit and one turn may ask of the allocator, in bytes (carryover mem-turn-peak). At any
 //! moment of a turn the bytes held are at most those held at its start and those asked for since, so `MEM_TOTAL + TURN_MEM` bounds
 //! the peak (`crate::peak`). Every unit ensures its cap here if the calls below it keep theirs (`calls_capped`), which is not proved
 //! yet of the shipped connection, route table and Retry key. Boot has mints of its own and is not covered.

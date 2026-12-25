@@ -943,7 +943,7 @@ pub open spec fn dgrams_out(h: Seq<Ev>) -> nat
 
 /// Every turn's requests to the allocator, in bytes, are bounded by the bytes it received and the datagrams it sent, and by
 /// `TURN_MEM`; so at any moment the server holds at most `MEM_TOTAL + TURN_MEM` (`crate::peak::theorem_peak_shipped`). Not a
-/// conjunct of `master` yet: `Server` ensures it under `Units::capped()` (row mem-turn-peak).
+/// conjunct of `master` yet: `Server` ensures it under `Units::capped()` (carryover mem-turn-peak).
 #[verifier::opaque]
 pub open spec fn peak_ok(h: Seq<Ev>, asked: Seq<nat>) -> bool {
     &&& asked.len() == clocks(h).len()

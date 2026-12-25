@@ -531,7 +531,7 @@ impl AdmissionApi for RetryKey {
         true
     }
 
-    /// Not proved yet (row mem-turn-peak).
+    /// Not proved yet (carryover mem-turn-peak).
     open spec fn capped() -> bool {
         false
     }
