@@ -416,10 +416,17 @@ pub open spec fn gen_used(a: Seq<Act>) -> nat {
     }
 }
 
-/// Every datagram sent holds a packet, and a 1-RTT packet only as its last (RFC 9000 §12.2): `sent_allowed` asks it of each.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+//# A packet with a short header does not include a length,
+//# so it can only be the last packet included in a UDP datagram.
+/// The datagram holds a packet, and a 1-RTT packet only as its last: `sent_allowed` asks it of each.
+pub open spec fn shape_ok(ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    ps.len() > 0 && gens.len() == ps.len() && forall|j: int| 0 <= j < ps.len() - 1 ==> !((#[trigger] ps[j]).kind is OneRtt)
+}
+
+/// So every datagram sent.
 pub open spec fn shaped(a: Seq<Act>) -> bool {
-    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { ps, gens, .. } ==> ps.len() > 0 && gens.len() == ps.len() && forall|j: int|
-        0 <= j < ps.len() - 1 ==> !((#[trigger] ps[j]).kind is OneRtt))
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { ps, gens, .. } ==> shape_ok(ps, gens))
 }
 
 /// `gen_ok` less the acknowledgement: a 1-RTT packet's generation is the last one used, or the next, once: after a packet of ours in the last one
@@ -432,9 +439,10 @@ pub open spec fn gen_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: S
     }
 }
 
-/// B4 of the datagram `ps`, of a life whose datagrams are `shaped`; one that holds a close alone is left out.
+/// B4 of the datagram `ps`, and its shape (`shape_ok`); the generation of one that holds a close alone is left out.
 pub open spec fn gens_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
-    shaped(a) && !(forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger] ps[i].frames[j] is ConnectionClose)
+    &&& shape_ok(ps, gens)
+    &&& !(forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger] ps[i].frames[j] is ConnectionClose)
         ==> forall|j: int| 0 <= j < ps.len() ==> gen_led(h, cfg, l, a, #[trigger] ps[j], gens[j])
 }
 

@@ -58,21 +58,35 @@ proof fn lemma_acked_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: S
 #[verifier::spinoff_prover]
 proof fn lemma_all_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
+        shaped(a),
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
     ensures
         gens_led(h, cfg, l, a, ps, gens),
 {
-    if shaped(a) {
-        assert forall|j: int| 0 <= j < ps.len() implies gen_led(h, cfg, l, a, #[trigger] ps[j], gens[j]) by {
-            lemma_packet_keyed(h, cfg, l, a, at, ps, gens, j);
-            lemma_acked_led(h, cfg, l, a, ps[j], gens[j]);
-        }
+    lemma_act_shaped(h, cfg, l, a, at, ps, gens);
+    assert forall|j: int| 0 <= j < ps.len() implies gen_led(h, cfg, l, a, #[trigger] ps[j], gens[j]) by {
+        lemma_packet_keyed(h, cfg, l, a, at, ps, gens, j);
+        lemma_acked_led(h, cfg, l, a, ps[j], gens[j]);
     }
+}
+
+/// `packet_allowed` asks of a datagram's last packet that no 1-RTT packet is before it.
+#[verifier::spinoff_prover]
+proof fn lemma_act_shaped(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+    ensures
+        shape_ok(ps, gens),
+{
+    assert(ps.len() > 0);
+    let j = ps.len() - 1;
+    assert(packet_allowed(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, j), j));
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_act_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
+        shaped(a),
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
     ensures
         sealed_ok(h, cfg, l, a, at, ps, gens),
@@ -104,9 +118,18 @@ pub proof fn lemma_life_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         dgrams_sealed(h, cfg, l),
 {
     hide(act_ok);
+    assert(shaped(l.acts)) by {
+        assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { ps, gens, .. } ==> shape_ok(ps, gens)) by {
+            if let Act::Sent { at, ps, gens } = l.acts[i] {
+                assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
+                lemma_act_shaped(h, cfg, l, l.acts.take(i), at, ps, gens);
+            }
+        }
+    }
     assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(h, cfg, l, l.acts.take(i), at, ps, gens)) by {
         if let Act::Sent { at, ps, gens } = l.acts[i] {
             assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
+            assert(shaped(l.acts.take(i)));
             lemma_act_sealed(h, cfg, l, l.acts.take(i), at, ps, gens);
         }
     }
@@ -223,13 +246,26 @@ pub proof fn lemma_no_generation_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
     assert(!dgrams_sealed(h, cfg, ls[j]));
 }
 
+/// A datagram with no packet, or one with something behind a 1-RTT packet (RFC 9000 §12.2), a close or not.
+pub proof fn lemma_shapeless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len(),
+        ls[j].acts[i] matches Act::Sent { ps, .. } && (ps.len() == 0 || 0 <= m < ps.len() - 1 && ps[m].kind is OneRtt),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    if dgrams_sealed(h, cfg, ls[j]) {
+        assert(sealed_ok(h, cfg, ls[j], ls[j].acts.take(i), ls[j].acts[i]->Sent_at, ls[j].acts[i]->Sent_ps, ls[j].acts[i]->Sent_gens));
+    }
+}
+
 /// Packet `m` of datagram `i` of a life whose datagrams are sealed, one that holds more than a close.
 #[verifier::spinoff_prover]
 proof fn lemma_sealed_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: int, x: int, y: int)
     requires
         dgrams_sealed(h, cfg, l),
         0 <= i < l.acts.len(),
-        shaped(l.acts.take(i)),
         l.acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len() && 0 <= x < ps.len() && 0 <= y
             < ps[x].frames.len() && !(ps[x].frames[y] is ConnectionClose),
     ensures
@@ -238,7 +274,6 @@ proof fn lemma_sealed_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: int, 
     hide(keys_of);
     hide(keys_in_use);
     hide(wire);
-    hide(shaped);
     hide(gen_led);
     if let Act::Sent { at, ps, gens } = l.acts[i] {
         assert(gens_led(h, cfg, l, l.acts.take(i), ps, gens));
@@ -250,7 +285,6 @@ pub proof fn lemma_other_generation_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq
     requires
         0 <= j < ls.len(),
         0 <= i < ls[j].acts.len(),
-        shaped(ls[j].acts.take(i)),
         ls[j].acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len() && ps[m].kind is OneRtt && 0
             <= x < ps.len() && 0 <= y < ps[x].frames.len() && !(ps[x].frames[y] is ConnectionClose) && (gens[m] < gen_used(ls[j].acts.take(i))
             || gens[m] > gen_used(ls[j].acts.take(i)) + 1),
@@ -267,7 +301,6 @@ pub proof fn lemma_early_update_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
     requires
         0 <= j < ls.len(),
         0 <= i < ls[j].acts.len(),
-        shaped(ls[j].acts.take(i)),
         ls[j].acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len() && ps[m].kind is OneRtt && 0
             <= x < ps.len() && 0 <= y < ps[x].frames.len() && !(ps[x].frames[y] is ConnectionClose) && gens[m] == gen_used(ls[j].acts.take(i)) + 1
             && (forall|b: int, off: nat, seen: nat| !#[trigger] authentic(h, cfg, ls[j], ls[j].acts.take(i), b, off, seen, gens[m])),

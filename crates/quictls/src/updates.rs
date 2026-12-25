@@ -442,6 +442,26 @@ proof fn lemma_polled_1rtt(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: 
     }
 }
 
+/// A datagram polled holds a packet, and a 1-RTT packet only as its last (RFC 9000 §12.2), whatever the connection's phase.
+#[verifier::spinoff_prover]
+pub proof fn lemma_transmit_shape(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: PathId, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, Some(p), out),
+    ensures
+        ({
+            let ps = new.h3s.conn.v_out_log().last().packets;
+            ps.len() > 0 && quic::conn::one_rtt_last(ps)
+        }),
+{
+    reveal(transmit_step);
+    let i = qs_updated(old, now, true);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, Some(p), out);
+    reveal(qs_tx_kp);
+    let l = new.h3s.conn.v_out_log().last();
+    assert(v_transmit_ok(m.h3s.conn, new.h3s.conn, l));
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(m.h3s.conn, new.h3s.conn, l);
+}
+
 /// A poll reopens nothing.
 #[verifier::spinoff_prover]
 proof fn lemma_polled_open(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)

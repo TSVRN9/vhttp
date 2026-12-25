@@ -71,7 +71,7 @@ pub open spec fn led_by(h: Seq<Ev>, a: Seq<Act>, log: Seq<TlsCall>, s: (nat, Opt
 /// The generation of an open connection `q`, whose life did `a`.
 #[verifier::opaque]
 pub open spec fn gens_told(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer) -> bool {
-    is_open(q) && shaped(a) ==> kp_installed(q) && (unforgot(q) ==> led_by(h, a, q.log, kp_sum(q.kp), gen_used(a)))
+    shaped(a) && (is_open(q) ==> kp_installed(q) && (unforgot(q) ==> led_by(h, a, q.log, kp_sum(q.kp), gen_used(a))))
 }
 
 /// So of every connection.
@@ -91,18 +91,17 @@ proof fn lemma_used_on(a: Seq<Act>, b: Seq<Act>)
     ensures
         gen_got(a) <= gen_got(b),
         gen_sent(b) == gen_sent(a),
-        shaped(b) ==> shaped(a),
+        shaped(a) ==> shaped(b),
         forall|g: nat| #[trigger] sent_in(a, g) ==> sent_in(b, g),
     decreases b.len(),
 {
     assert forall|i: int| 0 <= i < a.len() implies a[i] == #[trigger] b[i] by {
         assert(b.take(a.len() as int)[i] == b[i]);
     }
-    assert(shaped(b) ==> shaped(a)) by {
-        if shaped(b) {
-            assert forall|i: int| 0 <= i < a.len() implies ((#[trigger] a[i]) matches Act::Sent { ps, gens, .. } ==> ps.len() > 0 && gens.len()
-                == ps.len() && forall|j: int| 0 <= j < ps.len() - 1 ==> !((#[trigger] ps[j]).kind is OneRtt)) by {
-                assert(a[i] == b[i]);
+    assert(shaped(a) ==> shaped(b)) by {
+        if shaped(a) {
+            assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Sent { ps, gens, .. } ==> shape_ok(ps, gens)) by {
+                assert(i < a.len() ==> a[i] == b[i]);
             }
         }
     }
@@ -129,11 +128,10 @@ proof fn lemma_used_on(a: Seq<Act>, b: Seq<Act>)
 proof fn lemma_used_push(a: Seq<Act>, x: Act)
     requires
         x is Sent,
-        shaped(a.push(x)),
-    ensures
         shaped(a),
-        x->Sent_ps.len() > 0 && x->Sent_gens.len() == x->Sent_ps.len(),
-        forall|j: int| 0 <= j < x->Sent_ps.len() - 1 ==> !((#[trigger] x->Sent_ps[j]).kind is OneRtt),
+        shape_ok(x->Sent_ps, x->Sent_gens),
+    ensures
+        shaped(a.push(x)),
         gen_used(a.push(x)) == if x->Sent_ps.last().kind is OneRtt && x->Sent_gens.last() > gen_used(a) {
             x->Sent_gens.last()
         } else {
@@ -144,9 +142,8 @@ proof fn lemma_used_push(a: Seq<Act>, x: Act)
 {
     let b = a.push(x);
     assert(b[a.len() as int] == x);
-    assert forall|i: int| 0 <= i < a.len() implies ((#[trigger] a[i]) matches Act::Sent { ps, gens, .. } ==> ps.len() > 0 && gens.len() == ps.len()
-        && forall|j: int| 0 <= j < ps.len() - 1 ==> !((#[trigger] ps[j]).kind is OneRtt)) by {
-        assert(a[i] == b[i]);
+    assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Sent { ps, gens, .. } ==> shape_ok(ps, gens)) by {
+        assert(i < a.len() ==> a[i] == b[i]);
     }
     assert(b.drop_last() =~= a);
     assert forall|g: nat| #[trigger] sent_in(a, g) implies sent_in(b, g) by {
@@ -193,8 +190,8 @@ proof fn lemma_quiet(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life,
 {
     reveal(gens_told);
     let (a, b) = (l.acts, m.acts);
-    if is_open(q) && shaped(b) {
-        lemma_used_on(a, b);
+    lemma_used_on(a, b);
+    if is_open(q) {
         assert(kp_went(p.kp, p.log, q.kp, q.log, d));
         lemma_went_kept(p, q, d);
         if unforgot(q) {
@@ -294,9 +291,10 @@ proof fn lemma_sent(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u64, q: Spe
     let gens = gens_from(p, now, ps);
     let x = Act::Sent { at, ps, gens };
     let b = a.push(x);
-    if is_open(q) && shaped(b) {
+    lemma_transmit_shape(p, now, q, path, out);
+    lemma_used_push(a, x);
+    if is_open(q) {
         lemma_transmit_went(p, now, q, Some(path), out);
-        lemma_used_push(a, x);
         let v = qs_updated(p, now, true);
         if unforgot(q) {
             assert(unforgot(p));
@@ -330,7 +328,7 @@ proof fn lemma_unsent_poll(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u64,
         gens_told(h, a, q),
 {
     reveal(gens_told);
-    if is_open(q) && shaped(a) {
+    if is_open(q) {
         lemma_transmit_went(p, now, q, None, out);
     }
 }
@@ -366,7 +364,8 @@ proof fn lemma_dgram_led(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     let gens = gens_from(p, now, ps);
     let v = qs_updated(p, now, true);
     let closes = forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger] ps[i].frames[j] is ConnectionClose;
-    if shaped(a) && !closes {
+    lemma_transmit_shape(p, now, q, path, out);
+    if !closes {
         lemma_transmit_open(p, now, q, Some(path), out);
         lemma_transmit_went(p, now, q, Some(path), out);
         lemma_under_keys(p, now, q, path, out);
@@ -385,7 +384,7 @@ proof fn lemma_dgram_led(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 proof fn lemma_led_one(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecQuicServer, v: (nat, Option<u64>, bool))
     requires
         gens_told(h0, a, p),
-        is_open(p) && shaped(a) && p.kp is Some,
+        is_open(p) && p.kp is Some,
         h0.is_prefix_of(h),
         forall|at: int| 0 <= at < h0.len() && (#[trigger] h[at]) is Recv ==> ev_now(h[at]) <= time_of(h, a),
         told_by(h, cfg.chains, Life { acts: a, ..l }, p.log),
