@@ -127,7 +127,7 @@ pub proof fn lemma_folds(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 // What HTTP/3 read, and TLS was given
 // =====================================================================================================================
 
-proof fn lemma_strip_reads(a: Seq<Act>, id: u64, lv: Level)
+pub proof fn lemma_strip_reads(a: Seq<Act>, id: u64, lv: Level)
     ensures
         h3_read(a, id) == h3_read(strip(a), id),
         read_ids(a) == read_ids(strip(a)),
@@ -494,6 +494,13 @@ proof fn lemma_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, 
     } else if uni_ends(h, l, a) {
         let (id, c) = choose|id: u64, c: u64| id % 4 == 2 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c);
         assert(h3_read(a, id) == h3_read(b, id));
+        assert(rfc_h3_close(h3_seen(h, m, b), id, h3_read(b, id).1, c));
+    } else if req_ends(h, l, a) {
+        let (id, c) = choose|id: u64, c: u64| id % 4 == 0 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c)
+            && request_ends(h, a, id);
+        assert(h3_read(a, id) == h3_read(b, id));
+        crate::blind_reads::lemma_heeded_same(h, a, b, id);
+        assert(request_ends(h, b, id));
         assert(rfc_h3_close(h3_seen(h, m, b), id, h3_read(b, id).1, c));
     } else if critical_ends(h, a) {
         assert forall|id: u64| #[trigger] read_bytes(h, a, id) == read_bytes(h, b, id) by {

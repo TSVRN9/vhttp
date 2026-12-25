@@ -871,15 +871,22 @@ pub open spec fn uni_ends(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
     exists|id: u64, c: u64| id % 4 == 2 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c)
 }
 
+/// The bytes of a request stream that HTTP/3 had read by the acts `a` are in error, and so are those that it needed (`request_ends`).
+pub open spec fn req_ends(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
+    exists|id: u64, c: u64| id % 4 == 0 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c) && request_ends(
+        h, a, id)
+}
+
 /// D2: by the acts `a` the connection must end, for a packet refused, for a frame that breaks a rule, for what TLS or the client's
-/// transport parameters are, for a unidirectional stream of HTTP/3's, or for a critical stream that a frame closed. Not here: a request
-/// stream in error (row mm-end-request).
+/// transport parameters are, for a unidirectional stream of HTTP/3's, for a request stream while the server needed it, or for a
+/// critical stream that a frame closed.
 pub open spec fn must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let (_, ev, stop) = tls(h, cfg, l, a);
     ||| exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused
     ||| exists|n: int| #[trigger] act_ends(h, cfg, a, n)
     ||| stop is Some
     ||| uni_ends(h, l, a)
+    ||| req_ends(h, l, a)
     ||| critical_ends(h, a)
     ||| left_behind(h, cfg, l, a)
     ||| peer_params(ev) matches Some(b) && match rfc_transport_params(b, true) {

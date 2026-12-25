@@ -137,6 +137,7 @@ proof fn lemma_end_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq
         a.len() > 0 ==> first_scid(a) == scid_of(y),
         must_end(h, cfg, l, a),
         !uni_ends(h, l, a),
+        !req_ends(h, l, a),
         !critical_ends(h, a),
         forall|n: int| !#[trigger] act_ends(h, cfg, a, n),
         forall|i: int| 0 <= i < a.len() ==> !(#[trigger] a[i] matches Act::Refused { code, .. } && code == KEY_UPDATE_ERROR),
@@ -261,6 +262,7 @@ proof fn lemma_sent_end(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l
             lemma_no_frame(h, cfg, l, a, ps, q, k);
         }
         crate::quiet_h3::lemma_quiet_judged(h, l, a, q.log);
+        crate::heeds::lemma_heeds_judged(h, l, a);
         let e = lemma_end_log(h, cfg, l, a, q.log);
         assert(q.h3s.conn.v_client_scid_spec() == scid_of(q.log)) by {
             reveal(ends_told);

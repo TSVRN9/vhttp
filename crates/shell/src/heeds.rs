@@ -216,6 +216,16 @@ pub proof fn lemma_heeds_sends(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     }
 }
 
+/// Then no request stream must end the life.
+pub proof fn lemma_heeds_judged(h: Seq<Ev>, l: Life, a: Seq<Act>)
+    requires
+        heeds(h, a),
+    ensures
+        !req_ends(h, l, a),
+{
+    reveal(heeds);
+}
+
 /// `heeds` of the life that each open connection of a view leads.
 #[verifier::opaque]
 pub open spec fn opens_heed(h: Seq<Ev>, s: SpecServer, w: World) -> bool {

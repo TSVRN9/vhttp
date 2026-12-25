@@ -172,6 +172,9 @@ pub mod early;
 pub mod heeds;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod blind_reads;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod first_read;
 #[cfg(verus_keep_ghost)]
 pub mod rested;

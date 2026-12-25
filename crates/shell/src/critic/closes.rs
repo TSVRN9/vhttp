@@ -303,6 +303,8 @@ pub proof fn lemma_must_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         (true, c)
     } else if uni_ends(h, l, a) {
         (true, lemma_uni_broken(h, cfg, l, a))
+    } else if req_ends(h, l, a) {
+        (true, lemma_req_broken(h, cfg, l, a))
     } else if critical_ends(h, a) {
         crate::critic::cut::lemma_ends_closed(h, a);
         lemma_closed_broken(h, cfg, l, a);
@@ -347,12 +349,27 @@ proof fn lemma_uni_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> 
     c
 }
 
+/// A request stream in error.
+#[verifier::spinoff_prover]
+proof fn lemma_req_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> (c: u64)
+    requires
+        req_ends(h, l, a),
+    ensures
+        broken(h, cfg, l, a, true, c),
+{
+    hide(rfc_h3_close);
+    let (id, c) = choose|id: u64, c: u64| id % 4 == 0 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c)
+        && request_ends(h, a, id);
+    c
+}
+
 /// Anything else that must end the connection.
 #[verifier::spinoff_prover]
 proof fn lemma_end_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> (r: (bool, u64))
     requires
         must_end(h, cfg, l, a),
         !uni_ends(h, l, a),
+        !req_ends(h, l, a),
         !critical_ends(h, a),
     ensures
         broken(h, cfg, l, a, r.0, r.1),
@@ -450,6 +467,27 @@ pub proof fn lemma_goes_on_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k
         if 0 <= i < n && ls[k].acts[i] is Refused {
             assert(a[i] is Refused);
         }
+        assert(must_end(h, cfg, ls[k], a));
+        assert(only_closes(ls[k].acts[n]->Sent_ps));
+    }
+}
+
+/// Row mm-end-request (closed): the bytes the client sent on a request stream break a rule of HTTP/3's while the
+/// server needs them (RFC 9114 §4.1), and the life then sends anything but a close.
+pub proof fn lemma_request_goes_on_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, id: u64, c: u64, m: int, x: int)
+    requires
+        0 <= k < ls.len(),
+        0 <= n < ls[k].acts.len(),
+        id % 4 == 0 && h3_read(ls[k].acts.take(n), id).0 > 0,
+        rfc_h3_close(h3_seen(h, ls[k], ls[k].acts.take(n)), id, h3_read(ls[k].acts.take(n), id).1, c),
+        request_ends(h, ls[k].acts.take(n), id),
+        ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && !(ps[m].frames[x] is ConnectionClose),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    let a = ls[k].acts.take(n);
+    if errors_end(h, cfg, ls[k]) {
+        assert(req_ends(h, ls[k], a));
         assert(must_end(h, cfg, ls[k], a));
         assert(only_closes(ls[k].acts[n]->Sent_ps));
     }

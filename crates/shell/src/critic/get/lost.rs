@@ -322,6 +322,31 @@ proof fn lemma_quiet_uni_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     assert(rfc_h3_close(h3_seen(h, l, b), id, h3_read(b, id).1, c));
 }
 
+/// Nor of a request stream.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_req_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        quieted(a, b),
+        req_ends(h, l, a),
+    ensures
+        req_ends(h, l, b),
+{
+    lemma_quiet_wire(h, cfg, l, a, b);
+    lemma_quiet_counts(h, a, b);
+    assert forall|id: u64| #[trigger] read_bytes(h, a, id) == read_bytes(h, b, id) by {
+        assert(h3_read(a, id) == h3_read(b, id));
+    }
+    assert(h3_seen(h, l, a).req =~= h3_seen(h, l, b).req);
+    assert(h3_seen(h, l, a).uni =~= h3_seen(h, l, b).uni);
+    assert(h3_seen(h, l, a) == h3_seen(h, l, b));
+    let (id, c) = choose|id: u64, c: u64| id % 4 == 0 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c)
+        && request_ends(h, a, id);
+    assert(h3_read(a, id) == h3_read(b, id));
+    lemma_quiet_heeded(h, a, b, id);
+    lemma_quiet_request(h, a, b, id);
+    assert(rfc_h3_close(h3_seen(h, l, b), id, h3_read(b, id).1, c));
+}
+
 /// Nor does one make the connection end for what the client did.
 #[verifier::spinoff_prover]
 proof fn lemma_quiet_must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
@@ -340,6 +365,9 @@ proof fn lemma_quiet_must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     }
     if uni_ends(h, l, a) {
         lemma_quiet_uni_ends(h, cfg, l, a, b);
+    }
+    if req_ends(h, l, a) {
+        lemma_quiet_req_ends(h, cfg, l, a, b);
     }
     if critical_ends(h, a) {
         lemma_quiet_critical(h, cfg, l, a, b);
