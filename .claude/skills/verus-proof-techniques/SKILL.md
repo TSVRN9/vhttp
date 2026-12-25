@@ -243,6 +243,9 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 only the modules edited were run. A `quick.sh` in the background is read by its last lines, not by the exit code of the command around it.
 A satisfiability lemma without `#[verifier::spinoff_prover]` can cost half again as much in the whole-crate run as in `dev.sh`.
 
+**A lemma that takes an opaque relation apart to hand on its parts: state the parts as one conjunct of it.** `quictls::qsg::receive::lemma_rx_half` revealed `rx_step_post` and rebuilt `rx_half` from the same clauses: 10.4M in the
+whole crate, and hides and splits made it 11M to 12M (each adds the fuel axiom, move 24). With `rx_half(..)` itself in `rx_step_post`, proved once by `rx_step`, which had room, it left the list of the dearest four (dev, under 30%).
+
 ## Adding to this file
 Found a move that worked and is not here, or a pitfall in one that is? Add it: when it applies, the move, one example with its fn, commit and
 rlimit before and after. Say what you did not measure.
