@@ -108,7 +108,7 @@ pub open spec fn home_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: SpecServ
 
 /// It stayed before, too.
 #[verifier::spinoff_prover]
-proof fn lemma_stayed_back(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, x: Addr)
+pub proof fn lemma_stayed_back(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, x: Addr)
     requires
         world_ok(old, w),
         grows(w.ls, w2.ls),
@@ -129,7 +129,7 @@ proof fn lemma_stayed_back(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
 }
 
 /// What `whole_next` puts into the life of an open slot.
-proof fn lemma_next_woven(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_next_woven(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         w2.who.contains_key(c),
@@ -147,7 +147,7 @@ proof fn lemma_next_woven(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
 }
 
 /// Where TLS's draw is, in the whole history.
-proof fn lemma_drew_in(h: Seq<Ev>, old: SpecServer, u: Unit, rnd: SpecRand)
+pub proof fn lemma_drew_in(h: Seq<Ev>, old: SpecServer, u: Unit, rnd: SpecRand)
     requires
         old.hist.is_prefix_of(h),
         old.hist.len() > 0 && old.hist[0] is Start,
@@ -164,7 +164,7 @@ proof fn lemma_drew_in(h: Seq<Ev>, old: SpecServer, u: Unit, rnd: SpecRand)
 }
 
 /// A slot that stayed leads the life it led.
-proof fn lemma_same_who(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub proof fn lemma_same_who(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         w.who.contains_key(c) && w2.who.contains_key(c),
@@ -508,7 +508,7 @@ proof fn lemma_home_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
 // =====================================================================================================================
 
 /// What the run says of view `k`.
-proof fn lemma_seen_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_seen_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),

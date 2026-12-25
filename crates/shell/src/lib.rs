@@ -56,6 +56,8 @@ pub mod home_run;
 pub mod home_unit;
 #[cfg(verus_keep_ghost)]
 pub mod home_rtt;
+#[cfg(verus_keep_ghost)]
+pub mod tally;
 pub mod firsts;
 pub mod lifted;
 pub mod named;
