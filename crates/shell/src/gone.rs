@@ -562,7 +562,7 @@ pub proof fn lemma_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 // ---- What the statement refuses.
 
 /// A connection that was forgotten for no reason.
-pub proof fn lemma_over_untold(h: Seq<Ev>, now: u64, c: SpecConn)
+pub proof fn lemma_over_untold_rejects(h: Seq<Ev>, now: u64, c: SpecConn)
     requires
         c.v_phase_spec() is Closed,
         c.v_out_log().len() == 0,

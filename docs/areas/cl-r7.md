@@ -20,7 +20,7 @@ Brief R7 (`gone_ok` and `Wake`). Rows E3 and E5 of [the master theorem](../maste
 ## What refuses what
 
 `critic/gone.rs`: `lemma_dropped_alive_rejects` (a connection alive and well is not dropped), with `lemma_hasty_rejects` (the good run, dropped right after its response, is such a history);
-`lemma_dropped_early_rejects` (dropped before its idle timeout). `critic/slept.rs`: `lemma_overslept_refused`. The good runs satisfy all of it (`lemma_good_gone`, `lemma_closed_gone`).
+`lemma_dropped_early_rejects` (dropped before its idle timeout). `critic/slept.rs`: `lemma_overslept_rejects`, `lemma_slow_handshake_rejects`, `lemma_woken_late_rejects`. The good runs satisfy all of it (`lemma_good_gone`, `lemma_closed_gone`).
 
 ## Bugs
 
