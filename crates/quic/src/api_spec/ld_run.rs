@@ -596,9 +596,14 @@ pub open spec fn ld_room(o: LdRun, n: LdRun, mad: u64) -> bool {
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> room_act((#[trigger] n.steps[i]).act, mad)
 }
 
-/// From step `i` of `n` on, no packet is given up once one was sent.
+/// Such a step, by any `mad`.
+pub open spec fn makes_room(act: LdAct) -> bool {
+    act is Evicted || act is Pump
+}
+
+/// From step `i` of `n` on, no packet is given up, and no record freed, once a packet was sent.
 pub open spec fn room_first(n: LdRun, i: int) -> bool {
-    forall|u: int, v: int| i <= u < v < n.steps.len() && (#[trigger] n.steps[u]).act is Sent ==> !((#[trigger] n.steps[v]).act is Evicted)
+    forall|u: int, v: int| i <= u < v < n.steps.len() && (#[trigger] n.steps[u]).act is Sent ==> !makes_room((#[trigger] n.steps[v]).act)
 }
 
 /// The run went on from `o` to `n` by a poll's steps, room for a probe made first, and, if it sent nothing (`none`), last the mark of the

@@ -25,7 +25,7 @@ use quic::api_spec::ld_aloft::{lemma_queued_ok, queued_ok};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fold::{lemma_queue_step, waiting};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_run::{first_lost, ld_ok, probe_owed, rfc_lost, sents};
+use quic::api_spec::ld_run::{first_lost, ld_ok, makes_room, probe_owed, rfc_lost, sents};
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 use quic::datagram::{PathId, SpecOutPacket};
 use quic::payload::PacketKind;
@@ -615,10 +615,10 @@ pub proof fn lemma_made_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, add
     lemma_nth_mono(r.steps, tx, o, marks_in(xs, tx, xs.len() as int), marks_in(xs, tx, xs.len() as int));
 }
 
-/// Each packet that `n` gave up since `o` it gave up between two of the datagrams `xs`.
+/// Each packet that `n` gave up or freed the record of since `o`, it did between two of the datagrams `xs`.
 #[verifier::opaque]
 pub open spec fn spaced(h: Seq<Ev>, o: LdRun, n: LdRun, xs: Seq<Act>) -> bool {
-    forall|v: int| o.steps.len() <= v < n.steps.len() && (#[trigger] n.steps[v]).act is Evicted ==> exists|m: int| 0 <= m <= xs.len() && sents(
+    forall|v: int| o.steps.len() <= v < n.steps.len() && makes_room((#[trigger] n.steps[v]).act) ==> exists|m: int| 0 <= m <= xs.len() && sents(
         n.steps.take(v),
     ).len() == sents(o.steps).len() + (#[trigger] flights(h, xs.take(m))).len()
 }
@@ -756,7 +756,7 @@ proof fn lemma_spaced_next(h: Seq<Ev>, o: LdRun, p: LdRun, q: LdRun, xs: Seq<Act
 {
     reveal(spaced);
     let ys = xs + more;
-    assert forall|v: int| o.steps.len() <= v < q.steps.len() && (#[trigger] q.steps[v]).act is Evicted implies exists|m: int| 0 <= m <= ys.len() && sents(
+    assert forall|v: int| o.steps.len() <= v < q.steps.len() && makes_room((#[trigger] q.steps[v]).act) implies exists|m: int| 0 <= m <= ys.len() && sents(
         q.steps.take(v),
     ).len() == sents(o.steps).len() + (#[trigger] flights(h, ys.take(m))).len() by {
         if v < p.steps.len() {

@@ -79,10 +79,10 @@ pub proof fn lemma_owes_pto(r: LdRun, i: int, k: PacketKind)
     }
 }
 
-/// Each packet that the run gave up since `o` it gave up before it sent any.
+/// Each packet that the run gave up or freed the record of since `o`, it did before it sent any.
 #[verifier::opaque]
 pub open spec fn apart_from(o: LdRun, n: LdRun) -> bool {
-    forall|v: int| o.steps.len() <= v < n.steps.len() && (#[trigger] n.steps[v]).act is Evicted ==> sents(n.steps.take(v)) == sents(o.steps)
+    forall|v: int| o.steps.len() <= v < n.steps.len() && makes_room((#[trigger] n.steps[v]).act) ==> sents(n.steps.take(v)) == sents(o.steps)
 }
 
 /// None of the steps before the `v`th sent.
@@ -120,7 +120,7 @@ pub proof fn lemma_polled_apart(o: LdRun, n: LdRun, mad: u64, none: bool)
     assert(i <= n.steps.len()) by {
         reveal(LdRun::grew);
     }
-    assert forall|v: int| i <= v < n.steps.len() && (#[trigger] n.steps[v]).act is Evicted implies sents(n.steps.take(v)) == sents(o.steps) by {
+    assert forall|v: int| i <= v < n.steps.len() && makes_room((#[trigger] n.steps[v]).act) implies sents(n.steps.take(v)) == sents(o.steps) by {
         assert forall|u: int| i <= u < v implies !((#[trigger] n.steps[u]).act is Sent) by {
             assert(room_first(n, i));
         }

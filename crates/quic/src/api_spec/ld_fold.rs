@@ -568,6 +568,15 @@ proof fn lemma_waiting_front(b: Seq<SpecRecBatch>)
     }
 }
 
+proof fn lemma_front_open(v: SpecRecovery)
+    requires
+        rec_inv(v),
+        v.backlog.len() > 0,
+    ensures
+        v.backlog[0].next < v.backlog[0].records.len(),
+{
+}
+
 /// A push queues its packets last; a pump step takes the oldest; nothing else touches the queue.
 #[verifier::spinoff_prover]
 pub proof fn lemma_queue_step(a: LdState, act: LdAct, b: LdState)
@@ -577,8 +586,6 @@ pub proof fn lemma_queue_step(a: LdState, act: LdAct, b: LdState)
     ensures
         waiting(a.v.backlog) + detects(a, act) == takes(a, act) + waiting(b.v.backlog),
 {
-    hide(rec_inv);
-    hide(pc_apply);
     let (p, q) = (a.v.backlog, b.v.backlog);
     let none = Seq::<Fate>::empty();
     if act is Acked || act is Lost || act is Evicted {
@@ -593,7 +600,7 @@ pub proof fn lemma_queue_step(a: LdState, act: LdAct, b: LdState)
         assert(waiting(p) + d =~= none + waiting(q));
     } else if act is Pump {
         if a.v.teardown == 0 && p.len() > 0 {
-            assert(p[0].next < p[0].records.len()) by { reveal(rec_inv); }
+            lemma_front_open(a.v);
             lemma_waiting_front(p);
             lemma_pump_queue(a.v, b.v, act->Pump_mad, act->Pump_now);
         } else {
