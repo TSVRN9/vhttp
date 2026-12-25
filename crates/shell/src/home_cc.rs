@@ -753,7 +753,7 @@ proof fn lemma_window_unsent(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int, 
 // =====================================================================================================================
 
 /// Before the `c`th packet in flight after step `i` is sent, just `c` are.
-proof fn lemma_nth_exact(s: Seq<LdStep>, i: int, c: nat)
+pub proof fn lemma_nth_exact(s: Seq<LdStep>, i: int, c: nat)
     requires
         0 <= i <= s.len(),
         nth_mark(s, true, i, c) < s.len(),

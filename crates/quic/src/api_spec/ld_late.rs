@@ -228,7 +228,7 @@ pub proof fn lemma_flight_live(r: LdRun, i: int, k: PacketKind)
 }
 
 /// The step that sent the `x`th packet in flight.
-proof fn lemma_sent_step(r: LdRun, j: int, x: int) -> (i: int)
+pub proof fn lemma_sent_step(r: LdRun, j: int, x: int) -> (i: int)
     requires
         0 <= j <= r.steps.len(),
         0 <= x < sents(r.steps.take(j)).len(),

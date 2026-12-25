@@ -97,6 +97,8 @@ pub mod home_end;
 #[cfg(verus_keep_ghost)]
 pub mod home_fired;
 #[cfg(verus_keep_ghost)]
+pub mod probe_owed;
+#[cfg(verus_keep_ghost)]
 pub mod home_lasting;
 #[cfg(verus_keep_ghost)]
 pub mod home_room;

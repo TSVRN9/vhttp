@@ -55,8 +55,6 @@ pub proof fn lemma_queue_moves(a: LdState, act: LdAct, b: LdState)
             }
         }),
 {
-    hide(rec_inv);
-    hide(pc_apply);
     let (p, q) = (a.v.backlog, b.v.backlog);
     if act is Acked || act is Lost || act is Evicted {
         if q != p {

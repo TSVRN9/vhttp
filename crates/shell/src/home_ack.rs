@@ -52,7 +52,7 @@ pub open spec fn flew_as(f: Flown, y: Pkt) -> bool {
         && y.probe == path_probe(f.p.frames)
 }
 
-proof fn lemma_flying_at(ps: Seq<SpecOutPacket>, i: int) -> (m: int)
+pub proof fn lemma_flying_at(ps: Seq<SpecOutPacket>, i: int) -> (m: int)
     requires
         0 <= i < ps.len(),
         in_flight(ps[i]),
