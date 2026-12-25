@@ -223,7 +223,7 @@ pub fn initial_keys_w(dcid: &[u8]) -> (r: (KeyPair, Ghost<nat>))
 
 /// What `initial_keys_w` asks of the allocator: two HKDF-Expand-Label to 32 octets, each its HkdfLabel (19), the 32 octets and the
 /// expansion's input (the HkdfLabel and 33). crypto and the ct roots take no `Budget`, so `initial_keys_b` reports the bytes; that
-/// they are these is measured in tests/ask.rs, not proved (row mem-crypto-table). The packet keys and the next secrets are derived
+/// they are these is measured in tests/ask.rs, not proved (carryover mem-crypto-table). The packet keys and the next secrets are derived
 /// on the stack (`label_1`) and ask for nothing.
 pub const A_INITIAL: usize = 206;
 
