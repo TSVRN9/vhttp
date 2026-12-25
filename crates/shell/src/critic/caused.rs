@@ -272,6 +272,7 @@ pub proof fn lemma_id_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, 
         m != n,
     ensures
         !accounts(h, cfg, ls),
+        !accounts_proved(h, cfg, ls),
 {
     assert(!tokens_ok(h, cfg, ls[j]));
     assert(!life_ok(h, cfg, ls[j]));
@@ -285,6 +286,7 @@ pub proof fn lemma_other_token_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
         x != quic::stateless::rfc_reset_token(cfg.reset_key, c),
     ensures
         !accounts(h, cfg, ls),
+        !accounts_proved(h, cfg, ls),
 {
     assert(!tokens_ok(h, cfg, ls[j]));
     assert(!life_ok(h, cfg, ls[j]));

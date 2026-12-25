@@ -67,6 +67,7 @@ pub mod p4d;
 #[cfg(verus_keep_ghost)]
 pub mod p4d_order;
 pub mod opened;
+pub mod walk_gen;
 pub mod p4d_pipe;
 pub mod p6;
 pub mod p9c;

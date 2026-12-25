@@ -1100,6 +1100,7 @@ pub proof fn lemma_unit_preserves_part(
         explained(v, run, units),
         unit_ok(v, Unit::Part { c, end, now }, new),
         clock_read(v.hist),
+        stop_clocked(v.hist),
     ensures
         explained(new, run.push(new), units.push(Unit::Part { c, end, now })),
         told_kept(v, new),

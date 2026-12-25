@@ -581,6 +581,7 @@ pub open spec fn pump_refeed_kp(
         })
         &&& rx_logged(s2, s2b, stash->Some_0.0)
         &&& qs_kp_glue(s2b, s3)
+        &&& quic::conn::conn_cids_by(s2b.h3s.conn, s3c.h3s.conn, qs_rand_cids(r))
         &&& qs_aead_close(s3, s3c, now)
     } else {
         s2b == s2 && s3 == s2 && s3c == (SpecQuicServer { stash: s3c.stash, ..s2 })
@@ -603,6 +604,7 @@ pub open spec fn pump_mid_kp(
     &&& qs_kp_glue(old, s2)
     &&& pump_refeed_kp(pump_refeeds(old, s2), old.stash, s2, now, r, s2b, s3, s3c)
     &&& qs_kp_glue(s3c, new)
+    &&& quic::conn::conn_cids_by(s3c.h3s.conn, new.h3s.conn, qs_rand_cids(r))
     // no refeed: the key phase and its secrets kept, forgotten only with the 1-RTT keys (`kp_synced`, `sec_synced`), or
     // installed with them; always so once 1-RTT is complete
     &&& !pump_refeeds(old, s2) ==> qs_kp_glue(old, new)

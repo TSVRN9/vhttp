@@ -1074,6 +1074,7 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
 pub proof fn lemma_logged_none(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
     requires
         !(old.v_phase_spec() is Open) || ps.len() == 0,
+        !(old.v_phase_spec() is Open && new.v_phase_spec() is Closing),
         new.rx_log == old.rx_log,
     ensures
         conn_rx_logged(old, new, path, len, now, ps, err),

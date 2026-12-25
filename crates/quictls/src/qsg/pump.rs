@@ -443,6 +443,19 @@ proof fn lemma_front_silent(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuic
     reveal(step_post);
 }
 
+/// Up to `v1` h3 took no request back.
+proof fn lemma_front_told(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, drained: bool)
+    requires
+        drain_post(v0, va, drained),
+        step_post(va, v1),
+        v1.h3s.conn.v_phase_spec() is Open ==> v0.h3s.conn.v_phase_spec() is Open,
+    ensures
+        crate::told::h3s_told_kept(v0.h3s, v1.h3s),
+{
+    reveal(drain_post);
+    reveal(step_post);
+}
+
 /// `pump_crypto`'s outcome from `v1`.
 #[verifier::opaque]
 pub open spec fn crypto_post(v1: SpecQuicServer, v2: SpecQuicServer) -> bool {
@@ -677,6 +690,7 @@ proof fn lemma_pump_rel(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         h3s_own_kept(v0.h3s, v4.h3s),
         v4.h3s.h3.v_goaways() == v0.h3s.h3.v_goaways(),
         qs_left_kept(v0, v4),
+        crate::told::h3s_told_kept(v0.h3s, v4.h3s),
     ensures
         qs_ensures_pump_backlog(v0, v4, now, r, Seq::empty(), ev, pump_prog(va, v1, v2, drained)),
         was == v0.h3s.conn.v_live(PacketKind::OneRtt),
@@ -741,6 +755,14 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {
     crate::ended::lemma_left_backlog(v0, va, v1, v2, v3, v4, drained, now, r, ev);
+    assert(crate::told::h3s_told_kept(v0.h3s, v4.h3s)) by {
+        assert(v1.h3s.conn.v_phase_spec() is Open ==> v0.h3s.conn.v_phase_spec() is Open) by {
+            reveal(drain_post);
+            reveal(step_post);
+        }
+        lemma_front_told(v0, va, v1, drained);
+        crate::told::lemma_told_pumped(v0, v1, v2, v3, v4, now, r, ev);
+    }
     lemma_pump_rel(v0, va, v1, v2, v3, v4, drained, refed, was, now, r, ev);
     lemma_pump_tls(v1, v2, v3, now, r);
     lemma_pump_heard(v1, v2, v3, now, r);
@@ -757,6 +779,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     if v0.h3s.conn.v_phase_spec() is Open {
         lemma_pump_mid(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     }
+    crate::cids::lemma_settle_cids(v3, v4, Seq::empty(), ev);
     lemma_pump_kp(v0, v2, v3, v4, was, now, r);
     super::sends::lemma_pump_sent(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     super::recs::lemma_pump_recs(v0, va, v1, v2, v3, v4, drained, now, r, ev);
@@ -842,6 +865,12 @@ proof fn lemma_pump_refed_steps(v0: SpecQuicServer, vf: SpecQuicServer, va: Spec
     reveal(refeed_post);
     assert(crate::api_spec::qs_taken::rx_logged(v0, s2b, d)) by {
         reveal(crate::api_spec::qs_taken::rx_logged);
+    }
+    assert(conn_cids_by(s2b.h3s.conn, va.h3s.conn, qs_rand_cids(r))) by {
+        let n = d.len();
+        let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(s2b, vf, Level::OneRtt, now, r, true, n, ok, w, wb);
+        lemma_cids_by_trans(s2b.h3s.conn, vf.h3s.conn, va.h3s.conn, qs_rand_cids(r));
     }
     assert(pump_refeed_post(was, v0, now, r, s2b, vf, va));
     assert(qs_nn(v1) == qs_nn(v0));
@@ -935,6 +964,7 @@ pub proof fn lemma_pump_kp(v0: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicS
         exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger] pump_refeed_post(was, v2, now, r, s2b, s3, v3),
         kp_ok(v3),
         kp_step(v3, v4),
+        conn_cids_by(v3.h3s.conn, v4.h3s.conn, qs_rand_cids(r)),
     ensures
         exists|s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer| #[trigger]
             pump_mid_kp(v0, now, r, v4, s2, s2b, s3, s3c),

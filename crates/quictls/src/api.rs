@@ -28,6 +28,8 @@ pub use crate::cids::{lemma_accept_kept, lemma_hs_timeout, lemma_issues, lemma_r
 pub use crate::cids::{accept_kept, hs_open};
 #[cfg(verus_keep_ghost)]
 pub use crate::keys_run::{key_carried, key_moved, kp_grown, kp_installed, lemma_accept_installed, lemma_key_step};
+#[cfg(verus_keep_ghost)]
+pub use crate::rest_run::{lemma_accept_rest, lemma_rest_step, rest_carried};
 #[cfg(verus_keep_ghost)]  // the reset tokens
 pub use crate::cids::{lemma_issued_routed, lemma_issued_token, lemma_sent_token, qs_issued, qs_reset_key, qs_resets_with, tp_token};
 #[cfg(verus_keep_ghost)]  // why a connection ended in silence

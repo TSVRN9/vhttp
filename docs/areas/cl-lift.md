@@ -22,6 +22,9 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `reads_heard`, `replies_owed` of each life: what HTTP/3 read, and the response owed to it (were only in `act_ok`) | A1, A3 | proved | `h3_run.rs`, `owed.rs` |
 | `crypto_given`, `crypto_said` of each life: TLS's calls and the CRYPTO frames sent (were only in `act_ok`) | C1, C3 | proved | `fed.rs`, `spoken.rs` |
 | `params_told` of each life: the transport parameters | C4 | proved | `sourced.rs` |
+| `ids_drawn_for`, `tokens_ok` of each life: each ID and token is a draw of the call that made it, and no ID is given twice | T2, B11 | proved | `given.rs` (cl-parts.md) |
+| `goaways_ok` of each life: past every request answered, or read before the stop | A3 | proved | `parted.rs`, `early.rs` (cl-parts.md) |
+| `acts_rested` of each life: `taken_rest` of each packet taken | B1 | proved | `rested.rs` (cl-parts.md) |
 | `life_ok` of each life | A to E | **open** | below |
 | `ids_apart` of every two lives | T2 | proved | `firsts::lemma_lift_apart` (cl-quicens2.md) |
 | `moves` | E6 | **open** | below |
@@ -29,7 +32,7 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `retry_first` | B11 | proved | `lifted::lemma_lift_first`, `firsts.rs` (cl-quicens2.md) |
 | `close_last` of each life: after a close only that close (was only inside `sent_allowed`) | D3 | proved | `lifted::lemma_lift_close`, `shut.rs` (cl-quicens2.md) |
 
-Twenty are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
+Twenty-four are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
 
 ## What each open one needs
 
@@ -41,8 +44,6 @@ Twenty are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` 
 - **E2** (`Duty::Reply`, `Duty::Tls`): what it needs is in docs/areas/cl-fed.md.
 - **E6** (`moves`): needs `h3_seen` of the acts as HTTP/3's state (there now), as D2 does; it counts turns by the acts' ticks (`life_timed`), and `no_wait_over` by the units.
 - **E4** (`received_ok`): `all_came` gives that each act was in time. Needs of quic: a packet dropped as a duplicate is one that its space's record holds.
-- **`tokens_ok`**: provable now. Its second half (two IDs, two tokens) is gone, as no spec of a truncated MAC has it; "no ID is given twice" stands there. Needs of the run: the IDs and tokens a life gave
-  are its connection's draws (`drawn.rs` has the frames'), and no two of those are equal (quic's `cid::LocalCids`).
 
 ## Decisions
 

@@ -19,6 +19,8 @@ pub mod keys;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod keys_run;
+#[cfg(verus_keep_ghost)]
+pub mod rest_run;
 pub mod qsg;
 pub mod glue;
 pub mod said;

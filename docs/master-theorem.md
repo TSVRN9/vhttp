@@ -257,7 +257,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-14 a packet opened before or after its turn | 9002 5.1 | `this_turns` |
 | MM-20 any sequence number for a new ID | 9000 5.1.1 | the next one, or one already issued |
 | MM-28 bursts not limited | 9002 7.7 | `sent_allowed`: `BURST` |
-| MM-29, MM-30 any GOAWAY, one that serves nobody too | 9114 5.2, 7.2.6 | only once asked to stop; past every request read before that (`goaways_ok`) |
+| MM-29, MM-30 any GOAWAY, one that serves nobody too | 9114 5.2, 7.2.6 | only once asked to stop; past every request answered and every one read before that, so 0 only when there was none (`goaways_ok`) |
 | MM-34 the integrity limit counted the whole server's history | 9001 6.6 | this connection's packets that did not open |
 | MM-37 ACKs nobody asked for | 9000 13.2.1 | a datagram that elicits nothing needs an unacknowledged packet, or closes |
 | MM-38 PADDING past the window | 9002 2 | the window counts every packet in flight |
@@ -336,4 +336,4 @@ allocations it meters at first is the coordinator's to rule.
 What phase-cl-tlsland supplies, on this branch: `QuicServerApi::lemma_wf` ensures `rfc8446_server`, `v_tls_fed`, `v_tls_sent`,
 `tp_told`, `v_tls_failed`, `v_keys_dropped`, `v_keys_ordered`, `v_keys_tls` and, while open, `v_tls_going` of every connection at
 every view (docs/rfc8446-server.md); `keys_ok` is in `server_ok_run`. The received acts of the lives are the connection's log
-(`TlsCall`: `Got`, `Bad`, `Fed`), whose `acts_ok` gives `opened_ok` and `refused_ok` but for `taken_rest` (docs/areas/cl-received.md).
+(`TlsCall`: `Got`, `Bad`, `Fed`), whose `acts_ok` gives `opened_ok` and `refused_ok` but for `taken_rest`, which `acts_rested` has (docs/areas/cl-parts.md).
