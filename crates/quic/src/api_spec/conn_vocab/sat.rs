@@ -123,6 +123,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
     &&& z.cids.peer_cids.entries()[0].2 is None
+    &&& z.cids.peer_cids.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (z.hs.ids@.client_scid, None))
     &&& z.spaces.sent_i.next_pn_spec() == 0
     &&& z.spaces.sent_h.next_pn_spec() == 0
     &&& z.spaces.sent_1.next_pn_spec() == 0
@@ -260,6 +261,7 @@ proof fn lemma_sat_quiet(z: SpecConn)
     ensures
         largest_ok(z),
         crate::api_spec::crypto_log::log_crypto(z.out_log, z.tls_out),
+        crate::api_spec::crypto_log::log_done(z.out_log, z.live.complete),
         crate::conn::hs_sealed_ok(z.out_log),
         crate::api_spec::p4d_pipe::pn_inv(z),
         crate::api_spec::p6::resp_ratio_ok(z),
@@ -410,9 +412,32 @@ proof fn lemma_sat_rx_none(z: SpecConn)
 
 /// The receive spaces' largest numbers are their sets' (`largest_ok`'s premise).
 pub open spec fn sat_tops(z: SpecConn) -> bool {
+    &&& sat_rec(z.spaces.recv_i) && sat_rec(z.spaces.recv_h) && sat_rec(z.spaces.recv_1)
     &&& is_top(z.spaces.recv_i.received_pns(), z.spaces.recv_i.largest_spec())
     &&& is_top(z.spaces.recv_h.received_pns(), z.spaces.recv_h.largest_spec())
     &&& is_top(z.spaces.recv_1.received_pns(), z.spaces.recv_1.largest_spec())
+}
+
+/// A record with room refuses what it has, and no more.
+pub open spec fn sat_rec(r: crate::ack_track::RecvPns) -> bool {
+    &&& crate::api_spec::refusals::rec_plain(r)
+    &&& r.received_pns() == Set::<u64>::empty() ==> r.unreported() == Set::<u64>::empty() && r.min_kept() == 0
+}
+
+/// The records of `z` refuse what they say, and one that had no packet is a new one's.
+proof fn lemma_sat_recs(z: SpecConn)
+    requires
+        sat_tops(z),
+    ensures
+        crate::api_spec::refusals::recs_plain(z),
+        forall|k: PacketKind| (#[trigger] z.v_recv(k)).received_pns() == Set::<u64>::empty() ==> z.v_recv(k).min_kept() == 0 && z.v_recv(k).unreported()
+            == Set::<u64>::empty(),
+{
+    crate::api_spec::refusals::lemma_recs_plain(z);
+    assert forall|k: PacketKind| (#[trigger] z.v_recv(k)).received_pns() == Set::<u64>::empty() implies z.v_recv(k).min_kept() == 0 && z.v_recv(k).unreported()
+        == Set::<u64>::empty() by {
+        super::unfold::lemma_unfold_v_recv(z, k);
+    }
 }
 
 /// The witness's datagram, its one 1-RTT packet taken: its number recorded, its STREAM frame its stream's
@@ -721,8 +746,10 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         lemma_sat_crypto(zc);
         // Neither has sent or received, which ties its judge to its logs.
         assert forall|v: SpecConn| v == z || v == zc implies #[trigger] crate::rfc_conn::conn_tied(v) by {
+            lemma_sat_recs(v);
             crate::rfc_conn::lemma_lawful_new(v);
             crate::api_spec::credit::lemma_credit_new(v);
+            crate::rfc_tokens::lemma_tokens_new(v);
             reveal(crate::rfc_conn::ids_logged);
             assert(v.cids.local_cids.sent_spec() =~= crate::conn::ids_of(crate::rfc_conn::log_frames(v.out_log)));
         }
@@ -1129,6 +1156,7 @@ proof fn lemma_sat_log(z: SpecConn)
         crate::api_spec::p6::resp_ratio_ok(z),
         crate::api_spec::cid_hist::cid_reuse_ok(z),
         crate::api_spec::crypto_log::log_crypto(z.out_log, z.tls_out),
+        crate::api_spec::crypto_log::log_done(z.out_log, z.live.complete),
         crate::conn::hs_sealed_ok(z.out_log),
 {
     if z.out_log.len() == 0 {
@@ -1144,6 +1172,18 @@ proof fn lemma_sat_log(z: SpecConn)
         reveal_with_fuel(crate::api_spec::p6::resp_count, 2);
     }
     lemma_sat_sealed(z.out_log);
+    lemma_sat_no_done(z.out_log, z.live.complete);
+}
+
+/// `sat_ping` has no HANDSHAKE_DONE frame.
+proof fn lemma_sat_no_done(log: Seq<SpecOutDatagram>, done: bool)
+    requires
+        log.len() == 0 || log == seq![sat_ping()],
+    ensures
+        crate::api_spec::crypto_log::log_done(log, done),
+{
+    reveal(crate::api_spec::crypto_log::log_done);
+    reveal(crate::api_spec::crypto_log::dgram_done);
 }
 
 /// One Initial packet is within the AEAD's limit.
@@ -1344,6 +1384,7 @@ proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
         crate::rfc_conn::levels_fresh(crate::conn::rxq_of(o)),
         o.spaces.sent_i == (SpecPns { next_pn: 0, largest_acked: None }),
         o.streams.streams matches Some(s) ==> s.wf(),
+        sat_tops(o),
         n == (SpecConn {
             paths: n.paths,
             spaces: SpecSpaces { sent_i: SpecPns { next_pn: 1, largest_acked: None }, ..o.spaces },
@@ -1394,6 +1435,16 @@ proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
         }
     }
     lemma_ids_idle(o.rs, o.cids.peer_cids, o.cids.local_cids, Some(d));
+    lemma_sat_recs(n);
+    assert(crate::api_spec::acks::conn_acks_told(o, n, Some(d))) by {
+        reveal(crate::api_spec::acks::conn_acks_told);
+    }
+    assert forall|k: PacketKind| #[trigger] crate::conn::acks_told(o.v_recv(k), n.v_recv(k), k, d.packets) by {
+        super::unfold::lemma_unfold_v_recv(o, k);
+        super::unfold::lemma_unfold_v_recv(n, k);
+        assert(d.packets[0].frames[0] is Ping);
+        crate::conn::lemma_told_same(o.v_recv(k), k, d.packets);
+    }
     crate::rfc_conn::lemma_sent_tied(o, n, d);
 }
 
@@ -1435,6 +1486,13 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
     assert forall|z: SpecConn, k: PacketKind| z.spaces == w.zp.spaces implies (#[trigger] z.v_recv(k)).first_unacked() is None by {
         super::unfold::lemma_unfold_v_recv(z, k);
     }
+    assert forall|z: SpecConn| sat_tops(z) implies #[trigger] crate::api_spec::refusals::recs_plain(z) by {
+        lemma_sat_recs(z);
+    }
+    assert(crate::api_spec::refusals::recs_plain(w.zs) && crate::api_spec::refusals::recs_plain(w.zo));
+    lemma_sat_recs(w.zp);
+    lemma_sat_recs(w.zq);
+    lemma_sat_recs(w.zd);
     lemma_fresh_tied(w.zp);
     lemma_fresh_tied(w.zq);
     lemma_fresh_tied(w.zd);
@@ -1455,6 +1513,9 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
     lemma_same_pns_tied(w.zt, w.zu);
     lemma_lawful_new(w.zx);
     crate::api_spec::credit::lemma_credit_new(w.zx);
+    crate::rfc_tokens::lemma_tokens_new(w.zx);
+    crate::rfc_tokens::lemma_tokens_kept(w.zu, w.zc);
+    crate::rfc_tokens::lemma_tokens_kept(w.zu, w.za);
     lemma_lawful_same(w.zu, w.zc);
     lemma_lawful_same(w.zu, w.za);
     assert(w.zu.rx_log.take(w.zu.rx_log.len() as int) =~= w.zu.rx_log);
@@ -2633,6 +2694,7 @@ proof fn lemma_sat_open_judged(w: SatOpen, p: SatOpenParts)
     crate::api_spec::ld_run::lemma_sat_ld();
     assert(z.ld == sat_ld2());
     crate::api_spec::ld_from::lemma_from_one(z.ld, zs.ld, crate::api_spec::ld_run::LdAct::Burst, crate::api_spec::ld_from::took_set(seq![k], seq![true]));
+    lemma_sat_recs(zs);
     crate::rfc_conn::lemma_logged_one(z, zs, 0, 1200, 0, k);
     crate::rfc_conn::lemma_ends_last(z, zs, 0, 1200, 0, seq![k], None);
 }

@@ -1151,6 +1151,15 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
     }
 }
 
+/// An open connection's records of packet numbers are its logs'.
+proof fn lemma_recs(c: SpecConn)
+    requires
+        conn_inv(c),
+    ensures
+        c.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(c) && quic::api_spec::refusals::recs_plain(c),
+{
+}
+
 /// The pipeline's step from `v` to `m`, its log then `b`: what the glue carries on from, `n`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_logged(v: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
@@ -1164,11 +1173,19 @@ pub proof fn lemma_logged(v: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServe
         n == (SpecQuicServer { log: n.log, ..m }),
         qsg_core_ok(m),
         kp_held(m),
+        conn_inv(v.h3s.conn),
+        v.keys.len() == 3,
     ensures
         qsg_core_ok(n),
         kp_ok(n),
         rx_logged(v, n, d),
 {
+    reveal(logs);
+    assert(recs_told(v, n)) by {
+        lemma_recs(v.h3s.conn);
+        reveal(taken_same);
+        reveal(recs_told);
+    }
     reveal(logs);
     reveal(rx_logged);
     assert(pkts_told(n)) by {
@@ -1438,6 +1455,10 @@ pub proof fn lemma_logged_refl(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
         n.h3s.conn.rx_log == o.h3s.conn.rx_log,
         n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
         !(o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing),
+        o.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(o.h3s.conn) && quic::api_spec::refusals::recs_plain(o.h3s.conn),
+        o.keys.len() == 3,
+        rx_pkts(o.h3s.conn) == got_pkts(o.log),
+        rx_pkts(n.h3s.conn) == got_pkts(n.log),
         conn_rx_run(o.h3s.conn, n.h3s.conn, Seq::empty()),
         n.h3s.conn.v_client_scid_spec() == o.h3s.conn.v_client_scid_spec(),
     ensures
@@ -1449,6 +1470,7 @@ pub proof fn lemma_logged_refl(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
     reveal(pkts_told);
     reveal(rx_ext);
     reveal(rx_logged);
+    reveal(recs_told);
 }
 
 /// The datagram's entries extend the log, and install nothing.

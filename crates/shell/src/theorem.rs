@@ -911,14 +911,18 @@ pub open spec fn first_view(s: SpecServer) -> bool {
     &&& s.backlog == Seq::<ConnId>::empty()
     &&& s.route == quic::api::route::route_empty()
     &&& s.last_now == 0
+    // nobody asked it to stop before it began: one that says so refuses every client (`has_room`)
     &&& !s.stop
 }
 
 /// Unit `u` runs at the turn's clock (the last one read), on a part of the random pool the turn drew after it: its
-/// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`).
+/// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`). A datagram finds every
+/// connection with its own invariants kept: what the table and the keys say of one is then true of the packets its log took.
 pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
     match u {
-        Unit::Datagram { now, .. } | Unit::Timer { now, .. } | Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
+        Unit::Datagram { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
+            && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
+        Unit::Timer { now, .. } | Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         Unit::Transmit { now, .. } => now == old.last_now && clock_read(old.hist),
         // a client is told of the stop, or its connection ended, only in a turn that began after the stop was asked for
@@ -997,11 +1001,13 @@ pub open spec fn timer_drew(h: Seq<Ev>, q: int, again: bool, conn: Seq<u8>) -> b
     )
 }
 
-/// Unit `u` took part `at.1` of the draw `h[at.0]`: 0, a due timer's; 1, the work's; 2, the same timer's served again.
+/// Unit `u` took part `at.1` of the draw `h[at.0]`: 0, a due timer's; 1, the work's; 2, the same timer's served again. A datagram dropped
+/// for its part of the draw (`starved`) took it too: no other unit had it, so what was found known there was known before.
 pub open spec fn drew_at(h: Seq<Ev>, u: Unit, at: (int, int)) -> bool {
     match u {
         Unit::Datagram { rnd, .. } | Unit::Pump { rnd, .. } => at.1 == 1 && work_drew(h, at.0, rnd),
         Unit::Timer { rnd, .. } => (at.1 == 0 || at.1 == 2) && timer_drew(h, at.0, at.1 == 2, rnd.conn),
+        Unit::Dropped { pool, .. } => at.1 == 1 && half_at(h, at.0, false, pool),
         _ => false,
     }
 }

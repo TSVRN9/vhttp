@@ -70,6 +70,9 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     crate::critic::ends::lemma_end_findings(h, cfg, l, a, at.1, p);
     crate::critic::closed::lemma_closed_findings(h, cfg, l, a, p.kind, p.pn, to, n.1);
     crate::critic::retry::lemma_retry_findings(h, cfg, l, a, at.0, Seq::empty(), n.0);
+    if ends_in_token(h, Seq::empty().push(l).push(y), at.0) {
+        crate::critic::answers::lemma_token_is_given(h, Seq::empty().push(l).push(y), at.0);
+    }
 }
 
 } // verus!

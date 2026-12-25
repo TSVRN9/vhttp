@@ -145,6 +145,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& forall|k: PacketKind| (#[trigger] v.v_crx_spec(k)).wf()
     // RFC 9001 §4, §4.9: over every datagram ever sent, TLS's bytes only at the level TLS wrote them.
     &&& crate::api_spec::crypto_log::log_crypto(v.out_log, v.tls_out)
+    // RFC 9001 §4.1.2: no HANDSHAKE_DONE before the handshake is complete.
+    &&& crate::api_spec::crypto_log::log_done(v.out_log, v.live.complete)
     // RFC 9000 §12.3: over every datagram ever sent, each space's packet numbers only rise.
     &&& forall|k: PacketKind| #[trigger] crate::conn::pns_ok(crate::conn::log_pns(v.out_log, k), v.v_sent(k).next_pn_spec())
     // RFC 9001 §5.3, §6.6: over every datagram ever sent, each key below 1-RTT within the AEAD's confidentiality limit.
@@ -168,6 +170,21 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.streams.streams matches Some(s) ==> crate::streams::ev_match(s, crate::recv_stream::event_views(v.streams.events))
     // RFC 9000 §4, §13.1: the next frame is judged by the packets received and sent (rfc_conn.rs).
     &&& crate::rfc_conn::conn_tied(v)
+}
+
+/// A connection that sent a HANDSHAKE_DONE frame is past its handshake (RFC 9001 §4.1.2).
+pub proof fn lemma_done_live(v: SpecConn, i: int, a: int, j: int)
+    requires
+        conn_inv(v),
+        0 <= i < v.v_out_log().len(),
+        0 <= a < v.v_out_log()[i].packets.len(),
+        0 <= j < v.v_out_log()[i].packets[a].frames.len(),
+        v.v_out_log()[i].packets[a].frames[j] is HandshakeDone,
+    ensures
+        v.v_live(PacketKind::OneRtt),
+{
+    crate::api_spec::refusals::lemma_done_fields(v);
+    crate::api_spec::crypto_log::lemma_done_said(v.out_log, v.live.complete, i, a, j);
 }
 
 /// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown
@@ -992,6 +1009,10 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         assert(1u64 << 60 == 0x1000_0000_0000_0000u64) by (bit_vector);
         assert(local_tp_ok(tp@));
         assert(peer_tp_wf(tp_peer@));
+        crate::api_spec::refusals::lemma_plain(recv_i);
+        crate::api_spec::refusals::lemma_plain(recv_h);
+        crate::api_spec::refusals::lemma_plain(recv_1);
+        crate::api_spec::refusals::lemma_recs_plain(z);
         lemma_sat_conn(z, zc, tp, tp_peer);
     }
     (Ghost(z), Ghost(zc), tp, tp_peer)
@@ -1485,6 +1506,11 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
             reveal(sat_owed);
         }
         assert(reason@.take(0) =~= Seq::<u8>::empty());
+        crate::api_spec::refusals::lemma_plain(recv_i);
+        crate::api_spec::refusals::lemma_plain(recv_h);
+        crate::api_spec::refusals::lemma_plain(recv_1);
+        crate::api_spec::refusals::lemma_plain(rx1);
+        crate::api_spec::refusals::lemma_recs_plain(zp);
         assert(crate::rfc_conn::conn_cids_fresh(zp)) by {
             assert(tp@.initial_source_connection_id->0 =~= local_cids.issued()[0]);
         }

@@ -44,7 +44,7 @@ Twenty-four are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life
 - **E5** (`gone_ok`): `ends_ok` gives a passed deadline; the clause asks for the time in the acts (`end_at`, `idle_at`). Needs of quic: the idle and closing deadlines (`v_idle_term`, closed) as functions of the two logs.
 - **E2** (`Duty::Reply`, `Duty::Tls`): what it needs is in docs/areas/cl-fed.md.
 - **E6** (`moves`): row moves-lift; docs/areas/cl-tlsens3.md, E6, says what each duty needs.
-- **E4** (`received_ok`): `all_came` gives that each act was in time. Needs of quic: a packet dropped as a duplicate is one that its space's record holds.
+- **E4** (`received_ok`): `all_came` gives that each act was in time. The reason of every drop is proved over the run (cl-quicens3.md); what the lives still need is there.
 
 ## Decisions
 

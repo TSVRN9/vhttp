@@ -133,6 +133,7 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-24-master-refused-and-let-through.md`: the second pass over the master statement: lawful servers it refused, and bad ones it let through; each has a critic lemma (C6).
 - `2026-12-24-first-id-given-up-early.md`: a connection that closed during the handshake gave up the client's first ID with its Initial keys, so a second connection could begin under it; the ID now goes at the first Handshake packet (C6).
 - `2026-12-24-full-record-drop-refused.md`: the master theorem refused a lawful drop while a full record waits for its lowest run's ACK; `passed_over` now names it by its reason (C6).
+- `2026-12-24-lawful-drops-refused.md`: the master theorem refused four lawful drops and silences (a minimum packet number that stays, a datagram that is a Stateless Reset, an ID drawn and not told, a packet no client sends so); each is named by its reason (C6).
 - `2026-12-24-lawful-closes-refused.md`: the master theorem refused three closes RFC 9000 allows (the handshake ID given again, our number 0 retired early, a gap filled later in the packet); found by lifting D1 (C6).
 - `2026-12-24-complete-but-not-told.md`: a close between TLS's completion and the connection's went out under Handshake keys that had to be gone; the invariant had said so only while Open, and two tests had pinned the wrong level (C12).
 - `2026-12-24-update-after-the-end.md`: a connection that was over could begin a key update on an ACK from the packet that ended it; `qs_initiate` now asks for an open connection (C12).
@@ -142,3 +143,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-24-logged-not-sent.md`: quic logged a Handshake close for which there were no keys yet, and quictls sent the datagram without it: the log had a packet that was never sent; and closes without bound became empty datagrams.
 - `2026-12-25-goaway-zero-refused.md`: the master theorem refused a lawful GOAWAY of 0, whose bytes are also those of a number no varint holds; the clause now reads varints only (C12).
 - `2026-12-24-slot-before-open.md`: a datagram no packet of which opened took one of a connection's 4 address slots for good, so three made-up addresses shut out a client whose address changes; the slots are now quic's paths, by an invariant that is an equality (C6).
+- `2026-12-25-refused-clients.md`: the master theorem refused a server that counts a handshake that ended in an error as one in progress, and let through a run that began asked to stop (C6).

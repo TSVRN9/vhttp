@@ -881,6 +881,7 @@ proof fn lemma_unstashed_logged(v0: SpecQuicServer, v1: SpecQuicServer, n: SpecQ
 {
     reveal(crate::api_spec::qs_taken::rx_logged);
     reveal(crate::api_spec::qs_link::pkts_told);
+    reveal(crate::api_spec::qs_taken::recs_told);
 }
 
 /// `lemma_pump_refed`'s step relations, from the refeed's `s2b` (split from it for the rlimit).

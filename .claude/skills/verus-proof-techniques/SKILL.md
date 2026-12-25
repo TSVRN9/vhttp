@@ -235,6 +235,13 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     callee's `ensures` and no `hide` makes a difference. Move: the call and what follows go to an inner fn with the same `ensures`, whose `requires` are the callee's and one `#[verifier::opaque]`
     bundle of the outer fn's; each closing lemma gets a wrapper that reveals the bundle. The inner fn then needs no `hide`. `quic::Connection::add_built_b` 69% to 7%, wrappers 45% and 37% (dev, seed 0;
     103% on seed 3 before).
+96. **A lemma that only passes a chain on: one lemma for each fact carried.** `quictls::qs_drops::lemma_after_pass` (the log only grew, and nothing reopened, over five states) ran out (150%) with
+    `log_by` and `conn_rx_run` revealed at its end; one lemma for the log and one for the phase, each reveal in a lemma of its own over two states, 8% and 9% (dev, seed 0).
+97. **Which hide, again (moves 14, 24).** `quictls::receive::lemma_rx_post` 117% with `hide(qsg_core_ok)`, 80% with none, 54% with `hide(qs_ensures_feed)` alone, 149% with `kp_ok`; `quic::lemma_read_done` from
+    7.0M in the whole crate to 72% in dev without its one hide (seed 0). None of them had changed: the specs around them had grown.
+98. **An entry fn whose exits each prove a long contract: one exit fn for all that end early.** `quic::Connection::poll_transmit_body_b` 7.57M (seed 3): each of four returns cost about a third. One fn for a connection that is not open
+    (`poll_shut_b`, which ensures the contract's bundle) took it from 92% to 41% (dev, seed 3); asserts before each return had gained 10%. In `collect_frames_b` the two lemma calls that only the early return reads went
+    into its arm: 89% to 72% (seed 2). Lemma calls nothing reads: `sat::lemma_sat_open_released` had four, 81% to under 50% without them (seed 3).
 
 81. **Near the cap, first delete every `hide` and measure (again moves 14, 24, 46).** `shell::ends_on::lemma_end_log` went 97% to 116% with more hides, and under 3% with none and two small lemmas split off: each `hide` adds a quantified axiom.
 
@@ -242,6 +249,22 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     The caller opens the bundle once, with the `match` hidden.
 83. **Glue without its context.** When: a caller only collects conjuncts that lemmas give it, and its own `requires` is a big bundle (`sat::lemma_sat_open_released`, 7.5M on one seed). Hiding each conjunct still cost 6.4M. Move: a lemma over
     the two states alone that takes the conjuncts and gives the whole (`lemma_release_is`): the caller fell to 0.3M. To find the dear conjunct, prove each in a lemma of its own once and read dev.sh.
+
+69. **An opaque `forall` whose body binds a tuple `let` may have a trigger that never fires.** Move: write the terms out, or name the body as a predicate and trigger on that. In the same clauses: `x matches Some(d) && p(d) ==> q(d)`
+    loses `d` on the right; write `x matches Some(d) ==> (p(d) ==> q(d))`.
+70. **One step of an induction over the run, in a lemma without the run (move 66 again).** `shell::named::lemma_later` 117% of the cap to 22%, `lemma_gone_later` 133% to 150% before (dev, seed 0).
+71. **A case lemma over many arms: one lemma an arm, each with its own narrow `requires`, and a name for each disjunct of the clause.** `shell::begun::lemma_begun_taken` 150% to 54%; the names (`master::client_met`, `crowded`, `unlucky_turn`) leave
+    an opaque clause with few arms. Exactly one hide can be right: `critic::begun::lemma_unopened_rejects` 143% with none, 4% with `hide(opens_conn)`, out again with two (dev, seed 0).
+72. **A fact about a flag over a log: a parameter on an opaque conjunct of the invariant there is.** `quic` `wf_written(.., done)` in place of a new conjunct that every op would have to restate.
+73. **"What is left out" of a walk: say it from an offset, by induction backwards.** `quic::api_spec::opened::walk_whole` says of each offset the walk comes to that a packet opens there and is in the list, or lies behind the stop. Opaque in the caller's
+    conjunction from the start: open, `quictls::qs_drops::lemma_drops_seen` ran out and `lemma_mid_drops` did not end in 7 minutes; opaque, 3%.
+74. **A lemma at 60% in dev can be over the hard cap in the whole crate.** `shell::answers::lemma_reset_owed`: ok in dev, 11.2M in quick.sh. Cut in "the unit" (needs the run) and "the clause" (no run): 15%.
+75. **A filter's exit code is not the tool's.** `dev.sh .. | grep .. && git commit` committed three failing lemmas. Read dev.sh's own `ok`/`FAILED` line.
+81. **An exec fn's error arm in an exec fn of its own, over the old states as ghosts.** When: probes (move 29) show an arm that ends in one more call dear, and scoping its lemma calls or
+    merging the returns only moves the cost between seeds. Move: the last call and its proofs go to a fn whose requires are the state before against the fn's start. `quic::Connection::on_gated_one_b`
+    70% to 105% over five seeds, 32% to 40% with `close_refused` (5%) (dev). Four variants of the first kind stayed at 62% to 86%.
+82. **One seed's dev run hides a dear lemma; the spec behind the fact decides which `hide` pays.** `shell::critic::master_rejects::lemma_keys_of_an_earlier_turn_rejects` 118% on seed 2: `hide(taken_ok)` left 86% to
+    100%, `hide(discarded)` 4% on all five, both 17%.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

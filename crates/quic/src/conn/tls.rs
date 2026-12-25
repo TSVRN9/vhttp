@@ -103,7 +103,6 @@ impl Connection {
             b.crypto_backlog() + n == a.crypto_backlog(),
             b.pend == a.pend,
     {
-        hide(crate::reassembly::rfc_contiguous);
         Connection::lemma_read_done_wf(a, b, level, max, n);
         reveal(parts::wf_parts);
         reveal(crate::crx::crx_ok);
@@ -1827,6 +1826,7 @@ impl Connection {
         }
         self.complete = true;
         proof { reveal(parts::wf_solo); reveal(parts::wf_pn); }
+        proof { reveal(parts::wf_written); assert(crate::api_spec::crypto_log::log_done(self.out_log@, true)) by { reveal(crate::api_spec::crypto_log::log_done); } }
         self.hs_done = HsDone::Pending;
         self.spin = rand[128] & 1 == 1;
         self.issue_cids(rand, Tracked(bud));

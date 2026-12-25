@@ -7,12 +7,16 @@ use super::qs_acts::*;
 use super::qs_gen::*;
 use super::qs_held::*;
 use super::qs_rest::*;
+#[cfg(verus_keep_ghost)]
+use super::qs_link::rx_pkts;
 use super::qs_tls::*;
 use super::qs_view::*;
 use super::qs_walk::*;
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::opened::*;
 use quic::api_spec::p4d::SpecKeyPhase;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::refusals::{rec_tied, recs_plain};
 use crate::glue::*;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{crypto_chunks, packet_refused, taken_crypto, taken_frames, took_pn};
@@ -440,7 +444,8 @@ pub open spec fn closes_for(sent: Seq<quic::datagram::SpecOutDatagram>, e: TlsCa
 }
 
 /// The log over the datagram `d`, from `o` to `n`: entries of `d` only, each addressed to us and in its keys' order
-/// (`rest_logged`), under keys not newer than those `n` has in use, and if the datagram closed the connection, the reason.
+/// (`rest_logged`), under keys not newer than those `n` has in use, and if the datagram closed the connection, the reason. The records of packet numbers that
+/// `d`'s packets were held against are the log's, and the log's packets those processed (`qs_drops::lemma_receive_drops` reads the drops off them).
 #[verifier::opaque]
 pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> bool {
     &&& rx_ext(o.log, n.log, d)
@@ -458,6 +463,14 @@ pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> 
     &&& super::qs_link::pkts_told(o) ==> super::qs_link::pkts_told(n)
     &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
         && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c) && closed_told(n.h3s.conn, o.log, n.log, c))
+    &&& recs_told(o, n)
+}
+
+/// The records of packet numbers an open `o` holds packets against are its logs', and the log's packets are those processed.
+#[verifier::opaque]
+pub open spec fn recs_told(o: SpecQuicServer, n: SpecQuicServer) -> bool {
+    &&& o.h3s.conn.v_phase_spec() is Open ==> o.keys.len() == 3 && rec_tied(o.h3s.conn) && recs_plain(o.h3s.conn)
+    &&& rx_pkts(o.h3s.conn) == got_pkts(o.log) && rx_pkts(n.h3s.conn) == got_pkts(n.log)
 }
 
 /// `sent` and the log's new entries give the reason a connection closed.

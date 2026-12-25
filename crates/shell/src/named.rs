@@ -281,7 +281,7 @@ proof fn lemma_same_leader(old: SpecServer, new: SpecServer, w: World, w2: World
 
 /// A life that a unit added is led by the slot it made, so it began with the unit's datagram.
 #[verifier::spinoff_prover]
-proof fn lemma_new_born(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int)
+pub proof fn lemma_new_born(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int)
     requires
         world_ok(old, r.0),
         sends_new(old, new, r.0, led_next(old, u, new, at, r).0),
@@ -356,6 +356,25 @@ pub proof fn lemma_drawn_for(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
 }
 
+/// One unit keeps `later`, said of the lives the step fn gives.
+#[verifier::spinoff_prover]
+proof fn lemma_later_led(n: int, a: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led)
+    requires
+        later(n, a, r.0.ls),
+        n <= old.hist.len(),
+        world_ok(old, r.0),
+        grows(r.0.ls, led_next(old, u, new, at, r).0.ls),
+        sends_new(old, new, r.0, led_next(old, u, new, at, r).0),
+    ensures
+        later(n, a, led_next(old, u, new, at, r).0.ls),
+{
+    let w2 = led_next(old, u, new, at, r).0;
+    assert forall|j: int| r.0.ls.len() <= j < w2.ls.len() implies begun_as(old, #[trigger] w2.ls[j]) by {
+        lemma_new_born(old, u, new, at, r, j);
+    }
+    lemma_later_unit(n, a, old, new, r.0, w2);
+}
+
 /// The lives of view `k` came from those of view `k0`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, k: int)
@@ -375,12 +394,15 @@ pub proof fn lemma_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     } else {
         lemma_later(h, cfg, run, units, k0, k - 1);
         lemma_led_step(h, cfg, run, units, k - 1);
-        let (old, new, r) = (run[k - 1], run[k], led_of(run, units, k - 1));
-        let w2 = led_of(run, units, k).0;
-        assert forall|j: int| r.0.ls.len() <= j < w2.ls.len() implies begun_as(old, #[trigger] w2.ls[j]) by {
-            lemma_new_born(old, units[k - 1], new, place_of(run, units, k - 1), r, j);
-        }
-        lemma_later_unit(run[k0].hist.len() as int, r0.0.ls, old, new, r.0, w2);
+        lemma_later_led(
+            run[k0].hist.len() as int,
+            r0.0.ls,
+            run[k - 1],
+            units[k - 1],
+            run[k],
+            place_of(run, units, k - 1),
+            led_of(run, units, k - 1),
+        );
     }
 }
 

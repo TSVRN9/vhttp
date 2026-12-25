@@ -69,6 +69,28 @@ proof fn lemma_named_last(r: Run)
     lemma_names_is(hist(r), r.cfg, life(r), 15, upto(r, 15), our_cid(r));
 }
 
+/// It is where a client puts it: to the ID its datagram begins with, one of ours that the client kept, under keys that stay.
+#[verifier::spinoff_prover]
+proof fn lemma_well_placed(r: Run)
+    requires
+        good_run(r) && bytes_good(r) && !r.idle,
+    ensures
+        !misplaced(hist(r), r.cfg, life(r), upto(r, 16), 15, plain(c_close(r))),
+{
+    lemma_named_last(r);
+    lemma_got(r, 16);
+    let g = got(r, 16);
+    assert forall|i: int| 0 <= i < g.len() implies !((#[trigger] g[i]).f is RetireConnectionId) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5);
+    }
+    lemma_unretired(g);
+    let a = upto(r, 16);
+    assert(a[2] == act(r, 2));
+    assert(a[2]->Sent_ps[0].scid == our_cid(r));
+    assert(given_in_use(hist(r), a, our_cid(r)));
+    lemma_discarded(r, 16);
+}
+
 /// Nothing excuses the server from it.
 #[verifier::spinoff_prover]
 proof fn lemma_not_passed(r: Run)
@@ -81,6 +103,7 @@ proof fn lemma_not_passed(r: Run)
     let (h, a, x) = (hist(r), upto(r, 16), ev_peer(hist(r)[15]));
     let p = plain(c_close(r));
     lemma_unforgotten(r);
+    lemma_well_placed(r);
     lemma_got(r, 16);
     let g = got(r, 16);
     assert(a.take(16) =~= a);
@@ -1027,7 +1050,7 @@ proof fn lemma_nobody_answers(h: Seq<Ev>, cfg: SpecConfig, at: int)
     let none = Seq::<Life>::empty();
     let x = alive(h, none, at);
     assert(x =~= Set::empty());
-    assert(x.filter(|j: int| !(until_tick(none[j], tick_of(h, at)) matches Some(a) && hs_complete(h, cfg, none[j], a))) =~= Set::empty());
+    assert(unfinished(h, none, at) =~= Set::empty());
 }
 
 #[verifier::spinoff_prover]

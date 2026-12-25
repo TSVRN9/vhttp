@@ -959,6 +959,7 @@ pub proof fn lemma_unit_preserves_dropped(
         unit_ok(v, Unit::Dropped { d, from, now, pool }, new),
         clock_read(v.hist),
         work_pool(v.hist, pool),
+        draws_once(run.push(new), units.push(Unit::Dropped { d, from, now, pool })),
     ensures
         explained(new, run.push(new), units.push(Unit::Dropped { d, from, now, pool })),
         told_kept(v, new),
@@ -1046,6 +1047,7 @@ pub proof fn lemma_unit_preserves_datagram(
         dispatch_ok(v, d, from, now, rnd, new),
         admitted_ok(v, new),
         clock_read(v.hist),
+        crate::dropped::slots_sound(v),
         exists|at: (int, int)| #[trigger] drew_at(v.hist, Unit::Datagram { d, from, now, rnd }, at),
         draws_once(run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),
     ensures

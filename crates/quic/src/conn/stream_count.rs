@@ -474,12 +474,14 @@ pub open spec fn conn_ids_left(old: SpecConn, new: SpecConn) -> bool {
     &&& rets_kept(old.cids.peer_cids, new.cids.peer_cids)
 }
 
-/// Both records of connection IDs are well formed, and `issued_g` is ours.
+/// Both records of connection IDs are well formed, and `issued_g` is ours; and the records of packet numbers refuse what they say
+/// (`recs_plain`).
 pub open spec fn conn_cids_ok(v: SpecConn) -> bool {
     &&& v.cids.local_cids.wf()
     &&& v.cids.peer_cids.wf()
     &&& v.cids.local_cids.issued() == v.cids.issued_g
     &&& v.cids.issued_g.len() > 0
+    &&& crate::api_spec::refusals::recs_plain(v)
 }
 
 /// `poll_transmit`'s: the NEW_CONNECTION_IDs sent grow by the datagram's, and of the RETIRE_CONNECTION_IDs owed none leaves but in it.

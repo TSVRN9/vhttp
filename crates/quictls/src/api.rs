@@ -23,7 +23,7 @@ use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_view::*;
 use crate::glue::{Rand, TlsCall};
 #[cfg(verus_keep_ghost)]  // N9 and N11 (SCT-R10): the shell's `QsNeeds::lemma_issues` and `lemma_routed`, one call each
-pub use crate::cids::{lemma_accept_kept, lemma_hs_timeout, lemma_issues, lemma_routed, polled_out, qs_clean, qs_routed, routed_kept};
+pub use crate::cids::{adds_known, id_known, ids_on, lemma_accept_kept, lemma_hs_timeout, lemma_issues, lemma_routed, polled_out, qs_clean, qs_routed, routed_kept};
 #[cfg(verus_keep_ghost)]  // the handshake deadline
 pub use crate::cids::{accept_kept, hs_open};
 #[cfg(verus_keep_ghost)]
@@ -1141,6 +1141,8 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         h3s_silent(c1),
         v_loads_ok(c1),
         c0.v_live(PacketKind::OneRtt) || !c1.v_live(PacketKind::OneRtt),
+        // `ConnApi::lemma_wf`'s of an open connection: its records of packet numbers are its logs'
+        c0.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(c0) && quic::api_spec::refusals::recs_plain(c0),
         // no packet of the datagram closes it: the log has none
         !(c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing),
         // nor is one processed

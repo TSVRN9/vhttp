@@ -1714,7 +1714,7 @@ impl Connection {
             self.lemma_dcids_same(s0, path);
             assert(s0.paths.path(path).challenges_rcvd.push(data) == self.paths.path(path).challenges_rcvd);
             assert(challenge_taken(s0.paths.path(path), self.paths.path(path), data@));
-            reveal(Connection::frame_judged);
+            reveal(Connection::frame_judged); reveal(super::frame_stop::given_by);
             reveal(frame_stop);
             reveal(frame_moves);
         }
@@ -2066,6 +2066,8 @@ impl Connection {
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
+            final(self).paths.ids() == old(self).paths.ids(),
+            forall|r: PathId| #[trigger] final(self).paths.fresh_id(r) == old(self).paths.fresh_id(r),
             final(self).rs == old(self).rs,
             final(self).lc == old(self).lc,
             final(self).issued_g == old(self).issued_g,
@@ -2416,6 +2418,8 @@ impl Connection {
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
+            final(self).paths.ids() == old(self).paths.ids(),
+            forall|r: PathId| #[trigger] final(self).paths.fresh_id(r) == old(self).paths.fresh_id(r),
             final(self).rs == old(self).rs,
             final(self).lc == old(self).lc,
             final(self).issued_g == old(self).issued_g,

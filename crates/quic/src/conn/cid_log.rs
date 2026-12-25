@@ -88,6 +88,8 @@ pub open spec fn conn_issued_by(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> b
     &&& log_grown(o.v_out_log(), n.v_out_log())
     &&& crypto_step(o, n)
     &&& tokens_kept(o, n)
+    // The client's tokens the shell's table holds for it: only the CID poll changes them.
+    &&& n.cids.tokens_registered == o.cids.tokens_registered
 }
 
 /// The log of datagrams sent only grows.
@@ -569,6 +571,8 @@ pub open spec fn cids_same(o: SpecConn, n: SpecConn) -> bool {
     &&& crypto_step(o, n)
     &&& n.cids.local_cids.ever_spec() == o.cids.local_cids.ever_spec()
     &&& tokens_kept(o, n)
+    // The client's tokens the shell's table holds for it: only the CID poll changes them.
+    &&& n.cids.tokens_registered == o.cids.tokens_registered
     &&& first_same(o, n)
 }
 
@@ -718,6 +722,7 @@ impl Connection {
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
         &&& c.routed_g == o.routed_g
+        &&& c.tokens_registered == o.tokens_registered
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
         &&& c.spin == o.spin
@@ -735,6 +740,7 @@ impl Connection {
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
         &&& c.routed_g == o.routed_g
+        &&& c.tokens_registered == o.tokens_registered
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
         &&& c.spin == o.spin || c.spin == rand_spin(rand)
@@ -869,6 +875,16 @@ impl Connection {
         reveal(parts::wf_parts);
         reveal(parts::wf_cidq);
         self.local_cids.lemma_wf();
+        assert(crate::api_spec::refusals::recs_plain(self.view_spec())) by {
+            reveal(crate::api_spec::refusals::recs_plain);
+            super::bridge::lemma_bridge_recv();
+            super::bridge::lemma_bridge_phase_spec();
+            assert forall|k: PacketKind| crate::api_spec::refusals::in_use(self.view_spec(), k) && self.phase_spec() is Open implies
+                crate::api_spec::refusals::rec_plain(#[trigger] self.view_spec().v_recv(k)) by {
+                assert(self.view_spec().v_recv(k) == self.recv(k));
+                crate::api_spec::refusals::lemma_plain(self.recv(k));
+            }
+        }
     }
 
     /// `wf` gives N9's view invariant.

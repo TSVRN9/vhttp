@@ -17,12 +17,24 @@ pub open spec fn runs_of(s: Set<u64>, lows: Seq<u64>) -> bool {
     &&& forall|i: int| 0 <= i < lows.len() ==> s.contains(#[trigger] lows[i]) && (lows[i] == 0 || !s.contains((lows[i] - 1) as u64))
 }
 
-/// `lows` begin the separate runs of `s`, a full record's, and the lowest holds `u`, which `unrep` has: no ACK has told of it yet.
+/// `MAX_ACK_RANGES` separate runs of numbers of `s` lie above `u`.
+pub open spec fn fell_below(s: Set<u64>, u: u64) -> bool {
+    exists|lows: Seq<u64>| #[trigger] runs_of(s, lows) && u < lows[0]
+}
+
+/// `pn` would begin a run of its own beside those of `s`: neither neighbour is there.
+pub open spec fn new_run(s: Set<u64>, pn: u64) -> bool {
+    (pn == 0 || !s.contains((pn - 1) as u64)) && (pn == u64::MAX || !s.contains((pn + 1) as u64))
+}
+
+/// `lows` begin the separate runs of `s`, a full record's, and the lowest holds `u`, which `unrep` has: no ACK has told of it yet. No
+/// more runs lie above it.
 pub open spec fn held_by(s: Set<u64>, unrep: Set<u64>, lows: Seq<u64>, u: u64) -> bool {
     &&& runs_of(s, lows)
     &&& lows[0] <= u
     &&& forall|q: u64| lows[0] <= q <= u ==> #[trigger] s.contains(q)
     &&& unrep.contains(u)
+    &&& !fell_below(s, u)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
@@ -213,6 +225,53 @@ pub proof fn lemma_ranges_below(r: Seq<(u64, u64)>, i: int, j: int)
         lemma_ranges_below(r, i, j - 1);
         assert(r[j].1 + 1 < r[j - 1].0);
         assert(r[j - 1].0 <= r[j - 1].1);
+    }
+}
+
+/// Run `i` of `lows`, all above `u`, is a range at least `i + 1` above `u`'s, `n`: which one.
+proof fn lemma_run_at(r: Seq<(u64, u64)>, floor: u64, seen: Set<u64>, lows: Seq<u64>, u: u64, n: int, i: int) -> (j: int)
+    requires
+        ranges_wf(r, floor, seen),
+        runs_of(seen, lows),
+        0 <= n < r.len() && r[n].0 <= u <= r[n].1,
+        u < lows[0],
+        0 <= i < lows.len(),
+    ensures
+        0 <= j < n - i,
+        r[j].0 <= lows[i] <= r[j].1,
+    decreases i,
+{
+    let x = lows[i];
+    assert(u < x && r[n].0 >= floor) by {
+        if i > 0 {
+            assert(lows[0] < lows[i]);
+        }
+    }
+    assert(in_ranges(r, x));
+    let j = choose|j: int| #![trigger r[j]] 0 <= j < r.len() && r[j].0 <= x <= r[j].1;
+    // what comes before a run was not received, so the run is no part of the range of a number below it
+    let (y, m) = if i == 0 { (u, n) } else { (lows[i - 1], lemma_run_at(r, floor, seen, lows, u, n, i - 1)) };
+    assert(y < x && r[m].0 <= y <= r[m].1);
+    if j == m {
+        assert(in_ranges(r, (x - 1) as u64));
+    } else if j > m {
+        lemma_ranges_below(r, m, j);
+    }
+    j
+}
+
+/// Above a number of a range lie fewer runs than there are ranges.
+pub proof fn lemma_few_above(r: Seq<(u64, u64)>, floor: u64, seen: Set<u64>, u: u64)
+    requires
+        ranges_wf(r, floor, seen),
+        in_ranges(r, u),
+    ensures
+        !fell_below(seen, u),
+{
+    if fell_below(seen, u) {
+        let lows = choose|lows: Seq<u64>| #[trigger] runs_of(seen, lows) && u < lows[0];
+        let n = choose|n: int| #![trigger r[n]] 0 <= n < r.len() && r[n].0 <= u <= r[n].1;
+        let j = lemma_run_at(r, floor, seen, lows, u, n, lows.len() - 1);
     }
 }
 

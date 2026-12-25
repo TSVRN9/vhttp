@@ -117,10 +117,11 @@ impl Connection {
             r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_written_spec(k) == Seq::<u8>::empty(),
             r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_frames(k) == Seq::<(nat, Seq<u8>)>::empty(),
             r matches Some(c) ==> c.phase_spec() is Open,
-            r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.recv(k)).received_pns() == Set::<u64>::empty() && c.recv(k).largest_spec() is None && c.recv(k).top() is None && c.recv(k).first_unacked() is None,
+            r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.recv(k)).received_pns() == Set::<u64>::empty() && c.recv(k).largest_spec() is None && c.recv(k).top() is None
+                && c.recv(k).first_unacked() is None && c.recv(k).min_kept() == 0 && c.recv(k).unreported() == Set::<u64>::empty(),
             conn_accept_rx(match r { Some(c) => Some(c.view_spec()), None => None }, path),
             // Each side has given its handshake connection ID and no other (RFC 9000 §5.1.1).
-            r matches Some(c) ==> crate::rfc_conn::conn_cids_fresh(c.view_spec()),
+            r matches Some(c) ==> crate::rfc_conn::conn_cids_fresh(c.view_spec()) && c.tokens_registered@.len() == 0,
             r matches Some(c) ==> crate::rfc_conn::levels_fresh(rxq_of(c.view_spec())),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_amp); reveal(parts::wf_pn); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(parts::wf_epoch); }
@@ -199,6 +200,9 @@ impl Connection {
         };
         proof {
             reveal(parts::wf_written);
+            assert(crate::api_spec::crypto_log::log_done(Seq::empty(), false)) by {
+                reveal(crate::api_spec::crypto_log::log_done);
+            }
             lemma_pieces_init();
             lemma_padd(pend_empty(), pend_empty(), PacketKind::Initial, Multiset::empty());
             reveal(rs_pend_of);
@@ -251,6 +255,7 @@ impl Connection {
                 assert(rs.view().cc[path_slot(path)].epoch == 0);
             }
             Connection::lemma_ev_empty(c);
+            c.lemma_rx_ok();
         }
         Some(c)
     }
@@ -302,7 +307,8 @@ impl Connection {
                         assert(r.sent(k).next_pn_spec() == 0);
                     }
                     super::bridge::lemma_bridge_recv();
-                    assert forall|k: PacketKind| (#[trigger] r.view_spec().v_recv(k)).received_pns() == Set::<u64>::empty() by {
+                    assert forall|k: PacketKind| (#[trigger] r.view_spec().v_recv(k)).received_pns() == Set::<u64>::empty()
+                        && r.view_spec().v_recv(k).min_kept() == 0 && r.view_spec().v_recv(k).unreported() == Set::<u64>::empty() by {
                         assert(r.view_spec().v_recv(k) == r.recv(k));
                     }
                     assert(r.view_spec().v_recv(PacketKind::OneRtt) == r.recv(PacketKind::OneRtt));

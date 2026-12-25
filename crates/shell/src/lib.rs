@@ -43,6 +43,11 @@ pub mod numbers;
 pub mod once;
 pub mod shut;
 pub mod slot_paths;
+pub mod token_table;
+pub mod id_table;
+pub mod answers;
+pub mod begun;
+pub mod unlucky;
 pub mod master_proof;
 pub mod phases;
 /// Proof only.

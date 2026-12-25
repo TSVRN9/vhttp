@@ -1522,7 +1522,7 @@ impl Connection {
             if res is Err {
                 lemma_ack_largest_rfc(c0.out_log@, k, a.largest, r0.store(k).next_pn_spec());
             }
-            reveal(Connection::frame_judged);
+            reveal(Connection::frame_judged); reveal(super::frame_stop::given_by);
             reveal(frame_stop);
             reveal(frame_moves);
             assert(r0.store(PacketKind::Initial).next_pn_spec() == self.rs.store(PacketKind::Initial).next_pn_spec());

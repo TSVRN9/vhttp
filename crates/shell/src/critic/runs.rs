@@ -179,6 +179,9 @@ proof fn lemma_vn_explained(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8
         assert(h.take(3) == g);
     }
     super::silent::lemma_as_drawn(g, run, units, d, from, read, new);
+    assert(crate::dropped::slots_sound(v)) by {
+        reveal(crate::dropped::slots_sound);
+    }
     lemma_unit_preserves_datagram(v, run, units, d, from, read, rnd, new);
     lemma_explained_server_ok(new, run.push(new), units.push(Unit::Datagram { d, from, now: read, rnd }));
 }

@@ -56,10 +56,47 @@ pub proof fn lemma_every_number_kept_rejects(a: Seq<Act>, k: PacketKind, pn: u64
     ensures
         forgotten(a, k, pn),
 {
+    assert(a.take(a.len() as int) =~= a);
+    assert(below_runs(a, k, pn));
+}
+
+/// MM-136 (fixed), which was too strict: a number once below the least that is kept stays there (§12.3), also when what opens later joins
+/// the runs above it to fewer.
+pub proof fn lemma_minimum_falls_rejects(a: Seq<Act>, m: int, k: PacketKind, pn: u64)
+    requires
+        0 <= m <= a.len(),
+        forgotten(a.take(m), k, pn),
+    ensures
+        forgotten(a, k, pn),
+{
+    let n = choose|n: int| 0 <= n <= a.take(m).len() && #[trigger] below_runs(a.take(m).take(n), k, pn);
+    assert(a.take(m).take(n) =~= a.take(n));
+}
+
+/// What the first `m` acts opened, all did.
+proof fn lemma_opened_upto(a: Seq<Act>, k: PacketKind, m: int)
+    requires
+        0 <= m <= a.len(),
+    ensures
+        forall|q: u64| #[trigger] was_opened(a.take(m), k, q) ==> was_opened(a, k, q),
+{
+    assert forall|q: u64| #[trigger] was_opened(a.take(m), k, q) implies was_opened(a, k, q) by {
+        let i = choose|i: int| 0 <= i < a.take(m).len() && ((#[trigger] a.take(m)[i]) matches Act::Opened { p, .. } && p.kind == k && p.pn == q);
+        assert(a[i] == a.take(m)[i]);
+    }
+}
+
+/// And a number that was never below them is not forgotten, whatever opens later (MM-136, the other way).
+pub proof fn lemma_kept_number_forgotten_rejects(a: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        forall|m: int| 0 <= m <= a.len() ==> !#[trigger] below_runs(a.take(m), k, pn),
+    ensures
+        !forgotten(a, k, pn),
+{
 }
 
 /// A full record whose lowest run is acknowledged is no reason to drop, nor one the server let go without its ACK: a packet passed over
-/// with every ack-eliciting one opened before it acknowledged or `forgotten`, and its number not below what is kept, is owed.
+/// with every ack-eliciting one opened before it acknowledged or `let_go`, and its number not below what is kept, is owed.
 pub proof fn lemma_acked_record_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain)
     requires
         tries_gen(h, cfg, l, a, p.kind, gen),
@@ -69,6 +106,7 @@ pub proof fn lemma_acked_record_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
         p.kind is OneRtt || ev_peer(h[at]) == current_path(h, cfg, l, a),
+        well_placed(h, cfg, l, a, b, at, p),
         p.frames.filter(|f: SpecFrame| f is PathChallenge).len() == 0,
         forall|n: int| a.len() <= n <= b.len() ==> #[trigger] echoes_due(h, b.take(n), ev_peer(h[at])) <= quic::path::MAX_RESPONSES,
         forall|n: int| #![trigger b.take(n)] a.len() <= n <= b.len() ==> !forgotten(b.take(n), p.kind, p.pn) && all_acked(h, b.take(n), p.kind),
@@ -91,6 +129,7 @@ pub proof fn lemma_filled_behind_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
         p.kind is OneRtt || ev_peer(h[at]) == current_path(h, cfg, l, a),
+        well_placed(h, cfg, l, a, b, at, p),
         p.frames.filter(|f: SpecFrame| f is PathChallenge).len() == 0,
         forall|n: int| a.len() <= n <= b.len() ==> #[trigger] echoes_due(h, b.take(n), ev_peer(h[at])) <= quic::path::MAX_RESPONSES,
         // act `m` opened a packet behind it, and the record had room until then
@@ -103,9 +142,15 @@ pub proof fn lemma_filled_behind_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
     crate::critic::drops::lemma_owed_open(h, cfg, l, a, b, at, off, gen, p);
 }
 
+/// While `a` grows to `b`, a client may send `p` as it is (`misplaced`).
+pub open spec fn well_placed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, p: SpecPlain) -> bool {
+    forall|n: int| a.len() <= n <= b.len() ==> !#[trigger] misplaced(h, cfg, l, b.take(n), at, p)
+}
+
 proof fn lemma_not_filled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain, m: int)
     requires
         p.kind is OneRtt || ev_peer(h[at]) == current_path(h, cfg, l, a),
+        well_placed(h, cfg, l, a, b, at, p),
         p.frames.filter(|f: SpecFrame| f is PathChallenge).len() == 0,
         forall|n: int| a.len() <= n <= b.len() ==> #[trigger] echoes_due(h, b.take(n), ev_peer(h[at])) <= quic::path::MAX_RESPONSES,
         a.len() <= m < b.len() && (b[m] matches Act::Opened { at: i, off: o, .. } && i == at && off < o),
@@ -128,6 +173,7 @@ pub proof fn lemma_room_again_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
         p.kind is OneRtt || ev_peer(h[at]) == current_path(h, cfg, l, a),
+        well_placed(h, cfg, l, a, b, at, p),
         p.frames.filter(|f: SpecFrame| f is PathChallenge).len() == 0,
         forall|n: int| a.len() <= n <= b.len() ==> #[trigger] echoes_due(h, b.take(n), ev_peer(h[at])) <= quic::path::MAX_RESPONSES,
         a.len() <= m < b.len() && (b[m] matches Act::Opened { at: i, off: o, .. } && i == at && o < off),
@@ -142,11 +188,36 @@ pub proof fn lemma_room_again_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     crate::critic::drops::lemma_owed_open(h, cfg, l, a, b, at, off, gen, p);
 }
 
-/// Every ack-eliciting packet of `k` opened is in an ACK frame sent, or `forgotten`, so that no ACK of it is owed (`unacked`).
+/// Nor is a full record a reason to drop a number next to one opened, whatever waits for its ACK: it lengthens a run or joins two, and
+/// takes no room (docs/rca/ full-record-drop-refused).
+pub proof fn lemma_joining_number_drops_rejects(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64, q: u64)
+    requires
+        was_opened(a, k, q),
+        q + 1 == pn || pn + 1 == q,
+        !forgotten(a, k, pn),
+    ensures
+        !full_record(h, a, k, pn),
+{
+}
+
+/// That runs stood above the number once excuses no ACK of it if it was opened only after they had joined to fewer.
+pub proof fn lemma_opened_after_unacked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, p: SpecPlain)
+    requires
+        0 <= i < a.len() && (a[i] matches Act::Opened { p: q, .. } && q == p),
+        eliciting(p.frames),
+        !discarded(h, cfg, l, a, p.kind),
+        !acked_out(h, a, p.kind, p.pn),
+        forall|m: int| 0 <= m <= a.len() && was_opened(a.take(m), p.kind, p.pn) ==> !#[trigger] below_runs(a.take(m), p.kind, p.pn),
+    ensures
+        unacked(h, cfg, l, a, i),
+{
+}
+
+/// Every ack-eliciting packet of `k` opened is in an ACK frame sent, or `let_go`, so that no ACK of it is owed (`unacked`).
 pub open spec fn all_acked(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> bool {
     forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { p, .. } ==> p.kind == k && eliciting(
         p.frames,
-    ) ==> acked_out(h, a, k, p.pn) || forgotten(a, k, p.pn))
+    ) ==> acked_out(h, a, k, p.pn) || let_go(a, k, p.pn))
 }
 
 proof fn lemma_none_awaited(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
@@ -171,6 +242,9 @@ pub proof fn lemma_short_record_drops_rejects(h: Seq<Ev>, a: Seq<Act>, k: Packet
         }
     }
     if forgotten(a, k, pn) {
+        let m = choose|m: int| 0 <= m <= a.len() && #[trigger] below_runs(a.take(m), k, pn);
+        lemma_opened_upto(a, k, m);
+        let a = a.take(m);
         let s = choose|s: Seq<u64>| #[trigger] s.len() == MAX_ACK_RANGES && (forall|i: int, j: int|
             0 <= i < j < s.len() ==> #[trigger] s[i] < #[trigger] s[j]) && forall|i: int|
             0 <= i < s.len() ==> pn < #[trigger] s[i] && was_opened(a, k, s[i]) && !was_opened(a, k, (s[i] - 1) as u64);
