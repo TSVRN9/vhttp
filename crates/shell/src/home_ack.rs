@@ -15,6 +15,7 @@ use crate::strip::is_rec;
 use crate::theorem::*;
 use crate::doomed::*;
 use crate::ruling::*;
+use crate::late::*;
 use crate::home_wait::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
@@ -531,7 +532,9 @@ pub proof fn lemma_packet_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     assert(sync(h, cfg, l, b, r.at(e0.steps.len() as int), z, x)) by {
         reveal(sync);
         lemma_waits_quiet(h, cfg, l, a, y, r.at(e0.steps.len() as int));
-        lemma_rulings_quiet(h, cfg, l, a, y);
+        lemma_rulings_quiet(h, cfg, l, x, a, y);
+        lemma_owing_more(a, seq![y], r.at(e0.steps.len() as int));
+        assert(a + seq![y] =~= b);
         lemma_quiet_rtt(h, cfg, l, a, y, p.frames.len() as int, x);
         assert(b.drop_last() =~= a);
         assert forall|k: PacketKind| #[trigger] r.at(e0.steps.len() as int).la[sp(k)] == top_named(frames_in(h, b), k) by {
@@ -539,10 +542,11 @@ pub proof fn lemma_packet_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         }
     }
     assert forall|v: int| e0.steps.len() <= v < e1.steps.len() implies !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Sample)
-        && !(r.steps[v].act is Reset) && !(r.steps[v].act is Acked) by {
+        && !(r.steps[v].act is Reset) && !(r.steps[v].act is Acked) && !(r.steps[v].act is Lost) by {
         reveal(ld_idle);
         assert(no_frames(e1.steps[v].act));
     }
+    lemma_timely_none(h, b, r, e0.steps.len() as int, e1.steps.len() as int);
     lemma_calm_range(h, cfg, l, b, r, e0.steps.len() as int, e1.steps.len() as int, addrs, z, x);
 }
 
@@ -629,6 +633,27 @@ proof fn lemma_packet_mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
     v
 }
 
+/// Steps that no frame decides.
+#[verifier::spinoff_prover]
+proof fn lemma_idle_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, r: LdRun, v: int, j: int, addrs: Map<PathId, Addr>, z: PathId, x: Addr)
+    requires
+        ld_ok(r),
+        homed(r, z),
+        0 <= v <= j <= r.steps.len(),
+        sync(h, cfg, l, c, r.at(v), z, x),
+        slot_addr(addrs, z) == x,
+        forall|w: int| v <= w < j ==> no_frames((#[trigger] r.steps[w]).act),
+    ensures
+        sync(h, cfg, l, c + run_acts(r, addrs, v, j), r.at(j), z, x),
+{
+    assert forall|w: int| v <= w < j implies !((#[trigger] r.steps[w]).act is Named) && !(r.steps[w].act is Sample) && !(r.steps[w].act is Reset)
+        && !(r.steps[w].act is Acked) && !(r.steps[w].act is Lost) by {
+        assert(no_frames(r.steps[w].act));
+    }
+    lemma_timely_none(h, c, r, v, j);
+    lemma_calm_range(h, cfg, l, c, r, v, j, addrs, z, x);
+}
+
 /// A packet with ACK frames: the acts so far, `a`, stand where its first step begins.
 #[verifier::spinoff_prover]
 pub proof fn lemma_packet_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, e0: LdRun, e1: LdRun, addrs: Map<PathId, Addr>, p: PathId, x: Addr, now: u64, tp: AckTp)
@@ -653,17 +678,13 @@ pub proof fn lemma_packet_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     }
     lemma_packet_steps(r, e0, e1, z, y, now, tp);
     let v = lemma_packet_mid(h, cfg, l, a, y, r, e0, e1, addrs, p, x, now, tp);
-    assert(rulings(h, cfg, l, a)) by {
+    assert(rulings(h, cfg, l, x, a)) by {
         reveal(sync);
-    }
-    assert forall|w: int| v <= w < j implies !((#[trigger] r.steps[w]).act is Named) && !(r.steps[w].act is Sample) && !(r.steps[w].act is Reset)
-        && !(r.steps[w].act is Acked) by {
-        assert(no_frames(r.steps[w].act));
     }
     let c = b + run_acts(r, addrs, i, v);
     lemma_acked_ruled(h, cfg, l, a, y, r, i, v, addrs, p, x);
     lemma_acked_sync(h, cfg, l, a, y, r, i, v, addrs, z, x);
-    lemma_calm_range(h, cfg, l, c, r, v, j, addrs, z, x);
+    lemma_idle_tail(h, cfg, l, c, r, v, j, addrs, z, x);
     lemma_run_split(r, addrs, i, v, j);
     assert(c + run_acts(r, addrs, v, j) =~= b + run_acts(r, addrs, i, j));
 }
@@ -676,7 +697,7 @@ proof fn lemma_acked_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y:
         stands(h, a, r, i, addrs, p, x),
         home_act(h, y, x),
         all_judged(h, a),
-        rulings(h, cfg, l, a),
+        rulings(h, cfg, l, x, a),
         i <= v <= r.steps.len(),
         r.at(i).v.space_gen[sp(y->Opened_p.kind)] == 0,
         unspent(r.at(v), y->Opened_p.kind),
@@ -684,7 +705,7 @@ proof fn lemma_acked_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y:
         doomed(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, i, v),
         forall|w: int| i <= w < v ==> rx_step((#[trigger] r.steps[w]).act),
     ensures
-        rulings(h, cfg, l, a.push(y) + run_acts(r, addrs, i, v)),
+        rulings(h, cfg, l, x, a.push(y) + run_acts(r, addrs, i, v)),
 {
     let (k, n, b, ys) = (y->Opened_p.kind, r.steps.len() as int, a.push(y), run_acts(r, addrs, i, v));
     let c = b + ys;
@@ -692,7 +713,7 @@ proof fn lemma_acked_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y:
     assert(ld_ok(r) && 0 <= i) by {
         reveal(stands);
     }
-    lemma_ruled_run(h, cfg, l, a, y, r, addrs, i, v);
+    lemma_ruled_run(h, cfg, l, x, a, y, r, addrs, i, v);
     lemma_steps_rec(r, addrs, i, v);
     lemma_idle_acts(h, a, seq![y]);
     assert(a + seq![y] =~= b);
@@ -799,7 +820,7 @@ proof fn lemma_acked_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
         ld_ok(r),
         0 <= i <= v <= r.steps.len(),
         sync(h, cfg, l, a, r.at(i), z, x),
-        rulings(h, cfg, l, a.push(y) + run_acts(r, addrs, i, v)),
+        rulings(h, cfg, l, x, a.push(y) + run_acts(r, addrs, i, v)),
         mid(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v), z, x),
         lately(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v)),
         forall|w: int| i <= w < v ==> rx_step((#[trigger] r.steps[w]).act),
@@ -815,6 +836,9 @@ proof fn lemma_acked_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
     lemma_opened_tops(h, a, y, y->Opened_p.kind);
     lemma_waits_packet(h, cfg, l, a, y, r, i, v);
     lemma_waits_add(h, cfg, l, b, run_acts(r, addrs, i, v), r.at(v));
+    lemma_owing_more(a, seq![y], r.at(i));
+    assert(a + seq![y] =~= b);
+    lemma_owing_run(b, r, i, v, addrs);
     reveal(mid);
     assert forall|k: PacketKind| #[trigger] r.at(v).la[sp(k)] == top_named(frames_in(h, b), k) by {
         lemma_opened_tops(h, a, y, k);

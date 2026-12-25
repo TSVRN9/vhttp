@@ -189,11 +189,11 @@ proof fn lemma_apart_take(h: Seq<Ev>, a: Seq<Act>, m: int)
     }
 }
 
-proof fn lemma_verdict(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, y: Act)
+proof fn lemma_verdict(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, k: PacketKind, pn: u64, y: Act)
     requires
         y == (Act::Acked { k, pn }) || y == (Act::Lost { k, pn }),
         judged(h, a, y),
-        ruled_as(h, cfg, l, a, y),
+        ruled_as(h, cfg, l, at, a, y),
         apart_all(pkts(h, a)),
         opened_live(h, cfg, l, a),
     ensures
@@ -213,9 +213,9 @@ proof fn lemma_verdict(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pac
 
 /// What `rulings` says, in the model's words.
 #[verifier::spinoff_prover]
-pub proof fn lemma_rulings_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+pub proof fn lemma_rulings_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>)
     requires
-        rulings(h, cfg, l, a),
+        rulings(h, cfg, l, at, a),
         all_judged(h, a),
         apart_all(pkts(h, a)),
         opened_live(h, cfg, l, a),
@@ -229,7 +229,7 @@ pub proof fn lemma_rulings_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     assert(all_settled(h, cfg, l, a)) by {
         reveal(all_settled);
         assert forall|m: int| 0 <= m < a.len() && ((#[trigger] a[m]) is Tick || a[m] is Opened || a[m] is Sent) implies settled(h, cfg, l, a.take(m)) by {
-            assert(ruled_as(h, cfg, l, a.take(m), a[m]));
+            assert(ruled_as(h, cfg, l, at, a.take(m), a[m]));
             lemma_over_settled(h, cfg, l, a.take(m));
         }
     }
@@ -240,12 +240,12 @@ pub proof fn lemma_rulings_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         Act::Lost { k, pn } => verdict_ok(h, cfg, l, a.take(m), k, pn, false),
         _ => true,
     } by {
-        assert(ruled_as(h, cfg, l, a.take(m), a[m]) && judged(h, a.take(m), a[m]));
+        assert(ruled_as(h, cfg, l, at, a.take(m), a[m]) && judged(h, a.take(m), a[m]));
         lemma_apart_take(h, a, m);
         lemma_live_take(h, cfg, l, a, m);
         match a[m] {
-            Act::Acked { k, pn } => lemma_verdict(h, cfg, l, a.take(m), k, pn, a[m]),
-            Act::Lost { k, pn } => lemma_verdict(h, cfg, l, a.take(m), k, pn, a[m]),
+            Act::Acked { k, pn } => lemma_verdict(h, cfg, l, at, a.take(m), k, pn, a[m]),
+            Act::Lost { k, pn } => lemma_verdict(h, cfg, l, at, a.take(m), k, pn, a[m]),
             _ => {},
         }
     }
@@ -275,7 +275,7 @@ pub proof fn lemma_home_settled(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
     lemma_home_upto(h, cfg, ls, run, units, k, x);
     lemma_judged_upto(h, cfg, run, units, k);
     lemma_seen_all(h, cfg, ls, run, units, k, c, x);
-    assert(rulings(h, cfg, l, a)) by {
+    assert(rulings(h, cfg, l, x, a)) by {
         reveal(home_at);
         reveal(home_slot);
         reveal(sync);
@@ -303,7 +303,7 @@ pub proof fn lemma_home_settled(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
     lemma_seen_at(h, cfg, run, units, k);
     assert(w.ls[j].tp == l.tp);
     lemma_view_live(h, cfg, l, run[k], w, fs, c);
-    lemma_rulings_say(h, cfg, l, a);
+    lemma_rulings_say(h, cfg, l, x, a);
 }
 
 } // verus!

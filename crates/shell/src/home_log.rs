@@ -17,6 +17,7 @@ use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::is_rec;
 use crate::theorem::*;
 use crate::ruling::*;
+use crate::late::*;
 use crate::home_wait::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
@@ -32,6 +33,8 @@ use quic::api_spec::ld_frames::*;
 use quic::api_spec::ld_named::{acks, lemma_nameds_on, nameds};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_path::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_late::lost_by;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_rtt::*;
 #[cfg(verus_keep_ghost)]
@@ -174,6 +177,7 @@ impl Rx {
         &&& self.r.grew(self.m)
         &&& forall|v: int| self.o <= v < self.m.steps.len() ==> !((#[trigger] self.r.steps[v]).act is Named) && !(self.r.steps[v].act is Sample)
             && !(self.r.steps[v].act is Acked)
+        &&& lost_by(self.m, self.o, self.now)
         &&& self.n0 <= self.log.len()
         &&& acts_ok(self.cfg.chains, self.l.tp, self.log)
         &&& forall|k: int| 0 <= k <= self.log.len() ==> tls_fold(self.cfg.chains, self.l.tp, #[trigger] self.log.take(k)).1 == answers(self.log.take(k))
@@ -694,7 +698,7 @@ proof fn lemma_idle_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>, ys: Seq
         g.cut(k + 1, e),
         ld_idle(d, e),
         sync(g.h, g.cfg, g.l, a, g.r.at(d.steps.len() as int), g.z(), g.x),
-        forall|v: int| 0 <= v < ys.len() ==> mute_act(#[trigger] ys[v]) && !(ys[v] is Acked) && !(ys[v] is Sent),
+        forall|v: int| 0 <= v < ys.len() ==> mute_act(#[trigger] ys[v]) && !(ys[v] is Acked) && !(ys[v] is Sent) && !(ys[v] is Lost),
     ensures
         run_acts(g.r, g.addrs, d.steps.len() as int, e.steps.len() as int) == Seq::<Act>::empty(),
         sync(g.h, g.cfg, g.l, a + ys, g.r.at(e.steps.len() as int), g.z(), g.x),
@@ -714,9 +718,11 @@ proof fn lemma_idle_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>, ys: Seq
     assert(sync(g.h, g.cfg, g.l, a + ys, g.r.at(i), g.z(), g.x)) by {
         reveal(sync);
         lemma_waits_add(g.h, g.cfg, g.l, a, ys, g.r.at(i));
-        lemma_rulings_add(g.h, g.cfg, g.l, a, ys);
+        lemma_rulings_add(g.h, g.cfg, g.l, g.x, a, ys);
+        lemma_owing_more(a, ys, g.r.at(i));
     }
     lemma_slot_addr(g);
+    lemma_timely_none(g.h, a + ys, g.r, i, j);
     lemma_calm_range(g.h, g.cfg, g.l, a + ys, g.r, i, j, g.addrs, g.z(), g.x);
     assert(a + ys + Seq::<Act>::empty() =~= a + ys);
 }
@@ -798,6 +804,49 @@ proof fn lemma_laid_next(g: Rx, k: int, d: LdRun, e: LdRun)
     assert(run_acts(g.r, g.addrs, s0, s1) =~= run_acts(g.r, g.addrs, i, j));
 }
 
+/// What the steps before the first entry lost, they lost by the unit's time.
+#[verifier::spinoff_prover]
+proof fn lemma_first_timely(g: Rx, e: LdRun)
+    requires
+        g.runs(),
+        g.begun(),
+        ld_idle(g.m, e),
+        g.r.grew(e),
+        g.m.steps.len() <= e.steps.len() <= g.r.steps.len(),
+        forall|v: int| 0 <= v < e.steps.len() ==> (#[trigger] e.steps[v]) == g.r.steps[v],
+    ensures
+        timely(g.h, g.b, g.r, g.o, e.steps.len() as int),
+{
+    let (o, j, s, m) = (g.o, e.steps.len() as int, g.r.steps, g.m);
+    assert forall|v: int| m.steps.len() <= v < j implies no_frames((#[trigger] s[v]).act) by {
+        reveal(ld_idle);
+        assert(no_frames(e.steps[v].act));
+    }
+    assert(0 <= o <= m.steps.len() && ld_ok(g.r) && g.r.grew(m) && lost_by(m, o, g.now)) by {
+        reveal(Rx::runs);
+    }
+    if g.b.len() == 0 {
+        assert(forall|v: int| 0 <= v < m.steps.len() ==> no_frames((#[trigger] s[v]).act)) by {
+            reveal(Rx::begun);
+        }
+        lemma_timely_none(g.h, g.b, g.r, o, j);
+    } else {
+        lemma_grew_refl(m);
+        lemma_steps_kept(m, m, g.r);
+        assert forall|v: int| o <= v < j implies ((#[trigger] s[v]).act matches LdAct::Lost { now, .. } ==> now <= g.now) by {
+            if v < m.steps.len() {
+                reveal(lost_by);
+                assert(s[v] == m.steps[v]);
+            }
+        }
+        let fs = flights(g.h, g.b);
+        assert(tied(sents(g.r.steps), fs, g.addrs) && g.now <= time_of(g.h, g.b)) by {
+            reveal(Rx::begun);
+        }
+        lemma_timely(g.h, g.b, g.r, o, j, fs, g.addrs, g.now);
+    }
+}
+
 /// Before the first entry.
 #[verifier::spinoff_prover]
 proof fn lemma_level_first(g: Rx, e: LdRun)
@@ -842,6 +891,7 @@ proof fn lemma_level_first(g: Rx, e: LdRun)
     assert(sync(g.h, g.cfg, g.l, g.b, g.r.at(o), g.z(), g.x) && all_judged(g.h, g.b) && agrees(g.b, g.r, o)) by {
         reveal(Rx::begun);
     }
+    lemma_first_timely(g, e);
     lemma_calm_range(g.h, g.cfg, g.l, g.b, g.r, o, j, g.addrs, g.z(), g.x);
     lemma_judge_on(g, g.b, o, j);
     assert(g.plain(k, g.b)) by {

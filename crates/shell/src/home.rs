@@ -8,6 +8,7 @@ use crate::fated::*;
 use crate::judged::{agrees, decided, idle_act};
 use crate::master::*;
 use crate::ruling::*;
+use crate::late::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::is_rec;
 use crate::theorem::*;
@@ -221,12 +222,14 @@ pub proof fn lemma_home_old(h: Seq<Ev>, a: Seq<Act>, x: Addr, p: Pkt)
 
 /// The acts `a` of a life have the round trip to `x`, and in each space the largest packet number acknowledged, that recovery's state `s` has; and
 /// no overdue packet goes unnoticed (`waits`). What `a` acknowledges and loses is what the packets opened decided (`rulings`).
+/// And a probe is owed only after a PTO (`owing`).
 #[verifier::opaque]
 pub open spec fn sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, z: PathId, x: Addr) -> bool {
     &&& s.v.rtt[z] == rtt(h, cfg, l, a, x)
     &&& forall|k: PacketKind| #[trigger] s.la[sp(k)] == top_named(frames_in(h, a), k)
     &&& waits(h, cfg, l, a, s)
-    &&& rulings(h, cfg, l, a)
+    &&& rulings(h, cfg, l, x, a)
+    &&& owing(a, s)
 }
 
 /// An act that leaves the round trip alone.
@@ -311,6 +314,20 @@ proof fn lemma_no_acked(s: LdState, act: LdAct, t: LdState, addrs: Map<PathId, A
     }
 }
 
+/// Only what is lost or given up is.
+proof fn lemma_no_lost(s: LdState, act: LdAct, t: LdState, addrs: Map<PathId, Addr>)
+    requires
+        !(act is Lost) && !(act is Evicted),
+    ensures
+        forall|m: int| 0 <= m < step_acts(s, act, t, addrs).len() ==> !((#[trigger] step_acts(s, act, t, addrs)[m]) is Lost),
+{
+    if let LdAct::Pump { mad, .. } = act {
+        if s.v.backlog.len() > 0 {
+            crate::judged::lemma_persist_idle(t.v, s.v.backlog[0], mad, addrs, s.v.backlog[0].records.len() as int);
+        }
+    }
+}
+
 /// A step that no ACK frame makes and that starts no estimator: its acts bring the round trip where it does.
 #[verifier::spinoff_prover]
 proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, addrs: Map<PathId, Addr>, z: PathId, x: Addr)
@@ -321,6 +338,7 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         sync(h, cfg, l, a, r.at(i), z, x),
         slot_addr(addrs, z) == x,
         !(r.steps[i].act is Named) && !(r.steps[i].act is Sample) && !(r.steps[i].act is Reset) && !(r.steps[i].act is Acked),
+        timely(h, a, r, i, i + 1),
     ensures
         sync(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs), r.at(i + 1), z, x),
 {
@@ -342,7 +360,16 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         lemma_no_acked(s, act, t, addrs);
     }
     lemma_waits_add(h, cfg, l, a, ys, t);
-    lemma_rulings_add(h, cfg, l, a, ys);
+    lemma_owing_step(a, r, i, addrs);
+    if act is Lost || act is Evicted {
+        lemma_lost_slack(h, cfg, l, a, r, i, addrs, z, x);
+        lemma_rulings_lose(h, cfg, l, x, a, ys);
+    } else {
+        assert forall|m: int| 0 <= m < ys.len() implies !((#[trigger] ys[m]) is Lost) by {
+            lemma_no_lost(s, act, t, addrs);
+        }
+        lemma_rulings_add(h, cfg, l, x, a, ys);
+    }
     if act is Pump && ys.len() > 0 {
         lemma_pump_sync(h, cfg, l, a, s, act, t, addrs, z, x);
     } else {
@@ -404,6 +431,7 @@ pub proof fn lemma_calm_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         sync(h, cfg, l, a, r.at(i), z, x),
         slot_addr(addrs, z) == x,
         forall|m: int| i <= m < j ==> !((#[trigger] r.steps[m]).act is Named) && !(r.steps[m].act is Sample) && !(r.steps[m].act is Reset) && !(r.steps[m].act is Acked),
+        timely(h, a, r, i, j),
     ensures
         sync(h, cfg, l, a + run_acts(r, addrs, i, j), r.at(j), z, x),
     decreases j - i,
@@ -411,8 +439,12 @@ pub proof fn lemma_calm_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     if i == j {
         assert(a + run_acts(r, addrs, i, j) =~= a);
     } else {
+        lemma_timely_part(h, a, Seq::empty(), r, i, j, i, j - 1);
+        assert(a + Seq::<Act>::empty() =~= a);
         lemma_calm_range(h, cfg, l, a, r, i, j - 1, addrs, z, x);
         let b = a + run_acts(r, addrs, i, j - 1);
+        lemma_steps_rec(r, addrs, i, j - 1);
+        lemma_timely_part(h, a, run_acts(r, addrs, i, j - 1), r, i, j, j - 1, j);
         lemma_calm_step(h, cfg, l, b, r, j - 1, addrs, z, x);
         assert(a + run_acts(r, addrs, i, j) =~= b + step_acts(r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, addrs));
     }

@@ -38,6 +38,8 @@ use quic::api_spec::ld_named::{acks, lemma_nameds_on, nameds};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_path::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_late::*;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_rtt::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{clamped, ld_ok, lemma_grew_refl, lemma_grew_trans, sents};
@@ -83,10 +85,12 @@ verus! {
 // =====================================================================================================================
 
 /// Slot `c` took no packet: it went on by steps that no frame made and that gave up no space, and TLS stood still.
+/// What it lost, a timeout by its time found.
 pub open spec fn quiet_on(a: SpecSlot, b: SpecSlot) -> bool {
     &&& calm(a.q.h3s.conn.ld, b.q.h3s.conn.ld)
     &&& b.q.h3s.conn.ld.grew(a.q.h3s.conn.ld)
     &&& hushed(b.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int)
+    &&& lost_by(b.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int, b.q.h3s.conn.now)
     &&& b.q.log == a.q.log && b.q.tls == a.q.tls
     &&& lone(a.q, 0) ==> lone(b.q, 0)
     &&& b.addrs == a.addrs
@@ -98,6 +102,7 @@ proof fn lemma_quiet_refl(a: SpecSlot)
 {
     lemma_calm_refl(a.q.h3s.conn.ld);
     lemma_calm_hushed(a.q.h3s.conn.ld, a.q.h3s.conn.ld);
+    lemma_late_none(a.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int, a.q.h3s.conn.now);
 }
 
 proof fn lemma_calm_hushed(e: LdRun, r: LdRun)
@@ -157,7 +162,7 @@ proof fn lemma_part_quiet(a: SpecSlot, b: SpecSlot, end: bool, now: u64)
 
 /// A transmit's datagrams.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
+proof fn lemma_chain_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int, t: u64)
     requires
         sends_chain(old, c, now, new, chain, paths),
         0 <= i <= new.hist.len() - old.hist.len(),
@@ -166,21 +171,25 @@ proof fn lemma_chain_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer
             let (a, b) = (old.slots[c].q, chain[i]);
             &&& lone(a, 0) ==> lone(b, 0)
             &&& b.log == a.log && b.tls == a.tls
-            &&& b.h3s.conn.v_phase_spec() is Open ==> calm(a.h3s.conn.ld, b.h3s.conn.ld)
+            &&& b.h3s.conn.v_phase_spec() is Open ==> calm(a.h3s.conn.ld, b.h3s.conn.ld) && lost_by(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, t)
         }),
     decreases i,
 {
     let a = old.slots[c].q;
     if i == 0 {
         lemma_calm_refl(a.h3s.conn.ld);
+        lemma_late_none(a.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, t);
     } else {
         let k = i - 1;
-        lemma_chain_quiet(old, c, now, new, chain, paths, k);
+        lemma_chain_quiet(old, c, now, new, chain, paths, k, t);
         assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, k));
         lemma_went_transmit(chain[k], now, chain[i], Some(paths[k]), ev_data(new.hist[old.hist.len() + k]));
         lemma_transmit_rx(chain[k], now, chain[i], Some(paths[k]), ev_data(new.hist[old.hist.len() + k]));
         if chain[i].h3s.conn.v_phase_spec() is Open {
             lemma_calm_trans(a.h3s.conn.ld, chain[k].h3s.conn.ld, chain[i].h3s.conn.ld);
+            lemma_calm_hushed(a.h3s.conn.ld, chain[k].h3s.conn.ld);
+            lemma_calm_hushed(chain[k].h3s.conn.ld, chain[i].h3s.conn.ld);
+            lemma_late_trans(a.h3s.conn.ld, chain[k].h3s.conn.ld, chain[i].h3s.conn.ld, t);
         }
     }
 }
@@ -194,11 +203,15 @@ proof fn lemma_sent_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
 {
     let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
     let k = new.hist.len() - old.hist.len();
-    lemma_chain_quiet(old, c, now, new, chain, paths, k);
+    let t = new.slots[c].q.h3s.conn.now;
+    lemma_chain_quiet(old, c, now, new, chain, paths, k, t);
     if chain[k + 1] != chain[k] {
         lemma_went_transmit(chain[k], now, chain[k + 1], None, Seq::empty());
         lemma_transmit_rx(chain[k], now, chain[k + 1], None, Seq::empty());
         lemma_calm_trans(old.slots[c].q.h3s.conn.ld, chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld);
+        lemma_calm_hushed(old.slots[c].q.h3s.conn.ld, chain[k].h3s.conn.ld);
+        lemma_calm_hushed(chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld);
+        lemma_late_trans(old.slots[c].q.h3s.conn.ld, chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld, t);
     }
     lemma_calm_hushed(old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
 }

@@ -349,8 +349,39 @@ proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
         }
         lemma_unit_quiet(old, u, new, c);
         lemma_unit_risen(h, cfg, ls, old, u, new, w, w2, fs, c, x);
+        lemma_unit_tied(h, old, u, new, w, w2, fs, c);
         lemma_quiet_slot(h, cfg, l, s, n, a, xs, u is Transmit, old.last_now, x);
     }
+}
+
+/// What the slot has sent, and when it was last called.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_tied(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        judged_at(h, old, w, fs),
+        wholes(w.ls, fs),
+        w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c],
+        0 <= w.who[c] < w.ls.len(),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ({
+            let j = w.who[c];
+            let n = new.slots[c];
+            &&& tied(sents(n.q.h3s.conn.ld.steps), flights(h, fs[j]) + flights(h, w2.ls[j].acts.skip(w.ls[j].acts.len() as int)), n.addrs)
+            &&& n.q.h3s.conn.now <= new.last_now
+        }),
+{
+    lemma_open_starts(h, old, u, new, w, w2, fs, c);
+    let xs = w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int);
+    assert(tied(sents(new.slots[c].q.h3s.conn.ld.steps), flights(h, fs[w.who[c]]) + flights(h, xs), new.slots[c].addrs)) by {
+        reveal(starts_at);
+    }
+    assert(recs_told(new, w2)) by {
+        reveal(unit_at);
+    }
+    assert(conn_rec(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q.h3s.conn, new.slots[c].addrs, new.last_now));
+    reveal(conn_rec);
 }
 
 /// `lemma_risen` of the unit.

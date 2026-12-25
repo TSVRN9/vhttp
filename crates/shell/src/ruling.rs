@@ -8,6 +8,7 @@ use crate::doomed::*;
 use crate::fated::*;
 use crate::home_ack::lemma_opened_tops;
 use crate::judged::*;
+use crate::late::*;
 use crate::master::*;
 use crate::strip::is_rec;
 use crate::theorem::*;
@@ -27,14 +28,23 @@ use quic::payload::PacketKind;
 verus! {
 
 /// The act `y` after `a` acknowledges or loses what the last packet opened did; and before it is a packet or a clock's reading, nothing
-/// that the last one decided is left (`over`). Only acts of recovery came since that packet (`fresh`).
-pub open spec fn ruled_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act) -> bool {
+/// that the last one decided is left (`over`). Only acts of recovery came since that packet (`fresh`). A loss that it did not decide has
+/// another reason (`late::slack`), by the round trip to `at`.
+pub open spec fn ruled_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act) -> bool {
     match y {
         Act::Acked { k, pn } => !decided(a, k, pn) ==> fresh(a) && forall|j: int| #[trigger] known(h, a, k, pn, j) ==> fated(h, cfg, l, a, pkts(h, a)[j])
             == Some(false),
         Act::Lost { k, pn } => !decided(a, k, pn) ==> forall|j: int| #[trigger] known(h, a, k, pn, j) ==> fated(h, cfg, l, a, pkts(h, a)[j]) != Some(
             false,
-        ) && (fated(h, cfg, l, a, pkts(h, a)[j]) is Some ==> fresh(a)),
+        ) && (fated(h, cfg, l, a, pkts(h, a)[j]) is Some ==> fresh(a)) && (fated(h, cfg, l, a, pkts(h, a)[j]) is None ==> slack(
+            h,
+            cfg,
+            l,
+            at,
+            a,
+            k,
+            pn,
+        )),
         Act::Tick { .. } | Act::Opened { .. } | Act::Sent { .. } => over(h, cfg, l, a),
         _ => true,
     }
@@ -52,8 +62,8 @@ pub open spec fn known(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64, j: int) 
 
 /// Every act of `a`.
 #[verifier::opaque]
-pub open spec fn all_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    forall|m: int| 0 <= m < a.len() ==> ruled_as(h, cfg, l, a.take(m), #[trigger] a[m])
+pub open spec fn all_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>) -> bool {
+    forall|m: int| 0 <= m < a.len() ==> ruled_as(h, cfg, l, at, a.take(m), #[trigger] a[m])
 }
 
 /// The last packet opened decided nothing that no act says.
@@ -63,28 +73,28 @@ pub open spec fn over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool
         ==> fated(h, cfg, l, a, pkts(h, a)[j]) is None
 }
 
-pub open spec fn rulings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    all_ruled(h, cfg, l, a) && over(h, cfg, l, a)
+pub open spec fn rulings(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>) -> bool {
+    all_ruled(h, cfg, l, at, a) && over(h, cfg, l, a)
 }
 
-pub proof fn lemma_rulings_none(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+pub proof fn lemma_rulings_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr)
     ensures
-        rulings(h, cfg, l, Seq::empty()),
+        rulings(h, cfg, l, at, Seq::empty()),
 {
     reveal(all_ruled);
     reveal(over);
 }
 
-pub proof fn lemma_all_ruled_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act)
+pub proof fn lemma_all_ruled_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act)
     requires
-        all_ruled(h, cfg, l, a),
-        ruled_as(h, cfg, l, a, y),
+        all_ruled(h, cfg, l, at, a),
+        ruled_as(h, cfg, l, at, a, y),
     ensures
-        all_ruled(h, cfg, l, a.push(y)),
+        all_ruled(h, cfg, l, at, a.push(y)),
 {
     reveal(all_ruled);
     let b = a.push(y);
-    assert forall|m: int| 0 <= m < b.len() implies ruled_as(h, cfg, l, b.take(m), #[trigger] b[m]) by {
+    assert forall|m: int| 0 <= m < b.len() implies ruled_as(h, cfg, l, at, b.take(m), #[trigger] b[m]) by {
         if m < a.len() {
             assert(b.take(m) =~= a.take(m));
             assert(b[m] == a[m]);
@@ -108,13 +118,14 @@ pub proof fn lemma_unopened_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     assert(pkts(h, b).take(pkts(h, a).len() as int) =~= pkts(h, a));
 }
 
-/// Acts that open and send nothing, and acknowledge nothing.
-proof fn lemma_rulings_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act)
+/// Acts that open and send nothing, and acknowledge nothing; a loss has its reason.
+pub proof fn lemma_rulings_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act)
     requires
-        rulings(h, cfg, l, a),
+        rulings(h, cfg, l, at, a),
         !(y is Opened) && !(y is Acked) && !(y is Sent),
+        y matches Act::Lost { k, pn } ==> slack(h, cfg, l, at, a, k, pn),
     ensures
-        rulings(h, cfg, l, a.push(y)),
+        rulings(h, cfg, l, at, a.push(y)),
 {
     assert(pkts(h, a.push(y)) =~= pkts(h, a)) by {
         assert(a.push(y).drop_last() =~= a);
@@ -122,7 +133,7 @@ proof fn lemma_rulings_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y
     let b = a.push(y);
     lemma_unopened_push(h, cfg, l, a, y);
     lemma_one_more(a, y);
-    assert(ruled_as(h, cfg, l, a, y)) by {
+    assert(ruled_as(h, cfg, l, at, a, y)) by {
         if let Act::Lost { k, pn } = y {
             if !decided(a, k, pn) {
                 assert forall|j: int| #[trigger] known(h, a, k, pn, j) implies fated(h, cfg, l, a, pkts(h, a)[j]) is None by {
@@ -131,7 +142,7 @@ proof fn lemma_rulings_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y
             }
         }
     }
-    lemma_all_ruled_push(h, cfg, l, a, y);
+    lemma_all_ruled_push(h, cfg, l, at, a, y);
     assert(over(h, cfg, l, b)) by {
         reveal(over);
         assert forall|j: int| 0 <= j < pkts(h, b).len() && (#[trigger] pkts(h, b)[j]).counts && !decided(b, pkts(h, b)[j].k, pkts(h, b)[j].pn)
@@ -142,25 +153,26 @@ proof fn lemma_rulings_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y
     }
 }
 
-pub proof fn lemma_rulings_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>)
+pub proof fn lemma_rulings_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, ys: Seq<Act>)
     requires
-        rulings(h, cfg, l, a),
-        forall|i: int| 0 <= i < ys.len() ==> !((#[trigger] ys[i]) is Opened) && !(ys[i] is Acked) && !(ys[i] is Sent),
+        rulings(h, cfg, l, at, a),
+        forall|i: int| 0 <= i < ys.len() ==> !((#[trigger] ys[i]) is Opened) && !(ys[i] is Acked) && !(ys[i] is Sent) && !(ys[i] is Lost),
     ensures
-        rulings(h, cfg, l, a + ys),
+        rulings(h, cfg, l, at, a + ys),
     decreases ys.len(),
 {
     if ys.len() == 0 {
         assert(a + ys =~= a);
     } else {
         let zs = ys.drop_last();
-        assert forall|i: int| 0 <= i < zs.len() implies !((#[trigger] zs[i]) is Opened) && !(zs[i] is Acked) && !(zs[i] is Sent) by {
+        assert forall|i: int| 0 <= i < zs.len() implies !((#[trigger] zs[i]) is Opened) && !(zs[i] is Acked) && !(zs[i] is Sent)
+            && !(zs[i] is Lost) by {
             assert(zs[i] == ys[i]);
         }
-        lemma_rulings_add(h, cfg, l, a, zs);
+        lemma_rulings_add(h, cfg, l, at, a, zs);
         assert(a + ys =~= (a + zs).push(ys.last()));
         assert(!(ys[ys.len() - 1] is Opened));
-        lemma_rulings_push(h, cfg, l, a + zs, ys.last());
+        lemma_rulings_push(h, cfg, l, at, a + zs, ys.last());
     }
 }
 
@@ -266,19 +278,19 @@ pub open spec fn risen(h: Seq<Ev>, a: Seq<Act>, xs: Seq<Act>) -> bool {
 }
 
 /// A datagram sent.
-pub proof fn lemma_rulings_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act)
+pub proof fn lemma_rulings_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act)
     requires
-        rulings(h, cfg, l, a),
+        rulings(h, cfg, l, at, a),
         y is Sent,
         risen(h, a, seq![y]),
     ensures
-        rulings(h, cfg, l, a.push(y)),
+        rulings(h, cfg, l, at, a.push(y)),
 {
     let (b, e) = (a.push(y), seq![y]);
     let n = pkts(h, a).len();
     lemma_unopened_push(h, cfg, l, a, y);
     lemma_one_more(a, y);
-    lemma_all_ruled_push(h, cfg, l, a, y);
+    lemma_all_ruled_push(h, cfg, l, at, a, y);
     assert(b.drop_last() =~= a && e.drop_last() =~= Seq::<Act>::empty() && e.last() == y);
     reveal_with_fuel(pkts, 2);
     assert(pkts(h, e) =~= pkts(h, b).skip(n as int));
@@ -342,17 +354,17 @@ pub proof fn lemma_fate_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
 }
 
 /// A packet with no ACK frame.
-pub proof fn lemma_rulings_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act)
+pub proof fn lemma_rulings_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act)
     requires
-        rulings(h, cfg, l, a),
+        rulings(h, cfg, l, at, a),
         y is Opened,
         forall|i: int| 0 <= i < y->Opened_p.frames.len() ==> !((#[trigger] y->Opened_p.frames[i]) is Ack),
     ensures
-        rulings(h, cfg, l, a.push(y)),
+        rulings(h, cfg, l, at, a.push(y)),
 {
     let b = a.push(y);
     let n = y->Opened_p.frames.len() as int;
-    lemma_all_ruled_push(h, cfg, l, a, y);
+    lemma_all_ruled_push(h, cfg, l, at, a, y);
     lemma_one_more(a, y);
     assert(b.drop_last() =~= a && b.last() == y);
     assert(pkts(h, b) =~= pkts(h, a));
@@ -396,16 +408,16 @@ pub proof fn lemma_fated_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 
 /// The verdicts of one step.
 #[verifier::spinoff_prover]
-proof fn lemma_ruled_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, zs: Seq<Act>, s: LdState, act: LdAct, t: LdState, addrs: Map<PathId, Addr>, n: int)
+proof fn lemma_ruled_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act, zs: Seq<Act>, s: LdState, act: LdAct, t: LdState, addrs: Map<PathId, Addr>, n: int)
     requires
         y is Opened,
         forall|i: int| 0 <= i < zs.len() ==> is_rec(#[trigger] zs[i]),
-        all_ruled(h, cfg, l, a.push(y) + zs),
+        all_ruled(h, cfg, l, at, a.push(y) + zs),
         doom_at(h, cfg, l, a, y, y->Opened_p.frames.len() as int, s, act),
         picks_in(s, act),
         0 <= n <= step_acts(s, act, t, addrs).len(),
     ensures
-        all_ruled(h, cfg, l, a.push(y) + (zs + step_acts(s, act, t, addrs).take(n))),
+        all_ruled(h, cfg, l, at, a.push(y) + (zs + step_acts(s, act, t, addrs).take(n))),
     decreases n,
 {
     let ys = step_acts(s, act, t, addrs);
@@ -413,7 +425,7 @@ proof fn lemma_ruled_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
     if n == 0 {
         assert(zs + ys.take(0) =~= zs);
     } else {
-        lemma_ruled_step(h, cfg, l, a, y, zs, s, act, t, addrs, n - 1);
+        lemma_ruled_step(h, cfg, l, at, a, y, zs, s, act, t, addrs, n - 1);
         let us = zs + ys.take(n - 1);
         let x = ys[n - 1];
         lemma_step_rec(s, act, t, addrs);
@@ -428,7 +440,7 @@ proof fn lemma_ruled_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
                 assert((b + us)[v] == us[v - b.len()]);
             }
         }
-        assert(ruled_as(h, cfg, l, b + us, x)) by {
+        assert(ruled_as(h, cfg, l, at, b + us, x)) by {
             lemma_step_is(s, act, t, addrs);
             let d = detects(s, act);
             if x is Acked || x is Lost {
@@ -437,7 +449,7 @@ proof fn lemma_ruled_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
                 assert(space_kind(sp(y->Opened_p.kind) as nat) == y->Opened_p.kind);
             }
         }
-        lemma_all_ruled_push(h, cfg, l, b + us, x);
+        lemma_all_ruled_push(h, cfg, l, at, b + us, x);
     }
 }
 
@@ -448,27 +460,27 @@ pub open spec fn picks_in(s: LdState, act: LdAct) -> bool {
 
 /// The verdicts of steps `i` to `j`, the packet's.
 #[verifier::spinoff_prover]
-pub proof fn lemma_ruled_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
+pub proof fn lemma_ruled_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
     requires
         y is Opened,
         ld_ok(r),
         0 <= i <= j <= r.steps.len(),
-        rulings(h, cfg, l, a),
+        rulings(h, cfg, l, at, a),
         doomed(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, i, j),
     ensures
-        all_ruled(h, cfg, l, a.push(y) + run_acts(r, addrs, i, j)),
+        all_ruled(h, cfg, l, at, a.push(y) + run_acts(r, addrs, i, j)),
     decreases j - i,
 {
     let b = a.push(y);
     if i == j {
         assert(b + run_acts(r, addrs, i, j) =~= b);
-        lemma_all_ruled_push(h, cfg, l, a, y);
+        lemma_all_ruled_push(h, cfg, l, at, a, y);
     } else {
         let (s, act, t) = (r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to);
         assert(doomed(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, i, j - 1) && doom_at(h, cfg, l, a, y, y->Opened_p.frames.len() as int, s, act)) by {
             reveal(doomed);
         }
-        lemma_ruled_run(h, cfg, l, a, y, r, addrs, i, j - 1);
+        lemma_ruled_run(h, cfg, l, at, a, y, r, addrs, i, j - 1);
         let (zs, ys) = (run_acts(r, addrs, i, j - 1), step_acts(s, act, t, addrs));
         lemma_steps_rec(r, addrs, i, j - 1);
         assert(picks_in(s, act)) by {
@@ -476,7 +488,7 @@ pub proof fn lemma_ruled_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
             quic::api_spec::ld_thm::lemma_shaped(r, j - 1);
             quic::api_spec::ld_fate::lemma_picks(s, act, t);
         }
-        lemma_ruled_step(h, cfg, l, a, y, zs, s, act, t, addrs, ys.len() as int);
+        lemma_ruled_step(h, cfg, l, at, a, y, zs, s, act, t, addrs, ys.len() as int);
         assert(ys.take(ys.len() as int) =~= ys);
         assert(run_acts(r, addrs, i, j) == zs + ys);
     }
