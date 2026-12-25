@@ -121,7 +121,8 @@ impl Words {
     {
         tick(Tracked(bud), 1 + W_CHUNKS as u64);
         proof { Budget::ask(bud, W_CHUNKS as nat * slot_bytes::<CapVec<u64>>()); }
-        let r = Words { outer: CapVec::new(W_CHUNKS), len: 0 };
+        let outer = CapVec::new(W_CHUNKS);
+        let r = Words { outer, len: 0 };
         assert(r@ =~= Seq::<u64>::empty());
         r
     }
