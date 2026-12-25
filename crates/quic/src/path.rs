@@ -1326,6 +1326,7 @@ impl Paths {
             i < old(self).paths@.len(),
             crate::api_spec::p10a::evict_ok(*old(self), old(self).ids()[i as int]),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= c_evict_at(),
             final(self).wf(),
             final(self).next == old(self).next,
@@ -2450,6 +2451,7 @@ impl crate::api::p10a::PathEvictApi for Paths {
                 *self == *old(self),
                 i <= self.paths@.len(),
                 self.ids().len() == self.paths@.len(),
+                b.asked() <= old(b).asked(),
                 // The scan's charge; `evict_at` takes its own.
                 old(b).n() - b.n() == 1 + MAX_PATHS,
                 b.n() >= c_evict_at(),
