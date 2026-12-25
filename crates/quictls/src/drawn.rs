@@ -6,7 +6,10 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
+use crate::api_spec::qs_acts::*;
 use crate::api_spec::qs_kp::*;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::api_spec::qs_link::taken_same;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 use crate::cids::*;
@@ -19,6 +22,7 @@ use quic::conn::{packet_drawn, rand_cids};
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
+use quic::payload::PacketKind;
 use quic::route::CidUpdate;
 use quic::tp::TransportParams;
 
@@ -27,6 +31,39 @@ verus! {
 /// The connection IDs it issued as they were drawn, by sequence number.
 pub open spec fn draws_of(q: SpecQuicServer) -> Seq<Seq<u8>> {
     q.h3s.conn.cids.issued_g
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
+//# a server MUST discard Initial keys when it first
+//# successfully processes a Handshake packet.
+// scope: Thus, a client MUST discard Initial keys when it first sends a Handshake packet and: the client's half; this is the server.
+/// `x` is the client's own first connection ID, which its Initial packets carry, and no Handshake packet was taken: `x` still names
+/// the connection. Read from the log, as the acts of a life are.
+pub open spec fn first_held(q: SpecQuicServer, x: Seq<u8>) -> bool {
+    x == odcid_of(q.log) && forall|pn: u64| !#[trigger] was_got(q.log, PacketKind::Handshake, pn)
+}
+
+/// The connection's own record says it too.
+pub proof fn lemma_first_held(q: SpecQuicServer, x: Seq<u8>)
+    requires
+        crate::api::qs_inv(q),
+        first_held(q, x),
+    ensures
+        quic::conn::first_used(q.h3s.conn),
+        x == q.h3s.conn.hs.ids@.odcid,
+{
+    let c = q.h3s.conn;
+    reveal(taken_same);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_odcid_spec(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(c, PacketKind::Handshake);
+    let r = c.v_recv(PacketKind::Handshake).received_pns();
+    assert forall|pn: u64| !#[trigger] r.contains(pn) by {
+        if r.contains(pn) {
+            assert(c.v_recv(PacketKind::Handshake).received_pns().contains(pn));
+            assert(was_got(q.log, PacketKind::Handshake, pn));
+        }
+    }
+    assert(r =~= Set::<u64>::empty());
 }
 
 /// `transmit`'s datagram carries only connection IDs drawn before the call, which draws none.

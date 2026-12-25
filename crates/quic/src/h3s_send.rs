@@ -53,7 +53,7 @@ use h3::api_spec::h3_step::*;
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_vocab::*;
 #[cfg(verus_keep_ghost)]
-use h3::api_spec::h3_own::lemma_writes_other;
+use h3::api_spec::h3_own::{lemma_wire_says, lemma_writes_other};
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_wtgt::{h3_quiet_open, lemma_ctrl_quiet_kept};
 use h3::api_spec::h3_view::SpecH3;
@@ -660,6 +660,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             o is StreamWrite,
             o->StreamWrite_stream_id % 4 == 0,
             o->StreamWrite_data@.len() <= H3S_PIECE_CAP,
+            // it ends no stream nothing was said on
+            o->StreamWrite_fin ==> (old(self).emitted@)(o->StreamWrite_stream_id).len() + o->StreamWrite_data@.len() > 0,
             h3s_req_entry(old(self).conn.view(), old(self).h3.view(), old(self).es@, o->StreamWrite_stream_id),
             tx_write_ok(old(self).h3.view(), Some(o->StreamWrite_stream_id), o@),
             tx_ready(old(self).conn.view(), old(self).es@, o->StreamWrite_stream_id),
@@ -863,6 +865,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 let o = outs.replace(0, Output::CloseConnection { code: 0 });
                 proof {
                     assert(a =~= seq![o@]);
+                    lemma_wire_says(a[0]->StreamWrite_data, resp@);
                 }
                 self.queue_flush(o, Ghost(a), Tracked(b));
                 Ok(())
@@ -888,6 +891,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             o is StreamWrite,
             o->StreamWrite_stream_id % 4 == 0,
             o->StreamWrite_data@.len() <= H3S_PIECE_CAP,
+            // it ends no stream nothing was said on
+            o->StreamWrite_fin ==> (old(self).emitted@)(o->StreamWrite_stream_id).len() + o->StreamWrite_data@.len() > 0,
             h3s_req_entry(old(self).conn.view(), old(self).h3.view(), old(self).es@, o->StreamWrite_stream_id),
             tx_write_ok(old(self).h3.view(), Some(o->StreamWrite_stream_id), o@),
             tx_ready(old(self).conn.view(), old(self).es@, o->StreamWrite_stream_id),
@@ -1198,6 +1203,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             ),
             r.0 is Err ==> allowed_h3_body_err(old(self).h3.view(), id, data@),
             r.0 is Ok ==> body_piece_outs(outs_view(r.1@), id, data@, fin) && r.1@.len() <= 1,
+            // the head went before it
+            r.0 is Ok ==> (old(self).emitted@)(id).len() > 0,
             r.0 is Ok && r.1@.len() == 1 ==> r.1@[0] is StreamWrite && r.1@[0]->StreamWrite_stream_id == id
                 && r.1@[0]->StreamWrite_data@.len() <= H3S_PIECE_CAP
                 && h3s_req_entry(final(self).conn.view(), final(self).h3.view(), final(self).es@, id),
