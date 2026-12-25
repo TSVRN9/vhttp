@@ -1821,8 +1821,8 @@ pub proof fn lemma_unfold_v_tokens_in_sync(this: SpecConn)
             &&& this.cids.tokens_registered.len() <= PEER_CID_CAP
             &&& forall|t: [u8; 16]|
                 #![trigger this.cids.tokens_registered.contains(t)]
-                #![trigger reset_match(this.cids.peer_cids.entries(), t@)]
-                this.cids.tokens_registered.contains(t) <==> !(this.lc.lc.phase_spec() is Closed) && reset_match(
+                #![trigger token_match(this.cids.peer_cids.entries(), t@)]
+                this.cids.tokens_registered.contains(t) <==> !(this.lc.lc.phase_spec() is Closed) && token_match(
                     this.cids.peer_cids.entries(),
                     t@,
                 )

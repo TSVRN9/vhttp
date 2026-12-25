@@ -1077,6 +1077,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& conn_paths_sent(old, new, r)
     &&& conn_sent_held(old, r)
     &&& conn_limited(new, r)
+    // RFC 9000 §10.3.1: the reset token of the connection ID it went under counts from now on (conn/tx_went.rs).
+    &&& crate::conn::sent_marked(new, r)
     &&& crate::api_spec::ld_sent::conn_sent_counted(old, new, r)
     // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
     &&& crate::api_spec::crypto_log::hs_same(old, new)

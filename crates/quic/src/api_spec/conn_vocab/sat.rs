@@ -699,7 +699,7 @@ proof fn lemma_sat_app(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
     crate::conn::lemma_fold_empty(z.cids.routed_g);
     assert(Seq::<crate::recv_stream::StreamEvent>::empty() + z.v_events_spec() =~= Seq::empty());
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
-    assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
+    assert forall|t: [u8; 16]| !crate::cid::token_match(z.cids.peer_cids.entries(), t@) by {
         let e = z.cids.peer_cids.entries();
         assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).3 || !crate::cid::tok_is(e[i].2, t@) by {
             assert(i == 0);
@@ -2146,7 +2146,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     crate::conn::lemma_chals_kept(z.paths.paths, z.paths.paths, sat_rand(), 0);
     assert(!z.paths.paths.has(1));
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
-    assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
+    assert forall|t: [u8; 16]| !crate::cid::token_match(z.cids.peer_cids.entries(), t@) by {
         let e = z.cids.peer_cids.entries();
         assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).3 || !crate::cid::tok_is(e[i].2, t@) by {
             assert(i == 0);
@@ -2207,7 +2207,7 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     reveal(SpecConn::v_read_same);
     assert(!z.paths.paths.has(1));
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
-    assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
+    assert forall|t: [u8; 16]| !crate::cid::token_match(z.cids.peer_cids.entries(), t@) by {
         let e = z.cids.peer_cids.entries();
         assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).3 || !crate::cid::tok_is(e[i].2, t@) by {
             assert(i == 0);
@@ -2422,6 +2422,8 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
         o.spaces.sent_i.next_pn == 0,
         o.spaces.sent_h.next_pn == 0,
         sat_ctx(o.crypto.ctx_h),
+        o.cids.peer_cids.entries().len() == 1,
+        o.cids.peer_cids.entries()[0].2 is None,
     ensures
         conn_step_poll_transmit(o, n, 0, Some(sat_ping())),
 {

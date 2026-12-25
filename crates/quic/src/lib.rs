@@ -29,6 +29,7 @@ pub mod ask;
 pub use byteq::avl;
 pub mod cid;
 pub mod cid_evict;
+pub mod cid_went;
 pub mod codes;
 pub mod conn;
 pub mod crypto_count;
