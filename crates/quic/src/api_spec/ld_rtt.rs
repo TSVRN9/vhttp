@@ -239,4 +239,71 @@ pub proof fn lemma_steps_kept(a: LdRun, b: LdRun, n: LdRun)
     }
 }
 
+/// The clock never goes back.
+pub proof fn lemma_clock_on(r: LdRun, i: int, j: int)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+    ensures
+        r.at(i).clock <= r.at(j).clock,
+    decreases j - i,
+{
+    if i < j {
+        lemma_clock_on(r, i, j - 1);
+        super::ld_thm::lemma_at(r, j - 1);
+        if !(r.steps[j - 1].act is Sent) {
+            lemma_rest_step(r, j - 1, PacketKind::OneRtt);
+        }
+    }
+}
+
+/// Every packet that the steps sent is ack-eliciting.
+pub proof fn lemma_sents_eliciting(r: LdRun, m: int)
+    requires
+        ld_ok(r),
+        0 <= m <= r.steps.len(),
+    ensures
+        forall|x: int| 0 <= x < sents(r.steps.take(m)).len() ==> (#[trigger] sents(r.steps.take(m))[x]).1.ack_eliciting,
+    decreases m,
+{
+    if m == 0 {
+        reveal_with_fuel(sents, 1);
+    } else {
+        lemma_sents_eliciting(r, m - 1);
+        super::ld_fate::lemma_sents_take(r.steps, m - 1);
+        super::ld_thm::lemma_at(r, m - 1);
+    }
+}
+
+/// The packet in flight `y` at step `m` is the `x`th sent, by then.
+#[verifier::spinoff_prover]
+pub proof fn lemma_aloft_sent(r: LdRun, m: int, k: PacketKind, y: int) -> (x: int)
+    requires
+        ld_ok(r),
+        0 <= m <= r.steps.len(),
+        0 <= y < r.at(m).fl[sp(k)].len(),
+    ensures
+        0 <= x < sents(r.steps).len(),
+        ({
+            let (s, f) = (sents(r.steps)[x], r.at(m).fl[sp(k)][y]);
+            s.0 == k && s.1.pn == f.pn && s.1.time == f.time && s.1.path == f.path && f.time <= r.at(m).clock
+        }),
+{
+    super::ld_thm::lemma_flight(r, m, k);
+    let f = r.at(m).fl[sp(k)][y];
+    assert(super::ld_thm::sent_before(r, m, k, f));
+    let (j, q) = choose|j: int, q: SpecRecord| 0 <= j < m && #[trigger] super::ld_thm::sent_at(r, j, k, q) && super::ld_thm::same_packet(q, f);
+    let n = r.steps.len() as int;
+    let x = sents(r.steps.take(j)).len() as int;
+    super::ld_fate::lemma_sents_take(r.steps, j);
+    super::ld_fate::lemma_sents_grow(r.steps, j + 1, n);
+    assert(r.steps.take(n) =~= r.steps);
+    assert(sents(r.steps.take(j + 1))[x] == (k, q));
+    super::ld_thm::lemma_at(r, j);
+    lemma_clock_on(r, j + 1, m);
+    assert(sents(r.steps).take(x + 1)[x] == sents(r.steps)[x]);
+    assert(after_acked(q).time == after_acked(f).time);
+    x
+}
+
 } // verus!

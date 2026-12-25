@@ -63,10 +63,10 @@ pub open spec fn one_home(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: 
     let xs = pkts(h, q);
     &&& o is Opened
     &&& current_path(h, cfg, l, q) == to
-    &&& forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]).to == to && !too_old(h, q, xs[i])
+    &&& forall|i: int| 0 <= i < xs.len() && (#[trigger] xs[i]).counts ==> xs[i].to == to && !too_old(h, q, xs[i])
     &&& forall|i: int| 0 <= i < xs.len() && (#[trigger] xs[i]).counts ==> xs[i].eliciting
     &&& forall|i: int, j: int| 0 <= i < j < xs.len() ==> !((#[trigger] xs[i]).k == (#[trigger] xs[j]).k && xs[i].pn == xs[j].pn)
-    &&& forall|n: int| !#[trigger] confirms(h, q.push(cut_to(o, n)), to)
+    &&& forall|n: int| 0 <= n <= o->Opened_p.frames.len() ==> !#[trigger] confirms(h, q.push(cut_to(o, n)), to)
 }
 
 /// The transport parameters by which an ACK Delay is read.
