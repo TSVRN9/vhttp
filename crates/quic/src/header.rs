@@ -691,7 +691,7 @@ pub fn parse_long_header(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (O
         r.1@ <= c_header(header_used(b@, r.0)),
         b@.len() == 0 ==> r.1@ == 0,
         // two connection IDs of at most 255 bytes, however long the datagram
-        r.0 matches Some(Header::UnsupportedVersion { .. }) ==> r.1@ <= 512,
+        r.0 matches Some(Header::UnsupportedVersion { .. }) ==> r.1@ <= 512 && final(bud).asked() <= old(bud).asked() + 510,
 {
     if b.len() < 6 || b[0] & 0x80 == 0 {
         return (None, Ghost(0));

@@ -153,6 +153,7 @@ impl H3Conn {
             old(b).n() >= (ht_of(*self, stream_id) + 1) + 1 + 10 * lines_size(fields_view(resp.headers@)) + 2,
         ensures
             owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked(),
             r == (!self.closed && self.req_answerable(stream_id) && valid_response_f(
                 resp@,
                 self.req_state(stream_id)->0.is_head,
@@ -213,6 +214,7 @@ impl H3Conn {
                 + k_resp(),
         ensures
             owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3_respond(fields_size(resp_fields(resp@)) as nat + resp@.body.len()),
             r.1.wf(),
             r.1.cap() == 1,
             r.1@.len() <= r.1.cap(),
@@ -258,6 +260,7 @@ impl H3Conn {
         proof {
             lemma_ask_sizes();
             Budget::ask_slots(b, ask0, 1 as nat, slot_bytes::<Output>());
+            lemma_out_slot();
         }
         let ghost o0 = out@;
         if !self.may_respond_b(stream_id, resp, fin, Tracked(b)) {
@@ -286,6 +289,7 @@ impl H3Conn {
         }
         proof {
             reveal(one_response_f);
+            lemma_m_put_box();
             let a = added(o0, out@);
             assert(stream_id % 4 == 0);
             assert(a[0] == a.take(1)[0]);
@@ -313,6 +317,7 @@ impl H3Conn {
             old(b).n() >= c_wb(data@.len()) + c_map() * (ht_of(*old(self), stream_id) + 1) + k_resp(),
         ensures
             owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3_body(data@.len() as nat),
             r.1.wf(),
             r.1.cap() == 1,
             r.1@.len() <= r.1.cap(),
@@ -341,6 +346,7 @@ impl H3Conn {
         proof {
             lemma_ask_sizes();
             Budget::ask_slots(b, ask0, 1 as nat, slot_bytes::<Output>());
+            lemma_out_slot();
         }
         let ghost o0 = out@;
         proof {

@@ -11,6 +11,8 @@ use super::cost::*;
 use crate::api_spec::conn_api::route_spec;
 use crate::codes::MAX_CID_LEN;
 use crate::route::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{m_route_op, m_route_remove, sized};
 use byteq::budget::Budget;
 
 verus! {
@@ -105,6 +107,7 @@ pub trait RouteApi: Sized {
         requires
             old(b).n() >= x_route_op(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r.wf(),
             r.view() == route_empty(),
             old(b).n() - final(b).n() <= x_route_op(0),
@@ -116,6 +119,7 @@ pub trait RouteApi: Sized {
             self.wf(),
             old(b).n() >= x_route_op(route_size(self.view())),
         ensures
+            sized() ==> final(b).asked() <= old(b).asked() + m_route_op(),
             r@ == route_spec(self.view(), d@),
             old(b).n() - final(b).n() <= x_route_op(route_size(self.view())),
     ;
@@ -126,6 +130,7 @@ pub trait RouteApi: Sized {
             old(self).wf(),
             old(b).n() >= x_route_op(route_size(old(self).view())),
         ensures
+            sized() ==> final(b).asked() <= old(b).asked() + m_route_op(),
             final(self).wf(),
             route_step_apply(old(self).view(), final(self).view(), id, *u, ok),
             old(b).n() - final(b).n() <= x_route_op(route_size(old(self).view())),
@@ -137,6 +142,7 @@ pub trait RouteApi: Sized {
             old(self).wf(),
             old(b).n() >= x_route_remove(route_size(old(self).view())),
         ensures
+            sized() ==> final(b).asked() <= old(b).asked() + m_route_remove(),
             final(self).wf(),
             route_step_remove_conn(old(self).view(), final(self).view(), id),
             old(b).n() - final(b).n() <= x_route_remove(route_size(old(self).view())),
@@ -148,6 +154,7 @@ pub trait RouteApi: Sized {
             self.wf(),
             old(b).n() >= x_route_op(route_size(self.view())),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == find_key(self.view().tokens, tail@),
             old(b).n() - final(b).n() <= x_route_op(route_size(self.view())),
     ;
@@ -158,6 +165,7 @@ pub trait RouteApi: Sized {
             self.wf(),
             old(b).n() >= x_route_op(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == table_room(self.view()),
             old(b).n() - final(b).n() <= x_route_op(0),
     ;

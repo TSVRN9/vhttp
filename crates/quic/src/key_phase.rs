@@ -151,6 +151,7 @@ fn acks_from_e(fs: &[Frame], f: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bo
     requires
         old(b).n() >= fs@.len(),
     ensures
+        final(b).asked() <= old(b).asked(),
         r == acks_from(crate::payload::frames_view(fs@), f),
         old(b).n() - final(b).n() <= fs@.len(),
 {
@@ -158,6 +159,7 @@ fn acks_from_e(fs: &[Frame], f: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bo
     let mut i: usize = 0;
     while i < fs.len()
         invariant
+            b.asked() <= old(b).asked(),
             fv == crate::payload::frames_view(fs@),
             fv.len() == fs@.len(),
             i <= fs@.len(),
@@ -273,6 +275,7 @@ impl KeyPhase {
             protect_ok(p@),
             old(b).n() >= crate::datagram::plaintext_len(p@),
         ensures
+            final(b).asked() <= old(b).asked(),
             final(self).wf(),
             kp_tx_step(old(self).v(), final(self).v(), p@),
             old(self).v().unacked_update matches Some(t) && acks_through(p@.frames, t) ==> final(self).v().unacked_update is None,

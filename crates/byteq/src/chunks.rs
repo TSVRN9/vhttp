@@ -358,6 +358,51 @@ pub proof fn lemma_chunks_cost_one(l: nat)
     }
 }
 
+/// What a list of `n` elements has asked for: the outer list's slots of `so` bytes once anything is stored, and its chunks' of `st`.
+pub open spec fn chunks_ask(n: nat, so: nat, st: nat) -> nat {
+    if n == 0 {
+        0
+    } else {
+        (MAX_CHUNKS * so + ((n + CHUNK - 1) / (CHUNK as int)) * CHUNK * st) as nat
+    }
+}
+
+/// One push asks for a chunk at a multiple of `CHUNK`, and for the outer list at 0.
+pub proof fn lemma_chunks_ask_one(l: nat, so: nat, st: nat)
+    ensures
+        chunks_ask(l + 1, so, st) == chunks_ask(l, so, st) + (if l % (CHUNK as nat) == 0 {
+            CHUNK * st
+        } else {
+            0
+        }) + if l == 0 {
+            MAX_CHUNKS * so
+        } else {
+            0
+        },
+{
+    let c = CHUNK as int;
+    let li = l as int;
+    let k = (li + c - 1) / c;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(li, c);
+    if li % c == 0 {
+        vstd::arithmetic::div_mod::lemma_div_multiples_vanish_fancy(li / c + 1, 0, c);
+        vstd::arithmetic::div_mod::lemma_div_multiples_vanish_fancy(li / c, c - 1, c);
+        assert((k + 1) * c * st == k * c * st + c * st) by (nonlinear_arith);
+        if l == 0 {
+            assert(0 * c * st == 0) by (nonlinear_arith);
+        }
+    } else {
+        vstd::arithmetic::div_mod::lemma_div_multiples_vanish_fancy(li / c + 1, li % c, c);
+        vstd::arithmetic::div_mod::lemma_div_multiples_vanish_fancy(li / c + 1, li % c - 1, c);
+    }
+    assert(k * c * st >= 0) by (nonlinear_arith)
+        requires
+            k >= 0,
+            c == 32,
+    ;
+    assert(MAX_CHUNKS * so >= 0);
+}
+
 /// Runs add: the cost from `l0` to `l2` is the cost to `l1` and on.
 pub proof fn lemma_chunks_cost_add(l0: nat, l1: nat, l2: nat)
     requires
@@ -477,6 +522,12 @@ impl<T: Elem> Chunks<T> {
         ensures
             forall|z: nat|
                 z >= slot_bytes::<T>() && z >= slot_bytes::<CapVec<T>>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
+            forall|so: nat, st: nat|
+                so >= slot_bytes::<CapVec<T>>() && st >= slot_bytes::<T>() ==> final(bud).asked() + #[trigger] chunks_ask(
+                    old(self)@.len(),
+                    so,
+                    st,
+                ) <= old(bud).asked() + chunks_ask(old(self)@.len() + 1, so, st),
             final(self).wf(),
             final(self)@ == old(self)@.push(x),
             old(bud).n() - final(bud).n() <= 4 + CHUNK + MAX_CHUNKS,
@@ -485,6 +536,19 @@ impl<T: Elem> Chunks<T> {
         let ghost o = self.outer@;
         proof {
             lemma_chunks_cost_one(self.len as nat);
+            let (s1, t1) = (slot_bytes::<CapVec<T>>(), slot_bytes::<T>());
+            assert forall|so: nat, st: nat| so >= s1 && st >= t1 implies #[trigger] chunks_ask(self@.len(), so, st) + (if self.len
+                % CHUNK == 0 {
+                CHUNK * t1
+            } else {
+                0
+            }) + (if self.len == 0 {
+                MAX_CHUNKS * s1
+            } else {
+                0
+            }) <= chunks_ask(self@.len() + 1, so, st) by {
+                lemma_chunks_ask_one(self@.len(), so, st);
+            }
         }
         if self.len % CHUNK == 0 {
             if self.len == 0 {

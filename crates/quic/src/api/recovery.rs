@@ -56,6 +56,11 @@ pub const INITIAL_CWND: u64 = 12_000;
 
 pub const MIN_CWND: u64 = 2_400;
 
+/// The bytes a new `Recovery` asks of the allocator: the backlog's FIFO, a slot for each of `MAX_RECORDS` batches.
+pub open spec fn rec_new_ask() -> nat {
+    MAX_RECORDS as nat * byteq::capvec::slot_bytes::<crate::recovery::state::Batch>()
+}
+
 /// `N`: the records in flight across the three stores and the backlog.
 pub const MAX_RECORDS: u64 = 1024;
 
@@ -1216,6 +1221,7 @@ pub trait RecoveryApi: Sized {
             r.wf(),
             r.view() == rec_init(first),
             old(b).n() - final(b).n() <= x_rec_new(),
+        final(b).asked() <= old(b).asked() + rec_new_ask(),
     ;
 
     /// A path slot for `q` with initial values, when `Paths` adds it (D13). A path that replaces an evicted one
@@ -1230,6 +1236,7 @@ pub trait RecoveryApi: Sized {
             final(self).wf(),
             rec_step_add_path(old(self).view(), final(self).view(), q),
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     fn on_path_validated(&mut self, q: PathId, Tracked(b): Tracked<&mut Budget>)
@@ -1242,6 +1249,7 @@ pub trait RecoveryApi: Sized {
             final(self).wf(),
             rec_step_validated(old(self).view(), final(self).view(), q),
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     /// The bytes a non-probe in-flight packet on `q` may take (P-cc, OD3, D9).
@@ -1253,6 +1261,7 @@ pub trait RecoveryApi: Sized {
         ensures
             r == send_room_spec(self.view(), q),
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     /// Whether a probe can be armed (D9, §6.2.2.1).
@@ -1263,6 +1272,7 @@ pub trait RecoveryApi: Sized {
         ensures
             r == probe_ok_spec(self.view(), budget, min_len, validated),
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     /// A packet of space `k` sent on `q` (`in_flight`: ack-eliciting or padded, RFC 9002 §2). P-cc: a non-probe in-flight
@@ -1290,6 +1300,7 @@ pub trait RecoveryApi: Sized {
             final(self).wf(),
             rec_step_sent(old(self).view(), final(self).view(), k, pn, time, q, size, in_flight, probe),
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     /// An RTT sample of space `k` on path `q` (D5: the connection takes it only when §5.1 allows), with the peer's
@@ -1314,6 +1325,7 @@ pub trait RecoveryApi: Sized {
             final(self).wf(),
             rec_step_sample(old(self).view(), final(self).view(), k, q, latest, ack_delay, mad, now),
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     /// An ACK frame newly acknowledged a packet (the server's case: the backoff always resets).
@@ -1325,6 +1337,7 @@ pub trait RecoveryApi: Sized {
             final(self).wf(),
             rec_step_newly(old(self).view(), final(self).view(), k, now),
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     /// An ACK frame of space `k` covered the ACK-only slot's packet (D5): a later frame cannot sample from it.
@@ -1336,6 +1349,7 @@ pub trait RecoveryApi: Sized {
             final(self).wf(),
             rec_step_ack_only_clear(old(self).view(), final(self).view(), k),
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     /// D6: space `k`'s loss time, computed by its store (the earliest record below the largest acknowledged, plus
@@ -1348,6 +1362,7 @@ pub trait RecoveryApi: Sized {
             final(self).wf(),
             rec_step_loss_time(old(self).view(), final(self).view(), k, t),
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     /// §6.1.2's loss delay on the active path.
@@ -1360,6 +1375,7 @@ pub trait RecoveryApi: Sized {
             r == loss_delay_spec(self.view().rtt[active]),
             r >= K_GRANULARITY_US,
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     /// P-pto: space `k`'s PTO period on the active path.
@@ -1372,6 +1388,7 @@ pub trait RecoveryApi: Sized {
             r == pto_period_spec(self.view(), active, k, mad),
             r >= K_GRANULARITY_US,
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     /// D7: the PTO of space `k` fired (armed only with no probe owed there); `others[j]`: space `j` also has records in
@@ -1384,6 +1401,7 @@ pub trait RecoveryApi: Sized {
             final(self).wf(),
             rec_step_pto_fired(old(self).view(), final(self).view(), k, others@),
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     /// D7: an owed probe that can no longer go (its `probe_ok` failed, its space was discarded, the connection left
@@ -1396,6 +1414,7 @@ pub trait RecoveryApi: Sized {
             final(self).wf(),
             rec_step_drop_probe(old(self).view(), final(self).view(), k),
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     /// OD3: an input call (`on_datagram`, `on_timeout`) opens a new burst allowance.
@@ -1407,6 +1426,7 @@ pub trait RecoveryApi: Sized {
             final(self).wf(),
             rec_step_burst_reset(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     /// D8: whether `q` is application-limited (§7.8).
@@ -1419,6 +1439,7 @@ pub trait RecoveryApi: Sized {
             final(self).wf(),
             rec_step_app_limited(old(self).view(), final(self).view(), q, limited),
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     /// D6, D18: a batch of space `k`'s records, split out of its store by an ACK frame's range (acknowledged) or the
@@ -1461,6 +1482,7 @@ pub trait RecoveryApi: Sized {
             final(self).wf(),
             rec_step_push(old(self).view(), final(self).view(), k, lost, recs@),
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     /// D11: space `k` discarded (Initial or Handshake with its keys; 1-RTT at Closed, N8); its store moves to the
@@ -1480,6 +1502,7 @@ pub trait RecoveryApi: Sized {
             final(self).wf(),
             rec_step_discard(old(self).view(), final(self).view(), k, seq(store).len()),
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 
     /// D18: one step of the backlog at `now` (`mad` for §7.6.1's duration). It returns the record it processed, whose
@@ -1499,6 +1522,7 @@ pub trait RecoveryApi: Sized {
             },
             rec_has_backlog(old(self).view()) ==> rec_measure(final(self).view()) < rec_measure(old(self).view()),
             old(b).n() - final(b).n() <= x_rec(2),
+        final(b).asked() <= old(b).asked(),
     ;
 
     fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
@@ -1508,6 +1532,7 @@ pub trait RecoveryApi: Sized {
         ensures
             r == rec_has_backlog(self.view()),
             old(b).n() - final(b).n() <= x_rec(0),
+        final(b).asked() <= old(b).asked(),
     ;
 }
 

@@ -1326,6 +1326,7 @@ impl Paths {
             i < old(self).paths@.len(),
             crate::api_spec::p10a::evict_ok(*old(self), old(self).ids()[i as int]),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= c_evict_at(),
             final(self).wf(),
             final(self).next == old(self).next,
@@ -2446,6 +2447,7 @@ impl crate::api::p10a::PathEvictApi for Paths {
         let mut i: usize = 0;
         while i < self.paths.len()
             invariant
+                b.asked() <= old(b).asked(),
                 self.wf(),
                 *self == *old(self),
                 i <= self.paths@.len(),

@@ -250,6 +250,7 @@ fn vec_into_cap<T: byteq::capvec::SlotType>(v: &mut Vec<T>, out: &mut CapVec<T>,
         old(out)@.len() + old(v)@.len() <= old(out).cap(),
         old(bud).n() >= 3 * old(v)@.len() + 1,
     ensures
+        final(bud).asked() <= old(bud).asked() + old(v)@.len() * slot_bytes::<T>(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + old(v)@,
@@ -264,9 +265,11 @@ fn vec_into_cap<T: byteq::capvec::SlotType>(v: &mut Vec<T>, out: &mut CapVec<T>,
     if n > 0 {
         tick(Tracked(bud), n as u64);
     }
+    proof { Budget::ask(bud, n as nat * slot_bytes::<T>()); }
     let mut tmp: CapVec<T> = CapVec::new(n);
     while v.len() > 0
         invariant
+            bud.asked() <= old(bud).asked() + v0.len() * slot_bytes::<T>(),
             tmp.wf(),
             tmp.cap() == n,
             n == v0.len(),
@@ -289,6 +292,7 @@ fn vec_into_cap<T: byteq::capvec::SlotType>(v: &mut Vec<T>, out: &mut CapVec<T>,
     }
     while tmp.len() > 0
         invariant
+            bud.asked() <= old(bud).asked() + v0.len() * slot_bytes::<T>(),
             tmp.wf(),
             out.wf(),
             tmp.cap() == n,
@@ -365,6 +369,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= 3 * (old(self).updates_spec().len() + 2 * PEER_CID_CAP) + 1,
         ensures
+            final(bud).asked() <= old(bud).asked() + 3 * ((old(self).updates_spec().len() + 2 * PEER_CID_CAP) * slot_bytes::<CidUpdate>()) + PEER_CID_CAP * slot_bytes::<[u8; 16]>(),
             final(self).wf(),
             final(self).settled(),
             r.wf(),
@@ -376,13 +381,22 @@ impl Connection {
         let ghost o = *self;
         proof { self.lemma_cid_upd_len(); }
         let cap = self.cid_updates.len() + 2 * (PEER_CID_CAP as usize);
+        proof { Budget::ask(bud, cap as nat * slot_bytes::<CidUpdate>()); }
         let mut v: Vec<CidUpdate> = Vec::with_capacity(cap);
         let ghost v0 = v;
+        proof { Budget::ask(bud, PEER_CID_CAP as nat * slot_bytes::<[u8; 16]>()); }
         self.poll_cid_updates_body(&mut v);
         proof {
             Connection::lemma_rs_kept_refl(o);
             assert(Connection::rs_kept(o, *self));
             lemma_rs_kept_view(o, *self);
+        }
+        proof {
+            assert(v@.len() * slot_bytes::<CidUpdate>() <= cap * slot_bytes::<CidUpdate>()) by (nonlinear_arith)
+                requires
+                    v@.len() <= cap,
+            ;
+            Budget::ask(bud, v@.len() * slot_bytes::<CidUpdate>());
         }
         let mut r: CapVec<CidUpdate> = CapVec::new(v.len());
         let ghost v1 = v;

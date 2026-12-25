@@ -360,6 +360,7 @@ pub(super) fn ix_rm_b(t: &mut avl::Tree<()>, k: u64, Tracked(bud): Tracked<&mut 
         avl::seq(*old(t)).len() <= max_entries(),
         old(bud).n() >= c_ixu(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         avl::wf(*final(t)),
         forall|x: u64| #[trigger] avl::has_key(*final(t), x) == (avl::has_key(*old(t), x) && x != k),
         avl::seq(*final(t)).len() + 1 == avl::seq(*old(t)).len(),
@@ -450,6 +451,7 @@ pub(super) fn ix_ins_b(t: &mut avl::Tree<()>, k: u64, Tracked(bud): Tracked<&mut
         avl::seq(*old(t)).len() <= max_entries(),
         old(bud).n() >= c_ixu(),
     ensures
+        final(bud).asked() <= old(bud).asked() + node_bytes::<()>(),
         avl::wf(*final(t)),
         forall|x: u64| #[trigger] avl::has_key(*final(t), x) == (avl::has_key(*old(t), x) || x == k),
         avl::seq(*final(t)).len() == avl::seq(*old(t)).len() + 1,
@@ -575,6 +577,7 @@ pub(super) fn ix_set_b(t: &mut avl::Tree<()>, k: u64, was: bool, due: bool, Trac
         avl::seq(*old(t)).len() <= max_entries(),
         old(bud).n() >= c_ixu(),
     ensures
+        final(bud).asked() <= old(bud).asked() + node_bytes::<()>(),
         avl::wf(*final(t)),
         forall|x: u64| #[trigger] avl::has_key(*final(t), x) == if x == k {
             due
@@ -621,6 +624,7 @@ pub(super) fn ix_ge_b(t: &avl::Tree<()>, c: u64, Tracked(bud): Tracked<&mut Budg
         avl::seq(*t).len() <= max_entries(),
         old(bud).n() >= emap_ht1(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         r is None ==> forall|x: u64| #[trigger] avl::has_key(*t, x) ==> x < c,
         r matches Some(k) ==> avl::has_key(*t, k) && c <= k && forall|x: u64|
             #[trigger] avl::has_key(*t, x) && c <= x ==> k <= x,
@@ -728,6 +732,7 @@ pub(super) fn ix_drop1_b(t: &mut avl::Tree<()>, Tracked(bud): Tracked<&mut Budge
         avl::seq(*old(t)).len() <= max_entries(),
         old(bud).n() >= avl::c_pop() * emap_ht1(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         avl::wf(*final(t)),
         avl::seq(*final(t)).len() == if avl::seq(*old(t)).len() > 0 {
             avl::seq(*old(t)).len() - 1

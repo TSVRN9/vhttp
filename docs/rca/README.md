@@ -131,3 +131,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-24-state-gone-in-turn.md`: the master theorem refused a lawful Stateless Reset for a connection that ended earlier in the turn, and a lawful Retry by IDs given later; its clause is now ensured of the server's own lives (C12).
 - `2026-12-24-clauses-that-left-room.md`: clauses of the master statement that a bad server could meet, found by the audit of cl-witness; each has a critic lemma (C6).
 - `2026-12-24-logged-not-sent.md`: quic logs a Handshake close for which there are no keys yet, and quictls sends the datagram without it: the log has a packet that was never sent (open; quic).
+- `2026-12-25-ask-sites-const.md`: the byte gate took a fn that a `const` follows for a declaration and read ten fns not at all, so `vn_part` could state that it asks for nothing; the body is now found whatever comes after it (C1).
