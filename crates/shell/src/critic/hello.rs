@@ -470,6 +470,7 @@ proof fn lemma_hello_events(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, 
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,

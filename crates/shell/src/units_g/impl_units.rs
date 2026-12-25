@@ -442,6 +442,7 @@ proof fn lemma_pump_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQu
         rnd.len() == RAND_POOL,
         fresh_pool(rnd, v0.route, None),
         pump_step(v0.slots[c].q, now, rand_of(rnd), q, ev, prog),
+        slot_on_paths(v0.slots[c]),
     ensures
         slot_from(v0.cfg.reset_key, SpecSlot { q, ..v0.slots[c] }),
         qs_paths_same(v0.slots[c].q, q),

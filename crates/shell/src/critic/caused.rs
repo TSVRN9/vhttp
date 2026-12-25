@@ -291,6 +291,7 @@ pub proof fn lemma_other_tail_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
         forall|j: int| 0 <= j < ls.len() ==> born(#[trigger] ls[j]) != at,
         at + 1 < h.len() ==> !(h[at + 1] is Sent),
         !stopped(h, at),
+        !remembered(h, ls, at),
         !(token_in(h, cfg, at) is Stale),
         alive(h, ls, at).len() < quic::route::MAX_CONNS,
         alive(h, ls, at).filter(|j: int| !(until_tick(ls[j], tick_of(h, at)) matches Some(a) && hs_complete(h, cfg, ls[j], a))).len() < RETRY_THRESHOLD,
