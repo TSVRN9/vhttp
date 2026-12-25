@@ -295,8 +295,8 @@ proof fn lemma_led_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
     hide(keys_of);
     lemma_keys_life(h, cfg, l, m, a);
     lemma_tls_life(h, cfg, l, m, a);
-    assert forall|j: int| 0 <= j < ps.len() implies gen_led(h, cfg, m, a, #[trigger] ps[j], gens[j]) by {
-        assert(gen_led(h, cfg, l, a, ps[j], gens[j]));
+    assert forall|j: int| 0 <= j < ps.len() implies gen_ok(h, cfg, m, a, #[trigger] ps[j], gens[j]) by {
+        assert(gen_ok(h, cfg, l, a, ps[j], gens[j]));
         let g = gens[j];
         if exists|at: int, off: nat, seen: nat| #[trigger] authentic(h, cfg, l, a, at, off, seen, g) {
             let (at, off, seen) = choose|at: int, off: nat, seen: nat| #[trigger] authentic(h, cfg, l, a, at, off, seen, g);

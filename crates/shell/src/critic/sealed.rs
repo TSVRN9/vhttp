@@ -35,38 +35,16 @@ proof fn lemma_bytes_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 {
 }
 
-/// What `packet_allowed` asks of a generation has what `gens_led` does: an acknowledged packet was sent.
-#[verifier::spinoff_prover]
-proof fn lemma_acked_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecOutPacket, g: nat)
-    requires
-        shaped(a),
-        gen_ok(h, cfg, l, a, p, g),
-    ensures
-        gen_led(h, cfg, l, a, p, g),
-{
-    hide(authentic);
-    hide(hs_complete);
-    let n = gen_used(a);
-    if gen_acked(h, a, n) {
-        let (i, j) = choose|i: int, j: int| #![trigger a[i]->Sent_ps[j]]
-            0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && a[i]->Sent_ps[j].kind is OneRtt && a[i]->Sent_gens[j] == n && ack_got(
-                h, a, PacketKind::OneRtt, a[i]->Sent_ps[j].pn);
-        assert(has_gen(a[i], n));
-    }
-}
-
 #[verifier::spinoff_prover]
 proof fn lemma_all_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
-        shaped(a),
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
     ensures
         gens_led(h, cfg, l, a, ps, gens),
 {
     lemma_act_shaped(h, cfg, l, a, at, ps, gens);
-    assert forall|j: int| 0 <= j < ps.len() implies gen_led(h, cfg, l, a, #[trigger] ps[j], gens[j]) by {
+    assert forall|j: int| 0 <= j < ps.len() implies gen_ok(h, cfg, l, a, #[trigger] ps[j], gens[j]) by {
         lemma_packet_keyed(h, cfg, l, a, at, ps, gens, j);
-        lemma_acked_led(h, cfg, l, a, ps[j], gens[j]);
     }
 }
 
@@ -86,7 +64,6 @@ proof fn lemma_act_shaped(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
 #[verifier::spinoff_prover]
 proof fn lemma_act_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
-        shaped(a),
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
     ensures
         sealed_ok(h, cfg, l, a, at, ps, gens),
@@ -109,18 +86,9 @@ pub proof fn lemma_life_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         dgrams_sealed(h, cfg, l),
 {
     hide(act_ok);
-    assert(shaped(l.acts)) by {
-        assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { ps, gens, .. } ==> shape_ok(ps, gens)) by {
-            if let Act::Sent { at, ps, gens } = l.acts[i] {
-                assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
-                lemma_act_shaped(h, cfg, l, l.acts.take(i), at, ps, gens);
-            }
-        }
-    }
     assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(h, cfg, l, l.acts.take(i), at, ps, gens)) by {
         if let Act::Sent { at, ps, gens } = l.acts[i] {
             assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
-            assert(shaped(l.acts.take(i)));
             lemma_act_sealed(h, cfg, l, l.acts.take(i), at, ps, gens);
         }
     }
@@ -240,11 +208,11 @@ proof fn lemma_sealed_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: int)
         0 <= i < l.acts.len(),
         l.acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len(),
     ensures
-        gen_led(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m], l.acts[i]->Sent_gens[m]),
+        gen_ok(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m], l.acts[i]->Sent_gens[m]),
 {
     hide(keys_of);
     hide(wire);
-    hide(gen_led);
+    hide(gen_ok);
     if let Act::Sent { at, ps, gens } = l.acts[i] {
         assert(gens_led(h, cfg, l, l.acts.take(i), ps, gens));
     }
@@ -265,17 +233,15 @@ pub proof fn lemma_other_generation_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq
     }
 }
 
-/// An update of ours before the handshake is complete, or with nothing sent since the last one, when the client began none (RFC 9001 §6.1).
+/// An update of ours before the handshake is complete, or before a packet of the last generation is acknowledged, when the client began none
+/// (RFC 9001 §6.1).
 pub proof fn lemma_early_update_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int)
     requires
         0 <= j < ls.len(),
         0 <= i < ls[j].acts.len(),
         ls[j].acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len() && ps[m].kind is OneRtt && gens[m] == gen_used(ls[j].acts.take(i)) + 1
             && (forall|b: int, off: nat, seen: nat| !#[trigger] authentic(h, cfg, ls[j], ls[j].acts.take(i), b, off, seen, gens[m])),
-        !hs_complete(h, cfg, ls[j], ls[j].acts.take(i)) || forall|k: int| 0 <= k < i && (#[trigger] ls[j].acts.take(i)[k]) is Sent ==> !has_gen(
-            ls[j].acts.take(i)[k],
-            gen_used(ls[j].acts.take(i)),
-        ),
+        !hs_complete(h, cfg, ls[j], ls[j].acts.take(i)) || !gen_acked(h, ls[j].acts.take(i), gen_used(ls[j].acts.take(i))),
     ensures
         !accounts_proved(h, cfg, ls),
 {
