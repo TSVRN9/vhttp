@@ -12,6 +12,8 @@ Stop at a head that can land: three clauses proved and landed beat six half done
    A script that keeps both sides of a conflict matches the markers at the start of a line (`^=======$`): one that did not cut 161 rows, and
    was pushed. Two equal clauses that each side moved can both go: count the `ensures` of the fns in conflict on each side and in the result.
 2. `scripts/prepush.sh -k CRATE..` over the crates you changed. Only rfc-quantity's digests may be red: say for each what changed.
+   To stop a prepush, kill its whole tree and look again (`pgrep -fa 'rlimit-seeds|rust_verify|incr/'`): a seed run left over kept cargo's lock, and the next prepush
+   stood still for 33 minutes with no line in its log.
 3. `scripts/rlimit-seeds.sh CRATE 5`: nothing above 7,000,000. Split what is.
 4. ct-check (`scripts/ct-check.sh`) exits 0. ct-binary.sh is red on a machine whose objdump is not 2.47: not yours to fix.
 5. MAX_UNCALLED and MAX_UNSHIPPED have not gone up.
