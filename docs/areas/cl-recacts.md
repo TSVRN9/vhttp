@@ -30,8 +30,7 @@ stayed at one address:
 | `Persist` | `lasts`: two packets show it (`persistent_loss`) | `home_lasting.rs`, quic `ld_persist.rs` |
 | `Tick`, `Opened`, `Sent` | `settled` before it, unless the connection only closes from there | `home_end.rs` |
 
-Open: lives of several paths; what the step that closed a connection did to its history; the rows below; and the general critic lemma that
-`act_ok` implies `probes_let` (it needs the ID clauses of `accounts`; the critic proves `probes_let` of each good life: all but W3 have no `Pto`, and W3's comes after the client's address is validated; row `mm-pto-room`).
+Open: lives of several paths; what the step that closed a connection did to its history; and the rows below.
 
 ## For R7
 
@@ -43,9 +42,9 @@ Open: lives of several paths; what the step that closed a connection did to its 
 
 ## For R10 and R11
 
-- `Settle`: `lemma_home_settled` gives `settled` at the view where the server waits. `Persist`: `lasts`; `!persisted` is row `mm-persist-once`.
-- `Counted` arm: `to_count` and `grows_met`; `window_used` as it stands is row `mm-burst-used`.
-- `Pto` arm: `pto_due` and `probes_let`; `!shut_in` as it stands is row `mm-pto-room`.
+- `Settle`: `lemma_home_settled` gives `settled` at the view where the server waits. `Persist`: `lasts`; that none came for the two before is row `mm-persist-anew`.
+- `Counted` arm: `to_count` and `grows_met`, as the clause asks.
+- `Pto` arm: `pto_due` and `probes_let`, as the clause asks.
 - `Acked` arm: `all_verdicts`. `Lost` arm: the same, and `lost_ok` before the first PTO; after one, row `mm-evict-probes`.
 - `opaque`: `all_settled` and `all_verdicts` want a `reveal` to speak of one act.
 
@@ -64,7 +63,7 @@ and in the midst of a poll one before which all that is acknowledged left (`met`
 
 ## What does not agree
 
-Rows `mm-loss-frames`, `mm-active-path`, `mm-evict-probes`, `mm-persist-once`, `mm-pto-room` and `mm-burst-used` have histories that show a clause too strict, for cl-witness. Rows
+Rows `mm-loss-frames`, `mm-active-path` and `mm-evict-probes` have histories that show a clause too strict (docs/areas/cl-stmt.md, which put right `mm-persist-once`, `mm-pto-room` and `mm-burst-used`). Rows
 `mm-dropped-act`, `mm-rec-paths` and `mm-loss-sat` say what is missing.
 
 ## Handed over

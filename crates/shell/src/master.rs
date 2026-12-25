@@ -163,10 +163,10 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
             == Some(false),
         Act::Lost { k, pn } => lost_ok(h, cfg, l, a, k, pn),
         Act::Counted { k, pn, grow } => find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y) && (grow ==> is_acked(a, k, pn)
-            && window_used(h, cfg, l, a, k, pn)),
+            && window_met(h, cfg, l, a, k, pn)),
         Act::Dropped { to } => drop_ok(h, cfg, l, a, to),
-        Act::Pto { k } => (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && !shut_in(h, cfg, l, a),
-        Act::Persist { to } => exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) && !persisted(h, a, to, i, j),
+        Act::Pto { k } => (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && probe_let(h, cfg, l, a),
+        Act::Persist { to } => lasts_anew(h, cfg, l, a, to),
         Act::Sent { at, ps, gens } => sent_allowed(h, cfg, l, a, at, ps, gens),
         Act::Reset { at } => this_turns(h, a, at) && reset_ok(h, a, at),
         Act::Gone { at } => gone_in(h, a, at) && gone_ok(h, cfg, l, a),

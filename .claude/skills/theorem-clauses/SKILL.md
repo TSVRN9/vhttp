@@ -96,5 +96,5 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **One weave lemma for "every new act satisfies q".** `home_full::goes_on(b, g, q)` over a `spec_fn(Act) -> bool` serves several clauses and births alike, with q given of each step's acts and each entry.
 - **"A step of this kind exists since" composes over histories; a fact about the final state does not.** `ld_marks::unmarked`, `renewed`, `marks_last`.
 - **A proved clause is implied by `act_ok`, and named.** Where `act_ok` is too strict, prove the weaker clause that lawful servers keep, show in the critic that `act_ok` implies it and that a bad history is refused, and open a row for
-  the difference (`grows_met` and `mm-burst-used`).
+  the difference (`grows_met`; the clause was then put right, MM-140).
 - **State facts on the history's own state (`ld.now_state().v`) for users outside quic**, not on the connection's field that equals it.

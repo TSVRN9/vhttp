@@ -564,14 +564,8 @@ pub open spec fn last_sent(a: Seq<Act>) -> int
 //# no additional data can be sent, the server's PTO timer MUST NOT be
 //# armed until datagrams have been received from the client because
 //# packets sent on PTO count against the anti-amplification limit.
-/// The amplification limit lets nothing at all go to the client, whatever came by the end of this turn.
-pub open spec fn shut_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    let to = current_path(h, cfg, l, a);
-    !validated(h, a, to) && bytes_to(h, a, to) >= 3 * bytes_from(h, cfg, l, turn_end(h, a), to)
-}
-
-/// A probe may go to the client: its address is validated, or was sent less than three times what came from it by the end of this turn.
-/// `shut_in` counts less as come (`bytes_from`), and so holds more often (row mm-pto-room).
+/// A probe may go to the client: its address is validated, or was sent less than three times what came from it by the end of this turn. What
+/// came is all that is the connection's (`bytes_for`), as in the limit itself (`amp_ok`): a datagram to an ID drawn for it and not told yet, too.
 pub open spec fn probe_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let to = current_path(h, cfg, l, a);
     validated(h, a, to) || bytes_to(h, a, to) < 3 * bytes_for(h, l, turn_end(h, a), to)

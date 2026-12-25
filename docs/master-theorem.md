@@ -248,7 +248,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-43 an acknowledgement of a packet declared lost had to be sampled | 9002 5.1, A.7 | `newly`: no record of it is kept |
 | MM-44 only a packet's first ACK frame was sampled | 9002 5.1 | `rtt_acked`: every ACK frame, each after those before it |
 | MM-45 old read keys owed for three PTOs after a packet with the new ones came | 9001 6.5 ("no more than") | `tries_gen`: after the first packet of the new ones either way |
-| MM-46 a window that only the burst limit kept from filling could not grow | 9002 7.8 | `window_used` |
+| MM-46 a window that only the burst limit kept from filling could not grow | 9002 7.8 | `window_met` |
 | MM-48 a connection begun by a refused packet had a closing period of 0 | 9000 10.2 | `longest_ptos` counts its address |
 | MM-50 a burst was over only when a packet came | 9002 7.7 | `burst`: a loss detection timer ends it too |
 | MM-60 a client at a new address that left us no ID to send there with: nothing could be sent, awaited or dropped | 9000 9.3 | `mute`: nothing is owed or due but the end |
@@ -328,6 +328,9 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-137 a packet that no client sends so was owed an opening, and what a later datagram did excused a drop | `misplaced` in `passed_over`; `opened_before` (RFC 9000 §5.1.2, §7.2, §12.2, RFC 9001 §4.9) |
 | MM-138 a connection that its client's Finished ended at once did not count as a handshake in progress | `unfinished`: until its client was sent HANDSHAKE_DONE (RFC 9001 §4.1.2, §4.1.3) |
 | MM-139 a run could begin asked to stop, with no `Stop` in the history, and refuse everyone | `!s.stop` in `first_view` |
+| MM-140 a window that the burst limit held back, a probe's datagram counted, could not grow | the `Counted` arm of `act_ok`: `window_met` with `burst_most` (RFC 9002 §7.8), proved |
+| MM-141 a probe timeout was refused while the amplification limit had room by a datagram to an ID not told yet | the `Pto` arm: `probe_let` with `bytes_for` (RFC 9000 §8.1), proved |
+| MM-142 a second lot of losses of one datagram could not show persistent congestion | the `Persist` arm: `lasts_anew`, by the packets the controller took (RFC 9002 §7.6.2, B.8) |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |

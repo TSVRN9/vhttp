@@ -136,47 +136,55 @@ proof fn lemma_act_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
     }
 }
 
-/// ... and lets the window grow only for a packet that found it used: `act_ok` counts no more of a burst.
+proof fn lemma_act_used(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        act_ok(h, cfg, l, a, Act::Counted { k, pn, grow: true }),
+    ensures
+        is_acked(a, k, pn) && window_met(h, cfg, l, a, k, pn),
+{
+}
+
+proof fn lemma_act_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
+    requires
+        act_ok(h, cfg, l, a, Act::Pto { k }),
+    ensures
+        probe_let(h, cfg, l, a),
+{
+}
+
+/// ... and lets the window grow only for a packet that found it used.
 pub proof fn lemma_life_used(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),
     ensures
         grows_met(h, cfg, l),
 {
+    hide(act_ok);
     reveal(grows_met);
     assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Counted { k, pn, grow } ==> grow ==> is_acked(
         l.acts.take(i), k, pn) && window_met(h, cfg, l, l.acts.take(i), k, pn)) by {
         assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
         if let Act::Counted { k, pn, grow } = l.acts[i] {
             if grow {
-                lemma_used_met(h, cfg, l, l.acts.take(i), k, pn);
+                lemma_act_used(h, cfg, l, l.acts.take(i), k, pn);
             }
         }
     }
 }
 
-proof fn lemma_burst_most(h: Seq<Ev>, a: Seq<Act>)
-    ensures
-        burst(h, a, false) <= burst_most(h, a),
-    decreases a.len(),
-{
-    if a.len() > 0 {
-        lemma_burst_most(h, a.drop_last());
-    }
-}
-
-proof fn lemma_used_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)
+/// ... and lets no probe timeout expire while the amplification limit lets nothing go.
+pub proof fn lemma_life_let(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
-        window_used(h, cfg, l, a, k, pn),
+        life_ok(h, cfg, l),
     ensures
-        window_met(h, cfg, l, a, k, pn),
+        probes_let(h, cfg, l),
 {
-    let x = find_pkt(pkts(h, a), k, pn)->0;
-    let n = choose|n: int| 0 <= n <= a.len() && find_pkt(pkts(h, a.take(n)), k, pn) is Some
-        && (#[trigger] flight_bytes(h, cfg, l, a.take(n), x.to) + quic::datagram::MAX_DATAGRAM > cc(h, a.take(n), x.to).cwnd
-        || burst(h, a.take(n), false) + quic::datagram::MAX_DATAGRAM > quic::api::recovery::BURST);
-    lemma_burst_most(h, a.take(n));
-    assert(window_full(h, cfg, l, a.take(n), x.to));
+    hide(act_ok);
+    reveal(probes_let);
+    assert forall|i: int| 0 <= i < l.acts.len() && (#[trigger] l.acts[i]) is Pto implies probe_let(h, cfg, l, l.acts.take(i)) by {
+        assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
+        lemma_act_let(h, cfg, l, l.acts.take(i), l.acts[i]->Pto_k);
+    }
 }
 
 /// A window that grows for a packet, though at every moment since it left the window and the burst limit had room for a full datagram, is
