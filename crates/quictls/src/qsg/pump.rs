@@ -813,6 +813,32 @@ proof fn lemma_unstashed_logged(v0: SpecQuicServer, v1: SpecQuicServer, n: SpecQ
     reveal(crate::api_spec::qs_taken::recs_told);
 }
 
+/// `lemma_pump_refed`'s step relations, from the refeed's `s2b` (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_pump_refed_steps(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQuicServer, d: Seq<u8>, p: PathId,
+    was: bool, now: u64, r: SpecRand, s2b: SpecQuicServer)
+    requires
+        v0.stash == Some((d, p)),
+        !was,
+        v0.h3s.conn.v_live(PacketKind::OneRtt),
+        v0.h3s.conn.v_phase_spec() is Open,
+        refeed_post(SpecQuicServer { stash: None, ..v0 }, vf, d, p, now, r, d.len(), s2b),
+        qs_aead_close(vf, va, now),
+    ensures
+        pump_refeed(v0, va, now, r),
+        pump_refeed_post(was, v0, now, r, s2b, vf, va),
+{
+    let v1 = SpecQuicServer { stash: None, ..v0 };
+    reveal(refeed_post);
+    lemma_unstashed_logged(v0, v1, s2b, d);
+    assert(pump_refeed_post(was, v0, now, r, s2b, vf, va));
+    assert(qs_nn(v1) == qs_nn(v0));
+    assert(pump_refed(v0, vf, now, r, d, p, s2b));
+    assert(pump_refeed(v0, va, now, r)) by {
+        reveal(pump_refeed);
+    }
+}
+
 /// `pump_refeed`'s outcome when it refeeds the stash `d` of `v0`: to `vf`, then AEAD_LIMIT_REACHED's check to `va`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQuicServer, d: Seq<u8>, p: PathId,
@@ -858,13 +884,7 @@ pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQu
     }
     reveal(refeed_post2);
     reveal(conn_rec_kept);
-    lemma_unstashed_logged(v0, v1, s2b, d);
-    assert(pump_refeed_post(was, v0, now, r, s2b, vf, va));
-    assert(qs_nn(v1) == qs_nn(v0));
-    assert(pump_refed(v0, vf, now, r, d, p, s2b));
-    assert(pump_refeed(v0, va, now, r)) by {
-        reveal(pump_refeed);
-    }
+    lemma_pump_refed_steps(v0, vf, va, d, p, was, now, r, s2b);
 }
 
 /// `pump_refeed`'s outcome when it refeeds nothing: at most the stash is dropped (rlimit: apart from the refed arm).

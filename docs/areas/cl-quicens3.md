@@ -6,7 +6,7 @@
 | 2. quic, quictls, shell: every packet of a datagram that opened and was dropped has its reason, over the run | proved (`lemma_receive_drops`, `taken::drops_known`) |
 | 3. `received_ok` against the RFC: four findings, MM-134 to MM-137 | fixed (docs/rca/2026-12-24-lawful-drops-refused.md) |
 | 3b. Row gate-acks-full: a held record takes a number that lengthens a run or joins two; the number that waits lies below no 32 runs (`held_by`, `ack_runs::lemma_few_above`) | proved, closed |
-| 4. `received_ok` over the lives, in `accounts_proved` | open: rows cl-quicens2, e4-token-table, and cl-witness2's cl-slot-unopened |
+| 4. `received_ok` over the lives, in `accounts_proved` | open: rows cl-quicens2, e4-token-table and cl-path-opened |
 | 5. E5: the idle and the closing deadline as folds | open: row e5-deadlines |
 
 ## Piece 2
@@ -20,7 +20,7 @@
 
 ## What is left of `received_ok`
 
-- **`all_opened`, `errors_seen`.** False of the server until row cl-slot-unopened (cl-witness2) is fixed: an address slot is taken by a datagram that opened nothing. After that, from `drops_known`: `not_ours` to `passed_over`
+- **`all_opened`, `errors_seen`.** An address slot is now taken only with a path of quic's (cl-slotfix); that a packet opened from it, over a run, is row cl-path-opened. After that, from `drops_known`: `not_ours` to `passed_over`
   and `addressed`, `refused_for` to `full_record` and `forgotten` (both are over the packets processed and the ACKs sent, which the lives have: `acts_heard`), `no_room` to `takes_from`, the connection's path of the
   handshake to `current_path`; and that `opened_by` is every packet that opens, which it is not where the walk ends early (row gate-walk-ends).
 - **Version Negotiation, Stateless Reset, a new connection.** `took` has them by the table's route. The step to the lives fails at one fact: a datagram routed to `Reset(c)` ends in a token that the client gave with an ID we

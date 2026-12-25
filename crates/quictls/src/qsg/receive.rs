@@ -279,10 +279,10 @@ pub open spec fn x_rx(d: nat, max: nat) -> nat {
     2 * k_h3s() + k_rx(d) + x_tls_step(max) + x_refeed(d, max)
 }
 
-/// The stash's charge: four getters, the old datagram's free (one allocation), the new one's allocation, its zeroed
+/// The stash's charge: five getters, the old datagram's free (one allocation), the new one's allocation, its zeroed
 /// bytes and its copy (ruling QSG-R7).
 pub open spec fn x_stash(d: nat) -> nat {
-    5 * k_h3s() + 2 * d + 2
+    6 * k_h3s() + 2 * d + 2
 }
 
 /// A datagram's CRYPTO bytes do not reopen a connection.
@@ -1197,7 +1197,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     //# Endpoints in either role MUST NOT decrypt 1-RTT packets from
     //# their peer prior to completing the handshake.
     /// D13's stash: a datagram that leaves CRYPTO bytes TLS will read while the handshake is incomplete is kept (its
-    /// 1-RTT packets had no keys yet), for `pump_backlog` to refeed once TLS completes; anything else clears it.
+    /// 1-RTT packets had no keys yet) if it came on a path of the connection's, for `pump_backlog` to refeed once TLS
+    /// completes; anything else clears it.
     #[verifier::spinoff_prover]
     fn stash_keep(&mut self, d: &[u8], path: PathId, Tracked(b): Tracked<&mut Budget>)
         requires
@@ -1218,7 +1219,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let live1 = self.s.is_live(PacketKind::OneRtt, Tracked(b));
         let ph = self.s.phase(Tracked(b));
-        let keep = !live1 && d.len() <= MAX_UDP_PAYLOAD && matches!(ph, Phase::Open) && self.crypto_pending(Tracked(b));
+        let keep = !live1 && d.len() <= MAX_UDP_PAYLOAD && matches!(ph, Phase::Open) && self.crypto_pending(Tracked(b))
+            && self.s.has_path(path, Tracked(b));
         // The datagram this one replaces drops here: one allocation (ruling QSG-R7).
         tick(Tracked(b), 1);
         if keep {

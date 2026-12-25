@@ -78,14 +78,14 @@ pub open spec fn addrs_ok(a: [Option<Addr>; MAX_PATHS], m: Map<PathId, Addr>) ->
     &&& forall|p: PathId| #[trigger] m.contains_key(p) ==> a@[p as int] == Some(m[p])
 }
 
-/// A slot and its view: the connection well formed with that view and memory, the paths' addresses, and every path
-/// the connection has received on held (N7).
+/// A slot and its view: the connection well formed with that view and memory, the paths' addresses, held for
+/// the connection's own paths and no other (N7).
 pub open spec fn slot_base<'a, S: QsNeeds<'a>>(g: SlotG<S>, s: SpecSlot) -> bool {
     &&& g.q.wf()
     &&& g.q.view() == s.q
     &&& g.q.mem_len() == s.mem
     &&& addrs_ok(g.addrs, s.addrs)
-    &&& S::qs_paths(s.q).subset_of(s.addrs.dom())
+    &&& crate::slot_paths::slot_on_paths(s)
 }
 
 /// `slot_base` and the handshake flag.

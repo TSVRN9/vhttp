@@ -107,7 +107,7 @@ Closed: **O2** (`tokens_ok`: cl-quicens2 took out the clause on two IDs with one
 meet both, in `accounts_proved`: `retry_sent` looks the ID up in the table (`lifted::lemma_lift_apart_id`), and a turn takes one datagram, so
 no other Retry and no connection comes of the Retry's turn (`once::lemma_lift_once`).
 
-Open (carryover `cl-witness-audit`, and `cl-slot-unopened` for the last):
+Open (carryover `cl-witness-audit`; the last was `cl-slot-unopened`, closed by cl-slotfix, with `cl-path-opened` left of it):
 
 - **O1** a second datagram taken in the turn a connection was born in is owed nothing, and `this_turns` lets no packet of it be opened then.
   Our server takes one datagram a turn. Another's may only pass it over, which its client cannot tell from a loss on the way.

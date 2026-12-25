@@ -82,10 +82,11 @@ pub open spec fn qs_h3s_only(old: SpecQuicServer, new: SpecQuicServer) -> bool {
 }
 
 /// D13's stash rule: a datagram that leaves CRYPTO backlog while the handshake is incomplete is kept (its 1-RTT
-/// packets had no keys yet); anything else clears the stash.
+/// packets had no keys yet), if it came on a path the connection has: one from an address that no packet opened from
+/// is anybody's, and holds nothing (docs/rca/2026-12-24-slot-before-open.md). Anything else clears the stash.
 pub open spec fn stash_after(s: SpecQuicServer, d: Seq<u8>, path: PathId) -> Option<(Seq<u8>, PathId)> {
     if !s.v_conn_spec().v_live(PacketKind::OneRtt) && d.len() <= MAX_UDP_PAYLOAD && s.v_conn_spec().v_phase_spec() is Open
-        && s.v_crypto_pending_spec() {
+        && s.v_crypto_pending_spec() && s.v_conn_spec().v_has_path(path) {
         Some((d, path))
     } else {
         None
