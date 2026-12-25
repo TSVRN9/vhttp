@@ -306,6 +306,112 @@ pub proof fn theorem_last_sent(r: LdRun, i: int, k: PacketKind)
     }
 }
 
+/// With no loss time set for `k`, `last_sent` is when the last packet of `k` in flight left. Between an ACK's packets and its loss
+/// pass it may not be so; it is at the end of every frame.
+pub open spec fn timed_in(s: LdState, k: PacketKind) -> bool {
+    let (i, f) = (sp(k), s.fl[sp(k)]);
+    s.v.loss_time[i] is None && f.len() > 0 ==> f.last().time == s.v.last_sent[i]
+}
+
+pub open spec fn timed(s: LdState) -> bool {
+    forall|k: PacketKind| #[trigger] timed_in(s, k)
+}
+
+/// The step takes packets of `k` as acknowledged.
+pub open spec fn takes_in(act: LdAct, k: PacketKind) -> bool {
+    act matches LdAct::Acked { k: k2, i, j, .. } && sp(k2) == sp(k) && i < j
+}
+
+proof fn lemma_timed_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
+    requires
+        reads(a, act, b, k),
+        flew(a, act, b, k),
+        act is Acked && !takes_in(act, k) ==> ends_same(a, b, k),
+        in_order(b.fl[sp(k)]),
+        last_ok(a, k),
+        !takes_in(act, k) && timed_in(a, k) || (act matches LdAct::LossTime { k: k2, .. } && sp(k2) == sp(k)),
+    ensures
+        timed_in(b, k),
+{
+    let (s, t) = (a.fl[sp(k)], b.fl[sp(k)]);
+    if b.v.loss_time[sp(k)] is None && t.len() > 0 {
+        match act {
+            LdAct::Sent { .. } => {},
+            LdAct::LossTime { k: k2, .. } if sp(k2) == sp(k) => {
+                assert(t[0].pn <= t.last().pn);
+            },
+            _ => {},
+        }
+    }
+}
+
+/// The last in flight stays.
+spec fn ends_same(a: LdState, b: LdState, k: PacketKind) -> bool {
+    let (s, t) = (a.fl[sp(k)], b.fl[sp(k)]);
+    t.len() > 0 ==> s.len() > 0 && s.last().time == t.last().time
+}
+
+proof fn lemma_idle_acked(a: LdState, act: LdAct, b: LdState, k: PacketKind)
+    requires
+        ld_step(a, act, b),
+        sized(a),
+        act is Acked,
+        !takes_in(act, k),
+    ensures
+        ends_same(a, b, k),
+{
+    let (s, t) = (a.fl[sp(k)], b.fl[sp(k)]);
+    match act {
+        LdAct::Acked { k: k2, i, j, .. } if sp(k2) == sp(k) => {
+            assert(i == j);
+            assert(t.len() == s.len());
+            if t.len() > 0 {
+                assert(same_pkt(s[t.len() - 1], t[t.len() - 1]));
+            }
+        },
+        _ => {},
+    }
+}
+
+/// The step to `i`: it keeps `timed_in` unless it takes a packet, and a loss pass's end restores it.
+pub proof fn lemma_timed_on(r: LdRun, i: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 < i <= r.steps.len(),
+        !takes_in(r.steps[i - 1].act, k) && timed_in(r.at(i - 1), k) || (r.steps[i - 1].act matches LdAct::LossTime { k: k2, .. } && sp(k2) == sp(k)),
+    ensures
+        timed_in(r.at(i), k),
+{
+    let act = r.steps[i - 1].act;
+    theorem_last_sent(r, i - 1, k);
+    lemma_on(r, i, k);
+    lemma_flight(r, i, k);
+    lemma_sized(r, i - 1);
+    lemma_at(r, i - 1);
+    if act is Acked {
+        lemma_idle_acked(r.at(i - 1), act, r.at(i), k);
+    }
+    if !gives_up(act, k) {
+        lemma_timed_step(r.at(i - 1), act, r.at(i), k);
+    }
+}
+
+pub proof fn lemma_timed_range(r: LdRun, i: int, j: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+        forall|v: int| i <= v < j ==> !takes_in((#[trigger] r.steps[v]).act, k),
+        timed_in(r.at(i), k),
+    ensures
+        timed_in(r.at(j), k),
+    decreases j - i,
+{
+    if i < j {
+        lemma_timed_range(r, i, j - 1, k);
+        lemma_timed_on(r, j, k);
+    }
+}
+
 proof fn lemma_past_step(a: LdState, act: LdAct, b: LdState, k: PacketKind, m: u64)
     requires
         reads(a, act, b, k),
