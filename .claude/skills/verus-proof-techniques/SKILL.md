@@ -223,6 +223,8 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 85. **A cost per element of a list that the fn returns.** `asked <= old + K * (out.len() - old(out).len())` chains through calls and loops as linear arithmetic, and the cap on the list's length closes it once,
     at the top. What a round asks though it adds nothing goes in a constant beside it: `invariant_except_break` without it, the loop's `ensures` with it (`streams::poll::poll_ctls_b`, `poll_lap_b`).
 86. **What a clause about bytes forgets first**: a scratch buffer made to measure something, asked even when nothing is sent; and a push, whose list doubles (`n` pushes ask for under `4 n` slots, not `n`).
+87. **Reports stand in the block of the step** (`Budget::ask`). A struct literal's braces are a block: move the fields that allocate into `let`s before it (`accept_body`). One `ask` a step, or scripts/ask-sites.sh names it.
+88. **Find what costs before hiding.** `on_gated_one_b` was at 100% and up; seven sets of `hide` made it fail or run to 150% and more. Cutting the body at one point after another (`assume(false)` in a scratch copy, 8 s each, never committed) showed that the branch that closes was 60% of it; three lemma calls of that branch went into one lemma (`lemma_one_shut`): 105% to 73% (dev, seed 0; other seeds not measured).
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
