@@ -100,6 +100,7 @@ impl Recovery {
             final(self).wf_r(),
             rec_step_push(old(self).v(), final(self).v(), k, lost, recs@),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -309,6 +310,7 @@ impl Recovery {
             final(self).wf_r(),
             rec_step_discard(old(self).v(), final(self).v(), k, seq(store).len()),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();

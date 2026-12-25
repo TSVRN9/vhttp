@@ -33,6 +33,7 @@ impl Recovery {
             final(self).wf_r(),
             rec_step_newly(old(self).v(), final(self).v(), k, now),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -59,6 +60,7 @@ impl Recovery {
             final(self).wf_r(),
             rec_step_ack_only_clear(old(self).v(), final(self).v(), k),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -82,6 +84,7 @@ impl Recovery {
             final(self).wf_r(),
             rec_step_loss_time(old(self).v(), final(self).v(), k, t),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -105,6 +108,7 @@ impl Recovery {
             final(self).wf_r(),
             rec_step_drop_probe(old(self).v(), final(self).v(), k),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -131,6 +135,7 @@ impl Recovery {
             final(self).wf_r(),
             rec_step_burst_reset(old(self).v(), final(self).v()),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -152,6 +157,7 @@ impl Recovery {
             final(self).wf_r(),
             rec_step_pto_fired(old(self).v(), final(self).v(), k, others@),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -199,6 +205,7 @@ impl Recovery {
             final(self).wf_r(),
             rec_step_app_limited(old(self).v(), final(self).v(), q, limited),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -250,6 +257,7 @@ impl Recovery {
             final(self).wf_r(),
             rec_step_validated(old(self).v(), final(self).v(), q),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -299,6 +307,7 @@ impl Recovery {
             final(self).wf_r(),
             rec_step_sample(old(self).v(), final(self).v(), k, q, latest, ack_delay, mad, now),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -367,6 +376,7 @@ impl Recovery {
             final(self).wf_r(),
             rec_step_add_path(old(self).v(), final(self).v(), q),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -476,6 +486,7 @@ impl Recovery {
             final(self).wf_r(),
             rec_step_sent(old(self).v(), final(self).v(), k, pn, time, q, size, in_flight, probe),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();

@@ -24,6 +24,8 @@ use byteq::avl::{Node, Tree};
 #[cfg(verus_keep_ghost)]
 use byteq::avl::{c_pop, seq, wf as avl_wf};
 use byteq::budget::{tick, Budget};
+#[cfg(verus_keep_ghost)]
+use byteq::capvec::slot_bytes;
 use byteq::capvec::{CapVec, Slot, SlotType};
 
 mod backlog;
@@ -222,6 +224,7 @@ impl Recovery {
             i < self.n,
             self.slots@[i as int].id == q,
             old(b).n() - final(b).n() <= 5,
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_smap_dom(self.slots@, self.n as nat, f_cc(), q);
@@ -291,6 +294,7 @@ impl Recovery {
             r.wf_r(),
             r.v() == rec_init(first),
             old(b).n() - final(b).n() <= x_rec_new(),
+            final(b).asked() <= old(b).asked() + rec_new_ask(),
     {
         proof {
             lemma_rec_cost_values();
@@ -308,6 +312,9 @@ impl Recovery {
         // `CapVec::new` writes every slot (R8).
         tick(Tracked(b), (FIFO_CAP + 1) as u64);
         let mut fifo: CapVec<Batch> = CapVec::new(FIFO_CAP);
+        proof {
+            Budget::ask(b, FIFO_CAP as nat * slot_bytes::<Batch>());
+        }
         let mut i: usize = 0;
         while i < FIFO_CAP
             invariant
@@ -318,6 +325,7 @@ impl Recovery {
                 forall|j: int| 0 <= j < i ==> #[trigger] blank_ok(fifo@[j]),
                 old(b).n() >= 0x1000,
                 old(b).n() - b.n() == FIFO_CAP + 2 + i,
+                b.asked() <= old(b).asked() + rec_new_ask(),
             decreases FIFO_CAP - i,
         {
             tick(Tracked(b), 1);
@@ -400,6 +408,7 @@ impl Recovery {
         ensures
             r == rec_has_backlog(self.v()),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -436,6 +445,7 @@ impl Recovery {
         ensures
             r == under_used(self.v(), q),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -458,6 +468,7 @@ impl Recovery {
         ensures
             r == send_room_spec(self.v(), q),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -498,6 +509,7 @@ impl Recovery {
         ensures
             r == probe_ok_spec(self.v(), budget, min_len, validated),
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -515,6 +527,7 @@ impl Recovery {
             r == loss_delay_spec(self.v().rtt[active]),
             r >= K_GRANULARITY_US,
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -630,6 +643,7 @@ impl Recovery {
             r == pto_period_spec(self.v(), active, k, mad),
             r >= K_GRANULARITY_US,
             old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
@@ -644,6 +658,7 @@ impl Recovery {
         let mut j: u32 = 0;
         while j < self.pto_count
             invariant
+                b.asked() <= old(b).asked(),
                 self.wf_r(),
                 j <= self.pto_count <= MAX_PTO_SHIFT,
                 d == sat_shl(base, j as nat),
