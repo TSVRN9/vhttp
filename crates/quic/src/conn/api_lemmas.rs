@@ -35,6 +35,32 @@ proof fn lemma_crypto_facts(c: Connection, k: PacketKind)
     }
 }
 
+/// `held` after a call that neither reports nor sends.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_held_op(o: Connection, c: Connection)
+    requires
+        o.wf(),
+        c.wf(),
+        crate::api_spec::conn_held::held(o.view_spec()),
+        c.view_spec().v_phase_spec() is Open ==> o.view_spec().v_phase_spec() is Open,
+        c.hs_done is Sent ==> o.hs_done is Sent,
+        c.hs_done is Acked ==> o.hs_done is Acked,
+        ({
+            let (a, b) = (o.view_spec(), c.view_spec());
+            ||| b.ld == a.ld
+            ||| conn_rec_same(a, b)
+            ||| conn_ld_completed(a, b)
+            ||| conn_ld_closed(a, b)
+            ||| conn_ld_timed(a, b)
+        }),
+    ensures
+        crate::api_spec::conn_held::held(c.view_spec()),
+{
+    lemma_conn_ld_ok(o);
+    lemma_conn_ld_ok(c);
+    crate::api_spec::conn_held::lemma_held_kept(o.view_spec(), c.view_spec());
+}
+
 /// `ConnApi::lemma_wf`'s view invariant (§9.1): what `wf` gives callers of the view (G4).
 #[verifier::spinoff_prover]
 pub proof fn lemma_conn_inv(c: Connection)
@@ -44,6 +70,7 @@ pub proof fn lemma_conn_inv(c: Connection)
         c.burst_live(),
         crate::rfc_conn::conn_tied(c.view_spec()),
         crate::api_spec::ld_told::named_told(c.view_spec()),
+        crate::api_spec::conn_held::held(c.view_spec()),
     ensures
         conn_inv(c.view_spec()),
 {

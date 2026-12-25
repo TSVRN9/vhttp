@@ -86,6 +86,7 @@ pub(super) open spec fn rec_pushed(r0: RecSpaces, r1: RecSpaces, k: PacketKind, 
     &&& r1.store(k).ents() == r0.store(k).ents().push(r1.store(k).ents().last())
     &&& r1.store(k).ents().last().0 == p.pn
     &&& rec_of(r1.store(k).ents().last().1, p)
+    &&& r1.store(k).ents().last().1.frames@ == crate::rec_frames::descs(p.frames)
     &&& forall|j: PacketKind| sp(j) != sp(k) ==> #[trigger] numbered(r1.ld().steps, j) == numbered(r0.ld().steps, j)
     &&& r1.store(k).ents().last().1.pn == p.pn
     &&& sents(r1.ld().steps) == sents(r0.ld().steps).push((k, rec_view(r1.store(k).ents().last().1)))

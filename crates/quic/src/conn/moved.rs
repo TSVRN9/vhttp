@@ -117,6 +117,8 @@ impl Connection {
         &&& c.tls_out == o.tls_out
         // RFC 9002: loss recovery's history only goes on.
         &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
+        // A report comes before it (`free_room_b`).
+        &&& crate::api_spec::ld_run::ld_dry(o.rs.ld(), c.rs.ld())
         // A send processes no packet; of the Handshake space, `initial_done` reads it (RFC 9001 §4.9.1).
         &&& c.recv_i.received_pns() == o.recv_i.received_pns()
         &&& c.recv_h.received_pns() == o.recv_h.received_pns()

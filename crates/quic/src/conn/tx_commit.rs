@@ -1306,6 +1306,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         final(rs).store(k).ents() == old(rs).store(k).ents().push(final(rs).store(k).ents().last()),
         final(rs).store(k).ents().last().0 == p@.pn,
         super::sizes::rec_of(final(rs).store(k).ents().last().1, p@),
+        final(rs).store(k).ents().last().1.frames@ == crate::rec_frames::descs(p@.frames),
         final(rs).store(k).ents().last().1.pn == p@.pn,
         sents(final(rs).ld().steps) == sents(old(rs).ld().steps).push((k, crate::sent_store::rec_view(final(rs).store(k).ents().last().1))),
         final(rs).store(k).ents().last().1.path == q,

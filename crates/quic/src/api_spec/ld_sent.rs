@@ -62,6 +62,8 @@ pub open spec fn carries(x: (PacketKind, SpecRecord), p: SpecOutPacket, q: PathI
     &&& x.1.time == t
     &&& x.1.path_datagram == on_path(p)
     &&& path_alone(p)
+    // RFC 9000 §13.3: what must reach the client of its frames.
+    &&& x.1.frames == crate::rec_frames::descs(p.frames)
 }
 
 /// The records sent went from `a` to `b` by the packets of `ps` in flight, on `q` at `t`, and no other.

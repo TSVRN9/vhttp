@@ -844,6 +844,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.now == 0
     &&& z.hs.hs_path == 0
     &&& z.hs.hs_dl == hs_deadline(0)
+    &&& z.hs.hs_done is No
     &&& z.crypto.tls_left == crate::send_stream::CRYPTO_SEND_CAP
     &&& z.hs.local_tp == w.tp
     &&& sat_tp_retry(z)
@@ -1268,6 +1269,8 @@ proof fn lemma_sat_ping()
     assert(s.take(0) =~= Seq::<crate::datagram::SpecOutPacket>::empty());
     assert(s.take(1) =~= s);
     ld_sent::lemma_more_none(a, 0, 0);
+    reveal_with_fuel(crate::rec_frames::descs, 2);
+    assert(crate::api::recovery::sat_rec().frames =~= crate::rec_frames::descs(p.frames));
     ld_sent::lemma_more_step(a, a, b, s, 0, 0, 0);
 }
 
@@ -1383,6 +1386,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.lc.lc.phase_spec() is Closed ==> z.live.live_i || z.streams.streams is Some,
         crate::rfc_conn::conn_tied(z),
         sat_unsent(z.lc.lc),
+        !(z.hs.hs_done is Sent) && !(z.hs.hs_done is Acked),
     ensures
         conn_inv(z),
 {
@@ -1393,6 +1397,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     reveal(crate::api::recovery::burst_ok);
     super::trans::lemma_v_pto_pos(z);
     crate::api_spec::ld_told::lemma_sat_told(z);
+    crate::api_spec::conn_held::lemma_sat_held(z);
     crate::conn::lemma_cids_inv_polled(z);
     lemma_sat_crypto(z);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_sent(z, PacketKind::OneRtt);

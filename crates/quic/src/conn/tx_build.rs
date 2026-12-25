@@ -14,6 +14,10 @@ use crate::api_spec::ld_run::{clamped, numbered, sents, LdAct};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::ld_sent::{lemma_more_none, lemma_more_step, on_path, path_alone, sent_more};
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_held::told_held;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_held::held;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::p6::has_response;
 
 verus! {
@@ -51,9 +55,16 @@ impl Connection {
             Connection::tx_frame(Connection { now: n.now, polled: Ghost(Seq::empty()), ..m }, n),
             Connection::sent_counted(m, n, r),
             if r is None { Connection::marked(n, f) } else { f == n },
+            m.rs.wf(),
+            n.rs.wf(),
+            n.phase_spec() is Open ==> m.phase_spec() is Open,
+            r is None ==> n.polled().len() == 0,
+            r matches Some(d) ==> done_sent(m.hs_done, n.hs_done, d@) && forall|i: int| 0 <= i < d@.packets.len() ==> crate::payload::frames_sendable(
+                (#[trigger] d@.packets[i]).frames, d@.packets[i].kind),
         ensures
             conn_ld_sent(o.view_spec(), f.view_spec(), r is None),
             crate::api_spec::ld_sent::conn_sent_counted(o.view_spec(), f.view_spec(), match r { Some(d) => Some(d@), None => None }),
+            held(o.view_spec()) ==> held(f.view_spec()),
     {
         broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
@@ -75,6 +86,54 @@ impl Connection {
         }
         assert(o.rs.ld().now_state().clock == o.rs.clock());
         assert(f.now == n.now);
+        if f.phase_spec() is Open && held(o.view_spec()) {
+            assert(crate::api_spec::ld_run::ld_dry(m.rs.ld(), n.rs.ld()));
+            Connection::lemma_poll_held(m, n, r);
+            if r is None {
+                Connection::lemma_mark_held(n, f);
+            }
+        }
+    }
+
+    /// RFC 9000 §13.3: the datagram that carries HANDSHAKE_DONE has its record.
+    #[verifier::spinoff_prover]
+    proof fn lemma_poll_held(m: Connection, n: Connection, r: Option<OutDatagram>)
+        requires
+            m.rs.wf(),
+            m.phase_spec() is Open,
+            n.phase_spec() is Open,
+            told_held(m.rs.ld(), m.hs_done),
+            crate::api_spec::ld_run::ld_dry(m.rs.ld(), n.rs.ld()),
+            Connection::sent_counted(m, n, r),
+            n.hs_done == m.hs_done || m.hs_done is Pending && n.hs_done is Sent && n.polled().contains(SpecFrame::HandshakeDone),
+            r is None ==> n.polled().len() == 0,
+            r matches Some(d) ==> done_sent(m.hs_done, n.hs_done, d@) && forall|i: int| 0 <= i < d@.packets.len() ==> crate::payload::frames_sendable(
+                (#[trigger] d@.packets[i]).frames, d@.packets[i].kind),
+        ensures
+            told_held(n.rs.ld(), n.hs_done),
+    {
+        m.rs.lemma_wf();
+        match r {
+            None => crate::api_spec::ld_held::lemma_told_unsent(m.rs.ld(), n.rs.ld(), m.hs_done),
+            Some(d) => {
+                let ps = d@.packets;
+                crate::api_spec::ld_held::lemma_told_sent(m.rs.ld(), n.rs.ld(), ps, path_slot(d@.path), clamped(n.now, m.rs.clock()), m.hs_done, n.hs_done);
+            },
+        }
+    }
+
+    /// The mark of the window's use moves no packet.
+    proof fn lemma_mark_held(n: Connection, f: Connection)
+        requires
+            n.rs.wf(),
+            told_held(n.rs.ld(), n.hs_done),
+            Connection::marked(n, f),
+        ensures
+            told_held(f.rs.ld(), f.hs_done),
+    {
+        n.rs.lemma_wf();
+        reveal(crate::api_spec::ld_run::ld_marked);
+        crate::api_spec::ld_held::lemma_told_on(n.rs.ld(), f.rs.ld(), n.hs_done, f.hs_done);
     }
 
     pub fn is_live(&self, k: PacketKind) -> (r: bool)
@@ -1457,6 +1516,8 @@ impl Connection {
             // The frame (G2).
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
             conn_ld_sent(old(self).view_spec(), final(self).view_spec(), r is None),
+            // RFC 9000 §13.3: a HANDSHAKE_DONE that counts as sent is in a packet in flight, or acknowledged.
+            held(old(self).view_spec()) ==> held(final(self).view_spec()),
             crate::api_spec::ld_sent::conn_sent_counted(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             // RFC 9000 §8, §9: what the send did to the paths.
             crate::api_spec::conn_paths::conn_paths_sent(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -1479,7 +1540,7 @@ impl Connection {
             self.mark_limited_b(Tracked(bud));
         }
         proof {
-            assert(old(self).rs.wf()) by { reveal(parts::wf_pn); }
+            assert(old(self).rs.wf() && m.rs.wf() && n.rs.wf()) by { reveal(parts::wf_pn); }
             Connection::lemma_poll_ld(*old(self), m, n, *self, r);
             Connection::lemma_poll_done(*old(self), m, n, *self, now, r);
         }

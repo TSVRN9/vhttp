@@ -10,6 +10,8 @@ use crate::api::recovery::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_held::told_held;
+#[cfg(verus_keep_ghost)]
 use crate::rec_link::store_link;
 #[cfg(verus_keep_ghost)]
 use crate::recovery::spaces::{lemma_full_has, rec_exact};
@@ -200,6 +202,28 @@ pub open(super) spec fn free_ask() -> nat {
     byteq::avl::node_bytes::<crate::sent::SentRecord>() + super::rec_pump::rec_ask()
 }
 
+/// One given up (`r1`), if any, and one reported by `act`: a HANDSHAKE_DONE that counts as sent still is, or is owed again.
+#[verifier::spinoff_prover]
+proof fn lemma_free_held(r0: RecSpaces, r1: RecSpaces, r2: RecSpaces, act: crate::api_spec::ld_run::LdAct, done: HsDone)
+    requires
+        r0.wf(),
+        r1.wf(),
+        crate::api_spec::ld_run::ld_dry(r0.ld(), r1.ld()),
+        crate::api_spec::ld_run::sents(r1.ld().steps) == crate::api_spec::ld_run::sents(r0.ld().steps),
+        crate::api_spec::ld_heard::did_one(r1.ld(), r2.ld(), act),
+        act is Pump,
+    ensures
+        told_held(r0.ld(), done) ==> told_held(r2.ld(), done_report(done, pump_report(r1.view()))),
+{
+    if told_held(r0.ld(), done) {
+        r0.lemma_wf();
+        r1.lemma_wf();
+        r1.lemma_ld_state();
+        crate::api_spec::ld_held::lemma_told_unsent(r0.ld(), r1.ld(), done);
+        crate::api_spec::ld_held::lemma_told_pump(r1.ld(), r2.ld(), act, done);
+    }
+}
+
 impl Connection {
     /// QC6CUT5-R4: a probe is owed while open and fewer than three records (a datagram's packets) can be taken.
     pub open(super) spec fn room_short(&self) -> bool {
@@ -215,6 +239,8 @@ impl Connection {
     pub open(super) spec fn freed_frame(o: Connection, c: Connection) -> bool {
         &&& Connection::freed_part(o, c)
         &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
+        // RFC 9000 §13.3: a HANDSHAKE_DONE lost with a record given up is owed again.
+        &&& told_held(o.rs.ld(), o.hs_done) ==> told_held(c.rs.ld(), c.hs_done)
     }
 
     /// ... but for its history.
@@ -321,6 +347,8 @@ impl Connection {
             crate::api_spec::ld_run::lemma_kind_then(c1.rs.ld(), act, self.rs.ld().steps.last().to);
             assert(crate::api_spec::ld_run::ld_sent(c1.rs.ld(), self.rs.ld(), c1.peer_mad_spec()));
             assert(crate::api_spec::ld_run::ld_sent(c0.rs.ld(), c1.rs.ld(), c1.peer_mad_spec()));
+            assert(c1.rs.wf()) by { reveal(parts::wf_pn); }
+            lemma_free_held(c0.rs, c1.rs, self.rs, act, c0.hs_done);
             Connection::lemma_quiet_trans(c0, c1, *self);
             super::lemma_rets_acked_same(c0.rs_view(), c0.peer_cids, c1.peer_cids);
             super::lemma_rets_acked_trans(c0.rs_view(), c1.rs_view(), c0.peer_cids, c1.peer_cids, self.peer_cids);
