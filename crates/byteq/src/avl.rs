@@ -1632,6 +1632,7 @@ pub fn get_le_b<'a, V>(t: &'a Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget
         wf(*t),
         old(bud).n() >= c_get() * (ht(*t) + 1),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         r is Some ==> exists|i: int| #[trigger] last_le(seq(*t), k, i, (r->0).0, *(r->0).1),
         r is None ==> keys_gt(*t, k),
@@ -2347,6 +2348,7 @@ pub fn drain_cap_b<T: crate::capvec::Elem>(
         old(out)@.len() + seq(t).len() <= old(out).cap(),
         old(bud).n() >= c_drain() * (2 * seq(t).len() + 1),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         forall|z: nat| #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
@@ -2389,6 +2391,7 @@ pub fn first_b<'a, V>(t: &'a Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (r:
         wf(*t),
         old(bud).n() >= c_first() * (ht(*t) + 1),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         (r is Some) == (seq(*t).len() > 0),
         r matches Some(p) ==> p.0 == seq(*t)[0].0 && *p.1 == seq(*t)[0].1,
@@ -2422,6 +2425,7 @@ pub fn free_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(bud).n() >= c_free() * (2 * seq(t).len() + 1),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         old(bud).n() - final(bud).n() == c_free() * (2 * seq(t).len() + 1),
     decreases old(bud).n(),
@@ -2603,6 +2607,7 @@ pub fn contains_b<V>(t: &Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) ->
         wf(*t),
         old(bud).n() >= ht(*t) + 1,
     ensures
+        final(bud).asked() <= old(bud).asked(),
         forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         r == has_key(*t, k),
         old(bud).n() - final(bud).n() <= ht(*t) + 1,
