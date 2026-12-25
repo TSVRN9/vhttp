@@ -44,4 +44,4 @@ Cheapest way to win some back: a proof that at most one output of a pump closes 
 This branch now holds all of the memory work: phase-cl-mem0, m1, m2, m3, m6 and m7 at their last heads, and phase-srv-int d50a0bc1d with cl-memturn
 as landed. Where several had split the same fn for the rlimit, one split stands: the landed one of `on_gated_one_b`, `commit_record_b`,
 `on_counted_pkts_b`, `add_spaces_b` and `lemma_unit_preserves_tail`; this branch's of the shell's `reset`. Five seeds of byteq, textgate, tls, h3,
-quictls, shell and quic: nothing above 7,000,000.
+quictls, shell and quic at ae3442f41: nothing above 7,000,000 (the highest is `tls_step`, 6.91M). ct-check and all tests pass there.
