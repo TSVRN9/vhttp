@@ -433,10 +433,12 @@ proof fn lemma_polled_1rtt(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: 
     let l = new.h3s.conn.v_out_log().last();
     assert(v_transmit_ok(m.h3s.conn, new.h3s.conn, l));
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(m.h3s.conn, new.h3s.conn, l);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tx_keyed(m.h3s.conn, PacketKind::Initial);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tx_keyed(m.h3s.conn, PacketKind::Handshake);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tx_live(m.h3s.conn, PacketKind::Initial);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tx_live(m.h3s.conn, PacketKind::Handshake);
     assert forall|i: int| 0 <= i < l.packets.len() implies (#[trigger] l.packets[i]).kind is OneRtt by {
-        assert(m.h3s.conn.v_tx_live(l.packets[i].kind) || l.packets[i].kind is OneRtt);
+        assert(m.h3s.conn.v_tx_keyed(l.packets[i].kind) || l.packets[i].kind is OneRtt);
     }
 }
 

@@ -193,7 +193,7 @@ proof fn lemma_updated_room(v0: SpecQuicServer, m0: SpecQuicServer, now: u64)
         assert(!qs_close_due(v0, now));
     }
     if let Some(k0) = v0.kp {
-        if ku_due(k0) && qs_may(v0, k0, now) {
+        if v0.h3s.conn.v_phase_spec() is Open && ku_due(k0) && qs_may(v0, k0, now) {
             assert(qs_initiate(v0, now).kp->Some_0.sent == 0);
         } else {
             assert(qs_initiate(v0, now) == v0);

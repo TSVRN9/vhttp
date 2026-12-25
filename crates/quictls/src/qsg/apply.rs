@@ -753,6 +753,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_batch_ok(old(self).view()),
             old(self).view().h3s.conn.v_phase_spec() is Open,
             tp_known(old(self).view().h3s.conn),
+            // TLS completes past its 1-RTT keys.
+            installed(old(self).view().log, Level::OneRtt),
             old(b).n() >= k_bytes(2),
         ensures
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.

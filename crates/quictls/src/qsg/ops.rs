@@ -128,6 +128,7 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
         crate::api_spec::qs_tls::ran_ok(v0.log, v0.tls),
         qs_aead_close(v0, m0, now),
         qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, new, r, out),
+        r is Some ==> out.len() == quic::datagram::packets_len(new.h3s.conn.v_out_log().last().packets),
         h3s_held_ok(new.h3s),
         quic::api_spec::p4d_pipe::pn_inv(new.v_conn_spec()),
         crate::api_spec::qs_credit::log_credit(new.tls.cfg, new.tls.tp, new.log, new.v_conn_spec().v_out_log()),
