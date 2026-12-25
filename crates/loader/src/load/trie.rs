@@ -286,6 +286,7 @@ impl Trie {
         ensures
             r == self@.contains(k@),
             0 <= old(bu).n() - final(bu).n() <= 8 * k@.len(),
+            final(bu).asked() <= old(bu).asked(),
     {
         let ghost p = bits(k@);
         let n = 8 * k.len();
@@ -296,6 +297,7 @@ impl Trie {
         }
         while i < n
             invariant
+                bu.asked() <= old(bu).asked(),
                 self.wf(),
                 k@.len() <= 0x1000_0000,
                 n == 8 * k@.len(),
