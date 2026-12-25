@@ -310,6 +310,19 @@ pub open spec fn m_c_timeout() -> nat {
     0x800
 }
 
+/// The packets of a datagram of `d` bytes have a load of at most `d`.
+pub proof fn lemma_load_le(l: nat, d: nat)
+    requires
+        l <= d,
+    ensures
+        m_c_datagram(l) <= m_c_datagram(d),
+{
+    assert(m_c_load() * l <= m_c_load() * d) by (nonlinear_arith)
+        requires
+            l <= d,
+    ;
+}
+
 /// `poll_transmit`: room made in the records, 15,360 (three records' handlers), a path datagram, and one of at most three
 /// packets, 108,544: each packet's payload is serialized up to five times to learn its length.
 pub open spec fn m_c_transmit() -> nat {
@@ -418,14 +431,15 @@ pub open spec fn m_h3s_pump() -> nat {
     m_h3_start() + 4 * m_c_write(0) + m_c_events() + 7 * 336 * 296 + 336 * m_h3s_event() + 20 * 0x10_0000 + m_c_close(0) + m_h3s_flush()
 }
 
-/// `accept` on a first datagram of `d` bytes: opened, the connection made and the datagram processed, h3 and its queue made.
+/// `accept` on a first datagram of `d` bytes: opened, its header's IDs copied, the connection made
+/// and the datagram processed, h3 and its queue made.
 pub open spec fn m_h3s_accept(d: nat) -> nat {
-    m_open(d) + m_c_accept(d) + m_c_datagram(d) + m_h3_new() + 0x4000
+    m_open(d) + d + m_c_accept(d) + m_c_datagram(d) + m_h3_new() + 0x4000
 }
 
-/// `receive`, `refeed`, `receive_kp`, `refeed_kp` on `d` bytes: opened and processed, no pump.
+/// `receive`, `refeed`, `receive_kp`, `refeed_kp` on `d` bytes: a refeed's header, opened, processed, a reset tail; no pump.
 pub open spec fn m_h3s_receive(d: nat) -> nat {
-    m_open(d) + m_c_datagram(d)
+    d + m_open(d) + m_c_datagram(d) + m_c_small()
 }
 
 /// `on_datagram` on packets of load `l`: processed, then a pump.

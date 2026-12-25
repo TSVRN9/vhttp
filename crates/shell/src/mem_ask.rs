@@ -135,7 +135,7 @@ pub proof fn lemma_turn_mem(d: nat, k: nat)
         k <= 1346,
     ensures
         m_turn(d, k) <= TURN_MEM(),
-        TURN_MEM() == 982_051_719,
+        TURN_MEM() == 982_184_837,
 {
     lemma_m_values();
     lemma_m_accept_line(d);

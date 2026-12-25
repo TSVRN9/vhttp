@@ -14,12 +14,12 @@ Rows: mem-turn-peak, mem-ask-sites. Base: `phase-cl-memturn` 2548fe34d. The caps
 
 | Cap | Bytes |
 |---|---|
-| `m_receive(d)` | 154,419,072 + 5,633 d (the datagram read twice) |
+| `m_receive(d)` | 154,423,168 + 5,635 d (the datagram read twice) |
 | `m_h3s_pump` | 103,513,984 (336 events of 180,224, 20 MiB for 1 MiB of data) |
-| `m_pump` | 313,537,664 (the kept datagram at 65,535 bytes) |
+| `m_pump` | 313,605,247 (the kept datagram at 65,535 bytes) |
 | `m_timeout` | 103,532,416 |
 | `m_transmit` | 163,840 a datagram |
-| `TURN_MEM` | 982,051,719 = 937 MiB (`lemma_turn_mem`) |
+| `TURN_MEM` | 982,184,837 = 937 MiB (`lemma_turn_mem`) |
 
 It is above the plan's target of 256 MiB and within the 1 GiB it allows. 87 MiB are left for caps that turn out too low.
 Two terms make most of it: the datagram read twice, and three pumps, each charged as if all 336 events ended a head and its trailers.
@@ -47,7 +47,7 @@ A cap too low is raised by a message to M7, who keeps `TURN_MEM`.
 | 40,000 bytes of unidirectional stream | 322,072 | 803,840 |
 | `accept`, 1,200 bytes | 283,531 | over 100 MB (the constants of the whole call) |
 | `transmit`, one datagram | 14,239 | 49,152 |
-| 60,000 PING frames | 98 a byte | 5,633 a byte |
+| 60,000 PING frames | 98 a byte | 5,635 a byte |
 | 8,000 CRYPTO frames of one byte, apart | 392 a byte | the same |
 
 - **No clause is quadratic.** `remove_hp` and `unprotect_kp` cut a long header's packet to its own end first, and a short header's
