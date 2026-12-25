@@ -495,6 +495,7 @@ impl Sha256Stream {
             final(self)@ == old(self)@.push(x),
             final(self).n == (if old(self).n + 1 == 64 { 0 } else { old(self).n + 1 }),
             old(bud).n() - final(bud).n() == (if old(self).n + 1 == 64 { 65nat } else { 1nat }),
+            final(bud).asked() <= old(bud).asked(),
     {
         hide(sha256_compress);
         hide(sha256_blocks);
@@ -546,6 +547,7 @@ impl Sha256Stream {
             final(self)@ == old(self)@ + s@.subrange(i as int, i + 64),
             final(self).n == 0,
             old(bud).n() - final(bud).n() == 192,
+            final(bud).asked() <= old(bud).asked(),
     {
         // 64 bytes zero-initialised, 64 copied, 64 compressed
         tick(Tracked(bud), 192);
@@ -590,6 +592,7 @@ impl Sha256Stream {
             final(self)@ == old(self)@ + s@,
             old(bud).n() - final(bud).n() <= c_absorb() * (s@.len() + 1),
             old(bud).n() - final(bud).n() <= 4 * s@.len() + 64,
+            final(bud).asked() <= old(bud).asked(),
     {
         // absorb only threads wf through push_byte/push_block; its body stays out of the loop's queries.
         hide(Sha256Stream::wf);
@@ -609,6 +612,7 @@ impl Sha256Stream {
                 self.n < 64,
                 old(bud).n() >= 4 * s@.len() + 64,
                 old(bud).n() - bud.n() + self.n <= 4 * i + 64,
+                bud.asked() <= old(bud).asked(),
             decreases s@.len() - i,
         {
             tick(Tracked(bud), 1);
@@ -641,6 +645,7 @@ impl Sha256Stream {
         ensures
             r@ == spec_sha256(self@),
             old(bud).n() - final(bud).n() <= c_snap(),
+            final(bud).asked() <= old(bud).asked(),
     {
         hide(sha256_compress);
         hide(sha256_blocks);
@@ -663,6 +668,7 @@ impl Sha256Stream {
                 forall|k: int| i <= k < 64 ==> b1@[k] == 0u8,
                 old(bud).n() >= c_snap(),
                 old(bud).n() - bud.n() == 136 + i,
+                bud.asked() <= old(bud).asked(),
             decreases n - i,
         {
             tick(Tracked(bud), 1);
