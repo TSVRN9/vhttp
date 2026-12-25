@@ -1047,8 +1047,9 @@ pub proof fn lemma_pump_kp(v0: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicS
         exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger] pump_refeed_post(was, v2, now, r, s2b, s3, v3),
         kp_ok(v3),
         kp_step(v3, v4),
+        v4.stash == v3.stash,
         conn_cids_by(v3.h3s.conn, v4.h3s.conn, qs_rand_cids(r)),
-        crate::api_spec::tls_broke::aside_told(v3, v4),
+        crate::api_spec::tls_broke::aside_told(v3, v4) && !crate::api_spec::tls_broke::closes_aead(v3, v4),
     ensures
         exists|s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer| #[trigger]
             pump_mid_kp(v0, now, r, v4, s2, s2b, s3, s3c),

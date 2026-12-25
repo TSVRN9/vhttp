@@ -254,7 +254,7 @@ pub proof fn lemma_refeed_cids(
 
 /// The pipeline's two steps issue from its draw only.
 #[verifier::spinoff_prover]
-proof fn lemma_mid_cids(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn, c2: SpecConn)
+pub proof fn lemma_mid_cids(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn, c2: SpecConn)
     requires
         pipe_mid(c0, rx, d, path, now, rand, c1, c2),
     ensures

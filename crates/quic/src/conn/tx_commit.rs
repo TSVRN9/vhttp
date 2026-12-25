@@ -21,6 +21,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).sent(k).next_pn_spec() < pn_end(k),
+            old(self).tx_live(k),
         ensures
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
@@ -297,6 +298,7 @@ impl Connection {
             self.lemma_committed(s0, q, d@);
             reveal(parts::wf_written);
             lemma_log_push(s0.out_log@, s0.tls_out@, d@);
+            super::hist::lemma_went_push(s0.peer_cids.entries(), s0.out_log@, d@);
             crate::api_spec::crypto_log::lemma_done_push(s0.out_log@, s0.complete, d@);
             // QC6CUT6-R7: a send pushes `Sent` on `q`'s trace; `rs` is not touched.
             assert(self.paths.amp_trace(q).drop_last() =~= s0.paths.amp_trace(q));
@@ -1549,6 +1551,7 @@ impl Connection {
     )
         requires
             old(self).wf(),
+            old(self).tx_live(k),
             p@.kind == k,
             p@.pn == old(self).sent(k).next_pn_spec(),
             p@.pn < pn_end(k),

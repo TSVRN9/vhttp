@@ -431,3 +431,10 @@ return may leave a copy. Cut where the secret stays with one owner. A lone `hide
   taking it out of a group, run `quick.sh CRATE` whole; better, call it by name where it is needed and keep it out of the group.
 - **A cut that shows on seed 0 can raise the dearest seed.** `QuicServerG::accept` without one `hide`: 65.6% to 59.1% in dev.sh, and 7.03M to 7.15M over the seeds. A split (`open_first`) took it off the list. For a fn
   near 7M judge only by `rlimit-seeds.sh`. When the part split off makes keys, let the caller own the slots and pass `&mut`: a key returned by value is one more copy nobody wipes.
+
+**From cl-r9 (dev, seed 0).** A big witness passed in as a parameter and not returned with its ensures: 124% to 41%. A lemma over a huge step relation: one lemma that opens it and gives a flat predicate, a second that does the
+arithmetic. A lemma that names `rx_of_kp(..)` ran out until it was stated over an abstract `rx: SpecRx`. Two `forall`-made closed predicates are equal only with the triggers of both. A `forall` with two parts triggered on
+`w.ls[j].acts[i]` did not match; one `forall` per named spec fn did. `Map::submap_of` may not fire by itself (`lives::lemma_sub`). In an exec fn, a getter pair with its proof in a small fn of its own turned a hang into 67%.
+**`dev.sh` does not compile the modules it is not given.** Two pushed commits were red though every module in them was green: callers of a changed signature (`closing_read.rs`), and a new `pub spec fn` in `master` whose name a glob import of
+another crate already had (E0659, `closed_for`). Before a push: grep the name in all crates (`grep -rnE 'fn NAME\b' crates`) and all callers, and run `cargo check` or `scripts/quick.sh` of the crate and of the ones above it. A `use` that names a
+proof fn fails in the plain `cargo check` too (it is erased): glob the module.

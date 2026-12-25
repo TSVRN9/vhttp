@@ -941,6 +941,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
         !c.v_td_pending(),
         !quic::conn::v_rec_backlog(c),
         crate::api_spec::qs_view::tp_told(c, t),
+        quic::rfc_conn::conn_lawful(c),
     ensures
         q == qs_around(h3s_around(c), t),
         qs_inv(q),
@@ -1095,7 +1096,7 @@ proof fn sat_qs_receive_mid(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQu
         old == qs_around(h3s_around(c0), t),
         s1 == (SpecQuicServer { h3s: s1.h3s, failed_lh: s1.failed_lh, ..old }),
         s1.failed_lh <= d.len() <= integ_limit(),
-        new == (SpecQuicServer { stash: stash_after(s1, d, path), ..s1 }),
+        new == (SpecQuicServer { stash: stash_after(old, s1, d, path), ..s1 }),
         h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh),
         h3s_step_pump(s1.h3s, s1.h3s, Seq::empty(), Seq::empty()),
         v_crypto_held_ok(s1.h3s.conn),
@@ -1183,7 +1184,7 @@ proof fn sat_qs_receive_states(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8
             &&& old == qs_around(h3s_around(c0), t)
             &&& s1 == (SpecQuicServer { h3s: h3s_around(c1), failed_lh: s1.failed_lh, ..old })
             &&& s1.failed_lh <= d.len()
-            &&& new == (SpecQuicServer { stash: stash_after(s1, d, path), ..s1 })
+            &&& new == (SpecQuicServer { stash: stash_after(old, s1, d, path), ..s1 })
             &&& qs_inv(old)
             &&& qs_inv(new)
             &&& h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh)
@@ -1195,7 +1196,7 @@ proof fn sat_qs_receive_states(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8
     let old = sat_qs_inv(c0, t);
     let f = sat_qs_rx_kp(h0, h1, d, path, now, r.conn, qs_nn(old));
     let s1 = SpecQuicServer { h3s: h1, failed_lh: f, ..old };
-    let new = SpecQuicServer { stash: stash_after(s1, d, path), ..s1 };
+    let new = SpecQuicServer { stash: stash_after(old, s1, d, path), ..s1 };
     sat_qs_inv_after(c1, t, f, new.stash, c0);
     assert(new == SpecQuicServer { failed_lh: f, stash: new.stash, init_rx: c0, ..qs_around(h3s_around(c1), t) });
     (old, s1, new)
@@ -1478,6 +1479,8 @@ pub proof fn sat_QuicServerApi(
         quic::api_spec::conn_fed::trs_lawful(cp),
         crate::api_spec::qs_view::tp_told(cp, t),
         crate::api_spec::qs_view::tp_told(c, t),
+        quic::rfc_conn::conn_lawful(c),
+        quic::rfc_conn::conn_lawful(cr),
         crate::api_spec::qs_view::tp_told(cr, t),
         crate::api_spec::qs_view::tp_told(ct, t),
         crate::api_spec::qs_view::tp_told(cx, t),
@@ -1540,6 +1543,9 @@ pub proof fn sat_QuicServerApi(
     }
     assert(cr.rx_log == c.rx_log) by {
         lemma_pipe_ended(c, d, path, now, rnd.conn, cr);
+    }
+    assert(crate::api_spec::tls_broke::unbroken(qs_around(h3s_around(cr), t))) by {
+        reveal(crate::api_spec::qs_link::taken_same);
     }
     let _ = sat_qs_receive(c, cr, t, d, path, now, rnd);
     let _ = sat_qs_transmit(c, cp, t, now);

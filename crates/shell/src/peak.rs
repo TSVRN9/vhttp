@@ -91,7 +91,7 @@ pub proof fn lemma_transmit_rises(j: nat, k: nat)
         m_transmit() <= m_unit_transmit(j) <= m_unit_transmit(k),
 {
     let t = m_transmit();
-    assert(t <= (j + 1) * t && (j + 1) * t <= (k + 1) * t) by (nonlinear_arith)
+    assert(t <= (j + 2) * t && (j + 2) * t <= (k + 2) * t) by (nonlinear_arith)
         requires
             j <= k,
             t >= 0,
@@ -116,8 +116,8 @@ pub proof fn lemma_two_asked(din: nat, j: nat, k: nat, out: nat)
         m_timer() + m_unit_transmit(j) + (m_middle(din) + m_timer() + m_unit_transmit(k)) <= m_turn(din, out),
 {
     let t = m_transmit();
-    assert((j + 1) * t + (k + 1) * t == (j + k + 2) * t) by (nonlinear_arith);
-    assert((j + k + 2) * t <= (out + 2) * t) by (nonlinear_arith)
+    assert((j + 2) * t + (k + 2) * t == (j + k + 4) * t) by (nonlinear_arith);
+    assert((j + k + 4) * t <= (out + 4) * t) by (nonlinear_arith)
         requires
             j + k <= out,
             t >= 0,
@@ -272,7 +272,7 @@ pub proof fn lemma_peak_boot(h: Seq<Ev>)
     lemma_cost_boot(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked: Seq::empty() });
 }
 
-/// The bytes held at any moment of any turn are at most 2,402,796,325 (2.23 GiB). `held` is what the server held when turn `i`
+/// The bytes held at any moment of any turn are at most 2,403,140,389 (2.23 GiB). `held` is what the server held when turn `i`
 /// began: `mem_bounded` of the measurements then (`before`), which `Server` ensures after boot and after every turn. `since` is what the
 /// turn had asked of the allocator by that moment: `Budget::asked` only rises, so it is at most the turn's whole. What the
 /// turn gives back is not taken off, so the bytes held are at most the sum. Boot, and what `Io`'s implementation allocates, are outside.
@@ -285,7 +285,7 @@ pub proof fn theorem_peak_shipped(h: Seq<Ev>, r: Res, before: Res, i: int, since
         since <= r.asked[i],
     ensures
         before.mem + since <= MEM_TOTAL() + TURN_MEM(),
-        MEM_TOTAL() + TURN_MEM() == 2_402_796_325,
+        MEM_TOTAL() + TURN_MEM() == 2_403_140_389,
 {
     reveal(peak_ok);
     lemma_turn_mem(0, 0);

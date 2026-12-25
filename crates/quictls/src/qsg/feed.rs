@@ -446,6 +446,7 @@ pub open spec fn feed_read_post(v0: SpecQuicServer, w: SpecQuicServer, l: Level,
     &&& data.len() <= max
     &&& data == v_crypto_read_bytes(v0.h3s.conn, level_kind(l), data.len())
     &&& w.h3s.conn.v_phase_spec() == v0.h3s.conn.v_phase_spec()
+    &&& quic::conn::conn_close_kept(v0.h3s.conn, w.h3s.conn)
     &&& w.h3s.conn.v_read_same(v0.h3s.conn)
     &&& w.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
     &&& v_fed_kept(w.h3s.conn, v0.h3s.conn)
@@ -1174,6 +1175,7 @@ proof fn lemma_failed_step(v0: SpecQuicServer, vf: SpecQuicServer, v: SpecQuicSe
         v.h3s.conn.v_live(PacketKind::OneRtt) == v0.h3s.conn.v_live(PacketKind::OneRtt),
         v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
         !(v.h3s.conn.v_phase_spec() is Open),
+        !(v0.h3s.conn.v_phase_spec() is Open) ==> v.h3s.conn.v_close_spec() == v0.h3s.conn.v_close_spec(),
     ensures
         kp_step(v0, v),
 {

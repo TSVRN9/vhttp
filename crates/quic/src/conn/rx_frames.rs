@@ -414,6 +414,8 @@ impl Connection {
         self.peer_cids.lemma_wf();
         super::hist::lemma_hist_cids(o.paths, o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(),
             self.peer_cids.received_cids(), o.closed_spec(), o.hs_path, o.ids@.client_scid);
+        super::hist::lemma_went_step(o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(),
+            self.peer_cids.received_cids(), o.out_log@);
         Connection::lemma_epoch_kept(o, *self);
         reveal(parts::wf_ev);
         assert(o.wf_ev());

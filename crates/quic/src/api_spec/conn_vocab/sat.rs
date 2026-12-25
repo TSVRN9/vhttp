@@ -122,7 +122,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.cids.local_cids.sent_spec().len() == 0
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
-    &&& z.cids.peer_cids.entries()[0].2 is None
+    &&& z.cids.peer_cids.entries()[0].2 is None && !z.cids.peer_cids.entries()[0].4
     &&& z.cids.peer_cids.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (z.hs.ids@.client_scid, None))
     &&& z.spaces.sent_i.next_pn_spec() == 0
     &&& z.spaces.sent_h.next_pn_spec() == 0
@@ -703,7 +703,7 @@ proof fn lemma_sat_app(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
     assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
         let e = z.cids.peer_cids.entries();
-        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).3 || !crate::cid::tok_is(e[i].2, t@) by {
+        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).4 || !crate::cid::tok_is(e[i].2, t@) by {
             assert(i == 0);
         }
     }
@@ -774,6 +774,7 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         conn_sat(z, zc, tp, tp_peer),
 {
     assert(conn_inv(z) && conn_inv(zc)) by {
+        reveal(crate::rfc_resets::used_sent);
         crate::conn::lemma_cids_inv_polled(zc);
         crate::conn::lemma_cids_inv_polled(z);
         lemma_sat_quiet(z);
@@ -885,7 +886,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& crate::rfc_conn::levels_fresh(crate::conn::rxq_of(z))
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
-    &&& z.cids.peer_cids.entries()[0].2 is None
+    &&& z.cids.peer_cids.entries()[0].2 is None && !z.cids.peer_cids.entries()[0].4
     &&& z.out_log.len() == 0
     &&& z.tls_out == crate::api_spec::crypto_log::SpecTlsOut::none(z.tls_out.key)
     &&& z.rx_log.len() == 0
@@ -1366,10 +1367,12 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         // A Closed witness still has a space or its streams (RFC 9000 §10.2, `conn_left_ok`).
         z.lc.lc.phase_spec() is Closed ==> z.live.live_i || z.streams.streams is Some,
         crate::rfc_conn::conn_tied(z),
+        z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4,
         sat_unsent(z.lc.lc),
     ensures
         conn_inv(z),
 {
+    reveal(crate::rfc_resets::used_sent);
     lemma_sat_quiet(z);
     super::unfold::lemma_unfold_v_closes(z);
     lemma_sat_trs(z);
@@ -1539,6 +1542,10 @@ proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
         super::unfold::lemma_unfold_v_recv(n, k);
         assert(d.packets[0].frames[0] is Ping);
         crate::conn::lemma_told_same(o.v_recv(k), k, d.packets);
+    }
+    assert(crate::api_spec::acks::frames_retire(sent_frames(d.packets), o.cids.peer_cids)) by {
+        reveal(crate::api_spec::acks::frames_retire);
+        reveal_with_fuel(sent_frames, 2);
     }
     crate::rfc_conn::lemma_sent_tied(o, n, d);
 }
@@ -1926,7 +1933,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& crate::conn::n9_polled(z)
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
-    &&& z.cids.peer_cids.entries()[0].2 is None
+    &&& z.cids.peer_cids.entries()[0].2 is None && !z.cids.peer_cids.entries()[0].4
     &&& z.streams.streams matches Some(s) && s.wf()
     &&& z.streams.dead is None
     &&& z.polled.len() == 0
@@ -2182,7 +2189,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
     assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
         let e = z.cids.peer_cids.entries();
-        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).3 || !crate::cid::tok_is(e[i].2, t@) by {
+        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).4 || !crate::cid::tok_is(e[i].2, t@) by {
             assert(i == 0);
         }
     }
@@ -2243,7 +2250,7 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
     assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
         let e = z.cids.peer_cids.entries();
-        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).3 || !crate::cid::tok_is(e[i].2, t@) by {
+        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).4 || !crate::cid::tok_is(e[i].2, t@) by {
             assert(i == 0);
         }
     }
@@ -2398,6 +2405,7 @@ proof fn lemma_sat_send_ping(o: SpecConn, n: SpecConn)
         o.live == (SpecLive { live_i: true, live_h: true, complete: false }),
         o.spaces.sent_i.next_pn == 0,
         o.spaces.sent_h.next_pn == 0,
+        o.spaces.sent_1.next_pn == 0,
     ensures
         ({
             let d = sat_ping();
@@ -2418,6 +2426,11 @@ proof fn lemma_sat_send_ping(o: SpecConn, n: SpecConn)
         }),
 {
     lemma_sat_ping();
+    assert forall|k: PacketKind| !(#[trigger] o.v_no_pn(k)) by {
+        super::unfold::lemma_unfold_v_no_pn(o, k);
+        super::unfold::lemma_unfold_v_sent(o, k);
+        vstd::arithmetic::power2::lemma_pow2_pos(32);
+    }
 }
 
 /// `conn_step_poll_transmit` from its parts, over the two views alone (split for the rlimit).
@@ -2455,7 +2468,10 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
         o.live == (SpecLive { live_i: true, live_h: true, complete: false }),
         o.spaces.sent_i.next_pn == 0,
         o.spaces.sent_h.next_pn == 0,
+        o.spaces.sent_1.next_pn == 0,
         sat_ctx(o.crypto.ctx_h),
+        o.cids.peer_cids.entries().len() == 1,
+        o.cids.peer_cids.entries()[0].2 is None,
     ensures
         conn_step_poll_transmit(o, n, 0, Some(sat_ping())),
 {

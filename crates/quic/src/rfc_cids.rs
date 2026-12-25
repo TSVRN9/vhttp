@@ -359,16 +359,18 @@ pub proof fn lemma_peer_other(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: Pee
 //# RETIRE_CONNECTION_ID frame that retires the newly received connection
 //# ID, unless it has already done so for that sequence number.
 /// Each connection ID the client told us to retire, by the largest Retire Prior To received, has had its RETIRE_CONNECTION_ID in a datagram
-/// sent (`s` are the frames of those) or is owed one, which goes as soon as a 1-RTT packet has room (`cids_clear`).
+/// sent (`s` are the frames of those) or is owed one, which goes as soon as a 1-RTT packet has room (`cids_clear`). And no other has.
 #[verifier::opaque]
 pub open spec fn rets_tied(s: Seq<SpecFrame>, q: PeerCids) -> bool {
-    forall|x: u64| x < q.largest_rpt_spec() ==> #[trigger] retire_due(q.retire_pending_spec(), s, x)
+    &&& forall|x: u64| x < q.largest_rpt_spec() ==> #[trigger] retire_due(q.retire_pending_spec(), s, x)
+    &&& forall|i: int| 0 <= i < s.len() ==> ((#[trigger] s[i]) matches SpecFrame::RetireConnectionId(x) ==> x < q.largest_rpt_spec())
 }
 
 /// No NEW_CONNECTION_ID received, none owed.
 pub proof fn lemma_rets_new(s: Seq<SpecFrame>, q: PeerCids)
     requires
         q.largest_rpt_spec() == 0,
+        s.len() == 0,
     ensures
         rets_tied(s, q),
 {
@@ -435,10 +437,23 @@ pub proof fn lemma_rets_sent(s: Seq<SpecFrame>, q: PeerCids, f: Seq<SpecFrame>, 
         rets_tied(s, q),
         q2.largest_rpt_spec() == q.largest_rpt_spec(),
         rets_out(q.retire_pending_spec(), Seq::empty(), q2.retire_pending_spec(), f),
+        q.wf(),
+        none_evicted(q),
+        crate::api_spec::acks::frames_retire(f, q),
     ensures
         rets_tied(s + f, q2),
 {
     reveal(rets_tied);
+    reveal(crate::api_spec::acks::frames_retire);
+    q.lemma_wf();
+    assert forall|i: int| 0 <= i < (s + f).len() implies ((#[trigger] (s + f)[i]) matches SpecFrame::RetireConnectionId(x) ==> x
+        < q2.largest_rpt_spec()) by {
+        if i < s.len() {
+            assert((s + f)[i] == s[i]);
+        } else {
+            assert((s + f)[i] == f[i - s.len()]);
+        }
+    }
     reveal(rets_out);
     let (p, p2) = (q.retire_pending_spec(), q2.retire_pending_spec());
     assert forall|x: u64| x < q2.largest_rpt_spec() implies #[trigger] retire_due(p2, s + f, x) by {

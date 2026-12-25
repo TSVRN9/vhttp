@@ -22,6 +22,7 @@ pub mod debt;
 pub mod drops;
 pub mod ends;
 pub mod exact;
+pub mod first;
 pub mod fixed;
 pub mod frames;
 pub mod get;
@@ -41,6 +42,7 @@ pub mod id_nums;
 pub mod numbers;
 pub mod room;
 pub mod sealed;
+pub mod spent;
 pub mod shut;
 pub mod outgoing;
 pub mod paths;
@@ -48,6 +50,8 @@ pub mod peak;
 pub mod random;
 #[cfg(verus_keep_ghost)]
 pub mod rested;
+#[cfg(verus_keep_ghost)]
+pub mod client_reset;
 pub mod reads;
 pub mod owed;
 pub mod sourced;

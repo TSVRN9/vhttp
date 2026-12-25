@@ -38,7 +38,7 @@ pub type Shipped<'a> = QuicServerG<'a, Connection, TlsServer<'a>, H3Conn, H3Serv
 pub type ShippedUnits<'a> = super::ShellUnits<'a, Shipped<'a>>;
 
 /// N7: the paths over each relation the shell drives. `accept` holds its path only; `receive` adds at most its path and
-/// loses none, and what it keeps for 1-RTT (D13) came on a path held; `transmit` sends on a held path; every other keeps
+/// loses none, and what is kept for 1-RTT (D13) still came on a path held; `transmit` sends on a held path; every other keeps
 /// them (`qs_paths_same`), the backlog's step when what is kept came on a path held.
 pub proof fn lemma_qsg_paths(old: SpecQuicServer, new: SpecQuicServer, path: PathId)
     ensures
@@ -53,7 +53,7 @@ pub proof fn lemma_qsg_paths(old: SpecQuicServer, new: SpecQuicServer, path: Pat
             r,
             new,
             ev,
-        )) ==> conn_paths_within(old.v_conn_spec(), new.v_conn_spec(), path) && stash_on_path(new),
+        )) ==> conn_paths_within(old.v_conn_spec(), new.v_conn_spec(), path) && (stash_on_path(old) ==> stash_on_path(new)),
         (exists|now: u64, out: Seq<u8>| #[trigger] transmit_step(old, now, new, Some(path), out)) ==> qs_paths(
             old,
         ).contains(path) && qs_paths_same(old, new),

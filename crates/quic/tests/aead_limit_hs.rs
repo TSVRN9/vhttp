@@ -42,3 +42,15 @@ fn nothing_goes_at_the_limit() {
     assert!(c.poll_transmit_b(0, Tracked::assume_new()).is_none());
     assert_eq!(c.phase(), Phase::Closed);
 }
+
+/// RFC 9000 §12.3: no CONNECTION_CLOSE frame either (docs/rca/2026-12-25-close-from-a-spent-connection.md).
+#[test]
+fn a_closing_connection_at_the_limit_is_silent() {
+    for kind in [PacketKind::Initial, PacketKind::Handshake] {
+        let mut c = at(kind, AEAD_CONF_LIMIT);
+        c.close(0, false, &[], 0);
+        assert_eq!(c.phase(), Phase::Closing);
+        assert!(c.poll_transmit_b(0, Tracked::assume_new()).is_none());
+        assert_eq!(c.phase(), Phase::Closed, "{kind:?}");
+    }
+}

@@ -1041,7 +1041,7 @@ proof fn lemma_part_told(v0: SpecServer, v2: SpecServer, v3: SpecServer, v4: Spe
         told_kept(v3, v4),
         v0.stop,
         match t {
-            Some(c) => sent_ok(v3, c, now, v4),
+            Some(c) => sent_polled(v3, c, now, v4),
             None => v4 == v3,
         },
         units_inv(v4),
@@ -1086,7 +1086,7 @@ proof fn lemma_part_runs(
         v.1.slots == v.0.slots,
         others_kept(v.1, t, v.2),
         match t {
-            Some(c) => sent_ok(v.2, c, now, v.3) && units4.len() > 0 && spent_at(run4, units4, units4.len() - 1, c),
+            Some(c) => sent_polled(v.2, c, now, v.3) && units4.len() > 1 && swept_at(run4, units4, units4.len() - 2, c),
             None => v.3 == v.2,
         },
     ensures
@@ -1190,7 +1190,7 @@ proof fn lemma_part_flushed(
         ran(run3, units3, run4, units4, None),
         others_kept(v.0, t, v.1),
         match t {
-            Some(c) => sent_ok(v.1, c, now, v.2) && units4.len() > 0 && spent_at(run4, units4, units4.len() - 1, c),
+            Some(c) => sent_polled(v.1, c, now, v.2) && units4.len() > 1 && swept_at(run4, units4, units4.len() - 2, c),
             None => v.2 == v.1,
         },
     ensures
@@ -1516,7 +1516,7 @@ proof fn lemma_part_kept(v0: SpecServer, v3: SpecServer, v4: SpecServer, now: u6
         told_kept(v0, v3),
         told_kept(v3, v4),
         match touched {
-            Some(c) => sent_ok(v3, c, now, v4),
+            Some(c) => sent_polled(v3, c, now, v4),
             None => v4 == v3,
         },
         units_inv(v4),
@@ -1525,6 +1525,9 @@ proof fn lemma_part_kept(v0: SpecServer, v3: SpecServer, v4: SpecServer, now: u6
         told_kept(v0, v4),
         ended_ok(v0, v4),
 {
+    if let Some(c) = touched {
+        lemma_sent_polled(v3, c, now, v4);
+    }
     assert(none_new(v3, v4));
     lemma_told_trans(v0, v3, v4);
     reveal(told_kept);
@@ -2537,12 +2540,12 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
             final(u).view().hist.subrange(old(u).view().hist.len() as int, final(u).view().hist.len() as int),
         ),
         touched matches Some(c) ==> sent_later(old(u).view(), c, now, final(u).view()),
-        touched matches Some(c) ==> r.1@.len() > 0 && spent_at(r.0@, r.1@, r.1@.len() - 1, c),
+        touched matches Some(c) ==> r.1@.len() > 1 && swept_at(r.0@, r.1@, r.1@.len() - 2, c),
         sent_quiet(old(u).view(), touched, now, final(u).view()),
         told_kept(old(u).view(), final(u).view()),
         ring_grew(old(u).view().backlog, final(u).view().backlog),
         match touched {
-            Some(c) => sent_ok(old(u).view(), c, now, final(u).view()),
+            Some(c) => sent_polled(old(u).view(), c, now, final(u).view()),
             None => final(u).view() == old(u).view(),
         },
         old(b).n() - final(b).n() <= x_transmit(r.2@, old(u).view().size),
@@ -2556,12 +2559,17 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
     }
     match touched {
         Some(slot) => {
-            u.transmit(slot, now, io, Tracked(b));
+            let Ghost(m) = u.transmit(slot, now, io, Tracked(b));
             let ghost v4 = u.view();
             let ghost mut r4 = Seq::<SpecServer>::empty();
             let ghost mut u4 = Seq::<Unit>::empty();
             proof {
-                let (a, c) = lemma_unit_preserves_transmit(v3, run@, units@, slot, now, v4);
+                assert(run@.len() > 0) by {
+                    reveal(explained);
+                }
+                let (a, c) = lemma_unit_preserves_transmit(v3, run@, units@, slot, now, m, v4);
+                reveal(sent_polled);
+                assert(sent_polled(v3, slot, now, v4));
                 lemma_tally_sent(old(io).seen(), io.seen(), v3.hist, v4.hist);
                 r4 = a;
                 u4 = c;
@@ -2610,7 +2618,7 @@ pub open spec fn work_cost(again: bool, n: nat, din: nat, out: nat) -> nat {
 pub open spec fn sent_quiet(old: SpecServer, touched: Option<ConnId>, now: u64, new: SpecServer) -> bool {
     &&& new.hist.len() <= old.hist.len() + MAX_POLL_DGRAMS
     &&& new.size <= old.size + size_step()
-    &&& new.route == old.route
+    &&& cids_fewer(old.route, new.route)
     &&& touched matches Some(c) ==> (now < u64::MAX && ready(old.slots[c].q, now) ==> ready(new.slots[c].q, now))
 }
 
@@ -2778,7 +2786,7 @@ fn first_sent<'a, U: Units<'a>, I: Io>(
         final(u).view().cfg == old(u).view().cfg,
         final(u).view().last_now == now,
         final(u).view().size <= v2.size + 2 * size_step(),
-        final(u).view().route == old(u).view().route,
+        cids_fewer(old(u).view().route, final(u).view().route),
         timer_half(v2, final(u).view()),
         half_left(v2, final(u).view()),
         r.2@ == sent_since(v2, final(u).view()),
@@ -2805,6 +2813,9 @@ fn first_sent<'a, U: Units<'a>, I: Io>(
     let (Ghost(run4), Ghost(units4), Ghost(out)) = transmit_touched(u, t, now, io, run3, units3, Tracked(b));
     let ghost v4 = u.view();
     proof {
+        if let Some(c) = t {
+            lemma_sent_polled(v3, c, now, v4);
+        }
         assert(grown(v3.hist, v4.hist) <= MAX_POLL_DGRAMS) by {
             reveal(sent_quiet);
         }
@@ -2916,33 +2927,6 @@ fn first_half<'a, U: Units<'a>, I: Io>(
     (t, clash, Ghost(run4), Ghost(units4), Ghost(out))
 }
 
-proof fn lemma_frame_trans(a: SpecServer, b: SpecServer, c: SpecServer, slot: Option<ConnId>)
-    requires
-        units_frame(a, b, slot),
-        units_frame(b, c, slot),
-    ensures
-        units_frame(a, c, slot),
-{
-    assert forall|x: ConnId| slot != Some(x) implies (#[trigger] c.slots.contains_key(x) <==> a.slots.contains_key(x)) by {
-        assert(b.slots.contains_key(x) <==> a.slots.contains_key(x));
-    }
-    assert forall|x: ConnId| slot != Some(x) && #[trigger] a.slots.contains_key(x) implies c.slots[x] == a.slots[x] by {
-        assert(b.slots.contains_key(x) <==> a.slots.contains_key(x));
-    }
-    assert forall|x: ConnId| slot != Some(x) implies (#[trigger] c.timers.contains_key(x) <==> a.timers.contains_key(x)) by {
-        assert(b.timers.contains_key(x) <==> a.timers.contains_key(x));
-    }
-    assert forall|x: ConnId| slot != Some(x) && #[trigger] a.timers.contains_key(x) implies c.timers[x] == a.timers[x] by {
-        assert(b.timers.contains_key(x) <==> a.timers.contains_key(x));
-    }
-    if c.backlog != a.backlog {
-        reveal(backlog_kept);
-        assert forall|x: ConnId| slot != Some(x) implies (#[trigger] c.backlog.contains(x) <==> a.backlog.contains(x)) by {
-            assert(b.backlog.contains(x) <==> a.backlog.contains(x));
-        }
-    }
-}
-
 /// The first half of a turn with no timer due: nothing.
 #[verifier::spinoff_prover]
 proof fn lemma_first_idle(v: SpecServer, now: u64, run: Seq<SpecServer>, units: Seq<Unit>)
@@ -2989,8 +2973,8 @@ proof fn lemma_first_kept(
         slots_sound(v.2),
         ring_kept(v.0.backlog, v.1.backlog) && ring_grew(v.1.backlog, v.2.backlog),
         match t {
-            Some(c) => units_frame(v.0, v.1, t) && v.1.slots.contains_key(c) && sent_ok(v.1, c, now, v.2) && units4.len() > 0
-                && spent_at(run4, units4, units4.len() - 1, c),
+            Some(c) => units_frame(v.0, v.1, t) && v.1.slots.contains_key(c) && sent_polled(v.1, c, now, v.2) && units4.len() > 1
+                && swept_at(run4, units4, units4.len() - 2, c),
             None => v.1 == v.0 && v.2 == v.1,
         },
     ensures
@@ -3000,6 +2984,9 @@ proof fn lemma_first_kept(
         ring_kept(v.0.backlog, v.2.backlog),
         flushed(run, units, run.len() - 1) ==> flushed(run4, units4, run4.len() - 1),
 {
+    if let Some(c) = t {
+        lemma_sent_polled(v.1, c, now, v.2);
+    }
     assert(none_new(v.1, v.2));
     lemma_told_trans(v.0, v.1, v.2);
     lemma_half_left_on(v.0, v.1, v.2, t, now);
@@ -3034,12 +3021,12 @@ proof fn lemma_first_end(v2: SpecServer, now: u64, r: UnitOut, v3: SpecServer, v
         sent_quiet(v3, r.0, now, v4),
         out == sent_bytes(v4.hist.subrange(v3.hist.len() as int, v4.hist.len() as int)),
         match r.0 {
-            Some(c) => sent_ok(v3, c, now, v4) && sent_later(v3, c, now, v4),
+            Some(c) => sent_polled(v3, c, now, v4) && sent_later(v3, c, now, v4),
             None => v4 == v3,
         },
     ensures
         v4.size <= v3.size + size_step(),
-        v4.route == v3.route,
+        cids_fewer(v3.route, v4.route),
         timer_half(v2, v4),
         out == sent_since(v2, v4),
         out <= out_max(),
@@ -3049,8 +3036,9 @@ proof fn lemma_first_end(v2: SpecServer, now: u64, r: UnitOut, v3: SpecServer, v
     reveal(sent_quiet);
     match r.0 {
         Some(c) => {
-            lemma_sent_ok_max(v3, c, now, v4);
-            lemma_frame_trans(v2, v3, v4, Some(c));
+            let m = lemma_sent_polled(v3, c, now, v4);
+            lemma_sent_ok_max(v3, c, now, m);
+            lemma_frame_join(v2, v3, v4, Some(c));
         },
         None => {
             assert(units_frame(v2, v4, None));
@@ -3306,7 +3294,7 @@ proof fn lemma_work_quiet(
         !again ==> vm == v3 && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
         again && now < u64::MAX ==> ready(vm.slots[touched->Some_0].q, now),
         match touched {
-            Some(c) => sent_ok(vm, c, now, v4) && sent_later(vm, c, now, v4),
+            Some(c) => sent_polled(vm, c, now, v4) && sent_later(vm, c, now, v4),
             None => v4 == vm,
         },
         sent_quiet(vm, touched, now, v4),
@@ -3315,6 +3303,9 @@ proof fn lemma_work_quiet(
 {
     reveal(timer_kept);
     reveal(sent_quiet);
+    if let Some(c) = touched {
+        lemma_sent_polled(vm, c, now, v4);
+    }
     if now < u64::MAX {
         if let Some(c) = served {
             if timer_quiet(vt, c, now) && touched is Some && touched != served {
@@ -3342,7 +3333,7 @@ proof fn lemma_rest_quiet(
         !again ==> vm == v3 && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
         again && now < u64::MAX ==> ready(vm.slots[touched->Some_0].q, now),
         match touched {
-            Some(c) => sent_ok(vm, c, now, v4) && sent_later(vm, c, now, v4),
+            Some(c) => sent_polled(vm, c, now, v4) && sent_later(vm, c, now, v4),
             None => v4 == vm,
         },
         sent_quiet(vm, touched, now, v4),
@@ -3354,6 +3345,9 @@ proof fn lemma_rest_quiet(
     lemma_work_quiet(vt, v3, vm, v4, now, touched, served, again);
     reveal(timer_kept);
     reveal(sent_quiet);
+    if let Some(c) = touched {
+        lemma_sent_polled(vm, c, now, v4);
+    }
     lemma_others_sent(vt, v3, vm, v4, touched, now);
 }
 
@@ -3405,7 +3399,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
         work_tied(vt, final(u).view(), now, q0, tn, timer_due(v2, now)),
         others_kept(vt, touched, final(u).view()),
         none_new(old(u).view(), final(u).view()),
-        touched matches Some(c) ==> r.1@.len() > 0 && spent_at(r.0@, r.1@, r.1@.len() - 1, c),
+        touched matches Some(c) ==> r.1@.len() > 1 && swept_at(r.0@, r.1@, r.1@.len() - 2, c),
         now < u64::MAX ==> (served matches Some(c) ==> (timer_quiet(vt, c, now) ==> !slot_due(final(u).view(), c, now))),
         x_datagram(din, vt.size) + (old(b).n() - final(b).n()) <= work_cost(
             timer_due(v2, now),
@@ -3442,6 +3436,9 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
     let ghost v4 = u.view();
     proof {
         u.lemma_wf();
+        if let Some(c) = touched {
+            lemma_sent_polled(vm, c, now, v4);
+        }
         assert(none_new(vm, v4) && none_new(v3, v4));
         lemma_steps_kept(v3, vm, v4, run@, units@, runm, unitsm, run4, units4);
         assert(left_kept(v3, v4)) by {
