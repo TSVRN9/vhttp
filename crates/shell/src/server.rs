@@ -285,6 +285,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     assert(seq![Unit::Observe { e }].push(Unit::Observe { e: e2 }) =~= units0);
                     lemma_explained_server_ok(s2, run0, units0);
                     led0 = lemma_story_boot(s2, run0, units0);
+                    lemma_flushed_new(run0, units0, 2);
                     lemma_story_told(s2, run0, units0, led0);
                     assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
                     lemma_cost_boot(s2.hist, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty() });
@@ -295,7 +296,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     lemma_slot_new(s2, false);
                     lemma_placed_new(s2, false);
                     lemma_rested(s2);
-                    lemma_flushed_new(run0, units0, 2);
                     lemma_woven_new(s2, false, run0, units0);
                     lemma_key_boot(s2.hist, s2.cfg);
                     lemma_tally_boot(Ev::Start { cfg: s0.cfg }, e, pool0);

@@ -1081,7 +1081,7 @@ pub open spec fn under_used(v: SpecRecovery, q: PathId) -> bool {
 
 /// Path `q`'s mark is right, both ways.
 pub open spec fn rec_limited(v: SpecRecovery, q: PathId) -> bool {
-    v.cc[q].app_limited == under_used(v, q)
+    v.cc.contains_key(q) && v.cc[q].app_limited == under_used(v, q)
 }
 
 /// D8: path `q`'s application-limited flag.

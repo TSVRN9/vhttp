@@ -135,10 +135,11 @@ pub open spec fn conn_ld_closed(old: SpecConn, new: SpecConn) -> bool {
     }
 }
 
-/// A poll's steps of loss recovery are a sender's: numbers, packets sent, room made for a probe, the window's use known.
-pub open spec fn conn_ld_sent(old: SpecConn, new: SpecConn) -> bool {
+/// A poll's steps of loss recovery are a sender's: numbers, packets sent, room made for a probe; and last, if it sent nothing (`none`), the
+/// window's use known.
+pub open spec fn conn_ld_sent(old: SpecConn, new: SpecConn, none: bool) -> bool {
     &&& (new.rs is Some) == (old.rs is Some)
-    &&& crate::api_spec::ld_run::ld_sent(old.ld, new.ld, old.v_peer_mad_spec())
+    &&& crate::api_spec::ld_run::ld_polled(old.ld, new.ld, old.v_peer_mad_spec(), none)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2
@@ -150,6 +151,8 @@ pub open spec fn conn_ld_timed(old: SpecConn, new: SpecConn) -> bool {
     &&& ld_by(old.ld, new.ld, LdCause::Timer { e: new.v_ld_env(), t: new.v_now_spec() })
     &&& new.v_phase_spec() is Open ==> new.ld.now_state().v.rtt.contains_key(new.v_ld_env().active)
     &&& new.v_phase_spec() is Open ==> let_out(new, new.v_ld_env())
+    // RFC 9002 §7.7: a timer that did anything gave a new burst.
+    &&& new.ld == old.ld || new.ld.now_state().v.burst_sent == 0
 }
 
 /// If §8.1's limit lets a probe of some space out by `e`, the active path has room by its history.

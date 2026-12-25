@@ -136,6 +136,73 @@ proof fn lemma_act_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
     }
 }
 
+/// ... and lets the window grow only for a packet that found it used: `act_ok` counts no more of a burst.
+pub proof fn lemma_life_used(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        grows_met(h, cfg, l),
+{
+    reveal(grows_met);
+    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Counted { k, pn, grow } ==> grow ==> is_acked(
+        l.acts.take(i), k, pn) && window_met(h, cfg, l, l.acts.take(i), k, pn)) by {
+        assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
+        if let Act::Counted { k, pn, grow } = l.acts[i] {
+            if grow {
+                lemma_used_met(h, cfg, l, l.acts.take(i), k, pn);
+            }
+        }
+    }
+}
+
+proof fn lemma_burst_most(h: Seq<Ev>, a: Seq<Act>)
+    ensures
+        burst(h, a, false) <= burst_most(h, a),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_burst_most(h, a.drop_last());
+    }
+}
+
+proof fn lemma_used_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        window_used(h, cfg, l, a, k, pn),
+    ensures
+        window_met(h, cfg, l, a, k, pn),
+{
+    let x = find_pkt(pkts(h, a), k, pn)->0;
+    let n = choose|n: int| 0 <= n <= a.len() && find_pkt(pkts(h, a.take(n)), k, pn) is Some
+        && (#[trigger] flight_bytes(h, cfg, l, a.take(n), x.to) + quic::datagram::MAX_DATAGRAM > cc(h, a.take(n), x.to).cwnd
+        || burst(h, a.take(n), false) + quic::datagram::MAX_DATAGRAM > quic::api::recovery::BURST);
+    lemma_burst_most(h, a.take(n));
+    assert(window_full(h, cfg, l, a.take(n), x.to));
+}
+
+/// A window that grows for a packet, though at every moment since it left the window and the burst limit had room for a full datagram, is
+/// refused.
+pub proof fn lemma_unused_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, k: PacketKind, pn: u64, x: Addr)
+    requires
+        0 <= j < ls.len(),
+        0 <= m < ls[j].acts.len(),
+        one_address(h, ls[j], x),
+        ls[j].acts[m] == (Act::Counted { k, pn, grow: true }),
+        forall|n: int| 0 <= n <= m && find_pkt(pkts(h, ls[j].acts.take(n)), k, pn) is Some ==> forall|to: Addr| !#[trigger] window_full(
+            h, cfg, ls[j], ls[j].acts.take(n), to),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    let a = ls[j].acts.take(m);
+    assert(!window_met(h, cfg, ls[j], a, k, pn)) by {
+        assert forall|n: int| 0 <= n <= a.len() implies #[trigger] a.take(n) == ls[j].acts.take(n) by {
+            assert(a.take(n) =~= ls[j].acts.take(n));
+        }
+    }
+    assert(!grows_met(h, cfg, ls[j])) by {
+        reveal(grows_met);
+    }
+}
+
 /// A packet acknowledged that the last packet opened does not acknowledge is refused, whoever named it before.
 pub proof fn lemma_acked_unfated_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, k: PacketKind, pn: u64, x: Addr)
     requires

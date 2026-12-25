@@ -268,3 +268,11 @@ above 15% (dev, seed 0).
 **An induction over the run: the step in a lemma over two views, not over the run.** `shell::sourced::lemma_sourced_upto` passed on seeds 0, 1 and 4 (under 20% in dev) and ran out on seed 2 in the whole crate, with the step's two
 `forall`s in the induction's own body. The induction, the step at index `i` with `hide(server_ok_run)`, and the step over `old`, `new` in three lemmas: none above 11% on seeds 2 and 3 (dev). Try the seeds of a new module this way before
 the long run.
+
+**Why many `hide`s make a lemma dearer, not cheaper.** One `hide` in a body turns the crate's fuel axiom into a `forall` over every fuel id with a case for each hidden name. `shell::home_used::lemma_unit_ran` with six
+`hide`s ran out (150%): 135,000 of its 141,000 instantiations were `nondefault_fuel`. With `hide(server_ok_run)` alone, and the relations it hands on made `#[verifier::opaque]`, the four lemmas that ran out are under 34%
+(dev, seed 0). So: one `hide` at most, of a spec that cannot be opaque; for the rest opaque specs and a local `reveal`. To see it, run with `--log smt --log-dir D` (dev.py's list of flags) and
+`z3 smt.qi.profile=true FILE.smt2`, and add up `quantifier_instances` by name; `--profile` lists user quantifiers only, and shows a few hundred here.
+**A nested layer step (`transmit_step`, `qs_tx_kp`, `h3s_step_transmit`): one lemma a layer.** Each unfolds its own relation and hands the inner views on as arguments. `quictls::qsg::went::lemma_went_spent` 150% in one body.
+**A new conjunct in a step relation of quic needs its witness.** `conn_vocab::sat` builds an open connection; `dev.sh` lists it as NOT RECHECKED. Run `scripts/quick.sh quic/api_spec::conn_vocab::sat` at once; for a conjunct of
+`master::recovery_proved` or `accounts_proved`: `shell/critic::{get::whole, alert, hello, goodbye, decided}` and `shell/story`.

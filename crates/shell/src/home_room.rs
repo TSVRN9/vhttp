@@ -394,7 +394,7 @@ proof fn lemma_slot_roomy(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_path_roomy(h, w.owner, o, j, s.hist.len() as int, w.ls[j].acts, s.slots[c].q, s.slots[c].addrs, x, e);
 }
 
-proof fn lemma_has_rs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_has_rs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i <= units.len(),

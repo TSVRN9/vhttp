@@ -102,14 +102,14 @@ pub proof fn lemma_homed_timed(o: LdRun, n: LdRun, e: LdEnv, t: u64, z: PathId)
     lemma_homed_on(o, n, z);
 }
 
-pub proof fn lemma_homed_sent(o: LdRun, n: LdRun, mad: u64, z: PathId)
+pub proof fn lemma_homed_sent(o: LdRun, n: LdRun, mad: u64, z: PathId, none: bool)
     requires
         homed(o, z),
-        ld_sent(o, n, mad),
+        ld_polled(o, n, mad, none),
     ensures
         homed(n, z),
 {
-    reveal(ld_sent);
+    reveal(ld_polled);
     lemma_homed_on(o, n, z);
 }
 
@@ -237,14 +237,14 @@ pub proof fn lemma_calm_timed(o: LdRun, n: LdRun, e: LdEnv, t: u64)
     reveal(ld_by);
 }
 
-pub proof fn lemma_calm_sent(o: LdRun, n: LdRun, mad: u64)
+pub proof fn lemma_calm_sent(o: LdRun, n: LdRun, mad: u64, none: bool)
     requires
-        ld_sent(o, n, mad),
+        ld_polled(o, n, mad, none),
     ensures
         calm(o, n),
 {
     reveal(calm);
-    reveal(ld_sent);
+    reveal(ld_polled);
 }
 
 /// Loss recovery has slot `z`'s estimator and no other, all along, no step started one, and the 1-RTT space was never given up.

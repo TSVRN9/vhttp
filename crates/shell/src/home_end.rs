@@ -900,11 +900,53 @@ proof fn lemma_let_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     lemma_let_of(h, cfg, ls, whole(run, units, ls), led_of(run, units, units.len() as int).0.owner, j, x);
 }
 
+/// ... and its window grew only if it was used.
+#[verifier::spinoff_prover]
+proof fn lemma_grows_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        crate::flushed::polls_end(run, units, 0, units.len() as int),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        same_lives(ls, whole(run, units, ls)),
+        accounts_proved(h, cfg, ls),
+        accounts_proved(h, cfg, whole(run, units, ls)),
+        0 <= j < ls.len(),
+        one_address(h, whole(run, units, ls)[j], x),
+    ensures
+        grows_met(h, cfg, whole(run, units, ls)[j]),
+{
+    let (ms, n) = (whole(run, units, ls), units.len() as int);
+    lemma_stayed_end(h, cfg, run, units, ls, j, x);
+    assert(led_of(run, units, n).0.ls == ls) by {
+        reveal(lives_are);
+    }
+    assert(tps_as(led_of(run, units, n).0, ms));
+    assert(ms[j].acts == whole_of(run, units, n)[j]);
+    crate::home_used::lemma_met_upto(h, cfg, ms, run, units, n, j, x);
+    assert(crate::home_full::all_met(h, cfg, ms[j], ms[j].acts, x)) by {
+        reveal(crate::home_used::view_met);
+    }
+    lemma_rise_of(h, cfg, ms, j);
+    crate::home_full::lemma_grows_met(h, cfg, ms[j], x);
+}
+
+proof fn lemma_rise_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
+    requires
+        accounts_proved(h, cfg, ls),
+        0 <= j < ls.len(),
+    ensures
+        apart_all(pkts(h, ls[j].acts)),
+{
+    crate::home_full::lemma_rise_apart(h, ls[j]);
+}
+
 /// `recovery_proved` of the whole lives of a run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
         server_ok_run(h, cfg, run, units),
+        crate::flushed::polls_end(run, units, 0, units.len() as int),
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
         same_lives(ls, whole(run, units, ls)),
@@ -925,6 +967,9 @@ pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     }
     assert forall|j: int, x: Addr| 0 <= j < ms.len() && #[trigger] one_address(h, ms[j], x) implies probes_let(h, cfg, ms[j]) by {
         lemma_let_end(h, cfg, run, units, ls, j, x);
+    }
+    assert forall|j: int, x: Addr| 0 <= j < ms.len() && #[trigger] one_address(h, ms[j], x) implies grows_met(h, cfg, ms[j]) by {
+        lemma_grows_end(h, cfg, run, units, ls, j, x);
     }
 }
 

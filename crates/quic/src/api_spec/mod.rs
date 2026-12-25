@@ -63,6 +63,8 @@ pub mod ld_above;
 #[cfg(verus_keep_ghost)]
 pub mod ld_late;
 #[cfg(verus_keep_ghost)]
+pub mod ld_marks;
+#[cfg(verus_keep_ghost)]
 pub mod ld_aloft;
 #[cfg(verus_keep_ghost)]
 pub mod ld_cwnd;

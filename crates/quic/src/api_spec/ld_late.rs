@@ -60,20 +60,20 @@ pub proof fn lemma_late_timed(o: LdRun, n: LdRun, e: LdEnv, t: u64)
     }
 }
 
-pub proof fn lemma_late_sent(o: LdRun, n: LdRun, mad: u64, t: u64)
+pub proof fn lemma_late_sent(o: LdRun, n: LdRun, mad: u64, t: u64, none: bool)
     requires
-        ld_sent(o, n, mad),
+        ld_polled(o, n, mad, none),
     ensures
         lost_by(n, o.steps.len() as int, t),
 {
     reveal(lost_by);
-    reveal(ld_sent);
+    reveal(ld_polled);
 }
 
-/// The steps of `n` from the `i`th on declare nothing lost and give nothing up.
+/// The steps of `n` from the `i`th on declare nothing lost, give nothing up and mark no window.
 #[verifier::opaque]
 pub open spec fn lossless(n: LdRun, i: int) -> bool {
-    forall|v: int| i <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Lost) && !(n.steps[v].act is Evicted)
+    forall|v: int| i <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Lost) && !(n.steps[v].act is Evicted) && !(n.steps[v].act is Limited)
 }
 
 pub proof fn lemma_lossless_none(n: LdRun, i: int)
@@ -129,14 +129,14 @@ pub proof fn lemma_unfired_trans(a: LdRun, b: LdRun, c: LdRun)
 }
 
 /// A poll's steps let none expire.
-pub proof fn lemma_unfired_sent(o: LdRun, n: LdRun, mad: u64)
+pub proof fn lemma_unfired_sent(o: LdRun, n: LdRun, mad: u64, none: bool)
     requires
-        ld_sent(o, n, mad),
+        ld_polled(o, n, mad, none),
     ensures
         unfired(n, o.steps.len() as int),
 {
     reveal(unfired);
-    reveal(ld_sent);
+    reveal(ld_polled);
 }
 
 /// The controller's steps of `n` from the `i`th on went by the peer's max_ack_delay `mad` (RFC 9002 §7.6.1).
@@ -172,14 +172,14 @@ pub proof fn lemma_mads_trans(a: LdRun, b: LdRun, c: LdRun, mad: u64)
     }
 }
 
-pub proof fn lemma_mads_sent(o: LdRun, n: LdRun, mad: u64)
+pub proof fn lemma_mads_sent(o: LdRun, n: LdRun, mad: u64, none: bool)
     requires
-        ld_sent(o, n, mad),
+        ld_polled(o, n, mad, none),
     ensures
         mads_by(n, o.steps.len() as int, mad),
 {
     reveal(mads_by);
-    reveal(ld_sent);
+    reveal(ld_polled);
 }
 
 pub proof fn lemma_mads_timed(o: LdRun, n: LdRun, e: LdEnv, t: u64, mad: u64)

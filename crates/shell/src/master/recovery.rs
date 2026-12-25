@@ -670,4 +670,45 @@ pub open spec fn burst(h: Seq<Ev>, a: Seq<Act>, most: bool) -> nat
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+//# Sending multiple packets into the network without any delay between them creates a
+//# packet burst that might cause short-term congestion and losses.
+/// Bytes in flight sent since the last packet was received or a probe timeout expired, a probe's datagrams among them: what the
+/// connection may count of a burst at most.
+pub open spec fn burst_most(h: Seq<Ev>, a: Seq<Act>) -> nat
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        0
+    } else {
+        match a.last() {
+            Act::Opened { .. } | Act::Pto { .. } => 0,
+            Act::Sent { ps, .. } => burst_most(h, a.drop_last()) + ps_flight(ps),
+            _ => burst_most(h, a.drop_last()),
+        }
+    }
+}
+
+/// After `a` the window to `to` left no room for a full datagram, or the burst limit did not.
+pub open spec fn window_full(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
+    ||| flight_bytes(h, cfg, l, a, to) + quic::datagram::MAX_DATAGRAM > cc(h, a, to).cwnd
+    ||| burst_most(h, a) + quic::datagram::MAX_DATAGRAM > BURST
+}
+
+/// `window_used`, by `burst_most` (row mm-burst-used): so it was at some moment since packet `pn` of `k` was sent.
+pub open spec fn window_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
+    find_pkt(pkts(h, a), k, pn) matches Some(x) && exists|n: int| 0 <= n <= a.len() && find_pkt(pkts(h, #[trigger] a.take(n)), k, pn) is Some
+        && window_full(h, cfg, l, a.take(n), x.to)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
+//# When bytes in flight is smaller than the congestion window and sending
+//# is not pacing limited, the congestion window is underutilized.
+/// The window grew for no packet but one that was acknowledged, and that the connection sent before it had used the window (RFC 9002 §7.8).
+#[verifier::opaque]
+pub open spec fn grows_met(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Counted { k, pn, grow } ==> grow ==> is_acked(l.acts.take(i), k, pn)
+        && window_met(h, cfg, l, l.acts.take(i), k, pn))
+}
+
 } // verus!

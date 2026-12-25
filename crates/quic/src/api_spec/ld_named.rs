@@ -166,14 +166,14 @@ pub proof fn lemma_named_timed(o: LdRun, n: LdRun, e: LdEnv, t: u64, ks: Seq<(Pa
 }
 
 /// A poll's.
-pub proof fn lemma_named_sent(o: LdRun, n: LdRun, mad: u64, ks: Seq<(PacketKind, SpecAck)>)
+pub proof fn lemma_named_sent(o: LdRun, n: LdRun, mad: u64, ks: Seq<(PacketKind, SpecAck)>, none: bool)
     requires
         acked_by(o, ks),
-        ld_sent(o, n, mad),
+        ld_polled(o, n, mad, none),
     ensures
         acked_by(n, ks),
 {
-    reveal(ld_sent);
+    reveal(ld_polled);
     lemma_named_quiet(o, n, ks);
 }
 

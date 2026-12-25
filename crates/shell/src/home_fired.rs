@@ -108,6 +108,8 @@ use quic::api_spec::ld_gone::{lemma_calm_count, paired};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_late::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_marks::unmarked;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{ld_by, LdCause};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_sane::*;
@@ -1001,6 +1003,7 @@ pub proof fn lemma_heard_ran(old: SpecServer, u: Unit, new: SpecServer, c: ConnI
     ensures
         heard_on(old.slots[c].q, new.slots[c].q, old.last_now),
         unfired(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int),
+        unmarked(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int),
 {
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     reveal(hears);
@@ -1019,6 +1022,7 @@ pub proof fn lemma_heard_ran(old: SpecServer, u: Unit, new: SpecServer, c: ConnI
     }
     reveal(paired);
     reveal(unfired);
+    reveal(unmarked);
 }
 
 /// Any unit, of a slot that was there and is open.

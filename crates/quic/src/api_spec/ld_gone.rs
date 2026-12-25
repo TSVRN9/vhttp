@@ -222,7 +222,7 @@ pub proof fn lemma_paired_ack(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now
         ld_acked(o, n, k, a, now, tp),
     ensures
         some_newly(n.steps, o.steps.len() as int, n.steps.len() as int) == some_taken(n.steps, o.steps.len() as int, n.steps.len() as int),
-        forall|v: int| o.steps.len() <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Pto) && !(n.steps[v].act is Discard),
+        forall|v: int| o.steps.len() <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Pto) && !(n.steps[v].act is Discard) && !(n.steps[v].act is Limited),
         timed(o.now_state()) ==> timed(n.now_state()),
 {
     let t = clamped(now, o.now_state().clock);
@@ -368,13 +368,13 @@ pub proof fn lemma_paired_cat(s: Seq<LdStep>, i: int, m: int, j: int)
     }
 }
 
-/// What a stretch of heard steps has: no PTO, no end of the 1-RTT space, and a reset of the backoff just when a packet was acknowledged.
+/// What a stretch of heard steps has: no PTO, no end of the 1-RTT space, no mark on the window, and a reset of the backoff just when a packet was acknowledged.
 #[verifier::opaque]
 pub open spec fn paired(o: LdRun, n: LdRun) -> bool {
     let (i, j) = (o.steps.len() as int, n.steps.len() as int);
     &&& n.grew(o)
     &&& some_newly(n.steps, i, j) == some_taken(n.steps, i, j)
-    &&& forall|v: int| i <= v < j ==> !((#[trigger] n.steps[v]).act is Pto) && n.steps[v].act != (LdAct::Discard { k: PacketKind::OneRtt })
+    &&& forall|v: int| i <= v < j ==> !((#[trigger] n.steps[v]).act is Pto) && n.steps[v].act != (LdAct::Discard { k: PacketKind::OneRtt }) && !(n.steps[v].act is Limited)
     &&& ld_ok(n) && timed(o.now_state()) ==> timed(n.now_state())
 }
 
@@ -432,7 +432,7 @@ pub proof fn lemma_paired_trans(a: LdRun, b: LdRun, c: LdRun)
     }
     lemma_paired_cat(c.steps, i, m, j);
     lemma_before(a, b, c);
-    assert forall|v: int| i <= v < j implies !((#[trigger] c.steps[v]).act is Pto) && c.steps[v].act != (LdAct::Discard {
+    assert forall|v: int| i <= v < j implies !((#[trigger] c.steps[v]).act is Pto) && !(c.steps[v].act is Limited) && c.steps[v].act != (LdAct::Discard {
         k: PacketKind::OneRtt,
     }) by {
         if v < m {

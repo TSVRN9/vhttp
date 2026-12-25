@@ -260,6 +260,9 @@ pub proof fn lemma_judged_add(h: Seq<Ev>, a: Seq<Act>, r: LdRun, addrs: Map<Path
         assert(a + ys =~= ys);
         lemma_steps_rec(r, addrs, i, j);
         lemma_none_decided(h, ys);
+        assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(ys, k, pn) implies is_acked(a, k, pn) by {
+            assert(decided(ys, k, pn));
+        }
         lemma_agrees_as(ys, a, r, j);
     }
 }

@@ -54,6 +54,8 @@ use quic::api_spec::ld_path::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_late::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_marks::*;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{clamped, ld_by, LdCause, LdRun};
 use quic::api::ld_timer::LdEnv;
 #[allow(unused_imports)]
@@ -97,6 +99,8 @@ pub open spec fn heard_on(a: SpecQuicServer, b: SpecQuicServer, t: u64) -> bool 
         &&& log_ext(a.log, b.log)
         &&& exists|m: LdRun| #[trigger] calm(a.h3s.conn.ld, m) && log_ran(m, b.h3s.conn.ld, b.log, a.log.len(), clamped(t, a.h3s.conn.now))
             && lossless(m, a.h3s.conn.ld.steps.len() as int) && mads_by(m, a.h3s.conn.ld.steps.len() as int, ack_tp_in(a.log).mad)
+        // RFC 9002 §7.7: a packet processed gives a new burst.
+        &&& b.h3s.conn.rs is Some && got_new(a.log, b.log) ==> renewed(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int)
     }
 }
 
@@ -111,6 +115,8 @@ pub open spec fn timed_by(a: SpecQuicServer, b: SpecQuicServer, e: LdEnv) -> boo
     &&& e.mad == ack_tp_in(b.log).mad
     &&& b.h3s.conn.ld.now_state().v.rtt.contains_key(e.active)
     &&& quic::conn::let_out(a.h3s.conn, e)
+    // RFC 9002 §7.7: a timer that did anything gave a new burst.
+    &&& b.h3s.conn.ld == a.h3s.conn.ld || b.h3s.conn.ld.now_state().v.burst_sent == 0
 }
 
 /// From `a` to `b`, still open, a PTO expired only by the timer.
@@ -125,7 +131,10 @@ pub open spec fn still(a: SpecQuicServer, b: SpecQuicServer) -> bool {
         b.h3s.conn.ld,
         a.h3s.conn.ld.steps.len() as int,
         b.h3s.conn.now,
-    ) && fired_right(a, b) && mads_by(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, ack_tp_in(a.log).mad)
+    ) && fired_right(a, b) && mads_by(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, ack_tp_in(a.log).mad) && marks_last(
+        b.h3s.conn.ld,
+        a.h3s.conn.ld.steps.len() as int,
+    )
 }
 
 /// From `a` to `b`, still open, no PTO expired, and the backoff was reset by ACKs just when they acknowledged a packet in flight.
@@ -226,6 +235,7 @@ proof fn lemma_went_same(a: SpecQuicServer, b: SpecQuicServer, t: u64)
         lemma_late_none(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, b.h3s.conn.now);
         lemma_unfired_none(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int);
         lemma_mads_none(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, ack_tp_in(a.log).mad);
+        lemma_marks_none(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int);
     }
     reveal(fired_right);
     lemma_went_calm(a, b, t);
@@ -446,6 +456,14 @@ pub proof fn lemma_went_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
                     lemma_mads_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec());
                 }
             }
+            assert(old.h3s.conn.ld.steps.len() <= v1.h3s.conn.ld.steps.len()) by {
+                reveal(calm);
+                reveal(LdRun::grew);
+            }
+            if new.h3s.conn.rs is Some && got_new(old.log, new.log) {
+                quic::api_spec::ld_run::lemma_grew_refl(new.h3s.conn.ld);
+                lemma_renewed_on(new.h3s.conn.ld, new.h3s.conn.ld, v1.h3s.conn.ld.steps.len() as int, old.h3s.conn.ld.steps.len() as int);
+            }
             if quic::api_spec::ld_run::ld_ok(new.h3s.conn.ld) {
                 assert(paired(old.h3s.conn.ld, v1.h3s.conn.ld)) by {
                     reveal(quic::conn::conn_ld_pumped);
@@ -555,6 +573,7 @@ pub proof fn lemma_went_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, ne
         assert(new.h3s.conn.now == m.conn.now);
         lemma_late_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec());
         lemma_mads_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec(), ack_tp_in(old.log).mad);
+        lemma_marks_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec());
         assert forall|p: PathId| #[trigger] lone(old, p) implies lone(new, p) by {
             lemma_homed_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec(), path_slot(p));
         }
@@ -577,27 +596,98 @@ pub proof fn lemma_went_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open && calm(old.h3s.conn.ld, new.h3s.conn.ld),
         new.h3s.conn.v_phase_spec() is Open ==> forall|t: u64| #[trigger] lost_by(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, t),
         new.h3s.conn.v_phase_spec() is Open ==> unfired(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int),
+        // RFC 9002 §7.8: only a poll that sent nothing marks the window.
+        new.h3s.conn.v_phase_spec() is Open && p is Some ==> unmarked(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int),
         new.log == old.log,
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
 {
     reveal(fired_right);
     let m = super::acked::lemma_tx_mid(old, now, new, p, out);
+    let none = p is None;
     if new.h3s.conn.v_phase_spec() is Open {
         let mad = m.h3s.conn.v_peer_mad_spec();
-        lemma_calm_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad);
-        lemma_unfired_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad);
+        lemma_calm_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
+        lemma_unfired_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
         assert(mad == ack_tp_in(old.log).mad) by {
             reveal(transmit_step);
             reveal(timer_told);
         }
-        lemma_mads_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad);
+        lemma_mads_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
+        lemma_marks_polled(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
         assert forall|t: u64| #[trigger] lost_by(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, t) by {
-            lemma_late_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, t);
+            lemma_late_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, t, p is None);
         }
         assert forall|p: PathId| #[trigger] lone(old, p) implies lone(new, p) by {
-            lemma_homed_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, path_slot(p));
+            lemma_homed_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, path_slot(p), none);
         }
     }
+}
+
+/// A poll that sent nothing leaves the window's mark right (RFC 9002 §7.8), on the one path there is.
+pub proof fn lemma_went_spent(old: SpecQuicServer, now: u64, new: SpecQuicServer)
+    requires
+        transmit_step(old, now, new, None, Seq::empty()),
+        new.h3s.conn.v_phase_spec() is Open,
+        lone(old, 0),
+        quic::api_spec::ld_run::ld_ok(new.h3s.conn.ld),
+    ensures
+        quic::api::recovery::rec_limited(new.h3s.conn.ld.now_state().v, 0),
+{
+    lemma_went_transmit(old, now, new, None, Seq::empty());
+    assert(lone(new, 0));
+    lemma_spent_qs(old, now, new);
+    let r = new.h3s.conn.ld;
+    assert(path_slot(0) == 0);
+    quic::api_spec::ld_path::lemma_homed(r, 0, r.steps.len() as int);
+}
+
+proof fn lemma_spent_qs(old: SpecQuicServer, now: u64, new: SpecQuicServer)
+    requires
+        transmit_step(old, now, new, None, Seq::empty()),
+        new.h3s.conn.v_phase_spec() is Open,
+    ensures
+        exists|q: PathId| quic::api::recovery::rec_limited(new.h3s.conn.ld.now_state().v, q),
+{
+    hide(h3s_step_transmit);
+    let m = lemma_spent_tls(old, now, new);
+    lemma_spent_h3s(m.h3s, new.h3s, now);
+}
+
+proof fn lemma_spent_tls(old: SpecQuicServer, now: u64, new: SpecQuicServer) -> (m: SpecQuicServer)
+    requires
+        transmit_step(old, now, new, None, Seq::empty()),
+    ensures
+        h3s_step_transmit(m.h3s, new.h3s, now, None),
+{
+    hide(h3s_step_transmit);
+    hide(qs_aead_close);
+    reveal(transmit_step);
+    let i = qs_updated(old, now, false);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, None, Seq::empty());
+    lemma_spent_kp(m, now, new);
+    m
+}
+
+proof fn lemma_spent_kp(m: SpecQuicServer, now: u64, new: SpecQuicServer)
+    requires
+        qs_tx_kp(m, now, new, None, Seq::empty()),
+    ensures
+        h3s_step_transmit(m.h3s, new.h3s, now, None),
+{
+    hide(h3s_step_transmit);
+    reveal(qs_tx_kp);
+}
+
+proof fn lemma_spent_h3s(m: SpecH3Server, n: SpecH3Server, now: u64)
+    requires
+        h3s_step_transmit(m, n, now, None),
+        n.conn.v_phase_spec() is Open,
+    ensures
+        exists|q: PathId| quic::api::recovery::rec_limited(n.conn.ld.now_state().v, q),
+{
+    reveal(h3s_step_transmit);
+    lemma_unfold_v_phase_spec(n.conn);
+    assert(quic::api::recovery::rec_limited(n.conn.rs->0, path_slot(n.conn.paths.paths.active_spec())));
 }
 
 pub proof fn lemma_went_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)

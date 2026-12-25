@@ -519,6 +519,25 @@ proof fn lemma_run_has(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq
     }
 }
 
+/// A packet entered was marked.
+proof fn lemma_run_took(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>) -> (z: int)
+    requires
+        got_new(a, got_run(cfg, tp, a, d, ps, took)),
+    ensures
+        0 <= z < took.len() && took[z],
+    decreases took.len(),
+{
+    reveal(got_new);
+    if took.len() > 0 && !took.last() {
+        let t = took.drop_last();
+        let z = lemma_run_took(cfg, tp, a, d, ps, t);
+        assert(took[z] == t[z]);
+        z
+    } else {
+        took.len() - 1
+    }
+}
+
 proof fn lemma_run_len(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>)
     ensures
         got_run(cfg, tp, a, d, ps, took).len() >= a.len(),
@@ -623,6 +642,12 @@ proof fn lemma_dgram_ran(v: SpecQuicServer, c1: SpecConn, d: Seq<u8>, path: Path
         lemma_unfold_v_dgram_took(c1, c0, path, ps, took);
         lemma_unfold_v_now_spec(c1);
         lemma_ran_gots(v.tls.cfg, v.tls.tp, v.log, d, ps, took, c0.ld, c1.ld, c1.v_now_spec());
+        let b = got_run(v.tls.cfg, v.tls.tp, v.log, d, ps, took);
+        if c1.rs is Some && got_new(v.log, b) {
+            quic::api_spec::ld_marks::lemma_rs_datagram(c0, c1, path, len, ps, e, now, rand);
+            let z = lemma_run_took(v.tls.cfg, v.tls.tp, v.log, d, ps, took);
+            quic::api_spec::ld_marks::lemma_renewed_datagram(c0, c1, path, len, ps, e, now, rand, took, z);
+        }
     }
 }
 

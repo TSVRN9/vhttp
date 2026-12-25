@@ -117,12 +117,12 @@ pub open spec fn conn_sent_held(old: SpecConn, r: Option<SpecOutDatagram>) -> bo
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
 //# This can happen due to insufficient application data
 //# or flow control limits.
-/// A poll that sends nothing leaves the active path marked application limited iff its window is underutilized.
+/// A poll that sends nothing leaves the active path marked application limited iff its window is underutilized; and so its history says.
 pub open spec fn conn_limited(new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     r is None && new.lc.lc.phase_spec() is Open ==> new.rs is Some && rec_limited(
         new.rs->0,
         path_slot(new.paths.paths.active_spec()),
-    )
+    ) && new.ld.now_state().v == new.rs->0
 }
 
 /// `sent` are the parameters `tp`, but for the three connection IDs and the reset token, which are each connection's own.

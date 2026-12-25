@@ -690,6 +690,7 @@ proof fn lemma_recovery_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     assert(probes_let(h, cfg, ls[0])) by {
         reveal(probes_let);
     }
+    crate::critic::decided::lemma_life_used(h, cfg, l);
     lemma_recovery_one(h, cfg, ls);
 }
 
@@ -699,6 +700,7 @@ proof fn lemma_recovery_one(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         decided_once(h, ls[0]),
         rulings_kept(h, cfg, ls[0]),
         probes_let(h, cfg, ls[0]),
+        grows_met(h, cfg, ls[0]),
     ensures
         recovery_proved(h, cfg, ls),
 {

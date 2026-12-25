@@ -65,6 +65,8 @@ use crate::api_spec::qs_acts::{is_tls, no_rx};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_held::{lemma_ext_trans, log_ext};
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_marks::{lemma_renewed_on, renewed};
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_ran::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_taken::{born_logged, rx_logged};
@@ -84,6 +86,9 @@ pub open spec fn ran(a: SpecQuicServer, b: SpecQuicServer, t: u64) -> bool {
         &&& a.h3s.conn.v_phase_spec() is Open
         &&& log_ext(a.log, b.log)
         &&& log_ran(a.h3s.conn.ld, b.h3s.conn.ld, b.log, a.log.len(), clamped(t, a.h3s.conn.now))
+        // RFC 9002 §7.7: a packet processed gives a new burst.
+        &&& (b.h3s.conn.rs is Some) == (a.h3s.conn.rs is Some)
+        &&& b.h3s.conn.rs is Some && got_new(a.log, b.log) ==> renewed(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int)
     }
 }
 
@@ -107,6 +112,27 @@ pub proof fn lemma_ran_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicSe
             reveal(log_ext);
         }
         lemma_ran_cat(a.h3s.conn.ld, b.h3s.conn.ld, c.h3s.conn.ld, b.log, c.log, a.log.len(), clamped(t, a.h3s.conn.now));
+        let (x, y, z) = (a.h3s.conn.ld, b.h3s.conn.ld, c.h3s.conn.ld);
+        lemma_ran_grew(x, y, b.log, a.log.len(), clamped(t, a.h3s.conn.now));
+        lemma_ran_grew(y, z, c.log, b.log.len(), clamped(t, b.h3s.conn.now));
+        assert(x.steps.len() <= y.steps.len()) by {
+            reveal(LdRun::grew);
+        }
+        if c.h3s.conn.rs is Some && got_new(a.log, c.log) {
+            if got_new(a.log, b.log) {
+                lemma_renewed_on(y, z, x.steps.len() as int, x.steps.len() as int);
+            } else {
+                assert(got_new(b.log, c.log)) by {
+                    reveal(got_new);
+                    let i = choose|i: int| a.log.len() <= i < c.log.len() && (#[trigger] c.log[i]) is Got;
+                    if i < b.log.len() {
+                        assert(c.log.take(b.log.len() as int)[i] == b.log[i]);
+                    }
+                }
+                quic::api_spec::ld_run::lemma_grew_refl(z);
+                lemma_renewed_on(z, z, y.steps.len() as int, x.steps.len() as int);
+            }
+        }
     }
 }
 
@@ -136,12 +162,14 @@ proof fn lemma_ran_tls(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
 proof fn lemma_ran_quiet(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     requires
         no_rx(a.log, b.log),
-        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && ld_idle(a.h3s.conn.ld, b.h3s.conn.ld),
+        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && ld_idle(a.h3s.conn.ld, b.h3s.conn.ld) && (b.h3s.conn.rs is Some) == (
+        a.h3s.conn.rs is Some),
     ensures
         ran(a, b, t),
 {
     if b.h3s.conn.v_phase_spec() is Open {
         reveal(no_rx);
+        reveal(got_new);
         lemma_ran_tls(a.h3s.conn.ld, b.h3s.conn.ld, b.log, a.log.len(), clamped(t, a.h3s.conn.now));
     }
 }
@@ -157,6 +185,7 @@ proof fn lemma_ran_fed(a: SpecQuicServer, b: SpecQuicServer, t: u64)
 {
     if b.h3s.conn.v_phase_spec() is Open {
         quic::api_spec::ld_frames::lemma_shed_idle(a.h3s.conn.ld, b.h3s.conn.ld);
+        reveal(quic::api_spec::conn_on::conn_on);
     }
     lemma_ran_quiet(a, b, t);
 }
@@ -166,7 +195,7 @@ proof fn lemma_ran_pass(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, t: u64
     requires
         rx_logged(a, b, d),
         b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && (b.h3s.conn.now == clamped(t, a.h3s.conn.now)
-            || b.h3s.conn == a.h3s.conn && b.log == a.log),
+            || b.h3s.conn == a.h3s.conn && b.log == a.log) && (b.h3s.conn.rs is Some) == (a.h3s.conn.rs is Some),
     ensures
         ran(a, b, t),
         within(a, b, t),
@@ -213,11 +242,12 @@ proof fn lemma_ran_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path
         within(a, b, now),
 {
     let (c0, c1) = (a.h3s.conn, b.h3s.conn);
-    assert(c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open && (c1.now == clamped(now, c0.now) || c1 == c0)) by {
+    assert(c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open && (c1.now == clamped(now, c0.now) || c1 == c0) && (c1.rs is Some) == (c0.rs is Some)) by {
         reveal(h3s_step_refeed_kp);
         let rx = rx_of_kp(c0, seq![None, None, a.keys[2]], a.kp, a.failed_lh, qs_nn(a), d, now).0;
         if c1 != c0 {
             lemma_timed_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
+            quic::api_spec::ld_marks::lemma_rs_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
             lemma_unfold_v_now_spec(c0);
             lemma_unfold_v_now_spec(c1);
         }
@@ -296,11 +326,12 @@ proof fn lemma_ran_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path:
         b.h3s.conn.v_phase_spec() is Open ==> b.h3s.conn.now >= now,
 {
     let (c0, c2) = (a.h3s.conn, b.h3s.conn);
-    assert(c2.v_phase_spec() is Open ==> c0.v_phase_spec() is Open && c2.now == clamped(now, c0.now)) by {
+    assert(c2.v_phase_spec() is Open ==> c0.v_phase_spec() is Open && c2.now == clamped(now, c0.now) && (c2.rs is Some) == (c0.rs is Some)) by {
         reveal(h3s_step_receive_kp);
         let rx = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
         let c1 = choose|c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(c0, rx, d, path, now, rand, c1, c2);
         lemma_timed_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
+        quic::api_spec::ld_marks::lemma_rs_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
         lemma_unfold_v_now_spec(c0);
         lemma_unfold_v_now_spec(c1);
         lemma_unfold_v_now_spec(c2);

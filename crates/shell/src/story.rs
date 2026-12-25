@@ -85,6 +85,7 @@ pub proof fn lemma_clocked_on(units0: Seq<Unit>, run2: Seq<SpecServer>, units2: 
         clocked_first(units0, units),
 {
     reveal(ran);
+    reveal(crate::compose::ran_part);
     assert(units.take(units2.len() as int)[units0.len() as int] == units[units0.len() as int]);
 }
 
@@ -95,6 +96,7 @@ pub proof fn lemma_ran_prefix(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq
         run0.is_prefix_of(run) && units0.is_prefix_of(units),
 {
     reveal(ran);
+    reveal(crate::compose::ran_part);
 }
 
 /// What of `server_ok_run` is read here.
@@ -272,6 +274,7 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
         explained(v, run, units),
         led_ok(run, units, r),
         ids_own(v),
+        crate::flushed::flushed(run, units, run.len() - 1),
     ensures
         accounted_by(v.hist, v.cfg, Story { run, units, ls: r.0.ls }),
         accounted(v.hist, v.cfg),
@@ -290,6 +293,7 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     crate::master_proof::lemma_one_clock(v, run, units);
     crate::lifted::lemma_accounts_proved(v.hist, v.cfg, run, units, r.0.ls);
     crate::plain::lemma_whole_proved(v.hist, v.cfg, run, units, r.0.ls);
+    crate::flushed::lemma_flushed_polls(run, units, run.len() - 1);
     crate::home_end::lemma_recovery_proved(v.hist, v.cfg, run, units, r.0.ls);
     crate::h3_run::lemma_seen_told(v.hist, v.cfg, run, units);
 }
