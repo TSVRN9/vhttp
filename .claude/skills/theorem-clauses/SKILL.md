@@ -121,3 +121,15 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **Each arm added to `act_ok` puts some lemma over the cap that unfolds it whole.** Split at once: the part's lemma (`opened_ok`, `sent_allowed`), then one step with that part hidden, to `act_ok`.
   The modules you changed do not show them all: only the whole-crate run does.
 - **An `exists` over a place in the acts carries over to the lives with recovery's acts by `blind_rest::lemma_cut`**; the places need not be equal. A new conjunct of `accounts_proved` needs a lemma in blind_rest.rs.
+
+## From cl-causes
+- **A MAY-close that is hard to justify: look for a SHOULD that lets the server not need it.** The count of retirements lagged the client's ACKs by a step, and five layers of bookkeeping were planned to make it exact. RFC 9000 §5.1.2 also says to
+  limit what is not acknowledged: the server now holds the rest back (`PeerCids::retire_ready`), closes for none, and the clause's open arm went in two hours. Then the statement names the permission that ours does not use (`close_known`).
+- **"Nothing had to end it while Open" and "nothing is logged once ended"** give an at-once clause by one induction over the units (`shell::timely`, quictls `ended_still`). For an open connection a "why did it close" premise is
+  vacuous: split open from ended before you weaken the cause.
+- **State a new proved conjunct in exactly the form the ideal clause implies**, or the critic's lawful history needs a premise of its own (`critic::first::none_piled`). Where the proved clause is stricter than the RFC on purpose, that premise says so.
+- **Name the instance of a `forall`, and the life**: a clause that reads a growing field of a life is said "for every life that l grows to".
+- **A fact of a state in the middle of a call goes into the step relation that names that state** (`qs_aead_close`), not into the views before and after.
+- **Count by a measure that each packet enters once**: failed + taken + held (`worn_out::reach`).
+- **A new conjunct of `accounts_proved` or arm of `close_known` needs its lemma in `blind_rest`, `blind_early` or `blind_first` too.** A clause that reads recovery's acts (`is_acked`) does not carry over: the shorter life has no such act.
+- Before you strengthen a relation, read the arm of its spec that leaves something out (an unsealed packet, a refused one): the proof fails there first.
