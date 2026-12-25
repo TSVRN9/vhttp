@@ -27,7 +27,7 @@ pub proof fn lemma_sized()
 /// One `feed`: at most `MAX_FEED` = 65,536 bytes read and given to TLS, its events applied (the flight written, the client's
 /// parameters, the keys, the handshake's end), or a close.
 pub open spec fn m_feed() -> nat {
-    m_h3s_crypto_read(0x1_0000) + m_tls_on_crypto(0x1_0000) + 6 * m_h3s_crypto_write(0) + 4 * 0x2_0000 + m_h3s_params() + m_h3s_complete()
+    m_h3s_crypto_read(0x1_0000) + m_tls_on_crypto(0x1_0000) + 6 * m_h3s_crypto_write() + 4 * 0x2_0000 + m_h3s_params() + m_h3s_complete()
         + m_h3s_close(0) + 0x4000
 }
 
@@ -91,25 +91,25 @@ pub open spec fn m_small() -> nat {
 /// The caps' values.
 pub proof fn lemma_m_values()
     ensures
-        m_h3s_pump() == 88_235_904,
-        m_feed() == 7_553_024,
-        m_pump() == 297_620_608,
-        m_timeout() == 96_903_040,
-        m_transmit() == 49_152,
-        m_respond(0x400) == 6_012_928,
+        m_h3s_pump() == 91_041_664,
+        m_feed() == 8_314_880,
+        m_pump() == 300_917_888,
+        m_timeout() == 91_060_096,
+        m_transmit() == 163_840,
+        m_respond(0x400) == 8_675_328,
 {
-    assert(m_h3s_pump() == 88_235_904) by (compute_only);
-    assert(m_feed() == 7_553_024) by (compute_only);
-    assert(m_pump() == 297_620_608) by (compute_only);
-    assert(m_timeout() == 96_903_040) by (compute_only);
-    assert(m_transmit() == 49_152) by (compute_only);
-    assert(m_respond(0x400) == 6_012_928) by (compute_only);
+    assert(m_h3s_pump() == 91_041_664) by (compute_only);
+    assert(m_feed() == 8_314_880) by (compute_only);
+    assert(m_pump() == 300_917_888) by (compute_only);
+    assert(m_timeout() == 91_060_096) by (compute_only);
+    assert(m_transmit() == 163_840) by (compute_only);
+    assert(m_respond(0x400) == 8_675_328) by (compute_only);
 }
 
-/// `m_receive` as a line: 5,633 for each byte, 135,798,656 apart from them.
+/// `m_receive` as a line: 5,633 for each byte, 141,651,840 apart from them.
 pub proof fn lemma_m_receive_line(d: nat)
     ensures
-        m_receive(d) == 135_798_656 + 5_633 * d,
+        m_receive(d) == 141_651_840 + 5_633 * d,
 {
     lemma_m_values();
 }

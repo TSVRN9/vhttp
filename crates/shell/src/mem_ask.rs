@@ -128,14 +128,14 @@ pub open spec fn TURN_MEM() -> nat {
     m_turn(65_535, 1346)
 }
 
-/// `m_turn` rises in both arguments, so `TURN_MEM` bounds every turn: 749 MiB, within the 1 GiB the plan allows.
+/// `m_turn` rises in both arguments, so `TURN_MEM` bounds every turn: 898 MiB, within the 1 GiB the plan allows.
 pub proof fn lemma_turn_mem(d: nat, k: nat)
     requires
         d <= 65_535,
         k <= 1346,
     ensures
         m_turn(d, k) <= TURN_MEM(),
-        TURN_MEM() == 785_512_571,
+        TURN_MEM() == 941_197_435,
 {
     lemma_m_values();
     lemma_m_receive_line(d);

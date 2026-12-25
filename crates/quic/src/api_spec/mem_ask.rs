@@ -22,6 +22,7 @@ pub closed spec fn sized() -> bool {
     &&& slot_bytes::<(u64, CapVec<u8>)>() <= 40
     &&& slot_bytes::<CapVec<u8>>() <= 32
     &&& slot_bytes::<(u64, u64)>() <= 16
+    &&& slot_bytes::<[u8; 16]>() <= 16
     &&& node_bytes::<CapVec<u8>>() <= 64
     &&& node_bytes::<u64>() <= 40
     &&& node_bytes::<()>() <= 32
@@ -45,6 +46,7 @@ pub proof fn lemma_sized()
         slot_bytes::<(u64, CapVec<u8>)>() <= 40,
         slot_bytes::<CapVec<u8>>() <= 32,
         slot_bytes::<(u64, u64)>() <= 16,
+        slot_bytes::<[u8; 16]>() <= 16,
         node_bytes::<CapVec<u8>>() <= 64,
         node_bytes::<u64>() <= 40,
         node_bytes::<()>() <= 32,
@@ -222,9 +224,9 @@ pub open spec fn m_c_datagram(l: nat) -> nat {
     0x4_0000 + m_c_records() + m_c_load() * l
 }
 
-/// `on_timeout`.
+/// `on_timeout`: six nodes of records marked lost, an ACK's list, two connection IDs.
 pub open spec fn m_c_timeout() -> nat {
-    0x4_0000 + m_c_records()
+    0x800
 }
 
 /// `poll_transmit`: room made in the records, 15,360 (three records' handlers), a path datagram, and one of at most three
@@ -238,9 +240,15 @@ pub open spec fn m_c_crypto_read(n: nat) -> nat {
     0x2000 + 4 * n
 }
 
-/// `crypto_write` and `stream_write` of `n` bytes: pages of 256 and their vector.
+/// `crypto_write`: an empty send queue is made whole on its first write, twice `CRYPTO_SEND_CAP` = 67,584 bytes at most.
+pub open spec fn m_c_crypto_write() -> nat {
+    0x2_1000
+}
+
+/// `stream_write` of `n` bytes: a send queue made whole on its first write, twice `STREAM_SEND_CAP` = 16,384 bytes at most, and
+/// the entry's node and index nodes.
 pub open spec fn m_c_write(n: nat) -> nat {
-    0x2000 + 4 * n
+    0x8400 + 4 * n
 }
 
 /// `on_peer_params`.
@@ -258,9 +266,9 @@ pub open spec fn m_c_close(n: nat) -> nat {
     0x2000 + 2 * n
 }
 
-/// `poll_stream_events`: two lists of at most `EV_CAP` = 336 events of 40.
+/// `poll_stream_events`: three lists of at most `EV_CAP` = 336 events of 40, and six index nodes of 32 for each event.
 pub open spec fn m_c_events() -> nat {
-    0x1_0000
+    0x1_A000
 }
 
 /// `poll_cid_updates`.
@@ -268,9 +276,9 @@ pub open spec fn m_c_cids() -> nat {
     0x1000
 }
 
-/// `backlog_step`: at most `B_PUMP` = 4096 bytes delivered, or one step of a discard.
+/// `backlog_step`: at most `B_PUMP` = 4096 bytes delivered, one record's 16 frames handled, and index nodes.
 pub open spec fn m_c_backlog() -> nat {
-    0x10_0000
+    0x4000
 }
 
 /// `stream_reset`, `stream_release`, `stream_stop_sending`, `crypto_drop`, `on_reset_candidate`, `retire`.
@@ -353,9 +361,9 @@ pub open spec fn m_h3s_crypto_read(n: nat) -> nat {
     n + m_c_crypto_read(n)
 }
 
-/// `crypto_write` of `n` bytes.
-pub open spec fn m_h3s_crypto_write(n: nat) -> nat {
-    m_c_write(n)
+/// `crypto_write`, of any length.
+pub open spec fn m_h3s_crypto_write() -> nat {
+    m_c_crypto_write()
 }
 
 /// `on_peer_params`.
@@ -399,6 +407,7 @@ const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::h3s_event:
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<(u64, byteq::capvec::CapVec<u8>)>>() <= 40);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<byteq::capvec::CapVec<u8>>>() <= 32);
 const _: () = assert!(core::mem::size_of::<<(u64, u64) as byteq::capvec::Elem>::S>() <= 16);
+const _: () = assert!(core::mem::size_of::<<[u8; 16] as byteq::capvec::Elem>::S>() <= 16);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<byteq::capvec::CapVec<u8>>>() <= 64);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<u64>>() <= 40);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<crate::sent::SentRecord>>() <= 104);
