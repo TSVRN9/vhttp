@@ -1233,20 +1233,31 @@ pub proof fn lemma_took_rx(old: SpecConn, new: SpecConn, path: PathId, len: usiz
     ensures
         old.rx_log.len() <= new.rx_log.len(),
         new.rx_log.take(old.rx_log.len() as int) == old.rx_log,
-        forall|k: int| old.rx_log.len() <= k < new.rx_log.len() ==> (#[trigger] new.rx_log[k]).path == path,
+        forall|k: int| old.rx_log.len() <= k < new.rx_log.len() ==> (#[trigger] new.rx_log[k]).path == path && new.rx_log[k].now == rx_time(old, now),
+        !(old.v_phase_spec() is Open) ==> new.rx_log == old.rx_log,
 {
     reveal(conn_took_logged);
     let m = marked_pkts(path, rx_time(old, now), old.out_log.len(), ps, took);
     lemma_marked_path(path, rx_time(old, now), old.out_log.len(), ps, took);
     assert(new.rx_log.take(old.rx_log.len() as int) =~= old.rx_log);
-    assert forall|k: int| old.rx_log.len() <= k < new.rx_log.len() implies (#[trigger] new.rx_log[k]).path == path by {
+    assert forall|k: int| old.rx_log.len() <= k < new.rx_log.len() implies (#[trigger] new.rx_log[k]).path == path && new.rx_log[k].now == rx_time(
+        old,
+        now,
+    ) by {
         assert(new.rx_log[k] == m[k - old.rx_log.len()]);
+    }
+    if !(old.v_phase_spec() is Open) {
+        reveal(crate::conn::conn_marked);
+        lemma_marked_tail(path, rx_time(old, now), old.out_log.len(), ps, took, 0);
+        assert(marked_pkts(path, rx_time(old, now), old.out_log.len(), ps, took.take(0)).len() == 0);
+        assert(new.rx_log =~= old.rx_log);
     }
 }
 
 proof fn lemma_marked_path(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
     ensures
-        forall|k: int| 0 <= k < marked_pkts(path, now, sent, ps, took).len() ==> (#[trigger] marked_pkts(path, now, sent, ps, took)[k]).path == path,
+        forall|k: int| 0 <= k < marked_pkts(path, now, sent, ps, took).len() ==> (#[trigger] marked_pkts(path, now, sent, ps, took)[k]).path == path
+            && marked_pkts(path, now, sent, ps, took)[k].now == now,
     decreases took.len(),
 {
     if took.len() > 0 {

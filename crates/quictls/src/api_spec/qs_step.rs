@@ -492,6 +492,8 @@ pub open spec fn pump_step(
     &&& quic::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
     // RFC 9000 §8.1: no byte is counted as received, and a path is validated only by a packet of the stash's datagram, on its path.
     &&& quic::api_spec::conn_fed::conn_fed(old.v_conn_spec(), new.v_conn_spec(), stash_path(old), 0)
+    // RFC 9000 §13.2.5: each packet it processed is logged at `now`, from where an ACK's delay counts.
+    &&& quic::api_spec::stamp::stamped(old.v_conn_spec(), new.v_conn_spec(), now)
     &&& new.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_on::ran_to(old.v_conn_spec(), new.v_conn_spec(), now)
     // N6: one pump's events (`settle`).
     &&& ev.len() <= qs_ev_cap()

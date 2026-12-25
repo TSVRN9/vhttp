@@ -60,6 +60,8 @@ pub mod worn;
 pub mod rans;
 #[cfg(verus_keep_ghost)]
 pub mod went;
+#[cfg(verus_keep_ghost)]
+pub mod stamps;
 pub mod pipe;
 pub mod pump;
 pub mod receive;

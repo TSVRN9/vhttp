@@ -58,7 +58,7 @@ pub open spec fn feds_on(a: SpecQuicServer, b: SpecQuicServer, path: Option<Path
 }
 
 /// `settle`: h3's pump, then at most `crypto_drop` on a connection not open.
-proof fn lemma_feds_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+pub(super) proof fn lemma_feds_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
     requires
         qs_ensures_settle(o, n, a0, a1),
     ensures
@@ -77,7 +77,7 @@ proof fn lemma_feds_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEven
 }
 
 /// AEAD_LIMIT_REACHED's check: nothing, or a close.
-proof fn lemma_feds_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
+pub(super) proof fn lemma_feds_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
         qs_aead_close(o, n, now),
     ensures
@@ -107,7 +107,7 @@ proof fn lemma_feds_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
 
 /// TLS's feed.
 #[verifier::spinoff_prover]
-proof fn lemma_feds_feed(o: SpecQuicServer, n: SpecQuicServer, l: Level, was: bool, now: u64, r: SpecRand, max: nat)
+pub(super) proof fn lemma_feds_feed(o: SpecQuicServer, n: SpecQuicServer, l: Level, was: bool, now: u64, r: SpecRand, max: nat)
     requires
         exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(o, n, l, now, r, was, max, ok, w, wb),
     ensures
@@ -118,7 +118,7 @@ proof fn lemma_feds_feed(o: SpecQuicServer, n: SpecQuicServer, l: Level, was: bo
     lemma_feds_fed(o, n, l, was, now, r, max, ok, w, wb);
 }
 
-proof fn lemma_feds_fed(o: SpecQuicServer, n: SpecQuicServer, l: Level, was: bool, now: u64, r: SpecRand, max: nat, ok: bool,
+pub(super) proof fn lemma_feds_fed(o: SpecQuicServer, n: SpecQuicServer, l: Level, was: bool, now: u64, r: SpecRand, max: nat, ok: bool,
     w: SpecQuicServer, wb: Seq<u8>)
     requires
         qs_ensures_feed(o, n, l, now, r, was, max, ok, w, wb),

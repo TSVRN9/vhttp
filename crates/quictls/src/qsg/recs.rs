@@ -68,7 +68,7 @@ pub open spec fn recs_on(a: SpecQuicServer, b: SpecQuicServer) -> bool {
 }
 
 /// `settle`: h3's pump, then at most `crypto_drop` on a connection not open.
-proof fn lemma_recs_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+pub(super) proof fn lemma_recs_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
     requires
         qs_ensures_settle(o, n, a0, a1),
     ensures
@@ -86,7 +86,7 @@ proof fn lemma_recs_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEven
 }
 
 /// AEAD_LIMIT_REACHED's check: nothing, or a close.
-proof fn lemma_recs_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
+pub(super) proof fn lemma_recs_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
         qs_aead_close(o, n, now),
     ensures
@@ -100,7 +100,7 @@ proof fn lemma_recs_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     }
 }
 
-proof fn lemma_recs_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, n: SpecQuicServer)
+pub(super) proof fn lemma_recs_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, n: SpecQuicServer)
     requires
         o.h3s.conn.rs is Some,
         h3s_step_refeed_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, n.h3s, n.kp, n.failed_lh),
@@ -121,7 +121,7 @@ proof fn lemma_recs_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
 
 /// The feed after the refeed (split from `lemma_recs_receive` for the rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_recs_feed(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+pub(super) proof fn lemma_recs_feed(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRand, max: nat)
     requires
         exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
             qs_ensures_feed(o, n, Level::OneRtt, now, r, true, max, ok, w, wb),
@@ -212,7 +212,7 @@ pub proof fn lemma_recs_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, ne
 
 /// The stash's refeed in a pump.
 #[verifier::spinoff_prover]
-proof fn lemma_recs_stash(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand)
+pub(super) proof fn lemma_recs_stash(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand)
     requires
         v2.h3s.conn.rs is Some,
         pump_refeed(v2, v3, now, r),
