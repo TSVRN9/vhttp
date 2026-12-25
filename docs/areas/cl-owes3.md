@@ -9,6 +9,8 @@
 | owes-lift | `Settle`, `Tls`, `Read`, `Fin` over the lives, at every wait the open connection outlived (`master::rests`) | done, for a client at one address |
 | (none) | MM-153, nothing that sends is owed with no packet number left; MM-154, a 1-RTT timeout waits for the handshake at any clock | done |
 | owes-lift | `Probe` of 1-RTT over the lives (`home_probe.rs`, `home_road.rs`; quic's api_spec/road.rs) | done, for a client at one address |
+| owes-lift | `Done`, `Retire`, `Stop`, `Data`, `StreamData`: sent until acknowledged (`home_retires.rs`, `home_streams.rs`; quic's h3s_credit.rs, streams/told.rs) | done, for a client at one address; the credit duties under `params_ok` |
+| (none) | MM-155, no credit owed for bytes past a stream's end; MM-156, none past 2^62-1 | done, docs/rca/2026-12-25-credit-past-the-end.md |
 | owes-lift | the other duties | open |
 | mm-left-path | `owes_left` over the lives | open |
 

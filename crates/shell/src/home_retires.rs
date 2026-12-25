@@ -167,7 +167,7 @@ pub proof fn lemma_out_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
         slot_done(run[k].slots[c].q),
         crate::dropped::slot_sound(run[k].slots[c].q),
-        conn_out(run[k].slots[c].q.h3s.conn)(Claim::Is(g)),
+        conn_out(run[k].slots[c].q.h3s.conn)(Claim::Is(g)) || conn_got(run[k].slots[c].q.h3s.conn)(Claim::Is(g)),
     ensures
         kept_in(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], g),
 {

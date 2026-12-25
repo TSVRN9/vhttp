@@ -415,11 +415,14 @@ pub open spec fn kept_out(h: Seq<Ev>, a: Seq<Act>) -> Seq<Fr> {
 //# MAX_STREAM_DATA or MAX_DATA frame; doing so could result in the
 //# sender being blocked for the rest of the connection.
 /// What the client may send, by the packets not lost, is `n`, and it sent it all, with no byte missing before it: on the
-/// connection;
+/// connection, if it sent nothing past the end of a stream (§4.5: what is past it uses no credit); and there is a larger limit to give
+/// (`VARINT_MAX` is the largest a frame can say, §16);
 pub open spec fn owes_data(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: u64) -> bool {
     let g = frames_in(h, a);
     &&& n == max_data(kept_out(h, a), cfg.params@.initial_max_data) && high_all(g) >= n
     &&& forall|k: u64| #[trigger] bytes_in(g, k).len() == high(g, k) || reset_by(g, k)
+    &&& forall|k: u64, m: nat| #[trigger] final_size(g, k, m) ==> high(g, k) <= m
+    &&& n < h3::frame::VARINT_MAX
 }
 
 /// on its stream `id`, whose end has not come and which we did not stop;
@@ -431,7 +434,7 @@ pub open spec fn owes_stream_data(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: 
         s,
         id,
         if id % 4 == 0 { cfg.params@.initial_max_stream_data_bidi_remote } else { cfg.params@.initial_max_stream_data_uni },
-    ) && bytes_in(g, id).len() >= n
+    ) && bytes_in(g, id).len() >= n && n < h3::frame::VARINT_MAX
     &&& !(exists|m: nat| #[trigger] final_size(g, id, m)) && !stopped_by(s, id)
 }
 

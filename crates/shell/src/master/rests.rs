@@ -10,16 +10,17 @@ use crate::theorem::*;
 verus! {
 
 /// The duties proved: what was received is used, by TLS, by HTTP/3 and by the congestion controller; and a 1-RTT probe goes out when its
-/// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE and
-/// RETIRE_CONNECTION_ID.
-pub open spec fn lifted(d: Duty) -> bool {
-    d is Tls || d is Read || d is Fin || d is Settle || (d matches Duty::Probe(k, _) && k is OneRtt) || d is Done || d is Retire
+/// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE, RETIRE_CONNECTION_ID, STOP_SENDING, and
+/// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection and for each stream.
+pub open spec fn lifted(cfg: SpecConfig, d: Duty) -> bool {
+    d is Tls || d is Read || d is Fin || d is Settle || (d matches Duty::Probe(k, _) && k is OneRtt) || d is Done || d is Retire || d is Stop || params_ok(cfg)
+        && (d is Data || d is StreamData)
 }
 
 /// `asleep_ok` of the duties `lifted`.
 #[verifier::opaque]
 pub open spec fn rested_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>) -> bool {
-    forall|d: Duty| lifted(d) ==> !#[trigger] owes(h, cfg, l, a, until, d)
+    forall|d: Duty| lifted(cfg, d) ==> !#[trigger] owes(h, cfg, l, a, until, d)
 }
 
 /// ... of the wait before the clock read `h[at]`, if the open connection outlived it: by the history as it was then, as `life_ok` asks.

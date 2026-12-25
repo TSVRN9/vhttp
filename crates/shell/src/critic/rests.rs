@@ -46,7 +46,7 @@ pub proof fn lemma_waited_owing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at
     requires
         read_at(h, l, at, i, until),
         works_on(l.acts, i),
-        lifted(d),
+        lifted(cfg, d),
         owes(h.take(at), cfg, l, l.acts.take(i), until, d),
     ensures
         !rests(h, cfg, l),
@@ -140,6 +140,75 @@ pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 {
     lemma_owes_unretired(h.take(at), cfg, l, l.acts.take(i), until, seq, n, m);
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Retire(seq));
+}
+
+/// The state in which each of the next three waits: open, its handshake complete, with room for a full datagram.
+pub open spec fn may_do(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)
+    &&& hs_complete(g, cfg, l, a)
+}
+
+/// And one that asked the client to stop sending on `id`, by its frame `n`, lost each packet that said so, and does not know the stream's end.
+pub proof fn lemma_waited_unstopped_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64, n: int)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        may_do(h.take(at), cfg, l, l.acts.take(i)),
+        ({
+            let fo = frames_out(h.take(at), l.acts.take(i));
+            &&& 0 <= n < fo.len() && (fo[n].f matches SpecFrame::StopSending { stream_id, .. } && stream_id == id)
+            &&& forall|e: int| 0 <= e < fo.len() && ((#[trigger] fo[e]).f matches SpecFrame::StopSending { stream_id, .. } && stream_id == id)
+                ==> missing(h.take(at), l.acts.take(i), fo[e].k, fo[e].pn)
+        }),
+        !(exists|m: nat| #[trigger] final_size(frames_in(h.take(at), l.acts.take(i)), id, m)),
+    ensures
+        !rests(h, cfg, l),
+{
+    let (g, a) = (h.take(at), l.acts.take(i));
+    assert(owes_stop(g, a, id));
+    lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Stop(id));
+}
+
+/// And one whose client has used all the credit `n` that packets not lost gave it, for the connection, with no byte missing.
+pub proof fn lemma_waited_creditless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, n: u64)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        may_do(h.take(at), cfg, l, l.acts.take(i)),
+        params_ok(cfg),
+        ({
+            let (g, a) = (h.take(at), l.acts.take(i));
+            let fi = frames_in(g, a);
+            &&& n == max_data(kept_out(g, a), cfg.params@.initial_max_data) && high_all(fi) == n && n < h3::frame::VARINT_MAX
+            &&& forall|k: u64| #[trigger] bytes_in(fi, k).len() == high(fi, k)
+            &&& forall|k: u64, m: nat| #[trigger] final_size(fi, k, m) ==> high(fi, k) == m
+        }),
+    ensures
+        !rests(h, cfg, l),
+{
+    assert(owes_data(h.take(at), cfg, l.acts.take(i), n));
+    lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Data(n));
+}
+
+/// Or for a stream it did not end and was not asked to stop: a request longer than the window.
+pub proof fn lemma_waited_windowless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64, n: u64)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        may_do(h.take(at), cfg, l, l.acts.take(i)),
+        params_ok(cfg),
+        ({
+            let (g, a) = (h.take(at), l.acts.take(i));
+            let fi = frames_in(g, a);
+            &&& id % 4 == 0 && n == max_stream_data(kept_out(g, a), id, cfg.params@.initial_max_stream_data_bidi_remote)
+            &&& high(fi, id) == n && bytes_in(fi, id).len() == n && 0 < n < h3::frame::VARINT_MAX
+            &&& !(exists|m: nat| #[trigger] final_size(fi, id, m)) && !stopped_by(kept_out(g, a), id)
+        }),
+    ensures
+        !rests(h, cfg, l),
+{
+    assert(owes_stream_data(h.take(at), cfg, l.acts.take(i), id, n));
+    lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::StreamData(id, n));
 }
 
 /// And one whose handshake is complete, with room to send, and that sent no HANDSHAKE_DONE or lost each packet that had one.

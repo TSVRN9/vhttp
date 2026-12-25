@@ -130,7 +130,7 @@ pub proof fn lemma_taken_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 }
 
 /// The bytes there in order are as many as the contiguous ones.
-proof fn lemma_order_len(ins: Seq<(nat, Seq<u8>)>)
+pub proof fn lemma_order_len(ins: Seq<(nat, Seq<u8>)>)
     ensures
         in_order_of(ins).len() == rfc_contiguous(rfc_received(ins)),
 {
@@ -156,7 +156,7 @@ proof fn lemma_no_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, l
 }
 
 /// The client reset stream `id` by the acts exactly if the log says so.
-proof fn lemma_bare_reset(g: Seq<Fr>, id: u64)
+pub proof fn lemma_bare_reset(g: Seq<Fr>, id: u64)
     ensures
         reset_by(g, id) == rst_in(bare(g), id),
 {
@@ -305,6 +305,25 @@ pub proof fn lemma_idle_used(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSe
     assert(quictls::api::qs_inv(q) && quic::api::conn::conn_inv(q.h3s.conn)) by { reveal(slot_sound) }
     lemma_all_used(q);
     lemma_all_taken(h, cfg, l, q);
+}
+
+/// Slot `c` at the wait of unit `k` is idle.
+#[verifier::spinoff_prover]
+pub proof fn lemma_idle_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        slept_at(units, k) is Some,
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots.contains_key(c),
+    ensures
+        idle(run[k].slots[c].q),
+{
+    hide(server_ok_run);
+    lemma_all_pumped(h, cfg, run, units, k);
+    lemma_led_known(h, cfg, run, units, k);
+    lemma_waited(h, cfg, run, units, k);
+    lemma_idle(run[k], led_of(run, units, k).0, c);
 }
 
 #[verifier::spinoff_prover]

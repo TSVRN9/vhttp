@@ -66,7 +66,7 @@ pub proof fn lemma_got(g: Seq<Fr>, id: u64)
     }
 }
 
-proof fn lemma_final_more(q: Seq<Fr>, g: Seq<Fr>, id: u64, n: nat)
+pub proof fn lemma_final_more(q: Seq<Fr>, g: Seq<Fr>, id: u64, n: nat)
     requires
         g.len() > 0,
         q == g.drop_last(),

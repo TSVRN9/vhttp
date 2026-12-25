@@ -100,6 +100,8 @@ pub mod home_frames;
 #[cfg(verus_keep_ghost)]
 pub mod home_retires;
 #[cfg(verus_keep_ghost)]
+pub mod home_streams;
+#[cfg(verus_keep_ghost)]
 pub mod rest_held;
 #[cfg(verus_keep_ghost)]
 pub mod home_pto;

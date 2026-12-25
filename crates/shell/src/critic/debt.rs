@@ -475,6 +475,7 @@ pub proof fn lemma_uni_credit_never_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         bytes_in(frames_in(h, a), id).len() >= max_stream_data(kept_out(h, a), id, cfg.params@.initial_max_stream_data_uni),
         !(exists|m: nat| #[trigger] final_size(frames_in(h, a), id, m)),
         !stopped_by(kept_out(h, a), id),
+        max_stream_data(kept_out(h, a), id, cfg.params@.initial_max_stream_data_uni) < h3::frame::VARINT_MAX,
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {

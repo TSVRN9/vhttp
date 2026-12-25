@@ -38,16 +38,19 @@ use tls::flight::Level;
 use crate::flushed::{poll_goes_on, polls_end, spent_at};
 use crate::home_fits::*;
 use crate::home_held::*;
+use crate::home_streams::*;
 use crate::resting::*;
 
 verus! {
 
-/// While the handshake is complete and a full datagram may go: no HANDSHAKE_DONE is owed, and no RETIRE_CONNECTION_ID.
+/// While the handshake is complete and a full datagram may go: no HANDSHAKE_DONE is owed, no RETIRE_CONNECTION_ID and no STOP_SENDING, and by a
+/// server whose configuration lets a client speak HTTP/3 no credit, for the connection or a stream.
 #[verifier::opaque]
 pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) ==> {
         &&& !owes_done(h, cfg, l, a)
         &&& forall|seq: u64| !#[trigger] owes_retire(h, a, seq)
+        &&& streams_quiet(h, cfg, a)
     }
 }
 
@@ -85,6 +88,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        fed(cfg, run[k].slots[c].q),
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
     ensures
         none_owed(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
@@ -106,6 +110,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         assert forall|seq: u64| !#[trigger] owes_retire(g, a, seq) by {
             crate::home_retires::lemma_retires_kept(g, cfg, ls, r2, u2, k, c, x, seq);
         }
+        lemma_streams_quiet(g, cfg, ls, r2, u2, k, c, x);
     }
 }
 

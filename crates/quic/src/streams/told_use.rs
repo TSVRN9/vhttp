@@ -69,6 +69,7 @@ pub proof fn lemma_window_told(s: Streams, id: u64)
             let (r, w) = (s.rx_spec(id), s.rx_window(id));
             &&& r.limit > w ==> s.marks_spec().has(is(RecFrame::MaxStreamData { id, max: r.limit as u64 }))
             &&& 2 * (r.limit - polled(r)) >= w || r.limit >= VARINT_MAX
+            &&& r.limit <= u64::MAX
         }),
 {
     let k = lemma_part_of(s, id);

@@ -1,6 +1,8 @@
 //! `master::woken_by` of the server's own lives. A clock read is a unit whose step says how long the wait before it was allowed to be
 //! (`settled::clocked_ok`); the connection was open then, or nothing it did later was an open connection's (`lemma_quiet_on`).
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_paths::tp_rest;
 use vstd::prelude::*;
 
 use crate::exact::*;
@@ -869,14 +871,14 @@ proof fn lemma_params_secrets(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>,
     reveal(tls::rfc8446::rfc_flight_sent);
 }
 
-/// Our own idle timeout is the configuration's.
+/// Our own transport parameters are the configuration's, but for the IDs.
 #[verifier::spinoff_prover]
 proof fn lemma_ours(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer)
     requires
         quictls::api_spec::qs_view::tp_told(q.h3s.conn, q.tls),
         exists|od: Seq<u8>, at: int| #[trigger] crate::tp_ids::ids_told(h, cfg, q.tls.tp, od, at),
     ensures
-        q.h3s.conn.hs.local_tp@.max_idle_timeout == cfg.params@.max_idle_timeout,
+        tp_rest(q.h3s.conn.hs.local_tp@, cfg.params@),
 {
     hide(quic::tp::rfc_transport_params);
     reveal(crate::tp_ids::ids_told);
@@ -915,7 +917,7 @@ proof fn lemma_tps(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, s: Seq<Ev>, s
         q.h3s.conn.v_phase_spec() is Open,
         exists|od: Seq<u8>, at: int| #[trigger] crate::tp_ids::ids_told(h, cfg, q.tls.tp, od, at),
     ensures
-        q.h3s.conn.hs.local_tp@.max_idle_timeout == cfg.params@.max_idle_timeout,
+        tp_rest(q.h3s.conn.hs.local_tp@, cfg.params@),
         (match q.h3s.conn.hs.peer_tp { Some(t) => t@.max_idle_timeout, None => 0 }) == their_tp(answers(q.log)).max_idle_timeout,
         q.h3s.conn.v_peer_mad_spec() == their_mad(answers(q.log)),
 {
@@ -932,7 +934,7 @@ proof fn lemma_tps(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, s: Seq<Ev>, s
 #[verifier::opaque]
 pub open spec fn tps_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer) -> bool {
     let ev = tls(h, cfg, l, a).1;
-    &&& q.h3s.conn.hs.local_tp@.max_idle_timeout == cfg.params@.max_idle_timeout
+    &&& tp_rest(q.h3s.conn.hs.local_tp@, cfg.params@)
     &&& (match q.h3s.conn.hs.peer_tp { Some(t) => t@.max_idle_timeout, None => 0 }) == their_tp(ev).max_idle_timeout
     &&& q.h3s.conn.v_peer_mad_spec() == their_mad(ev)
 }
@@ -1177,7 +1179,7 @@ proof fn lemma_read_seen(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// ... and of the transport parameters.
 #[verifier::spinoff_prover]
-proof fn lemma_read_tps(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_read_tps(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         lives_told(h, cfg, ts),

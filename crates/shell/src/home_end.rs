@@ -979,7 +979,7 @@ proof fn lemma_rests_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
     assert(tps_as(led_of(run, units, n).0, ms));
     assert(ms[j].acts == whole_of(run, units, n)[j]);
-    crate::resting::lemma_rests(h, cfg, run, units, ms, j, x);
+    crate::resting::lemma_rests(h, cfg, run, units, ls, ms, j, x);
 }
 
 proof fn lemma_rise_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
