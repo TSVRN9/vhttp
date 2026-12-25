@@ -21,6 +21,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).sent(k).next_pn_spec() < pn_end(k),
+            old(self).tx_live(k),
         ensures
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
@@ -1548,6 +1549,7 @@ impl Connection {
     )
         requires
             old(self).wf(),
+            old(self).tx_live(k),
             p@.kind == k,
             p@.pn == old(self).sent(k).next_pn_spec(),
             p@.pn < pn_end(k),

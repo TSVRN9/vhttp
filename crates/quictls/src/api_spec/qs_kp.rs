@@ -602,6 +602,8 @@ pub open spec fn pump_refeed_kp(
         &&& quic::conn::conn_cids_by(s2b.h3s.conn, s3c.h3s.conn, qs_rand_cids(r))
         &&& super::tls_broke::tls_told(s2b, s3)
         &&& qs_aead_close(s3, s3c, now)
+        // it is kept no longer
+        &&& s3c.stash is None
     } else {
         s2b == s2 && s3 == s2 && s3c == (SpecQuicServer { stash: s3c.stash, ..s2 })
     }
@@ -626,10 +628,11 @@ pub open spec fn pump_mid_kp(
     &&& qs_kp_glue(s3c, new)
     &&& quic::conn::conn_cids_by(s3c.h3s.conn, new.h3s.conn, qs_rand_cids(r))
     // h3's pump closes for h3's reasons alone
-    &&& super::tls_broke::aside_told(s3c, new)
+    &&& super::tls_broke::aside_told(s3c, new) && !super::tls_broke::closes_aead(s3c, new)
     // no refeed: the key phase and its secrets kept, forgotten only with the 1-RTT keys (`kp_synced`, `sec_synced`), or
     // installed with them; always so once 1-RTT is complete
     &&& !pump_refeeds(old, s2) ==> qs_kp_glue(old, new)
+    &&& new.stash == s3c.stash
 }
 
 /// `accept_mid` with the key phase: the accepting datagram's failures counted (`accept_failed`), no key phase until

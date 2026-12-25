@@ -7,7 +7,7 @@ Goes on from [cl-recov](cl-recov.md). Rows B6, B7, B8, D4 and D5 of [the master 
 | B6 the address a Handshake packet validates | settled by reading, below |
 | B6 over the lives | done: `amp_kept` in `accounts_proved` (`master/limits.rs`, `attributed.rs`, `critic/amp.rs`; docs/rca/2026-12-24-amp-count-refused.md), of the lives with recovery's acts too (`blind.rs`) |
 | B7, B8: `Acked`, `Counted`, `Lost`, `Persist` | open: pieces 1 to 3 of 4 done, below |
-| D4 | `room_kept`: no key seals past its limit, no 1-RTT packet goes when no number is left. Of a 1-RTT key it counts the datagrams that are as long as their packets (`wired`), which every one is (`wired_ok`). Open: that nothing at all goes once a key or the numbers are `spent` (below; row mm-spent-silent) |
+| D4 | `room_kept`: no key seals past its limit, no 1-RTT packet goes when no number is left. Of a 1-RTT key it counts the datagrams that are as long as their packets (`wired`), which every one is (`wired_ok`). `dgrams_unspent` (cl-r9): nothing at all goes once such a key still in use or the 1-RTT numbers are spent. Open: the arm on four-byte numbers (below; row cl-spent-ack) |
 | D5 | done (cl-r9): `acts_reset` in `accounts_proved`, below; corners in row cl-reset-corners |
 
 ## B6: the address question
@@ -52,15 +52,17 @@ The acts `Acked`, `Lost`, `Counted`, `Persist` are to be read off the steps of t
      quictls's `acked.rs` keeps it between a connection's history and its log over every call; `acked_run.rs` reads the log's frames off the acts (`told_by`) and carries it over the weaving.
    - **Open**: that this frame is one of the last packet opened (`fated` asks that; `acked_by` has it of the latest frame, the weaving must keep it); `overtaken` of a lost one; `flight_bytes`, `cc`, `rtt`, `pto_at`; that nothing decided is left undone (`settled`).
 
-## D4: what is left
+## D4: done but for one arm (cl-r9)
 
-`sent_allowed` asks `!spent`: once an Initial or Handshake key not discarded sealed all it may, or the 1-RTT numbers are gone, or four bytes no longer tell a number, no datagram goes, of any kind. In order:
+`sent_allowed` asks `!spent`: once an Initial or Handshake key not discarded sealed all it may, or the 1-RTT numbers are gone, or four bytes no longer tell a number, no datagram goes, of any kind.
 
-1. **quic.** `conn_step_poll_transmit` has it of an open connection and a `v_live` space at `pn_end`. Needed of a closing one too: `build_close` gives up when one of `close_spaces` has no number, which is every live space
-   before the handshake is complete and the 1-RTT one after; before it, an open 1-RTT space (`v_tx_live`) is not looked at. And the same for `v_no_pn`'s other half (`pn_len_ok`), which `next_pn_len` tests.
-2. **quic, quictls.** Why a space is not `v_live`: Initial only once a Handshake packet was processed or the handshake is complete, Handshake only once it is complete (`Connection::spaces_kept`, private, has it while open).
-   A closing connection keeps its spaces. And complete only if TLS's run over the log is.
-3. **shell.** `!discarded` of the acts gives `v_live` (`told_by`, as `numbers.rs` and `heard_fold.rs` do for the rest); `sealed` is at most the numbers used (`numbers.rs`); `top_named` is the largest acknowledged (`acked_run.rs`).
+1. **quic** (`p9c::nums_left`, in `close_tx_ok`). A datagram, of an open or a closing connection, goes only if every space in use can number a packet more, the 1-RTT space from the server's flight on. `build_close` looked only at the
+   spaces it writes the close in (docs/rca/2026-12-25-close-from-a-spent-connection.md).
+2. **quictls** (`qs_nums.rs`, in `tx_sealed`). Why a space is not in use: `taken_same` now has that a connection without its Initial space, and with its Handshake space, took a Handshake packet (`initial_taken`); `done_told` has that a
+   complete one is so because TLS answered `Complete`. No new invariant for the second.
+3. **shell** (`spent.rs`, `dgrams_unspent` in `accounts_proved`). It is carried over the run with the bytes (`sealed::went_ok`), so no induction of its own. `space_done` is `discarded`, or TLS said `Complete`: `discarded` reads TLS's
+   phase now, which a message after the handshake turns from complete to failed, though the Handshake keys stay discarded.
+4. **Left**: the arm on `sent_since_ack`, row cl-spent-ack: a ruling on the clause, and quic's `largest_acked` read off the acts.
 
 ## D5: done (cl-r9)
 

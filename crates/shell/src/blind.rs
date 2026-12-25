@@ -178,7 +178,7 @@ proof fn lemma_blind_credit(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     }
 }
 
-proof fn lemma_blind_sealing(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, g: nat)
+pub proof fn lemma_blind_sealing(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, g: nat)
     ensures
         wired(h, strip(a), g) == wired(h, a, g),
         pkts(h, strip(a)) == pkts(h, a),
@@ -248,7 +248,7 @@ proof fn lemma_blind_numbered(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 }
 
 /// The packets a life opened are the same.
-proof fn lemma_blind_opened(a: Seq<Act>, b: Seq<Act>, k: PacketKind, pn: u64)
+pub proof fn lemma_blind_opened(a: Seq<Act>, b: Seq<Act>, k: PacketKind, pn: u64)
     requires
         strip(a) == strip(b),
         was_opened(a, k, pn),

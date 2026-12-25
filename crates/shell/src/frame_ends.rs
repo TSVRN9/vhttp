@@ -176,7 +176,7 @@ proof fn lemma_ids_within(g: Seq<Fr>, s: Seq<Fr>)
 
 /// The frame `x`, as the acts have it, and `y`, as quic has it.
 #[verifier::spinoff_prover]
-proof fn lemma_frame_must(cfg: SpecConfig, p: Ends, l: Seq<RxFr>, log: Seq<SpecOutDatagram>, y: RxFr, g: Seq<Fr>, s: Seq<Fr>, x: Fr) -> (c: u64)
+pub proof fn lemma_frame_must(cfg: SpecConfig, p: Ends, l: Seq<RxFr>, log: Seq<SpecOutDatagram>, y: RxFr, g: Seq<Fr>, s: Seq<Fr>, x: Fr) -> (c: u64)
     requires
         frame_ends(cfg, p.cs.len() == 0, g, s, x),
         tp_rest(p.us, cfg.params@),

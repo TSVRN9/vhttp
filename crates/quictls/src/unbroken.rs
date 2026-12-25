@@ -156,17 +156,20 @@ pub proof fn lemma_unbroken(v: SpecQuicServer)
     ensures
         unbroken(v),
 {
+    assert(quic::rfc_conn::conn_lawful(v.h3s.conn)) by {
+        reveal(quic::rfc_conn::conn_lawful);
+    }
+    assert(link_ok(v)) by {
+        reveal(crate::api_spec::qs_kp::qs_kp_inv);
+    }
+    assert(refused_said(v.h3s.conn, v.log)) by {
+        reveal(taken_same);
+    }
     if v.h3s.conn.v_phase_spec() is Open {
-        assert(link_ok(v)) by {
-            reveal(crate::api_spec::qs_kp::qs_kp_inv);
-        }
         assert(none_refused(v.log)) by {
             reveal(taken_same);
         }
         assert(ran_ok(v.log, v.tls));
-        assert(quic::rfc_conn::conn_lawful(v.h3s.conn)) by {
-            reveal(quic::rfc_conn::conn_lawful);
-        }
         quic::rfc_conn::lemma_lawful_open(v.h3s.conn);
         lemma_none_left(v, Level::Initial);
         lemma_none_left(v, Level::Handshake);
@@ -214,6 +217,43 @@ pub proof fn lemma_clean_kept(o: SpecQuicServer, n: SpecQuicServer)
     quic::rfc_conn::lemma_judged_longer(quic::rfc_conn::ends_of(a), a.rx_log, a.out_log, b.out_log);
 }
 
+/// What was judged stays so while no packet is received.
+proof fn lemma_lawful_on(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        quic::rfc_conn::conn_lawful(o.h3s.conn),
+        end_kept(o, n),
+        n.h3s.conn.rx_log == o.h3s.conn.rx_log,
+    ensures
+        quic::rfc_conn::conn_lawful(n.h3s.conn),
+{
+    let (a, b) = (o.h3s.conn, n.h3s.conn);
+    lemma_unfold_v_out_log(a);
+    lemma_unfold_v_out_log(b);
+    assert(b.out_log.take(a.out_log.len() as int) =~= a.out_log);
+    quic::rfc_conn::lemma_lawful_kept(a, b);
+}
+
+/// A `transmit` processes no packet.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_rx(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        why_so(false, true, old),
+        pkts_told(old),
+        transmit_step(old, now, new, p, o),
+    ensures
+        end_kept(old, new),
+        new.log == old.log,
+        new.h3s.conn.rx_log == old.h3s.conn.rx_log,
+{
+    lemma_transmit_known(false, true, old, now, new, p, o);
+    let (a, b) = (old.h3s.conn, new.h3s.conn);
+    assert(rx_pkts(a).len() == rx_pkts(b).len()) by {
+        reveal(transmit_step);
+        reveal(pkts_told);
+    }
+    assert(b.rx_log =~= a.rx_log);
+}
+
 /// A `transmit`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_clean_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
@@ -226,7 +266,7 @@ pub proof fn lemma_clean_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer
         clean(new),
 {
     lemma_plain_known(old);
-    lemma_transmit_known(false, old, now, new, p, o);
+    lemma_transmit_known(false, true, old, now, new, p, o);
     // it processed no packet: it has those of its log, which is as it was
     let (a, b) = (old.h3s.conn, new.h3s.conn);
     assert(rx_pkts(a).len() == rx_pkts(b).len()) by {
@@ -241,7 +281,7 @@ proof fn lemma_plain_known(v: SpecQuicServer)
     requires
         why_told(v),
     ensures
-        why_so(false, v),
+        why_so(false, true, v),
 {
     reveal(why_so);
 }
@@ -264,6 +304,20 @@ pub proof fn lemma_unbroken_step(old: SpecQuicServer, new: SpecQuicServer)
         reveal(pump_step);
     } else {
         lemma_known_step(old, new);
+        if exists|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o) {
+            let (now, p, o) = choose|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o);
+            lemma_sent_rx(old, now, new, p, o);
+        } else {
+            lemma_rest_known(old, new);
+            lemma_other_pkts(old, new);
+        }
+        lemma_lawful_on(old, new);
+        if old.h3s.conn.v_phase_spec() is Open {
+            assert(none_refused(old.log)) by {
+                reveal(clean);
+            }
+        }
+        lemma_said_kept(new.h3s.conn, old.h3s.conn, old.log);
         if old.h3s.conn.v_phase_spec() is Open {
             if exists|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o) {
                 let (now, p, o) = choose|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o);
@@ -280,7 +334,7 @@ pub proof fn lemma_unbroken_step(old: SpecQuicServer, new: SpecQuicServer)
 /// The calls that neither take a datagram, nor pump, nor send.
 proof fn lemma_rest_known(old: SpecQuicServer, new: SpecQuicServer)
     requires
-        why_so(false, old),
+        why_so(false, true, old),
         ({
             ||| exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev)
             ||| exists|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev)
@@ -293,12 +347,12 @@ proof fn lemma_rest_known(old: SpecQuicServer, new: SpecQuicServer)
 {
     if exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev) {
         let (now, rand, ev) = choose|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev);
-        lemma_timeout_known(false, old, now, rand, new, ev);
+        lemma_timeout_known(false, true, old, now, rand, new, ev);
     } else if exists|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev) {
         let (d, now, ev) = choose|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev);
-        lemma_reset_known(false, old, d, now, new, ev);
+        lemma_reset_known(false, true, old, d, now, new, ev);
     } else {
-        lemma_app_known(false, old, new);
+        lemma_app_known(false, true, old, new);
     }
 }
 

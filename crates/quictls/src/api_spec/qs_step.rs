@@ -204,6 +204,7 @@ pub proof fn lemma_step_sealed(old: SpecQuicServer, now: u64, new: SpecQuicServe
             &&& super::qs_sealed::sealed_under(new.log, ps, v)
             &&& super::qs_sealed::sealed_in_use(ps, old)
         }),
+        super::qs_nums::nums_told(old),
 {
     reveal(transmit_step);
     reveal(super::qs_sealed::tx_sealed);

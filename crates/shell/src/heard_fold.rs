@@ -139,7 +139,7 @@ pub proof fn lemma_twin(x: Seq<TlsCall>, y: Seq<TlsCall>, i: int) -> (m: int)
 }
 
 /// Prefixes that keep as many keep the same.
-proof fn lemma_same_seen(x: Seq<TlsCall>, y: Seq<TlsCall>, s: int, t: int)
+pub proof fn lemma_same_seen(x: Seq<TlsCall>, y: Seq<TlsCall>, s: int, t: int)
     requires
         norm(x) == norm(y),
         0 <= s <= x.len(),
@@ -433,7 +433,7 @@ pub proof fn lemma_tls_raw(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     }
 }
 
-pub(crate) proof fn lemma_largest_raw(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
+pub proof fn lemma_largest_raw(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
     ensures
         largest_opened(a, k) == largest_got(raw(h, a), k),
     decreases a.len(),
@@ -475,7 +475,7 @@ pub(crate) proof fn lemma_nth_off(d: Seq<u8>, n: nat)
     }
 }
 
-proof fn lemma_packet_at(d: Seq<u8>, off: nat)
+pub proof fn lemma_packet_at(d: Seq<u8>, off: nat)
     requires
         quic::api_spec::opened::packet_at(d, off),
     ensures
@@ -605,7 +605,7 @@ proof fn lemma_keys_app(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: na
     lemma_nth_secret(s, g);
 }
 
-proof fn lemma_count_mono(x: Seq<TlsCall>, i: int, j: int)
+pub proof fn lemma_count_mono(x: Seq<TlsCall>, i: int, j: int)
     requires
         0 <= i <= j <= x.len(),
     ensures
@@ -634,6 +634,26 @@ pub proof fn lemma_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
         lemma_got_same(raw(h, a), y, PacketKind::Handshake);
         assert(was_got(raw(h, a), PacketKind::Handshake, pn));
         assert(was_got(y, PacketKind::Handshake, pn));
+    }
+}
+
+/// The other way: keys the log says are discarded are so by the acts.
+#[verifier::spinoff_prover]
+pub proof fn lemma_gone_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, k: PacketKind)
+    requires
+        norm(raw(h, a)) == norm(y),
+        gone(cfg.chains, l.tp, y, k),
+    ensures
+        discarded(h, cfg, l, a, k),
+{
+    lemma_tls_raw(h, cfg, l, a);
+    lemma_fold_same(cfg.chains, l.tp, raw(h, a), y);
+    if k is Initial {
+        let pn = choose|pn: u64| was_got(y, PacketKind::Handshake, pn);
+        lemma_opened_raw(h, a, PacketKind::Handshake, pn);
+        lemma_got_same(raw(h, a), y, PacketKind::Handshake);
+        assert(was_got(raw(h, a), PacketKind::Handshake, pn));
+        assert(was_opened(a, PacketKind::Handshake, pn));
     }
 }
 
@@ -680,7 +700,7 @@ proof fn lemma_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq
     lemma_unprotect_same(h, cfg, l, a, d, off, k, gen, lg, key);
 }
 
-pub(crate) proof fn lemma_unprotect_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat, k: PacketKind, g: nat, lg: Option<u64>,
+pub proof fn lemma_unprotect_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat, k: PacketKind, g: nat, lg: Option<u64>,
     key: SpecKeyPair)
     requires
         keys_of(h, cfg, l, a, k, g) == Some(key),
@@ -783,7 +803,7 @@ pub proof fn lemma_acts_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<Tls
 // ---- the key generations ---------------------------------------------------------------------------------------------------
 
 /// Where `n` entries were kept, when at least so many are.
-proof fn lemma_count_reach(x: Seq<TlsCall>, n: nat) -> (s: int)
+pub proof fn lemma_count_reach(x: Seq<TlsCall>, n: nat) -> (s: int)
     requires
         n <= count(x),
     ensures

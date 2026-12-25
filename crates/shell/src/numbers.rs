@@ -68,7 +68,7 @@ pub open spec fn nums(s: Seq<Pkt>, k: PacketKind) -> Seq<u64>
 }
 
 /// A connection's log, read as the datagrams of a life.
-proof fn lemma_log_nums(log: Seq<SpecOutDatagram>, k: PacketKind)
+pub proof fn lemma_log_nums(log: Seq<SpecOutDatagram>, k: PacketKind)
     ensures
         said_pns(log.map_values(|l: SpecOutDatagram| l.packets), k) == log_pns(log, k),
     decreases log.len(),
@@ -99,7 +99,7 @@ proof fn lemma_nums_add(s: Seq<Pkt>, now: u64, to: Addr, ps: Seq<SpecOutPacket>,
 }
 
 /// The packets of a life's acts are those of its datagrams.
-proof fn lemma_acts_nums(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
+pub proof fn lemma_acts_nums(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
     ensures
         nums(pkts(h, a), k) == said_pns(sents(a), k),
     decreases a.len(),
@@ -214,7 +214,7 @@ proof fn lemma_said_upto(a: Seq<Act>, i: int, k: PacketKind)
 }
 
 /// A key seals no more packets than are sent of its kind.
-proof fn lemma_sealed_said(a: Seq<Act>, k: PacketKind, g: nat)
+pub proof fn lemma_sealed_said(a: Seq<Act>, k: PacketKind, g: nat)
     ensures
         sealed(a, k, g) <= said_pns(sents(a), k).len(),
     decreases a.len(),
@@ -232,7 +232,7 @@ proof fn lemma_sealed_said(a: Seq<Act>, k: PacketKind, g: nat)
     }
 }
 
-proof fn lemma_count_nums(s: Seq<Pkt>, k: PacketKind)
+pub proof fn lemma_count_nums(s: Seq<Pkt>, k: PacketKind)
     ensures
         count_of(s, k) == nums(s, k).len(),
     decreases s.len(),

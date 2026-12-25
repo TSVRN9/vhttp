@@ -92,8 +92,12 @@ pub open spec fn clean(v: SpecQuicServer) -> bool {
     &&& quic::rfc_conn::all_judged(quic::rfc_conn::ends_of(c), c.rx_log, c.out_log)
 }
 
+/// While the connection is open its record is clean; and always, no frame it processed broke a MUST but the last, for which it closed
+/// (`conn_lawful`), and every packet refused has the code it closed with.
 pub open spec fn unbroken(v: SpecQuicServer) -> bool {
-    v.h3s.conn.v_phase_spec() is Open ==> clean(v)
+    &&& v.h3s.conn.v_phase_spec() is Open ==> clean(v)
+    &&& refused_said(v.h3s.conn, v.log)
+    &&& quic::rfc_conn::conn_lawful(v.h3s.conn)
 }
 
 /// The connection keeps why it ended (`conn_why_kept`), and what it had sent.
@@ -110,6 +114,12 @@ pub open spec fn aside_told(o: SpecQuicServer, n: SpecQuicServer) -> bool {
     &&& n.tls == o.tls && n.log == o.log
     &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _))
         && (app || c == quic::codes::AEAD_LIMIT_REACHED))
+}
+
+/// From `o` to `n` an open connection closed, and not with an application's close: of a step that is `aside_told`, for the AEAD's limits.
+pub open spec fn closes_aead(o: SpecQuicServer, n: SpecQuicServer) -> bool {
+    &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing
+    &&& n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
 }
 
 /// From `o` to `n` nothing closed the connection but what `tls_broke` names in the log then; one that had ended calls TLS no more, and
