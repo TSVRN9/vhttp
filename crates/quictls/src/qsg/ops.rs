@@ -212,6 +212,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         assert(crate::api_spec::qs_link::link_ok(v));
         assert(crate::api_spec::qs_tls::told(v));
         crate::api_spec::qs_credit::lemma_log_credit(v);
+        assert(v.h3s.conn.v_phase_spec() is Open ==> !(v.tls.hs.phase is Failed)) by {
+            self.tls.lemma_wf();
+            reveal(super::inv::qsg_known_ok);
+        }
         crate::api_spec::qs_gone::lemma_gone(v);
         reveal(crate::api_spec::qs_link::taken_same);
     }

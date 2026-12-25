@@ -27,10 +27,12 @@ pub open spec fn hs_got(log: Seq<TlsCall>) -> bool {
     exists|pn: u64| #[trigger] was_got(log, PacketKind::Handshake, pn)
 }
 
-/// Loss recovery's history gave up the Initial space (`0`) and the Handshake space (`1`) when the log says so, `done` being that the
-/// handshake is complete.
-pub open spec fn gone_by(r: LdRun, log: Seq<TlsCall>, done: bool) -> bool {
+/// Loss recovery's history gave up the Initial space and the Handshake space when the log says so, TLS's handshake being in the phase `p`;
+/// and an alert closed no connection that is open (RFC 9001 §4.8).
+pub open spec fn gone_by(r: LdRun, log: Seq<TlsCall>, p: SpecPhase) -> bool {
     let s = r.now_state();
+    let done = p is Complete;
+    &&& !(p is Failed)
     &&& quic::api_spec::ld_run::ld_ok(r)
     &&& given_up(s, PacketKind::Initial) <==> done || hs_got(log)
     &&& given_up(s, PacketKind::Handshake) <==> done
@@ -39,7 +41,7 @@ pub open spec fn gone_by(r: LdRun, log: Seq<TlsCall>, done: bool) -> bool {
 /// `gone_by` of an open connection, by its own log and its own TLS.
 #[verifier::opaque]
 pub open spec fn gone_told(q: SpecQuicServer) -> bool {
-    q.h3s.conn.v_phase_spec() is Open ==> gone_by(q.h3s.conn.ld, q.log, q.tls.hs.phase is Complete)
+    q.h3s.conn.v_phase_spec() is Open ==> gone_by(q.h3s.conn.ld, q.log, q.tls.hs.phase)
 }
 
 /// The invariants say it.
@@ -49,6 +51,7 @@ pub proof fn lemma_gone(q: SpecQuicServer)
         conn_inv(q.h3s.conn),
         taken_same(q.h3s.conn, q.log),
         qs_complete_ok(q),
+        q.h3s.conn.v_phase_spec() is Open ==> !(q.tls.hs.phase is Failed),
     ensures
         gone_told(q),
 {

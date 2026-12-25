@@ -46,7 +46,7 @@ use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_frames::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_gone::lemma_gone_range;
+use quic::api_spec::ld_gone::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_path::*;
 #[cfg(verus_keep_ghost)]
@@ -88,6 +88,14 @@ pub open spec fn went(a: SpecQuicServer, b: SpecQuicServer, t: u64) -> bool {
 /// `b` is where `a` went by steps that no frame received makes and that give up no space.
 pub open spec fn still(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && calm(a.h3s.conn.ld, b.h3s.conn.ld)
+}
+
+/// From `a` to `b`, still open, no PTO expired, and the backoff was reset by ACKs just when they acknowledged a packet in flight.
+pub open spec fn reset_right(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && (quic::api_spec::ld_run::ld_ok(b.h3s.conn.ld) ==> paired(
+        a.h3s.conn.ld,
+        b.h3s.conn.ld,
+    ))
 }
 
 /// So the log still tells which spaces are gone.
@@ -246,10 +254,14 @@ pub proof fn lemma_went_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
         old.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.rs is Some,
     ensures
         went(old, new, now),
+        reset_right(old, new),
         lone(old, path) ==> lone(new, path),
 {
     lemma_ran_receive(old, d, path, now, r, new, ev);
     lemma_went_ran(old, new, now);
+    if new.h3s.conn.v_phase_spec() is Open && quic::api_spec::ld_run::ld_ok(new.h3s.conn.ld) {
+        lemma_ran_paired(old.h3s.conn.ld, new.h3s.conn.ld, new.log, old.log.len(), clamped(now, old.h3s.conn.now));
+    }
     if lone(old, path) {
         assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
             s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)) by {
@@ -320,6 +332,7 @@ pub proof fn lemma_went_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
         old.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.rs is Some,
     ensures
         went(old, new, now),
+        reset_right(old, new),
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
 {
     assert(new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open) by {
@@ -337,6 +350,17 @@ pub proof fn lemma_went_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
                 if v1.h3s.conn.ld != old.h3s.conn.ld {
                     lemma_calm_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec());
                 }
+            }
+            if quic::api_spec::ld_run::ld_ok(new.h3s.conn.ld) {
+                assert(paired(old.h3s.conn.ld, v1.h3s.conn.ld)) by {
+                    reveal(quic::conn::conn_ld_pumped);
+                    lemma_paired_refl(old.h3s.conn.ld);
+                    if v1.h3s.conn.ld != old.h3s.conn.ld {
+                        lemma_paired_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec());
+                    }
+                }
+                lemma_ran_paired(v1.h3s.conn.ld, new.h3s.conn.ld, new.log, old.log.len(), clamped(now, old.h3s.conn.now));
+                lemma_paired_trans(old.h3s.conn.ld, v1.h3s.conn.ld, new.h3s.conn.ld);
             }
         }
         assert forall|p: PathId| #[trigger] lone(old, p) implies lone(new, p) by {

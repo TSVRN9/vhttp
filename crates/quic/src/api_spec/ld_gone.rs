@@ -131,6 +131,39 @@ pub proof fn lemma_backoff_range(r: LdRun, i: int, j: int)
     }
 }
 
+/// How many PTOs expired between the steps.
+pub open spec fn ptos(s: Seq<LdStep>, i: int, j: int) -> nat
+    decreases j - i,
+{
+    if i >= j {
+        0
+    } else {
+        ptos(s, i, j - 1) + if s[j - 1].act is Pto { 1nat } else { 0 }
+    }
+}
+
+/// The backoff over steps that reset none.
+pub proof fn lemma_backoff_calm(r: LdRun, i: int, j: int)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Newly) && !(r.steps[v].act is Discard),
+        r.at(i).v.pto_count <= MAX_PTO_SHIFT,
+    ensures
+        r.at(j).v.pto_count == if r.at(i).v.pto_count + ptos(r.steps, i, j) < MAX_PTO_SHIFT {
+            r.at(i).v.pto_count + ptos(r.steps, i, j)
+        } else {
+            MAX_PTO_SHIFT as int
+        },
+    decreases j - i,
+{
+    if i < j {
+        lemma_backoff_calm(r, i, j - 1);
+        lemma_at(r, j - 1);
+        lemma_backoff_step(r.at(j - 1), r.steps[j - 1].act, r.at(j));
+    }
+}
+
 // =====================================================================================================================
 // An ACK resets the backoff just when it takes a packet
 // =====================================================================================================================
@@ -378,6 +411,24 @@ pub proof fn lemma_paired_idle(o: LdRun, n: LdRun)
     reveal(paired);
     reveal(ld_idle);
     assert forall|v: int| o.steps.len() <= v < n.steps.len() implies no_frames((#[trigger] n.steps[v]).act) by {}
+}
+
+pub proof fn lemma_paired_refl(o: LdRun)
+    ensures
+        paired(o, o),
+{
+    lemma_grew_refl(o);
+    reveal(paired);
+}
+
+pub proof fn lemma_paired_pumped(o: LdRun, n: LdRun, mad: u64)
+    requires
+        pumped(o, n, mad, false),
+    ensures
+        paired(o, n),
+{
+    lemma_heard_one_grew(o, n, LdAct::Pump { mad, now: o.now_state().clock });
+    reveal(paired);
 }
 
 proof fn lemma_paired_frame(o: LdRun, n: LdRun, x: (PacketKind, SpecFrame), now: u64, tp: AckTp)

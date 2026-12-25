@@ -960,7 +960,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         // it holds no ACK frame, so loss recovery took no step
         c1.v_phase_spec() is Open ==> quic::api_spec::ld_frames::ld_idle(c0.ld, c1.ld),
         // ... and which spaces are gone is as `conn_inv(c1)` has it (`qs_gone::lemma_gone`)
-        c1.v_phase_spec() is Open ==> crate::api_spec::qs_gone::gone_by(c1.ld, sat_log(), t.hs.phase is Complete),
+        c1.v_phase_spec() is Open ==> crate::api_spec::qs_gone::gone_by(c1.ld, sat_log(), t.hs.phase),
         // no packet of the datagram closes it: the log has none
         !(c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing),
         !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
