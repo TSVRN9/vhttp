@@ -1356,6 +1356,24 @@ impl Connection {
         Connection::lemma_sent_conn(c0, c1, k);
     }
 
+    /// What `commit_record_b` reads of the invariant: the recovery's own, and that path `q` has its slot there (split for the rlimit).
+    proof fn lemma_record_slot(&self, q: PathId)
+        requires
+            self.wf(),
+            self.paths.has(q),
+        ensures
+            self.rs.wf(),
+            self.rs.view().cc.contains_key(path_slot(q)),
+            self.rs.view().probes_owed.len() == 3,
+    {
+        reveal(parts::wf_pn);
+        reveal(parts::wf_parts);
+        self.paths.lemma_wf();
+        self.rs.lemma_wf();
+        assert(self.paths.ids().contains(q));
+        crate::api_spec::evict::lemma_slots(self.paths.ids());
+    }
+
     /// QC6-CUT5: records ack-eliciting packet `p`, final (`record_built_b`), on `rs` (RFC 9002 A.5 `OnPacketSent`): its
     /// descriptors (D19), sent on path `q` at `max(now, clock)` (QC6A2-R4); an owed probe of its space is
     /// consumed (A.9), else `q`'s window pays for its length (§7), as always for a path datagram (`pd`). The mirrors keep
@@ -1402,19 +1420,11 @@ impl Connection {
             rec_left(final(self).rs.view()) < rec_left(old(self).rs.view()),
             old(bud).n() - final(bud).n() <= c_tx_com(),
     {
-        proof {
-            reveal(parts::wf_pn);
-            reveal(parts::wf_parts);
-            self.paths.lemma_wf();
-        }
         let ghost c0 = *self;
         let k = p.kind;
         let ghost r0 = self.rs;
         proof {
-            self.rs.lemma_wf();
-            assert(self.paths.ids().contains(q));
-            crate::api_spec::evict::lemma_slots(self.paths.ids());
-            assert(self.rs.view().cc.contains_key(path_slot(q)));
+            self.lemma_record_slot(q);
             assert(self.rs.store(k).next_pn_spec() == c0.sent(k).next_pn_spec()) by {
                 reveal(Connection::sent);
                 match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
