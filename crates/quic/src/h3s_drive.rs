@@ -54,6 +54,8 @@ use crate::h3s_queue::*;
 use crate::h3s_rr::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_relall::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::credit::few_uni;
 use crate::lifecycle::Phase;
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
@@ -194,7 +196,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
             && h3s_em_step(old(g).emitted@, outs_view(o), final(g).emitted@),
         // Ruling H34F6-R2, both ways: the close only when the peer's limit is short, the start whenever it is not.
         closed ==> !final(g).started && old(g).conn.view().v_phase_spec() is Open && (h3s_peer_uni(old(g).conn.view())
-            matches Some(l) && allowed_h3s_start_err(l, H3_GENERAL_PROTOCOL_ERROR))
+            matches Some(l) && allowed_h3s_start_err(l, H3_GENERAL_PROTOCOL_ERROR)) && few_uni(old(g).conn.view())
             && final(g).conn.view().v_phase_spec() is Closing
             && final(g).conn.view().v_close_spec() == Some((true, H3_GENERAL_PROTOCOL_ERROR, Seq::<u8>::empty())),
         !closed ==> final(g).conn.view() == old(g).conn.view(),
@@ -240,6 +242,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
                 assert(none@ =~= Seq::<u8>::empty());
                 assert(reason_cap(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
                 assert(h3s_peer_uni(c0) == Some(limit));
+                crate::api_spec::credit::lemma_few_uni(c0);
             }
             g.es = Ghost(h3s_es_next(c0, g.conn.view(), g.es@));
             return true;
@@ -401,7 +404,7 @@ proof fn lemma_pump_stepped(
             &&& v4.conn.v_events_spec() == v0.conn.v_events_spec()
             &&& v4.conn.lc == c1.lc
             &&& cl ==> v0.conn.v_phase_spec() is Open && (h3s_peer_uni(v0.conn) matches Some(l) && allowed_h3s_start_err(l,
-                H3_GENERAL_PROTOCOL_ERROR)) && c1.v_phase_spec() is Closing && c1.v_close_spec() == Some((true,
+                H3_GENERAL_PROTOCOL_ERROR)) && few_uni(v0.conn) && c1.v_phase_spec() is Closing && c1.v_close_spec() == Some((true,
                 H3_GENERAL_PROTOCOL_ERROR, Seq::<u8>::empty()))
             &&& !cl ==> c1 == v0.conn
         },
@@ -435,6 +438,8 @@ proof fn lemma_pump_stepped(
             lemma_unfold_v_phase_spec(c1);
             lemma_unfold_v_close_spec(c4);
             lemma_unfold_v_close_spec(c1);
+            // The client's limit is that of the connection before the close.
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_keeps_later(c4, c0);
         }
     }
     lemma_pump_closes(v0, v4, h1, event_views(c0.v_events_spec()), cp, c3);

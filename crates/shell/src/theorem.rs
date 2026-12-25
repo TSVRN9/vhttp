@@ -899,13 +899,14 @@ pub open spec fn turn_events_ok(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64) -> bool
 // The run, and T1-T6
 // =====================================================================================================================
 
-/// The view boot builds: no connection, no timer, no backlog, an empty table, the clock at 0.
+/// The view boot builds: no connection, no timer, no backlog, an empty table, the clock at 0, nobody asked it to stop.
 pub open spec fn first_view(s: SpecServer) -> bool {
     &&& s.slots == Map::<ConnId, SpecSlot>::empty()
     &&& s.timers == Map::<ConnId, u64>::empty()
     &&& s.backlog == Seq::<ConnId>::empty()
     &&& s.route == quic::api::route::route_empty()
     &&& s.last_now == 0
+    &&& !s.stop
 }
 
 /// Unit `u` runs at the turn's clock (the last one read), on a part of the random pool the turn drew after it: its
@@ -915,7 +916,7 @@ pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
         Unit::Datagram { now, .. } | Unit::Timer { now, .. } | Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         Unit::Transmit { now, .. } => now == old.last_now && clock_read(old.hist),
-        Unit::Part { now, .. } => now == old.last_now && clock_read(old.hist),
+        Unit::Part { now, .. } => now == old.last_now && clock_read(old.hist) && stop_read(old.hist),
         Unit::Dropped { now, pool, .. } => now == old.last_now && clock_read(old.hist) && work_pool(old.hist, pool),
         Unit::Deferred { pool } => pool_drawn(old.hist, pool),
         Unit::Observe { .. } => true,
@@ -926,6 +927,13 @@ pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
 /// The clock was read in `h`.
 pub open spec fn clock_read(h: Seq<Ev>) -> bool {
     exists|i: int| 0 <= i < h.len() && #[trigger] h[i] is Clock
+}
+
+/// The operator asked the server to stop, and then came the turn that `h` ends in: its clock read and its draw.
+pub open spec fn stop_read(h: Seq<Ev>) -> bool {
+    let n = h.len() - 2;
+    &&& n >= 0 && h[n] is Clock && h[n + 1] is Rand
+    &&& exists|i: int| 0 <= i < n && #[trigger] h[i] is Stop
 }
 
 /// `h[q]` is the turn's draw: right after the turn's clock read, and since then neither another draw nor another turn.

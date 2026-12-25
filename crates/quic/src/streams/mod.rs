@@ -2847,6 +2847,7 @@ impl Streams {
                 let g = self.grants_spec();
                 &&& self.ends_spec().dom().finite()
                 &&& ends_sum(self.ends_spec()) <= rfc_max_data(g.fs, g.data)
+                &&& self.ids_spec().local_uni_limit_spec() == rfc_max_streams(g.fs, false, g.streams)
                 // Removed streams included.
                 &&& forall|j: u64| #[trigger] self.ends_spec().contains_key(j) ==> {
                     &&& self.ends_spec()[j] <= rfc_max_stream_data(g.fs, j, tx_init(j, g.bidi, g.uni))

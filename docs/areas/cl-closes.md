@@ -47,8 +47,7 @@ docs/roadmap.md, MAX_UNCALLED and the rfc-quantity allowlist with its digest are
 
 ## HTTP/3's closes over the lives (brief R3 of docs/areas/cl-mplan.md)
 
-**State on 2026-12-25:** the D2 part is on the branch and its full check is still running. The conditions on H3_NO_ERROR and H3_GENERAL_PROTOCOL_ERROR (`few_uni`, `log_few`, `few_told`, `stop_ticked`) are not on the branch yet, so rows
-mm-close-app and mm-end-h3 stay open. The table and the notes below, docs/master-theorem.md D1 and D2 and the RCA describe the state with them landed.
+**State on 2026-12-25:** all of it is on the branch and builds. The full checks of quic, quictls and shell are still running, so rows mm-close-app and mm-end-h3 stay open until they pass.
 
 | Row | State | Where |
 |---|---|---|

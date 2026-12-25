@@ -137,7 +137,7 @@ pub proof fn lemma_clear_close_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
 }
 
 /// HTTP/3's close with a code that nothing HTTP/3 had read by then gives is refused: H3_FRAME_ERROR, say, when every stream's bytes
-/// read so far are well formed. (H3_CLOSED_CRITICAL_STREAM, H3_GENERAL_PROTOCOL_ERROR and H3_NO_ERROR are partly open in `app_known`.)
+/// read so far are well formed. (H3_CLOSED_CRITICAL_STREAM is partly open in `app_known`.)
 pub proof fn lemma_app_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, j: int, i: int, c: u64)
     requires
         0 <= k < ls.len(),
@@ -146,7 +146,12 @@ pub proof fn lemma_app_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
             matches SpecFrame::ConnectionClose { app, error_code, .. } && app && error_code == c),
         !broken(h, cfg, ls[k], ls[k].acts.take(n), true, c),
         !may_close(h, cfg, ls[k], ls[k].acts.take(n), true, c),
-        c != h3::codes::H3_CLOSED_CRITICAL_STREAM && c != h3::codes::H3_GENERAL_PROTOCOL_ERROR && c != h3::codes::H3_NO_ERROR,
+        c != h3::codes::H3_CLOSED_CRITICAL_STREAM,
+        // the client allows us our three streams, and nobody asked the server to stop
+        c == h3::codes::H3_GENERAL_PROTOCOL_ERROR ==> max_streams(frames_in(h, ls[k].acts.take(n)), false, their_tp(
+            tls(h, cfg, ls[k], ls[k].acts.take(n)).1,
+        ).initial_max_streams_uni) >= 3,
+        c == h3::codes::H3_NO_ERROR ==> !(last_tick(ls[k].acts.take(n)) matches Some(t) && stopped(h, t)),
     ensures
         !accounts_proved(h, cfg, ls),
 {

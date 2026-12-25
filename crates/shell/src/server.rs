@@ -919,6 +919,8 @@ fn part_work<'a, U: Units<'a>, I: Io>(
     proof {
         u.lemma_wf();
         lemma_draw_seen(v2.hist, run2, units2, 0, pool@, more@);
+        crate::compose::lemma_stop_asked(v0, run@, units@);
+        lemma_stop_first(v0.hist, e1, e2);
     }
     pool.wipe();
     more.wipe();
@@ -950,6 +952,20 @@ fn part_work<'a, U: Units<'a>, I: Io>(
         lemma_part_done((v0, v2, v3, v4), run4, units4, now, tout, e1, e2, b3, b.n(), used);
     }
     (now, Ghost(run2), Ghost(units2), Ghost(r3), Ghost(u3), Ghost(run4), Ghost(units4), Ghost(v3.backlog), Ghost(used))
+}
+
+/// A turn that begins after the request to stop.
+proof fn lemma_stop_first(h: Seq<Ev>, e1: Ev, e2: Ev)
+    requires
+        exists|i: int| 0 <= i < h.len() && #[trigger] h[i] is Stop,
+        e1 is Clock,
+        e2 is Rand,
+    ensures
+        stop_read(h.push(e1).push(e2)),
+{
+    let h2 = h.push(e1).push(e2);
+    let i = choose|i: int| 0 <= i < h.len() && #[trigger] h[i] is Stop;
+    assert(h2[i] is Stop);
 }
 
 /// The history and the cost of `Server::part`'s step: a turn with no timer's half.
@@ -1527,6 +1543,7 @@ fn part_unit<'a, U: Units<'a>>(
         old(u).view().stop,
         old(u).view().slots.contains_key(c),
         clock_read(old(u).view().hist),
+        stop_read(old(u).view().hist),
         old(b).n() == X_TURN(),
     ensures
         final(u).wf(),
@@ -1831,6 +1848,7 @@ proof fn lemma_part_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, c
         unit_ok(v, Unit::Part { c, end, now }, vs[0]),
         slot_tail(tc, vs),
         clock_read(v.hist),
+        stop_read(v.hist),
     ensures
         explained(vs.last(), r.0, r.1),
         ran(run, units, r.0, r.1, Some(aside())),

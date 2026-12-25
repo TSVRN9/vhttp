@@ -108,7 +108,7 @@ proof fn lemma_ground_why(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8>, a
         !(q.h3s.conn.v_phase_spec() is Open),
         q.h3s.conn.v_close_spec() matches Some((app, c, why)) && ps[m].frames[x] == close_frame_spec(app, c, why, ps[m].kind) && (app
             || reason_known(q, c)),
-        (q.h3s.conn.v_close_spec() matches Some((app, _, _)) && app) ==> app_so(q.log, a, shut_code(q)) && norm(raw(h, a)) == norm(q.log),
+        (q.h3s.conn.v_close_spec() matches Some((app, _, _)) && app) ==> app_why(h, q, a, shut_code(q)) && norm(raw(h, a)) == norm(q.log) && q.tls.cfg == chains && q.tls.tp == tp,
 {
     reveal(ground);
     assert(has_close(ps));
@@ -122,6 +122,7 @@ proof fn lemma_close_reasoned(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: i
         grounded(h, cfg.chains, l, i),
         0 < i < l.acts.len(),
         l.acts[0] is Opened || l.acts[0] is Refused,
+        ticks_rise(l.acts),
         exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
         l.acts[i] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && ps[m].frames[x] is ConnectionClose,
     ensures
@@ -138,7 +139,12 @@ proof fn lemma_close_reasoned(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: i
         lemma_reason_judged(h, cfg, l, a, ps, q, c);
     }
     if app {
-        lemma_app_judged(h, cfg, l, a, q.log, c);
+        assert(ticks_rise(a)) by {
+            assert forall|i: int, j: int| 0 <= i < j < a.len() implies ((#[trigger] a[i]) matches Act::Tick { at } ==> ((#[trigger] a[j]) matches Act::Tick { at: b } ==> at < b)) by {
+                assert(a[i] == l.acts[i] && a[j] == l.acts[j]);
+            }
+        }
+        lemma_app_judged(h, cfg, l, a, q, c);
     }
     lemma_known_so(h, cfg, l, a, ps[m].kind, app, c, why);
 }
@@ -203,6 +209,8 @@ pub proof fn lemma_lift_reasons(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         reveal(lives_are);
     }
     lemma_began(h, cfg, ls, j);
+    assert(ticks_ok(h, l));
+    assert(ticks_rise(l.acts));
     assert forall|i: int, m: int, x: int| #![trigger l.acts[i]->Sent_ps[m].frames[x]]
         0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= m < l.acts[i]->Sent_ps.len() && 0 <= x < l.acts[i]->Sent_ps[m].frames.len() implies known_so(
         h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].kind, l.acts[i]->Sent_ps[m].frames[x]) by {

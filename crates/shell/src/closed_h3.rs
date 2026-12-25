@@ -6,6 +6,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::came::{all_came, came, lemma_tick_last};
 use crate::closed_why::is_closing;
 use crate::credit::sends_from;
 use crate::exact::*;
@@ -63,9 +64,99 @@ pub open spec fn read_by(a: Seq<Act>) -> ReadTo {
 }
 
 /// The acts `a` of a life whose connection has the log `log` give a reason for an application close with `c`: what they say HTTP/3 has read
-/// in the frames taken in ends the connection with it; or HTTP/3 could not start; or the server stopped.
-pub open spec fn app_so(log: Seq<TlsCall>, a: Seq<Act>, c: u64) -> bool {
-    h3_ended(none_read(), got_frames(log, 0), read_by(a), c) || c == H3_GENERAL_PROTOCOL_ERROR || c == H3_NO_ERROR
+/// in the frames taken in ends the connection with it; or the server stopped.
+pub open spec fn app_so(h: Seq<Ev>, log: Seq<TlsCall>, a: Seq<Act>, c: u64) -> bool {
+    h3_ended(none_read(), got_frames(log, 0), read_by(a), c) || c == H3_NO_ERROR && stop_ticked(h, a)
+}
+
+/// The acts `a` of `q`'s life give a reason for an application close with `c` (`app_so`), or the client allows HTTP/3 too few streams.
+pub open spec fn app_why(h: Seq<Ev>, q: SpecQuicServer, a: Seq<Act>, c: u64) -> bool {
+    app_so(h, q.log, a, c) || c == H3_GENERAL_PROTOCOL_ERROR && too_few_uni(q)
+}
+
+/// A clock read of the life came after the request to stop.
+pub open spec fn stop_ticked(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    exists|i: int| 0 <= i < a.len() && (#[trigger] a[i] matches Act::Tick { at } && 0 <= at <= h.len() && stopped(h, at))
+}
+
+/// It stays so as the history and the life go on, and of a part of the life that has all its clock reads.
+proof fn lemma_stop_kept(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+    requires
+        stop_ticked(h, a),
+        h.is_prefix_of(h2),
+        forall|i: int| 0 <= i < a.len() && #[trigger] a[i] is Tick ==> i < b.len() && b[i] == a[i],
+    ensures
+        stop_ticked(h2, b),
+{
+    let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i] matches Act::Tick { at } && 0 <= at <= h.len() && stopped(h, at));
+    let at = a[i]->Tick_at;
+    let k = choose|k: int| 0 <= k < at && k < h.len() && #[trigger] h[k] is Stop;
+    assert(h2.take(h.len() as int)[k] == h2[k]);
+    assert(h =~= h2.take(h.len() as int));
+    assert(h2[k] is Stop);
+    assert(b[i] == a[i]);
+}
+
+/// The last clock read is no earlier than any, so it came after the request too.
+#[verifier::spinoff_prover]
+proof fn lemma_stop_last(h: Seq<Ev>, a: Seq<Act>)
+    requires
+        stop_ticked(h, a),
+        ticks_rise(a),
+    ensures
+        last_tick(a) matches Some(t) && stopped(h, t),
+{
+    let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i] matches Act::Tick { at } && 0 <= at <= h.len() && stopped(h, at));
+    lemma_tick_last(a);
+    let t = last_tick(a)->0;
+    let k = choose|k: int| 0 <= k < a.len() && #[trigger] a[k] == (Act::Tick { at: t }) && forall|m: int| k < m < a.len() ==> !(#[trigger] a[m] is Tick);
+    assert(i <= k);
+    assert(a[i]->Tick_at <= t);
+}
+
+/// The clock reads of a life are in order (`life_timed`).
+pub open spec fn ticks_rise(a: Seq<Act>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < a.len() ==> ((#[trigger] a[i]) matches Act::Tick { at } ==> ((#[trigger] a[j]) matches Act::Tick { at: b } ==> at < b))
+}
+
+/// A life began with a datagram.
+proof fn lemma_born_recv(s: SpecServer, w: World, j: int)
+    requires
+        world_ok(s, w),
+        heard_ok(s, w),
+        0 <= j < w.ls.len(),
+    ensures
+        s.hist[born(w.ls[j])] is Recv,
+{
+    crate::heard_step::lemma_lives_heard(s, w);
+    let l = w.ls[j];
+    assert(ticks_ok(s.hist, l) && all_came(s.hist, s.cfg, l));
+    reveal(all_came);
+    assert(came(s.hist, s.cfg, l, l.acts.take(0), l.acts[0]));
+}
+
+/// A stopping server's step on the connection of `w`'s life `j`: that life has ticked at the turn's clock.
+#[verifier::spinoff_prover]
+proof fn lemma_part_ticked(s: SpecServer, w: World, j: int)
+    requires
+        world_ok(s, w),
+        heard_ok(s, w),
+        0 <= j < w.ls.len(),
+        !over(w.ls[j]),
+        stop_read(s.hist),
+    ensures
+        stop_ticked(s.hist, w.ls[j].acts),
+{
+    let (h, l) = (s.hist, w.ls[j]);
+    let n = h.len() - 2;
+    assert(ticks_ok(h, l));
+    lemma_born_recv(s, w, j);
+    assert(born(l) < n);
+    assert(ticked(l, n));
+    let i = choose|i: int| 0 <= i < l.acts.len() && #[trigger] l.acts[i] == (Act::Tick { at: n });
+    let k = choose|k: int| 0 <= k < n && #[trigger] h[k] is Stop;
+    assert(stopped(h, n));
+    assert(l.acts[i] matches Act::Tick { at } && 0 <= at <= h.len() && stopped(h, at));
 }
 
 pub open spec fn none_read() -> ReadTo {
@@ -92,8 +183,8 @@ pub open spec fn shut_code(q: SpecQuicServer) -> u64 {
 
 /// If `q` has closed with an application error, the acts `a` give the reason.
 #[verifier::opaque]
-pub open spec fn ended_so(a: Seq<Act>, q: SpecQuicServer) -> bool {
-    app_shut(q) ==> app_so(q.log, a, shut_code(q))
+pub open spec fn ended_so(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer) -> bool {
+    app_shut(q) ==> app_why(h, q, a, shut_code(q))
 }
 
 /// Only the client's streams are read, so what is read of the others does not count.
@@ -161,12 +252,13 @@ proof fn lemma_opened_even(hd: spec_fn(u64) -> Seq<u8>, hd2: spec_fn(u64) -> Seq
 
 /// A reason stays while what was taken in and read does.
 #[verifier::spinoff_prover]
-pub proof fn lemma_so_kept(log: Seq<TlsCall>, a: Seq<Act>, b: Seq<Act>, c: u64)
+pub proof fn lemma_so_kept(h: Seq<Ev>, h2: Seq<Ev>, log: Seq<TlsCall>, a: Seq<Act>, b: Seq<Act>, c: u64)
     requires
-        app_so(log, a, c),
+        app_so(h, log, a, c),
+        stop_ticked(h, a) ==> stop_ticked(h2, b),
         forall|x: u64| #[trigger] h3_read(b, x) == h3_read(a, x),
     ensures
-        app_so(log, b, c),
+        app_so(h2, log, b, c),
 {
     let fs = got_frames(log, 0);
     if h3_ended(none_read(), fs, read_by(a), c) {
@@ -185,9 +277,9 @@ pub proof fn lemma_so_kept(log: Seq<TlsCall>, a: Seq<Act>, b: Seq<Act>, c: u64)
 // One unit
 // =====================================================================================================================
 
-/// Why the unit from `p` left `q` closing with the application error `c`: `closing_read`'s reasons, or the server stopped.
-pub open spec fn unit_app(p: Option<SpecQuicServer>, q: SpecQuicServer, c: u64) -> bool {
-    closed_for(p, q, c) || c == H3_NO_ERROR
+/// Why the unit `u` from `p` left `q` closing with the application error `c`: `closing_read`'s reasons, or the server stopped.
+pub open spec fn unit_app(u: Unit, p: Option<SpecQuicServer>, q: SpecQuicServer, c: u64) -> bool {
+    closed_for(p, q, c) || c == H3_NO_ERROR && u is Part
 }
 
 /// A datagram.
@@ -242,7 +334,7 @@ proof fn lemma_unit_app(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x:
         is_closing(new.slots[c].q),
         new.slots[c].q.h3s.conn.v_close_spec() matches Some((app, y, _)) && app && x == y,
     ensures
-        unit_app(conn_in(old, c), new.slots[c].q, x),
+        unit_app(u, conn_in(old, c), new.slots[c].q, x),
 {
     let (a, b) = (old.slots[c].q, new.slots[c].q);
     reveal(app_closed);
@@ -278,19 +370,20 @@ proof fn lemma_unit_app(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x:
 
 /// The connection that made the close says so of the life, which did `b` and then read what it had not said yet.
 #[verifier::spinoff_prover]
-proof fn lemma_app_now(a: Seq<Act>, b: Seq<Act>, p: Option<SpecQuicServer>, q: SpecQuicServer, c: u64)
+proof fn lemma_app_now(h: Seq<Ev>, u: Unit, a: Seq<Act>, b: Seq<Act>, p: Option<SpecQuicServer>, q: SpecQuicServer, c: u64)
     requires
-        unit_app(p, q, c),
+        unit_app(u, p, q, c),
+        u is Part ==> stop_ticked(h, a),
         is_closing(q),
         p matches Some(o) ==> o.h3s.conn.v_phase_spec() is Open,
         q.h3s.conn.v_close_spec() matches Some((app, y, _)) && app && c == y,
         a == b + said_acts(p, q, b),
         forall|x: u64| x % 2 == 1 ==> #[trigger] h3_read(b, x) == (0nat, false),
     ensures
-        app_so(q.log, a, c),
+        app_why(h, q, a, c),
 {
-    if c != H3_NO_ERROR && c != H3_GENERAL_PROTOCOL_ERROR {
-        let fs = got_frames(q.log, 0);
+    let fs = got_frames(q.log, 0);
+    if exists|r: ReadTo| #[trigger] h3_ended(read_before(p), fs, r, c) {
         let r0 = choose|r: ReadTo| #[trigger] h3_ended(read_before(p), fs, r, c);
         assert(read_ended(p, q, r0));
         let r = read_last(p, q);
@@ -312,9 +405,10 @@ proof fn lemma_app_now(a: Seq<Act>, b: Seq<Act>, p: Option<SpecQuicServer>, q: S
 
 /// A connection that had ended: its life took in nothing and read nothing in the unit.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_ended(a: Seq<Act>, m: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer)
+proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer)
     requires
-        ended_so(a, p),
+        ended_so(h, a, p),
+        h.is_prefix_of(h2),
         !conn_open(p),
         p == q || one_call(p, q),
         why_told(p),
@@ -322,7 +416,7 @@ proof fn lemma_slot_ended(a: Seq<Act>, m: Seq<Act>, b: Seq<Act>, p: SpecQuicServ
         m == b || m == b + said_acts(Some(p), q, b),
         app_shut(q) ==> app_shut(p),
     ensures
-        ended_so(m, q),
+        ended_so(h2, m, q),
 {
     reveal(ended_so);
     if p != q {
@@ -336,14 +430,19 @@ proof fn lemma_slot_ended(a: Seq<Act>, m: Seq<Act>, b: Seq<Act>, p: SpecQuicServ
         assert forall|x: u64| #[trigger] h3_read(m, x) == h3_read(a, x) by {
             lemma_unsaid_read(a, b, x);
         }
-        lemma_so_kept(q.log, a, m, shut_code(q));
+        if stop_ticked(h, a) {
+            lemma_stop_kept(h, h2, a, m);
+        }
+        if app_so(h, q.log, a, shut_code(q)) {
+            lemma_so_kept(h, h2, q.log, a, m, shut_code(q));
+        }
     }
 }
 
 /// What is known of the lives at a view: each connection that closed with an application error has its reason in its life.
 #[verifier::opaque]
 pub open spec fn apps_told(s: SpecServer, w: World) -> bool {
-    forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> ended_so(w.ls[w.who[c]].acts, s.slots[c].q)
+    forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> ended_so(s.hist, w.ls[w.who[c]].acts, s.slots[c].q)
 }
 
 /// The step of a run, as the lemmas here take it.
@@ -357,6 +456,26 @@ pub open spec fn app_step(old: SpecServer, u: Unit, new: SpecServer, w: World, w
     &&& conns_on(old, u, new)
     &&& !(u is Transmit) ==> logs_same(old, new)
     &&& slots_moved(cert_names(old.cfg), old, new)
+    &&& old.hist.is_prefix_of(new.hist)
+    &&& u is Part ==> stop_read(old.hist)
+}
+
+/// The life of the connection that a stopping server parts with.
+#[verifier::spinoff_prover]
+proof fn lemma_part_was(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        app_step(old, u, new, w, w2),
+        w2.who.contains_key(c),
+        old.slots.contains_key(c),
+        u is Part,
+    ensures
+        0 <= w2.who[c] < w.ls.len(),
+        stop_ticked(old.hist, w.ls[w2.who[c]].acts),
+{
+    reveal(app_step);
+    lemma_slot_was(old, u, new, w, w2, c);
+    reveal(worlds_on);
+    lemma_part_ticked(old, w, w.who[c]);
 }
 
 /// A slot whose connection was open, or that the unit made, and that closed in the unit with an application error.
@@ -370,7 +489,7 @@ proof fn lemma_app_fresh(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         old.slots.contains_key(c) ==> close_told(old.slots[c].q) && why_told(old.slots[c].q),
         !old.slots.contains_key(c) ==> sent_log(new.slots[c].q).len() == 0,
     ensures
-        app_so(new.slots[c].q.log, w2.ls[w2.who[c]].acts, shut_code(new.slots[c].q)),
+        app_why(new.hist, new.slots[c].q, w2.ls[w2.who[c]].acts, shut_code(new.slots[c].q)),
 {
     reveal(app_step);
     lemma_slot_before(old, u, new, w, w2, c);
@@ -397,7 +516,16 @@ proof fn lemma_app_fresh(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         lemma_unsaid_read(acts_before(w, j), b, y);
         lemma_odd_unread(old, w, j, y);
     }
-    lemma_app_now(w2.ls[j].acts, b, p, q, x);
+    if u is Part {
+        assert(old.slots.contains_key(c));
+        lemma_part_was(old, u, new, w, w2, c);
+        assert(acts_before(w, j) == w.ls[j].acts);
+        assert forall|i: int| 0 <= i < w.ls[j].acts.len() implies w2.ls[j].acts[i] == #[trigger] w.ls[j].acts[i] by {
+            assert(b[i] == acts_before(w, j)[i]);
+        }
+        lemma_stop_kept(old.hist, new.hist, w.ls[j].acts, w2.ls[j].acts);
+    }
+    lemma_app_now(new.hist, u, w2.ls[j].acts, b, p, q, x);
 }
 
 /// Slot `c` over a unit.
@@ -409,7 +537,7 @@ proof fn lemma_app_slot(old: SpecServer, u: Unit, new: SpecServer, w: World, w2:
         w2.who.contains_key(c),
         !old.slots.contains_key(c) ==> sent_log(new.slots[c].q).len() == 0,
     ensures
-        ended_so(w2.ls[w2.who[c]].acts, new.slots[c].q),
+        ended_so(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q),
 {
     if old.slots.contains_key(c) && !conn_open(old.slots[c].q) {
         lemma_app_stale(old, u, new, w, w2, c);
@@ -436,7 +564,7 @@ proof fn lemma_app_stale(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         w2.who.contains_key(c),
         old.slots.contains_key(c) && !conn_open(old.slots[c].q),
     ensures
-        ended_so(w2.ls[w2.who[c]].acts, new.slots[c].q),
+        ended_so(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q),
 {
     reveal(app_step);
     lemma_slot_before(old, u, new, w, w2, c);
@@ -445,7 +573,7 @@ proof fn lemma_app_stale(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
     let b = lemma_life_moved(old, u, new, w, w2, j);
     lemma_slot_after(old, u, new, w, w2, c, b);
     lemma_slot_was(old, u, new, w, w2, c);
-    assert(ended_so(w.ls[j].acts, o)) by { reveal(apps_told) }
+    assert(ended_so(old.hist, w.ls[j].acts, o)) by { reveal(apps_told) }
     if app_shut(q) {
         lemma_close_kept(o, q);
         assert(!conn_open(q) && q.h3s.conn.v_close_spec() == o.h3s.conn.v_close_spec());
@@ -468,7 +596,7 @@ proof fn lemma_app_stale(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         }
         assert(app_shut(o));
     }
-    lemma_slot_ended(w.ls[j].acts, w2.ls[j].acts, b, o, q);
+    lemma_slot_ended(old.hist, new.hist, w.ls[j].acts, w2.ls[j].acts, b, o, q);
 }
 
 /// Every slot over a unit.
@@ -481,7 +609,7 @@ proof fn lemma_apps_unit(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
     ensures
         apps_told(new, w2),
 {
-    assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies ended_so(w2.ls[w2.who[c]].acts, new.slots[c].q) by {
+    assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies ended_so(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q) by {
         lemma_app_slot(old, u, new, w, w2, c);
     }
     reveal(apps_told);
@@ -503,6 +631,20 @@ pub proof fn lemma_apps_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     } else {
         reveal(apps_told);
     }
+}
+
+/// A step of a run adds to the history, and a stopping server's comes after the request to stop.
+#[verifier::spinoff_prover]
+proof fn lemma_part_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+    ensures
+        run[i].hist.is_prefix_of(run[i + 1].hist),
+        units[i] is Part ==> stop_read(run[i].hist),
+{
+    assert(unit_turn(run[i], units[i]));
+    assert(run[i + 1].hist.take(run[i].hist.len() as int) == run[i].hist);
 }
 
 /// The step of a run is one.
@@ -528,6 +670,7 @@ proof fn lemma_app_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_led_told(h, cfg, run, units, i);
     lemma_led_heard(h, cfg, run, units, i);
     lemma_run_moved(h, cfg, run, units, i);
+    lemma_part_read(h, cfg, run, units, i);
     reveal(app_step);
 }
 
@@ -842,13 +985,13 @@ pub open spec fn quic_none(b: Seq<u8>) -> bool {
 
 /// Up to act `i` the life gives the reason too, if it only sent since act `n`.
 #[verifier::spinoff_prover]
-pub proof fn lemma_ended_till(a: Seq<Act>, q: SpecQuicServer, n: int, i: int)
+pub proof fn lemma_ended_till(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, n: int, i: int)
     requires
-        ended_so(a, q),
+        ended_so(h, a, q),
         0 <= n <= i <= a.len(),
         sends_from(a, n),
     ensures
-        ended_so(a.take(i), q),
+        ended_so(h, a.take(i), q),
 {
     reveal(ended_so);
     let b = a.take(i);
@@ -861,21 +1004,76 @@ pub proof fn lemma_ended_till(a: Seq<Act>, q: SpecQuicServer, n: int, i: int)
             }
             lemma_unsaid_read(b, a, x);
         }
-        lemma_so_kept(q.log, a, b, shut_code(q));
+        if stop_ticked(h, a) {
+            assert forall|k: int| 0 <= k < a.len() && #[trigger] a[k] is Tick implies k < b.len() && b[k] == a[k] by {
+                if k >= i {
+                    assert(a[k] is Sent);
+                }
+            }
+            lemma_stop_kept(h, h, a, b);
+        }
+        if app_so(h, q.log, a, shut_code(q)) {
+            lemma_so_kept(h, h, q.log, a, b, shut_code(q));
+        }
     }
+}
+
+/// It stays the reason as the history goes on.
+pub proof fn lemma_ended_later(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer)
+    requires
+        ended_so(h, a, q),
+        h.is_prefix_of(h2),
+    ensures
+        ended_so(h2, a, q),
+{
+    reveal(ended_so);
+    if stop_ticked(h, a) {
+        lemma_stop_kept(h, h2, a, a);
+    }
+}
+
+/// The streams that the client allows us by the log are those that it does by the acts.
+#[verifier::spinoff_prover]
+proof fn lemma_few_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer)
+    requires
+        too_few_uni(q),
+        q.tls.cfg == cfg.chains && q.tls.tp == l.tp,
+        norm(raw(h, a)) == norm(q.log),
+    ensures
+        max_streams(frames_in(h, a), false, their_tp(tls(h, cfg, l, a).1).initial_max_streams_uni) < 3,
+{
+    hide(quictls::api_spec::qs_tls::tls_fold);
+    reveal(quictls::api_spec::qs_credit::log_few);
+    crate::heard_fold::lemma_tls_raw(h, cfg, l, a);
+    crate::heard_fold::lemma_fold_same(cfg.chains, l.tp, raw(h, a), q.log);
+    let ev = tls(h, cfg, l, a).1;
+    crate::credit::lemma_params_same(ev);
+    crate::credit::lemma_in_raw(h, a);
+    crate::credit::lemma_pkts_norm(raw(h, a));
+    crate::credit::lemma_pkts_norm(q.log);
+    crate::credit::lemma_limits(frames_in(h, a), 0, false, their_tp(ev).initial_max_streams_uni);
 }
 
 /// The reason that the acts `a` give is one of those that `app_known` names.
 #[verifier::spinoff_prover]
-pub proof fn lemma_app_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, c: u64)
+pub proof fn lemma_app_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer, c: u64)
     requires
-        app_so(log, a, c),
-        norm(raw(h, a)) == norm(log),
+        app_why(h, q, a, c),
+        ticks_rise(a),
+        q.tls.cfg == cfg.chains && q.tls.tp == l.tp,
+        norm(raw(h, a)) == norm(q.log),
     ensures
         app_known(h, cfg, l, a, c),
 {
+    let log = q.log;
+    if !app_so(h, log, a, c) {
+        lemma_few_judged(h, cfg, l, a, q);
+    }
     let fs = got_frames(log, 0);
     let g = frames_in(h, a);
+    if stop_ticked(h, a) {
+        lemma_stop_last(h, a);
+    }
     lemma_bare_frames(h, a);
     lemma_norm_frames(raw(h, a));
     lemma_norm_frames(log);

@@ -4,7 +4,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::closed_h3::{apps_told, ended_so, lemma_apps_upto, lemma_ended_till};
+use crate::closed_h3::{apps_told, ended_so, lemma_apps_upto, lemma_ended_later, lemma_ended_till};
 use crate::closing_frame::*;
 use crate::quiet_h3::{lemma_open_quiet, lemma_quiet_sends, quiet};
 use crate::credit::*;
@@ -51,7 +51,7 @@ pub open spec fn ground(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8>, a: 
     &&& recorded(ps, q.v_conn_spec())
     &&& has_close(ps) ==> reasoned(q)
     // and for an application error of HTTP/3's by what the life had read
-    &&& ended_so(a, q)
+    &&& ended_so(h, a, q)
     &&& has_close(ps) ==> sent_log(q)[sents(a).len() as int] == ps && sents(a).len() < sent_log(q).len()
     // it was open when `ps` went out, unless that is its close
     &&& !only_closes(ps) ==> clean(q) && quiet(q.log, a)
@@ -215,7 +215,7 @@ proof fn lemma_ground_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
             reveal(told_by);
             reveal(acts_in);
         }
-        lemma_ended_till(a, q, n, i);
+        lemma_ended_till(h, a, q, n, i);
         assert(!only_closes(ps) ==> quiet(q.log, a.take(i))) by {
             reveal(quiet_since);
             assert(sent_log(q)[sents(a.take(i)).len() as int] == ps);
@@ -239,7 +239,7 @@ pub open spec fn just_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
     &&& h1.is_prefix_of(h)
     &&& sents(l.acts) == sent_log(q)
     &&& shut_by(sents(l.acts), q.v_conn_spec())
-    &&& ended_so(l.acts, q)
+    &&& ended_so(h, l.acts, q)
     &&& quiet_since(l.acts, q, sents(l.acts.take(n)).len() as int)
     &&& opened_none(frames_out(h, l.acts))
     &&& sends_from(l.acts, n)
@@ -380,8 +380,9 @@ proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
     assert(shut_by(sents(m.acts), q.v_conn_spec())) by {
         reveal(lives_shut);
     }
-    assert(ended_so(m.acts, q)) by {
+    assert(ended_so(h, m.acts, q)) by {
         reveal(apps_told);
+        lemma_ended_later(new.hist, h, m.acts, q);
     }
     assert(sent_ok(old, c, u->Transmit_now, new));
     assert(life_grows(r.0.ls[i], m));

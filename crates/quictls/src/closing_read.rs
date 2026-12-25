@@ -6,6 +6,8 @@
 use vstd::prelude::*;
 
 use crate::api::qs_reset_step;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api_spec::qs_credit::{few_told, log_few};
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_step::*;
@@ -28,6 +30,8 @@ use quic::aead::SpecKeyPair;
 use quic::api_spec::conn_rx::*;
 use quic::api_spec::conn_step::{conn_step_on_reset_candidate, conn_step_on_timeout};
 use quic::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quic::api_spec::credit::few_uni;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::h3s_closes::*;
 use quic::api_spec::h3s_compose::{h3s_step_transmit, h3s_conn_only, h3s_step_on_timeout, h3s_step_pump};
@@ -35,8 +39,7 @@ use quic::api_spec::h3s_view::SpecH3Server;
 use quic::conn::conn_close_kept;
 use quic::datagram::{PathId, SpecOutDatagram};
 use quic::frame::SpecFrame;
-use h3::limits::MIN_PEER_UNI_STREAMS;
-use quic::h3_server_api::{h3s_held_ok, h3s_peer_uni};
+use quic::h3_server_api::h3s_held_ok;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use quic::h3s_cut::*;
 use quic::h3s_event::AppEvent;
@@ -57,15 +60,15 @@ pub open spec fn read_before(p: Option<SpecQuicServer>) -> spec_fn(u64) -> (nat,
     }
 }
 
-/// The streams of the connection `m` took the packets of `q`'s log, and the client allows HTTP/3 fewer than its three streams.
-pub open spec fn too_few_uni(m: SpecConn, q: SpecQuicServer) -> bool {
-    m.v_phase_spec() is Open && streams_took_log(m, q.log) && (h3s_peer_uni(m) matches Some(l) && l < MIN_PEER_UNI_STREAMS)
+/// The client allows us fewer than HTTP/3's three streams, by its ClientHello and the packets in the log.
+pub open spec fn too_few_uni(q: SpecQuicServer) -> bool {
+    log_few(q.tls.cfg, q.tls.tp, q.log)
 }
 
 /// The call that made `q` of `p`, or began it, closed it with the application error `c` for one of HTTP/3's reasons.
 pub open spec fn closed_for(p: Option<SpecQuicServer>, q: SpecQuicServer, c: u64) -> bool {
     ||| exists|r: spec_fn(u64) -> (nat, bool)| #[trigger] h3_ended(read_before(p), got_frames(q.log, 0), r, c)
-    ||| c == H3_GENERAL_PROTOCOL_ERROR && exists|m: SpecConn| #[trigger] too_few_uni(m, q)
+    ||| c == H3_GENERAL_PROTOCOL_ERROR && too_few_uni(q)
 }
 
 /// If the call left `q` closing with an application error, it closed it for one of HTTP/3's reasons.
@@ -95,6 +98,7 @@ proof fn lemma_pump_closed(p: Option<SpecQuicServer>, o: SpecH3Server, m: SpecH3
         n.conn.v_phase_spec() is Closing ==> m.conn.v_phase_spec() is Open || m.conn.v_phase_spec() is Closing,
         streams_took_log(m.conn, q.log),
         q.h3s.conn == n.conn,
+        few_told(q),
         !m.h3.v_closed(),
         // `o`: the connection before the call, or as it was made
         conn_rx_run(o.conn, m.conn, gs),
@@ -120,7 +124,7 @@ proof fn lemma_pump_closed(p: Option<SpecQuicServer>, o: SpecH3Server, m: SpecH3
             let r = lemma_cut_ended(c0, o, m, fs, gs, k, c);
             assert(read_before(p) =~= (|x: u64| h3s_read(o, x)));
         } else {
-            assert(too_few_uni(m.conn, q));
+            assert(few_uni(q.h3s.conn));
         }
     }
 }
@@ -139,6 +143,7 @@ proof fn lemma_same_lc(a: SpecConn, b: SpecConn)
 proof fn lemma_settle_closed(p: Option<SpecQuicServer>, o: SpecH3Server, s: SpecQuicServer, q: SpecQuicServer, ev: Seq<AppEvent>, gs: Seq<SpecFrame>)
     requires
         qs_ensures_settle(s, q, Seq::empty(), ev),
+        few_told(q),
         no_app(s.h3s.conn),
         streams_took_log(s.h3s.conn, s.log),
         !s.h3s.h3.v_closed(),
@@ -252,6 +257,7 @@ proof fn lemma_settle_took(old: SpecQuicServer, s: SpecQuicServer, st: SpecQuicS
         no_app(s.h3s.conn),
         st == (SpecQuicServer { stash: st.stash, ..s }),
         qs_ensures_settle(st, new, Seq::empty(), ev),
+        few_told(new),
     ensures
         app_closed(Some(old), new),
 {
@@ -351,6 +357,7 @@ proof fn lemma_alone_closed(old: SpecQuicServer, m: SpecH3Server, new: SpecQuicS
         streams_took_log(old.h3s.conn, old.log),
         h3s_held_ok(old.h3s),
         new.log == old.log,
+        few_told(new),
     ensures
         app_closed(Some(old), new),
 {
@@ -438,6 +445,16 @@ pub proof fn lemma_accept_closed(d: Seq<u8>, path: PathId, now: u64, r: SpecRand
 // After the close
 // =====================================================================================================================
 
+/// TLS keeps what it was made with.
+proof fn lemma_fed_same(old: SpecQuicServer, new: SpecQuicServer, r: SpecRand)
+    ensures
+        tls::rfc8446_run::tls_fed_by(old.tls, new.tls, r.tls) ==> new.tls.cfg == old.tls.cfg && new.tls.tp == old.tls.tp,
+{
+    if tls::rfc8446_run::tls_fed_by(old.tls, new.tls, r.tls) {
+        tls::rfc8446_run::lemma_fed_same(old.tls, new.tls, r.tls);
+    }
+}
+
 /// `receive` on a connection that has ended logs nothing.
 #[verifier::spinoff_prover]
 proof fn lemma_receive_mute(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
@@ -446,7 +463,9 @@ proof fn lemma_receive_mute(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
         !(old.h3s.conn.v_phase_spec() is Open),
     ensures
         new.log == old.log,
+        new.tls.cfg == old.tls.cfg && new.tls.tp == old.tls.tp,
 {
+    lemma_fed_same(old, new, r);
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
@@ -484,7 +503,9 @@ proof fn lemma_backlog_mute(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
         !(old.h3s.conn.v_phase_spec() is Open),
     ensures
         new.log == old.log,
+        new.tls.cfg == old.tls.cfg && new.tls.tp == old.tls.tp,
 {
+    lemma_fed_same(old, new, r);
     reveal(pump_step);
     let (s2, s2b, s3, s3c) = choose|s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer|
         #[trigger] pump_mid_kp(old, now, r, new, s2, s2b, s3, s3c);
@@ -507,6 +528,7 @@ pub proof fn lemma_ended_mute(old: SpecQuicServer, new: SpecQuicServer)
         !(old.h3s.conn.v_phase_spec() is Open),
     ensures
         new.log == old.log,
+        new.tls.cfg == old.tls.cfg && new.tls.tp == old.tls.tp,
 {
     if exists|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger] receive_step(old, d, path, now, r, new, ev) {
         let (d, path, now, r, ev) = choose|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
