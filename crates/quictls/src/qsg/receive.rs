@@ -404,6 +404,230 @@ pub proof fn lemma_settle_mono(a: nat, c: nat)
     ;
 }
 
+
+/// `rx_post`'s clauses on the pipeline and TLS's step (`lemma_rx_post_refed`'s, for rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_rx_step_facts(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
+    r: SpecRand)
+    requires
+        rx_step_post(v0, s1, s2, d, path, now, r),
+    ensures
+        h3s_step_receive_kp(v0.h3s, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, r.conn, s1.h3s, s1.kp,
+            s1.failed_lh),
+        s1.sec == sec_after(v0.kp, s1.kp, v0.sec),
+        s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, log: s1.log, ..v0 }),
+        rx_logged(v0, s1, d),
+        qs_ensures_tls_step(s1, s2, now, r, feed_max(d)),
+        s2.stash == s1.stash,
+        kp_ok(s1),
+        kp_step(s1, s2),
+        ev_load(s1.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+{
+    hide(kp_ok);
+    hide(kp_step);
+    hide(qs_ensures_tls_step);
+    reveal(rx_step_post);
+}
+
+/// TLS's step in `rx_post`'s words.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_tls_glue(s1: SpecQuicServer, s2: SpecQuicServer)
+    requires
+        kp_ok(s1),
+        kp_step(s1, s2),
+    ensures
+        qs_kp_glue(s1, s2),
+{
+}
+
+/// TLS's step reads the CRYPTO fed only.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_tls_fed(s1: SpecQuicServer, s2: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+    requires
+        qs_ensures_tls_step(s1, s2, now, r, max),
+    ensures
+        v_fed_kept(s2.h3s.conn, s1.h3s.conn),
+{
+}
+
+/// What the refeed leaves of the CRYPTO held.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_refed_held(s2: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, max: nat)
+    requires
+        qs_ensures_refeed(s2, v, d, path, now, r, max),
+    ensures
+        v.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(v.h3s.conn),
+        v_loads_ok(v.h3s.conn),
+{
+}
+
+/// `rx_post`'s clauses but the refeed's own, TLS completed on this datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_refed_facts(
+    v0: SpecQuicServer,
+    s1: SpecQuicServer,
+    s2: SpecQuicServer,
+    s2b: SpecQuicServer,
+    v: SpecQuicServer,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    was: bool,
+    refed: bool,
+)
+    requires
+        refed,
+        was == v0.h3s.conn.v_live(PacketKind::OneRtt),
+        rx_step_post(v0, s1, s2, d, path, now, r),
+        qsg_core_ok(s2),
+        ended_ok(s2),
+        refeed_maybe(s2, v, d, path, now, r, was, refed, s2b),
+        v.keys.len() == 3,
+    ensures
+        h3s_step_receive_kp(v0.h3s, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, r.conn, s1.h3s, s1.kp,
+            s1.failed_lh),
+        s1.sec == sec_after(v0.kp, s1.kp, v0.sec),
+        s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, log: s1.log, ..v0 }),
+        rx_logged(v0, s1, d),
+        qs_ensures_tls_step(s1, s2, now, r, feed_max(d)),
+        s2.stash == s1.stash,
+        qs_kp_glue(s1, s2),
+        ev_load(s2.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+{
+    hide(kp_ok);
+    hide(kp_step);
+    hide(qs_ensures_tls_step);
+    hide(qs_kp_glue);
+    hide(v_fed_kept);
+    hide(ev_load);
+    lemma_rx_step_facts(v0, s1, s2, d, path, now, r);
+    lemma_rx_tls_glue(s1, s2);
+    lemma_rx_tls_fed(s1, s2, now, r, feed_max(d));
+    lemma_ev_fed(s2.h3s.conn, s1.h3s.conn);
+}
+
+/// What `lemma_rx_refed_end` reads in the refeed.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_refed_open(s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
+    r: SpecRand, was: bool)
+    requires
+        refeed_maybe(s2, v, d, path, now, r, was, true, s2b),
+    ensures
+        !was && s2.h3s.conn.v_live(PacketKind::OneRtt),
+        v.stash == s2.stash,
+        qs_ensures_refeed(s2, v, d, path, now, r, feed_max(d)),
+        ev_load(v.h3s.conn) <= ev_load(s2.h3s.conn) + d.len(),
+{
+    hide(qsg_core_ok);
+    hide(qs_ensures_refeed);
+    hide(qs_ensures_feed);
+    hide(qs_kp_glue);
+    hide(kp_ok);
+    hide(ev_load);
+    hide(sec_after);
+    reveal(refeed_maybe);
+    reveal(refeed_post);
+}
+
+/// `rx_post`'s last clauses, TLS completed on this datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_refed_end(v0: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>,
+    path: PathId, now: u64, r: SpecRand, was: bool)
+    requires
+        was == v0.h3s.conn.v_live(PacketKind::OneRtt),
+        refeed_maybe(s2, v, d, path, now, r, was, true, s2b),
+        s2.stash == v0.stash,
+        ev_load(s2.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+    ensures
+        !v0.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt),
+        v.stash == v0.stash,
+        v.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(v.h3s.conn),
+        v_loads_ok(v.h3s.conn),
+        ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + 2 * d.len(),
+{
+    hide(ev_load);
+    hide(qs_ensures_refeed);
+    lemma_rx_refed_open(s2, s2b, v, d, path, now, r, was);
+    lemma_rx_refed_held(s2, v, d, path, now, r, feed_max(d));
+}
+
+/// `lemma_rx_post`, TLS completed on this datagram (apart from the other case, for rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_rx_post_refed(
+    v0: SpecQuicServer,
+    s1: SpecQuicServer,
+    s2: SpecQuicServer,
+    s2b: SpecQuicServer,
+    v: SpecQuicServer,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    was: bool,
+    refed: bool,
+)
+    requires
+        refed,
+        was == v0.h3s.conn.v_live(PacketKind::OneRtt),
+        rx_step_post(v0, s1, s2, d, path, now, r),
+        qsg_core_ok(s2),
+        ended_ok(s2),
+        refeed_maybe(s2, v, d, path, now, r, was, refed, s2b),
+        v.keys.len() == 3,
+    ensures
+        rx_post(v0, v, d, path, now, r, s1, s2, s2b),
+{
+    hide(qsg_core_ok);
+    hide(qs_ensures_refeed);
+    hide(qs_ensures_feed);
+    hide(qs_ensures_tls_step);
+    hide(qs_kp_glue);
+    hide(kp_ok);
+    hide(v_crypto_held_ok);
+    hide(v_loads_ok);
+    hide(ev_load);
+    hide(sec_after);
+    reveal(refeed_maybe);
+    reveal(refeed_post);
+    lemma_rx_refed_facts(v0, s1, s2, s2b, v, d, path, now, r, was, refed);
+    lemma_rx_refed_end(v0, s2, s2b, v, d, path, now, r, was);
+    reveal(rx_post);
+}
+
+/// `lemma_rx_post` with no refeed.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_post_alone(
+    v0: SpecQuicServer,
+    s1: SpecQuicServer,
+    s2: SpecQuicServer,
+    s2b: SpecQuicServer,
+    v: SpecQuicServer,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    was: bool,
+    refed: bool,
+)
+    requires
+        !refed,
+        was == v0.h3s.conn.v_live(PacketKind::OneRtt),
+        rx_step_post(v0, s1, s2, d, path, now, r),
+        qsg_core_ok(s2),
+        ended_ok(s2),
+        refeed_maybe(s2, v, d, path, now, r, was, refed, s2b),
+        v.keys.len() == 3,
+    ensures
+        rx_post(v0, v, d, path, now, r, s1, s2, s2b),
+{
+    hide(qsg_core_ok);
+    reveal(rx_post);
+    reveal(rx_step_post);
+    reveal(refeed_maybe);
+    lemma_ev_fed(s2.h3s.conn, s1.h3s.conn);
+}
+
 /// `rx_post` from its parts: the pipeline (`v0` to `s1`), TLS's step (`s1` to `s2`), and the refeed (`s2` to `v`
 /// through `s2b`) when TLS completed on this datagram (`refed`).
 #[verifier::spinoff_prover]
@@ -430,13 +654,10 @@ pub proof fn lemma_rx_post(
     ensures
         rx_post(v0, v, d, path, now, r, s1, s2, s2b),
 {
-    hide(qsg_core_ok);
-    reveal(rx_post);
-    reveal(rx_step_post);
-    reveal(refeed_maybe);
-    lemma_ev_fed(s2.h3s.conn, s1.h3s.conn);
     if refed {
-        reveal(refeed_post);
+        lemma_rx_post_refed(v0, s1, s2, s2b, v, d, path, now, r, was, refed);
+    } else {
+        lemma_rx_post_alone(v0, s1, s2, s2b, v, d, path, now, r, was, refed);
     }
 }
 
