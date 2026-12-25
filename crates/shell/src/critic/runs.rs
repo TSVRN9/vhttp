@@ -182,6 +182,9 @@ proof fn lemma_vn_explained(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8
     assert(crate::dropped::slots_sound(v)) by {
         reveal(crate::dropped::slots_sound);
     }
+    assert(routes_held(v)) by {
+        reveal(routes_held);
+    }
     lemma_unit_preserves_datagram(v, run, units, d, from, read, rnd, new);
     lemma_explained_server_ok(new, run.push(new), units.push(Unit::Datagram { d, from, now: read, rnd }));
 }

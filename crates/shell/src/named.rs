@@ -453,6 +453,25 @@ pub proof fn lemma_there(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, j: 
     assert(over(w.ls[j]) || led(w, j));
 }
 
+/// The connection that leads life `j` does not have the ID `x`.
+pub open spec fn unheld(s: SpecServer, w: World, j: int, x: Seq<u8>) -> bool {
+    forall|c: ConnId| #[trigger] w.who.contains_key(c) && w.who[c] == j ==> !holds_id(s.slots[c].q, x)
+}
+
+/// No connection does.
+pub proof fn lemma_unheld(s: SpecServer, w: World, j: int, x: Seq<u8>)
+    requires
+        world_ok(s, w),
+        unissued(s, x),
+    ensures
+        unheld(s, w, j, x),
+{
+    assert forall|c: ConnId| #[trigger] w.who.contains_key(c) && w.who[c] == j implies !holds_id(s.slots[c].q, x) by {
+        assert(s.slots.dom().contains(c));
+        assert(s.slots.contains_key(c));
+    }
+}
+
 /// An act of such a life before event `n` gives no ID that is none of the draws there.
 #[verifier::spinoff_prover]
 proof fn lemma_act_unnamed(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, j: int, i: int, x: Seq<u8>)
@@ -464,7 +483,7 @@ proof fn lemma_act_unnamed(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, j
         ticks_ok(h, ls[j]),
         born(ls[j]) < s.hist.len(),
         !gone_by(ls[j], s.hist.len() as int),
-        unissued(s, x),
+        unheld(s, w, j, x),
         0 <= i < ls[j].acts.len(),
         ls[j].acts[i] matches Act::Sent { at, .. } ==> at < s.hist.len(),
     ensures
@@ -497,7 +516,7 @@ proof fn lemma_before_unnamed(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>
         ticks_ok(h, ls[j]),
         born(ls[j]) < s.hist.len(),
         !gone_by(ls[j], s.hist.len() as int),
-        unissued(s, x),
+        unheld(s, w, j, x),
     ensures
         !issued_to(h, acts_before(ls[j], s.hist.len() as int), x),
 {
@@ -518,7 +537,7 @@ proof fn lemma_before_unnamed(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>
 
 /// Nor do those before the last clock read.
 #[verifier::spinoff_prover]
-proof fn lemma_tick_unnamed(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, j: int, t: int, x: Seq<u8>)
+pub proof fn lemma_tick_unnamed(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, j: int, t: int, x: Seq<u8>)
     requires
         world_ok(s, w),
         drawn_for(s, w),
@@ -528,7 +547,7 @@ proof fn lemma_tick_unnamed(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, 
         ticks_ok(h, ls[j]),
         born(ls[j]) < s.hist.len(),
         !gone_by(ls[j], s.hist.len() as int),
-        unissued(s, x),
+        unheld(s, w, j, x),
         t < s.hist.len(),
     ensures
         until_tick(ls[j], t) matches Some(a) ==> !given_in_use(h, a, x),
@@ -608,6 +627,7 @@ pub proof fn lemma_unnamed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         ls[j],
         t,
     ) matches Some(a) ==> !given_in_use(h, a, x)) by {
+        lemma_unheld(s, w, j, x);
         lemma_before_unnamed(s, w, h, ls, j, x);
         lemma_tick_unnamed(s, w, h, ls, j, t, x);
     }

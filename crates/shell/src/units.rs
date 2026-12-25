@@ -342,6 +342,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             units_inv(self.view()),
             // no connection ID names two connections (RFC 9000 §5.1)
             crate::theorem::ids_own(self.view()),
+            // and each leads to its connection (§5.2)
+            crate::theorem::routes_held(self.view()),
             // each connection keeps its own invariants (`dropped`)
             slots_sound(self.view()),
             self.hist() == self.view().hist,
@@ -710,6 +712,7 @@ pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId
             &&& deadline_ok(s0, None) && deadline_ok(t, Some(5)) && timer_due(t, 5)
             &&& t.backlog.len() > 0
             &&& slots_sound(s0) && slots_sound(s1) && slots_sound(s2)
+            &&& crate::theorem::routes_held(s0) && crate::theorem::routes_held(s1) && crate::theorem::routes_held(s2)
             &&& forall|q1: SpecQuicServer| #[trigger] slot_sound(q1) ==> slots_sound(sat_moved(t, c, q1))
             &&& forall|q1: SpecQuicServer| !conn_ended(sat_hs(q)) ==> #[trigger] pump_less(t, sat_moved(t, c, q1), c)
             &&& slot_tail(c, seq![t]) && seq![t].last() == t
@@ -767,6 +770,9 @@ pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId
     assert(units_inv(s2));
     assert(slots_sound(s0) && slots_sound(s1) && slots_sound(s2)) by {
         reveal(slots_sound);
+    }
+    assert(crate::theorem::routes_held(s0) && crate::theorem::routes_held(s1) && crate::theorem::routes_held(s2)) by {
+        reveal(crate::theorem::routes_held);
     }
     assert forall|q1: SpecQuicServer| #[trigger] slot_sound(q1) implies slots_sound(sat_moved(t, c, q1)) by {
         reveal(slots_sound);

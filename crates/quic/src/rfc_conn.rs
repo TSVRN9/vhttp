@@ -354,6 +354,47 @@ pub open spec fn new_ids_owed(v: SpecConn) -> bool {
         || ids_of(log_frames(v.out_log)).contains((s, v.cids.issued_g[s as int]))
 }
 
+/// The client was given the connection ID `c` as number `s`: with our long headers (0), or in a NEW_CONNECTION_ID frame.
+pub open spec fn id_given(v: SpecConn, s: u64, c: Seq<u8>) -> bool {
+    s == 0 && ends_of(v).us.initial_source_connection_id == Some(c) || ids_of(log_frames(v.out_log)).contains((s, c))
+}
+
+/// An ID the client was given, and has not retired, is one the open connection takes packets for (RFC 9000 §5.1.1).
+pub proof fn lemma_given_active(v: SpecConn, s: u64, c: Seq<u8>)
+    requires
+        conn_tied(v),
+        v.v_phase_spec() is Open,
+        id_given(v, s, c),
+        !frames_of(rx_of(v.rx_log)).contains(SpecFrame::RetireConnectionId(s)),
+    ensures
+        crate::cid::local_has_cid(v.cids.local_cids.active_spec(), c),
+{
+    reveal(q_tied);
+    reveal(ids_gone);
+    reveal(local_tied);
+    let l = v.cids.local_cids;
+    l.lemma_wf();
+    if ids_of(log_frames(v.out_log)).contains((s, c)) {
+        l.lemma_sent_issued(s, c);
+    }
+    l.lemma_held(s);
+}
+
+/// What it refuses: such an ID out of use.
+pub proof fn lemma_given_dropped_rejects(v: SpecConn, s: u64, c: Seq<u8>)
+    requires
+        v.v_phase_spec() is Open,
+        id_given(v, s, c),
+        !frames_of(rx_of(v.rx_log)).contains(SpecFrame::RetireConnectionId(s)),
+        !crate::cid::local_has_cid(v.cids.local_cids.active_spec(), c),
+    ensures
+        !conn_tied(v),
+{
+    if conn_tied(v) {
+        lemma_given_active(v, s, c);
+    }
+}
+
 /// Of every state a connection reaches (`conn_tied` is in `conn_inv`).
 pub proof fn lemma_new_ids_owed(v: SpecConn)
     requires
@@ -681,8 +722,6 @@ proof fn lemma_packets_ran(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, v:
                 let q2 = rxq_of(v2);
                 lemma_peer_kept(p.cs, q.cid_limit, frames_of(rx_of(l + add)), q.peer_cids, q2.peer_cids);
                 lemma_rets_held(log_frames(log), q.peer_cids, q2.peer_cids);
-                lemma_local_kept(p.us.initial_source_connection_id, log_frames(log), q.local_cids, q2.local_cids);
-                lemma_gone_stay(frames_of(rx_of(l + add)), q.local_cids, q2.local_cids);
                 assert forall|k: PacketKind| q2.opens(k) implies crypto_tied(rx_of(l + add), k, #[trigger] q2.crx(k)) by {
                     assert(crypto_tied(rx_of(l + add), k, q.crx(k)));
                 }

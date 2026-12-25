@@ -285,6 +285,34 @@ pub open spec fn local_steps_ok(pending: Seq<u64>, ever: Seq<([u8; 8], [u8; 16])
     &&& forall|s: u64| 1 <= s <= m ==> #[trigger] sent_no(ever, t, s)
 }
 
+/// In frames numbered so, a number names one ID.
+proof fn lemma_step_one(t: Seq<(u64, Seq<u8>)>, s: u64, a: Seq<u8>, b: Seq<u8>)
+    requires
+        ids_in_step(t),
+        t.contains((s, a)),
+        t.contains((s, b)),
+    ensures
+        a == b,
+        1 <= s <= ids_top(t),
+    decreases t.len(),
+{
+    let (q, e) = (t.drop_last(), t.last());
+    assert(t.len() > 0);
+    assert forall|x: Seq<u8>| t.contains((s, x)) implies q.contains((s, x)) || e == (s, x) by {
+        let i = choose|i: int| 0 <= i < t.len() && t[i] == (s, x);
+        if i < q.len() {
+            assert(q[i] == t[i]);
+        }
+    }
+    if q.contains((s, a)) && q.contains((s, b)) {
+        lemma_step_one(q, s, a, b);
+    } else if q.contains((s, a)) {
+        lemma_step_one(q, s, a, a);
+    } else if q.contains((s, b)) {
+        lemma_step_one(q, s, b, b);
+    }
+}
+
 /// The ID issued as number `s` was sent.
 pub open spec fn sent_no(ever: Seq<([u8; 8], [u8; 16])>, t: Seq<(u64, Seq<u8>)>, s: u64) -> bool {
     t.contains((s, ever[s as int].0@))
@@ -626,6 +654,34 @@ impl LocalCids {
                 assert(sent_no(self.ever@, self.sent@, s));
             }
         }
+    }
+
+    /// The ID that a NEW_CONNECTION_ID frame sent gave is the one issued under its number.
+    pub proof fn lemma_sent_issued(&self, s: u64, c: Seq<u8>)
+        requires
+            self.wf(),
+            self.sent_spec().contains((s, c)),
+        ensures
+            1 <= s < self.issued().len(),
+            self.issued()[s as int] == c,
+    {
+        reveal(local_steps_ok);
+        lemma_step_one(self.sent@, s, c, c);
+        assert(sent_no(self.ever@, self.sent@, s));
+        lemma_step_one(self.sent@, s, c, self.ever@[s as int].0@);
+    }
+
+    /// An ID issued and in use still is in the list of those in use.
+    pub proof fn lemma_held(&self, s: u64)
+        requires
+            self.wf(),
+            s < self.issued().len(),
+            !id_ended(*self, s),
+        ensures
+            local_has_cid(self.active_spec(), self.issued()[s as int]),
+    {
+        let i = choose|i: int| 0 <= i < self.active@.len() && (#[trigger] self.active@[i]).0 == s;
+        assert(self.active_spec()[i].1@ == self.issued()[s as int]);
     }
 
     /// An active entry holds the CID issued under its sequence number.

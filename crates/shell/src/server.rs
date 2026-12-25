@@ -2094,6 +2094,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         d.len() <= MAX_RECV,
         admitted_ok(v, vs[0]),
         slots_sound(v),
+        routes_held(v),
     ensures
         explained(vs.last(), r.0, r.1),
         ran(run, units, r.0, r.1, Some(t)),
@@ -2302,7 +2303,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
     let d = slice_subrange(array_as_slice(rx), 0, len);
     proof {
         lemma_step_room(u, len as nat);
-        assert(slots_sound(v2)) by {
+        assert(slots_sound(v2) && routes_held(v2)) by {
             u.lemma_wf();
         }
     }

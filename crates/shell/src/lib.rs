@@ -92,6 +92,14 @@ pub mod live_rx;
 #[cfg(verus_keep_ghost)]
 pub mod settling;
 pub mod firsts;
+#[cfg(verus_keep_ghost)]
+pub mod reaches;
+#[cfg(verus_keep_ghost)]
+pub mod calm;
+#[cfg(verus_keep_ghost)]
+pub mod since;
+#[cfg(verus_keep_ghost)]
+pub mod received;
 pub mod lifted;
 pub mod named;
 pub mod causes;

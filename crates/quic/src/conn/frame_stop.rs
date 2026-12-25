@@ -651,8 +651,7 @@ pub(crate) proof fn lemma_run_long(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq
 pub open spec fn packet_settles(k: PacketKind, q: RxQ, q2: RxQ) -> bool {
     &&& q2 == (RxQ { peer_cids: q2.peer_cids, crx_i: q2.crx_i, live_i: q2.live_i, ..q })
     &&& if k is Handshake { !q2.live_i } else { q2.crx_i == q.crx_i && q2.live_i == q.live_i }
-    &&& local_moves(q.local_cids, q2.local_cids) && crate::cid::ids_stay(q.local_cids, q2.local_cids)
-    &&& !(k is OneRtt) ==> q2.local_cids == q.local_cids
+    &&& q2.local_cids == q.local_cids
     &&& peer_uses(q.peer_cids, q2.peer_cids)
 }
 
