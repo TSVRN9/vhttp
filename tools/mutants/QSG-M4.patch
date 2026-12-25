@@ -1,13 +1,13 @@
 diff --git a/crates/quictls/src/qsg/feed.rs b/crates/quictls/src/qsg/feed.rs
-index 367c8c5a2..513c5fb41 100644
+index 57d107d06..c9801ce54 100644
 --- a/crates/quictls/src/qsg/feed.rs
 +++ b/crates/quictls/src/qsg/feed.rs
-@@ -1222,7 +1222,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
-             forget_sec(&mut self.sec);
-         }
+@@ -1406,7 +1406,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+         let ghost v0 = self.view();
+         self.drop_app(was);
          let ghost vf = self.view();
 -        let rc = if code <= 0x3fff_ffff_ffff_ffff { code } else { INTERNAL_ERROR };
 +        let rc = if code <= 0x3fff_ffff_ffff_ffff { INTERNAL_ERROR } else { INTERNAL_ERROR };
+         self.shut(rc, now, Tracked(b));
          proof {
-             assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
-             assert(v0.keys[2] == old(self).keys@[2].deep_view());
+             lemma_failed_step(v0, vf, self.view(), was);

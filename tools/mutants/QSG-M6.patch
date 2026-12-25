@@ -1,11 +1,11 @@
 diff --git a/crates/quictls/src/qsg/feed.rs b/crates/quictls/src/qsg/feed.rs
-index 367c8c5a2..70c74f80f 100644
+index 57d107d06..eae3cb4bf 100644
 --- a/crates/quictls/src/qsg/feed.rs
 +++ b/crates/quictls/src/qsg/feed.rs
-@@ -1216,7 +1216,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
-         //# connections, with the exception of the PSKs associated with session
-         //# tickets, which SHOULD be discarded if possible.
-         let ghost v0 = self.view();
+@@ -1424,7 +1424,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+             final(self).view() == app_dropped(old(self).view(), was),
+     {
 -        if !was {
 +        if was || !was {
              forget_pair(&mut self.keys[2]);
