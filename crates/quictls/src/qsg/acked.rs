@@ -234,10 +234,11 @@ pub proof fn lemma_acks_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new:
 
 /// The poll of a transmit that left the connection open.
 #[verifier::spinoff_prover]
-proof fn lemma_tx_mid(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>) -> (m: SpecQuicServer)
+pub proof fn lemma_tx_mid(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>) -> (m: SpecQuicServer)
     requires
         transmit_step(old, now, new, p, out),
     ensures
+        new.stash == old.stash && new.log == old.log,
         new.h3s.conn.v_phase_spec() is Open ==> {
             &&& old.h3s.conn.v_phase_spec() is Open
             &&& m.h3s.conn.ld == old.h3s.conn.ld

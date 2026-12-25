@@ -177,6 +177,33 @@ pub proof fn lemma_named_sent(o: LdRun, n: LdRun, mad: u64, ks: Seq<(PacketKind,
     lemma_named_quiet(o, n, ks);
 }
 
+/// An ACK frame's steps are its own first, and those it causes.
+pub proof fn lemma_ack_acts(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, mad: u64)
+    requires
+        ld_ack(o, n, k, a, now, mad),
+    ensures
+        n.grew(o),
+        forall|i: int| o.steps.len() <= i < n.steps.len() ==> (#[trigger] n.steps[i]).act is Named || n.steps[i].act is LossTime || n.steps[i].act is Lost
+            || by_ack(n.steps[i].act),
+{
+    reveal(ld_ack);
+    reveal(ld_by);
+    let (m, q) = choose|m: LdRun, q: u64| #[trigger] ld_by(m, n, LdCause::Ack { k, a, now, q, mad }) && did_one(o, m, LdAct::Named { k, largest: a.largest });
+    super::ld_heard::lemma_heard_one_grew(o, m, LdAct::Named { k, largest: a.largest });
+    super::ld_run::lemma_grew_trans(o, m, n);
+    let l = o.steps.len() as int;
+    assert(n.steps[l] == m.steps[l]) by {
+        reveal(LdRun::grew);
+        assert(n.steps.subrange(0, l + 1)[l] == n.steps[l]);
+    }
+    assert forall|i: int| l <= i < n.steps.len() implies (#[trigger] n.steps[i]).act is Named || n.steps[i].act is LossTime || n.steps[i].act is Lost
+        || by_ack(n.steps[i].act) by {
+        if i > l {
+            assert(caused(LdCause::Ack { k, a, now, q, mad }, n.steps[i].act));
+        }
+    }
+}
+
 /// One ACK frame.
 #[verifier::spinoff_prover]
 proof fn lemma_named_ack(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, mad: u64, ks: Seq<(PacketKind, SpecAck)>)

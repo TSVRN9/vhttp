@@ -1,0 +1,471 @@
+//! The connection that hears its client on one path alone has one RTT estimator and one controller (RFC 9002 A.1), across the server's
+//! calls (`lone`); and what each call does to loss recovery is first steps no frame received makes, then those of the packets the
+//! call entered in the log, each taken with its frames (`went`).
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use super::rans::*;
+#[cfg(verus_keep_ghost)]
+use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_acts::{is_tls, no_rx};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_held::{lemma_ext_refl, log_ext};
+#[allow(unused_imports)]
+use crate::api_spec::qs_ensures::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_ran::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_kp::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_step::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_view::*;
+#[allow(unused_imports)]
+use crate::glue::TlsCall;
+#[cfg(verus_keep_ghost)]
+use h3::message::SpecResponse;
+#[allow(unused_imports)]
+use quic::api_spec::evict::path_slot;
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::*;
+#[allow(unused_imports)]
+use quic::aead::SpecKeyPair;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_compose::*;
+#[allow(unused_imports)]
+use quic::api_spec::h3s_view::SpecH3Server;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_frames::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_path::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::{clamped, LdRun};
+#[allow(unused_imports)]
+use quic::api_spec::conn_view::SpecConn;
+#[allow(unused_imports)]
+use quic::datagram::{PathId, SpecOutDatagram};
+#[allow(unused_imports)]
+use quic::frame::SpecFrame;
+#[allow(unused_imports)]
+use quic::h3_server_api::SendError;
+#[allow(unused_imports)]
+use quic::h3s_event::AppEvent;
+#[allow(unused_imports)]
+use quic::payload::PacketKind;
+#[allow(unused_imports)]
+use quic::route::CidUpdate;
+#[allow(unused_imports)]
+use quic::tp::TransportParams;
+
+verus! {
+
+/// Loss recovery has path `p`'s estimator alone while the connection is open, and a datagram kept came on `p`.
+pub open spec fn lone(q: SpecQuicServer, p: PathId) -> bool {
+    &&& q.h3s.conn.v_phase_spec() is Open ==> homed(q.h3s.conn.ld, path_slot(p))
+    &&& q.stash matches Some((_, x)) ==> x == p
+}
+
+/// Loss recovery from `a` to `b`, still open, by one call at `t`.
+pub open spec fn went(a: SpecQuicServer, b: SpecQuicServer, t: u64) -> bool {
+    b.h3s.conn.v_phase_spec() is Open ==> {
+        &&& a.h3s.conn.v_phase_spec() is Open
+        &&& log_ext(a.log, b.log)
+        &&& exists|m: LdRun| #[trigger] calm(a.h3s.conn.ld, m) && log_ran(m, b.h3s.conn.ld, b.log, a.log.len(), clamped(t, a.h3s.conn.now))
+    }
+}
+
+proof fn lemma_went_ran(a: SpecQuicServer, b: SpecQuicServer, t: u64)
+    requires
+        ran(a, b, t),
+    ensures
+        went(a, b, t),
+{
+    lemma_calm_refl(a.h3s.conn.ld);
+}
+
+/// A call that enters nothing in the log.
+proof fn lemma_went_calm(a: SpecQuicServer, b: SpecQuicServer, t: u64)
+    requires
+        b.log == a.log,
+        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && calm(a.h3s.conn.ld, b.h3s.conn.ld),
+    ensures
+        went(a, b, t),
+{
+    lemma_ext_refl(a.log);
+    lemma_idle_refl(b.h3s.conn.ld);
+    lemma_ran_none(b.h3s.conn.ld, b.h3s.conn.ld, b.log, clamped(t, a.h3s.conn.now));
+}
+
+/// A call that takes no step.
+proof fn lemma_went_same(a: SpecQuicServer, b: SpecQuicServer, t: u64)
+    requires
+        b.log == a.log,
+        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && b.h3s.conn.ld == a.h3s.conn.ld,
+    ensures
+        went(a, b, t),
+{
+    lemma_calm_refl(a.h3s.conn.ld);
+    lemma_went_calm(a, b, t);
+}
+
+// ---- receive -------------------------------------------------------------------------------------------------------------
+
+/// The slot's estimator is `p`'s alone, and the connection has a recovery.
+spec fn has_one(q: SpecQuicServer, p: PathId) -> bool {
+    q.h3s.conn.v_phase_spec() is Open ==> q.h3s.conn.rs is Some && homed(q.h3s.conn.ld, path_slot(p))
+}
+
+/// TLS's steps and the glue's.
+proof fn lemma_one_fed(a: SpecQuicServer, b: SpecQuicServer, p: PathId)
+    requires
+        has_one(a, p),
+        v_fed_kept(b.h3s.conn, a.h3s.conn),
+    ensures
+        has_one(b, p),
+{
+    if b.h3s.conn.v_phase_spec() is Open {
+        reveal(quic::api_spec::conn_on::conn_on);
+        lemma_homed_shed(a.h3s.conn.ld, b.h3s.conn.ld, path_slot(p));
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_one_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        has_one(a, path),
+        h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
+    ensures
+        has_one(b, path),
+{
+    let (c0, c2) = (a.h3s.conn, b.h3s.conn);
+    reveal(h3s_step_receive_kp);
+    let rx = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
+    let c1 = choose|c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(c0, rx, d, path, now, rand, c1, c2);
+    if c2.v_phase_spec() is Open {
+        lemma_unfold_v_phase_spec(c1);
+        lemma_unfold_v_phase_spec(c2);
+        lemma_unfold_v_phase_spec(c0);
+        quic::api_spec::conn_on::lemma_timed_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
+        lemma_homed_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_one_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        has_one(a, path),
+        h3s_step_refeed_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
+    ensures
+        has_one(b, path),
+{
+    let (c0, c1) = (a.h3s.conn, b.h3s.conn);
+    reveal(h3s_step_refeed_kp);
+    let rx = rx_of_kp(c0, seq![None, None, a.keys[2]], a.kp, a.failed_lh, qs_nn(a), d, now).0;
+    if c1 != c0 && c1.v_phase_spec() is Open {
+        quic::api_spec::conn_on::lemma_timed_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
+        lemma_homed_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
+    }
+}
+
+/// `settle`, after AEAD_LIMIT_REACHED's check.
+proof fn lemma_one_settle(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, now: u64, a0: Seq<AppEvent>, a1: Seq<AppEvent>, p: PathId)
+    requires
+        has_one(s, p),
+        qs_aead_close(s, c, now),
+        m == (SpecQuicServer { stash: m.stash, ..c }),
+        qs_ensures_settle(m, n, a0, a1),
+    ensures
+        has_one(n, p),
+{
+    reveal(h3s_step_pump);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_one_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        has_one(old, path),
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        has_one(new, path),
+{
+    lemma_one_first(old, s1, d, path, now, r.conn);
+    lemma_one_fed(s1, s2, path);
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        lemma_one_refeed(s2, s2b, d, path, now, r.refeed);
+        lemma_one_fed(s2b, s3, path);
+    }
+    lemma_one_settle(s3, s3c, SpecQuicServer { stash: new.stash, ..s3c }, new, now, Seq::empty(), ev, path);
+}
+
+/// `receive`, on the one path.
+#[verifier::spinoff_prover]
+pub proof fn lemma_went_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+        old.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.rs is Some,
+    ensures
+        went(old, new, now),
+        lone(old, path) ==> lone(new, path),
+{
+    lemma_ran_receive(old, d, path, now, r, new, ev);
+    lemma_went_ran(old, new, now);
+    if lone(old, path) {
+        assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+            s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)) by {
+            reveal(receive_step);
+        }
+        let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+            s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+        lemma_one_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    }
+}
+
+// ---- pump ----------------------------------------------------------------------------------------------------------------
+
+#[verifier::spinoff_prover]
+proof fn lemma_one_stash(v2: SpecQuicServer, v3: SpecQuicServer, v4: SpecQuicServer, now: u64, r: SpecRand, ev: Seq<AppEvent>, path: PathId)
+    requires
+        has_one(v2, path),
+        v2.stash matches Some((_, x)) ==> x == path,
+        pump_refeed(v2, v3, now, r),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+    ensures
+        has_one(v4, path),
+{
+    reveal(pump_refeed);
+    reveal(h3s_step_pump);
+    if v3 != (SpecQuicServer { stash: v3.stash, ..v2 }) {
+        let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
+        lemma_one_refeed(v2, s2b, d, path, now, r.refeed);
+        lemma_one_fed(s2b, s3, path);
+        lemma_one_settle(s3, v3, v3, v4, now, Seq::empty(), ev, path);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_one_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat), path: PathId)
+    requires
+        pump_step(old, now, r, new, ev, prog),
+        old.h3s.conn.v_phase_spec() is Open,
+        old.h3s.conn.rs is Some,
+        lone(old, path),
+    ensures
+        has_one(new, path),
+{
+    reveal(pump_step);
+    let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
+        pump_mid(old, now, r, new, ev, v1, v2, v3);
+    assert(has_one(v1, path)) by {
+        quic::api_spec::conn_on::lemma_on_backlog(old.h3s.conn, v1.h3s.conn);
+        reveal(quic::api_spec::conn_on::conn_on);
+        reveal(quic::conn::conn_ld_pumped);
+        if v1.h3s.conn.ld != old.h3s.conn.ld {
+            lemma_homed_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec(), path_slot(path));
+        }
+    }
+    assert(v_fed_kept(v2.h3s.conn, v1.h3s.conn)) by {
+        reveal(pump_feed);
+        super::inv::lemma_kept_refl(v1.h3s.conn);
+    }
+    lemma_one_fed(v1, v2, path);
+    lemma_one_stash(v2, v3, new, now, r, ev, path);
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_went_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
+    requires
+        pump_step(old, now, r, new, ev, prog),
+        old.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.rs is Some,
+    ensures
+        went(old, new, now),
+        forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
+{
+    assert(new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open) by {
+        reveal(pump_step);
+    }
+    assert(new.stash == old.stash || new.stash is None) by {
+        reveal(pump_step);
+    }
+    if old.h3s.conn.v_phase_spec() is Open {
+        let v1 = lemma_ran_pump(old, now, r, new, ev, prog);
+        if new.h3s.conn.v_phase_spec() is Open {
+            assert(calm(old.h3s.conn.ld, v1.h3s.conn.ld)) by {
+                reveal(quic::conn::conn_ld_pumped);
+                lemma_calm_refl(old.h3s.conn.ld);
+                if v1.h3s.conn.ld != old.h3s.conn.ld {
+                    lemma_calm_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec());
+                }
+            }
+        }
+        assert forall|p: PathId| #[trigger] lone(old, p) implies lone(new, p) by {
+            lemma_one_pump(old, now, r, new, ev, prog, p);
+        }
+    }
+}
+
+// ---- the other calls -----------------------------------------------------------------------------------------------------
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_went_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(q), ev),
+    ensures
+        lone(q, path),
+{
+    assert(exists|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
+        #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2)) by {
+        reveal(accepted_ok);
+    }
+    let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
+        #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2);
+    reveal(accept_mid_kp);
+    assert(has_one(s1, path)) by {
+        lemma_one_born(d, path, now, r.conn, tp, k, c);
+    }
+    lemma_one_fed(s1, s2, path);
+    reveal(h3s_step_pump);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_one_born(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
+    requires
+        quic::api_spec::pipe_step::accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
+    ensures
+        c.rs is Some,
+        homed(c.ld, path_slot(path)),
+{
+    reveal(quic::api_spec::pipe_step::accept_datagram_step);
+    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
+    let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
+    lemma_homed_new(path_slot(path));
+    lemma_homed_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
+}
+
+pub proof fn lemma_went_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(old, now, rand, new, ev),
+    ensures
+        went(old, new, now),
+        forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
+{
+    reveal(timeout_step);
+    reveal(h3s_step_on_timeout);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand) && h3s_conn_only(old.h3s, m)
+        && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+    if new.h3s.conn.v_phase_spec() is Open {
+        lemma_unfold_v_phase_spec(old.h3s.conn);
+        lemma_unfold_v_phase_spec(m.conn);
+        assert(new.h3s.conn.ld == m.conn.ld);
+        lemma_calm_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec());
+        assert forall|p: PathId| #[trigger] lone(old, p) implies lone(new, p) by {
+            lemma_homed_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec(), path_slot(p));
+        }
+    }
+    lemma_went_calm(old, new, now);
+}
+
+pub proof fn lemma_went_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, out),
+    ensures
+        new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open && calm(old.h3s.conn.ld, new.h3s.conn.ld),
+        new.log == old.log,
+        forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
+{
+    let m = super::acked::lemma_tx_mid(old, now, new, p, out);
+    if new.h3s.conn.v_phase_spec() is Open {
+        let mad = m.h3s.conn.v_peer_mad_spec();
+        lemma_calm_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad);
+        assert forall|p: PathId| #[trigger] lone(old, p) implies lone(new, p) by {
+            lemma_homed_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, path_slot(p));
+        }
+    }
+}
+
+pub proof fn lemma_went_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        qs_reset_step(old, tail, now, new, ev),
+    ensures
+        went(old, new, now),
+        forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
+{
+    reveal(qs_reset_step);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
+        && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+    lemma_unfold_v_phase_spec(old.h3s.conn);
+    lemma_unfold_v_phase_spec(m.conn);
+    lemma_went_same(old, new, now);
+}
+
+pub proof fn lemma_went_cids(old: SpecQuicServer, new: SpecQuicServer, out: Seq<CidUpdate>, t: u64)
+    requires
+        qs_poll_cids_step(old, new, out),
+    ensures
+        went(old, new, t),
+        forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
+{
+    lemma_unfold_v_phase_spec(old.h3s.conn);
+    lemma_unfold_v_phase_spec(new.h3s.conn);
+    lemma_went_same(old, new, t);
+}
+
+pub proof fn lemma_went_retire(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+    requires
+        qs_retire_step(old, new),
+    ensures
+        went(old, new, t),
+        forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
+{
+    if old.h3s.conn.v_phase_spec() is Closed {
+        crate::closing::lemma_close_kept(old, new);
+    }
+    lemma_went_same(old, new, t);
+}
+
+pub proof fn lemma_went_respond(old: SpecQuicServer, id: u64, resp: SpecResponse, fin: bool, new: SpecQuicServer, ev: Seq<AppEvent>, r: Result<
+    (),
+    SendError,
+>, t: u64)
+    requires
+        respond_step(old, id, resp, fin, new, ev, r),
+    ensures
+        went(old, new, t),
+        forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
+{
+    reveal(respond_step);
+    reveal(h3s_step_send_response);
+    lemma_went_same(old, new, t);
+}
+
+pub proof fn lemma_went_goaway(old: SpecQuicServer, new: SpecQuicServer, ev: Seq<AppEvent>, t: u64)
+    requires
+        qs_goaway_step(old, new, ev),
+    ensures
+        went(old, new, t),
+        forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
+{
+    reveal(h3s_step_shutdown);
+    lemma_went_same(old, new, t);
+}
+
+pub proof fn lemma_went_end(old: SpecQuicServer, new: SpecQuicServer, now: u64)
+    requires
+        qs_end_step(old, new, now),
+    ensures
+        went(old, new, now),
+        forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
+{
+}
+
+} // verus!

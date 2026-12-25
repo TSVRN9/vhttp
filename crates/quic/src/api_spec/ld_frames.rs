@@ -69,6 +69,47 @@ pub open spec fn ld_frames(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>,
     }
 }
 
+/// ... by giving up spaces with their keys alone (never 1-RTT's): what TLS's and the glue's steps do of it.
+#[verifier::opaque]
+pub open spec fn ld_shed(o: LdRun, n: LdRun) -> bool {
+    ld_idle(o, n) && forall|i: int| o.steps.len() <= i < n.steps.len() ==> (#[trigger] n.steps[i]).act is Discard
+}
+
+pub proof fn lemma_shed_idle(o: LdRun, n: LdRun)
+    requires
+        ld_shed(o, n),
+    ensures
+        ld_idle(o, n),
+{
+    reveal(ld_shed);
+}
+
+pub proof fn lemma_shed_refl(o: LdRun)
+    ensures
+        ld_shed(o, o),
+{
+    reveal(ld_shed);
+    lemma_idle_refl(o);
+}
+
+pub proof fn lemma_shed_cat(a: LdRun, b: LdRun, c: LdRun)
+    requires
+        ld_shed(a, b),
+        ld_shed(b, c),
+    ensures
+        ld_shed(a, c),
+{
+    reveal(ld_shed);
+    lemma_idle_cat(a, b, c);
+    reveal(ld_idle);
+    let j = b.steps.len() as int;
+    assert forall|x: int| a.steps.len() <= x < c.steps.len() implies (#[trigger] c.steps[x]).act is Discard by {
+        if x < j {
+            assert(c.steps.take(j)[x] == b.steps[x]);
+        }
+    }
+}
+
 pub proof fn lemma_idle_refl(o: LdRun)
     ensures
         ld_idle(o, o),
@@ -131,35 +172,36 @@ pub proof fn lemma_frames_one(o: LdRun, n: LdRun, x: (PacketKind, SpecFrame), no
 }
 
 /// The calls that leave loss recovery alone, or give up spaces, take no other steps.
-pub proof fn lemma_idle_op(o: SpecConn, n: SpecConn)
+pub proof fn lemma_shed_op(o: SpecConn, n: SpecConn)
     requires
         conn_rec_same(o, n) || conn_ld_completed(o, n) || conn_ld_closed(o, n),
     ensures
-        ld_idle(o.ld, n.ld),
+        ld_shed(o.ld, n.ld),
 {
     if n.ld == o.ld {
-        lemma_idle_refl(o.ld);
+        lemma_shed_refl(o.ld);
     } else {
         let (a, b, li, lh) = (o.ld, n.ld, o.live.live_i, o.live.live_h);
         assert(ld_emptied(a, b, li, lh));
         let m = choose|m: LdRun| #[trigger] ld_drops(a, m, PacketKind::Initial, li) && ld_drops(m, b, PacketKind::Handshake, lh);
-        lemma_idle_drop(a, m, PacketKind::Initial, li);
-        lemma_idle_drop(m, b, PacketKind::Handshake, lh);
-        lemma_idle_cat(a, m, b);
+        lemma_shed_drop(a, m, PacketKind::Initial, li);
+        lemma_shed_drop(m, b, PacketKind::Handshake, lh);
+        lemma_shed_cat(a, m, b);
     }
 }
 
-proof fn lemma_idle_drop(o: LdRun, n: LdRun, k: PacketKind, live: bool)
+proof fn lemma_shed_drop(o: LdRun, n: LdRun, k: PacketKind, live: bool)
     requires
         ld_drops(o, n, k, live),
         !(k is OneRtt),
     ensures
-        ld_idle(o, n),
+        ld_shed(o, n),
 {
     if live {
         lemma_idle_one(o, n, LdAct::Discard { k });
+        reveal(ld_shed);
     } else {
-        lemma_idle_refl(o);
+        lemma_shed_refl(o);
     }
 }
 

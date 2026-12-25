@@ -406,6 +406,42 @@ proof fn lemma_gens(r: LdRun, i: int)
     }
 }
 
+/// The paths of recovery's state change by `Path` alone.
+#[verifier::spinoff_prover]
+pub proof fn lemma_moved_dom(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        rec_inv(a.v),
+        a.v.space_gen.len() == 3,
+    ensures
+        b.v.space_gen.len() == 3,
+        act is Path ==> b.v.rtt.dom() == a.v.rtt.dom().insert(act->Path_q) && b.v.cc.dom() == a.v.cc.dom().insert(act->Path_q),
+        !(act is Path) && a.v.rtt.dom() == a.v.cc.dom() ==> b.v.rtt.dom() == a.v.rtt.dom() && b.v.cc.dom() == a.v.cc.dom(),
+        !(act is Discard && act->Discard_k is OneRtt) ==> b.v.space_gen[2] == a.v.space_gen[2],
+{
+    match act {
+        LdAct::Path { q } => {
+            assert(b.v.rtt.dom() =~= a.v.rtt.dom().insert(q));
+            assert(b.v.cc.dom() =~= a.v.cc.dom().insert(q));
+        },
+        LdAct::Sent { .. } => { assert(a.v.rtt.dom() == a.v.cc.dom() ==> b.v.cc.dom() =~= a.v.cc.dom()); },
+        LdAct::Limited { .. } => { assert(a.v.rtt.dom() == a.v.cc.dom() ==> b.v.cc.dom() =~= a.v.cc.dom()); },
+        LdAct::Pump { .. } => {
+            if a.v.teardown == 0 && a.v.backlog.len() > 0 {
+                let b = a.v.backlog[0];
+                assert(a.v.cc.contains_key(b.records[b.next as int].path));
+            }
+            assert(a.v.rtt.dom() == a.v.cc.dom() ==> b.v.cc.dom() =~= a.v.cc.dom()); },
+        LdAct::Pto { .. } => { assert(a.v.rtt.dom() == a.v.cc.dom() ==> b.v.cc.dom() =~= a.v.cc.dom()); },
+        _ => {
+            if a.v.rtt.dom() == a.v.cc.dom() {
+                assert(b.v.rtt.dom() =~= a.v.rtt.dom());
+                assert(b.v.cc.dom() =~= a.v.cc.dom());
+            }
+        },
+    }
+}
+
 pub proof fn lemma_idle_grew(o: LdRun, n: LdRun)
     requires
         ld_idle(o, n),
