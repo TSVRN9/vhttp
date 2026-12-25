@@ -357,6 +357,8 @@ pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8],
     }
     let (npq, Ghost(w2)) = eqv(n, pq.as_slice(), Tracked(lv));
     let (pq_eq, Ghost(w3)) = eqv(p, q, Tracked(lv));
+    // the peak so far, stated: each call below would else double the cases of `within`
+    proof { assert(within(*old(lv), *lv, p@.len() + q@.len(), 14_100nat)); }
     let shape = npq & !pq_eq;
     let (e3, Ghost(w4)) = lt(e, &three, Tracked(lv));
     let (en, Ghost(w5)) = lt(e, n, Tracked(lv));
@@ -364,9 +366,11 @@ pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8],
     let (dn, Ghost(w7)) = lt(d, n, Tracked(lv));
     let (p3, Ghost(w8)) = lt(p, &three, Tracked(lv));
     let (q3, Ghost(w9)) = lt(q, &three, Tracked(lv));
+    proof { assert(within(*old(lv), *lv, p@.len() + q@.len(), 14_100nat)); }
     let range = !e3 & en & !dz & dn & !p3 & !q3;
     let (cp, Ghost(w10)) = congruent(e, d, kp, p, Tracked(lv));
     let (cq, Ghost(w11)) = congruent(e, d, kq, q, Tracked(lv));
+    proof { assert(within(*old(lv), *lv, p@.len() + q@.len(), 14_100nat)); }
     let cong = cp & cq;
     free(pq, Tracked(lv));
     (top & shape & range & cong, Ghost(w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + w9 + w10 + w11))
