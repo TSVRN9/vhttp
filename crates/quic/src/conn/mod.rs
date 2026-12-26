@@ -208,8 +208,9 @@ pub const H3_ALPN: [u8; 2] = *b"h3";
 
 /// The budget one `pump_backlog` call gives each kind of backlog, each charged at its kind's rate: CRYPTO bytes handed
 /// to TLS, STREAM bytes delivered from the queue's head, that head's send-side teardown slot reaped, and the teardown
-/// slots freed (`backlog_step`: `B_PUMP + c_dsome()` in all).
-pub const B_PUMP: u64 = 4096;
+/// slots freed (`backlog_step`: `B_PUMP + c_dsome()` in all). A stream's window of 64 KiB takes eight visits: with 4096 bytes a visit
+/// the other streams could keep a byte waiting longer than the clause allows (docs/master-theorem.md E6; `streams::TURNS_MOST`).
+pub const B_PUMP: u64 = 8192;
 
 /// The most any kind of frame costs per unit of its load (`crypto_count::plains_load`: one per packet and per frame, plus
 /// each CRYPTO or STREAM data byte and ACK Range, at most the datagram's length), the streams it opens apart
@@ -1067,7 +1068,8 @@ impl Connection {
         ensures
             forall|k: PacketKind| #[trigger] c.crypto_base_spec(k) <= c.crypto_contiguous_spec(k),
             forall|k: PacketKind|
-                #[trigger] c.crypto_held(k) <= c.crypto_contiguous_spec(k) - c.crypto_base_spec(k) + MAX_CRYPTO_BUFFER,
+                c.crypto_contiguous_spec(k) - c.crypto_base_spec(k) <= #[trigger] c.crypto_held(k) <= c.crypto_contiguous_spec(k)
+                    - c.crypto_base_spec(k) + MAX_CRYPTO_BUFFER,
             forall|k: PacketKind| crypto_drained(c, k) ==> #[trigger] c.crypto_held(k) <= MAX_CRYPTO_BUFFER,
             // CMEM-R2b: every level holds at most `MAX_CRYPTO_HELD` positions, unread in-order ones included.
             forall|k: PacketKind| #[trigger] c.crypto_held(k) <= crate::crypto_stream::MAX_CRYPTO_HELD,
@@ -1105,8 +1107,9 @@ impl Connection {
         c.crx_i.lemma_wf();
         c.crx_h.lemma_wf();
         c.crx_1.lemma_wf();
-        assert forall|k: PacketKind| #[trigger] c.crypto_held(k) <= c.crypto_contiguous_spec(k) - c.crypto_base_spec(k)
-            + MAX_CRYPTO_BUFFER by {
+        assert forall|k: PacketKind|
+            c.crypto_contiguous_spec(k) - c.crypto_base_spec(k) <= #[trigger] c.crypto_held(k) <= c.crypto_contiguous_spec(k)
+                - c.crypto_base_spec(k) + MAX_CRYPTO_BUFFER by {
             match k {
                 PacketKind::Initial => {},
                 PacketKind::Handshake => {},

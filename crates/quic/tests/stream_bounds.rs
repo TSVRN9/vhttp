@@ -318,7 +318,7 @@ fn stop_sending_reaps_by_pump() {
         assert!(steps < 1000, "still backlog after {steps} steps");
         assert_eq!(s.send_room(4), ROOM);
         assert_eq!(s.open_streams(), 1);
-        let _ = s.deliver_some(4096, &mut ev);
+        let _ = s.deliver_some(quic::conn::B_PUMP, &mut ev);
         steps += 1;
     }
     // The slot takes more than one step to free (M27: a reap that zeroes the window with nodes left ends the backlog early).

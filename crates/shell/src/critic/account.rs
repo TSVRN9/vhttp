@@ -53,7 +53,6 @@ proof fn lemma_refused_birth_ids(h: Seq<Ev>, x: Act, d: Seq<u8>, to: Addr)
 }
 
 /// MM-23 (fixed), which was too strict: a connection whose first packet is refused answers to the ID the client gave (§7.2).
-#[verifier::spinoff_prover]
 pub proof fn lemma_refused_birth_mute_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Act, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         x is Refused,
@@ -61,10 +60,6 @@ pub proof fn lemma_refused_birth_mute_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
     ensures
         !sent_allowed(h, cfg, l, Seq::empty().push(x), at, ps, gens),
 {
-    hide(cid_for);
-    hide(theirs);
-    hide(frames_in);
-    hide(frame_ok);
     let a = Seq::<Act>::empty().push(x);
     lemma_refused_birth_ids(h, x, ps[0].dcid, ev_peer(h[at]));
     if sent_allowed(h, cfg, l, a, at, ps, gens) {

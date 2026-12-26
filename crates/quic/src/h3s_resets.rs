@@ -22,7 +22,7 @@ use crate::lifecycle::Phase;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_why::{h3s_why, lemma_why_same};
 #[cfg(verus_keep_ghost)]
-use crate::streams::{codes_kept, ends_at, frame_held, frame_set, frame_written, hist_by, hist_step, lemma_frame_set_empty, top_moved, tops_at, tx_data, Streams};
+use crate::streams::{codes_kept, ends_at, frame_held, frame_set, frame_written, hist_by, hist_core, hist_step, lemma_frame_set_empty, top_moved, tops_at, tx_data, Streams};
 
 verus! {
 
@@ -303,7 +303,7 @@ proof fn lemma_tops_step(
     reveal(tops_held);
     match (c0.streams.streams, c1.streams.streams) {
         (Some(s0), Some(s1)) => {
-            reveal(hist_by);
+            reveal(hist_core);
             crate::streams::lemma_wf_tops(s1);
             assert forall|x: u64| #[trigger] top_held(s1, l1, x) by {
                 assert(top_held(s0, l0, x));
@@ -357,7 +357,7 @@ proof fn lemma_final_step(
 {
     let (l0, l1) = (c0.v_out_log(), c1.v_out_log());
     reveal(resets_held);
-    reveal(hist_by);
+    reveal(hist_core);
     assert forall|m: int, f: SpecFrame| 0 <= m < l1.len() && #[trigger] carries(l1[m], f) implies abort_held(c1, f) by {
         if m < l0.len() {
             assert(carries(l0[m], f));
@@ -475,7 +475,7 @@ proof fn lemma_kept_tops(c0: SpecConn, c1: SpecConn)
     let l = c0.v_out_log();
     if let (Some(s0), Some(s1)) = (c0.streams.streams, c1.streams.streams) {
         if s1 != s0 {
-            reveal(hist_by);
+            reveal(hist_core);
             crate::streams::lemma_wf_tops(s1);
             assert forall|x: u64| #[trigger] top_held(s1, l, x) by {
                 assert(top_held(s0, l, x));
@@ -504,7 +504,7 @@ pub proof fn lemma_resets_kept(c0: SpecConn, c1: SpecConn)
 {
     lemma_kept_tops(c0, c1);
     reveal(resets_held);
-    reveal(hist_by);
+    reveal(hist_core);
     let l = c0.v_out_log();
     if let (Some(s0), Some(s1)) = (c0.streams.streams, c1.streams.streams) {
         assert(codes_kept(s0, s1));
@@ -531,7 +531,7 @@ pub proof fn lemma_resets_release(c0: SpecConn, c1: SpecConn, id: u64)
         forall|gs: Seq<u64>| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
 {
     assert forall|gs: Seq<u64>| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
-        reveal(hist_by);
+        reveal(hist_core);
         lemma_why_same(c0, c1, gs);
     }
     lemma_unfold_v_phase_spec(c0);
@@ -552,7 +552,7 @@ pub proof fn lemma_resets_poll(c0: SpecConn, c1: SpecConn, out: Seq<StreamEvent>
         forall|gs: Seq<u64>| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
 {
     assert forall|gs: Seq<u64>| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
-        reveal(hist_by);
+        reveal(hist_core);
         lemma_why_same(c0, c1, gs);
     }
     lemma_unfold_v_phase_spec(c0);

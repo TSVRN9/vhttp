@@ -156,7 +156,7 @@ pub proof fn lemma_open_findings(
     lemma_conn_findings_refused(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);
     if silent::mute(h, cfg) && silent::asks_nothing(h, route_empty()) {
         silent::lemma_silent_deaf(h, cfg);
-        if d.len() <= MAX_RECV && g.len() > 0 && silent::drew(g, 0) && !(route_spec(route_empty(), d) is VersionNegotiation) && quic::stateless::rfc_reset_dcid(d) is None && frames::refusable(
+        if now < u64::MAX && d.len() <= MAX_RECV && g.len() > 0 && silent::drew(g, 0) && !(route_spec(route_empty(), d) is VersionNegotiation) && quic::stateless::rfc_reset_dcid(d) is None && frames::refusable(
             cfg,
             d,
             from,
@@ -169,17 +169,19 @@ pub proof fn lemma_open_findings(
         0 <= i < g.len() ==> #[trigger] silent::unheard(v, g, i) {
         let _ = silent::lemma_stop_dead(v, run, units, g);
     }
-    if d.len() == crate::io::RAND_DRAW {
+    if d.len() == crate::io::RAND_DRAW && now < u64::MAX {
         runs::lemma_good_vn(cfg, now, d, from, true);
     }
-    master_runs::lemma_master_good_vn(cfg, now, d, from, true);
-    if y.5.len() == crate::io::RAND_POOL && retry_run::first_initial(d, y.5) {
+    if now < u64::MAX {
+        master_runs::lemma_master_good_vn(cfg, now, d, from, true);
+    }
+    if now < u64::MAX && y.5.len() == crate::io::RAND_POOL && retry_run::first_initial(d, y.5) {
         retry_run::lemma_master_good_retry(cfg, now, y.5, from, true, d);
     }
     if frames::timed(v, c, now, rnd, t) {
         frames::lemma_timer_unwinds(v, c, now, rnd, t, 0, 0, 0);
     }
-    if d.len() == 241 {
+    if d.len() == 241 && now < u64::MAX {
         hello::lemma_good_first_packet(cfg, now, Seq::empty(), from, d);
         if y.5.subrange(0, 8) != hello::a_dcid() {
             retry_run::lemma_a_is_first(d, y.5);

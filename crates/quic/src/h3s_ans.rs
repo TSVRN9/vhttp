@@ -350,7 +350,7 @@ pub proof fn lemma_ans_accept(c0: SpecConn, c1: SpecConn, h: SpecH3, em: spec_fn
 /// `h3s_asked` from the held heads' invariant and the streams'.
 pub proof fn lemma_ans_asked(v: SpecH3Server, es: Option<Streams>)
     requires
-        h3s_held_ok(v),
+        h3s_held_at(v.h3, v.held, None),
         h3_inv(v.h3),
         ans_ok(v.conn, v.h3, es, Seq::empty(), v.emitted, v.heard),
     ensures
