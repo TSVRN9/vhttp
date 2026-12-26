@@ -2602,11 +2602,10 @@ impl Streams {
                 lemma_sized();
             }
         }
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         proof {
             lemma_entries_bound(*self);
             lemma_id_bound(*self, i as int);
-            assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni));
+            assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni)) by { reveal(wf_entries); }
         }
         let id = k;
         let ent = self.entries.em_get_b(k, Ghost(i), Tracked(bud));
