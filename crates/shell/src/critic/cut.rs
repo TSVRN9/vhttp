@@ -83,22 +83,28 @@ pub proof fn lemma_whole_unread_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
         id % 4 == 2 && critical(kind_of_bytes(bytes_in(frames_in(h, a), id))) && !reset_early(frames_in(h, a), id),
         !stopped_by(frames_out(h, a), id),
-        h3_read(a, id).0 < bytes_in(frames_in(h, a), id).len() || ended_at(frames_in(h, a), id, h3_read(a, id).0) && !h3_read(a, id).1,
+        // once the end was read, what comes past it need not be (`Duty::Read`)
+        !h3_read(a, id).1,
+        h3_read(a, id).0 < bytes_in(frames_in(h, a), id).len() || ended_at(frames_in(h, a), id, h3_read(a, id).0),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    let d = if h3_read(a, id).0 < bytes_in(frames_in(h, a), id).len() {
-        Duty::Read(id, h3_read(a, id).0)
-    } else {
-        Duty::Fin(id)
-    };
-    assert(id % 2 == 0);
-    if d is Read {
+    lemma_whole_kept(frames_in(h, a), id);
+    if h3_read(a, id).0 < bytes_in(frames_in(h, a), id).len() {
         lemma_read_due(h, cfg, l, a, until, id);
+        crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Read(id, h3_read(a, id).0));
     } else {
         lemma_fin_due(h, cfg, l, a, until, id);
+        crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Fin(id));
     }
-    crate::critic::debt::lemma_debt(h, cfg, l, a, until, d);
+}
+
+proof fn lemma_whole_kept(g: Seq<Fr>, id: u64)
+    requires
+        id % 4 == 2 && critical(kind_of_bytes(bytes_in(g, id))) && !reset_early(g, id),
+    ensures
+        id % 2 == 0 && !dropped(g, id),
+{
 }
 
 #[verifier::spinoff_prover]
@@ -106,7 +112,7 @@ proof fn lemma_read_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
         id % 2 == 0 && !dropped(frames_in(h, a), id) && !stopped_by(frames_out(h, a), id),
-        h3_read(a, id).0 < bytes_in(frames_in(h, a), id).len(),
+        !h3_read(a, id).1 && h3_read(a, id).0 < bytes_in(frames_in(h, a), id).len(),
     ensures
         owing(h, cfg, l, a, until, Duty::Read(id, h3_read(a, id).0)),
 {

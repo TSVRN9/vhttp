@@ -552,6 +552,62 @@ pub proof fn lemma_early_hist(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, q: SpecQuicS
 // By the acts
 // =====================================================================================================================
 
+/// The acts before which the log's first `t` calls stand, and the largest number opened by then.
+#[verifier::spinoff_prover]
+proof fn lemma_came_where(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, t: int) -> (s: int)
+    requires
+        told_by(h, cfg.chains, Life { acts: a, ..l }, log),
+        0 <= t <= log.len(),
+    ensures
+        0 <= s <= a.len(),
+        largest_opened(a.take(s), PacketKind::OneRtt) == largest_got(log.take(t), PacketKind::OneRtt),
+{
+    reveal(told_by);
+    let (k, x, y0) = (PacketKind::OneRtt, raw(h, a), log.take(t));
+    lemma_count_mono(log, t, log.len() as int);
+    assert(log.take(log.len() as int) =~= log);
+    lemma_norm_len(x);
+    lemma_norm_len(log);
+    let s = lemma_count_reach(x, count(y0));
+    lemma_same_seen(x, log, s, t);
+    lemma_raw_take(h, a, s);
+    lemma_largest_raw(h, a.take(s), k);
+    lemma_got_same(raw(h, a.take(s)), y0, k);
+    s
+}
+
+/// The log's key is the life's.
+#[verifier::spinoff_prover]
+proof fn lemma_came_key(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, g: nat, key: quic::aead::SpecKeyPair)
+    requires
+        told_by(h, cfg.chains, Life { acts: a, ..l }, log),
+        key_is(log, PacketKind::OneRtt, g, key),
+    ensures
+        keys_of(h, cfg, l, a, PacketKind::OneRtt, g) == Some(key),
+{
+    reveal(told_by);
+    assert(log.take(log.len() as int) =~= log);
+    assert(log.len() > 0) by {
+        reveal(acts_ok);
+    }
+    lemma_keys(h, cfg, l, a, log, log.len() as int, PacketKind::OneRtt, g, key);
+}
+
+/// What opens under the log's key is there by the acts.
+#[verifier::spinoff_prover]
+proof fn lemma_came_opens(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, s: nat, g: nat, pn: u64)
+    requires
+        0 <= at < h.len() && h[at] is Recv,
+        ev_now(h[at]) <= time_of(h, a),
+        packet_at(ev_data(h[at]), off),
+        s <= a.len(),
+        numbered(unprotected(h, cfg, l, a, ev_data(h[at]), off, PacketKind::OneRtt, g, largest_opened(a.take(s as int), PacketKind::OneRtt)), pn),
+    ensures
+        came_under(h, cfg, l, a, at, g, pn),
+{
+    assert(came_there(h, cfg, l, a, at, off, s, g, pn));
+}
+
 /// A packet that came, as the connection's log has it, came by the acts.
 #[verifier::spinoff_prover]
 proof fn lemma_came_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, at: int, g: nat, pn: u64)
@@ -563,28 +619,23 @@ proof fn lemma_came_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log:
     ensures
         came_under(h, cfg, l, a, at, g, pn),
 {
-    hide(unprotected);
-    let (d, k, x) = (ev_data(h[at]), PacketKind::OneRtt, raw(h, a));
-    reveal(told_by);
-    reveal(came_as);
-    let (off, t, key) = choose|off: nat, t: nat, key: quic::aead::SpecKeyPair| #[trigger] came_at(log, d, g, pn, off, t, key);
-    let y0 = log.take(t as int);
-    lemma_count_mono(log, t as int, log.len() as int);
-    assert(log.take(log.len() as int) =~= log);
-    lemma_norm_len(x);
-    lemma_norm_len(log);
-    let s = lemma_count_reach(x, count(y0));
-    lemma_same_seen(x, log, s, t as int);
-    lemma_raw_take(h, a, s);
+    let (d, k) = (ev_data(h[at]), PacketKind::OneRtt);
+    let (off, t, key) = lemma_came_open(log, d, g, pn);
+    let s = lemma_came_where(h, cfg, l, a, log, t as int);
     lemma_packet_at(d, off);
-    assert(log.len() > 0) by {
-        reveal(acts_ok);
-    }
-    lemma_keys(h, cfg, l, a, log, log.len() as int, k, g, key);
-    lemma_largest_raw(h, a.take(s), k);
-    lemma_got_same(raw(h, a.take(s)), y0, k);
-    lemma_unprotect_same(h, cfg, l, a, d, off, k, g, largest_got(y0, k), key);
-    assert(came_there(h, cfg, l, a, at, off, s as nat, g, pn));
+    lemma_came_key(h, cfg, l, a, log, g, key);
+    lemma_unprotect_same(h, cfg, l, a, d, off, k, g, largest_got(log.take(t as int), k), key);
+    lemma_came_opens(h, cfg, l, a, at, off, s as nat, g, pn);
+}
+
+proof fn lemma_came_open(log: Seq<TlsCall>, d: Seq<u8>, g: nat, pn: u64) -> (r: (nat, nat, quic::aead::SpecKeyPair))
+    requires
+        came_as(log, d, g, pn),
+    ensures
+        came_at(log, d, g, pn, r.0, r.1, r.2),
+{
+    reveal(came_as);
+    choose|off: nat, t: nat, key: quic::aead::SpecKeyPair| #[trigger] came_at(log, d, g, pn, off, t, key)
 }
 
 /// The reason in the log is one in the acts.

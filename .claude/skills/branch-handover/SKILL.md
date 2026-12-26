@@ -49,6 +49,8 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
   Each side's lemmas then still say what they said; do not derive one from the other.
 - Two exact clauses can contradict where they meet (which refused packets a log leaves out, `qsg::logrx::lemma_enters_bad`): make the layer
   below say the fact that decides, not a weaker clause above.
+- A clause that one side adds to a `Duty` arm (or any arm of a shared `match`) breaks the other side's critics on that arm, in files no conflict touched:
+  `grep -rn 'Duty::Read' crates/shell/src/critic` and run each module it names. `critic::cut` was missed so on 2026-12-26, and three whole seeds were lost.
 - An acceptance lemma that lists the conjuncts of `accounts_proved` conflicts at every merge: take one named bundle (`life_proved`).
 - Look for fns over the budget first: `scripts/quick.sh CRATE` (seed 0), then five seeds. A fn that both sides added facts to is the one that goes over
   (`transmit_back`, `feed`): take out its `hide`s, then split it.
