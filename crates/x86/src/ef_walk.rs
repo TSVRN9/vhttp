@@ -821,7 +821,7 @@ fn walk_at(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, f1: Vec<Fact>, m: M
         crate::tv_case::back_to(a, n0, Ghost(a0));
         if let Some((m1, c)) = crate::ef_copy::copy(z.img, &z.t.funs[f].g, a, &f1, &m) {
             // MIR may tell first what the bytes are, or that they are not those just written
-            if vague(a, n0, &m, &m1) {
+            if vague(a, &m, &m1) {
                 crate::tv_case::back_to(a, n0, Ghost(a0));
                 let more = goes_x(z, a, &f1, &m, &st);
                 let ghost a2 = *a;
@@ -850,23 +850,15 @@ fn walk_at(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, f1: Vec<Fact>, m: M
     walk_on(z, f, bs, a, f1, m, st, h, fuel, lg)
 }
 
-/// Among what the routine has written are bytes that nothing is known of, and they are not from the frame.
-fn vague(a: &Arena, n0: usize, m: &MS, m1: &MS) -> bool {
+/// Among what the routine has written are bytes that nothing is known of (a variable each), and they are not from the frame. It decides on an order only.
+fn vague(a: &Arena, m: &MS, m1: &MS) -> bool {
     if m.g.len() != 16 || crate::ef_see::down_x(a, m.g[6]).is_some() { return false; }
     let mut i: usize = m.log.len();
     while i < m1.log.len()
         decreases m1.log.len() - i,
     {
         let t = m1.log[i].t;
-        if t >= n0 && t < a.ns.len() && matches!(a.ns[t], Node::Var(_)) { return true; }
-        i += 1;
-    }
-    let mut i: usize = 0;
-    while i < m1.stk.len()
-        decreases m1.stk.len() - i,
-    {
-        let t = m1.stk[i].t;
-        if t >= n0 && t < a.ns.len() && matches!(a.ns[t], Node::Var(_)) { return true; }
+        if m1.log[i].n == 1 && t < a.ns.len() && matches!(a.ns[t], Node::Var(_)) { return true; }
         i += 1;
     }
     false

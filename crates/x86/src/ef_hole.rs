@@ -10,7 +10,6 @@ use crate::ef_ahead::{ahead, breaks};
 use crate::ef_ahead::ahead_x;
 #[cfg(verus_keep_ghost)]
 use crate::ef_alike::turned;
-use crate::ef_apart::apart_facts;
 use crate::ef_block::Reads;
 #[cfg(verus_keep_ghost)]
 use crate::ef_cut::{begun, We};
@@ -514,7 +513,7 @@ proof fn lemma_alive_more(ns: Seq<Node>, d: Seq<bool>, g: Seq<Fact>, es: Seq<Rd>
 /// The places that the facts `g` say are alive, but those of the frame.
 fn alive_all(a: &Arena, d: &Vec<bool>, g: &Vec<Fact>) -> (es: Vec<Rd>)
     requires a.wf(), facts_in(a.ns@, g@),
-    ensures alive_by(a.ns@, d@, g@, es@), crate::ef_apart::es_in(a.ns@, es@),
+    ensures alive_by(a.ns@, d@, g@, es@), crate::ef_apart::es_in(a.ns@, es@), forall|i: int| 0 <= i < es@.len() ==> (#[trigger] es@[i]).h > 0,
 {
     let mut es: Vec<Rd> = Vec::new();
     let mut i: usize = 0;
@@ -535,7 +534,90 @@ fn alive_all(a: &Arena, d: &Vec<bool>, g: &Vec<Fact>) -> (es: Vec<Rd>)
         }
         i += 1;
     }
+    proof { reveal(alive_by); }
     es
+}
+
+/// `gs` holds where `fs` does and the places are off the `n` bytes at `x`.
+pub open spec fn told_off(ns: Seq<Node>, fs: Seq<Fact>, es: Seq<Rd>, x: usize, n: usize, gs: Seq<Fact>) -> bool { forall|q: Rho| #[trigger] facts_ok(ns, q, fs) && off_them(ns, q, es, x, n) ==> facts_ok(ns, q, gs) }
+
+/// `x - y < z` is false.
+fn gap(a: &mut Arena, x: usize, y: usize, z: usize) -> (f: Fact)
+    requires old(a).wf(), old(a).has(x), old(a).has(y), old(a).has(z),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)), f.t < final(a).ns@.len(), f.v == 0,
+        forall|q: Rho| wrap(val(old(a).ns@, q, x) - val(old(a).ns@, q, y)) >= val(old(a).ns@, q, z) ==> #[trigger] val(final(a).ns@, q, f.t) == 0,
+{
+    let ghost a0 = *a;
+    let d = intern(a, Node::Bin(Op::Sub, x, y));
+    let ghost a1 = *a;
+    let t = intern(a, Node::Bin(Op::Lt, d, z));
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|q: Rho| wrap(val(a0.ns@, q, x) - val(a0.ns@, q, y)) >= val(a0.ns@, q, z) implies #[trigger] val(a.ns@, q, t) == 0 by {
+            lemma_ext_val(a0, a1, q, x);
+            lemma_ext_val(a0, a1, q, y);
+            lemma_ext_val(a0, a1, q, z);
+            lemma_ext_val(a1, *a, q, d);
+            lemma_ext_val(a1, *a, q, z);
+        }
+    }
+    Fact { t, v: 0 }
+}
+
+/// The two facts for each place.
+fn gaps(a: &mut Arena, fs: &Vec<Fact>, es: &Vec<Rd>, x: usize, k: usize, Ghost(n): Ghost<usize>) -> (gs: Vec<Fact>)
+    requires old(a).wf(), old(a).has(x), old(a).has(k), facts_in(old(a).ns@, fs@), crate::ef_apart::es_in(old(a).ns@, es@), forall|q: Rho| #[trigger] val(old(a).ns@, q, k) == n, 0 < n <= u64::MAX, forall|i: int| 0 <= i < es@.len() ==> (#[trigger] es@[i]).h > 0,
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, gs@), told_off(final(a).ns@, fs@, es@, x, n, gs@),
+{
+    let ghost a0 = *a;
+    let mut gs = crate::tv_seg::facts_clone(fs);
+    let mut i: usize = 0;
+    proof { lemma_ext_refl(a0); }
+    while i < es.len()
+        invariant
+            i <= es@.len(), a.wf(), ext(a0, *a), a0.has(x), a0.has(k), facts_in(a0.ns@, fs@), crate::ef_apart::es_in(a0.ns@, es@), facts_in(a.ns@, gs@), told_off(a.ns@, fs@, es@, x, n, gs@),
+            forall|q: Rho| #[trigger] val(a0.ns@, q, k) == n, 0 < n <= u64::MAX, forall|i: int| 0 <= i < es@.len() ==> (#[trigger] es@[i]).h > 0,
+        decreases es@.len() - i,
+    {
+        let p = es[i].t;
+        let ghost (b0, g0) = (*a, gs@);
+        proof { assert(es@[i as int].t < a0.ns@.len()); }
+        let f = gap(a, p, x, k);
+        let ghost b1 = *a;
+        let h = konst(a, es[i].h);
+        let ghost b2 = *a;
+        proof { lemma_ext_trans(b0, b1, b2); }
+        let g = gap(a, x, p, h);
+        gs.push(f);
+        gs.push(g);
+        proof {
+            lemma_ext_trans(b0, b2, *a);
+            lemma_ext_trans(b1, b2, *a);
+            lemma_ext_trans(a0, b0, *a);
+            lemma_facts_as(a0, b0, fs@);
+            lemma_facts_as(a0, *a, fs@);
+            lemma_facts_as(b0, *a, g0);
+            assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) && off_them(a.ns@, q, es@, x, n) implies facts_ok(a.ns@, q, gs@) by {
+                assert(off_them(b0.ns@, q, es@, x, n)) by {
+                    lemma_ext_val(b0, *a, q, x);
+                    assert forall|j: int| 0 <= j < es@.len() implies crate::ef_left::clear_of(val(b0.ns@, q, (#[trigger] es@[j]).t), es@[j].h, val(b0.ns@, q, x), n as u64) by { lemma_ext_val(b0, *a, q, es@[j].t); }
+                }
+                assert(facts_ok(b0.ns@, q, fs@));
+                assert(facts_ok(a.ns@, q, g0));
+                assert(crate::ef_left::clear_of(val(b0.ns@, q, es@[i as int].t), es@[i as int].h, val(b0.ns@, q, x), n as u64));
+                crate::ef_apart::lemma_gap(val(b0.ns@, q, p), es@[i as int].h, val(b0.ns@, q, x), n as u64);
+                lemma_ext_val(a0, b0, q, k);
+                lemma_ext_val(b0, b2, q, x);
+                lemma_ext_val(b0, b2, q, p);
+                lemma_ext_val(b1, *a, q, f.t);
+                crate::ef_apart::lemma_push(a.ns@, q, g0, f);
+                crate::ef_apart::lemma_push(a.ns@, q, g0.push(f), g);
+            }
+        }
+        i += 1;
+    }
+    gs
 }
 
 /// The facts for one place of the frame, `pos` bytes down and `n` long.
@@ -572,7 +654,8 @@ fn off_one<R: Reads>(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, rd: &R, u: &Fun
     let es = alive_all(a, &d1, &g1);
     if es.len() == 0 { return None; }
     proof { lemma_facts_as(a0, a3, fs@); }
-    let gs = apart_facts(a, fs, &es, x, k);
+    proof { assert forall|q: Rho| #[trigger] val(a3.ns@, q, k) == y.n by { lemma_ext_val(a2, a3, q, k); assert(val(a2.ns@, q, k) == n); } }
+    let gs = gaps(a, fs, &es, x, k, Ghost(y.n));
     let ghost a4 = *a;
     proof { lemma_ext_trans(a0, a3, a4); lemma_facts_as(a0, a4, fs@); }
     let o = crate::ef_lent::told(Ghost(a.ns@), crate::ef_path::facts_copy(fs), gs);
@@ -596,7 +679,7 @@ proof fn lemma_off_now(w: Side, t: Tab, f: nat, a0: Arena, a2: Arena, a3: Arena,
     requires
         ext(a0, a2), ext(a2, a3), ext(a3, a4), facts_in(a0.ns@, fs), st_in(a0.ns@, st), y.fs@ == fs, f < t.funs.len(), bare_ok(a2.ns@, t.funs[f as int], y, st), a2.has(y.x), a2.has(k), forall|q: Rho| #[trigger] val(a2.ns@, q, k) == y.n, y.n <= u64::MAX,
         marks(a2.ns@, d), st_by(d, st), forall|i: int| 0 <= i < g0.len() ==> marked(d, (#[trigger] g0[i]).t), forall|q: Rho| #[trigger] facts_ok(a2.ns@, q, fs) ==> facts_ok(a2.ns@, q, g0),
-        ahead(w, a2.ns@, g0, st, a3.ns@, g1), marks(a3.ns@, d1), alive_by(a3.ns@, d1, g1, es), crate::ef_apart::es_in(a3.ns@, es), crate::ef_apart::told_apart(a4.ns@, fs, es, y.x, k, gs),
+        ahead(w, a2.ns@, g0, st, a3.ns@, g1), marks(a3.ns@, d1), alive_by(a3.ns@, d1, g1, es), crate::ef_apart::es_in(a3.ns@, es), told_off(a4.ns@, fs, es, y.x, y.n, gs),
         forall|q: Rho| #[trigger] facts_ok(a4.ns@, q, fs) && facts_ok(a4.ns@, q, gs) ==> facts_ok(a4.ns@, q, o),
     ensures off_now(w, t, f, a0.ns@, fs, st, a4.ns@, o),
 {
@@ -612,11 +695,9 @@ proof fn lemma_off_now(w: Side, t: Tab, f: nat, a0: Arena, a2: Arena, a3: Arena,
         assert(facts_ok(a2.ns@, b.q, fs));
         lemma_off(w, t, we, f, a2, a3, d, d1, y, st, g0, g1, es, b, v, p);
         if !breaks(w, p) {
-            assert(crate::ef_apart::off_all(a4.ns@, b.q, es, y.x, k)) by {
+            assert(off_them(a4.ns@, b.q, es, y.x, y.n)) by {
                 lemma_ext_val(a3, a4, b.q, y.x);
-                lemma_ext_val(a2, a4, b.q, k);
-                assert(val(a2.ns@, b.q, k) == y.n);
-                assert forall|i: int| 0 <= i < es.len() implies crate::ef_left::clear_of(val(a4.ns@, b.q, (#[trigger] es[i]).t), es[i].h, val(a4.ns@, b.q, y.x), val(a4.ns@, b.q, k)) by { lemma_ext_val(a3, a4, b.q, es[i].t); }
+                assert forall|i: int| 0 <= i < es.len() implies crate::ef_left::clear_of(val(a4.ns@, b.q, (#[trigger] es[i]).t), es[i].h, val(a4.ns@, b.q, y.x), y.n as u64) by { lemma_ext_val(a3, a4, b.q, es[i].t); }
             }
             assert(facts_ok(a4.ns@, b.q, fs));
             assert(facts_ok(a4.ns@, b.q, gs));

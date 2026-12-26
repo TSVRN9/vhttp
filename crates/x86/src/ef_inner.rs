@@ -134,7 +134,7 @@ fn tag_x(c: &Dump, t: Ty) -> (r: Option<Inr>)
     let (o, k, _) = x_tag_at(l)?;
     let (lo, hi) = x_tag_range(l);
     if lo > hi || hi > u64::MAX as u128 { return None; }
-    let e = Inr { o, n: k, g: Rg { lo: lo as u64, hi: hi as u64, pow: false } };
+    let e = Inr { o, n: k, g: Rg { lo: lo as u64, hi: hi as u64, pow: false, ptr: false } };
     proof { lemma_tag_in(*c.m, t, *l, e); }
     Some(e)
 }
@@ -172,6 +172,7 @@ pub fn inner_x(c: &Dump, t: Ty, f: usize) -> (r: Vec<Inr>)
     let n = match x_szal(c, t) { Some((n, _)) => n, None => return r };
     if n == 0 { return r; }
     if let Some(g) = among_x(c, t, f) {
+        if g.ptr { return r; }
         let e = Inr { o: 0, n, g };
         proof {
             reveal(among);
@@ -336,7 +337,7 @@ fn say(a: &mut Arena, mut r: Vec<Fact>, t: usize, rg: Rg) -> (r2: Vec<Fact>)
 {
     let ghost (a2, f0) = (*a, r@);
     proof { lemma_ext_refl(a2); }
-    let Rg { lo, hi, pow } = rg;
+    let Rg { lo, hi, pow, ptr: _ } = rg;
     if hi < u64::MAX {
         let z = bin_c(a, Op::Lt, t, hi + 1, 8);
         r.push(Fact { t: z, v: 1 });

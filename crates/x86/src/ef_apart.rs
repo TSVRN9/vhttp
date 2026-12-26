@@ -21,7 +21,7 @@ pub open spec fn off_all(ns: Seq<Node>, q: Rho, es: Seq<Rd>, r: usize, z: usize)
     val(ns, q, r) != 0 ==> forall|i: int| 0 <= i < es.len() ==> clear_of(val(ns, q, (#[trigger] es[i]).t), es[i].h, val(ns, q, r), val(ns, q, z))
 }
 
-proof fn lemma_gap(p: u64, n: u64, r: u64, z: u64)
+pub proof fn lemma_gap(p: u64, n: u64, r: u64, z: u64)
     requires clear_of(p, n, r, z), n > 0, z > 0,
     ensures wrap(p - r) >= z, wrap(r - p) >= n,
 {
@@ -62,7 +62,7 @@ fn gap_fact(a: &mut Arena, x: usize, y: usize, z: usize, on: usize) -> (f: Fact)
     Fact { t, v: 0 }
 }
 
-proof fn lemma_push(ns: Seq<Node>, q: Rho, r1: Seq<Fact>, f: Fact)
+pub proof fn lemma_push(ns: Seq<Node>, q: Rho, r1: Seq<Fact>, f: Fact)
     requires facts_ok(ns, q, r1), val(ns, q, f.t) == f.v,
     ensures facts_ok(ns, q, r1.push(f)),
 {

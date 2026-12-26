@@ -417,7 +417,7 @@ proof fn lemma_clean(y: Seq<AB>, ptr: bool)
 }
 
 /// A number that is 0 where the pointer in the bytes is: the machine has another address than MIR, but 0 for 0 (`eff_abi::ptr_rep`, `ef_place::seats`).
-fn null_of(a: &mut Arena, cs: &Vec<Ck>, k: CK) -> (r: usize)
+pub fn null_of(a: &mut Arena, cs: &Vec<Ck>, k: CK) -> (r: usize)
     requires old(a).wf(), cks_in(old(a).ns@, cs@), cs@ == seq![Ck { n: 8, k }], k is Word || k is Own,
     ensures
         grew(*old(a), *final(a), r),
