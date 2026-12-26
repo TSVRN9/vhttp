@@ -297,6 +297,7 @@ none quic::cid::PeerCids::fix_current Unsupported
 none quic::cid::PeerCids::gone_raise Unsupported
 none quic::cid::PeerCids::insert_entry Unsupported
 none quic::cid::PeerCids::is_active Unsupported
+none quic::cid::PeerCids::mark_sent Unsupported
 none quic::cid::PeerCids::on_new_cid Unsupported
 none quic::cid::PeerCids::on_unseen_cid Unsupported
 none quic::cid::PeerCids::repeat_raise Unsupported
@@ -555,6 +556,7 @@ none quic::conn::tx_record::<impl quic::conn::Connection>::record_at_b Unsupport
 none quic::conn::tx_record::<impl quic::conn::Connection>::record_built_b Unsupported
 none quic::conn::tx_spec::frame_len Unresolved
 none quic::conn::tx_spec::try_place Unsupported
+none quic::conn::tx_went::<impl quic::conn::Connection>::mark_went Unsupported
 none quic::crypto_stream::CryptoStream::free_some_b Unsupported
 none quic::crypto_stream::CryptoStream::on_crypto_c_b Unsupported
 none quic::crypto_stream::CryptoStream::on_fill_b Unsupported

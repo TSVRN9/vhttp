@@ -229,6 +229,28 @@ pub(crate) proof fn lemma_rx_fits(c: SpecConn, ps: Seq<SpecPlain>, d: nat)
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    /// A datagram's reset tail to `on_reset_candidate` (`receive_rx`'s second step, apart for the rlimit).
+    fn reset_rx(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_small(),
+            final(self).wf(),
+            conn_step_on_reset_candidate(old(self).view().conn, final(self).view().conn, tail@, now),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_conn(0),
+    {
+        let ghost c1 = self.conn.view();
+        self.conn.on_reset_candidate(tail, now, Tracked(b));
+        proof {
+            self.conn.lemma_wf();
+            lemma_rx_step_of(c1, self.conn.view());
+            lemma_g_step(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
+        }
+        self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
+    }
+
     /// `receive` after the opening: the opened datagram `rx` to `on_datagram`, its reset tail to `on_reset_candidate`.
     pub(crate) fn receive_rx(
         &mut self,
@@ -267,13 +289,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
         self.es = Ghost(h3s_es_next(c0, c1, self.es@));
         if let Some(tail) = reset_tail {
-            self.conn.on_reset_candidate(&tail, now, Tracked(b));
-            proof {
-                self.conn.lemma_wf();
-                lemma_rx_step_of(c1, self.conn.view());
-                lemma_g_step(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
-            }
-            self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
+            self.reset_rx(&tail, now, Tracked(b));
         }
         proof {
             assert(pipe_mid(c0, rxv, d@, path, now, rand@, c1, self.conn.view()));
