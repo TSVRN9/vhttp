@@ -268,8 +268,6 @@ proof fn lemma_pump_parts(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
         old.h3s.conn.v_phase_spec() is Open,
         pump_mid(old, now, r, new, ev, v.0, v.1, v.2),
 {
-    hide(pump_mid);
-    hide(qs_ensures_pump_backlog);
     reveal(pump_step);
     let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
         pump_mid(old, now, r, new, ev, v1, v2, v3);
