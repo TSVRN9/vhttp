@@ -990,7 +990,6 @@ pub proof fn lemma_done_soon(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
         told_ok(t, h, cfg, ls, ms),
         lives_asleep(t, h, cfg, ms),
         params_ok(cfg) && params_wide(cfg),
-        replies_due(t, h, cfg, ms),
     ensures
         done_soon(t, h, cfg, ms),
 {

@@ -6,7 +6,7 @@
 //! - Every unit that moves a connection answers its next request, or leaves output waiting (`flushed::work_ends`). So from one turn to a
 //!   later one, if no output waits at the later and some did at the earlier, or the connection was pumped in between, then a request
 //!   of a smaller ID was answered (`nearer`). At a clock read where the response is owed and could go out no output waits
-//!   (`held_back::lemma_none_ahead`). So there are at most two pumps to each request ahead of it, and one more.
+//!   (`held_back::lemma_none_ahead`), and the stream was not cut off (`not_cut::lemma_not_cut`). So there are at most two pumps to each request ahead of it, and one more.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -18,7 +18,7 @@ use crate::flushed::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::moves::*;
-use crate::no_reply_lost::{cut_off, lemma_reply_or_ask};
+use crate::no_reply_lost::lemma_reply_or_ask;
 use crate::owed::*;
 use crate::soon::*;
 use crate::strip::*;
@@ -521,7 +521,6 @@ proof fn lemma_owed_waits(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m
     requires
         told_ok(t, h, cfg, ls, ms),
         lives_asleep(t, h, cfg, ms),
-        replies_due(t, h, cfg, ms),
         0 <= j < ms.len(),
         leads(t.run, t.units, t.at[k], c, j),
         owed_at(t.r, h, cfg, ms[j], Duty::Reply(id), k),
@@ -536,10 +535,7 @@ proof fn lemma_owed_waits(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m
     let a = until_tick(ms[j], n)->0;
     lemma_unread_same(h.take(n), a, l.acts, id);
     crate::blind::lemma_blind_owed(h.take(n), cfg, ms[j], ms[j], a, l.acts, id);
-    assert(!cut_off(q, id)) by {
-        assert(reply_due(t, h, cfg, ms[j], c, k, id)) by { reveal(replies_due) }
-        reveal(reply_due);
-    }
+    crate::not_cut::lemma_not_cut(t, h, cfg, ls, ms, j, c, k, id);
     lemma_reply_or_ask(h.take(n), cfg, l, q, id);
     lemma_held_on(t, h, cfg, ls, ms, j, c, k);
     assert(!answered(h.take(n), cfg, l, l.acts, id));
@@ -671,7 +667,6 @@ pub proof fn lemma_reply_soon(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
     requires
         told_ok(t, h, cfg, ls, ms),
         lives_asleep(t, h, cfg, ms),
-        replies_due(t, h, cfg, ms),
         params_ok(cfg),
         0 <= j < ms.len(),
         reads_at(t.r, x) && reads_at(t.r, y) && x <= y,
