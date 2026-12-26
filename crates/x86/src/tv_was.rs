@@ -121,6 +121,46 @@ fn shorter(a: &Arena, fs: &Vec<Fact>, i: usize, x: usize, y: usize) -> (r: bool)
     r
 }
 
+/// `i` loads the first bytes of a word that the facts know: those of what it is.
+pub fn first(a: &mut Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<usize>)
+    requires old(a).wf(), old(a).has(i), facts_in(old(a).ns@, fs@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(t) ==> final(a).has(t) && forall|q: Rho| facts_ok(old(a).ns@, q, fs@) ==> #[trigger] val(final(a).ns@, q, t) == val(old(a).ns@, q, i),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); }
+    let (n, p) = match a.ns[i] { Node::Load(n, p) => (n, p), _ => return None };
+    if !(n == 1 || n == 2 || n == 4) { return None; }
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant *a == a0, a0 == *old(a), a.wf(), a.has(i), facts_in(a.ns@, fs@), k <= fs@.len(), a.ns@[i as int] == Node::Load(n, p), n == 1 || n == 2 || n == 4, ext(a0, a0),
+        decreases fs.len() - k,
+    {
+        proof { assert(fs@[k as int].t < a.ns@.len()); }
+        let t = fs[k].t;
+        if fs[k].v == 0 {
+            if let Node::Bin(Op::Xor, x, y) = a.ns[t] {
+                proof { assert(node_ok(a.ns@[t as int], t as int)); }
+                if let Node::Load(m, o) = a.ns[x] {
+                    if o == p && n < m && (m == 2 || m == 4 || m == 8) {
+                        let r = low(a, n, y);
+                        proof {
+                            assert(node_ok(a0.ns@[i as int], i as int) && node_ok(a0.ns@[x as int], x as int));
+                            assert forall|q: Rho| facts_ok(a0.ns@, q, fs@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
+                                assert(val(a0.ns@, q, fs@[k as int].t) == 0);
+                                lemma_xor_zero(val(a0.ns@, q, x), val(a0.ns@, q, y));
+                                lemma_low_load(q.mem, val(a0.ns@, q, p), n, m);
+                            }
+                        }
+                        return Some(r);
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+    None
+}
+
 /// The term that the facts say `i` is, or `i`: what a load is, and of two terms known to be equal, or neither less than the other, the older one.
 pub fn told(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
     requires a.wf(), a.has(i), facts_in(a.ns@, fs@),

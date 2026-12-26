@@ -546,11 +546,14 @@ fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
     }
 }
 
+/// What an address is the sum of, in one order, and a constant.
+fn place(a: &Arena, t: usize) -> (Vec<usize>, u64) { let (mut v, c) = join::flat(a, t); v.sort(); (v, c) }
+
 /// Two words read one across the other, as where a value goes from place to place by its tag and by the rest of it: each byte that they share. By names of their own nothing tells it.
 fn across(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
-    let vs: Vec<(usize, u64, u8, usize)> = t.to.iter().filter(|(x, y)| **x < h.a.ns.len() && matches!(t.b.ns[**y], Node::Var(k) if k >= V_CUT)).filter_map(|(x, y)| {
+    let vs: Vec<(Vec<usize>, u64, u8, usize)> = t.to.iter().filter(|(x, y)| **x < h.a.ns.len() && matches!(t.b.ns[**y], Node::Var(k) if k >= V_CUT)).filter_map(|(x, y)| {
         let Node::Load(n, at) = h.a.ns[*x] else { return None };
-        let (b, c) = match h.a.ns[at] { Node::Bin(Op::Add, b, c) => match h.a.ns[c] { Node::Const(c) => (b, c), _ => (at, 0) }, _ => (at, 0) };
+        let (b, c) = place(&h.a, at);
         Some((b, c, n, *y))
     }).collect();
     for x in &vs { for y in &vs {
@@ -609,6 +612,7 @@ fn news(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
         let Some(r) = x86::ef_logs::read(&mut a, &h.facts, &h.m.log, w.at, w.n) else { continue };
         if r != w.t && !x86::ef_same::same_val(&mut a, &h.facts, r, w.t, 1) { continue; }
         let (p, x) = (t.near(w.at), t.near(w.t));
+        let x = x.or_else(|| p.and_then(|_| t.astride(w.t)));
         if std::env::var("NEWS").is_ok() { eprintln!("  NEWS {:x} {} := {} : {p:?} {x:?}", h.m.pc, show(&h.a, w.at, 8), show(&h.a, w.t, 8)); }
         let (Some(p), Some(x)) = (p, x) else { continue };
         told(h, cans, w.at, p, x86::ef_act::Old { n: w.n, t: x });
@@ -912,6 +916,16 @@ impl Tr<'_> {
             _ => None,
         }
     }
+    /// A name for what was read across words that have one (`across` says what it shares with them).
+    fn astride(&mut self, t: usize) -> Option<usize> {
+        let of = |t: usize| match self.a.ns.get(t) { Some(&Node::Load(n, at)) => { let (b, c) = place(self.a, at); Some((b, c, n as u64)) } _ => None };
+        let (b, c, n) = of(t)?;
+        if !self.to.iter().any(|(x, y)| matches!(self.b.ns[*y], Node::Var(k) if k >= V_CUT) && of(*x).is_some_and(|(p, d, m)| p == b && d != c && (d.wrapping_sub(c) < n || c.wrapping_sub(d) < m))) { return None; }
+        let x = intern(&mut self.b, Node::Var(V_CUT + self.nv));
+        self.nv += 1;
+        self.to.insert(t, x);
+        Some(x)
+    }
     /// What the facts say is at a place whose word has a name.
     fn read(&mut self, t: usize) -> Option<usize> {
         for f in 0..self.fs.len() {
@@ -994,7 +1008,7 @@ impl Tr<'_> {
             // either of a sum may be the base
             let (i, base) = match op { Op::Add => if let Some(i) = times(self, y) { (Some(i), x) } else { (times(self, x), y) }, Op::Sub => (Some(y), x), _ => (None, x) };
             if let Some(i) = i {
-                let made = |t: &Self, u: usize| t.all.contains(&u) && !matches!(t.a.ns[u], Node::Const(_));
+                let made = |t: &Self, u: usize| (t.all.contains(&u) || t.to.contains_key(&u)) && !matches!(t.a.ns[u], Node::Const(_));
                 // the base may be in memory only, where the next lap of MIR reads it
                 let far = matches!(op, Op::Add) && !made(self, base) && matches!(self.a.ns[base], Node::Var(_) | Node::Load(8, _)) && self.mem.is_some_and(|log| self.kept(base, log).is_some_and(|k| k.1 == 8));
                 if made(self, i) && (made(self, base) || far) {
@@ -1017,7 +1031,13 @@ impl Tr<'_> {
                     if is(self, p) && one(self, q) || is(self, q) && one(self, p) { self.term(p); self.term(q); self.term(v); if let Some(r) = self.old(t) { return r; } }
                 }
             }
-            let far = is(self, i);
+            // or is what two of the terms are multiples of: the index in words and the address
+            let twice = |s: &Self, i: usize| {
+                let by = |t: usize| match s.a.ns[t] { Node::Bin(Op::Mul, j, z) if j == i => match s.a.ns[z] { Node::Const(z) => Some(z), _ => None }, _ => None };
+                let zs: std::collections::BTreeSet<u64> = s.all.iter().filter_map(|&t| by(t).or_else(|| match s.a.ns[t] { Node::Bin(Op::Add, x, y) => by(y).or_else(|| by(x)), _ => None })).collect();
+                matches!(s.a.ns[i], Node::Var(k) if k >= V_CUT) && zs.len() > 1
+            };
+            let far = is(self, i) || twice(self, i);
             if matches!(self.a.ns[z], Node::Const(_)) && (self.all.contains(&i) || far) {
                 self.term(i);
                 if let Some(r) = self.old(t) { return r; }
@@ -1288,7 +1308,9 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     let ret = ret.map(|pc| { let (base, back) = (var(&mut t.b, V_BASE), konst(&mut t.b, pc)); intern(&mut t.b, Node::Bin(Op::Add, base, back)) });
     // a choice between bytes last: the words that they are of have names by then
     let late = |x: &usize| matches!(h.a.ns[*x], Node::Low(1, s) if matches!(h.a.ns[s], Node::Bin(Op::Add, c, _) if choice(&h.a, c)));
-    for &x in ts.iter().filter(|x| !late(x)).chain(ts.iter().filter(|x| late(x))) { t.term(x); }
+    // and first a counter that is known by the next one: what is told by it, an address as many steps on, then is not a name of its own
+    let soon = |x: &usize| matches!(h.a.ns[*x], Node::Bin(Op::Add, v, c) if matches!((h.a.ns[v], h.a.ns[c]), (Node::Var(_), Node::Const(_))));
+    for &x in ts.iter().filter(|x| soon(x)).chain(ts.iter().filter(|x| !soon(x) && !late(x))).chain(ts.iter().filter(|x| late(x))) { t.term(x); }
     let mut g: Vec<usize> = (0..16).map(|r| t.term(m.g[r])).collect();
     g[4] = s0;
     let pk = |t: &mut Tr, p: &PK| match p { PK::Word(x) => PK::Word(t.term(*x)), PK::Own { ob: o, off } => PK::Own { ob: ob(*o), off: t.term(*off) } };

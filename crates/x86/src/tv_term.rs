@@ -728,69 +728,47 @@ pub fn r_le(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     None
 }
 
-/// The first `n + 1` bytes are the first `n` and the next one above them.
+/// `n` bytes at `p`, ORed with the next `k` shifted above them, are `n + k` bytes.
 #[verifier::spinoff_prover]
-proof fn lemma_le_snoc(m: Map<u64, u8>, a: u64, n: nat)
-    ensures
-        le_bytes(m, a, n + 1) == le_bytes(m, a, n) + pow2(8 * n) * (m[wrap(a + n)] as nat),
-        le_bytes(m, a, n) < pow2(8 * n),
-    decreases n,
-{
-    if n == 0 {
-        assert(wrap(a + 0) == a);
-        vstd::arithmetic::power2::lemma2_to64();
-        assert(le_bytes(m, wrap(a + 1), 0) == 0);
-        assert(le_bytes(m, a, 0) == 0);
-        assert(le_bytes(m, a, 1) == m[a] as nat);
-    } else {
-        let b = wrap(a + 1);
-        let k = (n - 1) as nat;
-        lemma_le_snoc(m, b, k);
-        assert(wrap(b + k) == wrap(a + n)) by {
-            vstd::arithmetic::div_mod::lemma_add_mod_noop_right(n - 1, a + 1, 0x1_0000_0000_0000_0000);
-        }
-        let p = pow2(8 * k);
-        assert(pow2(8 * n) == 0x100 * p) by {
-            vstd::arithmetic::power2::lemma_pow2_adds(8, 8 * k);
-            vstd::arithmetic::power2::lemma2_to64();
-        }
-        let (l, h) = (le_bytes(m, b, k), m[wrap(a + n)] as nat);
-        assert(le_bytes(m, a, n + 1) == m[a] as nat + 0x100 * le_bytes(m, b, n));
-        assert(le_bytes(m, b, n) == l + p * h);
-        assert(le_bytes(m, a, n) == m[a] as nat + 0x100 * l);
-        assert(0x100 * (l + p * h) == 0x100 * l + (0x100 * p) * h) by (nonlinear_arith);
-        assert(m[a] as nat + 0x100 * l < 0x100 * p);
-    }
-}
-
-/// `n` bytes at `p`, ORed with the next byte shifted above them, are `n + 1` bytes.
-#[verifier::spinoff_prover]
-proof fn lemma_or_byte(m: Map<u64, u8>, p: u64, n: u8, s: u64)
-    requires 1 <= n <= 7, s == 8 * n,
+proof fn lemma_or_bytes(m: Map<u64, u8>, p: u64, n: u8, k: u8, s: u64)
+    requires 1 <= n, 1 <= k, n + k <= 8, s == 8 * n,
     ensures
         ({
             let lo = le_bytes(m, p, n as nat) as u64;
-            let b = le_bytes(m, wrap(p + n), 1) as u64;
+            let b = le_bytes(m, wrap(p + n), k as nat) as u64;
             let hi = wrap(b * (1u64 << s));
-            (lo | hi) == le_bytes(m, p, (n + 1) as nat) as u64 && (hi | lo) == (lo | hi)
+            (lo | hi) == le_bytes(m, p, (n + k) as nat) as u64 && (hi | lo) == (lo | hi)
         }),
 {
-    reveal_with_fuel(le_bytes, 2);
     let q = wrap(p + n);
-    let b = m[q] as u64;
-    assert(le_bytes(m, q, 1) == b);
-    lemma_le_snoc(m, p, n as nat);
+    crate::tv_xmm::lemma_le_split(m, p, n as nat, k as nat);
+    crate::xops::lemma_le_bound(m, p, n as nat);
+    crate::xops::lemma_le_bound(m, q, k as nat);
+    crate::xops::lemma_le_bound(m, p, (n + k) as nat);
     vstd::bits::lemma_u64_pow2_no_overflow(s as nat);
     vstd::bits::lemma_u64_shl_is_mul(1, s);
-    let c = 1u64 << s;
-    assert(c <= 0x100_0000_0000_0000) by (bit_vector) requires s <= 56, c == 1u64 << s;
-    assert(b * c <= u64::MAX) by (nonlinear_arith) requires b < 256, c <= 0x100_0000_0000_0000u64;
+    let (c, z) = (1u64 << s, le_bytes(m, p, (n + k) as nat));
+    let (l, h) = (le_bytes(m, p, n as nat), le_bytes(m, q, k as nat));
+    assert(z <= u64::MAX) by {
+        vstd::arithmetic::power2::lemma2_to64();
+        if n + k < 8 { vstd::arithmetic::power2::lemma_pow2_strictly_increases(8 * (n + k) as nat, 64); }
+    }
+    assert(c == pow2(8 * n as nat));
+    assert(z == l + c * h);
+    assert(l <= z && h <= z) by (nonlinear_arith) requires z == l + c * h, c >= 1, l >= 0, h >= 0;
+    assert(c * h == h * c) by (nonlinear_arith);
+    let (lo, b) = (l as u64, h as u64);
     vstd::bits::lemma_u64_shl_is_mul(b, s);
-    let lo = le_bytes(m, p, n as nat) as u64;
-    let h = b << s;
-    assert((lo | h) == add(lo, h) && lo <= sub(0xffff_ffff_ffff_ffff, h) && (h | lo) == (lo | h)) by (bit_vector)
-        requires s <= 56, b < 256, lo < (1u64 << s), h == b << s;
-    assert(c * b == b * c) by (nonlinear_arith);
+    let hi = b << s;
+    assert(hi == h * c);
+    assert(b <= 0xffff_ffff_ffff_ffffu64 >> s) by {
+        vstd::bits::lemma_u64_shr_is_div(u64::MAX, s);
+        vstd::arithmetic::div_mod::lemma_div_is_ordered(h * c, u64::MAX as int, c as int);
+        vstd::arithmetic::div_mod::lemma_div_multiples_vanish(h as int, c as int);
+        assert(c * h == h * c);
+    }
+    assert((lo | hi) == add(lo, hi) && lo <= sub(0xffff_ffff_ffff_ffff, hi) && (hi | lo) == (lo | hi)) by (bit_vector)
+        requires s <= 56, lo < (1u64 << s), hi == b << s;
 }
 
 /// `q` is the address `n` above `p`.
@@ -826,7 +804,7 @@ fn next_addr(a: &Arena, p: usize, q: usize, n: u8) -> (r: bool)
     false
 }
 
-/// `lo | (hi << 8n)`, `lo` the `n` bytes at `p` and `hi` the byte after them: the little-endian load of `n + 1` bytes.
+/// `lo | (hi << 8n)`, `lo` the `n` bytes at `p` and `hi` the `m` after them: the little-endian load of `n + m` bytes.
 fn join_bytes(a: &Arena, x: usize, y: usize) -> (r: Option<(u8, usize)>)
     requires opnds_in(*a, x, y),
     ensures
@@ -843,7 +821,8 @@ fn join_bytes(a: &Arena, x: usize, y: usize) -> (r: Option<(u8, usize)>)
     proof { lemma_node_bin(*a, y, Op::Mul, l, c); }
     let d = match as_const(a, c) { Some(d) => d, None => return None };
     proof { assert(node_ok(a.ns@[l as int], l as int)); }
-    let q1 = match a.ns[l] { Node::Load(1, q1) => q1, _ => return None };
+    let (m, q1) = match a.ns[l] { Node::Load(m, q1) => (m, q1), _ => return None };
+    if m < 1 || m > 8 - n { return None; }
     let s: u64 = 8 * (n as u64);
     if d != 1u64 << s || !next_addr(a, p, q1, n) {
         return None;
@@ -851,22 +830,22 @@ fn join_bytes(a: &Arena, x: usize, y: usize) -> (r: Option<(u8, usize)>)
     proof {
         lemma_node_const(*a, c, d);
         assert forall|q: Rho|
-            #[trigger] rw_val(a.ns@, q, Rw::Ld((n + 1) as u8, p)) == op_val(Op::Or, val(a.ns@, q, x), val(a.ns@, q, y))
-            && rw_val(a.ns@, q, Rw::Ld((n + 1) as u8, p)) == op_val(Op::Or, val(a.ns@, q, y), val(a.ns@, q, x))
+            #[trigger] rw_val(a.ns@, q, Rw::Ld((n + m) as u8, p)) == op_val(Op::Or, val(a.ns@, q, x), val(a.ns@, q, y))
+            && rw_val(a.ns@, q, Rw::Ld((n + m) as u8, p)) == op_val(Op::Or, val(a.ns@, q, y), val(a.ns@, q, x))
         by {
             let pv = val(a.ns@, q, p);
             assert(val(a.ns@, q, x) == le_bytes(q.mem, pv, n as nat) as u64);
-            assert(val(a.ns@, q, l) == le_bytes(q.mem, val(a.ns@, q, q1), 1) as u64);
-            lemma_or_byte(q.mem, pv, n, s);
+            assert(val(a.ns@, q, l) == le_bytes(q.mem, val(a.ns@, q, q1), m as nat) as u64);
+            lemma_or_bytes(q.mem, pv, n, m, s);
             assert(val(a.ns@, q, c) == d);
             assert(val(a.ns@, q, y) == wrap(val(a.ns@, q, l) * d));
             assert(val(a.ns@, q, q1) == wrap(pv + n));
         }
     }
-    Some((n + 1, p))
+    Some((n + m, p))
 }
 
-/// Bytes loaded one at a time and put together are one load.
+/// Bytes loaded one or some at a time and put together are one load.
 pub fn r_bytes(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     requires opnds_in(*a, x, y),
     ensures rw_right(*a, op, x, y, r),

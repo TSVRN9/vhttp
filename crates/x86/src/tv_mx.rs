@@ -279,7 +279,7 @@ fn simp1(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
     ensures
         grew(*old(a), *final(a), r), memo_ok(final(a).ns@, facts@, final(c)@),
         forall|q: Rho| facts_ok(old(a).ns@, q, facts@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
-    decreases fuel, 1nat,
+    decreases fuel, 2nat,
 {
     let ghost a0 = *a;
     let n = c.len();
@@ -329,7 +329,7 @@ fn simp2(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
     ensures
         grew(*old(a), *final(a), r), memo_ok(final(a).ns@, facts@, final(c)@),
         forall|q: Rho| facts_ok(old(a).ns@, q, facts@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
-    decreases fuel, 0nat,
+    decreases fuel, 1nat,
 {
     let ghost a0 = *a;
     if fuel == 0 { return i; }
@@ -353,83 +353,126 @@ fn simp2(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
     }
     proof { assert(node_ok(a.ns@[i as int], i as int)); }
     match a.ns[i] {
-        Node::Bin(op, x, y) => {
-            proof { lemma_node_bin(a0, i, op, x, y); }
-            let u = simp1(a, facts, x, fuel - 1, c);
-            let ghost a1 = *a;
-            proof { lemma_facts_ext(a0, a1, facts@); lemma_ext(a0, a1); }
-            let v = simp1(a, facts, y, fuel - 1, c);
-            let ghost a2 = *a;
-            proof { lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); }
-            let r = bin(a, op, u, v, 8);
-            let ghost (a3, r3) = (*a, r);
-            let r = crate::tv_rule_or::gather(a, r);
-            let ghost (a4, r4) = (*a, r);
-            let r = crate::tv_rule_msk::masks(a, r);
-            proof {
-                lemma_ext_trans(a0, a2, a3);
-                lemma_ext_trans(a0, a3, a4);
-                lemma_ext_trans(a0, a4, *a);
-                lemma_ext_trans(a2, a3, a4);
-                lemma_ext_trans(a2, a4, *a);
-                lemma_facts_ext(a0, a2, facts@);
-                lemma_memo_ext(a2, *a, facts@, c@);
-                assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
-                    assert(val(a.ns@, q, r) == val(a4.ns@, q, r4));
-                    assert(val(a4.ns@, q, r4) == val(a3.ns@, q, r3));
-                    assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
-                    assert(val(a2.ns@, q, u) == val(a1.ns@, q, u));
-                    assert(val(a1.ns@, q, y) == val(a0.ns@, q, y));
-                    assert(val(a2.ns@, q, v) == val(a1.ns@, q, y));
-                }
-            }
-            r
-        },
-        Node::Low(n, x) => {
-            if let Some(k) = crate::tv_lows::lows(a, facts, n, x, 16) {
-                proof { assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a0.ns@, q, i) == k by { assert(val(a0.ns@, q, x) as nat % bmod(n) == k); } }
-                let r = konst(a, k);
-                proof { lemma_memo_ext(a0, *a, facts@, c@); }
-                return r;
-            }
-            let u = simp1(a, facts, x, fuel - 1, c);
-            let ghost a1 = *a;
-            proof { lemma_facts_ext(a0, a1, facts@); }
-            let r = match crate::tv_lows::lows(a, facts, n, u, 16) {
-                Some(k) => {
-                    proof { assert forall|q: Rho| facts_ok(a1.ns@, q, facts@) implies #[trigger] val(a1.ns@, q, u) as nat % bmod(n) == k by {} }
-                    konst(a, k)
-                },
-                None => crate::tv_simp::low_in(a, facts, n, u),
-            };
-            proof {
-                lemma_ext_trans(a0, a1, *a);
-                lemma_memo_ext(a1, *a, facts@, c@);
-                assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
-                    assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
-                    assert(val(a0.ns@, q, i) == (val(a0.ns@, q, x) as nat % bmod(n)) as u64);
-                }
-            }
-            r
-        },
-        Node::Load(n, x) => {
-            let u = simp1(a, facts, x, fuel - 1, c);
-            let ghost a1 = *a;
-            proof { lemma_facts_ext(a0, a1, facts@); lemma_ext(a0, a1); }
-            if u == x { return i; }
-            let r = intern(a, Node::Load(n, u));
-            proof {
-                lemma_ext_trans(a0, a1, *a);
-                lemma_memo_ext(a1, *a, facts@, c@);
-                assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
-                    assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
-                    lemma_ext_val(a1, *a, q, u);
-                }
-            }
-            r
-        },
+        Node::Bin(_, _, _) => simp_bin(a, facts, i, fuel, c),
+        Node::Low(_, _) => simp_low(a, facts, i, fuel, c),
+        Node::Load(_, _) => simp_load(a, facts, i, fuel, c),
         _ => i,
     }
+}
+
+/// `simp2` of an operation.
+#[verifier::spinoff_prover]
+fn simp_bin(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usize, usize)>) -> (r: usize)
+    requires old(a).wf(), old(a).has(i), facts_in(old(a).ns@, facts@), memo_ok(old(a).ns@, facts@, old(c)@), fuel > 0,
+    ensures
+        grew(*old(a), *final(a), r), memo_ok(final(a).ns@, facts@, final(c)@),
+        forall|q: Rho| facts_ok(old(a).ns@, q, facts@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
+    decreases fuel, 0nat,
+{
+    let ghost a0 = *a;
+    proof { assert(node_ok(a.ns@[i as int], i as int)); lemma_ext(a0, a0); }
+    let (op, x, y) = match a.ns[i] { Node::Bin(op, x, y) => (op, x, y), _ => return i };
+    proof { lemma_node_bin(a0, i, op, x, y); }
+    let u = simp1(a, facts, x, fuel - 1, c);
+    let ghost a1 = *a;
+    proof { lemma_facts_ext(a0, a1, facts@); lemma_ext(a0, a1); }
+    let v = simp1(a, facts, y, fuel - 1, c);
+    let ghost a2 = *a;
+    proof { lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); }
+    let r = bin(a, op, u, v, 8);
+    let ghost (a3, r3) = (*a, r);
+    let r = crate::tv_rule_or::gather(a, r);
+    let ghost (a4, r4) = (*a, r);
+    let r = crate::tv_rule_msk::masks(a, r);
+    proof {
+        lemma_ext_trans(a0, a2, a3);
+        lemma_ext_trans(a0, a3, a4);
+        lemma_ext_trans(a0, a4, *a);
+        lemma_ext_trans(a2, a3, a4);
+        lemma_ext_trans(a2, a4, *a);
+        lemma_facts_ext(a0, a2, facts@);
+        lemma_memo_ext(a2, *a, facts@, c@);
+        assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
+            assert(val(a.ns@, q, r) == val(a4.ns@, q, r4));
+            assert(val(a4.ns@, q, r4) == val(a3.ns@, q, r3));
+            assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
+            assert(val(a2.ns@, q, u) == val(a1.ns@, q, u));
+            assert(val(a1.ns@, q, y) == val(a0.ns@, q, y));
+            assert(val(a2.ns@, q, v) == val(a1.ns@, q, y));
+        }
+    }
+    r
+}
+
+/// `simp2` of low bytes.
+#[verifier::spinoff_prover]
+fn simp_low(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usize, usize)>) -> (r: usize)
+    requires old(a).wf(), old(a).has(i), facts_in(old(a).ns@, facts@), memo_ok(old(a).ns@, facts@, old(c)@), fuel > 0,
+    ensures
+        grew(*old(a), *final(a), r), memo_ok(final(a).ns@, facts@, final(c)@),
+        forall|q: Rho| facts_ok(old(a).ns@, q, facts@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
+    decreases fuel, 0nat,
+{
+    let ghost a0 = *a;
+    proof { assert(node_ok(a.ns@[i as int], i as int)); lemma_ext(a0, a0); }
+    let (n, x) = match a.ns[i] { Node::Low(n, x) => (n, x), _ => return i };
+    if let Some(k) = crate::tv_lows::lows(a, facts, n, x, 16) {
+        proof { assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a0.ns@, q, i) == k by { assert(val(a0.ns@, q, x) as nat % bmod(n) == k); } }
+        let r = konst(a, k);
+        proof { lemma_memo_ext(a0, *a, facts@, c@); }
+        return r;
+    }
+    let u = simp1(a, facts, x, fuel - 1, c);
+    let ghost a1 = *a;
+    proof { lemma_facts_ext(a0, a1, facts@); }
+    let r = match crate::tv_lows::lows(a, facts, n, u, 16) {
+        Some(k) => {
+            proof { assert forall|q: Rho| facts_ok(a1.ns@, q, facts@) implies #[trigger] val(a1.ns@, q, u) as nat % bmod(n) == k by {} }
+            konst(a, k)
+        },
+        None => crate::tv_simp::low_in(a, facts, n, u),
+    };
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        lemma_memo_ext(a1, *a, facts@, c@);
+        assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
+            assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
+            assert(val(a0.ns@, q, i) == (val(a0.ns@, q, x) as nat % bmod(n)) as u64);
+        }
+    }
+    r
+}
+
+/// `simp2` of a load.
+#[verifier::spinoff_prover]
+fn simp_load(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usize, usize)>) -> (r: usize)
+    requires old(a).wf(), old(a).has(i), facts_in(old(a).ns@, facts@), memo_ok(old(a).ns@, facts@, old(c)@), fuel > 0,
+    ensures
+        grew(*old(a), *final(a), r), memo_ok(final(a).ns@, facts@, final(c)@),
+        forall|q: Rho| facts_ok(old(a).ns@, q, facts@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
+    decreases fuel, 0nat,
+{
+    let ghost a0 = *a;
+    proof { assert(node_ok(a.ns@[i as int], i as int)); lemma_ext(a0, a0); }
+    let (n, x) = match a.ns[i] { Node::Load(n, x) => (n, x), _ => return i };
+    let u = simp1(a, facts, x, fuel - 1, c);
+    let ghost a1 = *a;
+    proof { lemma_facts_ext(a0, a1, facts@); lemma_ext(a0, a1); }
+    if u == x {
+        let r = crate::tv_was::first(a, facts, i);
+        proof { lemma_ext_trans(a0, a1, *a); lemma_memo_ext(a1, *a, facts@, c@); lemma_ext(a1, *a); }
+        return match r { Some(r) => r, None => i };
+    }
+    let r = intern(a, Node::Load(n, u));
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        lemma_memo_ext(a1, *a, facts@, c@);
+        assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
+            assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
+            lemma_ext_val(a1, *a, q, u);
+        }
+    }
+    r
 }
 
 /// `x` and `y` are equal wherever the facts hold.

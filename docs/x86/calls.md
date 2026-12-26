@@ -208,6 +208,8 @@ or because no value is left between the bounds they give (`tv_few`).
 | Rule | Module |
 |---|---|
 | the bytes of a word put together from bytes, by sums or by OR, are those bytes | `tv_dig`, `tv_simp::strip` |
+| two loads side by side, the upper one shifted above the lower, are one load of both: a move of 16 bytes that begins inside of a word gives two pieces of a word | `tv_term::join_bytes` |
+| the first bytes of a word that a fact knows are the low bytes of what it is; the ones after them `part` gives | `tv_was::first` |
 | `((y & 2^k) == 0) == 0` is `(y >> k) & 1`; a mask of a load is a mask of the narrower load | `tv_rule_bit` |
 | an OR is below the bound of its parts with all lower bits set; a shift of a range that has one value has it; a range of one value is that value | `tv_term::range`, `known` |
 | two sums are equal if their difference is 0 as a linear form | `tv_lin::lin_eq` |
@@ -266,6 +268,10 @@ or because no value is left between the bounds they give (`tv_few`).
 - Where three joins in a row each lose one value of a row of like places (an array that a loop fills, seen one element later each time), the whole row is dropped at once (`whole_row` in `tests/walk.rs`).
 - A function whose entry has changed begins its rounds anew, a dozen times at most (`again_of`).
 - An index into a ring is `x`, or `x - c` where it is not below the length `c`: where MIR has gone one of the two ways and the machine selects, the pair is the machine's selection (`J::wrapped`). The length must have a name on both sides.
+- Of what is read across words that have names, the word across has a name too, and the cut says of each byte that two of them share that it is the same (`across`, `Tr::astride`): a value of an enum goes by its tag and by the 31 bytes after it in the machine, and
+  by four words in MIR.
+- MIR's count may be a term over the machine's, `1 - x` where the machine counts down; that it is not past its bound and not 0 is asked of it as of a name (`counts` in `J::facts`). A name that is `c - x` is known as `x * -1 + c` as well, as MIR writes it.
+- A counter that is known by its next value, `x - 1`, is named first, and so is a variable that two terms are multiples of: an address that many elements on is then told by it (`cut_of`, `Tr::term`).
 - What the machine counts down is the bound less MIR's counter, and that it is not 0 is told as `i < n` (the end of `J::facts`). A length in memory times a constant is written so (`Tr::term`), for the machine keeps an array's size in bytes.
 - A pair that is told by another that is told by it gets a name of its own (`J::term`).
 - Where one stop of the machine may stand for two loops of MIR the later one is tried first, and when the function is lost by that it is begun anew with the first (`Early` in `tests/walk.rs`): MIR may be past the first loop by a guess.

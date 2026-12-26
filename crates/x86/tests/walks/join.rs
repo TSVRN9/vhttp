@@ -27,7 +27,7 @@ fn line(a: &Arena, t: usize) -> (Option<usize>, Option<(usize, u64)>, u64) {
 }
 
 /// What `t` is the sum of, and a constant.
-fn flat(a: &Arena, t: usize) -> (Vec<usize>, u64) {
+pub fn flat(a: &Arena, t: usize) -> (Vec<usize>, u64) {
     let (mut todo, mut v, mut c) = (vec![t], vec![], 0u64);
     while let Some(x) = todo.pop() { match a.ns[x] { Node::Bin(Op::Add, y, z) if v.len() + todo.len() < 8 => todo.extend([z, y]), Node::Const(k) => c = c.wrapping_add(k), _ => v.push(x) } }
     (v, c)
@@ -421,6 +421,11 @@ impl J<'_> {
     fn holds(&mut self, f: &Fact) -> bool {
         let byte = |a: &Arena, t: usize| matches!(a.ns[t], Node::Low(1, _));
         let deep = byte(&self.out, f.t) || matches!(self.out.ns[f.t], Node::Bin(Op::Eq, x, y) if byte(&self.out, x) && byte(&self.out, y));
+        // an order of two names that one side has asked for, and the other may know by another way of writing them: a counter that starts below its bound and goes down
+        if let (Node::Bin(Op::Lt, x, y), 1) = (self.out.ns[f.t], f.v) { if matches!((self.out.ns[x], self.out.ns[y]), (Node::Var(_), Node::Var(_))) {
+            let t = [self.back(0, f.t), self.back(1, f.t)];
+            if (0..2).any(|s| t[s].is_some_and(|t| known(&self.a[s], self.f[s], t) == Some(1))) { return (0..2).all(|s| t[s].is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, 1))); }
+        } }
         let (mul, below) = match self.out.ns[f.t] { Node::Bin(Op::Mul, ..) => (f.v == 0, false), Node::Bin(Op::Lt, _, y) => (false, matches!(self.out.ns[y], Node::Const(_))), _ => (false, false) };
         // what is said of a new block and the others is known as it stands or not at all, and a bound is a matter of ranges: a search for these costs more than all else
         if mul && !deep {
@@ -436,6 +441,12 @@ impl J<'_> {
     }
     fn facts(&mut self) -> Vec<Fact> {
         let mut v: Vec<Fact> = vec![];
+        // `c - x`, as `neg` leaves it, is `x * -1 + c` to MIR
+        for k in 0..self.ps.len() {
+            let mut w = [self.ps[k].0, self.ps[k].1];
+            for s in 0..2 { if let Node::Bin(Op::Sub, c, x) = self.a[s].ns[w[s]] { if let Node::Const(c) = self.a[s].ns[c] { let x = bin_c(&mut self.a[s], Op::Mul, x, u64::MAX, 8); w[s] = bin_c(&mut self.a[s], Op::Add, x, c, 8); } } }
+            if w != [self.ps[k].0, self.ps[k].1] { let x = var(&mut self.out, V_CUT + k); self.to.entry((w[0], w[1])).or_insert(x); }
+        }
         // a bound that the cut had and that grew will grow the next time too: a counter's
         let below = |a: &Arena, f: &Fact| { let t = match (a.ns[f.t], f.v) { (Node::Bin(Op::Lt, ..), 1) => f.t, (Node::Bin(Op::Eq, t, z), 0) if a.ns[z] == Node::Const(0) => t, _ => return None };
             match a.ns[t] { Node::Bin(Op::Lt, x, c) => match a.ns[c] { Node::Const(c) => Some((x, c)), _ => None }, _ => None } };
@@ -482,16 +493,24 @@ impl J<'_> {
             }
         }
         let mut counted: Vec<Fact> = vec![];
+        // the names, and MIR's numbers that are told by them: it counts up where the machine counts down
+        let mut counts: Vec<((usize, usize), usize)> = (0..self.ps.len()).map(|k| (self.ps[k], var(&mut self.out, V_CUT + k))).collect();
+        let told: Vec<_> = self.words.iter().filter_map(|w| self.to.get(w).map(|t| (*w, *t))).filter(|(w, t)| w.0 != w.1 && matches!(self.out.ns[*t], Node::Bin(..))).collect();
+        for c in told { if !counts.contains(&c) { counts.push(c); } }
+        // such a one is not 0, where neither side has it so: the loop is left at 0, or was gone round once
+        for (_, x) in counts[self.ps.len()..].to_vec() {
+            let f = Fact { t: bin_c(&mut self.out, Op::Eq, x, 0, 8), v: 0 };
+            if (0..2).all(|s| self.back(s, f.t).is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, 0))) { counted.push(f); }
+        }
         // a counter is not past its bound: where it was counted on, the old one was below it (MIR may ask for `<` where the machine asks for `==`)
         for s in 0..2 { for f in self.f[s] {
             let bounds: Vec<(usize, usize)> = match (self.a[s].ns[f.t], f.v) { (Node::Bin(Op::Lt, u, y), 1) => vec![(u, y)], (Node::Bin(Op::Eq, u, y), 0) => vec![(u, y), (y, u)], _ => continue };
-            for (u, y) in bounds { if matches!(self.a[s].ns[y], Node::Const(_)) { continue; } for k in 0..self.ps.len() {
-                let mut x = [self.ps[k].0, self.ps[k].1][s];
+            for (u, y) in bounds { if matches!(self.a[s].ns[y], Node::Const(_)) { continue; } let on = bin_c(&mut self.a[s], Op::Add, u, 1, 8); for k in 0..counts.len() {
+                let mut x = [counts[k].0.0, counts[k].0.1][s];
                 if let Node::Low(4 | 8, z) = self.a[s].ns[x] { x = z; }
-                let Node::Bin(Op::Add, p, q) = self.a[s].ns[x] else { continue };
-                if !(p == u && self.a[s].ns[q] == Node::Const(1)) { continue; }
+                if x != on || matches!(self.a[s].ns[x], Node::Const(_)) { continue; }
                 let Some(y) = self.over(s, y) else { continue };
-                let x = var(&mut self.out, V_CUT + k);
+                let x = counts[k].1;
                 // before the test at the loop's end, or after it
                 for f in [Fact { t: x86::tv_term::bin(&mut self.out, Op::Lt, x, y, 8), v: 1 }, Fact { t: x86::tv_term::bin(&mut self.out, Op::Lt, y, x, 8), v: 0 }] {
                     if (0..2).all(|s| self.back(s, f.t).is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, f.v))) { counted.push(f); break; }
@@ -499,8 +518,8 @@ impl J<'_> {
             } }
         } }
         // the same after the first lap, where both counts are numbers still: what differs from the old one is a bound
-        for k in 0..self.ps.len() {
-            let (Node::Const(p), Node::Const(q)) = (self.a[0].ns[self.ps[k].0], self.a[1].ns[self.ps[k].1]) else { continue };
+        for k in 0..counts.len() {
+            let (Node::Const(p), Node::Const(q)) = (self.a[0].ns[counts[k].0.0], self.a[1].ns[counts[k].0.1]) else { continue };
             // the later of the two may be some laps on
             for (s, c) in [(0, p), (1, q)] {
                 if c == 0 || [q, p][s] >= c || c - [q, p][s] > 16 { continue; }
@@ -510,7 +529,7 @@ impl J<'_> {
                 let same: Vec<usize> = self.all.iter().filter(|e| matches!(self.a[0].ns[e.0], Node::Bin(Op::Sub, ..)) && matches!(self.a[1].ns[e.1], Node::Bin(Op::Sub, ..))).map(|e| [e.0, e.1][s]).collect();
                 for y in ys.into_iter().take(16).chain(same.into_iter().take(8)) {
                     let Some(y) = self.over(s, y) else { continue };
-                    let x = var(&mut self.out, V_CUT + k);
+                    let x = counts[k].1;
                     for f in [Fact { t: x86::tv_term::bin(&mut self.out, Op::Lt, x, y, 8), v: 1 }, Fact { t: x86::tv_term::bin(&mut self.out, Op::Lt, y, x, 8), v: 0 }] {
                         if (0..2).all(|s| self.back(s, f.t).is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, f.v))) { counted.push(f); break; }
                     }

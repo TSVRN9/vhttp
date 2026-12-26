@@ -71,3 +71,42 @@ fn a_digit() {
     // `|` is no sum where a remainder may have the bit, and 9 is another base
     assert!(!digit(10, 0x31) && !digit(10, 0x34) && !digit(9, 0x30));
 }
+
+/// An enum of 32 bytes that goes through the frame by its tag and by the 31 bytes after it, in two moves of 16 that share one byte: what is there is still the word that it was.
+#[test]
+fn a_word_written_across_another() {
+    let mut a = Arena { ns: vec![Node::Var(28), Node::Var(3)] };
+    let mut load = |a: &mut Arena, k: u64| { let p = bin_c(a, Op::Add, 0, k, 8); intern(a, Node::Load(8, p)) };
+    let (l1, l9, l16, l24) = (load(&mut a, 1), load(&mut a, 9), load(&mut a, 16), load(&mut a, 24));
+    let mut put = |a: &mut Arena, k: u64, t: usize| Wr { at: bin_c(a, Op::Add, 1, k, 8), n: 8, t };
+    let log = vec![put(&mut a, 15, l16), put(&mut a, 23, l24), put(&mut a, 0, l1), put(&mut a, 8, l9)];
+    let at = bin_c(&mut a, Op::Add, 1, 15, 8);
+    let size = konst(&mut a, 31);
+    let facts = vec![Fact { t: intern(&mut a, Node::Can(false, 1, size)), v: 1 }];
+    let r = x86::ef_logs::read(&mut a, &facts, &log, at, 8).unwrap();
+    assert!(x86::ef_same::same_val(&mut a, &facts, r, l16, x86::ef_same::NEST));
+}
+
+/// The same enum stored: LLVM puts back the tag and the words across, MIR the four words that it read. What the bytes say of each other is enough, and with one of them missing it is not.
+#[test]
+fn a_value_stored_by_its_tag_and_its_rest() {
+    for gap in [None, Some(5)] {
+        let mut a = Arena { ns: vec![Node::Var(28), Node::Var(3)] };
+        let [w0, w1, w2, x1, x9] = [30, 31, 32, 33, 34].map(|v| intern(&mut a, Node::Var(v)));
+        let size = konst(&mut a, 24);
+        let mut facts = vec![Fact { t: intern(&mut a, Node::Can(true, 0, size)), v: 1 }];
+        let mut byte = |a: &mut Arena, ws: [usize; 3], d: u64, k: u64| { let k = k + d; let t = bin_c(a, Op::Shr, ws[(k / 8) as usize], 8 * (k % 8), 8); low(a, 1, t) };
+        for k in (0..16).filter(|k| Some(*k) != gap) {
+            let (p, q) = (byte(&mut a, [x1, x9, x9], 0, k), byte(&mut a, [w0, w1, w2], 1, k));
+            facts.push(Fact { t: bin(&mut a, Op::Eq, p, q, 8), v: 1 });
+        }
+        let mut put = |a: &mut Arena, k: u64, n: u8, t: usize| Wr { at: if k == 0 { 0 } else { bin_c(a, Op::Add, 0, k, 8) }, n, t };
+        // LLVM has the words in its frame, and the names are what is known to be there
+        let mut held = |a: &mut Arena, k: u64, x: usize| { let p = bin_c(a, Op::Add, 1, k, 8); let l = intern(a, Node::Load(8, p)); facts.push(Fact { t: bin(a, Op::Xor, l, x, 8), v: 0 }); l };
+        let (h1, h9, h16) = (held(&mut a, 0, x1), held(&mut a, 8, x9), held(&mut a, 15, w2));
+        let tag = low(&mut a, 1, w0);
+        let m = vec![put(&mut a, 0, 1, tag), put(&mut a, 16, 8, h16), put(&mut a, 1, 8, h1), put(&mut a, 9, 8, h9)];
+        let st = vec![put(&mut a, 0, 8, w0), put(&mut a, 8, 8, w1), put(&mut a, 16, 8, w2)];
+        assert_eq!(x86::ef_logs::logs_same(&mut a, &facts, &m, &st, None), gap.is_none(), "{gap:?}");
+    }
+}

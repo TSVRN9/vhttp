@@ -163,6 +163,17 @@ fn left(m: &ctmir::mir::MirCrate, h: &[(usize, usize)], g: &[(usize, usize)]) ->
 /// where both have written the same.
 fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], on: &[(usize, &x86::ef_cut::Stop)], to: &[usize], dead: &[usize], deep: usize, early: &mut Early) -> Result<(Option<usize>, x86::ef_cut::Stop), &'static str> {
     let same: Vec<&x86::ef_walk::Hit> = v.iter().filter(|h| { let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() }; x86::ef_logs::logs_same(&mut a, &h.facts, &h.m.log, &h.st.log, x86::ef_arrive::but_x(u)) }).collect();
+    // the bytes that have been written otherwise
+    if same.is_empty() && std::env::var("DIF").is_ok() { for h in v.iter().take(4) {
+        let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() };
+        eprintln!("DIF {:x} {:?}", h.m.pc, way(&h.st));
+        for w in h.m.log.iter().chain(&h.st.log) { for j in 0..w.n as u64 {
+            let p = x86::tv_term::bin_c(&mut a, x86::tv_term::Op::Add, w.at, j, 8);
+            let r = [&h.m.log, &h.st.log].map(|l| x86::ef_logs::read(&mut a, &h.facts, l, p, 1));
+            if let [Some(x), Some(y)] = r { if x86::ef_same::same_val(&mut a, &h.facts, x, y, x86::ef_same::NEST) { continue; } }
+            eprintln!("  DIF {}: {}", walks::show(&a, p, 6), r.map(|x| x.map_or("?".into(), |x| walks::show(&a, x, 8))).join(" / "));
+        } }
+    } }
     let make = |h: &x86::ef_walk::Hit| -> Result<x86::ef_cut::Stop, &'static str> {
         let k = x86::ef_match::past(&h.a, h.m.g[4], x86::tv_sym::V_RSP).ok_or("a pin: the stack pointer")?;
         // a register that nothing reads any more has a name of its own
