@@ -276,6 +276,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             crate::api_spec::qs_link::rx_pkts(self.view().h3s.conn) == crate::api_spec::qs_acts::got_pkts(self.view().log),
             // RFC 9001 §4.9: which packet number spaces it gave up is told by its log.
             crate::api_spec::qs_gone::gone_told(self.view()),
+            self.view().h3s.conn.v_phase_spec() is Open && self.view().tls.hs.phase is Complete ==> self.view().h3s.conn.v_live(PacketKind::OneRtt),
     {
         let v = self.view();
         self.lemma_wf();

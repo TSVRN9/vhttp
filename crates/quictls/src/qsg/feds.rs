@@ -130,7 +130,7 @@ pub(super) proof fn lemma_feds_fed(o: SpecQuicServer, n: SpecQuicServer, l: Leve
 }
 
 /// Two calls, the second with no bytes and perhaps no path.
-proof fn lemma_feds_then(a: SpecConn, b: SpecConn, c: SpecConn, path: Option<PathId>, n: nat)
+pub proof fn lemma_feds_then(a: SpecConn, b: SpecConn, c: SpecConn, path: Option<PathId>, n: nat)
     requires
         conn_fed(a, b, path, n),
         conn_fed(b, c, None, 0) || conn_fed(b, c, path, 0),
@@ -360,13 +360,19 @@ pub proof fn lemma_feds_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
     reveal(h3s_step_shutdown);
     if qs_poll_cids_step(old, new, out) || qs_end_step(old, new, now) {
         reveal(quic::conn::conn_rec_kept);
+        assert(quic::conn::conn_why_kept(old.h3s.conn, new.h3s.conn)) by {
+            crate::closing::lemma_close_kept(old, new);
+        }
         lemma_fed_kept(old.h3s.conn, new.h3s.conn, None, 0);
     }
 }
 
-/// Nothing processed yet, and no path used but `path`, which has no history.
+/// Nothing processed yet, and no path used but `path`, which has no history and nothing to answer; the handshake is on it.
 pub open spec fn fed_none(c: SpecConn, path: PathId) -> bool {
     &&& c.rs is Some
+    &&& c.hs.hs_path == path
+    &&& forall|i: PathId| #[trigger] quic::conn::owed_ch(c, i) == 0
+    &&& forall|i: PathId, d: [u8; 8]| !#[trigger] quic::api_spec::echoes::asked_out(c, i, d)
     &&& c.rx_log.len() == 0
     &&& forall|i: PathId| #[trigger] c.paths.paths.ever(i) ==> i == path
     &&& forall|i: PathId| (#[trigger] quic::api_spec::path_heard::tr(c.paths.paths, i)).len() == 0
@@ -407,6 +413,12 @@ proof fn lemma_feds_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp:
     let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
     let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
     assert(conn_accept_ld(Some(c0), path, now));
+    assert forall|i: PathId| #[trigger] quic::conn::owed_ch(c0, i) == 0 by {
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(c0, i);
+    }
+    assert forall|i: PathId, x: [u8; 8]| !#[trigger] quic::api_spec::echoes::asked_out(c0, i, x) by {
+        assert(c0.paths.paths.has(i) == (i == path));
+    }
     lemma_fed_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
     c0
 }

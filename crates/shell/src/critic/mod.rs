@@ -41,6 +41,8 @@ pub mod master_rejects;
 pub mod received;
 #[cfg(verus_keep_ghost)]
 pub mod refusals;
+#[cfg(verus_keep_ghost)]
+pub mod met;
 pub mod master_runs;
 pub mod causes;
 pub mod credit;
@@ -167,7 +169,7 @@ pub proof fn lemma_open_findings(
             silent::lemma_silent_turn(h, cfg, now, g[0]->Rand_bytes, d, from);
         }
     }
-    if explained(v, run, units) && v.slots.dom().len() <= MAX_CONNS && crate::dropped::slots_sound(v) && forall|i: int|
+    if explained(v, run, units) && v.slots.dom().len() <= MAX_CONNS && crate::dropped::slots_sound(v) && crate::theorem::routes_held(v) && forall|i: int|
         0 <= i < g.len() ==> #[trigger] silent::unheard(v, g, i) {
         let _ = silent::lemma_stop_dead(v, run, units, g);
     }
@@ -229,7 +231,7 @@ proof fn lemma_open_slot_findings(
     }
     if conns::open_slot(s, c) {
         let q = s.slots[c].q;
-        if receive_step(q, d, path, now, rnd, new, ev) && new.v_conn_spec().v_phase_spec() is Open {
+        if receive_step(q, d, path, now, rnd, new, ev) && new.v_conn_spec().v_phase_spec() is Open && new.keys.len() == 3 {
             keys::lemma_receive_any_handshake_keys(q, d, path, now, rnd, new, ev, new.keys.update(1, Some(k)));
         }
     }

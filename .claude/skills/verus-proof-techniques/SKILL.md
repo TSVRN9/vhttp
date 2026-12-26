@@ -281,16 +281,6 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     and a lemma of its own for the flow-control part 9% to 49% (dev, five seeds).
 103. **After you generate a quic spec again, check the crates above it.** `v_dgram_took` read the clock where it had called a view of it, quic stayed green, and `quictls::qsg::logrx` failed on all five seeds for one missing
     `lemma_unfold_v_now_spec`. Run `scripts/dev.sh` on the users of every definition whose text the generator changed, in quictls and shell too.
-86. **"Verus does not recognize this trait bound" on a tuple: take the type as a parameter.** Verus takes `(u64, u64): Clone`, and refuses `T::S: Clone` where `T::S` is that tuple, be it a bound of the
-    trait's associated type or of a fn. Move: `fn new<S: Clone>(c: usize) -> CapVec<T> where T: Elem<S = S>`; callers infer `S` (`byteq::capvec`). A newtype around the tuple works too, but
-    `ctmir` does not read an index into a `Vec` of it, and two fns of quic lost their `cost-rel` line. `cargo check` and a dev run of the generic crate pass either way: check a crate that calls it.
-87. **A quantity that must not rise: carry the comparison, not the sum.** When: a second resource (bytes) goes along with the budget through hundreds of fns. Move: one closed `owed(b, z)` (`asked + z * left`)
-    and one clause `owed(final, z) <= owed(old, z)`; calls and loops chain by transitivity, and only a fn that allocates meets a product (`Budget::ask_slots`). The clause on all of h3's budgeted fns moved
-    no fn over 71% of the cap (dev.sh, seed 0). Pitfall: it proves at once in a fn that forgot its report, so it needs `scripts/ask-sites.sh`.
-88. **A fn whose call costs though nothing is left to prove: its own `requires` out of sight.** When: `assume(false)` before a call shows 0.4% of the cap and right after it 46%, no clause of the
-    callee's `ensures` and no `hide` makes a difference. Move: the call and what follows go to an inner fn with the same `ensures`, whose `requires` are the callee's and one `#[verifier::opaque]`
-    bundle of the outer fn's; each closing lemma gets a wrapper that reveals the bundle. The inner fn then needs no `hide`. `quic::Connection::add_built_b` 69% to 7%, wrappers 45% and 37% (dev, seed 0;
-    103% on seed 3 before).
 - **Several failures in one module under one seed, one of them cheap: it is the module's shared process.** `critic::alert`: seed 4 of the whole crate failed four lemmas after a merge, `lemma_nothing_out` with "assertion failed" at 0.45M and three at
   12M, while seeds 0 to 3 passed. `spinoff_prover` on the four: under 65% of the cap on five seeds (dev). Not measured: whether one of them alone would have done.
 
@@ -316,6 +306,9 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     70% to 105% over five seeds, 32% to 40% with `close_refused` (5%) (dev). Four variants of the first kind stayed at 62% to 86%.
 82. **One seed's dev run hides a dear lemma; the spec behind the fact decides which `hide` pays.** `shell::critic::master_rejects::lemma_keys_of_an_earlier_turn_rejects` 118% on seed 2: `hide(taken_ok)` left 86% to
     100%, `hide(discarded)` 4% on all five, both 17%.
+
+104. **One `forall`, one kind of fact.** When: a push lemma over "each offset is in bounds and a packet opens there" fails with "postcondition not satisfied" or runs out, though each half is plain. Move: two `forall`s, the bound
+    triggered on `offs[i]`, the opening on `ps[i]`, and `hide` of the opening's spec in the push lemma. `quic::api_spec::walk_order::lemma_placed_more` 127% to under 17% (dev, seed 0).
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
@@ -446,6 +439,12 @@ return may leave a copy. Cut where the secret stays with one owner. A lone `hide
     try after that measures nothing (move 39). `shell::critic::alert::lemma_sent_parts`: `sent_allowed` was read up to a page's end, five clauses short, and
     all of ten tries with other hides ended at 150%. With the facts back: 77% as it was, 39% with the witness in place of an `exists`, 12% with `hide(wire)` too (all in
     dev); a second hide put it over again. What named `wire` was the profile (move 15): thousands of `crypto!aes` instantiations in a lemma about frames.
+**From cl-r9 (dev, seed 0).** A big witness passed in as a parameter and not returned with its ensures: 124% to 41%. A lemma over a huge step relation: one lemma that opens it and gives a flat predicate, a second that does the
+arithmetic. A lemma that names `rx_of_kp(..)` ran out until it was stated over an abstract `rx: SpecRx`. Two `forall`-made closed predicates are equal only with the triggers of both. A `forall` with two parts triggered on
+`w.ls[j].acts[i]` did not match; one `forall` per named spec fn did. `Map::submap_of` may not fire by itself (`lives::lemma_sub`). In an exec fn, a getter pair with its proof in a small fn of its own turned a hang into 67%.
+**`dev.sh` does not compile the modules it is not given.** Two pushed commits were red though every module in them was green: callers of a changed signature (`closing_read.rs`), and a new `pub spec fn` in `master` whose name a glob import of
+another crate already had (E0659, `closed_for`). Before a push: grep the name in all crates (`grep -rnE 'fn NAME\b' crates`) and all callers, and run `cargo check` or `scripts/quick.sh` of the crate and of the ones above it. A `use` that names a
+proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 
 ## From cl-r8
 - **Out of rlimit at a call: first ask whether each premise is there.** `H3ServerG::cancel` went from 3.0M to over 12M with a lemma call that asked for a fact true only with an exemption (`h3s_tx_all` at `None`) and
@@ -505,3 +504,13 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **An exec fn that takes the same step twice** (`H3ServerG::receive_rx`: the packets, then the reset tail) carries both step relations in every query after: one step in a fn of its own, 100% to 54% and 15%.
 - **`reveal` of an opaque conjunction for the whole body lets every conjunct loose.** `key_early::lemma_came_acts` needed three of `told_by`'s four and died on three seeds of five after a merge that did not touch it (150% in dev). Splits and
   hides gave 9% to 50%, by the seed; `assert(the three) by { reveal(told_by); }` gave 5.5% on all of seven.
+
+## From cl-received
+- **A query that never ends or runs out is often a missing premise.** Before a split, look whether the statement is true without one more fact (move 39). Run one fn at a time with a time limit, one lemma per fact.
+- **Before you thread a premise or an invariant, look whether a bundle the callers require has it already**: `grounds::ground` holds `conn_lawful`, `placed` and `pkts_told` of the connection behind each datagram sent. `theirs_last`
+  was planned with a new conjunct through two crates; it needed two conjuncts in a quic definition that the shell opened already, and no lemma between.
+- **A conjunct put into an opaque relation that is already carried reaches the crates above without threading**: its own lemmas prove it (quic `all_judged`, `lawful_at`), the last one reveals it. Then look at each lemma that rebuilds the relation.
+- **State an invariant's step as `P(old) ==> P(new)`** where the relation must compose over calls that it does not hold before.
+- A trigger cannot be an enum's constructor: name the thing in a spec fn. A new ghost module needs `#[cfg(verus_keep_ghost)]` at its `pub mod` (shell/src/lib.rs, quictls/src/api_spec/mod.rs) and at each `use` of it in a file the plain build compiles.
+- **`dev.sh` green on the modules you touched hides failures in the users**: a merge or a changed definition needs the whole `quick.sh`. Two heavy Verus runs at once on 16 GB get one of them killed: one quick and one dev run at most.
+- A merge resolved by a script: anchor the markers to the line's start, and grep the merged files for markers before the commit.

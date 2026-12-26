@@ -139,6 +139,8 @@ pub open spec fn led_ok(l: Life, q: SpecQuicServer) -> bool {
     &&& pkts_told(q)
     &&& unbroken(q)
     &&& placed(l.acts, q.h3s.conn.rx_log)
+    // the handshake stays on the path the first datagram came on (`slot_on_paths`: a slot's first)
+    &&& q.h3s.conn.hs.hs_path == 0
 }
 
 #[verifier::opaque]
@@ -175,9 +177,11 @@ proof fn lemma_moved_known(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicSe
         first_rx(a.log) ==> first_rx(b.log),
         reasoned(a) ==> reasoned(b),
         rx_between(a.h3s.conn, b.h3s.conn),
+        b.h3s.conn.hs.hs_path == a.h3s.conn.hs.hs_path,
 {
     if a != b {
         assert(one_call(a, b));
+        quictls::closing::lemma_close_kept(a, b);
         lemma_known_step(a, b);
         lemma_pkts_step(a, b);
         lemma_unbroken_step(a, b);

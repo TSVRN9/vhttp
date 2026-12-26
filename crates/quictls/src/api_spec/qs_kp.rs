@@ -506,6 +506,7 @@ pub open spec fn receive_mid_kp(
     &&& super::tls_broke::tls_told(s1, s2)
     // the refeed, once TLS completed on this datagram
     &&& if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        &&& super::qs_second::mid_sound(s2)
         &&& qs_ensures_refeed(s2, s3, d, path, now, r, feed_max(d))
         &&& h3s_step_refeed_kp(
             s2.h3s,

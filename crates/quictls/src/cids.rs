@@ -175,6 +175,7 @@ proof fn lemma_cids_ran_rand(a: SpecConn, b: SpecConn, part: Seq<u8>, r: SpecRan
 proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
     requires
         b.cids == a.cids,
+        b.hs.hs_path == a.hs.hs_path,
         b.hs.hs_dl == a.hs.hs_dl,
         b.hs.local_tp == a.hs.local_tp,
         b.hs.ids == a.hs.ids,
@@ -649,6 +650,7 @@ pub proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>
         c0.cids.routed_g == Set::<Seq<u8>>::empty(),
         c0.cids.dirty_g == 0,
         c0.hs.hs_dl == hs_deadline(now),
+        c0.hs.hs_path == path,
         c0.lc.idle == (quic::lifecycle::IdleTimer { last: now, eliciting_since_rx: false }),
         c0.cids.local_cids.reset_key_spec() == rand.subrange(8, 24),
         tp_token(c0.hs.local_tp@, rand.subrange(8, 24)),
@@ -741,6 +743,7 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new),
         adds_known(new, initial_od(d)->Some_0),
         new.h3s.conn.hs.hs_dl == hs_deadline(now),
+        new.h3s.conn.hs.hs_path == path,
         // RFC 9000 §10.1: idle since the last packet of it processed, or since it came.
         new.h3s.conn.v_phase_spec() is Open && new.h3s.conn.out_log.len() == 0 ==> new.h3s.conn.lc.idle == (quic::lifecycle::IdleTimer {
             last: if new.h3s.conn.rx_log.len() == 0 { now } else { new.h3s.conn.rx_log.last().now },

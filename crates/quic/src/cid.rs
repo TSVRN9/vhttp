@@ -115,6 +115,37 @@ pub open spec fn local_has_seq(a: Seq<LocalEntry>, s: u64) -> bool {
     exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]).0 == s
 }
 
+/// Our connection ID numbered `s` was issued and is in use no longer.
+pub open spec fn id_ended(l: LocalCids, s: u64) -> bool {
+    s < l.issued().len() && !local_has_seq(l.active_spec(), s)
+}
+
+/// From `l` to `l2` no ID of ours went out of use.
+#[verifier::opaque]
+pub open spec fn ids_stay(l: LocalCids, l2: LocalCids) -> bool {
+    forall|s: u64| #[trigger] id_ended(l2, s) ==> id_ended(l, s)
+}
+
+pub broadcast proof fn lemma_stay_same(l: LocalCids, l2: LocalCids)
+    requires
+        l2.active_spec() == l.active_spec(),
+        l2.ever_spec() == l.ever_spec(),
+    ensures
+        #[trigger] ids_stay(l, l2),
+{
+    reveal(ids_stay);
+}
+
+pub proof fn lemma_stay_trans(l: LocalCids, m: LocalCids, l2: LocalCids)
+    requires
+        ids_stay(l, m),
+        ids_stay(m, l2),
+    ensures
+        ids_stay(l, l2),
+{
+    reveal(ids_stay);
+}
+
 pub open spec fn local_has_cid(a: Seq<LocalEntry>, c: Seq<u8>) -> bool {
     exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]).1@ == c
 }
@@ -252,6 +283,34 @@ pub open spec fn local_steps_ok(pending: Seq<u64>, ever: Seq<([u8; 8], [u8; 16])
     &&& forall|s: u64| m < s < ever.len() ==> #[trigger] pending.contains(s)
     &&& ids_in_step(t) && ids_top(t) == m
     &&& forall|s: u64| 1 <= s <= m ==> #[trigger] sent_no(ever, t, s)
+}
+
+/// In frames numbered so, a number names one ID.
+proof fn lemma_step_one(t: Seq<(u64, Seq<u8>)>, s: u64, a: Seq<u8>, b: Seq<u8>)
+    requires
+        ids_in_step(t),
+        t.contains((s, a)),
+        t.contains((s, b)),
+    ensures
+        a == b,
+        1 <= s <= ids_top(t),
+    decreases t.len(),
+{
+    let (q, e) = (t.drop_last(), t.last());
+    assert(t.len() > 0);
+    assert forall|x: Seq<u8>| t.contains((s, x)) implies q.contains((s, x)) || e == (s, x) by {
+        let i = choose|i: int| 0 <= i < t.len() && t[i] == (s, x);
+        if i < q.len() {
+            assert(q[i] == t[i]);
+        }
+    }
+    if q.contains((s, a)) && q.contains((s, b)) {
+        lemma_step_one(q, s, a, b);
+    } else if q.contains((s, a)) {
+        lemma_step_one(q, s, a, a);
+    } else if q.contains((s, b)) {
+        lemma_step_one(q, s, b, b);
+    }
 }
 
 /// The ID issued as number `s` was sent.
@@ -595,6 +654,50 @@ impl LocalCids {
                 assert(sent_no(self.ever@, self.sent@, s));
             }
         }
+    }
+
+    /// The ID that a NEW_CONNECTION_ID frame sent gave is the one issued under its number.
+    pub proof fn lemma_sent_issued(&self, s: u64, c: Seq<u8>)
+        requires
+            self.wf(),
+            self.sent_spec().contains((s, c)),
+        ensures
+            1 <= s < self.issued().len(),
+            self.issued()[s as int] == c,
+    {
+        reveal(local_steps_ok);
+        lemma_step_one(self.sent@, s, c, c);
+        assert(sent_no(self.ever@, self.sent@, s));
+        lemma_step_one(self.sent@, s, c, self.ever@[s as int].0@);
+    }
+
+    /// An ID issued and in use still is in the list of those in use.
+    pub proof fn lemma_id_held(&self, s: u64)
+        requires
+            self.wf(),
+            s < self.issued().len(),
+            !id_ended(*self, s),
+        ensures
+            local_has_cid(self.active_spec(), self.issued()[s as int]),
+    {
+        let i = choose|i: int| 0 <= i < self.active@.len() && (#[trigger] self.active@[i]).0 == s;
+        assert(self.active_spec()[i].1@ == self.issued()[s as int]);
+    }
+
+    /// An active entry with the CID of number `s` is that number's: no CID was issued twice.
+    pub proof fn lemma_active_number(&self, e: LocalEntry, s: u64)
+        requires
+            self.wf(),
+            self.active_spec().contains(e),
+            s < self.issued().len(),
+            e.1@ == self.issued()[s as int],
+        ensures
+            e.0 == s,
+    {
+        let i = choose|i: int| 0 <= i < self.active@.len() && self.active@[i] == e;
+        let n = self.active@[i].0;
+        assert(self.ever@[n as int] == (e.1, e.2));
+        assert(self.ever@[s as int].0@ == e.1@);
     }
 
     /// An active entry holds the CID issued under its sequence number.

@@ -1,0 +1,690 @@
+//! Why a connection is over (`master::gone::end_known`), of the server's own lives, at any view: its close has a reason in the acts though nothing was
+//! sent of it (`reasons.rs` has it of the closes sent), or it was closed by the client or reset, or its time was up (`gone_told.rs`). So the excuse
+//! that a life takes nothing in any more (`over::over_since`) is no excuse for a server that goes deaf.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::aead_worn::{lemma_pkts_more, lemma_worn_for, worn_by, worn_told};
+use crate::closed_h3::*;
+use crate::closing_frame::acts_so;
+use crate::credit::*;
+use crate::exact::*;
+use crate::gens::{lemma_slots_upto, slots_led};
+use crate::gone::*;
+use crate::gone_told::*;
+use crate::grounds::*;
+use crate::heard::*;
+use crate::heard_step::*;
+use crate::judged::opened_none;
+use crate::key_early::*;
+use crate::lives::*;
+use crate::master::*;
+use crate::outs::*;
+use crate::reasons::*;
+use crate::shut::recorded;
+use crate::slept::*;
+use crate::theorem::*;
+use crate::tp_ids::ids_told;
+use crate::why_run::*;
+use crate::wrote::*;
+use quic::api_spec::p9c::close_frame_spec;
+use quic::codes::*;
+use quic::payload::PacketKind;
+use quic::route::ConnId;
+use quictls::api_spec::qs_link::pkts_told;
+use quictls::api_spec::qs_view::SpecQuicServer;
+use quictls::why_known::*;
+
+verus! {
+
+/// What the run says of slot `c`'s connection `q` and its life `l`, `z` in the end, at a view with the history `h1`.
+#[verifier::opaque]
+pub open spec fn slot_said(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer) -> bool {
+    let z = ls[j];
+    &&& 0 <= j < ls.len() && l.tp == z.tp && l.odcid == z.odcid
+    &&& h1.is_prefix_of(h) && one_clock(h)
+    &&& led_ok(l, q) && slot_told(h1, cfg, l, q) && life_told(h1, cfg, l)
+    &&& ticks_ok(h1, l) && !over(l)
+    &&& sents(l.acts) == sent_log(q)
+    &&& opened_none(frames_out(h, l.acts))
+    &&& ended_so(h, l.acts, q)
+    &&& early_told(h1, l.acts, q)
+    &&& worn_told(h1, o, j, l.acts, q)
+    &&& h1.len() <= turn_end(h, l.acts) <= h.len()
+    &&& crate::attributed::all_for(h, ls, o)
+    &&& l.acts.len() > 0 && (l.acts[0] is Opened || l.acts[0] is Refused)
+    &&& exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, z.tp, od, at)
+}
+
+/// It is behind an empty datagram, as `reasons.rs` has it of one with a close.
+#[verifier::spinoff_prover]
+proof fn lemma_view_ground(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer)
+    requires
+        slot_said(h, cfg, ls, o, j, h1, l, q),
+    ensures
+        ground(h, cfg.chains, ls[j].tp, l.acts, Seq::empty(), q),
+{
+    reveal(slot_said);
+    lemma_told_idle(h1, h, cfg.chains, l, l, q.log);
+    assert(norm(raw(h, l.acts)) == norm(q.log)) by {
+        reveal(told_by);
+    }
+    assert forall|m: int| 0 <= m < l.acts.len() implies !(#[trigger] l.acts[m] matches Act::Refused { code, .. } && code == KEY_UPDATE_ERROR) by {
+        reveal(told_by);
+        reveal(acts_in);
+    }
+    reveal(ground);
+}
+
+/// If it refused a packet for a key update that came too early, the acts have why.
+#[verifier::spinoff_prover]
+proof fn lemma_view_early(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer)
+    requires
+        slot_said(h, cfg, ls, o, j, h1, l, q),
+        refused_in(q.log, KEY_UPDATE_ERROR),
+    ensures
+        update_early(h, cfg, ls[j], l.acts) || keys_crossed(h, cfg, ls[j], l.acts),
+{
+    reveal(slot_said);
+    let a = l.acts;
+    lemma_told_idle(h1, h, cfg.chains, l, Life { acts: a, ..l }, q.log);
+    assert(a =~= a.take(a.len() as int));
+    assert forall|at: int| 0 <= at < h1.len() && (#[trigger] h[at]) is Recv implies ev_now(h[at]) <= time_of(h, a) by {
+        crate::gens::lemma_came_by(h1, h, cfg, l, a, at);
+    }
+    assert(early_in(h1, a, q.log)) by {
+        reveal(early_told);
+    }
+    lemma_early_acts(h1, h, cfg, l, a, q.log);
+    lemma_early_life(h, cfg, l, ls[j], a);
+}
+
+/// A closing connection has a reason that `worn_by` tells the AEAD's limits by.
+#[verifier::spinoff_prover]
+proof fn lemma_view_worn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer)
+    requires
+        slot_said(h, cfg, ls, o, j, h1, l, q),
+        q.h3s.conn.v_phase_spec() is Closing,
+    ensures
+        reasoned_by(worn_by(h, o, j, turn_end(h, l.acts) as int, l.acts), q),
+        worn_by(h, o, j, turn_end(h, l.acts) as int, l.acts) ==> keys_worn(h, ls[j], l.acts),
+{
+    reveal(slot_said);
+    let n = turn_end(h, l.acts) as int;
+    lemma_pkts_more(h1, h, o, o, j, h1.len() as int, n);
+    assert(reasoned_by(worn_by(h1, o, j, h1.len() as int, l.acts), q)) by {
+        reveal(worn_told);
+        reveal(why_so);
+    }
+    if worn_by(h, o, j, n, l.acts) {
+        lemma_worn_for(h, ls, o, j, l.acts);
+    }
+}
+
+/// A closing connection's close has a reason in the acts, sent or not.
+#[verifier::spinoff_prover]
+proof fn lemma_view_closing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer)
+    requires
+        slot_said(h, cfg, ls, o, j, h1, l, q),
+        q.h3s.conn.v_phase_spec() is Closing,
+    ensures
+        exists|k: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, ls[j], l.acts, k, app, c),
+{
+    let (a, z, k) = (l.acts, ls[j], PacketKind::OneRtt);
+    lemma_view_worn(h, cfg, ls, o, j, h1, l, q);
+    let (app, c, why) = q.h3s.conn.v_close_spec()->0;
+    if app {
+        lemma_view_app(h, cfg, ls, o, j, h1, l, q, c);
+    } else if c == KEY_UPDATE_ERROR && refused_in(q.log, c) {
+        lemma_view_early(h, cfg, ls, o, j, h1, l, q);
+    } else if reason_by(false, q, c) {
+        lemma_view_ground(h, cfg, ls, o, j, h1, l, q);
+        assert(a.len() > 0 && (a[0] is Opened || a[0] is Refused) && exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, z.tp, od, at)) by {
+            reveal(slot_said);
+        }
+        lemma_reason_judged(h, cfg, z, a, Seq::empty(), q, c);
+    }
+    lemma_known_so(h, cfg, z, a, k, app, c, why);
+    lemma_so_known(h, cfg, z, a, k, app, c, why);
+}
+
+proof fn lemma_so_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64, why: Seq<u8>)
+    requires
+        known_so(h, cfg, l, a, k, close_frame_spec(app, c, why, k)),
+        k is OneRtt,
+    ensures
+        close_known(h, cfg, l, a, k, app, c),
+{
+    reveal(known_so);
+}
+
+/// HTTP/3's close.
+#[verifier::spinoff_prover]
+proof fn lemma_view_app(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer, c: u64)
+    requires
+        slot_said(h, cfg, ls, o, j, h1, l, q),
+        q.h3s.conn.v_phase_spec() is Closing,
+        q.h3s.conn.v_close_spec() matches Some((app, x, _)) && app && x == c,
+    ensures
+        app_known(h, cfg, ls[j], l.acts, c),
+{
+    lemma_view_ground(h, cfg, ls, o, j, h1, l, q);
+    assert(ticks_rise(l.acts) && ended_so(h, l.acts, q)) by {
+        reveal(slot_said);
+    }
+    assert(norm(raw(h, l.acts)) == norm(q.log) && q.tls.cfg == cfg.chains && q.tls.tp == ls[j].tp) by {
+        reveal(ground);
+    }
+    assert(app_shut(q) && shut_code(q) == c);
+    assert(app_why(h, q, l.acts, c)) by {
+        reveal(ended_so);
+    }
+    lemma_app_judged(h, cfg, ls[j], l.acts, q, c);
+}
+
+// ---- the server opened no two-way stream, by the acts ----------------------------------------------------------------------
+
+#[verifier::opaque]
+pub open spec fn none_opened(h: Seq<Ev>, ls: Seq<Life>) -> bool {
+    forall|j: int| 0 <= j < ls.len() ==> opened_none(frames_out(h, (#[trigger] ls[j]).acts))
+}
+
+/// Acts that send nothing add no frame sent.
+proof fn lemma_out_silent(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+    requires
+        a.is_prefix_of(b),
+        sents(a) == sents(b),
+    ensures
+        frames_out(h, a) == frames_out(h, b),
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        let c = b.drop_last();
+        assert(a.is_prefix_of(c)) by {
+            assert(c.take(a.len() as int) =~= b.take(a.len() as int));
+        }
+        crate::credit::lemma_none_sent(a, b, b.len() - 1);
+        lemma_out_silent(h, a, c);
+        assert(frames_out(h, b) =~= frames_out(h, c));
+    }
+}
+
+/// A unit that sends nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_none_quiet(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
+    requires
+        !(u is Transmit),
+        step_of(h, cfg, old, u, new, r, led_next(old, u, new, p, r)),
+        none_opened(h, r.0.ls),
+    ensures
+        none_opened(h, led_next(old, u, new, p, r).0.ls),
+{
+    reveal(step_of);
+    reveal(none_opened);
+    let (ls, ls2) = (r.0.ls, led_next(old, u, new, p, r).0.ls);
+    crate::numbers::lemma_unit_silent(old, u, new, r.0);
+    let w1 = acts_next(old, u, new, r.0);
+    assert(ls2.len() == w1.ls.len() && forall|j: int| 0 <= j < ls2.len() ==> (#[trigger] ls2[j]).acts == w1.ls[j].acts) by {
+        reveal(led_next);
+    }
+    assert forall|j: int| 0 <= j < ls2.len() implies opened_none(frames_out(h, (#[trigger] ls2[j]).acts)) by {
+        assert(sents(w1.ls[j].acts) == sents(ls2[j].acts));
+        let a = if j < ls.len() { ls[j].acts } else { Seq::empty() };
+        if j < ls.len() {
+            assert(life_grows(ls[j], ls2[j]));
+            assert(opened_none(frames_out(h, ls[j].acts)));
+        } else {
+            assert(ls2[j].acts.take(0) =~= a);
+            assert(frames_out(h, a) =~= Seq::empty());
+        }
+        lemma_out_silent(h, a, ls2[j].acts);
+    }
+}
+
+/// At every view.
+#[verifier::spinoff_prover]
+pub proof fn lemma_none_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        none_opened(h, led_of(run, units, k).0.ls),
+    decreases k,
+{
+    hide(server_ok_run);
+    if k > 0 {
+        let i = k - 1;
+        lemma_none_upto(h, cfg, run, units, i);
+        lemma_step_of(h, cfg, run, units, i);
+        if units[i] is Transmit {
+            lemma_none_transmit(h, cfg, run, units, i);
+        } else {
+            lemma_none_quiet(h, cfg, run[i], units[i], run[k], place_of(run, units, i), led_of(run, units, i));
+        }
+    } else {
+        reveal(none_opened);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_none_transmit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] is Transmit,
+        step_of(h, cfg, run[i], units[i], run[i + 1], led_of(run, units, i), led_of(run, units, i + 1)),
+        none_opened(h, led_of(run, units, i).0.ls),
+    ensures
+        none_opened(h, led_of(run, units, i + 1).0.ls),
+{
+    hide(server_ok_run);
+    lemma_led_known(h, cfg, run, units, i);
+    lemma_run_led(h, cfg, run, units, i);
+    lemma_led_known(h, cfg, run, units, i + 1);
+    crate::shut::lemma_shut_upto(h, cfg, run, units, i + 1);
+    lemma_apps_upto(h, cfg, run, units, i + 1);
+    lemma_opens_quiet(h, cfg, run, units, i);
+    lemma_none_sent_by(h, cfg, run[i], units[i], run[i + 1], place_of(run, units, i), led_of(run, units, i));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_none_sent_by(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
+    requires
+        u is Transmit,
+        step_of(h, cfg, old, u, new, r, led_next(old, u, new, p, r)),
+        all_led(old, r.0),
+        logs_ok(old, r.0),
+        all_led(new, led_next(old, u, new, p, r).0),
+        crate::shut::lives_shut(new, led_next(old, u, new, p, r).0),
+        apps_told(new, led_next(old, u, new, p, r).0),
+        opens_quiet(old, r.0),
+        none_opened(h, r.0.ls),
+    ensures
+        none_opened(h, led_next(old, u, new, p, r).0.ls),
+{
+    lemma_transmit_life(h, cfg, old, u, new, p, r, r.0.who[u->Transmit_slot]);
+    reveal(just_sent);
+    reveal(none_opened);
+}
+
+// ---- the run -------------------------------------------------------------------------------------------------------------
+
+/// The slot `c` at view `k`.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            slot_said(h, cfg, ls, w.owner, w.who[c], run[k].hist, w.ls[w.who[c]], run[k].slots[c].q)
+        }),
+{
+    hide(server_ok_run);
+    reveal(run_told);
+    let (s, w) = (run[k], led_of(run, units, k).0);
+    let j = w.who[c];
+    let (l, q) = (w.ls[j], s.slots[c].q);
+    crate::client_reset::lemma_view_told(h, cfg, run, units, k, c);
+    assert(sents(l.acts) == sent_log(q) && ticks_ok(s.hist, l) && !over(l)) by {
+        reveal(crate::client_reset::life_like);
+    }
+    lemma_led_heard(h, cfg, run, units, k);
+    crate::compose::lemma_run_cfg(h, cfg, run, units, k);
+    crate::taken::lemma_prefix(h, cfg, run, units, k);
+    assert(slot_told(s.hist, cfg, l, q) && life_told(s.hist, cfg, l)) by {
+        reveal(heard_ok);
+    }
+    lemma_led_known(h, cfg, run, units, k);
+    assert(led_ok(l, q)) by {
+        reveal(all_led);
+    }
+    lemma_none_upto(h, cfg, run, units, k);
+    assert(opened_none(frames_out(h, l.acts))) by {
+        reveal(none_opened);
+    }
+    lemma_apps_upto(h, cfg, run, units, k);
+    assert(ended_so(h, l.acts, q)) by {
+        reveal(apps_told);
+        lemma_ended_later(s.hist, h, l.acts, q);
+    }
+    lemma_slots_upto(h, cfg, run, units, k);
+    assert(early_told(s.hist, l.acts, q) && worn_told(s.hist, w.owner, j, l.acts, q)) by {
+        reveal(slots_led);
+    }
+    lemma_life_later(h, cfg, run, units, k, units.len() as int, j);
+    assert(j < ls.len() && ls[j].tp == l.tp && ls[j].odcid == l.odcid) by {
+        reveal(lives_are);
+    }
+    lemma_began(h, cfg, ls, j);
+    crate::attributed::lemma_for_upto(h, cfg, run, units, k, ls);
+    crate::home_room::lemma_turn_on(h, s, w, j);
+    reveal(slot_said);
+}
+
+// ---- the reason ----------------------------------------------------------------------------------------------------------
+
+proof fn lemma_shown_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int)
+    requires
+        a.is_prefix_of(b) && !works_on(b, a.len() as int),
+        times_up(h, cfg, l, a) || exists|k: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, a, k, app, c),
+    ensures
+        end_known(h, cfg, l, b, at),
+{
+    reveal(end_known);
+    assert(b.take(a.len() as int) == a);
+    assert(end_shown(h, cfg, l, b, a.len() as int));
+}
+
+/// A closing connection.
+#[verifier::spinoff_prover]
+proof fn lemma_closing_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            exists|s: PacketKind, app: bool, x: u64| #[trigger] close_known(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, s, app, x)
+        }),
+{
+    let w = led_of(run, units, k).0;
+    lemma_slot_said(h, cfg, run, units, ls, k, c);
+    lemma_view_closing(h, cfg, ls, w.owner, w.who[c], run[k].hist, w.ls[w.who[c]], run[k].slots[c].q);
+}
+
+/// One whose close was held back until its time was over.
+#[verifier::spinoff_prover]
+proof fn lemma_held_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= m < k <= units.len(),
+        stays(run, c, m, k),
+        holds_back(run[m], units[m], c),
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            end_known(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, at)
+        }),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    lemma_who_back(h, cfg, run, units, m, k, c);
+    lemma_closing_end(h, cfg, run, units, ls, m, c);
+    lemma_held_after(h, cfg, run, units, m, k, c);
+    let j = led_of(run, units, m).0.who[c];
+    let (a, b) = (led_of(run, units, m).0.ls[j].acts, led_of(run, units, k).0.ls[j].acts);
+    assert(a.is_prefix_of(b) && !works_on(b, a.len() as int)) by {
+        reveal(crate::gone_told::quiet_since);
+    }
+    lemma_shown_now(h, cfg, ls[j], a, b, at);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_drain_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId, b: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= m < k <= units.len(),
+        led_of(run, units, m).0.who.contains_key(c),
+        run[m].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Draining,
+        ({
+            let a = led_of(run, units, m).0.ls[led_of(run, units, m).0.who[c]].acts;
+            a.is_prefix_of(b) && !works_on(b, a.len() as int)
+        }),
+    ensures
+        end_told(h, b, run[k].hist.len() as int),
+{
+    hide(server_ok_run);
+    let (s, w) = (run[m], led_of(run, units, m).0);
+    let (l, q) = (w.ls[w.who[c]], s.slots[c].q);
+    lemma_state(h, cfg, run, units, ls, m, c);
+    reveal(run_told);
+    crate::taken::lemma_prefix(h, cfg, run, units, m);
+    crate::taken::lemma_prefix(h, cfg, run, units, k);
+    lemma_hist_on(h, cfg, run, units, m, k);
+    crate::client_reset::lemma_view_told(h, cfg, run, units, m, c);
+    lemma_logs_as(h, s, l, q);
+    lemma_drain_gone(h, l.acts, b, s.hist.len() as int, run[k].hist.len() as int, q.h3s.conn);
+}
+
+proof fn lemma_hist_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= m <= k < run.len(),
+    ensures
+        run[m].hist.len() <= run[k].hist.len(),
+    decreases k - m,
+{
+    if m < k {
+        lemma_hist_on(h, cfg, run, units, m, k - 1);
+        assert(unit_ok(run[k - 1], units[k - 1], run[k - 1 + 1]));
+        crate::taken::lemma_unit_adds(run[k - 1], units[k - 1], run[k]);
+    }
+}
+
+/// A timer that ended a connection which was closing already, or draining: what closed it is known.
+#[verifier::spinoff_prover]
+pub proof fn lemma_shut_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= m < k <= units.len(),
+        stays(run, c, m, k),
+        times_out(run[m], units[m], run[m + 1], c),
+        !(run[m].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        at == run[k].hist.len(),
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            end_known(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, at)
+        }),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    lemma_who_back(h, cfg, run, units, m, k, c);
+    crate::gone_told::lemma_timer_after(h, cfg, run, units, m, k, c);
+    let w = led_of(run, units, m).0;
+    let j = w.who[c];
+    let (a, b) = (w.ls[j].acts, led_of(run, units, k).0.ls[j].acts);
+    let q = run[m].slots[c].q;
+    if q.h3s.conn.v_phase_spec() is Closing {
+        lemma_closing_end(h, cfg, run, units, ls, m, c);
+        lemma_shown_now(h, cfg, ls[j], a, b, at);
+    } else {
+        lemma_drain_told(h, cfg, run, units, ls, m, k, c, b);
+        reveal(end_known);
+    }
+}
+
+/// One whose timer ran out.
+#[verifier::spinoff_prover]
+proof fn lemma_timed_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= m < k <= units.len(),
+        stays(run, c, m, k),
+        times_out(run[m], units[m], run[m + 1], c),
+        at == run[k].hist.len(),
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            end_known(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, at)
+        }),
+{
+    let w = led_of(run, units, k).0;
+    let (l, a) = (ls[w.who[c]], w.ls[w.who[c]].acts);
+    if timed_slot(run, units, m, k, c) {
+        lemma_timed_told(h, cfg, run, units, ls, m, k, c);
+        let n = choose|n: int| #[trigger] timed_out_at(h, cfg, l, a, n);
+        assert(end_shown(h, cfg, l, a, n));
+    } else if run[m].slots[c].q.h3s.conn.v_phase_spec() is Open {
+        lemma_asked_told(h, cfg, run, units, ls, m, k, c);
+        reveal(end_told);
+    } else {
+        lemma_shut_timed(h, cfg, run, units, ls, m, k, c, at);
+    }
+    reveal(end_known);
+}
+
+/// One closed by the client, reset, closed with a close sent, or left with nothing to send with.
+#[verifier::spinoff_prover]
+proof fn lemma_logs_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        ({
+            let v = run[k].slots[c].q.h3s.conn;
+            closed_sent(v) || peer_end(v) || token_end(run[k].hist, v) || retire_end(v) || quic::api_spec::numbered::spent_all(v.out_log)
+        }),
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            end_known(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, run[k].hist.len() as int)
+        }),
+{
+    hide(server_ok_run);
+    reveal(run_told);
+    let (s, w) = (run[k], led_of(run, units, k).0);
+    let (l, q) = (w.ls[w.who[c]], s.slots[c].q);
+    crate::taken::lemma_prefix(h, cfg, run, units, k);
+    crate::client_reset::lemma_view_told(h, cfg, run, units, k, c);
+    lemma_logs_as(h, s, l, q);
+    lemma_logs_gone(h, l.acts, s.hist.len() as int, q.h3s.conn);
+    reveal(end_known);
+}
+
+/// The clock is at its end.
+#[verifier::spinoff_prover]
+proof fn lemma_last_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].last_now == u64::MAX,
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            end_known(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, at)
+        }),
+{
+    hide(server_ok_run);
+    reveal(run_told);
+    let w = led_of(run, units, k).0;
+    let a = w.ls[w.who[c]].acts;
+    crate::idled::lemma_idled(h, cfg, run, units, k);
+    assert(time_of(h, a) == u64::MAX) by {
+        reveal(crate::idled::idled_at);
+    }
+    assert(a.take(a.len() as int) =~= a);
+    lemma_shown_now(h, cfg, ls[w.who[c]], a, a, at);
+}
+
+/// The state it is in.
+#[verifier::spinoff_prover]
+proof fn lemma_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+    ensures
+        ({
+            let v = run[k].slots[c].q.h3s.conn;
+            &&& v.v_phase_spec() is Draining ==> peer_end(v) || token_end(run[k].hist, v)
+            &&& v.v_phase_spec() is Closed ==> over_told(run[k].hist, run[k].last_now, since(run, units, k, c), v)
+        }),
+{
+    assert(run_ok(h, cfg, run, units) && k < run.len()) by {
+        reveal(run_told);
+    }
+    crate::gone::lemma_over(h, cfg, run, units, k, c);
+    reveal(state_told);
+}
+
+/// Why slot `c`'s connection is no longer open at view `k`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_end_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c),
+        !(run[k].slots[c].q.h3s.conn.v_phase_spec() is Open),
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            end_known(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, run[k].hist.len() as int)
+        }),
+{
+    let at = run[k].hist.len() as int;
+    let v = run[k].slots[c].q.h3s.conn;
+    let w = led_of(run, units, k).0;
+    let x = since(run, units, k, c);
+    lemma_state(h, cfg, run, units, ls, k, c);
+    if v.v_phase_spec() is Closing {
+        lemma_closing_end(h, cfg, run, units, ls, k, c);
+        let a = w.ls[w.who[c]].acts;
+        lemma_shown_now(h, cfg, ls[w.who[c]], a, a, at);
+    } else if closed_sent(v) || peer_end(v) || token_end(run[k].hist, v) || retire_end(v) || quic::api_spec::numbered::spent_all(v.out_log) {
+        lemma_logs_end(h, cfg, run, units, ls, k, c);
+    } else if x.held {
+        let m = choose|m: int| 0 <= m < k && stays(run, c, m, k) && #[trigger] holds_back(run[m], units[m], c);
+        lemma_held_end(h, cfg, run, units, ls, m, k, c, at);
+    } else if x.timed {
+        let m = choose|m: int| 0 <= m < k && stays(run, c, m, k) && #[trigger] times_out(run[m], units[m], run[m + 1], c);
+        lemma_timed_end(h, cfg, run, units, ls, m, k, c, at);
+    } else {
+        lemma_last_end(h, cfg, run, units, ls, k, c, at);
+    }
+}
+
+/// So its life was over (`master::was_over`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_was_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        led_of(run, units, k).0.who[c] == j,
+        !(run[k].slots[c].q.h3s.conn.v_phase_spec() is Open),
+    ensures
+        0 <= j < ls.len() && j < led_of(run, units, k).0.ls.len(),
+        was_over(h, cfg, ls[j], led_of(run, units, k).0.ls[j].acts.len() as int, run[k].hist.len() as int),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, k).0;
+    assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ls)) by {
+        reveal(run_told);
+    }
+    reveal(was_over);
+    crate::over::lemma_over(h, cfg, run, units, ls, k, c, j);
+    lemma_led_heard(h, cfg, run, units, k);
+    assert(run[k].slots.contains_key(c)) by {
+        assert(w.who.dom().contains(c));
+        assert(run[k].slots.dom().contains(c));
+    }
+    lemma_end_known(h, cfg, run, units, ls, k, c);
+    crate::received::lemma_lives_then(h, cfg, run, units, ls, k, j);
+    assert(ls[j].acts.take(w.ls[j].acts.len() as int) =~= w.ls[j].acts);
+}
+
+} // verus!

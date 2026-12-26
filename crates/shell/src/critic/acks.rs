@@ -104,7 +104,7 @@ pub proof fn lemma_kept_number_forgotten_rejects(a: Seq<Act>, k: PacketKind, pn:
 /// with every ack-eliciting one opened before it acknowledged or `let_go`, and its number not below what is kept, is owed.
 pub proof fn lemma_acked_record_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain)
     requires
-        tries_gen(h, cfg, l, a, p.kind, gen),
+        tries_gen(h, cfg, l, a, p.kind, gen, p.pn),
         taken_ok(h, cfg, l, a, at, off, gen, a.len(), p) && addressed(h, cfg, l, at, p),
         unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
@@ -127,7 +127,7 @@ pub proof fn lemma_acked_record_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
 /// Nor is a record that only packets behind this one in the datagram filled: before them it was not full, so this one is owed.
 pub proof fn lemma_filled_behind_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain, m: int)
     requires
-        tries_gen(h, cfg, l, a, p.kind, gen),
+        tries_gen(h, cfg, l, a, p.kind, gen, p.pn),
         taken_ok(h, cfg, l, a, at, off, gen, a.len(), p) && addressed(h, cfg, l, at, p),
         unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
@@ -171,7 +171,7 @@ proof fn lemma_not_filled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: 
 /// Nor is one that had room again when the packet's turn came: a packet in front of it in the datagram (act `m`) joined two runs.
 pub proof fn lemma_room_again_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain, m: int)
     requires
-        tries_gen(h, cfg, l, a, p.kind, gen),
+        tries_gen(h, cfg, l, a, p.kind, gen, p.pn),
         taken_ok(h, cfg, l, a, at, off, gen, a.len(), p) && addressed(h, cfg, l, at, p),
         unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),

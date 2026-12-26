@@ -1962,6 +1962,7 @@ pub(super) proof fn lemma_step_accept(first: &PlainPacket, datagram_len: usize, 
         conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
         conn_accept_ld(match r { Some(c) => Some(c.view_spec()), None => None }, path, now),
         conn_accept_rx(match r { Some(c) => Some(c.view_spec()), None => None }, path),
+        conn_accept_recs(match r { Some(c) => Some(c.view_spec()), None => None }),
         crate::api_spec::crypto_log::hs_fresh(match r { Some(c) => Some(c.view_spec()), None => None }),
     ensures
         conn_step_accept(first@, datagram_len, path, now, rand@, *local_tp, match r { Some(c) => Some(c.view_spec()), None => None }),
@@ -2324,6 +2325,7 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
         conn_ended_less(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
         conn_paths_timed(old.view_spec(), new.view_spec()),
+        crate::api_spec::echoes::echoes_out(old.view_spec(), new.view_spec(), None),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_timeout(old.view_spec(), new.view_spec(), now, rand@),
@@ -2419,6 +2421,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         conn_paths_kept(old.view_spec(), new.view_spec()),
         conn_chals_sent(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
         conn_paths_sent(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None }),
+        crate::api_spec::echoes::echoes_out(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         conn_sent_held(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
         conn_limited(new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::conn::sent_marked(new.view_spec(), match r { Some(d) => Some(d@), None => None }),

@@ -107,10 +107,10 @@ pub open spec fn gen_next(a: Seq<Act>, k: PacketKind, e: nat) -> bool {
 
 /// Of the generations tried, one alone has its Key Phase.
 #[verifier::spinoff_prover]
-proof fn lemma_one_tried(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, e: nat)
+proof fn lemma_one_tried(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, e: nat, p: SpecPlain)
     requires
         gen_next(a, PacketKind::OneRtt, e),
-        tries_gen(h, cfg, l, a, PacketKind::OneRtt, g),
+        tries_gen(h, cfg, l, a, PacketKind::OneRtt, g, p.pn),
         g != e,
     ensures
         (g % 2 == 1) == !(e % 2 == 1),
@@ -135,18 +135,18 @@ proof fn lemma_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: n
 }
 
 /// A key of its kind but of another generation opens nothing of `d`: there is none, or the packet's Key Phase bit is not its.
-proof fn lemma_no_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, d: Seq<u8>, key: SpecKeyPair, e: nat, p: SpecPlain)
+proof fn lemma_no_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, d: Seq<u8>, key: SpecKeyPair, e: nat, p: SpecPlain, q: SpecPlain)
     requires
         holds(d, key, e % 2 == 1, p),
         keys_of(h, cfg, l, a, p.kind, e) == Some(key),
         p.kind is OneRtt ==> phase_bit(d.skip(0), keys_of(h, cfg, l, a, PacketKind::OneRtt, g)->0.rx.hp) == (g % 2 == 1),
         gen_next(a, p.kind, e),
-        tries_gen(h, cfg, l, a, p.kind, g),
+        tries_gen(h, cfg, l, a, p.kind, g, q.pn),
     ensures
         g == e || keys_of(h, cfg, l, a, p.kind, g) is None,
 {
     if p.kind is OneRtt && g != e {
-        lemma_one_tried(h, cfg, l, a, g, e);
+        lemma_one_tried(h, cfg, l, a, g, e, q);
         lemma_other_gen(h, cfg, l, a, g, d, key, e, p);
     }
 }
@@ -186,7 +186,7 @@ proof fn lemma_one_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
         gen_next(a, p.kind, e),
         forall|k: PacketKind| (#[trigger] largest_opened(a, k)) matches Some(n) ==> n < 10,
         taken_ok(h, cfg, l, a, at, off, g, a.len(), q),
-        tries_gen(h, cfg, l, a, q.kind, g),
+        tries_gen(h, cfg, l, a, q.kind, g, q.pn),
     ensures
         unprotected(h, cfg, l, a, d, off, q.kind, g, largest_opened(a, q.kind)) matches Ok((x, _)) && (x is Some ==> x == Some(p)),
 {
@@ -196,7 +196,7 @@ proof fn lemma_one_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
         if p.kind is OneRtt {
             lemma_taken_bit(h, cfg, l, a, at, g, a.len(), q);
         }
-        lemma_no_other_gen(h, cfg, l, a, g, d, key, e, p);
+        lemma_no_other_gen(h, cfg, l, a, g, d, key, e, p, q);
     }
     lemma_opens_or_not(h, cfg, l, a, d, q.kind, g, largest_opened(a, q.kind), key, e % 2 == 1, p);
 }
@@ -212,7 +212,7 @@ proof fn lemma_taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Se
     ensures
         taken_up(h, cfg, l, a, b, at),
 {
-    assert forall|off: nat, g: nat, q: SpecPlain| #[trigger] taken_ok(h, cfg, l, a, at, off, g, a.len(), q) && tries_gen(h, cfg, l, a, q.kind, g) implies unprotected(
+    assert forall|off: nat, g: nat, q: SpecPlain| #[trigger] taken_ok(h, cfg, l, a, at, off, g, a.len(), q) && tries_gen(h, cfg, l, a, q.kind, g, q.pn) implies unprotected(
         h,
         cfg,
         l,

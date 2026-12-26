@@ -59,6 +59,7 @@ pub mod recs;
 pub mod acked;
 #[cfg(verus_keep_ghost)]
 pub mod polls;
+pub mod limit;
 pub mod worn;
 pub mod rans;
 #[cfg(verus_keep_ghost)]
@@ -192,6 +193,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         ensures
             crate::api_spec::tls_broke::unbroken(self.view()),
             crate::api_spec::qs_credit::few_told(self.view()),
+            crate::api_spec::qs_keyed::keyed(self.view()),
     {
         self.lemma_few();
         self.lemma_wf();
@@ -223,6 +225,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             // Higher packet numbers go with the same or newer keys, each phase's of TLS's secrets (RFC 9001 §5.5, §6.1, §6.4).
             v_keys_ordered(self.view()),
             v_keys_tls(self.view()),
+            // An open connection has installed every key TLS gave (RFC 9001 §4.1.4).
+            crate::api_spec::qs_opens::keys_given(self.view()),
             self.view().v_conn_spec().v_phase_spec() is Open ==> v_tls_going(self.view()),
     {
         self.s.lemma_wf();
@@ -237,6 +241,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         reveal(inv::ended_ok);
         out::lemma_out_wf(self.view());
         lemma_keys_ordered(self.view());
+        inv::lemma_keys_given(self.view());
         crate::ate::lemma_all_ate(self.view());
         assert(crate::api_spec::qs_tls::told(self.view()));
         crate::api_spec::qs_ate::lemma_all_queued(self.view());

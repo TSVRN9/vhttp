@@ -666,13 +666,25 @@ pub open spec fn unlucky(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
 //# An endpoint SHOULD retain old read keys for no more than three times
 //# the PTO after having received a packet protected using the new keys.
-/// The keys a server must try on a 1-RTT packet: the newest generation, the next, and the one before until three PTOs
+//
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST NOT initiate a
+//# subsequent key update unless it has received an acknowledgment for a
+//# packet that was sent protected with keys from the current key phase.
+/// The keys a server must try on the 1-RTT packet `pn`: the newest generation; the next, if the client may have begun it with that packet
+/// (`may_update`); and the one before until three PTOs
 /// after the first packet of the newest, received or sent: "no more than" lets it count from its own update.
-pub open spec fn tries_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, g: nat) -> bool {
+pub open spec fn tries_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, g: nat, pn: u64) -> bool {
     let n = if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) };
-    ||| !(k is OneRtt) || g == n || g == n + 1
+    ||| !(k is OneRtt) || g == n || g == n + 1 && may_update(a, n, pn)
     ||| g + 1 == n && forall|i: int| 0 <= i < a.len() && has_gen(#[trigger] a[i], n) ==> time_of(h, a) < time_of(h, a.take(i + 1))
         + three_ptos(h, cfg, l, a.take(i + 1))
+}
+
+/// A client that keeps to RFC 9001 §6.1 may have sent the packet `pn` under the generation after `n`: `n` is the first; or a packet of `n` with a lower
+/// number was opened, for it had one of those acknowledged before it updated its keys again.
+pub open spec fn may_update(a: Seq<Act>, n: nat, pn: u64) -> bool {
+    n == 0 || exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { gen, p, .. } && p.kind is OneRtt && gen == n && p.pn <= pn)
 }
 
 /// Act `x` received or sent a 1-RTT packet of key generation `g`.
@@ -735,11 +747,11 @@ pub open spec fn in_order_at(b: Seq<Act>, n: int, at: int, off: nat) -> bool {
 /// and `pn` would begin one run more. One that lengthens a run or joins two needs no room: it is owed (§13.2.1).
 pub open spec fn full_record(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
     ||| forgotten(a, k, pn)
-    ||| new_run(a, k, pn) && exists|s: Seq<u64>, i: int| #[trigger] ack_awaited(h, a, k, s, i)
+    ||| begins_run(a, k, pn) && exists|s: Seq<u64>, i: int| #[trigger] ack_awaited(h, a, k, s, i)
 }
 
 /// No packet of `k` was opened whose number is next to `pn`.
-pub open spec fn new_run(a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
+pub open spec fn begins_run(a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
     (pn == 0 || !was_opened(a, k, (pn - 1) as u64)) && (pn == u64::MAX || !was_opened(a, k, (pn + 1) as u64))
 }
 
@@ -790,7 +802,7 @@ pub open spec fn addressed(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: Spe
 pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
     forall|off: nat, k: PacketKind, g: nat, p: SpecPlain|
         #![trigger unprotected(h, cfg, l, a, ev_data(h[at]), off, k, g, largest_opened(a, k)), taken_ok(h, cfg, l, a, at, off, g, a.len(), p)]
-        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && p.kind == k && tries_gen(h, cfg, l, a, k, g) && (unprotected(
+        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && p.kind == k && tries_gen(h, cfg, l, a, k, g, p.pn) && (unprotected(
             h,
             cfg,
             l,
@@ -821,6 +833,7 @@ pub open spec fn errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         a,
         p.kind,
         g,
+        p.pn,
     ) ==> forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p)
 }
 

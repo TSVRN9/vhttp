@@ -105,7 +105,7 @@ pub open spec fn drops_told(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, pa
 }
 
 /// One pass of `on_datagram`, by the connection's own list of packets.
-spec fn dropped_all(c: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
+pub open spec fn dropped_all(c: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
     &&& took.len() == ps.len()
     &&& n.rx_log == c.rx_log + marked_pkts(path, rx_time(c, now), c.out_log.len(), ps, took)
     &&& forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] ==> dropped_for(c, n, path, len, rx_time(c, now), ps, took, i)
@@ -114,7 +114,7 @@ spec fn dropped_all(c: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64
 
 /// `on_datagram` on what the walk opened.
 #[verifier::spinoff_prover]
-proof fn lemma_dgram_drops(c: SpecConn, n: SpecConn, ks: Seq<Option<SpecKeyPair>>, kp: Option<quic::api_spec::p4d::SpecKeyPhase>, d: Seq<u8>, path: PathId,
+pub proof fn lemma_dgram_drops(c: SpecConn, n: SpecConn, ks: Seq<Option<SpecKeyPair>>, kp: Option<quic::api_spec::p4d::SpecKeyPhase>, d: Seq<u8>, path: PathId,
     len: usize, now: u64, rand: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>) -> (took: Seq<bool>)
     requires
         rec_tied(c) && recs_plain(c),
@@ -138,7 +138,7 @@ proof fn lemma_dgram_drops(c: SpecConn, n: SpecConn, ks: Seq<Option<SpecKeyPair>
 }
 
 /// A reason stays one while no connection that has ended opens again.
-proof fn lemma_drop_later(c: SpecConn, m: SpecConn, n: SpecConn, path: PathId, len: usize, t: u64, ps: Seq<SpecPlain>,
+pub proof fn lemma_drop_later(c: SpecConn, m: SpecConn, n: SpecConn, path: PathId, len: usize, t: u64, ps: Seq<SpecPlain>,
     e: Option<(u64, SpecPlain)>, took: Seq<bool>)
     requires
         n.v_phase_spec() is Open ==> m.v_phase_spec() is Open,
@@ -174,7 +174,7 @@ proof fn lemma_pass_mid(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r
 
 /// The walk over the datagram, of the packets `opened_by` names (split from `lemma_pass_drops` for the rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_walk_by(o: SpecQuicServer, d: Seq<u8>, now: u64)
+pub proof fn lemma_walk_by(o: SpecQuicServer, d: Seq<u8>, now: u64)
     requires
         o.keys.len() == 3,
     ensures
@@ -198,7 +198,7 @@ proof fn lemma_tail_quiet(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>, p
 
 /// The pipeline's pass: the datagram, then a reset tail, which processes no packet.
 #[verifier::spinoff_prover]
-proof fn lemma_pass_drops(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (took: Seq<bool>)
+pub proof fn lemma_pass_drops(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (took: Seq<bool>)
     requires
         o.h3s.conn.v_phase_spec() is Open,
         rx_logged(o, s1, d),
@@ -242,7 +242,7 @@ proof fn lemma_after_log(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
     lemma_log_of(s1.log, s3.log, Some(d), r.tls);
 }
 
-proof fn lemma_log_of(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Option<Seq<u8>>, rt: Seq<u8>)
+pub proof fn lemma_log_of(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Option<Seq<u8>>, rt: Seq<u8>)
     requires
         log_by(a, b, d, rt),
     ensures
@@ -251,7 +251,7 @@ proof fn lemma_log_of(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Option<Seq<u8>>, rt: 
     reveal(log_by);
 }
 
-proof fn lemma_open_before(a: SpecConn, b: SpecConn, fs: Seq<quic::frame::SpecFrame>)
+pub proof fn lemma_open_before(a: SpecConn, b: SpecConn, fs: Seq<quic::frame::SpecFrame>)
     requires
         conn_rx_run(a, b, fs),
     ensures
@@ -285,7 +285,7 @@ proof fn lemma_after_phase(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
     lemma_open_before(s3c.h3s.conn, new.h3s.conn, Seq::empty());
 }
 
-proof fn lemma_pkts_ext(a: Seq<TlsCall>, b: Seq<TlsCall>)
+pub(super) proof fn lemma_pkts_ext(a: Seq<TlsCall>, b: Seq<TlsCall>)
     requires
         log_ext(a, b),
     ensures
@@ -300,7 +300,7 @@ proof fn lemma_pkts_ext(a: Seq<TlsCall>, b: Seq<TlsCall>)
     }
 }
 
-proof fn lemma_marked(path: PathId, t: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+pub proof fn lemma_marked(path: PathId, t: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
     ensures
         marked_pkts(path, t, sent, ps, took).map_values(|x: RxPkt| x.p) =~= marked(ps, took),
     decreases took.len(),
@@ -310,7 +310,7 @@ proof fn lemma_marked(path: PathId, t: u64, sent: nat, ps: Seq<SpecPlain>, took:
     }
 }
 
-proof fn lemma_whole_by(o: SpecQuicServer, d: Seq<u8>, now: u64)
+pub proof fn lemma_whole_by(o: SpecQuicServer, d: Seq<u8>, now: u64)
     requires
         o.keys.len() == 3,
     ensures
@@ -325,7 +325,7 @@ proof fn lemma_whole_by(o: SpecQuicServer, d: Seq<u8>, now: u64)
 
 /// The pass from `o` to `m`, seen from `n`, later: the log only grew, and nothing reopened.
 #[verifier::spinoff_prover]
-proof fn lemma_drops_seen(o: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>)
+pub proof fn lemma_drops_seen(o: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>)
     requires
         rx_logged(o, m, d),
         dropped_all(o.h3s.conn, m.h3s.conn, path, d.len() as usize, now, opened_by(o, d, now), error_by(o, d, now), took),
@@ -386,7 +386,7 @@ proof fn lemma_mid_drops(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
     lemma_drops_are(old, new, d, path, now, took);
 }
 
-proof fn lemma_drops_are(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>)
+pub proof fn lemma_drops_are(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>)
     requires
         drops_by(o, n, d, path, now, took),
     ensures

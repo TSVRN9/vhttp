@@ -214,11 +214,54 @@ pub open spec fn levels_fresh(q: RxQ) -> bool {
     forall|k: PacketKind| #[trigger] q.crx(k).wf() && q.crx(k).inserted_frames().len() == 0
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# When an endpoint issues a connection ID, it MUST accept packets that
+//# carry this connection ID for the duration of the connection or until
+//# its peer invalidates the connection ID via a RETIRE_CONNECTION_ID
+//# frame (Section 19.16).
+/// Each ID of ours in use no longer was retired by one of the frames `a`.
+#[verifier::opaque]
+pub open spec fn ids_gone(a: Seq<SpecFrame>, l: crate::cid::LocalCids) -> bool {
+    forall|s: u64| #[trigger] crate::cid::id_ended(l, s) ==> a.contains(SpecFrame::RetireConnectionId(s))
+}
+
+proof fn lemma_gone_stay(a: Seq<SpecFrame>, l: crate::cid::LocalCids, l2: crate::cid::LocalCids)
+    requires
+        ids_gone(a, l),
+        crate::cid::ids_stay(l, l2),
+    ensures
+        ids_gone(a, l2),
+{
+    reveal(ids_gone);
+    reveal(crate::cid::ids_stay);
+}
+
+/// One more frame received.
+proof fn lemma_gone_frame(a: Seq<SpecFrame>, l: crate::cid::LocalCids, f: SpecFrame, l2: crate::cid::LocalCids)
+    requires
+        ids_gone(a, l),
+        f matches SpecFrame::RetireConnectionId(x) ==> crate::conn::local_retires(l, x, l2),
+        !(f is RetireConnectionId) ==> l2 == l,
+    ensures
+        ids_gone(a.push(f), l2),
+{
+    reveal(ids_gone);
+    let b = a.push(f);
+    assert(b[a.len() as int] == f);
+    assert forall|s: u64| #[trigger] crate::cid::id_ended(l2, s) implies b.contains(SpecFrame::RetireConnectionId(s)) by {
+        if crate::cid::id_ended(l, s) {
+            let i = choose|i: int| 0 <= i < a.len() && a[i] == SpecFrame::RetireConnectionId(s);
+            assert(b[i] == a[i]);
+        }
+    }
+}
+
 /// Both sides' connection IDs, by the frames received (`a`) and sent (`s`).
 pub open spec fn cids_tied(p: Ends, a: Seq<SpecFrame>, s: Seq<SpecFrame>, q: RxQ) -> bool {
     &&& q.cid_limit == p.us.active_connection_id_limit
     &&& peer_tied(p.cs, q.cid_limit, a, q.peer_cids)
     &&& local_tied(p.us.initial_source_connection_id, s, q.local_cids)
+    &&& ids_gone(a, q.local_cids)
     &&& rets_tied(s, q.peer_cids)
 }
 
@@ -235,6 +278,7 @@ proof fn lemma_cids_kept(p: Ends, a: Seq<SpecFrame>, s: Seq<SpecFrame>, old: Spe
 {
     lemma_peer_kept(p.cs, rxq_of(old).cid_limit, a, old.cids.peer_cids, new.cids.peer_cids);
     lemma_local_kept(p.us.initial_source_connection_id, s, old.cids.local_cids, new.cids.local_cids);
+    lemma_gone_stay(a, old.cids.local_cids, new.cids.local_cids);
     lemma_rets_held(s, old.cids.peer_cids, new.cids.peer_cids);
 }
 
@@ -243,6 +287,7 @@ pub open spec fn conn_cids_fresh(v: SpecConn) -> bool {
     let (l, q) = (v.cids.local_cids, v.cids.peer_cids);
     &&& conn_cids_ok(v)
     &&& l.sent_spec().len() == 0
+    &&& forall|s: u64| !#[trigger] crate::cid::id_ended(l, s)
     &&& ends_of(v).us.initial_source_connection_id == Some(l.issued()[0])
     &&& q.entries().len() <= ends_of(v).us.active_connection_id_limit
     &&& q.zero_len_spec() == (ends_of(v).cs.len() == 0)
@@ -278,6 +323,7 @@ proof fn lemma_cids_fresh(v: SpecConn)
     lemma_peer_new(ends_of(v).cs, rxq_of(v).cid_limit, v.cids.peer_cids);
     lemma_rets_new(log_frames(v.out_log), v.cids.peer_cids);
     lemma_local_new(ends_of(v).us.initial_source_connection_id, v.cids.local_cids);
+    reveal(ids_gone);
 }
 
 /// What was received was judged as the RFCs say (`conn_lawful`), and while the connection is open the next frame will be
@@ -306,6 +352,68 @@ pub open spec fn conn_tied(v: SpecConn) -> bool {
 pub open spec fn new_ids_owed(v: SpecConn) -> bool {
     forall|s: u64| 1 <= s < v.cids.issued_g.len() ==> #[trigger] v.cids.local_cids.pending_spec().contains(s)
         || ids_of(log_frames(v.out_log)).contains((s, v.cids.issued_g[s as int]))
+}
+
+/// The client was given the connection ID `c` as number `s`: with our long headers (0), or in a NEW_CONNECTION_ID frame.
+pub open spec fn id_given(v: SpecConn, s: u64, c: Seq<u8>) -> bool {
+    s == 0 && ends_of(v).us.initial_source_connection_id == Some(c) || ids_of(log_frames(v.out_log)).contains((s, c))
+}
+
+/// An ID the client was given, and has not retired, is one the open connection takes packets for (RFC 9000 §5.1.1).
+pub proof fn lemma_given_active(v: SpecConn, s: u64, c: Seq<u8>)
+    requires
+        conn_tied(v),
+        v.v_phase_spec() is Open,
+        id_given(v, s, c),
+        !frames_of(rx_of(v.rx_log)).contains(SpecFrame::RetireConnectionId(s)),
+    ensures
+        crate::cid::local_has_cid(v.cids.local_cids.active_spec(), c),
+{
+    reveal(q_tied);
+    reveal(ids_gone);
+    reveal(local_tied);
+    let l = v.cids.local_cids;
+    l.lemma_wf();
+    if ids_of(log_frames(v.out_log)).contains((s, c)) {
+        l.lemma_sent_issued(s, c);
+    }
+    l.lemma_id_held(s);
+}
+
+/// The entry in use that has the ID is that number's.
+pub proof fn lemma_given_number(v: SpecConn, s: u64, c: Seq<u8>, e: crate::cid::LocalEntry)
+    requires
+        conn_tied(v),
+        v.v_phase_spec() is Open,
+        id_given(v, s, c),
+        v.cids.local_cids.active_spec().contains(e),
+        e.1@ == c,
+    ensures
+        e.0 == s,
+{
+    reveal(q_tied);
+    reveal(local_tied);
+    let l = v.cids.local_cids;
+    l.lemma_wf();
+    if ids_of(log_frames(v.out_log)).contains((s, c)) {
+        l.lemma_sent_issued(s, c);
+    }
+    l.lemma_active_number(e, s);
+}
+
+/// What it refuses: such an ID out of use.
+pub proof fn lemma_given_dropped_rejects(v: SpecConn, s: u64, c: Seq<u8>)
+    requires
+        v.v_phase_spec() is Open,
+        id_given(v, s, c),
+        !frames_of(rx_of(v.rx_log)).contains(SpecFrame::RetireConnectionId(s)),
+        !crate::cid::local_has_cid(v.cids.local_cids.active_spec(), c),
+    ensures
+        !conn_tied(v),
+{
+    if conn_tied(v) {
+        lemma_given_active(v, s, c);
+    }
 }
 
 /// Of every state a connection reaches (`conn_tied` is in `conn_inv`).
@@ -454,6 +562,7 @@ pub proof fn lemma_frame_ran(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q
             lemma_rets_held(s, q.peer_cids, q2.peer_cids);
         }
     }
+    lemma_gone_frame(a, q.local_cids, x.f, q2.local_cids);
     if let SpecFrame::RetireConnectionId(seq) = x.f {
         lemma_retire_ran(p.us.initial_source_connection_id, s, q.local_cids, x.dcid, seq);
         lemma_local_kept(p.us.initial_source_connection_id, s, q.local_cids, q2.local_cids);
@@ -642,7 +751,6 @@ proof fn lemma_packets_ran(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, v:
                 let q2 = rxq_of(v2);
                 lemma_peer_kept(p.cs, q.cid_limit, frames_of(rx_of(l + add)), q.peer_cids, q2.peer_cids);
                 lemma_rets_held(log_frames(log), q.peer_cids, q2.peer_cids);
-                lemma_local_kept(p.us.initial_source_connection_id, log_frames(log), q.local_cids, q2.local_cids);
                 assert forall|k: PacketKind| q2.opens(k) implies crypto_tied(rx_of(l + add), k, #[trigger] q2.crx(k)) by {
                     assert(crypto_tied(rx_of(l + add), k, q.crx(k)));
                 }
@@ -654,9 +762,16 @@ proof fn lemma_packets_ran(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, v:
 
 // ---- The invariant: every frame received was judged as the RFCs say ----
 
-/// None of the frames of the packets `l` broke a MUST, each judged by the frames before it and what had been sent.
+/// None of the frames of the packets `l` broke a MUST, each judged by the frames before it and what had been sent, nor was one the peer's
+/// CONNECTION_CLOSE.
 pub open spec fn all_judged(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>) -> bool {
-    forall|i: int| 0 <= i < l.len() ==> pkt_judged(p, #[trigger] l.take(i), log, l[i])
+    &&& forall|i: int| 0 <= i < l.len() ==> pkt_judged(p, #[trigger] l.take(i), log, l[i])
+    &&& none_closes(l)
+}
+
+/// No CONNECTION_CLOSE among the first `n` frames of `fs`.
+pub open spec fn unclosed(fs: Seq<SpecFrame>, n: int) -> bool {
+    forall|i: int| 0 <= i < n && i < fs.len() ==> !(#[trigger] fs[i] is ConnectionClose)
 }
 
 pub open spec fn pkt_judged(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, x: RxPkt) -> bool {
@@ -665,7 +780,8 @@ pub open spec fn pkt_judged(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, x
 
 /// Over the packets received and the datagrams sent: `end` is the frame of the last packet that ended the connection, if
 /// a frame did, and the code recorded is one for it, with no reason text (no code: the connection closed silently). No
-/// frame before it, and none at all if `end` is `None`, broke a MUST.
+/// frame before it, and none at all if `end` is `None`, broke a MUST. The peer's CONNECTION_CLOSE came with that packet or not at all;
+/// and if we have a close of our own to send, behind the frame that broke the rule (RFC 9000 §10.2.2: else we send nothing).
 pub open spec fn lawful_at(v: SpecConn, end: Option<int>) -> bool {
     let (p, l, log) = (ends_of(v), v.rx_log, v.out_log);
     match end {
@@ -676,7 +792,7 @@ pub open spec fn lawful_at(v: SpecConn, end: Option<int>) -> bool {
             &&& l.len() > 0 && 0 <= j < x.p.frames.len() && x.sent <= log.len()
             &&& all_judged(p, l0, log)
             &&& match v.v_close_spec() {
-                Some((app, c, why)) => !app && why == Seq::<u8>::empty() && rx_judged(p, rx_of(l0), log.take(x.sent as int), pkt_frames(pkt_cut(x, j + 1)), Some(c)),
+                Some((app, c, why)) => !app && why == Seq::<u8>::empty() && unclosed(x.p.frames, j + 1) && rx_judged(p, rx_of(l0), log.take(x.sent as int), pkt_frames(pkt_cut(x, j + 1)), Some(c)),
                 None => rx_judged(p, rx_of(l0), log.take(x.sent as int), pkt_frames(pkt_cut(x, j + 1)), None),
             }
         },
@@ -700,7 +816,7 @@ pub open spec fn conn_lawful(v: SpecConn) -> bool {
 //# CONNECTION_CLOSE frame before entering the draining state
 /// None of the packets processed has the peer's CONNECTION_CLOSE: so of every connection that is open.
 pub open spec fn none_closes(l: Seq<RxPkt>) -> bool {
-    forall|i: int| 0 <= i < l.len() ==> !pkt_closes(#[trigger] l[i])
+    forall|i: int| 0 <= i < l.len() ==> !#[trigger] pkt_closes(l[i])
 }
 
 /// `conn_lawful` says so.
@@ -794,6 +910,7 @@ proof fn lemma_judged_more(p: Ends, l0: Seq<RxPkt>, a: Seq<RxPkt>, log: Seq<Spec
         all_judged(p, l0, log),
         forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]).sent == log.len(),
         none_must(p, rx_of(l0), log, rx_of(l0 + a)),
+        none_closes(a),
     ensures
         all_judged(p, l0 + a, log),
     decreases a.len(),
@@ -1512,6 +1629,24 @@ pub proof fn lemma_lawful_none(old: SpecConn, new: SpecConn)
     }
 }
 
+/// The frame that ended the connection with a code is no CONNECTION_CLOSE, nor is one before it.
+proof fn lemma_end_unclosed(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, n: int, m: RxQ, x: Option<u64>, drains: bool)
+    requires
+        frame_ends(q, k, dcid, fs, n, m, x, drains),
+        x is Some,
+    ensures
+        unclosed(fs, n + 1),
+{
+    assert forall|i: int| 0 <= i < n + 1 && i < fs.len() implies !(#[trigger] fs[i] is ConnectionClose) by {
+        if i < n {
+            lemma_run_unclosed(q, k, dcid, fs.take(n), m, i);
+            assert(fs.take(n)[i] == fs[i]);
+        } else {
+            reveal(frame_stop);
+        }
+    }
+}
+
 /// The frames of a packet up to the one that ended the connection.
 proof fn lemma_frames_ended(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, x: Option<u64>, drains: bool) -> (n: int)
     requires
@@ -1521,9 +1656,13 @@ proof fn lemma_frames_ended(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q:
     ensures
         0 <= n < fs.len(),
         rx_judged(p, g, log, rx_frames(k, dcid, fs.take(n + 1)), x),
+        x is Some ==> unclosed(fs, n + 1),
 {
     reveal(frames_end);
     let (n, m) = choose|n: int, m: RxQ| #[trigger] frame_ends(q, k, dcid, fs, n, m, x, drains);
+    if x is Some {
+        lemma_end_unclosed(q, k, dcid, fs, n, m, x, drains);
+    }
     lemma_frames_ran(p, g, log, q, k, dcid, fs.take(n), m);
     let (a, b) = (rx_frames(k, dcid, fs.take(n)), rx_frames(k, dcid, fs.take(n + 1)));
     let y = RxFr { k, dcid, f: fs[n] };
@@ -1784,6 +1923,7 @@ proof fn lemma_dgram_tied_ended(old: SpecConn, new: SpecConn, path: PathId, len:
     }
     lemma_lawful_open(old);
     lemma_packets_ran(p, l0, log, v0, path, len, rx_time(old, now), log.len(), first, ps.take(n), v, a);
+    lemma_got_unclosed(v0, path, len, rx_time(old, now), log.len(), first, ps.take(n), v, a);
     assert(l1.take(l0.len() as int) =~= l0);
     lemma_credit_same(old, new);
     reveal(packet_stops);
@@ -1848,6 +1988,7 @@ proof fn lemma_dgram_tied_all(old: SpecConn, new: SpecConn, path: PathId, len: u
     }
     lemma_lawful_open(old);
     lemma_packets_ran(p, l0, log, v0, path, len, rx_time(old, now), log.len(), first, ps.take(n), v, a);
+    lemma_got_unclosed(v0, path, len, rx_time(old, now), log.len(), first, ps.take(n), v, a);
     assert(l1.take(l0.len() as int) =~= l0);
     lemma_credit_same(old, new);
     reveal(packet_stops);
@@ -2271,6 +2412,7 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
         lemma_rets_sent(log_frames(l0), old.cids.peer_cids, sent_frames(d.packets), new.cids.peer_cids);
         lemma_levels_kept(rx_of(old.rx_log), rxq_of(old), rxq_of(new));
         lemma_local_sent(p.us.initial_source_connection_id, log_frames(l0), old.cids.local_cids, sent_frames(d.packets), new.cids.local_cids);
+        lemma_gone_stay(frames_of(rx_of(old.rx_log)), old.cids.local_cids, new.cids.local_cids);
         assert(log_frames(l1) == log_frames(l0) + sent_frames(d.packets));
         let a = lemma_polled_split(d.packets, new.polled);
         let (s, g1) = (log_frames(l0), frames_of(rx_of(old.rx_log)));

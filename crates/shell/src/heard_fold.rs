@@ -287,7 +287,7 @@ proof fn lemma_fold_more(cfg: Seq<SpecCertChain>, tp: Seq<u8>, x: Seq<TlsCall>, 
 }
 
 /// No secrets, or TLS has left the ClientHello and each level's came once.
-spec fn once(s: SpecServerHs, evs: Seq<SpecTlsEvent>) -> bool {
+pub(crate) open spec fn once(s: SpecServerHs, evs: Seq<SpecTlsEvent>) -> bool {
     &&& forall|i: int| 0 <= i < evs.len() && #[trigger] spec_secrets_of(evs[i]) is Some ==> spec_rank(s.phase) <= 1
     &&& forall|i: int, j: int|
         0 <= i < evs.len() && 0 <= j < evs.len() && #[trigger] spec_secrets_of(evs[i]) is Some && spec_secrets_of(evs[i])
@@ -340,7 +340,7 @@ proof fn lemma_once_step(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, 
     }
 }
 
-proof fn lemma_once(cfg: Seq<SpecCertChain>, tp: Seq<u8>, x: Seq<TlsCall>)
+pub(crate) proof fn lemma_once(cfg: Seq<SpecCertChain>, tp: Seq<u8>, x: Seq<TlsCall>)
     ensures
         once(tls_fold(cfg, tp, x).0, tls_fold(cfg, tp, x).1),
     decreases x.len(),
@@ -465,7 +465,7 @@ pub proof fn lemma_opened_raw(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64)
 
 // ---- the clauses of `taken_ok` -------------------------------------------------------------------------------------------
 
-proof fn lemma_nth_off(d: Seq<u8>, n: nat)
+pub(crate) proof fn lemma_nth_off(d: Seq<u8>, n: nat)
     ensures
         nth_off(d, n) == quic::api_spec::opened::nth_off(d, n),
     decreases n,

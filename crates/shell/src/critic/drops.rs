@@ -77,20 +77,49 @@ pub proof fn lemma_integrity_by_history_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
 //# the PTO after having received a packet protected using the new keys.
 /// MM-45 (fixed), which was too strict: three PTOs after our own first packet `i` under the new keys, the old ones need not be tried,
 /// whether or not the client has used the new ones.
-pub proof fn lemma_old_keys_kept_longer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, gen: nat)
+pub proof fn lemma_old_keys_kept_longer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, gen: nat, pn: u64)
     requires
         gen + 1 == gen_sent(a) && gen_got(a) <= gen_sent(a),
         0 <= i < a.len() && has_gen(a[i], gen + 1),
         time_of(h, a) >= time_of(h, a.take(i + 1)) + three_ptos(h, cfg, l, a.take(i + 1)),
     ensures
-        !tries_gen(h, cfg, l, a, PacketKind::OneRtt, gen),
+        !tries_gen(h, cfg, l, a, PacketKind::OneRtt, gen, pn),
 {
+}
+
+/// `tries_gen` was too strict: a second update that no client may send yet, for none of its packets under the keys in use was opened with a lower number
+/// (so none was acknowledged, RFC 9001 §6.1), did have to be opened. Our server reads its Key Phase bit as the keys before those.
+pub proof fn lemma_hasty_update_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, pn: u64)
+    requires
+        gen_used(a) > 0,
+        forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { gen, p, .. } ==> !(p.kind is OneRtt && gen == gen_used(a) && p.pn <= pn)),
+    ensures
+        !tries_gen(h, cfg, l, a, PacketKind::OneRtt, gen_used(a) + 1, pn),
+{
+}
+
+/// And the update a client may send is owed: its number is above one of the packets opened under the keys in use.
+pub proof fn lemma_update_left_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain, i: int)
+    requires
+        0 <= i < a.len() && (a[i] matches Act::Opened { gen, p: q, .. } && q.kind is OneRtt && gen == gen_used(a) && q.pn < p.pn),
+        p.kind is OneRtt,
+        taken_ok(h, cfg, l, a, at, off, gen_used(a) + 1, a.len(), p) && addressed(h, cfg, l, at, p),
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen_used(a) + 1, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        !was_opened(b, p.kind, p.pn),
+        !forgotten(a, p.kind, p.pn),
+        !ending(h, cfg, l, b),
+        !passed_over(h, cfg, l, a, b, at, off, p),
+    ensures
+        !all_opened(h, cfg, l, a, b, at),
+{
+    assert(may_update(a, gen_used(a), p.pn));
+    lemma_owed_open(h, cfg, l, a, b, at, off, gen_used(a) + 1, p);
 }
 
 /// A packet that opens under keys to be tried, and was not opened, breaks `all_opened`.
 pub proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain)
     requires
-        tries_gen(h, cfg, l, a, p.kind, gen),
+        tries_gen(h, cfg, l, a, p.kind, gen, p.pn),
         taken_ok(h, cfg, l, a, at, off, gen, a.len(), p) && addressed(h, cfg, l, at, p),
         unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
@@ -106,7 +135,7 @@ pub proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 /// passed over.
 #[verifier::opaque]
 pub open spec fn missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain) -> bool {
-    &&& tries_gen(h, cfg, l, a, p.kind, g)
+    &&& tries_gen(h, cfg, l, a, p.kind, g, p.pn)
     &&& taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p)
     &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p
     &&& !was_opened(b, p.kind, p.pn)
@@ -148,7 +177,7 @@ pub proof fn lemma_misplaced_later_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 /// `missed` from its clauses.
 pub proof fn lemma_missed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain)
     requires
-        tries_gen(h, cfg, l, a, p.kind, g),
+        tries_gen(h, cfg, l, a, p.kind, g, p.pn),
         taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p),
         unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),

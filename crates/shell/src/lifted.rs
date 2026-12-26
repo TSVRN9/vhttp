@@ -13,6 +13,8 @@ use crate::named::*;
 use crate::outs::*;
 #[cfg(verus_keep_ghost)]
 use crate::taken::{lemma_added, sent_by};
+#[cfg(verus_keep_ghost)]
+use crate::gone_told::run_told;
 use crate::theorem::*;
 use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
@@ -694,7 +696,7 @@ proof fn lemma_lift_each(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         0 <= j < ls.len(),
     ensures
         life_timed(h, ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j]),
-        close_last(ls[j]) && closes_known(h, cfg, ls[j]) && closes_first(h, cfg, ls[j]) && errors_end(h, cfg, ls[j]) && reads_heard(h, ls[j]) && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]),
+        close_last(ls[j]) && closes_known(h, cfg, ls[j]) && closes_first(h, cfg, ls[j]) && errors_end(h, cfg, ls[j]) && theirs_last(h, ls[j]) && resets_last(ls[j]) && reads_heard(h, ls[j]) && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]),
         crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]),
 {
     hide(server_ok_run);
@@ -704,6 +706,8 @@ proof fn lemma_lift_each(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_lift_close(h, cfg, run, units, ls, j);
     crate::reasons::lemma_lift_reasons(h, cfg, run, units, ls, j);
     crate::ends_on::lemma_lift_ends(h, cfg, run, units, ls, j);
+    crate::theirs::lemma_lift_theirs(h, cfg, run, units, ls, j);
+    crate::drained::lemma_lift_drained(h, cfg, run, units, ls, j);
     crate::h3_run::lemma_lift_reads(h, cfg, run, units, ls, j);
     crate::owed::lemma_lift_replies(h, cfg, run, units, ls, j);
     crate::spoken::lemma_lift_crypto(h, cfg, run, units, ls, j);
@@ -729,7 +733,7 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     hide(server_ok_run);
     lemma_begins(h, cfg, run, units);
     assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j])
-        && close_last(ls[j]) && closes_known(h, cfg, ls[j]) && closes_first(h, cfg, ls[j]) && errors_end(h, cfg, ls[j]) && reads_heard(h, ls[j])
+        && close_last(ls[j]) && closes_known(h, cfg, ls[j]) && closes_first(h, cfg, ls[j]) && errors_end(h, cfg, ls[j]) && theirs_last(h, ls[j]) && resets_last(ls[j]) && reads_heard(h, ls[j])
         && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]) && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j])) by {
         lemma_lift_each(h, cfg, run, units, ls, j);
     }
@@ -740,6 +744,9 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
             crate::once::lemma_lift_once(h, cfg, run, units, ls, at);
         }
         lemma_lift_first(h, cfg, run, units, ls, k, at);
+    }
+    assert(run_told(h, cfg, run, units, ls)) by {
+        reveal(run_told);
     }
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at) by {
         crate::answers::lemma_lift_answered(h, cfg, run, units, ls, at);

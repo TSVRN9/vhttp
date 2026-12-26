@@ -7,6 +7,8 @@ use crate::api_spec::qs_kp::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_taken::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_second::{mid_sound, sound_here};
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_late::only_app;
 #[cfg(verus_keep_ghost)]
 use super::logrx::*;
@@ -189,7 +191,7 @@ pub open spec fn rx_post(
 ) -> bool {
     &&& rx_half(v0, s1, s2, d, path, now, r)
     &&& if !v0.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
-        refed_half(s2, s2b, v, d, path, now, r)
+        mid_sound(s2) && refed_half(s2, s2b, v, d, path, now, r)
     } else {
         s2b == s2 && v == s2
     }
@@ -304,6 +306,8 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         crate::api_spec::qs_credit::few_told(v),
         crate::api_spec::qs_link::rx_pkts(v.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v.log),
         crate::api_spec::qs_gone::gone_told(v),
+        crate::api_spec::qs_keyed::keyed(v),
+        v.h3s.conn.v_phase_spec() is Open && v.tls.hs.phase is Complete ==> v.h3s.conn.v_live(PacketKind::OneRtt),
     ensures
         receive_step(v0, d, path, now, r, v, ev),
 {
@@ -580,6 +584,7 @@ proof fn lemma_rx_joined(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicSer
         rx_half(v0, s1, s2, d, path, now, r),
         refed_half(s2, s2b, v, d, path, now, r),
         refed_ends(v0, v, d),
+        mid_sound(s2),
         v.keys.len() == 3,
     ensures
         rx_post(v0, v, d, path, now, r, s1, s2, s2b),
@@ -601,6 +606,7 @@ proof fn lemma_rx_post_refed(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQui
         rx_step_post(v0, s1, s2, d, path, now, r),
         ended_ok(s2),
         refeed_post(s2, v, d, path, now, r, feed_max(d), s2b),
+        mid_sound(s2),
         v.keys.len() == 3,
     ensures
         rx_post(v0, v, d, path, now, r, s1, s2, s2b),
@@ -665,6 +671,7 @@ pub proof fn lemma_rx_post(
         qsg_core_ok(s2),
         ended_ok(s2),
         refeed_maybe(s2, v, d, path, now, r, was, refed, s2b),
+        refed ==> mid_sound(s2),
         v.keys.len() == 3,
     ensures
         rx_post(v0, v, d, path, now, r, s1, s2, s2b),
@@ -1189,6 +1196,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             dgram_g(d@) <= res.0,
             rx_step_post(old(self).view(), res.1@, final(self).view(), d@, path, now, qs_rand(*r)),
             qsg_core_ok(final(self).view()),
+            qsg_keys_ok(final(self).view()),
             ended_ok(final(self).view()),
             opt_kp_wf(final(self).kp),
             kp_ok(final(self).view()),
@@ -1211,6 +1219,36 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             reveal(rx_step_post);
         }
         (max, Ghost(s1))
+    }
+
+    /// The glue's invariant holds between the two passes too, but for the integrity limit.
+    #[verifier::spinoff_prover]
+    proof fn lemma_mid_sound(&self)
+        requires
+            self.s.wf(),
+            self.tls.wf(),
+            opt_kp_wf(self.kp),
+            stash_wf(self.stash),
+            qsg_core_ok(self.view()),
+            qsg_keys_ok(self.view()),
+            ended_ok(self.view()),
+            kp_ok(self.view()),
+            self.view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(self.view().h3s.conn),
+        ensures
+            mid_sound(self.view()),
+    {
+        let v = self.view();
+        reveal(mid_sound);
+        if v.v_conn_spec().v_phase_spec() is Open && !rx_over(v.kp, v.failed_lh) {
+            assert(self.wf()) by {
+                self.s.lemma_wf();
+            }
+            self.lemma_wf();
+            assert(crate::api_spec::qs_link::rx_pkts(v.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v.log)) by {
+                reveal(crate::api_spec::qs_link::taken_same);
+            }
+            reveal(sound_here);
+        }
     }
 
     /// The pipeline, TLS's step, and the refeed once TLS completed on this datagram (`rx_post`).
@@ -1239,6 +1277,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let was = self.s.is_live(PacketKind::OneRtt, Tracked(b));
         let (max, Ghost(s1)) = self.rx_step(d, path, now, r, Tracked(b));
         let ghost s2 = self.view();
+        proof {
+            self.lemma_mid_sound();
+        }
         let (refed, Ghost(s2b)) = self.maybe_refeed(was, d, path, now, r, max, Tracked(b));
         proof {
             assert(self.view().keys.len() == 3);

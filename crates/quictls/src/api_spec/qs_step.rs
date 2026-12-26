@@ -154,6 +154,10 @@ pub open spec fn receive_step(
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
     &&& gone_told(new)
     &&& h3s_held_ok(new.h3s)
+    // While it is open and TLS gave the 1-RTT keys, it holds them (so the integrity limit is counted: `qsg/limit.rs`).
+    &&& super::qs_keyed::keyed(new)
+    // Once TLS's handshake is complete, it reads 1-RTT packets (RFC 9001 §5.7).
+    &&& new.h3s.conn.v_phase_spec() is Open && new.tls.hs.phase is Complete ==> new.h3s.conn.v_live(PacketKind::OneRtt)
 }
 
 /// `a` and `b` are connections as `quic::api::conn::conn_inv` keeps them: every invariant of theirs may be read off the step.

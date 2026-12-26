@@ -2068,6 +2068,12 @@ pub proof fn lemma_wire_left(v: SpecTls)
     hide(wire_retried);
     hide(rfc_hellos_len);
     hide(rfc_next_message);
+    if v.hs.phase is WaitFinished || v.hs.phase is Complete {
+        let used = choose|used: nat| #[trigger] wire_answered(v.cfg, v.tp, v.wire, v.hs.client_vd, used);
+        assert(v.wire.tx_h.len() > 0) by {
+            reveal(wire_answered);
+        }
+    }
 }
 
 /// Every call keeps the invariant.

@@ -236,6 +236,7 @@ pub open spec fn conn_why_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& rx_between(old, new)
     &&& idle_went(old, new)
     &&& new.hs.local_tp == old.hs.local_tp && new.hs.ids@.client_scid == old.hs.ids@.client_scid
+    &&& new.hs.hs_path == old.hs.hs_path
     &&& !(old.v_phase_spec() is Open) ==> new.rx_log == old.rx_log
 }
 
@@ -508,6 +509,7 @@ pub open spec fn conn_poll_step(old: SpecConn, new: SpecConn) -> bool {
 pub open spec fn conn_ids_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.local_cids.sent_spec() == old.cids.local_cids.sent_spec()
     &&& new.cids.issued_g.len() > 0 && new.cids.issued_g[0] == old.cids.issued_g[0]
+    &&& crate::cid::ids_stay(old.cids.local_cids, new.cids.local_cids)
     &&& peer_ids_held(old.cids.peer_cids, new.cids.peer_cids)
 }
 
@@ -515,6 +517,7 @@ pub open spec fn conn_ids_kept(old: SpecConn, new: SpecConn) -> bool {
 pub open spec fn conn_ids_left(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.local_cids.sent_spec() == old.cids.local_cids.sent_spec()
     &&& new.cids.issued_g.len() > 0 && new.cids.issued_g[0] == old.cids.issued_g[0]
+    &&& crate::cid::ids_stay(old.cids.local_cids, new.cids.local_cids)
     &&& peer_ids_left(old.cids.peer_cids, new.cids.peer_cids)
     &&& rets_kept(old.cids.peer_cids, new.cids.peer_cids)
 }
@@ -536,6 +539,7 @@ pub open spec fn conn_ids_sent(old: SpecConn, new: SpecConn, r: Option<SpecOutDa
         None => Seq::empty(),
     }
     &&& new.cids.issued_g == old.cids.issued_g
+    &&& crate::cid::ids_stay(old.cids.local_cids, new.cids.local_cids)
     &&& peer_ids_left(old.cids.peer_cids, new.cids.peer_cids)
     // A retirement counts as acknowledged only by a record acknowledged that carried it.
     &&& rets_acked(old.rs, old.cids.peer_cids, new.cids.peer_cids)

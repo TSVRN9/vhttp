@@ -36,12 +36,20 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `received_ok` | E4 | **open** | below |
 | `retry_first` | B11 | proved | `lifted::lemma_lift_first`, `firsts.rs` (cl-quicens2.md), `once.rs` (cl-witness.md) |
 | `close_last` of each life: after a close only that close (was only inside `sent_allowed`) | D3 | proved | `lifted::lemma_lift_close`, `shut.rs` (cl-quicens2.md) |
+| `theirs_last` of each life: after the client's close only ours, a second time only for an error (was only inside `sent_allowed`, and too strict there: docs/rca/2026-12-26-close-behind-an-error.md) | D3 | proved | `theirs.rs` (cl-received) |
+| `resets_last` of each life: nothing goes out after a Stateless Reset (was only inside `sent_allowed`) | D5 | proved | `drained.rs` (cl-received) |
 
-Twenty-six are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
+Twenty-eight are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
 
 ## What each open one needs
 
-- **D3**, what is left of it in `sent_allowed`: after the client's close, no close of ours that was not out before (`closed_by_them ==> closed_by_us is None`). `close_last` has the rest.
+- **D3**, what is left of it in `sent_allowed`: a close is sent again only when something came since (`heard_since`). `close_last`, `theirs_last` and `resets_last` have the rest. It needs three things.
+  (1) quic: a close is owed again only by a datagram that came. `Lifecycle::on_recv_closing` alone sets `owed` after the first close, and `on_close_sent` clears it; `conn_fed` (from `a` to `b`, by `path`) does not say so. The conjunct:
+  `b.v_closes() == a.v_closes()`, and `b.lc.lc.owed_spec() && b.v_closes() > 0 ==> a.lc.lc.owed_spec() || path is Some`; and `conn_polled` that a close sent clears it.
+  (2) shell: by induction as in `amps.rs`, a slot that owes a close again has a datagram of its life's since the last sent. The stash is no exception: it is fed only while the connection is open.
+  (3) shell: a datagram routed to a slot names its life (`names`). `reaches.rs` has the other direction only. quic takes the client's first ID out of the table when the Initial keys go (`rx.rs`, `CidUpdate::Remove`), as `names_first` has it.
+  But the table also leads an ID to its connection that was drawn and whose NEW_CONNECTION_ID never went out, because the connection closed first (`cid_route::routed_ours` speaks of all issued). A client that guesses one gets the close again, and
+  `names_given` says that the datagram named nothing. That is chance, no fault of the server (RFC 9000 §10.2.1 lets it answer what it attributes to the connection), but it cannot be proved: `heard_since` must first allow an ID of the life's own `ids`.
 - **D1, D2** (`close_ok`, `ending`): `closes_known` and `errors_end` have all but the causes that the acts do not show (rows mm-close-aead, -early, -ids, -milder, -refused, -hsdone, -goaway) and some errors of HTTP/3's (rows mm-end-request, mm-end-reset).
 - **B2** (`wire`): proved of every datagram (`dgrams_sealed`, cl-tlsens2 and cl-owes2).
 - **E5** (`gone_ok`): the ground of every drop and the idle deadline are done (`gone_known`, `gone_waited`; docs/areas/cl-r7.md). Left: how long a closed connection is kept (row e5-deadlines).

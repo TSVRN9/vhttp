@@ -316,7 +316,7 @@ pub open spec fn opens_quiet(s: SpecServer, w: World) -> bool {
 
 /// At every view of a run.
 #[verifier::spinoff_prover]
-proof fn lemma_opens_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_opens_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -360,7 +360,7 @@ proof fn lemma_life_clean(old: SpecServer, c: ConnId, now: u64, new: SpecServer,
 
 /// The life of the slot a transmit served; the others stay.
 #[verifier::spinoff_prover]
-proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, i: int)
+pub proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, i: int)
     requires
         u is Transmit,
         i == r.0.who[u->Transmit_slot],

@@ -140,7 +140,7 @@ pub proof fn lemma_may_acked(v: SpecQuicServer, now: u64) -> (n: u64)
 }
 
 /// The entry of the log that packet `j` of those taken is.
-proof fn lemma_got_at(log: Seq<TlsCall>, j: int) -> (i: int)
+pub proof fn lemma_got_at(log: Seq<TlsCall>, j: int) -> (i: int)
     requires
         0 <= j < got_pkts(log).len(),
     ensures

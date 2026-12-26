@@ -490,6 +490,12 @@ pub open spec fn ids_own(s: SpecServer) -> bool {
         s.slots.contains_key(c) && s.slots.contains_key(d) && c != d && holds_id(s.slots[c].q, x) ==> !holds_id(s.slots[d].q, x)
 }
 
+/// Each ID a connection has leads to it: a datagram that names a connection by any of them reaches it (RFC 9000 §5.2).
+#[verifier::opaque]
+pub open spec fn routes_held(s: SpecServer) -> bool {
+    forall|c: ConnId, x: Seq<u8>| s.slots.contains_key(c) && #[trigger] holds_id(s.slots[c].q, x) ==> find_key(s.route.cids, x) == Some(c)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
 //# An endpoint that receives packets that it cannot process sends a
 //# packet in the following layout (see Section 1.3):
@@ -931,11 +937,12 @@ pub open spec fn first_view(s: SpecServer) -> bool {
 
 /// Unit `u` runs at the turn's clock (the last one read), on a part of the random pool the turn drew after it: its
 /// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`). A datagram finds every
-/// connection with its own invariants kept: what the table and the keys say of one is then true of the packets its log took. So does a
-/// timer, whose deadlines are then those of the handshake's transport parameters.
+/// connection with its own invariants kept, and the table leads to each by all its IDs (`routes_held`): what the table and the keys say of one is then
+/// true of the packets its log took. A timer finds the invariants too, and its deadlines are then those of the handshake's transport parameters.
 pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
     match u {
         Unit::Datagram { now, .. } | Unit::Timer { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
+            && (u is Datagram ==> routes_held(old))
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),

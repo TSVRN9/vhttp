@@ -18,6 +18,11 @@ use crate::api_spec::p6::has_response;
 
 verus! {
 
+/// The packets `xs`, then `v`.
+pub open spec fn and_one(xs: Seq<SpecOutPacket>, v: SpecOutPacket) -> Seq<SpecOutPacket> {
+    xs.push(v)
+}
+
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 /// A path datagram's one packet `s[0]`, numbered from `r0` to `r1` and recorded in `r2`.
@@ -39,11 +44,6 @@ proof fn lemma_one_sent(r0: RecSpaces, r1: RecSpaces, r2: RecSpaces, s: Seq<Spec
     assert(s.take(0) =~= Seq::<SpecOutPacket>::empty());
     lemma_more_step(a, a, sents(r2.ld().steps), s, 0, q, t);
     assert(s.take(1) =~= s);
-}
-
-/// `d` has the packets of `d0`, then `v`.
-pub(super) open spec fn with_packet(d0: SpecOutDatagram, v: SpecOutPacket, d: SpecOutDatagram) -> bool {
-    d.packets == d0.packets.push(v)
 }
 
 impl Connection {
@@ -1446,6 +1446,7 @@ impl Connection {
         Connection::lemma_polled(o, m, n, c, now, r);
         assert(conn_ids_sent(o.view_spec(), c.view_spec(), match r { Some(d) => Some(d@), None => None })) by {
             reveal(Connection::tx_frame);
+            crate::cid::lemma_stay_same(o.local_cids, c.local_cids);
             if c.phase_spec() is Open {
                 lemma_rets_polled(o.peer_cids, m.peer_cids, n.peer_cids, c.peer_cids, match r { Some(d) => Some(d@), None => None });
             }
@@ -1855,7 +1856,7 @@ impl Connection {
             writes_kept(c.streams, self.streams),
             self.out_log() == c.out_log(),
             // The datagram and the flag after the push.
-            with_packet(d0, v, d),
+            d.packets == and_one(d0.packets, v),
             pad1 == (pad0 || (k is Initial && eliciting)),
             forall|i: int, j: int|
                 0 <= i < d0.packets.len() && 0 <= j < d0.packets[i].frames.len() ==> !tx_data(#[trigger] d0.packets[i].frames[j]),
@@ -1909,7 +1910,7 @@ impl Connection {
             left as int == budget - out_datagram_len(d0),
             budget <= MAX_DATAGRAM,
             Connection::packet_added(c, *self, k, room as nat, can_pad, n_elic(d0.packets), v, eliciting),
-            with_packet(d0, v, d),
+            d.packets == and_one(d0.packets, v),
             pad1 == (pad0 || (k is Initial && eliciting)),
             forall|i: int, j: int|
                 0 <= i < d0.packets.len() && 0 <= j < d0.packets[i].frames.len() ==> !tx_data(#[trigger] d0.packets[i].frames[j]),
@@ -1987,7 +1988,7 @@ impl Connection {
             writes_kept(c.streams, self.streams),
             self.out_log() == c.out_log(),
             // The datagram and the flag after the push.
-            with_packet(d0, v, d),
+            d.packets == and_one(d0.packets, v),
             pad1 == (pad0 || (k is Initial && eliciting)),
             forall|i: int, j: int|
                 0 <= i < d0.packets.len() && 0 <= j < d0.packets[i].frames.len() ==> !tx_data(#[trigger] d0.packets[i].frames[j]),
@@ -2239,7 +2240,7 @@ impl Connection {
             Connection::packet_added(c, *self, k, room as nat, can_pad, n0 as nat, v, eliciting),
             Connection::streams_tx(c, *self),
             self.out_log() == c.out_log(),
-            with_packet(d0, v, d),
+            d.packets == and_one(d0.packets, v),
             pad1 == (pad0 || (k is Initial && eliciting)),
             n == n0 + if eliciting { 1int } else { 0 },
         ensures

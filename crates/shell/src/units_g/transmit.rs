@@ -10,6 +10,8 @@ use super::needs::*;
 #[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
 use super::qsg_needs::lemma_qsg_paths;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::rfc_resets::tokens_held;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api_spec::qs_view::qs_paths_same;
 #[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
 use crate::slot_paths::*;
@@ -331,6 +333,19 @@ proof fn lemma_unit_done(v0: SpecServer, v1: SpecServer, v2: SpecServer, c: Conn
     assert((k + 1) * m_transmit() + m_transmit() == (k + 2) * m_transmit()) by (nonlinear_arith);
 }
 
+/// A send leaves the client's reset tokens in the route table ones to take.
+proof fn lemma_sent_held<'a, S: QsNeeds<'a>>(old: SpecQuicServer, now: u64, q: S, p: Option<PathId>, o: Seq<u8>)
+    requires
+        tokens_held(old.v_conn_spec()),
+        transmit_step(old, now, q.view(), p, o),
+        q.wf(),
+    ensures
+        tokens_held(q.view().v_conn_spec()),
+{
+    q.lemma_wf();
+    quictls::held::lemma_held_transmit(old, now, q.view(), p, o);
+}
+
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// Of the invariant: every slot's timer is its connection's, and the ring holds a slot once.
     proof fn lemma_armed_once(&self)
@@ -438,6 +453,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost s0 = v0.slots[slot];
         proof {
             lemma_slot_no_adds::<S>(v0, slot);
+            assert(slot_ok(a.slots@[slot as int]->Some_0, s0));
         }
         let (k, Ghost(chain), Ghost(paths), Ghost(h)) = Self::transmit_polls(&mut g, now, io, Ghost(s0), Ghost(v0.hist), Ghost(n), Tracked(b));
         proof {
@@ -472,6 +488,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& S::cid_clean(g.q.view()) == S::cid_clean(s0.q)
         &&& rested::<S>(g.q.view())
         &&& accept_kept(s0.q, g.q.view())
+        &&& tokens_held(g.q.view().v_conn_spec())
         &&& 0 <= k <= MAX_POLL_DGRAMS
         &&& now < u64::MAX && ready(s0.q, now) ==> ready(g.q.view(), now)
         &&& g.q.view().v_conn_spec().v_acks_later(now)
@@ -673,6 +690,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             addrs_ok(old(g).addrs, s0.addrs),
             slot_on_paths(s0),
             rested::<S>(s0.q),
+            tokens_held(s0.q.v_conn_spec()),
             old(b).n() >= MAX_POLLS as nat * x_unit(n),
         ensures
             kept(*old(io), *final(io)),
@@ -688,6 +706,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             S::cid_clean(final(g).q.view()) == S::cid_clean(s0.q),
             rested::<S>(final(g).q.view()),
             accept_kept(s0.q, final(g).q.view()),
+            tokens_held(final(g).q.view().v_conn_spec()),
             r.0 <= MAX_POLL_DGRAMS,
             r.0 < MAX_POLLS,
             // the timers later than `now` stay so, and the last call leaves the ACK timers later too.
@@ -730,6 +749,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 now < u64::MAX && ready(s0.q, now) ==> ready(g.q.view(), now),
                 done ==> g.q.view().v_conn_spec().v_acks_later(now),
                 accept_kept(s0.q, g.q.view()),
+                tokens_held(g.q.view().v_conn_spec()),
                 k + polls_left(g.q.view()) <= MAX_POLL_DGRAMS || done && k <= MAX_POLL_DGRAMS,
                 chain.len() == k + 1,
                 paths.len() == k,
@@ -769,6 +789,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 }
                 lemma_rested_kept::<S>(a1, g.q.view());
                 quictls::api::lemma_accept_kept(a1, g.q.view());
+                lemma_sent_held(a1, now, g.q, p, out@);
                 lemma_tx(a1, now, g.q.view(), p, out@);
                 lemma_transmit_later(a1, now, g.q.view(), p, out@);
                 if p is Some {

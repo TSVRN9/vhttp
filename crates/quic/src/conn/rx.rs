@@ -3047,6 +3047,7 @@ impl Connection {
             reveal(Connection::moved_discard);
             reveal(Connection::dgram_frame);
             assert(self.paths == s1.paths);
+            crate::cid::lemma_stay_same(s0.local_cids, self.local_cids);
             assert forall|p: PathId| #[trigger] paths_took(s0.paths, self.paths, s0.hs_path, p, Seq::empty()) by {
                 lemma_took_idle(s0.paths, self.paths, s0.hs_path, p);
             }
@@ -3320,6 +3321,11 @@ impl Connection {
             self.validate_hs_path_b(Tracked(bud));
         }
         let ghost s00 = *self;
+        proof {
+            if s00 == *old(self) {
+                crate::cid::lemma_stay_same(s00.local_cids, s00.local_cids);
+            }
+        }
         assert(packet_settles(k, old(self).rxq(), s00.rxq()));
         self.record_packet(k, pn, eliciting, now, Tracked(bud));
         let ghost s01 = *self;

@@ -980,4 +980,44 @@ pub open spec fn errors_end(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
         ==> only_closes(ps)))
 }
 
+/// Every CONNECTION_CLOSE among `ps` is a transport close for an error: a violation, or what an RFC permits a close for; not NO_ERROR, and
+/// no application's.
+pub open spec fn in_error(ps: Seq<SpecOutPacket>) -> bool {
+    forall|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() ==> (#[trigger] ps[m].frames[x] matches SpecFrame::ConnectionClose {
+        app,
+        error_code,
+        ..
+    } ==> !app && error_code != NO_ERROR && error_code != APPLICATION_ERROR)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
+//# An endpoint that receives a CONNECTION_CLOSE frame MAY send a single
+//# packet containing a CONNECTION_CLOSE frame before entering the
+//# draining state, using a NO_ERROR code if appropriate.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# An endpoint in the closing state sends a packet containing a
+//# CONNECTION_CLOSE frame in response to any incoming packet that it
+//# attributes to the connection.
+/// What `ps` may be once the client closed: one close; and that again only for an error, for it is then that of a packet in error in which the
+/// CONNECTION_CLOSE came too, behind the error. That connection is closing, not draining.
+pub open spec fn after_theirs(h: Seq<Ev>, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
+    closed_by_us(h, a) is Some ==> in_error(ps)
+}
+
+/// D3: once a packet with the client's CONNECTION_CLOSE opened, a life sends only its close, and that `after_theirs`. `sent_allowed` asks it
+/// of each datagram.
+pub open spec fn theirs_last(h: Seq<Ev>, l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> (last_close(frames_in(h, l.acts.take(n))) is Some
+        ==> only_closes(ps) && after_theirs(h, l.acts.take(n), ps)))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# If the last 16 bytes of the datagram are identical in value to a
+//# stateless reset token, the endpoint MUST enter the draining period
+//# and not send any further packets on this connection.
+/// D5: once the client reset the connection, a life sends nothing. `sent_allowed` asks it of each datagram.
+pub open spec fn resets_last(l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() && (#[trigger] l.acts[n]) is Sent ==> !was_reset(l.acts.take(n))
+}
+
 } // verus!

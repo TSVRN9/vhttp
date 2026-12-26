@@ -2697,6 +2697,7 @@ impl Connection {
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         proof { reveal(Connection::moved_paths); }
@@ -2897,6 +2898,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         let ghost o = *self;
@@ -2910,12 +2912,17 @@ impl Connection {
                 Connection::lemma_rs_kept_trans(o, s5, *self);
                 Connection::lemma_n9_trans(o, s5, *self, rand@);
                 Connection::lemma_opened_after(o, s5, *self, now);
+                crate::cid::lemma_stay_same(o.local_cids, s5.local_cids);
+                crate::cid::lemma_stay_trans(o.local_cids, s5.local_cids, self.local_cids);
                 assert(s5.rs == o.rs);
                 self.lemma_timers_weaken(t, now);
             }
         }
         proof {
             Connection::lemma_timeout_pns(o, *self, now);
+            if !(s5.phase_spec() is Open) {
+                crate::cid::lemma_stay_same(o.local_cids, s5.local_cids);
+            }
             if self.rs == o.rs {
                 lemma_by_refl(o.rs.ld(), LdCause::Timer { e: self.ld_env(), t: self.now });
                 crate::api_spec::ld_out::lemma_out_none(o.rs.ld(), o.rs.ld().steps.len() as int);
@@ -2959,6 +2966,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         let ghost o = *self;
@@ -3025,6 +3033,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         let t = if now > self.now { now } else { self.now };

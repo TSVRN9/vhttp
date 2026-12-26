@@ -50,6 +50,9 @@ pub mod polled;
 pub mod pkts_run;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod held;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod why_known;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

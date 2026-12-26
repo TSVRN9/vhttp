@@ -34,6 +34,28 @@ Rows B1, C1, C2 and C4 of docs/master-theorem.md, and of A1 that the packets are
   each unit drew for a whole run at once; `place_of` takes the first part still free, which a longer run does not change.
 - What quiche, quinn and ngtcp2 do was not looked up: nothing here changes what the server does.
 
+## Every packet that opens is an act, or the lives say why not (`received_ok`)
+
+All of it is in `story::accounted_by`, of the history and its lives alone.
+
+| Datagram | Statement | Reasons it takes |
+|---|---|---|
+| One that names a life (`names`) | `heard_out::all_heard_out`: each packet of it that opens under keys of the life, of a generation a server has to try (`must_try`) | `excused`, `was_over`, no room for its address (`takes_from`), an unlucky turn |
+| One a life begins with | `first_out::all_first_heard`: each Initial of it that opens under the first Initial keys | `first_reason` (another ID, behind one in error, number opened or no room for it), `was_over` |
+| One that completes a life's handshake | `second_out::all_second_heard`: from some act of it on, with the handshake complete and no 1-RTT packet opened yet, each 1-RTT packet of it that opens and has to be tried | `excused`, `was_over`, no room for its address, an unlucky turn, or another connection ID than the datagram's first packet (RFC 9000 §12.2, `to_another`) |
+
+- `was_over` has why the connection ended (`end_known`, `over_why.rs`). Without a reason it is true of any life at the end of the history, and a server that goes deaf passed.
+- A PATH_CHALLENGE of ours is a reason for an end only while no packet opened since had its answer (`master::asked_path`, `asked_from.rs`; row e4-end-wide has what is left).
+- The connection's half for the first datagram is `quictls::api_spec::qs_first`: it follows from `accepted_ok` alone, no exec fn ensures more. `conn_step_accept` gained
+  one clause: the packet number records of a new connection are what its empty logs say (`conn_accept_recs`).
+
+What these do not say:
+
+- Packets of a datagram that came before the handshake was complete, and is kept until then (the stash): RFC 9001 §5.7 lets a server store them or not, so there is no duty; those ours opens are acts (`held_back`). That any 1-RTT packet is read late breaks no order `in_order_at` asks for: it is the last of its datagram (`second_pass.rs`; row mm-second-pass, closed).
+- `excused_run::came_to` says that what was opened when a packet's turn came lies in front of it, not that what came later lies behind; the offset logged in `Opened` is a witness.
+- `master::passed_over` reads for a handshake packet the address in use, the server the address of its first datagram (`homes`).
+- Open rows: e4-end-wide, e4-gen-tried, gate-walk-ends.
+
 ## Left
 
 | Gap | What closes it |

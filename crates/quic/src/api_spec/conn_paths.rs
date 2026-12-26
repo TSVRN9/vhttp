@@ -165,6 +165,11 @@ pub open spec fn conn_accept_rx(r: Option<SpecConn>, p: PathId) -> bool {
     }
 }
 
+/// The records of packet numbers of an accepted connection are what its empty logs say, and refuse what they say.
+pub open spec fn conn_accept_recs(r: Option<SpecConn>) -> bool {
+    r matches Some(c) ==> crate::api_spec::refusals::rec_tied(c) && crate::api_spec::refusals::recs_plain(c)
+}
+
 /// An accepted connection holds its first path only, to which nothing has happened yet: its first datagram is
 /// `on_datagram`'s to count.
 pub open spec fn conn_accept_paths(r: Option<SpecConn>, p: PathId) -> bool {
@@ -172,6 +177,8 @@ pub open spec fn conn_accept_paths(r: Option<SpecConn>, p: PathId) -> bool {
         &&& forall|q: PathId| #[trigger] c.paths.paths.has(q) == (q == p)
         &&& forall|q: PathId| #[trigger] c.paths.paths.ever(q) == (q == p)
         &&& c.paths.paths.amp_trace(p).len() == 0
+        // no PATH_CHALLENGE waits
+        &&& c.paths.paths.path(p).challenge is None
     }
 }
 

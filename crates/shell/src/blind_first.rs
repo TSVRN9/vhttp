@@ -145,17 +145,16 @@ pub proof fn lemma_rest_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
+pub proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
     requires
         alike(l, m, a, b),
-        this_turns(h, a, at),
         reset_ok(h, a, at),
     ensures
-        this_turns(h, b, at),
+        this_turns(h, a, at) ==> this_turns(h, b, at),
         reset_ok(h, b, at),
 {
     lemma_folds(h, cfg, l, m, a, b);
-    if last_tick(a) is None {
+    if last_tick(a) is None && this_turns(h, a, at) {
         assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Opened { at: x, .. } ==> x == at) && (b[i] matches
             Act::Refused { at: x, .. } ==> x == at) by {
             if b[i] is Opened || b[i] is Refused {

@@ -66,6 +66,13 @@ pub open spec fn path_took(p: SpecPath, r: SpecPath, ch: Seq<Seq<u8>>, fs: Seq<S
     &&& !hs && r.state is Validated && !(p.state is Validated) ==> answered_in(p, fs)
 }
 
+/// A challenge that is out after `fs` had no answer among them, but where another path's had the same data (`out_too`).
+#[verifier::opaque]
+pub open spec fn out_unanswered(o: crate::path::Paths, c: crate::path::Paths, fs: Seq<SpecFrame>) -> bool {
+    forall|q: PathId, d: [u8; 8]| #[trigger] c.has(q) && #[trigger] crate::path::answers(c.path(q), d) && fs.contains(SpecFrame::PathResponse(d@))
+        ==> crate::path::out_too(o, q, d)
+}
+
 /// The table `o` took the frames `fs`, received on `path`, and became `c`; `hs` is the handshake's path.
 #[verifier::opaque]
 pub open spec fn paths_took(o: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId, fs: Seq<SpecFrame>) -> bool {
@@ -76,6 +83,7 @@ pub open spec fn paths_took(o: crate::path::Paths, c: crate::path::Paths, hs: Pa
     } else {
         Seq::empty()
     }, fs, q == hs)
+    &&& out_unanswered(o, c, fs)
 }
 
 /// The frames of the packets of `ps` that `took` marks, in order.
@@ -128,6 +136,7 @@ pub proof fn lemma_took_idle_at(o: crate::path::Paths, c: crate::path::Paths, hs
         paths_took(o, c, hs, path, Seq::empty()),
 {
     reveal(paths_took);
+    reveal(out_unanswered);
     assert(challenges_in(Seq::<SpecFrame>::empty()) =~= Seq::<Seq<u8>>::empty());
     assert forall|q: PathId| #[trigger] c.has(q) implies path_took(known_path(o, q), c.path(q), Seq::empty(), Seq::empty(), q == hs) by {
         let p = known_path(o, q);
@@ -167,6 +176,7 @@ pub(super) proof fn lemma_took_challenge(o: crate::path::Paths, c: crate::path::
     reveal(paths_took);
     o.lemma_wf();
     let fs = seq![SpecFrame::PathChallenge(y)];
+    lemma_none_out(o, c, SpecFrame::PathChallenge(y));
     assert(fs.drop_last() =~= Seq::<SpecFrame>::empty());
     assert(challenges_in(fs.drop_last()) =~= Seq::<Seq<u8>>::empty());
     assert(challenges_in(fs) =~= seq![y]);
@@ -199,17 +209,31 @@ pub(super) proof fn lemma_took_challenge(o: crate::path::Paths, c: crate::path::
     }
 }
 
-/// A frame that is no PATH_CHALLENGE: as nothing taken.
+/// A frame that is no PATH_RESPONSE answers nothing.
+proof fn lemma_none_out(o: crate::path::Paths, c: crate::path::Paths, f: SpecFrame)
+    requires
+        !(f is PathResponse),
+    ensures
+        out_unanswered(o, c, seq![f]),
+{
+    reveal(out_unanswered);
+    assert forall|d: [u8; 8]| !#[trigger] seq![f].contains(SpecFrame::PathResponse(d@)) by {
+        assert(seq![f][0] == f);
+    }
+}
+
+/// A frame that is no PATH_CHALLENGE and no PATH_RESPONSE: as nothing taken.
 pub proof fn lemma_took_other(o: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId, f: SpecFrame)
     requires
         paths_took(o, c, hs, path, Seq::empty()),
         c.has(path),
-        !(f is PathChallenge),
+        !(f is PathChallenge) && !(f is PathResponse),
     ensures
         paths_took(o, c, hs, path, seq![f]),
 {
     reveal(paths_took);
     let fs = seq![f];
+    lemma_none_out(o, c, f);
     assert(fs.drop_last() =~= Seq::<SpecFrame>::empty());
     assert(fs.last() == f);
     assert(challenges_in(fs) == challenges_in(Seq::<SpecFrame>::empty()));
@@ -234,6 +258,14 @@ pub(super) proof fn lemma_took_response(o: crate::path::Paths, c: crate::path::P
     assert(challenges_in(fs.drop_last()) =~= Seq::<Seq<u8>>::empty());
     assert(challenges_in(fs) =~= Seq::<Seq<u8>>::empty());
     let a = choose|a: [u8; 8]| a@ == y && #[trigger] response_data(o, c, a);
+    assert(out_unanswered(o, c, fs)) by {
+        reveal(out_unanswered);
+        assert forall|q: PathId, d: [u8; 8]| #[trigger] c.has(q) && #[trigger] crate::path::answers(c.path(q), d) && fs.contains(SpecFrame::PathResponse(d@))
+            implies crate::path::out_too(o, q, d) by {
+            assert(fs[0] == SpecFrame::PathResponse(d@));
+            assert(d =~= a);
+        }
+    }
     assert forall|q: PathId| #[trigger] c.has(q) implies path_took(known_path(o, q), c.path(q), Seq::empty(), fs, q == hs) by {
         let p = known_path(o, q);
         assert(o.has(q));
@@ -248,6 +280,51 @@ pub(super) proof fn lemma_took_response(o: crate::path::Paths, c: crate::path::P
     }
 }
 
+/// What was out before stays out only if it had no answer, stretch after stretch.
+proof fn lemma_out_cat(a: crate::path::Paths, b: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId, f1: Seq<SpecFrame>, f2: Seq<SpecFrame>)
+    requires
+        paths_took(a, b, hs, path, f1),
+        paths_took(b, c, hs, path, f2),
+        forall|q: PathId| #[trigger] a.has(q) ==> b.has(q),
+        forall|q: PathId| #[trigger] b.has(q) ==> c.has(q),
+    ensures
+        out_unanswered(a, c, f1 + f2),
+{
+    let fs = f1 + f2;
+    assert forall|q: PathId, d: [u8; 8]| b.has(q) && #[trigger] crate::path::answers(b.path(q), d) implies a.has(q) && crate::path::answers(a.path(q), d) by {
+        lemma_out_before(a, b, hs, path, f1, q, d);
+    }
+    assert forall|q: PathId, d: [u8; 8]| #[trigger] c.has(q) && #[trigger] crate::path::answers(c.path(q), d) && fs.contains(SpecFrame::PathResponse(d@))
+        implies crate::path::out_too(a, q, d) by {
+        lemma_out_before(b, c, hs, path, f2, q, d);
+        let j = choose|j: int| 0 <= j < fs.len() && fs[j] == SpecFrame::PathResponse(d@);
+        reveal(paths_took);
+        reveal(out_unanswered);
+        if j < f1.len() {
+            assert(f1[j] == fs[j]);
+        } else {
+            assert(f2[j - f1.len()] == fs[j]);
+            assert(crate::path::out_too(b, q, d));
+            let r = choose|r: PathId| r != q && #[trigger] b.has(r) && crate::path::answers(b.path(r), d);
+            assert(a.has(r));
+        }
+    }
+    reveal(out_unanswered);
+}
+
+/// A challenge that is out after `fs` was out before.
+pub proof fn lemma_out_before(o: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId, fs: Seq<SpecFrame>, q: PathId, d: [u8; 8])
+    requires
+        paths_took(o, c, hs, path, fs),
+        c.has(q),
+        crate::path::answers(c.path(q), d),
+    ensures
+        o.has(q) && crate::path::answers(o.path(q), d),
+{
+    reveal(paths_took);
+    assert(chal_same(known_path(o, q), c.path(q)));
+}
+
 /// Frames taken one stretch after another. No path is ever removed.
 pub(super) proof fn lemma_took_cat(a: crate::path::Paths, b: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId, f1: Seq<SpecFrame>, f2: Seq<SpecFrame>)
     requires
@@ -259,6 +336,7 @@ pub(super) proof fn lemma_took_cat(a: crate::path::Paths, b: crate::path::Paths,
     ensures
         paths_took(a, c, hs, path, f1 + f2),
 {
+    lemma_out_cat(a, b, c, hs, path, f1, f2);
     reveal(paths_took);
     lemma_challenges_cat(f1, f2);
     let fs = f1 + f2;
@@ -394,14 +472,14 @@ impl Connection {
             b.paths.ids() == a.paths.ids(),
         ensures
             paths_took(a.paths, b.paths, a.hs_path, path, Seq::empty()),
-            a.paths.has(path) && !(f is PathChallenge) ==> paths_took(a.paths, b.paths, a.hs_path, path, seq![f]),
+            a.paths.has(path) && !(f is PathChallenge) && !(f is PathResponse) ==> paths_took(a.paths, b.paths, a.hs_path, path, seq![f]),
     {
         assert forall|q: PathId| q != a.hs_path && #[trigger] b.paths.has(q) && b.paths.state_spec(q) is Validated implies known_path(
             a.paths, q).state is Validated by {
             assert(a.paths.has(q));
         }
         lemma_took_idle(a.paths, b.paths, a.hs_path, path);
-        if a.paths.has(path) && !(f is PathChallenge) {
+        if a.paths.has(path) && !(f is PathChallenge) && !(f is PathResponse) {
             assert(b.paths.has(path));
             lemma_took_other(a.paths, b.paths, a.hs_path, path, f);
         }
@@ -418,7 +496,7 @@ impl Connection {
         ensures
             !is_stream_layer_frame(f) ==> Connection::streams_rx(a, b, src) && Connection::ev_load(a, b) == 0 && (
             b.phase_spec() is Open ==> streams_took(a.streams, b.streams, seq![f])),
-            !(f is ConnectionClose) && !(f is PathChallenge) ==> paths_took(a.paths, b.paths, a.hs_path, path, seq![f]),
+            !(f is ConnectionClose) && !(f is PathChallenge) && !(f is PathResponse) ==> paths_took(a.paths, b.paths, a.hs_path, path, seq![f]),
     {
         reveal(parts::wf_parts);
         if !is_stream_layer_frame(f) {

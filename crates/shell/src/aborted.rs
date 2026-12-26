@@ -395,7 +395,6 @@ proof fn lemma_pumped_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         crate::used::all_pumped(run[k]),
 {
     hide(server_ok_run);
-    hide(led_of);
     crate::used::lemma_all_pumped(h, cfg, run, units, k);
 }
 

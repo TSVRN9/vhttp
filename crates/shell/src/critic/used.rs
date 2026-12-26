@@ -221,7 +221,7 @@ proof fn lemma_close_opens(r: Run)
 #[verifier::spinoff_prover]
 proof fn lemma_close_tried(r: Run)
     ensures
-        tries_gen(hist(r), r.cfg, life(r), upto(r, 16), PacketKind::OneRtt, late_gen(r)),
+        tries_gen(hist(r), r.cfg, life(r), upto(r, 16), PacketKind::OneRtt, late_gen(r), c_close(r).pn),
 {
     lemma_gens(r, 16);
 }

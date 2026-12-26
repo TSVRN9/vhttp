@@ -90,6 +90,71 @@ pub proof fn lemma_reset_told(v: SpecConn, t: Seq<u8>)
     assert(reset_by(g, v.out_log, i, s, c, t));
 }
 
+/// An open connection's tokens in the shell's route table are all ones to take, by its logs. So they are after each poll of its updates
+/// (`lemma_polled_held`), and until it receives again (`lemma_held_on`): a datagram the table takes for its Stateless Reset is one.
+#[verifier::opaque]
+pub open spec fn tokens_held(v: SpecConn) -> bool {
+    v.v_phase_spec() is Open ==> forall|t: [u8; 16]| #[trigger] v.cids.tokens_registered.contains(t) ==> reset_told(v, t@)
+}
+
+/// The poll registers the tokens looked for.
+pub proof fn lemma_polled_held(v: SpecConn)
+    requires
+        conn_inv(v),
+        v.v_tokens_in_sync(),
+    ensures
+        tokens_held(v),
+{
+    reveal(tokens_held);
+    if v.v_phase_spec() is Open {
+        assert forall|t: [u8; 16]| #[trigger] v.cids.tokens_registered.contains(t) implies reset_told(v, t@) by {
+            unfold::lemma_unfold_v_tokens_in_sync(v);
+            unfold::lemma_unfold_v_reset_matches(v, t@);
+            lemma_reset_told(v, t@);
+        }
+    }
+}
+
+/// A call that receives no packet and polls nothing leaves them so: what it sent stays sent, and it retires no ID but those that the
+/// client's Retire Prior To names.
+#[verifier::spinoff_prover]
+pub proof fn lemma_held_on(o: SpecConn, n: SpecConn)
+    requires
+        tokens_held(o),
+        conn_inv(n),
+        n.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        n.cids.tokens_registered == o.cids.tokens_registered,
+        n.rx_log == o.rx_log,
+        crate::conn::log_grown(o.out_log, n.out_log),
+    ensures
+        tokens_held(n),
+{
+    reveal(tokens_held);
+    if n.v_phase_spec() is Open {
+        assert forall|t: [u8; 16]| #[trigger] n.cids.tokens_registered.contains(t) implies reset_told(n, t@) by {
+            let g = frames_of(rx_of(o.rx_log));
+            let (i, s, c) = choose|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(g, o.out_log, i, s, c, t@);
+            let k = choose|k: int| 0 <= k < o.out_log.len() && (#[trigger] o.out_log[k]).packets.len() > 0 && o.out_log[k].packets[0].dcid == c;
+            assert(n.out_log[k] == o.out_log[k]);
+            let l = log_frames(n.out_log);
+            assert(!l.contains(SpecFrame::RetireConnectionId(s))) by {
+                let q = n.cids.peer_cids;
+                assert(rxq_of(n).peer_cids == q);
+                assert(peer_tied(ends_of(n).cs, rxq_of(n).cid_limit, g, q) && rets_tied(l, q)) by {
+                    reveal(q_tied);
+                }
+                reveal(peer_tied);
+                reveal(rets_tied);
+                if l.contains(SpecFrame::RetireConnectionId(s)) {
+                    let x = choose|x: int| 0 <= x < l.len() && l[x] == SpecFrame::RetireConnectionId(s);
+                    assert(l[x] is RetireConnectionId);
+                }
+            }
+            assert(reset_by(g, n.out_log, i, s, c, t@));
+        }
+    }
+}
+
 /// The RETIRE_CONNECTION_IDs of the packets `ps` are ones `q` may send if each packet's are.
 proof fn lemma_retires_in(ps: Seq<SpecOutPacket>, q: PeerCids)
     requires
