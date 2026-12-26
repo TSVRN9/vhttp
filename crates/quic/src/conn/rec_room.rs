@@ -405,6 +405,7 @@ impl Connection {
             Connection::lemma_quiet_trans(c0, c1, *self);
             super::lemma_rets_acked_same(c0.rs_view(), c0.peer_cids, c1.peer_cids);
             super::lemma_rets_acked_trans(c0.rs_view(), c1.rs_view(), c0.peer_cids, c1.peer_cids, self.peer_cids);
+            crate::api_spec::ld_run::lemma_room_chain(c0.rs.ld(), c1.rs.ld(), self.rs.ld(), c0.peer_mad_spec());
         }
     }
 
@@ -482,6 +483,8 @@ impl Connection {
             Connection::lemma_quiet_trans(c0, c2, *self);
             super::lemma_rets_acked_trans(c0.rs_view(), c1.rs_view(), c0.peer_cids, c1.peer_cids, c2.peer_cids);
             super::lemma_rets_acked_trans(c0.rs_view(), c2.rs_view(), c0.peer_cids, c2.peer_cids, self.peer_cids);
+            crate::api_spec::ld_run::lemma_room_chain(c0.rs.ld(), c1.rs.ld(), c2.rs.ld(), c0.peer_mad_spec());
+            crate::api_spec::ld_run::lemma_room_chain(c0.rs.ld(), c2.rs.ld(), self.rs.ld(), c0.peer_mad_spec());
             c0.rs.lemma_wf();
             if self.room_short() {
                 assert(c2.room_short());

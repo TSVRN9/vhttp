@@ -779,6 +779,30 @@ pub broadcast proof fn lemma_room_refl(o: LdRun, mad: u64)
     lemma_grew_refl(o);
 }
 
+pub proof fn lemma_room_chain(o: LdRun, m: LdRun, n: LdRun, mad: u64)
+    requires
+        ld_room(o, m, mad),
+        ld_room(m, n, mad),
+    ensures
+        ld_room(o, n, mad),
+{
+    reveal(ld_room);
+    reveal(LdRun::grew);
+    lemma_grew_trans(o, m, n);
+    assert forall|i: int| o.steps.len() <= i < n.steps.len() implies room_act((#[trigger] n.steps[i]).act, mad) by {
+        if i < m.steps.len() {
+            assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
+        }
+    }
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() && makes_room((#[trigger] n.steps[v]).act) implies crowded(n.at(v)) by {
+        if v < m.steps.len() {
+            assert(n.steps.subrange(0, m.steps.len() as int)[v] == m.steps[v]);
+            assert(v > 0 ==> n.steps.subrange(0, m.steps.len() as int)[v - 1] == m.steps[v - 1]);
+            assert(n.at(v) == m.at(v));
+        }
+    }
+}
+
 pub broadcast proof fn lemma_dry_refl(o: LdRun)
     ensures
         #[trigger] ld_dry(o, o),
