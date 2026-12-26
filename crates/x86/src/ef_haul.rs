@@ -120,7 +120,7 @@ proof fn lemma_as_stmt(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, c: Copy
 }
 
 /// The copy as a statement.
-proof fn lemma_haul_stmt(m: MirCrate, e: EEnv, h: Haul, mem: Mem, fr: EFr, o: Result<Seq<EV>, Er>)
+pub proof fn lemma_haul_stmt(m: MirCrate, e: EEnv, h: Haul, mem: Mem, fr: EFr, o: Result<Seq<EV>, Er>)
     requires copies_last(h), !e.strict, opers(m, e, h.bd, mem, fr, three(h.cp), 3) == o, o matches Ok(xs) ==> pointed(m, h, xs[0].ty),
     ensures
         stmt(m, e, h.bd, mem, fr, h.k.statements@.last().kind) == match o { Ok(xs) => match hauls(h, mem, xs) { Ok(m2) => Ok((m2, fr)), Err(r) => Err(r) }, Err(r) => Err(r) },

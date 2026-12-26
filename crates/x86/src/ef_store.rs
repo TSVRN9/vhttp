@@ -555,6 +555,24 @@ pub fn write_seen(a: &mut Arena, c: &Cx, st: SSt, x: usize, src: &Vec<Ck>, ty: T
     Some(r)
 }
 
+/// `lemma_write_seen` for a write of raw bytes, at any alignment that the place has.
+pub proof fn lemma_write_raw(a0: Arena, a: Arena, st: SSt, r: SSt, b: Bk, v: Vw, p: Pt, z: PV, bs: Seq<AB>, al: nat, x: usize, src: Seq<Ck>)
+    requires
+        ext(a0, a), a0.has(x), st_in(a0.ns@, st), cks_in(a0.ns@, src), mir_ok(a0.ns@, st, b, v, p), ptr_rep(v.kn, v.mem, v.l, z, val(a0.ns@, b.q, x) as nat), cks_ok(v, a0.ns@, b.q, src, bs),
+        store(false, v.mem, z, bs, al) is Ok, bs.len() > 0, al % 8 == 0 || forall|k: int| 0 <= k < src.len() ==> !((#[trigger] src[k]).k is Word), even(src, 0), log_st(st, r), logged(a0.ns@, a.ns@, src, st.log@, r.log@, x, 0),
+    ensures mir_ok(a.ns@, r, b, Vw { mem: store(false, v.mem, z, bs, al)->Ok_0, ..v }, crate::ef_back::p_mem(p, store(false, v.mem, z, bs, al)->Ok_0)),
+{
+    hide(st_ok);
+    hide(logged);
+    let (y, q) = (cx_of(b, v), b.q);
+    let m2 = store(false, v.mem, z, bs, al)->Ok_0;
+    assert(st_ok(y, a0.ns@, q, st, p.c));
+    lemma_st_facts(y, a0.ns@, q, st, p.c);
+    lemma_write_st(a0, a, y, q, st, r, p.c, z, bs, al, false, x, src);
+    let (id, d) = target(v.mem, z, bs.len())->Some_0;
+    lemma_seen_rest(a0.ns@, a.ns@, st, r, b, v, p, id, d, bs, val(a0.ns@, q, x), bs.len(), src);
+}
+
 /// `write_seen` for one pair.
 proof fn lemma_write_seen(a0: Arena, a: Arena, st: SSt, r: SSt, b: Bk, v: Vw, p: Pt, m: ctmir::mir::MirCrate, e: EEnv, pl: Pl, bs: Seq<AB>, x: usize, src: Seq<Ck>)
     requires

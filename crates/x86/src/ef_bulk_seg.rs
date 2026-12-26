@@ -262,7 +262,7 @@ pub open spec fn picked(w: Side, h: Haul, p: Pt, ch1: Ch, mem: Mem, fr: EFr, ch:
 /// The operands have what every operand of their types has.
 pub open spec fn neat(m: ctmir::mir::MirCrate, h: Haul, vs: Seq<SV>) -> bool { crate::ef_leafs::scalars(m, vs) && forall|i: int| 0 <= i < 3 ==> ctmir::sem_eff_idem::tidy(m, #[trigger] three(h.cp)[i]) }
 
-proof fn lemma_whole(w: Side, h: Haul, ns: Seq<Node>, vs: Seq<SV>, b: Bk, v: Vw, mem: Mem, fr: EFr, e: EEnv, xs: Seq<EV>)
+pub proof fn lemma_whole(w: Side, h: Haul, ns: Seq<Node>, vs: Seq<SV>, b: Bk, v: Vw, mem: Mem, fr: EFr, e: EEnv, xs: Seq<EV>)
     requires neat(w.m, h, vs), svs_ok(v, ns, b.q, vs, xs), ctmir::sem_eff_ev::opers(w.m, e, h.bd, mem, fr, three(h.cp), 3) == Ok::<Seq<EV>, Er>(xs),
     ensures whole_args(xs), xs.len() == 3,
 {

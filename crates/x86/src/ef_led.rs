@@ -339,7 +339,7 @@ pub proof fn lemma_at_dead(z: Wk, f: nat, w: Side, we: We, ns: Seq<Node>, m: MS,
 }
 
 /// The machine is at an entry of the panic code.
-proof fn lemma_dead(z: Wk, f: nat, w: Side, we: We, ns: Seq<Node>, facts: Seq<Fact>, m: MS)
+pub proof fn lemma_dead(z: Wk, f: nat, w: Side, we: We, ns: Seq<Node>, facts: Seq<Fact>, m: MS)
     requires run_of(z, w, we), panics(*z.img, m.pc), m.pc != OUT,
     ensures dead_end(w, hy_of(z.t, we, f), gl(z, f), ns, facts, m),
 {

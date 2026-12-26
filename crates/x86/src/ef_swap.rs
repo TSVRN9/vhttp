@@ -295,7 +295,7 @@ pub open spec fn aims(m: MirCrate, n1: Seq<Node>, x: SV, t: Ty, d: SPl) -> bool 
     forall|v: Vw, q: Rho, u: EV| #[trigger] sv_ok(v, n1, q, x, u) && one_prov(u.bs) ==> match ptr_arg(u) { Ok(p) => pl_ok(v, n1, q, d, at_ty(p, t)), Err(r) => r is Ub }
 }
 
-fn aim(a: &Arena, Ghost(m): Ghost<MirCrate>, x: &SV, t: Ty) -> (r: Option<SPl>)
+pub fn aim(a: &Arena, Ghost(m): Ghost<MirCrate>, x: &SV, t: Ty) -> (r: Option<SPl>)
     requires a.wf(), cks_in(a.ns@, x.cs@),
     ensures r matches Some(d) ==> pl_in(a.ns@, d) && d.ty == t && aims(m, a.ns@, *x, t, d) && forall|v: Vw, q: Rho, u: EV| #[trigger] sv_ok(v, a.ns@, q, *x, u) ==> u.bs.len() == 8,
 {

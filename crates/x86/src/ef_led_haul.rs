@@ -115,7 +115,7 @@ proof fn lemma_before(w: Side, h: Haul, a0: Arena, f0: Seq<Fact>, st: SSt, a1: A
     assert(ds[0] == h.cp.src && ds[1] == h.cp.dst && ds[2] == h.cp.count);
 }
 
-fn fore_x<'a>(z: &Wk<'a, '_>, a: &mut Arena, facts: &Vec<Fact>, st: SSt) -> (r: Option<Fore<'a>>)
+pub fn fore_x<'a>(z: &Wk<'a, '_>, a: &mut Arena, facts: &Vec<Fact>, st: SSt) -> (r: Option<Fore<'a>>)
     requires cx_ok(z.c), fit(*z.c.m), z.rd.ok(z.c), old(a).wf(), facts_in(old(a).ns@, facts@), st_in(old(a).ns@, st),
     ensures grown(*old(a), *final(a)), r matches Some(y) ==> fore_ok(*z, *old(a), facts@, st, *final(a), y),
 {

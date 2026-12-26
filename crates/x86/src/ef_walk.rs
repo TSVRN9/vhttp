@@ -7,7 +7,8 @@ use crate::ef_act::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_arrive::entry_ids;
 use crate::ef_arrive::joins_x;
-use crate::ef_block::{block_x, ret_block_x, Reads};
+use crate::ef_block::{ret_block_x, Reads};
+use crate::ef_led_short::*;
 use crate::ef_cut::*;
 use crate::ef_end::st_copy;
 #[cfg(verus_keep_ghost)]
@@ -887,7 +888,7 @@ fn goes_x(z: &Wk, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt) -> (r: boo
     let mut st2 = st_copy(st);
     st2.hint = m.log.clone();
     proof { reveal(z_ok); lemma_like_in(old(a).ns@, *st, st2); }
-    match block_x(z.rd, a, &z.c, facts, st2) { Some(_) => true, None => false }
+    match way_x(z, a, facts, st2, m.pc == OUT) { Some(_) => true, None => false }
 }
 
 /// The machine behind the call of a routine that copies, whatever is known of the bytes.
@@ -1388,7 +1389,8 @@ fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     st2.hint = hint.clone();
     let ghost gs = st2;
     proof { reveal(z_ok); lemma_like_in(a0.ns@, st, st2); }
-    let (ws, die) = match block_x(z.rd, a, &z.c, facts, st2) { Some(x) => x, None => {
+    let out = m.pc == OUT || !h.mir || !h.mach;
+    let (ws, die) = match way_x(z, a, facts, st2, out) { Some(x) => x, None => {
         // neither side goes on: the block may need the address of an object, or what it shows may let the machine
         let ghost a4 = *a;
         proof { lemma_node_ext(*z, f, bs@, a0, a4, facts@, *m, s0); }
@@ -1497,7 +1499,7 @@ fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     if bad { return false; }
     proof {
         lemma_ext_trans(a0, a1, *a);
-        thm_led_mir(*z, f as nat, a0, a1, facts@, *m, gs, gw, die, h);
+        thm_led_way(*z, f as nat, out, a0, a1, facts@, *m, gs, gw, die, h);
         lemma_led_like(*z, f as nat, a0.ns@, facts@, *m, s0, *m, gs, h);
     }
     true

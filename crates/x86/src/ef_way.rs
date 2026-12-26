@@ -175,7 +175,7 @@ pub open spec fn at_block(w: Side, st: SSt, bd: Body, k: BasicBlock) -> bool {
     st.frs@.len() > 0 && ({ let f = st.frs@.last(); f.inst < w.m.insts@.len() && w.m.insts@[f.inst as int].body == Some(bd) && f.bb < bd.blocks@.len() && bd.blocks@[f.bb as int] == k })
 }
 
-proof fn lemma_block_at(w: Side, bd: Body, k: BasicBlock, n1: Seq<Node>, f1: Seq<Fact>, st1: SSt, n2: Seq<Node>, ws: Seq<Mw>, die: bool, b: Bk, p: Pt, ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>)
+pub proof fn lemma_block_at(w: Side, bd: Body, k: BasicBlock, n1: Seq<Node>, f1: Seq<Fact>, st1: SSt, n2: Seq<Node>, ws: Seq<Mw>, die: bool, b: Bk, p: Pt, ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>)
     requires
         knows(w, b),
         p.c.stk.len() > 0, ({ let f = p.c.stk.last(); f.inst < w.m.insts@.len() && w.m.insts@[f.inst as int].body == Some(bd) && f.bb < bd.blocks@.len() && bd.blocks@[f.bb as int] == k }),

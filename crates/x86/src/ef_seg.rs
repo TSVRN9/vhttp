@@ -418,7 +418,7 @@ proof fn lemma_took(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool, 
 
 /// The step at the choices `ch1`.
 #[verifier::spinoff_prover]
-proof fn lemma_mir_at(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool, g: Gl, ns: Seq<Node>, ws: Seq<Mw>, die: bool, m: MS, h: Went, b: Bk, p: Pt, ch1: Ch)
+pub proof fn lemma_mir_at(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool, g: Gl, ns: Seq<Node>, ws: Seq<Mw>, die: bool, m: MS, h: Went, b: Bk, p: Pt, ch1: Ch)
     requires
         hy(b), ch_le(p.ch, ch1), mir_end(w, ns, ws, die, b, p, ch1), mac_ok(w, g, ns, m, b, p), p.c.io == b.io, die ==> dies(w, p.s, p.k),
         segs(w, inv, hy, g, ns, ws, m, h),
@@ -454,7 +454,7 @@ pub proof fn thm_seg_mir(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> b
     assert(seg(w, inv, hy, g, a0.ns@, f0, m, st, h)) by { reveal(seg); }
 }
 
-proof fn lemma_io(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
+pub proof fn lemma_io(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
     requires mir_ok(ns, st, b, v, p),
     ensures p.c.io == b.io,
 {
