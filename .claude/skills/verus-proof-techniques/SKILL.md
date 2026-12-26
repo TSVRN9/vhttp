@@ -488,6 +488,8 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
   `lemma_tx_frame_trans` for the relation it ensures.
 - **A long postcondition shared by two halves of a split fn is a spec fn with a name** (`Connection::collected`): the halves then hand on one fact, not twenty (150% to 49%).
 - **An assert chain that a merge breaks on one seed of five** (`SendStream::lemma_idle_parts`) usually repeats a lemma that is there (`lemma_empty_window`): call it.
+- **After a merge, `cargo check` says nothing of ghost code.** Two branches had each a spec fn `slots_held`, and a module that glob-imports both failed under Verus alone. A dev.sh run of one small module of the
+  crate type-checks all of its ghost code in a minute: do it before the merge is pushed. An explicit `use` of the one meant, under `cfg(verus_keep_ghost)`, goes before the globs.
 - **Memory of the seed runs**: rust_verify takes 9 GB on quic. A dev run of 150 shell modules beside it had Z3 killed, and `rlreplay` then says "Z3 exited -9" for every other seed, so each runs whole.
   Beside a seed run, 45 modules at most and none while rust_verify is up. After a `timeout` on dev.sh look for the rust_verify it left behind.
 
