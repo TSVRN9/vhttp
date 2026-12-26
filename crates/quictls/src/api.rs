@@ -1368,7 +1368,6 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
         qs_ensures_on_reset_candidate(r.0, r.1, tail, now, Seq::empty(), Seq::empty()),
         qs_reset_step(r.0, tail, now, r.1, Seq::empty()),
 {
-    hide(qs_inv);
     hide(sat_tls_ok);
     reveal(qs_left_kept);
     let (q, q1) = sat_qs_pumped(c, c1, t);
