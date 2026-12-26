@@ -732,8 +732,6 @@ impl Streams {
                 },
             ),
     {
-        hide(ent_told);
-        hide(marks_by);
         hide(op_of);
         hide(acked_by);
         proof { reveal(wf_entries); }
@@ -1122,8 +1120,6 @@ impl Streams {
             ),
             final(bud).asked() <= old(bud).asked() + 6 * avl::node_bytes::<()>() + 3 * avl::node_bytes::<u64>(),
     {
-        hide(ent_told);
-        hide(marks_by);
         hide(op_of);
         hide(acked_by);
         proof { reveal(wf_entries); }
