@@ -184,6 +184,22 @@ pub proof fn lemma_idle_over(r: Run)
     lemma_rtt_low(r, 16);
     let mad = their_mad(tls(h, r.cfg, l, a).1);
     lemma_base_low(rtt(h, r.cfg, l, a, r.from), mad, slowest(r));
+    assert forall|i: int| 0 <= i < a.len() implies !((#[trigger] a[i]) is Pto) by {
+        lemma_each(i);
+    }
+    crate::critic::acts::lemma_no_backoff(h, r.cfg, l, a);
+    lemma_idle_is(h, r.cfg, l, a);
+}
+
+/// The idle timeout with no backoff.
+proof fn lemma_idle_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        pto_count(h, cfg, l, a) == 0,
+    ensures
+        kept_for(h, cfg, l, a, false) == three_ptos(h, cfg, l, a),
+{
+    vstd::arithmetic::power2::lemma2_to64();
+    assert(three_ptos(h, cfg, l, a) * 1 == three_ptos(h, cfg, l, a));
 }
 
 /// So the state may go.

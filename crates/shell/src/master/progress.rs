@@ -474,14 +474,19 @@ pub open spec fn longest_ptos(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
 //# These states SHOULD persist for at least three times the current PTO
 //# interval as defined in [QUIC-RECOVERY].
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# When a PTO timer expires, the PTO backoff MUST be increased, resulting
+//# in the PTO period being set to twice its current value.
 /// How long a connection that ends, or is idle, is kept: at least three times the PTO of its path, and with `long` at most
-/// three times the longest of its paths.
+/// three times the longest of its paths. The current PTO is the one with its backoff: each that expired since the last
+/// acknowledgement doubled it.
 pub open spec fn kept_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> int {
-    if long {
+    let p = if long {
         longest_ptos(h, cfg, l, a, a.len())
     } else {
         three_ptos(h, cfg, l, a)
-    }
+    };
+    p * pow2(pto_count(h, cfg, l, a))
 }
 
 /// When the end is over that began with the first act after which the connection is ending.

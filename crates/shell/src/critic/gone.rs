@@ -204,18 +204,17 @@ pub proof fn lemma_dropped_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
     assert(!gone_waited(h, cfg, ls[j]));
 }
 
-/// `gone_ok`'s idle ground is one of `times_up`, and with no PTO expired of `waited_at`.
+/// `gone_ok`'s idle ground is one of `times_up` and of `waited_at`.
 pub proof fn lemma_idle_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         idle_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a),
     ensures
         forall|at: int| #[trigger] gone_for(h, cfg, l, a, at),
-        pto_count(h, cfg, l, a) == 0 ==> waited_at(h, cfg, l, a, a.len() as int),
+        waited_at(h, cfg, l, a, a.len() as int),
 {
     reveal(gone_for);
     assert(a.take(a.len() as int) =~= a);
     assert(timed_out_at(h, cfg, l, a, a.len() as int));
-    vstd::arithmetic::power2::lemma2_to64();
 }
 
 /// The connection sent its CONNECTION_CLOSE in act `n`.

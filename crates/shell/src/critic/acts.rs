@@ -11,6 +11,8 @@ use quic::api::recovery::rtt_base;
 use quic::datagram::{SpecOutPacket, SpecPlain};
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::{lemma2_to64, lemma_pow2_pos, pow2};
 
 verus! {
 
@@ -192,6 +194,81 @@ pub proof fn lemma_refused_birth_wakes_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
     lemma_refused_end(h, cfg, l, a, true);
     assert(longest_ptos(h, cfg, l, a, 0) == 0);
     assert(longest_ptos(h, cfg, l, a, 1) == longest_ptos(h, cfg, l, a, a.len()));
+    lemma_backed_off(longest_ptos(h, cfg, l, a, 1), pto_count(h, cfg, l, a));
+}
+
+/// No PTO expired.
+pub proof fn lemma_no_backoff(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Pto),
+    ensures
+        pto_count(h, cfg, l, a) == 0,
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        assert forall|i: int| 0 <= i < a.drop_last().len() implies !((#[trigger] a.drop_last()[i]) is Pto) by {
+            assert(a.drop_last()[i] == a[i]);
+        }
+        lemma_no_backoff(h, cfg, l, a.drop_last());
+        assert(a[a.len() - 1] == a.last());
+    }
+}
+
+/// A backoff only adds.
+pub proof fn lemma_backed_off(p: int, n: nat)
+    requires
+        p >= 0,
+    ensures
+        p * pow2(n) >= p,
+        pow2(0) == 1 && p * pow2(0) == p,
+{
+    lemma_pow2_pos(n);
+    lemma2_to64();
+    assert(p * pow2(n) >= p) by (nonlinear_arith)
+        requires
+            p >= 0,
+            pow2(n) >= 1,
+    ;
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# When a PTO timer expires, the PTO backoff MUST be increased, resulting
+//# in the PTO period being set to twice its current value.
+/// MM-180 (fixed), which was too strict: three times the current PTO is what an idle connection waits at least (RFC 9000 §10.1), and each PTO
+/// that expired doubled that. A server that woke by then (`idle_end`), past three PTOs without their backoff, was told that it slept too
+/// long. It is let, wherever the client is.
+pub proof fn lemma_idle_without_backoff_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, t: int)
+    requires
+        0 <= i < a.len() && a[i] is Opened,
+        ev_peer(h[a[i]->Opened_at]) == current_path(h, cfg, l, a),
+        idle_end(h, cfg, l, a) == Some(t),
+    ensures
+        idle_at(h, cfg, l, a, true) matches Some(d) && t <= d,
+{
+    crate::critic::acks::lemma_waits_at_least_rejects(h, cfg, l, a, i, a.len());
+    let (p, q, n) = (three_ptos(h, cfg, l, a), longest_ptos(h, cfg, l, a, a.len()), pto_count(h, cfg, l, a));
+    assert(p * pow2(n) <= q * pow2(n)) by (nonlinear_arith)
+        requires
+            p <= q,
+    ;
+}
+
+/// ... and the same of the closing and the draining period (RFC 9000 §10.2), of a connection whose PTO had expired when it ended.
+pub proof fn lemma_end_without_backoff_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int)
+    requires
+        0 <= i < a.len() && a[i] is Opened,
+        ev_peer(h[a[i]->Opened_at]) == current_path(h, cfg, l, a),
+        ending(h, cfg, l, a),
+        end_at(h, cfg, l, a.drop_last(), true) is None,
+    ensures
+        end_at(h, cfg, l, a, true) matches Some(d) && time_of(h, a) + three_ptos(h, cfg, l, a) * pow2(pto_count(h, cfg, l, a)) <= d,
+{
+    crate::critic::acks::lemma_waits_at_least_rejects(h, cfg, l, a, i, a.len());
+    let (p, q, n) = (three_ptos(h, cfg, l, a), longest_ptos(h, cfg, l, a, a.len()), pto_count(h, cfg, l, a));
+    assert(p * pow2(n) <= q * pow2(n)) by (nonlinear_arith)
+        requires
+            p <= q,
+    ;
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1

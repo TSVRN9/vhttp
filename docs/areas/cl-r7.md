@@ -15,7 +15,7 @@ Brief R7 (`gone_ok` and `Wake`). Rows E3 and E5 of [the master theorem](../maste
   the client asked for a retirement or was challenged or moved (it may be left without a path), it never proved its address, or a deadline had passed.
 - `gone_waited`: with one address and none of the grounds of `gone_else`, there is a point after which the connection was not open any more, and at it the time was past `idle_end`, or past the handshake's deadline.
 - `idle_end` reads the times off the acts. `SpecOutDatagram` has no time, so the fold runs over the units, which have it (`idled.rs`, `slept.rs`): no type of quic changed.
-- "The current PTO" (RFC 9000 §10.1) is the one with its backoff (RFC 9002 §6.2.1), as the connection has it. `idle_at` leaves the backoff out: row mm-wake-backoff.
+- "The current PTO" (RFC 9000 §10.1) is the one with its backoff (RFC 9002 §6.2.1), as the connection has it; `idle_at` and `end_at` count it, too (MM-180, docs/rca/2026-12-26-current-pto-without-backoff.md).
 
 ## What refuses what
 
@@ -31,4 +31,4 @@ Brief R7 (`gone_ok` and `Wake`). Rows E3 and E5 of [the master theorem](../maste
 ## For R10
 
 `gone_told::lemma_timer_after` and `gone_waited::lemma_slot_waited` turn `v_deadline_passed` of a slot into the acts; `slept::lemma_slot_wakes` does the same for the wait. What `Duty::Wake` still needs is
-in rows owes-lift and mm-wake-backoff.
+in row owes-lift.
