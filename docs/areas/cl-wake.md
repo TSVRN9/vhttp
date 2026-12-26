@@ -24,7 +24,7 @@ The proof, from below:
 2. `gone_kept.rs`: the unit of the run that ended it (`lemma_ends_unit`); it heard nothing (`lemma_none_heard`), so the PTO is that of the life's acts (`lemma_end_late`); `gone.rs`'s `kept_till` carries the end of the period to the drop.
 3. `gone_tied.rs`: a clock read finds a closing connection with its close sent or held back, and one that drains or is over sends nothing (`Else.mute`), so the close is of the turn that ended it (`lemma_tied`); `lemma_lift_kept` joins them.
 
-`critic/gone.rs` refuses the server that forgets a connection right after its response (`lemma_hasty_kept_rejects`, a history) and one that closes and forgets, or closes late (`lemma_forgot_soon_rejects`), and takes one that waits (`lemma_kept_long`).
+`critic/gone.rs` refuses the server that forgets a connection right after its response (`lemma_hasty_kept_rejects`, a history) and one that closes and forgets, or closes late (`lemma_forgot_soon_rejects`).
 
 ## Left of `woken_by`
 

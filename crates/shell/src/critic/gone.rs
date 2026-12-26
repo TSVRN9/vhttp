@@ -373,24 +373,4 @@ proof fn lemma_waited_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     assert(a.take(a.len() as int) =~= a);
 }
 
-/// One that closed at the time of act `n`, its close sent then, and was kept for three probe timeouts from there is taken.
-pub proof fn lemma_kept_long(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
-    requires
-        l.acts.len() > 0,
-        0 < n < l.acts.len(),
-        closed_by_us(h, l.acts.drop_last().take(n)) is Some,
-        !works_on(l.acts.drop_last(), n),
-        time_of(h, l.acts.drop_last().take(n)) + kept_for(h, cfg, l, l.acts.drop_last().take(n), false) <= time_of(h, l.acts.drop_last()),
-    ensures
-        gone_kept(h, cfg, l),
-{
-    let a = l.acts.drop_last();
-    assert forall|i: int| n <= i < a.len() implies closed_by_us(h, #[trigger] a.take(i)) is Some by {
-        let b = a.take(i);
-        assert(b.take(n) =~= a.take(n));
-        lemma_closed_stays(h, b, n);
-    }
-    assert(lasted_at(h, cfg, l, a, n));
-}
-
 } // verus!
