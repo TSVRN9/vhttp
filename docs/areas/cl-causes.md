@@ -16,3 +16,5 @@ Branch `phase-cl-causes`. The clauses are `master::closes_known` and `master::er
 
 After the merge with phase-srv-int its clause "all received was read when the server waits" (`shell::used::all_taken`) is said of every stream but one that a reset cut off (`dropped`, MM-148), not of every stream but one that was reset.
 quic's `part_took` therefore says that a receiving part ends as reset only if the reset cut the stream off, and quictls `read_all` leaves out such streams alone. The server did this already.
+
+Left: row mm-close-late. `closed_promptly` does not refuse a milder code when the server read its clock between the violation and the close and took in nothing more.
