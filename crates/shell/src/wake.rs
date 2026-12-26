@@ -25,7 +25,7 @@ use quic::api_spec::h3s_compose::h3s_step_transmit;
 #[cfg(verus_keep_ghost)]
 use quic::datagram::SpecOutDatagram;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_vocab::trans::lemma_keeps_later_timers;
+use quic::api_spec::conn_vocab::trans::{lemma_keeps_later_timers, lemma_polled_later};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_kp::{qs_aead_close, qs_updated, qs_kp_deadline, qs_next_timeout_kp, qs_tx_kp};
 #[cfg(verus_keep_ghost)]
@@ -148,6 +148,19 @@ pub proof fn lemma_shell_woken(a: SpecQuicServer, b: SpecQuicServer)
     assert forall|t: u64| t < u64::MAX && #[trigger] woken(a, t) implies woken(b, t) by {
         lemma_keeps_later_timers(b.v_conn_spec(), a.v_conn_spec(), t);
     }
+}
+
+/// The CID poll moves no timer.
+pub proof fn lemma_polled_timers(a: SpecQuicServer, b: SpecQuicServer, now: u64)
+    requires
+        exists|out: Seq<quic::route::CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out),
+    ensures
+        ready(a, now) ==> ready(b, now),
+        b.v_conn_spec().v_acks_later(now) == a.v_conn_spec().v_acks_later(now),
+{
+    reveal(qs_poll_cids_step);
+    let out = choose|out: Seq<quic::route::CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out);
+    lemma_polled_later(a.v_conn_spec(), b.v_conn_spec(), Seq::empty(), out, now);
 }
 
 /// A `next_timeout` later than `now` leaves every timer it covers later than `now`.

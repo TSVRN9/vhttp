@@ -2036,6 +2036,7 @@ pub(super) proof fn lemma_step_close(old: Connection, new: Connection, code: u64
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
+        conn_shut_now(old.view_spec(), new.view_spec()),
     ensures
         conn_step_close(old.view_spec(), new.view_spec(), code, app, reason@, now),
 {
@@ -2184,6 +2185,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         h3s_events_load(ev_pushed(old.view_spec().streams.events, new.view_spec().streams.events)) <= plains_load(crate::protect::plains_view(packets@)),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
+        conn_shut_now(old.view_spec(), new.view_spec()),
         conn_paths_within(old.view_spec(), new.view_spec(), path),
         conn_paths_fresh(old.view_spec(), new.view_spec()),
         conn_chals_drawn(old.view_spec(), new.view_spec(), rand@),
@@ -2290,14 +2292,16 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
         conn_judges_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
-        conn_rx_ended(old.view_spec(), new.view_spec()),
+        conn_tail_ended(old.view_spec(), new.view_spec()),
+        conn_shut_now(old.view_spec(), new.view_spec()),
+        crate::rfc_resets::reset_so(old.view_spec(), new.view_spec(), tail@),
     ensures
         conn_step_on_reset_candidate(old.view_spec(), new.view_spec(), tail@, now),
 {
     lemma_bridge_out_log();
-    lemma_bridge_phase_spec();
     lemma_bridge_now_spec();
     lemma_bridge_reset_matches();
+    lemma_bridge_phase_spec();
     lemma_bridge_close_spec();
     lemma_bridge_closes();
     lemma_bridge_amp_trace();
@@ -2416,6 +2420,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         conn_paths_sent(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         conn_sent_held(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
         conn_limited(new.view_spec(), match r { Some(d) => Some(d@), None => None }),
+        crate::conn::sent_marked(new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::api_spec::ld_sent::conn_sent_counted(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::api_spec::crypto_log::hs_same(old.view_spec(), new.view_spec()),
         close_tx_ok(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -2436,6 +2441,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_budget_at();
     lemma_bridge_dcid_unshared();
     lemma_bridge_send_ends();
+    lemma_bridge_tx_pns_same();
     lemma_bridge_live();
     lemma_bridge_sent();
     lemma_bridge_timers_later();
@@ -2448,6 +2454,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_crypto_out();
     lemma_bridge_paths_out();
     lemma_bridge_close_out();
+    lemma_bridge_closes();
     lemma_bridge_done_state();
     lemma_bridge_peer_ids();
     lemma_bridge_poll_left();

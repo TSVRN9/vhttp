@@ -8,6 +8,9 @@ use vstd::prelude::*;
 
 use byteq::budget::{tick, Budget};
 #[cfg(verus_keep_ghost)]
+use byteq::live::within;
+use byteq::live::{marks, words, Live};
+#[cfg(verus_keep_ghost)]
 use vstd::set_lib::{lemma_int_range, lemma_len_subset, set_int_range};
 
 verus! {
@@ -86,7 +89,7 @@ impl IdRing {
     }
 
     /// Reserved at boot (§6.6): O(cap) once, never again.
-    pub fn new(cap: usize) -> (r: IdRing)
+    pub fn new(cap: usize, Tracked(lv): Tracked<&mut Live>) -> (r: IdRing)
         requires
             0 < cap < 0x1_0000_0000,
         ensures
@@ -94,8 +97,9 @@ impl IdRing {
             r.cap() == cap,
             r.items() == Seq::<u32>::empty(),
             r.mem_len() == cap * 5,
+            within(*old(lv), *final(lv), 5 * cap, 5 * cap),
     {
-        let r = IdRing { buf: vec![0u32; cap], inq: vec![false; cap], head: 0, n: 0 };
+        let r = IdRing { buf: words(0, cap, Tracked(lv)), inq: marks(cap, Tracked(lv)), head: 0, n: 0 };
         proof {
             assert(r.items() =~= Seq::<u32>::empty());
         }

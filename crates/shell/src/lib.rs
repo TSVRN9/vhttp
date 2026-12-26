@@ -12,6 +12,14 @@ pub mod amps;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod blind_codes;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod blind_first;
+#[cfg(verus_keep_ghost)]
+pub mod blind_gone;
 pub mod blind_recv;
 pub mod blind_rest;
 pub mod came;
@@ -88,6 +96,16 @@ pub mod home_tally;
 #[cfg(verus_keep_ghost)]
 pub mod home_pto;
 #[cfg(verus_keep_ghost)]
+pub mod idled;
+#[cfg(verus_keep_ghost)]
+pub mod gone;
+#[cfg(verus_keep_ghost)]
+pub mod gone_told;
+#[cfg(verus_keep_ghost)]
+pub mod gone_waited;
+#[cfg(verus_keep_ghost)]
+pub mod slept;
+#[cfg(verus_keep_ghost)]
 pub mod live_rx;
 #[cfg(verus_keep_ghost)]
 pub mod settling;
@@ -111,6 +129,15 @@ pub mod moves;
 pub mod master_proof;
 pub mod peak;
 pub mod phases;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod aead_worn;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod first_ended;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod key_early;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod gens;
@@ -152,6 +179,7 @@ pub mod grounds;
 pub mod reasons;
 pub mod plain;
 pub mod sealed;
+pub mod spent;
 mod rfc9110;
 pub mod reads;
 pub mod requests;
@@ -161,6 +189,9 @@ pub mod parted;
 pub mod early;
 #[cfg(verus_keep_ghost)]
 pub mod rested;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod client_reset;
 pub mod goaway;
 pub mod resets;
 pub mod said;

@@ -72,7 +72,7 @@ pub proof fn lemma_mem_bounded(s: SpecServer, mem: nat, tables: nat, steps: Seq<
         tables <= mem_tables(),
         mem <= MEM_TOTAL(),
     ensures
-        mem_bounded(Res { conns: slot_bytes(s.slots), mem, steps, asked }),
+        mem_bounded(Res { conns: slot_bytes(s.slots), mem, steps, asked, boot: 0 }),
 {
     lemma_slot_bytes(s.slots, mem_conn());
 }

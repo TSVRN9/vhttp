@@ -229,11 +229,12 @@ proof fn lemma_unit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: Conn
         crate::came::all_came(old.hist, cfg, l),
         crate::gens::gens_told(old.hist, l.acts, old.slots[c].q),
         0 <= m < new.hist.len() - old.hist.len(),
+        sents(l.acts) == sent_log(old.slots[c].q),
     ensures
         ({
             let (n, k) = (old.hist.len() as int, new.hist.len() - old.hist.len());
             let xs = sent_acts(n, old.slots[c].q, new.slots[c].q, k, unit_gens(old, c, now, new));
-            sealed_ok(h, cfg, l, l.acts + xs.take(m), n + m, xs[m]->Sent_ps, xs[m]->Sent_gens)
+            went_ok(h, cfg, l, l.acts + xs.take(m), n + m, xs[m]->Sent_ps, xs[m]->Sent_gens)
         }),
 {
     hide(gens_led);
@@ -262,6 +263,9 @@ proof fn lemma_unit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: Conn
     assert(new.hist[n + m] == h.take(new.hist.len() as int)[n + m]);
     crate::gens::lemma_unit_led(h, cfg, old, c, now, new, l, m);
     lemma_one_sealed(h, cfg, l, a, n + m, chain[m], now, chain[m + 1], paths[m]);
+    crate::spent::lemma_chain_sent(old, c, now, new, chain, paths, l.acts, m);
+    quictls::api_spec::qs_step::lemma_step_sealed(chain[m], now, chain[m + 1], paths[m], ev_data(h[n + m]));
+    crate::spent::lemma_unspent(h, cfg, l, a, chain[m]);
 }
 
 // =====================================================================================================================
@@ -271,7 +275,29 @@ proof fn lemma_unit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: Conn
 /// Every datagram of the lives, over the history `h`.
 #[verifier::opaque]
 pub open spec fn lives_sealed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    forall|j: int| 0 <= j < ls.len() ==> dgrams_sealed(h, cfg, #[trigger] ls[j])
+    forall|j: int| 0 <= j < ls.len() ==> dgrams_went(h, cfg, #[trigger] ls[j])
+}
+
+/// What each datagram of a life has: its bytes, and that no space in use was spent (`spent`).
+pub open spec fn went_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    sealed_ok(h, cfg, l, a, at, ps, gens) && crate::spent::unspent(h, cfg, l, a)
+}
+
+pub open spec fn dgrams_went(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> went_ok(h, cfg, l, l.acts.take(i), at, ps, gens))
+}
+
+/// The two clauses apart.
+#[verifier::spinoff_prover]
+pub proof fn lemma_went_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        dgrams_went(h, cfg, l),
+    ensures
+        dgrams_sealed(h, cfg, l),
+        crate::spent::dgrams_unspent(h, cfg, l),
+{
+    hide(sealed_ok);
+    hide(crate::spent::unspent);
 }
 
 /// Acts that send nothing.
@@ -279,8 +305,21 @@ pub open spec fn unsent(xs: Seq<Act>) -> bool {
     forall|i: int| 0 <= i < xs.len() ==> !(#[trigger] xs[i] is Sent)
 }
 
-/// `sealed_ok` reads a life's `tp` and `odcid`, and no act but those given.
+/// `went_ok` reads a life's `tp` and `odcid`, and no act but those given.
+#[verifier::spinoff_prover]
 proof fn lemma_sealed_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        went_ok(h, cfg, l, a, at, ps, gens),
+        m.tp == l.tp && m.odcid == l.odcid,
+    ensures
+        went_ok(h, cfg, m, a, at, ps, gens),
+{
+    lemma_bytes_life(h, cfg, l, m, a, at, ps, gens);
+    lemma_unspent_life(h, cfg, l, m, a);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_bytes_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         sealed_ok(h, cfg, l, a, at, ps, gens),
         m.tp == l.tp && m.odcid == l.odcid,
@@ -292,6 +331,19 @@ proof fn lemma_sealed_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
     lemma_wire_life(h, cfg, l, m, a, ps, gens);
     lemma_tls_life(h, cfg, l, m, a);
     lemma_led_life(h, cfg, l, m, a, ps, gens);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_unspent_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
+    requires
+        crate::spent::unspent(h, cfg, l, a),
+        m.tp == l.tp && m.odcid == l.odcid,
+    ensures
+        crate::spent::unspent(h, cfg, m, a),
+{
+    hide(keys_of);
+    lemma_keys_life(h, cfg, l, m, a);
+    lemma_tls_life(h, cfg, l, m, a);
 }
 
 #[verifier::spinoff_prover]
@@ -354,15 +406,15 @@ proof fn lemma_wire_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 #[verifier::spinoff_prover]
 proof fn lemma_sealed_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, xs: Seq<Act>)
     requires
-        dgrams_sealed(h, cfg, l),
-        forall|i: int| 0 <= i < xs.len() ==> ((#[trigger] xs[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(h, cfg, l, l.acts + xs.take(i), at, ps, gens)),
+        dgrams_went(h, cfg, l),
+        forall|i: int| 0 <= i < xs.len() ==> ((#[trigger] xs[i]) matches Act::Sent { at, ps, gens } ==> went_ok(h, cfg, l, l.acts + xs.take(i), at, ps, gens)),
     ensures
-        dgrams_sealed(h, cfg, more(l, xs)),
+        dgrams_went(h, cfg, more(l, xs)),
 {
-    hide(sealed_ok);
+    hide(went_ok);
     let m = more(l, xs);
     let n = l.acts.len() as int;
-    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(h, cfg, m, m.acts.take(i), at, ps, gens)) by {
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, ps, gens } ==> went_ok(h, cfg, m, m.acts.take(i), at, ps, gens)) by {
         if let Act::Sent { at, ps, gens } = m.acts[i] {
             if i < n {
                 assert(m.acts[i] == l.acts[i]);
@@ -403,9 +455,9 @@ proof fn lemma_quiet_sealed(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Life>, b: Seq<Li
     ensures
         lives_sealed(h, cfg, b),
 {
-    hide(sealed_ok);
+    hide(went_ok);
     reveal(lives_sealed);
-    assert forall|j: int| 0 <= j < b.len() implies dgrams_sealed(h, cfg, #[trigger] b[j]) by {
+    assert forall|j: int| 0 <= j < b.len() implies dgrams_went(h, cfg, #[trigger] b[j]) by {
         if j < a.len() {
             let (l, m) = (a[j], b[j]);
             assert(life_grows(l, m));
@@ -414,23 +466,23 @@ proof fn lemma_quiet_sealed(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Life>, b: Seq<Li
             lemma_sents_more(l.acts, xs);
             lemma_unsent(xs);
             lemma_sealed_more(h, cfg, l, xs);
-            lemma_sealed_as(h, cfg, more(l, xs), m);
+            lemma_went_as(h, cfg, more(l, xs), m);
         } else {
             lemma_unsent(b[j].acts);
         }
     }
 }
 
-/// `dgrams_sealed` reads a life's acts, `tp` and `odcid`.
-pub proof fn lemma_sealed_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+/// `dgrams_went` reads a life's acts, `tp` and `odcid`.
+pub proof fn lemma_went_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
-        dgrams_sealed(h, cfg, l),
+        dgrams_went(h, cfg, l),
         m.acts == l.acts && m.tp == l.tp && m.odcid == l.odcid,
     ensures
-        dgrams_sealed(h, cfg, m),
+        dgrams_went(h, cfg, m),
 {
-    hide(sealed_ok);
-    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(h, cfg, m, m.acts.take(i), at, ps, gens)) by {
+    hide(went_ok);
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, ps, gens } ==> went_ok(h, cfg, m, m.acts.take(i), at, ps, gens)) by {
         if let Act::Sent { at, ps, gens } = m.acts[i] {
             assert(l.acts[i] == m.acts[i]);
             lemma_sealed_life(h, cfg, l, m, m.acts.take(i), at, ps, gens);
@@ -452,10 +504,11 @@ proof fn lemma_transmit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
         lives_sealed(h, cfg, w.ls),
         one_clock(h),
         crate::gens::slots_led(old, w),
+        logs_ok(old, w),
     ensures
         lives_sealed(h, cfg, acts_next(old, u, new, w).ls),
 {
-    hide(sealed_ok);
+    hide(went_ok);
     crate::h3_told::lemma_moved(old, u, new, w);
     reveal(moved_next);
     let (c, now) = (u->Transmit_slot, u->Transmit_now);
@@ -474,10 +527,10 @@ proof fn lemma_transmit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
     assert(crate::gens::gens_told(old.hist, l.acts, old.slots[c].q)) by {
         reveal(crate::gens::slots_led);
     }
-    assert(dgrams_sealed(h, cfg, l)) by {
+    assert(dgrams_went(h, cfg, l)) by {
         reveal(lives_sealed);
     }
-    assert forall|i: int| 0 <= i < xs.len() implies ((#[trigger] xs[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(h, cfg, l, l.acts + xs.take(i), at, ps, gens)) by {
+    assert forall|i: int| 0 <= i < xs.len() implies ((#[trigger] xs[i]) matches Act::Sent { at, ps, gens } ==> went_ok(h, cfg, l, l.acts + xs.take(i), at, ps, gens)) by {
         lemma_unit_sealed(h, cfg, old, c, now, new, l, i);
     }
     lemma_sealed_more(h, cfg, l, xs);
@@ -552,12 +605,15 @@ proof fn lemma_unit_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     if u is Transmit {
         lemma_wrote_upto(h, cfg, run, units, i);
         assert(heard_ok(old, w)) by { reveal(led_at) }
+        assert(logs_ok(old, w)) by {
+            crate::begun::lemma_sends_at(h, cfg, run, units, i);
+        }
         crate::gens::lemma_slots_upto(h, cfg, run, units, i);
         lemma_transmit_sealed(h, cfg, old, u, new, w);
         reveal(lives_sealed);
-        assert forall|j: int| 0 <= j < ls.len() implies dgrams_sealed(h, cfg, #[trigger] ls[j]) by {
+        assert forall|j: int| 0 <= j < ls.len() implies dgrams_went(h, cfg, #[trigger] ls[j]) by {
             assert(ls[j].acts == w2.ls[j].acts);
-            lemma_sealed_as(h, cfg, w2.ls[j], ls[j]);
+            lemma_went_as(h, cfg, w2.ls[j], ls[j]);
         }
     } else {
         lemma_unit_silent(old, u, new, w);

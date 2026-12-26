@@ -1,14 +1,14 @@
 # The address slots of a connection are its paths (cl-slotfix)
 
 Out of phase-srv-int with phase-cl-quicens2 (874e34ac4) merged. The bug, why it was possible and what else a call keeps: docs/rca/2026-12-24-slot-before-open.md.
-Row cl-slot-unopened closed, rows cl-stash-cleared and cl-path-opened opened.
+Row cl-slot-unopened closed, rows cl-stash-cleared (closed since, by cl-r9) and cl-path-opened opened.
 
 ## What holds
 
 | Where | Statement |
 |---|---|
 | quic, `conn_paths_within`, `Connection::paths_within` | a datagram adds at most its own path and takes none away; `H3ServerApi::has_path` reads the set |
-| quictls, `stash_after`, `stash_on_path` | the datagram kept for its 1-RTT keys came on a path of the connection's, so `qs_paths == conn_paths`; `QuicServerApi::has_path` |
+| quictls, `stash_after`, `stash_on_path` | the datagram kept for its 1-RTT keys came on a path of the connection's, so `qs_paths == conn_paths` (`receive` keeps this of the state before, since it can leave the datagram kept before it); `QuicServerApi::has_path` |
 | shell, `slot_paths::slot_on_paths` | a slot's addresses are exactly the connection's paths: `addrs.dom() == conn_paths(..)` |
 | shell, `theorem::path_of` | a datagram's address is held after it iff the connection then has its path |
 | shell, **`slot_paths::lemma_slots_on_paths(h, cfg, run, units, k)`** | `slots_on_paths(run[k])` at every view of a run: `slot_on_paths` of every slot, and no two addresses the same. Requires `run_ok` and the index alone. A conjunct of `taken::datagrams_ok`, so of `host::served` |

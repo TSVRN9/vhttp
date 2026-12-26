@@ -92,7 +92,7 @@ fn check_flight(evs: &[TlsEvent], vd: &[u8; 32], cert: &[u8]) -> (Vec<u8>, Vec<u
     let mut ee = Vec::new();
     serialize_encrypted_extensions(&[1, 0], &mut ee);
     let mut ct = Vec::new();
-    serialize_certificate(&vec![cert.to_vec()], &mut ct);
+    serialize_certificate(&vec![cert.to_vec()], &mut ct, Tracked::assume_new());
     let n = ee.len() + ct.len();
     assert_eq!(&data[..ee.len()], &ee[..]);
     assert_eq!(&data[ee.len()..n], &ct[..]);

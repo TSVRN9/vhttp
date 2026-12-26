@@ -11,6 +11,9 @@ use crate::load::der::*;
 use crate::load::trie::*;
 use crate::load::x509::*;
 use byteq::budget::{tick, Budget};
+#[cfg(verus_keep_ghost)]
+use byteq::live::within;
+use byteq::live::Live;
 use vstd::prelude::*;
 
 verus! {
@@ -467,6 +470,7 @@ fn key_of(b: &[u8], t: u8, s: usize, e: usize, Tracked(bu): Tracked<&mut Budget>
             Some(k) => spec_key_of(t, b@.subrange(s as int, e as int)) == Some(k@) && k@.len() <= e - s + 1,
         },
         0 <= old(bu).n() - final(bu).n() <= 2 * (e - s),
+        final(bu).asked() <= old(bu).asked() + (e - s) + 1,
 {
     let ghost v = b@.subrange(s as int, e as int);
     let n = e - s;
@@ -518,12 +522,14 @@ fn gnames(b: &[u8], g0: usize, g1: usize, Tracked(bu): Tracked<&mut Budget>) -> 
                 - g0),
         },
         0 <= old(bu).n() - final(bu).n() <= 18 * (g1 - g0) + 2,
+        node_sized() ==> final(bu).asked() <= old(bu).asked() + NODE_BYTES * (1 + 8 * (g1 - g0)) + (g1 - g0),
 {
     let room = 1 + 8 * (g1 - g0);
     let mut t = Trie::new(room, Tracked(bu));
     let mut i = g0;
     while i < g1
         invariant
+            node_sized() ==> bu.asked() <= old(bu).asked() + NODE_BYTES * (1 + 8 * (g1 - g0)) + (i - g0),
             g0 <= i <= g1 <= b@.len() <= 0x100_0000,
             t.wf(),
             t.room() == room == 1 + 8 * (g1 - g0),
@@ -542,7 +548,7 @@ fn gnames(b: &[u8], g0: usize, g1: usize, Tracked(bu): Tracked<&mut Budget>) -> 
             return None;
         }
         if let Some(k) = key_of(b, tag, s, e, Tracked(bu)) {
-            t.insert(k.as_slice(), Tracked(bu));
+            Trie::insert(&mut t, k.as_slice(), Tracked(bu));
         }
         i = e;
     }
@@ -581,11 +587,13 @@ fn san(b: &[u8], l0: usize, l1: usize, Tracked(bu): Tracked<&mut Budget>) -> (r:
             Some((v0, v1)) => spec_san(b@, l0 as int, l1 as int, None) == Some((v0 as int, v1 as int)),
         },
         0 <= old(bu).n() - final(bu).n() <= l1 - l0,
+        final(bu).asked() <= old(bu).asked(),
 {
     let mut i = l0;
     let mut acc: Option<(usize, usize)> = None;
     while i < l1
         invariant
+            bu.asked() <= old(bu).asked(),
             l0 <= i <= l1 <= b@.len(),
             old(bu).n() >= l1 - l0,
             0 <= old(bu).n() - bu.n() <= i - l0,
@@ -660,6 +668,7 @@ fn san_range(b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<(usize, 
             Some((g0, g1)) => spec_san_range(b@) == Some((g0 as int, g1 as int)) && 1 <= g0 <= g1 <= b@.len(),
         },
         0 <= old(bu).n() - final(bu).n() <= b@.len(),
+        final(bu).asked() <= old(bu).asked(),
 {
     let Some(p) = exts_pos(b) else { return None };
     let Some((x0, _)) = ex(b, p, 0xa3) else { return None };
@@ -684,6 +693,7 @@ pub fn names(b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Names>)
             Some(n) => n.wf() && n@ == spec_names(b@) && n@.len() > 0 && n.mem() <= 12 + 96 * b@.len(),
         },
         0 <= old(bu).n() - final(bu).n() <= 19 * b@.len() + 1,
+        node_sized() ==> final(bu).asked() <= old(bu).asked() + 97 * b@.len() + 12,
 {
     proof {
         reveal(spec_names);
@@ -695,6 +705,27 @@ pub fn names(b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Names>)
     } else {
         Some(n)
     }
+}
+
+/// `names`, with the bytes it reports on the budget counted on the meter.
+pub fn names_on(b: &[u8], Tracked(bu): Tracked<&mut Budget>, Tracked(lv): Tracked<&mut Live>) -> (r: Option<Names>)
+    requires
+        b@.len() <= 0x100_0000,
+        old(bu).n() >= 19 * b@.len() + 1,
+    ensures
+        match r {
+            None => spec_names(b@).len() == 0,
+            Some(n) => n.wf() && n@ == spec_names(b@) && n@.len() > 0 && n.mem() <= 12 + 96 * b@.len(),
+        },
+        0 <= old(bu).n() - final(bu).n() <= 19 * b@.len() + 1,
+        node_sized() ==> within(*old(lv), *final(lv), 97 * b@.len() + 12, 97 * b@.len() + 12),
+{
+    let ghost a0 = bu.asked();
+    let r = names(b, Tracked(bu));
+    proof {
+        Live::ask(lv, if bu.asked() >= a0 { (bu.asked() - a0) as nat } else { 0 });
+    }
+    r
 }
 
 /// `port_ok`.

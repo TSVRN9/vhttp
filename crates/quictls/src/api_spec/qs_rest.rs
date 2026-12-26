@@ -13,7 +13,7 @@ use quic::api_spec::conn_vocab::*;
 use quic::api_spec::p4d::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::walk_gen::rx_below;
-use quic::codes::MIN_INITIAL_DATAGRAM;
+use quic::codes::{KEY_UPDATE_ERROR, MIN_INITIAL_DATAGRAM};
 use quic::datagram::SpecPlain;
 use quic::payload::PacketKind;
 
@@ -47,11 +47,32 @@ pub open spec fn app_got(e: TlsCall) -> Option<(u64, nat)> {
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.2
+//# An
+//# endpoint MAY treat such consecutive key updates as a connection error
+//# of type KEY_UPDATE_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
+//# An endpoint that successfully removes protection with old
+//# keys when newer keys were used for packets with lower packet numbers
+//# MUST treat this as a connection error of type KEY_UPDATE_ERROR.
+/// In the key phase `k`, the packet `pn` under the keys of number `g` is one of the phase after a client's update that we have not
+/// acknowledged, or comes after one opened with older keys and numbered above it.
+pub open spec fn early_of(k: SpecKeyPhase, g: nat, pn: u64) -> bool {
+    k.unacked_update is Some && g == k.gen + 1 || exists|z: (u64, nat)| #[trigger] k.rx.contains(z) && z.1 < g && z.0 > pn
+}
+
+/// An entry refused with KEY_UPDATE_ERROR is one.
+pub open spec fn early_entry(o: Option<SpecKeyPhase>, e: TlsCall) -> bool {
+    e matches TlsCall::Bad { gen, code, p, .. } ==> code == KEY_UPDATE_ERROR ==> p.kind is OneRtt && (o matches Some(k) && early_of(k, gen, p.pn))
+}
+
 /// The entry `e` of a datagram that took the key phase from `o` to `n` and left the connection at `c`: it came to `c`, and a 1-RTT
-/// packet's keys have the number `gn`, no packet opened before with newer ones is numbered below it, and once taken it is in `n`'s record.
+/// packet's keys have the number `gn`, no packet opened before with newer ones is numbered below it, and once taken it is in `n`'s record;
+/// one refused with KEY_UPDATE_ERROR is so by `o` (`early_of`).
 pub open spec fn rest_entry(o: Option<SpecKeyPhase>, n: Option<SpecKeyPhase>, c: SpecConn, gn: nat, e: TlsCall) -> bool {
     &&& pkt_of(e) matches Some((d, gen, p)) ==> came_to(c, d, p) && (p.kind is OneRtt ==> gen == gn && (o matches Some(k) && rx_below(k.rx, gn, p.pn)))
     &&& app_got(e) matches Some(x) ==> (n matches Some(k) && k.rx.contains(x))
+    &&& early_entry(o, e)
 }
 
 /// So is each entry that `b` adds to `a`: a datagram has one 1-RTT packet at most.

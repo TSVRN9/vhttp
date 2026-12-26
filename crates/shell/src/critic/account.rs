@@ -19,10 +19,11 @@ verus! {
 pub proof fn lemma_free_measurements(h: Seq<Ev>)
     ensures
         ({
-            let r = Res { conns: Seq::empty(), mem: 0, steps: Seq::new(clocks(h).len(), |i: int| 0nat), asked: Seq::empty() };
-            mem_bounded(r) && cost_ok(h, r)
+            let r = Res { conns: Seq::empty(), mem: 0, steps: Seq::new(clocks(h).len(), |i: int| 0nat), asked: Seq::new(clocks(h).len(), |i: int| 0nat), boot: 0 };
+            mem_bounded(r) && cost_ok(h, r) && peak_ok(h, r.asked)
         }),
 {
+    reveal(peak_ok);
 }
 
 /// MM-20 (fixed): a NEW_CONNECTION_ID skips a sequence number, or bears that of the ID of our first packets (RFC 9000 §5.1.1).

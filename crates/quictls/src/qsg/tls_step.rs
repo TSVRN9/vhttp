@@ -202,6 +202,7 @@ pub open spec fn levels_post(v0: SpecQuicServer, v: SpecQuicServer, was: bool, r
     &&& kp_step(v0, v)
     &&& kp_ok(v0) ==> tls_told(v0, v)
     &&& v_fed_kept(v.h3s.conn, v0.h3s.conn)
+    &&& v.h3s.conn.now == v0.h3s.conn.now
     &&& ended_ok(v0) ==> ended_ok(v)
     &&& h3s_conn_only(v0.h3s, v.h3s)
     &&& v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
@@ -508,6 +509,7 @@ proof fn lemma_step_told(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicSer
         !cont ==> vb == va,
         va == (SpecQuicServer { h3s: va.h3s, ..v0 }),
         v_fed_kept(va.h3s.conn, v0.h3s.conn),
+        va.h3s.conn.now == v0.h3s.conn.now,
         !cont && v0.h3s.conn.v_phase_spec() is Open ==> !(v0.level is Initial) && allowed_qs_superseded_err(v0) && va.h3s.conn.v_close_spec()
             == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty())),
         levels_post(va, vb, was, rt),
@@ -573,6 +575,7 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
         !cont && v0.h3s.conn.v_phase_spec() is Open ==> rfc_crypto_late(initial_trace(v0)),
         va == (SpecQuicServer { h3s: h3s_moved(v0.h3s, va.h3s), ..v0 }),
         v_fed_kept(va.h3s.conn, v0.h3s.conn),
+        va.h3s.conn.now == v0.h3s.conn.now,
         h3s_conn_only(v0.h3s, va.h3s),
         va.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
         !(v0.level is Initial) && v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) > v0.init_end
@@ -662,6 +665,7 @@ proof fn lemma_tls_step_end(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuic
         !cont && v0.h3s.conn.v_phase_spec() is Open ==> rfc_crypto_late(initial_trace(v0)),
         va == (SpecQuicServer { h3s: h3s_moved(v0.h3s, va.h3s), ..v0 }),
         v_fed_kept(va.h3s.conn, v0.h3s.conn),
+        va.h3s.conn.now == v0.h3s.conn.now,
         h3s_conn_only(v0.h3s, va.h3s),
         va.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
         !(v0.level is Initial) && v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) > v0.init_end
@@ -719,6 +723,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     #[verifier::spinoff_prover]
     pub(super) fn superseded(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (cont: bool)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             qsg_core_ok(old(self).view()),
             old(b).n() >= k_h3s() + k_bytes(0),
@@ -733,6 +739,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).view() == (SpecQuicServer { h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s), ..old(self).view() }),
             qsg_core_ok(final(self).view()),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            final(self).view().h3s.conn.now == old(self).view().h3s.conn.now,
             h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             cont ==> final(self).s == old(self).s,
@@ -790,6 +797,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     #[verifier::spinoff_prover]
     fn feed_one_rtt(&mut self, now: u64, r: &Rand, max: usize, Tracked(b): Tracked<&mut Budget>)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             old(self).tls.wf(),
             qsg_core_ok(old(self).view()),
@@ -836,6 +845,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn feed_hs_part(&mut self, go: bool, l: Level, now: u64, r: &Rand, max: usize, Tracked(b): Tracked<&mut Budget>)
         -> (res: (bool, Ghost<(SpecQuicServer, Seq<u8>)>))
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             old(self).tls.wf(),
             qsg_core_ok(old(self).view()),
@@ -869,6 +880,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     #[verifier::spinoff_prover]
     fn feed_hs_levels(&mut self, now: u64, r: &Rand, max: usize, Tracked(b): Tracked<&mut Budget>)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             old(self).tls.wf(),
             qsg_core_ok(old(self).view()),
@@ -905,6 +918,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 lemma_initial_on(v0, v1, now, qs_rand(*r), max as nat, gi, ok1, w1);
             }
         }
+        assert(self.view().h3s.conn.now == v0.h3s.conn.now) by {
+            reveal(hs_part);
+            reveal(qs_ensures_feed);
+        }
         let (o2, Ghost(w2)) = self.feed_hs_part(gh, Level::Handshake, now, r, max, Tracked(b));
         proof {
             self.s.lemma_wf();
@@ -916,6 +933,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     #[verifier::spinoff_prover]
     fn feed_after(&mut self, cont: bool, was: bool, now: u64, r: &Rand, max: usize, Tracked(b): Tracked<&mut Budget>)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             old(self).tls.wf(),
             qsg_core_ok(old(self).view()),
@@ -961,6 +980,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     #[verifier::spinoff_prover]
     pub(super) fn tls_step(&mut self, now: u64, r: &Rand, max: usize, Tracked(b): Tracked<&mut Budget>)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             old(self).tls.wf(),
             qsg_core_ok(old(self).view()),

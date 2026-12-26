@@ -11,7 +11,7 @@
 //!   (`slots_mem`, `tables_mem`), and `compose::lemma_mem_sum` bounds that sum by `MEM_TOTAL()`.
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
-use quictls::api::qs_told;
+use quictls::api::{qs_poll_cids_step, qs_told};
 #[cfg(verus_keep_ghost)]
 use quic::route::MAX_CONNS;
 
@@ -29,6 +29,9 @@ use crate::theorem::*;
 use crate::compose::slot_tail;
 use tls::config::ServerConfig;
 use byteq::budget::Budget;
+#[cfg(verus_keep_ghost)]
+use byteq::live::within;
+use byteq::live::Live;
 #[allow(unused_imports)]
 use quic::conn::MAX_POLL_DGRAMS;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -126,6 +129,80 @@ pub open spec fn observable(e: Ev, last_now: u64) -> bool {
         Ev::Rand { .. } => true,
         Ev::DfRequested { .. } => true,
         _ => false,
+    }
+}
+
+/// Slot `b` is `a` after one poll of its connection's CID updates.
+pub open spec fn swept(a: SpecSlot, b: SpecSlot) -> bool {
+    &&& b.addrs == a.addrs
+    &&& b.started == a.started
+    &&& exists|out: Seq<quic::route::CidUpdate>| #[trigger] qs_poll_cids_step(a.q, b.q, out)
+}
+
+/// Table `t1` routes no connection ID that `t0` did not.
+pub open spec fn cids_fewer(t0: SpecTable, t1: SpecTable) -> bool {
+    forall|k: Seq<u8>| #[trigger] find_key(t1.cids, k) is Some ==> find_key(t0.cids, k) is Some
+}
+
+/// The poll of `slot`'s CID updates that ends a transmit: a `Unit::Slot` step that adds no connection ID to the table.
+pub open spec fn polled_on(m: SpecServer, slot: ConnId, new: SpecServer) -> bool {
+    &&& unit_ok(m, Unit::Slot { c: slot }, new)
+    &&& new.slots.contains_key(slot)
+    &&& swept(m.slots[slot], new.slots[slot])
+    &&& cids_fewer(m.route, new.route)
+}
+
+/// A transmit unit on `slot`, its poll of the CID updates included.
+#[verifier::opaque]
+pub open spec fn sent_polled(old: SpecServer, slot: ConnId, now: u64, new: SpecServer) -> bool {
+    exists|m: SpecServer| #[trigger] sent_ok(old, slot, now, m) && polled_on(m, slot, new)
+}
+
+/// What the turn reads of `sent_polled`: the slots and timers of `sent_ok`'s frame, and the datagrams.
+pub proof fn lemma_sent_polled(old: SpecServer, slot: ConnId, now: u64, new: SpecServer) -> (m: SpecServer)
+    requires
+        sent_polled(old, slot, now, new),
+    ensures
+        sent_ok(old, slot, now, m),
+        polled_on(m, slot, new),
+        new.hist == m.hist,
+        old.slots.contains_key(slot) && new.slots.contains_key(slot),
+        units_frame(old, new, Some(slot)),
+        cids_fewer(old.route, new.route),
+        new.hist.len() >= old.hist.len(),
+        new.hist.take(old.hist.len() as int) == old.hist,
+{
+    reveal(sent_polled);
+    let m = choose|m: SpecServer| #[trigger] sent_ok(old, slot, now, m) && polled_on(m, slot, new);
+    lemma_frame_join(old, m, new, Some(slot));
+    m
+}
+
+/// Two steps that touch one slot are framed like one.
+pub proof fn lemma_frame_join(a: SpecServer, b: SpecServer, c: SpecServer, slot: Option<ConnId>)
+    requires
+        units_frame(a, b, slot),
+        units_frame(b, c, slot),
+    ensures
+        units_frame(a, c, slot),
+{
+    assert forall|x: ConnId| slot != Some(x) implies (#[trigger] c.slots.contains_key(x) <==> a.slots.contains_key(x)) by {
+        assert(b.slots.contains_key(x) <==> a.slots.contains_key(x));
+    }
+    assert forall|x: ConnId| slot != Some(x) && #[trigger] a.slots.contains_key(x) implies c.slots[x] == a.slots[x] by {
+        assert(b.slots.contains_key(x) <==> a.slots.contains_key(x));
+    }
+    assert forall|x: ConnId| slot != Some(x) implies (#[trigger] c.timers.contains_key(x) <==> a.timers.contains_key(x)) by {
+        assert(b.timers.contains_key(x) <==> a.timers.contains_key(x));
+    }
+    assert forall|x: ConnId| slot != Some(x) && #[trigger] a.timers.contains_key(x) implies c.timers[x] == a.timers[x] by {
+        assert(b.timers.contains_key(x) <==> a.timers.contains_key(x));
+    }
+    if c.backlog != a.backlog {
+        reveal(backlog_kept);
+        assert forall|x: ConnId| slot != Some(x) implies (#[trigger] c.backlog.contains(x) <==> a.backlog.contains(x)) by {
+            assert(b.backlog.contains(x) <==> a.backlog.contains(x));
+        }
     }
 }
 
@@ -256,9 +333,15 @@ pub trait Units<'a>: Sized + private::Sealed {
     /// T7: the memory of the server's own tables (route, timer index, backlog ring, `recv`'s buffer).
     spec fn tables_mem(&self) -> nat;
 
-    /// Whether each unit keeps its cap of `mem_ask` in the bytes it asks the allocator for (mem-turn-peak): it does when the
+    /// Whether each unit keeps its cap of `mem_ask` in the bytes it asks the allocator for: it does when the
     /// calls below do.
     spec fn capped() -> bool;
+
+    /// The sizes rustc gives the types are all that the caps rest on (`mem_ask::sizes_ok` checks them before start-up).
+    proof fn lemma_capped()
+        ensures
+            quictls::api_spec::mem_ask::sized() ==> Self::capped(),
+    ;
 
     /// What callers may use of `wf`.
     proof fn lemma_wf(&self)
@@ -288,6 +371,15 @@ pub trait Units<'a>: Sized + private::Sealed {
             crate::tp_ids::params_plain(self.view().cfg),
     ;
 
+    /// The sizes the bytes of `boot` are counted with.
+    spec fn laid() -> bool;
+
+    /// `laid()` holds, by the compiler's answer: asked before `boot`.
+    fn lays() -> (r: bool)
+        ensures
+            r ==> Self::laid(),
+    ;
+
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,
     /// fills SH-6..8) into `cfg` (§9.2's `cfg_slot`: the connections borrow it for `'a`, `QuicServerApi::accept`).
     /// `sip` is the route table's SipHash key (`RouteApi::new`), `rkey` the Retry token key (`AdmissionApi`) and `skey`
@@ -301,8 +393,12 @@ pub trait Units<'a>: Sized + private::Sealed {
         rkey: &[u8; 32],
         skey: &[u8; 16],
         cfg: &'a mut Option<ServerConfig>,
+        Tracked(lv): Tracked<&mut Live>,
     ) -> (r: Result<Self, LoadErr>)
+        requires
+            Self::laid(),
         ensures
+            within(*old(lv), *final(lv), m_units_boot(cert@.len(), key@.len()), m_units_boot(cert@.len(), key@.len())),
             r matches Ok(u) ==> u.view().cfg.retry_key == rkey@ && u.view().cfg.reset_key == skey@,
             r matches Ok(u) ==> u.wf() && booted(u.view()),
             r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@)) is Some,
@@ -530,8 +626,10 @@ pub trait Units<'a>: Sized + private::Sealed {
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_unit_pump(),
     ;
 
-    /// `slot`'s datagrams, at most `MAX_POLLS`, each sent through `io` and recorded with its result (`sent_ok`).
-    fn transmit<I: Io>(&mut self, slot: ConnId, now: u64, io: &mut I, Tracked(b): Tracked<&mut Budget>)
+    /// `slot`'s datagrams, at most `MAX_POLLS`, each sent through `io` and recorded with its result (`sent_ok`, up to the view `r`), then
+    /// one poll of its CID updates (`polled_on`): a datagram may have been the first with one of the client's IDs, whose reset token the
+    /// table must hold before the next datagram comes (RFC 9000 §10.3.1; docs/rca/2026-12-25-token-before-use.md).
+    fn transmit<I: Io>(&mut self, slot: ConnId, now: u64, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<SpecServer>)
         requires
             old(self).wf(),
             old(self).view().slots.contains_key(slot),
@@ -543,9 +641,10 @@ pub trait Units<'a>: Sized + private::Sealed {
                 final(self).view().hist,
             ),
             final(self).wf(),
-            sent_ok(old(self).view(), slot, now, final(self).view()),
-            polled_out(old(self).view(), slot, now, final(self).view()),
-            admitted_ok(old(self).view(), final(self).view()),
+            sent_ok(old(self).view(), slot, now, r@),
+            polled_out(old(self).view(), slot, now, r@),
+            admitted_ok(old(self).view(), r@),
+            polled_on(r@, slot, final(self).view()),
             unit_frame(old(self).view(), final(self).view(), Some(slot)),
             ring_grew(old(self).view().backlog, final(self).view().backlog),
             final(self).view().hist.len() <= old(self).view().hist.len() + MAX_POLL_DGRAMS,

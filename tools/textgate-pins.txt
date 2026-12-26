@@ -9,9 +9,11 @@ mod crates/byteq/src/lib.rs pub avl ;
 mod crates/byteq/src/lib.rs pub budget ;
 mod crates/byteq/src/lib.rs pub capvec ;
 mod crates/byteq/src/lib.rs pub chunks ;
+mod crates/byteq/src/lib.rs pub live ;
 mod crates/byteq/src/lib.rs pub queue ;
 mod crates/byteq/src/lib.rs pub room ;
 mod crates/byteq/src/lib.rs pub wipe ;
+attr crates/byteq/src/live.rs # [ cfg ( feature = "root" ) ]
 attr crates/byteq/src/queue.rs # [ cfg ( feature = "test-support" ) ]
 ask crates/crypto/src/bignum.rs vec
 ask crates/crypto/src/bignum.rs vec
@@ -232,6 +234,7 @@ mod crates/ctmir/src/lib.rs pub guard ;
 mod crates/ctmir/src/lib.rs pub guard_x ;
 mod crates/ctmir/src/lib.rs pub fmain ;
 mod crates/ctmir/src/lib.rs pub budget_cover ;
+mod crates/ctmir/src/lib.rs pub asks ;
 macro crates/ctmir/src/schema.rs macro_rules
 mod crates/h3/src/api_spec/mod.rs pub h3_codes ;
 mod crates/h3/src/api_spec/mod.rs pub h3_glue ;
@@ -400,26 +403,15 @@ attr crates/h3/src/uni_tok.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/h3/src/uni_tok.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/loader/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 mod crates/loader/src/lib.rs pub load ;
-ask crates/loader/src/load/b64.rs Vec
-ask crates/loader/src/load/b64.rs with_capacity
 ask crates/loader/src/load/b64.rs push
 ask crates/loader/src/load/b64.rs push
 ask crates/loader/src/load/b64.rs push
-ask crates/loader/src/load/big.rs vec
-ask crates/loader/src/load/big.rs vec
-ask crates/loader/src/load/big.rs vec
-ask crates/loader/src/load/big.rs vec
-ask crates/loader/src/load/big.rs vec
-ask crates/loader/src/load/big.rs vec
-ask crates/loader/src/load/big.rs vec
-ask crates/loader/src/load/dershape.rs Vec
-ask crates/loader/src/load/dershape.rs with_capacity
 ask crates/loader/src/load/dershape.rs push
-ask crates/loader/src/load/fixw.rs slice_to_vec
 mod crates/loader/src/load/mod.rs pub addr ;
 mod crates/loader/src/load/mod.rs pub args ;
 mod crates/loader/src/load/mod.rs pub b64 ;
 mod crates/loader/src/load/mod.rs pub big ;
+mod crates/loader/src/load/mod.rs pub boot_mem ;
 mod crates/loader/src/load/mod.rs pub der ;
 mod crates/loader/src/load/mod.rs pub dershape ;
 mod crates/loader/src/load/mod.rs pub fixw ;
@@ -431,22 +423,8 @@ mod crates/loader/src/load/mod.rs pub pratt ;
 mod crates/loader/src/load/mod.rs pub rsakey ;
 mod crates/loader/src/load/mod.rs pub trie ;
 mod crates/loader/src/load/mod.rs pub x509 ;
-ask crates/loader/src/load/mod.rs Vec
-ask crates/loader/src/load/mod.rs with_capacity
 ask crates/loader/src/load/mod.rs push
-ask crates/loader/src/load/mod.rs clone
-ask crates/loader/src/load/mod.rs clone
-ask crates/loader/src/load/mod.rs clone
-ask crates/loader/src/load/mod.rs clone
-ask crates/loader/src/load/mod.rs clone
-ask crates/loader/src/load/mod.rs clone
-ask crates/loader/src/load/mod.rs clone
-ask crates/loader/src/load/mod.rs clone
-ask crates/loader/src/load/mod.rs Vec
-ask crates/loader/src/load/mod.rs with_capacity
 ask crates/loader/src/load/mod.rs push
-ask crates/loader/src/load/mod.rs Vec
-ask crates/loader/src/load/mod.rs with_capacity
 ask crates/loader/src/load/mod.rs push
 ask crates/loader/src/load/mod.rs push
 attr crates/loader/src/load/mod.rs # [ cfg ( test ) ]
@@ -528,24 +506,17 @@ ask crates/loader/src/load/names.rs push
 ask crates/loader/src/load/names.rs push
 ask crates/loader/src/load/names.rs push
 ask crates/loader/src/load/pem.rs push
-ask crates/loader/src/load/pem.rs Vec
-ask crates/loader/src/load/pem.rs with_capacity
 ask crates/loader/src/load/pem.rs push
 ask crates/loader/src/load/pem.rs push
 ask crates/loader/src/load/pem.rs push
 ask crates/loader/src/load/pem.rs push
 ask crates/loader/src/load/pem.rs push
-ask crates/loader/src/load/pem.rs Vec
-ask crates/loader/src/load/pem.rs with_capacity
 ask crates/loader/src/load/pem.rs push
 ask crates/loader/src/load/pem.rs push
 ask crates/loader/src/load/pem.rs push
 ask crates/loader/src/load/pem.rs push
-ask crates/loader/src/load/pemshape.rs Vec
-ask crates/loader/src/load/pemshape.rs with_capacity
+ask crates/loader/src/load/pem.rs push
 ask crates/loader/src/load/pemshape.rs push
-ask crates/loader/src/load/pkcs8.rs Vec
-ask crates/loader/src/load/pkcs8.rs with_capacity
 ask crates/loader/src/load/pkcs8.rs push
 attr crates/loader/src/load/pkcs8.rs # [ cfg ( test ) ]
 mod crates/loader/src/load/pkcs8.rs tests {
@@ -576,13 +547,8 @@ ask crates/loader/src/load/pratt.rs push
 ask crates/loader/src/load/pratt.rs push
 ask crates/loader/src/load/pratt.rs push
 ask crates/loader/src/load/pratt.rs push
-ask crates/loader/src/load/pratt.rs Vec
-ask crates/loader/src/load/pratt.rs with_capacity
 ask crates/loader/src/load/pratt.rs push
-ask crates/loader/src/load/pratt.rs Vec
-ask crates/loader/src/load/pratt.rs with_capacity
 ask crates/loader/src/load/pratt.rs push
-ask crates/loader/src/load/pratt.rs vec
 attr crates/loader/src/load/x509.rs # [ cfg ( test ) ]
 mod crates/loader/src/load/x509.rs tests {
 ask crates/loader/src/load/x509.rs to_vec
@@ -660,6 +626,8 @@ mod crates/quic/src/api_spec/mod.rs pub evict ;
 mod crates/quic/src/api_spec/mod.rs pub open_kinds ;
 mod crates/quic/src/api_spec/mod.rs pub ld_run ;
 mod crates/quic/src/api_spec/mod.rs pub ld_told ;
+mod crates/quic/src/api_spec/mod.rs pub held ;
+mod crates/quic/src/api_spec/mod.rs pub numbered ;
 mod crates/quic/src/api_spec/mod.rs pub ld_sent ;
 mod crates/quic/src/api_spec/mod.rs pub ld_heard ;
 mod crates/quic/src/api_spec/mod.rs pub ld_after ;
@@ -703,7 +671,6 @@ mod crates/quic/src/api_spec/mod.rs pub mem_ask ;
 ask crates/quic/src/cid.rs slice_to_vec
 ask crates/quic/src/cid.rs CapVec
 ask crates/quic/src/cid.rs CapVec
-ask crates/quic/src/cid.rs slice_to_vec
 ask crates/quic/src/cid.rs CapVec
 ask crates/quic/src/cid.rs Vec
 ask crates/quic/src/cid.rs with_capacity
@@ -714,7 +681,6 @@ ask crates/quic/src/cid.rs push
 ask crates/quic/src/cid.rs extend_from_slice
 ask crates/quic/src/cid.rs push
 ask crates/quic/src/cid.rs CapVec
-ask crates/quic/src/cid.rs slice_to_vec
 ask crates/quic/src/cid.rs slice_to_vec
 ask crates/quic/src/cid.rs slice_to_vec
 ask crates/quic/src/cid.rs slice_to_vec
@@ -729,7 +695,6 @@ ask crates/quic/src/conn/accept.rs push
 ask crates/quic/src/conn/accept.rs Vec
 ask crates/quic/src/conn/accept.rs with_capacity
 ask crates/quic/src/conn/accept.rs CapVec
-ask crates/quic/src/conn/cids.rs slice_to_vec
 ask crates/quic/src/conn/cids.rs slice_to_vec
 ask crates/quic/src/conn/cids.rs push
 ask crates/quic/src/conn/getters.rs slice_to_vec
@@ -776,6 +741,7 @@ mod crates/quic/src/conn/mod.rs rec_pump ;
 mod crates/quic/src/conn/mod.rs rec_room ;
 mod crates/quic/src/conn/mod.rs tx_probe ;
 mod crates/quic/src/conn/mod.rs tx_limited ;
+mod crates/quic/src/conn/mod.rs tx_went ;
 mod crates/quic/src/conn/mod.rs poll_term ;
 mod crates/quic/src/conn/mod.rs rec_ack ;
 mod crates/quic/src/conn/mod.rs ack_exact ;
@@ -801,13 +767,10 @@ ask crates/quic/src/conn/poll.rs CapVec
 ask crates/quic/src/conn/poll.rs Vec
 ask crates/quic/src/conn/poll.rs with_capacity
 ask crates/quic/src/conn/poll.rs CapVec
-ask crates/quic/src/conn/rx.rs slice_to_vec
-ask crates/quic/src/conn/rx.rs slice_to_vec
 ask crates/quic/src/conn/tx_build.rs Vec
 ask crates/quic/src/conn/tx_build.rs with_capacity
 ask crates/quic/src/conn/tx_build.rs push
 ask crates/quic/src/conn/tx_build.rs push
-ask crates/quic/src/conn/tx_build.rs slice_to_vec
 ask crates/quic/src/conn/tx_build.rs Vec
 ask crates/quic/src/conn/tx_build.rs with_capacity
 ask crates/quic/src/conn/tx_build.rs push
@@ -818,11 +781,7 @@ ask crates/quic/src/conn/tx_build.rs push
 ask crates/quic/src/conn/tx_build.rs push
 ask crates/quic/src/conn/tx_close.rs push
 ask crates/quic/src/conn/tx_close.rs push
-ask crates/quic/src/conn/tx_close.rs slice_to_vec
 ask crates/quic/src/conn/tx_collect.rs push
-ask crates/quic/src/conn/tx_collect.rs slice_to_vec
-ask crates/quic/src/conn/tx_collect.rs slice_to_vec
-ask crates/quic/src/conn/tx_collect.rs slice_to_vec
 ask crates/quic/src/conn/tx_spec.rs push
 ask crates/quic/src/conn/tx_spec.rs push
 attr crates/quic/src/crypto_stream.rs # [ cfg ( feature = "test-support" ) ]
@@ -906,6 +865,7 @@ mod crates/quic/src/lib.rs pub api_spec ;
 mod crates/quic/src/lib.rs pub ask ;
 mod crates/quic/src/lib.rs pub cid ;
 mod crates/quic/src/lib.rs pub cid_evict ;
+mod crates/quic/src/lib.rs pub cid_went ;
 mod crates/quic/src/lib.rs pub codes ;
 mod crates/quic/src/lib.rs pub conn ;
 mod crates/quic/src/lib.rs pub crypto_count ;
@@ -973,6 +933,7 @@ mod crates/quic/src/lib.rs pub recv_stream ;
 mod crates/quic/src/lib.rs pub rfc_cids ;
 mod crates/quic/src/lib.rs pub rfc_close ;
 mod crates/quic/src/lib.rs pub rfc_conn ;
+mod crates/quic/src/lib.rs pub rfc_resets ;
 mod crates/quic/src/lib.rs pub rfc_tokens ;
 mod crates/quic/src/lib.rs pub rfc_crypto ;
 mod crates/quic/src/lib.rs pub ring ;
@@ -1175,6 +1136,7 @@ mod crates/quictls/src/api_spec/mod.rs pub qs_heard ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_fed ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_floor ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_late ;
+mod crates/quictls/src/api_spec/mod.rs pub qs_nums ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_gen ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_held ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_keyed ;
@@ -1208,10 +1170,14 @@ mod crates/quictls/src/lib.rs pub keys ;
 mod crates/quictls/src/lib.rs pub keys_run ;
 mod crates/quictls/src/lib.rs pub rest_run ;
 mod crates/quictls/src/lib.rs pub updates ;
+mod crates/quictls/src/lib.rs pub worn_out ;
 mod crates/quictls/src/lib.rs pub qsg ;
 mod crates/quictls/src/lib.rs pub glue ;
 mod crates/quictls/src/lib.rs pub said ;
+mod crates/quictls/src/lib.rs pub ends ;
+mod crates/quictls/src/lib.rs pub shut ;
 mod crates/quictls/src/lib.rs pub talked ;
+mod crates/quictls/src/lib.rs pub resets ;
 mod crates/quictls/src/lib.rs pub told ;
 mod crates/quictls/src/lib.rs pub pkts_run ;
 mod crates/quictls/src/lib.rs pub why_known ;
@@ -1234,6 +1200,7 @@ mod crates/quictls/src/qsg/mod.rs pub logrx ;
 mod crates/quictls/src/qsg/mod.rs pub ops ;
 mod crates/quictls/src/qsg/mod.rs pub out ;
 mod crates/quictls/src/qsg/mod.rs pub paths ;
+mod crates/quictls/src/qsg/mod.rs pub stash ;
 mod crates/quictls/src/qsg/mod.rs pub reads ;
 mod crates/quictls/src/qsg/mod.rs pub sends ;
 mod crates/quictls/src/qsg/mod.rs pub feds ;
@@ -1241,6 +1208,7 @@ mod crates/quictls/src/qsg/mod.rs pub recs ;
 mod crates/quictls/src/qsg/mod.rs pub acked ;
 mod crates/quictls/src/qsg/mod.rs pub worn ;
 mod crates/quictls/src/qsg/mod.rs pub rans ;
+mod crates/quictls/src/qsg/mod.rs pub idled ;
 mod crates/quictls/src/qsg/mod.rs pub went ;
 mod crates/quictls/src/qsg/mod.rs pub pipe ;
 mod crates/quictls/src/qsg/mod.rs pub pump ;
@@ -1251,8 +1219,6 @@ mod crates/quictls/src/qsg/mod.rs pub settle ;
 mod crates/quictls/src/qsg/mod.rs pub steps ;
 mod crates/quictls/src/qsg/mod.rs pub tls_step ;
 mod crates/quictls/src/qsg/mod.rs pub tls_tp ;
-ask crates/shell/src/backlog.rs vec
-ask crates/shell/src/backlog.rs vec
 mod crates/shell/src/critic/get/mod.rs pub asked ;
 mod crates/shell/src/critic/get/mod.rs pub asleep ;
 mod crates/shell/src/critic/get/mod.rs pub built ;
@@ -1289,10 +1255,12 @@ mod crates/shell/src/critic/mod.rs pub debt ;
 mod crates/shell/src/critic/mod.rs pub drops ;
 mod crates/shell/src/critic/mod.rs pub ends ;
 mod crates/shell/src/critic/mod.rs pub exact ;
+mod crates/shell/src/critic/mod.rs pub first ;
 mod crates/shell/src/critic/mod.rs pub fixed ;
 mod crates/shell/src/critic/mod.rs pub frames ;
 mod crates/shell/src/critic/mod.rs pub get ;
 mod crates/shell/src/critic/mod.rs pub goaway ;
+mod crates/shell/src/critic/mod.rs pub gone ;
 mod crates/shell/src/critic/mod.rs pub goodbye ;
 mod crates/shell/src/critic/mod.rs pub hello ;
 mod crates/shell/src/critic/mod.rs pub http ;
@@ -1310,12 +1278,14 @@ mod crates/shell/src/critic/mod.rs pub id_nums ;
 mod crates/shell/src/critic/mod.rs pub numbers ;
 mod crates/shell/src/critic/mod.rs pub room ;
 mod crates/shell/src/critic/mod.rs pub sealed ;
+mod crates/shell/src/critic/mod.rs pub spent ;
 mod crates/shell/src/critic/mod.rs pub shut ;
 mod crates/shell/src/critic/mod.rs pub outgoing ;
 mod crates/shell/src/critic/mod.rs pub paths ;
 mod crates/shell/src/critic/mod.rs pub peak ;
 mod crates/shell/src/critic/mod.rs pub random ;
 mod crates/shell/src/critic/mod.rs pub rested ;
+mod crates/shell/src/critic/mod.rs pub client_reset ;
 mod crates/shell/src/critic/mod.rs pub reads ;
 mod crates/shell/src/critic/mod.rs pub owed ;
 mod crates/shell/src/critic/mod.rs pub sourced ;
@@ -1327,21 +1297,17 @@ mod crates/shell/src/critic/mod.rs pub rtt ;
 mod crates/shell/src/critic/mod.rs pub runs ;
 mod crates/shell/src/critic/mod.rs pub settled ;
 mod crates/shell/src/critic/mod.rs pub silent ;
+mod crates/shell/src/critic/mod.rs pub slept ;
 mod crates/shell/src/critic/mod.rs pub stuck ;
 mod crates/shell/src/critic/mod.rs pub timers ;
 mod crates/shell/src/critic/mod.rs pub used ;
 ask crates/shell/src/handler.rs slice_to_vec
 ask crates/shell/src/handler.rs Vec
 ask crates/shell/src/handler.rs with_capacity
-ask crates/shell/src/handler.rs slice_to_vec
-ask crates/shell/src/handler.rs slice_to_vec
 ask crates/shell/src/handler.rs push
-ask crates/shell/src/handler.rs slice_to_vec
 ask crates/shell/src/handler.rs Vec
 ask crates/shell/src/handler.rs with_capacity
 ask crates/shell/src/handler.rs push
-ask crates/shell/src/host.rs Vec
-ask crates/shell/src/host.rs with_capacity
 ask crates/shell/src/host.rs push
 ask crates/shell/src/host.rs extend_from_slice
 ask crates/shell/src/host.rs push
@@ -1362,6 +1328,9 @@ mod crates/shell/src/lib.rs pub amps ;
 mod crates/shell/src/lib.rs pub attributed ;
 mod crates/shell/src/lib.rs pub backlog ;
 mod crates/shell/src/lib.rs pub blind ;
+mod crates/shell/src/lib.rs pub blind_codes ;
+mod crates/shell/src/lib.rs pub blind_first ;
+mod crates/shell/src/lib.rs pub blind_gone ;
 mod crates/shell/src/lib.rs pub blind_recv ;
 mod crates/shell/src/lib.rs pub blind_rest ;
 mod crates/shell/src/lib.rs pub came ;
@@ -1415,6 +1384,11 @@ mod crates/shell/src/lib.rs pub home_rtt ;
 mod crates/shell/src/lib.rs pub tally ;
 mod crates/shell/src/lib.rs pub home_tally ;
 mod crates/shell/src/lib.rs pub home_pto ;
+mod crates/shell/src/lib.rs pub idled ;
+mod crates/shell/src/lib.rs pub gone ;
+mod crates/shell/src/lib.rs pub gone_told ;
+mod crates/shell/src/lib.rs pub gone_waited ;
+mod crates/shell/src/lib.rs pub slept ;
 mod crates/shell/src/lib.rs pub live_rx ;
 mod crates/shell/src/lib.rs pub settling ;
 mod crates/shell/src/lib.rs pub firsts ;
@@ -1437,6 +1411,9 @@ mod crates/shell/src/lib.rs pub moves ;
 mod crates/shell/src/lib.rs pub master_proof ;
 mod crates/shell/src/lib.rs pub peak ;
 mod crates/shell/src/lib.rs pub phases ;
+mod crates/shell/src/lib.rs pub aead_worn ;
+mod crates/shell/src/lib.rs pub first_ended ;
+mod crates/shell/src/lib.rs pub key_early ;
 mod crates/shell/src/lib.rs pub gens ;
 mod crates/shell/src/lib.rs pub phase ;
 mod crates/shell/src/lib.rs pub why_run ;
@@ -1452,6 +1429,7 @@ mod crates/shell/src/lib.rs pub grounds ;
 mod crates/shell/src/lib.rs pub reasons ;
 mod crates/shell/src/lib.rs pub plain ;
 mod crates/shell/src/lib.rs pub sealed ;
+mod crates/shell/src/lib.rs pub spent ;
 mod crates/shell/src/lib.rs rfc9110 ;
 mod crates/shell/src/lib.rs pub reads ;
 mod crates/shell/src/lib.rs pub requests ;
@@ -1459,6 +1437,7 @@ mod crates/shell/src/lib.rs pub given ;
 mod crates/shell/src/lib.rs pub parted ;
 mod crates/shell/src/lib.rs pub early ;
 mod crates/shell/src/lib.rs pub rested ;
+mod crates/shell/src/lib.rs pub client_reset ;
 mod crates/shell/src/lib.rs pub goaway ;
 mod crates/shell/src/lib.rs pub resets ;
 mod crates/shell/src/lib.rs pub said ;
@@ -1496,6 +1475,7 @@ mod crates/shell/src/lib.rs pub worn ;
 mod crates/shell/src/lib.rs pub wrote ;
 mod crates/shell/src/master.rs pub acts ;
 mod crates/shell/src/master.rs pub errors ;
+mod crates/shell/src/master.rs pub gone ;
 mod crates/shell/src/master.rs pub handshake ;
 mod crates/shell/src/master.rs pub http ;
 mod crates/shell/src/master.rs pub limits ;
@@ -1503,12 +1483,9 @@ mod crates/shell/src/master.rs pub opened ;
 mod crates/shell/src/master.rs pub progress ;
 mod crates/shell/src/master.rs pub recovery ;
 mod crates/shell/src/master.rs pub sent ;
+mod crates/shell/src/master.rs pub slept ;
 ask crates/shell/src/server.rs Box
-ask crates/shell/src/timers.rs vec
-ask crates/shell/src/timers.rs vec
-ask crates/shell/src/timers.rs vec
 mod crates/shell/src/units.rs pub(..) private {
-ask crates/shell/src/units_g/dgram.rs slice_to_vec
 ask crates/shell/src/units_g/dgram.rs slice_to_vec
 ask crates/shell/src/units_g/dgram.rs CapVec
 ask crates/shell/src/units_g/impl_units.rs insert
@@ -1517,8 +1494,6 @@ ask crates/shell/src/units_g/impl_units.rs insert
 ask crates/shell/src/units_g/impl_units.rs insert
 ask crates/shell/src/units_g/impl_units.rs insert
 ask crates/shell/src/units_g/impl_units.rs insert
-ask crates/shell/src/units_g/impl_units.rs Vec
-ask crates/shell/src/units_g/impl_units.rs with_capacity
 ask crates/shell/src/units_g/impl_units.rs push
 mod crates/shell/src/units_g/mod.rs pub needs ;
 mod crates/shell/src/units_g/mod.rs pub qsg_needs ;
@@ -1531,6 +1506,7 @@ mod crates/shell/src/units_g/mod.rs pub tail ;
 mod crates/shell/src/units_g/mod.rs pub impl_units ;
 mod crates/shell/src/units_g/mod.rs pub dgram ;
 mod crates/shell/src/units_g/mod.rs pub transmit ;
+mod crates/shell/src/units_g/mod.rs pub slot_poll ;
 mod crates/shell/src/units_g/mod.rs pub state ;
 mod crates/textgate/src/lib.rs pub adapter ;
 mod crates/textgate/src/lib.rs pub asks ;
@@ -1570,11 +1546,7 @@ debug crates/tls/src/client_hello.rs struct ClientHello
 ask crates/tls/src/client_hello.rs slice_to_vec
 ask crates/tls/src/client_hello.rs slice_to_vec
 ask crates/tls/src/client_hello.rs slice_to_vec
-ask crates/tls/src/config.rs slice_to_vec
-ask crates/tls/src/config.rs slice_to_vec
-ask crates/tls/src/config.rs vec
 ask crates/tls/src/config.rs push
-ask crates/tls/src/config.rs vec
 ask crates/tls/src/config.rs push
 ask crates/tls/src/config.rs push
 ask crates/tls/src/config.rs push
@@ -1591,8 +1563,6 @@ attr crates/tls/src/flight.rs # [ cfg_attr ( feature = "test-support" , derive (
 attr crates/tls/src/flight.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/tls/src/flight.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/tls/src/flight.rs for TlsEvent
-ask crates/tls/src/flight_s.rs Box
-ask crates/tls/src/flight_s.rs Box
 ask crates/tls/src/hkdf_label.rs vec
 ask crates/tls/src/hs_exec.rs CapVec
 attr crates/tls/src/hs_exec.rs # [ cfg ( test ) ]

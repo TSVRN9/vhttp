@@ -13,6 +13,9 @@
 use crate::load::b64::*;
 use crate::load::dershape::sel64;
 use crate::load::pem::*;
+#[cfg(verus_keep_ghost)]
+use byteq::live::within;
+use byteq::live::{octets, Live};
 use vstd::prelude::*;
 
 verus! {
@@ -204,13 +207,14 @@ fn pem_oct(st: u64, c: u64) -> (r: (u64, u64))
 
 /// The shape of `b` (`spec_pem_shape`): a CT root (`b` secret), one pass of fixed work per octet.
 #[ct::secret(b)]
-pub fn pem_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn pem_shape(b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>, Ghost<nat>))
     ensures
         r.0@ == spec_pem_shape(b@),
         r.1@ == b@.len(),
+        within(*old(lv), *final(lv), b@.len(), b@.len()),
 {
     let ghost mut work: nat = 0;
-    let mut sh: Vec<u8> = Vec::with_capacity(b.len());
+    let mut sh: Vec<u8> = octets(b.len(), Tracked(lv));
     let mut st: u64 = 0;
     let mut i: usize = 0;
     proof {
@@ -218,6 +222,7 @@ pub fn pem_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     }
     while i < b.len()
         invariant
+            within(*old(lv), *lv, b@.len(), b@.len()),
             i <= b@.len(),
             st as nat == pstate(b@, i as nat),
             st <= 2,

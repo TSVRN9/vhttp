@@ -366,11 +366,64 @@ pub proof fn lemma_began_ext(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, g: na
     assert(began_at(b, d, g, off, seen, key));
 }
 
-/// The key phase `n` came from `o` by the datagram `d`: the same, or the next, which the client began in `d`.
+/// Header protection and AEAD gave `r`: a packet with the number `pn`, whether its payload is in order or not.
+pub open spec fn numbered(r: Result<(Option<SpecPlain>, nat), (u64, SpecPlain)>, pn: u64) -> bool {
+    match r {
+        Ok((Some(p), _)) => p.pn == pn,
+        Ok((None, _)) => false,
+        Err((_, p)) => p.pn == pn,
+    }
+}
+
+/// The 1-RTT packet of `d` has the number `pn` and opens under the keys of generation `g`, whether it was taken or not.
+#[verifier::opaque]
+pub open spec fn came_as(log: Seq<TlsCall>, d: Seq<u8>, g: nat, pn: u64) -> bool {
+    exists|off: nat, seen: nat, key: SpecKeyPair| #[trigger] came_at(log, d, g, pn, off, seen, key)
+}
+
+pub open spec fn came_at(log: Seq<TlsCall>, d: Seq<u8>, g: nat, pn: u64, off: nat, seen: nat, key: SpecKeyPair) -> bool {
+    &&& packet_at(d, off)
+    &&& seen <= log.len()
+    &&& key_is(log, PacketKind::OneRtt, g, key)
+    &&& numbered(removed(log, d, off, seen, PacketKind::OneRtt, key), pn)
+}
+
+/// It stays so in a longer log.
+#[verifier::spinoff_prover]
+pub proof fn lemma_came_ext(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, g: nat, pn: u64)
+    requires
+        came_as(a, d, g, pn),
+        log_ext(a, b),
+    ensures
+        came_as(b, d, g, pn),
+{
+    hide(gen_keys);
+    reveal(came_as);
+    reveal(log_ext);
+    let (off, seen, key) = choose|off: nat, seen: nat, key: SpecKeyPair| #[trigger] came_at(a, d, g, pn, off, seen, key);
+    let i = choose|i: int| #[trigger] installs(a, i, Level::OneRtt) && key == gen_keys(a[i]->client, a[i]->server, g);
+    assert(b[i] == a[i]);
+    assert(installs(b, i, Level::OneRtt));
+    assert(b.take(seen as int) =~= a.take(seen as int));
+    assert(came_at(b, d, g, pn, off, seen, key));
+}
+
+/// The first number received in a phase that the client's update began is below those of the phase's other packets, until we acknowledge one.
+pub open spec fn kp_low(kp: Option<SpecKeyPhase>) -> bool {
+    kp matches Some(k) ==> k.unacked_update is Some ==> (k.first_rx matches Some(f) && forall|z: (u64, nat)| #[trigger] k.rx.contains(z) && z.1 == k.gen
+        ==> f <= z.0)
+}
+
+/// The key phase's record `y` of the packets that opened is `x`, or that and one more, `d`'s.
+pub open spec fn rx_led(x: Seq<(u64, nat)>, y: Seq<(u64, nat)>, log: Seq<TlsCall>, d: Seq<u8>) -> bool {
+    y == x || y.len() > 0 && y == x.push(y.last()) && came_as(log, d, y.last().1, y.last().0)
+}
+
+/// The key phase `n` came from `o` by the datagram `d`: the same, or the next, which the client began in `d`; and what it recorded of `d`.
 pub open spec fn kp_led(o: Option<SpecKeyPhase>, n: Option<SpecKeyPhase>, log: Seq<TlsCall>, d: Seq<u8>) -> bool {
     match (o, n) {
         (None, None) => true,
-        (Some(a), Some(b)) => kp_same(a, b) || kp_turned(a, b) && began(log, d, b.gen),
+        (Some(a), Some(b)) => (kp_same(a, b) || kp_turned(a, b) && began(log, d, b.gen)) && rx_led(a.rx, b.rx, log, d),
         _ => false,
     }
 }
@@ -457,6 +510,7 @@ pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> 
     &&& n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open
     // the key phase, whatever became of the connection
     &&& kp_led(o.kp, n.kp, n.log, d)
+    &&& kp_low(o.kp) ==> kp_low(n.kp)
     // RFC 9002 A.7: loss recovery took the ACK frames of the packets entered, and no other.
     &&& conn_ran(o.h3s.conn.ld, n.h3s.conn, o.log, n.log)
     // the streams took the frames of the packets entered, and no other

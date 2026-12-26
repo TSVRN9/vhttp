@@ -4,6 +4,7 @@
 //! requires and whose lemmas read the closed bodies above.
 use vstd::prelude::*;
 
+use super::super::conn_step::conn_step_poll_cid_updates;
 use super::super::conn_view::*;
 use super::*;
 
@@ -40,6 +41,53 @@ pub proof fn lemma_keeps_later_timers(c: SpecConn, o: SpecConn, t: u64)
         o.v_now_spec() <= c.v_now_spec(),
         t < u64::MAX && t <= o.v_now_spec() && o.v_timers_later(t) ==> c.v_timers_later(t),
 {
+}
+
+/// The CID poll moves no timer: what was later than `t` is, and what was not is not.
+pub proof fn lemma_polled_later(a: SpecConn, b: SpecConn, o0: Seq<CidUpdate>, o1: Seq<CidUpdate>, t: u64)
+    requires
+        conn_step_poll_cid_updates(a, b, o0, o1),
+    ensures
+        b.v_timers_later(t) == a.v_timers_later(t),
+        b.v_acks_later(t) == a.v_acks_later(t),
+        b.v_phase_spec() == a.v_phase_spec(),
+{
+    assert(b.v_pto_spec() == a.v_pto_spec());
+    assert(b.v_ld_env() == a.v_ld_env());
+    assert(b.v_idle_term() == a.v_idle_term());
+    assert(b.v_hs_term() == a.v_hs_term());
+    assert forall|k: PacketKind| #![trigger b.v_rs_term(k)] #![trigger a.v_rs_term(k)] b.v_rs_term(k) == a.v_rs_term(k) by {}
+    assert forall|k: PacketKind| #![trigger b.v_ack_term(k)] #![trigger a.v_ack_term(k)] b.v_ack_term(k) == a.v_ack_term(k) by {}
+}
+
+/// Nor does it give the connection anything to send.
+pub proof fn lemma_polled_quiet(a: SpecConn, b: SpecConn, o0: Seq<CidUpdate>, o1: Seq<CidUpdate>)
+    requires
+        conn_step_poll_cid_updates(a, b, o0, o1),
+    ensures
+        b.v_probes_out() == a.v_probes_out(),
+        b.v_streams_out() == a.v_streams_out(),
+        b.v_crypto_out() == a.v_crypto_out(),
+        b.v_paths_out() == a.v_paths_out(),
+        b.v_close_out() == a.v_close_out(),
+{
+    assert(b.v_left_for_ack() == a.v_left_for_ack());
+    assert forall|k: PacketKind| #![trigger b.v_probe_fits(k)] #![trigger a.v_probe_fits(k)] b.v_probe_fits(k) == a.v_probe_fits(k) by {
+        assert(b.v_live(k) == a.v_live(k));
+        assert(b.v_sent(k) == a.v_sent(k));
+        assert(b.tls_out == a.tls_out);
+        reveal(SpecConn::v_hs_keyed);
+        assert(b.v_hs_keyed() == a.v_hs_keyed());
+        assert(b.v_header_bytes_spec(k) == a.v_header_bytes_spec(k));
+        assert(b.v_room_spec(k, b.v_left_for_ack() as nat) == a.v_room_spec(k, a.v_left_for_ack() as nat));
+    }
+    assert forall|k: PacketKind| #![trigger b.v_probe_owed_spec(k)] #![trigger a.v_probe_owed_spec(k)] b.v_probe_owed_spec(k) == a.v_probe_owed_spec(k) by {}
+    assert forall|k: PacketKind| #![trigger b.v_crypto_fits(k)] #![trigger a.v_crypto_fits(k)] b.v_crypto_fits(k) == a.v_crypto_fits(k) by {}
+    assert forall|k: PacketKind| #![trigger b.v_crypto_due(k)] #![trigger a.v_crypto_due(k)] b.v_crypto_due(k) == a.v_crypto_due(k) by {}
+    assert forall|q: PathId| #![trigger b.v_path_owes(q)] #![trigger a.v_path_owes(q)] b.v_path_owes(q) == a.v_path_owes(q) by {}
+    assert forall|q: PathId| #![trigger b.v_path_fits(q)] #![trigger a.v_path_fits(q)] b.v_path_fits(q) == a.v_path_fits(q) by {}
+    assert(b.v_stream_fits() == a.v_stream_fits());
+    assert(b.v_owed_clear() == a.v_owed_clear());
 }
 
 /// `keeps_later` composes: the clock, the timers `o` had later, the CRYPTO state, the phase and the backlog measure carry

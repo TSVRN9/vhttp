@@ -21,7 +21,7 @@ hold of the shipped types under the hypothesis `sized()` alone. `QuicServerG::ca
 | `m_c_timeout` | 0x84_0000 | 0x800 | six nodes of records marked lost, an ACK's list, two connection IDs |
 | `m_c_backlog` | 0x10_0000 | 0x4000 | one step: `B_PUMP` = 4,096 bytes delivered, one record's 16 frames, index nodes |
 
-`TURN_MEM` = 986,555,173 (941 MiB, under the 1 GiB of the plan); MEM_TOTAL + TURN_MEM = 2,402,796,325.
+`TURN_MEM` = 986,899,237 (941 MiB, under the 1 GiB of the plan); MEM_TOTAL + TURN_MEM = 2,403,140,389.
 
 ## Where it is proved
 

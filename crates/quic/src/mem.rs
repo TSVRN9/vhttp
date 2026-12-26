@@ -94,6 +94,16 @@ pub fn exact_copy(s: &[u8]) -> (r: Vec<u8>)
     r
 }
 
+/// `exact_copy`, whose bytes were reported (`byteq::room::copy_in`).
+pub fn exact_copy_in(s: &[u8], Tracked(rm): Tracked<byteq::budget::Room>) -> (r: Vec<u8>)
+    requires
+        s@.len() <= rm.bytes(),
+    ensures
+        r@ == s@,
+{
+    exact_copy(s)
+}
+
 } // verus!
 
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<CapVec<u8>>>() <= CHUNK_NODE_BYTES);

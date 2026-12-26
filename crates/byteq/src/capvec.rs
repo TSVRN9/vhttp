@@ -16,6 +16,14 @@ pub open spec fn slot_bytes<T: Elem>() -> nat {
     vstd::layout::size_of::<T::S>()
 }
 
+/// `slot_bytes`, asked of the compiler: a clause about a size holds because a caller looked, not because it was assumed.
+pub fn x_slot_bytes<T: Elem>() -> (r: usize)
+    ensures
+        r == slot_bytes::<T>(),
+{
+    core::mem::size_of::<T::S>()
+}
+
 /// How a `CapVec` holds a `T`: `get(s)` is the value slot `s` holds, `vacant(s)` says it owns no `T`.
 pub trait Elem: Sized {
     /// `new` and `with_slots_b` ask it to be `Clone`, not this trait: Verus takes `(u64, u64): Clone`, not `T::S: Clone` where it is one.

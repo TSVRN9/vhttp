@@ -40,7 +40,7 @@ pub open spec fn alike(l: Life, m: Life, a: Seq<Act>, b: Seq<Act>) -> bool {
 
 /// The place in `b` that the first `s` acts of `a` have.
 #[verifier::spinoff_prover]
-proof fn lemma_cut(a: Seq<Act>, b: Seq<Act>, s: int) -> (n: int)
+pub proof fn lemma_cut(a: Seq<Act>, b: Seq<Act>, s: int) -> (n: int)
     requires
         strip(a) == strip(b),
         0 <= s <= a.len(),
@@ -74,7 +74,7 @@ proof fn lemma_cut(a: Seq<Act>, b: Seq<Act>, s: int) -> (n: int)
 }
 
 /// Act `i` of `m`, in `l`: what came before both is alike.
-proof fn lemma_at(l: Life, m: Life, i: int) -> (n: int)
+pub proof fn lemma_at(l: Life, m: Life, i: int) -> (n: int)
     requires
         same_life(l, m),
         0 <= i < m.acts.len(),
@@ -88,7 +88,7 @@ proof fn lemma_at(l: Life, m: Life, i: int) -> (n: int)
     lemma_place(l.acts, m.acts, i)
 }
 
-proof fn lemma_turn(l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_turn(l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
     ensures
@@ -98,7 +98,7 @@ proof fn lemma_turn(l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
 
 /// The folds that read none of recovery's acts.
 #[verifier::spinoff_prover]
-proof fn lemma_folds(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_folds(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
     ensures
@@ -211,7 +211,7 @@ proof fn lemma_act_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     assert(act_broken(h, cfg, b, k, c));
 }
 
-proof fn lemma_act_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
+pub proof fn lemma_act_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
     requires
         alike(l, m, a, b),
         act_ends(h, cfg, a, n),
@@ -224,7 +224,7 @@ proof fn lemma_act_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
 }
 
 /// Act `i` of `a`, in `b`.
-proof fn lemma_act_in(a: Seq<Act>, b: Seq<Act>, i: int) -> (n: int)
+pub proof fn lemma_act_in(a: Seq<Act>, b: Seq<Act>, i: int) -> (n: int)
     requires
         strip(a) == strip(b),
         0 <= i < a.len(),
@@ -294,7 +294,7 @@ proof fn lemma_app_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act
     lemma_folds(h, cfg, l, m, a, b);
 }
 
-/// The codes that `close_known` leaves open need nothing: of the others `may_close` reads no act of recovery's.
+/// Three codes are in blind_codes.rs. For the others `may_close` reads no act of recovery's.
 #[verifier::spinoff_prover]
 proof fn lemma_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, app: bool, c: u64)
     requires
@@ -342,6 +342,7 @@ proof fn lemma_app_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 #[verifier::spinoff_prover]
 proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, app: bool, c: u64)
     requires
+        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
         alike(l, m, a, b),
         close_known(h, cfg, l, a, k, app, c),
     ensures
@@ -351,9 +352,10 @@ proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>,
     lemma_folds(h, cfg, l, m, a, b);
     if app {
         lemma_app_known(h, cfg, l, m, a, b, c);
-    } else if c == AEAD_LIMIT_REACHED || c == KEY_UPDATE_ERROR || c == CONNECTION_ID_LIMIT_ERROR {
     } else if broken(h, cfg, l, a, false, c) {
         lemma_broken(h, cfg, l, m, a, b, false, c);
+    } else if c == AEAD_LIMIT_REACHED || c == KEY_UPDATE_ERROR || c == CONNECTION_ID_LIMIT_ERROR {
+        crate::blind_codes::lemma_codes(h, cfg, l, m, a, b, k, c);
     } else if may_close(h, cfg, l, a, false, c) {
         lemma_may(h, cfg, l, m, a, b, false, c);
     } else if closed_by_them(h, a) && c == NO_ERROR {
@@ -371,7 +373,7 @@ proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>,
 #[verifier::spinoff_prover]
 proof fn lemma_rest_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
-        same_life(l, m),
+        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
         closes_known(h, cfg, l),
     ensures
         closes_known(h, cfg, m),
@@ -444,7 +446,7 @@ proof fn lemma_rest_errors(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 // Which keys were in use
 // =====================================================================================================================
 
-proof fn lemma_strip_gens(a: Seq<Act>, k: PacketKind)
+pub proof fn lemma_strip_gens(a: Seq<Act>, k: PacketKind)
     ensures
         gen_got(a) == gen_got(strip(a)),
         gen_sent(a) == gen_sent(strip(a)),
@@ -459,7 +461,7 @@ proof fn lemma_strip_gens(a: Seq<Act>, k: PacketKind)
     }
 }
 
-proof fn lemma_gen_acked(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, g: nat)
+pub proof fn lemma_gen_acked(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, g: nat)
     requires
         alike(l, m, a, b),
         gen_acked(h, a, g),
@@ -476,7 +478,7 @@ proof fn lemma_gen_acked(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 
 /// The packet that shows the client's key update shows it in both: `lemma_cut` has the place it was taken up at.
 #[verifier::spinoff_prover]
-proof fn lemma_authentic(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, seen: nat, g: nat)
+pub proof fn lemma_authentic(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, seen: nat, g: nat)
     requires
         alike(l, m, a, b),
         authentic(h, cfg, l, a, at, off, seen, g),
@@ -521,7 +523,7 @@ proof fn lemma_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b
     }
 }
 
-proof fn lemma_discarded(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind)
+pub proof fn lemma_discarded(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind)
     requires
         alike(l, m, a, b),
         discarded(h, cfg, l, a, k),
@@ -640,7 +642,7 @@ proof fn lemma_rest_goaways(h: Seq<Ev>, l: Life, m: Life)
 }
 
 /// An ID drawn for the one is drawn for the other.
-proof fn lemma_issued(h: Seq<Ev>, l: Life, m: Life, c: Seq<u8>)
+pub proof fn lemma_issued(h: Seq<Ev>, l: Life, m: Life, c: Seq<u8>)
     requires
         l.ids == m.ids,
         issued_id(h, l, c),
@@ -713,9 +715,16 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         reveal(same_lives);
     }
     assert forall|j: int| 0 <= j < ms.len() implies closes_known(h, cfg, #[trigger] ms[j]) && errors_end(h, cfg, ms[j]) && dgrams_sealed(
-        h, cfg, ms[j]) && tokens_ok(h, cfg, ms[j]) && ids_drawn_for(h, ms[j]) && goaways_ok(h, ms[j]) && acts_rested(h, ms[j]) by {
+        h, cfg, ms[j]) && tokens_ok(h, cfg, ms[j]) && ids_drawn_for(h, ms[j]) && goaways_ok(h, ms[j]) && acts_rested(
+        h, ms[j]) && crate::client_reset::acts_reset(h, ms[j]) && crate::spent::dgrams_unspent(h, cfg, ms[j]) && closes_first(h, cfg, ms[j]) && gone_known(h, cfg, ms[j]) by {
         let (l, m) = (ls[j], ms[j]);
         assert(closes_known(h, cfg, l) && tokens_ok(h, cfg, l) && goaways_ok(h, l) && acts_rested(h, l));
+        assert(crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && closes_first(h, cfg, l) && gone_known(h, cfg, l));
+        crate::blind_gone::lemma_rest_gone(h, cfg, l, m);
+        assert(life_timed(h, l) && life_timed(h, m));
+        crate::blind_first::lemma_rest_reset(h, cfg, l, m);
+        crate::blind_first::lemma_rest_unspent(h, cfg, l, m);
+        crate::blind_first::lemma_rest_first(h, cfg, l, m);
         lemma_rest_closes(h, cfg, l, m);
         lemma_rest_errors(h, cfg, l, m);
         assert(dgrams_wired(h, cfg, m));

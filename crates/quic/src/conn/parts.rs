@@ -174,6 +174,8 @@ pub(crate) open spec fn wf_pn(
     &&& !live_i ==> r.store(PacketKind::Initial).ents().len() == 0
     &&& !live_h ==> r.store(PacketKind::Handshake).ents().len() == 0
     &&& !tx_open ==> r.store(PacketKind::OneRtt).ents().len() == 0
+    // and only there are packets numbered: the 1-RTT numbers start with `tx_open`.
+    &&& !tx_open ==> r.store(PacketKind::OneRtt).next_pn_spec() == 0
     // QC-6a2 (QC6A2-R4): every path has its slot (`path_slot`) in the recovery and no other has (the slots are added
     // as the paths are, `ensure_path`), so `add_path` has room whenever `Paths::insert` does.
     &&& (forall|s: PathId| #[trigger] slots(path_ids).contains(s) <==> r.view().cc.contains_key(s))
@@ -235,6 +237,12 @@ pub(crate) open spec fn wf_hist(
     &&& crate::api_spec::cid_hist::cid_held(paths, hs_path, client_scid)
     &&& forall|c: Seq<u8>| crate::api_spec::cid_hist::cid_once(received, c) ==> #[trigger] crate::api_spec::cid_hist::cid_joined(paths, c)
     &&& !closed ==> super::hist::hist_open(paths, entries, received)
+}
+
+/// Each ID marked as sent with has a datagram in the log (cid_went.rs): only its reset token is looked for (RFC 9000 §10.3.1).
+#[verifier::opaque]
+pub(crate) open spec fn wf_went(entries: Seq<crate::cid::PeerEntry>, log: Seq<SpecOutDatagram>) -> bool {
+    forall|i: int| 0 <= i < entries.len() && (#[trigger] entries[i]).4 ==> crate::cid_went::gone_under(log, entries[i].1@)
 }
 
 /// Before the handshake completes the only path is the handshake's: the long-header packets, all under the client's

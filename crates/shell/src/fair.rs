@@ -36,7 +36,7 @@ use crate::wake::{timer_served, timers_armed, woke_ok};
 #[cfg(verus_keep_ghost)]
 use crate::wire::{reads_of, tallies, Came, Seen};
 #[cfg(verus_keep_ghost)]
-use crate::theorem::{cand, n_cands, pools_clash, sent_ok, starved, turn_events_ok, units_frame};
+use crate::theorem::{cand, n_cands, pools_clash, starved, turn_events_ok, units_frame};
 #[allow(unused_imports)]
 use crate::theorem::{Ev, SpecServer, SpecSlot, Unit};
 #[cfg(verus_keep_ghost)]
@@ -44,7 +44,7 @@ use crate::requests::{at_rest, rested};
 #[allow(unused_imports)]
 use crate::wire::Ask;
 #[cfg(verus_keep_ghost)]
-use crate::units::{slot_due, deadline_ok, tail_ok, timer_due, units_inv, UnitOut};
+use crate::units::{slot_due, deadline_ok, sent_polled, tail_ok, timer_due, units_inv, UnitOut};
 #[cfg(verus_keep_ghost)]
 use quic::h3s_event::AppEvent;
 #[allow(unused_imports)]
@@ -268,8 +268,8 @@ pub open spec fn timer_half(v2: SpecServer, vt: SpecServer) -> bool {
 /// had one due), then its transmit.
 pub open spec fn work_end(v3: SpecServer, v4: SpecServer, c: ConnId, now: u64, due: bool) -> bool {
     ||| v4 == v3
-    ||| sent_ok(v3, c, now, v4)
-    ||| due && exists|vm: SpecServer| #[trigger] units_frame(v3, vm, Some(c)) && vm.hist == v3.hist && sent_ok(vm, c, now, v4)
+    ||| sent_polled(v3, c, now, v4)
+    ||| due && exists|vm: SpecServer| #[trigger] units_frame(v3, vm, Some(c)) && vm.hist == v3.hist && sent_polled(vm, c, now, v4)
 }
 
 /// The work from `vt` to `v4`: the ring's head `c` pumped, then the shell's own calls on it (`vs`, its removal once droppable
@@ -415,7 +415,7 @@ pub proof fn lemma_work_tied(
         v4.hist.take(vm.hist.len() as int) == vm.hist,
         all_sent(v4.hist, vm.hist.len() as int, v4.hist.len() as int),
         match touched {
-            Some(c) => sent_ok(vm, c, now, v4),
+            Some(c) => sent_polled(vm, c, now, v4),
             None => v4 == vm,
         },
         left_kept(v3, v4) && none_new(v3, v4) && slots_sound(v4),

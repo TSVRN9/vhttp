@@ -303,21 +303,66 @@ fn run_taint(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
     }
 }
 
+/// How to call it, said of a malformed call.
+fn usage() -> (o: Outcome)
+    ensures o.code == 1, o.writes@.len() == 0,
+{
+    failed(b"usage: ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>... | e9=<manifest> <dump.json> <out-file> <dump.json>... | taint=<taint-file>,<manifest>,... <dump.json> <out-file> <dump.json>... | claim <repo root> <CT_OUT>")
+}
+
+/// A refusal that writes nothing claims nothing.
+proof fn lemma_refused(args: Seq<Seq<u8>>, fs: Seq<Seq<u8>>, o: Outcome)
+    requires o.code == 1, o.writes@.len() == 0,
+    ensures run_ok(args, fs, o),
+{}
+
+/// The `claim` call: what it writes is `run_claim_cmd`'s.
+fn run_claim(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
+    requires cmd_of(views(args@)) == Cmd::Claim, fs@.len() == reads_spec(views(args@)).len(),
+    ensures run_ok(views(args@), views(fs@), o),
+{
+    proof { assert(views(args@)[2] == args@[2]@); }
+    crate::claim::run_claim_cmd(&args[2], fs)
+}
+
+proof fn lemma_views_len(v: Seq<Vec<u8>>)
+    ensures views(v).len() == v.len(),
+{}
+
+/// How many files `args` asks for.
+fn wanted(args: &Vec<Vec<u8>>) -> (r: usize)
+    ensures r == reads_spec(views(args@)).len(),
+{
+    hide(reads_spec);
+    hide(views);
+    let want = reads(args);
+    proof { lemma_views_len(want@); }
+    want.len()
+}
+
 /// **ct-front's decisions**: `fs` holds the bytes of the files `reads(args)` names, in order.
 pub fn run(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
     ensures run_ok(views(args@), views(fs@), o),
 {
+    // which call it is, and what that call owes, are the callees' to say
+    hide(run_ok);
+    hide(reads_spec);
+    hide(cmd_of);
     let c = cmd(args);
     if matches!(c, Cmd::Usage) {
-        return failed(b"usage: ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>... | e9=<manifest> <dump.json> <out-file> <dump.json>... | taint=<taint-file>,<manifest>,... <dump.json> <out-file> <dump.json>... | claim <repo root> <CT_OUT>");
+        let o = usage();
+        proof { lemma_refused(views(args@), views(fs@), o); }
+        return o;
     }
-    let want = reads(args);
-    proof { assert(views(want@).len() == want@.len()); }
-    if fs.len() != want.len() { return failed(b"not every file was read"); }
+    if fs.len() != wanted(args) {
+        let o = failed(b"not every file was read");
+        proof { lemma_refused(views(args@), views(fs@), o); }
+        return o;
+    }
     match c {
         Cmd::E9 => run_e9(args, fs),
         Cmd::Taint => run_taint(args, fs),
-        Cmd::Claim => crate::claim::run_claim_cmd(&args[2], fs),
+        Cmd::Claim => run_claim(args, fs),
         _ => run_pipe(args, fs, c),
     }
 }

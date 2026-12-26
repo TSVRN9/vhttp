@@ -17,7 +17,7 @@ loader: byteq crypto tls vstd@0.0.0-2026-10-04-0306
 shell: byteq crypto h3 loader quic quictls tls vstd@0.0.0-2026-10-04-0306
 shell dev: h3 quic ring@0.17.14 rustls@0.23.45 tls
 os: libc@0.2.191 loader shell
-os dev: textgate
+os dev: textgate vstd@0.0.0-2026-10-04-0306
 textgate: vstd@0.0.0-2026-10-04-0306
 pin aead 0.6.1 registry+https://github.com/rust-lang/crates.io-index 1973cfbc1a2daf9cf550e74e1f088c28e7f7d8c1e1418fb6c9dc5184b7e84c99
 pin aes 0.9.3 registry+https://github.com/rust-lang/crates.io-index 35f0f96ce78e38c3dc6d8948aa8163d06385be74000f3c7a95bf1eef35d3ea32

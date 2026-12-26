@@ -40,6 +40,8 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 - `2026-12-23-left-path-unasked.md`: the path a client left was challenged only when it was validated already and a challenge was free, and the `ensures` repeated that guard; the duty is now stated without it at `ConnApi` (C6).
 - `2026-12-22-gate-past-persistent.md`: while lost packets waited to be declared, sends went by half the window even when persistent congestion was about to leave the minimum (C1).
 - `2026-12-22-budget-fill-beside-tick.md`: 26 budgeted fns ticked a fill beside the budget-less `CapVec::new` that did it, and the relative-cost run skipped trait-impl roots; every shipped budgeted fn is now a cost root, the coverage proved (C15).
+- `2026-12-25-close-from-a-spent-connection.md`: a close went out though the 1-RTT numbers, not yet written in, were used up; every datagram now comes from a connection of which each space in use can number a packet more (C12).
+- `2026-12-25-token-before-use.md`: a client's reset token counted before anything was sent to its connection ID; the mark is now tied to the send log, and the server's own lives have the `Reset` act that `reset_ok` is about (C6).
 - `catalog.md`: root causes of every bug found by review so far, the 22 classes with their catches and owners.
 - `2026-11-06-empty-crypto.md`: first RCA entry.
 - `2026-11-06-acceptance-parser.md`: RCA of the R4 parser's own bugs; the baseline history walk (closed, 9r2 R5).
@@ -158,3 +160,5 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-25-frames-taken-at-once.md`: the statement took a packet's ACK frames at once where RFC 9002 A.7 takes them one by one, and refused a lawful probe timeout (C6).
 - `2026-12-24-amp-count-refused.md`: the master theorem's amplification clause left out datagrams that the connection counts, so it refused a lawful server; it now counts all that are attributed to the connection (C12).
 - `2026-12-25-refused-clients.md`: the master theorem refused a server that counts a handshake that ended in an error as one in progress, and let through a run that began asked to stop (C6).
+- `2026-12-25-closing-from-an-old-clock.md`: HTTP/3's close inside the pump or after a reset candidate counted its closing period from the connection's last event, so it could be over as it began; every call now ensures a period that ends after the call's own time (C6).
+- `2026-12-25-validated-path-had-a-limit.md`: the amplification limit went on counting after the address was validated, so 2^64 bytes would have ended what may go there; now nothing is counted from the validation on (C6).
