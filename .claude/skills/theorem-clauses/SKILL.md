@@ -189,3 +189,11 @@ left-out turns count in it: use one over the whole run (`asides_few`).
   (`master::ours_first`), not whether it holds at the end.
 - **The converse of a clause over a log is an invariant of its own.** "Every ID marked as used was sent to" (`used_sent`) was carried; "every ID sent to is marked" (`cid_went::log_marked`) was not, and only that one says that a reset is not
   passed over. In quic it went into `q_tied`: every op already hands that on, so three frames gained a clause each and no exec fn changed. Check the `sat` witness of the send at once: it had to say under which ID its PING goes.
+
+## From cl-final
+- **An open premise is an implication in `ensures`, in one named predicate** (`assembly::unproved ==> master`), never a `requires`: unverified code calls the entry points. Show that the predicate can be met (`lemma_unproved_boot`), and
+  say in docs/master-theorem.md of which lawful runs it is false: there the implication says nothing.
+- **Derive before you assume.** `asleep_ok` at every wait looked like a premise beside `lives_asleep`; it follows from it, with what the run says of the clock's unit (`assembly::lemma_slept`).
+- **A theorem that joins large specs: one opaque name for each conjunct, one lemma that proves it, one that unfolds.** `lemma_accounts`, `lemma_life` and `lemma_received` ran out (150%) with five to eight `hide`s in one body; cut so, all but one
+  are under 7% (dev, seed 0).
+- **Do not start a carryover id with a word that a document's name starts with** (`master-`): carryovers.sh then reads every `docs/master-theorem.md` in a comment as an id.
