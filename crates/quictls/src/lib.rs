@@ -19,6 +19,9 @@ pub mod closing_why;
 pub mod compose;
 pub mod drawn;
 pub mod ended;
+/// Proof only: the connection follows its client (RFC 9000 §9.3).
+#[cfg(verus_keep_ghost)]
+pub mod followed;
 pub mod keys;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

@@ -2279,6 +2279,7 @@ impl Connection {
             final(self).lc == old(self).lc,
             final(self).issued_g == old(self).issued_g,
             final(self).paths.path(q).mtu_failed == old(self).paths.path(q).mtu_failed,
+            crate::api_spec::conn_paths::paths_stand(final(self).paths, old(self).paths),
             final(self).peer_used_kept(*old(self)),
             forall|r: PathId| r != q ==> #[trigger] final(self).paths.path(r) == old(self).paths.path(r),
             final(self).paths.path(q).state == if old(self).chal_used < 4 && old(self).paths.path(q).state is Unvalidated {
@@ -2346,6 +2347,9 @@ impl Connection {
             final(self).paths.active_spec() != old(self).paths.active_spec() ==> non_probing
                 && old(self).recv_1.largest_spec() == Some(pn) && final(self).paths.active_spec()
                 == path,
+            // RFC 9000 §9.3: it went where the newest non-probing packet came from, or could not.
+            non_probing && old(self).recv_1.largest_spec() == Some(pn) ==> final(self).paths.active_spec() == path
+                || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -2409,6 +2413,7 @@ impl Connection {
                     == final(self).paths.path(path).peer_used,
             final(self).peer_used_kept(*old(self)),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
+            final(self).paths.path(path).mtu_failed == old(self).paths.path(path).mtu_failed,
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -2515,6 +2520,7 @@ impl Connection {
             } else {
                 old(self).paths.active_spec()
             },
+            final(self).paths.active_spec() == path || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -2621,6 +2627,7 @@ impl Connection {
             old(self).paths.active_spec() != before,
         ensures
             final(self).asked(before),
+            crate::api_spec::conn_paths::paths_stand(final(self).paths, old(self).paths),
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -2640,6 +2647,7 @@ impl Connection {
             // RFC 9000 §8.2.1: validations started, each with fresh random data.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
     {
+        hide(crate::api_spec::conn_paths::paths_stand);
         let ghost s0 = *self;
         proof {
             assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
@@ -2666,6 +2674,7 @@ impl Connection {
             assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
             self.paths.lemma_wf();
             assert(crate::path::path_ok(self.paths.path(before)));
+            crate::api_spec::conn_paths::lemma_stand(s1.paths, self.paths, s0.paths);
             Connection::lemma_n9_trans(s0, s1, *self, rand@);
             Connection::lemma_calm_trans(s0, s1, *self);
             self.lemma_grew_trans(s1, s0);
@@ -2677,6 +2686,7 @@ impl Connection {
     #[verifier::spinoff_prover]
     proof fn lemma_calm_same(&self, now: u64, rand: Seq<u8>)
         ensures
+            crate::api_spec::conn_paths::paths_stand(self.paths, self.paths),
             Connection::rx_calm(*self, *self),
             Connection::n9_from(*self, *self, rand),
             self.amp_grew(*self),

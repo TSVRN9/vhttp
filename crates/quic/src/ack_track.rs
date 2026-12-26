@@ -311,6 +311,13 @@ impl RecvPns {
         }
     }
 
+    pub proof fn lemma_top(&self)
+        ensures
+            self.top() matches Some(t) ==> self.largest_spec() == Some(t.0),
+            self.top() is None ==> self.largest_spec() is None,
+    {
+    }
+
     pub open spec fn heard(&self) -> Heard {
         Heard { kind: self.kind_spec(), seen: self.seen(), top: self.top(), min: self.min_kept() }
     }
