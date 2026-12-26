@@ -2443,6 +2443,7 @@ spec fn wf_grants(entries: Seq<Entry>, ids: StreamIds, conn_send: SendCredit, tx
     // §19.9: the credit spent is the bytes sent on every stream, removed ones included.
     &&& ends.dom().finite()
     &&& conn_send.used_spec() == ends_sum(ends)
+    &&& forall|j: u64| #[trigger] ids.local_uni_created_spec(j) ==> ends.contains_key(j)
     &&& forall|k: int| 0 <= k < entries.len() ==> ((#[trigger] entries[k]).send matches Some(p) ==> ends.contains_key(entries[k].id)
         && ends[entries[k].id] == p.sent_end_spec())
     &&& forall|j: u64| #[trigger] ends.contains_key(j) ==> created(ids, j) && (j % 4 == 0 || j % 4 == 3) && ends[j]
@@ -2650,6 +2651,7 @@ proof fn lemma_grants_update(s0: Streams, s1: Streams, i: int, ne: Entry)
 /// A new entry `e` with its initial limit, of a stream no credit frame named.
 proof fn lemma_grants_insert(s0: Streams, s1: Streams, r: int, e: Entry)
     requires
+        forall|y: u64| #[trigger] s1.ids.local_uni_created_spec(y) ==> s0.ids.local_uni_created_spec(y) || y == e.id && e.send is Some,
         wf_grants(s0.entries@, s0.ids, s0.conn_send, s0.tx_bidi, s0.tx_uni, s0.grants@, s0.ends@),
         wf_told(s0.entries@, s0.ids, s0.conn_recv, s0.marks@),
         marks_up(s0.marks@, s1.marks@),
@@ -2707,6 +2709,7 @@ proof fn lemma_grants_insert(s0: Streams, s1: Streams, r: int, e: Entry)
 /// Neither the limits nor the entries moved.
 proof fn lemma_grants_same(s0: Streams, s1: Streams)
     requires
+        forall|y: u64| #[trigger] s1.ids.local_uni_created_spec(y) ==> s0.ids.local_uni_created_spec(y),
         wf_grants(s0.entries@, s0.ids, s0.conn_send, s0.tx_bidi, s0.tx_uni, s0.grants@, s0.ends@),
         wf_told(s0.entries@, s0.ids, s0.conn_recv, s0.marks@),
         marks_up(s0.marks@, s1.marks@),
@@ -2731,6 +2734,7 @@ proof fn lemma_grants_same(s0: Streams, s1: Streams)
 /// Entry `i` removed.
 proof fn lemma_grants_remove(s0: Streams, s1: Streams, i: int)
     requires
+        forall|y: u64| #[trigger] s1.ids.local_uni_created_spec(y) ==> s0.ids.local_uni_created_spec(y),
         wf_grants(s0.entries@, s0.ids, s0.conn_send, s0.tx_bidi, s0.tx_uni, s0.grants@, s0.ends@),
         wf_told(s0.entries@, s0.ids, s0.conn_recv, s0.marks@),
         marks_up(s0.marks@, s1.marks@),
@@ -2766,6 +2770,7 @@ proof fn lemma_grants_remove(s0: Streams, s1: Streams, i: int)
 /// Credit frame `f` for the connection, for our stream count, or for a stream with no entry left: the entries stay.
 proof fn lemma_grants_push(s0: Streams, s1: Streams, f: SpecFrame)
     requires
+        forall|y: u64| #[trigger] s1.ids.local_uni_created_spec(y) ==> s0.ids.local_uni_created_spec(y),
         wf_grants(s0.entries@, s0.ids, s0.conn_send, s0.tx_bidi, s0.tx_uni, s0.grants@, s0.ends@),
         wf_told(s0.entries@, s0.ids, s0.conn_recv, s0.marks@),
         marks_up(s0.marks@, s1.marks@),

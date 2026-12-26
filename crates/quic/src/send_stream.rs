@@ -1368,6 +1368,58 @@ impl SendStream {
         self.slot_free() && self.acked@.len() == 0 && self.acked_base == self.sent_end
     }
 
+    /// A part that holds some of `MAX_SEND_BUFFER` was reset, or has bytes the client has yet to acknowledge: in flight, or not sent.
+    pub proof fn lemma_held_why(&self)
+        requires
+            self.wf(),
+            self.held_spec() > 0 || self.td_window() > 0,
+            !self.data_owed_spec(),
+            self.reset_spec() is None,
+        ensures
+            self.sent_end_spec() < self.all_written().len() || exists|p: (u64, u64)| #[trigger] self.flight_spec().contains(p) && p.0 < p.1,
+    {
+        self.lemma_td();
+        if forall|p: (u64, u64)| #[trigger] self.flight_spec().contains(p) ==> p.0 >= p.1 {
+            self.lemma_idle_parts();
+            assert(self.buf@.len() == self.written - self.acked_base);
+        }
+    }
+
+    /// A part reserves at most its whole queue's: what it holds, or what it held when it was reset; nothing if neither.
+    pub proof fn lemma_reserve(&self)
+        requires
+            self.wf(),
+        ensures
+            self.held_spec() + res_of(self.td_window()) <= res_of(self.cap_spec()),
+            self.held_spec() + res_of(self.td_window()) > 0 ==> self.held_spec() > 0 || self.td_window() > 0,
+            self.td_window() > 0 ==> self.reset_spec() is Some,
+            self.reset_spec() is Some ==> self.held_spec() == 0,
+            self.held_spec() > 0 ==> self.all_written().len() > 0,
+            self.reset_spec() is None && self.idle() && self.sent_end_spec() == self.all_written().len() ==> self.held_spec() == 0,
+    {
+        self.lemma_td();
+        self.lemma_wf();
+        lemma_res_mono(self.td_window(), self.cap_spec());
+        if self.td_window() > 0 {
+            assert(is_reset(self.state));
+            assert(self.buf@.len() == 0);
+        }
+    }
+
+    /// An idle one has room when a whole queue's reservation is left.
+    pub proof fn lemma_room_why(&self, b: nat)
+        requires
+            self.wf(),
+            self.idle(),
+            self.reset_spec() is None,
+            self.sent_end_spec() == self.all_written().len(),
+            self.cap_spec() == STREAM_SEND_CAP,
+            b >= res_of(STREAM_SEND_CAP as nat),
+        ensures
+            self.room_spec(b) > 0,
+    {
+    }
+
     /// With nothing in flight and nothing lost, all that was sent is acknowledged and no place is taken.
     pub proof fn lemma_idle_parts(&self)
         requires
@@ -1375,7 +1427,7 @@ impl SendStream {
             self.reset_spec() is None,
             forall|p: (u64, u64)| #[trigger] self.flight_spec().contains(p) ==> p.0 >= p.1,
         ensures
-            self.data_owed_spec() || self.idle(),
+            self.data_owed_spec() || self.idle() && self.slot_free(),
     {
         let (a, l, f, sp) = (self.acked@, self.lost@, self.flight@, self.open_slots());
         let (ab, se) = (self.acked_base, self.sent_end);
@@ -1407,6 +1459,8 @@ impl SendStream {
         &&& self.cap <= byteq::queue::MAX_QUEUE
         &&& self.buf.cap() == 0 || self.buf.cap() == self.cap
         &&& self.peak == self.buf.cap()
+        // A drained queue holds no buffer.
+        &&& self.buf@.len() == 0 ==> self.peak == 0
         &&& self.credit.wf()
         &&& self.credit.used_spec() == self.sent_end
         &&& self.sent_end <= self.credit.max_spec()

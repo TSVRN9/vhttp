@@ -123,6 +123,15 @@ impl Streams {
         }
     }
 
+    pub(super) proof fn lemma_room_is(&self, id: u64)
+        ensures
+            self.send_room_spec(id) == match self.tx_part(id) {
+                Some(p) => p.room_spec((MAX_SEND_BUFFER - self.tx_held() + p.held_spec()) as nat) as int,
+                None => res_room((MAX_SEND_BUFFER - self.tx_held()) as nat, 0) as int,
+            },
+    {
+    }
+
     pub fn send_room(&self, id: u64) -> (r: u64)
         requires
             self.wf(),
