@@ -1440,6 +1440,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_pump_kept_ensures(v0.conn, v0.conn);
             lemma_pump_on(v0.conn, v0.conn);
             reveal(h3s_step_send_body);
+            self.lemma_wf();
+            crate::h3s_once::lemma_once_same(v0, v0);
         }
         tick(Tracked(b), 1);
         let ev: CapVec<AppEvent> = CapVec::new(0);
@@ -1467,6 +1469,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_pump_kept_ensures(self.conn.view(), v0.conn);
             lemma_table_stood(v0.conn, self.conn.view());
             lemma_pump_on(self.conn.view(), v0.conn);
+            self.lemma_wf();
+            crate::h3s_once::lemma_once_held(v0, self.view());
         }
         match r {
             Ok(()) => {

@@ -472,6 +472,7 @@ proof fn lemma_front_took(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicSe
 {
     reveal(drain_post);
     reveal(step_post);
+    quic::h3s_once::lemma_once_same(v0.h3s, v1.h3s);
 }
 
 /// `pump_crypto`'s outcome from `v1`.

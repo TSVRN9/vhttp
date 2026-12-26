@@ -7,16 +7,18 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::api_spec::conn_rx::conn_rx;
+use crate::api_spec::conn_rx::{conn_dropped, conn_rx};
+use crate::conn::{conn_peer_inv, v_peer_room};
 use crate::api_spec::conn_view::SpecConn;
 use crate::api_spec::h3s_closes::*;
 use crate::api_spec::h3s_ensures::*;
 use crate::api_spec::h3s_view::SpecH3Server;
+use crate::h3_server_api::{h3s_held_at, h3s_shut_ok};
 use crate::h3s_ans::{heard_after, lemma_talked_refl};
 use crate::h3s_pend::*;
 use crate::h3s_rxall::*;
 use crate::recv_stream::{data_of, ends_stream, event_views, recv_event_ok, recv_events_ok, recv_inv, SpecStreamEvent};
-use crate::streams::{rx_event_id, rx_of};
+use crate::streams::{local_streams_max, rx_event_id, rx_of, MAX_LOCAL_STREAMS};
 use h3::api_spec::h3_glue::{h3_head_ok, h3_head_one};
 use h3::api_spec::h3_silent::h3_unasked;
 use h3::api_spec::h3_step::*;
@@ -116,7 +118,7 @@ proof fn lemma_once_calls(hs: Seq<SpecH3>, evs: Seq<SpecStreamEvent>, os: Seq<Se
         let (p, q) = (rx_of(evs.take(k - 1), y), rx_of(evs.take(k), y));
         assert(evs.take(k).drop_last() =~= evs.take(k - 1));
         assert(evs.take(k).last() == e);
-        crate::streams::lemma_rx_of_add(evs.take(k), evs.skip(k), y);
+        crate::h3s_g1::lemma_rx_of_add(evs.take(k), evs.skip(k), y);
         assert(evs.take(k) + evs.skip(k) =~= evs);
         let (f0, f1) = (ev.take(b + p.len()), ev.take(b + q.len()));
         assert(h3_call(hs[k - 1], hs[k - 1 + 1], evs[k - 1], os[k - 1]));
@@ -235,18 +237,41 @@ pub proof fn lemma_heard_stays(o: SpecH3Server, n: SpecH3Server, y: u64)
     assert(a + b.skip(a.len() as int) =~= b);
 }
 
-/// Nothing heard, and no stream made answerable.
+/// Nothing heard, and no request made answerable.
 pub proof fn lemma_once_same(o: SpecH3Server, n: SpecH3Server)
     requires
         n.heard == o.heard,
-        forall|y: u64| #[trigger] n.h3.v_req_answerable(y) ==> o.h3.v_req_answerable(y),
+        n.conn.v_phase_spec() is Open ==> forall|y: u64| #[trigger] n.h3.v_req_answerable(y) ==> o.h3.v_req_answerable(y),
     ensures
         h3s_once(o, n),
 {
     reveal(h3s_once);
-    assert forall|y: u64| y % 4 == 0 && h3s_gone(o, y) implies #[trigger] h3s_gone(n, y) by {
-        assert(n.v_heard(y) == o.v_heard(y));
+    if n.conn.v_phase_spec() is Open {
+        assert forall|y: u64| y % 4 == 0 && h3s_gone(o, y) implies #[trigger] h3s_gone(n, y) by {
+            assert(n.v_heard(y) == o.v_heard(y));
+        }
     }
+}
+
+/// Nothing heard, and the requests held stay.
+pub proof fn lemma_once_held(o: SpecH3Server, n: SpecH3Server)
+    requires
+        n.heard == o.heard,
+        n.held == o.held,
+        n.h3.v_closed() == o.h3.v_closed(),
+        h3s_held_at(o.h3, o.held, None),
+        h3s_held_at(n.h3, n.held, None),
+        h3s_shut_ok(n),
+    ensures
+        h3s_once(o, n),
+{
+    reveal(h3s_held_at);
+    if n.conn.v_phase_spec() is Open {
+        assert forall|y: u64| #[trigger] n.h3.v_req_answerable(y) implies o.h3.v_req_answerable(y) by {
+            assert(o.held.contains_key(y));
+        }
+    }
+    lemma_once_same(o, n);
 }
 
 pub proof fn lemma_once_trans(a: SpecH3Server, b: SpecH3Server, c: SpecH3Server)
@@ -263,6 +288,106 @@ pub proof fn lemma_once_trans(a: SpecH3Server, b: SpecH3Server, c: SpecH3Server)
             assert(h3s_gone(b, y));
         }
     }
+}
+
+// =====================================================================================================================
+// The requests that may be answered before one held
+// =====================================================================================================================
+
+/// The connection of an open h3 still holds the streams of the requests held for the application.
+#[verifier::opaque]
+pub open spec fn h3s_roomed(v: SpecH3Server) -> bool {
+    !v.h3.v_closed() ==> (v.conn.streams.streams matches Some(s) ==> forall|x: u64| #[trigger] v.held.contains_key(x)
+        ==> s.peer_room(true).contains(x))
+}
+
+pub proof fn lemma_roomed_none(v: SpecH3Server)
+    requires
+        forall|x: u64| !#[trigger] v.held.contains_key(x),
+    ensures
+        h3s_roomed(v),
+{
+    reveal(h3s_roomed);
+}
+
+/// The request streams that may still be answered before request `id`, held: of a smaller ID, open or still to be opened, and
+/// their request not gone.
+pub open spec fn h3s_ahead(v: SpecH3Server, id: u64) -> Set<u64> {
+    v_peer_room(v.conn, true).filter(|y: u64| y < id && !h3s_gone(v, y))
+}
+
+/// They are never more than the request streams a client may have open at once (RFC 9000 §4.6).
+pub proof fn lemma_ahead_max(v: SpecH3Server, id: u64)
+    requires
+        conn_peer_inv(v.conn),
+    ensures
+        h3s_ahead(v, id).finite(),
+        h3s_ahead(v, id).len() <= MAX_LOCAL_STREAMS,
+{
+    crate::conn::lemma_v_peer_open_le_limit(v.conn);
+    let room = v_peer_room(v.conn, true);
+    assert(room.len() <= local_streams_max(true));
+    assert(h3s_ahead(v, id).subset_of(room));
+    vstd::set_lib::lemma_len_subset(h3s_ahead(v, id), room);
+}
+
+/// Over calls that keep `id` held they only become fewer, and `y`, once answered, is none of them.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ahead_fell(o: SpecH3Server, n: SpecH3Server, id: u64, y: u64)
+    requires
+        conn_peer_inv(o.conn),
+        conn_peer_inv(n.conn),
+        h3s_roomed(o),
+        !o.h3.v_closed(),
+        o.held.contains_key(id),
+        n.conn.v_phase_spec() is Open,
+        n.conn.streams.streams is Some && o.conn.streams.streams is Some,
+        h3s_once(o, n),
+        forall|x: u64| #[trigger] conn_dropped(o.conn, x) ==> conn_dropped(n.conn, x),
+    ensures
+        h3s_ahead(n, id).len() <= h3s_ahead(o, id).len(),
+        h3s_ahead(o, id).contains(y) && h3s_gone(n, y) ==> h3s_ahead(n, id).len() < h3s_ahead(o, id).len(),
+{
+    reveal(h3s_roomed);
+    reveal(h3s_once);
+    let (a, b) = (o.conn.streams.streams->0, n.conn.streams.streams->0);
+    a.lemma_peer_room();
+    b.lemma_peer_room();
+    lemma_ahead_max(o, id);
+    lemma_ahead_max(n, id);
+    let (p, q) = (h3s_ahead(o, id), h3s_ahead(n, id));
+    assert(a.peer_room(true).contains(id));
+    assert forall|x: u64| #[trigger] q.contains(x) implies p.contains(x) by {
+        assert(b.peer_room(true).contains(x));
+        assert(!conn_dropped(n.conn, x));
+        assert(!conn_dropped(o.conn, x));
+        assert(a.peer_room(true).contains(x));
+        if h3s_gone(o, x) {
+            assert(h3s_gone(n, x));
+        }
+    }
+    vstd::set_lib::lemma_len_subset(q, p);
+    if p.contains(y) && h3s_gone(n, y) {
+        assert(!q.contains(y));
+        assert(q.subset_of(p.remove(y)));
+        vstd::set_lib::lemma_len_subset(q, p.remove(y));
+    }
+}
+
+/// A request held before `id` is one of them.
+pub proof fn lemma_ahead_held(v: SpecH3Server, id: u64, y: u64)
+    requires
+        h3s_roomed(v),
+        h3s_held_at(v.h3, v.held, None),
+        !v.h3.v_closed(),
+        v.conn.streams.streams is Some,
+        v.held.contains_key(y),
+        y < id,
+    ensures
+        h3s_ahead(v, id).contains(y),
+{
+    reveal(h3s_roomed);
+    reveal(h3s_held_at);
 }
 
 } // verus!

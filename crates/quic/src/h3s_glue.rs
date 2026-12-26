@@ -268,7 +268,31 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         crate::h3s_rxall::lemma_rx_view(self.view(), self.es@);
         crate::h3s_ans::lemma_ans_heard(self.view(), self.es@);
         crate::h3s_quits::lemma_quits_view(self.view(), self.es@);
+        self.lemma_roomed();
         crate::h3s_ans::lemma_ans_asked(self.view(), self.es@);
+    }
+
+    proof fn lemma_roomed(&self)
+        requires
+            self.wf(),
+        ensures
+            crate::h3s_once::h3s_roomed(self.view()),
+    {
+        reveal(crate::h3s_once::h3s_roomed);
+        reveal(h3s_held_at);
+        self.conn.lemma_wf();
+        self.h3.lemma_wf();
+        let v = self.view();
+        if !v.h3.v_closed() {
+            if let Some(s) = v.conn.streams.streams {
+                assert(self.es@ == Some(s));
+                lemma_g1_room(s, v.h3);
+                assert forall|x: u64| #[trigger] v.held.contains_key(x) implies s.peer_room(true).contains(x) by {
+                    assert(v.h3.v_req_answerable(x));
+                    assert(v.h3.v_req_known(x));
+                }
+            }
+        }
     }
 
     pub proof fn lemma_mem_early(&self)

@@ -291,6 +291,8 @@ pub open spec fn h3s_step_send_body(
     // Every request waiting for the application still waits, and the other streams stay as they were.
     &&& new.held == old.held
     &&& h3s_app_call(old.h3, new.h3, id)
+    // No request comes back to the application.
+    &&& h3s_once(old, new)
     // The histories go on, and nothing is sent (api_spec/conn_on.rs).
     &&& crate::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
     // RFC 9002: loss recovery takes no step.
