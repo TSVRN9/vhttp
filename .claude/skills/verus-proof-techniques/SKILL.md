@@ -315,6 +315,14 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 85. **After a merge, "resource limit" on a tiny lemma: a side's clause got stronger (move 39 again).** `used::lemma_no_read_due` ran out because one branch excused "reset" and the other only "reset and cut off". The code did the stronger thing
     already; the exemption had to be sharpened at the bottom (`part_took`) and in each statement above it.
 
+## From cl-recvfix
+- **Several exec calls in a row whose ensures only chain: a fn with the chained contract (move 33).** `quic::Connection::on_cid_frame` was 8.07M in the whole crate after a merge. A lemma for its closing verdict made it dearer (72% to 84%); its two path calls and
+  their transitivity lemma in `settle_stale` left 53% on five seeds (dev). Find the place first (move 29): the cost rose after the second call, not at the verdict.
+- **A walk that must go on past an error: one total step fn.** `quic::protect::walk_step(b, r)` gives for Ok and for Err a packet or none, a length and an error or none. Every walk over the datagram then has one recursion, and the inductions kept their shape
+  (`open_from`, `walk_whole`, `got_run`), where a branch for the error arm had asked for a second case in each.
+- **A lemma over offsets of a walk: one lemma for each side.** `quictls::qs_where::lemma_in_front` 150% with `opened_at` and `placed` revealed; in `lemma_offs_before` and `lemma_short_behind` not among the dear ones (dev, seed 0).
+- **A name through a glob: grep `fn NAME` in all crates before you name a spec.** `walked`, `packet_len`, `turn_end` each cost a run (E0659).
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.

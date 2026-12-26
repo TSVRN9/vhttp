@@ -66,7 +66,8 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
   name a spec fn of master/.
 - The gates run by hand in five minutes (the `gate` lines of scripts/prepush.sh): run them before the seeds. carryovers.sh, requirements.sh need the whole history: `git fetch --unshallow`.
 - Two clones never share a `target`: cargo took one's library for the other's tests.
-- While `quick.sh` reads the tree, edit nothing in it. A second worktree (`git worktree add --detach`) for the long runs lets you go on in the first; 15 GB carry one whole-crate run and one dev.sh beside it, not three.
+- While `quick.sh` reads the tree, edit nothing in it. A second worktree (`git worktree add --detach`) for the long runs lets you go on in the first; 15 GB carry one whole-crate run and one dev.sh beside it, not three. Two whole-crate runs side by side were killed for memory, and their Z3 results had to be replayed one by one.
+- Run textgate, check-quotes and duvet at the merge commit itself: a merge resolved green in Verus had lost three module pins and moved a quote under the wrong section.
 - A signature that one side changed and the other side calls merges clean and does not compile (`stash_ix` in shell's idled.rs). `quick.sh CRATE` says so within its first minutes: start it straight after the merge.
 - Run the cheap gates (textgate, proof-callers, rfc-quantity, connview) every day, not at the end: this branch carried four red ones for days, each from a small edit. A clause of `conn_step` or a bridge file goes in through
   tools/sc_conn_view.py, never by hand in the generated file. A spec fn that an `allowed_*` reads needs a name no other spec fn has, or rfc-quantity refuses the reading.
