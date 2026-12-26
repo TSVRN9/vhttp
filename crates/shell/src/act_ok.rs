@@ -228,12 +228,6 @@ pub open spec fn verdict_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> b
     }
 }
 
-/// `Refused`: what is not proved.
-#[verifier::opaque]
-pub open spec fn refused_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    !ending(h, cfg, l, a)
-}
-
 /// `Gone`: what is not proved.
 #[verifier::opaque]
 pub open spec fn gone_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
@@ -244,8 +238,7 @@ pub open spec fn gone_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     &&& order_left(h, cfg, l, n)
     &&& match l.acts[n] {
-        Act::Tick { .. } | Act::Opened { .. } | Act::Tls { .. } | Act::Read { .. } | Act::Reply { .. } | Act::Reset { .. } => true,
-        Act::Refused { .. } => refused_left(h, cfg, l, l.acts.take(n)),
+        Act::Tick { .. } | Act::Opened { .. } | Act::Refused { .. } | Act::Tls { .. } | Act::Read { .. } | Act::Reply { .. } | Act::Reset { .. } => true,
         // mm-rec-paths: all of it, of a client that does not stay at one address
         Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => verdict_left(h, cfg, l, n) || act_fine(
             h,
@@ -279,7 +272,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& rulings_kept(h, cfg, l) && (stays(h, l) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l)) && windows_fit(h, cfg, l)
     &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
     &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && closes_ok_all(h, cfg, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
-    &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, l)
+    &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, l) && crate::refused_when::refused_up(h, cfg, l)
 }
 
 // =====================================================================================================================
@@ -1052,12 +1045,12 @@ proof fn lemma_is_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
 proof fn lemma_is_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: quic::datagram::SpecPlain, code: u64)
     requires
         a.len() > 0 && !(a.last() is Gone),
-        refused_left(h, cfg, l, a),
+        still_up(h, cfg, l, a, Act::Refused { at, off, gen, seen, p, code }),
         taken_fine(h, cfg, l, a, Act::Refused { at, off, gen, seen, p, code }),
     ensures
         act_ok(h, cfg, l, a, Act::Refused { at, off, gen, seen, p, code }),
 {
-    reveal(refused_left);
+    hide(still_up);
     reveal(taken_fine);
 }
 
@@ -1069,15 +1062,15 @@ proof fn lemma_join_first(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         crate::born_on::begun_asked(h, l),
         begins(h, l, l.acts[0]),
         l.acts[0] is Opened ==> may_go_on(h, cfg, l, l.acts.take(0)),
-        l.acts[0] is Refused ==> refused_left(h, cfg, l, l.acts.take(0)),
+        l.acts[0] is Refused ==> still_up(h, cfg, l, l.acts.take(0), l.acts[0]),
         taken_fine(h, cfg, l, l.acts.take(0), l.acts[0]),
     ensures
         act_fine(h, cfg, l, 0),
 {
+    hide(still_up);
     reveal(act_fine);
     reveal(may_go_on);
     reveal(taken_fine);
-    reveal(refused_left);
     reveal(crate::born_on::begun_asked);
 }
 
@@ -1529,6 +1522,10 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
                 reveal(life_had);
                 lemma_taken_arm(h, cfg, l, n);
             }
+            assert(l.acts[n] is Refused ==> still_up(h, cfg, l, l.acts.take(n), l.acts[n])) by {
+                reveal(life_had);
+                reveal(crate::refused_when::refused_up);
+            }
             reveal(act_fine);
             match l.acts[n] {
                 Act::Opened { at, off, gen, seen, p } => lemma_is_opened(h, cfg, l, l.acts.take(n), at, off, gen, seen, p),
@@ -1599,6 +1596,10 @@ pub proof fn lemma_act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         assert(all_came(h, cfg, l) && crate::born_on::begun_asked(h, l) && taken_fine(h, cfg, l, l.acts.take(0), l.acts[0])) by {
             reveal(life_had);
             lemma_taken_arm(h, cfg, l, 0);
+        }
+        assert(l.acts[0] is Refused ==> still_up(h, cfg, l, l.acts.take(0), l.acts[0])) by {
+            reveal(life_had);
+            reveal(crate::refused_when::refused_up);
         }
         lemma_begins_arm(h, cfg, l);
         lemma_first_settled(h, cfg, l);
@@ -1752,6 +1753,8 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     lemma_credits_opened(h, cfg, y.run, y.units, y.ls, j);
     lemma_opened_whole(h, cfg, l, m);
     lemma_closes_ok_all(h, cfg, y.run, y.units, y.ls, j, m);
+    crate::refused_when::lemma_refused_up(h, cfg, y.run, y.units, y.ls, j);
+    crate::refused_when::lemma_up_whole(h, cfg, l, m);
     crate::one_id::lemma_list_whole(h, cfg, l, m);
     reveal(life_had);
 }

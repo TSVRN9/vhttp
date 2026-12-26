@@ -682,6 +682,7 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         keys_from(v, ks),
         walk_ok(d, ks, v.kp, largest3(v.h3s.conn), ps, e),
         v.log.len() > 0,
+        none_refused(g),
         acts_ok(v.tls.cfg, v.tls.tp, g),
         gots_of(v.log, g, d),
         rx_ext(v.log, g, d),
@@ -1184,6 +1185,9 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
             assert(e is Some && c1.v_refused_new(c0, ps, took, e->Some_0.1) && e->Some_0.0 == code);
             assert(quic::conn::first_fits(c0, len, e->Some_0.1)) by {
                 reveal(quic::conn::conn_marked);
+            }
+            assert(none_refused(g)) by {
+                reveal(taken_same);
             }
             let b = lemma_rx_refused(v, ks, d, ps, e, c1, took, g, code);
             assert(b[g.len() as int] == b.last());

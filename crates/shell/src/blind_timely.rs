@@ -66,7 +66,7 @@ proof fn lemma_behind(a: Seq<Act>, b: Seq<Act>, n: int, k: int, i: int) -> (p: i
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_once_same(a: Seq<Act>, b: Seq<Act>, n: int, k: int)
+pub proof fn lemma_once_same(a: Seq<Act>, b: Seq<Act>, n: int, k: int)
     requires
         strip(a) == strip(b),
         0 <= n <= a.len(),
@@ -126,7 +126,7 @@ pub proof fn lemma_strip_shut(h: Seq<Ev>, a: Seq<Act>)
     }
 }
 
-proof fn lemma_them_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_them_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
         closed_by_them(h, a),

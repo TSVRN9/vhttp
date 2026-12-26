@@ -19,11 +19,12 @@
 | home_retires.rs (quic api_spec/ld_rets.rs) | a RETIRE_CONNECTION_ID is held back only while twice our limit of others are in packets neither acknowledged nor lost (RFC 9000 §5.1.2, `retires_out`): quic keeps that each one it counts as not acknowledged is in a packet in flight, or in one whose report waits (`rets_flying`) |
 | `credit_open.rs` (quic rfc_close.rs `credit_asked`) | a MAX_STREAM_DATA goes only for a stream that a frame of the client is on (RFC 9000 §3.2): quic owes a stream more credit only once bytes of it were read |
 | `close_said.rs` | `close_ok` of every CONNECTION_CLOSE: its reason is one an RFC gives (`closes_known`), nothing was passed over for it (`timely::all_prompt`: every datagram goes out at once with what the life took in since a moment with nothing to end it), and it is the one given before. An APPLICATION_ERROR stands for one code of HTTP/3's, the one of every close before it (`codes_said`): the connection records one code (RFC 9000 §10.2.1, §10.2.3) |
+| `refused_when.rs` | a packet is refused only while the connection is up, and one a life (`master::still_up`) |
 | placed.rs, stand.rs, when_came.rs | where a datagram's acts stand in the life, and the time of the clock before them |
 | probe_owed.rs, probe_at.rs | a packet given up made room for a probe still owed: over one unit, and at every view |
 | home_lasting.rs | persistent congestion is counted once for two packets, from quic's `ld_anew::theorem_batch_unbroken` |
 | home_fits.rs, fits_run.rs, stay_sent.rs | of a client that stays at one address: every datagram goes on the current path and fits its window or is a probe |
 
-Two clauses that refused a lawful server, corrected: docs/rca/2026-12-26-first-close-refused.md, docs/rca/2026-12-26-equal-draws-refused.md. Two bugs found and fixed: docs/rca/2026-12-25-probe-behind-another.md, docs/rca/2026-12-25-burst-for-nothing-lost.md.
+Three clauses that refused a lawful server, corrected: docs/rca/2026-12-26-second-packet-refused.md, docs/rca/2026-12-26-first-close-refused.md, docs/rca/2026-12-26-equal-draws-refused.md. Two bugs found and fixed: docs/rca/2026-12-25-probe-behind-another.md, docs/rca/2026-12-25-burst-for-nothing-lost.md.
 
 Rows: mm-burst-pump, mm-persist-all, mm-rec-acts, mm-rec-paths, mm-path-act (closed: mm-dropped-act, mm-credit-opened), mm-id-twice, mm-id-chain, cl-spent-ack.

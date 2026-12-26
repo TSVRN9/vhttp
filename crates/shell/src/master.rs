@@ -164,7 +164,7 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         Act::Tick { at } => 0 <= at < h.len() && h[at] is Clock,
         Act::Opened { at, off, gen, seen, p } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && opened_ok(h, cfg, l, a, at, off, gen, seen, p),
         // one is enough: it ends the connection
-        Act::Refused { at, off, gen, seen, p, code } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && !ending(h, cfg, l, a)
+        Act::Refused { at, off, gen, seen, p, code } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && still_up(h, cfg, l, a, x)
             && refused_ok(h, cfg, l, a, at, off, gen, seen, p, code),
         Act::Tls { level, data, rand } => tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
         Act::Read { id, n, fin } => id % 2 == 0 && read_ok(h, a, id, n, fin),

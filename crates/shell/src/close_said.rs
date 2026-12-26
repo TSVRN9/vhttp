@@ -124,7 +124,7 @@ proof fn lemma_last_take(fs: Seq<Fr>, n: int)
 
 /// The datagram that closed first.
 #[verifier::spinoff_prover]
-proof fn lemma_first_shut(h: Seq<Ev>, a: Seq<Act>) -> (r: (int, int, int))
+pub proof fn lemma_first_shut(h: Seq<Ev>, a: Seq<Act>) -> (r: (int, int, int))
     requires
         closed_by_us(h, a) is Some,
     ensures

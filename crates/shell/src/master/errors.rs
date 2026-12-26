@@ -880,6 +880,16 @@ pub open spec fn closed_promptly(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     exists|n: int| 0 <= n <= a.len() && !must_close(h, cfg, l, #[trigger] a.take(n)) && at_once(a, n)
 }
 
+/// Nothing had ended the connection when the server took up the datagram of `x`, a packet it refuses after `a`: neither side had closed it,
+/// and nothing received by then had to. (Whether what came in that datagram's earlier packets breaks a rule of HTTP/3's, a server sees when
+/// it has read them: no RFC has it stop between two packets.) Nor has it closed since, or refused a packet: one is enough, for it ends the
+/// connection.
+pub open spec fn still_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
+    &&& closed_by_us(h, a) is None
+    &&& forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Refused)
+    &&& exists|n: int| 0 <= n <= a.len() && !must_close(h, cfg, l, #[trigger] a.take(n)) && !closed_by_them(h, a.take(n)) && at_once(a.push(x), n)
+}
+
 /// A violation is not passed over for a milder code: the code `y` is that of a violation, or the connection closed as soon as there was one.
 /// Of what one datagram brings, no RFC says which error a server finds first, and it need not read on behind the one that it closes for:
 /// the violation may lie there. Once it sent a close, that is the one to repeat (RFC 9000 §10.2.1).

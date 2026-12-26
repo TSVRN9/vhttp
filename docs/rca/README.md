@@ -172,6 +172,7 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-25-closing-from-an-old-clock.md`: HTTP/3's close inside the pump or after a reset candidate counted its closing period from the connection's last event, so it could be over as it began; every call now ensures a period that ends after the call's own time (C6).
 - `2026-12-25-validated-path-had-a-limit.md`: the amplification limit went on counting after the address was validated, so 2^64 bytes would have ended what may go there; now nothing is counted from the validation on (C6).
 - `2026-12-26-first-close-refused.md`: a datagram that elicits nothing could go only from a connection already ending, so the close for a reason that ends nothing by itself was refused (C12).
+- `2026-12-26-second-packet-refused.md`: a packet refused behind one of the same datagram that HTTP/3 objects to counted as refused after the connection had to end, so a lawful server was refused (C12).
 - `2026-12-26-equal-draws-refused.md`: a PATH_CHALLENGE whose random data happened to equal an earlier one's was refused, so no lawful server could be shown to keep the clause (C12).
 - `2026-12-26-close-behind-an-error.md`: the statement forbade our close to go out again when the packet in error had the client's close behind the error; the clause is now proved of the lives (C6).
 

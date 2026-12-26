@@ -255,7 +255,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 
 | Too weak | RFC | In the statement |
 |---|---|---|
-| MM-3 `Refused` again and again | 9000 11.1 | only while the connection is not ending |
+| MM-3 `Refused` again and again | 9000 11.1 | one a life, and only of a datagram taken up while nothing had ended the connection (`still_up`) |
 | MM-14 a packet opened before or after its turn | 9002 5.1 | `this_turns` |
 | MM-20 any sequence number for a new ID | 9000 5.1.1 | the next one, or one already issued |
 | MM-28 bursts not limited | 9002 7.7 | `sent_allowed`: `BURST` |
@@ -352,6 +352,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-170 past a clock of 2^62 microseconds a 1-RTT probe timeout passed before the handshake was complete | `pto_due`: `hs_complete` for 1-RTT at any clock (RFC 9002 §6.2.1) |
 | MM-171 credit for the connection was owed to a client that sent bytes past the end of a stream, which use none | `owes_data`: no stream passed its final size (RFC 9000 §4.5) |
 | MM-172 credit past 2^62-1, the largest a frame can say, was owed | `owes_data`, `owes_stream_data`: `n < VARINT_MAX` (RFC 9000 §16) |
+| MM-173 a packet refused behind one of the same datagram that breaks a rule of HTTP/3's was refused itself | `still_up`: judged where the datagram was taken up (RFC 9000 §11) |
 | MM-151 bytes past the end of a stream that HTTP/3 had read to its end were owed a reading for ever | `Duty::Read`: `!h3_read(a, id).1` (RFC 9000 §4.5) |
 | MM-164 a request stream we reset was over while the reset was on its way, or while its response waited behind others | `stream_over`: the reset is acknowledged, and nothing of ours waits to be sent (RFC 9000 §3.1) |
 | MM-160 a request that ended in a stream error behind its head was owed its response until our reset went out | `stream_error` in `Duty::Reply`; the reset is `Duty::Reset`'s (RFC 9114 §4.1.2) |

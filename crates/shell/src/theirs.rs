@@ -96,6 +96,23 @@ proof fn lemma_their_end(v: SpecConn, app: bool, c: u64)
     }
 }
 
+/// The client's close is among the packets processed.
+#[verifier::spinoff_prover]
+pub proof fn lemma_took_close(h: Seq<Ev>, a: Seq<Act>, l: Seq<RxPkt>)
+    requires
+        took(h, a, l),
+        last_close(frames_in(h, a)) is Some,
+    ensures
+        !none_closes(l),
+{
+    lemma_took_alike(h, a, l);
+    let i = lemma_close_at(frames_in(h, a));
+    assert(rx_of(l)[i].k == frames_in(h, a)[i].k);
+    if none_closes(l) {
+        lemma_no_close(l, i);
+    }
+}
+
 /// One datagram.
 #[verifier::spinoff_prover]
 proof fn lemma_ground_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, q: SpecQuicServer)
@@ -114,12 +131,7 @@ proof fn lemma_ground_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
             lemma_pkts_norm(raw(h, a));
             lemma_pkts_norm(q.log);
         }
-        lemma_took_alike(h, a, v.rx_log);
-        let i = lemma_close_at(frames_in(h, a));
-        assert(rx_of(v.rx_log)[i].k == frames_in(h, a)[i].k);
-        if none_closes(v.rx_log) {
-            lemma_no_close(v.rx_log, i);
-        }
+        lemma_took_close(h, a, v.rx_log);
     }
     if !only_closes(ps) {
         reveal(clean);

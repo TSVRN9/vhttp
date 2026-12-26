@@ -62,6 +62,59 @@ pub proof fn lemma_unsettled_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Se
 {
 }
 
+/// A second packet of a life is refused, though the first ended the connection.
+pub proof fn lemma_second_refused_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, x: Act)
+    requires
+        0 <= i < a.len(),
+        a[i] is Refused,
+        x is Refused,
+    ensures
+        !act_ok(h, cfg, l, a, x),
+{
+}
+
+/// A packet is refused after the client's close, or after what had to end the connection, that came in a datagram before (`k` acts, then the
+/// clock was read): the connection was over.
+pub proof fn lemma_over_refused_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int, x: Act)
+    requires
+        0 <= k < a.len(),
+        a[k] is Tick,
+        x is Refused,
+        forall|n: int| k < n <= a.len() ==> closed_by_them(h, #[trigger] a.take(n)) || must_close(h, cfg, l, a.take(n)),
+    ensures
+        !act_ok(h, cfg, l, a, x),
+{
+    hide(must_close);
+    let b = a.push(x);
+    assert(b[k] is Tick && takes_in(b[a.len() as int]));
+}
+
+/// MM-173 (fixed): a packet is refused behind one of the same datagram, taken up while the connection was up, that breaks a rule HTTP/3 sees
+/// only when it has read it. It is taken as it is without the first packet.
+pub proof fn lemma_behind_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, x: Act)
+    requires
+        y is Opened,
+        x is Refused && dgram_of(x) == dgram_of(y),
+        !must_close(h, cfg, l, a) && !closed_by_them(h, a) && closed_by_us(h, a) is None,
+    ensures
+        still_up(h, cfg, l, a.push(y), x),
+{
+    hide(must_close);
+    let b = a.push(y);
+    assert(b.take(a.len() as int) =~= a);
+    assert(b.drop_last() =~= a);
+    assert(at_once(b.push(x), a.len() as int));
+    if exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused {
+        reveal(must_close);
+        assert(must_end(h, cfg, l, a));
+    }
+    assert forall|i: int| 0 <= i < b.len() implies !((#[trigger] b[i]) is Refused) by {
+        if i < a.len() {
+            assert(a[i] == b[i]);
+        }
+    }
+}
+
 /// A turn begins where no clock was read.
 pub proof fn lemma_tick_no_clock_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
