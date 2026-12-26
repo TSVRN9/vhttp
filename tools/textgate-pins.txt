@@ -1311,6 +1311,7 @@ mod crates/shell/src/critic/mod.rs pub left ;
 mod crates/shell/src/critic/mod.rs pub lawful ;
 mod crates/shell/src/critic/mod.rs pub master_rejects ;
 mod crates/shell/src/critic/mod.rs pub received ;
+mod crates/shell/src/critic/mod.rs pub refusals ;
 mod crates/shell/src/critic/mod.rs pub master_runs ;
 mod crates/shell/src/critic/mod.rs pub causes ;
 mod crates/shell/src/critic/mod.rs pub credit ;
