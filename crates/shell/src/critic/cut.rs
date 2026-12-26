@@ -128,6 +128,7 @@ proof fn lemma_fin_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until:
     ensures
         owing(h, cfg, l, a, until, Duty::Fin(id)),
 {
+    hide(crate::master::tls);
     reveal(owing);
 }
 

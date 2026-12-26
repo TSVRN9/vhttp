@@ -179,6 +179,7 @@ proof fn lemma_last_flight(h: Seq<Ev>, a: Seq<Act>)
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_last_of(xs: Seq<Pkt>, ps: Seq<SpecOutPacket>, t: u64, to: Addr)
     requires
         forall|m: int| 0 <= m < flying(ps).len() ==> elic(#[trigger] flying(ps)[m]),

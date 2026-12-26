@@ -132,6 +132,7 @@ proof fn lemma_cut_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     ensures
         owes(h, cfg, l, a, until, Duty::Reset(id)),
 {
+    hide(crate::master::tls);
     reveal(free);
     lemma_free_up(h, cfg, l, a);
 }

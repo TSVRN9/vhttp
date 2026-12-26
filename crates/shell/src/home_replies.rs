@@ -288,6 +288,21 @@ proof fn lemma_cut_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
     lemma_reset_kept(h, a, id, code, final_size);
 }
 
+/// A frame that says `g`, the end of stream `id`, ends it.
+#[verifier::spinoff_prover]
+proof fn lemma_end_at(s: Seq<Fr>, i: int, g: RecFrame, id: u64) -> (n: nat)
+    requires
+        0 <= i < s.len(),
+        desc_spec(s[i].f) == Some(g),
+        has_end(g, id),
+    ensures
+        ended_at(s, id, n),
+{
+    let n = end_of(s[i].f, id);
+    assert(ended_at(s, id, n));
+    n
+}
+
 /// ... and the end of a stream it acknowledged.
 #[verifier::spinoff_prover]
 proof fn lemma_end_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64) -> (n: nat)
@@ -297,14 +312,12 @@ proof fn lemma_end_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
     ensures
         ended_at(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), id, n),
 {
-    hide(server_ok_run);
+    hide(sent_all);
     let (a, v) = (whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn);
     let g = choose|g: RecFrame| #[trigger] got_once(v, g) && has_end(g, id);
     let i = crate::home_reset::lemma_acked_told(h, cfg, ls, run, units, k, c, x, g);
     let s = frames_out(h, a);
-    let n = end_of(s[i].f, id);
-    assert(ended_at(s, id, n));
-    n
+    lemma_end_at(s, i, g, id)
 }
 
 /// The connection's part: what it did where the client asked it to stop, or where we reset the stream.

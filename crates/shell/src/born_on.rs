@@ -93,9 +93,6 @@ proof fn lemma_takes_new(old: SpecServer, u: Unit, new: SpecServer)
     ensures
         !old.stop,
 {
-    hide(units_frame);
-    hide(accepted);
-    hide(retry_sent);
 }
 
 /// The first act of a life.
