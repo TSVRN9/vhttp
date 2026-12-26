@@ -3250,13 +3250,18 @@ proof fn lemma_steps_kept(
         told_kept(v3, vm) && told_kept(vm, v4),
         ran(run, units, runm, unitsm, None) && ran(runm, unitsm, run4, units4, None),
         ring_kept(v3.backlog, vm.backlog) && ring_grew(vm.backlog, v4.backlog),
-        none_new(vm, v4),
+        none_new(v3, vm) && none_new(vm, v4),
     ensures
         told_kept(v3, v4),
+        left_kept(v3, v4),
+        none_new(v3, v4),
         ran(run, units, run4, units4, None),
         ring_kept(v3.backlog, v4.backlog),
 {
     lemma_told_trans(v3, vm, v4);
+    assert(left_kept(v3, v4)) by {
+        reveal(told_kept);
+    }
     lemma_ran_trans(run, units, runm, unitsm, run4, units4, None, None);
     lemma_kept_grew(vm.backlog, v4.backlog);
     lemma_kept_trans(v3.backlog, vm.backlog, v4.backlog);
@@ -3480,11 +3485,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
         if let Some(c) = touched {
             lemma_sent_polled(vm, c, now, v4);
         }
-        assert(none_new(vm, v4) && none_new(v3, v4));
         lemma_steps_kept(v3, vm, v4, run@, units@, runm, unitsm, run4, units4);
-        assert(left_kept(v3, v4)) by {
-            reveal(told_kept);
-        }
         lemma_work_tied(vt, v3, vm, v4, now, q0, tn, touched, timer_due(v2, now), again);
         lemma_half_hist(vt.hist, v3.hist, v4.hist, din);
         lemma_rest_quiet(vt, v3, vm, v4, now, touched, served, again);
