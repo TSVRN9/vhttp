@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "db/*"]
 resolver = "2"
 
 # tests only, no shipped build: 170 s to 12 s for quictls's, at the same compile time; overflow checks and debug assertions stay on

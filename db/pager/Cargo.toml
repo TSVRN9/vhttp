@@ -1,0 +1,16 @@
+[package]
+name = "dbpager"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+vstd = "=0.0.0-2026-10-04-0306"
+dbspec = { path = "../spec" }
+db-disk = { path = "../disk" }
+dbtree = { path = "../btree" }
+
+[package.metadata.verus]
+verify = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }
