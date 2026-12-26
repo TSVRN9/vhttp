@@ -1826,6 +1826,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         let (ev, Ghost(prog)) = pump_call(&mut g.q, now, rnd, Tracked(b));
         let ghost q1 = g.q.view();
+        assert(slot_sound(q1)) by {
+            g.q.lemma_wf();
+            reveal(slot_sound);
+        }
         proof {
             lemma_pump_pre::<S>(v0, cc, q1, g.q.mem_len(), now, rnd@, ev@, prog);
             lemma_popped_holed(a, *self, c, g0, g);
