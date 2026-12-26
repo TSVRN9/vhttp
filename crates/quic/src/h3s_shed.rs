@@ -1,6 +1,5 @@
 //! What `H3ServerG`'s queue lets go of, in lemmas over views (split from `reset_with` and `flush_front`, h3s_pump.rs, for their
 //! rlimit on every seed): an entry dropped for a reset, the front entry popped, the front entry turned to the back.
-#![cfg(verus_keep_ghost)]
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
