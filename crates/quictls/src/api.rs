@@ -112,6 +112,8 @@ pub open spec fn qs_poll_cids_step(old: SpecQuicServer, new: SpecQuicServer, out
     &&& conn_step_poll_cid_updates(old.h3s.conn, new.h3s.conn, Seq::empty(), out)
     &&& h3s_conn_only(old.h3s, new.h3s)
     &&& h3s_held_ok(new.h3s)
+    // Each reset token it leaves registered came in a packet processed (RFC 9000 §10.3.1).
+    &&& quic::rfc_tokens::registered_told(new.h3s.conn)
 }
 
 /// `on_reset_candidate(tail, now) -> ev`: today's ensures; the connection's step on the tail, then h3's `pump`; only
@@ -1321,6 +1323,7 @@ pub proof fn sat_qs_poll_cid_updates(c: SpecConn, c2: SpecConn, t: SpecTls, out:
         sat_tls_ok(c2, t),
         h3s_silent(c2),
         v_drained_kept(c2, c),
+        quic::rfc_tokens::registered_told(c2),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         qs_poll_cids_step(r.0, r.1, out),
@@ -1571,6 +1574,7 @@ pub proof fn sat_QuicServerApi(
         sat_tls_ok(cu, t),
         h3s_silent(cu),
         v_drained_kept(cu, c),
+        quic::rfc_tokens::registered_told(cu),
         conn_step_on_reset_candidate(c, cx, tail, now),
         h3s_conn_refl(cx),
         !h3s_can_start(cx),

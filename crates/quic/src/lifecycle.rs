@@ -463,6 +463,7 @@ impl Lifecycle {
             r.wf(),
             r.phase_spec() == Phase::Open,
             r.closes_spec() == 0,
+            r.close_spec() is None,
     {
         Lifecycle {
             phase: Phase::Open,

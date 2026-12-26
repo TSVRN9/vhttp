@@ -92,7 +92,9 @@ pub proof fn lemma_conn_inv(c: Connection)
     Connection::lemma_parts_facts(c);
     reveal(parts::wf_parts);
     lemma_bridge_closes();
+    lemma_bridge_close_spec();
     c.lc.lemma_close_owed();
+    c.lc.lemma_open_no_close();
     c.lemma_conn_peer_inv();
     c.lemma_ev_len();
     c.lemma_ev_bytes();
