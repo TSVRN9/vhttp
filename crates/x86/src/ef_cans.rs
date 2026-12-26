@@ -82,6 +82,7 @@ pub fn has_can(a: &Arena, fs: &Vec<Fact>, y: usize, n: u64) -> (r: bool)
     requires a.wf(), a.has(y), facts_in(a.ns@, fs@),
     ensures r ==> forall|q: Rho| lit(q, None) && #[trigger] facts_ok(a.ns@, q, fs@) ==> may_at(q.may, val(a.ns@, q, y), n, false),
 {
+    let told = crate::ef_join::told_of(a, fs, y);
     let mut k: usize = 0;
     while k < fs.len()
         invariant a.wf(), a.has(y), facts_in(a.ns@, fs@), k <= fs@.len(),
@@ -93,7 +94,7 @@ pub fn has_can(a: &Arena, fs: &Vec<Fact>, y: usize, n: u64) -> (r: bool)
             if let Node::Can(w, p, l) = a.ns[t] {
                 proof { assert(node_ok(a.ns@[t as int], t as int)); }
                 if let Some(z) = as_const(a, l) {
-                    let d = if one_val(a, fs, y, p) { Some(0u64) } else { x_off(a, y, p) };
+                    let d = match x_off(a, y, p) { Some(d) => Some(d), None => if n <= z && told && one_val(a, fs, y, p) { Some(0u64) } else { None } };
                     if n <= z && d.is_some() && d.unwrap() <= z - n {
                         let ghost d = d->0;
                         proof {
@@ -130,6 +131,7 @@ pub fn has_live(a: &Arena, fs: &Vec<Fact>, y: usize, n: u64) -> (r: bool)
     requires a.wf(), a.has(y), facts_in(a.ns@, fs@),
     ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> lv_at(q.lv, val(a.ns@, q, y), n),
 {
+    let told = crate::ef_join::told_of(a, fs, y);
     let mut k: usize = 0;
     while k < fs.len()
         invariant a.wf(), a.has(y), facts_in(a.ns@, fs@), k <= fs@.len(),
@@ -141,7 +143,7 @@ pub fn has_live(a: &Arena, fs: &Vec<Fact>, y: usize, n: u64) -> (r: bool)
             if let Node::Live(p, l) = a.ns[t] {
                 proof { assert(node_ok(a.ns@[t as int], t as int)); }
                 if let Some(z) = as_const(a, l) {
-                    let d = if one_val(a, fs, y, p) { Some(0u64) } else { x_off(a, y, p) };
+                    let d = match x_off(a, y, p) { Some(d) => Some(d), None => if n <= z && told && one_val(a, fs, y, p) { Some(0u64) } else { None } };
                     if n <= z && d.is_some() && d.unwrap() <= z - n {
                         let ghost d = d->0;
                         proof {
@@ -580,6 +582,25 @@ fn old_back(cs: &Arena, e: &Rd, d: &Rd, ids: &Vec<usize>, Ghost(a0): Ghost<Arena
     match e.w { None => true, Some(o) => match d.w { None => false, Some(p) => p.n == o.n && o.n as u64 <= e.n && term_same(cs, o.t, ids, Ghost(a0), a, fs, p.t) } }
 }
 
+fn back_x(cs: &Arena, e: &Rd, e0: &Vec<Rd>, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, fs: &Vec<Fact>, near: bool) -> (r: bool)
+    requires jn_ok(*cs, ids@, a0, *old(a), fs@), rds_in(a0.ns@, e0@),
+    ensures jn_ok(*cs, ids@, a0, *final(a), fs@), r ==> rd_back(cs.ns@, ids@, a0.ns@, fs@, *e, e0@),
+{
+    let mut j: usize = 0;
+    while j < e0.len()
+        invariant j <= e0@.len(), jn_ok(*cs, ids@, a0, *a, fs@), rds_in(a0.ns@, e0@),
+        decreases e0@.len() - j,
+    {
+        proof { assert(rd_in(a0.ns@.len(), e0@[j as int])); }
+        if e.n <= e0[j].n && e.h <= e0[j].h && e.h <= e.n && term_by(cs, e.t, ids, Ghost(a0), a, fs, e0[j].t, near) && old_back(cs, e, &e0[j], ids, Ghost(a0), a, fs) {
+            proof { assert(rd_at(cs.ns@, ids@, a0.ns@, fs@, *e, e0@, j as int)); }
+            return true;
+        }
+        j += 1;
+    }
+    false
+}
+
 pub fn rds_back(cs: &Arena, e1: &Vec<Rd>, e0: &Vec<Rd>, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, fs: &Vec<Fact>) -> (r: bool)
     requires jn_ok(*cs, ids@, a0, *old(a), fs@), rds_in(a0.ns@, e0@),
     ensures jn_ok(*cs, ids@, a0, *final(a), fs@), r ==> forall|i: int| 0 <= i < e1@.len() ==> rd_back(cs.ns@, ids@, a0.ns@, fs@, #[trigger] e1@[i], e0@),
@@ -589,18 +610,8 @@ pub fn rds_back(cs: &Arena, e1: &Vec<Rd>, e0: &Vec<Rd>, ids: &Vec<usize>, Ghost(
         invariant i <= e1@.len(), jn_ok(*cs, ids@, a0, *a, fs@), rds_in(a0.ns@, e0@), forall|l: int| 0 <= l < i ==> rd_back(cs.ns@, ids@, a0.ns@, fs@, #[trigger] e1@[l], e0@),
         decreases e1@.len() - i,
     {
-        let mut j: usize = 0;
-        let mut ok = false;
-        while j < e0.len() && !ok
-            invariant i < e1@.len(), j <= e0@.len(), jn_ok(*cs, ids@, a0, *a, fs@), rds_in(a0.ns@, e0@), ok ==> rd_back(cs.ns@, ids@, a0.ns@, fs@, e1@[i as int], e0@),
-            decreases e0@.len() - j + (if ok { 0int } else { 1int }),
-        {
-            proof { assert(rd_in(a0.ns@.len(), e0@[j as int])); }
-            if e1[i].n <= e0[j].n && e1[i].h <= e0[j].h && e1[i].h <= e1[i].n && term_same(cs, e1[i].t, ids, Ghost(a0), a, fs, e0[j].t) && old_back(cs, &e1[i], &e0[j], ids, Ghost(a0), a, fs) {
-                proof { assert(rd_at(cs.ns@, ids@, a0.ns@, fs@, e1@[i as int], e0@, j as int)); }
-                ok = true;
-            } else { j += 1; }
-        }
+        // as the addresses are written first: a search for each that is another place takes long
+        let ok = back_x(cs, &e1[i], e0, ids, Ghost(a0), a, fs, true) || back_x(cs, &e1[i], e0, ids, Ghost(a0), a, fs, false);
         if !ok { return false; }
         i += 1;
     }

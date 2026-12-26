@@ -36,14 +36,31 @@ fn heads(n: usize, next: impl Fn(usize) -> Vec<usize>) -> Vec<usize> {
 }
 
 /// Where the code of `is` comes to twice, as far as its direct jumps tell.
-fn loops(is: &[(u64, x86::isa::Instr)]) -> Vec<u64> {
+fn loops(is: &[(u64, x86::isa::Instr)]) -> Vec<u64> { heads(is.len(), |k| goes(is, k)).into_iter().map(|k| is[k].0).collect() }
+
+/// In how many loops the node `k` of a graph of `n` is, one that begins at it too: a loop is what comes back to its beginning without another way in.
+fn nested(n: usize, next: impl Fn(usize) -> Vec<usize>, k: usize) -> usize {
+    let to: Vec<Vec<usize>> = (0..n).map(&next).collect();
+    let mut from = vec![vec![]; n];
+    for (i, v) in to.iter().enumerate() { for &j in v { from[j].push(i); } }
+    // what `g` leads to from `at`, but for the node `off`
+    let reach = |g: &[Vec<usize>], at: Vec<usize>, off: usize| { let (mut seen, mut todo) = (vec![false; n], at); while let Some(i) = todo.pop() { if i != off && !std::mem::replace(&mut seen[i], true) { todo.extend(&g[i]); } } seen };
+    heads(n, &next).into_iter().filter(|&h| {
+        let other = reach(&to, vec![0], h);
+        let ends: Vec<usize> = from[h].iter().copied().filter(|&t| !other[t]).collect();
+        !ends.is_empty() && (k == h || reach(&from, ends, h)[k])
+    }).count()
+}
+
+/// In how many loops the instruction at `pc` is.
+fn nested_at(is: &[(u64, x86::isa::Instr)], pc: u64) -> usize { is.iter().position(|x| x.0 == pc).map_or(0, |k| nested(is.len(), |k| goes(is, k), k)) }
+
+/// Where the instruction `k` may go on, as far as its direct jumps tell.
+fn goes(is: &[(u64, x86::isa::Instr)], k: usize) -> Vec<usize> {
     use x86::isa::{Instr, Target};
-    let at: BTreeMap<u64, usize> = is.iter().enumerate().map(|(k, x)| (x.0, k)).collect();
-    heads(is.len(), |k| {
-        let t = match is[k].1 { Instr::Jmp { t: Target::Direct(t) } | Instr::Jcc { t, .. } => at.get(&t).copied(), _ => None };
-        let ends = matches!(is[k].1, Instr::Jmp { .. } | Instr::Ret | Instr::Ud2);
-        t.into_iter().chain((!ends && k + 1 < is.len()).then_some(k + 1)).collect()
-    }).into_iter().map(|k| is[k].0).collect()
+    let t = match is[k].1 { Instr::Jmp { t: Target::Direct(t) } | Instr::Jcc { t, .. } => is.binary_search_by_key(&t, |x| x.0).ok(), _ => None };
+    let ends = matches!(is[k].1, Instr::Jmp { .. } | Instr::Ret | Instr::Ud2);
+    t.into_iter().chain((!ends && k + 1 < is.len()).then_some(k + 1)).collect()
 }
 
 /// How far below the entry's `rsp` the bytes are that the instruction at `pc` reads from the frame and of which the state `at` knows nothing.
@@ -128,7 +145,7 @@ fn left(m: &ctmir::mir::MirCrate, h: &[(usize, usize)], g: &[(usize, usize)]) ->
 
 /// A cut at one of the nodes `v` with the machine at one stop: one like a cut `on` that there is, else one where a loop of MIR begins, else the last, where MIR could not go on; but only
 /// where both have written the same.
-fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], on: &[(usize, &x86::ef_cut::Stop)], to: &[usize], dead: &[usize], early: &mut Early) -> Result<(Option<usize>, x86::ef_cut::Stop), &'static str> {
+fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], on: &[(usize, &x86::ef_cut::Stop)], to: &[usize], dead: &[usize], deep: usize, early: &mut Early) -> Result<(Option<usize>, x86::ef_cut::Stop), &'static str> {
     let same: Vec<&x86::ef_walk::Hit> = v.iter().filter(|h| { let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() }; x86::ef_logs::logs_same(&mut a, &h.facts, &h.m.log, &h.st.log, x86::ef_arrive::but_x(u)) }).collect();
     let make = |h: &x86::ef_walk::Hit| -> Result<x86::ef_cut::Stop, &'static str> {
         let k = x86::ef_match::past(&h.a, h.m.g[4], x86::tv_sym::V_RSP).ok_or("a pin: the stack pointer")?;
@@ -140,6 +157,29 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
             if r == 4 || !walks::chooses(&h.a, h.m.g[r], 16) { continue; }
             let t = x86::tv_mx::simp(&mut h.a, &h.facts, h.m.g[r], 16);
             if !walks::chooses(&h.a, t, 16) { h.m.g[r] = t; }
+        }
+        // and a value that the facts tell to be one that MIR has is that: by a name of its own it is not MIR's any more
+        let mut has: Vec<(usize, usize)> = h.st.frs.iter().flat_map(|f| &f.locs).filter_map(|l| if let x86::ef_state::LK::Pub(t, n, _) = l { Some((*t, *n as usize)) } else { None }).collect();
+        for o in h.st.obs.iter().filter(|o| o.live) { for c in &o.cs { if let x86::ef_val::CK::Int(t) = c.k { has.push((t, c.n as usize)); } } }
+        for r in 0..16 {
+            let t = h.m.g[r];
+            if r == 4 || has.iter().any(|x| x.0 == t) || !matches!(h.a.ns[t], x86::tv_term::Node::Bin(..) | x86::tv_term::Node::Low(..)) { continue; }
+            let u = x86::tv_mx::simp(&mut h.a, &h.facts, t, 16);
+            if u == t { continue; }
+            // cut to its size where it may be larger
+            let x = has.iter().find(|x| x.0 == u || matches!(x.1, 1 | 2 | 4) && x86::tv_term::low(&mut h.a, x.1 as u8, x.0) == u).copied();
+            if let Some((x, n)) = x {
+                let x = if x == u || n < 8 && x86::tv_term::range(&h.a, &h.facts, x).1 >> (8 * n) == 0 { x } else { u };
+                h.m.g[r] = x;
+                // what has been asked of it, asked of what it is now
+                for k in 0..h.facts.len() {
+                    let x86::tv_term::Fact { t: q, v } = h.facts[k];
+                    if let x86::tv_term::Node::Bin(op @ (x86::tv_term::Op::Lt | x86::tv_term::Op::Eq), y, z) = h.a.ns[q] { if y == t || z == t {
+                        let q = x86::tv_term::bin(&mut h.a, op, if y == t { x } else { y }, if z == t { x } else { z }, 8);
+                        h.facts.push(x86::tv_term::Fact { t: q, v });
+                    } }
+                }
+            }
         }
         // an address that MIR has too, as MIR has it, and so what the machine has added up of it already
         let mut made: Vec<usize> = vec![];
@@ -165,6 +205,9 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
     // (unless the function has been lost by that: the machine may be at the first loop still, and MIR past it by a guess)
     let kept: Vec<_> = same.iter().copied().filter(|h| !head(h) || !heads.iter().any(|g| left(m, &way(&h.st), g))).collect();
     let same = if *early == Early::Taken { same } else { if kept.len() < same.len() { *early = Early::Open; } kept };
+    // the loop that is in as many others as the machine's
+    let mut same = same;
+    if deep > 0 { same.sort_by_key(|h| h.st.frs.iter().map(|f| m.insts[f.inst].body.as_ref().map_or(0, |b| nested(b.blocks.len(), |k| nexts(&b.blocks[k]), f.bb))).sum::<usize>().abs_diff(deep)); }
     if std::env::var("PINS").is_ok() { for h in v { eprintln!("    AT {:x} {:?} {}", h.m.pc, way(&h.st), same.iter().any(|g| std::ptr::eq(*g, h))); if std::env::var("PINS").is_ok_and(|p| format!("{:?}", way(&h.st)) == p) { node(&h.a, &h.facts, &h.st, &h.m); } } }
     // one with the cut that is there, unless that forgets what a term of each is made of, and there are not too many yet
     let mut apart = None;
@@ -327,6 +370,11 @@ fn all_functions() {
     }
     // functions with a cut or a site that changed since all of the function was looked at
     let mut stale = std::collections::BTreeSet::<usize>::new();
+    walks::join::ASKED.get_or_init(|| at.iter().map(|k| {
+        use x86::isa::{Alu, Instr, Opnd};
+        let v: std::collections::BTreeSet<u64> = dis(&bytes(&img, ss[*k].at, ss[*k].size), ss[*k].at).into_iter().filter_map(|x| match x.1 { Instr::Alu { op: Alu::Cmp, src: Opnd::Imm(c), .. } if 2 < c && c < 0x1_0000 => Some(c as u64), _ => None }).collect();
+        v.into_iter().collect()
+    }).collect());
     let mut nodes: Vec<u64> = at.iter().map(|k| NODES[loops(&dis(&bytes(&img, ss[*k].at, ss[*k].size), ss[*k].at)).is_empty() as usize]).collect();
     let mut leafs: Vec<x86::ef_led::Lc> = vec![];
     let mut hauls: Vec<x86::ef_haul_x::Hc> = vec![];
@@ -536,7 +584,9 @@ fn all_functions() {
                             Ok((_, y)) if !x86::ef_table::site_x(t.t.funs, &y) => "a joined site that is none",
                             Ok((_, y)) if !t.t.funs[h.to].never && x86::ef_table::back(&t.c, &t.t.funs[f], &t.t.funs[h.to], &y).is_none() => "the state after a joined call",
                             Ok(y) => {
-                                let e = join::missed_call(&y.1, &t.t.cuts[h.to], t.t.funs[h.to].area.is_some(), x86::ef_bare::argc_x(&t.t.funs[h.to].g.gs), &h).or_else(|| (!join::enters(t.t.funs, &x, &t.t.cuts[h.to], &h)).then(|| join::missed_enter(t.t.funs, &x, &t.t.cuts[h.to], &h)));
+                                // as the walk asks: with the file at 0
+                                let mut h = h; let v0 = x86::tv_term::intern(&mut h.a, x86::tv_term::Node::Var(x86::tv_sym::V_BASE)); h.facts.push(x86::tv_term::Fact { t: v0, v: 0 });
+                                let e = join::missed_call(&y.1, &t.t.cuts[h.to], t.t.funs[h.to].area.is_some(), x86::ef_bare::argc_x(&t.t.funs[h.to].g.gs), &h).or_else(|| (!join::enters(t.t.funs, &y.1, &t.t.cuts[h.to], &h)).then(|| join::missed_enter(t.t.funs, &y.1, &t.t.cuts[h.to], &h)));
                                 if let Some(e) = e { let e = format!("call at {:x}: {e}", y.1.m.pc); if std::env::var("SHOW").is_ok() { eprintln!("  REFUSED {f} {e}"); } missed.insert(f, e); }
                                 joined.push(y); again.push(i); continue
                             }
@@ -568,7 +618,7 @@ fn all_functions() {
                 let on: Vec<(usize, &x86::ef_cut::Stop)> = (n..t.t.cuts.len()).filter(|k| t.t.cuts[*k].f == f && t.t.cuts[*k].m.pc == pc && !t.t.leafs.iter().any(|l| l.to == *k) && !t.t.hauls.iter().any(|l| l.to == *k)).map(|k| (k, &t.t.cuts[k])).collect();
                 let own = |h: &x86::ef_walk::Hit| { let f = h.st.frs.last().unwrap(); m.insts[f.inst].body.as_ref().is_some_and(|b| rounds(b).contains(&f.bb)) };
                 let rounds = loops(&dis(&bytes(&img, s.at, s.size), s.at)).contains(&pc);
-                let to: Vec<usize> = if rounds { vec![] } else { calls_of[f].iter().map(|&k| t.t.funs[k].inst).collect() };
+                let to: Vec<usize> = calls_of[f].iter().filter(|&&k| !rounds || t.t.funs[k].never).map(|&k| t.t.funs[k].inst).collect();
                 let lap = on.is_empty() && !v.iter().any(own) && counted(&dis(&bytes(&img, s.at, s.size), s.at), pc, |r| v.iter().all(|h| matches!(h.a.ns[h.m.g[r]], x86::tv_term::Node::Const(_))));
                 // an array of the frame that the machine goes through by a register: a slot is at a fixed place
                 if rounds && !lap && indexed(&dis(&bytes(&img, s.at, s.size), s.at)) {
@@ -580,7 +630,7 @@ fn all_functions() {
                 }
                 // why each cut that is there does not take it
                 if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { for (k, c) in &on { for h in &v { if way(&h.st) == way(&c.st) { let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() }; let fs = x86::ef_lent::off_lent(vstd::prelude::Ghost::assume_new(), vstd::prelude::Ghost::assume_new(), &t.t.funs[f], &mut a, h.facts.clone(), &h.m.log); eprintln!("  NOT {pc:x} by cut {k}: {:?}", join::missed(c, &a, &fs, &h.m, &h.st, &vec![])); } } } }
-                match if lap { Err(WRITES) } else { pin(&m, &t.t.funs[f], &v, &on, &to, &walks::regs::dead(&dis(&bytes(&img, s.at, s.size), s.at), pc), &mut early[f]) } {
+                match if lap { Err(WRITES) } else { pin(&m, &t.t.funs[f], &v, &on, &to, &walks::regs::dead(&dis(&bytes(&img, s.at, s.size), s.at), pc), if rounds { nested_at(&dis(&bytes(&img, s.at, s.size), s.at), pc) } else { 0 }, &mut early[f]) } {
                     Ok((_, c)) if !x86::ef_table::stop_x(t.t.funs, &c) => { lost[f] = true; why.entry("a pin that is no cut".into()).or_default().push(format!("{pc:x} {}", s.name)); continue }
                     Ok(x) => { if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { node(&x.1.a, &x.1.facts, &x.1.st, &x.1.m); for e in &x.1.cans { eprintln!("  can [{}]{} h{} {}", term(&x.1.a, e.t), e.n, e.h, e.w.map_or(String::new(), |o| format!("is {} {}", o.n, term(&x.1.a, o.t)))); } }
                         if std::env::var("SHOW").is_ok() { eprintln!("  PIN {pc:x} {:?} {} {}", way(&x.1.st), x.0.is_some(), s.name); } pinned.push(x); again.push(i); continue }
@@ -806,6 +856,33 @@ fn all_functions() {
             eprintln!("  locs {:?} ks {:?}", c.st.frs[0].locs.iter().map(|l| match l { x86::ef_state::LK::Priv(o) => *o as i64, _ => -1 }).collect::<Vec<_>>(), c.st.obs.iter().map(|o| o.cs.iter().map(|k| match k.k { x86::ef_val::CK::Un => 0, x86::ef_val::CK::Any => 1, _ => 2 }).collect::<Vec<_>>()).collect::<Vec<_>>());
             eprintln!("  root {} {} {} {} argc {} holds {:?}", u.never, u.area.is_none(), u.need % 8, u.g.sym == bt.main, x86::ef_bare::argc_x(&u.g.gs), us.iter().zip(&at).filter(|(u, _)| !x86::mem_img::holds_x(&img, u.g.sym, &u.g.code)).map(|(u, _)| (u.g.sym, u.g.code.len())).take(5).collect::<Vec<_>>());
             eprintln!("  cans {:?} facts {}", c.cans.iter().map(|d| (term(&c.a, d.t), d.n, d.h)).collect::<Vec<_>>(), c.facts.len()); for (r, g) in c.m.g.iter().enumerate() { eprintln!("  r{r} {}", term(&c.a, *g)); } for (k, o) in c.st.obs.iter().enumerate() { eprintln!("  {k}: {} al {} pos {} {}", o.live, o.al, o.pos, o.cs.iter().map(|k| match k.k { x86::ef_val::CK::Int(t) => format!("{} int {}", k.n, term(&c.a, t)), x86::ef_val::CK::Word(t) => format!("{} word {}", k.n, term(&c.a, t)), _ => format!("{}", k.n) }).collect::<Vec<_>>().join(", ")); } }
+    }
+    // the first table, all of it and by itself
+    if cold {
+        let (keep, on): (Vec<bool>, Vec<bool>) = (cuts.iter().map(|c| !lost[c.f]).collect(), sites.iter().map(|s| !lost[s.f]).collect());
+        let nth = |v: &[bool], i: usize| v[..i].iter().filter(|x| **x).count();
+        let (g, k) = ((0..n).find(|&f| ss[at[f]].name == "rt_start").unwrap(), (0..sites.len()).find(|&k| idle(&sites, k)));
+        let e = nth(&keep, g);
+        for l in &mut leafs { if !lost[l.c0.f] && !matches!(l.r, x86::ef_routine_x::Rou::Exit) { l.to = nth(&keep, l.to); } }
+        for l in &mut hauls { if !lost[l.c0.f] { l.to = nth(&keep, l.to); } }
+        leafs.retain(|l| !lost[l.c0.f]);
+        hauls.retain(|l| !lost[l.c0.f]);
+        let k = k.map(|k| nth(&on, k));
+        let (mut i, mut j) = (0, 0);
+        cuts.retain(|_| { i += 1; keep[i - 1] });
+        sites.retain(|_| { j += 1; on[j - 1] });
+        let part = x86::ef_rows::Part { cuts, leafs, hauls, rts };
+        let whole = lost.iter().filter(|x| !**x).count();
+        let (mut sites, mut part, bad) = (sites, part, std::env::var("COLD").unwrap());
+        // what must be refused: a table that says nothing of one call, and one that takes for granted what no caller gives
+        if bad == "less" { sites.pop(); }
+        if bad == "more" { for (f, c) in part.cuts.iter_mut().filter(|c| us[c.f].g.sym == c.m.pc && us[c.f].inst != us[g].inst).enumerate() { if f == 0 { let (d, z) = (c.m.g[7], x86::tv_term::konst(&mut c.a, 0)); let t = x86::tv_term::bin(&mut c.a, x86::tv_term::Op::Eq, d, z, 8); c.facts.push(x86::tv_term::Fact { t, v: 1 }); } } }
+        show(why, 4);
+        assert_eq!(lost.iter().filter(|x| !**x).count(), walked, "a function of the first table has no walk");
+        let row = k.ok_or("the allocator's set-up is not called".to_string()).and_then(|k| cold::row(z, &r, &img, &nm, cold::Cold { funs: us, sites, part }, re, ds, g, e, k));
+        match &row { Ok((i, b, _)) => eprintln!("THE FIRST TABLE HOLDS, {whole} functions; the second goes on at {i}:{b}"), Err(e) => eprintln!("the first table: {e}") }
+        assert_eq!(row.is_ok(), !matches!(&bad[..], "less" | "more"), "the first table");
+        return;
     }
     eprintln!("{walked} of {} walked, {} with all they call; {} sites", ss.len(), lost.iter().filter(|x| !**x).count(), sites.len());
     show(why, std::env::var("LIST").ok().and_then(|x| x.parse().ok()).unwrap_or(4));

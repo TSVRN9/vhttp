@@ -5,7 +5,7 @@ use x86::tv_term::{bin_c, known, low};
 
 /// The two sides, with the facts and the places that may be read of each, and the terms of the join. `ps[k]`: what variable `V_CUT + k` is on the one side and on the other.
 /// `nums`: the arguments that one side knows as a number. `held`: the bytes that are in memory at places that have names. `plain`: the variables by what the facts of each side make of the two terms.
-struct J<'a> { a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize>, held: [Vec<usize>; 2], busy: Vec<(usize, usize)>, open: Vec<(usize, usize)>, told: Vec<(usize, usize)>, nums: Vec<usize> }
+struct J<'a> { asked: &'static [u64], a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize>, held: [Vec<usize>; 2], busy: Vec<(usize, usize)>, open: Vec<(usize, usize)>, told: Vec<(usize, usize)>, nums: Vec<usize> }
 
 /// `t` as a base, a counter with its stride, and a constant.
 fn line(a: &Arena, t: usize) -> (Option<usize>, Option<(usize, u64)>, u64) {
@@ -455,6 +455,10 @@ impl J<'_> {
             for c in [2, 0x100, 0x1_0000, 0x1_0000_0000] { if top >= c { continue; } let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 1 }); }
             // of what is a variable on both sides the facts tell already
             let made = (0..2).any(|s| !matches!(self.a[s].ns[sides[s]], Node::Var(_)));
+            if made && top < 0x1_0000 { let v0: Vec<u64> = self.asked.iter().copied().filter(|c| *c > top).take(4).collect(); for c in v0 { let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 1 }); } }
+            // and what it is not below
+            let least = (0..2).map(|s| x86::tv_term::range(&self.a[s], self.f[s], sides[s]).0).min().unwrap();
+            if made { let v0: Vec<u64> = self.asked.iter().rev().copied().filter(|c| *c <= least).take(2).collect(); for c in v0 { let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 0 }); } }
             if made { let t = bin_c(&mut self.out, Op::Eq, x, 0, 8); v.push(Fact { t, v: 0 }); }
             for c in [7, 3] { let t = bin_c(&mut self.out, Op::And, x, c, 8); v.push(Fact { t, v: 0 }); }
             // the capacity 0 and the one that stands for no vector: the machine asks for both at once, whether it is above 0
@@ -548,6 +552,15 @@ impl J<'_> {
             if m[0] == m[1] && c[0] != c[1] && d[0] != d[1] { if let Some(m) = m[0] { let t = greater(&mut self.out, x, y, 1); v.push(Fact { t, v: m + 1 }); } }
             let t = x86::tv_term::bin(&mut self.out, Op::Lt, x, y, 8);
             v.push(Fact { t, v: (0..2).any(|s| matches!((c[s], d[s]), (Some(p), Some(q)) if p < q)) as u64 });
+            // or that one is below the other, by what they range over or as a side has asked
+            let sure = (0..2).all(|s| match (self.back(s, x), self.back(s, y)) {
+                (Some(p), Some(q)) => {
+                    let (e, g) = (x86::tv_term::range(&self.a[s], self.f[s], p), x86::tv_term::range(&self.a[s], self.f[s], q));
+                    e.1 < g.0 || self.f[s].iter().any(|f| f.v == 1 && matches!(self.a[s].ns[f.t], Node::Bin(Op::Lt, u, w) if u == p && w == q))
+                }
+                _ => false,
+            });
+            if sure { v.push(Fact { t, v: 1 }); }
         } }
         let mut r: Vec<Fact> = vec![];
         for f in v { if !matches!(self.out.ns[f.t], Node::Const(_)) && !r.iter().any(|g| (g.t, g.v) == (f.t, f.v)) && self.holds(&f) { r.push(f); } }
@@ -752,12 +765,15 @@ fn pairs(m: [&MS; 2], st: [&SSt; 2]) -> Vec<(usize, usize)> {
     v
 }
 
-fn start<'a>(a: [&Arena; 2], f: [&'a Vec<Fact>; 2], m: [&MS; 2], st: [&SSt; 2]) -> J<'a> {
+/// What the code of each function compares with: a counter's bound is one of these, whatever its first rounds tell of it.
+pub static ASKED: std::sync::OnceLock<Vec<Vec<u64>>> = std::sync::OnceLock::new();
+
+fn start<'a>(f0: usize, a: [&Arena; 2], f: [&'a Vec<Fact>; 2], m: [&MS; 2], st: [&SSt; 2]) -> J<'a> {
     let mut a = a.map(|a| Arena { ns: a.ns.clone() });
     let ids = [0, 1].map(|s| (0..V_CUT).map(|k| var(&mut a[s], k)).collect());
     let ids: [Vec<usize>; 2] = ids;
     let nums = (V_GPR..V_GPR + 16).filter(|&k| (0..2).any(|s| { let r = x86::tv_term::range(&a[s], f[s], ids[s][k]); r.0 == r.1 })).collect();
-    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all: pairs(m, st), plain: BTreeMap::new(), held: [vec![], vec![]], busy: vec![], open: vec![], told: vec![], nums }
+    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all: pairs(m, st), plain: BTreeMap::new(), asked: ASKED.get().and_then(|v| v.get(f0)).map_or(&[], |v| v.as_slice()), held: [vec![], vec![]], busy: vec![], open: vec![], told: vec![], nums }
 }
 
 /// Whether two terms are made alike of pairs that there are; `true` if of one that memory tells or that is fixed: an address counted from there.
@@ -794,7 +810,7 @@ fn beside(j: &mut J, c: [&Vec<Rd>; 2]) {
 /// Two calls at one place.
 pub fn sites(x: &Site, y: &Site) -> Result<Site, &'static str> {
     if (x.f, x.to, x.next) != (y.f, y.to, y.next) { return Err("join: a call"); }
-    let mut j = start([&x.a, &y.a], [&x.facts, &y.facts], [&x.m, &y.m], [&x.st, &y.st]);
+    let mut j = start(x.f, [&x.a, &y.a], [&x.facts, &y.facts], [&x.m, &y.m], [&x.st, &y.st]);
     let m = j.ms(&x.m, &y.m)?;
     let st = j.st(&x.st, &y.st)?;
     let area = j.term(x.area, y.area);
@@ -819,7 +835,7 @@ pub fn together(x: &Stop, y: &Stop, d: Option<[&SPl; 2]>) -> Result<(Stop, Optio
 
 fn one_of(x: &Stop, y: &Stop, d: Option<[&SPl; 2]>) -> Result<(Stop, Option<SPl>, usize), &'static str> {
     if x.f != y.f { return Err("join: a function"); }
-    let mut j = start([&x.a, &y.a], [&x.facts, &y.facts], [&x.m, &y.m], [&x.st, &y.st]);
+    let mut j = start(x.f, [&x.a, &y.a], [&x.facts, &y.facts], [&x.m, &y.m], [&x.st, &y.st]);
     beside(&mut j, [&x.cans, &y.cans]);
     let m = j.ms(&x.m, &y.m)?;
     let st = j.st(&x.st, &y.st)?;

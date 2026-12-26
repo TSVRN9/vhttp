@@ -367,4 +367,4 @@ Open: `memmove` and `memset` of such a length; a copy that MIR makes with `intri
 | Arguments on the stack (42 functions) | done in the walk for up to 8 words that are only read (§2.4). Refused: a tail jump to such a function, and one that writes to them |
 | Eff rows, stages E1 to E7 above | E0 to E5, E7, E8 proved; E6: the walk is proved, and accepts part of the functions (`docs/areas/cl-x86bg.md` has the count) |
 | The producer of cuts for loops, unverified | done for `fn_refines` rows with one cut per loop, calls in the loop included (`tests/cuts/mod.rs`); 49 loops are left. The eff side has its own (`tests/walks`, §2.4a) |
-| `main_refines` from the table | with E1 |
+| `main_refines` from the table | with E1. The row (`ef_rows::check_rows`) has two tables: the first, up to where the allocator is set up, is accepted on the shipped file (`COLD=1` of `tests/walk.rs`: 8 functions, 18 calls, 20 calls of routines; with a call left out, or with a fact that no caller gives, it is refused). The second is the server's, and waits for the functions that have no walk yet |

@@ -79,6 +79,23 @@ fn valued(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: Option<u64>)
     None
 }
 
+/// Whether the facts say what `x` is, or that it is another term: else `one_val` finds no more than `x_off` does.
+pub fn told_of(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: bool)
+    requires a.wf(), a.has(x), facts_in(a.ns@, fs@),
+{
+    let mut i = 0;
+    while i < fs.len()
+        invariant a.wf(), facts_in(a.ns@, fs@),
+        decreases fs.len() - i,
+    {
+        let f = fs[i];
+        proof { assert(a.has(fs@[i as int].t)); }
+        if f.v == 0 { if let Node::Bin(Op::Xor, u, v) = a.ns[f.t] { if u == x || v == x { return true; } } }
+        i += 1;
+    }
+    valued(a, fs, x).is_some()
+}
+
 /// Two terms have one value: the same term, or a difference of 0, or both known, or a fact says it.
 pub fn one_val(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
     requires a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@),
@@ -89,7 +106,7 @@ pub fn one_val(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
         proof { assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, x) == val(a.ns@, q, y) by { crate::tv_step_rg::lemma_wrap_id(val(a.ns@, q, y)); assert(val(a.ns@, q, x) == crate::state::wrap(val(a.ns@, q, y) + 0u64)); } }
         return true;
     }
-    if let (Some(u), Some(v)) = (valued(a, fs, x), valued(a, fs, y)) { return u == v; }
+    if let Some(u) = valued(a, fs, x) { if let Some(v) = valued(a, fs, y) { return u == v; } }
     told_one(a, fs, x, y)
 }
 
@@ -204,11 +221,19 @@ pub fn term_same(cs: &Arena, i: usize, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>
     requires jn_ok(*cs, ids@, a0, *old(a), fs@), a0.has(x),
     ensures jn_ok(*cs, ids@, a0, *final(a), fs@), r ==> term_is(cs.ns@, i, ids@, a0.ns@, fs@, x),
 {
+    term_by(cs, i, ids, Ghost(a0), a, fs, x, false)
+}
+
+/// `near`: only as the two are written, with no search.
+pub fn term_by(cs: &Arena, i: usize, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, fs: &Vec<Fact>, x: usize, near: bool) -> (r: bool)
+    requires jn_ok(*cs, ids@, a0, *old(a), fs@), a0.has(x),
+    ensures jn_ok(*cs, ids@, a0, *final(a), fs@), r ==> term_is(cs.ns@, i, ids@, a0.ns@, fs@, x),
+{
     let ghost a1 = *a;
     proof { lemma_ids_ext(a0, a1, ids@); }
     let y = match build(cs, i, ids, a, IDEPTH) { Some(y) => y, None => { proof { lemma_ext_trans(a0, a1, *a); } return false; } };
     proof { lemma_ext_trans(a0, a1, *a); crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
-    let r = crate::ef_same::same_val(a, fs, x, y, crate::ef_same::NEST);
+    let r = if near { one_val(a, fs, x, y) } else { crate::ef_same::same_val(a, fs, x, y, crate::ef_same::NEST) };
     proof {
         if r {
             assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) implies val(cs.ns@, sq(a0.ns@, q, ids@), i) == val(a0.ns@, q, x) by {

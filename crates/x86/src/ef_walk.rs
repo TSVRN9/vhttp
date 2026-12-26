@@ -225,8 +225,19 @@ fn arrive_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>,
     false
 }
 
-/// The node is one of the calls, at the entry of its callee.
+/// The node is one of the calls, at the entry of its callee, with the file at 0.
 fn enter_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt) -> (r: bool)
+    requires m.pc != OUT, z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
+    ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, *st, Went { mir: true, mach: true }),
+{
+    let fs = based_x(a, bs, facts);
+    let r = enter_known(z, f, bs, a, &fs, m, st);
+    proof { if r { lemma_led_based(*z, f as nat, bs@, old(a).ns@, facts@, *m, *st, Went { mir: true, mach: true }); } }
+    r
+}
+
+/// The node is one of the calls, at the entry of its callee.
+fn enter_known(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt) -> (r: bool)
     requires m.pc != OUT, z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
     ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, *st, Went { mir: true, mach: true }),
 {

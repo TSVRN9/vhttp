@@ -1,6 +1,7 @@
 //! The producer of the walk's table (docs/x86/calls.md §2.4a): what each function takes and gives, by its signature, and the cut at its entry. Nothing here is trusted: `ef_table::table`
 //! and `walk_all` check what it proposes, and a wrong row is refused.
 pub mod args;
+pub mod cold;
 pub mod join;
 pub mod live;
 pub mod regs;

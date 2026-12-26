@@ -404,7 +404,7 @@ fn listed(ks: &Vec<usize>, k: usize) -> bool {
     false
 }
 
-fn backs(c: &Dump, t: &Vec<Fun>, ss: &Vec<Site>, skip: &Vec<usize>) -> (r: Result<Vec<Option<Rets>>, Bad>)
+pub fn backs(c: &Dump, t: &Vec<Fun>, ss: &Vec<Site>, skip: &Vec<usize>) -> (r: Result<Vec<Option<Rets>>, Bad>)
     requires cx_ok(*c),
     ensures r matches Ok(o) ==> o@.len() == ss@.len() && forall|k: int| 0 <= k < o@.len() ==> row_ok(*c, t@, ss@[k], #[trigger] o@[k]),
 {

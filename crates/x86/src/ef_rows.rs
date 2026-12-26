@@ -213,6 +213,42 @@ pub struct Part { pub cuts: Vec<Stop>, pub leafs: Vec<crate::ef_led::Lc>, pub ha
 /// Where the runs begin: `insts[r]` is `rt_start`, and its entry the first table's cut `e`, whose private objects are the locals `os`, at the places `ps`.
 pub struct Origin { pub r: usize, pub e: usize, pub ps: Vec<u64>, pub os: Vec<usize> }
 
+/// What the first table is to say, with the cut `c1` that the second goes on from.
+pub open spec fn first_half(z0: Wk, c1: Stop, bt: Boot, r: nat, stk: nat, ps: Seq<u64>, e: int, k: usize, g: nat, i: nat, bb: nat) -> bool {
+    &&& !z0.up && z0.idle == Some(k) && 0 <= e < z0.t.cuts@.len() && e != k && all_led(z0) && z0.re.recs == bt.recs && 8 <= stk <= crate::ef_few::DEEP && z0.c.m.allocs@.len() < 0x1000_0000 && z0.img.fixed
+    &&& known_right(*z0.img, *z0.c.m, z0.c.env, z0.rd.k, bt)
+    &&& stop_at(z0.t, k as int) matches Some(c0) && turns(tab(z0.t), c0, c1, g) && placed(c0, i, bb) && stop_ok(z0.t, c0)
+    &&& ready(*z0.img, *z0.c.m, z0.c.env, z0.rd.k, bt, tab(z0.t), z0.t.cuts@[e].f as int, r, (stk - 8) as nat) && opens_at(*z0.c.m, tab(z0.t), z0.t.cuts@[e], r, ps)
+}
+
+/// **The first table, checked**: `rt_start` up to the block `(i, k)`, where the allocator has been set up and the cut `c1` of the second table stands. An error says what failed.
+#[verifier::spinoff_prover]
+pub fn check_first<'a, 'b>(c: Dump<'a>, rd: &'b Tables, img: &'b Image, funs: &'b Vec<Fun>, sites: &'b Vec<Site>, bt: &Boot, re: ReTab, dies0: Vec<u64>, skip: &Vec<usize>, cold: Part, c1: &Stop, o: &Origin, v: &Over, stk: u64,
+    fuel: u64, each: u64, lg: &mut Lg) -> (r: Result<(Wk<'a, 'b>, usize, usize), &'static str>)
+    requires cx_ok(c), fit(*c.m), rd.ok(c),
+    ensures
+        r matches Ok((z, i, k)) ==> z.c == c && z.rd == rd && z.img == img && z.t.funs@ == funs@ && z.t.sites@ == sites@ && z.re == re
+            && first_half(z, *c1, *bt, o.r as nat, stk as nat, o.ps@, o.e as int, v.k, v.g as nat, i as nat, k as nat),
+{
+    if stk < 8 || stk > 0x800_0000 || c.m.allocs.len() > 0x800_0000 || re.recs != bt.recs || o.e == v.k || !img.fixed { return Err("the sizes"); }
+    if !crate::rt_boot_x::check_boot(img, bt) { return Err("the start-up code"); }
+    if !begin_x(&c, bt, o.r) { return Err("rt_start's MIR"); }
+    if !check_known(img, &c, bt, &rd.k) { return Err("the globals"); }
+    if o.e >= cold.cuts.len() { return Err("the first cut"); }
+    let f = cold.cuts[o.e].f;
+    if !root_x(img, funs, Ghost(sites@), bt, f, o.r, stk - 8) { return Err("rt_start's function"); }
+    if !first_x(&c, Ghost(Tab { funs: funs@, sites: sites@ }), &funs[f], &cold.cuts[o.e], o.r, &o.ps, &Vec::new(), &o.os) { return Err("the first pair"); }
+    let z0 = match table(c, rd, img, funs, sites, cold.cuts, cold.leafs, cold.hauls, re, cold.rts, dies0, false, Some(v.k), skip, fuel) { Ok(z) => z, Err(_) => return Err("the table") };
+    if !walk_all(&z0, fuel, each, lg) { return Err("a walk"); }
+    let n = z0.t.cuts.len();
+    let c0 = if v.k < n { &z0.t.cuts[v.k] } else if v.k - n < z0.t.rets.len() { match &z0.t.rets[v.k - n] { Some(y) => &y.r, None => return Err("the idle place") } } else { return Err("the idle place") };
+    if !crate::ef_table::stop_x(funs, c0) { return Err("the idle place"); }
+    if !turns_x(funs, sites, c0, c1, v.g, &v.ids, &v.ps) { return Err("the change over"); }
+    let (i, k) = match placed_x(c0) { Some(x) => x, None => return Err("the idle place") };
+    proof { reveal(ready); reveal(crate::ef_walk::z_ok); }
+    Ok((z0, i, k))
+}
+
 /// **The row of `rt_start`**: if it answers with the block `(i, k)`, where the allocator has been set up, the machine makes the exchanges of MIR, provided that MIR's runs are tame and have a heap there.
 #[verifier::spinoff_prover]
 pub fn check_rows<'a>(c: Dump<'a>, rd: &Tables, img: &Image, funs: &Vec<Fun>, sites: &Vec<Site>, bt: &Boot, re: ReTab, dies0: Vec<u64>, dies1: Vec<u64>, skip: &Vec<usize>, cold: Part, hot: Part, o: &Origin, v: &Over, stk: u64, fuel: u64, each: u64,
@@ -220,17 +256,8 @@ pub fn check_rows<'a>(c: Dump<'a>, rd: &Tables, img: &Image, funs: &Vec<Fun>, si
     requires cx_ok(c), fit(*c.m), rd.ok(c),
     ensures r matches Some((i, k)) ==> (main_tame(*c.m, o.r as nat) && main_shuns(*c.m, o.r as nat, raw(*c.m, i as nat, k as nat)) ==> main_refines(*img, *c.m, *bt, o.r as nat, stk as nat)),
 {
-    if stk < 8 || stk > 0x800_0000 || c.m.allocs.len() > 0x800_0000 || re.recs != bt.recs || o.e == v.k || !img.fixed { return None; }
-    if !crate::rt_boot_x::check_boot(img, bt) || !begin_x(&c, bt, o.r) || !check_known(img, &c, bt, &rd.k) { return None; }
-    if o.e >= cold.cuts.len() || v.h >= hot.cuts.len() { return None; }
-    let f = cold.cuts[o.e].f;
-    if !root_x(img, funs, Ghost(sites@), bt, f, o.r, stk - 8) || !first_x(&c, Ghost(Tab { funs: funs@, sites: sites@ }), &funs[f], &cold.cuts[o.e], o.r, &o.ps, &Vec::new(), &o.os) { return None; }
-    let z0 = match table(c, rd, img, funs, sites, cold.cuts, cold.leafs, cold.hauls, re, cold.rts, dies0, false, Some(v.k), skip, fuel) { Ok(z) => z, Err(_) => return None };
-    if !walk_all(&z0, fuel, each, lg) { return None; }
-    let n = z0.t.cuts.len();
-    let c0 = if v.k < n { &z0.t.cuts[v.k] } else if v.k - n < z0.t.rets.len() { match &z0.t.rets[v.k - n] { Some(y) => &y.r, None => return None } } else { return None };
-    if !crate::ef_table::stop_x(funs, c0) || !turns_x(funs, sites, c0, &hot.cuts[v.h], v.g, &v.ids, &v.ps) { return None; }
-    let (i, k) = match placed_x(c0) { Some(x) => x, None => return None };
+    if v.h >= hot.cuts.len() { return None; }
+    let (z0, i, k) = match check_first(c, rd, img, funs, sites, bt, re, dies0, skip, cold, &hot.cuts[v.h], o, v, stk, fuel, each, lg) { Ok(x) => x, Err(_) => return None };
     let ghost g0 = z0;
     let ghost c1 = hot.cuts@[v.h as int];
     let none: Vec<usize> = Vec::new();
@@ -238,7 +265,8 @@ pub fn check_rows<'a>(c: Dump<'a>, rd: &Tables, img: &Image, funs: &Vec<Fun>, si
     if !walk_all(&z1, fuel, each, lg) { return None; }
     proof {
         assert(tab(g0.t) == tab(z1.t));
-        assert(rows_ok(g0, z1, *bt, o.r as nat, stk as nat, o.ps@, o.e as int, v.k, v.h as int, v.g as nat, i as nat, k as nat)) by { reveal(ready); reveal(crate::ef_walk::z_ok); }
+        assert(z1.t.cuts@[v.h as int] == c1);
+        assert(rows_ok(g0, z1, *bt, o.r as nat, stk as nat, o.ps@, o.e as int, v.k, v.h as int, v.g as nat, i as nat, k as nat));
         if main_tame(*c.m, o.r as nat) && main_shuns(*c.m, o.r as nat, raw(*c.m, i as nat, k as nat)) {
             thm_rows(g0, z1, *bt, o.r as nat, stk as nat, o.ps@, o.e as int, v.k, v.h as int, v.g as nat, i as nat, k as nat);
         }

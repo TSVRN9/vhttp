@@ -103,8 +103,11 @@ fn wider(x: &mut (u64, u64), y: &(u64, u64)) { *x = (if x.0 == 0 || y.0 == 0 { 0
 /// What fits at the call `h`, by the entry `c` that rustc's convention gives.
 pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
     let mut a = Arena { ns: h.a.ns.clone() };
-    let fs = &h.facts;
     let ids = entry_ids(&mut a, h);
+    // the file is at 0, which the check of a call goes by too
+    let mut fs = h.facts.clone();
+    fs.push(Fact { t: ids[x86::tv_sym::V_BASE], v: 0 });
+    let fs = &fs;
     let below = |a: &Arena, t: usize| x86::ef_match::past(a, t, V_RSP).map(|p| 0u64.wrapping_sub(p)).is_some_and(|p| p > 0 && p < 1 << 28);
     let mut v = Fits { of: vec![vec![]; c.st.obs.len()], not: vec![], via: vec![], hi: vec![vec![]; c.st.obs.len()] };
     let mut ca = Arena { ns: c.a.ns.clone() };

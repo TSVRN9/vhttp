@@ -1421,6 +1421,7 @@ pub fn known(a: &Arena, fs: &Vec<Fact>, t: usize) -> (r: Option<u64>)
             proof { lemma_node_bin(*a, t, op, x, y); }
             let c = match as_const(a, y) { Some(c) => c, None => return None };
             proof { lemma_node_const(*a, y, c); }
+            match op { Op::Lt | Op::Eq | Op::Shr => {}, _ => return None }
             let (lo, hi) = range(a, fs, x);
             match op {
                 Op::Lt => if hi < c { Some(1) } else if lo >= c { Some(0) } else { None },
@@ -1506,6 +1507,10 @@ pub fn range(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
     requires a.wf(), a.has(x), facts_in(a.ns@, fs@),
     ensures forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> r.0 <= #[trigger] val(a.ns@, q, x) <= r.1,
 {
+    if let Some(c) = as_const(a, x) {
+        proof { lemma_node_const(*a, x, c); }
+        return (c, c);
+    }
     let (lo, hi) = range0(a, fs, x);
     proof { assert(node_ok(a.ns@[x as int], x as int)); }
     if let Node::Bin(Op::Or, _, _) = a.ns[x] {
