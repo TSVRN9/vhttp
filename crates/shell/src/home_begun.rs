@@ -399,6 +399,39 @@ proof fn lemma_no_level(ev: Seq<SpecTlsEvent>, e: Seq<SpecTlsEvent>)
     }
 }
 
+/// No CRYPTO data is owed at a level whose keys are gone, or at which TLS wrote nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_crypto_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind, o: nat)
+    requires
+        !(k is OneRtt) ==> discarded(h, cfg, l, a, k),
+        tls_messages(tls(h, cfg, l, a).1, Level::OneRtt).len() == 0,
+    ensures
+        !debt(h, cfg, l, a, until, Duty::Crypto(k, o)),
+{
+    assert(!owes_crypto(h, cfg, l, a, k, o));
+}
+
+/// ... and no probe.
+#[verifier::spinoff_prover]
+proof fn lemma_probe_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind, n: nat)
+    requires
+        discarded(h, cfg, l, a, k),
+    ensures
+        !debt(h, cfg, l, a, until, Duty::Probe(k, n)),
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_keys_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
+    requires
+        settled_in(h, cfg, l, a),
+        !(k is OneRtt),
+    ensures
+        discarded(h, cfg, l, a, k),
+{
+    reveal(settled_in);
+}
+
 /// The keys of the handshake are gone with it, so are its CRYPTO data and its probes.
 #[verifier::spinoff_prover]
 proof fn lemma_crypto_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
@@ -408,13 +441,20 @@ proof fn lemma_crypto_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     ensures
         !debt(h, cfg, l, a, until, d),
 {
+    hide(debt);
     lemma_no_tickets(h, cfg, l, a);
-    let k = match d {
-        Duty::Crypto(k, _) => k,
-        _ => d->Probe_0,
-    };
-    assert(!(k is OneRtt) ==> discarded(h, cfg, l, a, k)) by {
-        reveal(settled_in);
+    match d {
+        Duty::Crypto(k, o) => {
+            if !(k is OneRtt) {
+                lemma_keys_gone(h, cfg, l, a, k);
+            }
+            lemma_crypto_none(h, cfg, l, a, until, k, o);
+        },
+        Duty::Probe(k, n) => {
+            lemma_keys_gone(h, cfg, l, a, k);
+            lemma_probe_none(h, cfg, l, a, until, k, n);
+        },
+        _ => {},
     }
 }
 
