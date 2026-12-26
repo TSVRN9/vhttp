@@ -513,7 +513,7 @@ proof fn lemma_unit_roomy(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_same_who(h, old, u, new, w, w2, c);
     lemma_unit_before(h, old, u, new, w, w2, c);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
     assert(whole_of(run, units, i + 1)[j] == woven(r, n.addrs, u is Transmit, z, a, xs));
     assert(ld_ok(r) && 0 <= z <= r.steps.len()) by {
@@ -662,7 +662,7 @@ proof fn lemma_born_roomy(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
     let ss = lemma_born_place(h, old, u, new, w, w2, c, x);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
     assert(ld_ok(r)) by {
         reveal(starts_at);
     }

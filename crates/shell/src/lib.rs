@@ -234,6 +234,7 @@ pub mod draws;
 pub mod recovered;
 pub mod ran;
 pub mod recs;
+pub mod pathed;
 pub mod woven;
 pub mod worn;
 pub mod wrote;
