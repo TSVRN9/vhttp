@@ -11,11 +11,12 @@ What was asked of each clause of `crates/shell/src/master.rs`: which lawful serv
 | MM-168 KEY_UPDATE_ERROR needs a packet that parses | too strict | `may_close`: `keys_misused` | `lemma_unread_update_unproved_rejects` |
 | MM-169 AEAD_LIMIT_REACHED counts too few, or asks for an update that §6.1 forbids | too strict | `may_close`: `packets_for`, `gen_got < gen_sent` | `lemma_retired_id_uncounted_rejects`, `lemma_update_not_answered_rejects`; the breach: `lemma_update_was_possible_rejects` |
 | MM-170 the idle wake without the PTO's backoff | too strict | `idle_at(.., true)` | `lemma_idle_without_backoff_rejects` |
+| MM-171 a handshake past its deadline is never given up | too weak | `woken_by`: no wait begins with one | `critic::slept::lemma_kept_past_deadline_rejects` |
 | MM-86, MM-91, MM-93 (cl-mastercheck) | too strict | `frame_ok`, `may_close`, `amp_ok` | `lemma_retired_ids_count_rejects`, `lemma_invalid_token_no_ground_rejects`, `lemma_token_validates_nothing_rejects` |
 
 RCA: docs/rca/2026-12-26-lawful-closes-refused.md for MM-167 to MM-170, MM-86, MM-91, MM-93;
-docs/rca/2026-12-26-crowded-by-strangers.md for the rest. What is now stricter than an RFC is in the list of docs/master-theorem.md.
+docs/rca/2026-12-26-deadline-read-and-ignored.md for MM-171; docs/rca/2026-12-26-crowded-by-strangers.md for the rest. What is now stricter than an RFC is in the list of docs/master-theorem.md.
 
-Left open: `mm-shown-failed` (a TLS failure counts as shown), `mm-slow-handshake` (no clause that a handshake past its deadline is given up).
+Left open: `mm-shown-failed` (a TLS failure counts as shown), `mm-slow-handshake` (a server that never waits may still go on with a handshake past its deadline), `mm-stop-told` (nothing is owed after the operator's stop).
 
 Entry points: `Server::turn`, `part` and `stop` have no `requires`; those of `boot` are met by `serve_keyed` (host.rs), as read.
