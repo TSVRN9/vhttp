@@ -1845,9 +1845,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
-        proof {
-            Connection::lemma_parts_facts(*old(self));
-        }
         let pn_len = match pn_encode_len(self.sent_next_pn(k), self.sent_largest_acked(k)) {
             Some(n) => n,
             None => {
