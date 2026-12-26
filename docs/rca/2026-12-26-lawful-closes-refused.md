@@ -8,5 +8,6 @@
 - **Class**: C6. An unproved clause that asks for more than the RFC, next to a proved one that does not.
 - **Fix**: each clause from the RFC's text, cited there: `idle_at(.., true)`, `retire_prior_to` in `frame_ok`, `token_from`, INVALID_TOKEN in `may_close`.
 - **Catch**: `critic/closes_lawful.rs` has for each the lawful case accepted, and for the closes and the token the nearest breach refused.
+- **Narrowed at the landing**: INVALID_TOKEN had its ground until the handshake was complete, where §8.1.2 says "immediately"; now only while nothing but that close went out (`lemma_token_blamed_late_rejects`).
 - **Evidence**: `critic::closes_lawful`; `blind_rest::lemma_may_token`, `attributed::lemma_kept_for` carry the clauses that are proved of the server's lives.
 - **Left**: the server itself still answers a stale token with nothing (row `mm-stale-token`).

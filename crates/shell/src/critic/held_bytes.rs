@@ -117,6 +117,21 @@ pub proof fn lemma_remember_without_end_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
 {
 }
 
+/// The breach: a challenge waits for its answer, which the window lets go, and the server sleeps for want of room to remember it. RFC 9000 §8.2.2
+/// has congestion control as the only ground to delay a PATH_RESPONSE.
+pub proof fn lemma_echo_waits_for_table_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Seq<u8>, until: Option<u64>)
+    requires
+        debt(h, cfg, l, a, until, Duty::Echo(n, x)),
+        may_fly(h, cfg, l, a),
+        may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
+        sent_unsettled(h, cfg, l, a, pkts(h, a)) >= MAX_RECORDS,
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    hide(debt);
+    assert(owes(h, cfg, l, a, until, Duty::Echo(n, x)));
+}
+
 /// The breach: with nothing in flight there is room, so a server that holds back then is refused as before.
 pub proof fn lemma_none_in_flight_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires

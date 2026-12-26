@@ -312,6 +312,8 @@ proof fn lemma_may_token(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 {
     lemma_folds(h, cfg, l, m, a, b);
     lemma_blind_ends(h, l, m);
+    crate::blind_timely::lemma_strip_shut(h, a);
+    crate::blind_timely::lemma_strip_shut(h, b);
 }
 
 /// The codes that `close_known` leaves open need nothing. INVALID_TOKEN is above; of the others `may_close` reads no act of recovery's.

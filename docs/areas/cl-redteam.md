@@ -17,6 +17,11 @@ What was asked of each clause of `crates/shell/src/master.rs`: which lawful serv
 RCA: docs/rca/2026-12-26-lawful-closes-refused.md for MM-170, MM-86, MM-91, MM-93;
 docs/rca/2026-12-26-deadline-read-and-ignored.md for MM-171; docs/rca/2026-12-26-crowded-by-strangers.md for the rest. What is now stricter than an RFC is in the list of docs/master-theorem.md.
 
+Narrowed at the landing, where the RFC gave less than the branch took:
+- MM-91: INVALID_TOKEN has its ground only while nothing but that close went out ("immediately", RFC 9000 §8.1.2), not until the handshake is complete: `lemma_token_blamed_late_rejects`.
+- MM-102: a full record table excuses no PATH_RESPONSE (RFC 9000 §8.2.2: not delayed "unless constrained by congestion control") and no HANDSHAKE_DONE (RFC 9001 §4.1.2: "as soon as"):
+  `critic::held_bytes::lemma_echo_waits_for_table_rejects`. Ours does keep a PATH_RESPONSE back: row `echo-held-records`.
+
 RCA of MM-101 and MM-102: docs/rca/2026-12-26-small-pieces-owed.md.
 
 MM-167 to MM-169, and MM-173 and MM-174 in the log of this branch, are what cl-causes landed as MM-155, MM-152, MM-153 and in rows mm-close-hsdone and mm-close-refused: its form was kept at the merge, and the numbers are not used.

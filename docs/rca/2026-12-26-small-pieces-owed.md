@@ -9,4 +9,5 @@
   does not stop the probe timer. Bytes that were lost, 256 new ones or more, and a stream's end alone are owed as before.
 - **Catch**: `critic/held_bytes.rs` has both cases accepted, and refuses a server that keeps bytes back though the client acknowledged all that went, or though fewer than four small pieces wait.
 - **Evidence**: `critic::held_bytes`, `critic::debt::lemma_stream_owed`.
-- **Left**: a path that failed its 1200-byte check (row mm-held-records), and `asleep_ok` over the lives (row owes-lift).
+- **Narrowed at the landing**: the first form of `may_go` excused a PATH_RESPONSE and a HANDSHAKE_DONE too, which an RFC has sent at once; `able` asks `may_fly` of both, and `lemma_echo_waits_for_table_rejects` refuses the excuse.
+- **Left**: our server keeps a PATH_RESPONSE back while the table is full (row echo-held-records); a path that failed its 1200-byte check (row mm-held-records), and `asleep_ok` over the lives (row owes-lift).

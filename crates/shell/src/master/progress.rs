@@ -184,6 +184,7 @@ pub open spec fn may_fly(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> b
 }
 
 /// And the server has room to remember one more packet: a client that acknowledges nothing could else have us remember any number.
+/// No excuse where an RFC has the frame sent at once: `able` asks `may_fly` alone of a PATH_RESPONSE and a HANDSHAKE_DONE.
 pub open spec fn may_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     may_fly(h, cfg, l, a) && sent_unsettled(h, cfg, l, a, pkts(h, a)) < MAX_RECORDS
 }
@@ -199,6 +200,11 @@ pub open spec fn sent_unsettled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13
+//# A sender
+//# MAY wait for a short period of time to collect multiple frames before
+//# sending a packet that is not maximally packed, to avoid sending out
+//# large numbers of small packets.
 /// The new bytes of stream `id`, among them `o`, that the server may keep back though the client's credit lets them go. No RFC asks for a byte at
 /// once, and a client that gives credit a byte at a time, or acknowledges every other packet, could else have us remember a piece for each byte.
 /// So they may wait while fewer than `FLOOR` may go, and `MAX_FLUSH` pieces as short went that the client has not acknowledged up to their
@@ -1131,10 +1137,18 @@ pub open spec fn able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty
         // the window does not hold these back
         Duty::Close(_) | Duty::Probe(..) => may_answer(h, cfg, l, a),
         Duty::Stream(id, o) => may_go(h, cfg, l, a) && has_credit(h, cfg, l, a, id, o) && !dripping(h, cfg, l, a, id, o),
-        // it goes where the challenge came from
-        Duty::Echo(n, _) => may_go(h, cfg, l, a) && may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
+        //# An endpoint MUST NOT delay transmission of a
+        //# packet containing a PATH_RESPONSE frame unless constrained by
+        //# congestion control.
+        // so a full table of packets sent is no excuse; it goes where the challenge came from
+        Duty::Echo(n, _) => may_fly(h, cfg, l, a) && may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
         // to the path the client is on, or the one it left
         Duty::Challenge(x) => may_go(h, cfg, l, a) && may_reach(h, cfg, l, a, x),
+        //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+        //# The server MUST send a
+        //# HANDSHAKE_DONE frame as soon as the handshake is complete.
+        Duty::Done => may_fly(h, cfg, l, a),
         _ => may_go(h, cfg, l, a),
     }
 }

@@ -64,7 +64,7 @@ pub proof fn lemma_idle_without_backoff_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
 /// MM-91 (fixed), which was too strict: the close with INVALID_TOKEN that RFC 9000 §8.1.2 says a server SHOULD send had no ground.
 pub proof fn lemma_invalid_token_no_ground_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
-        token_in(h, cfg, born(l)) is Stale && !hs_complete(h, cfg, l, a),
+        token_in(h, cfg, born(l)) is Stale && frames_out(h, a).len() == 0,
     ensures
         may_close(h, cfg, l, a, false, INVALID_TOKEN),
 {
@@ -74,6 +74,15 @@ pub proof fn lemma_invalid_token_no_ground_rejects(h: Seq<Ev>, cfg: SpecConfig, 
 pub proof fn lemma_token_blamed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         !(token_in(h, cfg, born(l)) is Stale),
+    ensures
+        !may_close(h, cfg, l, a, false, INVALID_TOKEN),
+{
+}
+
+/// The breach: the server let the client with the stale token proceed, sent it something, and blames the token after that.
+pub proof fn lemma_token_blamed_late_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        frames_out(h, a).len() > 0 && closed_by_us(h, a) is None,
     ensures
         !may_close(h, cfg, l, a, false, INVALID_TOKEN),
 {

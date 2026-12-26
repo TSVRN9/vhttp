@@ -29,7 +29,7 @@ whose response is owed, and of its pumps while one response is owed at most 100 
 | Premise | Conjunct of `accounts` it is for | Clauses | Rows |
 |---|---|---|---|
 | `acts_allowed` | `life_ok`: `act_ok` of every act | B, C, D, E5 | cl-lift, mm-rec-acts, mm-rec-paths, mm-path-act, mm-persist-anew, mm-evict-owed, cl-spent-ack, cl-reset-corners, e5-deadlines, the mm-close and mm-end rows |
-| `lives_asleep` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, cl-fed-duties, mm-held-records |
+| `lives_asleep` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, cl-fed-duties, mm-held-records, echo-held-records |
 | `replies_due` | `moves` of `Duty::Reply` | E6 | moves-replies-due, refusals-why, refusals-pending |
 | `packets_opened` | `received_ok`: `all_opened` | E4 | cl-recv, mm-second-pass |
 | `errors_answered` | `received_ok`: `errors_seen` | E4, D2 | cl-recv |
@@ -40,7 +40,7 @@ What is no premise, because it follows: `asleep_ok` at a wait, from `lives_aslee
 and the wait ended no later than the connection's own timer); `moves`, from `lives_asleep` and `replies_due` (`moves::theorem_moves`); the rest of `received_ok`, from `answered_ok` and `begun_ok`.
 
 **Known to be false of some runs of our server**, so that `unproved` does not hold there: `lives_asleep`. It refuses a lawful wait
-of a connection whose only path failed its 1200-byte check (row mm-held-records). A wait with four short pieces unacknowledged, with a full record table, or past three PTOs without
+of a connection whose only path failed its 1200-byte check (row mm-held-records). A wait with four short pieces unacknowledged, with a full record table (but for a PATH_RESPONSE, row echo-held-records, and from 992 to 1023 records), or past three PTOs without
 their backoff it allows since MM-101, MM-102 and MM-170. By its definitions, not by a run, it may also ask something of a
 connection whose idle timeout or handshake deadline has passed while its slot is still there, or that closed for a reason it was allowed and not obliged to and could not yet say so
 (row mm-ended-owes, on phase-cl-owes3). These are faults of the statement (`master::debt`, `able`, `due_at`), to be corrected there with their RFC sentences.
@@ -394,7 +394,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-171 a server that woke at the handshake's deadline, or the idle timeout, and went on with the client met the statement | `wakes_for` in `woken_by`: neither had passed when a wait began that the connection outlived; proved |
 | MM-172 (MM-164 again) connections closed for a ClientHello from a forged address counted as clients met | `tls_over`: TLS answered `Complete`; proved, from `done_told` in quictls' `qs_inv` |
 | MM-101 new bytes of a stream were owed at once, a piece for each few bytes of credit | `dripping` in `able`: they may wait while fewer than 256 may go and four pieces as short wait to be acknowledged, or 64 pieces acknowledged lie apart |
-| MM-102 a packet was owed though the server remembers all it can of those in flight | `may_go`: `sent_unsettled` below 1024, our own number: no RFC gives one |
+| MM-102 a packet was owed though the server remembers all it can of those in flight | `may_go`: `sent_unsettled` below 1024, our own number: no RFC gives one. Not of a PATH_RESPONSE or a HANDSHAKE_DONE (`able`: `may_fly`), which RFC 9000 §8.2.2 and RFC 9001 §4.1.2 have sent at once |
 | MM-86, MM-91, MM-93 IDs replaced at once; the close with INVALID_TOKEN; an address that returned our Retry's token | `retire_prior_to` in `frame_ok`; `may_close`; `token_from` in `amp_ok` (RFC 9000 §5.1.1, §8.1.2) |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
@@ -411,7 +411,9 @@ docs/areas/cl-mastercheck.md, the others rows of docs/carryovers.tsv:
   it sends, and §10.3 makes the Stateless Reset a MAY; ours sends each.
 
 Open:
-- MM-102's other half (`mm-held-records`), too strict: a server that sends nothing on a path that failed its 1200-byte check, the only one it has.
+- MM-102's other half (`mm-held-records`), too strict: a server that sends nothing on a path that failed its 1200-byte check, the only one it has. And our server keeps new packets back from 992 records on
+  (`N_DATA`), 32 short of what `may_go` excuses.
+- `echo-held-records`: our server keeps a PATH_RESPONSE back while its record table is full, which the statement refuses (RFC 9000 §8.2.2).
 - MM-10: `Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements.
 - MM-15 (read): a datagram taken while a timer was due is held and in no event until its turn comes.
 - MM-90: the challenge to the path the client left: quic owes and sends it at every move; that no life sleeps on `owes_left` is not proved (E7).
