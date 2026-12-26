@@ -108,6 +108,8 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **"A step of this kind exists since" composes over histories; a fact about the final state does not.** `ld_marks::unmarked`, `renewed`, `marks_last`.
 - **A proved clause is implied by `act_ok`, and named.** Where `act_ok` is too strict, prove the weaker clause that lawful servers keep, show in the critic that `act_ok` implies it and that a bad history is refused, and open a row for
   the difference (`grows_met`; the clause was then put right, MM-140).
+- **`rx_log` carries a fact about one packet up to the lives.** Say it in quic of `n.rx_log.last()`, relative to the step's two states (`rx_followed`); a refeed or a quiet step then takes a two-line lemma each. In shell the packets of
+  the whole acts are those of `rx_log` (`roads::lemma_plains_told`), and act and packet are matched by their place from the end.
 - **State facts on the history's own state (`ld.now_state().v`) for users outside quic**, not on the connection's field that equals it.
 
 ## From cl-r8

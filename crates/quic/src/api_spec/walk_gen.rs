@@ -288,4 +288,70 @@ pub proof fn lemma_walk_rx(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, k: SpecKe
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+//# A packet with a short header does not include a length, so it can only
+//# be the last packet included in a UDP datagram.
+/// Only the last of `ps` may be a 1-RTT packet.
+pub open spec fn short_ends(ps: Seq<SpecPlain>) -> bool {
+    forall|i: int| 0 <= i < ps.len() - 1 ==> !((#[trigger] ps[i]).kind is OneRtt)
+}
+
+/// A 1-RTT packet handed over reaches the datagram's end.
+#[verifier::spinoff_prover]
+proof fn lemma_step_ends(b: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>, nn: SpecKeyPair,
+    now: u64, pto: u64)
+    requires
+        b.len() <= MAX_UDP_PAYLOAD,
+    ensures
+        rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).0 matches Ok((Some(p), n)) ==> p.kind is OneRtt ==> n >= b.len(),
+{
+    hide(rfc_open);
+    hide(kp_bit);
+    hide(kp_pn);
+    hide(key_sel);
+    lemma_header_bounds(b);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_walk_ends_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
+    nn: SpecKeyPair, now: u64, pto: u64)
+    requires
+        d.len() <= MAX_UDP_PAYLOAD,
+    ensures
+        short_ends(open_from_kp(d, off, keys, kp, f, largest, nn, now, pto).0),
+    decreases d.len() - off,
+{
+    hide(rfc_unprotect_kp);
+    let r0 = open_from_kp(d, off, keys, kp, f, largest, nn, now, pto);
+    if off < d.len() && !rx_over(kp, f) {
+        lemma_step_ends(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
+        let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
+        if let Ok((p, n)) = u.0 {
+            if n > 0 && off + n <= d.len() {
+                let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+                lemma_walk_ends_from(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+                if p is Some {
+                    assert(r0.0 == seq![p->Some_0] + r.0);
+                    assert forall|i: int| 0 <= i < r0.0.len() - 1 implies !((#[trigger] r0.0[i]).kind is OneRtt) by {
+                        if i > 0 {
+                            assert(r0.0[i] == r.0[i - 1]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Of the packets a datagram's walk hands over, only the last may be a 1-RTT packet.
+pub proof fn lemma_walk_ends(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>, nn: SpecKeyPair,
+    now: u64, pto: u64)
+    ensures
+        short_ends(rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).0.packets),
+{
+    if d.len() <= MAX_UDP_PAYLOAD {
+        lemma_walk_ends_from(d, 0, keys, kp, f, largest, nn, now, pto);
+    }
+}
+
 } // verus!

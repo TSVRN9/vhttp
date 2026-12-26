@@ -898,6 +898,8 @@ proof fn lemma_life_named(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
             let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
             lemma_open_begins(h, old, u, new, w, w2, fs, c);
             lemma_named_woven(h, q.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
+            let a = woven(q.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
+            crate::pathed::lemma_pathed_named(h, new.hist, a, b.len() as int, crate::pathed::road(old, c), crate::pathed::road(new, c));
         }
     }
 }

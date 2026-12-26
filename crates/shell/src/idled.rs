@@ -475,9 +475,28 @@ proof fn lemma_idled_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
     }
 }
 
-/// A slot that the datagram made.
+/// The packets a life opened are those its connection logged, and nothing broke an open one.
 #[verifier::spinoff_prover]
-proof fn lemma_idled_born(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+proof fn lemma_idled_heard(s: SpecServer, w: World, c: ConnId)
+    requires
+        world_ok(s, w),
+        heard_ok(s, w),
+        all_led(s, w),
+        w.who.contains_key(c),
+        s.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        led_ok(w.ls[w.who[c]], s.slots[c].q),
+        packets_opened(w.ls[w.who[c]].acts) == s.slots[c].q.h3s.conn.rx_log.len(),
+        unbroken(s.slots[c].q),
+{
+    reveal(heard_ok);
+    reveal(all_led);
+    lemma_rx_len(s.hist, s.cfg, w.ls[w.who[c]], s.slots[c].q);
+}
+
+/// The first act of a slot that the datagram made is of that datagram, and none after it moves the clock.
+#[verifier::spinoff_prover]
+proof fn lemma_born_unmoved(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         acts_as(w2, acts_next(old, u, new, w)),
@@ -488,19 +507,19 @@ proof fn lemma_idled_born(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
         ({
             let a = w2.ls[w2.who[c]].acts;
             &&& a.len() > 0
-            &&& time_of(h, a) == new.last_now
-            &&& idles(h, a, new.slots[c].q)
+            &&& a[0] matches Act::Opened { at, .. } ==> at == old.hist.len()
+            &&& a[0] matches Act::Refused { at, .. } ==> at == old.hist.len()
+            &&& a[0] is Opened || a[0] is Refused
+            &&& new.slots[c].q.h3s.conn.v_phase_spec() is Open && unbroken(new.slots[c].q) ==> a[0] is Opened
+            &&& unmoved(a.skip(1))
         }),
 {
     let n = old.hist.len() as int;
     let q = new.slots[c].q;
     let l = w2.ls[w2.who[c]];
     lemma_unit_new(h, old, u, new, w, w2, c);
-    lemma_quiet_now(old, u, new);
     lemma_born_is(old, u, new, w, c);
     let ss = lemma_born_acts(old, u, new, w, w2, c);
-    let (d, now, rk, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
-    assert(new.hist[n] == h[n]);
     let (a, y) = (l.acts, l.acts[0]);
     assert(world_ok(new, w2)) by {
         reveal(unit_at);
@@ -523,19 +542,51 @@ proof fn lemma_idled_born(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
             assert(is_said(ss[0]));
         }
     }
+    if q.h3s.conn.v_phase_spec() is Open && unbroken(q) {
+        lemma_open_opened(q);
+    }
+}
+
+/// A slot that the datagram made.
+#[verifier::spinoff_prover]
+proof fn lemma_idled_born(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        acts_as(w2, acts_next(old, u, new, w)),
+        heard_ok(new, w2),
+        all_led(new, w2),
+        !w.who.contains_key(c) && w2.who.contains_key(c),
+    ensures
+        ({
+            let a = w2.ls[w2.who[c]].acts;
+            &&& a.len() > 0
+            &&& time_of(h, a) == new.last_now
+            &&& idles(h, a, new.slots[c].q)
+        }),
+{
+    let n = old.hist.len() as int;
+    let q = new.slots[c].q;
+    let l = w2.ls[w2.who[c]];
+    lemma_unit_new(h, old, u, new, w, w2, c);
+    lemma_quiet_now(old, u, new);
+    lemma_born_unmoved(h, old, u, new, w, w2, c);
+    let (d, now, rk, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
+    assert(new.hist[n] == h[n]);
+    let (a, y) = (l.acts, l.acts[0]);
+    assert(world_ok(new, w2)) by {
+        reveal(unit_at);
+    }
+    let one = a.take(1);
+    let xs = a.skip(1);
+    assert(a =~= one + xs);
     assert(one.drop_last() =~= Seq::<Act>::empty());
     assert(one.last() == y);
     assert(time_of(h, one) == old.last_now);
     lemma_active_more(h, one, xs);
     if q.h3s.conn.v_phase_spec() is Open {
-        assert(led_ok(l, q)) by {
-            reveal(all_led);
-        }
-        reveal(heard_ok);
-        lemma_rx_len(new.hist, new.cfg, l, q);
+        lemma_idled_heard(new, w2, c);
         lemma_accept_idle(d, now, rk, tp, q, ev);
         assert(packets_opened(a) > 0) by {
-            lemma_open_opened(q);
             assert(y is Opened);
         }
         reveal_with_fuel(packets_opened, 2);
