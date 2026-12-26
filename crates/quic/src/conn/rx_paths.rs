@@ -479,6 +479,7 @@ impl Connection {
             c.idle == idle_after(a.idle, true, c.now),
             c.peer_tp == a.peer_tp,
             crate::api_spec::ld_frames::ld_frames(a.ld_run(), c.ld_run(), crate::api_spec::ld_frames::of_kind(p.kind, p.frames), c.now, c.peer_ack_tp_spec()),
+            p.kind is OneRtt && c.recv(p.kind).largest_spec() == Some(p.pn) ==> crate::api_spec::conn_paths::path_followed(c.paths, path, p.frames),
         ensures
             Connection::packet_took(a, c, path, p, true),
     {
@@ -544,6 +545,8 @@ impl Connection {
             o.recv(k).received_pns()
         }
         &&& t ==> !o.recv(p.kind).received_pns().contains(p.pn)
+        // RFC 9000 §9.3: the newest packet, unless it only probed, takes the connection to its path.
+        &&& t && p.kind is OneRtt && c.recv(p.kind).largest_spec() == Some(p.pn) ==> crate::api_spec::conn_paths::path_followed(c.paths, path, p.frames)
         &&& c.now == o.now && c.peer_tp == o.peer_tp
         // RFC 9000 §10.1: a packet processed restarts the idle timer, and one dropped does not.
         &&& c.idle == idle_after(o.idle, t, c.now)

@@ -3145,6 +3145,7 @@ impl Connection {
         let (eliciting, non_probing, _) = scan_frames_b(frames.as_slice(), Tracked(bud));
         proof {
             assert(eliciting == crate::payload::frames_elicit(p@.frames)) by { lemma_elicit_view(frames@); }
+            assert(non_probing == !crate::api_spec::conn_paths::frames_probe(p@.frames)) by { lemma_probe_view(frames@); }
         }
         let f = self.on_frames_b(k, path, dcid.as_slice(), frames, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
         let ghost s1 = *self;
@@ -3441,6 +3442,9 @@ impl Connection {
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
             final(self).paths.has(path),
+            // RFC 9000 §9.3: it went where the newest non-probing packet came from, or could not.
+            k is OneRtt && non_probing && final(self).recv(k).largest_spec() == Some(pn) ==> final(self).paths.active_spec() == path
+                || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept_g(*old(self), 0),

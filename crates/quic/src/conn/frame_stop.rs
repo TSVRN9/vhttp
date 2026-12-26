@@ -5,6 +5,8 @@
 use super::*;
 // Spec-only names: erased in a plain build.
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_paths::{path_followed, paths_stand, reaches};
 use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::v_count_ch;
@@ -676,6 +678,7 @@ pub open spec fn gate_moves(v: SpecConn, path: PathId, p: SpecPlain, v2: SpecCon
     } else {
         0
     }) + v_count_ch(p.frames)
+    &&& p.kind is OneRtt && v2.v_recv(p.kind).largest_spec() == Some(p.pn) ==> path_followed(v2.paths.paths, path, p.frames)
 }
 
 /// `p` was dropped, or its frames ran, none breaking a rule or ending the connection; `v2` is the state after it.
@@ -925,6 +928,36 @@ pub proof fn lemma_first_marked(old: SpecConn, new: SpecConn, path: PathId, len:
     }
 }
 
+/// The datagram's last packet, processed, was the 1-RTT packet of the highest number: the connection is on its path, or could not go there, or
+/// the packet only probed (RFC 9000 §9.3).
+pub proof fn lemma_last_followed(old: SpecConn, new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>)
+    requires
+        conn_marked(old, new, path, len, ps, err, took),
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Open,
+        ps.len() > 0,
+        took.last(),
+        ps.last().kind is OneRtt,
+        new.v_recv(PacketKind::OneRtt).largest_spec() == Some(ps.last().pn),
+    ensures
+        path_followed(new.paths.paths, path, ps.last().frames),
+{
+    reveal(conn_marked);
+    let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, new, err, took);
+    let e = ps.len() - 1;
+    if n <= e {
+        assert(took[e] == (e == n && !(new.v_phase_spec() is Open)));
+    }
+    assert(ps.take(n) =~= ps && took.take(n) =~= took);
+    reveal(marks_run);
+    let m = choose|m: SpecConn| marks_run(v0, path, len, ps[0].dcid, ps.drop_last(), took.drop_last(), m) && #[trigger] packet_runs(m, path, len, ps[0].dcid, ps.last(), v)
+        && took.last() == packet_taken(m, path, len, ps[0].dcid, ps.last());
+    reveal(packet_runs);
+    reveal(gate_moves);
+    assert(new.v_recv(PacketKind::OneRtt) == v.v_recv(PacketKind::OneRtt));
+    assert(reaches(new.paths.paths, path) == reaches(v.paths.paths, path));
+}
+
 proof fn lemma_marks_first(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
     requires
         marks_run(v, path, len, first, ps, took, v2),
@@ -1046,9 +1079,9 @@ pub open spec fn err_taken(v: SpecConn, path: PathId, len: usize, first: Seq<u8>
     err matches Some((_, h)) && h.dcid == first && v.v_gate_spec(path, len, h)
 }
 
-/// No packet was processed from `b` to `a`, nor did the connection's clock move.
+/// No packet was processed from `b` to `a`, nor did the connection's clock move, nor the connection to another path.
 pub open spec fn rx_same(a: SpecConn, b: SpecConn) -> bool {
-    a.v_pns_keyed(b) && a.v_now_spec() == b.v_now_spec()
+    a.v_pns_keyed(b) && a.v_now_spec() == b.v_now_spec() && paths_stand(a.paths.paths, b.paths.paths)
 }
 
 pub proof fn lemma_pns_chain(a: SpecConn, b: SpecConn, c: SpecConn)
@@ -1729,6 +1762,7 @@ impl Connection {
             c.lc == m.lc,
             c.pns_keyed(m),
             c.now == m.now,
+            paths_stand(c.paths, m.paths),
             gate_kept(m.view_spec(), c.view_spec(), path, len),
             conn_frames_judged(o.view_spec(), m.view_spec(), path, len, ps, err),
         ensures
@@ -1760,6 +1794,7 @@ impl Connection {
             c.lc == m.lc,
             c.pns_keyed(m),
             c.now == m.now,
+            paths_stand(c.paths, m.paths),
             c.issued_g@ == m.issued_g@,
             gate_kept(m.view_spec(), c.view_spec(), path, len),
             conn_marked(o.view_spec(), m.view_spec(), path, len, ps, err, took),
