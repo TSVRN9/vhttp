@@ -106,6 +106,23 @@ proof fn lemma_whole_bare(g: Seq<Fr>, x: u64)
     assert(ended_at(g, x, n));
 }
 
+/// And the other way.
+#[verifier::spinoff_prover]
+pub proof fn lemma_whole_had(g: Seq<Fr>, x: u64)
+    requires
+        whole_in(g, x),
+    ensures
+        had_all(rfc_recv(x, 0, Seq::empty()), bare(g), x),
+{
+    let r0 = rfc_recv(x, 0, Seq::empty());
+    let n = choose|n: nat| #[trigger] ended_at(g, x, n) && n <= bytes_in(g, x).len();
+    assert(r0.ins + chunks_in(bare(g), x) =~= chunks_in(bare(g), x));
+    lemma_bare_end(g, x, n);
+    lemma_bare_chunks(g, x);
+    assert(bytes_in(g, x).len() == rfc_contiguous(rfc_received(chunks_in(bare(g), x))));
+    assert(end_at(r0, bare(g), x, n));
+}
+
 /// A stream cut short by the acts' frames was cut off in the connection.
 #[verifier::spinoff_prover]
 proof fn lemma_cut_bare(g: Seq<Fr>, x: u64)

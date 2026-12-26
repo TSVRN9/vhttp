@@ -70,7 +70,7 @@ pub open spec fn cut_off(r0: SpecRecv, fs: Seq<SpecFrame>, id: u64) -> bool {
 
 /// Receiving part `r0` of stream `id` became `r1` by the frames `fs`: their pieces appended, none dropped unless the part
 /// is terminal, and a terminal part stays as it was. A final size is a FIN's of `fs`, or a reset's, which is in `fs`; until the
-/// part is terminal it is that of every FIN taken; and a reset that cut the stream off left the part over.
+/// part is terminal it is that of every FIN taken; and a reset left the part over exactly if it cut the stream off.
 pub open spec fn part_took(r0: SpecRecv, r1: SpecRecv, fs: Seq<SpecFrame>, id: u64) -> bool {
     &&& r0.ins.is_prefix_of(r1.ins)
     &&& r1.ins.is_prefix_of(r0.ins + chunks_in(fs, id))
@@ -82,6 +82,7 @@ pub open spec fn part_took(r0: SpecRecv, r1: SpecRecv, fs: Seq<SpecFrame>, id: u
     }
     &&& r1.state is ResetRead ==> r0.state is ResetRead || rst_in(fs, id)
     &&& cut_off(r0, fs, id) ==> terminal(r1.state)
+    &&& r1.state is ResetRead ==> r0.state is ResetRead || cut_off(r0, fs, id)
     &&& fins_known(r0, r1, fs, id)
 }
 
@@ -201,15 +202,70 @@ proof fn lemma_cut_cat(r0: SpecRecv, r1: SpecRecv, a: Seq<SpecFrame>, b: Seq<Spe
     }
 }
 
+/// Cut off by either of two lists: so it is by one after the other.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_on(r0: SpecRecv, r1: SpecRecv, a: Seq<SpecFrame>, b: Seq<SpecFrame>, id: u64)
+    requires
+        part_took(r0, r1, a, id),
+        cut_off(r0, a, id) || !terminal(r1.state) && cut_off(r1, b, id),
+    ensures
+        cut_off(r0, a + b, id),
+{
+    reveal(cut_off);
+    let c = a + b;
+    if cut_off(r0, a, id) {
+        let i = choose|i: int| 0 <= i < a.len() && is_rst(#[trigger] a[i], id) && !had_all(r0, a.take(i), id);
+        assert(c.take(i) =~= a.take(i));
+        assert(c[i] == a[i]);
+    } else {
+        let j = choose|j: int| 0 <= j < b.len() && is_rst(#[trigger] b[j], id) && !had_all(r1, b.take(j), id);
+        let (i, g) = (a.len() + j, b.take(j));
+        let d = c.take(i);
+        assert(c[i] == b[j]);
+        assert(d =~= a + g);
+        lemma_chunks_cat(a, g, id);
+        assert(r1.ins + chunks_in(g, id) =~= r0.ins + chunks_in(d, id));
+        if had_all(r0, d, id) {
+            let n = choose|n: nat| #[trigger] end_at(r0, d, id, n) && n <= rfc_contiguous(rfc_received(r0.ins + chunks_in(d, id)));
+            if fin_in(d, id, n) {
+                let k = choose|k: int| 0 <= k < d.len() && (#[trigger] d[k] matches SpecFrame::Stream { stream_id, offset, data, fin }
+                    && stream_id == id && fin && offset + data.len() == n);
+                if k < a.len() {
+                    assert(a[k] == d[k]);
+                    assert(fin_in(a, id, n));
+                } else {
+                    assert(g[k - a.len()] == d[k]);
+                    assert(fin_in(g, id, n));
+                }
+            }
+            assert(end_at(r1, g, id, n));
+        }
+    }
+}
+
 /// What it takes for one frame to cut the stream off.
 proof fn lemma_cut_one(r0: SpecRecv, f: SpecFrame, id: u64)
     ensures
+        is_rst(f, id) && !(r0.final_size matches Some(n) && n <= rfc_contiguous(rfc_received(r0.ins))) ==> cut_off(r0, seq![f], id),
+        cut_off(r0, seq![f] + seq![SpecFrame::Ping], id) ==> cut_off(r0, seq![f], id),
         cut_off(r0, seq![f], id) ==> is_rst(f, id) && !(r0.final_size matches Some(n) && n <= rfc_contiguous(rfc_received(r0.ins))),
         cut_off(r0, seq![f], id) ==> cut_off(r0, seq![f] + seq![SpecFrame::Ping], id),
 {
     reveal(cut_off);
+    let (e, p) = (Seq::<SpecFrame>::empty(), seq![f] + seq![SpecFrame::Ping]);
+    assert(seq![f].take(0) =~= e && p.take(0) =~= e);
+    assert(seq![f][0] == f && p[0] == f);
+    assert(chunks_in(e, id) =~= Seq::<(nat, Seq<u8>)>::empty());
+    assert(r0.ins + chunks_in(e, id) =~= r0.ins);
+    if had_all(r0, e, id) {
+        let n = choose|n: nat| #[trigger] end_at(r0, e, id, n) && n <= rfc_contiguous(rfc_received(r0.ins + chunks_in(e, id)));
+        assert(r0.final_size == Some(n));
+    }
+    if cut_off(r0, p, id) {
+        let i = choose|i: int| 0 <= i < p.len() && is_rst(#[trigger] p[i], id) && !had_all(r0, p.take(i), id);
+        assert(i == 0);
+    }
     if cut_off(r0, seq![f], id) {
-        let e = Seq::<SpecFrame>::empty();
         assert(seq![f].take(0) =~= e);
         assert(chunks_in(e, id) =~= Seq::<(nat, Seq<u8>)>::empty());
         assert(r0.ins + chunks_in(e, id) =~= r0.ins);
@@ -267,6 +323,9 @@ pub proof fn lemma_part_trans(r0: SpecRecv, r1: SpecRecv, r2: SpecRecv, a: Seq<S
     lemma_chunks_cat(a, b, id);
     if cut_off(r0, a + b, id) && !terminal(r1.state) {
         lemma_cut_cat(r0, r1, a, b, id);
+    }
+    if r2.state is ResetRead && !(r0.state is ResetRead) {
+        lemma_cut_on(r0, r1, a, b, id);
     }
     let (ca, cb) = (chunks_in(a, id), chunks_in(b, id));
     assert(r0.ins + (ca + cb) =~= r0.ins + ca + cb);
@@ -408,6 +467,8 @@ proof fn lemma_input_took(id: u64, w: u64, t: Seq<SpecRecvIn>, i: SpecRecvIn, f:
     let (r0, r1) = (rfc_recv(id, w, t), rfc_recv(id, w, t.push(i)));
     lemma_recv_push(id, w, t, i);
     lemma_recv_inv(id, w, t);
+    // An end known and not reached: the bytes in order stop short of it.
+    lemma_contiguous_le(rfc_received(r0.ins), r0.high);
     lemma_cut_one(r0, f, id);
     assert(seq![f].drop_last() =~= Seq::<SpecFrame>::empty());
     assert(chunks_in(seq![f].drop_last(), id) =~= Seq::<(nat, Seq<u8>)>::empty());
