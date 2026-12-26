@@ -321,14 +321,12 @@ proof fn lemma_seen_short(b: Seq<TlsCall>, seen: nat, k: int)
     assert(b.take(k).take(seen as int) =~= b.take(seen as int));
 }
 
-/// Loss recovery, of a connection that ended in a call which took the packet of entry `k` alone: it gave up spaces at most, then did the steps of the first
-/// `f` frames, and steps no frame decides.
+/// Loss recovery, of a connection that ended in a call which took the packet of entry `k` alone: it did the steps of the first `f` frames, and
+/// others that no frame decides.
 #[verifier::opaque]
-pub open spec fn took_first(o: SpecConn, n: SpecConn, b: Seq<TlsCall>, k: int, f: int, now: u64, m: LdRun, z: LdRun) -> bool {
-    &&& 0 <= f <= b[k]->Got_p.frames.len()
-    &&& ld_idle(o.ld, m)
-    &&& ld_frames(m, z, of_kind(b[k]->Got_p.kind, b[k]->Got_p.frames.take(f)), now, ack_tp_in(b.take(b[k]->Got_seen as int)))
-    &&& ld_idle(z, n.ld)
+pub open spec fn took_first(o: SpecConn, n: SpecConn, b: Seq<TlsCall>, k: int, f: int, now: u64) -> bool {
+    let p = b[k]->Got_p;
+    0 <= f <= p.frames.len() && ld_frames(o.ld, n.ld, of_kind(p.kind, p.frames.take(f)), now, ack_tp_in(b.take(b[k]->Got_seen as int)))
 }
 
 /// The entries before the packet's do no step that a frame decides.
@@ -518,7 +516,7 @@ pub proof fn lemma_pump_fed(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
 
 /// The steps of the call that took that packet and ended the connection.
 #[verifier::spinoff_prover]
-pub proof fn lemma_one_heard(old: SpecQuicServer, d: Seq<u8>, path: PathId, t: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, k: int) -> (e: (int, LdRun, LdRun))
+pub proof fn lemma_one_heard(old: SpecQuicServer, d: Seq<u8>, path: PathId, t: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, k: int) -> (f: int)
     requires
         receive_step(old, d, path, t, r, new, ev),
         old.h3s.conn.v_phase_spec() is Open,
@@ -526,11 +524,15 @@ pub proof fn lemma_one_heard(old: SpecQuicServer, d: Seq<u8>, path: PathId, t: u
         one_got(old.log, new.log, k),
         new.log[k]->Got_seen <= k,
     ensures
-        took_first(old.h3s.conn, new.h3s.conn, new.log, k, e.0, clamped(t, old.h3s.conn.now), e.1, e.2),
+        took_first(old.h3s.conn, new.h3s.conn, new.log, k, f, clamped(t, old.h3s.conn.now)),
         new.h3s.conn.hs.peer_tp == old.h3s.conn.hs.peer_tp,
         conn_ld_ok(old.h3s.conn) && conn_ld_ok(new.h3s.conn),
         crate::api_spec::qs_gone::timer_told(old),
-        new.log[k]->Got_p.kind is Handshake || new.h3s.conn.live == old.h3s.conn.live,
+        // RFC 9001 §4.9.1: only a Handshake packet ends a space, the Initial one
+        some_early(old.h3s.conn.ld.now_state(), new.h3s.conn.ld.now_state()) ==> new.log[k]->Got_p.kind is Handshake && !given_up(
+            old.h3s.conn.ld.now_state(),
+            PacketKind::Initial,
+        ),
 {
     assert(call_at(old, new, t));
     lemma_call_led(old, new, t);
@@ -544,9 +546,16 @@ pub proof fn lemma_one_heard(old: SpecQuicServer, d: Seq<u8>, path: PathId, t: u
     let (a, b, i) = (old.h3s.conn.ld, new.h3s.conn.ld, old.log.len());
     let now = clamped(t, old.h3s.conn.now);
     reveal(cut);
-    let e = lemma_cut_one(a, b, new.log, i, k, now);
+    let (f, m, z) = lemma_cut_one(a, b, new.log, i, k, now);
+    let p = new.log[k]->Got_p;
+    let (xs, none, tp) = (of_kind(p.kind, p.frames.take(f)), Seq::<(PacketKind, SpecFrame)>::empty(), ack_tp_in(new.log.take(new.log[k]->Got_seen as int)));
+    lemma_frames_idle(m, z, b, xs, now, tp);
+    lemma_frames_nil(a, m, none, now, tp);
+    lemma_frames_cat(a, m, b, none, xs, now, tp);
+    assert(none + xs =~= xs);
     reveal(took_first);
-    e
+    reveal(conn_ld_ok);
+    f
 }
 
 } // verus!
