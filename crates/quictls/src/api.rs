@@ -889,7 +889,6 @@ proof fn lemma_few_around(c: SpecConn, t: SpecTls, v: SpecQuicServer)
     ensures
         crate::api_spec::qs_credit::few_told(v),
 {
-    reveal(crate::api_spec::qs_tls::done_told);
     crate::api_spec::qs_credit::lemma_few_told(v);
 }
 

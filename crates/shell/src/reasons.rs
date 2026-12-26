@@ -154,10 +154,10 @@ proof fn lemma_close_reasoned(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map
         known_so(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].kind, l.acts[i]->Sent_ps[m].frames[x]),
 {
     let (a, ps) = (l.acts.take(i), l.acts[i]->Sent_ps);
-    assert(exists|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q) && early_so(h, cfg, l, a, q) && aead_so(h, o, j, a, ps, q) && began_so(l, q)) by {
+    assert(exists|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q) && early_so(h, cfg, l, a, q) && aead_so(h, o, j, a, ps, q)) by {
         reveal(grounded);
     }
-    let q = choose|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q) && early_so(h, cfg, l, a, q) && aead_so(h, o, j, a, ps, q) && began_so(l, q);
+    let q = choose|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q) && early_so(h, cfg, l, a, q) && aead_so(h, o, j, a, ps, q);
     lemma_ground_why(h, cfg.chains, l.tp, a, ps, q, m, x);
     let (app, c, why) = q.h3s.conn.v_close_spec()->0;
     assert(has_close(ps));
@@ -177,7 +177,6 @@ proof fn lemma_close_reasoned(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map
                 assert(a[i] == l.acts[i] && a[j] == l.acts[j]);
             }
         }
-        reveal(began_so);
         lemma_app_judged(h, cfg, l, a, q, c);
     }
     lemma_known_so(h, cfg, l, a, ps[m].kind, app, c, why);
