@@ -235,6 +235,49 @@ proof fn lemma_slot_view(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c
     reveal(open_view);
 }
 
+/// Of one view.
+#[verifier::spinoff_prover]
+proof fn lemma_slots_fine(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World)
+    requires
+        world_ok(s, w),
+        logs_ok(s, w),
+        heard_ok(s, w),
+        all_led(s, w),
+        h3_told(s, w),
+        opens_quiet(s, w),
+        opens_heed(h, s, w),
+        s.hist.is_prefix_of(h),
+        s.cfg == cfg,
+    ensures
+        opens_fine(h, cfg, s, w),
+{
+    assert forall|c: ConnId| #[trigger] w.who.contains_key(c) && s.slots[c].q.v_conn_spec().v_phase_spec() is Open implies no_end(
+        h, cfg, w.ls[w.who[c]], w.ls[w.who[c]].acts) by {
+        lemma_slot_view(h, cfg, s, w, c);
+        lemma_view_open(h, cfg, w.ls[w.who[c]], s.slots[c].q);
+    }
+    reveal(opens_fine);
+}
+
+/// The logs of a view of the run, and its history.
+#[verifier::spinoff_prover]
+proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        logs_ok(run[k], led_of(run, units, k).0),
+        run[k].hist.is_prefix_of(h),
+{
+    if k < units.len() {
+        lemma_run_led(h, cfg, run, units, k);
+        crate::taken::lemma_prefix(h, cfg, run, units, k);
+    } else {
+        lemma_view_end(h, cfg, run, units);
+    }
+}
+
 /// At every view of a run.
 #[verifier::spinoff_prover]
 proof fn lemma_opens_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
@@ -246,25 +289,14 @@ proof fn lemma_opens_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         opens_fine(h, cfg, run[k], led_of(run, units, k).0),
 {
     hide(server_ok_run);
-    let (s, w) = (run[k], led_of(run, units, k).0);
     crate::h3_run::lemma_h3_upto(h, cfg, run, units, k);
     lemma_led_heard(h, cfg, run, units, k);
     lemma_led_known(h, cfg, run, units, k);
     lemma_opens_quiet(h, cfg, run, units, k);
     lemma_opens_heed(h, cfg, run, units, k);
     crate::compose::lemma_run_cfg(h, cfg, run, units, k);
-    if k < units.len() {
-        lemma_run_led(h, cfg, run, units, k);
-        crate::taken::lemma_prefix(h, cfg, run, units, k);
-    } else {
-        lemma_view_end(h, cfg, run, units);
-    }
-    assert forall|c: ConnId| #[trigger] w.who.contains_key(c) && s.slots[c].q.v_conn_spec().v_phase_spec() is Open implies no_end(
-        h, cfg, w.ls[w.who[c]], w.ls[w.who[c]].acts) by {
-        lemma_slot_view(h, cfg, s, w, c);
-        lemma_view_open(h, cfg, w.ls[w.who[c]], s.slots[c].q);
-    }
-    reveal(opens_fine);
+    lemma_view_logs(h, cfg, run, units, k);
+    lemma_slots_fine(h, cfg, run[k], led_of(run, units, k).0);
 }
 
 /// The last view.

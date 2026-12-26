@@ -317,6 +317,12 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 82. **One seed's dev run hides a dear lemma; the spec behind the fact decides which `hide` pays.** `shell::critic::master_rejects::lemma_keys_of_an_earlier_turn_rejects` 118% on seed 2: `hide(taken_ok)` left 86% to
     100%, `hide(discarded)` 4% on all five, both 17%.
 
+83. **An exec fn that adds up what two callees cost: hand the callee's part over closed, and add in the lemma alone.** `shell::server::second_half` 150% after a merge. A lemma for the closing proof with the sums as its `requires` left
+    98% to 107%, the budgets before and after each callee as plain arguments 100% to 107%; the five facts about the rest as one opaque spec that `work_rest` ensures (`rest_two`) 76% to 90%, and the idle arm's return in a lemma 45% to 47%.
+84. **A lemma that gathers facts of the run and then says one thing of each slot: the slots in a lemma of one view.** `shell::timely::lemma_opens_fine` 46% on seeds 0 to 2, 108% on 3 and 4 (dev), 4% on all five with `lemma_slots_fine`.
+85. **After a merge, "resource limit" on a tiny lemma: a side's clause got stronger (move 39 again).** `used::lemma_no_read_due` ran out because one branch excused "reset" and the other only "reset and cut off". The code did the stronger thing
+    already; the exemption had to be sharpened at the bottom (`part_took`) and in each statement above it.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.
