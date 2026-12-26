@@ -17,11 +17,38 @@ use vstd::arithmetic::power2::pow2;
 verus! {
 
 /// MM-24 (fixed): the 1-RTT probe timeout expires before the handshake is confirmed (RFC 9002 §6.2.1).
+#[verifier::spinoff_prover]
 pub proof fn lemma_pto_unconfirmed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         !hs_complete(h, cfg, l, a),
     ensures
         !act_ok(h, cfg, l, a, Act::Pto { k: PacketKind::OneRtt }),
+{
+    hide(act_ok);
+    hide(pto_at);
+    lemma_no_pto_yet(h, cfg, l, a);
+    if act_ok(h, cfg, l, a, Act::Pto { k: PacketKind::OneRtt }) {
+        lemma_pto_set(h, cfg, l, a, PacketKind::OneRtt);
+    }
+}
+
+/// A probe timeout that expires was set.
+#[verifier::spinoff_prover]
+proof fn lemma_pto_set(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
+    requires
+        act_ok(h, cfg, l, a, Act::Pto { k }),
+    ensures
+        pto_at(h, cfg, l, a, k) is Some,
+{
+}
+
+/// No probe timeout is set for 1-RTT packets before the handshake is complete.
+#[verifier::spinoff_prover]
+proof fn lemma_no_pto_yet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        !hs_complete(h, cfg, l, a),
+    ensures
+        pto_at(h, cfg, l, a, PacketKind::OneRtt) is None,
 {
 }
 

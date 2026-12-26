@@ -1,0 +1,26 @@
+# cl-redteam: the master theorem read by someone who wants to get past it
+
+What was asked of each clause of `crates/shell/src/master.rs`: which lawful server fails it, and which bad one meets it. Fixed in the text, with a critic each:
+
+| Finding | Kind | The clause now | Refused by |
+|---|---|---|---|
+| MM-164 64 Initials from forged addresses excuse refusing everyone else | too weak | `crowded` asks that all but 8 of those in the way were `shown` | `critic::begun::lemma_crowded_by_strangers_rejects`, `lemma_one_initial_rejects` |
+| MM-165 no idle timeout, or an endless one | too weak | `params_ok`: at most `idle_most()`, ten minutes | `critic::begun::lemma_never_idle_rejects` |
+| MM-166 the bytes of connections that have ended | too weak | `held_for`: no more connections counted than lives not over | `critic::peak::lemma_bytes_of_the_dead_rejects` |
+| MM-170 the idle wake without the PTO's backoff | too strict | `idle_at(.., true)` | `lemma_idle_without_backoff_rejects` |
+| MM-171 a handshake past its deadline is never given up | too weak | `woken_by`: no wait begins with one | `critic::slept::lemma_kept_past_deadline_rejects` |
+| MM-172 connections closed for a refused ClientHello from forged addresses excuse refusing everyone else | too weak | `tls_over`: TLS answered `Complete` | `critic::begun::lemma_one_initial_rejects` |
+| MM-101 a piece owed for each few bytes of credit | too strict | `able`: `dripping` | `critic::held_bytes::lemma_piece_for_each_grant_rejects`; the breach: `lemma_sits_on_bytes_rejects`, `lemma_waits_for_nothing_rejects` |
+| MM-102 a packet owed though the table of those in flight is full | too strict | `may_go`: `sent_unsettled` | `lemma_remember_without_end_rejects`; `lemma_none_in_flight_rejects` says that with none in flight there is room |
+| MM-86, MM-91, MM-93 (cl-mastercheck) | too strict | `frame_ok`, `may_close`, `amp_ok` | `lemma_retired_ids_count_rejects`, `lemma_invalid_token_no_ground_rejects`, `lemma_token_validates_nothing_rejects` |
+
+RCA: docs/rca/2026-12-26-lawful-closes-refused.md for MM-170, MM-86, MM-91, MM-93;
+docs/rca/2026-12-26-deadline-read-and-ignored.md for MM-171; docs/rca/2026-12-26-crowded-by-strangers.md for the rest. What is now stricter than an RFC is in the list of docs/master-theorem.md.
+
+RCA of MM-101 and MM-102: docs/rca/2026-12-26-small-pieces-owed.md.
+
+MM-167 to MM-169, and MM-173 and MM-174 in the log of this branch, are what cl-causes landed as MM-155, MM-152, MM-153 and in rows mm-close-hsdone and mm-close-refused: its form was kept at the merge, and the numbers are not used.
+
+Left open: `mm-slow-handshake` (a server that never waits may still go on with a handshake past its deadline), `mm-stop-told` (nothing is owed after the operator's stop).
+
+Entry points: `Server::turn`, `part` and `stop` have no `requires`; those of `boot` are met by `serve_keyed` (host.rs), as read.

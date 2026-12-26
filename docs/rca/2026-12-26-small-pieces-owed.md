@@ -1,0 +1,12 @@
+# A small piece was owed for each few bytes of credit, and a packet past the last record (MM-101, MM-102, cl-redteam, 2026-12-26)
+
+- **Defect**: `able` (what a server that sleeps may not leave undone) had stream bytes owed as soon as the client's credit and the window let them go. A lawful server, ours, keeps new bytes back while fewer than 256 may go and four pieces as short
+  are not acknowledged, or while the acknowledged bytes lie in 64 pieces apart: else a client that grants a byte at a time has it remember a piece a byte. And `may_go` had no room for what the server remembers of packets in flight: a client that
+  acknowledges nothing, with a wide window, would have it remember any number of small packets.
+- **Escape**: both were known since cl-owes (rows mm-stream-held, mm-held-records) and `asleep_ok` is not proved of the lives, so no proof failed.
+- **Class**: C6. A duty with no RFC sentence behind "at once", and none of the limits that a server needs against a hostile client.
+- **Fix**: `dripping`, an exception for `Duty::Stream` read off the acts, no wider than the rule in quic's `SendStream::dat_piece_spec` and `new_ok_spec`; `sent_unsettled(..) < MAX_RECORDS` in `may_go`. `due_at` keeps the old condition (`may_fly`): a full table
+  does not stop the probe timer. Bytes that were lost, 256 new ones or more, and a stream's end alone are owed as before.
+- **Catch**: `critic/held_bytes.rs` has both cases accepted, and refuses a server that keeps bytes back though the client acknowledged all that went, or though fewer than four small pieces wait.
+- **Evidence**: `critic::held_bytes`, `critic::debt::lemma_stream_owed`.
+- **Left**: a path that failed its 1200-byte check (row mm-held-records), and `asleep_ok` over the lives (row owes-lift).

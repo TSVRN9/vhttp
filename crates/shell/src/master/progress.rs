@@ -17,7 +17,7 @@ use quic::ack::ack_contains;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::{loss_delay_spec, rtt_base};
 #[allow(unused_imports)]
-use quic::api::recovery::BURST;
+use quic::api::recovery::{BURST, MAX_RECORDS};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::hs_deadline;
 #[allow(unused_imports)]
@@ -28,6 +28,10 @@ use quic::datagram::SpecPlain;
 use quic::frame::SpecFrame;
 #[allow(unused_imports)]
 use quic::payload::PacketKind;
+#[allow(unused_imports)]
+use quic::ranges::{FLOOR, MAX_FLUSH};
+#[allow(unused_imports)]
+use quic::send_stream::MAX_SEND_RANGES;
 #[allow(unused_imports)]
 use tls::flight::Level;
 
@@ -172,11 +176,81 @@ pub open spec fn mute(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool
 
 /// Nothing but the client's silence keeps a full datagram from going out: the window, the burst limit and the
 /// amplification limit all have room, and there is a connection ID to send with.
-pub open spec fn may_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+pub open spec fn may_fly(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let to = current_path(h, cfg, l, a);
     &&& flight_bytes(h, cfg, l, a, to) + MIN_INITIAL_DATAGRAM <= cc(h, a, to).cwnd
     &&& burst(h, a, true) + MIN_INITIAL_DATAGRAM <= BURST
     &&& roomy(h, cfg, l, a, h.len(), to) && !mute(h, cfg, l, a)
+}
+
+/// And the server has room to remember one more packet: a client that acknowledges nothing could else have us remember any number.
+pub open spec fn may_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    may_fly(h, cfg, l, a) && sent_unsettled(h, cfg, l, a, pkts(h, a)) < MAX_RECORDS
+}
+
+/// How many of the packets `xs` are in flight, on any path: neither acknowledged nor lost, or not yet taken by the congestion controller.
+pub open spec fn sent_unsettled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Pkt>) -> nat
+    decreases xs.len(),
+{
+    if xs.len() == 0 {
+        0
+    } else {
+        sent_unsettled(h, cfg, l, a, xs.drop_last()) + if flies(h, cfg, l, a, xs.last()) { 1nat } else { 0 }
+    }
+}
+
+/// The new bytes of stream `id`, among them `o`, that the server may keep back though the client's credit lets them go. No RFC asks for a byte at
+/// once, and a client that gives credit a byte at a time, or acknowledges every other packet, could else have us remember a piece for each byte.
+/// So they may wait while fewer than `FLOOR` may go, and `MAX_FLUSH` pieces as short went that the client has not acknowledged up to their
+/// end; and while what it acknowledged lies in `MAX_SEND_RANGES` pieces apart. What was lost is sent again, and the end alone goes.
+#[verifier::opaque]
+pub open spec fn dripping(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, o: nat) -> bool {
+    let s = frames_out(h, a);
+    &&& high(s, id) <= o && high(s, id) < l.out[id].len()
+    &&& new_ready(h, cfg, l, a, id) < FLOOR && short_open(h, a, id, s.len()) >= MAX_FLUSH || acked_apart(h, a, id, high(s, id)) >= MAX_SEND_RANGES
+}
+
+/// How many new bytes of stream `id` there are that the client's credit lets go.
+pub open spec fn new_ready(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> int {
+    let (ev, g, s) = (tls(h, cfg, l, a).1, frames_in(h, a), frames_out(h, a));
+    let (x, y, z) = (l.out[id].len() - high(s, id), may_send(ev, g, id) - high(s, id), may_send_all(ev, g) - high_all(s));
+    if x <= y && x <= z {
+        x
+    } else if y <= z {
+        y
+    } else {
+        z
+    }
+}
+
+/// Byte `o` of stream `id` was in a packet acknowledged.
+pub open spec fn byte_acked(h: Seq<Ev>, a: Seq<Act>, id: u64, o: nat) -> bool {
+    reached_them(h, a, |x: Fr| x.f matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id == id && offset <= o < offset + data.len())
+}
+
+/// Of the first `n` frames sent, those that brought fewer than `FLOOR` new bytes of stream `id`, and before whose end a byte is not acknowledged.
+pub open spec fn short_open(h: Seq<Ev>, a: Seq<Act>, id: u64, n: nat) -> nat
+    decreases n,
+{
+    let s = frames_out(h, a);
+    if n == 0 || n > s.len() {
+        0
+    } else {
+        let e = high(s.take(n as int), id);
+        let b = high(s.take(n - 1), id);
+        short_open(h, a, id, (n - 1) as nat) + if b < e < b + FLOOR && exists|o: nat| o < e && !#[trigger] byte_acked(h, a, id, o) { 1nat } else { 0 }
+    }
+}
+
+/// In how many pieces the acknowledged bytes of stream `id` below `n` lie, the one it begins with not counted.
+pub open spec fn acked_apart(h: Seq<Ev>, a: Seq<Act>, id: u64, n: nat) -> nat
+    decreases n,
+{
+    if n <= 1 {
+        0
+    } else {
+        acked_apart(h, a, id, (n - 1) as nat) + if byte_acked(h, a, id, (n - 1) as nat) && !byte_acked(h, a, id, (n - 2) as nat) { 1nat } else { 0 }
+    }
 }
 
 /// A packet that is not `missing` carries what `carries` looks for.
@@ -452,7 +526,7 @@ pub open spec fn due_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: in
     } else {
         // the probe timeout (RFC 9002 §6.2), not set while the amplification limit leaves nothing to send
         ||| exists|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t) && !mute(h, cfg, l, a) && (validated(h, a, current_path(h, cfg, l, a))
-            || may_go(h, cfg, l, a))
+            || may_fly(h, cfg, l, a))
         ||| lost_at(h, cfg, l, a, t)
         // an acknowledgement goes out within our max_ack_delay, at once before the handshake is confirmed (RFC 9000 §13.2.1)
         // unless the amplification limit leaves no room for one
@@ -554,12 +628,13 @@ pub open spec fn eliciting_since(a: Seq<Act>) -> bool
     }
 }
 
-/// The idle timeout: the smaller of the two advertised, a zero standing for none, but at least three PTOs.
+/// The idle timeout: the smaller of the two advertised, a zero standing for none, but at least three PTOs. With `long`, the latest a server may
+/// take it to be: each PTO that expired since the last acknowledgement doubled the current one (RFC 9002 §6.2.1).
 pub open spec fn idle_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> Option<int> {
     let x = cfg.params@.max_idle_timeout;
     let y = their_tp(tls(h, cfg, l, a).1).max_idle_timeout;
     let m = if x == 0 { y } else if y == 0 || x < y { x } else { y };
-    let p = kept_for(h, cfg, l, a, long);
+    let p = kept_for(h, cfg, l, a, long) * if long { pow2(pto_count(h, cfg, l, a)) } else { 1 };
     if m == 0 {
         None
     } else {
@@ -1055,7 +1130,7 @@ pub open spec fn able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty
         Duty::Reply(_) => !clogged(h, l, a),
         // the window does not hold these back
         Duty::Close(_) | Duty::Probe(..) => may_answer(h, cfg, l, a),
-        Duty::Stream(id, o) => may_go(h, cfg, l, a) && has_credit(h, cfg, l, a, id, o),
+        Duty::Stream(id, o) => may_go(h, cfg, l, a) && has_credit(h, cfg, l, a, id, o) && !dripping(h, cfg, l, a, id, o),
         // it goes where the challenge came from
         Duty::Echo(n, _) => may_go(h, cfg, l, a) && may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
         // to the path the client is on, or the one it left
