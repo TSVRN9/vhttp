@@ -1784,6 +1784,68 @@ impl Connection {
         }
     }
 
+    /// `lemma_added`'s part on the datagram alone (split from it: out of rlimit on one of five seeds, 1.7M on the others).
+    #[verifier::spinoff_prover]
+    proof fn lemma_added_dgram(
+        &self,
+        c: Connection,
+        d0: SpecOutDatagram,
+        v: SpecOutPacket,
+        d: SpecOutDatagram,
+        k: PacketKind,
+        left: usize,
+        room: usize,
+        can_pad: bool,
+        budget: usize,
+        pad0: bool,
+        pad1: bool,
+        eliciting: bool,
+        n: int,
+    )
+        requires
+            polled_placed(c.polled@, d0),
+            kinds_to(d0.packets, sp(k)),
+            init_first(d0.packets),
+            k is Initial ==> d0.packets.len() == 0,
+            d0.packets.len() <= 2,
+            out_datagram_sized(d0),
+            pad0 == has_eliciting_initial(d0.packets),
+            forall|n: nat| #[trigger] min_pn_len(c.sent(k).next_pn_spec(), c.sent(k).largest_acked_spec(), n)
+                ==> room + c.header_bytes_spec(k) + n + AEAD_TAG_LEN + 3 <= left,
+            left as int == budget - out_datagram_len(d0),
+            budget <= MAX_DATAGRAM,
+            Connection::packet_added(c, *self, k, room as nat, can_pad, n_elic(d0.packets), v, eliciting),
+            d.packets == d0.packets.push(v),
+            pad1 == (pad0 || (k is Initial && eliciting)),
+            forall|i: int, j: int|
+                0 <= i < d0.packets.len() && 0 <= j < d0.packets[i].frames.len() ==> !tx_data(#[trigger] d0.packets[i].frames[j]),
+            pad0 ==> can_pad,
+            n == n_elic(d0.packets) + if eliciting { 1int } else { 0 },
+        ensures
+            kinds_to(d.packets, sp(k) + 1),
+            n == n_elic(d.packets),
+            polled_placed(self.polled@, d),
+            out_datagram_sized(d),
+            out_datagram_len(d) <= budget,
+            pad1 == has_eliciting_initial(d.packets),
+            pad1 ==> can_pad,
+            init_first(d.packets),
+    {
+        reveal(Connection::packet_added);
+        let s = d0.packets;
+        assert(eliciting == elic(v));
+        assert(d.packets.drop_last() =~= s);
+        assert(d.packets.last() == v);
+        // `room_for`'s reservation, at the length `collect_frames` chose.
+        assert(min_pn_len(c.sent(k).next_pn_spec(), c.sent(k).largest_acked_spec(), v.pn_len as nat));
+        assert forall|m: int| 0 <= m < s.len() implies plain_frames((#[trigger] s[m]).frames) by {
+            assert(m < s.len() - 1 || m == s.len() - 1);
+        }
+        lemma_space_pushed(s, v, d, self.polled@, pad0, pad1, k, eliciting);
+        lemma_init_first_push(s, v, k, eliciting);
+        lemma_n_elic_push(s, v);
+    }
+
     /// `add_built_b`'s packet `v` of space `k` joined `d0` (split from it for the rlimit): `d` stays within `budget` and
     /// keeps what the next space needs.
     #[verifier::spinoff_prover]
@@ -1850,20 +1912,11 @@ impl Connection {
         assert(self.none_left(c, d, k, budget, can_pad, now)) by {
             reveal(Connection::none_left);
         }
+        self.lemma_added_dgram(c, d0, v, d, k, left, room, can_pad, budget, pad0, pad1, eliciting, n);
         reveal(Connection::packet_added);
         let s = d0.packets;
         assert(eliciting == elic(v));
         self.lemma_built_push(c, o, s, v);
-        assert(d.packets.drop_last() =~= s);
-        assert(d.packets.last() == v);
-        // `room_for`'s reservation, at the length `collect_frames` chose.
-        assert(min_pn_len(c.sent(k).next_pn_spec(), c.sent(k).largest_acked_spec(), v.pn_len as nat));
-        assert forall|m: int| 0 <= m < s.len() implies plain_frames((#[trigger] s[m]).frames) by {
-            assert(m < s.len() - 1 || m == s.len() - 1);
-        }
-        lemma_space_pushed(s, v, d, self.polled@, pad0, pad1, k, eliciting);
-        lemma_init_first_push(s, v, k, eliciting);
-        lemma_n_elic_push(s, v);
         self.lemma_built_unrec_push(c, s, v, k);
         reveal(Connection::space_done);
     }
