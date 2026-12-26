@@ -267,8 +267,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 &&& cost_ok(s.hist(), s.res())
                 &&& peak_ok(s.hist(), s.res().asked)
                 &&& s.res().boot == final(lv).peak()
-                // the master statement itself, but for what `assembly::unproved` names
-                &&& mastered(s.sched(), s.hist(), s.cfg_spec(), s.story(), s.res())
+                // the master statement itself
+                &&& master(s.hist(), s.cfg_spec(), s.story().whole(), s.res())
                 &&& timers_armed(s.view())
                 &&& s.cfg_spec().chains == config_of(
                     args@.map_values(|v: Vec<u8>| v@),
@@ -344,10 +344,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     lemma_woven_new(s2, false, run0, units0);
                     lemma_key_boot(s2.hist, s2.cfg);
                     lemma_tally_boot(Ev::Start { cfg: s0.cfg }, e, pool0);
-                    theorem_master(
-                        run_new(s2, false), s2, false, Story { run: run0, units: units0, ls: led0.0.ls },
-                        Res { conns: slot_bytes(s2.slots), mem: u.mem_len(), steps: Seq::empty(), asked: Seq::empty(), boot: lv.peak() },
-                    );
+                    lemma_boot_master(run_new(s2, false), s2, false, run0, units0, led0, Res { conns: slot_bytes(s2.slots), mem: u.mem_len(), steps: Seq::empty(), asked: Seq::empty(), boot: lv.peak() });
                 }
                 Ok(
                     Server {

@@ -6,6 +6,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::exact::*;
+#[cfg(verus_keep_ghost)]
 use crate::fair::*;
 #[allow(unused_imports)]
 use crate::master::*;
@@ -23,6 +25,8 @@ use crate::turn_lives::{clock_next, leads};
 use crate::units::{deadline_ok, slot_due, timer_due};
 #[cfg(verus_keep_ghost)]
 use crate::wake::{slept_ok, timer_of};
+#[allow(unused_imports)]
+use crate::wrote::Led;
 #[cfg(verus_keep_ghost)]
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]
@@ -499,6 +503,96 @@ pub proof fn theorem_master(r: Run, v: SpecServer, next: bool, y: Story, x: Res)
     if asides_few(r.ts) && unproved(r, v.hist, v.cfg, y) {
         lemma_accounts(r, v, next, y);
     }
+}
+
+// =====================================================================================================================
+// A server just booted
+// =====================================================================================================================
+
+/// The start's own events begin no life.
+#[verifier::spinoff_prover]
+proof fn lemma_no_life(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), g: Led)
+    requires
+        u matches Unit::Observe { e } && !(e is Clock),
+        g.0.ls.len() == 0,
+    ensures
+        led_next(old, u, new, at, g).0.ls.len() == 0,
+{
+    reveal(led_next);
+    reveal(acts_next);
+    reveal(moved_next);
+}
+
+/// Of a server that has done nothing yet all that is `unproved` is true: there is no life, no turn and no datagram. So `Server::boot` ensures the
+/// master statement as it stands, and `unproved` can be met.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unproved_boot(r: Run, v: SpecServer, y: Story, led: Led)
+    requires
+        r.ts.len() == 0,
+        y.units.len() == 2,
+        forall|k: int| 0 <= k < 2 ==> (#[trigger] y.units[k] matches Unit::Observe { e } && !(e is Clock)),
+        led_ok(y.run, y.units, led),
+        y.ls == led.0.ls,
+        forall|i: int| 0 <= i < v.hist.len() ==> !(#[trigger] v.hist[i] is Recv),
+    ensures
+        asides_few(r.ts),
+        unproved(r, v.hist, v.cfg, y),
+{
+    assert(y.ls.len() == 0) by {
+        reveal(led_ok);
+        reveal_with_fuel(led_of, 3);
+        let (run, units) = (y.run, y.units);
+        let _ = (units[0], units[1]);
+        lemma_no_life(run[0], units[0], run[1], place_of(run, units, 0), led_none());
+        lemma_no_life(run[1], units[1], run[2], place_of(run, units, 1), led_of(run, units, 1));
+    }
+    let ls = y.whole();
+    assert(ls.len() == 0);
+    reveal(acts_allowed);
+    reveal(lives_asleep);
+    reveal(replies_due);
+    reveal(packets_opened);
+    reveal(errors_answered);
+    reveal(resets_answered);
+    reveal(given_answered);
+}
+
+/// What `mastered` is for: when nothing is left unproved, the statement.
+pub proof fn lemma_mastered(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story, x: Res)
+    requires
+        mastered(r, h, cfg, y, x),
+        asides_few(r.ts) && unproved(r, h, cfg, y),
+    ensures
+        master(h, cfg, y.whole(), x),
+{
+    reveal(mastered);
+}
+
+/// The master statement of a server just booted, with no premise.
+#[verifier::spinoff_prover]
+pub proof fn lemma_boot_master(r: Run, v: SpecServer, next: bool, run: Seq<SpecServer>, units: Seq<Unit>, led: Led, x: Res)
+    requires
+        r.ts.len() == 0,
+        units.len() == 2,
+        forall|k: int| 0 <= k < 2 ==> (#[trigger] units[k] matches Unit::Observe { e } && !(e is Clock)),
+        led_ok(run, units, led),
+        forall|i: int| 0 <= i < v.hist.len() ==> !(#[trigger] v.hist[i] is Recv),
+        run_at(r, v, next),
+        woven(r, run, units),
+        accounted_by(v.hist, v.cfg, Story { run, units, ls: led.0.ls }),
+        params_ok(v.cfg) && crate::tp_ids::params_wide(v.cfg),
+        key_drawn(v.hist, v.cfg),
+        mem_bounded(x),
+        cost_ok(v.hist, x),
+        peak_ok(v.hist, x.asked),
+        x.boot <= crate::mem_ask::BOOT_MEM(),
+    ensures
+        master(v.hist, v.cfg, Story { run, units, ls: led.0.ls }.whole(), x),
+{
+    let y = Story { run, units, ls: led.0.ls };
+    theorem_master(r, v, next, y, x);
+    lemma_unproved_boot(r, v, y, led);
+    lemma_mastered(r, v.hist, v.cfg, y, x);
 }
 
 } // verus!
