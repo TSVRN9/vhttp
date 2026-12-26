@@ -35,7 +35,7 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 use tls::flight::Level;
 
 #[cfg(verus_keep_ghost)]
-use crate::flushed::{poll_goes_on, polls_end, spent_at};
+use crate::flushed::{moves_one, poll_goes_on, polls_end, spent_at, work_ends, work_served};
 use crate::home_owed::*;
 use crate::home_held::*;
 use crate::home_streams::*;
@@ -64,13 +64,13 @@ pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
     }
 }
 
-/// The polls before unit `k`, itself no transmit, ended before it.
+/// The polls before unit `k`, itself no transmit and no call of the shell's own, ended before it.
 #[verifier::spinoff_prover]
 proof fn lemma_cut_polls(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run.len() == units.len() + 1,
         0 <= k < units.len(),
-        !(units[k] is Transmit),
+        !(units[k] is Transmit) && !(units[k] is Slot),
         polls_end(run, units, 0, units.len() as int),
     ensures
         polls_end(cut(run, units, k).0, cut(run, units, k).1, 0, k),
@@ -83,6 +83,23 @@ proof fn lemma_cut_polls(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
             if spent_at(run, units, i, c) {
                 assert(spent_at(r2, u2, i, c));
             }
+        }
+    }
+    assert forall|i: int| 0 <= i < k implies #[trigger] work_ends(r2, u2, i, k) by {
+        assert(work_ends(run, units, i, units.len() as int));
+        if moves_one(u2[i]) {
+            let (c, e) = choose|c: ConnId, e: int| #[trigger] work_served(run, units, i, units.len() as int, c, e);
+            // unit `k` is not among the calls after step `i`
+            assert(e <= k + 1) by {
+                if e - 1 > k {
+                    assert(units[k] == (Unit::Slot { c }));
+                }
+            }
+            assert(r2.subrange(i + 1, e) =~= run.subrange(i + 1, e));
+            assert forall|j: int| i < j < e - 1 implies #[trigger] u2[j] == (Unit::Slot { c }) by {
+                assert(units[j] == Unit::Slot { c });
+            }
+            assert(work_served(r2, u2, i, k, c, e));
         }
     }
 }
