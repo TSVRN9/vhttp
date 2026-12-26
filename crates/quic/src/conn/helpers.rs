@@ -339,6 +339,29 @@ pub(super) proof fn lemma_elicit_view(fs: Seq<Frame>)
     }
 }
 
+/// `scan_frames_b`'s second answer, over the frames' views.
+pub(super) proof fn lemma_probe_view(fs: Seq<Frame>)
+    ensures
+        crate::api_spec::conn_paths::frames_probe(frames_view(fs)) == !exists|i: int|
+            #![trigger fs[i]]
+            0 <= i < fs.len() && !(fs[i] is PathChallenge || fs[i] is PathResponse || fs[i] is NewConnectionId || fs[i] is Padding),
+{
+    let v = frames_view(fs);
+    assert forall|i: int| 0 <= i < fs.len() implies ((#[trigger] fs[i] is PathChallenge || fs[i] is PathResponse || fs[i] is NewConnectionId
+        || fs[i] is Padding) == (v[i] is PathChallenge || v[i] is PathResponse || v[i] is NewConnectionId || v[i] is Padding)) by {
+        assert(v[i] == fs[i]@);
+    }
+    if crate::api_spec::conn_paths::frames_probe(v) {
+        assert forall|i: int| #![trigger fs[i]] 0 <= i < fs.len() implies fs[i] is PathChallenge || fs[i] is PathResponse || fs[i] is NewConnectionId
+            || fs[i] is Padding by {
+            assert(v[i] == fs[i]@);
+        }
+    } else {
+        let i = choose|i: int| 0 <= i < v.len() && !((#[trigger] v[i]) is PathChallenge || v[i] is PathResponse || v[i] is NewConnectionId || v[i] is Padding);
+        assert(v[i] == fs[i]@);
+    }
+}
+
 /// `TransportParams` derives no `Clone`.
 pub(crate) fn copy_tp(t: &TransportParams) -> (r: TransportParams)
     ensures

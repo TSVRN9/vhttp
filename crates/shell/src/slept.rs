@@ -618,6 +618,7 @@ proof fn lemma_whole_tick(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     assert(xs =~= seq![Act::Tick { at }]);
     let q = new.slots[c].q.h3s.conn;
     lemma_woven_tick(q.ld, new.slots[c].addrs, b, at);
+    crate::pathed::lemma_pathed_still(new.hist, b.push(Act::Tick { at }), b.len() as int, crate::pathed::road(old, c), crate::pathed::road(new, c));
     reveal(whole_next);
     if !(q.v_phase_spec() is Open) {
         reveal_with_fuel(put_all, 2);
@@ -1142,9 +1143,6 @@ proof fn lemma_view_tps(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs
     let j = w.who[c];
     let (q, l) = (s.slots[c].q, ls[j]);
     assert(0 <= j < w.ls.len() && l.tp == w.ls[j].tp);
-    assert(homebody(h, w.ls[j].acts, x)) by {
-        reveal(stayed);
-    }
     lemma_before_unit(h, cfg, l, s, w, fs, c, x);
     assert(slot_told(s.hist, s.cfg, w.ls[j], q)) by {
         reveal(heard_ok);
