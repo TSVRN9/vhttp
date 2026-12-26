@@ -516,3 +516,6 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 ## From cl-replies
 - **Two arms that call fns with one big shared `requires`: prove it once before the branch.** `UnitsG::finish` 88% to 62% (dev, seed 0) by `assert(self.mid(..));` before its `if`; the closing lemmas of an arm in one lemma had gained nothing.
 - **The end of a short exec fn over two big step relations, in a lemma of the views** (moves 44, 62): `H3ServerG::refeed_kp` 7.5M to 1.7M (quick.sh of the module, seed 0). `reveal` late or `spinoff_prover` alone made it dearer.
+
+**A lemma with five `reveal`s that runs out on some seeds only: one lemma for each half of the goal.** `shell::slept::lemma_slot_wakes` was 47% on seed 1 and over 150% on seeds 2 and 4: it opened the server's view, the slot's timers and the
+acts' folds in one query. Now one lemma reads the timers off the view, one each proves the idle half and the handshake half with only the `reveal`s it reads, and the parent opens the goal last: 35% to 37% on five seeds (dev).

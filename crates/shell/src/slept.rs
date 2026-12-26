@@ -1000,6 +1000,83 @@ pub open spec fn wait_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, 
     &&& s.slots[c].q.h3s.conn.v_phase_spec() is Open
 }
 
+/// A wait from the view `s` until `until` was to end by slot `c`'s idle end and by its handshake's deadline.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_set(s: SpecServer, c: ConnId, until: Option<u64>)
+    requires
+        crate::settled::clocked_ok(s, Some(until)),
+        s.slots.contains_key(c),
+        s.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        s.slots[c].q.h3s.conn.v_idle_term() matches Some(d) ==> until matches Some(u) && u <= d,
+        s.slots[c].q.h3s.conn.v_hs_term() matches Some(d) ==> until matches Some(u) && u <= d,
+        crate::settled::owes_none(s.slots[c].q),
+        crate::dropped::slot_sound(s.slots[c].q),
+{
+    let k = s.slots[c].q.h3s.conn;
+    let r = timer_of(s, c);
+    lemma_unfold_v_phase_spec(k);
+    lemma_unfold_v_timers_cover(k, r);
+    reveal(crate::settled::clocked_ok);
+    reveal(crate::dropped::slots_sound);
+    assert(armed(s, c));
+    assert(slept_ok(s, Some(until)));
+    assert(r matches Some(t) ==> until matches Some(u) && u <= t);
+}
+
+/// The half of `wakes_for` about the idle timeout.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_idles(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq<Act>, now: u64, until: Option<u64>, x: Addr)
+    requires
+        crate::settled::owes_none(s.q),
+        counts_seen(h, cfg, l, a, s, now, x),
+        times_seen(h, a, s),
+        tps_seen(h, cfg, l, a, s.q),
+        crate::slot_paths::slot_on_paths(s),
+        s.q.h3s.conn.v_phase_spec() is Open,
+        s.q.h3s.conn.v_idle_term() matches Some(d) ==> until matches Some(u) && u <= d,
+    ensures
+        idle_end(h, cfg, l, a) matches Some(t) ==> until matches Some(u) && u <= t,
+{
+    lemma_slot_pto(h, cfg, l, s, a, now, x);
+    reveal(tps_seen);
+    reveal(times_seen);
+    assert(current_path(h, cfg, l, a) == x) by {
+        reveal(counts_seen);
+    }
+    let k = s.q.h3s.conn;
+    lemma_unfold_v_idle_term(k);
+    let base = rtt_base(rtt(h, cfg, l, a, x), k.v_peer_mad_spec(), PacketKind::OneRtt);
+    let n = pto_count(h, cfg, l, a);
+    lemma_shl_pow(base, n);
+    assert(three_ptos(h, cfg, l, a) * pow2(n) == 3 * (base * pow2(n))) by (nonlinear_arith)
+        requires
+            three_ptos(h, cfg, l, a) == 3 * base,
+    ;
+}
+
+/// The half about the handshake's deadline.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_shakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq<Act>, now: u64, until: Option<u64>, x: Addr)
+    requires
+        crate::dropped::slot_sound(s.q),
+        counts_seen(h, cfg, l, a, s, now, x),
+        times_seen(h, a, s),
+        hs_at(s),
+        s.q.h3s.conn.v_phase_spec() is Open,
+        s.q.h3s.conn.v_hs_term() matches Some(d) ==> until matches Some(u) && u <= d,
+    ensures
+        !hs_complete(h, cfg, l, a) ==> (until matches Some(u) && u <= hs_deadline(time_of(h, a.take(1)))),
+{
+    reveal(times_seen);
+    reveal(counts_seen);
+    let k = s.q.h3s.conn;
+    lemma_unfold_v_hs_term(k);
+    lemma_unfold_v_hs_dl_spec(k);
+    lemma_unfold_v_live(k, PacketKind::OneRtt);
+    lemma_sound_told(s.q);
+}
+
 /// The timers of a slot whose connection was open when the wait began: the wait ended by both.
 #[verifier::spinoff_prover]
 proof fn lemma_slot_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c: ConnId, a: Seq<Act>, until: Option<u64>, x: Addr)
@@ -1008,41 +1085,11 @@ proof fn lemma_slot_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c
     ensures
         wakes_for(h, cfg, l, a, until),
 {
-    reveal(wakes_for);
     reveal(wait_seen);
-    reveal(tps_seen);
-    reveal(times_seen);
-    reveal(counts_seen);
-    let q = s.slots[c].q;
-    let k = q.h3s.conn;
-    let r = timer_of(s, c);
-    lemma_unfold_v_phase_spec(k);
-    lemma_unfold_v_timers_cover(k, r);
-    assert((k.v_idle_term() matches Some(d) ==> r matches Some(m) && m <= d) && (k.v_hs_term() matches Some(d) ==> r matches Some(m) && m <= d)
-        && slept_ok(s, Some(until)) && crate::dropped::slot_sound(q)) by {
-        reveal(crate::settled::clocked_ok);
-        reveal(crate::dropped::slots_sound);
-        assert(armed(s, c));
-    }
-    assert(r matches Some(t) ==> until matches Some(u) && u <= t);
-    lemma_unfold_v_idle_term(k);
-    lemma_unfold_v_hs_term(k);
-    lemma_unfold_v_hs_dl_spec(k);
-    lemma_unfold_v_live(k, PacketKind::OneRtt);
-    assert(k.live.complete == (q.tls.hs.phase is Complete)) by {
-        lemma_sound_told(q);
-    }
-    let base = rtt_base(rtt(h, cfg, l, a, x), k.v_peer_mad_spec(), PacketKind::OneRtt);
-    assert(crate::settled::owes_none(q)) by {
-        reveal(crate::settled::clocked_ok);
-    }
-    lemma_slot_pto(h, cfg, l, s.slots[c], a, s.last_now, x);
-    let n = pto_count(h, cfg, l, a);
-    lemma_shl_pow(base, n);
-    assert(three_ptos(h, cfg, l, a) * pow2(n) == 3 * (base * pow2(n))) by (nonlinear_arith)
-        requires
-            three_ptos(h, cfg, l, a) == 3 * base,
-    ;
+    lemma_slot_set(s, c, until);
+    lemma_slot_idles(h, cfg, l, s.slots[c], a, s.last_now, until, x);
+    lemma_slot_shakes(h, cfg, l, s.slots[c], a, s.last_now, until, x);
+    reveal(wakes_for);
 }
 
 pub proof fn lemma_slot_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
