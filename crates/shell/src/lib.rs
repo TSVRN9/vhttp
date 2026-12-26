@@ -246,6 +246,12 @@ pub mod second_out;
 pub mod tokens_here;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod token_lives;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod reset_out;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod over_why;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
