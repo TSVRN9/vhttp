@@ -411,6 +411,7 @@ impl H3Server {
             written: Ghost::assume_new(),
             dropped: Ghost::assume_new(),
             held: None,
+            refused: Ghost::assume_new(),
         }, None)
     }
     fn conn(&self) -> &Connection {
@@ -984,8 +985,8 @@ fn crowded_stream_is_read() {
     assert!(steps + 2 <= 5 * (1 + (1 << 20) / 4096), "{steps} steps");
 }
 
-/// The answer to a request waits behind writes to streams the client stopped (h3 answers a CONNECT itself), but for a few steps only,
-/// however many streams the client opens: `moves::few_late` of the shell.
+/// The answer to a request does not wait behind writes to streams the client stopped (h3 answers a CONNECT itself),
+/// however many streams the client opens (`shell::held_back::lemma_none_ahead`).
 #[test]
 fn stopped_streams_do_not_starve() {
     for every in [1u64, 2, 4, 10] {
@@ -1025,13 +1026,13 @@ fn stopped_streams_do_not_starve() {
                 }
                 acks = one_rtt_pns(&v);
             }
-            assert!(steps <= 8, "every {every}, {most} streams: {steps} steps");
+            assert!(steps <= 1, "every {every}, {most} streams: {steps} steps");
         }
     }
 }
 
-/// A client that stops streams for ever, as fast as its credit comes back, does not keep other output queued: a step frees the streams of one
-/// sent packet, sixteen at most, and each pump clears sixteen entries.
+/// A client that stops streams for ever, as fast as its credit comes back, keeps no output queued:
+/// each pump drops the entries of streams reset (docs/rca/2026-12-26-dead-entries-hold-replies.md).
 #[test]
 fn stopped_streams_leave_the_queue() {
     for per in [0u64, 1, 2, 4] {
@@ -1064,6 +1065,41 @@ fn stopped_streams_leave_the_queue() {
         }
         assert_eq!(s.conn().phase(), Phase::Open);
         assert!(per == 0 || limit > 5000, "credit came back: {limit}");
-        assert!(longest <= 8, "{per} steps a datagram: {longest} pumps");
+        assert!(longest == 0, "{per} steps a datagram: {longest} pumps");
     }
+}
+
+/// A GOAWAY that waits for memory (ten responses sent and none acknowledged hold all there is) holds up no response: the client may
+/// never acknowledge, and the request was accepted before the server stopped.
+#[test]
+fn queued_goaway_holds_no_response() {
+    let mut waited = false;
+    for n in 1..40u64 {
+        let mut s = est_of(wide_ltp(), big_ptp());
+        let mut app = Vec::new();
+        // The SETTINGS are acknowledged: our control stream holds no memory of its own any more.
+        let a = ack_of(&one_rtt_pns(&poll_all(&mut s, 20)));
+        dgram(&mut s, 100, vec![Frame::Ack(a)], 40, &mut app);
+        own_step(&mut s, 41, &mut app);
+        for i in 0..=n {
+            dgram(&mut s, i, vec![stream(4 * i, 0, &get(), true)], 50 + i, &mut app);
+        }
+        for i in 0..n {
+            assert!(s.can_send());
+            s.send_response(4 * i, &resp(b"x"), &mut app).unwrap();
+            poll_all(&mut s, 100 + i);
+        }
+        if s.pending_bytes() != 0 {
+            break;
+        }
+        s.shutdown(&mut app);
+        if s.pending_bytes() == 0 {
+            continue;
+        }
+        waited = true;
+        assert!(s.can_send(), "after {n} responses the GOAWAY keeps the next one back");
+        assert_eq!(s.next_request().map(|r| r.0), Some(4 * n));
+        s.send_response(4 * n, &resp(b"x"), &mut app).unwrap();
+    }
+    assert!(waited, "no GOAWAY waited");
 }

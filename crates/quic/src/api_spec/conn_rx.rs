@@ -62,12 +62,17 @@ pub open spec fn conn_rst(c: SpecConn, x: u64) -> Option<(u64, bool)> {
 }
 
 /// `conn_rx_run` of stream `x`: it took the frames `fs`, what was read of it is still read, and a STOP_SENDING of `fs`
-/// is behind a reset our application did not make; one of a request stream leaves its sending part ended (`end_took`).
+/// is behind a reset our application did not make; a RESET_STREAM and a STOP_SENDING of `fs` ended their parts.
 pub open spec fn rx_run_one(o: SpecConn, c: SpecConn, fs: Seq<SpecFrame>, x: u64) -> bool {
     &&& part_took(conn_rx(o, x), conn_rx(c, x), fs, x)
     &&& reset_took(conn_rst(o, x), conn_rst(c, x), fs, x)
     &&& end_took(v_send_ended(o, x), v_send_ended(c, x), fs, x)
     &&& conn_read_ok(o, x) ==> conn_read_ok(c, x) && conn_read(o, x).is_prefix_of(conn_read(c, x))
+}
+
+/// No event waits for HTTP/3 after a call that takes no frame, if none did before.
+pub open spec fn no_events(o: SpecConn, c: SpecConn) -> bool {
+    o.streams.events.len() == 0 ==> c.streams.events.len() == 0
 }
 
 /// Calls that took the frames `fs` moved `o` to `c`, if `c` is still open (module doc).

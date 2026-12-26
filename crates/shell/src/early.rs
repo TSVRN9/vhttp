@@ -53,6 +53,7 @@ proof fn lemma_goaway_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         old.slots.contains_key(c),
         stop_clocked(old.hist),
         old.slots[c].q.h3s.h3.v_goaways().len() > 0 || conn_open(old.slots[c].q),
+        old.slots[c].q.h3s.h3.v_goaways().len() > 0 || stop_read(old.hist),
 {
     if !old.slots.contains_key(c) {
         let (d, now, rnd, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
@@ -125,7 +126,7 @@ proof fn lemma_tick_late(h: Seq<Ev>, h1: Seq<Ev>, h2: Seq<Ev>, l: Life, m: Life,
 // =====================================================================================================================
 
 /// What was read of a stream is not less later.
-proof fn lemma_read_later(h: Seq<Ev>, a: Seq<Act>, n: int, id: u64)
+pub proof fn lemma_read_later(h: Seq<Ev>, a: Seq<Act>, n: int, id: u64)
     requires
         reads_well(h, a),
         0 <= n <= a.len(),
@@ -317,7 +318,7 @@ proof fn lemma_early_slot(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
 
 /// What the run says of unit `k`, for its connections.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_unit_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -326,7 +327,7 @@ proof fn lemma_unit_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         run[k].slots.contains_key(c) ==> h3s_told_kept(run[k].slots[c].q.h3s, run[k + 1].slots[c].q.h3s),
         run[k + 1].slots[c].q.h3s.h3.v_goaways().len() > 0 ==> run[k].slots.contains_key(c) && stop_clocked(run[k].hist) && (
-            run[k].slots[c].q.h3s.h3.v_goaways().len() > 0 || conn_open(run[k].slots[c].q)),
+            run[k].slots[c].q.h3s.h3.v_goaways().len() > 0 || conn_open(run[k].slots[c].q) && stop_read(run[k].hist)),
 {
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     assert(unit_ok(old, u, new) && unit_turn(old, u));

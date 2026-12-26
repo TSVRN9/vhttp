@@ -143,7 +143,7 @@ pub proof fn lemma_strip_reads(a: Seq<Act>, id: u64, lv: Level)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
     ensures
@@ -211,7 +211,7 @@ proof fn lemma_act_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     assert(act_broken(h, cfg, b, k, c));
 }
 
-pub proof fn lemma_act_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
+proof fn lemma_act_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
     requires
         alike(l, m, a, b),
         act_ends(h, cfg, a, n),
@@ -236,7 +236,7 @@ pub proof fn lemma_act_in(a: Seq<Act>, b: Seq<Act>, i: int) -> (n: int)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, app: bool, c: u64)
+pub proof fn lemma_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, app: bool, c: u64)
     requires
         alike(l, m, a, b),
         broken(h, cfg, l, a, app, c),
@@ -292,15 +292,21 @@ proof fn lemma_app_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act
         app_may(h, cfg, m, b, c),
 {
     lemma_folds(h, cfg, l, m, a, b);
+    if last_used(a) {
+        let id = choose|id: u64| id % 4 == 0 && id + 4 > h3::frame::VARINT_MAX && #[trigger] h3_read(a, id) != (0nat, false);
+        lemma_strip_reads(a, id, Level::Initial);
+        lemma_strip_reads(b, id, Level::Initial);
+        assert(h3_read(b, id) != (0nat, false));
+    }
 }
 
-/// Three codes are in blind_codes.rs. For the others `may_close` reads no act of recovery's.
+/// The codes that `close_known` leaves open need nothing: of the others `may_close` reads no act of recovery's.
 #[verifier::spinoff_prover]
 proof fn lemma_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, app: bool, c: u64)
     requires
         alike(l, m, a, b),
         may_close(h, cfg, l, a, app, c),
-        app || c != AEAD_LIMIT_REACHED && c != KEY_UPDATE_ERROR && c != CONNECTION_ID_LIMIT_ERROR,
+        app || c != AEAD_LIMIT_REACHED && c != CONNECTION_ID_LIMIT_ERROR,
     ensures
         may_close(h, cfg, m, b, app, c),
 {
@@ -308,6 +314,11 @@ proof fn lemma_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b
     lemma_folds(h, cfg, l, m, a, b);
     if app {
         lemma_app_may(h, cfg, l, m, a, b, c);
+    } else if c == KEY_UPDATE_ERROR {
+        crate::blind_early::lemma_early(h, cfg, l, m, a, b);
+        if !update_early(h, cfg, l, a) && !keys_crossed(h, cfg, l, a) {
+            crate::blind_early::lemma_old_ack(a, b);
+        }
     } else if c == PROTOCOL_VIOLATION && exists|i: int, j: int| #![trigger a[i]->Opened_p.frames[j]]
         0 <= i < a.len() && a[i] is Opened && 0 <= j < a[i]->Opened_p.frames.len() && (a[i]->Opened_p.frames[j] matches
             SpecFrame::RetireConnectionId(q) && (our_id(h, a, q, a[i]->Opened_p.dcid) || q == 0 && names_id(l.tp, a[i]->Opened_p.dcid))) {
@@ -323,7 +334,7 @@ proof fn lemma_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b
     }
 }
 
-proof fn lemma_app_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, c: u64)
+pub proof fn lemma_app_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, c: u64)
     requires
         alike(l, m, a, b),
         app_known(h, cfg, l, a, c),
@@ -340,22 +351,50 @@ proof fn lemma_app_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, app: bool, c: u64)
+proof fn lemma_known_aead(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind)
     requires
-        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
         alike(l, m, a, b),
-        close_known(h, cfg, l, a, k, app, c),
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+        close_known(h, cfg, l, a, k, false, AEAD_LIMIT_REACHED),
     ensures
-        close_known(h, cfg, m, b, k, app, c),
+        close_known(h, cfg, m, b, k, false, AEAD_LIMIT_REACHED),
+{
+    hide(life_timed);
+    crate::blind_early::lemma_worn(h, cfg, l, m, a, b);
+    if broken(h, cfg, l, a, false, AEAD_LIMIT_REACHED) {
+        lemma_broken(h, cfg, l, m, a, b, false, AEAD_LIMIT_REACHED);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_known_ids(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind)
+    requires
+        alike(l, m, a, b),
+        close_known(h, cfg, l, a, k, false, CONNECTION_ID_LIMIT_ERROR),
+    ensures
+        close_known(h, cfg, m, b, k, false, CONNECTION_ID_LIMIT_ERROR),
+{
+    lemma_folds(h, cfg, l, m, a, b);
+    if broken(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR) {
+        lemma_broken(h, cfg, l, m, a, b, false, CONNECTION_ID_LIMIT_ERROR);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_known_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, c: u64)
+    requires
+        alike(l, m, a, b),
+        close_known(h, cfg, l, a, k, false, c),
+        c != AEAD_LIMIT_REACHED && c != CONNECTION_ID_LIMIT_ERROR,
+    ensures
+        close_known(h, cfg, m, b, k, false, c),
 {
     hide(app_known);
     lemma_folds(h, cfg, l, m, a, b);
-    if app {
-        lemma_app_known(h, cfg, l, m, a, b, c);
-    } else if broken(h, cfg, l, a, false, c) {
+    if broken(h, cfg, l, a, false, c) {
         lemma_broken(h, cfg, l, m, a, b, false, c);
-    } else if c == AEAD_LIMIT_REACHED || c == KEY_UPDATE_ERROR || c == CONNECTION_ID_LIMIT_ERROR {
-        crate::blind_codes::lemma_codes(h, cfg, l, m, a, b, k, c);
     } else if may_close(h, cfg, l, a, false, c) {
         lemma_may(h, cfg, l, m, a, b, false, c);
     } else if closed_by_them(h, a) && c == NO_ERROR {
@@ -370,10 +409,45 @@ proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>,
     }
 }
 
+proof fn lemma_known_app(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, c: u64)
+    requires
+        alike(l, m, a, b),
+        close_known(h, cfg, l, a, k, true, c),
+    ensures
+        close_known(h, cfg, m, b, k, true, c),
+{
+    lemma_app_known(h, cfg, l, m, a, b, c);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, app: bool, c: u64)
+    requires
+        alike(l, m, a, b),
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+        close_known(h, cfg, l, a, k, app, c),
+    ensures
+        close_known(h, cfg, m, b, k, app, c),
+{
+    hide(close_known);
+    if app {
+        lemma_known_app(h, cfg, l, m, a, b, k, c);
+    } else if c == AEAD_LIMIT_REACHED {
+        lemma_known_aead(h, cfg, l, m, a, b, k);
+    } else if c == CONNECTION_ID_LIMIT_ERROR {
+        lemma_known_ids(h, cfg, l, m, a, b, k);
+    } else {
+        lemma_known_rest(h, cfg, l, m, a, b, k, c);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_rest_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
-        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
         closes_known(h, cfg, l),
     ensures
         closes_known(h, cfg, m),
@@ -399,7 +473,7 @@ proof fn lemma_rest_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 
 /// What must end the one must end the other.
 #[verifier::spinoff_prover]
-proof fn lemma_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
         must_end(h, cfg, l, a),
@@ -419,6 +493,18 @@ proof fn lemma_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, 
         let (id, c) = choose|id: u64, c: u64| id % 4 == 2 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c);
         assert(h3_read(a, id) == h3_read(b, id));
         assert(rfc_h3_close(h3_seen(h, m, b), id, h3_read(b, id).1, c));
+    } else if req_ends(h, l, a) {
+        let (id, c) = choose|id: u64, c: u64| id % 4 == 0 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c)
+            && request_ends(h, l, a, id);
+        assert(h3_read(a, id) == h3_read(b, id));
+        crate::blind_reads::lemma_heeded_same(h, l, m, a, b, id);
+        assert(request_ends(h, m, b, id));
+        assert(rfc_h3_close(h3_seen(h, m, b), id, h3_read(b, id).1, c));
+    } else if critical_ends(h, a) {
+        assert forall|id: u64| #[trigger] read_bytes(h, a, id) == read_bytes(h, b, id) by {
+            assert(h3_read(a, id) == h3_read(b, id));
+        }
+        assert(critical_ends(h, b));
     }
 }
 
@@ -478,12 +564,14 @@ pub proof fn lemma_gen_acked(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: S
 
 /// The packet that shows the client's key update shows it in both: `lemma_cut` has the place it was taken up at.
 #[verifier::spinoff_prover]
-pub proof fn lemma_authentic(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, seen: nat, g: nat)
+pub proof fn lemma_authentic(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, seen: nat, g: nat) -> (r: nat)
     requires
         alike(l, m, a, b),
         authentic(h, cfg, l, a, at, off, seen, g),
     ensures
-        exists|s: nat| #[trigger] authentic(h, cfg, m, b, at, off, s, g),
+        authentic(h, cfg, m, b, at, off, r, g),
+        largest_opened(a.take(seen as int), PacketKind::OneRtt) == largest_opened(b.take(r as int), PacketKind::OneRtt),
+        keys_of(h, cfg, l, a, PacketKind::OneRtt, g) == keys_of(h, cfg, m, b, PacketKind::OneRtt, g),
 {
     lemma_folds(h, cfg, l, m, a, b);
     let s = lemma_cut(a, b, seen as int);
@@ -496,6 +584,7 @@ pub proof fn lemma_authentic(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: S
         |i: int| if i == space_idx(k) { keys_of(h, cfg, m, b, k, g) } else { None },
     ));
     assert(authentic(h, cfg, m, b, at, off, s as nat, g));
+    s as nat
 }
 
 #[verifier::spinoff_prover]
@@ -642,7 +731,7 @@ proof fn lemma_rest_goaways(h: Seq<Ev>, l: Life, m: Life)
 }
 
 /// An ID drawn for the one is drawn for the other.
-pub proof fn lemma_issued(h: Seq<Ev>, l: Life, m: Life, c: Seq<u8>)
+proof fn lemma_issued(h: Seq<Ev>, l: Life, m: Life, c: Seq<u8>)
     requires
         l.ids == m.ids,
         issued_id(h, l, c),
@@ -715,16 +804,10 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         reveal(same_lives);
     }
     assert forall|j: int| 0 <= j < ms.len() implies closes_known(h, cfg, #[trigger] ms[j]) && errors_end(h, cfg, ms[j]) && dgrams_sealed(
-        h, cfg, ms[j]) && tokens_ok(h, cfg, ms[j]) && ids_drawn_for(h, ms[j]) && goaways_ok(h, ms[j]) && acts_rested(
-        h, ms[j]) && crate::client_reset::acts_reset(h, ms[j]) && crate::spent::dgrams_unspent(h, cfg, ms[j]) && closes_first(h, cfg, ms[j]) && gone_known(h, cfg, ms[j]) by {
+        h, cfg, ms[j]) && tokens_ok(h, cfg, ms[j]) && ids_drawn_for(h, ms[j]) && goaways_ok(h, ms[j]) && acts_rested(h, ms[j]) && gone_known(h, cfg, ms[j]) by {
         let (l, m) = (ls[j], ms[j]);
-        assert(closes_known(h, cfg, l) && tokens_ok(h, cfg, l) && goaways_ok(h, l) && acts_rested(h, l));
-        assert(crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && closes_first(h, cfg, l) && gone_known(h, cfg, l));
+        assert(closes_known(h, cfg, l) && tokens_ok(h, cfg, l) && goaways_ok(h, l) && acts_rested(h, l) && gone_known(h, cfg, l));
         crate::blind_gone::lemma_rest_gone(h, cfg, l, m);
-        assert(life_timed(h, l) && life_timed(h, m));
-        crate::blind_first::lemma_rest_reset(h, cfg, l, m);
-        crate::blind_first::lemma_rest_unspent(h, cfg, l, m);
-        crate::blind_first::lemma_rest_first(h, cfg, l, m);
         lemma_rest_closes(h, cfg, l, m);
         lemma_rest_errors(h, cfg, l, m);
         assert(dgrams_wired(h, cfg, m));
@@ -732,6 +815,17 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         lemma_rest_ids(h, cfg, l, m);
         lemma_rest_goaways(h, l, m);
         lemma_rest_rested(h, cfg, l, m);
+    }
+    assert forall|j: int| 0 <= j < ms.len() implies crate::client_reset::acts_reset(h, #[trigger] ms[j]) && crate::spent::dgrams_unspent(h, cfg, ms[j]) by {
+        let (l, m) = (ls[j], ms[j]);
+        assert(crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l));
+        crate::blind_early::lemma_rest_reset(h, cfg, l, m);
+        crate::blind_early::lemma_rest_unspent(h, cfg, l, m);
+    }
+    assert forall|j: int| 0 <= j < ms.len() implies closes_first(h, cfg, #[trigger] ms[j]) && closes_timely(h, cfg, ms[j]) by {
+        assert(closes_first(h, cfg, ls[j]) && closes_timely(h, cfg, ls[j]));
+        crate::blind_first::lemma_rest_first(h, cfg, ls[j], ms[j]);
+        crate::blind_timely::lemma_rest_timely(h, cfg, ls[j], ms[j]);
     }
 }
 
