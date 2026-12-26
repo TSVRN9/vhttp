@@ -63,6 +63,89 @@ proof fn lemma_events_rx(w: tls::rfc8446::SpecHsWire, evs: Seq<tls::flight::Spec
     }
 }
 
+/// What a feed of an open connection says of TLS and the bytes read.
+#[verifier::spinoff_prover]
+proof fn lemma_feed_tls(v1: SpecQuicServer, v2: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, max: nat, ok: bool, w: SpecQuicServer, wb: Seq<u8>)
+    requires
+        qs_ensures_feed(v1, v2, l, now, r, was, max, ok, w, wb),
+        v1.h3s.conn.v_phase_spec() is Open,
+    ensures
+        v2.tls == (if wb.len() == 0 {
+            v1.tls
+        } else {
+            tls_next(v1.tls, l, wb, r.tls)
+        }),
+        wb.len() == v_crypto_read_len(v1.h3s.conn, level_kind(l), max as u64),
+{
+    hide(tls_next);
+    hide(v_fed_kept);
+    hide(allowed_qs_feed_err);
+    hide(v_crypto_read_len);
+}
+
+/// `pump_backlog` feeds the level that waits.
+#[verifier::spinoff_prover]
+proof fn lemma_level_fed(v1: SpecQuicServer, m: Level, l: Level)
+    requires
+        feeds_at(v1, l),
+        pump_level(v1, m),
+        v1.h3s.conn.v_crypto_base_spec(level_kind(l)) < v1.h3s.conn.v_crypto_contiguous_spec(level_kind(l)),
+    ensures
+        m == l,
+{
+}
+
+/// The feed of a pump of an open connection for which bytes wait: one was made, and TLS read `wb`.
+#[verifier::spinoff_prover]
+proof fn lemma_feed_made(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: SpecRand, l: Level) -> (wb: Seq<u8>)
+    requires
+        feeds_at(v1, l),
+        v1.h3s.conn.v_crypto_base_spec(level_kind(l)) < v1.h3s.conn.v_crypto_contiguous_spec(level_kind(l)),
+        v1.v_crypto_pending_spec(),
+        v1.h3s.conn.v_phase_spec() is Open,
+        pump_feed(v1, v2, now, r),
+    ensures
+        v2.tls == (if wb.len() == 0 {
+            v1.tls
+        } else {
+            tls_next(v1.tls, l, wb, r.tls)
+        }),
+        wb.len() == v_crypto_read_len(v1.h3s.conn, level_kind(l), B_PUMP),
+{
+    hide(tls_next);
+    hide(qs_ensures_feed);
+    hide(feeds_at);
+    hide(pump_level);
+    hide(v_crypto_read_len);
+    reveal(pump_feed);
+    let was = v1.h3s.conn.v_live(PacketKind::OneRtt);
+    let (m, ok, w, wb) = choose|m: Level, ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+        qs_ensures_feed(v1, v2, m, now, r, was, B_PUMP as nat, ok, w, wb) && pump_level(v1, m);
+    lemma_level_fed(v1, m, l);
+    lemma_feed_tls(v1, v2, l, now, r, was, B_PUMP as nat, ok, w, wb);
+    wb
+}
+
+/// A feed's read at the level that waits: byte `n` is read, or `B_PUMP` nearer.
+#[verifier::spinoff_prover]
+proof fn lemma_fed_len(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: SpecRand, l: Level, n: nat)
+    requires
+        feeds_at(v1, l),
+        v1.h3s.conn.v_crypto_base_spec(level_kind(l)) == rx_len(v1.tls, l),
+        rx_len(v1.tls, l) <= n < v1.h3s.conn.v_crypto_contiguous_spec(level_kind(l)),
+        v1.v_crypto_pending_spec(),
+        v1.h3s.conn.v_phase_spec() is Open,
+        !(v1.tls.wire.out is Alert),
+        pump_feed(v1, v2, now, r),
+    ensures
+        rx_len(v2.tls, l) > n || rx_len(v2.tls, l) >= rx_len(v1.tls, l) + B_PUMP,
+        rx_grew(v1.tls, v2.tls),
+{
+    hide(tls_next);
+    let wb = lemma_feed_made(v1, v2, now, r, l);
+    lemma_next_len(v1.tls, l, wb, r.tls);
+}
+
 /// The feed's part: byte `n`, which waits, is read or `B_PUMP` nearer.
 #[verifier::spinoff_prover]
 proof fn lemma_given_feed(v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: SpecRand, l: Level, n: nat)
@@ -80,16 +163,12 @@ proof fn lemma_given_feed(v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicSe
         rx_len(v2.tls, l) > n || rx_len(v2.tls, l) >= rx_len(v0.tls, l) + B_PUMP,
         rx_grew(v0.tls, v2.tls),
 {
-    reveal(pump_feed);
     let (c0, c1, k) = (v0.h3s.conn, v1.h3s.conn, level_kind(l));
     assert(c1.v_crypto_contiguous_spec(k) == c0.v_crypto_contiguous_spec(k));
     assert(c1.v_crypto_base_spec(k) == c0.v_crypto_base_spec(k));
     assert(c1.v_live(PacketKind::OneRtt) == c0.v_live(PacketKind::OneRtt));
     assert(v1.v_crypto_pending_spec());
-    let (m, ok, w, wb) = choose|m: Level, ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
-        qs_ensures_feed(v1, v2, m, now, r, c1.v_live(PacketKind::OneRtt), B_PUMP as nat, ok, w, wb) && pump_level(v1, m);
-    assert(m == l);
-    lemma_next_len(v1.tls, l, wb, r.tls);
+    lemma_fed_len(v1, v2, now, r, l, n);
 }
 
 /// What follows the feed takes nothing back.

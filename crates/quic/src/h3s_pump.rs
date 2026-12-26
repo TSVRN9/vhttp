@@ -1405,6 +1405,24 @@ pub proof fn lemma_closed_iff(h0: SpecH3, h1: SpecH3, o1: Seq<Output>)
     }
 }
 
+/// Room for the bytes of a Data event at h3 (`lemma_g1_room`, `lemma_feed_room`).
+proof fn lemma_data_room(s: crate::streams::Streams, h: SpecH3, e: SpecStreamEvent)
+    requires
+        s.wf(),
+        h3_inv(h),
+        !h.v_closed(),
+        h3s_g1_core(h, Some(s)),
+        h3s_held_one(s, e),
+        e is Data,
+    ensures
+        h3s_in_room(s, h),
+        e->Data_id % 4 == 0 && !h.v_req_known(e->Data_id) ==> h.v_req_count() < h3::limits::H3_MAX_PEER_STREAMS,
+        e->Data_id % 4 == 2 && !h.v_uni_known(e->Data_id) ==> h.v_uni_count() < h3::limits::H3_MAX_PEER_UNI,
+{
+    lemma_g1_room(s, h);
+    lemma_feed_room(s, h, e);
+}
+
 /// `v_one_call`, from h3's own ensures for each event kind (one event, the call's outputs).
 pub proof fn lemma_one_call_data(h0: SpecH3, h1: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>)
     requires
@@ -1730,10 +1748,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     self.heard = Ghost(heard_after(hd0, ev));
                 } else {
                     proof {
-                        let s = es0->0;
                         assert(h3s_g1_core(h0, es0));
-                        lemma_g1_room(s, h0);
-                        lemma_feed_room(s, h0, ev);
+                        lemma_data_room(es0->0, h0, ev);
                     }
                     let ghost b_pre = b.n();
                     let ghost n_pre = self.h3.mem_len();
