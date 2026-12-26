@@ -8,7 +8,7 @@ use crate::api_spec::qs_acts::got_pkts;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_link::{rx_pkts, taken_same};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::qs_tls::{answers, fold_ok, params_ok, ran_ok, tls_fold};
+use crate::api_spec::qs_tls::{answers, done_told, fold_ok, params_ok, ran_ok, tls_fold};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_view::tp_told;
 use crate::api_spec::qs_view::SpecQuicServer;
@@ -61,10 +61,12 @@ pub open spec fn log_credit(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCa
 //# Therefore, the transport parameters sent by both clients
 //# and servers MUST allow the peer to create at least three
 //# unidirectional streams.
-/// The transport parameters in the ClientHello and the frames of the packets the log took allow us fewer streams than HTTP/3 needs.
+/// The transport parameters in the ClientHello and the frames of the packets the log took allow us fewer streams than HTTP/3 needs, and TLS
+/// answered that the handshake is complete.
 #[verifier::opaque]
 pub open spec fn log_few(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>) -> bool {
-    params_in(tls_fold(cfg, tp, log).1) matches Some(b) && rfc_transport_params(b, true) matches Ok(p) && rfc_max_streams(
+    &&& tls_fold(cfg, tp, log).1.contains(tls::flight::SpecTlsEvent::Complete)
+    &&& params_in(tls_fold(cfg, tp, log).1) matches Some(b) && rfc_transport_params(b, true) matches Ok(p) && rfc_max_streams(
         plain_frames(got_pkts(log)), false, p.initial_max_streams_uni) < h3::limits::MIN_PEER_UNI_STREAMS
 }
 
@@ -80,11 +82,13 @@ pub proof fn lemma_few_told(v: SpecQuicServer)
         taken_same(v.h3s.conn, v.log),
         ran_ok(v.log, v.tls),
         tp_told(v.h3s.conn, v.tls),
+        done_told(v.h3s.conn, answers(v.log)),
     ensures
         few_told(v),
 {
     hide(tls_fold);
     reveal(log_few);
+    reveal(done_told);
     reveal(taken_same);
     reveal(ran_ok);
     assert(fold_ok(v.log, v.tls) && params_ok(v.log, v.tls));

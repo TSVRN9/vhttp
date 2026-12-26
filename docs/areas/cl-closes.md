@@ -58,12 +58,12 @@ How it goes:
 - **D1.** The call that closed a connection says why of its own log (`closed_for`): an error in the bytes read, a critical stream reset or refused, or a client that allows too few streams (`log_few`). The unit's `Read` acts
   say the same bytes (`lemma_app_now`). After it the connection logs nothing (`lemma_ended_mute`), so the reason still stands when the close goes out (`ground`, `lemma_app_judged`).
 - **H3_NO_ERROR** stands only after a request to stop: a stopping server's step reads the clock after its `Stop` (`theorem::unit_turn`), and the life has that `Tick`.
-- **H3_GENERAL_PROTOCOL_ERROR**: `few_uni` (quic `api_spec/credit.rs`) is the limit by the client's transport parameters and MAX_STREAMS frames; each step of `QuicServerApi` ties it to the log (`few_told`), and the shell to the acts.
+- **H3_GENERAL_PROTOCOL_ERROR**: `few_uni` (quic `api_spec/credit.rs`) is the limit by the client's transport parameters and MAX_STREAMS frames, with 1-RTT live; each step of `QuicServerApi` ties it to the log (`few_told`), and the shell to the acts.
 - **D2** is read off an open connection (`uni_fine`): no unidirectional stream it has read is in error. So a datagram that is not a close went from a connection with none (`quiet`).
 
 Near the cap, for whoever changes these next (highest of 5 seeds): quic `collect_frames_b` 6.79M, shell `critic::get::sends::lemma_sent_from` 6.79M and `phases::lemma_moved_keys` 6.71M, quictls `pump_run` 6.44M.
 
-Left open, each a row of docs/carryovers.tsv: mm-close-refused, mm-close-hsdone, mm-close-goaway (D1); mm-end-request, mm-end-reset (D2).
+Left open, each a row of docs/carryovers.tsv: mm-close-refused, mm-close-goaway (D1); mm-end-request, mm-end-reset (D2).
 
 ### For brief W: two clauses of `master` that refuse a lawful server
 

@@ -1040,6 +1040,7 @@ proof fn lemma_few_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: 
         q.tls.cfg == cfg.chains && q.tls.tp == l.tp,
         norm(raw(h, a)) == norm(q.log),
     ensures
+        tls_over(h, cfg, l, a),
         max_streams(frames_in(h, a), false, their_tp(tls(h, cfg, l, a).1).initial_max_streams_uni) < 3,
 {
     hide(quictls::api_spec::qs_tls::tls_fold);

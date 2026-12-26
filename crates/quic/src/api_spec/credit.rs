@@ -10,6 +10,7 @@ use crate::conn::{conn_peer_inv, peer_tp_stands, rxq_of, sent_frames};
 use crate::datagram::{SpecOutDatagram, SpecOutPacket};
 use crate::frame::SpecFrame;
 use crate::lifecycle::Phase;
+use crate::payload::PacketKind;
 use crate::rfc_close::streams_tied;
 use crate::rfc_conn::{ends_of, frames_of, lemma_rx_cat, log_frames, no_stream_frame, q_tied, rx_of};
 use crate::streams::{end_counted, ends_counted, grants_from, is_stream_layer_frame, tx_init, Streams};
@@ -348,9 +349,10 @@ proof fn lemma_credit_now(v: SpecConn)
 //# Therefore, the transport parameters sent by both clients
 //# and servers MUST allow the peer to create at least three
 //# unidirectional streams.
-/// The client's transport parameters and the MAX_STREAMS frames received allow us fewer unidirectional streams than HTTP/3 needs.
+/// The client's transport parameters and the MAX_STREAMS frames received allow us fewer unidirectional streams than HTTP/3 needs, and the
+/// handshake that shows the parameters to be the client's is complete (1-RTT is live).
 pub open spec fn few_uni(v: SpecConn) -> bool {
-    v.hs.peer_tp matches Some(p) && rfc_max_streams(frames_of(rx_of(v.rx_log)), false, p@.initial_max_streams_uni) < h3::limits::MIN_PEER_UNI_STREAMS
+    v.v_live(PacketKind::OneRtt) && (v.hs.peer_tp matches Some(p) && rfc_max_streams(frames_of(rx_of(v.rx_log)), false, p@.initial_max_streams_uni) < h3::limits::MIN_PEER_UNI_STREAMS)
 }
 
 /// The limit that an open connection's streams hold is the one that the client gave.
@@ -360,6 +362,7 @@ pub proof fn lemma_few_uni(v: SpecConn)
         crate::rfc_conn::conn_tied(v),
         conn_peer_inv(v),
         v.v_phase_spec() is Open,
+        v.v_live(PacketKind::OneRtt),
         v.streams.streams matches Some(t) && t.ids_spec().local_uni_limit_spec() < h3::limits::MIN_PEER_UNI_STREAMS,
     ensures
         few_uni(v),
@@ -371,7 +374,16 @@ pub proof fn lemma_few_uni(v: SpecConn)
     lemma_credits_limits(g, 0, false, p.initial_max_streams_uni);
 }
 
-/// A client that allows three is not one of those.
+/// A client whose handshake is not complete is not one of those.
+pub proof fn lemma_few_uni_early_rejects(v: SpecConn)
+    requires
+        !v.v_live(PacketKind::OneRtt),
+    ensures
+        !few_uni(v),
+{
+}
+
+/// Nor one that allows three.
 pub proof fn lemma_few_uni_rejects(v: SpecConn, p: crate::tp::TransportParams)
     requires
         v.hs.peer_tp == Some(p),
