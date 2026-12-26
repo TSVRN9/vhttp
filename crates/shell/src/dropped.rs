@@ -7,7 +7,7 @@
 //! - `ended_dropped`, over the whole run (`Server::turn` ensures it): an ended connection waits in the backlog
 //!   (`units_inv`), so it is pumped every `2 * MAX_CONNS` turns that did their work (`fair::backlog_served`), and its
 //!   slot goes within `drop_turns`.
-//! The bound counts as `fair`'s do: the turns that did their work (`worked`), none of which found its connection IDs used up.
+//! The bound counts as `fair`'s do: the turns that did their work (`worked`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -369,7 +369,7 @@ pub open spec fn drop_turns(q: SpecQuicServer) -> nat {
 #[verifier::opaque]
 pub open spec fn ended_dropped(r: Run) -> bool {
     forall|m: int, n: int, d: ConnId|
-        0 <= m <= n <= r.ts.len() && #[trigger] ends_at(r.views[m], d) && none_starved(r.ts.subrange(m, n)) && #[trigger] worked(
+        0 <= m <= n <= r.ts.len() && #[trigger] ends_at(r.views[m], d) && #[trigger] worked(
             r.ts.subrange(m, n),
         ) >= drop_turns(r.views[m].slots[d].q) ==> exists|k: int| m < k <= n && !(#[trigger] r.views[k]).slots.contains_key(d)
 }
@@ -446,7 +446,6 @@ proof fn lemma_dropped(r: Run, m: int, n: int, d: ConnId)
         backlog_served(r),
         0 <= m <= n <= r.ts.len(),
         ends_at(r.views[m], d),
-        none_starved(r.ts.subrange(m, n)),
         worked(r.ts.subrange(m, n)) >= drop_turns(r.views[m].slots[d].q),
     ensures
         exists|k: int| m < k <= n && !(#[trigger] r.views[k]).slots.contains_key(d),
@@ -469,11 +468,6 @@ proof fn lemma_dropped(r: Run, m: int, n: int, d: ConnId)
     let i = choose|i: int| 0 <= i < ring.len() && ring[i] == d;
     assert(waits(ring, d, i));
     let p = lemma_worked_cut(ts, m, n, x);
-    assert(none_starved(ts.subrange(m, p))) by {
-        assert forall|k: int| 0 <= k < p - m implies !(#[trigger] ts.subrange(m, p)[k]).starved by {
-            assert(ts.subrange(m, p)[k] == ts.subrange(m, n)[k]);
-        }
-    }
     let k = choose|k: int| m <= k < p && (#[trigger] r.ts[k]).pumped == Some(d);
     assert(m <= k < p && r.ts[k].pumped == Some(d)) by {
         reveal(backlog_served);
@@ -492,11 +486,6 @@ proof fn lemma_dropped(r: Run, m: int, n: int, d: ConnId)
             requires
                 rank2 + 1 <= rank,
         ;
-        assert(none_starved(ts.subrange(k + 1, n))) by {
-            assert forall|j: int| 0 <= j < n - (k + 1) implies !(#[trigger] ts.subrange(k + 1, n)[j]).starved by {
-                assert(ts.subrange(k + 1, n)[j] == ts.subrange(m, n)[j + k + 1 - m]);
-            }
-        }
         lemma_dropped(r, k + 1, n, d);
     }
 }
@@ -512,7 +501,7 @@ pub proof fn theorem_ended_dropped(r: Run)
 {
     reveal(ended_dropped);
     assert forall|m: int, n: int, d: ConnId|
-        0 <= m <= n <= r.ts.len() && #[trigger] ends_at(r.views[m], d) && none_starved(r.ts.subrange(m, n)) && #[trigger] worked(
+        0 <= m <= n <= r.ts.len() && #[trigger] ends_at(r.views[m], d) && #[trigger] worked(
             r.ts.subrange(m, n),
         ) >= drop_turns(r.views[m].slots[d].q) implies exists|k: int| m < k <= n && !(#[trigger] r.views[k]).slots.contains_key(d) by {
         lemma_dropped(r, m, n, d);
