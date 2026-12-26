@@ -3152,6 +3152,8 @@ proof fn lemma_sat_open_judged(w: SatOpen, p: SatOpenParts)
     assert(z.ld == sat_ld2());
     crate::api_spec::ld_from::lemma_from_one(z.ld, zs.ld, crate::api_spec::ld_run::LdAct::Burst, crate::api_spec::ld_from::took_set(seq![k], seq![true]));
     lemma_sat_recs(zs);
+    lemma_sat_frames_one(k, zs.now, zs.v_peer_ack_tp_spec());
+    crate::api_spec::ld_frames::lemma_upto_all(z.ld, zs.ld, crate::api_spec::ld_frames::taken_kinds(seq![k], seq![true]), zs.now, zs.v_peer_ack_tp_spec());
     assert(z.paths.paths.ids()[0] == 0u64 && zs.paths.paths.ids()[0] == 0u64);
     assert(z.paths.paths.amp_trace(0).push(AmpEv::Recv(1200)) =~= zs.paths.paths.amp_trace(0));
     crate::api_spec::path_by::lemma_by_one(z.paths.paths, zs.paths.paths, 0, AmpEv::Recv(1200), 0, crate::api_spec::path_by::taken_set(seq![k], seq![true]));

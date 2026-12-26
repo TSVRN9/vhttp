@@ -269,6 +269,97 @@ pub proof fn lemma_frames_cat(a: LdRun, b: LdRun, c: LdRun, xs: Seq<(PacketKind,
     }
 }
 
+/// The first of the frames `xs`, however many, took the history from `o` to `n`: a frame that ends the connection stops the rest, and an ACK
+/// that breaks a rule does nothing.
+#[verifier::opaque]
+pub open spec fn ld_upto(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp) -> bool {
+    exists|f: int| 0 <= f <= xs.len() && ld_frames(o, n, #[trigger] xs.take(f), now, tp)
+}
+
+/// The first `f` of them did.
+pub proof fn lemma_upto_first(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, f: int, now: u64, tp: AckTp)
+    requires
+        0 <= f <= xs.len(),
+        ld_frames(o, n, xs.take(f), now, tp),
+    ensures
+        ld_upto(o, n, xs, now, tp),
+{
+    reveal(ld_upto);
+}
+
+/// None of them did.
+pub proof fn lemma_upto_none(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_idle(o, n),
+    ensures
+        ld_upto(o, n, xs, now, tp),
+{
+    assert(xs.take(0) =~= Seq::<(PacketKind, SpecFrame)>::empty());
+    lemma_frames_nil(o, n, xs.take(0), now, tp);
+    lemma_upto_first(o, n, xs, 0, now, tp);
+}
+
+/// All of them did.
+pub proof fn lemma_upto_all(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_frames(o, n, xs, now, tp),
+    ensures
+        ld_upto(o, n, xs, now, tp),
+{
+    assert(xs.take(xs.len() as int) =~= xs);
+    lemma_upto_first(o, n, xs, xs.len() as int, now, tp);
+}
+
+/// The frames `xs`, all of them, then the first of `ys`.
+pub proof fn lemma_upto_cat(a: LdRun, b: LdRun, c: LdRun, xs: Seq<(PacketKind, SpecFrame)>, ys: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_frames(a, b, xs, now, tp),
+        ld_upto(b, c, ys, now, tp),
+    ensures
+        ld_upto(a, c, xs + ys, now, tp),
+{
+    reveal(ld_upto);
+    let f = choose|f: int| 0 <= f <= ys.len() && ld_frames(b, c, #[trigger] ys.take(f), now, tp);
+    lemma_frames_cat(a, b, c, xs, ys.take(f), now, tp);
+    assert((xs + ys).take(xs.len() + f) =~= xs + ys.take(f));
+}
+
+/// Steps of no frame before and after.
+pub proof fn lemma_upto_idle(a: LdRun, b: LdRun, c: LdRun, d: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_idle(a, b),
+        ld_upto(b, c, xs, now, tp),
+        ld_idle(c, d),
+    ensures
+        ld_upto(a, d, xs, now, tp),
+{
+    reveal(ld_upto);
+    let e = Seq::<(PacketKind, SpecFrame)>::empty();
+    let f = choose|f: int| 0 <= f <= xs.len() && ld_frames(b, c, #[trigger] xs.take(f), now, tp);
+    lemma_frames_idle(b, c, d, xs.take(f), now, tp);
+    lemma_frames_nil(a, b, e, now, tp);
+    lemma_frames_cat(a, b, d, e, xs.take(f), now, tp);
+    assert(e + xs.take(f) =~= xs.take(f));
+}
+
+/// Packets not taken add no frame.
+pub proof fn lemma_kinds_pad(ps: Seq<SpecPlain>, took: Seq<bool>, more: Seq<bool>)
+    requires
+        forall|i: int| 0 <= i < more.len() ==> !#[trigger] more[i],
+    ensures
+        taken_kinds(ps, took + more) == taken_kinds(ps, took),
+    decreases more.len(),
+{
+    if more.len() == 0 {
+        assert(took + more =~= took);
+    } else {
+        let w = took + more;
+        assert(w.drop_last() =~= took + more.drop_last());
+        assert(w[w.len() - 1] == more[more.len() - 1]);
+        lemma_kinds_pad(ps, took, more.drop_last());
+    }
+}
+
 /// Packet `took.len()`, taken (`t`) or not.
 pub proof fn lemma_kinds_push(ps: Seq<SpecPlain>, took: Seq<bool>, t: bool)
     requires
@@ -311,6 +402,31 @@ pub proof fn lemma_frame_did(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, cx: RxCx, i:
             let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::Ack(i as nat, j as nat);
             assert(y == 0);
         }
+    }
+}
+
+/// Frame `j` of packet `i`, which may have failed: recovery took it whole, or not at all.
+pub proof fn lemma_frame_cut(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, cx: RxCx, i: int, j: int)
+    requires
+        0 <= i < cx.packets.len(),
+        0 <= j < cx.packets[i].frames.len(),
+        rx_sound(o, n, evs, cx),
+        evs.len() <= 1,
+        forall|x: int| 0 <= x < evs.len() ==> rx_ev_pos(cx.packets, #[trigger] evs[x]) == (i, j),
+    ensures
+        n.ld == o.ld || ld_frame(o.ld, n.ld, (cx.packets[i].kind, cx.packets[i].frames[j]), cx.now, cx.tp),
+{
+    let f = cx.packets[i].frames[j];
+    let t = choose|t: Seq<RecSt>| #[trigger] rx_sound_t(o, n, evs, t, cx);
+    assert(rx_frame(cx.packets, i as nat, j as nat) == Some(f));
+    if evs.len() == 0 {
+        assert(t.len() == 1 && n == o);
+    } else {
+        let e = evs[0];
+        assert(t[1] == n);
+        assert(rx_ev_pos(cx.packets, e) == (i, j));
+        assert(rx_rec_ev_ok(o, n, e, cx.path, cx.packets, cx.now, cx.tp));
+        assert(e is Ack || e is Challenge || e is Validated);
     }
 }
 
