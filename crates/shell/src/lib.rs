@@ -53,6 +53,9 @@ pub mod asks;
 pub mod goaway_sent;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod aborted;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod sent_order;
 pub mod attributed;
 pub mod backlog;

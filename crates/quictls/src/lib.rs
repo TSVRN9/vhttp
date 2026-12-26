@@ -59,3 +59,6 @@ pub mod unbroken;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod rested;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod hearing;

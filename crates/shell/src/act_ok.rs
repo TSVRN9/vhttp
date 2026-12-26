@@ -4,6 +4,8 @@
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
+use crate::aborted::*;
+#[allow(unused_imports)]
 use crate::came::*;
 #[allow(unused_imports)]
 use crate::critic::acts::may_go_on;
@@ -100,9 +102,14 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
         SpecFrame::MaxStreamData { stream_id, .. } => exists|i: int| 0 <= i < frames_in(h, a).len() && (stream_of((#[trigger] frames_in(h, a)[i]).f) matches Some(x)
             && x % 4 == stream_id % 4 && x >= stream_id),
         SpecFrame::ResetStream { stream_id, error_code, .. } => {
-            &&& stream_id % 4 == 0 && !all_through(h, a, stream_id)
-            &&& reset_reason(h, cfg, l, a, stream_id, error_code)
+            &&& !all_through(h, a, stream_id)
+            // the client's STOP_SENDING of a stream that is no request ends the connection
+            &&& times_in(frames_in(h, a), SpecFrame::StopSending { stream_id, error_code }) > 0 ==> stream_id % 4 == 0
+            // of a response that was refused: it was past the client's limit
+            &&& refused_late(h, a, stream_id, error_code) ==> reset_reason(h, cfg, l, a, stream_id, error_code)
         },
+        SpecFrame::StopSending { stream_id, error_code } => refused_late(h, a, stream_id, error_code) ==> read_reason(h, l, a, stream_id, error_code)
+            || !was_replied(a, stream_id) && over_their_limit(h, cfg, l, a, stream_id),
         // `echoes_kept`: one response for each challenge, where it came from; a challenge is `asks_anew`'s
         SpecFrame::PathResponse(_) | SpecFrame::PathChallenge(_) => true,
         _ => frame_ok(h, cfg, l, a, s, k, pn, to, f),
@@ -277,7 +284,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& room_kept(h, l) && amp_kept(h, l) && echoes_kept(h, l)
     &&& rulings_kept(h, cfg, l) && (stays(h, l) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l)) && windows_fit(h, cfg, l)
     &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
-    &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
+    &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l)
 }
 
@@ -304,6 +311,7 @@ spec fn frame_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>,
     &&& frame_timed(h, cfg, a, k, f)
     &&& frame_ordered(cfg, s, f)
     &&& crate::goaway_sent::goaway_let(h, a, f)
+    &&& abort_let(h, l, a, f)
 }
 
 /// What is proved of a STREAM frame, but for its order.
@@ -449,7 +457,7 @@ spec fn packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, 
 #[verifier::spinoff_prover]
 proof fn lemma_frame_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int, i: int)
     requires
-        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l),
+        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
         0 <= j < l.acts[n]->Sent_ps.len(),
@@ -485,13 +493,16 @@ proof fn lemma_frame_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int, i
     assert(crate::goaway_sent::dgram_goaway(h, a, ps)) by {
         reveal(crate::goaway_sent::goaways_after);
     }
+    assert(dgram_aborts(h, l, a, ps)) by {
+        reveal(aborts_let);
+    }
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int)
     requires
         dgrams_sealed(h, cfg, l) && room_kept(h, l) && numbers_rise(h, l) && params_told(h, cfg, l),
-        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l),
+        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
         0 <= j < l.acts[n]->Sent_ps.len(),
@@ -1397,7 +1408,7 @@ proof fn lemma_had_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_had(h, cfg, l),
     ensures
-        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l),
+        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l),
 {
     reveal(life_had);
 }
@@ -1699,6 +1710,8 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     crate::asks::lemma_asked_whole(h, cfg, l, m);
     crate::goaway_sent::lemma_goaways_after(h, cfg, y.run, y.units, y.ls, j);
     crate::goaway_sent::lemma_after_whole(h, cfg, l, m);
+    crate::aborted::lemma_aborts_let(h, cfg, y.run, y.units, y.ls, j);
+    lemma_aborts_whole(h, cfg, l, m);
     reveal(life_had);
 }
 

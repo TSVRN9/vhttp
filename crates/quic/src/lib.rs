@@ -75,6 +75,9 @@ pub mod h3s_rxrun;
 pub mod h3s_send;
 pub mod h3s_tx;
 pub mod h3s_why;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod h3s_whyread;
 pub mod h3s_whyrun;
 pub mod handshake;
 pub mod header;

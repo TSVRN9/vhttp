@@ -139,7 +139,7 @@ proof fn lemma_pumped_reset(old: SpecQuicServer, d: Seq<u8>, now: u64, new: Spec
 }
 
 /// The fields `pumped` reads.
-proof fn lemma_calm(o: SpecConn, n: SpecConn)
+pub proof fn lemma_calm(o: SpecConn, n: SpecConn)
     ensures
         n.streams.events == o.streams.events ==> n.v_events_spec() == o.v_events_spec(),
         n.live == o.live ==> n.v_live(PacketKind::OneRtt) == o.v_live(PacketKind::OneRtt),
@@ -153,7 +153,7 @@ proof fn lemma_calm(o: SpecConn, n: SpecConn)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_pumped_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+pub proof fn lemma_pumped_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
         pumped(old.h3s),
         transmit_step(old, now, new, p, o),
@@ -251,30 +251,22 @@ pub open spec fn all_used(v: SpecQuicServer) -> bool {
     }
 }
 
-/// HTTP/3 has not started: the handshake is not complete, so no packet carried a stream's bytes.
+/// While the handshake is not complete no packet carried a stream's bytes.
 #[verifier::spinoff_prover]
-proof fn lemma_read_none(v: SpecQuicServer, x: u64)
+pub proof fn lemma_no_data(v: SpecQuicServer)
     requires
-        qs_inv(v),
-        conn_inv(v.h3s.conn),
-        pumped(v.h3s),
-        unbroken(v),
+        acts_ok(v.tls.cfg, v.tls.tp, v.log),
         ran_ok(v.log, v.tls),
+        unbroken(v),
         v.h3s.conn.v_phase_spec() is Open,
-        !v.h3s.started,
+        !(v.tls.hs.phase is Complete),
     ensures
-        read_all(v, x),
+        no_data(got_frames(v.log, 0)),
 {
     let c = v.h3s.conn;
-    let fs = got_frames(v.log, 0);
     let (cfg, tp) = (v.tls.cfg, v.tls.tp);
-    lemma_unfold_v_streams_known_spec(c);
-    assert(!c.v_live(PacketKind::OneRtt));
     lemma_ran_done(v);
     assert(!done_at(cfg, tp, v.log));
-    assert(acts_ok(cfg, tp, v.log)) by {
-        reveal(qs_kp_inv);
-    }
     assert(tls_fold(cfg, tp, v.log).2 is None) by {
         reveal(clean);
         reveal(tls_broke);
@@ -284,6 +276,16 @@ proof fn lemma_read_none(v: SpecQuicServer, x: u64)
     }
     lemma_undone_frames(cfg, tp, v.log, v.log.len() as int);
     assert(v.log.take(v.log.len() as int) =~= v.log);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_read_none(v: SpecQuicServer, x: u64)
+    requires
+        no_data(got_frames(v.log, 0)),
+    ensures
+        read_all(v, x),
+{
+    let fs = got_frames(v.log, 0);
     lemma_no_chunks(fs, x);
     let m = rfc_received(chunks_in(fs, x));
     assert(!m.contains_key(0));
@@ -313,6 +315,12 @@ pub proof fn lemma_all_used(v: SpecQuicServer)
         }
         assert forall|x: u64| #[trigger] read_all(v, x) by {
             if !v.h3s.started {
+                lemma_unfold_v_streams_known_spec(v.h3s.conn);
+                assert(!v.h3s.conn.v_live(PacketKind::OneRtt));
+                assert(acts_ok(v.tls.cfg, v.tls.tp, v.log)) by {
+                    reveal(qs_kp_inv);
+                }
+                lemma_no_data(v);
                 lemma_read_none(v, x);
             } else if !rst_in(fs, x) && !h3s_read(v.h3s, x).1 {
                 quic::h3s_rest::lemma_all_read(c0, v.h3s, fs, x);

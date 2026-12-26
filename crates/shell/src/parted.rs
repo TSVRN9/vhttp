@@ -124,6 +124,47 @@ proof fn lemma_same_rest(a: Seq<u64>, b: Seq<u64>)
     lemma_same_first(a[0], goaway_frames(a.skip(1)), b[0], goaway_frames(b.skip(1)));
 }
 
+/// So GOAWAYs whose bytes come first are the first ones.
+#[verifier::spinoff_prover]
+pub proof fn lemma_goaways_first(a: Seq<u64>, b: Seq<u64>)
+    requires
+        varints(a),
+        varints(b),
+        goaway_frames(a).is_prefix_of(goaway_frames(b)),
+    ensures
+        a.is_prefix_of(b),
+    decreases a.len(),
+{
+    hide(spec_frame_bytes);
+    hide(rfc_frame_header);
+    if a.len() > 0 {
+        lemma_goaway_first(a);
+        lemma_goaway_head(a[0], goaway_frames(a.skip(1)));
+        if b.len() == 0 {
+            assert(goaway_frames(b).len() == 0);
+            assert(false);
+        }
+        lemma_goaway_first(b);
+        let (x, y) = (goaway_frames(a.skip(1)), goaway_frames(b.skip(1)));
+        let (f, g) = (spec_frame_bytes(FRAME_GOAWAY, spec_varint(a[0])), spec_frame_bytes(FRAME_GOAWAY, spec_varint(b[0])));
+        let t = goaway_frames(b).skip((f + x).len() as int);
+        assert(goaway_frames(b) =~= goaway_frames(a) + t);
+        assert(f + (x + t) =~= (f + x) + t);
+        lemma_same_first(a[0], x + t, b[0], y);
+        assert(x =~= y.take(x.len() as int));
+        lemma_goaways_first(a.skip(1), b.skip(1));
+        assert(a =~= seq![a[0]] + a.skip(1));
+        assert(b =~= seq![b[0]] + b.skip(1));
+        assert(a =~= b.take(a.len() as int)) by {
+            assert forall|i: int| 0 <= i < a.len() implies a[i] == #[trigger] b[i] by {
+                if i > 0 {
+                    assert(a.skip(1)[i - 1] == b.skip(1).take(a.len() - 1)[i - 1]);
+                }
+            }
+        }
+    }
+}
+
 /// The first frame's payload, read from the bytes.
 proof fn lemma_goaway_head(v: u64, rest: Seq<u8>)
     requires
@@ -141,7 +182,7 @@ proof fn lemma_goaway_head(v: u64, rest: Seq<u8>)
 }
 
 /// h3's GOAWAYs name varints.
-proof fn lemma_ctrl_varints(v: h3::api_spec::h3_view::SpecH3)
+pub proof fn lemma_ctrl_varints(v: h3::api_spec::h3_view::SpecH3)
     requires
         h3_ctrl_ok(v),
     ensures
@@ -562,6 +603,23 @@ proof fn lemma_parted_kept(h: Seq<Ev>, l: Life, m: Life)
     }
 }
 
+/// Each life's GOAWAYs, once it is over.
+pub proof fn lemma_life_parted(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+    ensures
+        parted(h, ls[j]),
+{
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    lemma_parted_upto(h, cfg, run, units, units.len() as int);
+    reveal(lives_are);
+    reveal(all_parted);
+}
+
 /// `goaways_ok`, of every life of the run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_lift_goaways(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
@@ -573,12 +631,7 @@ pub proof fn lemma_lift_goaways(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     ensures
         goaways_ok(h, ls[j]),
 {
-    hide(server_ok_run);
-    lemma_parted_upto(h, cfg, run, units, units.len() as int);
-    reveal(lives_are);
-    assert(parted(h, ls[j])) by {
-        reveal(all_parted);
-    }
+    lemma_life_parted(h, cfg, run, units, ls, j);
     lemma_goaways_life(h, ls[j]);
 }
 
