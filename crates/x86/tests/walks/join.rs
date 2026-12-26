@@ -870,6 +870,20 @@ fn one_of(x: &Stop, y: &Stop, d: Option<[&SPl; 2]>) -> Result<(Stop, Option<SPl>
     Ok((c, d, lost))
 }
 
+/// The cut without the facts that the state it is made of does not show of itself: one that knows more refuses its own.
+pub fn known_of(c: &mut Stop, a: &Arena, fs: &Vec<Fact>, m: &MS, st: &SSt) {
+    use vstd::prelude::*;
+    use x86::ef_join::*;
+    let mut a = Arena { ns: a.ns.clone() };
+    let mut ids: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
+    let (is, _) = x86::ef_match::at_cut(c, &mut a, fs, m, st);
+    if is.len() != c.nv { return; }
+    ids.extend(is);
+    if facts_join(&c.a, &c.facts, &ids, Ghost::assume_new(), &mut a, fs) { return; }
+    let all = std::mem::take(&mut c.facts);
+    c.facts = all.into_iter().filter(|f| facts_join(&c.a, &vec![Fact { t: f.t, v: f.v }], &ids, Ghost::assume_new(), &mut a, fs)).collect();
+}
+
 /// Which part of the check that a state arrives at `c` refuses it.
 pub fn missed(c: &Stop, a: &Arena, fs: &Vec<Fact>, m: &MS, st: &SSt, cans: &Vec<Rd>) -> Option<&'static str> {
     use vstd::prelude::*;

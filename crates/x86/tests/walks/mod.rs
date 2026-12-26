@@ -546,6 +546,26 @@ fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
     }
 }
 
+/// Two words read one across the other, as where a value goes from place to place by its tag and by the rest of it: each byte that they share. By names of their own nothing tells it.
+fn across(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
+    let vs: Vec<(usize, u64, u8, usize)> = t.to.iter().filter(|(x, y)| **x < h.a.ns.len() && matches!(t.b.ns[**y], Node::Var(k) if k >= V_CUT)).filter_map(|(x, y)| {
+        let Node::Load(n, at) = h.a.ns[*x] else { return None };
+        let (b, c) = match h.a.ns[at] { Node::Bin(Op::Add, b, c) => match h.a.ns[c] { Node::Const(c) => (b, c), _ => (at, 0) }, _ => (at, 0) };
+        Some((b, c, n, *y))
+    }).collect();
+    for x in &vs { for y in &vs {
+        // `y` begins inside of `x`
+        let d = y.1.wrapping_sub(x.1);
+        if x.0 != y.0 || d == 0 || d >= x.2 as u64 { continue; }
+        for i in 0..(x.2 as u64 - d).min(y.2 as u64) {
+            let (p, q) = (bin_c(&mut t.b, Op::Shr, x.3, 8 * (d + i), 8), bin_c(&mut t.b, Op::Shr, y.3, 8 * i, 8));
+            let (p, q) = (x86::tv_term::low(&mut t.b, 1, p), x86::tv_term::low(&mut t.b, 1, q));
+            let f = x86::tv_term::bin(&mut t.b, Op::Eq, p, q, 8);
+            if !matches!(t.b.ns[f], Node::Const(_)) && !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: 1 }); }
+        }
+    } }
+}
+
 /// The same of what the last cut knew, where nothing was written since.
 fn stays(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
     let mut a = Arena { ns: h.a.ns.clone() };
@@ -1211,6 +1231,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
         for x in [x, y] { if !matches!(t.b.ns[x], Node::Const(_)) && !facts.iter().any(|g| (g.t, g.v) == (x, f.v)) { facts.push(Fact { t: x, v: f.v }); } }
     }
     small(h, &mut t, &mut facts);
+    across(h, &mut t, &mut facts);
     renamed(&mut t.b, &mut facts);
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: vec![], x: vec![], hs: m.hs.clone() };
     let mark = (n, obs.len());
@@ -1304,6 +1325,7 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     if d.is_none() || old { fixed(h, &mut t, &mut cans); }
     // last: what has a name by now only because memory has it counts too
     small(h, &mut t, &mut facts);
+    across(h, &mut t, &mut facts);
     renamed(&mut t.b, &mut facts);
     let (nv, mark) = (t.nv, (frs.len(), obs.len()));
     let s = SSt { frs, obs, log: vec![], mark, hint: vec![] };

@@ -192,7 +192,8 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
                     let x86::tv_term::Fact { t: q, v } = h.facts[k];
                     if let x86::tv_term::Node::Bin(op @ (x86::tv_term::Op::Lt | x86::tv_term::Op::Eq), y, z) = h.a.ns[q] { if y == t || z == t {
                         let q = x86::tv_term::bin(&mut h.a, op, if y == t { x } else { y }, if z == t { x } else { z }, 8);
-                        h.facts.push(x86::tv_term::Fact { t: q, v });
+                        // as far as who arrives can tell: a cut that knows more refuses the state it is made of
+                        if x86::ef_same::is_val(&mut h.a, &h.facts, q, v) { h.facts.push(x86::tv_term::Fact { t: q, v }); }
                     } }
                 }
             }
@@ -225,12 +226,20 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
     let mut same = same;
     if deep > 0 { same.sort_by_key(|h| h.st.frs.iter().map(|f| m.insts[f.inst].body.as_ref().map_or(0, |b| nested(b.blocks.len(), |k| nexts(&b.blocks[k]), f.bb))).sum::<usize>().abs_diff(deep)); }
     if std::env::var("PINS").is_ok() { for h in v { eprintln!("    AT {:x} {:?} {}", h.m.pc, way(&h.st), same.iter().any(|g| std::ptr::eq(*g, h))); if std::env::var("PINS").is_ok_and(|p| format!("{:?}", way(&h.st)) == p) { node(&h.a, &h.facts, &h.st, &h.m); } } }
+    // a cut that refuses the state it is made of is made badly
+    let own = |h: &x86::ef_walk::Hit, y: &mut x86::ef_cut::Stop| {
+        let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() };
+        let fs = x86::ef_lent::off_lent(vstd::prelude::Ghost::assume_new(), vstd::prelude::Ghost::assume_new(), u, &mut a, h.facts.clone(), &h.m.log);
+        join::known_of(y, &a, &fs, &h.m, &h.st);
+        if std::env::var("SHOW").is_ok() { if let Some(e) = join::missed(y, &a, &fs, &h.m, &h.st, &vec![]) { eprintln!("  OWN {:x} refuses its own: {e}, inst {}", h.m.pc, h.st.frs[0].inst); } }
+    };
     // one with the cut that is there, unless that forgets what a term of each is made of, and there are not too many yet
     let mut apart = None;
     for h in &same {
         let of: Vec<_> = on.iter().filter(|(_, c)| way(&h.st) == way(&c.st)).collect();
         if of.is_empty() { continue; }
-        let y = make(h)?;
+        let mut y = make(h)?;
+        own(h, &mut y);
         let mut best: Option<(usize, usize, x86::ef_cut::Stop)> = None;
         let mut bad = None;
         for (k, c) in &of { match join::together(c, &y, None) { Ok((c, _, n)) => if best.as_ref().is_none_or(|b| n < b.0) { best = Some((n, *k, c)); }, Err(e) => bad = Some(e) } }
@@ -244,7 +253,9 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
     }
     if let Some(y) = apart { return Ok((None, y)); }
     let h = same.iter().find(|h| head(h)).or(same.last()).ok_or(WRITES)?;
-    Ok((None, make(h)?))
+    let mut y = make(h)?;
+    own(h, &mut y);
+    Ok((None, y))
 }
 /// Whether a function's cuts are made at the first of two loops of MIR that one stop of the machine may stand for: not yet asked, to be tried when the function is lost, done.
 #[derive(Clone, Copy, PartialEq)]

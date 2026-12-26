@@ -159,9 +159,9 @@ contract. The list is that of `docs/x86/inventory.md` §6.
 
 ## Where the work stands (2026-12-26)
 
-460 of the 877 functions are walked, 384 with all that they call (`ALL=1 SECS=2700` on `tests/walk.rs`; one run, all functions at once, 20 minutes). The count goes both ways between
+485 of the 877 functions are walked, 405 with all that they call (`ALL=1 SECS=2700` on `tests/walk.rs`; one run, all functions at once, 20 minutes). The count goes both ways between
 runs: a function is lost where a cut that one more caller proposed says less than before. Runs that can be compared: 276 and 193, 277 and 190, 326 and 225, 331 and 199, 355 and 256, 377 and 273 (commit 174fce134), 413 and 274 (1a4aa0ce4, a new build of the file),
-427 and 338, 444 and 367 (890684fe4), 456 and 377 (a8871a23d), 460 and 384 (704044b22).
+427 and 338, 444 and 367 (890684fe4), 456 and 377 (a8871a23d), 460 and 384 (704044b22), 461 and 380 (f07beed56), 475 and 399 (b85092e49), 480 and 402 (db049d7c0), 485 and 405 (this commit).
 
 `RawVecInner::finish_grow` of the executable's own crate had `GlobalAlloc::realloc`'s default body inlined, so the machine called alloc, memcpy and dealloc where MIR has one step. `tools/ct-driver` keeps the allocator's
 entry points from being inlined there now (`alias.rs`).
