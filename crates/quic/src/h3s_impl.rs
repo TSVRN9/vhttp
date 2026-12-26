@@ -180,8 +180,8 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::on_reset_candidate(self, tail, now, Tracked(b))
     }
 
-    fn backlog_step(&mut self, Tracked(b): Tracked<&mut Budget>) {
-        H3ServerG::<C, H>::backlog_step(self, Tracked(b))
+    fn backlog_step(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) {
+        H3ServerG::<C, H>::backlog_step(self, now, Tracked(b))
     }
 
     fn discard_closed(&mut self, Tracked(b): Tracked<&mut Budget>) {

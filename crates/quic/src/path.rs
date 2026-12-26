@@ -1418,6 +1418,21 @@ impl Paths {
         assert(ok);
     }
 
+    /// §8.1 holds nothing back from a validated address.
+    pub proof fn lemma_budget_valid(&self, id: PathId)
+        requires
+            self.wf(),
+            self.has(id),
+            self.state_spec(id) is Validated,
+        ensures
+            self.budget_spec(id) == u64::MAX,
+    {
+        let i = self.index_spec(id)->0 as int;
+        assert(self.ids()[i] == id);
+        assert(path_wf(self.paths@[i]));
+        AmpBudget::lemma_budget_valid(&self.paths@[i].amp);
+    }
+
     /// Path `id`'s budget is open while, unvalidated, it received more than a third of what it sent (§8.1).
     pub proof fn lemma_budget_open(&self, id: PathId)
         requires

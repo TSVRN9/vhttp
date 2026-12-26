@@ -278,6 +278,7 @@ impl Connection {
             Connection::lemma_ev_empty(c);
             c.lemma_rx_ok();
         }
+        proof { super::bridge::lemma_bridge_closes(); assert(c.closes() == 0) by { c.lc.lemma_close_owed(); } }
         Some(c)
     }
 }
@@ -316,7 +317,8 @@ impl Connection {
             // Open: its first datagram's packets are processed like any other's.
             r matches Some(c) ==> c.view_spec().v_phase_spec() is Open,
             // Nothing received or sent yet (rfc_conn.rs).
-            r matches Some(c) ==> c.view_spec().rx_log.len() == 0 && crate::rfc_conn::conn_tied(c.view_spec()),
+            r matches Some(c) ==> c.view_spec().rx_log.len() == 0 && crate::rfc_conn::conn_tied(c.view_spec())
+                && crate::api_spec::numbered::numbered(c.view_spec()) && crate::api_spec::held::hs_logged(c.view_spec()),
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
             conn_accept_ld(match r { Some(c) => Some(c.view_spec()), None => None }, path, now),
             conn_accept_rx(match r { Some(c) => Some(c.view_spec()), None => None }, path),
@@ -344,6 +346,8 @@ impl Connection {
                         assert(r.view_spec().v_recv(k) == r.recv(k));
                     }
                     crate::rfc_conn::lemma_new_tied(r.view_spec());
+                    crate::api_spec::numbered::lemma_numbered_new(r.view_spec());
+                    assert(crate::api_spec::held::hs_logged(r.view_spec())) by { reveal(crate::api_spec::held::hs_logged); }
                     crate::api::recovery::lemma_burst_open(r.rs.view());
                     assert forall|q: PathId| #[trigger] r.paths.has(q) == (q == path) by {
                         assert(r.paths.ids() == seq![path]);

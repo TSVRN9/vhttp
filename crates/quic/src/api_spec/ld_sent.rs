@@ -7,7 +7,7 @@ use crate::api_spec::evict::path_slot;
 use crate::datagram::{out_packet_len, PathId, SpecOutDatagram, SpecOutPacket};
 use crate::frame::SpecFrame;
 use crate::frame::spec_frame_type;
-use crate::lifecycle::Phase;
+use crate::lifecycle::{IdleTimer, Phase};
 use crate::payload::{ack_eliciting, PacketKind};
 use vstd::prelude::*;
 
@@ -56,6 +56,8 @@ pub open spec fn carries(x: (PacketKind, SpecRecord), p: SpecOutPacket, q: PathI
     &&& x.1.pn == p.pn
     &&& x.1.size == out_packet_len(p)
     &&& x.1.ack_eliciting == elic(p)
+    // Every packet in flight that we send is ack-eliciting: PADDING only joins an ack-eliciting Initial.
+    &&& elic(p)
     &&& x.1.path == q
     &&& x.1.time == t
     &&& x.1.path_datagram == on_path(p)
@@ -110,18 +112,77 @@ pub proof fn lemma_more_step(
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.1
+//# An endpoint also restarts its
+//# idle timer when sending an ack-eliciting packet if no other ack-
+//# eliciting packets have been sent since last receiving and processing
+//# a packet.
+/// The idle timer went from `o` to `n` by a send at `t`, of an ack-eliciting packet if `elicits`.
+pub open spec fn idle_sent(o: IdleTimer, n: IdleTimer, elicits: bool, t: u64) -> bool {
+    n == if elicits && !o.eliciting_since_rx {
+        IdleTimer { last: t, eliciting_since_rx: true }
+    } else {
+        o
+    }
+}
+
+/// Of the packets sent, one is in flight where one is ack-eliciting.
+pub proof fn lemma_flying_elic(a: Seq<(PacketKind, SpecRecord)>, b: Seq<(PacketKind, SpecRecord)>, ps: Seq<SpecOutPacket>, q: PathId, t: u64)
+    requires
+        sent_more(a, b, ps, q, t),
+    ensures
+        flying(ps).len() > 0 <==> exists|i: int| 0 <= i < ps.len() && elic(#[trigger] ps[i]),
+{
+    reveal(sent_more);
+    lemma_flying_of(ps);
+    if flying(ps).len() > 0 {
+        let p = flying(ps)[0];
+        assert(carries(b[a.len() + 0int], p, q, t));
+        assert(flying(ps).contains(p));
+    }
+}
+
+proof fn lemma_flying_of(ps: Seq<SpecOutPacket>)
+    ensures
+        forall|p: SpecOutPacket| #[trigger] flying(ps).contains(p) ==> exists|i: int| 0 <= i < ps.len() && #[trigger] ps[i] == p,
+        forall|i: int| 0 <= i < ps.len() && in_flight(#[trigger] ps[i]) ==> flying(ps).len() > 0,
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        let v = ps.drop_last();
+        lemma_flying_of(v);
+        assert forall|p: SpecOutPacket| #[trigger] flying(ps).contains(p) implies exists|i: int| 0 <= i < ps.len() && #[trigger] ps[i] == p by {
+            let j = choose|j: int| 0 <= j < flying(ps).len() && flying(ps)[j] == p;
+            if j < flying(v).len() {
+                assert(flying(v)[j] == p);
+                assert(flying(v).contains(p));
+                let i = choose|i: int| 0 <= i < v.len() && #[trigger] v[i] == p;
+                assert(ps[i] == p);
+            } else {
+                assert(ps[ps.len() - 1] == p);
+            }
+        }
+        assert forall|i: int| 0 <= i < ps.len() && in_flight(#[trigger] ps[i]) implies flying(ps).len() > 0 by {
+            if i < v.len() {
+                assert(v[i] == ps[i]);
+            }
+        }
+    }
+}
+
 /// The datagram of an open connection's poll is what its loss recovery sent, and a poll that gives none sent nothing. A
 /// connection that the poll closes gives none either way: a packet built before the close never left. A packet's time is the
-/// connection's clock, never before the last one's.
+/// connection's clock, never before the last one's. The idle timer moves by an ack-eliciting packet alone (`idle_sent`).
 pub open spec fn conn_sent_counted(old: SpecConn, new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     let (a, b) = (sents(old.ld.steps), sents(new.ld.steps));
     if old.lc.lc.phase_spec() is Open {
         match r {
-            Some(d) => sent_more(a, b, d.packets, path_slot(d.path), clamped(new.now, old.ld.now_state().clock)),
-            None => new.lc.lc.phase_spec() is Open ==> b == a,
+            Some(d) => sent_more(a, b, d.packets, path_slot(d.path), clamped(new.now, old.ld.now_state().clock))
+                && idle_sent(old.lc.idle, new.lc.idle, flying(d.packets).len() > 0, new.now),
+            None => new.lc.lc.phase_spec() is Open ==> b == a && new.lc.idle == old.lc.idle,
         }
     } else {
-        b == a
+        b == a && new.lc.idle == old.lc.idle
     }
 }
 

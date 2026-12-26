@@ -52,6 +52,8 @@ use crate::flushed::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::cost::mem_shipped;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::settled::{clocked_ok, lemma_clocked};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::*;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::requests::{lemma_rested, rested};
@@ -435,6 +437,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         let Tracked(mut b) = mint(Ghost(X_TURN()));
         // the wait comes first: the only `recv`, before the clock is read
         let (held, slept, Ghost(ask)) = wait_turn(&u, last_now, held, dgrams_next, &mut rx, io);
+        proof {
+            lemma_clocked(v0, run@, units@, slept@);
+        }
         let (now, mut pool, mut more, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(&mut u, last_now, io, slept, run, units);
         let ghost v2 = u.view();
         proof {
@@ -943,6 +948,7 @@ fn part_seen<'a, U: Units<'a>, I: Io>(u: &mut U, last_now: u64, io: &mut I, run:
         old(u).wf(),
         last_now == old(u).view().last_now,
         explained(old(u).view(), run@, units@),
+        flushed(run@, units@, run@.len() - 1),
         old(u).view().stop,
     ensures
         kept(*old(io), *final(io)),
@@ -969,6 +975,10 @@ fn part_seen<'a, U: Units<'a>, I: Io>(u: &mut U, last_now: u64, io: &mut I, run:
         }),
 {
     let ghost v0 = u.view();
+    proof {
+        u.lemma_wf();
+        lemma_clocked(v0, run@, units@, None);
+    }
     let (now, mut pool, mut more, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(u, last_now, io, Ghost(None), run, units);
     proof {
         lemma_draw_seen(u.view().hist, run2, units2, 0, pool@, more@);
@@ -1822,6 +1832,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
         old(u).wf(),
         last_now == old(u).view().last_now,
         explained(old(u).view(), run@, units@),
+        clocked_ok(old(u).view(), slept@),
         slept@ is Some ==> crate::requests::at_rest(old(u).view()),
     ensures
         kept(*old(io), *final(io)),
@@ -1963,6 +1974,7 @@ proof fn lemma_timer_run(
     requires
         now == v.last_now,
         explained(v, run, units),
+        slots_sound(v),
         at_draw(v.hist, run, units, if again { 2int } else { 0 }, p0, m),
         if again {
             p == p0 && unit_ok(v, Unit::Timer { now, rnd: rand_of(again_of(p)) }, vs[0])
@@ -3275,13 +3287,18 @@ proof fn lemma_steps_kept(
         told_kept(v3, vm) && told_kept(vm, v4),
         ran(run, units, runm, unitsm, None) && ran(runm, unitsm, run4, units4, None),
         ring_kept(v3.backlog, vm.backlog) && ring_grew(vm.backlog, v4.backlog),
-        none_new(vm, v4),
+        none_new(v3, vm) && none_new(vm, v4),
     ensures
         told_kept(v3, v4),
+        left_kept(v3, v4),
+        none_new(v3, v4),
         ran(run, units, run4, units4, None),
         ring_kept(v3.backlog, v4.backlog),
 {
     lemma_told_trans(v3, vm, v4);
+    assert(left_kept(v3, v4)) by {
+        reveal(told_kept);
+    }
     lemma_ran_trans(run, units, runm, unitsm, run4, units4, None, None);
     lemma_kept_grew(vm.backlog, v4.backlog);
     lemma_kept_trans(v3.backlog, vm.backlog, v4.backlog);
@@ -3505,11 +3522,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
         if let Some(c) = touched {
             lemma_sent_polled(vm, c, now, v4);
         }
-        assert(none_new(vm, v4) && none_new(v3, v4));
         lemma_steps_kept(v3, vm, v4, run@, units@, runm, unitsm, run4, units4);
-        assert(left_kept(v3, v4)) by {
-            reveal(told_kept);
-        }
         lemma_work_tied(vt, v3, vm, v4, now, q0, tn, touched, timer_due(v2, now), again);
         lemma_half_hist(vt.hist, v3.hist, v4.hist, din);
         lemma_rest_quiet(vt, v3, vm, v4, now, touched, served, again);

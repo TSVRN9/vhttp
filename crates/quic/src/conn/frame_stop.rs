@@ -527,16 +527,21 @@ pub open spec fn frames_run(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFr
     }
 }
 
+/// The peer has us retire connection IDs it gave (RFC 9000 §19.15: a Retire Prior To above zero).
+pub open spec fn retires(f: SpecFrame) -> bool {
+    f matches SpecFrame::NewConnectionId { retire_prior_to, .. } && retire_prior_to > 0
+}
+
 /// Frame `n` of `fs` is the first to end the connection: with the code `x`, or (`None`) breaking no rule, by the
-/// peer's own CONNECTION_CLOSE (`drains`: the connection then drains, §10.2.2) or, for a connection ID frame, for want of one
-/// to use, which sends nothing.
+/// peer's own CONNECTION_CLOSE (`drains`: the connection then drains, §10.2.2) or, for a connection ID frame that has us retire
+/// others, for want of one to use, which sends nothing.
 pub open spec fn frame_ends(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, n: int, m: RxQ, x: Option<u64>, drains: bool) -> bool {
     &&& 0 <= n < fs.len()
     &&& frames_run(q, k, dcid, fs.take(n), m)
     &&& frame_stop(m, k, dcid, fs[n]) == x
     &&& crate::frame::frame_wf(fs[n])
     &&& x is Some ==> past_floor(m, k, fs[n])
-    &&& x is None ==> if drains { fs[n] is ConnectionClose } else { fs[n] is NewConnectionId }
+    &&& x is None ==> if drains { fs[n] is ConnectionClose } else { retires(fs[n]) }
 }
 
 #[verifier::opaque]
@@ -1266,7 +1271,7 @@ impl Connection {
         &&& r is Err ==> c.phase_spec() is Open || c.phase_spec() is Closing
         &&& r is Err ==> past_floor(o.rxq(), k, f)
         &&& r is Ok && c.phase_spec() is Open ==> frame_moves(o.rxq(), k, f, c.rxq())
-        &&& r is Ok && !(c.phase_spec() is Open) ==> (if c.phase_spec() is Draining { f is ConnectionClose } else { f is NewConnectionId })
+        &&& r is Ok && !(c.phase_spec() is Open) ==> (if c.phase_spec() is Draining { f is ConnectionClose } else { retires(f) })
             && c.close_spec() is None
         // What an ended connection has of the client's connection IDs, the client gave too.
         &&& !(r is Ok && c.phase_spec() is Open) ==> given_by(o.peer_cids, seq![f], c.peer_cids)

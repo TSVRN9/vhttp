@@ -676,6 +676,7 @@ pub proof fn lemma_unfold_v_dgram_took(this: SpecConn, o: SpecConn, path: PathId
             &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
                 && ps[i].pn == ps[j].pn)
             &&& crate::api_spec::ld_frames::ld_frames(o.ld, this.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), this.now, this.v_peer_ack_tp_spec())
+            &&& this.lc.idle == idle_after(o.lc.idle, took.contains(true), this.now)
         }),
 {
     reveal(SpecConn::v_dgram_took);
@@ -913,6 +914,7 @@ pub proof fn lemma_unfold_v_keeps_later(this: SpecConn, o: SpecConn)
             &&& this.v_pns_keyed(o)
             &&& this.rx_log == o.rx_log
             &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
+            &&& this.lc.lc.phase_spec() is Open ==> this.lc.idle == o.lc.idle
             &&& this.v_rx_measure() <= o.v_rx_measure()
         }),
 {
@@ -1725,6 +1727,8 @@ pub proof fn lemma_unfold_v_timed_out(this: SpecConn, o: SpecConn, now: u64)
             &&& this.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now, o.v_pto_spec())
                 && crate::api_spec::p10a::fallback_target(this.paths.paths.hist_spec(), this.paths.paths) == Some(this.paths.paths.active_spec())
             &&& this.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing && this.v_closes() == o.v_closes()
+            &&& this.lc.lc.phase_spec() is Draining ==> o.lc.lc.phase_spec() is Draining
+            &&& this.lc.lc.phase_spec() is Open ==> this.v_closes() == o.v_closes()
             &&& this.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(this.now) || (
                 expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now, o.v_pto_spec())
                 && crate::api_spec::p10a::no_fallback(this.paths.paths, this.cids.peer_cids.entries()))

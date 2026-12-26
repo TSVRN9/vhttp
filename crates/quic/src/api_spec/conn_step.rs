@@ -139,7 +139,7 @@ pub open spec fn conn_step_accept(
 
 /// `backlog_step` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
-    &&& new.now == old.now
+    &&& old.now <= new.now
     &&& new.hs.hs_path == old.hs.hs_path
     &&& new.hs.ids == old.hs.ids
     &&& new.hs.local_tp == old.hs.local_tp
@@ -261,6 +261,7 @@ pub open spec fn conn_step_close(
     &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
+    &&& conn_shut_now(old, new)
 }
 
 /// `crypto_read` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -566,6 +567,7 @@ pub open spec fn conn_step_on_datagram(
     &&& conn_rec_kept(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
+    &&& conn_shut_now(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_within(old, new, path)
     &&& conn_paths_fresh(old, new)
@@ -629,6 +631,7 @@ pub open spec fn conn_step_on_handshake_complete(
     &&& new.v_out_log() == old.v_out_log()
     // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
     &&& new.v_phase_spec() is Open ==> new.v_now_spec() == old.v_now_spec()
+    &&& old.v_now_spec() <= new.v_now_spec() <= crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     &&& new.v_crypto_kept(old)
     &&& new.v_crypto_end_spec(PacketKind::Initial) == old.v_crypto_end_spec(PacketKind::Initial)
     &&& new.v_phase_spec() is Open ==> old.v_phase_spec() is Open
@@ -684,6 +687,7 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
     &&& new.v_out_log() == old.v_out_log()
     // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
     &&& new.v_phase_spec() is Open ==> new.v_now_spec() == old.v_now_spec()
+    &&& old.v_now_spec() <= new.v_now_spec() <= crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> {
         &&& new.v_phase_spec() is Closing
         &&& new.v_close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
@@ -738,8 +742,8 @@ pub open spec fn frame_on_reset_candidate(old: SpecConn, new: SpecConn) -> bool 
 /// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
 pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail: Seq<u8>, now: u64) -> bool {
     &&& new.v_out_log() == old.v_out_log()
-    // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
-    &&& new.v_phase_spec() is Open ==> new.v_now_spec() == old.v_now_spec()
+    // The clock is the call's, a match or none: a close that HTTP/3 makes after it starts its period then (§10.2).
+    &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     &&& old.v_reset_matches(tail) && old.v_phase_spec() is Open ==> new.v_phase_spec() is Draining
     &&& old.v_reset_matches(tail) ==> !(new.v_phase_spec() is Open)
     &&& !old.v_reset_matches(tail) ==> new.v_phase_spec() == old.v_phase_spec()
@@ -758,7 +762,8 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& conn_rec_kept(old, new)
     &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
-    &&& conn_rx_ended(old, new)
+    &&& conn_tail_ended(old, new)
+    &&& conn_shut_now(old, new)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
     &&& crate::rfc_resets::reset_so(old, new, tail)
 }
@@ -1020,6 +1025,10 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r matches Some(d) ==> new.v_dcid_unshared(d)
     // MC-18: a connection with nothing to send stays open, but for want of a packet number.
     &&& old.v_phase_spec() is Open ==> new.v_send_ends(old, r is Some)
+    // Nor does an ended one take a packet number but for a datagram, and it closes for good only when it sends none.
+    &&& r is None && !(old.v_phase_spec() is Open) ==> new.v_tx_pns_same(old)
+    &&& r is Some ==> !(new.v_phase_spec() is Closed)
+    &&& new.v_phase_spec() is Draining ==> old.v_phase_spec() is Draining
     // §12.3; below 1-RTT the end is the AEAD's confidentiality limit (RFC 9001 §6.6, `pn_end`).
     &&& old.v_phase_spec() is Open ==> forall|k: PacketKind|
         #[trigger] old.v_live(k) && old.v_sent(k).next_pn_spec() == pn_end(k) ==> r is None
@@ -1046,6 +1055,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r is None ==> new.v_paths_out()
     // RFC 9000 §10.2, §10.3: nothing more to send, so no CONNECTION_CLOSE owed fits.
     &&& r is None ==> new.v_close_out()
+    // §10.2.1: a close counts as sent only in the datagram.
+    &&& r is None && old.v_phase_spec() is Closing ==> new.v_closes() == old.v_closes()
     // RFC 9000 §13.3: an owed HANDSHAKE_DONE counts as sent only in the datagram.
     &&& r matches Some(d) ==> done_sent(old.v_done_state(), new.v_done_state(), d)
     &&& r is None ==> done_kept(old.v_done_state(), new.v_done_state())

@@ -22,6 +22,7 @@ Stop at a head that can land: three clauses proved and landed beat six half done
    --ceilings tools/rlimit-ceilings.txt target/rlimit-seeds/CRATE/seed-[0-4].json` judges a finished run again in a second.
 4. ct-check (`scripts/ct-check.sh`) exits 0. ct-binary.sh is red on a machine whose objdump is not 2.47: not yours to fix.
    A new exec fn of a shipped crate that takes `Tracked<&mut Budget>` and is not generic needs a line in tools/ct-driver/expected-budget.txt (sorted by LC_ALL=C), also when nothing calls it; without one ct-check stops at "takes the Budget is no cost-root", after many minutes. The verdict takes seconds: `target/ct/front/release/ct-front costrel MIR.json OUT manifest-parsers.txt MANIFEST`, as the budget section of scripts/ct-check.sh calls it.
+   A contract you changed on purpose may have a test that asserts the old one, and a branch you merged may bring such a test, or an unlisted fn, too: run `cargo test --no-fail-fast` and ct-check the hour you change it.
 5. MAX_UNCALLED and MAX_UNSHIPPED have not gone up.
 6. A last commit whose body has, each on lines of its own:
    - `Ready: <sha that was checked>`
@@ -55,3 +56,5 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
 - An acceptance lemma that lists the conjuncts of `accounts_proved` conflicts at every merge: take one named bundle (`life_proved`).
 - Look for fns over the budget first: `scripts/quick.sh CRATE` (seed 0), then five seeds. A fn that both sides added facts to is the one that goes over
   (`transmit_back`, `feed`): take out its `hide`s, then split it.
+- While `quick.sh` reads the tree, edit nothing in it. A second worktree (`git worktree add --detach`) for the long runs lets you go on in the first; 15 GB carry one whole-crate run and one dev.sh beside it, not three.
+- A signature that one side changed and the other side calls merges clean and does not compile (`stash_ix` in shell's idled.rs). `quick.sh CRATE` says so within its first minutes: start it straight after the merge.

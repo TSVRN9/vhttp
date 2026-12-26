@@ -477,9 +477,24 @@ proof fn lemma_chain_chals(old: SpecServer, slot: ConnId, now: u64, new: SpecSer
                     assert(d.packets[k2].frames[i] == sent_log(b)[m][k2].frames[i]);
                 }
             }
-        } else if b != a {
-            lemma_sent_transmit(a, now, b, None, Seq::empty());
+        } else {
+            if b != a {
+                lemma_sent_transmit(a, now, b, None, Seq::empty());
+            }
+            assert(sent_log(b) =~= sent_log(a));
+            assert forall|m: int, k2: int, i: int| #![trigger sent_log(b)[m][k2].frames[i]]
+                sent_log(s.q).len() <= m < sent_log(b).len() && 0 <= k2 < sent_log(b)[m].len() && 0 <= i < sent_log(b)[m][k2].frames.len() implies (
+            sent_log(b)[m][k2].frames[i] matches SpecFrame::PathChallenge(y) ==> last_to(
+                s,
+                ev_peer(new.hist[old.hist.len() + m - sent_log(s.q).len()]),
+                y,
+            )) by {
+                assert(sent_log(a)[m][k2].frames[i] == sent_log(b)[m][k2].frames[i]);
+            }
         }
+    } else {
+        assert(chain[0] == old.slots[slot].q);
+        assert(sent_log(chain[n]).len() == sent_log(old.slots[slot].q).len());
     }
 }
 

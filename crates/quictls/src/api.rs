@@ -833,6 +833,8 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         quic::api_spec::credit::credit_ok(c2),
         quic::rfc_conn::ids_logged(c2),
         quic::api_spec::conn_fed::trs_lawful(c2),
+        quic::api_spec::p9c::closes_ok(c2),
+        quic::api_spec::numbered::numbered(c),
         crate::api_spec::qs_view::tp_told(c2, t),
         // ... and what persistent congestion is judged by is what `conn_inv(c)` has (`qs_gone::lemma_timer_told`)
         c.v_phase_spec() is Open ==> quic::api::conn::conn_inv(c),
@@ -1531,6 +1533,8 @@ pub proof fn sat_QuicServerApi(
         quic::api_spec::credit::credit_ok(cp),
         quic::rfc_conn::ids_logged(cp),
         quic::api_spec::conn_fed::trs_lawful(cp),
+        quic::api_spec::p9c::closes_ok(cp),
+        quic::api_spec::numbered::numbered(c),
         crate::api_spec::qs_view::tp_told(cp, t),
         crate::api_spec::qs_view::tp_told(c, t),
         quic::rfc_conn::conn_lawful(c),

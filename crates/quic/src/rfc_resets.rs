@@ -55,9 +55,10 @@ pub open spec fn reset_told(v: SpecConn, t: Seq<u8>) -> bool {
     exists|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t)
 }
 
-/// A connection that the datagram ending in `t` ended was open, and `t` was such a token.
+/// `on_reset_candidate`'s clause: only such a token ends an open connection, and one that was closing drains only for a token the client gave.
 pub open spec fn reset_so(old: SpecConn, new: SpecConn, t: Seq<u8>) -> bool {
-    old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> reset_told(old, t)
+    &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> reset_told(old, t)
+    &&& new.v_phase_spec() is Draining && !(old.v_phase_spec() is Draining) ==> crate::rfc_tokens::token_told(old.rx_log, t)
 }
 
 /// An open connection looks for no other token.

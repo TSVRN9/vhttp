@@ -160,12 +160,19 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // RFC 9001 §4.9.1: the first Handshake packet processed ended the Initial space.
     &&& crate::api_spec::crypto_log::initial_ended(v)
     &&& crate::api_spec::crypto_log::spaces_kept(v)
+    // RFC 9000 §8.1: and it validated the handshake's path.
+    &&& crate::api_spec::crypto_log::hs_proved(v)
     // RFC 9000 §10.2: a closing connection that has not sent its close owes it; RFC 9001 §6.6: and it sends a bounded number.
     &&& crate::api_spec::p9c::closes_ok(v)
     // RFC 9002 §6, §7: every step loss recovery ever took is one the RFC allows, and they led to the state it is in.
     &&& crate::conn::conn_ld_ok(v)
     // RFC 9001 §6.1: every number an ACK frame named is by a packet processed (api_spec/ld_told.rs).
     &&& crate::api_spec::ld_told::named_told(v)
+    // RFC 9000 §12.3: over every datagram ever sent, each space's packet numbers from 0 on, without a gap.
+    &&& crate::api_spec::numbered::numbered(v)
+    // RFC 9000 §8.1: only the Handshake packet that closed a connection may have left the handshake's path not validated.
+    &&& crate::api_spec::held::hs_logged(v)
+    &&& v.paths.paths.wf() && v.paths.paths.has(v.hs.hs_path)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
@@ -680,7 +687,7 @@ pub trait ConnApi: Sized {
     ;
 
     /// D13: one bounded step of the stream backlog and the teardown slots (`B_PUMP` units of each share).
-    fn backlog_step(&mut self, Tracked(b): Tracked<&mut Budget>)
+    fn backlog_step(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(b).n() >= x_bstep(),
@@ -688,6 +695,8 @@ pub trait ConnApi: Sized {
             sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_backlog(),
             final(self).wf(),
             conn_step_backlog_step(old(self).view(), final(self).view()),
+            // What the pump closes after it, it closes at this time (RFC 9000 §10.2).
+            final(self).view().now == crate::api_spec::ld_run::clamped(now, old(self).view().now),
             old(b).n() - final(b).n() <= x_bstep(),
     ;
 
@@ -1501,6 +1510,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         rs: Some(sat_v1()),
         ld: sat_ld1(),
         out_log: seq![sat_ping()],
+        lc: SpecLifecycle { idle: IdleTimer { last: zq.now, eliciting_since_rx: true }, ..zq.lc },
         ..zq
     };
     let ghost zo = SpecConn {
@@ -1530,6 +1540,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         paths: SpecPaths { paths, ..zo.paths },
         spaces: SpecSpaces { recv_1: rx1, ..zo.spaces },
         ld: sat_ldb(),
+        lc: SpecLifecycle { idle: IdleTimer { last: zo.now, eliciting_since_rx: false }, ..zo.lc },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
         rx_log: zo.rx_log.push(crate::api_spec::conn_view::RxPkt { path: 0, now: 0, sent: zo.out_log.len(), p: pkt }),
         ..zo

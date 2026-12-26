@@ -713,7 +713,7 @@ proof fn lemma_born_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, o: L
 
 /// The acts of that life: the log's, and what HTTP/3 read and answered.
 #[verifier::spinoff_prover]
-proof fn lemma_born_acts(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (ss: Seq<Act>)
+pub proof fn lemma_born_acts(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (ss: Seq<Act>)
     requires
         unit_ok(old, u, new),
         new.slots.contains_key(c) && !old.slots.contains_key(c),
@@ -740,7 +740,7 @@ proof fn lemma_born_acts(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
 
 /// The slot that a datagram made, and its life.
 #[verifier::spinoff_prover]
-proof fn lemma_born_is(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_born_is(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
     requires
         unit_ok(old, u, new),
         new.slots.contains_key(c) && !old.slots.contains_key(c),

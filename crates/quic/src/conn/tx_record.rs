@@ -14,7 +14,7 @@ use crate::api_spec::ld_run::{clamped, numbered, sents};
 #[cfg(verus_keep_ghost)]
 pub(crate) use crate::api_spec::ld_sent::{elic, in_flight};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::ld_sent::{lemma_more_none, lemma_more_step, on_path, sent_more};
+use crate::api_spec::ld_sent::{flying, idle_sent, lemma_more_none, lemma_more_step, on_path, sent_more};
 #[cfg(verus_keep_ghost)]
 use crate::sent_store::rec_view;
 #[cfg(verus_keep_ghost)]
@@ -829,11 +829,12 @@ impl Connection {
         let (a, b) = (sents(o.rs.ld().steps), sents(c.rs.ld().steps));
         if o.phase_spec() is Open {
             match r {
-                Some(d) => sent_more(a, b, d@.packets, path_slot(d@.path), clamped(c.now, o.rs.clock())),
-                None => c.phase_spec() is Open ==> b == a,
+                Some(d) => sent_more(a, b, d@.packets, path_slot(d@.path), clamped(c.now, o.rs.clock()))
+                    && idle_sent(o.idle, c.idle, flying(d@.packets).len() > 0, c.now),
+                None => c.phase_spec() is Open ==> b == a && c.idle == o.idle,
             }
         } else {
-            b == a
+            b == a && c.idle == o.idle
         }
     }
 

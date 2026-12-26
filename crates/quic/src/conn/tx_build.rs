@@ -822,6 +822,30 @@ impl Connection {
         crate::api_spec::p6::lemma_recv_count_grew(s0.paths.path(q).amp_trace, self.paths.path(q).amp_trace);
     }
 
+    /// ... said of the datagram `d` that holds what `q` owed: its one packet is `w`.
+    #[verifier::spinoff_prover]
+    proof fn lemma_response_slack(&self, s0: Connection, q: PathId, padded: bool, now: u64, d: SpecOutDatagram, w: SpecOutPacket)
+        requires
+            s0.wf(),
+            s0.paths.has(q),
+            *self == (Connection { paths: self.paths, ..s0 }),
+            self.paths.path(q).amp_trace == s0.paths.path(q).amp_trace + crate::api_spec::path_heard::owed_evs(s0.paths.path(q), padded, now),
+            d.packets == seq![w],
+            w.frames == path_frames_of(s0.paths.path(q)),
+        ensures
+            path_frames_of(s0.paths.path(q)).len() == n_path_frames(s0.paths.path(q)),
+            has_response(d) ==> self.slack(q),
+    {
+        lemma_path_frames_of(s0.paths.path(q));
+        if has_response(d) {
+            let (i, j) = choose|i: int, j: int|
+                0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j] is PathResponse;
+            assert(d.packets[i] == w);
+            assert(j < s0.paths.path(q).responses.len());
+            self.lemma_owed_slack(s0, q, padded, now);
+        }
+    }
+
     /// `send_path_datagram`'s events on its path (`path_heard::paths_sent`), split for the rlimit.
     #[verifier::spinoff_prover]
     proof fn lemma_path_heard(&self, s0: Connection, s1: Connection, d: SpecOutDatagram, w: SpecOutPacket, padded: bool, now: u64)
@@ -1047,15 +1071,7 @@ impl Connection {
             }
         }
         proof {
-            lemma_path_frames_of(s0.paths.path(q));
-            if has_response(d@) {
-                let (i, j) = choose|i: int, j: int|
-                    0 <= i < d@.packets.len() && 0 <= j < d@.packets[i].frames.len() && #[trigger] d@.packets[i].frames[j]
-                        is PathResponse;
-                assert(d@.packets[i] == w && w.frames == path_frames_of(s0.paths.path(q)));
-                assert(j < s0.paths.path(q).responses.len());
-                s1.lemma_owed_slack(s0, q, expand, now);
-            }
+            s1.lemma_response_slack(s0, q, expand, now, d@, w);
         }
         proof {
             s0.lemma_tx_held();
@@ -1064,7 +1080,7 @@ impl Connection {
             }
         }
         proof {
-            assert(self.complete == s0.complete) by {
+            assert(self.complete == s0.complete && self.settled()) by {
                 reveal(Connection::tx_frame);
             }
         }
@@ -1083,6 +1099,11 @@ impl Connection {
             }
             self.lemma_path_sent(o, s0, s1, d@, w);
             self.lemma_path_heard(s0, s1, d@, w, expand, now);
+            // The rest of the contract, a fact at a time (7.1M in one query at the end).
+            assert(Connection::path_counted(s0, *self, d@, now));
+            assert(Connection::streams_cut(s0, *self));
+            assert(o.paths.path(q).owed ==> self.paths.path(q).challenge is Some && self.paths.path(q).challenge.unwrap().2 == (out_datagram_len(d@)
+                == 1200));
         }
         d
     }
@@ -3016,6 +3037,7 @@ impl Connection {
                 assert(self.polled@ =~= s0.polled@);
                 Connection::lemma_stx_cut(s0, *self);
                 self.lemma_tx_trans(s0, o, now);
+                self.lemma_tx_idle(s0, now, Some(d), path_slot(d@.path), clamped(now, s0.rs.clock()));
                 self.lemma_tx_crypto(o, now);
                 self.lemma_tx_burst(o, now);
                 if n0 < u64::MAX && o.timers_later(n0) {
@@ -3066,6 +3088,9 @@ impl Connection {
             Connection::lemma_stx_cut(s0, s1);
             Connection::lemma_stx_trans(s0, s1, *self);
             self.lemma_tx_trans(s1, o, now);
+            if r is Some || self.lc.phase_spec() is Open {
+                self.lemma_tx_idle(s1, now, r, path_slot(s0.paths.active_spec()), clamped(now, s0.rs.clock()));
+            }
             self.lemma_tx_crypto(o, now);
             self.lemma_tx_burst(o, now);
             if n0 < u64::MAX && o.timers_later(n0) {
@@ -3531,6 +3556,10 @@ impl Connection {
             r is None ==> final(self).paths_out(),
             // RFC 9000 §10.2: an owed CONNECTION_CLOSE that fits went out.
             r is None ==> final(self).close_out(),
+            r is None && old(self).phase_spec() is Closing ==> final(self).closes() == old(self).closes(),
+            r is None && !(old(self).phase_spec() is Open) ==> final(self).tx_pns_same(*old(self)),
+            r is Some ==> !(final(self).phase_spec() is Closed),
+            final(self).phase_spec() is Draining ==> old(self).phase_spec() is Draining,
             // Every datagram lowers `poll_left`.
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, final(self).now),

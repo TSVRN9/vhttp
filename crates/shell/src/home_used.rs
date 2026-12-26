@@ -872,7 +872,7 @@ proof fn lemma_shut_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServe
 
 /// The life was there and its client had stayed.
 #[verifier::spinoff_prover]
-proof fn lemma_life_back(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+pub proof fn lemma_life_back(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

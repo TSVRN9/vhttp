@@ -214,7 +214,9 @@ impl Connection {
             old(self).phase_spec() is Open,
             c == CRYPTO_BUFFER_EXCEEDED,
             pto == old(self).pto_spec(),
+            now == old(self).now,
         ensures
+            Connection::shut_rx(*old(self), *final(self)),
             final(self).wf(),
             *final(self) == (Connection { lc: final(self).lc, streams: None, dead: final(self).dead, ..*old(self) }),
             final(self).phase_spec() is Closing,
@@ -226,6 +228,7 @@ impl Connection {
         let none: Vec<u8> = Vec::new();
         proof {
             assert(none@.take(0) =~= Seq::<u8>::empty());
+            self.lemma_pto_spec_pos();
         }
         self.lc.enter_closing(now, pto, false, c, none.as_slice());
         let ghost cs = *self;
@@ -295,6 +298,14 @@ impl Connection {
                     }
                 }
                 let ghost n0 = *self;
+                proof {
+                    if *retire_prior_to == 0 {
+                        s0.lemma_weak_of_wf();
+                        s0.paths.lemma_wf();
+                        assert(s0.not_stale(s0.paths.active_spec()));
+                        assert(n0.not_stale(n0.paths.active_spec()));
+                    }
+                }
                 self.rewrite_stale(rand, Tracked(bud));
                 let ghost s1 = *self;
                 if !self.is_closed() {
@@ -448,6 +459,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).phase_spec() is Open,
+            now == old(self).now,
             old(self).live(k),
             offset + data@.len() <= VARINT_MAX,
             old(bud).n() >= c_crypto(data@.len()),
@@ -612,6 +624,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).phase_spec() is Open,
+            now == old(self).now,
             old(self).streams is Some,
             frame_wf(f@),
             is_stream_layer_frame(f@),
@@ -668,6 +681,9 @@ impl Connection {
         // Before `Streams::on_frame`: after its `Err`, `wf` no longer holds.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let pto = self.pto();
+        proof {
+            self.lemma_pto_spec_pos();
+        }
         let ghost s0 = self.streams->0;
         let r = match &mut self.streams {
             Some(s) => s.on_frame_b(f, &mut self.events, Tracked(bud)),
