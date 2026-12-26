@@ -268,8 +268,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         crate::h3s_rxall::lemma_rx_view(self.view(), self.es@);
         crate::h3s_ans::lemma_ans_heard(self.view(), self.es@);
         crate::h3s_quits::lemma_quits_view(self.view(), self.es@);
-        self.lemma_roomed();
         crate::h3s_ans::lemma_ans_asked(self.view(), self.es@);
+        self.lemma_roomed();
     }
 
     proof fn lemma_roomed(&self)
@@ -283,13 +283,16 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.lemma_wf();
         self.h3.lemma_wf();
         let v = self.view();
-        if !v.h3.v_closed() {
-            if let Some(s) = v.conn.streams.streams {
-                assert(self.es@ == Some(s));
-                lemma_g1_room(s, v.h3);
-                assert forall|x: u64| #[trigger] v.held.contains_key(x) implies s.peer_room(true).contains(x) by {
-                    assert(v.h3.v_req_answerable(x));
-                    assert(v.h3.v_req_known(x));
+        crate::h3s_ans::lemma_ans_asked(v, self.es@);
+        reveal(h3s_asked);
+        if !v.h3.v_closed() && v.conn.v_phase_spec() is Open {
+            assert forall|x: u64| #[trigger] v.held.contains_key(x) implies x % 4 == 0 && crate::h3s_once::h3s_asks(v, x)
+                && (v.conn.streams.streams matches Some(s) && s.peer_room(true).contains(x)) by {
+                assert(v.h3.v_req_answerable(x));
+                assert(v.h3.v_req_known(x));
+                assert(h3s_tracks(v.h3, x));
+                if let Some(s) = v.conn.streams.streams {
+                    lemma_g1_room(s, v.h3);
                 }
             }
         }

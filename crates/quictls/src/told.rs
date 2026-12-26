@@ -186,6 +186,23 @@ proof fn lemma_told_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer,
     lemma_told_trans(old.h3s, m.h3s, new.h3s);
 }
 
+/// It moves the connection alone: HTTP/3, what waits to be written and the requests held stay.
+pub proof fn lemma_transmit_rests(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+    ensures
+        new.h3s == (SpecH3Server { conn: new.h3s.conn, ..old.h3s }),
+{
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    crate::qsg::kp::lemma_aead_close_kept(i, m, now);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
+        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+}
+
 /// `on_timeout` and `on_reset_candidate`: the connection's step, then h3's pump.
 proof fn lemma_told_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires

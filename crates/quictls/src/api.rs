@@ -993,6 +993,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
     assert(crate::api_spec::tls_broke::aside_told(q, q)) by {
         reveal(crate::api_spec::tls_broke::aside_told);
     }
+    quic::h3s_once::lemma_once_same(q.h3s, q.h3s);
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     assert(pump_chals(q, now, r, q, q, q)) by {
         reveal(pump_refeed);
@@ -1353,6 +1354,7 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
         crate::api_spec::qs_credit::lemma_few_told(q1);
     }
     reveal(qs_reset_step);
+    quic::h3s_once::lemma_once_same(q.h3s, m);
     crate::talked::lemma_quiet_pump(q.h3s, m, m, Seq::empty());
     (q, q1)
 }

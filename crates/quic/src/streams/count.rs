@@ -393,6 +393,13 @@ impl Streams {
         }
     }
 
+    /// What has room was not removed.
+    pub proof fn lemma_room_kept(&self, x: u64)
+        ensures
+            self.peer_room(true).contains(x) ==> !self.is_removed(x),
+    {
+    }
+
     proof fn lemma_peer_room_one(&self, b: bool)
         requires
             self.wf(),
