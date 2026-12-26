@@ -434,11 +434,30 @@ proof fn lemma_last_fell(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         fell(run[b - 1].slots[c].q, run[b].slots[c].q, if pumps(run, units, b - 1, c) { 1 } else { 0 }),
 {
     hide(server_ok_run);
-    hide(led_of);
-    assert(units[b - 1] matches Unit::Pump { now, rnd } ==> exists|x: ConnId| #[trigger] head_pumped(run[b - 1], now, rnd, x, run[b])) by {
-        reveal(pumps_named);
-    }
+    lemma_named_at(run, units, a, b, b - 1);
+    lemma_leads_slot(run, units, b - 1, c, j);
+    lemma_leads_slot(run, units, b, c, j);
     lemma_run_fell(h, cfg, run, units, b - 1, c);
+}
+
+/// A slot that leads a life is in use.
+proof fn lemma_leads_slot(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, j: int)
+    requires
+        leads(run, units, i, c, j),
+    ensures
+        run[i].slots.contains_key(c),
+{
+}
+
+/// A pump among the units `a` to `b` serves a slot.
+proof fn lemma_named_at(run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int, i: int)
+    requires
+        pumps_named(run, units, a, b),
+        a <= i < b,
+    ensures
+        units[i] matches Unit::Pump { now, rnd } ==> exists|x: ConnId| #[trigger] head_pumped(run[i], now, rnd, x, run[i + 1]),
+{
+    reveal(pumps_named);
 }
 
 /// Every unit is in some step of the schedule.
