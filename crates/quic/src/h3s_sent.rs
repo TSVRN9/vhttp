@@ -48,7 +48,7 @@ pub open spec fn cut_told(c: SpecConn, id: u64) -> bool {
     exists|code: u64, final_size: u64| #[trigger] told(c, RecFrame::ResetStream { id, code, final_size })
 }
 
-spec fn answers(g: RecFrame, q: Claim) -> bool {
+pub open spec fn answers(g: RecFrame, q: Claim) -> bool {
     match q {
         Claim::Byte { id, at } => at >= 0 && has_byte(g, id, at as nat),
         Claim::End { id } => has_end(g, id),
@@ -103,7 +103,7 @@ proof fn lemma_stays(r: LdRun, q: Claim) -> (g: RecFrame)
 }
 
 /// A piece that rides has a frame.
-proof fn lemma_rider(r: LdRun, id: u64, p: (u64, u64), o: nat) -> (g: RecFrame)
+pub(crate) proof fn lemma_rider(r: LdRun, id: u64, p: (u64, u64), o: nat) -> (g: RecFrame)
     requires
         rides(r.now_state(), 2, (Some(id), p)),
         p.0 <= o < p.1,
@@ -138,7 +138,7 @@ proof fn lemma_rider(r: LdRun, id: u64, p: (u64, u64), o: nat) -> (g: RecFrame)
     lemma_stays(r, q)
 }
 
-proof fn lemma_cut(c: SpecConn, t: Streams, id: u64)
+pub(crate) proof fn lemma_cut(c: SpecConn, t: Streams, id: u64)
     requires
         c.streams.streams == Some(t),
         reset_said(id, t.marks_spec()),
@@ -150,7 +150,7 @@ proof fn lemma_cut(c: SpecConn, t: Streams, id: u64)
 }
 
 /// The claims of an open connection's streams are its own.
-proof fn lemma_mark_stays(c: SpecConn, t: Streams, q: Claim) -> (g: RecFrame)
+pub(crate) proof fn lemma_mark_stays(c: SpecConn, t: Streams, q: Claim) -> (g: RecFrame)
     requires
         clear(c),
         c.ld.now_state().v.space_gen[2] == 0,
@@ -235,7 +235,7 @@ pub open spec fn whole_got(c: SpecConn, id: u64) -> bool {
         ==> #[trigger] byte_got(c, id, o)
 }
 
-proof fn lemma_got_frame(c: SpecConn, t: Streams, q: Claim) -> (g: RecFrame)
+pub(crate) proof fn lemma_got_frame(c: SpecConn, t: Streams, q: Claim) -> (g: RecFrame)
     requires
         clear(c),
         c.streams.streams == Some(t),

@@ -748,4 +748,37 @@ pub proof fn lemma_no_room(s: Streams, id: u64) -> (js: Seq<u64>)
     js
 }
 
+/// A stream that was reset has nothing in flight.
+pub proof fn lemma_reset_grounded(s: Streams, id: u64)
+    requires
+        s.wf(),
+        s.tx_clear(),
+        flying_on(s, id),
+    ensures
+        !s.send_reset(id),
+{
+    if s.tx_part(id) is Some {
+        let k = lemma_part_entry(s, id);
+        let p = s.entries@[k].send->0;
+        p.lemma_wf();
+        if p.reset_spec() is Some {
+            p.lemma_sets_idle();
+            p.lemma_none_flying();
+        }
+    }
+}
+
+impl Streams {
+    /// The connection's credit, as `lemma_send_limits` has the streams'.
+    pub proof fn lemma_credit_said(&self)
+        requires
+            self.wf(),
+        ensures
+            self.conn_send_spec().max_spec() == crate::api_spec::grants::rfc_max_data(self.grants_spec().fs, self.grants_spec().data),
+            self.conn_send_spec().used_spec() == crate::api_spec::grants::ends_sum(self.ends_spec()),
+    {
+        reveal(wf_grants);
+    }
+}
+
 } // verus!

@@ -67,6 +67,9 @@ pub mod h3s_rest;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod h3s_sent;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod h3s_new;
 pub mod h3s_resets;
 pub mod h3s_tops;
 pub mod h3s_pend;
