@@ -148,8 +148,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::p4d_pipe::pn_inv(v)
     // RFC 9000 A.3: a packet number is decoded against the highest one processed.
     &&& crate::api_spec::pipe_step::largest_ok(v)
-    // RFC 9000 §13.2: an ACK of what the 1-RTT space remembers fits a datagram (api_spec/ack_due.rs).
-    &&& v.spaces.recv_1.wf()
+    // RFC 9000 §13.2: an ACK of what the Handshake or the 1-RTT space remembers fits a datagram (api_spec/ack_due.rs).
+    &&& v.spaces.recv_h.wf() && v.spaces.recv_1.wf()
     // The CRYPTO receive streams are well formed, so `CryptoStream::lemma_read_arrived` applies: what `crypto_read` hands
     // over is what arrived (RFC 9000 §19.6).
     &&& forall|k: PacketKind| (#[trigger] v.v_crx_spec(k)).wf()

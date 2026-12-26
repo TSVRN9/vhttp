@@ -112,4 +112,25 @@ pub proof fn lemma_waited_past_hs_pto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
     lemma_overslept(h, cfg, l, at, i, until, t);
 }
 
+/// Act `n` opened a Handshake packet at `t` that nothing sent acknowledges, and the handshake is not complete.
+pub proof fn lemma_waited_hs_unacked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, n: int, t: int)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        ({
+            let (g, a) = (h.take(at), l.acts.take(i));
+            &&& !ending(g, cfg, l, a) && !mute(g, cfg, l, a) && !hs_complete(g, cfg, l, a) && discarded(g, cfg, l, a, PacketKind::Initial)
+            &&& count_of(pkts(g, a), PacketKind::Handshake) < quic::api_spec::p4d::conf_limit()
+            &&& 0 <= n < a.len() && unacked(g, cfg, l, a, n) && a[n]->Opened_p.kind is Handshake && ack_room(g, cfg, l, a, PacketKind::Handshake)
+            &&& t == time_of(g, a.take(n))
+        }),
+        t < u64::MAX,
+        overslept(until, t),
+    ensures
+        !rests(h, cfg, l),
+{
+    reveal(timer_at);
+    lemma_overslept(h, cfg, l, at, i, until, t);
+}
+
 } // verus!

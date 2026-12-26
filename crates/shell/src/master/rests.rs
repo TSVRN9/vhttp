@@ -109,6 +109,7 @@ pub open spec fn timer_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: 
             &&& top_named(frames_in(h, a), k) is None || aged_by(h, cfg, l, a, k, t)
         }
         ||| hs_pto_at(h, cfg, l, a, t)
+        ||| hs_ack_by(h, cfg, l, a, t)
     }
 }
 
@@ -117,6 +118,13 @@ pub open spec fn hs_pto_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t:
     let k = PacketKind::Handshake;
     &&& pto_at(h, cfg, l, a, k) == Some(t) && under_way(h, cfg, l, a, Duty::Probe(k, 0))
     &&& top_named(frames_in(h, a), k) is None || aged_by(h, cfg, l, a, k, t)
+}
+
+/// `t` is when a Handshake packet came that elicits an ACK and that none sent has acknowledged, before the handshake is complete: "immediately"
+/// (RFC 9000 §13.2.1). While the Handshake key may seal one more packet, as of `under_way`.
+pub open spec fn hs_ack_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
+    under_way(h, cfg, l, a, Duty::Probe(PacketKind::Handshake, 0)) && exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i)
+        && a[i]->Opened_p.kind is Handshake && t == time_of(h, a.take(i))
 }
 
 /// `t` is our max_ack_delay after a 1-RTT packet came that elicits an ACK and that none sent has acknowledged.
