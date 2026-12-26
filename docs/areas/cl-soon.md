@@ -28,3 +28,6 @@ For `Reply`: a request that came stays until it is answered or refused (`h3s_onc
    at each flush, and a GOAWAY can be the seventeenth. `stopped_streams_do_not_starve` has a client that stops up to 100 of its streams at once and goes on; its other request is answered within 8 steps.
 
 `done_soon` for `Reply` asks at least 100 streams (`params_ok`) and a wide configuration (`params_wide`), both of which `run` has.
+
+Why 100 is expected to be enough, and what a test shows, is in the row: a client gets stream credit back no faster than the queue empties. No proof says so yet. Earlier attempts to starve a request failed for another reason, which misled for a
+while: a test that calls `pump` alone never frees a stream or an acknowledged packet. The shell calls `backlog_step` too; use `own_step` in crates/quic/tests/h3_server_g.rs.

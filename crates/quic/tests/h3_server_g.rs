@@ -1029,3 +1029,41 @@ fn stopped_streams_do_not_starve() {
         }
     }
 }
+
+/// A client that stops streams for ever, as fast as its credit comes back, does not keep other output queued: a step frees the streams of one
+/// sent packet, sixteen at most, and each pump clears sixteen entries.
+#[test]
+fn stopped_streams_leave_the_queue() {
+    for per in [0u64, 1, 2, 4] {
+        let mut s = est_of(wide_ltp(), big_ptp());
+        let mut app = Vec::new();
+        let (mut next, mut limit, mut acks) = (0u64, 100u64, Vec::new());
+        let (mut run, mut longest) = (0, 0);
+        for turn in 0..600u64 {
+            let mut f = if acks.is_empty() { vec![Frame::Ping] } else { vec![Frame::Ack(ack_of(&acks))] };
+            while next < 4 * limit && f.len() < 60 {
+                f.push(Frame::StopSending { stream_id: next, error_code: 0x10c });
+                f.push(stream(next, 0, &connect(), true));
+                next += 4;
+            }
+            dgram(&mut s, turn, f, 50 + turn, &mut app);
+            run = if s.can_send() { 0 } else { run + 1 };
+            longest = longest.max(run);
+            for _ in 0..per {
+                own_step(&mut s, &mut app);
+                run = if s.can_send() { 0 } else { run + 1 };
+                longest = longest.max(run);
+            }
+            let v = poll_all(&mut s, 50 + turn);
+            for g in polled_frames(&v) {
+                if let Frame::MaxStreams { bidi: true, max } = g {
+                    limit = *max;
+                }
+            }
+            acks = one_rtt_pns(&v);
+        }
+        assert_eq!(s.conn().phase(), Phase::Open);
+        assert!(per == 0 || limit > 5000, "credit came back: {limit}");
+        assert!(longest <= 8, "{per} steps a datagram: {longest} pumps");
+    }
+}
