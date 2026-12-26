@@ -1,4 +1,4 @@
-//! How long a connection that a packet ended is kept (docs/areas, cl-wake): `ended_for`, which leaves it to the server which of that packet's
+//! How long a connection that a packet ended is kept: `ended_for`, which leaves it to the server which of that packet's
 //! frames it took before it stopped.
 use vstd::prelude::*;
 

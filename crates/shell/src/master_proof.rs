@@ -463,6 +463,21 @@ proof fn lemma_clocked_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
 }
 
+/// The clock of a view is below the last value, for no read is it (`clock_ok`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_clock_low(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= k < run.len(),
+    ensures
+        run[k].last_now < u64::MAX,
+{
+    let g = run[k].hist;
+    lemma_clocked_run(h, cfg, run, units, k);
+    reveal(clocked);
+    crate::moves::lemma_clock_ends(g, g.len() - 1);
+}
+
 /// T: one clock through the whole history, monotone; every datagram in and out has its turn's time.
 pub proof fn lemma_one_clock(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)
     requires

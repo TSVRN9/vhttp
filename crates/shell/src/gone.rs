@@ -194,7 +194,7 @@ pub open spec fn holds_back(old: SpecServer, u: Unit, c: ConnId) -> bool {
 }
 
 /// The clock read finds a closing connection with no close sent only where it is held back (`owes_none`).
-proof fn lemma_clock_holds(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_clock_holds(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         old.slots.contains_key(c),

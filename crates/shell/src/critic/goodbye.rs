@@ -686,9 +686,14 @@ proof fn lemma_parted_over(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         gone_known(h, cfg, l) && gone_waited(h, cfg, l),
 {
     assert(woken_by(h, cfg, l)) by {
-        assert forall|i: int| 0 <= i < l.acts.len() && #[trigger] l.acts[i] is Tick implies !works_on(l.acts, i) by {
+        assert forall|i: int| 0 <= i < l.acts.len() && #[trigger] l.acts[i] is Tick implies !works_on(l.acts, i) && forall|at: int| #[trigger]
+            gone_else(h, l.acts.take(i), at) by {
             assert(i == 3);
             assert(!live_act(l.acts[3]) && !live_act(l.acts[4]));
+            assert(closed_by_us(h, l.acts.take(3)) is Some) by {
+                assert(l.acts.take(3).last() == l.acts[2]);
+            }
+            reveal(gone_else);
         }
         crate::critic::slept::lemma_no_wait(h, cfg, l);
     }

@@ -373,6 +373,7 @@ pub proof fn lemma_gone_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 // =====================================================================================================================
 
 /// The life as it was at a view.
+#[verifier::spinoff_prover]
 proof fn lemma_life_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -474,6 +475,7 @@ proof fn lemma_deadline_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, 
     requires
         a.len() > 0,
         time_of(h, a) == now,
+        now < u64::MAX,
         s.q.h3s.conn.v_phase_spec() is Open,
         s.q.h3s.conn.v_deadline_passed(now),
         s.q.h3s.conn.lc.idle.last == last_active(h, a),
@@ -824,6 +826,7 @@ proof fn lemma_timer_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     assert(s.slots[c].started == time_of(h, l.acts.take(1))) by {
         reveal(started_at);
     }
+    crate::master_proof::lemma_clock_low(h, cfg, run, units, m);
     lemma_deadline_told(h, cfg, ls[j], s.slots[c], l.acts, now);
 }
 
@@ -1164,6 +1167,52 @@ proof fn lemma_held_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_held_by(h, ls[j], led_of(run, units, i).0.ls[j].acts, led_of(run, units, k).0.ls[j].acts);
 }
 
+/// A connection that is not open while the server waits has a ground for it: the server waits with none that is Closed (`at_rest`), and
+/// one that closes has sent its close or is held back.
+#[verifier::spinoff_prover]
+pub proof fn lemma_shut_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= i < units.len(),
+        units[i] matches Unit::Observe { e } && e is Clock && e->slept is Some,
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots.contains_key(c),
+        !(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            gone_else(h, led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int) || moved_about(h, ls[j])
+        }),
+{
+    hide(server_ok_run);
+    let (s, w) = (run[i], led_of(run, units, i).0);
+    let j = w.who[c];
+    let (a, q) = (w.ls[j].acts, s.slots[c].q);
+    let at = s.hist.len() as int;
+    assert(unit_ok(s, units[i], run[i + 1]) && run_ok(h, cfg, run, units) && server_ok_run(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    assert(!(q.h3s.conn.v_phase_spec() is Closed)) by {
+        assert(crate::requests::at_rest(s));
+        assert(!crate::units::work_due(q));
+        reveal(crate::units::work_due);
+    }
+    lemma_over(h, cfg, run, units, i, c);
+    assert(quictls::shut::close_logged(q.h3s.conn) && (q.h3s.conn.v_phase_spec() is Draining ==> peer_end(q.h3s.conn) || token_end(s.hist, q.h3s.conn))) by {
+        reveal(state_told);
+    }
+    crate::taken::lemma_prefix(h, cfg, run, units, i);
+    if q.h3s.conn.v_phase_spec() is Closing && q.h3s.conn.v_closes() == 0 {
+        crate::gone::lemma_clock_holds(s, units[i], run[i + 1], c);
+        lemma_held_view(h, cfg, run, units, ls, i, c);
+        reveal(gone_else);
+    } else {
+        lemma_view_told(h, cfg, run, units, i, c);
+        lemma_logs_as(h, s, w.ls[j], q);
+        lemma_logs_gone(h, a, at, q.h3s.conn);
+    }
+}
+
 // =====================================================================================================================
 // The clause
 // =====================================================================================================================
@@ -1221,7 +1270,6 @@ pub proof fn lemma_gone_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
             let j = led_of(run, units, i).0.who[c];
             ||| gone_else(h, led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
             ||| moved_about(h, ls[j])
-            ||| run[i].last_now == u64::MAX
             ||| exists|m: int| #[trigger] timed_slot(run, units, m, i, c)
         }),
 {
@@ -1237,6 +1285,7 @@ pub proof fn lemma_gone_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         reveal(state_told);
     }
     crate::taken::lemma_prefix(h, cfg, run, units, i);
+    crate::master_proof::lemma_clock_low(h, cfg, run, units, i);
     if x.held {
         let m = choose|m: int| 0 <= m < i && stays(run, c, m, i) && #[trigger] holds_back(run[m], units[m], c);
         lemma_held_told(h, cfg, run, units, ls, m, i, c);
@@ -1248,7 +1297,7 @@ pub proof fn lemma_gone_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
             lemma_asked_told(h, cfg, run, units, ls, m, i, c);
             reveal(gone_else);
         }
-    } else if s.last_now != u64::MAX {
+    } else {
         lemma_view_told(h, cfg, run, units, i, c);
         lemma_logs_as(h, s, w.ls[j], q);
         lemma_logs_gone(h, a, at, q.h3s.conn);
@@ -1277,14 +1326,6 @@ proof fn lemma_gone_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     if exists|m: int| #[trigger] timed_slot(run, units, m, i, c) {
         let m = choose|m: int| #[trigger] timed_slot(run, units, m, i, c);
         lemma_timed_told(h, cfg, run, units, ls, m, i, c);
-    } else if run[i].last_now == u64::MAX {
-        reveal(run_told);
-        lemma_idled(h, cfg, run, units, i);
-        assert(time_of(h, a) == u64::MAX) by {
-            reveal(idled_at);
-        }
-        assert(a.take(a.len() as int) =~= a);
-        assert(timed_out_at(h, cfg, ls[j], a, a.len() as int));
     }
 }
 

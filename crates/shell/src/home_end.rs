@@ -931,11 +931,12 @@ proof fn lemma_grows_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     crate::home_full::lemma_grows_met(h, cfg, ms[j], x);
 }
 
-/// ... and no wait it outlived was set to end after its deadlines.
+/// ... and no wait of it while it was open was set to end after its deadlines.
 #[verifier::spinoff_prover]
 proof fn lemma_woken_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
         same_lives(ls, whole(run, units, ls)),
@@ -953,6 +954,16 @@ proof fn lemma_woken_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
     assert(tps_as(led_of(run, units, n).0, ms));
     assert(ms[j].acts == whole_of(run, units, n)[j]);
+    assert(crate::gone_told::run_told(h, cfg, run, units, ls)) by {
+        reveal(crate::gone_told::run_told);
+    }
+    if moved_about(h, ls[j]) {
+        assert(same_life(ls[j], ms[j])) by {
+            reveal(same_lives);
+        }
+        crate::blind_gone::lemma_moved(h, ls[j], ms[j]);
+        assert(false);
+    }
     crate::slept::lemma_woken(h, cfg, run, units, ls, ms, j, x);
 }
 

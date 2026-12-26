@@ -23,8 +23,7 @@ verus! {
 //# parameters (Section 18.2), the connection is silently closed and its
 //# state is discarded when it remains idle for longer than the minimum of
 //# the max_idle_timeout value advertised by both endpoints.
-/// Once it had done `b` the connection was idle longer than an endpoint advertised, or its handshake took too long, or the clock is at its
-/// end and tells no more times. That it had waited three probe timeouts too is `gone_waited`.
+/// Once it had done `b` the connection was idle longer than an endpoint advertised, or its handshake took too long. That it had waited three probe timeouts too is `gone_waited`.
 pub open spec fn times_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>) -> bool {
     let x = cfg.params@.max_idle_timeout;
     let y = their_tp(tls(h, cfg, l, b).1).max_idle_timeout;
@@ -32,7 +31,6 @@ pub open spec fn times_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>) -> 
     let t = time_of(h, b);
     ||| m > 0 && last_active(h, b) + m * 1000 <= t
     ||| !hs_complete(h, cfg, l, b) && hs_deadline(time_of(h, b.take(1))) <= t
-    ||| t == u64::MAX
 }
 
 /// Its time was up at act `n` of `a`, and from there on it did nothing that an open connection does.
@@ -121,7 +119,6 @@ pub open spec fn waited_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
     &&& {
         ||| idle_end(h, cfg, l, b) matches Some(d) && d <= t
         ||| !hs_complete(h, cfg, l, b) && hs_deadline(time_of(h, b.take(1))) <= t
-        ||| t == u64::MAX
     }
 }
 
