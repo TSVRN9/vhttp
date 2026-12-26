@@ -125,6 +125,33 @@ proof fn lemma_conn_ok_kp(m: SpecQuicServer, m0: SpecQuicServer)
     lemma_ended_same(m, m0);
 }
 
+/// What `seal` hands `settle_sealed`: the server `m` that the datagram was protected by, and that its packets are all in the bytes (split from it).
+#[verifier::spinoff_prover]
+proof fn lemma_seal_ends(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer, v1: SpecQuicServer, now: u64,
+    dg: Option<quic::datagram::SpecOutDatagram>, r: Option<PathId>, out: Seq<u8>)
+    requires
+        qs_aead_close(v0, m0, now),
+        qsg_conn_ok(m0),
+        kp_pre(m0),
+        h3_on(m0),
+        kp_pre(m),
+        m == with_kp(m0, qs_updated(v0, now, dg is Some)),
+        h3s_step_transmit(m0.h3s, v1.h3s, now, dg),
+        quic::api::conn::conn_inv(m0.h3s.conn),
+        quic::api::conn::conn_inv(v1.h3s.conn),
+        sealed_as(m, v1, dg, r, out),
+    ensures
+        qsg_conn_ok(m),
+        h3_on(m),
+        m == with_kp(m0, qs_updated(v0, now, r is Some)),
+        dg is Some ==> seals_in(v1.h3s.conn, v1.kp),
+        r is Some ==> out.len() == quic::datagram::packets_len(v1.h3s.conn.v_out_log().last().packets),
+{
+    lemma_conn_ok_kp(m, m0);
+    lemma_h3_on_quiet(m0, m);
+    super::seal_all::lemma_seal_polled(v0, m0, m, v1, now, dg, r, out);
+}
+
 /// A datagram went: every space in use can number a packet more, in `v0` as in `m`, which is it past the close an AEAD limit made.
 #[verifier::spinoff_prover]
 proof fn lemma_tx_nums(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
@@ -621,6 +648,47 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
     }
 
+    /// The end of `seal`: the datagram is protected or there is none, and the key sync is left (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    fn seal_end(
+        &mut self,
+        now: u64,
+        Ghost(v0): Ghost<SpecQuicServer>,
+        Ghost(m0): Ghost<SpecQuicServer>,
+        Ghost(dg): Ghost<Option<quic::datagram::SpecOutDatagram>>,
+        Ghost(r): Ghost<Option<PathId>>,
+        Ghost(out): Ghost<Seq<u8>>,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).s.wf(),
+            old(self).tls.wf(),
+            stash_wf(old(self).stash),
+            opt_kp_wf(old(self).kp),
+            qs_aead_close(v0, m0, now),
+            qsg_conn_ok(m0),
+            kp_pre(m0),
+            h3_on(m0),
+            quic::api::conn::conn_inv(m0.h3s.conn),
+            kp_pre(with_kp(m0, qs_updated(v0, now, dg is Some))),
+            h3s_step_transmit(m0.h3s, old(self).view().h3s, now, dg),
+            sealed_as(with_kp(m0, qs_updated(v0, now, dg is Some)), old(self).view(), dg, r, out),
+            old(b).n() >= 4 * k_h3s(),
+        ensures
+            final(self).wf(),
+            qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, final(self).view(), r, out),
+            r is Some ==> out.len() == quic::datagram::packets_len(final(self).view().h3s.conn.v_out_log().last().packets),
+            old(b).n() - final(b).n() <= 4 * k_h3s(),
+            final(b).asked() <= old(b).asked(),
+    {
+        let ghost m = with_kp(m0, qs_updated(v0, now, dg is Some));
+        proof {
+            self.s.lemma_wf();
+            lemma_seal_ends(v0, m0, m, self.view(), now, dg, r, out);
+        }
+        self.settle_sealed(now, Ghost(m), Ghost(dg), Ghost(r), Ghost(out), Tracked(b));
+    }
+
     /// `transmit` past AEAD_LIMIT_REACHED's close: `H3ServerApi::transmit`, then for a datagram our key update when due
     /// and the datagram protected under the keys and key phase then held, then the key sync (`qs_tx_kp`).
     #[verifier::spinoff_prover]
@@ -685,20 +753,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 (None, CapVec::new(0))
             },
         };
-        let ghost v1 = self.view();
-        proof {
-            if let Some(k) = &self.kp {
-                k.lemma_wf();
-            }
-            lemma_conn_ok_kp(m, m0);
-            lemma_h3_on_quiet(m0, m);
-            self.s.lemma_wf();
-            super::seal_all::lemma_seal_polled(v0, m0, m, v1, now, dv, r, out@);
-            if r is None {
-                assert(out@ =~= Seq::<u8>::empty());
-            }
-        }
-        self.settle_sealed(now, Ghost(m), Ghost(dv), Ghost(r), Ghost(out@), Tracked(b));
+        self.seal_end(now, Ghost(v0), Ghost(m0), Ghost(dv), Ghost(r), Ghost(out@), Tracked(b));
         (r, out)
     }
 
