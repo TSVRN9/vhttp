@@ -44,7 +44,7 @@ statement) in place of undoing by hand, or drop writes that equal the snapshot a
 `semantics.md` does not mention it. *Fix:* the column's number, or an error for a constant in ORDER BY. An error is one line of `bind_order`, and can become the other later.
 Any other difference would be loud; this one gives a wrong order silently, so it is the first to fix.
 
-**F3. `a = b < c` means `(a = b) < c`; in SQLite `a = (b < c)`.** *Cause:* `grammar::prec` gives all comparisons and `IS` one level and lets them chain to the left; SQLite has `=` and `IS`
+**F3. (Fixed: refused as Syntax, `grammar::chained`.) `a = b < c` means `(a = b) < c`; in SQLite `a = (b < c)`.** *Cause:* `grammar::prec` gives all comparisons and `IS` one level and lets them chain to the left; SQLite has `=` and `IS`
 below `<`; PostgreSQL has one level and refuses a chain. Only expressions that compare a boolean are concerned, the others fail in the type check. *Fix:* refuse the chain, as
 PostgreSQL does: `prec_ok` with a strict inequality on the left as well. No statement that has parentheses changes.
 

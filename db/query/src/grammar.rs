@@ -137,6 +137,12 @@ pub open spec fn y_expr(e: SExpr) -> Seq<STok>
     }
 }
 
+/// A comparison of what a comparison gives, without parentheses: `a = b < c`, or `a IS NULL < b`. It is no expression. SQLite reads the first as `a = (b < c)`, from the
+/// left it is `(a = b) < c`, and the types fit both; PostgreSQL refuses it as well.
+pub open spec fn chained(o: BinOp, l: SExpr) -> bool {
+    prec(o) == 4 && level(l) == 4
+}
+
 /// Precedence and left associativity: an operand that binds looser than its place allows must be a `Paren`.
 pub open spec fn prec_ok(e: SExpr) -> bool
     decreases e,
@@ -146,7 +152,7 @@ pub open spec fn prec_ok(e: SExpr) -> bool
         Expr::Not(x) => prec_ok(*x) && level(*x) >= 3,
         Expr::Neg(x) => prec_ok(*x) && level(*x) >= 7,
         Expr::IsNull(x, _) => prec_ok(*x) && level(*x) >= 4,
-        Expr::Bin(o, l, r) => prec_ok(*l) && prec_ok(*r) && level(*l) >= prec(o) && level(*r) > prec(o),
+        Expr::Bin(o, l, r) => prec_ok(*l) && prec_ok(*r) && level(*l) >= prec(o) && level(*r) > prec(o) && !chained(o, *l),
         Expr::NotLike(l, r) => prec_ok(*l) && prec_ok(*r) && level(*l) >= 4 && level(*r) > 4,
         Expr::In(x, _, l) => prec_ok(*x) && prec_ok(*l) && level(*x) >= 4 && level(*l) >= 0,
         Expr::Between(x, _, a, b) => prec_ok(*x) && prec_ok(*a) && prec_ok(*b) && level(*x) >= 4 && level(*a) > 4 && level(*b) > 4,

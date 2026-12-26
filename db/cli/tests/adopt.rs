@@ -52,6 +52,74 @@ const TABLES: &[&str] = &[
     "CREATE TABLE empty (k INT PRIMARY KEY)",
 ];
 
+/// Tables that name each other, made in another order than that of their names, with each form that an expression has.
+const TIED: &[&str] = &[
+    "CREATE TABLE z (a INT, b TEXT, PRIMARY KEY (b, a), CHECK (a BETWEEN 1 AND 50 OR a IN (100, 200, - 5) OR a IS NULL))",
+    "CREATE TABLE m (id INT PRIMARY KEY, \"up \"\"x\" INT REFERENCES m ON DELETE CASCADE, b TEXT, a INT, FOREIGN KEY (a, b) REFERENCES z (a, b) ON DELETE CASCADE)",
+    "CREATE TABLE gone (k INT PRIMARY KEY REFERENCES m, CHECK (k > 0))",
+    "CREATE TABLE \"a\" (k INT PRIMARY KEY CHECK (- - k = k AND -(-9223372036854775808 + 1) > k), m INT NOT NULL REFERENCES m, t TEXT DEFAULT 'it''s', f BOOL, \
+     CHECK (NOT (k = 1 AND f) AND (NOT f OR k <> 2) AND (k + 1) * 2 - (3 - 1) >= k - 1 - 1 AND 7 / (1 + 1) % 2 < 100), \
+     CHECK (CASE WHEN f THEN k WHEN t LIKE 'x%' THEN 2 ELSE CASE k WHEN 7 THEN NULL ELSE 3 END END <= 1000), \
+     CHECK (COALESCE(t, UPPER(LOWER(t)), 'a' || ('b' || 'c')) <> TRIM(LTRIM(RTRIM(' '))) || CAST(CAST('1' AS INT) AS TEXT)), \
+     CHECK (CAST('true' AS BOOL) AND LENGTH(SUBSTR(REPLACE(t, 'a', 'b'), 1)) + ABS(k) > NULLIF(k, k)), \
+     CHECK ((k > 0) = (k >= 1) AND (f IS NULL) IS NOT NULL AND t NOT LIKE 'no%'), FOREIGN KEY (k) REFERENCES \"a\")",
+    "DROP TABLE gone",
+    "CREATE TABLE b (k INT PRIMARY KEY REFERENCES m, x INT REFERENCES \"a\")",
+    "ALTER TABLE \"a\" ADD COLUMN n INT DEFAULT 4",
+    "INSERT INTO z VALUES (1, 'o'), (200, 'o'), (-5, 'p')",
+    // a chain against the order of the keys, and a circle with a tail
+    "INSERT INTO m VALUES (1, 2, 'o', 1), (2, 3, NULL, 7), (3, NULL, 'p', -5), (4, 5, 'o', 200), (5, 4, NULL, NULL), (0, 4, 'o', 1), (9, 9, NULL, NULL)",
+    "INSERT INTO \"a\" (k, m, t) VALUES (3, 1, 'x1'), (7, 9, 'y')",
+    "INSERT INTO b VALUES (9, 7), (4, 3), (0, NULL)",
+];
+
+/// All that a table can have. A part more, in the schema or in an expression, and this does not compile until `TIED` or `TABLES` has it.
+#[allow(dead_code)]
+fn all_is_there(s: db_query::schema::Schema, e: db_query::schema::CExpr) {
+    use db_query::sem::{Fun::*, Fun3::*, RExpr::*};
+    let db_query::schema::Schema { cols: _, pk: _, idx: _, checks: _, links: _, kids: _ } = s;
+    match e {
+        Lit(_) | Col(_) | Not(_) | Neg(_) | IsNull(_) | Bin(..) | If(..) | Coalesce(..) | Among(..) => {}
+        Fun(Abs | Length | Lower | Upper | Trim | Ltrim | Rtrim | ToText | ToInt | ToBool, _) => {}
+        Fun3(Substr | Replace | NullIf, ..) => {}
+    }
+}
+
+#[test]
+fn takes_checks_and_foreign_keys() {
+    let d = Dir::new("tied");
+    let (mut db, _) = files::create(&d.at("d"), SIZE).unwrap();
+    let c = db.connect();
+    for s in TIED {
+        run(&mut db, c, s.as_bytes(), vec![]);
+    }
+    // longer than one statement of the replay
+    for i in 10..3000 {
+        run(&mut db, c, b"INSERT INTO m VALUES ($1, $2, NULL, NULL)", vec![Val::Int(-i), Val::Int(if i % 100 == 10 { 9 } else { 1 - i })]);
+    }
+    let text = schemas(&mut (&mut db, c)).unwrap();
+    let was: Vec<String> = ["z", "m", "\"a\"", "b"].iter().map(|t| rows(&mut db, &format!("SELECT * FROM {t}"))).collect();
+    drop(db);
+    let (mut db, _) = adopt(&d.at("d")).unwrap();
+    let is: Vec<String> = ["z", "m", "\"a\"", "b"].iter().map(|t| rows(&mut db, &format!("SELECT * FROM {t}"))).collect();
+    assert_eq!(is, was);
+    let (mut again, _) = files::create(&d.at("e"), SIZE).unwrap();
+    let c = again.connect();
+    for s in &text {
+        run(&mut again, c, s, vec![]);
+    }
+    assert_eq!(schemas(&mut (&mut again, c)).unwrap(), text);
+    // a row without the one that it names is no table of ours
+    drop(db);
+    let mut db = Database::open(FileDisk::open(&d.at("d")).unwrap()).ok().unwrap();
+    let t = db.begin().unwrap();
+    let k = db.scan(t, b"", None).unwrap().into_iter().map(|e| e.0).rfind(|k| k.starts_with(b"\x02\x01\x04a\0\x01")).unwrap();
+    db.delete(t, &k).unwrap();
+    db.commit(t).unwrap();
+    drop(db);
+    assert!(adopt(&d.at("d")).is_err());
+}
+
 fn made(path: &std::path::Path) {
     let (mut db, _) = files::create(path, SIZE).unwrap();
     let c = db.connect();

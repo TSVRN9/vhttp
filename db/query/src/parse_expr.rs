@@ -323,7 +323,7 @@ spec fn p_x(q: Part, d: nat, s: Seq<STok>) -> Option<(SExpr, Seq<STok>)>
                 Some((e, s))
             } else if tok_op(s[0]) is Some && prec(tok_op(s[0])->0) >= min {
                 let o = tok_op(s[0])->0;
-                if height(e) >= d {
+                if height(e) >= d || chained(o, e) {
                     None
                 } else {
                     match p_x(Part::Full(prec(o) + 1), (d - 1) as nat, s.skip(1)) {
@@ -480,7 +480,7 @@ proof fn u_atom(min: int, d: nat, s: Seq<STok>)
 
 /// `p_loop` when an operator follows.
 spec fn b_op(min: int, d: nat, e: SExpr, s: Seq<STok>, o: BinOp) -> Option<(SExpr, Seq<STok>)> {
-    if height(e) >= d {
+    if height(e) >= d || chained(o, e) {
         None
     } else {
         match p_e(prec(o) + 1, (d - 1) as nat, s.skip(1)) {
@@ -884,7 +884,7 @@ proof fn lemma_loop_sound(min: int, d: nat, e: SExpr, s: Seq<STok>)
         u_stop(min, d, e, s);
     } else if let Some(o) = tok_op(s[0]) {
         u_op(min, d, e, s, o);
-        if height(e) < d {
+        if height(e) < d && !chained(o, e) {
             lemma_e_sound(prec(o) + 1, (d - 1) as nat, s.skip(1));
             if let Some((x, r)) = p_e(prec(o) + 1, (d - 1) as nat, s.skip(1)) {
                 if r.len() < s.len() {
@@ -1021,6 +1021,7 @@ proof fn lemma_c_tail(min: int, d: nat, t: SExpr, x: SExpr, r: Seq<STok>)
 proof fn lemma_c_bin(min: int, d: nat, o: BinOp, a: SExpr, b: SExpr, r: Seq<STok>)
     requires
         height(a) < d,
+        !chained(o, a),
         min <= prec(o),
         p_e(prec(o) + 1, (d - 1) as nat, y_expr(b) + r) == Some((b, r)),
     ensures
@@ -1583,6 +1584,9 @@ fn parse_e(t: &Vec<Token>, i: usize, min: i32, d: u32) -> (r: Got)
                 proof {
                     u_op(min as int, d as nat, ev(e), s, o);
                 }
+                if chained_exec(o, &e) {
+                    return None;
+                }
                 match parse_rhs(t, j, o, d - 1) {
                     None => return None,
                     Some((x, q, g)) => {
@@ -1613,6 +1617,17 @@ fn parse_e(t: &Vec<Token>, i: usize, min: i32, d: u32) -> (r: Got)
                 }
             },
         }
+    }
+}
+
+fn chained_exec(o: BinOp, l: &PExpr) -> (r: bool)
+    ensures
+        r == chained(o, ev(*l)),
+{
+    prec_exec(o) == 4 && match l {
+        Expr::Bin(p, _, _) => prec_exec(*p) == 4,
+        Expr::IsNull(_, _) | Expr::NotLike(_, _) | Expr::In(_, _, _) | Expr::Between(_, _, _, _) => true,
+        _ => false,
     }
 }
 

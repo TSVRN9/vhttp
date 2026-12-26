@@ -174,3 +174,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-reason-after-the-close.md`: that clause then took any error for a reason to close again, one that came after the client's close too; the error must now lie in front of the client's close, in its packet (C6).
 - `2026-12-26-marker-counted-as-a-row.md`: the carryover walk took a conflict marker of an old commit for a row that may not go; marker lines are no ids now (C21).
 - `2026-12-26-db-cited-lemma.md`: the database's documents called a lemma proved that no branch ever had; it is proved now, and `db/names.py` looks up every item they name (C1).
+- `2026-12-26-db-second-reader.md`: `.schema` and `--adopt` read schemas with a reader of their own, which the CHECKs and foreign keys had not reached; a new part does not compile now until its test has it (C9).

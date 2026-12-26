@@ -295,11 +295,16 @@ fn comparisons_that_are_no_operator() {
     assert_eq!(db.rows("SELECT id FROM t WHERE id NOT IN (3, NULL)"), "");
     assert_eq!(db.rows("SELECT id IN (3, NULL) FROM t"), "null;null;true");
     assert_eq!(db.rows("SELECT 'a_%' LIKE 'a__', 'abc' LIKE 'A%', 'abc' LIKE '%c', '' LIKE '%', '' LIKE '_', NULL LIKE 'a'"), "true,false,true,true,false,null");
-    assert_eq!(db.rows("SELECT 'a' NOT LIKE 'b' AND 1 IN (1) AND 2 BETWEEN 1 AND 2 = TRUE"), "true");
+    assert_eq!(db.rows("SELECT 'a' NOT LIKE 'b' AND 1 IN (1) AND (2 BETWEEN 1 AND 2) = TRUE"), "true");
     assert_eq!(db.err("SELECT 1 IN ('a')"), "type");
     assert_eq!(db.err("SELECT 1 LIKE '1'"), "type");
     assert_eq!(db.err("SELECT 1 IN ()"), "syntax");
     assert_eq!(db.err("SELECT 1 BETWEEN 2"), "syntax");
+    // a comparison of a comparison says which with parentheses (docs/db/stress.md, F3)
+    for q in ["TRUE = 1 < 2", "1 < 2 = TRUE", "1 = 1 = TRUE", "NULL IS NULL = TRUE", "1 IN (1) = TRUE", "2 BETWEEN 1 AND 2 = TRUE", "'a' NOT LIKE 'b' = TRUE"] {
+        assert_eq!(db.err(&format!("SELECT {q}")), "syntax", "{q}");
+    }
+    assert_eq!(db.rows("SELECT TRUE = (1 < 2), (1 < 2) = TRUE, 1 = 1 IS NULL, 1 < 2 AND 2 < 3, NOT 1 = 2"), "true,true,false,true,true");
     assert_eq!(db.err("SELECT 1 IN (1) IN (TRUE)"), "too many");
     assert_eq!(db.err("SELECT 1, 2 THEN 3"), "syntax");
 }
