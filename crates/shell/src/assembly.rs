@@ -20,7 +20,15 @@ use crate::story::*;
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use crate::turn_lives::{clock_next, leads};
+use crate::blind::lemma_blind_until;
+#[cfg(verus_keep_ghost)]
+use crate::lives::ticks_ok;
+#[cfg(verus_keep_ghost)]
+use crate::resets_left::{lemma_clock_before, lemma_reset_heard, reset_corner};
+#[cfg(verus_keep_ghost)]
+use crate::strip::{same_life, same_lives};
+#[cfg(verus_keep_ghost)]
+use crate::turn_lives::{clock_next, leads, ticks_all};
 #[cfg(verus_keep_ghost)]
 use crate::units::{deadline_ok, slot_due, timer_due};
 #[cfg(verus_keep_ghost)]
@@ -51,7 +59,7 @@ pub open spec fn unproved(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool
     // E4: `received_ok`, in four parts
     &&& packets_opened(h, cfg, ls)
     &&& errors_answered(h, cfg, ls)
-    &&& resets_answered(h, cfg, ls)
+    &&& resets_answered(h, cfg, y.ls, ls)
     &&& given_answered(h, cfg, ls)
 }
 
@@ -95,11 +103,12 @@ pub open spec fn errors_answered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
         h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], born(ls[j])), born(ls[j]))
 }
 
-/// The client's stateless reset ends the connection (`reset_seen`), unless some connection opened a packet of the datagram.
+/// The client's stateless reset ends the connection (`reset_seen`), unless some connection opened a packet of the datagram: in the corners alone
+/// (`reset_corner`, by the lives `ys` without loss recovery's acts), for of every other datagram it is proved (`resets_left::lemma_reset_heard`).
 #[verifier::opaque]
-pub open spec fn resets_answered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) ==> reset_seen(
-        h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at) || opened_by_one(ls, at)
+pub open spec fn resets_answered(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>) -> bool {
+    forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) && reset_corner(h, cfg, ys, at, j)
+        ==> reset_seen(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at) || opened_by_one(ls, at)
 }
 
 /// What `received_ok` asks of the datagram `h[at]` where no connection takes it: a Version Negotiation packet, a Stateless Reset, or a new
@@ -172,6 +181,65 @@ proof fn lemma_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     }
 }
 
+/// `reset_seen`, of every datagram.
+#[verifier::opaque]
+spec fn resets_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) ==> reset_seen(
+        h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at) || opened_by_one(ls, at)
+}
+
+/// `ms` are the lives `ys` with loss recovery's acts among them.
+#[verifier::opaque]
+spec fn both_lives(h: Seq<Ev>, ys: Seq<Life>, ms: Seq<Life>) -> bool {
+    &&& same_lives(ys, ms) && ticks_all(h, ys)
+    &&& forall|j: int| 0 <= j < ys.len() ==> life_timed(h, #[trigger] ys[j])
+    &&& forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]) && crate::client_reset::acts_reset(h, ms[j])
+}
+
+/// A datagram that finds a connection there is not the history's first event.
+proof fn lemma_not_first(h: Seq<Ev>, ys: Seq<Life>, ms: Seq<Life>, at: int, j: int)
+    requires
+        both_lives(h, ys, ms),
+        0 <= at < h.len() && h[at] is Recv,
+        0 <= j < ms.len(),
+        until_tick(ms[j], tick_of(h, at)) is Some,
+    ensures
+        1 <= at,
+{
+    reveal(both_lives);
+    assert(ys.len() == ms.len() && same_life(ys[j], ms[j])) by {
+        reveal(same_lives);
+    }
+    lemma_blind_until(ys[j], ms[j], tick_of(h, at));
+    assert(ticks_ok(h, ys[j])) by {
+        reveal(ticks_all);
+    }
+    lemma_clock_before(h, at);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_resets_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Life>)
+    requires
+        both_lives(h, ys, ms),
+        crate::reset_out::all_resets_heard(h, cfg, ys),
+        resets_answered(h, cfg, ys, ms),
+    ensures
+        resets_all(h, cfg, ms),
+{
+    reveal(resets_all);
+    assert forall|at: int, j: int| came_well(h, ms, at) && 0 <= j < ms.len() && #[trigger] there_for(h, ms[j], at) implies reset_seen(
+        h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at) || opened_by_one(ms, at) by {
+        if reset_corner(h, cfg, ys, at, j) {
+            reveal(resets_answered);
+        } else {
+            lemma_not_first(h, ys, ms, at, j);
+            reveal(both_lives);
+            lemma_reset_heard(h, cfg, ys, ms, at, j);
+            assert(reset_seen(h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at));
+        }
+    }
+}
+
 /// `received_ok`'s clause on the lives that were there.
 #[verifier::opaque]
 spec fn there_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
@@ -201,14 +269,14 @@ proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         packets_opened(h, cfg, ls),
         errors_answered(h, cfg, ls),
-        resets_answered(h, cfg, ls),
+        resets_all(h, cfg, ls),
         came_well(h, ls, at),
     ensures
         there_ok(h, cfg, ls, at) && first_ok(h, cfg, ls, at),
 {
     reveal(packets_opened);
     reveal(errors_answered);
-    reveal(resets_answered);
+    reveal(resets_all);
     reveal(first_ok);
     assert(there_ok(h, cfg, ls, at)) by {
         reveal(there_ok);
@@ -233,7 +301,7 @@ proof fn lemma_received(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
         answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
         packets_opened(h, cfg, ls),
         errors_answered(h, cfg, ls),
-        resets_answered(h, cfg, ls),
+        resets_all(h, cfg, ls),
         given_answered(h, cfg, ls),
         0 <= at < h.len(),
         h[at] is Recv,
@@ -259,7 +327,7 @@ proof fn lemma_all_received(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         accounts_proved(h, cfg, ls),
         packets_opened(h, cfg, ls),
         errors_answered(h, cfg, ls),
-        resets_answered(h, cfg, ls),
+        resets_all(h, cfg, ls),
         given_answered(h, cfg, ls),
     ensures
         all_received(h, cfg, ls),
@@ -472,6 +540,12 @@ proof fn lemma_accounts(r: Run, v: SpecServer, next: bool, y: Story)
         reveal(accounted_by);
     }
     lemma_lives_fine(t, h, cfg, y.ls, ms);
+    assert(both_lives(h, y.ls, ms) && crate::reset_out::all_resets_heard(h, cfg, y.ls)) by {
+        reveal(both_lives);
+        reveal(accounted_by);
+        reveal(told_ok);
+    }
+    lemma_resets_all(h, cfg, y.ls, ms);
     lemma_all_received(h, cfg, ms);
     lemma_accounts_are(h, cfg, ms);
 }
