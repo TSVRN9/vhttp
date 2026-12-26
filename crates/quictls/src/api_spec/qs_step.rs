@@ -411,21 +411,22 @@ pub open spec fn timeout_step(
     &&& timer_told(old)
 }
 
-/// `pump_backlog`'s CRYPTO feed: nothing, or one level's `feed` of at most `B_PUMP` bytes (`qs_ensures_feed`, whose
+/// `pump_backlog`'s CRYPTO feed: nothing when nothing waits to be fed, else one level's `feed` of at most `B_PUMP` bytes (`qs_ensures_feed`, whose
 /// acceptance clause pins the code of a stop), a level TLS still reads (`pump_level`).
 #[verifier::opaque]
 pub open spec fn pump_feed(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: SpecRand) -> bool {
-    v2 == v1 || exists|l: Level, ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+    v2 == v1 && (v1.v_conn_spec().v_phase_spec() is Open ==> !v1.v_crypto_pending_spec()) || exists|l: Level, ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
         qs_ensures_feed(v1, v2, l, now, r, v1.v_conn_spec().v_live(PacketKind::OneRtt), quic::conn::B_PUMP as nat, ok, w, wb)
             && pump_level(v1, l)
 }
 
-/// 1-RTT once the handshake is complete; before that Initial while TLS is there, and Handshake until TLS has completed.
+/// 1-RTT once the handshake is complete; before that Initial while TLS is there, and Handshake until TLS has completed, once nothing waits
+/// at Initial.
 pub open spec fn pump_level(s: SpecQuicServer, l: Level) -> bool {
     if s.v_conn_spec().v_live(PacketKind::OneRtt) {
         l is OneRtt
     } else {
-        l is Initial && s.level is Initial || l is Handshake && !(s.level is OneRtt)
+        l is Initial && s.level is Initial || l is Handshake && !(s.level is OneRtt) && (s.level is Initial ==> v_crypto_drained(s.v_conn_spec(), PacketKind::Initial))
     }
 }
 

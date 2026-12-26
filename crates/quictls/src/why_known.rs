@@ -473,6 +473,54 @@ proof fn lemma_pump_ext(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQui
     reveal(crate::api_spec::qs_heard::log_by);
 }
 
+/// A call that takes no datagram and feeds TLS nothing logs nothing but a key change.
+#[verifier::spinoff_prover]
+proof fn lemma_rest_ext(old: SpecQuicServer, new: SpecQuicServer)
+    requires
+        app_call(old, new) || (exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev))
+            || (exists|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev)) || (exists|
+            now: u64,
+            p: Option<PathId>,
+            o: Seq<u8>,
+        | #[trigger] transmit_step(old, now, new, p, o)),
+    ensures
+        log_ext(old.log, new.log),
+{
+    reveal(log_ext);
+    if exists|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o) {
+        reveal(transmit_step);
+        reveal(qs_tx_kp);
+        reveal(crate::api_spec::qs_heard::log_by);
+    } else {
+        reveal(timeout_step);
+        reveal(qs_reset_step);
+        reveal(respond_step);
+        reveal(send_body_step);
+    }
+}
+
+/// Every `QuicServerApi` step's log goes on.
+#[verifier::spinoff_prover]
+pub proof fn lemma_call_ext(old: SpecQuicServer, new: SpecQuicServer)
+    requires
+        one_call(old, new),
+    ensures
+        log_ext(old.log, new.log),
+{
+    assert(old.log == new.log ==> log_ext(old.log, new.log)) by { reveal(log_ext) }
+    if exists|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger] receive_step(old, d, path, now, r, new, ev) {
+        let (d, path, now, r, ev) = choose|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+            receive_step(old, d, path, now, r, new, ev);
+        lemma_receive_ext(old, d, path, now, r, new, ev);
+    } else if exists|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(old, now, r, new, ev, p) {
+        let (now, r, ev, p) = choose|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
+            pump_step(old, now, r, new, ev, p);
+        lemma_pump_ext(old, now, r, new, ev, p);
+    } else {
+        lemma_rest_ext(old, new);
+    }
+}
+
 /// Every `QuicServerApi` step keeps it, and says when the packets it took came (`conn_why_kept`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_known_step(old: SpecQuicServer, new: SpecQuicServer)

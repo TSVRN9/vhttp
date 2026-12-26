@@ -647,6 +647,7 @@ proof fn lemma_pump_end(
         v0.backlog.len() > 0 && v0.backlog[0] == cc,
         v0.slots.contains_key(cc),
         slot_sound(v0.slots[cc].q),
+        slot_sound(s1.slots[cc].q),
         s1.slots.dom() == v0.slots.dom().insert(cc),
         pump_step(v0.slots[cc].q, now, rs, s1.slots[cc].q, ev, prog),
         units_frame(v0, s1, Some(cc)),
@@ -700,6 +701,7 @@ proof fn lemma_pump_done(
         rnd.len() == RAND_POOL,
         cids_in(v0.route, z.route, rand_ranges(rand_of(rnd))),
         slot_sound(v0.slots[cc].q),
+        slot_sound(s1.slots[cc].q),
         z.slots.contains_key(cc) ==> {
             let q = z.slots[cc].q;
             &&& tail_left(s1.slots[cc].q, q) && slot_sound(q)

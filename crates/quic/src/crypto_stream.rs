@@ -431,6 +431,19 @@ impl CryptoStream {
         assert(self.received(self.base_spec()) == rfc_received(self.hist@).contains_key(self.base_spec()));
     }
 
+    /// No byte arrived in order past the contiguous end.
+    pub proof fn lemma_arrived_le(&self)
+        requires
+            self.wf(),
+        ensures
+            rfc_contiguous(rfc_received(self.history())) <= crypto_contiguous(*self),
+    {
+        self.lemma_core();
+        let n = crypto_contiguous(*self);
+        assert(self.received(n) == rfc_received(self.hist@).contains_key(n));
+        lemma_contiguous_le(rfc_received(self.hist@), n);
+    }
+
     /// Every byte read arrived in a CRYPTO frame (so none was skipped by `retire`).
     #[verifier::opaque]
     pub open spec fn reads_got(&self) -> bool {
@@ -575,7 +588,7 @@ impl CryptoStream {
             self.end_spec() > 0 ==> self.received((self.end_spec() - 1) as nat),
             forall|p: nat| #[trigger] self.received(p) ==> p < self.end_spec(),
             // The memory bound: the unread in-order bytes plus at most MAX_CRYPTO_BUFFER more.
-            self.held_spec() <= (crypto_contiguous(*self) - self.base_spec()) + MAX_CRYPTO_BUFFER,
+            crypto_contiguous(*self) - self.base_spec() <= self.held_spec() <= (crypto_contiguous(*self) - self.base_spec()) + MAX_CRYPTO_BUFFER,
             self.drained() ==> self.held_spec() <= MAX_CRYPTO_BUFFER,
             // CMEM-R2b: every position held, unread in-order ones included.
             self.held_spec() <= MAX_CRYPTO_HELD,

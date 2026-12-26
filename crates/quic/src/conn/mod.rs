@@ -1065,7 +1065,8 @@ impl Connection {
         ensures
             forall|k: PacketKind| #[trigger] c.crypto_base_spec(k) <= c.crypto_contiguous_spec(k),
             forall|k: PacketKind|
-                #[trigger] c.crypto_held(k) <= c.crypto_contiguous_spec(k) - c.crypto_base_spec(k) + MAX_CRYPTO_BUFFER,
+                c.crypto_contiguous_spec(k) - c.crypto_base_spec(k) <= #[trigger] c.crypto_held(k) <= c.crypto_contiguous_spec(k)
+                    - c.crypto_base_spec(k) + MAX_CRYPTO_BUFFER,
             forall|k: PacketKind| crypto_drained(c, k) ==> #[trigger] c.crypto_held(k) <= MAX_CRYPTO_BUFFER,
             // CMEM-R2b: every level holds at most `MAX_CRYPTO_HELD` positions, unread in-order ones included.
             forall|k: PacketKind| #[trigger] c.crypto_held(k) <= crate::crypto_stream::MAX_CRYPTO_HELD,
@@ -1103,8 +1104,9 @@ impl Connection {
         c.crx_i.lemma_wf();
         c.crx_h.lemma_wf();
         c.crx_1.lemma_wf();
-        assert forall|k: PacketKind| #[trigger] c.crypto_held(k) <= c.crypto_contiguous_spec(k) - c.crypto_base_spec(k)
-            + MAX_CRYPTO_BUFFER by {
+        assert forall|k: PacketKind|
+            c.crypto_contiguous_spec(k) - c.crypto_base_spec(k) <= #[trigger] c.crypto_held(k) <= c.crypto_contiguous_spec(k)
+                - c.crypto_base_spec(k) + MAX_CRYPTO_BUFFER by {
             match k {
                 PacketKind::Initial => {},
                 PacketKind::Handshake => {},

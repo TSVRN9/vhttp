@@ -391,6 +391,9 @@ pub proof fn lemma_read_feed(o: SpecConn, c: SpecConn, k: PacketKind, max: u64, 
     quic::api_spec::ld_frames::lemma_shed_op(o, c);
     reveal(quic::conn::conn_rec_kept);
     quic::api_spec::conn_fed::lemma_fed_kept(o, c, None, 0);
+    lemma_unfold_v_phase_spec(o);
+    lemma_unfold_v_phase_spec(c);
+    quic::api_spec::conn_rx::lemma_turned_same(o, c);
     lemma_read_elim(c, o, Some(k));
     lemma_unfold_v_read_same(c, o);
     lemma_done_same(c, o);
@@ -506,6 +509,17 @@ proof fn lemma_empty_exact(v0: SpecQuicServer, w: SpecQuicServer, l: Level, rt: 
     reveal(feed_read_post);
 }
 
+/// The read took what waited, `max` bytes at most.
+proof fn lemma_read_len(v0: SpecQuicServer, w: SpecQuicServer, l: Level, max: nat, data: Seq<u8>)
+    requires
+        feed_read_post(v0, w, l, max, data),
+    ensures
+        v0.v_conn_spec().v_phase_spec() is Open ==> data.len() == v_crypto_read_len(v0.v_conn_spec(), level_kind(l), max as u64),
+{
+    reveal(read_exact);
+    reveal(feed_read_post);
+}
+
 /// `lemma_feed_empty`'s step (split from it for the rlimit).
 #[verifier::spinoff_prover]
 proof fn lemma_empty_stepped(v0: SpecQuicServer, w: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, max: nat, data: Seq<u8>)
@@ -518,6 +532,7 @@ proof fn lemma_empty_stepped(v0: SpecQuicServer, w: SpecQuicServer, l: Level, no
 {
     hide(feed_exact);
     lemma_empty_exact(v0, w, l, r.tls, max, data);
+    lemma_read_len(v0, w, l, max, data);
     reveal(feed_read_post);
     lemma_by_refl(v0.log, None, r.tls);
 }
@@ -579,6 +594,7 @@ proof fn lemma_feed_stepped(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicSe
     reveal(feed_read_post);
     reveal(feed_tls_post);
     lemma_feed_exact(v0, w, v, l, r.tls, max, data, ok);
+    lemma_read_len(v0, w, l, max, data);
     lemma_fed_kept_trans(v.h3s.conn, w.h3s.conn, v0.h3s.conn);
     lemma_cids_by_trans(v0.h3s.conn, w.h3s.conn, v.h3s.conn, qs_rand_cids(r));
 }

@@ -224,7 +224,7 @@ pub proof fn lemma_grew_same(a: Seq<ConnId>)
 #[verifier::opaque]
 pub open spec fn head_pumped(old: SpecServer, now: u64, rnd: SpecRand, c: ConnId, new: SpecServer) -> bool {
     &&& old.backlog.len() > 0 && old.backlog[0] == c
-    &&& old.slots.contains_key(c) && new.slots.contains_key(c) && slot_sound(old.slots[c].q)
+    &&& old.slots.contains_key(c) && new.slots.contains_key(c) && slot_sound(old.slots[c].q) && slot_sound(new.slots[c].q)
     &&& exists|ev: Seq<AppEvent>, prog: (nat, nat, nat)| #[trigger]
         pump_step(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog)
     &&& units_frame(old, new, Some(c))
@@ -245,6 +245,7 @@ pub proof fn lemma_head_pumped(
         old.backlog.len() > 0 && old.backlog[0] == c,
         old.slots.contains_key(c) && new.slots.contains_key(c),
         slot_sound(old.slots[c].q),
+        slot_sound(new.slots[c].q),
         pump_step(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog),
         units_frame(old, new, Some(c)),
         new.hist == old.hist,

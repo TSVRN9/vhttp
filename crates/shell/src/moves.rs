@@ -136,7 +136,14 @@ pub open spec fn rests_all(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Conn
 /// What was received is used up after a few pumps.
 #[verifier::opaque]
 pub open spec fn done_soon(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    forall|j: int, c: ConnId, x: int, y: int, d: Duty| uses(d) ==> #[trigger] done_in(t, h, cfg, ls, j, c, x, y, d)
+    forall|j: int, c: ConnId, x: int, y: int, d: Duty| 0 <= j < ls.len() && uses(d) ==> #[trigger] done_in(t, h, cfg, ls, j, c, x, y, d)
+}
+
+/// The responses are. The one part of `done_soon` that no proof gives yet (row moves-done-soon).
+#[verifier::opaque]
+pub open spec fn replies_soon(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    forall|j: int, c: ConnId, x: int, y: int, id: u64|
+        0 <= j < ls.len() ==> #[trigger] done_in(t, h, cfg, ls, j, c, x, y, Duty::Reply(id))
 }
 
 // =====================================================================================================================
@@ -1033,8 +1040,8 @@ pub open spec fn told_of(r: Run, y: Story) -> Told {
 }
 
 /// **Clause E6 over the lives.** The server's schedule and its account, as it keeps them; of the lives, that each rests where the server
-/// has nothing in hand for it (`lives_asleep`: `asleep_ok`), and that what one received it has used after a few pumps (`done_soon`). Then no
-/// connection that has something to do waits longer than the master allows (`master::moves`), up to the clock's last value.
+/// has nothing in hand for it (`lives_asleep`: `asleep_ok`), and that its responses are made after a few pumps (`replies_soon`; the bytes that
+/// came in are used after a few: `soon::lemma_done_soon`). Then no connection that has something to do waits longer than the master allows (`master::moves`), up to the clock's last value.
 pub proof fn theorem_moves(r: Run, v: SpecServer, next: bool, y: Story)
     requires
         run_at(r, v, next),
@@ -1042,7 +1049,8 @@ pub proof fn theorem_moves(r: Run, v: SpecServer, next: bool, y: Story)
         accounted_by(v.hist, v.cfg, y),
         asides_few(r.ts),
         lives_asleep(told_of(r, y), v.hist, v.cfg, y.whole()),
-        done_soon(told_of(r, y), v.hist, v.cfg, y.whole()),
+        replies_soon(told_of(r, y), v.hist, v.cfg, y.whole()),
+        crate::tp_ids::params_wide(v.cfg),
         forall|x: int| 0 <= x < v.hist.len() && #[trigger] v.hist[x] is Clock ==> ev_now(v.hist[x]) < u64::MAX,
     ensures
         all_move(v.hist, v.cfg, y.whole()),
@@ -1050,6 +1058,7 @@ pub proof fn theorem_moves(r: Run, v: SpecServer, next: bool, y: Story)
     let (h, cfg, t, ms) = (v.hist, v.cfg, told_of(r, y), y.whole());
     lemma_told_ok(r, v, next, y);
     lemma_slots_rest(t, h, cfg, ms);
+    crate::soon::lemma_done_soon(t, h, cfg, y.ls, ms);
     lemma_clocks(h);
     assert forall|j: int, m: int, n: int, d: Duty| 0 <= j < ms.len() implies #[trigger] moves(h, cfg, ms, j, m, n, d) by {
         lemma_moves(t, h, cfg, y.ls, ms, j, m, n, d);
