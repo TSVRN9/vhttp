@@ -408,4 +408,55 @@ proof fn lemma_not_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 {
 }
 
+/// Life `l` was there when `h[at]` came, which ends in the reset token of an ID it had sent to; it was not over, and `h[at]` did not reset it.
+pub open spec fn reset_passed(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int) -> bool {
+    !was_over(h, cfg, l, m, at) && crate::reset_out::token_alone(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at])) && !crate::reset_out::reset_then(l, m, at)
+}
+
+/// A server that passes over a client's Stateless Reset (RFC 9000 §10.3.1) and goes on sending is refused: `reset_ok` judged the resets it owns up to, and
+/// before `reset_out` nothing asked for the one it does not.
+pub proof fn lemma_passed_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at: int, j: int)
+    requires
+        1 <= at < h.len() && h[at] is Recv,
+        0 <= j < y.ls.len(),
+        !unlucky_turn(h, y.ls, at),
+        crate::reset_out::names_nobody(h, y.ls, at),
+        !crate::reset_out::given_elsewhere(h, y.ls, at, j),
+        until_tick(y.ls[j], tick_of(h, at)) is Some && !gone_by(y.ls[j], at),
+        forall|m: int| #[trigger] crate::reset_out::there_by(h, y.ls[j], at, m) ==> reset_passed(h, cfg, y.ls[j], at, m),
+    ensures
+        !accounted_by(h, cfg, y),
+{
+    if accounted_by(h, cfg, y) {
+        assert(crate::reset_out::all_resets_heard(h, cfg, y.ls)) by {
+            reveal(accounted_by);
+        }
+        lemma_reset_unheard(h, cfg, y.ls, at, j);
+    }
+}
+
+proof fn lemma_reset_unheard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int)
+    requires
+        1 <= at < h.len() && h[at] is Recv,
+        0 <= j < ls.len(),
+        !unlucky_turn(h, ls, at),
+        crate::reset_out::names_nobody(h, ls, at),
+        !crate::reset_out::given_elsewhere(h, ls, at, j),
+        until_tick(ls[j], tick_of(h, at)) is Some && !gone_by(ls[j], at),
+        forall|m: int| #[trigger] crate::reset_out::there_by(h, ls[j], at, m) ==> reset_passed(h, cfg, ls[j], at, m),
+        crate::reset_out::all_resets_heard(h, cfg, ls),
+    ensures
+        false,
+{
+    let l = ls[j];
+    assert(crate::reset_out::reset_heard(h, cfg, l, at)) by {
+        reveal(crate::reset_out::all_resets_heard);
+    }
+    reveal(crate::reset_out::reset_heard);
+    let m = choose|m: int| #[trigger]
+        crate::reset_out::there_by(h, l, at, m) && (was_over(h, cfg, l, m, at) || !crate::reset_out::token_alone(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at]))
+            || crate::reset_out::reset_then(l, m, at));
+    assert(reset_passed(h, cfg, l, at, m));
+}
+
 } // verus!
