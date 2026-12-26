@@ -359,13 +359,13 @@ pub proof fn lemma_ledger_pump(e: nat, n: nat)
     assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2000);
     assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b719000);
     assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
-    assert(x_feed(Level::Initial, B_PUMP as nat) == 0x1089c8b3c8 + 0x100800 * 4096);
+    assert(x_feed(Level::Initial, B_PUMP as nat) == 0x1089c8b3c8 + 0x100800 * 8192);
     assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x1a28b3c8 + 0x100800 * 65535);
     assert(x_aead() <= 0x300_0000);
     assert(k_rx(MAX_UDP_PAYLOAD as nat) <= 0x20_0000_0000);
     let l = e + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat;
     assert((l + 1) * k_h3s() == 0x819000 * l + 0x819000);
-    assert(x_settle(l) == 0x203aaf000 + 0x919000 * l);
+    assert(x_settle(l) == 0x403aaf000 + 0x919000 * l);
 }
 
 /// `pump_run`'s charge is within `pump_backlog`'s.
@@ -473,6 +473,7 @@ proof fn lemma_front_took(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicSe
 {
     reveal(drain_post);
     reveal(step_post);
+    quic::h3s_once::lemma_once_same(v0.h3s, v1.h3s);
 }
 
 /// `pump_crypto`'s outcome from `v1`.

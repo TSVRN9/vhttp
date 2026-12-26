@@ -1157,6 +1157,7 @@ impl Connection {
             // QS4-R2: the streams take a step (`conn_peer_step`), the peer limits kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_hist_step(old(self).view_spec(), final(self).view_spec(), packets_frames(crate::protect::plains_view(packets@)), None),
+            conn_turn(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             // H34F-R14: the events appended weigh at most the packets' load.
             h3s_events_load(ev_pushed(old(self).view_spec().streams.events, final(self).view_spec().streams.events))
@@ -1265,6 +1266,7 @@ impl Connection {
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
             conn_hist_step(o.view_spec(), c.view_spec(), src, None),
+            conn_turn(o.view_spec(), c.view_spec()),
             Connection::rx_ended(o, c) <==> conn_rx_ended(o.view_spec(), c.view_spec()),
             conn_rec_kept(o.view_spec(), c.view_spec()),
             conn_issued_by(o.view_spec(), c.view_spec(), rand_cids(rand)),

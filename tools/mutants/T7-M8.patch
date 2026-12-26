@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index bd388c43f..6de4505fa 100644
+index 3f031d9ea..fdbbfa5fe 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
 @@ -89,7 +89,13 @@ pub open spec fn ooo_held(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
@@ -25,7 +25,7 @@ index bd388c43f..6de4505fa 100644
  }
  
  impl CryptoStream {
-@@ -603,6 +610,7 @@ impl CryptoStream {
+@@ -616,6 +623,7 @@ impl CryptoStream {
              td: None,
              ins: Ghost(Seq::empty()),
              hist: Ghost(Seq::empty()),
@@ -33,7 +33,7 @@ index bd388c43f..6de4505fa 100644
          };
          proof {
              let m = rfc_received(r.ins@);
-@@ -884,12 +892,15 @@ impl CryptoStream {
+@@ -897,12 +905,15 @@ impl CryptoStream {
          }
          // `h` counts the unread in-order run `[base, contig)` too (`lemma_ooo_count`).
          let io = self.contig - self.base;
@@ -50,7 +50,7 @@ index bd388c43f..6de4505fa 100644
          let Ghost(ci) = self.st.insert_c(self.contig, offset, data);
          proof {
              work = work + ci;
-@@ -1885,6 +1896,7 @@ impl CryptoStream {
+@@ -1898,6 +1909,7 @@ impl CryptoStream {
                  td: self.td,
                  ins: Ghost(self.ins@.push((offset as nat, data@))),
                  hist: Ghost(self.hist@.push((offset as nat, data@))),

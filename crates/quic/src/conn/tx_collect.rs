@@ -1757,6 +1757,153 @@ impl Connection {
         c.lemma_tx_kept(*self);
     }
 
+    /// `collect_frames_b` with nothing to send: the frames taken are at most an ACK, which leaves no trace (split for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_none_collected(o: Connection, c: Connection, fs: Seq<Frame>, head: int, k: PacketKind)
+        requires
+            o.polled@.len() == 0,
+            fs.len() <= head,
+            forall|i: int| 0 <= i < head ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(fs)[i])),
+            in_tail(c.polled@, frames_view(fs), head),
+            c.local_cids.sent_spec() == o.local_cids.sent_spec() + ids_of(frames_view(fs)),
+            dues_out(o.dues(), Seq::empty(), c.dues(), frames_view(fs)),
+            pend_kept_but(o.pend@, c.pend@, k),
+            pend_of(o.pend@, k) == Multiset::<PieceKey>::empty(),
+            pend_of(c.pend@, k) == Multiset::<PieceKey>::empty(),
+        ensures
+            c.polled@.len() == 0,
+            c.local_cids.sent_spec() == o.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty(),
+            dues_out(o.dues(), Seq::empty(), c.dues(), Seq::empty()),
+            c.pend@ == o.pend@,
+    {
+        lemma_quiet_ids(fs, head);
+        lemma_polled_empty(c.polled@, frames_view(fs), head);
+        lemma_pend_kept(o.pend@, c.pend@, k);
+    }
+
+    /// What `collect_frames_b` ensures of the packet `r` it took from `o`, `c` being left, but its cost.
+    pub(super) open(super) spec fn collected(
+        o: Connection,
+        c: Connection,
+        k: PacketKind,
+        room: usize,
+        can_pad: bool,
+        n: u64,
+        now: u64,
+        r: Option<(OutPacket, bool, bool)>,
+    ) -> bool {
+        &&& Connection::tx_frame(o, c)
+        &&& c.wf()
+        &&& c.out_log() == o.out_log()
+        &&& c.rs == o.rs
+        &&& c.paths == o.paths
+        &&& c.phase_spec() is Open ==> c.tx_kept(o)
+        &&& c.crypto_same(o)
+        &&& r is None ==> c.now == o.now
+        &&& c.phase_spec() is Open || c.phase_spec() is Closed
+        &&& !(c.phase_spec() is Open) ==> c.phase_spec() is Closed && r is None && o.no_pn(k)
+        &&& r is None ==> c.polled@.len() == 0
+        &&& !(k is OneRtt) ==> c.polled == o.polled
+        &&& !(k is OneRtt) ==> c.local_cids.sent_spec() == o.local_cids.sent_spec()
+        &&& c.local_cids.sent_spec() == o.local_cids.sent_spec() + match r {
+            Some((p, _, _)) => ids_of(p@.frames),
+            None => Seq::empty(),
+        }
+        &&& c.phase_spec() is Open ==> dues_out(o.dues(), Seq::empty(), c.dues(), match r {
+            Some((p, _, _)) => p@.frames,
+            None => Seq::empty(),
+        })
+        // §13.2.1: a due ACK that fits goes out.
+        &&& c.phase_spec() is Open && o.recv(k).has_new_spec() && o.recv(k).full_ack_fits(
+            now,
+            o.local_tp.ack_delay_exponent,
+            room as int,
+        ) && ack_is_due(
+            o.recv(k),
+            spec_ms_to_us(o.local_tp.max_ack_delay),
+            now,
+        ) ==> r is Some
+        // QC6CUT5-R1: an owed probe of a live space with a record slot and a byte of room goes out.
+        &&& c.phase_spec() is Open && o.live(k) && o.probe_owed_spec(k) && o.rs_view()->0.records_total + n
+            < crate::api::recovery::MAX_RECORDS && room >= 1 && (k is Initial ==> can_pad) ==> r is Some
+        // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes, is
+        // built unless the streams owe nothing.
+        &&& c.phase_spec() is Open && k is OneRtt && o.room_after(k, n as nat) && room >= FULL_ACK_LEN + 1
+            + crate::streams::POLL_MIN && r is None ==> c.owed_clear()
+        // The same of CRYPTO bytes, below 1-RTT (`crypto_out`).
+        &&& c.phase_spec() is Open && r is None ==> c.ctxs_same(o)
+        &&& c.phase_spec() is Open && !(k is OneRtt) && o.room_after(k, n as nat) && (k is Initial ==> can_pad)
+            && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r is None ==> !c.crypto_due(k)
+        &&& r matches Some((p, eliciting, ack_only)) ==> {
+            &&& c.phase_spec() is Open
+            &&& o.packet_ok(p@, k, room as nat)
+            &&& eliciting == exists|i: int|
+                0 <= i < p@.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p@.frames[i]))
+            &&& ack_only == !eliciting
+            &&& !eliciting ==> lone_ack(p@)
+            &&& ack_only ==> o.recv(k).ack_only_allowed_spec() && p@.frames[0] is Ack
+            // QC6-CUT5: an ack-eliciting packet has a record slot, and the congestion window's room or an owed probe
+            // (RFC 9002 §7: a full datagram's room, as quinn; §6.2.4: a probe ignores the window).
+            &&& eliciting ==> o.room_after(k, n as nat)
+            &&& p@.frames.len() <= crate::sent::MAX_REC_FRAMES
+            &&& polled_in_packet(c.polled@, p@)
+            &&& k is Initial && eliciting ==> can_pad
+        }
+        // D10 (b): `pend` gains exactly the pieces of the packet's frames, in its space.
+        &&& r is None ==> c.pend@ == o.pend@
+        &&& r matches Some((p, _, _)) ==> pend_of(c.pend@, k) == frame_pieces(p@.frames)
+            && pend_kept_but(o.pend@, c.pend@, k)
+        &&& Connection::streams_tx(o, c)
+    }
+
+    /// `collect_frames_b` with a packet number left (split for the rlimit).
+    #[verifier::spinoff_prover]
+    fn gather_b(
+        &mut self,
+        k: PacketKind,
+        room: usize,
+        can_pad: bool,
+        n: u64,
+        now: u64,
+        pn_len: u8,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Option<(OutPacket, bool, bool)>)
+        requires
+            now == old(self).now,
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).tx_live(k),
+            old(self).polled@.len() == 0,
+            room <= MAX_DATAGRAM,
+            // The datagram's earlier packets keep their spaces' pieces pending, and `n` of them will be recorded.
+            pend_of(old(self).pend@, k) == Multiset::<PieceKey>::empty(),
+            n <= 3,
+            old(bud).n() >= c_tx_col(k),
+            min_pn_len(old(self).sent(k).next_pn_spec(), old(self).sent(k).largest_acked_spec(), pn_len as nat),
+        ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_frames(k) + 0x1500,
+            old(bud).n() - final(bud).n() <= c_tx_col(k),
+            final(self).phase_spec() is Open,
+            Connection::collected(*old(self), *final(self), k, room, can_pad, n, now, r),
+    {
+        let (fs, head) = self.frames_b(k, room, can_pad, n, now, Tracked(bud));
+        let eliciting = is_ack_eliciting(fs.as_slice());
+        proof {
+            lemma_eliciting(fs@, head as int);
+        }
+        if !eliciting && !(head == 1 && self.ack_due(k, now)) {
+            proof {
+                Connection::lemma_none_collected(*old(self), *self, fs@, head as int, k);
+            }
+            return None;
+        }
+        let p = self.make_packet(k, fs, pn_len, Ghost(head as int), Ghost(room as nat), Tracked(bud));
+        proof {
+            old(self).lemma_packet_made(*self, p@, k, head as int, room as nat, eliciting);
+        }
+        Some((p, eliciting, !eliciting))
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn collect_frames_b(
         &mut self,
@@ -1780,69 +1927,8 @@ impl Connection {
             old(bud).n() >= c_tx_col(k),
         ensures
             sized() ==> final(bud).asked() <= old(bud).asked() + m_frames(k) + 0x1500,
-            Connection::tx_frame(*old(self), *final(self)),
-            final(self).wf(),
-            final(self).out_log() == old(self).out_log(),
-            final(self).rs == old(self).rs,
-            final(self).paths == old(self).paths,
-            final(self).phase_spec() is Open ==> final(self).tx_kept(*old(self)),
-            final(self).crypto_same(*old(self)),
-            r is None ==> final(self).now == old(self).now,
-            final(self).phase_spec() is Open || final(self).phase_spec() is Closed,
-            !(final(self).phase_spec() is Open) ==> final(self).phase_spec() is Closed && r is None && old(self).no_pn(k),
-            r is None ==> final(self).polled@.len() == 0,
-            !(k is OneRtt) ==> final(self).polled == old(self).polled,
-            !(k is OneRtt) ==> final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
-            final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec() + match r {
-                Some((p, _, _)) => ids_of(p@.frames),
-                None => Seq::empty(),
-            },
-            final(self).phase_spec() is Open ==> dues_out(old(self).dues(), Seq::empty(), final(self).dues(), match r {
-                Some((p, _, _)) => p@.frames,
-                None => Seq::empty(),
-            }),
-            // §13.2.1: a due ACK that fits goes out.
-            final(self).phase_spec() is Open && old(self).recv(k).has_new_spec() && old(self).recv(k).full_ack_fits(
-                now,
-                old(self).local_tp.ack_delay_exponent,
-                room as int,
-            ) && ack_is_due(
-                old(self).recv(k),
-                spec_ms_to_us(old(self).local_tp.max_ack_delay),
-                now,
-            ) ==> r is Some,
-            // QC6CUT5-R1: an owed probe of a live space with a record slot and a byte of room goes out.
-            final(self).phase_spec() is Open && old(self).live(k) && old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total + n
-                < crate::api::recovery::MAX_RECORDS && room >= 1 && (k is Initial ==> can_pad) ==> r is Some,
-            // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes, is
-            // built unless the streams owe nothing.
-            final(self).phase_spec() is Open && k is OneRtt && old(self).room_after(k, n as nat) && room >= FULL_ACK_LEN + 1
-                + crate::streams::POLL_MIN && r is None ==> final(self).owed_clear(),
-            // The same of CRYPTO bytes, below 1-RTT (`crypto_out`).
-            final(self).phase_spec() is Open && r is None ==> final(self).ctxs_same(*old(self)),
-            final(self).phase_spec() is Open && !(k is OneRtt) && old(self).room_after(k, n as nat) && (k is Initial ==> can_pad)
-                && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r is None ==> !final(self).crypto_due(k),
-            r matches Some((p, eliciting, ack_only)) ==> {
-                &&& final(self).phase_spec() is Open
-                &&& old(self).packet_ok(p@, k, room as nat)
-                &&& eliciting == exists|i: int|
-                    0 <= i < p@.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p@.frames[i]))
-                &&& ack_only == !eliciting
-                &&& !eliciting ==> lone_ack(p@)
-                &&& ack_only ==> old(self).recv(k).ack_only_allowed_spec() && p@.frames[0] is Ack
-                // QC6-CUT5: an ack-eliciting packet has a record slot, and the congestion window's room or an owed probe
-                // (RFC 9002 §7: a full datagram's room, as quinn; §6.2.4: a probe ignores the window).
-                &&& eliciting ==> old(self).room_after(k, n as nat)
-                &&& p@.frames.len() <= crate::sent::MAX_REC_FRAMES
-                &&& polled_in_packet(final(self).polled@, p@)
-                &&& k is Initial && eliciting ==> can_pad
-            },
-            // D10 (b): `pend` gains exactly the pieces of the packet's frames, in its space.
-            r is None ==> final(self).pend@ == old(self).pend@,
-            r matches Some((p, _, _)) ==> pend_of(final(self).pend@, k) == frame_pieces(p@.frames)
-                && pend_kept_but(old(self).pend@, final(self).pend@, k),
+            Connection::collected(*old(self), *final(self), k, room, can_pad, n, now, r),
             old(bud).n() - final(bud).n() <= c_tx_col(k),
-            Connection::streams_tx(*old(self), *final(self)),
     {
         let pn_len = match pn_encode_len(self.sent_next_pn(k), self.sent_largest_acked(k)) {
             Some(n) => n,
@@ -1851,26 +1937,7 @@ impl Connection {
                 return None;
             },
         };
-        let (fs, head) = self.frames_b(k, room, can_pad, n, now, Tracked(bud));
-        let eliciting = is_ack_eliciting(fs.as_slice());
-        proof {
-            lemma_eliciting(fs@, head as int);
-        }
-        if !eliciting && !(head == 1 && self.ack_due(k, now)) {
-            proof {
-                lemma_quiet_ids(fs@, head as int);
-                lemma_polled_empty(self.polled@, frames_view(fs@), head as int);
-                lemma_pend_kept(old(self).pend@, self.pend@, k);
-                assert(fs@.len() == head);
-                assert(self.pend@ == old(self).pend@ && self.polled@.len() == 0);
-            }
-            return None;
-        }
-        let p = self.make_packet(k, fs, pn_len, Ghost(head as int), Ghost(room as nat), Tracked(bud));
-        proof {
-            old(self).lemma_packet_made(*self, p@, k, head as int, room as nat, eliciting);
-        }
-        Some((p, eliciting, !eliciting))
+        self.gather_b(k, room, can_pad, n, now, pn_len, Tracked(bud))
     }
 }
 

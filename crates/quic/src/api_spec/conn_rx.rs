@@ -10,17 +10,21 @@ use super::conn_step::conn_step_on_datagram;
 #[cfg(verus_keep_ghost)]
 use super::conn_vocab::unfold::lemma_unfold_v_dgram_took;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_hist_by, conn_no_revival, conn_peer_step, conn_peer_step_by, conn_poll_step, conn_release_step,
+use crate::conn::{conn_hist_by, conn_turn, conn_turn_served, conn_no_revival, conn_peer_step, conn_peer_step_by, conn_poll_step, conn_release_step,
     streams_fresh, taken_frames};
 use crate::datagram::{PathId, SpecPlain};
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_g1::lemma_rx_of_add;
 #[cfg(verus_keep_ghost)]
-use crate::recv_stream::{event_views, rfc_recv, SpecRecvIn};
+use crate::recv_stream::{event_views, rfc_recv, terminal, SpecRecvIn};
+#[cfg(verus_keep_ghost)]
+use crate::reassembly::{lemma_contiguous_le, rfc_received};
+#[cfg(verus_keep_ghost)]
+use super::conn_vocab::unfold::lemma_unfold_v_phase_spec;
 use crate::recv_stream::{SpecRecv, SpecStreamEvent};
 #[cfg(verus_keep_ghost)]
-use crate::streams::{chunks_in, codes_kept, ev_pushed, hist_by, hist_quiet, hist_step, lemma_chunks_none, lemma_part_trans, lemma_reset_trans, no_chunk, part_took, reset_took, stop_rec,
+use crate::streams::{chunks_in, codes_kept, ev_pushed, hist_by, hist_core, hist_quiet, part_up, to_read, turn_by, turn_down, turn_one, turn_served, was_read, hist_step, lemma_chunks_none, lemma_part_trans, lemma_reset_trans, no_chunk, part_took, reset_took, stop_rec,
     peer_rx, peer_step, peer_step_by, poll_steps, release_step, rx_of, rx_took, stops_from, streams_took};
 
 verus! {
@@ -216,7 +220,7 @@ pub proof fn lemma_rx_run_op(o: SpecConn, c: SpecConn, w: Option<(u64, Seq<u8>)>
     reveal(conn_read_still);
     reveal(peer_step);
     reveal(peer_step_by);
-    reveal(hist_by);
+    reveal(hist_core);
     let n = ev_pushed(o.streams.events, c.streams.events);
     if c.v_phase_spec() is Open {
         assert forall|x: u64| #![trigger rx_run_one(o, c, Seq::empty(), x)] #![trigger still_one(o, c, x)] rx_run_one(o, c, Seq::empty(), x)
@@ -261,6 +265,173 @@ pub proof fn lemma_rx_run_op(o: SpecConn, c: SpecConn, w: Option<(u64, Seq<u8>)>
     }
 }
 
+/// How many deliveries byte `n` of stream `x` is away from being handed over (streams/turns.rs).
+pub open spec fn conn_turns(c: SpecConn, x: u64, n: nat) -> nat {
+    match c.streams.streams {
+        Some(s) => s.turns_left(x, n),
+        None => 0,
+    }
+}
+
+/// Byte `n` of stream `x`, if it still waits, is no further from being handed over.
+pub open spec fn turned_one(o: SpecConn, c: SpecConn, x: u64, n: nat) -> bool {
+    to_read(conn_rx(o, x), n) && !was_read(conn_rx(c, x), n) ==> to_read(conn_rx(c, x), n) && conn_turns(c, x, n) <= conn_turns(o, x, n)
+}
+
+/// `turned_one`, and it is nearer.
+pub open spec fn served_one(o: SpecConn, c: SpecConn, x: u64, n: nat) -> bool {
+    to_read(conn_rx(o, x), n) && !was_read(conn_rx(c, x), n) ==> to_read(conn_rx(c, x), n) && conn_turns(c, x, n) < conn_turns(o, x, n)
+}
+
+/// Stream `x` is closed and its state dropped (`Streams::is_removed`).
+pub open spec fn conn_dropped(c: SpecConn, x: u64) -> bool {
+    c.streams.streams matches Some(s) && s.is_removed(x)
+}
+
+/// E6 (docs/master-theorem.md): nothing that waits to be handed over waits longer for the calls from `o` to `c`, if `c` is still open.
+#[verifier::opaque]
+pub open spec fn conn_turned(o: SpecConn, c: SpecConn) -> bool {
+    c.v_phase_spec() is Open ==> {
+        &&& o.v_phase_spec() is Open
+        &&& forall|x: u64| #[trigger] conn_dropped(o, x) ==> conn_dropped(c, x)
+        &&& forall|x: u64| part_up(conn_rx(o, x), #[trigger] conn_rx(c, x))
+        &&& forall|x: u64, n: nat| #[trigger] turned_one(o, c, x, n)
+    }
+}
+
+/// The same with a delivery among them: all that waited is nearer.
+#[verifier::opaque]
+pub open spec fn conn_served(o: SpecConn, c: SpecConn) -> bool {
+    c.v_phase_spec() is Open ==> {
+        &&& o.v_phase_spec() is Open
+        &&& forall|x: u64| #[trigger] conn_dropped(o, x) ==> conn_dropped(c, x)
+        &&& forall|x: u64| part_up(conn_rx(o, x), #[trigger] conn_rx(c, x))
+        &&& forall|x: u64, n: nat| #[trigger] served_one(o, c, x, n)
+    }
+}
+
+pub proof fn lemma_turned_refl(c: SpecConn)
+    ensures
+        conn_turned(c, c),
+{
+    reveal(conn_turned);
+}
+
+pub proof fn lemma_turned_trans(a: SpecConn, b: SpecConn, c: SpecConn)
+    requires
+        conn_turned(b, c),
+    ensures
+        conn_turned(a, b) ==> conn_turned(a, c),
+        conn_served(a, b) ==> conn_served(a, c),
+{
+    reveal(conn_turned);
+    reveal(conn_served);
+    if c.v_phase_spec() is Open && (conn_turned(a, b) || conn_served(a, b)) {
+        assert forall|x: u64| #[trigger] conn_dropped(a, x) implies conn_dropped(c, x) by {
+            assert(conn_dropped(b, x));
+        }
+        assert forall|x: u64| part_up(conn_rx(a, x), #[trigger] conn_rx(c, x)) by {
+            assert(part_up(conn_rx(a, x), conn_rx(b, x)));
+        }
+        assert forall|x: u64, n: nat| conn_turned(a, b) implies #[trigger] turned_one(a, c, x, n) by {
+            assert(turned_one(a, b, x, n) && turned_one(b, c, x, n));
+            assert(part_up(conn_rx(b, x), conn_rx(c, x)));
+        }
+        assert forall|x: u64, n: nat| conn_served(a, b) implies #[trigger] served_one(a, c, x, n) by {
+            assert(served_one(a, b, x, n) && turned_one(b, c, x, n));
+            assert(part_up(conn_rx(b, x), conn_rx(c, x)));
+        }
+    }
+}
+
+/// Only what the relation reads.
+pub proof fn lemma_turned_same(a: SpecConn, b: SpecConn)
+    requires
+        b.v_phase_spec() is Open ==> b.streams.streams == a.streams.streams && a.v_phase_spec() is Open,
+    ensures
+        conn_turned(a, b),
+{
+    reveal(conn_turned);
+}
+
+/// Of a connection with no streams nothing waits.
+proof fn lemma_none_waits(c: SpecConn, x: u64)
+    requires
+        c.streams.streams is None,
+    ensures
+        forall|n: nat| !#[trigger] to_read(conn_rx(c, x), n),
+        conn_rx(c, x).delivered == 0,
+        !terminal(conn_rx(c, x).state),
+{
+    reveal_with_fuel(rfc_recv, 1);
+    let m = rfc_received(Seq::<(nat, Seq<u8>)>::empty());
+    assert(!m.contains_key(0));
+    lemma_contiguous_le(m, 0);
+    assert(conn_rx(c, x).ins =~= Seq::<(nat, Seq<u8>)>::empty());
+}
+
+/// A connection op that is no delivery.
+pub proof fn lemma_turned_op(o: SpecConn, c: SpecConn)
+    requires
+        conn_turn(o, c),
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && (o.streams.streams is Some ==> c.streams.streams is Some),
+    ensures
+        conn_turned(o, c),
+{
+    reveal(conn_turned);
+    reveal(turn_by);
+    if c.v_phase_spec() is Open {
+        lemma_unfold_v_phase_spec(o);
+        lemma_unfold_v_phase_spec(c);
+        assert forall|x: u64| part_up(conn_rx(o, x), #[trigger] conn_rx(c, x)) by {
+            if o.streams.streams is None {
+                lemma_none_waits(o, x);
+            } else {
+                assert(part_up(o.streams.streams->0.rx_spec(x), c.streams.streams->0.rx_spec(x)));
+            }
+        }
+        assert forall|x: u64, n: nat| #[trigger] turned_one(o, c, x, n) by {
+            if o.streams.streams is None {
+                lemma_none_waits(o, x);
+            } else {
+                assert(turn_one(o.streams.streams->0, c.streams.streams->0, x, n));
+            }
+        }
+    }
+}
+
+/// `backlog_step`, on a connection whose events HTTP/3 has all taken.
+pub proof fn lemma_served_op(o: SpecConn, c: SpecConn)
+    requires
+        conn_turn_served(o, c),
+        conn_no_revival(o, c),
+        forall|x: u64| (#[trigger] conn_rx(o, x)).taken == conn_rx(o, x).events.len(),
+    ensures
+        conn_served(o, c),
+{
+    reveal(conn_served);
+    reveal(turn_served);
+    if c.v_phase_spec() is Open {
+        lemma_unfold_v_phase_spec(o);
+        lemma_unfold_v_phase_spec(c);
+        assert forall|x: u64| part_up(conn_rx(o, x), #[trigger] conn_rx(c, x)) by {
+            if o.streams.streams is None {
+                lemma_none_waits(o, x);
+            } else {
+                assert(part_up(o.streams.streams->0.rx_spec(x), c.streams.streams->0.rx_spec(x)));
+            }
+        }
+        assert forall|x: u64, n: nat| #[trigger] served_one(o, c, x, n) by {
+            if o.streams.streams is None {
+                lemma_none_waits(o, x);
+            } else {
+                assert(conn_rx(o, x).taken == conn_rx(o, x).events.len());
+                assert(turn_down(o.streams.streams->0, c.streams.streams->0, x, n));
+            }
+        }
+    }
+}
+
 /// A new receiving part: nothing received, read or known.
 pub proof fn lemma_fresh_part(x: u64)
     ensures
@@ -282,7 +453,7 @@ pub proof fn lemma_rx_run_poll(o: SpecConn, c: SpecConn)
         conn_rx_run(o, c, Seq::empty()),
 {
     reveal(conn_rx_run);
-    reveal(hist_by);
+    reveal(hist_core);
     if c.v_phase_spec() is Open {
         assert forall|x: u64| #[trigger] rx_run_one(o, c, Seq::empty(), x) by {
             assert(event_views(c.streams.events) =~= Seq::<SpecStreamEvent>::empty());
@@ -306,7 +477,7 @@ pub proof fn lemma_rx_run_release(o: SpecConn, c: SpecConn, id: u64)
         conn_rx_run(o, c, Seq::empty()),
 {
     reveal(conn_rx_run);
-    reveal(hist_by);
+    reveal(hist_core);
     if c.v_phase_spec() is Open {
         assert forall|x: u64| #[trigger] rx_run_one(o, c, Seq::empty(), x) by {
             if let (Some(s0), Some(s1)) = (o.streams.streams, c.streams.streams) {

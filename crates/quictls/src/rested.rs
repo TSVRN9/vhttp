@@ -304,6 +304,39 @@ pub proof fn lemma_runs(v: SpecQuicServer)
     lemma_unfold_v_streams_known_spec(v.h3s.conn);
 }
 
+/// Something of stream `x` waits to be read: HTTP/3 has started, and was fed every event made so far.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unread(v: SpecQuicServer, x: u64)
+    requires
+        qs_inv(v),
+        conn_inv(v.h3s.conn),
+        pumped(v.h3s),
+        unbroken(v),
+        ran_ok(v.log, v.tls),
+        v.h3s.conn.v_phase_spec() is Open,
+        !read_all(v, x),
+    ensures
+        v.h3s.started,
+        v.h3s.conn.streams.events.len() == 0,
+{
+    if !v.h3s.started {
+        lemma_read_none(v, x);
+    }
+    lemma_unfold_v_events_spec(v.h3s.conn);
+}
+
+/// Of a started HTTP/3 in an open connection: it was fed every event made so far.
+pub proof fn lemma_pumped_fed(v: SpecH3Server)
+    requires
+        pumped(v),
+        v.started,
+        v.conn.v_phase_spec() is Open,
+    ensures
+        v.conn.streams.events.len() == 0,
+{
+    lemma_unfold_v_events_spec(v.conn);
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_all_used(v: SpecQuicServer)
     requires

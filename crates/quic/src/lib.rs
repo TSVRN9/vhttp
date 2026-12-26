@@ -57,6 +57,9 @@ pub mod h3s_held;
 pub mod h3s_ans;
 pub mod h3s_quits;
 pub mod h3s_heard;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod h3s_once;
 pub mod h3s_own;
 pub mod h3s_said;
 /// Proof only.
@@ -88,6 +91,8 @@ pub mod h3s_rx;
 pub mod h3s_rxall;
 pub mod h3s_rxrun;
 pub mod h3s_send;
+#[cfg(verus_keep_ghost)]
+pub mod h3s_shed;
 pub mod h3s_tx;
 pub mod h3s_why;
 pub mod h3s_whyrun;

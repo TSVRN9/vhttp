@@ -9,7 +9,10 @@ use super::qs_view::*;
 use crate::glue::*;
 #[cfg(verus_keep_ghost)]
 use quic::reassembly::{lemma_contiguous_le, rfc_contiguous, rfc_received};
+#[cfg(verus_keep_ghost)]
+use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 use quic::payload::PacketKind;
+use tls::api_spec::SpecTls;
 use tls::flight::Level;
 
 verus! {
@@ -32,6 +35,48 @@ pub open spec fn all_ate(v: SpecQuicServer) -> bool {
     v.h3s.conn.v_phase_spec() is Open && !v.v_crypto_pending_spec() ==> forall|l: Level| #[trigger] ate(v.log, l)
 }
 
+/// How many bytes TLS's record has of level `l`.
+pub open spec fn rx_len(t: SpecTls, l: Level) -> nat {
+    match l {
+        Level::Initial => t.wire.rx_i.len(),
+        Level::Handshake => t.wire.rx_h.len(),
+        Level::OneRtt => t.wire.rx_1.len(),
+    }
+}
+
+/// The one level where bytes for TLS can wait.
+pub open spec fn feeds_at(v: SpecQuicServer, l: Level) -> bool {
+    if v.h3s.conn.v_live(PacketKind::OneRtt) {
+        l is OneRtt
+    } else if v.level is Initial {
+        l is Initial
+    } else {
+        l is Handshake && !(v.level is OneRtt)
+    }
+}
+
+/// Bytes of level `l` wait for TLS: it is the level read now, what arrived there in order and was not read is held, and it is no more
+/// than a buffer.
+pub open spec fn waits_at(v: SpecQuicServer, l: Level) -> bool {
+    let (c, k) = (v.h3s.conn, level_kind(l));
+    &&& feeds_at(v, l)
+    &&& c.v_crypto_base_spec(k) == rx_len(v.tls, l)
+    &&& rfc_contiguous(rfc_received(got_crypto(v.log, k))) <= c.v_crypto_contiguous_spec(k)
+    &&& rx_len(v.tls, l) < c.v_crypto_contiguous_spec(k) <= rx_len(v.tls, l) + MAX_CRYPTO_BUFFER
+}
+
+/// TLS's record of level `l` is what the log says it read, and what it has not read waits.
+pub open spec fn waits_ok(v: SpecQuicServer, l: Level) -> bool {
+    &&& read_of(v.log, l).len() == rx_len(v.tls, l)
+    &&& ate(v.log, l) || waits_at(v, l)
+}
+
+/// So at every level, while the connection is open: no alert ended its handshake.
+#[verifier::opaque]
+pub open spec fn all_waits(v: SpecQuicServer) -> bool {
+    v.h3s.conn.v_phase_spec() is Open ==> !(v.tls.wire.out is Alert) && forall|l: Level| #[trigger] waits_ok(v, l)
+}
+
 /// With no packet logged there is no byte.
 pub proof fn lemma_ate_born(v: SpecQuicServer, odcid: Seq<u8>)
     requires
@@ -46,6 +91,27 @@ pub proof fn lemma_ate_born(v: SpecQuicServer, odcid: Seq<u8>)
         assert(got_crypto(v.log, level_kind(l)) =~= Seq::empty());
         assert(!m.contains_key(0));
         lemma_contiguous_le(m, 0);
+    }
+}
+
+/// Nor has TLS, at its start, read one.
+pub proof fn lemma_waits_born(v: SpecQuicServer, odcid: Seq<u8>)
+    requires
+        v.log == seq![TlsCall::Born { odcid }],
+        forall|l: Level| #[trigger] rx_len(v.tls, l) == 0,
+        !(v.tls.wire.out is Alert),
+    ensures
+        all_waits(v),
+{
+    reveal(all_waits);
+    assert forall|l: Level| #[trigger] waits_ok(v, l) by {
+        reveal_with_fuel(got_crypto, 2);
+        let m = rfc_received(got_crypto(v.log, level_kind(l)));
+        assert(got_crypto(v.log, level_kind(l)) =~= Seq::empty());
+        assert(!m.contains_key(0));
+        lemma_contiguous_le(m, 0);
+        reveal_with_fuel(read_of, 2);
+        assert(rx_len(v.tls, l) == 0);
     }
 }
 

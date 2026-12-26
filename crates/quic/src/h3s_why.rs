@@ -22,7 +22,7 @@ use crate::recv_stream::SpecStreamEvent;
 #[cfg(verus_keep_ghost)]
 use crate::recv_stream::{data_of, ends_stream, event_views, lemma_data_of_add, recv_event_ok, recv_events_ok};
 #[cfg(verus_keep_ghost)]
-use crate::streams::{codes_kept, ev_pushed, hist_by, hist_fresh, peer_rx, rx_event_id, rx_of, Streams};
+use crate::streams::{codes_kept, ev_pushed, hist_by, hist_core, hist_fresh, peer_rx, rx_event_id, rx_of, Streams};
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_refused::{h3_refused, h3_trace, out_refused, rfc_h3_abort, RfcH3Trace};
 #[cfg(verus_keep_ghost)]
@@ -193,7 +193,7 @@ pub proof fn lemma_why_step(c0: SpecConn, c1: SpecConn, gs: Seq<u64>, rst: Optio
         h3s_why(c1, gs),
 {
     reveal(h3s_why);
-    reveal(hist_by);
+    reveal(hist_core);
     let n = ev_pushed(c0.streams.events, c1.streams.events);
     if let Some(s1) = c1.streams.streams {
         s1.lemma_rx_history();

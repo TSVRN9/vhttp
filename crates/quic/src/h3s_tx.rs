@@ -210,7 +210,7 @@ pub proof fn lemma_tx_kept_of(c0: SpecConn, c1: SpecConn, src: ISet<SpecFrame>, 
         conn_tx_kept(c0, c1),
 {
     reveal(conn_tx_kept);
-    reveal(hist_by);
+    reveal(hist_core);
     reveal(peer_step);
     reveal(peer_step_by);
     let n = ev_pushed(c0.streams.events, c1.streams.events);
@@ -232,7 +232,7 @@ pub proof fn lemma_tx_kept_of(c0: SpecConn, c1: SpecConn, src: ISet<SpecFrame>, 
         },
         (Some(s0), Some(s1)) => {
             let stp = choose|stp: Option<u64>| #[trigger] conn_hist_by(c0, c1, src, None, out, stp);
-            assert(hist_by(s0, s1, src, None, out, stp));
+            assert(hist_core(s0, s1, src, None, out, stp));
             assert(s1.tx_hist() == s0.tx_hist());
             assert forall|x: u64| #[trigger] s0.send_reset(x) implies s1.send_reset(x) by {}
             assert(conn_tx_kept(c0, c1));
@@ -1356,7 +1356,7 @@ proof fn lemma_tx_flush_one(
         assert(pq_has(p0, id));
     }
     reveal(peer_step_by);
-    reveal(hist_by);
+    reveal(hist_core);
     match (c0.streams.streams, c1.streams.streams) {
         (Some(s0), Some(s1)) => {
             assert(s1.fin_sent(x) ==> s0.fin_sent(x) || f == Some(x));

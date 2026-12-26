@@ -503,12 +503,12 @@ pub open spec fn owes_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, d: Duty)
 }
 
 /// The history has one clock: each read is the larger of the time read and the last one, and what a turn receives and
-/// sends has its turn's time.
+/// sends has its turn's time. No read is the last value of `u64`: no deadline could be set past it.
 pub open spec fn clock_ok(h: Seq<Ev>, at: int) -> bool {
     match h[at] {
         Ev::Clock { read, now, .. } => {
             let last = ev_now(h[tick_of(h, at - 1)]);
-            now == if read > last { read } else { last }
+            read < u64::MAX && now == if read > last { read } else { last }
         },
         Ev::Recv { now, .. } | Ev::Sent { now, .. } => h[tick_of(h, at)] is Clock && now == ev_now(h[tick_of(h, at)]),
         Ev::Start { .. } => at == 0,

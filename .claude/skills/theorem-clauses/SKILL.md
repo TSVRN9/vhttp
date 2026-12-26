@@ -170,3 +170,9 @@ false of the code while `no_wait_over` (which priced a round) was true. Compare 
 left-out turns count in it: use one over the whole run (`asides_few`).
 
 **`asleep_ok` at a real sleep is not enough for a bound under load.** A loaded server never sleeps. State it at every clock read, with what the queue and a due timer have in hand left out by kind (`moves::lives_asleep`, `keeps`).
+
+## From cl-soon
+- **"It is used soon" needs a number that no call raises and each serving call lowers** (`streams::turns_left`, `h3s_ahead`). State it as a clause of the step relation (`turn_by`), carry it over the run, and the count of calls is that number at the start.
+  Name what the number is of (this byte, this request): a sum over all streams goes up with whatever else comes in.
+- **A premise about a state at every moment is often false for a few moments** (`replies_due`: no output waits). Before you ask for it, run the client that makes it false. Then ask how long, not whether, and leave the count room for it.
+- **An attack that fails must fail for the reason you write down.** Vary what the attacker holds back (its first burst, its pace, its acknowledgements), and check that the test's server does all that the shell does between datagrams.

@@ -1628,6 +1628,153 @@ impl Connection {
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
     //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
     //# more than one destination address.
+    /// `rewrite_stale`'s step on its path `i` (split for the rlimit).
+    #[verifier::spinoff_prover]
+    fn rewrite_nth(&mut self, i: usize, a: PathId, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= 1 + c_rw_path(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            i < old(self).paths.ids().len(),
+            a == old(self).paths.active_spec(),
+            old(self).not_stale(a),
+            forall|k: int| 0 <= k < i ==> old(self).not_stale(#[trigger] old(self).paths.ids()[k]),
+        ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
+            old(bud).n() - final(bud).n() <= 1 + c_rw_path(),
+            final(self).lc == old(self).lc,
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.ids() == old(self).paths.ids(),
+            final(self).paths.active_spec() == a,
+            final(self).not_stale(a),
+            forall|k: int| 0 <= k < i + 1 ==> final(self).not_stale(#[trigger] old(self).paths.ids()[k]),
+            old(self).phase_spec() is Closed && old(self).stranded() ==> final(self).stranded(),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
+            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
+        tick(Tracked(bud), 1);
+        assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
+        let q = self.path_at(i);
+        let ghost s1 = *self;
+        self.rewrite_path(q, a, Tracked(bud));
+        proof {
+            Connection::lemma_fresh_step(s1, *self, s1.paths.ids(), i as int, q, a);
+        }
+    }
+
+    /// `rewrite_stale`'s walk over the paths, the active one's connection ID being good (split for the rlimit).
+    #[verifier::spinoff_prover]
+    fn rewrite_all(&mut self, a: PathId, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= c_path_walk() * (1 + c_rw_path()),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            a == old(self).paths.active_spec(),
+            old(self).not_stale(a),
+        ensures
+            final(bud).asked() <= old(bud).asked() + 40 * old(self).paths.ids().len(),
+            old(self).paths.ids().len() <= 4,
+            old(bud).n() - final(bud).n() <= c_path_walk() * (1 + c_rw_path()),
+            final(self).lc == old(self).lc,
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.ids() == old(self).paths.ids(),
+            forall|k: int| 0 <= k < old(self).paths.ids().len() ==> final(self).not_stale(#[trigger] old(self).paths.ids()[k]),
+            old(self).phase_spec() is Closed && old(self).stranded() ==> final(self).stranded(),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
+            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
+        proof {
+            assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
+            self.paths.lemma_wf();
+        }
+        let ghost b1 = bud.n();
+        let n = self.paths.len();
+        let ghost ids = self.paths.ids();
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                bud.asked() <= old(bud).asked() + 40 * i,
+                self.lc == old(self).lc,
+                Connection::n9_kept(*old(self), *self),
+                Connection::rs_kept(*old(self), *self),
+                self.amp_grew(*old(self)),
+                n == ids.len(),
+                i <= n,
+                ids == old(self).paths.ids(),
+                self.paths.ids() == ids,
+                self.wf_rest(),
+                self.dcids_weak(),
+                self.frames_kept(*old(self)),
+                old(self).phase_spec() is Closed && old(self).stranded() ==> self.stranded(),
+                self.streams == old(self).streams,
+                self.events == old(self).events,
+                a == self.paths.active_spec(),
+                self.not_stale(a),
+                forall|k: int| 0 <= k < i ==> self.not_stale(#[trigger] ids[k]),
+                Connection::rx_quiet(*old(self), *self),
+                Connection::crx_kept(*old(self), *self),
+                n <= c_path_walk(),
+                b1 >= c_path_walk() * (1 + c_rw_path()),
+                b1 - bud.n() <= i * (1 + c_rw_path()),
+            decreases n - i,
+        {
+            proof { lemma_walk_step(i as nat, c_path_walk(), 1 + c_rw_path()); }
+            let ghost s1 = *self;
+            self.rewrite_nth(i, a, Tracked(bud));
+            proof {
+                Connection::lemma_rx_quiet_trans(*old(self), s1, *self);
+            }
+            i += 1;
+        }
+        proof { lemma_walk_end(i as nat, c_path_walk(), 1 + c_rw_path()); }
+    }
+
+    /// `rewrite_stale`'s last step: the spin bit drawn afresh, or kept (split for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_spun(o: Connection, c0: Connection, c: Connection, rand: Seq<u8>)
+        requires
+            c0.wf_rest(),
+            c0.dcids_weak(),
+            forall|k: int| 0 <= k < c0.paths.ids().len() ==> c0.not_stale(#[trigger] c0.paths.ids()[k]),
+            c == (Connection { spin: c.spin, ..c0 }),
+            c.spin == c0.spin || c.spin == rand_spin(rand),
+            Connection::n9_kept(o, c0),
+            c0.amp_grew(o),
+            c0.frames_kept(o),
+            Connection::rs_kept(o, c0),
+            Connection::streams_cut(o, c0),
+            Connection::rx_quiet(o, c0),
+            Connection::crx_kept(o, c0),
+        ensures
+            c.spin == o.spin || c.spin == rand_spin(rand),
+            Connection::n9_kept(Connection { spin: c.spin, ..o }, c),
+            Connection::n9_from(o, c, rand),
+            c.amp_grew(o),
+            c.wf(),
+            c.frames_kept(o),
+            Connection::rs_kept(o, c),
+            Connection::streams_cut(o, c),
+            Connection::rx_quiet(o, c),
+            Connection::crx_kept(o, c),
+            c.stranded() == c0.stranded(),
+    {
+        c0.lemma_all_fresh(c0.paths.ids());
+    }
+
     /// After `on_new_cid`: every path holding a retired CID (§5.1.2 "MUST stop using") gets another,
     /// the active path first. Runs after every `Ok`: a used non-current CID can be retired while
     /// `current()` stays put.
@@ -1668,56 +1815,18 @@ impl Connection {
         if moved {
             a = self.rewrite_active(a, Tracked(bud));
         }
-        let ghost b1 = bud.n();
-        let n = self.paths.len();
-        let ghost ids = self.paths.ids();
-        let mut i: usize = 0;
-        while i < n
-            invariant
-                bud.asked() <= old(bud).asked() + 4 * m_cid() + 40 * i,
-                self.phase_spec() is Closing ==> self.lc == old(self).lc,
-                self.close_spec() == old(self).close_spec() && self.closes() == old(self).closes(),
-                self.lc == old(self).lc || self.phase_spec() is Closed && self.stranded(),
-                !moved ==> self.lc == old(self).lc,
-                Connection::n9_kept(*old(self), *self),
-                Connection::rs_kept(*old(self), *self),
-                self.amp_grew(*old(self)),
-                n == ids.len(),
-                i <= n,
-                self.paths.ids() == ids,
-                self.wf_rest(),
-                self.dcids_weak(),
-                self.frames_kept(*old(self)),
-                Connection::streams_cut(*old(self), *self),
-                a == self.paths.active_spec(),
-                self.not_stale(a),
-                forall|k: int| 0 <= k < i ==> self.not_stale(#[trigger] ids[k]),
-                Connection::rx_quiet(*old(self), *self),
-                Connection::crx_kept(*old(self), *self),
-                n <= c_path_walk(),
-                b1 >= c_path_walk() * (1 + c_rw_path()),
-                b1 - bud.n() <= i * (1 + c_rw_path()),
-            decreases n - i,
-        {
-            proof { lemma_walk_step(i as nat, c_path_walk(), 1 + c_rw_path()); }
-            tick(Tracked(bud), 1);
-            assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
-            let q = self.path_at(i);
-            let ghost s1 = *self;
-            self.rewrite_path(q, a, Tracked(bud));
-            proof {
-                Connection::lemma_rx_quiet_trans(*old(self), s1, *self);
-                Connection::lemma_fresh_step(s1, *self, ids, i as int, q, a);
-            }
-            i += 1;
+        let ghost s1 = *self;
+        self.rewrite_all(a, Tracked(bud));
+        proof {
+            Connection::lemma_rx_quiet_trans(*old(self), s1, *self);
         }
-        proof { lemma_walk_end(i as nat, c_path_walk(), 1 + c_rw_path()); }
+        let ghost c0 = *self;
         // E4: a new CID on the active path redraws the spin bit.
         if moved {
             self.spin = rand[128] & 1 == 1;
         }
         proof {
-            self.lemma_all_fresh(ids);
+            Connection::lemma_spun(*old(self), c0, *self, rand@);
         }
     }
 

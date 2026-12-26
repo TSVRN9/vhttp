@@ -27,7 +27,7 @@ use crate::api_spec::ld_sent;
 use crate::api_spec::path_heard::tr;
 use crate::conn::RecSt;
 use crate::api::recovery::{rec_has_backlog, rec_init, rec_measure, sat_v1};
-use crate::conn::{conn_hist_step, conn_ld_pumped, conn_limits_kept, conn_peer_step, conn_peer_step_by, conn_release_step, conn_rec_step, packets_frames, streams_fresh, v_rec_backlog, v_rec_measure, write_fin, write_of, conn_peer_inv};
+use crate::conn::{conn_hist_step, conn_turn, conn_turn_served, conn_ld_pumped, conn_limits_kept, conn_peer_step, conn_peer_step_by, conn_release_step, conn_rec_step, packets_frames, streams_fresh, v_rec_backlog, v_rec_measure, write_fin, write_of, conn_peer_inv};
 use crate::datagram::SpecPlain;
 use crate::frame::{spec_frame_type, SpecFrame};
 use crate::payload::frames_received;
@@ -1074,7 +1074,7 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
     &&& p.ev1.len() <= EV_CAP && p.evb.len() <= EV_CAP
     &&& p.s3.wf() && !p.s3.failed_spec()
     &&& peer_step(p.se, p.s3, ev_pushed(Seq::empty(), p.evb))
-    &&& hist_quiet(p.se, p.s3)
+    &&& hist_served(p.se, p.s3) && turn_served(p.se, p.s3)
     &&& crate::streams::told_same(p.se, p.s3)
     &&& ev_appended(Seq::empty(), p.evb)
     // QS-G (G9): the delivery's events weigh at most the pump's budget plus one.
@@ -1645,7 +1645,7 @@ proof fn lemma_sat_ev_data(tp: TransportParams, p: SatOpenParts)
     crate::streams::lemma_events_load_eq(event_views(p.evb));
     assert(crate::crypto_count::frame_load(sat_frame()) == 2);
     assert(crate::streams::EV_DATA_CAP == 0x10_0000);
-    assert(crate::conn::B_PUMP == 4096);
+    assert(crate::conn::B_PUMP == 8192);
 }
 
 /// Each view of the trace has the history of its recovery (`sat_ld0` to `sat_ld3`).
@@ -1900,18 +1900,40 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
 
 /// From the stop to the closes.
 #[verifier::spinoff_prover]
+proof fn lemma_sat_open_zu_a(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_half_a(w.zu, w.tp),
+{
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    reveal(sat_half_a);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_zu_b(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_half_b(w.zu),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_tied(w, p);
+    lemma_sat_open_limits(w, p);
+    reveal(sat_half_b);
+}
+
 proof fn lemma_sat_open_inv_zu(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_inv(w.zu),
 {
-    lemma_sat_open_ld(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
-    lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
-    lemma_sat_open_tied(w, p);
-    lemma_sat_open_inv1(w.zu, w.tp);
+    lemma_sat_open_zu_a(w, p);
+    lemma_sat_open_zu_b(w, p);
+    lemma_sat_halves(w.zu, w.tp);
 }
 
 #[verifier::spinoff_prover]
@@ -2021,41 +2043,41 @@ proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv_done(w, p);
 }
 
-/// The streams of the view after the send, and their events (for the rlimit of its user).
 #[verifier::spinoff_prover]
-proof fn lemma_sat_zy_streams(w: SatOpen, p: SatOpenParts)
+proof fn lemma_sat_open_zy_a(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
-        w.zy.streams.streams matches Some(s) ==> {
-            &&& s.wf()
-            &&& s.peer_limit(true) == w.tp.initial_max_streams_bidi && s.peer_limit(false) == w.tp.initial_max_streams_uni
-            &&& (w.zy.hs.peer_tp matches Some(q) && grants_from(s.grants_spec(), q@)) && s.grants_spec().fs.len() == 0
-            &&& ev_match(s, event_views(w.zy.streams.events))
-        },
-        crate::streams::ev_bytes(w.zy.streams.events) <= crate::streams::EV_DATA_CAP as nat,
+        sat_half_a(w.zy, w.tp),
 {
     lemma_sat_open_limits(w, p);
     lemma_sat_ev_data(w.tp, p);
+    reveal(sat_half_a);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_zy_b(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_half_b(w.zy),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_tied(w, p);
+    reveal(sat_half_b);
 }
 
 /// After the send.
-#[verifier::spinoff_prover]
 proof fn lemma_sat_open_inv_sent(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_inv(w.zy),
 {
-    assert(crate::conn::conn_ld_ok(w.zy)) by {
-        lemma_sat_open_ld(w, p);
-        crate::api_spec::ld_run::lemma_sat_ld();
-    }
-    lemma_sat_zy_streams(w, p);
-    assert(crate::rfc_conn::conn_tied(w.zy)) by {
-        lemma_sat_open_tied(w, p);
-    }
-    lemma_sat_open_inv1(w.zy, w.tp);
+    lemma_sat_open_zy_a(w, p);
+    lemma_sat_open_zy_b(w, p);
+    lemma_sat_halves(w.zy, w.tp);
 }
 
 /// `lemma_sat_open_tied` of the view after the handshake alone (for the rlimit of its user).
@@ -2117,18 +2139,40 @@ proof fn lemma_sat_open_inv_zs(w: SatOpen, p: SatOpenParts)
 }
 
 #[verifier::spinoff_prover]
+proof fn lemma_sat_open_zr_a(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_half_a(w.zr, w.tp),
+{
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    reveal(sat_half_a);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_zr_b(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_half_b(w.zr),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_tied(w, p);
+    lemma_sat_open_limits(w, p);
+    reveal(sat_half_b);
+}
+
 proof fn lemma_sat_open_inv_zr(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_inv(w.zr),
 {
-    lemma_sat_open_ld(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
-    lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
-    lemma_sat_open_tied(w, p);
-    lemma_sat_open_inv1(w.zr, w.tp);
+    lemma_sat_open_zr_a(w, p);
+    lemma_sat_open_zr_b(w, p);
+    lemma_sat_halves(w.zr, w.tp);
 }
 
 /// The events polled and the backlog step.
@@ -2198,12 +2242,14 @@ proof fn lemma_sat_refl(z: SpecConn, s: Streams)
         s.wf(),
     ensures
         conn_peer_step(z, z),
-        forall|src: ISet<SpecFrame>, stp: Option<u64>| #[trigger] hist_by(s, s, src, None, ISet::empty(), stp),
+        forall|src: ISet<SpecFrame>, stp: Option<u64>| #[trigger] hist_core(s, s, src, None, ISet::empty(), stp),
         conn_limits_kept(z, z),
+        conn_turn(z, z),
 {
-    assert forall|src: ISet<SpecFrame>, stp: Option<u64>| #[trigger] hist_by(s, s, src, None, ISet::empty(), stp) by {
+    lemma_turn_refl(s);
+    assert forall|src: ISet<SpecFrame>, stp: Option<u64>| #[trigger] hist_core(s, s, src, None, ISet::empty(), stp) by {
         lemma_hist_refl(s, src);
-        reveal(hist_by);
+        reveal(hist_core);
         assert forall|x: u64| stop_moved(s.rx_spec(x).stop, (#[trigger] s.rx_spec(x)).stop, stp == Some(x)) by {}
     }
     let e = z.streams.events;
@@ -2761,27 +2807,25 @@ proof fn lemma_sat_send_ping(o: SpecConn, n: SpecConn)
     }
 }
 
+/// `sat_ping` gives no connection ID, and has room for no frame polled.
 #[verifier::spinoff_prover]
-proof fn lemma_sat_ping_ids()
+proof fn lemma_sat_ping_plain(polled: Seq<SpecFrame>)
+    requires
+        polled.len() == 0,
     ensures
         crate::conn::ids_of(crate::conn::sent_frames(sat_ping().packets)) == Seq::<(u64, Seq<u8>)>::empty(),
+        crate::conn::polled_placed(polled, sat_ping()),
 {
-    reveal_with_fuel(crate::conn::sent_frames, 2);
-    assert(sat_ping().packets.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
-    crate::conn::lemma_ids_none(crate::conn::sent_frames(sat_ping().packets));
-    assert(crate::conn::ids_of(crate::conn::sent_frames(sat_ping().packets)) =~= Seq::<(u64, Seq<u8>)>::empty());
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_sat_ping_placed(p: Seq<SpecFrame>)
-    requires
-        p.len() == 0,
-    ensures
-        crate::conn::polled_placed(p, sat_ping()),
-{
-    assert(crate::conn::polled_streams(p) =~= Seq::<SpecFrame>::empty());
-    let f = sat_ping().packets[0].frames;
-    assert(f.skip(f.len() as int) =~= Seq::<SpecFrame>::empty());
+    assert(crate::conn::ids_of(crate::conn::sent_frames(sat_ping().packets)) =~= Seq::<(u64, Seq<u8>)>::empty()) by {
+        reveal_with_fuel(crate::conn::sent_frames, 2);
+        assert(sat_ping().packets.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
+        crate::conn::lemma_ids_none(crate::conn::sent_frames(sat_ping().packets));
+    }
+    assert(crate::conn::polled_placed(polled, sat_ping())) by {
+        assert(crate::conn::polled_streams(polled) =~= Seq::<SpecFrame>::empty());
+        let f = sat_ping().packets[0].frames;
+        assert(f.skip(f.len() as int) =~= Seq::<SpecFrame>::empty());
+    }
 }
 
 /// `conn_step_poll_transmit` from its parts, over the two views alone (split for the rlimit).
@@ -2801,6 +2845,7 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
         v_drained_kept(n, o),
         conn_peer_step(o, n),
         conn_hist_step(o, n, ISet::empty(), None),
+        conn_turn(o, n),
         frame_poll_transmit(o, n),
         v_transmit_ok(o, n, sat_ping()),
         n.v_timers_later(0),
@@ -2831,9 +2876,8 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
     super::unfold::lemma_unfold_v_peer_ids(n);
     crate::conn::lemma_ids_idle(o.rs, o.cids.peer_cids, o.cids.local_cids, Some(sat_ping()));
     crate::conn::lemma_credits_view_same(n);
-    lemma_sat_ping_ids();
+    lemma_sat_ping_plain(n.v_polled());
     assert(o.cids.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= o.cids.local_cids.sent_spec());
-    lemma_sat_ping_placed(n.v_polled());
     crate::streams::lemma_frame_set_empty();
     super::unfold::lemma_unfold_v_polled(n);
     assert(n.v_polled() =~= Seq::<SpecFrame>::empty());
@@ -2864,7 +2908,34 @@ proof fn lemma_sat_open_sent(w: SatOpen, p: SatOpenParts)
     assert(!crate::api_spec::path_heard::path_frame(sat_ping().packets[0].frames[0]));
 }
 
+/// `lemma_sat_open_first`'s logs and judges (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_first_logs(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        crate::conn::gate_reads(w.zq, w.zd, 0),
+        crate::conn::conn_frames_judged(w.zq, w.zd, 0, 400, Seq::empty(), None),
+        crate::rfc_conn::conn_frames_lawful(w.zq, w.zd, None),
+        crate::rfc_conn::conn_closed_why(w.zq, w.zd, 0, 400, 0, Seq::empty(), None),
+        crate::api_spec::path_by::paths_by(w.zq.paths.paths, w.zd.paths.paths, 0, ISet::empty()),
+        crate::rfc_conn::conn_rx_logged(w.zq, w.zd, 0, 400, 0, Seq::empty(), None),
+        crate::rfc_conn::conn_took_logged(w.zq, w.zd, 0, 400, 0, Seq::empty(), None, Seq::new(0, |i: int| false)),
+        crate::rfc_conn::conn_ends_last(w.zq, w.zd),
+{
+    let (o, n) = (w.zq, w.zd);
+    assert(o.paths.paths.ids()[0] == 0u64);
+    reveal(recv_counted);
+    crate::conn::lemma_gate_kept(o, n, 0, 400);
+    crate::conn::lemma_judged_empty(o, n, 0, 400, None);
+    crate::rfc_conn::lemma_lawful_none(o, n);
+    crate::api_spec::path_by::lemma_by_one(o.paths.paths, n.paths.paths, 0, AmpEv::Recv(400), 0, ISet::empty());
+    crate::rfc_conn::lemma_logged_none(o, n, 0, 400, 0, Seq::empty(), None);
+    crate::rfc_conn::lemma_ends_last(o, n, 0, 400, 0, Seq::empty(), None);
+}
+
 /// The 400-byte datagram: its bytes counted on path 0 and nothing else.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_first(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -2897,12 +2968,7 @@ proof fn lemma_sat_open_first(w: SatOpen, p: SatOpenParts)
     lemma_sat_rx_quiet(o, n, 0, Seq::empty(), n.v_now_spec(), o.v_peer_ack_tp_spec(), 400, sat_rand());
     assert(n.v_amp_trace(0).take(1) =~= n.v_amp_trace(0));
     reveal(recv_counted);
-    crate::conn::lemma_gate_kept(o, n, 0, 400);
-    crate::conn::lemma_judged_empty(o, n, 0, 400, None);
-    crate::rfc_conn::lemma_lawful_none(o, n);
-    crate::api_spec::path_by::lemma_by_one(o.paths.paths, n.paths.paths, 0, AmpEv::Recv(400), 0, ISet::empty());
-    crate::rfc_conn::lemma_logged_none(o, n, 0, 400, 0, Seq::empty(), None);
-    crate::rfc_conn::lemma_ends_last(o, n, 0, 400, 0, Seq::empty(), None);
+    lemma_sat_first_logs(w, p);
     let e = o.streams.events;
     assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
     assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
@@ -2955,6 +3021,7 @@ proof fn lemma_sat_open_rest(w: SatOpen, p: SatOpenParts)
         v_drained_kept(w.zy, w.zd),
         conn_peer_step(w.zd, w.zy),
         conn_hist_step(w.zd, w.zy, ISet::empty(), None),
+        conn_turn(w.zd, w.zy),
         frame_poll_transmit(w.zd, w.zy),
 {
     lemma_sat_crypto(w.zd);
@@ -3221,6 +3288,7 @@ proof fn lemma_sat_dgram_streams(w: SatOpen, p: SatOpenParts)
         w.zo.streams.events == Seq::<StreamEvent>::empty(),
         conn_peer_step(w.zo, w.zs),
         conn_hist_step(w.zo, w.zs, packets_frames(seq![w.pkt]), None),
+        conn_turn(w.zo, w.zs),
         conn_limits_kept(w.zo, w.zs),
 {
     let (zo, zs) = (w.zo, w.zs);
@@ -3557,6 +3625,7 @@ proof fn lemma_sat_write_streams(w: SatOpen, p: SatOpenParts)
     ensures
         conn_peer_step_by(w.zb, w.zw, write_fin(0, 0, false, Ok(0)), None),
         conn_hist_step(w.zb, w.zw, ISet::empty(), write_of(0, Seq::empty(), Ok(0))),
+        conn_turn(w.zb, w.zw),
         conn_judges_kept(w.zb, w.zw),
 {
     lemma_sat_open_limits(w, p);
@@ -3586,6 +3655,7 @@ proof fn lemma_sat_reset_streams(w: SatOpen, p: SatOpenParts)
     ensures
         conn_peer_step_by(w.zw, w.zt, None, Some(0)),
         conn_hist_step(w.zw, w.zt, ISet::empty(), None),
+        conn_turn(w.zw, w.zt),
         conn_judges_kept(w.zw, w.zt),
 {
     lemma_sat_open_limits(w, p);
@@ -3630,6 +3700,7 @@ proof fn lemma_sat_open_stop_s(w: SatOpen, p: SatOpenParts)
     ensures
         crate::conn::conn_peer_step(w.zt, w.zu),
         crate::conn::conn_hist_by(w.zt, w.zu, ISet::empty(), None, ISet::empty(), Some(0u64)),
+        conn_turn(w.zt, w.zu),
         crate::conn::conn_judges_kept(w.zt, w.zu),
         crate::conn::conn_stop_recorded(w.zt, w.zu, 0, 0),
         crate::conn::conn_stop_queued(w.zt, w.zu, 0, 0),

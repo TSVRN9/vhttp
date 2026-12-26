@@ -77,7 +77,7 @@ pub open spec fn lives_rest(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 
 /// The acts and the responses a life had at view `k` are still there at view `n`.
 #[verifier::spinoff_prover]
-proof fn lemma_life_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, n: int, j: int)
+pub proof fn lemma_life_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, n: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= n <= units.len(),

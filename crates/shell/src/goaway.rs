@@ -242,6 +242,13 @@ proof fn lemma_told_run(run: Seq<SpecServer>, c: ConnId, i: int, j: int)
         let (a, b) = (run[j - 1].slots[c].q, run[j - 1 + 1].slots[c].q);
         assert(conn_moved(cert_names(run[j - 1].cfg), a, b));
         lemma_told(a, b);
+        quic::h3s_once::lemma_once_same(a.h3s, a.h3s);
+        assert(h3s_told_kept(a.h3s, b.h3s));
+        if run[i].slots[c].q.h3s.started {
+            quictls::told::lemma_told_trans(run[i].slots[c].q.h3s, a.h3s, b.h3s);
+        }
+    } else {
+        quic::h3s_once::lemma_once_same(run[i].slots[c].q.h3s, run[i].slots[c].q.h3s);
     }
 }
 

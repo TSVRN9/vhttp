@@ -99,13 +99,21 @@ fn first_frames() -> Vec<Frame> {
 }
 
 fn conn() -> Connection {
-    let mut c = Connection::accept_b(&ini(2, first_frames()), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+    conn_of(ltp())
+}
+
+fn conn_of(l: TransportParams) -> Connection {
+    let mut c = Connection::accept_b(&ini(2, first_frames()), 1200, 0, 0, &rnd(1), &l, Tracked::assume_new()).unwrap();
     c.on_datagram_b(0, 1200, vec![ini(2, first_frames())], None, 0, &rnd(1), Tracked::assume_new());
     c
 }
 
 fn established_with(p: TransportParams) -> Connection {
-    let mut c = conn();
+    established_of(ltp(), p)
+}
+
+fn established_of(l: TransportParams, p: TransportParams) -> Connection {
+    let mut c = conn_of(l);
     c.on_datagram_b(0, 1200, vec![hs(0, vec![Frame::Ping])], None, 10, &rnd(9), Tracked::assume_new());
     c.on_peer_params(&p, 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
@@ -200,7 +208,11 @@ fn resp(body: &[u8]) -> Response {
 }
 
 fn est_with(p: TransportParams) -> H3Server {
-    let mut s = H3Server::new(established_with(p));
+    est_of(ltp(), p)
+}
+
+fn est_of(l: TransportParams, p: TransportParams) -> H3Server {
+    let mut s = H3Server::new(established_of(l, p));
     let mut app = Vec::new();
     s.pump(&mut app);
     assert!(app.is_empty());
@@ -288,8 +300,8 @@ fn busy_keeps_later_requests_in_order() {
     let reqs = vec![stream(8, 0, &get(), true), stream(4, 0, &get(), true), stream(0, 0, &get(), true)];
     dgram(&mut s, 0, reqs, 40, &mut app);
     assert!(matches!(s.next_request(), Some((0, _))));
-    // One flush hands over at most `B_PUMP` (4096) bytes, so most of this waits.
-    let r = Response { status: 200, headers: vec![], body: vec![0x5a; 8000] };
+    // One flush hands over at most `B_PUMP` bytes, so about half of this waits.
+    let r = Response { status: 200, headers: vec![], body: vec![0x5a; 2 * B_PUMP as usize] };
     assert_eq!(s.send_response(0, &r, &mut app), Ok(()));
     assert!(!s.can_send());
     let held = s.pending_bytes();
@@ -316,6 +328,10 @@ fn busy_keeps_later_requests_in_order() {
         all.extend(v);
         if !pns.is_empty() {
             dgram(&mut s, 1 + round, vec![Frame::Ack(ack_of(&pns))], now, &mut app);
+        }
+        // Acknowledged records leave the window in the connection's own steps.
+        while quic::api::conn::ConnApi::has_backlog(s.conn(), Tracked::assume_new()) {
+            own_step(&mut s, now, &mut app);
         }
     }
     assert_eq!(answered, [4, 8]);
@@ -883,5 +899,189 @@ fn third_path_gets_its_1200_byte_probe() {
         let (x, n) = chal[q].unwrap();
         assert!(x != sent[q].unwrap().0, "path {q} was not probed again");
         assert_eq!(n, 1200);
+    }
+}
+
+/// What `backlog_step` and the pump after it do for the shell's own step of a connection.
+fn own_step(s: &mut H3Server, now: u64, app: &mut Vec<AppEvent>) {
+    H3ServerApi::backlog_step(&mut s.0, now, Tracked::assume_new());
+    s.pump(app);
+}
+
+fn wide_ltp() -> TransportParams {
+    let mut l = ltp();
+    l.initial_max_streams_bidi = 100;
+    l.initial_max_data = 1 << 20;
+    l.initial_max_stream_data_bidi_remote = 1 << 16;
+    l
+}
+
+/// The DATA frame's header for `n` bytes.
+fn data_head(n: u64) -> Vec<u8> {
+    let mut v = vec![0u8, 0x80, 0, 0, 0];
+    v[1..5].copy_from_slice(&(0x8000_0000u32 | n as u32).to_be_bytes());
+    v
+}
+
+/// Sends the next `n` bytes of stream `4 * i`, the first of them last, so that all are there at once.
+fn fill(s: &mut H3Server, pn: &mut u64, off: &mut [u64], i: usize, n: u64, app: &mut Vec<AppEvent>) {
+    let (id, from, end) = (4 * i as u64, off[i], off[i] + n);
+    let mut at = from + 1;
+    while at < end {
+        let k = (end - at).min(1000);
+        dgram(s, *pn, vec![stream(id, at, &vec![7; k as usize], false)], 42, app);
+        *pn += 1;
+        at += k;
+    }
+    dgram(s, *pn, vec![stream(id, from, &[7], false)], 42, app);
+    *pn += 1;
+    off[i] = end;
+}
+
+/// A stream's whole window is read within the bound of `master::moves` (E6), though every other stream has bytes to read whenever its turn
+/// comes (docs/rca/2026-12-26-crowded-stream.md). With steps of 4,096 bytes it took 1,600, and the bound is 1,283.
+#[test]
+fn crowded_stream_is_read() {
+    let mut s = est_of(wide_ltp(), big_ptp());
+    let mut app = Vec::new();
+    let post = headers(&[fl(b":method", b"POST"), fl(b":scheme", b"https"), fl(b":authority", b"example.com"), fl(b":path", b"/")]);
+    let (mut pn, mut off) = (0, vec![0u64; 100]);
+    for i in 0..100 {
+        let mut d = post.clone();
+        d.extend(data_head(1 << 29));
+        off[i] = d.len() as u64;
+        dgram(&mut s, pn, vec![stream(4 * i as u64, 0, &d, false)], 40, &mut app);
+        pn += 1;
+    }
+    let off0 = off[0];
+    for _ in 0..200 {
+        own_step(&mut s, 40, &mut app);
+    }
+    for i in 1..100 {
+        fill(&mut s, &mut pn, &mut off, i, 9000, &mut app);
+    }
+    let n = (1 << 16) - off[0];
+    fill(&mut s, &mut pn, &mut off, 0, n, &mut app);
+    let mut read = vec![0u64; 100];
+    let (base, mut most, mut window) = (off0, 1u64 << 20, vec![1u64 << 16; 100]);
+    let mut steps = 0u64;
+    loop {
+        // What each stream was read of; the one just read is filled again.
+        for e in app.drain(..) {
+            if let AppEvent::H3(Output::RequestBody { stream_id, data }) = e {
+                read[stream_id as usize / 4] += data.len() as u64;
+            }
+        }
+        if read[0] == n {
+            break;
+        }
+        let v = poll_all(&mut s, 43 + steps);
+        for f in polled_frames(&v) {
+            match f {
+                Frame::MaxData(m) => most = *m,
+                Frame::MaxStreamData { stream_id, max } => window[*stream_id as usize / 4] = *max,
+                _ => {},
+            }
+        }
+        let acks = one_rtt_pns(&v);
+        if !acks.is_empty() {
+            dgram(&mut s, pn, vec![Frame::Ack(ack_of(&acks))], 43 + steps, &mut app);
+            pn += 1;
+        }
+        for i in 1..100 {
+            let sent: u64 = off.iter().sum();
+            if off[i] - base - read[i] < 1000 && off[i] + 5000 <= window[i] && sent + 5000 <= most {
+                fill(&mut s, &mut pn, &mut off, i, 5000, &mut app);
+            }
+        }
+        own_step(&mut s, 43 + steps, &mut app);
+        steps += 1;
+        assert_eq!(s.conn().phase(), Phase::Open);
+        assert!(steps < 5000);
+    }
+    assert!(steps + 2 <= 5 * (1 + (1 << 20) / 4096), "{steps} steps");
+}
+
+/// The answer to a request waits behind writes to streams the client stopped (h3 answers a CONNECT itself), but for a few steps only,
+/// however many streams the client opens: `moves::few_late` of the shell.
+#[test]
+fn stopped_streams_do_not_starve() {
+    for every in [1u64, 2, 4, 10] {
+        for most in [16, 20, 34, 100] {
+            let mut s = est_of(wide_ltp(), big_ptp());
+            let mut app = Vec::new();
+            let (mut next, mut limit, mut acks, mut steps) = (4, 100, Vec::new(), 0);
+            for turn in 0.. {
+                let mut f = Vec::new();
+                if turn == 0 {
+                    f.push(stream(0, 0, &get(), true));
+                }
+                if !acks.is_empty() {
+                    f.push(Frame::Ack(ack_of(&acks)));
+                }
+                for _ in 0..(if turn == 0 { 100 } else { most }) {
+                    if next < 4 * limit {
+                        f.push(Frame::StopSending { stream_id: next, error_code: 0x10c });
+                        f.push(stream(next, 0, &connect(), true));
+                        next += 4;
+                    }
+                }
+                dgram(&mut s, turn, f, 50 + turn, &mut app);
+                if turn % every == 0 {
+                    own_step(&mut s, 50 + turn, &mut app);
+                    steps += 1;
+                }
+                if s.next_request().is_some() {
+                    break;
+                }
+                assert!(steps <= 100, "{steps} steps");
+                let v = poll_all(&mut s, 50 + turn);
+                for g in polled_frames(&v) {
+                    if let Frame::MaxStreams { bidi: true, max } = g {
+                        limit = *max;
+                    }
+                }
+                acks = one_rtt_pns(&v);
+            }
+            assert!(steps <= 8, "every {every}, {most} streams: {steps} steps");
+        }
+    }
+}
+
+/// A client that stops streams for ever, as fast as its credit comes back, does not keep other output queued: a step frees the streams of one
+/// sent packet, sixteen at most, and each pump clears sixteen entries.
+#[test]
+fn stopped_streams_leave_the_queue() {
+    for per in [0u64, 1, 2, 4] {
+        let mut s = est_of(wide_ltp(), big_ptp());
+        let mut app = Vec::new();
+        let (mut next, mut limit, mut acks) = (0u64, 100u64, Vec::new());
+        let (mut run, mut longest) = (0, 0);
+        for turn in 0..600u64 {
+            let mut f = if acks.is_empty() { vec![Frame::Ping] } else { vec![Frame::Ack(ack_of(&acks))] };
+            while next < 4 * limit && f.len() < 60 {
+                f.push(Frame::StopSending { stream_id: next, error_code: 0x10c });
+                f.push(stream(next, 0, &connect(), true));
+                next += 4;
+            }
+            dgram(&mut s, turn, f, 50 + turn, &mut app);
+            run = if s.can_send() { 0 } else { run + 1 };
+            longest = longest.max(run);
+            for _ in 0..per {
+                own_step(&mut s, 50 + turn, &mut app);
+                run = if s.can_send() { 0 } else { run + 1 };
+                longest = longest.max(run);
+            }
+            let v = poll_all(&mut s, 50 + turn);
+            for g in polled_frames(&v) {
+                if let Frame::MaxStreams { bidi: true, max } = g {
+                    limit = *max;
+                }
+            }
+            acks = one_rtt_pns(&v);
+        }
+        assert_eq!(s.conn().phase(), Phase::Open);
+        assert!(per == 0 || limit > 5000, "credit came back: {limit}");
+        assert!(longest <= 8, "{per} steps a datagram: {longest} pumps");
     }
 }

@@ -176,6 +176,8 @@ impl Streams {
 
     /// `deliver_some`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
     pub open spec fn deliver_some_ensures(old: Streams, new: Streams, budget: u64, old_ev: Seq<StreamEvent>, new_ev: Seq<StreamEvent>, r: Ghost<nat>) -> bool {
+        // E6 (turns.rs): what waits to be handed over is a delivery nearer.
+        &&& turn_served(old, new)
         &&& new.wf()
         &&& !new.failed_spec()
         &&& new.conn_recv_spec().window_spec() == old.conn_recv_spec().window_spec()
@@ -203,6 +205,7 @@ impl Streams {
             old(self).wf(),
             !old(self).failed_spec(),
             crate::avl::c_pop() * 127 + 2 <= budget,
+            budget >= crate::conn::B_PUMP,
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
@@ -213,7 +216,7 @@ impl Streams {
             // its terminal event.
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
             told_same(*old(self), *final(self)),
-            hist_quiet(*old(self), *final(self)),
+            hist_served(*old(self), *final(self)),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
             // T4: what received frames are judged by is unchanged.
@@ -234,6 +237,9 @@ impl Streams {
         }
         let x = match self.q.front() {
             None => {
+                proof {
+                    lemma_turn_idle(s0);
+                }
                 return Ghost(0);
             },
             Some(x) => x,
@@ -273,6 +279,7 @@ impl Streams {
             old(self).wf(),
             !old(self).failed_spec(),
             crate::avl::c_pop() * 127 + 2 <= budget,
+            budget >= crate::conn::B_PUMP,
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == k,
             old(self).q@.len() > 0,
@@ -287,7 +294,9 @@ impl Streams {
             final(self).removed == old(self).removed,
             final(self).resets == old(self).resets,
             final(self).rx_conn == old(self).rx_conn,
-            qs4_kept(*old(self), *final(self)),
+            qs4_head_kept(*old(self), *final(self)),
+            told_same(*old(self), *final(self)),
+            turn_served(*old(self), *final(self)),
             grants_kept(*old(self), *final(self)),
             final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
             final(self).tx_held() <= old(self).tx_held(),
@@ -373,6 +382,7 @@ impl Streams {
         proof {
             lemma_tidy_update(s0, *self, i as int, ne);
             lemma_head_step(s0, *self, x, e0.recv->0, ne.recv->0, ev0, ev@, has_recv);
+            lemma_turn_served(s0, *self, i as int, budget as nat);
             if !has_recv {
                 lemma_ev_load_none(ev0);
             }
@@ -433,6 +443,7 @@ impl Streams {
                     _ => true,
                 }
             }),
+            line_kept(old(self).q@, final(self).q@),
             tops_kept(*old(self), *final(self)),
             tx_kept_but(*old(self), *final(self), None),
             // A STOP_SENDING's reset frees the old queue's buffers.
@@ -1004,6 +1015,8 @@ proof fn lemma_head_at(s0: Streams, i: int)
 impl Streams {
     /// `deliver_some_b`'s postcondition but its cost, which its ensures states on the budget: `deliver_some_ensures` without `r`.
     pub open spec fn deliver_some_ensures_b(old: Streams, new: Streams, budget: u64, old_ev: Seq<StreamEvent>, new_ev: Seq<StreamEvent>) -> bool {
+        // E6 (turns.rs): what waits to be handed over is a delivery nearer.
+        &&& turn_served(old, new)
         &&& new.wf()
         &&& !new.failed_spec()
         &&& new.conn_recv_spec().window_spec() == old.conn_recv_spec().window_spec()
@@ -1171,6 +1184,7 @@ impl Streams {
             old(self).wf(),
             !old(self).failed_spec(),
             crate::avl::c_pop() * 127 + 2 <= budget,
+            budget >= crate::conn::B_PUMP,
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == k,
             old(self).q@.len() > 0,
@@ -1187,7 +1201,9 @@ impl Streams {
             final(self).removed == old(self).removed,
             final(self).resets == old(self).resets,
             final(self).rx_conn == old(self).rx_conn,
-            qs4_kept(*old(self), *final(self)),
+            qs4_head_kept(*old(self), *final(self)),
+            told_same(*old(self), *final(self)),
+            turn_served(*old(self), *final(self)),
             grants_kept(*old(self), *final(self)),
             final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
             final(self).tx_held() <= old(self).tx_held(),
@@ -1265,6 +1281,7 @@ impl Streams {
         proof {
             lemma_tidy_update(s0, *self, i as int, ne);
             lemma_head_step(s0, *self, x, e0.recv->0, ne.recv->0, ev0, ev@, has_recv);
+            lemma_turn_served(s0, *self, i as int, budget as nat);
             if !has_recv {
                 lemma_ev_load_none(ev0);
             }
@@ -1329,6 +1346,7 @@ impl Streams {
                     _ => true,
                 }
             }),
+            line_kept(old(self).q@, final(self).q@),
             tops_kept(*old(self), *final(self)),
             tx_kept_but(*old(self), *final(self), None),
             // A STOP_SENDING's reset frees the old queue's buffers.
@@ -1720,6 +1738,7 @@ impl Streams {
             old(self).wf(),
             !old(self).failed_spec(),
             crate::avl::c_pop() * 127 + 2 <= budget,
+            budget >= crate::conn::B_PUMP,
             old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget + c_dmap()
                 + c_rempty() + c_sfree(),
         ensures
@@ -1734,7 +1753,7 @@ impl Streams {
             // QS-4: as `deliver_some`.
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
             told_same(*old(self), *final(self)),
-            hist_quiet(*old(self), *final(self)),
+            hist_served(*old(self), *final(self)),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
             // T4: what received frames are judged by is unchanged.
@@ -1755,6 +1774,9 @@ impl Streams {
         }
         let x = match self.q.front() {
             None => {
+                proof {
+                    lemma_turn_idle(s0);
+                }
                 return;
             },
             Some(x) => x,

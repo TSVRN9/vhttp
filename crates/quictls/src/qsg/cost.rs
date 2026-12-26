@@ -138,7 +138,7 @@ pub proof fn lemma_ledger_timeout(e: nat, ns: nat, n: nat)
     quic::api::cost::lemma_conn_cost_values();
     assert(c + p + y + z <= q) by (nonlinear_arith)
         requires
-            p <= 0x10_0000 * (e + 4096 + 1) + (e + 1) * (0x80_0000 + 0x1000 * 25),
+            p <= 0x10_0000 * (e + 8192 + 1) + (e + 1) * (0x80_0000 + 0x1000 * 25),
             c <= 0x80_0000 + 0x1000 * 25,
             y <= 4 * (0x80_0000 + 0x1000 * 25),
             z <= 0x1_0000_0000,
@@ -158,10 +158,10 @@ pub proof fn lemma_ledger_reset(e: nat, ns: nat, n: nat)
     let c = x_h3s_call(ns);
     let q = x_qs_bytes(e, n);
     let p = pump_cap(e);
-    assert(p == 0x10_0000 * (e + 4096 + 1) + (e + 1) * (0x80_0000 + 0x1000 * 25));
+    assert(p == 0x10_0000 * (e + 8192 + 1) + (e + 1) * (0x80_0000 + 0x1000 * 25));
     assert(c + p + 4 * (0x80_0000 + 0x1000 * 25) <= q) by (nonlinear_arith)
         requires
-            p == 0x10_0000 * (e + 4096 + 1) + (e + 1) * (0x80_0000 + 0x1000 * 25),
+            p == 0x10_0000 * (e + 8192 + 1) + (e + 1) * (0x80_0000 + 0x1000 * 25),
             c <= 0x80_0000 + 0x1000 * 25,
             q >= 0x200_0000 * (e + 1) + 0x20_0000_0000,
     ;
@@ -192,9 +192,9 @@ pub proof fn lemma_ledger_respond(r: SpecResponse, ns: nat, n: nat)
     assert(h + p + y <= q) by (nonlinear_arith)
         requires
             h <= 0x100 * (d + 1) + 0x4000 + 0x100 * 25,
-            p <= 0x10_0000 * (0 + 4096 + 1) + (0 + 1) * (0x80_0000 + 0x1000 * 25),
+            p <= 0x10_0000 * (0 + 8192 + 1) + (0 + 1) * (0x80_0000 + 0x1000 * 25),
             y <= 4 * (0x80_0000 + 0x1000 * 25),
-            q >= 0x200_0000 * (d + 4096 + 1) + 0x20_0000_0000,
+            q >= 0x200_0000 * (d + 8192 + 1) + 0x20_0000_0000,
     ;
 }
 
@@ -217,9 +217,9 @@ pub proof fn lemma_ledger_body(d: nat, ns: nat, n: nat)
     assert(h + p + y <= q) by (nonlinear_arith)
         requires
             h <= 0x100 * (t + 1) + 0x4000 + 0x100 * 25,
-            p <= 0x10_0000 * (0 + 4096 + 1) + (0 + 1) * (0x80_0000 + 0x1000 * 25),
+            p <= 0x10_0000 * (0 + 8192 + 1) + (0 + 1) * (0x80_0000 + 0x1000 * 25),
             y <= 4 * (0x80_0000 + 0x1000 * 25),
-            q >= 0x200_0000 * (t + 4096 + 1) + 0x20_0000_0000,
+            q >= 0x200_0000 * (t + 8192 + 1) + 0x20_0000_0000,
     ;
 }
 

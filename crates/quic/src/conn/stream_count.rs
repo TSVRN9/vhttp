@@ -77,11 +77,21 @@ pub open spec fn conn_hist_by(
 ) -> bool {
     match new.streams.streams {
         Some(s1) => match old.streams.streams {
-            Some(s0) => hist_by(s0, s1, src, w, out, stp),
+            Some(s0) => hist_core(s0, s1, src, w, out, stp),
             None => hist_fresh(s1),
         },
         None => true,
     }
+}
+
+/// E6 (streams/turns.rs): what waits to be read is no further from it, while the connection has streams.
+pub open spec fn conn_turn(old: SpecConn, new: SpecConn) -> bool {
+    old.streams.streams matches Some(s0) ==> (new.streams.streams matches Some(s1) ==> turn_by(s0, s1))
+}
+
+/// `conn_turn` of the call that serves the queue: what waits is nearer.
+pub open spec fn conn_turn_served(old: SpecConn, new: SpecConn) -> bool {
+    old.streams.streams matches Some(s0) ==> (new.streams.streams matches Some(s1) ==> turn_served(s0, s1))
 }
 
 /// The transmit chain's step on the streams' history: the frames `polled` gained from `p0` to `p1` are what they sent.
@@ -1314,6 +1324,7 @@ impl Connection {
         ensures
             conn_release_step(o.view_spec(), c.view_spec(), id),
             conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
+            conn_turn(o.view_spec(), c.view_spec()),
             conn_judges_kept(o.view_spec(), c.view_spec()),
     {
     }
@@ -1321,7 +1332,7 @@ impl Connection {
     /// QS-4b: `backlog_step`'s streams: a `deliver_some` step that appended its events, or none and nothing appended.
     pub open(super) spec fn streams_delivered(o: Connection, c: Connection) -> bool {
         &&& o.streams is None ==> c.streams is None && c.events@ == o.events@
-        &&& o.streams matches Some(s0) ==> (c.streams matches Some(s1) && hist_quiet(s0, s1) && peer_step(
+        &&& o.streams matches Some(s0) ==> (c.streams matches Some(s1) && hist_served(s0, s1) && turn_served(s0, s1) && peer_step(
             s0,
             s1,
             ev_pushed(o.events@, c.events@),
@@ -1445,7 +1456,7 @@ impl Connection {
             if s1 != s2 {
                 lemma_peer_quiet(s1, s2);
                 lemma_peer_step_trans_empty(s0, s1, s2, ev_pushed(o.events@, c1.events@));
-                lemma_hist_quiet_trans(s0, s1, s2);
+                lemma_hist_served_quiet(s0, s1, s2);
                 lemma_tidy_after(s0, s1, s2);
                 assert(crate::streams::got_kept(s0, s2));
             }
@@ -1505,6 +1516,7 @@ impl Connection {
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
             conn_hist_step(o.view_spec(), c.view_spec(), src, None),
+            conn_turn(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_no_revival(o, c);
         let n = ev_pushed(o.events@, c.events@);
@@ -1688,6 +1700,7 @@ impl Connection {
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_hist_sent(o.view_spec(), c.view_spec(), ISet::empty(), None, frame_set(c.polled@)),
+            conn_turn(o.view_spec(), c.view_spec()),
             frames_held(c.view_spec().streams.streams, c.polled@),
             conn_credits_sent(o.view_spec(), c.view_spec()),
     {
@@ -1762,6 +1775,7 @@ impl Connection {
         ensures
             conn_peer_step_by(o.view_spec(), c.view_spec(), fin, rst),
             conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), w),
+            conn_turn(o.view_spec(), c.view_spec()),
             conn_judges_kept(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_no_revival(o, c);
@@ -1780,6 +1794,7 @@ impl Connection {
                     assert(s0.wrote(x) + write_on(w, x) =~= s0.wrote(x));
                 }
                 lemma_tops_id(s0);
+                lemma_turn_refl(s0);
                 lemma_hist_app(s0, s0, w);
             } else {
                 lemma_peer_app(s0, s1, fin, rst, w);
@@ -1798,6 +1813,7 @@ impl Connection {
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_hist_by(o.view_spec(), c.view_spec(), ISet::empty(), None, ISet::empty(), Some(id)),
+            conn_turn(o.view_spec(), c.view_spec()),
             conn_judges_kept(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_no_revival(o, c);
@@ -1822,6 +1838,7 @@ impl Connection {
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
+            conn_turn_served(o.view_spec(), c.view_spec()),
             conn_judged(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_no_revival(o, c);
@@ -1842,6 +1859,7 @@ impl Connection {
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
+            conn_turn(o.view_spec(), c.view_spec()),
             conn_judges_kept(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_no_revival(o, c);

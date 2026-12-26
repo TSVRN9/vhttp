@@ -273,6 +273,41 @@ proof fn lemma_unasked(b: Seq<u8>, ev: Seq<SpecReqEvent>)
     }
 }
 
+/// A call that fed the machine and left the stream received, with no head handed out: its bytes ask for no answer yet.
+pub(super) proof fn lemma_unasked_fed(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bool, o: Seq<SpecOutput>)
+    requires
+        v_req_fed(old, new, id, data, fin, o),
+        !new.v_closed(),
+        old.v_req_receiving(id) && !old.v_req_state(id)->0.head ==> h3_unasked(old.v_req_hist(id)),
+        new.v_req_receiving(id),
+        !new.v_req_state(id)->0.head,
+    ensures
+        h3_unasked(new.v_req_hist(id)),
+{
+    hide(rfc_req);
+    hide(req_outs);
+    hide(push_all);
+    let h = new.v_req_hist(id);
+    let e0 = if old.v_req_receiving(id) { old.v_req_hist(id).1 } else { Seq::<SpecReqEvent>::empty() };
+    let t0 = if old.v_req_receiving(id) { old.v_req_hist(id).2 } else { Seq::<(Seq<u8>, Seq<u8>)>::empty() };
+    let s0 = v_state_before(old, id);
+    let cx = Ctx { fin, peer: old.v_peer_max_field_section(), send_open: s0.send_open };
+    let ne = h.1.skip(e0.len() as int);
+    assert(!s0.head && !has_request(o) && !fin && no_internal(ne));
+    assert(!h3_has_head(h.1)) by {
+        if h3_has_head(h.1) {
+            let k = choose|k: int| 0 <= k < h.1.len() && (#[trigger] h.1[k]) is Head;
+            if k < e0.len() {
+                assert(e0[k] == h.1.take(e0.len() as int)[k]);
+            } else {
+                assert(ne[k - e0.len()] == h.1[k]);
+                lemma_outs_hand(id, ne, t0, req_err(h.0, fin), cx, o);
+            }
+        }
+    }
+    lemma_unasked(h.0, h.1);
+}
+
 /// A call that fed the machine of a stream h3 may still write: nothing owed yet, or handed out, or settled.
 proof fn lemma_silent_fed(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bool, o: Seq<SpecOutput>)
     requires
