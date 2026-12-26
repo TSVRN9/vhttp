@@ -520,7 +520,8 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
   parameters and `f == whole_of(..)[j]` in the requires it took 10% (`gone_kept::lemma_end_late`, `lemma_ender_read`).
 - **`hide` can cost more than it saves**: hiding `unit_ok`, `unit_turn` or `holds_back` in a lemma that calls lemmas over them took it over 150%; hiding the recursive folds (`time_of`, `closed_by_us`) in a lemma that only opens a definition took
   one from 150% to less than half the cap (`gone_tied::lemma_lasted`). Try each alone.
-- **`hide(X)` in a `spinoff_prover` lemma from which nothing reaches `X` crashes the whole crate's check** (`undeclared variable fuel%..`), not dev.sh, which says "reaches nothing here and was left out": take it out.
+- **`hide(X)` in a `spinoff_prover` lemma from which nothing reaches `X` crashes the whole crate's check** (`undeclared variable fuel%..`), not dev.sh, which says "reaches nothing here and was left out": take it out. An opaque predicate with `X` inside does not reach it unless the body reveals it, a `requires` of it neither (`run_told`
+  over `server_ok_run`). dev.sh remembers the line per set of targets: name one target more to see whether it still holds, and grep dev's output for it before a whole run (17 minutes lost).
 - **A fact of one unit, over the run, for one field more in an existing record**: `gone::Else` had `till`, got `mute`, and the induction that was there carried it (one conjunct in `state_told`, one in quictls' `call_over`).
 - **A lemma whose requires grew needs its users checked**: dev.sh takes a callee's contract as met. `grep -rn NAME crates` and give the users as targets.
 - **A lemma over the run that a neighbour can push over is two lemmas in one.** `gone_tied::lemma_sent_in_turn` and `lemma_tied` (5% and 24% alone, 150% beside two new specs), `gone_kept::lemma_ender` (150%): hides, no hides and a module of their
