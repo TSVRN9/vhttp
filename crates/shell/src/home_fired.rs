@@ -4,6 +4,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::home_near::*;
 use crate::acked_run::lemma_acks_count;
 use crate::exact::*;
 use crate::fated::*;
@@ -766,7 +768,7 @@ proof fn lemma_paused_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n:
         reveal(home_slot);
     }
     lemma_home_path(h, cfg, l, b, x);
-    assert(waits(h, cfg, l, b, p.now_state()) && p.now_state().v.rtt[0] == rtt(h, cfg, l, b, x)) by {
+    assert(waits(h, cfg, l, b, p.now_state()) && nears(h, cfg, l, b, p.now_state(), x) && p.now_state().v.rtt[0] == rtt(h, cfg, l, b, x)) by {
         reveal(sync);
     }
     reveal(spaces_told);
