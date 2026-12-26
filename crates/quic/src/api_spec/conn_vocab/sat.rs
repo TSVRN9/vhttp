@@ -151,6 +151,17 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& peer_tp_wf(tp_peer@)
 }
 
+/// None of the CRYPTO data counts as acknowledged, so none does without a packet that had it (`conn_crypt`).
+proof fn lemma_sat_unheard(z: SpecConn)
+    requires
+        sat_ctx(z.crypto.ctx_i),
+        sat_ctx(z.crypto.ctx_h),
+    ensures
+        crate::api_spec::conn_crypt::crypt(z.crypto.ctx_i, z.crypto.ctx_h, z.ld),
+{
+    crate::api_spec::conn_crypt::lemma_crypt_none(z.crypto.ctx_i, z.crypto.ctx_h, z.ld);
+}
+
 proof fn lemma_sat_crypto(z: SpecConn)
     requires
         sat_crx(z.crypto.crx_i),
@@ -2637,6 +2648,7 @@ proof fn lemma_sat_open_done_h3(w: SatOpen, p: SatOpenParts)
         conn_step_on_handshake_complete(w.zy, w.zo, sat_h3(), 0, sat_rand()),
 {
     hide(crate::conn::conn_ld_completed);
+    lemma_sat_unheard(w.zo);
     lemma_sat_only_path0(w.zp);
     lemma_sat_done_rec(w, p);
     crate::conn::lemma_cids_inv_polled(w.zy);
@@ -2947,6 +2959,7 @@ proof fn lemma_sat_open_rest(w: SatOpen, p: SatOpenParts)
 {
     lemma_sat_crypto(w.zd);
     lemma_sat_crypto(w.zy);
+    lemma_sat_unheard(w.zy);
     lemma_sat_refl(w.zd, p.s0);
 }
 
@@ -3154,6 +3167,7 @@ proof fn lemma_sat_dgram_same(w: SatOpen, p: SatOpenParts)
 {
     let (zo, zs) = (w.zo, w.zs);
     crate::conn::lemma_cids_inv_polled(zo);
+    lemma_sat_unheard(w.zs);
     lemma_sat_dgram_paths(w, p);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(zo, 0);
     assert(zo.paths.paths.ids()[0] == 0u64);
@@ -3304,6 +3318,7 @@ proof fn lemma_sat_open_pumped(w: SatOpen, p: SatOpenParts)
         conn_step_backlog_step(w.ze, w.zb),
 {
     reveal(crate::api::recovery::burst_ok);
+    lemma_sat_unheard(w.zb);
     lemma_sat_open_limits(w, p);
     crate::api::recovery::lemma_sat_rec_chain();
     reveal(crate::conn::conn_rec_kept);

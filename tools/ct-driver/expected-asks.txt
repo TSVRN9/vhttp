@@ -188,7 +188,7 @@ ask 1 quic::stateless::vn_packet -> std::vec::from_elem
 ask 1 quic::streams::emit -> std::vec::Vec::push
 ask 1 quic::streams::poll::poll_chunk_b -> std::vec::Vec::push
 ask 1 quic::streams::poll_chunk -> std::vec::Vec::push
-ask 1 quic::streams::recv::<impl quic::streams::Streams>::apply_send -> std::vec::Vec::push
+ask 1 quic::streams::recv::send_ctl -> std::vec::Vec::push
 ask 1 quic::streams::recv::send_ctl_b -> std::vec::Vec::push
 ask 1 shell::handler::authority_covered -> std::vec::Vec::push
 ask 1 shell::handler::authority_covered -> std::vec::Vec::with_capacity
