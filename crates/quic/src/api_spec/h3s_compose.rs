@@ -41,7 +41,7 @@ use h3::codes::{FRAME_GOAWAY, H3_REQUEST_CANCELLED};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::conn_paths::conn_paths_kept;
 #[cfg(verus_keep_ghost)]
-use super::conn_rx::conn_rx_run;
+use super::conn_rx::{conn_rx_run, conn_turned};
 verus! {
 
 /// Only the connection moved: h3, the pending queue, the write history and the reset-id set are as they were. Every
@@ -271,6 +271,8 @@ pub open spec fn h3s_step_send_body(
     &&& crate::conn::conn_rx_ended(old.v_conn_spec(), new.v_conn_spec())
     // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
     &&& conn_rx_run(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
+    // E6: what waits to be read is no further from it (api_spec/conn_rx.rs).
+    &&& conn_turned(old.v_conn_spec(), new.v_conn_spec())
     &&& new.reset_ids == old.reset_ids
     // No send completes the handshake (RFC 9001 §4.1.2).
     &&& new.conn.v_live(crate::payload::PacketKind::OneRtt) == old.conn.v_live(crate::payload::PacketKind::OneRtt)
@@ -343,6 +345,8 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     &&& crate::conn::conn_rx_ended(old.conn, new.conn)
     // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
     &&& conn_rx_run(old.conn, new.conn, Seq::empty())
+    // E6: what waits to be read is no further from it (api_spec/conn_rx.rs).
+    &&& conn_turned(old.conn, new.conn)
     &&& conn_paths_kept(old.conn, new.conn)
     // The call closes nothing and ends no close.
     &&& new.conn.lc == old.conn.lc

@@ -32,7 +32,7 @@ use crate::story::*;
 #[allow(unused_imports)]
 use crate::wrote::Led;
 #[cfg(verus_keep_ghost)]
-use crate::tp_ids::params_plain;
+use crate::tp_ids::{params_plain, params_wide};
 #[allow(unused_imports)]
 use crate::master::Res;
 #[cfg(verus_keep_ghost)]
@@ -239,7 +239,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 &&& accounted(s.hist(), s.cfg_spec())
                 &&& accounted_by(s.hist(), s.cfg_spec(), s.story()) && s.story().run.last() == s.view()
                 &&& mem_bounded(s.res())
-                &&& params_ok(s.cfg_spec()) && params_plain(s.cfg_spec())
+                &&& params_ok(s.cfg_spec()) && params_plain(s.cfg_spec()) && params_wide(s.cfg_spec())
                 &&& key_drawn(s.hist(), s.cfg_spec())
                 &&& cost_ok(s.hist(), s.res())
                 &&& U::capped() ==> peak_ok(s.hist(), s.res().asked)
@@ -358,7 +358,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             accounted_by(r.hist(), r.cfg_spec(), r.story()) && goes_on(s.story(), r.story()),
             r.story().run.last() == r.view(),
             mem_bounded(r.res()),
-            params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()),
+            params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()) && params_wide(r.cfg_spec()),
             key_drawn(r.hist(), r.cfg_spec()),
             cost_ok(r.hist(), r.res()),
             U::capped() ==> peak_ok(r.hist(), r.res().asked),
@@ -530,7 +530,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             accounted_by(r.hist(), r.cfg_spec(), r.story()) && goes_on(s.story(), r.story()),
             r.story().run.last() == r.view(),
             mem_bounded(r.res()),
-            params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()),
+            params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()) && params_wide(r.cfg_spec()),
             key_drawn(r.hist(), r.cfg_spec()),
             cost_ok(r.hist(), r.res()),
             U::capped() ==> peak_ok(r.hist(), r.res().asked),

@@ -108,6 +108,8 @@ pub mod begun;
 pub mod unlucky;
 pub mod turn_lives;
 pub mod moves;
+#[cfg(verus_keep_ghost)]
+pub mod soon;
 pub mod master_proof;
 pub mod peak;
 pub mod phases;

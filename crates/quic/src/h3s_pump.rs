@@ -137,6 +137,8 @@ pub open spec fn pump_tp_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& crate::conn::conn_rec_same(c0, c1)
     // Master clause A1: no frame received, and what was read of each stream is still read.
     &&& conn_rx_run(c0, c1, Seq::empty())
+    // E6: what waits to be read is no further from it.
+    &&& conn_turned(c0, c1)
     &&& crate::conn::sent_same(c0, c1)
     // Where no event was held, none is.
     &&& events_drained(c0, c1)
@@ -152,6 +154,7 @@ pub proof fn lemma_pump_kept_refl(c: SpecConn)
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
     lemma_rx_run_refl(c);
+    lemma_turned_refl(c);
 }
 
 pub proof fn lemma_pump_kept_trans(c2: SpecConn, c1: SpecConn, c0: SpecConn)
@@ -169,6 +172,7 @@ pub proof fn lemma_pump_kept_trans(c2: SpecConn, c1: SpecConn, c0: SpecConn)
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
     lemma_rx_run_quiet(c0, c1, c2);
+    lemma_turned_trans(c0, c1, c2);
 }
 
 /// What `pump_kept` gives of `h3s_ensures_pump`'s connection clauses.
@@ -194,6 +198,7 @@ pub proof fn lemma_pump_kept_ensures(c1: SpecConn, c0: SpecConn)
         c1.paths == c0.paths,
         crate::conn::conn_rec_same(c0, c1),
         conn_rx_run(c0, c1, Seq::empty()),
+        conn_turned(c0, c1),
         crate::conn::sent_same(c0, c1),
         events_drained(c0, c1),
 {
@@ -229,6 +234,7 @@ pub proof fn lemma_pump_kept_write(c0: SpecConn, c1: SpecConn, id: u64, d: Seq<u
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
     lemma_rx_run_op(c0, c1, write_of(id, d, r), write_fin(id, d.len(), fin, r), None);
+    lemma_turned_op(c0, c1);
     lemma_unfold_v_phase_spec(c0);
     lemma_unfold_v_phase_spec(c1);
     assert(c1.v_keeps_later(c0));
@@ -246,6 +252,7 @@ pub proof fn lemma_pump_kept_reset(c0: SpecConn, c1: SpecConn, id: u64, code: u6
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
     lemma_rx_run_op(c0, c1, None, None, Some(id));
+    lemma_turned_op(c0, c1);
     lemma_unfold_v_phase_spec(c0);
     lemma_unfold_v_phase_spec(c1);
     assert(c1.v_keeps_later(c0));
@@ -263,6 +270,7 @@ pub proof fn lemma_pump_kept_stop(c0: SpecConn, c1: SpecConn, id: u64, code: u64
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
     lemma_rx_run_op(c0, c1, None, None, None);
+    lemma_turned_op(c0, c1);
     lemma_unfold_v_phase_spec(c0);
     lemma_unfold_v_phase_spec(c1);
     assert(c1.v_keeps_later(c0));
@@ -285,6 +293,7 @@ pub proof fn lemma_pump_kept_release(c0: SpecConn, c1: SpecConn, id: u64)
     lemma_unfold_v_events_spec(c0);
     lemma_unfold_v_events_spec(c1);
     lemma_rx_run_release(c0, c1, id);
+    lemma_turned_op(c0, c1);
     lemma_unfold_v_close_spec(c0);
     lemma_unfold_v_close_spec(c1);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_closes(c0);
@@ -309,6 +318,7 @@ pub proof fn lemma_pump_kept_close(c0: SpecConn, c1: SpecConn, code: u64, app: b
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
     lemma_rx_run_op(c0, c1, None, None, None);
+    lemma_turned_op(c0, c1);
     assert(c1.v_keeps_later(c0));
     assert(c1.v_out_log() == c0.v_out_log());
     assert((c1.rs is Some) == (c0.rs is Some));
@@ -326,6 +336,7 @@ pub proof fn lemma_pump_kept_poll(c0: SpecConn, c1: SpecConn, o0: Seq<StreamEven
     assert(c1.v_keeps_later(c0));
     lemma_keeps_later_live_drained(c1, c0);
     lemma_rx_run_poll(c0, c1);
+    lemma_turned_op(c0, c1);
     lemma_unfold_v_close_spec(c0);
     lemma_unfold_v_close_spec(c1);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_closes(c0);
@@ -658,7 +669,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             tries = tries + 1;
         }
         proof {
-            assert(B_PUMP == 4096);
+            assert(B_PUMP == 8192);
             if tries < F_CALLS {
                 assert(self.pend.view().len() == 0);
             }

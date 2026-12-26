@@ -286,6 +286,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             crate::master::params_ok(self.view().cfg),
             // and names no connection
             crate::tp_ids::params_plain(self.view().cfg),
+            crate::tp_ids::params_wide(self.view().cfg),
     ;
 
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,

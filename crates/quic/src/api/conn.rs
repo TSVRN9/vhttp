@@ -1292,6 +1292,7 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
             crate::streams::lemma_peer_step_refl(s, ev_pushed(evb0, evb@));
             crate::streams::lemma_ev_load_none(evb0);
             crate::streams::lemma_hist_refl(s, ISet::empty());
+            crate::streams::lemma_turn_idle(s);
         }
     }
     let ghost s3 = s;

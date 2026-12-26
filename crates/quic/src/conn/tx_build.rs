@@ -1311,6 +1311,7 @@ impl Connection {
             Connection::streams_tx(Connection::unpolled(o), c),
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_hist_sent(o.view_spec(), c.view_spec(), ISet::empty(), None, frame_set(c.polled())),
+            conn_turn(o.view_spec(), c.view_spec()),
             frames_held(c.streams_view(), c.polled()),
             conn_credits_sent(o.view_spec(), c.view_spec()),
             conn_tx_ended(o.view_spec(), c.view_spec()),
@@ -1405,6 +1406,7 @@ impl Connection {
             Connection::streams_tx(Connection::unpolled(o), c),
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_hist_sent(o.view_spec(), c.view_spec(), ISet::empty(), None, frame_set(c.polled())),
+            conn_turn(o.view_spec(), c.view_spec()),
             frames_held(c.streams_view(), c.polled()),
             conn_credits_sent(o.view_spec(), c.view_spec()),
             conn_tx_ended(o.view_spec(), c.view_spec()),
@@ -1450,6 +1452,7 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             // The frames the streams gave (`polled_placed` puts them in the datagram) are what moved their most sent.
             conn_hist_sent(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None, frame_set(final(self).polled())),
+            conn_turn(old(self).view_spec(), final(self).view_spec()),
             frames_held(final(self).streams_view(), final(self).polled()),
             // T4: the limits enforced on the peer are the ones the stream frames sent advertise.
             conn_credits_sent(old(self).view_spec(), final(self).view_spec()),

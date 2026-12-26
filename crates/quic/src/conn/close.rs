@@ -298,6 +298,7 @@ impl Connection {
             // QS-4b (G1): the streams close with no event (RFC 9000 §10; `conn_peer_step`'s `Some` to `None` arm).
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
+            conn_turn(old(self).view_spec(), final(self).view_spec()),
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;

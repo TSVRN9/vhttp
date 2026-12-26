@@ -646,6 +646,7 @@ proof fn lemma_pump_end(
         v0.slots.dom().len() <= MAX_CONNS,
         v0.backlog.len() > 0 && v0.backlog[0] == cc,
         v0.slots.contains_key(cc),
+        slot_sound(v0.slots[cc].q),
         s1.slots.dom() == v0.slots.dom().insert(cc),
         pump_step(v0.slots[cc].q, now, rs, s1.slots[cc].q, ev, prog),
         units_frame(v0, s1, Some(cc)),

@@ -24,7 +24,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::flushed::{flushed, lemma_flushed_prefix};
 #[cfg(verus_keep_ghost)]
-use crate::dropped::{ended_dropped, ended_ok, half_left, left_kept, none_new, pump_less, queued, slots_sound};
+use crate::dropped::{ended_dropped, ended_ok, half_left, left_kept, none_new, pump_less, queued, slot_sound, slots_sound};
 #[cfg(verus_keep_ghost)]
 use crate::compose::{
     all_sent, dispatch_hist, explained, has_work, is_work, lemma_ran_aside, lemma_ran_trans, ran, served_at, slot_tail, stretch, works_as,
@@ -224,7 +224,7 @@ pub proof fn lemma_grew_same(a: Seq<ConnId>)
 #[verifier::opaque]
 pub open spec fn head_pumped(old: SpecServer, now: u64, rnd: SpecRand, c: ConnId, new: SpecServer) -> bool {
     &&& old.backlog.len() > 0 && old.backlog[0] == c
-    &&& old.slots.contains_key(c) && new.slots.contains_key(c)
+    &&& old.slots.contains_key(c) && new.slots.contains_key(c) && slot_sound(old.slots[c].q)
     &&& exists|ev: Seq<AppEvent>, prog: (nat, nat, nat)| #[trigger]
         pump_step(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog)
     &&& units_frame(old, new, Some(c))
@@ -244,6 +244,7 @@ pub proof fn lemma_head_pumped(
     requires
         old.backlog.len() > 0 && old.backlog[0] == c,
         old.slots.contains_key(c) && new.slots.contains_key(c),
+        slot_sound(old.slots[c].q),
         pump_step(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog),
         units_frame(old, new, Some(c)),
         new.hist == old.hist,
@@ -1112,12 +1113,12 @@ pub open spec fn woven_at(r: Run, run: Seq<SpecServer>, units: Seq<Unit>, at: Se
     &&& forall|j: int, k: int| 0 <= j <= k < at.len() ==> #[trigger] at[j] <= #[trigger] at[k]
     &&& forall|k: int| 0 <= k < r.ts.len() ==> stretch(run, units, at[k], at[k + 1], Some(#[trigger] r.ts[k]))
     &&& forall|k: int| 0 <= k < at.len() ==> flushed(run, units, #[trigger] at[k])
-    &&& forall|k: int| 0 <= k < r.ts.len() ==> clock_first(#[trigger] r.ts[k], units, at[k])
+    &&& forall|k: int| 0 <= k < r.ts.len() ==> clock_first(#[trigger] r.ts[k], units, at[k], at[k + 1])
 }
 
-/// A turn whose steps begin with unit `m` begins with its clock read.
-pub open spec fn clock_first(t: Turn, units: Seq<Unit>, m: int) -> bool {
-    t.src is Aside || 0 <= m < units.len() && (units[m] matches Unit::Observe { e } && e is Clock)
+/// A step of the units `m` to `n` begins with its clock read, but for an aside that records the operator's stop, or does nothing.
+pub open spec fn clock_first(t: Turn, units: Seq<Unit>, m: int, n: int) -> bool {
+    t.src is Aside && m == n || 0 <= m < n && m < units.len() && (units[m] matches Unit::Observe { e } && (e is Clock || t.src is Aside && e is Stop))
 }
 
 /// The schedule `r` is that of a run the server theorem holds of (`server_ok`'s), ending at `v`.
@@ -1208,23 +1209,24 @@ proof fn lemma_woven_flushed(r: Run, run0: Seq<SpecServer>, units0: Seq<Unit>, r
 proof fn lemma_woven_clocked(r: Run, q: Run, run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, t: Turn, at0: Seq<int>)
     requires
         woven_at(r, run0, units0, at0),
-        run0.len() == units0.len() + 1 && units0.len() <= units.len(),
+        run0.len() == units0.len() + 1 && units0.len() <= units.len() && run.len() == units.len() + 1,
         units.take(units0.len() as int) == units0,
-        t.src is Aside || clocked_first(units0, units),
+        clock_first(t, units, units0.len() as int, units.len() as int),
         q.ts == r.ts.push(t),
     ensures
         ({
             let at = at0.push(run.len() - 1);
-            forall|k: int| 0 <= k < q.ts.len() ==> clock_first(#[trigger] q.ts[k], units, at[k])
+            forall|k: int| 0 <= k < q.ts.len() ==> clock_first(#[trigger] q.ts[k], units, at[k], at[k + 1])
         }),
 {
     let at = at0.push(run.len() - 1);
     let ts = q.ts;
-    assert forall|k: int| 0 <= k < ts.len() implies clock_first(#[trigger] ts[k], units, at[k]) by {
+    assert forall|k: int| 0 <= k < ts.len() implies clock_first(#[trigger] ts[k], units, at[k], at[k + 1]) by {
         assert(at[k] == at0[k]);
         if k < r.ts.len() {
             let m = at0[k];
-            assert(ts[k] == r.ts[k] && clock_first(r.ts[k], units0, m));
+            assert(at[k + 1] == at0[k + 1] && 0 <= at0[k + 1] < run0.len());
+            assert(ts[k] == r.ts[k] && clock_first(r.ts[k], units0, m, at0[k + 1]));
             if 0 <= m < units0.len() {
                 assert(units.take(units0.len() as int)[m] == units[m]);
             }
@@ -1252,7 +1254,7 @@ pub proof fn lemma_woven_push(
         q.ts == r.ts.push(t),
         view_sound(v),
         flushed(run, units, run.len() - 1),
-        t.src is Aside || clocked_first(units0, units),
+        clock_first(t, units, units0.len() as int, units.len() as int),
     ensures
         woven(q, run, units),
         sched_real(q, v),
@@ -1274,12 +1276,11 @@ proof fn lemma_woven_longer(r: Run, q: Run, run0: Seq<SpecServer>, units0: Seq<U
         q.ts == r.ts.push(t),
         view_sound(v),
         flushed(run, units, run.len() - 1),
-        t.src is Aside || clocked_first(units0, units),
+        clock_first(t, units, units0.len() as int, units.len() as int),
     ensures
         woven(q, run, units),
 {
     hide(view_sound);
-    hide(clocked_first);
     hide(stretch);
     hide(clock_first);
     assert(run0.len() == units0.len() + 1 && run.len() == units.len() + 1 && run0.len() <= run.len() && run.take(run0.len() as int) == run0
@@ -1660,6 +1661,7 @@ pub proof fn lemma_sched_part(
         explained(v1, run4, units4),
         view_sound(v1),
         flushed(run4, units4, run4.len() - 1),
+        units4.len() == units0.len() || clocked_first(units0, units4),
         ring_grew(v0.backlog, mid),
         ring_grew(mid, v1.backlog),
         aside_events(v0.hist, v1.hist, v0.last_now, v1.last_now),

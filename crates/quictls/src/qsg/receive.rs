@@ -409,7 +409,7 @@ pub proof fn lemma_ledger_receive(d: nat, m: nat, e: nat, n: nat)
     assert(x_aead() <= 0x300_0000);
     let l = e + 2 * d;
     assert((l + 1) * k_h3s() == 0x819000 * l + 0x819000);
-    assert(x_settle(l) == 0x203aaf000 + 0x919000 * l);
+    assert(x_settle(l) == 0x403aaf000 + 0x919000 * l);
 }
 
 /// `rx_step`'s outcome from `v0`: the pipeline to `s1`, then TLS's step to `v`.

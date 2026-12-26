@@ -3,7 +3,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
-use super::conn_rx::conn_rx_run;
+use super::conn_rx::{conn_rx_run, conn_turned};
 use super::conn_view::SpecConn;
 #[allow(unused_imports)]
 use super::conn_vocab::*;
@@ -332,6 +332,8 @@ pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<
     &&& h3s_talked(old.emitted, old.heard, new.emitted, new.heard)
     // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
     &&& conn_rx_run(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
+    // E6: what waits to be read is no further from it (api_spec/conn_rx.rs).
+    &&& conn_turned(old.v_conn_spec(), new.v_conn_spec())
 }
 
 /// `H3Server::on_datagram`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`
@@ -385,6 +387,8 @@ pub open spec fn h3s_ensures_send_response(old: SpecH3Server, new: SpecH3Server,
     &&& crate::conn::conn_rx_ended(old.v_conn_spec(), new.v_conn_spec())
     // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
     &&& conn_rx_run(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
+    // E6: what waits to be read is no further from it (api_spec/conn_rx.rs).
+    &&& conn_turned(old.v_conn_spec(), new.v_conn_spec())
     // The histories go on, and nothing is sent (api_spec/conn_on.rs).
     &&& crate::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
     // RFC 9002: loss recovery takes no step.

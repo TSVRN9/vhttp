@@ -23,6 +23,11 @@ pub open spec fn params_plain(cfg: SpecConfig) -> bool {
     cfg.params@.original_destination_connection_id is None
 }
 
+/// The server lets a client have `LOCAL_MAX_DATA` bytes under way (1 MiB).
+pub open spec fn params_wide(cfg: SpecConfig) -> bool {
+    cfg.params@.initial_max_data >= quic::ring::LOCAL_MAX_DATA
+}
+
 /// `tp_ok` but for the source ID, for a life of `tp` and `od` that `h[at]` began: the two IDs that are the client's, and that all but
 /// the IDs and the reset token is the configuration's.
 #[verifier::opaque]

@@ -15,6 +15,8 @@ use crate::blind::lemma_blind_until;
 #[cfg(verus_keep_ghost)]
 use crate::blind_recv::lemma_same_unlucky;
 #[cfg(verus_keep_ghost)]
+use crate::compose::stretch;
+#[cfg(verus_keep_ghost)]
 use crate::exact::{led_of, lives_are};
 use crate::fair::*;
 use crate::master::*;
@@ -115,7 +117,7 @@ pub open spec fn tries(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, 
 /// While life `j`, in slot `c`, has `d` to do at every clock read from step `x` to step `y`, it takes no more than so many pumps.
 #[verifier::opaque]
 pub open spec fn done_in(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, c: ConnId, x: int, y: int, d: Duty) -> bool {
-    0 <= x <= y < t.r.ts.len() && leads(t.run, t.units, t.at[x], c, j) && debt_all(t.r, h, cfg, ls[j], d, x, y) ==> tries(t.r, h, cfg, ls[j], c, d, x, y, false) + 2 <= 5
+    x <= y && reads_at(t.r, x) && reads_at(t.r, y) && leads(t.run, t.units, t.at[x], c, j) && debt_all(t.r, h, cfg, ls[j], d, x, y) ==> tries(t.r, h, cfg, ls[j], c, d, x, y, false) + 2 <= 5
         * rounds(cfg, d)
 }
 
@@ -153,14 +155,18 @@ proof fn lemma_asleep_rests(h: Seq<Ev>, cfg: SpecConfig, l: Life, v: SpecServer,
 }
 
 /// **What the clause rests on**, `asleep_ok` of the lives: at every clock read, slept or not, every connection owes nothing before its own
-/// timer; or it is queued or its timer is due, and then what it owes is of the kind that these serve (`keeps`).
+/// timer; or it is queued or its timer is due, and then what it owes is of the kind that these serve (`keeps`). One that is not open any more
+/// owes nothing of what it received, whether queued or not: what ended it, its acts show (`master::ending`).
 #[verifier::opaque]
 pub open spec fn lives_asleep(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|k: int, c: ConnId, j: int| reads_at(t.r, k) && #[trigger] leads(t.run, t.units, t.at[k], c, j) ==> {
         let (v, l) = (t.r.views[k], ls[j]);
         let n = v.hist.len() as int;
-        ||| asleep_ok(h.take(n), cfg, l, until_tick(l, n)->0, timer_of(v, c))
-        ||| (v.backlog.contains(c) || slot_due(v, c, v.last_now)) && rests(h, cfg, l, v, c)
+        &&& {
+            ||| asleep_ok(h.take(n), cfg, l, until_tick(l, n)->0, timer_of(v, c))
+            ||| (v.backlog.contains(c) || slot_due(v, c, v.last_now)) && rests(h, cfg, l, v, c)
+        }
+        &&& !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) ==> forall|d: Duty| uses(d) ==> !#[trigger] owing(h, cfg, l, n, timer_of(v, c), d)
     }
 }
 
@@ -182,7 +188,7 @@ proof fn lemma_lives_rest(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
 }
 
 /// Only a deadline is owed by a time.
-proof fn lemma_debt_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: Option<u64>, t: Option<u64>, d: Duty)
+pub proof fn lemma_debt_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: Option<u64>, t: Option<u64>, d: Duty)
     ensures
         !(d is Wake) ==> debt(h, cfg, l, a, u, d) == debt(h, cfg, l, a, t, d),
         d matches Duty::Wake(x) ==> (debt(h, cfg, l, a, u, d) <==> due_at(h, cfg, l, a, x) && !(u matches Some(u) && u <= x)),
@@ -227,7 +233,7 @@ pub open spec fn over_all(r: Run, h: Seq<Ev>) -> bool {
 
 /// Step `k`, in the history.
 #[verifier::spinoff_prover]
-proof fn lemma_step_in(r: Run, h: Seq<Ev>, k: int)
+pub proof fn lemma_step_in(r: Run, h: Seq<Ev>, k: int)
     requires
         over_all(r, h),
         0 <= k < r.ts.len(),
@@ -692,7 +698,7 @@ proof fn lemma_slot_small(v: SpecServer, c: ConnId)
 {
 }
 
-proof fn lemma_run_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+pub proof fn lemma_run_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),
     ensures
@@ -703,7 +709,7 @@ proof fn lemma_run_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 
 /// It is one slot from clock read to clock read.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_there(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, x: int, y: int, d: Duty) -> (c: ConnId)
+pub proof fn lemma_slot_there(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, x: int, y: int, d: Duty) -> (c: ConnId)
     requires
         told_ok(t, h, cfg, ls, ms),
         0 <= j < ms.len(),
@@ -723,7 +729,7 @@ proof fn lemma_slot_there(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m
     c
 }
 
-proof fn lemma_in_debt(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, d: Duty, x: int, y: int, k: int)
+pub proof fn lemma_in_debt(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, d: Duty, x: int, y: int, k: int)
     requires
         debt_all(r, h, cfg, l, d, x, y),
         x <= k <= y,
@@ -735,7 +741,7 @@ proof fn lemma_in_debt(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, d: Duty, x:
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_slot_stays(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, x: int, k: int, c: ConnId, e: ConnId)
+pub proof fn lemma_slot_stays(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, x: int, k: int, c: ConnId, e: ConnId)
     requires
         told_ok(t, h, cfg, ls, ms),
         0 <= x <= k < t.r.ts.len(),
@@ -762,7 +768,8 @@ pub open spec fn woven_at_ok(t: Told) -> bool {
     &&& t.at.len() == t.r.views.len()
     &&& forall|k: int| 0 <= k < t.at.len() ==> 0 <= #[trigger] t.at[k] < t.run.len() && t.run[t.at[k]] == t.r.views[k]
     &&& forall|j: int, k: int| 0 <= j <= k < t.at.len() ==> #[trigger] t.at[j] <= #[trigger] t.at[k]
-    &&& forall|k: int| 0 <= k < t.r.ts.len() ==> clock_first(#[trigger] t.r.ts[k], t.units, t.at[k])
+    &&& forall|k: int| 0 <= k < t.r.ts.len() ==> clock_first(#[trigger] t.r.ts[k], t.units, t.at[k], t.at[k + 1])
+    &&& forall|k: int| 0 <= k < t.r.ts.len() ==> stretch(t.run, t.units, t.at[k], t.at[k + 1], Some(#[trigger] t.r.ts[k]))
 }
 
 /// `t` is the schedule of a run the server theorem holds of, with history `h`; `ls` are its lives, and `ms` those with loss recovery's
@@ -799,7 +806,7 @@ proof fn lemma_bad_known(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
         }
         assert(t.run[t.at[k]] == r.views[k] && clock_next(t.run, t.units, t.at[k])) by {
             reveal(woven_at_ok);
-            assert(clock_first(r.ts[k], t.units, t.at[k]));
+            assert(clock_first(r.ts[k], t.units, t.at[k], t.at[k + 1]) && t.at[k + 1] < t.run.len());
         }
         assert(h.take(r.views[k].hist.len() as int) =~= h.subrange(0, r.views[k].hist.len() as int));
         assert(h.take(r.views[k + 1].hist.len() as int) =~= h.subrange(0, r.views[k + 1].hist.len() as int));

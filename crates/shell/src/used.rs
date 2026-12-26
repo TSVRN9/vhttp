@@ -130,7 +130,7 @@ pub proof fn lemma_taken_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 }
 
 /// The bytes there in order are as many as the contiguous ones.
-proof fn lemma_order_len(ins: Seq<(nat, Seq<u8>)>)
+pub proof fn lemma_order_len(ins: Seq<(nat, Seq<u8>)>)
     ensures
         in_order_of(ins).len() == rfc_contiguous(rfc_received(ins)),
 {
@@ -156,7 +156,7 @@ proof fn lemma_no_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, l
 }
 
 /// The client reset stream `id` by the acts exactly if the log says so.
-proof fn lemma_bare_reset(g: Seq<Fr>, id: u64)
+pub proof fn lemma_bare_reset(g: Seq<Fr>, id: u64)
     ensures
         reset_by(g, id) == rst_in(bare(g), id),
 {

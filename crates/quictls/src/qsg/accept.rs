@@ -280,7 +280,7 @@ pub proof fn lemma_ledger_accept(d: nat)
     assert(x_feed(Level::Initial, d) == 0x1089c8b3c8 + 0x100800 * d);
     assert(x_feed(Level::Handshake, d) == 0x1a28b3c8 + 0x100800 * d);
     assert((d + 1) * k_h3s() == 0x819000 * d + 0x819000);
-    assert(x_settle(d) == 0x203aaf000 + 0x919000 * d);
+    assert(x_settle(d) == 0x403aaf000 + 0x919000 * d);
 }
 
 /// TLS's start costs more with more transport-parameter bytes.

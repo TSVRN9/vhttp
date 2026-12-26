@@ -205,8 +205,9 @@ pub const H3_ALPN: [u8; 2] = *b"h3";
 
 /// The budget one `pump_backlog` call gives each kind of backlog, each charged at its kind's rate: CRYPTO bytes handed
 /// to TLS, STREAM bytes delivered from the queue's head, that head's send-side teardown slot reaped, and the teardown
-/// slots freed (`backlog_step`: `B_PUMP + c_dsome()` in all).
-pub const B_PUMP: u64 = 4096;
+/// slots freed (`backlog_step`: `B_PUMP + c_dsome()` in all). A stream's window of 64 KiB takes eight visits: with 4096 bytes a visit
+/// the other streams could keep a byte waiting longer than the clause allows (docs/master-theorem.md E6; `streams::TURNS_MOST`).
+pub const B_PUMP: u64 = 8192;
 
 /// The most any kind of frame costs per unit of its load (`crypto_count::plains_load`: one per packet and per frame, plus
 /// each CRYPTO or STREAM data byte and ACK Range, at most the datagram's length), the streams it opens apart

@@ -204,6 +204,7 @@ pub(super) proof fn lemma_release_post(s0: Streams, s2: Streams, id: u64)
     lemma_rx_same(s0, s2);
     s2.lemma_rx_history();
     s2.lemma_tx_history();
+    lemma_turn_same(s0, s2);
     lemma_hist_same(s0, s2, ISet::empty());
     assert forall|x: u64| #[trigger] s2.rx_spec(x).events == s0.rx_spec(x).events by {}
     assert forall|x: u64| #[trigger] s0.fin_sent(x) implies s2.fin_sent(x) by {}
@@ -220,6 +221,7 @@ pub(super) proof fn lemma_release_noop(s: Streams, id: u64)
 {
     s.lemma_rx_history();
     s.lemma_tx_history();
+    lemma_turn_refl(s);
     lemma_hist_same(s, s, ISet::empty());
 }
 
@@ -283,6 +285,19 @@ pub open spec fn inits_kept(s0: Streams, s1: Streams) -> bool {
 
 /// `qs4_kept` but the FIN records.
 pub(super) open spec fn qs4_rx_kept(s0: Streams, s1: Streams) -> bool {
+    qs4_rx_part(s0, s1) && line_kept(s0.q@, s1.q@)
+}
+
+/// `qs4_kept` of a delivery, which serves the head of the queue and puts it behind.
+pub(super) open spec fn qs4_head_kept(s0: Streams, s1: Streams) -> bool {
+    &&& local_uni_kept(s0, s1)
+    &&& qs4_rx_part(s0, s1)
+    &&& s1.fins == s0.fins
+    &&& s1.released == s0.released
+}
+
+/// `qs4_rx_kept` but the queue.
+pub(super) open spec fn qs4_rx_part(s0: Streams, s1: Streams) -> bool {
     &&& inits_kept(s0, s1)
     &&& s1.rx_bidi == s0.rx_bidi
     &&& s1.rx_uni == s0.rx_uni
@@ -1175,7 +1190,7 @@ proof fn lemma_rx_same(s0: Streams, s1: Streams)
 /// QS-4b: the same FIN and reset records, the peer limits kept: `send_kept` with anything pushed.
 proof fn lemma_records_same(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>)
     requires
-        qs4_kept(s0, s1),
+        qs4_head_kept(s0, s1),
         s1.resets == s0.resets,
         ends_up(s0, s1),
     ensures
@@ -1251,10 +1266,11 @@ proof fn lemma_frame_hist(
     requires
         frame_post(s0, s1, f, v0, v1, r),
         qs4_kept(s0, s1),
+        s1.wf(),
     ensures
         hist_step(s0, s1, iset![f], None),
 {
-    reveal(hist_by);
+    reveal(hist_core);
     reveal(tops_kept);
     let src = iset![f];
     assert(src.contains(f));
@@ -1291,6 +1307,31 @@ proof fn lemma_frame_hist(
             }
         }
     }
+    assert forall|x: u64| part_on(s0.rx_spec(x), #[trigger] s1.rx_spec(x)) by {
+        let w = s0.rx_window(x);
+        let t0 = s0.rx_trace(x);
+        let u = (if r is Ok && frame_stream_id(f) == Some(x) && frame_recv_in(f) is Some && !s0.is_removed(x) {
+            frame_recv_ins(f)
+        } else {
+            Seq::empty()
+        }) + stop_ins(s0, s1, f, x);
+        assert(s1.rx_window(x) == w);
+        assert(s1.rx_trace(x) == rx_trace_after(s0, f, r, x) + stop_ins(s0, s1, f, x));
+        assert(s1.rx_trace(x) =~= t0 + u);
+        if u.len() == 0 {
+            assert(t0 + u =~= t0);
+        } else {
+            lemma_part_on_push(x, w, t0, u[0]);
+            if u.len() == 1 {
+                assert(t0 + u =~= t0.push(u[0]));
+            } else {
+                assert(t0 + u =~= t0.push(u[0]).push(u[1]));
+                lemma_part_on_push(x, w, t0.push(u[0]), u[1]);
+                lemma_part_on_trans(rfc_recv(x, w, t0), rfc_recv(x, w, t0.push(u[0])), rfc_recv(x, w, t0.push(u[0]).push(u[1])));
+            }
+        }
+    }
+    lemma_turn_on(s0, s1);
     assert(stopped_by(s0, s1, None)) by {
         assert forall|x: u64| stop_moved(s0.rx_spec(x).stop, (#[trigger] s1.rx_spec(x)).stop, false) by {
             assert(ins_from(s0.rx_spec(x).ins, s1.rx_spec(x).ins, x, src));
@@ -1435,7 +1476,7 @@ pub(super) proof fn lemma_head_step(
     has: bool,
 )
     requires
-        qs4_kept(s0, s1),
+        qs4_head_kept(s0, s1),
         forall|j: u64| j != x ==> #[trigger] s1.rx_spec(j) == s0.rx_spec(j),
         has ==> {
             &&& s0.rx_trace(x) == r0.trace()
@@ -1475,7 +1516,8 @@ pub(super) proof fn lemma_deliver_step(s0: Streams, s2: Streams, s1: Streams, x:
     requires
         s1.wf(),
         head_step(s0, s2, x, ev0, ev1),
-        qs4_kept(s0, s2),
+        qs4_head_kept(s0, s2),
+        turn_served(s0, s2),
         qs4_kept(s2, s1),
         s1.resets == s0.resets,
         grants_kept(s0, s2),
@@ -1483,15 +1525,18 @@ pub(super) proof fn lemma_deliver_step(s0: Streams, s2: Streams, s1: Streams, x:
         forall|j: u64| #[trigger] s1.rx_trace(j) == s2.rx_trace(j),
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
     ensures
+        turn_served(s0, s1),
         peer_step(s0, s1, ev_pushed(ev0, ev1)),
         peer_limits_kept(s0, s1),
-        hist_quiet(s0, s1),
+        hist_served(s0, s1),
         rx_judges_kept(s0, s1),
         local_uni_kept(s0, s1),
 {
     lemma_grants_trans(s0, s2, s1);
     lemma_rx_same(s2, s1);
-    lemma_hist_same(s0, s1, ISet::empty());
+    lemma_turn_same(s2, s1);
+    lemma_served_then(s0, s2, s1);
+    lemma_core_same(s0, s1);
     lemma_records_same(s0, s1, ev_pushed(ev0, ev1));
     assert forall|j: u64| #[trigger] s1.rx_spec(j).taken == s0.rx_spec(j).taken && s1.rx_spec(j).stop_ev
         == s0.rx_spec(j).stop_ev by {
@@ -1511,8 +1556,9 @@ pub(super) proof fn lemma_deliver_none(s0: Streams, ev0: Seq<StreamEvent>)
         peer_step(s0, s0, ev_pushed(ev0, ev0)),
         ev_appended(ev0, ev0),
         peer_limits_kept(s0, s0),
-        hist_quiet(s0, s0),
+        hist_served(s0, s0),
 {
+    lemma_turn_refl(s0);
     lemma_hist_same(s0, s0, ISet::empty());
     assert(ev_pushed(ev0, ev0) =~= Seq::<SpecStreamEvent>::empty());
     assert(event_views(ev0) + ev_pushed(ev0, ev0) =~= event_views(ev0));
@@ -1539,6 +1585,7 @@ pub(super) proof fn lemma_quiet_step(s0: Streams, s1: Streams)
     lemma_records_same(s0, s1, Seq::<SpecStreamEvent>::empty());
     lemma_stop_fresh_none(s0, s1, Seq::<SpecStreamEvent>::empty());
     lemma_peer_step_quiet(s0, s1, Seq::<SpecStreamEvent>::empty());
+    lemma_turn_same(s0, s1);
     lemma_hist_same(s0, s1, ISet::empty());
 }
 
@@ -1572,6 +1619,11 @@ pub(super) proof fn lemma_stop_step(s0: Streams, s1: Streams, id: u64, code: u64
         == Some(j)) by {
         assert(s1.rx_window(j) == s0.rx_window(j));
     }
+    assert forall|j: u64| part_on(s0.rx_spec(j), #[trigger] s1.rx_spec(j)) by {
+        assert(s1.rx_window(j) == s0.rx_window(j));
+        lemma_part_on_push(id, s0.rx_window(id), s0.rx_trace(id), SpecRecvIn::Stop { code });
+    }
+    lemma_turn_on(s0, s1);
     lemma_hist_stop(s0, s1, ISet::empty(), Some(id));
 }
 
@@ -1708,6 +1760,7 @@ pub(super) proof fn lemma_app_step(s0: Streams, s1: Streams, fin: Option<u64>, r
     reveal(peer_step_by);
     assert(hist_step(s0, s1, ISet::empty(), w)) by {
         lemma_rx_same(s0, s1);
+        lemma_turn_same(s0, s1);
         lemma_hist_app(s0, s1, w);
     }
     let n = Seq::<SpecStreamEvent>::empty();
