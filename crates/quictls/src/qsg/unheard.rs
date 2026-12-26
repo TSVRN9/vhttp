@@ -125,7 +125,7 @@ proof fn lemma_stood_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps
 
 /// The datagram's pass, if the log is as long after it.
 #[verifier::spinoff_prover]
-proof fn lemma_logged_len(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
+pub(super) proof fn lemma_logged_len(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
     requires
         rx_logged(a, b, d),
     ensures
@@ -190,7 +190,7 @@ proof fn lemma_stood_told(a: SpecQuicServer, b: SpecQuicServer)
 
 /// AEAD_LIMIT_REACHED's check, then `settle`.
 #[verifier::spinoff_prover]
-proof fn lemma_stood_settle(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, now: u64, ev: Seq<AppEvent>)
+pub(super) proof fn lemma_stood_settle(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, now: u64, ev: Seq<AppEvent>)
     requires
         qs_aead_close(s, c, now),
         m == (SpecQuicServer { stash: m.stash, ..c }),
@@ -343,7 +343,7 @@ proof fn lemma_quiet_head(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_quiet_again(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer,
+pub(super) proof fn lemma_quiet_again(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer,
     s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
@@ -397,7 +397,7 @@ proof fn lemma_stood_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now:
 
 /// TLS's step only adds to the log.
 #[verifier::spinoff_prover]
-proof fn lemma_told_ext(s1: SpecQuicServer, s2: SpecQuicServer, r: SpecRand)
+pub(super) proof fn lemma_told_ext(s1: SpecQuicServer, s2: SpecQuicServer, r: SpecRand)
     requires
         exists|now: u64, max: nat| #[trigger] qs_ensures_tls_step(s1, s2, now, r, max),
     ensures
@@ -407,7 +407,7 @@ proof fn lemma_told_ext(s1: SpecQuicServer, s2: SpecQuicServer, r: SpecRand)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_refed_ext(s2b: SpecQuicServer, s3: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+pub(super) proof fn lemma_refed_ext(s2b: SpecQuicServer, s3: SpecQuicServer, now: u64, r: SpecRand, max: nat)
     requires
         exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
             qs_ensures_feed(s2b, s3, tls::flight::Level::OneRtt, now, r, true, max, ok, w, wb),
@@ -518,7 +518,7 @@ proof fn lemma_stood_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: Sp
 
 /// Every such call.
 #[verifier::spinoff_prover]
-proof fn lemma_stood_call(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+pub(super) proof fn lemma_stood_call(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires
         call_at(old, new, t),
         deaf(old.log, new.log),
@@ -550,7 +550,7 @@ proof fn lemma_stood_call(old: SpecQuicServer, new: SpecQuicServer, t: u64)
 
 /// The recovery of the connection it ended is where its history led.
 #[verifier::spinoff_prover]
-proof fn lemma_call_led(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+pub(super) proof fn lemma_call_led(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires
         call_at(old, new, t),
         old.h3s.conn.v_phase_spec() is Open,
@@ -631,7 +631,7 @@ pub proof fn lemma_undisturbed_transmit(old: SpecQuicServer, now: u64, new: Spec
 }
 
 /// Entries that are no packet's do no step that a frame decides.
-proof fn lemma_deaf_ran(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
+pub(super) proof fn lemma_deaf_ran(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
     requires
         log_ran(o, n, b, i, now),
         forall|k: int| i <= k < b.len() ==> !((#[trigger] b[k]) is Got),
