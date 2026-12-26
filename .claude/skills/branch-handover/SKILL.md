@@ -65,3 +65,6 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
   name a spec fn of master/.
 - The gates run by hand in five minutes (the `gate` lines of scripts/prepush.sh): run them before the seeds. carryovers.sh, requirements.sh need the whole history: `git fetch --unshallow`.
 - Two clones never share a `target`: cargo took one's library for the other's tests.
+
+- Run the cheap gates (textgate, proof-callers, rfc-quantity, connview) every day, not at the end: this branch carried four red ones for days, each from a small edit. A clause of `conn_step` or a bridge file goes in through
+  tools/sc_conn_view.py, never by hand in the generated file. A spec fn that an `allowed_*` reads needs a name no other spec fn has, or rfc-quantity refuses the reading.

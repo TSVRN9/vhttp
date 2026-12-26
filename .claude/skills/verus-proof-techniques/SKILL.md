@@ -514,8 +514,7 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
   18%, 21%, 37%, and 78% whole, so half its cost was the last query. The ensures it had to unfold, asserted one after the other at the end: 66%.
 - **A `requires` of thirty clauses, each unfolded by every query**: two opaque halves and a lemma that opens each. `sat::lemma_sat_open_inv_zc`: out at 150% on seed 3, 20% after.
 - **An exec fn that takes the same step twice** (`H3ServerG::receive_rx`: the packets, then the reset tail) carries both step relations in every query after: one step in a fn of its own, 100% to 54% and 15%.
-- **`reveal` of an opaque conjunction for the whole body lets every conjunct loose.** `key_early::lemma_came_acts` needed three of `told_by`'s four and died on three seeds of five after a merge that did not touch it (150% in dev). Splits and
-  hides gave 9% to 50%, by the seed; `assert(the three) by { reveal(told_by); }` gave 5.5% on all of seven.
+
 
 ## From cl-received
 - **A query that never ends or runs out is often a missing premise.** Before a split, look whether the statement is true without one more fact (move 39). Run one fn at a time with a time limit, one lemma per fact.
@@ -527,3 +526,11 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **`dev.sh` green on the modules you touched hides failures in the users**: a merge or a changed definition needs the whole `quick.sh`. Two heavy Verus runs at once on 16 GB get one of them killed: one quick and one dev run at most.
 - A merge resolved by a script: anchor the markers to the line's start, and grep the merged files for markers before the commit.
 
+
+  Then compare the keys of docs/carryovers.tsv with every parent: a row whose text quotes a marker was swallowed by a pattern without the anchor, and only this comparison showed it.
+- **Try the new modules on seeds 1 to 4 in dev before the crate's run** (move 65's copy of tools/dev.py; 13 s a seed). `walk_order::lemma_missed_more` 1.3M on seed 0 and 12M on two others, `sat::lemma_sat_open_inv_sent` 1.8M and 12M on three: the
+  crate's run took 100 minutes to say so. The first was cut into one lemma for "a packet behind this one" and one for the longer list, with one `hide(opens_at)`; the second lost its two `assert .. by` around lemma calls and took the one fact it
+  needs of a lemma with sixteen from a wrapper (`lemma_sat_zy_tied`): at most 5% and 31% on five seeds.
+- `dev.sh` does not run the borrow checker: `match r { Some(d) => Some(d@), .. }` in a ghost argument moves `r`, and only `cargo check`'s neighbour, the whole Verus run, says so. Write `(r->0)@`.
+- **`reveal` of an opaque conjunction for the whole body lets every conjunct loose.** `key_early::lemma_came_acts` needed three of `told_by`'s four and died on three seeds of five after a merge that did not touch it (150% in dev). Splits and
+  hides gave 9% to 50%, by the seed; `assert(the three) by { reveal(told_by); }` gave 5.5% on all of seven.

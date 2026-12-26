@@ -287,7 +287,13 @@ impl Connection {
                     Tracked(bud),
                 );
                 if let Err(c) = r {
-                    proof { reveal(Connection::frame_judged); reveal(super::frame_stop::given_by); reveal(frame_stop); }
+                    proof {
+                        assert forall|k: PacketKind| s0.phase_spec() is Open implies #[trigger] Connection::frame_judged(s0, *self, k, dcid@, f@, Err(c)) by {
+                            reveal(Connection::frame_judged);
+                            reveal(super::frame_stop::given_by);
+                            reveal(frame_stop);
+                        }
+                    }
                     return Err(c);
                 }
                 proof {
@@ -319,7 +325,13 @@ impl Connection {
                     super::frame_stop::lemma_new_cid_moves(s0.peer_cids, limit, *seq, *retire_prior_to, cid@, *reset_token, n0.peer_cids, self.peer_cids);
                     super::frame_stop::lemma_given_new(s0.peer_cids, limit, *seq, *retire_prior_to, cid@, reset_token@, self.peer_cids);
                 }
-                proof { reveal(Connection::frame_judged); reveal(frame_stop); reveal(frame_moves); }
+                proof {
+                    assert forall|k: PacketKind| s0.phase_spec() is Open implies #[trigger] Connection::frame_judged(s0, *self, k, dcid@, f@, Ok(())) by {
+                        reveal(Connection::frame_judged);
+                        reveal(frame_stop);
+                        reveal(frame_moves);
+                    }
+                }
                 Ok(())
             },
             Frame::RetireConnectionId(s) => self.on_retire_frame(dcid, *s, rand, Tracked(bud)),

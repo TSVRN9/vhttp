@@ -1936,16 +1936,23 @@ proof fn lemma_sat_open_inv_sent(w: SatOpen, p: SatOpenParts)
     ensures
         conn_inv(w.zy),
 {
-    assert(crate::conn::conn_ld_ok(w.zy)) by {
-        lemma_sat_open_ld(w, p);
-        crate::api_spec::ld_run::lemma_sat_ld();
-    }
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_limits(w, p);
     lemma_sat_ev_data(w.tp, p);
-    assert(crate::rfc_conn::conn_tied(w.zy)) by {
-        lemma_sat_open_tied(w, p);
-    }
+    lemma_sat_zy_tied(w, p);
     lemma_sat_open_inv1(w.zy, w.tp);
+}
+
+/// `lemma_sat_open_tied` of the view after the send alone (for the rlimit of its user).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_zy_tied(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        crate::rfc_conn::conn_tied(w.zy),
+{
+    lemma_sat_open_tied(w, p);
 }
 
 /// `lemma_sat_open_tied` of the view after the handshake alone (for the rlimit of its user).
