@@ -2220,6 +2220,8 @@ proof fn lemma_sat_open_zw_b(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_ld(w, p);
     crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_tied(w, p);
+    lemma_sat_open_limits(w, p);
+    assert(crate::api_spec::ld_acked::ackless(w.zw.rx_log));
     reveal(sat_half_b);
 }
 
@@ -2257,6 +2259,8 @@ proof fn lemma_sat_open_zt_b(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_ld(w, p);
     crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_tied(w, p);
+    lemma_sat_open_limits(w, p);
+    assert(crate::api_spec::ld_acked::ackless(w.zt.rx_log));
     reveal(sat_half_b);
 }
 

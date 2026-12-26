@@ -381,6 +381,17 @@ proof fn lemma_due_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
 }
 
 #[verifier::spinoff_prover]
+pub proof fn lemma_due_byte(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
+        owes_stream(h, cfg, a, l, id, n),
+    ensures
+        debt(h, cfg, l, a, until, Duty::Stream(id, n)),
+{
+    hide(tls);
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_free_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         free(h, cfg, l, a),
@@ -480,6 +491,16 @@ pub proof fn lemma_window_owing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         owing(h, cfg, l, a, until, Duty::StreamData(id, n)),
 {
     lemma_free_owes(h, cfg, l, a, until, Duty::StreamData(id, n));
+}
+
+pub proof fn lemma_streams_owing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: u64)
+    requires
+        free(h, cfg, l, a),
+        owes_streams(h, cfg, l, a, n),
+    ensures
+        owing(h, cfg, l, a, until, Duty::Streams(n)),
+{
+    lemma_free_owes(h, cfg, l, a, until, Duty::Streams(n));
 }
 
 pub proof fn lemma_done_owing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)

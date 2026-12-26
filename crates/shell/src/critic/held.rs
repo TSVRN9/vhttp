@@ -56,16 +56,6 @@ pub open spec fn new_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_due_byte(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
-    requires
-        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
-        owes_stream(h, cfg, a, l, id, n),
-    ensures
-        debt(h, cfg, l, a, until, Duty::Stream(id, n)),
-{
-}
-
-#[verifier::spinoff_prover]
 proof fn lemma_byte_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat)
     requires
         may_go(h, cfg, l, a),
@@ -89,7 +79,7 @@ pub proof fn lemma_byte_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     hide(tls);
     hide(owes_stream);
     lemma_free_up(h, cfg, l, a);
-    lemma_due_byte(h, cfg, l, a, id, n, until);
+    crate::critic::debt::lemma_due_byte(h, cfg, l, a, id, n, until);
 }
 
 #[verifier::spinoff_prover]

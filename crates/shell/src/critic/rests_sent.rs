@@ -132,8 +132,8 @@ proof fn lemma_cut_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     ensures
         owes(h, cfg, l, a, until, Duty::Reset(id)),
 {
-    reveal(free);
-    lemma_free_up(h, cfg, l, a);
+    crate::critic::debt::lemma_reset_owed(h, cfg, l, a, id, until);
+    reveal(crate::critic::debt::owing);
 }
 
 /// Few streams have bytes to send, or data in flight: not `all_busy`.
@@ -200,11 +200,24 @@ proof fn lemma_more_due(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
         params_ok(cfg),
         owes_streams(g, cfg, l, a, n),
     ensures
-        owes(g, cfg, l, a, until, Duty::Streams(n)),
+        crate::critic::debt::owing(g, cfg, l, a, until, Duty::Streams(n)),
         lifted(g, cfg, l, a, Duty::Streams(n)),
 {
     hide(owes_streams);
+    crate::critic::debt::lemma_free(g, cfg, l, a);
+    crate::critic::debt::lemma_streams_owing(g, cfg, l, a, until, n);
     lemma_few_busy(g, cfg, l, a, u);
+    lemma_more_lifted(g, cfg, l, a, n);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_more_lifted(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: u64)
+    requires
+        params_ok(cfg),
+        !all_busy(g, l, a),
+    ensures
+        lifted(g, cfg, l, a, Duty::Streams(n)),
+{
 }
 
 /// Nor with the client's `n` request streams used up and all but one of them, `x`, over.
@@ -236,6 +249,7 @@ pub proof fn lemma_waited_streamless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
     let (g, a) = (h.take(at), l.acts.take(i));
     lemma_all_but_one(g, cfg, l, a, n, x);
     lemma_more_due(g, cfg, l, a, until, n, u);
+    reveal(crate::critic::debt::owing);
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Streams(n));
 }
 
