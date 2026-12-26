@@ -61,6 +61,22 @@ that a run leaves no poll off, `quictls went::lemma_went_spent` that such a poll
 mark goes up at no other step. So a slot has, between units, a moment with the window full and nothing sent since (`home_full::just_met`),
 and in the midst of a poll one before which all that is acknowledged left (`met`).
 
+## Where the connection is (row mm-path-act)
+
+Of every life, whatever its addresses: after each unit that left slot `c` open, a 1-RTT packet that moves a connection (`pathed::follows`: the
+newest, with a frame that is no probing one; RFC 9000 §9.3) moved this one, or the path table says why not and `Act::Path` stands right after the packet.
+
+| Layer | What it says | Where |
+|---|---|---|
+| quic | one packet: the active path is the datagram's, or that one does not `reaches` (`path_followed`); then of a datagram (`rx_followed`) | api_spec/conn_paths.rs, followed.rs |
+| quic | of a datagram's packets only the last may be a 1-RTT one (§12.2, `short_ends`) | api_spec/walk_gen.rs |
+| quictls | the same of `receive` and `pump_backlog`, over the refeed (`told`) | followed.rs |
+| shell | the act in the whole lives | pathed.rs, woven.rs |
+| shell | `roads_told`, in `story::accounted_by`; what it refuses in critic/roads.rs | roads.rs |
+
+Not proved: `path_ok` of the act. The row lists what is missing, each by itself. One needs a ruling: for a client with an empty Source
+CID `path_ok` is false of today's server (dq-migrate-zero-cid), and `cid_reuse_ok` was ruled not to be weakened.
+
 ## What does not agree
 
 No row is left with a history that shows a clause too strict (docs/areas/cl-stmt.md put right `mm-evict-probes`, `mm-active-path`, `mm-loss-frames`, `mm-persist-once`, `mm-pto-room` and `mm-burst-used`). Rows
