@@ -68,7 +68,7 @@ pub open spec fn replies_told(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<
 }
 
 /// Bytes that ask for no answer are owed none.
-proof fn lemma_asks_none(cfg: SpecConfig, hd: Seq<u8>)
+pub proof fn lemma_asks_none(cfg: SpecConfig, hd: Seq<u8>)
     ensures
         reply_to(cfg, hd) is Some ==> !asks_none(hd) && hd.len() > 0,
 {

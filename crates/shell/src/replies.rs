@@ -555,7 +555,7 @@ proof fn lemma_ask_held(q: SpecQuicServer, id: u64)
 
 /// The responses that life `j` had written at step `k` are the last life's too.
 #[verifier::spinoff_prover]
-proof fn lemma_held_on(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int)
+pub proof fn lemma_held_on(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int)
     requires
         told_ok(t, h, cfg, ls, ms),
         reads_at(t.r, k),

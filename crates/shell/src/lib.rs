@@ -39,6 +39,9 @@ pub mod fed_once;
 pub mod tp_ids;
 pub mod story;
 pub mod strip;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod held_back;
 pub mod heard;
 pub mod heard_fold;
 pub mod heard_step;
