@@ -128,7 +128,7 @@ fn the_path_come_back_to_is_kept() {
 }
 
 /// The client goes to path 1, back and to path 1 again within a round trip, and is challenged there twice. RFC 9000 §8.2.3: its answer to the first
-/// validates path 1. Ours takes the answer to the newest alone: what is asserted here is that fault (row path-earlier-answer), to be turned
+/// validates path 1. Ours takes the answer to the newest alone: what is asserted here is that fault (row mm-earlier-answer), to be turned
 /// round when it is mended.
 #[test]
 fn an_answer_to_the_earlier_challenge_is_passed_over() {
