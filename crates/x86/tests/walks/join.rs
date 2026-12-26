@@ -190,6 +190,7 @@ impl J<'_> {
             self.busy.pop();
             if let Some(r) = r { self.to.insert((o, n), r); return r; }
         }
+        if let Some(r) = self.short(o, n) { self.to.insert((o, n), r); return r; }
         // it may have been named on the way
         if let Some(x) = self.to.get(&(o, n)) { return *x; }
         if top <= 0xff { if let Some(r) = self.larger(o, n).or_else(|| self.next(o, n)) { self.to.insert((o, n), r); return r; } }
@@ -289,6 +290,28 @@ impl J<'_> {
             let Some(b) = self.base(l[0].0, l[1].0) else { continue };
             let x = self.term(w[0], w[1]);
             return Some(self.at(Some(b), x, 1, l[0].1));
+        }
+        None
+    }
+    /// The pair as another less a number of the entry, though one side has the difference written otherwise: how far the shorter of two begins in the longer, which is 0 where it is the longer.
+    fn short(&mut self, o: usize, n: usize) -> Option<usize> {
+        for s in 0..2 {
+            let Node::Bin(Op::Sub, x, y) = self.a[s].ns[[o, n][s]] else { continue };
+            if !matches!(self.a[s].ns[y], Node::Var(k) if k < V_CUT) { continue; }
+            let e = 1 - s;
+            let Some(b) = self.over(s, y) else { continue };
+            let Some(u) = self.back(e, b) else { continue };
+            for i in 0..self.all.len() {
+                let w = [self.all[i].0, self.all[i].1];
+                if w[s] != x || w == [o, n] || self.busy.contains(&(w[0], w[1])) { continue; }
+                let d = x86::tv_term::bin(&mut self.a[e], Op::Sub, w[e], u, 8);
+                if !x86::ef_same::same_val(&mut self.a[e], self.f[e], d, [o, n][e], 1) { continue; }
+                self.busy.push((o, n));
+                let x = self.term(w[0], w[1]);
+                self.busy.pop();
+                if let Some(r) = self.to.get(&(o, n)) { return Some(*r); }
+                return Some(x86::tv_term::bin(&mut self.out, Op::Sub, x, b, 8));
+            }
         }
         None
     }
@@ -624,6 +647,13 @@ impl J<'_> {
             if x86::tv_term::range(&self.out, &r, v).0 > 0 { continue; }
             let z = konst(&mut self.out, 0);
             r.push(Fact { t: x86::tv_term::bin(&mut self.out, Op::Eq, v, z, 8), v: 0 });
+        }
+        // what a number of the entry is taken off is not below it (`short`)
+        let ts: Vec<(usize, usize)> = self.to.values().filter_map(|t| match self.out.ns[*t] { Node::Bin(Op::Sub, x, y) if matches!((self.out.ns[x], self.out.ns[y]), (Node::Var(i), Node::Var(k)) if i >= V_CUT && k < V_CUT) => Some((x, y)), _ => None }).collect::<std::collections::BTreeSet<_>>().into_iter().take(8).collect();
+        for (x, y) in ts {
+            let f = Fact { t: x86::tv_term::bin(&mut self.out, Op::Lt, x, y, 8), v: 0 };
+            if r.iter().any(|g| g.t == f.t) { continue; }
+            if (0..2).all(|s| self.back(s, f.t).is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, 0))) { r.push(f); }
         }
         // a count is no more than the address that goes up beside it, which no object lets go round the end: so the count does not either
         let moved = |a: &Arena, t: usize| matches!(a.ns[t], Node::Bin(Op::Add, x, c) if matches!(a.ns[c], Node::Const(c) if 1 < c && c >> 32 == 0) && !matches!(a.ns[x], Node::Var(k) if k < V_CUT));

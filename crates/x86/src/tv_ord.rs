@@ -295,7 +295,7 @@ fn le_new(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, w: &
             return true;
         }
     }
-    if le_less(a, fs, u, v, k, fuel, w) { return true; }
+    if le_less(a, fs, u, v, k, fuel, w) || le_onward(a, fs, u, v, k, fuel, w) { return true; }
     // what `v` is no less than
     if let Some((x, c)) = plus(a, v) {
         if (c <= 0 || at_most(a, fs, x, u64::MAX - c as u64, 3)) && le_in(a, fs, u, x, k + c, fuel - 1, w) {
@@ -402,23 +402,86 @@ proof fn lemma_minus(x: u64, y: u64)
     if y <= x { vstd::arithmetic::div_mod::lemma_small_mod((x - y) as nat, 0x1_0000_0000_0000_0000); }
 }
 
+/// `y` is not 0, by the facts or as the difference of two of which one is more than the other: what a count has left to go.
+fn some(a: &Arena, fs: &Vec<Fact>, y: usize, fuel: u8, z: &mut Tried) -> (r: bool)
+    requires a.wf(), a.has(y), facts_in(a.ns@, fs@), fuel > 0,
+    ensures r ==> forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, y) >= 1,
+    decreases fuel, 0nat, 0nat,
+{
+    hide(val);
+    hide(facts_ok);
+    if at_least(a, fs, y, 1) { return true; }
+    proof { assert(node_ok(a.ns@[y as int], y as int)); }
+    let (g, h) = match a.ns[y] { Node::Bin(Op::Sub, g, h) => (g, h), _ => return false };
+    if !le_in(a, fs, h, g, -1, fuel - 1, z) { return false; }
+    proof {
+        lemma_node_bin(*a, y, Op::Sub, g, h);
+        assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, y) >= 1 by {
+            assert(le_at(a.ns@, q, h, g, -1));
+            lemma_minus(val(a.ns@, q, g), val(a.ns@, q, h));
+        }
+    }
+    true
+}
+
 /// `u <= v + k` for `u` a difference `x - y` that does not wrap: it is no more than `x`.
 fn le_less(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z: &mut Tried) -> (r: bool)
+    requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@), -FAR <= k <= FAR, fuel > 0,
+    ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
+    decreases fuel, 0nat, 1nat,
+{
+    hide(val);
+    hide(facts_ok);
+    proof { assert(node_ok(a.ns@[u as int], u as int)); }
+    let (x, y) = match a.ns[u] { Node::Bin(Op::Sub, x, y) => (x, y), _ => return false };
+    // less than `x`, where what is taken off is not 0
+    let j: i128 = if some(a, fs, y, fuel, z) { k + 1 } else { k };
+    if !le_in(a, fs, x, v, j, fuel - 1, z) || !le_in(a, fs, y, x, 0, fuel - 1, z) { return false; }
+    proof {
+        lemma_node_bin(*a, u, Op::Sub, x, y);
+        assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by {
+            assert(le_at(a.ns@, q, x, v, j as int));
+            assert(j == k || val(a.ns@, q, y) >= 1);
+            assert(le_at(a.ns@, q, y, x, 0));
+            lemma_minus(val(a.ns@, q, x), val(a.ns@, q, y));
+        }
+    }
+    true
+}
+
+/// `t` as `h + (x - g)`.
+fn onward(a: &Arena, t: usize) -> (r: Option<(usize, usize, usize)>)
+    requires a.wf(), a.has(t),
+    ensures r matches Some(s) ==> a.has(s.0) && a.has(s.1) && a.has(s.2) && forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(val(a.ns@, q, s.0) + wrap(val(a.ns@, q, s.1) - val(a.ns@, q, s.2))),
+{
+    proof { assert(node_ok(a.ns@[t as int], t as int)); }
+    let (p, y) = match a.ns[t] { Node::Bin(Op::Add, p, y) => (p, y), _ => return None };
+    proof { lemma_node_bin(*a, t, Op::Add, p, y); assert(node_ok(a.ns@[p as int], p as int)); assert(node_ok(a.ns@[y as int], y as int)); }
+    if let Node::Bin(Op::Sub, x, g) = a.ns[y] { proof { lemma_node_bin(*a, y, Op::Sub, x, g); } return Some((p, x, g)); }
+    if let Node::Bin(Op::Sub, x, g) = a.ns[p] { proof { lemma_node_bin(*a, p, Op::Sub, x, g); } return Some((y, x, g)); }
+    None
+}
+
+/// `u <= v + k` for `u` a sum `h + (x - g)` with `h` no more than `g`, or less: an index into the end of an array that is `g` long, of an array that is `x` long.
+fn le_onward(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z: &mut Tried) -> (r: bool)
     requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@), -FAR <= k <= FAR, fuel > 0,
     ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
     decreases fuel, 0nat,
 {
     hide(val);
     hide(facts_ok);
-    proof { assert(node_ok(a.ns@[u as int], u as int)); }
-    let (x, y) = match a.ns[u] { Node::Bin(Op::Sub, x, y) => (x, y), _ => return false };
-    if !le_in(a, fs, x, v, k, fuel - 1, z) || !le_in(a, fs, y, x, 0, fuel - 1, z) { return false; }
+    let (h, x, g) = match onward(a, u) { Some(s) => s, None => return false };
+    if !le_in(a, fs, g, x, 0, fuel - 1, z) { return false; }
+    let j: i128 = if le_in(a, fs, h, g, -1, fuel - 1, z) { 1 } else { 0 };
+    if j == 0 && !le_in(a, fs, h, g, 0, fuel - 1, z) || !le_in(a, fs, x, v, k + j, fuel - 1, z) { return false; }
     proof {
-        lemma_node_bin(*a, u, Op::Sub, x, y);
         assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by {
-            assert(le_at(a.ns@, q, x, v, k as int));
-            assert(le_at(a.ns@, q, y, x, 0));
-            lemma_minus(val(a.ns@, q, x), val(a.ns@, q, y));
+            assert(le_at(a.ns@, q, g, x, 0));
+            assert(le_at(a.ns@, q, h, g, -j));
+            assert(le_at(a.ns@, q, x, v, k + j));
+            let (h, x, g) = (val(a.ns@, q, h), val(a.ns@, q, x), val(a.ns@, q, g));
+            lemma_minus(x, g);
+            vstd::arithmetic::div_mod::lemma_small_mod((h + (x - g)) as nat, 0x1_0000_0000_0000_0000);
         }
     }
     true

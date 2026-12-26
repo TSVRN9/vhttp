@@ -595,8 +595,10 @@ fn all_functions() {
                                 again.push(i);
                                 continue;
                             }
-                            if !v.has(fit[h.to].as_ref().unwrap()) { lost[f] = true; why.entry("an argument elsewhere".into()).or_default().push(format!("{:x} {}", h.m.pc, s.name)); continue; }
+                            if !v.has(fit[h.to].as_ref().unwrap()) { if std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d)) { eprintln!("ELSEWHERE {}: {v:?}", ss[at[h.to]].name); node(&h.a, &h.facts, &h.st, &h.m); } lost[f] = true; why.entry("an argument elsewhere".into()).or_default().push(format!("{:x} {}", h.m.pc, s.name)); continue; }
                         } else {
+                            // a call that leaves nothing of what fitted the others
+                            if fit[h.to].is_some() && v.clone().and(fit[h.to].as_ref()).loose() > fit[h.to].as_ref().unwrap().loose() && std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d)) { eprintln!("ELSEWHERE {}", ss[at[h.to]].name); node(&h.a, &h.facts, &h.st, &h.m); }
                             if !seen[h.to].iter().any(|x| x.0 == f && x.1 == v) { seen[h.to].push((f, v.clone())); }
                             let v = v.and(fit[h.to].as_ref());
                             if Some(&v) != fit[h.to].as_ref() {

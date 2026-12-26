@@ -210,6 +210,10 @@ or because no value is left between the bounds they give (`tv_few`).
 | the bytes of a word put together from bytes, by sums or by OR, are those bytes | `tv_dig`, `tv_simp::strip` |
 | two loads side by side, the upper one shifted above the lower, are one load of both: a move of 16 bytes that begins inside of a word gives two pieces of a word | `tv_term::join_bytes` |
 | the first bytes of a word that a fact knows are the low bytes of what it is; the ones after them `part` gives | `tv_was::first` |
+| one bit of a word has many forms (`y & 2^k`, `(y >> k) & 1`, the top bit of its low bytes, and those compared with a constant); a fact about one decides the others | `tv_rule_bit::told` |
+| the larger of two words, made by a CMOV, is the one that a fact says is not below the other | `tv_chosen::chosen` |
+| `x - y < x` where a fact makes `y` at least 1; `h + (x - g) <= v + k` where `h <= g <= x <= v + k`, or one more where `h < g` | `tv_ord::{some, le_onward}` |
+| two addresses whose difference no single sum shows are compared as linear forms | `tv_ret::x_off` with `far` |
 | `((y & 2^k) == 0) == 0` is `(y >> k) & 1`; a mask of a load is a mask of the narrower load | `tv_rule_bit` |
 | an OR is below the bound of its parts with all lower bits set; a shift of a range that has one value has it; a range of one value is that value | `tv_term::range`, `known` |
 | two sums are equal if their difference is 0 as a linear form | `tv_lin::lin_eq` |
@@ -269,6 +273,7 @@ or because no value is left between the bounds they give (`tv_few`).
 - A function whose entry has changed begins its rounds anew, a dozen times at most (`again_of`).
 - An index into a ring is `x`, or `x - c` where it is not below the length `c`: where MIR has gone one of the two ways and the machine selects, the pair is the machine's selection (`J::wrapped`). The length must have a name on both sides.
 - Of what is read across words that have names, the word across has a name too, and the cut says of each byte that two of them share that it is the same (`across`, `Tr::astride`): a value of an enum goes by its tag and by the 31 bytes after it in the machine, and
+- A pair of the arrival that is another pair less a variable of the entry (`off = max - len`) is written so, with the fact that the subtraction does not wrap (`J::short`).
   by four words in MIR.
 - MIR's count may be a term over the machine's, `1 - x` where the machine counts down; that it is not past its bound and not 0 is asked of it as of a name (`counts` in `J::facts`). A name that is `c - x` is known as `x * -1 + c` as well, as MIR writes it.
 - A counter that is known by its next value, `x - 1`, is named first, and so is a variable that two terms are multiples of: an address that many elements on is then told by it (`cut_of`, `Tr::term`).

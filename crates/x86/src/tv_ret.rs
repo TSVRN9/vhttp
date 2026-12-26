@@ -179,6 +179,38 @@ proof fn lemma_shift(s: int, k: u64, l: u64, c: u64)
     if l >= k { assert(s + k + c == s + l); } else { assert(s + k + c == m + (s + l)); vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(s + l, m); }
 }
 
+/// The sum `t` has a difference in it.
+fn taken(a: &Arena, t: usize, fuel: u8) -> bool
+    requires a.wf(), a.has(t),
+    decreases fuel,
+{
+    proof { assert(node_ok(a.ns@[t as int], t as int)); }
+    match a.ns[t] {
+        Node::Bin(Op::Sub, _, _) => true,
+        Node::Bin(Op::Add, x, y) => fuel > 0 && (taken(a, x, fuel - 1) || taken(a, y, fuel - 1)),
+        _ => false,
+    }
+}
+
+/// `t` is `p + c` as a linear form: an index `n - (l - i)` counted from the end, which MIR has as `i + (n - l)`.
+fn far(a: &Arena, t: usize, p: usize) -> (r: Option<u64>)
+    requires a.wf(), a.has(t), a.has(p),
+    ensures r matches Some(c) ==> forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(val(a.ns@, q, p) + c),
+{
+    let l = crate::tv_lin::diff(a, t, p);
+    if l.ts.len() > 0 { return None; }
+    proof {
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(val(a.ns@, q, p) + l.k) by {
+            let (v, w) = (val(a.ns@, q, t) as int, val(a.ns@, q, p) as int);
+            assert(crate::tv_lin::cg(crate::tv_lin::lval(a.ns@, q, l), v - w));
+            assert(crate::tv_lin::lval(a.ns@, q, l) == l.k);
+            crate::tv_lin::lemma_cg_add(l.k as int, v - w, w, w);
+            vstd::arithmetic::div_mod::lemma_small_mod(v as nat, 0x1_0000_0000_0000_0000);
+        }
+    }
+    Some(l.k)
+}
+
 /// `t` is `p + c`: `c`.
 pub fn x_off(a: &Arena, t: usize, p: usize) -> (r: Option<u64>)
     requires a.wf(), a.has(t), a.has(p),
@@ -186,7 +218,7 @@ pub fn x_off(a: &Arena, t: usize, p: usize) -> (r: Option<u64>)
 {
     let (l, k) = (lin(a, t, 4), lin(a, p, 4));
     let same = (id_eq(l.x, k.x) && id_eq(l.y, k.y)) || (id_eq(l.x, k.y) && id_eq(l.y, k.x));
-    if !same { return None; }
+    if !same { return if taken(a, t, 3) || taken(a, p, 3) { far(a, t, p) } else { None }; }
     let c = l.c.wrapping_sub(k.c);
     proof {
         assert forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(val(a.ns@, q, p) + c) by {
