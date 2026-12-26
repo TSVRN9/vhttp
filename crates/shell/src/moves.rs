@@ -19,6 +19,8 @@ use crate::compose::stretch;
 #[cfg(verus_keep_ghost)]
 use crate::exact::{led_of, lives_are};
 use crate::fair::*;
+#[cfg(verus_keep_ghost)]
+use crate::flushed::polls_end;
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::story::{accounted_by, Story};
@@ -139,11 +141,21 @@ pub open spec fn done_soon(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) 
     forall|j: int, c: ConnId, x: int, y: int, d: Duty| 0 <= j < ls.len() && uses(d) ==> #[trigger] done_in(t, h, cfg, ls, j, c, x, y, d)
 }
 
-/// The responses are. The one part of `done_soon` that no proof gives yet (row moves-done-soon).
+/// At the clock read of step `k`, if life `j` in slot `c` owes request `id` its response, the connection is open and holds the request; and
+/// if nothing but the server keeps it from answering, no earlier output of its waits.
 #[verifier::opaque]
-pub open spec fn replies_soon(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    forall|j: int, c: ConnId, x: int, y: int, id: u64|
-        0 <= j < ls.len() ==> #[trigger] done_in(t, h, cfg, ls, j, c, x, y, Duty::Reply(id))
+pub open spec fn reply_due(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, k: int, id: u64) -> bool {
+    let v = t.r.views[k].slots[c].q.h3s;
+    &&& in_debt(h, cfg, l, pos(t.r, k), Duty::Reply(id)) ==> v.conn.v_phase_spec() is Open && v.held.contains_key(id)
+    &&& owed_at(t.r, h, cfg, l, Duty::Reply(id), k) ==> v.pending.len() == 0
+}
+
+/// So of every connection and every request, at every clock read: what the lives owe as responses, the connections say. It speaks of
+/// single views alone (row moves-replies-due).
+#[verifier::opaque]
+pub open spec fn replies_due(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    forall|k: int, c: ConnId, j: int, id: u64|
+        reads_at(t.r, k) && 0 <= j < ls.len() && leads(t.run, t.units, t.at[k], c, j) ==> #[trigger] reply_due(t, h, cfg, ls[j], c, k, id)
 }
 
 // =====================================================================================================================
@@ -777,6 +789,7 @@ pub open spec fn woven_at_ok(t: Told) -> bool {
     &&& forall|j: int, k: int| 0 <= j <= k < t.at.len() ==> #[trigger] t.at[j] <= #[trigger] t.at[k]
     &&& forall|k: int| 0 <= k < t.r.ts.len() ==> clock_first(#[trigger] t.r.ts[k], t.units, t.at[k], t.at[k + 1])
     &&& forall|k: int| 0 <= k < t.r.ts.len() ==> stretch(t.run, t.units, t.at[k], t.at[k + 1], Some(#[trigger] t.r.ts[k]))
+    &&& forall|k: int| 0 <= k < t.at.len() ==> polls_end(t.run, t.units, 0, #[trigger] t.at[k])
 }
 
 /// `t` is the schedule of a run the server theorem holds of, with history `h`; `ls` are its lives, and `ms` those with loss recovery's
@@ -1056,8 +1069,8 @@ pub open spec fn told_of(r: Run, y: Story) -> Told {
 }
 
 /// **Clause E6 over the lives.** The server's schedule and its account, as it keeps them; of the lives, that each rests where the server
-/// has nothing in hand for it (`lives_asleep`: `asleep_ok`), and that its responses are made after a few pumps (`replies_soon`; the bytes that
-/// came in are used after a few: `soon::lemma_done_soon`). Then no connection that has something to do waits longer than the master allows (`master::moves`), up to the clock's last value.
+/// has nothing in hand for it (`lives_asleep`: `asleep_ok`), and that a request the life owes its response is held by the
+/// connection (`replies_due`); that the bytes that came in and the requests are done with after a few pumps, `soon::lemma_done_soon` proves. Then no connection that has something to do waits longer than the master allows (`master::moves`), up to the clock's last value.
 pub proof fn theorem_moves(r: Run, v: SpecServer, next: bool, y: Story)
     requires
         run_at(r, v, next),
@@ -1065,8 +1078,8 @@ pub proof fn theorem_moves(r: Run, v: SpecServer, next: bool, y: Story)
         accounted_by(v.hist, v.cfg, y),
         asides_few(r.ts),
         lives_asleep(told_of(r, y), v.hist, v.cfg, y.whole()),
-        replies_soon(told_of(r, y), v.hist, v.cfg, y.whole()),
-        crate::tp_ids::params_wide(v.cfg),
+        replies_due(told_of(r, y), v.hist, v.cfg, y.whole()),
+        params_ok(v.cfg) && crate::tp_ids::params_wide(v.cfg),
     ensures
         all_move(v.hist, v.cfg, y.whole()),
 {
@@ -1108,6 +1121,9 @@ pub proof fn lemma_told_ok(r: Run, v: SpecServer, next: bool, y: Story)
         reveal(woven);
         reveal(woven_at_ok);
         assert(woven_at(r, y.run, y.units, t.at));
+        assert forall|k: int| 0 <= k < t.at.len() implies polls_end(t.run, t.units, 0, #[trigger] t.at[k]) by {
+            crate::flushed::lemma_flushed_polls(t.run, t.units, t.at[k]);
+        }
     }
     lemma_account_lives(h, v.cfg, y);
     reveal(told_ok);

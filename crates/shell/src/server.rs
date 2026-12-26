@@ -1929,6 +1929,7 @@ proof fn lemma_timer_run(
         } else {
             drawn_pool(p, p0) && (unit_ok(v, Unit::Timer { now, rnd: rand_of(p) }, vs[0]) || unit_ok(v, Unit::Deferred { pool: p0 }, vs[0]))
         },
+        unit_served(v, c, vs),
         slot_tail(c, vs),
     ensures
         explained(vs.last(), r.0, r.1),
@@ -1963,8 +1964,7 @@ proof fn lemma_timer_run(
     lemma_kept_draw(v.hist, run1, units1, v.hist, r.0, r.1);
     lemma_draw_on(v.hist, run1, units1, v.hist, r.0, r.1, y, y, p, p, m);
     lemma_told_trans(v, vs[0], vs.last());
-    lemma_ran_push(v, run, units, u, vs[0], None);
-    lemma_ran_trans(run, units, run1, units1, r.0, r.1, None, None);
+    lemma_ran_unit(v, run, units, u, vs, r.0, r.1, c, None);
     r
 }
 
@@ -2031,6 +2031,7 @@ proof fn lemma_part_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, c
         now == v.last_now,
         explained(v, run, units),
         unit_ok(v, Unit::Part { c, end, now }, vs[0]),
+        unit_served(v, tc, vs),
         slot_tail(tc, vs),
         clock_read(v.hist),
         stop_read(v.hist),
@@ -2046,8 +2047,7 @@ proof fn lemma_part_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, c
     let r = lemma_unit_preserves_tail(run.push(vs[0]), units.push(Unit::Part { c, end, now }), tc, vs);
     lemma_told_trans(v, vs[0], vs.last());
     let u = Unit::Part { c, end, now };
-    lemma_ran_push(v, run, units, u, vs[0], Some(aside()));
-    lemma_ran_trans(run, units, run.push(vs[0]), units.push(u), r.0, r.1, Some(aside()), None);
+    lemma_ran_unit(v, run, units, u, vs, r.0, r.1, tc, Some(aside()));
     r
 }
 
@@ -2062,6 +2062,7 @@ proof fn lemma_pump_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, n
                 && tail_served(c, vs),
             None => unit_ok(v, Unit::Deferred { pool: p0 }, vs[0]) && !(t.src is Datagram),
         },
+        unit_served(v, c, vs),
         slot_tail(c, vs),
         at_draw(v.hist, run, units, 1, p, p0),
         drawn_pool(m2, p0),
@@ -2094,8 +2095,7 @@ proof fn lemma_pump_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, n
         lemma_ran_pump(v, run, units, Unit::Pump { now, rnd }, vs, r.0, r.1, c, t);
     } else {
         let u = Unit::Deferred { pool: p0 };
-        lemma_ran_push(v, run, units, u, vs[0], Some(t));
-        lemma_ran_trans(run, units, run.push(vs[0]), units.push(u), r.0, r.1, Some(t), None);
+        lemma_ran_unit(v, run, units, u, vs, r.0, r.1, c, Some(t));
     }
     r
 }
@@ -2107,6 +2107,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         now == v.last_now,
         explained(v, run, units),
         dispatch_ok(v, d, from, now, rand_of(m2), vs[0]) || unit_ok(v, Unit::Dropped { d, from, now, pool: p0 }, vs[0]),
+        unit_served(v, c, vs),
         slot_tail(c, vs),
         at_draw(v.hist, run, units, 1, p, p0),
         drawn_pool(m2, p0),
@@ -2141,8 +2142,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
     };
     lemma_work_drew(v, run, units, p, p0, m2, u, c, vs, r);
     lemma_told_trans(v, vs[0], vs.last());
-    lemma_ran_push(v, run, units, u, vs[0], Some(t));
-    lemma_ran_trans(run, units, run.push(vs[0]), units.push(u), r.0, r.1, Some(t), None);
+    lemma_ran_unit(v, run, units, u, vs, r.0, r.1, c, Some(t));
     r
 }
 

@@ -14,6 +14,8 @@ use crate::theorem::{sent_ok, units_frame};
 #[allow(unused_imports)]
 use crate::theorem::{SpecServer, Unit};
 #[cfg(verus_keep_ghost)]
+use crate::units::{tail_served, unit_served};
+#[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::transmit_step;
 #[allow(unused_imports)]
 use quic::route::ConnId;
@@ -36,10 +38,31 @@ pub open spec fn poll_goes_on(run: Seq<SpecServer>, units: Seq<Unit>, i: int, n:
     } && d == c)
 }
 
-/// Every transmit among the steps from `m` to `n` went on, step after step, until its connection had nothing to send.
+/// The units that move a connection, with the shell's own calls on it after them.
+pub open spec fn moves_one(u: Unit) -> bool {
+    u is Datagram || u is Timer || u is Pump || u is Part
+}
+
+/// The shell's own calls after step `i`, up to view `e - 1`, are on connection `c`, and with them it was served (`units::unit_served`).
+pub open spec fn work_served(run: Seq<SpecServer>, units: Seq<Unit>, i: int, n: int, c: ConnId, e: int) -> bool {
+    &&& i + 1 < e <= n + 1
+    &&& forall|k: int| i < k < e - 1 ==> #[trigger] units[k] == (Unit::Slot { c })
+    &&& unit_served(run[i], c, run.subrange(i + 1, e))
+    // a backlog step is of the queue's head
+    &&& units[i] is Pump ==> run[i].backlog.len() > 0 && run[i].backlog[0] == c && tail_served(c, run.subrange(i + 1, e))
+}
+
+/// So it is if step `i` is such a unit.
+pub open spec fn work_ends(run: Seq<SpecServer>, units: Seq<Unit>, i: int, n: int) -> bool {
+    moves_one(units[i]) ==> exists|c: ConnId, e: int| #[trigger] work_served(run, units, i, n, c, e)
+}
+
+/// Every transmit among the steps from `m` to `n` went on, step after step, until its connection had nothing to send; and every
+/// connection moved was served.
 #[verifier::opaque]
 pub open spec fn polls_end(run: Seq<SpecServer>, units: Seq<Unit>, m: int, n: int) -> bool {
-    forall|i: int| m <= i < n ==> #[trigger] poll_goes_on(run, units, i, n)
+    &&& forall|i: int| m <= i < n ==> #[trigger] poll_goes_on(run, units, i, n)
+    &&& forall|i: int| m <= i < n ==> #[trigger] work_ends(run, units, i, n)
 }
 
 /// At view `n` of the run every connection is as such a poll left it, and no transmit before was left off.
@@ -90,6 +113,33 @@ pub proof fn lemma_polls_join(run1: Seq<SpecServer>, units1: Seq<Unit>, run: Seq
             assert(poll_goes_on(run, units, i, n));
         }
     }
+    assert forall|i: int| m <= i < n implies #[trigger] work_ends(run, units, i, n) by {
+        if i < k {
+            lemma_work_longer(run1, units1, run, units, i, k, n);
+        }
+    }
+}
+
+/// What step `i` was followed by, in a longer run.
+proof fn lemma_work_longer(run1: Seq<SpecServer>, units1: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int, n: int)
+    requires
+        0 <= i < k <= n,
+        k < run1.len() && run1.len() == units1.len() + 1 && n < run.len(),
+        work_ends(run1, units1, i, k),
+        forall|j: int| 0 <= j <= k ==> #[trigger] run[j] == run1[j],
+        forall|j: int| 0 <= j < k ==> #[trigger] units[j] == units1[j],
+    ensures
+        work_ends(run, units, i, n),
+{
+    assert(units[i] == units1[i] && run[i] == run1[i]);
+    if moves_one(units[i]) {
+        let (c, e) = choose|c: ConnId, e: int| #[trigger] work_served(run1, units1, i, k, c, e);
+        assert(run.subrange(i + 1, e) =~= run1.subrange(i + 1, e));
+        assert forall|j: int| i < j < e - 1 implies #[trigger] units[j] == (Unit::Slot { c }) by {
+            assert(units1[j] == Unit::Slot { c });
+        }
+        assert(work_served(run, units, i, n, c, e));
+    }
 }
 
 /// From `old` to `new` no slot but `t` was made or changed.
@@ -102,7 +152,7 @@ pub open spec fn others_kept(old: SpecServer, t: Option<ConnId>, new: SpecServer
 pub proof fn lemma_flushed_new(run: Seq<SpecServer>, units: Seq<Unit>, n: int)
     requires
         forall|c: ConnId| !#[trigger] run[n].slots.contains_key(c),
-        forall|i: int| 0 <= i < n ==> !(#[trigger] units[i] is Transmit),
+        forall|i: int| 0 <= i < n ==> !(#[trigger] units[i] is Transmit) && !moves_one(units[i]),
     ensures
         flushed(run, units, n),
 {
@@ -136,6 +186,10 @@ pub proof fn lemma_flushed_prefix(run0: Seq<SpecServer>, units0: Seq<Unit>, run:
         if i + 1 < n {
             assert(units[i + 1] == units0[i + 1]);
         }
+    }
+    assert forall|i: int| 0 <= i < n implies #[trigger] work_ends(run, units, i, n) by {
+        assert(work_ends(run0, units0, i, n));
+        lemma_work_longer(run0, units0, run, units, i, n, n);
     }
 }
 

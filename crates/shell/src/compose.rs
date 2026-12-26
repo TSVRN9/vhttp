@@ -21,7 +21,7 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use crate::fair::{head_pumped, Turn};
 #[cfg(verus_keep_ghost)]
-use crate::flushed::{lemma_polls_join, polls_end, spent_at};
+use crate::flushed::{lemma_polls_join, moves_one, poll_goes_on, polls_end, spent_at, work_ends, work_served};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::units::*;
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
@@ -242,7 +242,7 @@ pub proof fn lemma_ran_refl(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit
 pub proof fn lemma_ran_push(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer, t: Option<Turn>)
     requires
         explained(v, run, units),
-        !(u is Transmit),
+        !(u is Transmit) && !moves_one(u),
         if is_work(u) {
             t matches Some(t) && works_as(v, u, new, t)
         } else {
@@ -255,6 +255,84 @@ pub proof fn lemma_ran_push(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit
     lemma_part_push(v, run, units, u, new, t);
     reveal(ran);
     reveal(polls_end);
+}
+
+/// The unit `u`, its main step the run's step after `run`, and then the shell's calls on `c`, to run `run2`: they served `c`.
+#[verifier::spinoff_prover]
+proof fn lemma_polls_unit(
+    v: SpecServer,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    u: Unit,
+    vs: Seq<SpecServer>,
+    run2: Seq<SpecServer>,
+    units2: Seq<Unit>,
+    c: ConnId,
+)
+    requires
+        explained(v, run, units),
+        !(u is Transmit),
+        vs.len() > 0,
+        unit_served(v, c, vs),
+        u is Pump ==> v.backlog.len() > 0 && v.backlog[0] == c && tail_served(c, vs),
+        ran(run.push(vs[0]), units.push(u), run2, units2, None),
+        run2.skip(run.len() as int) == vs,
+        forall|k: int| units.len() < k < units2.len() ==> #[trigger] units2[k] == (Unit::Slot { c }),
+    ensures
+        polls_end(run2, units2, units.len() as int, units2.len() as int),
+{
+    reveal(explained);
+    reveal(ran);
+    reveal(ran_part);
+    reveal(polls_end);
+    let (r1, u1) = (run.push(vs[0]), units.push(u));
+    let (m, n) = (run.len() - 1, run2.len() - 1);
+    assert(units2[m] == u) by {
+        assert(units2.take(u1.len() as int)[m] == u1[m]);
+    }
+    assert(run2[m] == v) by {
+        assert(run2.take(r1.len() as int)[m] == r1[m]);
+    }
+    assert(run2.subrange(m + 1, n + 1) =~= run2.skip(run.len() as int));
+    assert(work_served(run2, units2, m, n, c, n + 1));
+    assert forall|i: int| m <= i < n implies #[trigger] work_ends(run2, units2, i, n) by {}
+    assert forall|i: int| m <= i < n implies #[trigger] poll_goes_on(run2, units2, i, n) by {}
+}
+
+/// The unit `u`, no backlog step, and its unit's views `vs`, to run `run2`: turn `t`'s work, or no work.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ran_unit(
+    v: SpecServer,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    u: Unit,
+    vs: Seq<SpecServer>,
+    run2: Seq<SpecServer>,
+    units2: Seq<Unit>,
+    c: ConnId,
+    t: Option<Turn>,
+)
+    requires
+        explained(v, run, units),
+        !(u is Transmit) && !(u is Pump),
+        vs.len() > 0,
+        unit_served(v, c, vs),
+        if is_work(u) {
+            t matches Some(t) && works_as(v, u, vs[0], t)
+        } else {
+            t matches Some(t) ==> !has_work(t)
+        },
+        t matches Some(t) ==> t.pumped is None,
+        ran(run.push(vs[0]), units.push(u), run2, units2, None),
+        run2.skip(run.len() as int) == vs,
+        forall|k: int| units.len() < k < units2.len() ==> #[trigger] units2[k] == (Unit::Slot { c }),
+    ensures
+        ran(run, units, run2, units2, t),
+{
+    lemma_polls_unit(v, run, units, u, vs, run2, units2, c);
+    lemma_part_push(v, run, units, u, vs[0], t);
+    reveal(ran);
+    lemma_part_trans(run, units, run.push(vs[0]), units.push(u), run2, units2, t, None);
 }
 
 /// A backlog step `u` and its unit's views `vs`, to run `run2`: turn `t`'s work.
@@ -277,16 +355,18 @@ pub proof fn lemma_ran_pump(
         works_as(v, u, vs[0], t),
         t.pumped == Some(c),
         tail_served(c, vs),
+        unit_served(v, c, vs),
         ran(run.push(vs[0]), units.push(u), run2, units2, None),
         run2.skip(run.len() as int) == vs,
         forall|k: int| units.len() < k < units2.len() ==> #[trigger] units2[k] == (Unit::Slot { c }),
     ensures
         ran(run, units, run2, units2, Some(t)),
 {
+    assert(v.backlog.len() > 0 && v.backlog[0] == c) by { reveal(head_pumped) }
+    lemma_polls_unit(v, run, units, u, vs, run2, units2, c);
     reveal(explained);
     reveal(ran);
     reveal(ran_part);
-    reveal(polls_end);
     let (r1, u1) = (run.push(vs[0]), units.push(u));
     let (m, n) = (run.len() - 1, run2.len() - 1);
     assert(run2.take(r1.len() as int).take(run.len() as int) =~= run2.take(run.len() as int));

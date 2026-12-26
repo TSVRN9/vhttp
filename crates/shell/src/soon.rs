@@ -33,6 +33,7 @@ use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::h3s_view::SpecH3Server;
 use quic::datagram::PathId;
 use quic::h3s_event::AppEvent;
+use quic::h3s_once::{h3s_once, lemma_once_same, lemma_once_trans};
 use quic::h3s_rxall::h3s_read;
 use quic::route::{CidUpdate, ConnId, SpecRoute};
 use quic::streams::{chunks_in, fin_in, part_up, rst_in, to_read, was_read, TURNS_MOST};
@@ -74,25 +75,28 @@ pub open spec fn fell(a: SpecQuicServer, b: SpecQuicServer, m: nat) -> bool {
     let (o, c) = (a.h3s.conn, b.h3s.conn);
     c.v_phase_spec() is Open ==> {
         &&& o.v_phase_spec() is Open
+        &&& h3s_once(a.h3s, b.h3s)
         &&& log_ext(a.log, b.log)
         &&& forall|l: Level, n: nat| #[trigger] given_one(a, b, l, n, m)
         &&& a.h3s.started ==> {
             &&& b.h3s.started
+            &&& forall|x: u64| #[trigger] conn_dropped(o, x) ==> conn_dropped(c, x)
             &&& forall|x: u64| part_up(conn_rx(o, x), #[trigger] conn_rx(c, x))
             &&& forall|x: u64, n: nat| #[trigger] fell_one(o, c, x, n, m)
         }
     }
 }
 
-proof fn lemma_fell_refl(a: SpecQuicServer)
+pub proof fn lemma_fell_refl(a: SpecQuicServer)
     ensures
         fell(a, a, 0),
 {
     reveal(fell);
     lemma_ext_refl(a.log);
+    lemma_once_same(a.h3s, a.h3s);
 }
 
-proof fn lemma_fell_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer, m: nat, k: nat)
+pub proof fn lemma_fell_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer, m: nat, k: nat)
     requires
         fell(a, b, m),
         fell(b, c, k),
@@ -103,6 +107,7 @@ proof fn lemma_fell_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServe
     let (x, y, z) = (a.h3s.conn, b.h3s.conn, c.h3s.conn);
     if z.v_phase_spec() is Open {
         lemma_ext_trans(a.log, b.log, c.log);
+        lemma_once_trans(a.h3s, b.h3s, c.h3s);
         assert forall|l: Level, n: nat| #[trigger] given_one(a, c, l, n, m + k) by {
             lemma_log_reads(a.log, b.log, l);
             lemma_log_reads(b.log, c.log, l);
@@ -126,6 +131,7 @@ proof fn lemma_fell_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServe
 proof fn lemma_fell_turned(a: SpecQuicServer, b: SpecQuicServer)
     requires
         conn_turned(a.h3s.conn, b.h3s.conn),
+        h3s_once(a.h3s, b.h3s),
         a.h3s.started ==> b.h3s.started,
         log_ext(a.log, b.log),
     ensures
@@ -168,6 +174,7 @@ proof fn lemma_fell_pump(a: SpecQuicServer, now: u64, r: SpecRand, b: SpecQuicSe
         lemma_pumped_fed(a.h3s);
         lemma_served_pump(a, now, r, b, ev, prog);
         assert forall|x: u64| part_up(conn_rx(o, x), #[trigger] conn_rx(c, x)) by { reveal(conn_served) }
+        assert forall|x: u64| #[trigger] conn_dropped(o, x) implies conn_dropped(c, x) by { reveal(conn_served) }
         assert forall|x: u64, n: nat| #[trigger] fell_one(o, c, x, n, 1) by {
             reveal(conn_served);
             assert(served_one(o, c, x, n));
@@ -191,7 +198,7 @@ pub open spec fn pumps_in(run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int
     }
 }
 
-proof fn lemma_pumps_split(run: Seq<SpecServer>, units: Seq<Unit>, a: int, m: int, b: int, c: ConnId)
+pub proof fn lemma_pumps_split(run: Seq<SpecServer>, units: Seq<Unit>, a: int, m: int, b: int, c: ConnId)
     requires
         a <= m <= b,
     ensures
@@ -352,7 +359,8 @@ proof fn lemma_run_fell(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             lemma_call_ext(a, b);
         }
     }
-    assert(a.h3s.started ==> b.h3s.started) by {
+    assert((a.h3s.started ==> b.h3s.started) && h3s_once(a.h3s, b.h3s)) by {
+        lemma_once_same(a.h3s, a.h3s);
         quictls::told::lemma_told(a, b);
         assert(conn_moved(cert_names(old.cfg), a, b));
         assert(a != b ==> quictls::why_known::one_call(a, b));
@@ -385,7 +393,7 @@ proof fn lemma_run_fell(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 
 /// While life `j` is in slot `c`.
 #[verifier::spinoff_prover]
-proof fn lemma_span_fell(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int, c: ConnId, j: int)
+pub proof fn lemma_span_fell(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         pumps_named(run, units, a, b),
@@ -455,7 +463,7 @@ proof fn lemma_named_in(t: Told, x: int, y: int, i: int)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_all_named(t: Told, x: int, y: int)
+pub proof fn lemma_all_named(t: Told, x: int, y: int)
     requires
         woven_at_ok(t),
         0 <= x <= y < t.at.len(),
@@ -477,7 +485,7 @@ proof fn lemma_all_named(t: Told, x: int, y: int)
 
 /// A step labelled with a pump of `c` has one.
 #[verifier::spinoff_prover]
-proof fn lemma_step_pumps(t: Told, k: int, c: ConnId)
+pub proof fn lemma_step_pumps(t: Told, k: int, c: ConnId)
     requires
         woven_at_ok(t),
         0 <= k < t.r.ts.len(),
@@ -936,19 +944,18 @@ proof fn lemma_stuck_fell(a: SpecQuicServer, b: SpecQuicServer, id: u64, n: nat,
     assert(fell_one(a.h3s.conn, b.h3s.conn, id, n, m));
 }
 
-/// **`moves::done_soon`**, but for the responses.
+/// **`moves::done_soon`**.
 #[verifier::spinoff_prover]
 pub proof fn lemma_done_soon(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
     requires
         told_ok(t, h, cfg, ls, ms),
         lives_asleep(t, h, cfg, ms),
-        params_wide(cfg),
-        replies_soon(t, h, cfg, ms),
+        params_ok(cfg) && params_wide(cfg),
+        replies_due(t, h, cfg, ms),
     ensures
         done_soon(t, h, cfg, ms),
 {
     reveal(done_soon);
-    reveal(replies_soon);
     assert forall|j: int, c: ConnId, x: int, y: int, d: Duty| 0 <= j < ms.len() && uses(d) implies #[trigger] done_in(
         t,
         h,
@@ -960,16 +967,12 @@ pub proof fn lemma_done_soon(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
         y,
         d,
     ) by {
-        if let Duty::Reply(id) = d {
-            assert(done_in(t, h, cfg, ms, j, c, x, y, Duty::Reply(id)));
-        } else {
-            reveal(done_in);
-            if x <= y && reads_at(t.r, x) && reads_at(t.r, y) && leads(t.run, t.units, t.at[x], c, j) && debt_all(t.r, h, cfg, ms[j], d, x, y) {
-                if d is Tls {
-                    lemma_tls_soon(t, h, cfg, ls, ms, j, c, x, y, d);
-                } else {
-                    lemma_read_soon(t, h, cfg, ls, ms, j, c, x, y, d);
-                }
+        reveal(done_in);
+        if x <= y && reads_at(t.r, x) && reads_at(t.r, y) && leads(t.run, t.units, t.at[x], c, j) && debt_all(t.r, h, cfg, ms[j], d, x, y) {
+            match d {
+                Duty::Reply(id) => crate::replies::lemma_reply_soon(t, h, cfg, ls, ms, j, c, x, y, id),
+                Duty::Tls(..) => lemma_tls_soon(t, h, cfg, ls, ms, j, c, x, y, d),
+                _ => lemma_read_soon(t, h, cfg, ls, ms, j, c, x, y, d),
             }
         }
     }
