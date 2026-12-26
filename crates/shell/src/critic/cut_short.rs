@@ -174,4 +174,62 @@ pub proof fn lemma_come_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Se
     reveal(path_ok);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+//# To protect the connection from failing due to such a spurious
+//# migration, an endpoint MUST revert to using the last validated peer
+//# address when validation of a new peer address fails.
+/// Row mm-both-given-up. The client left `x`, the one address that was validated, for `y`. Its response there was lost, and it is heard no more: neither the
+/// challenge to `y` (act `n`) nor that to `x`, which it had left (act `m`, §9.3.3), was answered in time. The server goes back to `x`. Refused: `last_valid` passes over every address given
+/// up, there is none, and the acts have the connection at `y`, whose validation failed.
+pub proof fn lemma_back_to_the_last_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+    requires
+        0 < a.len(),
+        a.last() is Tick,
+        x != y,
+        current_path(h, cfg, l, a.drop_last()) == y,
+        // the one address validated
+        validated(h, a, x),
+        forall|i: nat, z: Addr| i <= a.len() && #[trigger] newly_valid(h, a, i, z) ==> z == x,
+        out_of_time(h, cfg, l, a, n, y),
+        out_of_time(h, cfg, l, a, m, x),
+        // what the server sends the client
+        ev_peer(h[at]) == x,
+        0 <= k < ps.len() && !probing(ps[k].frames),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+        !act_ok(h, cfg, l, a, Act::Path { to: x }),
+{
+    assert(given_up(h, cfg, l, a, x)) by {
+        assert(challenged(h, a, m, x, false));
+    }
+    assert(given_up(h, cfg, l, a, y)) by {
+        assert(challenged(h, a, n, y, false));
+    }
+    lemma_none_valid(h, cfg, l, a, x, a.len());
+    assert(current_path(h, cfg, l, a) == y);
+    reveal(path_ok);
+}
+
+/// The challenge that act `n` sent to `x` had no answer in time, and the client did not go on at `x` after that.
+pub open spec fn out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
+    &&& 0 <= n < a.len() && challenged(h, a, n, x, false)
+    &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
+    &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x))
+}
+
+/// No address was validated but one that is given up.
+proof fn lemma_none_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, n: nat)
+    requires
+        n <= a.len(),
+        given_up(h, cfg, l, a, x),
+        forall|i: nat, z: Addr| i <= a.len() && #[trigger] newly_valid(h, a, i, z) ==> z == x,
+    ensures
+        last_valid(h, cfg, l, a, n) is None,
+    decreases n,
+{
+    if n > 0 {
+        lemma_none_valid(h, cfg, l, a, x, (n - 1) as nat);
+    }
+}
+
 } // verus!

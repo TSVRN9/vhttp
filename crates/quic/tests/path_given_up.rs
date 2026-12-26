@@ -46,6 +46,12 @@ impl Client {
         self.drain(now);
     }
 
+    /// The client has every packet that went out.
+    fn all_acked(&self) -> Frame {
+        let last = self.out.iter().map(|o| o.2).max().unwrap();
+        Frame::Ack(AckFrame { largest: last, delay: 0, first_range: last, ranges: vec![].into(), ecn: None })
+    }
+
     /// The server's timers up to `until`, as the shell runs them.
     fn wait(&mut self, until: u64) {
         while let Some(t) = self.c.next_timeout().filter(|t| *t <= until) {
@@ -72,10 +78,6 @@ impl Client {
         let probing = |f: &Frame| matches!(f, Frame::PathChallenge(_) | Frame::PathResponse(_) | Frame::NewConnectionId { .. } | Frame::Padding);
         self.out.iter().filter(|(t, _, _, fs)| from < *t && *t < to && !fs.iter().all(probing)).map(|o| o.1).collect()
     }
-}
-
-fn ack(pn: u64) -> Frame {
-    Frame::Ack(AckFrame { largest: pn, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None })
 }
 
 fn open() -> Client {
@@ -144,4 +146,37 @@ fn an_answer_to_the_earlier_challenge_is_passed_over() {
     assert_eq!(t.c.path_state(1), Some(PathState::Validating));
     t.send(1, &id, vec![Frame::PathResponse(again)], 160 * MS);
     assert_eq!(t.c.path_state(1), Some(PathState::Validated));
+}
+
+/// The client moves to path 1 and is heard no more. RFC 9000 §9.3.2 has the server go back to path 0, the last it validated, once the validation of
+/// path 1 fails, and §8.2.4 has that fail by a timer. Ours waits three times the probe timeout with the backoff it has when it looks. The challenge
+/// itself asks for probes; each is due before that and doubles it, so the validation never fails, and every probe goes to path 1. What is asserted
+/// here is that fault (row mm-validation-endless), to be turned round when it is mended.
+#[test]
+fn a_validation_never_fails_while_probes_go_out() {
+    let mut t = open();
+    let id = t.ids[0].clone();
+    t.send(0, &L0, vec![t.all_acked()], 40 * MS);
+    t.send(1, &id, vec![Frame::Ping], 100 * MS);
+    t.wait(9 * THREE);
+    assert_eq!((t.c.active_path(), t.c.path_state(1), t.c.phase()), (1, Some(PathState::Validating), Phase::Open));
+    let on = t.went(200 * MS, 9 * THREE);
+    assert!(on.len() >= 4 && on.iter().all(|q| *q == 1), "{on:?}");
+}
+
+/// The client moves to path 1 and acknowledges the challenge there, but its response is lost (RFC 9000 §13.3: it is sent once). Nothing is left to
+/// probe for, the validation fails in time, and the server is on path 0 again, though the challenge that path 0 got when the client left it has no
+/// answer either (row mm-both-given-up). What it sends then goes there.
+#[test]
+fn a_lost_response_has_the_server_go_back() {
+    let mut t = open();
+    let id = t.ids[0].clone();
+    t.send(1, &id, vec![Frame::Ping], 100 * MS);
+    assert_eq!((t.asked(0).0, t.asked(1).0), (100 * MS, 100 * MS));
+    t.send(1, &id, vec![t.all_acked()], 150 * MS);
+    t.wait(2 * THREE);
+    assert_eq!((t.c.active_path(), t.c.path_state(0), t.c.phase()), (0, Some(PathState::Validated), Phase::Open));
+    t.c.close(0x100, true, &[], 2 * THREE);
+    t.drain(2 * THREE);
+    assert_eq!(t.went(THREE, 3 * THREE), [0]);
 }

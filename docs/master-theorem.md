@@ -49,7 +49,11 @@ the `Act::Path` that says so. That is a bug of the server, not of the statement 
 And of three lawful ends, all faults of the statement (docs/rca/2026-12-26-ends-the-acts-do-not-show.md, `critic::cut_short`): a close for an error that a server MAY close for, with an ACK behind it in the packet (row mm-may-close-settled); a close for the packet that would have
 moved the connection, sent to the address it was at (row mm-close-from-new-path); and a handshake closed by a stop with no amplification budget for the close (row mm-stop-no-budget).
 
-And of a client that comes back to an address it had left: once the challenge sent there meanwhile is too old, `current_path` is the address it came from (row mm-return-given-up, docs/rca/2026-12-26-come-back-and-given-up.md, `critic::cut_short::lemma_come_back_rejects`).
+And of a client that comes back to an address it had left: once the challenge sent there meanwhile is too old, `current_path` is the address it came from (row mm-return-given-up, docs/rca/2026-12-26-come-back-and-given-up.md, `critic::cut_short::lemma_come_back_rejects`). And of one that moved to an address where its response was lost, and is silent: the server goes back to the last validated address, and `current_path` does not, once that one's challenge is too old as well (row mm-both-given-up, `lemma_back_to_the_last_rejects`).
+
+`lives_asleep` is false of a client that vanishes with a packet of ours unacknowledged, and there the server is at fault: its idle timeout never comes (row mm-idle-endless, docs/rca/2026-12-26-idle-timeout-that-never-comes.md).
+
+Two faults of the server keep `acts_allowed` from being provable of a client with several addresses, whatever becomes of the statement: it takes the answer to its newest challenge alone (row mm-earlier-answer), and to a silent client its validation of a path never fails (row mm-validation-endless).
 
 `asides_few`, the other condition in `mastered`, is not left to prove: it is that `stop` and `part` were called as `shell::run` calls them, and `run` proves it of a server fresh from `boot`.
 That `unproved` can be met is proved of a server just booted alone (`assembly::lemma_unproved_boot`).

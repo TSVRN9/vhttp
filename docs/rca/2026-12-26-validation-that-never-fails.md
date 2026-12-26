@@ -1,0 +1,13 @@
+# A path validation that never fails (cl-falsify, 2026-12-26)
+
+- **Defect**: in the server; open, row mm-validation-endless. RFC 9000 §9.3.2: "an endpoint MUST revert to using the last validated peer address when validation of a new peer address fails", and §8.2.4 has it fail by a timer of three times the larger of the current PTO and the new path's, which "allows for multiple PTOs to expire".
+  Ours keeps when the challenge was sent and compares, each time a timer looks, with three times `Connection::pto()`, the PTO with the backoff it has *then* (`path::expired`). The challenge is ack-eliciting, so the probe timer runs. With P the PTO at first, probe k + 1 is due (2^(k+1) - 1)P after the challenge, and the deadline is then at 3 * 2^k * P, which is later for every k.
+  The probe goes out, the backoff doubles, and the deadline moves on.
+- **What it costs**: a client that moves, or whose datagram is forwarded from another address (§9.3.2, the attack the sentence is there for), and then waits in silence, is sent every probe at the new address, for as long as the connection lasts (which is another fault: 2026-12-26-idle-timeout-that-never-comes.md). The server never goes back to the address it validated.
+  It does go back when the client speaks from there (§9.3), or when nothing is in flight and so no probe is due.
+- **In the statement**: `master::waits_until` counts three PTOs without backoff from the challenge on, once and for all, which is what §8.2.4 describes. Row mm-path-backoff (phase-cl-wake) reports the difference as the statement's fault, for the time between the two deadlines; in the plain run there is no later deadline, and the server is at fault.
+- **Escape**: the contract says "RFC 9000 §8.2.4: only an expired validation is abandoned" (`expire_paths`), and nothing says that one is abandoned at all. `pto()`'s comment gives one value to three uses (idle timeout, closing period, validation).
+- **Class**: C6, a deadline worked out anew from a value that its own waiting makes grow. A safety clause ("not before") with no liveness clause beside it.
+- **Fix**: not made: the one proposed in 2026-12-26-idle-timeout-that-never-comes.md, `pto_max` without backoff, mends this too, and needs a ruling for what it does there. Beside it a clause that a sent challenge is over by three of those after it went.
+- **Catch**: crates/quic/tests/path_given_up.rs, `a_validation_never_fails_while_probes_go_out`, asserts what the server does today; it fails when this is mended and is then turned round.
+- **Sweep**: the other users of `pto()`: the idle timeout has the same fault (its own RCA); the closing period sends no probes, so its end stands.
