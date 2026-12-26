@@ -998,17 +998,39 @@ pub open spec fn in_error(ps: Seq<SpecOutPacket>) -> bool {
 //# An endpoint in the closing state sends a packet containing a
 //# CONNECTION_CLOSE frame in response to any incoming packet that it
 //# attributes to the connection.
-/// What `ps` may be once the client closed: one close; and that again only for an error, for it is then that of a packet in error in which the
-/// CONNECTION_CLOSE came too, behind the error. That connection is closing, not draining.
-pub open spec fn after_theirs(h: Seq<Ev>, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
-    closed_by_us(h, a) is Some ==> in_error(ps)
+/// What `ps` may be once the client closed: one close; and that again only for an error in the packet that brought the client's close, in front
+/// of it (`before_theirs`): the server had closed before it came to that frame, so it is closing, not draining. An error in a later packet, or
+/// behind the client's close, is no reason: the connection is draining by then.
+pub open spec fn after_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
+    closed_by_us(h, a) is Some ==> in_error(ps) && ours_first(h, cfg, l, a, ps)
+}
+
+/// Each CONNECTION_CLOSE among `ps` has the code of an error that came before the client's close.
+pub open spec fn ours_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
+    forall|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() ==> (#[trigger] ps[m].frames[x] matches SpecFrame::ConnectionClose {
+        error_code,
+        ..
+    } ==> broke_first(h, cfg, l, a, error_code))
+}
+
+pub open spec fn broke_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64) -> bool {
+    exists|n: int, i: int| #[trigger] before_theirs(h, cfg, l, a, n, i, c)
+}
+
+/// Frame `i` of those received by the acts `a` ended the connection with `c` (`frame_closed`). It came in the packet of act `n`, and so did the
+/// client's first CONNECTION_CLOSE, behind it.
+pub open spec fn before_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, i: int, c: u64) -> bool {
+    &&& frame_closed(h, cfg, l, a, n, i, c)
+    &&& i < frames_in(h, a.take(n + 1)).len()
+    &&& last_close(frames_in(h, a).take(i + 1)) is None
+    &&& last_close(frames_in(h, a.take(n + 1))) is Some
 }
 
 /// D3: once a packet with the client's CONNECTION_CLOSE opened, a life sends only its close, and that `after_theirs`. `sent_allowed` asks it
 /// of each datagram.
-pub open spec fn theirs_last(h: Seq<Ev>, l: Life) -> bool {
+pub open spec fn theirs_last(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> (last_close(frames_in(h, l.acts.take(n))) is Some
-        ==> only_closes(ps) && after_theirs(h, l.acts.take(n), ps)))
+        ==> only_closes(ps) && after_theirs(h, cfg, l, l.acts.take(n), ps)))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1

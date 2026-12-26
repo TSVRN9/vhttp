@@ -72,6 +72,7 @@ pub mod settled;
 pub mod silent;
 pub mod slept;
 pub mod stuck;
+pub mod theirs;
 pub mod timers;
 pub mod used;
 

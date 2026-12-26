@@ -65,6 +65,7 @@ proof fn lemma_frame_closed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Se
         frame_closed(h, cfg, l, a, n, i, c),
     ensures
         frame_closed(h, cfg, m, b, k, i, c),
+        frames_in(h, b.take(k + 1)) == frames_in(h, a.take(n + 1)),
 {
     hide(frame_why);
     hide(frame_ends);
@@ -115,6 +116,22 @@ proof fn lemma_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>,
         let k = lemma_frame_closed(h, cfg, l, m, a, b, n, i, c);
         assert(frame_closed(h, cfg, m, b, k, i, c));
     }
+}
+
+/// What broke the rule before the client's close in the one, did in the other.
+#[verifier::spinoff_prover]
+pub proof fn lemma_broke(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, c: u64)
+    requires
+        alike(l, m, a, b),
+        broke_first(h, cfg, l, a, c),
+    ensures
+        broke_first(h, cfg, m, b, c),
+{
+    hide(frame_closed);
+    lemma_folds(h, cfg, l, m, a, b);
+    let (n, i) = choose|n: int, i: int| #[trigger] before_theirs(h, cfg, l, a, n, i, c);
+    let k = lemma_frame_closed(h, cfg, l, m, a, b, n, i, c);
+    assert(before_theirs(h, cfg, m, b, k, i, c));
 }
 
 #[verifier::spinoff_prover]

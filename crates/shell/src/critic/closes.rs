@@ -355,11 +355,11 @@ pub proof fn lemma_life_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),
     ensures
-        theirs_last(h, l),
+        theirs_last(h, cfg, l),
 {
     hide(act_ok);
     assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> (last_close(frames_in(h, l.acts.take(n)))
-        is Some ==> only_closes(ps) && after_theirs(h, l.acts.take(n), ps))) by {
+        is Some ==> only_closes(ps) && after_theirs(h, cfg, l, l.acts.take(n), ps))) by {
         if let Act::Sent { at, ps, gens } = l.acts[n] {
             let a = l.acts.take(n);
             assert(act_ok(h, cfg, l, a, l.acts[n]));
@@ -376,7 +376,7 @@ proof fn lemma_dgram_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
         closed_by_them(h, a),
     ensures
-        only_closes(ps) && after_theirs(h, a, ps),
+        only_closes(ps) && after_theirs(h, cfg, l, a, ps),
 {
 }
 
@@ -430,7 +430,7 @@ pub proof fn lemma_after_theirs_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
     ensures
         !accounts_proved(h, cfg, ls),
 {
-    if theirs_last(h, ls[k]) {
+    if theirs_last(h, cfg, ls[k]) {
         assert(only_closes(ls[k].acts[n]->Sent_ps));
     }
 }
@@ -449,9 +449,9 @@ pub proof fn lemma_answers_again_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
     ensures
         !accounts_proved(h, cfg, ls),
 {
-    if theirs_last(h, ls[k]) {
+    if theirs_last(h, cfg, ls[k]) {
         let ps = ls[k].acts[n]->Sent_ps;
-        assert(after_theirs(h, ls[k].acts.take(n), ps));
+        assert(after_theirs(h, cfg, ls[k], ls[k].acts.take(n), ps));
         assert(ps[m].frames[x] is ConnectionClose);
     }
 }

@@ -1,5 +1,5 @@
 //! D3 after the client's close (`master::theirs_last`, RFC 9000 §10.2): a life that took in a packet with a CONNECTION_CLOSE sends only its own
-//! close from then on, and that for an error alone. Behind each datagram there is a connection (`grounds.rs`); quic's record of it says that the
+//! close from then on, and that again only for an error in front of the client's close, in the packet that brought it. Behind each datagram there is a connection (`grounds.rs`); quic's record of it says that the
 //! client's close came in the last packet, and that a close of ours is then for a frame before it (`conn_lawful`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -7,6 +7,7 @@ use vstd::prelude::*;
 use crate::closing_frame::{lemma_took_alike, took};
 use crate::credit::lemma_pkts_norm;
 use crate::exact::lives_are;
+use crate::first_ended::{lemma_ground_first, lemma_no_close};
 use crate::grounds::*;
 use crate::heard::*;
 use crate::heard_fold::*;
@@ -14,6 +15,8 @@ use crate::judged::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
+use crate::reasons::lemma_began;
+use crate::tp_ids::ids_told;
 use crate::shut::recorded;
 use crate::theorem::*;
 use crate::why_run::*;
@@ -21,7 +24,7 @@ use quic::api_spec::conn_view::{RxPkt, SpecConn};
 use quic::codes::*;
 use quic::datagram::{SpecOutDatagram, SpecOutPacket};
 use quic::frame::SpecFrame;
-use quic::rfc_conn::{all_judged, conn_lawful, frame_may, lawful_at, none_closes, pkt_closes, pkt_frames, rx_of, Ends, RxFr};
+use quic::rfc_conn::{all_judged, conn_lawful, frame_may, lawful_at, none_closes, pkt_frames, rx_of, Ends, RxFr};
 use quictls::api_spec::qs_link::pkts_told;
 use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::api_spec::tls_broke::clean;
@@ -41,28 +44,6 @@ proof fn lemma_close_at(fs: Seq<Fr>) -> (i: int)
         fs.len() - 1
     } else {
         lemma_close_at(fs.drop_last())
-    }
-}
-
-/// Packets with no close have none among their frames.
-proof fn lemma_no_close(l: Seq<RxPkt>, i: int)
-    requires
-        none_closes(l),
-        0 <= i < rx_of(l).len(),
-    ensures
-        !(rx_of(l)[i].f is ConnectionClose),
-    decreases l.len(),
-{
-    let (b, x) = (l.drop_last(), l.last());
-    let n = rx_of(b).len();
-    if i < n {
-        assert forall|j: int| 0 <= j < b.len() implies !#[trigger] pkt_closes(b[j]) by {
-            assert(b[j] == l[j]);
-        }
-        lemma_no_close(b, i);
-    } else {
-        assert(!pkt_closes(l[l.len() - 1]));
-        assert(x.p.frames[i - n] == rx_of(l)[i].f);
     }
 }
 
@@ -102,10 +83,16 @@ proof fn lemma_ground_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     requires
         ground(h, cfg.chains, l.tp, a, ps, q),
         last_close(frames_in(h, a)) is Some,
+        a.len() > 0,
+        a[0] is Opened || a[0] is Refused,
+        exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
     ensures
         only_closes(ps),
         in_error(ps),
+        ours_first(h, cfg, l, a, ps),
 {
+    hide(broke_first);
+    hide(first_ended);
     reveal(ground);
     let v = q.h3s.conn;
     assert(!none_closes(v.rx_log)) by {
@@ -132,6 +119,14 @@ proof fn lemma_ground_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
             lemma_their_end(v, c.0, c.1);
         }
     }
+    assert forall|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() implies (#[trigger] ps[m].frames[x] matches
+        SpecFrame::ConnectionClose { error_code, .. } ==> broke_first(h, cfg, l, a, error_code)) by {
+        if ps[m].frames[x] is ConnectionClose {
+            let c = v.v_close_spec()->0;
+            lemma_their_end(v, c.0, c.1);
+            lemma_ground_first(h, cfg, l, a, ps, q, c.0, c.1);
+        }
+    }
 }
 
 /// A life with a connection behind each datagram.
@@ -139,14 +134,20 @@ proof fn lemma_ground_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 proof fn lemma_life_theirs(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life)
     requires
         life_grounded(h, cfg, o, j, l),
+        l.acts.len() > 0,
+        l.acts[0] is Opened || l.acts[0] is Refused,
+        exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
     ensures
-        theirs_last(h, l),
+        theirs_last(h, cfg, l),
 {
     assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> (last_close(frames_in(h, l.acts.take(n)))
-        is Some ==> only_closes(ps) && after_theirs(h, l.acts.take(n), ps))) by {
+        is Some ==> only_closes(ps) && after_theirs(h, cfg, l, l.acts.take(n), ps))) by {
         assert(grounded(h, cfg, o, j, l, n));
         if l.acts[n] is Sent && last_close(frames_in(h, l.acts.take(n))) is Some {
             let (a, ps) = (l.acts.take(n), l.acts[n]->Sent_ps);
+            if n == 0 {
+                assert(frames_in(h, a).len() == 0);
+            }
             assert(exists|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q)) by {
                 reveal(grounded);
             }
@@ -164,9 +165,10 @@ pub proof fn lemma_lift_theirs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         one_clock(h),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
         0 <= j < ls.len(),
     ensures
-        theirs_last(h, ls[j]),
+        theirs_last(h, cfg, ls[j]),
 {
     hide(server_ok_run);
     let o = crate::exact::led_of(run, units, units.len() as int).0.owner;
@@ -174,6 +176,7 @@ pub proof fn lemma_lift_theirs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     assert(life_grounded(h, cfg, o, j, ls[j])) by {
         reveal(lives_are);
     }
+    lemma_began(h, cfg, ls, j);
     lemma_life_theirs(h, cfg, o, j, ls[j]);
 }
 

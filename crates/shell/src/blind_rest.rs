@@ -446,19 +446,28 @@ proof fn lemma_rest_errors(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 proof fn lemma_rest_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
-        theirs_last(h, l),
+        theirs_last(h, cfg, l),
     ensures
-        theirs_last(h, m),
+        theirs_last(h, cfg, m),
 {
     assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { ps, .. } ==> (last_close(frames_in(h, m.acts.take(i)))
-        is Some ==> only_closes(ps) && after_theirs(h, m.acts.take(i), ps))) by {
-        if m.acts[i] is Sent {
+        is Some ==> only_closes(ps) && after_theirs(h, cfg, m, m.acts.take(i), ps))) by {
+        if let Act::Sent { ps, .. } = m.acts[i] {
             let n = lemma_at(l, m, i);
             let (a, b) = (l.acts.take(n), m.acts.take(i));
             assert(l.acts[n] == m.acts[i]);
             lemma_folds(h, cfg, l, m, a, b);
             crate::blind_gone::lemma_blind_closed(h, a);
             crate::blind_gone::lemma_blind_closed(h, b);
+            lemma_turn(l, m, a, b);
+            if ours_first(h, cfg, l, a, ps) {
+                assert forall|j: int, x: int| 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() implies (#[trigger] ps[j].frames[x] matches
+                    SpecFrame::ConnectionClose { error_code, .. } ==> broke_first(h, cfg, m, b, error_code)) by {
+                    if let SpecFrame::ConnectionClose { error_code, .. } = ps[j].frames[x] {
+                        crate::blind_first::lemma_broke(h, cfg, l, m, a, b, error_code);
+                    }
+                }
+            }
         }
     }
 }
@@ -757,10 +766,10 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
     }
     assert forall|j: int| 0 <= j < ms.len() implies closes_known(h, cfg, #[trigger] ms[j]) && errors_end(h, cfg, ms[j]) && dgrams_sealed(
         h, cfg, ms[j]) && tokens_ok(h, cfg, ms[j]) && ids_drawn_for(h, ms[j]) && goaways_ok(h, ms[j]) && acts_rested(
-        h, ms[j]) && crate::client_reset::acts_reset(h, ms[j]) && crate::spent::dgrams_unspent(h, cfg, ms[j]) && closes_first(h, cfg, ms[j]) && theirs_last(h, ms[j]) && resets_last(ms[j]) && gone_known(h, cfg, ms[j]) by {
+        h, ms[j]) && crate::client_reset::acts_reset(h, ms[j]) && crate::spent::dgrams_unspent(h, cfg, ms[j]) && closes_first(h, cfg, ms[j]) && theirs_last(h, cfg, ms[j]) && resets_last(ms[j]) && gone_known(h, cfg, ms[j]) by {
         let (l, m) = (ls[j], ms[j]);
         assert(closes_known(h, cfg, l) && tokens_ok(h, cfg, l) && goaways_ok(h, l) && acts_rested(h, l));
-        assert(crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && closes_first(h, cfg, l) && theirs_last(h, l) && resets_last(l) && gone_known(h, cfg, l));
+        assert(crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && closes_first(h, cfg, l) && theirs_last(h, cfg, l) && resets_last(l) && gone_known(h, cfg, l));
         lemma_rest_theirs(h, cfg, l, m);
         lemma_rest_resets(l, m);
         crate::blind_gone::lemma_rest_gone(h, cfg, l, m);
