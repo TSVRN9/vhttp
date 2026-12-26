@@ -938,6 +938,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             self.route.lemma_wf();
         }
+        assert(self.mid(a, c, g, pumped, base0, qs, ts));
         if kept {
             let r = self.finish_kept(c, g, pumped, Ghost(a), Ghost(base0), Ghost(qs), Ghost(ts), Tracked(b));
             proof {
