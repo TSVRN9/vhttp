@@ -682,6 +682,47 @@ impl Connection {
         &&& p.kind is OneRtt ==> self.complete || out_packet_len(p) + MAX_DATAGRAM <= send_room_spec(v, path_slot(q))
     }
 
+    /// ... what it adds to the counts (split from `lemma_mid_step` for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_mid_sums(o: Connection, c: Connection, n: Connection, s: Seq<SpecOutPacket>, i: int, now: u64)
+        requires
+            0 <= i < s.len(),
+            o.unrec(s),
+            Connection::rec_mid(o, c, s, i, now),
+            elic(s[i]),
+            n.pend@ == pend_with(c.pend@, s[i].kind, Multiset::empty()),
+            rec_pushed(c.rs, n.rs, s[i].kind, s[i]),
+            n.rs.store(s[i].kind).ents().last().1.path == path_slot(o.paths.active_spec()),
+            !n.rs.store(s[i].kind).ents().last().1.path_datagram,
+            n.rs.store(s[i].kind).ents().last().1.time == clamped(now, c.rs.clock()),
+            n.rs.clock() == clamped(now, c.rs.clock()),
+            c.rs.view().cc.contains_key(path_slot(o.paths.active_spec())),
+            c.rs.view().cc[path_slot(o.paths.active_spec())].bytes_in_flight <= MAX_RECORDS * MAX_DATAGRAM,
+            c.rs.view().records_total < MAX_RECORDS,
+            rec_left(n.rs.view()) < rec_left(c.rs.view()),
+            rec_step_sent(c.rs.view(), n.rs.view(), s[i].kind, s[i].pn, clamped(now, c.rs.clock()), path_slot(o.paths.active_spec()), out_packet_len(s[i]) as u64,
+                true, c.rs.view().probes_owed[sp(s[i].kind)] > 0),
+        ensures
+            ({
+                let (v0, v1) = (o.rs.view(), n.rs.view());
+                let q = path_slot(o.paths.active_spec());
+                &&& v1.records_total == v0.records_total + n_elic(s.take(i + 1))
+                &&& cwnd_gate(v1, q) == cwnd_gate(v0, q)
+                &&& v1.cc[q].bytes_in_flight == v0.cc[q].bytes_in_flight + flight_len(s.take(i + 1))
+                &&& v1.burst_sent <= v0.burst_sent + flight_len(s.take(i + 1))
+                &&& rec_left(v1) + n_elic(s.take(i + 1)) <= rec_left(v0)
+                &&& sent_more(sents(o.rs.ld().steps), sents(n.rs.ld().steps), s.take(i + 1), q, clamped(now, o.rs.clock()))
+                &&& clamped(now, n.rs.clock()) == clamped(now, o.rs.clock())
+            }),
+    {
+        reveal(Connection::unrec);
+        reveal(Connection::rec_mid);
+        lemma_n_elic_step(s, i);
+        assert(o.unrec_at(s, i));
+        lemma_more_step(sents(o.rs.ld().steps), sents(c.rs.ld().steps), sents(n.rs.ld().steps), s, i, path_slot(o.paths.active_spec()), clamped(now, o.rs.clock()));
+        assert(out_packet_len(s[i]) <= MAX_DATAGRAM) by { lemma_flight_room(s, i); }
+    }
+
     /// Packet `i` recorded.
     #[verifier::spinoff_prover]
     proof fn lemma_mid_step(o: Connection, c: Connection, n: Connection, s: Seq<SpecOutPacket>, i: int, now: u64)
@@ -705,12 +746,11 @@ impl Connection {
         ensures
             Connection::rec_mid(o, n, s, i + 1, now),
     {
+        hide(cwnd_gate);
         reveal(Connection::unrec);
         reveal(Connection::rec_mid);
-        lemma_n_elic_step(s, i);
+        Connection::lemma_mid_sums(o, c, n, s, i, now);
         assert(o.unrec_at(s, i));
-        lemma_more_step(sents(o.rs.ld().steps), sents(c.rs.ld().steps), sents(n.rs.ld().steps), s, i, path_slot(o.paths.active_spec()), clamped(now, o.rs.clock()));
-        assert(out_packet_len(s[i]) <= MAX_DATAGRAM) by { lemma_flight_room(s, i); }
         let k = s[i].kind;
         let (v, w) = (c.rs.view(), n.rs.view());
         assert(w.backlog == v.backlog && w.space_gen == v.space_gen);
