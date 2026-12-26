@@ -393,7 +393,6 @@ impl H3Server {
             heard: Ghost::assume_new(),
             emitted: Ghost::assume_new(),
             written: Ghost::assume_new(),
-            dropped: Ghost::assume_new(),
             held: None,
         }, None)
     }
