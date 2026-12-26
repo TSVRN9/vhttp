@@ -48,7 +48,7 @@ pub open spec fn stood(a: SpecConn, b: SpecConn) -> bool {
 
 /// ... and loss recovery took no step that a frame of the client's decides, nor discarded the 1-RTT space. Transitive.
 #[verifier::opaque]
-pub open spec fn hushed(a: SpecConn, b: SpecConn) -> bool {
+pub open spec fn undisturbed(a: SpecConn, b: SpecConn) -> bool {
     &&& stood(a, b)
     &&& b.ld.grew(a.ld)
     &&& forall|i: int| a.ld.steps.len() <= i < b.ld.steps.len() ==> unasked((#[trigger] b.ld.steps[i]).act)
@@ -58,22 +58,22 @@ pub open spec fn unasked(x: LdAct) -> bool {
     !by_ack(x) && !(x is Reset) && x != (LdAct::Discard { k: PacketKind::OneRtt })
 }
 
-pub proof fn lemma_hushed_refl(a: SpecConn)
+pub proof fn lemma_undisturbed_refl(a: SpecConn)
     ensures
-        hushed(a, a),
+        undisturbed(a, a),
 {
-    reveal(hushed);
+    reveal(undisturbed);
     lemma_grew_refl(a.ld);
 }
 
-pub proof fn lemma_hushed_trans(a: SpecConn, b: SpecConn, c: SpecConn)
+pub proof fn lemma_undisturbed_trans(a: SpecConn, b: SpecConn, c: SpecConn)
     requires
-        hushed(a, b),
-        hushed(b, c),
+        undisturbed(a, b),
+        undisturbed(b, c),
     ensures
-        hushed(a, c),
+        undisturbed(a, c),
 {
-    reveal(hushed);
+    reveal(undisturbed);
     lemma_grew_trans(a.ld, b.ld, c.ld);
     quic::api_spec::ld_rtt::lemma_steps_kept(a.ld, b.ld, c.ld);
     assert forall|i: int| a.ld.steps.len() <= i < c.ld.steps.len() implies unasked((#[trigger] c.ld.steps[i]).act) by {
@@ -84,9 +84,9 @@ pub proof fn lemma_hushed_trans(a: SpecConn, b: SpecConn, c: SpecConn)
 }
 
 /// The backoff got no lower, and no step moved the RTT's estimate: the probe timeout did not get shorter.
-pub proof fn lemma_hushed_count(a: SpecConn, b: SpecConn)
+pub proof fn lemma_undisturbed_count(a: SpecConn, b: SpecConn)
     requires
-        hushed(a, b),
+        undisturbed(a, b),
         conn_ld_ok(a),
         conn_ld_ok(b),
         a.ld.now_state().v.pto_count <= quic::api::recovery::MAX_PTO_SHIFT,
@@ -96,7 +96,7 @@ pub proof fn lemma_hushed_count(a: SpecConn, b: SpecConn)
         forall|i: int| a.ld.steps.len() <= i < b.ld.steps.len() ==> !((#[trigger] b.ld.steps[i]).act is Sample) && !(b.ld.steps[i].act is Reset),
         a.ld.now_state().v.pto_count <= b.ld.now_state().v.pto_count,
 {
-    reveal(hushed);
+    reveal(undisturbed);
     reveal(conn_ld_ok);
     lemma_kept_backoff(a.ld, b.ld);
 }
@@ -223,7 +223,8 @@ proof fn lemma_deaf_parts(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>)
     }
 }
 
-proof fn lemma_deaf_pkts(a: Seq<TlsCall>, b: Seq<TlsCall>)
+/// ... and take no packet.
+pub proof fn lemma_deaf_pkts(a: Seq<TlsCall>, b: Seq<TlsCall>)
     requires
         log_ext(a, b),
         deaf(a, b),
@@ -556,7 +557,7 @@ pub proof fn lemma_unheard(old: SpecQuicServer, new: SpecQuicServer, t: u64)
         old.h3s.conn.v_phase_spec() is Open,
         !(new.h3s.conn.v_phase_spec() is Open),
     ensures
-        hushed(old.h3s.conn, new.h3s.conn),
+        undisturbed(old.h3s.conn, new.h3s.conn),
 {
     lemma_stood_call(old, new, t);
     lemma_ended_by(old, new, t);
@@ -582,11 +583,11 @@ pub proof fn lemma_unheard(old: SpecQuicServer, new: SpecQuicServer, t: u64)
 
 /// A transmit, whatever became of the connection in it.
 #[verifier::spinoff_prover]
-pub proof fn lemma_hushed_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+pub proof fn lemma_undisturbed_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
     requires
         transmit_step(old, now, new, p, out),
     ensures
-        hushed(old.h3s.conn, new.h3s.conn),
+        undisturbed(old.h3s.conn, new.h3s.conn),
         new.log == old.log,
 {
     lemma_stood_transmit(old, now, new, p, out);
@@ -633,11 +634,11 @@ proof fn lemma_unheard_steps(o: SpecConn, n: SpecConn, m: LdRun)
         calm(o.ld, m),
         ld_idle(m, n.ld),
     ensures
-        hushed(o, n),
+        undisturbed(o, n),
 {
     let (a, b) = (o.ld, n.ld);
     quic::api_spec::ld_after::lemma_idle_grew(m, b);
-    reveal(hushed);
+    reveal(undisturbed);
     reveal(calm);
     reveal(ld_idle);
     lemma_grew_trans(a, m, b);
@@ -648,6 +649,42 @@ proof fn lemma_unheard_steps(o: SpecConn, n: SpecConn, m: LdRun)
             assert(no_frames(b.steps[x].act));
         }
     }
+}
+
+/// The calls that hear nothing log nothing.
+#[verifier::spinoff_prover]
+pub proof fn lemma_log_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(old, now, rand, new, ev),
+    ensures
+        new.log == old.log,
+{
+    reveal(timeout_step);
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_log_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        qs_reset_step(old, tail, now, new, ev),
+    ensures
+        new.log == old.log,
+{
+    reveal(qs_reset_step);
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_log_still(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+    requires
+        qs_end_step(old, new, t) || still_call(old, new),
+    ensures
+        new.log == old.log,
+{
+    reveal(qs_end_step);
+    reveal(qs_poll_cids_step);
+    reveal(qs_retire_step);
+    reveal(qs_goaway_step);
+    reveal(respond_step);
+    reveal(send_body_step);
 }
 
 } // verus!
