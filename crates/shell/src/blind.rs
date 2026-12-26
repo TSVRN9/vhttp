@@ -1271,11 +1271,12 @@ pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
         assert(room_kept(h, ls[j]));
         lemma_blind_room(h, cfg, ls[j], ms[j]);
     }
-    assert forall|j: int| 0 <= j < ms.len() implies amp_kept(h, #[trigger] ms[j]) && echoes_kept(h, ms[j]) by {
-        assert(amp_kept(h, ls[j]) && echoes_kept(h, ls[j]));
+    assert forall|j: int| 0 <= j < ms.len() implies amp_kept(h, #[trigger] ms[j]) && echoes_kept(h, ms[j]) && closes_kept(h, ms[j]) by {
+        assert(amp_kept(h, ls[j]) && echoes_kept(h, ls[j]) && closes_kept(h, ls[j]));
         crate::echoes::lemma_blind_echoes(h, cfg, ls[j], ms[j]);
         assert(life_timed(h, ls[j]) && life_timed(h, ms[j]));
         lemma_blind_amp(h, cfg, ls[j], ms[j]);
+        crate::heard_again::lemma_blind_closes(h, cfg, ls[j], ms[j]);
     }
     assert forall|j: int, k: int| 0 <= j < k < ms.len() implies ids_apart(h, cfg, #[trigger] ms[j], #[trigger] ms[k]) by {
         assert(ids_apart(h, cfg, ls[j], ls[k]));

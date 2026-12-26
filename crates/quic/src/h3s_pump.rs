@@ -25,7 +25,7 @@ use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_no_revival, conn_rec_kept, conn_rx_ended};
+use crate::conn::{conn_no_revival, conn_owed_kept, conn_rec_kept, conn_rx_ended};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_on::{conn_on, lemma_on_kept};
 use crate::payload::PacketKind;
@@ -131,6 +131,7 @@ pub open spec fn pump_tp_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& crate::api_spec::crypto_log::hs_same(c0, c1)
     &&& conn_no_revival(c0, c1)
     &&& conn_rx_ended(c0, c1)
+    &&& conn_owed_kept(c0, c1)
     &&& c1.paths == c0.paths
     &&& c1.now == c0.now
     // RFC 9002: loss recovery takes no step.
@@ -192,6 +193,7 @@ pub proof fn lemma_pump_kept_ensures(c1: SpecConn, c0: SpecConn)
         crate::api_spec::crypto_log::hs_same(c0, c1),
         conn_no_revival(c0, c1),
         conn_rx_ended(c0, c1),
+        conn_owed_kept(c0, c1),
         c1.paths == c0.paths,
         crate::conn::conn_rec_same(c0, c1),
         conn_rx_run(c0, c1, Seq::empty()),

@@ -333,6 +333,9 @@ pub mod asked_from;
 pub mod echo_from;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod heard_again;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod echo_told;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

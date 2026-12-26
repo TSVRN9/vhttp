@@ -1564,6 +1564,7 @@ mod crates/shell/src/lib.rs pub parted ;
 mod crates/shell/src/lib.rs pub early ;
 mod crates/shell/src/lib.rs pub asked_from ;
 mod crates/shell/src/lib.rs pub echo_from ;
+mod crates/shell/src/lib.rs pub heard_again ;
 mod crates/shell/src/lib.rs pub echo_told ;
 mod crates/shell/src/lib.rs pub birthplace ;
 mod crates/shell/src/lib.rs pub heard_out ;

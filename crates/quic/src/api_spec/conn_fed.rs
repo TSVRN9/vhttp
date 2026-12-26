@@ -70,6 +70,8 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
     &&& super::echoes::echoes_fed(a, b)
     // a path new to a connection still open is there for a packet processed (§9; docs/rca/2026-12-24-slot-before-open.md)
     &&& b.v_phase_spec() is Open ==> forall|i: PathId| #[trigger] b.paths.paths.has(i) && !a.paths.paths.has(i) ==> b.rx_log.len() > a.rx_log.len()
+    // a closing connection owes its close again only to bytes that came on a path it has (RFC 9000 §10.2.1)
+    &&& n == 0 || !(path matches Some(p) && b.paths.paths.has(p)) ==> crate::conn::conn_owed_kept(a, b)
 }
 
 /// What backs `e` from `n` on backs it in the whole log.
@@ -125,6 +127,7 @@ pub proof fn lemma_fed_kept(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
         b.rx_log == a.rx_log,
         b.paths.paths == a.paths.paths,
         b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
+        crate::conn::conn_owed_kept(a, b),
     ensures
         conn_fed(a, b, path, n),
 {
@@ -337,6 +340,9 @@ pub proof fn lemma_fed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usi
         super::echoes::lemma_echoes_took(a, b, path, crate::rfc_conn::rx_time(a, now), a.out_log.len(), packets, took);
     }
     super::conn_on::lemma_on_heard(a, b, path, len, packets, error, now, rand);
+    assert(len == 0 || !a.v_has_path(path) ==> crate::conn::conn_owed_kept(a, b)) by {
+        reveal(crate::conn::conn_frames_judged);
+    }
     if b.v_phase_spec() is Open && b.paths.paths.has(path) && !a.paths.paths.has(path) {
         lemma_new_path_logged(a, b, path, len, packets, error, now, took);
     }
@@ -362,6 +368,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         super::conn_paths::conn_paths_within(a, b, cx.path),
         super::conn_paths::conn_paths_fresh(a, b),
         super::echoes::echoes_fed(a, b),
+        len == 0 || !a.v_has_path(cx.path) ==> crate::conn::conn_owed_kept(a, b),
         b.v_phase_spec() is Open && b.paths.paths.has(cx.path) && !a.paths.paths.has(cx.path) ==> b.rx_log.len() > a.rx_log.len(),
     ensures
         conn_fed(a, b, Some(cx.path), len as nat),
@@ -400,6 +407,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         reveal(crate::rfc_conn::conn_took_logged);
         lemma_chals_heard(a, b, evs, hs, cx, crate::rfc_conn::rx_time(a, now), a.out_log.len(), took);
     }
+    super::conn_vocab::unfold::lemma_unfold_v_has_path(a, cx.path);
     reveal(paths_heard);
     reveal(conn_fed);
 }
@@ -434,9 +442,22 @@ pub proof fn lemma_fed_some(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
 
 // ---- One poll.
 
+/// What one poll does with the close: none goes while the connection is open; a closing one sends its close only if it owes it, and then owes
+/// none; and a poll that sends nothing owes none anew (RFC 9000 §10.2.1).
+#[verifier::opaque]
+pub open spec fn close_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>) -> bool {
+    match r {
+        Some(d) => {
+            &&& a.v_phase_spec() is Open ==> crate::conn::no_close(d)
+            &&& a.v_phase_spec() is Open || a.v_phase_spec() is Closing && a.lc.lc.owed_spec() && b.v_phase_spec() is Closing && !b.lc.lc.owed_spec()
+        },
+        None => crate::conn::conn_owed_kept(a, b),
+    }
+}
+
 /// One poll's step: nothing was received, the datagram's path has its PATH frames and its bytes, what it answered is owed no more, and no path came or went.
 pub open spec fn conn_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>, now: u64) -> bool {
-    super::echoes::echoes_out(a, b, r) && (b.v_phase_spec() is Open ==> a.v_phase_spec() is Open) && b.rx_log == a.rx_log && super::conn_paths::conn_paths_kept(a, b) && paths_sent(a.paths.paths, b.paths.paths, r, now)
+    super::echoes::echoes_out(a, b, r) && close_polled(a, b, r) && (b.v_phase_spec() is Open ==> a.v_phase_spec() is Open) && b.rx_log == a.rx_log && super::conn_paths::conn_paths_kept(a, b) && paths_sent(a.paths.paths, b.paths.paths, r, now)
         && forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q)
 }
 
@@ -446,6 +467,15 @@ pub proof fn lemma_fed_poll(a: SpecConn, b: SpecConn, now: u64, r: Option<SpecOu
     ensures
         conn_polled(a, b, r, b.now),
 {
+    reveal(close_polled);
+    if let Some(d) = r {
+        let n = out_datagram_len(d);
+        super::conn_vocab::unfold::lemma_unfold_v_close_sent(b, a, n);
+        super::conn_vocab::unfold::lemma_unfold_v_transmit_ok(a, b, d);
+        super::conn_vocab::unfold::lemma_unfold_v_phase_spec(a);
+        super::conn_vocab::unfold::lemma_unfold_v_phase_spec(b);
+        a.lc.lc.lemma_may_owed(n as u64);
+    }
 }
 
 // ---- What a path's history keeps.

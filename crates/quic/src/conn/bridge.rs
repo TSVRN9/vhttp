@@ -2038,6 +2038,7 @@ pub(super) proof fn lemma_step_close(old: Connection, new: Connection, code: u64
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
+        conn_owed_kept(old.view_spec(), new.view_spec()),
         conn_shut_now(old.view_spec(), new.view_spec()),
     ensures
         conn_step_close(old.view_spec(), new.view_spec(), code, app, reason@, now),
@@ -2064,6 +2065,7 @@ pub(super) proof fn lemma_step_crypto_read(old: Connection, new: Connection, lev
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
+        conn_owed_kept(old.view_spec(), new.view_spec()),
         conn_close_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_crypto_read(old.view_spec(), new.view_spec(), level, max, old_out@, new_out@),
@@ -2095,6 +2097,7 @@ pub(super) proof fn lemma_step_crypto_write(old: Connection, new: Connection, le
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
+        conn_owed_kept(old.view_spec(), new.view_spec()),
         conn_close_kept(old.view_spec(), new.view_spec()),
         crypto_step(old.view_spec(), new.view_spec()),
     ensures
@@ -2123,6 +2126,7 @@ pub(super) proof fn lemma_step_discard_closed(old: Connection, new: Connection, 
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_ld_closed(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
+        conn_owed_kept(old.view_spec(), new.view_spec()),
         conn_issued_by(old.view_spec(), new.view_spec(), Seq::empty()),
     ensures
         conn_step_discard_closed(old.view_spec(), new.view_spec()),
@@ -2233,6 +2237,7 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_ld_completed(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
+        conn_owed_kept(old.view_spec(), new.view_spec()),
         conn_spin_by(old.view_spec(), new.view_spec(), rand_spin(rand@)),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
@@ -2264,6 +2269,7 @@ pub(super) proof fn lemma_step_on_peer_params(old: Connection, new: Connection, 
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
+        conn_owed_kept(old.view_spec(), new.view_spec()),
         peer_tp_stands(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_peer_params(old.view_spec(), new.view_spec(), *tp, now),
@@ -2296,6 +2302,7 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
         conn_rec_same(old.view_spec(), new.view_spec()),
         crate::api::conn::conn_inv(old.view_spec()),
         conn_tail_ended(old.view_spec(), new.view_spec()),
+        conn_owed_kept(old.view_spec(), new.view_spec()),
         conn_shut_now(old.view_spec(), new.view_spec()),
         crate::rfc_resets::reset_so(old.view_spec(), new.view_spec(), tail@),
     ensures
@@ -2324,6 +2331,7 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_ld_timed(old.view_spec(), new.view_spec()),
         conn_ended_less(old.view_spec(), new.view_spec()),
+        conn_owed_kept(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
         conn_paths_timed(old.view_spec(), new.view_spec()),
         crate::api_spec::echoes::echoes_out(old.view_spec(), new.view_spec(), None),
@@ -2353,6 +2361,7 @@ pub(super) proof fn lemma_step_on_tls_alert(old: Connection, new: Connection, al
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
+        conn_owed_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_tls_alert(old.view_spec(), new.view_spec(), alert, now),
 {
@@ -2435,6 +2444,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     ensures
         conn_step_poll_transmit(old.view_spec(), new.view_spec(), now, match r { Some(d) => Some(d@), None => None }),
 {
+    Connection::lemma_conn_rx_ended(old, new);
     lemma_bridge_out_log();
     lemma_bridge_transmit_ok();
     lemma_bridge_polled();

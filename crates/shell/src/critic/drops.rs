@@ -489,14 +489,55 @@ pub proof fn lemma_id_zero_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
 //# An endpoint SHOULD limit the rate at which it generates packets in
 //# the closing state.
-/// MM-68 (fixed): a server repeats its close though no datagram that names the connection came since the last.
+/// MM-68 (fixed): a server repeats its close though no datagram attributed to the connection came since the last.
 pub proof fn lemma_closes_unlimited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         closed_by_us(h, a) is Some,
-        !heard_since(h, cfg, l, a, at),
+        !heard_since(h, l, a, at),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_act_again(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+        closed_by_us(h, a) is Some,
+    ensures
+        heard_since(h, l, a, at),
+{
+}
+
+/// A life that is `life_ok` said its close again only for a datagram that came since.
+pub proof fn lemma_life_again(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        closes_kept(h, l),
+{
+    hide(act_ok);
+    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { at, .. } ==> closed_by_us(h, l.acts.take(i)) is Some
+        ==> heard_since(h, l, l.acts.take(i), at)) by {
+        if let Act::Sent { at, ps, gens } = l.acts[i] {
+            assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
+            if closed_by_us(h, l.acts.take(i)) is Some {
+                lemma_act_again(h, cfg, l, l.acts.take(i), at, ps, gens);
+            }
+        }
+    }
+}
+
+/// And lives with one that repeated its close for nothing are no proved account.
+pub proof fn lemma_close_again_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int)
+    requires
+        0 <= k < ls.len(),
+        0 <= n < ls[k].acts.len(),
+        ls[k].acts[n] matches Act::Sent { at, .. } && closed_by_us(h, ls[k].acts.take(n)) is Some && !heard_since(h, ls[k], ls[k].acts.take(n), at),
+    ensures
+        !accounts_woven(h, cfg, ls),
+{
+    assert(!closes_kept(h, ls[k]));
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2

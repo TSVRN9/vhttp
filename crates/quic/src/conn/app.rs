@@ -133,6 +133,7 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             conn_tail_ended(old(self).view_spec(), final(self).view_spec()),
+            conn_owed_kept(old(self).view_spec(), final(self).view_spec()),
             conn_shut_now(old(self).view_spec(), final(self).view_spec()),
             // CONN-IF (G1): a matching token closes the streams with no event (RFC 9000 §10.3.1; `conn_peer_step`'s
             // `Some` to `None` arm); otherwise they are kept.
@@ -178,7 +179,7 @@ impl Connection {
             final(self).phase_spec() is Closed ==> old(self).phase_spec() is Closed,
             final(self).phase_spec() is Closing ==> old(self).phase_spec() is Closing,
             !old(self).reset_matches(tail@) ==> final(self).phase_spec() == old(self).phase_spec(),
-            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes() && final(self).owed_kept(*old(self)),
             final(self).phase_spec() is Closing ==> old(self).phase_spec() is Closing,
             forall|q: PathId| #[trigger] final(self).amp_trace(q) == old(self).amp_trace(q),
             final(self).crypto_kept(*old(self)),
@@ -217,7 +218,7 @@ impl Connection {
             old(self).phase_spec() is Open ==> final(self).phase_spec() is Draining,
             !(final(self).phase_spec() is Open),
             final(self).phase_spec() is Closed ==> old(self).phase_spec() is Closed,
-            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes() && final(self).owed_kept(*old(self)),
             final(self).phase_spec() is Closing ==> old(self).phase_spec() is Closing,
             forall|q: PathId| #[trigger] final(self).amp_trace(q) == old(self).amp_trace(q),
             final(self).crypto_kept(*old(self)),

@@ -426,6 +426,7 @@ proof fn lemma_kept_for(h: Seq<Ev>, o: Map<int, int>, ls: Seq<Life>, j: int)
     ensures
         amp_kept(h, ls[j]),
         echoes_kept(h, ls[j]),
+        closes_kept(h, ls[j]),
 {
     reveal(lives_lawful);
     assert forall|i: int| 0 <= i < ls[j].acts.len() implies echoes_ok(h, ls[j].acts.take(i), #[trigger] ls[j].acts[i]) by {
@@ -438,6 +439,34 @@ proof fn lemma_kept_for(h: Seq<Ev>, o: Map<int, int>, ls: Seq<Life>, j: int)
         if let Act::Sent { at, .. } = ls[j].acts[i] {
             assert(sent_lawful(h, o, j, ls[j].acts.take(i), ls[j].acts[i]));
             lemma_recv_for(h, ls, o, j, at, ev_peer(h[at]));
+        }
+    }
+    lemma_closes_for(h, o, ls, j);
+}
+
+/// A datagram that is a life's came for it.
+#[verifier::spinoff_prover]
+proof fn lemma_closes_for(h: Seq<Ev>, o: Map<int, int>, ls: Seq<Life>, j: int)
+    requires
+        all_for(h, ls, o),
+        lives_lawful(h, o, ls),
+        0 <= j < ls.len(),
+    ensures
+        closes_kept(h, ls[j]),
+{
+    reveal(lives_lawful);
+    let l = ls[j];
+    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { at, .. } ==> closed_by_us(h, l.acts.take(i)) is Some
+        ==> heard_since(h, l, l.acts.take(i), at)) by {
+        if let Act::Sent { at, .. } = l.acts[i] {
+            let a = l.acts.take(i);
+            assert(sent_lawful(h, o, j, a, l.acts[i]));
+            if closed_by_us(h, a) is Some {
+                let r = choose|r: int| last_sent(a) < r < at && 0 <= r < h.len() && (#[trigger] h[r]) is Recv && o.contains_key(r) && o[r] == j;
+                assert(came_for(h, l, r)) by {
+                    reveal(all_for);
+                }
+            }
         }
     }
 }
@@ -454,6 +483,7 @@ pub proof fn lemma_lift_amp(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     ensures
         amp_kept(h, ls[j]),
         echoes_kept(h, ls[j]),
+        closes_kept(h, ls[j]),
 {
     hide(server_ok_run);
     let n = units.len() as int;

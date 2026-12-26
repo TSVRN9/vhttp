@@ -1250,6 +1250,11 @@ impl Connection {
         self.lc.closes_spec()
     }
 
+    /// The next poll owes a CONNECTION_CLOSE (RFC 9000 §10.2.1).
+    pub closed spec fn owes_close(&self) -> bool {
+        self.lc.owed_spec()
+    }
+
     /// A Handshake packet may be sealed: the space is live, and TLS has given its keys. That it has is seen from here by
     /// either thing that needs them: TLS wrote bytes at the level (RFC 9001 §4.1.4), or a Handshake packet was opened, which
     /// alone discards the Initial space (§4.9.1).
@@ -2476,6 +2481,8 @@ impl Connection {
         &&& r is None ==> new.close_out()
         // §10.2.1: a close counts as sent only in the datagram.
         &&& r is None && old.phase_spec() is Closing ==> new.closes() == old.closes()
+        // ... and a call that sends none owes none anew.
+        &&& r is None ==> new.owed_kept(old)
         // RFC 9000 §13.3: an owed HANDSHAKE_DONE counts as sent only in the datagram.
         &&& r matches Some(d) ==> done_sent(old.done_state(), new.done_state(), d@)
         &&& r is None ==> done_kept(old.done_state(), new.done_state())

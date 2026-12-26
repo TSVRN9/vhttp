@@ -240,7 +240,7 @@ impl Connection {
             old(self).phase_spec() is Open ==> final(self).phase_spec() is Closing
                 && final(self).close_spec() == Some((false, code, Seq::<u8>::empty())),
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
-                && final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+                && final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes() && final(self).owed_kept(*old(self)),
             final(self).crypto_same(*old(self)),
             // QS-4b: the streams are gone (to `dead`).
             final(self).streams is None,
@@ -275,7 +275,7 @@ impl Connection {
             old(self).phase_spec() is Open ==> final(self).phase_spec() is Closing
                 && final(self).close_spec() == Some((false, code, Seq::<u8>::empty())),
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
-                && final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+                && final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes() && final(self).owed_kept(*old(self)),
             final(self).crypto_same(*old(self)),
             // QS-4b: the streams are gone (to `dead`).
             final(self).streams is None,
@@ -298,6 +298,7 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
+            conn_owed_kept(old(self).view_spec(), final(self).view_spec()),
             conn_shut_now(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_close(old(self).view_spec(), final(self).view_spec()),
@@ -342,7 +343,7 @@ impl Connection {
             old(self).phase_spec() is Open ==> final(self).phase_spec() is Closing,
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec(),
             old(self).phase_spec() is Open ==> final(self).close_spec() == Some((app, code, reason_cap(reason@))),
-            !(old(self).phase_spec() is Open) ==> final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            !(old(self).phase_spec() is Open) ==> final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes() && final(self).owed_kept(*old(self)),
             final(self).events_spec() == old(self).events_spec(),
             final(self).keeps_later(*old(self)),
             now < u64::MAX && old(self).timers_later(now) ==> final(self).timers_later(now),

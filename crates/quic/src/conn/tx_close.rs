@@ -527,7 +527,7 @@ impl Connection {
             })
         &&& Connection::close_tx(a, r)
         &&& (r is None ==> m.close_out())
-        &&& (r is None ==> m.closes() == a.closes())
+        &&& (r is None ==> m.closes() == a.closes() && m.owed_kept(a))
         &&& (r is None ==> m.tx_pns_same(a))
         &&& (r is Some ==> m.lc.phase_spec() is Closing)
         &&& (m.lc.phase_spec() is Closed || (m.lc.phase_spec() is Closing

@@ -901,7 +901,7 @@ pub open spec fn life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& dgrams_sealed(h, cfg, l)
     &&& tokens_ok(h, cfg, l) && ids_drawn_for(h, l)
     &&& goaways_ok(h, l)
-    &&& room_kept(h, l) && amp_kept(h, l) && echoes_kept(h, l) && decided_once(h, l)
+    &&& room_kept(h, l) && amp_kept(h, l) && echoes_kept(h, l) && closes_kept(h, l) && decided_once(h, l)
     &&& crate::rested::acts_rested(h, l) && crate::client_reset::acts_reset(h, l)
     &&& crate::spent::dgrams_unspent(h, cfg, l)
     &&& reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l)
@@ -956,6 +956,7 @@ pub proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     crate::critic::closes::lemma_life_resets(h, cfg, l);
     crate::critic::id_nums::lemma_life_ids(h, cfg, l);
     crate::critic::echoes::lemma_life_echoes(h, cfg, l);
+    crate::critic::drops::lemma_life_again(h, cfg, l);
 }
 
 /// The proved clauses, when every datagram is the connection's.

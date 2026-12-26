@@ -1128,6 +1128,8 @@ pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, 
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) && ps.len() == 0 ==> ended_by(new, error_code_v(err)) && err_taken(
         old, path, len, (err->0).1.dcid, err) && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
     &&& !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
+    // §10.2.1: a closing connection owes its close again to the bytes of a datagram on a path it has, and to nothing else.
+    &&& len == 0 || !old.v_has_path(path) ==> conn_owed_kept(old, new)
 }
 
 pub proof fn lemma_packets_none(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>)
@@ -1168,6 +1170,7 @@ pub proof fn lemma_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len
 pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len: usize, err: Option<(u64, SpecPlain)>)
     requires
         !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids(),
+        len == 0 || !old.v_has_path(path) ==> conn_owed_kept(old, new),
         if new.v_phase_spec() is Open {
             rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len) && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
         } else {
@@ -1732,6 +1735,7 @@ impl Connection {
     pub(super) proof fn lemma_dgram_empty(o: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
         requires
             ps.len() == 0,
+            o.phase_spec() is Open,
             if c.phase_spec() is Open { c == o } else { Connection::err_ended(o, c, path, len, (err->0).1.dcid, err) },
         ensures
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
@@ -1857,6 +1861,7 @@ impl Connection {
         requires
             s.rxq() == o.rxq(),
             s.phase_spec() == o.phase_spec(),
+            s.lc.owed_spec() == o.lc.owed_spec(),
             s.pns_keyed(o),
             s.paths.has(path) == o.paths.has(path),
             gate_kept(o.view_spec(), s.view_spec(), path, len),

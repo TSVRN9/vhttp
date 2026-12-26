@@ -88,6 +88,7 @@ spec fn under(ps: Seq<SpecOutPacket>, gens: Seq<nat>, g: nat) -> bool {
     exists|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).kind == PacketKind::OneRtt && gens[j] == g
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_sealed_push(a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     ensures
         forall|g: nat| #[trigger] sealed(a.push(Act::Sent { at, ps, gens }), PacketKind::OneRtt, g) == sealed(a, PacketKind::OneRtt, g) + (if under(
@@ -95,6 +96,13 @@ proof fn lemma_sealed_push(a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: S
 {
     let b = a.push(Act::Sent { at, ps, gens });
     assert(b.drop_last() =~= a && b.last() == (Act::Sent { at, ps, gens }));
+    assert forall|g: nat| #[trigger] sealed(b, PacketKind::OneRtt, g) == sealed(a, PacketKind::OneRtt, g) + (if under(ps, gens, g) { 1nat } else { 0 }) by {
+        assert(b.len() == a.len() + 1);
+        if under(ps, gens, g) {
+            let j = choose|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).kind == PacketKind::OneRtt && gens[j] == g;
+            assert(ps[j].kind == PacketKind::OneRtt && gens[j] == g);
+        }
+    }
 }
 
 /// One transmit of a connection whose life did `a`.

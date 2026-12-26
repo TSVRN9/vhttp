@@ -527,7 +527,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
     //# An endpoint SHOULD limit the rate at which it generates packets in
     //# the closing state.
-    &&& closed_by_us(h, a) is Some ==> heard_since(h, cfg, l, a, at)
+    &&& closed_by_us(h, a) is Some ==> heard_since(h, l, a, at)
     &&& !was_reset(a) && !spent(h, cfg, l, a)
 }
 
@@ -554,9 +554,15 @@ pub open spec fn holds_ack(p: SpecOutPacket) -> bool {
     exists|i: int| 0 <= i < p.frames.len() && (#[trigger] p.frames[i]) is Ack
 }
 
-/// A datagram that names the connection came after the last one it sent, before `h[at]`.
-pub open spec fn heard_since(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
-    exists|r: int| last_sent(a) < r < at && (#[trigger] h[r]) is Recv && (dcid_of(ev_data(h[r])) matches Some(c) && names(h, cfg, l, r, c))
+/// A datagram attributed to the connection came after the last one it sent, before `h[at]`.
+pub open spec fn heard_since(h: Seq<Ev>, l: Life, a: Seq<Act>, at: int) -> bool {
+    exists|r: int| last_sent(a) < r < at && (#[trigger] h[r]) is Recv && came_for(h, l, r)
+}
+
+/// `sent_allowed`'s clause of a close said again, over the whole life.
+pub open spec fn closes_kept(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, .. } ==> closed_by_us(h, l.acts.take(i)) is Some
+        ==> heard_since(h, l, l.acts.take(i), at))
 }
 
 /// The position of the last datagram sent.

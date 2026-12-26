@@ -101,6 +101,7 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
         c.paths.paths == o.paths.paths,
         v_done_step(c, o),
         c.v_phase_spec() is Open ==> c.now == o.now,
+        quic::conn::conn_owed_kept(o, c),
     ensures
         v_fed_kept(c, o),
 {
@@ -127,6 +128,7 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
         c.paths.paths == o.paths.paths,
         v_done_step(c, o),
         c.v_phase_spec() is Open ==> c.now == o.now,
+        quic::conn::conn_owed_kept(o, c),
     ensures
         v_fed_kept(c, o),
 {
@@ -152,6 +154,7 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
         c.paths.paths == o.paths.paths,
         v_done_step(c, o),
         c.v_phase_spec() is Open ==> c.now == o.now,
+        quic::conn::conn_owed_kept(o, c),
     ensures
         v_fed_kept(c, o),
 {

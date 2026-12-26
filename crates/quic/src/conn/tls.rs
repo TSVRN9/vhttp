@@ -363,6 +363,7 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
+            conn_owed_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_peer_params(old(self).view_spec(), final(self).view_spec()),
             Self::on_peer_params_ensures(*old(self), *final(self), tp, now),
@@ -431,7 +432,7 @@ impl Connection {
             old(self).phase_spec() is Open && !old(self).peer_tp_known_spec() && final(self).phase_spec() is Open
                 ==> final(self).peer_tp_known_spec() && final(self).streams_known_spec(),
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
-                && final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+                && final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes() && final(self).owed_kept(*old(self)),
             final(self).tp_by(*old(self), tp@),
             final(self).crypto_kept_base(*old(self)),
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
@@ -478,6 +479,7 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
+            conn_owed_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_tls_alert(old(self).view_spec(), final(self).view_spec()),
             Self::on_tls_alert_ensures(*old(self), *final(self), alert, now),
@@ -522,7 +524,7 @@ impl Connection {
             old(self).phase_spec() is Open ==> final(self).phase_spec() is Closing
                 && final(self).close_spec() == Some((false, (CRYPTO_ERROR_BASE + alert as u64) as u64, Seq::<u8>::empty())),
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
-                && final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+                && final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes() && final(self).owed_kept(*old(self)),
             final(self).crypto_kept(*old(self)),
             final(self).streams is None,
     {
@@ -649,6 +651,7 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_ld_closed(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
+            conn_owed_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: no CID issued.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), Seq::empty()),
             conn_ids_kept(old(self).view_spec(), final(self).view_spec()),
@@ -681,6 +684,7 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
+            conn_owed_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -799,6 +803,7 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_ld_completed(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
+            conn_owed_kept(old(self).view_spec(), final(self).view_spec()),
             // CONN-IF (G1): the streams kept, or closed with no event (`conn_peer_step`'s `Some` to `None` arm).
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
@@ -850,7 +855,7 @@ impl Connection {
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
             final(self).phase_spec() == old(self).phase_spec(),
-            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes() && final(self).owed_kept(*old(self)),
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
             final(self).live(PacketKind::OneRtt) == old(self).live(PacketKind::OneRtt),
@@ -1683,7 +1688,7 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
-            final(self).closes() == old(self).closes(),
+            final(self).closes() == old(self).closes() && final(self).owed_kept(*old(self)),
             final(self).crypto_kept(*old(self)),
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
             final(self).phase_spec() is Open ==> old(self).phase_spec() is Open,
@@ -1786,7 +1791,7 @@ impl Connection {
             final(self).settled(),
             final(self).out_log() == o.out_log(),
             Connection::shut_on(o, *final(self)),
-            final(self).closes() == o.closes(),
+            final(self).closes() == o.closes() && final(self).owed_kept(o),
             final(self).crypto_kept(o),
             final(self).crypto_end_spec(PacketKind::Initial) == o.crypto_end_spec(PacketKind::Initial),
             final(self).phase_spec() is Open ==> o.phase_spec() is Open,
@@ -1977,6 +1982,7 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
+            conn_owed_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {

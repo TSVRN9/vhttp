@@ -1167,7 +1167,7 @@ pub open spec fn accounts_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> b
         && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]))
     &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_wired(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> room_kept(h, #[trigger] ls[j])
-    &&& forall|j: int| 0 <= j < ls.len() ==> amp_kept(h, #[trigger] ls[j]) && echoes_kept(h, ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> amp_kept(h, #[trigger] ls[j]) && echoes_kept(h, ls[j]) && closes_kept(h, ls[j])
     &&& owned_once(ls)
     &&& one_clock(h)
     &&& draws_apart(ls)

@@ -447,6 +447,13 @@ impl Lifecycle {
         self.phase is Closing && self.owed && (self.closes == 0 || self.closes < CLOSES_MAX && n <= self.budget.budget_spec())
     }
 
+    /// None goes but one that is owed.
+    pub proof fn lemma_may_owed(&self, n: u64)
+        ensures
+            self.may_send_spec(n) ==> self.owed_spec(),
+    {
+    }
+
     /// A close that may go may go shorter; and the first may always go.
     pub proof fn lemma_may_send(&self, n: u64, m: u64)
         requires
@@ -605,7 +612,7 @@ impl Lifecycle {
 
     // Byte cap only, one reply per datagram (no doubling reply threshold).
     /// A datagram of `n` bytes arrived while closing: it counts toward the budget and a
-    /// close is owed in reply.
+    /// close is owed in reply. One read again (`refeed`, `n` 0) was counted and answered when it came.
     pub fn on_recv_closing(&mut self, n: u64)
         requires
             old(self).wf(),
@@ -617,10 +624,13 @@ impl Lifecycle {
             final(self).deadline_spec() == old(self).deadline_spec(),
             final(self).closes_spec() == old(self).closes_spec(),
             amp_ok(final(self).budget_trace()),
+            n == 0 ==> final(self).owed_spec() == old(self).owed_spec(),
     {
         if let Phase::Closing = self.phase {
             self.budget.on_recv(n);
-            self.owed = true;
+            if n > 0 {
+                self.owed = true;
+            }
         }
     }
 

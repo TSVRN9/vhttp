@@ -1924,6 +1924,8 @@ impl Connection {
                 Connection::lemma_still_struct(*old(self), *self, path);
                 Connection::lemma_work_still(*old(self), *self, cx);
                 Connection::lemma_n_none(*old(self), *self, path, datagram_len, cx.packets, crate::protect::error_view(error));
+                super::bridge::lemma_bridge_has_path();
+                Connection::lemma_ended_less_view(*old(self), *self);
             }
             return;
         }

@@ -326,6 +326,7 @@ pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<
     &&& crate::api_spec::crypto_log::hs_same(old.v_conn_spec(), new.v_conn_spec())
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
     &&& crate::conn::conn_rx_ended(old.v_conn_spec(), new.v_conn_spec())
+    &&& crate::conn::conn_owed_kept(old.v_conn_spec(), new.v_conn_spec())
     // No call it makes touches the paths.
     &&& new.v_conn_spec().paths == old.v_conn_spec().paths
     // What h3 wrote on its own is the answer the stream's bytes ask for.

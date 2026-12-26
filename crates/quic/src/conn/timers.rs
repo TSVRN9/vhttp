@@ -2609,6 +2609,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_ended_less(old(self).view_spec(), final(self).view_spec()),
+            conn_owed_kept(old(self).view_spec(), final(self).view_spec()),
             conn_ld_timed(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2) and the streams' step (G1): kept, or closed with no event.
             crate::api_spec::conn_step::frame_on_timeout(old(self).view_spec(), final(self).view_spec()),
@@ -2787,6 +2788,7 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
+            final(self).owed_kept(*old(self)),
             final(self).timed_out(*old(self), now),
             final(self).now == if now > old(self).now { now } else { old(self).now },
             final(self).rs == old(self).rs,
@@ -2874,6 +2876,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<crate::sent::SentRecord>() + 32 + 2 * m_cid(),
             // An ended connection stays so, with no more left to free (RFC 9000 §10.2).
             Connection::ended_less(*old(self), *final(self)),
+            final(self).owed_kept(*old(self)),
             // The frame (G2).
             Connection::moved_timeout(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
@@ -2944,6 +2947,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + 32,
             old(bud).n() - final(bud).n() <= c_issue_cids(),
             Connection::ended_less(*old(self), *final(self)),
+            final(self).owed_kept(*old(self)),
             // The frame (G2).
             Connection::moved_timeout(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
@@ -3009,6 +3013,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + 6 * crate::avl::node_bytes::<crate::sent::SentRecord>() + 32 + 2 * crate::ask::m_cid(),
             // An ended connection stays so, with no more left to free (RFC 9000 §10.2).
             Connection::ended_less(*old(self), *final(self)),
+            final(self).owed_kept(*old(self)),
             // The frame (G2).
             Connection::moved_timeout(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),

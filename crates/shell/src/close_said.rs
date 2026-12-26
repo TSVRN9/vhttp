@@ -61,7 +61,7 @@ pub open spec fn codes_said(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
 // =====================================================================================================================
 
 /// The last close among the frames of `ps` is one of them.
-proof fn lemma_last_of(now: u64, to: Addr, ps: Seq<SpecOutPacket>) -> (r: (int, int))
+pub proof fn lemma_last_of(now: u64, to: Addr, ps: Seq<SpecOutPacket>) -> (r: (int, int))
     requires
         last_close(frames_of(now, to, ps)) is Some,
     ensures

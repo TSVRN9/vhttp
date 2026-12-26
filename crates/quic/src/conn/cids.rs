@@ -1179,6 +1179,12 @@ impl Connection {
         &&& Connection::ended_less(o, c)
     }
 
+    /// `conn_owed_kept` of the connection.
+    pub open spec fn owed_kept(&self, o: Connection) -> bool {
+        &&& crate::lifecycle::phase_le(o.phase_spec(), self.phase_spec())
+        &&& o.phase_spec() is Closing && self.phase_spec() is Closing && self.owes_close() ==> o.owes_close()
+    }
+
     /// A connection Closed by a poll for a datagram is out of packet numbers (`pn_out`). It composes within the poll.
     pub(super) open(super) spec fn tx_ground(o: Connection, c: Connection) -> bool {
         c.phase_spec() is Closed && (o.phase_spec() is Closed ==> o.pn_out()) ==> c.pn_out()
