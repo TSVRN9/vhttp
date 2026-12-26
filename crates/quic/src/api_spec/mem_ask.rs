@@ -396,7 +396,7 @@ pub open spec fn m_c_cids() -> nat {
     0x1000
 }
 
-/// `backlog_step`: at most `B_PUMP` = 4096 bytes delivered, one record's 16 frames handled, and index nodes.
+/// `backlog_step`: at most `B_PUMP` bytes delivered, one record's 16 frames handled, and index nodes.
 pub open spec fn m_c_backlog() -> nat {
     0x4000
 }
