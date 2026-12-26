@@ -1,4 +1,4 @@
-//! Lawful runs of our own server that `master::act_ok` refuses (findings of cl-falsify; each is a fault of the statement, not of the server).
+//! Lawful runs of our own server that `master::act_ok` refuses (each is a fault of the statement, not of the server).
 //! Their common cause: a server that closes the connection for a frame reads no further, and one that cannot send its close says nothing,
 //! while the acts have the whole packet and only the closes that went. The runs: crates/quic/tests/closing_packet.rs. A finding is fixed when its
 //! lemma no longer verifies.
