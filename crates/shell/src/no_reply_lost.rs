@@ -80,13 +80,12 @@ proof fn lemma_asks_none(cfg: SpecConfig, hd: Seq<u8>)
     }
 }
 
-/// Request `id` of an open connection with no output waiting: what is owed there is written, or the stream is cut off, or the application has
+/// Request `id` of an open connection: what is owed there is written, or the stream is cut off, or the application has
 /// the request still to answer.
 #[verifier::spinoff_prover]
 pub proof fn lemma_reply_or_ask(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
     requires
         known(h, cfg, l, q),
-        q.h3s.pending.len() == 0,
         q.h3s.conn.v_phase_spec() is Open,
         owed_reply(h, cfg, l.acts, id) is Some,
     ensures
@@ -128,7 +127,6 @@ proof fn lemma_cut_off(q: SpecQuicServer, id: u64)
     requires
         held(q),
         !q.h3s.h3.v_req_answerable(id),
-        q.h3s.pending.len() == 0,
         q.h3s.conn.v_phase_spec() is Open,
         id % 4 == 0,
         q.h3s.v_heard(id).len() > 0,
