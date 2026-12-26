@@ -402,10 +402,10 @@ none quic::conn::cids::<impl quic::conn::Connection>::on_path_response_rec_b Uns
 none quic::conn::cids::<impl quic::conn::Connection>::other_home Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::repair_pairs Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_active Unsupported
-none quic::conn::cids::<impl quic::conn::Connection>::rewrite_all Unsupported
-none quic::conn::cids::<impl quic::conn::Connection>::rewrite_nth Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::rewrite_ids Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_path Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_stale Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::rewrite_walk Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::strand_active Unsupported
 none quic::conn::cids::part_acked_b Unsupported
 none quic::conn::cids::part_lost_b Unsupported
