@@ -22,6 +22,7 @@ Stop at a head that can land: three clauses proved and landed beat six half done
    --ceilings tools/rlimit-ceilings.txt target/rlimit-seeds/CRATE/seed-[0-4].json` judges a finished run again in a second.
 4. ct-check (`scripts/ct-check.sh`) exits 0. ct-binary.sh is red on a machine whose objdump is not 2.47: not yours to fix.
    A new exec fn of a shipped crate that takes `Tracked<&mut Budget>` and is not generic needs a line in tools/ct-driver/expected-budget.txt (sorted by LC_ALL=C), also when nothing calls it; without one ct-check stops at "takes the Budget is no cost-root", after many minutes. The verdict takes seconds: `target/ct/front/release/ct-front costrel MIR.json OUT manifest-parsers.txt MANIFEST`, as the budget section of scripts/ct-check.sh calls it.
+   A contract you changed on purpose may have a test that asserts the old one, and a branch you merged may bring such a test, or an unlisted fn, too: run `cargo test --no-fail-fast` and ct-check the hour you change it.
 5. MAX_UNCALLED and MAX_UNSHIPPED have not gone up.
 6. A last commit whose body has, each on lines of its own:
    - `Ready: <sha that was checked>`

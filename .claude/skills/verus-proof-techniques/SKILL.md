@@ -473,3 +473,21 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **A `return` inside a loop does not know that the ghost copy made before the loop is `old(x)`**: put `l0 == old(x)@` in the invariant when the ensures of the early exit needs it.
 - **What a text gate cannot see, ask of the MIR.** `ctmir` decodes the shipped build's dumps; a pass over them is one spec (`marks`, closed under calls), a fixpoint that is checked and not trusted, and a pin file compared both ways
   (`ctmir::asks`). Write the prototype in Python over `target/ct/out/shipped/mir-*.json` first: it settles the rules in an hour and is a second opinion on the result.
+
+## From cl-r7
+- **Reproduce a seed's failure in dev under that seed**: copy tools/dev.py to a scratch directory with `--smt-option smt.random_seed=N` among its Verus arguments. Ten seconds a try, against half an hour for
+  the crate; dev's figure and the gate's differ, so the gate still has the last word.
+- **Find the dear part of an exec fn by cutting it**: a temporary `assume(false)` before a call, after it, and at the end, one run each (never committed; escape-gate refuses it). `send_path_datagram`:
+  18%, 21%, 37%, and 78% whole, so half its cost was the last query. The ensures it had to unfold, asserted one after the other at the end: 66%.
+- **A `requires` of thirty clauses, each unfolded by every query**: two opaque halves and a lemma that opens each. `sat::lemma_sat_open_inv_zc`: out at 150% on seed 3, 20% after.
+- **An exec fn that takes the same step twice** (`H3ServerG::receive_rx`: the packets, then the reset tail) carries both step relations in every query after: one step in a fn of its own, 100% to 54% and 15%.
+
+## From cl-received
+- **A query that never ends or runs out is often a missing premise.** Before a split, look whether the statement is true without one more fact (move 39). Run one fn at a time with a time limit, one lemma per fact.
+- **Before you thread a premise or an invariant, look whether a bundle the callers require has it already**: `grounds::ground` holds `conn_lawful`, `placed` and `pkts_told` of the connection behind each datagram sent. `theirs_last`
+  was planned with a new conjunct through two crates; it needed two conjuncts in a quic definition that the shell opened already, and no lemma between.
+- **A conjunct put into an opaque relation that is already carried reaches the crates above without threading**: its own lemmas prove it (quic `all_judged`, `lawful_at`), the last one reveals it. Then look at each lemma that rebuilds the relation.
+- **State an invariant's step as `P(old) ==> P(new)`** where the relation must compose over calls that it does not hold before.
+- A trigger cannot be an enum's constructor: name the thing in a spec fn. A new ghost module needs `#[cfg(verus_keep_ghost)]` at its `pub mod` (shell/src/lib.rs, quictls/src/api_spec/mod.rs) and at each `use` of it in a file the plain build compiles.
+- **`dev.sh` green on the modules you touched hides failures in the users**: a merge or a changed definition needs the whole `quick.sh`. Two heavy Verus runs at once on 16 GB get one of them killed: one quick and one dev run at most.
+- A merge resolved by a script: anchor the markers to the line's start, and grep the merged files for markers before the commit.

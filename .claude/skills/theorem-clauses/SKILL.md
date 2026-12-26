@@ -146,3 +146,12 @@ false of the code while `no_wait_over` (which priced a round) was true. Compare 
 left-out turns count in it: use one over the whole run (`asides_few`).
 
 **`asleep_ok` at a real sleep is not enough for a bound under load.** A loaded server never sleeps. State it at every clock read, with what the queue and a due timer have in hand left out by kind (`moves::lives_asleep`, `keeps`).
+
+## From cl-received
+- **An excuse "the connection was over" is true of any life at the end of the history.** It has to say why it ended (`was_over` with `end_known`), or a server that goes deaf passes.
+- **A "MAY" in the RFC is no duty**: before a clause owes something, find the MUST. The stash of early 1-RTT packets (RFC 9001 §5.7) owes nothing; what is taken from it must still be right.
+- **Split a run's lemma in two: what the run says of two views, and a lemma over the views.** A clause on the history alone uses an existential cut ("from some act on") where the run has an index.
+- **A stricter excuse fails for a connection that is closing already**: split by phase, and keep the wide form only where its reason is written beside it (`failed_shut`).
+- **"A packet with X opened" is not "X was processed".** The server stops at the frame it closes for, and what stands behind it in the packet was never read: ask of each clause over `frames_in` what it does with that packet (`after_theirs`,
+  docs/rca/2026-12-26-close-behind-an-error.md).
+- A count per address: "what is owed on each path is at most the statement's own count", and "0 is at most the count of every address that no path has".

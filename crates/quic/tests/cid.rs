@@ -372,11 +372,17 @@ fn reset_token_used_only() {
     assert!(p.has_unused());
     assert_eq!(N(&mut p, 2, 1, &B, T(2)), Ok(()));
     assert_eq!(p.current(Tracked::assume_new()), &A);
+    // §10.3.1: a CID given to a path counts only once a packet went out under it.
+    assert!(!p.matches_reset(&T(1)));
+    p.mark_sent(&A, Tracked::assume_new());
     assert!(p.matches_reset(&T(1)));
     assert!(!p.matches_reset(&T(2)));
     assert!(!p.matches_reset(&[0; 16]));
     assert_eq!(tokens(&p), vec![T(1)]);
     assert_eq!(p.use_next(Tracked::assume_new()), Some(B.to_vec()));
+    assert!(!p.matches_reset(&T(2)));
+    assert_eq!(tokens(&p), vec![T(1)]);
+    p.mark_sent(&B, Tracked::assume_new());
     assert!(p.matches_reset(&T(2)));
     assert!(!p.has_unused());
     let mut u = tokens(&p);
