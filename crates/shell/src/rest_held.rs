@@ -59,6 +59,7 @@ pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
         &&& crate::home_new::news_quiet(h, cfg, l, a)
         &&& crate::home_reset::cuts_quiet(h, a)
         &&& crate::home_replies::replies_quiet(h, cfg, l, a)
+        &&& crate::home_over::opens_quiet(h, cfg, l, a)
     }
 }
 
@@ -129,6 +130,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         crate::no_reply_lost::lemma_replies_at(h, cfg, run, units, k, c);
         crate::home_replies::lemma_cut_replies(cfg, run, units, r2, u2, k, c);
         crate::home_replies::lemma_replies_quiet(g, cfg, ls, r2, u2, k, c, x);
+        crate::home_over::lemma_opens_quiet(g, cfg, ls, r2, u2, k, c, x);
     }
 }
 
@@ -142,6 +144,7 @@ proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId, until: Optio
     ensures
         slot_done(q),
         !quic::h3_server_api::h3s_flush_due(q.h3s),
+        !quic::h3_server_api::h3s_req_due(q.h3s),
 {
     reveal(crate::settled::clocked_ok);
     reveal(crate::settled::owes_none);

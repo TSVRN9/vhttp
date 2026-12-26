@@ -1756,6 +1756,24 @@ impl SendStream {
         reveal(parts);
     }
 
+    /// A part whose end and every byte are acknowledged is at its end (RFC 9000 §3.1 "Data Recvd").
+    pub proof fn lemma_all_heard(&self)
+        requires
+            self.wf(),
+            !is_reset(self.state()),
+            self.fin_acked_spec(),
+            forall|o: nat| o < self.sent_end_spec() ==> #[trigger] self.ackd(o),
+        ensures
+            self.state() is DataRecvd,
+    {
+        if !(self.state is DataRecvd) {
+            let o = self.acked_base as nat;
+            assert(self.ackd(o));
+            let i = choose|i: int| 0 <= i < self.acked@.len() && #[trigger] inr(self.acked@[i], o);
+            assert(false);
+        }
+    }
+
     /// Everything of a part that ended is acknowledged.
     pub proof fn lemma_all_acked(&self)
         requires

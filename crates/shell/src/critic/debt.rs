@@ -250,7 +250,7 @@ pub open spec fn frame_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d:
         Duty::Echo(n, x) => owes_echo(h, a, n, x) && may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
         Duty::Challenge(y) => owes_left(h, cfg, l, a, y) && may_reach(h, cfg, l, a, y),
         Duty::StreamData(id, n) => owes_stream_data(h, cfg, a, id, n),
-        Duty::Streams(n) => owes_streams(h, cfg, a, n),
+        Duty::Streams(n) => owes_streams(h, cfg, l, a, n),
         _ => false,
     }
 }
@@ -337,7 +337,7 @@ proof fn lemma_due_data(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
 proof fn lemma_due_streams(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: u64)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
-        owes_streams(h, cfg, a, n),
+        owes_streams(h, cfg, l, a, n),
     ensures
         debt(h, cfg, l, a, until, Duty::Streams(n)),
 {
@@ -509,30 +509,41 @@ pub proof fn lemma_one_stream_holds_all_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
         cfg.params@.initial_max_streams_bidi >= 100,
         n == max_streams(kept_out(h, a), true, cfg.params@.initial_max_streams_bidi) && 0 < n < pow2(60),
         opened_up_to(frames_in(h, a), (4 * (n - 1)) as u64),
-        forall|k: int| 0 <= k < n && k != x ==> #[trigger] stream_over(h, a, (4 * k) as u64),
+        forall|k: int| 0 <= k < n && k != x ==> #[trigger] stream_over(h, l, a, (4 * k) as u64),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    let open = vstd::set_lib::set_int_range(0, n as int).filter(|k: int| !stream_over(h, a, (4 * k) as u64));
+    let open = vstd::set_lib::set_int_range(0, n as int).filter(|k: int| !stream_over(h, l, a, (4 * k) as u64));
     vstd::set_lib::lemma_int_range(0, n as int);
     assert(open.subset_of(set![x]));
     vstd::set_lib::lemma_len_subset(open, set![x]);
-    assert(owes_streams(h, cfg, a, n));
+    assert(owes_streams(h, cfg, l, a, n));
     lemma_free_owes(h, cfg, l, a, until, Duty::Streams(n));
     lemma_debt(h, cfg, l, a, until, Duty::Streams(n));
 }
 
 /// And MM-113's other half, which was too strict: our response is sent and not yet acknowledged, so the stream is not over (RFC 9000 §3.1:
 /// "Data Sent"), and counted as over.
-pub proof fn lemma_unacked_stream_not_over(h: Seq<Ev>, a: Seq<Act>, id: u64)
+pub proof fn lemma_unacked_stream_not_over(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64)
     requires
         forall|n: nat| #[trigger] ended_at(frames_out(h, a), id, n) ==> !byte_reached(h, a, id, n),
         !reset_by(frames_out(h, a), id),
     ensures
-        !stream_over(h, a, id),
+        !stream_over(h, l, a, id),
 {
     let f = |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id;
     assert(!reached_them(h, a, f));
+}
+
+/// Also too strict: a stream all of whose response was acknowledged, which we then reset, was over though the reset was still on its way
+/// (RFC 9000 §3.1: "Reset Sent").
+pub proof fn lemma_cut_on_way_not_over(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64)
+    requires
+        reset_by(frames_out(h, a), id),
+        !reached_them(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id),
+    ensures
+        !stream_over(h, l, a, id),
+{
 }
 
 /// MM-73, MM-82 (fixed), which were too strict: a response the client's SETTINGS do not allow, or to a request a GOAWAY of ours turned

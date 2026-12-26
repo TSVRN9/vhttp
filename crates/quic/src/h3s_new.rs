@@ -93,7 +93,7 @@ proof fn lemma_byte_logged(c: SpecConn, g: RecFrame, id: u64, o: nat)
 }
 
 /// A reset that counts as sent stays.
-proof fn lemma_has_stays(c: SpecConn, t: Streams, g: RecFrame)
+pub(crate) proof fn lemma_has_stays(c: SpecConn, t: Streams, g: RecFrame)
     requires
         clear(c),
         c.ld.now_state().v.space_gen[2] == 0,

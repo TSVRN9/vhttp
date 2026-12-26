@@ -74,7 +74,8 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 
 /// The duties proved: what was received is used, by TLS, by HTTP/3 and by the congestion controller; and a 1-RTT probe goes out when its
 /// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE, RETIRE_CONNECTION_ID, STOP_SENDING, and
-/// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection and for each stream; and each byte of a
+/// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection, for each stream and (when the
+/// streams are not `all_busy`) for more request streams; and each byte of a
 /// stream once it was sent, and its end once all of them were, and a byte never sent unless it is `held_up`; and a RESET_STREAM once it was
 /// sent, one the client asked for (§3.5), and one of a request in error or given up (`cut_ground`; not yet one that our GOAWAY excluded). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
 /// are not `all_busy`. HTTP/3's control stream is written once the handshake is complete, and the path the client is on, or left, is challenged. The wait ends by the time
@@ -84,7 +85,7 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
     ||| d is Control || d is Challenge || d is Tls || d is Read || d is Fin || d is Settle || d is Done || d is Retire || d is Stop
     ||| past_handshake(h, cfg, l, a, d)
     ||| d matches Duty::Probe(k, _) && k is OneRtt
-    ||| params_ok(cfg) && (d is Data || d is StreamData)
+    ||| params_ok(cfg) && (d is Data || d is StreamData || d is Streams && !all_busy(h, l, a))
     ||| d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))
     ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))
     ||| d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, l, a)

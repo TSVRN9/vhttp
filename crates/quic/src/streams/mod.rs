@@ -100,7 +100,11 @@ pub use told::*;
 mod told_use;
 mod tidy;
 #[cfg(verus_keep_ghost)]
+mod over;
+#[cfg(verus_keep_ghost)]
 pub use told_use::*;
+#[cfg(verus_keep_ghost)]
+pub use over::*;
 pub use tidy::*;
 mod took;
 #[allow(unused_imports)]

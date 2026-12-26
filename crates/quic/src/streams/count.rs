@@ -537,7 +537,7 @@ pub open spec fn kset(c: u64, n: nat) -> Set<u64>
     }
 }
 
-proof fn lemma_kset_has(c: u64, n: nat, x: u64)
+pub(super) proof fn lemma_kset_has(c: u64, n: nat, x: u64)
     requires
         c < 4,
         n <= 0x1000_0000_0000_0000,
@@ -593,7 +593,7 @@ pub proof fn lemma_room_kept(
     assert(!s1.is_removed(x));
 }
 
-proof fn lemma_kset(c: u64, n: nat)
+pub(super) proof fn lemma_kset(c: u64, n: nat)
     requires
         c < 4,
         n <= 0x1000_0000_0000_0000,
@@ -610,7 +610,7 @@ proof fn lemma_kset(c: u64, n: nat)
 }
 
 /// The IDs of type `c` with an entry in `s`.
-spec fn ent_ids(s: Seq<Entry>, c: u64) -> Set<u64>
+pub(super) open(super) spec fn ent_ids(s: Seq<Entry>, c: u64) -> Set<u64>
     decreases s.len(),
 {
     if s.len() == 0 {
@@ -622,7 +622,7 @@ spec fn ent_ids(s: Seq<Entry>, c: u64) -> Set<u64>
     }
 }
 
-proof fn lemma_ent_ids_has(s: Seq<Entry>, c: u64, x: u64)
+pub(super) proof fn lemma_ent_ids_has(s: Seq<Entry>, c: u64, x: u64)
     ensures
         ent_ids(s, c).contains(x) == (x % 4 == c && has_id(s, x)),
     decreases s.len(),

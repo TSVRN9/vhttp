@@ -195,6 +195,8 @@ pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& crate::h3s_tops::tops_ok(v.h3, v.emitted, v.heard)
     // No request stream is left silent: h3 still owes it an answer, or our sending part of it was reset.
     &&& crate::h3s_quits::h3s_quits_ok(v)
+    // RFC 9000 §4.6: a request stream read to its end, with no more to write there, is let go of.
+    &&& crate::h3s_over::h3s_left_ok(v)
     // RFC 9114 §6.2, RFC 9204 §4.2: no unidirectional stream it heard is in error, or h3 is closed.
     &&& h3::api_spec::h3_refused::h3_seen_ok(v.h3)
     &&& crate::h3s_fed::uni_said(v.h3, v.heard)
@@ -1280,6 +1282,7 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
     reveal(h3s_asked);
     lemma_sat_bytes(h3s_around(c));
     crate::h3s_rxall::lemma_rx_unread(h3s_around(c));
+    crate::h3s_over::lemma_left_unread(h3s_around(c));
     crate::h3s_heard::lemma_heard_unread(h3s_around(c));
     crate::h3s_quits::lemma_quits_view_init(h3s_around(c));
     h3s_around(c)
@@ -1506,6 +1509,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
     assert(h3s_pending_bytes(Seq::<SpecPending>::empty()) == 0);
     lemma_sat_bytes(r);
     crate::h3s_rxall::lemma_rx_unread(r);
+    crate::h3s_over::lemma_left_unread(r);
     crate::h3s_heard::lemma_heard_unread(r);
     crate::h3s_quits::lemma_quits_view_init(r);
     r
@@ -1537,6 +1541,7 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
     assert(h3s_pending_bytes(Seq::<SpecPending>::empty()) == 0);
     lemma_sat_bytes(r);
     crate::h3s_rxall::lemma_rx_unread(r);
+    crate::h3s_over::lemma_left_unread(r);
     crate::h3s_heard::lemma_heard_unread(r);
     crate::h3s_quits::lemma_quits_view_init(r);
     r

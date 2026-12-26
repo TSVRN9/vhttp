@@ -524,7 +524,7 @@ pub proof fn lemma_stops_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
 }
 
 /// The bytes of a stream that are here in order.
-proof fn lemma_here_len(g: Seq<Fr>, id: u64)
+pub proof fn lemma_here_len(g: Seq<Fr>, id: u64)
     ensures
         bytes_in(g, id).len() == quic::h3s_credit::in_order(bare(g), id),
 {
@@ -600,6 +600,59 @@ proof fn lemma_window_said(cfg: SpecConfig, q: SpecQuicServer, g: Seq<Fr>, id: u
     lemma_window_left(c0, c, id)
 }
 
+/// A limit on all data in a packet not lost is one the statement counts.
+#[verifier::spinoff_prover]
+proof fn lemma_data_in(h: Seq<Ev>, a: Seq<Act>, first: u64, m: u64)
+    requires
+        m > first ==> kept_in(h, a, RecFrame::MaxData(m)),
+    ensures
+        m <= max_data(kept_out(h, a), first),
+{
+    lemma_first_data(kept_out(h, a), 0, first);
+    if m > first {
+        let i = lemma_kept_at(h, a, RecFrame::MaxData(m));
+        lemma_most_data(kept_out(h, a), first, i);
+    }
+}
+
+/// No byte is missing of what the client sent on a stream it did not reset, nor sent past an end.
+#[verifier::opaque]
+spec fn none_missing(g: Seq<Fr>) -> bool {
+    &&& forall|y: u64| #[trigger] bytes_in(g, y).len() == high(g, y) || reset_by(g, y)
+    &&& forall|y: u64, m: nat| #[trigger] final_size(g, y, m) ==> high(g, y) <= m
+}
+
+/// What the statement says of a credit owed.
+#[verifier::spinoff_prover]
+proof fn lemma_data_owed(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: u64)
+    requires
+        owes_data(h, cfg, a, n),
+    ensures
+        none_missing(frames_in(h, a)),
+        n == max_data(kept_out(h, a), cfg.params@.initial_max_data) && n <= high_all(frames_in(h, a)) && n < h3::frame::VARINT_MAX,
+{
+    reveal(none_missing);
+}
+
+/// The limit on all data told at the view leaves the client room, when no byte it sent is missing.
+#[verifier::spinoff_prover]
+proof fn lemma_data_room(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        params_ok(cfg),
+        none_missing(frames_in(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]])),
+    ensures
+        high_all(frames_in(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]])) < data_limit(logs(run[k].slots[c].q.h3s.conn).0, logs(run[k].slots[c].q.h3s.conn).2) || data_limit(logs(run[k].slots[c].q.h3s.conn).0, logs(run[k].slots[c].q.h3s.conn).2) == h3::frame::VARINT_MAX,
+        data_limit(logs(run[k].slots[c].q.h3s.conn).0, logs(run[k].slots[c].q.h3s.conn).2) > cfg.params@.initial_max_data ==> told(run[k].slots[c].q.h3s.conn, RecFrame::MaxData(data_limit(logs(run[k].slots[c].q.h3s.conn).0, logs(run[k].slots[c].q.h3s.conn).2))),
+{
+    hide(server_ok_run);
+    let q = run[k].slots[c].q;
+    lemma_view_frames(h, cfg, run, units, k, c);
+    lemma_view_phase(h, cfg, ls, run, units, k, c, x);
+    reveal(none_missing);
+    lemma_data_said(cfg, q, frames_in(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]));
+}
+
 /// Nor credit for the connection.
 #[verifier::spinoff_prover]
 pub proof fn lemma_data_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, n: u64)
@@ -609,21 +662,22 @@ pub proof fn lemma_data_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     ensures
         !owes_data(h, cfg, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], n),
 {
-    hide(server_ok_run);
-    let (a, q) = (whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q);
-    let g = frames_in(h, a);
+    hide(sent_all);
+    hide(max_data);
+    hide(kept_out);
+    hide(high_all);
+    hide(data_limit);
+    hide(told);
+    hide(owes_data);
+    let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
     if owes_data(h, cfg, a, n) {
-        lemma_view_frames(h, cfg, run, units, k, c);
-        lemma_view_phase(h, cfg, ls, run, units, k, c, x);
-        lemma_data_said(cfg, q, g);
-        let (us, fg, fs) = logs(q.h3s.conn);
-        let (m, first) = (data_limit(us, fs), cfg.params@.initial_max_data);
-        lemma_first_data(kept_out(h, a), 0, first);
+        lemma_data_owed(h, cfg, a, n);
+        lemma_data_room(h, cfg, ls, run, units, k, c, x);
+        let (m, first) = (data_limit(logs(run[k].slots[c].q.h3s.conn).0, logs(run[k].slots[c].q.h3s.conn).2), cfg.params@.initial_max_data);
         if m > first {
             lemma_told_out(h, cfg, ls, run, units, k, c, x, RecFrame::MaxData(m));
-            let i = lemma_kept_at(h, a, RecFrame::MaxData(m));
-            lemma_most_data(kept_out(h, a), first, i);
         }
+        lemma_data_in(h, a, first, m);
     }
 }
 

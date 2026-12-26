@@ -315,7 +315,7 @@ pub proof fn lemma_fin_recorded(s: Streams, id: u64)
     assert(fin_of(s.entries@[k]));
 }
 
-proof fn lemma_part_reset(id: u64, p: SendStream, m: Marks)
+pub(super) proof fn lemma_part_reset(id: u64, p: SendStream, m: Marks)
     requires
         p.wf(),
         is_reset(p.state()),
@@ -387,7 +387,7 @@ pub open spec fn flying_on(s: Streams, id: u64) -> bool {
 }
 
 /// The entry's part as `lemma_sender_of` has it.
-proof fn lemma_part_entry(s: Streams, id: u64) -> (k: int)
+pub(super) proof fn lemma_part_entry(s: Streams, id: u64) -> (k: int)
     requires
         s.wf(),
         s.tx_clear(),
@@ -402,7 +402,7 @@ proof fn lemma_part_entry(s: Streams, id: u64) -> (k: int)
     k
 }
 
-spec fn lemma_entry_says(s: Streams, k: int, p: SendStream) -> bool {
+pub(super) open(super) spec fn lemma_entry_says(s: Streams, k: int, p: SendStream) -> bool {
     let id = s.entries@[k].id;
     &&& p.wf() && p.flushed() && !p.data_owed_spec()
     &&& s.ends_spec().contains_key(id) && s.ends_spec()[id] == p.sent_end_spec()

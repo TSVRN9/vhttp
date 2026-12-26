@@ -464,6 +464,9 @@ return may leave a copy. Cut where the secret stays with one owner. A lone `hide
 - **Find a dear branch with a temporary `assume(false)`** at its start, in a copy: if the fn turns cheap, split that branch off.
 - **Take out calls before you split.** Lemma calls left from an earlier version are the cheapest cut: each brings its `ensures`.
 - **A step's lemma over a fold** (`ld_step`): prove what the step does to the one field in a lemma of its own, then `hide(ld_step)` in the lemma over the run.
+- **A refutation of a clause with quantifiers in it** (`if owes_data(..) { .. }` in a lemma over the run's names) ran out at 150% whatever was hidden, and fell under 7% in three lemmas: one takes the clause apart
+  into plain facts and one opaque predicate for its quantifiers, one shows the server's facts from that predicate, and the last, with the clause itself hidden, only calls them (`home_streams::lemma_data_kept`,
+  `home_over::lemma_opens_kept`). The same for a list of ten `requires` handed on: one opaque predicate (`slot_view`).
 - **"Holds nothing" as `forall|q| !s.contains(q)`**, not `s == Set::empty()`: the equation needs extensionality at each use.
 - **A conjunct in a relation used both ways** (what a poll sent and what a loss took back) must hold both ways; put it in the caller's relation else.
 - **A ghost mark in place of a `requires`**: a precondition that would go through many exec fns can be a field of the ghost state, set where it is known.

@@ -446,8 +446,8 @@ pub open spec fn owes_stream_data(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: 
 //# not to send STREAMS_BLOCKED frames.
 /// or request streams: it opened all it may, and fewer than half as many as it might at first, or none, are not over yet. One request
 /// that takes long keeps no other from being made.
-pub open spec fn owes_streams(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: u64) -> bool {
-    let c = streams_open(h, a, n);
+pub open spec fn owes_streams(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: u64) -> bool {
+    let c = streams_open(h, l, a, n);
     &&& n == max_streams(kept_out(h, a), true, cfg.params@.initial_max_streams_bidi) && n < pow2(60)
     &&& n > 0 ==> opened_up_to(frames_in(h, a), (4 * (n - 1)) as u64)
     &&& c == 0 || 2 * c < cfg.params@.initial_max_streams_bidi
@@ -459,16 +459,27 @@ pub open spec fn opened_up_to(g: Seq<Fr>, id: u64) -> bool {
 }
 
 /// How many of the first `n` request streams are not over.
-pub open spec fn streams_open(h: Seq<Ev>, a: Seq<Act>, n: u64) -> nat {
-    vstd::set_lib::set_int_range(0, n as int).filter(|k: int| !stream_over(h, a, (4 * k) as u64)).len()
+pub open spec fn streams_open(h: Seq<Ev>, l: Life, a: Seq<Act>, n: u64) -> nat {
+    vstd::set_lib::set_int_range(0, n as int).filter(|k: int| !stream_over(h, l, a, (4 * k) as u64)).len()
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
+//# In either case, the endpoint sends a
+//# RESET_STREAM frame, which causes the stream to enter the "Reset Sent"
+//# state.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
+//# Once a packet containing a RESET_STREAM has been acknowledged, the
+//# sending part of the stream enters the "Reset Recvd" state, which is a
+//# terminal state.
 /// Request stream `id` is over, in both directions (RFC 9000 §3.1, §3.2): the client reset it or all it sent there is here, and it
-/// acknowledged our end or our reset.
-pub open spec fn stream_over(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+/// acknowledged our end, or, of one we reset, the reset. (One we reset is not counted while bytes of another response wait to be sent: its
+/// own response may wait behind them, `clogged`.)
+pub open spec fn stream_over(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
     let g = frames_in(h, a);
     &&& reset_by(g, id) || exists|n: nat| #[trigger] ended_at(g, id, n) && bytes_in(g, id).len() == n
     &&& all_through(h, a, id)
+    &&& reset_by(frames_out(h, a), id) ==> !clogged(h, l, a) && reached_them(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. }
+        && stream_id == id)
 }
 
 /// The ack-eliciting packet opened by act `i` is in no ACK frame sent, though the server must remember it.
@@ -1086,7 +1097,7 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         Duty::Echo(n, x) => up && owes_echo(h, a, n, x),
         Duty::Data(n) => up && owes_data(h, cfg, a, n),
         Duty::StreamData(id, n) => up && owes_stream_data(h, cfg, a, id, n),
-        Duty::Streams(n) => up && owes_streams(h, cfg, a, n),
+        Duty::Streams(n) => up && owes_streams(h, cfg, l, a, n),
     }
 }
 

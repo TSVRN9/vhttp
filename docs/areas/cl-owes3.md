@@ -17,7 +17,9 @@
 | owes-lift | `Reply` (`home_replies.rs`) | done, when a full datagram may go and no ten streams are busy |
 | owes-lift | `Wake`: a loss time, an acknowledgement due, the 1-RTT probe timeout (`home_wake.rs`, `home_near.rs`, `came_when.rs`) | done; left: row mm-loss-time-kept, the handshake's spaces |
 | owes-lift | `Close`, `Persist`, the handshake's `Crypto` and `Probe` before it is complete | open |
-| owes-streams-lift, mm-echo-cap, mm-id-draw | `Streams`, `Echo`, `NewId` | open; the last two need a ruling |
+| owes-streams-lift | `Streams` (`home_over.rs`; quic's h3s_over.rs, streams/over.rs) | done, under `params_ok`, when no ten streams are busy |
+| (none) | MM-164, a stream we reset is over once the reset is acknowledged | done, docs/rca/2026-12-26-cut-stream-counted-over.md |
+| mm-echo-cap, mm-id-draw | `Echo`, `NewId` | open; both need a ruling |
 | mm-left-path | `owes_left` over the lives | done for a client at one address, where nothing was left; open for one that moved |
 
 RCA: docs/rca/2026-12-25-room-of-another-path.md. Accepted and refused histories: `crates/shell/src/critic/held.rs`.

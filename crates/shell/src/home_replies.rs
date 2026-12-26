@@ -521,7 +521,7 @@ proof fn lemma_half_clogs(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 
 /// An answer that waits, waits behind bytes the client has yet to take in.
 #[verifier::spinoff_prover]
-proof fn lemma_pending_clogs(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, m: Life)
+pub proof fn lemma_pending_clogs(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, m: Life)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
         known(h, cfg, m, run[k].slots[c].q),
@@ -866,7 +866,7 @@ pub open spec fn leads(h: Seq<Ev>, cfg: SpecConfig, m: Life, l: Life, a: Seq<Act
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_leads(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_leads(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
         run[k].hist == h,
@@ -944,7 +944,7 @@ pub proof fn lemma_replies_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
 
 /// A connection with HTTP/3 begun has its streams.
 #[verifier::spinoff_prover]
-proof fn lemma_there(cfg: SpecConfig, q: SpecQuicServer, l: Life, a: Seq<Act>)
+pub proof fn lemma_there(cfg: SpecConfig, q: SpecQuicServer, l: Life, a: Seq<Act>)
     requires
         all_wrote(q, l, a),
         q.h3s.conn.v_phase_spec() is Open,

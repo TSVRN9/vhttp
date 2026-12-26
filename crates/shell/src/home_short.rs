@@ -250,12 +250,12 @@ proof fn lemma_frames_from(now: u64, to: Addr, ps: Seq<SpecOutPacket>, z: int) -
     }
 }
 
-/// A STREAM frame sent left in a packet in flight.
+/// A STREAM or RESET_STREAM frame sent left in a packet in flight.
 #[verifier::spinoff_prover]
 proof fn lemma_frame_flown(h: Seq<Ev>, a: Seq<Act>, i: int) -> (o: (int, int))
     requires
         0 <= i < frames_out(h, a).len(),
-        frames_out(h, a)[i].f is Stream,
+        frames_out(h, a)[i].f is Stream || frames_out(h, a)[i].f is ResetStream,
     ensures
         0 <= o.0 < flights(h, a).len(),
         ({
@@ -334,18 +334,20 @@ proof fn lemma_record_of(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>
     lemma_packet_fits(flights(h, a)[n].p);
 }
 
-/// Byte `o` of stream `id`, in a packet that the acts have acknowledged, was acknowledged in recovery's history.
+/// A STREAM or RESET_STREAM frame in a packet that the acts have acknowledged was acknowledged in recovery's history.
 #[verifier::spinoff_prover]
-proof fn lemma_reached_got(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, id: u64, o: nat, i: int)
+proof fn lemma_reached_is(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, i: int) -> (g: RecFrame)
     requires
         stands(h, a, r, r.steps.len() as int, m, 0, x),
         crate::home_lasting::linked(a, r, r.steps.len() as int),
         all_low(r),
         0 <= i < frames_out(h, a).len(),
-        frames_out(h, a)[i].f matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id == id && offset <= o < offset + data.len(),
+        frames_out(h, a)[i].f is Stream || frames_out(h, a)[i].f is ResetStream,
         is_acked(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn),
     ensures
-        acked_once(r, r.steps.len() as int, byte(id, o)),
+        desc_spec(frames_out(h, a)[i].f) == Some(g),
+        frame_fits(frames_out(h, a)[i].f),
+        acked_once(r, r.steps.len() as int, Claim::Is(g)),
 {
     let len = r.steps.len() as int;
     let f = frames_out(h, a)[i];
@@ -358,7 +360,6 @@ proof fn lemma_reached_got(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Add
     let g = desc_spec(f.f)->0;
     lemma_desc_in(p.frames, j, g);
     assert(frame_fits(p.frames[j]));
-    assert(has_byte(g, id, o));
     assert(f.k is OneRtt) by {
         let fs = sents(r.steps)[n].1.frames;
         let y = choose|y: int| 0 <= y < fs.len() && fs[y] == g;
@@ -380,10 +381,54 @@ proof fn lemma_reached_got(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Add
     assert(q.frames == quic::api_spec::ld_run::after_acked(q).frames);
     assert(sents(r.steps)[z].1.frames == quic::api_spec::ld_run::after_acked(sents(r.steps)[z].1).frames);
     assert(q.frames.contains(g));
-    let w = choose|w: int| 0 <= w < q.frames.len() && q.frames[w] == g;
-    assert(bears(q.frames, byte(id, o)));
+    assert(bears(q.frames, Claim::Is(g)));
     assert(acks_rec(r, t, y));
     reveal(acked_once);
+    g
+}
+
+/// So of a frame of a connection that sent all it could.
+#[verifier::spinoff_prover]
+pub proof fn lemma_reached_frame(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, i: int) -> (g: RecFrame)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        ({
+            let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
+            let fo = frames_out(h, a);
+            0 <= i < fo.len() && (fo[i].f is Stream || fo[i].f is ResetStream) && is_acked(a, fo[i].k, fo[i].pn)
+        }),
+    ensures
+        desc_spec(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]])[i].f) == Some(g),
+        frame_fits(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]])[i].f),
+        got_once(run[k].slots[c].q.h3s.conn, g),
+{
+    hide(server_ok_run);
+    let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
+    lemma_slot_hist(h, cfg, ls, run, units, k, c, x);
+    lemma_reached_is(h, a, run[k].slots[c].q.h3s.conn.ld, run[k].slots[c].addrs, x, i)
+}
+
+/// Byte `o` of stream `id`, in a packet that the acts have acknowledged, was acknowledged in recovery's history.
+#[verifier::spinoff_prover]
+proof fn lemma_reached_got(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, id: u64, o: nat, i: int)
+    requires
+        stands(h, a, r, r.steps.len() as int, m, 0, x),
+        crate::home_lasting::linked(a, r, r.steps.len() as int),
+        all_low(r),
+        0 <= i < frames_out(h, a).len(),
+        frames_out(h, a)[i].f matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id == id && offset <= o < offset + data.len(),
+        is_acked(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn),
+    ensures
+        acked_once(r, r.steps.len() as int, byte(id, o)),
+{
+    let len = r.steps.len() as int;
+    let g = lemma_reached_is(h, a, r, m, x, i);
+    assert(has_byte(g, id, o));
+    reveal(acked_once);
+    let (t, y) = choose|t: int, y: int| 0 <= t < len && #[trigger] acks_rec(r, t, y) && bears(r.at(t).fl[2][y].frames, Claim::Is(g));
+    let fs = r.at(t).fl[2][y].frames;
+    let w = choose|w: int| 0 <= w < fs.len() && fs[w] == g;
+    assert(bears(fs, byte(id, o)));
 }
 
 /// A frame that a step of the history sent, of the length it says.

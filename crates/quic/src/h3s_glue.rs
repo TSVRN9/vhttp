@@ -269,6 +269,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         crate::h3s_rxall::lemma_rx_view(self.view(), self.es@);
         crate::h3s_ans::lemma_ans_heard(self.view(), self.es@);
         crate::h3s_quits::lemma_quits_view(self.view(), self.es@);
+        crate::h3s_over::lemma_left_view(self.view(), self.es@);
         crate::h3s_ans::lemma_ans_asked(self.view(), self.es@);
     }
 

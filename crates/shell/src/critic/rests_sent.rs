@@ -173,4 +173,32 @@ pub proof fn lemma_waited_unanswered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Reply(id));
 }
 
+/// Nor with the client's `n` request streams used up and all but one of them, `x`, over.
+#[verifier::spinoff_prover]
+pub proof fn lemma_waited_streamless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, n: u64, x: int, u: Set<u64>)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        crate::critic::rests::may_do(h.take(at), cfg, l, l.acts.take(i)),
+        grounded(h.take(at), l, l.acts.take(i), u),
+        params_ok(cfg),
+        ({
+            let (g, a) = (h.take(at), l.acts.take(i));
+            &&& n == max_streams(kept_out(g, a), true, cfg.params@.initial_max_streams_bidi) && 0 < n < vstd::arithmetic::power2::pow2(60)
+            &&& opened_up_to(frames_in(g, a), (4 * (n - 1)) as u64)
+            &&& forall|k: int| 0 <= k < n && k != x ==> #[trigger] stream_over(g, l, a, (4 * k) as u64)
+        }),
+    ensures
+        !rests(h, cfg, l),
+{
+    let (g, a) = (h.take(at), l.acts.take(i));
+    lemma_few_busy(g, cfg, l, a, u);
+    let open = vstd::set_lib::set_int_range(0, n as int).filter(|k: int| !stream_over(g, l, a, (4 * k) as u64));
+    vstd::set_lib::lemma_int_range(0, n as int);
+    assert(open.subset_of(set![x]));
+    vstd::set_lib::lemma_len_subset(open, set![x]);
+    assert(owes_streams(g, cfg, l, a, n));
+    lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Streams(n));
+}
+
 } // verus!
