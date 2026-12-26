@@ -52,6 +52,22 @@ pub open spec fn rx_over(evs: Seq<SpecStreamEvent>) -> bool {
     evs.len() > 0 && ends_stream(evs.last())
 }
 
+/// While h3 may still answer request stream `x`, fed the events `f`: they hold no reset by the client and no error of the request, h3 reads them on
+/// or has seen the end, and no GOAWAY of ours has turned the request away: it is one accepted.
+pub open spec fn open_fits(h: SpecH3, f: Seq<SpecStreamEvent>, x: u64) -> bool {
+    h.v_req_known(x) && h.v_req_state(x)->0.send_open ==> {
+        &&& h.v_req_receiving(x) || h.v_req_state(x)->0.fin_seen
+        &&& f.len() > 0 && !(f.last() is Reset)
+        &&& h3::conn::req_err(data_of(f), rx_over(f)) is None
+        &&& h.v_highest_accepted() matches Some(t) && x <= t
+    }
+}
+
+/// The highest request accepted never falls.
+pub open spec fn top_kept(h0: SpecH3, h1: SpecH3) -> bool {
+    h0.v_highest_accepted() matches Some(t) ==> h1.v_highest_accepted() matches Some(u) && t <= u
+}
+
 /// h3 on stream `x`, fed the events `f`.
 /// - A request stream it reads: exactly their bytes. One it handed to the application, or stopped reading: a prefix of
 ///   them. Its FIN is seen only if they end the stream.
@@ -63,6 +79,7 @@ pub open spec fn rx_h3(h: SpecH3, f: Seq<SpecStreamEvent>, x: u64) -> bool {
         &&& h.v_req_known(x) && h.v_req_state(x)->0.head ==> h.v_req_hist(x).0.is_prefix_of(data_of(f))
         &&& h.v_req_known(x) && h.v_req_state(x)->0.fin_seen ==> rx_over(f)
         &&& !h.v_req_known(x) && f.len() > 0 ==> rx_over(f) || v_rejected_id(h, x)
+        &&& open_fits(h, f, x)
     }
     &&& x % 4 == 2 ==> {
         &&& h.v_uni_known(x) ==> h.v_uni_hist(x).0 == data_of(f) && !rx_over(f)
@@ -332,7 +349,7 @@ pub proof fn lemma_rx_release(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<
 
 /// A rejected request stream stays rejected: our GOAWAY's id never grows (RFC 9114 §5.2).
 pub open spec fn rx_rejected_kept(h0: SpecH3, h1: SpecH3) -> bool {
-    forall|x: u64| #[trigger] v_rejected_id(h0, x) ==> v_rejected_id(h1, x)
+    top_kept(h0, h1) && forall|x: u64| #[trigger] v_rejected_id(h0, x) ==> v_rejected_id(h1, x)
 }
 
 proof fn lemma_rx_h3_frame(h0: SpecH3, h1: SpecH3, f: Seq<SpecStreamEvent>, ex: Option<u64>, x: u64)
@@ -377,6 +394,7 @@ pub proof fn lemma_rx_goaway(h0: SpecH3, h1: SpecH3)
         h1.v_goaways().len() >= h0.v_goaways().len(),
         h1.v_goaways().take(h0.v_goaways().len() as int) == h0.v_goaways(),
         h3_ctrl_ok(h1),
+        top_kept(h0, h1),
     ensures
         rx_rejected_kept(h0, h1),
 {
@@ -414,11 +432,12 @@ pub proof fn lemma_rx_frame(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Stre
 pub open spec fn rx_send_kept(h0: SpecH3, h1: SpecH3, id: u64) -> bool {
     &&& v_frame(h0, h1, Some(id))
     &&& h1.v_goaways() == h0.v_goaways()
+    &&& h1.v_highest_accepted() == h0.v_highest_accepted()
     &&& h0.v_closed() ==> h1.v_closed()
     &&& h1.v_req_hist(id) == h0.v_req_hist(id)
     &&& h1.v_req_receiving(id) == h0.v_req_receiving(id)
     &&& h1.v_req_known(id) ==> h0.v_req_known(id) && h1.v_req_state(id)->0.head == h0.v_req_state(id)->0.head
-        && h1.v_req_state(id)->0.fin_seen == h0.v_req_state(id)->0.fin_seen
+        && h1.v_req_state(id)->0.fin_seen == h0.v_req_state(id)->0.fin_seen && (h1.v_req_state(id)->0.send_open ==> h0.v_req_state(id)->0.send_open)
     &&& h0.v_req_known(id) && !h1.v_req_known(id) && !h1.v_closed() ==> h0.v_req_state(id)->0.fin_seen
 }
 
@@ -512,6 +531,7 @@ proof fn lemma_rx_feed(c: SpecConn, h0: SpecH3, h1: SpecH3, s: Streams, bt: Seq<
         h3s_rx_all(c, h0, Some(s), bt, None),
         v_frame(h0, h1, Some(id)),
         h1.v_goaways() == h0.v_goaways(),
+        top_kept(h0, h1),
         rx_h3(h0, rx_fed(c, s, bt, id), id) && !h1.v_closed() ==> rx_h3(h1, rx_fed(c, s, bt.skip(1), id), id),
     ensures
         h3s_rx_all(c, h1, Some(s), bt, Some(id)),

@@ -24,7 +24,7 @@ use crate::frame::*;
 #[allow(unused_imports)]
 use crate::message::*;
 #[cfg(verus_keep_ghost)]  // proof fns: erased in a plain build
-use crate::req_head::lemma_first_event;
+use crate::req_head::{lemma_first_event, lemma_request_head_fin, rfc_request_head};
 #[allow(unused_imports)]
 use crate::request::*;
 
@@ -68,6 +68,50 @@ pub open spec fn rfc_own_status(b: Seq<u8>) -> Option<u16> {
 /// `w` is the bare response the bytes `b` of a request stream ask h3 itself for.
 pub open spec fn own_answer(b: Seq<u8>, w: Seq<u8>) -> bool {
     rfc_own_status(b) matches Some(s) && response_wire(w, empty_response(s))
+}
+
+/// A stream that ended without an error has a header section.
+proof fn lemma_whole_head(b: Seq<u8>)
+    requires
+        rfc_request_stream(b, true).1 is None,
+    ensures
+        rfc_request_stream(b, true).0.len() > 0,
+        rfc_request_stream(b, true).0[0] is Head,
+    decreases b.len(),
+{
+    hide(rfc_headers);
+    let none = Seq::<SpecReqEvent>::empty();
+    let ph = Phase::AwaitHeaders;
+    lemma_frame_header_bounds(b);
+    if let Some((h, ty, len)) = rfc_frame_header(b) {
+        let p = b.skip(h as int);
+        if rfc_req_header_error(ph, ty, len) is None && ty != FRAME_DATA && p.len() >= len {
+            if ty == FRAME_HEADERS {
+                if let Ok((ev, ph2)) = rfc_headers(ph, p.take(len as int)) {
+                    assert(ev is Head) by {
+                        reveal(rfc_headers);
+                    }
+                    lemma_first_event(p.skip(len as int), ph2, none.push(ev), true);
+                }
+            } else {
+                lemma_whole_head(p.skip(len as int));
+            }
+        }
+    }
+}
+
+/// So its bytes ask for an answer: they hold a request, or one that h3 answers itself.
+pub proof fn lemma_whole_asks(b: Seq<u8>)
+    requires
+        rfc_request_stream(b, true).1 is None,
+    ensures
+        rfc_request_head(b) is Some || rfc_own_status(b) is Some,
+{
+    lemma_whole_head(b);
+    lemma_request_head_fin(b, true);
+    reveal(rfc_own_status);
+    lemma_own_of_stays(b, Seq::empty(), true, false);
+    assert(b + Seq::<u8>::empty() =~= b);
 }
 
 /// More bytes, or the end of the stream, leave the status as it is.

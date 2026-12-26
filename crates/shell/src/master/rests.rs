@@ -37,6 +37,16 @@ pub open spec fn all_busy(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
     exists|js: Seq<u64>, id: u64| #[trigger] ten_busy(h, l, a, js, id)
 }
 
+/// Request stream `id` is to be reset for what the client sent on it: its bytes, some of them read, end in a stream error and have no response; or
+/// the client reset it, or allows no header section as large as the response's, and nothing sent before waits for the client.
+#[verifier::opaque]
+pub open spec fn cut_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
+    !answered(h, cfg, l, a, id) && {
+        ||| h3_read(a, id).0 > 0 && stream_error(h, a, id)
+        ||| !clogged(h, l, a) && !all_busy(h, l, a) && (over_their_limit(h, cfg, l, a, id) || h3_read(a, id).0 > 0 && reset_by(frames_in(h, a), id))
+    }
+}
+
 /// More than a whole queue less one full piece was sent of stream `id` from byte `o` on, which is on its way: as much as we keep to send again.
 pub open spec fn queue_out(h: Seq<Ev>, a: Seq<Act>, id: u64, o: nat) -> bool {
     on_way(h, a, id, o) && high(frames_out(h, a), id) - o > quic::send_stream::STREAM_SEND_CAP - quic::ranges::FLOOR
@@ -66,7 +76,7 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 /// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE, RETIRE_CONNECTION_ID, STOP_SENDING, and
 /// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection and for each stream; and each byte of a
 /// stream once it was sent, and its end once all of them were, and a byte never sent unless it is `held_up`; and a RESET_STREAM once it was
-/// sent, and one the client asked for (§3.5). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
+/// sent, one the client asked for (§3.5), and one of a request in error or given up (`cut_ground`; not yet one that our GOAWAY excluded). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
 /// are not `all_busy`. HTTP/3's control stream is written once the handshake is complete, and the path the client is on, or left, is challenged. The wait ends by the time
 /// of `timer_at`.
 /// Of the handshake's own packets (their CRYPTO data, their probes) only what waited once it was complete.
@@ -76,7 +86,7 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
     ||| d matches Duty::Probe(k, _) && k is OneRtt
     ||| params_ok(cfg) && (d is Data || d is StreamData)
     ||| d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))
-    ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id))
+    ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))
     ||| d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, l, a)
     ||| d matches Duty::Wake(t) && timer_at(h, cfg, l, a, t)
 }

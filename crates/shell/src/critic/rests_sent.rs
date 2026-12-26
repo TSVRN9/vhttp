@@ -106,14 +106,15 @@ proof fn lemma_byte_goes_again(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     reveal(free);
 }
 
-/// Nor with a RESET_STREAM it sent for a request whose every packet was lost, or one the client asked for that it never sent.
+/// Nor with a RESET_STREAM it sent for a request whose every packet was lost, or one never sent that the client asked for,
+/// or a `cut_ground` calls for.
 #[verifier::spinoff_prover]
 pub proof fn lemma_waited_uncut_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64)
     requires
         read_at(h, l, at, i, until),
         works_on(l.acts, i),
         free(h.take(at), cfg, l, l.acts.take(i)),
-        reset_by(frames_out(h.take(at), l.acts.take(i)), id) || stopped_by(frames_in(h.take(at), l.acts.take(i)), id),
+        reset_by(frames_out(h.take(at), l.acts.take(i)), id) || stopped_by(frames_in(h.take(at), l.acts.take(i)), id) || cut_ground(h.take(at), cfg, l, l.acts.take(i), id),
         owes_reset(h.take(at), cfg, l, l.acts.take(i), id),
     ensures
         !rests(h, cfg, l),

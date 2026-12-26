@@ -884,7 +884,11 @@ pub open spec fn asks_none(hd: Seq<u8>) -> bool {
 /// Of request stream `x`, which delivered something and holds nothing of ours: the application may answer it now, its
 /// bytes ask for no answer yet, or our sending part of it was reset.
 pub open spec fn not_left(v: SpecH3Server, s: Streams, x: u64) -> bool {
-    v.v_heard(x).len() > 0 && v.v_emitted(x).len() == 0 ==> v.h3.v_req_answerable(x) || asks_none(v.v_heard(x)) || s.send_reset(x)
+    v.v_heard(x).len() > 0 && v.v_emitted(x).len() == 0 ==> {
+        &&& v.h3.v_req_answerable(x) || asks_none(v.v_heard(x)) || s.send_reset(x)
+        // `h3s_rxall::open_fits` says what such a stream is
+        &&& v.h3.v_req_known(x) && v.h3.v_req_state(x)->0.send_open || s.send_reset(x)
+    }
 }
 
 /// What the shell reads, of every request stream between calls.
