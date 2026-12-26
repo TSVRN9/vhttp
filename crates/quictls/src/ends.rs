@@ -226,17 +226,15 @@ pub proof fn lemma_over_rejects(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
 //# These states SHOULD persist for at least three times the current PTO
 //# interval as defined in [QUIC-RECOVERY].
-/// `b` came of the open connection `a` by calls at `now`. If it is not open and no packet was taken in them, it is kept for three times its PTO
-/// from `now` on, or it was forgotten at once: no packet number was left, or a timer closed it (`timed`).
+/// `b` came of the open connection `a` by calls at `now`. If it is not open, it is kept for three times its PTO from `now` on, or it was
+/// forgotten at once: no packet number was left, a timer closed it (`timed`), or the client had us retire the last connection ID it had given.
 #[verifier::opaque]
 pub open spec fn ended_in(a: SpecConn, b: SpecConn, now: u64, timed: bool) -> bool {
     let ph = b.v_phase_spec();
     &&& ph is Open ==> a.now <= b.now <= clamped(now, a.now)
-    &&& b.rx_log.len() == a.rx_log.len() ==> {
-        &&& ph is Closing || ph is Draining ==> (b.lc.lc.deadline_spec() matches Some(x) && x >= quic::lifecycle::spec_sat_add(
-            clamped(now, a.now), quic::lifecycle::spec_sat3(b.v_pto_spec())))
-        &&& ph is Closed ==> spent_all(b.out_log) || timed
-    }
+    &&& ph is Closing || ph is Draining ==> (b.lc.lc.deadline_spec() matches Some(x) && x >= quic::lifecycle::spec_sat_add(
+        clamped(now, a.now), quic::lifecycle::spec_sat3(b.v_pto_spec())))
+    &&& ph is Closed ==> last_retires(a, b) || spent_all(b.out_log) || timed
 }
 
 /// One call.
