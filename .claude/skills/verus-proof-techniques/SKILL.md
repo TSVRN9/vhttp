@@ -506,6 +506,14 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
   A `by (compute_only)` over an opaque fn needs its `reveal` in front.
 - **A lemma that builds one arm of a big `match` takes what the arm needs under one opaque name** (`act_ok::ack_fine`, `count_fine`), and a second lemma gives that name: the same facts spelled out in `requires` ran out.
 - **A lemma that fails with "rlimit" after a merge may be false.** Compare the definitions it opens with the merge's diff first: `frame_ok` had got narrower and our copy of the clause had not.
+- **A lemma can pass or fail by which modules are checked with it.** `SendStream::lemma_idle_parts` passed in dev.sh and in one whole run, and failed in the next with its file unchanged. Say each case's conclusion as an `assert`, and do
+  not lean on a trigger that happens to be there.
+- **A dead `hide(x)`** (nothing left in the lemma that names `x`) passes in dev.sh and crashes the whole crate's run ("generated ill-typed AIR", fuel). `cargo check` does not see ghost-only modules, spec fns defined twice, or a
+  private import after a merge that only they use.
+- **One lookup in the run for each lemma**, and `lemma_run_len` rather than a reveal of `server_ok_run`.
+- **After a spec fn becomes opaque, grep every `by (compute)` that runs through it.**
+- **A clause of a connection step goes into the `*_STEP` tables of tools/sc_conn_view.py**, never into the generated files: a hand edit there is lost, and the gate that says so runs late. Run the text gates (sc_conn_view, proof-callers,
+  rfc-quantity, carryovers) with each commit, not at the end.
 
 ## From cl-r7
 - **Reproduce a seed's failure in dev under that seed**: copy tools/dev.py to a scratch directory with `--smt-option smt.random_seed=N` among its Verus arguments. Ten seconds a try, against half an hour for

@@ -196,3 +196,11 @@ left-out turns count in it: use one over the whole run (`asides_few`).
   Name what the number is of (this byte, this request): a sum over all streams goes up with whatever else comes in.
 - **A premise about a state at every moment is often false for a few moments** (`replies_due`: no output waits). Before you ask for it, run the client that makes it false. Then ask how long, not whether, and leave the count room for it.
 - **An attack that fails must fail for the reason you write down.** Vary what the attacker holds back (its first burst, its pace, its acknowledgements), and check that the test's server does all that the shell does between datagrams.
+
+## From cl-actok
+- **Name what is not proved in a `*_left` predicate beside each arm**, and prove the arm from it: the theorem is whole from the first day, and what is missing is code that can only shrink. Each conjunct names its open row.
+- **Judge a datagram at the state right after it**, not at the end of the call: a call may send several and then close, and the state that gave the reason is gone.
+- **Before a hard proof of a reason, look in the code for a simpler, stronger one.** That no STOP_SENDING of ours meets a stream it may not came from one constant (`OPEN_UNI`), not from the history of the streams.
+- **A new fact of every call goes into a relation that every call already composes**, stated as an equality of a fold, and made transitive with the order of the phases in it.
+- **Acts of one life at two views are equal only up to `blank`.**
+- **A state after a step is not a state after a poll**: `slot_sound` holds what only a poll restores (`tokens_held`); between them use `slot_fit`.
