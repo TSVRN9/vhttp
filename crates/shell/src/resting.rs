@@ -309,9 +309,13 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             },
             Duty::Tls(lv, n) => assert(!owes(h, cfg, l, a, until, Duty::Tls(lv, n))),
             Duty::Read(id, n) => assert(!owes(h, cfg, l, a, until, Duty::Read(id, n))),
-            Duty::Probe(k, n) => lemma_probe_debt(h, cfg, l, a, until, n),
+            Duty::Probe(k, n) => if k is OneRtt {
+                lemma_probe_debt(h, cfg, l, a, until, n);
+            } else {
+                lemma_owed_debt(h, cfg, l, a, until, d);
+            },
             Duty::Fin(id) => assert(!owes(h, cfg, l, a, until, Duty::Fin(id))),
-            Duty::Done | Duty::Retire(_) | Duty::Stop(_) | Duty::Data(_) | Duty::StreamData(..) | Duty::Stream(..) | Duty::Reset(_) | Duty::Control | Duty::Challenge(_) => lemma_owed_debt(h, cfg, l, a, until, d),
+            Duty::Done | Duty::Retire(_) | Duty::Stop(_) | Duty::Data(_) | Duty::StreamData(..) | Duty::Stream(..) | Duty::Reset(_) | Duty::Control | Duty::Challenge(_) | Duty::Crypto(..) => lemma_owed_debt(h, cfg, l, a, until, d),
             _ => {},
         }
     }
@@ -329,13 +333,13 @@ proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         crate::rest_held::none_owed(h, cfg, l, a),
-        d is Control || d is Challenge || d is Done || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData) || (d matches Duty::Stream(id, o) && !is_new(h, l, a, id, o)) || (d matches Duty::Reset(id) && reset_by(frames_out(h, a), id)),
+        d is Control || d is Challenge || past_handshake(h, cfg, l, a, d) || d is Done || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData) || (d matches Duty::Stream(id, o) && !is_new(h, l, a, id, o)) || (d matches Duty::Reset(id) && reset_by(frames_out(h, a), id)),
     ensures
         !owes(h, cfg, l, a, until, d),
 {
     reveal(crate::rest_held::none_owed);
     reveal(crate::home_streams::streams_quiet);
-    if d is Control || d is Challenge {
+    if d is Control || d is Challenge || past_handshake(h, cfg, l, a, d) {
         crate::home_begun::lemma_begun_paid(h, cfg, l, a, until, d);
     }
     if let Duty::Reset(id) = d {

@@ -14,9 +14,19 @@ verus! {
 /// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection and for each stream; and each byte of a
 /// stream once it was sent, and its end once all of them were; and a RESET_STREAM once it was sent. HTTP/3's
 /// control stream is written once the handshake is complete, and the path the client is on, or left, is challenged.
+/// Of the handshake's own packets (their CRYPTO data, their probes) only what waited once it was complete.
 pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
-    d is Control || d is Challenge || d is Tls || d is Read || d is Fin || d is Settle || (d matches Duty::Probe(k, _) && k is OneRtt) || d is Done || d is Retire || d is Stop || params_ok(cfg)
-        && (d is Data || d is StreamData) || (d matches Duty::Stream(id, o) && !is_new(h, l, a, id, o)) || (d matches Duty::Reset(id) && reset_by(frames_out(h, a), id))
+    ||| d is Control || d is Challenge || d is Tls || d is Read || d is Fin || d is Settle || d is Done || d is Retire || d is Stop
+    ||| past_handshake(h, cfg, l, a, d)
+    ||| d matches Duty::Probe(k, _) && k is OneRtt
+    ||| params_ok(cfg) && (d is Data || d is StreamData)
+    ||| d matches Duty::Stream(id, o) && !is_new(h, l, a, id, o)
+    ||| d matches Duty::Reset(id) && reset_by(frames_out(h, a), id)
+}
+
+/// CRYPTO data, or a probe of the handshake's packets, once the handshake is complete.
+pub open spec fn past_handshake(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
+    hs_complete(h, cfg, l, a) && (d is Crypto || (d matches Duty::Probe(k, _) && !(k is OneRtt)))
 }
 
 /// `asleep_ok` of the duties `lifted`.

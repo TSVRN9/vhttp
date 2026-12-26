@@ -1,6 +1,9 @@
 //! What a connection whose handshake is complete has done by any wait: HTTP/3 opened its control stream and wrote its SETTINGS there
 //! (RFC 9114 §6.2.1); and the one address of a client that stayed is validated, so no challenge is owed (RFC 9000 §9.3).
 #![allow(unused_imports)]
+use tls::flight::{Level, SpecTlsEvent};
+#[cfg(verus_keep_ghost)]
+use tls::server::spec_on_crypto;
 use vstd::prelude::*;
 
 use crate::acked_run::lemma_acks_count;
@@ -307,6 +310,7 @@ pub proof fn lemma_begun(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 #[verifier::opaque]
 pub open spec fn settled_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     &&& control_begun(l)
+    &&& forall|k: PacketKind| !(k is OneRtt) ==> #[trigger] discarded(h, cfg, l, a, k)
     &&& validated(h, a, current_path(h, cfg, l, a))
     &&& forall|m: int, y: Addr| !#[trigger] left_by(h, cfg, l, a, m, y)
 }
@@ -338,16 +342,79 @@ proof fn lemma_stays_put(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: A
 pub proof fn lemma_begun_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         hs_complete(h, cfg, l, a) ==> settled_in(h, cfg, l, a),
-        d is Control || d is Challenge,
+        d is Control || d is Challenge || past_handshake(h, cfg, l, a, d),
     ensures
         !owes(h, cfg, l, a, until, d),
 {
     if debt(h, cfg, l, a, until, d) {
         if let Duty::Challenge(x) = d {
             lemma_challenge_paid(h, cfg, l, a, until, x);
+        } else if past_handshake(h, cfg, l, a, d) {
+            lemma_crypto_paid(h, cfg, l, a, until, d);
         } else {
             lemma_control_paid(h, cfg, l, a, until);
         }
+    }
+}
+
+/// TLS never writes a 1-RTT message: no NewSessionTicket goes out.
+proof fn lemma_no_tickets(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    ensures
+        tls_messages(tls(h, cfg, l, a).1, Level::OneRtt).len() == 0,
+    decreases a.len(),
+{
+    hide(tls::server::spec_on_crypto);
+    if a.len() > 0 {
+        lemma_no_tickets(h, cfg, l, a.drop_last());
+        let (s, ev, stop) = tls(h, cfg, l, a.drop_last());
+        if let Act::Tls { level, data, rand } = a.last() {
+            if stop is None {
+                let r = tls_rand(h, rand);
+                tls::server::theorem_event_discipline(cfg.chains, l.tp, s, level, data, r);
+                if let Ok(e) = spec_on_crypto(cfg.chains, l.tp, s, level, data, r).1 {
+                    lemma_no_level(ev, e);
+                }
+            }
+        }
+    }
+}
+
+proof fn lemma_no_level(ev: Seq<SpecTlsEvent>, e: Seq<SpecTlsEvent>)
+    requires
+        tls_messages(ev, Level::OneRtt).len() == 0,
+        forall|i: int| 0 <= i < e.len() ==> !tls::server::spec_send_level(#[trigger] e[i], Level::OneRtt),
+    ensures
+        tls_messages(ev + e, Level::OneRtt).len() == 0,
+    decreases e.len(),
+{
+    if e.len() == 0 {
+        assert(ev + e =~= ev);
+    } else {
+        assert((ev + e).drop_last() =~= ev + e.drop_last());
+        assert forall|i: int| 0 <= i < e.drop_last().len() implies !tls::server::spec_send_level(#[trigger] e.drop_last()[i], Level::OneRtt) by {
+            assert(e.drop_last()[i] == e[i]);
+        }
+        lemma_no_level(ev, e.drop_last());
+        assert((ev + e).last() == e[e.len() - 1]);
+    }
+}
+
+/// The keys of the handshake are gone with it, so are its CRYPTO data and its probes.
+#[verifier::spinoff_prover]
+proof fn lemma_crypto_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
+    requires
+        settled_in(h, cfg, l, a),
+        past_handshake(h, cfg, l, a, d),
+    ensures
+        !debt(h, cfg, l, a, until, d),
+{
+    lemma_no_tickets(h, cfg, l, a);
+    let k = match d {
+        Duty::Crypto(k, _) => k,
+        _ => d->Probe_0,
+    };
+    assert(!(k is OneRtt) ==> discarded(h, cfg, l, a, k)) by {
+        reveal(settled_in);
     }
 }
 
