@@ -54,6 +54,7 @@ pub mod ld_run;
 pub mod ld_told;
 pub mod ld_held;
 pub mod ld_set;
+pub mod ld_caught;
 pub mod conn_held;
 pub mod conn_flown;
 pub mod conn_marks;

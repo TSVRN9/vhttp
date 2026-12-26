@@ -13,6 +13,8 @@ use crate::rec_frames::{desc_spec, descs};
 use crate::streams::Streams;
 
 use super::{extends, rets_kept, rets_out, rets_sent, retire_due, sent_frames, Connection};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_caught::got_on;
 
 verus! {
 
@@ -60,6 +62,12 @@ pub open spec fn dues_out(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFr
     &&& forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q) || framed(f1, q)
     &&& forall|q: Claim| #[trigger] framed(f0, q) ==> framed(f1, q)
     &&& forall|q: Claim| #[trigger] w1.got(q) ==> w0.got(q)
+    &&& got_still(w0, w1)
+}
+
+/// What the streams count as acknowledged they still do.
+pub open spec fn got_still(w0: Dues, w1: Dues) -> bool {
+    w1.st is Some ==> w0.st is Some && got_on(w0.st, w1.st)
 }
 
 /// `dues_out` of a poll that returns `r`.
@@ -75,6 +83,7 @@ pub open spec fn dues_kept(w0: Dues, w1: Dues) -> bool {
     &&& forall|s: u64| #[trigger] w0.rets().contains(s) ==> w1.rets().contains(s)
     &&& forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q)
     &&& forall|q: Claim| #[trigger] w1.got(q) ==> w0.got(q)
+    &&& got_still(w0, w1)
 }
 
 proof fn lemma_framed_more(f0: Seq<SpecFrame>, f1: Seq<SpecFrame>)
@@ -106,6 +115,7 @@ proof fn lemma_dues_grew(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFra
         forall|s: u64| #[trigger] w0.rets().contains(s) ==> w1.rets().contains(s),
         forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q) || framed(f1, q),
         forall|q: Claim| #[trigger] w1.got(q) ==> w0.got(q),
+        got_still(w0, w1),
         extends(f0, f1),
     ensures
         dues_out(w0, f0, w1, f1),
@@ -343,6 +353,7 @@ pub proof fn lemma_dues_marks(m: Dues, n: Dues, ps: Seq<SpecOutPacket>, o1: spec
     ensures
         forall|q: Claim| #[trigger] o2(q) ==> o1(q) || crate::api_spec::ld_set::app(q) && packs(ps, q),
         forall|q: Claim| #[trigger] g2(q) ==> g1(q),
+        got_still(m, n),
 {
     reveal(dues_out);
     assert forall|q: Claim| #[trigger] o2(q) implies o1(q) || crate::api_spec::ld_set::app(q) && packs(ps, q) by {

@@ -56,7 +56,8 @@ pub(crate) open spec fn wf_parts(
     &&& local_tp_ok(local_tp@)
     &&& server_tp_wf(local_tp@)
     &&& peer_tp matches Some(t) ==> peer_tp_wf(t@)
-    &&& complete ==> (peer_tp is Some && streams is Some) || !(lc.phase_spec() is Open)
+    &&& complete ==> peer_tp is Some || !(lc.phase_spec() is Open)
+    &&& peer_tp is Some ==> streams is Some || !(lc.phase_spec() is Open)
     &&& complete ==> !live_i && !live_h
     &&& chal_used <= 4
     &&& paths.has(hs_path)

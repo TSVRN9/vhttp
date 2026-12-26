@@ -1,0 +1,410 @@
+//! RFC 9000 §13.3, the other half of `ld_set`: no acknowledgement is lost on the way. Each frame of the streams that an acknowledged 1-RTT
+//! packet carried counts as acknowledged (`Streams::marks_spec`), or the report of a packet that did waits (`due`). Before the
+//! streams are there (the client's parameters bring them) no 1-RTT packet was sent.
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use super::conn_marks::st_got;
+use super::ld_held::*;
+#[cfg(verus_keep_ghost)]
+use super::ld_heard::did_one;
+use super::ld_run::*;
+#[cfg(verus_keep_ghost)]
+use super::ld_sent::{carries, flying, sent_more};
+#[cfg(verus_keep_ghost)]
+use super::ld_thm::*;
+#[cfg(verus_keep_ghost)]
+use crate::api::recovery::{pump_report, rec_has_backlog, rec_inv, sp};
+use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
+use crate::datagram::{PathId, SpecOutPacket};
+#[cfg(verus_keep_ghost)]
+use crate::conn::{told_report, told_to};
+use crate::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use crate::streams::strm;
+use crate::streams::Streams;
+
+verus! {
+
+/// The report of an acknowledged 1-RTT packet that carried `q` waits.
+#[verifier::opaque]
+pub open spec fn due(v: SpecRecovery, q: Claim) -> bool {
+    exists|i: int, j: int| 0 <= i < v.backlog.len() && due_at(v, i, j) && bears((#[trigger] v.backlog[i].records[j]).frames, q)
+}
+
+pub open spec fn due_at(v: SpecRecovery, i: int, j: int) -> bool {
+    v.backlog[i].space == 2 && !v.backlog[i].lost && v.backlog[i].next <= j < v.backlog[i].records.len()
+}
+
+/// No 1-RTT packet was sent.
+#[verifier::opaque]
+pub open spec fn unspoken(r: LdRun) -> bool {
+    forall|t: int, k: PacketKind, p: SpecRecord| 0 <= t < r.steps.len() && #[trigger] sent_at(r, t, k, p) ==> !(k is OneRtt)
+}
+
+#[verifier::opaque]
+pub open spec fn caught(r: LdRun, st: Option<Streams>) -> bool {
+    &&& st is None ==> unspoken(r)
+    &&& st is Some && r.now_state().v.space_gen[2] == 0 ==> forall|q: Claim| strm(q) && #[trigger] acked_once(r, r.steps.len() as int, q) ==> due(r.now_state().v, q)
+        || st_got(st, q)
+}
+
+/// The streams count as acknowledged what they did.
+pub open spec fn got_on(st: Option<Streams>, st2: Option<Streams>) -> bool {
+    forall|q: Claim| strm(q) && #[trigger] st_got(st, q) ==> st_got(st2, q)
+}
+
+/// So none was acknowledged.
+#[verifier::spinoff_prover]
+proof fn lemma_unspoken_acks(r: LdRun, m: int, q: Claim)
+    requires
+        ld_ok(r),
+        unspoken(r),
+        0 <= m <= r.steps.len(),
+    ensures
+        !acked_once(r, m, q),
+{
+    if acked_once(r, m, q) {
+        reveal(acked_once);
+        let (t, x) = choose|t: int, x: int| 0 <= t < m && #[trigger] acks_rec(r, t, x) && bears(r.at(t).fl[2][x].frames, q);
+        let k = PacketKind::OneRtt;
+        lemma_at(r, t);
+        lemma_flight(r, t, k);
+        assert(0 <= x < r.at(t).fl[sp(k)].len());
+        assert(sent_before(r, t, k, r.at(t).fl[sp(k)][x]));
+        reveal(unspoken);
+    }
+}
+
+/// No step yet, or none but of an Initial packet.
+pub proof fn lemma_caught_none(r: LdRun, st: Option<Streams>)
+    requires
+        forall|t: int| 0 <= t < r.steps.len() ==> ((#[trigger] r.steps[t]).act matches LdAct::Sent { k, .. } ==> !(k is OneRtt)),
+        ld_ok(r),
+    ensures
+        caught(r, st),
+{
+    reveal(caught);
+    assert(unspoken(r)) by {
+        reveal(unspoken);
+    }
+    assert forall|q: Claim| !#[trigger] acked_once(r, r.steps.len() as int, q) by {
+        lemma_unspoken_acks(r, r.steps.len() as int, q);
+    }
+}
+
+/// One step that is no report.
+#[verifier::spinoff_prover]
+proof fn lemma_due_step(r: LdRun, m: int, q: Claim)
+    requires
+        ld_ok(r),
+        0 <= m < r.steps.len(),
+        !(r.steps[m].act is Pump),
+        r.at(m + 1).v.space_gen[2] == 0,
+        acked_once(r, m + 1, q),
+    ensures
+        acked_once(r, m, q) || due(r.at(m + 1).v, q),
+        due(r.at(m).v, q) ==> due(r.at(m + 1).v, q),
+{
+    lemma_at_shape(r, m);
+    lemma_at(r, m);
+    let (a, act, b) = (r.at(m), r.steps[m].act, r.at(m + 1));
+    assert(ld_step(a, act, b));
+    let n = a.v.backlog.len() as int;
+    assert(forall|i: int| 0 <= i < n ==> b.v.backlog.len() >= n && #[trigger] b.v.backlog[i] == a.v.backlog[i]);
+    reveal(due);
+    if due(a.v, q) {
+        let (i, j) = choose|i: int, j: int| 0 <= i < a.v.backlog.len() && due_at(a.v, i, j) && bears((#[trigger] a.v.backlog[i].records[j]).frames, q);
+        assert(b.v.backlog[i] == a.v.backlog[i]);
+        assert(due_at(b.v, i, j) && bears(b.v.backlog[i].records[j].frames, q));
+    }
+    reveal(acked_once);
+    let (t, x) = choose|t: int, x: int| 0 <= t < m + 1 && #[trigger] acks_rec(r, t, x) && bears(r.at(t).fl[2][x].frames, q);
+    if t == m {
+        let (i, j) = (act->Acked_i, act->Acked_j);
+        assert(b.v.backlog[n].records == a.fl[2].subrange(i, j));
+        assert(b.v.backlog[n].records[x - i] == a.fl[2][x]);
+        assert(due_at(b.v, n, x - i));
+    } else {
+        assert(acks_rec(r, t, x));
+    }
+}
+
+/// The history went on with no report.
+#[verifier::spinoff_prover]
+proof fn lemma_due_on(r: LdRun, i: int, m: int, q: Claim)
+    requires
+        ld_ok(r),
+        0 <= i <= m <= r.steps.len(),
+        forall|t: int| i <= t < m ==> !((#[trigger] r.steps[t]).act is Pump),
+        r.at(m).v.space_gen[2] == 0,
+        acked_once(r, m, q),
+    ensures
+        acked_once(r, i, q) && !due(r.at(i).v, q) || due(r.at(m).v, q),
+    decreases m - i,
+{
+    if i < m {
+        lemma_gen_back(r, m - 1, m);
+        lemma_due_step(r, m - 1, q);
+        if acked_once(r, m - 1, q) {
+            lemma_due_on(r, i, m - 1, q);
+        }
+    }
+}
+
+/// What was acknowledged by step `i` was in the run up to it.
+proof fn lemma_acked_back(o: LdRun, n: LdRun, q: Claim)
+    requires
+        n.grew(o),
+        acked_once(n, o.steps.len() as int, q),
+    ensures
+        acked_once(o, o.steps.len() as int, q),
+{
+    reveal(acked_once);
+    let m = o.steps.len() as int;
+    let (t, x) = choose|t: int, x: int| 0 <= t < m && #[trigger] acks_rec(n, t, x) && bears(n.at(t).fl[2][x].frames, q);
+    lemma_run_at(o, n, t);
+    reveal(LdRun::grew);
+    assert(n.steps[t] == o.steps[t]);
+    assert(acks_rec(o, t, x));
+}
+
+/// No report, and no 1-RTT packet before the streams are there: every call but a report's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_caught_on(o: LdRun, n: LdRun, st: Option<Streams>, st2: Option<Streams>)
+    requires
+        ld_ok(o),
+        caught(o, st),
+        n.grew(o),
+        ok_kept(o, n),
+        forall|i: int| o.steps.len() <= i < n.steps.len() ==> !((#[trigger] n.steps[i]).act is Pump),
+        st is None ==> forall|i: int| o.steps.len() <= i < n.steps.len() ==> ((#[trigger] n.steps[i]).act matches LdAct::Sent { k, .. } ==> !(k is OneRtt)),
+        st is Some ==> st2 is Some && got_on(st, st2),
+    ensures
+        caught(n, st2),
+{
+    reveal(caught);
+    let (i, m) = (o.steps.len() as int, n.steps.len() as int);
+    assert(i <= m && forall|t: int| 0 <= t < i ==> #[trigger] n.steps[t] == o.steps[t]) by {
+        reveal(LdRun::grew);
+    }
+    lemma_run_at(o, n, i);
+    if st is None {
+        assert(unspoken(n)) by {
+            reveal(unspoken);
+            assert forall|t: int, k: PacketKind, p: SpecRecord| 0 <= t < m && #[trigger] sent_at(n, t, k, p) implies !(k is OneRtt) by {
+                if t < i {
+                    assert(n.steps[t] == o.steps[t]);
+                    assert(sent_at(o, t, k, p));
+                }
+            }
+        }
+        assert forall|q: Claim| !#[trigger] acked_once(n, m, q) by {
+            lemma_unspoken_acks(n, m, q);
+        }
+    } else if n.now_state().v.space_gen[2] == 0 {
+        lemma_gen_back(n, i, m);
+        assert forall|q: Claim| strm(q) && #[trigger] acked_once(n, m, q) implies due(n.now_state().v, q) || st_got(st2, q) by {
+            lemma_due_on(n, i, m, q);
+            if !due(n.at(m).v, q) {
+                lemma_acked_back(o, n, q);
+                assert(st_got(st, q));
+            }
+        }
+    }
+}
+
+/// The packets a poll sent, of 1-RTT only once the streams are there.
+pub proof fn lemma_caught_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: PathId, t: u64, st: Option<Streams>, st2: Option<Streams>)
+    requires
+        ld_ok(o),
+        ld_dry(o, n),
+        caught(o, st),
+        sent_more(sents(o.steps), sents(n.steps), ps, d, t),
+        forall|i: int| 0 <= i < ps.len() ==> st is Some || !((#[trigger] ps[i]).kind is OneRtt),
+        st is Some ==> st2 is Some && got_on(st, st2),
+    ensures
+        caught(n, st2),
+{
+    reveal(ld_dry);
+    let (i0, m) = (o.steps.len() as int, n.steps.len() as int);
+    if st is None {
+        assert(n.steps.take(i0) =~= o.steps && i0 <= m) by {
+            reveal(LdRun::grew);
+            assert(n.steps.take(i0) =~= n.steps.subrange(0, i0));
+        }
+        assert(n.steps.take(m) =~= n.steps);
+        assert forall|i: int| i0 <= i < m implies ((#[trigger] n.steps[i]).act matches LdAct::Sent { k, .. } ==> !(k is OneRtt)) by {
+            if n.steps[i].act is Sent {
+                let x = lemma_sent_at(n, i, i0, m);
+                let y = x - sents(o.steps).len();
+                assert(sents(n.steps).len() == sents(o.steps).len() + flying(ps).len()) by {
+                    reveal(sent_more);
+                }
+                assert(carries(sents(n.steps)[x], flying(ps)[y], d, t)) by {
+                    reveal(sent_more);
+                    assert(carries(sents(n.steps)[sents(o.steps).len() + y], flying(ps)[y], d, t));
+                }
+                let z = lemma_flying_of_at(ps, y);
+                assert(!(ps[z].kind is OneRtt));
+            }
+        }
+    }
+    lemma_caught_on(o, n, st, st2);
+}
+
+/// A stretch that sent nothing.
+pub proof fn lemma_caught_unsent(o: LdRun, n: LdRun, st: Option<Streams>, st2: Option<Streams>)
+    requires
+        ld_ok(o),
+        ld_dry(o, n),
+        caught(o, st),
+        sents(n.steps) == sents(o.steps),
+        st is Some ==> st2 is Some && got_on(st, st2),
+    ensures
+        caught(n, st2),
+{
+    super::ld_sent::lemma_more_none(sents(o.steps), 0, 0);
+    lemma_caught_sent(o, n, Seq::empty(), 0, 0, st, st2);
+}
+
+/// A report.
+#[verifier::spinoff_prover]
+pub proof fn lemma_caught_pump(o: LdRun, n: LdRun, act: LdAct, st: Option<Streams>, st2: Option<Streams>)
+    requires
+        ld_ok(o),
+        caught(o, st),
+        did_one(o, n, act),
+        act is Pump,
+        st is Some ==> st2 is Some && told_report(st, pump_report(o.now_state().v), st2),
+    ensures
+        caught(n, st2),
+{
+    reveal(caught);
+    let m = o.steps.len() as int;
+    assert(n.grew(o)) by {
+        reveal(LdRun::grew);
+        assert(n.steps.subrange(0, m) =~= o.steps);
+    }
+    if st is None {
+        assert(unspoken(n)) by {
+            reveal(unspoken);
+            assert forall|t: int, k: PacketKind, p: SpecRecord| 0 <= t < m + 1 && #[trigger] sent_at(n, t, k, p) implies !(k is OneRtt) by {
+                if t < m {
+                    assert(n.steps[t] == o.steps[t]);
+                    assert(sent_at(o, t, k, p));
+                }
+            }
+        }
+        assert forall|q: Claim| !#[trigger] acked_once(n, m + 1, q) by {
+            if acked_once(n, m + 1, q) {
+                assert(acked_once(n, m, q)) by {
+                    reveal(acked_once);
+                    let (t, x) = choose|t: int, x: int| 0 <= t < m + 1 && #[trigger] acks_rec(n, t, x) && bears(n.at(t).fl[2][x].frames, q);
+                    assert(acks_rec(n, t, x) && t < m);
+                }
+                lemma_acked_back(o, n, q);
+                lemma_unspoken_acks(o, m, q);
+            }
+        }
+    } else if n.now_state().v.space_gen[2] == 0 {
+        lemma_run_at(o, n, m);
+        lemma_at(n, m);
+        lemma_at_shape(n, m);
+        lemma_gen_back(n, m, m + 1);
+        assert forall|q: Claim| strm(q) && #[trigger] acked_once(n, m + 1, q) implies due(n.now_state().v, q) || st_got(st2, q) by {
+            assert(acked_once(n, m, q)) by {
+                reveal(acked_once);
+                let (t, x) = choose|t: int, x: int| 0 <= t < m + 1 && #[trigger] acks_rec(n, t, x) && bears(n.at(t).fl[2][x].frames, q);
+                assert(acks_rec(n, t, x) && t < m);
+            }
+            lemma_acked_back(o, n, q);
+            lemma_got_kept(o.now_state().v, st, st2, q);
+            if !st_got(st, q) {
+                lemma_due_pump(n.at(m), act, n.at(m + 1), st, st2, q);
+            }
+        }
+    }
+}
+
+proof fn lemma_got_kept(v: SpecRecovery, st: Option<Streams>, st2: Option<Streams>, q: Claim)
+    requires
+        strm(q),
+        st is Some,
+        st2 is Some,
+        told_report(st, pump_report(v), st2),
+    ensures
+        st_got(st, q) ==> st_got(st2, q),
+{
+    reveal(told_to);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_due_pump(a: LdState, act: LdAct, b: LdState, st: Option<Streams>, st2: Option<Streams>, q: Claim)
+    requires
+        rec_inv(a.v),
+        ld_step(a, act, b),
+        act is Pump,
+        a.v.space_gen[2] == 0,
+        due(a.v, q),
+        strm(q),
+        st is Some,
+        st2 is Some,
+        told_report(st, pump_report(a.v), st2),
+    ensures
+        due(b.v, q) || st_got(st2, q),
+{
+    reveal(due);
+    let (v, w) = (a.v, b.v);
+    let (i, j) = choose|i: int, j: int| 0 <= i < v.backlog.len() && due_at(v, i, j) && bears((#[trigger] v.backlog[i].records[j]).frames, q);
+    assert(v.backlog[i].gen <= v.space_gen[2]);
+    if v.teardown > 0 {
+        assert(w.backlog[i].records[j] == v.backlog[i].records[j]);
+        assert(due_at(w, i, j));
+    } else if i == 0 && j == v.backlog[0].next {
+        reveal(told_to);
+        let fs = v.backlog[0].records[j].frames;
+        assert(fs.take(fs.len() as int) =~= fs);
+    } else if v.backlog[0].next + 1 >= v.backlog[0].records.len() {
+        assert(w.backlog =~= v.backlog.skip(1));
+        assert(w.backlog[i - 1] == v.backlog[i]);
+        assert(due_at(w, i - 1, j));
+    } else {
+        assert(w.backlog[i].records[j] == v.backlog[i].records[j]);
+        assert(due_at(w, i, j));
+    }
+}
+
+/// Once every report is made, each frame of the streams that was acknowledged counts so.
+pub proof fn lemma_caught_all(r: LdRun, st: Option<Streams>, q: Claim)
+    requires
+        caught(r, st),
+        st is Some,
+        r.now_state().v.space_gen[2] == 0,
+        !rec_has_backlog(r.now_state().v),
+        strm(q),
+        acked_once(r, r.steps.len() as int, q),
+    ensures
+        st_got(st, q),
+{
+    reveal(caught);
+    reveal(due);
+}
+
+/// What it refuses: an acknowledged packet's STREAM bytes that do not count as acknowledged, and no report on its way.
+pub proof fn lemma_caught_rejects(r: LdRun, st: Option<Streams>, id: u64, at: int)
+    requires
+        r.now_state().v.space_gen[2] == 0,
+        !rec_has_backlog(r.now_state().v),
+        acked_once(r, r.steps.len() as int, Claim::Byte { id, at }),
+        st is Some,
+        !st_got(st, Claim::Byte { id, at }),
+    ensures
+        !caught(r, st),
+{
+    if caught(r, st) {
+        lemma_caught_all(r, st, Claim::Byte { id, at });
+    }
+}
+
+} // verus!

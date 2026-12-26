@@ -72,6 +72,7 @@ pub open spec fn marks_kept(st: Option<Streams>, l: LocalCids, p: PeerCids, st2:
     &&& peer_marks(p, p2)
     &&& forall|q: Claim| #[trigger] st_out(st2, q) ==> st_out(st, q)
     &&& forall|q: Claim| #[trigger] st_got(st2, q) ==> st_got(st, q)
+    &&& st2 is Some ==> st is Some && super::ld_caught::got_on(st, st2)
 }
 
 pub open spec fn conn_marks_kept(o: SpecConn, n: SpecConn) -> bool {

@@ -12,7 +12,7 @@ use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::ld_held::told_held;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::{conn_marks::{marks_got, marks_out}, ld_set::set_held};
+use crate::api_spec::{conn_marks::{marks_got, marks_out}, ld_caught::caught, ld_set::set_held};
 #[cfg(verus_keep_ghost)]
 use crate::rec_link::store_link;
 #[cfg(verus_keep_ghost)]
@@ -220,6 +220,7 @@ proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: cr
         Connection::ids_left(c1, c2),
         super::ids_report(c1.peer_cids, c1.local_cids, pump_report(c1.rs.view()), c2.peer_cids, c2.local_cids),
         super::told_report(c1.streams, pump_report(c1.rs.view()), c2.streams),
+        (c1.streams is Some) == (c2.streams is Some),
     ensures
         Connection::marked_held(c0) ==> Connection::marked_held(c2),
 {
@@ -239,6 +240,8 @@ proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: cr
             pump_report(r1.view()), c1.streams, c1.local_cids, c1.peer_cids, c2.streams, c2.local_cids, c2.peer_cids);
         crate::api_spec::ld_set::lemma_set_pump(r1.ld(), r2.ld(), act, o0, g0,
             marks_out(c2.streams, c2.local_cids, c2.peer_cids), marks_got(c2.streams, c2.local_cids, c2.peer_cids));
+        crate::api_spec::ld_caught::lemma_caught_unsent(r0.ld(), r1.ld(), c0.streams, c0.streams);
+        crate::api_spec::ld_caught::lemma_caught_pump(r1.ld(), r2.ld(), act, c1.streams, c2.streams);
     }
 }
 
@@ -247,6 +250,7 @@ impl Connection {
     pub open(super) spec fn marked_held(c: Connection) -> bool {
         &&& told_held(c.rs.ld(), c.hs_done)
         &&& set_held(c.rs.ld(), marks_out(c.streams, c.local_cids, c.peer_cids), marks_got(c.streams, c.local_cids, c.peer_cids))
+        &&& caught(c.rs.ld(), c.streams)
     }
 
     /// QC6CUT5-R4: a probe is owed while open and fewer than three records (a datagram's packets) can be taken.

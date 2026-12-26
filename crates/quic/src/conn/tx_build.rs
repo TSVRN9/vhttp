@@ -48,6 +48,32 @@ proof fn lemma_one_sent(r0: RecSpaces, r1: RecSpaces, r2: RecSpaces, s: Seq<Spec
 }
 
 impl Connection {
+    /// A poll makes and takes no streams, and sends 1-RTT packets only once they are there.
+    pub open(super) spec fn streams_first(m: Connection, n: Connection, r: Option<OutDatagram>) -> bool {
+        n.phase_spec() is Open ==> {
+            &&& (n.streams is Some) == (m.streams is Some)
+            &&& r matches Some(d) ==> forall|i: int| 0 <= i < d@.packets.len() && (#[trigger] d@.packets[i]).kind is OneRtt ==> n.streams is Some
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    proof fn lemma_streams_first(m: Connection, n: Connection, r: Option<OutDatagram>)
+        requires
+            m.wf(),
+            n.wf(),
+            Connection::tx_frame(Connection { now: n.now, polled: Ghost(Seq::empty()), ..m }, n),
+            n.phase_spec() is Open ==> m.phase_spec() is Open,
+            m.tx_open() ==> n.tx_open(),
+            r matches Some(d) ==> transmit_ok(m, n, d@),
+        ensures
+            Connection::streams_first(m, n, r),
+    {
+        reveal(Connection::tx_frame);
+        reveal(Connection::tx_keyed);
+        reveal(parts::wf_parts);
+        reveal(parts::wf_streams);
+    }
+
     /// `poll_transmit_b`'s history, from `o`: a record's room made (`m`), the poll (`n`), and the window's use known (`f`).
     proof fn lemma_poll_ld(o: Connection, m: Connection, n: Connection, f: Connection, r: Option<OutDatagram>)
         requires
@@ -63,6 +89,7 @@ impl Connection {
             r is None ==> n.polled().len() == 0,
             r matches Some(d) ==> done_sent(m.hs_done, n.hs_done, d@) && forall|i: int| 0 <= i < d@.packets.len() ==> crate::payload::frames_sendable(
                 (#[trigger] d@.packets[i]).frames, d@.packets[i].kind),
+            Connection::streams_first(m, n, r),
             n.phase_spec() is Open ==> dues_sent(m.dues(), n.dues(), match r { Some(d) => Some(d@), None => None }),
         ensures
             conn_ld_sent(o.view_spec(), f.view_spec(), r is None),
@@ -113,6 +140,7 @@ impl Connection {
             r is None ==> n.polled().len() == 0,
             r matches Some(d) ==> done_sent(m.hs_done, n.hs_done, d@) && forall|i: int| 0 <= i < d@.packets.len() ==> crate::payload::frames_sendable(
                 (#[trigger] d@.packets[i]).frames, d@.packets[i].kind),
+            Connection::streams_first(m, n, r),
         ensures
             Connection::marked_held(n),
     {
@@ -126,11 +154,13 @@ impl Connection {
             None => {
                 crate::api_spec::ld_held::lemma_told_unsent(m.rs.ld(), n.rs.ld(), m.hs_done);
                 crate::api_spec::ld_set::lemma_set_unsent(m.rs.ld(), n.rs.ld(), o1, g1, o2, g2);
+                crate::api_spec::ld_caught::lemma_caught_unsent(m.rs.ld(), n.rs.ld(), m.streams, n.streams);
             },
             Some(d) => {
                 let ps = d@.packets;
                 crate::api_spec::ld_held::lemma_told_sent(m.rs.ld(), n.rs.ld(), ps, path_slot(d@.path), clamped(n.now, m.rs.clock()), m.hs_done, n.hs_done);
                 crate::api_spec::ld_set::lemma_set_sent(m.rs.ld(), n.rs.ld(), ps, path_slot(d@.path), clamped(n.now, m.rs.clock()), o1, g1, o2, g2);
+                crate::api_spec::ld_caught::lemma_caught_sent(m.rs.ld(), n.rs.ld(), ps, path_slot(d@.path), clamped(n.now, m.rs.clock()), m.streams, n.streams);
             },
         }
     }
@@ -149,6 +179,7 @@ impl Connection {
         crate::api_spec::ld_held::lemma_told_on(n.rs.ld(), f.rs.ld(), n.hs_done, f.hs_done);
         let (o1, g1) = (marks_out(n.streams, n.local_cids, n.peer_cids), marks_got(n.streams, n.local_cids, n.peer_cids));
         crate::api_spec::ld_set::lemma_set_on(n.rs.ld(), f.rs.ld(), o1, g1, o1, g1);
+        crate::api_spec::ld_caught::lemma_caught_on(n.rs.ld(), f.rs.ld(), n.streams, f.streams);
     }
 
     pub fn is_live(&self, k: PacketKind) -> (r: bool)
@@ -1559,6 +1590,7 @@ impl Connection {
         }
         proof {
             assert(old(self).rs.wf() && m.rs.wf() && n.rs.wf()) by { reveal(parts::wf_pn); }
+            Connection::lemma_streams_first(m, n, r);
             Connection::lemma_poll_ld(*old(self), m, n, *self, r);
             Connection::lemma_poll_done(*old(self), m, n, *self, now, r);
         }

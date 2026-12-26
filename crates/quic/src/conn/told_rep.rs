@@ -24,6 +24,9 @@ pub open spec fn told_to(s: Option<Streams>, lost: bool, fs: Seq<RecFrame>, n: i
     &&& s is None ==> s2 is None
     &&& forall|q: Claim| strm(q) && #[trigger] st_out(s2, q) ==> st_out(s, q) && !(lost && bears(fs.take(n), q))
     &&& forall|q: Claim| strm(q) && #[trigger] st_got(s2, q) ==> st_got(s, q) || !lost && bears(fs.take(n), q)
+    // ... nor less
+    &&& s2 is Some ==> forall|q: Claim| strm(q) && #[trigger] st_got(s, q) ==> st_got(s2, q)
+    &&& s2 is Some && !lost ==> forall|q: Claim| strm(q) && #[trigger] bears(fs.take(n), q) ==> st_got(s2, q)
 }
 
 /// ... of the record reported, if any.
@@ -134,6 +137,9 @@ pub(super) proof fn lemma_told_report_same(s: Option<Streams>, s1: Option<Stream
     reveal(told_to);
     assert forall|q: Claim| #[trigger] st_out(s2, q) implies st_out(s1, q) == st_out(s, q) by {}
     assert forall|q: Claim| #[trigger] st_got(s2, q) implies st_got(s1, q) == st_got(s, q) by {}
+    assert forall|q: Claim| s2 is Some && strm(q) && #[trigger] st_got(s, q) implies st_got(s2, q) by {
+        assert(st_got(s1, q));
+    }
 }
 
 /// A record without frames reported, or none: the streams told what they had.
