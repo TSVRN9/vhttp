@@ -7,7 +7,7 @@ use crate::api_spec::ld_held::bears;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::ld_held::Claim;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_marks::{st_got, st_out};
+use crate::api_spec::conn_marks::{st_all, st_got, st_out, st_took};
 use crate::api_spec::conn_api::SpecRecord;
 use crate::api_spec::conn_view::SpecConn;
 use crate::sent::RecFrame;
@@ -27,6 +27,10 @@ pub open spec fn told_to(s: Option<Streams>, lost: bool, fs: Seq<RecFrame>, n: i
     // ... nor less
     &&& s2 is Some ==> forall|q: Claim| strm(q) && #[trigger] st_got(s, q) ==> st_got(s2, q)
     &&& s2 is Some && !lost ==> forall|q: Claim| strm(q) && #[trigger] bears(fs.take(n), q) ==> st_got(s2, q)
+    // ... which a stream's sending part knows, of what it sent
+    &&& s2 is Some ==> forall|q: Claim| #[trigger] st_all(s, q) ==> st_all(s2, q)
+    &&& s2 is Some ==> forall|q: Claim| strm(q) && #[trigger] st_took(s, q) ==> st_took(s2, q)
+    &&& s2 is Some && !lost ==> forall|q: Claim| strm(q) && st_all(s, q) && #[trigger] bears(fs.take(n), q) ==> st_took(s2, q)
 }
 
 /// ... of the record reported, if any.
@@ -139,6 +143,12 @@ pub(super) proof fn lemma_told_report_same(s: Option<Streams>, s1: Option<Stream
     assert forall|q: Claim| #[trigger] st_got(s2, q) implies st_got(s1, q) == st_got(s, q) by {}
     assert forall|q: Claim| s2 is Some && strm(q) && #[trigger] st_got(s, q) implies st_got(s2, q) by {
         assert(st_got(s1, q));
+    }
+    assert forall|q: Claim| s2 is Some && #[trigger] st_all(s, q) implies st_all(s2, q) by {
+        assert(st_all(s1, q));
+    }
+    assert forall|q: Claim| s2 is Some && strm(q) && #[trigger] st_took(s, q) implies st_took(s2, q) by {
+        assert(st_took(s1, q));
     }
 }
 

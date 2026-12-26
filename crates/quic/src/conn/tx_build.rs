@@ -3075,6 +3075,9 @@ impl Connection {
                 lemma_placed_own(self.polled@, d@);
                 lemma_own_no_id(d@);
                 assert(ids_of(sent_frames(d@.packets)) =~= Seq::empty());
+                assert(no_tx_from(sent_frames(d@.packets), 0)) by {
+                    lemma_packets_no_tx(d@.packets);
+                }
                 lemma_dues_more(s0.dues(), Seq::empty(), self.dues(), sent_frames(d@.packets));
                 assert(self.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= s0.local_cids.sent_spec());
                 lemma_transmit_pn_max(o, *self, d@);

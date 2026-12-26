@@ -4,13 +4,17 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::conn_marks::st_got;
+use super::conn_marks::{st_all, st_got, st_took};
 use super::ld_held::*;
 #[cfg(verus_keep_ghost)]
 use super::ld_heard::did_one;
 use super::ld_run::*;
 #[cfg(verus_keep_ghost)]
 use super::ld_sent::{carries, flying, sent_more};
+#[cfg(verus_keep_ghost)]
+use super::ld_set::packs;
+#[cfg(verus_keep_ghost)]
+use crate::rec_frames::descs;
 #[cfg(verus_keep_ghost)]
 use super::ld_thm::*;
 #[cfg(verus_keep_ghost)]
@@ -21,7 +25,7 @@ use crate::datagram::{PathId, SpecOutPacket};
 use crate::conn::{told_report, told_to};
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
-use crate::streams::strm;
+use crate::streams::{strm, tx_id};
 use crate::streams::Streams;
 
 verus! {
@@ -42,16 +46,29 @@ pub open spec fn unspoken(r: LdRun) -> bool {
     forall|t: int, k: PacketKind, p: SpecRecord| 0 <= t < r.steps.len() && #[trigger] sent_at(r, t, k, p) ==> !(k is OneRtt)
 }
 
+/// If the act sent a 1-RTT packet, the streams said all it did of a stream's sending part.
+pub open spec fn voiced(act: LdAct, st: Option<Streams>) -> bool {
+    act matches LdAct::Sent { k, r, .. } ==> (k is OneRtt ==> forall|q: Claim| tx_id(q) is Some && #[trigger] bears(r.frames, q) ==> st_all(st, q))
+}
+
+#[verifier::opaque]
+pub open spec fn all_voiced(r: LdRun, st: Option<Streams>) -> bool {
+    forall|t: int| 0 <= t < r.steps.len() ==> voiced((#[trigger] r.steps[t]).act, st)
+}
+
 #[verifier::opaque]
 pub open spec fn caught(r: LdRun, st: Option<Streams>) -> bool {
     &&& st is None ==> unspoken(r)
+    &&& all_voiced(r, st)
     &&& st is Some && r.now_state().v.space_gen[2] == 0 ==> forall|q: Claim| strm(q) && #[trigger] acked_once(r, r.steps.len() as int, q) ==> due(r.now_state().v, q)
-        || st_got(st, q)
+        || st_took(st, q)
 }
 
 /// The streams count as acknowledged what they did.
 pub open spec fn got_on(st: Option<Streams>, st2: Option<Streams>) -> bool {
-    forall|q: Claim| strm(q) && #[trigger] st_got(st, q) ==> st_got(st2, q)
+    &&& forall|q: Claim| strm(q) && #[trigger] st_got(st, q) ==> st_got(st2, q)
+    &&& forall|q: Claim| strm(q) && #[trigger] st_took(st, q) ==> st_took(st2, q)
+    &&& forall|q: Claim| #[trigger] st_all(st, q) ==> st_all(st2, q)
 }
 
 /// So none was acknowledged.
@@ -76,6 +93,67 @@ proof fn lemma_unspoken_acks(r: LdRun, m: int, q: Claim)
     }
 }
 
+proof fn lemma_unspoken_voiced(r: LdRun, st: Option<Streams>)
+    requires
+        unspoken(r),
+    ensures
+        all_voiced(r, st),
+{
+    reveal(unspoken);
+    reveal(all_voiced);
+    assert forall|t: int| 0 <= t < r.steps.len() implies voiced((#[trigger] r.steps[t]).act, st) by {
+        if let LdAct::Sent { k, r: p, .. } = r.steps[t].act {
+            assert(sent_at(r, t, k, p));
+        }
+    }
+}
+
+/// What was acknowledged of a stream's sending part, the streams had said.
+#[verifier::spinoff_prover]
+proof fn lemma_acked_voiced(r: LdRun, m: int, st: Option<Streams>, q: Claim)
+    requires
+        ld_ok(r),
+        all_voiced(r, st),
+        0 <= m <= r.steps.len(),
+        acked_once(r, m, q),
+        tx_id(q) is Some,
+    ensures
+        st_all(st, q),
+{
+    reveal(acked_once);
+    let (t, x) = choose|t: int, x: int| 0 <= t < m && #[trigger] acks_rec(r, t, x) && bears(r.at(t).fl[2][x].frames, q);
+    let k = PacketKind::OneRtt;
+    lemma_at(r, t);
+    lemma_flight(r, t, k);
+    assert(0 <= x < r.at(t).fl[sp(k)].len());
+    let y = r.at(t).fl[sp(k)][x];
+    assert(sent_before(r, t, k, y));
+    let (j, p) = choose|j: int, p: SpecRecord| 0 <= j < t && #[trigger] sent_at(r, j, k, p) && same_packet(p, y);
+    reveal(all_voiced);
+    assert(voiced(r.steps[j].act, st));
+    assert(bears(p.frames, q));
+}
+
+/// The history went on, with nothing sent that the streams did not say.
+proof fn lemma_voiced_on(o: LdRun, n: LdRun, st: Option<Streams>, st2: Option<Streams>)
+    requires
+        all_voiced(o, st),
+        n.grew(o),
+        forall|q: Claim| #[trigger] st_all(st, q) ==> st_all(st2, q),
+        forall|i: int| o.steps.len() <= i < n.steps.len() ==> voiced((#[trigger] n.steps[i]).act, st2),
+    ensures
+        all_voiced(n, st2),
+{
+    reveal(all_voiced);
+    assert forall|t: int| 0 <= t < n.steps.len() implies voiced((#[trigger] n.steps[t]).act, st2) by {
+        if t < o.steps.len() {
+            reveal(LdRun::grew);
+            assert(n.steps.subrange(0, o.steps.len() as int)[t] == o.steps[t]);
+            assert(voiced(o.steps[t].act, st));
+        }
+    }
+}
+
 /// No step yet, or none but of an Initial packet.
 pub proof fn lemma_caught_none(r: LdRun, st: Option<Streams>)
     requires
@@ -88,6 +166,7 @@ pub proof fn lemma_caught_none(r: LdRun, st: Option<Streams>)
     assert(unspoken(r)) by {
         reveal(unspoken);
     }
+    lemma_unspoken_voiced(r, st);
     assert forall|q: Claim| !#[trigger] acked_once(r, r.steps.len() as int, q) by {
         lemma_unspoken_acks(r, r.steps.len() as int, q);
     }
@@ -180,6 +259,7 @@ pub proof fn lemma_caught_on(o: LdRun, n: LdRun, st: Option<Streams>, st2: Optio
         forall|i: int| o.steps.len() <= i < n.steps.len() ==> !((#[trigger] n.steps[i]).act is Pump),
         st is None ==> forall|i: int| o.steps.len() <= i < n.steps.len() ==> ((#[trigger] n.steps[i]).act matches LdAct::Sent { k, .. } ==> !(k is OneRtt)),
         st is Some ==> st2 is Some && got_on(st, st2),
+        st is Some ==> forall|i: int| o.steps.len() <= i < n.steps.len() ==> voiced((#[trigger] n.steps[i]).act, st2),
     ensures
         caught(n, st2),
 {
@@ -199,16 +279,20 @@ pub proof fn lemma_caught_on(o: LdRun, n: LdRun, st: Option<Streams>, st2: Optio
                 }
             }
         }
+        lemma_unspoken_voiced(n, st2);
         assert forall|q: Claim| !#[trigger] acked_once(n, m, q) by {
             lemma_unspoken_acks(n, m, q);
         }
-    } else if n.now_state().v.space_gen[2] == 0 {
+    } else {
+        lemma_voiced_on(o, n, st, st2);
+    }
+    if st is Some && n.now_state().v.space_gen[2] == 0 {
         lemma_gen_back(n, i, m);
-        assert forall|q: Claim| strm(q) && #[trigger] acked_once(n, m, q) implies due(n.now_state().v, q) || st_got(st2, q) by {
+        assert forall|q: Claim| strm(q) && #[trigger] acked_once(n, m, q) implies due(n.now_state().v, q) || st_took(st2, q) by {
             lemma_due_on(n, i, m, q);
             if !due(n.at(m).v, q) {
                 lemma_acked_back(o, n, q);
-                assert(st_got(st, q));
+                assert(st_took(st, q));
             }
         }
     }
@@ -223,18 +307,19 @@ pub proof fn lemma_caught_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: Pa
         sent_more(sents(o.steps), sents(n.steps), ps, d, t),
         forall|i: int| 0 <= i < ps.len() ==> st is Some || !((#[trigger] ps[i]).kind is OneRtt),
         st is Some ==> st2 is Some && got_on(st, st2),
+        forall|q: Claim| tx_id(q) is Some && #[trigger] packs(ps, q) ==> st_all(st2, q),
     ensures
         caught(n, st2),
 {
     reveal(ld_dry);
     let (i0, m) = (o.steps.len() as int, n.steps.len() as int);
-    if st is None {
-        assert(n.steps.take(i0) =~= o.steps && i0 <= m) by {
-            reveal(LdRun::grew);
-            assert(n.steps.take(i0) =~= n.steps.subrange(0, i0));
-        }
-        assert(n.steps.take(m) =~= n.steps);
-        assert forall|i: int| i0 <= i < m implies ((#[trigger] n.steps[i]).act matches LdAct::Sent { k, .. } ==> !(k is OneRtt)) by {
+    assert(n.steps.take(i0) =~= o.steps && i0 <= m) by {
+        reveal(LdRun::grew);
+        assert(n.steps.take(i0) =~= n.steps.subrange(0, i0));
+    }
+    assert(n.steps.take(m) =~= n.steps);
+    {
+        assert forall|i: int| i0 <= i < m implies voiced((#[trigger] n.steps[i]).act, st2) && (st is None ==> (n.steps[i].act matches LdAct::Sent { k, .. } ==> !(k is OneRtt))) by {
             if n.steps[i].act is Sent {
                 let x = lemma_sent_at(n, i, i0, m);
                 let y = x - sents(o.steps).len();
@@ -246,7 +331,11 @@ pub proof fn lemma_caught_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: Pa
                     assert(carries(sents(n.steps)[sents(o.steps).len() + y], flying(ps)[y], d, t));
                 }
                 let z = lemma_flying_of_at(ps, y);
-                assert(!(ps[z].kind is OneRtt));
+                assert(st is Some || !(ps[z].kind is OneRtt));
+                assert(n.steps[i].act->Sent_r.frames == descs(ps[z].frames));
+                assert forall|q: Claim| tx_id(q) is Some && #[trigger] bears(n.steps[i].act->Sent_r.frames, q) implies st_all(st2, q) by {
+                    assert(packs(ps, q));
+                }
             }
         }
     }
@@ -265,6 +354,7 @@ pub proof fn lemma_caught_unsent(o: LdRun, n: LdRun, st: Option<Streams>, st2: O
         caught(n, st2),
 {
     super::ld_sent::lemma_more_none(sents(o.steps), 0, 0);
+    assert forall|q: Claim| !#[trigger] packs(Seq::empty(), q) by {}
     lemma_caught_sent(o, n, Seq::empty(), 0, 0, st, st2);
 }
 
@@ -296,6 +386,7 @@ pub proof fn lemma_caught_pump(o: LdRun, n: LdRun, act: LdAct, st: Option<Stream
                 }
             }
         }
+        lemma_unspoken_voiced(n, st2);
         assert forall|q: Claim| !#[trigger] acked_once(n, m + 1, q) by {
             if acked_once(n, m + 1, q) {
                 assert(acked_once(n, m, q)) by {
@@ -307,12 +398,18 @@ pub proof fn lemma_caught_pump(o: LdRun, n: LdRun, act: LdAct, st: Option<Stream
                 lemma_unspoken_acks(o, m, q);
             }
         }
-    } else if n.now_state().v.space_gen[2] == 0 {
+    } else {
+        assert forall|q: Claim| #[trigger] st_all(st, q) implies st_all(st2, q) by {
+            reveal(told_to);
+        }
+        lemma_voiced_on(o, n, st, st2);
+    }
+    if st is Some && n.now_state().v.space_gen[2] == 0 {
         lemma_run_at(o, n, m);
         lemma_at(n, m);
         lemma_at_shape(n, m);
         lemma_gen_back(n, m, m + 1);
-        assert forall|q: Claim| strm(q) && #[trigger] acked_once(n, m + 1, q) implies due(n.now_state().v, q) || st_got(st2, q) by {
+        assert forall|q: Claim| strm(q) && #[trigger] acked_once(n, m + 1, q) implies due(n.now_state().v, q) || st_took(st2, q) by {
             assert(acked_once(n, m, q)) by {
                 reveal(acked_once);
                 let (t, x) = choose|t: int, x: int| 0 <= t < m + 1 && #[trigger] acks_rec(n, t, x) && bears(n.at(t).fl[2][x].frames, q);
@@ -320,7 +417,10 @@ pub proof fn lemma_caught_pump(o: LdRun, n: LdRun, act: LdAct, st: Option<Stream
             }
             lemma_acked_back(o, n, q);
             lemma_got_kept(o.now_state().v, st, st2, q);
-            if !st_got(st, q) {
+            if !st_took(st, q) {
+                if tx_id(q) is Some {
+                    lemma_acked_voiced(o, m, st, q);
+                }
                 lemma_due_pump(n.at(m), act, n.at(m + 1), st, st2, q);
             }
         }
@@ -334,7 +434,7 @@ proof fn lemma_got_kept(v: SpecRecovery, st: Option<Streams>, st2: Option<Stream
         st2 is Some,
         told_report(st, pump_report(v), st2),
     ensures
-        st_got(st, q) ==> st_got(st2, q),
+        st_took(st, q) ==> st_took(st2, q),
 {
     reveal(told_to);
 }
@@ -348,11 +448,12 @@ proof fn lemma_due_pump(a: LdState, act: LdAct, b: LdState, st: Option<Streams>,
         a.v.space_gen[2] == 0,
         due(a.v, q),
         strm(q),
+        tx_id(q) is Some ==> st_all(st, q),
         st is Some,
         st2 is Some,
         told_report(st, pump_report(a.v), st2),
     ensures
-        due(b.v, q) || st_got(st2, q),
+        due(b.v, q) || st_took(st2, q),
 {
     reveal(due);
     let (v, w) = (a.v, b.v);
@@ -385,7 +486,7 @@ pub proof fn lemma_caught_all(r: LdRun, st: Option<Streams>, q: Claim)
         strm(q),
         acked_once(r, r.steps.len() as int, q),
     ensures
-        st_got(st, q),
+        st_took(st, q),
 {
     reveal(caught);
     reveal(due);

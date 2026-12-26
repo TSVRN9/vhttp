@@ -1,3 +1,5 @@
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_held::bears;
 use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::avl;
@@ -42,6 +44,169 @@ proof fn lemma_lost_marks(s0: Streams, s1: Streams, f: SpecFrame)
         lemma_told_lost(s0, d);
     }
     lemma_marks_only(s0, s1);
+}
+
+/// The report `d` that op `op` of `send_op` hears of stream `id`, if of an acknowledgement.
+pub(super) open spec fn op_of(id: u64, op: u8, off: u64, len: u64, fin: bool, d: Option<RecFrame>) -> bool {
+    if op == 0 {
+        len <= u16::MAX && d == Some(RecFrame::Stream { id, off, len: len as u16, fin })
+    } else if op == 1 {
+        d matches Some(RecFrame::ResetStream { id: x, .. }) && x == id
+    } else {
+        d is None
+    }
+}
+
+pub(super) open spec fn acked_by(m: Marks, d: Option<RecFrame>) -> Marks {
+    match d {
+        Some(g) => m.acked(g),
+        None => m,
+    }
+}
+
+/// What the acknowledgement adds, all of stream `id`.
+#[verifier::spinoff_prover]
+proof fn lemma_acked_by(m: Marks, id: u64, op: u8, off: u64, len: u64, fin: bool, d: Option<RecFrame>)
+    requires
+        op_of(id, op, off, len, fin, d),
+    ensures
+        marks_by(m, acked_by(m, d), Some(id)),
+        op == 0 ==> piece_got(id, off, len, fin, acked_by(m, d)),
+        op == 1 ==> reset_got(id, acked_by(m, d)),
+        forall|o: nat| acked_by(m, d).heard.contains(#[trigger] byte(id, o)) ==> m.heard.contains(byte(id, o)) || op == 0 && off <= o < off + len,
+        acked_by(m, d).heard.contains(Claim::End { id }) ==> m.heard.contains(Claim::End { id }) || op == 0 && fin && m.all.contains(Claim::End { id }),
+        reset_heard(id, acked_by(m, d)) ==> reset_heard(id, m) || op == 1 && exists|code: u64, final_size: u64| m.all.contains(#[trigger] is(RecFrame::ResetStream { id, code, final_size })),
+{
+    if let Some(g) = d {
+        assert(seq![g][0] == g);
+        assert(seq![g].len() == 1);
+        assert forall|q: Claim| #[trigger] bears(seq![g], q) implies tx_id(q) is Some ==> tx_id(q) == Some(id) by {}
+        if let RecFrame::Stream { len: n, .. } = g {
+            lemma_piece_got(m, id, off, n, fin);
+        }
+        if let RecFrame::ResetStream { code, final_size, .. } = g {
+            lemma_reset_got(m, id, code, final_size);
+        }
+        if reset_heard(id, m.acked(g)) {
+            let (code, final_size) = choose|code: u64, final_size: u64| m.acked(g).heard.contains(#[trigger] is(RecFrame::ResetStream { id, code, final_size }));
+            let q = is(RecFrame::ResetStream { id, code, final_size });
+            assert(m.heard.contains(q) || m.all.contains(q) && bears(seq![g], q));
+        }
+    }
+}
+
+/// ... and the stream's part, having heard it.
+#[verifier::spinoff_prover]
+proof fn lemma_acked_ent(s0: Streams, e0: Entry, ne: Entry, op: u8, off: u64, len: u64, fin: bool, d: Option<RecFrame>)
+    requires
+        said_ok(s0.ids, s0.marks@),
+        ent_told(e0, s0.marks@),
+        op_of(e0.id, op, off, len, fin, d),
+        ne.id == e0.id && ne.recv == e0.recv,
+        e0.send is None ==> ne.send is None,
+        e0.send matches Some(p0) ==> ne.send matches Some(p1) && {
+            &&& p0.wf() && p1.wf()
+            &&& p0.flushed() ==> p1.flushed()
+            &&& op == 1 ==> p0.state() is ResetSent && p1.state() is ResetRecvd || !(p0.state() is ResetSent) && p1 == p0
+            &&& op == 0 ==> tx_reset_kept(p0, p1)
+            &&& op == 0 ==> {
+                &&& forall|o: nat| #[trigger] p1.ackd(o) == (p0.ackd(o) || !is_reset(p0.state()) && off <= o < off + len)
+                &&& p1.fin_acked_spec() == (p0.fin_acked_spec() || fin && p0.state() is DataSent)
+                &&& p0.state() is DataRecvd ==> p1.fin_acked_spec()
+                &&& p1.end_out() ==> p0.end_out()
+                &&& p0.state() is DataSent ==> p1.state() is DataSent || p1.state() is DataRecvd || is_reset(p1.state())
+                &&& !(p0.state() is DataSent) ==> p1.state() == p0.state()
+            }
+            &&& op >= 2 ==> tx_claims_kept(p0, p1)
+        },
+    ensures
+        marks_by(s0.marks@, acked_by(s0.marks@, d), Some(e0.id)),
+        ent_told(ne, acked_by(s0.marks@, d)),
+{
+    lemma_acked_by(s0.marks@, e0.id, op, off, len, fin, d);
+    if let (Some(p0), Some(p1)) = (e0.send, ne.send) {
+        let (a, b) = (s0.marks@, acked_by(s0.marks@, d));
+        assert(tx_told(e0.id, p0, a) && tx_known(e0.id, p0, a));
+        if op == 1 {
+            assert(reset_heard(e0.id, b) ==> is_reset(p0.state()));
+            assert(tx_told(ne.id, p1, b));
+            assert(tx_known(ne.id, p1, b));
+        } else if op == 0 {
+            assert(reset_heard(e0.id, b) ==> reset_heard(e0.id, a));
+            assert(tx_told(ne.id, p1, b));
+            assert(tx_known(ne.id, p1, b));
+        } else {
+            assert(tx_told(ne.id, p1, b));
+            assert(tx_known(ne.id, p1, b));
+        }
+    }
+}
+
+/// ... of a stream with no entry left.
+#[verifier::spinoff_prover]
+proof fn lemma_acked_gone(s0: Streams, s1: Streams, id: u64, op: u8, off: u64, len: u64, fin: bool, d: Option<RecFrame>)
+    requires
+        s0.wf(),
+        !has_id(s0.entries@, id),
+        op_of(id, op, off, len, fin, d),
+        s1 == (Streams { marks: s1.marks, ..s0 }),
+        s1.marks@ == acked_by(s0.marks@, d),
+    ensures
+        s1.wf(),
+        only_marks(s0, s1),
+{
+    let (m, m2) = (s0.marks@, s1.marks@);
+    lemma_told_said(s0);
+    lemma_acked_by(m, id, op, off, len, fin, d);
+    lemma_told_conn(s0);
+    let x = if marks_by(m, m2, None) { None::<u64> } else { Some(id) };
+    if x is Some {
+        let q = choose|q: Claim| #[trigger] m2.heard.contains(q) && !m.heard.contains(q) && tx_id(q) is Some;
+        assert(m2.heard.contains(q) && !m.heard.contains(q) && tx_id(q) is Some);
+        assert(m.all.contains(q));
+        assert(created(s0.ids, id));
+    }
+    assert forall|k: int| 0 <= k < s1.entries@.len() implies s0.entries@.contains(#[trigger] s1.entries@[k]) && x != Some(s1.entries@[k].id) by {}
+    lemma_told_set(s0, s1, x);
+    lemma_marks_only(s0, s1);
+}
+
+/// ... of no stream's sending part.
+#[verifier::spinoff_prover]
+proof fn lemma_acked_other(s0: Streams, s1: Streams, d: Option<RecFrame>)
+    requires
+        s0.wf(),
+        d matches Some(g) ==> !(g is Stream) && !(g is ResetStream),
+        s1 == (Streams { marks: s1.marks, ..s0 }),
+        s1.marks@ == acked_by(s0.marks@, d),
+    ensures
+        s1.wf(),
+        only_marks(s0, s1),
+{
+    if let Some(g) = d {
+        assert(seq![g][0] == g && seq![g].len() == 1);
+    }
+    lemma_told_conn(s0);
+    lemma_told_set(s0, s1, None);
+    lemma_marks_only(s0, s1);
+}
+
+/// What `lemma_marks_only` says of the rest.
+spec fn only_marks(s0: Streams, s1: Streams) -> bool {
+    &&& s1.failed_spec() == s0.failed_spec()
+    &&& s1.tx_held() == s0.tx_held()
+    &&& s1.measure() == s0.measure()
+    &&& s1.n_entries() == s0.n_entries()
+    &&& qs4_rest(s0, s1)
+    &&& grants_kept(s0, s1)
+    &&& inits_kept(s0, s1)
+    &&& tx_kept_but(s0, s1, None)
+    &&& forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j)
+    &&& forall|j: u64| #[trigger] s1.reset_rec(j) == s0.reset_rec(j)
+    &&& forall|j: u64| #[trigger] s1.send_reset(j) == s0.send_reset(j)
+    &&& forall|j: u64| #[trigger] s1.is_removed(j) == s0.is_removed(j)
+    &&& forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j)
+    &&& forall|b: bool| #[trigger] s1.peer_closed(b) == s0.peer_closed(b)
 }
 
 impl Streams {
@@ -92,28 +257,25 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
-        self.marks = Ghost(self.marks@.acked_f(f@));
-        proof {
-            lemma_acked_f(s0.marks@, f@);
-            lemma_told_up(s0.entries@, s0.ids, s0.conn_recv, s0.marks@, self.marks@);
-            lemma_marks_only(s0, *self);
-        }
+        let ghost gd = crate::rec_frames::desc_spec(f@);
         let ghost mut work: nat = 0;
         match f {
             Frame::Stream { stream_id, offset, data, fin } => {
-                let Ghost(c) = self.send_op(*stream_id, 0, *offset, data.len() as u64, *fin);
+                let Ghost(c) = self.send_op(*stream_id, 0, *offset, data.len() as u64, *fin, Ghost(gd));
                 proof {
                     work = work + c;
                 }
             },
             Frame::ResetStream { stream_id, .. } => {
-                let Ghost(c) = self.send_op(*stream_id, 1, 0, 0, false);
+                let Ghost(c) = self.send_op(*stream_id, 1, 0, 0, false, Ghost(gd));
                 proof {
                     work = work + c;
                 }
             },
             _ => {
+                self.marks = Ghost(acked_by(self.marks@, gd));
                 proof {
+                    lemma_acked_other(s0, *self, gd);
                     assert(tx_kept_but(s0, *self, None));
                 }
             },
@@ -168,10 +330,10 @@ impl Streams {
         match f {
             // A loss removes no entry (`send_op` runs `gc` only on an ack): its cost is 0.
             Frame::Stream { stream_id, offset, data, fin } => {
-                let _ = self.send_op(*stream_id, 2, *offset, data.len() as u64, *fin);
+                let _ = self.send_op(*stream_id, 2, *offset, data.len() as u64, *fin, Ghost(None));
             },
             Frame::ResetStream { stream_id, .. } => {
-                let _ = self.send_op(*stream_id, 3, 0, 0, false);
+                let _ = self.send_op(*stream_id, 3, 0, 0, false, Ghost(None));
             },
             Frame::StopSending { stream_id, .. } => self.recv_lost(*stream_id, 2),
             Frame::MaxStreamData { stream_id, .. } => self.recv_lost(*stream_id, 3),
@@ -220,7 +382,7 @@ impl Streams {
         self.conn_recv.on_lost();
         proof {
             lemma_told_conn(s0);
-            lemma_told_set(s0, *self);
+            lemma_told_set(s0, *self, None);
             assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
             lemma_measure_ent(s0, *self);
         }
@@ -301,10 +463,9 @@ impl Streams {
 
     /// An ack or loss on stream `id`'s sending part: op 0 data acked, 1 reset acked (each
     /// followed by `gc`), 2 data lost, 3 reset lost. Returns `gc`'s cost (0 on a loss, which removes nothing).
-    pub(super) fn send_op(&mut self, id: u64, op: u8, off: u64, len: u64, fin: bool) -> (r: Ghost<nat>)
+    pub(super) fn send_op(&mut self, id: u64, op: u8, off: u64, len: u64, fin: bool, Ghost(d): Ghost<Option<RecFrame>>) -> (r: Ghost<nat>)
         requires
-            op == 1 ==> reset_got(id, old(self).marks@),
-            op == 0 ==> piece_got(id, off, len, fin, old(self).marks@),
+            op_of(id, op, off, len, fin, d),
             old(self).wf(),
             (op == 0 || op == 2) && len > 0 && !old(self).send_reset(id) ==> off + len <= VARINT_MAX && old(
                 self,
@@ -317,7 +478,8 @@ impl Streams {
             final(self).tx_held() <= old(self).tx_held(),
             final(self).measure() <= old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
-            qs4_kept(*old(self), *final(self)),
+            qs4_rest(*old(self), *final(self)),
+            final(self).marks@ == acked_by(old(self).marks@, d),
             forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
             grants_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
@@ -353,7 +515,7 @@ impl Streams {
         // 2026-12-03-ack-worker-uncharged): `send_op_b` charges them; this fn goes when conn converts (L-QC).
         let (found, Ghost(i), _) = self.find(id);
         if found {
-            self.send_op_at(id, Ghost(i), op, off, len, fin);
+            self.send_op_at(id, Ghost(i), op, off, len, fin, Ghost(d));
             if op < 2 {
                 let ghost s1 = *self;
                 let (_, Ghost(cg)) = self.gc(id, Ghost(i));
@@ -369,16 +531,19 @@ impl Streams {
             proof {
                 assert(self.tx_flight(id) == Set::<(u64, u64)>::empty());
             }
+            self.marks = Ghost(acked_by(self.marks@, d));
+            proof {
+                lemma_acked_gone(s0, *self, id, op, off, len, fin, d);
+            }
         }
         Ghost(work)
     }
 
     /// `send_op` on entry `i`, before its `gc` (split from it for the rlimit).
     #[verifier::spinoff_prover]
-    pub(super) fn send_op_at(&mut self, k: u64, Ghost(i): Ghost<usize>, op: u8, off: u64, len: u64, fin: bool)
+    pub(super) fn send_op_at(&mut self, k: u64, Ghost(i): Ghost<usize>, op: u8, off: u64, len: u64, fin: bool, Ghost(d): Ghost<Option<RecFrame>>)
         requires
-            op == 1 ==> reset_got(k, old(self).marks@),
-            op == 0 ==> piece_got(k, off, len, fin, old(self).marks@),
+            op_of(k, op, off, len, fin, d),
             old(self).wf(),
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == k,
@@ -396,7 +561,8 @@ impl Streams {
             final(self).tx_held() <= old(self).tx_held(),
             final(self).measure() <= old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
-            qs4_kept(*old(self), *final(self)),
+            qs4_rest(*old(self), *final(self)),
+            final(self).marks@ == acked_by(old(self).marks@, d),
             grants_kept(*old(self), *final(self)),
             final(self).ids == old(self).ids,
             final(self).removed == old(self).removed,
@@ -420,6 +586,10 @@ impl Streams {
                 },
             ),
     {
+        hide(ent_told);
+        hide(marks_by);
+        hide(op_of);
+        hide(acked_by);
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
         proof {
@@ -431,6 +601,9 @@ impl Streams {
             assert(entry_ok(e, s0.rx_bidi, s0.rx_uni));
         }
         let ghost e0 = e;
+        proof {
+            assert(e0 == s0.entries@[i as int]);
+        }
         if let Some(mut p) = e.send.take() {
             proof {
                 lemma_part_at(s0, i as int);
@@ -456,9 +629,12 @@ impl Streams {
         }
         let ghost ne = e;
         let _ = self.entries.em_swap(k, Ghost(i), &mut e);
+        self.marks = Ghost(acked_by(self.marks@, d));
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
             lemma_told_ent(s0, i as int);
+            lemma_told_said(s0);
+            lemma_acked_ent(s0, e0, ne, op, off, len, fin, d);
             lemma_swap_same_rx(s0, *self, i as int, ne);
             lemma_send_swap_measure(s0, *self, i as int, ne);
             lemma_send_op_flight(s0, *self, i as int, e0, ne, op, off, len);
@@ -516,21 +692,18 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
-        self.marks = Ghost(self.marks@.acked_f(f@));
-        proof {
-            lemma_acked_f(s0.marks@, f@);
-            lemma_told_up(s0.entries@, s0.ids, s0.conn_recv, s0.marks@, self.marks@);
-            lemma_marks_only(s0, *self);
-        }
+        let ghost gd = crate::rec_frames::desc_spec(f@);
         match f {
             Frame::Stream { stream_id, offset, data, fin } => {
-                self.send_op_b(*stream_id, 0, *offset, data.len() as u64, *fin, Tracked(bud));
+                self.send_op_b(*stream_id, 0, *offset, data.len() as u64, *fin, Ghost(gd), Tracked(bud));
             },
             Frame::ResetStream { stream_id, .. } => {
-                self.send_op_b(*stream_id, 1, 0, 0, false, Tracked(bud));
+                self.send_op_b(*stream_id, 1, 0, 0, false, Ghost(gd), Tracked(bud));
             },
             _ => {
+                self.marks = Ghost(acked_by(self.marks@, gd));
                 proof {
+                    lemma_acked_other(s0, *self, gd);
                     assert(tx_kept_but(s0, *self, None));
                 }
             },
@@ -570,10 +743,10 @@ impl Streams {
         match f {
             // A loss removes no entry (`send_op` runs `gc` only on an ack): its cost is 0.
             Frame::Stream { stream_id, offset, data, fin } => {
-                self.send_op_b(*stream_id, 2, *offset, data.len() as u64, *fin, Tracked(bud));
+                self.send_op_b(*stream_id, 2, *offset, data.len() as u64, *fin, Ghost(None), Tracked(bud));
             },
             Frame::ResetStream { stream_id, .. } => {
-                self.send_op_b(*stream_id, 3, 0, 0, false, Tracked(bud));
+                self.send_op_b(*stream_id, 3, 0, 0, false, Ghost(None), Tracked(bud));
             },
             Frame::StopSending { stream_id, .. } => self.recv_lost_b(*stream_id, 2, Tracked(bud)),
             Frame::MaxStreamData { stream_id, .. } => self.recv_lost_b(*stream_id, 3, Tracked(bud)),
@@ -640,10 +813,9 @@ impl Streams {
         }
     }
 
-    pub(super) fn send_op_b(&mut self, id: u64, op: u8, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn send_op_b(&mut self, id: u64, op: u8, off: u64, len: u64, fin: bool, Ghost(d): Ghost<Option<RecFrame>>, Tracked(bud): Tracked<&mut Budget>)
         requires
-            op == 1 ==> reset_got(id, old(self).marks@),
-            op == 0 ==> piece_got(id, off, len, fin, old(self).marks@),
+            op_of(id, op, off, len, fin, d),
             old(self).wf(),
             (op == 0 || op == 2) && len > 0 && !old(self).send_reset(id) ==> off + len <= VARINT_MAX && old(
                 self,
@@ -661,7 +833,8 @@ impl Streams {
             final(self).tx_held() <= old(self).tx_held(),
             final(self).measure() <= old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
-            qs4_kept(*old(self), *final(self)),
+            qs4_rest(*old(self), *final(self)),
+            final(self).marks@ == acked_by(old(self).marks@, d),
             forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
             grants_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
@@ -699,7 +872,7 @@ impl Streams {
             proof {
                 lemma_send_op_cost_at(s0, i as int, op);
             }
-            self.send_op_at_b(id, Ghost(i), op, off, len, fin, Tracked(bud));
+            self.send_op_at_b(id, Ghost(i), op, off, len, fin, Ghost(d), Tracked(bud));
             if op < 2 {
                 let ghost s1 = *self;
                 self.gc_b(id, Ghost(i), Tracked(bud));
@@ -714,14 +887,17 @@ impl Streams {
             proof {
                 assert(self.tx_flight(id) == Set::<(u64, u64)>::empty());
             }
+            self.marks = Ghost(acked_by(self.marks@, d));
+            proof {
+                lemma_acked_gone(s0, *self, id, op, off, len, fin, d);
+            }
         }
     }
 
     #[verifier::spinoff_prover]
-    pub(super) fn send_op_at_b(&mut self, k: u64, Ghost(i): Ghost<usize>, op: u8, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn send_op_at_b(&mut self, k: u64, Ghost(i): Ghost<usize>, op: u8, off: u64, len: u64, fin: bool, Ghost(d): Ghost<Option<RecFrame>>, Tracked(bud): Tracked<&mut Budget>)
         requires
-            op == 1 ==> reset_got(k, old(self).marks@),
-            op == 0 ==> piece_got(k, off, len, fin, old(self).marks@),
+            op_of(k, op, off, len, fin, d),
             old(self).wf(),
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == k,
@@ -749,7 +925,8 @@ impl Streams {
             final(self).tx_held() <= old(self).tx_held(),
             final(self).measure() <= old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
-            qs4_kept(*old(self), *final(self)),
+            qs4_rest(*old(self), *final(self)),
+            final(self).marks@ == acked_by(old(self).marks@, d),
             grants_kept(*old(self), *final(self)),
             final(self).ids == old(self).ids,
             final(self).removed == old(self).removed,
@@ -774,6 +951,10 @@ impl Streams {
             ),
             final(bud).asked() <= old(bud).asked() + 6 * avl::node_bytes::<()>() + 3 * avl::node_bytes::<u64>(),
     {
+        hide(ent_told);
+        hide(marks_by);
+        hide(op_of);
+        hide(acked_by);
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
         proof {
@@ -813,9 +994,12 @@ impl Streams {
         }
         let ghost ne = e;
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        self.marks = Ghost(acked_by(self.marks@, d));
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
             lemma_told_ent(s0, i as int);
+            lemma_told_said(s0);
+            lemma_acked_ent(s0, e0, ne, op, off, len, fin, d);
             lemma_swap_same_rx(s0, *self, i as int, ne);
             lemma_send_swap_measure(s0, *self, i as int, ne);
             lemma_send_op_flight(s0, *self, i as int, e0, ne, op, off, len);
@@ -884,26 +1068,18 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
-        self.marks = Ghost(self.marks@.acked(*d));
-        proof {
-            if let RecFrame::ResetStream { id, code, final_size } = *d {
-                lemma_reset_got(s0.marks@, id, code, final_size);
-            }
-            if let RecFrame::Stream { id, off, len, fin } = *d {
-                lemma_piece_got(s0.marks@, id, off, len, fin);
-            }
-            lemma_told_up(s0.entries@, s0.ids, s0.conn_recv, s0.marks@, self.marks@);
-            lemma_marks_only(s0, *self);
-        }
+        let ghost gd = Some(*d);
         match d {
             RecFrame::Stream { id: stream_id, off: offset, len, fin } => {
-                self.send_op_b(*stream_id, 0, *offset, *len as u64, *fin, Tracked(bud));
+                self.send_op_b(*stream_id, 0, *offset, *len as u64, *fin, Ghost(gd), Tracked(bud));
             },
             RecFrame::ResetStream { id: stream_id, .. } => {
-                self.send_op_b(*stream_id, 1, 0, 0, false, Tracked(bud));
+                self.send_op_b(*stream_id, 1, 0, 0, false, Ghost(gd), Tracked(bud));
             },
             _ => {
+                self.marks = Ghost(acked_by(self.marks@, gd));
                 proof {
+                    lemma_acked_other(s0, *self, gd);
                     assert(tx_kept_but(s0, *self, None));
                 }
             },
@@ -941,10 +1117,10 @@ impl Streams {
         match d {
             // A loss removes no entry (`send_op` runs `gc` only on an ack): its cost is 0.
             RecFrame::Stream { id: stream_id, off: offset, len, fin } => {
-                self.send_op_b(*stream_id, 2, *offset, *len as u64, *fin, Tracked(bud));
+                self.send_op_b(*stream_id, 2, *offset, *len as u64, *fin, Ghost(None), Tracked(bud));
             },
             RecFrame::ResetStream { id: stream_id, .. } => {
-                self.send_op_b(*stream_id, 3, 0, 0, false, Tracked(bud));
+                self.send_op_b(*stream_id, 3, 0, 0, false, Ghost(None), Tracked(bud));
             },
             RecFrame::StopSending { id: stream_id, .. } => self.recv_lost_b(*stream_id, 2, Tracked(bud)),
             RecFrame::MaxStreamData { id: stream_id, .. } => self.recv_lost_b(*stream_id, 3, Tracked(bud)),

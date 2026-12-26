@@ -15,7 +15,7 @@ use crate::conn::{ids_report, streams_told, told_report, told_to, peer_ids_held,
 use crate::datagram::SpecOutPacket;
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
-use crate::streams::strm;
+use crate::streams::{strm, tx_id};
 #[cfg(verus_keep_ghost)]
 use crate::rec_frames::{desc_spec, descs};
 use crate::sent::RecFrame;
@@ -35,6 +35,16 @@ pub open spec fn st_out(st: Option<Streams>, q: Claim) -> bool {
 
 pub open spec fn st_got(st: Option<Streams>, q: Claim) -> bool {
     st matches Some(s) && s.marks_spec().got.contains(q)
+}
+
+/// They ever sent `q`.
+pub open spec fn st_all(st: Option<Streams>, q: Claim) -> bool {
+    st matches Some(s) && s.marks_spec().all.contains(q)
+}
+
+/// They count `q` as acknowledged, and what is of a stream's sending part as it knows it itself (`Streams`' `tx_known`).
+pub open spec fn st_took(st: Option<Streams>, q: Claim) -> bool {
+    st_got(st, q) && (tx_id(q) is Some ==> (st matches Some(s) && s.marks_spec().heard.contains(q)))
 }
 
 /// What counts as sent.

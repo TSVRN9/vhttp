@@ -16,6 +16,10 @@ verus! {
 pub ghost struct Marks {
     pub out: ISet<Claim>,
     pub got: ISet<Claim>,
+    /// What was ever sent, lost or not.
+    pub all: ISet<Claim>,
+    /// What was acknowledged when it had been sent.
+    pub heard: ISet<Claim>,
 }
 
 impl Marks {
@@ -24,22 +28,22 @@ impl Marks {
     }
 
     pub open spec fn none() -> Marks {
-        Marks { out: ISet::empty(), got: ISet::empty() }
+        Marks { out: ISet::empty(), got: ISet::empty(), all: ISet::empty(), heard: ISet::empty() }
     }
 
     /// Frame `f` was sent.
     pub open spec fn sent(self, f: SpecFrame) -> Marks {
-        Marks { out: ISet::new(|q: Claim| self.out.contains(q) || says(f, q)), got: self.got }
+        Marks { out: ISet::new(|q: Claim| self.out.contains(q) || says(f, q)), got: self.got, all: ISet::new(|q: Claim| self.all.contains(q) || says(f, q)), heard: self.heard }
     }
 
     /// ... or the frames `fs`.
     pub open spec fn sents(self, fs: Seq<SpecFrame>) -> Marks {
-        Marks { out: ISet::new(|q: Claim| self.out.contains(q) || framed(fs, q)), got: self.got }
+        Marks { out: ISet::new(|q: Claim| self.out.contains(q) || framed(fs, q)), got: self.got, all: ISet::new(|q: Claim| self.all.contains(q) || framed(fs, q)), heard: self.heard }
     }
 
     /// A packet with `d` was lost.
     pub open spec fn lost(self, d: RecFrame) -> Marks {
-        Marks { out: ISet::new(|q: Claim| self.out.contains(q) && !bears(seq![d], q)), got: self.got }
+        Marks { out: ISet::new(|q: Claim| self.out.contains(q) && !bears(seq![d], q)), got: self.got, all: self.all, heard: self.heard }
     }
 
     pub open spec fn lost_f(self, f: SpecFrame) -> Marks {
@@ -58,7 +62,8 @@ impl Marks {
 
     /// ... or acknowledged.
     pub open spec fn acked(self, d: RecFrame) -> Marks {
-        Marks { out: self.out, got: ISet::new(|q: Claim| self.got.contains(q) || bears(seq![d], q)) }
+        Marks { out: self.out, got: ISet::new(|q: Claim| self.got.contains(q) || bears(seq![d], q)), all: self.all,
+            heard: ISet::new(|q: Claim| self.heard.contains(q) || self.all.contains(q) && bears(seq![d], q)) }
     }
 }
 
@@ -99,9 +104,69 @@ pub open spec fn piece_got(id: u64, off: u64, len: u64, fin: bool, m: Marks) -> 
     &&& fin ==> m.got.contains(Claim::End { id })
 }
 
+/// The stream whose sending part `q` is a claim of.
+pub open spec fn tx_id(q: Claim) -> Option<u64> {
+    match q {
+        Claim::Byte { id, .. } => Some(id),
+        Claim::End { id } => Some(id),
+        Claim::Is(RecFrame::ResetStream { id, .. }) => Some(id),
+        _ => None,
+    }
+}
+
+pub open spec fn reset_heard(id: u64, m: Marks) -> bool {
+    exists|code: u64, final_size: u64| m.heard.contains(#[trigger] is(RecFrame::ResetStream { id, code, final_size }))
+}
+
+/// The other half of `tx_told`: a sending part knows of each acknowledgement, of its bytes, its end and its RESET_STREAM; and it said
+/// its end or reset itself if a frame ever did.
+pub open spec fn tx_known(id: u64, p: SendStream, m: Marks) -> bool {
+    &&& !is_reset(p.state()) ==> {
+        &&& forall|o: nat| m.heard.contains(#[trigger] byte(id, o)) ==> p.ackd(o)
+        &&& m.all.contains(Claim::End { id }) ==> p.state() is DataSent || p.state() is DataRecvd
+        &&& m.heard.contains(Claim::End { id }) ==> p.fin_acked_spec()
+    }
+    &&& forall|code: u64, final_size: u64| m.all.contains(#[trigger] is(RecFrame::ResetStream { id, code, final_size })) ==> is_reset(p.state())
+    &&& reset_heard(id, m) ==> p.state() is ResetRecvd
+}
+
+/// From `a` to `b` more was told, of no stream's sending part but `x`'s; and what was acknowledged had been sent.
+pub open spec fn marks_by(a: Marks, b: Marks, x: Option<u64>) -> bool {
+    &&& marks_up(a, b)
+    &&& a.heard.subset_of(b.heard)
+    &&& forall|q: Claim| #[trigger] b.heard.contains(q) && !a.heard.contains(q) ==> b.all.contains(q) && (tx_id(q) is Some ==> tx_id(q) == x)
+    &&& forall|q: Claim| #[trigger] b.all.contains(q) && !a.all.contains(q) ==> (tx_id(q) is Some ==> tx_id(q) == x)
+}
+
+/// A part of another stream knows what it knew.
+pub(super) proof fn lemma_known_by(id: u64, p: SendStream, a: Marks, b: Marks, x: Option<u64>)
+    requires
+        tx_known(id, p, a),
+        marks_by(a, b, x),
+        x != Some(id),
+    ensures
+        tx_known(id, p, b),
+{
+    assert forall|o: nat| b.heard.contains(#[trigger] byte(id, o)) implies a.heard.contains(byte(id, o)) by {
+        assert(tx_id(byte(id, o)) == Some(id));
+    }
+    let q = Claim::End { id };
+    assert(tx_id(q) == Some(id));
+    assert(b.heard.contains(q) ==> a.heard.contains(q));
+    assert(b.all.contains(q) ==> a.all.contains(q));
+    assert forall|code: u64, final_size: u64| b.all.contains(#[trigger] is(RecFrame::ResetStream { id, code, final_size })) implies a.all.contains(is(RecFrame::ResetStream { id, code, final_size })) by {
+        assert(tx_id(is(RecFrame::ResetStream { id, code, final_size })) == Some(id));
+    }
+    if reset_heard(id, b) {
+        let (code, final_size) = choose|code: u64, final_size: u64| b.heard.contains(#[trigger] is(RecFrame::ResetStream { id, code, final_size }));
+        assert(tx_id(is(RecFrame::ResetStream { id, code, final_size })) == Some(id));
+        assert(a.heard.contains(is(RecFrame::ResetStream { id, code, final_size })));
+    }
+}
+
 pub(super) open spec fn ent_told(e: Entry, m: Marks) -> bool {
     &&& e.recv matches Some(r) ==> rx_told(e.id, r, m)
-    &&& e.send matches Some(p) ==> tx_told(e.id, p, m) && p.flushed()
+    &&& e.send matches Some(p) ==> tx_told(e.id, p, m) && p.flushed() && tx_known(e.id, p, m)
 }
 
 /// The op told the client nothing more by the entry's parts.
@@ -128,9 +193,16 @@ pub(super) open spec fn conn_told(ids: StreamIds, cr: RecvCredit, m: Marks) -> b
     &&& forall|bidi: bool| (#[trigger] ids.peer_credit_spec(bidi)).claim() matches Some(max) ==> m.has(is(RecFrame::MaxStreams { bidi, max }))
 }
 
+/// What was said of a sending part was of a stream opened, and what was acknowledged had been sent.
+pub(super) open(super) spec fn said_ok(ids: StreamIds, m: Marks) -> bool {
+    &&& forall|q: Claim| #[trigger] m.all.contains(q) ==> (tx_id(q) matches Some(id) ==> created(ids, id))
+    &&& forall|q: Claim| #[trigger] m.heard.contains(q) ==> m.all.contains(q)
+}
+
 #[verifier::opaque]
-pub(super) open spec fn wf_told(entries: Seq<Entry>, ids: StreamIds, cr: RecvCredit, m: Marks) -> bool {
+pub(super) open(super) spec fn wf_told(entries: Seq<Entry>, ids: StreamIds, cr: RecvCredit, m: Marks) -> bool {
     &&& conn_told(ids, cr, m)
+    &&& said_ok(ids, m)
     &&& forall|k: int| 0 <= k < entries.len() ==> ent_told(#[trigger] entries[k], m)
 }
 
@@ -278,11 +350,14 @@ pub open spec fn strm(q: Claim) -> bool {
 pub open spec fn told_sent(s0: Streams, s1: Streams, fs: Seq<SpecFrame>) -> bool {
     &&& forall|q: Claim| strm(q) && #[trigger] s1.marks_spec().out.contains(q) ==> s0.marks_spec().out.contains(q) || framed(fs, q)
     &&& s1.marks_spec().got == s0.marks_spec().got
+    &&& s1.marks_spec().heard == s0.marks_spec().heard
+    &&& forall|q: Claim| strm(q) && #[trigger] framed(fs, q) ==> s1.marks_spec().all.contains(q)
+    &&& forall|q: Claim| #[trigger] s0.marks_spec().all.contains(q) ==> s1.marks_spec().all.contains(q)
 }
 
 /// More counts as sent or acknowledged: what was told still was.
 pub open spec fn marks_up(a: Marks, b: Marks) -> bool {
-    a.out.subset_of(b.out) && a.got.subset_of(b.got)
+    a.out.subset_of(b.out) && a.got.subset_of(b.got) && a.all.subset_of(b.all)
 }
 
 /// Frame `f` says what a part's claim needs.
@@ -292,6 +367,8 @@ pub(super) proof fn lemma_says(m: Marks, f: SpecFrame, d: RecFrame)
     ensures
         m.sent(f).out.contains(is(d)),
         marks_up(m, m.sent(f)),
+        !(f is Stream) && !(f is ResetStream) ==> marks_by(m, m.sent(f), None),
+        f matches SpecFrame::ResetStream { stream_id, .. } ==> marks_by(m, m.sent(f), Some(stream_id)),
 {
     assert(seq![d][0] == d);
     assert(says(f, is(d)));
@@ -316,17 +393,29 @@ pub(super) proof fn lemma_told_conn(s: Streams)
     reveal(wf_told);
 }
 
+pub(super) proof fn lemma_told_said(s: Streams)
+    requires
+        s.wf(),
+    ensures
+        said_ok(s.ids, s.marks@),
+{
+    reveal(wf_told);
+}
+
 /// More counts: every part's claims stand.
 pub(super) proof fn lemma_told_up(entries: Seq<Entry>, ids: StreamIds, cr: RecvCredit, m: Marks, m2: Marks)
     requires
         wf_told(entries, ids, cr, m),
-        marks_up(m, m2),
+        marks_by(m, m2, None),
     ensures
         wf_told(entries, ids, cr, m2),
 {
     reveal(wf_told);
     assert forall|k: int| 0 <= k < entries.len() implies ent_told(#[trigger] entries[k], m2) by {
         assert(ent_told(entries[k], m));
+        if let Some(p) = entries[k].send {
+            lemma_known_by(entries[k].id, p, m, m2, None);
+        }
     }
     assert forall|b: bool| (#[trigger] ids.peer_credit_spec(b)).claim() matches Some(max) ==> m2.has(is(RecFrame::MaxStreams { bidi: b, max })) by {}
 }
@@ -334,11 +423,22 @@ pub(super) proof fn lemma_told_up(entries: Seq<Entry>, ids: StreamIds, cr: RecvC
 pub(super) proof fn lemma_told_sent_one(s0: Streams, s1: Streams, s2: Streams, fs: Seq<SpecFrame>, f: SpecFrame)
     requires
         told_sent(s0, s1, fs),
-        s2.marks_spec() == s1.marks_spec().sent(f) || s2.marks_spec() == s1.marks_spec(),
+        s2.marks_spec() == s1.marks_spec().sent(f) || s2.marks_spec() == s1.marks_spec() && crate::rec_frames::desc_spec(f) is None,
     ensures
         told_sent(s0, s2, fs.push(f)),
 {
     let gs = fs.push(f);
+    assert forall|q: Claim| strm(q) && #[trigger] framed(gs, q) implies s2.marks_spec().all.contains(q) by {
+        let i = choose|i: int| 0 <= i < gs.len() && says(#[trigger] gs[i], q);
+        if i < fs.len() {
+            assert(says(fs[i], q));
+            assert(framed(fs, q));
+            assert(s1.marks_spec().all.contains(q));
+        }
+    }
+    assert forall|q: Claim| #[trigger] s0.marks_spec().all.contains(q) implies s2.marks_spec().all.contains(q) by {
+        assert(s1.marks_spec().all.contains(q));
+    }
     assert forall|q: Claim| strm(q) && #[trigger] s2.marks_spec().out.contains(q) implies s0.marks_spec().out.contains(q) || framed(gs, q) by {
         if s1.marks_spec().out.contains(q) {
             if framed(fs, q) {
@@ -358,6 +458,20 @@ pub(super) proof fn lemma_told_sent_add(s0: Streams, s1: Streams, s2: Streams, a
     ensures
         told_sent(s0, s2, a + b),
 {
+    assert forall|q: Claim| strm(q) && #[trigger] framed(a + b, q) implies s2.marks_spec().all.contains(q) by {
+        let i = choose|i: int| 0 <= i < (a + b).len() && says(#[trigger] (a + b)[i], q);
+        if i < a.len() {
+            assert(says(a[i], q));
+            assert(framed(a, q));
+            assert(s1.marks_spec().all.contains(q));
+        } else {
+            assert(says(b[i - a.len()], q));
+            assert(framed(b, q));
+        }
+    }
+    assert forall|q: Claim| #[trigger] s0.marks_spec().all.contains(q) implies s2.marks_spec().all.contains(q) by {
+        assert(s1.marks_spec().all.contains(q));
+    }
     assert forall|q: Claim| strm(q) && #[trigger] s2.marks_spec().out.contains(q) implies s0.marks_spec().out.contains(q) || framed(a + b, q) by {
         if framed(a, q) {
             let i = choose|i: int| 0 <= i < a.len() && says(#[trigger] a[i], q);
@@ -459,10 +573,20 @@ pub(super) proof fn lemma_piece_got(m: Marks, id: u64, off: u64, len: u16, fin: 
 pub(super) proof fn lemma_told_polled(id: u64, p0: SendStream, p1: SendStream, m: Marks, fs: Seq<SpecFrame>)
     requires
         tx_told(id, p0, m),
+        tx_known(id, p0, m),
         tx_polled(p0, p1, framed(fs, Claim::End { id })),
+        forall|i: int| 0 <= i < fs.len() ==> ((#[trigger] fs[i]) matches SpecFrame::Stream { stream_id, .. } && stream_id == id),
     ensures
         tx_told(id, p1, m.sents(fs)),
+        tx_known(id, p1, m.sents(fs)),
+        marks_by(m, m.sents(fs), Some(id)),
 {
+    assert forall|q: Claim| framed(fs, q) implies !(q matches Claim::Is(RecFrame::ResetStream { .. })) && (tx_id(q) is Some ==> tx_id(q) == Some(id)) by {
+        let i = choose|i: int| 0 <= i < fs.len() && says(#[trigger] fs[i], q);
+        assert(fs[i] is Stream);
+        let g = crate::rec_frames::desc_spec(fs[i])->0;
+        assert(seq![g][0] == g);
+    }
 }
 
 /// The end is among the frames `a`, or in `f` after them.

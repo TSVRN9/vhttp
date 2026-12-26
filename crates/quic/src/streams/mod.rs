@@ -2488,22 +2488,67 @@ spec fn swap_grants(s0: Streams, s1: Streams, e0: Entry, ne: Entry) -> bool {
 }
 
 /// Every entry of `s1` is one of `s0`'s, or its claims hold.
-proof fn lemma_told_set(s0: Streams, s1: Streams)
+proof fn lemma_told_set(s0: Streams, s1: Streams, x: Option<u64>)
     requires
         wf_told(s0.entries@, s0.ids, s0.conn_recv, s0.marks@),
-        marks_up(s0.marks@, s1.marks@),
+        marks_by(s0.marks@, s1.marks@, x),
+        x matches Some(y) ==> created(s1.ids, y),
+        forall|y: u64| #[trigger] created(s0.ids, y) ==> created(s1.ids, y),
         conn_told(s1.ids, s1.conn_recv, s1.marks@),
         forall|k: int|
-            0 <= k < s1.entries@.len() ==> s0.entries@.contains(#[trigger] s1.entries@[k]) || ent_told(s1.entries@[k], s1.marks@),
+            0 <= k < s1.entries@.len() ==> s0.entries@.contains(#[trigger] s1.entries@[k]) && x != Some(s1.entries@[k].id) || ent_told(s1.entries@[k], s1.marks@),
     ensures
         wf_told(s1.entries@, s1.ids, s1.conn_recv, s1.marks@),
 {
     reveal(wf_told);
+    let (a, b) = (s0.marks@, s1.marks@);
+    assert forall|q: Claim| #[trigger] b.all.contains(q) implies (tx_id(q) matches Some(id) ==> created(s1.ids, id)) by {
+        if a.all.contains(q) && tx_id(q) is Some {
+            assert(created(s0.ids, tx_id(q)->0));
+        }
+    }
+    assert forall|q: Claim| #[trigger] b.heard.contains(q) implies b.all.contains(q) by {
+        if a.heard.contains(q) {
+            assert(a.all.contains(q));
+        }
+    }
     assert forall|k: int| 0 <= k < s1.entries@.len() implies ent_told(#[trigger] s1.entries@[k], s1.marks@) by {
-        if s0.entries@.contains(s1.entries@[k]) {
+        if !ent_told(s1.entries@[k], s1.marks@) {
             let j = choose|j: int| 0 <= j < s0.entries@.len() && s0.entries@[j] == s1.entries@[k];
             assert(ent_told(s0.entries@[j], s0.marks@));
+            if let Some(p) = s1.entries@[k].send {
+                lemma_known_by(s1.entries@[k].id, p, a, b, x);
+            }
         }
+    }
+}
+
+/// The parts of a new stream know all there is: nothing was said of it.
+proof fn lemma_new_known(s: Streams, e: Entry)
+    requires
+        wf_told(s.entries@, s.ids, s.conn_recv, s.marks@),
+        !created(s.ids, e.id),
+        ent_unsaid(e),
+    ensures
+        ent_told(e, s.marks@),
+{
+    reveal(wf_told);
+    let (m, id) = (s.marks@, e.id);
+    if let Some(p) = e.send {
+        assert forall|o: nat| !m.heard.contains(#[trigger] byte(id, o)) by {
+            assert(tx_id(byte(id, o)) == Some(id));
+        }
+        let q = Claim::End { id };
+        assert(tx_id(q) == Some(id));
+        assert(!m.all.contains(q) && !m.heard.contains(q));
+        assert forall|code: u64, final_size: u64| !m.all.contains(#[trigger] is(crate::sent::RecFrame::ResetStream { id, code, final_size })) by {
+            assert(tx_id(is(crate::sent::RecFrame::ResetStream { id, code, final_size })) == Some(id));
+        }
+        if reset_heard(id, m) {
+            let (code, final_size) = choose|code: u64, final_size: u64| m.heard.contains(#[trigger] is(crate::sent::RecFrame::ResetStream { id, code, final_size }));
+            assert(tx_id(is(crate::sent::RecFrame::ResetStream { id, code, final_size })) == Some(id));
+        }
+        assert(tx_known(id, p, m));
     }
 }
 
@@ -2552,13 +2597,16 @@ proof fn lemma_marks_only(s0: Streams, s1: Streams)
     lemma_tops_refl(s0, s1);
 }
 
-/// Only the record of what was sent grew.
-proof fn lemma_marked(s0: Streams, s1: Streams, s2: Streams, n: int, o: Seq<Frame>)
+/// Only the record of what was sent grew, by a frame that is no STREAM; a RESET_STREAM's part has reset itself.
+proof fn lemma_marked(s0: Streams, s1: Streams, s2: Streams, n: int, o: Seq<Frame>, x: Option<u64>)
     requires
         kept(s0, s1),
         out_tx(s1, n, o),
         s2 == (Streams { marks: s2.marks, ..s1 }),
-        marks_up(s1.marks@, s2.marks@),
+        marks_by(s1.marks@, s2.marks@, x),
+        s2.marks@.heard == s1.marks@.heard,
+        x matches Some(id) ==> created(s1.ids, id) && !s2.marks@.all.contains(Claim::End { id }) == !s1.marks@.all.contains(Claim::End { id }) && forall|k: int|
+            0 <= k < s1.entries@.len() && (#[trigger] s1.entries@[k]).id == id ==> (s1.entries@[k].send matches Some(p) ==> is_reset(p.state())),
     ensures
         kept(s0, s2),
         sends_same(s0, s1) ==> sends_same(s0, s2),
@@ -2567,7 +2615,10 @@ proof fn lemma_marked(s0: Streams, s1: Streams, s2: Streams, n: int, o: Seq<Fram
 {
     lemma_over_up(s1.entries@, s2.entries@, s1.removed@, s1.ends@, s2.ends@, s1.marks@, s2.marks@);
     lemma_told_conn(s1);
-    lemma_told_set(s1, s2);
+    assert forall|k: int| 0 <= k < s2.entries@.len() && x == Some((#[trigger] s2.entries@[k]).id) implies ent_told(s2.entries@[k], s2.marks@) by {
+        lemma_told_ent(s1, k);
+    }
+    lemma_told_set(s1, s2, x);
     assert forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j) by {
         assert(s2.rx_trace(j) == s1.rx_trace(j) && s2.rx_window(j) == s1.rx_window(j));
     }
@@ -2577,12 +2628,12 @@ proof fn lemma_grants_update(s0: Streams, s1: Streams, i: int, ne: Entry)
     requires
         wf_grants(s0.entries@, s0.ids, s0.conn_send, s0.tx_bidi, s0.tx_uni, s0.grants@, s0.ends@),
         wf_told(s0.entries@, s0.ids, s0.conn_recv, s0.marks@),
-        marks_up(s0.marks@, s1.marks@),
+        marks_by(s0.marks@, s1.marks@, Some(ne.id)),
         wf_over(s0.entries@, s0.removed@, s0.ends@, s0.marks@),
         s1.removed == s0.removed,
         !s0.removed@.contains(ne.id),
         conn_told(s1.ids, s1.conn_recv, s1.marks@),
-        ent_claims_kept(s0.entries@[i], ne) || ent_told(ne, s1.marks@),
+        ent_claims_kept(s0.entries@[i], ne) && s1.marks@ == s0.marks@ || ent_told(ne, s1.marks@),
         forall|j: int, k: int| 0 <= j < s0.entries@.len() && 0 <= k < s0.entries@.len() && j != k ==> (#[trigger] s0.entries@[j]).id != (#[trigger] s0.entries@[k]).id,
         0 <= i < s0.entries@.len(),
         created(s0.ids, ne.id),
@@ -2613,12 +2664,13 @@ proof fn lemma_grants_update(s0: Streams, s1: Streams, i: int, ne: Entry)
     assert(ent_told(s0.entries@[i], s0.marks@)) by {
         reveal(wf_told);
     }
-    assert forall|k: int| 0 <= k < s1.entries@.len() implies s0.entries@.contains(#[trigger] s1.entries@[k]) || ent_told(s1.entries@[k], s1.marks@) by {
+    assert forall|k: int| 0 <= k < s1.entries@.len() implies s0.entries@.contains(#[trigger] s1.entries@[k]) && Some(ne.id) != Some(s1.entries@[k].id) || ent_told(s1.entries@[k], s1.marks@) by {
         if k != i {
+            assert(s0.entries@[k].id != s0.entries@[i].id);
             assert(s1.entries@[k] == s0.entries@[k]);
         }
     }
-    lemma_told_set(s0, s1);
+    lemma_told_set(s0, s1, Some(ne.id));
     let (a, t) = (s0.entries@, s1.entries@);
     if let Some(p) = ne.send {
         p.lemma_wf();
@@ -2654,7 +2706,7 @@ proof fn lemma_grants_insert(s0: Streams, s1: Streams, r: int, e: Entry)
         forall|y: u64| #[trigger] s1.ids.local_uni_created_spec(y) ==> s0.ids.local_uni_created_spec(y) || y == e.id && e.send is Some,
         wf_grants(s0.entries@, s0.ids, s0.conn_send, s0.tx_bidi, s0.tx_uni, s0.grants@, s0.ends@),
         wf_told(s0.entries@, s0.ids, s0.conn_recv, s0.marks@),
-        marks_up(s0.marks@, s1.marks@),
+        marks_by(s0.marks@, s1.marks@, None),
         conn_told(s1.ids, s1.conn_recv, s1.marks@),
         ent_told(e, s1.marks@),
         0 <= r <= s0.entries@.len(),
@@ -2677,12 +2729,12 @@ proof fn lemma_grants_insert(s0: Streams, s1: Streams, r: int, e: Entry)
         ends_up(s0, s1),
 {
     reveal(wf_grants);
-    assert forall|k: int| 0 <= k < s1.entries@.len() implies s0.entries@.contains(#[trigger] s1.entries@[k]) || ent_told(s1.entries@[k], s1.marks@) by {
+    assert forall|k: int| 0 <= k < s1.entries@.len() implies s0.entries@.contains(#[trigger] s1.entries@[k]) || None != Some(s1.entries@[k].id) && ent_told(s1.entries@[k], s1.marks@) by {
         if k != r {
             assert(s1.entries@[k] == s0.entries@[if k < r { k } else { k - 1 }]);
         }
     }
-    lemma_told_set(s0, s1);
+    lemma_told_set(s0, s1, None);
     let (a, t) = (s0.entries@, s1.entries@);
     let fs = s0.grants@.fs;
     lemma_ends_insert(s0.ends@, e.id, 0);
@@ -2712,7 +2764,7 @@ proof fn lemma_grants_same(s0: Streams, s1: Streams)
         forall|y: u64| #[trigger] s1.ids.local_uni_created_spec(y) ==> s0.ids.local_uni_created_spec(y),
         wf_grants(s0.entries@, s0.ids, s0.conn_send, s0.tx_bidi, s0.tx_uni, s0.grants@, s0.ends@),
         wf_told(s0.entries@, s0.ids, s0.conn_recv, s0.marks@),
-        marks_up(s0.marks@, s1.marks@),
+        marks_by(s0.marks@, s1.marks@, None),
         conn_told(s1.ids, s1.conn_recv, s1.marks@),
         s1.entries@ == s0.entries@,
         s1.tx_bidi == s0.tx_bidi,
@@ -2728,7 +2780,7 @@ proof fn lemma_grants_same(s0: Streams, s1: Streams)
         wf_told(s1.entries@, s1.ids, s1.conn_recv, s1.marks@),
 {
     reveal(wf_grants);
-    lemma_told_set(s0, s1);
+    lemma_told_set(s0, s1, None);
 }
 
 /// Entry `i` removed.
@@ -2737,7 +2789,7 @@ proof fn lemma_grants_remove(s0: Streams, s1: Streams, i: int)
         forall|y: u64| #[trigger] s1.ids.local_uni_created_spec(y) ==> s0.ids.local_uni_created_spec(y),
         wf_grants(s0.entries@, s0.ids, s0.conn_send, s0.tx_bidi, s0.tx_uni, s0.grants@, s0.ends@),
         wf_told(s0.entries@, s0.ids, s0.conn_recv, s0.marks@),
-        marks_up(s0.marks@, s1.marks@),
+        marks_by(s0.marks@, s1.marks@, None),
         conn_told(s1.ids, s1.conn_recv, s1.marks@),
         0 <= i < s0.entries@.len(),
         forall|y: u64| #[trigger] created(s0.ids, y) ==> created(s1.ids, y),
@@ -2756,7 +2808,7 @@ proof fn lemma_grants_remove(s0: Streams, s1: Streams, i: int)
     assert forall|k: int| 0 <= k < s1.entries@.len() implies s0.entries@.contains(#[trigger] s1.entries@[k]) || ent_told(s1.entries@[k], s1.marks@) by {
         assert(s1.entries@[k] == s0.entries@[if k < i { k } else { k + 1 }]);
     }
-    lemma_told_set(s0, s1);
+    lemma_told_set(s0, s1, None);
     let (a, t) = (s0.entries@, s1.entries@);
     assert forall|k: int| 0 <= k < t.len() implies ((#[trigger] t[k]).send matches Some(p) ==> s1.ends@.contains_key(t[k].id) && s1.ends@[t[k].id] == p.sent_end_spec()) by {
         assert(t[k] == a[if k < i { k } else { k + 1 }]);
@@ -2773,7 +2825,7 @@ proof fn lemma_grants_push(s0: Streams, s1: Streams, f: SpecFrame)
         forall|y: u64| #[trigger] s1.ids.local_uni_created_spec(y) ==> s0.ids.local_uni_created_spec(y),
         wf_grants(s0.entries@, s0.ids, s0.conn_send, s0.tx_bidi, s0.tx_uni, s0.grants@, s0.ends@),
         wf_told(s0.entries@, s0.ids, s0.conn_recv, s0.marks@),
-        marks_up(s0.marks@, s1.marks@),
+        marks_by(s0.marks@, s1.marks@, None),
         conn_told(s1.ids, s1.conn_recv, s1.marks@),
         s1.entries@ == s0.entries@,
         s1.tx_bidi == s0.tx_bidi,
@@ -2796,7 +2848,7 @@ proof fn lemma_grants_push(s0: Streams, s1: Streams, f: SpecFrame)
         wf_told(s1.entries@, s1.ids, s1.conn_recv, s1.marks@),
 {
     reveal(wf_grants);
-    lemma_told_set(s0, s1);
+    lemma_told_set(s0, s1, None);
     if is_grant(f) {
         assert(s1.grants@.fs.drop_last() =~= s0.grants@.fs);
     }
@@ -5502,7 +5554,7 @@ proof fn lemma_max_data_kept(s0: Streams, s1: Streams, s2: Streams, n: int, out:
         s2.conn_recv.window_spec() == s1.conn_recv.window_spec(),
         s2.conn_recv.cap_spec() == s1.conn_recv.cap_spec(),
         s2 == (Streams { conn_recv: s2.conn_recv, marks: s2.marks, ..s1 }),
-        marks_up(s1.marks@, s2.marks@),
+        marks_by(s1.marks@, s2.marks@, None),
         conn_told(s2.ids, s2.conn_recv, s2.marks@),
     ensures
         kept(s0, s2),
@@ -5514,7 +5566,7 @@ proof fn lemma_max_data_kept(s0: Streams, s1: Streams, s2: Streams, n: int, out:
     reveal(wf_flow);
     reveal(wf_send_buf);
     reveal(wf_entries);
-    lemma_told_set(s1, s2);
+    lemma_told_set(s1, s2, None);
     assert(forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j));
 }
 
@@ -5547,7 +5599,7 @@ proof fn lemma_max_streams_kept(
         s1.ids.pending_max_streams_spec(bidi) is Some,
         s2.ids.peer_limit_spec(bidi) == s1.ids.pending_max_streams_spec(bidi)->0,
         s2 == (Streams { ids: s2.ids, marks: s2.marks, ..s1 }),
-        marks_up(s1.marks@, s2.marks@),
+        marks_by(s1.marks@, s2.marks@, None),
         conn_told(s2.ids, s2.conn_recv, s2.marks@),
     ensures
         kept(s0, s2),
@@ -6287,6 +6339,7 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, r: int, e: Entry)
         assert(s0.rtr@.contains_key(id));
     }
     assert forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j) by {}
+    lemma_new_known(s0, e);
     lemma_grants_insert(s0, s1, r, e);
 }
 
@@ -7415,8 +7468,8 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
         }),
         entry_ok(ne, s0.rx_bidi, s0.rx_uni),
         swap_grants(s0, s1, s0.entries@[i], ne),
-        marks_up(s0.marks@, s1.marks@),
-        ent_claims_kept(s0.entries@[i], ne) || ent_told(ne, s1.marks@),
+        marks_by(s0.marks@, s1.marks@, Some(ne.id)),
+        ent_claims_kept(s0.entries@[i], ne) && s1.marks@ == s0.marks@ || ent_told(ne, s1.marks@),
         s1.entries@ == s0.entries@.update(i, ne),
         s1.rtr@ == match ne.recv {
             Some(r) => s0.rtr@.insert(ne.id, r.trace()),
@@ -7560,8 +7613,8 @@ proof fn lemma_recv_op_post(
         },
         s2.entries.wf(),
         s2 == (Streams { entries: s2.entries, rtr: s2.rtr, marks: s2.marks, ..s1 }),
-        marks_up(s1.marks@, s2.marks@),
-        ent_claims_kept(s1.entries@[i], ne) || ent_told(ne, s2.marks@),
+        marks_by(s1.marks@, s2.marks@, None),
+        ent_claims_kept(s1.entries@[i], ne) && s2.marks@ == s1.marks@ || ent_told(ne, s2.marks@),
     ensures
         out_tx(s2, n, o),
         kept(s0, s2),
@@ -7983,9 +8036,10 @@ proof fn lemma_swap_same_rx(s0: Streams, s1: Streams, i: int, ne: Entry)
             && p.td_window() == s0.entries@[i].send->0.td_window()
             && p.fin_written_spec() == s0.entries@[i].send->0.fin_written_spec()
             && p.all_written() == s0.entries@[i].send->0.all_written(),
-        ent_claims_kept(s0.entries@[i], ne) || ent_told(ne, s1.marks@),
+        marks_by(s0.marks@, s1.marks@, Some(ne.id)),
+        ent_claims_kept(s0.entries@[i], ne) && s1.marks@ == s0.marks@ || ent_told(ne, s1.marks@),
         s1.entries@ == s0.entries@.update(i, ne),
-        s1 == (Streams { entries: s1.entries, ..s0 }),
+        s1 == (Streams { entries: s1.entries, marks: s1.marks, ..s0 }),
     ensures
         s1.wf(),
         s1.tx_held() <= s0.tx_held(),
@@ -8207,6 +8261,7 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
         assert(created(s0.ids, y));
     }
     lemma_tops_push(s0, s1, r, e);
+    lemma_new_known(s0, e);
     lemma_grants_insert(s0, s1, r, e);
 }
 

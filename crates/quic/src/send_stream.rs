@@ -905,6 +905,13 @@ pub open spec fn tx_data_kept(a: SendStream, b: SendStream) -> bool {
     &&& forall|o: nat| #[trigger] b.ackd(o) ==> a.ackd(o)
     &&& b.fin_acked_spec() ==> a.fin_acked_spec()
     &&& b.end_out() ==> a.end_out()
+    // and it forgot nothing, unless it was reset
+    &&& !is_reset(b.state()) ==> {
+        &&& !is_reset(a.state())
+        &&& forall|o: nat| #[trigger] a.ackd(o) ==> b.ackd(o)
+        &&& a.fin_acked_spec() ==> b.fin_acked_spec()
+        &&& a.state() is DataSent || a.state() is DataRecvd ==> b.state() is DataSent || b.state() is DataRecvd
+    }
 }
 
 /// Nothing was sent of a part.
@@ -921,6 +928,8 @@ pub open spec fn tx_polled(a: SendStream, b: SendStream, fin: bool) -> bool {
     &&& forall|o: nat| #[trigger] b.ackd(o) == a.ackd(o)
     &&& b.fin_acked_spec() == a.fin_acked_spec()
     &&& b.end_out() ==> a.end_out() || fin
+    &&& is_reset(b.state()) == is_reset(a.state())
+    &&& a.state() is DataSent || a.state() is DataRecvd || fin && !is_reset(b.state()) ==> b.state() is DataSent || b.state() is DataRecvd
 }
 
 /// No STREAM frames are sent from these states (§3.3).
@@ -2116,6 +2125,8 @@ impl SendStream {
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r matches Some(c) && c@.fin),
+            is_reset(final(self).state()) == is_reset(old(self).state()),
+            old(self).state() is DataSent || (r matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
             tx_reset_kept(*old(self), *final(self)),
             old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
@@ -2159,6 +2170,8 @@ impl SendStream {
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r.0 matches Some(c) && c@.fin),
+            is_reset(final(self).state()) == is_reset(old(self).state()),
+            old(self).state() is DataSent || (r.0 matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
@@ -2241,6 +2254,8 @@ impl SendStream {
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r.0 matches Some(c) && c@.fin),
+            is_reset(final(self).state()) == is_reset(old(self).state()),
+            old(self).state() is DataSent || (r.0 matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
@@ -2394,6 +2409,8 @@ impl SendStream {
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r.0 matches Some(c) && c@.fin),
+            is_reset(final(self).state()) == is_reset(old(self).state()),
+            old(self).state() is DataSent || (r.0 matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
@@ -3315,6 +3332,8 @@ impl SendStream {
         ensures
             forall|o: nat| #[trigger] final(self).ackd(o) == (old(self).ackd(o) || !is_reset(old(self).state()) && off <= o < off + len),
             final(self).fin_acked_spec() ==> old(self).fin_acked_spec() || fin,
+            final(self).fin_acked_spec() == (old(self).fin_acked_spec() || fin && old(self).state() is DataSent),
+            old(self).state() is DataRecvd ==> final(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out(),
             tx_reset_kept(*old(self), *final(self)),
             old(self).flushed() ==> final(self).flushed(),
@@ -3362,6 +3381,8 @@ impl SendStream {
         ensures
             forall|o: nat| #[trigger] final(self).ackd(o) == (old(self).ackd(o) || !is_reset(old(self).state()) && off <= o < off + len),
             final(self).fin_acked_spec() ==> old(self).fin_acked_spec() || fin,
+            final(self).fin_acked_spec() == (old(self).fin_acked_spec() || fin && old(self).state() is DataSent),
+            old(self).state() is DataRecvd ==> final(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
@@ -3770,6 +3791,8 @@ impl SendStream {
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r matches Some(c) && c@.fin),
+            is_reset(final(self).state()) == is_reset(old(self).state()),
+            old(self).state() is DataSent || (r matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
             tx_reset_kept(*old(self), *final(self)),
             old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
@@ -3815,6 +3838,8 @@ impl SendStream {
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r matches Some(c) && c@.fin),
+            is_reset(final(self).state()) == is_reset(old(self).state()),
+            old(self).state() is DataSent || (r matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
@@ -3876,6 +3901,8 @@ impl SendStream {
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r matches Some(c) && c@.fin),
+            is_reset(final(self).state()) == is_reset(old(self).state()),
+            old(self).state() is DataSent || (r matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
@@ -4018,6 +4045,8 @@ impl SendStream {
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r matches Some(c) && c@.fin),
+            is_reset(final(self).state()) == is_reset(old(self).state()),
+            old(self).state() is DataSent || (r matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
@@ -4637,6 +4666,8 @@ impl SendStream {
         ensures
             forall|o: nat| #[trigger] final(self).ackd(o) == (old(self).ackd(o) || !is_reset(old(self).state()) && off <= o < off + len),
             final(self).fin_acked_spec() ==> old(self).fin_acked_spec() || fin,
+            final(self).fin_acked_spec() == (old(self).fin_acked_spec() || fin && old(self).state() is DataSent),
+            old(self).state() is DataRecvd ==> final(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out(),
             tx_reset_kept(*old(self), *final(self)),
             old(self).flushed() ==> final(self).flushed(),
@@ -4682,6 +4713,8 @@ impl SendStream {
         ensures
             forall|o: nat| #[trigger] final(self).ackd(o) == (old(self).ackd(o) || !is_reset(old(self).state()) && off <= o < off + len),
             final(self).fin_acked_spec() ==> old(self).fin_acked_spec() || fin,
+            final(self).fin_acked_spec() == (old(self).fin_acked_spec() || fin && old(self).state() is DataSent),
+            old(self).state() is DataRecvd ==> final(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,

@@ -473,6 +473,7 @@ impl Connection {
             old(bud).n() >= c_tx_new_cid() + c_tx_retire_cid(),
             old(self).wf(),
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, *old(left) as nat, room),
+            plain_frames(frames_view(old(fs)@)),
         ensures
             sized() ==> final(bud).asked() <= old(bud).asked() + 1568 + 612 * (final(fs)@.len() - old(fs)@.len()),
             old(self).hs_done is Pending && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && *old(left) >= 1 ==> final(self).hs_done is Sent,
@@ -549,6 +550,9 @@ impl Connection {
         self.retire_cid_frames(left, fs, Ghost(base), Ghost(room), Tracked(bud));
         proof {
             assert(dues_out(s0.dues(), v0, self.dues(), frames_view(fs@))) by {
+                assert(no_tx_from(v2, v0.len() as int)) by {
+                    assert(plain_frames(v2));
+                }
                 lemma_dues_more(s0.dues(), v0, s2.dues(), v2);
                 lemma_dues_trans(s0.dues(), v0, s2.dues(), v2, self.dues(), frames_view(fs@));
             }
@@ -1327,6 +1331,10 @@ impl Connection {
                     assert(frames_view(fs@).skip(out0.len() as int) =~= Seq::<SpecFrame>::empty());
                 }
             },
+        }
+        proof {
+            assert(frames_view(fs@.skip(out0.len() as int)) =~= frames_view(fs@).skip(out0.len() as int));
+            assert(super::streams_said(old(self).streams, self.streams, frames_view(fs@).skip(out0.len() as int)));
         }
         // D10 (b): the polled pieces join `pend`, each stream's flight gained exactly them.
         let ghost np = if old(self).streams is Some {

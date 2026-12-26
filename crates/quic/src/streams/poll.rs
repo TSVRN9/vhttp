@@ -249,7 +249,7 @@ impl Streams {
                     self.marks = Ghost(self.marks@.sent(out@.last()@));
                     proof {
                         lemma_says(sm.marks@, out@.last()@, RecFrame::ResetStream { id, code, final_size: fs });
-                        lemma_marked(s0, sm, *self, pre.len() as int, out@);
+                        lemma_marked(s0, sm, *self, pre.len() as int, out@, Some(id));
                         lemma_credit_tx_push(s0, sm, *self, pre.len() as int, oo, out@.last());
                     }
                     self.commit_reset_at(k, Ghost(i), Ghost(s0), Ghost(pre.len() as int), Ghost(out@));
@@ -400,7 +400,7 @@ impl Streams {
                     self.marks = Ghost(self.marks@.sent(out@.last()@));
                     proof {
                         lemma_says(sm.marks@, out@.last()@, RecFrame::StopSending { id, code });
-                        lemma_marked(s0, sm, *self, pre.len() as int, out@);
+                        lemma_marked(s0, sm, *self, pre.len() as int, out@, None);
                         lemma_credit_tx_push(s0, sm, *self, pre.len() as int, oo, out@.last());
                     }
                     self.recv_op_at(k, Ghost(i), 0, Ghost(s0), Ghost(pre.len() as int), Ghost(out@));
@@ -2394,7 +2394,7 @@ impl Streams {
                 proof {
                     Budget::ask(bud, frame_push());
                     lemma_says(sm.marks@, out@.last()@, RecFrame::ResetStream { id, code, final_size: fs });
-                    lemma_marked(s0, sm, *self, pre.len() as int, out@);
+                    lemma_marked(s0, sm, *self, pre.len() as int, out@, Some(id));
                     lemma_credit_tx_push(s0, sm, *self, pre.len() as int, oo, out@.last());
                 }
                 self.commit_reset_at_b(k, Ghost(i), Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
@@ -2485,7 +2485,7 @@ impl Streams {
                 proof {
                     Budget::ask(bud, frame_push());
                     lemma_says(sm.marks@, out@.last()@, RecFrame::StopSending { id, code });
-                    lemma_marked(s0, sm, *self, pre.len() as int, out@);
+                    lemma_marked(s0, sm, *self, pre.len() as int, out@, None);
                     lemma_credit_tx_push(s0, sm, *self, pre.len() as int, oo, out@.last());
                 }
                 self.recv_op_at_b(k, Ghost(i), 0, Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));

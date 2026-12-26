@@ -2,7 +2,8 @@
 //! so before it, or is in a frame built since; and a RETIRE_CONNECTION_ID owed is owed still or in a frame.
 use vstd::prelude::*;
 
-use crate::api_spec::conn_marks::{marks_got, marks_out};
+use crate::api_spec::conn_marks::{marks_got, marks_out, st_all};
+use crate::streams::tx_id;
 use crate::api_spec::ld_held::{bears, Claim};
 use crate::api_spec::ld_set::packs;
 use crate::cid::{LocalCids, PeerCids};
@@ -63,11 +64,19 @@ pub open spec fn dues_out(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFr
     &&& forall|q: Claim| #[trigger] framed(f0, q) ==> framed(f1, q)
     &&& forall|q: Claim| #[trigger] w1.got(q) ==> w0.got(q)
     &&& got_still(w0, w1)
+    // what a frame says of a stream's sending part, the streams said
+    &&& forall|q: Claim| tx_id(q) is Some && #[trigger] framed(f1, q) ==> framed(f0, q) || st_all(w1.st, q)
+}
+
+/// From frame `n` on none is of a stream's sending part.
+pub open spec fn no_tx_from(fs: Seq<SpecFrame>, n: int) -> bool {
+    forall|i: int| n <= i < fs.len() ==> !((#[trigger] fs[i]) is Stream) && !(fs[i] is ResetStream)
 }
 
 /// What the streams count as acknowledged they still do.
 pub open spec fn got_still(w0: Dues, w1: Dues) -> bool {
-    w1.st is Some ==> w0.st is Some && got_on(w0.st, w1.st)
+    &&& w1.st is Some == w0.st is Some
+    &&& w1.st is Some ==> got_on(w0.st, w1.st)
 }
 
 /// `dues_out` of a poll that returns `r`.
@@ -98,14 +107,48 @@ proof fn lemma_framed_more(f0: Seq<SpecFrame>, f1: Seq<SpecFrame>)
     }
 }
 
+/// Packets none of whose frames is of a stream's sending part.
+pub(super) proof fn lemma_packets_no_tx(ps: Seq<SpecOutPacket>)
+    requires
+        forall|m: int, j: int| 0 <= m < ps.len() && 0 <= j < ps[m].frames.len() ==> !((#[trigger] ps[m].frames[j]) is Stream) && !(ps[m].frames[j] is ResetStream),
+    ensures
+        no_tx_from(sent_frames(ps), 0),
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        let (a, v, fs) = (ps.drop_last(), ps.last(), sent_frames(ps));
+        assert forall|m: int, j: int| 0 <= m < a.len() && 0 <= j < a[m].frames.len() implies !((#[trigger] a[m].frames[j]) is Stream) && !(a[m].frames[j] is ResetStream) by {
+            assert(a[m].frames[j] == ps[m].frames[j]);
+        }
+        lemma_packets_no_tx(a);
+        assert(fs == sent_frames(a) + v.frames);
+        assert forall|i: int| 0 <= i < fs.len() implies !((#[trigger] fs[i]) is Stream) && !(fs[i] is ResetStream) by {
+            let n = sent_frames(a).len();
+            if i < n {
+                assert(fs[i] == sent_frames(a)[i]);
+            } else {
+                assert(fs[i] == ps[ps.len() - 1].frames[i - n]);
+            }
+        }
+    }
+}
+
 /// None owed left, and the frames only grew.
 pub(super) proof fn lemma_dues_more(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>)
     requires
         dues_kept(w0, w1),
         extends(f0, f1),
+        no_tx_from(f1, f0.len() as int),
     ensures
         dues_out(w0, f0, w1, f1),
 {
+    assert forall|q: Claim| tx_id(q) is Some && #[trigger] framed(f1, q) implies framed(f0, q) || st_all(w1.st, q) by {
+        let i = choose|i: int| 0 <= i < f1.len() && says(#[trigger] f1[i], q);
+        let g = desc_spec(f1[i])->0;
+        assert(seq![g].len() == 1 && seq![g][0] == g);
+        assert(f1[i] is Stream || f1[i] is ResetStream);
+        assert(says(f0[i], q));
+    }
     lemma_dues_grew(w0, f0, w1, f1);
 }
 
@@ -117,6 +160,7 @@ proof fn lemma_dues_grew(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFra
         forall|q: Claim| #[trigger] w1.got(q) ==> w0.got(q),
         got_still(w0, w1),
         extends(f0, f1),
+        forall|q: Claim| tx_id(q) is Some && #[trigger] framed(f1, q) ==> framed(f0, q) || st_all(w1.st, q),
     ensures
         dues_out(w0, f0, w1, f1),
 {
@@ -136,8 +180,8 @@ proof fn lemma_dues_grew(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFra
 pub open spec fn streams_said(o: Option<Streams>, c: Option<Streams>, fs: Seq<SpecFrame>) -> bool {
     match (o, c) {
         (Some(s0), Some(s1)) => crate::streams::told_sent(s0, s1, fs),
-        (None, Some(_)) => false,
-        _ => true,
+        (None, None) => fs.len() == 0,
+        _ => false,
     }
 }
 
@@ -155,6 +199,15 @@ pub(super) proof fn lemma_dues_said(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: 
         if framed(n, q) {
             let i = choose|i: int| 0 <= i < n.len() && says(#[trigger] n[i], q);
             assert(says(f1[f0.len() + i], q));
+        }
+    }
+    assert forall|q: Claim| tx_id(q) is Some && #[trigger] framed(f1, q) implies framed(f0, q) || st_all(w1.st, q) by {
+        let i = choose|i: int| 0 <= i < f1.len() && says(#[trigger] f1[i], q);
+        if i < f0.len() {
+            assert(says(f0[i], q));
+        } else {
+            assert(says(n[i - f0.len()], q));
+            assert(framed(n, q));
         }
     }
     lemma_dues_grew(w0, f0, w1, f1);
@@ -209,6 +262,7 @@ pub(super) proof fn lemma_dues_push(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, g: S
         w1.st == w0.st && w1.l == w0.l,
         w1.p.acked() == w0.p.acked() && w1.p.largest_rpt_spec() == w0.p.largest_rpt_spec(),
         w1.rets() == w0.rets() || w0.rets().len() > 0 && w1.rets() == w0.rets().drop_first() && g == SpecFrame::RetireConnectionId(w0.rets()[0]),
+        !(g is Stream) && !(g is ResetStream),
     ensures
         dues_out(w0, f0, w1, f0.push(g)),
 {
@@ -243,6 +297,13 @@ pub(super) proof fn lemma_dues_push(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, g: S
                 assert(says(f1[f0.len() as int], q));
             }
         }
+    }
+    assert forall|q: Claim| tx_id(q) is Some && #[trigger] framed(f1, q) implies framed(f0, q) || st_all(w1.st, q) by {
+        let i = choose|i: int| 0 <= i < f1.len() && says(#[trigger] f1[i], q);
+        let d = desc_spec(f1[i])->0;
+        assert(seq![d].len() == 1 && seq![d][0] == d);
+        assert(f1[i] is Stream || f1[i] is ResetStream);
+        assert(says(f0[i], q));
     }
 }
 
@@ -302,6 +363,16 @@ pub(super) proof fn lemma_dues_packet(w0: Dues, w1: Dues, s: Seq<SpecOutPacket>,
             assert(says(b[a.len() + i], q));
         }
     }
+    assert forall|q: Claim| tx_id(q) is Some && #[trigger] framed(b, q) implies framed(a, q) || st_all(w1.st, q) by {
+        let i = choose|i: int| 0 <= i < b.len() && says(#[trigger] b[i], q);
+        if i < a.len() {
+            assert(says(a[i], q));
+        } else {
+            assert(says(v.frames[i - a.len()], q));
+            assert(framed(v.frames, q));
+            assert(!framed(Seq::empty(), q));
+        }
+    }
 }
 
 /// A frame that carries `q` is recorded.
@@ -343,6 +414,58 @@ pub proof fn lemma_framed_packs(ps: Seq<SpecOutPacket>, q: Claim)
     }
 }
 
+/// ... and what a packet's record says one of its frames did.
+proof fn lemma_descs_says(fs: Seq<SpecFrame>, z: int) -> (i: int)
+    requires
+        0 <= z < descs(fs).len(),
+    ensures
+        0 <= i < fs.len(),
+        desc_spec(fs[i]) == Some(descs(fs)[z]),
+    decreases fs.len(),
+{
+    let d = descs(fs.drop_last());
+    if z < d.len() {
+        let i = lemma_descs_says(fs.drop_last(), z);
+        assert(fs.drop_last()[i] == fs[i]);
+        assert(descs(fs)[z] == d[z]);
+        i
+    } else {
+        fs.len() - 1
+    }
+}
+
+pub proof fn lemma_packs_framed(ps: Seq<SpecOutPacket>, q: Claim)
+    requires
+        packs(ps, q),
+        tx_id(q) is Some,
+    ensures
+        framed(sent_frames(ps), q),
+    decreases ps.len(),
+{
+    let j = choose|j: int| 0 <= j < ps.len() && bears(descs((#[trigger] ps[j]).frames), q);
+    let (a, v) = (ps.drop_last(), ps.last());
+    let n = sent_frames(a).len();
+    let fs = sent_frames(ps);
+    if j < a.len() {
+        assert(a[j] == ps[j]);
+        lemma_packs_framed(a, q);
+        let i = choose|i: int| 0 <= i < n && says(#[trigger] sent_frames(a)[i], q);
+        assert(fs[i] == sent_frames(a)[i]);
+    } else {
+        let ds = descs(v.frames);
+        let z = match q {
+            Claim::Is(f) => choose|z: int| 0 <= z < ds.len() && ds[z] == f,
+            Claim::Byte { id, at } => choose|z: int| 0 <= z < ds.len() && ((#[trigger] ds[z]) matches crate::sent::RecFrame::Stream { id: d, off, len, .. } && d == id && off <= at < off + len),
+            Claim::End { id } => choose|z: int| 0 <= z < ds.len() && ((#[trigger] ds[z]) matches crate::sent::RecFrame::Stream { id: d, fin, .. } && d == id && fin),
+            Claim::Crypto { .. } => 0,
+        };
+        let i = lemma_descs_says(v.frames, z);
+        assert(seq![ds[z]][0] == ds[z]);
+        assert(says(v.frames[i], q));
+        assert(fs[n + i] == v.frames[i]);
+    }
+}
+
 /// What the packets a poll sent do to them.
 pub proof fn lemma_dues_marks(m: Dues, n: Dues, ps: Seq<SpecOutPacket>, o1: spec_fn(Claim) -> bool, g1: spec_fn(Claim) -> bool, o2: spec_fn(Claim) -> bool,
     g2: spec_fn(Claim) -> bool)
@@ -354,8 +477,14 @@ pub proof fn lemma_dues_marks(m: Dues, n: Dues, ps: Seq<SpecOutPacket>, o1: spec
         forall|q: Claim| #[trigger] o2(q) ==> o1(q) || crate::api_spec::ld_set::app(q) && packs(ps, q),
         forall|q: Claim| #[trigger] g2(q) ==> g1(q),
         got_still(m, n),
+        forall|q: Claim| tx_id(q) is Some && #[trigger] packs(ps, q) ==> st_all(n.st, q),
 {
     reveal(dues_out);
+    assert forall|q: Claim| tx_id(q) is Some && #[trigger] packs(ps, q) implies st_all(n.st, q) by {
+        lemma_packs_framed(ps, q);
+        assert(framed(sent_frames(ps), q));
+        assert(!framed(Seq::empty(), q));
+    }
     assert forall|q: Claim| #[trigger] o2(q) implies o1(q) || crate::api_spec::ld_set::app(q) && packs(ps, q) by {
         assert(n.out(q));
         if !m.out(q) {

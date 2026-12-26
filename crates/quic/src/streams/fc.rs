@@ -390,7 +390,7 @@ pub(super) proof fn lemma_credit_tx_push(s0: Streams, s1: Streams, s2: Streams, 
         forall|j: u64| rx_size_same(s1.rx_spec(j), #[trigger] s2.rx_spec(j)),
         local_uni_kept(s1, s2),
         grants_kept(s1, s2),
-        s2.marks_spec() == s1.marks_spec().sent(f@) || s2.marks_spec() == s1.marks_spec(),
+        s2.marks_spec() == s1.marks_spec().sent(f@) || s2.marks_spec() == s1.marks_spec() && crate::rec_frames::desc_spec(f@) is None,
     ensures
         credit_tx(s0, s2, n, o.push(f)),
 {
