@@ -130,7 +130,7 @@ proof fn lemma_home_since(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
 }
 
 /// Only a Handshake packet validated an address, and it came from `x`.
-proof fn lemma_home_valid(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
+pub proof fn lemma_home_valid(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
     requires
         homebody(h, a, x),
     ensures

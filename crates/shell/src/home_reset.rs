@@ -371,20 +371,6 @@ proof fn lemma_owes_unkept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id
         !all_through(h, a, id),
         !carried_by(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id),
 {
-    hide(all_through);
-    hide(carried_by);
-    hide(frames_out);
-    hide(frames_in);
-    hide(h3::request::rfc_request_stream);
-    hide(answered);
-    hide(over_their_limit);
-    hide(turned_away);
-    hide(h3_read);
-    hide(read_bytes);
-    hide(reset_by);
-    hide(stopped_by);
-    hide(was_replied);
-    hide(ended_at);
 }
 
 } // verus!

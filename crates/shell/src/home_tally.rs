@@ -181,7 +181,7 @@ proof fn lemma_opened_push(b: Seq<Act>, e: Act)
 }
 
 /// The acts opened a Handshake packet just when the log took one.
-proof fn lemma_hs_told(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, m: Life, log: Seq<TlsCall>, a: Seq<Act>)
+pub proof fn lemma_hs_told(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, m: Life, log: Seq<TlsCall>, a: Seq<Act>)
     requires
         told_by(h, chains, m, log),
         strip(a) == strip(m.acts),

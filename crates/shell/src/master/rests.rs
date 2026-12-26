@@ -12,9 +12,10 @@ verus! {
 /// The duties proved: what was received is used, by TLS, by HTTP/3 and by the congestion controller; and a 1-RTT probe goes out when its
 /// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE, RETIRE_CONNECTION_ID, STOP_SENDING, and
 /// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection and for each stream; and each byte of a
-/// stream once it was sent, and its end once all of them were; and a RESET_STREAM once it was sent.
+/// stream once it was sent, and its end once all of them were; and a RESET_STREAM once it was sent. HTTP/3's
+/// control stream is written once the handshake is complete, and the path the client is on, or left, is challenged.
 pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
-    d is Tls || d is Read || d is Fin || d is Settle || (d matches Duty::Probe(k, _) && k is OneRtt) || d is Done || d is Retire || d is Stop || params_ok(cfg)
+    d is Control || d is Challenge || d is Tls || d is Read || d is Fin || d is Settle || (d matches Duty::Probe(k, _) && k is OneRtt) || d is Done || d is Retire || d is Stop || params_ok(cfg)
         && (d is Data || d is StreamData) || (d matches Duty::Stream(id, o) && !is_new(h, l, a, id, o)) || (d matches Duty::Reset(id) && reset_by(frames_out(h, a), id))
 }
 

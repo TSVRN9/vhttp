@@ -302,7 +302,7 @@ proof fn lemma_probe_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: 
 
 /// The log of an open slot whose handshake is complete took a Handshake packet.
 #[verifier::spinoff_prover]
-proof fn lemma_log_got(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_log_got(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         seen_at(h, cfg, s, w, fs),
         world_ok(s, w),

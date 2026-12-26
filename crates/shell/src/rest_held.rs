@@ -41,6 +41,7 @@ use crate::home_held::*;
 use crate::home_streams::*;
 use crate::home_sent::*;
 use crate::resting::*;
+use crate::home_begun::{begun_as, lemma_begun, settled_in};
 
 verus! {
 
@@ -48,7 +49,8 @@ verus! {
 /// server whose configuration lets a client speak HTTP/3 no credit, for the connection or a stream.
 #[verifier::opaque]
 pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) ==> {
+    &&& hs_complete(h, cfg, l, a) ==> settled_in(h, cfg, l, a)
+    &&& hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) ==> {
         &&& !owes_done(h, cfg, l, a)
         &&& forall|seq: u64| !#[trigger] owes_retire(h, a, seq)
         &&& streams_quiet(h, cfg, a)
@@ -91,6 +93,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
         tps_as(led_of(run, units, k).0, ls),
         outs_as(led_of(run, units, k).0, ls),
+        begun_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         fed(cfg, run[k].slots[c].q),
@@ -108,6 +111,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_read_state(h, cfg, run, units, k, c, until);
     lemma_queue_empty(h, cfg, run, units, k, c, until);
     lemma_done_at(q, run[k], c, until);
+    lemma_begun(g, cfg, ls, r2, u2, k, c, x);
     reveal(none_owed);
     if hs_complete(g, cfg, l, a) && may_go(g, cfg, l, a) && !spent(g, cfg, l, a) {
         lemma_home_owed(g, cfg, ls, r2, u2, k, c, x);

@@ -311,7 +311,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             Duty::Read(id, n) => assert(!owes(h, cfg, l, a, until, Duty::Read(id, n))),
             Duty::Probe(k, n) => lemma_probe_debt(h, cfg, l, a, until, n),
             Duty::Fin(id) => assert(!owes(h, cfg, l, a, until, Duty::Fin(id))),
-            Duty::Done | Duty::Retire(_) | Duty::Stop(_) | Duty::Data(_) | Duty::StreamData(..) | Duty::Stream(..) | Duty::Reset(_) => lemma_owed_debt(h, cfg, l, a, until, d),
+            Duty::Done | Duty::Retire(_) | Duty::Stop(_) | Duty::Data(_) | Duty::StreamData(..) | Duty::Stream(..) | Duty::Reset(_) | Duty::Control | Duty::Challenge(_) => lemma_owed_debt(h, cfg, l, a, until, d),
             _ => {},
         }
     }
@@ -329,12 +329,15 @@ proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         crate::rest_held::none_owed(h, cfg, l, a),
-        d is Done || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData) || (d matches Duty::Stream(id, o) && !is_new(h, l, a, id, o)) || (d matches Duty::Reset(id) && reset_by(frames_out(h, a), id)),
+        d is Control || d is Challenge || d is Done || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData) || (d matches Duty::Stream(id, o) && !is_new(h, l, a, id, o)) || (d matches Duty::Reset(id) && reset_by(frames_out(h, a), id)),
     ensures
         !owes(h, cfg, l, a, until, d),
 {
     reveal(crate::rest_held::none_owed);
     reveal(crate::home_streams::streams_quiet);
+    if d is Control || d is Challenge {
+        crate::home_begun::lemma_begun_paid(h, cfg, l, a, until, d);
+    }
     if let Duty::Reset(id) = d {
         if may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && hs_complete(h, cfg, l, a) {
             crate::home_reset::lemma_cut_paid(h, cfg, l, a, id);
@@ -365,6 +368,7 @@ proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
         tps_as(led_of(run, units, k).0, ls),
         crate::home_sent::outs_as(led_of(run, units, k).0, ls),
+        crate::home_begun::begun_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         crate::home_streams::fed(cfg, run[k].slots[c].q),
@@ -393,6 +397,7 @@ proof fn lemma_rested_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         tps_as(led_of(run, units, k).0, ts),
         tps_as(led_of(run, units, k).0, ls),
         crate::home_sent::outs_as(led_of(run, units, k).0, ls),
+        crate::home_begun::begun_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
@@ -414,6 +419,7 @@ pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         tps_as(led_of(run, units, units.len() as int).0, ts),
         tps_as(led_of(run, units, units.len() as int).0, ls),
         crate::home_sent::outs_as(led_of(run, units, units.len() as int).0, ls),
+        crate::home_begun::begun_as(led_of(run, units, units.len() as int).0, ls),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
     ensures
@@ -435,6 +441,7 @@ pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
                 lemma_stayed_at(h, cfg, run, units, ts, k, n, j, x);
                 lemma_stayed_at(h, cfg, run, units, ls, k, n, j, x);
                 crate::home_sent::lemma_outs_at(h, cfg, run, units, ls, k, n);
+                crate::home_begun::lemma_begun_at(h, cfg, run, units, ls, k, n);
                 lemma_rested_told(h, cfg, run, units, ts, ls, k, c, x, until);
                 crate::home_tally::lemma_hist_in(h, cfg, run, units, k);
                 assert(h.take(at) =~= run[k].hist);
