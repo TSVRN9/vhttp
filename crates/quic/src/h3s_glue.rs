@@ -170,6 +170,8 @@ pub struct H3ServerG<C: ConnApi, H: H3Api> {
     pub emitted: Ghost<spec_fn(u64) -> Seq<u8>>,
     pub written: Ghost<spec_fn(u64) -> Seq<u8>>,
     pub dropped: Ghost<Set<u64>>,
+    /// The requests cancelled because the application's response was refused.
+    pub refused: Ghost<Set<u64>>,
     /// C34 (ruling COORD-R6): the request heads h3 handed out, until the application answers them.
     pub held: Held,
 }
@@ -181,7 +183,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3: self.h3.view(),
             started: self.started,
             pending: self.pend.view(),
-            reset_ids: Set::empty(),
+            refused: self.refused@,
             heard: self.heard@,
             emitted: self.emitted@,
             written: self.written@,
@@ -214,7 +216,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         // RFC 9000 §3.3, §13.3: a stream's RESET_STREAM is the last it sends, and always the same.
         &&& resets_ok(self.conn.view())
         // RFC 9114 §4.1, §4.1.1: each stream we reset, we had a reason to.
-        &&& h3s_why(self.conn.view(), self.h3.view().v_goaways())
+        &&& h3s_why(self.conn.view(), crate::h3s_why::grounds(self.h3.view(), self.refused@))
         &&& self.h3.wf()
         &&& self.pend.wf()
         &&& h3s_es_inv(self.conn.view(), self.h3.view(), self.es@)
@@ -1145,7 +1147,7 @@ proof fn lemma_around_conn(
         h3s_rx_step(c0, c),
         conn_tx_kept(c0, c),
         resets_ok(c),
-        forall|gs: Seq<u64>| #[trigger] h3s_why(c, gs),
+        forall|gs: crate::h3s_why::Grounds| #[trigger] h3s_why(c, gs),
 {
     lemma_accept_mid_fresh(d, path, now, rand, tp, keys, c0, c);
     lemma_resets_init(c0);
@@ -1219,6 +1221,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             emitted: Ghost(|j: u64| Seq::<u8>::empty()),
             written: Ghost(|j: u64| Seq::<u8>::empty()),
             dropped: Ghost(Set::empty()),
+            refused: Ghost(Set::empty()),
             held: None,
         };
         proof {

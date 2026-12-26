@@ -53,6 +53,11 @@ pub open spec fn req_err_code(e: ReqError) -> u64 {
     }
 }
 
+/// A stream error is neither a rejection nor a cancellation: those two codes stand for what the server decided, not for what the bytes are.
+pub open spec fn own_code(e: ReqError) -> bool {
+    e matches ReqError::Stream(c) ==> c != H3_REQUEST_REJECTED && c != H3_REQUEST_CANCELLED
+}
+
 pub proof fn lemma_lines_code(b: Seq<u8>, left: u64)
     ensures
         rfc_field_lines_bounded(b, left) matches Err(BoundedError::Qpack(c)) ==> c == QPACK_DECOMPRESSION_FAILED,
@@ -70,7 +75,7 @@ pub proof fn lemma_lines_code(b: Seq<u8>, left: u64)
 
 proof fn lemma_headers_code(ph: request::Phase, p: Seq<u8>)
     ensures
-        rfc_headers(ph, p) matches Err(e) ==> h3_code(req_err_code(e)),
+        rfc_headers(ph, p) matches Err(e) ==> h3_code(req_err_code(e)) && own_code(e),
 {
     if let Some(c) = rfc_section_start(p) {
         lemma_lines_code(p.skip(c as int), MAX_FIELD_SECTION_SIZE);
@@ -80,7 +85,7 @@ proof fn lemma_headers_code(ph: request::Phase, p: Seq<u8>)
 /// Every error the request-stream spec yields is an h3 code.
 pub proof fn lemma_req_code(b: Seq<u8>, ph: request::Phase, acc: Seq<SpecReqEvent>, fin: bool)
     ensures
-        rfc_req(b, ph, acc, fin).1 matches Some(e) ==> h3_code(req_err_code(e)),
+        rfc_req(b, ph, acc, fin).1 matches Some(e) ==> h3_code(req_err_code(e)) && own_code(e),
     decreases b.len(),
 {
     lemma_frame_header_bounds(b);

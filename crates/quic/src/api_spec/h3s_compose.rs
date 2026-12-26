@@ -54,11 +54,11 @@ pub open spec fn h3s_conn_only(old: SpecH3Server, new: SpecH3Server) -> bool {
     new == (SpecH3Server { conn: new.conn, ..old })
 }
 
-/// `pump`: H3Server's ensures, the closes h3's errors make, and the reset-id set (9b4 D12) is not its to change.
+/// `pump`: H3Server's ensures, the closes h3's errors make, and no response is refused in it.
 #[verifier::opaque]
 pub open spec fn h3s_step_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
     &&& h3s_ensures_pump(old, new, a0, a1)
-    &&& new.reset_ids == old.reset_ids
+    &&& new.refused == old.refused
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
     // What h3 emitted, exactly.
@@ -139,7 +139,7 @@ pub open spec fn h3s_step_transmit(old: SpecH3Server, new: SpecH3Server, now: u6
     &&& h3s_conn_only(old, new)
 }
 
-/// `send_response`: H3Server's ensures; the reset-id set is not its to change.
+/// `send_response`: H3Server's ensures, and more.
 #[verifier::opaque]
 pub open spec fn h3s_step_send_response(
     old: SpecH3Server,
@@ -152,7 +152,12 @@ pub open spec fn h3s_step_send_response(
     r: Result<(), SendError>,
 ) -> bool {
     &&& h3s_ensures_send_response(old, new, id, resp, fin, a0, a1, r)
-    &&& new.reset_ids == old.reset_ids
+    // A request is cancelled for a refused response only here.
+    &&& new.refused == if r == Err::<(), SendError>(SendError::Rejected) && !old.h3.v_closed() && old.h3.v_req_answerable(id) {
+        old.refused.insert(id)
+    } else {
+        old.refused
+    }
     // Nothing reaches h3 from the peer.
     &&& new.heard == old.heard
     // An accepted response answers the request the stream's bytes carry, and is the first thing written on it.
@@ -277,7 +282,7 @@ pub open spec fn h3s_step_send_body(
     &&& conn_rx_run(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
     // E6: what waits to be read is no further from it (api_spec/conn_rx.rs).
     &&& conn_turned(old.v_conn_spec(), new.v_conn_spec())
-    &&& new.reset_ids == old.reset_ids
+    &&& new.refused == old.refused
     // No send completes the handshake (RFC 9001 §4.1.2).
     &&& new.conn.v_live(crate::payload::PacketKind::OneRtt) == old.conn.v_live(crate::payload::PacketKind::OneRtt)
     // Nothing reaches h3 from the peer.
@@ -315,7 +320,7 @@ pub open spec fn h3s_goaway_bytes(id: u64) -> Seq<u8> {
 #[verifier::opaque]
 pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
     &&& h3s_ensures_shutdown(old, new, a0, a1)
-    &&& new.reset_ids == old.reset_ids
+    &&& new.refused == old.refused
     // Nothing reaches h3 from the peer.
     &&& new.heard == old.heard
     &&& new.held == old.held

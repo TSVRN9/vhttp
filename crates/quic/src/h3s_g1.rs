@@ -352,7 +352,7 @@ pub proof fn lemma_rx_step_of(c0: SpecConn, c1: SpecConn)
         resets_ok(c0) && conn_peer_inv(c1) && log_said(c0, c1) ==> resets_ok(c1),
         // Why each stream was reset or stopped (`crate::h3s_why`): none is here.
         conn_peer_inv(c1) && (exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, w, out))
-            ==> forall|gs: Seq<u64>| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
+            ==> forall|gs: crate::h3s_why::Grounds| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
         conn_peer_inv(c1) && (c0.streams.streams is Some || conn_ended(c0)) ==> outs_kept(c0, c1),
 {
     if exists|src: ISet<SpecFrame>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, None, out) {
@@ -395,7 +395,7 @@ pub proof fn lemma_rx_step_of(c0: SpecConn, c1: SpecConn)
         crate::h3s_live::lemma_live_same(c0, c1, p);
     }
     if conn_peer_inv(c1) && exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, w, out) {
-        assert forall|gs: Seq<u64>| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
+        assert forall|gs: crate::h3s_why::Grounds| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
             lemma_why_step(c0, c1, gs, None, None);
         }
     }
@@ -416,7 +416,7 @@ pub proof fn lemma_rx_step_of_stop(c0: SpecConn, c1: SpecConn, id: u64)
         forall|p: Seq<SpecPending>| pend_live(c0, p) ==> #[trigger] pend_live(c1, p),
         conn_tx_kept(c0, c1),
         resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() ==> resets_ok(c1),
-        conn_peer_inv(c1) ==> forall|gs: Seq<u64>| h3s_why(c0, gs) && stop_at(c1, gs, id) ==> #[trigger] h3s_why(c1, gs),
+        conn_peer_inv(c1) ==> forall|gs: crate::h3s_why::Grounds| h3s_why(c0, gs) && stop_at(c1, gs, id) ==> #[trigger] h3s_why(c1, gs),
         conn_peer_inv(c1) && (c0.streams.streams is Some || conn_ended(c0)) ==> outs_kept(c0, c1),
 {
     lemma_rx_step_of(c0, c1);
@@ -426,7 +426,7 @@ pub proof fn lemma_rx_step_of_stop(c0: SpecConn, c1: SpecConn, id: u64)
     }
     if conn_peer_inv(c1) {
         reveal(peer_step);
-        assert forall|gs: Seq<u64>| h3s_why(c0, gs) && stop_at(c1, gs, id) implies #[trigger] h3s_why(c1, gs) by {
+        assert forall|gs: crate::h3s_why::Grounds| h3s_why(c0, gs) && stop_at(c1, gs, id) implies #[trigger] h3s_why(c1, gs) by {
             lemma_why_step(c0, c1, gs, None, Some(id));
         }
     }
@@ -443,7 +443,7 @@ pub proof fn lemma_rx_step_of_by(c0: SpecConn, c1: SpecConn, fin: Option<u64>, r
         resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() && (exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w)) ==> resets_ok(c1),
         // `crate::h3s_why`: only `rst` may be reset here, and then with a reason.
         conn_peer_inv(c1) && (exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, w, out))
-            ==> forall|gs: Seq<u64>| h3s_why(c0, gs) && (rst matches Some(id) ==> reset_at(c1, gs, id)) ==> #[trigger] h3s_why(c1, gs),
+            ==> forall|gs: crate::h3s_why::Grounds| h3s_why(c0, gs) && (rst matches Some(id) ==> reset_at(c1, gs, id)) ==> #[trigger] h3s_why(c1, gs),
         conn_peer_inv(c1) && (c0.streams.streams is Some || conn_ended(c0)) ==> outs_kept(c0, c1),
 {
     if resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() && exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w) {
@@ -481,7 +481,7 @@ pub proof fn lemma_rx_step_of_by(c0: SpecConn, c1: SpecConn, fin: Option<u64>, r
     }
     assert(h3s_rx_step(c0, c1));
     if conn_peer_inv(c1) && exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, w, out) {
-        assert forall|gs: Seq<u64>| h3s_why(c0, gs) && (rst matches Some(id) ==> reset_at(c1, gs, id)) implies #[trigger] h3s_why(c1, gs) by {
+        assert forall|gs: crate::h3s_why::Grounds| h3s_why(c0, gs) && (rst matches Some(id) ==> reset_at(c1, gs, id)) implies #[trigger] h3s_why(c1, gs) by {
             lemma_why_step(c0, c1, gs, rst, None);
         }
     }

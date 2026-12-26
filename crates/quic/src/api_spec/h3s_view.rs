@@ -1,7 +1,7 @@
 //! `SpecH3Server`: the view of the h3-over-QUIC glue (today's `quic::h3_server::H3Server`, `H3ServerApi`'s planned
 //! `H3ServerG<C, H>`, design §9.6): the connection's and h3's views, the pending response queue, and the ghost write
 //! history `H3Server` keeps (`emitted`, `written`, `dropped`). The accessors below have `H3Server`'s names and bodies,
-//! so its ensures read the same over the view. `reset_ids` is 9b4 D12's reset-id set (fill H3-4); no relation of
+//! so its ensures read the same over the view. `refused` is 9b4 D12's reset-id set (fill H3-4); no relation of
 //! today's reads it.
 use vstd::prelude::*;
 
@@ -50,7 +50,8 @@ pub struct SpecH3Server {
     /// h3 has opened its control stream (`start`).
     pub started: bool,
     pub pending: Seq<SpecPending>,
-    pub reset_ids: Set<u64>,
+    /// The requests cancelled because the application's response was refused (ruling REJ-R1).
+    pub refused: Set<u64>,
     /// Per stream, every byte the peer sent on it that reached h3 (or would have, had h3 not closed), in order.
     pub heard: spec_fn(u64) -> Seq<u8>,
     /// Per stream, every byte h3 emitted, every byte passed to `stream_write`, and the streams whose queue was purged.

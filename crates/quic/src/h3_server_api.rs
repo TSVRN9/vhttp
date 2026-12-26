@@ -114,7 +114,7 @@ pub open spec fn h3s_pump_ev_cap() -> nat {
 /// `byteq::avl`, served round-robin from a cursor, O(log n) per step): at most one per bidirectional stream the peer
 /// may open (`MAX_LOCAL_STREAMS`, entries within the streams the transport still holds, H34-R1) plus our control
 /// stream's (`MAX_LOCAL_STREAMS + 1`), with headroom. Removal is by stream id (H34-R2: the reset-id set stays empty,
-/// `reset_ids` is a dead view field). Our control stream's entry holds its preamble and at most two GOAWAY frames
+/// `refused` is a dead view field). Our control stream's entry holds its preamble and at most two GOAWAY frames
 /// (H34-R4: at most two `shutdown` calls reach h3, RFC 9114 §5.2's two-phase GOAWAY; later calls are no-ops on h3).
 pub const H3S_PENDING_CAP: u64 = MAX_LOCAL_STREAMS + 4;
 
@@ -206,11 +206,13 @@ pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& crate::h3s_quits::h3s_quits_ok(v)
     // RFC 9114 §6.2, RFC 9204 §4.2: no unidirectional stream it heard is in error, or h3 is closed.
     &&& h3::api_spec::h3_refused::h3_seen_ok(v.h3)
+    // RFC 9114 §7.2.4.1: the limit kept of the client is what its SETTINGS say.
+    &&& h3::api_spec::h3_limit::h3_lim_ok(v.h3)
     &&& crate::h3s_fed::uni_said(v.h3, v.heard)
     &&& !v.started ==> h3_fresh(v.h3)
     &&& crate::h3s_resets::resets_ok(v.conn)
     // RFC 9114 §4.1, §4.1.1: each stream we reset, we had a reason to.
-    &&& crate::h3s_why::h3s_why(v.conn, v.h3.v_goaways())
+    &&& crate::h3s_why::h3s_why(v.conn, crate::h3s_why::grounds(v.h3, v.refused))
 }
 
 /// h3 closes only with the connection (RFC 9114 §8: an HTTP/3 connection error closes the QUIC connection), so an open
@@ -282,7 +284,7 @@ pub open spec fn h3s_fresh(v: SpecH3Server) -> bool {
     &&& h3_fresh(v.h3)
     &&& !v.started
     &&& v.pending.len() == 0
-    &&& v.reset_ids == Set::<u64>::empty()
+    &&& v.refused == Set::<u64>::empty()
     &&& forall|j: u64| #[trigger] v.v_heard(j) == Seq::<u8>::empty()
     &&& forall|j: u64| #[trigger] v.v_emitted(j) == Seq::<u8>::empty() && v.v_written(j) == Seq::<u8>::empty()
     &&& v.dropped == Set::<u64>::empty()
@@ -1235,7 +1237,7 @@ pub open spec fn h3s_base() -> SpecH3Server {
         },
         started: false,
         pending: Seq::empty(),
-        reset_ids: Set::empty(),
+        refused: Set::empty(),
         heard: |j: u64| Seq::<u8>::empty(),
         emitted: |j: u64| Seq::<u8>::empty(),
         written: |j: u64| Seq::<u8>::empty(),
@@ -1252,7 +1254,7 @@ pub open spec fn h3s_silent(c: SpecConn) -> bool {
         &&& forall|x: u64| (#[trigger] s.rx_spec(x)).events.len() == rx_left(c, Seq::empty(), x)
     }
     &&& crate::h3s_resets::resets_ok(c)
-    &&& crate::h3s_why::h3s_why(c, Seq::empty())
+    &&& crate::h3s_why::h3s_why(c, crate::h3s_why::Grounds { gs: Seq::empty(), tight: false, refused: Set::empty() })
 }
 
 /// A glue view around connection `c`: h3 fresh, not started, nothing pending.
@@ -1278,6 +1280,7 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
     crate::h3s_tops::lemma_tops_init(v.h3, v.emitted, v.heard);
     crate::h3s_fed::lemma_uni_init(v.h3, v.heard);
     h3::api_spec::h3_refused::lemma_seen_fresh(v.h3);
+    h3::api_spec::h3_limit::lemma_lim_fresh(v.h3);
     reveal(h3s_asked);
     lemma_sat_bytes(h3s_around(c));
     crate::h3s_live::lemma_live_ctrl(c, h3s_around(c).pending);
