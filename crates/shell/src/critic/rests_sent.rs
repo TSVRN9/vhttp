@@ -220,6 +220,23 @@ proof fn lemma_more_lifted(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
 {
 }
 
+/// `lemma_waited_owing_rejects`, of a duty the critics have as `owing`.
+#[verifier::spinoff_prover]
+proof fn lemma_waited_due_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, d: Duty)
+    requires
+        read_at(h, l, at, i, until),
+        open_from(h, cfg, l, i),
+        lifted(h.take(at), cfg, l, l.acts.take(i), d),
+        crate::critic::debt::owing(h.take(at), cfg, l, l.acts.take(i), until, d),
+    ensures
+        !rests(h, cfg, l),
+{
+    hide(lifted);
+    hide(owes);
+    reveal(crate::critic::debt::owing);
+    lemma_waited_owing_rejects(h, cfg, l, at, i, until, d);
+}
+
 /// Nor with the client's `n` request streams used up and all but one of them, `x`, over.
 #[verifier::spinoff_prover]
 pub proof fn lemma_waited_streamless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, n: u64, x: int, u: Set<u64>)
@@ -239,6 +256,8 @@ pub proof fn lemma_waited_streamless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
         !rests(h, cfg, l),
 {
     hide(owes);
+    hide(open_from);
+    hide(read_at);
     hide(lifted);
     hide(owes_streams);
     hide(stream_over);
@@ -249,8 +268,7 @@ pub proof fn lemma_waited_streamless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
     let (g, a) = (h.take(at), l.acts.take(i));
     lemma_all_but_one(g, cfg, l, a, n, x);
     lemma_more_due(g, cfg, l, a, until, n, u);
-    reveal(crate::critic::debt::owing);
-    lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Streams(n));
+    lemma_waited_due_rejects(h, cfg, l, at, i, until, Duty::Streams(n));
 }
 
 } // verus!

@@ -46,6 +46,7 @@ proof fn lemma_open_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 proof fn lemma_by_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, l: Life, j: int, x: Addr) -> (r: (int, ConnId, int))
     requires
         run_told(h, cfg, run, units, ts),
+        one_clock(h),
         ts == led_of(run, units, units.len() as int).0.ls,
         0 <= j < ts.len(),
         same_life(ts[j], l),
@@ -54,6 +55,7 @@ proof fn lemma_by_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         one_address(h, l, x),
         l.acts.len() > 0,
         l.acts.last() matches Act::Gone { at } && !gone_else(h, l.acts.drop_last(), at),
+        !failed_shut(h, cfg, l, l.acts.drop_last()),
         time_of(h, l.acts.drop_last()) < u64::MAX,
     ensures
         gone_unit(run, units, units.len() as int, j, r.0, r.1),
@@ -82,6 +84,10 @@ proof fn lemma_by_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         lemma_rest_else(h, a, g, at);
         assert(false);
     }
+    if failed_shut(h, cfg, y, a) {
+        crate::blind_gone::lemma_rest_failed(h, cfg, y, l, a, g);
+        assert(false);
+    }
     if moved_about(h, y) {
         lemma_moved(h, y, l);
         assert(false);
@@ -104,6 +110,7 @@ proof fn lemma_by_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 pub proof fn lemma_open_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, j: int, x: Addr)
     requires
         run_told(h, cfg, run, units, ts),
+        one_clock(h),
         ts == led_of(run, units, units.len() as int).0.ls,
         tps_as(led_of(run, units, units.len() as int).0, ts),
         tps_as(led_of(run, units, units.len() as int).0, ls),
@@ -141,6 +148,49 @@ pub proof fn lemma_open_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         assert(false);
     }
     lemma_open_before(h, cfg, run, units, k, m, c);
+}
+
+/// A wait of unit `k` by acts that give no reason why the connection should be over: one that is not open has a reason (`over_why`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_open_unended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, j: int)
+    requires
+        run_told(h, cfg, run, units, ts),
+        one_clock(h),
+        0 <= j < ts.len(),
+        same_life(ts[j], ls[j]),
+        life_timed(h, ts[j]),
+        life_timed(h, ls[j]),
+        0 <= k <= units.len(),
+        j < led_of(run, units, k).0.ls.len(),
+        led(led_of(run, units, k).0, j),
+        !end_known(h, cfg, ls[j], whole_of(run, units, k)[j], run[k].hist.len() as int),
+    ensures
+        !shut_at(run[k], led_of(run, units, k).0, j),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    let w = led_of(run, units, k).0;
+    let c = choose|c: ConnId| #[trigger] w.who.contains_key(c) && w.who[c] == j;
+    if !(run[k].slots[c].q.h3s.conn.v_phase_spec() is Open) {
+        lemma_led_heard(h, cfg, run, units, k);
+        assert(run[k].slots.contains_key(c)) by {
+            assert(w.who.dom().contains(c));
+            assert(run[k].slots.dom().contains(c));
+        }
+        crate::over_why::lemma_end_known(h, cfg, run, units, ts, k, c);
+        let (a, b) = (w.ls[j].acts, whole_of(run, units, k)[j]);
+        lemma_wholes_upto(h, cfg, run, units, k, k);
+        assert(strip(a) == strip(b) && starts(a) && starts(b)) by {
+            reveal(wholes);
+        }
+        assert(ls[j] == (Life { acts: ls[j].acts, ..ts[j] })) by {
+            reveal(same_life);
+        }
+        crate::blind_gone::lemma_rest_end(h, cfg, ts[j], ls[j], a, b, run[k].hist.len() as int);
+        assert(false);
+    }
 }
 
 } // verus!

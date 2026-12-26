@@ -970,6 +970,7 @@ proof fn lemma_rests_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
+        one_clock(h),
         crate::flushed::polls_end(run, units, 0, units.len() as int),
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
@@ -1047,6 +1048,7 @@ pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
+        one_clock(h),
         crate::flushed::polls_end(run, units, 0, units.len() as int),
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),

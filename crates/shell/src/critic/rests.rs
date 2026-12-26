@@ -45,7 +45,7 @@ proof fn lemma_asleep_rested(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 pub proof fn lemma_waited_owing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, d: Duty)
     requires
         read_at(h, l, at, i, until),
-        open_from(h, cfg, l, i),
+        open_then(h, cfg, l, l.acts.take(i), at),
         lifted(h.take(at), cfg, l, l.acts.take(i), d),
         owes(h.take(at), cfg, l, l.acts.take(i), until, d),
     ensures
@@ -61,11 +61,27 @@ pub proof fn lemma_waited_owing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at
     }
 }
 
+/// A server that slept on what it owed, nothing yet having ended the connection: refused, though the history ends there, or the client, tired
+/// of waiting, closed it.
+pub proof fn lemma_left_owing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, d: Duty)
+    requires
+        read_at(h, l, at, i, until),
+        l.acts.len() == i + 1 || !works_on(l.acts, i),
+        !end_known(h, cfg, l, l.acts.take(i), at),
+        lifted(h.take(at), cfg, l, l.acts.take(i), d),
+        owes(h.take(at), cfg, l, l.acts.take(i), until, d),
+    ensures
+        !rests(h, cfg, l),
+{
+    lemma_waited_owing_rejects(h, cfg, l, at, i, until, d);
+}
+
 /// A server that slept on what it owed until the connection timed out, and dropped it: refused, though the connection did no more.
 pub proof fn lemma_idled_owing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, d: Duty)
     requires
         read_at(h, l, at, i, until),
         l.acts.last() matches Act::Gone { at: end } && !gone_else(h, l.acts.drop_last(), end),
+        !failed_shut(h, cfg, l, l.acts.drop_last()),
         time_of(h, l.acts.drop_last()) < u64::MAX,
         forall|m: int| 0 <= m <= i ==> !#[trigger] waited_at(h, cfg, l, l.acts.drop_last(), m),
         lifted(h.take(at), cfg, l, l.acts.take(i), d),

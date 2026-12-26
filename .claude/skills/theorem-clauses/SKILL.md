@@ -216,3 +216,7 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **A theorem that joins large specs: one opaque name for each conjunct, one lemma that proves it, one that unfolds.** `lemma_accounts`, `lemma_life` and `lemma_received` ran out (150%) with five to eight `hide`s in one body; cut so, all but one
   are under 7% (dev, seed 0).
 - **Do not start a carryover id with a word that a document's name starts with** (`master-`): carryovers.sh then reads every `docs/master-theorem.md` in a comment as an id.
+- **A state that no act shows, by the reason that its absence would have.** That a connection was open at a wait looked provable only from what it did later (`works_on`, `timed_later`), one lemma for each way to end.
+  A connection that is not open has a reason in the acts at every view (`over_why::lemma_end_known`), so acts with no such reason are of an open one, whatever came later (`master::open_then`). Look for the
+  lemma that proves the opposite state's reason before you list the futures.
+- **A lemma of a merged branch may gain a premise or a case that `cargo check` cannot see** (`lemma_gone_how`: `one_clock`, `failed_shut`). After a merge run dev on each module that calls a lemma the merge changed.

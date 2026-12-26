@@ -1,6 +1,6 @@
-//! E. Progress, of a wait that the connection outlived: what `asleep_ok` asks, duty by duty as each is proved of the server's own lives
-//! (`lifted`). That the connection was open when the wait began is told by what became of it
-//! (`open_from`): it went on (`works_on`, slept.rs), or it timed out later.
+//! E. Progress, of a wait of an open connection: what `asleep_ok` asks, duty by duty as each is proved of the server's own lives
+//! (`lifted`). That the connection was open when the wait began is told by what became of it (`open_from`): it went on (`works_on`,
+//! slept.rs), or it timed out later; or by its acts until then, which give no reason why it should be over (`open_then`).
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
@@ -179,11 +179,12 @@ pub open spec fn rested_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     forall|d: Duty| lifted(h, cfg, l, a, d) ==> !#[trigger] owes(h, cfg, l, a, until, d)
 }
 
-/// The state of the connection was dropped for no ground but that its time was up (`gone_else` has the others, `waited_at` the time), and that
+/// The state of the connection was dropped for no ground but that its time was up (`gone_else` and `failed_shut` have the others, `waited_at` the time), and that
 /// had not come at any of its first `n` acts: it was open then, though it did nothing more.
 #[verifier::opaque]
 pub open spec fn timed_later(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     &&& l.acts.len() > 0 && (l.acts.last() matches Act::Gone { at } && !gone_else(h, l.acts.drop_last(), at))
+    &&& !failed_shut(h, cfg, l, l.acts.drop_last())
     &&& time_of(h, l.acts.drop_last()) < u64::MAX
     &&& forall|m: int| 0 <= m <= n ==> !#[trigger] waited_at(h, cfg, l, l.acts.drop_last(), m)
 }
@@ -193,9 +194,15 @@ pub open spec fn open_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool
     works_on(l.acts, n) || timed_later(h, cfg, l, n)
 }
 
-/// ... of the wait before the clock read `h[at]`, if the open connection outlived it: by the history as it was then, as `life_ok` asks.
+/// Or nothing that it had done or that had come before `h[at]` gives a reason why it should be over (`end_known`): a connection that is not
+/// open has one. So the wait counts whatever became of the connection: its client closed it later, or the history ends.
+pub open spec fn open_then(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    open_from(h, cfg, l, a.len() as int) || !end_known(h, cfg, l, a, at)
+}
+
+/// ... of the wait before the clock read `h[at]`, if the connection was open then: by the history as it was then, as `life_ok` asks.
 pub open spec fn rested_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, until: Option<u64>) -> bool {
-    until_tick(l, at) matches Some(a) ==> open_from(h, cfg, l, a.len() as int) ==> rested_ok(h.take(at), cfg, l, a, until)
+    until_tick(l, at) matches Some(a) ==> open_then(h, cfg, l, a, at) ==> rested_ok(h.take(at), cfg, l, a, until)
 }
 
 /// The server never waited with one of them to do.
