@@ -109,9 +109,11 @@ pub trait Io {
             final(self).seen() == old(self).seen().went(went(to, d@, r)),
     ;
 
-    /// The time in µs; any value is accepted (`turn` makes it monotone).
+    /// The time in µs; any value but the last of `u64` is accepted (`turn` makes it monotone). No deadline can be set past that one, so a
+    /// timer due then would stay due: a clock that got there stands one before it (`host::micros`).
     fn clock(&mut self) -> (r: u64)
         ensures
+            r < u64::MAX,
             final(self).origin() == old(self).origin(),
             old(self).asked() ==> final(self).asked(),
             final(self).seen() == old(self).seen().read(r),

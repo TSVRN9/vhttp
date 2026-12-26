@@ -879,23 +879,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     assert(addrs_ok(g.addrs, s0.addrs));
                     lemma_full(g.addrs, s0, from);
                 }
-                self.set_slot(c, Some(g), Tracked(b));
-                proof {
-                    assert(self.slots@ =~= a.slots@);
-                    assert(recv.take(v0.hist.len() as int) =~= v0.hist);
-                }
-                self.no_slot(Ghost(recv))
+                self.unserved(c, g, Ghost(a), Ghost(recv), Tracked(b))
             },
             Some(p) => {
                 let ghost p0 = rnd@;
                 let none: Option<Vec<u8>> = None;
                 if !draw(rnd, &self.route, &none, Tracked(b)) {
-                    self.set_slot(c, Some(g), Tracked(b));
-                    proof {
-                        assert(self.slots@ =~= a.slots@);
-                        assert(recv.take(v0.hist.len() as int) =~= v0.hist);
-                    }
-                    let r = self.no_slot(Ghost(recv));
+                    let r = self.unserved(c, g, Ghost(a), Ghost(recv), Tracked(b));
                     proof {
                         assert(draw_od(v0.route, d@) == od_view(none));
                         lemma_undrawn(v0, d@, from, now, p0);
@@ -905,6 +895,36 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 self.deliver(c, g, p, d, from, now, rnd, Ghost(a), Tracked(b))
             },
         }
+    }
+
+    /// Slot `c` back as `take_slot` found it, the datagram dropped: only the history moves (`no_slot`).
+    #[verifier::spinoff_prover]
+    fn unserved(&mut self, c: usize, g: SlotG<S>, Ghost(a): Ghost<Self>, Ghost(h): Ghost<Seq<Ev>>, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+        requires
+            a.inv(),
+            c < MAX_CONNS,
+            a.slots@[c as int] == Some(g),
+            old(self).slots@ == a.slots@.update(c as int, None),
+            old(self).cfg == a.cfg && old(self).tp == a.tp && old(self).names == a.names && old(self).adm == a.adm && old(self).stop == a.stop && old(self).rst == a.rst && old(self).route == a.route && old(self).timers == a.timers,
+            old(self).v == a.v && old(self).backlog == a.backlog && old(self).free == a.free && old(self).hs == a.hs,
+            a.v@.hist.is_prefix_of(h),
+            old(b).n() >= 1,
+        ensures
+            final(self).inv(),
+            final(self).v@ == (SpecServer { hist: h, ..a.v@ }),
+            r.2@ == seq![final(self).v@],
+            unit_end(a.v@, r, final(self).v@),
+            forall|t: u64, p: Seq<u8>| #[trigger] dgram_end(a.v@, t, r, final(self).v@, p),
+            ring_grew(a.v@.backlog, final(self).v@.backlog),
+            old(b).n() - final(b).n() == 1,
+            final(b).asked() <= old(b).asked(),
+    {
+        self.set_slot(c, Some(g), Tracked(b));
+        proof {
+            assert(self.slots@ =~= a.slots@);
+            assert(h.take(a.v@.hist.len() as int) =~= a.v@.hist);
+        }
+        self.no_slot(Ghost(h))
     }
 
     /// A client Initial that matches no connection: its token checked and the admission decided (`initial_adm`,

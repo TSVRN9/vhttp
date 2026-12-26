@@ -98,7 +98,7 @@ pub open spec fn served_in(r: Run, m: int, n: int, c: ConnId) -> bool {
 }
 
 /// Clause E6: no connection waits longer than `round()` turns (204), not counting those with a bad draw, whatever
-/// the other connections do. (At the clock's last value, 2^64 - 1 microseconds, no timer can be moved past it.)
+/// the other connections do. (At the clock's last value, 2^64 - 1 microseconds, no timer can be moved past it; no read is that: `clock_ok`.)
 /// It counts turns. An aside (`Server::stop`, or a stopping server's `Server::part`) is none; `few_asides` bounds them.
 #[verifier::opaque]
 pub open spec fn no_wait_over(r: Run) -> bool {
