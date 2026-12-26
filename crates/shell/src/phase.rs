@@ -25,9 +25,49 @@ pub open spec fn one_phase(a: Seq<Act>, f: u64, g: nat) -> bool {
         ==> gens.last() == g)
 }
 
-/// So of the key phase `s` (`kp_sum`), once a packet was sent in it.
+/// And every one sent in the generation `g` has a number no less than `f`; without `f` there is none.
+pub open spec fn from_first(a: Seq<Act>, f: Option<u64>, g: nat) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { ps, gens, .. } ==> (ps.last().kind is OneRtt && gens.last() == g
+        ==> (f matches Some(n) && n <= ps.last().pn)))
+}
+
+/// So of the key phase `s` (`kp_sum`): its first packet, once one was sent in it, divides those of the phase from the ones before.
 pub open spec fn in_phase(a: Seq<Act>, s: (nat, Option<u64>, bool)) -> bool {
-    s.1 matches Some(f) ==> one_phase(a, f, s.0)
+    (s.1 matches Some(f) ==> one_phase(a, f, s.0)) && from_first(a, s.1, s.0)
+}
+
+/// Acts that send nothing.
+pub proof fn lemma_from_on(a: Seq<Act>, b: Seq<Act>, f: Option<u64>, g: nat)
+    requires
+        from_first(a, f, g),
+        crate::recs::unsent(a, b),
+    ensures
+        from_first(b, f, g),
+{
+    assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Sent { ps, gens, .. } ==> (ps.last().kind is OneRtt
+        && gens.last() == g ==> (f matches Some(n) && n <= ps.last().pn))) by {
+        if i < a.len() {
+            assert(b.take(a.len() as int)[i] == b[i]);
+            assert(a[i] == b[i]);
+        }
+    }
+}
+
+/// None was sent in a generation newer than those sent in.
+pub proof fn lemma_from_none(a: Seq<Act>, g: nat)
+    requires
+        shaped(a),
+        gen_sent(a) < g,
+    ensures
+        from_first(a, None, g),
+{
+    assert forall|i: int| 0 <= i < a.len() implies ((#[trigger] a[i]) matches Act::Sent { ps, gens, .. } ==> !(ps.last().kind is OneRtt
+        && gens.last() == g)) by {
+        if a[i] matches Act::Sent { ps, gens, .. } && ps.last().kind is OneRtt {
+            assert(shape_ok(a[i]->Sent_ps, a[i]->Sent_gens));
+            crate::key_early::lemma_gen_least(a, i);
+        }
+    }
 }
 
 /// Acts that send nothing.
@@ -38,6 +78,7 @@ pub proof fn lemma_phase_on(a: Seq<Act>, b: Seq<Act>, s: (nat, Option<u64>, bool
     ensures
         in_phase(b, s),
 {
+    lemma_from_on(a, b, s.1, s.0);
     if let Some(f) = s.1 {
         assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Sent { ps, gens, .. } ==> ps.last().kind is OneRtt
             && ps.last().pn >= f ==> gens.last() == s.0) by {
@@ -202,6 +243,90 @@ pub proof fn lemma_sents_push(a: Seq<Act>, x: Act, p: SpecQuicServer, q: SpecQui
     assert(sent_log(q) =~= sent_log(p).push(x->Sent_ps));
 }
 
+/// A datagram sent from `p`: its 1-RTT packet is numbered above every one before it.
+#[verifier::spinoff_prover]
+proof fn lemma_above(a: Seq<Act>, x: Act, p: SpecQuicServer, q: SpecQuicServer, i: int)
+    requires
+        shaped(a),
+        sents(a) == sent_log(p),
+        x is Sent,
+        q.h3s.conn.v_out_log().len() > 0,
+        q.h3s.conn.v_out_log() == p.h3s.conn.v_out_log().push(q.h3s.conn.v_out_log().last()),
+        x->Sent_ps == q.h3s.conn.v_out_log().last().packets,
+        x->Sent_ps.len() > 0,
+        quic::api_spec::p4d_pipe::pn_inv(q.h3s.conn),
+        0 <= i < a.len() && a[i] is Sent,
+        a[i]->Sent_ps.last().kind is OneRtt,
+        x->Sent_ps.last().kind is OneRtt,
+    ensures
+        a[i]->Sent_ps.last().pn < x->Sent_ps.last().pn,
+{
+    let (k, y, log, d) = (PacketKind::OneRtt, a[i]->Sent_ps, p.h3s.conn.v_out_log(), q.h3s.conn.v_out_log().last());
+    assert(shape_ok(y, a[i]->Sent_gens));
+    let m = lemma_of_act(a, i);
+    assert(sent_log(p)[m] == log[m].packets);
+    lemma_log_has(log, k, m, y.len() - 1);
+    reveal(quic::api_spec::p4d_pipe::pn_inv);
+    let next = q.h3s.conn.v_sent(k).next_pn_spec();
+    assert(quic::conn::pns_ok(log_pns(q.h3s.conn.v_out_log(), k), next));
+    lemma_pns_rise(log, d, k, next, y.last().pn, x->Sent_ps.len() - 1);
+}
+
+/// So a packet more of the generation `g`, that one was sent in, is above its first.
+#[verifier::spinoff_prover]
+pub proof fn lemma_from_more(a: Seq<Act>, x: Act, p: SpecQuicServer, q: SpecQuicServer, n: u64, g: nat, i: int)
+    requires
+        from_first(a, Some(n), g),
+        shaped(a),
+        sents(a) == sent_log(p),
+        x is Sent,
+        q.h3s.conn.v_out_log().len() > 0,
+        q.h3s.conn.v_out_log() == p.h3s.conn.v_out_log().push(q.h3s.conn.v_out_log().last()),
+        x->Sent_ps == q.h3s.conn.v_out_log().last().packets,
+        x->Sent_ps.len() > 0,
+        quic::api_spec::p4d_pipe::pn_inv(q.h3s.conn),
+        0 <= i < a.len() && a[i] is Sent,
+        a[i]->Sent_ps.last().kind is OneRtt && a[i]->Sent_gens.last() == g,
+    ensures
+        from_first(a.push(x), Some(n), g),
+{
+    let b = a.push(x);
+    if x->Sent_ps.last().kind is OneRtt {
+        lemma_above(a, x, p, q, i);
+    }
+    assert forall|j: int| 0 <= j < b.len() implies ((#[trigger] b[j]) matches Act::Sent { ps, gens, .. } ==> (ps.last().kind is OneRtt
+        && gens.last() == g ==> n <= ps.last().pn)) by {
+        if j < a.len() {
+            assert(b[j] == a[j]);
+        } else {
+            assert(b[j] == x);
+        }
+    }
+}
+
+/// The first of a generation.
+#[verifier::spinoff_prover]
+pub proof fn lemma_from_new(a: Seq<Act>, x: Act, f: Option<u64>, g: nat)
+    requires
+        from_first(a, None, g),
+        x is Sent,
+        shape_ok(x->Sent_ps, x->Sent_gens),
+        first_by(None, f, x->Sent_ps),
+        x->Sent_ps.last().kind is OneRtt ==> f is Some,
+    ensures
+        from_first(a.push(x), f, g),
+{
+    let b = a.push(x);
+    assert forall|j: int| 0 <= j < b.len() implies ((#[trigger] b[j]) matches Act::Sent { ps, gens, .. } ==> (ps.last().kind is OneRtt
+        && gens.last() == g ==> (f matches Some(n) && n <= ps.last().pn))) by {
+        if j < a.len() {
+            assert(b[j] == a[j]);
+        } else {
+            assert(b[j] == x);
+        }
+    }
+}
+
 /// A transmit from `p`: `v` is the key phase its packets are sealed in, `t` the one after.
 #[verifier::spinoff_prover]
 pub proof fn lemma_phase_sent(a: Seq<Act>, x: Act, p: SpecQuicServer, q: SpecQuicServer, v: (nat, Option<u64>, bool), t: (nat, Option<u64>, bool))
@@ -218,9 +343,18 @@ pub proof fn lemma_phase_sent(a: Seq<Act>, x: Act, p: SpecQuicServer, q: SpecQui
         x->Sent_ps.last().kind is OneRtt ==> x->Sent_gens.last() == v.0,
         t.0 == v.0,
         first_by(v.1, t.1, x->Sent_ps),
+        x->Sent_ps.last().kind is OneRtt ==> t.1 is Some,
+        v.1 is Some ==> exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Sent && has_gen(a[i], v.0),
     ensures
         in_phase(a.push(x), t),
 {
+    if v.1 is Some {
+        let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Sent && has_gen(a[i], v.0);
+        assert(shape_ok(a[i]->Sent_ps, a[i]->Sent_gens));
+        lemma_from_more(a, x, p, q, v.1->Some_0, v.0, i);
+    } else {
+        lemma_from_new(a, x, t.1, v.0);
+    }
     let (b, k, ps) = (a.push(x), PacketKind::OneRtt, x->Sent_ps);
     let (log, d) = (p.h3s.conn.v_out_log(), q.h3s.conn.v_out_log().last());
     if let Some(f) = t.1 {

@@ -7,7 +7,11 @@ use crate::master::*;
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
+use h3::conn::critical;
+#[cfg(verus_keep_ghost)]
 use h3::conn::spec_control::ctrl_preamble;
+#[cfg(verus_keep_ghost)]
+use h3::uni::kind_of_bytes;
 #[cfg(verus_keep_ghost)]
 use quic::ack::ack_contains;
 #[cfg(verus_keep_ghost)]
@@ -253,13 +257,26 @@ pub open spec fn owes_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
 //# stop using the corresponding connection IDs and retire them with
 //# RETIRE_CONNECTION_ID frames before adding the newly provided
 //# connection ID to the set of active connection IDs.
-/// The client told us to retire its ID number `seq`, and no packet not lost says that we did.
-pub open spec fn owes_retire(h: Seq<Ev>, a: Seq<Act>, seq: u64) -> bool {
+/// The client told us to retire its ID number `seq`, and no packet not lost says that we did; enough others are not on their way.
+pub open spec fn owes_retire(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, seq: u64) -> bool {
     let g = frames_in(h, a);
     &&& seq == 0 || exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::NewConnectionId { seq: q, .. } && q == seq)
     &&& exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::NewConnectionId { retire_prior_to, .. } && seq
         < retire_prior_to)
     &&& !carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(seq))
+    &&& !retires_out(h, cfg, a)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.2
+//# An endpoint SHOULD allow for sending and tracking a number of
+//# RETIRE_CONNECTION_ID frames of at least twice the value of the
+//# active_connection_id_limit transport parameter.
+/// That many are on their way, neither acknowledged nor lost: the next may wait, as we SHOULD limit those not acknowledged (§5.1.2).
+#[verifier::opaque]
+pub open spec fn retires_out(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
+    told_seqs(frames_in(h, a)).filter(
+        |q: int| carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64)) && !retire_acked(h, a, q as u64),
+    ).len() >= 2 * cfg.params@.active_connection_id_limit
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
@@ -961,6 +978,11 @@ pub enum Duty {
     Streams(u64),
 }
 
+/// The client reset stream `id`, and its bytes may go unread (RFC 9000 §3.2).
+pub open spec fn dropped(g: Seq<Fr>, id: u64) -> bool {
+    reset_by(g, id) && (id % 4 == 2 && critical(kind_of_bytes(bytes_in(g, id))) ==> reset_early(g, id))
+}
+
 /// `d` is still to be done after `a`, if the connection does nothing more until time `until` (`None`: with no limit). `h` is the
 /// history so far.
 pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty) -> bool {
@@ -991,11 +1013,12 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         ) is Some && !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)),
         // everything received is used: by TLS, by HTTP/3, by loss detection
         Duty::Tls(lv, n) => live && tls_fed(a, lv) <= n < in_order_of(crypto_chunks(g, kind_at(lv))).len() && tls(h, cfg, l, a).2 is None,
-        // (what the client reset, or we asked it to stop, may be dropped: RFC 9000 §3.2, §3.5; and once the end was read, what
-        // comes past it: §4.5 leaves it to the server to close for that)
-        Duty::Read(id, n) => live && id % 2 == 0 && !reset_by(g, id) && !stopped_by(frames_out(h, a), id) && !h3_read(a, id).1 && h3_read(a, id).0 <= n
+        // (what the client reset, or we asked it to stop, may be dropped: RFC 9000 §3.2, §3.5; not so a critical stream that was whole when
+        // the reset came, whose end HTTP/3 must hear of; and once the end was read, what comes past it: §4.5 leaves it to the server to
+        // close for that)
+        Duty::Read(id, n) => live && id % 2 == 0 && !dropped(g, id) && !stopped_by(frames_out(h, a), id) && !h3_read(a, id).1 && h3_read(a, id).0 <= n
             < bytes_in(g, id).len(),
-        Duty::Fin(id) => live && id % 2 == 0 && !reset_by(g, id) && !stopped_by(frames_out(h, a), id) && ended_at(g, id, h3_read(a, id).0)
+        Duty::Fin(id) => live && id % 2 == 0 && !dropped(g, id) && !stopped_by(frames_out(h, a), id) && ended_at(g, id, h3_read(a, id).0)
             && !h3_read(a, id).1,
         Duty::Settle(i) => live && 0 <= i < pkts(h, a).len() && uncounted(h, cfg, l, a, pkts(h, a)[i]),
         Duty::Persist(to, i, j) => live && persistent_seen(h, cfg, l, a, to, i, j) && !persisted(h, a, to, i, j),
@@ -1014,7 +1037,7 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         Duty::Challenge(x) => up && (x == current_path(h, cfg, l, a) && owes_challenge(h, cfg, l, a) || owes_left(h, cfg, l, a, x)),
         Duty::Reset(id) => up && owes_reset(h, cfg, l, a, id),
         Duty::Stop(id) => up && owes_stop(h, a, id),
-        Duty::Retire(seq) => up && owes_retire(h, a, seq),
+        Duty::Retire(seq) => up && owes_retire(h, cfg, a, seq),
         Duty::NewId(n) => up && owes_id(h, cfg, l, a) && n == seqs_issued(kept_out(h, a)).len(),
         Duty::Echo(n, x) => up && owes_echo(h, a, n, x),
         Duty::Data(n) => up && owes_data(h, cfg, a, n),

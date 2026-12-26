@@ -257,6 +257,7 @@ U tls crypto::rsa::rsa_pss_sha256_sign
 U tls crypto::sha256::sha256
 U tls crypto::sha256::sha256_block
 X byteq 074a039e7ea34e99c9190336a8b33b0f260b44aaa27a6efd7beca18fa7b50a10 byteq::wipe::wipe64
+X byteq 13ec454e9fe73a467529aa7b214aeac2438d52aa9271d09b2e01ce5bcfed4b69 byteq::wipe::wipe_prefix
 X byteq 4a397c32b7853515c5fd3fd4e6505cc0e98d9a240468ff4216cb9d8701657b28 byteq::wipe::wipe32
 X byteq 4a397c32b7853515c5fd3fd4e6505cc0e98d9a240468ff4216cb9d8701657b28 byteq::wipe::wipe_u32x8
 X byteq 4a397c32b7853515c5fd3fd4e6505cc0e98d9a240468ff4216cb9d8701657b28 byteq::wipe::wipe_u64x4
@@ -265,7 +266,6 @@ X byteq 97382b7586544b4176fb12e9c03e18190c13d841de0d0ce5567245646af9e3d7 byteq::
 X byteq b3cf3b33affc2c2727a8d2c63d3acec62829657b6be32c52c977b1e0645e577b byteq::wipe::wipe176
 X byteq bc88748041f0289bd2cfb2e2d9b7bdc8a79d96751f7605161893c93c2e67476e byteq::wipe::wipe_u32x64
 X byteq c3af17a23ff742e5ac31d64af40bc5c25ea4c45191f71e6ed7df6db182deb4d5 byteq::wipe::wipe16
-X byteq d449e7c1798a32afed85df68404231be042c36c438f5b2e42f2ea80606e8be7a byteq::wipe::wipe_prefix
 X byteq fd267b9356b3e502bef904b51761689d5d75a73f1a79368378633a5797020bd2 byteq::wipe::wipe97
 I <alloc::raw_vec::RawVec<u8>>::grow_one
 I _Unwind_Resume

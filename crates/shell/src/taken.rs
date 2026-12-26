@@ -316,10 +316,6 @@ pub proof fn lemma_unit_adds(old: SpecServer, u: Unit, new: SpecServer)
         forall|i: int| old.hist.len() <= i < new.hist.len() && #[trigger] new.hist[i] is Sent ==> sent_by(old, u, new, i),
 {
     hide(dispatch_ok);
-    hide(sent_ok);
-    hide(took);
-    hide(sent_by);
-    hide(units_frame);
     let n = old.hist.len() as int;
     assert(old.hist.take(n) =~= old.hist);
     match u {

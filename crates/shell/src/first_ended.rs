@@ -1,6 +1,6 @@
 //! D1 of frames, "never passed over for a milder code" (`master::first_ended`): the frame that a life's connection closed for came before
 //! every other that had to end it. From quic's record of the packets it processed (`conn_lawful`): none before the last broke a MUST, and in
-//! the last none before the frame it closed for. Row mm-close-milder.
+//! the last none before the frame it closed for.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -31,25 +31,6 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 
 verus! {
 
-/// quic's count of the client's IDs, by the frames as the master theorem has them.
-#[verifier::spinoff_prover]
-pub proof fn lemma_counted_over(cfg: SpecConfig, g: Seq<Fr>, x: Fr, c: u64)
-    requires
-        frame_excepted(cfg, g, x, c),
-    ensures
-        c == quic::codes::CONNECTION_ID_LIMIT_ERROR,
-        ids_over(cfg, g.push(x)),
-{
-    let g = g.push(x);
-    lemma_seqs(g);
-    assert(active_seqs(bare(g)) =~= seqs_issued(g).filter(|q: u64| !told_to_retire(g, q))) by {
-        assert forall|q: u64| #![auto] active_seqs(bare(g)).contains(q) <==> seqs_issued(g).filter(|q: u64| !told_to_retire(g, q)).contains(q) by {
-            assert(told_to_retire(g, q) <==> q < told_prior(bare(g)));
-        }
-    }
-    assert(told_to_retire(g, 16u64) <==> 16u64 < told_prior(bare(g)));
-}
-
 proof fn lemma_so_why(cfg: SpecConfig, tp: Seq<u8>, cs: Seq<u8>, dcid: Seq<u8>, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c: u64)
     requires
         frame_so(cfg, tp, cs, dcid, g, s, x, c),
@@ -60,11 +41,7 @@ proof fn lemma_so_why(cfg: SpecConfig, tp: Seq<u8>, cs: Seq<u8>, dcid: Seq<u8>, 
     hide(ids_contradict);
     hide(retires_own);
     hide(past_buffer);
-    hide(ids_over);
     reveal(frame_so);
-    if frame_excepted(cfg, g, x, c) {
-        lemma_counted_over(cfg, g, x, c);
-    }
 }
 
 /// `lawful_at` of the frame that ended the connection, opened.
