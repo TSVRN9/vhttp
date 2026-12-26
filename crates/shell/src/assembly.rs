@@ -2,7 +2,8 @@
 //! and from what is not proved yet. All that is not proved stands in one place, `unproved`, a conjunct for each thing, by name. When one is
 //! proved, its conjunct goes from there, its lemma is called in `theorem_master`, and nothing else changes; when none is left, `boot`,
 //! `turn`, `part` and `stop` ensure `master` as it stands. Until then `unproved(..) ==> master(..)` claims no more than it says: docs/master-theorem.md,
-//! "What is left", has each conjunct with its row, and which of them our server is known not to meet.
+//! "What is left" (carryover cl-final), has each
+//! conjunct with its row, and which of them our server is known not to meet.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -39,7 +40,7 @@ verus! {
 // =====================================================================================================================
 
 /// **Everything of `master` that is not proved of the server's own schedule `r` and account `y`.** Each conjunct is a premise of
-/// `theorem_master` and of nothing else; no other is hidden in it.
+/// `theorem_master` and of nothing else; no other is hidden in it (carryover cl-final).
 pub open spec fn unproved(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
     let (t, ls) = (told_of(r, y), y.whole());
     // B, C, D and E5: `life_ok`, each act is one that `act_ok` allows (`gone_ok` among them)
