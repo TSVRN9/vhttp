@@ -1038,7 +1038,7 @@ proof fn lemma_kept_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     assert(crate::gone_told::run_told(h, cfg, run, units, ls)) by {
         reveal(crate::gone_told::run_told);
     }
-    crate::gone_tied::lemma_lift_kept(h, cfg, run, units, ls, ms, j, x);
+    crate::gone_lift::lemma_lift_kept(h, cfg, run, units, ls, ms, j, x);
 }
 
 /// `recovery_proved` of the whole lives of a run.

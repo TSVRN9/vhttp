@@ -403,8 +403,6 @@ proof fn lemma_like_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: S
     ensures
         said_like(h, cfg, l, f, g.push(y), x),
 {
-    hide(kept_for);
-    hide(time_of);
     reveal(said_like);
     lemma_said_one(h, cfg, l, g, y, x);
 }
@@ -438,6 +436,48 @@ proof fn lemma_said_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, xs: S
     }
 }
 
+/// The acts that the unit gave life `j` of slot `c`: of what the slot heard, and what HTTP/3 read and answered or was sent.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unit_parts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, j: int) -> (r: (Seq<Act>, Seq<Act>))
+    requires
+        went_on(h, old, u, new, w, w2),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        w2.who[c] == w.who[c] && w.who[c] == j,
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+    ensures
+        w.ls[j].acts.is_prefix_of(w2.ls[j].acts),
+        w2.ls[j].acts.skip(w.ls[j].acts.len() as int) == r.0 + r.1,
+        !(u is Observe) ==> forall|v: int| 0 <= v < r.1.len() ==> sent_or_said(#[trigger] r.1[v]),
+        hears(old, u, new, c) ==> r.0 == log_acts(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, heard_at(old, u, w, c),
+            draw_ix(old.hist), w.ls[j].acts.len()),
+        hears(old, u, new, c) ==> forall|v: int| 0 <= v < r.1.len() ==> is_said(#[trigger] r.1[v]),
+        !hears(old, u, new, c) ==> r.0.len() == 0,
+{
+    lemma_went_worlds(h, old, u, new, w, w2);
+    lemma_went_unit(h, old, u, new, w, w2);
+    lemma_went_grows(h, old, u, new, w, w2);
+    assert(life_grows(w.ls[j], w2.ls[j]));
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    if hears(old, u, new, c) {
+        let ss = lemma_more_heard(old, u, new, w, w2, c);
+        assert forall|v: int| 0 <= v < ss.len() implies sent_or_said(#[trigger] ss[v]) by {
+            assert(is_said(ss[v]));
+        }
+        (heard_more(w.ls[j], old.slots[c].q.log, new.slots[c].q.log, heard_at(old, u, w, c), draw_ix(old.hist)), ss)
+    } else {
+        if !(u is Observe) {
+            lemma_more_quiet(old, u, new, w, w2, c);
+        }
+        assert(Seq::<Act>::empty() + xs =~= xs);
+        (Seq::empty(), xs)
+    }
+}
+
+/// Where the datagram came in that slot `c` takes in unit `u`.
+pub open spec fn heard_at(old: SpecServer, u: Unit, w: World, c: ConnId) -> int {
+    if u is Datagram { old.hist.len() as int } else { stash_ix(old.hist, w.owner, w.who[c], old.slots[c]) }
+}
+
 /// A unit that ended the connection and has no act that takes something in: the connection's log has none either, and all the unit's acts are
 /// datagrams sent, packets refused, and what HTTP/3 read and answered.
 #[verifier::spinoff_prover]
@@ -460,34 +500,22 @@ proof fn lemma_unit_deaf(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
             &&& forall|v: int| 0 <= v < b.skip(a.len() as int).len() ==> slight(#[trigger] b.skip(a.len() as int)[v])
         }),
 {
-    lemma_went_worlds(h, old, u, new, w, w2);
-    lemma_went_unit(h, old, u, new, w, w2);
-    lemma_went_grows(h, old, u, new, w, w2);
     let j = w.who[c];
-    assert(life_grows(w.ls[j], w2.ls[j]));
+    let (ys, ss) = lemma_unit_parts(h, old, u, new, w, w2, c, j);
     let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
     let xs = b.skip(a.len() as int);
+    assert forall|v: int| 0 <= v < ys.len() implies !heard_act(#[trigger] ys[v]) by {
+        assert(xs[v] == ys[v] && b[a.len() + v] == xs[v]);
+    }
     if hears(old, u, new, c) {
-        let ss = lemma_more_heard(old, u, new, w, w2, c);
-        let at = if u is Datagram { old.hist.len() as int } else { stash_ix(old.hist, w.owner, j, old.slots[c]) };
-        let (p, q) = (old.slots[c].q, new.slots[c].q);
-        let ys = heard_more(w.ls[j], p.log, q.log, at, draw_ix(old.hist));
-        assert forall|v: int| 0 <= v < ys.len() implies !heard_act(#[trigger] ys[v]) by {
-            assert(xs == ys + ss);
-            assert(v < xs.len() && xs[v] == ys[v]);
-            assert(xs.len() == b.len() - a.len());
-            assert(b[a.len() + v] == xs[v]);
+        lemma_log_deaf(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, heard_at(old, u, w, c), draw_ix(old.hist), a.len());
+    }
+    assert forall|v: int| 0 <= v < xs.len() implies slight(#[trigger] xs[v]) by {
+        if v < ys.len() {
+            assert(xs[v] == ys[v]);
+        } else {
+            assert(xs[v] == ss[v - ys.len()]);
         }
-        lemma_log_deaf(q.log, p.log.len() as int, q.log.len() as int, at, draw_ix(old.hist), a.len());
-        assert forall|v: int| 0 <= v < xs.len() implies slight(#[trigger] xs[v]) by {
-            if v < ys.len() {
-                assert(xs[v] == ys[v]);
-            } else {
-                assert(xs[v] == ss[v - ys.len()]);
-            }
-        }
-    } else {
-        lemma_more_quiet(old, u, new, w, w2, c);
     }
 }
 
@@ -533,7 +561,6 @@ pub proof fn lemma_ends_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         ends_unit(run, m, i, c),
     decreases i,
 {
-    hide(server_ok_run);
     if i == 0 {
         lemma_led_heard(h, cfg, run, units, 0);
         assert(led_of(run, units, 0).0.who.dom().contains(c));
@@ -545,6 +572,14 @@ pub proof fn lemma_ends_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         assert(stays(run, c, i, i));
         i - 1
     }
+}
+
+/// Act `v` of `a` is the last thing an open connection did, and nothing was heard after it. It sent a datagram, or is one of the first `n`: a
+/// unit that begins after them, and does nothing an open connection does later, heard nothing.
+pub open spec fn last_word(a: Seq<Act>, v: int, n: nat) -> bool {
+    &&& 0 <= v < a.len() && live_act(a[v]) && !works_on(a, v + 1)
+    &&& a[v] is Sent || v < n
+    &&& forall|i: int| v < i < a.len() ==> !heard_act(#[trigger] a[i])
 }
 
 /// The acts `b` go on from `a` in a unit; the last act that sent anything is among them, and nothing was heard after it: nothing was heard in
@@ -559,7 +594,7 @@ proof fn lemma_none_heard(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
         !(u is Observe),
         ({
             let b = w2.ls[w.who[c]].acts;
-            &&& 0 <= s < b.len() && b[s] is Sent
+            &&& 0 <= s < b.len() && (b[s] is Sent || s < w.ls[w.who[c]].acts.len())
             &&& forall|v: int| s < v < b.len() ==> !heard_act(#[trigger] b[v])
         }),
     ensures
@@ -568,33 +603,26 @@ proof fn lemma_none_heard(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
             forall|v: int| a.len() <= v < b.len() ==> !heard_act(#[trigger] b[v])
         }),
 {
-    lemma_went_worlds(h, old, u, new, w, w2);
-    lemma_went_unit(h, old, u, new, w, w2);
-    lemma_went_grows(h, old, u, new, w, w2);
     let j = w.who[c];
-    assert(life_grows(w.ls[j], w2.ls[j]));
+    let (ys, ss) = lemma_unit_parts(h, old, u, new, w, w2, c, j);
     let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
-    let xs = b.skip(a.len() as int);
-    if s >= a.len() {
-        assert(xs[s - a.len()] == b[s]);
+    let n = s - a.len();
+    assert(a.len() <= b.len() && (ys + ss).len() == b.len() - a.len());
+    assert forall|v: int| a.len() <= v < b.len() implies #[trigger] b[v] == (ys + ss)[v - a.len()] by {
+        assert(b.skip(a.len() as int)[v - a.len()] == b[v]);
+    }
+    if n >= 0 {
         if hears(old, u, new, c) {
-            let ss = lemma_more_heard(old, u, new, w, w2, c);
-            let at = if u is Datagram { old.hist.len() as int } else { stash_ix(old.hist, w.owner, j, old.slots[c]) };
-            let (p, q) = (old.slots[c].q, new.slots[c].q);
-            let ys = heard_more(w.ls[j], p.log, q.log, at, draw_ix(old.hist));
-            assert(xs == ys + ss);
-            lemma_log_unsent(q.log, p.log.len() as int, q.log.len() as int, at, draw_ix(old.hist), a.len());
-            let n = s - a.len();
+            lemma_log_unsent(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, heard_at(old, u, w, c), draw_ix(old.hist),
+                a.len());
             if n < ys.len() {
                 assert(!(ys[n] is Sent));
             } else {
                 assert(is_said(ss[n - ys.len()]));
             }
-        } else {
-            lemma_more_quiet(old, u, new, w, w2, c);
-            assert forall|v: int| a.len() <= v < b.len() implies !heard_act(#[trigger] b[v]) by {
-                assert(sent_or_said(xs[v - a.len()]));
-            }
+        }
+        assert forall|v: int| a.len() <= v < b.len() implies !heard_act(#[trigger] b[v]) by {
+            assert(sent_or_said(ss[v - a.len()]));
         }
     }
 }
@@ -632,17 +660,27 @@ pub proof fn lemma_spoke_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
     v
 }
 
-/// A life whose slot was born with its connection closed sent nothing that an open one does.
+/// A slot that unit `m` made, its connection not open, and its life: what the first datagram brought, and what HTTP/3 made of it. The act `v`
+/// that it has at view `i` is one of these.
 #[verifier::spinoff_prover]
-pub proof fn lemma_born_mute(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
+pub proof fn lemma_born_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int) -> (ss: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         i <= units.len(),
         ends_unit(run, m, i, c),
         !run[m].slots.contains_key(c),
-        spoke_last(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v),
+        ({
+            let a = led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts;
+            0 <= v < a.len() && live_act(a[v])
+        }),
     ensures
-        false,
+        ({
+            let a = led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts;
+            let log = run[m + 1].slots[c].q.log;
+            let b = log_acts(log, 1, log.len() as int, run[m].hist.len() as int, draw_ix(run[m].hist), 0) + ss;
+            v < b.len() && b.is_prefix_of(a)
+        }),
+        forall|t: int| 0 <= t < ss.len() ==> is_said(#[trigger] ss[t]),
 {
     hide(server_ok_run);
     lemma_who_back(h, cfg, run, units, m + 1, i, c);
@@ -655,21 +693,146 @@ pub proof fn lemma_born_mute(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_quiet_since(h, cfg, run, units, m + 1, i, j);
     let ss = lemma_born_acts(run[m], units[m], run[m + 1], w, w1, c);
     let (b, a) = (w1.ls[j].acts, led_of(run, units, i).0.ls[j].acts);
-    let q = run[m + 1].slots[c].q;
-    let n = run[m].hist.len() as int;
-    lemma_log_unsent(q.log, 1, q.log.len() as int, n, draw_ix(run[m].hist), 0);
-    let ys = log_acts(q.log, 1, q.log.len() as int, n, draw_ix(run[m].hist), 0);
-    reveal(quiet_since);
-    assert(v < b.len()) by {
+    assert(v < b.len() && b.is_prefix_of(a)) by {
+        reveal(quiet_since);
         assert(live_act(a[v]));
     }
-    assert(b[v] == a[v]) by {
-        assert(a.take(b.len() as int) == b);
-    }
+    ss
+}
+
+/// None of those is a datagram sent.
+proof fn lemma_mute_first(log: Seq<TlsCall>, at: int, r: int, ss: Seq<Act>, a: Seq<Act>, v: int)
+    requires
+        (log_acts(log, 1, log.len() as int, at, r, 0) + ss).is_prefix_of(a),
+        0 <= v < (log_acts(log, 1, log.len() as int, at, r, 0) + ss).len(),
+        forall|t: int| 0 <= t < ss.len() ==> is_said(#[trigger] ss[t]),
+    ensures
+        !(a[v] is Sent),
+{
+    let ys = log_acts(log, 1, log.len() as int, at, r, 0);
+    lemma_log_unsent(log, 1, log.len() as int, at, r, 0);
+    assert((ys + ss)[v] == a[v]);
     if v < ys.len() {
-        assert(b[v] == ys[v]);
+        assert(!(ys[v] is Sent));
     } else {
-        assert(b[v] == ss[v - ys.len()]);
+        assert(is_said(ss[v - ys.len()]));
+    }
+}
+
+/// A life whose slot was born with its connection closed sent nothing that an open one does.
+#[verifier::spinoff_prover]
+pub proof fn lemma_born_mute(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        i <= units.len(),
+        ends_unit(run, m, i, c),
+        !run[m].slots.contains_key(c),
+        spoke_last(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v),
+    ensures
+        false,
+{
+    let a = led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts;
+    let ss = lemma_born_shut(h, cfg, run, units, m, i, c, v);
+    lemma_mute_first(run[m + 1].slots[c].q.log, run[m].hist.len() as int, draw_ix(run[m].hist), ss, a, v);
+}
+
+/// The unit `m` that ended the connection of slot `c`, and the life it is of, whose acts at view `i` are `a`: act `v`, an open connection's, was
+/// done by then.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ender_begins(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        i <= units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        ({
+            let a = led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts;
+            0 <= v < a.len() && live_act(a[v])
+        }),
+    ensures
+        run[m + 1].slots.contains_key(c),
+        ender_life(h, run, units, m, i, c, led_of(run, units, i).0.who[c], v),
+{
+    hide(server_ok_run);
+    assert(stays(run, c, m, i));
+    lemma_who_back(h, cfg, run, units, m, i, c);
+    lemma_who_back(h, cfg, run, units, m + 1, i, c);
+    let w1 = led_of(run, units, m + 1).0;
+    let j = w1.who[c];
+    lemma_went_on(h, cfg, run, units, m);
+    lemma_went_unit(h, run[m], units[m], run[m + 1], led_of(run, units, m).0, w1);
+    lemma_went_worlds(h, run[m], units[m], run[m + 1], led_of(run, units, m).0, w1);
+    lemma_shut_alone(run[m + 1], w1, c);
+    lemma_quiet_since(h, cfg, run, units, m + 1, i, j);
+    let (b, a) = (w1.ls[j].acts, led_of(run, units, i).0.ls[j].acts);
+    assert(v < b.len() && b.is_prefix_of(a)) by {
+        reveal(quiet_since);
+        assert(live_act(a[v]));
+    }
+    reveal(ender_life);
+}
+
+/// Slot `c` holds life `j` before and after unit `m`, and act `v` at view `i` is one of those after it.
+#[verifier::opaque]
+pub open spec fn ender_life(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, j: int, v: int) -> bool {
+    let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+    &&& w.who.contains_key(c) && w.who[c] == j && w1.who.contains_key(c) && w1.who[c] == j
+    &&& 0 <= j < w.ls.len()
+    &&& went_on(h, run[m], units[m], run[m + 1], w, w1)
+    &&& v < w1.ls[j].acts.len() && w1.ls[j].acts.is_prefix_of(led_of(run, units, i).0.ls[j].acts)
+}
+
+/// What the unit from `old` to `new` did, that ended the connection of slot `c` and heard nothing after act `v`, one of before it or a datagram
+/// sent: `lemma_ender`.
+#[verifier::spinoff_prover]
+proof fn lemma_ender_unit(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w1: World, c: ConnId, v: int)
+    requires
+        went_on(h, old, u, new, w, w1),
+        w.who.contains_key(c) && w1.who.contains_key(c),
+        w1.who[c] == w.who[c],
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
+        last_word(w1.ls[w.who[c]].acts, v, w.ls[w.who[c]].acts.len()),
+    ensures
+        ({
+            let (a, b) = (w.ls[w.who[c]].acts, w1.ls[w.who[c]].acts);
+            &&& unit_ended(old.slots[c].q, new.slots[c].q, old.last_now, times_out(old, u, new, c))
+            &&& deaf(old.slots[c].q.log, new.slots[c].q.log)
+            &&& !(u is Observe)
+            &&& a.is_prefix_of(b)
+            &&& forall|t: int| 0 <= t < b.skip(a.len() as int).len() ==> slight(#[trigger] b.skip(a.len() as int)[t])
+        }),
+{
+    lemma_went_unit(h, old, u, new, w, w1);
+    assert(old.hist.len() <= new.hist.len() && unit_turn(old, u)) by {
+        reveal(went_on);
+        reveal(crate::judged_run::unit_at);
+    }
+    assert(!(u is Observe));
+    lemma_none_heard(h, old, u, new, w, w1, c, v);
+    lemma_unit_deaf(h, old, u, new, w, w1, c);
+    lemma_unit_ended(old, u, new, c);
+}
+
+/// The first acts have the last word too, if it is one of them.
+proof fn lemma_word_first(b: Seq<Act>, a: Seq<Act>, v: int, n: nat)
+    requires
+        b.is_prefix_of(a),
+        v < b.len(),
+        last_word(a, v, n),
+    ensures
+        last_word(b, v, n),
+{
+    assert forall|i: int| 0 <= i < b.len() implies #[trigger] b[i] == a[i] by {}
+    assert(b[v] == a[v]);
+    if works_on(b, v + 1) {
+        let i = choose|i: int| v + 1 <= i < b.len() && #[trigger] live_act(b[i]);
+        assert(live_act(a[i]));
+        assert(works_on(a, v + 1));
+    }
+    assert forall|i: int| v < i < b.len() implies !heard_act(#[trigger] b[i]) by {
+        assert(b[i] == a[i]);
     }
 }
 
@@ -682,7 +845,7 @@ pub proof fn lemma_ender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         i <= units.len(),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
-        spoke_last(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v),
+        last_word(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v, led_of(run, units, m).0.ls[led_of(run, units, i).0.who[c]].acts.len()),
     ensures
         ({
             let j = led_of(run, units, i).0.who[c];
@@ -697,35 +860,12 @@ pub proof fn lemma_ender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             &&& forall|t: int| 0 <= t < b.skip(a.len() as int).len() ==> slight(#[trigger] b.skip(a.len() as int)[t])
         }),
 {
-    hide(server_ok_run);
-    assert(stays(run, c, m, i));
-    lemma_who_back(h, cfg, run, units, m, i, c);
-    lemma_who_back(h, cfg, run, units, m + 1, i, c);
-    let (old, u, new) = (run[m], units[m], run[m + 1]);
+    let j = led_of(run, units, i).0.who[c];
     let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
-    let j = w.who[c];
-    lemma_went_on(h, cfg, run, units, m);
-    lemma_went_unit(h, old, u, new, w, w1);
-    lemma_went_worlds(h, old, u, new, w, w1);
-    lemma_shut_alone(new, w1, c);
-    lemma_quiet_since(h, cfg, run, units, m + 1, i, j);
-    let (b, a) = (w1.ls[j].acts, led_of(run, units, i).0.ls[j].acts);
-    assert(!(u is Observe));
-    assert(old.hist.len() <= new.hist.len()) by {
-        reveal(went_on);
-        reveal(crate::judged_run::unit_at);
-    }
-    assert(v < b.len() && b[v] == a[v] && forall|t: int| v < t < b.len() ==> !heard_act(#[trigger] b[t])) by {
-        reveal(quiet_since);
-        assert(live_act(a[v]));
-        assert(a.take(b.len() as int) == b);
-        assert forall|t: int| v < t < b.len() implies !heard_act(#[trigger] b[t]) by {
-            assert(b[t] == a[t]);
-        }
-    }
-    lemma_none_heard(h, old, u, new, w, w1, c, v);
-    lemma_unit_deaf(h, old, u, new, w, w1, c);
-    lemma_unit_ended(old, u, new, c);
+    lemma_ender_begins(h, cfg, run, units, m, i, c, v);
+    reveal(ender_life);
+    lemma_word_first(w1.ls[j].acts, led_of(run, units, i).0.ls[j].acts, v, w.ls[j].acts.len());
+    lemma_ender_unit(h, run[m], units[m], run[m + 1], w, w1, c, v);
 }
 
 // =====================================================================================================================
@@ -763,7 +903,6 @@ proof fn lemma_rx_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     ensures
         run[k].slots[c].q.h3s.conn.rx_log.len() == quictls::api_spec::qs_acts::got_pkts(run[k].slots[c].q.log).len(),
 {
-    hide(server_ok_run);
     crate::client_reset::lemma_view_told(h, cfg, run, units, k, c);
     lemma_rx_told(h, run[k], led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]], run[k].slots[c].q);
 }
@@ -844,7 +983,6 @@ pub proof fn lemma_kept_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         state_told(run[k].hist, run[k].last_now, since_to(run, units, k, c, t, n), run[k].slots[c].q.h3s.conn),
     decreases k - m,
 {
-    hide(unit_turn);
     if m < k {
         let i = k - 1;
         assert(stays(run, c, m, i));
@@ -858,7 +996,49 @@ pub proof fn lemma_kept_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
 }
 
-/// The whole acts of the life after the unit that ended its connection: those before it and the unit's, which leave how long it is kept.
+/// The whole acts of life `j` after unit `m`, that left the connection of slot `c` not open: those before it, then the unit's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ender_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m + 1].slots.contains_key(c),
+        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        led_of(run, units, m).0.ls[j].acts.len() > 0,
+    ensures
+        whole_of(run, units, m + 1)[j] == put_all(
+            whole_of(run, units, m)[j],
+            led_of(run, units, m + 1).0.ls[j].acts.skip(led_of(run, units, m).0.ls[j].acts.len() as int),
+        ),
+        ({
+            let f = whole_of(run, units, m)[j];
+            f.len() > 0 && (f[0] is Opened || f[0] is Refused)
+        }),
+        led_of(run, units, m).0.ls[j].acts.is_prefix_of(led_of(run, units, m + 1).0.ls[j].acts),
+{
+    hide(server_ok_run);
+    let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+    let f = whole_of(run, units, m)[j];
+    lemma_went_on(h, cfg, run, units, m);
+    lemma_went_worlds(h, run[m], units[m], run[m + 1], w, w1);
+    lemma_went_grows(h, run[m], units[m], run[m + 1], w, w1);
+    assert(life_grows(w.ls[j], w1.ls[j]));
+    assert(led(w1, j) && leader(w1, j) == c);
+    assert(whole_of(run, units, m + 1)[j] == put_all(f, w1.ls[j].acts.skip(w.ls[j].acts.len() as int))) by {
+        reveal(whole_next);
+    }
+    lemma_wholes_upto(h, cfg, run, units, m, m);
+    assert(f.len() > 0 && (f[0] is Opened || f[0] is Refused)) by {
+        reveal(wholes);
+        assert(ticks_ok(run[m].hist, w.ls[j]));
+        lemma_strip_len(w.ls[j].acts);
+        lemma_strip_len(f);
+    }
+}
+
+/// They leave how long it is kept.
 #[verifier::spinoff_prover]
 proof fn lemma_ender_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, l: Life, x: Addr)
     requires
@@ -881,32 +1061,26 @@ proof fn lemma_ender_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             said_like(h, cfg, l, whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j], x)
         }),
 {
-    hide(server_ok_run);
     let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
     let j = w1.who[c];
     let xs = w1.ls[j].acts.skip(w.ls[j].acts.len() as int);
-    let f = whole_of(run, units, m)[j];
-    lemma_went_on(h, cfg, run, units, m);
-    lemma_went_worlds(h, run[m], units[m], run[m + 1], w, w1);
-    lemma_went_grows(h, run[m], units[m], run[m + 1], w, w1);
-    assert(led(w1, j));
-    assert(leader(w1, j) == c);
-    assert(whole_of(run, units, m + 1)[j] == put_all(f, xs)) by {
-        reveal(whole_next);
-    }
-    lemma_wholes_upto(h, cfg, run, units, m, m);
-    assert(f.len() > 0 && (f[0] is Opened || f[0] is Refused)) by {
-        reveal(wholes);
-        assert(ticks_ok(run[m].hist, w.ls[j]));
-        lemma_strip_len(w.ls[j].acts);
-        lemma_strip_len(f);
-    }
+    lemma_ender_whole(h, cfg, run, units, m, c, j);
+    lemma_home_skip(h, w1.ls[j].acts, w.ls[j].acts.len() as int, x);
+    lemma_slight_mild(h, xs, x);
+    lemma_said_all(h, cfg, l, whole_of(run, units, m)[j], xs, x);
+}
+
+proof fn lemma_slight_mild(h: Seq<Ev>, xs: Seq<Act>, x: Addr)
+    requires
+        homebody(h, xs, x),
+        forall|t: int| 0 <= t < xs.len() ==> slight(#[trigger] xs[t]),
+    ensures
+        forall|t: int| 0 <= t < xs.len() ==> mild(h, #[trigger] xs[t], x),
+{
     assert forall|t: int| 0 <= t < xs.len() implies mild(h, #[trigger] xs[t], x) by {
         reveal(homebody);
-        assert(slight(xs[t]));
-        assert(home_act(h, w1.ls[j].acts[w.ls[j].acts.len() + t], x));
+        assert(slight(xs[t]) && home_act(h, xs[t], x));
     }
-    lemma_said_all(h, cfg, l, f, xs, x);
 }
 
 /// The connection that unit `m` ended is kept as `kept_till` says, at view `i`.
@@ -918,11 +1092,10 @@ pub proof fn lemma_kept_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         i <= units.len(),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
-        spoke_last(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v),
+        last_word(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v, led_of(run, units, m).0.ls[led_of(run, units, i).0.who[c]].acts.len()),
     ensures
         state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(end_of(run, m, c)), None), run[i].slots[c].q.h3s.conn),
 {
-    hide(server_ok_run);
     lemma_ender(h, cfg, run, units, m, i, c, v);
     lemma_over(h, cfg, run, units, m, c);
     lemma_over(h, cfg, run, units, m + 1, c);
@@ -1010,7 +1183,7 @@ proof fn lemma_ender_like(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
         led_of(run, units, i).0.who[c] == j,
-        spoke_last(led_of(run, units, i).0.ls[j].acts, v),
+        last_word(led_of(run, units, i).0.ls[j].acts, v, led_of(run, units, m).0.ls[j].acts.len()),
         f == whole_of(run, units, m)[j],
         g == whole_of(run, units, m + 1)[j],
         homebody(h, f, x),
@@ -1036,7 +1209,7 @@ pub proof fn lemma_ender_who(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
         led_of(run, units, i).0.who[c] == j,
-        spoke_last(led_of(run, units, i).0.ls[j].acts, v),
+        last_word(led_of(run, units, i).0.ls[j].acts, v, led_of(run, units, m).0.ls[j].acts.len()),
     ensures
         led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
         led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
@@ -1069,7 +1242,7 @@ pub proof fn lemma_end_late(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
         led_of(run, units, i).0.who[c] == j,
-        spoke_last(led_of(run, units, i).0.ls[j].acts, v),
+        last_word(led_of(run, units, i).0.ls[j].acts, v, led_of(run, units, m).0.ls[j].acts.len()),
         g == whole_of(run, units, m + 1)[j],
         tps_as(led_of(run, units, m).0, ls),
         stayed(h, led_of(run, units, m).0, j, x),

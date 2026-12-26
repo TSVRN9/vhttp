@@ -1,0 +1,447 @@
+//! `master::gone_kept` of the server's own lives (`lemma_lift_kept`): from the unit that ended a connection (gone_kept.rs), its first close
+//! (gone_tied.rs), to the unit that dropped its state.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::blind_gone::*;
+use crate::client_reset::lemma_view_told;
+use crate::exact::*;
+use crate::gone::*;
+use crate::gone_kept::*;
+use crate::gone_tied::*;
+use crate::gone_told::*;
+use crate::gone_waited::*;
+use crate::h3_told::is_said;
+use crate::heard::*;
+use crate::home::*;
+use crate::home_ack::*;
+use crate::home_fired::viewed;
+use crate::home_rtt::*;
+use crate::home_run::*;
+use crate::home_unit::*;
+use crate::idled::{idled_at, lemma_idled, lemma_sent_now};
+use crate::lives::*;
+use crate::master::*;
+use crate::outs::*;
+use crate::slept::*;
+use crate::strip::*;
+use crate::theorem::*;
+use crate::woven::*;
+use crate::wrote::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::*;
+use quic::api_spec::numbered::{spent_all, spent_count};
+use quic::datagram::SpecOutDatagram;
+use quic::payload::PacketKind;
+use quic::route::ConnId;
+
+verus! {
+
+// =====================================================================================================================
+// The drop
+// =====================================================================================================================
+
+/// Why the connection of slot `c`, that unit `m` ended for nothing it heard, is Closed at view `i`: `kept_till` over the acts of its life.
+#[verifier::spinoff_prover]
+proof fn lemma_kept_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, a: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ls),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        a == led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts,
+        last_word(a, v, led_of(run, units, m).0.ls[led_of(run, units, i).0.who[c]].acts.len()),
+    ensures
+        ({
+            ||| end_of(run, m, c) <= run[i].last_now
+            ||| token_came(h, a, run[i].hist.len() as int)
+            ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
+            ||| asked_path(h, a)
+            ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
+        }),
+{
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    let q = run[i].slots[c].q.h3s.conn;
+    let x = since_to(run, units, i, c, Some(end_of(run, m, c)), None);
+    lemma_kept_view(h, cfg, run, units, m, i, c, v);
+    assert(kept_till(run[i].hist, run[i].last_now, x, q, end_of(run, m, c))) by {
+        reveal(state_told);
+    }
+    crate::taken::lemma_prefix(h, cfg, run, units, i);
+    crate::master_proof::lemma_clock_low(h, cfg, run, units, i);
+    assert(run[i].slots.contains_key(c));
+    lemma_who_back(h, cfg, run, units, i, i, c);
+    lemma_view_told(h, cfg, run, units, i, c);
+    lemma_logs_as(h, run[i], led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]], run[i].slots[c].q);
+    if token_end(run[i].hist, q) {
+        lemma_token_told(h, a, run[i].hist.len() as int, q);
+    } else if spent_all(q.out_log) {
+        assert(sents(a) == q.out_log.map_values(|l: SpecOutDatagram| l.packets)) by {
+            reveal(logs_as);
+            lemma_unfold_v_out_log(q);
+        }
+        lemma_spent_acts(h, a, q.out_log);
+    } else if x.timed {
+        let k = choose|k: int| 0 <= k < i && stays(run, c, k, i) && #[trigger] times_out(run[k], units[k], run[k + 1], c);
+        if !timed_slot(run, units, k, i, c) {
+            lemma_asked_told(h, cfg, run, units, ls, k, i, c);
+        }
+    }
+}
+
+/// Those of them that are of the acts are of the whole acts too.
+proof fn lemma_why_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, at: int)
+    requires
+        strip(a) == strip(g),
+        starts(a) && starts(g),
+    ensures
+        token_came(h, a, at) ==> token_came(h, g, at),
+        asked_path(h, a) ==> asked_path(h, g),
+        pkts(h, a) == pkts(h, g),
+        time_of(h, a) == time_of(h, g),
+{
+    lemma_blind(h, a);
+    lemma_blind(h, g);
+}
+
+/// The whole acts of the life at view `m`, where its connection was not open: the first of `g`, all but the last of its acts, and the rest are
+/// no open connection's.
+#[verifier::spinoff_prover]
+proof fn lemma_shut_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, j: int, b: Seq<Act>, g: Seq<Act>, f: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m <= i <= units.len(),
+        stays(run, c, m, i),
+        !(run[m].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        led_of(run, units, m).0.who[c] == j,
+        b.len() > 0 && b.last() is Gone && b.drop_last() == led_of(run, units, i).0.ls[j].acts,
+        g == whole_of(run, units, units.len() as int)[j],
+        strip(g) == strip(b) && strip(g.drop_last()) == strip(b.drop_last()),
+        f == whole_of(run, units, m)[j],
+    ensures
+        f.len() < g.len(),
+        g.drop_last().take(f.len() as int) == f,
+        !works_on(g.drop_last(), f.len() as int),
+        led_of(run, units, m).0.ls[j].acts.len() <= b.len() - 1,
+        strip(b.drop_last().take(led_of(run, units, m).0.ls[j].acts.len() as int)) == strip(f),
+{
+    let n = units.len() as int;
+    let (a0, a) = (led_of(run, units, m).0.ls[j].acts, b.drop_last());
+    assert(run[m].slots.contains_key(c));
+    lemma_who_back(h, cfg, run, units, m, m, c);
+    lemma_led_heard(h, cfg, run, units, m);
+    lemma_shut_alone(run[m], led_of(run, units, m).0, c);
+    lemma_quiet_since(h, cfg, run, units, m, i, j);
+    assert(a0.is_prefix_of(a) && !works_on(a, a0.len() as int)) by {
+        reveal(quiet_since);
+    }
+    lemma_wholes_upto(h, cfg, run, units, m, m);
+    lemma_wholes_upto(h, cfg, run, units, m, n);
+    assert(strip(f) == strip(a0) && f.is_prefix_of(g)) by {
+        reveal(wholes);
+    }
+    lemma_before_gone(a0, b, f, g);
+    assert(a.take(a0.len() as int) == a0);
+    if works_on(g.drop_last(), f.len() as int) {
+        lemma_blind_works(a, g.drop_last(), a0.len() as int, f.len() as int);
+    }
+}
+
+/// The parts of `lasted_at`.
+#[verifier::spinoff_prover]
+proof fn lemma_lasted(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, f: Seq<Act>, now: u64)
+    requires
+        f.len() <= g.len(),
+        g.take(f.len() as int) == f,
+        !works_on(g, f.len() as int),
+        now >= time_of(h, f) + kept_for(h, cfg, l, f, false),
+        time_of(h, g) == now,
+        unproved(g) || tied(h, g, f.len() as int, time_of(h, f)),
+    ensures
+        lasted_at(h, cfg, l, g, f.len() as int),
+{
+    reveal(tied);
+}
+
+/// The tie of the whole acts `e`.
+#[verifier::spinoff_prover]
+proof fn lemma_whole_tied(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, m: int, i: int, c: ConnId, j: int, a: Seq<Act>, e: Seq<Act>, k: int)
+    requires
+        run_told(h, cfg, run, units, ts),
+        0 <= m <= i <= units.len(),
+        stays(run, c, m, i),
+        !(run[m].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        led_of(run, units, m).0.who[c] == j,
+        a == led_of(run, units, i).0.ls[j].acts,
+        strip(a) == strip(e),
+        starts(a) && starts(e),
+        0 <= k <= e.len(),
+        led_of(run, units, m).0.ls[j].acts.len() <= a.len(),
+        strip(a.take(led_of(run, units, m).0.ls[j].acts.len() as int)) == strip(e.take(k)),
+        !moved_about(h, ts[j]),
+    ensures
+        unproved(e) || tied(h, e, k, run[m].last_now),
+{
+    lemma_tied(h, cfg, run, units, ts, m, i, c, j);
+    if unproved(a) {
+        lemma_unproved_blind(a, e);
+    } else {
+        lemma_tied_blind(h, a, e, led_of(run, units, m).0.ls[j].acts.len() as int, k, run[m].last_now);
+    }
+}
+
+/// From the unit `m` that ended the connection to `i`, which dropped its state, by the whole acts `g`: those up to unit `m` come first, the rest are
+/// no open connection's, and a first close among them went at the time of the unit.
+#[verifier::spinoff_prover]
+pub proof fn lemma_drop_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, m: int, i: int, c: ConnId, j: int, b: Seq<Act>, g: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ts),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        led_of(run, units, m + 1).0.who[c] == j,
+        led_of(run, units, i).0.who[c] == j,
+        b.len() > 0 && b.last() is Gone && b.drop_last() == led_of(run, units, i).0.ls[j].acts,
+        g == whole_of(run, units, units.len() as int)[j],
+        strip(g) == strip(b) && strip(g.drop_last()) == strip(b.drop_last()),
+        starts(b.drop_last()) && starts(g.drop_last()),
+        !moved_about(h, ts[j]),
+    ensures
+        ({
+            let (e, f) = (g.drop_last(), whole_of(run, units, m + 1)[j]);
+            &&& f.len() < g.len() && e.take(f.len() as int) == f
+            &&& !works_on(e, f.len() as int)
+            &&& time_of(h, e) == run[i].last_now
+            &&& unproved(e) || tied(h, e, f.len() as int, run[m + 1].last_now)
+        }),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    let (a, e) = (b.drop_last(), g.drop_last());
+    let f = whole_of(run, units, m + 1)[j];
+    lemma_shut_acts(h, cfg, run, units, m + 1, i, c, j, b, g, f);
+    lemma_why_blind(h, a, e, 0);
+    assert(time_of(h, a) == run[i].last_now) by {
+        assert(run[i].slots.contains_key(c));
+        lemma_who_back(h, cfg, run, units, i, i, c);
+        lemma_idled(h, cfg, run, units, i);
+        reveal(idled_at);
+    }
+    lemma_whole_tied(h, cfg, run, units, ts, m + 1, i, c, j, a, e, f.len() as int);
+}
+
+/// `lemma_end_late` of a client that stayed at `x`.
+#[verifier::spinoff_prover]
+proof fn lemma_lasts_pto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, x: Addr, j: int, f: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        led_of(run, units, i).0.who[c] == j,
+        last_word(led_of(run, units, i).0.ls[j].acts, v, led_of(run, units, m).0.ls[j].acts.len()),
+        f == whole_of(run, units, m + 1)[j],
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        stayed(h, led_of(run, units, units.len() as int).0, j, x),
+        end_of(run, m, c) <= run[i].last_now,
+    ensures
+        time_of(h, f) + kept_for(h, cfg, ls[j], f, false) <= run[i].last_now,
+        time_of(h, f) == run[m].last_now,
+{
+    hide(server_ok_run);
+    lemma_ender_who(h, cfg, run, units, m, i, c, v, j);
+    lemma_led_heard(h, cfg, run, units, m);
+    lemma_stayed_at(h, cfg, run, units, ls, m, units.len() as int, j, x);
+    lemma_led_heard(h, cfg, run, units, m + 1);
+    lemma_stayed_at(h, cfg, run, units, ls, m + 1, units.len() as int, j, x);
+    assert(homebody(h, led_of(run, units, m + 1).0.ls[j].acts, x)) by {
+        reveal(stayed);
+    }
+    lemma_end_late(h, cfg, run, units, ls, m, i, c, v, x, j, f);
+}
+
+/// It was kept for three times its PTO.
+#[verifier::spinoff_prover]
+proof fn lemma_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, x: Addr, j: int,
+    b: Seq<Act>, g: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ts),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        led_of(run, units, i).0.who[c] == j,
+        b.len() > 0 && b.last() is Gone && b.drop_last() == led_of(run, units, i).0.ls[j].acts,
+        last_word(b.drop_last(), v, led_of(run, units, m).0.ls[j].acts.len()),
+        g == whole_of(run, units, units.len() as int)[j],
+        strip(g) == strip(b) && strip(g.drop_last()) == strip(b.drop_last()),
+        starts(b.drop_last()) && starts(g.drop_last()),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        stayed(h, led_of(run, units, units.len() as int).0, j, x),
+        !moved_about(h, ts[j]),
+        end_of(run, m, c) <= run[i].last_now,
+    ensures
+        exists|n: int| #[trigger] lasted_at(h, cfg, ls[j], g.drop_last(), n),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    let e = g.drop_last();
+    let f = whole_of(run, units, m + 1)[j];
+    lemma_ender_who(h, cfg, run, units, m, i, c, v, j);
+    lemma_lasts_pto(h, cfg, run, units, ls, m, i, c, v, x, j, f);
+    lemma_drop_side(h, cfg, run, units, ts, m, i, c, j, b, g);
+    lemma_ender_now(h, cfg, run, units, m, i, c, v);
+    lemma_lasted(h, cfg, ls[j], e, f, run[i].last_now);
+}
+
+/// The unit that ended it is no clock read.
+#[verifier::spinoff_prover]
+proof fn lemma_ender_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        i <= units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        last_word(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v, led_of(run, units, m).0.ls[led_of(run, units, i).0.who[c]].acts.len()),
+    ensures
+        run[m + 1].last_now == run[m].last_now,
+{
+    lemma_ender(h, cfg, run, units, m, i, c, v);
+    lemma_unit_of(h, cfg, run, units, m);
+    lemma_quiet_now(run[m], units[m], run[m + 1]);
+}
+
+/// What `gone_kept` says of the acts `a` of life `l`, whose state went at `at`.
+pub open spec fn kept_or_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
+    ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
+    ||| token_came(h, a, at)
+    ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
+    ||| asked_path(h, a)
+}
+
+/// Life `j`, over with the drop of slot `c` in unit `i`: `ts` are the lives, `ls` the same whole.
+#[verifier::opaque]
+pub open spec fn lift_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId) -> bool {
+    let (n, l, z) = (units.len() as int, ts[j], ls[j]);
+    &&& run_told(h, cfg, run, units, ts)
+    &&& ts == led_of(run, units, n).0.ls
+    &&& tps_as(led_of(run, units, n).0, ls)
+    &&& z.acts == whole_of(run, units, n)[j]
+    &&& stayed(h, led_of(run, units, n).0, j, x)
+    &&& l.acts.len() > 0 && l.acts.last() is Gone && z.acts.len() > 0 && z.acts.last() == (Act::Gone { at: run[i].hist.len() as int })
+    &&& strip(z.acts) == strip(l.acts) && strip(z.acts.drop_last()) == strip(l.acts.drop_last())
+    &&& starts(l.acts.drop_last()) && starts(z.acts.drop_last())
+    &&& l.acts.drop_last() == led_of(run, units, i).0.ls[j].acts
+    &&& 0 <= i < units.len() && run[i].slots.contains_key(c) && led_of(run, units, i).0.who[c] == j
+    &&& led_of(run, units, i).0.who.contains_key(c)
+    &&& run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed
+    &&& !moved_about(h, l)
+}
+
+/// The unit that dropped the state of a life that is over.
+#[verifier::spinoff_prover]
+pub proof fn lemma_lift_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr) -> (r: (int, ConnId))
+    requires
+        run_told(h, cfg, run, units, ts),
+        ts == led_of(run, units, units.len() as int).0.ls,
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        0 <= j < ts.len(),
+        same_life(ts[j], ls[j]),
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        life_timed(h, ts[j]),
+        life_timed(h, ls[j]),
+        stayed(h, led_of(run, units, units.len() as int).0, j, x),
+        one_address(h, ls[j], x),
+        ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
+    ensures
+        lift_from(h, cfg, run, units, ts, ls, j, x, r.0, r.1),
+{
+    let n = units.len() as int;
+    let (l, z) = (ts[j], ls[j]);
+    assert(server_ok_run(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    lemma_rest_last(l, z);
+    let (i, c) = lemma_gone_unit(h, cfg, run, units, n, j);
+    assert(l.acts.drop_last() =~= led_of(run, units, i).0.ls[j].acts);
+    assert(strip(z.acts) == strip(l.acts)) by {
+        reveal(same_life);
+    }
+    if moved_about(h, l) {
+        lemma_moved(h, l, z);
+        assert(false);
+    }
+    reveal(lift_from);
+    (i, c)
+}
+
+/// Of a life whose connection unit `m` ended while it heard nothing.
+#[verifier::spinoff_prover]
+pub proof fn lemma_kept_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, m: int,
+    v: int)
+    requires
+        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        last_word(ts[j].acts.drop_last(), v, led_of(run, units, m).0.ls[j].acts.len()),
+    ensures
+        kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int),
+{
+    reveal(lift_from);
+    let n = units.len() as int;
+    let (l, z) = (ts[j], ls[j]);
+    let (a, g) = (l.acts.drop_last(), z.acts.drop_last());
+    lemma_kept_why(h, cfg, run, units, ts, m, i, c, v, a);
+    lemma_why_blind(h, a, g, run[i].hist.len() as int);
+    if end_of(run, m, c) <= run[i].last_now {
+        lemma_lasts(h, cfg, run, units, ts, ls, m, i, c, v, x, j, l.acts, z.acts);
+    } else if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {
+        let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
+        assert(tps_as(led_of(run, units, n).0, ts));
+        lemma_timed_waited(h, cfg, run, units, ts, ls, k, i, c, x, l.acts, z.acts);
+    }
+}
+
+/// Of the whole life of a connection to `x`: `ts` are the lives, `ls` the same whole.
+#[verifier::spinoff_prover]
+pub proof fn lemma_lift_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr)
+    requires
+        run_told(h, cfg, run, units, ts),
+        ts == led_of(run, units, units.len() as int).0.ls,
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        0 <= j < ts.len(),
+        same_life(ts[j], ls[j]),
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        life_timed(h, ts[j]),
+        life_timed(h, ls[j]),
+        stayed(h, led_of(run, units, units.len() as int).0, j, x),
+        one_address(h, ls[j], x),
+    ensures
+        gone_kept(h, cfg, ls[j]),
+{
+    let g = ls[j].acts.drop_last();
+    if ls[j].acts.len() > 0 && ls[j].acts.last() is Gone && exists|s: int| #[trigger] spoke_last(g, s) {
+        let s = choose|s: int| #[trigger] spoke_last(g, s);
+        let (i, c) = lemma_lift_from(h, cfg, run, units, ts, ls, j, x);
+        reveal(lift_from);
+        assert(server_ok_run(h, cfg, run, units)) by {
+            reveal(run_told);
+        }
+        let v = lemma_spoke_blind(ts[j].acts.drop_last(), g, s);
+        let m = lemma_ends_unit(h, cfg, run, units, i, c);
+        if !run[m].slots.contains_key(c) {
+            lemma_born_mute(h, cfg, run, units, m, i, c, v);
+        }
+        lemma_kept_else(h, cfg, run, units, ts, ls, j, x, i, c, m, v);
+    }
+}
+
+} // verus!

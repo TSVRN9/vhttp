@@ -161,11 +161,55 @@ pub open spec fn lasted_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
 
 /// The state of a connection to one address that ended by itself, or for a packet it refused, goes only after three times its PTO; or its time
 /// was up (`waited_at`), the client had sent the reset token (it has no state, and the server need keep none), no packet number was left
-/// for a word, or the path had failed. What a connection does that ended for a packet it took or for TLS is not said here.
+/// for a word, or the path had failed. Of a connection that ended for a packet it took, `gone_took` speaks.
 pub open spec fn gone_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> {
         let a = l.acts.drop_last();
         (exists|s: int| #[trigger] spoke_last(a, s)) ==> {
+            ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
+            ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
+            ||| token_came(h, a, at)
+            ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
+            ||| asked_path(h, a)
+        }
+    })
+}
+
+/// Act `s` of `a`, the last thing an open connection did, opened a packet, and nothing was taken after it. It was the first thing that its
+/// datagram gave: no packet of that datagram comes before, and no bytes for TLS since something was last sent. The connection was there before.
+pub open spec fn took_last(a: Seq<Act>, s: int) -> bool {
+    &&& 0 < s < a.len() && a[s] is Opened && !works_on(a, s + 1)
+    &&& forall|i: int| s < i < a.len() ==> !heard_act(#[trigger] a[i])
+    &&& forall|i: int| 0 <= i < s && dgram_of(#[trigger] a[i]) is Some ==> dgram_of(a[i]) != dgram_of(a[s])
+    &&& forall|i: int| 0 <= i < s && (#[trigger] a[i]) is Tls ==> exists|k: int| i < k < s && (#[trigger] a[k]) is Sent
+}
+
+/// The connection was over once it had taken the packet that ends the acts `n` of `a`, and was kept from then on for three times its PTO as
+/// some first frames of that packet left it (`ended_for`). The first CONNECTION_CLOSE as in `lasted_at`.
+pub open spec fn lasted_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
+    &&& time_of(h, a.take(n)) + ended_for(h, cfg, l, a.take(n), false) <= time_of(h, a)
+    &&& unproved(a) || forall|i: int| n <= i < a.len() && (#[trigger] a[i]) is Sent && closed_by_us(h, a.take(i)) is None ==> time_of(
+        h,
+        a.take(i),
+    ) == time_of(h, a.take(n))
+}
+
+/// The packet that act `x` opened tells us to retire connection IDs: it may leave us none to send with (RFC 9000 §5.1.2).
+pub open spec fn asks_retire(x: Act) -> bool {
+    exists|i: int| 0 <= i < x->Opened_p.frames.len() && ((#[trigger] x->Opened_p.frames[i]) matches SpecFrame::NewConnectionId { retire_prior_to, .. }
+        && retire_prior_to > 0)
+}
+
+/// The state of a connection to one address that did nothing after a packet it took goes only after three times its PTO, from that packet on, or from a
+/// later end that nothing heard brought; or for one of the reasons that `gone_kept` has; or at once, if the packet asked us to retire the
+/// connection IDs we had. What a connection does that ended for a later packet of a datagram, for what TLS made of one, or for the first
+/// datagram of all, is not said here.
+pub open spec fn gone_took(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> {
+        let a = l.acts.drop_last();
+        forall|s: int| #[trigger] took_last(a, s) ==> {
+            ||| lasted_for(h, cfg, l, a, s + 1)
+            ||| asks_retire(a[s])
             ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
             ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
             ||| token_came(h, a, at)

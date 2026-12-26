@@ -519,6 +519,20 @@ pub open spec fn count_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o:
     if exists|i: int| 0 <= i < n && #[trigger] news(h, cfg, l, q, o, i) { 0 } else { pto_count(h, cfg, l, q) }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
+//# Thus, a client MUST discard Initial keys when it first sends a
+//# Handshake packet and a server MUST discard Initial keys when it first
+//# successfully processes a Handshake packet.
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2
+//# When Initial or Handshake keys are discarded, the PTO and loss
+//# detection timers MUST be reset, because discarding keys indicates
+//# forward progress and the loss detection timer might have been set for a
+//# now- discarded packet number space.
+/// The packet that `o` opened after `q` ends the Initial space, whichever of its frames were taken, and the backoff with it.
+pub open spec fn ends_initial(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act) -> bool {
+    o->Opened_p.kind is Handshake && !discarded(h, cfg, l, q, PacketKind::Initial)
+}
+
 /// `kept_for` of a connection that ended within the packet the last act of `a` opened, once `n` of its frames were taken: they alone gave
 /// the round trip a sample and ended the backoff. The path is the one before the packet or after it: which it is may not be settled yet.
 #[verifier::opaque]
@@ -527,7 +541,8 @@ pub open spec fn kept_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: 
     let b = q.push(cut_to(o, n));
     let x = ptos_to(h, cfg, l, b, current_path(h, cfg, l, a));
     let y = if q.len() == 0 { x } else { ptos_to(h, cfg, l, b, current_path(h, cfg, l, q)) };
-    (if long { longest_ptos(h, cfg, l, b, b.len()) } else if y < x { y } else { x }) * pow2(count_cut(h, cfg, l, q, o, n))
+    let c = if !long && ends_initial(h, cfg, l, q, o) { 0 } else { count_cut(h, cfg, l, q, o, n) };
+    (if long { longest_ptos(h, cfg, l, b, b.len()) } else if y < x { y } else { x }) * pow2(c)
 }
 
 /// The least of `kept_for` and the first `n + 1` of `kept_cut`; with `long` the most.

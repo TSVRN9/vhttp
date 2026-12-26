@@ -236,8 +236,11 @@ proof fn lemma_cut_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: i
     lemma_cut_unmeasured(h, cfg, l, o, m, ev_peer(h[c->Opened_at]));
     assert(tls(h, cfg, l, seq![c]).1 =~= Seq::empty());
     lemma_longest_one(h, cfg, l, c);
+    let x = 3 * rtt_base(rtt_init(), their_mad(Seq::empty()), PacketKind::OneRtt);
+    assert(a.last() == a[0] && q.push(c).len() == 1);
+    assert(count_cut(h, cfg, l, q, o, m) == 0);
+    lemma_no_doubling(x);
     reveal(kept_cut);
-    lemma2_to64();
 }
 
 } // verus!

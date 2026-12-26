@@ -65,6 +65,7 @@ pub proof fn lemma_good_gone(r: Run)
         gone_known(hist(r), r.cfg, life(r)),
         gone_waited(hist(r), r.cfg, life(r)),
         gone_kept(hist(r), r.cfg, life(r)),
+        gone_took(hist(r), r.cfg, life(r)),
 {
     let (h, l) = (hist(r), life(r));
     lemma_event(r);
@@ -267,6 +268,23 @@ pub proof fn lemma_close_alone(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         let a = l.acts.drop_last();
         assert forall|s: int| !#[trigger] spoke_last(a, s) by {
             if spoke_last(a, s) {
+                assert(a[s] == l.acts[s]);
+            }
+        }
+    }
+}
+
+/// No packet was opened after the first: `gone_took` says nothing of the connection.
+pub proof fn lemma_took_none(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        forall|i: int| 0 < i < l.acts.len() ==> !((#[trigger] l.acts[i]) is Opened),
+    ensures
+        gone_took(h, cfg, l),
+{
+    if l.acts.len() > 0 {
+        let a = l.acts.drop_last();
+        assert forall|s: int| !#[trigger] took_last(a, s) by {
+            if took_last(a, s) {
                 assert(a[s] == l.acts[s]);
             }
         }

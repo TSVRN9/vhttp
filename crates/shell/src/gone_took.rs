@@ -13,7 +13,7 @@ use crate::master::*;
 use crate::recs::*;
 use crate::theorem::*;
 use crate::woven::slot_addr;
-use quic::api::recovery::{sp, AckTp};
+use quic::api::recovery::{rtt_base, sp, AckTp};
 use quic::api_spec::evict::path_slot;
 use quic::api_spec::ld_after::*;
 use quic::api_spec::ld_fate::{holds, lemma_flight_step, lemma_sents_grow};
@@ -27,6 +27,8 @@ use quic::api_spec::ld_thm::{lemma_spent, spent};
 use quic::datagram::PathId;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
 
 verus! {
 
@@ -386,6 +388,177 @@ pub proof fn lemma_left_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>,
         assert(no_frames(z.steps[w].act));
     }
     reveal(left_by);
+}
+
+/// The first frames of a packet send nothing and reset no path.
+#[verifier::spinoff_prover]
+proof fn lemma_frames_mute(e: LdRun, z: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_frames(e, z, xs, now, tp),
+        no_answer(xs),
+    ensures
+        z.grew(e),
+        e.steps.len() <= z.steps.len(),
+        sents(z.steps) == sents(e.steps),
+        unreset(e) ==> unreset(z),
+{
+    lemma_frames_led(e, z, xs, now, tp);
+    if unreset(e) {
+        assert forall|i: int| e.steps.len() <= i < z.steps.len() implies !((#[trigger] z.steps[i]).act is Reset) by {
+            assert(rx_step(z.steps[i].act));
+        }
+        lemma_unreset_on(e, z);
+    }
+    lemma_grew_refl(e);
+    lemma_steps_kept(e, e, z);
+    assert(z.steps.take(e.steps.len() as int) =~= e.steps);
+    lemma_mute_to(z, e.steps.len() as int, z.steps.len() as int);
+    assert(z.steps.take(z.steps.len() as int) =~= z.steps);
+}
+
+proof fn lemma_mute_to(z: LdRun, i: int, j: int)
+    requires
+        0 <= i <= j <= z.steps.len(),
+        forall|v: int| i <= v < z.steps.len() ==> rx_step((#[trigger] z.steps[v]).act),
+    ensures
+        sents(z.steps.take(j)) == sents(z.steps.take(i)),
+    decreases j - i,
+{
+    if i < j {
+        lemma_mute_to(z, i, j - 1);
+        quic::api_spec::ld_fate::lemma_sents_take(z.steps, j - 1);
+        assert(rx_step(z.steps[j - 1].act));
+        assert(sents(z.steps.take(j - 1)) + quic::api_spec::ld_run::act_sent(z.steps[j - 1].act) =~= sents(z.steps.take(j - 1)));
+    }
+}
+
+/// What such a view gives.
+proof fn lemma_view_flat(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, e: LdRun, m: Map<PathId, Addr>, x: Addr)
+    requires
+        crate::home_pto::seen_all(h, cfg, l, q, e, m, x),
+    ensures
+        stands(h, q, e, e.steps.len() as int, m, 0, x),
+        ld_ok(e) && unreset(e) && homebody(h, q, x),
+        slot_addr(m, 0) == x,
+        q.len() > 0 && (q[0] is Opened || q[0] is Refused),
+{
+    reveal(crate::home_pto::seen_all);
+    reveal(stands);
+    crate::home_run::lemma_slot_zero();
+    assert(crate::woven::holds_slot(m, 0, 0));
+}
+
+/// The packet `y` cut to its first `n` frames is from `x` too, and is taken when it came.
+proof fn lemma_cut_there(h: Seq<Ev>, q: Seq<Act>, y: Act, n: int, x: Addr, now: u64)
+    requires
+        y is Opened,
+        home_act(h, y, x),
+        0 <= n <= y->Opened_p.frames.len(),
+        q.len() > 0,
+        time_of(h, q) == now,
+    ensures
+        home_act(h, cut_to(y, n), x),
+        time_of(h, q.push(cut_to(y, n))) == now,
+        no_answer(of_kind(y->Opened_p.kind, y->Opened_p.frames.take(n))),
+{
+    let (c, fs) = (cut_to(y, n), y->Opened_p.frames);
+    assert(q.push(c).drop_last() =~= q);
+    assert forall|v: int| 0 <= v < n implies !((#[trigger] fs.take(n)[v]) is PathResponse) by {
+        assert(!(fs[v] is PathResponse));
+    }
+}
+
+/// `left_by` of the first `n` frames of `y`, from a view where the acts `q` are recovery's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: int, e: LdRun, z: LdRun, m: Map<PathId, Addr>, x: Addr, now: u64, tp: AckTp)
+    requires
+        y is Opened,
+        home_act(h, y, x),
+        0 <= n <= y->Opened_p.frames.len(),
+        ld_frames(e, z, of_kind(y->Opened_p.kind, y->Opened_p.frames.take(n)), now, tp),
+        ld_ok(z),
+        homed(z, 0),
+        crate::home_pto::seen_all(h, cfg, l, q, e, m, x),
+        sync(h, cfg, l, q, e.now_state(), 0, x),
+        tp_is(h, cfg, l, q, tp),
+        e.now_state().clock <= now,
+        time_of(h, q) == now,
+    ensures
+        left_by(h, cfg, l, q, cut_to(y, n), e, z, x),
+{
+    hide(time_of);
+    hide(tp_is);
+    hide(home_act);
+    hide(slot_addr);
+    let (c, i) = (cut_to(y, n), e.steps.len() as int);
+    lemma_view_flat(h, cfg, l, q, e, m, x);
+    lemma_cut_there(h, q, y, n, x, now);
+    lemma_frames_mute(e, z, of_kind(y->Opened_p.kind, y->Opened_p.frames.take(n)), now, tp);
+    lemma_grew_refl(z);
+    assert(took(z, e, z, c, now, tp));
+    lemma_took(z, e, z, c, now, tp);
+    if exists|v: int| 0 <= v < c->Opened_p.frames.len() && (#[trigger] c->Opened_p.frames[v]) is Ack {
+        lemma_stands_on(h, q, e, z, m, x);
+        lemma_left_ack(h, cfg, l, q, c, e, z, m, x, now, tp);
+    } else {
+        lemma_left_quiet(h, cfg, l, q, c, e, z, x, now, tp);
+    }
+}
+
+/// How often the backoff doubles the least time that `kept_cut` allows.
+pub open spec fn cut_backoff(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: int) -> nat {
+    if ends_initial(h, cfg, l, q, y) { 0 } else { count_cut(h, cfg, l, q, y, n) }
+}
+
+/// The backoff that the frames left is no less than that.
+#[verifier::spinoff_prover]
+pub proof fn lemma_left_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: int, e: LdRun, z: LdRun, x: Addr)
+    requires
+        y is Opened,
+        0 <= n <= y->Opened_p.frames.len(),
+        left_by(h, cfg, l, q, cut_to(y, n), e, z, x),
+        e.now_state().v.pto_count == pto_count(h, cfg, l, q),
+        some_early(e.now_state(), z.now_state()) ==> ends_initial(h, cfg, l, q, y),
+    ensures
+        cut_backoff(h, cfg, l, q, y, n) <= z.now_state().v.pto_count,
+        cut_backoff(h, cfg, l, q, y, n) <= e.now_state().v.pto_count,
+{
+    let c = cut_to(y, n);
+    reveal(left_by);
+    if exists|i: int| 0 <= i < n && #[trigger] news(h, cfg, l, q, c, i) {
+        let i = choose|i: int| 0 <= i < n && #[trigger] news(h, cfg, l, q, c, i);
+        lemma_cut_like(h, cfg, l, q, y, n, i);
+        lemma_cut_news(h, cfg, l, q, y, n, i);
+        assert(news(h, cfg, l, q, y, i));
+    }
+}
+
+/// `kept_cut` of a client at `x`, by the estimate that the frames left.
+#[verifier::spinoff_prover]
+pub proof fn lemma_left_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: int, e: LdRun, z: LdRun, x: Addr)
+    requires
+        y is Opened,
+        home_act(h, y, x),
+        homebody(h, q, x),
+        q.len() > 0,
+        q[0] is Opened || q[0] is Refused,
+        0 <= n <= y->Opened_p.frames.len(),
+        left_by(h, cfg, l, q, cut_to(y, n), e, z, x),
+    ensures
+        kept_cut(h, cfg, l, q.push(y), n, false) == (3 * rtt_base(z.now_state().v.rtt[0], their_mad(tls(h, cfg, l, q).1), PacketKind::OneRtt)) * pow2(
+            cut_backoff(h, cfg, l, q, y, n),
+        ),
+{
+    let (a, c) = (q.push(y), cut_to(y, n));
+    let b = q.push(c);
+    assert(a.drop_last() =~= q && a.last() == y && b.drop_last() =~= q && b.last() == c);
+    crate::home::lemma_home_push(h, q, y, x);
+    lemma_home_path(h, cfg, l, q, x);
+    lemma_home_path(h, cfg, l, a, x);
+    assert(rtt(h, cfg, l, b, x) == rtt_acked(h, cfg, l, q, c, n, x));
+    assert(tls(h, cfg, l, b) == tls(h, cfg, l, q));
+    reveal(left_by);
+    reveal(kept_cut);
 }
 
 } // verus!

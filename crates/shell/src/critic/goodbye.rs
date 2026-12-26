@@ -657,6 +657,7 @@ proof fn lemma_parted_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         gone_kept(h, cfg, l),
+        gone_took(h, cfg, l),
         one_clock(h),
         clocks(h).len() == 2,
         heard(h, cfg, ls),
@@ -684,8 +685,10 @@ proof fn lemma_parted_over(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         l.acts[2] matches Act::Sent { ps, .. } && last_close(frames_of(0, arbitrary(), ps)) is Some && only_closes(ps),
     ensures
         woken_by(h, cfg, l),
-        gone_known(h, cfg, l) && gone_waited(h, cfg, l) && gone_kept(h, cfg, l),
+        gone_known(h, cfg, l) && gone_waited(h, cfg, l) && gone_kept(h, cfg, l) && gone_took(h, cfg, l),
 {
+    hide(gone_took);
+    hide(gone_kept);
     assert(woken_by(h, cfg, l)) by {
         assert forall|i: int| 0 <= i < l.acts.len() && #[trigger] l.acts[i] is Tick implies !works_on(l.acts, i) && forall|at: int| #[trigger]
             gone_else(h, l.acts.take(i), at) by {
@@ -698,9 +701,10 @@ proof fn lemma_parted_over(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         }
         crate::critic::slept::lemma_no_wait(h, cfg, l);
     }
-    assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l) && gone_kept(h, cfg, l)) by {
+    assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l) && gone_kept(h, cfg, l) && gone_took(h, cfg, l)) by {
         crate::critic::gone::lemma_closed_gone(h, cfg, l, 2);
         crate::critic::gone::lemma_close_alone(h, cfg, l);
+        crate::critic::gone::lemma_took_none(h, cfg, l);
     }
 }
 
