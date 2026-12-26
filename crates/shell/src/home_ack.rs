@@ -17,6 +17,7 @@ use crate::doomed::*;
 use crate::ruling::*;
 use crate::late::*;
 use crate::home_wait::*;
+use crate::home_near::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
 #[cfg(verus_keep_ghost)]
@@ -535,6 +536,7 @@ pub proof fn lemma_packet_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     assert(sync(h, cfg, l, b, r.at(e0.steps.len() as int), z, x)) by {
         reveal(sync);
         lemma_waits_quiet(h, cfg, l, a, y, r.at(e0.steps.len() as int));
+        lemma_nears_quiet(h, cfg, l, a, y, r.at(e0.steps.len() as int), x);
         lemma_rulings_quiet(h, cfg, l, x, a, y);
         lemma_owing_more(a, seq![y], r.at(e0.steps.len() as int));
         assert(a + seq![y] =~= b);
@@ -610,6 +612,7 @@ proof fn lemma_packet_mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
         e0.steps.len() <= v <= e1.steps.len(),
         mid(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v), path_slot(p), x),
         lately(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v)),
+        set_by(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(e0.steps.len() as int), r.at(v), path_slot(p)),
         doomed(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, e0.steps.len() as int, v),
         unspent(r.at(v), y->Opened_p.kind),
         forall|w: int| v <= w < e1.steps.len() ==> no_frames((#[trigger] r.steps[w]).act),
@@ -827,6 +830,7 @@ proof fn lemma_acked_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
         rulings(h, cfg, l, x, a.push(y) + run_acts(r, addrs, i, v)),
         mid(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v), z, x),
         lately(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v)),
+        set_by(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(i), r.at(v), z),
         forall|w: int| i <= w < v ==> rx_step((#[trigger] r.steps[w]).act),
         forall|w: int| i <= w < v ==> ((#[trigger] r.steps[w]).act matches LdAct::Named { k, .. } ==> k == y->Opened_p.kind),
     ensures
@@ -840,6 +844,11 @@ proof fn lemma_acked_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
     lemma_opened_tops(h, a, y, y->Opened_p.kind);
     lemma_waits_packet(h, cfg, l, a, y, r, i, v);
     lemma_waits_add(h, cfg, l, b, run_acts(r, addrs, i, v), r.at(v));
+    assert(r.at(v).v.rtt[z] == rtt(h, cfg, l, b, x)) by {
+        reveal(mid);
+    }
+    lemma_nears_packet(h, cfg, l, a, y, r.at(i), r.at(v), z, x);
+    lemma_nears_add(h, cfg, l, b, run_acts(r, addrs, i, v), r.at(v), x);
     lemma_owing_more(a, seq![y], r.at(i));
     assert(a + seq![y] =~= b);
     lemma_owing_run(b, r, i, v, addrs);

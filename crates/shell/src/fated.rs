@@ -7,6 +7,7 @@ use vstd::prelude::*;
 use crate::master::*;
 use crate::theorem::*;
 use crate::home_wait::*;
+use crate::home_near::*;
 use crate::doomed::*;
 #[cfg(verus_keep_ghost)]
 use quic::ack::{ack_contains, ack_range};
@@ -360,7 +361,7 @@ proof fn lemma_mid_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: A
 
 /// Frame `n - 1`, an ACK, from `a` to `b`, after `m`, where the frames before it left the model's state.
 #[verifier::spinoff_prover]
-proof fn lemma_next_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, m: LdRun, a: LdRun, b: LdRun, z: PathId, to: Addr, at: u64, tp: AckTp, x: SpecAck)
+proof fn lemma_next_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, c: LdState, m: LdRun, a: LdRun, b: LdRun, z: PathId, to: Addr, at: u64, tp: AckTp, x: SpecAck)
     requires
         one_home(h, cfg, l, q, o, to),
         tp_is(h, cfg, l, q, tp),
@@ -373,10 +374,12 @@ proof fn lemma_next_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
         ld_frame(a, b, (o->Opened_p.kind, o->Opened_p.frames[n - 1]), at, tp),
         o->Opened_p.frames[n - 1] == SpecFrame::Ack(x),
         lately(h, cfg, l, q, o, n - 1, m.now_state()),
+        set_by(h, cfg, l, q, o, n - 1, c, m.now_state(), z),
     ensures
         b.now_state().clock == m.now_state().clock,
         mid(h, cfg, l, q, o, n, b.now_state(), z, to),
         lately(h, cfg, l, q, o, n, b.now_state()),
+        set_by(h, cfg, l, q, o, n, c, b.now_state(), z),
         b.grew(m),
         unspent(b.now_state(), o->Opened_p.kind),
         doomed(h, cfg, l, q, o, n, b, m.steps.len() as int, b.steps.len() as int),
@@ -412,6 +415,10 @@ proof fn lemma_next_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
     lemma_idle_grew(m, a);
     lemma_grew_trans(m, a, b);
     lemma_lately_ack(h, cfg, l, q, o, n - 1, m, a, b, x, t, tp, w);
+    assert(forall|p: PathId| #[trigger] b.now_state().v.rtt.contains_key(p) ==> p == z) by {
+        reveal(mid);
+    }
+    lemma_fresh_ack(h, cfg, l, q, o, n - 1, c, m, a, b, z, x, t, tp, w);
 }
 
 /// Space `k` is not given up, if a packet may give it up.
@@ -420,7 +427,7 @@ pub open spec fn unspent(s: LdState, k: PacketKind) -> bool {
 }
 
 /// Any other.
-proof fn lemma_next_other(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, m: LdRun, a: LdRun, b: LdRun, z: PathId, to: Addr, at: u64, tp: AckTp)
+proof fn lemma_next_other(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, c: LdState, m: LdRun, a: LdRun, b: LdRun, z: PathId, to: Addr, at: u64, tp: AckTp)
     requires
         one_home(h, cfg, l, q, o, to),
         tp_is(h, cfg, l, q, tp),
@@ -433,10 +440,12 @@ proof fn lemma_next_other(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: 
         ld_frame(a, b, (o->Opened_p.kind, o->Opened_p.frames[n - 1]), at, tp),
         !(o->Opened_p.frames[n - 1] is Ack),
         lately(h, cfg, l, q, o, n - 1, m.now_state()),
+        set_by(h, cfg, l, q, o, n - 1, c, m.now_state(), z),
     ensures
         b == a,
         mid(h, cfg, l, q, o, n, m.now_state(), z, to),
         lately(h, cfg, l, q, o, n, m.now_state()),
+        set_by(h, cfg, l, q, o, n, c, m.now_state(), z),
 {
     if b != a {
         let c = choose|q: u64| #[trigger] did_one(a, b, LdAct::Reset { q });
@@ -444,10 +453,11 @@ proof fn lemma_next_other(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: 
     }
     lemma_mid_other(h, cfg, l, q, o, n - 1, m.now_state(), z, to);
     lemma_lately_other(h, cfg, l, q, o, n - 1, m.now_state());
+    lemma_fresh_other(h, cfg, l, q, o, n - 1, c, m.now_state(), z);
 }
 
 /// Either: frame `n - 1`, from `a` to `b`, after `m`, where the frames before it left the model's state.
-proof fn lemma_mid_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, m: LdRun, a: LdRun, b: LdRun, z: PathId, to: Addr, at: u64, tp: AckTp) -> (m2: LdRun)
+proof fn lemma_mid_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, c: LdState, m: LdRun, a: LdRun, b: LdRun, z: PathId, to: Addr, at: u64, tp: AckTp) -> (m2: LdRun)
     requires
         one_home(h, cfg, l, q, o, to),
         tp_is(h, cfg, l, q, tp),
@@ -459,22 +469,24 @@ proof fn lemma_mid_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
         one_path(m, a) && one_path(a, b),
         ld_frame(a, b, (o->Opened_p.kind, o->Opened_p.frames[n - 1]), at, tp),
         lately(h, cfg, l, q, o, n - 1, m.now_state()),
+        set_by(h, cfg, l, q, o, n - 1, c, m.now_state(), z),
     ensures
         m2 == m || m2 == b && b.grew(m) && unspent(b.now_state(), o->Opened_p.kind) && doomed(h, cfg, l, q, o, n, b, m.steps.len() as int, b.steps.len() as int),
         ld_idle(m2, b),
         m2.now_state().clock == m.now_state().clock,
         mid(h, cfg, l, q, o, n, m2.now_state(), z, to),
         lately(h, cfg, l, q, o, n, m2.now_state()),
+        set_by(h, cfg, l, q, o, n, c, m2.now_state(), z),
 {
     hide(one_home);
     hide(tp_is);
     hide(ld_frame);
     if let SpecFrame::Ack(x) = o->Opened_p.frames[n - 1] {
-        lemma_next_ack(h, cfg, l, q, o, n, m, a, b, z, to, at, tp, x);
+        lemma_next_ack(h, cfg, l, q, o, n, c, m, a, b, z, to, at, tp, x);
         lemma_idle_refl(b);
         b
     } else {
-        lemma_next_other(h, cfg, l, q, o, n, m, a, b, z, to, at, tp);
+        lemma_next_other(h, cfg, l, q, o, n, c, m, a, b, z, to, at, tp);
         m
     }
 }
@@ -496,6 +508,7 @@ pub proof fn lemma_mid_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o
     ensures
         mid(h, cfg, l, q, o, n, m.now_state(), z, to),
         lately(h, cfg, l, q, o, n, m.now_state()),
+        set_by(h, cfg, l, q, o, n, r.now_state(), m.now_state(), z),
         m.now_state().clock == r.now_state().clock,
         ld_ok(m),
         m.grew(r) && e.grew(m),
@@ -510,6 +523,7 @@ pub proof fn lemma_mid_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o
     if n == 0 {
         lemma_grew_refl(r);
         lemma_lately_none(h, cfg, l, q, o, r.now_state());
+        lemma_fresh_none(h, cfg, l, q, o, r.now_state(), z);
         reveal(doomed);
         r
     } else {
@@ -524,7 +538,7 @@ pub proof fn lemma_mid_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o
         lemma_before(a, b, e);
         let m = lemma_mid_upto(h, cfg, l, q, o, n - 1, r, a, z, to, at, tp);
         lemma_before(r, m, a);
-        let m2 = lemma_mid_next(h, cfg, l, q, o, n, m, a, b, z, to, at, tp);
+        let m2 = lemma_mid_next(h, cfg, l, q, o, n, r.now_state(), m, a, b, z, to, at, tp);
         lemma_doomed_on(h, cfg, l, q, o, n - 1, r.steps.len() as int, m, m2);
         lemma_idle_cat(m2, b, e);
         lemma_idle_grew(m2, e);
