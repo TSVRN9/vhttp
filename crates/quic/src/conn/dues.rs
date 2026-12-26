@@ -66,6 +66,8 @@ pub open spec fn dues_out(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFr
     &&& got_still(w0, w1)
     // what a frame says of a stream's sending part, the streams said
     &&& forall|q: Claim| tx_id(q) is Some && #[trigger] framed(f1, q) ==> framed(f0, q) || st_all(w1.st, q)
+    // ... and they said no more
+    &&& forall|q: Claim| #[trigger] st_all(w1.st, q) ==> st_all(w0.st, q) || framed(f1, q)
 }
 
 /// From frame `n` on none is of a stream's sending part.
@@ -93,6 +95,7 @@ pub open spec fn dues_kept(w0: Dues, w1: Dues) -> bool {
     &&& forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q)
     &&& forall|q: Claim| #[trigger] w1.got(q) ==> w0.got(q)
     &&& got_still(w0, w1)
+    &&& forall|q: Claim| #[trigger] st_all(w1.st, q) ==> st_all(w0.st, q)
 }
 
 proof fn lemma_framed_more(f0: Seq<SpecFrame>, f1: Seq<SpecFrame>)
@@ -161,6 +164,7 @@ proof fn lemma_dues_grew(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFra
         got_still(w0, w1),
         extends(f0, f1),
         forall|q: Claim| tx_id(q) is Some && #[trigger] framed(f1, q) ==> framed(f0, q) || st_all(w1.st, q),
+        forall|q: Claim| #[trigger] st_all(w1.st, q) ==> st_all(w0.st, q) || framed(f1, q),
     ensures
         dues_out(w0, f0, w1, f1),
 {
@@ -195,6 +199,12 @@ pub(super) proof fn lemma_dues_said(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: 
         dues_out(w0, f0, w1, f1),
 {
     let n = f1.skip(f0.len() as int);
+    assert forall|q: Claim| #[trigger] st_all(w1.st, q) implies st_all(w0.st, q) || framed(f1, q) by {
+        if framed(n, q) {
+            let i = choose|i: int| 0 <= i < n.len() && says(#[trigger] n[i], q);
+            assert(says(f1[f0.len() + i], q));
+        }
+    }
     assert forall|q: Claim| #[trigger] w1.out(q) implies w0.out(q) || framed(f1, q) by {
         if framed(n, q) {
             let i = choose|i: int| 0 <= i < n.len() && says(#[trigger] n[i], q);
@@ -363,6 +373,12 @@ pub(super) proof fn lemma_dues_packet(w0: Dues, w1: Dues, s: Seq<SpecOutPacket>,
             assert(says(b[a.len() + i], q));
         }
     }
+    assert forall|q: Claim| #[trigger] st_all(w1.st, q) implies st_all(w0.st, q) || framed(b, q) by {
+        if !st_all(w0.st, q) {
+            let i = choose|i: int| 0 <= i < v.frames.len() && says(#[trigger] v.frames[i], q);
+            assert(says(b[a.len() + i], q));
+        }
+    }
     assert forall|q: Claim| tx_id(q) is Some && #[trigger] framed(b, q) implies framed(a, q) || st_all(w1.st, q) by {
         let i = choose|i: int| 0 <= i < b.len() && says(#[trigger] b[i], q);
         if i < a.len() {
@@ -478,8 +494,14 @@ pub proof fn lemma_dues_marks(m: Dues, n: Dues, ps: Seq<SpecOutPacket>, o1: spec
         forall|q: Claim| #[trigger] g2(q) ==> g1(q),
         got_still(m, n),
         forall|q: Claim| tx_id(q) is Some && #[trigger] packs(ps, q) ==> st_all(n.st, q),
+        forall|q: Claim| #[trigger] st_all(n.st, q) ==> st_all(m.st, q) || packs(ps, q),
 {
     reveal(dues_out);
+    assert forall|q: Claim| #[trigger] st_all(n.st, q) implies st_all(m.st, q) || packs(ps, q) by {
+        if !st_all(m.st, q) {
+            lemma_framed_packs(ps, q);
+        }
+    }
     assert forall|q: Claim| tx_id(q) is Some && #[trigger] packs(ps, q) implies st_all(n.st, q) by {
         lemma_packs_framed(ps, q);
         assert(framed(sent_frames(ps), q));

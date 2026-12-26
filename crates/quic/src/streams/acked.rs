@@ -118,6 +118,7 @@ proof fn lemma_acked_ent(s0: Streams, e0: Entry, ne: Entry, op: u8, off: u64, le
                 &&& !(p0.state() is DataSent) ==> p1.state() == p0.state()
             }
             &&& op >= 2 ==> tx_claims_kept(p0, p1)
+            &&& cuts_kept(p0, p1)
         },
     ensures
         marks_by(s0.marks@, acked_by(s0.marks@, d), Some(e0.id)),
@@ -126,6 +127,8 @@ proof fn lemma_acked_ent(s0: Streams, e0: Entry, ne: Entry, op: u8, off: u64, le
     lemma_acked_by(s0.marks@, e0.id, op, off, len, fin, d);
     if let (Some(p0), Some(p1)) = (e0.send, ne.send) {
         let (a, b) = (s0.marks@, acked_by(s0.marks@, d));
+        lemma_cuts_up(e0.id, p0, a, b);
+        assert(cuts_said(ne.id, p1, b));
         assert(tx_told(e0.id, p0, a) && tx_known(e0.id, p0, a));
         if op == 1 {
             assert(reset_heard(e0.id, b) ==> is_reset(p0.state()));

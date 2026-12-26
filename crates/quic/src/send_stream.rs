@@ -902,6 +902,7 @@ pub open spec fn tx_reset_kept(a: SendStream, b: SendStream) -> bool {
 
 /// ... or of its bytes and their end.
 pub open spec fn tx_data_kept(a: SendStream, b: SendStream) -> bool {
+    &&& cuts_kept(a, b)
     &&& forall|o: nat| #[trigger] b.ackd(o) ==> a.ackd(o)
     &&& b.fin_acked_spec() ==> a.fin_acked_spec()
     &&& b.end_out() ==> a.end_out()
@@ -914,8 +915,40 @@ pub open spec fn tx_data_kept(a: SendStream, b: SendStream) -> bool {
     }
 }
 
+/// No short piece more takes a place.
+pub open spec fn cuts_kept(a: SendStream, b: SendStream) -> bool {
+    forall|q: (u64, u64)| #[trigger] b.shorts().contains(q) ==> a.shorts().contains(q)
+}
+
+/// ... but the chunk `c`, if shorter than `FLOOR`.
+pub open spec fn cuts_by(a: SendStream, b: SendStream, c: Option<SpecChunk>) -> bool {
+    forall|q: (u64, u64)| #[trigger] b.shorts().contains(q) ==> a.shorts().contains(q) || (c matches Some(x) && q == (x.off, (x.off
+        + x.data.len()) as u64) && 0 < x.data.len() < FLOOR)
+}
+
+pub open spec fn of_chunk(c: Option<Chunk>) -> Option<SpecChunk> {
+    match c {
+        Some(x) => Some(x@),
+        None => None,
+    }
+}
+
+/// What is left of the open slots is of them.
+proof fn lemma_skip_in(s: Seq<(u64, u64)>, n: int)
+    requires
+        0 <= n <= s.len(),
+    ensures
+        forall|q: (u64, u64)| #[trigger] s.skip(n).contains(q) ==> s.contains(q),
+{
+    assert forall|q: (u64, u64)| #[trigger] s.skip(n).contains(q) implies s.contains(q) by {
+        let i = choose|i: int| 0 <= i < s.skip(n).len() && s.skip(n)[i] == q;
+        assert(s[i + n] == q);
+    }
+}
+
 /// Nothing was sent of a part.
 pub open spec fn tx_untold(p: SendStream) -> bool {
+    &&& forall|q: (u64, u64)| !#[trigger] p.shorts().contains(q)
     &&& p.claim_reset() is None && !(p.state() is ResetRecvd)
     &&& forall|o: nat| !#[trigger] p.ackd(o)
     &&& !p.fin_acked_spec() && !p.end_out()
@@ -1164,6 +1197,11 @@ impl SendStream {
         self.reset_spec() is None ==> self.flush_point() == self.all_written().len()
     }
 
+    /// The pieces shorter than `FLOOR` that take one of the `MAX_FLUSH` places.
+    pub closed spec fn shorts(&self) -> Seq<(u64, u64)> {
+        self.open_slots()
+    }
+
     /// The open slots.
     closed spec fn open_slots(&self) -> Seq<(u64, u64)> {
         self.slots@.subrange(0, self.nslots as int)
@@ -1370,6 +1408,135 @@ impl SendStream {
     {
         self.lemma_idle_parts();
         self.credit.lemma_wf();
+    }
+
+    /// Of a part that owes nothing sent before: byte `ab`, the first the client has yet to acknowledge, is in flight.
+    pub proof fn lemma_base_flies(&self) -> (p: (u64, u64))
+        requires
+            self.wf(),
+            self.reset_spec() is None,
+            !self.data_owed_spec(),
+            self.acked_point_spec() < self.sent_end_spec(),
+        ensures
+            self.flight_spec().contains(p),
+            p.0 <= self.acked_point_spec() < p.1,
+            !self.ackd(self.acked_point_spec() as nat),
+    {
+        let (a, l, f, ab) = (self.acked@, self.lost@, self.flight@, self.acked_base);
+        reveal(parts);
+        assert(!covers(a, ab as nat)) by {
+            if covers(a, ab as nat) {
+                let i = choose|i: int| 0 <= i < a.len() && #[trigger] inr(a[i], ab as nat);
+                assert(a[i].0 > ab);
+            }
+        }
+        assert(covers(a, ab as nat) || covers(l, ab as nat) || covers(f, ab as nat));
+        let i = choose|i: int| 0 <= i < f.len() && #[trigger] inr(f[i], ab as nat);
+        f.to_set_ensures();
+        assert(f.contains(f[i]));
+        f[i]
+    }
+
+    /// Bytes never sent, with credit for some, do not go: fewer than `FLOOR` may, behind `MAX_FLUSH` short pieces, or the record of the
+    /// ranges acknowledged is full.
+    pub proof fn lemma_new_held(&self, av: u64) -> (s: Seq<nat>)
+        requires
+            self.wf(),
+            self.flushed(),
+            self.reset_spec() is None,
+            !self.data_owed_spec(),
+            !self.dat_goes(av),
+            av > 0,
+            self.sent_end_spec() < self.all_written().len(),
+            self.sent_end_spec() < self.max_spec(),
+        ensures
+            self.acked_point_spec() < self.sent_end_spec(),
+            self.shorts_full() && (self.all_written().len() - self.sent_end_spec() < FLOOR || self.max_spec() - self.sent_end_spec() < FLOOR || av < FLOOR)
+                || self.gaps_full(s),
+    {
+        self.credit.lemma_wf();
+        self.acked.lemma_wf();
+        let (a, ab, se) = (self.acked@, self.acked_base, self.sent_end);
+        reveal(parts);
+        if self.new_ok_spec() {
+            assert(self.nslots == MAX_FLUSH);
+            self.lemma_shorts();
+            Seq::empty()
+        } else {
+            let s = Seq::new(MAX_SEND_RANGES as nat, |i: int| a[i].0 as nat);
+            assert(ab <= a[0].0 && a[0].0 < a[0].1 && a[0].1 <= se);
+            assert forall|i: int| 0 <= i < s.len() implies ab < #[trigger] s[i] < se && self.ackd(s[i]) && !self.ackd((s[i] - 1) as nat) by {
+                assert(a[i].0 > ab && a[i].0 < a[i].1 && a[i].1 <= se);
+                assert(inr(a[i], s[i]));
+                let x = (s[i] - 1) as nat;
+                if covers(a, x) {
+                    let j = choose|j: int| 0 <= j < a.len() && #[trigger] inr(a[j], x);
+                    if j < i {
+                        assert(a[j].1 < a[i].0);
+                    } else if j > i {
+                        assert(a[i].1 < a[j].0);
+                    }
+                }
+            }
+            assert forall|i: int, j: int| 0 <= i < j < s.len() implies #[trigger] s[i] < #[trigger] s[j] by {
+                assert(a[i].0 < a[i].1 && a[i].1 < a[j].0);
+            }
+            s
+        }
+    }
+
+    /// One whose credit alone keeps it, though `dat_due_spec`: behind `MAX_FLUSH` short pieces.
+    pub proof fn lemma_shorts(&self)
+        requires
+            self.wf(),
+            self.reset_spec() is None,
+            !self.slot_free(),
+        ensures
+            self.shorts_full(),
+            self.acked_point_spec() < self.sent_end_spec(),
+    {
+        reveal(parts);
+        assert(self.acked_base < self.open_slots()[0].1 <= self.sent_end);
+    }
+
+    /// Each place is taken by a short piece that ends past the bytes acknowledged, in order.
+    pub open spec fn shorts_full(&self) -> bool {
+        &&& self.shorts().len() == MAX_FLUSH && disjoint(self.shorts())
+        &&& forall|k: int| 0 <= k < self.shorts().len() ==> self.acked_point_spec() < #[trigger] self.shorts()[k].1 <= self.sent_end_spec()
+    }
+
+    /// Each of `s` begins a range of bytes acknowledged, `MAX_SEND_RANGES` of them past the first byte that is not.
+    pub open spec fn gaps_full(&self, s: Seq<nat>) -> bool {
+        &&& s.len() == MAX_SEND_RANGES
+        &&& forall|i: int| 0 <= i < s.len() ==> self.acked_point_spec() < #[trigger] s[i] < self.sent_end_spec() && self.ackd(s[i]) && !self.ackd((s[i] - 1) as nat)
+        &&& forall|i: int, j: int| 0 <= i < j < s.len() ==> #[trigger] s[i] < #[trigger] s[j]
+    }
+
+    /// One that all was sent of, and that can take no byte more though a whole queue's reservation is left, has the queue full of bytes
+    /// yet to be acknowledged.
+    pub proof fn lemma_queue_full(&self, b: nat)
+        requires
+            self.wf(),
+            self.reset_spec() is None,
+            self.sent_end_spec() == self.all_written().len(),
+            self.cap_spec() == STREAM_SEND_CAP,
+            b >= res_of(STREAM_SEND_CAP as nat),
+            self.room_spec(b) == 0,
+        ensures
+            self.sent_end_spec() - self.acked_point_spec() >= STREAM_SEND_CAP,
+    {
+    }
+
+    /// Bytes yet to be acknowledged hold the whole queue's reservation.
+    pub proof fn lemma_holds_whole(&self)
+        requires
+            self.wf(),
+            self.reset_spec() is None,
+            self.acked_point_spec() < self.all_written().len(),
+        ensures
+            self.held_spec() == res_of(self.cap_spec()),
+    {
+        self.buf.lemma_wf();
     }
 
     /// All that was sent is acknowledged, and no piece takes a place.
@@ -2125,6 +2292,7 @@ impl SendStream {
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r matches Some(c) && c@.fin),
+            cuts_by(*old(self), *final(self), of_chunk(r)),
             is_reset(final(self).state()) == is_reset(old(self).state()),
             old(self).state() is DataSent || (r matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
             tx_reset_kept(*old(self), *final(self)),
@@ -2170,6 +2338,7 @@ impl SendStream {
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r.0 matches Some(c) && c@.fin),
+            cuts_by(*old(self), *final(self), of_chunk(r.0)),
             is_reset(final(self).state()) == is_reset(old(self).state()),
             old(self).state() is DataSent || (r.0 matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
             final(self).cap_spec() == old(self).cap_spec(),
@@ -2254,6 +2423,7 @@ impl SendStream {
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r.0 matches Some(c) && c@.fin),
+            cuts_by(*old(self), *final(self), of_chunk(r.0)),
             is_reset(final(self).state()) == is_reset(old(self).state()),
             old(self).state() is DataSent || (r.0 matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
             final(self).cap_spec() == old(self).cap_spec(),
@@ -2409,6 +2579,7 @@ impl SendStream {
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r.0 matches Some(c) && c@.fin),
+            cuts_by(*old(self), *final(self), of_chunk(r.0)),
             is_reset(final(self).state()) == is_reset(old(self).state()),
             old(self).state() is DataSent || (r.0 matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
             final(self).cap_spec() == old(self).cap_spec(),
@@ -2473,6 +2644,7 @@ impl SendStream {
                 work = work + c1;
             }
         }
+        let ghost s1 = *self;
         if fin {
             self.fin_lost = false;
             self.state = SendState::DataSent;
@@ -2480,6 +2652,8 @@ impl SendStream {
             self.state = SendState::Send;
         }
         proof {
+            assert(self.shorts() == s1.shorts());
+            assert(cuts_by(s0, *self, Some(SpecChunk { off, data: data@, fin, new_bytes: len })));
             self.credit.lemma_wf();
             if old_state is Ready && fin {
                 assert(send_edge(SendState::Ready, SendState::Send) && send_edge(
@@ -2580,6 +2754,8 @@ impl SendStream {
             final(self).credit.max_spec() == old(self).credit.max_spec(),
             final(self).flight_spec() == old(self).flight_spec().insert((old(self).sent_end, end)),
             !old(self).flight_spec().contains((old(self).sent_end, end)),
+            forall|q: (u64, u64)| #[trigger] final(self).shorts().contains(q) ==> old(self).shorts().contains(q) || q == (old(self).sent_end, end)
+                && end - old(self).sent_end < FLOOR,
             r@ <= c_rs() * (old(self).flight.ht() + 1),
     {
         let ghost mut work: nat = 0;
@@ -2608,6 +2784,10 @@ impl SendStream {
             let sp = self.open_slots();
             assert(sp =~= sp0.push((off, end)) || sp =~= sp0);
             assert(sp != sp0 ==> sp =~= sp0.push((off, end)));
+            assert forall|q: (u64, u64)| #[trigger] self.shorts().contains(q) implies s0.shorts().contains(q) || q == (off, end) && end - off < FLOOR by {
+                let i = choose|i: int| 0 <= i < sp.len() && sp[i] == q;
+                assert(i < sp0.len() ==> sp0[i] == q);
+            }
             lemma_new_piece(s0.acked@, s0.lost@, s0.flight@, self.flight@, sp0, sp, s0.acked_base, off, end);
             self.flight.lemma_wf();
             lemma_parts_bound(self.acked@, self.lost@, self.flight@, sp, self.acked_base, end);
@@ -3117,6 +3297,7 @@ impl SendStream {
             old(self).wf(),
         ensures
             old(self).state() is ResetSent || *final(self) == *old(self),
+            cuts_kept(*old(self), *final(self)),
             old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).ranges_held() == old(self).ranges_held(),
@@ -3245,6 +3426,7 @@ impl SendStream {
                 ).acked_base,
         ensures
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
+            cuts_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).core(),
             final(self).sets_ok(),
@@ -3300,6 +3482,7 @@ impl SendStream {
             self.acked.lemma_wf();
             self.lost.lemma_wf();
             self.flight.lemma_wf();
+            lemma_skip_in(s0.open_slots(), _closed as int);
             lemma_drop(
                 s0.acked@,
                 self.acked@,
@@ -3335,6 +3518,7 @@ impl SendStream {
             final(self).fin_acked_spec() == (old(self).fin_acked_spec() || fin && old(self).state() is DataSent),
             old(self).state() is DataRecvd ==> final(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out(),
+            cuts_kept(*old(self), *final(self)),
             tx_reset_kept(*old(self), *final(self)),
             old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
@@ -3384,6 +3568,7 @@ impl SendStream {
             final(self).fin_acked_spec() == (old(self).fin_acked_spec() || fin && old(self).state() is DataSent),
             old(self).state() is DataRecvd ==> final(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out(),
+            cuts_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
@@ -3435,6 +3620,9 @@ impl SendStream {
             }
         }
         let ghost s1 = *self;
+        proof {
+            assert(cuts_kept(s0, s1));
+        }
         if fin {
             if let SendState::DataSent = self.state {
                 self.fin_acked = true;
@@ -3447,6 +3635,7 @@ impl SendStream {
             }
         }
         proof {
+            assert(self.shorts() == s1.shorts());
             assert forall|o: nat| #[trigger] self.ackd(o) == (s0.ackd(o) || off <= o < off + len) by {
                 assert(self.ackd(o) == s1.ackd(o));
             }
@@ -3463,6 +3652,7 @@ impl SendStream {
             off < end <= VARINT_MAX,
         ensures
             r.0 ==> forall|o: nat| #[trigger] final(self).ackd(o) == (old(self).ackd(o) || off <= o < end),
+            cuts_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).core(),
             final(self).sets_ok(),
@@ -3791,6 +3981,7 @@ impl SendStream {
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r matches Some(c) && c@.fin),
+            cuts_by(*old(self), *final(self), of_chunk(r)),
             is_reset(final(self).state()) == is_reset(old(self).state()),
             old(self).state() is DataSent || (r matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
             tx_reset_kept(*old(self), *final(self)),
@@ -3838,6 +4029,7 @@ impl SendStream {
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r matches Some(c) && c@.fin),
+            cuts_by(*old(self), *final(self), of_chunk(r)),
             is_reset(final(self).state()) == is_reset(old(self).state()),
             old(self).state() is DataSent || (r matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
             final(self).cap_spec() == old(self).cap_spec(),
@@ -3901,6 +4093,7 @@ impl SendStream {
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r matches Some(c) && c@.fin),
+            cuts_by(*old(self), *final(self), of_chunk(r)),
             is_reset(final(self).state()) == is_reset(old(self).state()),
             old(self).state() is DataSent || (r matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
             final(self).cap_spec() == old(self).cap_spec(),
@@ -4045,6 +4238,7 @@ impl SendStream {
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r matches Some(c) && c@.fin),
+            cuts_by(*old(self), *final(self), of_chunk(r)),
             is_reset(final(self).state()) == is_reset(old(self).state()),
             old(self).state() is DataSent || (r matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
             final(self).cap_spec() == old(self).cap_spec(),
@@ -4112,6 +4306,7 @@ impl SendStream {
             tick(Tracked(bud), len);
             self.push_piece_b(end, short, Tracked(bud));
         }
+        let ghost s1 = *self;
         if fin {
             self.fin_lost = false;
             self.state = SendState::DataSent;
@@ -4119,6 +4314,8 @@ impl SendStream {
             self.state = SendState::Send;
         }
         proof {
+            assert(self.shorts() == s1.shorts());
+            assert(cuts_by(s0, *self, Some(SpecChunk { off, data: data@, fin, new_bytes: len })));
             self.credit.lemma_wf();
             if old_state is Ready && fin {
                 assert(send_edge(SendState::Ready, SendState::Send) && send_edge(
@@ -4154,6 +4351,8 @@ impl SendStream {
             final(self).credit.max_spec() == old(self).credit.max_spec(),
             final(self).flight_spec() == old(self).flight_spec().insert((old(self).sent_end, end)),
             !old(self).flight_spec().contains((old(self).sent_end, end)),
+            forall|q: (u64, u64)| #[trigger] final(self).shorts().contains(q) ==> old(self).shorts().contains(q) || q == (old(self).sent_end, end)
+                && end - old(self).sent_end < FLOOR,
             old(bud).n() - final(bud).n() <= c_rs() * (old(self).flight.ht() + 1),
             final(bud).asked() <= old(bud).asked() + node_bytes::<u64>(),
     {
@@ -4179,6 +4378,10 @@ impl SendStream {
             let sp = self.open_slots();
             assert(sp =~= sp0.push((off, end)) || sp =~= sp0);
             assert(sp != sp0 ==> sp =~= sp0.push((off, end)));
+            assert forall|q: (u64, u64)| #[trigger] self.shorts().contains(q) implies s0.shorts().contains(q) || q == (off, end) && end - off < FLOOR by {
+                let i = choose|i: int| 0 <= i < sp.len() && sp[i] == q;
+                assert(i < sp0.len() ==> sp0[i] == q);
+            }
             lemma_new_piece(s0.acked@, s0.lost@, s0.flight@, self.flight@, sp0, sp, s0.acked_base, off, end);
             self.flight.lemma_wf();
             lemma_parts_bound(self.acked@, self.lost@, self.flight@, sp, self.acked_base, end);
@@ -4583,6 +4786,7 @@ impl SendStream {
             old(bud).n() >= c_rs() * (old(self).acked.ht() + 1) + 2 * MAX_FLUSH + 3,
         ensures
             forall|o: nat| #[trigger] final(self).ackd(o) == old(self).ackd(o),
+            cuts_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).core(),
             final(self).sets_ok(),
@@ -4635,6 +4839,7 @@ impl SendStream {
             self.acked.lemma_wf();
             self.lost.lemma_wf();
             self.flight.lemma_wf();
+            lemma_skip_in(s0.open_slots(), _closed as int);
             lemma_drop(
                 s0.acked@,
                 self.acked@,
@@ -4669,6 +4874,7 @@ impl SendStream {
             final(self).fin_acked_spec() == (old(self).fin_acked_spec() || fin && old(self).state() is DataSent),
             old(self).state() is DataRecvd ==> final(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out(),
+            cuts_kept(*old(self), *final(self)),
             tx_reset_kept(*old(self), *final(self)),
             old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
@@ -4716,6 +4922,7 @@ impl SendStream {
             final(self).fin_acked_spec() == (old(self).fin_acked_spec() || fin && old(self).state() is DataSent),
             old(self).state() is DataRecvd ==> final(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out(),
+            cuts_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
@@ -4766,6 +4973,9 @@ impl SendStream {
             }
         }
         let ghost s1 = *self;
+        proof {
+            assert(cuts_kept(s0, s1));
+        }
         if fin {
             if let SendState::DataSent = self.state {
                 self.fin_acked = true;
@@ -4778,6 +4988,7 @@ impl SendStream {
             }
         }
         proof {
+            assert(self.shorts() == s1.shorts());
             assert forall|o: nat| #[trigger] self.ackd(o) == (s0.ackd(o) || off <= o < off + len) by {
                 assert(self.ackd(o) == s1.ackd(o));
             }
@@ -4792,6 +5003,7 @@ impl SendStream {
             old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
         ensures
             r ==> forall|o: nat| #[trigger] final(self).ackd(o) == (old(self).ackd(o) || off <= o < end),
+            cuts_kept(*old(self), *final(self)),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).core(),
             final(self).sets_ok(),

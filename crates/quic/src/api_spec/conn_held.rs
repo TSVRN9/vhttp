@@ -211,6 +211,12 @@ pub proof fn lemma_held_pumped(o: SpecConn, n: SpecConn)
         let p = crate::api::recovery::pump_report(o.ld.now_state().v);
         assert(o.cids.peer_cids.wf());
         lemma_marks_reported(p, o.streams.streams, o.cids.local_cids, o.cids.peer_cids, n.streams.streams, n.cids.local_cids, n.cids.peer_cids);
+        assert(o.streams.streams is None ==> n.streams.streams is None) by {
+            reveal(crate::conn::told_to);
+        }
+        assert(p is None ==> forall|q: Claim| #[trigger] st_all(n.streams.streams, q) ==> st_all(o.streams.streams, q)) by {
+            reveal(crate::conn::told_to);
+        }
         if n.ld != o.ld {
             let act = LdAct::Pump { mad: o.v_peer_mad_spec(), now: o.ld.now_state().clock };
             assert(did_one(o.ld, n.ld, act));

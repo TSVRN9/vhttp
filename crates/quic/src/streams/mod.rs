@@ -7030,6 +7030,7 @@ fn poll_stream(
         out_ok(s0, pre, budget, old(out)@, *old(room)),
     ensures
         tx_polled(*old(p), *final(p), framed(frames_view(final(out)@.skip(old(out)@.len() as int)), Claim::End { id })),
+        cuts_from(*old(p), *final(p), id, frames_view(final(out)@.skip(old(out)@.len() as int))),
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
@@ -7059,6 +7060,7 @@ fn poll_stream(
         assert(out@.subrange(0, o0.len() as int) =~= o0);
         assert(frames_view(o0.skip(o0.len() as int)) =~= Seq::<SpecFrame>::empty());
         lemma_gained_empty(p0.flight_spec(), id);
+        lemma_cuts_none(p0, id);
     }
     loop
         invariant
@@ -7076,6 +7078,7 @@ fn poll_stream(
             out_ok(s0, pre, budget, out@, *room),
             p.reset_spec() == p0.reset_spec(),
             tx_polled(p0, *p, framed(frames_view(out@.skip(o0.len() as int)), Claim::End { id })),
+            cuts_from(p0, *p, id, frames_view(out@.skip(o0.len() as int))),
             p.fin_written_spec() == p0.fin_written_spec(),
             p.all_written() == p0.all_written(),
             part_of(s0, id, *p),
@@ -7110,6 +7113,7 @@ fn poll_stream(
         let ghost ps = p.sent_end_spec();
         let ghost ob = out@;
         let ghost pf = p.flight_spec();
+        let ghost pm = *p;
         if !poll_chunk(p, id, off, hdr, best, cs, room, out, Ghost(s0), Ghost(pre), Ghost(budget)) {
             break;
         }
@@ -7120,6 +7124,7 @@ fn poll_stream(
             assert(frames_view(out@.skip(o0.len() as int)) =~= frames_view(ob.skip(o0.len() as int)) + seq![
                 out@.last()@,
             ]);
+            lemma_cuts_add(p0, pm, *p, id, frames_view(ob.skip(o0.len() as int)), seq![out@.last()@]);
             lemma_gained_trans(p0.flight_spec(), pf, p.flight_spec(), frames_view(ob.skip(o0.len() as int)), seq![
                 out@.last()@,
             ], id);
@@ -7163,6 +7168,7 @@ fn poll_chunk(
         hdr + rfc_varint_min_len(best) + best <= *old(room),
     ensures
         tx_polled(*old(p), *final(p), sent && says(final(out)@.last()@, Claim::End { id })),
+        sent ==> cuts_from(*old(p), *final(p), id, seq![final(out)@.last()@]),
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
@@ -7224,6 +7230,7 @@ fn poll_chunk(
                 p0.lemma_wf();
                 lemma_says_end(id, cv.off, cv.data, cv.fin);
                 lemma_gained_one(p0.flight_spec(), p.flight_spec(), out@.last()@, id);
+                lemma_cuts_one(p0, *p, id, cv, out@.last()@);
             }
             true
         },

@@ -203,7 +203,7 @@ pub open spec fn packs(ps: Seq<SpecOutPacket>, q: Claim) -> bool {
     exists|i: int| 0 <= i < ps.len() && bears(descs((#[trigger] ps[i]).frames), q)
 }
 
-proof fn lemma_descs_eliciting(fs: Seq<SpecFrame>) -> (i: int)
+pub(super) proof fn lemma_descs_eliciting(fs: Seq<SpecFrame>) -> (i: int)
     requires
         descs(fs).len() > 0,
     ensures

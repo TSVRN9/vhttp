@@ -56,10 +56,51 @@ pub open spec fn all_voiced(r: LdRun, st: Option<Streams>) -> bool {
     forall|t: int| 0 <= t < r.steps.len() ==> voiced((#[trigger] r.steps[t]).act, st)
 }
 
+/// Step `t` sent a packet with `q`.
+pub open spec fn sent_it(r: LdRun, t: int, q: Claim) -> bool {
+    r.steps[t].act matches LdAct::Sent { r: p, .. } && bears(p.frames, q)
+}
+
+/// What the streams say they sent, a packet had.
+#[verifier::opaque]
+pub open spec fn all_sent(r: LdRun, st: Option<Streams>) -> bool {
+    forall|q: Claim| #[trigger] st_all(st, q) ==> exists|t: int| 0 <= t < r.steps.len() && #[trigger] sent_it(r, t, q)
+}
+
+/// The streams said no more from `o` to `n` than was sent.
+pub open spec fn said_more(o: LdRun, n: LdRun, st: Option<Streams>, st2: Option<Streams>) -> bool {
+    forall|q: Claim| #[trigger] st_all(st2, q) ==> st_all(st, q) || exists|t: int| o.steps.len() <= t < n.steps.len() && #[trigger] sent_it(n, t, q)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_all_sent_on(o: LdRun, n: LdRun, st: Option<Streams>, st2: Option<Streams>)
+    requires
+        all_sent(o, st),
+        n.grew(o),
+        said_more(o, n, st, st2),
+    ensures
+        all_sent(n, st2),
+{
+    reveal(all_sent);
+    let i = o.steps.len() as int;
+    assert(i <= n.steps.len() && forall|t: int| 0 <= t < i ==> #[trigger] n.steps[t] == o.steps[t]) by {
+        reveal(LdRun::grew);
+        assert(forall|t: int| 0 <= t < i ==> n.steps.subrange(0, i)[t] == #[trigger] n.steps[t]);
+    }
+    assert forall|q: Claim| #[trigger] st_all(st2, q) implies exists|t: int| 0 <= t < n.steps.len() && #[trigger] sent_it(n, t, q) by {
+        if st_all(st, q) {
+            let t = choose|t: int| 0 <= t < i && #[trigger] sent_it(o, t, q);
+            assert(n.steps[t] == o.steps[t]);
+            assert(sent_it(n, t, q));
+        }
+    }
+}
+
 #[verifier::opaque]
 pub open spec fn caught(r: LdRun, st: Option<Streams>) -> bool {
     &&& st is None ==> unspoken(r)
     &&& all_voiced(r, st)
+    &&& all_sent(r, st)
     &&& st is Some && r.now_state().v.space_gen[2] == 0 ==> forall|q: Claim| strm(q) && #[trigger] acked_once(r, r.steps.len() as int, q) ==> due(r.now_state().v, q)
         || st_took(st, q)
 }
@@ -159,10 +200,12 @@ pub proof fn lemma_caught_none(r: LdRun, st: Option<Streams>)
     requires
         forall|t: int| 0 <= t < r.steps.len() ==> ((#[trigger] r.steps[t]).act matches LdAct::Sent { k, .. } ==> !(k is OneRtt)),
         ld_ok(r),
+        forall|q: Claim| !#[trigger] st_all(st, q),
     ensures
         caught(r, st),
 {
     reveal(caught);
+    reveal(all_sent);
     assert(unspoken(r)) by {
         reveal(unspoken);
     }
@@ -260,10 +303,12 @@ pub proof fn lemma_caught_on(o: LdRun, n: LdRun, st: Option<Streams>, st2: Optio
         st is None ==> forall|i: int| o.steps.len() <= i < n.steps.len() ==> ((#[trigger] n.steps[i]).act matches LdAct::Sent { k, .. } ==> !(k is OneRtt)),
         st is Some ==> st2 is Some && got_on(st, st2),
         st is Some ==> forall|i: int| o.steps.len() <= i < n.steps.len() ==> voiced((#[trigger] n.steps[i]).act, st2),
+        said_more(o, n, st, st2),
     ensures
         caught(n, st2),
 {
     reveal(caught);
+    lemma_all_sent_on(o, n, st, st2);
     let (i, m) = (o.steps.len() as int, n.steps.len() as int);
     assert(i <= m && forall|t: int| 0 <= t < i ==> #[trigger] n.steps[t] == o.steps[t]) by {
         reveal(LdRun::grew);
@@ -298,6 +343,38 @@ pub proof fn lemma_caught_on(o: LdRun, n: LdRun, st: Option<Streams>, st2: Optio
     }
 }
 
+/// A packet of `ps` with `q` is one of the steps.
+#[verifier::spinoff_prover]
+proof fn lemma_packed_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: PathId, t: u64, q: Claim) -> (t0: int)
+    requires
+        n.grew(o),
+        sent_more(sents(o.steps), sents(n.steps), ps, d, t),
+        packs(ps, q),
+    ensures
+        o.steps.len() <= t0 < n.steps.len(),
+        sent_it(n, t0, q),
+{
+    let (i0, m) = (o.steps.len() as int, n.steps.len() as int);
+    let (a, b) = (sents(o.steps), sents(n.steps));
+    assert(n.steps.take(i0) =~= o.steps && i0 <= m) by {
+        reveal(LdRun::grew);
+        assert(n.steps.take(i0) =~= n.steps.subrange(0, i0));
+    }
+    assert(n.steps.take(m) =~= n.steps);
+    let i = choose|i: int| 0 <= i < ps.len() && bears(descs((#[trigger] ps[i]).frames), q);
+    let p = ps[i];
+    assert(descs(p.frames).len() > 0);
+    let e = super::ld_set::lemma_descs_eliciting(p.frames);
+    assert(super::ld_sent::elic(p));
+    let y = lemma_flying_has(ps, i);
+    let x = a.len() + y;
+    assert(b.len() == a.len() + flying(ps).len() && carries(b[x], flying(ps)[y], d, t)) by {
+        reveal(sent_more);
+        assert(b[a.len() + y] == b[x]);
+    }
+    lemma_sent_when(n, m, i0, x)
+}
+
 /// The packets a poll sent, of 1-RTT only once the streams are there.
 pub proof fn lemma_caught_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: PathId, t: u64, st: Option<Streams>, st2: Option<Streams>)
     requires
@@ -308,10 +385,16 @@ pub proof fn lemma_caught_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: Pa
         forall|i: int| 0 <= i < ps.len() ==> st is Some || !((#[trigger] ps[i]).kind is OneRtt),
         st is Some ==> st2 is Some && got_on(st, st2),
         forall|q: Claim| tx_id(q) is Some && #[trigger] packs(ps, q) ==> st_all(st2, q),
+        forall|q: Claim| #[trigger] st_all(st2, q) ==> st_all(st, q) || packs(ps, q),
     ensures
         caught(n, st2),
 {
     reveal(ld_dry);
+    assert forall|q: Claim| #[trigger] st_all(st2, q) implies st_all(st, q) || exists|t0: int| o.steps.len() <= t0 < n.steps.len() && #[trigger] sent_it(n, t0, q) by {
+        if !st_all(st, q) {
+            let t0 = lemma_packed_sent(o, n, ps, d, t, q);
+        }
+    }
     let (i0, m) = (o.steps.len() as int, n.steps.len() as int);
     assert(n.steps.take(i0) =~= o.steps && i0 <= m) by {
         reveal(LdRun::grew);
@@ -350,6 +433,7 @@ pub proof fn lemma_caught_unsent(o: LdRun, n: LdRun, st: Option<Streams>, st2: O
         caught(o, st),
         sents(n.steps) == sents(o.steps),
         st is Some ==> st2 is Some && got_on(st, st2),
+        forall|q: Claim| #[trigger] st_all(st2, q) ==> st_all(st, q),
     ensures
         caught(n, st2),
 {
@@ -367,6 +451,7 @@ pub proof fn lemma_caught_pump(o: LdRun, n: LdRun, act: LdAct, st: Option<Stream
         did_one(o, n, act),
         act is Pump,
         st is Some ==> st2 is Some && told_report(st, pump_report(o.now_state().v), st2),
+        st is None ==> forall|q: Claim| !#[trigger] st_all(st2, q),
     ensures
         caught(n, st2),
 {
@@ -376,6 +461,10 @@ pub proof fn lemma_caught_pump(o: LdRun, n: LdRun, act: LdAct, st: Option<Stream
         reveal(LdRun::grew);
         assert(n.steps.subrange(0, m) =~= o.steps);
     }
+    assert(said_more(o, n, st, st2)) by {
+        reveal(told_to);
+    }
+    lemma_all_sent_on(o, n, st, st2);
     if st is None {
         assert(unspoken(n)) by {
             reveal(unspoken);

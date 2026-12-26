@@ -130,6 +130,72 @@ pub open spec fn tx_known(id: u64, p: SendStream, m: Marks) -> bool {
     &&& reset_heard(id, m) ==> p.state() is ResetRecvd
 }
 
+/// The piece `q` of stream `id`, shorter than `FLOOR`, was sent as a frame of its own.
+pub open spec fn cut_said(id: u64, q: (u64, u64), m: Marks) -> bool {
+    &&& 0 < q.1 - q.0 < crate::ranges::FLOOR
+    &&& exists|fin: bool| m.all.contains(#[trigger] is(RecFrame::Stream { id, off: q.0, len: (q.1 - q.0) as u16, fin }))
+}
+
+/// So was each that takes one of the part's places.
+pub open spec fn cuts_said(id: u64, p: SendStream, m: Marks) -> bool {
+    forall|q: (u64, u64)| #[trigger] p.shorts().contains(q) ==> cut_said(id, q, m)
+}
+
+/// The frames `fs` have it.
+pub(super) open spec fn cut_in(id: u64, q: (u64, u64), fs: Seq<SpecFrame>) -> bool {
+    exists|i: int|
+        0 <= i < fs.len() && ((#[trigger] fs[i]) matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id == id && offset == q.0 && q.1
+            == offset + data.len() && 0 < data.len() < crate::ranges::FLOOR)
+}
+
+/// The frames `fs` of stream `id` took the part from `a` to `b`: the places they took are of theirs.
+pub(super) open spec fn cuts_from(a: SendStream, b: SendStream, id: u64, fs: Seq<SpecFrame>) -> bool {
+    forall|q: (u64, u64)| #[trigger] b.shorts().contains(q) ==> a.shorts().contains(q) || cut_in(id, q, fs)
+}
+
+pub(super) proof fn lemma_cuts_none(p: SendStream, id: u64)
+    ensures
+        cuts_from(p, p, id, Seq::empty()),
+{
+}
+
+pub(super) proof fn lemma_cuts_one(a: SendStream, b: SendStream, id: u64, c: crate::send_stream::SpecChunk, f: SpecFrame)
+    requires
+        crate::send_stream::cuts_by(a, b, Some(c)),
+        c.off + c.data.len() <= u64::MAX,
+        f == (SpecFrame::Stream { stream_id: id, offset: c.off, data: c.data, fin: c.fin }),
+    ensures
+        cuts_from(a, b, id, seq![f]),
+{
+    assert forall|q: (u64, u64)| #[trigger] b.shorts().contains(q) implies a.shorts().contains(q) || cut_in(id, q, seq![f]) by {
+        assert(seq![f][0] == f);
+    }
+}
+
+pub(super) proof fn lemma_cuts_add(a: SendStream, b: SendStream, c: SendStream, id: u64, fs: Seq<SpecFrame>, gs: Seq<SpecFrame>)
+    requires
+        cuts_from(a, b, id, fs),
+        cuts_from(b, c, id, gs),
+    ensures
+        cuts_from(a, c, id, fs + gs),
+{
+    assert forall|q: (u64, u64)| #[trigger] c.shorts().contains(q) implies a.shorts().contains(q) || cut_in(id, q, fs + gs) by {
+        if b.shorts().contains(q) {
+            if !a.shorts().contains(q) {
+                let i = choose|i: int|
+                    0 <= i < fs.len() && ((#[trigger] fs[i]) matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id == id && offset == q.0
+                        && q.1 == offset + data.len() && 0 < data.len() < crate::ranges::FLOOR);
+                assert((fs + gs)[i] == fs[i]);
+            }
+        } else {
+            let i = choose|i: int|
+                0 <= i < gs.len() && ((#[trigger] gs[i]) matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id == id && offset == q.0
+                    && q.1 == offset + data.len() && 0 < data.len() < crate::ranges::FLOOR);
+            assert((fs + gs)[fs.len() + i] == gs[i]);
+        }
+    }
+}
+
 /// From `a` to `b` more was told, of no stream's sending part but `x`'s; and what was acknowledged had been sent.
 pub open spec fn marks_by(a: Marks, b: Marks, x: Option<u64>) -> bool {
     &&& marks_up(a, b)
@@ -164,9 +230,22 @@ pub(super) proof fn lemma_known_by(id: u64, p: SendStream, a: Marks, b: Marks, x
     }
 }
 
+pub(super) proof fn lemma_cuts_up(id: u64, p: SendStream, a: Marks, b: Marks)
+    requires
+        cuts_said(id, p, a),
+        a.all.subset_of(b.all),
+    ensures
+        cuts_said(id, p, b),
+{
+    assert forall|q: (u64, u64)| #[trigger] p.shorts().contains(q) implies cut_said(id, q, b) by {
+        let fin = choose|fin: bool| a.all.contains(#[trigger] is(RecFrame::Stream { id, off: q.0, len: (q.1 - q.0) as u16, fin }));
+        assert(b.all.contains(is(RecFrame::Stream { id, off: q.0, len: (q.1 - q.0) as u16, fin })));
+    }
+}
+
 pub(super) open spec fn ent_told(e: Entry, m: Marks) -> bool {
     &&& e.recv matches Some(r) ==> rx_told(e.id, r, m)
-    &&& e.send matches Some(p) ==> tx_told(e.id, p, m) && p.flushed() && tx_known(e.id, p, m)
+    &&& e.send matches Some(p) ==> tx_told(e.id, p, m) && p.flushed() && tx_known(e.id, p, m) && cuts_said(e.id, p, m)
 }
 
 /// The op told the client nothing more by the entry's parts.
@@ -353,6 +432,7 @@ pub open spec fn told_sent(s0: Streams, s1: Streams, fs: Seq<SpecFrame>) -> bool
     &&& s1.marks_spec().heard == s0.marks_spec().heard
     &&& forall|q: Claim| strm(q) && #[trigger] framed(fs, q) ==> s1.marks_spec().all.contains(q)
     &&& forall|q: Claim| #[trigger] s0.marks_spec().all.contains(q) ==> s1.marks_spec().all.contains(q)
+    &&& forall|q: Claim| #[trigger] s1.marks_spec().all.contains(q) ==> s0.marks_spec().all.contains(q) || framed(fs, q)
 }
 
 /// More counts as sent or acknowledged: what was told still was.
@@ -415,6 +495,7 @@ pub(super) proof fn lemma_told_up(entries: Seq<Entry>, ids: StreamIds, cr: RecvC
         assert(ent_told(entries[k], m));
         if let Some(p) = entries[k].send {
             lemma_known_by(entries[k].id, p, m, m2, None);
+            lemma_cuts_up(entries[k].id, p, m, m2);
         }
     }
     assert forall|b: bool| (#[trigger] ids.peer_credit_spec(b)).claim() matches Some(max) ==> m2.has(is(RecFrame::MaxStreams { bidi: b, max })) by {}
@@ -428,6 +509,16 @@ pub(super) proof fn lemma_told_sent_one(s0: Streams, s1: Streams, s2: Streams, f
         told_sent(s0, s2, fs.push(f)),
 {
     let gs = fs.push(f);
+    assert forall|q: Claim| #[trigger] s2.marks_spec().all.contains(q) implies s0.marks_spec().all.contains(q) || framed(gs, q) by {
+        if s1.marks_spec().all.contains(q) {
+            if framed(fs, q) {
+                let i = choose|i: int| 0 <= i < fs.len() && says(#[trigger] fs[i], q);
+                assert(says(gs[i], q));
+            }
+        } else {
+            assert(says(gs[fs.len() as int], q));
+        }
+    }
     assert forall|q: Claim| strm(q) && #[trigger] framed(gs, q) implies s2.marks_spec().all.contains(q) by {
         let i = choose|i: int| 0 <= i < gs.len() && says(#[trigger] gs[i], q);
         if i < fs.len() {
@@ -458,6 +549,18 @@ pub(super) proof fn lemma_told_sent_add(s0: Streams, s1: Streams, s2: Streams, a
     ensures
         told_sent(s0, s2, a + b),
 {
+    assert forall|q: Claim| #[trigger] s2.marks_spec().all.contains(q) implies s0.marks_spec().all.contains(q) || framed(a + b, q) by {
+        if framed(b, q) {
+            let i = choose|i: int| 0 <= i < b.len() && says(#[trigger] b[i], q);
+            assert(says((a + b)[a.len() + i], q));
+        } else {
+            assert(s1.marks_spec().all.contains(q));
+            if framed(a, q) {
+                let i = choose|i: int| 0 <= i < a.len() && says(#[trigger] a[i], q);
+                assert(says((a + b)[i], q));
+            }
+        }
+    }
     assert forall|q: Claim| strm(q) && #[trigger] framed(a + b, q) implies s2.marks_spec().all.contains(q) by {
         let i = choose|i: int| 0 <= i < (a + b).len() && says(#[trigger] (a + b)[i], q);
         if i < a.len() {
@@ -574,11 +677,14 @@ pub(super) proof fn lemma_told_polled(id: u64, p0: SendStream, p1: SendStream, m
     requires
         tx_told(id, p0, m),
         tx_known(id, p0, m),
+        cuts_said(id, p0, m),
+        cuts_from(p0, p1, id, fs),
         tx_polled(p0, p1, framed(fs, Claim::End { id })),
         forall|i: int| 0 <= i < fs.len() ==> ((#[trigger] fs[i]) matches SpecFrame::Stream { stream_id, .. } && stream_id == id),
     ensures
         tx_told(id, p1, m.sents(fs)),
         tx_known(id, p1, m.sents(fs)),
+        cuts_said(id, p1, m.sents(fs)),
         marks_by(m, m.sents(fs), Some(id)),
 {
     assert forall|q: Claim| framed(fs, q) implies !(q matches Claim::Is(RecFrame::ResetStream { .. })) && (tx_id(q) is Some ==> tx_id(q) == Some(id)) by {
@@ -586,6 +692,20 @@ pub(super) proof fn lemma_told_polled(id: u64, p0: SendStream, p1: SendStream, m
         assert(fs[i] is Stream);
         let g = crate::rec_frames::desc_spec(fs[i])->0;
         assert(seq![g][0] == g);
+    }
+    assert forall|q: (u64, u64)| #[trigger] p1.shorts().contains(q) implies cut_said(id, q, m.sents(fs)) by {
+        if p0.shorts().contains(q) {
+            let fin = choose|fin: bool| m.all.contains(#[trigger] is(RecFrame::Stream { id, off: q.0, len: (q.1 - q.0) as u16, fin }));
+            assert(m.sents(fs).all.contains(is(RecFrame::Stream { id, off: q.0, len: (q.1 - q.0) as u16, fin })));
+        } else {
+            let i = choose|i: int|
+                0 <= i < fs.len() && ((#[trigger] fs[i]) matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id == id && offset == q.0
+                    && q.1 == offset + data.len() && 0 < data.len() < crate::ranges::FLOOR);
+            let g = RecFrame::Stream { id, off: q.0, len: (q.1 - q.0) as u16, fin: fs[i]->Stream_fin };
+            assert(crate::rec_frames::desc_spec(fs[i]) == Some(g));
+            assert(seq![g][0] == g);
+            assert(says(fs[i], is(g)));
+        }
     }
 }
 

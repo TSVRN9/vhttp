@@ -1412,6 +1412,7 @@ fn poll_stream_b(
         old(bud).n() >= c_poll_it() + (c_poll_it() + 1) * *old(room),
     ensures
         tx_polled(*old(p), *final(p), framed(frames_view(final(out)@.skip(old(out)@.len() as int)), Claim::End { id })),
+        cuts_from(*old(p), *final(p), id, frames_view(final(out)@.skip(old(out)@.len() as int))),
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
@@ -1457,6 +1458,7 @@ fn poll_stream_b(
         assert(out@.subrange(0, o0.len() as int) =~= o0);
         assert(frames_view(o0.skip(o0.len() as int)) =~= Seq::<SpecFrame>::empty());
         lemma_gained_empty(p0.flight_spec(), id);
+        lemma_cuts_none(p0, id);
         p0.lemma_due_next();
     }
     loop
@@ -1479,6 +1481,7 @@ fn poll_stream_b(
             p.max_spec() == p0.max_spec(),
             p.reset_spec() == p0.reset_spec(),
             tx_polled(p0, *p, framed(frames_view(out@.skip(o0.len() as int)), Claim::End { id })),
+            cuts_from(p0, *p, id, frames_view(out@.skip(o0.len() as int))),
             p.fin_written_spec() == p0.fin_written_spec(),
             p.all_written() == p0.all_written(),
             part_of(s0, id, *p),
@@ -1527,6 +1530,7 @@ fn poll_stream_b(
         let ghost ps = p.sent_end_spec();
         let ghost ob = out@;
         let ghost pf = p.flight_spec();
+        let ghost pm = *p;
         if !poll_chunk_b(p, id, off, hdr, best, cs, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud)) {
             break;
         }
@@ -1538,6 +1542,7 @@ fn poll_stream_b(
             assert(frames_view(out@.skip(o0.len() as int)) =~= frames_view(ob.skip(o0.len() as int)) + seq![
                 out@.last()@,
             ]);
+            lemma_cuts_add(p0, pm, *p, id, frames_view(ob.skip(o0.len() as int)), seq![out@.last()@]);
             lemma_gained_trans(p0.flight_spec(), pf, p.flight_spec(), frames_view(ob.skip(o0.len() as int)), seq![
                 out@.last()@,
             ], id);
@@ -1583,6 +1588,7 @@ fn poll_chunk_b(
         old(bud).n() >= c_ss1() * 127 + c_ss2() * crate::ranges::MAX_FLUSH + best,
     ensures
         tx_polled(*old(p), *final(p), sent && says(final(out)@.last()@, Claim::End { id })),
+        sent ==> cuts_from(*old(p), *final(p), id, seq![final(out)@.last()@]),
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
@@ -1658,6 +1664,7 @@ fn poll_chunk_b(
                 p0.lemma_wf();
                 lemma_says_end(id, cv.off, cv.data, cv.fin);
                 lemma_gained_one(p0.flight_spec(), p.flight_spec(), out@.last()@, id);
+                lemma_cuts_one(p0, *p, id, cv, out@.last()@);
             }
             true
         },
