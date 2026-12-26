@@ -87,11 +87,11 @@ verus! {
 pub struct Lc { pub r: Rou, pub k: u64, pub c0: Stop, pub y: Back, pub to: usize }
 
 /// `rets[k]`: the state after the return to `sites[k]`, if its callee returns; `leafs`: the calls of the runtime; `hauls`: the copies of variable length; `dies`: the entries of the panic code.
-pub struct Tb { pub funs: Vec<Fun>, pub sites: Vec<Site>, pub cuts: Vec<Stop>, pub rets: Vec<Option<Rets>>, pub leafs: Vec<Lc>, pub hauls: Vec<Hc>, pub dies: Vec<u64> }
+pub struct Tb<'a> { pub funs: &'a Vec<Fun>, pub sites: &'a Vec<Site>, pub cuts: Vec<Stop>, pub rets: Vec<Option<Rets>>, pub leafs: Vec<Lc>, pub hauls: Vec<Hc>, pub dies: Vec<u64> }
 
 /// The program, how its places and operands are read, the image, the parts of the allocator in it, the routines of the runtime and where they are, and the table. `up`: the allocator is set
 /// up. `idle`: the place (`stop_at`) that nothing goes on from in this table, because there the run changes over to another (`ef_warm`).
-pub struct Wk<'a> { pub c: Dump<'a>, pub rd: Tables, pub img: &'a Image, pub re: ReTab, pub rts: Vec<(Rou, u64)>, pub t: Tb, pub up: bool, pub idle: Option<usize> }
+pub struct Wk<'a, 'b> { pub c: Dump<'a>, pub rd: &'b Tables, pub img: &'b Image, pub re: ReTab, pub rts: Vec<(Rou, u64)>, pub t: Tb<'b>, pub up: bool, pub idle: Option<usize> }
 
 pub open spec fn tab(t: Tb) -> Tab { Tab { funs: t.funs@, sites: t.sites@ } }
 
@@ -563,9 +563,13 @@ proof fn lemma_all_set(z: Wk, f: nat, w: Side)
 
 pub open spec fn idles(z: Wk, i: int) -> bool { z.idle matches Some(k) && k == i }
 
-/// **The walk went from every cut and from every return**, the idle one apart. Where the machine has returned already it stands still.
+/// The pairs at the places that the table goes on from.
+pub open spec fn rel_on(z: Wk, we: We, w: Side) -> spec_fn(Pt) -> bool { |p: Pt| exists|i: int, b: Bk, v: Vw| #[trigger] stands_at(z.t, we, w, i, b, v, p) && !idles(z, i) }
+
+/// **The walk went from every cut and from every return**, the idle one apart. Where the machine has returned already it stands still, and there is no such place in a table with an idle one.
 pub open spec fn all_led(z: Wk) -> bool {
-    forall|i: int| 0 <= i < z.t.cuts@.len() + z.t.rets@.len() && !idles(z, i) ==> (#[trigger] stop_at(z.t, i) matches Some(c) ==> led_from(z, c))
+    &&& forall|i: int| 0 <= i < z.t.cuts@.len() + z.t.rets@.len() && !idles(z, i) ==> (#[trigger] stop_at(z.t, i) matches Some(c) ==> led_from(z, c))
+    &&& z.idle is Some ==> forall|i: int| #[trigger] stop_at(z.t, i) matches Some(c) ==> c.m.pc != OUT
 }
 
 /// The walk went from `c`, over a larger arena and with the facts that the cut's places may be read.
@@ -577,16 +581,14 @@ pub open spec fn opens(z: Wk, c: Stop, a1: Arena, f1: Seq<Fact>, m1: MS) -> bool
 pub open spec fn first(pc: u64) -> Went { Went { mir: false, mach: pc == OUT } }
 
 /// Then the relation is one of the simulation: from each of its pairs the runs go on to another or end together (`ef_known::taken_up`, its first half).
-/// `inv`: the whole relation, which has this table's and one that the runs go on in from the idle place.
+/// `inv`: the whole relation, which has this table's, or all of it that is not at the idle place and what the runs go on in from there.
 pub proof fn theorem_led(z: Wk, w: Side, we: We, inv: spec_fn(Pt) -> bool, p: Pt)
     requires
-        all_led(z), run_of(z, w, we), rel_of(z.t, we, w)(p), forall|q: Pt| #[trigger] inv_of(z.t, we, w)(q) ==> inv(q),
-        z.idle matches Some(k) ==> forall|b: Bk, v: Vw, q: Pt| #[trigger] stands_at(z.t, we, w, k as int, b, v, q) ==> goal(w, inv, q, Went { mir: false, mach: false }),
+        all_led(z), run_of(z, w, we), rel_on(z, we, w)(p), forall|q: Pt| #[trigger] inv_of(z.t, we, w)(q) ==> inv(q),
     ensures goal(w, inv, p, Went { mir: false, mach: false }),
     decreases p.c.stk.len(),
 {
-    let (i, b, v) = choose|i: int, b: Bk, v: Vw| #[trigger] stands_at(z.t, we, w, i, b, v, p);
-    if idles(z, i) { return; }
+    let (i, b, v) = choose|i: int, b: Bk, v: Vw| #[trigger] stands_at(z.t, we, w, i, b, v, p) && !idles(z, i);
     let c = stop_at(z.t, i)->Some_0;
     let whole = inv;
     let (h, n) = (first(c.m.pc), (b.low.len(), p.k));
@@ -612,6 +614,9 @@ pub proof fn theorem_led(z: Wk, w: Side, we: We, inv: spec_fn(Pt) -> bool, p: Pt
     if c.m.pc == OUT {
         assert forall|p1: Pt| #[trigger] inv(p1) implies p1.k == p.k && goal(w, whole, p1, Went { mir: false, mach: false }) by {
             assert(p1.c.stk.len() < p.c.stk.len());
+            assert(z.idle is None) by { assert(stop_at(z.t, i) is Some); }
+            let (i1, b1, v1) = choose|i: int, b: Bk, v: Vw| #[trigger] stands_at(z.t, we, w, i, b, v, p1);
+            assert(stands_at(z.t, we, w, i1, b1, v1, p1) && !idles(z, i1));
             theorem_led(z, w, we, whole, p1);
         }
         lemma_then(w, whole, inv, p, Went { mir: false, mach: false });

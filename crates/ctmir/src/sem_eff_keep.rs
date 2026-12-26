@@ -30,13 +30,14 @@ pub open spec fn all_apart(mem: Mem) -> bool {
 /// Every object has as many bytes as its size, and `all_apart`.
 pub open spec fn well(mem: Mem) -> bool { all_apart(mem) && forall|k: int| 0 <= k < mem.objs.len() ==> (#[trigger] mem.objs[k]).bytes.len() == mem.objs[k].size }
 
-/// From `a` to `c`, some steps later. Of the first `z` objects, which were there before the call, only blocks of the heap died.
+/// From `a` to `c`, some steps later. Of the first `z` objects, which were there before the call, only blocks of the heap died. No global is new.
 #[verifier::opaque]
 pub open spec fn kept(z: nat, a: Mem, c: Mem) -> bool {
     &&& a.objs.len() <= c.objs.len()
     &&& forall|k: int| 0 <= k < a.objs.len() ==> obj_kept(#[trigger] a.objs[k], c.objs[k])
     &&& forall|k: int| 0 <= k < a.objs.len() && k < z && (#[trigger] a.objs[k]).live && !(a.objs[k].kind is Heap) ==> c.objs[k].live
     &&& well(a) ==> well(c)
+    &&& forall|k: int| a.objs.len() <= k < c.objs.len() ==> !((#[trigger] c.objs[k]).kind is Global)
 }
 
 pub open spec fn kept_r(z: nat, a: Mem, r: Result<Mem, Er>) -> bool { r matches Ok(c) ==> kept(z, a, c) }
@@ -59,6 +60,7 @@ pub proof fn lemma_kept_trans(z: nat, a: Mem, b: Mem, c: Mem)
     assert forall|k: int| 0 <= k < a.objs.len() implies obj_kept(#[trigger] a.objs[k], c.objs[k]) && (k < z && a.objs[k].live && !(a.objs[k].kind is Heap) ==> c.objs[k].live) by {
         assert(obj_kept(a.objs[k], b.objs[k]) && obj_kept(b.objs[k], c.objs[k]));
     }
+    assert forall|k: int| a.objs.len() <= k < c.objs.len() implies !((#[trigger] c.objs[k]).kind is Global) by { if k < b.objs.len() { assert(obj_kept(b.objs[k], c.objs[k])); } }
 }
 
 /// Bytes changed, or an object died; or only the log or the list of areas did.
@@ -86,7 +88,7 @@ proof fn lemma_same_place(z: nat, a: Mem, c: Mem)
     }
 }
 
-proof fn lemma_put(z: nat, mem: Mem, id: nat, off: nat, bs: Seq<AB>)
+pub proof fn lemma_put(z: nat, mem: Mem, id: nat, off: nat, bs: Seq<AB>)
     requires id < mem.objs.len(), mem.objs[id as int].wr,
     ensures kept(z, mem, put_bytes(mem, id, off, bs)),
 {
@@ -100,7 +102,7 @@ pub open spec fn may_die(z: nat, mem: Mem, id: nat) -> bool { id < z && id < mem
 #[verifier::opaque]
 pub open spec fn own_locs(z: nat, ls: Seq<nat>) -> bool { forall|i: int| 0 <= i < ls.len() ==> #[trigger] ls[i] >= z }
 
-proof fn lemma_kill(z: nat, mem: Mem, id: nat)
+pub proof fn lemma_kill(z: nat, mem: Mem, id: nat)
     requires may_die(z, mem, id),
     ensures kept(z, mem, kill(mem, id)),
 {
@@ -108,8 +110,8 @@ proof fn lemma_kill(z: nat, mem: Mem, id: nat)
 }
 
 /// A new object, which has room if it is live.
-proof fn lemma_push(z: nat, mem: Mem, o: Obj)
-    requires o.live ==> room(mem, o.addr, o.size, o.align), o.bytes.len() == o.size,
+pub proof fn lemma_push(z: nat, mem: Mem, o: Obj)
+    requires o.live ==> room(mem, o.addr, o.size, o.align), o.bytes.len() == o.size, !(o.kind is Global),
     ensures kept(z, mem, Mem { objs: mem.objs.push(o), ..mem }),
 {
     reveal(kept);
@@ -131,13 +133,14 @@ proof fn lemma_push(z: nat, mem: Mem, o: Obj)
     }
 }
 
-proof fn lemma_new(z: nat, mem: Mem, a: Option<nat>, n: nat, al: nat, kind: OKind, bs: Seq<AB>)
+pub proof fn lemma_new(z: nat, mem: Mem, a: Option<nat>, n: nat, al: nat, kind: OKind, bs: Seq<AB>)
+    requires !(kind is Global),
     ensures new_obj(mem, a, n, al, kind, bs) matches Ok((_, m1)) ==> kept(z, mem, m1),
 {
     if let (Some(a), Ok(_)) = (a, new_obj(mem, a, n, al, kind, bs)) { lemma_push(z, mem, Obj { addr: a, size: n, align: al, live: true, kind, wr: true, bytes: bs }); }
 }
 
-proof fn lemma_store(z: nat, strict: bool, mem: Mem, p: PV, bs: Seq<AB>, al: nat)
+pub proof fn lemma_store(z: nat, strict: bool, mem: Mem, p: PV, bs: Seq<AB>, al: nat)
     ensures kept_r(z, mem, store(strict, mem, p, bs, al)),
 {
     lemma_refl(z, mem);
@@ -152,7 +155,7 @@ pub proof fn lemma_set(z: nat, m: MirCrate, e: EEnv, mem: Mem, pl: Pl, bs: Seq<A
 
 // ------------------------------------------------------------------ leaves
 
-proof fn lemma_copy(z: nat, m: MirCrate, e: EEnv, mem: Mem, t: Ty, p: PV, q: PV, n: nat, a: bool)
+pub proof fn lemma_copy(z: nat, m: MirCrate, e: EEnv, mem: Mem, t: Ty, p: PV, q: PV, n: nat, a: bool)
     ensures kept_r(z, mem, copy_mem(m, e, mem, t, p, q, n, a)),
 {
     if let Some((sz, al)) = szal(m, t) { if let Ok(bs) = load(e.strict, mem, p, n * sz, al) { lemma_store(z, e.strict, mem, q, bs, al); } }

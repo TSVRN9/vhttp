@@ -1328,7 +1328,7 @@ pub fn after_haul(z: &Wk, k: u64, tail: bool, c0: Stop) -> Result<(Hc, Stop), &'
     let cans = || -> Vec<Rd> { c0.cans.iter().map(|e| Rd { t: e.t, n: e.n, w: None, h: 0 }).collect() };
     let mut a2 = Arena { ns: a.ns.clone() };
     let (bd, bb) = x86::ef_block::here_x(&z.c, &c0.st).ok_or("no block")?;
-    let (mut ws, die) = x86::ef_block::term_x(&z.rd, &mut a2, &z.c, bd, &c0.facts, &c0.st, &bb.terminator.kind).ok_or("what follows a copy")?;
+    let (mut ws, die) = x86::ef_block::term_x(z.rd, &mut a2, &z.c, bd, &c0.facts, &c0.st, &bb.terminator.kind).ok_or("what follows a copy")?;
     if die || ws.len() != 1 { return Err("what follows a copy"); }
     let w = ws.pop().unwrap();
     let next = Stop { f: c0.f, a: a2, facts: w.facts, m: m1(), st: w.st, nv: nv + 9, cans: cans() };

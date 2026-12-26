@@ -53,6 +53,20 @@ pub open spec fn main_tame(m: MirCrate, i: nat) -> bool {
     forall|e: EEnv, at: nat, mode: u64, c: Cfg| !e.strict && #[trigger] main_at(m, i, e, at, mode, c) ==> tame(m, e, c)
 }
 
+/// **No run from `c0` comes to a configuration that `bad` names.**
+pub open spec fn shuns(m: MirCrate, e: EEnv, c0: Cfg, bad: spec_fn(Cfg) -> bool) -> bool { forall|n: nat| (#[trigger] adv(m, e, c0, n) matches St::Go(c) ==> !bad(c)) }
+
+/// The address `at` is one for the allocator's records.
+pub open spec fn recs_fit(at: nat) -> bool { 0 < at && at % 8 == 0 && at + 4096 <= BASE }
+
+/// A hypothesis of that form on the program: in every environment, however `rt_start` is called with its records at an address for them.
+pub open spec fn main_shuns(m: MirCrate, i: nat, bad: spec_fn(Cfg) -> bool) -> bool {
+    forall|e: EEnv, at: nat, mode: u64, c: Cfg| !e.strict && recs_fit(at) && #[trigger] main_at(m, i, e, at, mode, c) ==> shuns(m, e, c, bad)
+}
+
+/// Both hold of the runs that follow `p0`.
+pub open spec fn good_from(w: Side, p0: Pt, bad: spec_fn(Cfg) -> bool) -> bool { tame_from(w, p0) && forall|e: EEnv| #[trigger] follows(w.fx, e, p0.ch, seq![]) ==> shuns(w.m, e, p0.c, bad) }
+
 // ---- along the pieces ----
 
 /// The same from a pair, in the environments that begin as it says.
@@ -133,13 +147,31 @@ pub open spec fn met(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt) -> spec_fn(Pt) -
 /// `inv`, or a pair that nothing is said of.
 pub open spec fn or_wild(w: Side, inv: spec_fn(Pt) -> bool) -> spec_fn(Pt) -> bool { |p: Pt| inv(p) || sunk(p.c.stk) || torn_at(w, p) || spills_at(w, p) }
 
+/// Or one that `bad` names.
+pub open spec fn or_bad(w: Side, inv: spec_fn(Pt) -> bool, bad: spec_fn(Cfg) -> bool) -> spec_fn(Pt) -> bool { |p: Pt| or_wild(w, inv)(p) || bad(p.c) }
+
+/// None is one that `bad` names.
+proof fn lemma_shunned(w: Side, p0: Pt, p: Pt, h: How, bad: spec_fn(Cfg) -> bool)
+    requires come(w, p0, p, h), good_from(w, p0, bad),
+    ensures !bad(p.c),
+{
+    reveal(come);
+    lemma_ch_refl(p.ch);
+    let (e, none) = (some_env(w.fx, p.ch, p.c.io), seq![]);
+    assert(p.c.io.take(0) =~= none);
+    lemma_prefix_refl(p.c.io);
+    lemma_some_env(w.fx, p.ch, p.c.io);
+    lemma_follows_less(w.fx, e, p0.ch, none, p.ch, p.c.io);
+    assert(adv(w.m, e, p0.c, h.a) == St::Go(p.c));
+}
+
 /// **From pairs that go on or come to one nothing is said of, a simulation of a tame run.**
-pub proof fn theorem_tame(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt)
+pub proof fn theorem_tame(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, bad: spec_fn(Cfg) -> bool)
     requires
-        inv(p0), p0.c.io.len() == 0, tame_from(w, p0), forall|p: Pt| #[trigger] inv(p) ==> goal(w, or_wild(w, inv), p, Went { mir: false, mach: false }),
+        inv(p0), p0.c.io.len() == 0, good_from(w, p0, bad), forall|p: Pt| #[trigger] inv(p) ==> goal(w, or_bad(w, inv, bad), p, Went { mir: false, mach: false }),
     ensures met(w, inv, p0)(p0), closed(w, met(w, inv, p0)),
 {
-    let (all, me) = (or_wild(w, inv), met(w, inv, p0));
+    let (all, me) = (or_bad(w, inv, bad), met(w, inv, p0));
     lemma_come_none(w, p0);
     reveal(closed);
     assert forall|p: Pt| #[trigger] me(p) implies has_piece(w, me, p) || has_end(w, p) by {
@@ -150,7 +182,9 @@ pub proof fn theorem_tame(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt)
             let (p1, g) = choose|p1: Pt, g: How| #[trigger] comes_to(w, all, p, Went { mir: false, mach: false }, p1, g);
             assert(piece(w, p, p1, g)) by { reveal(piece); reveal(part); }
             lemma_come_step(w, p0, p, p1, h, g);
-            lemma_told(w, p0, p1, How { a: h.a + g.a, b: h.b + g.b, tr: h.tr + g.tr, cs: h.cs + g.cs });
+            let h1 = How { a: h.a + g.a, b: h.b + g.b, tr: h.tr + g.tr, cs: h.cs + g.cs };
+            lemma_told(w, p0, p1, h1);
+            lemma_shunned(w, p0, p1, h1, bad);
             assert(all(p1));
             assert(me(p1));
         }
@@ -160,15 +194,15 @@ pub proof fn theorem_tame(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt)
 // ---- from the start ----
 
 /// The first pair of `ef_begin` begins as `rt_start` does.
-pub proof fn lemma_tame_from(w: Side, m: MirCrate, i: nat, b: Body, at: spec_fn(nat) -> nat, recs: nat, mode: u64, p0: Pt)
+pub proof fn lemma_tame_from(w: Side, m: MirCrate, i: nat, b: Body, at: spec_fn(nat) -> nat, recs: nat, mode: u64, p0: Pt, bad: spec_fn(Cfg) -> bool)
     requires
-        main_tame(m, i), w.m == m, m.insts@[i as int].body == Some(b), takes_two(m, i, b), at_ok(m, b, at), fx_at(m, w.fx, at), 0 < recs, recs % 8 == 0, recs + 4096 <= BASE,
+        main_tame(m, i), main_shuns(m, i, bad), w.m == m, m.insts@[i as int].body == Some(b), takes_two(m, i, b), at_ok(m, b, at), fx_at(m, w.fx, at), 0 < recs, recs % 8 == 0, recs + 4096 <= BASE,
         p0.ch == ch0(m, b, at), p0.c == cfg0(m, i, b, env_fx(w.fx), at, recs, mode),
-    ensures tame_from(w, p0),
+    ensures good_from(w, p0, bad),
 {
     hide(at_ok);
     hide(enter);
-    assert forall|e: EEnv| #[trigger] follows(w.fx, e, p0.ch, seq![]) implies tame(w.m, e, p0.c) by {
+    assert forall|e: EEnv| #[trigger] follows(w.fx, e, p0.ch, seq![]) implies tame(w.m, e, p0.c) && shuns(w.m, e, p0.c, bad) by {
         lemma_enter(m, i, b, w.fx, e, at, recs, mode);
         lemma_same_globals(m, e, env_fx(w.fx), recs);
         assert(mem0(m, b, e, at, recs, mode, b.locals@.len()) == mem0(m, b, env_fx(w.fx), at, recs, mode, b.locals@.len()));

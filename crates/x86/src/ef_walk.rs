@@ -308,7 +308,7 @@ fn leaf_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, 
     let st1 = st_copy(st);
     let ghost gs = st1;
     proof { reveal(z_ok); lemma_like_in(a0.ns@, *st, st1); }
-    let (l, c, f2, s2) = match leaf_block_x(&z.rd, a, &z.c, facts, st1) { Some(x) => x, None => return false };
+    let (l, c, f2, s2) = match leaf_block_x(z.rd, a, &z.c, facts, st1) { Some(x) => x, None => return false };
     let ghost a1 = *a;
     proof { lemma_node_ext(*z, f, bs@, a0, a1, facts@, *m, *st); }
     let (_, pc) = match called_from(a, m) { Some(x) => x, None => return false };
@@ -465,7 +465,7 @@ fn ret_known(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut
     proof { reveal(z_ok); lemma_like_in(a1.ns@, *st, st2); lemma_like_in(a0.ns@, *st, st2); }
     if !all_back_x(&z.t, f) { say(lg, m1, st, Sort::Back); return false; }
     let ghost gs = st2;
-    let (y, cs, ty) = match ret_block_x(&z.rd, a, &z.c, facts, st2, &z.t.funs[f].res) { Some(x) => x, None => { say(lg, m1, st, Sort::End); keep_node(lg, a, facts, m1, st); return false; } };
+    let (y, cs, ty) = match ret_block_x(z.rd, a, &z.c, facts, st2, &z.t.funs[f].res) { Some(x) => x, None => { say(lg, m1, st, Sort::End); keep_node(lg, a, facts, m1, st); return false; } };
     let ghost (ac, gc) = (*a, cs@);
     let cs = match crate::ef_recut::recut(a, &cs, &z.t.funs[f].res) { Some(x) => x, None => { say(lg, m1, st, Sort::Gives); keep_node(lg, a, facts, m1, st); proof { lemma_ext_trans(a1, ac, *a); } return false; } };
     let ghost a2 = *a;
@@ -504,7 +504,7 @@ fn out_known(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>
     proof { reveal(z_ok); lemma_like_in(a1.ns@, *st, st2); }
     if !all_back_x(&z.t, f) { say(lg, m, st, Sort::Back); return false; }
     let ghost gs = st2;
-    let (y, cs, ty) = match ret_block_x(&z.rd, a, &z.c, facts, st2, &z.t.funs[f].res) { Some(x) => x, None => return false };
+    let (y, cs, ty) = match ret_block_x(z.rd, a, &z.c, facts, st2, &z.t.funs[f].res) { Some(x) => x, None => return false };
     let ghost (ac, gc) = (*a, cs@);
     let cs = match crate::ef_recut::recut(a, &cs, &z.t.funs[f].res) { Some(x) => x, None => { say(lg, m, st, Sort::Gives); keep_node(lg, a, facts, m, st); proof { lemma_ext_trans(a1, ac, *a); } return false; } };
     let ghost a2 = *a;
@@ -1259,7 +1259,7 @@ fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     st2.hint = hint.clone();
     let ghost gs = st2;
     proof { reveal(z_ok); lemma_like_in(a0.ns@, st, st2); }
-    let (ws, die) = match block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => {
+    let (ws, die) = match block_x(z.rd, a, &z.c, facts, st2) { Some(x) => x, None => {
         // neither side goes on: the block may need the address of an object, or what it shows may let the machine
         let ghost a4 = *a;
         proof { lemma_node_ext(*z, f, bs@, a0, a4, facts@, *m, s0); }
@@ -1268,7 +1268,7 @@ fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
             return ok;
         }
         let ghost a1 = *a;
-        if let Some(f1) = crate::ef_ahead::ahead_x(&z.rd, a, &z.c, facts, &st) {
+        if let Some(f1) = crate::ef_ahead::ahead_x(z.rd, a, &z.c, facts, &st) {
             let ghost (a2, g1) = (*a, f1@);
             proof { lemma_node_ext(*z, f, bs@, a1, a2, facts@, *m, s0); lemma_ext_trans(a0, a1, a2); }
             if crate::ef_ahead::has_new(facts, &f1) {

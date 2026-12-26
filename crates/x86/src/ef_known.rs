@@ -19,7 +19,7 @@ use crate::ef_sim::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_state::{down_by, page_at};
 #[cfg(verus_keep_ghost)]
-use crate::ef_tame::{lemma_tame_from, main_tame, met, or_wild, theorem_tame};
+use crate::ef_tame::{good_from, lemma_tame_from, main_shuns, main_tame, met, or_bad, theorem_tame};
 #[cfg(verus_keep_ghost)]
 use crate::eff_abi::{frozen, *};
 use crate::elf::Image;
@@ -251,32 +251,32 @@ pub proof fn thm_first_rel(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i
 
 /// The relation `inv` that the pieces keep takes the run up from the start: it holds of every pair at the entry whose memories are related, and from each of
 /// its pairs the runs go on to another, or end, or come to one that nothing is said of (`ef_tame`).
-pub open spec fn taken_up(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, ps: Seq<u64>, inv: spec_fn(Side, Pt) -> bool) -> bool {
+pub open spec fn taken_up(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, ps: Seq<u64>, inv: spec_fn(Side, Pt) -> bool, bad: spec_fn(Cfg) -> bool) -> bool {
     forall|x: Start| #[trigger] at_main(img, t, stk, x) ==> {
         let (w, p) = (side(m, fx0(c), known_of(k, t.recs), img, t, x), first_pt(m, fx0(c), t, i, x, seat_at(m, c, i, ps, x.s.gpr[4])));
-        &&& forall|q: Pt| #[trigger] inv(w, q) ==> goal(w, or_wild(w, |q: Pt| inv(w, q)), q, Went { mir: false, mach: false })
+        &&& forall|q: Pt| #[trigger] inv(w, q) ==> goal(w, or_bad(w, |q: Pt| inv(w, q), bad), q, Went { mir: false, mach: false })
         &&& rel(known_of(k, t.recs), p.c.mem, lie0(m, t.recs as nat), x.s, first(m), locs_of(p.c.stk)) && twins(known_of(k, t.recs), p.c.mem, x.s.mem) ==> inv(w, p)
     }
 }
 
 /// The run from the first pair is tame.
-proof fn lemma_tame_first(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, ps: Seq<u64>, x: Start)
-    requires begin_ok(m, t, i), known_ok(img, m, c, k, t.recs), at_main(img, t, stk, x), main_tame(m, i),
-    ensures ({ let p = first_pt(m, fx0(c), t, i, x, seat_at(m, c, i, ps, x.s.gpr[4])); p.c.io.len() == 0 && crate::ef_tame::tame_from(side(m, fx0(c), known_of(k, t.recs), img, t, x), p) }),
+proof fn lemma_tame_first(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, ps: Seq<u64>, x: Start, bad: spec_fn(Cfg) -> bool)
+    requires begin_ok(m, t, i), known_ok(img, m, c, k, t.recs), at_main(img, t, stk, x), main_tame(m, i), main_shuns(m, i, bad),
+    ensures ({ let p = first_pt(m, fx0(c), t, i, x, seat_at(m, c, i, ps, x.s.gpr[4])); p.c.io.len() == 0 && good_from(side(m, fx0(c), known_of(k, t.recs), img, t, x), p, bad) }),
 {
     let (b, fx, at) = (m.insts@[i as int].body->Some_0, fx0(c), seat_at(m, c, i, ps, x.s.gpr[4]));
     assert(x.base == 0) by { reveal(loaded); }
     lemma_seat0(m, t, i, c, ps, x.s.gpr[4]);
     lemma_seats(m, t, i, at);
-    lemma_tame_from(side(m, fx, known_of(k, t.recs), img, t, x), m, i, b, at, t.recs as nat, x.s.gpr[6], first_pt(m, fx, t, i, x, at));
+    lemma_tame_from(side(m, fx, known_of(k, t.recs), img, t, x), m, i, b, at, t.recs as nat, x.s.gpr[6], first_pt(m, fx, t, i, x, at), bad);
 }
 
 /// The same from one entry.
 #[verifier::spinoff_prover]
-proof fn lemma_taken_at(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, ps: Seq<u64>, x: Start, inv: spec_fn(Pt) -> bool)
+proof fn lemma_taken_at(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, ps: Seq<u64>, x: Start, inv: spec_fn(Pt) -> bool, bad: spec_fn(Cfg) -> bool)
     requires
-        begin_ok(m, t, i), known_ok(img, m, c, k, t.recs), at_main(img, t, stk, x), main_tame(m, i), inv(first_pt(m, fx0(c), t, i, x, seat_at(m, c, i, ps, x.s.gpr[4]))),
-        forall|q: Pt| #[trigger] inv(q) ==> goal(side(m, fx0(c), known_of(k, t.recs), img, t, x), or_wild(side(m, fx0(c), known_of(k, t.recs), img, t, x), inv), q, Went { mir: false, mach: false }),
+        begin_ok(m, t, i), known_ok(img, m, c, k, t.recs), at_main(img, t, stk, x), main_tame(m, i), main_shuns(m, i, bad), inv(first_pt(m, fx0(c), t, i, x, seat_at(m, c, i, ps, x.s.gpr[4]))),
+        forall|q: Pt| #[trigger] inv(q) ==> goal(side(m, fx0(c), known_of(k, t.recs), img, t, x), or_bad(side(m, fx0(c), known_of(k, t.recs), img, t, x), inv, bad), q, Went { mir: false, mach: false }),
     ensures ({
         let (w, p) = (side(m, fx0(c), known_of(k, t.recs), img, t, x), first_pt(m, fx0(c), t, i, x, seat_at(m, c, i, ps, x.s.gpr[4])));
         steps(m, img, t, i, x, fx0(c), known_of(k, t.recs), met(w, inv, p), seat_at(m, c, i, ps, x.s.gpr[4]))
@@ -289,14 +289,14 @@ proof fn lemma_taken_at(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: n
     hide(fx_at);
     hide(honest_fx);
     lemma_seat0(m, t, i, c, ps, x.s.gpr[4]);
-    lemma_tame_first(img, m, c, k, t, i, stk, ps, x);
-    theorem_tame(side(m, fx0(c), known_of(k, t.recs), img, t, x), inv, first_pt(m, fx0(c), t, i, x, seat_at(m, c, i, ps, x.s.gpr[4])));
+    lemma_tame_first(img, m, c, k, t, i, stk, ps, x, bad);
+    theorem_tame(side(m, fx0(c), known_of(k, t.recs), img, t, x), inv, first_pt(m, fx0(c), t, i, x, seat_at(m, c, i, ps, x.s.gpr[4])), bad);
 }
 
 /// So all that `ef_begin::stepped` asks is such a relation, and that MIR's run is tame.
 #[verifier::spinoff_prover]
-proof fn lemma_taken_up(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, ps: Seq<u64>, inv: spec_fn(Side, Pt) -> bool)
-    requires begin_ok(m, t, i), known_ok(img, m, c, k, t.recs), taken_up(img, m, c, k, t, i, stk, ps, inv), main_tame(m, i),
+proof fn lemma_taken_up(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, ps: Seq<u64>, inv: spec_fn(Side, Pt) -> bool, bad: spec_fn(Cfg) -> bool)
+    requires begin_ok(m, t, i), known_ok(img, m, c, k, t.recs), taken_up(img, m, c, k, t, i, stk, ps, inv, bad), main_tame(m, i), main_shuns(m, i, bad),
     ensures stepped(img, m, t, i, stk),
 {
     hide(rel);
@@ -305,7 +305,7 @@ proof fn lemma_taken_up(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: n
         exists|fx: Fx, kn: Known, inv: spec_fn(Pt) -> bool, at: spec_fn(nat) -> nat| #[trigger] steps(m, img, t, i, x, fx, kn, inv, at) by {
         thm_first_rel(img, m, c, k, t, i, stk, ps, x);
         let (w, p) = (side(m, fx0(c), known_of(k, t.recs), img, t, x), first_pt(m, fx0(c), t, i, x, seat_at(m, c, i, ps, x.s.gpr[4])));
-        lemma_taken_at(img, m, c, k, t, i, stk, ps, x, |q: Pt| inv(w, q));
+        lemma_taken_at(img, m, c, k, t, i, stk, ps, x, |q: Pt| inv(w, q), bad);
         assert(steps(m, img, t, i, x, fx0(c), known_of(k, t.recs), met(w, |q: Pt| inv(w, q), p), seat_at(m, c, i, ps, x.s.gpr[4])));
     }
 }
@@ -625,7 +625,7 @@ fn seated_x(c: &Cx, k: usize) -> (r: bool)
 
 /// What the table proved right gives: `rt_start` goes in step with its code once a relation of the pieces takes up the run where it begins.
 pub open spec fn known_right(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot) -> bool {
-    forall|i: nat, stk: nat, ps: Seq<u64>, inv: spec_fn(Side, Pt) -> bool| begin_ok(m, t, i) && main_tame(m, i) && #[trigger] taken_up(img, m, c, k, t, i, stk, ps, inv) ==> stepped(img, m, t, i, stk)
+    forall|i: nat, stk: nat, ps: Seq<u64>, inv: spec_fn(Side, Pt) -> bool, bad: spec_fn(Cfg) -> bool| begin_ok(m, t, i) && main_tame(m, i) && main_shuns(m, i, bad) && #[trigger] taken_up(img, m, c, k, t, i, stk, ps, inv, bad) ==> stepped(img, m, t, i, stk)
 }
 
 /// **The check of the table**, in the environment of `c`, which has every global in its stretch.
@@ -663,8 +663,8 @@ pub fn check_known(img: &Image, c: &Cx, t: &Boot, k: &KTab) -> (r: bool)
         j += 1;
     }
     proof {
-        assert forall|i: nat, stk: nat, ps: Seq<u64>, inv: spec_fn(Side, Pt) -> bool| begin_ok(*c.m, *t, i) && main_tame(*c.m, i) && #[trigger] taken_up(*img, *c.m, c.env, *k, *t, i, stk, ps, inv) implies stepped(*img, *c.m, *t, i, stk) by {
-            lemma_taken_up(*img, *c.m, c.env, *k, *t, i, stk, ps, inv);
+        assert forall|i: nat, stk: nat, ps: Seq<u64>, inv: spec_fn(Side, Pt) -> bool, bad: spec_fn(Cfg) -> bool| begin_ok(*c.m, *t, i) && main_tame(*c.m, i) && main_shuns(*c.m, i, bad) && #[trigger] taken_up(*img, *c.m, c.env, *k, *t, i, stk, ps, inv, bad) implies stepped(*img, *c.m, *t, i, stk) by {
+            lemma_taken_up(*img, *c.m, c.env, *k, *t, i, stk, ps, inv, bad);
         }
     }
     true

@@ -81,6 +81,7 @@ pub mod sem_eff_idem;
 pub mod sem_eff_io;
 pub mod sem_eff_jump;
 pub mod sem_eff_keep;
+pub mod sem_eff_rom;
 pub mod sem_eff_lay;
 pub mod sem_eff_leaf;
 pub mod sem_eff_search;

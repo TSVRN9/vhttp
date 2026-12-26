@@ -213,6 +213,8 @@ pub mod ef_wide;
 pub mod ef_void;
 pub mod ef_walk;
 pub mod ef_warm;
+pub mod ef_rom;
+pub mod ef_turn;
 pub mod ef_way;
 pub mod ef_wrote;
 pub mod eff;

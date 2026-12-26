@@ -255,7 +255,8 @@ fn functions_without_calls() {
             n += 1;
             let (mut u, cut) = match row(&z, &img, s, 0) { Ok(x) => x, Err(e) => { why.entry(e.into()).or_default().push(s.name.clone()); continue } };
             u.g.stops = ds.clone();
-            let t = match table(z, Tables { rd: r.rd.clone(), k: known::again(&r.k), spots: r.spots.clone() }, &img, vec![u], vec![], vec![cut], vec![], vec![], re, rts.clone(), ds.clone(), true, None, &vec![], 10_000) { Ok(t) => t, Err(e) => panic!("{}: {}", s.name, bad(e)) };
+            let (us, none) = (vec![u], vec![]);
+            let t = match table(z, &r, &img, &us, &none, vec![cut], vec![], vec![], re, rts.clone(), ds.clone(), true, None, &vec![], 10_000) { Ok(t) => t, Err(e) => panic!("{}: {}", s.name, bad(e)) };
             let mut lg = log();
             if walk_all(&t, 5_000, 20_000, &mut lg) { ok += 1; } else {
                 let w = last(&lg).map_or("no reason".into(), |w| format!("{} at block {} of {}", sort(w.sort), w.bb, w.inst));
@@ -333,7 +334,7 @@ fn all_functions() {
     let (lives, dim) = (walks::live::Lives::new(z.m), std::env::var("FULL").is_err());
     loop {
         round += 1;
-        let t = match table(z, r, &img, us, sites, cuts, leafs, hauls, re, rts.clone(), ds.clone(), true, None, &vec![], 10_000) { Ok(t) => t, Err(e) => panic!("{}", bad(e)) };
+        let t = match table(z, &r, &img, &us, &sites, cuts, leafs, hauls, re, rts.clone(), ds.clone(), true, None, &vec![], 10_000) { Ok(t) => t, Err(e) => panic!("{}", bad(e)) };
         let t1 = std::time::Instant::now();
         let next = std::sync::atomic::AtomicUsize::new(0);
         let work = || deep(|| {
@@ -405,26 +406,26 @@ fn all_functions() {
                         // one call instead of several, on what they have in common
                         let mine: Vec<usize> = (0..t.t.leafs.len()).filter(|&k| { let y = &t.t.leafs[k]; y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st) && !merged.iter().any(|(j, _, _)| *j == k) }).collect();
                         if mine.is_empty() { again.push(i); continue }
-                        if matches!(l.r, Rou::Exit | Rou::Sys { .. }) && std::env::var("SHOW").is_ok() { for &k in &mine { let y = &t.t.leafs[k]; eprintln!("  SYS {:x} {}: {}", h.m.pc, s.name, join::missed_leaf(&t.c, &t.t.funs, y, &t.t.cuts[y.to], h)); } }
+                        if matches!(l.r, Rou::Exit | Rou::Sys { .. }) && std::env::var("SHOW").is_ok() { for &k in &mine { let y = &t.t.leafs[k]; eprintln!("  SYS {:x} {}: {}", h.m.pc, s.name, join::missed_leaf(&t.c, t.t.funs, y, &t.t.cuts[y.to], h)); } }
                         // with the one that has most in common with it
                         let with = |k: usize| { let y = &t.t.leafs[k]; (k, if matches!(l.r, Rou::Exit | Rou::Sys { .. }) || l.r != y.r { Err("too many calls of a leaf") } else { join::together(&y.c0, &l.c0, Some([&y.y.d1, &l.y.d1])).map(|(c, d, n)| (c, d.unwrap(), n)) }) };
                         let rs: Vec<_> = std::thread::scope(|w| { let hs: Vec<_> = mine.iter().map(|&k| { let with = &with; w.spawn(move || with(k)) }).collect(); hs.into_iter().map(|h| h.join().unwrap()).collect() });
                         let (k, r) = rs.into_iter().min_by_key(|(_, r)| r.as_ref().map_or((1, 0, 0, 0), |(c, _, n)| (0, *n, c.nv, usize::MAX - c.facts.len()))).unwrap();
                         let ways = t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st)).count();
-                        if ways < 3 * WAYS && r.as_ref().is_ok_and(|r| r.2 >= 1000) && [&l.c0, &l.y.c1, &lc].iter().all(|c| x86::ef_table::stop_x(&t.t.funs, c)) { first(&l, t.t.leafs.len() + calls.len()); calls.push((l, lc)); again.push(i); continue }
+                        if ways < 3 * WAYS && r.as_ref().is_ok_and(|r| r.2 >= 1000) && [&l.c0, &l.y.c1, &lc].iter().all(|c| x86::ef_table::stop_x(t.t.funs, c)) { first(&l, t.t.leafs.len() + calls.len()); calls.push((l, lc)); again.push(i); continue }
                         let y = &t.t.leafs[k];
                         let r = r.and_then(|(c0, d, _)| after_leaf(l.r, l.k, l.y.c1.m.pc == x86::ef_seg::OUT, c0, d, Some(t.t.cuts[y.to].st.frs.last().unwrap().bb)));
                         match r {
-                            Ok((n, c)) if [&n.c0, &n.y.c1, &c].iter().all(|c| x86::ef_table::stop_x(&t.t.funs, c)) => {
+                            Ok((n, c)) if [&n.c0, &n.y.c1, &c].iter().all(|c| x86::ef_table::stop_x(t.t.funs, c)) => {
                                 if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) {
-                                    let ms: Vec<String> = t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc)).map(|y| join::missed_leaf(&t.c, &t.t.funs, y, &t.t.cuts[y.to], h)).collect();
+                                    let ms: Vec<String> = t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc)).map(|y| join::missed_leaf(&t.c, t.t.funs, y, &t.t.cuts[y.to], h)).collect();
                                     eprintln!("MERGE {:x} into leaf {k} {ms:?}", l.y.c1.m.pc);
-                                    eprintln!("MERGED {:x} into leaf {k}, itself: {}; joined: {}", l.y.c1.m.pc, join::missed_leaf(&t.c, &t.t.funs, &l, &c, h), join::missed_leaf(&t.c, &t.t.funs, &n, &c, h));
+                                    eprintln!("MERGED {:x} into leaf {k}, itself: {}; joined: {}", l.y.c1.m.pc, join::missed_leaf(&t.c, t.t.funs, &l, &c, h), join::missed_leaf(&t.c, t.t.funs, &n, &c, h));
                                     eprintln!("HIT {} {:x} -> {:x}, round {round} from {}", s.name, l.c0.m.pc, l.y.c1.m.pc, match i { At::Cut(i) => format!("cut {i} at {:x}, after leaf {:?}", t.t.cuts[i].m.pc, t.t.leafs.iter().position(|l| l.to == i)), At::Ret(k) => format!("site {k}") }); node(&h.a, &h.facts, &h.st, &h.m);
                                     for (w, c) in [("OLD", &y.c0), ("NEW", &l.c0), ("JOIN", &n.c0)] { eprintln!("{w} {} {:x} -> {:x}, round {round}", s.name, l.c0.m.pc, l.y.c1.m.pc); node(&c.a, &c.facts, &c.st, &c.m); }
                                 }
                                 // a call that what was made of it does not take: more ways do not help
-                                let e = join::missed_leaf(&t.c, &t.t.funs, &n, &c, h);
+                                let e = join::missed_leaf(&t.c, t.t.funs, &n, &c, h);
                                 if e.starts_with("the writes: ") || e.starts_with("the cut before it") {
                                     let e = if e.starts_with("the writes") { "a leaf's writes" } else { "a leaf's own cut" };
                                     let w = unfit.entry(k).or_insert(0);
@@ -437,7 +438,7 @@ fn all_functions() {
                             Err(e) => e,
                         }
                     }
-                    Ok((l, c)) if ![&l.c0, &l.y.c1, &c].iter().all(|c| x86::ef_table::stop_x(&t.t.funs, c)) => "a leaf's cut that is none",
+                    Ok((l, c)) if ![&l.c0, &l.y.c1, &c].iter().all(|c| x86::ef_table::stop_x(t.t.funs, c)) => "a leaf's cut that is none",
                     Ok(x) => {
                         first(&x.0, t.t.leafs.len() + calls.len());
                         calls.push(x); again.push(i); continue
@@ -449,7 +450,7 @@ fn all_functions() {
             }
             if let Some(h) = hit.as_ref().filter(|h| h.haul) {
                 let like = |y: &x86::ef_haul_x::Hc, l: &x86::ef_haul_x::Hc| y.c0.f == f && (y.c1.m.pc, y.c0.m.pc) == (l.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st);
-                let sound = |x: &(x86::ef_haul_x::Hc, x86::ef_cut::Stop)| [&x.0.c0, &x.0.c1, &x.1].iter().all(|c| x86::ef_table::stop_x(&t.t.funs, c));
+                let sound = |x: &(x86::ef_haul_x::Hc, x86::ef_cut::Stop)| [&x.0.c0, &x.0.c1, &x.1].iter().all(|c| x86::ef_table::stop_x(t.t.funs, c));
                 let bad = match haul_call(&t, h, &t.t.funs[f]) {
                     Err(e) => e,
                     Ok((l, _)) if copies.iter().any(|y| like(&y.0, &l)) => { again.push(i); continue }
@@ -512,10 +513,10 @@ fn all_functions() {
                         if mine.is_empty() { again.push(i); continue }
                         let v: Vec<_> = mine.iter().map(|&k| (k, join::sites(&t.t.sites[k], &x))).collect();
                         match v.into_iter().map(|(k, r)| r.map(|r| (k, r))).reduce(|a, b| match (a, b) { (Ok(a), Ok(b)) => Ok(if (a.1.nv, usize::MAX - a.1.facts.len()) <= (b.1.nv, usize::MAX - b.1.facts.len()) { a } else { b }), (Ok(a), _) => Ok(a), (_, b) => b }).unwrap() {
-                            Ok((_, y)) if !x86::ef_table::site_x(&t.t.funs, &y) => "a joined site that is none",
+                            Ok((_, y)) if !x86::ef_table::site_x(t.t.funs, &y) => "a joined site that is none",
                             Ok((_, y)) if !t.t.funs[h.to].never && x86::ef_table::back(&t.c, &t.t.funs[f], &t.t.funs[h.to], &y).is_none() => "the state after a joined call",
                             Ok(y) => {
-                                let e = join::missed_call(&y.1, &t.t.cuts[h.to], t.t.funs[h.to].area.is_some(), x86::ef_bare::argc_x(&t.t.funs[h.to].g.gs), &h).or_else(|| (!join::enters(&t.t.funs, &x, &t.t.cuts[h.to], &h)).then(|| join::missed_enter(&t.t.funs, &x, &t.t.cuts[h.to], &h)));
+                                let e = join::missed_call(&y.1, &t.t.cuts[h.to], t.t.funs[h.to].area.is_some(), x86::ef_bare::argc_x(&t.t.funs[h.to].g.gs), &h).or_else(|| (!join::enters(t.t.funs, &x, &t.t.cuts[h.to], &h)).then(|| join::missed_enter(t.t.funs, &x, &t.t.cuts[h.to], &h)));
                                 if let Some(e) = e { let e = format!("call at {:x}: {e}", y.1.m.pc); if std::env::var("SHOW").is_ok() { eprintln!("  REFUSED {f} {e}"); } missed.insert(f, e); }
                                 joined.push(y); again.push(i); continue
                             }
@@ -524,7 +525,7 @@ fn all_functions() {
                     }
                     Some(x) if t.t.sites.iter().chain(&new).any(|y| (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc) && new.iter().any(|z| std::ptr::eq(z, y))) => { let _ = x; again.push(i); continue }
                     Some(x) if !x86::ef_enter::has_left_x(&t.t.funs[f], &t.t.funs[h.to], f == h.to, 8) => { let _ = x; "recursion" }
-                    Some(x) if !x86::ef_table::site_x(&t.t.funs, &x) => "a site that is none",
+                    Some(x) if !x86::ef_table::site_x(t.t.funs, &x) => "a site that is none",
                     Some(x) if !t.t.funs[h.to].never && x86::ef_table::back(&t.c, &t.t.funs[f], &t.t.funs[h.to], &x).is_none() => "the state after a call",
                     Some(x) => { new.push(x); again.push(i); continue }
                 };
@@ -544,7 +545,7 @@ fn all_functions() {
                 // why each cut that is there does not take it
                 if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { for (k, c) in &on { for h in &v { if way(&h.st) == way(&c.st) { let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() }; let fs = x86::ef_lent::off_lent(vstd::prelude::Ghost::assume_new(), vstd::prelude::Ghost::assume_new(), &t.t.funs[f], &mut a, h.facts.clone(), &h.m.log); eprintln!("  NOT {pc:x} by cut {k}: {:?}", join::missed(c, &a, &fs, &h.m, &h.st, &vec![])); } } } }
                 match if lap { Err(WRITES) } else { pin(&m, &t.t.funs[f], &v, &on, &to, &walks::regs::dead(&dis(&bytes(&img, s.at, s.size), s.at), pc), &mut early[f]) } {
-                    Ok((_, c)) if !x86::ef_table::stop_x(&t.t.funs, &c) => { lost[f] = true; why.entry("a pin that is no cut".into()).or_default().push(format!("{pc:x} {}", s.name)); continue }
+                    Ok((_, c)) if !x86::ef_table::stop_x(t.t.funs, &c) => { lost[f] = true; why.entry("a pin that is no cut".into()).or_default().push(format!("{pc:x} {}", s.name)); continue }
                     Ok(x) => { if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { node(&x.1.a, &x.1.facts, &x.1.st, &x.1.m); for e in &x.1.cans { eprintln!("  can [{}]{} h{} {}", term(&x.1.a, e.t), e.n, e.h, e.w.map_or(String::new(), |o| format!("is {} {}", o.n, term(&x.1.a, o.t)))); } }
                         if std::env::var("SHOW").is_ok() { eprintln!("  PIN {pc:x} {:?} {} {}", way(&x.1.st), x.0.is_some(), s.name); } pinned.push(x); again.push(i); continue }
                     Err(WRITES) if on.is_empty() && !through[f].contains(&pc) && us_has(&t.t.funs[f], pc) => {
@@ -605,10 +606,10 @@ fn all_functions() {
             let is = dis(&bytes(&img, s.at, s.size), s.at);
             let mach = match is.iter().find(|x| x.0 == l.pc).map(|x| x.1) { Some(Instr::Call { .. }) => "call", Some(Instr::Jmp { .. }) => "jump", Some(Instr::Jcc { .. }) => "branch", Some(Instr::Ret) => "ret", Some(_) => "step", None => "outside" };
             let at = lg.at.take();
-            if let Some((a, fs, st, m1)) = at.as_ref().filter(|_| std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d))) { let c = match i { At::Cut(i) => &t.t.cuts[i], At::Ret(k) => &t.t.rets[k].as_ref().unwrap().r }; eprintln!("==== from"); node(&c.a, &c.facts, &c.st, &c.m); eprintln!("==== to"); node(a, fs, st, m1); if matches!(l.sort, Sort::Gives) { gives(&t.rd, &x86::tv_term::Arena { ns: a.ns.clone() }, &t.c, fs, st, &t.t.funs[f].res); } eprintln!("  why {mach} / {:?} in {}", sort(l.sort), s.name); }
-            let w = match (l.sort, at) { (Sort::Block, Some((mut a, f, st, m1))) => { let _ = m1; deep(|| refused(&t.rd, &mut a, &t.c, f, st)) }
-                (Sort::End, Some((mut a, f, st, _))) => deep(|| format!("{}{}", if st.frs.len() != 1 { "" } else { "last: " }, refused(&t.rd, &mut a, &t.c, f, st))),
-                (Sort::Gives, Some((a, fs, st, m1))) => format!("result: {}", deep(|| ungiven(&t.rd, a, &t.c, &fs, &st, &m1, &t.t.funs[f]))),
+            if let Some((a, fs, st, m1)) = at.as_ref().filter(|_| std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d))) { let c = match i { At::Cut(i) => &t.t.cuts[i], At::Ret(k) => &t.t.rets[k].as_ref().unwrap().r }; eprintln!("==== from"); node(&c.a, &c.facts, &c.st, &c.m); eprintln!("==== to"); node(a, fs, st, m1); if matches!(l.sort, Sort::Gives) { gives(t.rd, &x86::tv_term::Arena { ns: a.ns.clone() }, &t.c, fs, st, &t.t.funs[f].res); } eprintln!("  why {mach} / {:?} in {}", sort(l.sort), s.name); }
+            let w = match (l.sort, at) { (Sort::Block, Some((mut a, f, st, m1))) => { let _ = m1; deep(|| refused(t.rd, &mut a, &t.c, f, st)) }
+                (Sort::End, Some((mut a, f, st, _))) => deep(|| format!("{}{}", if st.frs.len() != 1 { "" } else { "last: " }, refused(t.rd, &mut a, &t.c, f, st))),
+                (Sort::Gives, Some((a, fs, st, m1))) => format!("result: {}", deep(|| ungiven(t.rd, a, &t.c, &fs, &st, &m1, &t.t.funs[f]))),
                 _ => sort(l.sort).into() };
             let holes = if t.t.funs[f].hs.is_empty() { "" } else { "+ " };
             why.entry(format!("{mach} / {w}")).or_default().push(format!("{holes}{:x} {} {} {}{}", l.pc, l.inst, l.bb, if let At::Cut(..) = i { "" } else { "(after a call) " }, s.name));
@@ -620,8 +621,8 @@ fn all_functions() {
         }
         eprintln!("round {round}: {:?} (walk {walked:?} of {:?}), {} looked at, {} sites, {} leaf calls, {} new, {} functions lost", t0.elapsed(), t1.elapsed(), todo.len(), t.t.sites.len(), t.t.leafs.len(), new.len() + calls.len(), lost.iter().filter(|x| **x).count());
         let merged: Vec<(usize, (x86::ef_led::Lc, x86::ef_cut::Stop))> = merged.into_iter().map(|(k, _, x)| (k, x)).collect();
-        (us, sites, cuts, leafs, hauls) = (t.t.funs, t.t.sites, t.t.cuts, t.t.leafs, t.t.hauls);
-        (z, r) = (t.c, t.rd);
+        (cuts, leafs, hauls) = (t.t.cuts, t.t.leafs, t.t.hauls);
+        z = t.c;
         let old = sites.len();
         for k in 0..n {
             if !lost[k] || refit.contains(&k) || fit[k].is_none() { continue; }

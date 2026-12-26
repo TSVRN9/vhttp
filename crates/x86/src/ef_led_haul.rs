@@ -115,7 +115,7 @@ proof fn lemma_before(w: Side, h: Haul, a0: Arena, f0: Seq<Fact>, st: SSt, a1: A
     assert(ds[0] == h.cp.src && ds[1] == h.cp.dst && ds[2] == h.cp.count);
 }
 
-fn fore_x<'a>(z: &Wk<'a>, a: &mut Arena, facts: &Vec<Fact>, st: SSt) -> (r: Option<Fore<'a>>)
+fn fore_x<'a>(z: &Wk<'a, '_>, a: &mut Arena, facts: &Vec<Fact>, st: SSt) -> (r: Option<Fore<'a>>)
     requires cx_ok(z.c), fit(*z.c.m), z.rd.ok(z.c), old(a).wf(), facts_in(old(a).ns@, facts@), st_in(old(a).ns@, st),
     ensures grown(*old(a), *final(a)), r matches Some(y) ==> fore_ok(*z, *old(a), facts@, st, *final(a), y),
 {
@@ -123,9 +123,9 @@ fn fore_x<'a>(z: &Wk<'a>, a: &mut Arena, facts: &Vec<Fact>, st: SSt) -> (r: Opti
     proof { crate::tv_mt::lemma_ext_refl(*a); }
     let (bd, k) = here_x(&z.c, &st)?;
     let cp = last_copy(&k.statements)?;
-    let (f1, s1) = stmts_n_x(&z.rd, a, &z.c, bd, facts, st, &k.statements, k.statements.len() - 1)?;
+    let (f1, s1) = stmts_n_x(z.rd, a, &z.c, bd, facts, st, &k.statements, k.statements.len() - 1)?;
     let ghost a1 = *a;
-    let q = three_x(&z.rd, a, &z.c, bd, &f1, &s1, cp);
+    let q = three_x(z.rd, a, &z.c, bd, &f1, &s1, cp);
     proof { lemma_ext_trans(a0, a1, *a); crate::ef_block::lemma_st_in(a1, *a, s1); }
     let (f2, vs) = q?;
     let t = x_pointee(&z.c, vs[0].ty)?;
@@ -159,7 +159,7 @@ fn try_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &Arena, 
         crate::ef_block::lemma_st_in(a2, b, e.st);
         crate::ef_callee::lemma_svs_ext(a2, b, e.vs@);
     }
-    let x = haul_x(Ghost(tab(z.t)), &z.t.funs[f], &z.rd, &z.c, &b, &e.fs, m, &e.st, bs, &e.vs, e.n, Ghost(e.h@), e.bd, e.k, y, &ids, &ps, &z.t.cuts[y.to]);
+    let x = haul_x(Ghost(tab(z.t)), &z.t.funs[f], z.rd, &z.c, &b, &e.fs, m, &e.st, bs, &e.vs, e.n, Ghost(e.h@), e.bd, e.k, y, &ids, &ps, &z.t.cuts[y.to]);
     match x {
         Some(x) => {
             proof {

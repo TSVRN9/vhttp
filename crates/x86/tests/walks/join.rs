@@ -948,7 +948,7 @@ pub fn missed_haul(z: &x86::ef_led::Wk, y: &x86::ef_haul_x::Hc, c2: &Stop, h: &x
     let u = &z.t.funs[h.f];
     let mut a = Arena { ns: h.a.ns.clone() };
     let (bd, k) = x86::ef_block::here_x(&z.c, &h.st).unwrap();
-    let Some((fs, vs)) = x86::ef_haul_x::three_x(&z.rd, &mut a, &z.c, bd, &h.facts, &h.st, x86::ef_haul_x::last_copy(&k.statements).unwrap()) else { return "the operands".into() };
+    let Some((fs, vs)) = x86::ef_haul_x::three_x(z.rd, &mut a, &z.c, bd, &h.facts, &h.st, x86::ef_haul_x::last_copy(&k.statements).unwrap()) else { return "the operands".into() };
     let n = ctmir::sem_eff_xt::x_szal(&z.c, ctmir::sem_eff_xt::x_pointee(&z.c, vs[0].ty).unwrap()).unwrap().0;
     let bs: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
     for (i, r) in [(0, 6), (1, 7)] { if !x86::ef_routine_x::passes_x(&a, &fs, &vs[i], true, h.m.g[r]) { return format!("operand {i}: {} | {}", vs[i].cs.iter().map(|c| match c.k { CK::Int(t) | CK::Word(t) => super::show(&a, t, 8), _ => "another".into() }).collect::<Vec<_>>().join(", "), super::show(&a, h.m.g[r], 8)); } }
@@ -960,6 +960,6 @@ pub fn missed_haul(z: &x86::ef_led::Wk, y: &x86::ef_haul_x::Hc, c2: &Stop, h: &x
         return format!("the cut before it: {e:?}; writes {} | {}", wrote(&a, &h.m.log), wrote(&a, &h.st.log));
     }
     if !x86::ef_left_x::comes_back_x(Ghost::assume_new(), u, &y.c0, &y.c1, y.k, 0, Ghost::assume_new()) { return "the cut after the return".into(); }
-    if x86::ef_haul_x::homes_x(Ghost::assume_new(), u, &z.rd, &z.c, bd, &k.terminator.kind, &y.c1, c2, &y.bs, &y.ids, &y.ps).is_none() { return "the cut that follows".into(); }
+    if x86::ef_haul_x::homes_x(Ghost::assume_new(), u, z.rd, &z.c, bd, &k.terminator.kind, &y.c1, c2, &y.bs, &y.ids, &y.ps).is_none() { return "the cut that follows".into(); }
     "nothing".into()
 }

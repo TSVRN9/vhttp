@@ -536,18 +536,18 @@ fn hauls_x(img: &Image, t: &Vec<Fun>, cs: &Vec<Stop>, ls: &Vec<Hc>, up: bool) ->
 
 /// **The table, checked.** `re`, `rts`: where the runtime is. `dies`: entries of the panic code, in an order in which each one's runs end in those before it; `fuel`: the steps of `check_dies`.
 /// `up`: the allocator is set up; `idle`: the place that nothing goes on from; `skip`: the calls of functions that belong to another table, so that no return is awaited there.
-pub fn table<'a>(c: Dump<'a>, rd: Tables, img: &'a Image, funs: Vec<Fun>, sites: Vec<Site>, cuts: Vec<Stop>, leafs: Vec<Lc>, hauls: Vec<Hc>, re: ReTab, rts: Vec<(Rou, u64)>, dies: Vec<u64>, up: bool, idle: Option<usize>,
-    skip: &Vec<usize>, fuel: u64) -> (r: Result<Wk<'a>, Bad>)
+pub fn table<'a, 'b>(c: Dump<'a>, rd: &'b Tables, img: &'b Image, funs: &'b Vec<Fun>, sites: &'b Vec<Site>, cuts: Vec<Stop>, leafs: Vec<Lc>, hauls: Vec<Hc>, re: ReTab, rts: Vec<(Rou, u64)>, dies: Vec<u64>, up: bool, idle: Option<usize>,
+    skip: &Vec<usize>, fuel: u64) -> (r: Result<Wk<'a, 'b>, Bad>)
     requires cx_ok(c), fit(*c.m), rd.ok(c),
-    ensures r matches Ok(z) ==> z_ok(z) && z.c == c && z.rd == rd && z.img == img && z.t.funs@ == funs@ && z.t.sites@ == sites@ && z.t.cuts@ == cuts@,
+    ensures r matches Ok(z) ==> z_ok(z) && z.c == c && z.rd == rd && z.img == img && z.t.funs@ == funs@ && z.t.sites@ == sites@ && z.t.cuts@ == cuts@ && z.up == up && z.idle == idle && z.re == re,
 {
-    if let Some(k) = funs_x(&funs) { return Err(Bad::Fun(k)); }
-    if let Some(k) = roms_x(img, &funs) { return Err(Bad::Rom(k)); }
-    if let Some(k) = cuts_x(&funs, &cuts) { return Err(Bad::Cut(k)); }
-    let rets = match backs(&c, &funs, &sites, skip) { Ok(o) => o, Err(e) => return Err(e) };
+    if let Some(k) = funs_x(funs) { return Err(Bad::Fun(k)); }
+    if let Some(k) = roms_x(img, funs) { return Err(Bad::Rom(k)); }
+    if let Some(k) = cuts_x(funs, &cuts) { return Err(Bad::Cut(k)); }
+    let rets = match backs(&c, funs, sites, skip) { Ok(o) => o, Err(e) => return Err(e) };
     if let Some(k) = rows_x(img, &re, &rts) { return Err(Bad::Routine(k)); }
-    if let Some(k) = leafs_x(img, &re, &rts, &funs, &cuts, &leafs, up) { return Err(Bad::Leaf(k)); }
-    if let Some(k) = hauls_x(img, &funs, &cuts, &hauls, up) { return Err(Bad::Haul(k)); }
+    if let Some(k) = leafs_x(img, &re, &rts, funs, &cuts, &leafs, up) { return Err(Bad::Leaf(k)); }
+    if let Some(k) = hauls_x(img, funs, &cuts, &hauls, up) { return Err(Bad::Haul(k)); }
     if !check_dies(img, &dies, fuel) { return Err(Bad::Die); }
     let z = Wk { c, rd, img, re, rts, t: Tb { funs, sites, cuts, rets, leafs, hauls, dies }, up, idle };
     proof {
@@ -838,15 +838,45 @@ fn is_idle_ret(z: &Wk, k: usize) -> (r: bool)
     match z.idle { Some(j) => j >= z.t.cuts.len() && j - z.t.cuts.len() == k, None => false }
 }
 
+pub open spec fn no_out(t: Tb) -> bool { forall|i: int| #[trigger] stop_at(t, i) matches Some(c) ==> c.m.pc != OUT }
+
+/// The machine may have returned already at a place of the table.
+fn outs(t: &Tb) -> (r: bool)
+    ensures !r ==> no_out(*t),
+{
+    let mut i: usize = 0;
+    while i < t.cuts.len()
+        invariant i <= t.cuts@.len(), forall|j: int| 0 <= j < i ==> (#[trigger] t.cuts@[j]).m.pc != OUT,
+        decreases t.cuts.len() - i,
+    {
+        if t.cuts[i].m.pc == OUT { return true; }
+        i += 1;
+    }
+    let mut k: usize = 0;
+    while k < t.rets.len()
+        invariant k <= t.rets@.len(), forall|j: int| 0 <= j < k ==> (#[trigger] t.rets@[j] matches Some(y) ==> y.r.m.pc != OUT),
+        decreases t.rets.len() - k,
+    {
+        if let Some(y) = &t.rets[k] { if y.r.m.pc == OUT { return true; } }
+        k += 1;
+    }
+    proof {
+        assert forall|i: int| #[trigger] stop_at(*t, i) matches Some(c) implies stop_at(*t, i)->Some_0.m.pc != OUT by {
+            if 0 <= i < t.cuts@.len() { assert(t.cuts@[i].m.pc != OUT); } else { assert(t.rets@[i - t.cuts@.len()] is Some); }
+        }
+    }
+    false
+}
+
 /// **The walk from every cut and every return**, the idle one apart. Each may look at `each` nodes, and go `fuel` deep.
 pub fn walk_all(z: &Wk, fuel: u64, each: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z),
     ensures r ==> all_led(*z),
 {
-    let mut ok = true;
+    let mut ok = z.idle.is_none() || !outs(&z.t);
     let mut i: usize = 0;
     while i < z.t.cuts.len()
-        invariant i <= z.t.cuts@.len(), z_ok(*z), ok ==> forall|j: int| 0 <= j < i ==> idles(*z, j) || from_ok(*z, #[trigger] stop_at(z.t, j)),
+        invariant i <= z.t.cuts@.len(), z_ok(*z), ok && z.idle is Some ==> no_out(z.t), ok ==> forall|j: int| 0 <= j < i ==> idles(*z, j) || from_ok(*z, #[trigger] stop_at(z.t, j)),
         decreases z.t.cuts.len() - i,
     {
         lg.left = each;
@@ -855,7 +885,7 @@ pub fn walk_all(z: &Wk, fuel: u64, each: u64, lg: &mut Lg) -> (r: bool)
     }
     let mut k: usize = 0;
     while k < z.t.rets.len()
-        invariant k <= z.t.rets@.len(), z_ok(*z), ok ==> forall|j: int| 0 <= j < z.t.cuts@.len() + k ==> idles(*z, j) || from_ok(*z, #[trigger] stop_at(z.t, j)),
+        invariant k <= z.t.rets@.len(), z_ok(*z), ok && z.idle is Some ==> no_out(z.t), ok ==> forall|j: int| 0 <= j < z.t.cuts@.len() + k ==> idles(*z, j) || from_ok(*z, #[trigger] stop_at(z.t, j)),
         decreases z.t.rets.len() - k,
     {
         lg.left = each;

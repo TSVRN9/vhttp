@@ -164,7 +164,7 @@ pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
 pub open spec fn cold(we: We, mem: Mem, l: Lie) -> bool {
     &&& forall|k: nat| #[trigger] seen(mem, l, k) && k < we.f ==> k + 1 == we.f
     &&& forall|x: u64| #[trigger] in_maps(mem.maps, x as int) ==> !on_stack(we, x)
-    &&& 0 < we.f <= mem.objs.len() && ({ let o = mem.objs[we.f - 1]; o.wr && o.size == 4096 && (o.live ==> (l.at)((we.f - 1) as nat) == Some(we.kn.recs as nat)) })
+    &&& 0 < we.f <= mem.objs.len() && ({ let o = mem.objs[we.f - 1]; o.wr && o.size == 4096 && o.addr == we.kn.recs && (o.live ==> (l.at)((we.f - 1) as nat) == Some(we.kn.recs as nat)) })
     &&& we.kn.recs + 4096 <= u64::MAX && forall|x: u64| we.kn.recs <= x < we.kn.recs + 4096 ==> !#[trigger] on_stack(we, x)
 }
 
