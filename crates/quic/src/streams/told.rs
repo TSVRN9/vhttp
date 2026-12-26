@@ -101,20 +101,20 @@ pub open spec fn piece_got(id: u64, off: u64, len: u64, fin: bool, m: Marks) -> 
 
 pub(super) open spec fn ent_told(e: Entry, m: Marks) -> bool {
     &&& e.recv matches Some(r) ==> rx_told(e.id, r, m)
-    &&& e.send matches Some(p) ==> tx_told(e.id, p, m)
+    &&& e.send matches Some(p) ==> tx_told(e.id, p, m) && p.flushed()
 }
 
 /// The op told the client nothing more by the entry's parts.
 pub(super) open spec fn ent_claims_kept(a: Entry, b: Entry) -> bool {
     &&& b.id == a.id
     &&& b.recv matches Some(r1) ==> (a.recv matches Some(r0) && rx_claims_kept(r0, r1))
-    &&& b.send matches Some(p1) ==> (a.send matches Some(p0) && tx_claims_kept(p0, p1))
+    &&& b.send matches Some(p1) ==> (a.send matches Some(p0) && tx_claims_kept(p0, p1) && (p0.flushed() ==> p1.flushed()))
 }
 
 /// A new entry's parts told it nothing.
 pub(super) open spec fn ent_unsaid(e: Entry) -> bool {
     &&& e.recv matches Some(r) ==> r.claim_stop() is None && r.claim_credit() is None
-    &&& e.send matches Some(p) ==> tx_untold(p)
+    &&& e.send matches Some(p) ==> tx_untold(p) && p.flushed()
 }
 
 /// No MAX_STREAMS more counts as told.

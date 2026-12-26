@@ -917,6 +917,7 @@ pub open spec fn tx_untold(p: SendStream) -> bool {
 /// STREAM frames were sent of a part, with its end if `fin`.
 pub open spec fn tx_polled(a: SendStream, b: SendStream, fin: bool) -> bool {
     &&& tx_reset_kept(a, b)
+    &&& a.flushed() ==> b.flushed()
     &&& forall|o: nat| #[trigger] b.ackd(o) == a.ackd(o)
     &&& b.fin_acked_spec() == a.fin_acked_spec()
     &&& b.end_out() ==> a.end_out() || fin
@@ -1147,6 +1148,11 @@ impl SendStream {
     /// The flush point: new bytes below it go out as a short piece.
     pub closed spec fn flush_point(&self) -> u64 {
         self.flush_to
+    }
+
+    /// All that was written may go, in a short piece too, unless the part was reset.
+    pub open spec fn flushed(&self) -> bool {
+        self.reset_spec() is None ==> self.flush_point() == self.all_written().len()
     }
 
     /// The open slots.
@@ -1993,6 +1999,7 @@ impl SendStream {
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r matches Some(c) && c@.fin),
             tx_reset_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -2552,6 +2559,7 @@ impl SendStream {
             code <= VARINT_MAX,
         ensures
             tx_claims_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
@@ -2728,6 +2736,7 @@ impl SendStream {
             crate::avl::c_pop() * 127 + 2 <= budget,
         ensures
             tx_claims_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).same_but_td(*old(self)),
@@ -2769,6 +2778,7 @@ impl SendStream {
             code <= VARINT_MAX,
         ensures
             tx_claims_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             final(self).fin_written_spec() == old(self).fin_written_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
@@ -2802,6 +2812,7 @@ impl SendStream {
             old(self).wf(),
         ensures
             tx_claims_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).ranges_held() == old(self).ranges_held(),
             final(self).td_nodes() == old(self).td_nodes(),
@@ -2905,6 +2916,7 @@ impl SendStream {
             old(self).wf(),
         ensures
             tx_data_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             final(self).claim_reset() matches Some(x) ==> old(self).pending_reset_spec() == Some(x) || old(self).claim_reset() == Some(x),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).ranges_held() == old(self).ranges_held(),
@@ -2937,6 +2949,7 @@ impl SendStream {
             final(self).state() is ResetSent ==> final(self).claim_reset() is None,
             final(self).claim_reset() is Some ==> final(self).state() is ResetRecvd || final(self).state() is ResetSent,
             tx_claims_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).ranges_held() == old(self).ranges_held(),
             final(self).td_nodes() == old(self).td_nodes(),
@@ -2969,6 +2982,7 @@ impl SendStream {
             old(self).wf(),
         ensures
             old(self).state() is ResetSent || *final(self) == *old(self),
+            old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).ranges_held() == old(self).ranges_held(),
             final(self).td_nodes() == old(self).td_nodes(),
@@ -3185,6 +3199,7 @@ impl SendStream {
             final(self).fin_acked_spec() ==> old(self).fin_acked_spec() || fin,
             final(self).end_out() ==> old(self).end_out(),
             tx_reset_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -3406,6 +3421,7 @@ impl SendStream {
         ensures
             fin ==> !final(self).end_out(),
             tx_claims_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -3444,6 +3460,7 @@ impl SendStream {
             !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
         ensures
             tx_data_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             fin ==> !final(self).end_out(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
@@ -3636,6 +3653,7 @@ impl SendStream {
             final(self).fin_acked_spec() == old(self).fin_acked_spec(),
             final(self).end_out() ==> old(self).end_out() || (r matches Some(c) && c@.fin),
             tx_reset_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -4092,6 +4110,7 @@ impl SendStream {
             old(bud).n() >= c_sfree(),
         ensures
             tx_claims_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
@@ -4252,6 +4271,7 @@ impl SendStream {
             old(bud).n() >= budget,
         ensures
             tx_claims_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).same_but_td(*old(self)),
@@ -4288,6 +4308,7 @@ impl SendStream {
             old(bud).n() >= c_sfree(),
         ensures
             tx_claims_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             final(self).fin_written_spec() == old(self).fin_written_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
@@ -4500,6 +4521,7 @@ impl SendStream {
             final(self).fin_acked_spec() ==> old(self).fin_acked_spec() || fin,
             final(self).end_out() ==> old(self).end_out(),
             tx_reset_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -4709,6 +4731,7 @@ impl SendStream {
         ensures
             fin ==> !final(self).end_out(),
             tx_claims_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -4746,6 +4769,7 @@ impl SendStream {
             old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
         ensures
             tx_data_kept(*old(self), *final(self)),
+            old(self).flushed() ==> final(self).flushed(),
             fin ==> !final(self).end_out(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
