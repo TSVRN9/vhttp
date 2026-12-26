@@ -1,6 +1,6 @@
 # cl-falsify: where the premises of the master theorem are false
 
-Runs of our own server for which a conjunct of `assembly::unproved` is false, found before somebody tries to prove it. A test runs each on quic's `Connection`, not on the whole server; `critic::cut_short` has a lemma for each fault of the statement, whose premises say what the run gives (no whole history is built).
+Runs of our own server for which a conjunct of `assembly::unproved` is false, found before somebody tries to prove it. mm-idle-endless is run on the whole server (crates/shell/tests/respond_g.rs), the other faults of the server on quic's `Connection` alone; `critic::cut_short` has a lemma for each fault of the statement, whose premises say what the run gives (no whole history is built).
 
 | Row | At fault | The run |
 |---|---|---|
