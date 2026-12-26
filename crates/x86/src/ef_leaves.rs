@@ -101,9 +101,9 @@ pub proof fn lemma_moved(w: Side, a: Mid, b: Mid, h: How)
 }
 
 /// More may have been written than was.
-pub proof fn lemma_stir_wide(hp: u64, d: spec_fn(int) -> bool, d2: spec_fn(int) -> bool, s: crate::state::MState, g: crate::state::MState)
-    requires stirs(hp, true, d, s, g), forall|x: int| #[trigger] d(x) ==> d2(x),
-    ensures stirs(hp, true, d2, s, g),
+pub proof fn lemma_stir_wide(hp: u64, heap: bool, d: spec_fn(int) -> bool, d2: spec_fn(int) -> bool, s: crate::state::MState, g: crate::state::MState)
+    requires stirs(hp, heap, d, s, g), forall|x: int| #[trigger] d(x) ==> d2(x),
+    ensures stirs(hp, heap, d2, s, g),
 {
     reveal(stirs);
 }
@@ -158,7 +158,7 @@ proof fn lemma_left(we: We, w: Side, need: u64, b: Bk, v: Vw, pm: Pt, m1: Mid, l
     lemma_moved(w, mid_of(pm), m1, h);
     let d2 = may_stir(r, need, pm.c.mem, v.l);
     assert forall|x: int| #[trigger] frame(r, need)(x) implies d2(x) by { assert(below(r, need)(x)); }
-    lemma_stir_wide(we.kn.recs, frame(r, need), d2, pm.s, m1.s);
+    lemma_stir_wide(we.kn.recs, true, frame(r, need), d2, pm.s, m1.s);
     assert(ptrs_kept(we.kn, pm.c.mem, v.l, m1.mem, l1));
     reveal(left);
     reveal(crate::ef_olds::gentle);

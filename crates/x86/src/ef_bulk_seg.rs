@@ -219,7 +219,7 @@ proof fn lemma_cross(t: Tab, we: We, w: Side, h: Haul, x: Trip, b: Bk, v: Vw, pm
     assert(pm.s.rip == x.c0.m.pc);
     let (s1, k, tr) = thm_moved(w, we, x.f, b, v, pm, p, q, n, h.al, m2);
     let p1 = past(pm, m2, s1);
-    assert(kindly(t, we.kn, x.c0, x.c1, 0, pm, p1));
+    assert(kindly(t, we, x.c0, x.c1, 0, pm, p1));
     thm_left(t, we, w, x.c0, x.c1, x.k, 0, b, v, pm, v.l, p1);
     (p1, k, tr, b_left(t, x.c0, b, v, v.l, p1), v_left(v, v.l, p1))
 }

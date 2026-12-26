@@ -89,6 +89,9 @@ pub open spec fn row(img: Image, tab: ReTab, r: Rou, pc: u64) -> bool {
     }
 }
 
+/// The routines that need no allocator.
+pub open spec fn cold_ok(r: Rou) -> bool { r is Sys || r is Exit }
+
 /// The bytes of stack below its return address that the routine uses.
 pub open spec fn need_of(r: Rou) -> u64 { match r { Rou::Zeroed { .. } => 16, Rou::Realloc { .. } => 48, _ => 0 } }
 
@@ -120,7 +123,7 @@ pub proof fn thm_routine(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: W
     mem: Mem, fr: EFr, tg: Tgt, d: Pl)
     requires
         near(w, t, we, leaf_is(r), ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), rou_ok(ns, fs, m, c.args@, x.k, r), row(we.img, tab, r, x.c0.m.pc), x.need == need_of(r),
-        we.heap, we.kn.recs == wrap(we.base + tab.recs), env_ok(w.z.e),
+        we.heap || cold_ok(r), we.kn.recs == wrap(we.base + tab.recs), env_ok(w.z.e),
         if r is Exit { !panics(w.m.insts@[tg.j as int]) } else {
             there(w, t, we, leaf_is(r), ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d) && holds_at(t, we, w, x.c2, inv) && x.y.cs == res_of(r, x.c1.m.g@[0]) && x.y.n == res_of(r, 0).len() * 8
         },

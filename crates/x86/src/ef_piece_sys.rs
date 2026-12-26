@@ -139,12 +139,12 @@ pub open spec fn ch_mp(ch: Ch, x: nat) -> Ch { Ch { mp: ch.mp.push(x), ..ch } }
 
 /// What a system call leaves: the relation, the caller's registers, the kernel's answer as the result.
 pub open spec fn answered_at(kn: Known, l: Lie, top: int, a: Mid, b: Mid, bs: Seq<AB>) -> bool {
-    tied(kn, l, top, b) && ptrs_stay(kn, a.mem, l, b.mem, l) && lone(b.mem) && sysv_ret(a.s, b.s) && bs == enc(b.s.gpr[0] as nat, 8, None)
+    bound(kn, l, top, b) && ptrs_stay(kn, a.mem, l, b.mem, l) && lone(b.mem) && sysv_ret(a.s, b.s) && bs == enc(b.s.gpr[0] as nat, 8, None)
 }
 
 /// What the wrapper is entered with: the memories related, the arguments MIR's, the return address no part of an object.
 pub open spec fn enters_sys(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, kn: Known, l: Lie, top: int, nr: nat, v: Seq<nat>, t: Tgt) -> bool {
-    &&& at_asm(img, w, lay, sym, sys6_code(), a.s) && tied(kn, l, top, a) && lone(a.mem) && clear(kn, a.mem, l, a.s, ra(a.s))
+    &&& at_asm(img, w, lay, sym, sys6_code(), a.s) && bound(kn, l, top, a) && lone(a.mem) && clear(kn, a.mem, l, a.s, ra(a.s))
     &&& args_ok(kn, a.mem, l, nr, v, sys6_call(a.s)) && asked(t.vs, nr, v)
 }
 
@@ -302,7 +302,7 @@ proof fn lemma_sys_served(w: Side, a: Mid, b: Mid, h: How, t: Tgt, rt: Ty, nr: n
 #[verifier::spinoff_prover]
 proof fn lemma_sys_after(kn: Known, l: Lie, top: int, a: Mid, nr: nat, v: Seq<nat>, vs: Seq<EV>, c: MState, d: MState, g: MState, e: EEnv) -> (b: Mid)
     requires
-        tied(kn, l, top, a), lone(a.mem), args_ok(kn, a.mem, l, nr, v, c), asked(vs, nr, v), es::scall(a.mem, nr, v) is Some, nr != es::nr_mmap(), nr != es::nr_exit(),
+        bound(kn, l, top, a), lone(a.mem), args_ok(kn, a.mem, l, nr, v, c), asked(vs, nr, v), es::scall(a.mem, nr, v) is Some, nr != es::nr_mmap(), nr != es::nr_exit(),
         es::named(a.mem, nr, v, vs), sys_post(c, d), (e.io)(a.io, call_of(a.mem, nr, v)) == ret_of(c, d), mem_rep(kn, a.mem, l, c), g == after_ret(d), sysv_ret(a.s, g), state_ok(g),
         c.mem == a.s.mem, c.wr == a.s.wr,
     ensures
@@ -345,7 +345,7 @@ proof fn lemma_piece_sys(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, kn:
     hide(args_ok);
     hide(at_asm);
     hide(clear);
-    hide(tied);
+    hide(bound);
     hide(es::scall);
     hide(es::named);
     hide(num_arg);
@@ -382,7 +382,7 @@ pub proof fn thm_piece_sys(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, k
     hide(args_ok);
     hide(at_asm);
     hide(clear);
-    hide(tied);
+    hide(bound);
     hide(answered_at);
     hide(undefined_sys);
     hide(es::scall);
@@ -513,7 +513,7 @@ pub proof fn thm_piece_mmap(img: Image, w: Side, lay: Layout, sym: u64, a: Mid, 
     hide(args_ok);
     hide(at_asm);
     hide(clear);
-    hide(tied);
+    hide(bound);
     hide(answered_at);
     hide(undefined_sys);
     hide(num_arg);

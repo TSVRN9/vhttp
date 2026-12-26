@@ -113,6 +113,14 @@ fn one_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, Gho
     }
 }
 
+/// The two comparisons, on numbers.
+proof fn lemma_cmp(s: u64, l: u64, x: u64, n: u64, g: u64)
+    requires l <= s, wrap(s - l - x) >= n, wrap(x - (s - l)) >= g,
+    ensures op_val(Op::Add, s, wrap(0 - l)) == s - l, op_val(Op::Lt, op_val(Op::Sub, (s - l) as u64, x), n) == 0, op_val(Op::Lt, op_val(Op::Sub, x, (s - l) as u64), g) == 0,
+{
+    if l == 0 { assert(wrap(s as int) == s); } else { assert(wrap(s + (0x1_0000_0000_0000_0000 - l)) == s - l); }
+}
+
 /// The two comparisons are false.
 proof fn lemma_vals(a0: Arena, a1: Arena, a2: Arena, a3: Arena, a4: Arena, a5: Arena, a: Arena, v: Rho, x: usize, sp: usize, low: usize, p: usize, k: usize, q: usize, h: usize, l: u64, n: u64, g: u64)
     requires
@@ -127,8 +135,7 @@ proof fn lemma_vals(a0: Arena, a1: Arena, a2: Arena, a3: Arena, a4: Arena, a5: A
         wrap(v.vars[V_RSP as int] - l - val(a0.ns@, v, x)) >= n, wrap(val(a0.ns@, v, x) - (v.vars[V_RSP as int] - l)) >= g,
     ensures val(a.ns@, v, k) == 0, val(a.ns@, v, h) == 0,
 {
-    let s = v.vars[V_RSP as int];
-    assert(val(a2.ns@, v, low) == s - l) by { if l == 0 { assert(wrap(s as int) == s); } else { assert(wrap(s + (0x1_0000_0000_0000_0000 - l)) == s - l); } }
+    lemma_cmp(v.vars[V_RSP as int], l, val(a0.ns@, v, x), n, g);
     lemma_ext_val(a0, a2, v, x);
     lemma_ext_val(a0, a4, v, x);
     lemma_ext_val(a2, a4, v, low);

@@ -68,7 +68,7 @@ pub proof fn lemma_ours_objs(kn: Known, mem: Mem, l: Lie, s: MState)
 }
 
 /// What the allocator may write may be written.
-proof fn lemma_loose_wr(s: MState, hp: u64, x: u64)
+pub proof fn lemma_loose_wr(s: MState, hp: u64, x: u64)
     requires heap_ok(s, hp), loose(s, hp, x as int),
     ensures s.wr.contains(x),
 {

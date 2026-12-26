@@ -81,6 +81,8 @@ use crate::ef_haul_x::Hc;
 #[cfg(verus_keep_ghost)]
 use crate::ef_led_haul::hc_ok;
 use crate::mem_img::cpy_code_x;
+#[cfg(verus_keep_ghost)]
+use crate::ef_routine_x::cold_ok;
 use vstd::prelude::*;
 
 verus! {
@@ -391,7 +393,18 @@ pub open spec fn row_ok(c: Dump, t: Seq<Fun>, s: Site, o: Option<Rets>) -> bool 
     &&& o matches Some(y) ==> back_ok(c, t[s.f as int], t[s.to as int], s, y)
 }
 
-fn backs(c: &Dump, t: &Vec<Fun>, ss: &Vec<Site>) -> (r: Result<Vec<Option<Rets>>, Bad>)
+fn listed(ks: &Vec<usize>, k: usize) -> bool {
+    let mut i: usize = 0;
+    while i < ks.len()
+        decreases ks.len() - i,
+    {
+        if ks[i] == k { return true; }
+        i += 1;
+    }
+    false
+}
+
+fn backs(c: &Dump, t: &Vec<Fun>, ss: &Vec<Site>, skip: &Vec<usize>) -> (r: Result<Vec<Option<Rets>>, Bad>)
     requires cx_ok(*c),
     ensures r matches Ok(o) ==> o@.len() == ss@.len() && forall|k: int| 0 <= k < o@.len() ==> row_ok(*c, t@, ss@[k], #[trigger] o@[k]),
 {
@@ -403,7 +416,7 @@ fn backs(c: &Dump, t: &Vec<Fun>, ss: &Vec<Site>) -> (r: Result<Vec<Option<Rets>>
         let k = o.len();
         let s = &ss[k];
         if !site_x(t, s) { return Err(Bad::Site(k)); }
-        if t[s.to].never { o.push(None); } else {
+        if t[s.to].never || listed(skip, k) { o.push(None); } else {
             match back(c, &t[s.f], &t[s.to], s) { Some(y) => o.push(Some(y)), None => return Err(Bad::Back(k)) }
         }
     }
@@ -452,17 +465,24 @@ fn one_routine(a: &Rou, b: &Rou) -> (r: bool)
     }
 }
 
+fn cold_x(r: &Rou) -> (o: bool)
+    ensures o == cold_ok(*r),
+{
+    matches!(r, Rou::Sys { .. } | Rou::Exit)
+}
+
 /// A call of a routine that `rts` has.
-fn lc_x(img: &Image, re: &ReTab, rts: &Vec<(Rou, u64)>, t: &Vec<Fun>, cs: &Vec<Stop>, l: &Lc) -> (r: bool)
+fn lc_x(img: &Image, re: &ReTab, rts: &Vec<(Rou, u64)>, t: &Vec<Fun>, cs: &Vec<Stop>, l: &Lc, up: bool) -> (r: bool)
     requires forall|k: int| 0 <= k < rts@.len() ==> row(*img, *re, (#[trigger] rts@[k]).0, rts@[k].1),
-    ensures r ==> forall|z: Wk| z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img && z.re == *re ==> #[trigger] lc_ok(z, *l),
+    ensures r ==> forall|z: Wk| z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img && z.re == *re && z.up == up ==> #[trigger] lc_ok(z, *l),
 {
     let c1 = &l.y.c1;
+    if !up && !cold_x(&l.r) { return false; }
     if !stop_x(t, &l.c0) || !stop_x(t, c1) || c1.f != l.c0.f || l.to >= cs.len() || !pl_x(c1.a.ns.len(), &l.y.d1, Ghost(c1.a.ns@)) { return false; }
     let mut k: usize = 0;
     while k < rts.len()
         invariant
-            forall|j: int| 0 <= j < rts@.len() ==> row(*img, *re, (#[trigger] rts@[j]).0, rts@[j].1), *c1 == l.y.c1, l.to < cs@.len(), pl_in(c1.a.ns@, l.y.d1), c1.f == l.c0.f,
+            up || cold_ok(l.r), forall|j: int| 0 <= j < rts@.len() ==> row(*img, *re, (#[trigger] rts@[j]).0, rts@[j].1), *c1 == l.y.c1, l.to < cs@.len(), pl_in(c1.a.ns@, l.y.d1), c1.f == l.c0.f,
             forall|z: Tb| #[trigger] z.funs@ == t@ ==> stop_ok(z, l.c0) && stop_ok(z, *c1),
         decreases rts.len() - k,
     {
@@ -475,59 +495,61 @@ fn lc_x(img: &Image, re: &ReTab, rts: &Vec<(Rou, u64)>, t: &Vec<Fun>, cs: &Vec<S
     false
 }
 
-fn leafs_x(img: &Image, re: &ReTab, rts: &Vec<(Rou, u64)>, t: &Vec<Fun>, cs: &Vec<Stop>, ls: &Vec<Lc>) -> (r: Option<usize>)
+fn leafs_x(img: &Image, re: &ReTab, rts: &Vec<(Rou, u64)>, t: &Vec<Fun>, cs: &Vec<Stop>, ls: &Vec<Lc>, up: bool) -> (r: Option<usize>)
     requires forall|k: int| 0 <= k < rts@.len() ==> row(*img, *re, (#[trigger] rts@[k]).0, rts@[k].1),
-    ensures r is None ==> forall|k: int, z: Wk| 0 <= k < ls@.len() && z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img && z.re == *re ==> #[trigger] lc_ok(z, ls@[k]),
+    ensures r is None ==> forall|k: int, z: Wk| 0 <= k < ls@.len() && z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img && z.re == *re && z.up == up ==> #[trigger] lc_ok(z, ls@[k]),
 {
     let mut k: usize = 0;
     while k < ls.len()
         invariant
             k <= ls@.len(), forall|j: int| 0 <= j < rts@.len() ==> row(*img, *re, (#[trigger] rts@[j]).0, rts@[j].1),
-            forall|j: int, z: Wk| 0 <= j < k && z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img && z.re == *re ==> #[trigger] lc_ok(z, ls@[j]),
+            forall|j: int, z: Wk| 0 <= j < k && z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img && z.re == *re && z.up == up ==> #[trigger] lc_ok(z, ls@[j]),
         decreases ls.len() - k,
     {
-        if !lc_x(img, re, rts, t, cs, &ls[k]) { return Some(k); }
+        if !lc_x(img, re, rts, t, cs, &ls[k], up) { return Some(k); }
         k += 1;
     }
     None
 }
 
 /// A copy whose routine has the code of `memcpy`.
-fn hc_x(img: &Image, t: &Vec<Fun>, cs: &Vec<Stop>, l: &Hc) -> (r: bool)
-    ensures r ==> forall|z: Wk| z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img ==> #[trigger] hc_ok(z, *l),
+fn hc_x(img: &Image, t: &Vec<Fun>, cs: &Vec<Stop>, l: &Hc, up: bool) -> (r: bool)
+    ensures r ==> forall|z: Wk| z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img && z.up == up ==> #[trigger] hc_ok(z, *l),
 {
     let c = cpy_code_x();
-    stop_x(t, &l.c0) && stop_x(t, &l.c1) && l.c1.f == l.c0.f && l.to < cs.len() && holds_x(img, l.c0.m.pc, &c)
+    up && stop_x(t, &l.c0) && stop_x(t, &l.c1) && l.c1.f == l.c0.f && l.to < cs.len() && holds_x(img, l.c0.m.pc, &c)
 }
 
-fn hauls_x(img: &Image, t: &Vec<Fun>, cs: &Vec<Stop>, ls: &Vec<Hc>) -> (r: Option<usize>)
-    ensures r is None ==> forall|k: int, z: Wk| 0 <= k < ls@.len() && z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img ==> #[trigger] hc_ok(z, ls@[k]),
+fn hauls_x(img: &Image, t: &Vec<Fun>, cs: &Vec<Stop>, ls: &Vec<Hc>, up: bool) -> (r: Option<usize>)
+    ensures r is None ==> forall|k: int, z: Wk| 0 <= k < ls@.len() && z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img && z.up == up ==> #[trigger] hc_ok(z, ls@[k]),
 {
     let mut k: usize = 0;
     while k < ls.len()
-        invariant k <= ls@.len(), forall|j: int, z: Wk| 0 <= j < k && z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img ==> #[trigger] hc_ok(z, ls@[j]),
+        invariant k <= ls@.len(), forall|j: int, z: Wk| 0 <= j < k && z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img && z.up == up ==> #[trigger] hc_ok(z, ls@[j]),
         decreases ls.len() - k,
     {
-        if !hc_x(img, t, cs, &ls[k]) { return Some(k); }
+        if !hc_x(img, t, cs, &ls[k], up) { return Some(k); }
         k += 1;
     }
     None
 }
 
 /// **The table, checked.** `re`, `rts`: where the runtime is. `dies`: entries of the panic code, in an order in which each one's runs end in those before it; `fuel`: the steps of `check_dies`.
-pub fn table<'a>(c: Dump<'a>, rd: Tables, img: &'a Image, funs: Vec<Fun>, sites: Vec<Site>, cuts: Vec<Stop>, leafs: Vec<Lc>, hauls: Vec<Hc>, re: ReTab, rts: Vec<(Rou, u64)>, dies: Vec<u64>, fuel: u64) -> (r: Result<Wk<'a>, Bad>)
+/// `up`: the allocator is set up; `idle`: the place that nothing goes on from; `skip`: the calls of functions that belong to another table, so that no return is awaited there.
+pub fn table<'a>(c: Dump<'a>, rd: Tables, img: &'a Image, funs: Vec<Fun>, sites: Vec<Site>, cuts: Vec<Stop>, leafs: Vec<Lc>, hauls: Vec<Hc>, re: ReTab, rts: Vec<(Rou, u64)>, dies: Vec<u64>, up: bool, idle: Option<usize>,
+    skip: &Vec<usize>, fuel: u64) -> (r: Result<Wk<'a>, Bad>)
     requires cx_ok(c), fit(*c.m), rd.ok(c),
     ensures r matches Ok(z) ==> z_ok(z) && z.c == c && z.rd == rd && z.img == img && z.t.funs@ == funs@ && z.t.sites@ == sites@ && z.t.cuts@ == cuts@,
 {
     if let Some(k) = funs_x(&funs) { return Err(Bad::Fun(k)); }
     if let Some(k) = roms_x(img, &funs) { return Err(Bad::Rom(k)); }
     if let Some(k) = cuts_x(&funs, &cuts) { return Err(Bad::Cut(k)); }
-    let rets = match backs(&c, &funs, &sites) { Ok(o) => o, Err(e) => return Err(e) };
+    let rets = match backs(&c, &funs, &sites, skip) { Ok(o) => o, Err(e) => return Err(e) };
     if let Some(k) = rows_x(img, &re, &rts) { return Err(Bad::Routine(k)); }
-    if let Some(k) = leafs_x(img, &re, &rts, &funs, &cuts, &leafs) { return Err(Bad::Leaf(k)); }
-    if let Some(k) = hauls_x(img, &funs, &cuts, &hauls) { return Err(Bad::Haul(k)); }
+    if let Some(k) = leafs_x(img, &re, &rts, &funs, &cuts, &leafs, up) { return Err(Bad::Leaf(k)); }
+    if let Some(k) = hauls_x(img, &funs, &cuts, &hauls, up) { return Err(Bad::Haul(k)); }
     if !check_dies(img, &dies, fuel) { return Err(Bad::Die); }
-    let z = Wk { c, rd, img, re, rts, t: Tb { funs, sites, cuts, rets, leafs, hauls, dies } };
+    let z = Wk { c, rd, img, re, rts, t: Tb { funs, sites, cuts, rets, leafs, hauls, dies }, up, idle };
     proof {
         assert(sites_few(tab(z.t))) by { assert forall|k: int| 0 <= k < z.t.sites@.len() implies count((#[trigger] z.t.sites@[k]).st.frs@) <= PER by { assert(row_ok(c, funs@, sites@[k], rets@[k])); } }
         assert(tb_ok(z)) by {
@@ -804,7 +826,19 @@ fn walk_lives(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>
     ok
 }
 
-/// **The walk from every cut and every return.** Each may look at `each` nodes, and go `fuel` deep.
+fn is_idle(z: &Wk, i: u64) -> (r: bool)
+    ensures r == idles(*z, i as int),
+{
+    match z.idle { Some(k) => k as u64 == i, None => false }
+}
+
+fn is_idle_ret(z: &Wk, k: usize) -> (r: bool)
+    ensures r == idles(*z, z.t.cuts@.len() + k),
+{
+    match z.idle { Some(j) => j >= z.t.cuts.len() && j - z.t.cuts.len() == k, None => false }
+}
+
+/// **The walk from every cut and every return**, the idle one apart. Each may look at `each` nodes, and go `fuel` deep.
 pub fn walk_all(z: &Wk, fuel: u64, each: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z),
     ensures r ==> all_led(*z),
@@ -812,25 +846,25 @@ pub fn walk_all(z: &Wk, fuel: u64, each: u64, lg: &mut Lg) -> (r: bool)
     let mut ok = true;
     let mut i: usize = 0;
     while i < z.t.cuts.len()
-        invariant i <= z.t.cuts@.len(), z_ok(*z), ok ==> forall|j: int| 0 <= j < i ==> from_ok(*z, #[trigger] stop_at(z.t, j)),
+        invariant i <= z.t.cuts@.len(), z_ok(*z), ok ==> forall|j: int| 0 <= j < i ==> idles(*z, j) || from_ok(*z, #[trigger] stop_at(z.t, j)),
         decreases z.t.cuts.len() - i,
     {
         lg.left = each;
-        if !walk_one(z, &z.t.cuts[i], fuel, lg) { ok = false; }
+        if !is_idle(z, i as u64) && !walk_one(z, &z.t.cuts[i], fuel, lg) { ok = false; }
         i += 1;
     }
     let mut k: usize = 0;
     while k < z.t.rets.len()
-        invariant k <= z.t.rets@.len(), z_ok(*z), ok ==> forall|j: int| 0 <= j < z.t.cuts@.len() + k ==> from_ok(*z, #[trigger] stop_at(z.t, j)),
+        invariant k <= z.t.rets@.len(), z_ok(*z), ok ==> forall|j: int| 0 <= j < z.t.cuts@.len() + k ==> idles(*z, j) || from_ok(*z, #[trigger] stop_at(z.t, j)),
         decreases z.t.rets.len() - k,
     {
         lg.left = each;
-        if let Some(y) = &z.t.rets[k] { if !walk_one(z, &y.r, fuel, lg) { ok = false; } }
+        if let Some(y) = &z.t.rets[k] { if !is_idle_ret(z, k) && !walk_one(z, &y.r, fuel, lg) { ok = false; } }
         k += 1;
     }
     proof {
         if ok {
-            assert forall|j: int| 0 <= j < z.t.cuts@.len() + z.t.rets@.len() implies (#[trigger] stop_at(z.t, j) matches Some(c) ==> led_from(*z, c)) by {
+            assert forall|j: int| 0 <= j < z.t.cuts@.len() + z.t.rets@.len() && !idles(*z, j) implies (#[trigger] stop_at(z.t, j) matches Some(c) ==> led_from(*z, c)) by {
                 assert(from_ok(*z, stop_at(z.t, j)));
             }
         }

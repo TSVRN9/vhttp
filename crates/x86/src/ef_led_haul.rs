@@ -57,7 +57,7 @@ verus! {
 
 /// What the checks of the table show of a copy.
 pub open spec fn hc_ok(z: Wk, l: Hc) -> bool {
-    stop_ok(z.t, l.c0) && stop_ok(z.t, l.c1) && l.c1.f == l.c0.f && l.to < z.t.cuts@.len() && holds(*z.img, l.c0.m.pc, cpy_code())
+    z.up && stop_ok(z.t, l.c0) && stop_ok(z.t, l.c1) && l.c1.f == l.c0.f && l.to < z.t.cuts@.len() && holds(*z.img, l.c0.m.pc, cpy_code())
 }
 
 /// What the walk shows of the block before its copy.

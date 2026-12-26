@@ -128,10 +128,16 @@ pub proof fn lemma_lows_trans(low: Seq<EFr>, m0: Mem, m: Mem, m2: Mem)
     reveal(lows_live);
 }
 
+/// Byte `x` is of a mapping that the program made.
+pub open spec fn in_maps(maps: Seq<(nat, nat)>, x: int) -> bool { exists|k: int| 0 <= k < maps.len() && !ctmir::sem_eff_sys::is_err((#[trigger] maps[k]).1) && maps[k].1 <= x < maps[k].1 + ctmir::sem_eff_sys::page_up(maps[k].0) }
+
+/// What was mapped since was not there before.
+pub open spec fn later(old: Seq<(nat, nat)>, new: Seq<(nat, nat)>, dom: Set<u64>) -> bool { forall|x: u64| #[trigger] in_maps(new, x as int) ==> in_maps(old, x as int) || !dom.contains(x) }
+
 /// What the piece leaves to the activations below: every object of the cut is where it was, and theirs that are private are as they were. Objects that become seen, and
 /// the private ones of this activation, are its own; the latter are locals.
 pub open spec fn calm(b: Bk, v: Vw) -> bool {
-    &&& b.mem0.objs.len() <= v.mem.objs.len() && v.l.heap == b.l0.heap && lows_live(b.low, b.mem0, v.mem)
+    &&& b.mem0.objs.len() <= v.mem.objs.len() && v.l.heap == b.l0.heap && (b.l0.heap || later(b.mem0.maps, v.mem.maps, b.s0.mem.dom())) && lows_live(b.low, b.mem0, v.mem)
     &&& forall|k: nat| k < b.mem0.objs.len() ==> same_place(#[trigger] b.mem0.objs[k as int], (b.l0.at)(k), v.mem.objs[k as int], (v.l.at)(k))
     &&& forall|k: nat| #[trigger] b.rest.contains(k) ==> k < b.mem0.objs.len() && v.mem.objs[k as int] == b.mem0.objs[k as int] && private(v.mem, v.l, k) && !v.ob.contains(k)
     &&& owned(v) && b.since <= b.mem0.objs.len() && forall|i: int| 0 <= i < v.ob.len() ==> #[trigger] v.ob[i] >= b.since

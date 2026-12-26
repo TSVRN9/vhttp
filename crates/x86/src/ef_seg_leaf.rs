@@ -101,7 +101,7 @@ pub open spec fn checked(m1: MirCrate, t: Tab, r: Rou, ns: Seq<Node>, fs: Seq<Fa
 /// What the checks and the image show of the call, the block's step apart.
 pub open spec fn served_by(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, tab: ReTab, r: Rou, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way) -> bool {
     &&& checked(w.m, t, r, ns, fs, m, st, c, x)
-    &&& row(we.img, tab, r, x.c0.m.pc) && we.heap && we.kn.recs == wrap(we.base + tab.recs) && env_ok(w.z.e)
+    &&& row(we.img, tab, r, x.c0.m.pc) && (we.heap || cold_ok(r)) && we.kn.recs == wrap(we.base + tab.recs) && env_ok(w.z.e)
     &&& if r is Exit { exits(w) } else { holds_at(t, we, w, x.c2, inv) }
 }
 

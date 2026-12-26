@@ -16,7 +16,7 @@ use crate::ef_out::{buf, lemma_obj_at, lemma_one, lies, plain};
 #[cfg(verus_keep_ghost)]
 use crate::ef_piece::{moves, served};
 #[cfg(verus_keep_ghost)]
-use crate::ef_piece_heap::{num_at, tally, tied};
+use crate::ef_piece_heap::{num_at, tally, bound};
 #[cfg(verus_keep_ghost)]
 use crate::ef_piece_sys::*;
 use crate::ef_seg::Bk;
@@ -216,7 +216,7 @@ proof fn lemma_sys_no_value(w: Side, mem: Mem, io: ctmir::sem_eff::Io, tg: Tgt, 
 #[verifier::spinoff_prover]
 proof fn lemma_left_sys(we: We, w: Side, b: Bk, v: Vw, pm: Pt, g: Got, tg: Tgt, rt: Ty)
     requires
-        enters_leaf(we, w, 0, b, v, pm), we.heap, served(w, mid_of(pm), tg, Leaf::Syscall, rt, g.m1, g.bs, g.h), answered_at(we.kn, v.l, heap_base() as int, mid_of(pm), g.m1, g.bs),
+        enters_leaf(we, w, 0, b, v, pm), served(w, mid_of(pm), tg, Leaf::Syscall, rt, g.m1, g.bs, g.h), answered_at(we.kn, v.l, heap_base() as int, mid_of(pm), g.m1, g.bs),
         g.m1.ch.nu == pm.ch.nu, stirred(we.kn, v.l, pm.c.mem, g.m1.mem, pm.s, g.m1.s), g.l1 == v.l,
     ensures does(w, we, 0, Leaf::Syscall, v, pm, tg, rt, g),
 {
@@ -234,7 +234,7 @@ proof fn lemma_left_sys(we: We, w: Side, b: Bk, v: Vw, pm: Pt, g: Got, tg: Tgt, 
     lemma_moved(w, mid_of(pm), g.m1, g.h);
     let (d, d2) = (writables(pm.c.mem, v.l), may_stir(r, 0, pm.c.mem, v.l));
     assert forall|x: int| #[trigger] d(x) implies d2(x) by {}
-    lemma_stir_wide(we.kn.recs, d, d2, pm.s, g.m1.s);
+    lemma_stir_wide(we.kn.recs, v.l.heap, d, d2, pm.s, g.m1.s);
     assert(crate::ef_leaf::ptrs_kept(we.kn, pm.c.mem, v.l, g.m1.mem, v.l));
     reveal(left);
 }
@@ -245,9 +245,9 @@ pub open spec fn num_got(g: Got) -> bool { g.bs == enc(g.m1.s.gpr[0] as nat, 8, 
 /// The hypotheses of the wrapper's row but the arguments.
 proof fn lemma_enters_sys(we: We, w: Side, sym: u64, b: Bk, v: Vw, pm: Pt)
     requires
-        holds(we.img, sym, sys6_code()), enters_leaf(we, w, 0, b, v, pm), we.heap, pm.s.rip == wrap(we.base + sym), env_ok(w.z.e), pm.s.gpr[4] + 16 <= u64::MAX, mapped(pm.s, pm.s.gpr[4], 16),
+        holds(we.img, sym, sys6_code()), enters_leaf(we, w, 0, b, v, pm), pm.s.rip == wrap(we.base + sym), env_ok(w.z.e), pm.s.gpr[4] + 16 <= u64::MAX, mapped(pm.s, pm.s.gpr[4], 16),
     ensures
-        at_asm(we.img, w, lay_leaf(we, 0, b, pm), sym, sys6_code(), pm.s), tied(we.kn, v.l, heap_base() as int, mid_of(pm)), lone(pm.c.mem), crate::ef_realloc::clear(we.kn, pm.c.mem, v.l, pm.s, ra(pm.s)),
+        at_asm(we.img, w, lay_leaf(we, 0, b, pm), sym, sys6_code(), pm.s), bound(we.kn, v.l, heap_base() as int, mid_of(pm)), lone(pm.c.mem), crate::ef_realloc::clear(we.kn, pm.c.mem, v.l, pm.s, ra(pm.s)),
         mem_rep(we.kn, pm.c.mem, v.l, pm.s), v.mem == pm.c.mem,
 {
     hide(mem_rep);
@@ -262,7 +262,7 @@ proof fn lemma_enters_sys(we: We, w: Side, sym: u64, b: Bk, v: Vw, pm: Pt)
 #[verifier::spinoff_prover]
 proof fn lemma_does_mmap(w: Side, we: We, sym: u64, b: Bk, v: Vw, pm: Pt, nr: nat, tg: Tgt, rt: Ty) -> (r: Result<Got, Uk>)
     requires
-        holds(we.img, sym, sys6_code()), enters_leaf(we, w, 0, b, v, pm), we.heap, pm.s.rip == wrap(we.base + sym), env_ok(w.z.e), pm.s.gpr[4] + 16 <= u64::MAX, mapped(pm.s, pm.s.gpr[4], 16),
+        holds(we.img, sym, sys6_code()), enters_leaf(we, w, 0, b, v, pm), pm.s.rip == wrap(we.base + sym), env_ok(w.z.e), pm.s.gpr[4] + 16 <= u64::MAX, mapped(pm.s, pm.s.gpr[4], 16),
         args_in(we, v, tg.vs, nr, sys6_call(pm.s)), nr == es::nr_mmap(),
         forall|i: int| 0 <= i < 7 ==> #[trigger] num_arg(tg.vs[i]) is Ok,
     ensures match r { Ok(g) => does(w, we, 0, Leaf::Syscall, v, pm, tg, rt, g) && num_got(g), Err(u) => halts(w, Leaf::Syscall, pm, tg, rt, u) },
@@ -288,7 +288,7 @@ proof fn lemma_does_mmap(w: Side, we: We, sym: u64, b: Bk, v: Vw, pm: Pt, nr: na
 #[verifier::spinoff_prover]
 proof fn lemma_does_other(w: Side, we: We, sym: u64, b: Bk, v: Vw, pm: Pt, nr: nat, tg: Tgt, rt: Ty) -> (r: Result<Got, Uk>)
     requires
-        holds(we.img, sym, sys6_code()), enters_leaf(we, w, 0, b, v, pm), we.heap, pm.s.rip == wrap(we.base + sym), env_ok(w.z.e), pm.s.gpr[4] + 16 <= u64::MAX, mapped(pm.s, pm.s.gpr[4], 16),
+        holds(we.img, sym, sys6_code()), enters_leaf(we, w, 0, b, v, pm), pm.s.rip == wrap(we.base + sym), env_ok(w.z.e), pm.s.gpr[4] + 16 <= u64::MAX, mapped(pm.s, pm.s.gpr[4], 16),
         args_in(we, v, tg.vs, nr, sys6_call(pm.s)), nr != es::nr_exit(), sent_if(pm.c.mem, nr, tg.vs),
         nr != es::nr_mmap(),
         forall|i: int| 0 <= i < 7 ==> #[trigger] num_arg(tg.vs[i]) is Ok,
@@ -319,7 +319,7 @@ proof fn lemma_does_other(w: Side, we: We, sym: u64, b: Bk, v: Vw, pm: Pt, nr: n
 #[verifier::spinoff_prover]
 pub proof fn thm_does_sys(w: Side, we: We, sym: u64, b: Bk, v: Vw, pm: Pt, nr: nat, tg: Tgt, rt: Ty) -> (r: Result<Got, Uk>)
     requires
-        holds(we.img, sym, sys6_code()), enters_leaf(we, w, 0, b, v, pm), we.heap, pm.s.rip == wrap(we.base + sym), env_ok(w.z.e), pm.s.gpr[4] + 16 <= u64::MAX, mapped(pm.s, pm.s.gpr[4], 16),
+        holds(we.img, sym, sys6_code()), enters_leaf(we, w, 0, b, v, pm), pm.s.rip == wrap(we.base + sym), env_ok(w.z.e), pm.s.gpr[4] + 16 <= u64::MAX, mapped(pm.s, pm.s.gpr[4], 16),
         args_in(we, v, tg.vs, nr, sys6_call(pm.s)), nr != es::nr_exit(), sent_if(pm.c.mem, nr, tg.vs),
     ensures match r { Ok(g) => does(w, we, 0, Leaf::Syscall, v, pm, tg, rt, g) && num_got(g), Err(u) => halts(w, Leaf::Syscall, pm, tg, rt, u) },
 {

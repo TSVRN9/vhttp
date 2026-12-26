@@ -1104,7 +1104,7 @@ proof fn lemma_foot_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
         assert(b2.low[i] == stk[i]);
         assert(stk[i].locs[x] < a.from);
     }
-    if b.l0.heap { lemma_heap_to(we, b.kn, v1.mem, v1.l, s, b2.s0); }
+    if b.l0.heap { lemma_heap_to(we, b.kn, v1.mem, v1.l, s, b2.s0); } else { assert(b.since >= we.f) by { reveal(stands); } crate::ef_cut::lemma_cold(we, b, v1); }
     assert(a.lay.base == b.lay.base && a.lay.fs == b.lay.fs) by { reveal(link); }
     crate::tv_callee::lemma_loaded_same(we.img, b.lay.base, s, b2.s0);
 }

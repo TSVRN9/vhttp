@@ -255,7 +255,7 @@ fn functions_without_calls() {
             n += 1;
             let (mut u, cut) = match row(&z, &img, s, 0) { Ok(x) => x, Err(e) => { why.entry(e.into()).or_default().push(s.name.clone()); continue } };
             u.g.stops = ds.clone();
-            let t = match table(z, Tables { rd: r.rd.clone(), k: known::again(&r.k), spots: r.spots.clone() }, &img, vec![u], vec![], vec![cut], vec![], vec![], re, rts.clone(), ds.clone(), 10_000) { Ok(t) => t, Err(e) => panic!("{}: {}", s.name, bad(e)) };
+            let t = match table(z, Tables { rd: r.rd.clone(), k: known::again(&r.k), spots: r.spots.clone() }, &img, vec![u], vec![], vec![cut], vec![], vec![], re, rts.clone(), ds.clone(), true, None, &vec![], 10_000) { Ok(t) => t, Err(e) => panic!("{}: {}", s.name, bad(e)) };
             let mut lg = log();
             if walk_all(&t, 5_000, 20_000, &mut lg) { ok += 1; } else {
                 let w = last(&lg).map_or("no reason".into(), |w| format!("{} at block {} of {}", sort(w.sort), w.bb, w.inst));
@@ -333,7 +333,7 @@ fn all_functions() {
     let (lives, dim) = (walks::live::Lives::new(z.m), std::env::var("FULL").is_err());
     loop {
         round += 1;
-        let t = match table(z, r, &img, us, sites, cuts, leafs, hauls, re, rts.clone(), ds.clone(), 10_000) { Ok(t) => t, Err(e) => panic!("{}", bad(e)) };
+        let t = match table(z, r, &img, us, sites, cuts, leafs, hauls, re, rts.clone(), ds.clone(), true, None, &vec![], 10_000) { Ok(t) => t, Err(e) => panic!("{}", bad(e)) };
         let t1 = std::time::Instant::now();
         let next = std::sync::atomic::AtomicUsize::new(0);
         let work = || deep(|| {

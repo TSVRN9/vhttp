@@ -54,8 +54,11 @@ verus! {
 pub open spec fn tally(ch: Ch, mem: Mem) -> bool { ch.ob.len() == mem.objs.len() && ch.mp.len() == mem.maps.len() }
 
 /// The two sides at a leaf are related.
-pub open spec fn tied(kn: Known, l: Lie, top: int, a: Mid) -> bool {
-    mem_rep(kn, a.mem, l, a.s) && l.heap && whole_objs(a.mem) && low(a.mem, l, top) && tally(a.ch, a.mem) && state_ok(a.s)
+pub open spec fn tied(kn: Known, l: Lie, top: int, a: Mid) -> bool { bound(kn, l, top, a) && l.heap }
+
+/// The same, whether the allocator is set up or not.
+pub open spec fn bound(kn: Known, l: Lie, top: int, a: Mid) -> bool {
+    mem_rep(kn, a.mem, l, a.s) && whole_objs(a.mem) && low(a.mem, l, top) && tally(a.ch, a.mem) && state_ok(a.s)
 }
 
 /// What was the pointer `p` still is.

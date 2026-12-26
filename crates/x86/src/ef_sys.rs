@@ -32,6 +32,10 @@ use ctmir::sem_eff_sys as es;
 use ctmir::sem_eff_sys::SCall;
 #[cfg(verus_keep_ghost)]
 use crate::ef_stir::*;
+#[cfg(verus_keep_ghost)]
+use crate::ef_seg::later;
+#[cfg(verus_keep_ghost)]
+use crate::ef_seg::in_maps;
 use vstd::prelude::*;
 
 verus! {
@@ -516,7 +520,10 @@ pub proof fn thm_sys(kn: Known, e: ctmir::sem_eff::EEnv, mem: Mem, io: ctmir::se
     lemma_outs_left(kn, mem, l, sc.outs, ms, ns, got, ns.len());
     lemma_stays_outs(mem, l, es::write_outs(mem, sc.outs, ns, got, ns.len()), sc.outs, ns.len());
     thm_stir_outs(kn, mem, l, c, d, sc.outs, ms);
-    es::write_outs(mem, sc.outs, ns, got, ns.len())
+    let mem2 = es::write_outs(mem, sc.outs, ns, got, ns.len());
+    assert(mem2.maps == mem.maps && mem2.objs.len() == mem.objs.len()) by { reveal(reshaped); }
+    assert(later(mem.maps, mem2.maps, c.mem.dom()));
+    mem2
 }
 
 // ---- mmap ----
@@ -558,7 +565,8 @@ pub proof fn lemma_more(kn: Known, mem: Mem, l: Lie, s: MState, t: MState)
         lemma_obj_kept(kn, mem, l, mem, l, o, a, s, t);
         assert forall|i: int| 0 <= i < o.size implies !t.wr.contains(#[trigger] wrap(a + i)) by { assert(s.mem.dom().contains(wrap(a as u64 + i))); assert(!s.wr.contains(wrap(a + i))); }
     }
-    assert forall|k: int| 0 <= k < mem.maps.len() && !es::is_err((#[trigger] mem.maps[k]).1) implies mapped(t, mem.maps[k].1 as u64, es::page_up(mem.maps[k].0)) by {
+    assert forall|k: int| 0 <= k < mem.maps.len() && !es::is_err((#[trigger] mem.maps[k]).1) implies mapped(t, mem.maps[k].1 as u64, es::page_up(mem.maps[k].0)) && crate::state::writable(t, mem.maps[k].1 as u64, es::page_up(mem.maps[k].0)) by {
+        assert(crate::state::writable(s, mem.maps[k].1 as u64, es::page_up(mem.maps[k].0)));
         assert(mapped(s, mem.maps[k].1 as u64, es::page_up(mem.maps[k].0)));
         assert forall|i: int| 0 <= i < es::page_up(mem.maps[k].0) implies t.mem.dom().contains(#[trigger] wrap(mem.maps[k].1 as u64 + i)) by { assert(s.mem.dom().contains(wrap(mem.maps[k].1 as u64 + i))); }
     }
@@ -614,6 +622,12 @@ pub proof fn thm_mmap(kn: Known, e: ctmir::sem_eff::EEnv, mem: Mem, io: ctmir::s
     lemma_stays_map(mem, l, mem2, (a[1], d.gpr[0] as nat));
     lemma_with_map(kn, mem, l, c, d, a[1]);
     assert(page_up(arg(c, 1)) == es::page_up(a[1]));
+    assert(later(mem.maps, mem2.maps, c.mem.dom())) by {
+        assert forall|x: u64| #[trigger] in_maps(mem2.maps, x as int) implies in_maps(mem.maps, x as int) || !c.mem.dom().contains(x) by {
+            let k = choose|k: int| 0 <= k < mem2.maps.len() && !es::is_err((#[trigger] mem2.maps[k]).1) && mem2.maps[k].1 <= x < mem2.maps[k].1 + es::page_up(mem2.maps[k].0);
+            if k < mem.maps.len() { assert(mem2.maps[k] == mem.maps[k]); } else { assert(in_range(r, page_up(arg(c, 1)), x)); }
+        }
+    }
 }
 
 proof fn lemma_with_map(kn: Known, mem: Mem, l: Lie, c: MState, d: MState, n: nat)

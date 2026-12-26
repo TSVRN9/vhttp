@@ -155,6 +155,26 @@ pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     &&& may_has(b, u.hs@) && lv_in(b, u.hs@) && lv_has(b) && b.q.gs == u.g.gs@ && all_words(t, we)
     &&& mem_rep(b.kn, b.mem0, b.l0, b.s0) && anchored(we.kn, b.mem0, we.glob)
     &&& b.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !crate::alloc_rep::own(b.s0, b.kn.recs, x as int) && !areas(b.s0, b.kn.recs, x as int)
+    &&& !we.heap ==> cold(we, b.mem0, b.l0)
+}
+
+/// **While the allocator is not set up**: of the objects from before the run only the last, the allocator's records, is seen, and it is where the machine has them; neither they nor what was
+/// mapped are on the stack.
+#[verifier::opaque]
+pub open spec fn cold(we: We, mem: Mem, l: Lie) -> bool {
+    &&& forall|k: nat| #[trigger] seen(mem, l, k) && k < we.f ==> k + 1 == we.f
+    &&& forall|x: u64| #[trigger] in_maps(mem.maps, x as int) ==> !on_stack(we, x)
+    &&& 0 < we.f <= mem.objs.len() && ({ let o = mem.objs[we.f - 1]; o.wr && o.size == 4096 && (o.live ==> (l.at)((we.f - 1) as nat) == Some(we.kn.recs as nat)) })
+    &&& we.kn.recs + 4096 <= u64::MAX && forall|x: u64| we.kn.recs <= x < we.kn.recs + 4096 ==> !#[trigger] on_stack(we, x)
+}
+
+/// So it stays.
+pub proof fn lemma_cold(we: We, b: Bk, v: Vw)
+    requires !b.l0.heap, cold(we, b.mem0, b.l0), calm(b, v), b.since >= we.f, forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x),
+    ensures cold(we, v.mem, v.l),
+{
+    reveal(cold);
+    assert forall|x: u64| #[trigger] in_maps(v.mem.maps, x as int) implies !on_stack(we, x) by { if on_stack(we, x) { assert(b.s0.wr.contains(x)); } }
 }
 
 pub open spec fn me(f: nat, b: Bk) -> Up { Up { f, lay: b.lay, vs: b.q.vars, lo: b.low.len() } }
@@ -791,6 +811,7 @@ proof fn lemma_foot_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts:
     lemma_deep_next(t, we, f, b, v);
     assert(deep(we, b2));
     assert(loaded(we.img, b2.lay.base, b2.s0)) by { crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s); }
+    if !we.heap { assert(b.since >= we.f) by { reveal(stands); } lemma_cold(we, b, v); }
 }
 
 /// What a piece makes seen is no lower than its frame.

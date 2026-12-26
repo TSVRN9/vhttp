@@ -125,7 +125,7 @@ pub proof fn thm_did(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went,
     fr: EFr, tg: Tgt, d: Pl, r: Got)
     requires
         there(w, t, we, l, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), does(w, we, x.need, l, v_next(v, x.ps), amid(p, ch1, mem, fr), tg, d.ty, r), holds_at(t, we, w, x.c2, inv),
-        x.y.n == r.bs.len(), res_as(we, x, r), !(l is Exit),
+        x.y.n == r.bs.len(), res_as(we, x, r), !(l is Exit), l is Syscall || we.heap,
     ensures goal(w, inv, p, g),
 {
     reveal(there);
@@ -188,7 +188,7 @@ proof fn lemma_undef(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went,
 #[verifier::spinoff_prover]
 proof fn lemma_came(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went, l: Leaf, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, p: Pt, ch1: Ch, mem: Mem,
     fr: EFr, tg: Tgt, d: Pl, r: Result<Got, Uk>)
-    requires !(l is Exit), there(w, t, we, l, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), holds_at(t, we, w, x.c2, inv), came(w, we, x, l, v_next(v, x.ps), amid(p, ch1, mem, fr), tg, d, r),
+    requires l is Syscall || we.heap, !(l is Exit), there(w, t, we, l, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), holds_at(t, we, w, x.c2, inv), came(w, we, x, l, v_next(v, x.ps), amid(p, ch1, mem, fr), tg, d, r),
     ensures goal(w, inv, p, g),
 {
     match r {
@@ -345,7 +345,7 @@ pub open spec fn spill_ok(w: Side, inv: spec_fn(Pt) -> bool, g: Went) -> bool { 
 pub proof fn thm_sys(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went, nr: u64, last: usize, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, p: Pt, ch1: Ch, mem: Mem,
     fr: EFr, tg: Tgt, d: Pl)
     requires
-        there(w, t, we, Leaf::Syscall, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), holds_at(t, we, w, x.c2, inv), we.heap, env_ok(w.z.e), holds(we.img, x.c0.m.pc, sys6_code()), x.need == 0, x.k >= 16,
+        there(w, t, we, Leaf::Syscall, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), holds_at(t, we, w, x.c2, inv), env_ok(w.z.e), holds(we.img, x.c0.m.pc, sys6_code()), x.need == 0, x.k >= 16,
         sys_args(ns, fs, m, c.args@, x.k, nr, last), nr != es::nr_exit(), (sent_if(mem, nr as nat, tg.vs) || spill_ok(w, inv, g)), x.y.n == 8, x.y.cs == seq![Ck { n: 8, k: CK::Int(x.c1.m.g@[0]) }],
     ensures goal(w, inv, p, g),
 {

@@ -104,7 +104,7 @@ pub open spec fn may_stir(sp: u64, need: u64, mem: Mem, l: Lie) -> spec_fn(int) 
 #[verifier::opaque]
 pub open spec fn left(we: We, need: u64, l: Lie, p: Pt, l1: Lie, p1: Pt) -> bool {
     let (kn, m0, m1) = (we.kn, p.c.mem, p1.c.mem);
-    &&& l.heap && stirs(kn.recs, true, may_stir(p.s.gpr[4], need, m0, l), p.s, p1.s) && stays(m0, l, m1, l1) && (m1 == m0 ==> p1.s.mem == p.s.mem)
+    &&& stirs(kn.recs, l.heap, may_stir(p.s.gpr[4], need, m0, l), p.s, p1.s) && (l.heap || later(m0.maps, m1.maps, p.s.mem.dom())) && stays(m0, l, m1, l1) && (!l.heap ==> m1.objs.len() == m0.objs.len()) && (m1 == m0 ==> p1.s.mem == p.s.mem)
     &&& mem_rep(kn, m1, l1, p1.s) && whole_objs(m1) && ptrs_kept(kn, m0, l, m1, l1) && state_ok(p1.s) && sysv_ret(p.s, p1.s)
     &&& p1.c == (Cfg { mem: m1, io: p1.c.io, ..p.c }) && p1.ch.nu == p.ch.nu && p1.ch.ob.len() == m1.objs.len() && p1.ch.mp.len() == m1.maps.len()
 }
@@ -125,15 +125,15 @@ pub open spec fn fresh(b: Bk, v: Vw, p: Pt) -> bool { b.mem0 == p.c.mem && b.l0 
 
 /// Everything known.
 pub open spec fn turned(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt) -> bool {
-    at(t, we, w, c0, b, v, p) && fresh(b, v, p) && comes_back(t, c0, c1, k, need) && left(we, need, v.l, p, l1, p1) && kindly(t, we.kn, c0, c1, need, p, p1)
+    at(t, we, w, c0, b, v, p) && fresh(b, v, p) && comes_back(t, c0, c1, k, need) && left(we, need, v.l, p, l1, p1) && kindly(t, we, c0, c1, need, p, p1)
 }
 
 /// The leaf must leave what is in memory if the function is still. The cut after it may say what is in places, and that they are held, as the leaf leaves them: nothing is held on over a block given
 /// back; over an allocation what was held stays, with what is in it.
-pub open spec fn kindly(t: Tab, kn: crate::eff_abi::Known, c0: Stop, c1: Stop, need: u64, p: Pt, p1: Pt) -> bool {
-    &&& t.funs[c0.f as int].still ==> crate::ef_olds::gentle(kn, p, p1)
-    &&& t.funs[c0.f as int].keeps ==> crate::ef_olds::gains(kn, need, p, p1)
-    &&& crate::ef_olds::gentle(kn, p, p1) && !has_held(c1.cans@) || crate::ef_olds::gains(kn, need, p, p1) && backed(c1.cans@) || !has_old(c1.cans@) && !has_held(c1.cans@)
+pub open spec fn kindly(t: Tab, we: We, c0: Stop, c1: Stop, need: u64, p: Pt, p1: Pt) -> bool {
+    &&& t.funs[c0.f as int].still ==> we.heap && crate::ef_olds::gentle(we.kn, p, p1)
+    &&& t.funs[c0.f as int].keeps ==> we.heap && crate::ef_olds::gains(we.kn, need, p, p1)
+    &&& we.heap && crate::ef_olds::gentle(we.kn, p, p1) && !has_held(c1.cans@) || we.heap && crate::ef_olds::gains(we.kn, need, p, p1) && backed(c1.cans@) || !has_old(c1.cans@) && !has_held(c1.cans@)
 }
 
 /// Bytes `p..p + n` and `r..r + z` have none in common.
@@ -149,7 +149,7 @@ pub open spec fn known(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b:
     let u = t.funs[c0.f as int];
     &&& shapes(u, c0, c1, k, need) && turns(u, c0, c1, k, b.q, q_after(b.q, words(p1.s))) && footing(t, we, c0.f as nat, b) && fresh(b, v, p)
     &&& v.mem == b.mem0 && v.l == b.l0 && v.kn == b.kn && p.s.gpr[4] == b.lay.rsp - k && b.q.vars.len() == V_CUT + c0.nv && pinv(b.q, b.lay, b.s0)
-    &&& stirs(b.kn.recs, true, may_stir((b.lay.rsp - k) as u64, need, b.mem0, b.l0), b.s0, b_left(t, c0, b, v, l1, p1).s0) && stays(b.mem0, b.l0, p1.c.mem, l1) && b.l0.heap
+    &&& stirs(b.kn.recs, b.l0.heap, may_stir((b.lay.rsp - k) as u64, need, b.mem0, b.l0), b.s0, b_left(t, c0, b, v, l1, p1).s0) && stays(b.mem0, b.l0, p1.c.mem, l1) && (b.l0.heap || later(b.mem0.maps, p1.c.mem.maps, b.s0.mem.dom()))
     &&& args_in(b.lay, b.s0) && reach(b, v) && calm(b, v) && may_ok(b.q.may, b.lay, b.s0) && holes_ok(u.hs@, b.q.may, b.lay) && le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret
 }
 
@@ -197,17 +197,17 @@ proof fn lemma_known_mir(t: Tab, we: We, w: Side, c0: Stop, b: Bk, v: Vw, p: Pt)
 
 proof fn lemma_known_stir(we: We, need: u64, l: Lie, p: Pt, l1: Lie, p1: Pt, s: MState, s1: MState, kn: crate::eff_abi::Known, mem: Mem)
     requires left(we, need, l, p, l1, p1), mem_rep(kn, mem, l, s), kn == we.kn, p.s.mem == s.mem, p.s.wr == s.wr, s1.mem == p1.s.mem, s1.wr == p1.s.wr,
-    ensures stirs(kn.recs, true, may_stir(p.s.gpr[4], need, p.c.mem, l), s, s1), stays(p.c.mem, l, p1.c.mem, l1), l.heap,
+    ensures stirs(kn.recs, l.heap, may_stir(p.s.gpr[4], need, p.c.mem, l), s, s1), stays(p.c.mem, l, p1.c.mem, l1), l.heap || later(p.c.mem.maps, p1.c.mem.maps, s.mem.dom()),
 {
     reveal(left);
     let (hp, d) = (kn.recs, may_stir(p.s.gpr[4], need, p.c.mem, l));
-    assert(crate::alloc_rep::heap_ok(p1.s, hp)) by { reveal(stirs); }
-    lemma_stir_between(hp, d, s, p.s, p1.s, s1);
+    assert(l.heap ==> crate::alloc_rep::heap_ok(p1.s, hp)) by { reveal(stirs); }
+    lemma_stir_between(hp, l.heap, d, s, p.s, p1.s, s1);
 }
 
 /// The new block meets nothing held.
 proof fn lemma_set_apart(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, p1: Pt)
-    requires at(t, we, w, c0, b, v, p), fresh(b, v, p), kindly(t, we.kn, c0, c1, need, p, p1), has_held(c1.cans@), v.l.heap, shapes(t.funs[c0.f as int], c0, c1, k, need), p.s.gpr[4] == b.lay.rsp - k, footing(t, we, c0.f as nat, b),
+    requires at(t, we, w, c0, b, v, p), fresh(b, v, p), kindly(t, we, c0, c1, need, p, p1), has_held(c1.cans@), v.l.heap, shapes(t.funs[c0.f as int], c0, c1, k, need), p.s.gpr[4] == b.lay.rsp - k, footing(t, we, c0.f as nat, b),
     ensures set_apart(c0, b.q, words(p1.s)[0]),
 {
     let (r, z, n0) = (p1.s.gpr[0], p.s.gpr[7], c0.a.ns@);
@@ -260,7 +260,7 @@ proof fn lemma_known(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: 
     lemma_known_at(t, we, w, c0, c1, k, need, b, v, p);
     assert(begun(t, we, c0.f as nat, b)) by { reveal(at); }
     lemma_args_begun(t, we, c0.f as nat, b);
-    assert(v.l.heap) by { reveal(left); }
+    assert(v.l.heap == we.heap) by { reveal(footing); }
     if has_held(c1.cans@) { lemma_set_apart(t, we, w, c0, c1, k, need, b, v, p, p1); }
     lemma_turns(t, c0, c1, k, need, b.q, words(p1.s));
     assert(mem_rep(b.kn, b.mem0, b.l0, b.s0) && b.kn == we.kn) by { reveal(footing); }
@@ -268,15 +268,15 @@ proof fn lemma_known(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: 
 }
 
 /// `stirs` between states with other registers.
-proof fn lemma_stir_between(hp: u64, d: spec_fn(int) -> bool, s: MState, c: MState, e: MState, g: MState)
-    requires crate::alloc_rep::heap_ok(s, hp), crate::alloc_rep::heap_ok(e, hp), stirs(hp, true, d, c, e), c.mem == s.mem, c.wr == s.wr, g.mem == e.mem, g.wr == e.wr,
-    ensures stirs(hp, true, d, s, g),
+proof fn lemma_stir_between(hp: u64, heap: bool, d: spec_fn(int) -> bool, s: MState, c: MState, e: MState, g: MState)
+    requires heap ==> crate::alloc_rep::heap_ok(s, hp), heap ==> crate::alloc_rep::heap_ok(e, hp), stirs(hp, heap, d, c, e), c.mem == s.mem, c.wr == s.wr, g.mem == e.mem, g.wr == e.wr,
+    ensures stirs(hp, heap, d, s, g),
 {
     hide(crate::alloc_rep::heap_ok);
-    lemma_stir_regs(hp, true, d, s, c);
-    lemma_stir_trans(hp, true, d, s, c, e);
-    lemma_stir_regs(hp, true, d, e, g);
-    lemma_stir_trans(hp, true, d, s, e, g);
+    lemma_stir_regs(hp, heap, d, s, c);
+    lemma_stir_trans(hp, heap, d, s, c, e);
+    lemma_stir_regs(hp, heap, d, e, g);
+    lemma_stir_trans(hp, heap, d, s, e, g);
 }
 
 // ---- the machine's memory ----
@@ -521,10 +521,11 @@ proof fn lemma_foot_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, 
         }
     }
     crate::ef_sys::lemma_more(b.kn, p1.c.mem, l1, p1.s, b1.s0);
+    if !we.heap { lemma_quiet(t, we, c0, c1, k, need, b, v, p, l1, p1); crate::ef_cut::lemma_cold(we, b, v_left(v, l1, p1)); }
     assert forall|x: u64| we.floor <= x < we.top implies #[trigger] b1.s0.wr.contains(x) && b1.s0.mem.dom().contains(x) by { reveal(stirs); assert(b.s0.wr.contains(x)); }
     assert(b1.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !crate::alloc_rep::own(b1.s0, b1.kn.recs, x as int) && !areas(b1.s0, b1.kn.recs, x as int)) by {
         reveal(stirs);
-        assert forall|x: u64| #[trigger] on_stack(we, x) implies !crate::alloc_rep::own(b1.s0, b1.kn.recs, x as int) && !areas(b1.s0, b1.kn.recs, x as int) by { assert(on_stack(we, x)); }
+        if b1.l0.heap { assert forall|x: u64| #[trigger] on_stack(we, x) implies !crate::alloc_rep::own(b1.s0, b1.kn.recs, x as int) && !areas(b1.s0, b1.kn.recs, x as int) by { assert(on_stack(we, x)); } }
     }
     lemma_may_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
     assert(b1.q.may =~= crate::ef_cut::may_next(b1, t.funs[c0.f as int].hs@, v_left(v, l1, p1)));
@@ -768,6 +769,9 @@ proof fn lemma_told_left(we: We, need: u64, l: Lie, p: Pt, l1: Lie, p1: Pt, v: V
             assert(aged(m0.objs[k], m1.objs[k], m0.log.len() == m1.log.len()));
         }
         assert forall|k: nat| k < m0.objs.len() && #[trigger] is_block(m0, l, k) && m1.objs[k as int].live implies is_block(m1, l1, k) by { assert((l1.at)(k) == (l.at)(k)); }
+        assert forall|k: nat| #[trigger] is_block(m1, l1, k) implies l1.heap by {
+            if !l1.heap { assert((l1.at)(k) == (l.at)(k)); assert((l1.block)(k) == (l.block)(k)); assert(aged(m0.objs[k as int], m1.objs[k as int], m0.log.len() == m1.log.len())); assert(is_block(m0, l, k)); }
+        }
         thm_laid(m0, l, f, all, m1, l1);
     }
 }
@@ -816,7 +820,7 @@ proof fn lemma_mir_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, nee
 
 /// What was alive before a gentle leaf has the same bytes after it.
 proof fn lemma_flows_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
-    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), crate::ef_olds::gentle(b.kn, p, p1),
+    requires we.heap, known(t, we, c0, c1, k, need, b, v, p, l1, p1), crate::ef_olds::gentle(b.kn, p, p1),
     ensures crate::ef_cans::flows(b.q, b_left(t, c0, b, v, l1, p1).q),
 {
     let b1 = b_left(t, c0, b, v, l1, p1);
@@ -841,11 +845,12 @@ proof fn lemma_flows_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64,
 
 /// What was held before an allocation is held after it, with the same bytes.
 proof fn lemma_keeps_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
-    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), crate::ef_olds::gains(b.kn, need, p, p1),
+    requires we.heap, known(t, we, c0, c1, k, need, b, v, p, l1, p1), crate::ef_olds::gains(b.kn, need, p, p1),
     ensures crate::ef_cans::keeps(b.q, b_left(t, c0, b, v, l1, p1).q),
 {
     let b1 = b_left(t, c0, b, v, l1, p1);
-    assert(l1.heap && b1.q.mem == p1.s.mem && b.q.mem == p.s.mem);
+    assert(l1.heap) by { reveal(footing); }
+    assert(b1.q.mem == p1.s.mem && b.q.mem == p.s.mem);
     assert forall|x: u64| #[trigger] b.q.lv.contains(x) && b.q.may.contains((x, false)) implies b1.q.lv.contains(x) && b1.q.mem[x] == b.q.mem[x] by {
         lemma_held_off(t, we, c0.f as nat, b, k, need, p, p1, x);
     }
@@ -863,7 +868,7 @@ proof fn lemma_no_heap(we: We, b: Bk, p: Pt, x: u64)
 
 /// What is held off the frame is held after an allocation.
 proof fn lemma_stock_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
-    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), footing(t, we, c0.f as nat, b), crate::ef_olds::gains(b.kn, need, p, p1), b.floor == we.floor,
+    requires we.heap, known(t, we, c0, c1, k, need, b, v, p, l1, p1), footing(t, we, c0.f as nat, b), crate::ef_olds::gains(b.kn, need, p, p1), b.floor == we.floor,
     ensures crate::ef_olds::stock(b, p1.s.mem),
 {
     reveal(crate::ef_olds::gains);
@@ -875,7 +880,7 @@ proof fn lemma_stock_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64,
 /// The sites of those that wait hold after the leaf.
 proof fn lemma_olds_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt, acts: Seq<Act>, stk: Seq<EFr>)
     requires
-        known(t, we, c0, c1, k, need, b, v, p, l1, p1), t.funs[c0.f as int].still ==> crate::ef_olds::gentle(we.kn, p, p1), t.funs[c0.f as int].keeps ==> crate::ef_olds::gains(b.kn, need, p, p1), footing(t, we, c0.f as nat, b),
+        known(t, we, c0, c1, k, need, b, v, p, l1, p1), t.funs[c0.f as int].still ==> we.heap && crate::ef_olds::gentle(we.kn, p, p1), t.funs[c0.f as int].keeps ==> we.heap && crate::ef_olds::gains(b.kn, need, p, p1), footing(t, we, c0.f as nat, b),
         starts(t, acts, me(c0.f as nat, b), t.funs[c0.f as int].hs@, b, stk), all_stood(t, we, acts),
     ensures olds_wait(t, acts, b.kn, l1.heap, p1.s.mem),
 {
@@ -891,7 +896,7 @@ proof fn lemma_olds_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, 
 
 /// The places of `c1` may be read.
 proof fn lemma_cans_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
-    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), crate::ef_cans::rds_ok(c0.a.ns@, b.q, c0.cans@, b.q), kindly(t, b.kn, c0, c1, need, p, p1), footing(t, we, c0.f as nat, b_left(t, c0, b, v, l1, p1)),
+    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), crate::ef_cans::rds_ok(c0.a.ns@, b.q, c0.cans@, b.q), kindly(t, we, c0, c1, need, p, p1), footing(t, we, c0.f as nat, b_left(t, c0, b, v, l1, p1)),
     ensures crate::ef_cans::rds_ok(c1.a.ns@, b_left(t, c0, b, v, l1, p1).q, c1.cans@, b_left(t, c0, b, v, l1, p1).q),
 {
     let (b1, q1, n0, n1) = (b_left(t, c0, b, v, l1, p1), q_after(b.q, words(p1.s)), c0.a.ns@, c1.a.ns@);
@@ -905,7 +910,7 @@ proof fn lemma_cans_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, 
         if let Some(o) = e.w { crate::ef_cut::lemma_plain(n1, q1, b1.q, o.t); assert(has_old(c1.cans@)); }
         if e.h > 0 { assert(has_held(c1.cans@)); }
         crate::ef_cans::lemma_rd_next(t, we, c0.f as nat, b, b1, val(n1, q1, e.t), e.n);
-        if crate::ef_olds::gains(b.kn, need, p, p1) && backed(c1.cans@) {
+        if we.heap && crate::ef_olds::gains(b.kn, need, p, p1) && backed(c1.cans@) {
             lemma_keeps_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
             crate::ef_cans::lemma_rd_kept(n0, b.q, c0.cans@[j], b.q, n1, b1.q, e, b1.q);
         } else {

@@ -194,6 +194,18 @@ proof fn lemma_quiet(w: Side, p: Pt, p1: Pt, h: How)
     assert(p1.c.io =~= p.c.io);
 }
 
+/// The same for a relation that has more pairs.
+pub proof fn lemma_goal_wide(w: Side, inv: spec_fn(Pt) -> bool, j: spec_fn(Pt) -> bool, p: Pt, g: Went)
+    requires goal(w, inv, p, g), forall|q: Pt| #[trigger] inv(q) ==> j(q),
+    ensures goal(w, j, p, g),
+{
+    reveal(goal);
+    if !has_end(w, p) {
+        let (p1, h) = choose|p1: Pt, h: How| #[trigger] comes_to(w, inv, p, g, p1, h);
+        assert(comes_to(w, j, p, g, p1, h));
+    }
+}
+
 /// **One goal after another**: `j` is where the first leads, without an exchange.
 pub proof fn lemma_then(w: Side, inv: spec_fn(Pt) -> bool, j: spec_fn(Pt) -> bool, p: Pt, g: Went)
     requires goal(w, j, p, Went { mach: true, ..g }), forall|p1: Pt| #[trigger] j(p1) ==> p1.k == p.k && goal(w, inv, p1, Went { mir: false, mach: false }),

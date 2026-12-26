@@ -30,6 +30,8 @@ use ctmir::sem_eff::{Mem, AB};
 use ctmir::sem_eff_leaf::refused;
 #[cfg(verus_keep_ghost)]
 use heap::model::*;
+#[cfg(verus_keep_ghost)]
+use crate::ef_seg::later;
 use vstd::prelude::*;
 
 verus! {
@@ -335,7 +337,7 @@ pub proof fn lemma_stays_map(mem: Mem, l: Lie, m2: Mem, x: (nat, nat))
 
 /// What a system call leaves.
 pub open spec fn stirred(kn: Known, l: Lie, mem: Mem, mem2: Mem, s: MState, g: MState) -> bool {
-    stirs(kn.recs, l.heap, writables(mem, l), s, g) && stays(mem, l, mem2, l) && (mem2 == mem ==> g.mem == s.mem)
+    stirs(kn.recs, l.heap, writables(mem, l), s, g) && stays(mem, l, mem2, l) && (mem2 == mem ==> g.mem == s.mem) && later(mem.maps, mem2.maps, s.mem.dom()) && mem2.objs.len() == mem.objs.len()
 }
 
 /// Only registers differ.

@@ -186,7 +186,7 @@ proof fn lemma_seen0(m: MirCrate, mem: Mem, recs: u64, k: nat, y: u64)
 pub open spec fn related(m: MirCrate, we: We, bt: Boot, x: Start, mem: Mem, n: nat) -> bool {
     &&& rel(we.kn, mem, lie0(m, bt.recs as nat), x.s, first(m), Seq::new(n, |j: int| first(m) + j as nat)) && twins(we.kn, mem, x.s.mem) && lone_below(mem, first(m))
     &&& mem.objs.len() == first(m) + n && mem.objs[m.allocs@.len() as int] == (Obj { addr: bt.recs as nat, size: 4096, align: 8, live: true, kind: OKind::Global, wr: true, bytes: Seq::new(4096, |_i: int| AB::By(0, None)) })
-    &&& anchored(we.kn, mem, we.glob)
+    &&& anchored(we.kn, mem, we.glob) && mem.maps.len() == 0
 }
 
 /// The start as the lemmas below take it: `w`, `we` and `v` are its.
@@ -460,6 +460,22 @@ proof fn lemma_one_locs(f: EFr)
     assert(locs_of(seq![f]) =~= f.locs);
 }
 
+/// The records alone are seen, off the stack, and nothing was mapped.
+#[verifier::spinoff_prover]
+proof fn lemma_cold0(img: Image, m: MirCrate, c: XEnv, k: KTab, bt: Boot, t: Tab, f: int, i: nat, stk: nat, x: Start, mem: Mem, n: nat)
+    requires start_ok(img, m, c, k, bt, t, f, i, stk, x, mem, n),
+    ensures cold(we0(img, m, c, k, bt, stk, x), mem, lie0(m, bt.recs as nat)),
+{
+    hide(known_ok);
+    hide(at_main);
+    hide(rel);
+    reveal(ready);
+    reveal(cold);
+    let we = we0(img, m, c, k, bt, stk, x);
+    assert(x.s.gpr[4] >= stk && x.s.gpr[4] + 8 <= u64::MAX) by { reveal(at_main); }
+    assert forall|y: u64| we.kn.recs <= y < we.kn.recs + 4096 implies !#[trigger] on_stack(we, y) by { if on_stack(we, y) { lemma_stack0(img, bt, stk, x, y); } }
+}
+
 /// **A piece may begin there**: nothing waits, and the stack is all there.
 #[verifier::spinoff_prover]
 proof fn lemma_begun0(img: Image, m: MirCrate, c: XEnv, k: KTab, bt: Boot, t: Tab, f: int, i: nat, stk: nat, x: Start, mem: Mem, n: nat, w: Side, stk0: Seq<EFr>)
@@ -482,6 +498,7 @@ proof fn lemma_begun0(img: Image, m: MirCrate, c: XEnv, k: KTab, bt: Boot, t: Ta
     assert(times(b.low, u.inst as nat) == 0);
     assert(all_words(t, we)) by { reveal(all_words); }
     assert(stands(t, we, f as nat, b.lay, b.q.vars, b.lent, b.since, 0)) by { reveal(stands); }
+    lemma_cold0(img, m, c, k, bt, t, f, i, stk, x, mem, n);
     assert(footing(t, we, f as nat, b));
     let acts = Seq::<Act>::empty();
     let z = me(f as nat, b);

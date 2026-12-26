@@ -76,6 +76,8 @@ use ctmir::sem_eff_xt::Cx as Dump;
 use crate::tv_case::{among, left};
 #[cfg(verus_keep_ghost)]
 use crate::ef_see::sees;
+#[cfg(verus_keep_ghost)]
+use crate::ef_routine_x::cold_ok;
 use vstd::prelude::*;
 
 verus! {
@@ -87,14 +89,15 @@ pub struct Lc { pub r: Rou, pub k: u64, pub c0: Stop, pub y: Back, pub to: usize
 /// `rets[k]`: the state after the return to `sites[k]`, if its callee returns; `leafs`: the calls of the runtime; `hauls`: the copies of variable length; `dies`: the entries of the panic code.
 pub struct Tb { pub funs: Vec<Fun>, pub sites: Vec<Site>, pub cuts: Vec<Stop>, pub rets: Vec<Option<Rets>>, pub leafs: Vec<Lc>, pub hauls: Vec<Hc>, pub dies: Vec<u64> }
 
-/// The program, how its places and operands are read, the image, the parts of the allocator in it, the routines of the runtime and where they are, and the table.
-pub struct Wk<'a> { pub c: Dump<'a>, pub rd: Tables, pub img: &'a Image, pub re: ReTab, pub rts: Vec<(Rou, u64)>, pub t: Tb }
+/// The program, how its places and operands are read, the image, the parts of the allocator in it, the routines of the runtime and where they are, and the table. `up`: the allocator is set
+/// up. `idle`: the place (`stop_at`) that nothing goes on from in this table, because there the run changes over to another (`ef_warm`).
+pub struct Wk<'a> { pub c: Dump<'a>, pub rd: Tables, pub img: &'a Image, pub re: ReTab, pub rts: Vec<(Rou, u64)>, pub t: Tb, pub up: bool, pub idle: Option<usize> }
 
 pub open spec fn tab(t: Tb) -> Tab { Tab { funs: t.funs@, sites: t.sites@ } }
 
-/// A run of the program on its image, and where it lies. A static file is loaded at 0. The allocator is set up.
+/// A run of the program on its image, and where it lies. A static file is loaded at 0.
 pub open spec fn run_of(z: Wk, w: Side, we: We) -> bool {
-    w.m == *z.c.m && z.rd.sees(z.c, w) && one_run(we, w) && we.img == *z.img && we.base == 0 && ample(we) && env_ok_of(w) && we.heap && we.kn.recs == wrap(we.base + z.re.recs)
+    w.m == *z.c.m && z.rd.sees(z.c, w) && one_run(we, w) && we.img == *z.img && we.base == 0 && ample(we) && env_ok_of(w) && we.heap == z.up && we.kn.recs == wrap(we.base + z.re.recs)
 }
 
 pub open spec fn env_ok_of(w: Side) -> bool { crate::step::env_ok(w.z.e) }
@@ -455,7 +458,7 @@ pub proof fn thm_led_ret(z: Wk, f: nat, a0: Arena, a1: Arena, a2: Arena, f0: Seq
 /// What the checks of the table show of a call of the runtime.
 pub open spec fn lc_ok(z: Wk, l: Lc) -> bool {
     &&& stop_ok(z.t, l.c0) && stop_ok(z.t, l.y.c1) && l.y.c1.f == l.c0.f && pl_in(l.y.c1.a.ns@, l.y.d1) && l.to < z.t.cuts@.len()
-    &&& row(*z.img, z.re, l.r, l.c0.m.pc)
+    &&& row(*z.img, z.re, l.r, l.c0.m.pc) && (z.up || cold_ok(l.r))
 }
 
 /// What is asked of a system call and of `exit` beside `ef_seg_leaf::checked`.
@@ -558,9 +561,11 @@ proof fn lemma_all_set(z: Wk, f: nat, w: Side)
     assert forall|k: int| 0 <= k < rt.len() && t.sites[k].to == f implies ({ let y = #[trigger] rt[k]; mir_puts(w, y.r.a.ns@, y.r.facts@, y.st0, t.sites[k].dest, y.rs@, y.r.st) }) by { assert(z.t.sites@[k].to == f); assert(ret_ok(z, k)); }
 }
 
-/// **The walk went from every cut and from every return.** Where the machine has returned already it stands still.
+pub open spec fn idles(z: Wk, i: int) -> bool { z.idle matches Some(k) && k == i }
+
+/// **The walk went from every cut and from every return**, the idle one apart. Where the machine has returned already it stands still.
 pub open spec fn all_led(z: Wk) -> bool {
-    forall|i: int| 0 <= i < z.t.cuts@.len() + z.t.rets@.len() ==> (#[trigger] stop_at(z.t, i) matches Some(c) ==> led_from(z, c))
+    forall|i: int| 0 <= i < z.t.cuts@.len() + z.t.rets@.len() && !idles(z, i) ==> (#[trigger] stop_at(z.t, i) matches Some(c) ==> led_from(z, c))
 }
 
 /// The walk went from `c`, over a larger arena and with the facts that the cut's places may be read.
@@ -572,13 +577,18 @@ pub open spec fn opens(z: Wk, c: Stop, a1: Arena, f1: Seq<Fact>, m1: MS) -> bool
 pub open spec fn first(pc: u64) -> Went { Went { mir: false, mach: pc == OUT } }
 
 /// Then the relation is one of the simulation: from each of its pairs the runs go on to another or end together (`ef_known::taken_up`, its first half).
-pub proof fn theorem_led(z: Wk, w: Side, we: We, p: Pt)
-    requires all_led(z), run_of(z, w, we), rel_of(z.t, we, w)(p),
-    ensures goal(w, inv_of(z.t, we, w), p, Went { mir: false, mach: false }),
+/// `inv`: the whole relation, which has this table's and one that the runs go on in from the idle place.
+pub proof fn theorem_led(z: Wk, w: Side, we: We, inv: spec_fn(Pt) -> bool, p: Pt)
+    requires
+        all_led(z), run_of(z, w, we), rel_of(z.t, we, w)(p), forall|q: Pt| #[trigger] inv_of(z.t, we, w)(q) ==> inv(q),
+        z.idle matches Some(k) ==> forall|b: Bk, v: Vw, q: Pt| #[trigger] stands_at(z.t, we, w, k as int, b, v, q) ==> goal(w, inv, q, Went { mir: false, mach: false }),
+    ensures goal(w, inv, p, Went { mir: false, mach: false }),
     decreases p.c.stk.len(),
 {
     let (i, b, v) = choose|i: int, b: Bk, v: Vw| #[trigger] stands_at(z.t, we, w, i, b, v, p);
+    if idles(z, i) { return; }
     let c = stop_at(z.t, i)->Some_0;
+    let whole = inv;
     let (h, n) = (first(c.m.pc), (b.low.len(), p.k));
     let (inv, hy, g) = (inv_at(z.t, we, w, c.m.pc, n), hy_at(z.t, we, c.f as nat, c.m.pc, n), gl(z, c.f as nat));
     assert(led_from(z, c));
@@ -600,12 +610,12 @@ pub proof fn theorem_led(z: Wk, w: Side, we: We, p: Pt)
     assert(hy(b));
     assert(goal(w, inv, p, h)) by { reveal(seg); }
     if c.m.pc == OUT {
-        assert forall|p1: Pt| #[trigger] inv(p1) implies p1.k == p.k && goal(w, inv_of(z.t, we, w), p1, Went { mir: false, mach: false }) by {
+        assert forall|p1: Pt| #[trigger] inv(p1) implies p1.k == p.k && goal(w, whole, p1, Went { mir: false, mach: false }) by {
             assert(p1.c.stk.len() < p.c.stk.len());
-            theorem_led(z, w, we, p1);
+            theorem_led(z, w, we, whole, p1);
         }
-        lemma_then(w, inv_of(z.t, we, w), inv, p, Went { mir: false, mach: false });
-    }
+        lemma_then(w, whole, inv, p, Went { mir: false, mach: false });
+    } else { crate::ef_go::lemma_goal_wide(w, inv, whole, p, h); }
 }
 
 } // verus!
