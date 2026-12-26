@@ -1,4 +1,4 @@
-//! What quic's fns ask of the allocator (row mem-turn-peak): `ask_z` bytes at most for each unit of the Budget they spend.
+//! What quic's fns ask of the allocator: `ask_z` bytes at most for each unit of the Budget they spend.
 //! `owed(b, ask_z())`, the bytes asked so far plus `ask_z` for each unit left, never rises over such a fn.
 use byteq::capvec::{CapVec, Slot};
 use vstd::prelude::*;

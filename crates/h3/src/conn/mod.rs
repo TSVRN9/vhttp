@@ -177,6 +177,19 @@ pub closed spec fn tbl_bytes() -> nat {
     }
 }
 
+pub fn x_tbl_bytes() -> (r: usize)
+    ensures
+        r == tbl_bytes(),
+{
+    let a = byteq::avl::x_node_bytes::<Box<ReqEntry>>();
+    let b = byteq::avl::x_node_bytes::<Box<UniEntry>>();
+    if a > b {
+        a
+    } else {
+        b
+    }
+}
+
 /// The tables' nodes are within `ask_z`.
 proof fn lemma_tbl_sizes()
     ensures
@@ -592,7 +605,7 @@ impl H3Conn {
 
 } // verus!
 
-// The box sizes the Budget's byte meter counts (row mem-turn-peak).
+// The box sizes the Budget's byte meter counts.
 const _: () = assert!(core::mem::size_of::<ReqEntry>() <= REQ_BOX_BYTES);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<Box<ReqEntry>>>() <= 40);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<Box<UniEntry>>>() <= 40);

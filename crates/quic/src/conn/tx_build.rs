@@ -547,10 +547,7 @@ impl Connection {
             assert(path_ok(self.paths.path(q)));
         }
         let dcid = match self.paths.dcid(q) {
-            Some(d) => {
-                proof { Budget::ask(bud, crate::ask::m_cid()); }
-                slice_to_vec(d)
-            },
+            Some(d) => byteq::room::copy_in(d, Tracked(byteq::budget::Budget::room(bud, crate::ask::m_cid()))),
             None => {
                 proof {
                     assert(false);
@@ -825,6 +822,30 @@ impl Connection {
         crate::api_spec::p6::lemma_recv_count_grew(s0.paths.path(q).amp_trace, self.paths.path(q).amp_trace);
     }
 
+    /// ... said of the datagram `d` that holds what `q` owed: its one packet is `w`.
+    #[verifier::spinoff_prover]
+    proof fn lemma_response_slack(&self, s0: Connection, q: PathId, padded: bool, now: u64, d: SpecOutDatagram, w: SpecOutPacket)
+        requires
+            s0.wf(),
+            s0.paths.has(q),
+            *self == (Connection { paths: self.paths, ..s0 }),
+            self.paths.path(q).amp_trace == s0.paths.path(q).amp_trace + crate::api_spec::path_heard::owed_evs(s0.paths.path(q), padded, now),
+            d.packets == seq![w],
+            w.frames == path_frames_of(s0.paths.path(q)),
+        ensures
+            path_frames_of(s0.paths.path(q)).len() == n_path_frames(s0.paths.path(q)),
+            has_response(d) ==> self.slack(q),
+    {
+        lemma_path_frames_of(s0.paths.path(q));
+        if has_response(d) {
+            let (i, j) = choose|i: int, j: int|
+                0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j] is PathResponse;
+            assert(d.packets[i] == w);
+            assert(j < s0.paths.path(q).responses.len());
+            self.lemma_owed_slack(s0, q, padded, now);
+        }
+    }
+
     /// `send_path_datagram`'s events on its path (`path_heard::paths_sent`), split for the rlimit.
     #[verifier::spinoff_prover]
     proof fn lemma_path_heard(&self, s0: Connection, s1: Connection, d: SpecOutDatagram, w: SpecOutPacket, padded: bool, now: u64)
@@ -1050,15 +1071,7 @@ impl Connection {
             }
         }
         proof {
-            lemma_path_frames_of(s0.paths.path(q));
-            if has_response(d@) {
-                let (i, j) = choose|i: int, j: int|
-                    0 <= i < d@.packets.len() && 0 <= j < d@.packets[i].frames.len() && #[trigger] d@.packets[i].frames[j]
-                        is PathResponse;
-                assert(d@.packets[i] == w && w.frames == path_frames_of(s0.paths.path(q)));
-                assert(j < s0.paths.path(q).responses.len());
-                s1.lemma_owed_slack(s0, q, expand, now);
-            }
+            s1.lemma_response_slack(s0, q, expand, now, d@, w);
         }
         proof {
             s0.lemma_tx_held();
@@ -1067,7 +1080,7 @@ impl Connection {
             }
         }
         proof {
-            assert(self.complete == s0.complete) by {
+            assert(self.complete == s0.complete && self.settled()) by {
                 reveal(Connection::tx_frame);
             }
         }
@@ -1086,6 +1099,11 @@ impl Connection {
             }
             self.lemma_path_sent(o, s0, s1, d@, w);
             self.lemma_path_heard(s0, s1, d@, w, expand, now);
+            // The rest of the contract, a fact at a time (7.1M in one query at the end).
+            assert(Connection::path_counted(s0, *self, d@, now));
+            assert(Connection::streams_cut(s0, *self));
+            assert(o.paths.path(q).owed ==> self.paths.path(q).challenge is Some && self.paths.path(q).challenge.unwrap().2 == (out_datagram_len(d@)
+                == 1200));
         }
         d
     }
@@ -1784,6 +1802,68 @@ impl Connection {
         }
     }
 
+    /// `lemma_added`'s part on the datagram alone (split from it: out of rlimit on one of five seeds, 1.7M on the others).
+    #[verifier::spinoff_prover]
+    proof fn lemma_added_dgram(
+        &self,
+        c: Connection,
+        d0: SpecOutDatagram,
+        v: SpecOutPacket,
+        d: SpecOutDatagram,
+        k: PacketKind,
+        left: usize,
+        room: usize,
+        can_pad: bool,
+        budget: usize,
+        pad0: bool,
+        pad1: bool,
+        eliciting: bool,
+        n: int,
+    )
+        requires
+            polled_placed(c.polled@, d0),
+            kinds_to(d0.packets, sp(k)),
+            init_first(d0.packets),
+            k is Initial ==> d0.packets.len() == 0,
+            d0.packets.len() <= 2,
+            out_datagram_sized(d0),
+            pad0 == has_eliciting_initial(d0.packets),
+            forall|n: nat| #[trigger] min_pn_len(c.sent(k).next_pn_spec(), c.sent(k).largest_acked_spec(), n)
+                ==> room + c.header_bytes_spec(k) + n + AEAD_TAG_LEN + 3 <= left,
+            left as int == budget - out_datagram_len(d0),
+            budget <= MAX_DATAGRAM,
+            Connection::packet_added(c, *self, k, room as nat, can_pad, n_elic(d0.packets), v, eliciting),
+            ({ let s = d0.packets; d.packets == s.push(v) }),
+            pad1 == (pad0 || (k is Initial && eliciting)),
+            forall|i: int, j: int|
+                0 <= i < d0.packets.len() && 0 <= j < d0.packets[i].frames.len() ==> !tx_data(#[trigger] d0.packets[i].frames[j]),
+            pad0 ==> can_pad,
+            n == n_elic(d0.packets) + if eliciting { 1int } else { 0 },
+        ensures
+            kinds_to(d.packets, sp(k) + 1),
+            n == n_elic(d.packets),
+            polled_placed(self.polled@, d),
+            out_datagram_sized(d),
+            out_datagram_len(d) <= budget,
+            pad1 == has_eliciting_initial(d.packets),
+            pad1 ==> can_pad,
+            init_first(d.packets),
+    {
+        reveal(Connection::packet_added);
+        let s = d0.packets;
+        assert(eliciting == elic(v));
+        assert(d.packets.drop_last() =~= s);
+        assert(d.packets.last() == v);
+        // `room_for`'s reservation, at the length `collect_frames` chose.
+        assert(min_pn_len(c.sent(k).next_pn_spec(), c.sent(k).largest_acked_spec(), v.pn_len as nat));
+        assert forall|m: int| 0 <= m < s.len() implies plain_frames((#[trigger] s[m]).frames) by {
+            assert(m < s.len() - 1 || m == s.len() - 1);
+        }
+        lemma_space_pushed(s, v, d, self.polled@, pad0, pad1, k, eliciting);
+        lemma_init_first_push(s, v, k, eliciting);
+        lemma_n_elic_push(s, v);
+    }
+
     /// `add_built_b`'s packet `v` of space `k` joined `d0` (split from it for the rlimit): `d` stays within `budget` and
     /// keeps what the next space needs.
     #[verifier::spinoff_prover]
@@ -1850,20 +1930,11 @@ impl Connection {
         assert(self.none_left(c, d, k, budget, can_pad, now)) by {
             reveal(Connection::none_left);
         }
+        self.lemma_added_dgram(c, d0, v, d, k, left, room, can_pad, budget, pad0, pad1, eliciting, n);
         reveal(Connection::packet_added);
         let s = d0.packets;
         assert(eliciting == elic(v));
         self.lemma_built_push(c, o, s, v);
-        assert(d.packets.drop_last() =~= s);
-        assert(d.packets.last() == v);
-        // `room_for`'s reservation, at the length `collect_frames` chose.
-        assert(min_pn_len(c.sent(k).next_pn_spec(), c.sent(k).largest_acked_spec(), v.pn_len as nat));
-        assert forall|m: int| 0 <= m < s.len() implies plain_frames((#[trigger] s[m]).frames) by {
-            assert(m < s.len() - 1 || m == s.len() - 1);
-        }
-        lemma_space_pushed(s, v, d, self.polled@, pad0, pad1, k, eliciting);
-        lemma_init_first_push(s, v, k, eliciting);
-        lemma_n_elic_push(s, v);
         self.lemma_built_unrec_push(c, s, v, k);
         reveal(Connection::space_done);
     }
@@ -2966,6 +3037,7 @@ impl Connection {
                 assert(self.polled@ =~= s0.polled@);
                 Connection::lemma_stx_cut(s0, *self);
                 self.lemma_tx_trans(s0, o, now);
+                self.lemma_tx_idle(s0, now, Some(d), path_slot(d@.path), clamped(now, s0.rs.clock()));
                 self.lemma_tx_crypto(o, now);
                 self.lemma_tx_burst(o, now);
                 if n0 < u64::MAX && o.timers_later(n0) {
@@ -3016,6 +3088,9 @@ impl Connection {
             Connection::lemma_stx_cut(s0, s1);
             Connection::lemma_stx_trans(s0, s1, *self);
             self.lemma_tx_trans(s1, o, now);
+            if r is Some || self.lc.phase_spec() is Open {
+                self.lemma_tx_idle(s1, now, r, path_slot(s0.paths.active_spec()), clamped(now, s0.rs.clock()));
+            }
             self.lemma_tx_crypto(o, now);
             self.lemma_tx_burst(o, now);
             if n0 < u64::MAX && o.timers_later(n0) {
@@ -3481,6 +3556,10 @@ impl Connection {
             r is None ==> final(self).paths_out(),
             // RFC 9000 §10.2: an owed CONNECTION_CLOSE that fits went out.
             r is None ==> final(self).close_out(),
+            r is None && old(self).phase_spec() is Closing ==> final(self).closes() == old(self).closes(),
+            r is None && !(old(self).phase_spec() is Open) ==> final(self).tx_pns_same(*old(self)),
+            r is Some ==> !(final(self).phase_spec() is Closed),
+            final(self).phase_spec() is Draining ==> old(self).phase_spec() is Draining,
             // Every datagram lowers `poll_left`.
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, final(self).now),

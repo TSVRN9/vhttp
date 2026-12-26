@@ -319,9 +319,15 @@ pub trait QuicServerApi<'a>: Sized {
 
     spec fn mem_len(&self) -> nat;
 
-    /// Whether each call keeps its cap of `mem_ask` in the bytes it asks the allocator for (mem-turn-peak). An implementation
+    /// Whether each call keeps its cap of `mem_ask` in the bytes it asks the allocator for. An implementation
     /// whose calls are proved to says `mem_ask::sized()`; `false` claims nothing.
     spec fn capped() -> bool;
+
+    /// The sizes rustc gives the types are all that the caps rest on (`mem_ask::sizes_ok` checks them before start-up).
+    proof fn lemma_capped()
+        ensures
+            crate::api_spec::mem_ask::sized() ==> Self::capped(),
+    ;
 
     /// What callers may use of `wf`.
     proof fn lemma_wf(&self)
@@ -857,6 +863,8 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         quic::api_spec::credit::credit_ok(c2),
         quic::rfc_conn::ids_logged(c2),
         quic::api_spec::conn_fed::trs_lawful(c2),
+        quic::api_spec::p9c::closes_ok(c2),
+        quic::api_spec::numbered::numbered(c),
         crate::api_spec::qs_view::tp_told(c2, t),
         // ... and what persistent congestion is judged by is what `conn_inv(c)` has (`qs_gone::lemma_timer_told`)
         c.v_phase_spec() is Open ==> quic::api::conn::conn_inv(c),
@@ -1340,6 +1348,34 @@ pub proof fn sat_qs_poll_cid_updates(c: SpecConn, c2: SpecConn, t: SpecTls, out:
     (q, sat_qs_forward(c, c2, t))
 }
 
+/// The views around `c` and around `c1`, to which a pump with nothing to say brings it (split from `sat_qs_on_reset_candidate` for the
+/// rlimit).
+#[verifier::spinoff_prover]
+proof fn sat_qs_pumped(c: SpecConn, c1: SpecConn, t: SpecTls) -> (r: (SpecQuicServer, SpecQuicServer))
+    requires
+        h3s_conn_refl(c1),
+        !h3s_can_start(c1),
+        v_crypto_held_ok(c),
+        sat_tls_ok(c, t),
+        h3s_silent(c),
+        v_crypto_held_ok(c1),
+        sat_tls_ok(c1, t),
+        h3s_silent(c1),
+    ensures
+        r.0 == qs_around(h3s_around(c), t),
+        r.1 == (SpecQuicServer { h3s: r.1.h3s, ..r.0 }),
+        r.1.h3s.conn == c1,
+        h3s_conn_only(r.0.h3s, r.1.h3s),
+        h3s_step_pump(r.1.h3s, r.1.h3s, Seq::empty(), Seq::empty()),
+        qs_inv(r.0),
+        qs_inv(r.1),
+{
+    let q = sat_qs_inv(c, t);
+    let q1 = sat_qs_inv(c1, t);
+    let m = sat_h3s_pump(c1);
+    (q, SpecQuicServer { h3s: m, ..q })
+}
+
 /// `on_reset_candidate`, wherever the connection's is and its result cannot carry h3 yet.
 #[verifier::spinoff_prover]
 pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, tail: Seq<u8>, now: u64) -> (r: (
@@ -1364,10 +1400,8 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
 {
     hide(sat_tls_ok);
     reveal(qs_left_kept);
-    let q = sat_qs_inv(c, t);
-    let q1 = sat_qs_inv(c1, t);
-    let m = sat_h3s_pump(c1);
-    let q1 = SpecQuicServer { h3s: m, ..q };
+    let (q, q1) = sat_qs_pumped(c, c1, t);
+    let m = q1.h3s;
     assert(conn_step_on_reset_candidate(q.h3s.conn, m.conn, tail, now) && h3s_conn_only(q.h3s, m) && h3s_step_pump(
         m,
         q1.h3s,
@@ -1531,6 +1565,8 @@ pub proof fn sat_QuicServerApi(
         quic::api_spec::credit::credit_ok(cp),
         quic::rfc_conn::ids_logged(cp),
         quic::api_spec::conn_fed::trs_lawful(cp),
+        quic::api_spec::p9c::closes_ok(cp),
+        quic::api_spec::numbered::numbered(c),
         crate::api_spec::qs_view::tp_told(cp, t),
         crate::api_spec::qs_view::tp_told(c, t),
         quic::rfc_conn::conn_lawful(c),

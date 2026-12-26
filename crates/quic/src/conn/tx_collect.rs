@@ -1012,10 +1012,7 @@ impl Connection {
         let (dcid, scid, spin) = match k {
             PacketKind::OneRtt => {
                 let d = match self.paths.dcid(self.paths.active()) {
-                    Some(d) => {
-                        proof { Budget::ask(bud, crate::ask::m_cid()); }
-                        slice_to_vec(d)
-                    },
+                    Some(d) => byteq::room::copy_in(d, Tracked(byteq::budget::Budget::room(bud, crate::ask::m_cid()))),
                     None => {
                         proof {
                             assert(false);
@@ -1027,8 +1024,8 @@ impl Connection {
             },
             _ => {
                 let l = self.ids.local_scid();
-                proof { Budget::ask(bud, 2 * crate::ask::m_cid()); }
-                (slice_to_vec(self.ids.client_scid()), slice_to_vec(l.as_slice()), false)
+                let dcid = byteq::room::copy_in(self.ids.client_scid(), Tracked(byteq::budget::Budget::room(bud, crate::ask::m_cid())));
+                (dcid, byteq::room::copy_in(l.as_slice(), Tracked(byteq::budget::Budget::room(bud, crate::ask::m_cid()))), false)
             },
         };
         let mut p = OutPacket {

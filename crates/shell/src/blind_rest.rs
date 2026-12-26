@@ -804,9 +804,10 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         reveal(same_lives);
     }
     assert forall|j: int| 0 <= j < ms.len() implies closes_known(h, cfg, #[trigger] ms[j]) && errors_end(h, cfg, ms[j]) && dgrams_sealed(
-        h, cfg, ms[j]) && tokens_ok(h, cfg, ms[j]) && ids_drawn_for(h, ms[j]) && goaways_ok(h, ms[j]) && acts_rested(h, ms[j]) by {
+        h, cfg, ms[j]) && tokens_ok(h, cfg, ms[j]) && ids_drawn_for(h, ms[j]) && goaways_ok(h, ms[j]) && acts_rested(h, ms[j]) && gone_known(h, cfg, ms[j]) by {
         let (l, m) = (ls[j], ms[j]);
-        assert(closes_known(h, cfg, l) && tokens_ok(h, cfg, l) && goaways_ok(h, l) && acts_rested(h, l));
+        assert(closes_known(h, cfg, l) && tokens_ok(h, cfg, l) && goaways_ok(h, l) && acts_rested(h, l) && gone_known(h, cfg, l));
+        crate::blind_gone::lemma_rest_gone(h, cfg, l, m);
         lemma_rest_closes(h, cfg, l, m);
         lemma_rest_errors(h, cfg, l, m);
         assert(dgrams_wired(h, cfg, m));

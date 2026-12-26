@@ -778,7 +778,7 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
         ) && units_frame(old, new, Some(c)) && new.hist == old.hist && new.route == old.route
             && new.slots[c].started == old.slots[c].started && new.slots[c].addrs == old.slots[c].addrs,
         Unit::Transmit { slot, now } => sent_ok(old, slot, now, new),
-        Unit::Observe { e } => observe_ok(old, e, new),
+        Unit::Observe { e } => observe_ok(old, e, new) && (e matches Ev::Clock { slept, .. } ==> crate::settled::clocked_ok(old, slept)),
         Unit::Slot { c } => slot_step(old, c, new),
         Unit::Deferred { pool } => starved(pool, old.route, None) && new == old,
         Unit::Dropped { d, from, now, pool } => d.len() <= MAX_RECV && (route_spec(old.route, d) is Existing
@@ -932,12 +932,13 @@ pub open spec fn first_view(s: SpecServer) -> bool {
 
 /// Unit `u` runs at the turn's clock (the last one read), on a part of the random pool the turn drew after it: its
 /// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`). A datagram finds every
-/// connection with its own invariants kept: what the table and the keys say of one is then true of the packets its log took.
+/// connection with its own invariants kept: what the table and the keys say of one is then true of the packets its log took. So does a
+/// timer, whose deadlines are then those of the handshake's transport parameters.
 pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
     match u {
-        Unit::Datagram { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
+        Unit::Datagram { now, .. } | Unit::Timer { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
-        Unit::Timer { now, .. } | Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
+        Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         Unit::Transmit { now, .. } => now == old.last_now && clock_read(old.hist),
         // a client is told of the stop, or its connection ended, only in a turn that began after the stop was asked for
@@ -1594,6 +1595,7 @@ pub proof fn lemma_run_observe(
     requires
         server_ok_run(h, cfg, run, units),
         observe_ok(run.last(), e, new),
+        e matches Ev::Clock { slept, .. } ==> crate::settled::clocked_ok(run.last(), slept),
     ensures
         server_ok_run(new.hist, cfg, run.push(new), units.push(Unit::Observe { e })),
 {
@@ -1717,6 +1719,7 @@ pub proof fn lemma_server_ok_boot_observe(cfg: SpecConfig, s0: SpecServer, e: Ev
         s0.cfg == cfg,
         first_view(s0),
         observe_ok(s0, e, s1),
+        e matches Ev::Clock { slept, .. } ==> crate::settled::clocked_ok(s0, slept),
     ensures
         server_ok(s1.hist, cfg),
 {
@@ -1742,6 +1745,7 @@ pub proof fn lemma_turn_satisfiable(cfg: SpecConfig, s0: SpecServer)
     let e = Ev::Clock { read: 0, now: 0, slept: None };
     let s1 = SpecServer { hist: s0.hist.push(e), last_now: 0, ..s0 };
     lemma_server_ok_boot(cfg, s0);
+    crate::settled::lemma_clocked_empty(s0, None);
     lemma_server_ok_boot_observe(cfg, s0, e, s1);
     assert(s1.hist =~= seq![Ev::Start { cfg }, e]);
     assert(s1.hist.take(1) =~= seq![Ev::Start { cfg }]);

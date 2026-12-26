@@ -484,12 +484,15 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         close_last(l),
         closes_first(h, cfg, l),
         crate::critic::first::none_piled(h, cfg, l),
+        gone_known(h, cfg, l),
+        gone_waited(h, cfg, l),
         one_clock(h),
         clocks(h).len() == 1,
         received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> at == 3,
         forall|at: int| 0 <= at < h.len() ==> !(#[trigger] h[at] is Sent),
+        woken_by(h, cfg, l),
     ensures
         accounts(h, cfg, ls),
 {
@@ -600,6 +603,8 @@ proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
     assert forall|i: int| 0 <= i < l.acts.len() implies !(#[trigger] l.acts[i] is Pto) by {
         assert(i == 0);
     }
+    crate::critic::slept::lemma_no_wait(h, cfg, l);
+    assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l));
     lemma_hello_accounts(h, cfg, l, ls);
 }
 

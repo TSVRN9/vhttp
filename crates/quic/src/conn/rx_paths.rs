@@ -476,6 +476,7 @@ impl Connection {
             },
             !a.recv(p.kind).received_pns().contains(p.pn),
             c.now == a.now,
+            c.idle == idle_after(a.idle, true, c.now),
             c.peer_tp == a.peer_tp,
             crate::api_spec::ld_frames::ld_frames(a.ld_run(), c.ld_run(), crate::api_spec::ld_frames::of_kind(p.kind, p.frames), c.now, c.peer_ack_tp_spec()),
         ensures
@@ -503,6 +504,7 @@ impl Connection {
             forall|q: PathId| #[trigger] b.paths.has(q) && b.paths.state_spec(q) is Validated ==> known_path(a.paths, q).state is Validated,
             forall|k: PacketKind| #[trigger] b.recv(k) == a.recv(k),
             b.now == a.now,
+            b.idle == a.idle,
             b.peer_tp == a.peer_tp,
             crate::api_spec::ld_frames::ld_idle(a.ld_run(), b.ld_run()),
         ensures
@@ -527,6 +529,8 @@ impl Connection {
             && ps[i].pn == ps[j].pn)
         // RFC 9002 A.7: loss recovery took their ACK frames, and no other, in order (ld_frames.rs).
         &&& crate::api_spec::ld_frames::ld_frames(o.ld_run(), self.ld_run(), crate::api_spec::ld_frames::taken_kinds(ps, took), self.now, self.peer_ack_tp_spec())
+        // RFC 9000 §10.1: the idle timer restarts if one was processed, and only then.
+        &&& self.idle == idle_after(o.idle, took.contains(true), self.now)
     }
 
     /// `dgram_took`'s step for one packet `p`: processed and recorded (`t`), or dropped.
@@ -541,6 +545,8 @@ impl Connection {
         }
         &&& t ==> !o.recv(p.kind).received_pns().contains(p.pn)
         &&& c.now == o.now && c.peer_tp == o.peer_tp
+        // RFC 9000 §10.1: a packet processed restarts the idle timer, and one dropped does not.
+        &&& c.idle == idle_after(o.idle, t, c.now)
         &&& crate::api_spec::ld_frames::ld_frames(o.ld_run(), c.ld_run(), if t { crate::api_spec::ld_frames::of_kind(p.kind, p.frames) } else { Seq::empty() }, c.now, c.peer_ack_tp_spec())
     }
 
@@ -577,6 +583,16 @@ impl Connection {
         let took2 = took.push(t);
         let p = ps[n];
         assert(took2.drop_last() =~= took);
+        assert(took2.contains(true) == (took.contains(true) || t)) by {
+            if took2.contains(true) {
+                let i = took2.index_of(true);
+                assert(i < n ==> took[i]);
+            }
+            if took.contains(true) {
+                assert(took2[took.index_of(true)]);
+            }
+            assert(took2[n] == t);
+        }
         let f2 = if t { p.frames } else { Seq::<SpecFrame>::empty() };
         assert(taken_frames(ps, took2) =~= taken_frames(ps, took) + f2);
         crate::api_spec::ld_frames::lemma_kinds_push(ps, took, t);
@@ -660,6 +676,7 @@ impl Connection {
             forall|k: PacketKind| #[trigger] b.recv(k).received_pns() == o.recv(k).received_pns(),
             b.hs_path == o.hs_path,
             b.rs == o.rs,
+            b.idle == o.idle,
             c.dgram_took(b, path, ps, took),
             c.amp_grew(b),
         ensures

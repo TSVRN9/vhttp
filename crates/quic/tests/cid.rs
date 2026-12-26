@@ -384,14 +384,17 @@ fn reset_token_used_only() {
     assert!(p.has_unused());
     assert_eq!(N(&mut p, 2, 1, &B, T(2)), Ok(()));
     assert_eq!(p.current(Tracked::assume_new()), &A);
-    // Used, but only one that a packet went to is asked for (RFC 9000 §10.3.1).
+    // RFC 9000 §10.3.1: current, but no datagram went out under it yet.
     assert!(!p.matches_reset(&T(1)));
+    assert_eq!(p.used_tokens().len(), 0);
     p.mark_sent(&A, Tracked::assume_new());
     assert!(p.matches_reset(&T(1)));
     assert!(!p.matches_reset(&T(2)));
     assert!(!p.matches_reset(&[0; 16]));
     assert_eq!(tokens(&p), vec![T(1)]);
     assert_eq!(p.use_next(Tracked::assume_new()), Some(B.to_vec()));
+    assert!(!p.matches_reset(&T(2)));
+    assert_eq!(tokens(&p), vec![T(1)]);
     p.mark_sent(&B, Tracked::assume_new());
     assert!(p.matches_reset(&T(2)));
     assert!(!p.has_unused());
@@ -406,6 +409,8 @@ fn evicted_cid_stays_retired() {
     let mut p = peer();
     assert_eq!(p.on_new_cid(1, 0, &A, T(1), 8, Tracked::assume_new()), Ok(()));
     assert_eq!(p.use_next(Tracked::assume_new()), Some(A.to_vec()));
+    p.mark_sent(&A, Tracked::assume_new());
+    assert!(p.matches_reset(&T(1)));
     // The latest CID stays: a late Retire Prior To must leave one to send with.
     assert!(!p.evict_cid(&A, Tracked::assume_new()));
     assert_eq!(p.on_new_cid(2, 0, &B, T(2), 8, Tracked::assume_new()), Ok(()));

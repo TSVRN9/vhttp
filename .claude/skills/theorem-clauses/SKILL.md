@@ -31,6 +31,15 @@ clock reads (`once::lemma_one_a_turn`). The other thing is then not there at all
 A new conjunct of `accounts_proved` also goes into `critic::get::whole::life_proved` with its lemma (both accepted histories, `critic/retried.rs` and `critic/get`, take it from there) and
 `lifted::lemma_accounts_proved`.
 
+## A clause about when (a deadline, a wait)
+- The log of what was sent has no time. The units have it: fold over them, and change no type below.
+- Which list of lives: a PTO is read off the recovery acts, which only the whole lives have (`woven::whole`), so a clause with a PTO in it goes in `recovery_proved` (its lemma in home_end.rs, and
+  `lemma_recovery_is` of critic/get/whole.rs). One without goes in `accounts_proved`, and then needs a lemma in `blind_*.rs` too, called in `blind_rest::lemma_blind_proved`.
+- A timer unit ends in the state it leaves, but its ground (`v_deadline_passed`) is of the state before it. Read it there.
+- A unit that ended the connection has no recovery acts. If a later act shows that the connection was open (`works_on`), the acts at the earlier point are settled; use that in place of "it is open".
+- Put what every lemma of the induction takes of the run into one opaque predicate (`gone_told::run_told`) and make each conclusion opaque. The lemma that joins them then has only atoms.
+- "Dropped with a ground" as a disjunction: show with a history that none of its arms is always there (`critic::gone::lemma_hasty_rejects`).
+
 ## Three ways a statement says too little
 - **None missing.** "Every entry is right" is met by leaving entries out. Say that each thing that happened has its entry, too.
   "Each packet in the list opened" (`walk_ok`) is met by an empty list: let the list be a function of the state and the datagram (`qs_drops::opened_by`), not a bound variable.
@@ -142,6 +151,17 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **Count by a measure that each packet enters once**: failed + taken + held (`worn_out::reach`).
 - **A new conjunct of `accounts_proved` or arm of `close_known` needs its lemma in `blind_rest`, `blind_early` or `blind_first` too.** A clause that reads recovery's acts (`is_acked`) does not carry over: the shorter life has no such act.
 - Before you strengthen a relation, read the arm of its spec that leaves something out (an unsealed packet, a refused one): the proof fails there first.
+## From cl-r9
+- **Look for a predicate that already travels the whole call chain** (`cids_kept`, `taken_same`, `unbroken`) and that takes the arguments you need: put the conjunct there. `refused_said` in quictls' `taken_same` cost a
+  handful of `conn_close_kept` premises; a relation of its own would have gone through every op. Before you add an invariant, grep for it in the ones there (`told_upto`).
+- **A fact that a call's steps imply needs no new ensures**: prove it after the fact from the composed step relation (quictls `resets.rs`, `worn_out.rs`).
+- **A second opaque predicate beside a per-frame one, not a conjunct in it.** A conjunct in `reasons::known_so` sent two lemmas over the cap; `first_so` with lemmas of its own cost nothing. A clause that a critic shows not to
+  follow from `life_ok` goes beside `life_ok`, too.
+- **A refusal's reason across composed steps** is said of the first state or of the datagram, never of a state between.
+- **"Nothing new came" is `<=` of the ends, not `==`.**
+- **A code that a statement asks for "after a violation" counts only what was processed.** A packet is one act, and the server stops at the frame it closes for (`frame_closed`): a clause that reads the whole packet refuses a lawful close.
+- **A clause that a proof carries exactly may be dropped by the statement only**: before a row is called hard, read what the last lemma has in hand.
+- A run induction can carry two per-datagram facts for the price of one: bundle them (`early_told`, `worn_told`).
 
 ## From cl-refusals
 - **A duty's exception names the decision, not the frame that shows it.** "We reset it", "a GOAWAY turned it away" read off the frames sent are false while the window holds the frame

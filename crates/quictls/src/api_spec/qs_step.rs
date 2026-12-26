@@ -185,6 +185,10 @@ pub open spec fn transmit_step(
     &&& quic::rfc_conn::ids_logged(new.v_conn_spec())
     // RFC 9000 §8.1: every path's history is within the anti-amplification limit.
     &&& quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
+    // RFC 9000 §12.3: each space's packets were numbered from 0 on, without a gap.
+    &&& quic::api_spec::numbered::numbered(old.v_conn_spec())
+    // RFC 9000 §10.2: an open connection has sent no close.
+    &&& quic::api_spec::p9c::closes_ok(new.v_conn_spec())
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.
@@ -484,6 +488,8 @@ pub open spec fn pump_refeed(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r
 pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer) -> bool {
     &&& conn_step_backlog_step(old.h3s.conn, v1.h3s.conn)
+    // From here the connection's clock is the turn's: what the pump closes, it closes now (RFC 9000 §10.2).
+    &&& v1.h3s.conn.now == quic::api_spec::ld_run::clamped(now, old.h3s.conn.now)
     &&& h3s_conn_only(old.h3s, v1.h3s)
     &&& v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, kp: v1.kp, sec: v1.sec, ..old })
     &&& qs_kp_glue(old, v1)
@@ -513,7 +519,7 @@ pub open spec fn pump_step(
     &&& quic::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
     // RFC 9000 §8.1: no byte is counted as received, and a path is validated only by a packet of the stash's datagram, on its path.
     &&& quic::api_spec::conn_fed::conn_fed(old.v_conn_spec(), new.v_conn_spec(), stash_path(old), 0)
-    &&& new.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_on::ran_to(old.v_conn_spec(), new.v_conn_spec(), now)
+    &&& quic::api_spec::conn_on::ran_to(old.v_conn_spec(), new.v_conn_spec(), now)
     // N6: one pump's events (`settle`).
     &&& ev.len() <= qs_ev_cap()
     // N7 (COORD-R3b): no path the connection has not received on (the stash's refeed may admit the stash's).

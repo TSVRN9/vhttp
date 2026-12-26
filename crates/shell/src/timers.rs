@@ -6,6 +6,9 @@
 //! insert would allocate a node (§6.6). The heap is exact, allocates once in `new` (boot), and `mem_len` is its
 //! three lengths, `cap * 16` bytes. A slot is `< cap <= MAX_CONNS`; `pos[s]` is its heap index, `NONE` when it has no timer.
 use byteq::budget::{tick, Budget};
+#[cfg(verus_keep_ghost)]
+use byteq::live::within;
+use byteq::live::{longs, words, Live};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -158,7 +161,7 @@ impl TimerIndex {
     }
 
     /// Reserved at boot (§6.6): O(cap) once, never again.
-    pub fn new(cap: usize) -> (r: TimerIndex)
+    pub fn new(cap: usize, Tracked(lv): Tracked<&mut Live>) -> (r: TimerIndex)
         requires
             0 < cap <= MAX_CAP,
         ensures
@@ -167,8 +170,9 @@ impl TimerIndex {
             r.count() == 0,
             r.mem_len() == cap * 16,
             forall|s: u32| !r.view().contains_key(s),
+            within(*old(lv), *final(lv), 16 * cap, 16 * cap),
     {
-        let r = TimerIndex { heap: vec![0u32; cap], pos: vec![NONE; cap], dl: vec![0u64; cap], n: 0 };
+        let r = TimerIndex { heap: words(0, cap, Tracked(lv)), pos: words(NONE, cap, Tracked(lv)), dl: longs(cap, Tracked(lv)), n: 0 };
         proof {
             assert(r.sound());
             assert(r.ordered());

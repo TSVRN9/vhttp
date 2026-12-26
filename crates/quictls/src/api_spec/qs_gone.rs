@@ -102,6 +102,8 @@ pub open spec fn timer_told(q: SpecQuicServer) -> bool {
         &&& c.v_live(PacketKind::Handshake) == !given_up(c.ld.now_state(), PacketKind::Handshake)
         &&& c.v_live(PacketKind::OneRtt) == (q.tls.hs.phase is Complete)
         &&& c.v_peer_mad_spec() == ack_tp_in(q.log).mad
+        // Its recovery is where its history brings it: the PTO is the one the acts give (RFC 9002 §6.2.1).
+        &&& c.rs == Some(c.ld.now_state().v)
     }
 }
 
@@ -122,7 +124,8 @@ pub proof fn lemma_timer_told(q: SpecQuicServer)
         lemma_unfold_v_live(c, PacketKind::Initial);
         lemma_unfold_v_live(c, PacketKind::Handshake);
         lemma_unfold_v_peer_ack_tp_spec(c);
-        assert(c.live.live_i == (c.ld.now_state().v.space_gen[0] == 0) && c.live.live_h == (c.ld.now_state().v.space_gen[1] == 0)) by {
+        assert(c.live.live_i == (c.ld.now_state().v.space_gen[0] == 0) && c.live.live_h == (c.ld.now_state().v.space_gen[1] == 0)
+            && c.rs == Some(c.ld.now_state().v)) by {
             reveal(quic::conn::conn_ld_ok);
         }
     }

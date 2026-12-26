@@ -515,6 +515,12 @@ pub trait H3ServerApi: Sized {
     /// `ConnApi::capped` of the connection inside: the caps `m_h3s_*` below hold under it.
     spec fn capped() -> bool;
 
+    /// The sizes rustc gives the types are all that the caps rest on (`mem_ask::sizes_ok` checks them before start-up).
+    proof fn lemma_capped()
+        ensures
+            crate::api_spec::mem_ask::sized() ==> Self::capped(),
+    ;
+
     /// What callers may use of `wf`: the glue's invariant, the connection's (`ConnApi::lemma_wf`'s `conn_inv`, ruling
     /// QSG-G1: the TLS glue reads it), and the memory bound.
     proof fn lemma_wf(&self)
@@ -928,7 +934,7 @@ pub trait H3ServerApi: Sized {
     ;
 
     /// One bounded step of the connection's backlog (9b2 D13).
-    fn backlog_step(&mut self, Tracked(b): Tracked<&mut Budget>)
+    fn backlog_step(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(b).n() >= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
@@ -936,6 +942,7 @@ pub trait H3ServerApi: Sized {
             sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_backlog(),
             final(self).wf(),
             conn_step_backlog_step(old(self).view().conn, final(self).view().conn),
+            final(self).view().conn.now == crate::api_spec::ld_run::clamped(now, old(self).view().conn.now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
     ;

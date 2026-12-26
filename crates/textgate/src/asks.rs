@@ -5,7 +5,8 @@
 //! It reads tokens and knows no types. It counts too much: ghost code, `#[cfg(test)]` items, a `clone` that copies, and a push on a
 //! `CapVec` (or a ghost `Seq`) whose name is also a bare `Vec`'s elsewhere in the file. It misses a push on a bare `Vec` whose
 //! declaration in the file names no `Vec` (`let mut v = c.into_vec();`) or stands in another file, a derived `Clone`, and std's
-//! constructors under another name (`use .. as`, a type alias, `Default::default()`).
+//! constructors under another name (`use .. as`, a type alias, `Default::default()`). `ctmir::asks` reads the compiled MIR and misses
+//! none of these; this rule needs no build.
 use crate::bytes::*;
 use crate::code::*;
 use crate::lex::*;
@@ -14,8 +15,8 @@ use vstd::slice::slice_subrange;
 
 verus! {
 
-/// Lower this in the commit that takes a line out. It never goes up: a new buffer is made by `byteq::room` or `CapVec::with_slots_b`.
-pub const MAX_ASKS: usize = 634;
+/// Lower this in the commit that takes a line out. It never goes up: a new buffer is made by `byteq::room` (`copy_in`, `box_in` beside `room`) or `CapVec::with_slots_b`.
+pub const MAX_ASKS: usize = 565;
 
 /// A crate whose src/ is held to the rule: every one but byteq, which has the constructors, and the checkers, which no server runs.
 pub open spec fn asking(name: Seq<u8>) -> bool {

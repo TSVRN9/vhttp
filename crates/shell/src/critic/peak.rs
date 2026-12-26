@@ -21,6 +21,29 @@ pub proof fn lemma_dear_turn_rejects(h: Seq<Ev>, asked: Seq<nat>, i: int)
     reveal(peak_ok);
 }
 
+/// The same turn, of the whole statement: no account of the connections makes up for it.
+pub proof fn lemma_dear_turn_in_master_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res, i: int)
+    requires
+        0 <= i < r.asked.len(),
+        r.asked[i] > TURN_MEM(),
+    ensures
+        !master(h, cfg, ls, r),
+{
+    if master(h, cfg, ls, r) {
+        assert(peak_ok(h, r.asked));
+        lemma_dear_at_any_size_rejects(h, r.asked, i);
+    }
+}
+
+/// A start that held more than `BOOT_MEM` at some moment: no account of the connections, and no turn, makes up for it.
+pub proof fn lemma_dear_boot_in_master_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res)
+    requires
+        r.boot > BOOT_MEM(),
+    ensures
+        !master(h, cfg, ls, r),
+{
+}
+
 /// A turn that asked for more than `TURN_MEM`, however much it took in or sent: no history excuses it.
 pub proof fn lemma_dear_at_any_size_rejects(h: Seq<Ev>, asked: Seq<nat>, i: int)
     requires

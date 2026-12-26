@@ -475,7 +475,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
 
-    pub fn backlog_step(&mut self, Tracked(b): Tracked<&mut Budget>)
+    pub fn backlog_step(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(b).n() >= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
@@ -483,6 +483,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_backlog(),
             final(self).wf(),
             conn_step_backlog_step(old(self).view().conn, final(self).view().conn),
+            final(self).view().conn.now == crate::api_spec::ld_run::clamped(now, old(self).view().conn.now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
     {
@@ -490,7 +491,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_le_glue(B_PUMP as nat, old(self).mem_len());
         }
         let ghost c0 = self.conn.view();
-        self.conn.backlog_step(Tracked(b));
+        self.conn.backlog_step(now, Tracked(b));
         proof {
             self.conn.lemma_wf();
             lemma_rx_step_of(c0, self.conn.view());

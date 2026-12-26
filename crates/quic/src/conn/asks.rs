@@ -1,4 +1,4 @@
-//! The bytes each call of `ConnApi` asks the allocator for (row mem-turn-peak), from the forms its budgeted twin states in
+//! The bytes each call of `ConnApi` asks the allocator for, from the forms its budgeted twin states in
 //! the sizes of its nodes and slots to the caps of `api_spec::mem_ask`.
 use vstd::prelude::*;
 

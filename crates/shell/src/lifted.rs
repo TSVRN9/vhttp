@@ -768,6 +768,9 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     assert forall|j: int| 0 <= j < ls.len() implies amp_kept(h, #[trigger] ls[j]) by {
         crate::attributed::lemma_lift_amp(h, cfg, run, units, ls, j);
     }
+    assert forall|j: int| 0 <= j < ls.len() implies gone_known(h, cfg, #[trigger] ls[j]) by {
+        crate::gone_told::lemma_lift_gone(h, cfg, run, units, ls, j);
+    }
     assert(resets_apart(h, cfg, ls)) by {
         assert forall|at: int, q: int, j: int, i: int| #![trigger reset_drew(h, cfg, at, q), ls[j].acts[i]]
             0 <= at < h.len() && h[at] is Sent && !sent_by_life(ls, at) && reset_drew(h, cfg, at, q) && 0 <= j < ls.len() && 0 <= i

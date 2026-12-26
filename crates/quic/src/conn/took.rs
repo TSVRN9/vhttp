@@ -432,6 +432,7 @@ impl Connection {
             c.amp_grew(b),
             b.frames_same(o),
             b.rs == o.rs,
+            b.idle == o.idle,
             b.live_i == o.live_i,
             b.live_h == o.live_h,
             b.complete == o.complete,

@@ -14,9 +14,11 @@ fn amp_budget() {
     assert!(!a.is_validated());
     a.validate();
     assert!(a.is_validated());
-    assert_eq!(a.budget(), u64::MAX - 3600);
+    // §8.1 limits a server only "prior to validating the client address": nothing sent since takes from it
+    // (docs/rca/2026-12-25-validated-path-had-a-limit.md).
+    assert_eq!(a.budget(), u64::MAX);
     a.on_sent(10_000);
-    assert_eq!(a.budget(), u64::MAX - 13_600);
+    assert_eq!(a.budget(), u64::MAX);
 }
 
 #[test]
