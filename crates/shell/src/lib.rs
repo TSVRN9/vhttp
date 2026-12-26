@@ -38,6 +38,9 @@ pub mod sent_from;
 pub mod news;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod born_on;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod sent_order;
 pub mod attributed;
 pub mod backlog;

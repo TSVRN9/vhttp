@@ -204,13 +204,8 @@ pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
 /// Of the order of the acts: what is not proved.
 #[verifier::opaque]
 pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
-    // a server asked to stop begins no connection
-    &&& n == 0 ==> match l.acts[n] {
-        Act::Opened { at, .. } | Act::Refused { at, .. } => !stopped(h, at),
-        _ => true,
-    }
     // mm-rec-paths, and of a connection that does nothing more but close
-    &&& is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n)) ==> may_go_on(h, cfg, l, l.acts.take(n))
+    is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n)) ==> may_go_on(h, cfg, l, l.acts.take(n))
 }
 
 /// The acts before which all that the last packet decided is done.
@@ -276,7 +271,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& room_kept(h, l) && amp_kept(h, l)
     &&& rulings_kept(h, cfg, l) && (stays(h, l) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l)) && windows_fit(h, cfg, l)
     &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
-    &&& dgrams_news(l)
+    &&& dgrams_news(l) && crate::born_on::begun_asked(h, l)
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l)
 }
 
@@ -944,7 +939,7 @@ proof fn lemma_is_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
 proof fn lemma_join_first(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         l.acts.len() > 0,
-        order_left(h, cfg, l, 0),
+        crate::born_on::begun_asked(h, l),
         begins(h, l, l.acts[0]),
         l.acts[0] is Opened ==> may_go_on(h, cfg, l, l.acts.take(0)),
         l.acts[0] is Refused ==> refused_left(h, cfg, l, l.acts.take(0)),
@@ -956,7 +951,7 @@ proof fn lemma_join_first(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     reveal(may_go_on);
     reveal(taken_fine);
     reveal(refused_left);
-    reveal(order_left);
+    reveal(crate::born_on::begun_asked);
 }
 
 /// Before anything was sent nothing waits for a verdict.
@@ -1449,7 +1444,7 @@ pub proof fn lemma_act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     if n > 0 {
         lemma_later_ok(h, cfg, l, n);
     } else {
-        assert(all_came(h, cfg, l) && taken_fine(h, cfg, l, l.acts.take(0), l.acts[0])) by {
+        assert(all_came(h, cfg, l) && crate::born_on::begun_asked(h, l) && taken_fine(h, cfg, l, l.acts.take(0), l.acts[0])) by {
             reveal(life_had);
             lemma_taken_arm(h, cfg, l, 0);
         }
@@ -1522,6 +1517,26 @@ proof fn lemma_story_first(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
 }
 
 #[verifier::spinoff_prover]
+proof fn lemma_story_begun(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
+    requires
+        accounted_by(h, cfg, y),
+        0 <= j < y.whole().len(),
+    ensures
+        crate::born_on::begun_asked(h, y.whole()[j]),
+{
+    lemma_story_first(h, cfg, y, j);
+    let (l, m) = (y.ls[j], y.whole()[j]);
+    assert(ticks_ok(h, l) && server_ok_run(h, cfg, y.run, y.units) && crate::exact::lives_are(y.run, y.units, y.ls) && same_lives(y.ls, y.whole())) by {
+        reveal(accounted_by);
+    }
+    assert(same_life(l, m)) by {
+        reveal(same_lives);
+    }
+    crate::born_on::lemma_begun_asked(h, cfg, y.run, y.units, y.ls, j);
+    crate::born_on::lemma_asked_whole(h, l, m);
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_story_windows(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     requires
         accounted_by(h, cfg, y),
@@ -1548,6 +1563,7 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
 {
     lemma_story_windows(h, cfg, y, j);
     lemma_story_first(h, cfg, y, j);
+    lemma_story_begun(h, cfg, y, j);
     reveal(accounted_by);
     let (l, m) = (y.ls[j], y.whole()[j]);
     assert(same_life(l, m)) by {

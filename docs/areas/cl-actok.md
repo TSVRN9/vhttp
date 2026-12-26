@@ -8,6 +8,7 @@
 | sent_known.rs, sent_from.rs, sent_ids.rs, sent_order.rs | of each frame sent: known to the lives, from which call, which connection IDs, in which order |
 | sent_shut.rs | nothing goes after the client's reset, and only closes after its close |
 | news.rs | a datagram elicits an ACK, only closes, or acknowledges an ack-eliciting packet that came since the last ACK of its space (RFC 9000 §13.2.1) |
+| born_on.rs | no connection begins once the server was asked to stop |
 | placed.rs, stand.rs, when_came.rs | where a datagram's acts stand in the life, and the time of the clock before them |
 | probe_owed.rs, probe_at.rs | a packet given up made room for a probe still owed: over one unit, and at every view |
 | home_lasting.rs | persistent congestion is counted once for two packets, from quic's `ld_anew::theorem_batch_unbroken` |
