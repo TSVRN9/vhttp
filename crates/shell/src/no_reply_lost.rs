@@ -80,6 +80,30 @@ proof fn lemma_asks_none(cfg: SpecConfig, hd: Seq<u8>)
     }
 }
 
+/// Request `id` of an open connection with no output waiting: what is owed there is written, or the stream is cut off, or the application has
+/// the request still to answer.
+#[verifier::spinoff_prover]
+pub proof fn lemma_reply_or_ask(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
+    requires
+        known(h, cfg, l, q),
+        q.h3s.pending.len() == 0,
+        q.h3s.conn.v_phase_spec() is Open,
+        owed_reply(h, cfg, l.acts, id) is Some,
+    ensures
+        answered(h, cfg, l, l.acts, id) || cut_off(q, id) || q.h3s.h3.v_req_answerable(id),
+{
+    reveal(known);
+    lemma_open_heard(h, cfg, l, q, id);
+    lemma_asks_none(cfg, q.h3s.v_heard(id));
+    lemma_out_of(q);
+    if out_of(q).contains_key(id) {
+        lemma_open_owed(h, cfg, l, q, id);
+    } else if !q.h3s.h3.v_req_answerable(id) {
+        assert(q.h3s.v_emitted(id).len() == 0);
+        lemma_cut_off(q, id);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_reply_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
     requires
@@ -90,25 +114,20 @@ proof fn lemma_reply_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
         reply_kept(h, cfg, l, q, id),
 {
     if owed_reply(h, cfg, l.acts, id) is Some && q.h3s.pending.len() == 0 {
-        reveal(known);
-        lemma_open_heard(h, cfg, l, q, id);
-        lemma_asks_none(cfg, q.h3s.v_heard(id));
-        lemma_out_of(q);
-        if out_of(q).contains_key(id) {
-            lemma_open_owed(h, cfg, l, q, id);
-        } else {
-            assert(q.h3s.v_emitted(id).len() == 0);
-            lemma_cut_off(q, id);
+        lemma_reply_or_ask(h, cfg, l, q, id);
+        assert(!q.h3s.h3.v_closed()) by {
+            reveal(known);
+            reveal(held);
         }
     }
 }
 
-/// HTTP/3 heard a request (or what it answers itself) on stream `id` and wrote nothing there, with no request left to answer.
+/// HTTP/3 heard a request (or what it answers itself) on stream `id` and wrote nothing there, and has no request there to answer.
 #[verifier::spinoff_prover]
 proof fn lemma_cut_off(q: SpecQuicServer, id: u64)
     requires
         held(q),
-        none_owed(q),
+        !q.h3s.h3.v_req_answerable(id),
         q.h3s.pending.len() == 0,
         q.h3s.conn.v_phase_spec() is Open,
         id % 4 == 0,
@@ -124,7 +143,6 @@ proof fn lemma_cut_off(q: SpecQuicServer, id: u64)
     let s = v.conn.streams.streams->0;
     assert(not_left(v, s, id)) by { reveal(h3s_quits_ok) }
     assert(why_one(s, v.h3.v_goaways(), id)) by { reveal(quic::h3s_why::h3s_why) }
-    assert(!v.h3.v_req_answerable(id));
 }
 
 proof fn lemma_none_left(s: SpecServer, c: ConnId)

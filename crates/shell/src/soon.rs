@@ -411,10 +411,7 @@ pub proof fn lemma_span_fell(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         lemma_leads_between(h, cfg, run, units, a, b - 1, b, c, j);
         assert(pumps_named(run, units, a, b - 1)) by { reveal(pumps_named) }
         lemma_span_fell(h, cfg, run, units, a, b - 1, c, j);
-        assert(units[b - 1] matches Unit::Pump { now, rnd } ==> exists|x: ConnId| #[trigger] head_pumped(run[b - 1], now, rnd, x, run[b])) by {
-            reveal(pumps_named);
-        }
-        lemma_run_fell(h, cfg, run, units, b - 1, c);
+        lemma_last_fell(h, cfg, run, units, a, b, c, j);
         lemma_fell_trans(run[a].slots[c].q, run[b - 1].slots[c].q, run[b].slots[c].q, pumps_in(run, units, a, b - 1, c), if pumps(
             run,
             units,
@@ -422,6 +419,26 @@ pub proof fn lemma_span_fell(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
             c,
         ) { 1 } else { 0 });
     }
+}
+
+/// Its last unit.
+#[verifier::spinoff_prover]
+proof fn lemma_last_fell(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        pumps_named(run, units, a, b),
+        0 <= a < b <= units.len(),
+        leads(run, units, b - 1, c, j),
+        leads(run, units, b, c, j),
+    ensures
+        fell(run[b - 1].slots[c].q, run[b].slots[c].q, if pumps(run, units, b - 1, c) { 1 } else { 0 }),
+{
+    hide(server_ok_run);
+    hide(led_of);
+    assert(units[b - 1] matches Unit::Pump { now, rnd } ==> exists|x: ConnId| #[trigger] head_pumped(run[b - 1], now, rnd, x, run[b])) by {
+        reveal(pumps_named);
+    }
+    lemma_run_fell(h, cfg, run, units, b - 1, c);
 }
 
 /// Every unit is in some step of the schedule.
@@ -628,7 +645,7 @@ pub open spec fn acts_at(t: Told, j: int, k: int) -> Seq<Act> {
 
 /// Acts that differ in loss recovery's alone read the same.
 #[verifier::spinoff_prover]
-proof fn lemma_unread_same(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
+pub proof fn lemma_unread_same(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         strip(a) == strip(b),
         starts(a) && starts(b),
@@ -644,7 +661,7 @@ proof fn lemma_unread_same(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
 
 /// The connection that owes at step `k` is open, and what is said of it then.
 #[verifier::spinoff_prover]
-proof fn lemma_view_known(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, d: Duty)
+pub proof fn lemma_view_known(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, d: Duty)
     requires
         told_ok(t, h, cfg, ls, ms),
         lives_asleep(t, h, cfg, ms),
@@ -652,7 +669,7 @@ proof fn lemma_view_known(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m
         0 <= j < ms.len(),
         leads(t.run, t.units, t.at[k], c, j),
         in_debt(h, cfg, ms[j], pos(t.r, k), d),
-        d is Read || d is Fin || d is Tls,
+        d is Read || d is Fin || d is Tls || uses(d) && owed_at(t.r, h, cfg, ms[j], d, k),
     ensures
         ({
             let (q, l, n) = (t.r.views[k].slots[c].q, led_of(t.run, t.units, t.at[k]).0.ls[j], pos(t.r, k));
@@ -747,13 +764,16 @@ proof fn lemma_owes_open(t: Told, h: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>, j:
         reads_at(t.r, k),
         leads(t.run, t.units, t.at[k], c, j),
         in_debt(h, cfg, ms[j], pos(t.r, k), d),
-        d is Read || d is Fin || d is Tls,
+        d is Read || d is Fin || d is Tls || uses(d) && owed_at(t.r, h, cfg, ms[j], d, k),
     ensures
         t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
 {
     let (v, l, n) = (t.r.views[k], ms[j], pos(t.r, k));
     lemma_debt_until(h.take(n), cfg, l, until_tick(l, n)->0, Some(ev_now(h[n])), crate::wake::timer_of(v, c), d);
-    assert(owing(h, cfg, l, n, crate::wake::timer_of(v, c), d)) by { reveal(owing) }
+    assert(owing(h, cfg, l, n, crate::wake::timer_of(v, c), d)) by {
+        reveal(owing);
+        reveal(owed_at);
+    }
     reveal(lives_asleep);
     assert(asleep_ok(h.take(n), cfg, l, until_tick(l, n)->0, crate::wake::timer_of(v, c)) ==> false) by { reveal(owing) }
 }
