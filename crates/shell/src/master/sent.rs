@@ -229,6 +229,20 @@ pub open spec fn causes_kept(h: Seq<Ev>, l: Life) -> bool {
     forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_caused(h, l.acts.take(n), ps))
 }
 
+/// Each PATH_RESPONSE of the act `x`, after `a`, answers a challenge from its address that nothing sent there before did.
+#[verifier::opaque]
+pub open spec fn echoes_ok(h: Seq<Ev>, a: Seq<Act>, x: Act) -> bool {
+    x matches Act::Sent { at, ps, .. } ==> forall|j: int, i: int|
+        0 <= j < ps.len() && 0 <= i < ps[j].frames.len() ==> ((#[trigger] ps[j].frames[i]) matches SpecFrame::PathResponse(y) ==> times_at(
+            sent_before(h, a, ev_now(h[at]), ev_peer(h[at]), ps, j, i), SpecFrame::PathResponse(y), ev_peer(h[at])) < times_at(
+            frames_in(h, a), SpecFrame::PathChallenge(y), ev_peer(h[at])))
+}
+
+/// B10 of the PATH_RESPONSE frames of a life.
+pub open spec fn echoes_kept(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> echoes_ok(h, l.acts.take(i), #[trigger] l.acts[i])
+}
+
 /// Frame `x` carries byte `o` of stream `id`, or its end, at `o`.
 pub open spec fn covers(x: Fr, id: u64, o: nat) -> bool {
     x.f matches SpecFrame::Stream { stream_id, offset, data, fin } && stream_id == id && offset <= o && (o < offset + data.len() || fin

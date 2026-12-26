@@ -20,7 +20,7 @@ verus! {
 
 /// Act `i` of `m` in `l`, and what came before it.
 #[verifier::spinoff_prover]
-proof fn lemma_same_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int) -> (n: int)
+pub proof fn lemma_same_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int) -> (n: int)
     requires
         same_life(l, m),
         0 <= i < m.acts.len(),
@@ -1252,8 +1252,9 @@ pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
         assert(room_kept(h, ls[j]));
         lemma_blind_room(h, cfg, ls[j], ms[j]);
     }
-    assert forall|j: int| 0 <= j < ms.len() implies amp_kept(h, #[trigger] ms[j]) by {
-        assert(amp_kept(h, ls[j]));
+    assert forall|j: int| 0 <= j < ms.len() implies amp_kept(h, #[trigger] ms[j]) && echoes_kept(h, ms[j]) by {
+        assert(amp_kept(h, ls[j]) && echoes_kept(h, ls[j]));
+        crate::echoes::lemma_blind_echoes(h, cfg, ls[j], ms[j]);
         assert(life_timed(h, ls[j]) && life_timed(h, ms[j]));
         lemma_blind_amp(h, cfg, ls[j], ms[j]);
     }

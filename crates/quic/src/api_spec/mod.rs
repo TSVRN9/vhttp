@@ -119,6 +119,7 @@ pub mod ld_fate;
 pub mod ld_fold;
 pub mod path_run;
 pub mod path_by;
+pub mod chals_by;
 pub mod path_heard;
 #[cfg(verus_keep_ghost)]
 pub mod ld_thm;

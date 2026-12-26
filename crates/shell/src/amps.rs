@@ -7,6 +7,8 @@
 use vstd::prelude::*;
 
 use crate::credit::*;
+#[cfg(verus_keep_ghost)]
+use crate::echoes::{chals_came, lemma_chals_came, lemma_replies_fed, lemma_replies_none, lemma_replies_sent, replies_told};
 use crate::exact::*;
 use crate::h3_told::*;
 use crate::heard::*;
@@ -252,6 +254,8 @@ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     &&& forall|k: int| 0 <= k < c.rx_log.len() ==> rx_at(h, a, #[trigger] c.rx_log[k], m)
     &&& forall|p: PathId, i: int| 0 <= i < tr(c.paths.paths, p).len() ==> ev_at(h, a, c.rx_log, p, #[trigger] tr(c.paths.paths, p)[i], m)
     &&& forall|to: Addr| addr_free(m, to) ==> #[trigger] bytes_to(h, a, to) == 0
+    // RFC 9000 §8.2.2: the responses it sent, and the challenges they are for
+    &&& replies_told(h, a, c, m)
 }
 
 /// What a step that sends nothing asks of the acts it adds.
@@ -275,9 +279,14 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
         addrs_apart(m2),
         path matches Some(p) ==> m2.contains_key(p) && recv_by(h, o, j, n, m2[p]) + len <= recv_by(h, o2, j, n2, m2[p]),
         stash_path(q2) is None || stash_path(q2) == stash_path(q) || stash_path(q2) == path,
+        path matches Some(p) ==> chals_came(h, a, a2, q.h3s.conn, q2.h3s.conn, p, m2[p]),
     ensures
         amp_told(h, o2, j, n2, a2, q2, m2),
 {
+    assert(replies_told(h, a2, q2.h3s.conn, m2)) by {
+        reveal(amp_told);
+        lemma_replies_fed(h, a, a2, q.h3s.conn, q2.h3s.conn, m, m2, path, len);
+    }
     reveal(amp_told);
     reveal(conn_fed);
     let (c, c2) = (q.h3s.conn, q2.h3s.conn);
@@ -347,10 +356,10 @@ proof fn lemma_sent_grew(t: Seq<AmpEv>, u: Seq<AmpEv>)
     }
 }
 
-/// Act `x`, after `a`, sends within RFC 9000 §8.1's limit, by what life `j` received.
+/// Act `x`, after `a`, sends within RFC 9000 §8.1's limit, by what life `j` received, and answers only challenges not answered before.
 pub open spec fn sent_lawful(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, x: Act) -> bool {
-    x matches Act::Sent { at, .. } ==> validated(h, a, ev_peer(h[at])) || bytes_to(h, a, ev_peer(h[at])) + ev_data(h[at]).len() <= 3 * recv_by(
-        h, o, j, at, ev_peer(h[at]))
+    x matches Act::Sent { at, .. } ==> echoes_ok(h, a, x) && (validated(h, a, ev_peer(h[at])) || bytes_to(h, a, ev_peer(h[at])) + ev_data(h[at]).len() <= 3 * recv_by(
+        h, o, j, at, ev_peer(h[at])))
 }
 
 /// A path that its history validated has its address validated by the acts.
@@ -464,9 +473,14 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
         ev_peer(h[at]) == m[p],
     ensures
         amp_told(h, o, j, n, a.push(Act::Sent { at, ps: dg.packets, gens }), q2, m),
+        echoes_ok(h, a, Act::Sent { at, ps: dg.packets, gens }),
 {
     let x = Act::Sent { at, ps: dg.packets, gens };
     let b = a.push(x);
+    assert(replies_told(h, b, q2.h3s.conn, m) && echoes_ok(h, a, x)) by {
+        reveal(amp_told);
+        lemma_replies_sent(h, a, q.h3s.conn, q2.h3s.conn, m, dg, at, gens);
+    }
     assert(b.drop_last() =~= a);
     let (c, c2) = (q.h3s.conn, q2.h3s.conn);
     let (y, z) = (c.paths.paths, c2.paths.paths);
@@ -740,7 +754,7 @@ pub open spec fn acts_as(w: World, v: World) -> bool {
 pub open spec fn unit_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World) -> bool {
     &&& world_ok(old, w)
     &&& unit_ok(old, u, new)
-    &&& sends_told(new, w2)
+    &&& sends_told(old, w) && sends_told(new, w2)
     &&& new.hist.is_prefix_of(h)
     &&& new.cfg == cfg
     &&& grows(w.ls, w2.ls)
@@ -854,6 +868,7 @@ pub proof fn lemma_no_poll(q: SpecQuicServer, now: u64, q2: SpecQuicServer)
         reveal(quic::api_spec::path_heard::tr_same);
         reveal(trs_lawful);
         reveal(conn_fed);
+        quic::api_spec::chals_by::lemma_chals_still(x, y);
         assert(x.rx_log.take(x.rx_log.len() as int) =~= x.rx_log);
     }
     lemma_fed_trans(q.h3s.conn, x, y, None, 0, 0);
@@ -1020,6 +1035,7 @@ proof fn lemma_heard_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
             ||| late(old.slots[c].q.tls.cfg, old.slots[c].q.tls.tp, old.slots[c].q.log, new.slots[c].q.log)
             ||| new.slots[c].q.h3s.conn.rx_log.len() == old.slots[c].q.h3s.conn.rx_log.len()
         }),
+        path matches Some(p) ==> new.slots[c].addrs[p] == ev_peer(h[at]),
         stash_path(new.slots[c].q) is None || stash_path(new.slots[c].q) == stash_path(old.slots[c].q) || stash_path(new.slots[c].q) == path,
     ensures
         amps_told(h, new, w2),
@@ -1047,6 +1063,7 @@ proof fn lemma_heard_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
     }
     lemma_heard_acts_fed(h, cfg.chains, l, l2, q, q2, q.log, m2, path, len, at, r, l.acts.len());
     if let Some(p) = path {
+        lemma_chals_came(h, l.acts, q.log, q2.log, q.h3s.conn, q2.h3s.conn, p, len, m2[p], at, r, l.acts.len());
         lemma_recv_more(h, w.owner, w2.owner, j, n, n, m2[p]);
         if len > 0 {
             assert(w2.owner.contains_key(n) && w2.owner[n] == j);
@@ -1130,6 +1147,32 @@ pub proof fn lemma_by_prefix(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Option<Seq<u8>
     assert(b.take(a.len() as int) =~= a);
 }
 
+/// The datagram a slot keeps came from the address of its path.
+#[verifier::spinoff_prover]
+proof fn lemma_stash_peer(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        unit_at(h, cfg, old, u, new, w, w2),
+        w.who.contains_key(c),
+        new.hist == old.hist,
+    ensures
+        stash_path(old.slots[c].q) matches Some(p) ==> old.slots[c].addrs[p] == ev_peer(h[stash_ix(old.hist, w.owner, w.who[c], old.slots[c])]),
+{
+    let (j, s) = (w.who[c], old.slots[c]);
+    assert(sends_told(old, w) && old.hist.is_prefix_of(h)) by {
+        reveal(unit_at);
+    }
+    assert(stash_told(old.hist, w.owner, j, s)) by {
+        reveal(heard_ok);
+        assert(w.who.contains_key(c));
+    }
+    lemma_stash_ix(old.hist, w.owner, j, s);
+    if s.q.stash is Some {
+        let at = stash_ix(old.hist, w.owner, j, s);
+        assert(kept_at(old.hist, w.owner, j, s, at));
+        assert(h[at] == old.hist[at]);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_pump_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
@@ -1175,6 +1218,9 @@ proof fn lemma_pump_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
     lemma_told_steps(q, Seq::empty(), 0, now, rnd, q2, ev, prog, arbitrary(), Seq::empty());
     lemma_pump_rx(q, now, rnd, q2, ev, prog);
     lemma_by_prefix(q.log, q2.log, quictls::api_spec::qs_heard::stashed(q), rnd.tls);
+    assert(stash_path(q) matches Some(p) ==> old.slots[c].addrs[p] == ev_peer(h[at])) by {
+        lemma_stash_peer(h, cfg, old, u, new, w, w2, c);
+    }
     lemma_heard_amp(h, cfg, old, u, new, w, w2, c, at, draw_ix(old.hist), stash_path(q), 0);
 }
 
@@ -1219,7 +1265,9 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, 
         assert forall|p: PathId| #[trigger] m.contains_key(p) implies path_counts(h, o, j, n, e, tr(c0.paths.paths, p), m[p]) by {
             assert(tr(c0.paths.paths, p).len() == 0);
         }
+        lemma_replies_none(h, c0, m);
     }
+    lemma_chals_came(h, e, born, q.log, c0, q.h3s.conn, 0, d.len(), from, n, rx, 0);
     let l0 = Life { acts: e, ..l };
     assert(l.acts =~= e + l.acts);
     lemma_heard_acts_fed(h, cfg.chains, l0, l, q0, q, born, m, Some(0), d.len(), n, rx, 0);

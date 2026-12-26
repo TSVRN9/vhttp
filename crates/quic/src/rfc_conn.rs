@@ -1056,6 +1056,8 @@ pub open spec fn conn_took_logged(old: SpecConn, new: SpecConn, path: PathId, le
     &&& crate::api_spec::path_by::paths_by(old.paths.paths, new.paths.paths, path, crate::api_spec::path_by::taken_set(ps, took))
     // RFC 9000 §9: the packets processed came on a path the connection holds.
     &&& crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, took.contains(true))
+    // RFC 9000 §8.2.2: the challenges that arrived are of them, each once.
+    &&& crate::api_spec::chals_by::chals_by(old.paths.paths, new.paths.paths, path, ps, took)
 }
 
 /// A packet is marked where one is logged, and it is logged as of now.
@@ -1197,6 +1199,7 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
         crate::api_spec::ld_from::ld_from(old.ld, new.ld, crate::api_spec::ld_from::took_set(ps, took)),
         crate::api_spec::path_by::paths_by(old.paths.paths, new.paths.paths, path, crate::api_spec::path_by::taken_set(ps, took)),
         crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, took.contains(true)),
+        crate::api_spec::chals_by::chals_by(old.paths.paths, new.paths.paths, path, ps, took),
     ensures
         conn_frames_judged(old, SpecConn { rx_log: l, ..new }, path, len, ps, err),
         conn_rx_logged(old, SpecConn { rx_log: l, ..new }, path, len, now, ps, err),
@@ -1283,6 +1286,7 @@ pub proof fn lemma_logged_none(old: SpecConn, new: SpecConn, path: PathId, len: 
     let (took, sent) = (Seq::new(ps.len(), |i: int| false), old.out_log.len());
     crate::api_spec::ld_from::lemma_from_refl(old.ld, crate::api_spec::ld_from::took_set(ps, took));
     crate::api_spec::path_by::lemma_by_cat(old.paths.paths, old.paths.paths, new.paths.paths, path, ISet::empty(), ISet::empty(), crate::api_spec::path_by::taken_set(ps, took));
+    crate::api_spec::chals_by::lemma_chals_none(old.paths.paths, new.paths.paths, path, path, ps, took);
     lemma_marked_tail(path, rx_time(old, now), sent, ps, took, 0);
     assert(old.rx_log + marked_pkts(path, rx_time(old, now), sent, ps, took.take(0)) =~= old.rx_log);
 }
@@ -1299,6 +1303,7 @@ pub proof fn lemma_logged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
         frame_runs(rxq_of(old), p.kind, p.dcid, p.frames[0], rxq_of(new)),
         crate::api_spec::path_by::paths_by(old.paths.paths, new.paths.paths, path, crate::api_spec::path_by::taken_set(seq![p], seq![true])),
         crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, true),
+        crate::api_spec::chals_by::chals_by(old.paths.paths, new.paths.paths, path, seq![p], seq![true]),
         crate::conn::gate_moves(old, path, p, new),
         crate::conn::gate_follows(old, path, p, new),
         crate::api_spec::ld_from::ld_from(old.ld, new.ld, crate::api_spec::ld_from::took_set(seq![p], seq![true])),

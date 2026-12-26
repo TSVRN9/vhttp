@@ -764,7 +764,7 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     assert forall|j: int| 0 <= j < ls.len() implies room_kept(h, #[trigger] ls[j]) by {
         lemma_lift_numbers(h, cfg, run, units, ls, j);
     }
-    assert forall|j: int| 0 <= j < ls.len() implies amp_kept(h, #[trigger] ls[j]) by {
+    assert forall|j: int| 0 <= j < ls.len() implies amp_kept(h, #[trigger] ls[j]) && echoes_kept(h, ls[j]) by {
         crate::attributed::lemma_lift_amp(h, cfg, run, units, ls, j);
     }
     assert forall|j: int| 0 <= j < ls.len() implies gone_known(h, cfg, #[trigger] ls[j]) by {

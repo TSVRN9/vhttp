@@ -44,6 +44,9 @@ pub mod born_on;
 pub mod kept_paths;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod echoes;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod sent_order;
 pub mod attributed;
 pub mod backlog;

@@ -3147,6 +3147,7 @@ proof fn lemma_sat_open_judged(w: SatOpen, p: SatOpenParts)
     assert(z.paths.paths.ids()[0] == 0u64 && zs.paths.paths.ids()[0] == 0u64);
     assert(z.paths.paths.amp_trace(0).push(AmpEv::Recv(1200)) =~= zs.paths.paths.amp_trace(0));
     crate::api_spec::path_by::lemma_by_one(z.paths.paths, zs.paths.paths, 0, AmpEv::Recv(1200), 0, crate::api_spec::path_by::taken_set(seq![k], seq![true]));
+    crate::api_spec::chals_by::lemma_chals_recv(z.paths.paths, zs.paths.paths, 0, 1200, seq![k], seq![true]);
     crate::rfc_conn::lemma_logged_one(z, zs, 0, 1200, 0, k);
     crate::rfc_conn::lemma_ends_last(z, zs, 0, 1200, 0, seq![k], None);
 }

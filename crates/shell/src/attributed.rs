@@ -425,8 +425,15 @@ proof fn lemma_kept_for(h: Seq<Ev>, o: Map<int, int>, ls: Seq<Life>, j: int)
         0 <= j < ls.len(),
     ensures
         amp_kept(h, ls[j]),
+        echoes_kept(h, ls[j]),
 {
     reveal(lives_lawful);
+    assert forall|i: int| 0 <= i < ls[j].acts.len() implies echoes_ok(h, ls[j].acts.take(i), #[trigger] ls[j].acts[i]) by {
+        assert(sent_lawful(h, o, j, ls[j].acts.take(i), ls[j].acts[i]));
+        if !(ls[j].acts[i] is Sent) {
+            reveal(echoes_ok);
+        }
+    }
     assert forall|i: int| 0 <= i < ls[j].acts.len() implies ((#[trigger] ls[j].acts[i]) matches Act::Sent { at, .. } ==> amp_ok(h, ls[j], ls[j].acts.take(i), at)) by {
         if let Act::Sent { at, .. } = ls[j].acts[i] {
             assert(sent_lawful(h, o, j, ls[j].acts.take(i), ls[j].acts[i]));
@@ -446,6 +453,7 @@ pub proof fn lemma_lift_amp(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         0 <= j < ls.len(),
     ensures
         amp_kept(h, ls[j]),
+        echoes_kept(h, ls[j]),
 {
     hide(server_ok_run);
     let n = units.len() as int;

@@ -2503,6 +2503,7 @@ impl Connection {
         Connection::lemma_in_pre(o, o, o, cx.packets[i], false);
         crate::api_spec::ld_from::lemma_from_refl(o.ld_run(), crate::api_spec::ld_from::took_if(cx.packets[i], false));
         crate::api_spec::path_by::lemma_by_self(o.paths, o.hs_path, crate::api_spec::path_by::one_if(cx.packets[i], false));
+        crate::api_spec::chals_by::lemma_chals_self(o.paths, path, seq![cx.packets[i]], seq![false]);
         Connection::lemma_one(o, o, path, len, first, cx.packets[i], false);
     }
 
@@ -2588,6 +2589,7 @@ impl Connection {
             0 <= i < cx.packets.len(),
             cx.packets[i] == p@,
             crate::api_spec::path_by::paths_by(o.paths, c.paths, o.hs_path, crate::api_spec::path_by::one_if(p@, true)),
+            crate::api_spec::chals_by::chals_by(o.paths, c.paths, path, seq![p@], seq![true]),
             Connection::admits(o, p@),
             b.frames_same(o),
             c.close_carried(r),
@@ -2685,6 +2687,7 @@ impl Connection {
             Connection::packet_judged(b, m, p@, r),
             crate::api_spec::ld_from::ld_from(o.ld_run(), c.ld_run(), crate::api_spec::ld_from::took_if(p@, true)),
             crate::api_spec::path_by::paths_by(o.paths, c.paths, o.hs_path, crate::api_spec::path_by::one_if(p@, true)),
+            crate::api_spec::chals_by::chals_by(o.paths, c.paths, path, seq![p@], seq![true]),
             c.paths.has(path),
         ensures
             c.took_one(o, path, len, first, p@),
@@ -2719,6 +2722,7 @@ impl Connection {
             Connection::packet_judged(b, m, p@, r),
             crate::api_spec::ld_from::ld_from(o.ld_run(), c.ld_run(), crate::api_spec::ld_from::took_if(p@, true)),
             crate::api_spec::path_by::paths_by(o.paths, c.paths, o.hs_path, crate::api_spec::path_by::one_if(p@, true)),
+            crate::api_spec::chals_by::chals_by(o.paths, c.paths, path, seq![p@], seq![true]),
             c.paths.has(path),
         ensures
             c.took_one(o, path, len, first, p@),

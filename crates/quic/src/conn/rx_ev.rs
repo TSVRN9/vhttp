@@ -516,6 +516,7 @@ impl Connection {
         reveal_with_fuel(crate::api_spec::path_heard::ev_chals, 2);
         assert(Seq::<Seq<u8>>::empty().push(d@) =~= seq![d@]);
         crate::api_spec::path_heard::lemma_heard_one(a.paths, b.paths, cx.path, AmpEv::Challenged(d), seq![e], a.hs_path, cx, false);
+        assert(iset![cx.packets[i]].contains(cx.packets[i]) && cx.packets[i].frames.contains(SpecFrame::PathChallenge(d@)));
         crate::api_spec::path_by::lemma_by_one(a.paths, b.paths, cx.path, AmpEv::Challenged(d), a.hs_path, iset![cx.packets[i]]);
         Connection::lemma_work_one(a, b, e, cx);
         assert(seq![e][0] == e);
@@ -1193,8 +1194,11 @@ impl Connection {
             Connection::rx_one_work(a, b, e, cx, i),
         ensures
             crate::api_spec::path_by::paths_by(a.paths, b.paths, a.hs_path, crate::api_spec::path_by::one_if(cx.packets[i], true)),
+            crate::api_spec::chals_by::chals_by(a.paths, b.paths, cx.path, seq![cx.packets[i]], seq![true]),
     {
         reveal(Connection::rx_one_work);
+        reveal(Connection::rx_work);
+        crate::api_spec::chals_by::lemma_chals_one(a.paths, b.paths, e, a.hs_path, cx, i);
         assert(crate::api_spec::path_by::one_if(cx.packets[i], true) =~= iset![cx.packets[i]]);
     }
 

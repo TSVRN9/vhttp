@@ -30,11 +30,12 @@ pub open spec fn one_if(p: SpecPlain, t: bool) -> ISet<SpecPlain> {
 }
 
 /// If event `e` of path `q` validates it, a packet of `src` did: a Handshake packet the handshake's path `hs`, or the
-/// PATH_RESPONSE that answered.
+/// PATH_RESPONSE that answered. A PATH_CHALLENGE that arrived is a frame of one.
 pub open spec fn ev_by(e: AmpEv, q: PathId, hs: PathId, src: ISet<SpecPlain>) -> bool {
     match e {
         AmpEv::Validated => q == hs && exists|p: SpecPlain| #[trigger] src.contains(p) && p.kind is Handshake,
         AmpEv::Answered(x) => exists|p: SpecPlain| #[trigger] src.contains(p) && p.frames.contains(SpecFrame::PathResponse(x@)),
+        AmpEv::Challenged(x) => exists|p: SpecPlain| #[trigger] src.contains(p) && p.frames.contains(SpecFrame::PathChallenge(x@)),
         _ => true,
     }
 }
@@ -180,6 +181,9 @@ pub proof fn lemma_by_none(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx
     assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() implies ev_by(#[trigger] tr(b, q)[n], q, path, src) by {
         let e = tr(b, q)[n];
         assert(path_ev_ok(e, q, evs, hs, cx));
+        if e is Challenged {
+            super::chals_by::lemma_chals_nil(a, b, evs, hs, cx, first, q, n);
+        }
         if let AmpEv::Answered(x) = e {
             let (i, j) = choose|i: nat, j: nat| #[trigger] rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@));
             assert(rx_frame(cx.packets, i, j) is None);

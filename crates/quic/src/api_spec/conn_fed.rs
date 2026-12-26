@@ -4,6 +4,7 @@
 //! so the layers above can say the anti-amplification limit of a run's own datagrams.
 use vstd::prelude::*;
 
+use super::chals_by::{chals_fed, lemma_chals_heard, lemma_chals_still, lemma_chals_trans};
 use super::conn_on::of_send;
 use super::conn_step::*;
 use super::conn_view::{RxPkt, SpecConn};
@@ -63,6 +64,8 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
     &&& forall|i: PathId| recv_sum(#[trigger] tr(b.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if path == Some(i) { n } else { 0 }
     &&& forall|i: PathId| #[trigger] a.paths.paths.has(i) ==> b.paths.paths.has(i)
     &&& path matches Some(p) ==> path_held(a.paths.paths, b.paths.paths, p, b.rx_log.len() > a.rx_log.len())
+    // RFC 9000 §8.2.2: the challenges that arrived are of the packets logged, each once
+    &&& chals_fed(a, b)
 }
 
 /// What backs `e` from `n` on backs it in the whole log.
@@ -121,6 +124,7 @@ pub proof fn lemma_fed_kept(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
         conn_fed(a, b, path, n),
 {
     reveal(conn_fed);
+    lemma_chals_still(a, b);
     assert(a.rx_log.take(a.rx_log.len() as int) =~= a.rx_log);
 }
 
@@ -159,6 +163,7 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
         conn_fed(a, c, path, n + m),
 {
     reveal(conn_fed);
+    lemma_chals_trans(a, b, c);
     let (p, q, r) = (a.paths.paths, b.paths.paths, c.paths.paths);
     let (la, lb, lc) = (a.rx_log, b.rx_log, c.rx_log);
     assert(lc.take(la.len() as int) =~= la) by {
@@ -228,6 +233,7 @@ pub proof fn lemma_fed_timeout(a: SpecConn, b: SpecConn, now: u64, rand: Seq<u8>
     reveal(conn_fed);
     reveal(crate::conn::conn_rec_kept);
     reveal(paths_step);
+    lemma_chals_still(a, b);
     assert(a.rx_log.take(a.rx_log.len() as int) =~= a.rx_log);
     let (p, q) = (a.paths.paths, b.paths.paths);
     assert forall|i: PathId| recv_sum(#[trigger] tr(q, i)) <= recv_sum(tr(p, i)) by {
@@ -302,6 +308,10 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
             assert(tr(q, i)[0] is Recv);
             assert(path_ev_ok(tr(q, i)[0], i, evs, hs, cx));
         }
+    }
+    assert(chals_fed(a, b)) by {
+        reveal(crate::rfc_conn::conn_took_logged);
+        lemma_chals_heard(a, b, evs, hs, cx, crate::rfc_conn::rx_time(a, now), a.out_log.len(), took);
     }
     reveal(paths_heard);
     reveal(conn_fed);
