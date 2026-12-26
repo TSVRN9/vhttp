@@ -466,6 +466,11 @@ impl ConnApi for Connection {
         Connection::peer_uni_limit(self)
     }
 
+    fn stream_was_reset(&self, id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
+        Connection::stream_was_reset_b(self, id, Tracked(b))
+    }
+
     fn path_state(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: Option<PathState>) {
         proof { lemma_bridge_has_path(); }
         Connection::path_state(self, q)

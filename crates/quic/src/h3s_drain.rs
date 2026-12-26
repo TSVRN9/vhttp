@@ -120,6 +120,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             h3_step_drain(old(self).view().h3, final(self).view().h3),
             final(self).view() == (SpecH3Server { h3: final(self).view().h3, ..old(self).view() }),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),

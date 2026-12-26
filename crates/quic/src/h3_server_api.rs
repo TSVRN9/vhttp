@@ -133,6 +133,13 @@ pub const H3S_BODY_CHUNK: u64 = 0x1_0000;
 
 /// What callers may use of `wf`: the pending queue within its capacity, in entries and in bytes.
 pub open spec fn h3s_inv(v: SpecH3Server) -> bool {
+    &&& h3s_core(v)
+    // What a call left queued waits for a reason: the client's credit, or an event not yet fed.
+    &&& crate::api_spec::h3s_view::pend_live(v.conn, v.pending)
+}
+
+/// The part of `h3s_inv` that holds inside a call too.
+pub open spec fn h3s_core(v: SpecH3Server) -> bool {
     &&& v.pending.len() <= H3S_PENDING_CAP
     &&& h3s_pending_bytes(v.pending) <= H3S_PENDING_BYTES
     &&& h3s_held_ok(v)
@@ -1271,6 +1278,7 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
     h3::api_spec::h3_refused::lemma_seen_fresh(v.h3);
     reveal(h3s_asked);
     lemma_sat_bytes(h3s_around(c));
+    crate::h3s_live::lemma_live_ctrl(c, h3s_around(c).pending);
     crate::h3s_rxall::lemma_rx_unread(h3s_around(c));
     crate::h3s_heard::lemma_heard_unread(h3s_around(c));
     crate::h3s_quits::lemma_quits_view_init(h3s_around(c));
@@ -1502,6 +1510,9 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
     assert(h3s_pending_bytes(Seq::<SpecPending>::empty()) == 0);
     lemma_sat_bytes(r);
     assert(r.pending[0].id != 3);
+    assert(crate::api_spec::h3s_view::pend_live(r.conn, r.pending)) by {
+        reveal(crate::api_spec::h3s_view::pend_live);
+    }
     crate::h3s_rxall::lemma_rx_unread(r);
     crate::h3s_heard::lemma_heard_unread(r);
     crate::h3s_quits::lemma_quits_view_init(r);
@@ -1537,6 +1548,9 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
     crate::h3s_once::lemma_once_same(r, r);
     lemma_sat_bytes(r);
     assert(r.pending[0].id != 3);
+    assert(crate::api_spec::h3s_view::pend_live(r.conn, r.pending)) by {
+        reveal(crate::api_spec::h3s_view::pend_live);
+    }
     crate::h3s_rxall::lemma_rx_unread(r);
     crate::h3s_heard::lemma_heard_unread(r);
     crate::h3s_quits::lemma_quits_view_init(r);

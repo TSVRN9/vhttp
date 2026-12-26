@@ -235,6 +235,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         // Ruling H34F5-R3: the queue's sizes.
         &&& self.goaways <= 2
         &&& h3s_qsize(self.pend.view(), self.goaways as nat)
+        // An entry with nothing left to hand over is among the first two (`crate::h3s_live`).
+        &&& crate::h3s_live::pq_lag(self.pend.view())
         // A counted GOAWAY was sent, unless h3 closed or no request ID was left.
         &&& self.goaways >= 1 ==> h3s_h3_told(self.h3.view())
         // The count covers every GOAWAY sent, so our control stream stays short.
@@ -250,11 +252,17 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.mem_len() + self.h3.mem_len() + h3s_fixed() + h3s_pending_bytes(self.pend.view()) + held_bytes(self.held)
     }
 
+    /// No request's output waits in vain between calls (`crate::h3s_live`).
+    pub open spec fn live(&self) -> bool {
+        crate::api_spec::h3s_view::pend_live(self.conn.view(), self.pend.view())
+    }
+
     pub proof fn lemma_wf(&self)
         requires
             self.wf(),
         ensures
-            h3s_inv(self.view()),
+            h3s_core(self.view()),
+            self.live() ==> h3s_inv(self.view()),
             crate::api::conn::conn_inv(self.view().conn),
             h3::api::h3_load_ok(self.view().h3),
             self.mem_len() <= mem_h3s(),
@@ -356,6 +364,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_write(data@.len() as nat),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             conn_step_crypto_write(old(self).view().conn, final(self).view().conn, level, data@),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(data@.len() as nat, old(self).mem_len()),
@@ -381,6 +390,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_params(),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             conn_step_on_peer_params(old(self).view().conn, final(self).view().conn, *tp, now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
@@ -411,6 +421,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_complete(),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             conn_step_on_handshake_complete(old(self).view().conn, final(self).view().conn, alpn@, now, rand@),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(alpn@.len() as nat, old(self).mem_len()),
@@ -435,6 +446,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             conn_step_on_tls_alert(old(self).view().conn, final(self).view().conn, alert, now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
@@ -459,6 +471,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             conn_step_on_reset_candidate(old(self).view().conn, final(self).view().conn, tail@, now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
@@ -484,6 +497,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(reason@.len() as nat),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             conn_step_close(old(self).view().conn, final(self).view().conn, code, app, reason@, now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(reason@.len() as nat, old(self).mem_len()),
@@ -508,6 +522,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_backlog(),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             conn_step_backlog_step(old(self).view().conn, final(self).view().conn),
             final(self).view().conn.now == crate::api_spec::ld_run::clamped(now, old(self).view().conn.now),
             h3s_conn_only(old(self).view(), final(self).view()),
@@ -533,6 +548,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             conn_step_discard_closed(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
@@ -565,6 +581,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             h3s_crypto_drop_ok(old(self).view().conn, final(self).view().conn),
             crate::api::conn::conn_step_crypto_drop(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
@@ -887,6 +904,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_cids(),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             r.wf(),
             conn_step_poll_cid_updates(old(self).view().conn, final(self).view().conn, Seq::empty(), r@),
             h3s_conn_only(old(self).view(), final(self).view()),
@@ -917,6 +935,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_read(v_crypto_read_len(old(self).view().conn, level, max)),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             r.wf(),
             conn_step_crypto_read(old(self).view().conn, final(self).view().conn, level, max, Seq::empty(), r@),
             h3s_conn_only(old(self).view(), final(self).view()),
@@ -1183,6 +1202,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             accept_mid(d, path, now, rand, tp, keys, c0, conn.view()),
         ensures
             s.wf(),
+            s.live(),
             s.conn == conn,
             h3s_fresh(s.view()),
     {
@@ -1204,6 +1224,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             lemma_held_empty();
             assert(s.pend.view() =~= Seq::<SpecPending>::empty());
+            crate::h3s_live::lemma_lag_short(s.pend.view());
+            crate::h3s_live::lemma_live_is(cv, s.pend.view());
             s.conn.lemma_wf();
             lemma_around_conn(d, path, now, rand, tp, keys, c0, cv);
             assert(h3s_tracks_none(s.h3.view()));
@@ -1231,7 +1253,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(b).n() >= x_h3s_accept(d@.len() as nat),
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_accept(d@.len()),
-            r matches Some((s, n)) ==> n as nat == accept_failed(d@, keys.deep_view()) && s.wf() && h3s_fresh(s.view()) && accept_datagram_step(
+            r matches Some((s, n)) ==> n as nat == accept_failed(d@, keys.deep_view()) && s.wf() && s.live() && h3s_fresh(s.view()) && accept_datagram_step(
                 d@,
                 path,
                 now,

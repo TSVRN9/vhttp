@@ -368,6 +368,7 @@ none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connec
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_release Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_reset Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_stop_sending Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_was_reset Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_write Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::teardown_pending Unsupported
 none quic::conn::api_impl::<impl quic::api::p4d::ConnKpApi for quic::conn::Connection>::largest_acked_1rtt Unsupported
@@ -380,6 +381,7 @@ none quic::conn::app::<impl quic::conn::Connection>::stream_write_b Unsupported
 none quic::conn::app::<impl quic::conn::Connection>::stream_write_core_b Unsupported
 none quic::conn::app::<impl quic::conn::Connection>::stream_write_part_b Unsupported
 none quic::conn::app::<impl quic::conn::Connection>::write_in_room_b Unsupported
+none quic::conn::getters::<impl quic::conn::Connection>::stream_was_reset_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::acked_crypto_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::acked_retire_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::after_one_rtt Unsupported
@@ -843,6 +845,7 @@ none quic::streams::recv::<impl quic::streams::Streams>::stream_frame_b Unsuppor
 none quic::streams::recv::send_ctl_b Unsupported
 none quic::streams::release::<impl quic::streams::Streams>::release_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::flush_b Unsupported
+none quic::streams::send::<impl quic::streams::Streams>::part_reset_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::reset_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::send_room_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::write_at_b Unsupported

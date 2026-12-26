@@ -2941,6 +2941,11 @@ impl Streams {
         self.resets@.contains_key(id)
     }
 
+    /// Our sending part of stream `id` has an entry and was reset (`send_reset` while the entry is there).
+    pub open spec fn part_reset(&self, id: u64) -> bool {
+        self.tx_part(id) matches Some(p) && is_reset(p.state())
+    }
+
     /// Our sending part of stream `id`, once reset: the code, and whether the application reset it (`reset`) or the peer's
     /// STOP_SENDING did (RFC 9000 §3.5). Kept after removal.
     pub closed spec fn reset_rec(&self, id: u64) -> Option<(u64, bool)> {

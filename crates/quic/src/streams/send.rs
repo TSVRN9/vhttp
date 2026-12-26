@@ -157,6 +157,31 @@ impl Streams {
         fresh_room(free)
     }
 
+    /// Our sending part of stream `id` has an entry and was reset: the lookup and one read.
+    pub fn part_reset_b(&self, id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(bud).n() >= c_find() + c_swap(),
+        ensures
+            r == self.part_reset(id),
+            old(bud).n() - final(bud).n() <= c_find() + c_swap(),
+            final(bud).asked() <= old(bud).asked(),
+    {
+        let (found, Ghost(k)) = self.find_b(id, Tracked(bud));
+        if found {
+            proof {
+                lemma_part_at(*self, k as int);
+            }
+            if let Some(p) = &self.entry_b(id, Ghost(k), Tracked(bud)).send {
+                return match p.state_exec() {
+                    SendState::ResetSent | SendState::ResetRecvd => true,
+                    _ => false,
+                };
+            }
+        }
+        false
+    }
+
     /// `write`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
     pub open spec fn write_ensures(old: Streams, new: Streams, id: u64, data: &[u8], fin: bool, r: Result<(), ()>) -> bool {
         &&& new.wf()

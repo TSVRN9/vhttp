@@ -1063,6 +1063,28 @@ pub proof fn lemma_refused_ended(s: Streams, id: u64, n: nat)
     }
 }
 
+/// A request stream whose sending part was made and not removed: it was reset exactly if its entry says so.
+pub proof fn lemma_part_reset(s: Streams, id: u64)
+    requires
+        s.wf(),
+        id % 4 == 0,
+        s.rx_spec(id).events.len() > 0,
+        !s.is_removed(id),
+    ensures
+        s.part_reset(id) == s.send_reset(id),
+{
+    reveal(wf_entries);
+    let a = s.entries@;
+    assert(s.rx_trace(id).len() > 0);
+    assert(s.rtr@.contains_key(id));
+    assert(has_id(a, id));
+    let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == id;
+    lemma_part_at(s, k);
+    assert(entry_ok(a[k], s.rx_bidi, s.rx_uni));
+    let p = a[k].send->0;
+    p.lemma_wf();
+}
+
 /// A write our own first stream refuses, the peer allowing one: the stream ended, or `n` more bytes would pass the largest
 /// stream offset.
 pub proof fn lemma_own_refused(s: Streams, n: nat)

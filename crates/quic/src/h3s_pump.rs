@@ -38,6 +38,8 @@ use crate::h3s_ans::*;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::h3s_fed::*;
 use crate::h3s_g1::*;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::h3s_live::*;
 use crate::h3s_pend::*;
 use crate::h3s_held::*;
 use crate::h3s_queue::*;
@@ -48,6 +50,8 @@ use crate::api_spec::conn_rx::*;
 #[cfg(verus_keep_ghost)]
 use crate::conn::write_of;
 use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::api_spec::h3s_view::pend_live;
 #[cfg(verus_keep_ghost)]
 use crate::conn::write_fin;
 use byteq::budget::{tick, Budget};
@@ -413,9 +417,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 final(self).conn.view(),
                 id,
             ),
+            resets_new(old(self).conn.view(), final(self).conn.view(), None),
             old(b).n() - final(b).n() <= x_rel(),
     {
         proof {
+            lemma_resets_none(self.conn.view(), self.conn.view());
             lemma_pump_kept_refl(self.conn.view());
             lemma_conn_cost_values();
             self.h3.lemma_wf();
@@ -438,7 +444,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 lemma_unfold_v_events_spec(self.conn.view());
                 lemma_unfold_v_events_spec(c1);
                 lemma_pump_kept_release(c1, self.conn.view(), id);
-            crate::h3s_resets::lemma_resets_release(c1, self.conn.view(), id);
+                crate::h3s_resets::lemma_resets_release(c1, self.conn.view(), id);
+                lemma_resets_freed(c1, self.conn.view(), id);
                 lemma_pump_kept_ensures(self.conn.view(), c1);
                 assert(!h3s_tracks(self.h3.view(), id));
                 lemma_ans_release(c1, self.conn.view(), self.h3.view(), self.es@, id);
@@ -479,7 +486,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).goaways == old(self).goaways,
             final(self).held == old(self).held,
             r.0 ==> final(self).pend.view() == old(self).pend.view().skip(1),
-            !r.0 ==> final(self).pend.view() == pq_rotated(old(self).pend.view(), r.1@),
+            !r.0 ==> final(self).pend.view() == pq_rotated(old(self).pend.view(), r.1@) && r.1@ < old(self).pend.view()[0].data.len(),
+            resets_new(old(self).conn.view(), final(self).conn.view(), None),
             old(b).n() - final(b).n() <= x_fstep() + x_conn(given as nat),
     {
         let ghost v0 = self.pend.view();
@@ -523,6 +531,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.pend.pop_front();
             proof {
                 lemma_within_skip1(v0);
+                lemma_lag_pop(v0);
                 lemma_pend_within(c1, self.h3.view(), self.es@, v0, self.pend.view(), Seq::empty());
                 lemma_qsize_within(v0, self.pend.view(), self.goaways as nat);
                 assert forall|j: int| 0 <= j < v0.skip(1).len() implies (#[trigger] v0.skip(1)[j]).id != id by {
@@ -542,6 +551,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 self.release_done(id, Tracked(b));
                 proof {
                     lemma_pump_kept_trans(self.conn.view(), c1, c0);
+                    lemma_resets_trans(c0, c1, self.conn.view());
                 }
             }
             (true, Ghost(0))
@@ -553,6 +563,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.pend.rotate(off + w);
             proof {
                 lemma_within_rotated(v0, (off + w) as nat);
+                assert(off + w < dlen);
+                lemma_lag_rotated(v0, (off + w) as nat);
                 lemma_pend_within(c1, self.h3.view(), self.es@, v0, self.pend.view(), Seq::empty());
                 lemma_qsize_within(v0, self.pend.view(), self.goaways as nat);
                 lemma_ra_rotated(c1, self.h3.view(), self.es@, v0, (off + w) as nat, Seq::empty(), None);
@@ -573,7 +585,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             old(b).n() >= x_flush(),
         ensures
-            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_flush(),
+            sized() && C::capped() ==> final(b).asked() + H3S_PENDING_CAP * m_c_small() <= old(b).asked() + m_h3s_flush(),
             final(self).wf(),
             pump_kept(final(self).conn.view(), old(self).conn.view()),
             // Ruling H34F6-R9: stream writes and releases leave the lifecycle (phase, close) alone.
@@ -583,6 +595,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).started == old(self).started,
             // Rulings H34F-R18, H34F-R19: round robin (`crate::h3s_rr`); `att` are the streams written, in order.
             pq_rr_flush(old(self).pend.view(), final(self).pend.view(), att@),
+            // What is left has bytes to hand over, on streams that were queued before (`crate::h3s_live`).
+            resets_new(old(self).conn.view(), final(self).conn.view(), None),
+            forall|i: int| 0 <= i < final(self).pend.view().len() ==> pq_some(#[trigger] final(self).pend.view()[i]) && pq_has(
+                old(self).pend.view(),
+                final(self).pend.view()[i].id,
+            ),
             final(self).emitted@ == old(self).emitted@,
             final(self).heard@ == old(self).heard@,
             final(self).goaways == old(self).goaways,
@@ -601,6 +619,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_cost_values();
             assert(x_fstep() == 0x5_0070);
             assert(v_init.skip(0) + nd =~= v_init);
+            lemma_tried_none(v_init);
+            lemma_resets_none(c_init, c_init);
         }
         while tries < F_CALLS && left > 0 && self.pend.len > 0
             invariant
@@ -608,6 +628,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 self.held == old(self).held,
                 self.wf(),
                 pump_kept(self.conn.view(), c_init),
+                resets_new(c_init, self.conn.view(), None),
+                pq_tried(v_init, self.pend.view(), tries as int),
                 self.conn.view().v_events_spec() == c_init.v_events_spec(),
                 self.conn.view().lc == c_init.lc,
                 self.h3.view() == old(self).h3.view(),
@@ -651,6 +673,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             let (done, Ghost(noff)) = self.flush_front(given, Tracked(b));
             proof {
                 lemma_pump_kept_trans(self.conn.view(), c1, c_init);
+                lemma_resets_trans(c_init, c1, self.conn.view());
+                lemma_tried_next(v_init, v0, self.pend.view(), tries as int, done, noff);
                 if done {
                     if tries < v_init.len() {
                         assert(v0.skip(1) =~= v_init.skip(tries as int + 1) + nd);
@@ -673,6 +697,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             if tries < F_CALLS {
                 assert(self.pend.view().len() == 0);
             }
+            lemma_tried_all(v_init, self.pend.view(), tries as int);
             assert forall|k: int| F_CALLS <= k < v_init.len() implies k - F_CALLS < self.pend.view().len()
                 && #[trigger] self.pend.view()[k - F_CALLS] == v_init[k] by {
                 assert(tries == F_CALLS);
@@ -680,6 +705,234 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             }
         }
         Ghost(att)
+    }
+}
+
+/// `sweep`'s cost per entry: the queue scans, the question to the transport, and a release.
+pub open spec fn x_sweep_one() -> nat {
+    F_STEP as nat + 0x4_0000 + x_rel()
+}
+
+/// `sweep`'s bound, at most `H3S_PENDING_CAP` entries.
+pub open spec fn x_sweep() -> nat {
+    H3S_PENDING_CAP as nat * x_sweep_one()
+}
+
+/// The next entry looked at (`sweep`): kept, or the last one put in its place.
+proof fn lemma_swept_next(c0: SpecConn, c1: SpecConn, p0: Seq<SpecPending>, p1: Seq<SpecPending>, i: int, dropped: bool)
+    requires
+        0 <= i < p0.len(),
+        swept_to(c0, p0, i),
+        c1 == c0 || (exists|id: u64| #[trigger] conn_step_stream_release(c0, c1, id)),
+        dropped ==> pq_swapped(p0, p1, i),
+        !dropped ==> p1 == p0 && c1 == c0 && (p0[i].id % 4 == 0 ==> (c0.streams.streams matches Some(s) ==> !s.send_reset(p0[i].id))),
+    ensures
+        swept_to(c1, p1, if dropped { i } else { i + 1 }),
+{
+    if let (Some(s0), Some(s1)) = (c0.streams.streams, c1.streams.streams) {
+        assert forall|x: u64| #[trigger] s1.send_reset(x) implies s0.send_reset(x) by {
+            if c1 != c0 {
+                let id = choose|id: u64| #[trigger] conn_step_stream_release(c0, c1, id);
+                assert(!crate::streams::stop_in(Seq::<SpecStreamEvent>::empty(), x));
+            }
+        }
+        if dropped {
+            assert forall|j: int| 0 <= j < i && j < p1.len() && (#[trigger] p1[j]).id % 4 == 0 implies !s1.send_reset(p1[j].id) by {
+                assert(p1[j] == p0[pq_src(j, i, p0.len() - 1)]);
+            }
+        }
+    }
+}
+
+impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    /// `sweep`'s look at entry `i`: dropped (the last entry takes its place) if its request stream was reset.
+    fn sweep_one(&mut self, i: usize, Tracked(b): Tracked<&mut Budget>) -> (dropped: bool)
+        requires
+            old(self).wf(),
+            i < old(self).pend.view().len(),
+            old(b).n() >= x_sweep_one(),
+        ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_small(),
+            final(self).wf(),
+            pump_kept(final(self).conn.view(), old(self).conn.view()),
+            final(self).conn.view().lc == old(self).conn.view().lc,
+            final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
+            final(self).h3.view() == old(self).h3.view(),
+            final(self).started == old(self).started,
+            final(self).emitted@ == old(self).emitted@,
+            final(self).heard@ == old(self).heard@,
+            final(self).goaways == old(self).goaways,
+            final(self).held == old(self).held,
+            dropped ==> pq_swapped(old(self).pend.view(), final(self).pend.view(), i as int),
+            !dropped ==> *final(self) == *old(self),
+            swept_to(old(self).conn.view(), old(self).pend.view(), i as int) ==> swept_to(
+                final(self).conn.view(),
+                final(self).pend.view(),
+                if dropped { i as int } else { i + 1 },
+            ),
+            old(b).n() - final(b).n() <= x_sweep_one(),
+    {
+        let ghost v0 = self.pend.view();
+        let ghost c0 = self.conn.view();
+        let id = self.pend.at(i).id;
+        tick(Tracked(b), F_STEP);
+        proof {
+            lemma_conn_cost_values();
+            lemma_pump_kept_refl(c0);
+        }
+        if id % 4 != 0 {
+            return false;
+        }
+        let gone = self.conn.stream_was_reset(id, Tracked(b));
+        proof {
+            lemma_swept_ask(c0, self.h3.view(), self.es@, v0, self.emitted@, i as int);
+        }
+        if !gone {
+            return false;
+        }
+        self.pend.remove_id(id);
+        proof {
+            let v1 = self.pend.view();
+            let (h, es) = (self.h3.view(), self.es@);
+            assert(v0[i as int].id == id);
+            assert(pq_has(v0, id));
+            let k = choose|k: int| 0 <= k < v0.len() && v0[k].id == id && pq_swapped(v0, v1, k);
+            assert(pq_same(v0, i as int, k));
+            assert(h3s_entry_ok(c0, h, es, v0[k].id, v0[k].data.len()));
+            lemma_within_swapped(v0, v1, k);
+            lemma_lag_swapped(v0, v1, k);
+            lemma_qsize_within(v0, v1, self.goaways as nat);
+            lemma_pend_within(c0, h, es, v0, v1, Seq::empty());
+            lemma_ra_ex(c0, h, es, v0, Seq::empty(), id);
+            lemma_held_ex(h, held_view(self.held), id);
+            lemma_ra_swapped(c0, h, es, v0, v1, k, Seq::empty(), Some(id));
+            lemma_tx_dropped(v0, v1, id);
+            lemma_tx_swept(c0, h, es, v0, v1, self.emitted@, Seq::empty(), Some(id), id);
+        }
+        self.release_done(id, Tracked(b));
+        proof {
+            if swept_to(c0, v0, i as int) {
+                lemma_swept_next(c0, self.conn.view(), v0, self.pend.view(), i as int, true);
+            }
+        }
+        true
+    }
+
+    /// Drops the queued output of each request stream reset already, by us or by the client's STOP_SENDING (RFC 9000
+    /// §3.5), so that `flush` spends its tries on streams that can take a write. Such an entry can be queued after the
+    /// reset: h3 answers a request it refuses though the client has stopped listening. A client could add them faster
+    /// than `F_CALLS` a pump, and every response waits behind them.
+    #[verifier::spinoff_prover]
+    pub fn sweep(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_sweep(),
+        ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + H3S_PENDING_CAP * m_c_small(),
+            final(self).wf(),
+            pump_kept(final(self).conn.view(), old(self).conn.view()),
+            final(self).conn.view().lc == old(self).conn.view().lc,
+            final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
+            final(self).h3.view() == old(self).h3.view(),
+            final(self).started == old(self).started,
+            final(self).emitted@ == old(self).emitted@,
+            final(self).heard@ == old(self).heard@,
+            final(self).goaways == old(self).goaways,
+            final(self).held == old(self).held,
+            exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
+            swept_to(final(self).conn.view(), final(self).pend.view(), final(self).pend.view().len() as int),
+            old(b).n() - final(b).n() <= x_sweep(),
+    {
+        let ghost c0 = self.conn.view();
+        let ghost v0 = self.pend.view();
+        let ghost n0 = b.n();
+        let ghost mut path = seq![v0];
+        let mut i: usize = 0;
+        let ghost mut k: nat = H3S_PENDING_CAP as nat;
+        proof {
+            lemma_pump_kept_refl(c0);
+            lemma_path_refl(v0);
+            assert(x_sweep_one() == 0x9_0070);
+        }
+        while i < self.pend.len
+            invariant
+                sized() && C::capped() ==> b.asked() + k * 0x800 <= old(b).asked() + H3S_PENDING_CAP * 0x800,
+                self.wf(),
+                i <= self.pend.view().len(),
+                self.pend.view().len() - i <= k <= H3S_PENDING_CAP,
+                b.n() >= k * 0x9_0070,
+                n0 + k * 0x9_0070 <= b.n() + H3S_PENDING_CAP * 0x9_0070,
+                x_sweep_one() == 0x9_0070,
+                pump_kept(self.conn.view(), c0),
+                self.conn.view().lc == c0.lc,
+                self.conn.view().v_events_spec() == c0.v_events_spec(),
+                self.h3.view() == old(self).h3.view(),
+                self.started == old(self).started,
+                self.emitted@ == old(self).emitted@,
+                self.heard@ == old(self).heard@,
+                self.goaways == old(self).goaways,
+                self.held == old(self).held,
+                pq_path(v0, self.pend.view(), path),
+                swept_to(self.conn.view(), self.pend.view(), i as int),
+            decreases self.pend.view().len() - i,
+        {
+            let ghost v1 = self.pend.view();
+            let ghost c1 = self.conn.view();
+            let dropped = self.sweep_one(i, Tracked(b));
+            proof {
+                if dropped {
+                    lemma_order_swapped(v1, self.pend.view(), i as int);
+                    lemma_path_one(v1, self.pend.view());
+                    lemma_path_cat(v0, v1, self.pend.view(), path, seq![v1, self.pend.view()]);
+                    path = path + seq![v1, self.pend.view()].skip(1);
+                    lemma_pump_kept_trans(self.conn.view(), c1, c0);
+                }
+                k = (k - 1) as nat;
+            }
+            if !dropped {
+                i = i + 1;
+            }
+        }
+    }
+}
+
+impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    /// How each call that may write ends: the streams reset already leave the queue, the rest is flushed, and what is
+    /// left then waits for a reason (`pend_live`).
+    #[verifier::spinoff_prover]
+    pub fn sweep_flush(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_sweep() + x_flush(),
+        ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_flush(),
+            final(self).wf(),
+            pend_live(final(self).conn.view(), final(self).pend.view()),
+            pump_kept(final(self).conn.view(), old(self).conn.view()),
+            // Ruling H34F6-R9: stream writes and releases leave the lifecycle (phase, close) alone.
+            final(self).conn.view().lc == old(self).conn.view().lc,
+            final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
+            final(self).h3.view() == old(self).h3.view(),
+            final(self).started == old(self).started,
+            pq_call(old(self).pend.view(), final(self).pend.view()),
+            final(self).emitted@ == old(self).emitted@,
+            final(self).heard@ == old(self).heard@,
+            final(self).goaways == old(self).goaways,
+            final(self).held == old(self).held,
+            old(b).n() - final(b).n() <= x_sweep() + x_flush(),
+    {
+        let ghost c0 = self.conn.view();
+        let ghost v0 = self.pend.view();
+        self.sweep(Tracked(b));
+        let ghost c1 = self.conn.view();
+        let ghost v1 = self.pend.view();
+        let ghost path = choose|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(v0, v1, path);
+        let att = self.flush(Tracked(b));
+        proof {
+            lemma_call_of(v0, v1, self.pend.view(), path, att@);
+            lemma_pump_kept_trans(self.conn.view(), c1, c0);
+            lemma_live_flushed(c1, self.conn.view(), v1, self.pend.view());
+        }
     }
 }
 
@@ -871,6 +1124,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 lemma_within_swapped(v0, v1, k);
                 lemma_order_swapped(v0, v1, k);
                 lemma_ra_swapped(c0, self.h3.view(), self.es@, v0, v1, k, rest, ex);
+                lemma_lag_swapped(v0, v1, k);
             } else {
                 lemma_within_refl(v0);
             }
@@ -1020,6 +1274,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 self.pend.push_new(PEntry { id: stream_id, data, off: 0, fin });
                 proof {
                     lemma_order_push(v0, self.pend.view().last());
+                    lemma_lag_push(v0, self.pend.view().last());
                     assert(v0.push(self.pend.view().last()) =~= self.pend.view());
                     lemma_ra_push(c0, self.h3.view(), self.es@, v0, self.pend.view().last(), rest, ex);
                     assert(self.pend.view().last() == h3s_out_entry(ov));

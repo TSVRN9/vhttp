@@ -9,6 +9,8 @@ use vstd::prelude::*;
 
 use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::h3s_view::{pend_live, SpecPending};
+#[cfg(verus_keep_ghost)]
 use crate::h3s_why::{h3s_why, lemma_outs_kept_step, lemma_why_step, outs_kept, reset_at, stop_at};
 #[cfg(verus_keep_ghost)]
 use crate::h3s_resets::{lemma_resets_log, lemma_resets_step, log_said, resets_ok};
@@ -341,6 +343,9 @@ pub proof fn lemma_rx_step_of(c0: SpecConn, c1: SpecConn)
         conn_peer_step(c0, c1),
     ensures
         h3s_rx_step(c0, c1),
+        // What waits in the queue is still worth its place (`crate::h3s_live`).
+        crate::h3s_live::resets_new(c0, c1, None),
+        forall|p: Seq<SpecPending>| pend_live(c0, p) ==> #[trigger] pend_live(c1, p),
         // Master clause A: an op that writes nothing keeps the bytes written.
         (exists|src: ISet<SpecFrame>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, None, out)) ==> conn_tx_kept(c0, c1),
         resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() && (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> resets_ok(c1),
@@ -368,20 +373,27 @@ pub proof fn lemma_rx_step_of(c0: SpecConn, c1: SpecConn)
             let s1 = choose|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, n);
             assert(s1.wf() && peer_rx(s0, s1, n));
             crate::h3s_quits::lemma_resets_on(c0, c1, s0, s1, None, None);
+            crate::h3s_live::lemma_resets_new(c0, c1, s0, s1, None, None);
         },
         (None, Some(s1)) => {
             let s = choose|s: Streams| streams_fresh(s) && peer_limits_kept(s, s1) && #[trigger] peer_step(s, s1, n);
             assert(streams_fresh(s) && peer_rx(s, s1, n));
             crate::h3s_quits::lemma_resets_on(c0, c1, s, s1, None, None);
+            crate::h3s_live::lemma_resets_new(c0, c1, s, s1, None, None);
         },
         (Some(s0), Some(s1)) => {
             crate::h3s_quits::lemma_resets_on(c0, c1, s0, s1, None, None);
+            crate::h3s_live::lemma_resets_new(c0, c1, s0, s1, None, None);
         },
         (None, None) => {
             reveal(crate::h3s_quits::resets_on);
+            reveal(crate::h3s_live::resets_new);
         },
     }
     assert(h3s_rx_step(c0, c1));
+    assert forall|p: Seq<SpecPending>| pend_live(c0, p) implies #[trigger] pend_live(c1, p) by {
+        crate::h3s_live::lemma_live_same(c0, c1, p);
+    }
     if conn_peer_inv(c1) && exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, w, out) {
         assert forall|gs: Seq<u64>| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
             lemma_why_step(c0, c1, gs, None, None);
@@ -399,6 +411,9 @@ pub proof fn lemma_rx_step_of_stop(c0: SpecConn, c1: SpecConn, id: u64)
         conn_hist_by(c0, c1, ISet::empty(), None, ISet::empty(), Some(id)),
     ensures
         h3s_rx_step(c0, c1),
+        // What waits in the queue is still worth its place (`crate::h3s_live`).
+        crate::h3s_live::resets_new(c0, c1, None),
+        forall|p: Seq<SpecPending>| pend_live(c0, p) ==> #[trigger] pend_live(c1, p),
         conn_tx_kept(c0, c1),
         resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() ==> resets_ok(c1),
         conn_peer_inv(c1) ==> forall|gs: Seq<u64>| h3s_why(c0, gs) && stop_at(c1, gs, id) ==> #[trigger] h3s_why(c1, gs),
@@ -422,6 +437,8 @@ pub proof fn lemma_rx_step_of_by(c0: SpecConn, c1: SpecConn, fin: Option<u64>, r
         conn_peer_step_by(c0, c1, fin, rst),
     ensures
         h3s_rx_step(c0, c1),
+        // What waits in the queue is still worth its place (`crate::h3s_live`).
+        crate::h3s_live::resets_new(c0, c1, rst),
         fin is None && (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> conn_tx_kept(c0, c1),
         resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() && (exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w)) ==> resets_ok(c1),
         // `crate::h3s_why`: only `rst` may be reset here, and then with a reason.
@@ -444,18 +461,22 @@ pub proof fn lemma_rx_step_of_by(c0: SpecConn, c1: SpecConn, fin: Option<u64>, r
             let s1 = choose|s1: Streams| s1.wf() && #[trigger] peer_step_by(s0, s1, n, fin, rst);
             assert(s1.wf() && peer_rx(s0, s1, n));
             crate::h3s_quits::lemma_resets_on(c0, c1, s0, s1, fin, rst);
+            crate::h3s_live::lemma_resets_new(c0, c1, s0, s1, fin, rst);
         },
         (None, Some(s1)) => {
             let s = choose|s: Streams|
                 streams_fresh(s) && peer_limits_kept(s, s1) && #[trigger] peer_step_by(s, s1, n, fin, rst);
             assert(streams_fresh(s) && peer_rx(s, s1, n));
             crate::h3s_quits::lemma_resets_on(c0, c1, s, s1, fin, rst);
+            crate::h3s_live::lemma_resets_new(c0, c1, s, s1, fin, rst);
         },
         (Some(s0), Some(s1)) => {
             crate::h3s_quits::lemma_resets_on(c0, c1, s0, s1, fin, rst);
+            crate::h3s_live::lemma_resets_new(c0, c1, s0, s1, fin, rst);
         },
         (None, None) => {
             reveal(crate::h3s_quits::resets_on);
+            reveal(crate::h3s_live::resets_new);
         },
     }
     assert(h3s_rx_step(c0, c1));
