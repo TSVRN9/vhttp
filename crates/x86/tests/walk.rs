@@ -864,7 +864,10 @@ fn all_functions() {
                 };
                 // an array of the frame that a loop writes at an index, and that is the result: after a cut behind the loop it is what is in memory, whatever the last lap was
                 let ps = if ps.is_empty() && matches!(l.sort, Sort::Gives | Sort::End | Sort::Block) && l.pc != 0 && !t.t.funs[f].hs.is_empty() && indexed(&dis(&bytes(&img, s.at, s.size), s.at)) {
-                    exits(&dis(&bytes(&img, s.at, s.size), s.at)).into_iter().filter(|p| !stops.contains(p)).collect()
+                    let v: Vec<u64> = exits(&dis(&bytes(&img, s.at, s.size), s.at)).into_iter().filter(|p| !stops.contains(p)).collect();
+                    // the cuts that there are further on were made without it
+                    if !v.is_empty() { fresh.insert(f); }
+                    v
                 } else { ps };
                 // whatever the last refusal is, a loop that has no cut yet may be the reason: where the walk goes round, the last of many ways is that of a later lap
                 let ps = if ps.is_empty() { loops(&dis(&bytes(&img, s.at, s.size), s.at)).into_iter().filter(|p| !stops.contains(p)).collect() } else { ps };

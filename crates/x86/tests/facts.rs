@@ -192,3 +192,46 @@ fn an_index_within_what_may_be_read() {
     assert!(!x86::tv_step_tab::in_can(&mut a, &vec![can, Fact { t: past, v: 1 }], at, 4));
     assert!(!x86::tv_step_tab::in_can(&mut a, &vec![can], at, 4));
 }
+
+/// `big::pad`: an array `i + n + 1` long, written at `i + j` where `j < n + 1`; no count goes round, as each is a length.
+#[test]
+fn a_place_beside_what_is_there() {
+    let mut a = Arena { ns: vec![] };
+    let (n, m, i, j) = (intern(&mut a, Node::Var(6)), intern(&mut a, Node::Var(12)), intern(&mut a, Node::Var(29)), intern(&mut a, Node::Var(30)));
+    let n1 = bin_c(&mut a, Op::Add, n, 1, 8);
+    let len = bin(&mut a, Op::Add, i, n, 8);
+    let len = bin_c(&mut a, Op::Add, len, 1, 8);
+    let at = bin(&mut a, Op::Add, i, j, 8);
+    let g = bin(&mut a, Op::Lt, at, len, 8);
+    let mut below = |x: usize, y: usize| Fact { t: intern(&mut a, Node::Bin(Op::Lt, x, y)), v: 1 };
+    let (f, h) = (below(j, n1), below(i, m));
+    let small = [n1, m].map(|x| Fact { t: bin_c(&mut a, Op::Lt, x, 1 << 63, 8), v: 1 });
+    assert_eq!(x86::tv_case::decide(&mut a, &vec![f, h, small[0], small[1]], g), Some(1));
+    // the counter's own bound is needed: it might be what goes round
+    assert_eq!(x86::tv_case::decide(&mut a, &vec![f, small[0], small[1]], g), None);
+}
+
+/// A loop from 0 to `n` that is at its last round, and asked that its counter is below 64: `n` is at most 64.
+#[test]
+fn what_the_last_round_says_of_the_count() {
+    let mut a = Arena { ns: vec![] };
+    let (n, i) = (intern(&mut a, Node::Var(5)), intern(&mut a, Node::Var(28)));
+    let left = bin(&mut a, Op::Sub, n, i, 8);
+    let (in_it, g, h) = (bin_c(&mut a, Op::Lt, i, 0x40, 8), bin_c(&mut a, Op::Lt, n, 0x42, 8), bin_c(&mut a, Op::Lt, n, 0x40, 8));
+    let fs = vec![Fact { t: left, v: 1 }, Fact { t: in_it, v: 1 }];
+    assert_eq!(x86::tv_case::decide(&mut a, &fs, g), Some(1));
+    assert_eq!(x86::tv_case::decide(&mut a, &fs, h), None);
+}
+
+/// A counter `i` with `n - i == 1`: one round on it is `n`.
+#[test]
+fn a_counter_that_comes_to_the_count() {
+    let mut a = Arena { ns: vec![] };
+    let (n, i) = (intern(&mut a, Node::Var(33)), intern(&mut a, Node::Var(28)));
+    let left = bin(&mut a, Op::Sub, n, i, 8);
+    let next = bin_c(&mut a, Op::Add, i, 1, 8);
+    let (p, q) = (bin(&mut a, Op::Eq, next, n, 8), bin(&mut a, Op::Eq, n, next, 8));
+    let fs = vec![Fact { t: left, v: 1 }];
+    assert_eq!(x86::tv_case::decide(&mut a, &fs, p), Some(1));
+    assert_eq!(x86::tv_case::decide(&mut a, &fs, q), Some(1));
+}

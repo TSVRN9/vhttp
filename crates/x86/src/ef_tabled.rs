@@ -383,6 +383,29 @@ proof fn lemma_restated(img: Image, ns: Seq<Node>, fs: Seq<Fact>, st: SSt, st1: 
     reveal(restated);
 }
 
+/// A body that MIR is in reads an array at an index: the machine's table may be that array. If none does the table is the compiler's own, of a `match`, and says something for each index only.
+pub fn has_rows(c: &Dump, st: &SSt) -> bool {
+    let mut i: usize = 0;
+    while i < st.frs.len()
+        decreases st.frs.len() - i,
+    {
+        let f = st.frs[i].inst;
+        if f < c.m.insts.len() {
+            if let Some(b) = &c.m.insts[f].body {
+                let mut j: usize = 0;
+                while j < b.blocks.len()
+                    decreases b.blocks.len() - j,
+                {
+                    if asked(&b.blocks[j]).is_some() { return true; }
+                    j += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 /// The number that MIR's block reads an array at.
 pub fn index_of(c: &Dump, st: &SSt, Ghost(ns): Ghost<Seq<Node>>) -> (r: Option<usize>)
     requires st_in(ns, *st),

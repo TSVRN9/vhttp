@@ -258,6 +258,33 @@ proof fn lemma_sh_exec(fs: u64, op: Shift, w: Width, dst: Opnd, count: Count, s:
     hide(flags_shift);
 }
 
+/// The step, once the operand, the result and the flags are known to be the machine's.
+proof fn lemma_shift_end(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node>, n2: Seq<Node>, m2: MS, stk: u64, op: Shift, w: Width, dst: Opnd, count: Count, l: u64,
+    v: usize, fl: SFl, rd: Option<usize>, vt: Option<Vec<usize>>, ev: Seq<SL>, q: Rho, lay: Layout, s0: MState, s: MState, p: u64)
+    requires
+        finished(gs, fs, n0, m0, n1, n2, m2, stk, Instr::Sh { op, w, dst, count }, l, dst, w, v, fl, rd, None, vt, ev, q, lay, s0, s),
+        q.gs == gs, facts_ok(n0, q, fs), pre(n0, q, lay, s0, m0, stk, s), op is Shl || op is Shr || op is Sar,
+        ({
+            let s1 = next_of(s, l);
+            let cnt = count_val(s1, count);
+            &&& read_opnd(s1, dst, w, s1.rip) == Some((p, rd_ev(n1, q, rd, wn(w))))
+            &&& val(n1, q, v) == shift_val(op, w, p, cnt, s1.flags.cf == Some(true))
+            &&& fl_ok(n1, q, fl_for(fl, q), flags_shift(op, w, p, cnt, s1.flags))
+            &&& vt is None <==> !(count is Cl)
+            &&& vt matches Some(t) ==> vals(n1, q, t@) == seq![cnt as u64]
+        }),
+    ensures eff_at(n2, m2, Instr::Sh { op, w, dst, count }, l as nat, Go::On, vt, ev, q, lay, s0, s),
+{
+    hide(shift_val);
+    hide(flags_shift);
+    let s1 = next_of(s, l);
+    let z = val(n1, q, v);
+    let (s2, wl) = write_opnd(s1, dst, w, z, s1.rip)->Some_0;
+    let rl = rd_ev(n1, q, rd, wn(w));
+    assert(rl + rd_ev(n1, q, None, wn(w)) + wl =~= rl + wl) by { reveal(rd_ev); }
+    lemma_sh_exec(lay.fs, op, w, dst, count, s1, p, rl, z, s2, wl);
+}
+
 /// SHL, SHR, SAR by a constant, by 1 or by CL, whose value then leaks.
 #[verifier::spinoff_prover]
 pub fn sym_shift(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, op: Shift, w: Width, dst: Opnd, count: Count, l: u64)
@@ -267,6 +294,10 @@ pub fn sym_shift(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut 
         r matches Some((vt, ev)) ==> done_x(gs@, fs@, *old(a), *old(m), *final(a), *final(m), stk,
             Instr::Sh { op, w, dst, count }, l as nat, vt, ev@),
 {
+    hide(shift_val);
+    hide(flags_shift);
+    hide(exec_instr);
+    hide(finished);
     if matches!(w, Width::W16) || !matches!(op, Shift::Shl | Shift::Shr | Shift::Sar) {
         return None;
     }
@@ -313,18 +344,15 @@ pub fn sym_shift(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut 
             assert(val(a3.ns@, q, v) == z && z < wmod(w) && val(a4.ns@, q, v) == z) by { reveal(sh_out); }
             let f = flags_shift(op, w, p, cnt, s1.flags);
             assert(fl_ok(a4.ns@, q, fl_for(fl, q), f));
-            let (s2, wl) = write_opnd(s1, dst, w, val(a4.ns@, q, v), s1.rip)->Some_0;
             assert(rd_ev(a4.ns@, q, rd, wn(w)) == rd_ev(a1.ns@, q, rd, wn(w))) by {
                 reveal(rd_ev);
                 if let Some(ad) = rd { assert(a1.has(ad)); }
             }
-            let rl = rd_ev(a4.ns@, q, rd, wn(w));
-            assert(rl + rd_ev(a4.ns@, q, None, wn(w)) + wl =~= rl + wl) by { reveal(rd_ev); }
-            lemma_sh_exec(lay.fs, op, w, dst, count, s1, p, rl, z, s2, wl);
             if let Some(d) = data {
                 assert(a2.has(d) && val(a4.ns@, q, d) == cnt);
-                assert(vals(a4.ns@, q, vt->Some_0@) =~= data_operands(i, s1));
+                assert(vals(a4.ns@, q, vt->Some_0@) =~= seq![cnt as u64]);
             }
+            lemma_shift_end(gs@, fs@, a0.ns@, m0, a4.ns@, a.ns@, *m, stk, op, w, dst, count, l, v, fl, rd, vt, ev@, q, lay, s0, s, p);
         }
     }
     Some((vt, ev))

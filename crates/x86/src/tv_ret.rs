@@ -138,9 +138,24 @@ proof fn lemma_shr(v: u64, i: usize)
     requires i < 8,
     ensures op_val(Op::Shr, v, (8 * i) as u64) == v as nat / pow2(8 * i as nat), i == 0 ==> v == v as nat / pow2(8 * i as nat),
 {
+    let k = (8 * i) as u64;
+    lemma_pow2_pos(k as nat);
+    lemma_shr_by(v, k);
+    if i == 0 { lemma_by_one(v); }
+}
+
+proof fn lemma_shr_by(v: u64, k: u64)
+    requires k < 64,
+    ensures op_val(Op::Shr, v, k) == v as nat / pow2(k as nat),
+{
+    vstd::bits::lemma_u64_shr_is_div(v, k);
+}
+
+proof fn lemma_by_one(v: u64)
+    ensures v == v as nat / pow2(0),
+{
     lemma2_to64();
-    lemma_pow2_pos(8 * i as nat);
-    vstd::arithmetic::div_mod::lemma_div_is_ordered_by_denominator(v as int, 1, pow2(8 * i as nat) as int);
+    vstd::arithmetic::div_mod::lemma_div_basics(v as int);
 }
 
 /// Bytes `i..i + n` of the word `w`.

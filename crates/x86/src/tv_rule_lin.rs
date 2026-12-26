@@ -54,6 +54,24 @@ proof fn lemma_lin(z: u64, c: u64, d: u64, x: u64)
     vstd::arithmetic::div_mod::lemma_sub_mod_noop_right(x as int, -(z * c), m);
 }
 
+/// `lemma_lin` for two multiples of one term.
+proof fn lemma_same(z: u64, c: u64, d: u64, add: bool, e: u64)
+    requires e == if add { wrap(c + d) } else { wrap(c - d) },
+    ensures op_val(Op::Mul, z, e) == op_val(if add { Op::Add } else { Op::Sub }, op_val(Op::Mul, z, c), op_val(Op::Mul, z, d)),
+{
+    hide(op_val);
+    lemma_lin(z, c, d, 0);
+}
+
+/// `lemma_lin` for a sum with a multiple by a number that is less than 0.
+proof fn lemma_less_of(z: u64, c: u64, x: u64, e: u64)
+    requires e == wrap(0 - c),
+    ensures op_val(Op::Sub, x, op_val(Op::Mul, z, e)) == op_val(Op::Add, x, op_val(Op::Mul, z, c)), op_val(Op::Sub, x, op_val(Op::Mul, z, e)) == op_val(Op::Add, op_val(Op::Mul, z, c), x),
+{
+    hide(op_val);
+    lemma_lin(z, c, 0, x);
+}
+
 #[verifier::spinoff_prover]
 pub fn r_lin(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     requires opnds_in(*a, x, y),
@@ -68,7 +86,7 @@ pub fn r_lin(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
         let e = if add { c.wrapping_add(d) } else { c.wrapping_sub(d) };
         proof {
             assert(e == if add { wrap(c + d) } else { wrap(c - d) });
-            assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Bc(Op::Mul, z, e)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_lin(val(a.ns@, q, z), c, d, 0); }
+            assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Bc(Op::Mul, z, e)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_same(val(a.ns@, q, z), c, d, add, e); }
         }
         return Some(Rw::Bc(Op::Mul, z, e));
     }
@@ -77,7 +95,7 @@ pub fn r_lin(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
         let e = 0u64.wrapping_sub(d);
         proof {
             assert(e == wrap(0 - d));
-            assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Ms(x, u, e)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_lin(val(a.ns@, q, u), d, 0, val(a.ns@, q, x)); }
+            assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Ms(x, u, e)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_less_of(val(a.ns@, q, u), d, val(a.ns@, q, x), e); }
         }
         return Some(Rw::Ms(x, u, e));
     }
@@ -85,7 +103,7 @@ pub fn r_lin(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
         let e = 0u64.wrapping_sub(c);
         proof {
             assert(e == wrap(0 - c));
-            assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Ms(y, z, e)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_lin(val(a.ns@, q, z), c, 0, val(a.ns@, q, y)); }
+            assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Ms(y, z, e)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_less_of(val(a.ns@, q, z), c, val(a.ns@, q, y), e); }
         }
         return Some(Rw::Ms(y, z, e));
     }
@@ -176,8 +194,38 @@ pub fn r_undo(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
             }
             Some(Rw::Is(if p == y { w } else { p }))
         },
+        (Op::Sub, Node::Bin(Op::Add, _, _)) => undo_past(a, op, x, y),
         _ => None,
     }
+}
+
+/// `((p + w) + c) - p` is `w + c`, and `((p + w) + c) - w` is `p + c`.
+fn undo_past(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y), op == Op::Sub,
+    ensures rw_right(*a, op, x, y, r),
+{
+    let (z, c) = with_const(a, x);
+    let (p, w) = match a.ns[z] { Node::Bin(Op::Add, p, w) => (p, w), _ => return None };
+    if p != y && w != y { return None; }
+    proof { lemma_node_bin(*a, z, Op::Add, p, w); }
+    let o = if p == y { w } else { p };
+    proof {
+        assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Bc(Op::Add, o, c)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+            assert(val(a.ns@, q, x) == op_val(Op::Add, val(a.ns@, q, z), c));
+            lemma_turn(val(a.ns@, q, p), val(a.ns@, q, w));
+            lemma_undo_past(val(a.ns@, q, y), val(a.ns@, q, o), c);
+        }
+    }
+    Some(Rw::Bc(Op::Add, o, c))
+}
+
+proof fn lemma_undo_past(p: u64, w: u64, c: u64)
+    ensures op_val(Op::Sub, op_val(Op::Add, op_val(Op::Add, p, w), c), p) == op_val(Op::Add, w, c),
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    vstd::arithmetic::div_mod::lemma_add_mod_noop_right(c as int, p + w, m);
+    vstd::arithmetic::div_mod::lemma_small_mod(p as nat, m as nat);
+    vstd::arithmetic::div_mod::lemma_sub_mod_noop(p + w + c, p as int, m);
 }
 
 /// `x` as `z + d`, `d` a constant.
@@ -232,21 +280,37 @@ proof fn lemma_turn(x: u64, y: u64)
 {
 }
 
-proof fn lemma_at(b: u64, p: u64, w: u64, c: u64, d: u64)
-    ensures op_val(Op::Add, op_val(Op::Add, b, op_val(Op::Mul, op_val(Op::Sub, p, w), c)), d) == op_val(Op::Sub, op_val(Op::Add, op_val(Op::Add, b, op_val(Op::Mul, p, c)), d), op_val(Op::Mul, w, c)),
+/// The sum with the difference multiplied out.
+proof fn lemma_at_l(b: u64, p: u64, w: u64, c: u64, d: u64)
+    ensures op_val(Op::Add, op_val(Op::Add, b, op_val(Op::Mul, op_val(Op::Sub, p, w), c)), d) == wrap(b + (p * c - w * c) + d),
 {
     use vstd::arithmetic::div_mod::*;
     let m = 0x1_0000_0000_0000_0000int;
-    let (pc, wc) = (p * c, w * c);
     vstd::arithmetic::mul::lemma_mul_is_distributive_sub_other_way(c as int, p as int, w as int);
-    // the left side
-    lemma_mul_mod_noop_left(p - w, c as int, m);
-    lemma_add_mod_noop_right(b as int, pc - wc, m);
-    lemma_add_mod_noop_right(d as int, b + (pc - wc), m);
-    // the right one
+    let e = (p - w) * c;
+    assert(op_val(Op::Mul, op_val(Op::Sub, p, w), c) == wrap(e)) by { lemma_mul_mod_noop_left(p - w, c as int, m); }
+    lemma_add_mod_noop_right(b as int, e, m);
+    lemma_add_mod_noop_right(d as int, b + e, m);
+}
+
+/// The address less the multiple.
+proof fn lemma_at_r(b: u64, p: u64, w: u64, c: u64, d: u64)
+    ensures op_val(Op::Sub, op_val(Op::Add, op_val(Op::Add, b, op_val(Op::Mul, p, c)), d), op_val(Op::Mul, w, c)) == wrap(b + (p * c - w * c) + d),
+{
+    use vstd::arithmetic::div_mod::*;
+    let m = 0x1_0000_0000_0000_0000int;
+    let (pc, wc) = ((p * c) as int, (w * c) as int);
     lemma_add_mod_noop_right(b as int, pc, m);
     lemma_add_mod_noop_right(d as int, b + pc, m);
     lemma_sub_mod_noop(b + pc + d, wc, m);
+}
+
+proof fn lemma_at(b: u64, p: u64, w: u64, c: u64, d: u64)
+    ensures op_val(Op::Add, op_val(Op::Add, b, op_val(Op::Mul, op_val(Op::Sub, p, w), c)), d) == op_val(Op::Sub, op_val(Op::Add, op_val(Op::Add, b, op_val(Op::Mul, p, c)), d), op_val(Op::Mul, w, c)),
+{
+    hide(op_val);
+    lemma_at_l(b, p, w, c, d);
+    lemma_at_r(b, p, w, c, d);
 }
 
 /// `x - (p + c)` is `(x - p) - c`: a constant goes to the outside, as it does from the left.

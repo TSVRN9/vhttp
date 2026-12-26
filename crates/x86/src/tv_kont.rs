@@ -85,6 +85,23 @@ pub open spec fn calls(m: MirCrate, cp: CallPolicy, ks: Seq<KV>, j: nat, cf: Fra
         && #[trigger] mrun(m, cp, j, cf, n, g, t) && #[trigger] mark(w2, t2) && back(m, cp, ks, g, w2, fr, t2)
 }
 
+/// The last frame runs, and then the others.
+proof fn lemma_back_on(m: MirCrate, cp: CallPolicy, all: Seq<KV>, g: Frame, n: nat, g2: Frame, t: Seq<Event>, w2: nat, fr: Frame, t2: Seq<Event>, w: nat, tr: Seq<Event>)
+    requires all.len() > 0, popped(m, cp, all.last(), g, n, g2, t), back(m, cp, all.drop_last(), g2, w2, fr, t2), pw(n) + w2 <= w, tr == t + t2,
+    ensures back(m, cp, all, g, w, fr, tr),
+{
+    assert(mark(w2, t2));
+}
+
+/// How the last of the frames ran, and what the others had left.
+proof fn lemma_back_last(m: MirCrate, cp: CallPolicy, ks: Seq<KV>, g: Frame, w: nat, h: Frame, tr: Seq<Event>) -> (r: (nat, nat, Frame, Seq<Event>, Seq<Event>))
+    requires back(m, cp, ks, g, w, h, tr), ks.len() > 0,
+    ensures popped(m, cp, ks.last(), g, r.0, r.2, r.3), back(m, cp, ks.drop_last(), r.2, r.1, h, r.4), pw(r.0) + r.1 <= w, tr == r.3 + r.4,
+{
+    choose|n1: nat, w2: nat, g2: Frame, t1: Seq<Event>, t2: Seq<Event>| pw(n1) + w2 <= w && tr == t1 + t2
+        && #[trigger] popped(m, cp, ks.last(), g, n1, g2, t1) && #[trigger] mark(w2, t2) && back(m, cp, ks.drop_last(), g2, w2, h, t2)
+}
+
 /// One more frame under the others.
 pub proof fn lemma_back_under(m: MirCrate, cp: CallPolicy, c: KV, ks: Seq<KV>, g: Frame, w: nat, h: Frame, tr: Seq<Event>, n: nat, fr: Frame, t: Seq<Event>)
     requires back(m, cp, ks, g, w, h, tr), popped(m, cp, c, h, n, fr, t),
@@ -93,18 +110,18 @@ pub proof fn lemma_back_under(m: MirCrate, cp: CallPolicy, c: KV, ks: Seq<KV>, g
 {
     let all = seq![c] + ks;
     if ks.len() == 0 {
+        let e = Seq::<Event>::empty();
         assert(all.last() == c && all.drop_last() =~= Seq::<KV>::empty());
-        assert(back(m, cp, all.drop_last(), fr, 0, fr, Seq::<Event>::empty()) && mark(0, Seq::<Event>::empty()));
-        assert(tr + t =~= t + Seq::<Event>::empty());
-        assert(popped(m, cp, all.last(), g, n, fr, t));
+        assert(back(m, cp, all.drop_last(), fr, 0, fr, e));
+        assert(g == h && tr =~= e) by { reveal_with_fuel(back, 1); }
+        assert(tr + t =~= t + e);
+        lemma_back_on(m, cp, all, g, n, fr, t, 0, fr, e, w + pw(n), tr + t);
     } else {
-        let (n1, w2, g2, t1, t2) = choose|n1: nat, w2: nat, g2: Frame, t1: Seq<Event>, t2: Seq<Event>| pw(n1) + w2 <= w && tr == t1 + t2
-            && #[trigger] popped(m, cp, ks.last(), g, n1, g2, t1) && #[trigger] mark(w2, t2) && back(m, cp, ks.drop_last(), g2, w2, h, t2);
+        let (n1, w2, g2, t1, t2) = lemma_back_last(m, cp, ks, g, w, h, tr);
         lemma_back_under(m, cp, c, ks.drop_last(), g2, w2, h, t2, n, fr, t);
         assert(all.last() == ks.last() && all.drop_last() =~= seq![c] + ks.drop_last());
         assert(tr + t =~= t1 + (t2 + t));
-        assert(back(m, cp, all.drop_last(), g2, w2 + pw(n), fr, t2 + t) && mark(w2 + pw(n), t2 + t));
-        assert(popped(m, cp, all.last(), g, n1, g2, t1));
+        lemma_back_on(m, cp, all, g, n1, g2, t1, w2 + pw(n), fr, t2 + t, w + pw(n), tr + t);
     }
 }
 

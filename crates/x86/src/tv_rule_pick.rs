@@ -22,6 +22,24 @@ proof fn lemma_upset(n: u8, x: u64)
     else { assert(sub(0xffff_ffff, x) % 0x1_0000_0000 == (x % 0x1_0000_0000) ^ 0xffff_ffff) by (bit_vector); }
 }
 
+/// The facts have `x`, or what it is the low bytes of, below another term: then it is a count, and `mask - x` a step of a difference that has its bounds.
+fn counts(a: &Arena, fs: &Vec<Fact>, x: usize) -> bool
+    requires a.wf(), a.has(x), facts_in(a.ns@, fs@),
+{
+    let y = match a.ns[x] { Node::Low(_, y) => y, _ => x };
+    let mut j: usize = 0;
+    while j < fs.len()
+        invariant a.wf(), facts_in(a.ns@, fs@),
+        decreases fs.len() - j,
+    {
+        let f = fs[j];
+        proof { assert(fs@[j as int].t < a.ns@.len()); assert(node_ok(a.ns@[f.t as int], f.t as int)); }
+        if f.v == 1 { if let Node::Bin(Op::Lt, u, w) = a.ns[f.t] { if (u == x || u == y) && as_const(a, w).is_none() { return true; } } }
+        j += 1;
+    }
+    false
+}
+
 /// The low `n` bytes of `mask - x` are those of `x`, turned over.
 fn upset(a: &mut Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<usize>)
     requires old(a).wf(), old(a).has(i), facts_in(old(a).ns@, fs@),
@@ -36,6 +54,7 @@ fn upset(a: &mut Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<usize>)
     let m = mask_of(n);
     match as_const(a, k) { Some(c) => if c != m { return None; }, None => return None }
     proof { lemma_node_bin(*a, t, Op::Sub, k, x); lemma_node_const(*a, k, m); }
+    if counts(a, fs, x) { return None; }
     let (_, h) = range(a, fs, x);
     let y = if h <= m { x } else { low(a, n, x) };
     let ghost a1 = *a;

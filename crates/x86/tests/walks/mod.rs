@@ -350,12 +350,14 @@ pub fn sent(a: &Arena, facts: &Vec<Fact>, m: &MS, st: &SSt) -> Vec<(x86::ef_stat
 }
 
 /// How many of the bytes `cs` are, by their names, those of the machine's slots from `p` below the return address on.
-fn named(a: &Arena, m: &MS, cs: &[Ck], p: u64) -> usize {
+fn named(a: &Arena, fs: &Vec<Fact>, m: &MS, cs: &[Ck], p: u64) -> usize {
     let (mut at, mut z) = (0u64, 0);
     for c in cs {
         if let (CK::Int(t), Some(s)) = (&c.k, m.stk.iter().find(|s| s.off + at >= p && s.off + at < p + s.n as u64)) {
             let (t, d) = (*t, s.off + at - p);
-            let is = t == s.t && d == 0 || match a.ns[t] { Node::Low(n, x) => x == s.t && d == 0 && n as u64 == c.n as u64, Node::Bin(Op::Shr, x, y) => x == s.t && x86::tv_term::as_const(a, y) == Some(8 * d), _ => false };
+            // the name that a fact has for a load
+            let said = |t: usize| fs.iter().any(|f| f.v == 0 && matches!(a.ns[f.t], Node::Bin(Op::Xor, x, y) if x == t && y == s.t));
+            let is = (t == s.t || said(t)) && d == 0 || match a.ns[t] { Node::Low(n, x) => x == s.t && d == 0 && n as u64 == c.n as u64, Node::Bin(Op::Shr, x, y) => x == s.t && x86::tv_term::as_const(a, y) == Some(8 * d), _ => false };
             if is { z += c.n as usize; }
         }
         at += c.n as u64;
@@ -380,7 +382,7 @@ pub fn arrays(h: &x86::ef_walk::Hit) -> Vec<(x86::ef_state::Spot, u64)> {
         let fit = |p: u64| (0..n).all(|k| match (byte(p - k), vs[k as usize]) { (Some(Some(x)), Some(y)) => x == y, (Some(_), _) => true, _ => false });
         let at: Vec<u64> = m.stk.iter().map(|s| s.off).filter(|&p| p >= n && !todo.iter().any(|x| x.1 == p) && ends(p) && fit(p)).collect();
         // of more than one, that at which the most bytes are known to be the same: the registers saved beside the array may be anything
-        let known = |p: u64| (0..n).filter(|&k| matches!((byte(p - k), vs[k as usize]), (Some(Some(x)), Some(y)) if x == y)).count() + named(&h.a, m, cs, p);
+        let known = |p: u64| (0..n).filter(|&k| matches!((byte(p - k), vs[k as usize]), (Some(Some(x)), Some(y)) if x == y)).count() + named(&h.a, &h.facts, m, cs, p);
         let most = at.iter().map(|p| known(*p)).max();
         let at: Vec<u64> = if at.len() > 1 { at.into_iter().filter(|p| Some(known(*p)) == most).collect() } else { at };
         if let [p] = at[..] { todo.push((*o, p)); }
@@ -532,6 +534,8 @@ fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
     for (x, y) in whole {
         let (lo, hi) = x86::tv_term::range(&h.a, &h.facts, x);
         if lo == hi && x86::tv_term::known(&t.b, facts, y).is_none() { facts.push(Fact { t: y, v: lo }); }
+        // or keep small: a count that the counter has come to, which has no name after this
+        if lo < hi && hi < 0x1_0000 && x86::tv_term::range(&t.b, facts, y).1 > hi { facts.push(Fact { t: x86::tv_term::bin_c(&mut t.b, Op::Lt, y, hi + 1, 8), v: 1 }); }
         // or keep from 0
         if 0 < lo && lo < hi && matches!(h.a.ns[x], Node::Var(k) if k >= V_GPR) && x86::tv_term::range(&t.b, facts, y).0 == 0 {
             let z = konst(&mut t.b, 0);

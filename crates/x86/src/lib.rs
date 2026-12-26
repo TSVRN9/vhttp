@@ -289,6 +289,7 @@ pub mod tv_carry;
 pub mod tv_lin;
 pub mod tv_stride;
 pub mod tv_ord;
+pub mod tv_beside;
 pub mod tv_facts;
 pub mod tv_rule_bool;
 pub mod tv_rule_bit;

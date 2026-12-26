@@ -632,7 +632,40 @@ fn at_routine(z: &Wk, p: u64) -> (r: bool) {
     false
 }
 
-/// `facts` without those that are there twice or speak of a constant: every search goes through them all.
+/// What a fact says of a term `x` against a constant `c`: that it is below it (1), or that it is not (0).
+fn bound_x(a: &Arena, f: &Fact) -> (r: Option<(usize, u64, u64)>)
+    requires a.wf(), a.has(f.t),
+{
+    proof { assert(node_ok(a.ns@[f.t as int], f.t as int)); }
+    let (t, v) = match a.ns[f.t] { Node::Bin(Op::Eq, t, z) if f.v <= 1 && matches!(a.ns[z], Node::Const(0)) => (t, 1 - f.v), _ => (f.t, f.v) };
+    proof { assert(node_ok(a.ns@[t as int], t as int)); }
+    match a.ns[t] { Node::Bin(Op::Lt, x, c) if v <= 1 => match a.ns[c] { Node::Const(c) => Some((x, c, v)), _ => None }, _ => None }
+}
+
+/// The fact `x` says what anyone knows, that a comparison is 0 or 1, or less than another one does: a loop that MIR has gone round many times leaves `n >= 1`, `n >= 2` and so on.
+/// It decides only what is left out.
+fn stale(a: &Arena, facts: &Vec<Fact>, i: usize) -> (r: bool)
+    requires a.wf(), facts_in(a.ns@, facts@), i < facts@.len(),
+{
+    let x = facts[i];
+    proof { assert(a.has(facts@[i as int].t)); }
+    let (t, c, v) = match bound_x(a, &x) { Some(b) => b, None => return false };
+    if v == 1 && c == 2 && t < a.ns.len() && cmp_node(a, t) { return true; }
+    if v == 1 { return false; }
+    let mut k: usize = 0;
+    while k < facts.len()
+        invariant a.wf(), facts_in(a.ns@, facts@),
+        decreases facts.len() - k,
+    {
+        let y = facts[k];
+        proof { assert(a.has(facts@[k as int].t)); }
+        if let Some((t1, c1, v1)) = bound_x(a, &y) { if t1 == t && v1 == v && c1 > c { return true; } }
+        k += 1;
+    }
+    false
+}
+
+/// `facts` without those that are there twice, speak of a constant, or are `stale`: every search goes through them all.
 fn slim(a: &Arena, facts: Vec<Fact>) -> (r: Vec<Fact>)
     requires a.wf(), facts_in(a.ns@, facts@),
     ensures facts_in(a.ns@, r@), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, facts@) ==> facts_ok(a.ns@, q, r@),
@@ -640,7 +673,7 @@ fn slim(a: &Arena, facts: Vec<Fact>) -> (r: Vec<Fact>)
     let mut r: Vec<Fact> = Vec::new();
     let mut i: usize = 0;
     while i < facts.len()
-        invariant i <= facts@.len(), facts_in(a.ns@, facts@), facts_in(a.ns@, r@), forall|j: int| 0 <= j < r@.len() ==> facts@.contains(#[trigger] r@[j]),
+        invariant a.wf(), i <= facts@.len(), facts_in(a.ns@, facts@), facts_in(a.ns@, r@), forall|j: int| 0 <= j < r@.len() ==> facts@.contains(#[trigger] r@[j]),
         decreases facts.len() - i,
     {
         let x = facts[i];
@@ -655,7 +688,7 @@ fn slim(a: &Arena, facts: Vec<Fact>) -> (r: Vec<Fact>)
             dup = r[k].t == x.t && r[k].v == x.v;
             k += 1;
         }
-        if !dup { r.push(x); proof { assert(facts@.contains(x)); } }
+        if !dup && !stale(a, &facts, i) { r.push(x); proof { assert(facts@.contains(x)); } }
         i += 1;
     }
     proof {
@@ -994,6 +1027,15 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
         if ok || lg.soft { lg.pins.truncate(pins); }
         proof { lemma_ext_trans(a0, a1, *a); if ok { lemma_led_back(*z, f as nat, a0, a1, facts@, m, st, h); } }
         return ok;
+    }
+    if !crate::ef_tabled::has_rows(&z.c, &st) {
+        if let Some((t, ks)) = crate::tv_case::cases_of(&g.code, g.sym, Ghost(g.stk), a, &facts, &m) {
+            let ghost g1 = *a;
+            proof { lemma_node_ext(*z, f, bs@, a0, g1, facts@, m, st); }
+            let ok = split_x(z, f, bs, a, &facts, &m, &st, t, &ks, h, fuel, lg);
+            proof { lemma_ext_trans(a0, g1, *a); if ok { lemma_led_back(*z, f as nat, a0, g1, facts@, m, st, h); } }
+            return ok;
+        }
     }
     let mut a1 = arena_clone(a);
     let mut m1 = ms_clone(&m, m.pc);

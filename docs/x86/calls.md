@@ -229,7 +229,7 @@ or because no value is left between the bounds they give (`tv_few`).
 | a comparison that leaves its side one value pins it: the case is walked with that value, and with its low bytes | `ef_same::pinned`, `lows` |
 | a permission is told once more at the address as the other facts have it (`p + 8 * n` where `n` is 1) | `ef_same::there` |
 | a mask by `2^k - 1` goes through an OR and a difference; a shift compared with a constant is the number compared; `!u < y` is the carry of `u + y` | `tv_rule_lin` |
-| `(p + w) - p` is `w` | `tv_rule_lin::r_undo` |
+| `(p + w) - p` is `w`, and `((p + w) + c) - p` is `w + c` | `tv_rule_lin::{r_undo, undo_past}` |
 | what may be read or written ends where the addresses do: `x` is at most `2^64 - n` where `n` bytes at `x` may be; what is above something is not 0 | `tv_term::range0` |
 | `u <= v + w` where `u <= v` and the sum does not wrap; `u < c` through `u <= w` and the bounds of `w` | `tv_ord::{le_part, le_top}` |
 | two are equal if a fact says that their parts are as far apart as the constants in them (`n` is `k + 1` where `n - k` is 1) | `ef_same::level` |
@@ -269,6 +269,10 @@ or because no value is left between the bounds they give (`tv_few`).
 | a table of the image read at an index that the facts bound is a load there, not a case for each value; an array that one fact lets the run read may be read at an index that stays in it | `tv_step_tab::{sym_tab, in_can}` |
 | an array that MIR reads at an index is the row of loads of the file or of the memory that its elements are, and so an element at an index is one load | `ef_tabled`, `ef_lookup` |
 | the machine reads at an index before it compares, MIR after, when only one value is left: the index is that value, and the load is what the file has there | `ef_told_rom::at_index` |
+| a table is read as one load only where a MIR body that runs there reads an array at an index; the compiler's own table for a `match`, or for its jumps, is taken apart value by value | `ef_tabled::has_rows`, `ef_walk::walk_on` |
+| `x + p < x + w` where a fact has `p < w` and neither sum goes round: an array `i + n + 1` long, written at `i + j` for `j < n + 1` | `tv_beside::beside` |
+| `x` is between `c + l` and `c + h` where a fact has `x - w` as `c` and others bound `w`: what a loop that is at its end knows of its count | `tv_beside::onward`, `tv_term::range` |
+| a fact that only repeats that a comparison is 0 or 1, or that a stronger one implies, is left out | `ef_walk::{slim, stale}` |
 | the borrow that goes on from one word to the next, by `add`, `setb`, `sub`, `sbb` or as MIR writes it, where the facts say that the one that came is a bit | `tv_rule_brw::goes_on` |
 | a number put together from its bytes that MIR branches on: as a sum too | `ef_same::restate` |
 | an index that the facts fix is that number | `ef_path::settled` |

@@ -121,7 +121,7 @@ fn above(a: &Arena, t: usize) -> (r: Option<usize>)
 }
 
 /// What the fact `f` says as `p <= w + j`, in the direction `way`.
-fn says(a: &Arena, f: Fact, way: bool) -> (r: Option<(usize, usize, i128)>)
+pub fn says(a: &Arena, f: Fact, way: bool) -> (r: Option<(usize, usize, i128)>)
     requires a.wf(), a.has(f.t),
     ensures r matches Some((p, w, j)) ==> a.has(p) && a.has(w) && -1 <= j <= 0 && forall|q: Rho| val(a.ns@, q, f.t) == f.v ==> #[trigger] le_at(a.ns@, q, p, w, j as int),
 {
@@ -842,6 +842,7 @@ pub fn ord(a: &Arena, fs: &Vec<Fact>, t: usize) -> (r: Option<u64>)
                 proof { assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, t) == 1 by { assert(le_at(a.ns@, q, x, y, 0) && eq_at(a.ns@, q, x, y) == 0); } }
                 return Some(1);
             }
+            if crate::tv_beside::beside(a, fs, x, y) { return Some(1); }
             None
         },
         Node::Bin(Op::Eq, x, y) => {

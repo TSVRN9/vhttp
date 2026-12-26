@@ -1547,6 +1547,9 @@ pub fn range(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
         let (l, h) = crate::tv_span::least(a, fs, x);
         return (if l > lo { l } else { lo }, if h < hi { h } else { hi });
     }
+    if hi > 0xffff_ffff && matches!(a.ns[x], Node::Var(_)) {
+        if let Some((l, h)) = crate::tv_beside::onward(a, fs, x) { return (if l > lo { l } else { lo }, if h < hi { h } else { hi }); }
+    }
     if hi <= 0xff && lo < hi {
         let (n, z) = match a.ns[x] { Node::Low(n, z) => (n, z), _ => (8, x) };
         if n == 2 || n == 4 || n == 8 {
