@@ -184,7 +184,7 @@ impl Connection {
 
     /// The closing or draining period, once it begins, has a fixed end (`shut_went`).
     pub(super) open(super) spec fn shut_on(o: Connection, c: Connection) -> bool {
-        shut_went(o.phase_spec(), o.lc.deadline_spec(), o.now, c.phase_spec(), c.lc.deadline_spec(), c.now)
+        shut_went(o.phase_spec(), o.lc.deadline_spec(), o.now, o.pto_spec(), c.phase_spec(), c.lc.deadline_spec(), c.now, c.pto_spec())
     }
 
     /// `shut_on` of an op that sends nothing: it sends no close either.
@@ -204,7 +204,7 @@ impl Connection {
 
     /// ... and that end is after the call that began it (`conn_shut_now`).
     pub(super) open(super) spec fn shut_after(o: Connection, c: Connection) -> bool {
-        shut_now(o.phase_spec(), c.phase_spec(), c.lc.deadline_spec(), c.now)
+        shut_now(o.phase_spec(), c.phase_spec(), c.lc.deadline_spec(), c.now, c.pto_spec())
     }
 
     pub(super) proof fn lemma_shut_view(o: Connection, c: Connection)
@@ -212,6 +212,7 @@ impl Connection {
             Connection::shut_after(o, c) <==> conn_shut_now(o.view_spec(), c.view_spec()),
     {
         super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_pto_spec();
     }
 
     /// No packet number was recorded.

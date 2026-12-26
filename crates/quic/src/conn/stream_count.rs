@@ -279,7 +279,7 @@ pub open spec fn conn_pn_spent(c: SpecConn, k: PacketKind) -> bool {
 /// A Closed connection stays Closed, and what is left to free of it (`backlog_step`'s measure) never grows, so the pumps
 /// that free it are bounded and its slot goes (RFC 9000 §10: an ended connection's state is discarded).
 pub open spec fn conn_ended_less(old: SpecConn, new: SpecConn) -> bool {
-    &&& shut_went(old.v_phase_spec(), old.lc.lc.deadline_spec(), old.now, new.v_phase_spec(), new.lc.lc.deadline_spec(), new.now)
+    &&& shut_went(old.v_phase_spec(), old.lc.lc.deadline_spec(), old.now, old.v_pto_spec(), new.v_phase_spec(), new.lc.lc.deadline_spec(), new.now, new.v_pto_spec())
     &&& old.v_phase_spec() is Closed ==> {
         &&& new.v_phase_spec() is Closed
         &&& new.v_rx_measure() <= old.v_rx_measure()
@@ -290,9 +290,9 @@ pub open spec fn conn_ended_less(old: SpecConn, new: SpecConn) -> bool {
     }
 }
 
-/// The closing or draining period that this call began ends after the call's own time.
+/// The closing or draining period that this call began ends after the call's own time, and at least three times the PTO after it.
 pub open spec fn conn_shut_now(old: SpecConn, new: SpecConn) -> bool {
-    shut_now(old.v_phase_spec(), new.v_phase_spec(), new.lc.lc.deadline_spec(), new.now)
+    shut_now(old.v_phase_spec(), new.v_phase_spec(), new.lc.lc.deadline_spec(), new.now, new.v_pto_spec())
 }
 
 /// The ground of a silent end off the timers, for every op but `poll_transmit` and `on_timeout` (`v_timed_out`): a
@@ -1145,6 +1145,7 @@ impl Connection {
         super::bridge::lemma_bridge_rx_measure();
         super::bridge::lemma_bridge_crypto_backlog();
         super::bridge::lemma_bridge_closed_retired();
+        super::bridge::lemma_bridge_pto_spec();
         o.lemma_rec_view();
         c.lemma_rec_view();
     }

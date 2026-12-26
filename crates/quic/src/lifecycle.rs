@@ -149,20 +149,25 @@ pub struct IdleTimer {
 //# connections close cleanly and that delayed or reordered packets are
 //# properly discarded.
 /// The connection's clock and phase never go back, and the closing or draining period has its end fixed when it begins, after that moment
-/// (an end past the clock's range stands at `u64::MAX`). Transitive.
-pub open spec fn shut_went(p: Phase, d: Option<u64>, t: u64, p2: Phase, d2: Option<u64>, t2: u64) -> bool {
+/// (an end past the clock's range stands at `u64::MAX`) and at least three times the PTO (`q`, then `q2`) later, which does not grow once the
+/// connection is not open. Transitive.
+pub open spec fn shut_went(p: Phase, d: Option<u64>, t: u64, q: u64, p2: Phase, d2: Option<u64>, t2: u64, q2: u64) -> bool {
     &&& t <= t2
     &&& phase_le(p, p2)
     &&& p2 is Closing || p2 is Draining ==> if p2 == p {
         d2 == d
     } else {
-        d2 matches Some(x) && (t < x || x == u64::MAX)
+        d2 matches Some(x) && (t < x || x == u64::MAX) && x >= spec_sat_add(t, spec_sat3(q2))
     }
+    &&& (p2 is Closing || p2 is Draining) && !(p is Open) ==> q2 <= q
 }
 
-/// The closing or draining period that began in a call at `t2` ends later than that.
-pub open spec fn shut_now(p: Phase, p2: Phase, d2: Option<u64>, t2: u64) -> bool {
-    (p2 is Closing || p2 is Draining) && p2 != p ==> (d2 matches Some(x) && (t2 < x || x == u64::MAX))
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# These states SHOULD persist for at least three times the current PTO
+//# interval as defined in [QUIC-RECOVERY].
+/// The closing or draining period that began in a call at `t2`, with the PTO `q2`, ends later than that, by three times the PTO at least.
+pub open spec fn shut_now(p: Phase, p2: Phase, d2: Option<u64>, t2: u64, q2: u64) -> bool {
+    (p2 is Closing || p2 is Draining) && p2 != p ==> (d2 matches Some(x) && (t2 < x || x == u64::MAX) && x >= spec_sat_add(t2, spec_sat3(q2)))
 }
 
 /// The idle timer `i` after a datagram at `now`: it restarts if a packet of it was `processed` (RFC 9000 §10.1).

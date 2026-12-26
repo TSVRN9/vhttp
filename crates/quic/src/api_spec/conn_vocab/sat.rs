@@ -1078,13 +1078,13 @@ pub open spec fn sat_open_lcs(w: SatOpen) -> bool {
     &&& sat_unsent(w.zx.lc.lc) && sat_unsent(w.zc.lc.lc) && sat_unsent(w.za.lc.lc)
     &&& w.zx.lc.lc.phase_spec() is Closing
     &&& w.zx.lc.lc.close_spec() == Some((false, 0x178u64, Seq::<u8>::empty()))
-    &&& w.zx.lc.lc.deadline_spec() matches Some(d) && d > 0
+    &&& w.zx.lc.lc.deadline_spec() == Some(u64::MAX)
     &&& w.zc.lc.lc.phase_spec() is Closing
     &&& w.zc.lc.lc.close_spec() == Some((true, 0x100u64, Seq::<u8>::empty()))
-    &&& w.zc.lc.lc.deadline_spec() matches Some(d) && d > 0
+    &&& w.zc.lc.lc.deadline_spec() == Some(u64::MAX)
     &&& w.za.lc.lc.phase_spec() is Closing
     &&& w.za.lc.lc.close_spec() == Some((false, 0x128u64, Seq::<u8>::empty()))
-    &&& w.za.lc.lc.deadline_spec() matches Some(d) && d > 0
+    &&& w.za.lc.lc.deadline_spec() == Some(u64::MAX)
     &&& sat_open_path(w.zd.paths.paths, seq![AmpEv::Recv(400)], 1200)
     &&& sat_open_path(w.zy.paths.paths, seq![AmpEv::Recv(400), AmpEv::Sent(1200)], 0)
     &&& sat_open_path(w.zs.paths.paths, seq![AmpEv::Recv(400), AmpEv::Sent(1200), AmpEv::Recv(1200)], w.zs.paths.paths.path(0).budget)

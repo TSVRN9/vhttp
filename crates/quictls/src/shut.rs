@@ -54,8 +54,8 @@ pub open spec fn close_logged(c: SpecConn) -> bool {
 /// that began here ends later than `now` (an end past the clock's range stands at `u64::MAX`), and a close counted as sent is in the log.
 #[verifier::opaque]
 pub open spec fn conn_shut(a: SpecConn, b: SpecConn, now: u64) -> bool {
-    &&& shut_went(a.v_phase_spec(), a.lc.lc.deadline_spec(), a.now, b.v_phase_spec(), b.lc.lc.deadline_spec(), b.now)
-    &&& a.v_phase_spec() is Open ==> shut_now(a.v_phase_spec(), b.v_phase_spec(), b.lc.lc.deadline_spec(), clamped(now, a.now))
+    &&& shut_went(a.v_phase_spec(), a.lc.lc.deadline_spec(), a.now, a.v_pto_spec(), b.v_phase_spec(), b.lc.lc.deadline_spec(), b.now, b.v_pto_spec())
+    &&& a.v_phase_spec() is Open ==> shut_now(a.v_phase_spec(), b.v_phase_spec(), b.lc.lc.deadline_spec(), clamped(now, a.now), b.v_pto_spec())
     // The clock is never ahead of the calls' times.
     &&& !(b.v_phase_spec() is Closed) ==> b.now <= clamped(now, a.now)
     &&& close_logged(a) ==> close_logged(b)
@@ -81,6 +81,7 @@ pub proof fn lemma_shut_same(a: SpecConn, b: SpecConn, now: u64)
         b.lc.lc == a.lc.lc,
         b.now == a.now,
         b.v_out_log() == a.v_out_log(),
+        a.v_phase_spec() is Closing || a.v_phase_spec() is Draining ==> b.v_pto_spec() <= a.v_pto_spec(),
     ensures
         conn_shut(a, b, now),
 {
@@ -110,6 +111,7 @@ proof fn lemma_shut_then(a: SpecConn, b: SpecConn, c: SpecConn, now: u64)
 /// A step that leaves the closing state as it is, first.
 proof fn lemma_shut_calm(a: SpecConn, b: SpecConn, c: SpecConn, now: u64)
     requires
+        a.v_phase_spec() is Open,
         b.lc.lc == a.lc.lc,
         b.now == clamped(now, a.now),
         c.now == b.now,

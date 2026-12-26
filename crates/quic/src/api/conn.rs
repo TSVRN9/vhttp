@@ -1396,11 +1396,11 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
     let lc = Lifecycle::new();
     let reason: Vec<u8> = Vec::new();
     let mut lx = Lifecycle::new();
-    lx.enter_closing(0, 1, false, 0x178, reason.as_slice());
+    lx.enter_closing(0, u64::MAX, false, 0x178, reason.as_slice());
     let mut lcl = Lifecycle::new();
-    lcl.enter_closing(0, 1, true, 0x100, reason.as_slice());
+    lcl.enter_closing(0, u64::MAX, true, 0x100, reason.as_slice());
     let mut la = Lifecycle::new();
-    la.enter_closing(0, 1, false, 0x128, reason.as_slice());
+    la.enter_closing(0, u64::MAX, false, 0x128, reason.as_slice());
     let idle = IdleTimer::new(0);
     let recv_i = RecvPns::new(PacketKind::Initial);
     let recv_h = RecvPns::new(PacketKind::Handshake);
