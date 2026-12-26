@@ -860,6 +860,57 @@ proof fn lemma_key_failed(l0: Seq<Call>, l1: Seq<Call>, l: Seq<Call>, cert: Seq<
     }
 }
 
+/// The socket could not be made after both files were read: what `allowed_start_err` asks of the calls since `l0`.
+#[verifier::spinoff_prover]
+proof fn lemma_no_socket(l0: Seq<Call>, l: Seq<Call>, argv: Strs, at: loader::Addr, e: Refusal, cfd: i32, cert: Strs, kfd: i32, key: Strs)
+    requires
+        spec_args(argv) matches Some(a) && spec_listen(argv, a) == Some(at) && {
+            let f = file_calls(argv[a.cert], cfd, cert) + file_calls(argv[a.key], kfd, key);
+            &&& l.len() > l0.len() + f.len()
+            &&& l.take((l0 + f).len() as int) == l0 + f
+            &&& exists|fd: i32| cut_short(l.skip((l0 + f).len() as int), #[trigger] socket_calls(fd, at))
+        },
+        allowed_socket_err(l.last(), e),
+    ensures
+        exists|fd: i32| #[trigger] unmade(argv, l.skip(l0.len() as int), e, cfd, cert, kfd, key, fd, (0, 0)),
+{
+    let a = spec_args(argv)->Some_0;
+    let f = file_calls(argv[a.cert], cfd, cert) + file_calls(argv[a.key], kfd, key);
+    let fd = choose|fd: i32| cut_short(l.skip((l0 + f).len() as int), #[trigger] socket_calls(fd, at));
+    lemma_prefix(l0, f, l);
+    assert(unmade(argv, l.skip(l0.len() as int), e, cfd, cert, kfd, key, fd, (0, 0)));
+}
+
+/// The signals' descriptor could not be made after the socket was: the same.
+#[verifier::spinoff_prover]
+proof fn lemma_no_signals(
+    l0: Seq<Call>,
+    l: Seq<Call>,
+    argv: Strs,
+    at: loader::Addr,
+    e: Refusal,
+    cfd: i32,
+    cert: Strs,
+    kfd: i32,
+    key: Strs,
+    fd: i32,
+    acts: (u64, u64),
+)
+    requires
+        spec_args(argv) matches Some(a) && spec_listen(argv, a) == Some(at) && {
+            let s = file_calls(argv[a.cert], cfd, cert) + file_calls(argv[a.key], kfd, key) + socket_calls(fd, at);
+            &&& l.len() > l0.len() + s.len()
+            &&& l.take((l0 + s).len() as int) == l0 + s
+            &&& cut_short(l.skip((l0 + s).len() as int), signal_calls(0, acts))
+        },
+        allowed_signal_err(l.last(), e),
+    ensures
+        unmade(argv, l.skip(l0.len() as int), e, cfd, cert, kfd, key, fd, acts),
+{
+    let a = spec_args(argv)->Some_0;
+    lemma_prefix(l0, file_calls(argv[a.cert], cfd, cert) + file_calls(argv[a.key], kfd, key) + socket_calls(fd, at), l);
+}
+
 /// Reads the two files the arguments name and makes the socket (`started`): the certificate file, the key file,
 /// the socket, the signals' descriptor, and the calls made. The key file goes into the caller's `key`, which holds nothing but
 /// zeros after a refusal (tr-43).
@@ -933,10 +984,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>, key: &mut Vec<u8>, Tra
         Ok(s) => s,
         Err(e) => {
             proof {
-                let new = h.log().skip(l0.len() as int);
-                let fd = choose|fd: i32| cut_short(h.log().skip(l2.len() as int), #[trigger] socket_calls(fd, at));
-                lemma_prefix(l0, f, h.log());
-                assert(unmade(sa, new, e, cg.0, cg.1, kg.0, kg.1, fd, (0, 0)));
+                lemma_no_socket(l0, h.log(), sa, at, e, cg.0, cg.1, kg.0, kg.1);
             }
             let _ = forget(key);
             return Err(e);
@@ -948,10 +996,8 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>, key: &mut Vec<u8>, Tra
         Ok(s) => s,
         Err(e) => {
             proof {
-                let new = h.log().skip(l0.len() as int);
                 assert(l3 =~= l0 + (f + socket_calls(sock, at)));
-                lemma_prefix(l0, f + socket_calls(sock, at), h.log());
-                assert(unmade(sa, new, e, cg.0, cg.1, kg.0, kg.1, sock, acts));
+                lemma_no_signals(l0, h.log(), sa, at, e, cg.0, cg.1, kg.0, kg.1, sock, acts);
             }
             let _ = forget(key);
             return Err(e);
