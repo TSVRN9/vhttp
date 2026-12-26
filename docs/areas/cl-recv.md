@@ -11,7 +11,7 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 | 4. `begun_ok`: a client's first Initial gets a connection or a Retry, or there is a reason not to | proved (`begun.rs`, `unlucky.rs`) |
 | 5. `all_opened`, `errors_seen` | said of the lives, packets in error too, by `heard_out.rs`, `first_out.rs`, `second_out.rs` (docs/areas/cl-received.md) |
 | 5b. `reset_seen` | said of the lives by `reset_out.rs`, of a datagram whose first bytes name no connection there; the others are open (below) |
-| 6. gate-walk-ends: what the walk over a datagram's packets leaves out | said over the run (`whole_by`, `error_dropped`), proved; the fix of the walk itself is open |
+| 6. gate-walk-ends: what the walk over a datagram's packets leaves out | said over the run (`whole_by`, `error_dropped`), proved; the walk goes on behind a packet in error (cl-recvfix); two in error in one datagram: row gate-walk-errors |
 
 ## How it goes to the lives
 
@@ -57,14 +57,14 @@ Not said yet: a datagram whose first bytes name the connection itself (`receive`
 ## What `all_opened` and `errors_seen` needed
 
 `taken::drops_known` has, of each datagram for a connection there: every packet that opens is processed or dropped for a reason (`dropped_for`), one in error closes or is dropped for a reason, and what the walk
-did not come to lies behind a packet in error or past the integrity limit. To the lives:
+leaves out is a packet in error in front of another, or lies past the integrity limit. To the lives:
 
 1. The keys: `opens_at` is of the keys the connection holds, `all_opened` of `keys_of` with `tries_gen` over the acts. `heard` has one direction (a key used is `keys_of`'s); missing: a key of
    `keys_of` that is not `discarded` is held, for 1-RTT the generations of `tries_gen`.
 2. The reasons, over the acts: `not_ours` to `misplaced` or `addressed`; `no_room` to `takes_from`; `ended_before` to `ending`; the challenges to `echoes_due`; `refused_for` to `full_record` and `forgotten`.
    Each at an `n` between the datagram and the turn's end (`in_order_at`): acts only grow by the packets of this datagram there, in order.
 3. Past the integrity limit the connection closes in that `receive` (`ending`).
-4. False of the server until the walk goes on behind a packet in error that the gate drops (row gate-walk-ends).
+4. Was false of the server until the walk went on behind a packet in error that the gate drops (docs/rca/2026-12-26-walk-before-the-gate.md).
 5. The second pass over the datagram that completed the handshake, the stash, and the first datagram of a connection have no `drops_known`.
 
 ## Findings

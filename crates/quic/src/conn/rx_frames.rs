@@ -238,6 +238,41 @@ impl Connection {
         }
     }
 
+    /// The paths after the client's connection IDs changed: none keeps one that is retired (`rewrite_stale`), and each that has none is given one (`assign_owed`).
+    #[verifier::spinoff_prover]
+    fn settle_stale(&mut self, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= super::cids::c_rw_stale() + super::cids::c_owed(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+        ensures
+            final(bud).asked() <= old(bud).asked() + 4 * crate::ask::m_cid() + 320,
+            old(bud).n() - final(bud).n() <= super::cids::c_rw_stale() + super::cids::c_owed(),
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            old(self).not_stale(old(self).paths.active_spec()) ==> final(self).lc == old(self).lc,
+            final(self).spin == old(self).spin || final(self).spin == rand_spin(rand@),
+            Connection::n9_kept(Connection { spin: final(self).spin, ..*old(self) }, *final(self)),
+            Connection::n9_from(*old(self), *final(self), rand@),
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
+        self.rewrite_stale(rand, Tracked(bud));
+        let ghost s1 = *self;
+        if !self.is_closed() {
+            self.assign_owed(rand, Tracked(bud));
+        }
+        proof {
+            crate::api_spec::path_heard::lemma_tr_trans(old(self).paths, s1.paths, self.paths);
+        }
+    }
+
     /// NEW_CONNECTION_ID or RETIRE_CONNECTION_ID, in a packet with this DCID.
     #[verifier::spinoff_prover]
     pub(super) fn on_cid_frame(&mut self, dcid: &[u8], f: &Frame, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
@@ -312,13 +347,8 @@ impl Connection {
                         assert(n0.not_stale(n0.paths.active_spec()));
                     }
                 }
-                self.rewrite_stale(rand, Tracked(bud));
-                let ghost s1 = *self;
-                if !self.is_closed() {
-                    self.assign_owed(rand, Tracked(bud));
-                }
+                self.settle_stale(rand, Tracked(bud));
                 proof {
-                    crate::api_spec::path_heard::lemma_tr_trans(s0.paths, s1.paths, self.paths);
                     reveal(parts::wf_parts);
                     assert(n0.peer_cids.retire_pending_spec() =~= s0.peer_cids.retire_pending_spec() + crate::cid::seq_range(
                         s0.peer_cids.largest_rpt_spec(), *retire_prior_to));

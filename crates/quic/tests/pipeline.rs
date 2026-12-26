@@ -187,6 +187,44 @@ fn receive_then_error() {
     assert!(client_open(&out).contains(&cc));
 }
 
+/// A 42-byte client Initial like `reserved_pn4`, its number `n`.
+fn reserved_pn(n: u8) -> Vec<u8> {
+    let mut h = hex("cb00000001088394c8f03e51570800004018000000");
+    h.push(n);
+    build(&h, 18, n as u64, &[0x01, 0, 0, 0], &CLIENT)
+}
+
+/// RFC 9000 §12.2: each coalesced packet is processed individually. In front lies a second packet 2, in error: the gate drops it as a duplicate, and packet 3
+/// behind it is taken all the same (docs/rca/2026-12-26-walk-before-the-gate.md).
+#[test]
+fn packet_behind_a_dropped_error_is_taken() {
+    let mut c = accepted_a2();
+    let d = [reserved_pn(2), ini(&[], 3, vec![Frame::Ping], 1200 - 42 - 39)].concat();
+    assert_eq!(d.len(), 1200);
+    receive(&mut c, &d, 0, 5, &rnd(2), &K);
+    assert_eq!(c.phase(), Phase::Open);
+    assert_eq!(c.largest_pn(PacketKind::Initial), Some(3));
+}
+
+/// An error that the gate lets through still closes, whatever lies behind it.
+#[test]
+fn error_in_front_closes() {
+    let mut c = accepted_a2();
+    receive(&mut c, &[reserved_pn(4), ini(&[], 3, vec![Frame::Ping], 1200 - 42 - 39)].concat(), 0, 5, &rnd(2), &K);
+    assert_eq!(c.phase(), Phase::Closing);
+    assert_eq!(c.close_info(), &Some((false, 0x0a, vec![])));
+    assert_eq!(c.largest_pn(PacketKind::Initial), Some(3));
+}
+
+/// The datagram that begins a connection: the first packet that opens begins it. The one in error in front names no Source Connection ID, so it is not of that
+/// connection (RFC 9000 §7.2) and closes nothing.
+#[test]
+fn first_packet_behind_an_error_begins() {
+    let c = accept_datagram(&[reserved_pn(4), ini(&C1, 2, crypto(), 1200 - 42 - 291)].concat(), 0, 0, &rnd(1), &ltp(), &K).0.expect("accepted");
+    assert_eq!(c.phase(), Phase::Open);
+    assert_eq!(c.largest_pn(PacketKind::Initial), Some(2));
+}
+
 #[test]
 fn receive_counts_undecryptable() {
     let mut c = accepted_a2();
