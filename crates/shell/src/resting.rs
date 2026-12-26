@@ -333,7 +333,7 @@ proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         crate::rest_held::none_owed(h, cfg, l, a),
-        d is Control || d is Challenge || past_handshake(h, cfg, l, a, d) || d is Done || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData) || (d matches Duty::Stream(id, o) && !is_new(h, l, a, id, o)) || (d matches Duty::Reset(id) && reset_by(frames_out(h, a), id)),
+        d is Control || d is Challenge || past_handshake(h, cfg, l, a, d) || d is Done || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData) || (d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))) || (d matches Duty::Reset(id) && reset_by(frames_out(h, a), id)),
     ensures
         !owes(h, cfg, l, a, until, d),
 {
@@ -349,7 +349,11 @@ proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     }
     if let Duty::Stream(id, o) = d {
         if may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && hs_complete(h, cfg, l, a) {
-            crate::home_sent::lemma_old_paid(h, cfg, l, a, id, o);
+            if is_new(h, l, a, id, o) {
+                crate::home_new::lemma_new_paid(h, cfg, l, a, id, o);
+            } else {
+                crate::home_sent::lemma_old_paid(h, cfg, l, a, id, o);
+            }
         }
     }
 }

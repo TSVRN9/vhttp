@@ -58,7 +58,7 @@ pub open spec fn high_in(c: SpecConn, id: u64) -> nat {
 }
 
 /// An offset a frame reaches is at most the largest.
-proof fn lemma_high_ge(fs: Seq<SpecFrame>, id: u64, i: int)
+pub proof fn lemma_high_ge(fs: Seq<SpecFrame>, id: u64, i: int)
     requires
         0 <= i < fs.len(),
     ensures
@@ -230,7 +230,7 @@ pub open spec fn credit_all(c: SpecConn) -> u64 {
 
 /// The credit that the streams go by.
 #[verifier::spinoff_prover]
-proof fn lemma_credit_is(c: SpecConn, t: Streams, id: u64)
+pub proof fn lemma_credit_is(c: SpecConn, t: Streams, id: u64)
     requires
         clear(c),
         c.streams.streams == Some(t),
@@ -302,6 +302,22 @@ proof fn lemma_holders_unpaid(v: SpecH3Server, t: Streams, js: Seq<u64>, id: u64
             assert(t.wrote(j).len() <= v.v_emitted(j).len());
         }
     }
+}
+
+/// A connection that wrote something knows the client's transport parameters.
+#[verifier::spinoff_prover]
+pub proof fn lemma_new_tp(v: SpecH3Server, id: u64)
+    requires
+        clear(v.conn),
+        h3s_bytes_ok(v),
+        v.v_emitted(id).len() > 0,
+    ensures
+        v.conn.hs.peer_tp is Some,
+{
+    reveal(h3s_bytes_ok);
+    assert(h3s_bytes_on(v, id));
+    assert(v.conn.streams.streams == Some(v.conn.streams.streams->0));
+    lemma_credit_is(v.conn, v.conn.streams.streams->0, id);
 }
 
 /// RFC 9000 §4.1, §13.3: of a connection at rest whose glue can write no more, bytes of a stream never sent, with the client's credit for

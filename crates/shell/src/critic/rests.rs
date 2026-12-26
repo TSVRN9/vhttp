@@ -62,6 +62,7 @@ pub proof fn lemma_waited_owing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at
 }
 
 /// So one is that has taken an acknowledgement and still counts the packet in flight.
+#[verifier::spinoff_prover]
 pub proof fn lemma_waited_uncounted_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, m: int)
     requires
         read_at(h, l, at, i, until),
@@ -149,6 +150,7 @@ pub open spec fn may_do(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
 }
 
 /// And one that asked the client to stop sending on `id`, by its frame `n`, lost each packet that said so, and does not know the stream's end.
+#[verifier::spinoff_prover]
 pub proof fn lemma_waited_unstopped_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64, n: int)
     requires
         read_at(h, l, at, i, until),
@@ -170,6 +172,7 @@ pub proof fn lemma_waited_unstopped_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 }
 
 /// And one whose client has used all the credit `n` that packets not lost gave it, for the connection, with no byte missing.
+#[verifier::spinoff_prover]
 pub proof fn lemma_waited_creditless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, n: u64)
     requires
         read_at(h, l, at, i, until),
@@ -191,6 +194,7 @@ pub proof fn lemma_waited_creditless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 }
 
 /// Or for a stream it did not end and was not asked to stop: a request longer than the window.
+#[verifier::spinoff_prover]
 pub proof fn lemma_waited_windowless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64, n: u64)
     requires
         read_at(h, l, at, i, until),
@@ -211,7 +215,18 @@ pub proof fn lemma_waited_windowless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::StreamData(id, n));
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_undone_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
+    requires
+        may_do(g, cfg, l, a),
+        owes_done(g, cfg, l, a),
+    ensures
+        owes(g, cfg, l, a, until, Duty::Done),
+{
+}
+
 /// And one whose handshake is complete, with room to send, and that sent no HANDSHAKE_DONE or lost each packet that had one.
+#[verifier::spinoff_prover]
 pub proof fn lemma_waited_undone_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>)
     requires
         read_at(h, l, at, i, until),
@@ -230,6 +245,7 @@ pub proof fn lemma_waited_undone_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     ensures
         !rests(h, cfg, l),
 {
+    lemma_undone_owed(h.take(at), cfg, l, l.acts.take(i), until);
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Done);
 }
 

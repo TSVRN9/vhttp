@@ -9,10 +9,43 @@ use crate::theorem::*;
 
 verus! {
 
+/// A packet neither acknowledged nor lost has data of stream `id`.
+pub open spec fn airborne(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+    let fo = frames_out(h, a);
+    exists|i: int|
+        0 <= i < fo.len() && !is_acked(a, (#[trigger] fo[i]).k, fo[i].pn) && !is_lost(a, fo[i].k, fo[i].pn) && (fo[i].f matches SpecFrame::Stream {
+            stream_id,
+            data,
+            ..
+        } && stream_id == id && data.len() > 0)
+}
+
+/// Stream `id` has bytes that the client has yet to acknowledge.
+pub open spec fn busy(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
+    airborne(h, a, id) || l.out.contains_key(id) && high(frames_out(h, a), id) < l.out[id].len()
+}
+
+/// Ten other streams have, `js`: as many as we keep bytes to send again for.
+pub open spec fn ten_busy(h: Seq<Ev>, l: Life, a: Seq<Act>, js: Seq<u64>, id: u64) -> bool {
+    &&& js.len() >= quic::streams::BUFFERS && js.no_duplicates() && !js.contains(id)
+    &&& forall|i: int| 0 <= i < js.len() ==> busy(h, l, a, #[trigger] js[i])
+}
+
+/// What new bytes of stream `id` may yet wait for, by what is proved: always the client, whose acknowledgement (or our finding a loss) ends it.
+/// Some of the stream is on its way; or the connection's credit has no full piece left while a stream's data is on its way; or ten other
+/// streams have bytes the client has yet to acknowledge. A server with nothing in flight and none of the ten never waits.
+#[verifier::opaque]
+pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
+    ||| airborne(h, a, id)
+    ||| may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)) - high_all(frames_out(h, a)) < quic::ranges::FLOOR && exists|j: u64| #[trigger] airborne(h, a, j)
+    ||| exists|js: Seq<u64>| #[trigger] ten_busy(h, l, a, js, id)
+}
+
 /// The duties proved: what was received is used, by TLS, by HTTP/3 and by the congestion controller; and a 1-RTT probe goes out when its
 /// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE, RETIRE_CONNECTION_ID, STOP_SENDING, and
 /// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection and for each stream; and each byte of a
-/// stream once it was sent, and its end once all of them were; and a RESET_STREAM once it was sent. HTTP/3's
+/// stream once it was sent, and its end once all of them were, and a byte never sent unless it is `held_up`; and a RESET_STREAM once it was
+/// sent. HTTP/3's
 /// control stream is written once the handshake is complete, and the path the client is on, or left, is challenged.
 /// Of the handshake's own packets (their CRYPTO data, their probes) only what waited once it was complete.
 pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
@@ -20,7 +53,7 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
     ||| past_handshake(h, cfg, l, a, d)
     ||| d matches Duty::Probe(k, _) && k is OneRtt
     ||| params_ok(cfg) && (d is Data || d is StreamData)
-    ||| d matches Duty::Stream(id, o) && !is_new(h, l, a, id, o)
+    ||| d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))
     ||| d matches Duty::Reset(id) && reset_by(frames_out(h, a), id)
 }
 

@@ -76,13 +76,10 @@ proof fn lemma_byte_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
     ensures
         able(h, cfg, l, a, Duty::Stream(id, n)),
 {
-    hide(tls);
-    hide(may_go);
-    hide(has_credit);
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_byte_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
+pub proof fn lemma_byte_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
     requires
         free(h, cfg, l, a),
         owes_stream(h, cfg, a, l, id, n),
@@ -97,7 +94,7 @@ proof fn lemma_byte_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_byte_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat)
+pub proof fn lemma_byte_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat)
     requires
         free(h, cfg, l, a),
         has_credit(h, cfg, l, a, id, n),

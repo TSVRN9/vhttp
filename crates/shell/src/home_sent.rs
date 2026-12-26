@@ -211,7 +211,7 @@ proof fn lemma_high_at(fs: Seq<Fr>, id: u64, o: nat) -> (i: int)
 }
 
 /// A frame of ours that resets stream `id`, in a packet not lost.
-proof fn lemma_reset_kept(h: Seq<Ev>, a: Seq<Act>, id: u64, code: u64, final_size: u64)
+pub proof fn lemma_reset_kept(h: Seq<Ev>, a: Seq<Act>, id: u64, code: u64, final_size: u64)
     requires
         kept_in(h, a, RecFrame::ResetStream { id, code, final_size }),
     ensures
@@ -312,9 +312,10 @@ pub proof fn lemma_bytes_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
 // The end of a response
 // =====================================================================================================================
 
-/// The responses of `w`'s lives are those `ls` have.
+/// The responses of `w`'s lives are those `ls` have, and `ls` wrote no less on the control stream.
 pub open spec fn outs_as(w: World, ls: Seq<Life>) -> bool {
-    forall|j: int, id: u64| 0 <= j < w.ls.len() && id % 4 == 0 && #[trigger] w.ls[j].out.contains_key(id) ==> ls[j].out.contains_key(id)
+    &&& forall|j: int| 0 <= j < w.ls.len() && (#[trigger] w.ls[j]).out.contains_key(3) ==> ls[j].out.contains_key(3) && w.ls[j].out[3].len() <= ls[j].out[3].len()
+    &&& forall|j: int, id: u64| 0 <= j < w.ls.len() && id % 4 == 0 && #[trigger] w.ls[j].out.contains_key(id) ==> ls[j].out.contains_key(id)
         && ls[j].out[id] == w.ls[j].out[id]
 }
 
@@ -338,6 +339,12 @@ pub proof fn lemma_outs_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
             assert(life_grows(w.ls[j], g.ls[j]));
             lemma_life_on(run[m - 1], units[m - 1], run[m], w, g, j);
             assert(g.ls[j].out.contains_key(id));
+        }
+        assert forall|j: int| 0 <= j < w.ls.len() && (#[trigger] w.ls[j]).out.contains_key(3) implies ls[j].out.contains_key(3) && w.ls[j].out[3].len()
+            <= ls[j].out[3].len() by {
+            assert(life_grows(w.ls[j], g.ls[j]));
+            lemma_life_on(run[m - 1], units[m - 1], run[m], w, g, j);
+            assert(g.ls[j].out.contains_key(3));
         }
         lemma_outs_at(h, cfg, run, units, ls, k, m - 1);
     }
@@ -365,7 +372,7 @@ proof fn lemma_packets_piece(out: Map<u64, Seq<u8>>, ps: Seq<SpecOutPacket>, i: 
 }
 
 /// Every frame of a log whose packets hold pieces of `out` is one.
-proof fn lemma_log_piece(out: Map<u64, Seq<u8>>, log: Seq<SpecOutDatagram>, i: int)
+pub proof fn lemma_log_piece(out: Map<u64, Seq<u8>>, log: Seq<SpecOutDatagram>, i: int)
     requires
         all_from(out, log.map_values(|l: SpecOutDatagram| l.packets)),
         0 <= i < log_frames(log).len(),
@@ -389,7 +396,7 @@ proof fn lemma_log_piece(out: Map<u64, Seq<u8>>, log: Seq<SpecOutDatagram>, i: i
 }
 
 /// What connection `q` wrote on request stream `id`, by its life's acts `b`: something, whole, that fits, and what `l` has there.
-proof fn lemma_replied_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
+pub proof fn lemma_replied_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
     requires
         known(h, cfg, l, q),
         q.h3s.conn.v_phase_spec() is Open,
