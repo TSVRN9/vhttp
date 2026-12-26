@@ -56,6 +56,7 @@ verus! {
 pub open spec fn unit_ended(p: SpecQuicServer, q: SpecQuicServer, now: u64, timed: bool) -> bool {
     &&& log_ext(p.log, q.log)
     &&& undisturbed(p.h3s.conn, q.h3s.conn)
+    &&& q == p || quictls::api_spec::qs_gone::timer_told(p) && quic::conn::conn_ld_ok(p.h3s.conn) && quic::conn::conn_ld_ok(q.h3s.conn)
     &&& ended_in(p.h3s.conn, q.h3s.conn, now, timed)
 }
 
@@ -288,9 +289,8 @@ proof fn lemma_unit_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 proof fn lemma_pto_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, s: SpecSlot, n: SpecSlot, now: u64, x: Addr)
     requires
         counts_seen(h, cfg, l, f, s, now, x),
-        tps_seen(h, cfg, l, f, s.q),
-        quic::api::conn::conn_inv(s.q.h3s.conn),
-        quic::api::conn::conn_inv(n.q.h3s.conn),
+        quictls::api_spec::qs_gone::timer_told(s.q),
+        quic::conn::conn_ld_ok(s.q.h3s.conn) && quic::conn::conn_ld_ok(n.q.h3s.conn),
         s.q.h3s.conn.v_phase_spec() is Open,
         undisturbed(s.q.h3s.conn, n.q.h3s.conn),
         crate::slot_paths::slot_on_paths(n),
@@ -321,11 +321,10 @@ proof fn lemma_pto_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, s: Sp
     }
     let mad = b.v_peer_mad_spec();
     assert(mad == their_mad(tls(h, cfg, l, f).1)) by {
-        reveal(tps_seen);
+        reveal(quictls::api_spec::qs_gone::timer_told);
     }
     lemma_unfold_v_pto_spec(b);
     let ps = b.paths.paths;
-    ps.lemma_wf();
     quic::api_spec::conn_paths::lemma_conn_paths(b);
     assert(ps.has(0)) by {
         assert(n.addrs.dom().contains(0));
@@ -916,74 +915,152 @@ proof fn lemma_kept_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_kept_on(h, cfg, run, units, m + 1, i, c, end_of(run, m, c));
 }
 
-/// That end is no sooner than three times the PTO that the whole acts tell, from the time of the unit.
+/// What the acts `f` of life `j` tell of the connection of slot `c`, open at view `m`.
 #[verifier::spinoff_prover]
-proof fn lemma_end_late(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, x: Addr)
+proof fn lemma_ender_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, x: Addr, j: int, f: Seq<Act>)
     requires
-        run_told(h, cfg, run, units, ts),
-        i <= units.len(),
-        ends_unit(run, m, i, c),
-        run[m].slots.contains_key(c),
-        spoke_last(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v),
-        tps_as(led_of(run, units, m).0, ts),
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        led_of(run, units, m).0.who.contains_key(c),
+        led_of(run, units, m).0.who[c] == j,
+        whole_of(run, units, m)[j] == f,
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
         tps_as(led_of(run, units, m).0, ls),
-        stayed(h, led_of(run, units, m).0, led_of(run, units, m).0.who[c], x),
+        stayed(h, led_of(run, units, m).0, j, x),
+    ensures
+        counts_seen(h, cfg, ls[j], f, run[m].slots[c], run[m].last_now, x),
+{
+    lemma_read_counts(h, cfg, run, units, ls, m, c, x);
+}
+
+proof fn lemma_counts_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: SpecSlot, now: u64, x: Addr)
+    requires
+        counts_seen(h, cfg, l, a, s, now, x),
+    ensures
+        homebody(h, a, x),
+        time_of(h, a) == now,
+        s.addrs.contains_key(0),
+{
+    reveal(counts_seen);
+    reveal(crate::home_pto::seen_all);
+    reveal(stands);
+    reveal(home_slot);
+}
+
+/// Three times the PTO that the unit `m`, which ended it, left.
+#[verifier::spinoff_prover]
+proof fn lemma_ender_pto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, f: Seq<Act>, m: int, c: ConnId, timed: bool, x: Addr)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        unit_ended(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now, timed),
+        counts_seen(h, cfg, l, f, run[m].slots[c], run[m].last_now, x),
+        run[m].slots[c].addrs.contains_key(0),
     ensures
         ({
-            let j = led_of(run, units, i).0.who[c];
-            let f = whole_of(run, units, m + 1)[j];
-            &&& run[m + 1].slots[c].q.h3s.conn.v_pto_spec() == u64::MAX || end_of(run, m, c) >= time_of(h, f) + kept_for(h, cfg, ls[j], f, false)
-            &&& time_of(h, f) == run[m].last_now
+            let p = run[m + 1].slots[c].q.h3s.conn.v_pto_spec();
+            p == u64::MAX || 3 * p >= kept_for(h, cfg, l, f, false)
         }),
 {
-    hide(server_ok_run);
-    hide(lives_told);
-    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_told(h, cfg, ts)) by {
-        reveal(run_told);
-    }
-    lemma_ender(h, cfg, run, units, m, i, c, v);
-    let j = led_of(run, units, i).0.who[c];
     let (s, n) = (run[m].slots[c], run[m + 1].slots[c]);
-    let f = whole_of(run, units, m)[j];
-    lemma_read_counts(h, cfg, run, units, ls, m, c, x);
-    lemma_home_rtt(h, cfg, ls, run, units, m, c, x);
-    lemma_slots_sound_at(h, cfg, run, units, m, c);
-    lemma_slots_sound_at(h, cfg, run, units, m + 1, c);
-    lemma_read_tps(h, cfg, run, units, ts, ls, m, c, x);
+    assert(crate::slot_paths::slot_on_paths(n)) by {
+        crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, m + 1);
+        reveal(crate::slot_paths::slots_on_paths);
+    }
     assert(n.addrs.contains_key(0)) by {
-        assert(run[m + 1].slots.contains_key(c));
         assert(unit_ok(run[m], units[m], run[m + 1]));
         lemma_zero_kept(run[m], units[m], run[m + 1], c);
     }
-    assert(undisturbed(s.q.h3s.conn, n.q.h3s.conn)) by {
-        reveal(unit_ended);
-    }
-    lemma_pto_left(h, cfg, ls[j], f, s, n, run[m].last_now, x);
-    lemma_whole_home(h, cfg, run, units, ls, m, c, x);
+    reveal(unit_ended);
+    lemma_pto_left(h, cfg, l, f, s, n, run[m].last_now, x);
+}
+
+/// The acts of life `j`, `f` before the unit `m` that ended it and `g` after, say the same of how long it is kept.
+#[verifier::spinoff_prover]
+proof fn lemma_ender_like(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, i: int, c: ConnId, v: int, x: Addr, j: int, f: Seq<Act>, g: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        i <= units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        led_of(run, units, i).0.who[c] == j,
+        spoke_last(led_of(run, units, i).0.ls[j].acts, v),
+        f == whole_of(run, units, m)[j],
+        g == whole_of(run, units, m + 1)[j],
+        homebody(h, f, x),
+    ensures
+        said_like(h, cfg, l, f, g, x),
+{
+    lemma_ender(h, cfg, run, units, m, i, c, v);
+    assert(run[m + 1].slots.contains_key(c));
     assert(led_of(run, units, m).0.ls[j].acts.len() > 0) by {
         lemma_idled(h, cfg, run, units, m);
         reveal(idled_at);
     }
-    lemma_ender_acts(h, cfg, run, units, m, c, ls[j], x);
+    lemma_ender_acts(h, cfg, run, units, m, c, l, x);
+}
+
+/// Slot `c` holds life `j` before and after the unit that ended its connection.
+#[verifier::spinoff_prover]
+proof fn lemma_ender_who(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        i <= units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        led_of(run, units, i).0.who[c] == j,
+        spoke_last(led_of(run, units, i).0.ls[j].acts, v),
+    ensures
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        run[m + 1].slots.contains_key(c),
+        unit_ended(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now, times_out(run[m], units[m], run[m + 1], c)),
+{
+    lemma_ender(h, cfg, run, units, m, i, c, v);
+}
+
+/// The end `end_of` says, over the acts.
+proof fn lemma_end_sum(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: Seq<Act>, p: u64, t: u64, x: Addr)
+    requires
+        said_like(h, cfg, l, f, g, x),
+        p == u64::MAX || 3 * p >= kept_for(h, cfg, l, f, false),
+        time_of(h, f) == t,
+    ensures
+        p == u64::MAX || t + 3 * p >= time_of(h, g) + kept_for(h, cfg, l, g, false),
+        time_of(h, g) == t,
+{
     reveal(said_like);
 }
 
-/// The invariants of slot `c`'s connection, and its addresses.
+/// That end is no sooner than three times the PTO that the whole acts `g` tell, from the time of the unit.
 #[verifier::spinoff_prover]
-proof fn lemma_slots_sound_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+proof fn lemma_end_late(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, x: Addr, j: int, g: Seq<Act>)
     requires
+        server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
-        0 <= k <= units.len(),
-        run[k].slots.contains_key(c),
+        i <= units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        led_of(run, units, i).0.who[c] == j,
+        spoke_last(led_of(run, units, i).0.ls[j].acts, v),
+        g == whole_of(run, units, m + 1)[j],
+        tps_as(led_of(run, units, m).0, ls),
+        stayed(h, led_of(run, units, m).0, j, x),
     ensures
-        crate::dropped::slot_sound(run[k].slots[c].q),
-        quic::api::conn::conn_inv(run[k].slots[c].q.h3s.conn),
-        crate::slot_paths::slot_on_paths(run[k].slots[c]),
+        run[m + 1].slots[c].q.h3s.conn.v_pto_spec() == u64::MAX || end_of(run, m, c) >= time_of(h, g) + kept_for(h, cfg, ls[j], g, false),
+        time_of(h, g) == run[m].last_now,
 {
-    crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, k);
-    reveal(crate::slot_paths::slots_on_paths);
-    reveal(crate::dropped::slots_sound);
-    reveal(crate::dropped::slot_sound);
+    let f = whole_of(run, units, m)[j];
+    let (s, p) = (run[m].slots[c], run[m + 1].slots[c].q.h3s.conn.v_pto_spec());
+    lemma_ender_who(h, cfg, run, units, m, i, c, v, j);
+    lemma_ender_read(h, cfg, run, units, ls, m, c, x, j, f);
+    lemma_counts_told(h, cfg, ls[j], f, s, run[m].last_now, x);
+    lemma_ender_like(h, cfg, run, units, ls[j], m, i, c, v, x, j, f, g);
+    lemma_ender_pto(h, cfg, run, units, ls[j], f, m, c, times_out(run[m], units[m], run[m + 1], c), x);
+    lemma_end_sum(h, cfg, ls[j], f, g, p, run[m].last_now, x);
 }
 
 /// A slot keeps path 0's address.
@@ -1003,23 +1080,6 @@ proof fn lemma_zero_kept(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
             path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
     }
-}
-
-/// The whole acts of an open connection are of a client at `x`.
-#[verifier::spinoff_prover]
-proof fn lemma_whole_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, x: Addr)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= m <= units.len(),
-        led_of(run, units, m).0.who.contains_key(c),
-        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        counts_seen(h, cfg, ls[led_of(run, units, m).0.who[c]], whole_of(run, units, m)[led_of(run, units, m).0.who[c]], run[m].slots[c], run[m].last_now, x),
-    ensures
-        homebody(h, whole_of(run, units, m)[led_of(run, units, m).0.who[c]], x),
-{
-    hide(server_ok_run);
-    reveal(counts_seen);
-    reveal(home_slot);
 }
 
 } // verus!

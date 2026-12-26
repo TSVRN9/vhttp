@@ -548,6 +548,27 @@ proof fn lemma_stood_call(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     }
 }
 
+/// The recovery of the connection it ended is where its history led.
+#[verifier::spinoff_prover]
+proof fn lemma_call_led(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+    requires
+        call_at(old, new, t),
+        old.h3s.conn.v_phase_spec() is Open,
+        !(new.h3s.conn.v_phase_spec() is Open),
+    ensures
+        conn_ld_ok(old.h3s.conn) && conn_ld_ok(new.h3s.conn),
+        crate::api_spec::qs_gone::timer_told(old),
+{
+    reveal(receive_step);
+    reveal(timeout_step);
+    reveal(pump_step);
+    reveal(qs_reset_step);
+    reveal(transmit_step);
+    if still_call(old, new) {
+        crate::shut::lemma_still_open(old, new);
+    }
+}
+
 /// ... so what the probe timeout is made of is as it was before it.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unheard(old: SpecQuicServer, new: SpecQuicServer, t: u64)
@@ -558,7 +579,10 @@ pub proof fn lemma_unheard(old: SpecQuicServer, new: SpecQuicServer, t: u64)
         !(new.h3s.conn.v_phase_spec() is Open),
     ensures
         undisturbed(old.h3s.conn, new.h3s.conn),
+        conn_ld_ok(old.h3s.conn) && conn_ld_ok(new.h3s.conn),
+        crate::api_spec::qs_gone::timer_told(old),
 {
+    lemma_call_led(old, new, t);
     lemma_stood_call(old, new, t);
     lemma_ended_by(old, new, t);
     let (a, b) = (old.h3s.conn.ld, new.h3s.conn.ld);
@@ -589,6 +613,8 @@ pub proof fn lemma_undisturbed_transmit(old: SpecQuicServer, now: u64, new: Spec
     ensures
         undisturbed(old.h3s.conn, new.h3s.conn),
         new.log == old.log,
+        conn_ld_ok(old.h3s.conn) && conn_ld_ok(new.h3s.conn),
+        crate::api_spec::qs_gone::timer_told(old),
 {
     lemma_stood_transmit(old, now, new, p, out);
     super::acked::lemma_tx_mid(old, now, new, p, out);

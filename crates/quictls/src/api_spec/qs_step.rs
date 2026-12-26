@@ -154,6 +154,10 @@ pub open spec fn receive_step(
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
     &&& gone_told(new)
     &&& h3s_held_ok(new.h3s)
+    // RFC 9002 §6: its recovery is where its history led, open or not (so what a closing period's probe timeout is made of is told).
+    &&& quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec())
+    // RFC 9002 §6.2.1: what the loss detection timer reads was told by its log.
+    &&& timer_told(old)
 }
 
 /// `transmit(now, out) -> r`: the connection's `poll_transmit` through `H3ServerApi`, protected under the keys held
@@ -193,6 +197,8 @@ pub open spec fn transmit_step(
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.
     &&& timer_told(old)
+    // RFC 9002 §6: its recovery is where its history led, open or not (so what a closing period's probe timeout is made of is told).
+    &&& quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec())
 }
 
 /// What a transmit says of its seal (stated here for the rlimit of those who need only this).
@@ -434,6 +440,8 @@ pub open spec fn timeout_step(
     &&& few_told(new)
     // RFC 9002 §6.2.1: what the loss detection timer reads was told by its log.
     &&& timer_told(old)
+    // RFC 9002 §6: its recovery is where its history led, open or not (so what a closing period's probe timeout is made of is told).
+    &&& quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec())
 }
 
 /// `pump_backlog`'s CRYPTO feed: nothing when nothing waits to be fed, else one level's `feed` of at most `B_PUMP` bytes (`qs_ensures_feed`, whose
@@ -564,6 +572,8 @@ pub open spec fn pump_step(
         pump_mid_kp(old, now, r, new, s2, s2b, s3, s3c)
     // RFC 9000 §8.2.1: only the stash's refeed starts path challenges (crate::chals).
     &&& exists|v2: SpecQuicServer, v3: SpecQuicServer| #[trigger] pump_chals(old, now, r, new, v2, v3)
+    // RFC 9002 §6: its recovery is where its history led, open or not (so what a closing period's probe timeout is made of is told).
+    &&& quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec())
 }
 
 /// The path of the datagram kept.
