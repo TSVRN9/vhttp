@@ -747,11 +747,11 @@ pub open spec fn in_order_at(b: Seq<Act>, n: int, at: int, off: nat) -> bool {
 /// and `pn` would begin one run more. One that lengthens a run or joins two needs no room: it is owed (§13.2.1).
 pub open spec fn full_record(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
     ||| forgotten(a, k, pn)
-    ||| new_run(a, k, pn) && exists|s: Seq<u64>, i: int| #[trigger] ack_awaited(h, a, k, s, i)
+    ||| begins_run(a, k, pn) && exists|s: Seq<u64>, i: int| #[trigger] ack_awaited(h, a, k, s, i)
 }
 
 /// No packet of `k` was opened whose number is next to `pn`.
-pub open spec fn new_run(a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
+pub open spec fn begins_run(a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
     (pn == 0 || !was_opened(a, k, (pn - 1) as u64)) && (pn == u64::MAX || !was_opened(a, k, (pn + 1) as u64))
 }
 

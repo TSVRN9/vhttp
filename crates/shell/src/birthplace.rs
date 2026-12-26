@@ -153,27 +153,6 @@ pub proof fn lemma_homes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
 }
 
-/// A packet on another path than the first came from another address than the life's first datagram.
-pub proof fn lemma_not_home(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId, from: Addr, path: PathId, new: SpecSlot)
-    requires
-        homes(h, s, w),
-        w.who.contains_key(c),
-        path_of(s.slots[c], from, path, new),
-        path != 0,
-        addrs_apart(s.slots[c].addrs),
-    ensures
-        from != ev_peer(h[born(w.ls[w.who[c]])]),
-{
-    reveal(homes);
-    assert(home_at(h, s, w, c));
-    let m = s.slots[c].addrs;
-    if m.contains_key(path) {
-        assert(m[path] != m[0]);
-    } else {
-        assert(m[0] != from);
-    }
-}
-
 // ---- room for a path ------------------------------------------------------------------------------------------------------
 
 /// Paths below `MAX_PATHS` without `path` are fewer than `MAX_PATHS`.

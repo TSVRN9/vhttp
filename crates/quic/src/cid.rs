@@ -672,7 +672,7 @@ impl LocalCids {
     }
 
     /// An ID issued and in use still is in the list of those in use.
-    pub proof fn lemma_held(&self, s: u64)
+    pub proof fn lemma_id_held(&self, s: u64)
         requires
             self.wf(),
             s < self.issued().len(),

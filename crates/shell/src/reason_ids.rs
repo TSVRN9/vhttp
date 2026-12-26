@@ -41,28 +41,6 @@ verus! {
 
 // ---- the frames ------------------------------------------------------------------------------------------------------------
 
-proof fn lemma_times_none(fs: Seq<Fr>, f: SpecFrame, g: Seq<RxFr>)
-    requires
-        crate::judged::alike(g, fs),
-        times_in(fs, f) > 0,
-    ensures
-        frames_of(g).contains(f),
-    decreases fs.len(),
-{
-    let n = fs.len() - 1;
-    if fs.last().f == f {
-        assert(frames_of(g)[n] == g[n].f);
-    } else {
-        let u = g.drop_last();
-        assert forall|i: int| 0 <= i < u.len() implies (#[trigger] u[i]).k == fs.drop_last()[i].k && u[i].f == fs.drop_last()[i].f by {
-            assert(u[i] == g[i]);
-        }
-        lemma_times_none(fs.drop_last(), f, u);
-        let i = choose|i: int| 0 <= i < frames_of(u).len() && frames_of(u)[i] == f;
-        assert(frames_of(g)[i] == f);
-    }
-}
-
 proof fn lemma_times_some(fs: Seq<Fr>, f: SpecFrame, i: int)
     requires
         0 <= i < fs.len(),

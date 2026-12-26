@@ -136,19 +136,6 @@ pub proof fn lemma_count_log(l: Seq<RxPkt>)
     }
 }
 
-/// The PATH_CHALLENGE frames of a packet, as the master counts them.
-pub proof fn lemma_count_ch(fs: Seq<SpecFrame>)
-    ensures
-        fs.filter(|f: SpecFrame| f is PathChallenge).len() == v_count_ch(fs),
-    decreases fs.len(),
-{
-    reveal(Seq::filter);
-    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_count_ch(fs);
-    if fs.len() > 0 {
-        lemma_count_ch(fs.drop_last());
-    }
-}
-
 pub proof fn lemma_ch_app(l: Seq<RxPkt>, path: PathId, t: u64, s: nat, ps: Seq<quic::datagram::SpecPlain>, u: Seq<bool>)
     ensures
         ch_all(l + marked_pkts(path, t, s, ps, u)) == ch_all(l) + quic::api_spec::refusals::took_ch(ps, u),

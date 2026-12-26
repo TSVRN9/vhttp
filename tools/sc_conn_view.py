@@ -324,14 +324,15 @@ ENDED_STEP['on_reset_candidate'] = ['conn_tail_ended(old, new)']
 for _op in ('close', 'on_datagram', 'on_reset_candidate'):
     ENDED_STEP[_op] += ['conn_shut_now(old, new)']
 REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new, r is None)']
-# N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
+# N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole. `echoes_out` (RFC 9000 §8.2.2,
+# api_spec/echoes.rs): the PATH_CHALLENGEs still to answer; conn/api_impl.rs has it from the invariant (`lemma_step_echoes`).
 PATHS_STEP = {
     'accept': ['conn_accept_paths(r, path)', 'conn_accept_chals(r)', 'conn_accept_tp(r, first.dcid, local_tp)', 'conn_accept_ld(r, path, now)',
-               'conn_accept_rx(r, path)'],
+               'conn_accept_rx(r, path)', 'conn_accept_recs(r)'],
     'on_datagram': ['conn_paths_within(old, new, path)', 'conn_paths_fresh(old, new)', 'conn_chals_drawn(old, new, rand)', 'conn_spin_by(old, new, rand_spin(rand))', 'conn_moved_asked(old, new)'],
-    'on_timeout': ['conn_paths_kept(old, new)', 'conn_paths_timed(old, new)'],
+    'on_timeout': ['conn_paths_kept(old, new)', 'conn_paths_timed(old, new)', 'crate::api_spec::echoes::echoes_out(old, new, None)'],
     'on_handshake_complete': ['conn_spin_by(old, new, rand_spin(rand))'],
-    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_paths_sent(old, new, r)', 'conn_sent_held(old, r)',
+    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_paths_sent(old, new, r)', 'crate::api_spec::echoes::echoes_out(old, new, r)', 'conn_sent_held(old, r)',
                       'conn_limited(new, r)', 'crate::conn::sent_marked(new, r)', 'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)'],
 }
 # RFC 9001 §4.9 (api_spec/crypto_log.rs): which ops end the handshake or process a Handshake packet, so that the CRYPTO

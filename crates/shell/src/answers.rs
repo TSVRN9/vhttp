@@ -399,18 +399,6 @@ pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
 }
 
-/// An act before event `n` is among them.
-proof fn lemma_kept_act(a: Seq<Act>, n: int, i: int)
-    requires
-        0 <= i < a.len(),
-        before(a[i], n),
-    ensures
-        a.filter(|y: Act| before(y, n)).contains(a[i]),
-{
-    let f = |y: Act| before(y, n);
-    a.lemma_filter_contains(f, i);
-}
-
 // =====================================================================================================================
 // An ID that a slot's connection drew is its life's
 // =====================================================================================================================

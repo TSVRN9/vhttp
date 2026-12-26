@@ -138,23 +138,4 @@ pub proof fn lemma_left_cut(h: Seq<Ev>, q: SpecQuicServer, n: SpecQuicServer, a:
     x
 }
 
-/// A number that the connection refused, by its logs then, was opened, or the record that the acts give has no room for it.
-#[verifier::spinoff_prover]
-pub proof fn lemma_left_number(h: Seq<Ev>, q: SpecQuicServer, n: SpecQuicServer, a: Seq<Act>, b: Seq<Act>, path: PathId, t: u64, ps: Seq<SpecPlain>, taken: Seq<bool>, i: int,
-    k: PacketKind, pn: u64) -> (x: int)
-    requires
-        heard_on(h, q, n, a, b),
-        given_so_far(q, n, ps, taken),
-        0 <= i <= taken.len(),
-        refused_for(rx_then(q, path, t, ps, taken, i), q.h3s.conn.out_log, k, pn),
-    ensures
-        a.len() <= x <= b.len(),
-        was_opened(b.take(x), k, pn) || full_record(h, b.take(x), k, pn),
-        x < b.len() ==> b[x] is Opened,
-{
-    let x = lemma_left_cut(h, q, n, a, b, path, t, ps, taken, i);
-    lemma_refused_acts(h, b.take(x), rx_then(q, path, t, ps, taken, i), q.h3s.conn.out_log, k, pn);
-    x
-}
-
 } // verus!

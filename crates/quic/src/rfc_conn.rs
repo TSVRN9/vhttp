@@ -377,7 +377,7 @@ pub proof fn lemma_given_active(v: SpecConn, s: u64, c: Seq<u8>)
     if ids_of(log_frames(v.out_log)).contains((s, c)) {
         l.lemma_sent_issued(s, c);
     }
-    l.lemma_held(s);
+    l.lemma_id_held(s);
 }
 
 /// The entry in use that has the ID is that number's.

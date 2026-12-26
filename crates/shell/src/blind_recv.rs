@@ -80,29 +80,6 @@ proof fn lemma_twin_alive(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, at: int)
     assert(alive(h, ls, at) =~= alive(h, ms, at));
 }
 
-/// The frames that a life had before `h[at]`, but for when they came.
-proof fn lemma_twin_frames(h: Seq<Ev>, l: Life, m: Life, at: int)
-    requires
-        same_life(l, m),
-    ensures
-        frames_in(h, acts_before(l, at)).len() == frames_in(h, acts_before(m, at)).len(),
-        forall|i: int| 0 <= i < frames_in(h, acts_before(l, at)).len() ==> (#[trigger] frames_in(h, acts_before(l, at))[i]).f == frames_in(
-            h,
-            acts_before(m, at),
-        )[i].f,
-{
-    let (a, b) = (acts_before(l, at), acts_before(m, at));
-    assert(strip(a) == strip(b)) by {
-        reveal(same_life);
-        lemma_strip_before(l.acts, at);
-        lemma_strip_before(m.acts, at);
-    }
-    lemma_came_in(h, a);
-    lemma_came_in(h, b);
-    lemma_came_strip(a);
-    lemma_came_strip(b);
-}
-
 /// A token that excuses a datagram by the one list of lives does by the other.
 #[verifier::spinoff_prover]
 proof fn lemma_twin_token(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)

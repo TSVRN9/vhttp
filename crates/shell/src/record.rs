@@ -328,7 +328,7 @@ pub proof fn lemma_refused_acts(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, out: Se
             let i = lemma_awaited(h, a, rx, out, k, lows, u);
             lemma_got_opened(h, a, rx, k, (n - 1) as u64);
             lemma_got_opened(h, a, rx, k, (n + 1) as u64);
-            assert(new_run(a, k, n));
+            assert(begins_run(a, k, n));
         }
     }
 }
