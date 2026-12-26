@@ -87,6 +87,8 @@ use h3::api::cost_log2;
 use wire::varint::VARINT_MAX;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_tx::*;
+#[cfg(not(verus_keep_ghost))]
+use crate::h3s_tx::Emitted;
 
 verus! {
 
@@ -167,9 +169,8 @@ pub struct H3ServerG<C: ConnApi, H: H3Api> {
     /// The connection's streams, or the state they ended in (`h3s_es_inv`, h3s_g1.rs; None: never any).
     pub es: Ghost<Option<Streams>>,
     pub heard: Ghost<spec_fn(u64) -> Seq<u8>>,
-    pub emitted: Ghost<spec_fn(u64) -> Seq<u8>>,
+    pub emitted: Ghost<Emitted>,
     pub written: Ghost<spec_fn(u64) -> Seq<u8>>,
-    pub dropped: Ghost<Set<u64>>,
     /// C34 (ruling COORD-R6): the request heads h3 handed out, until the application answers them.
     pub held: Held,
 }
@@ -183,9 +184,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             pending: self.pend.view(),
             reset_ids: Set::empty(),
             heard: self.heard@,
-            emitted: self.emitted@,
+            emitted: self.emitted@.to,
             written: self.written@,
-            dropped: self.dropped@,
+            parts: self.emitted@.parts,
             held: held_view(self.held),
         }
     }
@@ -199,9 +200,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// What each request stream heard and was written on, against h3 and the transport (`crate::h3s_ans`), with the
     /// events `bt` still to feed.
     pub open spec fn ans_at(&self, bt: Seq<SpecStreamEvent>) -> bool {
-        &&& ans_ok(self.conn.view(), self.h3.view(), self.es@, bt, self.emitted@, self.heard@)
+        &&& ans_ok(self.conn.view(), self.h3.view(), self.es@, bt, self.emitted@.to, self.heard@)
         // None is left silent (`crate::h3s_quits`): h3 still owes it an answer, or our sending part was reset.
-        &&& quits_ok(self.conn.view(), self.h3.view(), self.es@, bt, self.emitted@, self.heard@, None)
+        &&& quits_ok(self.conn.view(), self.h3.view(), self.es@, bt, self.emitted@.to, self.heard@, None)
     }
 
     /// `wf` with the release invariant (ruling H3W-R18a) taken at batch `bt` (the events being fed) and exemption `ex`
@@ -1182,18 +1183,21 @@ proof fn lemma_around_tied(c0: SpecConn, c: SpecConn, h: SpecH3, p: Seq<SpecPend
         crate::conn::conn_peer_inv(c),
         h3s_tracks_none(h),
         p.len() == 0,
-        forall|x: u64| #[trigger] em(x) == Seq::<u8>::empty(),
+        forall|x: u64| #[trigger] em.at(x) == Seq::<u8>::empty(),
         forall|x: u64| #[trigger] hd(x) == Seq::<u8>::empty(),
     ensures
-        ans_ok(c, h, h3s_es_next(c0, c, None), Seq::empty(), em, hd),
-        quits_ok(c, h, h3s_es_next(c0, c, None), Seq::empty(), em, hd, None),
+        ans_ok(c, h, h3s_es_next(c0, c, None), Seq::empty(), em.to, hd),
+        quits_ok(c, h, h3s_es_next(c0, c, None), Seq::empty(), em.to, hd, None),
         h3s_es_inv(c, h, h3s_es_next(c0, c, None)),
         h3s_rel_all(c, h, h3s_es_next(c0, c, None), p, Seq::empty(), None),
         h3s_tx_all(c, h, h3s_es_next(c0, c, None), p, em, Seq::empty(), None),
 {
     lemma_es_init(c0, h);
-    crate::h3s_ans::lemma_ans_accept(c0, c, h, em, hd);
-    crate::h3s_quits::lemma_quits_accept(c0, c, h, em, hd);
+    assert forall|x: u64| #[trigger] (em.to)(x) == Seq::<u8>::empty() by {
+        assert(em.at(x) == Seq::<u8>::empty());
+    }
+    crate::h3s_ans::lemma_ans_accept(c0, c, h, em.to, hd);
+    crate::h3s_quits::lemma_quits_accept(c0, c, h, em.to, hd);
     lemma_ra_accept(c0, c, h, p);
     lemma_tx_accept(c0, c, h, p, em);
 }
@@ -1235,9 +1239,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             pend,
             es: Ghost(h3s_es_next(c0, cv, None)),
             heard: Ghost(|j: u64| Seq::<u8>::empty()),
-            emitted: Ghost(|j: u64| Seq::<u8>::empty()),
+            emitted: Ghost(Emitted { to: |j: u64| Seq::<u8>::empty(), parts: Set::empty() }),
             written: Ghost(|j: u64| Seq::<u8>::empty()),
-            dropped: Ghost(Set::empty()),
             held: None,
         };
         proof {

@@ -148,6 +148,7 @@ proof fn lemma_answered_write(id: u64, status: u16, cx: Ctx, o: Seq<SpecOutput>,
         0 <= j < o.len(),
         o[j] is StreamWrite,
     ensures
+        o[j]->StreamWrite_fin,
         cx.send_open,
         response_wire(o[j]->StreamWrite_data, empty_response(status)),
 {
@@ -176,6 +177,7 @@ proof fn lemma_req_write(
         o[j] is StreamWrite,
     ensures
         cx.send_open,
+        o[j]->StreamWrite_fin,
         response_wire(o[j]->StreamWrite_data, empty_response(r.1)),
         r.0 >= 0 ==> r.0 < evs.len() && evs[r.0] is Head && own_head(evs[r.0]->Head_0) == Some(r.1),
         r.0 < 0 ==> err == Some(ReqError::HeadTooLarge) && r.1 == 431,
@@ -284,6 +286,7 @@ proof fn lemma_own_fed(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bo
         o[j] is StreamWrite,
     ensures
         own_answer(new.v_req_hist(id).0, o[j]->StreamWrite_data),
+        o[j]->StreamWrite_fin,
         v_state_before(old, id).send_open,
         !new.v_closed() && new.v_req_known(id) ==> !new.v_req_state(id)->0.send_open,
 {
@@ -340,9 +343,9 @@ pub proof fn lemma_own_on_stream_data(old: SpecH3, new: SpecH3, id: u64, data: S
     }
 }
 
-/// Every write of `o` has bytes: h3 ends no stream it said nothing on.
+/// Every write of `o` has bytes and ends its stream: h3 ends no stream it said nothing on, and gives its own answers whole.
 pub open spec fn writes_say(o: Seq<SpecOutput>) -> bool {
-    forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite ==> o[i]->StreamWrite_data.len() > 0
+    forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite ==> o[i]->StreamWrite_data.len() > 0 && o[i]->StreamWrite_fin
 }
 
 /// A response on the wire is not empty: it begins with a HEADERS frame.
@@ -372,7 +375,7 @@ pub proof fn lemma_own_says(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fi
     let o = outs_view(o1);
     super::h3_codes::lemma_added_empty(o1);
     assert(v_req_call(old, new, id, data, fin, o));
-    assert forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite implies o[i]->StreamWrite_data.len() > 0 by {
+    assert forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite implies o[i]->StreamWrite_data.len() > 0 && o[i]->StreamWrite_fin by {
         if old.v_req_receiving(id) || (!old.v_req_known(id) && !v_rejected_id(old, id)) {
             lemma_own_fed(old, new, id, data, fin, o, i);
             let b = new.v_req_hist(id).0;

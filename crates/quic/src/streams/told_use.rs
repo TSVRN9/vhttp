@@ -230,7 +230,7 @@ pub proof fn lemma_end_told(s: Streams, id: u64)
         s.wf(),
         s.tx_clear(),
         s.ends_spec().contains_key(id),
-        s.tx_part(id) is Some ==> s.fin_sent(id) && s.ends_spec()[id] == s.wrote(id).len(),
+        s.tx_part(id) is Some ==> s.send_reset(id) || s.fin_sent(id) && s.ends_spec()[id] >= s.wrote(id).len(),
     ensures
         reset_said(id, s.marks_spec()) || s.marks_spec().has(Claim::End { id }),
 {
@@ -249,6 +249,43 @@ pub proof fn lemma_end_told(s: Streams, id: u64)
             p.lemma_end_at();
         }
     }
+}
+
+/// Nothing past what was written was sent.
+pub proof fn lemma_ends_wrote(s: Streams, id: u64)
+    requires
+        s.wf(),
+        s.tx_clear(),
+        s.ends_spec().contains_key(id),
+        s.tx_part(id) is Some,
+    ensures
+        s.ends_spec()[id] <= s.wrote(id).len(),
+{
+    lemma_ends_ids(s);
+    if id % 4 == 0 && s.is_removed(id) {
+        reveal(wf_over);
+        reveal(wf_entries);
+        assert(has_id(s.entries@, id));
+    }
+    let k = lemma_sender_of(s, id);
+    let p = s.entries@[k].send->0;
+    p.lemma_wf();
+    reveal(wf_fins);
+    assert(wrote_ok(s.entries@[k], s.fins@));
+}
+
+/// A stream whose part has its FIN written has its end recorded.
+pub proof fn lemma_fin_recorded(s: Streams, id: u64)
+    requires
+        s.wf(),
+        s.tx_part(id) matches Some(p) && p.fin_written_spec(),
+    ensures
+        s.send_ended(id),
+{
+    let k = choose|k: int| 0 <= k < s.entries@.len() && (#[trigger] s.entries@[k]).id == id;
+    lemma_part_at(s, k);
+    reveal(wf_fins);
+    assert(fin_of(s.entries@[k]));
 }
 
 proof fn lemma_part_reset(id: u64, p: SendStream, m: Marks)

@@ -46,7 +46,7 @@ pub proof fn lemma_waited_owing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at
     requires
         read_at(h, l, at, i, until),
         works_on(l.acts, i),
-        lifted(h.take(at), cfg, l.acts.take(i), d),
+        lifted(h.take(at), cfg, l, l.acts.take(i), d),
         owes(h.take(at), cfg, l, l.acts.take(i), until, d),
     ensures
         !rests(h, cfg, l),

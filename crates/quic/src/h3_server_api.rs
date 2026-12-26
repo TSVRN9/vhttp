@@ -72,7 +72,7 @@ use crate::api_spec::h3s_rr::{pq_call, pq_has};
 #[cfg(verus_keep_ghost)]
 use crate::h3s_rxall::{h3s_rx_ok, rx_left};
 #[cfg(verus_keep_ghost)]
-use crate::h3s_tx::tx_match;
+use crate::h3s_tx::{tx_done, tx_match};
 #[cfg(verus_keep_ghost)]
 use crate::crypto_count::plains_load;
 #[cfg(verus_keep_ghost)]
@@ -215,7 +215,8 @@ pub open spec fn h3s_shut_ok(v: SpecH3Server) -> bool {
 //# sends zero or more interim HTTP responses on the same stream as the
 //# request, followed by a single final HTTP response, as detailed below.
 /// The bytes of every stream: what the transport was given to send is a prefix of what h3 emitted, the rest is queued
-/// (unless the stream was reset), and a FIN goes only after all of it, on a request stream.
+/// (unless the stream was reset), and a FIN goes only after all of it, on a request stream; the end of a response not given in
+/// parts (`parts`) is written or queued too.
 #[verifier::opaque]
 pub open spec fn h3s_bytes_ok(v: SpecH3Server) -> bool {
     forall|x: u64| #[trigger] h3s_bytes_on(v, x)
@@ -227,6 +228,7 @@ pub open spec fn h3s_bytes_on(v: SpecH3Server, x: u64) -> bool {
         Some(s) => {
             &&& tx_match(s, v.pending, v.v_emitted(x), x)
             &&& s.fin_sent(x) ==> x % 4 == 0 && !pq_has(v.pending, x) && v.v_emitted(x).len() > 0
+            &&& x % 4 == 0 ==> tx_done(s, v.pending, v.em(), x)
         },
         None => v.conn.v_phase_spec() is Open ==> v.v_emitted(x).len() == 0 && (x % 4 == 0 ==> !pq_has(v.pending, x)),
     }
@@ -288,7 +290,7 @@ pub open spec fn h3s_fresh(v: SpecH3Server) -> bool {
     &&& v.reset_ids == Set::<u64>::empty()
     &&& forall|j: u64| #[trigger] v.v_heard(j) == Seq::<u8>::empty()
     &&& forall|j: u64| #[trigger] v.v_emitted(j) == Seq::<u8>::empty() && v.v_written(j) == Seq::<u8>::empty()
-    &&& v.dropped == Set::<u64>::empty()
+    &&& v.parts == Set::<u64>::empty()
 }
 
 /// The error packet's view, as `on_datagram` reads it.
@@ -1236,7 +1238,7 @@ pub open spec fn h3s_base() -> SpecH3Server {
         heard: |j: u64| Seq::<u8>::empty(),
         emitted: |j: u64| Seq::<u8>::empty(),
         written: |j: u64| Seq::<u8>::empty(),
-        dropped: Set::empty(),
+        parts: Set::empty(),
         held: Map::empty(),
     }
 }

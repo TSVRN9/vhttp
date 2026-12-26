@@ -53,6 +53,7 @@ pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
         &&& forall|seq: u64| !#[trigger] owes_retire(h, a, seq)
         &&& streams_quiet(h, cfg, a)
         &&& bytes_quiet(h, a)
+        &&& ends_quiet(h, l, a)
     }
 }
 
@@ -88,6 +89,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         0 <= k < units.len(),
         units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
         tps_as(led_of(run, units, k).0, ls),
+        outs_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         fed(cfg, run[k].slots[c].q),
@@ -114,6 +116,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         }
         lemma_streams_quiet(g, cfg, ls, r2, u2, k, c, x);
         lemma_bytes_quiet(g, cfg, ls, r2, u2, k, c, x);
+        lemma_ends_quiet(g, cfg, ls, r2, u2, k, c, x);
     }
 }
 
@@ -126,10 +129,12 @@ proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId, until: Optio
         !quic::api::recovery::rec_has_backlog(q.h3s.conn.ld.now_state().v),
     ensures
         slot_done(q),
+        !quic::h3_server_api::h3s_flush_due(q.h3s),
 {
     reveal(crate::settled::clocked_ok);
     reveal(crate::settled::owes_none);
     assert(crate::settled::owes_none(q));
+    reveal(crate::units::work_due);
 }
 
 } // verus!

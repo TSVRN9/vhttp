@@ -55,6 +55,7 @@ pub open spec fn h3s_conn_only(old: SpecH3Server, new: SpecH3Server) -> bool {
 /// `pump`: H3Server's ensures, the closes h3's errors make, and the reset-id set (9b4 D12) is not its to change.
 #[verifier::opaque]
 pub open spec fn h3s_step_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
+    &&& new.parts == old.parts
     &&& h3s_ensures_pump(old, new, a0, a1)
     &&& new.reset_ids == old.reset_ids
     // N7 (COORD-R3): the connection's paths kept.
@@ -147,6 +148,8 @@ pub open spec fn h3s_step_send_response(
     a1: Seq<AppEvent>,
     r: Result<(), SendError>,
 ) -> bool {
+    // A response given in parts (`send_body` goes on) is on record.
+    &&& new.parts == if r is Ok && !fin { old.parts.insert(id) } else { old.parts }
     &&& h3s_ensures_send_response(old, new, id, resp, fin, a0, a1, r)
     &&& new.reset_ids == old.reset_ids
     // Nothing reaches h3 from the peer.
@@ -242,6 +245,7 @@ pub open spec fn h3s_step_send_body(
     a1: Seq<AppEvent>,
     r: Result<usize, SendError>,
 ) -> bool {
+    &&& parts_kept(old.parts, new.parts, id)
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& new.v_started_spec() == old.v_started_spec()
     &&& app_grew(a0, a1)
@@ -294,6 +298,11 @@ pub open spec fn h3s_step_send_body(
     &&& new.v_conn_spec().now == old.v_conn_spec().now
 }
 
+/// Only stream `id` may have joined those whose response is given in parts.
+pub open spec fn parts_kept(p0: Set<u64>, p1: Set<u64>, id: u64) -> bool {
+    p1 == p0 || p1 == p0.insert(id)
+}
+
 /// The GOAWAY frame naming request `id` (RFC 9114 §7.2.6).
 pub open spec fn h3s_goaway_bytes(id: u64) -> Seq<u8> {
     spec_frame_bytes(FRAME_GOAWAY, spec_varint(id))
@@ -306,6 +315,7 @@ pub open spec fn h3s_goaway_bytes(id: u64) -> Seq<u8> {
 /// the highest accepted request, appended to the control stream's bytes. The connection moves as for `send_body`.
 #[verifier::opaque]
 pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
+    &&& new.parts == old.parts
     &&& h3s_ensures_shutdown(old, new, a0, a1)
     &&& new.reset_ids == old.reset_ids
     // Nothing reaches h3 from the peer.

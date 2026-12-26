@@ -1074,7 +1074,7 @@ proof fn lemma_blind_reads(a: Seq<Act>, id: u64, lv: Level)
     }
 }
 
-proof fn lemma_blind_replied(a: Seq<Act>, b: Seq<Act>, id: u64)
+pub proof fn lemma_blind_replied(a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         strip(a) == strip(b),
         was_replied(a, id),

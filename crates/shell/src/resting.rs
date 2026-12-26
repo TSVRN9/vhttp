@@ -301,7 +301,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
     lemma_taken_unused(h, cfg, l, a, until);
     reveal(none_unused);
     reveal(rested_ok);
-    assert forall|d: Duty| lifted(h, cfg, a, d) implies !#[trigger] owes(h, cfg, l, a, until, d) by {
+    assert forall|d: Duty| lifted(h, cfg, l, a, d) implies !#[trigger] owes(h, cfg, l, a, until, d) by {
         match d {
             Duty::Settle(i) => {
                 reveal(none_unsettled);
@@ -329,15 +329,16 @@ proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         crate::rest_held::none_owed(h, cfg, l, a),
-        d is Done || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData) || (d matches Duty::Stream(id, o) && o < high(frames_out(h, a), id)),
+        d is Done || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData) || (d matches Duty::Stream(id, o) && !is_new(h, l, a, id, o)),
     ensures
         !owes(h, cfg, l, a, until, d),
 {
     reveal(crate::rest_held::none_owed);
     reveal(crate::home_streams::streams_quiet);
-    reveal(crate::home_sent::bytes_quiet);
     if let Duty::Stream(id, o) = d {
-        assert(may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && hs_complete(h, cfg, l, a) ==> crate::home_sent::byte_kept(h, a, id, o));
+        if may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && hs_complete(h, cfg, l, a) {
+            crate::home_sent::lemma_old_paid(h, cfg, l, a, id, o);
+        }
     }
 }
 
@@ -358,6 +359,7 @@ proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         0 <= k < units.len(),
         units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
         tps_as(led_of(run, units, k).0, ls),
+        crate::home_sent::outs_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         crate::home_streams::fed(cfg, run[k].slots[c].q),
@@ -385,6 +387,7 @@ proof fn lemma_rested_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
         tps_as(led_of(run, units, k).0, ts),
         tps_as(led_of(run, units, k).0, ls),
+        crate::home_sent::outs_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
@@ -405,6 +408,7 @@ pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         lives_told(h, cfg, ts),
         tps_as(led_of(run, units, units.len() as int).0, ts),
         tps_as(led_of(run, units, units.len() as int).0, ls),
+        crate::home_sent::outs_as(led_of(run, units, units.len() as int).0, ls),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
     ensures
@@ -425,6 +429,7 @@ pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
                 let c = choose|c: ConnId| #[trigger] w.who.contains_key(c) && w.who[c] == j && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open;
                 lemma_stayed_at(h, cfg, run, units, ts, k, n, j, x);
                 lemma_stayed_at(h, cfg, run, units, ls, k, n, j, x);
+                crate::home_sent::lemma_outs_at(h, cfg, run, units, ls, k, n);
                 lemma_rested_told(h, cfg, run, units, ts, ls, k, c, x, until);
                 crate::home_tally::lemma_hist_in(h, cfg, run, units, k);
                 assert(h.take(at) =~= run[k].hist);

@@ -14,13 +14,17 @@ use crate::api_spec::ld_run::*;
 use crate::api_spec::ld_set::set_held;
 use crate::api_spec::grants::{end_on, stream_of};
 use crate::frame::SpecFrame;
+use crate::api_spec::h3s_view::SpecH3Server;
+use crate::h3_server_api::{entry_goes, h3s_bytes_ok, h3s_bytes_on, h3s_flush_due};
 use crate::h3s_credit::*;
+use crate::h3s_tx::{fin_waits, tx_done, tx_entry, tx_match};
 use crate::recovery::riding::{piece_in, rides};
 use crate::recovery::spaces::desc_piece;
 use crate::rfc_close::streams_tied;
 use crate::rfc_conn::q_tied;
 use crate::sent::RecFrame;
-use crate::streams::{byte, end_counted, lemma_end_told, lemma_sent_told, reset_said, Streams};
+use crate::streams::{byte, end_counted, lemma_end_told, lemma_ends_wrote, lemma_sent_told, reset_said, Streams};
+use wire::varint::VARINT_MAX;
 
 verus! {
 
@@ -223,7 +227,7 @@ pub proof fn lemma_end_kept(c: SpecConn, id: u64, t: Streams) -> (g: RecFrame)
         c.ld.now_state().v.space_gen[2] == 0,
         c.streams.streams == Some(t),
         t.ends_spec().contains_key(id),
-        t.tx_part(id) is Some ==> t.fin_sent(id) && t.ends_spec()[id] == t.wrote(id).len(),
+        t.tx_part(id) is Some ==> t.send_reset(id) || t.fin_sent(id) && t.ends_spec()[id] >= t.wrote(id).len(),
     ensures
         cut_told(c, id) || stays(c.ld, g) && has_end(g, id),
 {
@@ -235,6 +239,46 @@ pub proof fn lemma_end_kept(c: SpecConn, id: u64, t: Streams) -> (g: RecFrame)
     } else {
         lemma_mark_stays(c, t, Claim::End { id })
     }
+}
+
+/// The end of a response that h3 gave whole and of which all was sent (the `i`-th frame ends where it does), where nothing that waits in the
+/// glue's queue could go on: it is in a packet not lost, or the stream was reset.
+#[verifier::spinoff_prover]
+pub proof fn lemma_last_kept(v: SpecH3Server, id: u64, i: int) -> (g: RecFrame)
+    requires
+        clear(v.conn),
+        v.conn.ld.now_state().v.space_gen[2] == 0,
+        v.conn.v_phase_spec() is Open,
+        h3s_bytes_ok(v),
+        !h3s_flush_due(v),
+        id % 4 == 0,
+        !v.parts.contains(id),
+        0 < v.v_emitted(id).len() <= VARINT_MAX,
+        0 <= i < logs(v.conn).2.len(),
+        stream_of(logs(v.conn).2[i]) == Some(id),
+        end_on(logs(v.conn).2[i], id) == v.v_emitted(id).len(),
+    ensures
+        cut_told(v.conn, id) || stays(v.conn.ld, g) && has_end(g, id),
+{
+    let c = v.conn;
+    let t = lemma_sender(c, id, i);
+    let m = v.v_emitted(id);
+    if t.tx_part(id) is Some && !t.send_reset(id) {
+        lemma_ends_wrote(t, id);
+        reveal(h3s_bytes_ok);
+        assert(h3s_bytes_on(v, id));
+        assert(tx_match(t, v.pending, m, id) && tx_done(t, v.pending, v.em(), id));
+        if fin_waits(v.pending, id) {
+            let k = choose|k: int| 0 <= k < v.pending.len() && (#[trigger] v.pending[k]).id == id && v.pending[k].fin && v.pending[k].off
+                <= v.pending[k].data.len();
+            let e = v.pending[k];
+            assert(tx_entry(t, m, e));
+            assert(e.data.skip(e.off as int).len() == 0);
+            assert(entry_goes(c, e));
+            reveal(h3s_flush_due);
+        }
+    }
+    lemma_end_kept(c, id, t)
 }
 
 } // verus!

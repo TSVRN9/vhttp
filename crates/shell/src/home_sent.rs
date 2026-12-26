@@ -44,7 +44,7 @@ use quic::api_spec::ld_run::{clamped, ld_ok, lemma_grew_refl, lemma_grew_trans, 
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState, LdStep};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_after::*;
-use quic::datagram::{PathId, SpecOutPacket, SpecPlain};
+use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket, SpecPlain};
 use quic::codes::KEY_UPDATE_ERROR;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
@@ -158,7 +158,6 @@ use crate::h3_run::*;
 #[cfg(verus_keep_ghost)]
 use crate::outs::lives_told;
 use crate::home_retires::lemma_out_kept;
-use crate::owed::known;
 use crate::resting::lemma_cut_home;
 use crate::slept::*;
 use crate::used::*;
@@ -179,6 +178,17 @@ use crate::home_streams::*;
 use crate::home_retires::lemma_stays_kept;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_sent::*;
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::h3s_flush_due;
+#[cfg(verus_keep_ghost)]
+use quic::conn::sent_frames;
+#[cfg(verus_keep_ghost)]
+use quic::rfc_conn::log_frames;
+#[cfg(verus_keep_ghost)]
+use h3::conn::{ctrl_preamble, goaway_frames};
+#[cfg(verus_keep_ghost)]
+use h3::conn::spec_responses::response_wire;
+use crate::owed::{known, lemma_life_on, lemma_slot_known, lemma_step_known};
 
 verus! {
 
@@ -295,6 +305,242 @@ pub proof fn lemma_bytes_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
     reveal(bytes_quiet);
     assert forall|id: u64, o: nat| o < high(frames_out(h, a), id) implies #[trigger] byte_kept(h, a, id, o) by {
         lemma_bytes_kept(h, cfg, ls, run, units, k, c, x, id, o);
+    }
+}
+
+// =====================================================================================================================
+// The end of a response
+// =====================================================================================================================
+
+/// The responses of `w`'s lives are those `ls` have.
+pub open spec fn outs_as(w: World, ls: Seq<Life>) -> bool {
+    forall|j: int, id: u64| 0 <= j < w.ls.len() && id % 4 == 0 && #[trigger] w.ls[j].out.contains_key(id) ==> ls[j].out.contains_key(id)
+        && ls[j].out[id] == w.ls[j].out[id]
+}
+
+/// What the lives had answered at a view stays.
+#[verifier::spinoff_prover]
+pub proof fn lemma_outs_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, m: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= m <= units.len(),
+        outs_as(led_of(run, units, m).0, ls),
+    ensures
+        outs_as(led_of(run, units, k).0, ls),
+    decreases m - k,
+{
+    hide(server_ok_run);
+    if k < m {
+        let (w, g) = (led_of(run, units, m - 1).0, led_of(run, units, m).0);
+        lemma_step_known(h, cfg, run, units, m - 1);
+        assert forall|j: int, id: u64| 0 <= j < w.ls.len() && id % 4 == 0 && #[trigger] w.ls[j].out.contains_key(id) implies ls[j].out.contains_key(
+            id) && ls[j].out[id] == w.ls[j].out[id] by {
+            assert(life_grows(w.ls[j], g.ls[j]));
+            lemma_life_on(run[m - 1], units[m - 1], run[m], w, g, j);
+            assert(g.ls[j].out.contains_key(id));
+        }
+        lemma_outs_at(h, cfg, run, units, ls, k, m - 1);
+    }
+}
+
+proof fn lemma_packets_piece(out: Map<u64, Seq<u8>>, ps: Seq<SpecOutPacket>, i: int)
+    requires
+        crate::wrote::packets_from(out, ps),
+        0 <= i < sent_frames(ps).len(),
+    ensures
+        frame_from(out, sent_frames(ps)[i]),
+    decreases ps.len(),
+{
+    let d = ps.drop_last();
+    if i < sent_frames(d).len() {
+        assert(crate::wrote::packets_from(out, d)) by {
+            assert forall|x: int, y: int| 0 <= x < d.len() && 0 <= y < d[x].frames.len() implies frame_from(out, #[trigger] d[x].frames[y]) by {
+                assert(frame_from(out, ps[x].frames[y]));
+            }
+        }
+        lemma_packets_piece(out, d, i);
+    } else {
+        assert(frame_from(out, ps[ps.len() - 1].frames[i - sent_frames(d).len()]));
+    }
+}
+
+/// Every frame of a log whose packets hold pieces of `out` is one.
+proof fn lemma_log_piece(out: Map<u64, Seq<u8>>, log: Seq<SpecOutDatagram>, i: int)
+    requires
+        all_from(out, log.map_values(|l: SpecOutDatagram| l.packets)),
+        0 <= i < log_frames(log).len(),
+    ensures
+        frame_from(out, log_frames(log)[i]),
+    decreases log.len(),
+{
+    let d = log.drop_last();
+    let (x, y) = (log.map_values(|l: SpecOutDatagram| l.packets), d.map_values(|l: SpecOutDatagram| l.packets));
+    if i < log_frames(d).len() {
+        assert(all_from(out, y)) by {
+            assert forall|n: int| 0 <= n < y.len() implies crate::wrote::packets_from(out, #[trigger] y[n]) by {
+                assert(y[n] == x[n]);
+            }
+        }
+        lemma_log_piece(out, d, i);
+    } else {
+        assert(crate::wrote::packets_from(out, x[log.len() - 1]));
+        lemma_packets_piece(out, log.last().packets, i - log_frames(d).len());
+    }
+}
+
+/// What connection `q` wrote on request stream `id`, by its life's acts `b`: something, whole, that fits, and what `l` has there.
+proof fn lemma_replied_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
+    requires
+        known(h, cfg, l, q),
+        q.h3s.conn.v_phase_spec() is Open,
+        id % 4 == 0,
+        was_replied(l.acts, id),
+    ensures
+        l.out.contains_key(id) && l.out[id] == q.h3s.v_emitted(id),
+        0 < q.h3s.v_emitted(id).len() <= h3::frame::VARINT_MAX,
+        !q.h3s.parts.contains(id),
+        quic::h3_server_api::h3s_bytes_ok(q.h3s),
+        l.out == out_of(q),
+        all_from(out_of(q), sent_log(q)),
+{
+    reveal(known);
+    lemma_out_of(q);
+    assert(says_of(l.acts, q, id)) by {
+        reveal(h3_at);
+    }
+    reveal(crate::h3_run::held);
+    crate::said::lemma_conn_fits(cfg, q.h3s);
+    reveal(conn_replied);
+}
+
+/// A response that was sent to its last byte: its end is in a packet not lost, or we reset the stream.
+pub open spec fn end_kept(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
+    id % 4 == 0 && was_replied(a, id) && high(frames_out(h, a), id) == l.out[id].len() ==> byte_kept(h, a, id, l.out[id].len())
+}
+
+/// Of each stream.
+#[verifier::opaque]
+pub open spec fn ends_quiet(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
+    forall|id: u64| #[trigger] end_kept(h, l, a, id)
+}
+
+/// A frame with the end of stream `id`, in a packet not lost: it is the end of what was written.
+#[verifier::spinoff_prover]
+proof fn lemma_end_covers(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, id: u64, g: RecFrame)
+    requires
+        kept_in(h, a, g),
+        has_end(g, id),
+        bare(frames_out(h, a)) == log_frames(q.h3s.conn.out_log),
+        all_from(out_of(q), sent_log(q)),
+        q.h3s.v_emitted(id).len() > 0,
+    ensures
+        carried_by(h, a, |x: Fr| covers(x, id, q.h3s.v_emitted(id).len())),
+{
+    let fo = frames_out(h, a);
+    let o = q.h3s.v_emitted(id).len();
+    let n = choose|n: int| 0 <= n < fo.len() && (|x: Fr| desc_spec(x.f) == Some(g))(#[trigger] fo[n]) && !missing(h, a, fo[n].k, fo[n].pn);
+    assert(bare(fo)[n] == fo[n].f);
+    assert(q.h3s.conn.v_out_log() == q.h3s.conn.out_log) by {
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(q.h3s.conn);
+    }
+    lemma_log_piece(out_of(q), q.h3s.conn.out_log, n);
+    lemma_out_of(q);
+    let p = |x: Fr| covers(x, id, o);
+    assert(p(fo[n]));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_end_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        outs_as(led_of(run, units, k).0, ls),
+        !h3s_flush_due(run[k].slots[c].q.h3s),
+    ensures
+        end_kept(h, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, k).0;
+    let j = w.who[c];
+    let (l, a, q) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q);
+    let (s, v) = (frames_out(h, a), q.h3s.conn);
+    if id % 4 == 0 && was_replied(a, id) && high(s, id) == l.out[id].len() {
+        lemma_view_in(h, cfg, run, units, k);
+        assert(run[k].slots.contains_key(c)) by {
+            assert(w.who.dom().contains(c));
+        }
+        lemma_slot_known(h, cfg, run, units, k, c);
+        lemma_wholes_upto(h, cfg, run, units, k, k);
+        assert(strip(a) == strip(w.ls[j].acts)) by {
+            reveal(wholes);
+        }
+        crate::blind::lemma_blind_replied(a, w.ls[j].acts, id);
+        lemma_replied_out(run[k].hist, run[k].cfg, w.ls[j], q, id);
+        assert(w.ls[j].out.contains_key(id));
+        let o = l.out[id].len();
+        lemma_view_frames(h, cfg, run, units, k, c);
+        lemma_view_phase(h, cfg, ls, run, units, k, c, x);
+        let _ = lemma_clear(cfg, q);
+        let i = lemma_high_at(s, id, (o - 1) as nat);
+        assert(bare(s)[i] == s[i].f);
+        assert(v.ld.now_state().v.space_gen[2] == 0) by {
+            reveal(crate::dropped::slot_sound);
+            reveal(given_up);
+        }
+        let g = lemma_last_kept(q.h3s, id, i);
+        if cut_told(v, id) {
+            let (code, final_size) = choose|code: u64, final_size: u64| #[trigger] told(v, RecFrame::ResetStream { id, code, final_size });
+            lemma_told_out(h, cfg, ls, run, units, k, c, x, RecFrame::ResetStream { id, code, final_size });
+            lemma_reset_kept(h, a, id, code, final_size);
+        } else {
+            lemma_stays_kept(h, cfg, ls, run, units, k, c, x, g);
+            lemma_end_covers(h, a, q, id, g);
+        }
+    }
+}
+
+pub proof fn lemma_ends_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        outs_as(led_of(run, units, k).0, ls),
+        !h3s_flush_due(run[k].slots[c].q.h3s),
+    ensures
+        ends_quiet(h, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, k).0.who[c];
+    reveal(ends_quiet);
+    assert forall|id: u64| #[trigger] end_kept(h, ls[j], whole_of(run, units, k)[j], id) by {
+        lemma_end_quiet(h, cfg, ls, run, units, k, c, x, id);
+    }
+}
+
+/// So of a stream of which no byte waits to be sent for the first time, nothing is owed.
+#[verifier::spinoff_prover]
+pub proof fn lemma_old_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, o: nat)
+    requires
+        bytes_quiet(h, a),
+        ends_quiet(h, l, a),
+        !is_new(h, l, a, id, o),
+    ensures
+        !owes_stream(h, cfg, a, l, id, o),
+{
+    hide(ctrl_preamble);
+    hide(goaway_frames);
+    hide(owed_reply);
+    hide(response_wire);
+    hide(reset_by);
+    hide(stopped_by);
+    hide(high);
+    hide(frames_out);
+    hide(frames_in);
+    if owes_stream(h, cfg, a, l, id, o) {
+        reveal(bytes_quiet);
+        reveal(ends_quiet);
+        if o < high(frames_out(h, a), id) {
+            assert(byte_kept(h, a, id, o));
+        } else {
+            assert(end_kept(h, l, a, id));
+        }
     }
 }
 

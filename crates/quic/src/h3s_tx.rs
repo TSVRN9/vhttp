@@ -51,11 +51,52 @@ use h3::conn::SpecOutput;
 verus! {
 
 /// What h3 emitted on each stream, in order.
-pub type Emitted = spec_fn(u64) -> Seq<u8>;
+pub type Said = spec_fn(u64) -> Seq<u8>;
+
+/// ... and the request streams on which it wrote a piece of a response that did not end it (`parts`).
+pub ghost struct Emitted {
+    pub to: Said,
+    pub parts: Set<u64>,
+}
+
+impl SpecH3Server {
+    pub open spec fn em(self) -> Emitted {
+        Emitted { to: self.emitted, parts: self.parts }
+    }
+}
+
+impl Emitted {
+    pub open spec fn at(self, x: u64) -> Seq<u8> {
+        (self.to)(x)
+    }
+}
+
+/// ... after its output `o`.
+pub open spec fn em_put(em: Emitted, o: SpecOutput) -> Emitted {
+    Emitted { to: em_out(em.to, o), parts: parts_put(em.parts, o) }
+}
+
+pub open spec fn parts_put(parts: Set<u64>, o: SpecOutput) -> Set<u64> {
+    if o is StreamWrite && o->StreamWrite_stream_id % 4 == 0 && !o->StreamWrite_fin {
+        parts.insert(o->StreamWrite_stream_id)
+    } else {
+        parts
+    }
+}
+
+/// The end of the response on `x` is queued.
+pub open spec fn fin_waits(p: Seq<SpecPending>, x: u64) -> bool {
+    exists|i: int| 0 <= i < p.len() && (#[trigger] p[i]).id == x && p[i].fin && p[i].off <= p[i].data.len()
+}
+
+/// A response `m` on `x`, not given in parts, has its end written or queued, unless the stream was reset.
+pub open spec fn tx_done(s: Streams, p: Seq<SpecPending>, em: Emitted, x: u64) -> bool {
+    0 < em.at(x).len() <= VARINT_MAX && !em.parts.contains(x) ==> s.fin_sent(x) || s.send_reset(x) || fin_waits(p, x)
+}
 
 /// Something of request stream `x`'s response exists: h3 emitted a byte of it, it is queued, or its FIN was written.
 pub open spec fn tx_spoke(c: SpecConn, p: Seq<SpecPending>, em: Emitted, x: u64) -> bool {
-    ||| em(x).len() > 0
+    ||| em.at(x).len() > 0
     ||| pq_has(p, x)
     ||| c.streams.streams matches Some(s) && s.fin_sent(x)
 }
@@ -95,7 +136,7 @@ pub open spec fn tx_match(s: Streams, p: Seq<SpecPending>, m: Seq<u8>, x: u64) -
 /// Our own stream `x`: nothing ends it, and its first write is one the peer's limit allows (RFC 9000 §19.11).
 pub open spec fn tx_own(c: SpecConn, es: Option<Streams>, p: Seq<SpecPending>, em: Emitted, x: u64) -> bool {
     &&& tx_spoke(c, p, em, x) ==> x == 3 && es is Some && es->0.ids_spec().local_uni_limit_spec() > 0
-    &&& c.streams.streams matches Some(s) ==> tx_match(s, p, em(x), x) && own_unended(s, p, x)
+    &&& c.streams.streams matches Some(s) ==> tx_match(s, p, em.at(x), x) && own_unended(s, p, x)
 }
 
 /// No FIN is queued or written on stream `x` (RFC 9114 §6.2.1: "The sender MUST NOT close the control stream").
@@ -121,7 +162,7 @@ pub open spec fn tx_one(
         // A stream h3 tracks or answered has a receive history (so the transport holds its sending part).
         &&& tx_spoke(c, p, em, x) || (h.v_req_known(x) && !h.v_closed()) ==> es is Some && es->0.rx_spec(x).events.len() > 0
         &&& tx_spoke(c, p, em, x) ==> tx_settled(c, h, es->0, bt, ex, x)
-        &&& c.streams.streams matches Some(s) ==> tx_match(s, p, em(x), x) && tx_fin(s, h, p, em(x), x)
+        &&& c.streams.streams matches Some(s) ==> tx_match(s, p, em.at(x), x) && tx_fin(s, h, p, em.at(x), x) && tx_done(s, p, em, x)
     }
 }
 
@@ -260,13 +301,13 @@ pub proof fn lemma_tx_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
             match (c0.streams.streams, c1.streams.streams) {
                 (Some(s0), Some(s1)) => {
                     lemma_same_writes(s0, s1, x);
-                    lemma_tx_match_kept(s0, s1, h, p, em(x), x);
+                    lemma_tx_match_kept(s0, s1, h, p, em.at(x), x);
                 },
                 (None, Some(s1)) => {
                     assert(es is None);
                     assert(s1.wrote(x).len() == 0);
                     assert(!tx_spoke(c0, p, em, x));
-                    assert(s1.wrote(x) =~= em(x));
+                    assert(s1.wrote(x) =~= em.at(x));
                 },
                 _ => {},
             }
@@ -283,6 +324,7 @@ proof fn lemma_tx_match_kept(s0: Streams, s1: Streams, h: SpecH3, p: Seq<SpecPen
         tx_match(s0, p, m, x),
     ensures
         tx_match(s1, p, m, x),
+        forall|em: Emitted| #[trigger] tx_done(s0, p, em, x) ==> tx_done(s1, p, em, x),
         tx_fin(s0, h, p, m, x) ==> tx_fin(s1, h, p, m, x),
         own_unended(s0, p, x) ==> own_unended(s1, p, x),
 {
@@ -302,7 +344,7 @@ pub proof fn lemma_tx_accept(c0: SpecConn, c1: SpecConn, h: SpecH3, p: Seq<SpecP
         conn_tx_kept(c0, c1),
         h3s_tracks_none(h),
         p.len() == 0,
-        forall|x: u64| (#[trigger] em(x)).len() == 0,
+        forall|x: u64| (#[trigger] em.at(x)).len() == 0,
     ensures
         h3s_tx_all(c1, h, h3s_es_next(c0, c1, None), p, em, Seq::empty(), None),
 {
@@ -374,7 +416,7 @@ pub proof fn lemma_tx_poll(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
             lemma_quiet_writes(s0, s1);
             lemma_same_writes(s0, s1, x);
             assert(s1.rx_spec(x).events == s0.rx_spec(x).events);
-            lemma_tx_match_kept(s0, s1, h, p, em(x), x);
+            lemma_tx_match_kept(s0, s1, h, p, em.at(x), x);
         }
     }
 }
@@ -401,7 +443,7 @@ pub proof fn lemma_tx_release(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<
             assert(s1.rx_spec(x).events == s0.rx_spec(x).events);
             lemma_ended_same(s0, s1, x);
             assert(s0.is_released(x) ==> s1.is_released(x));
-            lemma_tx_match_kept(s0, s1, h, p, em(x), x);
+            lemma_tx_match_kept(s0, s1, h, p, em.at(x), x);
         }
     }
 }
@@ -634,7 +676,7 @@ pub proof fn lemma_tx_call(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Strea
 }
 
 /// One output's bytes, as `writes_on` counts them.
-pub proof fn lemma_em_out(em: Emitted, o: SpecOutput, j: u64)
+pub proof fn lemma_em_out(em: Said, o: SpecOutput, j: u64)
     ensures
         em_out(em, o)(j) == em(j) + writes_on(seq![o], j),
 {
@@ -684,7 +726,7 @@ pub proof fn lemma_tx_ctrl(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Strea
 /// The invariant as callers read it (`h3s_bytes_ok`): over the view alone.
 pub proof fn lemma_tx_bytes(v: SpecH3Server, es: Option<Streams>)
     requires
-        h3s_tx_all(v.conn, v.h3, es, v.pending, v.emitted, Seq::empty(), None),
+        h3s_tx_all(v.conn, v.h3, es, v.pending, v.em(), Seq::empty(), None),
         h3s_link(v.conn, es),
     ensures
         h3s_bytes_ok(v),
@@ -692,12 +734,12 @@ pub proof fn lemma_tx_bytes(v: SpecH3Server, es: Option<Streams>)
     reveal(h3s_tx_all);
     reveal(h3s_bytes_ok);
     assert forall|x: u64| #[trigger] h3s_bytes_on(v, x) by {
-        assert(tx_one(v.conn, v.h3, es, v.pending, v.emitted, Seq::empty(), None, x));
+        assert(tx_one(v.conn, v.h3, es, v.pending, v.em(), Seq::empty(), None, x));
     }
 }
 
 /// One output more: what was emitted is still what the outputs so far wrote.
-pub proof fn lemma_em_next(m0: Emitted, a: Seq<SpecOutput>, k: int, m1: Emitted)
+pub proof fn lemma_em_next(m0: Said, a: Seq<SpecOutput>, k: int, m1: Said)
     requires
         0 <= k < a.len(),
         h3s_em_step(m0, a.take(k), m1),
@@ -721,7 +763,7 @@ pub proof fn lemma_em_next(m0: Emitted, a: Seq<SpecOutput>, k: int, m1: Emitted)
 }
 
 /// No output: nothing emitted.
-pub proof fn lemma_em_none(m0: Emitted)
+pub proof fn lemma_em_none(m0: Said)
     ensures
         h3s_em_step(m0, Seq::empty(), m0),
 {
@@ -748,14 +790,15 @@ pub proof fn lemma_tx_closed(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Str
 pub proof fn lemma_tx_em(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, em0: Emitted, em1: Emitted, bt: Seq<SpecStreamEvent>, ex: Option<u64>)
     requires
         h3s_tx_all(c, h, es, p, em0, bt, ex),
-        forall|x: u64| #[trigger] em1(x) == em0(x),
+        forall|x: u64| #[trigger] em1.at(x) == em0.at(x),
+        em1.parts == em0.parts,
     ensures
         h3s_tx_all(c, h, es, p, em1, bt, ex),
 {
     reveal(h3s_tx_all);
     assert forall|x: u64| #[trigger] tx_one(c, h, es, p, em1, bt, ex, x) by {
         assert(tx_one(c, h, es, p, em0, bt, ex, x));
-        assert(em1(x) == em0(x));
+        assert(em1.at(x) == em0.at(x));
     }
 }
 
@@ -787,14 +830,15 @@ pub proof fn lemma_tx_push3(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<
         !pq_has(p, 3),
         ctrl_ready(es),
         e.id == 3 && e.off == 0 && !e.fin,
-        forall|x: u64| #[trigger] em1(x) == em_add(em0, 3, e.data)(x),
+        forall|x: u64| #[trigger] em1.at(x) == em_add(em0.to, 3, e.data)(x),
+        em1.parts == em0.parts,
     ensures
         h3s_tx_all(c, h, es, p.push(e), em1, Seq::empty(), None),
 {
     let o = SpecOutput::StreamWrite { stream_id: 3, data: e.data, fin: false };
     assert(h3s_out_entry(o) == e);
     lemma_tx_push(c, h, es, p, em0, o, Seq::empty(), None);
-    lemma_tx_em(c, h, es, p.push(e), em_add(em0, 3, e.data), em1, Seq::empty(), None);
+    lemma_tx_em(c, h, es, p.push(e), em_put(em0, o), em1, Seq::empty(), None);
 }
 
 /// Our control stream's bytes `d` emitted and joined to its waiting entry `i`.
@@ -806,7 +850,8 @@ pub proof fn lemma_tx_set3(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<S
         p[i].id == 3,
         p[i].off <= p[i].data.len(),
         e == (SpecPending { data: p[i].data + d, ..p[i] }),
-        forall|x: u64| #[trigger] em1(x) == em_add(em0, 3, d)(x),
+        forall|x: u64| #[trigger] em1.at(x) == em_add(em0.to, 3, d)(x),
+        em1.parts == em0.parts,
     ensures
         h3s_tx_all(c, h, es, p.update(i, e), em1, Seq::empty(), None),
 {
@@ -814,7 +859,7 @@ pub proof fn lemma_tx_set3(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<S
     let q = p.update(i, e);
     assert forall|x: u64| #[trigger] tx_one(c, h, es, q, em1, Seq::empty(), None, x) by {
         assert(tx_one(c, h, es, p, em0, Seq::empty(), None, x));
-        assert(em1(x) == em_add(em0, 3, d)(x));
+        assert(em1.at(x) == em_add(em0.to, 3, d)(x));
         assert(pq_has(q, x) == pq_has(p, x)) by {
             if pq_has(p, x) {
                 let k = choose|k: int| 0 <= k < p.len() && (#[trigger] p[k]).id == x;
@@ -835,18 +880,22 @@ pub proof fn lemma_tx_set3(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<S
             }
             if let Some(s) = c.streams.streams {
                 assert(own_unended(s, q, 3));
-                if em1(3).len() <= VARINT_MAX {
-                    assert(tx_entry(s, em0(3), p[i]));
+                if em1.at(3).len() <= VARINT_MAX {
+                    assert(tx_entry(s, em0.at(3), p[i]));
                     assert(e.data.skip(e.off as int) =~= p[i].data.skip(e.off as int) + d);
                     if !s.send_reset(3) {
-                        assert(em1(3) =~= s.wrote(3) + e.data.skip(e.off as int));
+                        assert(em1.at(3) =~= s.wrote(3) + e.data.skip(e.off as int));
                     }
                 }
             }
         } else if let Some(s) = c.streams.streams {
-            if em0(x).len() <= VARINT_MAX {
-                assert forall|k: int| 0 <= k < q.len() && (#[trigger] q[k]).id == x implies tx_entry(s, em1(x), q[k]) by {
-                    assert(tx_entry(s, em0(x), p[k]));
+            if x % 4 == 0 && fin_waits(p, x) {
+                let k = choose|k: int| 0 <= k < p.len() && (#[trigger] p[k]).id == x && p[k].fin && p[k].off <= p[k].data.len();
+                assert(q[k] == p[k]);
+            }
+            if em0.at(x).len() <= VARINT_MAX {
+                assert forall|k: int| 0 <= k < q.len() && (#[trigger] q[k]).id == x implies tx_entry(s, em1.at(x), q[k]) by {
+                    assert(tx_entry(s, em0.at(x), p[k]));
                 }
             }
         }
@@ -873,7 +922,7 @@ proof fn lemma_has_push(p: Seq<SpecPending>, e: SpecPending, x: u64)
 }
 
 /// What h3 emitted, after its output `o`.
-pub open spec fn em_out(em: Emitted, o: SpecOutput) -> Emitted {
+pub open spec fn em_out(em: Said, o: SpecOutput) -> Said {
     if o is StreamWrite {
         em_add(em, o->StreamWrite_stream_id, o->StreamWrite_data)
     } else {
@@ -882,7 +931,7 @@ pub open spec fn em_out(em: Emitted, o: SpecOutput) -> Emitted {
 }
 
 /// `em` with `d` emitted on `id`.
-pub open spec fn em_add(em: Emitted, id: u64, d: Seq<u8>) -> Emitted {
+pub open spec fn em_add(em: Said, id: u64, d: Seq<u8>) -> Said {
     |x: u64| if x == id { em(x) + d } else { em(x) }
 }
 
@@ -893,35 +942,45 @@ pub proof fn lemma_tx_push(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<S
         h3s_tx_all(c, h, es, p, em, bt, ex),
         o is StreamWrite,
         // it ends no stream nothing was said on
-        o->StreamWrite_fin ==> em(o->StreamWrite_stream_id).len() + o->StreamWrite_data.len() > 0,
+        o->StreamWrite_fin ==> em.at(o->StreamWrite_stream_id).len() + o->StreamWrite_data.len() > 0,
         !pq_has(p, o->StreamWrite_stream_id),
         o->StreamWrite_stream_id % 4 == 0 ==> tx_write_ok(h, ex, o) && tx_ready(c, es, o->StreamWrite_stream_id),
         o->StreamWrite_stream_id % 4 != 0 ==> o->StreamWrite_stream_id == 3 && !o->StreamWrite_fin && ctrl_ready(es),
     ensures
-        h3s_tx_all(c, h, es, p.push(h3s_out_entry(o)), em_add(em, o->StreamWrite_stream_id, o->StreamWrite_data), bt, ex),
+        h3s_tx_all(c, h, es, p.push(h3s_out_entry(o)), em_put(em, o), bt, ex),
 {
     reveal(h3s_tx_all);
     let e = h3s_out_entry(o);
     let q = p.push(e);
-    let em1 = em_add(em, e.id, e.data);
+    let em1 = em_put(em, o);
     assert forall|x: u64| #[trigger] tx_one(c, h, es, q, em1, bt, ex, x) by {
         assert(tx_one(c, h, es, p, em, bt, ex, x));
         lemma_has_push(p, e, x);
         assert(e.data.skip(0) =~= e.data);
         {
             if let Some(s) = c.streams.streams {
-                let m1 = em1(x);
+                let m1 = em1.at(x);
+                if x % 4 == 0 {
+                    if fin_waits(p, x) {
+                        let i = choose|i: int| 0 <= i < p.len() && (#[trigger] p[i]).id == x && p[i].fin && p[i].off <= p[i].data.len();
+                        assert(q[i] == p[i]);
+                    }
+                    if x == e.id && e.fin {
+                        assert(q[p.len() as int] == e);
+                    }
+                    assert(tx_done(s, q, em1, x));
+                }
                 assert forall|i: int| 0 <= i < q.len() && (#[trigger] q[i]).id == x && q[i].fin implies x % 4 == 0 && m1.len() > 0 && (h.v_closed() || h3_over(h, x)) by {
                     if i < p.len() {
                         assert(p[i] == q[i]);
                     }
                 }
                 if m1.len() <= VARINT_MAX {
-                    assert(em(x).len() <= m1.len());
+                    assert(em.at(x).len() <= m1.len());
                     assert forall|i: int| 0 <= i < q.len() && (#[trigger] q[i]).id == x implies tx_entry(s, m1, q[i]) by {
                         if i < p.len() {
                             assert(p[i].id == x);
-                            assert(tx_entry(s, em(x), p[i]));
+                            assert(tx_entry(s, em.at(x), p[i]));
                         }
                     }
                 }
@@ -938,12 +997,19 @@ pub proof fn lemma_tx_dropped(p0: Seq<SpecPending>, p1: Seq<SpecPending>, id: u6
         !pq_has(p0, id) ==> p1 == p0,
     ensures
         forall|x: u64| x != id ==> #[trigger] pq_has(p1, x) == pq_has(p0, x),
+        forall|x: u64| x != id && fin_waits(p0, x) ==> #[trigger] fin_waits(p1, x),
         forall|i: int| 0 <= i < p1.len() ==> p0.contains(#[trigger] p1[i]),
 {
     if pq_has(p0, id) {
         let k = choose|k: int| 0 <= k < p0.len() && p0[k].id == id && pq_swapped(p0, p1, k);
         assert forall|i: int| 0 <= i < p1.len() implies p0.contains(#[trigger] p1[i]) by {
             assert(p1[i] == p0[pq_src(i, k, p0.len() - 1)]);
+        }
+        assert forall|x: u64| x != id && fin_waits(p0, x) implies #[trigger] fin_waits(p1, x) by {
+            let i = choose|i: int| 0 <= i < p0.len() && (#[trigger] p0[i]).id == x && p0[i].fin && p0[i].off <= p0[i].data.len();
+            let j = if i == p0.len() - 1 { k } else { i };
+            assert(p1[j] == p0[pq_src(j, k, p0.len() - 1)]);
+            assert(p1[j].id == x && p1[j].fin);
         }
         assert forall|x: u64| x != id implies #[trigger] pq_has(p1, x) == pq_has(p0, x) by {
             if pq_has(p0, x) {
@@ -1003,6 +1069,7 @@ pub proof fn lemma_tx_reset(
         h3s_pend_ok(c0, h, es, p0),
         !pq_has(p1, id),
         forall|x: u64| x != id ==> #[trigger] pq_has(p1, x) == pq_has(p0, x),
+        forall|x: u64| x != id && fin_waits(p0, x) ==> #[trigger] fin_waits(p1, x),
         forall|i: int| 0 <= i < p1.len() ==> p0.contains(#[trigger] p1[i]),
     ensures
         h3s_tx_all(c1, h, h3s_es_next(c0, c1, es), p1, em, bt, ex),
@@ -1017,6 +1084,7 @@ pub proof fn lemma_tx_reset(
         assert(tx_one(c1, h, es1, p0, em, bt, ex, x));
         if x != id {
             assert(pq_has(p1, x) == pq_has(p0, x));
+            assert(fin_waits(p0, x) ==> fin_waits(p1, x));
         }
         assert forall|i: int| 0 <= i < p1.len() && (#[trigger] p1[i]).id == x && p1[i].fin implies exists|j: int|
             0 <= j < p0.len() && p0[j] == p1[i] by {
@@ -1024,10 +1092,10 @@ pub proof fn lemma_tx_reset(
         }
         {
             if let Some(s1) = c1.streams.streams {
-                if em(x).len() <= VARINT_MAX {
-                    assert forall|i: int| 0 <= i < p1.len() && (#[trigger] p1[i]).id == x implies tx_entry(s1, em(x), p1[i]) by {
+                if em.at(x).len() <= VARINT_MAX {
+                    assert forall|i: int| 0 <= i < p1.len() && (#[trigger] p1[i]).id == x implies tx_entry(s1, em.at(x), p1[i]) by {
                         let j = choose|j: int| 0 <= j < p0.len() && p0[j] == p1[i];
-                        assert(tx_entry(s1, em(x), p0[j]));
+                        assert(tx_entry(s1, em.at(x), p0[j]));
                     }
                     if x == id && pq_has(p0, id) && c0.streams.streams is Some {
                         let s0 = c0.streams.streams->0;
@@ -1111,6 +1179,92 @@ pub proof fn lemma_tx_flush(
             lemma_tx_rx(c0, c1, h, es, bt, None, x);
         }
         lemma_tx_flush_one(c0, c1, h, es, p0, p1, em, given, fin, r, x);
+        if x % 4 == 0 {
+            lemma_flush_done(c0, c1, h, es, p0, p1, em, given, fin, r, x);
+        }
+    }
+}
+
+/// ... and the end of its response is still written, queued, or never will be.
+#[verifier::spinoff_prover]
+proof fn lemma_flush_done(
+    c0: SpecConn,
+    c1: SpecConn,
+    h: SpecH3,
+    es: Option<Streams>,
+    p0: Seq<SpecPending>,
+    p1: Seq<SpecPending>,
+    em: Emitted,
+    given: nat,
+    fin: bool,
+    r: Result<usize, ()>,
+    x: u64,
+)
+    requires
+        h3s_es_inv(c0, h, es),
+        conn_peer_inv(c0),
+        conn_peer_inv(c1),
+        x % 4 == 0,
+        tx_one(c0, h, es, p0, em, Seq::empty(), None, x),
+        h3s_pend_ok(c0, h, es, p0),
+        pq_ids_distinct(p0),
+        p0.len() > 0,
+        p0[0].off + given <= p0[0].data.len(),
+        x != p0[0].id && fin_waits(p0, x) ==> fin_waits(p1, x),
+        ({
+            let e = p0[0];
+            let d = e.data.subrange(e.off as int, (e.off + given) as int);
+            &&& fin == (e.fin && given == e.data.len() - e.off)
+            &&& conn_step_stream_write(c0, c1, e.id, d, fin, r)
+            &&& r is Err ==> allowed_stream_write_err(
+                c0.streams.streams is Some,
+                stream_writable(c0, e.id, stream_write_len(c0, e.id, given)),
+            )
+            &&& match r {
+                Ok(w) => if given == e.data.len() - e.off && w == given {
+                    p1 == p0.skip(1)
+                } else {
+                    p1 == pq_rotated(p0, e.off + w as nat)
+                },
+                Err(_) => p1 == p0.skip(1),
+            }
+        }),
+        c1.streams.streams matches Some(s1) ==> tx_match(s1, p1, em.at(x), x),
+    ensures
+        c1.streams.streams matches Some(s1) ==> tx_done(s1, p1, em, x),
+{
+    let e = p0[0];
+    let id = e.id;
+    reveal(peer_step_by);
+    match (c0.streams.streams, c1.streams.streams) {
+        (Some(s0), Some(s1)) => {
+            assert(s0.fin_sent(x) ==> s1.fin_sent(x));
+            assert(s0.send_reset(x) ==> s1.send_reset(x));
+            if x == id && fin_waits(p0, x) {
+                let i = choose|i: int| 0 <= i < p0.len() && (#[trigger] p0[i]).id == x && p0[i].fin && p0[i].off <= p0[i].data.len();
+                assert(pq_same(p0, 0, i));
+                match r {
+                    Ok(w) => {
+                        if given == e.data.len() - e.off && w == given {
+                            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_fin_written(c1, id);
+                            crate::streams::lemma_fin_recorded(s1, id);
+                        } else {
+                            assert(p1.last() == p1[p1.len() - 1]);
+                            assert(p1.last().id == x && p1.last().fin);
+                        }
+                    },
+                    Err(_) => {
+                        assert(h3s_entry_ok(c0, h, es, p0[0].id, p0[0].data.len()));
+                        s0.lemma_removed_released();
+                        lemma_refused_ended(s0, id, stream_write_len(c0, id, given));
+                    },
+                }
+            }
+        },
+        (None, Some(s1)) => {
+            assert(es is None);
+        },
+        _ => {},
     }
 }
 
@@ -1122,8 +1276,13 @@ proof fn lemma_front_other(p0: Seq<SpecPending>, p1: Seq<SpecPending>, x: u64)
         p1 == p0.skip(1) || exists|off: nat| p1 == #[trigger] pq_rotated(p0, off),
     ensures
         pq_has(p1, x) == pq_has(p0, x),
+        fin_waits(p0, x) ==> fin_waits(p1, x),
         forall|i: int| 0 <= i < p1.len() && (#[trigger] p1[i]).id == x ==> i + 1 < p0.len() && p1[i] == p0[i + 1],
 {
+    if fin_waits(p0, x) {
+        let i = choose|i: int| 0 <= i < p0.len() && (#[trigger] p0[i]).id == x && p0[i].fin && p0[i].off <= p0[i].data.len();
+        assert(p1[i - 1] == p0[i]);
+    }
     if pq_has(p0, x) {
         let i = choose|i: int| 0 <= i < p0.len() && (#[trigger] p0[i]).id == x;
         assert(p1[i - 1] == p0[i]);
@@ -1179,7 +1338,7 @@ proof fn lemma_tx_flush_one(
         }),
     ensures
         tx_spoke(c1, p1, em, x) ==> tx_spoke(c0, p0, em, x),
-        c1.streams.streams matches Some(s1) ==> tx_match(s1, p1, em(x), x) && (x % 4 == 0 ==> tx_fin(s1, h, p1, em(x), x)) && (x % 4
+        c1.streams.streams matches Some(s1) ==> tx_match(s1, p1, em.at(x), x) && (x % 4 == 0 ==> tx_fin(s1, h, p1, em.at(x), x)) && (x % 4
             != 0 ==> own_unended(s1, p1, x)),
 {
     let e = p0[0];
@@ -1199,11 +1358,11 @@ proof fn lemma_tx_flush_one(
             assert(s0.fin_sent(x) ==> s1.fin_sent(x));
             assert(s1.wrote(x) == s0.wrote(x) + write_on(w, x));
             if x % 4 == 0 {
-                lemma_flush_fin(s0, s1, h, p0, p1, em(x), f, x);
+                lemma_flush_fin(s0, s1, h, p0, p1, em.at(x), f, x);
             } else {
                 lemma_flush_unended(s0, s1, p0, p1, f, x);
             }
-            let m = em(x);
+            let m = em.at(x);
             if m.len() <= VARINT_MAX {
                 if x != id {
                     assert(s1.wrote(x) =~= s0.wrote(x));
@@ -1223,7 +1382,7 @@ proof fn lemma_tx_flush_one(
             assert(es is None);
             assert(!s.send_ended(x));
             assert(s1.rx_spec(x).ins.len() == 0);
-            assert(s1.wrote(x) =~= em(x));
+            assert(s1.wrote(x) =~= em.at(x));
         },
         _ => {},
     }
@@ -1303,8 +1462,8 @@ proof fn lemma_flush_self(
         pq_ids_distinct(p0),
         p0[0].off + given <= p0[0].data.len(),
         p0[0].id % 4 == 0 ==> s0.rx_spec(p0[0].id).events.len() > 0,
-        em(p0[0].id).len() <= VARINT_MAX,
-        tx_match(s0, p0, em(p0[0].id), p0[0].id),
+        em.at(p0[0].id).len() <= VARINT_MAX,
+        tx_match(s0, p0, em.at(p0[0].id), p0[0].id),
         !s0.fin_sent(p0[0].id),
         s0.send_reset(p0[0].id) ==> s1.send_reset(p0[0].id),
         s1.fin_sent(p0[0].id) ==> write_fin(p0[0].id, given, fin, r) == Some(p0[0].id),
@@ -1325,11 +1484,11 @@ proof fn lemma_flush_self(
             Err(_) => p1 == p0.skip(1),
         },
     ensures
-        tx_match(s1, p1, em(p0[0].id), p0[0].id),
+        tx_match(s1, p1, em.at(p0[0].id), p0[0].id),
 {
     let e = p0[0];
     let id = e.id;
-    let m = em(id);
+    let m = em.at(id);
     let d = e.data.subrange(e.off as int, (e.off + given) as int);
     let rest = e.data.skip(e.off as int);
     assert(tx_entry(s0, m, p0[0]));

@@ -799,23 +799,23 @@ pub proof fn lemma_quits_done(
     es: Option<Streams>,
     p: Seq<SpecPending>,
     bt: Seq<SpecStreamEvent>,
-    em: spec_fn(u64) -> Seq<u8>,
+    em: crate::h3s_tx::Emitted,
     hd: spec_fn(u64) -> Seq<u8>,
     tb: Seq<SpecStreamEvent>,
     tx: Option<u64>,
     id: u64,
 )
     requires
-        quits_ok(c, h, es, bt, em, hd, Some(id)),
+        quits_ok(c, h, es, bt, em.to, hd, Some(id)),
         h3s_tx_all(c, h, es, p, em, tb, tx),
         quit_at(c, id),
     ensures
-        quits_ok(c, h, es, bt, em, hd, None),
+        quits_ok(c, h, es, bt, em.to, hd, None),
 {
     reveal(quits_ok);
     if c.streams.streams is Some && !h.v_closed() {
         let s = c.streams.streams->0;
-        assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s, h, em(x), hd(x), x) by {
+        assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s, h, (em.to)(x), hd(x), x) by {
             if x == id {
                 assert(tx_one(c, h, es, p, em, tb, tx, id)) by {
                     reveal(h3s_tx_all);
@@ -835,15 +835,15 @@ pub proof fn lemma_quits_cancel(
     h1: SpecH3,
     es: Option<Streams>,
     p: Seq<SpecPending>,
-    em: spec_fn(u64) -> Seq<u8>,
+    em: crate::h3s_tx::Emitted,
     hd: spec_fn(u64) -> Seq<u8>,
     id: u64,
     code: u64,
 )
     requires
-        ans_ok(c0, h0, es, Seq::empty(), em, hd),
-        ans_ok(c0, h1, es, Seq::empty(), em, hd),
-        quits_ok(c0, h0, es, Seq::empty(), em, hd, None),
+        ans_ok(c0, h0, es, Seq::empty(), em.to, hd),
+        ans_ok(c0, h1, es, Seq::empty(), em.to, hd),
+        quits_ok(c0, h0, es, Seq::empty(), em.to, hd, None),
         id % 4 == 0,
         !h0.v_closed(),
         h0.v_req_answerable(id),
@@ -864,14 +864,14 @@ pub proof fn lemma_quits_cancel(
         ctrl_ready(es) ==> ctrl_ready(h3s_es_next(c0, c1, es)),
         crate::h3s_relall::h3s_rel_all(c1, h1, h3s_es_next(c0, c1, es), p, Seq::empty(), Some(id)),
         h3s_tx_all(c1, h1, h3s_es_next(c0, c1, es), p, em, Seq::empty(), Some(id)),
-        ans_ok(c1, h1, h3s_es_next(c0, c1, es), Seq::empty(), em, hd),
-        quits_ok(c1, h1, h3s_es_next(c0, c1, es), Seq::empty(), em, hd, None),
+        ans_ok(c1, h1, h3s_es_next(c0, c1, es), Seq::empty(), em.to, hd),
+        quits_ok(c1, h1, h3s_es_next(c0, c1, es), Seq::empty(), em.to, hd, None),
 {
     let es1 = h3s_es_next(c0, c1, es);
     lemma_g_step(c0, c1, h1, es, p);
-    lemma_quits_had(c0, h0, es, em, hd, id);
-    lemma_quits_send(c0, h0, h1, es, em, em, hd, id);
-    lemma_quits_keep(c0, es, c1, es1, h1, Seq::empty(), em, hd, Some(id));
+    lemma_quits_had(c0, h0, es, em.to, hd, id);
+    lemma_quits_send(c0, h0, h1, es, em.to, em.to, hd, id);
+    lemma_quits_keep(c0, es, c1, es1, h1, Seq::empty(), em.to, hd, Some(id));
     lemma_quit_reset(c0, c1, h1, es, id, code);
     lemma_quits_done(c1, h1, es1, p, Seq::empty(), em, hd, Seq::empty(), Some(id), id);
 }
