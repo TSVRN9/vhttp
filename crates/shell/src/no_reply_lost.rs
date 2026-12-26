@@ -80,6 +80,44 @@ pub proof fn lemma_asks_none(cfg: SpecConfig, hd: Seq<u8>)
     }
 }
 
+/// Request `id` of an open connection, on whose stream HTTP/3 wrote something: that is the response owed there.
+#[verifier::spinoff_prover]
+proof fn lemma_reply_written(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
+    requires
+        known(h, cfg, l, q),
+        q.h3s.conn.v_phase_spec() is Open,
+        id % 4 == 0,
+        out_of(q).contains_key(id),
+    ensures
+        answered(h, cfg, l, l.acts, id),
+{
+    reveal(known);
+    lemma_open_owed(h, cfg, l, q, id);
+}
+
+/// Request `id` of an open connection, on whose stream HTTP/3 wrote nothing and where it has no request to answer: the stream is cut off.
+#[verifier::spinoff_prover]
+proof fn lemma_reply_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
+    requires
+        known(h, cfg, l, q),
+        q.h3s.conn.v_phase_spec() is Open,
+        id % 4 == 0,
+        reply_to(cfg, read_bytes(h, l.acts, id)) is Some,
+        !out_of(q).contains_key(id),
+        !q.h3s.h3.v_req_answerable(id),
+    ensures
+        cut_off(q, id),
+{
+    assert(held(q) && q.h3s.v_heard(id) == read_bytes(h, l.acts, id)) by {
+        reveal(known);
+        lemma_open_heard(h, cfg, l, q, id);
+    }
+    lemma_asks_none(cfg, q.h3s.v_heard(id));
+    lemma_out_of(q);
+    assert(q.h3s.v_emitted(id).len() == 0);
+    lemma_cut_off(q, id);
+}
+
 /// Request `id` of an open connection: what is owed there is written, or the stream is cut off, or the application has
 /// the request still to answer.
 #[verifier::spinoff_prover]
@@ -91,15 +129,10 @@ pub proof fn lemma_reply_or_ask(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQui
     ensures
         answered(h, cfg, l, l.acts, id) || cut_off(q, id) || q.h3s.h3.v_req_answerable(id),
 {
-    reveal(known);
-    lemma_open_heard(h, cfg, l, q, id);
-    lemma_asks_none(cfg, q.h3s.v_heard(id));
-    lemma_out_of(q);
     if out_of(q).contains_key(id) {
-        lemma_open_owed(h, cfg, l, q, id);
+        lemma_reply_written(h, cfg, l, q, id);
     } else if !q.h3s.h3.v_req_answerable(id) {
-        assert(q.h3s.v_emitted(id).len() == 0);
-        lemma_cut_off(q, id);
+        lemma_reply_cut(h, cfg, l, q, id);
     }
 }
 
