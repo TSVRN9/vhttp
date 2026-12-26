@@ -105,6 +105,24 @@ pub open spec fn timer_told(q: SpecQuicServer) -> bool {
     }
 }
 
+/// An open connection uses a space before 1-RTT until recovery has given it up.
+pub proof fn lemma_live_told(q: SpecQuicServer)
+    requires
+        conn_inv(q.h3s.conn),
+        q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        q.h3s.conn.v_live(PacketKind::Initial) == !given_up(q.h3s.conn.ld.now_state(), PacketKind::Initial),
+        q.h3s.conn.v_live(PacketKind::Handshake) == !given_up(q.h3s.conn.ld.now_state(), PacketKind::Handshake),
+{
+    let c = q.h3s.conn;
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_live(c, PacketKind::Initial);
+    lemma_unfold_v_live(c, PacketKind::Handshake);
+    assert(c.live.live_i == (c.ld.now_state().v.space_gen[0] == 0) && c.live.live_h == (c.ld.now_state().v.space_gen[1] == 0)) by {
+        reveal(quic::conn::conn_ld_ok);
+    }
+}
+
 /// The invariants say it.
 #[verifier::spinoff_prover]
 pub proof fn lemma_timer_told(q: SpecQuicServer)

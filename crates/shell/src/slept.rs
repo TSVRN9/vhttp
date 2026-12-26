@@ -796,7 +796,7 @@ proof fn lemma_started_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
 // The two deadlines
 // =====================================================================================================================
 
-proof fn lemma_shl_pow(v: u64, n: nat)
+pub proof fn lemma_shl_pow(v: u64, n: nat)
     ensures
         sat_shl(v, n) <= v * pow2(n),
     decreases n,
@@ -1156,6 +1156,40 @@ proof fn lemma_view_tps(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs
     }
     reveal(tps_seen);
     lemma_tps(h, cfg, q, s.hist, s.cfg, w.ls[j]);
+}
+
+/// The client's max_ack_delay, by a life's acts.
+#[verifier::spinoff_prover]
+pub proof fn lemma_view_mad(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs: Seq<Seq<Act>>, ls: Seq<Life>, c: ConnId, x: Addr)
+    requires
+        seen_at(h, cfg, s, w, fs),
+        world_ok(s, w),
+        s.hist.is_prefix_of(h),
+        tps_as(w, ls),
+        w.who.contains_key(c),
+        crate::dropped::slot_sound(s.slots[c].q),
+        s.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, w, w.who[c], x),
+    ensures
+        s.slots[c].q.h3s.conn.v_peer_mad_spec() == their_mad(tls(h, cfg, ls[w.who[c]], fs[w.who[c]]).1),
+{
+    hide(their_tp);
+    hide(their_mad);
+    let j = w.who[c];
+    let (q, l) = (s.slots[c].q, ls[j]);
+    assert(0 <= j < w.ls.len() && l.tp == w.ls[j].tp);
+    assert(homebody(h, w.ls[j].acts, x)) by {
+        reveal(stayed);
+    }
+    lemma_before_unit(h, cfg, l, s, w, fs, c, x);
+    assert(slot_told(s.hist, s.cfg, w.ls[j], q)) by {
+        reveal(heard_ok);
+    }
+    assert(tls(h, cfg, l, fs[j]).1 == answers(q.log) && quictls::api_spec::qs_tls::params_ok(q.log, q.tls)) by {
+        reveal(quictls::api_spec::qs_tls::ran_ok);
+    }
+    lemma_sound_told(q);
+    lemma_theirs(q);
 }
 
 /// Where a view stands in its run.

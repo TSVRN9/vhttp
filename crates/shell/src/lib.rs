@@ -110,6 +110,8 @@ pub mod home_reset;
 #[cfg(verus_keep_ghost)]
 pub mod home_sent;
 #[cfg(verus_keep_ghost)]
+pub mod home_wake;
+#[cfg(verus_keep_ghost)]
 pub mod home_new;
 #[cfg(verus_keep_ghost)]
 pub mod rest_held;

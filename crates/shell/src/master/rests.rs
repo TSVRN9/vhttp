@@ -55,6 +55,27 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
     ||| params_ok(cfg) && (d is Data || d is StreamData)
     ||| d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))
     ||| d matches Duty::Reset(id) && reset_by(frames_out(h, a), id)
+    ||| d matches Duty::Wake(t) && timer_at(h, cfg, l, a, t)
+}
+
+/// By `t` a packet that an acknowledged one passed is lost; or `t` is when the 1-RTT probe timeout expires, by which a loss timer, had an ACK set
+/// one, would have run too: some packet in flight is older than the threshold (RFC 9002 §6.2.1 has the probe wait for that timer, and one set
+/// for a packet since given up may stand until then). Not of a connection with no packet number left, which can send no probe.
+pub open spec fn timer_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
+    let k = PacketKind::OneRtt;
+    t < u64::MAX && {
+        ||| lost_at(h, cfg, l, a, t)
+        ||| {
+            &&& pto_at(h, cfg, l, a, k) == Some(t) && hs_complete(h, cfg, l, a) && !spent(h, cfg, l, a)
+            &&& top_named(frames_in(h, a), k) is None || aged_by(h, cfg, l, a, k, t)
+        }
+    }
+}
+
+/// At `t` some packet of `k` in flight is as old as the time threshold.
+pub open spec fn aged_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, t: int) -> bool {
+    loss_wait(h, cfg, l, a, k) matches Some((_, d)) && exists|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == k && pkts(h, a)[i].counts
+        && outstanding(h, cfg, l, a, pkts(h, a)[i]) && pkts(h, a)[i].time + d <= t
 }
 
 /// CRYPTO data, or a probe of the handshake's packets, once the handshake is complete.

@@ -131,6 +131,21 @@ pub proof fn lemma_probe_fits(v: SpecConn)
     lemma_unfold_v_sent(v, k);
 }
 
+/// And nothing keeps its timer from being set.
+pub proof fn lemma_pto_free(v: SpecConn)
+    requires
+        road_ok(v),
+        on_open_road(v),
+        v.v_live(PacketKind::OneRtt),
+        v.spaces.sent_1.next_pn < PN_MAX,
+    ensures
+        !v.v_pto_blocked_spec(PacketKind::OneRtt),
+{
+    lemma_probe_fits(v);
+    lemma_unfold_v_probe_fits(v, PacketKind::OneRtt);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_pto_blocked_spec(v, PacketKind::OneRtt);
+}
+
 /// So a poll that left none it could send left no 1-RTT probe owed.
 pub proof fn lemma_probe_gone(v: SpecConn)
     requires

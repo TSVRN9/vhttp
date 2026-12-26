@@ -295,6 +295,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         none_unsettled(h, cfg, l, a),
         owes_probe(a, PacketKind::OneRtt) ==> spent(h, cfg, l, a),
         crate::rest_held::none_owed(h, cfg, l, a),
+        crate::home_wake::woken(h, cfg, l, a, until),
     ensures
         rested_ok(h, cfg, l, a, until),
 {
@@ -314,6 +315,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             } else {
                 lemma_owed_debt(h, cfg, l, a, until, d);
             },
+            Duty::Wake(t) => crate::home_wake::lemma_wake_paid(h, cfg, l, a, until, t),
             Duty::Fin(id) => assert(!owes(h, cfg, l, a, until, Duty::Fin(id))),
             Duty::Done | Duty::Retire(_) | Duty::Stop(_) | Duty::Data(_) | Duty::StreamData(..) | Duty::Stream(..) | Duty::Reset(_) | Duty::Control | Duty::Challenge(_) | Duty::Crypto(..) => lemma_owed_debt(h, cfg, l, a, until, d),
             _ => {},
@@ -390,6 +392,7 @@ proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_taken_at(h, cfg, run, units, k, c);
     lemma_probed_at(h, cfg, run, units, ls, k, c, x, until);
     crate::rest_held::lemma_held_at(h, cfg, run, units, ls, k, c, x, until);
+    crate::home_wake::lemma_woken_at(h, cfg, run, units, ls, k, c, x, until);
     lemma_duties(run[k].hist, cfg, ls[j], whole_of(run, units, k)[j], until);
 }
 

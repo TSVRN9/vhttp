@@ -277,6 +277,28 @@ pub proof fn lemma_near_news(s: LdState, n: LdState, k: PacketKind, a: SpecAck, 
     }
 }
 
+/// A packet in flight is one that recovery counts in flight.
+pub proof fn lemma_in_flight(r: LdRun, k: PacketKind)
+    requires
+        ld_ok(r),
+        r.now_state().fl[sp(k)].len() > 0,
+    ensures
+        crate::api::recovery::rec_flight(r.now_state().v, k),
+{
+    let (s, i) = (r.now_state(), r.steps.len() as int);
+    assert(ld_fit(s)) by {
+        reveal(ld_ok);
+        if i > 0 {
+            assert(ld_fit(r.steps[i - 1].to));
+        } else {
+            lemma_ld_init_fit(r.first);
+        }
+    }
+    assert(crate::rec_link::store_link(s.v, k, s.fl[sp(k)])) by {
+        reveal(ld_fit);
+    }
+}
+
 /// A loss time is set only once an ACK frame came.
 pub open spec fn heard_first(s: LdState, k: PacketKind) -> bool {
     s.v.loss_time[sp(k)] is Some ==> s.la[sp(k)] is Some
