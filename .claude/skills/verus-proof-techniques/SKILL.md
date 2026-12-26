@@ -514,6 +514,8 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **After a spec fn becomes opaque, grep every `by (compute)` that runs through it.**
 - **A clause of a connection step goes into the `*_STEP` tables of tools/sc_conn_view.py**, never into the generated files: a hand edit there is lost, and the gate that says so runs late. Run the text gates (sc_conn_view, proof-callers,
   rfc-quantity, carryovers) with each commit, not at the end.
+- **What the statement counts over the acts against what the code counts in a field** (`burst` and `burst_sent`, `shell::burst_run`): prove `<=` and not `==`, and one lemma for each side of a restart: an act that starts the statement's
+  count again needs nothing; where the code starts its own, name the act. Ask the crate below for the converse too ("nothing else starts it"), or the quiet steps have no proof.
 
 ## From cl-r7
 - **Reproduce a seed's failure in dev under that seed**: copy tools/dev.py to a scratch directory with `--smt-option smt.random_seed=N` among its Verus arguments. Ten seconds a try, against half an hour for
@@ -556,6 +558,10 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **A ghost mark in place of a `requires`**: a precondition that would go through many exec fns can be a field of the ghost state, set where it is known.
 - **A stronger spec that many modules share: dev.sh on every module that names it, then the whole crate before the push.** dev.sh prints `NOT RECHECKED`; grep those names.
 - **`git commit -a` with half-adapted files in the tree** pushed a head that did not verify. Stage by name.
+- **A lemma that runs out on one seed in the crate's run and never in dev** (`critic::retried::lemma_beside`: 15% to 17% there, 12M on seed 1 in shell): take its text from target/rlimit-seeds/CRATE/logs.*/smt while the run stands, or from a run with
+  `--verify-only-module M --verify-function F --log smt --log-dir D`, and give it to the pinned z3 with line 10's `random_seed` changed (a seed set before it is overwritten by the file). A second a seed. One `hide(accounts_woven)`: 2.8M to 3.1M on eight.
+- **After a merge, `cargo check` says nothing of ghost code.** Two branches had each a spec fn `slots_held`, and a module that glob-imports both failed under Verus alone. A dev.sh run of one small module of the
+  crate type-checks all of its ghost code in a minute: do it before the merge is pushed. An explicit `use` of the one meant, under `cfg(verus_keep_ghost)`, goes before the globs.
 
 - **`reveal(tx_frame)` at the top of an exec fn, once more.** `Connection::build_space_packet_b` 95% on all five seeds, 46% with the reveal inside `assert(..) by` at the two facts that read it and
   `lemma_tx_frame_trans` for the relation it ensures.
