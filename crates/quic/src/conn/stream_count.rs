@@ -883,13 +883,15 @@ pub open spec fn peer_ids_same(o: PeerCids, c: PeerCids) -> bool {
     peer_ids_left(o, c) && c.acked() == o.acked()
 }
 
-/// What the client gave and told us to retire is as it was.
+/// What the client gave and told us to retire is as it was, and what was sent with is marked still.
 pub open spec fn peer_ids_left(o: PeerCids, c: PeerCids) -> bool {
     &&& c.zero_len_spec() == o.zero_len_spec()
     &&& c.largest_rpt_spec() == o.largest_rpt_spec()
     &&& c.received_cids() == o.received_cids()
     // None retired with its path (`evict_cid`).
     &&& forall|s: u64| s >= c.largest_rpt_spec() ==> #[trigger] c.evicted(s) == o.evicted(s)
+    // One sent with stays marked so (RFC 9000 §10.3.1).
+    &&& forall|s: u64| crate::cid_went::went(o.entries(), s) ==> #[trigger] crate::cid_went::went(c.entries(), s)
 }
 
 /// The events polled: no frame is judged otherwise.

@@ -1605,6 +1605,9 @@ proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
         o.spaces.sent_i == (SpecPns { next_pn: 0, largest_acked: None }),
         o.streams.streams matches Some(s) ==> s.wf(),
         sat_tops(o),
+        // The client's one ID is empty, and the PING goes under it.
+        o.cids.peer_cids.received_cids().dom().contains(0u64) && o.cids.peer_cids.received_cids()[0u64].0.len() == 0,
+        o.cids.peer_cids.entries().len() == 1 && o.cids.peer_cids.entries()[0].2 is None,
         n == (SpecConn {
             paths: n.paths,
             spaces: SpecSpaces { sent_i: SpecPns { next_pn: 1, largest_acked: None }, ..o.spaces },
@@ -1671,6 +1674,10 @@ proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
         reveal(crate::api_spec::acks::frames_retire);
         reveal_with_fuel(sent_frames, 2);
     }
+    assert(crate::cid_went::cid_given(n.cids.peer_cids.received_cids(), d.packets[0].dcid)) by {
+        assert(n.cids.peer_cids.received_cids()[0u64].0 =~= d.packets[0].dcid);
+    }
+    assert(crate::conn::sent_marked(n, Some(d)));
     crate::rfc_conn::lemma_sent_tied(o, n, d);
 }
 

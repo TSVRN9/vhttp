@@ -16,7 +16,9 @@ use crate::cid::PeerCids;
 #[cfg(verus_keep_ghost)]
 use crate::cid::tok_is;
 #[cfg(verus_keep_ghost)]
-use crate::cid_went::gone_under;
+use crate::cid_went::{gone_under, log_marked, went};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::cid_hist::cid_once;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{rxq_of, sent_frames};
 #[allow(unused_imports)]
@@ -24,7 +26,7 @@ use crate::datagram::{SpecOutDatagram, SpecOutPacket};
 #[allow(unused_imports)]
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
-use crate::rfc_cids::{gave, gives, peer_tied, rets_tied, told_prior};
+use crate::rfc_cids::{contradicts, gave, gives, peer_tied, rets_tied, tok_view, told_prior};
 #[cfg(verus_keep_ghost)]
 use crate::rfc_conn::{conn_tied, ends_of, frames_of, log_frames, q_tied, rx_of};
 
@@ -186,6 +188,53 @@ pub proof fn lemma_retires_sent(old: SpecConn, new: SpecConn, d: SpecOutDatagram
         unfold::lemma_unfold_v_packet_said(new, old, d.packets[x]);
     }
     lemma_retires_in(d.packets, old.cids.peer_cids);
+}
+
+/// `t` is a token to take (`reset_told`), of an ID that the client did not contradict (`contradicts`, against §19.15): it gave the ID, its number
+/// and the token once each.
+pub open spec fn told_alone(v: SpecConn, t: Seq<u8>) -> bool {
+    exists|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t) && !contradicts(ends_of(v).cs, frames_of(rx_of(v.rx_log)), s, c, t)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# However, the comparison MUST be performed
+//# when the first packet in an incoming datagram either cannot be
+//# associated with a connection or cannot be decrypted.
+/// The other way round from `lemma_reset_told`: an open connection looks for every such token (`v_reset_matches`, on which `on_reset_candidate`
+/// ends it).
+#[verifier::spinoff_prover]
+pub proof fn lemma_told_matches(v: SpecConn, t: Seq<u8>)
+    requires
+        conn_inv(v),
+        v.v_phase_spec() is Open,
+        told_alone(v, t),
+    ensures
+        v.v_reset_matches(t),
+{
+    let (i, s, c) = choose|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t) && !contradicts(ends_of(v).cs, frames_of(rx_of(v.rx_log)), s, c, t);
+    let (q, g, cs) = (v.cids.peer_cids, frames_of(rx_of(v.rx_log)), ends_of(v).cs);
+    assert(rxq_of(v).peer_cids == q);
+    assert(peer_tied(cs, rxq_of(v).cid_limit, g, q) && log_marked(v.out_log, q)) by {
+        reveal(q_tied);
+    }
+    crate::rfc_cids::lemma_given_there(cs, rxq_of(v).cid_limit, g, q, i);
+    let rc = q.received_cids();
+    assert(s >= q.largest_rpt_spec() && rc[s].0 == c && tok_view(rc[s].1) == Some(t) && cid_once(rc, c)) by {
+        reveal(peer_tied);
+        assert(gave(cs, g, s, rc[s].0, tok_view(rc[s].1)));
+        assert forall|x: u64| #[trigger] rc.dom().contains(x) && rc[x].0 == c implies x == s by {
+            assert(gave(cs, g, x, rc[x].0, tok_view(rc[x].1)));
+        }
+    }
+    assert(went(q.entries(), s)) by {
+        reveal(log_marked);
+    }
+    q.lemma_wf();
+    reveal(went);
+    let k = choose|k: int| 0 <= k < q.entries().len() && (#[trigger] q.entries()[k]).0 == s && q.entries()[k].4;
+    assert(rc[q.entries()[k].0] == (q.entries()[k].1@, q.entries()[k].2));
+    assert(tok_is(q.entries()[k].2, t));
+    unfold::lemma_unfold_v_reset_matches(v, t);
 }
 
 // ---- What the statement refuses.

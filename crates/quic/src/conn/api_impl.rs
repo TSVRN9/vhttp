@@ -175,7 +175,7 @@ impl ConnApi for Connection {
             self.lemma_conn_peer_inv();
             self.lemma_rx_ok();
             if r is Some {
-                crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); if self.view_spec().v_phase_spec() is Open { lemma_debts_sent(o, *self, now, (r->0)@); } lemma_sent_tied(o.view_spec(), self.view_spec(), (r->0)@);
+                crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); if self.view_spec().v_phase_spec() is Open { lemma_debts_sent(o, *self, now, (r->0)@); } if self.view_spec().v_phase_spec() is Open { lemma_bridge_phase_spec(); lemma_bridge_out_log(); self.lemma_last_given(); } lemma_sent_tied(o.view_spec(), self.view_spec(), (r->0)@);
             } else {
                 crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); lemma_debts_unsent(o, *self, now); lemma_unsent_tied(o.view_spec(), self.view_spec());
             }

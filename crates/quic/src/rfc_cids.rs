@@ -552,6 +552,32 @@ pub proof fn lemma_peer_new(cs: Seq<u8>, limit: u64, q: PeerCids)
     reveal(peer_tied);
 }
 
+/// A NEW_CONNECTION_ID received, with a number that is not told to retire, is recorded.
+pub proof fn lemma_given_there(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCids, i: int)
+    requires
+        peer_tied(cs, limit, g, q),
+        0 <= i < g.len(),
+        g[i] matches SpecFrame::NewConnectionId { seq, .. } && seq >= told_prior(g),
+    ensures
+        q.received_cids().dom().contains(g[i]->NewConnectionId_seq),
+{
+    reveal(peer_tied);
+    lemma_given_in(g, i);
+}
+
+proof fn lemma_given_in(g: Seq<SpecFrame>, i: int)
+    requires
+        0 <= i < g.len(),
+        g[i] is NewConnectionId,
+    ensures
+        given_seqs(g).contains(g[i]->NewConnectionId_seq),
+    decreases g.len(),
+{
+    if i < g.len() - 1 {
+        lemma_given_in(g.drop_last(), i);
+    }
+}
+
 // ---- Our connection IDs ----
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-19.16

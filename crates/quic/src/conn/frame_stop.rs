@@ -159,6 +159,8 @@ pub open spec fn new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: u64, cid:
     &&& p2.retire_unacked_spec() == p.retire_unacked_spec()
     &&& p2.acked() == p.acked()
     &&& forall|s: u64| s >= p2.largest_rpt_spec() ==> #[trigger] p2.evicted(s) == p.evicted(s)
+    // One sent with stays marked so, until it is to be retired (RFC 9000 §10.3.1).
+    &&& forall|s: u64| s >= p2.largest_rpt_spec() && crate::cid_went::went(p.entries(), s) ==> #[trigger] crate::cid_went::went(p2.entries(), s)
     &&& if peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq) {
         m2 == m
     } else {
@@ -184,6 +186,7 @@ pub(super) proof fn lemma_new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: 
         p1.retire_unacked_spec() == p.retire_unacked_spec(),
         p2.retire_pending_spec() == p1.retire_pending_spec() && p2.retire_unacked_spec() == p1.retire_unacked_spec(),
         forall|s: u64| s >= p1.largest_rpt_spec() ==> #[trigger] p1.evicted(s) == p.evicted(s),
+        crate::cid::cids_step(p.entries(), p.received_cids(), p1.entries(), p1.received_cids()),
         p1.received_cids() == if peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq) {
             p.received_cids()
         } else {
@@ -193,6 +196,7 @@ pub(super) proof fn lemma_new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: 
         new_cid_moves(p, limit, seq, rpt, cid, token@, p2),
 {
     crate::rfc_cids::lemma_entries_len(p1, p2);
+    crate::cid_went::lemma_new_went(p, p1);
     p.lemma_wf();
     let m = p.received_cids();
     if !(peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq)) {

@@ -26,6 +26,8 @@ use crate::api_spec::p9c::close_carries;
 use crate::api_spec::credit::{credit_ok, lemma_credit_close, lemma_credit_new, lemma_credit_open, lemma_credit_same};
 #[cfg(verus_keep_ghost)]
 use crate::cid::ids_in_step;
+#[cfg(verus_keep_ghost)]
+use crate::cid_went::{cid_given, log_given, log_marked};
 #[allow(unused_imports)]
 use crate::codes::*;
 #[cfg(verus_keep_ghost)]
@@ -183,6 +185,9 @@ pub open spec fn q_tied(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q: RxQ
     }
     &&& cids_tied(p, frames_of(g), log_frames(log), q)
     &&& levels_tied(g, q)
+    // RFC 9000 §10.3.1: an ID that a datagram went under is marked so (cid_went.rs), and every one is the client's.
+    &&& log_marked(log, q.peer_cids)
+    &&& log_given(log, q.peer_cids.received_cids())
 }
 
 /// The CRYPTO stream of each level not discarded.
@@ -553,6 +558,8 @@ pub proof fn lemma_frame_ran(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q
         lemma_tied_other(p.us, a, s, t, x.f);
     }
     if x.f is NewConnectionId {
+        assert(q.peer_cids.wf()) by { reveal(peer_tied); }
+        crate::cid_went::lemma_marked_ran(log, q.peer_cids, q.cid_limit, x.f->NewConnectionId_seq, x.f->retire_prior_to, x.f->NewConnectionId_cid, x.f->reset_token, q2.peer_cids);
         lemma_new_cid_ran(p.cs, q.cid_limit, a, q.peer_cids, x.f, q2.peer_cids);
         lemma_rets_ran(s, q.peer_cids, q.cid_limit, x.f->NewConnectionId_seq, x.f->retire_prior_to, x.f->NewConnectionId_cid, x.f->reset_token, q2.peer_cids);
     } else {
@@ -560,6 +567,7 @@ pub proof fn lemma_frame_ran(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q
         if x.f is PathResponse {
             lemma_peer_kept(p.cs, q.cid_limit, a.push(x.f), q.peer_cids, q2.peer_cids);
             lemma_rets_held(s, q.peer_cids, q2.peer_cids);
+            crate::cid_went::lemma_marked_kept(log, q.peer_cids, q2.peer_cids);
         }
     }
     lemma_gone_frame(a, q.local_cids, x.f, q2.local_cids);
@@ -751,6 +759,7 @@ proof fn lemma_packets_ran(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, v:
                 let q2 = rxq_of(v2);
                 lemma_peer_kept(p.cs, q.cid_limit, frames_of(rx_of(l + add)), q.peer_cids, q2.peer_cids);
                 lemma_rets_held(log_frames(log), q.peer_cids, q2.peer_cids);
+                crate::cid_went::lemma_marked_kept(log, q.peer_cids, q2.peer_cids);
                 assert forall|k: PacketKind| q2.opens(k) implies crypto_tied(rx_of(l + add), k, #[trigger] q2.crx(k)) by {
                     assert(crypto_tied(rx_of(l + add), k, q.crx(k)));
                 }
@@ -1997,6 +2006,7 @@ pub proof fn lemma_kept_tied(old: SpecConn, new: SpecConn)
         reveal(q_tied);
         let (p, log, g) = (ends_of(old), old.out_log, rx_of(old.rx_log));
         lemma_cids_kept(p, frames_of(g), log_frames(log), old, new);
+        crate::cid_went::lemma_marked_kept(old.out_log, old.cids.peer_cids, new.cids.peer_cids);
         lemma_levels_kept(g, rxq_of(old), rxq_of(new));
         lemma_rxq_pns(old);
         lemma_rxq_pns(new);
@@ -2106,6 +2116,7 @@ pub proof fn lemma_still_tied(old: SpecConn, new: SpecConn)
     reveal(q_tied);
     if new.v_phase_spec() is Open {
         lemma_cids_kept(ends_of(old), frames_of(rx_of(old.rx_log)), log_frames(old.out_log), old, new);
+        crate::cid_went::lemma_marked_kept(old.out_log, old.cids.peer_cids, new.cids.peer_cids);
         lemma_levels_kept(rx_of(old.rx_log), rxq_of(old), rxq_of(new));
     }
     lemma_rxq_pns(old);
@@ -2214,6 +2225,8 @@ pub proof fn lemma_new_tied(v: SpecConn)
     lemma_credit_new(v);
     reveal(q_tied);
     lemma_cids_fresh(v);
+    assert(v.out_log =~= Seq::empty());
+    crate::cid_went::lemma_marked_new(v.cids.peer_cids);
     assert(v.cids.local_cids.sent_spec() =~= ids_of(log_frames(v.out_log)));
     lemma_levels_fresh(v);
     lemma_rxq_pns(v);
@@ -2248,6 +2261,8 @@ pub proof fn lemma_fresh_tied(v: SpecConn)
     lemma_credit_new(v);
     reveal(q_tied);
     lemma_cids_fresh(v);
+    assert(v.out_log =~= Seq::empty());
+    crate::cid_went::lemma_marked_new(v.cids.peer_cids);
     assert(v.cids.local_cids.sent_spec() =~= ids_of(log_frames(v.out_log)));
     lemma_levels_fresh(v);
     assert(log_frames(v.out_log) =~= Seq::<SpecFrame>::empty());
@@ -2295,6 +2310,7 @@ pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
         unfold::lemma_unfold_v_phase_spec(new);
         lemma_rets_none(old.cids.peer_cids, new.cids.peer_cids);
         lemma_cids_kept(p, g, log_frames(log), old, new);
+        crate::cid_went::lemma_marked_kept(old.out_log, old.cids.peer_cids, new.cids.peer_cids);
         lemma_levels_kept(rx_of(old.rx_log), rxq_of(old), rxq_of(new));
         lemma_rxq_pns(old);
         lemma_rxq_pns(new);
@@ -2339,6 +2355,8 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
         new.v_phase_spec() is Open ==> crate::api_spec::acks::conn_acks_told(old, new, Some(d)),
         new.v_phase_spec() is Open ==> crate::api_spec::acks::frames_retire(sent_frames(d.packets), old.cids.peer_cids),
         new.v_phase_spec() is Open ==> forall|k: PacketKind| #[trigger] crate::conn::acks_told(old.v_recv(k), new.v_recv(k), k, d.packets),
+        crate::conn::sent_marked(new, Some(d)),
+        new.v_phase_spec() is Open ==> cid_given(new.cids.peer_cids.received_cids(), d.packets[0].dcid),
     ensures
         conn_tied(new),
 {
@@ -2371,6 +2389,8 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
         lemma_peer_kept(p.cs, rxq_of(old).cid_limit, frames_of(rx_of(old.rx_log)), old.cids.peer_cids, new.cids.peer_cids);
         unfold::lemma_unfold_v_phase_spec(new);
         assert(none_evicted(old.cids.peer_cids)) by { reveal(peer_tied); }
+        assert(none_evicted(new.cids.peer_cids)) by { reveal(peer_tied); }
+        crate::cid_went::lemma_marked_sent(l0, d, old.cids.peer_cids, new.cids.peer_cids);
         lemma_rets_sent(log_frames(l0), old.cids.peer_cids, sent_frames(d.packets), new.cids.peer_cids);
         lemma_levels_kept(rx_of(old.rx_log), rxq_of(old), rxq_of(new));
         lemma_local_sent(p.us.initial_source_connection_id, log_frames(l0), old.cids.local_cids, sent_frames(d.packets), new.cids.local_cids);
