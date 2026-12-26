@@ -43,7 +43,11 @@ Twenty-eight are proved. Three are left: `life_ok`, `moves`, `received_ok`. `lif
 
 ## What each open one needs
 
-- **D3**, what is left of it in `sent_allowed`: a close is sent again only when something came since (`heard_since`). `close_last`, `theirs_last` and `resets_last` have the rest.
+- **D3**, what is left of it in `sent_allowed`: a close is sent again only when something came since (`heard_since`). `close_last`, `theirs_last` and `resets_last` have the rest. It needs three things.
+  (1) quic: a close is owed again only by a datagram that came. `Lifecycle::on_recv_closing` alone sets `owed` after the first close, and `on_close_sent` clears it; `conn_fed` (from `a` to `b`, by `path`) does not say so. The conjunct:
+  `b.v_closes() == a.v_closes()`, and `b.lc.lc.owed_spec() && b.v_closes() > 0 ==> a.lc.lc.owed_spec() || path is Some`; and `conn_polled` that a close sent clears it.
+  (2) shell: by induction as in `amps.rs`, a slot that owes a close again has a datagram of its life's since the last sent. The stash is no exception: it is fed only while the connection is open.
+  (3) shell: a datagram routed to a slot names its life (`names`). `reaches.rs` has the other direction only, and what the route table keeps of a closing connection's IDs, the client's first one after the Initial keys went above all, has not been compared with `names_first`.
 - **D1, D2** (`close_ok`, `ending`): `closes_known` and `errors_end` have all but the causes that the acts do not show (rows mm-close-aead, -early, -ids, -milder, -refused, -hsdone, -goaway) and some errors of HTTP/3's (rows mm-end-request, mm-end-reset).
 - **B2** (`wire`): proved of every datagram (`dgrams_sealed`, cl-tlsens2 and cl-owes2).
 - **E5** (`gone_ok`): the ground of every drop and the idle deadline are done (`gone_known`, `gone_waited`; docs/areas/cl-r7.md). Left: how long a closed connection is kept (row e5-deadlines).
