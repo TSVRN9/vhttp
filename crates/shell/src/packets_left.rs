@@ -114,7 +114,6 @@ pub open spec fn turned_oddly(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>,
 /// Where nothing is proved of the packet at `off` of `h[at]`, which opens as `p` under generation `g` or is in error (`bad`), for life `l`, whose first
 /// `m` acts it had done when the datagram was taken up, and `e` when it was done with it:
 /// - the life was over by then (row e4-end-wide);
-/// - it had room for the address at the clock read and none now;
 /// - the generation is one that `must_try` leaves out (row e4-gen-tried);
 /// - a packet to another connection ID opened in front of it, though not the datagram's first;
 /// - it is in error, and a later one of the datagram is (row gate-walk-errors);
@@ -123,7 +122,6 @@ pub open spec fn turned_oddly(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>,
 pub open spec fn corner_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool, m: int, e: int) -> bool {
     let (a, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
     ||| was_over(h, cfg, l, m, at) || was_over(h, cfg, l, e, at + 1)
-    ||| !takes_from(h, a, x)
     ||| !must_try(h, cfg, l, a, at, off, g, p.kind, p.pn)
     ||| mixed(h, cfg, l, a, d, judged_after(d, off, bad), p.dcid)
     ||| bad && before_error(h, cfg, l, a, d, off)
@@ -658,6 +656,64 @@ proof fn lemma_turned_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: i
     lemma_turned(h, cfg, l, z, c, b, a, n, k, at, off, p, bad);
 }
 
+proof fn lemma_blind_addrs(h: Seq<Ev>, a: Seq<Act>)
+    ensures
+        addrs(h, strip(a)) == addrs(h, a),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_blind_addrs(h, a.drop_last());
+        if !is_rec(a.last()) {
+            let s = strip(a.drop_last());
+            assert(s.push(blank(a.last())).drop_last() =~= s);
+        }
+    }
+}
+
+proof fn lemma_quiet_addrs(h: Seq<Ev>, a: Seq<Act>, x: int, y: int)
+    requires
+        0 <= x <= y <= a.len(),
+        forall|i: int| x <= i < y ==> !is_rx(#[trigger] a[i]) && !(a[i] is Dropped),
+    ensures
+        addrs(h, a.take(y)) == addrs(h, a.take(x)),
+    decreases y - x,
+{
+    if x < y {
+        lemma_quiet_addrs(h, a, x, y - 1);
+        let b = a.take(y);
+        assert(b.drop_last() =~= a.take(y - 1));
+        assert(b.last() == a[y - 1]);
+        assert(!is_rx(b.last()));
+    }
+}
+
+/// A life that takes datagrams from the address at the clock read does when the datagram is taken up.
+#[verifier::spinoff_prover]
+proof fn lemma_room(h: Seq<Ev>, l: Life, z: Life, at: int, m: int, e: int)
+    requires
+        same_life(l, z),
+        life_timed(h, l),
+        life_timed(h, z),
+        until_tick(z, tick_of(h, at)) is Some,
+        brought(h, l, at, m, e),
+        takes_from(h, until_tick(z, tick_of(h, at))->0, ev_peer(h[at])),
+    ensures
+        takes_from(h, l.acts.take(m), ev_peer(h[at])),
+{
+    let (t, u) = (tick_of(h, at), at_read(h, l, at));
+    lemma_until_value(h, l, z, t);
+    let (a, b) = (until_tick(z, t)->0, until_tick(l, t)->0);
+    assert(strip(a) == strip(b)) by {
+        reveal(same_life);
+    }
+    lemma_blind_addrs(h, a);
+    lemma_blind_addrs(h, b);
+    assert(u.drop_last() =~= b);
+    let i = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at: t });
+    assert(u =~= l.acts.take(i + 1));
+    lemma_quiet_addrs(h, l.acts, u.len() as int, m);
+}
+
 /// **One packet**: outside the corners `heard_out` gives what the master asks.
 #[verifier::spinoff_prover]
 proof fn lemma_one_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool, m: int, e: int)
@@ -669,6 +725,7 @@ proof fn lemma_one_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, o
         0 <= at,
         brought(h, l, at, m, e),
         was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e),
+        takes_from(h, until_tick(z, tick_of(h, at))->0, ev_peer(h[at])),
         !packet_corner(h, cfg, l, z, at, off, g, p, bad),
         asked_for(h, cfg, z, at_read(h, z, at), at, off, g, p, bad),
     ensures
@@ -680,6 +737,7 @@ proof fn lemma_one_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, o
     lemma_opens_too(h, cfg, l, z, c, a, at, off, g, p, bad);
     lemma_asked_initial(h, cfg, z, a, at, off, g, p, bad);
     lemma_not_odd(h, l, z, a, at, p);
+    lemma_room(h, l, z, at, m, e);
     lemma_no_corner(h, cfg, l, z, at, off, g, p, bad, m, e);
     if !bad && act_since(l, c.len(), e as nat, at, p) {
         lemma_act_too(h, l, z, at, m, e, p);
@@ -697,7 +755,7 @@ proof fn lemma_one_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, o
 proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool, m: int, e: int)
     requires
         brought(h, l, at, m, e),
-        was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e),
+        was_over(h, cfg, l, m, at) || each_answered(h, cfg, l, at, m, e),
         !packet_corner(h, cfg, l, z, at, off, g, p, bad),
         opens_under(h, cfg, l, l.acts.take(m), ev_data(h[at]), off, g, p, bad),
         !odd_initial(l.acts, ev_data(h[at]), p),
@@ -711,8 +769,16 @@ proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
         forall|n: int| #[trigger] turned_at(h, cfg, l, l.acts.take(m), l.acts.take(e), ev_data(h[at]), ev_peer(h[at]), judged_after(ev_data(h[at]), off, bad), p, n)
             ==> !turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p),
 {
+    let (c, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
     assert(!corner_at(h, cfg, l, at, off, g, p, bad, m, e));
-    reveal(corner_at);
+    assert(!was_over(h, cfg, l, m, at) && !was_over(h, cfg, l, e, at + 1) && must_try(h, cfg, l, c, at, off, g, p.kind, p.pn) && !mixed(
+        h, cfg, l, c, d, judged_after(d, off, bad), p.dcid) && !(bad && before_error(h, cfg, l, c, d, off))) by {
+        reveal(corner_at);
+    }
+    assert forall|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) implies !turned_oddly(
+        h, cfg, l, in_turn(h, l, at), n, at, off, p) by {
+        reveal(corner_at);
+    }
     assert(packet_answered(h, cfg, l, l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, bad));
 }
 
@@ -775,6 +841,7 @@ proof fn lemma_heard_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
         life_timed(h, z),
         0 <= at,
         until_tick(z, tick_of(h, at)) is Some,
+        takes_from(h, until_tick(z, tick_of(h, at))->0, ev_peer(h[at])),
         !packet_corner(h, cfg, l, z, at, off, g, p, bad),
         asked_for(h, cfg, z, at_read(h, z, at), at, off, g, p, bad),
         addressed(h, cfg, z, at, p),
@@ -806,6 +873,7 @@ pub proof fn lemma_packet_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         1 <= at < h.len() && h[at] is Recv,
         !unlucky_turn(h, ms, at),
         until_tick(ms[j], tick_of(h, at)) is Some,
+        takes_from(h, until_tick(ms[j], tick_of(h, at))->0, ev_peer(h[at])),
         !packet_corner(h, cfg, ls[j], ms[j], at, off, g, p, bad),
     ensures
         packet_met(h, cfg, ms[j], at_read(h, ms[j], at), in_turn(h, ms[j], at), at, off, g, p, bad),

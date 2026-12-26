@@ -41,7 +41,6 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 | Corner | Why it is not proved | To close |
 |---|---|---|
 | the life was over by then (`was_over`) | the master asks for `ending`, which has no time and no failed path in the reasons `end_known` gives | row e4-end-wide |
-| no room for the address when the datagram came, room at the clock read | `takes_from` is read at two moments | no act between the two gives an address up (`amps::no_drop`): say it of the lives |
 | a generation that `must_try` leaves out | the old keys' time | row e4-gen-tried |
 | behind a packet to another ID that opened (`mixed`) | the master compares with the datagram's first packet, the server with the first that opened | that the two differ only if the first did not open: decide which one §12.2 means |
 | a packet in error in front of another | the last alone is judged | row gate-walk-errors |
