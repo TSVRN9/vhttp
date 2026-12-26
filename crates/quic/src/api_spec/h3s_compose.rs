@@ -9,6 +9,8 @@ use crate::conn::*;
 use super::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::h3s_closes::h3s_pump_closes;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::h3s_once::h3s_once;
 use super::h3s_ensures::*;
 #[allow(unused_imports)]
 use h3::api_spec::h3_view::SpecH3;
@@ -64,6 +66,8 @@ pub open spec fn h3s_step_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<App
     // S3 (RFC 9114 §8): an HTTP/3 or QPACK connection error h3 reports closes with exactly its code, and nothing else
     // the pump does closes but the start gate.
     &&& h3s_pump_closes(old, new)
+    // RFC 9114 §4.1: a request the application was given, answered or refused, never comes back.
+    &&& h3s_once(old, new)
 }
 
 /// An application call on stream `id`, for the rest of h3: every other stream's state and history kept, `id`'s history

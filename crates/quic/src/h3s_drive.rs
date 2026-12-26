@@ -56,6 +56,8 @@ use crate::h3s_queue::*;
 use crate::h3s_rr::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_relall::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::h3s_rxall::h3s_rx_ok;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::credit::few_uni;
 use crate::lifecycle::Phase;
@@ -394,6 +396,10 @@ proof fn lemma_pump_stepped(
     cl: bool,
 )
     requires
+        h3_head_ok(v0.h3),
+        h3s_rx_ok(v0),
+        h3s_shut_ok(v0),
+        h3s_shut_ok(v4),
         pump_kept(v4.conn, v0.conn),
         h3s_talked(v0.emitted, v0.heard, v4.emitted, v4.heard),
         v4.reset_ids == v0.reset_ids,
@@ -450,6 +456,7 @@ proof fn lemma_pump_stepped(
         }
     }
     lemma_pump_closes(v0, v4, h1, event_views(c0.v_events_spec()), cp, c3);
+    crate::h3s_once::lemma_once_pump(v0, v4);
     reveal(h3s_step_pump);
 }
 
@@ -538,6 +545,18 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         (app, Ghost(c2))
     }
 
+    /// What `lemma_once_pump` asks of the glue on either side of the pump.
+    proof fn lemma_once_facts(&self)
+        requires
+            self.wf(),
+        ensures
+            h3_head_ok(self.view().h3),
+            h3s_rx_ok(self.view()),
+            h3s_shut_ok(self.view()),
+    {
+        self.lemma_wf();
+    }
+
     /// `pump` with a bound independent of the state's size (`x_pump_core`): start h3 if it can be (`start_h3`), take
     /// and feed the held events once started (`feed_all`), then flush.
     #[verifier::spinoff_prover]
@@ -571,6 +590,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_talked_refl(v0.emitted, v0.heard);
             lemma_path_refl(v0.pending);
             crate::h3s_fed::lemma_held_on(v0, self.es@);
+            self.lemma_once_facts();
         }
         let mut cl = false;
         if !self.started {
@@ -625,6 +645,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_pump_on(c4, c0);
             lemma_unfold_v_events_spec(c4);
             lemma_unfold_v_events_spec(c3);
+            self.lemma_once_facts();
             lemma_pump_stepped(v0, self.view(), h1, m1, cp, c1, c3, app@, cl);
         }
         app

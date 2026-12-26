@@ -709,7 +709,7 @@ pub proof fn lemma_events_load_cat(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEve
     }
 }
 
-pub(super) proof fn lemma_rx_of_add(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent>, x: u64)
+pub proof fn lemma_rx_of_add(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent>, x: u64)
     ensures
         rx_of(a + b, x) == rx_of(a, x) + rx_of(b, x),
     decreases b.len(),

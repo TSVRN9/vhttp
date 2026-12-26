@@ -1413,6 +1413,7 @@ pub proof fn lemma_one_call_data(h0: SpecH3, h1: SpecH3, id: u64, data: Seq<u8>,
     ensures
         v_one_call(h0, h1, SpecStreamEvent::Data { id, data, fin }, Seq::empty(), o1),
 {
+    reveal(h3s_let_go);
     h3::api_spec::h3_codes::lemma_added_empty(o1);
 }
 
@@ -1423,6 +1424,7 @@ pub proof fn lemma_one_call_reset(h0: SpecH3, h1: SpecH3, id: u64, code: u64, o1
     ensures
         v_one_call(h0, h1, SpecStreamEvent::Reset { id, code }, Seq::empty(), o1),
 {
+    reveal(h3s_let_go);
     h3::api_spec::h3_codes::lemma_added_empty(o1);
 }
 
@@ -1433,6 +1435,7 @@ pub proof fn lemma_one_call_stop(h0: SpecH3, h1: SpecH3, id: u64, code: u64, o1:
     ensures
         v_one_call(h0, h1, SpecStreamEvent::StopSending { id, code }, Seq::empty(), o1),
 {
+    reveal(h3s_let_go);
     h3::api_spec::h3_codes::lemma_added_empty(o1);
 }
 
@@ -1444,6 +1447,7 @@ pub proof fn lemma_one_call_skip(h: SpecH3, e: SpecStreamEvent)
     ensures
         v_one_call(h, h, e, Seq::empty(), Seq::empty()),
 {
+    reveal(h3s_let_go);
     assert(Seq::<Output>::empty().skip(0) =~= Seq::<Output>::empty());
     assert(added(Seq::<Output>::empty(), Seq::<Output>::empty()) =~= Seq::<h3::conn::SpecOutput>::empty());
     assert(Seq::<Output>::empty().take(0) =~= Seq::<Output>::empty());

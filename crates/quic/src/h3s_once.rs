@@ -1,0 +1,268 @@
+//! A request leaves the application once: a request stream whose bytes carry a whole request (RFC 9114 §4.1) and that h3 does not
+//! let the application answer is never answerable again (`h3s_once`), whatever the client sends: h3 lets go of a stream only at
+//! its end, past which the connection hands it no byte. Proved from the pump's own trace of h3's calls (`h3s_run`). Proof only.
+//!
+//! The server's bound on the requests answered before one waiting (`Duty::Reply`, crates/shell soon.rs) counts with it: the
+//! streams that can still be answered first only become fewer.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::api_spec::conn_rx::conn_rx;
+use crate::api_spec::conn_view::SpecConn;
+use crate::api_spec::h3s_closes::*;
+use crate::api_spec::h3s_ensures::*;
+use crate::api_spec::h3s_view::SpecH3Server;
+use crate::h3s_ans::{heard_after, lemma_talked_refl};
+use crate::h3s_pend::*;
+use crate::h3s_rxall::*;
+use crate::recv_stream::{data_of, ends_stream, event_views, recv_event_ok, recv_events_ok, recv_inv, SpecStreamEvent};
+use crate::streams::{rx_event_id, rx_of};
+use h3::api_spec::h3_glue::{h3_head_ok, h3_head_one};
+use h3::api_spec::h3_silent::h3_unasked;
+use h3::api_spec::h3_step::*;
+use h3::api_spec::h3_view::SpecH3;
+use h3::api_spec::h3_vocab::{v_frame, v_rejected_id, v_req_call, v_req_fed, v_state_before};
+use h3::conn::Output;
+use h3::req_head::{lemma_request_head_stays, rfc_request_head};
+
+verus! {
+
+/// The bytes of request stream `y` carry a request, and h3 does not let the application answer it (any more).
+pub open spec fn h3s_gone(v: SpecH3Server, y: u64) -> bool {
+    rfc_request_head(v.v_heard(y)) is Some && !v.h3.v_req_answerable(y)
+}
+
+/// Over calls that leave the connection open, a request gone stays gone.
+#[verifier::opaque]
+pub open spec fn h3s_once(o: SpecH3Server, n: SpecH3Server) -> bool {
+    n.conn.v_phase_spec() is Open ==> forall|y: u64| y % 4 == 0 && h3s_gone(o, y) ==> #[trigger] h3s_gone(n, y)
+}
+
+/// h3 on request stream `y`, gone, once it was fed the receive events `f`.
+spec fn once_at(h: SpecH3, f: Seq<SpecStreamEvent>, y: u64) -> bool {
+    !h.v_closed() ==> {
+        &&& !h.v_req_answerable(y)
+        &&& h.v_req_receiving(y) ==> h.v_req_state(y)->0.head
+        &&& h.v_req_known(y) && h.v_req_state(y)->0.fin_seen ==> rx_over(f)
+        &&& !h.v_req_known(y) ==> rx_over(f) || v_rejected_id(h, y)
+    }
+}
+
+/// One call of the pump's.
+#[verifier::spinoff_prover]
+proof fn lemma_once_call(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o: Seq<Output>, f0: Seq<SpecStreamEvent>, f1: Seq<SpecStreamEvent>, y: u64)
+    requires
+        h3_call(h0, h1, e, o),
+        y % 4 == 0,
+        once_at(h0, f0, y),
+        if rx_event_id(e) == Some(y) { f1 == f0.push(e) && !rx_over(f0) } else { f1 == f0 },
+    ensures
+        once_at(h1, f1, y),
+{
+    reveal(h3_call);
+    reveal(h3s_let_go);
+    if !h0.v_closed() && !h1.v_closed() {
+        assert(v_rejected_id(h1, y) == v_rejected_id(h0, y));
+        match e {
+            SpecStreamEvent::Data { id, data, fin } => {
+                if id == y {
+                    assert(f1.last() == e);
+                    let a = h3::conn::added(Seq::empty(), o);
+                    assert(v_req_call(h0, h1, id, data, fin, a));
+                    if h0.v_req_receiving(y) {
+                        assert(v_req_fed(h0, h1, id, data, fin, a));
+                    }
+                } else {
+                    assert(h1.v_req_state(y) == h0.v_req_state(y));
+                }
+            },
+            SpecStreamEvent::Reset { id, .. } => {
+                if id == y {
+                    assert(f1.last() == e);
+                } else {
+                    assert(h1.v_req_state(y) == h0.v_req_state(y));
+                }
+            },
+            SpecStreamEvent::StopSending { id, .. } => {
+                if id != y {
+                    assert(h1.v_req_state(y) == h0.v_req_state(y));
+                }
+            },
+        }
+    }
+}
+
+/// The first `k` of the pump's calls, of which `y`'s receive events are `ev`'s from `b` on.
+proof fn lemma_once_calls(hs: Seq<SpecH3>, evs: Seq<SpecStreamEvent>, os: Seq<Seq<Output>>, ev: Seq<SpecStreamEvent>, b: int, y: u64, k: int)
+    requires
+        h3_calls(hs, evs, os),
+        y % 4 == 0,
+        recv_events_ok(ev, y),
+        0 <= b <= ev.len(),
+        ev.skip(b) == rx_of(evs, y),
+        once_at(hs[0], ev.take(b), y),
+        0 <= k <= evs.len(),
+    ensures
+        rx_of(evs.take(k), y).len() <= rx_of(evs, y).len(),
+        once_at(hs[k], ev.take(b + rx_of(evs.take(k), y).len()), y),
+    decreases k,
+{
+    if k == 0 {
+        assert(evs.take(0) =~= Seq::<SpecStreamEvent>::empty());
+        assert(rx_of(evs.take(0), y) =~= Seq::<SpecStreamEvent>::empty());
+    } else {
+        lemma_once_calls(hs, evs, os, ev, b, y, k - 1);
+        let e = evs[k - 1];
+        let (p, q) = (rx_of(evs.take(k - 1), y), rx_of(evs.take(k), y));
+        assert(evs.take(k).drop_last() =~= evs.take(k - 1));
+        assert(evs.take(k).last() == e);
+        crate::streams::lemma_rx_of_add(evs.take(k), evs.skip(k), y);
+        assert(evs.take(k) + evs.skip(k) =~= evs);
+        let (f0, f1) = (ev.take(b + p.len()), ev.take(b + q.len()));
+        assert(h3_call(hs[k - 1], hs[k - 1 + 1], evs[k - 1], os[k - 1]));
+        if rx_event_id(e) == Some(y) {
+            assert(q =~= p.push(e));
+            assert(ev.skip(b)[p.len() as int] == q[p.len() as int]);
+            assert(ev[b + p.len()] == e);
+            assert(f1 =~= f0.push(e));
+            if rx_over(f0) {
+                assert(f0.last() == ev[b + p.len() - 1]);
+                assert(recv_event_ok(ev[b + p.len() - 1], y, false));
+            }
+        } else {
+            assert(q =~= p);
+        }
+        lemma_once_call(hs[k - 1], hs[k], e, os[k - 1], f0, f1, y);
+    }
+}
+
+/// Before the pump: stream `y`, gone, as h3 has it and as the connection fed it.
+#[verifier::spinoff_prover]
+proof fn lemma_once_from(o: SpecH3Server, y: u64)
+    requires
+        o.conn.v_phase_spec() is Open,
+        !o.h3.v_closed(),
+        h3_head_ok(o.h3),
+        h3s_rx_ok(o),
+        h3s_held_on(o),
+        y % 4 == 0,
+        h3s_gone(o, y),
+    ensures
+        ({
+            let ev = conn_rx(o.conn, y).events;
+            let b = ev.len() - rx_of(event_views(o.conn.v_events_spec()), y).len();
+            &&& recv_events_ok(ev, y)
+            &&& 0 <= b
+            &&& ev.skip(b) == rx_of(event_views(o.conn.v_events_spec()), y)
+            &&& once_at(o.h3, ev.take(b), y)
+        }),
+{
+    reveal(h3s_held_on);
+    reveal(h3s_rx_ok);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(o.conn);
+    assert(held_on(o, y));
+    let ev = conn_rx(o.conn, y).events;
+    let b = ev.len() - rx_of(event_views(o.conn.v_events_spec()), y).len();
+    let f = ev.take(b);
+    if f.len() == 0 {
+        assert(o.v_heard(y) =~= Seq::<u8>::empty());
+        reveal(rfc_request_head);
+        assert(false);
+    }
+    let s = o.conn.streams.streams->0;
+    assert(h3s_read_on(o, s, y));
+    assert(rx_of(Seq::<SpecStreamEvent>::empty(), y) =~= Seq::<SpecStreamEvent>::empty());
+    assert(rx_h3(o.h3, f, y));
+    if o.h3.v_req_receiving(y) {
+        assert(h3_head_one(o.h3, y));
+    }
+}
+
+/// The pump: what it feeds h3 brings back no request gone.
+#[verifier::spinoff_prover]
+pub proof fn lemma_once_pump(o: SpecH3Server, n: SpecH3Server)
+    requires
+        h3_head_ok(o.h3),
+        h3s_rx_ok(o),
+        !(o.h3.v_closed() && o.conn.v_phase_spec() is Open),
+        n.h3.v_closed() ==> !(n.conn.v_phase_spec() is Open),
+        n.conn.v_phase_spec() is Open ==> o.conn.v_phase_spec() is Open,
+        h3s_pump_closes(o, n),
+        h3s_talked(o.emitted, o.heard, n.emitted, n.heard),
+        !n.started ==> n.h3 == o.h3,
+    ensures
+        h3s_once(o, n),
+{
+    reveal(h3s_once);
+    reveal(h3s_pump_closes);
+    reveal(h3s_run);
+    if n.conn.v_phase_spec() is Open {
+        assert forall|y: u64| y % 4 == 0 && h3s_gone(o, y) implies #[trigger] h3s_gone(n, y) by {
+            lemma_heard_stays(o, n, y);
+            if n.started {
+                let evs = event_views(o.v_conn_spec().v_events_spec());
+                let h = choose|h: SpecH3| #[trigger] h3s_pump_from(o, h) && h3s_run(h, evs, n.h3, o.conn, n.conn);
+                let (hs, os) = choose|hs: Seq<SpecH3>, os: Seq<Seq<Output>>| #[trigger] h3s_run_by(h, evs, n.h3, o.conn, n.conn, hs, os);
+                lemma_once_from(o, y);
+                let ev = conn_rx(o.conn, y).events;
+                let b = ev.len() - rx_of(evs, y).len();
+                assert(once_at(h, ev.take(b), y)) by {
+                    if !o.started {
+                        let u = choose|u: Seq<Output>| #[trigger] h3_step_start(o.h3, h, Seq::empty(), u);
+                        assert(h.v_req_state(y) == o.h3.v_req_state(y));
+                    }
+                }
+                lemma_once_calls(hs, evs, os, ev, b, y, evs.len() as int);
+                assert(hs.last() == hs[evs.len() as int]);
+            }
+        }
+    }
+}
+
+/// The request a stream's bytes carry stays as more are heard.
+pub proof fn lemma_heard_stays(o: SpecH3Server, n: SpecH3Server, y: u64)
+    requires
+        y % 4 == 0,
+        h3s_talked(o.emitted, o.heard, n.emitted, n.heard),
+        rfc_request_head(o.v_heard(y)) is Some,
+    ensures
+        rfc_request_head(n.v_heard(y)) == rfc_request_head(o.v_heard(y)),
+{
+    reveal(h3s_talked);
+    let (a, b) = (o.v_heard(y), n.v_heard(y));
+    assert(h3s_talk_one((o.emitted)(y), (o.heard)(y), (n.emitted)(y), (n.heard)(y)));
+    lemma_request_head_stays(a, b.skip(a.len() as int));
+    assert(a + b.skip(a.len() as int) =~= b);
+}
+
+/// Nothing heard, and no stream made answerable.
+pub proof fn lemma_once_same(o: SpecH3Server, n: SpecH3Server)
+    requires
+        n.heard == o.heard,
+        forall|y: u64| #[trigger] n.h3.v_req_answerable(y) ==> o.h3.v_req_answerable(y),
+    ensures
+        h3s_once(o, n),
+{
+    reveal(h3s_once);
+    assert forall|y: u64| y % 4 == 0 && h3s_gone(o, y) implies #[trigger] h3s_gone(n, y) by {
+        assert(n.v_heard(y) == o.v_heard(y));
+    }
+}
+
+pub proof fn lemma_once_trans(a: SpecH3Server, b: SpecH3Server, c: SpecH3Server)
+    requires
+        h3s_once(a, b),
+        h3s_once(b, c),
+        c.conn.v_phase_spec() is Open ==> b.conn.v_phase_spec() is Open,
+    ensures
+        h3s_once(a, c),
+{
+    reveal(h3s_once);
+    if c.conn.v_phase_spec() is Open {
+        assert forall|y: u64| y % 4 == 0 && h3s_gone(a, y) implies #[trigger] h3s_gone(c, y) by {
+            assert(h3s_gone(b, y));
+        }
+    }
+}
+
+} // verus!

@@ -36,6 +36,8 @@ use h3::api_spec::h3_view::SpecH3;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use h3::api_spec::h3_vocab::{v_frame, v_req_call, v_step, v_uni_fed};
 #[allow(unused_imports)]
+use h3::conn::ReqState;
+#[allow(unused_imports)]
 use h3::codes::*;
 #[allow(unused_imports)]
 use h3::conn::{Output, SpecOutput};
@@ -108,6 +110,21 @@ pub open spec fn h3s_h3_told(h: SpecH3) -> bool {
     h.v_closed() || h.v_goaways().len() >= 1 || h3s_ids_spent(h)
 }
 
+/// While h3 is open, event `e` makes it let go of a request stream only once the stream's FIN was seen (ruling H34F-R16), so it
+/// starts none again; and a STOP_SENDING ends our sending part of the stream, and starts none.
+#[verifier::opaque]
+pub open spec fn h3s_let_go(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent) -> bool {
+    !h0.v_closed() && !h1.v_closed() ==> match e {
+        SpecStreamEvent::Data { id, fin, .. } => id % 4 == 0 && !h1.v_req_known(id) ==> fin || (h0.v_req_known(id)
+            && h0.v_req_state(id)->0.fin_seen),
+        SpecStreamEvent::Reset { .. } => true,
+        SpecStreamEvent::StopSending { id, .. } => id % 4 == 0 ==> match h1.v_req_state(id) {
+            Some(s) => h0.v_req_known(id) && s == (ReqState { send_open: false, ..h0.v_req_state(id)->0 }),
+            None => h0.v_req_known(id) ==> h0.v_req_state(id)->0.fin_seen,
+        },
+    }
+}
+
 /// `h0` to `h1` and `o0` to `o1` meet the ensures of this event's h3 method: every output is fixed by the event and `h0`. A
 /// skipped call also meets them for a StopSending on a stream that already can't be answered.
 pub open spec fn v_one_call(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o0: Seq<Output>, o1: Seq<Output>) -> bool {
@@ -117,6 +134,7 @@ pub open spec fn v_one_call(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o0: Seq<
     // Only `shutdown` sends a GOAWAY.
     &&& h1.v_goaways() == h0.v_goaways()
     &&& h3s_own_writes(added(o0, o1))
+    &&& h3s_let_go(h0, h1, e)
     &&& match e {
         SpecStreamEvent::Data { id, data, fin } => {
             &&& v_step(h0, h1, o0, o1)
