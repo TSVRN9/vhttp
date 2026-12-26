@@ -1145,6 +1145,7 @@ pub proof fn lemma_unit_preserves_timer(
         explained(v, run, units),
         unit_ok(v, Unit::Timer { now, rnd }, new),
         clock_read(v.hist),
+        crate::dropped::slots_sound(v),
         exists|at: (int, int)| #[trigger] drew_at(v.hist, Unit::Timer { now, rnd }, at),
         draws_once(run.push(new), units.push(Unit::Timer { now, rnd })),
     ensures

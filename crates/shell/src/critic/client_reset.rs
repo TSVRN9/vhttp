@@ -9,14 +9,13 @@ use crate::theorem::*;
 
 verus! {
 
-/// One act.
+/// Nor does it of one act.
 #[verifier::spinoff_prover]
-proof fn lemma_act_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+proof fn lemma_act_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
-        act_ok(h, cfg, l, a, x),
-        x is Reset,
+        act_ok(h, cfg, l, a, Act::Reset { at }),
     ensures
-        this_turns(h, a, x->Reset_at) && reset_ok(h, a, x->Reset_at),
+        this_turns(h, a, at) && reset_ok(h, a, at),
 {
 }
 
@@ -28,12 +27,13 @@ pub proof fn lemma_life_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     ensures
         acts_reset(h, l),
 {
+    hide(act_ok);
     reveal(acts_reset);
     assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Reset { at } ==> this_turns(h, l.acts.take(i), at)
         && reset_ok(h, l.acts.take(i), at)) by {
         assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
-        if l.acts[i] is Reset {
-            lemma_act_reset(h, cfg, l, l.acts.take(i), l.acts[i]);
+        if let Act::Reset { at } = l.acts[i] {
+            lemma_act_reset(h, cfg, l, l.acts.take(i), at);
         }
     }
 }

@@ -113,9 +113,10 @@ pub proof fn lemma_more_step(
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.1
-//# An endpoint also restarts its idle timer when sending an ack-eliciting
-//# packet if no other ack-eliciting packets have been sent since last
-//# receiving and processing a packet.
+//# An endpoint also restarts its
+//# idle timer when sending an ack-eliciting packet if no other ack-
+//# eliciting packets have been sent since last receiving and processing
+//# a packet.
 /// The idle timer went from `o` to `n` by a send at `t`, of an ack-eliciting packet if `elicits`.
 pub open spec fn idle_sent(o: IdleTimer, n: IdleTimer, elicits: bool, t: u64) -> bool {
     n == if elicits && !o.eliciting_since_rx {

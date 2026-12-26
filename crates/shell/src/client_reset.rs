@@ -466,7 +466,7 @@ proof fn lemma_slot_acts(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
 
 /// The acts of `l` are the logs of `q`, at view `s`.
 #[verifier::opaque]
-spec fn life_like(h: Seq<Ev>, s: SpecServer, l: Life, q: SpecQuicServer) -> bool {
+pub open spec fn life_like(h: Seq<Ev>, s: SpecServer, l: Life, q: SpecQuicServer) -> bool {
     &&& told_by(h, s.cfg.chains, l, q.log)
     &&& pkts_told(q)
     &&& sents(l.acts) == sent_log(q)
@@ -485,7 +485,7 @@ proof fn lemma_view_sends(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_view_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_view_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

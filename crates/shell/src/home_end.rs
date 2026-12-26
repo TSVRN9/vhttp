@@ -1030,11 +1030,44 @@ proof fn lemma_rise_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
     crate::home_full::lemma_rise_apart(h, ls[j]);
 }
 
+/// ... and its state was dropped no sooner than its idle timeout allowed, if that is why.
+#[verifier::spinoff_prover]
+proof fn lemma_waited_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        same_lives(ls, whole(run, units, ls)),
+        accounts_woven(h, cfg, ls),
+        accounts_woven(h, cfg, whole(run, units, ls)),
+        0 <= j < ls.len(),
+        one_address(h, whole(run, units, ls)[j], x),
+    ensures
+        gone_waited(h, cfg, whole(run, units, ls)[j]),
+{
+    let (ms, n) = (whole(run, units, ls), units.len() as int);
+    lemma_stayed_end(h, cfg, run, units, ls, j, x);
+    assert(led_of(run, units, n).0.ls == ls) by {
+        reveal(lives_are);
+    }
+    assert(tps_as(led_of(run, units, n).0, ms));
+    assert(ms[j].acts == whole_of(run, units, n)[j]);
+    assert(same_life(ls[j], ms[j])) by {
+        reveal(same_lives);
+    }
+    assert(crate::gone_told::run_told(h, cfg, run, units, ls)) by {
+        reveal(crate::gone_told::run_told);
+    }
+    crate::gone_waited::lemma_lift_waited(h, cfg, run, units, ls, ms, j, x);
+}
+
 /// `recovery_proved` of the whole lives of a run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
         server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
         crate::flushed::polls_end(run, units, 0, units.len() as int),
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
@@ -1065,6 +1098,9 @@ pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     }
     assert forall|j: int, x: Addr| 0 <= j < ms.len() && #[trigger] one_address(h, ms[j], x) implies crate::fits_run::all_fits(h, cfg, ms[j], x, ms[j].acts) by {
         crate::fits_run::lemma_fits_end(h, cfg, run, units, ls, j, x);
+    }
+    assert forall|j: int, x: Addr| 0 <= j < ms.len() && #[trigger] one_address(h, ms[j], x) implies gone_waited(h, cfg, ms[j]) by {
+        lemma_waited_end(h, cfg, run, units, ls, j, x);
     }
 }
 

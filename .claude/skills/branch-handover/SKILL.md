@@ -55,3 +55,5 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
 - An acceptance lemma that lists the conjuncts of `accounts_proved` conflicts at every merge: take one named bundle (`life_proved`).
 - Look for fns over the budget first: `scripts/quick.sh CRATE` (seed 0), then five seeds. A fn that both sides added facts to is the one that goes over
   (`transmit_back`, `feed`): take out its `hide`s, then split it.
+- While `quick.sh` reads the tree, edit nothing in it. A second worktree (`git worktree add --detach`) for the long runs lets you go on in the first; 15 GB carry one whole-crate run and one dev.sh beside it, not three.
+- A signature that one side changed and the other side calls merges clean and does not compile (`stash_ix` in shell's idled.rs). `quick.sh CRATE` says so within its first minutes: start it straight after the merge.

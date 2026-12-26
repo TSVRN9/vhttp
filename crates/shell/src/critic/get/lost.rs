@@ -625,7 +625,7 @@ proof fn lemma_resp_found(r: Run)
 // ---------------------------------------------------------------------------------------------------------------------
 
 /// No timeout was counted since the client's last ACK.
-proof fn lemma_first_pto(r: Run)
+pub proof fn lemma_first_pto(r: Run)
     requires
         good_run(r),
     ensures

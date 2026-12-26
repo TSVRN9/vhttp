@@ -408,19 +408,6 @@ pub proof fn lemma_came_ext(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, g: nat
     assert(came_at(b, d, g, pn, off, seen, key));
 }
 
-/// Such a packet began the generation, if none had.
-pub proof fn lemma_came_began(a: Seq<TlsCall>, d: Seq<u8>, g: nat, pn: u64)
-    requires
-        came_as(a, d, g, pn),
-    ensures
-        began(a, d, g),
-{
-    reveal(came_as);
-    reveal(began);
-    let (off, seen, key) = choose|off: nat, seen: nat, key: SpecKeyPair| #[trigger] came_at(a, d, g, pn, off, seen, key);
-    assert(began_at(a, d, g, off, seen, key));
-}
-
 /// The first number received in a phase that the client's update began is below those of the phase's other packets, until we acknowledge one.
 pub open spec fn kp_low(kp: Option<SpecKeyPhase>) -> bool {
     kp matches Some(k) ==> k.unacked_update is Some ==> (k.first_rx matches Some(f) && forall|z: (u64, nat)| #[trigger] k.rx.contains(z) && z.1 == k.gen

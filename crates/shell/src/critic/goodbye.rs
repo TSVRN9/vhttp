@@ -590,6 +590,8 @@ proof fn lemma_parted_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         closes_first(h, cfg, l),
+        gone_known(h, cfg, l),
+        gone_waited(h, cfg, l),
         one_clock(h),
         clocks(h).len() == 2,
         heard(h, cfg, ls),
@@ -646,6 +648,9 @@ proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
             assert(!live_act(l.acts[3]) && !live_act(l.acts[4]));
         }
         crate::critic::slept::lemma_no_wait(h, cfg, l);
+    }
+    assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l)) by {
+        crate::critic::gone::lemma_closed_gone(h, cfg, l, 2);
     }
     lemma_parted_accounts(h, cfg, l, ls);
 }

@@ -648,7 +648,7 @@ pub open spec fn qs_ensures_on_reset_candidate(old: SpecQuicServer, new: SpecQui
     &&& qs_told_kept(old, new)
     &&& crate::told::h3s_told_kept(old.h3s, new.h3s)
     // A connection it ended silently had nowhere to send.
-    &&& quic::conn::conn_rx_ended(old.h3s.conn, new.h3s.conn)
+    &&& quic::conn::conn_tail_ended(old.h3s.conn, new.h3s.conn)
     &&& qs_left_kept(old, new)
     // What h3 wrote on its own is the answer the stream's bytes ask for.
     &&& h3s_talked(old.h3s.emitted, old.h3s.heard, new.h3s.emitted, new.h3s.heard)

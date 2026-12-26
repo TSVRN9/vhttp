@@ -1167,7 +1167,14 @@ impl Connection {
     /// A connection Closed by what it received is `stranded`. It composes: a Closed connection keeps its paths and the
     /// peer's connection IDs.
     pub(super) open(super) spec fn rx_ended(o: Connection, c: Connection) -> bool {
+        &&& Connection::tail_ended(o, c)
+        &&& c.phase_spec() is Draining ==> o.phase_spec() is Draining || o.phase_spec() is Open
+    }
+
+    /// `conn_tail_ended` of the connection.
+    pub(super) open(super) spec fn tail_ended(o: Connection, c: Connection) -> bool {
         &&& c.phase_spec() is Closed && (o.phase_spec() is Closed ==> o.stranded()) ==> c.stranded()
+        &&& c.phase_spec() is Closed ==> o.phase_spec() is Closed || o.phase_spec() is Open
         &&& c.phase_spec() is Open || c.phase_spec() is Closing ==> c.closes() == o.closes()
         &&& Connection::ended_less(o, c)
     }
@@ -1232,7 +1239,7 @@ impl Connection {
             c.complete == o.complete,
             o.tx_open() ==> c.tx_open(),
         ensures
-            Connection::ended_less(o, c) && (c.phase_spec() is Open || c.phase_spec() is Closing ==> c.closes() == o.closes()) ==> Connection::rx_ended(o, c),
+            Connection::ended_less(o, c) && (c.phase_spec() is Open || c.phase_spec() is Closing ==> c.closes() == o.closes()) && (c.phase_spec() is Draining ==> o.phase_spec() is Draining || o.phase_spec() is Open) ==> Connection::rx_ended(o, c),
             Connection::ended_less(o, c) ==> Connection::tx_ended(o, c),
             Connection::tx_ground(o, c),
     {
@@ -1634,8 +1641,9 @@ impl Connection {
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
-            // RFC 9000 §10: it closes only with no path left to send on.
+            // RFC 9000 §10: it closes only with no path left to send on, the active path's connection ID being retired.
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            old(self).not_stale(old(self).paths.active_spec()) ==> final(self).lc == old(self).lc,
             // §17.4: a new active CID draws the spin bit afresh; the rest is kept.
             final(self).spin == old(self).spin || final(self).spin == rand_spin(rand@),
             Connection::n9_kept(Connection { spin: final(self).spin, ..*old(self) }, *final(self)),
@@ -1668,6 +1676,7 @@ impl Connection {
                 self.phase_spec() is Closing ==> self.lc == old(self).lc,
                 self.close_spec() == old(self).close_spec() && self.closes() == old(self).closes(),
                 self.lc == old(self).lc || self.phase_spec() is Closed && self.stranded(),
+                !moved ==> self.lc == old(self).lc,
                 Connection::n9_kept(*old(self), *self),
                 Connection::rs_kept(*old(self), *self),
                 self.amp_grew(*old(self)),

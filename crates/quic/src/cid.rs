@@ -3066,7 +3066,10 @@ impl PeerCids {
                 peer_used(e0, s) && peer_has_seq(self.active@, s) implies peer_used(self.active@, s) by {
                 assert(s != e0[i as int].0);
             }
-            lemma_went_remove(e0, i as int);
+            assert forall|k: int| 0 <= k < self.active@.len() implies e0.contains(#[trigger] self.active@[k]) by {
+                assert(self.active@[k] == e0[if k < i { k } else { k + 1 }]);
+            }
+            lemma_went_fewer(e0, self.active@);
             lemma_entries_fewer(*old(self), *self);
         }
     }

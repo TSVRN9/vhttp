@@ -189,6 +189,10 @@ pub open spec fn transmit_step(
     &&& quic::rfc_conn::ids_logged(new.v_conn_spec())
     // RFC 9000 §8.1: every path's history is within the anti-amplification limit.
     &&& quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
+    // RFC 9000 §12.3: each space's packets were numbered from 0 on, without a gap.
+    &&& quic::api_spec::numbered::numbered(old.v_conn_spec())
+    // RFC 9000 §10.2: an open connection has sent no close.
+    &&& quic::api_spec::p9c::closes_ok(new.v_conn_spec())
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.

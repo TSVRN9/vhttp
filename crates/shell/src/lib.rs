@@ -45,6 +45,8 @@ pub mod blind_codes;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod blind_first;
+#[cfg(verus_keep_ghost)]
+pub mod blind_gone;
 pub mod blind_recv;
 pub mod blind_rest;
 pub mod came;
@@ -134,6 +136,12 @@ pub mod home_tally;
 pub mod home_pto;
 #[cfg(verus_keep_ghost)]
 pub mod idled;
+#[cfg(verus_keep_ghost)]
+pub mod gone;
+#[cfg(verus_keep_ghost)]
+pub mod gone_told;
+#[cfg(verus_keep_ghost)]
+pub mod gone_waited;
 #[cfg(verus_keep_ghost)]
 pub mod slept;
 #[cfg(verus_keep_ghost)]

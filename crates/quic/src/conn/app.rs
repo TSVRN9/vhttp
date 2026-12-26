@@ -115,7 +115,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rec_same(old(self).view_spec(), final(self).view_spec()),
-            conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
+            conn_tail_ended(old(self).view_spec(), final(self).view_spec()),
             conn_shut_now(old(self).view_spec(), final(self).view_spec()),
             // CONN-IF (G1): a matching token closes the streams with no event (RFC 9000 §10.3.1; `conn_peer_step`'s
             // `Some` to `None` arm); otherwise they are kept.

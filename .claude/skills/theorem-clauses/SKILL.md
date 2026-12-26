@@ -31,6 +31,15 @@ clock reads (`once::lemma_one_a_turn`). The other thing is then not there at all
 A new conjunct of `accounts_proved` also goes into `critic::get::whole::life_proved` with its lemma (both accepted histories, `critic/retried.rs` and `critic/get`, take it from there) and
 `lifted::lemma_accounts_proved`.
 
+## A clause about when (a deadline, a wait)
+- The log of what was sent has no time. The units have it: fold over them, and change no type below.
+- Which list of lives: a PTO is read off the recovery acts, which only the whole lives have (`woven::whole`), so a clause with a PTO in it goes in `recovery_proved` (its lemma in home_end.rs, and
+  `lemma_recovery_is` of critic/get/whole.rs). One without goes in `accounts_proved`, and then needs a lemma in `blind_*.rs` too, called in `blind_rest::lemma_blind_proved`.
+- A timer unit ends in the state it leaves, but its ground (`v_deadline_passed`) is of the state before it. Read it there.
+- A unit that ended the connection has no recovery acts. If a later act shows that the connection was open (`works_on`), the acts at the earlier point are settled; use that in place of "it is open".
+- Put what every lemma of the induction takes of the run into one opaque predicate (`gone_told::run_told`) and make each conclusion opaque. The lemma that joins them then has only atoms.
+- "Dropped with a ground" as a disjunction: show with a history that none of its arms is always there (`critic::gone::lemma_hasty_rejects`).
+
 ## Three ways a statement says too little
 - **None missing.** "Every entry is right" is met by leaving entries out. Say that each thing that happened has its entry, too.
   "Each packet in the list opened" (`walk_ok`) is met by an empty list: let the list be a function of the state and the datagram (`qs_drops::opened_by`), not a bound variable.
@@ -98,6 +107,17 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **A proved clause is implied by `act_ok`, and named.** Where `act_ok` is too strict, prove the weaker clause that lawful servers keep, show in the critic that `act_ok` implies it and that a bad history is refused, and open a row for
   the difference (`grows_met`; the clause was then put right, MM-140).
 - **State facts on the history's own state (`ld.now_state().v`) for users outside quic**, not on the connection's field that equals it.
+
+## From cl-stmt
+- **A premise that a proof needs and no RFC gives is a finding on the statement.** "Had no probe timeout before", "the window was not used up": each stood for a history of
+  a lawful server that the clause refused. Write that history first, as a critic lemma named after the old rule (`lemma_path_pays_probe_rejects`); then mend the clause.
+- **One count for two rules is one too few.** How many datagrams a timeout lets past the window (two), and whether a space still waits for its probe, moved apart as soon as a
+  datagram of a third kind was sent. The same with "may close" and "must close".
+- **Say which state a clause reads: before the act, or when the thing it judges happened.** Three of eight findings read a count of another moment.
+- **An act for what the server could not do** (`Act::Path`): where a duty has an exception, let the acts say that it was used, and check the exception there.
+- **Each arm added to `act_ok` puts some lemma over the cap that unfolds it whole.** Split at once: the part's lemma (`opened_ok`, `sent_allowed`), then one step with that part hidden, to `act_ok`.
+  The modules you changed do not show them all: only the whole-crate run does.
+- **An `exists` over a place in the acts carries over to the lives with recovery's acts by `blind_rest::lemma_cut`**; the places need not be equal. A new conjunct of `accounts_proved` needs a lemma in blind_rest.rs.
 
 ## From cl-r9
 - **Look for a predicate that already travels the whole call chain** (`cids_kept`, `taken_same`, `unbroken`) and that takes the arguments you need: put the conjunct there. `refused_said` in quictls' `taken_same` cost a
