@@ -5,7 +5,7 @@ use x86::tv_term::{bin_c, known, low};
 
 /// The two sides, with the facts and the places that may be read of each, and the terms of the join. `ps[k]`: what variable `V_CUT + k` is on the one side and on the other.
 /// `nums`: the arguments that one side knows as a number. `held`: the bytes that are in memory at places that have names. `plain`: the variables by what the facts of each side make of the two terms.
-struct J<'a> { asked: &'static [u64], a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize>, held: [Vec<usize>; 2], busy: Vec<(usize, usize)>, open: Vec<(usize, usize)>, told: Vec<(usize, usize)>, nums: Vec<usize> }
+struct J<'a> { asked: &'static [u64], a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, words: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize>, held: [Vec<usize>; 2], busy: Vec<(usize, usize)>, open: Vec<(usize, usize)>, told: Vec<(usize, usize)>, nums: Vec<usize> }
 
 /// `t` as a base, a counter with its stride, and a constant.
 fn line(a: &Arena, t: usize) -> (Option<usize>, Option<(usize, u64)>, u64) {
@@ -348,6 +348,8 @@ impl J<'_> {
             let x = self.term(w[0], w[1]);
             self.busy.pop();
             if let Some(r) = self.to.get(&(o, n)) { return Some(*r); }
+            // two counters of eight bytes are no heights
+            if self.words.contains(&(o, n)) && self.words.contains(&(w[0], w[1])) { return Some(bin_c(&mut self.out, Op::Add, x, 1, 8)); }
             let x = low(&mut self.out, 1, x);
             let x = bin_c(&mut self.out, Op::Add, x, 1, 8);
             return Some(low(&mut self.out, 1, x));
@@ -511,6 +513,13 @@ impl J<'_> {
                     let x = var(&mut self.out, V_CUT + k);
                     for f in [Fact { t: x86::tv_term::bin(&mut self.out, Op::Lt, x, y, 8), v: 1 }, Fact { t: x86::tv_term::bin(&mut self.out, Op::Lt, y, x, 8), v: 0 }] {
                         if (0..2).all(|s| self.back(s, f.t).is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, f.v))) { counted.push(f); break; }
+                    }
+                    // and so may be what is one or two ahead of the counter: the test of the next round, which the machine has made at the end of this one
+                    let bare = |a: &Arena, t: usize| { let mut t = t; while let Node::Low(_, u) = a.ns[t] { t = u; } t };
+                    let ahead: std::collections::BTreeSet<usize> = self.to.values().copied().filter(|&t| match self.out.ns[bare(&self.out, t)] { Node::Bin(Op::Add, u, z) => bare(&self.out, u) == x && matches!(self.out.ns[z], Node::Const(1 | 2)), _ => false }).collect();
+                    for t in ahead.into_iter().take(4) {
+                        let f = Fact { t: x86::tv_term::bin(&mut self.out, Op::Lt, t, y, 8), v: 1 };
+                        if (0..2).all(|s| self.back(s, f.t).is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, 1))) { counted.push(f); }
                     }
                 }
             }
@@ -755,6 +764,13 @@ fn deep(a: &Arena, t: usize) -> u8 {
     choice(a, t) as u8
 }
 
+/// Those that MIR has as numbers of eight bytes.
+fn words(st: [&SSt; 2]) -> Vec<(usize, usize)> {
+    let mut v = vec![];
+    for (o, q) in st[0].obs.iter().zip(&st[1].obs) { for (c, d) in o.cs.iter().zip(&q.cs) { if let (8, 8, CK::Int(x), CK::Int(y)) = (c.n, d.n, c.k, d.k) { v.push((x, y)); } } }
+    v
+}
+
 /// The terms of a state, side by side, for what is part of what.
 fn pairs(m: [&MS; 2], st: [&SSt; 2]) -> Vec<(usize, usize)> {
     let mut v: Vec<(usize, usize)> = m[0].g.iter().copied().zip(m[1].g.iter().copied()).collect();
@@ -773,7 +789,7 @@ fn start<'a>(f0: usize, a: [&Arena; 2], f: [&'a Vec<Fact>; 2], m: [&MS; 2], st: 
     let ids = [0, 1].map(|s| (0..V_CUT).map(|k| var(&mut a[s], k)).collect());
     let ids: [Vec<usize>; 2] = ids;
     let nums = (V_GPR..V_GPR + 16).filter(|&k| (0..2).any(|s| { let r = x86::tv_term::range(&a[s], f[s], ids[s][k]); r.0 == r.1 })).collect();
-    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all: pairs(m, st), plain: BTreeMap::new(), asked: ASKED.get().and_then(|v| v.get(f0)).map_or(&[], |v| v.as_slice()), held: [vec![], vec![]], busy: vec![], open: vec![], told: vec![], nums }
+    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all: pairs(m, st), words: words(st), plain: BTreeMap::new(), asked: ASKED.get().and_then(|v| v.get(f0)).map_or(&[], |v| v.as_slice()), held: [vec![], vec![]], busy: vec![], open: vec![], told: vec![], nums }
 }
 
 /// Whether two terms are made alike of pairs that there are; `true` if of one that memory tells or that is fixed: an address counted from there.

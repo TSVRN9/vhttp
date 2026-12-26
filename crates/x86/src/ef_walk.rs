@@ -722,6 +722,21 @@ fn deeper(a: &Arena, facts: Vec<Fact>) -> (r: Vec<Fact>)
     r
 }
 
+/// What the function that is about to run gets for its result, if that is in the frame: how far below the return address, and how many bytes.
+fn lent_x(z: &Wk, f: usize, a: &Arena, m: &MS) -> (r: Option<(u64, u64)>) {
+    if m.pc == OUT || m.g.len() != 16 { return None; }
+    let p = crate::ef_see::down_x(a, m.g[7])?;
+    let mut i: usize = 0;
+    while i < z.t.cuts.len()
+        decreases z.t.cuts.len() - i,
+    {
+        let c = &z.t.cuts[i];
+        if c.m.pc == m.pc && c.f != f && c.f < z.t.funs.len() { return match z.t.funs[c.f].area { Some(n) => Some((p, n)), None => None }; }
+        i += 1;
+    }
+    None
+}
+
 /// Both sides may be compared here, so what others may reach has to be in its place. Before that an object stays MIR's own, so that no pointer from elsewhere can be one to it, until a block
 /// cannot go on without its address (`seen_x`).
 fn meets(z: &Wk, f: usize, m: &MS, h: Went) -> (r: bool)
@@ -737,7 +752,7 @@ fn seen_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     decreases fuel, 0nat, 0nat,
 {
     let ghost (a0, s0) = (*a, *st);
-    let st1 = crate::ef_see::see_next(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, facts, st, 0, hint)?;
+    let st1 = crate::ef_see::see_any(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, facts, st, None, hint)?;
     let ghost (a1, gs) = (*a, st1);
     let m2 = ms_clone(m, m.pc);
     let ghost gm = m2;
@@ -760,7 +775,7 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
     decreases fuel, 3nat, st.obs@.len(),
 {
     let ghost (a0, f0) = (*a, facts@);
-    let met = if meets(z, f, &m, h) { crate::ef_see::see_next(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, &facts, &st, 0, &m.log) } else { proof { lemma_ext_refl(a0); } None };
+    let met = if meets(z, f, &m, h) { crate::ef_see::see_any(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, &facts, &st, lent_x(z, f, a, &m), &m.log) } else { proof { lemma_ext_refl(a0); } None };
     if let Some(st1) = met {
         let ghost (a1, gs) = (*a, st1);
         proof { lemma_node_ext(*z, f, bs@, a0, a1, f0, m, st); }

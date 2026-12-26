@@ -561,21 +561,54 @@ proof fn lemma_sees(t: Tab, f: nat, a0: Arena, a5: Arena, a: Arena, y: Sp, cs: S
     }
 }
 
-/// The first object from `o` on that can get its place now, with it there.
-pub fn see_next(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, fs: &Vec<Fact>, st: &SSt, o: usize, hint: &Vec<Wr>) -> (r: Option<SSt>)
+/// The place that `x` is to get has a byte of the `n` ones from `pos` below the return address on.
+fn over_x(x: &Ob, pos: u64, n: u64) -> (r: bool) {
+    match total_x(&x.cs, 0) { Some(k) => x.pos.saturating_sub(k as u64) < pos && pos.saturating_sub(n) < x.pos, None => false }
+}
+
+/// An object made after `o` is to get a place that `o` has bytes of: it dies first, so it goes first.
+fn younger(st: &SSt, o: usize) -> (r: bool)
+    requires o < st.obs@.len(),
+{
+    let pos = st.obs[o].pos;
+    let n = match total_x(&st.obs[o].cs, 0) { Some(n) => n as u64, None => return false };
+    let l = st.obs.len();
+    let mut i: usize = o + 1;
+    while i < l
+        invariant o < i <= l, l == st.obs@.len(),
+        decreases l - i,
+    {
+        let x = &st.obs[i];
+        if x.live && x.pos > 0 && over_x(x, pos, n) { return true; }
+        i += 1;
+    }
+    false
+}
+
+/// The first object from `o` on that can get its place now, with it there; `sole`: of those whose place no younger one is to get. `but`: so many bytes below the return address, and how many of them, lie
+/// what is lent to a function that is about to run, which nothing may be seen in.
+pub fn see_next(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, fs: &Vec<Fact>, st: &SSt, o: usize, sole: bool, but: Option<(u64, u64)>, hint: &Vec<Wr>) -> (r: Option<SSt>)
     requires old(a).wf(), st_in(old(a).ns@, *st), facts_in(old(a).ns@, fs@), f < t.funs.len(), t.funs[f as int] == *u,
     ensures final(a).wf(), ext(*old(a), *final(a)), r is None ==> *final(a) == *old(a), r matches Some(st2) ==> st_in(final(a).ns@, st2) && st2.obs@.len() < st.obs@.len() && sees(t, f, fs@, old(a).ns@, *st, final(a).ns@, st2),
     decreases st.obs@.len() - o,
 {
     proof { lemma_ext_refl(*a); }
     if o >= st.obs.len() { return None; }
-    if st.obs[o].live && st.obs[o].pos > 0 {
+    if st.obs[o].live && st.obs[o].pos > 0 && !(sole && younger(st, o)) && !(match but { Some((p, n)) => over_x(&st.obs[o], p, n), None => false }) {
         // a refusal leaves no terms behind
         let mut b = arena_clone(a);
         assert(b.ns@ == a.ns@);
         if let Some(r) = see_x(Ghost(t), Ghost(f), u, &mut b, fs, st, o, hint) { *a = b; return Some(r); }
     }
-    see_next(Ghost(t), Ghost(f), u, a, fs, st, o + 1, hint)
+    see_next(Ghost(t), Ghost(f), u, a, fs, st, o + 1, sole, but, hint)
+}
+
+/// An object that can get its place now, with it there.
+pub fn see_any(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, fs: &Vec<Fact>, st: &SSt, but: Option<(u64, u64)>, hint: &Vec<Wr>) -> (r: Option<SSt>)
+    requires old(a).wf(), st_in(old(a).ns@, *st), facts_in(old(a).ns@, fs@), f < t.funs.len(), t.funs[f as int] == *u,
+    ensures final(a).wf(), ext(*old(a), *final(a)), r is None ==> *final(a) == *old(a), r matches Some(st2) ==> st_in(final(a).ns@, st2) && st2.obs@.len() < st.obs@.len() && sees(t, f, fs@, old(a).ns@, *st, final(a).ns@, st2),
+{
+    match see_next(Ghost(t), Ghost(f), u, a, fs, st, 0, true, but, hint) { Some(r) => Some(r), None => see_next(Ghost(t), Ghost(f), u, a, fs, st, 0, false, but, hint) }
 }
 
 } // verus!

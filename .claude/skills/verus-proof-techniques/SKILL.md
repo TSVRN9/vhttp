@@ -60,6 +60,9 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 - Always measure the parent and every new helper. A split that moves cost into a helper only relocates it.
 - Check the exit code, never the output tail.
 
+19. **`hide` of a spec fn that the query never mentions crashes Verus.** When: `internal error: generated ill-typed AIR code: use of undeclared variable fuel%..`. Move: delete the `hide` it names. Seen in crates/x86
+    `ef_hole` (`begun`), 0.2026.10.04. In the same module `lemma_st_by` ran out with four `hide`s and took below 0.35M with none (technique 13 again).
+
 ## Adding to this file
 Found a move that worked and is not here, or a pitfall in one that is? Add it: when it applies, the move, one example with its fn, commit and
 rlimit before and after. Say what you did not measure.

@@ -172,6 +172,8 @@ the machine lacks a fact, MIR goes ahead for it (`ef_ahead`). A way on which the
 **What a read says of the number read** (`ef_range`). A typed copy of a value that its type does not have is undefined, and LLVM relies on it (`!range`). So a read of a pattern type, a `bool`, an enum that is all tag, or a
 struct around one, gives the facts `t < hi + 1` and `t >= lo`. `core::ptr::Alignment` is an enum of the 64 powers of two: its read also gives `t & (t - 1) = 0`, which `ef_pow::pow_x` looks for where `finish_grow` calls
 the allocator. `ef_iv::refute` knows that a product whose high half is 0 is exact: two factors that are not 0 do not give 0.
+A read of a `NonNull`, and of a struct around one such as a `Box`, says that the pointer is not 0 (`null_x`), so that the branch for `None` which LLVM drops is dead on MIR's side too. No more is said of a pointer,
+since the machine's address is another than MIR's.
 A move of a whole struct says the same of the numbers within it (`ef_inner`), for the copy goes field by field. The walk takes only the numbers that leave out most values of their size, for there
 an enum around the struct keeps its variant: without them the walk follows variants that no value has. Not covered: what lies within one variant of an enum, and arguments at a function's entry.
 
@@ -227,6 +229,7 @@ or because no value is left between the bounds they give (`tv_few`).
 | `(b + i * k + d) - l * k` is `b + (i - l) * k + d`: LLVM takes the length of a ring off the address of an element, MIR off its index | `tv_rule_lin::r_at` |
 | an equation of the facts makes the two sides of an order one | `tv_ord::le_level` |
 | bytes that MIR reads one by one are a word that may be read: nothing that may be read is in the last word of the addresses (`eff_abi::full`), so places side by side do not wrap | `ef_joined` |
+| a copy into a hole of the frame that a callee's result lies in, through a pointer out of that result | nothing said that the object is off the hole. The facts that MIR's next block shows (`ef_ahead`) hold for every `Rho::lv` that has the bytes of all objects, so also for the one without the bytes written to the hole, where no object is (`ef_sight::lemma_off_all`); what is alive there is off them. MIR goes first where the bytes copied are not known (`ef_walk::vague`) | `ef_hole` |
 | a load after a store to the area lent for the result, at a place that a pointer found in memory points at | a function that does not see its area has no object there, and nobody else has: `Rho::lv` leaves the area out (`ef_seg::hid`), so what is alive is off it. What such a function tells a callee of memory it tells only of what is alive (`ef_call::sure`), since the callee's `lv` may have the area again, and nothing is said to be alive over an area in one of the caller's holes (`ef_call::clear`) | `ef_lent` |
 | 128-bit sums, products and shifts are pairs of words | `ef_u128`, `tv_mir_wide` |
 | a slot written in parts and read whole, and the reverse | `tv_slots` |
