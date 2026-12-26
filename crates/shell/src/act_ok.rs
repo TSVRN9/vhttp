@@ -190,7 +190,7 @@ pub open spec fn dgram_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
         ==> d.len() >= MIN_INITIAL_DATAGRAM || !roomy(h, cfg, l, a, at as nat, to)
     &&& window_left(h, cfg, l, a, at, ps)
     // mm-burst-pump
-    &&& counts ==> burst(h, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
+    &&& counts ==> burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
     &&& !unnumbered(h, cfg, l, a)
 }
 

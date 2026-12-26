@@ -12,6 +12,10 @@ use quic::datagram::SpecOutPacket;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
+use tls::flight::Level;
+#[cfg(verus_keep_ghost)]
+use tls::server::{spec_on_crypto, SpecServerHs};
+#[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
 
 verus! {
@@ -64,7 +68,7 @@ pub open spec fn some_count(h: Seq<Ev>, at: int, ps: Seq<SpecOutPacket>) -> bool
 pub proof fn lemma_burst_unlimited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         some_count(h, at, ps),
-        burst(h, a, false) + ps_flight(ps) > BURST,
+        burst(h, cfg, l, a, false) + ps_flight(ps) > BURST,
         probes(h, a) == 0,
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
@@ -75,12 +79,100 @@ pub proof fn lemma_burst_unlimited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 //# Senders MUST either use pacing or limit such bursts.
 /// MM-50 (fixed), which was too strict: only a packet of the client's opened a new allowance. A loss detection timer that expired
 /// does too, whether it declares a loss or a probe: `x`.
-pub proof fn lemma_burst_never_over_rejects(h: Seq<Ev>, a: Seq<Act>, x: Act)
+pub proof fn lemma_burst_never_over_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
         x is Lost || x is Pto,
     ensures
-        burst(h, a.push(x), false) == 0,
+        burst(h, cfg, l, a.push(x), false) == 0,
 {
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2
+//# An endpoint MUST discard its Handshake keys when the TLS handshake is
+//# confirmed (Section 4.1.2).
+/// MM-175 (fixed), which was too strict: the client's Finished was read from bytes that waited, after the server had spent its allowance on
+/// Handshake packets. Their keys and records go with it (RFC 9002 §6.4), so the next datagram, refused by the count before
+/// it, is no part of that burst.
+pub proof fn lemma_burst_past_discard_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, ps: Seq<SpecOutPacket>)
+    requires
+        completes(h, cfg, l, a.push(x)),
+        burst(h, cfg, l, a, false) + ps_flight(ps) > BURST,
+        ps_flight(ps) <= BURST,
+    ensures
+        burst(h, cfg, l, a.push(x), false) + ps_flight(ps) <= BURST,
+        discarded(h, cfg, l, a.push(x), PacketKind::Handshake) && !discarded(h, cfg, l, a, PacketKind::Handshake),
+{
+    assert(a.push(x).drop_last() =~= a);
+    reveal(completes);
+}
+
+/// No wider than that: any other act of TLS's leaves the burst as it was, so a server that sends past its limit after one is refused.
+pub proof fn lemma_burst_by_tls_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        x is Tls && !completes(h, cfg, l, a.push(x)),
+        burst(h, cfg, l, a, false) + ps_flight(ps) > BURST,
+        some_count(h, at, ps),
+        probes(h, a) == 0,
+    ensures
+        !sent_allowed(h, cfg, l, a.push(x), at, ps, gens),
+{
+    assert(a.push(x).drop_last() =~= a);
+    assert(probes(h, a.push(x)) == 0);
+    lemma_burst_unlimited_rejects(h, cfg, l, a.push(x), at, ps, gens);
+}
+
+/// Once the handshake was complete TLS stays there, or fails for good.
+proof fn lemma_complete_lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int)
+    requires
+        0 <= m <= a.len(),
+        hs_complete(h, cfg, l, a.take(m)),
+    ensures
+        hs_complete(h, cfg, l, a) || tls(h, cfg, l, a).0.phase is Failed,
+    decreases a.len() - m,
+{
+    if m == a.len() {
+        assert(a.take(m) =~= a);
+    } else {
+        let b = a.drop_last();
+        assert(b.take(m) =~= a.take(m));
+        lemma_complete_lasts(h, cfg, l, b, m);
+        let x = a.last();
+        if x is Tls {
+            lemma_fed_after(cfg, l.tp, tls(h, cfg, l, b).0, x->Tls_level, x->Tls_data, tls_rand(h, x->Tls_rand));
+        }
+    }
+}
+
+/// What TLS is after a feed when it was complete, or had failed.
+proof fn lemma_fed_after(cfg: SpecConfig, tp: Seq<u8>, s: SpecServerHs, level: Level, data: Seq<u8>, rand: Seq<u8>)
+    requires
+        s.phase is Complete || s.phase is Failed,
+    ensures
+        ({
+            let z = spec_on_crypto(cfg.chains, tp, s, level, data, rand).0;
+            z.phase is Failed || s.phase is Complete && z.phase is Complete
+        }),
+{
+}
+
+/// A connection opens a new allowance so once at most.
+pub proof fn lemma_second_completion_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, n: int)
+    requires
+        0 <= m < n <= a.len(),
+        completes(h, cfg, l, a.take(m)),
+    ensures
+        !completes(h, cfg, l, a.take(n)),
+{
+    reveal(completes);
+    let b = a.take(n).drop_last();
+    assert(b.take(m) =~= a.take(m));
+    lemma_complete_lasts(h, cfg, l, b, m);
+    if tls(h, cfg, l, b).0.phase is Failed {
+        let x = a.take(n).last();
+        if x is Tls {
+            lemma_fed_after(cfg, l.tp, tls(h, cfg, l, b).0, x->Tls_level, x->Tls_data, tls_rand(h, x->Tls_rand));
+        }
+    }
 }
 
 } // verus!

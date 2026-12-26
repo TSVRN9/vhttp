@@ -14,7 +14,8 @@ window". This server limits; it has no pacer. RCA: docs/rca/2026-12-22-burst-nev
     A loss time gone stale is only armed again and opens nothing (docs/rca/2026-12-25-burst-for-nothing-lost.md).
   - a key discard (§6.4, `rec_step_discard`), which removes records from flight without an ACK. A server discards in the
     call that processed the packet confirming it, or on completing the handshake, which may be a call that brought no
-    packet: TLS read the last of bytes that waited (row mm-burst-pump).
+    packet: TLS read the last of bytes that waited. The master statement
+    has that one as `master::completes` (MM-175).
 - A datagram that was dropped, a duplicate or forged packet, and an early `on_timeout` open nothing. Anyone can send the
   first three, and the shell chooses when to make the fourth.
 

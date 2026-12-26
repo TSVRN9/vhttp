@@ -132,7 +132,7 @@ pub proof fn lemma_probes_unspent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     requires
         some_count(h, at, ps),
         forall|i: int| 0 <= i < ps.len() ==> !eliciting((#[trigger] ps[i]).frames),
-        flight_bytes(h, cfg, l, a, ev_peer(h[at])) + ps_flight(ps) > cc(h, a, ev_peer(h[at])).cwnd || burst(h, a, false) + ps_flight(ps) > BURST,
+        flight_bytes(h, cfg, l, a, ev_peer(h[at])) + ps_flight(ps) > cc(h, a, ev_peer(h[at])).cwnd || burst(h, cfg, l, a, false) + ps_flight(ps) > BURST,
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {

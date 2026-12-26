@@ -389,6 +389,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-172 credit past 2^62-1, the largest a frame can say, was owed | `owes_data`, `owes_stream_data`: `n < VARINT_MAX` (RFC 9000 §16) |
 | MM-173 a packet refused behind one of the same datagram that breaks a rule of HTTP/3's was refused itself | `still_up`: judged where the datagram was taken up (RFC 9000 §11) |
 | MM-174 a close said again for a datagram to an ID the client had not been told was refused | `heard_since`: what the connection is attributed, `came_for` (RFC 9000 §10.2.1) |
+| MM-175 a server that had spent its burst on Handshake packets could not send once the handshake was complete, if the end of the client's Finished had waited in a buffer | `burst`: the `Tls` act that completes the handshake starts it again (`completes`, once in a connection: the Handshake keys go, RFC 9002 §6.4, RFC 9001 §4.9.2), and no other act of TLS's |
 | MM-151 bytes past the end of a stream that HTTP/3 had read to its end were owed a reading for ever | `Duty::Read`: `!h3_read(a, id).1` (RFC 9000 §4.5) |
 | MM-164 a request stream we reset was over while the reset was on its way, or while its response waited behind others | `stream_over`: the reset is acknowledged, and nothing of ours waits to be sent (RFC 9000 §3.1) |
 | MM-160 a request that ended in a stream error behind its head was owed its response until our reset went out | `stream_error` in `Duty::Reply`; the reset is `Duty::Reset`'s (RFC 9114 §4.1.2) |

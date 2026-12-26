@@ -39,7 +39,7 @@ pub proof fn lemma_probe_no_burst_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
         find_pkt(pkts(h, b.push(x)), k, pn) matches Some(y) && uncounted(h, cfg, l, b.push(x), y),
         is_acked(b.push(x), k, pn),
     ensures
-        burst(h, b.push(x), false) == burst(h, b, false),
+        burst(h, cfg, l, b.push(x), false) == burst(h, cfg, l, b, false),
         act_ok(h, cfg, l, b.push(x), Act::Counted { k, pn, grow: true }),
 {
     let a = b.push(x);

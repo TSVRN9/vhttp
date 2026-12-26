@@ -97,7 +97,7 @@ pub open spec fn path_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     &&& current_path(h, cfg, l, a) == to
     &&& validated(h, a, to) || bytes_to(h, a, to) == 0 && bytes_from(h, cfg, l, at as nat, to) >= 1200 && bytes_for(h, l, at as nat, to) >= 1200
     &&& flight_bytes(h, cfg, l, a, to) + 1200 <= cc(h, a, to).cwnd
-    &&& burst(h, a, false) + 1200 <= BURST
+    &&& burst(h, cfg, l, a, false) + 1200 <= BURST
     &&& losses_counted(h, cfg, l, a)
 }
 
@@ -154,6 +154,7 @@ proof fn lemma_sent_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
     ensures
         sendable(h, cfg, l, a, at, ps, gens),
 {
+    hide(burst);
     reveal(fits);
     reveal(wired);
     reveal(fresh_fine);
@@ -205,7 +206,7 @@ proof fn lemma_no_burst(r: Run, n: nat)
     requires
         sending(n),
     ensures
-        burst(hist(r), upto(r, n), false) == 0 && burst(hist(r), upto(r, n), true) == 0,
+        burst(hist(r), r.cfg, life(r), upto(r, n), false) == 0 && burst(hist(r), r.cfg, life(r), upto(r, n), true) == 0,
 {
     let m = (n - 1) as nat;
     let k = (n - 2) as nat;
@@ -215,11 +216,30 @@ proof fn lemma_no_burst(r: Run, n: nat)
         lemma_upto(r, 9);
         lemma_upto(r, 8);
         lemma_upto(r, 10);
-        assert(burst(hist(r), upto(r, 9), false) == 0 && burst(hist(r), upto(r, 9), true) == 0);
-        assert(burst(hist(r), upto(r, 10), false) == 0 && burst(hist(r), upto(r, 10), true) == 0);
-        assert(burst(hist(r), upto(r, k), false) == 0 && burst(hist(r), upto(r, k), true) == 0);
+        assert(burst(hist(r), r.cfg, life(r), upto(r, 9), false) == 0 && burst(hist(r), r.cfg, life(r), upto(r, 9), true) == 0);
+        assert(burst(hist(r), r.cfg, life(r), upto(r, 10), false) == 0 && burst(hist(r), r.cfg, life(r), upto(r, 10), true) == 0);
+        assert(burst(hist(r), r.cfg, life(r), upto(r, k), false) == 0 && burst(hist(r), r.cfg, life(r), upto(r, k), true) == 0);
     }
-    assert(burst(hist(r), upto(r, m), false) == 0 && burst(hist(r), upto(r, m), true) == 0);
+    assert(burst(hist(r), r.cfg, life(r), upto(r, m), false) == 0 && burst(hist(r), r.cfg, life(r), upto(r, m), true) == 0);
+}
+
+/// The act that completes the handshake is the sixth of the run, and no other: what `master::completes` names happens (MM-175).
+pub proof fn lemma_completion_elsewhere_rejects(r: Run, n: nat)
+    requires
+        within(r, n),
+        tls_good(r),
+        events_good(r),
+    ensures
+        completes(hist(r), r.cfg, life(r), upto(r, n)) == (n == 6),
+        n == 6 ==> burst(hist(r), r.cfg, life(r), upto(r, n), false) == 0,
+{
+    reveal(completes);
+    crate::critic::get::state::lemma_complete(r, n);
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_upto(r, m);
+        crate::critic::get::state::lemma_complete(r, m);
+    }
 }
 
 /// The window has room.

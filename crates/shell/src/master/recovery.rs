@@ -700,9 +700,21 @@ pub open spec fn ps_flight(ps: Seq<SpecOutPacket>) -> nat
     }
 }
 
-/// Bytes in flight sent since the last packet was received or a loss detection timer expired (RFC 9002 §7.7's bursts), the
-/// probes of a PTO apart. A loss may have been declared by that timer or by an acknowledgement: `most` counts on.
-pub open spec fn burst(h: Seq<Ev>, a: Seq<Act>, most: bool) -> nat
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.4
+//# The sender MUST discard all recovery state associated with those
+//# packets and MUST remove them from the count of bytes in flight.
+/// The last act of `a` is the `Tls` act that completes the handshake: with it the Handshake keys go (`discarded`, RFC 9001 §4.9.2). A connection
+/// has one at most (`critic::timers::lemma_second_completion_rejects`).
+#[verifier::opaque]
+pub open spec fn completes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    a.len() > 0 && a.last() is Tls && !hs_complete(h, cfg, l, a.drop_last()) && hs_complete(h, cfg, l, a)
+}
+
+/// Bytes in flight sent since the last packet was received, a loss detection timer expired (RFC 9002 §7.7's bursts), or the handshake was
+/// complete (`completes`), the probes of a PTO apart. A loss may have been declared by that timer or by an acknowledgement: `most` counts on.
+/// At `completes` the Handshake packets are in flight no more and no acknowledgment of them can come, so an allowance they had spent would never
+/// come back (MM-175).
+pub open spec fn burst(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, most: bool) -> nat
     decreases a.len(),
 {
     if a.len() == 0 {
@@ -711,8 +723,9 @@ pub open spec fn burst(h: Seq<Ev>, a: Seq<Act>, most: bool) -> nat
         match a.last() {
             Act::Opened { .. } | Act::Pto { .. } => 0,
             Act::Lost { .. } if !most => 0,
-            Act::Sent { ps, .. } if probes(h, a.drop_last()) == 0 || !can_probe(ps) => burst(h, a.drop_last(), most) + ps_flight(ps),
-            _ => burst(h, a.drop_last(), most),
+            Act::Tls { .. } if completes(h, cfg, l, a) => 0,
+            Act::Sent { ps, .. } if probes(h, a.drop_last()) == 0 || !can_probe(ps) => burst(h, cfg, l, a.drop_last(), most) + ps_flight(ps),
+            _ => burst(h, cfg, l, a.drop_last(), most),
         }
     }
 }
