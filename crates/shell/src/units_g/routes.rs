@@ -973,7 +973,7 @@ pub proof fn lemma_routes_own<'a, S: QsNeeds<'a>>(v: SpecServer, d: Seq<u8>, c: 
     }
 }
 
-/// So no two slots have one ID.
+/// So no two slots have one ID, and each leads to its slot.
 pub proof fn lemma_ids_own<'a, S: QsNeeds<'a>>(v: SpecServer)
     requires
         routes_ok::<S>(v.slots, v.route),
@@ -981,8 +981,15 @@ pub proof fn lemma_ids_own<'a, S: QsNeeds<'a>>(v: SpecServer)
         slots_inv_held(v),
     ensures
         ids_own(v),
+        crate::theorem::routes_held(v),
 {
     reveal(ids_own);
+    assert(crate::theorem::routes_held(v)) by {
+        reveal(crate::theorem::routes_held);
+        assert forall|c: ConnId, x: Seq<u8>| v.slots.contains_key(c) && #[trigger] holds_id(v.slots[c].q, x) implies find_key(v.route.cids, x) == Some(c) by {
+            lemma_held_routed::<S>(v, c, x);
+        }
+    }
     assert forall|c: ConnId, d: ConnId, x: Seq<u8>| #![trigger holds_id(v.slots[c].q, x), holds_id(v.slots[d].q, x)]
         v.slots.contains_key(c) && v.slots.contains_key(d) && c != d && holds_id(v.slots[c].q, x) implies !holds_id(v.slots[d].q, x) by {
         lemma_held_routed::<S>(v, c, x);

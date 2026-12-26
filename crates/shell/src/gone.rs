@@ -52,9 +52,9 @@ pub open spec fn peer_end(c: SpecConn) -> bool {
     exists|n: int| 0 <= n < c.rx_log.len() && pkt_closes(#[trigger] c.rx_log[n])
 }
 
-/// It took a packet that has us retire connection IDs of the client's.
+/// The last packet it took has us retire connection IDs of the client's.
 pub open spec fn retire_end(c: SpecConn) -> bool {
-    exists|n: int| 0 <= n < c.rx_log.len() && pkt_retires(#[trigger] c.rx_log[n])
+    c.rx_log.len() > 0 && pkt_retires(c.rx_log.last())
 }
 
 /// Event `e` is a datagram that ends in `x`.
@@ -100,7 +100,7 @@ pub open spec fn over_told(h: Seq<Ev>, now: u64, x: Else, c: SpecConn) -> bool {
 /// A timer at `now` that closes `a` for good by itself: the idle timeout or the handshake's deadline, or the path it sends on failed.
 pub open spec fn timer_alone(a: SpecConn, now: u64) -> bool {
     ||| a.v_phase_spec() is Open && a.v_deadline_passed(clamped(now, a.now))
-    ||| expired(a.paths.paths.path(a.paths.paths.active_spec()), clamped(now, a.now), a.v_pto_spec())
+    ||| !(a.v_phase_spec() is Closed) && expired(a.paths.paths.path(a.paths.paths.active_spec()), clamped(now, a.now), a.v_pto_spec())
 }
 
 /// Over one call.

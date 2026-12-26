@@ -87,6 +87,34 @@ impl Connection {
         assert(n.wf_pieces()) by { reveal(parts::wf_pieces); }
     }
 
+    /// While the connection is open, the last datagram went under an ID that the client gave: its path held it.
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_last_given(self)
+        requires
+            self.wf(),
+            self.phase_spec() is Open,
+            self.out_log@.len() > 0,
+            self.out_log@.last().packets.len() > 0,
+        ensures
+            crate::cid_went::cid_given(self.view_spec().cids.peer_cids.received_cids(), self.out_log@.last().packets[0].dcid),
+    {
+        let d = self.out_log@.last();
+        let (rc, c) = (self.peer_cids.received_cids(), d.packets[0].dcid);
+        assert(self.wf_pieces() && self.wf_hist());
+        assert(super::hist::dgram_held(self.paths, d)) by {
+            reveal(parts::wf_pieces);
+            reveal(parts::wf_log_paths);
+            assert(self.out_log@[self.out_log@.len() - 1] == d);
+        }
+        assert(crate::api_spec::cid_hist::cid_held(self.paths, d.path, c));
+        assert(super::hist::cid_known(rc, c)) by {
+            reveal(parts::wf_hist);
+            assert(!self.closed_spec());
+        }
+        let s = choose|s: u64| #[trigger] rc.dom().contains(s) && rc[s].0 == c;
+        assert(rc.dom().contains(s));
+    }
+
     /// The per-space parts read nothing of the peer's IDs.
     proof fn lemma_went_spaces(m: Connection, n: Connection)
         requires
@@ -224,6 +252,7 @@ impl Connection {
             sent_marked(n.view_spec(), Some(d@)),
     {
         PeerCids::lemma_but_marks(m.peer_cids, n.peer_cids, d@.packets[0].dcid);
+        crate::cid_went::lemma_went_marked(m.peer_cids.entries(), n.peer_cids.entries(), d@.packets[0].dcid);
         assert(rets_acked(o.rs_view(), o.peer_cids, n.peer_cids)) by { reveal(rets_acked); }
         Connection::lemma_went_ensures(o, m, n, now, d);
         Connection::lemma_went_ended(Connection::unpolled(o), m, n);

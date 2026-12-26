@@ -46,6 +46,8 @@ def parse(text, mode):
             continue
         if not l.strip() or l.lstrip().startswith('#'):
             continue
+        if mode == 'ids' and (l.startswith(('<<<<<<< ', '||||||| ', '>>>>>>> ')) or l.rstrip('\r') == '======='):
+            continue  # a conflict marker in a commit that cannot be taken back is no row (a tree that has one fails textgate.sh)
         if mode == 'lines':  # the acceptance baseline: KEY, or KEY split-of PARENT (the same gap, keyed as its parent)
             d[short(l.strip().split(' split-of ')[-1])] = 0
             if ' split-of ' in l: splits[short(l.strip().split(' split-of ')[0])] = short(l.strip().split(' split-of ')[-1])

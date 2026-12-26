@@ -53,16 +53,54 @@ pub open spec fn token_came(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
         } && ev_data(h[n]).len() >= 16 && ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int) == reset_token)
 }
 
-/// The client told us to retire connection IDs it had given: it may have left us none to send with (RFC 9000 §5.1.2).
-pub open spec fn told_retire(h: Seq<Ev>, a: Seq<Act>) -> bool {
-    exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches SpecFrame::NewConnectionId {
+/// Act `n` opened a packet that has us retire connection IDs the client had given.
+pub open spec fn retires_at(a: Seq<Act>, n: int) -> bool {
+    0 <= n < a.len() && (a[n] matches Act::Opened { p, .. } && exists|i: int| 0 <= i < p.frames.len() && ((#[trigger] p.frames[i]) matches SpecFrame::NewConnectionId {
         retire_prior_to,
         ..
-    } && retire_prior_to > 0)
+    } && retire_prior_to > 0))
 }
 
-/// We asked whether the client is at an address: the path in use may have failed that (RFC 9000 §8.2.4, §9.3.2).
+/// The last packet opened told us to retire connection IDs the client had given: it may have left us none to send with (RFC 9000 §5.1.2).
+pub open spec fn told_retire(a: Seq<Act>) -> bool {
+    exists|n: int| #[trigger] retires_at(a, n) && forall|m: int| n < m < a.len() ==> !((#[trigger] a[m]) is Opened)
+}
+
+/// Act `i` sent a PATH_CHALLENGE with the data `d` to `x`.
+pub open spec fn asks_at(h: Seq<Ev>, a: Seq<Act>, i: int, d: Seq<u8>, x: Addr) -> bool {
+    0 <= i < a.len() && (a[i] matches Act::Sent { at, ps, .. } && ev_peer(h[at]) == x && exists|j: int|
+        0 <= j < ps.len() && (#[trigger] ps[j]).frames.contains(SpecFrame::PathChallenge(d)))
+}
+
+/// Act `x` opened a packet with a PATH_RESPONSE that has the data `d`.
+pub open spec fn answered_by(x: Act, d: Seq<u8>) -> bool {
+    x matches Act::Opened { p, .. } && p.frames.contains(SpecFrame::PathResponse(d))
+}
+
+pub open spec fn answered_since(a: Seq<Act>, i: int, d: Seq<u8>) -> bool {
+    exists|n: int| i < n < a.len() && answered_by(#[trigger] a[n], d)
+}
+
+/// The same data went to another address than `x` too: the draws met by chance, and an answer may be to that challenge.
+pub open spec fn asks_else(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, x: Addr) -> bool {
+    exists|n: int, y: Addr| y != x && #[trigger] asks_at(h, a, n, d, y)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
+//# Path validation succeeds when a PATH_RESPONSE frame is received that
+//# contains the data that was sent in a previous PATH_CHALLENGE frame.
+/// The challenge that act `i` sent to `x` has no answer in a packet opened since.
+pub open spec fn asks_open(h: Seq<Ev>, a: Seq<Act>, i: int, d: Seq<u8>, x: Addr) -> bool {
+    asks_at(h, a, i, d, x) && (answered_since(a, i, d) ==> asks_else(h, a, d, x))
+}
+
+/// We asked whether the client is at an address, and it did not answer: the path in use may have failed that (RFC 9000 §8.2.4, §9.3.2).
 pub open spec fn asked_path(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    exists|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x)
+}
+
+/// We asked whether the client is at an address, answered or not.
+pub open spec fn asked_ever(h: Seq<Ev>, a: Seq<Act>) -> bool {
     exists|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).f is PathChallenge
 }
 
@@ -84,24 +122,49 @@ pub open spec fn moved_about(h: Seq<Ev>, l: Life) -> bool {
             != ev_peer(h[n])
 }
 
-/// The grounds that are no time and no second address, for a drop at `h[at]` after the acts `a`.
+/// What the acts `a` or a datagram before `h[at]` say of the connection's end: an end closed it, or it was reset, or it had nothing to send with.
 #[verifier::opaque]
-pub open spec fn gone_else(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
+pub open spec fn end_told(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     ||| closed_by_us(h, a) is Some
     ||| last_close(frames_in(h, a)) is Some
     ||| token_came(h, a, at)
-    ||| told_retire(h, a)
+    ||| told_retire(a)
     // the numbers of a space, or what its key may seal, are used up
     ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
     ||| asked_path(h, a)
+}
+
+/// The first `n` of the acts `a` gave a reason to end the connection, its time being up or one that a CONNECTION_CLOSE of ours would carry
+/// (`close_known`), and from there on it did nothing that an open connection does.
+pub open spec fn end_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
+    0 <= n <= a.len() && !works_on(a, n) && (times_up(h, cfg, l, a.take(n)) || exists|k: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, a.take(n), k, app, c))
+}
+
+/// Why the connection was over when `h[at]` came, its life having done `a`: a server may not go deaf for no reason.
+#[verifier::opaque]
+pub open spec fn end_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    end_told(h, a, at) || exists|n: int| #[trigger] end_shown(h, cfg, l, a, n)
+}
+
+/// The grounds that are no time and no second address, for a drop at `h[at]` after the acts `a`.
+#[verifier::opaque]
+pub open spec fn gone_else(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
+    ||| end_told(h, a, at)
     // it had a close to send that §8.1 let not go
     ||| unproved(a)
+}
+
+/// Its path failed while it had a close to send (`end_shown`), before that went: an answer to our PATH_CHALLENGE may be in the packet that
+/// closed it, or behind that one, and nobody read it. Then it may go in silence (RFC 9000 §9.3.2).
+#[verifier::opaque]
+pub open spec fn failed_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    asked_ever(h, a) && exists|n: int| #[trigger] end_shown(h, cfg, l, a, n)
 }
 
 /// Why the state was dropped at `h[at]`, after the acts `a`.
 #[verifier::opaque]
 pub open spec fn gone_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
-    (exists|n: int| #[trigger] timed_out_at(h, cfg, l, a, n)) || gone_else(h, a, at) || moved_about(h, l)
+    (exists|n: int| #[trigger] timed_out_at(h, cfg, l, a, n)) || gone_else(h, a, at) || moved_about(h, l) || failed_shut(h, cfg, l, a)
 }
 
 /// The state of a connection goes only once it had timed out, had been closed by an end, or could send nothing.
@@ -127,7 +190,7 @@ pub open spec fn waited_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
 
 /// `gone_known` of a connection to one address, by the acts of loss recovery too: if it timed out, it had waited in full.
 pub open spec fn gone_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
-    l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> gone_else(h, l.acts.drop_last(), at) || exists|n: int| #[trigger] waited_at(
+    l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> gone_else(h, l.acts.drop_last(), at) || failed_shut(h, cfg, l, l.acts.drop_last()) || exists|n: int| #[trigger] waited_at(
         h,
         cfg,
         l,

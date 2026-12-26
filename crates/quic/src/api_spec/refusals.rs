@@ -13,7 +13,7 @@ use crate::api_spec::acks::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::v_count_ch;
 #[cfg(verus_keep_ghost)]
-use crate::cid::local_has_cid;
+use crate::cid::{local_has_cid, LocalCids, LocalEntry};
 use crate::codes::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_view::{RxPkt, SpecConn};
@@ -596,9 +596,103 @@ pub open spec fn took_ch(ps: Seq<SpecPlain>, took: Seq<bool>) -> int
     }
 }
 
-/// `c` is no connection ID of ours in use: it was none when the datagram came, or a 1-RTT packet before in it retired it.
+/// A packet processed among the first `i` holds a RETIRE_CONNECTION_ID for number `s`.
+pub open spec fn took_ret(ps: Seq<SpecPlain>, took: Seq<bool>, i: int, s: u64) -> bool {
+    exists|j: int| 0 <= j < i && #[trigger] took[j] && ps[j].frames.contains(SpecFrame::RetireConnectionId(s))
+}
+
+/// `c` is no connection ID of ours in use: it was none when the datagram came, or a packet before in it retired it.
 pub open spec fn id_out(old: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, i: int, c: Seq<u8>) -> bool {
-    !local_has_cid(old.cids.local_cids.active_spec(), c) || took_kind(ps, took, i, PacketKind::OneRtt)
+    let a = old.cids.local_cids.active_spec();
+    !local_has_cid(a, c) || exists|e: LocalEntry| #[trigger] a.contains(e) && e.1@ == c && took_ret(ps, took, i, e.0)
+}
+
+/// What it refuses: a packet dropped as not ours for a 1-RTT packet before it that retired nothing of ours.
+pub proof fn lemma_id_out_for_another_rejects(old: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, i: int, c: Seq<u8>)
+    requires
+        local_has_cid(old.cids.local_cids.active_spec(), c),
+        forall|j: int, f: SpecFrame| 0 <= j < i && f is RetireConnectionId ==> !(#[trigger] ps[j].frames.contains(f)),
+    ensures
+        !id_out(old, ps, took, i, c),
+{
+}
+
+/// Every ID of `l` in use is in `l2`, but one that the packets processed retired.
+#[verifier::opaque]
+pub open spec fn ids_ran(l: LocalCids, ps: Seq<SpecPlain>, took: Seq<bool>, l2: LocalCids) -> bool {
+    forall|e: LocalEntry| #[trigger] l.active_spec().contains(e) ==> l2.active_spec().contains(e) || took_ret(ps, took, took.len() as int, e.0)
+}
+
+/// The frames of one packet take out of use none but those they retire.
+proof fn lemma_frames_ids(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, q2: RxQ, e: LocalEntry)
+    requires
+        crate::conn::frames_run(q, k, dcid, fs, q2),
+        q.local_cids.active_spec().contains(e),
+    ensures
+        q2.local_cids.active_spec().contains(e) || fs.contains(SpecFrame::RetireConnectionId(e.0)),
+    decreases fs.len(),
+{
+    reveal(crate::conn::frames_run);
+    if fs.len() > 0 {
+        let (a, f) = (fs.drop_last(), fs.last());
+        let m = choose|m: RxQ| crate::conn::frames_run(q, k, dcid, a, m) && #[trigger] crate::conn::frame_runs(m, k, dcid, f, q2);
+        lemma_frames_ids(q, k, dcid, a, m, e);
+        assert(fs[fs.len() - 1] == f);
+        if a.contains(SpecFrame::RetireConnectionId(e.0)) {
+            let i = choose|i: int| 0 <= i < a.len() && a[i] == SpecFrame::RetireConnectionId(e.0);
+            assert(fs[i] == a[i]);
+        } else {
+            reveal(crate::conn::frame_moves);
+        }
+    }
+}
+
+/// One more packet.
+proof fn lemma_ids_ran(l: LocalCids, ps: Seq<SpecPlain>, took: Seq<bool>, m: LocalCids, l2: LocalCids)
+    requires
+        0 < took.len() <= ps.len(),
+        ids_ran(l, ps, took.drop_last(), m),
+        forall|e: LocalEntry| #[trigger] m.active_spec().contains(e) ==> l2.active_spec().contains(e) || took.last() && ps[took.len() - 1].frames.contains(
+            SpecFrame::RetireConnectionId(e.0),
+        ),
+    ensures
+        ids_ran(l, ps, took, l2),
+{
+    reveal(ids_ran);
+    let (n, t) = (took.len() - 1, took.drop_last());
+    assert forall|e: LocalEntry| #[trigger] l.active_spec().contains(e) implies l2.active_spec().contains(e) || took_ret(ps, took, took.len() as int, e.0) by {
+        if took_ret(ps, t, n, e.0) {
+            let j = choose|j: int| 0 <= j < n && #[trigger] t[j] && ps[j].frames.contains(SpecFrame::RetireConnectionId(e.0));
+            assert(took[j]);
+        } else {
+            assert(m.active_spec().contains(e));
+            assert(took[n] == took.last());
+        }
+    }
+}
+
+/// So an ID that is out after them was so before, or they retired it.
+proof fn lemma_ids_out(old: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, i: int, l2: LocalCids, c: Seq<u8>)
+    requires
+        0 <= i <= took.len(),
+        ids_ran(old.cids.local_cids, ps, took.take(i), l2),
+        !local_has_cid(l2.active_spec(), c),
+    ensures
+        id_out(old, ps, took, i, c),
+{
+    reveal(ids_ran);
+    let (a, b, t) = (old.cids.local_cids.active_spec(), l2.active_spec(), took.take(i));
+    if local_has_cid(a, c) {
+        let x = choose|x: int| 0 <= x < a.len() && (#[trigger] a[x]).1@ == c;
+        let e = a[x];
+        assert(a.contains(e));
+        if b.contains(e) {
+            let y = choose|y: int| 0 <= y < b.len() && b[y] == e;
+            assert(b[y].1@ == c);
+        }
+        let j = choose|j: int| 0 <= j < t.len() && #[trigger] t[j] && ps[j].frames.contains(SpecFrame::RetireConnectionId(e.0));
+        assert(took[j]);
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
@@ -645,7 +739,7 @@ spec fn ran(old: SpecConn, v0: SpecConn, path: PathId, now: u64, ps: Seq<SpecPla
     &&& v.hs == old.hs
     &&& v.live.complete == old.live.complete && v.live.live_h == old.live.live_h
     &&& !v.live.live_i ==> !old.live.live_i || took_kind(ps, took, took.len() as int, PacketKind::Handshake)
-    &&& v.cids.local_cids == old.cids.local_cids || took_kind(ps, took, took.len() as int, PacketKind::OneRtt)
+    &&& ids_ran(old.cids.local_cids, ps, took, v.cids.local_cids)
     &&& owed_ch(v, path) == owed_ch(old, path) + took_ch(ps, took)
     &&& v == v0 || v.v_has_path(path)
     &&& recs_run(v, old.rx_log + marked_pkts(path, now, old.out_log.len(), ps, took), old.out_log)
@@ -685,13 +779,20 @@ proof fn lemma_ran_one(old: SpecConn, v0: SpecConn, path: PathId, len: usize, no
     let (p, t, sent) = (ps[n], took.drop_last(), old.out_log.len());
     let l = old.rx_log + marked_pkts(path, now, sent, ps, t);
     lemma_rec_packet(m, path, len, now, sent, first, p, v, l, old.out_log);
+    assert forall|e: LocalEntry| #[trigger] m.cids.local_cids.active_spec().contains(e) implies v.cids.local_cids.active_spec().contains(e) || took.last() && p.frames.contains(
+        SpecFrame::RetireConnectionId(e.0),
+    ) by {
+        reveal(crate::conn::packet_runs);
+        if took.last() {
+            let q = choose|q: RxQ| #[trigger] frames_run(rxq_of(m), p.kind, p.dcid, p.frames, q) && packet_settles(p.kind, q, rxq_of(v));
+            lemma_frames_ids(rxq_of(m), p.kind, p.dcid, p.frames, q, e);
+        }
+    }
     assert(old.rx_log + marked_pkts(path, now, sent, ps, t).push(RxPkt { path, now, sent, p }) =~= l.push(RxPkt { path, now, sent, p }));
     if took_kind(ps, t, n, PacketKind::Handshake) {
         lemma_kind_more(ps, took, PacketKind::Handshake);
     }
-    if took_kind(ps, t, n, PacketKind::OneRtt) {
-        lemma_kind_more(ps, took, PacketKind::OneRtt);
-    }
+    lemma_ids_ran(old.cids.local_cids, ps, took, m.cids.local_cids, v.cids.local_cids);
     if took.last() {
         lemma_kind_more(ps, took, p.kind);
         lemma_ran_took(m, path, len, first, p, v);
@@ -711,7 +812,6 @@ proof fn lemma_ran_took(m: SpecConn, path: PathId, len: usize, first: Seq<u8>, p
         v.live.complete == m.live.complete,
         v.live.live_h == m.live.live_h,
         !(p.kind is Handshake) ==> v.live.live_i == m.live.live_i,
-        !(p.kind is OneRtt) ==> v.cids.local_cids == m.cids.local_cids,
         v.v_has_path(path),
         owed_ch(v, path) == owed_ch(m, path) + v_count_ch(p.frames),
 {
@@ -742,6 +842,7 @@ proof fn lemma_walk_ran(old: SpecConn, v0: SpecConn, path: PathId, len: usize, n
     let qs = ps.take(n);
     if n == 0 {
         reveal(ran);
+        reveal(ids_ran);
         lemma_recs_start(old, v0, path, len);
         assert(old.rx_log + marked_pkts(path, now, old.out_log.len(), ps, took) =~= old.rx_log);
     } else {
@@ -797,6 +898,9 @@ proof fn lemma_shut(old: SpecConn, new: SpecConn, v0: SpecConn, path: PathId, le
     assert forall|k: PacketKind| took_kind(ps, t, i, k) implies #[trigger] took_kind(ps, took, i, k) by {
         let j = choose|j: int| 0 <= j < i && #[trigger] t[j] && ps[j].kind == k;
         assert(took[j]);
+    }
+    if !local_has_cid(m.cids.local_cids.active_spec(), p.dcid) {
+        lemma_ids_out(old, ps, took, i, m.cids.local_cids, p.dcid);
     }
     if !not_ours(old, path, len, ps, took, i) {
         let l = old.rx_log + marked_pkts(path, now, old.out_log.len(), ps, t);
@@ -867,6 +971,7 @@ pub proof fn lemma_error_why(old: SpecConn, new: SpecConn, path: PathId, len: us
     if ps.len() == 0 {
         reveal(crate::conn::conn_frames_judged);
         assert(ran(old, old, path, now, qs, took, old)) by {
+            reveal(ids_ran);
             reveal(ran);
             reveal(rec_tied);
             reveal(recs_plain);

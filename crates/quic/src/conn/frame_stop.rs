@@ -155,6 +155,8 @@ pub open spec fn new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: u64, cid:
     &&& p2.retire_unacked_spec() == p.retire_unacked_spec()
     &&& p2.acked() == p.acked()
     &&& forall|s: u64| s >= p2.largest_rpt_spec() ==> #[trigger] p2.evicted(s) == p.evicted(s)
+    // One sent with stays marked so, until it is to be retired (RFC 9000 §10.3.1).
+    &&& forall|s: u64| s >= p2.largest_rpt_spec() && crate::cid_went::went(p.entries(), s) ==> #[trigger] crate::cid_went::went(p2.entries(), s)
     &&& if peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq) {
         m2 == m
     } else {
@@ -180,6 +182,7 @@ pub(super) proof fn lemma_new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: 
         p1.retire_unacked_spec() == p.retire_unacked_spec(),
         p2.retire_pending_spec() == p1.retire_pending_spec() && p2.retire_unacked_spec() == p1.retire_unacked_spec(),
         forall|s: u64| s >= p1.largest_rpt_spec() ==> #[trigger] p1.evicted(s) == p.evicted(s),
+        crate::cid::cids_step(p.entries(), p.received_cids(), p1.entries(), p1.received_cids()),
         p1.received_cids() == if peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq) {
             p.received_cids()
         } else {
@@ -189,6 +192,7 @@ pub(super) proof fn lemma_new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: 
         new_cid_moves(p, limit, seq, rpt, cid, token@, p2),
 {
     crate::rfc_cids::lemma_entries_len(p1, p2);
+    crate::cid_went::lemma_new_went(p, p1);
     p.lemma_wf();
     let m = p.received_cids();
     if !(peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq)) {
@@ -340,12 +344,14 @@ pub open spec fn local_adds(l: LocalCids, l2: LocalCids) -> bool {
     &&& l.next_seq_spec() <= l2.next_seq_spec()
     &&& forall|e: LocalEntry| l.active_spec().contains(e) ==> #[trigger] l2.active_spec().contains(e)
     &&& forall|e: LocalEntry| #[trigger] l2.active_spec().contains(e) ==> l.active_spec().contains(e) || e.0 >= l.next_seq_spec()
+    &&& crate::cid::ids_stay(l, l2)
 }
 
 /// Of our connection IDs in use only number `seq` ends, and one that comes into use is newly issued.
 pub open spec fn local_retires(l: LocalCids, seq: u64, l2: LocalCids) -> bool {
     &&& forall|e: LocalEntry| l.active_spec().contains(e) && e.0 != seq ==> #[trigger] l2.active_spec().contains(e)
     &&& forall|e: LocalEntry| #[trigger] l2.active_spec().contains(e) ==> l.active_spec().contains(e) && e.0 != seq || e.0 >= l.next_seq_spec()
+    &&& forall|s: u64| #[trigger] crate::cid::id_ended(l2, s) ==> crate::cid::id_ended(l, s) || s == seq
 }
 
 /// One ID issued (`LocalCids::issue`) after `m`, which `local_adds` to `l`.
@@ -356,9 +362,23 @@ pub proof fn lemma_local_adds(l: LocalCids, m: LocalCids, l2: LocalCids)
         l2.active_spec().drop_last() == m.active_spec(),
         l2.active_spec().last().0 == m.next_seq_spec(),
         l2.next_seq_spec() == m.next_seq_spec() + 1,
+        l2.issued().len() == m.issued().len() + 1,
+        m.issued().len() == m.next_seq_spec(),
     ensures
         local_adds(l, l2),
 {
+    assert(crate::cid::ids_stay(l, l2)) by {
+        reveal(crate::cid::ids_stay);
+        assert forall|s: u64| #[trigger] crate::cid::id_ended(l2, s) implies crate::cid::id_ended(l, s) by {
+            let (a, b) = (m.active_spec(), l2.active_spec());
+            assert(b[b.len() - 1].0 == m.next_seq_spec());
+            if local_has_seq(a, s) {
+                let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]).0 == s;
+                assert(b[i] == a[i]);
+            }
+            assert(crate::cid::id_ended(m, s));
+        }
+    }
     let (a, b) = (m.active_spec(), l2.active_spec());
     assert forall|e: LocalEntry| l.active_spec().contains(e) implies #[trigger] b.contains(e) by {
         assert(a.contains(e));
@@ -382,11 +402,21 @@ pub proof fn lemma_local_retires(l: LocalCids, seq: u64, i: int, m: LocalCids, l
         l.active_spec()[i].0 == seq,
         m.active_spec() == l.active_spec().remove(i),
         m.next_seq_spec() == l.next_seq_spec(),
+        m.ever_spec() == l.ever_spec(),
         !local_has_seq(m.active_spec(), seq),
         local_adds(m, l2),
     ensures
         local_retires(l, seq, l2),
 {
+    assert forall|s: u64| #[trigger] crate::cid::id_ended(l2, s) implies crate::cid::id_ended(l, s) || s == seq by {
+        reveal(crate::cid::ids_stay);
+        assert(crate::cid::id_ended(m, s));
+        if local_has_seq(l.active_spec(), s) && s != seq {
+            let (a, b) = (l.active_spec(), m.active_spec());
+            let j = choose|j: int| 0 <= j < a.len() && (#[trigger] a[j]).0 == s;
+            assert(b[if j < i { j } else { j - 1 }] == a[j]);
+        }
+    }
     let (a, b) = (l.active_spec(), m.active_spec());
     assert forall|e: LocalEntry| a.contains(e) && e.0 != seq implies #[trigger] l2.active_spec().contains(e) by {
         let j = choose|j: int| 0 <= j < a.len() && a[j] == e;
@@ -626,8 +656,7 @@ pub(crate) proof fn lemma_run_long(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq
 pub open spec fn packet_settles(k: PacketKind, q: RxQ, q2: RxQ) -> bool {
     &&& q2 == (RxQ { peer_cids: q2.peer_cids, crx_i: q2.crx_i, live_i: q2.live_i, ..q })
     &&& if k is Handshake { !q2.live_i } else { q2.crx_i == q.crx_i && q2.live_i == q.live_i }
-    &&& local_moves(q.local_cids, q2.local_cids)
-    &&& !(k is OneRtt) ==> q2.local_cids == q.local_cids
+    &&& q2.local_cids == q.local_cids
     &&& peer_uses(q.peer_cids, q2.peer_cids)
 }
 
@@ -1181,6 +1210,7 @@ pub proof fn lemma_judged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
     lemma_packets_none(old, path, len, p.dcid, ps);
     assert(packet_runs(old, path, len, p.dcid, ps[0], new)) by {
         reveal(packet_runs);
+        crate::cid::lemma_stay_same(q2.local_cids, q2.local_cids);
         assert(packet_settles(p.kind, q2, q2));
     }
     lemma_packets_next(old, path, len, p.dcid, ps, 0, old, new);

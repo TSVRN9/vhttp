@@ -301,7 +301,7 @@ pub open spec fn keys_from(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>) -> b
 }
 
 /// Opening reads only the receive half.
-proof fn lemma_unprotected_rx(d: Seq<u8>, off: nat, k: PacketKind, a: SpecKeyPair, b: SpecKeyPair, lg: Option<u64>)
+pub(super) proof fn lemma_unprotected_rx(d: Seq<u8>, off: nat, k: PacketKind, a: SpecKeyPair, b: SpecKeyPair, lg: Option<u64>)
     requires
         a.rx == b.rx,
     ensures
@@ -320,7 +320,7 @@ proof fn lemma_gen_keys_hp(c: Seq<u8>, s: Seq<u8>, g: nat)
 }
 
 /// `gen_of`'s receive keys under each selection.
-proof fn lemma_sel_rx(e: TlsCall, k: SpecKeyPhase, s: (Seq<u8>, Seq<u8>), g: nat, sel: KeySel)
+pub(super) proof fn lemma_sel_rx(e: TlsCall, k: SpecKeyPhase, s: (Seq<u8>, Seq<u8>), g: nat, sel: KeySel)
     requires
         gen_of(e, k, s, g),
         sel is Prev ==> k.prev_rx is Some,
@@ -386,7 +386,7 @@ pub open spec fn rx_ready(v: SpecQuicServer) -> bool {
 }
 
 /// The number decoded against is the largest the log took.
-proof fn lemma_largest(v: SpecQuicServer, k: PacketKind)
+pub(super) proof fn lemma_largest(v: SpecQuicServer, k: PacketKind)
     requires
         rx_ready(v),
         v.h3s.conn.v_live(k),
@@ -451,7 +451,7 @@ pub proof fn lemma_ran_done(v: SpecQuicServer)
     reveal(ran_ok);
 }
 
-proof fn lemma_not_gone(v: SpecQuicServer, k: PacketKind)
+pub(super) proof fn lemma_not_gone(v: SpecQuicServer, k: PacketKind)
     requires
         rx_ready(v),
         v.h3s.conn.v_live(k),
@@ -524,7 +524,7 @@ proof fn lemma_gen_opens_at(k: SpecKeyPhase, bit: bool, pn: u64)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_key_long(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, off: nat, k: PacketKind) -> (r: (nat, SpecKeyPair))
+pub(super) proof fn lemma_key_long(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, off: nat, k: PacketKind) -> (r: (nat, SpecKeyPair))
     requires
         rx_ready(v),
         keys_from(v, ks),
@@ -543,7 +543,7 @@ proof fn lemma_key_long(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_key_short(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, off: nat) -> (r: (nat, SpecKeyPair))
+pub(super) proof fn lemma_key_short(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, off: nat) -> (r: (nat, SpecKeyPair))
     requires
         rx_ready(v),
         keys_from(v, ks),
