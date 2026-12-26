@@ -126,3 +126,22 @@ fn the_path_come_back_to_is_kept() {
     t.wait(20 * THREE);
     assert_eq!((t.c.active_path(), t.c.path_state(0)), (0, Some(PathState::Validated)));
 }
+
+/// The client goes to path 1, back and to path 1 again within a round trip, and is challenged there twice. RFC 9000 §8.2.3: its answer to the first
+/// validates path 1. Ours takes the answer to the newest alone: what is asserted here is that fault (row path-earlier-answer), to be turned
+/// round when it is mended.
+#[test]
+fn an_answer_to_the_earlier_challenge_is_passed_over() {
+    let mut t = open();
+    let id = t.ids[0].clone();
+    t.send(1, &id, vec![Frame::Ping], 100 * MS);
+    let (_, _, x) = t.asked(1);
+    t.send(0, &L0, vec![Frame::Ping], 110 * MS);
+    t.send(1, &id, vec![Frame::Ping], 120 * MS);
+    let (_, _, again) = t.asked(1);
+    assert_ne!(x, again);
+    t.send(1, &id, vec![Frame::PathResponse(x)], 150 * MS);
+    assert_eq!(t.c.path_state(1), Some(PathState::Validating));
+    t.send(1, &id, vec![Frame::PathResponse(again)], 160 * MS);
+    assert_eq!(t.c.path_state(1), Some(PathState::Validated));
+}
