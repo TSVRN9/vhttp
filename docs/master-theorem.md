@@ -284,7 +284,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | cl-live: a 1-RTT packet had to be opened in its own turn | 9001 5.7 | `held_back`: kept until the handshake completes, opened in that turn |
 | MM-43 an acknowledgement of a packet declared lost had to be sampled | 9002 5.1, A.7 | `newly`: no record of it is kept |
 | MM-44 only a packet's first ACK frame was sampled | 9002 5.1 | `rtt_acked`: every ACK frame, each after those before it |
-| MM-45 old read keys owed for three PTOs after a packet with the new ones came | 9001 6.5 ("no more than") | `tries_gen`: after the first packet of the new ones either way |
+| MM-45 old read keys owed for three PTOs after a packet with the new ones came | 9001 6.5 ("no more than") | `tries_gen`: once one came, from the first packet of the new ones either way (MM-190) |
 | MM-46 a window that only the burst limit kept from filling could not grow | 9002 7.8 | `window_met` |
 | MM-48 a connection begun by a refused packet had a closing period of 0 | 9000 10.2 | `longest_ptos` counts its address |
 | MM-50 a burst was over only when a packet came | 9002 7.7 | `burst`: a loss detection timer ends it too |
@@ -389,6 +389,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |
 | (ours) a request had to be answered though bytes of other responses waited for the client's credit | - | `clogged`: it may wait then; see Choices |
+| MM-190 the old read keys dropped three PTOs after our own key update, though no packet under the new ones had come | 9001 6.1 ("MUST retain old keys until it has successfully unprotected a packet") | `tries_gen`: `gen_got(a) < n`; the three PTOs count only once one came |
 
 Stricter than an RFC, since ours never does it, so a server that does is refused though the RFC allows it. The first three are the critic's rows in
 docs/areas/cl-mastercheck.md, the others rows of docs/carryovers.tsv:

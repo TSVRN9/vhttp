@@ -689,11 +689,15 @@ pub open spec fn unlucky(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
 //# subsequent key update unless it has received an acknowledgment for a
 //# packet that was sent protected with keys from the current key phase.
 /// The keys a server must try on the 1-RTT packet `pn`: the newest generation; the next, if the client may have begun it with that packet
-/// (`may_update`); and the one before until three PTOs
-/// after the first packet of the newest, received or sent: "no more than" lets it count from its own update.
+/// (`may_update`); and the one before, until a packet under the newest was opened and three PTOs
+/// went by after the first packet of the newest, received or sent: "no more than" lets it count from its own update.
 pub open spec fn tries_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, g: nat, pn: u64) -> bool {
     let n = if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) };
     ||| !(k is OneRtt) || g == n || g == n + 1 && may_update(a, n, pn)
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+    //# An endpoint MUST retain old keys until it has successfully
+    //# unprotected a packet sent using the new keys.
+    ||| g + 1 == n && gen_got(a) < n
     ||| g + 1 == n && forall|i: int| 0 <= i < a.len() && has_gen(#[trigger] a[i], n) ==> time_of(h, a) < time_of(h, a.take(i + 1))
         + three_ptos(h, cfg, l, a.take(i + 1))
 }
