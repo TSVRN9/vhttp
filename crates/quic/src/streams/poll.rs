@@ -1157,9 +1157,17 @@ pub(super) open spec fn ctl_owed(e: Entry, kind: int) -> bool {
     }
 }
 
-/// A sending part the STREAM poll serves surely: owed data, or new bytes with `FLOOR` bytes of connection credit.
+/// A sending part the STREAM poll serves surely: owed data, or new bytes the connection's credit lets go (`SendStream::dat_goes`).
 pub(super) open spec fn part_due(p: SendStream, cs: SendCredit) -> bool {
-    p.data_owed_spec() || (p.dat_due_spec() && cs.available_spec() >= crate::ranges::FLOOR)
+    p.data_owed_spec() || p.dat_goes(cs.available_spec())
+}
+
+/// Whichever stream with new bytes is first in a pass is served: the connection's credit has a full piece, or some of it is left
+/// and each of them has a place for a short one. (Below `FLOOR`, a stream without one that comes first ends the pass.)
+pub(super) open spec fn new_goes(s: Streams) -> bool {
+    let av = s.conn_send.available_spec();
+    av >= crate::ranges::FLOOR || av > 0 && forall|i: int| 0 <= i < s.entries@.len() && ent_dat(#[trigger] s.entries@[i])
+        ==> s.entries@[i].send->0.slot_free()
 }
 
 /// A pass round robin from `c`, at (`wr`, `cur`), has passed stream id `id`: from `c` up to `cur`, or, once wrapped,
@@ -1278,7 +1286,7 @@ pub(super) proof fn lemma_clear_of(s: Streams)
         s.conn_recv.pending_spec() is None,
         forall|bidi: bool| #[trigger] s.ids.pending_max_streams_spec(bidi) is None,
         forall|i: int| 0 <= i < s.entries@.len() ==> !ent_ctl(#[trigger] s.entries@[i]) && !ent_own(s.entries@[i]) && (ent_dat(s.entries@[i])
-            ==> s.conn_send.available_spec() < crate::ranges::FLOOR),
+            ==> !new_goes(s)),
 {
     assert forall|bidi: bool| #[trigger] s.ids.pending_max_streams_spec(bidi) is None by {
         assert(bidi == true || bidi == false);
@@ -1302,14 +1310,14 @@ pub(super) proof fn lemma_clear_empty(s: Streams)
 impl Streams {
     /// ruling POLLC-R1: a frame `poll_frames` owes now: MAX_DATA, a MAX_STREAMS, an entry's RESET_STREAM,
     /// STOP_SENDING or MAX_STREAM_DATA (RFC 9000 §3.1, §3.5, §4.1, §4.6), owed STREAM data (a lost range or a lone FIN,
-    /// §13.3), or new STREAM bytes within the stream's credit while the connection's is at least `FLOOR` (§4.1).
+    /// §13.3), or new STREAM bytes within the stream's credit and the connection's (`new_goes`, §4.1).
     pub closed spec fn tx_due(&self) -> bool {
         ||| self.conn_recv.pending_spec() is Some
         ||| self.ids.pending_max_streams_spec(true) is Some
         ||| self.ids.pending_max_streams_spec(false) is Some
         ||| exists|i: int|
             0 <= i < self.entries@.len() && (ent_ctl(#[trigger] self.entries@[i]) || ent_own(self.entries@[i]) || (
-            ent_dat(self.entries@[i]) && self.conn_send.available_spec() >= crate::ranges::FLOOR))
+            ent_dat(self.entries@[i]) && new_goes(*self)))
     }
 
     /// ruling POLLC-R1: nothing owed (`tx_due`); in particular no RESET_STREAM and no STOP_SENDING pending on any
@@ -1593,7 +1601,7 @@ fn poll_chunk_b(
         // ruling POLLC-R1: owed data, or new bytes with `FLOOR` of connection credit, goes out given a record slot
         // and room for `2 · FLOOR` bytes or all it wants.
         old(out)@.len() < crate::sent::MAX_REC_FRAMES && (best >= 2 * crate::ranges::FLOOR || best >= old(p).want_spec()) && (
-        old(p).data_owed_spec() || (old(p).dat_due_spec() && old(cs).available_spec() >= crate::ranges::FLOOR)) ==> sent,
+        old(p).data_owed_spec() || old(p).dat_goes(old(cs).available_spec())) ==> sent,
         sent ==> *final(room) < *old(room) && final(out)@.len() == old(out)@.len() + 1 && final(out)@.drop_last()
             == old(out)@ && (final(out)@.last()@ matches SpecFrame::Stream { stream_id, offset, data, .. }
             && stream_id == id && offset + data.len() <= final(p).sent_end_spec() && (final(p).sent_end_spec()
@@ -1768,7 +1776,7 @@ impl Streams {
                     lemma_set_empty(s0, 0);
                     lemma_set_empty(s0, 1);
                     assert(sa.entries@ == s0.entries@ && sa.conn_send == s0.conn_send);
-                    if s0.conn_send.available_spec() >= crate::ranges::FLOOR {
+                    if new_goes(s0) {
                         lemma_set_empty(sa, 2);
                     }
                     assert(self.entries@ == s0.entries@ && self.conn_send == s0.conn_send && self.ids == s0.ids
@@ -2015,7 +2023,7 @@ impl Streams {
             final(out)@.len() == old(out)@.len() ==> final(self).entries@ == old(self).entries@ && final(self).conn_send
                 == old(self).conn_send && *final(room) == *old(room),
             final(out)@.len() == old(out)@.len() && old(out)@.len() < crate::sent::MAX_REC_FRAMES && *old(room) >= POLL_MIN
-                && !a.0 && (kind == 1 || old(self).conn_send.available_spec() >= crate::ranges::FLOOR) ==> forall|x: u64|
+                && !a.0 && (kind == 1 || new_goes(*old(self))) ==> forall|x: u64|
                 !(#[trigger] avl::has_key(old(self).entries.ix_set_of(kind as int), x)),
             sized() ==> final(bud).asked() <= old(bud).asked() + 192 + 624 * (final(out)@.len() - old(out)@.len()) + (*old(room) - *final(room)),
     {
@@ -2087,7 +2095,7 @@ impl Streams {
                 any == (out@.len() > o0.len()),
                 out@.len() == o0.len() ==> self.entries@ == sa.entries@ && self.conn_send == sa.conn_send && *room == r0,
                 out@.len() == o0.len() && o0.len() < crate::sent::MAX_REC_FRAMES && r0 >= POLL_MIN && !a.0 && (kind == 1
-                    || sa.conn_send.available_spec() >= crate::ranges::FLOOR) ==> forall|x: u64|
+                    || new_goes(sa)) ==> forall|x: u64|
                     !(#[trigger] avl::has_key(sa.entries.ix_set_of(kind as int), x)),
             decreases crate::sent::MAX_REC_FRAMES - out@.len(),
         {

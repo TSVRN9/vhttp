@@ -1273,6 +1273,16 @@ impl SendStream {
         &&& self.dat_piece_spec()
     }
 
+    /// A place is free for a piece shorter than `FLOOR`.
+    pub closed spec fn slot_free(&self) -> bool {
+        self.nslots < MAX_FLUSH
+    }
+
+    /// New bytes `poll_data` sends given room and `av` bytes of connection credit: `FLOOR` of them, or a piece as short as they are.
+    pub open spec fn dat_goes(&self, av: u64) -> bool {
+        self.dat_due_spec() && (av >= FLOOR || av > 0 && self.slot_free())
+    }
+
     /// ruling POLLC-R1: a part owing data, or with new bytes due, has an offset to send from and is not done.
     pub proof fn lemma_due_next(&self)
         requires
@@ -1334,6 +1344,60 @@ impl SendStream {
                 assert(ab < sp[0].1 && sp[0].1 <= se);
             }
             self.credit.lemma_wf();
+        }
+    }
+
+    /// Bytes never sent, with credit for some and nothing in flight, are ready to go.
+    pub proof fn lemma_idle_new(&self)
+        requires
+            self.wf(),
+            self.flushed(),
+            self.reset_spec() is None,
+            forall|p: (u64, u64)| #[trigger] self.flight_spec().contains(p) ==> p.0 >= p.1,
+            self.sent_end_spec() < self.all_written().len(),
+            self.sent_end_spec() < self.max_spec(),
+        ensures
+            self.data_owed_spec() || self.dat_due_spec() && self.slot_free(),
+    {
+        self.lemma_idle_parts();
+        self.credit.lemma_wf();
+    }
+
+    /// All that was sent is acknowledged, and no piece takes a place.
+    pub closed spec fn idle(&self) -> bool {
+        self.slot_free() && self.acked@.len() == 0 && self.acked_base == self.sent_end
+    }
+
+    /// With nothing in flight and nothing lost, all that was sent is acknowledged and no place is taken.
+    pub proof fn lemma_idle_parts(&self)
+        requires
+            self.wf(),
+            self.reset_spec() is None,
+            forall|p: (u64, u64)| #[trigger] self.flight_spec().contains(p) ==> p.0 >= p.1,
+        ensures
+            self.data_owed_spec() || self.idle(),
+    {
+        let (a, l, f, sp) = (self.acked@, self.lost@, self.flight@, self.open_slots());
+        let (ab, se) = (self.acked_base, self.sent_end);
+        reveal(parts);
+        if f.len() > 0 {
+            f.to_set_ensures();
+            assert(self.flight_spec().contains(f[0]));
+            assert(f[0].0 < f[0].1);
+        }
+        if l.len() == 0 {
+            if ab < se {
+                assert(covers(a, ab as nat) || covers(l, ab as nat) || covers(f, ab as nat));
+                assert(!covers(l, ab as nat) && !covers(f, ab as nat));
+                let i = choose|i: int| 0 <= i < a.len() && #[trigger] inr(a[i], ab as nat);
+                assert(a[i].0 > ab);
+            }
+            if a.len() > 0 {
+                assert(ab <= a[0].0 && a[0].0 < a[0].1 && a[0].1 <= se);
+            }
+            if sp.len() > 0 {
+                assert(ab < sp[0].1 && sp[0].1 <= se);
+            }
         }
     }
 
@@ -2370,7 +2434,7 @@ impl SendStream {
             r.0 > 0 ==> new_ok,
             r.0 > 0 ==> r.0 >= FLOOR || (r.1 && self.nslots < MAX_FLUSH),
             r.1 ==> r.0 > 0,
-            new_ok && conn_avail >= FLOOR && (max_len >= FLOOR || max_len >= self.written - self.sent_end)
+            new_ok && (conn_avail >= FLOOR || conn_avail > 0 && self.slot_free()) && (max_len >= FLOOR || max_len >= self.written - self.sent_end)
                 && self.dat_piece_spec() ==> r.0 > 0,
     {
         proof {
@@ -3667,7 +3731,7 @@ impl SendStream {
             // ruling POLLC-R1: an owed range or FIN, or new bytes with `FLOOR` bytes of connection credit, goes out
             // given room for it.
             (max_len >= 2 * FLOOR || max_len >= old(self).want_spec()) && (old(self).data_owed_spec() || (
-            old(self).dat_due_spec() && conn_avail >= FLOOR)) ==> r is Some,
+            old(self).dat_goes(conn_avail))) ==> r is Some,
             no_data(old(self).state()) ==> r is None,
             r is None ==> *final(self) == *old(self),
             r matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, conn_avail),
@@ -3710,7 +3774,7 @@ impl SendStream {
             // ruling POLLC-R1: an owed range or FIN, or new bytes with `FLOOR` bytes of connection credit, goes out
             // given room for it.
             (max_len >= 2 * FLOOR || max_len >= old(self).want_spec()) && (old(self).data_owed_spec() || (
-            old(self).dat_due_spec() && conn_avail >= FLOOR)) ==> r is Some,
+            old(self).dat_goes(conn_avail))) ==> r is Some,
             no_data(old(self).state()) ==> r is None,
             r is None ==> *final(self) == *old(self),
             r matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, conn_avail),
@@ -3911,7 +3975,7 @@ impl SendStream {
             final(self).reset_spec() == old(self).reset_spec(),
             final(self).pending_reset_spec() == old(self).pending_reset_spec(),
             old(self).fin_owed() && old(self).sent_end == old(self).written ==> r is Some,
-            new_ok == old(self).new_ok_spec() && old(self).dat_due_spec() && conn_avail >= FLOOR && (max_len >= FLOOR
+            new_ok == old(self).new_ok_spec() && old(self).dat_goes(conn_avail) && (max_len >= FLOOR
                 || max_len >= old(self).written - old(self).sent_end) ==> r is Some,
             r is None ==> *final(self) == *old(self),
             r matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, conn_avail),
