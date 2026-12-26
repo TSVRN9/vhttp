@@ -510,11 +510,16 @@ pub open spec fn qsg_conn_ok(v: SpecQuicServer) -> bool {
     &&& ended_ok(v)
 }
 
-/// The glue's invariant over its view.
-pub open spec fn qsg_inv(v: SpecQuicServer) -> bool {
+/// The glue's invariant but for `h3_on`, which does not hold in the middle of a datagram: its events wait for HTTP/3 there.
+pub open spec fn qsg_held(v: SpecQuicServer) -> bool {
     &&& qsg_conn_ok(v)
     &&& qsg_keys_ok(v)
     &&& crate::api_spec::qs_kp::qs_kp_inv(v)
+}
+
+/// The glue's invariant over its view.
+pub open spec fn qsg_inv(v: SpecQuicServer) -> bool {
+    &&& qsg_held(v)
     &&& h3_on(v)
 }
 

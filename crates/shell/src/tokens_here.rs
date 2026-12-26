@@ -201,7 +201,7 @@ pub proof fn lemma_blind_given(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at
 {
     let n = lemma_blind_had(l, m, at, e);
     if reset_ok(h, l.acts.take(e), at) {
-        crate::blind_first::lemma_reset(h, cfg, l, m, l.acts.take(e), m.acts.take(n), at);
+        crate::blind_early::lemma_reset(h, cfg, l, m, l.acts.take(e), m.acts.take(n), at);
     }
     lemma_folds(h, cfg, l, m, l.acts.take(e), m.acts.take(n));
     reveal(was_over);
