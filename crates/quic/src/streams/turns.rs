@@ -49,9 +49,15 @@ pub open spec fn part_up(a: SpecRecv, b: SpecRecv) -> bool {
     a.delivered <= b.delivered && (terminal(a.state) ==> terminal(b.state))
 }
 
+/// A stream closed and dropped stays so.
+pub open spec fn removed_stay(s0: Streams, s1: Streams) -> bool {
+    forall|x: u64| #[trigger] s0.is_removed(x) ==> s1.is_removed(x)
+}
+
 /// What waited to be handed over is no further from it, if it still waits.
 #[verifier::opaque]
 pub open spec fn turn_by(s0: Streams, s1: Streams) -> bool {
+    &&& removed_stay(s0, s1)
     &&& forall|x: u64| part_up(s0.rx_spec(x), #[trigger] s1.rx_spec(x))
     &&& forall|x: u64, n: nat| #[trigger] turn_one(s0, s1, x, n)
 }
@@ -66,6 +72,7 @@ pub open spec fn turn_down(s0: Streams, s1: Streams, x: u64, n: nat) -> bool {
 /// application has not taken has no turn: it leaves the queue, and joins it again behind all once they are taken.)
 #[verifier::opaque]
 pub open spec fn turn_served(s0: Streams, s1: Streams) -> bool {
+    &&& removed_stay(s0, s1)
     &&& forall|x: u64| part_up(s0.rx_spec(x), #[trigger] s1.rx_spec(x))
     &&& forall|x: u64, n: nat| #[trigger] turn_down(s0, s1, x, n)
 }
@@ -225,6 +232,7 @@ proof fn lemma_wf_line(s: Streams)
 pub(super) proof fn lemma_turn_on(s0: Streams, s1: Streams)
     requires
         s1.wf(),
+        removed_stay(s0, s1),
         line_kept(s0.q@, s1.q@),
         forall|x: u64| part_on(s0.rx_spec(x), #[trigger] s1.rx_spec(x)),
     ensures
@@ -255,6 +263,7 @@ pub(super) proof fn lemma_turn_on(s0: Streams, s1: Streams)
 pub(super) proof fn lemma_turn_same(s0: Streams, s1: Streams)
     requires
         s1.wf(),
+        removed_stay(s0, s1),
         line_kept(s0.q@, s1.q@),
         forall|x: u64| #[trigger] s1.rx_spec(x) == s0.rx_spec(x),
     ensures
@@ -322,6 +331,7 @@ pub(super) proof fn lemma_turn_head(s0: Streams, s1: Streams, x: u64, max: nat)
     requires
         s0.wf(),
         s1.wf(),
+        removed_stay(s0, s1),
         max >= B_PUMP,
         s0.q@.len() > 0 && s0.q@[0] == x,
         s1.q@ == s0.q@.drop_first() || s1.q@ == s0.q@.drop_first().push(x),
@@ -520,6 +530,7 @@ pub(super) proof fn lemma_turn_served(s0: Streams, s1: Streams, i: int, budget: 
     requires
         s0.wf(),
         s1.wf(),
+        removed_stay(s0, s1),
         budget >= B_PUMP,
         0 <= i < s0.entries@.len(),
         s0.q@.len() > 0 && s0.q@[0] == s0.entries@[i].id,

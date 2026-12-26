@@ -1523,6 +1523,7 @@ pub(super) proof fn lemma_deliver_step(s0: Streams, s2: Streams, s1: Streams, x:
         grants_kept(s0, s2),
         grants_kept(s2, s1),
         forall|j: u64| #[trigger] s1.rx_trace(j) == s2.rx_trace(j),
+        forall|j: u64| #[trigger] s2.is_removed(j) ==> s1.is_removed(j),
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
     ensures
         turn_served(s0, s1),

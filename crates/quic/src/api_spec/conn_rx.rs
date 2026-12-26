@@ -283,11 +283,17 @@ pub open spec fn served_one(o: SpecConn, c: SpecConn, x: u64, n: nat) -> bool {
     to_read(conn_rx(o, x), n) && !was_read(conn_rx(c, x), n) ==> to_read(conn_rx(c, x), n) && conn_turns(c, x, n) < conn_turns(o, x, n)
 }
 
+/// Stream `x` is closed and its state dropped (`Streams::is_removed`).
+pub open spec fn conn_dropped(c: SpecConn, x: u64) -> bool {
+    c.streams.streams matches Some(s) && s.is_removed(x)
+}
+
 /// E6 (docs/master-theorem.md): nothing that waits to be handed over waits longer for the calls from `o` to `c`, if `c` is still open.
 #[verifier::opaque]
 pub open spec fn conn_turned(o: SpecConn, c: SpecConn) -> bool {
     c.v_phase_spec() is Open ==> {
         &&& o.v_phase_spec() is Open
+        &&& forall|x: u64| #[trigger] conn_dropped(o, x) ==> conn_dropped(c, x)
         &&& forall|x: u64| part_up(conn_rx(o, x), #[trigger] conn_rx(c, x))
         &&& forall|x: u64, n: nat| #[trigger] turned_one(o, c, x, n)
     }
@@ -298,6 +304,7 @@ pub open spec fn conn_turned(o: SpecConn, c: SpecConn) -> bool {
 pub open spec fn conn_served(o: SpecConn, c: SpecConn) -> bool {
     c.v_phase_spec() is Open ==> {
         &&& o.v_phase_spec() is Open
+        &&& forall|x: u64| #[trigger] conn_dropped(o, x) ==> conn_dropped(c, x)
         &&& forall|x: u64| part_up(conn_rx(o, x), #[trigger] conn_rx(c, x))
         &&& forall|x: u64, n: nat| #[trigger] served_one(o, c, x, n)
     }
@@ -320,6 +327,9 @@ pub proof fn lemma_turned_trans(a: SpecConn, b: SpecConn, c: SpecConn)
     reveal(conn_turned);
     reveal(conn_served);
     if c.v_phase_spec() is Open && (conn_turned(a, b) || conn_served(a, b)) {
+        assert forall|x: u64| #[trigger] conn_dropped(a, x) implies conn_dropped(c, x) by {
+            assert(conn_dropped(b, x));
+        }
         assert forall|x: u64| part_up(conn_rx(a, x), #[trigger] conn_rx(c, x)) by {
             assert(part_up(conn_rx(a, x), conn_rx(b, x)));
         }
