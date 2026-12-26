@@ -1136,7 +1136,7 @@ impl Connection {
 
     /// `trs_lawful` of the view.
     #[verifier::spinoff_prover]
-    proof fn lemma_trs_lawful(&self)
+    pub(super) proof fn lemma_trs_lawful(&self)
         requires
             self.wf(),
         ensures

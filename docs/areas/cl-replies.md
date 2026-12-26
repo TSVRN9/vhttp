@@ -37,3 +37,7 @@ For the refusals the glue keeps which response was refused (`refused`, ghost) an
 - `lives_asleep` (rows `owes-lift`, `moves-lift`), the last premise of `theorem_moves` about the lives.
 - `master::clogged` still excuses a response while a GOAWAY waits (`goaway_held`). The server does not need that any more; row `refusals-pending`.
 - `stop_why`, the reasons for a STOP_SENDING of ours, says less than `reset_why`; row `refusals-why`.
+
+## In the assembly
+
+`assembly::unproved` has no `replies_due` any more: `lemma_accounts` calls `theorem_moves` without it, so the master theorem of `turn`, `part`, `stop` and `run` stands on six premises (docs/master-theorem.md, "What is left").

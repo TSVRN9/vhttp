@@ -51,6 +51,8 @@ A new conjunct of `accounts_proved` also goes into `critic::get::whole::life_pro
 Until someone tries the proof nothing shows that our own server breaks a clause. For each duty ask what a lawful server does with:
 - **a packet late or twice there**: its ID is retired, its keys are gone, its connection too; or it is a copy of a client's first.
 - **a packet for another**: a second connection ID in one datagram, a reset token beside a packet that opened.
+- **what no lawful peer sends yet**: a second key update before the first was acknowledged. Look in the RFC for the rule on the sender (a MUST NOT for the client) and make it the duty's premise, in the terms the acts have
+  (`may_update`: a packet with a lower number was opened under the keys before); docs/rca/2026-12-25-update-owed-too-early.md.
 - **nothing it can do**: the amplification limit, no ID to send with, the client's credit. Use the same excuse in every duty (`may_answer`).
 Never ask for what holds but by chance (HMAC without collisions, random IDs that differ across turns): it cannot be proved.
 
@@ -107,18 +109,6 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **A proved clause is implied by `act_ok`, and named.** Where `act_ok` is too strict, prove the weaker clause that lawful servers keep, show in the critic that `act_ok` implies it and that a bad history is refused, and open a row for
   the difference (`grows_met`; the clause was then put right, MM-140).
 - **State facts on the history's own state (`ld.now_state().v`) for users outside quic**, not on the connection's field that equals it.
-
-## From cl-r9
-- **Look for a predicate that already travels the whole call chain** (`cids_kept`, `taken_same`, `unbroken`) and that takes the arguments you need: put the conjunct there. `refused_said` in quictls' `taken_same` cost a
-  handful of `conn_close_kept` premises; a relation of its own would have gone through every op. Before you add an invariant, grep for it in the ones there (`told_upto`).
-- **A fact that a call's steps imply needs no new ensures**: prove it after the fact from the composed step relation (quictls `resets.rs`, `worn_out.rs`).
-- **A second opaque predicate beside a per-frame one, not a conjunct in it.** A conjunct in `reasons::known_so` sent two lemmas over the cap; `first_so` with lemmas of its own cost nothing. A clause that a critic shows not to
-  follow from `life_ok` goes beside `life_ok`, too.
-- **A refusal's reason across composed steps** is said of the first state or of the datagram, never of a state between.
-- **"Nothing new came" is `<=` of the ends, not `==`.**
-- **A code that a statement asks for "after a violation" counts only what was processed.** A packet is one act, and the server stops at the frame it closes for (`frame_closed`): a clause that reads the whole packet refuses a lawful close.
-- **A clause that a proof carries exactly may be dropped by the statement only**: before a row is called hard, read what the last lemma has in hand.
-- A run induction can carry two per-datagram facts for the price of one: bundle them (`early_told`, `worn_told`).
 
 ## From cl-r8
 - **From a view of the run to `until_tick(l, at)`.** `life_ok` judges a wait by the acts before its `Tick`. State the fact at view `k` of the life led there, of the history and acts alone where it can be (`used::all_taken`: then it holds of
@@ -177,6 +167,17 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 
 **`asleep_ok` at a real sleep is not enough for a bound under load.** A loaded server never sleeps. State it at every clock read, with what the queue and a due timer have in hand left out by kind (`moves::lives_asleep`, `keeps`).
 
+## From cl-received
+- **An excuse "the connection was over" is true of any life at the end of the history.** It has to say why it ended (`was_over` with `end_known`), or a server that goes deaf passes.
+- **A "MAY" in the RFC is no duty**: before a clause owes something, find the MUST. The stash of early 1-RTT packets (RFC 9001 §5.7) owes nothing; what is taken from it must still be right.
+- **Split a run's lemma in two: what the run says of two views, and a lemma over the views.** A clause on the history alone uses an existential cut ("from some act on") where the run has an index.
+- **A stricter excuse fails for a connection that is closing already**: split by phase, and keep the wide form only where its reason is written beside it (`failed_shut`).
+- **"A packet with X opened" is not "X was processed".** The server stops at the frame it closes for, and what stands behind it in the packet was never read: ask of each clause over `frames_in` what it does with that packet (`after_theirs`,
+  docs/rca/2026-12-26-close-behind-an-error.md).
+- **A reason named by its kind also needs its place.** "A close again only for an error" let an error count that came after the client's close. When you loosen a clause for "X, then Y, in one packet", write "Y, then X" as
+  the first critic (docs/rca/2026-12-26-reason-after-the-close.md); the fact below (`lawful_at`) often has the place already, and the lift drops it.
+- A count per address: "what is owed on each path is at most the statement's own count", and "0 is at most the count of every address that no path has".
+
 ## From cl-soon
 - **"It is used soon" needs a number that no call raises and each serving call lowers** (`streams::turns_left`, `h3s_ahead`). State it as a clause of the step relation (`turn_by`), carry it over the run, and the count of calls is that number at the start.
   Name what the number is of (this byte, this request): a sum over all streams goes up with whatever else comes in.
@@ -190,3 +191,17 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **From a state to the acts: one lemma of one connection and its life (`owed::known`), with a disjunction of the master's own words as its conclusion** (`not_cut::excused`), then a second lemma for the final life. The arm that depends on the history (a GOAWAY after the stop)
   stays in the words of the state until the second lemma.
 - **A clause that `known` gives at a view, carried to the final life:** grow the life (`named::lemma_later`), not the run: a fact about `l.out` needs `life_grows` and one invariant of the final life (`parted`), no induction of its own (`away::lemma_away_stays`).
+
+## From cl-recvfix
+- **A verdict on what came "after" needs both sides' first moment.** "A close is allowed once the client closed" let the server close twice with a code whose ground came after the client's close. Ask where in the acts the ground first holds
+  (`master::ours_first`), not whether it holds at the end.
+- **The converse of a clause over a log is an invariant of its own.** "Every ID marked as used was sent to" (`used_sent`) was carried; "every ID sent to is marked" (`cid_went::log_marked`) was not, and only that one says that a reset is not
+  passed over. In quic it went into `q_tied`: every op already hands that on, so three frames gained a clause each and no exec fn changed. Check the `sat` witness of the send at once: it had to say under which ID its PING goes.
+
+## From cl-final
+- **An open premise is an implication in `ensures`, in one named predicate** (`assembly::unproved ==> master`), never a `requires`: unverified code calls the entry points. Show that the predicate can be met (`lemma_unproved_boot`), and
+  say in docs/master-theorem.md of which lawful runs it is false: there the implication says nothing.
+- **Derive before you assume.** `asleep_ok` at every wait looked like a premise beside `lives_asleep`; it follows from it, with what the run says of the clock's unit (`assembly::lemma_slept`).
+- **A theorem that joins large specs: one opaque name for each conjunct, one lemma that proves it, one that unfolds.** `lemma_accounts`, `lemma_life` and `lemma_received` ran out (150%) with five to eight `hide`s in one body; cut so, all but one
+  are under 7% (dev, seed 0).
+- **Do not start a carryover id with a word that a document's name starts with** (`master-`): carryovers.sh then reads every `docs/master-theorem.md` in a comment as an id.

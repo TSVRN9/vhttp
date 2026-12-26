@@ -9,7 +9,7 @@ use vstd::prelude::*;
 use crate::blind::lemma_until_value;
 use crate::blind_rest::lemma_strip_reads;
 use crate::compose::{is_work, served_at, stretch, works_as};
-use crate::dropped::{slot_sound, slots_sound};
+use crate::dropped::{slot_ran, slot_sound, slots_sound};
 use crate::exact::*;
 use crate::fair::*;
 use crate::h3_run::*;
@@ -152,7 +152,7 @@ proof fn lemma_fell_turned(a: SpecQuicServer, b: SpecQuicServer)
 proof fn lemma_fell_pump(a: SpecQuicServer, now: u64, r: SpecRand, b: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
     requires
         pump_step(a, now, r, b, ev, prog),
-        slot_sound(a) && slot_sound(b),
+        slot_sound(a) && slot_ran(b),
         pumped(a.h3s),
         log_ext(a.log, b.log),
     ensures
@@ -163,7 +163,10 @@ proof fn lemma_fell_pump(a: SpecQuicServer, now: u64, r: SpecRand, b: SpecQuicSe
     quictls::told::lemma_told(a, b);
     reveal(fell);
     if c.v_phase_spec() is Open {
-        assert(all_waits(a) && all_waits(b)) by { reveal(slot_sound) }
+        assert(all_waits(a) && all_waits(b)) by {
+            reveal(slot_sound);
+            reveal(slot_ran);
+        }
         assert forall|l: Level, n: nat| #[trigger] given_one(a, b, l, n, 1) by {
             if got_to(a.log, l, n) && read_of(b.log, l).len() <= n {
                 lemma_given_pump(a, now, r, b, ev, prog, l, n);
@@ -736,7 +739,7 @@ pub proof fn lemma_view_known(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
 
 /// The clock's unit at the head of a step that read it.
 #[verifier::spinoff_prover]
-proof fn lemma_clock_unit(t: Told, h: Seq<Ev>, cfg: SpecConfig, k: int)
+pub proof fn lemma_clock_unit(t: Told, h: Seq<Ev>, cfg: SpecConfig, k: int)
     requires
         server_ok_run(h, cfg, t.run, t.units),
         woven_at_ok(t),
@@ -761,7 +764,7 @@ proof fn lemma_clock_unit(t: Told, h: Seq<Ev>, cfg: SpecConfig, k: int)
 }
 
 /// What the run has recorded stays.
-proof fn lemma_hist_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int)
+pub proof fn lemma_hist_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= a <= b <= units.len(),

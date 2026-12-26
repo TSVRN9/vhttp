@@ -2,7 +2,7 @@
 //! more than `stall_turns` turns a round (`master::moves`), from two things said of each connection by itself.
 //! - `slots_rest`: `asleep_ok`, at every clock read and not only at the end of a wait: what a connection owes there and could do, the
 //!   backlog has it queued for or its timer is due for (`keeps`). Where neither is, it owes nothing: that is `asleep_ok` of its life
-//!   until its own timer (`lemma_rests_asleep`), and so of every wait that ends sooner (`lemma_asleep_sooner`).
+//!   until its own timer (`lives_asleep`), and so of every wait that ends sooner (`assembly::lemma_asleep_sooner`).
 //! - `done_soon`: a connection queued to use what it received has used it after a few pumps (`tries`), so many as `rounds` allows. It is what
 //!   `asleep_ok` cannot say: a connection that is never out of the backlog. `soon::lemma_done_soon` proves it.
 //! The schedule does the rest (`waits`): the backlog's place comes up within 204 turns, a due timer's within 102, and a turn whose draw
@@ -302,7 +302,7 @@ proof fn lemma_find(r: Run, h: Seq<Ev>, k: int, x: int) -> (s: int)
 }
 
 /// Every clock read is a step's.
-proof fn lemma_clock_step(r: Run, h: Seq<Ev>, x: int) -> (s: int)
+pub proof fn lemma_clock_step(r: Run, h: Seq<Ev>, x: int) -> (s: int)
     requires
         over_all(r, h),
         0 <= x < h.len(),
@@ -661,7 +661,7 @@ proof fn lemma_one_round(cfg: SpecConfig, d: Duty)
 
 /// The slot of life `j` at a clock read at which the master finds it there.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_one(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, k: int) -> (c: ConnId)
+pub proof fn lemma_slot_one(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, k: int) -> (c: ConnId)
     requires
         told_ok(t, h, cfg, ls, ms),
         0 <= j < ms.len(),

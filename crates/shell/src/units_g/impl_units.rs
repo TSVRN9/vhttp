@@ -42,7 +42,7 @@ use loader::load::LoadErr;
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
-use crate::dropped::{lemma_pump_less, lemma_tail_left, pump_less, slot_sound, slots_sound, tail_left};
+use crate::dropped::{lemma_pump_less, lemma_tail_left, pump_less, slot_ran, slot_sound, slots_sound, tail_left};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use quictls::api::conn_ended;
 use crate::timers::TimerIndex;
@@ -591,7 +591,7 @@ fn pump_call<'a, S: QsNeeds<'a>>(q: &mut S, now: u64, rnd: &Pool, Tracked(b): Tr
         r.0.wf(),
         r.0.cap() <= qs_ev_cap(),
         pump_step(old(q).view(), now, rand_of(rnd@), final(q).view(), r.0@, r.1@),
-        slot_sound(old(q).view()),
+        quic::rfc_resets::tokens_held(old(q).view().v_conn_spec()) ==> slot_sound(old(q).view()),
         old(b).n() - final(b).n() <= x_q(3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat),
         S::capped() ==> final(b).asked() <= old(b).asked() + m_pump(),
 {
@@ -605,7 +605,7 @@ fn pump_call<'a, S: QsNeeds<'a>>(q: &mut S, now: u64, rnd: &Pool, Tracked(b): Tr
             q.mem_len(),
         );
     }
-    assert(slot_sound(q0)) by {
+    assert(quic::rfc_resets::tokens_held(q0.v_conn_spec()) ==> slot_sound(q0)) by {
         reveal(slot_sound);
     }
     q.pump_backlog(now, &rr, Tracked(b))
@@ -650,7 +650,7 @@ proof fn lemma_pump_end(
         v0.backlog.len() > 0 && v0.backlog[0] == cc,
         v0.slots.contains_key(cc),
         slot_sound(v0.slots[cc].q),
-        slot_sound(s1.slots[cc].q),
+        slot_ran(s1.slots[cc].q),
         s1.slots.dom() == v0.slots.dom().insert(cc),
         pump_step(v0.slots[cc].q, now, rs, s1.slots[cc].q, ev, prog),
         units_frame(v0, s1, Some(cc)),
@@ -704,7 +704,7 @@ proof fn lemma_pump_done(
         rnd.len() == RAND_POOL,
         cids_in(v0.route, z.route, rand_ranges(rand_of(rnd))),
         slot_sound(v0.slots[cc].q),
-        slot_sound(s1.slots[cc].q),
+        slot_ran(s1.slots[cc].q),
         z.slots.contains_key(cc) ==> {
             let q = z.slots[cc].q;
             &&& tail_left(s1.slots[cc].q, q) && slot_sound(q)
@@ -987,6 +987,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& quictls::api::accept_kept(qs[0], qs.last())
         &&& self.route.wf()
         &&& self.route.view() == ts.last()
+        &&& quic::rfc_resets::tokens_held(qs.last().v_conn_spec())
     }
 
     /// `finish`'s end for a slot that stays: its bookkeeping (`settle`), then its return to the table.
@@ -1848,9 +1849,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         let (ev, Ghost(prog)) = pump_call(&mut g.q, now, rnd, Tracked(b));
         let ghost q1 = g.q.view();
-        assert(slot_sound(q1)) by {
+        assert(slot_ran(q1)) by {
             g.q.lemma_wf();
-            reveal(slot_sound);
+            reveal(slot_ran);
         }
         proof {
             lemma_pump_pre::<S>(v0, cc, q1, g.q.mem_len(), now, rnd@, ev@, prog);

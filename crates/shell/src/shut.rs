@@ -252,7 +252,7 @@ pub open spec fn lives_shut(s: SpecServer, w: World) -> bool {
 }
 
 /// Every connection a unit leaves leads the life it led, or a new one.
-proof fn lemma_who(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_who(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
     requires
         world_ok(old, w),
         acts_next(old, u, new, w).who.contains_key(c),
@@ -350,7 +350,7 @@ proof fn lemma_sent_shut(old: SpecServer, u: Unit, new: SpecServer, w: World)
     }
 }
 
-proof fn lemma_run_closes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_run_closes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
