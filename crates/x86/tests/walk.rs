@@ -554,6 +554,7 @@ fn all_functions() {
                 }).map(|p| whole(&dis(&bytes(&img, s.at, s.size), s.at), p)).filter(|p| own(p) && !stops.contains(p)).collect::<Vec<u64>>();
                 if std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d)) { for w in &lg.why { eprintln!("  WHY {:x} {} {} {}", w.pc, w.inst, w.bb, sort(w.sort)); } }
                 if std::env::var("SHOW").is_ok() { eprintln!("  LAST {:x} {:?} left {} of {} took {:?} {}", l.pc, matches!(l.sort, Sort::Fuel), lg.left, nodes[f], took, s.name); }
+                if let (true, Some((a, fs, st, m1))) = (std::env::var("ATLAST").is_ok(), lg.at.as_ref()) { node(a, fs, st, m1); }
                 let bare = |f: usize| loops(&dis(&bytes(&img, s.at, s.size), s.at)).iter().all(|p| stops.contains(p)) && f < nodes.len();
                 // every loop has its cut, and one lap is longer than that
                 if lg.left == 0 && bare(f) && nodes[f] < MOST && took.as_millis() < if loops(&dis(&bytes(&img, s.at, s.size), s.at)).is_empty() { 8000 } else { 1000 } { nodes[f] *= 2; again.push(i); continue; }
@@ -564,6 +565,8 @@ fn all_functions() {
                     Sort::Block if lg.at.as_ref().is_some_and(|x| !x.3.log.is_empty()) => here(),
                     _ => vec![],
                 };
+                // whatever the last refusal is, a loop that has no cut yet may be the reason: where the walk goes round, the last of many ways is that of a later lap
+                let ps = if ps.is_empty() { loops(&dis(&bytes(&img, s.at, s.size), s.at)).into_iter().filter(|p| !stops.contains(p)).collect() } else { ps };
                 if !ps.is_empty() { again.push(i); stop.extend(ps.into_iter().map(|p| (f, p))); continue; }
             }
             if early[f] == Early::Open {

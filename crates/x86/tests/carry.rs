@@ -108,3 +108,34 @@ fn an_older_fact_that_a_new_one_denies() {
     x86::tv_case::retold(&mut a, &mut f, b0, 0);
     assert!(x86::ef_same::clash(&a, &f));
 }
+
+/// The machine leaves the loop where `b + i` is `e - 1`; MIR would go on where `i + 1 < e - b`.
+#[test]
+fn an_order_that_an_equation_denies() {
+    let mut a = Arena { ns: vec![Node::Var(5), Node::Var(6), Node::Var(29)] };
+    let one = konst(&mut a, 1);
+    let last = bin(&mut a, Op::Sub, 0, one, 8);
+    let at = bin(&mut a, Op::Add, 1, 2, 8);
+    let done = bin(&mut a, Op::Eq, last, at, 8);
+    let (next, len) = (bin(&mut a, Op::Add, 2, one, 8), bin(&mut a, Op::Sub, 0, 1, 8));
+    let on = bin(&mut a, Op::Lt, next, len, 8);
+    assert_eq!(x86::tv_case::decide(&mut a, &vec![Fact { t: done, v: 1 }], on), Some(0));
+}
+
+/// LLVM takes the ring's length off the address of an element, MIR off its index; the base may stand on either side.
+#[test]
+fn an_element_whose_address_was_reduced() {
+    for turned in [false, true] {
+        let mut a = Arena { ns: vec![Node::Var(5), Node::Var(6), Node::Var(29)] };
+        let size = konst(&mut a, 0x38);
+        let (i, l) = (bin(&mut a, Op::Mul, 1, size, 8), bin(&mut a, Op::Mul, 2, size, 8));
+        let e = if turned { bin(&mut a, Op::Add, i, 0, 8) } else { bin(&mut a, Op::Add, 0, i, 8) };
+        let eight = konst(&mut a, 8);
+        let field = bin(&mut a, Op::Add, e, eight, 8);
+        let x = bin(&mut a, Op::Sub, field, l, 8);
+        let k = bin(&mut a, Op::Sub, 1, 2, 8);
+        let k = bin(&mut a, Op::Mul, k, size, 8);
+        let y = bin(&mut a, Op::Add, 0, k, 8);
+        assert_eq!(x, bin(&mut a, Op::Add, y, eight, 8));
+    }
+}

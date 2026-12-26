@@ -223,7 +223,8 @@ or because no value is left between the bounds they give (`tv_few`).
 | a case is none if the new fact, put into an older one until nothing changes, denies it: the machine found a reduced index past the end before MIR told on which side of the length it was | `tv_case::{settle, retold, never}` |
 | the facts are put to each other, each to all the rest, where the walk would be refused, at the end of a run too | `ef_void`, `ef_end` |
 | of `u * c - w * c = k * c`, where `w <= u` and `u * c` does not wrap, `u - w = k`; of `!=` always | `ef_scale` |
-| a register that is a permitted place and a constant, written in another way (`(b + i * 16) - s * 16` for `b + (i - s) * 16`), is stated as that place | `ef_tidy::placed` |
+| `(b + i * k + d) - l * k` is `b + (i - l) * k + d`: LLVM takes the length of a ring off the address of an element, MIR off its index | `tv_rule_lin::r_at` |
+| an equation of the facts makes the two sides of an order one | `tv_ord::le_level` |
 | 128-bit sums, products and shifts are pairs of words | `ef_u128`, `tv_mir_wide` |
 | a slot written in parts and read whole, and the reverse | `tv_slots` |
 
@@ -263,6 +264,8 @@ body comes to such a state. For the depth, `byteq::avl::wf` bounds the height of
   (`tight` keeps every seen object off them). What makes the records a heap there is `rt_call::makes_heap`, the contract of `init`: a hypothesis on MIR, as `ef_tame::main_tame` is. To show besides: while the heap is
   not set up, the regions of `mem.maps` are writable, apart, and off the stack and the records.
 - A wide *load* over permissions of single bytes: a permission to read does not exclude address 0, so two side by side may wrap and are not one. Three functions at least (`expand_16`, `hkdf_expand_label_32_w`; `get_le_b` probably).
+- A load after a store to the area lent for the result, at a place on the heap that MIR reads (`PeerCids::use_next`: LLVM stores the `Vec` that it returns and then frees the one in the queue's slot). The facts tell the area apart from what the
+  function's arguments point at and from its frame, not from places found through memory. MIR has no rule by which they are apart: the caller has to show that nothing it hands over leads to the area.
 - `sends_plain` for the system calls that send, and `twins` at the first relation (all copies of a read-only constant have the same bytes).
 
 ### 2.5 The leaves

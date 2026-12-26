@@ -29,7 +29,7 @@ pub fn le(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8) -> (
     ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
 {
     let mut w = Tried { left: WORK, no: Vec::new() };
-    le_in(a, fs, u, v, k, fuel, &mut w) || le_apart(a, fs, u, v, k)
+    le_in(a, fs, u, v, k, fuel, &mut w) || le_level(a, fs, u, v, k) || le_apart(a, fs, u, v, k)
 }
 
 /// What is left of the search, and the questions `u <= v + k` that it found no answer to, with the depth it had: the ways from one term to another are many, and most meet again.
@@ -560,6 +560,24 @@ fn le_top(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128) -> (r: bool)
         i += 1;
     }
     false
+}
+
+/// `u <= v + k` where an equation of the facts makes `u` and `v` one: of `e - 1 == b + i`, that `e - b` is `i + 1`.
+fn le_level(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128) -> (r: bool)
+    requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@),
+    ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
+{
+    if k < 0 || !matches!(a.ns[u], Node::Bin(Op::Add | Op::Sub, _, _)) || !matches!(a.ns[v], Node::Bin(Op::Add | Op::Sub, _, _)) { return false; }
+    let r = match crate::tv_lin::off(a, fs, u, v) { Some(d) => d == 0, None => false };
+    proof {
+        if r {
+            assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by {
+                assert(val(a.ns@, q, u) == wrap(val(a.ns@, q, v) + 0u64));
+                vstd::arithmetic::div_mod::lemma_small_mod(val(a.ns@, q, v) as nat, 0x1_0000_0000_0000_0000);
+            }
+        }
+    }
+    r
 }
 
 /// `u <= v + k` through a fact `p <= w + j` where the facts say how far `u` is from `p`, and `v` is `w` or goes up from it: MIR's length `k + len` and the machine's `(n + len) - 1`, where

@@ -157,11 +157,11 @@ contract. The list is that of `docs/x86/inventory.md` §6.
 | `_Unwind_*`, `dl_iterate_phdr` | gone with `panic = "abort"` |
 | `dup`, `fcntl`, `lseek64`, `stat64`, `statx`, `readlink`, `realpath`, `getcwd`, `getenv`, `writev`, `__xpg_strerror_r` | gone with std's files, environment and backtraces |
 
-## Where the work stands (2026-12-25)
+## Where the work stands (2026-12-26)
 
-427 of the 877 functions are walked, 338 with all that they call (`ALL=1 SECS=2700` on `tests/walk.rs`; one run, all functions at once, 16 minutes). The count goes both ways between
+456 of the 877 functions are walked, 377 with all that they call (`ALL=1 SECS=2700` on `tests/walk.rs`; one run, all functions at once, 20 minutes). The count goes both ways between
 runs: a function is lost where a cut that one more caller proposed says less than before. Runs that can be compared: 276 and 193, 277 and 190, 326 and 225, 331 and 199, 355 and 256, 377 and 273 (commit 174fce134), 413 and 274 (1a4aa0ce4, a new build of the file),
-427 and 338. The last step is the rebalancing of the AVL trees (`byteq::avl::bal_b`, 15 copies), which every tree operation calls.
+427 and 338, 444 and 367 (890684fe4), 456 and 377 (a8871a23d).
 
 `RawVecInner::finish_grow` of the executable's own crate had `GlobalAlloc::realloc`'s default body inlined, so the machine called alloc, memcpy and dealloc where MIR has one step. `tools/ct-driver` keeps the allocator's
 entry points from being inlined there now (`alias.rs`).

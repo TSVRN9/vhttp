@@ -119,6 +119,75 @@ pub fn r_undo(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     }
 }
 
+/// `x` as `z + d`, `d` a constant.
+fn with_const(a: &Arena, x: usize) -> (r: (usize, u64))
+    requires a.wf(), a.has(x),
+    ensures r.0 <= x, forall|q: Rho| #[trigger] val(a.ns@, q, x) == op_val(Op::Add, val(a.ns@, q, r.0), r.1),
+{
+    if let Node::Bin(Op::Add, z, w) = a.ns[x] {
+        proof { lemma_node_bin(*a, x, Op::Add, z, w); }
+        if let Some(d) = as_const(a, w) { proof { lemma_node_const(*a, w, d); } return (z, d); }
+    }
+    proof { assert forall|q: Rho| #[trigger] val(a.ns@, q, x) == op_val(Op::Add, val(a.ns@, q, x), 0) by { lemma_plus0(val(a.ns@, q, x)); } }
+    (x, 0)
+}
+
+pub proof fn lemma_plus0(x: u64)
+    ensures op_val(Op::Add, x, 0) == x,
+{
+    vstd::arithmetic::div_mod::lemma_small_mod(x as nat, 0x1_0000_0000_0000_0000);
+}
+
+/// `(b + p * k + d) - q * k` is `b + (p - q) * k + d`: the address of an element whose index was reduced, as MIR has it, where LLVM reduces the address.
+pub fn r_at(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Sub) { return None; }
+    let (q0, j) = match a.ns[y] { Node::Bin(Op::Mul, q0, j) => (q0, j), _ => return None };
+    let (x1, d) = with_const(a, x);
+    let (b, w) = match a.ns[x1] { Node::Bin(Op::Add, b, w) => (b, w), _ => return None };
+    proof { lemma_node_bin(*a, y, Op::Mul, q0, j); lemma_node_bin(*a, x1, Op::Add, b, w); }
+    // the two parts of a sum stand in the order in which they came
+    let turned = if let Node::Bin(Op::Mul, _, l) = a.ns[w] { l != j } else { true };
+    let (b, w) = if turned { (w, b) } else { (b, w) };
+    proof { assert forall|q: Rho| #[trigger] val(a.ns@, q, x1) == op_val(Op::Add, val(a.ns@, q, b), val(a.ns@, q, w)) by { lemma_turn(val(a.ns@, q, b), val(a.ns@, q, w)); } }
+    let (p, k) = match a.ns[w] { Node::Bin(Op::Mul, p, k) => (p, k), _ => return None };
+    proof { lemma_node_bin(*a, w, Op::Mul, p, k); }
+    if j != k { return None; }
+    let c = match as_const(a, k) { Some(c) => c, None => return None };
+    proof {
+        lemma_node_const(*a, k, c);
+        assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::At(b, p, q0, c, d)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+            assert(val(a.ns@, q, x) == op_val(Op::Add, val(a.ns@, q, x1), d));
+            lemma_at(val(a.ns@, q, b), val(a.ns@, q, p), val(a.ns@, q, q0), c, d);
+        }
+    }
+    Some(Rw::At(b, p, q0, c, d))
+}
+
+proof fn lemma_turn(x: u64, y: u64)
+    ensures op_val(Op::Add, x, y) == op_val(Op::Add, y, x),
+{
+}
+
+proof fn lemma_at(b: u64, p: u64, w: u64, c: u64, d: u64)
+    ensures op_val(Op::Add, op_val(Op::Add, b, op_val(Op::Mul, op_val(Op::Sub, p, w), c)), d) == op_val(Op::Sub, op_val(Op::Add, op_val(Op::Add, b, op_val(Op::Mul, p, c)), d), op_val(Op::Mul, w, c)),
+{
+    use vstd::arithmetic::div_mod::*;
+    let m = 0x1_0000_0000_0000_0000int;
+    let (pc, wc) = (p * c, w * c);
+    vstd::arithmetic::mul::lemma_mul_is_distributive_sub_other_way(c as int, p as int, w as int);
+    // the left side
+    lemma_mul_mod_noop_left(p - w, c as int, m);
+    lemma_add_mod_noop_right(b as int, pc - wc, m);
+    lemma_add_mod_noop_right(d as int, b + (pc - wc), m);
+    // the right one
+    lemma_add_mod_noop_right(b as int, pc, m);
+    lemma_add_mod_noop_right(d as int, b + pc, m);
+    lemma_sub_mod_noop(b + pc + d, wc, m);
+}
+
 /// `x - (p + c)` is `(x - p) - c`: a constant goes to the outside, as it does from the left.
 pub fn r_less(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     requires opnds_in(*a, x, y),
