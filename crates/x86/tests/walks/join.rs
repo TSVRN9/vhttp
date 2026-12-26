@@ -955,10 +955,46 @@ pub fn missed_enter(us: &[Fun], s: &Site, c: &Stop, h: &x86::ef_walk::Hit) -> St
     if !x86::ef_cans::rds_join(&c.a, &c.cans, &s2, Ghost::assume_new(), &mut a, fs, &h.m.log) { return "what the callee may read".into(); }
     if !x86::ef_logs::logs_same(&mut a, fs, &h.m.log, &h.st.log, x86::ef_arrive::but_x(u)) {
         let l = |a: &Arena, l: &[Wr]| l.iter().map(|w| format!("{}@{} = {}", w.n, show(a, w.at, 5), show(a, w.t, 5))).collect::<Vec<_>>().join(", ");
+        // the places that differ, of all of them
+        let mut odd = vec![];
+        for w in h.m.log.iter().chain(h.st.log.iter()) {
+            let (x, y) = (x86::ef_logs::read(&mut a, fs, &h.m.log, w.at, w.n), x86::ef_logs::read(&mut a, fs, &h.st.log, w.at, w.n));
+            if x.is_some() && x == y { continue; }
+            let one = |a: &Arena, t: Option<usize>| t.map(|t| show(a, t, 5)).unwrap_or("?".into());
+            let t = format!("{}@{} = {} | {}", w.n, show(&a, w.at, 5), one(&a, x), one(&a, y));
+            if !odd.contains(&t) { odd.push(t); }
+        }
+        if h.m.log.len() + h.st.log.len() > 12 {
+            let far = |l: &[Wr]| l.iter().enumerate().filter(|(_, w)| x86::ef_match::past(&h.a, w.at, V_RSP).is_none()).map(|(i, w)| format!("{i}: {}@{} = {}", w.n, show(&h.a, w.at, 6), show(&h.a, w.t, 5))).collect::<Vec<_>>().join(", ");
+            if std::env::var("SHOW").is_ok() { eprintln!("  KNOWN {}", fs.iter().map(|f| format!("{} = {:x}", show(&h.a, f.t, 6), f.v)).collect::<Vec<_>>().join("; ")); }
+            if std::env::var("SHOW").is_ok() { eprintln!("  OFF THE FRAME, machine {}\n  OFF THE FRAME, MIR {}", far(&h.m.log), far(&h.st.log)); } return format!("the writes: {} and {} writes, {} places are not the same: {}", h.m.log.len(), h.st.log.len(), odd.len(), odd.iter().take(12).cloned().collect::<Vec<_>>().join(", ")); }
         return format!("the writes: {} | MIR {}", l(&a, &h.m.log), l(&a, &h.st.log));
     }
     let ar = match &e.ar { x86::ef_call::Place::Frame(o) => format!("frame {o:x}"), x86::ef_call::Place::Lent(o) => format!("lent {o:x}") };
-    format!("sizes, places or what is kept: at {:x}, stk {:x}, pc {:x}, area {:x?} at {ar}, own {:x?} sees {}, slots {:x?}, kept {:x?}, still {} {}, vars {} {}, {} {}, holes {:x?}", e.d, u.g.stk, s.m.pc, u2.area, u.area, u.sees, s.m.stk.iter().map(|k| (k.off, k.n)).collect::<Vec<_>>(), s.kept.iter().map(|k| (k.off, k.n)).collect::<Vec<_>>(), u.still, u2.still, e.ids.len(), s.nv, e.ids2.len(), c.nv, u.hs.iter().map(|h| (h.off, h.n)).collect::<Vec<_>>())
+    let mut s1 = bs.clone();
+    s1.extend(e.ids.iter());
+    let lent = u2.area.is_some();
+    if std::env::var("SHOW").is_ok() {
+        for f in &h.st.frs { for (k, l) in f.locs.iter().enumerate() { if let LK::Pub(t, z, live) = l { eprintln!("  SEEN {}:{k} {z} at {}{}", f.inst, show(&h.a, *t, 6), if *live { ", alive" } else { "" }); } } }
+    }
+    let part = {
+        use x86::ef_enter::*;
+        if !lends_x(&h.a, fs, u, u2, &e, &h.st) { "a local that others may see is not known to be beside the area lent" }
+        else if !x86::ef_bared::bares_off_x(s, u, &h.a, fs, &h.st) { "a local that others may see is not known to be beside a bare place" }
+        else if !places_x(&h.a, &bs, &h.m, e.d, &e.ar, lent) { "the place of the frame or of the area" }
+        else if !mir_sizes_x(u, u2, s, c, &e, &h.st) { "the sizes of MIR's state" }
+        else if !site_slots_x(u, s, &e) { "a slot" }
+        else if !x86::ef_bared::bare_sizes_x(u, u2, s, &e) { "a bare place" }
+        else if !args_sent_x(u2, s, &e, &h.m) { "the arguments on the stack" }
+        else if !clear_x(u, u2, c, &e) { "the area lent may be in a hole, and the entry says that something is alive" }
+        else if u2.area.is_some_and(|k| !area_in_x(u, e.d, &e.ar, k)) { "where the area lent is" }
+        else if let (Some(k), x86::ef_call::Place::Frame(o)) = (u2.area, &e.ar) { if !area_clear_x(s, *o, k) { "a slot in the area lent" } else { "the rest" } }
+        else if !mach_sizes_x(u, u2, s, c, &e, &h.m) { "the sizes of the machine's state" }
+        else if !kepts_x(s, &s1, &bs, Ghost::assume_new(), &mut a, fs, &h.m) { "what is kept of the area" }
+        else if !x86::ef_bared::bares_x(s, &s1, bs[V_RSP], Ghost::assume_new(), &mut a, fs, &h.m) { "what is in the bare places" }
+        else { "the rest" }
+    };
+    format!("{part} (sizes): at {:x}, stk {:x}, pc {:x}, area {:x?} at {ar}, own {:x?} sees {}, slots {:x?}, kept {:x?}, still {} {}, vars {} {}, {} {}, holes {:x?}", e.d, u.g.stk, s.m.pc, u2.area, u.area, u.sees, s.m.stk.iter().map(|k| (k.off, k.n)).collect::<Vec<_>>(), s.kept.iter().map(|k| (k.off, k.n)).collect::<Vec<_>>(), u.still, u2.still, e.ids.len(), s.nv, e.ids2.len(), c.nv, u.hs.iter().map(|h| (h.off, h.n)).collect::<Vec<_>>())
 }
 
 fn wrote(a: &Arena, log: &Vec<x86::tv_sym::Wr>) -> String { log.iter().map(|w| format!("{}@{} = {}", w.n, crate::term(a, w.at), crate::term(a, w.t))).collect::<Vec<_>>().join(", ") }

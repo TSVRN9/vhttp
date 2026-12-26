@@ -65,7 +65,7 @@ proof fn lemma_with(t: Tab, f: nat, a: Arena, a1: Arena, f0: Seq<Fact>, r: Seq<F
 }
 
 /// Fact `x`: the `n` bytes at `p` are alive.
-fn alive_at(a: &Arena, x: &Fact) -> (r: Option<(usize, u64)>)
+pub fn alive_at(a: &Arena, x: &Fact) -> (r: Option<(usize, u64)>)
     requires a.wf(), a.has(x.t),
     ensures r matches Some((p, n)) ==> a.has(p) && n > 0 && forall|q: Rho| #[trigger] val(a.ns@, q, x.t) == x.v ==> lv_at(q.lv, val(a.ns@, q, p), n),
 {
@@ -115,7 +115,7 @@ fn wrote_at(a: &Arena, log: &Vec<Wr>, d: usize) -> (r: bool)
 }
 
 /// The facts `g` begin with those of `r`: what is new in them goes to `r`.
-fn told(Ghost(ns): Ghost<Seq<Node>>, r: Vec<Fact>, g: Vec<Fact>) -> (o: Vec<Fact>)
+pub fn told(Ghost(ns): Ghost<Seq<Node>>, r: Vec<Fact>, g: Vec<Fact>) -> (o: Vec<Fact>)
     requires facts_in(ns, r@), facts_in(ns, g@),
     ensures
         facts_in(ns, o@), o@.len() >= r@.len(), forall|k: int| 0 <= k < r@.len() ==> #[trigger] o@[k] == r@[k],

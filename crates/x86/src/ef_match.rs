@@ -283,6 +283,37 @@ fn mach(cs: &Arena, c: &MS, a: &mut Arena, m: &MS, all: bool, t: &mut Mt)
     }
 }
 
+/// The slots `ks`, which the machine has in its log: `down` below what variable `v` is, or up from it. Beside each is the last write of its bytes.
+fn logged(cs: &Arena, ks: &Vec<Slot>, v: usize, down: bool, a: &mut Arena, m: &MS, t: &mut Mt)
+    requires old(a).wf(), mt_ok(old(a).ns@, *old(t)),
+    ensures went_on(*old(a), *final(a), *final(t)),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(*a); }
+    let mut i: usize = 0;
+    while i < ks.len()
+        invariant went_on(a0, *a, *t),
+        decreases ks.len() - i,
+    {
+        let o = if down { 0u64.wrapping_sub(ks[i].off) } else { ks[i].off };
+        let mut j: usize = m.log.len();
+        while j > 0
+            invariant went_on(a0, *a, *t), i < ks@.len(), j <= m.log@.len(),
+            decreases j,
+        {
+            j -= 1;
+            let w = &m.log[j];
+            if w.n == ks[i].n && w.t < a.ns.len() && past(a, w.at, v) == Some(o) {
+                let ghost a1 = *a;
+                term(cs, ks[i].t, a, w.t, t, 16);
+                proof { lemma_ext_trans(a0, a1, *a); }
+                j = 0;
+            }
+        }
+        i += 1;
+    }
+}
+
 /// Every variable that the cut's term `i` is made of is found, and as well as `by` says (`Mt::got`).
 fn found(cs: &Arena, i: usize, t: &Mt, by: u8, fuel: u8) -> (r: bool)
     requires t.got@.len() == t.ids@.len(),
@@ -501,7 +532,12 @@ pub fn at_call(s: &Site, k: usize, c: &Stop, d: u64, lent: bool, n2: usize, a: &
     acts(&s.a, &s.st.frs, a, &st.frs, 0, &mut t);
     let ghost a2 = *a;
     mach(&s.a, &s.m, a, m, false, &mut t);
+    let ghost b3 = *a;
+    logged(&s.a, &s.bare, V_RSP, true, a, m, &mut t);
+    let ghost c3 = *a;
+    logged(&s.a, &s.kept, V_GPR + 7, false, a, m, &mut t);
     let ghost a3 = *a;
+    proof { lemma_ext_trans(a2, b3, c3); lemma_ext_trans(a2, c3, a3); }
     if lent && m.g[7] < a.ns.len() { term(&s.a, s.area, a, m.g[7], &mut t, 16); } else { proof { lemma_ext_refl(*a); } }
     let ghost a4 = *a;
     if n < st.frs.len() { if let (Some(d), Some(e)) = (&s.dest, &st.frs[n].dest) { place(&s.a, d, a, e, &mut t); } else { proof { lemma_ext_refl(*a); } } } else { proof { lemma_ext_refl(*a); } }

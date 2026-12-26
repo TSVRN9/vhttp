@@ -820,6 +820,19 @@ fn walk_at(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, f1: Vec<Fact>, m: M
         }
         crate::tv_case::back_to(a, n0, Ghost(a0));
         if let Some((m1, c)) = crate::ef_copy::copy(z.img, &z.t.funs[f].g, a, &f1, &m) {
+            // MIR may tell first what the bytes are, or that they are not those just written
+            if vague(a, n0, &m, &m1) {
+                crate::tv_case::back_to(a, n0, Ghost(a0));
+                let more = goes_x(z, a, &f1, &m, &st);
+                let ghost a2 = *a;
+                proof { lemma_node_ext(*z, f, bs@, a0, a2, g1, m, st); }
+                if more {
+                    let ok = mir_on(z, f, bs, a, &f1, &m, st, h, fuel, lg, &m.log);
+                    proof { lemma_ext_trans(a0, a2, *a); if ok { lemma_led_back(*z, f as nat, a0, a2, g1, m, st, h); } }
+                    return ok;
+                }
+                return copy_on(z, f, bs, Ghost(a0), a, f1, m, st, h, fuel, lg);
+            }
             let ghost (a1, gm) = (*a, m1);
             if m1.pc == OUT { return false; }
             proof { lemma_node_ext(*z, f, bs@, a0, a1, g1, m, st); reveal(z_ok); assert(fun_ok(z.t.funs@[f as int])); }
@@ -835,6 +848,63 @@ fn walk_at(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, f1: Vec<Fact>, m: M
         crate::tv_case::back_to(a, n0, Ghost(a0));
     }
     walk_on(z, f, bs, a, f1, m, st, h, fuel, lg)
+}
+
+/// Among what the routine has written are bytes that nothing is known of, and they are not from the frame.
+fn vague(a: &Arena, n0: usize, m: &MS, m1: &MS) -> bool {
+    if m.g.len() != 16 || crate::ef_see::down_x(a, m.g[6]).is_some() { return false; }
+    let mut i: usize = m.log.len();
+    while i < m1.log.len()
+        decreases m1.log.len() - i,
+    {
+        let t = m1.log[i].t;
+        if t >= n0 && t < a.ns.len() && matches!(a.ns[t], Node::Var(_)) { return true; }
+        i += 1;
+    }
+    let mut i: usize = 0;
+    while i < m1.stk.len()
+        decreases m1.stk.len() - i,
+    {
+        let t = m1.stk[i].t;
+        if t >= n0 && t < a.ns.len() && matches!(a.ns[t], Node::Var(_)) { return true; }
+        i += 1;
+    }
+    false
+}
+
+/// MIR can take the block that it is at.
+fn goes_x(z: &Wk, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt) -> (r: bool)
+    requires old(a).wf(), z_ok(*z), facts_in(old(a).ns@, facts@), st_in(old(a).ns@, *st), log_in(old(a).ns@, m.log@),
+    ensures grown(*old(a), *final(a)),
+{
+    let mut st2 = st_copy(st);
+    st2.hint = m.log.clone();
+    proof { reveal(z_ok); lemma_like_in(old(a).ns@, *st, st2); }
+    match block_x(z.rd, a, &z.c, facts, st2) { Some(_) => true, None => false }
+}
+
+/// The machine behind the call of a routine that copies, whatever is known of the bytes.
+fn copy_on(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a00): Ghost<Arena>, a: &mut Arena, f1: Vec<Fact>, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
+    requires z_ok(*z), node(*z, f, bs@, a00, f1@, m, st), grown(a00, *old(a)), fuel > 0, m.pc != OUT,
+    ensures grown(a00, *final(a)), r ==> led(*z, f as nat, a00.ns@, f1@, m, st, h),
+    decreases fuel, 0nat, 0nat,
+{
+    let ghost (a0, g1) = (*a, f1@);
+    proof { lemma_node_ext(*z, f, bs@, a00, a0, g1, m, st); reveal(z_ok); assert(fun_ok(z.t.funs@[f as int])); }
+    if let Some((m1, c)) = crate::ef_copy::copy(z.img, &z.t.funs[f].g, a, &f1, &m) {
+        let ghost (a1, gm) = (*a, m1);
+        if m1.pc == OUT { proof { lemma_ext_trans(a00, a0, a1); } return false; }
+        proof { lemma_node_ext(*z, f, bs@, a0, a1, g1, m, st); }
+        let ok = walk(z, f, bs, a, f1, m1, st, Went { mir: h.mir, mach: true }, fuel - 1, lg);
+        proof {
+            lemma_ext_trans(a0, a1, *a);
+            lemma_ext_trans(a00, a0, *a);
+            if ok { crate::ef_copy::thm_led_copy(*z, f as nat, g1, m, c@, st, h); lemma_led_back(*z, f as nat, a00, a0, g1, m, st, h); }
+        }
+        return ok;
+    }
+    proof { lemma_ext_trans(a00, a0, *a); }
+    false
 }
 
 fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
@@ -1287,6 +1357,26 @@ fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     decreases fuel, 0nat, 1nat,
 {
     let ghost (a0, s0) = (*a, st);
+    // what the block reads is off what the machine has put where no local lies
+    proof { reveal(z_ok); }
+    if let Some(f1) = crate::ef_hole::hole_x(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), z.rd, &z.t.funs[f], a, &z.c, facts, &m.log, &st) {
+        let ghost (a2, g1) = (*a, f1@);
+        proof { lemma_node_ext(*z, f, bs@, a0, a2, facts@, *m, s0); }
+        let m2 = ms_clone(m, m.pc);
+        proof { lemma_view(a2.ns@, z.t.funs@[f as int].g.stk, *m, m2); }
+        let ghost gm = m2;
+        let ok = walk(z, f, bs, a, f1, m2, st, h, fuel - 1, lg);
+        proof {
+            lemma_ext_trans(a0, a2, *a);
+            if ok {
+                lemma_led_like(*z, f as nat, a2.ns@, g1, *m, s0, gm, s0, h);
+                crate::ef_hole::thm_led_hole(*z, f as nat, a0, a2, facts@, g1, *m, s0, h);
+            }
+        }
+        return ok;
+    }
+    let ghost ah = *a;
+    proof { lemma_node_ext(*z, f, bs@, a0, ah, facts@, *m, s0); }
     let mut st2 = st_copy(&st);
     st2.hint = hint.clone();
     let ghost gs = st2;

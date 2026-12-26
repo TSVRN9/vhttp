@@ -65,7 +65,7 @@ pub fn fun_ok_x(u: &Fun) -> (r: bool)
     true
 }
 
-fn area_in_x(u: &Fun, d: u64, ar: &Place, k: u64) -> (r: bool)
+pub fn area_in_x(u: &Fun, d: u64, ar: &Place, k: u64) -> (r: bool)
     ensures r ==> area_in(*u, d, *ar, k),
 {
     match ar { Place::Frame(o) => k <= *o && *o <= u64::MAX - 8 && *o + 8 <= d, Place::Lent(e) => !u.sees && match u.area { Some(k0) => *e <= k0 && k <= k0 - *e, None => false } }
@@ -87,7 +87,7 @@ fn under(u: &Fun, d: u64) -> (r: bool)
 
 pub open spec fn site_slots(u: Fun, s: Site, x: Ent) -> bool { forall|k: int| 0 <= k < s.m.stk@.len() ==> n_ok((#[trigger] s.m.stk@[k]).n) && inside(u, x.d, s.m.stk@[k].off, s.m.stk@[k].n as u64) }
 
-fn site_slots_x(u: &Fun, s: &Site, x: &Ent) -> (r: bool)
+pub fn site_slots_x(u: &Fun, s: &Site, x: &Ent) -> (r: bool)
     ensures r ==> site_slots(*u, *s, *x),
 {
     let mut j: usize = 0;
@@ -105,7 +105,7 @@ fn site_slots_x(u: &Fun, s: &Site, x: &Ent) -> (r: bool)
 /// The area lent touches no slot of the site.
 pub open spec fn area_clear(s: Site, o: u64, k: u64) -> bool { forall|j: int| 0 <= j < s.m.stk@.len() ==> o - k >= (#[trigger] s.m.stk@[j]).off || s.m.stk@[j].off - s.m.stk@[j].n >= o }
 
-fn area_clear_x(s: &Site, o: u64, k: u64) -> (r: bool)
+pub fn area_clear_x(s: &Site, o: u64, k: u64) -> (r: bool)
     requires k <= o,
     ensures r ==> area_clear(*s, o, k),
 {
@@ -141,7 +141,7 @@ fn kept_sizes_x(u: &Fun, u2: &Fun, s: &Site, x: &Ent) -> (r: bool)
 
 pub open spec fn kepts_is(s: Site, s1: Seq<usize>, ns: Seq<Node>, fs: Seq<Fact>, m: MS) -> bool { forall|j: int| 0 <= j < s.kept@.len() ==> kept_is(s.a.ns@, #[trigger] s.kept@[j], s1, ns, fs, m) }
 
-fn kepts_x(s: &Site, s1: &Vec<usize>, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, fs: &Vec<Fact>, m: &MS) -> (r: bool)
+pub fn kepts_x(s: &Site, s1: &Vec<usize>, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, fs: &Vec<Fact>, m: &MS) -> (r: bool)
     requires jn_ok(s.a, s1@, a0, *old(a), fs@), entry_ids(a0.ns@, bs@), log_in(a0.ns@, m.log@), forall|i: int| 0 <= i < s.kept@.len() ==> n_ok((#[trigger] s.kept@[i]).n),
     ensures jn_ok(s.a, s1@, a0, *final(a), fs@), r ==> kepts_is(*s, s1@, a0.ns@, fs@, *m),
 {
@@ -180,7 +180,7 @@ pub open spec fn mir_sizes(u: Fun, u2: Fun, s: Site, c: Stop, x: Ent, st: SSt) -
     &&& forall|i: int| 0 <= i < x.ps2@.len() ==> #[trigger] x.ps2@[i] >= st.mark.1
 }
 
-fn mir_sizes_x(u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &Ent, st: &SSt) -> (r: bool)
+pub fn mir_sizes_x(u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &Ent, st: &SSt) -> (r: bool)
     ensures r ==> mir_sizes(*u, *u2, *s, *c, *x, *st),
 {
     let n = s.st.frs.len();
@@ -226,7 +226,7 @@ fn find_slot(stk: &Vec<Slot>, d: u64, k: usize, t: Option<usize>) -> (r: Option<
     None
 }
 
-fn args_sent_x(u2: &Fun, s: &Site, x: &Ent, m: &MS) -> (r: bool)
+pub fn args_sent_x(u2: &Fun, s: &Site, x: &Ent, m: &MS) -> (r: bool)
     ensures r ==> args_sent(*u2, *s, *x, *m),
 {
     let n = argc_x(&u2.g.gs);
@@ -246,7 +246,7 @@ fn args_sent_x(u2: &Fun, s: &Site, x: &Ent, m: &MS) -> (r: bool)
 }
 
 /// `clear`.
-fn clear_x(u: &Fun, u2: &Fun, c: &Stop, x: &Ent) -> (r: bool)
+pub fn clear_x(u: &Fun, u2: &Fun, c: &Stop, x: &Ent) -> (r: bool)
     ensures r ==> crate::ef_call::clear(*u, *u2, *c, *x),
 {
     match (u2.area, &x.ar) {
@@ -255,7 +255,7 @@ fn clear_x(u: &Fun, u2: &Fun, c: &Stop, x: &Ent) -> (r: bool)
     }
 }
 
-fn mach_sizes_x(u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &Ent, m: &MS) -> (r: bool)
+pub fn mach_sizes_x(u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &Ent, m: &MS) -> (r: bool)
     requires plain(s.a.ns@), plain(c.a.ns@), fun_ok(*u), fun_ok(*u2),
     ensures r ==> mach_sizes(*u, *u2, *s, *c, *x, *m),
 {
@@ -450,7 +450,7 @@ pub open spec fn places(ns: Seq<Node>, bs: Seq<usize>, m: MS, d: u64, ar: Place,
     }
 }
 
-fn places_x(a: &Arena, bs: &Vec<usize>, m: &MS, d: u64, ar: &Place, lent: bool) -> (r: bool)
+pub fn places_x(a: &Arena, bs: &Vec<usize>, m: &MS, d: u64, ar: &Place, lent: bool) -> (r: bool)
     requires a.wf(), entry_ids(a.ns@, bs@), m.g@.len() == 16, forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < a.ns@.len(),
     ensures r ==> places(a.ns@, bs@, *m, d, *ar, lent),
 {
@@ -505,7 +505,7 @@ fn callee_x(c: &Stop, n: usize, x: &Ent, s2: &Vec<usize>, Ghost(a0): Ghost<Arena
 }
 
 /// `lends_by`.
-fn lends_x(a: &Arena, fs: &Vec<Fact>, u: &Fun, u2: &Fun, x: &Ent, st: &SSt) -> (r: bool)
+pub fn lends_x(a: &Arena, fs: &Vec<Fact>, u: &Fun, u2: &Fun, x: &Ent, st: &SSt) -> (r: bool)
     requires a.wf(), facts_in(a.ns@, fs@),
     ensures r ==> lends_by(a.ns@, fs@, *u, *u2, *x, *st),
 {

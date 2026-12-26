@@ -188,6 +188,7 @@ an enum around the struct keeps its variant: without them the walk follows varia
 | reads stack bytes that nobody has written: padding, the unused bytes of an enum | a slot for them that holds a load of the memory at the piece's beginning (`Fun::raws` names the bytes) | `ef_raw` |
 | copies padding along with a struct | MIR's log takes, for bytes of no value, what the machine writes there. The machine's writes to come are only hints (`SSt::hint`), found by running it ahead over permissions that nobody has checked | `ef_store::log_un`, `ef_peek` |
 | stores a value where a local will lie before MIR has the local, with a call in between | MIR's log takes the write too: no object that others may reach has those bytes | `ef_early` |
+| and MIR writes it only after the call | the site of the call lists the bytes (`Site::bare`): no object that others may see is there at the call (`ef_sight::pubs_off`), and none can come there while the caller waits, so nothing above writes them (`ef_act::lemma_bare_same`); after the return the machine's log has them | `ef_bared` |
 | keeps values in the frame over a call that gives blocks back | what is in a hole is held: the frame is no block | `ef_outright` |
 | reads a field after a store through an index | the two places are apart if the facts bound their distance | `tv_gap` |
 | has a callee write through a pointer while the callee's own frame is in use | what the caller hands over with a permission is off the callee's frame and return address, as facts at the callee's beginning | `ef_beneath` |
@@ -259,6 +260,8 @@ or because no value is left between the bounds they give (`tv_few`).
 - A loop's counter that ends at an argument is written as that argument, and MIR's running length as the machine's sum less 1 (`Tr::level`, the first rules of `J::term`): `Vec::extend_with` counts `len + 1` in each lap in MIR, and the machine
   makes `len + n - 1` of it after the last.
 - A count is no more than the address that goes up beside it, if both ways know so (the end of `J::facts`): this is what shows that MIR's overflow check of the count passes. LLVM dropped it because the count is at most a capacity.
+- Where three joins in a row each lose one value of a row of like places (an array that a loop fills, seen one element later each time), the whole row is dropped at once (`whole_row` in `tests/walk.rs`).
+- A function whose entry has changed begins its rounds anew, a dozen times at most (`again_of`).
 - An index into a ring is `x`, or `x - c` where it is not below the length `c`: where MIR has gone one of the two ways and the machine selects, the pair is the machine's selection (`J::wrapped`). The length must have a name on both sides.
 - What the machine counts down is the bound less MIR's counter, and that it is not 0 is told as `i < n` (the end of `J::facts`). A length in memory times a constant is written so (`Tr::term`), for the machine keeps an array's size in bytes.
 - A pair that is told by another that is told by it gets a name of its own (`J::term`).
