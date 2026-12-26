@@ -111,12 +111,13 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             //# stream terminates without enough of the HTTP message to provide a
             //# complete response, the server SHOULD abort its response stream with
             //# the error code H3_REQUEST_INCOMPLETE.
-            &&& times_in(g, SpecFrame::StopSending { stream_id, error_code }) > 0 || rfc_h3_abort(
+            // (HTTP/3 judges what it has read of: a stream it read nothing of has no request to abort or to turn away)
+            &&& times_in(g, SpecFrame::StopSending { stream_id, error_code }) > 0 || read_ids(a).contains(stream_id) && (rfc_h3_abort(
                 h3_seen(h, l, a),
                 stream_id,
                 h3_read(a, stream_id).1,
                 error_code,
-            ) || error_code == h3::codes::H3_REQUEST_REJECTED && turns_away(h, l, a, stream_id) || reset_by(g, stream_id) && (error_code == h3::codes::H3_REQUEST_INCOMPLETE || error_code
+            ) || error_code == h3::codes::H3_REQUEST_REJECTED && turns_away(h, l, a, stream_id)) || reset_by(g, stream_id) && (error_code == h3::codes::H3_REQUEST_INCOMPLETE || error_code
                 == h3::codes::H3_REQUEST_CANCELLED) || error_code == h3::codes::H3_REQUEST_CANCELLED && !was_replied(a, stream_id)
                 && over_their_limit(h, cfg, l, a, stream_id)
         },
