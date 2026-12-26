@@ -130,7 +130,6 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
   though its own path was usable, and `unneeded` excused every request after a stop, also those below the GOAWAY. For each new arm write the breach nearest to the lawful history, not the old breach alone.
 - **An `exists` over a place in the acts carries over to the lives with recovery's acts by `blind_rest::lemma_cut`**; the places need not be equal. A new conjunct of `accounts_proved` needs a lemma in blind_rest.rs.
 
-<<<<<<< HEAD
 ## From cl-r9
 - **Look for a predicate that already travels the whole call chain** (`cids_kept`, `taken_same`, `unbroken`) and that takes the arguments you need: put the conjunct there. `refused_said` in quictls' `taken_same` cost a
   handful of `conn_close_kept` premises; a relation of its own would have gone through every op. Before you add an invariant, grep for it in the ones there (`told_upto`).
@@ -145,14 +144,5 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 **A liveness bound that leaves out bad steps one by one needs a server that loses one step for each.** `master::moves` drops each unlucky turn from its count; the rotation went on after such a turn, so each cost a round, and the clause was
 false of the code while `no_wait_over` (which priced a round) was true. Compare the price in the run's bound with the clause's exclusion before the lift. A bound on extra steps relative to the turns (`few_asides`) does not help either, since the
 left-out turns count in it: use one over the whole run (`asides_few`).
-=======
-
-## From cl-r8
-- **From a view of the run to `until_tick(l, at)`.** `life_ok` judges a wait by the acts before its `Tick`. State the fact at view `k` of the life led there, of the history and acts alone where it can be (`used::all_taken`: then it holds of
-  any life with those acts); `waited_lives::lemma_found` finds the same acts in the final life, by the tick that the wait's clock read adds and that `ticks_ok` makes the only one. Responses and `tp` stay (`lemma_life_kept`).
-  Other duties at a wait (row `owes-lift`) can take that lemma as it is.
-- **"Nothing is left" needs "nothing is dropped" below.** At rest, HTTP/3 has no request to answer; that no request was lost on the way is an invariant of its own (`quic::h3s_quits`: heard and not written means it can still be
-  answered, asks for nothing, or was reset). Look for it before the lift.
 
 **`asleep_ok` at a real sleep is not enough for a bound under load.** A loaded server never sleeps. State it at every clock read, with what the queue and a due timer have in hand left out by kind (`moves::lives_asleep`, `keeps`).
->>>>>>> origin/phase-srv-int
