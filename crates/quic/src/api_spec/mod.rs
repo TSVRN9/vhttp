@@ -69,6 +69,9 @@ pub mod ld_after;
 /// What loss recovery's timers read, said of the packets in flight.
 #[cfg(verus_keep_ghost)]
 pub mod ld_last;
+/// The loss timer is never set later than it must run.
+#[cfg(verus_keep_ghost)]
+pub mod ld_due;
 #[cfg(verus_keep_ghost)]
 pub mod ld_verdict;
 #[cfg(verus_keep_ghost)]
