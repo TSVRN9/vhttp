@@ -269,6 +269,9 @@ def check(root):
                         t = m.group(1)
                         if t not in status_of and m.group(2) in PROSE and not CUE.search(com[:m.start()]):
                             continue
+                        # a link to an area's own page, which is there, is no row's id
+                        if com[:m.start()].endswith('docs/areas/') and 'docs/areas/%s.md' % t in tracked:
+                            continue
                         check_cited(f, i, t, status_of)
         # the reasons of the CT driver's pinned lists (taint.txt's `# reason`s and the manifests' comments): a reason
         # citing a closed row says a gap is open that is not (docs/rca/2026-12-08-taint-reason-stale.md)

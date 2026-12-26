@@ -1,4 +1,4 @@
-//! `master::act_ok` of every act of a life, and so the middle conjunct of `life_ok`: one lemma for each arm, then by cases (area cl-actok,
+//! `master::act_ok` of every act of a life, and so the middle conjunct of `life_ok`: one lemma for each arm, then by cases (
 //! docs/areas/cl-actok.md). What an arm asks is split in two: what the clauses of `accounts_proved` and `recovery_proved` give, and what
 //! they do not, which the `*_left` predicates here name, no more than that. An arm is done when its `_left` is `true`.
 use vstd::prelude::*;
@@ -249,7 +249,7 @@ pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
         Act::Dropped { .. } => true,
         // mm-path-act: no run writes it yet
         Act::Path { .. } => act_fine(h, cfg, l, n),
-        // e5-deadlines (cl-r7)
+        // e5-deadlines
         Act::Gone { .. } => gone_left(h, cfg, l, l.acts.take(n)),
     }
 }

@@ -162,7 +162,10 @@ impl SpecConn {
     /// The burst allowance after `on_timeout(now, ..)` left the connection Open, exactly: a new one iff the loss detection timer
     /// declared a loss or a PTO by it (`ran_out`), else as it was.
     pub open spec fn v_burst_timed(&self, o: SpecConn, now: u64) -> bool {
-        self.v_phase_spec() is Open ==> (self.rs matches Some(w) ==> w.burst_sent == if super::ld_out::ran_out(self.ld, o.ld.steps.len() as int) {
+        self.v_phase_spec() is Open ==> (self.rs matches Some(w) ==> w.burst_sent == if crate::api_spec::ld_out::ran_out(
+            self.ld,
+            o.ld.steps.len() as int,
+        ) {
             0
         } else {
             o.rs->0.burst_sent

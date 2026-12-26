@@ -97,7 +97,7 @@ VIEW_ARGS = {
                   ('count_ch(p.frames@)', 'count_ch(p.frames)')],
     'count_ch': [('s: Seq<Frame>', 's: Seq<SpecFrame>')],
 }
-SKIP = {'frame_refused', 'wf', 'settled', 'wf_parts', 'wf_streams', 'wf_amp', 'wf_pn', 'wf_log_paths', 'wf_dcids', 'wf_pieces',
+SKIP = {'frame_refused', 'owed_kept', 'wf', 'settled', 'wf_parts', 'wf_streams', 'wf_amp', 'wf_pn', 'wf_log_paths', 'wf_dcids', 'wf_pieces',
         'pieces_with', 'pend_empty', 'rs_view', 'ld_run', 'rec_st'}
 # QC6-CUT4 (ruling QC6CUT4-R1): `rs_view()`, `rs` by its view, is EXTRA_VIEW's `rs` itself: a body reads the budgeted
 # chain's recovery only through it (the liveness clause's timers), and the transcription reads the view's field.
@@ -248,9 +248,10 @@ TEXT = [
     (' d@', ' d'), ('c.wf() && ', ''), ('.rs_view()', '.rs'), ('.ld_run()', '.ld'), ('rand@', 'rand'),
 ]
 # Conjuncts the trait states apart: `wf`/`settled` (ConnApi::wf), an output container's own invariants, the cost
-# (x_conn_<op>, Task 20: every conjunct reading the old `Ghost<nat>` work count `r@`).
+# (x_conn_<op>, Task 20: every conjunct reading the old `Ghost<nat>` work count `r@`), and what PATHS_STEP has over the views
+# (`conn_owed_unsent`).
 DROP = [re.compile(x) for x in (r'^new\.wf\(\)$', r'^new\.settled\(\)$', r'^new_out\.wf\(\)$',
-                                r'^new_out\.cap\(\) == old_out\.cap\(\)$', r'\br@', r'^r matches Some\(c\) ==> c\.settled\(\)$')]
+                                r'^new_out\.cap\(\) == old_out\.cap\(\)$', r'\br@', r'^r matches Some\(c\) ==> c\.settled\(\)$', r'^r is None ==> new\.owed_kept\(old\)$')]
 
 
 # QS-4b (G1, conn/stream_count.rs): per op, the stream-count relations ConnApi's step adds, over the relation's
@@ -326,6 +327,10 @@ ENDED_STEP = {_op: ['conn_rx_ended(old, new)'] for _op in REC_STEP if _op != 'on
 ENDED_STEP['poll_transmit'] = ['conn_tx_ended(old, new)']
 ENDED_STEP['on_timeout'] = ['conn_ended_less(old, new)']
 ENDED_STEP['on_reset_candidate'] = ['conn_tail_ended(old, new)']
+# RFC 9000 §10.2.1: no op but a datagram makes a closing connection owe its close again (conn/stream_count.rs).
+for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'on_handshake_complete', 'on_peer_params', 'on_reset_candidate',
+            'on_timeout', 'on_tls_alert'):
+    ENDED_STEP[_op] += ['conn_owed_kept(old, new)']
 # RFC 9000 §10.2: of the ops a turn starts with, the closing or draining period they begin ends after the turn.
 for _op in ('close', 'on_datagram', 'on_reset_candidate'):
     ENDED_STEP[_op] += ['conn_shut_now(old, new)']
@@ -339,7 +344,8 @@ PATHS_STEP = {
     'on_timeout': ['conn_paths_kept(old, new)', 'conn_paths_timed(old, new)', 'crate::api_spec::echoes::echoes_out(old, new, None)'],
     'on_handshake_complete': ['conn_spin_by(old, new, rand_spin(rand))'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_paths_sent(old, new, r)', 'crate::api_spec::echoes::echoes_out(old, new, r)', 'conn_sent_held(old, r)',
-                      'conn_limited(new, r)', 'crate::conn::sent_marked(new, r)', 'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)'],
+                      # RFC 9000 §19.16: no ID that the client retired is given again.
+                      'crate::api_spec::ids_held::ids_lived(new, r)', 'conn_owed_unsent(old, new, r is None)', 'conn_limited(new, r)', 'crate::conn::sent_marked(new, r)', 'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)'],
 }
 # RFC 9001 §4.9 (api_spec/crypto_log.rs): which ops end the handshake or process a Handshake packet, so that the CRYPTO
 # bytes TLS writes find their space live. Every other op's frame keeps `live.complete` and `recv_h`.

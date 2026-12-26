@@ -1,5 +1,5 @@
 //! The datagrams of a life whose client stayed at one address go there, on the path the connection is on, within its window
-//! (`master::sent_allowed`; area cl-actok, docs/areas/cl-actok.md).
+//! (`master::sent_allowed`, docs/areas/cl-actok.md).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

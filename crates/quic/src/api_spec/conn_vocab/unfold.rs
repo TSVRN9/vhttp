@@ -119,7 +119,10 @@ pub proof fn lemma_unfold_v_burst_live(this: SpecConn)
 pub proof fn lemma_unfold_v_burst_timed(this: SpecConn, o: SpecConn, now: u64)
     ensures
         this.v_burst_timed(o, now) == ({
-            this.v_phase_spec() is Open ==> (this.rs matches Some(w) ==> w.burst_sent == if crate::api_spec::ld_out::ran_out(this.ld, o.ld.steps.len() as int) {
+            this.v_phase_spec() is Open ==> (this.rs matches Some(w) ==> w.burst_sent == if crate::api_spec::ld_out::ran_out(
+                this.ld,
+                o.ld.steps.len() as int,
+            ) {
                 0
             } else {
                 o.rs->0.burst_sent

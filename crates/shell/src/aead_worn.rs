@@ -58,7 +58,7 @@ pub open spec fn pkts_by(h: Seq<Ev>, o: Map<int, int>, j: int, n: int) -> nat
 
 /// The keys last sent with had sealed all they may by the acts `a`, and by the log no update of ours was possible (`stuck_by`): `n` is the
 /// first packet sent with them. `done` says whether the handshake is complete.
-pub open spec fn held_by(a: Seq<Act>, log: Seq<TlsCall>, done: bool, n: u64) -> bool {
+pub open spec fn seals_held(a: Seq<Act>, log: Seq<TlsCall>, done: bool, n: u64) -> bool {
     let g = gen_sent(a);
     &&& shaped(a)
     &&& sealed(a, PacketKind::OneRtt, g) >= ku_close_at()
@@ -67,7 +67,7 @@ pub open spec fn held_by(a: Seq<Act>, log: Seq<TlsCall>, done: bool, n: u64) -> 
 }
 
 pub open spec fn stuck(a: Seq<Act>, log: Seq<TlsCall>, done: bool) -> bool {
-    exists|n: u64| #[trigger] held_by(a, log, done, n)
+    exists|n: u64| #[trigger] seals_held(a, log, done, n)
 }
 
 /// More packets came than the log took, by more than the integrity limit: that many failed, or were none it had keys for.
@@ -188,12 +188,12 @@ proof fn lemma_stuck_quiet(a: Seq<Act>, b: Seq<Act>, log: Seq<TlsCall>, done: bo
         stuck(b, log, done),
         gen_sent(b) == gen_sent(a),
 {
-    let n = choose|n: u64| #[trigger] held_by(a, log, done, n);
+    let n = choose|n: u64| #[trigger] seals_held(a, log, done, n);
     crate::gens::lemma_used_on(a, b);
     lemma_from_on(a, b, Some(n), gen_sent(a));
     assert(a.is_prefix_of(b));
     lemma_sealed_grows(a, b, gen_sent(a));
-    assert(held_by(b, log, done, n));
+    assert(seals_held(b, log, done, n));
 }
 
 /// The key phase that quictls closes for is the last one the acts sent in.
@@ -214,7 +214,7 @@ proof fn lemma_held_cause(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, q: SpecQui
     let i = lemma_sealed_one(a, k.gen);
     assert(gen_sent(a) == k.gen);
     assert(k.first_tx is Some);
-    assert(held_by(a, q.log, q.tls.hs.phase is Complete, k.first_tx->Some_0));
+    assert(seals_held(a, q.log, q.tls.hs.phase is Complete, k.first_tx->Some_0));
 }
 
 /// An open connection that closes for the limits, once `n` packets more came: its life's acts, `b` by now, and events say why.
@@ -414,7 +414,7 @@ proof fn lemma_stuck_sent(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u64, 
     hide(qs_updated);
     let (x, g) = (sent_act(p, now, q, at), gen_sent(a));
     let b = a.push(x);
-    let n = choose|n: u64| #[trigger] held_by(a, log, done, n);
+    let n = choose|n: u64| #[trigger] seals_held(a, log, done, n);
     lemma_act_sent(p, now, q, path, out, at);
     assert(sents(a) == sent_log(p)) by {
         reveal(crate::gens::gens_told);
@@ -425,7 +425,7 @@ proof fn lemma_stuck_sent(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u64, 
     assert(b.drop_last() =~= a && b.last() == x);
     assert(a =~= b.take(a.len() as int));
     lemma_sealed_grows(a, b, g);
-    assert(held_by(b, log, done, n));
+    assert(seals_held(b, log, done, n));
 }
 
 /// Why a transmit closes for the limits, before its datagram and after.

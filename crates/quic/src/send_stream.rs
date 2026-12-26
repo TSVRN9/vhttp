@@ -1578,6 +1578,7 @@ impl SendStream {
     }
 
     /// With nothing in flight and nothing lost, all that was sent is acknowledged and no place is taken.
+#[verifier::spinoff_prover]
     pub proof fn lemma_idle_parts(&self)
         requires
             self.wf(),
@@ -1595,18 +1596,21 @@ impl SendStream {
             assert(f[0].0 < f[0].1);
         }
         if l.len() == 0 {
+            assert(f.len() == 0);
             if ab < se {
                 assert(covers(a, ab as nat) || covers(l, ab as nat) || covers(f, ab as nat));
                 assert(!covers(l, ab as nat) && !covers(f, ab as nat));
                 let i = choose|i: int| 0 <= i < a.len() && #[trigger] inr(a[i], ab as nat);
                 assert(a[i].0 > ab);
             }
+            assert(ab == se);
             if a.len() > 0 {
                 assert(ab <= a[0].0 && a[0].0 < a[0].1 && a[0].1 <= se);
             }
             if sp.len() > 0 {
                 assert(ab < sp[0].1 && sp[0].1 <= se);
             }
+            assert(a.len() == 0 && sp.len() == 0);
         }
     }
 

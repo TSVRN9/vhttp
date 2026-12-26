@@ -1221,32 +1221,6 @@ pub proof fn lemma_by_prefix(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Option<Seq<u8>
     assert(b.take(a.len() as int) =~= a);
 }
 
-/// The datagram a slot keeps came from the address of its path.
-#[verifier::spinoff_prover]
-proof fn lemma_stash_peer(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
-    requires
-        unit_at(h, cfg, old, u, new, w, w2),
-        w.who.contains_key(c),
-        new.hist == old.hist,
-    ensures
-        stash_path(old.slots[c].q) matches Some(p) ==> old.slots[c].addrs[p] == ev_peer(h[stash_ix(old.hist, w.owner, w.who[c], old.slots[c])]),
-{
-    let (j, s) = (w.who[c], old.slots[c]);
-    assert(sends_told(old, w) && old.hist.is_prefix_of(h)) by {
-        reveal(unit_at);
-    }
-    assert(stash_told(old.hist, w.owner, j, s)) by {
-        reveal(heard_ok);
-        assert(w.who.contains_key(c));
-    }
-    lemma_stash_ix(old.hist, w.owner, j, s);
-    if s.q.stash is Some {
-        let at = stash_ix(old.hist, w.owner, j, s);
-        assert(kept_at(old.hist, w.owner, j, s, at));
-        assert(h[at] == old.hist[at]);
-    }
-}
-
 #[verifier::spinoff_prover]
 proof fn lemma_pump_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires

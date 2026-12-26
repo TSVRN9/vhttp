@@ -196,28 +196,6 @@ pub proof fn lemma_fits(r: LdRun, i: int, p: int, u: int)
     lemma_even(r, i, p, u);
 }
 
-/// The count of a burst grows by all that is no probe.
-pub proof fn lemma_burst_polls(r: LdRun, i: int, p: int, j: int)
-    requires
-        ld_ok(r),
-        homed(r, 0),
-        polls_on(r, i),
-        0 <= i <= p <= j <= r.steps.len(),
-    ensures
-        r.at(j).v.burst_sent >= r.at(p).v.burst_sent,
-        unprobing(r, p, j) ==> r.at(j).v.burst_sent >= r.at(p).v.burst_sent + sent_bytes(r, p, j),
-    decreases j - p,
-{
-    if p < j {
-        lemma_burst_polls(r, i, p, j - 1);
-        lemma_poll_at(r, i, j - 1);
-        lemma_poll_step(r.at(j - 1), r.steps[j - 1].act, r.at(j));
-        if unprobing(r, p, j) {
-            assert(unprobing(r, p, j - 1) && (r.steps[j - 1].act matches LdAct::Sent { probe, .. } ==> !probe)) by { reveal(unprobing); }
-        }
-    }
-}
-
 /// While no PTO fires the spaces that owe a probe grow no more, and a packet of data pays for one.
 pub proof fn lemma_owing_on(r: LdRun, p: int, j: int)
     requires

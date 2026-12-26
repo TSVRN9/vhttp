@@ -1,5 +1,5 @@
 //! When a loss is declared that no ACK frame brought: at the time of the timeout that found it (`lost_by`; RFC 9002 §6.1.2, A.9), or to make
-//! room for a probe, which only a PTO owes (`lemma_owed`; §6.2.4). And a packet in flight is known by its number (`lemma_sent_apart`).
+//! room for a probe, which only a PTO owes (§6.2.4). And a packet in flight is known by its number (`lemma_sent_apart`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -273,33 +273,6 @@ pub proof fn lemma_sent_apart(r: LdRun, x: int, y: int)
     } else if j < i {
         theorem_sent_once(r, j, i, p.0, q.1, p.1);
     }
-}
-
-/// Only a PTO makes a space owe a probe.
-pub proof fn lemma_owed(r: LdRun, i: int)
-    requires
-        ld_ok(r),
-        0 <= i < r.steps.len(),
-        !(r.steps[i].act is Pto),
-        probe_owed(r.at(i + 1).v),
-    ensures
-        probe_owed(r.at(i).v),
-{
-    lemma_at(r, i);
-    super::ld_fate::lemma_fit(r, i);
-    lemma_owed_step(r.at(i), r.steps[i].act, r.at(i + 1));
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_owed_step(a: LdState, act: LdAct, b: LdState)
-    requires
-        ld_step(a, act, b),
-        rec_inv(a.v),
-        !(act is Pto),
-        probe_owed(b.v),
-    ensures
-        probe_owed(a.v),
-{
 }
 
 } // verus!

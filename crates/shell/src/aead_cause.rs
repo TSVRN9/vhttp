@@ -200,7 +200,7 @@ pub proof fn lemma_worn_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<i
     } else {
         let done = q.tls.hs.phase is Complete;
         let g = gen_sent(a);
-        let n = choose|n: u64| #[trigger] held_by(a, q.log, done, n);
+        let n = choose|n: u64| #[trigger] seals_held(a, q.log, done, n);
         if !done {
             if hs_complete(h, cfg, l, a) {
                 lemma_done_by(h, cfg, l, a, q);

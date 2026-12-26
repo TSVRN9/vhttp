@@ -69,7 +69,7 @@ pub open spec fn frame_single(h: Seq<Ev>, l: Life, a: Seq<Act>, s: Seq<Fr>, f: S
 // =====================================================================================================================
 
 #[verifier::opaque]
-pub open spec fn listed(s: SpecServer, w: World) -> bool {
+pub open spec fn ids_listed(s: SpecServer, w: World) -> bool {
     &&& forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> given_from(w.ls[w.who[c]].acts, draws_of(s.slots[c].q))
     &&& forall|j: int| 0 <= j < w.ls.len() ==> one_list(#[trigger] w.ls[j])
 }
@@ -151,7 +151,7 @@ proof fn lemma_life_given(old: SpecServer, u: Unit, new: SpecServer, w: World, g
         world_ok(old, w),
         world_ok(new, g),
         grows(w.ls, g.ls),
-        listed(old, w),
+        ids_listed(old, w),
         slots_drawn(old),
         old.hist.is_prefix_of(new.hist),
         g.who.contains_key(c),
@@ -169,7 +169,7 @@ proof fn lemma_life_given(old: SpecServer, u: Unit, new: SpecServer, w: World, g
     if w.who.contains_key(c) {
         lemma_draws_stay(old, u, new, at, c);
         let (l, d) = (w.ls[j], draws_of(old.slots[c].q));
-        assert(given_from(l.acts, d)) by { reveal(listed) }
+        assert(given_from(l.acts, d)) by { reveal(ids_listed) }
         assert(life_grows(l, m));
         assert(given_from(m.acts, d)) by {
             reveal(given_from);
@@ -204,7 +204,7 @@ proof fn lemma_left_list(old: SpecServer, u: Unit, new: SpecServer, w: World, g:
     requires
         step_known(old, u, new, w, g),
         grows(w.ls, g.ls),
-        listed(old, w),
+        ids_listed(old, w),
         slots_drawn(old),
         old.hist.is_prefix_of(new.hist),
         0 <= j < g.ls.len(),
@@ -219,7 +219,7 @@ proof fn lemma_left_list(old: SpecServer, u: Unit, new: SpecServer, w: World, g:
         }
     }
     let d = if j < w.ls.len() {
-        assert(one_list(w.ls[j])) by { reveal(listed) }
+        assert(one_list(w.ls[j])) by { reveal(ids_listed) }
         choose|d: Seq<Seq<u8>>| #[trigger] lists(w.ls[j], d)
     } else {
         seq![choose|c: Seq<u8>| tp_source(m.tp, c)]
@@ -254,11 +254,11 @@ proof fn lemma_step_listed(old: SpecServer, u: Unit, new: SpecServer, w: World, 
         world_ok(old, w),
         world_ok(new, g),
         grows(w.ls, g.ls),
-        listed(old, w),
+        ids_listed(old, w),
         slots_drawn(old),
         old.hist.is_prefix_of(new.hist),
     ensures
-        listed(new, g),
+        ids_listed(new, g),
 {
     assert(forall|c: ConnId| #[trigger] old.slots.contains_key(c) ==> conn_sourced(old.slots[c].q)) by { reveal(sourced) }
     assert forall|c: ConnId| #[trigger] g.who.contains_key(c) implies given_from(g.ls[g.who[c]].acts, draws_of(new.slots[c].q)) by {
@@ -280,7 +280,7 @@ proof fn lemma_step_listed(old: SpecServer, u: Unit, new: SpecServer, w: World, 
             lemma_left_list(old, u, new, w, g, j);
         }
     }
-    reveal(listed);
+    reveal(ids_listed);
 }
 
 #[verifier::spinoff_prover]
@@ -288,9 +288,9 @@ proof fn lemma_unit_listed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
-        listed(run[i], led_of(run, units, i).0),
+        ids_listed(run[i], led_of(run, units, i).0),
     ensures
-        listed(run[i + 1], led_of(run, units, i + 1).0),
+        ids_listed(run[i + 1], led_of(run, units, i + 1).0),
 {
     hide(server_ok_run);
     lemma_led_step(h, cfg, run, units, i);
@@ -324,11 +324,11 @@ pub proof fn lemma_listed_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
     ensures
-        listed(run[k], led_of(run, units, k).0),
+        ids_listed(run[k], led_of(run, units, k).0),
     decreases k,
 {
     if k == 0 {
-        reveal(listed);
+        reveal(ids_listed);
     } else {
         lemma_listed_upto(h, cfg, run, units, k - 1);
         lemma_unit_listed(h, cfg, run, units, k - 1);
@@ -348,7 +348,7 @@ pub proof fn lemma_one_lists(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     hide(server_ok_run);
     lemma_listed_upto(h, cfg, run, units, units.len() as int);
     assert(ls == led_of(run, units, units.len() as int).0.ls) by { reveal(lives_are) }
-    reveal(listed);
+    reveal(ids_listed);
 }
 
 /// ... and with loss recovery's acts.

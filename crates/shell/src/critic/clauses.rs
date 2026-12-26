@@ -89,32 +89,6 @@ pub proof fn lemma_over_refused_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
     assert(b[k] is Tick && takes_in(b[a.len() as int]));
 }
 
-/// MM-173 (fixed): a packet is refused behind one of the same datagram, taken up while the connection was up, that breaks a rule HTTP/3 sees
-/// only when it has read it. It is taken as it is without the first packet.
-pub proof fn lemma_behind_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, x: Act)
-    requires
-        y is Opened,
-        x is Refused && dgram_of(x) == dgram_of(y),
-        !must_close(h, cfg, l, a) && !closed_by_them(h, a) && closed_by_us(h, a) is None,
-    ensures
-        still_up(h, cfg, l, a.push(y), x),
-{
-    hide(must_close);
-    let b = a.push(y);
-    assert(b.take(a.len() as int) =~= a);
-    assert(b.drop_last() =~= a);
-    assert(at_once(b.push(x), a.len() as int));
-    if exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused {
-        reveal(must_close);
-        assert(must_end(h, cfg, l, a));
-    }
-    assert forall|i: int| 0 <= i < b.len() implies !((#[trigger] b[i]) is Refused) by {
-        if i < a.len() {
-            assert(a[i] == b[i]);
-        }
-    }
-}
-
 /// A turn begins where no clock was read.
 pub proof fn lemma_tick_no_clock_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
@@ -687,18 +661,6 @@ pub proof fn lemma_challenge_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         let ds = choose|ds: Seq<(int, int)>| #[trigger] draws_for(h, l, at, x, to, ds) && ds.len() > n;
         assert(ds[0] == d && ds[1] == d);
     }
-}
-
-/// ... and two draws that gave the same bytes let it go twice, which quic does.
-pub proof fn lemma_challenge_twice_lawful(h: Seq<Ev>, l: Life, at: int, x: Seq<u8>, to: Addr, d: (int, int), e: (int, int))
-    requires
-        d != e,
-        l.chals.contains_pair(d, to) && l.chals.contains_pair(e, to),
-        drawn_at(h, at, Use::Challenge, x, d.0, d.1) && drawn_at(h, at, Use::Challenge, x, e.0, e.1),
-    ensures
-        drawn_past(h, l, at, x, to, 1),
-{
-    assert(draws_for(h, l, at, x, to, seq![d, e]));
 }
 
 /// A response comes with no challenge left for it (RFC 9000 §8.2.2).

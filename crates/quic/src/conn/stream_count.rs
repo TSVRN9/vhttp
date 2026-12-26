@@ -309,6 +309,11 @@ pub open spec fn conn_owed_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& old.v_phase_spec() is Closing && new.v_phase_spec() is Closing && new.lc.lc.owed_spec() ==> old.lc.lc.owed_spec()
 }
 
+/// `conn_owed_kept` of a poll that sends nothing (`none`).
+pub open spec fn conn_owed_unsent(old: SpecConn, new: SpecConn, none: bool) -> bool {
+    none ==> conn_owed_kept(old, new)
+}
+
 /// The ground of a silent end off the timers, for every op but `poll_transmit` and `on_timeout` (`v_timed_out`): a
 /// connection it Closed is `conn_stranded`. It composes, as a Closed connection keeps its paths and the peer's IDs.
 pub open spec fn conn_rx_ended(old: SpecConn, new: SpecConn) -> bool {

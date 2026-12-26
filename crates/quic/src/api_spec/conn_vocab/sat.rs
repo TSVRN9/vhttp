@@ -2175,17 +2175,6 @@ proof fn lemma_sat_open_inv_sent(w: SatOpen, p: SatOpenParts)
     lemma_sat_halves(w.zy, w.tp);
 }
 
-/// `lemma_sat_open_tied` of the view after the send alone (for the rlimit of its user).
-#[verifier::spinoff_prover]
-proof fn lemma_sat_zy_tied(w: SatOpen, p: SatOpenParts)
-    requires
-        sat_open_base(w, p),
-    ensures
-        crate::rfc_conn::conn_tied(w.zy),
-{
-    lemma_sat_open_tied(w, p);
-}
-
 /// `lemma_sat_open_tied` of the view after the handshake alone (for the rlimit of its user).
 #[verifier::spinoff_prover]
 proof fn lemma_sat_zo_tied(w: SatOpen, p: SatOpenParts)

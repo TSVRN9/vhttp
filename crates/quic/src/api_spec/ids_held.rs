@@ -1,5 +1,5 @@
 //! The client holds no more of our connection IDs than it allows (RFC 9000 §5.1.1): one, the handshake's, until its transport parameters
-//! are there, and at most its active_connection_id_limit after. The connection keeps it (`conn_inv`); by the frames, `lemma_ids_held`.
+//! are there, and at most its active_connection_id_limit after. The connection keeps it (`conn_inv`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -87,18 +87,6 @@ proof fn lemma_count(a: Seq<LocalEntry>, s: Set<u64>)
     }
 }
 
-/// The numbers `s` were issued, and the client retired none of them: they are at most its limit.
-pub proof fn lemma_ids_held(l: LocalCids, t: TransportParams, s: Set<u64>)
-    requires
-        ids_allowed(l, Some(t)),
-        forall|q: u64| #[trigger] s.contains(q) ==> q < l.issued().len() && !id_ended(l, q),
-    ensures
-        s.len() <= 1 || s.len() <= t@.active_connection_id_limit,
-{
-    reveal(ids_allowed);
-    lemma_count(l.active_spec(), s);
-}
-
 // =====================================================================================================================
 // By the frames
 // =====================================================================================================================
@@ -108,6 +96,11 @@ pub proof fn lemma_ids_held(l: LocalCids, t: TransportParams, s: Set<u64>)
 pub open spec fn ids_live(v: SpecConn, d: SpecOutDatagram) -> bool {
     let y = ids_of(sent_frames(d.packets));
     forall|i: int| 0 <= i < y.len() ==> local_has_seq(v.cids.local_cids.active_spec(), (#[trigger] y[i]).0)
+}
+
+/// The same of what a poll returned, if anything.
+pub open spec fn ids_lived(v: SpecConn, r: Option<SpecOutDatagram>) -> bool {
+    r matches Some(d) ==> ids_live(v, d)
 }
 
 pub proof fn lemma_ids_live(o: SpecConn, v: SpecConn, d: SpecOutDatagram)
