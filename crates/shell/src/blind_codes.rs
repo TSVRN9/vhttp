@@ -39,31 +39,6 @@ proof fn lemma_for(h: Seq<Ev>, l: Life, m: Life, n: nat)
     }
 }
 
-#[verifier::spinoff_prover]
-proof fn lemma_got(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, n: nat)
-    requires
-        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
-    ensures
-        packets_got(h, cfg, l, n) == packets_got(h, cfg, m, n),
-    decreases n,
-{
-    hide(names);
-    hide(packets_from);
-    lemma_blind_ends(h, l, m);
-    lemma_flip(l, m);
-    if 0 < n <= h.len() && n - 1 >= born(l) {
-        lemma_got(h, cfg, l, m, (n - 1) as nat);
-        if let Some(c) = dcid_of(ev_data(h[n - 1])) {
-            if names(h, cfg, l, n - 1, c) {
-                lemma_blind_named(h, cfg, m, l, n - 1, c);
-            }
-            if names(h, cfg, m, n - 1, c) {
-                lemma_blind_named(h, cfg, l, m, n - 1, c);
-            }
-        }
-    }
-}
-
 proof fn lemma_strip_count(a: Seq<Act>)
     ensures
         packets_opened(a) == packets_opened(strip(a)),
@@ -88,7 +63,6 @@ proof fn lemma_aead(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, 
 {
     lemma_folds(h, cfg, l, m, a, b);
     lemma_for(h, l, m, turn_end(h, a));
-    lemma_got(h, cfg, l, m, turn_end(h, a));
     lemma_strip_count(a);
     lemma_strip_count(b);
     let k = PacketKind::OneRtt;
@@ -284,6 +258,7 @@ pub open spec fn may_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 proof fn lemma_may_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         may_close(h, cfg, l, a, false, KEY_UPDATE_ERROR),
+        !keys_misused(h, cfg, l, a),
     ensures
         may_early(h, cfg, l, a),
 {
@@ -483,12 +458,13 @@ proof fn lemma_key_update(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
         arms(h, cfg, m, b, KEY_UPDATE_ERROR),
 {
     hide(may_close);
-    if may_close(h, cfg, l, a, false, KEY_UPDATE_ERROR) {
+    reveal(keys_misused);
+    if update_early(h, cfg, l, a) || keys_crossed(h, cfg, l, a) {
+        lemma_early(h, cfg, l, m, a, b);
+    } else {
         lemma_may_is(h, cfg, l, a);
         lemma_may_early(h, cfg, l, m, a, b);
         lemma_is_may(h, cfg, m, b);
-    } else {
-        lemma_early(h, cfg, l, m, a, b);
     }
 }
 

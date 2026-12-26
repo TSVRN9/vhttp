@@ -176,7 +176,7 @@ pub proof fn lemma_pn_reuse_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 /// More than three times what came from an address not validated goes to it (RFC 9000 §8.1).
 pub proof fn lemma_amplification_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
-        !validated(h, a, ev_peer(h[at])),
+        !validated(h, a, ev_peer(h[at])) && !token_from(h, cfg, l, ev_peer(h[at])),
         bytes_to(h, a, ev_peer(h[at])) + ev_data(h[at]).len() > 3 * bytes_for(h, l, at as nat, ev_peer(h[at])),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),

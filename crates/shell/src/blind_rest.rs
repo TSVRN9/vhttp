@@ -294,13 +294,27 @@ proof fn lemma_app_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act
     lemma_folds(h, cfg, l, m, a, b);
 }
 
+/// INVALID_TOKEN's reason is the token of the first datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_may_token(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        same_life(l, m) && l.acts.len() > 0,
+        alike(l, m, a, b),
+        may_close(h, cfg, l, a, false, INVALID_TOKEN),
+    ensures
+        may_close(h, cfg, m, b, false, INVALID_TOKEN),
+{
+    lemma_folds(h, cfg, l, m, a, b);
+    lemma_blind_ends(h, l, m);
+}
+
 /// Three codes are in blind_codes.rs. For the others `may_close` reads no act of recovery's.
 #[verifier::spinoff_prover]
 proof fn lemma_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, app: bool, c: u64)
     requires
         alike(l, m, a, b),
         may_close(h, cfg, l, a, app, c),
-        app || c != AEAD_LIMIT_REACHED && c != KEY_UPDATE_ERROR && c != CONNECTION_ID_LIMIT_ERROR,
+        app || c != AEAD_LIMIT_REACHED && c != KEY_UPDATE_ERROR && c != CONNECTION_ID_LIMIT_ERROR && c != INVALID_TOKEN,
     ensures
         may_close(h, cfg, m, b, app, c),
 {
@@ -342,7 +356,7 @@ proof fn lemma_app_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 #[verifier::spinoff_prover]
 proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, app: bool, c: u64)
     requires
-        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
+        same_life(l, m) && life_timed(h, l) && life_timed(h, m) && l.acts.len() > 0,
         alike(l, m, a, b),
         close_known(h, cfg, l, a, k, app, c),
     ensures
@@ -356,6 +370,8 @@ proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>,
         lemma_broken(h, cfg, l, m, a, b, false, c);
     } else if c == AEAD_LIMIT_REACHED || c == KEY_UPDATE_ERROR || c == CONNECTION_ID_LIMIT_ERROR {
         crate::blind_codes::lemma_codes(h, cfg, l, m, a, b, k, c);
+    } else if may_close(h, cfg, l, a, false, c) && c == INVALID_TOKEN {
+        lemma_may_token(h, cfg, l, m, a, b);
     } else if may_close(h, cfg, l, a, false, c) {
         lemma_may(h, cfg, l, m, a, b, false, c);
     } else if closed_by_them(h, a) && c == NO_ERROR {

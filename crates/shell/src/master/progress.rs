@@ -537,12 +537,13 @@ pub open spec fn eliciting_since(a: Seq<Act>) -> bool
     }
 }
 
-/// The idle timeout: the smaller of the two advertised, a zero standing for none, but at least three PTOs.
+/// The idle timeout: the smaller of the two advertised, a zero standing for none, but at least three PTOs. With `long`, the latest a server may
+/// take it to be: each PTO that expired since the last acknowledgement doubled the current one (RFC 9002 §6.2.1).
 pub open spec fn idle_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> Option<int> {
     let x = cfg.params@.max_idle_timeout;
     let y = their_tp(tls(h, cfg, l, a).1).max_idle_timeout;
     let m = if x == 0 { y } else if y == 0 || x < y { x } else { y };
-    let p = kept_for(h, cfg, l, a, long);
+    let p = kept_for(h, cfg, l, a, long) * if long { pow2(pto_count(h, cfg, l, a)) } else { 1 };
     if m == 0 {
         None
     } else {

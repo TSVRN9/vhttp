@@ -415,13 +415,15 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
     //# integrity limit for the selected AEAD, the endpoint MUST immediately
     //# close the connection with a connection error of type
     //# AEAD_LIMIT_REACHED and not process any more packets.
-    ||| !app && c == AEAD_LIMIT_REACHED && (packets_got(h, cfg, l, turn_end(h, a)) > integ_limit() + packets_opened(a) || {
+    // those of every datagram that is the connection's, one to an ID the client has retired and we still know among them
+    ||| !app && c == AEAD_LIMIT_REACHED && (packets_for(h, l, turn_end(h, a)) > integ_limit() + packets_opened(a) || {
         //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
         //# It is RECOMMENDED that endpoints immediately close the
         //# connection with a connection error of type AEAD_LIMIT_REACHED before
         //# reaching a state where key updates are not possible.
         &&& sealed(a, PacketKind::OneRtt, gen_sent(a)) >= ku_close_at()
-        &&& !(hs_complete(h, cfg, l, a) && gen_acked(h, a, gen_sent(a)))
+        // the client may have acknowledged a packet under our newest keys and sent none under its own: then the old ones are still needed (§6.1)
+        &&& !(hs_complete(h, cfg, l, a) && gen_acked(h, a, gen_sent(a))) || gen_got(a) < gen_sent(a)
     })
     //= https://www.rfc-editor.org/rfc/rfc9001#section-6.2
     //# An
@@ -448,6 +450,15 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
         0 <= i < r < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && a[i]->Sent_ps[j].kind is OneRtt && a[r] is Opened
             && a[r]->Opened_p.kind is OneRtt && a[r]->Opened_gen < a[i]->Sent_gens[j] && 0 <= m < a[r]->Opened_p.frames.len() && (
         a[r]->Opened_p.frames[m] matches SpecFrame::Ack(x) && ack_contains(x, a[i]->Sent_ps[j].pn))
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.2
+    //# Instead, the
+    //# server SHOULD immediately close (Section 10.2) the connection with an
+    //# INVALID_TOKEN error.
+    // the token of the client's first datagram is a Retry's of ours, and expired or another address's
+    ||| !app && c == INVALID_TOKEN && token_in(h, cfg, born(l)) is Stale && !hs_complete(h, cfg, l, a)
+    // the same two mistakes, by packets that came and need not have been opened: a server may refuse one before it reads its frames, and the
+    // packet that began a generation may have been dropped
+    ||| !app && c == KEY_UPDATE_ERROR && keys_misused(h, cfg, l, a)
     ||| app && app_may(h, cfg, l, a, c)
 }
 
@@ -540,6 +551,12 @@ pub open spec fn keys_crossed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
         && f < g && n > pn
 }
 
+/// Either of the two.
+#[verifier::opaque]
+pub open spec fn keys_misused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    update_early(h, cfg, l, a) || keys_crossed(h, cfg, l, a)
+}
+
 /// The packets of `d` from its `n`-th on.
 pub open spec fn packets_from(d: Seq<u8>, n: nat) -> nat
     decreases d.len() - n,
@@ -551,21 +568,7 @@ pub open spec fn packets_from(d: Seq<u8>, n: nat) -> nat
     }
 }
 
-/// The packets in the datagrams among the first `n` events that name the connection, and those of them that opened: the
-/// rest did not.
-pub open spec fn packets_got(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: nat) -> nat
-    decreases n,
-{
-    if n == 0 || n > h.len() || n - 1 < born(l) {
-        0
-    } else {
-        packets_got(h, cfg, l, (n - 1) as nat) + match h[n - 1] {
-            Ev::Recv { bytes, .. } if n - 1 == born(l) || (dcid_of(bytes) matches Some(c) && names(h, cfg, l, n - 1, c)) => packets_from(bytes, 0),
-            _ => 0,
-        }
-    }
-}
-
+/// The packets that opened.
 pub open spec fn packets_opened(a: Seq<Act>) -> nat
     decreases a.len(),
 {
@@ -859,7 +862,18 @@ pub open spec fn reason_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x:
     &&& broken(h, cfg, l, a, x, y) || may_close(h, cfg, l, a, x, y) || closed_by_them(h, a) && !x && y == NO_ERROR
     &&& closed_by_us(h, a) matches Some(z) ==> z == (x, y) || !z.0 && z.1 == APPLICATION_ERROR && x
     // a violation is never passed over for a milder code
-    &&& must_close(h, cfg, l, a) && !closed_by_them(h, a) ==> broken(h, cfg, l, a, x, y)
+    &&& must_close(h, cfg, l, a) && !closed_by_them(h, a) && !(!x && stopped_short(h, cfg, l, a, y)) ==> broken(h, cfg, l, a, x, y)
+}
+
+/// The connection ended with `y` at a frame of the last packet that came, for which an RFC permits it, and no violation came before that. What
+/// stands behind the frame in its packet was never processed, nor were the bytes before it handed on: no violation in them was passed over.
+#[verifier::opaque]
+pub open spec fn stopped_short(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: u64) -> bool {
+    exists|n: int, i: int| {
+        &&& #[trigger] frame_closed(h, cfg, l, a, n, i, y)
+        &&& !must_close(h, cfg, l, a.take(n))
+        &&& forall|k: int| n < k < a.len() ==> !((#[trigger] a[k]) is Opened) && !(a[k] is Refused)
+    }
 }
 
 /// D: a CONNECTION_CLOSE carries a reason an RFC gives, and the same one each time.
@@ -888,7 +902,7 @@ pub open spec fn app_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c:
 }
 
 /// D1, as far as the server's lives are proved to keep it: code `c` of a CONNECTION_CLOSE sent after the acts `a` in a packet of kind `k`
-/// is one an RFC gives. What it leaves open of `close_ok` is named here (rows mm-close-refused, mm-close-hsdone, mm-close-goaway, mm-close-aead, mm-close-early and mm-close-ids).
+/// is one an RFC gives. What it leaves open of `close_ok` is named here (rows mm-close-refused, mm-close-hsdone, mm-close-goaway, mm-close-aead and mm-close-ids).
 pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64) -> bool {
     if app {
         k is OneRtt && app_known(h, cfg, l, a, c)
@@ -900,7 +914,7 @@ pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         ||| !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] app_known(h, cfg, l, a, y)
         // how many packets a key sealed or can have failed to open; `may_close` counts them more closely (row mm-close-aead)
         ||| c == AEAD_LIMIT_REACHED && keys_worn(h, l, a)
-        // what was wrong with the client's keys; `may_close` asks more of the packet (row mm-close-early)
+        // what was wrong with the client's keys, as `may_close` has it too
         ||| c == KEY_UPDATE_ERROR && (update_early(h, cfg, l, a) || keys_crossed(h, cfg, l, a))
         // the frame it closed for is the last that `ids_over` counts; how it counts is open (row mm-close-ids)
         ||| c == CONNECTION_ID_LIMIT_ERROR && exists|n: int| 0 < n <= frames_in(h, a).len() && frames_in(h, a)[n - 1].f is NewConnectionId && #[trigger] ids_over(

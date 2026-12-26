@@ -15,6 +15,7 @@ pub mod caused;
 pub mod clauses;
 pub mod closed;
 pub mod closes;
+pub mod closes_lawful;
 pub mod conns;
 pub mod cost;
 pub mod decided;

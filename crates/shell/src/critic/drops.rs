@@ -65,7 +65,7 @@ pub proof fn lemma_no_retired_own_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 /// MM-34 (fixed): a connection is closed for the integrity limit that its own packets are far from (RFC 9001 §6.6).
 pub proof fn lemma_integrity_by_history_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
-        packets_got(h, cfg, l, turn_end(h, a)) <= integ_limit(),
+        packets_for(h, l, turn_end(h, a)) <= integ_limit(),
         sealed(a, PacketKind::OneRtt, gen_sent(a)) < ku_close_at(),
     ensures
         !may_close(h, cfg, l, a, false, AEAD_LIMIT_REACHED),
