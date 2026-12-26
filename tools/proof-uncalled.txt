@@ -57,7 +57,6 @@ quic::lemma_opened_unreleased	client lemma (H34F-R9): the only statement that st
 quic::lemma_probes_out_nonvacuous	non-vacuity witness for conn_step_poll_transmit's probes_out clause (QC6CUT5-R1): its value is that it verifies; nothing calls a witness
 quic::lemma_rec_armed_nonvacuous	non-vacuity witness (QC6-CUT4, C7) for next_timeout_ok's liveness clause: nothing calls a witness
 quic::lemma_request_stream_in_room	client lemma (QS-4b, G1) over ConnApi's relations: the only statement that a request stream no op ends stays in the peer's room; conn_inv (api/conn.rs) names it
-quic::lemma_v_peer_open_le_limit	client lemma (QS4-R3, G1; RFC 9000 §4.6, RFC 9114 §6.2) over ConnApi's view: open <= room <= H3_MAX_PEER_STREAMS; conn_inv (api/conn.rs) names it, the glue reads Streams::lemma_peer_room directly
 quic::sat_H3ServerApi	satisfiability witness (design §7.3) for H3ServerApi's relations: nothing calls a witness
 quic::sat_RouteApi	satisfiability witness (design §7.3) for RouteApi's relations: nothing calls a witness
 quic::theorem_recv_frame_order_free	theorem for review (RFC 9000 §2.2): what a stream receives does not depend on the order or duplication of its frames, deliveries included; the only statement of it for the frame path
@@ -82,4 +81,4 @@ tls::theorem_run_rfc8446	clause C over any run of spec_on_crypto, for the master
 tls::theorem_server_no_second_hrr	the only statement that the server never sends a second HelloRetryRequest, by phase or by random (RFC 8446 s4.1.4); a theorem about spec_step, no caller
 tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes RFC 9000 s7.5 requires buffered is never refused CRYPTO_BUFFER_EXCEEDED
 shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
-shell::theorem_moves	clause E6 over the lives, for the final assembly to call once `asleep_ok` of the lives is proved (docs/areas/cl-moves.md, carryover owes-lift)
+shell::theorem_moves	clause E6 over the lives, for the final assembly to call once `asleep_ok` of the lives and `replies_due` are proved (docs/areas/cl-soon.md, carryovers owes-lift, moves-replies-due)

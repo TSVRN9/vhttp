@@ -291,6 +291,11 @@ STREAMS_STEP['backlog_step'] = [c.replace('conn_judges_kept(', 'conn_judged(') f
     'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1']
 STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)', 'conn_hist_sent(old, new, ISet::empty(), None, frame_set(new.v_polled()))',
                                  'frames_held(new.v_streams_view(), new.v_polled())', 'conn_credits_sent(old, new)']
+# E6 (streams/turns.rs): beside each clause on the streams' history, that no stream waits longer to be read; backlog_step's brings it nearer.
+for _op, _cs in STREAMS_STEP.items():
+    _at = [i for i, c in enumerate(_cs) if c.startswith('conn_hist_')]
+    if _at:
+        _cs.insert(_at[0] + 1, 'conn_turn_served(old, new)' if _op == 'backlog_step' else 'conn_turn(old, new)')
 # Ruling H34F-R15: poll_stream_events hands the events over and its streams take a `poll_steps` over them (each
 # taken event returns its bytes' credit and lets its stream deliver again), so its frame no longer keeps the streams.
 STREAMS_STEP['poll_stream_events'] = ['conn_poll_step(old, new)']

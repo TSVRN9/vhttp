@@ -190,3 +190,9 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **"A packet with X opened" is not "X was processed".** The server stops at the frame it closes for, and what stands behind it in the packet was never read: ask of each clause over `frames_in` what it does with that packet (`after_theirs`,
   docs/rca/2026-12-26-close-behind-an-error.md).
 - A count per address: "what is owed on each path is at most the statement's own count", and "0 is at most the count of every address that no path has".
+
+## From cl-soon
+- **"It is used soon" needs a number that no call raises and each serving call lowers** (`streams::turns_left`, `h3s_ahead`). State it as a clause of the step relation (`turn_by`), carry it over the run, and the count of calls is that number at the start.
+  Name what the number is of (this byte, this request): a sum over all streams goes up with whatever else comes in.
+- **A premise about a state at every moment is often false for a few moments** (`replies_due`: no output waits). Before you ask for it, run the client that makes it false. Then ask how long, not whether, and leave the count room for it.
+- **An attack that fails must fail for the reason you write down.** Vary what the attacker holds back (its first burst, its pace, its acknowledgements), and check that the test's server does all that the shell does between datagrams.

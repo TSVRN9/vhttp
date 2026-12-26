@@ -2618,6 +2618,7 @@ impl Connection {
             // RFC 9000 §8.2.4: the timer only abandons a validation whose time is over.
             crate::api_spec::conn_paths::conn_paths_timed(old(self).view_spec(), final(self).view_spec()),
             conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
+            conn_turn(old(self).view_spec(), final(self).view_spec()),
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): no path added or removed (a failed one is kept, §8.2.4).
             conn_paths_kept(old(self).view_spec(), final(self).view_spec()),

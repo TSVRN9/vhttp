@@ -10,7 +10,7 @@ use crate::compose::slot_tail;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use crate::units::{request_met, slot_inv, slots_inv, tail_served, torn, units_inv, work_due};
+use crate::units::{request_met, slot_inv, slots_inv, tail_served, torn, unit_served, units_inv, work_due};
 #[cfg(verus_keep_ghost)]
 use quic::h3_server_api::h3s_req_due;
 #[cfg(verus_keep_ghost)]
@@ -98,6 +98,27 @@ pub proof fn lemma_tail_served(c: ConnId, qs: Seq<SpecQuicServer>, vs: Seq<SpecS
     }
     assert(request_met(c, vs, j));
     assert(vs[0].slots[c].q == qs[0]);
+}
+
+/// `unit_served` of a unit that worked on slot `c`.
+pub proof fn lemma_unit_served(old: SpecServer, c: ConnId, qs: Seq<SpecQuicServer>, vs: Seq<SpecServer>)
+    requires
+        tail_done(qs),
+        tail_shows(c, qs, vs),
+        units_frame(old, vs.last(), Some(c)),
+    ensures
+        unit_served(old, c, vs),
+{
+    reveal(tail_done);
+    reveal(tail_shows);
+    reveal(unit_served);
+    crate::flushed::lemma_others_frame(old, Some(c), vs.last());
+    let j = choose|j: int| 0 <= j < qs.len() && #[trigger] met_at(qs, j);
+    assert(vs[j].slots[c].q == qs[j]);
+    if j + 1 < qs.len() {
+        assert(vs[j + 1].slots[c].q == qs[j + 1]);
+    }
+    assert(request_met(c, vs, j));
 }
 
 /// The unit's views from its main step on: one per call on slot `c`, then, with `drop`, the slot removed (table `td`).

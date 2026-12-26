@@ -336,6 +336,7 @@ pub proof fn lemma_unit_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         reveal(conn_ok);
         assert(conn_moved(cert_names(run[k].cfg), old.slots[c].q, new.slots[c].q));
         quictls::api::lemma_told(old.slots[c].q, new.slots[c].q);
+        quic::h3s_once::lemma_once_same(old.slots[c].q.h3s, old.slots[c].q.h3s);
     }
     if new.slots[c].q.h3s.h3.v_goaways().len() > 0 {
         if old.slots.contains_key(c) && old.slots[c].q.h3s.h3.v_goaways().len() > 0 {

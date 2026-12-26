@@ -1,10 +1,11 @@
 //! Clause E6 of the master statement over the lives: whatever the others do, a connection that owes something is not passed over for
-//! more than `stall_turns` turns a round (`master::moves`), from two things said of each connection by itself.
+//! more than `stall_turns` turns a round (`master::moves`), from three things said of each connection by itself.
 //! - `slots_rest`: `asleep_ok`, at every clock read and not only at the end of a wait: what a connection owes there and could do, the
 //!   backlog has it queued for or its timer is due for (`keeps`). Where neither is, it owes nothing: that is `asleep_ok` of its life
 //!   until its own timer (`lemma_rests_asleep`), and so of every wait that ends sooner (`lemma_asleep_sooner`).
 //! - `done_soon`: a connection queued to use what it received has used it after a few pumps (`tries`), so many as `rounds` allows. It is what
-//!   `asleep_ok` cannot say: a connection that is never out of the backlog.
+//!   `asleep_ok` cannot say: a connection that is never out of the backlog. `soon::lemma_done_soon` proves it.
+//! - `replies_due`: why a connection may leave a request unanswered, which its own calls do not say in the master's words.
 //! The schedule does the rest (`waits`): the backlog's place comes up within 204 turns, a due timer's within 102, and a turn whose draw
 //! was no use costs itself alone, which `chances` leaves out as well (`turn_lives::lemma_bad_unlucky`).
 #![allow(unused_imports)]
@@ -15,8 +16,12 @@ use crate::blind::lemma_blind_until;
 #[cfg(verus_keep_ghost)]
 use crate::blind_recv::lemma_same_unlucky;
 #[cfg(verus_keep_ghost)]
+use crate::compose::stretch;
+#[cfg(verus_keep_ghost)]
 use crate::exact::{led_of, lives_are};
 use crate::fair::*;
+#[cfg(verus_keep_ghost)]
+use crate::flushed::polls_end;
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::story::{accounted_by, Story};
@@ -115,7 +120,7 @@ pub open spec fn tries(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, 
 /// While life `j`, in slot `c`, has `d` to do at every clock read from step `x` to step `y`, it takes no more than so many pumps.
 #[verifier::opaque]
 pub open spec fn done_in(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, c: ConnId, x: int, y: int, d: Duty) -> bool {
-    0 <= x <= y < t.r.ts.len() && leads(t.run, t.units, t.at[x], c, j) && debt_all(t.r, h, cfg, ls[j], d, x, y) ==> tries(t.r, h, cfg, ls[j], c, d, x, y, false) + 2 <= 5
+    x <= y && reads_at(t.r, x) && reads_at(t.r, y) && leads(t.run, t.units, t.at[x], c, j) && debt_all(t.r, h, cfg, ls[j], d, x, y) ==> tries(t.r, h, cfg, ls[j], c, d, x, y, false) + 2 <= 5
         * rounds(cfg, d)
 }
 
@@ -134,7 +139,58 @@ pub open spec fn rests_all(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Conn
 /// What was received is used up after a few pumps.
 #[verifier::opaque]
 pub open spec fn done_soon(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    forall|j: int, c: ConnId, x: int, y: int, d: Duty| uses(d) ==> #[trigger] done_in(t, h, cfg, ls, j, c, x, y, d)
+    forall|j: int, c: ConnId, x: int, y: int, d: Duty| 0 <= j < ls.len() && uses(d) ==> #[trigger] done_in(t, h, cfg, ls, j, c, x, y, d)
+}
+
+/// At the clock read of step `k`, if life `l` in slot `c` owes request `id` its response and nothing but the server keeps it from
+/// answering, the connection did not cut the stream off.
+#[verifier::opaque]
+pub open spec fn reply_due(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, k: int, id: u64) -> bool {
+    let q = t.r.views[k].slots[c].q;
+    owed_at(t.r, h, cfg, l, Duty::Reply(id), k) && q.h3s.conn.v_phase_spec() is Open ==> !crate::no_reply_lost::cut_off(q, id)
+}
+
+/// The response is owed at step `k` and could go out, and yet other output of the connection waits before it.
+#[verifier::opaque]
+pub open spec fn out_waits(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, id: u64, k: int) -> bool {
+    owed_at(r, h, cfg, l, Duty::Reply(id), k) && r.views[k].slots[c].q.h3s.pending.len() > 0
+}
+
+/// `tries`, of the pumps that follow such a clock read alone.
+pub open spec fn late(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, id: u64, x: int, y: int, w: bool) -> nat
+    decreases y - x,
+{
+    if x >= y {
+        0
+    } else {
+        let w2 = w || out_waits(r, h, cfg, l, c, id, x);
+        if r.ts[x].pumped == Some(c) {
+            late(r, h, cfg, l, c, id, x + 1, y, false) + if w2 {
+                1nat
+            } else {
+                0nat
+            }
+        } else {
+            late(r, h, cfg, l, c, id, x + 1, y, w2)
+        }
+    }
+}
+
+/// Output that nothing keeps back (`clogged` says what may) is gone after a few pumps: what a pump leaves queued is a write to a stream the
+/// client stopped, or a GOAWAY behind others, and each pump tries sixteen.
+#[verifier::opaque]
+pub open spec fn few_late(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, j: int, x: int, y: int, id: u64) -> bool {
+    x <= y && reads_at(t.r, x) && reads_at(t.r, y) && leads(t.run, t.units, t.at[x], c, j) && leads(t.run, t.units, t.at[y], c, j) && debt_all(
+        t.r, h, cfg, l, Duty::Reply(id), x, y) ==> late(t.r, h, cfg, l, c, id, x, y, false) <= 100
+}
+
+/// So of every connection and every request: `turned_away`, `over_their_limit`, `stream_stopped` and `clogged` of the acts are why a
+/// connection does not answer (row moves-replies-due).
+#[verifier::opaque]
+pub open spec fn replies_due(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    &&& forall|k: int, c: ConnId, j: int, id: u64|
+        reads_at(t.r, k) && 0 <= j < ls.len() && leads(t.run, t.units, t.at[k], c, j) ==> #[trigger] reply_due(t, h, cfg, ls[j], c, k, id)
+    &&& forall|j: int, c: ConnId, x: int, y: int, id: u64| 0 <= j < ls.len() ==> #[trigger] few_late(t, h, cfg, ls[j], c, j, x, y, id)
 }
 
 // =====================================================================================================================
@@ -153,14 +209,18 @@ proof fn lemma_asleep_rests(h: Seq<Ev>, cfg: SpecConfig, l: Life, v: SpecServer,
 }
 
 /// **What the clause rests on**, `asleep_ok` of the lives: at every clock read, slept or not, every connection owes nothing before its own
-/// timer; or it is queued or its timer is due, and then what it owes is of the kind that these serve (`keeps`).
+/// timer; or it is queued or its timer is due, and then what it owes is of the kind that these serve (`keeps`). One that is not open any more
+/// owes nothing of what it received, whether queued or not: what ended it, its acts show (`master::ending`).
 #[verifier::opaque]
 pub open spec fn lives_asleep(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|k: int, c: ConnId, j: int| reads_at(t.r, k) && #[trigger] leads(t.run, t.units, t.at[k], c, j) ==> {
         let (v, l) = (t.r.views[k], ls[j]);
         let n = v.hist.len() as int;
-        ||| asleep_ok(h.take(n), cfg, l, until_tick(l, n)->0, timer_of(v, c))
-        ||| (v.backlog.contains(c) || slot_due(v, c, v.last_now)) && rests(h, cfg, l, v, c)
+        &&& {
+            ||| asleep_ok(h.take(n), cfg, l, until_tick(l, n)->0, timer_of(v, c))
+            ||| (v.backlog.contains(c) || slot_due(v, c, v.last_now)) && rests(h, cfg, l, v, c)
+        }
+        &&& !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) ==> forall|d: Duty| uses(d) ==> !#[trigger] owing(h, cfg, l, n, timer_of(v, c), d)
     }
 }
 
@@ -182,7 +242,7 @@ proof fn lemma_slots_rest(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
 }
 
 /// Only a deadline is owed by a time.
-proof fn lemma_debt_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: Option<u64>, t: Option<u64>, d: Duty)
+pub proof fn lemma_debt_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: Option<u64>, t: Option<u64>, d: Duty)
     ensures
         !(d is Wake) ==> debt(h, cfg, l, a, u, d) == debt(h, cfg, l, a, t, d),
         d matches Duty::Wake(x) ==> (debt(h, cfg, l, a, u, d) <==> due_at(h, cfg, l, a, x) && !(u matches Some(u) && u <= x)),
@@ -227,7 +287,7 @@ pub open spec fn over_all(r: Run, h: Seq<Ev>) -> bool {
 
 /// Step `k`, in the history.
 #[verifier::spinoff_prover]
-proof fn lemma_step_in(r: Run, h: Seq<Ev>, k: int)
+pub proof fn lemma_step_in(r: Run, h: Seq<Ev>, k: int)
     requires
         over_all(r, h),
         0 <= k < r.ts.len(),
@@ -692,7 +752,7 @@ proof fn lemma_slot_small(v: SpecServer, c: ConnId)
 {
 }
 
-proof fn lemma_run_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+pub proof fn lemma_run_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),
     ensures
@@ -703,7 +763,7 @@ proof fn lemma_run_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 
 /// It is one slot from clock read to clock read.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_there(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, x: int, y: int, d: Duty) -> (c: ConnId)
+pub proof fn lemma_slot_there(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, x: int, y: int, d: Duty) -> (c: ConnId)
     requires
         told_ok(t, h, cfg, ls, ms),
         0 <= j < ms.len(),
@@ -723,7 +783,7 @@ proof fn lemma_slot_there(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m
     c
 }
 
-proof fn lemma_in_debt(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, d: Duty, x: int, y: int, k: int)
+pub proof fn lemma_in_debt(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, d: Duty, x: int, y: int, k: int)
     requires
         debt_all(r, h, cfg, l, d, x, y),
         x <= k <= y,
@@ -735,7 +795,7 @@ proof fn lemma_in_debt(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, d: Duty, x:
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_slot_stays(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, x: int, k: int, c: ConnId, e: ConnId)
+pub proof fn lemma_slot_stays(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, x: int, k: int, c: ConnId, e: ConnId)
     requires
         told_ok(t, h, cfg, ls, ms),
         0 <= x <= k < t.r.ts.len(),
@@ -762,7 +822,9 @@ pub open spec fn woven_at_ok(t: Told) -> bool {
     &&& t.at.len() == t.r.views.len()
     &&& forall|k: int| 0 <= k < t.at.len() ==> 0 <= #[trigger] t.at[k] < t.run.len() && t.run[t.at[k]] == t.r.views[k]
     &&& forall|j: int, k: int| 0 <= j <= k < t.at.len() ==> #[trigger] t.at[j] <= #[trigger] t.at[k]
-    &&& forall|k: int| 0 <= k < t.r.ts.len() ==> clock_first(#[trigger] t.r.ts[k], t.units, t.at[k])
+    &&& forall|k: int| 0 <= k < t.r.ts.len() ==> clock_first(#[trigger] t.r.ts[k], t.units, t.at[k], t.at[k + 1])
+    &&& forall|k: int| 0 <= k < t.r.ts.len() ==> stretch(t.run, t.units, t.at[k], t.at[k + 1], Some(#[trigger] t.r.ts[k]))
+    &&& forall|k: int| 0 <= k < t.at.len() ==> polls_end(t.run, t.units, 0, #[trigger] t.at[k])
 }
 
 /// `t` is the schedule of a run the server theorem holds of, with history `h`; `ls` are its lives, and `ms` those with loss recovery's
@@ -799,7 +861,7 @@ proof fn lemma_bad_known(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
         }
         assert(t.run[t.at[k]] == r.views[k] && clock_next(t.run, t.units, t.at[k])) by {
             reveal(woven_at_ok);
-            assert(clock_first(r.ts[k], t.units, t.at[k]));
+            assert(clock_first(r.ts[k], t.units, t.at[k], t.at[k + 1]) && t.at[k + 1] < t.run.len());
         }
         assert(h.take(r.views[k].hist.len() as int) =~= h.subrange(0, r.views[k].hist.len() as int));
         assert(h.take(r.views[k + 1].hist.len() as int) =~= h.subrange(0, r.views[k + 1].hist.len() as int));
@@ -897,7 +959,7 @@ proof fn lemma_few_of(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
 }
 
 /// **E6 of one duty.** From clock read `m` to clock read `n` life `j` has `d` to do; then the turns between in which it could have done
-/// it are few. (At the clock's last value, 2^64 - 1 microseconds, no timer can be moved past it.)
+/// it are few. (At the clock's last value, 2^64 - 1 microseconds, no timer could be moved past it; it is never read: `lemma_clock_ends`.)
 #[verifier::spinoff_prover]
 pub proof fn lemma_moves(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, m: int, n: int, d: Duty)
     requires
@@ -1020,14 +1082,32 @@ pub open spec fn all_move(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d)
 }
 
+/// No turn has the clock's last value for its time: no read is it (`clock_ok`), and a turn's time is one that was read.
+proof fn lemma_clock_ends(h: Seq<Ev>, at: int)
+    requires
+        one_clock(h),
+        0 <= at < h.len(),
+        h[0] is Start,
+    ensures
+        ev_now(h[tick_of(h, at)]) < u64::MAX,
+    decreases at,
+{
+    if at > 0 {
+        lemma_clock_ends(h, at - 1);
+        assert(clock_ok(h, at));
+    }
+}
+
 /// The schedule `r` of the server's own account `y` (`story::accounted_by`): `Server` keeps both, of one run.
 pub open spec fn told_of(r: Run, y: Story) -> Told {
     Told { r, run: y.run, units: y.units, at: choose|at: Seq<int>| #[trigger] woven_at(r, y.run, y.units, at) }
 }
 
 /// **Clause E6 over the lives.** The server's schedule and its account, as it keeps them; of the lives, that each rests where the server
-/// has nothing in hand for it (`lives_asleep`: `asleep_ok`), and that what one received it has used after a few pumps (`done_soon`). Then no
-/// connection that has something to do waits longer than the master allows (`master::moves`), up to the clock's last value.
+/// has nothing in hand for it (`lives_asleep`: `asleep_ok`), and that a response owed was not refused, nor waits long behind
+/// other output (`replies_due`); that the bytes that came in and the
+/// requests are done with after a few pumps, `soon::lemma_done_soon` proves. Then no connection that has something to do waits longer than the
+/// master allows (`master::moves`).
 pub proof fn theorem_moves(r: Run, v: SpecServer, next: bool, y: Story)
     requires
         run_at(r, v, next),
@@ -1035,15 +1115,20 @@ pub proof fn theorem_moves(r: Run, v: SpecServer, next: bool, y: Story)
         accounted_by(v.hist, v.cfg, y),
         asides_few(r.ts),
         lives_asleep(told_of(r, y), v.hist, v.cfg, y.whole()),
-        done_soon(told_of(r, y), v.hist, v.cfg, y.whole()),
-        forall|x: int| 0 <= x < v.hist.len() && #[trigger] v.hist[x] is Clock ==> ev_now(v.hist[x]) < u64::MAX,
+        replies_due(told_of(r, y), v.hist, v.cfg, y.whole()),
+        params_ok(v.cfg) && crate::tp_ids::params_wide(v.cfg),
     ensures
         all_move(v.hist, v.cfg, y.whole()),
 {
     let (h, cfg, t, ms) = (v.hist, v.cfg, told_of(r, y), y.whole());
     lemma_told_ok(r, v, next, y);
     lemma_slots_rest(t, h, cfg, ms);
+    crate::soon::lemma_done_soon(t, h, cfg, y.ls, ms);
+    lemma_account_lives(h, cfg, y);
     lemma_clocks(h);
+    assert forall|x: int| 0 <= x < h.len() && #[trigger] h[x] is Clock implies ev_now(h[x]) < u64::MAX by {
+        lemma_clock_ends(h, x);
+    }
     assert forall|j: int, m: int, n: int, d: Duty| 0 <= j < ms.len() implies #[trigger] moves(h, cfg, ms, j, m, n, d) by {
         lemma_moves(t, h, cfg, y.ls, ms, j, m, n, d);
     }
@@ -1073,6 +1158,9 @@ pub proof fn lemma_told_ok(r: Run, v: SpecServer, next: bool, y: Story)
         reveal(woven);
         reveal(woven_at_ok);
         assert(woven_at(r, y.run, y.units, t.at));
+        assert forall|k: int| 0 <= k < t.at.len() implies polls_end(t.run, t.units, 0, #[trigger] t.at[k]) by {
+            crate::flushed::lemma_flushed_polls(t.run, t.units, t.at[k]);
+        }
     }
     lemma_account_lives(h, v.cfg, y);
     reveal(told_ok);
@@ -1084,6 +1172,7 @@ proof fn lemma_account_lives(h: Seq<Ev>, cfg: SpecConfig, y: Story)
     requires
         accounted_by(h, cfg, y),
     ensures
+        begins_with(h, cfg) && one_clock(h),
         server_ok_run(h, cfg, y.run, y.units),
         lives_are(y.run, y.units, y.ls) && same_lives(y.ls, y.whole()),
         ticks_all(h, y.ls),

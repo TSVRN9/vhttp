@@ -294,6 +294,7 @@ pub proof fn lemma_silent_turn(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq
         asks_nothing(h, route_empty()),
         pool.len() == crate::io::RAND_DRAW,
         d.len() <= MAX_RECV,
+        read < u64::MAX,
         !(route_spec(route_empty(), d) is VersionNegotiation) && rfc_reset_dcid(d) is None,
         super::frames::refusable(cfg, d, from, if read > clock_after(h) { read } else { clock_after(h) }),
     ensures

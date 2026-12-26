@@ -127,6 +127,10 @@ mod poll;
 pub use poll::*;
 mod recv;
 mod release;
+mod turns;
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+pub use turns::*;
 mod take;
 mod evq;
 // `c_release`, for conn's budgets.
@@ -6792,6 +6796,11 @@ proof fn lemma_poll_post(
     assert forall|j: u64| rx_part_kept(s0.rx_spec(j), #[trigger] s.rx_spec(j)) by {
         assert(s.rx_spec(j).state == s0.rx_spec(j).state);
     }
+    assert forall|j: u64| part_on(s0.rx_spec(j), #[trigger] s.rx_spec(j)) by {
+        assert(s.rx_spec(j).state == s0.rx_spec(j).state);
+        lemma_same_delivered(s0, s, j);
+    }
+    lemma_turn_on(s0, s);
     lemma_hist_poll(s0, s, frames_view(out.skip(pre.len() as int)));
 }
 
@@ -7316,6 +7325,7 @@ proof fn lemma_cursor_post(s0: Streams, s1: Streams, s2: Streams, budget: usize,
         assert(s2.rx_window(j) == s1.rx_window(j));
     }
     lemma_tops_refl(s1, s2);
+    lemma_turn_same(s1, s2);
     lemma_hist_same(s1, s2, ISet::empty());
     let fresh = frames_view(o1.skip(o0.len() as int));
     assert(tx_gained(s0, s2, fresh));

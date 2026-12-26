@@ -56,6 +56,8 @@ use crate::h3s_queue::*;
 use crate::h3s_rr::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_relall::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::h3s_rxall::h3s_rx_ok;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::credit::few_uni;
 use crate::lifecycle::Phase;
@@ -340,7 +342,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
 /// `pump`'s bound at any state size: per unit of the held events' load its share of the poll, the feed and the
 /// application buffer, and a constant for the start and the flush (`x_flush`).
 pub open spec fn x_pump_core(l: nat) -> nat {
-    0x50_0000 * l + 0x6000_0000
+    0x50_0000 * l + 0xA000_0000
 }
 
 /// The core bound is within the trait's `pump` share at every size `n` (`x_h3s_call(n)` is at least the unit).
@@ -349,12 +351,12 @@ pub proof fn lemma_pump_core_le(l: nat, n: nat)
         x_pump_core(l) <= x_h3s_pump(l, n),
 {
     lemma_h3s_cost_values();
-    assert(B_PUMP == 4096);
+    assert(B_PUMP == 8192);
     let k = x_h3s_call(n);
     assert(k >= 0x80_0000);
     assert((l + 1) * k >= (l + 1) * 0x80_0000) by (nonlinear_arith)
         requires k >= 0x80_0000;
-    assert(x_h3s_pump(l, n) == 0x10_0000 * (l + 4097) + (l + 1) * k);
+    assert(x_h3s_pump(l, n) == 0x10_0000 * (l + 8193) + (l + 1) * k);
 }
 
 /// The pieces of one pump fit its bound: start, poll, buffer, feed, flush.
@@ -366,14 +368,14 @@ proof fn lemma_pump_parts(l: nat, m: nat, fl: nat)
         x_start() + x_conn(m) + (7 * m + 1) + fl + x_flush() + 1 <= x_pump_core(l),
 {
     lemma_conn_cost_values();
-    assert(B_PUMP == 4096);
+    assert(B_PUMP == 8192);
     assert(x_fstep() == 0x5_0070);
-    assert(x_flush() == 0x4_0000 * 4112 + 16 * 0x5_0070);
+    assert(x_flush() == 0x4_0000 * 8208 + 16 * 0x5_0070);
     assert(x_conn(m) == 0x4_0000 * m + 0x4_0000);
     assert(0x4_0000 * m + 7 * m + 0x45_0000 * m + 0x1_0000 * l <= 0x50_0000 * l) by (nonlinear_arith)
         requires m <= l;
-    assert(0x4_0000 * 4112 + 16 * 0x5_0070 == 0x4090_0700nat) by (compute_only);
-    assert(x_start() + x_flush() + 0x4_0000 + 2 <= 0x6000_0000);
+    assert(0x4_0000 * 8208 + 16 * 0x5_0070 == 0x8090_0700nat) by (compute_only);
+    assert(x_start() + x_flush() + 0x4_0000 + 2 <= 0xA000_0000);
 }
 
 /// `feed_held`'s bound on the events `ev`: the poll, the list's slots and the feed.
@@ -397,6 +399,10 @@ proof fn lemma_pump_stepped(
     cl: bool,
 )
     requires
+        h3_head_ok(v0.h3),
+        h3s_rx_ok(v0),
+        h3s_shut_ok(v0),
+        h3s_shut_ok(v4),
         pump_kept(v4.conn, v0.conn),
         h3s_talked(v0.emitted, v0.heard, v4.emitted, v4.heard),
         v4.parts == v0.parts,
@@ -456,6 +462,7 @@ proof fn lemma_pump_stepped(
         }
     }
     lemma_pump_closes(v0, v4, h1, event_views(c0.v_events_spec()), cp, c3);
+    crate::h3s_once::lemma_once_pump(v0, v4);
     reveal(h3s_step_pump);
 }
 
@@ -545,6 +552,18 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         (app, Ghost(c2))
     }
 
+    /// What `lemma_once_pump` asks of the glue on either side of the pump.
+    proof fn lemma_once_facts(&self)
+        requires
+            self.wf(),
+        ensures
+            h3_head_ok(self.view().h3),
+            h3s_rx_ok(self.view()),
+            h3s_shut_ok(self.view()),
+    {
+        self.lemma_wf();
+    }
+
     /// `pump` with a bound independent of the state's size (`x_pump_core`): start h3 if it can be (`start_h3`), take
     /// and feed the held events once started (`feed_all`), then flush.
     #[verifier::spinoff_prover]
@@ -578,6 +597,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_talked_refl(v0.emitted, v0.heard);
             lemma_path_refl(v0.pending);
             crate::h3s_fed::lemma_held_on(v0, self.es@);
+            self.lemma_once_facts();
         }
         let mut cl = false;
         if !self.started {
@@ -632,6 +652,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_pump_on(c4, c0);
             lemma_unfold_v_events_spec(c4);
             lemma_unfold_v_events_spec(c3);
+            self.lemma_once_facts();
             lemma_pump_stepped(v0, self.view(), h1, m1, cp, c1, c3, app@, cl);
         }
         app

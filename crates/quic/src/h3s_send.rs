@@ -661,13 +661,13 @@ proof fn lemma_send_budget(n: nat)
     lemma_conn_cost_values();
     h3::api::lemma_h3_cost_values();
     lemma_h3s_cost_values();
-    assert(B_PUMP == 4096);
+    assert(B_PUMP == 8192);
     assert(x_fstep() == 0x5_0070);
-    assert(x_flush() == 0x4_0000 * 4112 + 16 * 0x5_0070);
+    assert(x_flush() == 0x4_0000 * 8208 + 16 * 0x5_0070);
     let k = x_h3s_call(n);
     assert(x_h3s_pump(0, n) == c_h3s_byte() * (0 + B_PUMP as nat + 1) + (0 + 1) * k);
     assert((0 + 1) * k == k) by (nonlinear_arith);
-    assert(x_h3s_pump(0, n) >= 0x10_0000 * 4097 + x_h3s_call(n));
+    assert(x_h3s_pump(0, n) >= 0x10_0000 * 8193 + x_h3s_call(n));
     assert(0x100 * (cost_log2(n) + 1) <= 0x1000 * (cost_log2(n) + 1)) by (nonlinear_arith);
 }
 
@@ -1448,6 +1448,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_pump_kept_ensures(v0.conn, v0.conn);
             lemma_pump_on(v0.conn, v0.conn);
             reveal(h3s_step_send_body);
+            self.lemma_wf();
+            crate::h3s_once::lemma_once_same(v0, v0);
         }
         tick(Tracked(b), 1);
         let ev: CapVec<AppEvent> = CapVec::new(0);
@@ -1475,6 +1477,18 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_pump_kept_ensures(self.conn.view(), v0.conn);
             lemma_table_stood(v0.conn, self.conn.view());
             lemma_pump_on(self.conn.view(), v0.conn);
+            self.lemma_wf();
+            // Nothing heard, and the requests held stay.
+            assert(crate::h3s_once::h3s_once(v0, self.view())) by {
+                reveal(h3s_held_at);
+                let n = self.view();
+                if n.conn.v_phase_spec() is Open {
+                    assert forall|y: u64| #[trigger] n.h3.v_req_answerable(y) implies v0.h3.v_req_answerable(y) by {
+                        assert(v0.held.contains_key(y));
+                    }
+                }
+                crate::h3s_once::lemma_once_same(v0, n);
+            }
         }
         match r {
             Ok(()) => {

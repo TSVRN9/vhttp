@@ -192,7 +192,7 @@ pub proof fn lemma_drawn_two(h: Seq<Ev>, at: int, u: Use, pool: Seq<u8>, q: int,
 
 /// The server boots, reads its clock, draws its pool and receives `d`.
 pub open spec fn hello(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, d: Seq<u8>) -> bool {
-    &&& h.len() >= 4
+    &&& h.len() >= 4 && read < u64::MAX
     &&& h[0] == (Ev::Start { cfg })
     &&& h[1] == (Ev::Clock { read, now: read, slept: None }) && read < crate::io::CLOCK_END
     &&& h[2] is Rand
