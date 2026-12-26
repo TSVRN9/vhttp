@@ -31,6 +31,47 @@ pub open spec fn no_chunk(fs: Seq<SpecFrame>) -> bool {
     forall|i: int| 0 <= i < fs.len() ==> !(#[trigger] fs[i] is Stream)
 }
 
+/// Nor a STOP_SENDING: none ends a sending part.
+pub open spec fn no_stop(fs: Seq<SpecFrame>) -> bool {
+    forall|i: int| 0 <= i < fs.len() ==> !(#[trigger] fs[i] is StopSending)
+}
+
+/// The peer asked in `fs` that stream `id` stop sending.
+pub open spec fn stop_asked(fs: Seq<SpecFrame>, id: u64) -> bool {
+    exists|i: int| 0 <= i < fs.len() && (#[trigger] fs[i] matches SpecFrame::StopSending { stream_id, .. } && stream_id == id)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
+//# An endpoint that receives a STOP_SENDING frame
+//# MUST send a RESET_STREAM frame if the stream is in the "Ready" or
+//# "Send" state.
+/// Whether our sending part of request stream `id` has ended (`Streams::send_ended`: by our FIN or a reset) went from `e0` to
+/// `e1` as the frames `fs` were taken: an end stays, and a STOP_SENDING leaves no part that has not ended.
+pub open spec fn end_took(e0: bool, e1: bool, fs: Seq<SpecFrame>, id: u64) -> bool {
+    &&& e0 ==> e1
+    &&& id % 4 == 0 && stop_asked(fs, id) ==> e1
+}
+
+pub proof fn lemma_end_trans(e0: bool, e1: bool, e2: bool, a: Seq<SpecFrame>, b: Seq<SpecFrame>, id: u64)
+    requires
+        end_took(e0, e1, a, id),
+        end_took(e1, e2, b, id),
+    ensures
+        end_took(e0, e2, a + b, id),
+{
+    if id % 4 == 0 && stop_asked(a + b, id) {
+        let i = choose|i: int| 0 <= i < (a + b).len() && (#[trigger] (a + b)[i] matches SpecFrame::StopSending { stream_id, .. } && stream_id
+            == id);
+        if i < a.len() {
+            assert(a[i] == (a + b)[i]);
+            assert(stop_asked(a, id));
+        } else {
+            assert(b[i - a.len()] == (a + b)[i]);
+            assert(stop_asked(b, id));
+        }
+    }
+}
+
 /// A STREAM frame of `fs` ends stream `id` at `n` bytes (RFC 9000 §4.5).
 pub open spec fn fin_in(fs: Seq<SpecFrame>, id: u64, n: nat) -> bool {
     exists|i: int| 0 <= i < fs.len() && (#[trigger] fs[i] matches SpecFrame::Stream { stream_id, offset, data, fin } && stream_id
@@ -92,18 +133,20 @@ pub proof fn lemma_reset_trans(
     lemma_frame_set_add(a, b);
 }
 
-/// `part_took` and `reset_took` of every stream.
+/// `part_took`, `reset_took` and `end_took` of every stream.
 #[verifier::opaque]
 pub open spec fn rx_took(s0: Streams, s1: Streams, fs: Seq<SpecFrame>) -> bool {
     &&& forall|x: u64| part_took(s0.rx_spec(x), #[trigger] s1.rx_spec(x), fs, x)
     &&& forall|x: u64| reset_took(s0.reset_rec(x), #[trigger] s1.reset_rec(x), fs, x)
+    &&& forall|x: u64| end_took(s0.send_ended(x), #[trigger] s1.send_ended(x), fs, x)
 }
 
-/// The streams of a connection that stayed open took the frames `fs`: before it has streams it takes no STREAM frame.
+/// The streams of a connection that stayed open took the frames `fs`: before it has streams it takes no STREAM
+/// or STOP_SENDING frame.
 pub open spec fn streams_took(o: Option<Streams>, c: Option<Streams>, fs: Seq<SpecFrame>) -> bool {
     match (o, c) {
         (Some(s0), Some(s1)) => rx_took(s0, s1, fs),
-        (None, None) => no_chunk(fs),
+        (None, None) => no_chunk(fs) && no_stop(fs),
         _ => false,
     }
 }
@@ -202,6 +245,10 @@ pub proof fn lemma_took_trans(s0: Streams, s1: Streams, s2: Streams, a: Seq<Spec
         assert(reset_took(s0.reset_rec(x), s1.reset_rec(x), a, x));
         lemma_reset_trans(s0.reset_rec(x), s1.reset_rec(x), s2.reset_rec(x), a, b, x);
     }
+    assert forall|x: u64| end_took(s0.send_ended(x), #[trigger] s2.send_ended(x), a + b, x) by {
+        assert(end_took(s0.send_ended(x), s1.send_ended(x), a, x));
+        lemma_end_trans(s0.send_ended(x), s1.send_ended(x), s2.send_ended(x), a, b, x);
+    }
 }
 
 pub proof fn lemma_streams_took_trans(
@@ -229,7 +276,9 @@ pub proof fn lemma_took_same(s0: Streams, s1: Streams, fs: Seq<SpecFrame>)
         rx_same(s0, s1),
         codes_kept(s0, s1),
         stops_from(s0, s1, ISet::empty()),
+        s1.tx_hist() == s0.tx_hist(),
         no_chunk(fs),
+        no_stop(fs),
     ensures
         rx_took(s0, s1, fs),
 {
@@ -238,12 +287,30 @@ pub proof fn lemma_took_same(s0: Streams, s1: Streams, fs: Seq<SpecFrame>)
         lemma_chunks_none(fs, x);
         assert(s0.rx_spec(x).ins + chunks_in(fs, x) =~= s0.rx_spec(x).ins);
     }
+    lemma_ends_kept(s0, s1);
+}
+
+/// No end is forgotten while the resets are kept and nothing is written.
+proof fn lemma_ends_kept(s0: Streams, s1: Streams)
+    requires
+        codes_kept(s0, s1),
+        s1.tx_hist() == s0.tx_hist(),
+    ensures
+        forall|x: u64| #[trigger] s1.send_ended(x) || !s0.send_ended(x),
+{
+    assert forall|x: u64| #[trigger] s1.send_ended(x) || !s0.send_ended(x) by {
+        if s0.send_reset(x) {
+            assert(s0.reset_rec(x) is Some);
+            assert(s1.reset_rec(x) == s0.reset_rec(x));
+        }
+    }
 }
 
 /// The same streams took any frames that carry no piece.
 pub proof fn lemma_streams_took_same(o: Option<Streams>, fs: Seq<SpecFrame>)
     requires
         no_chunk(fs),
+        no_stop(fs),
     ensures
         streams_took(o, o, fs),
 {
@@ -258,6 +325,7 @@ pub proof fn lemma_took_quiet(s0: Streams, s1: Streams, fs: Seq<SpecFrame>)
     requires
         hist_quiet(s0, s1),
         no_chunk(fs),
+        no_stop(fs),
     ensures
         rx_took(s0, s1, fs),
 {
@@ -300,6 +368,42 @@ proof fn lemma_input_took(id: u64, w: u64, t: Seq<SpecRecvIn>, i: SpecRecvIn, f:
     }
 }
 
+/// §3.5: a STOP_SENDING accepted for a request stream resets its sending part, unless that had sent all, or was reset, or is gone.
+proof fn lemma_stop_took(s0: Streams, s1: Streams, f: SpecFrame, x: u64)
+    requires
+        s0.wf(),
+        stop_resets(s0, s1, f, Ok(())),
+        codes_kept(s0, s1),
+        s1.tx_hist() == s0.tx_hist(),
+        f matches SpecFrame::StopSending { stream_id, .. } && stream_id == x,
+        x % 4 == 0,
+    ensures
+        s1.send_ended(x),
+{
+    lemma_ends_kept(s0, s1);
+    if s1.reset_code(x) is None {
+        reveal(wf_entries);
+        reveal(wf_fins);
+        if has_id(s0.entries@, x) {
+            let k = choose|k: int| 0 <= k < s0.entries@.len() && (#[trigger] s0.entries@[k]).id == x;
+            assert(entry_ok(s0.entries@[k], s0.rx_bidi, s0.rx_uni));
+            let p = s0.entries@[k].send->0;
+            p.lemma_wf();
+            if p.state() is DataRecvd {
+                assert(fin_of(s0.entries@[k]));
+            } else {
+                assert(p.reset_spec() is Some);
+            }
+            assert(ended_rec(s0.fins@.fins, s0.resets@, x));
+        } else {
+            assert(s0.ids_spec().peer_created_spec(x));
+            assert(s0.rtr@.contains_key(x));
+            assert(s0.removed@.contains(x));
+        }
+        assert(s0.send_ended(x));
+    }
+}
+
 /// One frame accepted (`on_frame`'s `frame_post`).
 pub(super) proof fn lemma_frame_took(
     s0: Streams,
@@ -313,6 +417,7 @@ pub(super) proof fn lemma_frame_took(
         s0.wf(),
         s1.wf(),
         frame_post(s0, s1, f, v0, v1, r),
+        s1.tx_hist() == s0.tx_hist(),
         forall|j: u64| #[trigger] s1.rx_window(j) == s0.rx_window(j),
         r is Ok,
     ensures
@@ -322,6 +427,12 @@ pub(super) proof fn lemma_frame_took(
     assert forall|x: u64| reset_took(s0.reset_rec(x), #[trigger] s1.reset_rec(x), seq![f], x) by {
         assert(seq![f][0] == f);
         assert(iset![f].subset_of(frame_set(seq![f])));
+    }
+    lemma_ends_kept(s0, s1);
+    assert forall|x: u64| end_took(s0.send_ended(x), #[trigger] s1.send_ended(x), seq![f], x) by {
+        if x % 4 == 0 && stop_asked(seq![f], x) {
+            lemma_stop_took(s0, s1, f, x);
+        }
     }
     s0.lemma_rx_history();
     s1.lemma_rx_history();

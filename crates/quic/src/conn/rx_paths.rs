@@ -356,12 +356,12 @@ impl Connection {
             b.phase_spec() is Open,
         ensures
             streams_took(a.streams, b.streams, Seq::empty()),
-            !(f is Stream) ==> streams_took(a.streams, b.streams, seq![f]),
+            !(f is Stream) && !(f is StopSending) ==> streams_took(a.streams, b.streams, seq![f]),
     {
         assert(Connection::streams_rx(a, b, ISet::empty()));
         if let (Some(s0), Some(s1)) = (a.streams, b.streams) {
             lemma_took_quiet(s0, s1, Seq::empty());
-            if !(f is Stream) {
+            if !(f is Stream) && !(f is StopSending) {
                 lemma_took_quiet(s0, s1, seq![f]);
             }
         }
@@ -373,7 +373,7 @@ impl Connection {
             a.wf(),
             Connection::streams_cut(a, b),
             Connection::rx_ended(a, b),
-            !(f is Stream),
+            !(f is Stream) && !(f is StopSending),
         ensures
             forall|src: ISet<SpecFrame>| #[trigger] Connection::streams_rx(a, b, src),
             Connection::ev_load(a, b) == 0,

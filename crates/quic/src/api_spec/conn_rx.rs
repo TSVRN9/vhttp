@@ -11,7 +11,7 @@ use super::conn_step::conn_step_on_datagram;
 use super::conn_vocab::unfold::lemma_unfold_v_dgram_took;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{conn_hist_by, conn_turn, conn_turn_served, conn_no_revival, conn_peer_step, conn_peer_step_by, conn_poll_step, conn_release_step,
-    streams_fresh, taken_frames};
+    streams_fresh, taken_frames, v_send_ended};
 use crate::datagram::{PathId, SpecPlain};
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -24,7 +24,7 @@ use crate::reassembly::{lemma_contiguous_le, rfc_received};
 use super::conn_vocab::unfold::lemma_unfold_v_phase_spec;
 use crate::recv_stream::{SpecRecv, SpecStreamEvent};
 #[cfg(verus_keep_ghost)]
-use crate::streams::{chunks_in, codes_kept, ev_pushed, hist_by, hist_core, hist_quiet, part_up, to_read, turn_by, turn_down, turn_one, turn_served, was_read, hist_step, lemma_chunks_none, lemma_part_trans, lemma_reset_trans, no_chunk, part_took, reset_took, stop_rec,
+use crate::streams::{chunks_in, codes_kept, ev_pushed, hist_by, hist_core, hist_quiet, part_up, to_read, turn_by, turn_down, turn_one, turn_served, was_read, hist_step, lemma_chunks_none, lemma_end_trans, lemma_part_trans, lemma_reset_trans, end_took, no_chunk, part_took, reset_took, stop_rec,
     peer_rx, peer_step, peer_step_by, poll_steps, release_step, rx_of, rx_took, stops_from, streams_took};
 
 verus! {
@@ -62,10 +62,11 @@ pub open spec fn conn_rst(c: SpecConn, x: u64) -> Option<(u64, bool)> {
 }
 
 /// `conn_rx_run` of stream `x`: it took the frames `fs`, what was read of it is still read, and a STOP_SENDING of `fs`
-/// is behind a reset our application did not make.
+/// is behind a reset our application did not make; one of a request stream leaves its sending part ended (`end_took`).
 pub open spec fn rx_run_one(o: SpecConn, c: SpecConn, fs: Seq<SpecFrame>, x: u64) -> bool {
     &&& part_took(conn_rx(o, x), conn_rx(c, x), fs, x)
     &&& reset_took(conn_rst(o, x), conn_rst(c, x), fs, x)
+    &&& end_took(v_send_ended(o, x), v_send_ended(c, x), fs, x)
     &&& conn_read_ok(o, x) ==> conn_read_ok(c, x) && conn_read(o, x).is_prefix_of(conn_read(c, x))
 }
 
@@ -137,6 +138,7 @@ pub proof fn lemma_rx_run_trans(a: SpecConn, b: SpecConn, c: SpecConn, f1: Seq<S
             assert(rx_run_one(b, c, f2, x));
             lemma_part_trans(conn_rx(a, x), conn_rx(b, x), conn_rx(c, x), f1, f2, x);
             lemma_reset_trans(conn_rst(a, x), conn_rst(b, x), conn_rst(c, x), f1, f2, x);
+            lemma_end_trans(v_send_ended(a, x), v_send_ended(b, x), v_send_ended(c, x), f1, f2, x);
         }
     }
 }
@@ -550,6 +552,7 @@ pub proof fn lemma_rx_run_took(
                     assert(peer_rx(s0, s1, n));
                     assert(part_took(s0.rx_spec(x), s1.rx_spec(x), fs, x));
                     assert(reset_took(s0.reset_rec(x), s1.reset_rec(x), fs, x));
+                    assert(end_took(s0.send_ended(x), s1.send_ended(x), fs, x));
                 },
                 _ => {
                     assert(n =~= Seq::<SpecStreamEvent>::empty());
