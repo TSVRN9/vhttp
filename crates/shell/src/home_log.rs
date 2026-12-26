@@ -261,7 +261,7 @@ proof fn lemma_rec_plain(g: Rx, k: int, a: Seq<Act>, ys: Seq<Act>)
     requires
         g.plain(k, a),
         a.len() > 0,
-        forall|v: int| 0 <= v < ys.len() ==> is_rec(#[trigger] ys[v]),
+        forall|v: int| 0 <= v < ys.len() ==> is_rec(#[trigger] ys[v]) && !(ys[v] is Path),
     ensures
         g.plain(k, a + ys),
     decreases ys.len(),
@@ -271,12 +271,12 @@ proof fn lemma_rec_plain(g: Rx, k: int, a: Seq<Act>, ys: Seq<Act>)
         assert(a + ys =~= a);
     } else {
         let zs = ys.drop_last();
-        assert forall|v: int| 0 <= v < zs.len() implies is_rec(#[trigger] zs[v]) by {
+        assert forall|v: int| 0 <= v < zs.len() implies is_rec(#[trigger] zs[v]) && !(zs[v] is Path) by {
             assert(zs[v] == ys[v]);
         }
         lemma_rec_plain(g, k, a, zs);
         let (c, y) = (a + zs, ys.last());
-        assert(is_rec(ys[ys.len() - 1]));
+        assert(is_rec(ys[ys.len() - 1]) && !(ys[ys.len() - 1] is Path));
         assert(a + ys =~= c.push(y));
         assert(c.push(y).drop_last() =~= c);
         lemma_home_push(g.h, c, y, g.x);

@@ -12,6 +12,7 @@ use crate::came::*;
 use crate::heard_step::*;
 use crate::lives::*;
 use crate::outs::*;
+use crate::pathed::*;
 use crate::wrote::*;
 use crate::home::*;
 use crate::home_ack::*;
@@ -377,31 +378,31 @@ pub proof fn lemma_spaces(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w
 // A unit
 // =====================================================================================================================
 
-/// The backoff over a unit's acts, woven, is that over its steps.
+/// The backoff over a unit's acts, woven, is that over its steps; and so it is over acts `b` with as many PTOs and acknowledgements.
 #[verifier::spinoff_prover]
-pub proof fn lemma_tally_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Act>, o: LdRun, n: LdRun, m: Map<PathId, Addr>, tx: bool)
+pub proof fn lemma_tally_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Act>, o: LdRun, n: LdRun, m: Map<PathId, Addr>, tx: bool, b: Seq<Act>)
     requires
         ld_ok(n),
         paired(o, n) || calm(o, n),
         a.len() > 0,
+        a.is_prefix_of(b),
+        forall|pto: bool| #[trigger] tallied(b, pto) == tallied(woven(n, m, tx, o.steps.len() as int, a, xs), pto),
         spaces_told(h, cfg, l, a, o),
-        spaces_told(h, cfg, l, woven(n, m, tx, o.steps.len() as int, a, xs), n),
+        spaces_told(h, cfg, l, b, n),
         pto_count(h, cfg, l, a) == o.now_state().v.pto_count,
         pto_count(h, cfg, l, a) <= 64,
     ensures
-        pto_count(h, cfg, l, woven(n, m, tx, o.steps.len() as int, a, xs)) == n.now_state().v.pto_count,
-        pto_count(h, cfg, l, woven(n, m, tx, o.steps.len() as int, a, xs)) <= 64,
+        pto_count(h, cfg, l, b) == n.now_state().v.pto_count,
+        pto_count(h, cfg, l, b) <= 64,
 {
     hide(discarded);
     hide(woven);
     let (i, j) = (o.steps.len() as int, n.steps.len() as int);
-    let b = woven(n, m, tx, i, a, xs);
     if paired(o, n) {
         lemma_paired_count(o, n);
     } else {
         lemma_calm_count(o, n);
     }
-    lemma_woven_strip(n, m, tx, i, a, xs);
     lemma_tallied_woven(n, m, tx, i, a, xs, true);
     lemma_tallied_woven(n, m, tx, i, a, xs, false);
     lemma_tallied_run(n, m, i, j);
@@ -517,7 +518,7 @@ proof fn lemma_tally_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
     lemma_same_who(h, old, u, new, w, w2, c);
     lemma_unit_before(h, old, u, new, w, w2, c);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_pathed(h, old, u, new, w, w2, fs, c);
     assert(unit_ok(old, u, new) && world_ok(old, w) && world_ok(new, w2)) by {
         reveal(unit_at);
     }
@@ -537,7 +538,17 @@ proof fn lemma_tally_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
     }
     lemma_spaces(h, cfg, l, old, w, fs, c);
     lemma_spaces(h, cfg, l, new, w2, gs, c);
-    lemma_tally_weave(h, cfg, l, fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int), o, n, new.slots[c].addrs, u is Transmit);
+    let (m, xs, g) = (new.slots[c].addrs, w2.ls[j].acts.skip(w.ls[j].acts.len() as int), gs[j]);
+    let a = woven(n, m, u is Transmit, o.steps.len() as int, fs[j], xs);
+    assert forall|pto: bool| #[trigger] tallied(g, pto) == tallied(a, pto) by {
+        lemma_pathed_tallied(new.hist, a, fs[j].len() as int, road(old, c), road(new, c), pto);
+    }
+    assert(fs[j].is_prefix_of(g)) by {
+        lemma_woven_strip(n, m, u is Transmit, o.steps.len() as int, fs[j], xs);
+        lemma_pathed_strip(new.hist, a, fs[j].len() as int, road(old, c), road(new, c));
+        assert(a.take(fs[j].len() as int) =~= fs[j]);
+    }
+    lemma_tally_weave(h, cfg, l, fs[j], xs, o, n, m, u is Transmit, g);
 }
 
 /// Loss recovery of a slot that the datagram made, from its first path on.
@@ -594,7 +605,7 @@ proof fn lemma_born_woven(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
         assert(!old.slots.dom().contains(c));
     }
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_pathed(h, old, u, new, w, w2, fs, c);
     assert(ld_ok(new.slots[c].q.h3s.conn.ld)) by {
         reveal(starts_at);
     }
