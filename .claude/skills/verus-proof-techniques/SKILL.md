@@ -446,14 +446,12 @@ return may leave a copy. Cut where the secret stays with one owner. A lone `hide
     all of ten tries with other hides ended at 150%. With the facts back: 77% as it was, 39% with the witness in place of an `exists`, 12% with `hide(wire)` too (all in
     dev); a second hide put it over again. What named `wire` was the profile (move 15): thousands of `crypto!aes` instantiations in a lemma about frames.
 
-
 **From cl-r9 (dev, seed 0).** A big witness passed in as a parameter and not returned with its ensures: 124% to 41%. A lemma over a huge step relation: one lemma that opens it and gives a flat predicate, a second that does the
 arithmetic. A lemma that names `rx_of_kp(..)` ran out until it was stated over an abstract `rx: SpecRx`. Two `forall`-made closed predicates are equal only with the triggers of both. A `forall` with two parts triggered on
 `w.ls[j].acts[i]` did not match; one `forall` per named spec fn did. `Map::submap_of` may not fire by itself (`lives::lemma_sub`). In an exec fn, a getter pair with its proof in a small fn of its own turned a hang into 67%.
 **`dev.sh` does not compile the modules it is not given.** Two pushed commits were red though every module in them was green: callers of a changed signature (`closing_read.rs`), and a new `pub spec fn` in `master` whose name a glob import of
 another crate already had (E0659, `closed_for`). Before a push: grep the name in all crates (`grep -rnE 'fn NAME\b' crates`) and all callers, and run `cargo check` or `scripts/quick.sh` of the crate and of the ones above it. A `use` that names a
 proof fn fails in the plain `cargo check` too (it is erased): glob the module.
-
 
 **A field that becomes two: keep the view, hide the join.** `PeerCids::retire_pending` was a queue and is a queue and a range; `retire_pending_spec()` is still the whole list, by an opaque fn of the two parts (`owed_of`), revealed in the
 four fns that move them. The other forty clauses held word for word. With the join open, `evict_entry`, which touches neither part, ran out (150%; its closing block in a lemma, under 42%; dev, seed 0).
@@ -523,7 +521,6 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **A `requires` of thirty clauses, each unfolded by every query**: two opaque halves and a lemma that opens each. `sat::lemma_sat_open_inv_zc`: out at 150% on seed 3, 20% after.
 - **An exec fn that takes the same step twice** (`H3ServerG::receive_rx`: the packets, then the reset tail) carries both step relations in every query after: one step in a fn of its own, 100% to 54% and 15%.
 
-
 ## From cl-received
 - **A query that never ends or runs out is often a missing premise.** Before a split, look whether the statement is true without one more fact (move 39). Run one fn at a time with a time limit, one lemma per fact.
 - **Before you thread a premise or an invariant, look whether a bundle the callers require has it already**: `grounds::ground` holds `conn_lawful`, `placed` and `pkts_told` of the connection behind each datagram sent. `theirs_last`
@@ -533,7 +530,6 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - A trigger cannot be an enum's constructor: name the thing in a spec fn. A new ghost module needs `#[cfg(verus_keep_ghost)]` at its `pub mod` (shell/src/lib.rs, quictls/src/api_spec/mod.rs) and at each `use` of it in a file the plain build compiles.
 - **`dev.sh` green on the modules you touched hides failures in the users**: a merge or a changed definition needs the whole `quick.sh`. Two heavy Verus runs at once on 16 GB get one of them killed: one quick and one dev run at most.
 - A merge resolved by a script: anchor the markers to the line's start, and grep the merged files for markers before the commit.
-
 
   Then compare the keys of docs/carryovers.tsv with every parent: a row whose text quotes a marker was swallowed by a pattern without the anchor, and only this comparison showed it.
 - **Try the new modules on seeds 1 to 4 in dev before the crate's run** (move 65's copy of tools/dev.py; 13 s a seed). `walk_order::lemma_missed_more` 1.3M on seed 0 and 12M on two others, `sat::lemma_sat_open_inv_sent` 1.8M and 12M on three: the
@@ -558,3 +554,23 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **A ghost mark in place of a `requires`**: a precondition that would go through many exec fns can be a field of the ghost state, set where it is known.
 - **A stronger spec that many modules share: dev.sh on every module that names it, then the whole crate before the push.** dev.sh prints `NOT RECHECKED`; grep those names.
 - **`git commit -a` with half-adapted files in the tree** pushed a head that did not verify. Stage by name.
+
+- **`reveal(tx_frame)` at the top of an exec fn, once more.** `Connection::build_space_packet_b` 95% on all five seeds, 46% with the reveal inside `assert(..) by` at the two facts that read it and
+  `lemma_tx_frame_trans` for the relation it ensures.
+- **A long postcondition shared by two halves of a split fn is a spec fn with a name** (`Connection::collected`): the halves then hand on one fact, not twenty (150% to 49%).
+- **An assert chain that a merge breaks on one seed of five** (`SendStream::lemma_idle_parts`) usually repeats a lemma that is there (`lemma_empty_window`): call it.
+- **Memory of the seed runs**: rust_verify takes 9 GB on quic. A dev run of 150 shell modules beside it had Z3 killed, and `rlreplay` then says "Z3 exited -9" for every other seed, so each runs whole.
+  Beside a seed run, 45 modules at most and none while rust_verify is up. After a `timeout` on dev.sh look for the rust_verify it left behind.
+
+## `hide` of an opaque function can crash a whole run
+
+`hide(f)` where `f` is already `#[verifier::opaque]` says nothing, and in a module that reaches `f` in no other way Verus stops the
+whole crate with `internal error: generated ill-typed AIR code: ... undeclared variable fuel%...`. `scripts/dev.sh` does not show it.
+Leave such a `hide` out.
+
+## A step relation that carries an invariant
+
+To carry an invariant through many ops that already have a step relation (`written_same`, `crypto_kept`), add the conjunct
+`inv(old) ==> inv(new)` to the relation. It is reflexive and transitive by its form, so the composition lemmas hold as they are, and only
+the ops that move what the invariant reads have something to prove.
+
