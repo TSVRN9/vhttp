@@ -103,7 +103,7 @@ pub proof fn lemma_one_more(a: Seq<Act>, x: Act)
     }
 }
 
-proof fn lemma_judged_push(h: Seq<Ev>, a: Seq<Act>, x: Act)
+pub proof fn lemma_judged_push(h: Seq<Ev>, a: Seq<Act>, x: Act)
     requires
         all_judged(h, a),
         judged(h, a, x),

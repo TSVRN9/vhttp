@@ -41,6 +41,8 @@ and the wait ended no later than the connection's own timer); `moves`, from `liv
 of a connection with four short pieces unacknowledged (row mm-stream-held), with a full record table (mm-held-records), or past three PTOs without their backoff (mm-wake-backoff). By its definitions, not by a run, it may also ask something of a
 connection whose idle timeout or handshake deadline has passed while its slot is still there, or that closed for a reason it was allowed and not obliged to and could not yet say so
 (row mm-ended-owes, on phase-cl-owes3). These are faults of the statement (`master::debt`, `able`, `due_at`), to be corrected there with their RFC sentences.
+`acts_allowed` is false too of a client with an empty Source Connection ID that changes its address and our connection ID together: the server stays at the old address, and `path_ok` refuses
+the `Act::Path` that says so. That is a bug of the server, not of the statement (row dq-migrate-zero-cid).
 
 `asides_few`, the other condition in `mastered`, is not left to prove: it is that `stop` and `part` were called as `shell::run` calls them, and `run` proves it of a server fresh from `boot`.
 That `unproved` can be met is proved of a server just booted alone (`assembly::lemma_unproved_boot`).
@@ -75,6 +77,7 @@ What this does not say:
 - The acknowledgments and losses in a life's recovery history are not matched with the packets the life received. The history is the connection's
   own as of its last open state, or its last datagram that was no close (`recovered`, shell/recovered.rs), so none is made up beside the run; but that each acknowledgment in it is of a packet with an `Opened` act needs
   quic to say that a packet it dropped acknowledges nothing (`mm-rec-acts`; its `Ack` events do not name the marks of `conn_took_logged` yet). Two paths of a connection may have one address.
+- `Act::Path` is in a run's lives where the connection does not follow its client, and the path table's reason is proved (`roads::roads_told`); that the reason is the RFC's by the acts (`path_ok`) is not (`mm-path-act`).
 - The lives name some things by a choice among equals: which of two equal places of a draw, and the states inside the transmit unit that ended with the connection not open (`cl-exact`).
 
 ## Reading it

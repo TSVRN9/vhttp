@@ -417,6 +417,7 @@ pub open spec fn seen_at(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, f
     &&& wholes(w.ls, fs)
     &&& heard_ok(s, w)
     &&& crate::numbers::lives_rise(w.ls)
+    &&& crate::home_rtt::at_home(h, w, fs)
 }
 
 /// What the acts before a unit say: `a` the whole ones of the life of slot `c`.
@@ -427,7 +428,7 @@ pub proof fn lemma_before_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServ
         world_ok(s, w),
         s.hist.is_prefix_of(h),
         w.who.contains_key(c),
-        homebody(h, w.ls[w.who[c]].acts, x),
+        crate::home_rtt::stayed(h, w, w.who[c], x),
         l.tp == w.ls[w.who[c]].tp,
     ensures
         ({
@@ -444,8 +445,10 @@ pub proof fn lemma_before_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServ
     assert(strip(a) == strip(m.acts) && starts(a)) by {
         reveal(wholes);
     }
-    lemma_home_strip(h, a, x);
-    lemma_home_strip(h, m.acts, x);
+    assert(homebody(h, a, x)) by {
+        reveal(wholes);
+        reveal(crate::home_rtt::at_home);
+    }
     assert(starts(m.acts)) by {
         assert(ticks_ok(s.hist, m));
     }

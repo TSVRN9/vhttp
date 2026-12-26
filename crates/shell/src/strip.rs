@@ -1,5 +1,5 @@
 //! A life with loss recovery's acts and the same life without them: `strip` drops them (RFC 9002's `Acked`, `Lost`, `Counted`, `Pto` and
-//! `Persist`) and what an act says of its place among the others (`seen`). What a life received, sent and was told by TLS, and when, is a
+//! `Persist`; and `Path`, which `woven.rs` puts in with them) and what an act says of its place among the others (`seen`). What a life received, sent and was told by TLS, and when, is a
 //! fold that reads none of these, so two lives that are one once stripped have it alike, act by act (`lemma_place`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -10,9 +10,9 @@ use quic::payload::PacketKind;
 
 verus! {
 
-/// An act of loss recovery alone.
+/// An act of loss recovery alone, or the path the connection went on at: what `woven.rs` puts into a life.
 pub open spec fn is_rec(x: Act) -> bool {
-    x is Acked || x is Lost || x is Counted || x is Pto || x is Persist
+    x is Acked || x is Lost || x is Counted || x is Pto || x is Persist || x is Path
 }
 
 /// `x`, wherever it stands.
