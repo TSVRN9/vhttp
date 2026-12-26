@@ -403,6 +403,13 @@ out again: textgate refuses it); the step between two points is what the stretch
 definitions hidden (`x_turn`, `m_timer`, `units_inv`, `turn_events_ok`, ..) 61% to 63% on all five. One group alone made it worse (145%), so
 measure each on seeds 0, 2 and 4. In `part_work` every such hide ran out.
 
+**Bundle what an exec fn only hands from its callee to its last lemma.** `shell::server::halves` stood at 98% to 108%; more `hide`s, one closing lemma and asserting the callee's requires one by one all made it worse (up to 130%). To find
+where the cost is, cut the body with a temporary `assume(false)` (on a kept copy of the file) before and after each call: here it was all in assuming the second call's ensures. Six ensures of each callee went into one opaque spec fn
+(`half_one`, `half_two`), revealed only in the callee and in the closing lemma: 38%. The same move on `second_half`'s own callee did nothing: measure each.
+
+**A matching loop between two clauses of one relation.** `forall|k| p(ts[k], #[trigger] at[k])` beside `forall|k| q(at[k], at[k + 1], #[trigger] ts[k])` runs for ever: each term makes the other's trigger, one step on. Give both the same
+trigger (`ts[k]`): `fair::lemma_woven_longer` went from out of budget to 5%.
+
 **`hide`: measure, do not guess.** A `hide` of a spec that the body only passes on (a callee's ensures that is a lemma's requires) can halve a fn: `QuicServerG::refeed` 87% to 55% with `hide(qs_ensures_feed)`. Two more beside it
 (`h3s_step_refeed_kp`, `kp_step`) ran it out. So try each alone, then sets, with a script that puts the line in, runs dev.sh and reads the figure. In a critic lemma over `sent_allowed` or `act_ok`, five `hide`s ran out (150%) and none
 at all passed under 5%. What did help there: `hide` of a spec needed only as an atom (`discarded`: 90% to 42%).

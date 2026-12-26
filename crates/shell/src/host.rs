@@ -19,7 +19,7 @@ use crate::theorem::{server_ok, server_ok_run, Ev, SpecConfig, SpecServer, Unit}
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::compose::explained;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::fair::{asides_apart, asks_of, backlog_served, lemma_apart_new, lemma_run_in, placed, run_at, run_in, sched_real, socket_asked, theorem_timers, timers_looked, woven, Run};
+use crate::fair::{asides_apart, asides_few, asks_of, backlog_served, lemma_apart_new, lemma_run_in, placed, run_at, run_in, sched_real, socket_asked, theorem_timers, timers_looked, woven, Run};
 #[cfg(verus_keep_ghost)]
 use crate::waits::{few_asides, no_wait_over, theorem_few_asides, theorem_waits};
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
@@ -264,12 +264,11 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
 /// that of the turn it was made in (`asks_of`, `placed`): one that could block, only with an empty backlog, no
 /// request owed an answer (clause E2) and no timer due; none past a connection's timer (`fair::sleep_ok`). A turn with a timer due moves a due one past its clock, but for a turn
 /// that drew no fresh connection IDs or read the clock's last value (`wake::woke_ok`). A connection
-/// waits in the backlog no longer than its place there says (`backlog_served`, but for a turn that drew no fresh connection
-/// IDs), and of any two turns one takes a datagram or asks the socket and gets none (`socket_asked`), whether or not a timer is
-/// due: both count every turn but one that had a timer due and drew the same connection ID twice (`Src::Timer`).
-/// Of any `MAX_CONNS` turns in a row one looks at each slot's timer, and serves it if it is due (`timers_looked`).
-/// The three as one bound on what any connection waits: 204 turns, and as many more for each bad draw (`waits::no_wait_over`),
-/// with no more asides among them than turns, and one (`waits::few_asides`).
+/// waits in the backlog no longer than its place there says (`backlog_served`), and of any two turns one takes a datagram or asks the socket and gets none (`socket_asked`), whether or not a timer is
+/// due: both count every turn but one whose draw cost it its work, for that turn costs nobody a turn (`fair::worked`).
+/// Of any `MAX_CONNS` turns in a row, not counting those that put the timer off for their draw, one looks at each slot's timer, and serves it if it is due (`timers_looked`).
+/// The three as one bound on what any connection waits: 204 turns, and one more for each bad draw (`waits::no_wait_over`),
+/// with no more asides among them than turns, and one (`waits::few_asides`); and no more than 205 in all (`fair::asides_few`).
 /// The steps of the run between two views are those of the turn between them: at most one is a datagram's, a backlog step or
 /// a stopping server's; a datagram's or a backlog step is there exactly if the turn's label says so, the backlog step on the
 /// connection named, whose next request it answers if one is due and whose closed slot it drops unless a backlog is left; a stopping server's only in an aside
@@ -286,7 +285,7 @@ pub open spec fn turns_of(r: Run, next: bool, run: Seq<SpecServer>, units: Seq<U
     &&& server_ok_run(h, cfg, run, units) && run.len() > 0
     &&& run_at(r, run.last(), next) && woven(r, run, units) && run_in(r, h)
     &&& asks_of(r.ts) == asks(l) && placed(r)
-    &&& backlog_served(r) && socket_asked(r) && timers_looked(r) && no_wait_over(r) && few_asides(r)
+    &&& backlog_served(r) && socket_asked(r) && timers_looked(r) && no_wait_over(r) && few_asides(r) && asides_few(r.ts)
     &&& crate::dropped::ended_dropped(r)
     &&& crate::settled::settled(r)
 }
@@ -302,6 +301,7 @@ proof fn lemma_turns_fair(l: Seq<Call>, r: Run, v: SpecServer, next: bool)
         crate::dropped::ended_dropped(r),
         socket_asked(r),
         asides_apart(r.ts),
+        asides_few(r.ts),
     ensures
         turns_fair(l, v.hist, v.cfg),
 {
