@@ -166,6 +166,8 @@ runs: a function is lost where a cut that one more caller proposed says less tha
 `RawVecInner::finish_grow` of the executable's own crate had `GlobalAlloc::realloc`'s default body inlined, so the machine called alloc, memcpy and dealloc where MIR has one step. `tools/ct-driver` keeps the allocator's
 entry points from being inlined there now (`alias.rs`).
 
+Open: a floor on the number of functions that walk, as a gate. Nothing fails today when a change loses functions; the survey is compared by hand.
+
 Open: `ptr::offset_from_unsigned` (three functions) is a difference divided by a size, defined only for two places of one object. As a term it would have a value where MIR has none, so it needs a step with a fact of its own.
 
 A second: `packet_len` builds a `Vec` to ask for its length, and LLVM removed the allocation, the writes and the release. The walk pairs each `__rust_alloc` of MIR with one of the machine. It takes a step of MIR alone that gets a block from the

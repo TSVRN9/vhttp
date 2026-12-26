@@ -239,6 +239,9 @@ or because no value is left between the bounds they give (`tv_few`).
 | the number of an rvalue is all of its register where the facts bound it below `2^32` | `ef_trim` |
 | a block that an allocation returned meets nothing that was held before it, told as two facts about differences of addresses | `ef_apart` |
 | `saturating_add`, `saturating_sub` are the choice that a `cmov` is | `ef_sat` |
+| `x * m + c - x * m`, and `((x * m) << k) - ..`: a remainder that LLVM makes with a multiplication is `x % k`; `x % k OR c` is their sum where `c` has no bit below what `x % k` can be; a shift under facts is the product or the sum it stands for | `ef_shls::{r_rem, r_digit, shift, sum_of}` |
+| the file is loaded at 0, so an address of the image is a number: asked at returns, calls and calls of routines | `ef_walk::{based_x, enter_x, leaf_on, out_x}` |
+| a cut may say of an object how many bytes it has and no more, in whatever pieces it arrives | `ef_cut::unsaid` |
 | `mem::swap`, `mem::replace`, `mem::take` (`typed_swap_nonoverlapping`) are two typed reads and two typed writes | `ef_swap` |
 
 **How the producer joins two ways that meet.** It runs in rounds: walk, take the nodes where the walk stopped, make cuts of them, join those of one place. Three rules decide how much survives:
@@ -264,6 +267,9 @@ or because no value is left between the bounds they give (`tv_few`).
 - A register with an address that MIR has too gets MIR's spelling of it (`pin` in `tests/walk.rs`); an index one round on is written over the index and the length (`Tr::term`).
 - Two capacities of which one is 0 and the other stands for no vector at all are joined with the fact that the machine asks for, that the word is not above 0 as a signed number.
 - An argument that both ways know not to be 0, and the low bytes of one whose upper bytes one way has cleared, are facts of the join.
+- A counter's bound is one of the numbers that the function's code compares with (`ASKED` in `tests/walks/join.rs`), and so is what it is not below: the first rounds tell only how far they went.
+- A register that is by the facts what MIR has (`low4(n - (found ^ 1))` where `found` is 1) is MIR's term at a cut, and what was asked of it is asked of that (`pin`).
+- Of the loops of MIR that a stop may stand for, that one is taken which is in as many loops as the machine's (`nested`), where a function is walked by itself.
 - A relation between a register and memory is told only when both have a name, so it comes last (`small` in `tests/walks/mod.rs`).
 
 **The three states nothing is said of**: a run that has gone deeper than the stack is measured for (`ef_act::sunk`), one about to make a copy that may cut a pointer in two (`ef_haul::torn_at`), and
@@ -276,13 +282,13 @@ the entry's cut an arrival from it like any other (`ef_cut::thm_arrive`). `first
 `LEVELS` allows; `tests/walk.rs` runs both on the file (`FIRST`). MIR chooses where its locals are, and it is told to choose where the machine puts them (`ef_known::seat_at`: local `j` is `ps[j]` below the return address,
 on the page that its alignment asks for). All copies of a read-only constant have the same bytes in the file (`ef_known::copies_same`), which is `twins` at the first relation. `we0` has no heap.
 
+**Two tables** (`ef_rows`, `ef_turn`, `ef_warm`). A pair at a cut asks for `we.heap`, and the run begins without a heap. So there is a table for the run up to the return of `rt::alloc::init` into `rt_start` (`check_first`),
+in which no function touches the allocator, and one for the run from there on, whose first cut is that place: no local of `rt_start` is seen there and no word is said to be an address, so the relation of the first table is one of the second with the heap
+set up (`thm_rows`). That the records are a heap there is `raw(i, k)`, the contract of `init`: a hypothesis on MIR, as `main_tame` is. The first table is accepted on the shipped file.
+
 **Open:**
 
 - The functions that are refused, by class: the ledger (`tasks.md`).
-- **The set-up of the heap.** `ef_led::run_of` asks for `we.heap`, and the run begins without. The plan: the relation is `rel_of` of one of two `We`, that differ in `heap`; a function that reaches a routine of the
-  allocator has a mark, and a pair at a cut of one asks for `we.heap`. The two change places at one cut, in `rt_start` after its call of `rt::alloc::init`, where no local of it has a place and the records are no longer seen
-  (`tight` keeps every seen object off them). What makes the records a heap there is `rt_call::makes_heap`, the contract of `init`: a hypothesis on MIR, as `ef_tame::main_tame` is. To show besides: while the heap is
-  not set up, the regions of `mem.maps` are writable, apart, and off the stack and the records.
 - `sends_plain` for the system calls that send.
 
 ### 2.5 The leaves
