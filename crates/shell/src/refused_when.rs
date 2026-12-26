@@ -27,7 +27,8 @@ use crate::why_run::*;
 use quic::api_spec::conn_api::route_spec;
 use quic::codes::KEY_UPDATE_ERROR;
 use quic::route::{ConnId, SpecRoute};
-use quictls::api_spec::qs_link::refused_said;
+use quictls::api_spec::qs_link::{none_refused, refused_said};
+use quictls::api_spec::tls_broke::clean;
 use quictls::glue::TlsCall;
 
 verus! {
@@ -152,6 +153,42 @@ proof fn lemma_refused_once(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: quictls::ap
         lemma_bads_norm(q.log);
         reveal(refused_said);
         lemma_one_bad(q.log);
+    }
+}
+
+/// The life of a connection that is open refused none.
+#[verifier::spinoff_prover]
+pub proof fn lemma_open_refused(s: SpecServer, w: World, c: ConnId, i: int)
+    requires
+        heard_ok(s, w),
+        all_led(s, w),
+        w.who.contains_key(c),
+        s.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        0 <= i < w.ls[w.who[c]].acts.len(),
+    ensures
+        !(w.ls[w.who[c]].acts[i] is Refused),
+{
+    let (h, l, q) = (s.hist, w.ls[w.who[c]], s.slots[c].q);
+    assert(slot_told(h, s.cfg, l, q)) by {
+        reveal(heard_ok);
+    }
+    assert(clean(q)) by {
+        reveal(all_led);
+    }
+    if l.acts[i] is Refused {
+        let x = raw(h, l.acts);
+        assert(is_bad(x[i]) && norm(x) == norm(q.log)) by {
+            reveal(told_by);
+            reveal(acts_in);
+        }
+        lemma_bad_in(x, i);
+        lemma_bads_norm(x);
+        lemma_bads_norm(q.log);
+        assert(bads(q.log) == 0) by {
+            reveal(clean);
+            reveal(none_refused);
+            lemma_none_bad(q.log);
+        }
     }
 }
 

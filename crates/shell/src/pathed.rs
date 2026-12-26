@@ -130,7 +130,7 @@ pub proof fn lemma_last_opened(a: Seq<Act>, n: int)
     }
 }
 
-proof fn lemma_turned_strip(a: Seq<Act>, i: int, to: Addr)
+pub proof fn lemma_turned_strip(a: Seq<Act>, i: int, to: Addr)
     requires
         0 <= i <= a.len(),
     ensures

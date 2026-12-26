@@ -14,12 +14,18 @@ use crate::heard::*;
 use crate::lives::*;
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
+use crate::pathed::{last_opened, lemma_last_opened, lemma_turned_strip, on_road, pathed, road, turned};
+#[cfg(verus_keep_ghost)]
 use crate::plain::{all_plain, lemma_plain_upto};
 use crate::strip::*;
 use crate::theorem::*;
 use crate::woven::*;
 #[cfg(verus_keep_ghost)]
-use crate::wrote::{leader, lemma_led_step};
+use crate::heard_step::heard_ok;
+#[cfg(verus_keep_ghost)]
+use crate::why_run::{all_led, lemma_led_known};
+#[cfg(verus_keep_ghost)]
+use crate::wrote::{leader, lemma_led_heard, lemma_led_step};
 #[cfg(verus_keep_ghost)]
 use quic::conn::space_idx;
 use quic::api_spec::ld_run::LdRun;
@@ -182,11 +188,98 @@ proof fn lemma_fits_all(a: Seq<Act>, b: Seq<Act>, xs: Seq<Act>)
     }
 }
 
+/// The acts from the `i`th on opened and refused no packet.
+pub open spec fn none_since(b: Seq<Act>, i: int) -> bool {
+    forall|m: int| i <= m < b.len() ==> !((#[trigger] b[m]) is Opened) && !(b[m] is Refused)
+}
+
+/// Act `m` of `b`, once an act `Path` stands at `i`.
+#[verifier::spinoff_prover]
+proof fn lemma_fit_turned(a: Seq<Act>, b: Seq<Act>, i: int, to: Addr, m: int)
+    requires
+        0 <= i <= b.len(),
+        0 <= m <= b.len(),
+        m != i,
+        none_since(b, i),
+        fit_at(a, b, if m < i { m } else { m - 1 }),
+    ensures
+        fit_at(a, turned(b, i, to), m),
+{
+    hide(strip);
+    hide(upto);
+    let d = turned(b, i, to);
+    if m < i {
+        assert(d[m] == b[m] && d.take(m) =~= b.take(m));
+    } else {
+        assert(d[m] == b[m - 1]);
+        assert(d.take(m) =~= turned(b.take(m - 1), i, to));
+        lemma_turned_strip(b.take(m - 1), i, to);
+        let n = strip(b.take(m - 1)).len() as int;
+        assert(!(b[m - 1] is Opened) && !(b[m - 1] is Refused));
+        assert(a[n] == b[m - 1]);
+    }
+}
+
+/// The act that says where the connection went on (`pathed.rs`): it stands after the last packet opened, so no `seen` counts it.
+#[verifier::spinoff_prover]
+proof fn lemma_fits_turned(a: Seq<Act>, b: Seq<Act>, i: int, to: Addr)
+    requires
+        fits(a, b),
+        0 <= i <= b.len(),
+        none_since(b, i),
+    ensures
+        fits(a, turned(b, i, to)),
+{
+    hide(fit_at);
+    hide(strip);
+    reveal(fits);
+    let d = turned(b, i, to);
+    lemma_turned_strip(b, i, to);
+    assert forall|m: int| 0 <= m < d.len() && !is_rec(#[trigger] d[m]) implies fit_at(a, d, m) by {
+        if m != i {
+            assert(d[m] == b[if m < i { m } else { m - 1 }]);
+            lemma_fit_turned(a, b, i, to, m);
+        }
+    }
+}
+
+/// No act of `a` refused a packet.
+#[verifier::opaque]
+pub open spec fn none_bad(a: Seq<Act>) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Refused)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_fits_pathed(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, n: int, from: Addr, to: Addr)
+    requires
+        fits(a, b),
+        none_bad(a),
+        0 <= n,
+    ensures
+        fits(a, pathed(h, b, n, from, to)),
+{
+    reveal(pathed);
+    lemma_last_opened(b, n);
+    let i = last_opened(b, n);
+    if i > 0 {
+        assert forall|m: int| i <= m < b.len() implies !((#[trigger] b[m]) is Opened) && !(b[m] is Refused) by {
+            reveal(fits);
+            reveal(none_bad);
+            if b[m] is Refused {
+                assert(fit_at(a, b, m));
+                assert(a[strip(b.take(m)).len() as int] is Refused);
+            }
+        }
+        lemma_fits_turned(a, b, i, to);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_fits_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a: Seq<Act>, b: Seq<Act>, xs: Seq<Act>)
     requires
         fits(a, b),
         plain_acts(xs),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open ==> none_bad(a + xs),
     ensures
         fits(a + xs, whole_one(old, u, new, c, b, xs)),
 {
@@ -200,6 +293,9 @@ proof fn lemma_fits_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a:
         assert(xs.take(n) =~= xs);
         lemma_steps_rec(r, addrs, stop(r, tx, o, xs, n), r.steps.len() as int);
         lemma_fits_join(a + xs, weave(r, addrs, tx, o, b, xs, n), run_acts(r, addrs, stop(r, tx, o, xs, n), r.steps.len() as int));
+        if on_road(old, new, c) {
+            lemma_fits_pathed(new.hist, a + xs, woven(r, addrs, tx, o, b, xs), b.len() as int, road(old, c), road(new, c));
+        }
     }
 }
 
@@ -209,12 +305,37 @@ pub open spec fn all_fit(ls: Seq<Life>, fs: Seq<Seq<Act>>) -> bool {
     ls.len() == fs.len() && forall|j: int| 0 <= j < ls.len() ==> fits(#[trigger] ls[j].acts, fs[j])
 }
 
+/// The life of an open connection refused no packet.
+#[verifier::opaque]
+pub open spec fn opens_heard(s: SpecServer, w: World) -> bool {
+    forall|c: ConnId| #[trigger] w.who.contains_key(c) && s.slots[c].q.h3s.conn.v_phase_spec() is Open ==> none_bad(w.ls[w.who[c]].acts)
+}
+
+proof fn lemma_opens_heard(s: SpecServer, w: World)
+    requires
+        heard_ok(s, w),
+        all_led(s, w),
+    ensures
+        opens_heard(s, w),
+{
+    assert forall|c: ConnId| #[trigger] w.who.contains_key(c) && s.slots[c].q.h3s.conn.v_phase_spec() is Open implies none_bad(
+        w.ls[w.who[c]].acts,
+    ) by {
+        assert forall|i: int| 0 <= i < w.ls[w.who[c]].acts.len() implies !((#[trigger] w.ls[w.who[c]].acts[i]) is Refused) by {
+            crate::refused_when::lemma_open_refused(s, w, c, i);
+        }
+        reveal(none_bad);
+    }
+    reveal(opens_heard);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_fits_next(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
     requires
         grows(w.ls, w2.ls),
         all_plain(w2.ls),
         all_fit(w.ls, fs),
+        opens_heard(new, w2),
         0 <= j < w2.ls.len(),
     ensures
         fits(w2.ls[j].acts, whole_next(old, u, new, w, w2, fs)[j]),
@@ -247,6 +368,8 @@ proof fn lemma_fits_next(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         }
     }
     if led(w2, j) {
+        assert(w2.who.contains_key(leader(w2, j)) && w2.who[leader(w2, j)] == j);
+        reveal(opens_heard);
         lemma_fits_one(old, u, new, leader(w2, j), a, b, xs);
     } else {
         lemma_fits_all(a, b, xs);
@@ -270,6 +393,9 @@ proof fn lemma_fits_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         lemma_led_step(h, cfg, run, units, k - 1);
         lemma_plain_upto(h, cfg, run, units, k);
         lemma_wholes_upto(h, cfg, run, units, k, k);
+        lemma_led_heard(h, cfg, run, units, k);
+        lemma_led_known(h, cfg, run, units, k);
+        lemma_opens_heard(run[k], led_of(run, units, k).0);
         let (w, w2, fs) = (led_of(run, units, k - 1).0, led_of(run, units, k).0, whole_of(run, units, k - 1));
         assert forall|j: int| 0 <= j < w2.ls.len() implies fits(#[trigger] w2.ls[j].acts, whole_of(run, units, k)[j]) by {
             lemma_fits_next(run[k - 1], units[k - 1], run[k], w, w2, fs, j);
