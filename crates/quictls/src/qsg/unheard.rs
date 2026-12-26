@@ -407,7 +407,7 @@ pub(super) proof fn lemma_told_ext(s1: SpecQuicServer, s2: SpecQuicServer, r: Sp
 }
 
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_refed_ext(s2b: SpecQuicServer, s3: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+proof fn lemma_refed_ext(s2b: SpecQuicServer, s3: SpecQuicServer, now: u64, r: SpecRand, max: nat)
     requires
         exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
             qs_ensures_feed(s2b, s3, tls::flight::Level::OneRtt, now, r, true, max, ok, w, wb),
@@ -518,7 +518,7 @@ proof fn lemma_stood_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: Sp
 
 /// Every such call.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_stood_call(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+proof fn lemma_stood_call(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires
         call_at(old, new, t),
         deaf(old.log, new.log),

@@ -10,7 +10,9 @@ use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, 
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_held::{lemma_ext_trans, log_ext};
 use crate::api_spec::qs_kp::*;
-use crate::api_spec::qs_acts::got_pkts;
+use crate::api_spec::qs_acts::{acts_ok, done_at, got_ok, got_pkts, may_follow, may_take};
+use crate::api_spec::qs_late::{app_only, late, undone};
+use crate::api_spec::qs_tls::tls_fold;
 use crate::api_spec::qs_link::rx_pkts;
 use crate::api_spec::qs_ran::*;
 use crate::api_spec::qs_step::*;
@@ -37,17 +39,127 @@ use quic::conn::conn_ld_ok;
 use quic::datagram::{PathId, SpecOutDatagram, SpecPlain};
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
-use quic::rfc_conn::conn_took_logged;
+use quic::conn::took_hs;
+use quic::rfc_conn::{conn_took_logged, marked_pkts};
 use super::unheard::*;
 use quic::frame::SpecFrame;
 
 verus! {
 
-/// Part of a call: if it did not call TLS, it left the client's transport parameters, and whether the handshake is complete.
+/// The log `b` has a Handshake packet that `a`, its beginning, has not.
+#[verifier::opaque]
+pub open spec fn more_hs(a: Seq<TlsCall>, b: Seq<TlsCall>) -> bool {
+    exists|i: int| got_pkts(a).len() <= i < got_pkts(b).len() && (#[trigger] got_pkts(b)[i]).kind is Handshake
+}
+
+/// The spaces in use are as they were, but that a Handshake packet may have ended the Initial space (RFC 9001 §4.9.1).
+pub open spec fn live_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    let (x, y) = (a.h3s.conn.live, b.h3s.conn.live);
+    y.complete == x.complete && y.live_h == x.live_h && (y.live_i == x.live_i || x.live_i && more_hs(a.log, b.log))
+}
+
+/// Part of a call: if it did not call TLS, it left the client's transport parameters, and the spaces but for a Handshake packet.
 #[verifier::opaque]
 pub open spec fn tp_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
-    log_ext(a.log, b.log) && (unfed(a.log, b.log) ==> b.h3s.conn.hs.peer_tp == a.h3s.conn.hs.peer_tp && b.h3s.conn.live.complete
-        == a.h3s.conn.live.complete)
+    log_ext(a.log, b.log) && (unfed(a.log, b.log) ==> b.h3s.conn.hs.peer_tp == a.h3s.conn.hs.peer_tp && live_kept(a, b))
+}
+
+proof fn lemma_pkts_ext(a: Seq<TlsCall>, b: Seq<TlsCall>)
+    requires
+        log_ext(a, b),
+    ensures
+        got_pkts(a).is_prefix_of(got_pkts(b)),
+    decreases b.len(),
+{
+    reveal(log_ext);
+    if b.len() == a.len() {
+        assert(b =~= a);
+    } else {
+        let c = b.drop_last();
+        assert forall|i: int| 0 <= i < a.len() implies c[i] == #[trigger] a[i] by {}
+        lemma_pkts_ext(a, c);
+        assert(got_pkts(c).is_prefix_of(got_pkts(b)));
+        assert(got_pkts(a) =~= got_pkts(b).take(got_pkts(a).len() as int));
+    }
+}
+
+proof fn lemma_more_hs(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>)
+    requires
+        log_ext(a, b),
+        log_ext(b, c),
+        more_hs(a, b) || more_hs(b, c),
+    ensures
+        more_hs(a, c),
+{
+    lemma_pkts_ext(a, b);
+    lemma_pkts_ext(b, c);
+    reveal(more_hs);
+    let (x, y, z) = (got_pkts(a), got_pkts(b), got_pkts(c));
+    if more_hs(a, b) {
+        let i = choose|i: int| x.len() <= i < y.len() && (#[trigger] y[i]).kind is Handshake;
+        assert(z.take(y.len() as int)[i] == z[i]);
+        assert(z[i].kind is Handshake);
+    } else {
+        let i = choose|i: int| y.len() <= i < z.len() && (#[trigger] z[i]).kind is Handshake;
+        assert(z[i].kind is Handshake);
+    }
+}
+
+/// A Handshake packet processed is logged.
+proof fn lemma_marked_hs(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        took_hs(ps, took),
+    ensures
+        exists|i: int| 0 <= i < marked_pkts(path, now, sent, ps, took).len() && (#[trigger] marked_pkts(path, now, sent, ps, took)[i]).p.kind is Handshake,
+    decreases took.len(),
+{
+    let t = took.drop_last();
+    let (xs, ys) = (marked_pkts(path, now, sent, ps, t), marked_pkts(path, now, sent, ps, took));
+    let v = choose|v: int| 0 <= v < took.len() && #[trigger] took[v] && ps[v].kind is Handshake;
+    if v < t.len() {
+        assert(t[v]);
+        lemma_marked_hs(path, now, sent, ps, t);
+        let i = choose|i: int| 0 <= i < xs.len() && (#[trigger] xs[i]).p.kind is Handshake;
+        assert(ys[i] == xs[i]);
+    } else {
+        assert(ys[ys.len() - 1].p == ps[v]);
+    }
+}
+
+/// The datagram's pass.
+#[verifier::spinoff_prover]
+proof fn lemma_live_pass(a: SpecQuicServer, b: SpecQuicServer, m: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64,
+    rand: Seq<u8>, d: Seq<u8>)
+    requires
+        conn_step_on_datagram(a.h3s.conn, m, path, len, ps, e, now, rand),
+        b.h3s.conn.live == m.live,
+        b.h3s.conn.rx_log == m.rx_log,
+        rx_logged(a, b, d),
+    ensures
+        live_kept(a, b),
+{
+    let o = a.h3s.conn;
+    let took = super::logrx::lemma_rx_took(o, m, path, len, ps, e, now, rand);
+    lemma_unfold_v_dgram_in(m, o, ps, took, e);
+    lemma_unfold_v_live(o, PacketKind::Initial);
+    lemma_unfold_v_live(m, PacketKind::Initial);
+    assert(frame_on_datagram(o, m));
+    if m.live.live_i != o.live.live_i {
+        let t = quic::rfc_conn::rx_time(o, now);
+        lemma_marked_hs(path, t, o.out_log.len(), ps, took);
+        let ms = marked_pkts(path, t, o.out_log.len(), ps, took);
+        let i = choose|i: int| 0 <= i < ms.len() && (#[trigger] ms[i]).p.kind is Handshake;
+        assert(recs_told(a, b)) by {
+            reveal(rx_logged);
+        }
+        reveal(recs_told);
+        let n = o.rx_log.len();
+        assert(got_pkts(a.log).len() == n);
+        assert(m.rx_log[n + i] == ms[i]);
+        assert(rx_pkts(b.h3s.conn)[n + i] == ms[i].p);
+        assert(got_pkts(b.log)[n + i].kind is Handshake);
+        reveal(more_hs);
+    }
 }
 
 proof fn lemma_unfed_parts(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>)
@@ -77,6 +189,9 @@ proof fn lemma_kept_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServe
     lemma_ext_trans(a.log, b.log, c.log);
     if unfed(a.log, c.log) {
         lemma_unfed_parts(a.log, b.log, c.log);
+        if more_hs(a.log, b.log) || more_hs(b.log, c.log) {
+            lemma_more_hs(a.log, b.log, c.log);
+        }
     }
 }
 
@@ -107,23 +222,7 @@ proof fn lemma_kept_pipe(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path:
     let rx = rx_of_kp(o, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
     let m = choose|m: SpecConn| #[trigger] pipe_mid(o, rx, d, path, now, rand, m, n);
     assert(frame_on_datagram(o, m));
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_kept_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
-    requires
-        h3s_step_refeed_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
-        rx_logged(a, b, d),
-    ensures
-        tp_kept(a, b),
-{
-    reveal(tp_kept);
-    lemma_logged_len(a, b, d);
-    reveal(h3s_step_refeed_kp);
-    let (o, n) = (a.h3s.conn, b.h3s.conn);
-    if n != o {
-        assert(frame_on_datagram(o, n));
-    }
+    lemma_live_pass(a, b, m, path, d.len() as usize, rx.packets, rx.error, now, rand, d);
 }
 
 proof fn lemma_kept_told(a: SpecQuicServer, b: SpecQuicServer)
@@ -202,98 +301,6 @@ proof fn lemma_kept_tail(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
     lemma_kept_stood(s3, new);
 }
 
-/// The stash's refeed in a pump, and what follows it.
-#[verifier::spinoff_prover]
-proof fn lemma_kept_stash(v2: SpecQuicServer, v3: SpecQuicServer, v4: SpecQuicServer, now: u64, r: SpecRand, ev: Seq<AppEvent>)
-    requires
-        pump_refeed(v2, v3, now, r),
-        qs_ensures_settle(v3, v4, Seq::empty(), ev),
-    ensures
-        tp_kept(v2, v4),
-{
-    hide(qs_ensures_settle);
-    reveal(pump_refeed);
-    if v3 == (SpecQuicServer { stash: v3.stash, ..v2 }) {
-        assert(v4.log == v2.log && stood(v2.h3s.conn, v4.h3s.conn)) by {
-            reveal(h3s_step_pump);
-            reveal(qs_ensures_settle);
-        }
-        lemma_kept_stood(v2, v4);
-    } else {
-        let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
-            pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
-        lemma_stood_settle(s3, v3, v3, v4, now, ev);
-        lemma_kept_stood(s3, v4);
-        lemma_kept_refeed(v2, s2b, d, p, now, r.refeed);
-        lemma_refed_ext(s2b, s3, now, r, d.len());
-        lemma_kept_told(s2b, s3);
-        lemma_kept_trans(v2, s2b, s3);
-        lemma_kept_trans(v2, s3, v4);
-    }
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_kept_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
-    requires
-        pump_step(old, now, r, new, ev, prog),
-        old.h3s.conn.v_phase_spec() is Open,
-    ensures
-        tp_kept(old, new),
-{
-    reveal(pump_step);
-    let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
-        pump_mid(old, now, r, new, ev, v1, v2, v3);
-    lemma_kept_stash(v2, v3, new, now, r, ev);
-    assert(log_ext(v1.log, v2.log)) by {
-        reveal(pump_feed);
-        reveal(crate::api_spec::qs_heard::log_by);
-        crate::api_spec::qs_held::lemma_ext_refl(v1.log);
-    }
-    lemma_kept_told(v1, v2);
-    lemma_kept_trans(v1, v2, new);
-    assert(v1.log == old.log && stood(old.h3s.conn, v1.h3s.conn));
-    lemma_kept_stood(old, v1);
-    lemma_kept_trans(old, v1, new);
-}
-
-/// Every call that took a packet.
-#[verifier::spinoff_prover]
-pub proof fn lemma_tp_kept(old: SpecQuicServer, new: SpecQuicServer, t: u64)
-    requires
-        call_at(old, new, t),
-        old.h3s.conn.v_phase_spec() is Open,
-        !(new.h3s.conn.v_phase_spec() is Open),
-        unfed(old.log, new.log),
-    ensures
-        new.h3s.conn.hs.peer_tp == old.h3s.conn.hs.peer_tp,
-{
-    if exists|d: Seq<u8>, path: PathId, r: SpecRand, ev: Seq<AppEvent>| #[trigger] receive_step(old, d, path, t, r, new, ev) {
-        let (d, path, r, ev) = choose|d: Seq<u8>, path: PathId, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
-            receive_step(old, d, path, t, r, new, ev);
-        lemma_kept_receive(old, d, path, t, r, new, ev);
-    } else if exists|r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(old, t, r, new, ev, p) {
-        let (r, ev, p) = choose|r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(old, t, r, new, ev, p);
-        lemma_kept_pump(old, t, r, new, ev, p);
-    } else {
-        assert(deaf(old.log, new.log)) by {
-            if exists|rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, t, rand, new, ev) {
-                let (rand, ev) = choose|rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, t, rand, new, ev);
-                lemma_log_timeout(old, t, rand, new, ev);
-            } else if exists|d: Seq<u8>, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, t, new, ev) {
-                let (d, ev) = choose|d: Seq<u8>, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, t, new, ev);
-                lemma_log_reset(old, d, t, new, ev);
-            } else if exists|p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, t, new, p, o) {
-                let (p, o) = choose|p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, t, new, p, o);
-                lemma_undisturbed_transmit(old, t, new, p, o);
-            } else {
-                lemma_log_still(old, new, t);
-            }
-        }
-        lemma_stood_call(old, new, t);
-    }
-    reveal(tp_kept);
-}
-
 // =====================================================================================================================
 // One packet
 // =====================================================================================================================
@@ -305,33 +312,6 @@ pub open spec fn one_got(a: Seq<TlsCall>, b: Seq<TlsCall>, k: int) -> bool {
     &&& unfed(a, b)
 }
 
-/// From `o` to `n` by steps that no frame decides.
-#[verifier::opaque]
-pub open spec fn deaf_run(o: LdRun, n: LdRun) -> bool {
-    n.grew(o) && forall|i: int| o.steps.len() <= i < n.steps.len() ==> unasked((#[trigger] n.steps[i]).act) && !(n.steps[i].act is Named)
-}
-
-proof fn lemma_calm_idle(a: LdRun, m: LdRun, n: LdRun)
-    requires
-        calm(a, m),
-        ld_idle(m, n),
-    ensures
-        deaf_run(a, n),
-{
-    quic::api_spec::ld_after::lemma_idle_grew(m, n);
-    reveal(calm);
-    reveal(ld_idle);
-    lemma_grew_trans(a, m, n);
-    assert forall|x: int| a.steps.len() <= x < n.steps.len() implies unasked((#[trigger] n.steps[x]).act) && !(n.steps[x].act is Named) by {
-        if x < m.steps.len() {
-            assert(n.steps.take(m.steps.len() as int)[x] == m.steps[x]);
-        } else {
-            assert(no_frames(n.steps[x].act));
-        }
-    }
-    reveal(deaf_run);
-}
-
 proof fn lemma_seen_short(b: Seq<TlsCall>, seen: nat, k: int)
     requires
         seen <= k <= b.len(),
@@ -341,12 +321,12 @@ proof fn lemma_seen_short(b: Seq<TlsCall>, seen: nat, k: int)
     assert(b.take(k).take(seen as int) =~= b.take(seen as int));
 }
 
-/// Loss recovery, of a connection that ended in a call which took the packet of entry `k` alone: it did steps no frame decides, those of the first
+/// Loss recovery, of a connection that ended in a call which took the packet of entry `k` alone: it gave up spaces at most, then did the steps of the first
 /// `f` frames, and steps no frame decides.
 #[verifier::opaque]
 pub open spec fn took_first(o: SpecConn, n: SpecConn, b: Seq<TlsCall>, k: int, f: int, now: u64, m: LdRun, z: LdRun) -> bool {
     &&& 0 <= f <= b[k]->Got_p.frames.len()
-    &&& deaf_run(o.ld, m)
+    &&& ld_idle(o.ld, m)
     &&& ld_frames(m, z, of_kind(b[k]->Got_p.kind, b[k]->Got_p.frames.take(f)), now, ack_tp_in(b.take(b[k]->Got_seen as int)))
     &&& ld_idle(z, n.ld)
 }
@@ -456,36 +436,117 @@ proof fn lemma_cut_one(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, k: int, now:
     }
 }
 
+proof fn lemma_one_pkt(a: Seq<TlsCall>, b: Seq<TlsCall>, k: int)
+    requires
+        log_ext(a, b),
+        one_got(a, b, k),
+    ensures
+        got_pkts(b) == got_pkts(a).push(b[k]->Got_p),
+    decreases b.len(),
+{
+    reveal(log_ext);
+    let c = b.drop_last();
+    assert(b.last() == b[b.len() - 1]);
+    assert forall|i: int| 0 <= i < a.len() implies c[i] == #[trigger] a[i] by {}
+    if k < c.len() {
+        assert(unfed(a, c)) by {
+            reveal(unfed);
+            assert forall|i: int| a.len() <= i < c.len() implies !((#[trigger] c[i]) is Fed) by {
+                assert(c[i] == b[i]);
+            }
+        }
+        assert forall|i: int| a.len() <= i < c.len() && i != k implies !((#[trigger] c[i]) is Got) by {
+            assert(c[i] == b[i]);
+        }
+        lemma_one_pkt(a, c, k);
+    } else {
+        assert forall|i: int| a.len() <= i < c.len() implies !((#[trigger] c[i]) is Fed) && !(c[i] is Got) by {
+            reveal(unfed);
+            assert(c[i] == b[i]);
+        }
+        lemma_deaf_pkts(a, c);
+    }
+}
+
+/// TLS stands where it stood while it is not called.
+proof fn lemma_fold_unfed(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, b: Seq<TlsCall>, n: int)
+    requires
+        log_ext(a, b),
+        a.len() <= n <= b.len(),
+        forall|i: int| a.len() <= i < n ==> !((#[trigger] b[i]) is Fed),
+    ensures
+        tls_fold(cfg, tp, b.take(n)) == tls_fold(cfg, tp, a),
+    decreases n,
+{
+    reveal(log_ext);
+    if n > a.len() {
+        lemma_fold_unfed(cfg, tp, a, b, n - 1);
+        assert(b.take(n).drop_last() =~= b.take(n - 1));
+        assert(b.take(n).last() == b[n - 1]);
+    } else {
+        assert(b.take(n) =~= a);
+    }
+}
+
+/// No backlog step does that: it opens a packet kept only once TLS, called in the step, has completed the handshake (RFC 9001 §5.7).
+#[verifier::spinoff_prover]
+pub proof fn lemma_pump_fed(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, p: (nat, nat, nat), k: int)
+    requires
+        pump_step(old, now, r, new, ev, p),
+        new.tls.cfg == old.tls.cfg && new.tls.tp == old.tls.tp,
+        one_got(old.log, new.log, k),
+    ensures
+        false,
+{
+    let (cfg, tp, a, b) = (new.tls.cfg, new.tls.tp, old.log, new.log);
+    assert(late(old.tls.cfg, old.tls.tp, a, b) && acts_ok(cfg, tp, b) && old.tls.cfg == cfg && old.tls.tp == tp && log_ext(a, b)) by {
+        reveal(pump_step);
+        reveal(crate::api_spec::qs_heard::log_by);
+    }
+    reveal(late);
+    reveal(unfed);
+    assert(app_only(b[k]) && undone(cfg, tp, a));
+    lemma_fold_unfed(cfg, tp, a, b, k);
+    assert(may_follow(cfg, tp, b.take(k), b[k])) by {
+        reveal(acts_ok);
+    }
+    assert(done_at(cfg, tp, b.take(k))) by {
+        reveal(got_ok);
+        reveal(may_take);
+    }
+}
+
 /// The steps of the call that took that packet and ended the connection.
 #[verifier::spinoff_prover]
-pub proof fn lemma_one_heard(old: SpecQuicServer, new: SpecQuicServer, t: u64, k: int) -> (r: (int, LdRun, LdRun))
+pub proof fn lemma_one_heard(old: SpecQuicServer, d: Seq<u8>, path: PathId, t: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, k: int) -> (e: (int, LdRun, LdRun))
     requires
-        call_at(old, new, t),
+        receive_step(old, d, path, t, r, new, ev),
         old.h3s.conn.v_phase_spec() is Open,
         !(new.h3s.conn.v_phase_spec() is Open),
         one_got(old.log, new.log, k),
         new.log[k]->Got_seen <= k,
     ensures
-        took_first(old.h3s.conn, new.h3s.conn, new.log, k, r.0, clamped(t, old.h3s.conn.now), r.1, r.2),
+        took_first(old.h3s.conn, new.h3s.conn, new.log, k, e.0, clamped(t, old.h3s.conn.now), e.1, e.2),
         new.h3s.conn.hs.peer_tp == old.h3s.conn.hs.peer_tp,
         conn_ld_ok(old.h3s.conn) && conn_ld_ok(new.h3s.conn),
         crate::api_spec::qs_gone::timer_told(old),
+        new.log[k]->Got_p.kind is Handshake || new.h3s.conn.live == old.h3s.conn.live,
 {
+    assert(call_at(old, new, t));
     lemma_call_led(old, new, t);
-    lemma_tp_kept(old, new, t);
-    lemma_ended_by(old, new, t);
+    lemma_kept_receive(old, d, path, t, r, new, ev);
+    lemma_cut_receive(old, d, path, t, r, new, ev);
+    reveal(tp_kept);
+    if more_hs(old.log, new.log) {
+        lemma_one_pkt(old.log, new.log, k);
+        reveal(more_hs);
+    }
     let (a, b, i) = (old.h3s.conn.ld, new.h3s.conn.ld, old.log.len());
     let now = clamped(t, old.h3s.conn.now);
-    assert(exists|m: LdRun| #[trigger] calm(a, m) && log_cut(m, b, new.log, i, now)) by {
-        reveal(ended_by);
-    }
-    let m = choose|m: LdRun| #[trigger] calm(a, m) && log_cut(m, b, new.log, i, now);
-    let r = lemma_cut_one(m, b, new.log, i, k, now);
-    lemma_calm_idle(a, m, r.1);
-    assert(took_first(old.h3s.conn, new.h3s.conn, new.log, k, r.0, now, r.1, r.2)) by {
-        reveal(took_first);
-    }
-    r
+    reveal(cut);
+    let e = lemma_cut_one(a, b, new.log, i, k, now);
+    reveal(took_first);
+    e
 }
 
 } // verus!

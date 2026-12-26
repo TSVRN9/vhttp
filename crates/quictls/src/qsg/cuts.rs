@@ -493,12 +493,13 @@ proof fn lemma_ended_same(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     lemma_ended_calm(a, b, t);
 }
 
+/// `receive`: no step comes before the packets' own.
 #[verifier::spinoff_prover]
-proof fn lemma_ended_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+pub(super) proof fn lemma_cut_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         receive_step(old, d, path, now, r, new, ev),
     ensures
-        ended_by(old, new, now),
+        cut(old, new, now),
 {
     assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)) by {
@@ -507,6 +508,15 @@ proof fn lemma_ended_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now:
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_cut_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+}
+
+proof fn lemma_ended_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        ended_by(old, new, now),
+{
+    lemma_cut_receive(old, d, path, now, r, new, ev);
     lemma_calm_refl(old.h3s.conn.ld);
     lemma_ended_from(old, old, new, now);
 }
