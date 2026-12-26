@@ -1,6 +1,6 @@
 //! What of `received_ok`'s clause on the client's Stateless Reset (`reset_seen`, RFC 9000 §10.3.1) is not proved: `reset_out::all_resets_heard` says it of
 //! the server's own lives but for the datagrams of `reset_corner`, and here that is brought to the lives with loss recovery's acts and to the
-//! master's own words. `assembly::unproved` asks for `reset_seen` of the corners alone (row cl-reset-corners).
+//! master's own words. `assembly::unproved` asks for `reset_seen` of the corners alone (carryover cl-reset-corners).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
