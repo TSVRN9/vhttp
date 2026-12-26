@@ -358,7 +358,7 @@ proof fn lemma_moved_none(old: SpecServer, u: Unit, new: SpecServer, w: World, j
 
 /// A `Reset` that a unit added is the last act of a life that a slot leads.
 #[verifier::spinoff_prover]
-proof fn lemma_added_reset(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int, i: int) -> (c: ConnId)
+pub proof fn lemma_added_reset(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int, i: int) -> (c: ConnId)
     requires
         world_ok(old, w),
         unit_ok(old, u, new),

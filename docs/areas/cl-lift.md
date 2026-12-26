@@ -37,13 +37,13 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `retry_first` | B11 | proved | `lifted::lemma_lift_first`, `firsts.rs` (cl-quicens2.md), `once.rs` (cl-witness.md) |
 | `close_last` of each life: after a close only that close (was only inside `sent_allowed`) | D3 | proved | `lifted::lemma_lift_close`, `shut.rs` (cl-quicens2.md) |
 | `theirs_last` of each life: after the client's close only ours, a second time only for an error (was only inside `sent_allowed`, and too strict there: docs/rca/2026-12-26-close-behind-an-error.md) | D3 | proved | `theirs.rs` (cl-received) |
+| `resets_last` of each life: nothing goes out after a Stateless Reset (was only inside `sent_allowed`) | D5 | proved | `drained.rs` (cl-received) |
 
-Twenty-seven are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
+Twenty-eight are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
 
 ## What each open one needs
 
-- **D3**, what is left of it in `sent_allowed`: nothing goes out after a Stateless Reset (`!was_reset`: the connection is draining and has no close, so quic sends nothing; what is missing is the
-  relation between a `Reset` act and the connection behind a later datagram, `ground`), and a close is sent again only when something came since (`heard_since`). `close_last` and `theirs_last` have the rest.
+- **D3**, what is left of it in `sent_allowed`: a close is sent again only when something came since (`heard_since`). `close_last`, `theirs_last` and `resets_last` have the rest.
 - **D1, D2** (`close_ok`, `ending`): `closes_known` and `errors_end` have all but the causes that the acts do not show (rows mm-close-aead, -early, -ids, -milder, -refused, -hsdone, -goaway) and some errors of HTTP/3's (rows mm-end-request, mm-end-reset).
 - **B2** (`wire`): proved of every datagram (`dgrams_sealed`, cl-tlsens2 and cl-owes2).
 - **E5** (`gone_ok`): the ground of every drop and the idle deadline are done (`gone_known`, `gone_waited`; docs/areas/cl-r7.md). Left: how long a closed connection is kept (row e5-deadlines).

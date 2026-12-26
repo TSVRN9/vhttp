@@ -162,6 +162,9 @@ pub mod first_ended;
 pub mod theirs;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod drained;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod key_early;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

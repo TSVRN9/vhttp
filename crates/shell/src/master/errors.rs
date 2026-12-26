@@ -1005,10 +1005,19 @@ pub open spec fn after_theirs(h: Seq<Ev>, a: Seq<Act>, ps: Seq<SpecOutPacket>) -
 }
 
 /// D3: once a packet with the client's CONNECTION_CLOSE opened, a life sends only its close, and that `after_theirs`. `sent_allowed` asks it
-/// of each datagram, and says the same of a Stateless Reset.
+/// of each datagram.
 pub open spec fn theirs_last(h: Seq<Ev>, l: Life) -> bool {
     forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> (last_close(frames_in(h, l.acts.take(n))) is Some
         ==> only_closes(ps) && after_theirs(h, l.acts.take(n), ps)))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# If the last 16 bytes of the datagram are identical in value to a
+//# stateless reset token, the endpoint MUST enter the draining period
+//# and not send any further packets on this connection.
+/// D5: once the client reset the connection, a life sends nothing. `sent_allowed` asks it of each datagram.
+pub open spec fn resets_last(l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() && (#[trigger] l.acts[n]) is Sent ==> !was_reset(l.acts.take(n))
 }
 
 } // verus!

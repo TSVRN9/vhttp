@@ -380,6 +380,46 @@ proof fn lemma_dgram_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 {
 }
 
+/// Nor does it send after a Stateless Reset (`resets_last`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_life_resets(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        resets_last(l),
+{
+    hide(act_ok);
+    assert forall|n: int| 0 <= n < l.acts.len() && (#[trigger] l.acts[n]) is Sent implies !was_reset(l.acts.take(n)) by {
+        let x = l.acts[n];
+        assert(act_ok(h, cfg, l, l.acts.take(n), x));
+        lemma_dgram_resets(h, cfg, l, l.acts.take(n), x->Sent_at, x->Sent_ps, x->Sent_gens);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_resets(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+    ensures
+        !was_reset(a),
+{
+}
+
+/// A life that sends anything, act `n`, after a Stateless Reset, act `i`, is refused.
+pub proof fn lemma_sent_when_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, i: int, n: int)
+    requires
+        0 <= k < ls.len(),
+        0 <= i < n < ls[k].acts.len(),
+        ls[k].acts[i] is Reset && ls[k].acts[n] is Sent,
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    if resets_last(ls[k]) {
+        assert(ls[k].acts.take(n)[i] is Reset);
+        assert(!was_reset(ls[k].acts.take(n)));
+    }
+}
+
 /// Frame `x` of packet `m` that act `n` sent is no close, though a packet with the client's close had opened.
 pub proof fn lemma_after_theirs_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, m: int, x: int)
     requires
