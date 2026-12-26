@@ -479,7 +479,7 @@ pub open spec fn lives_out(s: SpecServer, w: World) -> bool {
 
 /// At every view of a run.
 #[verifier::spinoff_prover]
-proof fn lemma_lives_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_lives_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),

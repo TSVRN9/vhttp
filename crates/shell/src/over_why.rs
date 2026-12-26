@@ -4,7 +4,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::aead_worn::{lemma_pkts_more, lemma_worn_for, worn_by, worn_told};
+use crate::aead_cause::{lemma_spent_may, lemma_worn_for};
+use crate::aead_worn::{lemma_pkts_more, worn_by, worn_told};
 use crate::closed_h3::*;
 use crate::closing_frame::acts_so;
 use crate::credit::*;
@@ -15,6 +16,7 @@ use crate::gone_told::*;
 use crate::grounds::*;
 use crate::heard::*;
 use crate::heard_step::*;
+use crate::heeds::{lemma_opens_heed, opens_heed};
 use crate::judged::opened_none;
 use crate::key_early::*;
 use crate::lives::*;
@@ -49,6 +51,7 @@ pub open spec fn slot_said(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<in
     &&& opened_none(frames_out(h, l.acts))
     &&& ended_so(h, l.acts, q)
     &&& early_told(h1, l.acts, q)
+    &&& out_in(q, z)
     &&& worn_told(h1, o, j, l.acts, q)
     &&& h1.len() <= turn_end(h, l.acts) <= h.len()
     &&& crate::attributed::all_for(h, ls, o)
@@ -106,18 +109,23 @@ proof fn lemma_view_worn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int,
         slot_said(h, cfg, ls, o, j, h1, l, q),
         q.h3s.conn.v_phase_spec() is Closing,
     ensures
-        reasoned_by(worn_by(h, o, j, turn_end(h, l.acts) as int, l.acts), q),
-        worn_by(h, o, j, turn_end(h, l.acts) as int, l.acts) ==> keys_worn(h, ls[j], l.acts),
+        reasoned_by(worn_by(h, o, j, turn_end(h, l.acts) as int, l.acts, q), q),
+        worn_by(h, o, j, turn_end(h, l.acts) as int, l.acts, q) ==> may_close(h, cfg, ls[j], l.acts, false, AEAD_LIMIT_REACHED),
 {
     reveal(slot_said);
     let n = turn_end(h, l.acts) as int;
     lemma_pkts_more(h1, h, o, o, j, h1.len() as int, n);
-    assert(reasoned_by(worn_by(h1, o, j, h1.len() as int, l.acts), q)) by {
+    assert(reasoned_by(worn_by(h1, o, j, h1.len() as int, l.acts, q), q)) by {
         reveal(worn_told);
         reveal(why_so);
     }
-    if worn_by(h, o, j, n, l.acts) {
-        lemma_worn_for(h, ls, o, j, l.acts);
+    if worn_by(h, o, j, n, l.acts, q) {
+        lemma_view_ground(h, cfg, ls, o, j, h1, l, q);
+        assert(norm(raw(h, l.acts)) == norm(q.log) && q.tls.cfg == cfg.chains && q.tls.tp == ls[j].tp) by {
+            reveal(ground);
+        }
+        lemma_worn_for(h, cfg, ls, o, j, l.acts, q);
+        lemma_spent_may(h, cfg, ls[j], l.acts);
     }
 }
 
@@ -169,7 +177,7 @@ proof fn lemma_view_app(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, 
         app_known(h, cfg, ls[j], l.acts, c),
 {
     lemma_view_ground(h, cfg, ls, o, j, h1, l, q);
-    assert(ticks_rise(l.acts) && ended_so(h, l.acts, q)) by {
+    assert(ticks_rise(l.acts) && ended_so(h, l.acts, q) && out_in(q, ls[j])) by {
         reveal(slot_said);
     }
     assert(norm(raw(h, l.acts)) == norm(q.log) && q.tls.cfg == cfg.chains && q.tls.tp == ls[j].tp) by {
@@ -288,6 +296,8 @@ proof fn lemma_none_transmit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     crate::shut::lemma_shut_upto(h, cfg, run, units, i + 1);
     lemma_apps_upto(h, cfg, run, units, i + 1);
     lemma_opens_quiet(h, cfg, run, units, i);
+    lemma_lives_out(h, cfg, run, units, i + 1);
+    lemma_opens_heed(h, cfg, run, units, i);
     lemma_none_sent_by(h, cfg, run[i], units[i], run[i + 1], place_of(run, units, i), led_of(run, units, i));
 }
 
@@ -302,6 +312,8 @@ proof fn lemma_none_sent_by(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Uni
         crate::shut::lives_shut(new, led_next(old, u, new, p, r).0),
         apps_told(new, led_next(old, u, new, p, r).0),
         opens_quiet(old, r.0),
+        opens_heed(h, old, r.0),
+        lives_out(new, led_next(old, u, new, p, r).0),
         none_opened(h, r.0.ls),
     ensures
         none_opened(h, led_next(old, u, new, p, r).0.ls),
@@ -360,8 +372,10 @@ proof fn lemma_slot_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         reveal(slots_led);
     }
     lemma_life_later(h, cfg, run, units, k, units.len() as int, j);
-    assert(j < ls.len() && ls[j].tp == l.tp && ls[j].odcid == l.odcid) by {
+    lemma_lives_out(h, cfg, run, units, k);
+    assert(j < ls.len() && ls[j].tp == l.tp && ls[j].odcid == l.odcid && out_in(q, ls[j])) by {
         reveal(lives_are);
+        reveal(lives_out);
     }
     lemma_began(h, cfg, ls, j);
     crate::attributed::lemma_for_upto(h, cfg, run, units, k, ls);
