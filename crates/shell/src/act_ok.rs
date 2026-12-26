@@ -1,5 +1,5 @@
-//! `master::act_ok` of every act of a life, and so the middle conjunct of `life_ok`: one lemma for each arm, then by cases (
-//! docs/areas/cl-actok.md). What an arm asks is split in two: what the clauses of `accounts_proved` and `recovery_proved` give, and what
+//! `master::act_ok` of every act of a life, and so the middle conjunct of `life_ok`: one lemma for each arm, then by cases
+//! (docs/areas/cl-actok.md). What an arm asks is split in two: what the clauses of `accounts_proved` and `recovery_proved` give, and what
 //! they do not, which the `*_left` predicates here name, no more than that. An arm is done when its `_left` is `true`.
 use vstd::prelude::*;
 
@@ -91,7 +91,7 @@ pub open spec fn reset_reason(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ||| code == h3::codes::H3_REQUEST_CANCELLED && !was_replied(a, id) && over_their_limit(h, cfg, l, a, id)
 }
 
-/// Of frame `f` sent in a packet of kind `k` to `to`, after the acts `a` and the frames `s`: what of `frame_ok` is not proved.
+/// Of frame `f` sent in a packet of kind `k` to `to`, after the acts `a` and the frames `s`: what of `frame_ok` is not proved (carryover mm-resent-acked, refusals-why).
 #[verifier::opaque]
 pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame) -> bool {
     match f {
@@ -124,7 +124,7 @@ pub open spec fn twice_given(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>) -> bool {
     exists|x: u64, y: u64| x != y && #[trigger] is_seq(frames_in(h, a), a, x, c) && #[trigger] is_seq(frames_in(h, a), a, y, c)
 }
 
-/// Of packet `j` of `ps`: what of `packet_allowed` is not proved.
+/// Of packet `j` of `ps`: what of `packet_allowed` is not proved (carryover mm-id-twice, mm-id-chain).
 #[verifier::opaque]
 pub open spec fn packet_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int) -> bool {
     let p = ps[j];
@@ -155,12 +155,12 @@ pub open spec fn unnumbered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -
     ||| exists|k: PacketKind| !#[trigger] discarded(h, cfg, l, a, k) && crate::spent::space_done(h, cfg, l, a, k) && sealed(a, k, 0) >= conf_limit()
 }
 
-/// Every persistent congestion that the acts `a` showed was counted: of `losses_counted`, what is not proved.
+/// Every persistent congestion that the acts `a` showed was counted: of `losses_counted`, what is not proved (carryover mm-persist-all).
 pub open spec fn persists_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     forall|to: Addr, i: int, j: int| #[trigger] persistent_seen(h, cfg, l, a, to, i, j) ==> persisted(h, a, to, i, j)
 }
 
-/// Of where the datagram `h[at]` goes, and of its window, what is not proved.
+/// Of where the datagram `h[at]` goes, and of its window, what is not proved (carryover mm-persist-all, mm-rec-paths).
 #[verifier::opaque]
 pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);
@@ -177,13 +177,14 @@ pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     }
 }
 
-/// Of the datagram `h[at]`: what of `sent_allowed` is not proved, but for its packets (`packet_left`).
+/// Of the datagram `h[at]`: what of `sent_allowed` is not proved, but for its packets (`packet_left`; carryover mm-path-room, mm-burst-pump, cl-spent-ack).
 #[verifier::opaque]
 pub open spec fn dgram_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);
     let now = ev_now(h[at]);
     let d = ev_data(h[at]);
     let counts = exists|i: int| 0 <= i < ps.len() && (#[trigger] pkt_of(now, to, ps[i])).counts;
+    // mm-path-room
     &&& (exists|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
         ==> d.len() >= MIN_INITIAL_DATAGRAM || !roomy(h, cfg, l, a, at as nat, to)
@@ -204,10 +205,10 @@ pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
     act_ok(h, cfg, l, l.acts.take(n), l.acts[n])
 }
 
-/// Of the order of the acts: what is not proved.
+/// Of the order of the acts: what is not proved (carryover mm-rec-paths, mm-quits-settled).
 #[verifier::opaque]
 pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
-    // mm-rec-paths, and of a connection that does nothing more but close
+    // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close
     is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n)) ==> may_go_on(h, cfg, l, l.acts.take(n))
 }
 
@@ -216,7 +217,7 @@ pub open spec fn is_turning(x: Act) -> bool {
     x is Tick || x is Opened || x is Sent
 }
 
-/// Of loss recovery's acts: what is not proved.
+/// Of loss recovery's acts: what is not proved (carryover mm-rec-paths).
 #[verifier::opaque]
 pub open spec fn verdict_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     let a = l.acts.take(n);
@@ -226,13 +227,13 @@ pub open spec fn verdict_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> b
     }
 }
 
-/// `Gone`: what is not proved.
+/// `Gone`: what is not proved (carryover e5-deadlines).
 #[verifier::opaque]
 pub open spec fn gone_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     gone_ok(h, cfg, l, a)
 }
 
-/// Of act `n` of life `l`: what of `act_ok` is not proved.
+/// Of act `n` of life `l`: what of `act_ok` is not proved (carryover mm-rec-paths, mm-path-act, and those of the arms).
 pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     &&& order_left(h, cfg, l, n)
     &&& match l.acts[n] {

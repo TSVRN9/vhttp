@@ -3139,6 +3139,13 @@ expect_fail "carryovers: a branch deleting a row of the merge-base" "a was remov
 corepo co1; cp "$tmp/co1/$cot" "$tmp/co.tsv"; gitc co1 checkout -qb feat; printf 'brief\t2\topen\t-\tdemo:9\tnever done\n' >> "$tmp/co1/$cot"; gitc co1 commit -qam add
 cp "$tmp/co.tsv" "$tmp/co1/$cot"; gitc co1 commit -qam drop
 expect_fail "carryovers: a row one branch adds and deletes" "brief was removed" co co1
+corepo co1; cp "$tmp/co1/$cot" "$tmp/co.tsv"; gitc co1 checkout -qb feat; printf '<<<<<<< HEAD\n' >> "$tmp/co1/$cot"; gitc co1 commit -qam marker
+cp "$tmp/co.tsv" "$tmp/co1/$cot"; gitc co1 commit -qam unmarked
+expect_pass "carryovers: a conflict marker a merge left and a later commit took out is no row" co co1
+corepo co1; corows; mkdir -p "$tmp/co1/docs/areas"; : > "$tmp/co1/docs/areas/cat-x9.md"; gitc co1 add -A; printf '// docs/areas/cat-x9.md\n' >> "$tmp/co1/crates/a/src/lib.rs"
+expect_pass "carryovers: a link to an area's page is no row" co co1
+corepo co1; corows; printf '// docs/areas/cat-x9.md\n' >> "$tmp/co1/crates/a/src/lib.rs"
+expect_fail "carryovers: a link to an area's page that is not there" "cites carryover cat-x9" co co1
 corepo co1; sed -i 's/^a\t2\topen\t-/a\t2\tclosed\tdoc:TRUSTED.md/' "$tmp/co1/$cot"; gitc co1 commit -qam "close row a"
 expect_pass "carryovers: main, a row closed rather than deleted" co co1
 corepo co1; : > "$tmp/co1/$cot"

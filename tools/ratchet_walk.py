@@ -11,7 +11,7 @@ first tab-separated field, and a key present in any copy may not disappear (a ro
 For ids with BASE every commit of BASE..HEAD counts, on any parent: a row the branch adds and deletes is seen.
 With BASE (floors, ids, merged and reqs only), the floor is BASE's copy (and, for ids, the branch's own copies): no value lower, no key removed (the branch check). A commit that deletes the file is not a
 reset. Commit messages are ignored (there is no reset). Any git error, and a shallow clone, fail (fail closed)."""
-import os, subprocess, sys
+import os, re, subprocess, sys
 
 
 class Fail(Exception):
@@ -23,6 +23,9 @@ def git(root, *a):
     if p.returncode:
         raise Fail('git %s failed: %s' % (' '.join(a), p.stderr.decode(errors='replace').strip()))
     return p.stdout.decode('utf-8')
+
+
+MARKER = re.compile(r'(<{7}|={7}|>{7})( |$)')
 
 
 def short(k):
@@ -50,7 +53,8 @@ def parse(text, mode):
             d[short(l.strip().split(' split-of ')[-1])] = 0
             if ' split-of ' in l: splits[short(l.strip().split(' split-of ')[0])] = short(l.strip().split(' split-of ')[-1])
         elif mode == 'ids':
-            d[l.split('\t')[0]] = 0
+            if not MARKER.match(l):  # a merge once committed with its conflict: the marker is no row
+                d[l.split('\t')[0]] = 0
         elif mode == 'merged':
             c = [x.strip() for x in l.strip().strip('|').split('|')]
             if l.startswith('|') and len(c) >= 3 and c[2] == 'merged':
