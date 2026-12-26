@@ -55,7 +55,8 @@ Allowed by the RFC, and the reason why many sentences have nothing to bind:
 | 4.2 | answers only to extensions asked for; one of each type | `rfc_answers` for ServerHello, HelloRetryRequest, EncryptedExtensions; no extension in Certificate |
 | 4.2 | a recognized extension in the wrong message: illegal_parameter | `rfc_ch_oid_filters_abort` (the only one §4.2's table keeps out of a ClientHello) |
 | 4.2 | an extension type twice | `rfc_any_version_ch_dup_ext_abort` |
-| 4.2.1, D.2 | the version comes from supported_versions alone; absent, or without 0x0304: protocol_version | `rfc_tls13_only_server_version_abort`; legacy_version is read by `rfc_any_version_ch_ssl30_abort` alone |
+| 4.2.1, D.2 | the version comes from supported_versions alone; absent, or without 0x0304: protocol_version | `rfc_tls13_only_server_version_abort` |
+| 9846 4.2.2 | legacy_version other than 0x0303: protocol_version (RFC 9846 obsoletes 8446, which had it for 0x0300 alone) | `rfc_server_ch_legacy_version_abort`, the one reader of legacy_version |
 | 4.2.3, 9.2 | no signature_algorithms: missing_extension | `rfc_tls13_cert_server_missing_ext_abort` |
 | 4.2.3, 4.4.3 | RSA signs with RSASSA-PSS, salt as long as the hash; never SHA-1; a scheme the client offered, of the certificate's key | `rfc_cv_content`, `key_scheme`, `spec_cv_signature` (32-byte salt of the draw) |
 | 4.2.3, 4.4.2.2 | a chain signed with offered schemes if there is one; SHA-1 only offered, and only when no other chain does | `rfc_chain_choice` |
@@ -82,7 +83,7 @@ Allowed by the RFC, and the reason why many sentences have nothing to bind:
 | 9.2 | supported_groups without key_share or the reverse, neither of them: missing_extension | `rfc_tls13_cert_server_missing_ext_abort` |
 | 9.2 | the extensions that must be implemented, server_name among them | each is parsed (`ch_ext_body_bad`) and used where it applies. The server has one certificate, so server_name selects nothing, and EncryptedExtensions does not answer it: RFC 6066 §3 asks for the answer only of a server that used the name. What is still open of server_name is row `dq-sni` |
 | B | a value marked reserved is not sent, and one received is unknown | the messages sent are given whole by `rfc_handshake_msgs` and hold none; received: as 9.3 |
-| B.3.1.4, D.5 | no obsolete group, no RC4, no weak cipher, no Truncated HMAC; legacy_version 0x0300: protocol_version | the choices above; `rfc_answers`; `rfc_any_version_ch_ssl30_abort` |
+| B.3.1.4, D.5 | no obsolete group, no RC4, no weak cipher, no Truncated HMAC; legacy_version 0x0300: protocol_version | the choices above; `rfc_answers`; `rfc_server_ch_legacy_version_abort` |
 | C.5 | no unauthenticated server | a Certificate and a CertificateVerify are in every flight |
 | E.5 | the application can tell when the handshake is complete | `SpecTlsEvent::Complete`; h3 gets no request before it |
 

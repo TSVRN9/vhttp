@@ -15,7 +15,7 @@ Goal: every MUST of RFC 8446, 9000, 9001 and 9002 has a proved statement as stro
    In work on branch `area-frames`: the lifts of the frame effects, acknowledgments, address validation, flow control
    limits, challenge data, spin bit, connection IDs and transport parameters to `conn_step_*` and `conn_inv`.
 2. `dq-df`: done, `Server::boot` refuses to run without the DF bit.
-3. RFC 9846 (below): `dq-9846-legacy-version`, then its other new sentences.
+3. RFC 9846: done, docs/areas/cl-dq.md has its new sentences.
 4. The `dq-*` rows: what of them integration already had, what this branch carried over and what stays open is the table of
    docs/areas/cl-duvetjoin.md.
 5. requirements.md: each `proved:` names the statement the audit found to carry the row.
@@ -48,5 +48,5 @@ RFC 9001's, and the others of RFC 8446, change no rule for a server. RFC 9221 an
 ## RFC 9846 obsoletes RFC 8446
 
 Same protocol and version number, some requirements tightened. New for this server: a legacy_version other than 0x0303 is
-protocol_version (§4.2.2; we refuse only up to 0x0300: row `dq-9846-legacy-version`); no key share is reused across
+protocol_version (§4.2.2; `rfc_server_ch_legacy_version_abort`); no key share is reused across
 connections (§4.3.8). The specification file stays RFC 8446 until the citations are moved in one step.
