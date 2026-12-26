@@ -197,7 +197,7 @@ pub open spec fn mach_sizes(u: Fun, u2: Fun, s: Site, c: Stop, x: Ent, m: MS) ->
     &&& c.m.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }) && c.m.x@.len() == 0 && c.m.log@.len() == 0 && c.m.stk@.len() == 0 && c.m.g@.len() == 16
     &&& m.g@.len() == 16 && s.m.g@.len() == 16
     &&& (if s.m.pc == OUT { x.d == 0 } else { 8 <= x.d }) && c.m.pc != OUT && x.d <= u.g.stk && x.d % 16 == 0 && has_left(u, u2, s.to == s.f, x.d) && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= x.d
-    &&& kept_sizes(u, u2, s, x) && site_slots(u, s, x) && still_calls(u, u2, s, m) && args_sent(u2, s, x, m) && crate::ef_call::sure(u, c) && crate::ef_call::clear(u, u2, c, x) && (u2.area matches Some(k) ==> area_in(u, x.d, x.ar, k) && (x.ar matches Place::Frame(o) ==> area_clear(s, o, k)))
+    &&& kept_sizes(u, u2, s, x) && crate::ef_call::bare_sizes(u, u2, s, x) && site_slots(u, s, x) && still_calls(u, u2, s, m) && args_sent(u2, s, x, m) && crate::ef_call::sure(u, c) && crate::ef_call::clear(u, u2, c, x) && (u2.area matches Some(k) ==> area_in(u, x.d, x.ar, k) && (x.ar matches Place::Frame(o) ==> area_clear(s, o, k)))
 }
 
 /// `has_left`.
@@ -260,7 +260,7 @@ fn mach_sizes_x(u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &Ent, m: &MS) -> (r: b
     ensures r ==> mach_sizes(*u, *u2, *s, *c, *x, *m),
 {
     if x.ids.len() != s.nv || x.ids2.len() != c.nv || c.m.pc != m.pc || !holes_same_x(&c.m.hs, &u2.hs) || !holes_same_x(&m.hs, &u.hs) || !is_free(&c.m.fl) || c.m.x.len() != 0 || c.m.log.len() != 0 || c.m.stk.len() != 0 { return false; }
-    if c.m.g.len() != 16 || m.g.len() != 16 || s.m.g.len() != 16 || m.pc == OUT || (if s.m.pc == OUT { x.d != 0 } else { x.d < 8 }) || x.d > u.g.stk || x.d % 16 != 0 || !has_left_x(u, u2, s.to == s.f, x.d) || !under(u, x.d) || !site_slots_x(u, s, x) || !kept_sizes_x(u, u2, s, x) { return false; }
+    if c.m.g.len() != 16 || m.g.len() != 16 || s.m.g.len() != 16 || m.pc == OUT || (if s.m.pc == OUT { x.d != 0 } else { x.d < 8 }) || x.d > u.g.stk || x.d % 16 != 0 || !has_left_x(u, u2, s.to == s.f, x.d) || !under(u, x.d) || !site_slots_x(u, s, x) || !kept_sizes_x(u, u2, s, x) || !crate::ef_bared::bare_sizes_x(u, u2, s, x) { return false; }
     if (u.still && m.log.len() > 0) || (!u2.still && (u.still || crate::ef_olds::has_old_x(&s.cans))) || (!u2.keeps && (u.keeps || crate::ef_olds::has_held_x(&s.cans))) { return false; }
     if !args_sent_x(u2, s, x, m) || (!u.sees && u.area.is_some() && !crate::ef_olds::olds_held_x(&c.cans)) || !clear_x(u, u2, c, x) { return false; }
     match u2.area {
@@ -526,7 +526,7 @@ pub fn calls_x(Ghost(t): Ghost<Tab>, u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &
     let ghost a0 = *a;
     if c.f != s.to || !mach_sizes_x(u, u2, s, c, x, m) || !mir_sizes_x(u, u2, s, c, x, st) { return false; }
     let lent = u2.area.is_some();
-    if !places_x(a, bs, m, x.d, &x.ar, lent) || !lends_x(a, fs, u, u2, x, st) { return false; }
+    if !places_x(a, bs, m, x.d, &x.ar, lent) || !lends_x(a, fs, u, u2, x, st) || !crate::ef_bared::bares_off_x(s, u, a, fs, st) { return false; }
     let e = match find_ret(a, bs, Ghost(stk), m, x.d, s.m.pc) { Some(e) => e, None => return false };
     proof { assert(ids_in(a0.ns@, bs@)); }
     let es = entry_x(bs, m, e, &x.args);
@@ -545,6 +545,8 @@ pub fn calls_x(Ghost(t): Ghost<Tab>, u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &
     if !caller_x(s, x, &s1, Ghost(a0), a, fs, Ghost(stk), m, st, lent) { return false; }
     proof { assert forall|i: int| 0 <= i < s.kept@.len() implies n_ok((#[trigger] s.kept@[i]).n) by { assert(kept_size(*u, *u2, *x, s.kept@[i])); } }
     if !kepts_x(s, &s1, bs, Ghost(a0), a, fs, m) { return false; }
+    proof { assert forall|i: int| 0 <= i < s.bare@.len() implies n_ok((#[trigger] s.bare@[i]).n) by { assert(crate::ef_call::bare_size(*u, *u2, *x, s.bare@[i])); } }
+    if !crate::ef_bared::bares_x(s, &s1, bs[V_RSP], Ghost(a0), a, fs, m) { return false; }
     if !callee_x(c, s.st.frs.len(), x, &s2, Ghost(a0), a, fs, Ghost(stk), m, st) { return false; }
     if !crate::ef_cans::rds_join(&s.a, &s.cans, &s1, Ghost(a0), a, fs, &m.log) || !crate::ef_cans::rds_join(&c.a, &c.cans, &s2, Ghost(a0), a, fs, &m.log) { return false; }
     let ghost a1 = *a;
@@ -562,7 +564,7 @@ pub open spec fn checked(t: Tab, c: Stop, x: Ent, a0: Arena, a1: Arena, bs: Seq<
     let s = t.sites[x.t as int];
     let (u, u2, ns, n) = (t.funs[s.f as int], t.funs[s.to as int], a0.ns@, s.st.frs@.len() as int);
     &&& mach_sizes(u, u2, s, c, x, m) && mir_sizes(u, u2, s, c, x, st) && places(ns, bs, m, x.d, x.ar, u2.area is Some) && lends_by(ns, fs, u, u2, x, st) && ret_slot(ns, bs, m, e, x.d, s.m.pc)
-    &&& kepts_is(s, bs + x.ids@, ns, fs, m) && caller_is(s, x, bs + x.ids@, ns, fs, m, st, u2.area is Some) && callee_is(c, n, x, entry_of(bs, m, e, x.args@) + x.ids2@, ns, fs, m, st)
+    &&& kepts_is(s, bs + x.ids@, ns, fs, m) && crate::ef_bared::bares_is(s, bs + x.ids@, ns, fs, m) && crate::ef_call::bares_off(ns, fs, s, u, st) && caller_is(s, x, bs + x.ids@, ns, fs, m, st, u2.area is Some) && callee_is(c, n, x, entry_of(bs, m, e, x.args@) + x.ids2@, ns, fs, m, st)
     &&& entry_ids(ns, bs) && ext(a0, a1) && facts_in(ns, fs) && log_in(ns, m.log@) && log_in(ns, st.log@)
     &&& forall|q: Rho| lit(q, but(u)) && #[trigger] facts_ok(a1.ns@, q, fs) ==> logs(a1.ns@, q, m.log@, st.log@, but(u))
     &&& rds_are(s.a.ns@, s.cans@, bs + x.ids@, ns, fs, m.log@) && rds_are(c.a.ns@, c.cans@, entry_of(bs, m, e, x.args@) + x.ids2@, ns, fs, m.log@)
@@ -591,6 +593,7 @@ proof fn lemma_calls(t: Tab, c: Stop, x: Ent, a0: Arena, a1: Arena, bs: Seq<usiz
             assert(kept_is(s.a.ns@, s.kept@[k], bs + x.ids@, a0.ns@, fs, m));
             reveal(kept_is);
         }
+        crate::ef_bared::lemma_bares_are(s, u, bs + x.ids@, x.ids@, a0.ns@, q, fs, m, st);
         lemma_callee(t, c, x, a0.ns@, q, entry_of(bs, m, e, x.args@) + x.ids2@, fs, m, st);
         lemma_places(a0.ns@, q, bs, m, x.d, x.ar, u2.area is Some);
         assert(lends(a0.ns@, q, u, u2, x, st)) by { reveal(lends); }

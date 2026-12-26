@@ -816,10 +816,11 @@ pub fn sites(x: &Site, y: &Site) -> Result<Site, &'static str> {
     let area = j.term(x.area, y.area);
     let dest = match (&x.dest, &y.dest) { (None, None) => None, (Some(p), Some(q)) => Some(j.pl(p, q).ok_or("join: a result's place")?), _ => return Err("join: a result's place") };
     let kept = j.stk(&x.kept, &y.kept, true)?;
+    let bare = j.stk(&x.bare, &y.bare, false)?;
     let facts = j.facts();
     let cans = j.cans([&x.cans, &y.cans]);
     if std::env::var("SHOW").is_ok() { eprintln!("  SITE {} {:x}: vars {} {} -> {}, facts {} {} -> {}, cans {} {} -> {}, slots {} {} -> {}, kept {}, log {}", x.f, x.m.pc, x.nv, y.nv, j.ps.len(), x.facts.len(), y.facts.len(), facts.len(), x.cans.len(), y.cans.len(), cans.len(), x.m.stk.len(), y.m.stk.len(), m.stk.len(), kept.len(), m.log.len()); }
-    Ok(Site { f: x.f, to: x.to, facts, m, st, nv: j.ps.len(), area, dest, next: x.next, kept, cans, a: j.out })
+    Ok(Site { f: x.f, to: x.to, facts, m, st, nv: j.ps.len(), area, dest, next: x.next, kept, bare, cans, a: j.out })
 }
 
 /// Two cuts at one place, with a place of MIR on the terms of each.

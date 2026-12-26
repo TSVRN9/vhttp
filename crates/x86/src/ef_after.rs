@@ -240,6 +240,9 @@ proof fn lemma_area_ext(u: Fun, s: Site, u2: Fun, a: Arena, b: Arena, stk: Seq<S
             if exists|i: int| #[trigger] is_kept(s, a.ns@, q, i, w) {
                 let i = choose|i: int| #[trigger] is_kept(s, a.ns@, q, i, w);
                 assert(is_kept(s, b.ns@, q, i, w));
+            } else if exists|i: int| #[trigger] is_bare(s, a.ns@, q, i, w) {
+                let i = choose|i: int| #[trigger] is_bare(s, a.ns@, q, i, w);
+                assert(is_bare(s, b.ns@, q, i, w));
             } else {
                 let i = choose|i: int| #[trigger] in_area(s, u2, a.ns@, q, i, w.n, w.t, val(a.ns@, q, w.at) as int);
                 assert(in_area(s, u2, b.ns@, q, i, w.n, w.t, val(b.ns@, q, w.at) as int));
@@ -436,6 +439,47 @@ fn kept(u: &Fun, s: &Site, u2: &Fun, a: &mut Arena, Ghost(stk): Ghost<Seq<Slot>>
     true
 }
 
+/// What it had written to bare places of its frame, added to `log`.
+fn bares(u: &Fun, s: &Site, u2: &Fun, a: &mut Arena, Ghost(stk): Ghost<Seq<Slot>>, log: &mut Vec<Wr>) -> (r: bool)
+    requires old(a).wf(), ext(s.a, *old(a)), s.area < s.a.ns@.len(), log_in(old(a).ns@, old(log)@), area_ok(*u, *s, *u2, old(a).ns@, stk, old(log)@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r ==> log_in(final(a).ns@, final(log)@) && area_ok(*u, *s, *u2, final(a).ns@, stk, final(log)@),
+{
+    let ghost a0 = *a;
+    let rsp = intern(a, Node::Var(V_RSP));
+    let ghost a1 = *a;
+    proof { lemma_ext_trans(s.a, a0, a1); lemma_area_ext(*u, *s, *u2, a0, a1, stk, log@); }
+    let mut i: usize = 0;
+    while i < s.bare.len()
+        invariant
+            i <= s.bare@.len(), a0 == *old(a), a1.wf(), a.wf(), ext(a0, a1), ext(a1, *a), ext(s.a, a1), s.area < s.a.ns@.len(), a1.has(rsp), a1.ns@[rsp as int] == Node::Var(V_RSP),
+            log_in(a.ns@, log@), area_ok(*u, *s, *u2, a.ns@, stk, log@),
+        decreases s.bare@.len() - i,
+    {
+        let k = &s.bare[i];
+        if k.t >= s.a.ns.len() || !(k.n == 1 || k.n == 2 || k.n == 4 || k.n == 8) || k.off == 0 { proof { lemma_ext_trans(a0, a1, *a); } return false; }
+        let ghost a2 = *a;
+        let ghost l0 = log@;
+        let at = offset(a, rsp, u64::MAX - k.off + 1);
+        let w = Wr { at, n: k.n, t: k.t };
+        log.push(w);
+        proof {
+            lemma_ext_trans(a1, a2, *a);
+            lemma_ext_trans(s.a, a1, a2);
+            lemma_area_ext(*u, *s, *u2, a2, *a, stk, l0);
+            assert(wr_in(a.ns@, w));
+            assert forall|vs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(*u, *s, *u2, vs, ex) implies wr_back(*s, *u2, a.ns@, q_of(vs + ex), log@.last()) by {
+                let q = q_of(vs + ex);
+                assert(val(a2.ns@, q, rsp) == q.vars[V_RSP as int]);
+                assert(is_bare(*s, a.ns@, q, i as int, w));
+            }
+            lemma_area_push(*u, *s, *u2, a.ns@, stk, l0, stk, log@);
+        }
+        i += 1;
+    }
+    proof { lemma_ext_trans(a0, a1, *a); }
+    true
+}
+
 // ---- the whole ----
 
 /// What a site in the table is, whatever the valuation: the preconditions here.
@@ -467,8 +511,11 @@ pub fn after(u: &Fun, s: &Site, u2: &Fun) -> (r: Option<Aft>)
     proof { lemma_ext_trans(s.a, a1, a); }
     let ghost a3 = a;
     if !kept(u, s, u2, &mut a, Ghost(stk@), &mut log) { return None; }
+    let ghost a4 = a;
+    proof { lemma_ext_trans(s.a, a3, a4); }
+    if !bares(u, s, u2, &mut a, Ghost(stk@), &mut log) { return None; }
     let ghost a2 = a;
-    proof { lemma_ext_trans(a1, a3, a2); lemma_ext_trans(s.a, a1, a2); lemma_vars_ext(a1, a2, vs@, V_CUT + s.nv); }
+    proof { lemma_ext_trans(a3, a4, a2); lemma_ext_trans(a1, a3, a2); lemma_ext_trans(s.a, a1, a2); lemma_vars_ext(a1, a2, vs@, V_CUT + s.nv); }
     let rs = match chunks(u, s, u2, &mut a, &vs) { Some(r) => r, None => return None };
     if !plain_x(&a) { return None; }
     let facts = facts_clone(&s.facts);

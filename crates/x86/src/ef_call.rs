@@ -101,6 +101,7 @@ pub open spec fn parts(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, q: Rho, m: MS, st
     &&& forall|r: int| 0 <= r < 16 && saved(r) ==> val(sa, r1, #[trigger] s.m.g@[r]) == val(ns, q, m.g@[r])
     &&& forall|k: int| 0 <= k < s.m.stk@.len() ==> #[trigger] slot_same(sa, r1, s.m.stk@[k], ns, q, m.stk@)
     &&& forall|k: int| 0 <= k < s.kept@.len() ==> kept_same(sa, r1, #[trigger] s.kept@[k], ns, q, m.log@)
+    &&& bares_are(sa, r1, s, u, ns, q, m, st)
     &&& s.m.pc != OUT ==> exists|j: int| 0 <= j < m.stk@.len() && (#[trigger] m.stk@[j]).off == x.d && m.stk@[j].n == 8 && val(ns, q, m.stk@[j].t) == wrap(q.vars[V_BASE as int] + s.m.pc)
     &&& u2.area is Some ==> val(sa, r1, s.area) == val(ns, q, m.g@[7]) && area_at(x.ar, q, val(ns, q, m.g@[7]))
     &&& lends(ns, q, u, u2, x, st)
@@ -128,6 +129,29 @@ pub open spec fn kept_sizes(u: Fun, u2: Fun, s: Site, x: Ent) -> bool {
 
 pub open spec fn kept_size(u: Fun, u2: Fun, x: Ent, k: Slot) -> bool {
     n_ok(k.n) && !u.sees && (u.area matches Some(z) && k.off + k.n <= z) && ((u2.area matches Some(n) && x.ar matches Place::Lent(e)) ==> x.ar->Lent_0 + u2.area->Some_0 <= k.off || k.off + k.n <= x.ar->Lent_0)
+}
+
+/// What it wrote to holes of its frame is above the callee's, each in one hole, and not lent.
+pub open spec fn bare_sizes(u: Fun, u2: Fun, s: Site, x: Ent) -> bool { forall|i: int| 0 <= i < s.bare@.len() ==> bare_size(u, u2, x, #[trigger] s.bare@[i]) }
+
+pub open spec fn bare_size(u: Fun, u2: Fun, x: Ent, k: Slot) -> bool {
+    n_ok(k.n) && k.n <= k.off && k.off + 8 <= x.d && (exists|j: int| 0 <= j < u.hs@.len() && k.off <= (#[trigger] u.hs@[j]).off && u.hs@[j].off - u.hs@[j].n <= k.off - k.n)
+        && ((u2.area matches Some(n) && x.ar matches Place::Frame(o)) ==> x.ar->Frame_0 - u2.area->Some_0 >= k.off || k.off - k.n >= x.ar->Frame_0)
+}
+
+/// The machine's memory has there what the site says, and every local of MIR's that others may see lies beside.
+#[verifier::opaque]
+pub open spec fn bares_are(sa: Seq<Node>, r1: Rho, s: Site, u: Fun, ns: Seq<Node>, q: Rho, m: MS, st: SSt) -> bool {
+    &&& forall|i: int| 0 <= i < s.bare@.len() ==> bare_same(sa, r1, #[trigger] s.bare@[i], ns, q, m.log@)
+    &&& exists|fs: Seq<Fact>| #[trigger] facts_ok(ns, q, fs) && bares_off(ns, fs, s, u, st)
+}
+
+pub open spec fn bare_same(sa: Seq<Node>, r1: Rho, k: Slot, ns: Seq<Node>, q: Rho, log: Seq<Wr>) -> bool {
+    le_bytes(lmem(ns, q, log), wrap(q.vars[V_RSP as int] - k.off), k.n as nat) == val(sa, r1, k.t)
+}
+
+pub open spec fn bares_off(ns: Seq<Node>, fs: Seq<Fact>, s: Site, u: Fun, st: SSt) -> bool {
+    forall|i: int| 0 <= i < s.bare@.len() ==> crate::ef_sight::pubs_off(ns, spot((#[trigger] s.bare@[i]).off, s.bare@[i].n as u64, fs), u.g.stk, st)
 }
 
 /// The machine's memory after `log` has there what the site says.
@@ -165,7 +189,7 @@ pub open spec fn sizes(t: Tab, c: Stop, x: Ent, m: MS, st: SSt) -> bool {
     // the stack
     &&& (if s.m.pc == OUT { x.d == 0 } else { 8 <= x.d }) && c.m.pc != OUT && x.d <= u.g.stk && x.d % 16 == 0 && has_left(u, u2, s.to == s.f, x.d) && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= x.d
     &&& forall|k: int| 0 <= k < s.m.stk@.len() ==> n_ok((#[trigger] s.m.stk@[k]).n) && inside(u, x.d, s.m.stk@[k].off, s.m.stk@[k].n as u64)
-    &&& kept_sizes(u, u2, s, x) && still_calls(u, u2, s, m) && args_sent(u2, s, x, m) && sure(u, c) && clear(u, u2, c, x)
+    &&& kept_sizes(u, u2, s, x) && bare_sizes(u, u2, s, x) && still_calls(u, u2, s, m) && args_sent(u2, s, x, m) && sure(u, c) && clear(u, u2, c, x)
     &&& u2.area matches Some(k) ==> area_in(u, x.d, x.ar, k)
         && (x.ar matches Place::Frame(o) ==> forall|j: int| 0 <= j < s.m.stk@.len() ==> o - k >= (#[trigger] s.m.stk@[j]).off || s.m.stk@[j].off - s.m.stk@[j].n >= o)
     // MIR
@@ -320,7 +344,7 @@ proof fn lemma_area_top(t: Tab, we: We, f: nat, b: Bk)
 }
 
 /// The bytes lent: where the check says.
-proof fn lemma_area(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+pub proof fn lemma_area(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires enters_x(t, we, c, x, ns, m, st, b, v, p),
     ensures ({
         let a = act_of(x, ns, st, b, v);
@@ -445,7 +469,8 @@ pub proof fn lemma_area_bytes(t: Tab, we: We, f: nat, ns: Seq<Node>, b: Bk, m: M
 /// The machine's memory has it.
 pub open spec fn kept_now(t: Tab, x: Ent, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, mem: Map<u64, u8>) -> bool {
     let a = act_of(x, ns, st, b, v);
-    forall|i: int| 0 <= i < site(t, a).kept@.len() ==> kept_held(t, a, mem, #[trigger] site(t, a).kept@[i])
+    &&& forall|i: int| 0 <= i < site(t, a).kept@.len() ==> kept_held(t, a, mem, #[trigger] site(t, a).kept@[i])
+    &&& forall|i: int| 0 <= i < site(t, a).bare@.len() ==> bare_held(t, a, mem, #[trigger] site(t, a).bare@[i])
 }
 
 proof fn lemma_kept_now(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
@@ -460,6 +485,7 @@ proof fn lemma_kept_now(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, s
         assert(kept_same(site(t, a).a.ns@, vars_at(ns, b.q, x.ids@), k, ns, b.q, m.log@));
         lemma_area_bytes(t, we, f, ns, b, m, p.s, k.off as int, k.n as nat);
     }
+    crate::ef_bared::lemma_bare_now(t, we, c, x, ns, m, st, b, v, p);
 }
 
 /// The caller waits as the table says.
@@ -473,6 +499,7 @@ proof fn lemma_act(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SS
     assert(mark_ok(v, st, p.c.stk, b.low.len()));
     lemma_act_slots(t, we, c, x, ns, m, st, b, v, p);
     lemma_act_kept(t, we, c, x, ns, m, st, b, v, p);
+    crate::ef_bared::lemma_act_bare(t, we, c, x, ns, m, st, b, v, p);
     assert forall|i: int| 0 <= i < a.ob.len() implies a.from <= #[trigger] a.ob[i] < a.len by { assert(x.ps@[i] < st.mark.1); assert(v.ob[x.ps@[i] as int] >= b.since); }
 }
 
@@ -530,10 +557,13 @@ proof fn lemma_act_mir(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
     assert(fr_ok(v, ns, b.q, st.frs@[n], p.c.stk[lo + n]));
 }
 
+/// No object that others may see has a byte in the places of `Site::bare`.
+pub open spec fn bare_free(t: Tab, a: Act, mem: Mem, l: Lie) -> bool { forall|k: nat, y: u64| #[trigger] on_obj(mem, l, k, y) ==> !bared(t, a, y) }
+
 /// What others may write of its frame.
 proof fn lemma_act_clear(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires
-        enters_x(t, we, c, x, ns, m, st, b, v, p),
+        enters_x(t, we, c, x, ns, m, st, b, v, p), bare_free(t, act_of(x, ns, st, b, v), v.mem, v.l),
         forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> k >= b.since && y < b.lay.rsp,
     ensures act_clear(t, act_of(x, ns, st, b, v), v.mem, v.l),
 {
@@ -542,7 +572,7 @@ proof fn lemma_act_clear(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, 
     assert(x.d <= u.g.stk && we.floor + x.d <= b.lay.rsp) by { reveal(sizes); reveal(stands); }
     lemma_lent(t, we, c, x, ns, m, st, b, v, p);
     assert forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) implies
-        (zone(t, a, y) ==> k >= a.from && on_zone(t, a, v.mem, k, y)) && (a.given.contains(y) ==> k >= a.from && (fun(t, a).sees || (k >= a.len && lent(t, a, y)))) by {
+        (zone(t, a, y) ==> k >= a.from && on_zone(t, a, v.mem, k, y)) && (a.given.contains(y) ==> k >= a.from && (fun(t, a).sees || (k >= a.len && lent(t, a, y)))) && !bared(t, a, y) by {
         assert(b.q.may.contains((y, false)));
         if v.mem.objs[k as int].wr { assert(b.q.may.contains((y, true))); }
         if zone(t, a, y) && y < b.lay.rsp { assert(own(b.lay, y)); }
@@ -760,7 +790,7 @@ proof fn lemma_below(t: Tab, acts: Seq<Act>, u: Up)
 proof fn lemma_waits_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, acts: Seq<Act>)
     requires
         enters_x(t, we, c, x, ns, m, st, b, v, p), waits(t, acts, me(t.sites[x.t as int].f as nat, b), b.kn, v.mem, v.l, p.c.stk, p.s.mem), le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret,
-        kept_now(t, x, ns, st, b, v, p.s.mem),
+        kept_now(t, x, ns, st, b, v, p.s.mem), bare_free(t, act_of(x, ns, st, b, v), v.mem, v.l),
         forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> k >= b.since && y < b.lay.rsp,
     ensures waits(t, acts.push(act_of(x, ns, st, b, v)), me(c.f as nat, b_in(t, x, ns, m, st, b, v, p)), b.kn, v.mem, v.l, p.c.stk, p.s.mem),
 {
@@ -891,7 +921,7 @@ pub open spec fn lone_in(t: Tab, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v
 /// The callee's arguments on the stack are in place, and apart from what others may see.
 proof fn lemma_args_up(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires
-        enters_x(t, we, c, x, ns, m, st, b, v, p), le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret, kept_now(t, x, ns, st, b, v, p.s.mem),
+        enters_x(t, we, c, x, ns, m, st, b, v, p), le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret, kept_now(t, x, ns, st, b, v, p.s.mem), bare_free(t, act_of(x, ns, st, b, v), v.mem, v.l),
         forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> k >= b.since && y < b.lay.rsp,
     ensures args_in(lay_in(t, x, ns, b), p.s), lone_in(t, x, ns, m, st, b, v, p),
 {
@@ -1291,7 +1321,7 @@ proof fn lemma_lends_off(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt, hs: Seq<Ho
     assert(in_hole(hs, b.lay, y));
 }
 
-proof fn lemma_lends_block(we: We, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt, k: nat, y: u64)
+pub proof fn lemma_lends_block(we: We, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt, k: nat, y: u64)
     requires
         mir_ok(ns, st, b, v, p), on_obj(v.mem, v.l, k, y), is_block(v.mem, v.l, k), mem_rep(b.kn, v.mem, v.l, p.s), on_stack(we, y),
         b.l0.heap ==> forall|y: u64| #[trigger] on_stack(we, y) ==> !areas(p.s, b.kn.recs, y as int),
@@ -1476,6 +1506,7 @@ pub proof fn thm_enter(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, 
     lemma_deep_next(t, we, f, b, v);
     lemma_wrote(t, we, w, f, ns, facts, m, st, b, v, p);
     lemma_kept_now(t, we, c, x, ns, m, st, b, v, p);
+    crate::ef_bared::lemma_bare_free(t, we, c, x, ns, m, st, b, v, p);
     lemma_args_up(t, we, c, x, ns, m, st, b, v, p);
     lemma_foot_in(t, we, c, x, ns, m, st, b, v, p);
     lemma_may_in(t, we, c, x, ns, m, st, b, v, p);
@@ -1568,6 +1599,7 @@ proof fn lemma_starts_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>
     lemma_olds_in(t, we, c, x, ns, m, st, b, v, p, acts);
     lemma_deep_next(t, we, f, b, v);
     lemma_kept_now(t, we, c, x, ns, m, st, b, v, p);
+    crate::ef_bared::lemma_bare_free(t, we, c, x, ns, m, st, b, v, p);
     lemma_waits_in(t, we, c, x, ns, m, st, b, v, p, acts);
     lemma_chain_in(t, we, c, x, ns, m, st, b, v, p, acts);
     lemma_rest_in(acts, a);

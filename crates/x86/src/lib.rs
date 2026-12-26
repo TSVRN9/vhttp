@@ -81,6 +81,7 @@ pub mod ef_olds;
 pub mod ef_was;
 pub mod ef_back;
 pub mod ef_bare;
+pub mod ef_bared;
 pub mod ef_begin;
 pub mod ef_beneath;
 pub mod ef_block;

@@ -1114,6 +1114,22 @@ fn in_area(a: &Arena, m: &MS, u: &Fun, on: Option<(u64, u64)>) -> Vec<Slot> {
     kept
 }
 
+/// What the machine has written to holes of its frame where no local of MIR's is that others may see: of each byte the last write. `lent`: the bytes lent; `d`: how far down the call is.
+fn bare(h: &x86::ef_walk::Hit, u: &Fun, lent: Option<(u64, u64)>, d: u64) -> Vec<Slot> {
+    let mut v: Vec<Slot> = vec![];
+    let mut seen: Vec<(u64, u64)> = vec![];
+    for w in h.m.log.iter().rev() {
+        let (Some(o), n) = (x86::ef_match::past(&h.a, w.at, V_RSP).map(|o| 0u64.wrapping_sub(o)), w.n as u64) else { continue };
+        if o > u.g.stk || n > o { continue; }
+        let past = |o2: u64, n2: u64| o - n >= o2 || o <= o2 - n2;
+        let new = seen.iter().all(|k| past(k.0, k.1));
+        seen.push((o, n));
+        let sp = || x86::ef_sight::Sp { o: 0, n: w.n as usize, pos: o, x: 0, fs: vstd::prelude::Ghost::assume_new() };
+        if new && o + 8 <= d && lent.is_none_or(|(e, k)| past(e, k)) && x86::ef_see::holed(u, &sp()) && x86::ef_see::alone(&h.a, &h.facts, &sp(), u.g.stk, &h.st) { v.push(Slot { off: o, n: w.n, t: w.t }); }
+    }
+    v
+}
+
 /// The site for a call at the node `h`, of a function that is `area` bytes of the caller's memory for its result.
 pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let (st, m) = (&h.st, &h.m);
@@ -1150,12 +1166,14 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     // what it wrote to its own area, but where it lends that on: of each byte the last write
     let on = u2.area.and_then(|k| x86::ef_match::past(&h.a, m.g[7], V_GPR + 7).map(|e| (e, k)));
     let kept = in_area(&h.a, m, u, on);
+    let bare = bare(h, u, lent, d);
     // all terms, those that others are made of first
     let mut ts: Vec<usize> = vec![];
     for r in [3, 5, 12, 13, 14, 15] { ts.push(m.g[r]); }
     if u2.area.is_some() { ts.push(m.g[7]); }
     for s in &slots { ts.push(s.t); }
     for s in &kept { ts.push(s.t); }
+    for s in &bare { ts.push(s.t); }
     for f in &st.frs[..n] { for l in &f.locs { if let LK::Pub(t, ..) = l { ts.push(*t); } } if let Some(p) = &f.dest { pl_terms(p, &mut ts); } }
     for &o in &keep { for c in &st.obs[o].cs { match c.k { CK::Int(t) | CK::Word(t) | CK::Nil(t) => ts.push(t), CK::Own { off, .. } => ts.push(off), _ => {} } } }
     if let Some(d) = dest { pl_terms(d, &mut ts); }
@@ -1172,6 +1190,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let pk = |t: &mut Tr, p: &PK| match p { PK::Word(x) => PK::Word(t.term(*x)), PK::Own { ob: o, off } => PK::Own { ob: ob(*o), off: t.term(*off) } };
     let pl = |t: &mut Tr, p: &SPl| { let q = pk(t, &p.p); let meta = p.meta.as_ref().map(|d| pk(t, d)); SPl { p: q, meta, ty: p.ty, var: p.var } };
     let kept = kept.iter().map(|s| Slot { off: s.off, n: s.n, t: t.term(s.t) }).collect();
+    let bare = bare.iter().map(|s| Slot { off: s.off, n: s.n, t: t.term(s.t) }).collect();
     let stk = slots.iter().map(|s| Slot { off: s.off, n: s.n, t: t.term(s.t) }).collect();
     let frs = st.frs[..n].iter().map(|f| SFr {
         inst: f.inst, bb: f.bb, out: f.out, next: f.next, dest: f.dest.as_ref().map(|p| pl(&mut t, p)),
@@ -1201,7 +1220,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     if u2.still { news(h, &mut t, &mut cans); }
     // the callee may give any block back
     if !u2.keeps { for e in &mut cans { e.h = 0; } }
-    Some(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark, hint: vec![] }, nv: t.nv, area, dest, next, kept, cans })
+    Some(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark, hint: vec![] }, nv: t.nv, area, dest, next, kept, bare, cans })
 }
 
 // ---- the runtime ----

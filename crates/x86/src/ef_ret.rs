@@ -292,7 +292,11 @@ pub open spec fn slot_back(s: Site, u2: Fun, ns: Seq<Node>, q: Rho, k: Slot) -> 
 
 /// A write of what is there: a part of the result, or what the caller had written.
 pub open spec fn wr_back(s: Site, u2: Fun, ns: Seq<Node>, q: Rho, w: Wr) -> bool {
-    (exists|i: int| #[trigger] in_area(s, u2, ns, q, i, w.n, w.t, val(ns, q, w.at) as int)) || exists|i: int| #[trigger] is_kept(s, ns, q, i, w)
+    (exists|i: int| #[trigger] in_area(s, u2, ns, q, i, w.n, w.t, val(ns, q, w.at) as int)) || (exists|i: int| #[trigger] is_kept(s, ns, q, i, w)) || exists|i: int| #[trigger] is_bare(s, ns, q, i, w)
+}
+
+pub open spec fn is_bare(s: Site, ns: Seq<Node>, q: Rho, i: int, w: Wr) -> bool {
+    0 <= i < s.bare@.len() && w.n == s.bare@[i].n && w.t == s.bare@[i].t && w.t < s.a.ns@.len() && val(ns, q, w.at) == wrap(q.vars[V_RSP as int] - s.bare@[i].off)
 }
 
 pub open spec fn is_kept(s: Site, ns: Seq<Node>, q: Rho, i: int, w: Wr) -> bool {
@@ -490,6 +494,9 @@ proof fn lemma_takes(t: Tab, a: Act, y: Rets, ex: Seq<u64>, q: Rho)
         if exists|i: int| #[trigger] is_kept(c, rn, q0, i, w) {
             let i = choose|i: int| #[trigger] is_kept(c, rn, q0, i, w);
             assert(is_kept(c, rn, q, i, w));
+        } else if exists|i: int| #[trigger] is_bare(c, rn, q0, i, w) {
+            let i = choose|i: int| #[trigger] is_bare(c, rn, q0, i, w);
+            assert(is_bare(c, rn, q, i, w));
         } else {
             let i = choose|i: int| #[trigger] in_area(c, u2, rn, q0, i, w.n, w.t, val(rn, q0, w.at) as int);
             assert(in_area(c, u2, rn, q, i, w.n, w.t, val(rn, q, w.at) as int));
@@ -539,7 +546,7 @@ proof fn lemma_wr_self(t: Tab, a: Act, y: Rets, s: MState, q: Rho, w: Wr)
     requires
         takes_t(t, a, y), act_ok(t, a), to_q(t, a, ex_of(t.funs[site(t, a).to as int].res@, s, tv(t, a, site(t, a).area)), q), q.mem == s.mem,
         forall|x: u64| #[trigger] lent(t, a, x) ==> s.mem.dom().contains(x), t.funs[site(t, a).to as int].area matches Some(z) ==> tv(t, a, site(t, a).area) + z <= u64::MAX,
-        wr_back(site(t, a), t.funs[site(t, a).to as int], y.r.a.ns@, q, w), act_mem(t, a, s.mem), given_in(t, a, s),
+        wr_back(site(t, a), t.funs[site(t, a).to as int], y.r.a.ns@, q, w), act_mem(t, a, s.mem), given_in(t, a, s), zone_in(t, a, s),
     ensures put_bytes(s.mem, val(y.r.a.ns@, q, w.at), w.n as nat, val(y.r.a.ns@, q, w.t) as nat) == s.mem,
 {
     let (rn, c, u2) = (y.r.a.ns@, site(t, a), t.funs[site(t, a).to as int]);
@@ -555,12 +562,36 @@ proof fn lemma_wr_self(t: Tab, a: Act, y: Rets, s: MState, q: Rho, w: Wr)
         lemma_put_self(s.mem, p, w.n as nat);
         return;
     }
+    if exists|i: int| #[trigger] is_bare(c, rn, q, i, w) {
+        let i = choose|i: int| #[trigger] is_bare(c, rn, q, i, w);
+        lemma_bare_self(t, a, y, s, q, w, i);
+        return;
+    }
     let i = choose|i: int| #[trigger] in_area(c, u2, rn, q, i, w.n, w.t, p as int);
     lemma_area_word(t, a, y, s, q, i, w.n, w.t, p as int);
     lemma_terms(t, a, y, ex_of(u2.res@, s, tv(t, a, c.area)), q);
     assert forall|k: int| 0 <= k < w.n implies s.mem.dom().contains(#[trigger] wrap(p + k)) by { assert(wrap(p + k) == p + k); assert(lent(t, a, wrap(p + k))); }
     lemma_put_self(s.mem, p, w.n as nat);
 }
+
+proof fn lemma_bare_self(t: Tab, a: Act, y: Rets, s: MState, q: Rho, w: Wr, i: int)
+    requires
+        takes_t(t, a, y), act_ok(t, a), to_q(t, a, ex_of(t.funs[site(t, a).to as int].res@, s, tv(t, a, site(t, a).area)), q), is_bare(site(t, a), y.r.a.ns@, q, i, w), act_mem(t, a, s.mem), zone_in(t, a, s),
+    ensures put_bytes(s.mem, val(y.r.a.ns@, q, w.at), w.n as nat, val(y.r.a.ns@, q, w.t) as nat) == s.mem,
+{
+    let (rn, c, u2) = (y.r.a.ns@, site(t, a), t.funs[site(t, a).to as int]);
+    let (p, k) = (val(rn, q, w.at), c.bare@[i]);
+    assert(bare_apart(t, a, k) && a.lay.rsp + 8 <= u64::MAX && a.vs[V_RSP as int] == a.lay.rsp) by { reveal(act_ok); }
+    assert(bare_held(t, a, s.mem, k)) by { reveal(act_mem); }
+    assert(q.vars[V_RSP as int] == a.vs[V_RSP as int]);
+    lemma_terms(t, a, y, ex_of(u2.res@, s, tv(t, a, c.area)), q);
+    assert(p == a.lay.rsp - k.off);
+    assert forall|d: int| 0 <= d < w.n implies s.mem.dom().contains(#[trigger] wrap(p + d)) by { assert(zone(t, a, wrap(p + d))); }
+    lemma_put_self(s.mem, p, w.n as nat);
+}
+
+/// Its frame is mapped.
+pub open spec fn zone_in(t: Tab, a: Act, s: MState) -> bool { forall|x: u64| #[trigger] zone(t, a, x) ==> s.mem.dom().contains(x) }
 
 /// The area that `a` was given is mapped.
 pub open spec fn given_in(t: Tab, a: Act, s: MState) -> bool {
@@ -573,7 +604,7 @@ proof fn lemma_log_self(t: Tab, a: Act, y: Rets, s: MState, q: Rho, log: Seq<Wr>
     requires
         takes_t(t, a, y), act_ok(t, a), to_q(t, a, ex_of(t.funs[site(t, a).to as int].res@, s, tv(t, a, site(t, a).area)), q), q.mem == s.mem,
         forall|x: u64| #[trigger] lent(t, a, x) ==> s.mem.dom().contains(x), t.funs[site(t, a).to as int].area matches Some(z) ==> tv(t, a, site(t, a).area) + z <= u64::MAX,
-        forall|j: int| 0 <= j < log.len() ==> wr_back(site(t, a), t.funs[site(t, a).to as int], y.r.a.ns@, q, #[trigger] log[j]), act_mem(t, a, s.mem), given_in(t, a, s),
+        forall|j: int| 0 <= j < log.len() ==> wr_back(site(t, a), t.funs[site(t, a).to as int], y.r.a.ns@, q, #[trigger] log[j]), act_mem(t, a, s.mem), given_in(t, a, s), zone_in(t, a, s),
     ensures lmem(y.r.a.ns@, q, log) == s.mem,
     decreases log.len(),
 {
@@ -640,7 +671,7 @@ proof fn lemma_mac_to(t: Tab, we: We, w: Side, f: nat, b: Bk, v1: Vw, acts: Seq<
 /// The caller's own area is of the stack.
 proof fn lemma_given_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
     requires gone(t, we, f, b, v1, acts, stk, s),
-    ensures given_in(t, acts.last(), s),
+    ensures given_in(t, acts.last(), s), zone_in(t, acts.last(), s),
 {
     lemma_last_ok(t, we, f, b, v1, acts, stk, s);
     let a = acts.last();
@@ -650,6 +681,8 @@ proof fn lemma_given_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, s
         assert(on_stack(we, x));
         assert(b.s0.wr.contains(x));
     }
+    assert(b.lay.rsp + 8 == sp_of(t, a)) by { reveal(link); }
+    assert forall|x: u64| #[trigger] zone(t, a, x) implies s.mem.dom().contains(x) by { assert(on_stack(we, x)); assert(b.s0.wr.contains(x)); }
 }
 
 /// The bytes lent are of the stack.
