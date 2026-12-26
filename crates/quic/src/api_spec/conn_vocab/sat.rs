@@ -3876,11 +3876,25 @@ proof fn lemma_sat_open_stop(w: SatOpen, p: SatOpenParts)
     ensures
         conn_step_stream_stop_sending(w.zt, w.zu, 0, 0),
 {
+    lemma_sat_open_stop_r(w, p);
+    lemma_sat_open_stop_s(w, p);
+}
+
+/// `lemma_sat_open_stop`'s recovery (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_stop_r(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        w.zu.v_keeps_later(w.zt),
+        crate::conn::conn_rec_kept(w.zt, w.zu),
+        crate::conn::conn_rec_same(w.zt, w.zu),
+        crate::conn::conn_rx_ended(w.zt, w.zu),
+{
     reveal(crate::api::recovery::burst_ok);
     lemma_sat_crypto(w.zs);
     crate::conn::lemma_rec_kept_same(w.zt, w.zu);
     crate::api_spec::ld_run::lemma_sat_ld();
-    lemma_sat_open_stop_s(w, p);
 }
 
 /// `lemma_sat_open_stop`'s streams (split for the rlimit).

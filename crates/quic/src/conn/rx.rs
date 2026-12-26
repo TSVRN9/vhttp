@@ -1178,6 +1178,7 @@ impl Connection {
         let r_rk = {
             let ghost pv = crate::protect::plains_view(packets@);
             self.on_datagram_body_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
+            assert(self.now_spec() == crate::api_spec::ld_run::clamped(now, o_rk.now_spec()));
             let ghost m = *self;
             let ghost l = Connection::lemma_dgram_logged(o_rk, m, path, datagram_len, now, pv, crate::protect::error_view(error));
             self.rx_log = Ghost(l);

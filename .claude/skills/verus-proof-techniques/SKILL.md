@@ -605,3 +605,5 @@ the ops that move what the invariant reads have something to prove.
 - **A sequence literal beside a big spec: build it in a lemma that returns it.** `shell::critic::hello::lemma_a_header` made `Seq::new(3, |i| if i == 0 { .. })` of keys in the lemma that called
   `rfc_unprotect`'s reading: 7.1M; with `hide`s, or with `seq![..]`, over 150% of the cap. `lemma_only_keys(k) -> (keys, lg)`, which says only the lengths and element 0: under 5%.
 - **An induction that chooses witnesses in its step: the step for one pushed element in its own lemma.** `shell::home_fits::lemma_sent_keys` 47% to 108% by the seed; with `lemma_sent_key` over `a.push(e)` 48% on all five.
+- **Which postcondition costs: give one group away at a time in a scratch copy** (an assumption at the end of the body, never committed), and read the cost. `quic::Connection::on_datagram_b` 61% in dev: only
+  `now_spec() == clamped(..)`, which the call before three lemmas ensures word for word, moved it. Asserted right after that call: 44% on five seeds. `hide(Connection::wf)` made it 150%.
