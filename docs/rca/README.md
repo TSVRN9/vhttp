@@ -174,3 +174,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-reason-after-the-close.md`: that clause then took any error for a reason to close again, one that came after the client's close too; the error must now lie in front of the client's close, in its packet (C6).
 - `2026-12-26-marker-counted-as-a-row.md`: the carryover walk took a conflict marker of an old commit for a row that may not go; marker lines are no ids now (C21).
 - `2026-12-27-old-keys-dropped-unanswered.md`: the statement let the old read keys go three PTOs after our own key update though the client had not used the new ones; the time now counts only once it has (C6).
+- `2026-12-27-exception-wider-than-its-reason.md`: a close could go to a second address under one ID, since the exception for retired IDs let go of §9.5 too; and a malformed request could be answered as a good one, the duty being loosened and the act not looked at (C6).

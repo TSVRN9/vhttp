@@ -385,11 +385,14 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-161 a request turned away by a GOAWAY that waits to be sent was owed its response | `turns_away` in `Duty::Reply` and `owes_reset`: the GOAWAYs written (RFC 9114 §5.2) |
 | MM-162 the reset and the stop of such a request had no ground before the GOAWAY was sent, or in one datagram with it | `turns_away` in `frame_ok` (RFC 9114 §4.1.1), of a stream that HTTP/3 has read of (`read_ids`), which `rfc_h3_abort` there asks now too |
 | MM-163 a request was owed its response while a GOAWAY waited for memory that ten responses not acknowledged held | `goaway_held` in `clogged` |
+| MM-192 an ID of the client's could go to a third address only if the client had used one of ours from there and from every earlier address, not from the last | `id_goes`: joined to one address the ID went to (RFC 9000 §9.5; quic's `cid_reuse_ok` has the same chain) |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |
 | (ours) a request had to be answered though bytes of other responses waited for the client's credit | - | `clogged`: it may wait then; see Choices |
 | MM-190 the old read keys dropped three PTOs after our own key update, though no packet under the new ones had come | 9001 6.1 ("MUST retain old keys until it has successfully unprotected a packet") | `tries_gen`: `gen_got(a) < n`; the three PTOs count only once one came |
+| MM-191 a CONNECTION_CLOSE to a second address with an ID of the client's that went to another | 9000 9.5 | `packet_allowed`: `id_goes` binds a close too; only the retirement of the ID is no matter to it |
+| MM-193 a request read as malformed in an earlier turn answered like a good one, and with that answer's end the reset no longer owed | 9114 4.1.2 | `Act::Reply`: `error_known` |
 
 Stricter than an RFC, since ours never does it, so a server that does is refused though the RFC allows it. The first three are the critic's rows in
 docs/areas/cl-mastercheck.md, the others rows of docs/carryovers.tsv:

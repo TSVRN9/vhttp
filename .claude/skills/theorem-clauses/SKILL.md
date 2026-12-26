@@ -199,3 +199,9 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **A theorem that joins large specs: one opaque name for each conjunct, one lemma that proves it, one that unfolds.** `lemma_accounts`, `lemma_life` and `lemma_received` ran out (150%) with five to eight `hide`s in one body; cut so, all but one
   are under 7% (dev, seed 0).
 - **Do not start a carryover id with a word that a document's name starts with** (`master-`): carryovers.sh then reads every `docs/master-theorem.md` in a comment as an id.
+
+## From cl-audit
+- **An "or" beside a predicate of several conjuncts lets go of all of them.** `cid_for || (theirs && only closes)` was meant for "not retired" and dropped "to one address" too (MM-191). Name each conjunct, and put the exception on the one it is for.
+- **When a duty gets an excuse, look at the act of the same name.** The response was not owed after a stream error, but still allowed, and once sent it paid the reset off (MM-193).
+- **A critic named after an old strict rule can prove a breach as a feature.** Read its `requires` for the case that the RFC's MUST covers: `gen_got(a) <= gen_sent(a)` had "the client never answered" in it (MM-190).
+- **A limit in time starts at an event: ask that the event took place.**
