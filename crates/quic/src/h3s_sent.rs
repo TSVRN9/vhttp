@@ -23,7 +23,7 @@ use crate::recovery::spaces::desc_piece;
 use crate::rfc_close::streams_tied;
 use crate::rfc_conn::q_tied;
 use crate::sent::RecFrame;
-use crate::streams::{byte, end_counted, lemma_end_told, lemma_ends_wrote, lemma_sent_told, reset_said, Streams};
+use crate::streams::{byte, end_counted, lemma_end_told, lemma_ends_wrote, lemma_sent_told, all_got, lemma_reset_told, reset_said, Streams};
 use wire::varint::VARINT_MAX;
 
 verus! {
@@ -216,6 +216,78 @@ pub proof fn lemma_byte_kept(c: SpecConn, id: u64, i: int, o: nat) -> (g: RecFra
             reveal(flown);
         }
         lemma_rider(c.ld, id, p, o)
+    }
+}
+
+/// A frame of descriptor `g` was in a packet that the client acknowledged.
+pub open spec fn got_once(c: SpecConn, g: RecFrame) -> bool {
+    acked_once(c.ld, c.ld.steps.len() as int, Claim::Is(g))
+}
+
+pub open spec fn byte_got(c: SpecConn, id: u64, o: nat) -> bool {
+    exists|g: RecFrame| #[trigger] got_once(c, g) && has_byte(g, id, o)
+}
+
+/// The client acknowledged the end of stream `id` and each byte of every frame sent on it.
+pub open spec fn whole_got(c: SpecConn, id: u64) -> bool {
+    &&& exists|g: RecFrame| #[trigger] got_once(c, g) && has_end(g, id)
+    &&& forall|i: int, o: nat| 0 <= i < logs(c).2.len() && stream_of(#[trigger] logs(c).2[i]) == Some(id) && o < end_on(logs(c).2[i], id)
+        ==> #[trigger] byte_got(c, id, o)
+}
+
+proof fn lemma_got_frame(c: SpecConn, t: Streams, q: Claim) -> (g: RecFrame)
+    requires
+        clear(c),
+        c.streams.streams == Some(t),
+        t.marks_spec().got.contains(q),
+        q is Byte || q is End,
+    ensures
+        got_once(c, g),
+        answers(g, q),
+{
+    let r = c.ld;
+    assert(conn_got(c)(q));
+    assert(acked_once(r, r.steps.len() as int, q)) by {
+        assert(set_held(r, conn_out(c), conn_got(c)));
+        reveal(set_held);
+    }
+    reveal(acked_once);
+    let (t, x) = choose|t: int, x: int| 0 <= t < r.steps.len() && #[trigger] acks_rec(r, t, x) && bears(r.at(t).fl[2][x].frames, q);
+    lemma_bearer(r.at(t).fl[2][x].frames, q)
+}
+
+/// RFC 9000 §13.3: a RESET_STREAM sent (the `i`-th frame) is one the client was told, or the client acknowledged all of the stream.
+#[verifier::spinoff_prover]
+pub proof fn lemma_cut_kept(c: SpecConn, id: u64, i: int)
+    requires
+        clear(c),
+        0 <= i < logs(c).2.len(),
+        logs(c).2[i] matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id,
+    ensures
+        cut_told(c, id) || whole_got(c, id),
+{
+    let t = lemma_sender(c, id, i);
+    lemma_tied(c);
+    let s = logs(c).2;
+    assert(crate::streams::ends_counted(t, s)) by {
+        reveal(streams_tied);
+    }
+    assert(end_counted(t, s[i]));
+    reveal(end_counted);
+    lemma_reset_told(t, id);
+    if reset_said(id, t.marks_spec()) {
+        lemma_cut(c, t, id);
+    } else {
+        let g = lemma_got_frame(c, t, Claim::End { id });
+        assert forall|n: int, o: nat| 0 <= n < s.len() && stream_of(#[trigger] s[n]) == Some(id) && o < end_on(s[n], id) implies #[trigger] byte_got(
+            c,
+            id,
+            o,
+        ) by {
+            assert(end_counted(t, s[n]));
+            assert(t.marks_spec().got.contains(byte(id, o)));
+            let g = lemma_got_frame(c, t, byte(id, o));
+        }
     }
 }
 

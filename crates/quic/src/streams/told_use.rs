@@ -251,6 +251,33 @@ pub proof fn lemma_end_told(s: Streams, id: u64)
     }
 }
 
+/// Every byte sent on stream `id` and its end were acknowledged.
+pub open spec fn all_got(s: Streams, id: u64) -> bool {
+    &&& s.marks_spec().got.contains(Claim::End { id })
+    &&& forall|o: nat| o < s.ends_spec()[id] ==> s.marks_spec().got.contains(#[trigger] byte(id, o))
+}
+
+/// The client was told of the reset of each stream we reset that sent something, or acknowledged all of the stream.
+pub proof fn lemma_reset_told(s: Streams, id: u64)
+    requires
+        s.wf(),
+        s.tx_clear(),
+        s.ends_spec().contains_key(id),
+        s.send_reset(id),
+    ensures
+        reset_said(id, s.marks_spec()) || all_got(s, id),
+{
+    lemma_ends_ids(s);
+    if over(s, id) {
+        lemma_gone_told(s, id);
+    } else {
+        let k = lemma_sender_of(s, id);
+        let p = s.entries@[k].send->0;
+        p.lemma_wf();
+        lemma_part_reset(id, p, s.marks@);
+    }
+}
+
 /// Nothing past what was written was sent.
 pub proof fn lemma_ends_wrote(s: Streams, id: u64)
     requires

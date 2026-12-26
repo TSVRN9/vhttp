@@ -229,7 +229,7 @@ proof fn lemma_flown_told(h: Seq<Ev>, a: Seq<Act>, n: int, g: RecFrame)
 
 /// What record `y` in flight at step `m` carries, the acts sent in its packet.
 #[verifier::spinoff_prover]
-proof fn lemma_record_told(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind, i: int, y: int, g: RecFrame)
+pub proof fn lemma_record_told(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind, i: int, y: int, g: RecFrame)
     requires
         stands(h, a, r, r.steps.len() as int, m, 0, x),
         0 <= i <= r.steps.len(),
