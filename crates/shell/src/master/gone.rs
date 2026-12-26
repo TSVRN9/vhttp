@@ -66,8 +66,41 @@ pub open spec fn told_retire(a: Seq<Act>) -> bool {
     exists|n: int| #[trigger] retires_at(a, n) && forall|m: int| n < m < a.len() ==> !((#[trigger] a[m]) is Opened)
 }
 
-/// We asked whether the client is at an address: the path in use may have failed that (RFC 9000 §8.2.4, §9.3.2).
+/// Act `i` sent a PATH_CHALLENGE with the data `d` to `x`.
+pub open spec fn asks_at(h: Seq<Ev>, a: Seq<Act>, i: int, d: Seq<u8>, x: Addr) -> bool {
+    0 <= i < a.len() && (a[i] matches Act::Sent { at, ps, .. } && ev_peer(h[at]) == x && exists|j: int|
+        0 <= j < ps.len() && (#[trigger] ps[j]).frames.contains(SpecFrame::PathChallenge(d)))
+}
+
+/// Act `x` opened a packet with a PATH_RESPONSE that has the data `d`.
+pub open spec fn answered_by(x: Act, d: Seq<u8>) -> bool {
+    x matches Act::Opened { p, .. } && p.frames.contains(SpecFrame::PathResponse(d))
+}
+
+pub open spec fn answered_since(a: Seq<Act>, i: int, d: Seq<u8>) -> bool {
+    exists|n: int| i < n < a.len() && answered_by(#[trigger] a[n], d)
+}
+
+/// The same data went to another address than `x` too: the draws met by chance, and an answer may be to that challenge.
+pub open spec fn asks_else(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, x: Addr) -> bool {
+    exists|n: int, y: Addr| y != x && #[trigger] asks_at(h, a, n, d, y)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
+//# Path validation succeeds when a PATH_RESPONSE frame is received that
+//# contains the data that was sent in a previous PATH_CHALLENGE frame.
+/// The challenge that act `i` sent to `x` has no answer in a packet opened since.
+pub open spec fn asks_open(h: Seq<Ev>, a: Seq<Act>, i: int, d: Seq<u8>, x: Addr) -> bool {
+    asks_at(h, a, i, d, x) && (answered_since(a, i, d) ==> asks_else(h, a, d, x))
+}
+
+/// We asked whether the client is at an address, and it did not answer: the path in use may have failed that (RFC 9000 §8.2.4, §9.3.2).
 pub open spec fn asked_path(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    exists|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x)
+}
+
+/// We asked whether the client is at an address, answered or not.
+pub open spec fn asked_ever(h: Seq<Ev>, a: Seq<Act>) -> bool {
     exists|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).f is PathChallenge
 }
 
@@ -117,6 +150,8 @@ pub open spec fn end_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
 #[verifier::opaque]
 pub open spec fn gone_else(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     ||| end_told(h, a, at)
+    // its path failed while it closed, before its close went; the packet that closed it may hold the answer, which nobody read
+    ||| asked_ever(h, a)
     // it had a close to send that §8.1 let not go
     ||| unproved(a)
 }

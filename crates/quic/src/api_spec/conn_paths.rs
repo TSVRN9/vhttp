@@ -177,6 +177,8 @@ pub open spec fn conn_accept_paths(r: Option<SpecConn>, p: PathId) -> bool {
         &&& forall|q: PathId| #[trigger] c.paths.paths.has(q) == (q == p)
         &&& forall|q: PathId| #[trigger] c.paths.paths.ever(q) == (q == p)
         &&& c.paths.paths.amp_trace(p).len() == 0
+        // no PATH_CHALLENGE waits
+        &&& c.paths.paths.path(p).challenge is None
     }
 }
 

@@ -144,6 +144,44 @@ proof fn lemma_retire_blind(a: Seq<Act>, b: Seq<Act>)
     }
 }
 
+proof fn lemma_asks_blind(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, i: int, d: Seq<u8>, x: Addr) -> (k: int)
+    requires
+        strip(a) == strip(b),
+        asks_at(h, a, i, d, x),
+    ensures
+        asks_at(h, b, k, d, x),
+        0 <= k < b.len(),
+        blank(b[k]) == blank(a[i]),
+{
+    let k = lemma_place(b, a, i);
+    assert(blank(b[k]) == blank(a[i]));
+    k
+}
+
+proof fn lemma_asked_blind(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+    requires
+        strip(a) == strip(b),
+        asked_path(h, a),
+    ensures
+        asked_path(h, b),
+{
+    let (i, d, x) = choose|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x);
+    let k = lemma_place(b, a, i);
+    assert(blank(b[k]) == blank(a[i]));
+    assert(asks_at(h, b, k, d, x));
+    if answered_since(b, k, d) {
+        let n = choose|n: int| k < n < b.len() && answered_by(#[trigger] b[n], d);
+        let m = lemma_place(a, b, n);
+        lemma_place_order(a, b, k, n, i, m);
+        assert(answered_by(a[m], d));
+        assert(answered_since(a, i, d));
+        let (e, y) = choose|e: int, y: Addr| y != x && #[trigger] asks_at(h, a, e, d, y);
+        let g = lemma_asks_blind(h, a, b, e, d, y);
+        assert(asks_else(h, b, d, x));
+    }
+    assert(asks_open(h, b, k, d, x));
+}
+
 /// What the acts say of the end is blind to loss recovery's acts.
 #[verifier::spinoff_prover]
 pub proof fn lemma_rest_told(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
@@ -161,6 +199,9 @@ pub proof fn lemma_rest_told(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
     reveal(end_told);
     if told_retire(a) {
         lemma_retire_blind(a, b);
+    }
+    if asked_path(h, a) {
+        lemma_asked_blind(h, a, b);
     }
 }
 
@@ -209,6 +250,8 @@ pub proof fn lemma_rest_else(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
     if end_told(h, a, at) {
         lemma_rest_told(h, a, b, at);
     }
+    lemma_blind(h, a);
+    lemma_blind(h, b);
     if unproved(a) {
         lemma_unproved_blind(a, b);
     }

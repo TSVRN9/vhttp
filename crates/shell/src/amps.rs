@@ -252,6 +252,8 @@ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     &&& forall|to: Addr| addr_free(m, to) ==> #[trigger] bytes_to(h, a, to) == 0
     // RFC 9000 §8.2.2: it owes no more answers than its acts have left open
     &&& crate::echo_from::echoes_by(h, a, c, m)
+    // §8.2.3: each challenge it waits on is one that its acts sent, and none of them opened the answer
+    &&& crate::asked_from::asks_by(h, a, c, m)
     // §9: the addresses it holds are where packets opened from
     &&& crate::opened_from::heard_from(h, a, c, m)
 }
@@ -287,6 +289,7 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
     let (x, y) = (c.paths.paths, c2.paths.paths);
     lemma_out_idle(h, a, a2);
     crate::echo_from::lemma_by_fed(h, a, a2, c, c2, path, len, m, m2);
+    crate::asked_from::lemma_asks_on(h, a, a2, c, c2, path, len, m, m2);
     crate::opened_from::lemma_from_fed(h, a, a2, c, c2, path, len, m, m2);
     assert forall|p: PathId| m.contains_key(p) implies m2.contains_key(p) && #[trigger] m[p] == m2[p] by {}
     assert forall|to: Addr| #[trigger] bytes_to(h, a2, to) == bytes_to(h, a, to) by {
@@ -507,6 +510,10 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     assert(crate::echo_from::echoes_by(h, b, c2, m)) by {
         reveal(amp_told);
         crate::echo_from::lemma_by_sent(h, a, x, c, c2, dg, m);
+    }
+    assert(crate::asked_from::asks_by(h, b, c2, m)) by {
+        reveal(amp_told);
+        crate::asked_from::lemma_asks_sent(h, a, x, c, c2, dg, m);
     }
     assert(crate::opened_from::heard_from(h, b, c2, m)) by {
         reveal(amp_told);
@@ -1298,6 +1305,7 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, 
     assert(rx_pkts(c0) =~= Seq::empty());
     assert(bare(frames_in(h, e)) =~= plain_frames(rx_pkts(c0)));
     crate::echo_from::lemma_by_none(h, c0, m);
+    crate::asked_from::lemma_asks_none(h, e, c0, m);
     crate::opened_from::lemma_from_none(h, c0, m);
     assert(amp_told(h, o, j, n, e, q0, m)) by {
         reveal(amp_told);

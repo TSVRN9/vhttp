@@ -85,7 +85,7 @@ impl Connection {
             r matches Some(c) ==> c.tls_left_spec() == CRYPTO_SEND_CAP,
             r matches Some(c) ==> c.hs_dl_spec() == hs_deadline(now) && !c.live(PacketKind::OneRtt),
             r matches Some(c) ==> c.phase_spec() is Open,
-            r matches Some(c) ==> c.paths.ids() == seq![path] && c.paths.amp_trace(path).len() == 0 && c.paths.retired_spec() == Map::<PathId, crate::path::SpecPath>::empty(),
+            r matches Some(c) ==> c.paths.ids() == seq![path] && c.paths.amp_trace(path).len() == 0 && c.paths.path(path).challenge is None && c.paths.retired_spec() == Map::<PathId, crate::path::SpecPath>::empty(),
             r matches Some(c) ==> forall|q: PathId| #[trigger] c.paths.chals(q) == Seq::<(int, Seq<u8>)>::empty(),
             r matches Some(c) ==> c.odcid_spec() == first.dcid@,
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),

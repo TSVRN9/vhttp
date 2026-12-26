@@ -211,6 +211,8 @@ pub mod parted;
 pub mod early;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod asked_from;
+#[cfg(verus_keep_ghost)]
 pub mod echo_from;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

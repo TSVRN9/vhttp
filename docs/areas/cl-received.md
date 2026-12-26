@@ -45,6 +45,7 @@ All of it is in `story::accounted_by`, of the history and its lives alone.
 | One that completes a life's handshake | `second_out::all_second_heard`: from some act of it on, with the handshake complete and no 1-RTT packet opened yet, each 1-RTT packet of it that opens and has to be tried | `excused`, `was_over`, no room for its address, an unlucky turn, or another connection ID than the datagram's first packet (RFC 9000 §12.2, `to_another`) |
 
 - `was_over` has why the connection ended (`end_known`, `over_why.rs`). Without a reason it is true of any life at the end of the history, and a server that goes deaf passed.
+- A PATH_CHALLENGE of ours is a reason for an end only while no packet opened since had its answer (`master::asked_path`, `asked_from.rs`; row e4-end-wide has what is left).
 - The connection's half for the first datagram is `quictls::api_spec::qs_first`: it follows from `accepted_ok` alone, no exec fn ensures more. `conn_step_accept` gained
   one clause: the packet number records of a new connection are what its empty logs say (`conn_accept_recs`).
 

@@ -22,7 +22,7 @@ verus! {
 pub open spec fn well_alive(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     &&& a.len() > 0 && live_act(a.last()) && !times_up(h, cfg, l, a)
     &&& closed_by_us(h, a) is None && last_close(frames_in(h, a)) is None
-    &&& !token_came(h, a, at) && !told_retire(a) && !asked_path(h, a)
+    &&& !token_came(h, a, at) && !told_retire(a) && !asked_ever(h, a) && !asked_path(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& !unproved(a) && !moved_about(h, l)
 }
@@ -175,7 +175,7 @@ proof fn lemma_hasty_frames(r: Run)
         ({
             let (h, a, at) = (hist(r), upto(r, 14), hist(r).len() as int);
             &&& closed_by_us(h, a) is None && last_close(frames_in(h, a)) is None
-            &&& !token_came(h, a, at) && !told_retire(a) && !asked_path(h, a)
+            &&& !token_came(h, a, at) && !told_retire(a) && !asked_ever(h, a) && !asked_path(h, a)
             &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
         }),
 {
@@ -197,7 +197,7 @@ proof fn lemma_hasty_logs(r: Run)
     ensures
         ({
             let (h, a, at) = (hist(r), upto(r, 14), hist(r).len() as int);
-            !token_came(h, a, at) && !told_retire(a) && !asked_path(h, a)
+            !token_came(h, a, at) && !told_retire(a) && !asked_ever(h, a) && !asked_path(h, a)
         }),
 {
     lemma_got(r, 14);
@@ -206,6 +206,10 @@ proof fn lemma_hasty_logs(r: Run)
     if told_retire(a) {
         let n = choose|n: int| #[trigger] retires_at(a, n);
         lemma_retire_frame(h, a, n);
+    }
+    if asked_path(h, a) {
+        let (i, d, x) = choose|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x);
+        crate::asked_from::lemma_asks_frame(h, a, i, d, x);
     }
 }
 
@@ -243,6 +247,21 @@ pub proof fn lemma_retired_long_ago_rejects(a: Seq<Act>, m: int)
     assert forall|n: int| #[trigger] retires_at(a, n) implies exists|k: int| n < k < a.len() && (#[trigger] a[k]) is Opened by {
         assert(a[n] is Opened);
         assert(a[m] is Opened);
+    }
+}
+
+/// Every PATH_CHALLENGE was answered, and no two addresses were sent the same data: that we asked once excuses no silence any more
+/// (docs/areas/cl-received.md, e4-end-wide).
+pub proof fn lemma_answered_path_rejects(h: Seq<Ev>, a: Seq<Act>)
+    requires
+        forall|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_at(h, a, i, d, x) ==> answered_since(a, i, d) && !asks_else(h, a, d, x),
+    ensures
+        !asked_path(h, a),
+{
+    assert forall|i: int, d: Seq<u8>, x: Addr| !#[trigger] asks_open(h, a, i, d, x) by {
+        if asks_at(h, a, i, d, x) {
+            assert(answered_since(a, i, d) && !asks_else(h, a, d, x));
+        }
     }
 }
 

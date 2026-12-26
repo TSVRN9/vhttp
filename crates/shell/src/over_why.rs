@@ -433,14 +433,95 @@ proof fn lemma_held_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_shown_now(h, cfg, ls[j], a, b, at);
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_drain_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId, b: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= m < k <= units.len(),
+        led_of(run, units, m).0.who.contains_key(c),
+        run[m].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Draining,
+        ({
+            let a = led_of(run, units, m).0.ls[led_of(run, units, m).0.who[c]].acts;
+            a.is_prefix_of(b) && !works_on(b, a.len() as int)
+        }),
+    ensures
+        end_told(h, b, run[k].hist.len() as int),
+{
+    hide(server_ok_run);
+    let (s, w) = (run[m], led_of(run, units, m).0);
+    let (l, q) = (w.ls[w.who[c]], s.slots[c].q);
+    lemma_state(h, cfg, run, units, ls, m, c);
+    reveal(run_told);
+    crate::taken::lemma_prefix(h, cfg, run, units, m);
+    crate::taken::lemma_prefix(h, cfg, run, units, k);
+    lemma_hist_on(h, cfg, run, units, m, k);
+    crate::client_reset::lemma_view_told(h, cfg, run, units, m, c);
+    lemma_logs_as(h, s, l, q);
+    lemma_drain_gone(h, l.acts, b, s.hist.len() as int, run[k].hist.len() as int, q.h3s.conn);
+}
+
+proof fn lemma_hist_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= m <= k < run.len(),
+    ensures
+        run[m].hist.len() <= run[k].hist.len(),
+    decreases k - m,
+{
+    if m < k {
+        lemma_hist_on(h, cfg, run, units, m, k - 1);
+        assert(unit_ok(run[k - 1], units[k - 1], run[k - 1 + 1]));
+        crate::taken::lemma_unit_adds(run[k - 1], units[k - 1], run[k]);
+    }
+}
+
+/// A timer that ended a connection which was closing already, or draining: what closed it is known.
+#[verifier::spinoff_prover]
+proof fn lemma_shut_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= m < k <= units.len(),
+        stays(run, c, m, k),
+        times_out(run[m], units[m], run[m + 1], c),
+        !(run[m].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        at == run[k].hist.len(),
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            end_known(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, at)
+        }),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    lemma_who_back(h, cfg, run, units, m, k, c);
+    crate::gone_told::lemma_timer_after(h, cfg, run, units, m, k, c);
+    let w = led_of(run, units, m).0;
+    let j = w.who[c];
+    let (a, b) = (w.ls[j].acts, led_of(run, units, k).0.ls[j].acts);
+    let q = run[m].slots[c].q;
+    if q.h3s.conn.v_phase_spec() is Closing {
+        lemma_closing_end(h, cfg, run, units, ls, m, c);
+        lemma_shown_now(h, cfg, ls[j], a, b, at);
+    } else {
+        lemma_drain_told(h, cfg, run, units, ls, m, k, c, b);
+        reveal(end_known);
+    }
+}
+
 /// One whose timer ran out.
 #[verifier::spinoff_prover]
 proof fn lemma_timed_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId, at: int)
     requires
         run_told(h, cfg, run, units, ls),
+        one_clock(h),
         0 <= m < k <= units.len(),
         stays(run, c, m, k),
         times_out(run[m], units[m], run[m + 1], c),
+        at == run[k].hist.len(),
     ensures
         ({
             let w = led_of(run, units, k).0;
@@ -453,9 +534,11 @@ proof fn lemma_timed_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         lemma_timed_told(h, cfg, run, units, ls, m, k, c);
         let n = choose|n: int| #[trigger] timed_out_at(h, cfg, l, a, n);
         assert(end_shown(h, cfg, l, a, n));
-    } else {
+    } else if run[m].slots[c].q.h3s.conn.v_phase_spec() is Open {
         lemma_asked_told(h, cfg, run, units, ls, m, k, c);
         reveal(end_told);
+    } else {
+        lemma_shut_timed(h, cfg, run, units, ls, m, k, c, at);
     }
     reveal(end_known);
 }
