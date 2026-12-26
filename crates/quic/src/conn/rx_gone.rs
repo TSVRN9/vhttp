@@ -239,6 +239,76 @@ impl Connection {
         }
     }
 
+    /// `on_gated_one_b`'s end when the packet ended the connection: closed for `r`'s error, then `end_gated_b` (split for the rlimit).
+    #[verifier::spinoff_prover]
+    pub(super) fn shut_gated_b(&mut self, r: Result<(), u64>, hs: bool, Tracked(bud): Tracked<&mut Budget>, Ghost(o): Ghost<Connection>, Ghost(b): Ghost<Connection>,
+        Ghost(p): Ghost<PlainPacket>, Ghost(path): Ghost<PathId>, Ghost(len): Ghost<usize>, Ghost(first): Ghost<Seq<u8>>, Ghost(e0): Ghost<Seq<RxRecEv>>, Ghost(e1): Ghost<Seq<RxRecEv>>,
+        Ghost(cx): Ghost<RxCx>, Ghost(i): Ghost<int>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            r is Err || !(old(self).phase_spec() is Open),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            hs ==> old(bud).n() >= c_disc(),
+            hs == (p@.kind is Handshake),
+            0 <= i < cx.packets.len(),
+            cx.packets[i] == p@,
+            cx.path == path,
+            old(self).paths.has(path),
+            // `on_packet_b`'s, from `b`.
+            Connection::rx_add_work(o, b, e0, cx),
+            Connection::rx_frames_work(b, *old(self), e1, cx, i, false),
+            Connection::packet_judged(b, *old(self), p@, r),
+            old(self).close_carried(r),
+            r matches Err(c) ==> packet_refused(o.out_log(), p@, c),
+            b.frames_same(o),
+            b.rxq() == o.rxq(),
+            // From `o` (`lemma_gated_chain`).
+            Connection::admits(o, p@),
+            p@.dcid == first && o.gate_spec(path, len, &p),
+            packet_taken(o.view_spec(), path, len, first, p@),
+            old(self).records_only(o, true, p.kind, p.pn),
+            old(self).live(PacketKind::Initial) == o.live(PacketKind::Initial),
+            Connection::rx_one_work(o, *old(self), e0 + e1, cx, i),
+            Connection::paths_within(o, *old(self), path),
+            Connection::dgram_frame(o, *old(self)),
+            Connection::streams_rx(o, *old(self), packets_frames(cx.packets)),
+            Connection::n9_from(o, *old(self), cx.rand),
+            Connection::rw_kept(o, *old(self)),
+            old(self).amp_grew(o),
+            old(self).crypto_kept_g(o, frames_crypto(p@.frames)),
+        ensures
+            final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
+            final(self).streams == old(self).streams || final(self).streams is None,
+            final(self).took_one(o, path, len, first, p@),
+            final(self).wf(),
+            final(self).settled(),
+            !(final(self).phase_spec() is Open),
+            final(self).out_log() == old(self).out_log(),
+            final(self).amp_grew(o),
+            final(self).crypto_kept_g(o, frames_crypto(p@.frames)),
+            Connection::paths_within(o, *final(self), path),
+            old(bud).n() - final(bud).n() <= if hs { c_disc() } else { 0 },
+            Connection::rs_left(o, *final(self)),
+            final(self).open_debt() <= old(self).open_debt(),
+            Connection::streams_rx(o, *final(self), packets_frames(cx.packets)),
+            Connection::ev_load(o, *final(self)) == Connection::ev_load(o, *old(self)),
+            Connection::dgram_frame(o, *final(self)),
+            final(self).now == old(self).now,
+            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(o, *final(self), e, cx, i),
+            final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _)) && packet_refused(o.out_log(), p@, c)),
+            Connection::n9_from(o, *final(self), cx.rand),
+            Connection::one_judged(o, *final(self), path, len, first, p@, None),
+    {
+        hide(Connection::amp_grew);
+        let ghost m = *self;
+        if let Err(c) = r {
+            proof { bud.ask(0); }  // no reason phrase, so no byte
+            self.close_internal(c);
+        }
+        self.end_gated_b(hs, Tracked(bud), Ghost(o), Ghost(b), Ghost(m), Ghost(r), Ghost(p), Ghost(path), Ghost(len), Ghost(first), Ghost(e0), Ghost(e1), Ghost(cx), Ghost(i));
+    }
+
     /// `on_gated_one_b`'s end when the packet ended the connection: its frames gave `r` and left `m`, from `b`, now closed for `r`'s error;
     /// `o` before its path was admitted.
     #[verifier::spinoff_prover]
