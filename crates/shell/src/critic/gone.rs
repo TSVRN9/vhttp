@@ -422,7 +422,7 @@ pub proof fn lemma_took_soon_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
         forall|n: int| !#[trigger] waited_at(h, cfg, ls[j], ls[j].acts.drop_last(), n),
         ({
             let a = ls[j].acts.drop_last();
-            &&& !token_came(h, a, at) && !asked_path(h, a)
+            &&& !token_came(h, a, at) && !asked_ever(h, a)
             &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
         }),
     ensures
@@ -447,7 +447,7 @@ pub proof fn lemma_forgot_soon_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
         forall|n: int| !#[trigger] waited_at(h, cfg, ls[j], ls[j].acts.drop_last(), n),
         ({
             let a = ls[j].acts.drop_last();
-            &&& !token_came(h, a, at) && !asked_path(h, a)
+            &&& !token_came(h, a, at) && !asked_ever(h, a)
             &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
         }),
     ensures

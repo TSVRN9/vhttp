@@ -608,6 +608,33 @@ proof fn lemma_opened_idle(h: Seq<Ev>, one: Seq<Act>, xs: Seq<Act>)
     reveal_with_fuel(eliciting_since, 2);
 }
 
+/// The acts of a life just begun: its first packet, and after it no clock read and no datagram sent.
+#[verifier::spinoff_prover]
+proof fn lemma_born_shape(log: Seq<TlsCall>, at: int, r: int, a: Seq<Act>, ss: Seq<Act>)
+    requires
+        a == log_acts(log, 1, log.len() as int, at, r, 0) + ss,
+        forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
+        a.len() > 0 && (a[0] is Opened || a[0] is Refused),
+    ensures
+        a == a.take(1) + a.skip(1),
+        unmoved(a.skip(1)),
+        a[0] is Refused ==> exists|i: int| 0 <= i < log.len() && #[trigger] log[i] is Bad && kept(log[i]),
+{
+    let ys = log_acts(log, 1, log.len() as int, at, r, 0);
+    lemma_log_unmoved(log, 1, log.len() as int, at, r, 0);
+    lemma_unmoved_said(ys, ss);
+    let xs = a.skip(1);
+    assert(a =~= a.take(1) + xs);
+    assert forall|v: int| 0 <= v < xs.len() implies !(#[trigger] xs[v] is Tick) && !(xs[v] is Sent) by {
+        assert(xs[v] == (ys + ss)[v + 1]);
+    }
+    lemma_first_at(log, 1, log.len() as int, at, r, 0);
+    if ys.len() == 0 {
+        assert(is_said(ss[0]));
+    }
+    assert(a[0] == ys[0]);
+}
+
 /// A slot that the datagram made.
 #[verifier::spinoff_prover]
 proof fn lemma_idled_born(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
@@ -639,23 +666,9 @@ proof fn lemma_idled_born(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
         reveal(unit_at);
     }
     assert(ticks_ok(new.hist, l) && a.len() > 0 && (y is Opened || y is Refused));
-    let ys = log_acts(q.log, 1, q.log.len() as int, n, draw_ix(old.hist), 0);
-    lemma_log_unmoved(q.log, 1, q.log.len() as int, n, draw_ix(old.hist), 0);
-    lemma_unmoved_said(ys, ss);
     let one = a.take(1);
     let xs = a.skip(1);
-    assert(a =~= one + xs);
-    assert(unmoved(xs)) by {
-        assert forall|v: int| 0 <= v < xs.len() implies !(#[trigger] xs[v] is Tick) && !(xs[v] is Sent) by {
-            assert(xs[v] == (ys + ss)[v + 1]);
-        }
-    }
-    lemma_first_at(q.log, 1, q.log.len() as int, n, draw_ix(old.hist), 0);
-    assert(ys.len() > 0 && y == ys[0]) by {
-        if ys.len() == 0 {
-            assert(is_said(ss[0]));
-        }
-    }
+    lemma_born_shape(q.log, n, draw_ix(old.hist), a, ss);
     assert(one.drop_last() =~= Seq::<Act>::empty());
     assert(one.last() == y);
     assert(time_of(h, one) == old.last_now);
@@ -663,6 +676,10 @@ proof fn lemma_idled_born(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     if q.h3s.conn.v_phase_spec() is Open {
         lemma_accept_idle(d, now, rk, tp, q, ev);
         assert(y is Opened) by {
+            assert(led_ok(l, q)) by {
+                reveal(all_led);
+            }
+            reveal(heard_ok);
             lemma_open_opened(q);
         }
         lemma_opened_idle(h, one, xs);

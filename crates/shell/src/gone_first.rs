@@ -1069,7 +1069,7 @@ proof fn lemma_took_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             ||| end_of(run, m, c) <= run[i].last_now
             ||| token_came(h, g, run[i].hist.len() as int)
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, g), k) >= spent_count(k)
-            ||| asked_path(h, g)
+            ||| asked_ever(h, g)
             ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
         }),
 {

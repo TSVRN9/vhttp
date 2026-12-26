@@ -1427,6 +1427,7 @@ pub proof fn lemma_shut_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         lemma_view_told(h, cfg, run, units, i, c);
         lemma_logs_as(h, s, w.ls[j], q);
         lemma_logs_gone(h, a, at, q.h3s.conn);
+        reveal(gone_else);
     }
 }
 

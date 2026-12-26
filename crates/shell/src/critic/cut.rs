@@ -120,6 +120,23 @@ proof fn lemma_read_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
 }
 
 #[verifier::spinoff_prover]
+proof fn lemma_fin_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        id % 2 == 0 && !dropped(frames_in(h, a), id) && !stopped_by(frames_out(h, a), id),
+        ended_at(frames_in(h, a), id, h3_read(a, id).0) && !h3_read(a, id).1,
+    ensures
+        debt(h, cfg, l, a, until, Duty::Fin(id)),
+{
+}
+
+proof fn lemma_fin_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+    ensures
+        able(h, cfg, l, a, Duty::Fin(id)),
+{
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_fin_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
@@ -128,13 +145,11 @@ proof fn lemma_fin_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until:
     ensures
         owing(h, cfg, l, a, until, Duty::Fin(id)),
 {
-    hide(ending);
-    hide(no_path);
-    hide(ended_at);
-    hide(h3_read);
-    hide(tls);
+    lemma_fin_debt(h, cfg, l, a, until, id);
+    lemma_fin_able(h, cfg, l, a, until, id);
     reveal(owing);
 }
+
 
 /// MM-148: a reset does not always cut a stream short. Two frames of the client's, the stream's bytes `b` and then the reset. If the first has the FIN the stream is whole.
 pub proof fn lemma_any_reset_cuts_rejects(g: Seq<Fr>, id: u64, b: Seq<u8>, whole: bool)

@@ -56,7 +56,7 @@ pub proof fn lemma_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
             ||| end_of(run, m, c) <= run[i].last_now
             ||| token_came(h, a, run[i].hist.len() as int)
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
-            ||| asked_path(h, a)
+            ||| asked_ever(h, a)
             ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
         }),
 {
@@ -84,7 +84,7 @@ pub proof fn lemma_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     } else if x.timed {
         let k = choose|k: int| 0 <= k < i && stays(run, c, k, i) && #[trigger] times_out(run[k], units[k], run[k + 1], c);
         if !timed_slot(run, units, k, i, c) {
-            lemma_asked_told(h, cfg, run, units, ls, k, i, c);
+            lemma_ever_told(h, cfg, run, units, ls, k, i, c);
         }
     }
 }
@@ -105,7 +105,7 @@ proof fn lemma_kept_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             ||| end_of(run, m, c) <= run[i].last_now
             ||| token_came(h, a, run[i].hist.len() as int)
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
-            ||| asked_path(h, a)
+            ||| asked_ever(h, a)
             ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
         }),
 {
@@ -123,7 +123,7 @@ pub proof fn lemma_why_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, at: int)
         starts(a) && starts(g),
     ensures
         token_came(h, a, at) ==> token_came(h, g, at),
-        asked_path(h, a) ==> asked_path(h, g),
+        asked_ever(h, a) ==> asked_ever(h, g),
         pkts(h, a) == pkts(h, g),
         time_of(h, a) == time_of(h, g),
 {
@@ -348,7 +348,7 @@ pub open spec fn kept_or_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
     ||| token_came(h, a, at)
     ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
-    ||| asked_path(h, a)
+    ||| asked_ever(h, a)
 }
 
 /// Life `j`, over with the drop of slot `c` in unit `i`: `ts` are the lives, `ls` the same whole.
