@@ -341,12 +341,16 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-148 a challenge or its answer was owed by the window of the path the connection is on, not of the one it goes to | `may_reach`: `room_on` of that path (RFC 9002 §7) |
 | MM-149 a full window excused sleeping past a probe timeout on a path not validated | `due_at`: `may_answer` (RFC 9002 §6.2.2.1) |
 | MM-150 the idle end was due after three PTOs without the backoff | `kept_for`: the `long` bound times `pow2(pto_count)` (RFC 9000 §10.1, RFC 9002 §6.2.1) |
-| MM-151 bytes past the end of a stream read to its end were owed a reading | `debt` of `Read`: not once the end was read (RFC 9000 §4.5) |
 | MM-152 a burst that a probe's datagrams had spent did not let the server wait | `room_on`: `burst_most` (RFC 9002 §7.7), as `window_met` (MM-140) |
 | MM-153 a probe, a stream's bytes or an answer were owed by a connection with no packet number left | `able`: `!spent` for each duty that sends (`puts_out`; RFC 9000 §12.3) |
 | MM-154 past a clock of 2^62 microseconds a 1-RTT probe timeout passed before the handshake was complete | `pto_due`: `hs_complete` for 1-RTT at any clock (RFC 9002 §6.2.1) |
 | MM-155 credit for the connection was owed to a client that sent bytes past the end of a stream, which use none | `owes_data`: no stream passed its final size (RFC 9000 §4.5) |
 | MM-156 credit past 2^62-1, the largest a frame can say, was owed | `owes_data`, `owes_stream_data`: `n < VARINT_MAX` (RFC 9000 §16) |
+| MM-151 bytes past the end of a stream that HTTP/3 had read to its end were owed a reading for ever | `Duty::Read`: `!h3_read(a, id).1` (RFC 9000 §4.5) |
+| MM-160 a request that ended in a stream error behind its head was owed its response until our reset went out | `stream_error` in `Duty::Reply`; the reset is `Duty::Reset`'s (RFC 9114 §4.1.2) |
+| MM-161 a request turned away by a GOAWAY that waits to be sent was owed its response | `turns_away` in `Duty::Reply` and `owes_reset`: the GOAWAYs written (RFC 9114 §5.2) |
+| MM-162 the reset and the stop of such a request had no ground before the GOAWAY was sent, or in one datagram with it | `turns_away` in `frame_ok` (RFC 9114 §4.1.1), of a stream that HTTP/3 has read of (`read_ids`), which `rfc_h3_abort` there asks now too |
+| MM-163 a request was owed its response while a GOAWAY waited for memory that ten responses not acknowledged held | `goaway_held` in `clogged` |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |
