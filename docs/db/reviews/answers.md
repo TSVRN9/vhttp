@@ -10,7 +10,8 @@ place. *Proved* and *fixed* are in the code; *said* is in the documents only; *o
 | K7, F8, A4 | not in `TRUSTED.md`: no premise is added without the owner. `open-questions.md`, 1 to 7 |
 | K8 | *Fixed:* write set and read set are cut into runs (`db_txn::runs`), so a key anywhere moves at most 512 entries. *Proved:* the writes and flushes of a commit, `architecture.md`, `costs`. *Fixed and proved* (`phase-db-lead2`): undo records that nobody tells apart become one, so there are at most two more than open transactions (`TxnDb::lemma_layers`); an open transaction is found by binary search, and no call moves the list. Measured: 8000 reads at a snapshot 8000 commits old, 1.57 s before, 12 ms now (`db/kvdb/tests/cost.rs`) |
 | K9, X4 | *Fixed* for one entry: `put` of `api` and of SQL's map refuse it, so the statement fails and not the COMMIT |
-| X5, O8, R2 | *Open.* A transaction is one record of the log. `has_room` is a true bound, far from tight, and only a proof can ask it |
+| X5, O8 | *Said* (`query/semantics.md`, README). A transaction is one record of the log, so what it changes must fit the log: `TooBig` names this and nothing has changed. The ways out: delete in parts, or a longer log (`compact_with`, `.compact N`) |
+| R2 | *Said.* Errors are told apart since U1 and U7. That no program can ask `has_room` stays on purpose: it is a true bound but far from tight, so to ask it would refuse transactions that fit. COMMIT answers it exactly, and a refused one changes nothing |
 | K12 | *Proved:* `seek` past deletes walks by leaves |
 | X3, R6 | *Fixed:* `change::drop_rows` is one walk of a cursor that goes on behind the deleted key. Measured, not proved, to be linear: 1000, 2000, 4000, 8000 rows with an index in 19, 39, 107, 208 ms (before: 0.37, 1.6, 6.4 s) |
 | R4 | *Fixed:* `FileDisk` compares a block with the drive when it is first read, not the file at `open` |
@@ -18,19 +19,24 @@ place. *Proved* and *fixed* are in the code; *said* is in the documents only; *o
 | O1 | *Fixed for one's own files:* `Sql::open`, `Database::open_own` and `dbsh` take the time the log needs, with a proved bound on writes and flushes (`store::open_calls`), and rewrite the tables only if the file was made longer. `Database::open`, `Sql::open_checked` and `dbsh --check` still write every page in use through the log |
 | O5 | *Proved:* the least log is 5 blocks, `too_small` says so |
 | O6 | *Fixed:* the format is `vdbfile5`, and older files are refused, by the format they are in |
-| O7, O10, F9, R2 | *Open*, low |
+| O7 | *Proved* for walks, SQL's among them: `Kv::chunk` bounds the pages of a walk, and reads one long value at most. *Open* for `scan` of `api`, which gives a whole range as one list and says nothing of the pages it read |
+| F9 | *Proved:* `commit_lazy` says when it flushed what was before it (`VersionedStore::append`, `TxnDb::commit_lazy`). *Said:* what waits for a `sync` is in memory twice (`pager/interface.md`) |
+| O10 | *Open*, and exactly this: on a device that may fail, where the outcome of the last crash is one that no read shows, `Ok` of `open` does not tie the map to the bytes from before; it is a whole database, but no clause says which. `Err` has its cause (`fair`). A device that does not fail has no such case |
 | A1 | *Proved:* the log of `past` carries the committed state after each answer, and `left_by` starts from it: an order that leads elsewhere is out |
 | A3 | *Fixed:* `api::open` is the checked one |
 | A6 | *Fixed:* the gate says itself that a call is inside; the run is a test |
-| F3 | *Open:* a second copy of the header (`block-loss-premise`) |
+| F3 | *Open:* a second copy of the header (`block-loss-premise`). Not built: it serves only beyond premise 3 (a drive that loses a block it flushed), and to weaken premise 2 for it contradicts `db_disk::ring`, whose single flush rests on each byte being old or new. Which premise holds is the owner's question |
 | F6 | *Fixed:* the last clone of a guarded database syncs; `api`, `shared` and `db-guard` say what is lost otherwise |
 | F7 | done, with `Err ==> faulty or !fits` kept for `append` |
 | Q1 | *Fixed:* a COMMIT that others overtook runs its statements again on what is committed (`dbkv::again`) and conflicts only if an answer would change; `Conflict` is proved to mean just that. Nothing was needed of the executor but its contract, and `Sql::theorem` is as it was |
-| Q2 | *Open.* `Sql::open` requires tables and cannot check them |
+| Q2 | *Fixed* as far as it can be: `Sql::adopt` takes any file and is proved to take only tables; block 0 says what a file was made for, and `dbsh` looks. `Sql::open` still requires tables without looking, which the README says |
 | Q3 | *Proved*, see Q1, and U1 for `TooBig` |
 | Q4, Q5, Q6 | *Said*, in the head of `session.rs` |
 | Q7 | gone with group commit: `Sql::commit` needs its `sync` |
-| X6, X7, X8, stress F2, F3 | *Open*, `db/query` |
+| X6, stress F2 | *Fixed:* `ORDER BY n` is the n-th column |
+| X7 | *Proved:* the costs of joins, sorts and what is held in memory are in `cost.rs` |
+| X8 | *Said* in `query/semantics.md` |
+| stress F3 | *Fixed:* a comparison is no operand of another without parentheses (`grammar::chained`) |
 | stress F1 | *Fixed:* `TxnDb::savepoint` and `undo`. A statement that fails leaves nothing in the write set, so a transaction that only failed is one that only read |
 
 ## Second round (`second.md`)
@@ -43,7 +49,7 @@ By `phase-db-lead2`.
 | U2 | *Fixed and proved* (`phase-db-sql2`): the check of UNIQUE searches only the entries that begin with the new columns; `Meter::asks` lists what was searched, and the `ensures` of `insert_rows` and `replace_rows` have it (`probed`) |
 | U3 | *Proved.* `answered`: `Conflict` only if `did_write(script)`: a statement was answered `Done` or `Count` |
 | U4 | *Fixed and proved.* What is kept is bounded by `set_limit`, and a transaction that only read goes on past the limit and keeps nothing |
-| U5 | *Proved* for `TxnDb::chunk`: `deep()` pages for each search, one search if nothing is hidden. *Open:* `OrderedMap::chunk` does not say it, and the pages of `Outline` are still the store's own count |
+| U5 | *Proved* for `TxnDb::chunk`: `deep()` pages for each search, one search if nothing is hidden. *Open:* `OrderedMap::chunk` does not say it, since the depth is the store's, which changes under a `Reader` while the map it shows stays; so it is no function of the map that the trait speaks of. And the pages of `Outline` are still the store's own count |
 | U6 | *Proved.* `Sql::run` has `priced`, from `execute_on` and a `Meter` that `dbkv::stmt` makes: each statement at most `costs`, a COMMIT of a transaction that wrote each once more |
 | U7 | *Proved.* `because` names each error: `Full` only without pages or numbers, `TooBig` as above, all others only of a device that may fail, `Io` only of a database that is dead then |
 | U8 | *Proved* (`phase-db-onefile`): `place::lemma_no_open` speaks of `open`: a page or a table that is not the version the root leads to makes it refuse the file; `log::lemma_other_gen`, a block left from an earlier use of the log; `Vol::lemma_lost`, a lost flag loses nothing. An old block of the log that is also in the wrong place: *false*, so not provable. Place and generation are 8 bytes side by side, and a CRC of 32 bits is certain for 4; for two places one difference of generations in 2^32 passes. (`lemma_other_gen` was named here before anybody had written it: `docs/rca/2026-12-26-db-cited-lemma.md`) |

@@ -18,11 +18,11 @@ What `db/query` still needs before an ordinary application can use it, in the or
 | 11 | `RETURNING` | done |
 | 12 | `\|\|`, `SUBSTR`, `REPLACE`, `TRIM`, `NULLIF`, `CAST` | done |
 | 13 | correlated subqueries in UPDATE and DELETE: their rows come from a SELECT of the new and the old values (`each.rs`) | done; IN and ON are left |
-| 14 | errors that name the table, the column and the place in the text | |
+| 14 | errors that name the table, the column and the place in the text | open |
 | 15 | `ON DELETE CASCADE` and `SET NULL` | CASCADE done; `SET NULL` is parsed and refused. Plan for it: after `cut_down`, the columns of each such foreign key without its parent become NULL, all of a row at once; a row that breaks NOT NULL, CHECK or its key then is `ForeignKey` |
-| 16 | `EXPLAIN` | |
-| 17 | `INTERSECT`, `EXCEPT`, `JOIN .. USING`, IN on two columns | |
-| 18 | prepared statements | parsing is 0.5 to 1.7 us of the 4.5 to 21 us that a small statement takes without a file under it (2026-12-23), so this saves a tenth, for a new call in five layers. `$1` is there without it |
+| 16 | `EXPLAIN` | open |
+| 17 | `INTERSECT`, `EXCEPT`, `JOIN .. USING`, IN on two columns | open |
+| 18 | prepared statements | open: parsing is 0.5 to 1.7 us of the 4.5 to 21 us that a small statement takes without a file under it (2026-12-23), so this saves a tenth, for a new call in five layers. `$1` is there without it |
 
 An UPDATE writes in place what it can (`inplace.rs`). Left: one that changes a UNIQUE column, or the key, still rewrites the entries of all indexes.
 
@@ -32,12 +32,9 @@ habit; `#[verifier::opaque]` at the definition costs its users nothing.
 
 After a change to `sem.rs` or `layout.rs`, verify `dbkv` as well as `db-query`: `cargo build` sees nothing of it.
 
-From `phase-db-engine`, for the next merge: it splits `sub.rs::lemma_each_rows`, which was at 8.19M on seed 3; `upsert::up_loop` is close to the
-ceiling there as well (split here). To decide and write down: an ON sees only the tables joined so far, so `b` in `x JOIN y ON b = x.v, z` is not
-ambiguous if `z` has a `b` too, where SQLite says it is (`db-stress --lies`, seed 73009, step 1219).
+An ON sees only the tables joined so far, so `b` in `x JOIN y ON b = x.v, z` is not ambiguous if `z` has a `b` too, where SQLite says it is (`db-stress --lies`, seed 73009, step 1219). It stays so: `semantics.md`.
 
-Waits for `phase-db-cursor`: a read counts the deleted entries it passes over, and the stretches of keys that a scan searches are bounded for a
-whole statement. Neither is stated today.
+Open, and stated nowhere as a bound: how many deleted entries a read passes over, and how many stretches of keys the scans of a whole statement search. Why the first is no number of reads: `semantics.md`, "Cost".
 
 File ownership is a courtesy (the owner, 2026-12-22): a piece edits `store.rs`, `map.rs`, `db/kvdb` or `db/cli` where it needs to, and its commit says so.
 A new error (8, 14) needs a line in `db/cli/src/shell.rs`, which lists every `SqlErr`.
