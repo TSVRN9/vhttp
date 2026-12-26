@@ -493,3 +493,5 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - A trigger cannot be an enum's constructor: name the thing in a spec fn. A new ghost module needs `#[cfg(verus_keep_ghost)]` at its `pub mod` (shell/src/lib.rs, quictls/src/api_spec/mod.rs) and at each `use` of it in a file the plain build compiles.
 - **`dev.sh` green on the modules you touched hides failures in the users**: a merge or a changed definition needs the whole `quick.sh`. Two heavy Verus runs at once on 16 GB get one of them killed: one quick and one dev run at most.
 - A merge resolved by a script: anchor the markers to the line's start, and grep the merged files for markers before the commit.
+- **`reveal` of an opaque conjunction for the whole body lets every conjunct loose.** `key_early::lemma_came_acts` needed three of `told_by`'s four and died on three seeds of five after a merge that did not touch it (150% in dev). Splits and
+  hides gave 9% to 50%, by the seed; `assert(the three) by { reveal(told_by); }` gave 5.5% on all of seven.

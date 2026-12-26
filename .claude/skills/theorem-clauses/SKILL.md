@@ -141,6 +141,7 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **A code that a statement asks for "after a violation" counts only what was processed.** A packet is one act, and the server stops at the frame it closes for (`frame_closed`): a clause that reads the whole packet refuses a lawful close.
 - **A clause that a proof carries exactly may be dropped by the statement only**: before a row is called hard, read what the last lemma has in hand.
 - A run induction can carry two per-datagram facts for the price of one: bundle them (`early_told`, `worn_told`).
+
 ## From cl-refusals
 - **A duty's exception names the decision, not the frame that shows it.** "We reset it", "a GOAWAY turned it away" read off the frames sent are false while the window holds the frame
   back, and the duty comes back for what the server gave up. Say why it gave it up (`stream_error`, `turns_away`).

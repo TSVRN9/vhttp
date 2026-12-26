@@ -389,6 +389,23 @@ proof fn lemma_later_led(n: int, a: Seq<Life>, old: SpecServer, u: Unit, new: Sp
     lemma_later_unit(n, a, old, new, r.0, w2);
 }
 
+/// ... from view `k` to the next (split from `lemma_later`, which went over the rlimit on one seed of five).
+#[verifier::spinoff_prover]
+proof fn lemma_later_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, n: int, a: Seq<Life>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        later(n, a, led_of(run, units, k).0.ls),
+        n <= run[k].hist.len(),
+    ensures
+        later(n, a, led_of(run, units, k + 1).0.ls),
+        run[k].hist.len() <= run[k + 1].hist.len(),
+{
+    hide(server_ok_run);
+    lemma_led_step(h, cfg, run, units, k);
+    lemma_later_led(n, a, run[k], units[k], run[k + 1], place_of(run, units, k), led_of(run, units, k));
+}
+
 /// The lives of view `k` came from those of view `k0`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, k: int)
@@ -401,22 +418,15 @@ pub proof fn lemma_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     decreases k,
 {
     hide(server_ok_run);
-    let r0 = led_of(run, units, k0);
+    let (n, a) = (run[k0].hist.len() as int, led_of(run, units, k0).0.ls);
     if k == k0 {
-        reveal(later);
-        lemma_grows_refl(r0.0.ls);
+        assert(later(n, a, a)) by {
+            reveal(later);
+            lemma_grows_refl(a);
+        }
     } else {
         lemma_later(h, cfg, run, units, k0, k - 1);
-        lemma_led_step(h, cfg, run, units, k - 1);
-        lemma_later_led(
-            run[k0].hist.len() as int,
-            r0.0.ls,
-            run[k - 1],
-            units[k - 1],
-            run[k],
-            place_of(run, units, k - 1),
-            led_of(run, units, k - 1),
-        );
+        lemma_later_next(h, cfg, run, units, n, a, k - 1);
     }
 }
 
