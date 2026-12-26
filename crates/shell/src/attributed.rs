@@ -418,16 +418,16 @@ proof fn lemma_recv_for(h: Seq<Ev>, ls: Seq<Life>, o: Map<int, int>, j: int, n: 
 
 /// The limit by what a life received is the limit by what came for it.
 #[verifier::spinoff_prover]
-proof fn lemma_kept_for(h: Seq<Ev>, o: Map<int, int>, ls: Seq<Life>, j: int)
+proof fn lemma_kept_for(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, ls: Seq<Life>, j: int)
     requires
         all_for(h, ls, o),
         lives_lawful(h, o, ls),
         0 <= j < ls.len(),
     ensures
-        amp_kept(h, ls[j]),
+        amp_kept(h, cfg, ls[j]),
 {
     reveal(lives_lawful);
-    assert forall|i: int| 0 <= i < ls[j].acts.len() implies ((#[trigger] ls[j].acts[i]) matches Act::Sent { at, .. } ==> amp_ok(h, ls[j], ls[j].acts.take(i), at)) by {
+    assert forall|i: int| 0 <= i < ls[j].acts.len() implies ((#[trigger] ls[j].acts[i]) matches Act::Sent { at, .. } ==> amp_ok(h, cfg, ls[j], ls[j].acts.take(i), at)) by {
         if let Act::Sent { at, .. } = ls[j].acts[i] {
             assert(sent_lawful(h, o, j, ls[j].acts.take(i), ls[j].acts[i]));
             lemma_recv_for(h, ls, o, j, at, ev_peer(h[at]));
@@ -445,14 +445,14 @@ pub proof fn lemma_lift_amp(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         lives_told(h, cfg, ls),
         0 <= j < ls.len(),
     ensures
-        amp_kept(h, ls[j]),
+        amp_kept(h, cfg, ls[j]),
 {
     hide(server_ok_run);
     let n = units.len() as int;
     lemma_amps_upto(h, cfg, run, units, n);
     lemma_for_upto(h, cfg, run, units, n, ls);
     reveal(lives_are);
-    lemma_kept_for(h, led_of(run, units, n).0.owner, ls, j);
+    lemma_kept_for(h, cfg, led_of(run, units, n).0.owner, ls, j);
 }
 
 } // verus!
