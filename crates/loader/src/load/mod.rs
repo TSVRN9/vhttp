@@ -924,8 +924,10 @@ fn certs_x(f: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Option<Vec<Vec<u8>
         return (None, Ghost(work));
     }
     let lc = l_cert_x();
-    // a certificate's block is 12 of the file's octets (`lemma_labels`), so no push goes past this
-    let mut out: Vec<Vec<u8>> = room(f.len() / 12, Ghost(24), Tracked(lv));
+    // a certificate's block is 12 of the file's octets (`lemma_labels`), so no push goes past this; and the list, which the
+    // configuration keeps, has no more room than it has blocks (`ServerConfig::mem_len`)
+    let most = f.len() / 12;
+    let mut out: Vec<Vec<u8>> = room(if bs.len() < most { bs.len() } else { most }, Ghost(24), Tracked(lv));
     let mut i: usize = 0;
     proof {
         assert(sb.take(0) =~= Seq::<SpecPemBlock>::empty());

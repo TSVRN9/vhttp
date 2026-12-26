@@ -1,8 +1,8 @@
 diff --git a/crates/loader/src/load/mod.rs b/crates/loader/src/load/mod.rs
-index 28543b59c..f08e40668 100644
+index 50ceed8c1..b11cfc6c7 100644
 --- a/crates/loader/src/load/mod.rs
 +++ b/crates/loader/src/load/mod.rs
-@@ -211,7 +211,7 @@ pub open spec fn spec_key(kd: Seq<u8>, kc: Option<Seq<u8>>) -> Result<(SpecSigni
+@@ -217,7 +217,7 @@ pub open spec fn spec_key(kd: Seq<u8>, kc: Option<Seq<u8>>) -> Result<(SpecSigni
  //# algorithm from the client's "signature_algorithms" extension
  //# (currently RSA, ECDSA, or EdDSA).
  pub open spec fn allowed_key_err(kd: Seq<u8>, kc: Option<Seq<u8>>, e: LoadErr) -> bool {

@@ -1,10 +1,10 @@
 diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
-index b7f57c05c..d66722d03 100644
+index 1e8b07ecd..5eed3fcc6 100644
 --- a/crates/quic/src/conn/rx_frames.rs
 +++ b/crates/quic/src/conn/rx_frames.rs
-@@ -227,7 +227,7 @@ impl Connection {
-         proof {
+@@ -230,7 +230,7 @@ impl Connection {
              assert(none@.take(0) =~= Seq::<u8>::empty());
+             self.lemma_pto_spec_pos();
          }
 -        self.lc.enter_closing(now, pto, false, c, none.as_slice());
 +        self.lc.enter_closing(now, pto, false, c + 1, none.as_slice());
