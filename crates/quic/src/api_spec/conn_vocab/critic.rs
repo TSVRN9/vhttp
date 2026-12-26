@@ -350,6 +350,31 @@ proof fn lemma_step_marks(old: SpecConn, new: SpecConn, path: PathId, len: usize
         && crate::rfc_conn::conn_took_logged(old, new, path, len, now, packets, error, took)
 }
 
+/// The client moved: its newest packet, no probe, came from `path`, for which there is a connection ID and which is not too small; the
+/// connection stays where it was. Refused (RFC 9000 §9.3).
+pub proof fn lemma_datagram_stays_behind_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, p: SpecPlain, error: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
+    requires
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Open,
+        old.v_has_path(path),
+        old.v_gate_spec(path, len, p),
+        p.kind is OneRtt,
+        p.frames == seq![SpecFrame::Ping],
+        new.v_recv(PacketKind::OneRtt).largest_spec() == Some(p.pn),
+        new.paths.paths.active_spec() != path,
+        crate::api_spec::conn_paths::reaches(new.paths.paths, path),
+    ensures
+        !conn_step_on_datagram(old, new, path, len, seq![p], error, now, rand),
+{
+    let ps = seq![p];
+    if conn_step_on_datagram(old, new, path, len, ps, error, now, rand) {
+        let took = lemma_step_marks(old, new, path, len, ps, error, now, rand);
+        crate::conn::lemma_first_marked(old, new, path, len, ps, error, took);
+        crate::conn::lemma_last_followed(old, new, path, len, ps, error, took);
+        assert(p.frames[0] == SpecFrame::Ping);
+    }
+}
+
 /// A path validated by nothing: event `n` of path `q` validates it, and no packet processed in the step did. Refused
 /// (`paths_by`), so what is sent there stays within three times what came.
 pub proof fn lemma_datagram_validates_unasked_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64,

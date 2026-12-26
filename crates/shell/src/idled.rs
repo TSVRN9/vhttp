@@ -591,50 +591,76 @@ proof fn lemma_transmit_is(old: SpecServer, u: Unit, new: SpecServer, w: World)
     reveal(moved_next);
 }
 
-/// One packet opened, and no clock read nor datagram sent after: the idle timer began with it.
+/// The packets a life opened are those its connection logged, and nothing broke an open one.
 #[verifier::spinoff_prover]
-proof fn lemma_opened_idle(h: Seq<Ev>, one: Seq<Act>, xs: Seq<Act>)
+proof fn lemma_idled_heard(s: SpecServer, w: World, c: ConnId)
     requires
-        one.len() == 1,
-        one[0] is Opened,
-        unmoved(xs),
+        world_ok(s, w),
+        heard_ok(s, w),
+        all_led(s, w),
+        w.who.contains_key(c),
+        s.slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
-        last_active(h, one + xs) == time_of(h, one),
-        !eliciting_since(one + xs),
+        led_ok(w.ls[w.who[c]], s.slots[c].q),
+        packets_opened(w.ls[w.who[c]].acts) == s.slots[c].q.h3s.conn.rx_log.len(),
+        unbroken(s.slots[c].q),
 {
-    lemma_active_more(h, one, xs);
-    reveal_with_fuel(packets_opened, 2);
-    reveal_with_fuel(last_active, 2);
-    reveal_with_fuel(eliciting_since, 2);
+    reveal(heard_ok);
+    reveal(all_led);
+    lemma_rx_len(s.hist, s.cfg, w.ls[w.who[c]], s.slots[c].q);
 }
 
-/// The acts of a life just begun: its first packet, and after it no clock read and no datagram sent.
+/// The first act of a slot that the datagram made is of that datagram, and none after it moves the clock.
 #[verifier::spinoff_prover]
-proof fn lemma_born_shape(log: Seq<TlsCall>, at: int, r: int, a: Seq<Act>, ss: Seq<Act>)
+proof fn lemma_born_unmoved(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
-        a == log_acts(log, 1, log.len() as int, at, r, 0) + ss,
-        forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
-        a.len() > 0 && (a[0] is Opened || a[0] is Refused),
+        unit_at(h, old, u, new, w, w2),
+        acts_as(w2, acts_next(old, u, new, w)),
+        heard_ok(new, w2),
+        all_led(new, w2),
+        !w.who.contains_key(c) && w2.who.contains_key(c),
     ensures
-        a == a.take(1) + a.skip(1),
-        unmoved(a.skip(1)),
-        a[0] matches Act::Opened { at: b, .. } ==> b == at,
-        a[0] matches Act::Refused { at: b, .. } ==> b == at,
-        a[0] is Refused ==> exists|i: int| 0 <= i < log.len() && #[trigger] log[i] is Bad && kept(log[i]),
+        ({
+            let a = w2.ls[w2.who[c]].acts;
+            &&& a.len() > 0
+            &&& a[0] matches Act::Opened { at, .. } ==> at == old.hist.len()
+            &&& a[0] matches Act::Refused { at, .. } ==> at == old.hist.len()
+            &&& a[0] is Opened || a[0] is Refused
+            &&& new.slots[c].q.h3s.conn.v_phase_spec() is Open && unbroken(new.slots[c].q) ==> a[0] is Opened
+            &&& unmoved(a.skip(1))
+        }),
 {
-    let ys = log_acts(log, 1, log.len() as int, at, r, 0);
-    lemma_log_unmoved(log, 1, log.len() as int, at, r, 0);
+    let n = old.hist.len() as int;
+    let q = new.slots[c].q;
+    let l = w2.ls[w2.who[c]];
+    lemma_unit_new(h, old, u, new, w, w2, c);
+    lemma_born_is(old, u, new, w, c);
+    let ss = lemma_born_acts(old, u, new, w, w2, c);
+    let (a, y) = (l.acts, l.acts[0]);
+    assert(world_ok(new, w2)) by {
+        reveal(unit_at);
+    }
+    assert(ticks_ok(new.hist, l) && a.len() > 0 && (y is Opened || y is Refused));
+    let ys = log_acts(q.log, 1, q.log.len() as int, n, draw_ix(old.hist), 0);
+    lemma_log_unmoved(q.log, 1, q.log.len() as int, n, draw_ix(old.hist), 0);
     lemma_unmoved_said(ys, ss);
+    let one = a.take(1);
     let xs = a.skip(1);
-    assert(a =~= a.take(1) + xs);
-    assert forall|v: int| 0 <= v < xs.len() implies !(#[trigger] xs[v] is Tick) && !(xs[v] is Sent) by {
-        assert(xs[v] == (ys + ss)[v + 1]);
+    assert(a =~= one + xs);
+    assert(unmoved(xs)) by {
+        assert forall|v: int| 0 <= v < xs.len() implies !(#[trigger] xs[v] is Tick) && !(xs[v] is Sent) by {
+            assert(xs[v] == (ys + ss)[v + 1]);
+        }
     }
-    lemma_first_at(log, 1, log.len() as int, at, r, 0);
-    if ys.len() == 0 {
-        assert(is_said(ss[0]));
+    lemma_first_at(q.log, 1, q.log.len() as int, n, draw_ix(old.hist), 0);
+    assert(ys.len() > 0 && y == ys[0]) by {
+        if ys.len() == 0 {
+            assert(is_said(ss[0]));
+        }
     }
-    assert(a[0] == ys[0]);
+    if q.h3s.conn.v_phase_spec() is Open && unbroken(q) {
+        lemma_open_opened(q);
+    }
 }
 
 /// A slot that the datagram made.
@@ -659,32 +685,27 @@ proof fn lemma_idled_born(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     let l = w2.ls[w2.who[c]];
     lemma_unit_new(h, old, u, new, w, w2, c);
     lemma_quiet_now(old, u, new);
-    lemma_born_is(old, u, new, w, c);
-    let ss = lemma_born_acts(old, u, new, w, w2, c);
+    lemma_born_unmoved(h, old, u, new, w, w2, c);
     let (d, now, rk, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
     assert(new.hist[n] == h[n]);
     let (a, y) = (l.acts, l.acts[0]);
     assert(world_ok(new, w2)) by {
         reveal(unit_at);
     }
-    assert(ticks_ok(new.hist, l) && a.len() > 0 && (y is Opened || y is Refused));
     let one = a.take(1);
     let xs = a.skip(1);
-    lemma_born_shape(q.log, n, draw_ix(old.hist), a, ss);
+    assert(a =~= one + xs);
     assert(one.drop_last() =~= Seq::<Act>::empty());
     assert(one.last() == y);
     assert(time_of(h, one) == old.last_now);
     lemma_active_more(h, one, xs);
     if q.h3s.conn.v_phase_spec() is Open {
+        lemma_idled_heard(new, w2, c);
         lemma_accept_idle(d, now, rk, tp, q, ev);
-        assert(y is Opened) by {
-            assert(led_ok(l, q)) by {
-                reveal(all_led);
-            }
-            reveal(heard_ok);
-            lemma_open_opened(q);
+        assert(packets_opened(a) > 0) by {
+            assert(y is Opened);
         }
-        lemma_opened_idle(h, one, xs);
+        reveal_with_fuel(packets_opened, 2);
     }
 }
 

@@ -324,6 +324,10 @@ pub mod draws;
 pub mod recovered;
 pub mod ran;
 pub mod recs;
+pub mod pathed;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod roads;
 pub mod woven;
 pub mod worn;
 pub mod wrote;

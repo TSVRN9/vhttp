@@ -516,6 +516,23 @@ proof fn lemma_from_home(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
     assert(w2.owner.contains_key(n) && w2.owner[n] == j);
 }
 
+/// A life that stayed after a unit had stayed before it.
+#[verifier::spinoff_prover]
+proof fn lemma_went_stayed(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, x: Addr)
+    requires
+        went_on(h, old, u, new, w, w2),
+        0 <= j < w.ls.len(),
+        stayed(h, w2, j, x),
+    ensures
+        stayed(h, w, j, x),
+{
+    assert(world_ok(old, w) && grows(w.ls, w2.ls) && acts_as(w2, acts_next(old, u, new, w))) by {
+        reveal(went_on);
+        reveal(crate::judged_run::unit_at);
+    }
+    lemma_stayed_back(h, old, u, new, w, w2, j, x);
+}
+
 /// The unit that ended the connection of slot `c`, of life `j`, by the life's last packet: the first act of the unit is of it.
 #[verifier::spinoff_prover]
 proof fn lemma_unit_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, j: int,
@@ -554,6 +571,7 @@ proof fn lemma_unit_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer,
     }
     lemma_home_skip(h, w2.ls[j].acts, w.ls[j].acts.len() as int, x);
     assert(w2.ls[j].acts.take(w.ls[j].acts.len() as int) == w.ls[j].acts);
+    lemma_went_stayed(h, old, u, new, w, w2, j, x);
     lemma_before_unit(h, cfg, l, old, w, fs, c, x);
     match u {
         Unit::Datagram { d, from, now, rnd } => {

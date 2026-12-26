@@ -725,6 +725,14 @@ proof fn lemma_stayed_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         reveal(same_life);
         lemma_home_strip(h, l.acts, x);
         lemma_home_strip(h, m.acts, x);
+        lemma_plain_upto(h, cfg, run, units, units.len() as int);
+        assert(plain_acts(l.acts)) by {
+            reveal(all_plain);
+        }
+        reveal(plain_acts);
+        assert forall|i: int| 0 <= i < l.acts.len() implies !(#[trigger] l.acts[i] is Path) by {
+            assert(!is_rec(l.acts[i]));
+        }
     }
     assert(life_timed(h, l) && life_timed(h, m));
     assert forall|at: int| #[trigger] w.owner.contains_key(at) && w.owner[at] == j && h[at] is Recv implies ev_peer(h[at]) == x by {

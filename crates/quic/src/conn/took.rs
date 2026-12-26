@@ -530,6 +530,7 @@ impl Connection {
             c.amp_grew(b),
             c.rxq() == b.rxq(),
             gate_kept(b.view_spec(), c.view_spec(), path, len),
+            crate::api_spec::conn_paths::paths_stand(c.paths, b.paths),
         ensures
             c.took_all(o, path, len, ps, e),
     {

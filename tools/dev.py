@@ -314,7 +314,7 @@ def verify(crate, files, want, ext, env, slice, plain, idle=()):
     mods = set()
     for p in want:
         mods |= {'::'.join(modof(p) + x.mod) for x in chosen(files, want, p) if x.kind == 'fn'} if files[p][2] else {'::'.join(modof(p))}
-    a = ['--rlimit', '4', '--no-lifetime', '--output-json', '--time-expanded', '--multiple-errors', '8', '--triggers-mode', 'silent']
+    a = ['--smt-option', 'smt.random_seed=' + str(int(os.environ.get('SEED', '0'))), '--rlimit', '4', '--no-lifetime', '--output-json', '--time-expanded', '--multiple-errors', '8', '--triggers-mode', 'silent']
     if all(n is not None for n in want.values()) and sum(map(len, want.values())) <= 3:
         a.append('--expand-errors')  # each failed condition split into its parts: slow when many fns fail
     for m in sorted(mods):

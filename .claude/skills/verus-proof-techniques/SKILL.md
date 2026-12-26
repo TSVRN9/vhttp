@@ -522,4 +522,10 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **A lemma over the run that a neighbour can push over is two lemmas in one.** `gone_tied::lemma_sent_in_turn` and `lemma_tied` (5% and 24% alone, 150% beside two new specs), `gone_kept::lemma_ender` (150%): hides, no hides and a module of their
   own did not steady them. One lemma for each fact of one unit, with `hide(server_ok_run)` as its only hide; the induction and the reasoning over sequences in another, whose requires have the facts flat. Then 2%, 20%, 10%, whatever stands beside them.
 - **`reveal` one opaque relation in a body that carries the whole run, and it loops** (`gone_first::lemma_slot_after` 221%): a lemma of three lines that reveals it over its own arguments, called there.
+- **A lemma near the cap is measured on five seeds in a minute: `for i in 0 1 2 3 4; do SEED=$i scripts/dev.sh TARGET; done`.** One seed misleads: a statement `assert` that is true by itself, `hide(due_at)` and `hide(hs_complete)` each looked like a gain on
+  one and were 65% to 130% over five. Put the variants beside each other as lemmas of their own (`lemma_x_a`, `lemma_x_b`) and run them all at once.
+- **Over a big `match` spec (`debt`, `act_ok`) find the one `hide` that counts.** `critic::cut::lemma_fin_debt`: `hide(tls)` alone 6% on all five seeds; hiding the frames, `ending` and `no_path`, or `tls` with twenty others: 150% on all five.
 - **One lemma for "what this unit gave", with the two parts as its result** (`gone_kept::lemma_unit_parts`): three lemmas that each unfolded it took 80% and more, and 20% over its ensures.
+- **Hides again (move 14), measured on glue lemmas.** `quictls::followed::lemma_told_passes`, `lemma_told_stash`, `lemma_followed_receive`: over 150% of the cap with two or three `hide`s, 13% and less without. `shell::roads::lemma_road_at`: 72% to 97%
+  with four to six, under 10% without, after five splits that gained nothing. Take the hides out first.
+- **Two whole-crate runs at once do not fit in 15 GB** (6 to 7 GB each): one was killed, and `cmd > log; tail log` reported exit 0 for it. Keep `$?` of the check itself.

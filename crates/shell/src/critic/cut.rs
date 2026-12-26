@@ -116,6 +116,7 @@ proof fn lemma_read_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     ensures
         owing(h, cfg, l, a, until, Duty::Read(id, h3_read(a, id).0)),
 {
+    hide(tls);
     reveal(owing);
 }
 
@@ -128,6 +129,7 @@ proof fn lemma_fin_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     ensures
         debt(h, cfg, l, a, until, Duty::Fin(id)),
 {
+    hide(tls);
 }
 
 proof fn lemma_fin_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
