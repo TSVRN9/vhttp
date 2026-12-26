@@ -373,7 +373,7 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
         fair::asides(s0.sched().ts) == 0 ==> fair::asides_few(r.sched().ts),
         // its schedule is the one of its account
         fair::woven(r.sched(), r.story().run, r.story().units),
-        story::accounted_by(r.hist(), r.cfg_spec(), r.story()),
+        story::accounted_by(r.hist(), r.cfg_spec(), r.story()) && r.story().run.last() == r.view(),
         // the master statement of all it did since it booted, but for what `assembly::unproved` names
         fair::asides(s0.sched().ts) == 0 && assembly::unproved(r.sched(), r.hist(), r.cfg_spec(), r.story()) ==> master::master(
             r.hist(),

@@ -17,7 +17,13 @@ use crate::wire::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::theorem::{server_ok, server_ok_run, Ev, SpecConfig, SpecServer, Unit};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::assembly::mastered;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::compose::explained;
+#[allow(unused_imports)]
+use crate::master::Res;
+#[allow(unused_imports)]
+use crate::story::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::fair::{asides_apart, asides_few, asks_of, backlog_served, lemma_apart_new, lemma_run_in, placed, run_at, run_in, sched_real, socket_asked, theorem_timers, timers_looked, woven, Run};
 #[cfg(verus_keep_ghost)]
@@ -257,6 +263,20 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
     &&& server_ok(h, cfg) && datagrams_ok(h, cfg)
     &&& tallies(seen_by(l), h, w) && w.len() <= 1
     &&& turns_fair(l, h, cfg)
+    &&& mastered_by(l, h, cfg)
+}
+
+/// The master statement (`master::master`) of a server with history `h` whose turns waited as the calls `l` say, but for what
+/// `assembly::unproved` names. `x` is what it measured of itself, which no call shows: `Server::turn` says it of the server's own.
+pub open spec fn mastered_by(l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
+    exists|r: Run, next: bool, y: Story, x: Res| #[trigger] master_of(r, next, y, x, l, h, cfg)
+}
+
+pub open spec fn master_of(r: Run, next: bool, y: Story, x: Res, l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
+    &&& accounted_by(h, cfg, y) && y.run.len() > 0
+    &&& run_at(r, y.run.last(), next) && woven(r, y.run, y.units)
+    &&& asks_of(r.ts) == asks(l) && asides_few(r.ts)
+    &&& mastered(r, h, cfg, y, x)
 }
 
 /// Clause E6 over the calls `l` of a server with history `h`: a run `server_ok` holds of, and its turns since boot
@@ -1636,6 +1656,13 @@ fn serve_keyed<S: Sys>(s: S, key: &mut Vec<u8>) -> (r: (i32, Ghost<Seq<Call>>))
                 end.lemma_held_one();
                 lemma_turns_fair(l@, end.sched(), end.view(), end.next_spec());
                 lemma_datagrams(end.hist(), cfg);
+                assert(end.story().run.len() > 0) by {
+                    reveal(accounted_by);
+                }
+                assert(mastered(end.sched(), end.hist(), cfg, end.story(), end.res())) by {
+                    reveal(mastered);
+                }
+                assert(master_of(end.sched(), end.next_spec(), end.story(), end.res(), l@, end.hist(), cfg));
                 assert(served_by(l@, io.t.began(), io.t.sock(), io.t.sig(), end.hist(), cfg, end.held_spec()));
             }
             (0, l)

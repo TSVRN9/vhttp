@@ -701,7 +701,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     pub fn one_run(&self)
         ensures
             woven(self.sched(), self.story().run, self.story().units),
-            accounted_by(self.hist(), self.cfg_spec(), self.story()),
+            accounted_by(self.hist(), self.cfg_spec(), self.story()) && self.story().run.last() == self.view(),
             // the master statement itself, but for what `assembly::unproved` names
             asides_few(self.sched().ts) && unproved(self.sched(), self.hist(), self.cfg_spec(), self.story()) ==> master(self.hist(), self.cfg_spec(), self.story().whole(), self.res()),
     {
