@@ -49,6 +49,8 @@ the `Act::Path` that says so. That is a bug of the server, not of the statement 
 And of three lawful ends, all faults of the statement (docs/rca/2026-12-26-ends-the-acts-do-not-show.md, `critic::cut_short`): a close for an error that a server MAY close for, with an ACK behind it in the packet (row mm-may-close-settled); a close for the packet that would have
 moved the connection, sent to the address it was at (row mm-close-from-new-path); and a handshake closed by a stop with no amplification budget for the close (row mm-stop-no-budget).
 
+And of a client that comes back to an address it had left: once the challenge sent there meanwhile is too old, `current_path` is the address it came from (row mm-return-given-up, docs/rca/2026-12-26-come-back-and-given-up.md, `critic::cut_short::lemma_come_back_rejects`).
+
 `asides_few`, the other condition in `mastered`, is not left to prove: it is that `stop` and `part` were called as `shell::run` calls them, and `run` proves it of a server fresh from `boot`.
 That `unproved` can be met is proved of a server just booted alone (`assembly::lemma_unproved_boot`).
 

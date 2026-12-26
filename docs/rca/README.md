@@ -174,3 +174,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-close-behind-an-error.md`: the statement forbade our close to go out again when the packet in error had the client's close behind the error; the clause is now proved of the lives (C6).
 - `2026-12-26-reason-after-the-close.md`: that clause then took any error for a reason to close again, one that came after the client's close too; the error must now lie in front of the client's close, in its packet (C6).
 - `2026-12-26-marker-counted-as-a-row.md`: the carryover walk took a conflict marker of an old commit for a row that may not go; marker lines are no ids now (C21).
+- `2026-12-26-come-back-and-given-up.md`: the statement has a server leave the path its client came back to, once a challenge from when the client was away is too old, and send to the address the client left; open (C6).

@@ -143,4 +143,35 @@ pub proof fn lemma_silent_stop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
     crate::critic::clauses::lemma_gone_must(h, cfg, l, a, at);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# An endpoint only changes the address to which it sends packets in
+//# response to the highest-numbered non-probing packet.
+/// Row mm-return-given-up. The client left the validated address `x` for `y`, so the server sent `x` a challenge (act `n`, §9.3.3), which nobody was
+/// there to answer; the client came back to `x` (act `m`) and was heard no more once that challenge's time was over. The server stays at `x`.
+/// Refused: the acts have it at `y`, which the client left.
+pub proof fn lemma_come_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+    requires
+        0 <= n < m < a.len() - 1,
+        a.last() is Tick,
+        x != y && validated(h, a.take(n), x),
+        // the challenge, and its time
+        challenged(h, a, n, x, false),
+        waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a),
+        // the client came back, and spoke no more after that time
+        a[m] matches Act::Opened { at: b, p, .. } && ev_peer(h[b]) == x && p.kind is OneRtt && !probing(p.frames),
+        current_path(h, cfg, l, a.drop_last()) == x,
+        forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x)),
+        last_valid(h, cfg, l, a, a.len()) == Some(y),
+        // what the server sends the client
+        ev_peer(h[at]) == x,
+        0 <= k < ps.len() && !probing(ps[k].frames),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+        !act_ok(h, cfg, l, a, Act::Path { to: x }),
+{
+    assert(given_up(h, cfg, l, a, x));
+    assert(current_path(h, cfg, l, a) == y);
+    reveal(path_ok);
+}
+
 } // verus!
