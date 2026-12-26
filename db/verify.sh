@@ -3,7 +3,7 @@ set -eu
 set -o pipefail
 # db/verify.sh [CRATE_DIR..]: the database's gate. For each crate dir under db/ (default: all): Verus over the whole crate at
 # --rlimit 4 --no-cheating under Z3 seeds 0..SEEDS-1 (default 5), every fn under 8,000,000 (tools/rlseeds.py), a plain
-# build, its tests; then a grep that no escape hatch is in db/. SEEDS=1 while working (one seed, tools/rl.py).
+# build, its tests; before that a grep that no escape hatch is in db/, and db/names.py: what the documents name is there. SEEDS=1 while working (one seed, tools/rl.py).
 # LANES (default 4) crate-seed runs go at once, each lane in its own target dir (target/db/l<i>), so cargo's locks do not
 # serialize them. Only the first use of a lane builds vstd.
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -20,6 +20,8 @@ cd "$root"
 if grep -rnE 'admit[[:space:]]*\(|assume[[:space:]]*\(|external_body|assume_specification|external_type_specification|external_trait_specification|verifier[[:space:]]*(::|\()[[:space:]]*external|\baxiom\b|exec_allows_no_decreases_clause|assume_new|assume_termination' db --include='*.rs'; then
     fail "escape hatch in db/"
 fi
+# a document that calls a lemma proved must name one that is there
+python3 -I "$root/db/names.py" "$root" || fail "a document or comment names what is not there"
 : > "$out/ceilings.txt"
 [ $# -gt 0 ] || set -- $(for f in db/*/Cargo.toml; do basename "$(dirname "$f")"; done)
 name() { sed -n 's/^name = "\(.*\)"/\1/p' "db/$1/Cargo.toml" | head -1; }

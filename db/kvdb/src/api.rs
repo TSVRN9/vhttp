@@ -184,6 +184,8 @@ pub open spec fn wrote1<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, w: Write) -> bool
 pub open spec fn committed_lazy<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, r: Result<(), Error>) -> bool {
     &&& frame(a, b)
     &&& crash_safe(a, b)
+    // the device was not written, or every commit before this one is durable now
+    &&& r is Ok ==> b.hist() == a.hist() || b.waiting() <= 1
     &&& r is Ok ==> {
         &&& !b.dead()
         &&& b.history() == a.history().push(Event::Commit { t })

@@ -204,6 +204,56 @@ pub open spec fn holds(img: Image, pages: Seq<Seq<u8>>) -> bool {
     &&& !on_at(img, pages.len() as int)
 }
 
+/// Block `i` of a log holds a block that was written for the same place in another generation `v`. The old one is never read as part of the log: what
+/// can still be found ends before it, at a flag that was torn already, and was there to be found with the right block too. If every flag before it is
+/// whole, nothing is found and the log is refused.
+///
+/// This is as far as it goes. A block that is of another generation *and* from another place differs in up to 8 bytes side by side of what is under
+/// the checksum, and 32 bits of CRC are certain for 4: for any two places there is one difference of generations that passes.
+pub proof fn lemma_other_gen(img: Image, pages: Seq<Seq<u8>>, i: int, v: u32, x: Seq<u8>)
+    requires
+        holds(img, pages),
+        2 <= i <= pages.len(),
+        i <= u32::MAX,
+        valid(tag(v as int, i), x),
+        v != gen_of(pages[0]),
+    ensures
+        forall|q: Seq<Seq<u8>>| #[trigger] holds(img.update(i, x), q) ==> q.len() < i && holds(img, q),
+        (forall|k: int| 0 <= k < i ==> #[trigger] on_at(img, k)) ==> forall|q: Seq<Seq<u8>>| !#[trigger] holds(img.update(i, x), q),
+{
+    let j = img.update(i, x);
+    let n = img.len() as int;
+    assert(blocks_of(n) <= n - 2);
+    assert(has_page(place(pages, 1), img[1], page_at(pages, 1)));
+    assert forall|k: int| 0 <= k < i implies j[k] == img[k] && on_at(j, k) == on_at(img, k) && off_at(j, k) == off_at(img, k) by {
+        assert(mirror_at(n, k) >= blocks_of(n));
+    }
+    assert forall|q: Seq<Seq<u8>>| #[trigger] holds(j, q) implies q.len() < i && holds(img, q) by {
+        if q.len() >= i {
+            assert(has_page(place(q, 1), j[1], page_at(q, 1)));
+            lemma_body_inj(1, pages[0], q[0]);
+            assert(has_page(place(q, i), j[i], page_at(q, i)));
+            let p = choose|p: Seq<u8>| has_page(tag(v as int, i), x, p);
+            lemma_body(tag(v as int, i), p);
+            lemma_body(tag(gen_of(pages[0]) as int, i), page_at(q, i));
+            lemma_aged(i, v as int, gen_of(pages[0]) as int, x.take(BODY as int));
+        }
+        assert forall|k: int| 0 <= k <= q.len() implies has_page(place(q, k), #[trigger] img[k], page_at(q, k)) by {
+            assert(has_page(place(q, k), j[k], page_at(q, k)));
+        }
+        assert forall|k: int| 0 <= k < q.len() implies !#[trigger] off_at(img, k) by {
+            assert(!off_at(j, k));
+        }
+    }
+    if forall|k: int| 0 <= k < i ==> #[trigger] on_at(img, k) {
+        assert forall|q: Seq<Seq<u8>>| !#[trigger] holds(j, q) by {
+            if holds(j, q) {
+                assert(on_at(img, q.len() as int));
+            }
+        }
+    }
+}
+
 /// Recovery succeeds whichever way it reads torn flags: block `t` ends the log for sure and every block up to it is valid.
 pub open spec fn good_to(img: Image, t: int) -> bool {
     &&& 0 <= t < blocks_of(img.len() as int)

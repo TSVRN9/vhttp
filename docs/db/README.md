@@ -108,7 +108,7 @@ fn main() -> Result<(), String> {
 - **Commits with one flush instead of two:** `create_as(.., Flushes::One)` of `Sql`, `Database` and `SqlFile`, or `dbsh --one-flush`, when the file is made and for as long as it lives. A commit takes 0.5 to 0.75 of the time, half of it
   where a flush is slow (`bench.md`). All guarantees below stay on the premises below. What goes is a help beyond them: if the drive loses one write of the log though it said it was flushed, a file with two flushes still has all commits or is refused; one
   with one flush may be refused too, but may also open without the commits since that write, or since the last checkpoint, and say nothing. Opening it writes the whole log.
-- **Memory for pages:** 8 MiB, or what `set_cache(pages)` or `dbsh --cache-mib` says, and the pages that are in the log, at most as many as it has blocks.
+- **Memory for pages:** 8 MiB, or what `set_cache(pages)` or `dbsh --cache-mib` says, and the pages that are in the log, at most as many as it has blocks. What `commit_lazy` or `run_lazy` left waiting for a `sync` is there twice, so at worst twice the log.
 - **After `Io`** the database is dead. Open it again to see whether the last commit is in it: it is there whole or not at all.
 - **SQL from many threads:** `db_guard::sql::Sql`. Each thread takes a `session`, whose `run` is the one above, or a `reader`: a snapshot for any number of statements that only read, with every commit that
   anybody was told of before. Readers run side by side and beside whoever writes, however long a SELECT takes, and go on while a COMMIT flushes, as long as what they read is in memory; the statements of

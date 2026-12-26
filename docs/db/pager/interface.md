@@ -111,7 +111,7 @@ page (0: none), zeros. Log record: for each page, its number (8) and contents (4
   the log (the page and two tables), 11, and one for each 1360 blocks of the log (`store::checkpoint_calls`). The size of the file is not in it. `Room::appended` and `Room::synced` say what is free after each, so the sum over many calls can be taken.
 - **What the log holds and what a transaction changed** are hash tables on the page number (`table`), not one entry per page of the file. A page in the
   log's table took 4104 bytes at least in the log, so there are at most as many as the log has blocks (`Vol::lemma_held`, `TreeKv::lemma_held`). Batches that wait
-  for a `sync` count: they fit in the log too. Opening costs what the log holds; `open_known` nothing per page of the file but for one table in memory for each 2 GB, and 2048 of the others in a cache like the next.
+  for a `sync` count: they fit in the log too. Until that `sync` they are in memory a second time, as the bytes the log will get, so at most as much again as the log is long. Opening costs what the log holds; `open_known` nothing per page of the file but for one table in memory for each 2 GB, and 2048 of the others in a cache like the next.
 - **The cache** (`cache`) keeps 2048 pages read from the file, 8 MiB, the least recently used of a set of 8 going first. It is right about the *committed*
   pages (`Clean`), so a checkpoint, which moves pages from the log to the file, changes nothing in it, and a commit takes out the pages it wrote.
   `get` has `&self`, so the cache needs a cell: `vstd`'s `RwLock`, because `InvCell` is not `Sync` and `dbkv::shared` lends the database to

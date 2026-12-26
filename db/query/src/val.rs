@@ -87,7 +87,7 @@ pub open spec fn rank(v: SVal) -> int {
 }
 
 /// The total order of values that primary keys, ORDER BY and GROUP BY use (NULL equals NULL and comes first).
-/// The SQL comparison operators are `sem::cmp_op`, where a NULL operand gives NULL.
+/// The SQL comparison operators are `sem::bin_op`, where a NULL operand gives NULL.
 pub open spec fn val_cmp(a: SVal, b: SVal) -> Ordering {
     match (a, b) {
         (Val::Bool(x), Val::Bool(y)) => int_cmp(if x { 1 } else { 0 }, if y { 1 } else { 0 }),

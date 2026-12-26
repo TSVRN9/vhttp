@@ -46,7 +46,7 @@ By `phase-db-lead2`.
 | U5 | *Proved* for `TxnDb::chunk`: `deep()` pages for each search, one search if nothing is hidden. *Open:* `OrderedMap::chunk` does not say it, and the pages of `Outline` are still the store's own count |
 | U6 | *Proved.* `Sql::run` has `priced`, from `execute_on` and a `Meter` that `dbkv::stmt` makes: each statement at most `costs`, a COMMIT of a transaction that wrote each once more |
 | U7 | *Proved.* `because` names each error: `Full` only without pages or numbers, `TooBig` as above, all others only of a device that may fail, `Io` only of a database that is dead then |
-| U8 | *Proved* (`phase-db-onefile`): `place::lemma_no_open` speaks of `open`: a page or a table that is not the version the root leads to makes it refuse the file; `log::lemma_other_gen`, a block left from an earlier use of the log; `Vol::lemma_lost`, a lost flag loses nothing. Not proved: an old block of the log that is also in the wrong place |
+| U8 | *Proved* (`phase-db-onefile`): `place::lemma_no_open` speaks of `open`: a page or a table that is not the version the root leads to makes it refuse the file; `log::lemma_other_gen`, a block left from an earlier use of the log; `Vol::lemma_lost`, a lost flag loses nothing. An old block of the log that is also in the wrong place: *false*, so not provable. Place and generation are 8 bytes side by side, and a CRC of 32 bits is certain for 4; for two places one difference of generations in 2^32 passes. (`lemma_other_gen` was named here before anybody had written it: `docs/rca/2026-12-26-db-cited-lemma.md`) |
 
 ## SQL from many threads (`many.md`)
 

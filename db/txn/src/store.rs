@@ -295,6 +295,8 @@ pub trait VersionedStore: Sized {
             final(self).faulty() == old(self).faulty(),
             final(self).made() == old(self).made(),
             covered(old(self).hist(), final(self).hist(), old(self).view(), final(self).view()),
+            // what a crash leaves changes only if everything before this version was made durable
+            r is Ok ==> final(self).hist() == old(self).hist() || final(self).view().durable == old(self).view().latest(),
             r is Ok ==> final(self).view().durable >= old(self).view().durable && final(self).view() == (StoreView {
                 durable: final(self).view().durable,
                 ..old(self).view().appended(w@)

@@ -2399,6 +2399,8 @@ impl<S: VersionedStore> TxnDb<S> {
             old(self).reads_only(t as nat) ==> r is Ok && final(self).state() == old(self).state() && final(self).hist()
                 == old(self).hist() && same_risk(old(self), final(self)),
             r is Ok ==> final(self).waiting() <= old(self).waiting() + 1,
+            // the device was not written, or every commit before this one is durable now
+            r is Ok ==> final(self).hist() == old(self).hist() || final(self).waiting() <= 1,
             r is Ok ==> {
                 let c = calls(old(self).history(), t as nat);
                 &&& !final(self).dead()
