@@ -224,6 +224,7 @@ pub proof fn lemma_matched_told(v: SpecConn, t: Seq<u8>)
     reveal(recorded_told);
     assert(q.received_cids().dom().contains(e[i].0));
     assert(q.received_cids()[e[i].0] == (e[i].1@, e[i].2));
+    lemma_id_token(v.rx_log, e[i].0, e[i].1@, t);
 }
 
 /// A step that processes no packet.

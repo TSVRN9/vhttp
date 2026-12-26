@@ -501,7 +501,8 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# An endpoint MUST NOT send a non-ack-eliciting packet in response to a
     //# non-ack-eliciting packet, even if there are packet gaps that precede
     //# the received packet.
-    &&& some || ends || acks_news(a, ps)
+    // a CONNECTION_CLOSE answers nothing: it has a reason of its own (`close_ok`)
+    &&& some || only_closes(ps) || acks_news(a, ps)
     // D: once it is ending, only its close, and at most one if the client closed (RFC 9000 §10.2.2)
     &&& ends ==> forall|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> ps[i].frames[j] is ConnectionClose

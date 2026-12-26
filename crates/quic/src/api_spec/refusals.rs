@@ -64,6 +64,17 @@ pub open spec fn owed_pn(l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, k: PacketKind
     (exists|j: int| 0 <= j < l.len() && (#[trigger] l[j]).p.kind == k && l[j].p.pn == n && frames_elicit(l[j].p.frames)) && !acked_pn(log, k, n)
 }
 
+/// Packet `j` of `l` is number `n` of space `k` and asks for an ACK, and no packet of that space in a datagram sent since held an ACK frame.
+pub open spec fn news_from(l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, k: PacketKind, n: u64, j: int) -> bool {
+    &&& 0 <= j < l.len() && l[j].p.kind == k && l[j].p.pn == n && frames_elicit(l[j].p.frames)
+    &&& forall|i: int, x: int| #![trigger log[i].packets[x]]
+        l[j].sent <= i < log.len() && 0 <= x < log[i].packets.len() && log[i].packets[x].kind == k ==> !has_ack(log[i].packets[x].frames)
+}
+
+pub open spec fn news_pn(l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, k: PacketKind, n: u64) -> bool {
+    exists|j: int| #[trigger] news_from(l, log, k, n, j)
+}
+
 /// After the first `i` packets of `l` the minimum of space `k` may have risen to `m`, over `MAX_ACK_RANGES` runs.
 pub open spec fn rose_at(l: Seq<RxPkt>, k: PacketKind, i: int, m: u64) -> bool {
     0 <= i <= l.len() && runs_above(got_pns(l.take(i), k), m)
@@ -102,11 +113,11 @@ pub open spec fn refused_for(l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, k: Packet
 // ---- The record of a connection.
 
 /// The record `r` of space `k` is what the logs say: the numbers it ever had are those processed; its minimum, if there is one, rose
-/// over runs of them; what it still owes an ACK, no ACK sent named; and the ACKs sent named only numbers processed.
+/// over runs of them; what it still owes an ACK, no ACK sent named, nor has one gone since it came; and the ACKs sent named only numbers processed.
 pub open spec fn rec_of(r: RecvPns, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, k: PacketKind) -> bool {
     &&& r.received_pns() == got_pns(l, k)
     &&& r.min_kept() > 0 ==> exists|i: int| #[trigger] rose_at(l, k, i, r.min_kept())
-    &&& forall|n: u64| #[trigger] r.unreported().contains(n) ==> owed_pn(l, log, k, n) && !let_go(l, k, n)
+    &&& forall|n: u64| #[trigger] r.unreported().contains(n) ==> owed_pn(l, log, k, n) && !let_go(l, k, n) && news_pn(l, log, k, n)
     &&& forall|n: u64| #[trigger] acked_pn(log, k, n) ==> got_pns(l, k).contains(n)
 }
 
@@ -120,6 +131,8 @@ pub open spec fn rec_plain(r: RecvPns) -> bool {
     &&& r.received_pns() == r.seen()
     &&& forall|q: u64| #[trigger] r.is_duplicate_spec(q) == (r.seen().contains(q) || q < r.min_kept() || (r.ack_blocked() && new_run(r.seen(), q)))
     &&& r.ack_blocked() ==> exists|lows: Seq<u64>, u: u64| #[trigger] held_by(r.seen(), r.unreported(), lows, u)
+    // it owes an ACK only for some packet
+    &&& r.eliciting_since_ack() > 0 ==> exists|n: u64| #[trigger] r.unreported().contains(n)
 }
 
 /// Every record in use of an open connection.
@@ -142,6 +155,7 @@ pub proof fn lemma_plain(r: RecvPns)
         let w = r.lemma_held_why();
         assert(held_by(r.seen(), r.unreported(), w.0, w.1));
     }
+    r.lemma_owed_some();
 }
 
 pub proof fn lemma_recs_plain(v: SpecConn)
@@ -229,7 +243,7 @@ proof fn lemma_rec_less(a: RecvPns, b: RecvPns, l: Seq<RxPkt>, log: Seq<SpecOutD
         let i = choose|i: int| #[trigger] rose_at(l, k, i, a.min_kept());
         assert(rose_at(l, k, i, b.min_kept()));
     }
-    assert forall|n: u64| #[trigger] b.unreported().contains(n) implies owed_pn(l, log, k, n) && !let_go(l, k, n) by {
+    assert forall|n: u64| #[trigger] b.unreported().contains(n) implies owed_pn(l, log, k, n) && !let_go(l, k, n) && news_pn(l, log, k, n) by {
         assert(a.unreported().contains(n));
     }
 }
@@ -314,7 +328,7 @@ pub proof fn lemma_rec_sent(o: SpecConn, n: SpecConn, d: SpecOutDatagram)
                 lemma_acks_got(o, n, d, k, x);
             }
         }
-        assert forall|x: u64| #[trigger] b.unreported().contains(x) implies owed_pn(l, log, k, x) && !let_go(l, k, x) by {
+        assert forall|x: u64| #[trigger] b.unreported().contains(x) implies owed_pn(l, log, k, x) && !let_go(l, k, x) && news_pn(l, log, k, x) by {
             assert(acks_told(a, b, k, d.packets));
             lemma_acked_push(o.out_log, d, k, x);
             assert(owed_pn(l, o.out_log, k, x));
@@ -324,8 +338,31 @@ pub proof fn lemma_rec_sent(o: SpecConn, n: SpecConn, d: SpecOutDatagram)
                 #[trigger] d.packets[i].frames[j]) matches SpecFrame::Ack(f) && ack_contains(f, x));
                 assert(has_ack(d.packets[i].frames));
             }
+            lemma_news_sent(l, o.out_log, d, k, x, a, b);
         }
     }
+}
+
+/// What `b` still owes has had no ACK of its space since.
+proof fn lemma_news_sent(l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, d: SpecOutDatagram, k: PacketKind, x: u64, a: RecvPns, b: RecvPns)
+    requires
+        news_pn(l, log, k, x),
+        acks_told(a, b, k, d.packets),
+        b.unreported().contains(x),
+    ensures
+        news_pn(l, log.push(d), k, x),
+{
+    reveal(crate::conn::acks_told);
+    let m = log.push(d);
+    let j = choose|j: int| #[trigger] news_from(l, log, k, x, j);
+    assert forall|i: int, y: int| #![trigger m[i].packets[y]]
+        l[j].sent <= i < m.len() && 0 <= y < m[i].packets.len() && m[i].packets[y].kind == k implies !has_ack(m[i].packets[y].frames) by {
+        if i < log.len() {
+            assert(m[i] == log[i]);
+            assert(!has_ack(log[i].packets[y].frames));
+        }
+    }
+    assert(news_from(l, m, k, x, j));
 }
 
 proof fn lemma_acks_got(o: SpecConn, n: SpecConn, d: SpecOutDatagram, k: PacketKind, x: u64)
@@ -349,6 +386,7 @@ proof fn lemma_more_got(l: Seq<RxPkt>, x: RxPkt, log: Seq<SpecOutDatagram>, k: P
         got_pns(l.push(x), k) == (if x.p.kind == k { got_pns(l, k).insert(x.p.pn) } else { got_pns(l, k) }),
         forall|i: int, m: u64| #[trigger] rose_at(l, k, i, m) ==> rose_at(l.push(x), k, i, m),
         forall|n: u64| #[trigger] owed_pn(l, log, k, n) ==> owed_pn(l.push(x), log, k, n),
+        forall|n: u64| #[trigger] news_pn(l, log, k, n) ==> news_pn(l.push(x), log, k, n),
         forall|n: u64| #[trigger] let_go(l.push(x), k, n) ==> let_go(l, k, n) || {
             let g = got_pns(l.push(x), k);
             x.p.kind == k && g.contains(n) && fell_below(g, n)
@@ -376,6 +414,11 @@ proof fn lemma_more_got(l: Seq<RxPkt>, x: RxPkt, log: Seq<SpecOutDatagram>, k: P
         let j = choose|j: int| 0 <= j < l.len() && (#[trigger] l[j]).p.kind == k && l[j].p.pn == n && frames_elicit(l[j].p.frames);
         assert(m[j] == l[j]);
     }
+    assert forall|n: u64| #[trigger] news_pn(l, log, k, n) implies news_pn(m, log, k, n) by {
+        let j = choose|j: int| #[trigger] news_from(l, log, k, n, j);
+        assert(m[j] == l[j]);
+        assert(news_from(m, log, k, n, j));
+    }
 }
 
 /// The record of the space of the packet processed.
@@ -384,6 +427,7 @@ proof fn lemma_rec_grew(a: RecvPns, b: RecvPns, l: Seq<RxPkt>, x: RxPkt, log: Se
         rec_of(a, l, log, x.p.kind),
         rec_plain(a),
         !a.is_duplicate_spec(x.p.pn),
+        x.sent == log.len(),
         b.grew_by(a, x.p.pn, now),
         b.noted(a, x.p.pn, now, frames_elicit(x.p.frames)),
     ensures
@@ -407,12 +451,13 @@ proof fn lemma_rec_grew(a: RecvPns, b: RecvPns, l: Seq<RxPkt>, x: RxPkt, log: Se
             }
         }
     }
-    assert forall|n: u64| #[trigger] b.unreported().contains(n) implies owed_pn(m, log, k, n) && !let_go(m, k, n) by {
+    assert forall|n: u64| #[trigger] b.unreported().contains(n) implies owed_pn(m, log, k, n) && !let_go(m, k, n) && news_pn(m, log, k, n) by {
         assert(!fell_below(b.seen(), n));
         if a.unreported().contains(n) {
             assert(owed_pn(l, log, k, n));
         } else {
             assert(m[l.len() as int].p.pn == n);
+            assert(news_from(m, log, k, n, l.len() as int));
             assert(!a.seen().contains(n));
             assert(!acked_pn(log, k, n));
             assert(!let_go(l, k, n)) by {
@@ -424,6 +469,14 @@ proof fn lemma_rec_grew(a: RecvPns, b: RecvPns, l: Seq<RxPkt>, x: RxPkt, log: Se
                     lemma_got_pns(l, k, n);
                 }
             }
+        }
+    }
+    assert(b.eliciting_since_ack() > 0 ==> exists|n: u64| #[trigger] b.unreported().contains(n)) by {
+        if frames_elicit(x.p.frames) {
+            assert(b.unreported().contains(pn));
+        } else if b.eliciting_since_ack() > 0 {
+            let n = choose|n: u64| #[trigger] a.unreported().contains(n);
+            assert(b.unreported().contains(n));
         }
     }
 }
@@ -469,6 +522,7 @@ pub proof fn lemma_rec_packet(v: SpecConn, path: PathId, len: usize, now: u64, s
     requires
         recs_run(v, l, log),
         packet_runs(v, path, len, first, p, v2),
+        sent == log.len(),
     ensures
         recs_run(v2, if packet_taken(v, path, len, first, p) { l.push(RxPkt { path, now, sent, p }) } else { l }, log),
 {
@@ -536,6 +590,7 @@ proof fn lemma_recs_ran(l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, v: SpecConn, p
     requires
         recs_run(v, l, log),
         packets_got(v, path, len, now, sent, first, ps, v2, add),
+        sent == log.len(),
     ensures
         recs_run(v2, l + add, log),
     decreases ps.len(),
@@ -561,6 +616,7 @@ pub proof fn lemma_rec_dgram(old: SpecConn, v0: SpecConn, v: SpecConn, new: Spec
         old.v_phase_spec() is Open,
         conn_counted(old, path, len, v0),
         packets_got(v0, path, len, now, sent, first, ps, v, a),
+        sent == old.out_log.len(),
         new.v_phase_spec() is Open,
         new.v_pns_same(v),
         new.rx_log == old.rx_log + a,

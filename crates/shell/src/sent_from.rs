@@ -374,7 +374,7 @@ proof fn lemma_ack_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: S
 }
 
 /// What was given no path logged nothing.
-proof fn lemma_log_same(a: SpecConn, b: SpecConn)
+pub proof fn lemma_log_same(a: SpecConn, b: SpecConn)
     requires
         quic::api_spec::conn_fed::conn_fed(a, b, None, 0),
     ensures

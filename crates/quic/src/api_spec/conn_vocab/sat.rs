@@ -1003,6 +1003,7 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
     &&& sat_owed(w.zs.spaces.recv_1)
     &&& w.zs.spaces.recv_1.noted(w.zo.spaces.recv_1, 0, 0, true)
     &&& w.zs.spaces.recv_1.grew_by(w.zo.spaces.recv_1, 0, 0)
+    &&& crate::api_spec::refusals::rec_plain(w.zs.spaces.recv_1)
     &&& w.zr == SpecConn { streams: SpecStreams { streams: Some(p.s2), ..w.zs.streams }, ..w.zs }
     &&& w.ze == SpecConn { streams: SpecStreams { streams: Some(p.se), events: Seq::empty(), ..w.zr.streams }, ..w.zr }
     &&& w.zb == SpecConn {
