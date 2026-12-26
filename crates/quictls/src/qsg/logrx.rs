@@ -118,6 +118,7 @@ pub proof fn lemma_rx_took(c0: SpecConn, c1: SpecConn, path: PathId, len: usize,
         took.len() == ps.len(),
         c1.v_dgram_in(c0, ps, took, e),
         c1.v_phase_spec() is Open ==> c1.v_dgram_took(c0, path, ps, took),
+        quic::rfc_conn::conn_took_logged(c0, c1, path, len, now, ps, e, took),
         quic::conn::conn_marked(c0, c1, path, len, ps, e, took),
         c1.rx_log == c0.rx_log + quic::rfc_conn::marked_pkts(path, quic::rfc_conn::rx_time(c0, now), c0.out_log.len(), ps, took),
         c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing && ps.len() > 0 ==> quic::rfc_conn::frame_ended(c1) || quic::conn::ended_by(c1,
@@ -991,9 +992,12 @@ proof fn lemma_dgram_ran(top: nat, v: SpecQuicServer, c1: SpecConn, d: Seq<u8>, 
         v.h3s.conn.v_phase_spec() is Open,
         conn_step_on_datagram(v.h3s.conn, c1, path, len, ps, e, now, rand),
         c1.v_phase_spec() is Open ==> c1.v_dgram_took(v.h3s.conn, path, ps, took),
+        quic::rfc_conn::conn_took_logged(v.h3s.conn, c1, path, len, now, ps, e, took),
     ensures
         conn_ran(v.h3s.conn.ld, c1, v.log, got_run(top, v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), ps, took)),
+        conn_cut(v.h3s.conn, c1, v.log, got_run(top, v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), ps, took)),
 {
+    lemma_dgram_cut(top, v, c1, d, path, len, ps, took, e, now, rand);
     let c0 = v.h3s.conn;
     if c1.v_phase_spec() is Open {
         assert(c1.v_peer_ack_tp_spec() == c0.v_peer_ack_tp_spec()) by {
@@ -1012,6 +1016,63 @@ proof fn lemma_dgram_ran(top: nat, v: SpecQuicServer, c1: SpecConn, d: Seq<u8>, 
             quic::api_spec::ld_marks::lemma_renewed_datagram(c0, c1, path, len, ps, e, now, rand, took, z);
         }
     }
+}
+
+/// ... and of the packet that ended the connection, the first few.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_cut(top: nat, v: SpecQuicServer, c1: SpecConn, d: Seq<u8>, path: PathId, len: usize, ps: Seq<SpecPlain>, took: Seq<bool>,
+    e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
+    requires
+        tp_logged(v.h3s.conn, v.log),
+        v.h3s.conn.v_phase_spec() is Open,
+        conn_step_on_datagram(v.h3s.conn, c1, path, len, ps, e, now, rand),
+        quic::rfc_conn::conn_took_logged(v.h3s.conn, c1, path, len, now, ps, e, took),
+    ensures
+        conn_cut(v.h3s.conn, c1, v.log, got_run(top, v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), ps, took)),
+{
+    let c0 = v.h3s.conn;
+    assert(c1.v_peer_ack_tp_spec() == c0.v_peer_ack_tp_spec()) by {
+        lemma_unfold_v_peer_ack_tp_spec(c0);
+        lemma_unfold_v_peer_ack_tp_spec(c1);
+        lemma_unfold_v_peer_mad_spec(c0);
+        lemma_unfold_v_peer_mad_spec(c1);
+    }
+    lemma_unfold_v_now_spec(c1);
+    reveal(quic::rfc_conn::conn_took_logged);
+    lemma_cut_gots(top, v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), ps, took, c0.ld, c1.ld, c1.v_now_spec());
+    reveal(conn_cut);
+}
+
+/// The packet refused, entered last.
+proof fn lemma_conn_cut_bad(o: SpecConn, c: SpecConn, a: Seq<TlsCall>, g: Seq<TlsCall>, b: Seq<TlsCall>)
+    requires
+        conn_cut(o, c, a, g),
+        b == g.push(b.last()),
+        b.last() is Bad,
+    ensures
+        conn_cut(o, c, a, b),
+{
+    assert(b.take(g.len() as int) =~= g);
+    reveal(conn_cut);
+    if o.v_phase_spec() is Open && !(c.v_phase_spec() is Open) {
+        quic::api_spec::ld_frames::lemma_idle_refl(c.ld);
+        assert(none_got(b, g.len() as int)) by {
+            assert(b[b.len() - 1] == b.last());
+        }
+        lemma_cut_tail(o.ld, c.ld, c.ld, g, b, a.len(), c.v_now_spec());
+    }
+}
+
+/// No entry since the log `a`, and no step a frame made.
+proof fn lemma_conn_cut_none(o: SpecConn, c: SpecConn, a: Seq<TlsCall>)
+    requires
+        quic::api_spec::ld_frames::ld_idle(o.ld, c.ld),
+    ensures
+        conn_cut(o, c, a, a),
+{
+    lemma_ran_none(o.ld, c.ld, a, c.v_now_spec());
+    lemma_cut_ran(o.ld, c.ld, a, a.len(), c.v_now_spec());
+    reveal(conn_cut);
 }
 
 /// An open connection reads ACK Delays by what TLS answered: it was given the client's transport parameters with the
@@ -1088,6 +1149,7 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         tp_logged(v.h3s.conn, v.log),
     ensures
         conn_ran(v.h3s.conn.ld, c1, v.log, b),
+        conn_cut(v.h3s.conn, c1, v.log, b),
         acts_ok(v.tls.cfg, v.tls.tp, b),
         odcid_of(b) == odcid_of(v.log),
         rx_ext(v.log, b, d),
@@ -1178,6 +1240,7 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
                 reveal(log_ext);
             }
             lemma_gens_bad(a, g, b.last(), top);
+            lemma_conn_cut_bad(c0, c1, a, g, b);
             lemma_enters_gots(c0, c1, path, len, now, rand, d, gn, ps, e, took, a, g);
             lemma_enters_bad(c0, c1, path, len, now, rand, d, gn, ps, e, took, a, g, b);
             b
@@ -1317,6 +1380,7 @@ pub open spec fn logs(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecConn, 
     &&& c.v_client_scid_spec() == v.h3s.conn.v_client_scid_spec()
     &&& !(v.h3s.conn.v_phase_spec() is Open) ==> b == v.log
     &&& conn_ran(v.h3s.conn.ld, c, v.log, b)
+    &&& conn_cut(v.h3s.conn, c, v.log, b)
     &&& v.h3s.conn.v_phase_spec() is Open && c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app
         && reason_in(v.h3s.conn.v_out_log(), v.log, b, x) && closed_told(c, v.log, b, x))
 }
@@ -1376,9 +1440,29 @@ proof fn lemma_logs_none(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecCon
     lemma_gots_rx(v.log, v.log, d);
     quic::api_spec::ld_frames::lemma_idle_refl(c.ld);
     lemma_ran_none(c.ld, c.ld, v.log, c.v_now_spec());
+    reveal(conn_cut);
     lemma_rx_run_refl(c);
     if c != v.h3s.conn {
         reveal(conn_rx_run);
+    }
+}
+
+proof fn lemma_conn_cut_reset(o: SpecConn, c1: SpecConn, c2: SpecConn, a: Seq<TlsCall>, b: Seq<TlsCall>, t: Seq<u8>, now: u64)
+    requires
+        conn_cut(o, c1, a, b),
+        conn_ran(o.ld, c1, a, b),
+        a.len() <= b.len(),
+        conn_step_on_reset_candidate(c1, c2, t, now),
+        now <= c1.v_now_spec(),
+    ensures
+        conn_cut(o, c2, a, b),
+{
+    reveal(conn_cut);
+    lemma_unfold_v_now_spec(c1);
+    lemma_unfold_v_now_spec(c2);
+    assert(c2.ld == c1.ld && c2.v_now_spec() == c1.v_now_spec());
+    if c1.v_phase_spec() is Open {
+        lemma_cut_ran(o.ld, c1.ld, b, a.len(), c1.v_now_spec());
     }
 }
 
@@ -1398,6 +1482,11 @@ proof fn lemma_logs_reset(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c1: SpecC
     lemma_unfold_v_client_scid_spec(c1);
     lemma_taken_kept(c2, c1, b);
     assert(conn_ran(v.h3s.conn.ld, c2, v.log, b));
+    assert(v.log.len() <= b.len()) by {
+        reveal(rx_ext);
+        reveal(log_ext);
+    }
+    lemma_conn_cut_reset(v.h3s.conn, c1, c2, v.log, b, t, now);
     lemma_rx_run_op(c1, c2, None, None, None);
     let fs = got_frames(b, v.log.len() as int);
     lemma_rx_run_trans(v.h3s.conn, c1, c2, fs, Seq::empty());
@@ -1808,6 +1897,8 @@ proof fn lemma_born_logged(n: SpecQuicServer, c0: SpecConn, od: Seq<u8>, d: Seq<
         taken_same(n.h3s.conn, b),
         c0.ld.steps.len() == 0,
         conn_ran(c0.ld, n.h3s.conn, seq![TlsCall::Born { odcid: od }], b),
+        c0.v_phase_spec() is Open,
+        conn_cut(c0, n.h3s.conn, seq![TlsCall::Born { odcid: od }], b),
         n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && reason_in(Seq::empty(),
             seq![TlsCall::Born { odcid: od }], b, c) && closed_told(n.h3s.conn, seq![TlsCall::Born { odcid: od }], b, c)),
     ensures
@@ -1819,6 +1910,7 @@ proof fn lemma_born_logged(n: SpecQuicServer, c0: SpecConn, od: Seq<u8>, d: Seq<
         reveal(taken_same);
     }
     reveal(born_logged);
+    reveal(conn_cut);
     assert(c0.ld == LdRun { first: c0.ld.first, steps: Seq::empty() }) by {
         assert(c0.ld.steps =~= Seq::empty());
     }
@@ -1909,6 +2001,8 @@ proof fn lemma_run_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: PathId,
         tp_logged(r.0, v.log),
     ensures
         conn_ran(r.0.ld, c, v.log, b),
+        r.0.v_phase_spec() is Open,
+        conn_cut(r.0, c, v.log, b),
         acts_ok(v.tls.cfg, v.tls.tp, b),
         odcid_of(b) == odcid_of(v.log),
         rx_ext(v.log, b, d),
@@ -1976,7 +2070,7 @@ pub proof fn lemma_logged_refl(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
         n.kp == o.kp,
         n.h3s.conn.rx_log == o.h3s.conn.rx_log,
         n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
-        n.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::ld_frames::ld_idle(o.h3s.conn.ld, n.h3s.conn.ld),
+        o.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::ld_frames::ld_idle(o.h3s.conn.ld, n.h3s.conn.ld),
         !(o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing),
         conn_rx_run(o.h3s.conn, n.h3s.conn, Seq::empty()),
         n.h3s.conn.v_client_scid_spec() == o.h3s.conn.v_client_scid_spec(),
@@ -1990,6 +2084,11 @@ pub proof fn lemma_logged_refl(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
     lemma_rest_none(o.kp, n.kp, n.h3s.conn, o.log);
     if n.h3s.conn.v_phase_spec() is Open {
         lemma_ran_none(o.h3s.conn.ld, n.h3s.conn.ld, o.log, n.h3s.conn.v_now_spec());
+    }
+    if o.h3s.conn.v_phase_spec() is Open {
+        lemma_conn_cut_none(o.h3s.conn, n.h3s.conn, o.log);
+    } else {
+        reveal(conn_cut);
     }
     lemma_ext_refl(o.log);
     lemma_gens_refl(o.log, top_gen(n.kp));

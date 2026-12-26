@@ -310,20 +310,6 @@ pub proof fn lemma_upto_all(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>
     lemma_upto_first(o, n, xs, xs.len() as int, now, tp);
 }
 
-/// The frames `xs`, all of them, then the first of `ys`.
-pub proof fn lemma_upto_cat(a: LdRun, b: LdRun, c: LdRun, xs: Seq<(PacketKind, SpecFrame)>, ys: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
-    requires
-        ld_frames(a, b, xs, now, tp),
-        ld_upto(b, c, ys, now, tp),
-    ensures
-        ld_upto(a, c, xs + ys, now, tp),
-{
-    reveal(ld_upto);
-    let f = choose|f: int| 0 <= f <= ys.len() && ld_frames(b, c, #[trigger] ys.take(f), now, tp);
-    lemma_frames_cat(a, b, c, xs, ys.take(f), now, tp);
-    assert((xs + ys).take(xs.len() + f) =~= xs + ys.take(f));
-}
-
 /// Steps of no frame before and after.
 pub proof fn lemma_upto_idle(a: LdRun, b: LdRun, c: LdRun, d: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
     requires
@@ -340,6 +326,145 @@ pub proof fn lemma_upto_idle(a: LdRun, b: LdRun, c: LdRun, d: LdRun, xs: Seq<(Pa
     lemma_frames_nil(a, b, e, now, tp);
     lemma_frames_cat(a, b, d, e, xs.take(f), now, tp);
     assert(e + xs.take(f) =~= xs.take(f));
+}
+
+/// The packets of `ps` that `took` marks took the history from `o` to `n`: all their frames, but of the last packet perhaps only the first few,
+/// as it may have ended the connection.
+#[verifier::opaque]
+pub open spec fn kinds_upto(o: LdRun, n: LdRun, ps: Seq<SpecPlain>, took: Seq<bool>, now: u64, tp: AckTp) -> bool
+    decreases took.len(),
+{
+    if took.len() == 0 {
+        ld_idle(o, n)
+    } else {
+        let (t, p) = (took.drop_last(), ps[took.len() - 1]);
+        if took.last() {
+            exists|m: LdRun| #[trigger] ld_frames(o, m, taken_kinds(ps, t), now, tp) && ld_upto(m, n, of_kind(p.kind, p.frames), now, tp)
+        } else {
+            kinds_upto(o, n, ps, t, now, tp)
+        }
+    }
+}
+
+/// All the frames of all of them did.
+pub proof fn lemma_kinds_all(o: LdRun, n: LdRun, ps: Seq<SpecPlain>, took: Seq<bool>, now: u64, tp: AckTp)
+    requires
+        ld_frames(o, n, taken_kinds(ps, took), now, tp),
+    ensures
+        kinds_upto(o, n, ps, took, now, tp),
+    decreases took.len(),
+{
+    reveal_with_fuel(kinds_upto, 1);
+    if took.len() == 0 {
+        reveal(ld_frames);
+    } else {
+        let (t, p) = (took.drop_last(), ps[took.len() - 1]);
+        if took.last() {
+            let m = lemma_frames_split(o, n, taken_kinds(ps, t), of_kind(p.kind, p.frames), now, tp);
+            lemma_upto_all(m, n, of_kind(p.kind, p.frames), now, tp);
+        } else {
+            lemma_kinds_all(o, n, ps, t, now, tp);
+        }
+    }
+}
+
+/// None is marked, or none did anything.
+pub proof fn lemma_kinds_none(o: LdRun, n: LdRun, ps: Seq<SpecPlain>, took: Seq<bool>, now: u64, tp: AckTp)
+    requires
+        ld_idle(o, n),
+        forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i],
+    ensures
+        kinds_upto(o, n, ps, took, now, tp),
+{
+    assert(Seq::<bool>::empty() + took =~= took);
+    lemma_kinds_pad(ps, Seq::empty(), took);
+    lemma_frames_nil(o, n, taken_kinds(ps, took), now, tp);
+    lemma_kinds_all(o, n, ps, took, now, tp);
+}
+
+/// The last packet, taken.
+proof fn lemma_kinds_last(o: LdRun, m: LdRun, n: LdRun, ps: Seq<SpecPlain>, w: Seq<bool>, now: u64, tp: AckTp)
+    requires
+        w.len() > 0 && w.last(),
+        ld_frames(o, m, taken_kinds(ps, w.drop_last()), now, tp),
+        ld_upto(m, n, of_kind(ps[w.len() - 1].kind, ps[w.len() - 1].frames), now, tp),
+    ensures
+        kinds_upto(o, n, ps, w, now, tp),
+{
+    let (t, p) = (w.drop_last(), ps[w.len() - 1]);
+    assert(exists|x: LdRun| #[trigger] ld_frames(o, x, taken_kinds(ps, t), now, tp) && ld_upto(x, n, of_kind(p.kind, p.frames), now, tp));
+    reveal_with_fuel(kinds_upto, 1);
+}
+
+/// The packets `took` marks, then packet `took.len()`, taken (`t`) or not.
+pub proof fn lemma_kinds_next(o: LdRun, m: LdRun, n: LdRun, ps: Seq<SpecPlain>, took: Seq<bool>, t: bool, now: u64, tp: AckTp)
+    requires
+        took.len() < ps.len(),
+        ld_frames(o, m, taken_kinds(ps, took), now, tp),
+        ld_upto(m, n, if t { of_kind(ps[took.len() as int].kind, ps[took.len() as int].frames) } else { Seq::empty() }, now, tp),
+    ensures
+        kinds_upto(o, n, ps, took.push(t), now, tp),
+{
+    let w = took.push(t);
+    assert(w.drop_last() =~= took && w.last() == t && w.len() - 1 == took.len());
+    reveal_with_fuel(kinds_upto, 1);
+    if t {
+        lemma_kinds_last(o, m, n, ps, w, now, tp);
+    } else {
+        let e = Seq::<(PacketKind, SpecFrame)>::empty();
+        assert(ld_idle(m, n)) by {
+            reveal(ld_upto);
+            reveal(ld_frames);
+            assert(forall|f: int| 0 <= f <= 0 ==> #[trigger] e.take(f) =~= e);
+        }
+        lemma_frames_idle(o, m, n, taken_kinds(ps, took), now, tp);
+        lemma_kinds_all(o, n, ps, took, now, tp);
+        assert(kinds_upto(o, n, ps, w.drop_last(), now, tp));
+    }
+}
+
+/// Steps of no frame after the last.
+pub proof fn lemma_kinds_idle(o: LdRun, m: LdRun, n: LdRun, ps: Seq<SpecPlain>, took: Seq<bool>, now: u64, tp: AckTp)
+    requires
+        kinds_upto(o, m, ps, took, now, tp),
+        ld_idle(m, n),
+    ensures
+        kinds_upto(o, n, ps, took, now, tp),
+    decreases took.len(),
+{
+    reveal_with_fuel(kinds_upto, 1);
+    if took.len() == 0 {
+        lemma_idle_cat(o, m, n);
+    } else {
+        let (t, p) = (took.drop_last(), ps[took.len() - 1]);
+        if took.last() {
+            let x = choose|x: LdRun| #[trigger] ld_frames(o, x, taken_kinds(ps, t), now, tp) && ld_upto(x, m, of_kind(p.kind, p.frames), now, tp);
+            lemma_idle_refl(x);
+            lemma_upto_idle(x, x, m, n, of_kind(p.kind, p.frames), now, tp);
+        } else {
+            lemma_kinds_idle(o, m, n, ps, t, now, tp);
+        }
+    }
+}
+
+/// More packets, none taken.
+pub proof fn lemma_kinds_more(o: LdRun, n: LdRun, ps: Seq<SpecPlain>, took: Seq<bool>, more: Seq<bool>, now: u64, tp: AckTp)
+    requires
+        kinds_upto(o, n, ps, took, now, tp),
+        forall|i: int| 0 <= i < more.len() ==> !#[trigger] more[i],
+    ensures
+        kinds_upto(o, n, ps, took + more, now, tp),
+    decreases more.len(),
+{
+    if more.len() == 0 {
+        assert(took + more =~= took);
+    } else {
+        let w = took + more;
+        assert(w.drop_last() =~= took + more.drop_last());
+        assert(w[w.len() - 1] == more[more.len() - 1]);
+        lemma_kinds_more(o, n, ps, took, more.drop_last(), now, tp);
+        reveal_with_fuel(kinds_upto, 1);
+    }
 }
 
 /// Packets not taken add no frame.

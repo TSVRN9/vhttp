@@ -1021,9 +1021,10 @@ pub open spec fn marked_pkts(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlai
     }
 }
 
-/// Loss recovery took the frames of the packets marked in order, all of them or the first few (`ld_upto`), at the call's time.
+/// Loss recovery took the frames of the packets marked in order, all of them, or of the last packet the first few (`kinds_upto`),
+/// at the call's time.
 pub open spec fn ld_cut(old: SpecConn, new: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>) -> bool {
-    crate::api_spec::ld_frames::ld_upto(old.ld, new.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), new.now, new.v_peer_ack_tp_spec())
+    crate::api_spec::ld_frames::kinds_upto(old.ld, new.ld, ps, took, new.now, new.v_peer_ack_tp_spec())
 }
 
 /// `on_datagram`'s clause on the packets it processed: `took` marks each packet the gate passes, as the packets before it left
@@ -1276,7 +1277,7 @@ pub proof fn lemma_logged_none(old: SpecConn, new: SpecConn, path: PathId, len: 
     let (took, sent) = (Seq::new(ps.len(), |i: int| false), old.out_log.len());
     crate::api_spec::ld_from::lemma_from_refl(old.ld, crate::api_spec::ld_from::took_set(ps, took));
     crate::api_spec::ld_frames::lemma_idle_refl(old.ld);
-    crate::api_spec::ld_frames::lemma_upto_none(old.ld, new.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), new.now, new.v_peer_ack_tp_spec());
+    crate::api_spec::ld_frames::lemma_kinds_none(old.ld, new.ld, ps, took, new.now, new.v_peer_ack_tp_spec());
     crate::api_spec::path_by::lemma_by_cat(old.paths.paths, old.paths.paths, new.paths.paths, path, ISet::empty(), ISet::empty(), crate::api_spec::path_by::taken_set(ps, took));
     lemma_marked_tail(path, rx_time(old, now), sent, ps, took, 0);
     assert(old.rx_log + marked_pkts(path, rx_time(old, now), sent, ps, took.take(0)) =~= old.rx_log);
