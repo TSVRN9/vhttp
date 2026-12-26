@@ -254,7 +254,7 @@ pub open spec fn h3s_flush_due(v: SpecH3Server) -> bool {
 
 /// The connection takes something of `e`.
 pub open spec fn entry_goes(c: SpecConn, e: SpecPending) -> bool {
-    c.v_send_room_spec(e.id) > 0 || e.off == e.data.len()
+    c.v_send_room_spec(e.id) > 0 || e.off >= e.data.len()
 }
 
 /// The order the application answers in: a request is due (so no earlier output waits: `send_response` won't be

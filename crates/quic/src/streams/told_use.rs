@@ -716,6 +716,41 @@ pub proof fn lemma_over_told(s: Streams, id: u64)
     }
 }
 
+/// Our side of a request stream that a STOP_SENDING does not reset (RFC 9000 §3.5) was reset, or the client acknowledged all of it.
+pub proof fn lemma_stop_met(s: Streams, id: u64)
+    requires
+        s.wf(),
+        id % 4 == 0,
+        s.tx_part(id) matches Some(p) ==> !(p.state() is Ready || p.state() is Send || p.state() is DataSent),
+        s.tx_part(id) is None ==> s.ids_spec().peer_created_spec(id),
+    ensures
+        stop_met(s, id),
+{
+    reveal(wf_entries);
+    reveal(wf_limits);
+    s.ids.lemma_wf();
+    if has_id(s.entries@, id) {
+        let k = ent_at(s, id);
+        lemma_part_at(s, k);
+        lemma_told_ent(s, k);
+        assert(entry_ok(s.entries@[k], s.rx_bidi, s.rx_uni));
+        let p = s.entries@[k].send->0;
+        p.lemma_wf();
+    } else {
+        assert(s.rtr@.contains_key(id));
+        assert(s.removed@.contains(id));
+        reveal(wf_over);
+        assert(over_told(id, s.ends@[id], s.marks@));
+    }
+}
+
+/// A stream with a code was reset.
+pub proof fn lemma_coded(s: Streams, id: u64)
+    ensures
+        s.reset_code(id) is Some ==> s.send_reset(id),
+{
+}
+
 /// How many whole queues `MAX_SEND_BUFFER` has room for.
 pub const BUFFERS: usize = 10;
 
@@ -774,6 +809,49 @@ pub proof fn lemma_no_room(s: Streams, id: u64) -> (js: Seq<u64>)
                     js.len() <= 9,
                     whole() == 98304,
             ;
+        }
+    }
+    js
+}
+
+/// Nor on a stream that was reset: it holds nothing itself.
+pub proof fn lemma_no_room_cut(s: Streams, id: u64) -> (js: Seq<u64>)
+    requires
+        s.wf(),
+        s.tx_clear(),
+        !s.stream_backlog_spec(),
+        s.send_room_spec(id) <= 0,
+        s.send_reset(id),
+    ensures
+        holders(s, js, id),
+        js.len() >= BUFFERS,
+{
+    let n = s.entries@.len() as int;
+    let js = lemma_holders(s, id, n);
+    s.lemma_room_is(id);
+    assert(s.entries@.take(n) =~= s.entries@);
+    assert(whole() == 98304 && MAX_SEND_BUFFER == 1048576) by (compute_only);
+    if js.len() < BUFFERS {
+        assert(whole() * js.len() <= whole() * 9) by (nonlinear_arith)
+            requires
+                js.len() <= 9,
+                whole() == 98304,
+        ;
+        if s.tx_part(id) is Some {
+            let k = lemma_part_entry(s, id);
+            let p = s.entries@[k].send->0;
+            assert(ent_at(s, id) == k) by {
+                reveal(wf_entries);
+                s.entries.lemma_wf();
+            }
+            p.lemma_wf();
+            lemma_reserved(s, k);
+            let b = (MAX_SEND_BUFFER - s.tx_held() + p.held_spec()) as nat;
+            assert(b >= whole());
+            assert(s.send_room_spec(id) == p.room_spec(b));
+            p.lemma_cut_room(b);
+        } else if has_id(s.entries@, id) {
+            lemma_part_at(s, ent_at(s, id));
         }
     }
     js

@@ -1395,6 +1395,7 @@ impl Connection {
                 lemma_peer_quiet(s1, s2);
                 lemma_peer_step_trans_empty(s0, s1, s2, ev_pushed(o.events@, c1.events@));
                 lemma_hist_quiet_trans(s0, s1, s2);
+                assert(crate::streams::got_kept(s0, s2));
             }
         }
     }

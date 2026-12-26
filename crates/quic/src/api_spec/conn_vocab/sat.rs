@@ -1590,6 +1590,40 @@ proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
     crate::rfc_conn::lemma_sent_tied(o, n, d);
 }
 
+/// The streams `Streams::new` made judge the next frame by the logs.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_fresh(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        crate::rfc_conn::conn_tied(w.zp),
+        crate::rfc_conn::conn_tied(w.zq),
+        crate::rfc_conn::conn_tied(w.zd),
+{
+    use crate::rfc_conn::*;
+    reveal(ids_logged);
+    // Every view has the first one's CRYPTO streams, all empty.
+    assert forall|z: SpecConn| z.crypto == w.zp.crypto implies #[trigger] levels_fresh(crate::conn::rxq_of(z)) by {
+        assert forall|k: PacketKind| (#[trigger] crate::conn::rxq_of(z).crx(k)).wf() && crate::conn::rxq_of(z).crx(k).inserted_frames().len() == 0 by {
+            assert(crate::conn::rxq_of(z).crx(k) == crate::conn::rxq_of(w.zp).crx(k));
+        }
+    }
+    assert(levels_fresh(crate::conn::rxq_of(w.zq)) && levels_fresh(crate::conn::rxq_of(w.zd)));
+    assert forall|z: SpecConn, k: PacketKind| z.spaces == w.zp.spaces implies (#[trigger] z.v_recv(k)).first_unacked() is None by {
+        super::unfold::lemma_unfold_v_recv(z, k);
+    }
+    assert forall|z: SpecConn| sat_tops(z) implies #[trigger] crate::api_spec::refusals::recs_plain(z) by {
+        lemma_sat_recs(z);
+    }
+    assert(crate::api_spec::refusals::recs_plain(w.zs) && crate::api_spec::refusals::recs_plain(w.zo));
+    lemma_sat_recs(w.zp);
+    lemma_sat_recs(w.zq);
+    lemma_sat_recs(w.zd);
+    lemma_fresh_tied(w.zp);
+    lemma_fresh_tied(w.zq);
+    lemma_fresh_tied(w.zd);
+}
+
 /// Each view's streams judge the next frame by its logs (`conn_tied`): the first by what `Streams::new` made, each other
 /// by the op that made it.
 proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
@@ -1632,12 +1666,7 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
         lemma_sat_recs(z);
     }
     assert(crate::api_spec::refusals::recs_plain(w.zs) && crate::api_spec::refusals::recs_plain(w.zo));
-    lemma_sat_recs(w.zp);
-    lemma_sat_recs(w.zq);
-    lemma_sat_recs(w.zd);
-    lemma_fresh_tied(w.zp);
-    lemma_fresh_tied(w.zq);
-    lemma_fresh_tied(w.zd);
+    lemma_sat_open_fresh(w, p);
     lemma_sat_open_limits(w, p);
     p.s0.lemma_removed_released();
     lemma_sat_ping_tied(w.zd, w.zy);

@@ -3,7 +3,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::critic::debt::{free, lemma_free_up};
+use crate::critic::debt::{free, lemma_free_up, owing};
 #[cfg(verus_keep_ghost)]
 use crate::critic::held::{lemma_byte_able, lemma_byte_due, new_due};
 #[cfg(verus_keep_ghost)]
@@ -106,14 +106,14 @@ proof fn lemma_byte_goes_again(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     reveal(free);
 }
 
-/// Nor with a RESET_STREAM it sent for a request whose every packet was lost.
+/// Nor with a RESET_STREAM it sent for a request whose every packet was lost, or one the client asked for that it never sent.
 #[verifier::spinoff_prover]
 pub proof fn lemma_waited_uncut_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64)
     requires
         read_at(h, l, at, i, until),
         works_on(l.acts, i),
         free(h.take(at), cfg, l, l.acts.take(i)),
-        reset_by(frames_out(h.take(at), l.acts.take(i)), id),
+        reset_by(frames_out(h.take(at), l.acts.take(i)), id) || stopped_by(frames_in(h.take(at), l.acts.take(i)), id),
         owes_reset(h.take(at), cfg, l, l.acts.take(i), id),
     ensures
         !rests(h, cfg, l),
@@ -133,6 +133,43 @@ proof fn lemma_cut_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
 {
     reveal(free);
     lemma_free_up(h, cfg, l, a);
+}
+
+/// Few streams have bytes to send, or data in flight: not `all_busy`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_few_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: Set<u64>)
+    requires
+        grounded(h, l, a, u),
+    ensures
+        !all_busy(h, l, a),
+{
+    reveal(all_busy);
+    assert forall|js: Seq<u64>, id: u64| !#[trigger] ten_busy(h, l, a, js, id) by {
+        if ten_busy(h, l, a, js, id) {
+            lemma_grounded(h, cfg, l, a, u, id);
+            reveal(held_up);
+        }
+    }
+}
+
+/// Nor with a request read and no response written, when nothing the server sent before waits for the client.
+#[verifier::spinoff_prover]
+pub proof fn lemma_waited_unanswered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64, u: Set<u64>)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        free(h.take(at), cfg, l, l.acts.take(i)),
+        grounded(h.take(at), l, l.acts.take(i), u),
+        owing(h.take(at), cfg, l, l.acts.take(i), until, Duty::Reply(id)),
+    ensures
+        !rests(h, cfg, l),
+{
+    let (g, a) = (h.take(at), l.acts.take(i));
+    reveal(free);
+    lemma_few_busy(g, cfg, l, a, u);
+    reveal(owing);
+    assert(owes(g, cfg, l, a, until, Duty::Reply(id)));
+    lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Reply(id));
 }
 
 } // verus!

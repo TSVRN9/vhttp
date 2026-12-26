@@ -415,6 +415,16 @@ pub open spec fn told_same(s0: Streams, s1: Streams) -> bool {
     s1.marks_spec() == s0.marks_spec()
 }
 
+/// What the client acknowledged it did (RFC 9000 §13.3).
+pub open spec fn got_kept(s0: Streams, s1: Streams) -> bool {
+    s0.marks_spec().got.subset_of(s1.marks_spec().got)
+}
+
+/// The client asked us to stop sending on `id` (RFC 9000 §3.5), and we did: our side is reset, unless the client had acknowledged all of it.
+pub open spec fn stop_met(s: Streams, id: u64) -> bool {
+    s.send_reset(id) || reset_got(id, s.marks_spec()) || s.marks_spec().got.contains(Claim::End { id })
+}
+
 /// A claim of the streams' frames.
 pub open spec fn strm(q: Claim) -> bool {
     match q {

@@ -263,7 +263,7 @@ pub open spec fn local_uni_grew(s0: Streams, s1: Streams) -> bool {
 /// created, of which a `write` may add one; and what we may send is held to: the client's credit and the bytes sent
 /// (`grants_kept`). Every op but a received frame and `poll_frames`.
 pub open spec fn judges_kept(s0: Streams, s1: Streams) -> bool {
-    peer_limits_kept(s0, s1) && rx_judges_kept(s0, s1) && local_uni_grew(s0, s1) && grants_kept(s0, s1)
+    peer_limits_kept(s0, s1) && rx_judges_kept(s0, s1) && local_uni_grew(s0, s1) && grants_kept(s0, s1) && got_kept(s0, s1)
 }
 
 /// What a receiving part's frames are judged by (§4.1, §4.5): its largest offset, final size and limit.
@@ -1549,6 +1549,7 @@ pub(super) proof fn lemma_quiet_step(s0: Streams, s1: Streams)
         s1.resets == s0.resets,
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
+        got_kept(s0, s1),
     ensures
         peer_quiet(s0, s1),
 {
@@ -1630,6 +1631,7 @@ pub open spec fn peer_quiet(s0: Streams, s1: Streams) -> bool {
     &&& local_uni_kept(s0, s1)
     &&& hist_quiet(s0, s1)
     &&& grants_kept(s0, s1)
+    &&& got_kept(s0, s1)
 }
 
 pub proof fn lemma_peer_quiet(s0: Streams, s1: Streams)
@@ -1642,6 +1644,7 @@ pub proof fn lemma_peer_quiet(s0: Streams, s1: Streams)
         rx_judges_kept(s0, s1),
         local_uni_kept(s0, s1),
         grants_kept(s0, s1),
+        got_kept(s0, s1),
 {
     reveal(peer_quiet);
 }

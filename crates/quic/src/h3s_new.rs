@@ -160,7 +160,7 @@ proof fn lemma_flying_lofted(c: SpecConn, t: Streams, id: u64)
 
 /// All that the streams count sent is in the log.
 #[verifier::spinoff_prover]
-proof fn lemma_ends_logged(c: SpecConn, t: Streams, id: u64)
+pub(crate) proof fn lemma_ends_logged(c: SpecConn, t: Streams, id: u64)
     requires
         clear(c),
         logged(c),
@@ -433,7 +433,7 @@ proof fn lemma_gaps_on(c: SpecConn, t: Streams, id: u64, p: SendStream, s: Seq<n
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_holders_unpaid(v: SpecH3Server, t: Streams, js: Seq<u64>, id: u64)
+pub(crate) proof fn lemma_holders_unpaid(v: SpecH3Server, t: Streams, js: Seq<u64>, id: u64)
     requires
         clear(v.conn),
         logged(v.conn),

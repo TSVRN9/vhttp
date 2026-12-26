@@ -277,7 +277,7 @@ proof fn lemma_view_theirs(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
 
 /// Every frame recovery holds or that was acknowledged is in the log.
 #[verifier::spinoff_prover]
-proof fn lemma_logged(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_logged(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
     ensures
@@ -378,7 +378,7 @@ proof fn lemma_wrote_as(h: Seq<Ev>, cfg: SpecConfig, m: Life, l: Life, q: SpecQu
 
 /// A frame with the end of stream `id` ends where what was written does: every byte of it was sent.
 #[verifier::spinoff_prover]
-proof fn lemma_end_high(q: SpecQuicServer, id: u64, g: RecFrame)
+pub proof fn lemma_end_high(q: SpecQuicServer, id: u64, g: RecFrame)
     requires
         logged(q.h3s.conn),
         stays(q.h3s.conn.ld, g),
@@ -472,7 +472,7 @@ proof fn lemma_counts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecS
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_busy(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
+pub proof fn lemma_busy(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
         wrote_as(run[k].slots[c].q, ls[led_of(run, units, k).0.who[c]]),
@@ -640,7 +640,7 @@ proof fn lemma_new_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 
 /// The facts of the slot, of the life it leads.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_wrote(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_slot_wrote(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
         outs_as(led_of(run, units, k).0, ls),

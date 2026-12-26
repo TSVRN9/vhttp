@@ -58,6 +58,7 @@ pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
         &&& ends_quiet(h, l, a)
         &&& crate::home_new::news_quiet(h, cfg, l, a)
         &&& crate::home_reset::cuts_quiet(h, a)
+        &&& crate::home_replies::replies_quiet(h, cfg, l, a)
     }
 }
 
@@ -125,6 +126,9 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         lemma_ends_quiet(g, cfg, ls, r2, u2, k, c, x);
         crate::home_new::lemma_news_quiet(g, cfg, ls, r2, u2, k, c, x);
         crate::home_reset::lemma_cuts_quiet(g, cfg, ls, r2, u2, k, c, x);
+        crate::no_reply_lost::lemma_replies_at(h, cfg, run, units, k, c);
+        crate::home_replies::lemma_cut_replies(cfg, run, units, r2, u2, k, c);
+        crate::home_replies::lemma_replies_quiet(g, cfg, ls, r2, u2, k, c, x);
     }
 }
 

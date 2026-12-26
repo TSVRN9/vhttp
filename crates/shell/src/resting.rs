@@ -317,7 +317,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             },
             Duty::Wake(t) => crate::home_wake::lemma_wake_paid(h, cfg, l, a, until, t),
             Duty::Fin(id) => assert(!owes(h, cfg, l, a, until, Duty::Fin(id))),
-            Duty::Done | Duty::Retire(_) | Duty::Stop(_) | Duty::Data(_) | Duty::StreamData(..) | Duty::Stream(..) | Duty::Reset(_) | Duty::Control | Duty::Challenge(_) | Duty::Crypto(..) => lemma_owed_debt(h, cfg, l, a, until, d),
+            Duty::Done | Duty::Retire(_) | Duty::Stop(_) | Duty::Data(_) | Duty::StreamData(..) | Duty::Stream(..) | Duty::Reset(_) | Duty::Reply(_) | Duty::Control | Duty::Challenge(_) | Duty::Crypto(..) => lemma_owed_debt(h, cfg, l, a, until, d),
             _ => {},
         }
     }
@@ -335,7 +335,7 @@ proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         crate::rest_held::none_owed(h, cfg, l, a),
-        d is Control || d is Challenge || past_handshake(h, cfg, l, a, d) || d is Done || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData) || (d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))) || (d matches Duty::Reset(id) && reset_by(frames_out(h, a), id)),
+        d is Control || d is Challenge || past_handshake(h, cfg, l, a, d) || d is Done || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData) || (d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))) || (d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id))) || (d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, l, a)),
     ensures
         !owes(h, cfg, l, a, until, d),
 {
@@ -344,9 +344,16 @@ proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     if d is Control || d is Challenge || past_handshake(h, cfg, l, a, d) {
         crate::home_begun::lemma_begun_paid(h, cfg, l, a, until, d);
     }
+    if let Duty::Reply(id) = d {
+        crate::home_replies::lemma_reply_paid(h, cfg, l, a, until, id);
+    }
     if let Duty::Reset(id) = d {
         if may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && hs_complete(h, cfg, l, a) {
-            crate::home_reset::lemma_cut_paid(h, cfg, l, a, id);
+            if reset_by(frames_out(h, a), id) {
+                crate::home_reset::lemma_cut_paid(h, cfg, l, a, id);
+            } else {
+                crate::home_replies::lemma_stop_paid(h, cfg, l, a, id);
+            }
         }
     }
     if let Duty::Stream(id, o) = d {

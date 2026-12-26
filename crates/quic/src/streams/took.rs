@@ -42,6 +42,11 @@ pub open spec fn rst_in(fs: Seq<SpecFrame>, id: u64) -> bool {
     exists|i: int| 0 <= i < fs.len() && (#[trigger] fs[i] matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id)
 }
 
+/// `fs` holds a STOP_SENDING for stream `id`.
+pub open spec fn stp_in(fs: Seq<SpecFrame>, id: u64) -> bool {
+    exists|i: int| 0 <= i < fs.len() && (#[trigger] fs[i] matches SpecFrame::StopSending { stream_id, .. } && stream_id == id)
+}
+
 /// Receiving part `r0` of stream `id` became `r1` by the frames `fs`: their pieces appended, none dropped unless the part
 /// is terminal, and a terminal part stays as it was. A final size is a FIN's of `fs`, or a reset's, which is in `fs`; and until
 /// the part is terminal it is that of every FIN taken.

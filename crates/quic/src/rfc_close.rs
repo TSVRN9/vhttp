@@ -15,6 +15,8 @@ use crate::recv_stream::{counted, credit_before, largest_received_offset, lemma_
 use crate::stream_id::{peer_id_allowed, MAX_OWN_UNI};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::grants::credits;
+#[allow(unused_imports)]
+use crate::sent::RecFrame;
 #[cfg(verus_keep_ghost)]
 use crate::streams::*;
 #[allow(unused_imports)]
@@ -161,6 +163,8 @@ pub open spec fn streams_tied(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
     &&& windows_tied(p, t)
     // §3.2: a stream the client reset waits for no more of its data.
     &&& forall|j: u64| #[trigger] rst_in(g, j) ==> all_here(t.rx_spec(j))
+    // §3.5: we stop where the client asked it.
+    &&& forall|j: u64| j % 4 == 0 && #[trigger] stp_in(g, j) ==> stop_met(t, j)
 }
 
 /// The windows the streams started with are those our transport parameters gave (§18.2).
@@ -182,6 +186,36 @@ proof fn lemma_rst_push(g: Seq<SpecFrame>, f: SpecFrame, j: u64)
     let i = choose|i: int| 0 <= i < h.len() && (#[trigger] h[i] matches SpecFrame::ResetStream { stream_id, .. } && stream_id == j);
     if i < g.len() {
         assert(g[i] == h[i]);
+    }
+}
+
+/// ... or a STOP_SENDING.
+proof fn lemma_stp_push(g: Seq<SpecFrame>, f: SpecFrame, j: u64)
+    requires
+        stp_in(g.push(f), j),
+    ensures
+        stp_in(g, j) || (f matches SpecFrame::StopSending { stream_id, .. } && stream_id == j),
+{
+    let h = g.push(f);
+    let i = choose|i: int| 0 <= i < h.len() && (#[trigger] h[i] matches SpecFrame::StopSending { stream_id, .. } && stream_id == j);
+    if i < g.len() {
+        assert(g[i] == h[i]);
+    }
+}
+
+/// What the client acknowledged, and what we reset, stays so.
+proof fn lemma_met_stays(t: Streams, t2: Streams, j: u64)
+    requires
+        stop_met(t, j),
+        got_kept(t, t2),
+        ends_up(t, t2),
+    ensures
+        stop_met(t2, j),
+{
+    let (m, n) = (t.marks_spec(), t2.marks_spec());
+    if reset_got(j, m) {
+        let (code, final_size) = choose|code: u64, final_size: u64| m.got.contains(#[trigger] is(RecFrame::ResetStream { id: j, code, final_size }));
+        assert(n.got.contains(is(RecFrame::ResetStream { id: j, code, final_size })));
     }
 }
 
@@ -398,6 +432,16 @@ pub proof fn lemma_tied_frame(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
         lemma_rst_push(g, f, j);
         lemma_moved_stream(t, f, t2, j);
     }
+    assert forall|j: u64| j % 4 == 0 && #[trigger] stp_in(g2, j) implies stop_met(t2, j) by {
+        lemma_stp_push(g, f, j);
+        if stp_in(g, j) {
+            lemma_met_stays(t, t2, j);
+        } else if !t2.send_reset(j) {
+            lemma_coded(t2, j);
+            lemma_stop_met(t, j);
+            lemma_met_stays(t, t2, j);
+        }
+    }
 }
 
 /// A frame of another layer changes nothing.
@@ -414,6 +458,9 @@ pub proof fn lemma_tied_other(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
     assert(forall|j: u64| got(g2, j) == got(g, j));
     assert forall|j: u64| #[trigger] rst_in(g2, j) implies all_here(t.rx_spec(j)) by {
         lemma_rst_push(g, f, j);
+    }
+    assert forall|j: u64| j % 4 == 0 && #[trigger] stp_in(g2, j) implies stop_met(t, j) by {
+        lemma_stp_push(g, f, j);
     }
 }
 
@@ -432,6 +479,9 @@ pub proof fn lemma_tied_kept(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t:
     }
     lemma_same_credit(t, t2);
     lemma_ends_kept(t, t2, s);
+    assert forall|j: u64| j % 4 == 0 && #[trigger] stp_in(g, j) implies stop_met(t2, j) by {
+        lemma_met_stays(t, t2, j);
+    }
     assert forall|j: u64| #[trigger] rst_in(g, j) implies all_here(t2.rx_spec(j)) by {
         assert(rx_judges_same(t.rx_spec(j), t2.rx_spec(j)));
     }
@@ -540,6 +590,9 @@ pub proof fn lemma_tied_sent(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t:
     lemma_same_credit(t, t2);
     let s2 = s + fs;
     lemma_ends_kept(t, t2, s);
+    assert forall|j: u64| j % 4 == 0 && #[trigger] stp_in(g, j) implies stop_met(t2, j) by {
+        lemma_met_stays(t, t2, j);
+    }
     assert forall|j: u64| #[trigger] rst_in(g, j) implies all_here(t2.rx_spec(j)) by {
         assert(rx_size_same(t.rx_spec(j), t2.rx_spec(j)));
     }

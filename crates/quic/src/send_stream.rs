@@ -1509,6 +1509,20 @@ impl SendStream {
     {
     }
 
+    /// A part that was reset holds nothing, so it has room where the buffers do.
+    pub proof fn lemma_cut_room(&self, b: nat)
+        requires
+            self.wf(),
+            self.reset_spec() is Some,
+            self.cap_spec() == STREAM_SEND_CAP,
+            b >= res_of(STREAM_SEND_CAP as nat),
+        ensures
+            self.room_spec(b) > 0,
+    {
+        self.lemma_wf();
+        assert(self.buf@.len() == 0);
+    }
+
     /// Bytes are due only where some were never sent.
     pub proof fn lemma_due_left(&self)
         requires
