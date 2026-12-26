@@ -327,6 +327,8 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 - **A critic lemma from `act_ok` to one arm, with an empty body (move 78).** `shell::critic::fixed::lemma_early_drop_rejects` 89% to 134% over seeds 0 to 2 (dev); "`act_ok` of the act is `gone_ok`" with `hide(gone_ok)`, "`gone_ok` is the clause", and a parent
   with `hide(act_ok)`: each under 10%. A premise too many (`!no_path`) had changed nothing: the lemma was true, only dear.
 - **An invariant that gains a conjunct true only between calls:** name the rest (`quictls::qsg::inv::qsg_held`, `qsg_inv` without `h3_on`), and let the lemmas that do not read the new conjunct ask for that; the state in the middle of a call still has it.
+- **Five green seeds in dev are not five in the whole crate.** `shell::packets_left::lemma_packet_heard` 26% to 30% on five seeds in dev, over 12M on seed 1 in the whole crate (its opaque `heard_out` opened beside a `choose` and the lists of lives; cut in
+  four, none of them among the dear ones). In two minutes a seed: quick.sh's command line with `--smt-option smt.random_seed=N --verify-only-module MOD`, which has the whole crate's context. Do it for each new module before the seed run.
 - **A name through a glob: grep `fn NAME` in all crates before you name a spec.** `walked`, `packet_len`, `turn_end` each cost a run (E0659).
 
 ## Measure
@@ -456,18 +458,6 @@ return may leave a copy. Cut where the secret stays with one owner. A lone `hide
   taking it out of a group, run `quick.sh CRATE` whole; better, call it by name where it is needed and keep it out of the group.
 - **A cut that shows on seed 0 can raise the dearest seed.** `QuicServerG::accept` without one `hide`: 65.6% to 59.1% in dev.sh, and 7.03M to 7.15M over the seeds. A split (`open_first`) took it off the list. For a fn
   near 7M judge only by `rlimit-seeds.sh`. When the part split off makes keys, let the caller own the slots and pass `&mut`: a key returned by value is one more copy nobody wipes.
-
-60. **Print the whole spec before you trim a lemma's `requires`.** A lemma cut below what its spec asks runs out of rlimit, it does not say "false", so each
-    try after that measures nothing (move 39). `shell::critic::alert::lemma_sent_parts`: `sent_allowed` was read up to a page's end, five clauses short, and
-    all of ten tries with other hides ended at 150%. With the facts back: 77% as it was, 39% with the witness in place of an `exists`, 12% with `hide(wire)` too (all in
-    dev); a second hide put it over again. What named `wire` was the profile (move 15): thousands of `crypto!aes` instantiations in a lemma about frames.
-
-**From cl-r9 (dev, seed 0).** A big witness passed in as a parameter and not returned with its ensures: 124% to 41%. A lemma over a huge step relation: one lemma that opens it and gives a flat predicate, a second that does the
-arithmetic. A lemma that names `rx_of_kp(..)` ran out until it was stated over an abstract `rx: SpecRx`. Two `forall`-made closed predicates are equal only with the triggers of both. A `forall` with two parts triggered on
-`w.ls[j].acts[i]` did not match; one `forall` per named spec fn did. `Map::submap_of` may not fire by itself (`lives::lemma_sub`). In an exec fn, a getter pair with its proof in a small fn of its own turned a hang into 67%.
-**`dev.sh` does not compile the modules it is not given.** Two pushed commits were red though every module in them was green: callers of a changed signature (`closing_read.rs`), and a new `pub spec fn` in `master` whose name a glob import of
-another crate already had (E0659, `closed_for`). Before a push: grep the name in all crates (`grep -rnE 'fn NAME\b' crates`) and all callers, and run `cargo check` or `scripts/quick.sh` of the crate and of the ones above it. A `use` that names a
-proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 
 **A field that becomes two: keep the view, hide the join.** `PeerCids::retire_pending` was a queue and is a queue and a range; `retire_pending_spec()` is still the whole list, by an opaque fn of the two parts (`owed_of`), revealed in the
 four fns that move them. The other forty clauses held word for word. With the join open, `evict_entry`, which touches neither part, ran out (150%; its closing block in a lemma, under 42%; dev, seed 0).
