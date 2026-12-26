@@ -58,6 +58,7 @@ pub mod ld_caught;
 pub mod ld_sized;
 pub mod conn_held;
 pub mod conn_crypt;
+pub mod crypt_kept;
 pub mod conn_flown;
 pub mod conn_marks;
 pub mod marks_run;

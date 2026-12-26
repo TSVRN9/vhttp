@@ -331,6 +331,10 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             },
             Duty::Wake(t) => crate::home_wake::lemma_wake_paid(h, cfg, l, a, until, t),
             Duty::Fin(id) => assert(!owes(h, cfg, l, a, until, Duty::Fin(id))),
+            Duty::Crypto(k, o) if under_way(h, cfg, l, a, d) => {
+                reveal(crate::rest_held::none_owed);
+                crate::home_crypto::lemma_hs_paid(h, cfg, l, a, until, k, o);
+            },
             Duty::Done | Duty::Retire(_) | Duty::Stop(_) | Duty::Data(_) | Duty::StreamData(..) | Duty::Streams(_) | Duty::Stream(..) | Duty::Reset(_) | Duty::Reply(_) | Duty::Control | Duty::Challenge(_) | Duty::Crypto(..) => lemma_owed_debt(h, cfg, l, a, until, d),
             _ => {},
         }

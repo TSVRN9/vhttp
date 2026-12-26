@@ -264,7 +264,7 @@ pub open spec fn kept_in(h: Seq<Ev>, a: Seq<Act>, g: RecFrame) -> bool {
     carried_by(h, a, |x: Fr| desc_spec(x.f) == Some(g))
 }
 
-proof fn lemma_told_kept(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64, g: RecFrame)
+pub proof fn lemma_told_kept(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64, g: RecFrame)
     requires
         told_in(h, a, k, pn, g),
         !missing(h, a, k, pn),

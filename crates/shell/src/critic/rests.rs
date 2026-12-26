@@ -149,6 +149,54 @@ pub open spec fn may_do(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
     &&& hs_complete(g, cfg, l, a)
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_stop_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: int)
+    requires
+        may_do(g, cfg, l, a),
+        ({
+            let fo = frames_out(g, a);
+            &&& 0 <= n < fo.len() && (fo[n].f matches SpecFrame::StopSending { stream_id, .. } && stream_id == id)
+            &&& forall|e: int| 0 <= e < fo.len() && ((#[trigger] fo[e]).f matches SpecFrame::StopSending { stream_id, .. } && stream_id == id)
+                ==> missing(g, a, fo[e].k, fo[e].pn)
+        }),
+        !(exists|m: nat| #[trigger] final_size(frames_in(g, a), id, m)),
+    ensures
+        owes(g, cfg, l, a, until, Duty::Stop(id)),
+        lifted(g, cfg, l, a, Duty::Stop(id)),
+{
+    assert(owes_stop(g, a, id));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_data_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: u64)
+    requires
+        may_do(g, cfg, l, a),
+        params_ok(cfg),
+        owes_data(g, cfg, a, n),
+    ensures
+        owes(g, cfg, l, a, until, Duty::Data(n)),
+        lifted(g, cfg, l, a, Duty::Data(n)),
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_window_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: u64)
+    requires
+        may_do(g, cfg, l, a),
+        params_ok(cfg),
+        ({
+            let fi = frames_in(g, a);
+            &&& id % 4 == 0 && n == max_stream_data(kept_out(g, a), id, cfg.params@.initial_max_stream_data_bidi_remote)
+            &&& high(fi, id) == n && bytes_in(fi, id).len() == n && 0 < n < h3::frame::VARINT_MAX
+            &&& !(exists|m: nat| #[trigger] final_size(fi, id, m)) && !stopped_by(kept_out(g, a), id)
+        }),
+    ensures
+        owes(g, cfg, l, a, until, Duty::StreamData(id, n)),
+        lifted(g, cfg, l, a, Duty::StreamData(id, n)),
+{
+    assert(owes_stream_data(g, cfg, a, id, n));
+}
+
 /// And one that asked the client to stop sending on `id`, by its frame `n`, lost each packet that said so, and does not know the stream's end.
 #[verifier::spinoff_prover]
 pub proof fn lemma_waited_unstopped_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64, n: int)
@@ -167,7 +215,7 @@ pub proof fn lemma_waited_unstopped_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         !rests(h, cfg, l),
 {
     let (g, a) = (h.take(at), l.acts.take(i));
-    assert(owes_stop(g, a, id));
+    lemma_stop_owed(g, cfg, l, a, until, id, n);
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Stop(id));
 }
 
@@ -190,6 +238,7 @@ pub proof fn lemma_waited_creditless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
         !rests(h, cfg, l),
 {
     assert(owes_data(h.take(at), cfg, l.acts.take(i), n));
+    lemma_data_owed(h.take(at), cfg, l, l.acts.take(i), until, n);
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Data(n));
 }
 
@@ -211,7 +260,7 @@ pub proof fn lemma_waited_windowless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
     ensures
         !rests(h, cfg, l),
 {
-    assert(owes_stream_data(h.take(at), cfg, l.acts.take(i), id, n));
+    lemma_window_owed(h.take(at), cfg, l, l.acts.take(i), until, id, n);
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::StreamData(id, n));
 }
 

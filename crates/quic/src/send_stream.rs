@@ -1742,6 +1742,24 @@ impl SendStream {
         }
     }
 
+    /// A part that has nothing to send and nothing in flight: every byte written is acknowledged.
+    pub proof fn lemma_all_got(&self)
+        requires
+            self.wf(),
+            self.reset_spec() is None,
+            !self.fin_written_spec(),
+            self.next_off_spec() is None,
+            self.flight_spec() == Set::<(u64, u64)>::empty(),
+        ensures
+            forall|o: nat| o < self.all_written().len() ==> #[trigger] self.ackd(o),
+    {
+        self.lemma_wf();
+        reveal(parts);
+        assert forall|o: nat| o < self.all_written().len() implies #[trigger] self.ackd(o) by {
+            self.lemma_byte_at(o);
+        }
+    }
+
     /// The end of a part all of whose bytes were sent is in flight or acknowledged.
     pub proof fn lemma_end_at(&self)
         requires

@@ -66,6 +66,7 @@ pub open spec fn sat_ctx(s: SendStream) -> bool {
     &&& s.flush_point() == 0
     &&& s.all_written().len() == 0
     &&& forall|o: nat| !#[trigger] s.ackd(o)
+    &&& s.wf() && s.reset_spec() is None && !s.fin_written_spec()
 }
 
 /// Our parameters are those of a connection accepted after a Retry (`conn_accept_tp`).

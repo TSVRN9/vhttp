@@ -44,6 +44,11 @@ pub open spec fn conn_crypt(v: SpecConn) -> bool {
     crypt(v.crypto.ctx_i, v.crypto.ctx_h, v.ld)
 }
 
+/// The Handshake space's CRYPTO bytes are held in a stream that ends in no reset and no end (RFC 9000 §19.6).
+pub open spec fn ctx_sound(v: SpecConn) -> bool {
+    v.crypto.ctx_h.wf() && (v.live.live_h ==> v.crypto.ctx_h.reset_spec() is None && !v.crypto.ctx_h.fin_written_spec())
+}
+
 /// Each byte of the CRYPTO frames `fs` is acknowledged in space `s`.
 #[verifier::opaque]
 pub open spec fn rec_heard(r: LdRun, s: int, fs: Seq<RecFrame>) -> bool {

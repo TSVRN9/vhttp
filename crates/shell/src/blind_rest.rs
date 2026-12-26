@@ -98,7 +98,7 @@ proof fn lemma_turn(l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
 
 /// The folds that read none of recovery's acts.
 #[verifier::spinoff_prover]
-proof fn lemma_folds(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_folds(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
     ensures

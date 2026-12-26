@@ -245,6 +245,49 @@ pub proof fn lemma_full_fits(v: SpecConn)
     lemma_unfold_v_stream_fits(v);
 }
 
+/// Before the handshake is complete, once a Handshake packet came: a poll that found nothing more to send left no CRYPTO data of the Handshake
+/// space that could go.
+#[verifier::spinoff_prover]
+pub proof fn lemma_hs_crypto_gone(v: SpecConn)
+    requires
+        road_ok(v),
+        on_open_road(v),
+        super::crypto_log::initial_ended(v),
+        super::crypto_log::spaces_kept(v),
+        v.spaces.recv_h.received_pns() != Set::<u64>::empty(),
+        !v.v_live(PacketKind::OneRtt),
+        v.v_phase_spec() is Open,
+        v.v_crypto_out(),
+        v.spaces.sent_h.next_pn < AEAD_CONF_LIMIT,
+        v.v_client_scid_spec().len() <= MAX_CID_LEN,
+        v.rs matches Some(r) && unheld(r, path_slot(v.paths.paths.active_spec())) && r.space_gen[1] == 0,
+    ensures
+        !v.v_crypto_due(PacketKind::Handshake),
+        v.live.live_h,
+{
+    reveal(road_ok);
+    let (ps, k, r) = (v.paths.paths, PacketKind::Handshake, v.rs->0);
+    let p = ps.path(ps.active_spec());
+    assert(free_path(p));
+    assert(ps.ever(ps.active_spec()) ==> tr(ps, ps.active_spec()) == p.amp_trace);
+    lemma_never_small(p.amp_trace);
+    assert(val_of(p).mtu_failed == p.mtu_failed);
+    assert(r.backlog =~= Seq::<SpecRecBatch>::empty());
+    assert(stale_left(r) == 0);
+    lemma_unfold_v_phase_spec(v);
+    lemma_unfold_v_live(v, k);
+    lemma_unfold_v_live(v, PacketKind::OneRtt);
+    lemma_unfold_v_client_scid_spec(v);
+    lemma_unfold_v_left_for_ack(v);
+    lemma_unfold_v_header_bytes_spec(v, k);
+    lemma_unfold_v_room_spec(v, k, v.v_left_for_ack() as nat);
+    lemma_unfold_v_sent(v, k);
+    lemma_unfold_v_rec_room_ok(v, k);
+    lemma_unfold_v_crypto_fits(v, k);
+    lemma_unfold_v_crypto_out(v);
+    assert(v.v_crypto_fits(k));
+}
+
 /// So a poll that found nothing more to send left no frame owed that may go in a 1-RTT packet.
 pub proof fn lemma_owed_gone(v: SpecConn)
     requires
