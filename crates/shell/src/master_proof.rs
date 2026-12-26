@@ -463,7 +463,7 @@ proof fn lemma_clocked_unit(old: SpecServer, u: Unit, new: SpecServer)
 }
 
 /// The run's history is clocked at every step.
-proof fn lemma_clocked_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_clocked_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run_ok(h, cfg, run, units),
         0 <= k < run.len(),

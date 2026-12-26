@@ -206,3 +206,11 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **A new fact of every call goes into a relation that every call already composes**, stated as an equality of a fold, and made transitive with the order of the phases in it.
 - **Acts of one life at two views are equal only up to `blank`.**
 - **A state after a step is not a state after a poll**: `slot_sound` holds what only a poll restores (`tokens_held`); between them use `slot_fit`.
+
+## From cl-final
+- **An open premise is an implication in `ensures`, in one named predicate** (`assembly::unproved ==> master`), never a `requires`: unverified code calls the entry points. Show that the predicate can be met (`lemma_unproved_boot`), and
+  say in docs/master-theorem.md of which lawful runs it is false: there the implication says nothing.
+- **Derive before you assume.** `asleep_ok` at every wait looked like a premise beside `lives_asleep`; it follows from it, with what the run says of the clock's unit (`assembly::lemma_slept`).
+- **A theorem that joins large specs: one opaque name for each conjunct, one lemma that proves it, one that unfolds.** `lemma_accounts`, `lemma_life` and `lemma_received` ran out (150%) with five to eight `hide`s in one body; cut so, all but one
+  are under 7% (dev, seed 0).
+- **Do not start a carryover id with a word that a document's name starts with** (`master-`): carryovers.sh then reads every `docs/master-theorem.md` in a comment as an id.

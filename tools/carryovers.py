@@ -19,7 +19,7 @@ Reads ROOT/docs/roadmap.md (the table `| id | title | status | order | plan / me
   file cites is a row of the tsv, and an open one (9b3 Task 12; the class of 9b3 Task 11 review I1: a site citing a
   missing or closed row passed every gate). An id is a token `<prefix>-<word>[-<word>..]`, the longest one, whose prefix
   is one before the first `-` of a tsv id. A token that is a tsv id is always checked. The prefixes in PROSE also begin
-  English words or other names (x-coordinate, cost-root, ct-declassify, the TRUSTED.md row kind; `ct` since the
+  English words or other names (x-coordinate, cost-root, ct-declassify, the TRUSTED.md row kind, docs/master-theorem.md; `ct` since the
   phase-9b4 merge brought row ct-drop-capvec), so an unknown token of theirs fails only after the cue `carryover`,
   `carryovers` or `carryover:`, directly or later in a list (`carryovers a, b and x-c`).
   This is a docs-integrity check, not a cost guarantee.
@@ -39,7 +39,7 @@ EVIDENCE_LINE = re.compile(r'^\s*- \*\*Evidence(:\*\*|\*\*:)')
 NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 PATH = re.compile(r'^(?:\w+::)+(?:<\w+ as \w+>::)?\w+$')
 COMMENT = re.compile(r'//[^\n]*')
-PROSE = {'x', 'cost', 'ct'}
+PROSE = {'x', 'cost', 'ct', 'master'}
 MUTANT = re.compile(r'\bmutant:([A-Za-z0-9][A-Za-z0-9_.-]*[A-Za-z0-9])')
 # the cue before a PROSE-prefixed id: `carryover`, `carryovers` or `carryover:`, then ids in a list (`a, b and c`)
 CUE = re.compile(r'carryovers?\s*:?\s*(?:`?[A-Za-z0-9-]+`?\s*(?:,|\band\b|\bor\b)\s*)*`?$')

@@ -1614,7 +1614,7 @@ pub proof fn lemma_life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_had(h, cfg, l),
         tokens_ok(h, cfg, l) && ids_drawn_for(h, l) && goaways_ok(h, l),
-        forall|n: int| 0 <= n < l.acts.len() ==> #[trigger] act_left(h, cfg, l, n),
+        forall|n: int| 0 <= n < l.acts.len() ==> act_fine(h, cfg, l, n) || #[trigger] act_left(h, cfg, l, n),
         slept_well(h, cfg, l),
     ensures
         life_ok(h, cfg, l),
@@ -1623,8 +1623,10 @@ pub proof fn lemma_life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         reveal(life_had);
     }
     assert forall|n: int| 0 <= n < l.acts.len() implies act_fine(h, cfg, l, n) by {
-        assert(act_left(h, cfg, l, n));
-        lemma_act_ok(h, cfg, l, n);
+        let _ = act_left(h, cfg, l, n);
+        if !act_fine(h, cfg, l, n) {
+            lemma_act_ok(h, cfg, l, n);
+        }
     }
     lemma_life_join(h, cfg, l);
 }
@@ -1760,13 +1762,20 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     reveal(life_had);
 }
 
+/// What of `act_ok` is not proved, of every act: it holds, or what its arm names as open does (`act_left`). It asks no more than `act_ok` of every
+/// act does; a premise of the master theorem (`assembly::unproved`, carryover cl-final).
+#[verifier::opaque]
+pub open spec fn acts_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    forall|j: int, n: int| 0 <= j < ls.len() && 0 <= n < ls[j].acts.len() ==> act_fine(h, cfg, ls[j], n) || #[trigger] act_left(h, cfg, ls[j], n)
+}
+
 /// `life_ok` of every life, but for what is left (`act_left`, `slept_well`).
 pub proof fn lemma_lives_ok(h: Seq<Ev>, cfg: SpecConfig, y: Story)
     requires
         accounted_by(h, cfg, y),
         one_clock(h),
         crate::tp_ids::params_plain(cfg),
-        forall|j: int, n: int| 0 <= j < y.whole().len() && 0 <= n < y.whole()[j].acts.len() ==> #[trigger] act_left(h, cfg, y.whole()[j], n),
+        acts_left(h, cfg, y.whole()),
         forall|j: int| 0 <= j < y.whole().len() ==> slept_well(h, cfg, #[trigger] y.whole()[j]),
     ensures
         forall|j: int| 0 <= j < y.whole().len() ==> life_ok(h, cfg, #[trigger] y.whole()[j]),
@@ -1779,6 +1788,9 @@ pub proof fn lemma_lives_ok(h: Seq<Ev>, cfg: SpecConfig, y: Story)
     }
     assert forall|j: int| 0 <= j < y.whole().len() implies life_ok(h, cfg, #[trigger] y.whole()[j]) by {
         lemma_life_had(h, cfg, y, j);
+        assert forall|n: int| 0 <= n < y.whole()[j].acts.len() implies act_fine(h, cfg, y.whole()[j], n) || #[trigger] act_left(h, cfg, y.whole()[j], n) by {
+            reveal(acts_left);
+        }
         lemma_life_ok(h, cfg, y.whole()[j]);
     }
 }

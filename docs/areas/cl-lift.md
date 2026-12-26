@@ -2,7 +2,7 @@
 
 What is proved over the run (`server_ok_run`) is said here of the lives, by the names `master.rs` has. All of it is ghost, in `crates/shell`.
 
-`master::accounts` is now `accounts_proved` and three clauses more. `story::accounted_by` has
+`master::accounts` is now `accounts_proved` and three clauses more. What is missing of the three is named in `assembly::unproved` (docs/areas/cl-final.md). `story::accounted_by` has
 `accounts_proved`, so `boot`, `turn`, `part` and `stop` ensure it of the server's own lives.
 
 | Conjunct of `accounts` | Clause | State | Lemma |
