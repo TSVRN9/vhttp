@@ -1710,12 +1710,13 @@ impl Connection {
             i += 1;
         }
         proof { lemma_walk_end(i as nat, c_path_walk(), 1 + c_rw_path()); }
+        let ghost s2 = *self;
         // E4: a new CID on the active path redraws the spin bit.
         if moved {
             self.spin = rand[128] & 1 == 1;
         }
         proof {
-            self.lemma_all_fresh(ids);
+            Connection::lemma_respun(*old(self), s2, *self, ids, rand@);
         }
     }
 
@@ -1759,6 +1760,46 @@ impl Connection {
             assert(self.not_stale(ids[k]));
         }
         self.lemma_wf_of_weak();
+    }
+
+    /// The end of `rewrite_stale`: the connection its walk left (`m`), the spin bit drawn afresh or not (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_respun(o: Connection, m: Connection, c: Connection, ids: Seq<PathId>, rand: Seq<u8>)
+        requires
+            c == (Connection { spin: c.spin, ..m }),
+            c.spin == o.spin || c.spin == rand_spin(rand),
+            m.wf_rest(),
+            m.dcids_weak(),
+            m.paths.ids() == ids,
+            forall|k: int| 0 <= k < ids.len() ==> m.not_stale(#[trigger] ids[k]),
+            m.phase_spec() is Closing ==> m.lc == o.lc,
+            m.close_spec() == o.close_spec() && m.closes() == o.closes(),
+            m.lc == o.lc || m.phase_spec() is Closed && m.stranded(),
+            Connection::n9_kept(o, m),
+            Connection::rs_kept(o, m),
+            m.amp_grew(o),
+            m.frames_kept(o),
+            Connection::streams_cut(o, m),
+            Connection::rx_quiet(o, m),
+            Connection::crx_kept(o, m),
+        ensures
+            c.phase_spec() is Closing ==> c.lc == o.lc,
+            c.close_spec() == o.close_spec() && c.closes() == o.closes(),
+            c.lc == o.lc || c.phase_spec() is Closed && c.stranded(),
+            Connection::n9_kept(Connection { spin: c.spin, ..o }, c),
+            Connection::n9_from(o, c, rand),
+            c.amp_grew(o),
+            c.wf(),
+            c.frames_kept(o),
+            Connection::rs_kept(o, c),
+            Connection::streams_cut(o, c),
+            Connection::rx_quiet(o, c),
+            Connection::crx_kept(o, c),
+    {
+        assert forall|k: int| 0 <= k < ids.len() implies c.not_stale(#[trigger] ids[k]) by {
+            assert(m.not_stale(ids[k]));
+        }
+        c.lemma_all_fresh(ids);
     }
 
     /// PATH_CHALLENGE with `data`, arriving on `path`: a response is owed there (RFC 9000 §8.2.2).
