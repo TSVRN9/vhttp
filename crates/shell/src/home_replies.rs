@@ -302,9 +302,8 @@ proof fn lemma_end_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
     let g = choose|g: RecFrame| #[trigger] got_once(v, g) && has_end(g, id);
     let i = crate::home_reset::lemma_acked_told(h, cfg, ls, run, units, k, c, x, g);
     let s = frames_out(h, a);
-    let n = end_of(s[i].f, id);
-    assert(ended_at(s, id, n));
-    n
+    crate::home_reset::lemma_end_at(s, i, g, id);
+    quic::api_spec::grants::end_on(s[i].f, id)
 }
 
 /// The connection's part: what it did where the client asked it to stop, or where we reset the stream.

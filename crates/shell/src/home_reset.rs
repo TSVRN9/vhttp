@@ -261,6 +261,102 @@ pub proof fn lemma_acked_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     choose|i: int| 0 <= i < fs.len() && (#[trigger] fs[i]).k == one && fs[i].pn == r.at(t).fl[2][y].pn && desc_spec(fs[i].f) == Some(g)
 }
 
+/// A frame whose descriptor has the end of a stream ends it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_end_at(s: Seq<Fr>, i: int, g: RecFrame, id: u64)
+    requires
+        0 <= i < s.len(),
+        desc_spec(s[i].f) == Some(g),
+        has_end(g, id),
+    ensures
+        ended_at(s, id, end_on(s[i].f, id)),
+{
+}
+
+/// An acknowledged frame whose descriptor has byte `o` of a stream, or its end there, brought it.
+#[verifier::spinoff_prover]
+proof fn lemma_byte_at(h: Seq<Ev>, a: Seq<Act>, i: int, g: RecFrame, id: u64, o: nat)
+    requires
+        0 <= i < frames_out(h, a).len(),
+        desc_spec(frames_out(h, a)[i].f) == Some(g),
+        is_acked(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn),
+        has_byte(g, id, o) || has_end(g, id) && o == end_on(frames_out(h, a)[i].f, id),
+    ensures
+        byte_reached(h, a, id, o),
+{
+    let p = |y: Fr| covers(y, id, o);
+    assert(p(frames_out(h, a)[i]));
+}
+
+/// A byte of a stream that the client acknowledged, by the acts.
+#[verifier::spinoff_prover]
+proof fn lemma_byte_gone(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64, o: nat)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        byte_got(run[k].slots[c].q.h3s.conn, id, o),
+    ensures
+        byte_reached(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id, o),
+{
+    hide(server_ok_run);
+    let g = choose|g: RecFrame| #[trigger] got_once(run[k].slots[c].q.h3s.conn, g) && has_byte(g, id, o);
+    let i = lemma_acked_told(h, cfg, ls, run, units, k, c, x, g);
+    lemma_byte_at(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], i, g, id, o);
+}
+
+/// Frame `i` of the acts, by the view's log.
+#[verifier::spinoff_prover]
+proof fn lemma_out_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, i: int)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        0 <= i < frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]).len(),
+    ensures
+        i < logs(run[k].slots[c].q.h3s.conn).2.len(),
+        logs(run[k].slots[c].q.h3s.conn).2[i] == frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]])[i].f,
+{
+    hide(server_ok_run);
+    lemma_view_frames(h, cfg, run, units, k, c);
+    assert(bare(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]))[i] == frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]])[i].f);
+}
+
+/// Frame `f`, the `i`th of the acts, acknowledged, with the end of a stream.
+#[verifier::spinoff_prover]
+proof fn lemma_ending(h: Seq<Ev>, a: Seq<Act>, f: SpecFrame, i: int, g: RecFrame, id: u64)
+    requires
+        0 <= i < frames_out(h, a).len(),
+        frames_out(h, a)[i].f == f,
+        desc_spec(f) == Some(g),
+        has_end(g, id),
+        is_acked(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn),
+    ensures
+        stream_of(f) == Some(id),
+        ended_at(frames_out(h, a), id, end_on(f, id)),
+        byte_reached(h, a, id, end_on(f, id)),
+{
+    lemma_end_at(frames_out(h, a), i, g, id);
+    lemma_byte_at(h, a, i, g, id, end_on(f, id));
+}
+
+/// ... and its end, which frame `i` of the log carried.
+#[verifier::spinoff_prover]
+proof fn lemma_end_gone(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64) -> (i: int)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        exists|g: RecFrame| #[trigger] got_once(run[k].slots[c].q.h3s.conn, g) && has_end(g, id),
+    ensures
+        0 <= i < logs(run[k].slots[c].q.h3s.conn).2.len(),
+        stream_of(logs(run[k].slots[c].q.h3s.conn).2[i]) == Some(id),
+        ended_at(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), id, end_on(logs(run[k].slots[c].q.h3s.conn).2[i], id)),
+        byte_reached(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id, end_on(logs(run[k].slots[c].q.h3s.conn).2[i], id)),
+{
+    hide(server_ok_run);
+    let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
+    let g = choose|g: RecFrame| #[trigger] got_once(run[k].slots[c].q.h3s.conn, g) && has_end(g, id);
+    let i = lemma_acked_told(h, cfg, ls, run, units, k, c, x, g);
+    lemma_out_at(h, cfg, ls, run, units, k, c, x, i);
+    lemma_ending(h, a, logs(run[k].slots[c].q.h3s.conn).2[i], i, g, id);
+    i
+}
+
 /// The client acknowledged the end of a stream and each byte sent before it: it is through.
 #[verifier::spinoff_prover]
 pub proof fn lemma_whole_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
@@ -271,25 +367,14 @@ pub proof fn lemma_whole_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
         all_through(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
 {
     hide(server_ok_run);
-    let j = led_of(run, units, k).0.who[c];
-    let (a, v) = (whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn);
-    let s = frames_out(h, a);
-    lemma_view_frames(h, cfg, run, units, k, c);
-    lemma_view_phase(h, cfg, ls, run, units, k, c, x);
-    let g = choose|g: RecFrame| #[trigger] got_once(v, g) && has_end(g, id);
-    let i = lemma_acked_told(h, cfg, ls, run, units, k, c, x, g);
-    assert(bare(s)[i] == s[i].f);
-    let n = end_on(s[i].f, id);
-    assert(ended_at(s, id, n));
+    let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
+    let v = run[k].slots[c].q.h3s.conn;
+    let i = lemma_end_gone(h, cfg, ls, run, units, k, c, x, id);
+    let n = end_on(logs(v).2[i], id);
     assert forall|o: nat| o <= n implies #[trigger] byte_reached(h, a, id, o) by {
-        let p = |y: Fr| covers(y, id, o);
-        if o == n {
-            assert(p(s[i]));
-        } else {
+        if o < n {
             assert(byte_got(v, id, o));
-            let g = choose|g: RecFrame| #[trigger] got_once(v, g) && has_byte(g, id, o);
-            let m = lemma_acked_told(h, cfg, ls, run, units, k, c, x, g);
-            assert(p(s[m]));
+            lemma_byte_gone(h, cfg, ls, run, units, k, c, x, id, o);
         }
     }
 }
