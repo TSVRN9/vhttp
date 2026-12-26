@@ -358,6 +358,9 @@ whole crate, and hides and splits made it 11M to 12M (each adds the fuel axiom, 
   `requires`, with no `hide` (25 hides: over 12M; none: under 0.4M), another proves the hard conjunct over plain variables, and the caller
   keeps the spec folded with one `hide`. `critic::get::sends::lemma_stream_arm`; `lemma_control_frame` over 12M on four seeds, 3.4M after.
 
+- **Quick.sh green, no line near the cap, and one seed runs out: a satisfiability lemma that joins open specs.** `quictls::api::sat_qs_rx_kp` 0.07M on seeds 0 and 1, 8.2M, 11.9M and over 12M on 2 to 4: three lemma calls and two `reveal`s
+  in one body, with `pipe_receive_rx` open. The bound in a lemma of its own, the step in another, and that one spec hidden in the parent: none reported on five seeds (dev). `quick.sh` said nothing of it; five seeds of `CRATE/api` in dev take three minutes.
+
 ## Adding to this file
 Found a move that worked and is not here, or a pitfall in one that is? Add it: when it applies, the move, one example with its fn, commit and
 rlimit before and after. Say what you did not measure.
