@@ -58,16 +58,16 @@ pub open spec fn stood(o: SpecConn, n: SpecConn) -> bool {
 }
 
 /// What a call says of the packets it processed on `path`.
-pub open spec fn told(o: SpecConn, n: SpecConn, path: PathId) -> bool {
+pub open spec fn came_along(o: SpecConn, n: SpecConn, path: PathId) -> bool {
     rx_followed(o, n, path) && rx_ends(o, n)
 }
 
 proof fn lemma_told_quiet(a: SpecConn, b: SpecConn, c: SpecConn, path: PathId)
     requires
-        told(a, b, path),
+        came_along(a, b, path),
         stood(b, c),
     ensures
-        told(a, c, path),
+        came_along(a, c, path),
         passed(a, b, path) ==> passed(a, c, path),
 {
     reveal(rx_ends);
@@ -80,7 +80,7 @@ proof fn lemma_told_none(a: SpecConn, b: SpecConn, path: PathId)
     requires
         stood(a, b),
     ensures
-        told(a, b, path),
+        came_along(a, b, path),
         passed(a, b, path),
 {
     reveal(rx_ends);
@@ -95,7 +95,7 @@ proof fn lemma_told_next(a: SpecConn, b: SpecConn, c: SpecConn, path: PathId)
         !a.v_live(PacketKind::OneRtt),
         passed(b, c, path),
     ensures
-        told(a, c, path),
+        came_along(a, c, path),
 {
     reveal(rx_ends);
     reveal(passed);
@@ -113,7 +113,7 @@ proof fn lemma_passed_told(a: SpecConn, b: SpecConn, path: PathId)
     requires
         passed(a, b, path),
     ensures
-        told(a, b, path),
+        came_along(a, b, path),
 {
     reveal(passed);
 }
@@ -198,7 +198,7 @@ proof fn lemma_passed_receive(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
         rx_logged(o, n, d),
     ensures
         passed(o.h3s.conn, n.h3s.conn, path),
-        told(o.h3s.conn, n.h3s.conn, path),
+        came_along(o.h3s.conn, n.h3s.conn, path),
 {
     hide(conn_step_on_datagram);
     hide(rx_of_kp);
@@ -230,7 +230,7 @@ proof fn lemma_passed_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
         rx_logged(o, n, d),
     ensures
         passed(o.h3s.conn, n.h3s.conn, path),
-        told(o.h3s.conn, n.h3s.conn, path),
+        came_along(o.h3s.conn, n.h3s.conn, path),
 {
     hide(conn_step_on_datagram);
     hide(rx_of_kp);
@@ -289,7 +289,7 @@ proof fn lemma_told_passes(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
     requires
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
     ensures
-        told(old.h3s.conn, s3.h3s.conn, path),
+        came_along(old.h3s.conn, s3.h3s.conn, path),
 {
     let (a, b, c) = (old.h3s.conn, s1.h3s.conn, s2.h3s.conn);
     lemma_passed_receive(old, d, path, now, r.conn, s1);
@@ -309,7 +309,7 @@ pub proof fn lemma_followed_receive(old: SpecQuicServer, d: Seq<u8>, path: PathI
     requires
         receive_step(old, d, path, now, r, new, ev),
     ensures
-        told(old.h3s.conn, new.h3s.conn, path),
+        came_along(old.h3s.conn, new.h3s.conn, path),
 {
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
@@ -329,7 +329,7 @@ proof fn lemma_told_stash(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: Spe
         pump_refeed(o, n, now, r),
         stash_path(o) matches Some(p) ==> p == path,
     ensures
-        told(o.h3s.conn, n.h3s.conn, path),
+        came_along(o.h3s.conn, n.h3s.conn, path),
 {
     reveal(pump_refeed);
     let c = o.h3s.conn;
@@ -350,9 +350,9 @@ proof fn lemma_told_stash(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: Spe
 proof fn lemma_told_after(a: SpecConn, b: SpecConn, c: SpecConn, path: PathId)
     requires
         stood(a, b),
-        told(b, c, path),
+        came_along(b, c, path),
     ensures
-        told(a, c, path),
+        came_along(a, c, path),
 {
     reveal(rx_ends);
     reveal(rx_followed);
@@ -381,7 +381,7 @@ proof fn lemma_followed_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
         pump_mid(old, now, r, new, ev, v1, v2, v3),
         stash_path(old) matches Some(p) ==> p == path,
     ensures
-        new.h3s.conn.v_phase_spec() is Open ==> told(old.h3s.conn, new.h3s.conn, path),
+        new.h3s.conn.v_phase_spec() is Open ==> came_along(old.h3s.conn, new.h3s.conn, path),
 {
     hide(qs_ensures_settle);
     hide(conn_step_backlog_step);
@@ -401,7 +401,7 @@ pub proof fn lemma_followed_pump(old: SpecQuicServer, now: u64, r: SpecRand, new
         pump_step(old, now, r, new, ev, prog),
         stash_path(old) matches Some(p) ==> p == path,
     ensures
-        new.h3s.conn.v_phase_spec() is Open ==> told(old.h3s.conn, new.h3s.conn, path),
+        new.h3s.conn.v_phase_spec() is Open ==> came_along(old.h3s.conn, new.h3s.conn, path),
 {
     hide(pump_mid);
     reveal(pump_step);

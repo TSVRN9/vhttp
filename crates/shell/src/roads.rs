@@ -1,7 +1,7 @@
 //! Where a connection is after a unit, by the acts of its whole life (`woven::whole_of`; RFC 9000 §9.3; carryover mm-path-act): where its
 //! client's newest 1-RTT packet with a frame that is no probing one came from; or no path the slot has to that address can be sent on
 //! (no connection ID, or too small: `conn_paths::reaches`), and then `Act::Path` stands right after the packet and says where the
-//! connection is (`road_told`). quictls says it of the packets a call processed (`quictls::followed::told`); those are the packets of the acts.
+//! connection is (`road_told`). quictls says it of the packets a call processed (`quictls::followed::came_along`); those are the packets of the acts.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -38,7 +38,7 @@ use quictls::api_spec::qs_acts::{got_pkts, lemma_got_push};
 use quictls::api_spec::qs_link::rx_pkts;
 use quictls::api_spec::qs_step::*;
 #[cfg(verus_keep_ghost)]
-use quictls::followed::{lemma_followed_pump, lemma_followed_receive, rx_ends, told};
+use quictls::followed::{lemma_followed_pump, lemma_followed_receive, rx_ends, came_along};
 use quictls::glue::TlsCall;
 #[cfg(verus_keep_ghost)]
 use quictls::qsg::feds::{lemma_feds_pump, lemma_feds_receive};
@@ -297,7 +297,7 @@ proof fn lemma_went_last(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, m: int)
 /// The unit's datagram, of `h[at]`, that slot `c` took on `path`.
 pub open spec fn took_on(old: SpecServer, new: SpecServer, c: ConnId, at: int, path: PathId) -> bool {
     let (p, q) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
-    &&& told(p, q, path)
+    &&& came_along(p, q, path)
     &&& q.rx_log.len() > p.rx_log.len() ==> new.slots[c].addrs.contains_key(path) && new.slots[c].addrs[path] == ev_peer(new.hist[at])
 }
 
@@ -344,7 +344,7 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
     ensures
         took_on(old, new, c, unit_ix(old, u, w, c), path),
 {
-    hide(told);
+    hide(came_along);
     let (s, n) = (old.slots[c], new.slots[c]);
     assert(unit_ok(old, u, new)) by {
         reveal(unit_at);
@@ -496,7 +496,7 @@ proof fn lemma_log_at(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat
 proof fn lemma_there(p: SpecConn, s: SpecSlot, path: PathId, a: Seq<Act>, n: int, m: int, x: Addr)
     requires
         s.q.h3s.conn.v_phase_spec() is Open,
-        told(p, s.q.h3s.conn, path),
+        came_along(p, s.q.h3s.conn, path),
         plains(a.take(n)) == rx_pkts(p),
         plains(a) == rx_pkts(s.q.h3s.conn),
         0 <= n < m <= a.len(),
@@ -557,7 +557,7 @@ proof fn lemma_road_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
     ensures
         led_there(old, new, c, whole_next(old, u, new, w, w2, fs)[w.who[c]], m),
 {
-    hide(told);
+    hide(came_along);
     let j = w.who[c];
     let gs = whole_next(old, u, new, w, w2, fs);
     let (b, a) = (fs[j], gs[j]);

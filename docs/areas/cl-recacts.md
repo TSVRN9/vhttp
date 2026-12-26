@@ -70,7 +70,7 @@ newest, with a frame that is no probing one; RFC 9000 §9.3) moved this one, or 
 |---|---|---|
 | quic | one packet: the active path is the datagram's, or that one does not `reaches` (`path_followed`); then of a datagram (`rx_followed`) | api_spec/conn_paths.rs, followed.rs |
 | quic | of a datagram's packets only the last may be a 1-RTT one (§12.2, `short_ends`) | api_spec/walk_gen.rs |
-| quictls | the same of `receive` and `pump_backlog`, over the refeed (`told`) | followed.rs |
+| quictls | the same of `receive` and `pump_backlog`, over the refeed (`came_along`) | followed.rs |
 | shell | the act in the whole lives | pathed.rs, woven.rs |
 | shell | `roads_told`, in `story::accounted_by`; what it refuses in critic/roads.rs | roads.rs |
 
