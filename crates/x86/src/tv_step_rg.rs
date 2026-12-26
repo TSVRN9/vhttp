@@ -446,7 +446,7 @@ pub open spec fn can_is(ns: Seq<Node>, q: Rho, at: usize, n: u8, w: bool, d: Per
     &&& val(ns, q, at) == val(ns, q, d.p) + d.c && may_at(q.may, val(ns, q, at), n as u64, false) && (w ==> may_at(q.may, val(ns, q, at), n as u64, true))
 }
 
-proof fn lemma_can_is(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, at: usize, n: u8, w: bool, w2: bool, d: Per)
+pub proof fn lemma_can_is(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, at: usize, n: u8, w: bool, w2: bool, d: Per)
     requires pin(q, lay, s0), may_at(q.may, val(ns, q, d.p), d.z, w2), w ==> w2, val(ns, q, at) == wrap(val(ns, q, d.p) + d.c), n_ok(n), d.c + n <= d.z,
     ensures can_is(ns, q, at, n, w, d),
 {
@@ -812,7 +812,7 @@ pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS
         return Some((t, ad));
     }
     proof { lemma_facts_ext(a1, a2, fs@); lemma_ext(a1, a2); }
-    if !in_rgs(a, gs, fs, ad, n) {
+    if !in_rgs(a, gs, fs, ad, n) && !crate::tv_step_tab::in_can(a, fs, ad, n) {
         proof { lemma_ext_trans(a0, a1, a2); }
         return None;
     }

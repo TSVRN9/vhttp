@@ -297,7 +297,8 @@ fn simp1(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
     let ghost (ab, rb) = (*a, r);
     let r = crate::tv_rule_part::part(a, r);
     let ghost (a3, r3) = (*a, r);
-    let r = crate::tv_rule_tag::more(a, r);
+    proof { lemma_ext(ab, a3); lemma_ext_trans(a0, ab, a3); lemma_facts_ext(a0, a3, facts@); }
+    let r = crate::tv_rule_tag::more(a, facts, r);
     proof {
         lemma_ext(ab, a3); lemma_ext_trans(a2, ab, a3); lemma_ext(a2, a3);
         lemma_ext_trans(a2, a3, *a);

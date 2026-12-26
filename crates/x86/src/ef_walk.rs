@@ -810,11 +810,23 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
     let ghost (a1, g2) = (*a, f2@);
     proof { lemma_node_ext(*z, f, bs@, a0, a1, g1, m, st); reveal(z_ok); }
     let f3 = crate::ef_told_rom::rom_told(z.img, a, f2, &st.log);
-    let ghost g3 = f3@;
+    let ghost gt = f3@;
+    let f3 = match crate::ef_tabled::index_of(&z.c, &st, Ghost(a.ns@)) { Some(t) => crate::ef_told_rom::at_index(z.img, a, f3, t), None => { proof { crate::ef_told_rom::lemma_rom_refl(*z.img, a.ns@, gt); } f3 } };
+    proof { crate::ef_told_rom::lemma_rom_trans(*z.img, a.ns@, g2, gt, f3@); }
+    let ghost a1 = *a;
+    proof { lemma_node_ext(*z, f, bs@, a0, a1, g1, m, st); }
+    let ghost (g3, s1) = (f3@, st);
+    let st = crate::ef_tabled::tabled(z.img, &z.t.funs[f].g.gs, a, &z.c, &f3, st);
+    let ghost (a2, s2) = (*a, st);
+    proof { lemma_node_ext(*z, f, bs@, a1, a2, g3, m, s1); }
     let ok = walk_at(z, f, bs, a, f3, m, st, h, fuel, lg);
+    let ghost st = s1;
     proof {
+        lemma_ext_trans(a1, a2, *a);
         lemma_ext_trans(a0, a1, *a);
         if ok {
+            crate::ef_tabled::thm_led_tabled(*z, f as nat, a2, g3, m, s1, s2, h);
+            lemma_led_back(*z, f as nat, a1, a2, g3, m, s1, h);
             crate::ef_told_rom::lemma_led_rom(*z, f as nat, a1.ns@, g2, g3, m, st, h);
             assert(led(*z, f as nat, a1.ns@, g1, m, st, h)) by { reveal(crate::ef_wide::wider); crate::ef_led::lemma_led_begun(*z, f as nat, a1.ns@, g1, g2, m, st, h); }
             lemma_led_back(*z, f as nat, a0, a1, g1, m, st, h);

@@ -265,6 +265,10 @@ or because no value is left between the bounds they give (`tv_few`).
 | a load whose upper bytes are cut off is a load of fewer bytes; a byte moved up inside a wider load, and a question of some bits of `c - x`, are of the byte and of `x` | `tv_rule_swap` |
 | a sum whose parts are cut to 1, 2 or 4 bytes, and which fits, is the sum without the cuts; `b ^ 1` and `1 - b` of a bit are `b == 0`: the borrow of a subtraction byte by byte | `tv_span::uncut` |
 | `y - 1 < y` is `y != 0`; `(x + c) & m` is `x & m` where `c` has no bit of `m`, and a number whose last bits are 0 is at most the last such one below its bound: what a loop unrolled twice knows of its counter | `tv_rule_swap::{counted, even}`, `tv_term::evened` |
+| SHA-256's majority and choice, in the forms that LLVM and MIR write them, have one form each; `c - x` under a mask of `c`'s bits is `x`'s complement | `tv_rule_pick` |
+| a table of the image read at an index that the facts bound is a load there, not a case for each value; an array that one fact lets the run read may be read at an index that stays in it | `tv_step_tab::{sym_tab, in_can}` |
+| an array that MIR reads at an index is the row of loads of the file or of the memory that its elements are, and so an element at an index is one load | `ef_tabled`, `ef_lookup` |
+| the machine reads at an index before it compares, MIR after, when only one value is left: the index is that value, and the load is what the file has there | `ef_told_rom::at_index` |
 | the borrow that goes on from one word to the next, by `add`, `setb`, `sub`, `sbb` or as MIR writes it, where the facts say that the one that came is a bit | `tv_rule_brw::goes_on` |
 | a number put together from its bytes that MIR branches on: as a sum too | `ef_same::restate` |
 | an index that the facts fix is that number | `ef_path::settled` |
@@ -274,6 +278,10 @@ or because no value is left between the bounds they give (`tv_few`).
 | `mem::swap`, `mem::replace`, `mem::take` (`typed_swap_nonoverlapping`) are two typed reads and two typed writes | `ef_swap` |
 
 **How the producer joins two ways that meet.** It runs in rounds: walk, take the nodes where the walk stopped, make cuts of them, join those of one place. Three rules decide how much survives:
+
+**What a cut of a loop over arrays needs** (`sha256::compress`). Where the machine is out of every loop and MIR's block is in one, MIR's state at the loop's head is taken; of states at one block, the one that names the most of
+what the registers hold. An array that both have twice in the frame is found by the names of its elements, too, and each copy that is read at an index becomes a hole. A word that one side names whole and the other by its halves is
+named by its halves in the join.
 
 - MIR's dead locals are forgotten first (`tests/walks/live.rs`): what differs between two ways is often a local that nobody reads again.
 - A byte that is a choice between two that have names is written as that choice (`J::larger` in `tests/walks/join.rs`). The balancing of the AVL tree needed it: a height is `max(l, r) + 1`, the two ways know which is larger,

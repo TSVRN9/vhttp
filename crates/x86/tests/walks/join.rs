@@ -259,8 +259,8 @@ impl J<'_> {
                 let e = y as i128 - x as i128;
                 if (p, q) == (o, n) || e == 0 || d.abs() > 1 << 32 || d % e != 0 || d == 0 { continue; }
                 let z = d / e;
-                // (or as many below 0; or a counter of the machine that MIR's, a word, is multiplied with to have an offset)
-                let words = z > 1 && (x, l[0].2) == (0, 0) && self.words.contains(&(p, q));
+                // (or as many below 0; or a counter of the machine that MIR's, a word, is multiplied with to have an offset, of a lap further on where it is four times that or more)
+                let words = z > 1 && (x == 0 || z >= 4) && l[0].2 == x.wrapping_mul(z as u64) && self.words.contains(&(p, q));
                 if b.is_none() && z < 8 && !words && !(z == -1 && l[1].2.wrapping_add(y) == l[0].2.wrapping_add(x)) { continue; }
                 let v = self.term(p, q);
                 return Some(self.at(b, v, z as u64, l[0].2.wrapping_sub(x.wrapping_mul(z as u64))));
@@ -543,9 +543,10 @@ impl J<'_> {
             let l = low(&mut self.out, 1, x);
             let t = bin_c(&mut self.out, Op::Eq, l, 0, 8);
             if made && self.holds(&Fact { t, v: 0 }) { let t = bin_c(&mut self.out, Op::Lt, l, 1, 8); v.push(Fact { t, v: 0 }); }
-            // or how large the byte is, where they know it otherwise
+            // or how large the byte is, where they know it otherwise (of what is counted that is how far the last lap went)
+            let counts = (0..2).any(|s| matches!(self.a[s].ns[sides[s]], Node::Bin(Op::Add, _, c) if matches!(self.a[s].ns[c], Node::Const(_))));
             let known = [0, 1].map(|s| lows(&mut self.a[s], self.f[s], 1, sides[s]));
-            if known[0] != known[1] { for c in known.into_iter().flatten() { let t = bin_c(&mut self.out, Op::Lt, l, c + 1, 8); v.push(Fact { t, v: 1 }); } }
+            if known[0] != known[1] && !counts { for c in known.into_iter().flatten() { let t = bin_c(&mut self.out, Op::Lt, l, c + 1, 8); v.push(Fact { t, v: 1 }); } }
             if made && top > 0xff { for &b in &bytes { let t = same_byte(&mut self.out, l, b); v.push(Fact { t, v: 1 }); } }
             // the low bytes that both know
             for n in [4, 2, 1] {
@@ -747,6 +748,25 @@ impl J<'_> {
             if left == 0 { break; }
             left -= 1;
             if (0..2).all(|s| self.back(s, f.t).is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, 0))) { r.push(f); }
+        } }
+        r
+    }
+    /// The places of both sides, a word that one names whole and the other by halves by halves on both.
+    fn halved(&mut self, c: [&Vec<Rd>; 2]) -> [Vec<Rd>; 2] {
+        let copy = |v: &Vec<Rd>| v.iter().map(|e| Rd { t: e.t, n: e.n, w: e.w.map(|w| x86::ef_act::Old { n: w.n, t: w.t }), h: e.h }).collect::<Vec<_>>();
+        let mut r = [copy(c[0]), copy(c[1])];
+        for s in 0..2 { for k in 0..c[s].len() {
+            let e = &c[s][k];
+            let Some(w) = e.w else { continue };
+            if w.n != 8 { continue; }
+            let Some(p) = self.over(s, e.t).and_then(|t| self.back(1 - s, t)) else { continue };
+            if !c[1 - s].iter().any(|y| y.t == p && y.w.is_some_and(|w| w.n == 4)) { continue; }
+            let (at, u) = (bin_c(&mut self.a[s], Op::Add, e.t, 4, 8), bin_c(&mut self.a[s], Op::Shr, w.t, 32, 8));
+            let (lo, h) = (low(&mut self.a[s], 4, w.t), if e.h >= 8 { 4 } else { 0 });
+            r[s][k].w = Some(x86::ef_act::Old { n: 4, t: lo });
+            r[s][k].h = h;
+            let o = x86::ef_act::Old { n: 4, t: u };
+            match r[s].iter_mut().find(|e| e.t == at) { Some(e) => if e.w.is_none() { e.w = Some(o); e.h = h; }, None => r[s].push(Rd { t: at, n: 4, w: Some(o), h }) }
         } }
         r
     }
@@ -964,7 +984,8 @@ pub fn sites(x: &Site, y: &Site) -> Result<Site, &'static str> {
     let kept = j.stk(&x.kept, &y.kept, true)?;
     let bare = j.stk(&x.bare, &y.bare, false)?;
     let facts = j.facts();
-    let cans = j.cans([&x.cans, &y.cans]);
+    let cans = j.halved([&x.cans, &y.cans]);
+    let cans = j.cans([&cans[0], &cans[1]]);
     if std::env::var("SHOW").is_ok() { eprintln!("  SITE {} {:x}: vars {} {} -> {}, facts {} {} -> {}, cans {} {} -> {}, slots {} {} -> {}, kept {}, log {}", x.f, x.m.pc, x.nv, y.nv, j.ps.len(), x.facts.len(), y.facts.len(), facts.len(), x.cans.len(), y.cans.len(), cans.len(), x.m.stk.len(), y.m.stk.len(), m.stk.len(), kept.len(), m.log.len()); }
     Ok(Site { f: x.f, to: x.to, facts, m, st, nv: j.ps.len(), area, dest, next: x.next, kept, bare, cans, a: j.out })
 }

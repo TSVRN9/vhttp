@@ -1,5 +1,5 @@
 //! **A load from within a word that has a name.** MIR has read 4 bytes at a place and a fact says what the 8 there are; the machine reads them later, 4 at a time, and the cut between has the
-//! word's name only. The narrow load is then those bits of the name.
+//! word's name only. The narrow load is then those bits of the name (`halves` for two terms, `of_name` as a rule of `tv_rule_tag::more`).
 use crate::tv_case::back_to;
 #[cfg(verus_keep_ghost)]
 use crate::tv_cut::lemma_facts_ext;
@@ -97,6 +97,50 @@ fn half(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
         i += 1;
     }
     false
+}
+
+/// `i`, or for a load from within a word of memory that a fact names the same bytes of the name.
+pub fn of_name(a: &mut Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(i), facts_in(old(a).ns@, fs@),
+    ensures grew(*old(a), *final(a), r), forall|q: Rho| facts_ok(old(a).ns@, q, fs@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); assert(node_ok(a.ns@[i as int], i as int)); }
+    let (n, p) = match a.ns[i] { Node::Load(n, p) => if n == 1 || n == 2 || n == 4 { (n, p) } else { return i }, _ => return i };
+    let mut j: usize = 0;
+    while j < fs.len()
+        invariant a0 == *old(a), a.wf(), *a == a0, ext(a0, a0), a0.has(i), a0.has(p), facts_in(a0.ns@, fs@), n == 1 || n == 2 || n == 4,
+        decreases fs@.len() - j,
+    {
+        let f = fs[j];
+        proof { assert(fs@[j as int].t < a.ns@.len()); assert(node_ok(a.ns@[f.t as int], f.t as int)); }
+        if f.v == 0 { if let Node::Bin(Op::Xor, l, w) = a.ns[f.t] {
+            proof { lemma_node_bin(*a, f.t, Op::Xor, l, w); assert(node_ok(a.ns@[l as int], l as int)); }
+            if let Node::Load(8, o) = a.ns[l] { if let Some(c) = crate::tv_ret::x_off(a, p, o) { if c < 8 && c + n as u64 <= 8 {
+                let u = cut(a, n, l, c);
+                let ghost a1 = *a;
+                let u1 = crate::tv_rule_part::part(a, u);
+                let ghost a2 = *a;
+                proof { lemma_ext_trans(a0, a1, a2); }
+                if u1 != i { proof { assert forall|q: Rho| #[trigger] val(a.ns@, q, i) == val(a0.ns@, q, i) by { lemma_ext_val(a0, a2, q, i); } } return i; }
+                let r = cut(a, n, w, c);
+                proof {
+                    lemma_ext_trans(a0, a2, *a);
+                    assert forall|q: Rho| facts_ok(a0.ns@, q, fs@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
+                        assert(val(a0.ns@, q, fs@[j as int].t) == fs@[j as int].v);
+                        let (s, t) = (val(a0.ns@, q, l), val(a0.ns@, q, w));
+                        assert(s ^ t == 0 ==> s == t) by (bit_vector);
+                        lemma_ext_val(a0, a2, q, i);
+                        lemma_ext_val(a0, a2, q, w);
+                        assert(val(a2.ns@, q, u1) == val(a1.ns@, q, u));
+                    }
+                }
+                return r;
+            } } }
+        } }
+        j += 1;
+    }
+    i
 }
 
 /// `half`, for either of the two. The arena is left as it was.

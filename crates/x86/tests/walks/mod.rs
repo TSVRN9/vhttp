@@ -349,6 +349,20 @@ pub fn sent(a: &Arena, facts: &Vec<Fact>, m: &MS, st: &SSt) -> Vec<(x86::ef_stat
     placed(a, facts, m, st, ob.into_iter().zip(ps).map(|((o, off), p)| (o, p + off)).collect())
 }
 
+/// How many of the bytes `cs` are, by their names, those of the machine's slots from `p` below the return address on.
+fn named(a: &Arena, m: &MS, cs: &[Ck], p: u64) -> usize {
+    let (mut at, mut z) = (0u64, 0);
+    for c in cs {
+        if let (CK::Int(t), Some(s)) = (&c.k, m.stk.iter().find(|s| s.off + at >= p && s.off + at < p + s.n as u64)) {
+            let (t, d) = (*t, s.off + at - p);
+            let is = t == s.t && d == 0 || match a.ns[t] { Node::Low(n, x) => x == s.t && d == 0 && n as u64 == c.n as u64, Node::Bin(Op::Shr, x, y) => x == s.t && x86::tv_term::as_const(a, y) == Some(8 * d), _ => false };
+            if is { z += c.n as usize; }
+        }
+        at += c.n as u64;
+    }
+    z
+}
+
 /// The private arrays of the node `h`, in pieces, that the machine has in its frame: where as many bytes lie side by side in its slots, and say the same where both sides are constant.
 pub fn arrays(h: &x86::ef_walk::Hit) -> Vec<(x86::ef_state::Spot, u64)> {
     let (st, m) = (&h.st, &h.m);
@@ -366,7 +380,7 @@ pub fn arrays(h: &x86::ef_walk::Hit) -> Vec<(x86::ef_state::Spot, u64)> {
         let fit = |p: u64| (0..n).all(|k| match (byte(p - k), vs[k as usize]) { (Some(Some(x)), Some(y)) => x == y, (Some(_), _) => true, _ => false });
         let at: Vec<u64> = m.stk.iter().map(|s| s.off).filter(|&p| p >= n && !todo.iter().any(|x| x.1 == p) && ends(p) && fit(p)).collect();
         // of more than one, that at which the most bytes are known to be the same: the registers saved beside the array may be anything
-        let known = |p: u64| (0..n).filter(|&k| matches!((byte(p - k), vs[k as usize]), (Some(Some(x)), Some(y)) if x == y)).count();
+        let known = |p: u64| (0..n).filter(|&k| matches!((byte(p - k), vs[k as usize]), (Some(Some(x)), Some(y)) if x == y)).count() + named(&h.a, m, cs, p);
         let most = at.iter().map(|p| known(*p)).max();
         let at: Vec<u64> = if at.len() > 1 { at.into_iter().filter(|p| Some(known(*p)) == most).collect() } else { at };
         if let [p] = at[..] { todo.push((*o, p)); }
@@ -427,6 +441,12 @@ fn referent(c: &Cx, t: ctmir::mir::Ty) -> Option<u64> {
 /// The places of the entry `c` that the node at a call of it does not know to be readable.
 pub fn unknown(h: &x86::ef_walk::Hit, c: &Stop) -> Vec<usize> {
     c.cans.iter().filter(|e| e.w.is_none() && !matches!(c.a.ns[e.t], Node::Var(k) if entry_at(h, k).is_some_and(|t| x86::ef_cans::has_can(&h.a, &h.facts, t, e.n)))).map(|e| e.t).collect()
+}
+
+/// What MIR has to itself by the names that the facts give what is in memory: an array that was read at an index is a row of loads since (`ef_tabled`), and a cut would name each word twice.
+pub fn by_name(h: &mut x86::ef_walk::Hit) {
+    let to: BTreeMap<usize, usize> = h.facts.iter().filter(|f| f.v == 0).filter_map(|f| match h.a.ns[f.t] { Node::Bin(Op::Xor, l, t) if matches!(h.a.ns[l], Node::Load(..)) => Some((l, t)), _ => None }).collect();
+    for o in &mut h.st.obs { for c in &mut o.cs { if let CK::Int(t) = c.k { if let Some(u) = to.get(&t) { *c = Ck { n: c.n, k: CK::Int(*u) }; } } } }
 }
 
 /// The places that the facts say may be read, over the terms that a cut has anyway.
@@ -626,8 +646,21 @@ fn stays(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
         let Node::Load(n, at) = h.a.ns[l] else { continue };
         let Some(p) = t.near(at) else { continue };
         if cans.iter().any(|e| e.t == p && e.w.is_some_and(|w| w.n >= n)) { continue; }
-        let Some(x) = t.near(x) else { continue };
         if !x86::ef_cans::has_can(&h.a, &h.facts, at, n as u64) || x86::ef_logs::read(&mut a, &h.facts, &h.m.log, at, n) != Some(l) { continue; }
+        // a word of which only the halves have names
+        if n == 8 && t.old(x).is_none() {
+            let u = bin_c(&mut a, Op::Shr, x, 32, 8);
+            let (lo, hi) = (x86::tv_term::low(&mut a, 4, x), x86::tv_mx::simp(&mut a, &h.facts, u, 16));
+            let mut some = false;
+            for (y, d) in [(lo, 0), (hi, 4)] {
+                if y >= h.a.ns.len() { continue; }
+                let Some(y) = t.old(y) else { continue };
+                let (at, p) = (bin_c(&mut a, Op::Add, at, d, 8), bin_c(&mut t.b, Op::Add, p, d, 8));
+                if at < h.a.ns.len() || d == 0 { told(h, cans, at, p, x86::ef_act::Old { n: 4, t: y }); some = true; }
+            }
+            if some { continue; }
+        }
+        let Some(x) = t.near(x) else { continue };
         told(h, cans, at, p, x86::ef_act::Old { n, t: x });
     }
 }

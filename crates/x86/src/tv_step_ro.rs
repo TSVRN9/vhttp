@@ -209,7 +209,10 @@ pub fn sym_rom(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) ->
     let ghost a0 = *a;
     if let Some(t) = sym_word(a, gs, fs, ad, n) { return Some(t); }
     crate::tv_case::back_to(a, n0, Ghost(a0));
-    sym_arg(a, gs, fs, ad, n)
+    let ghost a1 = *a;
+    if let Some(t) = sym_arg(a, gs, fs, ad, n) { return Some(t); }
+    crate::tv_case::back_to(a, n0, Ghost(a1));
+    crate::tv_step_tab::sym_tab(a, gs, fs, ad, n)
 }
 
 /// A read of `n` bytes at `ad`, if they are a word of the image.

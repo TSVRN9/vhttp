@@ -103,10 +103,10 @@ pub fn tag(a: &mut Arena, i: usize) -> (r: usize)
     match asks(a, i, w, u, k) { Some(r) => r, None => i }
 }
 
-/// The rules of `tv_rule_brw`, of this file and of `tv_rule_swap`, one after the other.
-pub fn more(a: &mut Arena, i: usize) -> (r: usize)
-    requires old(a).wf(), old(a).has(i),
-    ensures grew(*old(a), *final(a), r), forall|q: Rho| #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
+/// The rules of `tv_rule_brw`, of this file, of `tv_rule_swap` and of `tv_rule_pick`, one after the other.
+pub fn more(a: &mut Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(i), facts_in(old(a).ns@, fs@),
+    ensures grew(*old(a), *final(a), r), forall|q: Rho| facts_ok(old(a).ns@, q, fs@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
 {
     let ghost a0 = *a;
     let r = crate::tv_rule_brw::borrow(a, i);
@@ -114,8 +114,14 @@ pub fn more(a: &mut Arena, i: usize) -> (r: usize)
     let s = tag(a, r);
     let ghost a2 = *a;
     let t = crate::tv_rule_swap::swap(a, s);
-    proof { lemma_ext_trans(a0, a1, a2); lemma_ext_trans(a0, a2, *a); }
-    t
+    let ghost a3 = *a;
+    proof { lemma_ext_trans(a0, a1, a2); lemma_ext_trans(a0, a2, a3); crate::tv_cut::lemma_facts_ext(a0, a3, fs@); }
+    let u = crate::tv_rule_pick::pick(a, fs, t);
+    let ghost a4 = *a;
+    proof { lemma_ext_trans(a0, a3, a4); crate::tv_cut::lemma_facts_ext(a0, a4, fs@); }
+    let w = crate::ef_halve::of_name(a, fs, u);
+    proof { lemma_ext_trans(a0, a4, *a); assert forall|q: Rho| facts_ok(a0.ns@, q, fs@) implies #[trigger] val(a.ns@, q, w) == val(a0.ns@, q, i) by { assert(facts_ok(a3.ns@, q, fs@) && facts_ok(a4.ns@, q, fs@)); let _ = (val(a4.ns@, q, u), val(a3.ns@, q, t)); } }
+    w
 }
 
 } // verus!

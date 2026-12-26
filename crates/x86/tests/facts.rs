@@ -150,3 +150,45 @@ fn a_stride_that_is_met() {
     let fs = vec![Fact { t: below, v: 1 }, Fact { t: met, v: 0 }];
     assert_eq!(x86::tv_case::decide(&mut a, &fs, g), None);
 }
+
+/// SHA-256's majority: LLVM has `(a & (b ^ c)) ^ (b & c)`, MIR `(a & b) ^ (a & c) ^ (b & c)`; its choice is a sum with LLVM, and an exclusive or in MIR.
+#[test]
+fn the_functions_of_sha256() {
+    let mut a = Arena { ns: vec![] };
+    let w = |a: &mut Arena, v: usize| { let v = intern(a, Node::Var(v)); low(a, 4, v) };
+    let (x, y, z) = (w(&mut a, 28), w(&mut a, 29), w(&mut a, 30));
+    let mut b = |op: Op, x: usize, y: usize| bin(&mut a, op, x, y, 8);
+    let (t, u) = (b(Op::Xor, y, z), b(Op::And, y, z));
+    let t = b(Op::And, x, t);
+    let llvm = b(Op::Xor, t, u);
+    let (t, v) = (b(Op::And, x, y), b(Op::And, x, z));
+    let t = b(Op::Xor, t, v);
+    let mir = b(Op::Xor, t, u);
+    let other = b(Op::Xor, t, v);
+    let fs = vec![];
+    assert!(x86::ef_same::same_val(&mut a, &fs, llvm, mir, x86::ef_same::NEST));
+    assert!(!x86::ef_same::same_val(&mut a, &fs, llvm, other, x86::ef_same::NEST));
+    let not = bin_c(&mut a, Op::Xor, x, 0xffff_ffff, 8);
+    let mut b = |op: Op, x: usize, y: usize| bin(&mut a, op, x, y, 8);
+    let (t, u) = (b(Op::And, x, y), b(Op::And, not, z));
+    let (sum, xor, wrong) = (b(Op::Add, t, u), b(Op::Xor, t, u), b(Op::Xor, t, z));
+    assert!(x86::ef_same::same_val(&mut a, &fs, sum, xor, x86::ef_same::NEST));
+    assert!(!x86::ef_same::same_val(&mut a, &fs, sum, wrong, x86::ef_same::NEST));
+}
+
+/// An array read at an index is among the bytes that one fact lets the run read, and not a step further.
+#[test]
+fn an_index_within_what_may_be_read() {
+    let mut a = Arena { ns: vec![] };
+    let (rsp, i) = (intern(&mut a, Node::Var(3)), intern(&mut a, Node::Var(28)));
+    let p = bin_c(&mut a, Op::Add, rsp, 0u64.wrapping_sub(0x130), 8);
+    let n = konst(&mut a, 0x100);
+    let can = intern(&mut a, Node::Can(false, p, n));
+    let four = bin_c(&mut a, Op::Mul, i, 4, 8);
+    let at = bin(&mut a, Op::Add, four, p, 8);
+    let (in_it, past) = (bin_c(&mut a, Op::Lt, i, 0x40, 8), bin_c(&mut a, Op::Lt, i, 0x41, 8));
+    let can = Fact { t: can, v: 1 };
+    assert!(x86::tv_step_tab::in_can(&mut a, &vec![can, Fact { t: in_it, v: 1 }], at, 4));
+    assert!(!x86::tv_step_tab::in_can(&mut a, &vec![can, Fact { t: past, v: 1 }], at, 4));
+    assert!(!x86::tv_step_tab::in_can(&mut a, &vec![can], at, 4));
+}
