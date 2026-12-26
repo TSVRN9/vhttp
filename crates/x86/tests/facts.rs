@@ -46,3 +46,28 @@ fn bytes_side_by_side_are_a_word() {
         assert_eq!(r.iter().any(|x| x.t == word && x.v == 1), gap.is_none());
     }
 }
+
+/// The ASCII digit of a remainder: LLVM multiplies back in two steps in 32 bits and puts the `0` on with `|`, MIR divides and adds.
+#[test]
+fn a_digit() {
+    let digit = |base: u64, zero: u64| {
+        let mut a = Arena { ns: vec![] };
+        let v = intern(&mut a, Node::Var(6));
+        let q = bin_c(&mut a, Op::Div, v, 10, 8);
+        let two = bin_c(&mut a, Op::Mul, q, 2, 8);
+        let two = low(&mut a, 4, two);
+        let ten = bin_c(&mut a, Op::Mul, two, 5, 8);
+        let ten = low(&mut a, 4, ten);
+        let w = low(&mut a, 4, v);
+        let d = bin(&mut a, Op::Sub, w, ten, 8);
+        let d = low(&mut a, 1, d);
+        let machine = bin_c(&mut a, Op::Or, d, zero, 8);
+        let back = bin_c(&mut a, Op::Mul, q, base, 8);
+        let r = bin(&mut a, Op::Sub, v, back, 8);
+        let mir = bin_c(&mut a, Op::Add, r, zero, 8);
+        x86::ef_same::same_val(&mut a, &vec![], machine, mir, x86::ef_same::NEST)
+    };
+    assert!(digit(10, 0x30));
+    // `|` is no sum where a remainder may have the bit, and 9 is another base
+    assert!(!digit(10, 0x31) && !digit(10, 0x34) && !digit(9, 0x30));
+}

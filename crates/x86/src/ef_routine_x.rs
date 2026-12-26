@@ -65,7 +65,7 @@ verus! {
 /// `Free`: `rt_free` itself, where `__rust_dealloc` was inlined; `recs`, the address of the records, which it is given.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[allow(inconsistent_fields)]
-pub enum Rou { Alloc, Zeroed { y: u64 }, Dealloc, Free { recs: u64 }, Realloc { y: (u64, u64, u64) }, Sys { nr: u64, last: usize }, Exit }
+pub enum Rou { Alloc, Zeroed { y: u64 }, Dealloc, Free { recs: u64 }, Realloc { y: (u64, u64, u64) }, Sys { nr: u64 }, Exit }
 
 pub open spec fn leaf_is(r: Rou) -> Leaf {
     match r { Rou::Alloc => Leaf::Alloc, Rou::Zeroed { .. } => Leaf::AllocZ, Rou::Dealloc | Rou::Free { .. } => Leaf::Dealloc, Rou::Realloc { .. } => Leaf::Realloc, Rou::Sys { .. } => Leaf::Syscall, Rou::Exit => Leaf::Exit }
@@ -112,7 +112,7 @@ pub open spec fn rou_ok(ns: Seq<Node>, fs: Seq<Fact>, m: MS, a: Seq<SV>, k: u64,
         Rou::Dealloc => gives(ns, fs, a, m, false, 0),
         Rou::Free { recs } => gives(ns, fs, a, m, true, recs),
         Rou::Realloc { .. } => a.len() == 4 && passes(ns, fs, a[0], true, g[7]) && passes(ns, fs, a[1], false, g[6]) && passes(ns, fs, a[2], false, g[2]) && passes(ns, fs, a[3], false, g[1]) && aligned(ns, fs, g[2]),
-        Rou::Sys { nr, last } => k >= 16 && nr != es::nr_exit() && sys_args(ns, fs, m, a, k, nr, last),
+        Rou::Sys { nr } => k >= 16 && nr != es::nr_exit() && exists|last: usize| #[trigger] sys_args(ns, fs, m, a, k, nr, last),
         Rou::Exit => k >= 16 && a.len() == 1 && exists|y: usize| is_int(a[0], 4, y) && #[trigger] low_same(ns, fs, g[7], y),
     }
 }
@@ -137,7 +137,10 @@ pub proof fn thm_routine(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: W
         Rou::Dealloc => { assert(gives(ns, fs, c.args@, m, false, tab.recs)); thm_dealloc(w, t, we, inv, g, tab, false, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d); },
         Rou::Free { recs } => { thm_dealloc(w, t, we, inv, g, tab, true, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d); },
         Rou::Realloc { y } => { thm_realloc(w, t, we, inv, g, tab, y, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d); },
-        Rou::Sys { nr, last } => { thm_sys(w, t, we, inv, g, nr, last, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d); },
+        Rou::Sys { nr } => {
+            let last = choose|last: usize| #[trigger] sys_args(ns, fs, m, c.args@, x.k, nr, last);
+            thm_sys(w, t, we, inv, g, nr, last, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d);
+        },
         Rou::Exit => {
             let y = choose|y: usize| is_int(c.args@[0], 4, y) && #[trigger] low_same(ns, fs, m.g@[7], y);
             thm_exit(w, t, we, inv, g, y, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d);
@@ -177,19 +180,20 @@ fn sys_pass_x(a: &Arena, fs: &Vec<Fact>, m: &MS, args: &Vec<SV>, nr: u64, last: 
     passes_x(a, fs, &args[i + 1], b, y)
 }
 
-fn slot_x(m: &MS, k: u64, last: usize) -> (r: bool)
-    ensures r ==> slot_at(*m, k, last),
+/// The term of the word of the stack above the return address, `k` below the entry's.
+fn slot_x(m: &MS, k: u64) -> (r: Option<usize>)
+    ensures r matches Some(last) ==> slot_at(*m, k, last),
 {
-    if k < 8 { return false; }
+    if k < 8 { return None; }
     let mut j: usize = 0;
     while j < m.stk.len()
         invariant j <= m.stk@.len(), k >= 8,
         decreases m.stk@.len() - j,
     {
-        if m.stk[j].off == k - 8 && m.stk[j].n == 8 && m.stk[j].t == last { return true; }
+        if m.stk[j].off == k - 8 && m.stk[j].n == 8 { return Some(m.stk[j].t); }
         j += 1;
     }
-    false
+    None
 }
 
 /// **`rou_ok` decided.**
@@ -208,8 +212,9 @@ pub fn rou_x(a: &Arena, fs: &Vec<Fact>, Ghost(stk): Ghost<u64>, m: &MS, args: &V
         Rou::Free { recs } => args.len() == 3 && passes_x(a, fs, &args[0], true, m.g[6]) && passes_x(a, fs, &args[1], false, m.g[2]) && passes_x(a, fs, &args[2], false, m.g[1]) && known_x(a, fs, m.g[7], recs),
         Rou::Realloc { .. } => args.len() == 4 && passes_x(a, fs, &args[0], true, m.g[7]) && passes_x(a, fs, &args[1], false, m.g[6]) && passes_x(a, fs, &args[2], false, m.g[2])
             && passes_x(a, fs, &args[3], false, m.g[1]) && pow_x(a, fs, m.g[2]),
-        Rou::Sys { nr, last } => {
-            if k < 16 || nr == 231 || args.len() != 7 || last >= a.ns.len() || !slot_x(m, k, last) || !passes_x(a, fs, &args[0], false, m.g[7]) || !known_x(a, fs, m.g[7], nr) { return false; }
+        Rou::Sys { nr } => {
+            let last = match slot_x(m, k) { Some(t) => t, None => return false };
+            if k < 16 || nr == 231 || args.len() != 7 || last >= a.ns.len() || !passes_x(a, fs, &args[0], false, m.g[7]) || !known_x(a, fs, m.g[7], nr) { return false; }
             let mut i: usize = 0;
             while i < 6
                 invariant
@@ -220,6 +225,7 @@ pub fn rou_x(a: &Arena, fs: &Vec<Fact>, Ghost(stk): Ghost<u64>, m: &MS, args: &V
                 if !sys_pass_x(a, fs, m, args, nr, last, i) { return false; }
                 i += 1;
             }
+            proof { assert(sys_args(a.ns@, fs@, *m, args@, k, nr, last)); }
             true
         },
         Rou::Exit => {

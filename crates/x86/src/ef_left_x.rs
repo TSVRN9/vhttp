@@ -332,6 +332,7 @@ proof fn lemma_cks_as(cs: Seq<Node>, q1: Rho, c: Seq<Ck>, n: Seq<Node>, q: Rho, 
     requires as_one(n, q, m, q1), crate::ef_val::cks_in(n, k), cks_same(cs, q1, c, m, q1, k, ps),
     ensures cks_same(cs, q1, c, n, q, k, ps),
 {
+    if crate::ef_cut::unsaid(c, k) { return; }
     assert forall|i: int| 0 <= i < c.len() implies ck_same(cs, q1, #[trigger] c[i], n, q, k[i], ps) by { assert(crate::ef_val::ck_in(n, k[i])); assert(ck_same(cs, q1, c[i], m, q1, k[i], ps)); }
 }
 

@@ -483,7 +483,7 @@ proof fn lemma_to(a: Arena, b: Arena, y: Sp, cs: Seq<Ck>, st: SSt, r: SSt)
 }
 
 /// How many bytes the chunks from `from` on have.
-fn total_x(cs: &Vec<Ck>, from: usize) -> (r: Option<usize>)
+pub fn total_x(cs: &Vec<Ck>, from: usize) -> (r: Option<usize>)
     requires from <= cs@.len(),
     ensures r matches Some(n) ==> n == total(cs@.skip(from as int)),
     decreases cs@.len() - from,

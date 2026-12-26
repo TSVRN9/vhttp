@@ -66,6 +66,19 @@ pub fn told_one(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
     false
 }
 
+/// What `x` is: by a fact, or a constant more than what is known so.
+fn valued(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: Option<u64>)
+    requires a.wf(), a.has(x), facts_in(a.ns@, fs@),
+    ensures r matches Some(k) ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> val(a.ns@, q, x) == k,
+{
+    if let Some(k) = known(a, fs, x) { return Some(k); }
+    if let Node::Bin(Op::Add, y, z) = a.ns[x] {
+        proof { crate::tv_term::lemma_node_bin(*a, x, Op::Add, y, z); }
+        if let (Some(u), Some(v)) = (known(a, fs, y), known(a, fs, z)) { return Some(u.wrapping_add(v)); }
+    }
+    None
+}
+
 /// Two terms have one value: the same term, or a difference of 0, or both known, or a fact says it.
 pub fn one_val(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
     requires a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@),
@@ -76,7 +89,7 @@ pub fn one_val(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
         proof { assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, x) == val(a.ns@, q, y) by { crate::tv_step_rg::lemma_wrap_id(val(a.ns@, q, y)); assert(val(a.ns@, q, x) == crate::state::wrap(val(a.ns@, q, y) + 0u64)); } }
         return true;
     }
-    if let (Some(u), Some(v)) = (known(a, fs, x), known(a, fs, y)) { return u == v; }
+    if let (Some(u), Some(v)) = (valued(a, fs, x), valued(a, fs, y)) { return u == v; }
     told_one(a, fs, x, y)
 }
 
@@ -548,6 +561,14 @@ pub open spec fn ob_is_at(cs: Seq<Node>, c: Ob, ids: Seq<usize>, ns: Seq<Node>, 
     forall|q: Rho| #[trigger] facts_ok(ns, q, fs) ==> ob_same(cs, sq(ns, q, ids), c, ns, q, k, ps)
 }
 
+/// Whether the cut's `c` says of the bytes that `k` has only how many there are.
+fn blank_x(c: &Vec<Ck>, k: &Vec<Ck>) -> (r: bool)
+    ensures r ==> unsaid(c@, k@),
+{
+    if c.len() != 1 || !matches!(c[0].k, CK::Any) { return false; }
+    match crate::ef_see::total_x(k, 0) { Some(n) => { proof { assert(k@.skip(0) =~= k@); } n == c[0].n }, None => false }
+}
+
 pub fn ob_join(cs: &Arena, c: &Ob, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, fs: &Vec<Fact>, k: &Ob, ps: &Vec<usize>) -> (r: bool)
     requires jn_ok(*cs, ids@, a0, *old(a), fs@), cks_in(a0.ns@, k.cs@),
     ensures jn_ok(*cs, ids@, a0, *final(a), fs@), r ==> ob_is_at(cs.ns@, *c, ids@, a0.ns@, fs@, *k, ps@),
@@ -564,7 +585,10 @@ pub fn ob_join(cs: &Arena, c: &Ob, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a:
         }
     }
     if !c.live { proof { reveal(ob_is_at); } return true; }
-    if c.cs.len() != k.cs.len() { return false; }
+    if c.cs.len() != k.cs.len() {
+        if blank_x(&c.cs, &k.cs) { proof { reveal(ob_is_at); } return true; }
+        return false;
+    }
     let mut j: usize = 0;
     while j < c.cs.len()
         invariant

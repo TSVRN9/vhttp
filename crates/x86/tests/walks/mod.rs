@@ -304,8 +304,6 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
 /// the local itself in memory. Also those that such a one points to. With each, its size.
 pub fn places(h: &x86::ef_walk::Hit, u2: &Fun, c2: &Stop) -> Vec<(x86::ef_state::Spot, u64)> {
     let (st, m, n) = (&h.st, &h.m, h.st.frs.len() - 1);
-    let mut v: Vec<(x86::ef_state::Spot, u64)> = vec![];
-    let of = |o: usize| (0..=n).find_map(|i| st.frs[i].locs.iter().position(|l| matches!(l, LK::Priv(x) if *x == o)).map(|loc| (i, loc)));
     let below = |t: usize| x86::ef_match::past(&h.a, t, V_RSP).map(|p| 0u64.wrapping_sub(p)).filter(|p| *p > 0 && *p < 1 << 28);
     let reg = |t: usize| match c2.a.ns[t] { Node::Var(k) => entry_at(h, k), _ => None };
     let fixed = |t: usize| x86::tv_term::known(&h.a, &h.facts, t);
@@ -320,6 +318,54 @@ pub fn places(h: &x86::ef_walk::Hit, u2: &Fun, c2: &Stop) -> Vec<(x86::ef_state:
         }
     }
     let _ = u2;
+    placed(&h.a, &h.facts, m, st, todo)
+}
+
+/// The same where the machine is at a system call and MIR, on its way there, has pointers to private locals in what it passes on: the kernel reads and writes the frame, so those are there. The
+/// pointers of the last activation and those into the frame among the machine's arguments, each in its order.
+pub fn sent(a: &Arena, facts: &Vec<Fact>, m: &MS, st: &SSt) -> Vec<(x86::ef_state::Spot, u64)> {
+    let below = |t: usize| x86::ef_match::past(a, t, V_RSP).map(|p| 0u64.wrapping_sub(p)).filter(|p| *p > 0 && *p < 1 << 28);
+    let mut ob: Vec<(usize, u64)> = vec![];
+    for l in &st.frs.last().unwrap().locs {
+        let LK::Priv(o) = l else { continue };
+        for c in &st.obs[*o].cs { if let CK::Own { ob: o, off } = c.k { if let Some(off) = x86::tv_term::known(a, facts, off) { if !ob.contains(&(o, off)) { ob.push((o, off)); } } } }
+    }
+    let k = x86::ef_match::called_from(a, m).map_or(0, |x| x.0);
+    let last = m.stk.iter().find(|s| s.off + 8 == k && s.n == 8).map(|s| s.t);
+    let mut ps: Vec<u64> = vec![];
+    for p in [6, 2, 1, 8, 9].iter().map(|&r| m.g[r]).chain(last).filter_map(below) { if !ps.contains(&p) { ps.push(p); } }
+    if ob.len() != ps.len() { return vec![]; }
+    placed(a, facts, m, st, ob.into_iter().zip(ps).map(|((o, off), p)| (o, p + off)).collect())
+}
+
+/// The private arrays of the node `h`, in pieces, that the machine has in its frame: where as many bytes lie side by side in its slots, and say the same where both sides are constant.
+pub fn arrays(h: &x86::ef_walk::Hit) -> Vec<(x86::ef_state::Spot, u64)> {
+    let (st, m) = (&h.st, &h.m);
+    let fixed = |t: usize| x86::tv_term::known(&h.a, &h.facts, t);
+    // the byte `off` below the return address: whether there is one, and what it is known to be
+    let byte = |off: u64| m.stk.iter().find(|s| s.off >= off && s.off - (s.n as u64) < off).map(|s| fixed(s.t).map(|v| (v >> (8 * (s.off - off))) as u8));
+    let mut todo: Vec<(usize, u64)> = vec![];
+    for l in st.frs.iter().flat_map(|f| &f.locs) {
+        let LK::Priv(o) = l else { continue };
+        let cs = &st.obs[*o].cs;
+        if cs.len() < 3 || cs.iter().any(|c| c.n != cs[0].n || !matches!(c.k, CK::Int(_))) { continue; }
+        let n: u64 = cs.iter().map(|c| c.n as u64).sum();
+        let vs: Vec<Option<u8>> = cs.iter().flat_map(|c| { let CK::Int(t) = c.k else { unreachable!() }; let v = fixed(t); (0..c.n).map(move |k| if k < 8 { v.map(|v| (v >> (8 * k)) as u8) } else { None }) }).collect();
+        let ends = |p: u64| m.stk.iter().any(|s| s.off == p) && m.stk.iter().any(|s| s.off - s.n as u64 == p - n);
+        let fit = |p: u64| (0..n).all(|k| match (byte(p - k), vs[k as usize]) { (Some(Some(x)), Some(y)) => x == y, (Some(_), _) => true, _ => false });
+        let at: Vec<u64> = m.stk.iter().map(|s| s.off).filter(|&p| p >= n && !todo.iter().any(|x| x.1 == p) && ends(p) && fit(p)).collect();
+        if let [p] = at[..] { todo.push((*o, p)); }
+    }
+    placed(&h.a, &h.facts, m, st, todo)
+}
+
+/// The locals of `todo`, each at so many bytes below the return address, and those that they point to.
+fn placed(a: &Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, mut todo: Vec<(usize, u64)>) -> Vec<(x86::ef_state::Spot, u64)> {
+    let n = st.frs.len() - 1;
+    let mut v: Vec<(x86::ef_state::Spot, u64)> = vec![];
+    let of = |o: usize| (0..=n).find_map(|i| st.frs[i].locs.iter().position(|l| matches!(l, LK::Priv(x) if *x == o)).map(|loc| (i, loc)));
+    let below = |t: usize| x86::ef_match::past(a, t, V_RSP).map(|p| 0u64.wrapping_sub(p)).filter(|p| *p > 0 && *p < 1 << 28);
+    let fixed = |t: usize| x86::tv_term::known(a, facts, t);
     let mut i = 0;
     while i < todo.len() {
         let (o, p) = todo[i];
@@ -1164,7 +1210,7 @@ pub fn runtime(img: &Image, ss: &[Sym], nm: &BTreeMap<String, u64>) -> (ReTab, V
     let (ze, ra) = (of("19___rust_alloc_zeroed"), of("14___rust_realloc"));
     let zeroed = Rou::Zeroed { y: x86::rt_re::check_zeroed(img, &re, ze).unwrap() };
     let realloc = Rou::Realloc { y: x86::rt_re::check_realloc(img, &re, ra).unwrap() };
-    (re, vec![(Rou::Alloc, of("12___rust_alloc")), (Rou::Dealloc, of("14___rust_dealloc")), (Rou::Free { recs: re.recs }, re.free), (zeroed, ze), (realloc, ra), (Rou::Sys { nr: 0, last: 0 }, nm["rt_sys6"]), (Rou::Exit, nm["rt_exit"])])
+    (re, vec![(Rou::Alloc, of("12___rust_alloc")), (Rou::Dealloc, of("14___rust_dealloc")), (Rou::Free { recs: re.recs }, re.free), (zeroed, ze), (realloc, ra), (Rou::Sys { nr: 0 }, nm["rt_sys6"]), (Rou::Exit, nm["rt_exit"])])
 }
 
 /// A cut at the node `h`, whose stack pointer is `k` below the entry's: its terms are variables where no register, slot or object is left of what they are made of. `ret`: the return
@@ -1257,7 +1303,7 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
         (Leaf::AllocZ, Rou::Zeroed { y }) => Rou::Zeroed { y },
         (Leaf::Realloc, Rou::Realloc { y }) => Rou::Realloc { y },
         (Leaf::Dealloc, r @ (Rou::Dealloc | Rou::Free { .. })) | (Leaf::Exit, r @ Rou::Exit) => r,
-        (Leaf::Syscall, Rou::Sys { .. }) => Rou::Sys { nr: known(7).ok_or("a system call's number")?, last: m.stk.iter().find(|s| s.off + 8 == k && s.n == 8).ok_or("a system call's last argument")?.t },
+        (Leaf::Syscall, Rou::Sys { .. }) => Rou::Sys { nr: known(7).ok_or("a system call's number")? },
         _ => { if std::env::var("SHOW").is_ok() { eprintln!("OTHER {:x} mir {:?}; facts {}", m.pc, st.frs.iter().map(|f| (f.inst, f.bb)).collect::<Vec<_>>(), h.facts.iter().map(|f| format!("{} = {:x}", show(&h.a, f.t, 6), f.v)).collect::<Vec<_>>().join("; ")); } return Err("another routine than MIR's") },
     };
     let (c0, d1) = cut_of(h, u, k, (!tail).then_some(pc), Some(&c.d), !matches!(r, Rou::Sys { .. }));

@@ -687,6 +687,20 @@ pub proof fn lemma_le_word(m: Map<u64, u8>, a: u64, n: u8)
 /// `rsp0 + c` is above the return address, where argument words are.
 fn at_arg(c: u64) -> bool { 8 <= c && c < 8 + 8 * (V_CUT - V_ARG) as u64 }
 
+/// What a known index adds to the base; 0 without one.
+fn past(a: &Arena, m: &MS, mm: Mem) -> (r: Option<u64>)
+    requires a.wf(), m.g@.len() == 16, forall|j: int| 0 <= j < 16 ==> #[trigger] m.g@[j] < a.ns@.len(),
+{
+    match mm.index {
+        None => Some(0),
+        Some(g) => {
+            let i = gix(g);
+            proof { assert(m.g@[i as int] < a.ns@.len()); }
+            match as_const(a, m.g[i]) { Some(x) => Some(x.wrapping_mul(mm.scale as u64)), None => None }
+        },
+    }
+}
+
 /// Whether the operand is memory whose base is not an address in the stack frame, or which is in a hole of it or above it.
 pub fn off_stack(a: &Arena, stk: u64, m: &MS, src: Opnd) -> (r: bool)
     requires a.wf(), ms_in(a.ns@, stk, *m),
@@ -697,7 +711,7 @@ pub fn off_stack(a: &Arena, stk: u64, m: &MS, src: Opnd) -> (r: bool)
             Some(g) => {
                 let i = gix(g);
                 proof { assert(m.g@[i as int] < a.ns@.len()); }
-                match resolve(a, m.g[i]) { Some(c) => m.hs.len() > 0 && (mm.index.is_some() || at_hole(&m.hs, c.wrapping_add(i2u(mm.disp)))) || mm.index.is_none() && at_arg(c.wrapping_add(i2u(mm.disp))), None => true }
+                match resolve(a, m.g[i]) { Some(c) => m.hs.len() > 0 && (match past(a, m, mm) { Some(x) => at_hole(&m.hs, c.wrapping_add(x).wrapping_add(i2u(mm.disp))), None => true }) || mm.index.is_none() && at_arg(c.wrapping_add(i2u(mm.disp))), None => true }
             },
             None => true,
         },

@@ -340,9 +340,14 @@ pub open spec fn ck_same(cs: Seq<Node>, q2: Rho, c: Ck, ns: Seq<Node>, q: Rho, k
     }
 }
 
-pub open spec fn cks_same(cs: Seq<Node>, q2: Rho, c: Seq<Ck>, ns: Seq<Node>, q: Rho, k: Seq<Ck>, ps: Seq<usize>) -> bool {
+pub open spec fn cks_each(cs: Seq<Node>, q2: Rho, c: Seq<Ck>, ns: Seq<Node>, q: Rho, k: Seq<Ck>, ps: Seq<usize>) -> bool {
     c.len() == k.len() && forall|i: int| 0 <= i < c.len() ==> ck_same(cs, q2, #[trigger] c[i], ns, q, k[i], ps)
 }
+
+/// `c` says of the bytes only how many there are: whatever pieces they lie in, as what is left of a value that the next round writes anew.
+pub open spec fn unsaid(c: Seq<Ck>, k: Seq<Ck>) -> bool { c.len() == 1 && c[0].k is Any && c[0].n == crate::ef_store::total(k) }
+
+pub open spec fn cks_same(cs: Seq<Node>, q2: Rho, c: Seq<Ck>, ns: Seq<Node>, q: Rho, k: Seq<Ck>, ps: Seq<usize>) -> bool { unsaid(c, k) || cks_each(cs, q2, c, ns, q, k, ps) }
 
 pub open spec fn ob_same(cs: Seq<Node>, q2: Rho, c: Ob, ns: Seq<Node>, q: Rho, k: Ob, ps: Seq<usize>) -> bool { (c.live ==> k.live) && c.al == k.al && pos_same(sp0(q2), c.pos, sp0(q), k.pos) && (c.live ==> cks_same(cs, q2, c.cs@, ns, q, k.cs@, ps)) }
 
@@ -678,12 +683,25 @@ pub open spec fn vals_same(cs: Seq<Node>, q2: Rho, q3: Rho) -> bool { forall|i: 
 pub proof fn lemma_cks_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho, c: Seq<Ck>, ns: Seq<Node>, q: Rho, k: Seq<Ck>, bs: Seq<AB>)
     requires cks_ok(v, ns, q, k, bs), cks_same(cs, q3, c, ns, q, k, ps), vals_same(cs, q2, q3), forall|i: int| 0 <= i < ps.len() ==> #[trigger] ps[i] < v.ob.len(),
     ensures cks_ok(v_next(v, ps), cs, q2, c, bs),
+{
+    if unsaid(c, k) {
+        crate::ef_store::lemma_total(v, ns, q, k, bs);
+        assert(c.drop_first().len() == 0);
+        assert(bs.take(c[0].n as int) =~= bs);
+        assert(ck_ok(v_next(v, ps), cs, q2, c[0], bs));
+        reveal_with_fuel(cks_ok, 2);
+    } else { lemma_each_next(v, ps, cs, q2, q3, c, ns, q, k, bs); }
+}
+
+proof fn lemma_each_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho, c: Seq<Ck>, ns: Seq<Node>, q: Rho, k: Seq<Ck>, bs: Seq<AB>)
+    requires cks_ok(v, ns, q, k, bs), cks_each(cs, q3, c, ns, q, k, ps), vals_same(cs, q2, q3), forall|i: int| 0 <= i < ps.len() ==> #[trigger] ps[i] < v.ob.len(),
+    ensures cks_ok(v_next(v, ps), cs, q2, c, bs),
     decreases c.len(),
 {
     if c.len() > 0 {
         assert(ck_same(cs, q3, c[0], ns, q, k[0], ps));
         assert forall|i: int| 0 <= i < c.drop_first().len() implies ck_same(cs, q3, #[trigger] c.drop_first()[i], ns, q, k.drop_first()[i], ps) by { assert(ck_same(cs, q3, c[i + 1], ns, q, k[i + 1], ps)); }
-        lemma_cks_next(v, ps, cs, q2, q3, c.drop_first(), ns, q, k.drop_first(), bs.skip(c[0].n as int));
+        lemma_each_next(v, ps, cs, q2, q3, c.drop_first(), ns, q, k.drop_first(), bs.skip(c[0].n as int));
     }
 }
 

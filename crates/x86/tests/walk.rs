@@ -60,6 +60,9 @@ fn unwritten(is: &[(u64, x86::isa::Instr)], pc: u64, at: Option<&(x86::tv_term::
     (0..w as u64).map(|k| off - k).filter(|o| !m.stk.iter().any(|s| s.off >= *o && s.off - (s.n as u64) < *o) && !m.hs.iter().any(|h| h.off >= *o && h.off - h.n < *o) && !u.raws.contains(&(*o, 1))).collect()
 }
 
+/// Whether an instruction addresses the frame by `rsp` and another register.
+fn indexed(is: &[(u64, x86::isa::Instr)]) -> bool { is.iter().any(|i| x86::tv_rom::mem_of(&i.1).is_some_and(|(mm, _)| mm.base.is_some_and(|b| b as usize == 4) && mm.index.is_some())) }
+
 /// `p`, or the comparison before it whose flags are read after it: a cut keeps no flags.
 fn whole(is: &[(u64, x86::isa::Instr)], p: u64) -> u64 {
     use x86::isa::{Alu, Instr};
@@ -175,6 +178,8 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
         match best {
             Some((n, k, c)) if n == 0 || of.len() >= WAYS => return Ok((Some(k), c)),
             Some(_) => { apart.get_or_insert(y); },
+            // none has this shape, as where a local has its place in the frame from the second round on
+            None if of.len() < WAYS => { apart.get_or_insert(y); },
             None => return Err(bad.unwrap()),
         }
     }
@@ -336,6 +341,8 @@ fn all_functions() {
     let (home, mut fit) = (args::copies(&cuts), vec![None::<args::Fits>; n]);
     // an entry that says nothing of an argument is an attempt: if the function is lost from it, the calls that asked for it are at fault, and it is not tried again
     let (mut forgot, mut dead) = (vec![0; n], vec![false; n]);
+    // lost because a routine is given another thing than MIR says, as where a constant that every call passes is in the function itself
+    let mut poor = vec![false; n];
     // loop heads of the machine that MIR has no place for: LLVM's loop for one large assignment or swap. Its count is a constant, so the walk goes through it lap by lap
     let mut through = vec![Vec::<u64>::new(); n];
     let mut early = vec![Early::No; n];
@@ -412,6 +419,7 @@ fn all_functions() {
                 };
                 let bad = match leaf_call(h, &t.t.funs[f], &rts) {
                     Err(e) => e,
+                    Ok((l, _)) if !join::given(&l, h) => { poor[f] = true; "a routine's arguments" }
                     Ok((l, _)) if calls.iter().any(|y| y.0.c0.f == f && (y.0.y.c1.m.pc, y.0.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc)) => { again.push(i); continue }
                     Ok((l, lc)) if t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st)).count() >= WAYS => {
                         // one call instead of several, on what they have in common
@@ -419,7 +427,7 @@ fn all_functions() {
                         if mine.is_empty() { again.push(i); continue }
                         if matches!(l.r, Rou::Exit | Rou::Sys { .. }) && std::env::var("SHOW").is_ok() { for &k in &mine { let y = &t.t.leafs[k]; eprintln!("  SYS {:x} {}: {}", h.m.pc, s.name, join::missed_leaf(&t.c, t.t.funs, y, &t.t.cuts[y.to], h)); } }
                         // with the one that has most in common with it
-                        let with = |k: usize| { let y = &t.t.leafs[k]; (k, if matches!(l.r, Rou::Exit | Rou::Sys { .. }) || l.r != y.r { Err("too many calls of a leaf") } else { join::together(&y.c0, &l.c0, Some([&y.y.d1, &l.y.d1])).map(|(c, d, n)| (c, d.unwrap(), n)) }) };
+                        let with = |k: usize| { let y = &t.t.leafs[k]; (k, if l.r != y.r { Err("too many calls of a leaf") } else { join::together(&y.c0, &l.c0, Some([&y.y.d1, &l.y.d1])).map(|(c, d, n)| (c, d.unwrap(), n)) }) };
                         let rs: Vec<_> = std::thread::scope(|w| { let hs: Vec<_> = mine.iter().map(|&k| { let with = &with; w.spawn(move || with(k)) }).collect(); hs.into_iter().map(|h| h.join().unwrap()).collect() });
                         let (k, r) = rs.into_iter().min_by_key(|(_, r)| r.as_ref().map_or((1, 0, 0, 0), |(c, _, n)| (0, *n, c.nv, usize::MAX - c.facts.len()))).unwrap();
                         let ways = t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st)).count();
@@ -507,6 +515,7 @@ fn all_functions() {
                                 if std::env::var("SHOW").is_ok() { eprintln!("FIT {} {v:?}", ss[at[h.to]].name); }
                                 fit[h.to] = Some(v);
                                 refit.insert(h.to);
+                                if poor[h.to] { (poor[h.to], lost[h.to], dead[h.to]) = (false, false, false); }
                             }
                         }
                     }
@@ -544,6 +553,14 @@ fn all_functions() {
                 why.entry(bad.into()).or_default().push(format!("{:x} {}", h.m.pc, s.name));
                 continue;
             }
+            // the kernel is to have what MIR still holds to itself
+            if let Some((a, fs, st, m1)) = lg.at.as_ref().filter(|x| rts.iter().any(|r| r.1 == x.3.pc && matches!(r.0, Rou::Sys { .. }))) {
+                let ps: Vec<_> = walks::sent(a, fs, m1, st).into_iter().filter(|(p, n)| *n <= p.pos && p.pos <= t.t.funs[f].g.stk && !t.rd.spots.iter().chain(moved.iter().map(|(x, _)| x)).any(|q| (q.root, q.up, q.inst, q.loc) == (p.root, p.up, p.inst, p.loc))).collect();
+                if !ps.is_empty() {
+                    if std::env::var("SHOW").is_ok() { eprintln!("SENT {} {:?}", s.name, ps.iter().map(|(p, n)| (p.up, p.inst, p.loc, p.pos, *n)).collect::<Vec<_>>()); }
+                    moved.extend(ps); fresh.insert(f); continue;
+                }
+            }
             // the machine waits at a stop of its own for MIR: a cut there
             if let Some(pc) = lg.pins.last().map(|h| h.m.pc).filter(|p| *p >= s.at && *p - s.at < s.size) {
                 let v: Vec<x86::ef_walk::Hit> = lg.pins.drain(..).filter(|h| h.m.pc == pc).collect();
@@ -553,6 +570,14 @@ fn all_functions() {
                 let rounds = loops(&dis(&bytes(&img, s.at, s.size), s.at)).contains(&pc);
                 let to: Vec<usize> = if rounds { vec![] } else { calls_of[f].iter().map(|&k| t.t.funs[k].inst).collect() };
                 let lap = on.is_empty() && !v.iter().any(own) && counted(&dis(&bytes(&img, s.at, s.size), s.at), pc, |r| v.iter().all(|h| matches!(h.a.ns[h.m.g[r]], x86::tv_term::Node::Const(_))));
+                // an array of the frame that the machine goes through by a register: a slot is at a fixed place
+                if rounds && !lap && indexed(&dis(&bytes(&img, s.at, s.size), s.at)) {
+                    let ps: Vec<_> = walks::arrays(&v[0]).into_iter().filter(|(p, n)| *n <= p.pos && p.pos <= t.t.funs[f].g.stk && !t.rd.spots.iter().chain(moved.iter().map(|(x, _)| x)).any(|q| (q.root, q.up, q.inst, q.loc) == (p.root, p.up, p.inst, p.loc))).collect();
+                    if !ps.is_empty() {
+                        if std::env::var("SHOW").is_ok() { eprintln!("ARRAY {} {:?}", s.name, ps.iter().map(|(p, n)| (p.up, p.inst, p.loc, p.pos, *n)).collect::<Vec<_>>()); }
+                        moved.extend(ps); fresh.insert(f); continue;
+                    }
+                }
                 // why each cut that is there does not take it
                 if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { for (k, c) in &on { for h in &v { if way(&h.st) == way(&c.st) { let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() }; let fs = x86::ef_lent::off_lent(vstd::prelude::Ghost::assume_new(), vstd::prelude::Ghost::assume_new(), &t.t.funs[f], &mut a, h.facts.clone(), &h.m.log); eprintln!("  NOT {pc:x} by cut {k}: {:?}", join::missed(c, &a, &fs, &h.m, &h.st, &vec![])); } } } }
                 match if lap { Err(WRITES) } else { pin(&m, &t.t.funs[f], &v, &on, &to, &walks::regs::dead(&dis(&bytes(&img, s.at, s.size), s.at), pc), &mut early[f]) } {
@@ -566,6 +591,7 @@ fn all_functions() {
                         fresh.insert(f);
                         continue
                     }
+                    Err(e) if !on.is_empty() => if std::env::var("SHOW").is_ok() { eprintln!("  NO PIN {pc:x} {e} {}", s.name); },
                     Err(e) => if on.is_empty() { lost[f] = true; if std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d)) { for h in &v { eprintln!("==== pin {:?}", way(&h.st)); node(&h.a, &h.facts, &h.st, &h.m); } } why.entry(e.into()).or_default().push(format!("{pc:x} {}", s.name)); continue }
                 }
             }

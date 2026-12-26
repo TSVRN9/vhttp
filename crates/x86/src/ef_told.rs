@@ -1,6 +1,6 @@
 //! The numbers settled for typed reads (`ef_seg::told`, `told_own`) from one relation to the next (docs/x86/bytes.md §2).
 #[cfg(verus_keep_ghost)]
-use crate::ef_cut::{ck_same, cks_same, ob_same, picks, v_next, vals_same};
+use crate::ef_cut::{unsaid, ck_same, cks_each, cks_same, ob_same, picks, v_next, vals_same};
 #[cfg(verus_keep_ghost)]
 use crate::ef_mem::{aside, private};
 #[cfg(verus_keep_ghost)]
@@ -79,6 +79,16 @@ proof fn lemma_tells_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho
         forall|i: int| 0 <= i < g2.pl.len() && #[trigger] g2.pl[i] != 0 ==> ps[i] < g.pl.len() && g.pl[ps[i] as int] == g2.pl[i],
         forall|i: int| 0 <= i < bs.len() ==> ((#[trigger] (g.f)(o + i)) is Some ==> has_prov(bs[i])),
     ensures tells(cs, q2, c, g2, o),
+{
+    if unsaid(c, k) { assert(c.drop_first().len() == 0); reveal_with_fuel(tells, 2); } else { lemma_tells_each(v, ps, cs, q2, q3, c, ns, q, k, bs, g, g2, o); }
+}
+
+proof fn lemma_tells_each(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho, c: Seq<Ck>, ns: Seq<Node>, q: Rho, k: Seq<Ck>, bs: Seq<AB>, g: Told, g2: Told, o: int)
+    requires
+        cks_ok(v, ns, q, k, bs), cks_each(cs, q3, c, ns, q, k, ps), vals_same(cs, q2, q3), tells(ns, q, k, g, o), g2.f == g.f,
+        forall|i: int| 0 <= i < g2.pl.len() && #[trigger] g2.pl[i] != 0 ==> ps[i] < g.pl.len() && g.pl[ps[i] as int] == g2.pl[i],
+        forall|i: int| 0 <= i < bs.len() ==> ((#[trigger] (g.f)(o + i)) is Some ==> has_prov(bs[i])),
+    ensures tells(cs, q2, c, g2, o),
     decreases c.len(),
 {
     hide(crate::eff_abi::byte_rep);
@@ -88,7 +98,7 @@ proof fn lemma_tells_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho
         assert forall|i: int| 0 <= i < c.drop_first().len() implies ck_same(cs, q3, #[trigger] c.drop_first()[i], ns, q, k.drop_first()[i], ps) by { assert(ck_same(cs, q3, c[i + 1], ns, q, k[i + 1], ps)); }
         let e = bs.skip(n);
         assert forall|i: int| 0 <= i < e.len() implies ((#[trigger] (g.f)(o + n + i)) is Some ==> has_prov(e[i])) by { assert((g.f)(o + (n + i)) is Some ==> has_prov(bs[n + i])); }
-        lemma_tells_next(v, ps, cs, q2, q3, c.drop_first(), ns, q, k.drop_first(), e, g, g2, o + n);
+        lemma_tells_each(v, ps, cs, q2, q3, c.drop_first(), ns, q, k.drop_first(), e, g, g2, o + n);
         if let Some(w) = word_of_ck(cs, q2, g2.pl, c[0]) {
             assert forall|i: int| 0 <= i < 8 implies ((#[trigger] (g2.f)(o + i)) matches Some(x) ==> x == crate::abi_pass::byte_of(w, i)) by {
                 assert((g.f)(o + i) == (g2.f)(o + i));

@@ -125,6 +125,29 @@ impl J<'_> {
                 return r;
             }
         }
+        // numbers on one side, and as far from another pair on both: two counters of one loop where it is entered at a known round
+        let apart = |a: &Arena, t: usize| match a.ns[t] { Node::Bin(Op::Add, x, c) => if let Node::Const(c) = a.ns[c] { (x, c) } else { (t, 0) }, _ => (t, 0) };
+        for s in 0..2 {
+            let ([t, u], e) = ([o, n], 1 - s);
+            let (c, z) = if s == 0 { (t, u) } else { (u, t) };
+            let (Node::Const(c), false) = (self.a[s].ns[c], matches!(self.a[e].ns[z], Node::Const(_))) else { continue };
+            let (b, k) = apart(&self.a[e], z);
+            for i in 0..self.all.len() {
+                let w = self.all[i];
+                if w == (o, n) || self.busy.contains(&w) { continue; }
+                let (x, y) = if s == 0 { w } else { (w.1, w.0) };
+                let Node::Const(x) = self.a[s].ns[x] else { continue };
+                let (g, l) = apart(&self.a[e], y);
+                if g != b || c == x || c.wrapping_sub(x) != k.wrapping_sub(l) { continue; }
+                self.busy.push((o, n));
+                let r = self.term(w.0, w.1);
+                self.busy.pop();
+                if let Some(x) = self.to.get(&(o, n)) { return *x; }
+                let r = bin_c(&mut self.out, Op::Add, r, c.wrapping_sub(x), 8);
+                self.to.insert((o, n), r);
+                return r;
+            }
+        }
         // one is a sum with a constant: the same sum of a pair that there is, though on the other side it may be written otherwise, or be a constant itself
         let sum = |a: &Arena, t: usize| { let (k, x) = match a.ns[t] { Node::Low(k, x) => (k, x), _ => (8, t) }; match a.ns[x] { Node::Bin(Op::Add, _, c) => if let Node::Const(c) = a.ns[c] { Some((k, c)) } else { None }, _ => None } };
         for (k, c) in [sum(&self.a[0], o), sum(&self.a[1], n)].into_iter().flatten() {
@@ -668,7 +691,13 @@ impl J<'_> {
             if (o.al, o.pos) != (q.al, q.pos) { return Err("join: an object"); }
             // one that only one way has alive is not known to be
             if !o.live || !q.live { obs.push(Ob { cs: vec![], live: false, al: o.al, pos: o.pos }); continue; }
-            if o.cs.len() != q.cs.len() { return Err("join: chunks"); }
+            // in other pieces: what is left of a value that is written anew before it is read, as the result of a checked sum
+            if o.cs.len() != q.cs.len() {
+                let n = |v: &Vec<Ck>| v.iter().map(|c| c.n).sum::<usize>();
+                if n(&o.cs) != n(&q.cs) { return Err("join: an object's size"); }
+                obs.push(Ob { cs: vec![Ck { n: n(&o.cs), k: CK::Any }], live: true, al: o.al, pos: o.pos });
+                continue;
+            }
             let mut cs = vec![];
             for (c, d) in o.cs.iter().zip(&q.cs) { cs.push(self.ck(*c, *d).ok_or("join: a chunk")?); }
             obs.push(Ob { cs, live: o.live, al: o.al, pos: o.pos });
@@ -925,7 +954,13 @@ pub fn missed_leaf(c: &ctmir::sem_eff_xt::Cx, us: &[Fun], y: &Lc, c2: &Stop, h: 
     let bs: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
     let (ids, ps) = x86::ef_match::at_cut(&y.c0, &mut a, &h.facts, &h.m, &h.st);
     let c1 = &y.y.c1;
-    if !x86::ef_routine_x::rou_x(&a, &h.facts, Ghost::assume_new(), &h.m, &l.args, y.k, y.r) { return "the registers are not the arguments".into(); }
+    let mut based = h.facts.clone();
+    based.push(Fact { t: bs[0], v: 0 });
+    if !x86::ef_routine_x::rou_x(&a, &based, Ghost::assume_new(), &h.m, &l.args, y.k, y.r) {
+        let of = |x: &x86::ef_callee::SV| x.cs.iter().map(|c| match c.k { CK::Int(t) | CK::Word(t) => super::show(&a, t, 8), CK::Own { ob, off } => format!("object {ob} at {}", super::show(&a, off, 5)), _ => "?".into() }).collect::<Vec<_>>().join(" ");
+        let regs = [7, 6, 2, 1, 8, 9].map(|r| super::show(&a, h.m.g[r], 8)).join(", ");
+        return format!("the registers are not the arguments: {} | {regs}", l.args.iter().map(of).collect::<Vec<_>>().join(", "));
+    }
     if !x86::ef_left_x::comes_back_x(Ghost::assume_new(), u, &y.c0, c1, y.k, x86::ef_seg_leaf::need_x(y.r), Ghost::assume_new()) { return "the cut after the return".into(); }
     if !x86::ef_arrive::joins_x(Ghost::assume_new(), u, &y.c0, &bs, &mut a, &h.facts, Ghost::assume_new(), &h.m, &h.st, &ids, &ps) {
         let e = missed(&y.c0, &a, &h.facts, &h.m, &h.st, &vec![]);
@@ -940,6 +975,15 @@ pub fn missed_leaf(c: &ctmir::sem_eff_xt::Cx, us: &[Fun], y: &Lc, c2: &Stop, h: 
     if l.k.is_none() { return "it does not return".into(); }
     if x86::ef_dest_x::lands_x(Ghost::assume_new(), u, c1, c2, &y.y.d1, &cs, n, l.k.unwrap(), &y.y.bs, &y.y.ids, &y.y.ps).is_none() { return "the cut that follows".into(); }
     "nothing".into()
+}
+
+/// Whether the machine gives the routine of the call `y`, made at the node `h`, what MIR gives it.
+pub fn given(y: &Lc, h: &x86::ef_walk::Hit) -> bool {
+    use vstd::prelude::*;
+    let mut a = Arena { ns: h.a.ns.clone() };
+    let mut based = h.facts.clone();
+    based.push(Fact { t: var(&mut a, 0), v: 0 });
+    x86::ef_routine_x::rou_x(&a, &based, Ghost::assume_new(), &h.m, &h.leaf.as_ref().unwrap().1.args, y.k, y.r)
 }
 
 /// Why the copy `y` does not take the node `h`.

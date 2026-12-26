@@ -361,7 +361,7 @@ pub fn shift(a: &mut Arena, fs: &Vec<Fact>, t: usize) -> (r: usize)
 {
     let ghost a0 = *a;
     proof { lemma_ext(a0, a0); }
-    let (k, e) = match power(a, t) { Some(x) => x, None => return t };
+    let (k, e) = match power(a, t) { Some(x) => x, None => return sum_of(a, fs, t) };
     let p = crate::tv_simp::low_in(a, fs, 1, e);
     let ghost a1 = *a;
     proof { lemma_facts_ext(a0, a1, fs@); assert(node_ok(a.ns@[p as int], p as int)); }
@@ -402,6 +402,88 @@ pub fn shift(a: &mut Arena, fs: &Vec<Fact>, t: usize) -> (r: usize)
         }
     }
     r
+}
+
+proof fn lemma_apart(r: u64, c: u64, w: u64)
+    requires r <= w, w & c == 0, w & add(w, 1) == 0,
+    ensures op_val(Op::Or, r, c) == op_val(Op::Add, r, c),
+{
+    assert(r & c == 0) by (bit_vector) requires r <= w, w & c == 0, w & add(w, 1) == 0;
+    assert(r | c == add(r, c) && add(r, c) >= r) by (bit_vector) requires r & c == 0;
+    assert(r + c <= u64::MAX) by (bit_vector) requires r & c == 0;
+    vstd::arithmetic::div_mod::lemma_small_mod((r + c) as nat, 0x1_0000_0000_0000_0000);
+}
+
+/// The least of a few masks that holds all up to `h` and none of the bits of `c`.
+fn over(h: u64, c: u64) -> (r: Option<u64>)
+    ensures r matches Some(w) ==> h <= w && w & c == 0 && w & add(w, 1) == 0,
+{
+    proof { assert(15u64 & add(15, 1) == 0 && 255u64 & add(255, 1) == 0 && 0xffffu64 & add(0xffff, 1) == 0) by (bit_vector); }
+    let w = if h <= 15 { 15u64 } else if h <= 255 { 255 } else if h <= 0xffff { 0xffff } else { return None };
+    if w & c == 0 { Some(w) } else { None }
+}
+
+/// `t` as a sum, if it is `x | c` and the facts leave `x` no bit of `c`.
+pub fn sum_of(a: &mut Arena, fs: &Vec<Fact>, t: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(t), facts_in(old(a).ns@, fs@),
+    ensures grew(*old(a), *final(a), r), forall|q: Rho| facts_ok(old(a).ns@, q, fs@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, t),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); }
+    let (x, y) = match a.ns[t] { Node::Bin(Op::Or, x, y) => (x, y), _ => return t };
+    proof { lemma_node_bin(a0, t, Op::Or, x, y); }
+    let c = match as_const(a, y) { Some(c) => c, None => return t };
+    proof { lemma_node_const(a0, y, c); }
+    let h = crate::tv_term::range(a, fs, x).1;
+    match over(h, c) {
+        None => t,
+        Some(w) => {
+            let r = bin_c(a, Op::Add, x, c, 8);
+            proof {
+                assert forall|q: Rho| facts_ok(a0.ns@, q, fs@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, t) by { lemma_apart(val(a0.ns@, q, x), c, w); }
+            }
+            r
+        },
+    }
+}
+
+proof fn lemma_digit(v: u64, k: u64, c: u64, w: u64)
+    requires k > 0, k - 1 <= w, w & c == 0, w & add(w, 1) == 0,
+    ensures ({ let r = op_val(Op::Sub, v, op_val(Op::Mul, op_val(Op::Div, v, k), k)); op_val(Op::Or, r, c) == op_val(Op::Add, r, c) }),
+{
+    let d = v as int / k as int;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(v as int, k as int);
+    vstd::arithmetic::div_mod::lemma_mod_bound(v as int, k as int);
+    assert(0 <= d <= v) by (nonlinear_arith) requires d == v as int / k as int, k > 0, v >= 0;
+    assert(d * k == k * d && d * k >= 0) by (nonlinear_arith) requires k > 0, d >= 0;
+    vstd::arithmetic::div_mod::lemma_small_mod((d * k) as nat, 0x1_0000_0000_0000_0000);
+    vstd::arithmetic::div_mod::lemma_small_mod((v - d * k) as nat, 0x1_0000_0000_0000_0000);
+    let r = op_val(Op::Sub, v, op_val(Op::Mul, op_val(Op::Div, v, k), k));
+    assert(r <= w);
+    lemma_apart(r, c, w);
+}
+
+/// `x % k | c` is a sum where `c` has none of the bits that a remainder has: how LLVM adds the `0` of ASCII to a digit.
+pub fn r_digit(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Or) { return None; }
+    let c = as_const(a, y)?;
+    let (v, t) = match a.ns[x] { Node::Bin(Op::Sub, v, t) => (v, t), _ => return None };
+    proof { lemma_node_const(*a, y, c); lemma_node_bin(*a, x, Op::Sub, v, t); }
+    let (d, u) = match a.ns[t] { Node::Bin(Op::Mul, d, u) => (d, u), _ => return None };
+    proof { lemma_node_bin(*a, t, Op::Mul, d, u); }
+    let (z, l) = match a.ns[d] { Node::Bin(Op::Div, z, l) => (z, l), _ => return None };
+    proof { lemma_node_bin(*a, d, Op::Div, z, l); }
+    let k = as_const(a, u)?;
+    proof { lemma_node_const(*a, u, k); }
+    if z != v || l != u || k == 0 { return None; }
+    let w = over(k - 1, c)?;
+    proof {
+        assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Bc(Op::Add, x, c)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_digit(val(a.ns@, q, v), k, c, w); }
+    }
+    Some(Rw::Bc(Op::Add, x, c))
 }
 
 } // verus!

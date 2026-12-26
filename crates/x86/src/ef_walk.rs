@@ -298,8 +298,29 @@ fn call_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     false
 }
 
-/// The machine is at a routine of the runtime, and MIR's block calls it.
+/// `leaf_known`; if not so, with the file at 0.
 fn leaf_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, h: Went, lg: &mut Lg) -> (r: bool)
+    requires m.pc != OUT, z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
+    ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, *st, h),
+{
+    let ghost a0 = *a;
+    let n = a.ns.len();
+    if leaf_known(z, f, bs, a, facts, m, st, h, lg) { return true; }
+    crate::tv_case::back_to(a, n, Ghost(a0));
+    let fs = based_x(a, bs, facts);
+    let ask = lg.ask;
+    lg.ask = false;
+    proof { lemma_ext_refl(a0); lemma_node_ext(*z, f, bs@, a0, *a, facts@, *m, *st); }
+    let r = leaf_known(z, f, bs, a, &fs, m, st, h, lg);
+    lg.ask = ask;
+    proof { if r { lemma_led_based(*z, f as nat, bs@, a0.ns@, facts@, *m, *st, h); } }
+    // what the first of the two asked for
+    if r && ask { let _ = lg.hits.pop(); }
+    r
+}
+
+/// The machine is at a routine of the runtime, and MIR's block calls it.
+fn leaf_known(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, h: Went, lg: &mut Lg) -> (r: bool)
     requires m.pc != OUT, z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
     ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, *st, h),
 {
