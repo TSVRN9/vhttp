@@ -164,7 +164,7 @@ pub open spec fn streams_tied(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
     // §3.2: a stream the client reset waits for no more of its data.
     &&& forall|j: u64| #[trigger] rst_in(g, j) ==> all_here(t.rx_spec(j))
     // §3.5: we stop where the client asked it.
-    &&& forall|j: u64| j % 4 == 0 && #[trigger] stp_in(g, j) ==> stop_met(t, j)
+    &&& forall|j: u64| j % 4 == 0 && #[trigger] stop_asked(g, j) ==> stop_met(t, j)
 }
 
 /// The windows the streams started with are those our transport parameters gave (§18.2).
@@ -192,9 +192,9 @@ proof fn lemma_rst_push(g: Seq<SpecFrame>, f: SpecFrame, j: u64)
 /// ... or a STOP_SENDING.
 proof fn lemma_stp_push(g: Seq<SpecFrame>, f: SpecFrame, j: u64)
     requires
-        stp_in(g.push(f), j),
+        stop_asked(g.push(f), j),
     ensures
-        stp_in(g, j) || (f matches SpecFrame::StopSending { stream_id, .. } && stream_id == j),
+        stop_asked(g, j) || (f matches SpecFrame::StopSending { stream_id, .. } && stream_id == j),
 {
     let h = g.push(f);
     let i = choose|i: int| 0 <= i < h.len() && (#[trigger] h[i] matches SpecFrame::StopSending { stream_id, .. } && stream_id == j);
@@ -432,9 +432,9 @@ pub proof fn lemma_tied_frame(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
         lemma_rst_push(g, f, j);
         lemma_moved_stream(t, f, t2, j);
     }
-    assert forall|j: u64| j % 4 == 0 && #[trigger] stp_in(g2, j) implies stop_met(t2, j) by {
+    assert forall|j: u64| j % 4 == 0 && #[trigger] stop_asked(g2, j) implies stop_met(t2, j) by {
         lemma_stp_push(g, f, j);
-        if stp_in(g, j) {
+        if stop_asked(g, j) {
             lemma_met_stays(t, t2, j);
         } else if !t2.send_reset(j) {
             lemma_coded(t2, j);
@@ -459,7 +459,7 @@ pub proof fn lemma_tied_other(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
     assert forall|j: u64| #[trigger] rst_in(g2, j) implies all_here(t.rx_spec(j)) by {
         lemma_rst_push(g, f, j);
     }
-    assert forall|j: u64| j % 4 == 0 && #[trigger] stp_in(g2, j) implies stop_met(t, j) by {
+    assert forall|j: u64| j % 4 == 0 && #[trigger] stop_asked(g2, j) implies stop_met(t, j) by {
         lemma_stp_push(g, f, j);
     }
 }
@@ -479,7 +479,7 @@ pub proof fn lemma_tied_kept(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t:
     }
     lemma_same_credit(t, t2);
     lemma_ends_kept(t, t2, s);
-    assert forall|j: u64| j % 4 == 0 && #[trigger] stp_in(g, j) implies stop_met(t2, j) by {
+    assert forall|j: u64| j % 4 == 0 && #[trigger] stop_asked(g, j) implies stop_met(t2, j) by {
         lemma_met_stays(t, t2, j);
     }
     assert forall|j: u64| #[trigger] rst_in(g, j) implies all_here(t2.rx_spec(j)) by {
@@ -590,7 +590,7 @@ pub proof fn lemma_tied_sent(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t:
     lemma_same_credit(t, t2);
     let s2 = s + fs;
     lemma_ends_kept(t, t2, s);
-    assert forall|j: u64| j % 4 == 0 && #[trigger] stp_in(g, j) implies stop_met(t2, j) by {
+    assert forall|j: u64| j % 4 == 0 && #[trigger] stop_asked(g, j) implies stop_met(t2, j) by {
         lemma_met_stays(t, t2, j);
     }
     assert forall|j: u64| #[trigger] rst_in(g, j) implies all_here(t2.rx_spec(j)) by {

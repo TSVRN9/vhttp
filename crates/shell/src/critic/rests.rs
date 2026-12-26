@@ -116,16 +116,18 @@ pub proof fn lemma_waited_unprobed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 #[verifier::spinoff_prover]
 proof fn lemma_owes_unretired(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, seq: u64, n: int, m: int)
     requires
-        !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a),
-        hs_complete(g, cfg, l, a),
+        crate::critic::debt::free(g, cfg, l, a),
         unretired(g, a, seq, n, m),
+        !retires_said(g, cfg, a),
     ensures
-        owes(g, cfg, l, a, until, Duty::Retire(seq)),
+        crate::critic::debt::owing(g, cfg, l, a, until, Duty::Retire(seq)),
 {
     let (fi, fo) = (frames_in(g, a), frames_out(g, a));
-    assert(owes_retire(g, a, seq)) by {
+    crate::home_retires::lemma_out_said(g, cfg, a);
+    assert(owes_retire(g, cfg, a, seq)) by {
         assert(fi[n].f is NewConnectionId && fi[m].f is NewConnectionId);
     }
+    crate::critic::debt::lemma_retire_owing(g, cfg, l, a, until, seq);
 }
 
 /// The client gave the ID `seq` in its frame `n` and told us in `m` to retire it, and each packet with a RETIRE_CONNECTION_ID for it is lost.
@@ -141,7 +143,7 @@ pub open spec fn unretired(g: Seq<Ev>, a: Seq<Act>, seq: u64, n: int, m: int) ->
     )
 }
 
-/// And one that the client told to retire its ID `seq`, and that sent no RETIRE_CONNECTION_ID for it or lost each packet that had one.
+/// And one that the client told to retire its ID `seq`, few others being said, and that sent no RETIRE_CONNECTION_ID for it or lost each packet that had one.
 pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, seq: u64, n: int, m: int)
     requires
         read_at(h, l, at, i, until),
@@ -151,11 +153,14 @@ pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
             &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)
             &&& hs_complete(g, cfg, l, a)
             &&& unretired(g, a, seq, n, m)
+            &&& !retires_said(g, cfg, a)
         }),
     ensures
         !rests(h, cfg, l),
 {
+    lemma_may_free(h.take(at), cfg, l, l.acts.take(i));
     lemma_owes_unretired(h.take(at), cfg, l, l.acts.take(i), until, seq, n, m);
+    reveal(crate::critic::debt::owing);
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Retire(seq));
 }
 
@@ -163,6 +168,25 @@ pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 pub open spec fn may_do(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)
     &&& hs_complete(g, cfg, l, a)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_may_free(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        may_do(g, cfg, l, a),
+    ensures
+        crate::critic::debt::free(g, cfg, l, a),
+{
+    crate::critic::debt::lemma_free(g, cfg, l, a);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_frame_lifted(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty)
+    requires
+        d is Stop || params_ok(cfg) && (d is Data || d is StreamData),
+    ensures
+        lifted(g, cfg, l, a, d),
+{
 }
 
 #[verifier::spinoff_prover]
@@ -177,10 +201,11 @@ proof fn lemma_stop_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
         }),
         !(exists|m: nat| #[trigger] final_size(frames_in(g, a), id, m)),
     ensures
-        owes(g, cfg, l, a, until, Duty::Stop(id)),
-        lifted(g, cfg, l, a, Duty::Stop(id)),
+        crate::critic::debt::owing(g, cfg, l, a, until, Duty::Stop(id)),
 {
     assert(owes_stop(g, a, id));
+    lemma_may_free(g, cfg, l, a);
+    crate::critic::debt::lemma_stop_owing(g, cfg, l, a, until, id);
 }
 
 #[verifier::spinoff_prover]
@@ -190,16 +215,15 @@ proof fn lemma_data_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
         params_ok(cfg),
         owes_data(g, cfg, a, n),
     ensures
-        owes(g, cfg, l, a, until, Duty::Data(n)),
-        lifted(g, cfg, l, a, Duty::Data(n)),
+        crate::critic::debt::owing(g, cfg, l, a, until, Duty::Data(n)),
 {
+    lemma_may_free(g, cfg, l, a);
+    crate::critic::debt::lemma_credit_owing(g, cfg, l, a, until, n);
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_window_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: u64)
+proof fn lemma_window_out(g: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: u64, n: u64)
     requires
-        may_do(g, cfg, l, a),
-        params_ok(cfg),
         ({
             let fi = frames_in(g, a);
             &&& id % 4 == 0 && n == max_stream_data(kept_out(g, a), id, cfg.params@.initial_max_stream_data_bidi_remote)
@@ -207,10 +231,8 @@ proof fn lemma_window_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
             &&& !(exists|m: nat| #[trigger] final_size(fi, id, m)) && !stopped_by(kept_out(g, a), id)
         }),
     ensures
-        owes(g, cfg, l, a, until, Duty::StreamData(id, n)),
-        lifted(g, cfg, l, a, Duty::StreamData(id, n)),
+        owes_stream_data(g, cfg, a, id, n),
 {
-    assert(owes_stream_data(g, cfg, a, id, n));
 }
 
 /// And one that asked the client to stop sending on `id`, by its frame `n`, lost each packet that said so, and does not know the stream's end.
@@ -232,6 +254,8 @@ pub proof fn lemma_waited_unstopped_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 {
     let (g, a) = (h.take(at), l.acts.take(i));
     lemma_stop_owed(g, cfg, l, a, until, id, n);
+    reveal(crate::critic::debt::owing);
+    lemma_frame_lifted(h.take(at), cfg, l, l.acts.take(i), Duty::Stop(id));
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Stop(id));
 }
 
@@ -255,6 +279,8 @@ pub proof fn lemma_waited_creditless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 {
     assert(owes_data(h.take(at), cfg, l.acts.take(i), n));
     lemma_data_owed(h.take(at), cfg, l, l.acts.take(i), until, n);
+    reveal(crate::critic::debt::owing);
+    lemma_frame_lifted(h.take(at), cfg, l, l.acts.take(i), Duty::Data(n));
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Data(n));
 }
 
@@ -276,7 +302,11 @@ pub proof fn lemma_waited_windowless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
     ensures
         !rests(h, cfg, l),
 {
-    lemma_window_owed(h.take(at), cfg, l, l.acts.take(i), until, id, n);
+    lemma_window_out(h.take(at), cfg, l.acts.take(i), id, n);
+    lemma_may_free(h.take(at), cfg, l, l.acts.take(i));
+    crate::critic::debt::lemma_window_owing(h.take(at), cfg, l, l.acts.take(i), until, id, n);
+    reveal(crate::critic::debt::owing);
+    lemma_frame_lifted(h.take(at), cfg, l, l.acts.take(i), Duty::StreamData(id, n));
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::StreamData(id, n));
 }
 
@@ -286,8 +316,10 @@ proof fn lemma_undone_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
         may_do(g, cfg, l, a),
         owes_done(g, cfg, l, a),
     ensures
-        owes(g, cfg, l, a, until, Duty::Done),
+        crate::critic::debt::owing(g, cfg, l, a, until, Duty::Done),
 {
+    lemma_may_free(g, cfg, l, a);
+    crate::critic::debt::lemma_done_owing(g, cfg, l, a, until);
 }
 
 /// And one whose handshake is complete, with room to send, and that sent no HANDSHAKE_DONE or lost each packet that had one.
@@ -311,6 +343,7 @@ pub proof fn lemma_waited_undone_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
         !rests(h, cfg, l),
 {
     lemma_undone_owed(h.take(at), cfg, l, l.acts.take(i), until);
+    reveal(crate::critic::debt::owing);
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Done);
 }
 

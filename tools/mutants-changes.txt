@@ -164,7 +164,7 @@ ACQ-payload c4c1d310351456b1
 ACQ-open 75da02e2e810c768
 ACQ-unprotect b5e0cfa28102fc1b
 ACQ-retire_cid 1016753746dc38ca
-ACQ-new_cid efa41bd00fc99b3a
+ACQ-new_cid 4bce544772d85946
 ACQ-peer_scid e55027ee84525da6
 ACQ-ch_ext 61beaf8a334df0f1
 ACQ-sign 6538dcbd6d4ed08a

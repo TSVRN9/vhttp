@@ -250,7 +250,7 @@ pub proof fn lemma_pto_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
 //# An endpoint MUST NOT set its PTO timer for the Application Data
 //# packet number space until the handshake is confirmed.
-/// MM-154 (fixed): one for 1-RTT packets before the handshake is complete, however late the clock is.
+/// MM-168 (fixed): one for 1-RTT packets before the handshake is complete, however late the clock is.
 pub proof fn lemma_pto_unfinished_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, x: Addr)
     requires
         0 <= j < ls.len(),

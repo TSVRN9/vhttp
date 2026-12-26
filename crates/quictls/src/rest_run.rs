@@ -159,6 +159,61 @@ proof fn lemma_rest_glue(cf: SpecConn, a: SpecQuicServer, b: SpecQuicServer)
     }
 }
 
+/// `lemma_rest_glue`'s last conjunct alone: the 1-RTT packets taken are in the key phase's record.
+#[verifier::spinoff_prover]
+pub proof fn lemma_in_glue(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        all_in(a.kp, a.log),
+        qs_kp_glue(a, b),
+    ensures
+        all_in(b.kp, b.log),
+{
+    reveal(no_rx);
+    reveal(log_ext);
+    reveal(all_in);
+    let (l, m) = (a.log, b.log);
+    assert forall|i: int| 0 <= i < m.len() implies (i < l.len() && m[i] == l[i]) || app_got(#[trigger] m[i]) is None by {
+        if i < l.len() {
+            assert(m[i] == l[i]);
+        }
+    }
+    if a.kp is None && b.kp is Some {
+        lemma_none_yet(b.tls.cfg, b.tls.tp, l, m);
+    }
+}
+
+/// ... and after a datagram's packets.
+#[verifier::spinoff_prover]
+pub proof fn lemma_in_rx(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
+    requires
+        all_in(o.kp, o.log),
+        rx_logged(o, n, d),
+        kp_grown(o.kp, n.kp),
+        o.kp is None ==> n.kp is None,
+    ensures
+        all_in(n.kp, n.log),
+{
+    crate::qsg::logrx::lemma_rx_ext(o, n, d);
+    reveal(rx_logged);
+    reveal(rest_logged);
+    reveal(log_ext);
+    let (l, m, c) = (o.log, n.log, n.h3s.conn);
+    let gn = choose|gn: nat| #[trigger] rest_new(o.kp, n.kp, c, gn, l, m);
+    reveal(all_in);
+    if let (Some(x), Some(y)) = (o.kp, n.kp) {
+        assert forall|i: int| 0 <= i < m.len() implies (app_got(#[trigger] m[i]) matches Some(z) ==> y.rx.contains(z)) by {
+            if i < l.len() {
+                assert(m[i] == l[i]);
+                if let Some(z) = app_got(l[i]) {
+                    lemma_prefix_has(x.rx, y.rx, z);
+                }
+            } else {
+                assert(rest_entry(o.kp, n.kp, c, gn, m[i]));
+            }
+        }
+    }
+}
+
 /// A datagram's packets.
 #[verifier::spinoff_prover]
 proof fn lemma_rest_rx(cf: SpecConn, o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)

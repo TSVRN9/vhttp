@@ -1031,6 +1031,24 @@ proof fn lemma_blind_for(h: Seq<Ev>, l: Life, m: Life, n: nat, from: Addr)
     }
 }
 
+/// So the packets that came for the connection are as many.
+#[verifier::spinoff_prover]
+pub proof fn lemma_blind_packets(h: Seq<Ev>, l: Life, m: Life, n: nat)
+    requires
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+    ensures
+        packets_for(h, m, n) == packets_for(h, l, n),
+    decreases n,
+{
+    hide(came_for);
+    if 0 < n <= h.len() {
+        lemma_blind_packets(h, l, m, (n - 1) as nat);
+        lemma_blind_came_same(h, l, m, n - 1);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_blind_amp(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires

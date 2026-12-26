@@ -218,18 +218,18 @@ use quic::h3s_cuts::*;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_queued::*;
 #[cfg(verus_keep_ghost)]
-use quic::streams::stp_in;
+use quic::streams::stop_asked;
 
 verus! {
 
 /// The client asked us to stop on stream `id` by the acts exactly if the log says so.
 proof fn lemma_bare_stop(g: Seq<Fr>, id: u64)
     ensures
-        stopped_by(g, id) == stp_in(bare(g), id),
+        stopped_by(g, id) == stop_asked(bare(g), id),
 {
     let b = bare(g);
     assert forall|i: int| 0 <= i < g.len() implies (#[trigger] g[i]).f == b[i] by {}
-    if stp_in(b, id) {
+    if stop_asked(b, id) {
         let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i] matches SpecFrame::StopSending { stream_id, .. } && stream_id == id);
         assert(g[i].f == b[i]);
     }
@@ -319,12 +319,12 @@ proof fn lemma_conn_stops(cfg: SpecConfig, q: SpecQuicServer, id: u64)
         !given_up(q.h3s.conn.ld.now_state(), PacketKind::OneRtt),
         id % 4 == 0,
         q.h3s.conn.streams.streams is Some,
-        stp_in(logs(q.h3s.conn).1, id) || q.h3s.conn.streams.streams->0.send_reset(id),
+        stop_asked(logs(q.h3s.conn).1, id) || q.h3s.conn.streams.streams->0.send_reset(id),
     ensures
         cut_told(q.h3s.conn, id) || end_heard(q.h3s.conn, id),
 {
     let _ = lemma_clear(cfg, q);
-    if stp_in(logs(q.h3s.conn).1, id) {
+    if stop_asked(logs(q.h3s.conn).1, id) {
         lemma_stop_heard(q.h3s.conn, id);
     } else {
         lemma_cut_heard(q.h3s.conn, q.h3s.conn.streams.streams->0, id);
@@ -341,7 +341,7 @@ proof fn lemma_stop_logged(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     ensures
         ({
             let (a, v) = (whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn);
-            &&& stopped_by(frames_in(h, a), id) == stp_in(logs(v).1, id)
+            &&& stopped_by(frames_in(h, a), id) == stop_asked(logs(v).1, id)
             &&& reset_by(frames_out(h, a), id) == rst_in(logs(v).2, id)
             &&& high(frames_out(h, a), id) == high_in(v, id)
         }),
@@ -364,7 +364,7 @@ proof fn lemma_view_stops(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         sent_all(h, cfg, ls, run, units, k, c, x),
         id % 4 == 0,
         run[k].slots[c].q.h3s.conn.streams.streams is Some,
-        stp_in(logs(run[k].slots[c].q.h3s.conn).1, id) || run[k].slots[c].q.h3s.conn.streams.streams->0.send_reset(id),
+        stop_asked(logs(run[k].slots[c].q.h3s.conn).1, id) || run[k].slots[c].q.h3s.conn.streams.streams->0.send_reset(id),
     ensures
         cut_told(run[k].slots[c].q.h3s.conn, id) || end_heard(run[k].slots[c].q.h3s.conn, id),
 {

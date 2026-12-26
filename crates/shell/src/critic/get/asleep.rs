@@ -654,7 +654,7 @@ proof fn lemma_no_retire(r: Run, seq: u64)
         calm_run(r),
         r.short,
     ensures
-        !owes_retire(hist(r), upto(r, 15), seq),
+        !owes_retire(hist(r), r.cfg, upto(r, 15), seq),
 {
     lemma_got(r, 15);
     lemma_plain_frames(r);
@@ -898,7 +898,7 @@ spec fn all_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     &&& !owes_done(h, cfg, l, a)
     &&& !owes_challenge(h, cfg, l, a)
     &&& forall|id: u64| !#[trigger] owes_reset(h, cfg, l, a, id)
-    &&& forall|seq: u64| !#[trigger] owes_retire(h, a, seq)
+    &&& forall|seq: u64| !#[trigger] owes_retire(h, cfg, a, seq)
     &&& forall|x: Addr| !#[trigger] owes_left(h, cfg, l, a, x)
     &&& forall|id: u64| !#[trigger] owes_stop(h, a, id)
     &&& !owes_id(h, cfg, l, a)
@@ -983,7 +983,7 @@ proof fn lemma_all_out(r: Run)
     assert forall|id: u64| !#[trigger] owes_reset(h, r.cfg, l, a, id) by {
         lemma_no_reset(r, id);
     }
-    assert forall|seq: u64| !#[trigger] owes_retire(h, a, seq) by {
+    assert forall|seq: u64| !#[trigger] owes_retire(h, r.cfg, a, seq) by {
         lemma_no_retire(r, seq);
     }
     assert forall|x: Addr| !#[trigger] owes_left(h, r.cfg, l, a, x) by {

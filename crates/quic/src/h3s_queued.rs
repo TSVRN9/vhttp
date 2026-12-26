@@ -40,7 +40,7 @@ use crate::streams::{cut_said, cuts_said, flying_on, holders, holds_buffer, is, 
 
 use crate::h3s_new::*;
 use crate::rec_frames::descs;
-use crate::streams::{ends_up, lemma_coded, lemma_no_room_cut, reset_got, stop_met, stp_in};
+use crate::streams::{ends_up, lemma_coded, lemma_no_room_cut, reset_got, stop_met, stop_asked};
 
 verus! {
 
@@ -76,7 +76,7 @@ pub proof fn lemma_stop_heard(c: SpecConn, id: u64)
     requires
         clear(c),
         id % 4 == 0,
-        stp_in(logs(c).1, id),
+        stop_asked(logs(c).1, id),
         c.streams.streams is Some,
     ensures
         cut_told(c, id) || end_heard(c, id),
@@ -122,7 +122,7 @@ proof fn lemma_logged_cut(c: SpecConn, t: Streams, id: u64)
 pub open spec fn half_sent(v: SpecH3Server, i: u64) -> bool {
     &&& i % 4 == 0 && high_in(v.conn, i) < v.v_emitted(i).len()
     &&& !rst_in(logs(v.conn).2, i)
-    &&& stp_in(logs(v.conn).1, i) ==> cut_told(v.conn, i) || end_heard(v.conn, i)
+    &&& stop_asked(logs(v.conn).1, i) ==> cut_told(v.conn, i) || end_heard(v.conn, i)
 }
 
 /// Why an answer waits: one is `half_sent`, or `BUFFERS` streams have bytes the client has yet to acknowledge.
@@ -195,7 +195,7 @@ pub proof fn lemma_queued_why(v: SpecH3Server)
             if rst_in(logs(c).2, i) {
                 lemma_logged_cut(c, t, i);
             }
-            if stp_in(logs(c).1, i) {
+            if stop_asked(logs(c).1, i) {
                 lemma_stop_heard(c, i);
             }
             assert(half_sent(v, i));

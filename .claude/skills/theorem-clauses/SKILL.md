@@ -157,6 +157,29 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - "It went on" (`works_on`) lets off the server that sleeps on its work until the connection is gone: nothing comes after. A timeout tells it too: gone
   for no other ground, and later than the wait, it was open at the wait (`open_from`, `timed_later`; `open_until.rs`).
 
+## From cl-causes
+- **A MAY-close that is hard to justify: look for a SHOULD that lets the server not need it.** The count of retirements lagged the client's ACKs by a step, and five layers of bookkeeping were planned to make it exact. RFC 9000 §5.1.2 also says to
+  limit what is not acknowledged: the server now holds the rest back (`PeerCids::retire_ready`), closes for none, and the clause's open arm went in two hours. Then the statement names the permission that ours does not use (`close_known`).
+- **"Nothing had to end it while Open" and "nothing is logged once ended"** give an at-once clause by one induction over the units (`shell::timely`, quictls `ended_still`). For an open connection a "why did it close" premise is
+  vacuous: split open from ended before you weaken the cause.
+- **State a new proved conjunct in exactly the form the ideal clause implies**, or the critic's lawful history needs a premise of its own (`critic::first::none_piled`). Where the proved clause is stricter than the RFC on purpose, that premise says so.
+- **Name the instance of a `forall`, and the life**: a clause that reads a growing field of a life is said "for every life that l grows to".
+- **A fact of a state in the middle of a call goes into the step relation that names that state** (`qs_aead_close`), not into the views before and after.
+- **Count by a measure that each packet enters once**: failed + taken + held (`worn_out::reach`).
+- **A new conjunct of `accounts_proved` or arm of `close_known` needs its lemma in `blind_rest`, `blind_early` or `blind_first` too.** A clause that reads recovery's acts (`is_acked`) does not carry over: the shorter life has no such act.
+- Before you strengthen a relation, read the arm of its spec that leaves something out (an unsealed packet, a refused one): the proof fails there first.
+## From cl-r9
+- **Look for a predicate that already travels the whole call chain** (`cids_kept`, `taken_same`, `unbroken`) and that takes the arguments you need: put the conjunct there. `refused_said` in quictls' `taken_same` cost a
+  handful of `conn_close_kept` premises; a relation of its own would have gone through every op. Before you add an invariant, grep for it in the ones there (`told_upto`).
+- **A fact that a call's steps imply needs no new ensures**: prove it after the fact from the composed step relation (quictls `resets.rs`, `worn_out.rs`).
+- **A second opaque predicate beside a per-frame one, not a conjunct in it.** A conjunct in `reasons::known_so` sent two lemmas over the cap; `first_so` with lemmas of its own cost nothing. A clause that a critic shows not to
+  follow from `life_ok` goes beside `life_ok`, too.
+- **A refusal's reason across composed steps** is said of the first state or of the datagram, never of a state between.
+- **"Nothing new came" is `<=` of the ends, not `==`.**
+- **A code that a statement asks for "after a violation" counts only what was processed.** A packet is one act, and the server stops at the frame it closes for (`frame_closed`): a clause that reads the whole packet refuses a lawful close.
+- **A clause that a proof carries exactly may be dropped by the statement only**: before a row is called hard, read what the last lemma has in hand.
+- A run induction can carry two per-datagram facts for the price of one: bundle them (`early_told`, `worn_told`).
+
 ## From cl-refusals
 - **A duty's exception names the decision, not the frame that shows it.** "We reset it", "a GOAWAY turned it away" read off the frames sent are false while the window holds the frame
   back, and the duty comes back for what the server gave up. Say why it gave it up (`stream_error`, `turns_away`).

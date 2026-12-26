@@ -45,10 +45,71 @@ pub proof fn lemma_other_scid_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 /// other.
 pub proof fn lemma_no_retirement_limit_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     ensures
-        may_close(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR) == (seqs_issued(frames_in(h, a)).filter(
-            |q: u64| told_to_retire(frames_in(h, a), q) && !retire_acked(h, a, q),
+        may_close(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR) == (told_seqs(frames_in(h, a)).filter(
+            |q: int| !retire_acked(h, a, q as u64),
         ).len() > 2 * cfg.params@.active_connection_id_limit),
 {
+}
+
+/// MM-154 (fixed), which was too strict: it counted only the IDs whose own frame had come. The client's frames are lost but for one, which says
+/// that all before number 17 are to be retired: 17 IDs that it issued, and our limit is 8.
+#[verifier::spinoff_prover]
+pub proof fn lemma_retired_unseen_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, f: Fr)
+    requires
+        cfg.params@.active_connection_id_limit == 8,
+        frames_in(h, a) == seq![f],
+        f.f matches SpecFrame::NewConnectionId { seq, retire_prior_to, .. } && seq == 17 && retire_prior_to == 17,
+        frames_out(h, a).len() == 0,
+    ensures
+        seqs_issued(frames_in(h, a)).filter(|q: u64| told_to_retire(frames_in(h, a), q)).len() <= 16,
+        may_close(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR),
+{
+    let g = frames_in(h, a);
+    let (x, y) = (seqs_issued(g).filter(|q: u64| told_to_retire(g, q)), told_seqs(g).filter(|q: int| !retire_acked(h, a, q as u64)));
+    reveal_with_fuel(seqs_issued, 2);
+    assert(g[0] == f);
+    assert(x.subset_of(set![0u64, 17]));
+    vstd::set_lib::lemma_len_subset(x, set![0u64, 17]);
+    let r = vstd::set_lib::set_int_range(0, 17);
+    vstd::set_lib::lemma_int_range(0, 17);
+    assert forall|q: int| r.contains(q) implies y.contains(q) by {
+        assert(told_to_retire(g, q as u64));
+        assert(!retire_acked(h, a, q as u64));
+    }
+    vstd::set_lib::lemma_len_subset(r, y);
+}
+
+/// MM-156 (fixed), which was too strict: with twice our limit of RETIRE_CONNECTION_IDs on their way, the next one to retire was owed at
+/// once, however many the client asked for in one frame. RFC 9000 §5.1.2 has us limit those not acknowledged.
+#[verifier::spinoff_prover]
+pub proof fn lemma_every_retirement_at_once_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, seq: u64)
+    requires
+        retires_out(h, cfg, a),
+    ensures
+        !owes(h, cfg, l, a, until, Duty::Retire(seq)),
+{
+    hide(able);
+}
+
+/// And one is owed while the client has been told of fewer: nothing of ours is on its way.
+#[verifier::spinoff_prover]
+pub proof fn lemma_retirement_unsent_rejects(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, seq: u64)
+    requires
+        cfg.params@.active_connection_id_limit >= 1,
+        frames_out(h, a).len() == 0,
+        seq == 0,
+        exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches SpecFrame::NewConnectionId {
+            retire_prior_to,
+            ..
+        } && seq < retire_prior_to),
+    ensures
+        owes_retire(h, cfg, a, seq),
+{
+    reveal(retires_out);
+    let x = told_seqs(frames_in(h, a)).filter(
+        |q: int| carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64)) && !retire_acked(h, a, q as u64),
+    );
+    assert(x =~= Set::empty());
 }
 
 /// MM-33 (fixed): so has the close of a client that retires the ID its packet came to (§19.16).
@@ -65,8 +126,31 @@ pub proof fn lemma_no_retired_own_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 /// MM-34 (fixed): a connection is closed for the integrity limit that its own packets are far from (RFC 9001 §6.6).
 pub proof fn lemma_integrity_by_history_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
-        packets_got(h, cfg, l, turn_end(h, a)) <= integ_limit(),
+        packets_for(h, l, turn_end(h, a)) <= integ_limit(),
         sealed(a, PacketKind::OneRtt, gen_sent(a)) < ku_close_at(),
+    ensures
+        !may_close(h, cfg, l, a, false, AEAD_LIMIT_REACHED),
+{
+}
+
+/// MM-153 (fixed), which was too strict: the close for the confidentiality limit was refused once a packet of the last keys was acknowledged, though no
+/// packet under them had come. An update then would drop the keys before them, which §6.1 says to retain, so it is not possible (§6.6).
+pub proof fn lemma_acked_unseen_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        sealed(a, PacketKind::OneRtt, gen_sent(a)) >= ku_close_at(),
+        gen_got(a) < gen_sent(a),
+    ensures
+        may_close(h, cfg, l, a, false, AEAD_LIMIT_REACHED),
+{
+}
+
+/// Where an update is possible, the last keys worn are no reason.
+pub proof fn lemma_update_possible_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        packets_for(h, l, turn_end(h, a)) <= integ_limit(),
+        hs_complete(h, cfg, l, a),
+        gen_acked(h, a, gen_sent(a)),
+        gen_got(a) >= gen_sent(a),
     ensures
         !may_close(h, cfg, l, a, false, AEAD_LIMIT_REACHED),
 {
@@ -245,26 +329,57 @@ pub proof fn lemma_counted_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Life, a
 //# An endpoint that successfully removes protection with old
 //# keys when newer keys were used for packets with lower packet numbers
 //# MUST treat this as a connection error of type KEY_UPDATE_ERROR.
-/// The packet `p` at `off` of `h[at]` opens under the keys before the client's newest, which it used for a lower number.
-pub open spec fn older_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, i: int, p: SpecPlain) -> bool {
-    &&& p.kind is OneRtt && gen_got(a) > 0
-    &&& 0 <= i < a.len() && a[i] is Opened && a[i]->Opened_p.kind is OneRtt && a[i]->Opened_gen == gen_got(a) && a[i]->Opened_p.pn < p.pn
-    &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, (gen_got(a) - 1) as nat, largest_opened(a, p.kind)) matches Ok((Some(q), _))
-        && q == p
-}
-
-/// MM-67 (fixed), which was too strict: the close with KEY_UPDATE_ERROR that §6.4 demands for it was refused, once the client's
-/// newest keys were acknowledged. (Ours never removes that protection: it picks the keys by the packet number.)
-pub proof fn lemma_old_keys_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, i: int, p: SpecPlain)
+/// MM-67 (fixed), which was too strict: the close with KEY_UPDATE_ERROR that §6.4 demands for a packet under the keys before the client's newest,
+/// which it used for a lower number, was refused. (Ours never removes that protection: it picks the keys by the packet number.)
+pub proof fn lemma_old_keys_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, pn: u64, x: int, n: u64)
     requires
-        older_keys(h, cfg, l, a, at, off, i, p),
-        0 <= at < h.len() && h[at] is Recv && ev_now(h[at]) <= time_of(h, a),
-        packet_at(ev_data(h[at]), off) && (p.dcid == l.odcid || issued_id(h, l, p.dcid)) && hs_complete(h, cfg, l, a),
+        g > 0,
+        came_under(h, cfg, l, a, at, g, pn),
+        came_under(h, cfg, l, a, x, (g - 1) as nat, n),
+        n > pn,
     ensures
         may_close(h, cfg, l, a, false, KEY_UPDATE_ERROR),
 {
-    assert(a[i] is Opened);
-    assert(under_old_keys(h, cfg, l, a, at, off, (gen_got(a) - 1) as nat, p));
+    assert(keys_crossed(h, cfg, l, a));
+}
+
+/// MM-152 (fixed), which was too strict: §6.2's close was refused where the packet of the second update held no frames that parse, or the packet
+/// that began the first was dropped once its keys had opened it, for want of a place. All that counts is under which keys packets came, and what we
+/// had acknowledged.
+pub proof fn lemma_early_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, pn: u64, x: int, off: nat, seen: nat)
+    requires
+        g > 1,
+        came_under(h, cfg, l, a, at, g, pn),
+        !acked_before(a, (g - 1) as nat, at),
+        authentic(h, cfg, l, a, x, off, seen, (g - 1) as nat),
+    ensures
+        may_close(h, cfg, l, a, false, KEY_UPDATE_ERROR),
+{
+    assert(update_early(h, cfg, l, a));
+}
+
+/// It is no wider than that: with no update early, no number crossed, and no ACK under old keys for a packet under newer ones, there is no
+/// ground for the close.
+#[verifier::spinoff_prover]
+pub proof fn lemma_updates_awaited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        !update_early(h, cfg, l, a),
+        !keys_crossed(h, cfg, l, a),
+        !old_ack(a),
+    ensures
+        !may_close(h, cfg, l, a, false, KEY_UPDATE_ERROR),
+{
+}
+
+/// Nor is a second update early, once the first was acknowledged under its own keys before the packet came.
+#[verifier::spinoff_prover]
+pub proof fn lemma_awaited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        forall|at: int, g: nat, pn: u64| #[trigger] came_under(h, cfg, l, a, at, g, pn) && g > 1 ==> acked_before(a, (g - 1) as nat, at),
+    ensures
+        !update_early(h, cfg, l, a),
+{
+    hide(came_under);
 }
 
 /// MM-76 (fixed): CRYPTO bytes came at a level TLS has left, past what it was handed, or it holds them unread (RFC 9001 §4.1.3, quoted at
@@ -382,6 +497,8 @@ pub proof fn lemma_stop_without_goaway_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
         l.out.contains_key(3) ==> l.out[3].len() <= h3::conn::spec_control::ctrl_preamble().len(),
         hs_complete(h, cfg, l, a),
         !broken(h, cfg, l, a, true, h3::codes::H3_NO_ERROR),
+        // and a client may still open request streams
+        !last_used(a),
     ensures
         !close_ok(h, cfg, l, a, PacketKind::OneRtt, true, h3::codes::H3_NO_ERROR),
 {

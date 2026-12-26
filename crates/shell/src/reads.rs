@@ -604,8 +604,6 @@ proof fn lemma_push_reads(run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: 
     ensures
         forall|k: int| 0 <= k <= units.len() + 1 ==> #[trigger] slot_reads(run.push(new), c, gs.push(g), k),
 {
-    hide(unit_took);
-    hide(made_took);
     hide(h3s_held_ok);
     reveal(step_reads);
     let n = units.len() as int;

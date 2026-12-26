@@ -70,6 +70,8 @@ pub open spec fn qsg_known_ok(c: SpecConn, t: SpecTls) -> bool {
 pub open spec fn qsg_done_ok(c: SpecConn, t: SpecTls) -> bool {
     &&& t.hs.phase is Complete ==> c.v_live(PacketKind::OneRtt)
     &&& c.v_phase_spec() is Open && c.v_live(PacketKind::OneRtt) ==> t.hs.phase is Complete
+    // Nor does TLS go on once HTTP/3, or the server, has closed the connection.
+    &&& crate::api_spec::qs_credit::app_done(c, t)
 }
 
 /// 1-RTT's space is live once the connection's `complete` is set, and only then.
@@ -513,6 +515,82 @@ pub open spec fn qsg_inv(v: SpecQuicServer) -> bool {
     &&& qsg_conn_ok(v)
     &&& qsg_keys_ok(v)
     &&& crate::api_spec::qs_kp::qs_kp_inv(v)
+    &&& h3_on(v)
+}
+
+/// Neither reopening nor completing the handshake, and with HTTP/3 as far as it was.
+pub proof fn lemma_h3_on_kept(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        h3_on(o),
+        qsg_done_ok(o.h3s.conn, o.tls),
+        qsg_done_ok(n.h3s.conn, n.tls),
+        n.tls == o.tls,
+        o.h3s.started ==> n.h3s.started,
+        n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
+        told_all(n),
+    ensures
+        h3_on(n),
+{
+    reveal(h3_on);
+    reveal(qsg_done_ok);
+}
+
+/// Once HTTP/3 of an open connection has started, no event waits for it.
+pub open spec fn told_all(v: SpecQuicServer) -> bool {
+    v.h3s.conn.v_phase_spec() is Open && v.h3s.started ==> v.h3s.conn.streams.events.len() == 0
+}
+
+/// A call that takes no frame and leaves HTTP/3 started or not leaves it so.
+pub proof fn lemma_told_all(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        h3_on(o),
+        n.h3s.started == o.h3s.started,
+        n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
+        quic::api_spec::conn_rx::no_events(o.h3s.conn, n.h3s.conn),
+    ensures
+        told_all(n),
+{
+    reveal(h3_on);
+}
+
+/// Both, of a call that leaves TLS alone.
+#[verifier::spinoff_prover]
+pub proof fn lemma_h3_on_quiet(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        h3_on(o),
+        qsg_done_ok(o.h3s.conn, o.tls),
+        qsg_done_ok(n.h3s.conn, n.tls),
+        n.tls == o.tls,
+        n.h3s.started == o.h3s.started,
+        n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
+        quic::api_spec::conn_rx::no_events(o.h3s.conn, n.h3s.conn),
+    ensures
+        h3_on(n),
+{
+    lemma_told_all(o, n);
+    lemma_h3_on_kept(o, n);
+}
+
+/// h3's pump starts it, or refuses the client.
+pub proof fn lemma_h3_on_pumped(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        qsg_done_ok(o.h3s.conn, o.tls),
+        qsg_known_ok(o.h3s.conn, o.tls),
+        qsg_done_ok(n.h3s.conn, n.tls),
+        n.tls == o.tls,
+        quic::h3_server_api::h3s_start_ok(o.h3s, n.h3s),
+        n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
+        o.h3s.started ==> n.h3s.started,
+        told_all(n),
+        qsg_done_ok(n.h3s.conn, n.tls),
+        n.h3s.conn.v_phase_spec() is Open ==> !(n.tls.hs.phase is Failed),
+    ensures
+        h3_on(n),
+{
+    reveal(h3_on);
+    reveal(qsg_done_ok);
+    reveal(qsg_known_ok);
+    lemma_unfold_v_streams_known_spec(o.h3s.conn);
 }
 
 /// No byte is new at Initial or Handshake in a step that takes no CRYPTO frame, nor in any once neither level is live.

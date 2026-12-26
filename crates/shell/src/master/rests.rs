@@ -73,8 +73,18 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
     ||| exists|js: Seq<u64>| #[trigger] ten_busy(h, l, a, js, id)
 }
 
+/// As many of the client's IDs as twice our active_connection_id_limit have a RETIRE_CONNECTION_ID in a packet not lost, acknowledged or not:
+/// `retires_out` with those acknowledged counted too. Our server holds further ones back while so many wait by its own count, which has one
+/// acknowledged as waiting still where that came before the client asked for it (an ID retired with its path).
+#[verifier::opaque]
+pub open spec fn retires_said(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
+    told_seqs(frames_in(h, a)).filter(|q: int| carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64))).len() >= 2
+        * cfg.params@.active_connection_id_limit
+}
+
 /// The duties proved: what was received is used, by TLS, by HTTP/3 and by the congestion controller; and a 1-RTT probe goes out when its
-/// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE, RETIRE_CONNECTION_ID, STOP_SENDING, and
+/// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE, RETIRE_CONNECTION_ID (until so many went,
+/// `retires_said`), STOP_SENDING, and
 /// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection, for each stream and (when the
 /// streams are not `all_busy`) for more request streams; and each byte of a
 /// stream once it was sent, and its end once all of them were, and a byte never sent unless it is `held_up`; and a RESET_STREAM once it was
@@ -84,7 +94,8 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 /// Of the handshake's own packets, their CRYPTO data only once it was complete, their probes from the client's first Handshake packet on
 /// (`under_way`); and of the CRYPTO data from then on, while none of it is out (`crypto_out`), that all of it was sent and acknowledged.
 pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
-    ||| d is Control || d is Challenge || d is Tls || d is Read || d is Fin || d is Settle || d is Done || d is Retire || d is Stop
+    ||| d is Control || d is Challenge || d is Tls || d is Read || d is Fin || d is Settle || d is Done || d is Stop
+    ||| d is Retire && !retires_said(h, cfg, a)
     ||| past_handshake(h, cfg, l, a, d)
     ||| d matches Duty::Probe(k, _) && k is OneRtt
     ||| under_way(h, cfg, l, a, d)

@@ -93,7 +93,7 @@ proof fn lemma_blind_taken(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
         crate::blind_rest::lemma_strip_reads(b, 0, lv);
         assert(tls_fed(a, lv) == tls_fed(b, lv));
     }
-    assert forall|id: u64| id % 2 == 0 && !(#[trigger] h3_read(b, id)).1 implies reset_by(frames_in(h, b), id) || h3_read(b, id).0 >= bytes_in(
+    assert forall|id: u64| id % 2 == 0 && !(#[trigger] h3_read(b, id)).1 implies dropped(frames_in(h, b), id) || h3_read(b, id).0 >= bytes_in(
         frames_in(h, b), id).len() && !ended_at(frames_in(h, b), id, h3_read(b, id).0) by {
         crate::blind_rest::lemma_strip_reads(a, id, Level::Initial);
         crate::blind_rest::lemma_strip_reads(b, id, Level::Initial);
@@ -364,7 +364,7 @@ proof fn lemma_early_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         crate::rest_held::none_owed(h, cfg, l, a),
-        d is Control || d is Challenge || past_handshake(h, cfg, l, a, d) || d is Done || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData || d is Streams && !all_busy(h, l, a)) || (d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))) || (d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))) || (d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, l, a)),
+        d is Control || d is Challenge || past_handshake(h, cfg, l, a, d) || d is Done || d is Retire && !retires_said(h, cfg, a) || d is Stop || params_ok(cfg) && (d is Data || d is StreamData || d is Streams && !all_busy(h, l, a)) || (d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))) || (d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))) || (d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, l, a)),
     ensures
         !owes(h, cfg, l, a, until, d),
 {

@@ -40,7 +40,7 @@ use crate::streams::{cut_said, cuts_said, flying_on, holders, holds_buffer, is, 
 
 use crate::h3s_new::*;
 use crate::rec_frames::descs;
-use crate::streams::{ends_up, lemma_coded, lemma_no_room_cut, reset_got, stop_met, stp_in};
+use crate::streams::{ends_up, lemma_coded, lemma_no_room_cut, reset_got, stop_met, stop_asked};
 
 use crate::api_spec::h3s_view::SpecH3Server as View;
 use crate::h3s_quits::{asks_none, h3s_quits_ok, not_left};

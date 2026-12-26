@@ -20,6 +20,7 @@ use quic::api_spec::credit::{credit_by, credit_ok, few_uni, no_data, within_cred
 use quic::api_spec::grants::{on_stream, rfc_high, rfc_max_streams};
 use quic::datagram::{SpecOutDatagram, SpecPlain};
 use quic::frame::SpecFrame;
+use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quic::rfc_conn::{frames_of, log_frames, pkt_frames, rx_of};
 #[cfg(verus_keep_ghost)]
@@ -68,9 +69,23 @@ pub open spec fn log_few(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>
         plain_frames(got_pkts(log)), false, p.initial_max_streams_uni) < h3::limits::MIN_PEER_UNI_STREAMS
 }
 
-/// A connection whose client allows too few streams (`few_uni`) has that in its log.
+/// A connection closed with an application error while its 1-RTT keys were there: its handshake was complete, and TLS is at its end.
+pub open spec fn app_done(c: SpecConn, t: SpecTls) -> bool {
+    c.v_live(PacketKind::OneRtt) && (c.v_close_spec() matches Some((app, _, _)) && app) ==> t.hs.phase is Complete
+}
+
+/// The calls of TLS in the log completed the handshake.
+#[verifier::opaque]
+pub open spec fn log_done(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>) -> bool {
+    tls_fold(cfg, tp, log).0.phase is Complete
+}
+
+/// A connection whose client allows too few streams (`few_uni`) has that in its log, and one that an application error closed after the
+/// handshake was complete (`app_done`) has that.
 pub open spec fn few_told(v: SpecQuicServer) -> bool {
-    few_uni(v.h3s.conn) ==> log_few(v.tls.cfg, v.tls.tp, v.log)
+    &&& few_uni(v.h3s.conn) ==> log_few(v.tls.cfg, v.tls.tp, v.log)
+    &&& v.h3s.conn.v_live(PacketKind::OneRtt) && (v.h3s.conn.v_close_spec() matches Some((app, _, _)) && app) ==> log_done(
+        v.tls.cfg, v.tls.tp, v.log)
 }
 
 /// Of a connection as its invariant has it.
@@ -80,15 +95,34 @@ pub proof fn lemma_few_told(v: SpecQuicServer)
         taken_same(v.h3s.conn, v.log),
         ran_ok(v.log, v.tls),
         tp_told(v.h3s.conn, v.tls),
+        app_done(v.h3s.conn, v.tls),
     ensures
         few_told(v),
 {
     hide(tls_fold);
+    reveal(log_done);
     reveal(log_few);
     reveal(taken_same);
     reveal(ran_ok);
     assert(fold_ok(v.log, v.tls) && params_ok(v.log, v.tls));
     lemma_rx_plain(v.h3s.conn.rx_log);
+}
+
+/// The log of a connection whose HTTP/3 has not started has no complete handshake.
+#[verifier::spinoff_prover]
+pub proof fn lemma_on_told(v: SpecQuicServer)
+    requires
+        super::qs_view::h3_on(v),
+        ran_ok(v.log, v.tls),
+        v.tls.hs.phase is Complete ==> v.h3s.conn.v_live(PacketKind::OneRtt),
+    ensures
+        v.h3s.conn.v_phase_spec() is Open && log_done(v.tls.cfg, v.tls.tp, v.log) ==> v.h3s.started,
+{
+    hide(tls_fold);
+    reveal(log_done);
+    reveal(super::qs_view::h3_on);
+    reveal(ran_ok);
+    assert(fold_ok(v.log, v.tls));
 }
 
 pub proof fn lemma_rx_plain(l: Seq<RxPkt>)

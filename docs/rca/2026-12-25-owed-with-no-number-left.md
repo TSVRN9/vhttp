@@ -1,11 +1,11 @@
-# A probe was owed with no packet number left, and one timeout was not judged (MM-153, MM-154, cl-owes3, 2026-12-25)
+# A probe was owed with no packet number left, and one timeout was not judged (MM-167, MM-168, cl-owes3, 2026-12-25)
 
 Found by cl-owes3, lifting `Duty::Probe` of 1-RTT to the lives.
 
 - **Defect**, by clause:
-  1. `able` (MM-153) let a duty that sends a packet be owed by a connection that has used up its packet numbers, or whose key sealed all it may. RFC 9000 §12.3: it MUST close without sending a CONNECTION_CLOSE or any further
+  1. `able` (MM-167) let a duty that sends a packet be owed by a connection that has used up its packet numbers, or whose key sealed all it may. RFC 9000 §12.3: it MUST close without sending a CONNECTION_CLOSE or any further
      packet. `debt` of `Duty::Close` said so; the probes and the frames did not, so the statement refused a server that keeps the rule.
-  2. `pto_due` (MM-154) judged nothing past a clock of 2^62 microseconds. The arithmetic of the deadline may be off there (row mm-loss-sat), but a 1-RTT probe timeout before the handshake is complete is wrong at any time (RFC 9002 §6.2.1), and
+  2. `pto_due` (MM-168) judged nothing past a clock of 2^62 microseconds. The arithmetic of the deadline may be off there (row mm-loss-sat), but a 1-RTT probe timeout before the handshake is complete is wrong at any time (RFC 9002 §6.2.1), and
      it passed.
 - **Escape**: `asleep_ok` was an open clause for probes, so no proof of ours met the first. The second was an escape wider than its reason.
 - **Class**: C6 for the first, a clause stricter than the RFC; for the second, a clause laxer than the RFC.

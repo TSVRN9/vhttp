@@ -180,6 +180,7 @@ proof fn lemma_waited_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, no
     ensures
         waited_at(h, cfg, l, a, a.len() as int),
 {
+    hide(idle_end);
     let n = a.len() as int;
     assert(a.take(n) == a) by {
         assert(a.take(n) =~= a);

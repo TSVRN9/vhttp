@@ -1,6 +1,6 @@
 //! What lets a server wait though it has something to send (`master::able`), and how far each excuse goes: the short pieces and the runs of
 //! acknowledged bytes of a stream (MM-101), a full record of packets in flight and a path too small (MM-102), the window of the path a
-//! challenge goes to (MM-148), and none of these for a probe timeout but the amplification limit (MM-149).
+//! challenge goes to (MM-165), and none of these for a probe timeout but the amplification limit (MM-149).
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -293,7 +293,7 @@ pub proof fn lemma_too_small_close_kept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
 //# (see Appendix B.2) to be larger than the congestion window, unless
 //# the packet is sent on a PTO timer expiration (see Section 6.2) or
 //# when entering recovery (see Section 7.3.2).
-/// MM-148 (fixed), which was too strict: the window of the path the client left, or from which it probes, is full, and that of the path the connection
+/// MM-165 (fixed), which was too strict: the window of the path the client left, or from which it probes, is full, and that of the path the connection
 /// is on has room. The challenge or the answer to the first was owed, and MUST NOT go.
 #[verifier::spinoff_prover]
 pub proof fn lemma_other_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, y: Addr, n: int, x: Seq<u8>)
@@ -380,7 +380,7 @@ pub proof fn lemma_idle_overslept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
 //# Sending multiple packets into the network without any delay between them creates a
 //# packet burst that might cause short-term congestion and losses.
-/// MM-152 (fixed), which was too strict: a probe timeout expired, and the two probes and what went after them came to the burst limit. The
+/// MM-166 (fixed), which was too strict: a probe timeout expired, and the two probes and what went after them came to the burst limit. The
 /// probes did not count, so byte `o` of stream `id` was owed at once by a server whose limit was spent.
 pub proof fn lemma_probes_in_burst_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, o: nat)
     requires
@@ -421,7 +421,7 @@ pub proof fn lemma_past_end_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 //# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
 //# a Stateless Reset (Section 10.3) in response to further packets that
 //# it receives.
-/// MM-153 (fixed), which was too strict: the connection has sent as many 1-RTT packets as there are packet numbers, or a key that has no update
+/// MM-167 (fixed), which was too strict: the connection has sent as many 1-RTT packets as there are packet numbers, or a key that has no update
 /// sealed all it may. A probe, a stream's bytes, an answer to a challenge were still owed, and MUST NOT go. Nothing that sends is owed then;
 #[verifier::spinoff_prover]
 pub proof fn lemma_spent_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)

@@ -219,7 +219,7 @@ use quic::h3s_cuts::*;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_queued::*;
 #[cfg(verus_keep_ghost)]
-use quic::streams::stp_in;
+use quic::streams::stop_asked;
 
 use crate::home_replies::*;
 #[cfg(verus_keep_ghost)]
@@ -311,6 +311,9 @@ proof fn lemma_read_there(c0: SpecConn, v: quic::api_spec::h3s_view::SpecH3Serve
         assert(bare(g) =~= crate::h3_run::bare(g));
         lemma_bare_end(g, id, n);
         lemma_here_len(g, id);
+        assert(!quic::streams::cut_off(quic::recv_stream::rfc_recv(id, 0, Seq::empty()), bare(g), id)) by {
+            reveal(quic::streams::cut_off);
+        }
         lemma_all_read(c0, v, logs(v.conn).1, id);
         assert(h3s_read(v, id).0 == n);
     }

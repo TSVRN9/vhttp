@@ -62,6 +62,25 @@ proof fn lemma_settle_frames(v0: SpecQuicServer, v1: SpecQuicServer, ev: Seq<App
     }
 }
 
+/// The pump `v0` to `v1`, and `crypto_drop` to `v2` of a connection that is over.
+proof fn lemma_h3_on_settled(v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        qsg_core_ok(v0),
+        qsg_core_ok(v1),
+        h3s_step_pump(v0.h3s, v1.h3s, Seq::empty(), ev),
+        h3s_start_ok(v0.h3s, v1.h3s),
+        v1.tls == v0.tls,
+        v1.h3s.conn.v_phase_spec() is Open ==> v0.h3s.conn.v_phase_spec() is Open,
+        v2 == v1 || !(v1.h3s.conn.v_phase_spec() is Open) && !(v2.h3s.conn.v_phase_spec() is Open),
+    ensures
+        h3_on(v2),
+{
+    assert(v0.h3s.started ==> v1.h3s.started) by { crate::told::lemma_told_pump(v0.h3s, v1.h3s, Seq::empty(), ev) }
+    lemma_pump_kept(v0.h3s, v1.h3s, Seq::empty(), ev);
+    lemma_h3_on_pumped(v0, v1);
+    reveal(h3_on);
+}
+
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// `settle`'s connection half: the pump, then `crypto_drop` unless open.
     #[verifier::spinoff_prover]
@@ -84,6 +103,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ev.cap() <= quic::h3_server_api::h3s_pump_ev_cap(),
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
             qsg_conn_ok(final(self).view()),
+            h3_on(final(self).view()),
             quic::h3s_event::app_grew(Seq::empty(), ev@),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             final(self).view().h3s.conn.v_crypto_backlog() <= old(self).view().h3s.conn.v_crypto_backlog(),
@@ -107,6 +127,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_pump_kept(v0.h3s, v1.h3s, Seq::empty(), ev@);
             self.s.lemma_wf();
             lemma_core_kept(v0, v1);
+            lemma_kept_elim(v1.h3s.conn, v0.h3s.conn);
             lemma_cost_floor(self.s.mem_len(), 0, 0);
         }
         let ph = self.s.phase(Tracked(b));
@@ -124,6 +145,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let ghost v2 = self.view();
         proof {
+            lemma_h3_on_settled(v0, v1, v2, ev@);
             assert(h3s_step_pump(v0.h3s, v1.h3s, Seq::empty(), ev@));
             self.s.lemma_wf();
             lemma_settle_held(v2.h3s.conn, v0.h3s.conn);
@@ -178,6 +200,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_kp_step_pre(v0, self.view());
             lemma_kp_inv_of(self.view());
             lemma_ended_same(self.view(), v1);
+            lemma_told_all(v1, self.view());
+            lemma_h3_on_kept(v1, self.view());
         }
         ev
     }

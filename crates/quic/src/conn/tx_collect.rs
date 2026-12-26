@@ -850,7 +850,7 @@ impl Connection {
             final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
             // One fits a slot and `POLL_MIN` bytes of room.
             old(fs)@.len() < crate::sent::MAX_REC_FRAMES && *old(left) >= crate::streams::POLL_MIN && final(fs)@.len() == old(fs)@.len()
-                ==> final(self).peer_cids.retires_owed() == 0,
+                ==> final(self).peer_cids.retires_clear(),
     {
         proof {
             if sized() {
@@ -862,6 +862,7 @@ impl Connection {
         let ghost s0 = *self;
         let ghost sf0 = frames_view(fs@);
         let ghost total = self.peer_cids.retires_owed() + fs@.len();
+        let ghost slack = self.peer_cids.retire_slack() + fs@.len();
         proof { self.peer_cids.lemma_wf(); }
         proof { lemma_dues_more(s0.dues(), sf0, s0.dues(), sf0); }
         proof { reveal(cid_frames_on); }
@@ -887,18 +888,20 @@ impl Connection {
                 dues_out(s0.dues(), sf0, self.dues(), frames_view(fs@)),
                 fs@.len() >= old(fs)@.len(),
                 fs@.len() == old(fs)@.len() ==> *left == *old(left),
-                total - old(fs)@.len() < (2 * PEER_CID_CAP as nat + crate::cid_evict::EVICT_RETIRE_CAP as nat + 1),
+                self.peer_cids.retire_slack() + fs@.len() == slack,
+                slack - old(fs)@.len() < (2 * PEER_CID_CAP as nat + crate::cid_evict::EVICT_RETIRE_CAP as nat + 1),
                 old(bud).n() >= c_tx_retire_cid(),
             ensures
                 sized() ==> bud.asked() <= old(bud).asked() + 592 + 592 * (fs@.len() - old(fs)@.len()),
                 old(bud).n() - bud.n() <= c_tx_retire_cid(),
                 old(fs)@.len() < crate::sent::MAX_REC_FRAMES && *old(left) >= crate::streams::POLL_MIN && fs@.len() == old(fs)@.len()
-                    ==> self.peer_cids.retires_owed() == 0,
-            decreases self.peer_cids.retires_owed(),
+                    ==> self.peer_cids.retires_clear(),
+            decreases self.peer_cids.retire_slack(),
         {
             proof { lemma_walk_step((fs@.len() - old(fs)@.len()) as nat, (2 * PEER_CID_CAP as nat + crate::cid_evict::EVICT_RETIRE_CAP as nat + 1), 2); }
             tick(Tracked(bud), 2);
             proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
+            proof { self.peer_cids.lemma_wf(); }
             let f = match self.peer_cids.pending_retire() {
                 Some(f) => f,
                 None => break,
