@@ -73,7 +73,13 @@ pub open spec fn led_ok_by(a: Seq<Act>, q: SpecQuicServer) -> bool {
 #[verifier::opaque]
 pub open spec fn grounded(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life, i: int) -> bool {
     l.acts[i] matches Act::Sent { ps, .. } ==> exists|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, l.acts.take(i), ps, q) && early_so(h, cfg, l, l.acts.take(i), q)
-        && aead_so(h, o, j, l.acts.take(i), ps, q)
+        && aead_so(h, o, j, l.acts.take(i), ps, q) && began_so(l, q)
+}
+
+/// If HTTP/3 of `q` started, the life wrote on our control stream: it starts by writing its SETTINGS (RFC 9114 §6.2.1).
+#[verifier::opaque]
+pub open spec fn began_so(l: Life, q: SpecQuicServer) -> bool {
+    q.h3s.started ==> l.out.contains_key(3)
 }
 
 /// If `q` refused a packet with KEY_UPDATE_ERROR, the packets that came by the acts `a` say why (RFC 9001 §6.2, §6.4).
@@ -199,6 +205,7 @@ proof fn lemma_norm_till(h: Seq<Ev>, a: Seq<Act>, n: int, i: int)
 proof fn lemma_ground_sent(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life, q: SpecQuicServer, h1: Seq<Ev>, n: int, i: int)
     requires
         just_sent(h, cfg, l, q, h1, n),
+        began_so(l, q),
         early_since(h, cfg, l, q, n),
         aead_since(h, o, j, l, q, n),
         0 <= n <= i < l.acts.len(),
@@ -435,10 +442,12 @@ proof fn lemma_ground_kept(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, o2: Ma
         o.submap_of(o2),
         l.acts.is_prefix_of(m.acts),
         l.tp == m.tp && l.odcid == m.odcid,
+        l.out.contains_key(3) ==> m.out.contains_key(3),
         0 <= i < l.acts.len(),
     ensures
         grounded(h, cfg, o2, j, m, i),
 {
+    reveal(began_so);
     assert(grounded(h, cfg, o, j, l, i));
     reveal(grounded);
     lemma_early_as(h, cfg, l, m, l.acts.take(i));
@@ -466,6 +475,7 @@ proof fn lemma_transmit_ground(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
         r.0.owner.submap_of(led_next(old, u, new, p, r).0.owner),
         aead_since(h, led_next(old, u, new, p, r).0.owner, r.0.who[u->Transmit_slot], led_next(old, u, new, p, r).0.ls[r.0.who[u->Transmit_slot]],
             new.slots[u->Transmit_slot].q, r.0.ls[r.0.who[u->Transmit_slot]].acts.len() as int),
+        began_so(led_next(old, u, new, p, r).0.ls[r.0.who[u->Transmit_slot]], new.slots[u->Transmit_slot].q),
     ensures
         lives_grounded(h, cfg, led_next(old, u, new, p, r).0.owner, led_next(old, u, new, p, r).0.ls),
 {
@@ -541,6 +551,66 @@ proof fn lemma_aead_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
 }
 
+/// Of the life that a transmit served, too: what its connection wrote is what the life did.
+#[verifier::spinoff_prover]
+proof fn lemma_began_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        run_ok(h, cfg, run, units),
+        units[i] is Transmit,
+    ensures
+        ({
+            let (r, r2, c) = (led_of(run, units, i), led_of(run, units, i + 1), units[i]->Transmit_slot);
+            began_so(r2.0.ls[r.0.who[c]], run[i + 1].slots[c].q)
+        }),
+{
+    hide(server_ok_run);
+    let (r, r2, c) = (led_of(run, units, i), led_of(run, units, i + 1), units[i]->Transmit_slot);
+    crate::parted::lemma_wrote_outs(h, cfg, run, units, i + 1);
+    crate::parted::lemma_view(h, cfg, run, units, i + 1);
+    lemma_step_of(h, cfg, run, units, i);
+    lemma_served_led(h, cfg, run[i], units[i], run[i + 1], place_of(run, units, i), r);
+    assert(r2.0.who.contains_key(c));
+    let q = run[i + 1].slots[c].q;
+    assert(r2.0.ls[r2.0.who[c]].out == out_of(q));
+    lemma_out_of(q);
+    if q.h3s.started {
+        lemma_began_wrote(run[i + 1].cfg, q);
+    }
+    reveal(began_so);
+}
+
+proof fn lemma_began_wrote(cfg: SpecConfig, q: SpecQuicServer)
+    requires
+        conn_replied(cfg, q.h3s),
+        q.h3s.started,
+    ensures
+        (q.h3s.emitted)(3).len() > 0,
+{
+    reveal(conn_replied);
+    reveal(quic::api_spec::h3s_ensures::h3s_own_at);
+}
+
+/// The slot that a transmit serves leads the life it led.
+#[verifier::spinoff_prover]
+proof fn lemma_served_led(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
+    requires
+        u is Transmit,
+        step_of(h, cfg, old, u, new, r, led_next(old, u, new, p, r)),
+    ensures
+        led_next(old, u, new, p, r).0.who.contains_key(u->Transmit_slot),
+        led_next(old, u, new, p, r).0.who[u->Transmit_slot] == r.0.who[u->Transmit_slot],
+{
+    reveal(step_of);
+    let c = u->Transmit_slot;
+    reveal(led_next);
+    crate::h3_told::lemma_moved(old, u, new, r.0);
+    reveal(moved_next);
+    assert(old.slots.dom().contains(c));
+    assert(r.0.who.dom().contains(c));
+}
+
 /// Any other unit.
 #[verifier::spinoff_prover]
 proof fn lemma_quiet_ground(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
@@ -608,6 +678,7 @@ pub proof fn lemma_grounds_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
             lemma_opens_quiet(h, cfg, run, units, i);
             lemma_early_step(h, cfg, run, units, i);
             lemma_aead_step(h, cfg, run, units, i);
+            lemma_began_step(h, cfg, run, units, i);
             lemma_transmit_ground(h, cfg, run[i], units[i], run[k], p, r);
         } else {
             lemma_quiet_ground(h, cfg, run[i], units[i], run[k], p, r);

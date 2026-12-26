@@ -70,8 +70,10 @@ pub open spec fn app_so(h: Seq<Ev>, log: Seq<TlsCall>, a: Seq<Act>, c: u64) -> b
 }
 
 /// The acts `a` of `q`'s life give a reason for an application close with `c` (`app_so`), or the client allows HTTP/3 too few streams.
+/// For a critical stream it closed only once HTTP/3 started: our control stream was open.
 pub open spec fn app_why(h: Seq<Ev>, q: SpecQuicServer, a: Seq<Act>, c: u64) -> bool {
-    app_so(h, q.log, a, c) || c == H3_GENERAL_PROTOCOL_ERROR && too_few_uni(q)
+    &&& app_so(h, q.log, a, c) || c == H3_GENERAL_PROTOCOL_ERROR && too_few_uni(q)
+    &&& c == h3::codes::H3_CLOSED_CRITICAL_STREAM ==> q.h3s.started
 }
 
 /// A clock read of the life came after the request to stop.
@@ -415,6 +417,7 @@ proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: 
         unsaid(a, b),
         m == b || m == b + said_acts(Some(p), q, b, at),
         app_shut(q) ==> app_shut(p),
+        p.h3s.started ==> q.h3s.started,
     ensures
         ended_so(h2, m, q),
 {
@@ -437,6 +440,18 @@ proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: 
             lemma_so_kept(h, h2, q.log, a, m, shut_code(q));
         }
     }
+}
+
+/// HTTP/3 that started stays so.
+#[verifier::spinoff_prover]
+proof fn lemma_started_on(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        conn_moved(names, a, b),
+        a.h3s.started,
+    ensures
+        b.h3s.started,
+{
+    quictls::told::lemma_told(a, b);
 }
 
 /// What is known of the lives at a view: each connection that closed with an application error has its reason in its life.
@@ -595,6 +610,10 @@ proof fn lemma_app_stale(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
             assert(has_shut(o));
         }
         assert(app_shut(o));
+    }
+    if o.h3s.started {
+        assert(conn_moved(cert_names(old.cfg), o, q));
+        lemma_started_on(cert_names(old.cfg), o, q);
     }
     lemma_slot_ended(old.hist, new.hist, w.ls[j].acts, w2.ls[j].acts, b, o, q, taken_up(old, new));
 }
@@ -1060,6 +1079,7 @@ proof fn lemma_few_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: 
 pub proof fn lemma_app_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer, c: u64)
     requires
         app_why(h, q, a, c),
+        q.h3s.started ==> l.out.contains_key(3),
         ticks_rise(a),
         q.tls.cfg == cfg.chains && q.tls.tp == l.tp,
         norm(raw(h, a)) == norm(q.log),

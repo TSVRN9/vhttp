@@ -14,10 +14,11 @@ What was asked of each clause of `crates/shell/src/master.rs`: which lawful serv
 | MM-171 a handshake past its deadline is never given up | too weak | `woken_by`: no wait begins with one | `critic::slept::lemma_kept_past_deadline_rejects` |
 | MM-172 connections closed for a refused ClientHello from forged addresses excuse refusing everyone else | too weak | `tls_over`: TLS answered `Complete` | `critic::begun::lemma_one_initial_rejects` |
 | MM-173 closed for too few streams before the handshake is complete | too weak (proved part), too strict (`may_close`) | `app_may`: `tls_over` | `critic::closes::lemma_few_streams_early_rejects` |
+| MM-174 closed for a refused control stream that was never opened | too weak (proved part) | `app_known`: the open arm is gone | `critic::closes::lemma_unwritten_refused_rejects` |
 | MM-86, MM-91, MM-93 (cl-mastercheck) | too strict | `frame_ok`, `may_close`, `amp_ok` | `lemma_retired_ids_count_rejects`, `lemma_invalid_token_no_ground_rejects`, `lemma_token_validates_nothing_rejects` |
 
 RCA: docs/rca/2026-12-26-lawful-closes-refused.md for MM-167 to MM-170, MM-86, MM-91, MM-93;
-docs/rca/2026-12-26-deadline-read-and-ignored.md for MM-171; docs/rca/2026-12-26-too-few-streams-too-early.md for MM-173; docs/rca/2026-12-26-crowded-by-strangers.md for the rest. What is now stricter than an RFC is in the list of docs/master-theorem.md.
+docs/rca/2026-12-26-deadline-read-and-ignored.md for MM-171; docs/rca/2026-12-26-too-few-streams-too-early.md for MM-173 and MM-174; docs/rca/2026-12-26-crowded-by-strangers.md for the rest. What is now stricter than an RFC is in the list of docs/master-theorem.md.
 
 Left open: `mm-slow-handshake` (a server that never waits may still go on with a handshake past its deadline), `mm-stop-told` (nothing is owed after the operator's stop).
 
