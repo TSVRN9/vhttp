@@ -986,6 +986,7 @@ proof fn lemma_accept_walk(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, largest: Se
     lemma_shorts_few(d, 0);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_accept_count(d: Seq<u8>, k: Seq<Option<SpecKeyPair>>)
     requires
         k.len() == 3,
