@@ -20,7 +20,7 @@ use crate::io::{Io, Pool, OPEN_LEN, RAND_POOL};
 use loader::load::{allowed_load_err, args::files_of, config_of};
 use loader::load::LoadErr;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::master::{cost_ok, key_drawn, mem_bounded, params_ok, peak_ok};
+use crate::master::{cost_ok, held_for, key_drawn, mem_bounded, params_ok, peak_ok};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::mem_ask::sized;
 #[cfg(verus_keep_ghost)]
@@ -686,11 +686,14 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         ensures
             woven(self.sched(), self.story().run, self.story().units),
             accounted_by(self.hist(), self.cfg_spec(), self.story()),
+            // the bytes counted are those of the connections that are not over, by either account
+            held_for(self.story().ls, self.res()) && held_for(self.story().whole(), self.res()),
     {
         proof {
             use_type_invariant(self);
             self.u.lemma_wf();
             lemma_story_told(self.u.view(), self.run@, self.units@, self.led@);
+            crate::held::lemma_held_for(self.u.view(), self.run@, self.units@, self.led@, self.res());
         }
     }
 

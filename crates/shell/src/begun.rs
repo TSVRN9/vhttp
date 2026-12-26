@@ -79,6 +79,7 @@ proof fn lemma_slots_alive(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         units[k] is Datagram,
     ensures
         run[k].slots.dom().len() <= alive(h, ls, run[k].hist.len() as int).len(),
+        forall|c: ConnId| #[trigger] run[k].slots.dom().contains(c) ==> alive(h, ls, run[k].hist.len() as int).contains(led_of(run, units, k).0.who[c]),
 {
     hide(server_ok_run);
     let (s, w) = (run[k], led_of(run, units, k).0);
@@ -105,6 +106,7 @@ proof fn lemma_handshakes_alive(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         !(h[run[k].hist.len() as int] is Clock),
     ensures
         handshakes(run[k]).len() <= unfinished(h, ls, run[k].hist.len() as int).len(),
+        forall|c: ConnId| #[trigger] handshakes(run[k]).contains(c) ==> unfinished(h, ls, run[k].hist.len() as int).contains(led_of(run, units, k).0.who[c]),
 {
     hide(server_ok_run);
     let (s, w) = (run[k], led_of(run, units, k).0);
@@ -537,7 +539,7 @@ proof fn lemma_no_room(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         slots_sound(run[k]),
         !table_room(run[k].route) || !has_room(run[k]),
     ensures
-        stopped(h, run[k].hist.len() as int) || crowded(h, ls, run[k].hist.len() as int),
+        stopped(h, run[k].hist.len() as int) || crowded(h, cfg, ls, run[k].hist.len() as int),
 {
     hide(server_ok_run);
     let old = run[k];
@@ -550,6 +552,39 @@ proof fn lemma_no_room(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         let i = choose|i: int| 0 <= i < old.hist.len() && #[trigger] old.hist[i] is Stop;
         assert(h[i] == old.hist[i]);
     }
+    lemma_crowded_met(h, cfg, run, units, ls, k);
+}
+
+/// Of those there, all but a few were `shown`.
+#[verifier::spinoff_prover]
+proof fn lemma_crowded_met(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        0 <= k < units.len(),
+        run[k].hist.is_prefix_of(h),
+        run[k].hist.len() < h.len(),
+        h[run[k].hist.len() as int] is Recv,
+        units[k] is Datagram,
+        slots_sound(run[k]),
+    ensures
+        ({
+            let n = run[k].hist.len() as int;
+            let met = alive(h, ls, n).filter(|j: int| shown(h, cfg, ls[j], n));
+            &&& run[k].slots.dom().len() <= met.len() + quic::api_spec::p10a::retry_hs_at()
+            &&& handshakes(run[k]).len() <= unfinished(h, ls, n).intersect(met).len() + quic::api_spec::p10a::retry_hs_at()
+        }),
+{
+    hide(server_ok_run);
+    let n = run[k].hist.len() as int;
+    let (a, b) = (alive(h, ls, n), unfinished(h, ls, n));
+    lemma_slots_alive(h, cfg, run, units, ls, k);
+    lemma_handshakes_alive(h, cfg, run, units, ls, k);
+    crate::crowd::lemma_shown_count(h, cfg, run, units, ls, k, run[k].slots.dom(), a);
+    crate::crowd::lemma_shown_count(h, cfg, run, units, ls, k, handshakes(run[k]), b);
+    assert(b.filter(|j: int| shown(h, cfg, ls[j], n)) =~= b.intersect(a.filter(|j: int| shown(h, cfg, ls[j], n))));
 }
 
 /// With room, it got its connection or a Retry.

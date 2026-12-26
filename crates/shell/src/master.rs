@@ -693,12 +693,40 @@ pub open spec fn client_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     ||| stopped(h, at)
     ||| remembered(h, ls, at)
     ||| token_in(h, cfg, at) is Stale
-    ||| crowded(h, ls, at)
+    ||| crowded(h, cfg, ls, at)
 }
 
-/// As many connections are there as the server keeps, or as many handshakes are in progress as it lets be before it refuses.
-pub open spec fn crowded(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
-    alive(h, ls, at).len() >= quic::route::MAX_CONNS || unfinished(h, ls, at).len() >= RETRY_THRESHOLD
+//= https://www.rfc-editor.org/rfc/rfc9000#section-21.6
+//# QUIC deployments SHOULD provide mitigations for the Slowloris
+//# attacks, such as increasing the maximum number of clients the server
+//# will allow, limiting the number of connections a single IP address is
+//# allowed to make, imposing restrictions on the minimum transfer speed
+//# a connection is allowed to have, and restricting the length of time
+//# an endpoint is allowed to stay connected.
+/// As many connections are there as the server keeps, or as many handshakes are in progress as it lets be before it refuses. Senders that
+/// never showed their address to be theirs do not make it so: at most `retry_hs_at()` (8) of those counted are not `shown`, for from there on the
+/// server answers an Initial without a token by a Retry (RFC 9000 §8.1.2). Without this, 64 datagrams with forged source addresses would excuse a server
+/// that meets no client at all (docs/rca/2026-12-26-crowded-by-strangers.md).
+pub open spec fn crowded(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    let met = alive(h, ls, at).filter(|j: int| shown(h, cfg, ls[j], at));
+    ||| alive(h, ls, at).len() >= quic::route::MAX_CONNS && met.len() + quic::api_spec::p10a::retry_hs_at() >= quic::route::MAX_CONNS
+    ||| unfinished(h, ls, at).len() >= RETRY_THRESHOLD && unfinished(h, ls, at).intersect(met).len() + quic::api_spec::p10a::retry_hs_at() >= RETRY_THRESHOLD
+}
+
+/// The client of `l` was more than a sender of one datagram when `h[at]` came: it began with a token of ours for its address (RFC 9000 §8.1.2), or
+/// TLS had gone to its end with it (its Finished, or an alert).
+pub open spec fn shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
+    token_in(h, cfg, born(l)) is Valid || exists|n: int| 0 <= n <= l.acts.len() && came_by(l.acts, n, at) && #[trigger] tls_over(h, cfg, l, l.acts.take(n))
+}
+
+/// TLS is past its handshake by the acts `a`: complete, or failed.
+pub open spec fn tls_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    tls(h, cfg, l, a).0.phase is Complete || tls(h, cfg, l, a).0.phase is Failed
+}
+
+/// The first `n` acts of `a` are of what came before `h[at]`.
+pub open spec fn came_by(a: Seq<Act>, n: int, at: int) -> bool {
+    forall|i: int| 0 <= i < n && !((#[trigger] a[i]) is Sent) && !(a[i] is Reset) ==> before(a[i], at)
 }
 
 /// The client was told that the handshake is complete.
@@ -1216,6 +1244,16 @@ pub open spec fn mem_bounded(r: Res) -> bool {
     &&& r.mem <= MEM_TOTAL()
 }
 
+/// Whose bytes they are: each connection the server counts is one of `ls` that is not over, no two the same. So a connection that has ended holds nothing, and a
+/// server where every one has ended holds its tables and no more (`mem_bounded`). `MAX_CONNS` alone let it keep the bytes of the dead, up to that many.
+pub open spec fn held_for(ls: Seq<Life>, r: Res) -> bool {
+    r.conns.len() <= not_over(ls).len()
+}
+
+pub open spec fn not_over(ls: Seq<Life>) -> Set<int> {
+    vstd::set_lib::set_int_range(0, ls.len() as int).filter(|j: int| !(ls[j].acts.last() is Gone))
+}
+
 /// The positions of the clock reads: turn `i` is `h` from the `i`-th to the next.
 pub open spec fn clocks(h: Seq<Ev>) -> Seq<int>
     decreases h.len(),
@@ -1294,6 +1332,19 @@ pub open spec fn params_ok(cfg: SpecConfig) -> bool {
     &&& cfg.params@.initial_max_streams_uni >= 3 && cfg.params@.initial_max_stream_data_uni >= 1024
     &&& cfg.params@.initial_max_streams_bidi >= 100 && cfg.params@.initial_max_stream_data_bidi_remote > 0
     &&& cfg.params@.initial_max_data > 0
+    &&& 0 < cfg.params@.max_idle_timeout <= idle_most()
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.1
+//# If a max_idle_timeout is specified by either endpoint in its transport
+//# parameters (Section 18.2), the connection is silently closed and its
+//# state is discarded when it remains idle for longer than the minimum of
+//# the max_idle_timeout value advertised by both endpoints.
+/// The longest idle timeout, in milliseconds: ten minutes. An RFC lets a server give none, and then a client that says nothing more keeps its
+/// place for good: as many such as the server has places for, and it refuses everyone else (`crowded`), RFC 9000 §21.6's "restricting the length of time
+/// an endpoint is allowed to stay connected" (docs/rca/2026-12-26-crowded-by-strangers.md).
+pub open spec fn idle_most() -> u64 {
+    600_000
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.4
@@ -1315,6 +1366,7 @@ pub open spec fn master(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res) -> b
     &&& key_drawn(h, cfg)
     &&& accounts(h, cfg, ls)
     &&& mem_bounded(r)
+    &&& held_for(ls, r)
     &&& cost_ok(h, r)
     &&& peak_ok(h, r.asked)
     &&& r.boot <= BOOT_MEM()

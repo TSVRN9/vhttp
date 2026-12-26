@@ -275,6 +275,91 @@ pub proof fn lemma_same_unlucky(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, at: in
     lemma_twin_unlucky(h, ls, ms, at);
 }
 
+/// Who had shown itself beside some lives had beside the others.
+#[verifier::spinoff_prover]
+proof fn lemma_twin_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: int)
+    requires
+        same_life(l, m),
+        born(l) == born(m),
+        shown(h, cfg, l, at),
+    ensures
+        shown(h, cfg, m, at),
+{
+    reveal(same_life);
+    if !(token_in(h, cfg, born(l)) is Valid) {
+        let n = choose|n: int| 0 <= n <= l.acts.len() && came_by(l.acts, n, at) && #[trigger] tls_over(h, cfg, l, l.acts.take(n));
+        let e = crate::blind_rest::lemma_cut(l.acts, m.acts, n);
+        lemma_blind_tls(h, cfg, l, m, l.acts.take(n));
+        lemma_blind_tls(h, cfg, m, m, m.acts.take(e));
+        assert(tls_over(h, cfg, m, m.acts.take(e)));
+        lemma_twin_came(l.acts.take(n), m.acts.take(e), at);
+        assert forall|i: int| 0 <= i < e && !((#[trigger] m.acts[i]) is Sent) && !(m.acts[i] is Reset) implies before(m.acts[i], at) by {
+            assert(m.acts.take(e)[i] == m.acts[i]);
+        }
+    }
+}
+
+/// Acts that are the same but for recovery's are of what came before the same event.
+proof fn lemma_twin_came(a: Seq<Act>, b: Seq<Act>, at: int)
+    requires
+        strip(a) == strip(b),
+        came_by(a, a.len() as int, at),
+    ensures
+        came_by(b, b.len() as int, at),
+{
+    lemma_strip_all(a, at);
+    lemma_strip_all(b, at);
+}
+
+/// `came_by` is a property of the stripped acts.
+proof fn lemma_strip_all(a: Seq<Act>, at: int)
+    ensures
+        came_by(a, a.len() as int, at) == came_by(strip(a), strip(a).len() as int, at),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let b = a.drop_last();
+        lemma_strip_all(b, at);
+        assert(a =~= b.push(a.last()));
+        let x = a.last();
+        assert(came_by(a, a.len() as int, at) == (came_by(b, b.len() as int, at) && (x is Sent || x is Reset || before(x, at)))) by {
+            assert(forall|i: int| 0 <= i < b.len() ==> a[i] == #[trigger] b[i]);
+            assert(a[a.len() - 1] == x);
+        }
+        if !is_rec(x) {
+            let (s, t) = (strip(a), strip(b));
+            assert(s =~= t.push(blank(x)));
+            assert(forall|i: int| 0 <= i < t.len() ==> s[i] == #[trigger] t[i]);
+            assert(s[s.len() - 1] == blank(x));
+        }
+    }
+}
+
+/// The server was as crowded beside the others.
+#[verifier::spinoff_prover]
+proof fn lemma_twin_crowded(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
+    requires
+        twins(h, ls, ms),
+    ensures
+        crowded(h, cfg, ls, at) == crowded(h, cfg, ms, at),
+{
+    lemma_twin_alive(h, ls, ms, at);
+    lemma_twin_unfinished(h, ls, ms, at);
+    let (a, b) = (alive(h, ls, at).filter(|j: int| shown(h, cfg, ls[j], at)), alive(h, ms, at).filter(|j: int| shown(h, cfg, ms[j], at)));
+    assert forall|j: int| a.contains(j) == b.contains(j) by {
+        if 0 <= j < ls.len() {
+            lemma_twin(h, ls, ms, j);
+            if shown(h, cfg, ls[j], at) {
+                lemma_twin_shown(h, cfg, ls[j], ms[j], at);
+            }
+            if shown(h, cfg, ms[j], at) {
+                lemma_twin_shown(h, cfg, ms[j], ls[j], at);
+            }
+        }
+    }
+    assert(a =~= b);
+}
+
 /// So the client was met beside the others.
 #[verifier::spinoff_prover]
 proof fn lemma_twin_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
@@ -289,6 +374,7 @@ proof fn lemma_twin_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life
     hide(token_in);
     lemma_twin_alive(h, ls, ms, at);
     lemma_twin_unfinished(h, ls, ms, at);
+    lemma_twin_crowded(h, cfg, ls, ms, at);
     if begins_at(ls, at) {
         let j = choose|j: int| 0 <= j < ls.len() && ls[j].acts.len() > 0 && born(#[trigger] ls[j]) == at;
         lemma_twin(h, ls, ms, j);

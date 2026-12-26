@@ -37,6 +37,22 @@ proof fn slot_bytes_decreases(m: Map<ConnId, SpecSlot>) {
     }
 }
 
+/// One number a slot.
+pub proof fn lemma_slot_count(m: Map<ConnId, SpecSlot>)
+    requires
+        m.dom().finite(),
+    ensures
+        slot_bytes(m).len() == m.dom().len(),
+    decreases m.dom().len(),
+{
+    if m.dom().len() > 0 {
+        let c = m.dom().choose();
+        assert(m.dom().contains(c));
+        assert(m.remove(c).dom() =~= m.dom().remove(c));
+        lemma_slot_count(m.remove(c));
+    }
+}
+
 proof fn lemma_slot_bytes(m: Map<ConnId, SpecSlot>, cap: nat)
     requires
         m.dom().finite(),

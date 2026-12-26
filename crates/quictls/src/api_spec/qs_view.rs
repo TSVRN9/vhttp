@@ -230,6 +230,8 @@ pub open spec fn qs_complete_ok(v: SpecQuicServer) -> bool {
     &&& v.h3s.conn.v_phase_spec() is Open ==> (v.h3s.conn.v_live(PacketKind::OneRtt) <==> v.tls.hs.phase is Complete)
     // also of a connection closed: its close goes out under the 1-RTT keys
     &&& v.tls.hs.phase is Complete ==> v.h3s.conn.v_live(PacketKind::OneRtt)
+    // 1-RTT keys go with a handshake that TLS completed, whatever became of TLS since: a client that has them showed its Finished
+    &&& v.h3s.conn.v_live(PacketKind::OneRtt) ==> v.tls.hs.phase is Complete || v.tls.hs.phase is Failed
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2

@@ -29,6 +29,7 @@ pub mod closes;
 pub mod compose;
 pub mod cost;
 pub mod critic;
+pub mod crowd;
 pub mod dropped;
 pub mod ended;
 pub mod fair;
@@ -57,6 +58,8 @@ pub mod ruling;
 #[cfg(verus_keep_ghost)]
 pub mod fated;
 pub mod judged_run;
+#[cfg(verus_keep_ghost)]
+pub mod held;
 #[cfg(verus_keep_ghost)]
 pub mod home;
 #[cfg(verus_keep_ghost)]

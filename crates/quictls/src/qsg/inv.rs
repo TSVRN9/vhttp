@@ -70,6 +70,8 @@ pub open spec fn qsg_known_ok(c: SpecConn, t: SpecTls) -> bool {
 pub open spec fn qsg_done_ok(c: SpecConn, t: SpecTls) -> bool {
     &&& t.hs.phase is Complete ==> c.v_live(PacketKind::OneRtt)
     &&& c.v_phase_spec() is Open && c.v_live(PacketKind::OneRtt) ==> t.hs.phase is Complete
+    // and of a closed one too: TLS completed, or failed after that
+    &&& c.v_live(PacketKind::OneRtt) ==> t.hs.phase is Complete || t.hs.phase is Failed
 }
 
 /// 1-RTT's space is live once the connection's `complete` is set, and only then.

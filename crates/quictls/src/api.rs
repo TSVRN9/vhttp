@@ -735,6 +735,7 @@ pub open spec fn sat_log() -> Seq<TlsCall> {
 /// as `sat_QuicServerApi`'s may be, sends nothing more.
 pub open spec fn sat_tls_ok(c: SpecConn, t: SpecTls) -> bool {
     &&& c.v_phase_spec() is Open ==> (c.v_live(PacketKind::OneRtt) <==> t.hs.phase is Complete)
+    &&& !c.v_live(PacketKind::OneRtt)
     &&& crate::api_spec::qs_link::taken_same(c, sat_log())
     &&& crate::api_spec::qs_keyed::sends(c) ==> !c.v_live(PacketKind::Initial) && !c.v_live(PacketKind::Handshake) && c.v_recv(PacketKind::Handshake).received_pns() == Set::<
         u64,

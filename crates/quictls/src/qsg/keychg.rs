@@ -224,6 +224,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             done == v_spec_key_events(dv).1,
             done ==> tp_known(old(self).view().h3s.conn) && installed(old(self).view().log, Level::OneRtt),
             old(self).view().tls.hs.phase is Complete ==> done || old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
+            done || old(self).view().h3s.conn.v_live(PacketKind::OneRtt) ==> old(self).view().tls.hs.phase is Complete,
             old(b).n() >= k_bytes(0) + (if done { k_bytes(2) } else { 0 }),
         ensures
             conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
@@ -300,6 +301,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_spec_key_events(tls_events(ev@)).1 ==> tp_known(old(self).view().h3s.conn) && installed(old(self).view().log, Level::OneRtt),
             old(self).view().tls.hs.phase is Complete ==> v_spec_key_events(tls_events(ev@)).1
                 || old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
+            v_spec_key_events(tls_events(ev@)).1 || old(self).view().h3s.conn.v_live(PacketKind::OneRtt) ==> old(self).view().tls.hs.phase is Complete,
             old(b).n() >= 2 * k_h3s() + k_bytes(0) + (if v_spec_key_events(tls_events(ev@)).1 { k_bytes(2) } else { 0 }),
         ensures
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.

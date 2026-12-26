@@ -289,6 +289,7 @@ pub open spec fn dgram_end(old: SpecServer, now: u64, r: UnitOut, new: SpecServe
 pub open spec fn own_tp_ok(tp: TransportParams) -> bool {
     &&& quic::handshake::local_tp_ok(tp@) && tp@.initial_max_stream_data_uni >= 1024 && tp@.original_destination_connection_id is None
     &&& tp@.initial_max_streams_bidi >= 100 && tp@.initial_max_stream_data_bidi_remote > 0 && tp@.initial_max_data == quic::ring::LOCAL_MAX_DATA
+    &&& 0 < tp@.max_idle_timeout <= crate::master::idle_most()
 }
 
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
