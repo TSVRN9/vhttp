@@ -118,6 +118,8 @@ pub mod rec_at;
 #[cfg(verus_keep_ghost)]
 pub mod stamp;
 #[cfg(verus_keep_ghost)]
+pub mod ids_held;
+#[cfg(verus_keep_ghost)]
 pub mod ld_fate;
 #[cfg(verus_keep_ghost)]
 pub mod ld_fold;

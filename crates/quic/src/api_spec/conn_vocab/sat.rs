@@ -122,7 +122,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.cids.cid_updates.len() == 0
     &&& crate::conn::n9_polled(z)
     &&& crate::conn::conn_cids_ok(z)
-    &&& z.cids.local_cids.sent_spec().len() == 0
+    &&& z.cids.local_cids.sent_spec().len() == 0 && z.cids.local_cids.active_spec().len() == 1
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
     &&& z.cids.peer_cids.entries()[0].2 is None && !z.cids.peer_cids.entries()[0].4
@@ -817,6 +817,8 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
     assert(conn_inv(z) && conn_inv(zc)) by {
         reveal(crate::rfc_resets::used_sent);
         reveal(crate::rfc_dcids::dcids_theirs);
+        crate::api_spec::ids_held::lemma_allowed_new(z.cids.local_cids, z.hs.peer_tp);
+        crate::api_spec::ids_held::lemma_allowed_new(zc.cids.local_cids, zc.hs.peer_tp);
         lemma_sat_held(z);
         lemma_sat_held(zc);
         crate::conn::lemma_cids_inv_polled(zc);
@@ -955,7 +957,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
         frames: seq![sat_frame()],
     }
     // The packet passes the gate: sent to the connection ID `accept` chose, its packet number new.
-    &&& crate::cid::local_has_cid(z.cids.local_cids.active_spec(), w.pkt.dcid)
+    &&& crate::cid::local_has_cid(z.cids.local_cids.active_spec(), w.pkt.dcid) && z.cids.local_cids.active_spec().len() == 1
     &&& !z.spaces.recv_1.is_duplicate_spec(0)
     &&& forall|pn: u64| !#[trigger] z.spaces.recv_i.is_duplicate_spec(pn)
     &&& w.pkt.dcid == z.hs.ids@.odcid
@@ -1437,10 +1439,12 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.rx_log.len() <= 1,
         z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4,
         sat_unsent(z.lc.lc),
+        z.cids.local_cids.active_spec().len() == 1,
     ensures
         conn_inv(z),
 {
     reveal(crate::rfc_resets::used_sent);
+    crate::api_spec::ids_held::lemma_allowed_new(z.cids.local_cids, z.hs.peer_tp);
     assert(crate::rfc_dcids::dcids_theirs(z)) by {
         reveal(crate::rfc_dcids::dcids_theirs);
         assert forall|q: u64| #[trigger] z.paths.paths.has(q) implies z.paths.paths.path(q).dcid is None by {
@@ -1523,7 +1527,7 @@ spec fn sat_half_b(z: SpecConn) -> bool {
     &&& z.hs.hs_path == 0
     &&& z.rx_log.len() <= 1
     &&& z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4
-    &&& sat_unsent(z.lc.lc)
+    &&& sat_unsent(z.lc.lc) && z.cids.local_cids.active_spec().len() == 1
 }
 
 /// `lemma_sat_open_inv1` from the two halves (split: 12M on seed 3 with all of it in one query).
@@ -2684,6 +2688,9 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
         reveal_with_fuel(crate::conn::sent_frames, 2);
         assert(sat_ping().packets.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
         crate::conn::lemma_ids_none(crate::conn::sent_frames(sat_ping().packets));
+    }
+    assert(crate::api_spec::ids_held::ids_live(n, sat_ping())) by {
+        reveal(crate::api_spec::ids_held::ids_live);
     }
     assert(o.cids.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= o.cids.local_cids.sent_spec());
     assert(crate::conn::polled_placed(n.v_polled(), sat_ping())) by {

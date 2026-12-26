@@ -373,7 +373,10 @@ impl Connection {
         Ok(Some(_)) => {
             // The CID stays routed: while the connection lives, a packet to it comes here and is dropped (`is_active`),
             // never answered with a Stateless Reset (RFC 9000 §11, §21.11).
-            proof { reveal(parts::wf_cidq); }
+            proof {
+                reveal(parts::wf_cidq);
+                crate::api_spec::ids_held::lemma_allowed_less(old(self).local_cids, self.local_cids, self.peer_tp);
+            }
             // §5.1.1 SHOULD replace.
             let ghost s1 = *self;
             self.issue_cids(rand, Tracked(bud));

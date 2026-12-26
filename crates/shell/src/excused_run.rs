@@ -177,7 +177,7 @@ proof fn lemma_shape(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
 /// What the inductions over the run say of the view.
 #[verifier::opaque]
 pub open spec fn run_said(h: Seq<Ev>, s: SpecServer, w: World) -> bool {
-    amps_told(h, s, w) && homes(h, s, w) && spared_at(h, s, w) && slots_on_paths(s)
+    amps_told(h, s, w) && homes(h, s, w) && spared_at(s, w) && slots_on_paths(s)
 }
 
 #[verifier::spinoff_prover]
@@ -212,13 +212,13 @@ proof fn lemma_amp_said(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
 
 proof fn lemma_kept_said(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
     requires
-        spared_at(h, s, w),
+        spared_at(s, w),
         w.who.contains_key(c),
     ensures
         kept_of(s.slots[c].q),
 {
     reveal(spared_at);
-    assert(spared(h, w.ls[w.who[c]].acts, s.slots[c].q));
+    assert(spared(w.ls[w.who[c]].acts, s.slots[c].q));
     reveal(spared);
 }
 

@@ -2752,6 +2752,7 @@ impl Connection {
             c.rx_measure() <= o.rx_measure(),
     {
         reveal(parts::wf_parts); reveal(parts::wf_dcids);
+        crate::api_spec::ids_held::lemma_allowed_less(o.local_cids, c.local_cids, c.peer_tp);
         Connection::lemma_report_conn(o, c, k, f, c.pend@);
         Connection::lemma_parts_kept(o, c);
         assert(c.wf_pn()) by {

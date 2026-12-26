@@ -92,7 +92,7 @@ proof fn lemma_poll_under(o: SpecConn, v: SpecConn, now: u64, d: SpecOutDatagram
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_poll_ends(o: SpecConn, v: SpecConn, now: u64, d: SpecOutDatagram)
+pub proof fn lemma_poll_ends(o: SpecConn, v: SpecConn, now: u64, d: SpecOutDatagram)
     requires
         conn_step_poll_transmit(o, v, now, Some(d)),
     ensures
@@ -142,7 +142,7 @@ proof fn lemma_no_times(fs: Seq<Fr>, f: SpecFrame)
     }
 }
 
-proof fn lemma_frame_sent(ps: Seq<SpecOutPacket>, j: int, x: int)
+pub proof fn lemma_frame_sent(ps: Seq<SpecOutPacket>, j: int, x: int)
     requires
         0 <= j < ps.len(),
         0 <= x < ps[j].frames.len(),
@@ -281,7 +281,7 @@ proof fn lemma_dgram_under(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, s: Spec
 
 /// The logs before and after the poll.
 #[verifier::spinoff_prover]
-proof fn lemma_step_logs(o: SpecQuicServer, now: u64, q: SpecQuicServer, p: PathId, out: Seq<u8>, c: SpecConn)
+pub proof fn lemma_step_logs(o: SpecQuicServer, now: u64, q: SpecQuicServer, p: PathId, out: Seq<u8>, c: SpecConn)
     requires
         transmit_step(o, now, q, Some(p), out),
         poll_from(o.h3s.conn, c, now),

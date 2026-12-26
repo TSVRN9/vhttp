@@ -464,6 +464,7 @@ impl Connection {
             Connection::lemma_new_conn(*old(self), *self);
             Connection::lemma_ev_fresh(c0, *self);
             crate::rfc_close::lemma_tied_new(self.local_tp@, self.streams->0);
+            crate::api_spec::ids_held::lemma_allowed_tp(self.local_cids, self.peer_tp);
         }
     }
 
@@ -579,6 +580,7 @@ impl Connection {
                 bud.asked() <= old(bud).asked() + 8 * i,
                 *self == (Connection { local_cids: self.local_cids, cid_updates: self.cid_updates, issued_g: self.issued_g, ..*old(self) }),
                 i <= 4,
+                old(self).peer_tp matches Some(p) && limit == p@.active_connection_id_limit,
                 issued_from(old(self).issued_g@, self.issued_g@, rand_cids(rand@)),
                 self.local_cids.reset_key_spec() == old(self).local_cids.reset_key_spec(),
                 self.wf(),
@@ -606,6 +608,7 @@ impl Connection {
                 let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
                 self.issued_g = Ghost(self.issued_g@.push(x));
                 proof {
+                    crate::api_spec::ids_held::lemma_allowed_issue(self.local_cids, self.peer_tp->0);
                     lemma_local_adds(old(self).local_cids, lc0, self.local_cids);
                     assert(cids_only(self.cid_updates@));
                     assert(self.issued_g@[0] == g0[0]);

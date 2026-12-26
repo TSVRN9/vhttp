@@ -135,7 +135,7 @@ proof fn lemma_poll_parts(o: SpecConn, c: SpecConn, now: u64, d: SpecOutDatagram
 
 /// The step that sent `out` sent all its packets, bytes and all.
 #[verifier::spinoff_prover]
-proof fn lemma_step_len(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: PathId, out: Seq<u8>)
+pub proof fn lemma_step_len(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: PathId, out: Seq<u8>)
     requires
         transmit_step(old, now, new, Some(p), out),
     ensures

@@ -801,6 +801,9 @@ impl Connection {
             let ghost c = *self;
             self.local_cids.commit_pending();
             proof {
+                crate::cid::lemma_stale_push(c.local_cids.sent_spec(), c.local_cids.active_spec(), (g->NewConnectionId_seq, g->NewConnectionId_cid));
+                assert(self.local_cids.sent_spec() =~= c.local_cids.sent_spec().push((g->NewConnectionId_seq, g->NewConnectionId_cid)));
+                crate::api_spec::ids_held::lemma_allowed_less(c.local_cids, self.local_cids, self.peer_tp);
                 lemma_new_cid_out(s0.local_cids.sent_spec(), sf0, c.local_cids.sent_spec(), sf1, g, frames_view(fs@));
                 assert(self.wf_cidq()) by {
                     reveal(parts::wf_cidq);

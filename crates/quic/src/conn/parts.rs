@@ -64,6 +64,8 @@ pub(crate) open spec fn wf_parts(
     // N9: the ghost mirror of the CIDs issued; the first is the one our long headers carry.
     &&& local_cids.issued() == issued_g
     &&& ids@.local_scid == issued_g[0]
+    // RFC 9000 §5.1.1: the client holds no more of them than it allows.
+    &&& crate::api_spec::ids_held::ids_allowed(local_cids, peer_tp)
 }
 
 /// `cid_updates` holds at most `cid_upd_room` (at most `CID_UPDATES_CAP`) updates, each payload

@@ -538,6 +538,10 @@ pub open spec fn conn_ids_sent(old: SpecConn, new: SpecConn, r: Option<SpecOutDa
         Some(d) => ids_of(sent_frames(d.packets)),
         None => Seq::empty(),
     }
+    // Each of an ID in use (`cid::lemma_stale_none`).
+    &&& crate::cid::ids_stale(new.cids.local_cids.sent_spec(), new.cids.local_cids.active_spec())
+        == crate::cid::ids_stale(old.cids.local_cids.sent_spec(), old.cids.local_cids.active_spec())
+    &&& new.cids.local_cids.active_spec() == old.cids.local_cids.active_spec()
     &&& new.cids.issued_g == old.cids.issued_g
     &&& crate::cid::ids_stay(old.cids.local_cids, new.cids.local_cids)
     &&& peer_ids_left(old.cids.peer_cids, new.cids.peer_cids)

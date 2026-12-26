@@ -171,6 +171,7 @@ impl ConnApi for Connection {
             lemma_bridge_streams_view();
             super::api_lemmas::lemma_acks_polled(o, *self, now, r);
             lemma_step_echoes(o, *self, if r is Some { Some((r->0)@) } else { None });
+            if r is Some { crate::api_spec::ids_held::lemma_ids_live(o.view_spec(), self.view_spec(), (r->0)@); }
             lemma_step_poll_transmit(o, *self, now, r);
             self.lemma_conn_peer_inv();
             self.lemma_rx_ok();

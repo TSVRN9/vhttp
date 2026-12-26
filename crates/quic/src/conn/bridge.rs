@@ -2424,6 +2424,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         crate::api_spec::echoes::echoes_out(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         conn_sent_held(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
         conn_limited(new.view_spec(), match r { Some(d) => Some(d@), None => None }),
+        r matches Some(d) ==> crate::api_spec::ids_held::ids_live(new.view_spec(), d@),
         crate::conn::sent_marked(new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::api_spec::ld_sent::conn_sent_counted(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::api_spec::crypto_log::hs_same(old.view_spec(), new.view_spec()),

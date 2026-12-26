@@ -114,6 +114,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.v_updates_spec().len() <= crate::conn::CID_UPDATES_CAP
     // N9 (SCT-R10): the log's `Add`s are the unpolled original DCID's and the issued CIDs a poll has not taken.
     &&& crate::conn::v_cids_inv(v)
+    // RFC 9000 §5.1.1: the client holds no more of our connection IDs than it allows.
+    &&& crate::api_spec::ids_held::ids_allowed(v.cids.local_cids, v.hs.peer_tp)
     // QS-G (QSG-G1): the CRYPTO and level facts the TLS glue reads (Connection's `lemma_dead_drained`,
     // `lemma_held_facts`, `lemma_complete_known`): a discarded or unopened level holds no unread byte, 1-RTT's
     // completion discarded Initial and Handshake (RFC 9001 §4.9), the held positions are bounded (absolutely, CMEM-R2b) and are the level's

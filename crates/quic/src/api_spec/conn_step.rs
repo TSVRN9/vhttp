@@ -1093,6 +1093,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& crate::api_spec::echoes::echoes_out(old, new, r)
     &&& conn_sent_held(old, r)
     &&& conn_limited(new, r)
+    // RFC 9000 §19.16: no ID that the client retired is given again.
+    &&& r matches Some(d) ==> crate::api_spec::ids_held::ids_live(new, d)
     &&& crate::conn::sent_marked(new, r)
     &&& crate::api_spec::ld_sent::conn_sent_counted(old, new, r)
     // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).

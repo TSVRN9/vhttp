@@ -248,6 +248,7 @@ impl Connection {
                 c.crx_h.lemma_reads_none();
                 c.crx_1.lemma_reads_none();
                 lemma_ctx_both(c);
+                crate::api_spec::ids_held::lemma_allowed_new(c.local_cids, c.peer_tp);
             }
             lemma_cidq_first(c.cid_updates@, c.local_cids, c.ids, l0@);
             assert(c.wf_cidq());

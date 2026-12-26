@@ -106,6 +106,8 @@ pub open spec fn timer_told(q: SpecQuicServer) -> bool {
         &&& c.v_peer_mad_spec() == ack_tp_in(q.log).mad
         // RFC 9000 §18.2: an ACK delay it names is in the units of the ack_delay_exponent TLS sent for it
         &&& rfc_transport_params(q.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@)
+        // The client's limits are of the parameters TLS has from it (RFC 9000 §7.4).
+        &&& c.hs.peer_tp matches Some(p) ==> q.tls.wire.peer_tp matches Some(b) && rfc_transport_params(b, true) == Ok::<SpecTp, u64>(p@)
         // Its recovery is where its history brings it: the PTO is the one the acts give (RFC 9002 §6.2.1).
         &&& c.rs == Some(c.ld.now_state().v)
     }
