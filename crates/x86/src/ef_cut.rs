@@ -538,11 +538,29 @@ pub proof fn lemma_lent_same(t: Tab, we: We, f: nat, ns: Seq<Node>, b: Bk, log: 
     }
 }
 
+/// The machine's memory at the next pair: what the cut's log says of the one it began with.
+proof fn lemma_mac_mem(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>, b: Bk, v: Vw, p: Pt)
+    requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p),
+    ensures mem_now(c.a.ns@, next(t, c, ns, ids, b, v, p).q, b.lay, next(t, c, ns, ids, b, v, p).s0, c.m.log@, p.s),
+{
+    lemma_sane(t, we, w, c.f as nat, ns, m, b, p);
+    reveal(joins);
+    reveal(begun);
+    let (b2, cs) = (next(t, c, ns, ids, b, v, p), c.a.ns@);
+    let q3 = vars_at(ns, b.q, ids);
+    assert forall|i: usize| #[trigger] val(cs, b2.q, i) == val(cs, q3, i) by { lemma_plain(cs, b2.q, q3, i); }
+    let (u, r) = (t.funs[c.f as int], b.q.vars[V_GPR + 7]);
+    lemma_lent_same(t, we, c.f as nat, ns, b, m.log@, p.s);
+    crate::ef_area::lemma_there_too(u, cs, q3, b2.q, c.m.log@, r, lmem(ns, b.q, m.log@), p.s.mem);
+    crate::ef_area::lemma_log_there(u, cs, b2.q, c.m.log@, r);
+}
+
 /// The machine's half.
 proof fn lemma_mac_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>, b: Bk, v: Vw, p: Pt)
     requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p),
     ensures mac_ok(w, t.funs[c.f as int].g, c.a.ns@, c.m, next(t, c, ns, ids, b, v, p), p), wrote(b, p.s.mem), args_in(b.lay, p.s), b.lay.args.len() == argc(t.funs[c.f as int].g.gs@),
 {
+    lemma_mac_mem(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
     lemma_sane(t, we, w, c.f as nat, ns, m, b, p);
     reveal(joins);
     lemma_args_begun(t, we, c.f as nat, b);
@@ -573,12 +591,7 @@ proof fn lemma_mac_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     assert(may_ok(b2.q.may, lay, s1));
     assert(pin(b2.q, lay, s1));
     assert(mem_rel(lay, s1, p.s));
-    assert(mem_now(cs, b2.q, lay, s1, c.m.log@, p.s)) by {
-        let (u, r) = (t.funs[c.f as int], b.q.vars[V_GPR + 7]);
-        lemma_lent_same(t, we, c.f as nat, ns, b, m.log@, p.s);
-        crate::ef_area::lemma_there_too(u, cs, q3, b2.q, c.m.log@, r, lmem(ns, b.q, m.log@), p.s.mem);
-        crate::ef_area::lemma_log_there(u, cs, b2.q, c.m.log@, r);
-    }
+    assert(mem_now(cs, b2.q, lay, s1, c.m.log@, p.s));
     assert(holes_ok(c.m.hs@, b2.q.may, lay));
     assert forall|i: int| 0 <= i < 16 implies p.s.gpr[i] == val(cs, b2.q, #[trigger] c.m.g@[i]) by { assert(p.s.gpr[i] == val(ns, b.q, m.g@[i])); }
     assert forall|i: int| 0 <= i < c.m.stk@.len() implies le_bytes(p.s.mem, (lay.rsp - (#[trigger] c.m.stk@[i]).off) as u64, c.m.stk@[i].n as nat) == val(cs, b2.q, c.m.stk@[i].t) by {

@@ -842,6 +842,17 @@ fn zero(a: &mut Arena, m: &mut Mm, w: &Wd, fuel: u8) -> (o: bool)
     o
 }
 
+proof fn lemma_back(y: u64, z: u64, k: u64, n: u8)
+    requires y <= 1, n == 1 || n == 2 || n == 4, k == bmod(n) - 1 || k == u64::MAX, cg(k as int, z - y),
+    ensures ((z as nat % bmod(n)) < y) == (y == 1),
+{
+    lemma_cg_add(k as int, z - y, y as int, y as int);
+    let m = 0x1_0000_0000_0000_0000int;
+    vstd::arithmetic::div_mod::lemma_small_mod(z as nat, m as nat);
+    if k + y < m { vstd::arithmetic::div_mod::lemma_small_mod((k + y) as nat, m as nat); assert(z == k + y); } else { vstd::arithmetic::div_mod::lemma_mod_self_0(m); assert(z == 0); }
+    if y == 1 { vstd::arithmetic::div_mod::lemma_mod_self_0(bmod(n) as int); vstd::arithmetic::div_mod::lemma_small_mod(0, bmod(n)); }
+}
+
 /// `y` for `low_n(y + 2^(8n) - 1) < y`: the carry of adding -1 to a register that holds a carry `y` gives it back to the flag.
 #[verifier::spinoff_prover]
 fn back(a: &mut Arena, m: &mut Mm, t: usize) -> (r: Option<usize>)
@@ -859,7 +870,8 @@ fn back(a: &mut Arena, m: &mut Mm, t: usize) -> (r: Option<usize>)
     let (n, z) = match a.ns[u] { Node::Low(n, z) => (n, z), _ => return None };
     let b: u64 = if n == 1 { 0xff } else if n == 2 { 0xffff } else if n == 4 { 0xffff_ffff } else { return None };
     let d = diff(a, z, y);
-    if d.ts.len() != 0 || d.k != b { return None; }
+    // -1 of `n` bytes, or as `tv_term::low` writes it
+    if d.ts.len() != 0 || d.k != b && d.k != u64::MAX { return None; }
     let mut w = Wd { ts: Vec::new(), k: 0 };
     let ghost w0 = w;
     if !pieces(a, &mut w, y, 1) { return None; }
@@ -874,14 +886,9 @@ fn back(a: &mut Arena, m: &mut Mm, t: usize) -> (r: Option<usize>)
             vstd::arithmetic::div_mod::lemma_small_mod(psum(a0.ns@, q, y) as nat, md() as nat);
             vstd::arithmetic::div_mod::lemma_small_mod(vy as nat, md() as nat);
             assert(vy <= 1);
-            assert(lval(a0.ns@, q, d) == b);
-            assert(cg(b as int, vz - vy));
-            lemma_cg_add(b as int, vz - vy, vy as int, vy as int);
-            vstd::arithmetic::div_mod::lemma_small_mod((b + vy) as nat, md() as nat);
-            vstd::arithmetic::div_mod::lemma_small_mod(vz as nat, md() as nat);
-            assert(vz == b + vy);
             assert(val(a0.ns@, q, u) == (vz as nat % bmod(n)) as u64) by { reveal(val); }
-            if vy == 1 { vstd::arithmetic::div_mod::lemma_mod_self_0(bmod(n) as int); } else { vstd::arithmetic::div_mod::lemma_small_mod(vz as nat, bmod(n)); }
+            assert(lval(a0.ns@, q, d) == d.k);
+            lemma_back(vy, vz, d.k, n);
         }
     }
     Some(y)

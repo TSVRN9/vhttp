@@ -343,6 +343,10 @@ proof fn lemma_area_vals(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, 
         &&& t.funs[c.f as int].area matches Some(k) ==> val(s.a.ns@, vars_at(ns, b.q, x.ids@), s.area) == ar && area_right(u, x, b, ar, k)
     }),
 {
+    hide(sizes);
+    hide(parts);
+    hide(footing);
+    hide(area_right);
     lemma_area_parts(t, c, x, ns, m, st, b.q);
     lemma_area_top(t, we, t.sites[x.t as int].f as nat, b);
     if let Some(k) = t.funs[c.f as int].area { lemma_area_in(t.funs[t.sites[x.t as int].f as int], x, b, val(ns, b.q, m.g@[7]), k); }

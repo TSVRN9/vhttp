@@ -430,6 +430,8 @@ fn cans(h: &x86::ef_walk::Hit, t: &mut Tr) -> Vec<Rd> {
 
 /// What is at the node's term `at`, the cut's `p`, and whether the bytes are known to be none of the allocator's.
 fn told(h: &x86::ef_walk::Hit, cans: &mut Vec<Rd>, at: usize, p: usize, o: x86::ef_act::Old) {
+    // of a word and its first bytes the word says more
+    if cans.iter().any(|e| e.t == p && e.w.is_some_and(|w| w.n > o.n)) { return; }
     let h = if x86::ef_cans::has_live(&h.a, &h.facts, at, o.n as u64) { o.n as u64 } else { 0 };
     match cans.iter_mut().find(|e| e.t == p) { Some(e) => { e.w = Some(o); e.n = e.n.max(o.n as u64); e.h = h; } None => cans.push(Rd { t: p, n: o.n as u64, w: Some(o), h }) }
 }

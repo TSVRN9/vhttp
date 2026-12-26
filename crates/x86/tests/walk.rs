@@ -133,6 +133,22 @@ fn nexts(k: &ctmir::mir::BasicBlock) -> Vec<usize> {
 /// The activations that MIR is in, and the block of each.
 fn way(st: &x86::ef_state::SSt) -> Vec<(usize, usize)> { st.frs.iter().map(|f| (f.inst, f.bb)).collect() }
 
+/// The places of the cut `c` that lie at like distances and have the same in them, as the elements of an array that has just been filled: a loop that goes through them takes one after another
+/// away, each in a round of its own. Those of the family are gone at once.
+fn whole_row(c: &mut x86::ef_cut::Stop) {
+    use x86::tv_term::{Node, Op};
+    let of = |a: &x86::tv_term::Arena, e: &x86::ef_act::Rd| {
+        let w = e.w?;
+        let Node::Const(v) = a.ns[w.t] else { return None };
+        let b = match a.ns[e.t] { Node::Bin(Op::Add, b, k) if matches!(a.ns[k], Node::Const(_)) => b, _ => e.t };
+        Some((b, e.n, w.n, v))
+    };
+    let ks: Vec<_> = c.cans.iter().map(|e| of(&c.a, e)).collect();
+    let many: Vec<bool> = ks.iter().map(|k| k.is_some() && ks.iter().filter(|x| *x == k).count() >= 4).collect();
+    let mut i = 0;
+    c.cans.retain(|_| { i += 1; !many[i - 1] });
+}
+
 /// Whether MIR at `g` is out of the loop that begins at `h`: in a function that both are in, it is where no way leads back.
 fn left(m: &ctmir::mir::MirCrate, h: &[(usize, usize)], g: &[(usize, usize)]) -> bool {
     let Some(d) = h.iter().zip(g).position(|(x, y)| x != y) else { return h.len() > g.len() };
@@ -381,7 +397,9 @@ fn all_functions() {
     let mut unfit = BTreeMap::<usize, usize>::new();
     let mut missed = BTreeMap::<usize, String>::new();
     let mut round = 0;
-    let mut tries = vec![0; us.len()];
+    // how often in a row a join has taken one place from a cut
+    let mut thin = BTreeMap::<(usize, u64, Vec<(usize, usize)>), usize>::new();
+    let (mut tries, mut again_of) = (vec![0; us.len()], vec![0; us.len()]);
     // the time that a function has taken, of the walk and of its cuts; past `most` it is given up. A function asked for by name has all there is
     let (mut spent, most) = (vec![std::time::Duration::ZERO; us.len()], std::time::Duration::from_secs(if std::env::var("ROOT").is_ok() { 600 } else { 40 }));
     // the entries by rustc's convention, and what of the arguments fits all calls seen
@@ -777,6 +795,13 @@ fn all_functions() {
         for (f, p) in stop { if !us[f].g.stops.contains(&p) && !through[f].contains(&p) { us[f].g.stops.push(p); anew.insert(f); } }
         for (k, c) in pinned {
             if lost[c.f] { continue; }
+            let mut c = c;
+            if let Some(k) = k {
+                let slow = thin.entry((c.f, c.m.pc, way(&c.st))).or_insert(0);
+                let less = cuts[k].cans.len().saturating_sub(c.cans.len());
+                *slow = if less == 1 { *slow + 1 } else { 0 };
+                if *slow >= 3 { whole_row(&mut c); }
+            }
             match k { Some(k) => { anew.insert(c.f); again.push(At::Cut(k)); cuts[k] = c; } None => { again.push(At::Cut(cuts.len())); cuts.push(c); } }
         }
         for (k, (mut l, c)) in merged { if lost[c.f] { continue; } anew.insert(c.f); l.to = leafs[k].to; if !matches!(l.r, x86::ef_routine_x::Rou::Exit) { again.push(At::Cut(l.to)); cuts[l.to] = c; } leafs[k] = l; }
@@ -798,6 +823,8 @@ fn all_functions() {
         // what is not still any more is that for its callers too, who said what is in memory after it
         let noisy = settle(&mut us, &calls_of);
         if !noisy.is_empty() { let by: Vec<usize> = (0..n).filter(|&f| calls_of[f].iter().any(|k| noisy.contains(k)) && !lost[f]).collect(); fresh.extend(by); }
+        // what is begun anew has its rounds before it again, though not without end
+        for &f in &fresh { if again_of[f] < 12 { again_of[f] += 1; tries[f] = 0; } }
         for &f in &fresh { lost[f] = false; cuts[f].m.hs = us[f].hs.iter().map(|h| x86::tv_sym::Hole { off: h.off, n: h.n }).collect(); }
         if !fresh.is_empty() {
             // without the sites, the leafs and the later cuts of those, and with new numbers for the rest

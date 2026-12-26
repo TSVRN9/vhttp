@@ -578,6 +578,25 @@ proof fn lemma_two_down(r: u64, c: u64, d: u64, k: u64)
     requires k == wrap(c + d),
     ensures down_by(wrap(r - d), c) == down_by(r, k),
 {
+    lemma_wrap_two(r, d);
+    lemma_wrap_two(sub(r, d), c);
+    lemma_wrap_two(c, d);
+    lemma_wrap_two(r, k);
+    assert(sub(sub(r, d), c) == sub(r, add(c, d))) by (bit_vector);
+}
+
+/// `wrap` of a sum and of a difference is the machine's.
+proof fn lemma_wrap_two(x: u64, y: u64)
+    ensures wrap(x - y) == sub(x, y), wrap(x + y) == add(x, y),
+{
+    if x >= y { assert(sub(x, y) == x - y); } else {
+        assert(add(sub(x, y), y) == x && sub(x, y) == add(sub(0xffff_ffff_ffff_ffff, sub(y, x)), 1) && sub(y, x) >= 1) by (bit_vector) requires x < y;
+        assert(sub(y, x) == y - x);
+    }
+    if x + y < 0x1_0000_0000_0000_0000 { assert(add(x, y) == x + y); } else {
+        assert(add(x, y) == sub(x, add(sub(0xffff_ffff_ffff_ffff, y), 1)) || y == 0) by (bit_vector);
+        assert(y > 0);
+    }
 }
 
 /// `ef_cut::ob_same` where the facts hold.
