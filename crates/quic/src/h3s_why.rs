@@ -85,6 +85,7 @@ pub open spec fn stop_why(e: Seq<SpecStreamEvent>, gs: Grounds, x: u64, c: u64) 
 pub open spec fn reset_why(e: Seq<SpecStreamEvent>, gs: Grounds, x: u64, c: u64) -> bool {
     ||| {
         &&& stop_why(e, gs, x, c)
+        &&& c != h3::codes::H3_NO_ERROR
         &&& c == h3::codes::H3_REQUEST_REJECTED ==> gs.tight || gs.gs.len() > 0 && x >= gs.gs.last()
         &&& c == H3_REQUEST_CANCELLED ==> gs.refused.contains(x)
     }

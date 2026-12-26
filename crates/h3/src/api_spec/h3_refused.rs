@@ -154,9 +154,11 @@ pub open spec fn tight(lim: Option<u64>) -> bool {
 }
 
 /// h3 resets a request stream it reads with H3_REQUEST_REJECTED only if its own answer does not fit the client's limit, or a GOAWAY
-/// excluded the stream; and with H3_REQUEST_CANCELLED never: that one is for the application's response.
+/// excluded the stream; with H3_REQUEST_CANCELLED never: that one is for the application's response; nor with H3_NO_ERROR, which
+/// only a STOP_SENDING after a whole answer carries.
 pub open spec fn reset_code_ok(old: SpecH3, id: u64, c: u64) -> bool {
     &&& c != H3_REQUEST_CANCELLED
+    &&& c != H3_NO_ERROR
     &&& c == H3_REQUEST_REJECTED ==> tight(old.v_peer_max_field_section()) || v_rejected_id(old, id)
 }
 

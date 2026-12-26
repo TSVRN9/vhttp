@@ -41,6 +41,7 @@ pub open spec fn lim_of(b: Seq<u8>, s: SeenUni) -> Option<u64> {
 /// carry.
 pub open spec fn lim_one(v: SpecH3, y: u64) -> bool {
     let h = v.v_uni_hist(y);
+    &&& y % 4 == 2
     &&& h.2 == rfc_uni_stream(h.0, false, h.1).0
     &&& kind_of_bytes(h.0) is Control ==> v.v_peer_max_field_section() == events_fs(h.2, None)
 }
@@ -197,6 +198,7 @@ pub proof fn lemma_lim_fresh(v: SpecH3)
 #[verifier::spinoff_prover]
 proof fn lemma_lim_here(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bool, o: Seq<SpecOutput>)
     requires
+        id % 4 == 2,
         !old.v_closed(),
         !new.v_closed(),
         old.v_uni_known(id) ==> lim_one(old, id),
@@ -240,6 +242,7 @@ proof fn lemma_lim_here(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: b
 /// A unidirectional stream's bytes keep it. No other stream may be a control stream when `id` is one (`h3_seen_ok`).
 proof fn lemma_lim_uni(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bool, o: Seq<SpecOutput>)
     requires
+        id % 4 == 2,
         h3_lim_ok(old),
         h3_seen_ok(old),
         !old.v_closed(),

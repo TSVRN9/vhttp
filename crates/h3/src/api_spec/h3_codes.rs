@@ -53,9 +53,9 @@ pub open spec fn req_err_code(e: ReqError) -> u64 {
     }
 }
 
-/// A stream error is neither a rejection nor a cancellation: those two codes stand for what the server decided, not for what the bytes are.
+/// A stream error is neither a rejection nor a cancellation, nor no error: those codes stand for what the server decided, not for what the bytes are.
 pub open spec fn own_code(e: ReqError) -> bool {
-    e matches ReqError::Stream(c) ==> c != H3_REQUEST_REJECTED && c != H3_REQUEST_CANCELLED
+    e matches ReqError::Stream(c) ==> c != H3_REQUEST_REJECTED && c != H3_REQUEST_CANCELLED && c != H3_NO_ERROR
 }
 
 pub proof fn lemma_lines_code(b: Seq<u8>, left: u64)

@@ -48,6 +48,9 @@ pub mod h3s_cut;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod h3s_fine;
+/// Why a request stream of an open connection was cut off, read off what the connection took. Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod h3s_cut_off;
 pub mod h3s_fed;
 pub mod h3s_g1;
 pub mod h3s_impl;
