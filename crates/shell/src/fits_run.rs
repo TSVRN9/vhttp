@@ -209,6 +209,60 @@ proof fn lemma_begun(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
     assert(s.slots.dom().contains(c));
 }
 
+/// A unit on a slot whose connection was open and is: recovery's log and the life's acts step from the same place.
+#[verifier::spinoff_prover]
+proof fn lemma_open_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ({
+            let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+            let j = w.who[c];
+            let (e, r, m) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].addrs);
+            let (o, b, xs) = (e.steps.len() as int, fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
+            &&& run[i].slots[c].q.h3s.conn.v_phase_spec() is Open
+            &&& w2.who[c] == j && 0 <= j < w.ls.len() <= w2.ls.len() && w.ls[j].acts.len() <= w2.ls[j].acts.len()
+            &&& starts_at(h, r, units[i] is Transmit, o, b, xs, m)
+            &&& whole_of(run, units, i + 1)[j] == woven(r, m, units[i] is Transmit, o, b, xs)
+            &&& even(h, r, o, b)
+            &&& r.at(o) == e.now_state() && r.grew(e)
+            &&& b.len() > 0
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let j = w.who[c];
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_judged_upto(h, cfg, run, units, i);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    lemma_same_who(h, old, u, new, w, w2, c);
+    lemma_unit_before(h, old, u, new, w, w2, c);
+    lemma_open_starts(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_whole_flights(h, w.ls, fs, j);
+    let (e, r) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
+    let o = e.steps.len() as int;
+    assert(r.at(o) == e.now_state() && r.steps.take(o) == e.steps) by {
+        reveal(LdRun::grew);
+        assert(r.steps.take(o) =~= e.steps);
+    }
+    assert(even(h, r, o, fs[j])) by {
+        reveal(even);
+    }
+    assert(world_ok(old, w)) by {
+        reveal(unit_at);
+    }
+    lemma_begun(h, old, w, c);
+    assert(fs[j].len() > 0) by {
+        reveal(wholes);
+        crate::strip::lemma_strip_len(w.ls[j].acts);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_owed_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
@@ -228,54 +282,57 @@ proof fn lemma_owed_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let j = w.who[c];
-    lemma_unit_at(h, cfg, run, units, i);
-    lemma_judged_upto(h, cfg, run, units, i);
-    lemma_wholes_upto(h, cfg, run, units, i, i);
-    lemma_same_who(h, old, u, new, w, w2, c);
-    lemma_unit_before(h, old, u, new, w, w2, c);
-    lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
-    lemma_whole_flights(h, w.ls, fs, j);
-    let (e, r, m) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
-    let o = e.steps.len() as int;
+    lemma_open_step(h, cfg, run, units, i, c);
+    let (r, m) = (new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
+    let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
     let (b, xs) = (fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
-    assert(unit_ok(old, u, new) && unit_turn(old, u) && world_ok(old, w) && grows(w.ls, w2.ls)) by {
-        reveal(unit_at);
-    }
-    assert(r.at(o) == e.now_state() && r.steps.take(o) == e.steps) by {
-        reveal(LdRun::grew);
-        assert(r.steps.take(o) =~= e.steps);
-    }
-    assert(even(h, r, o, b)) by {
-        reveal(even);
-    }
-    assert(acts_as(w2, acts_next(old, u, new, w))) by {
-        reveal(led_next);
-    }
     if u is Transmit && u->Transmit_slot == c {
         lemma_transmit_acts(h, cfg, run, units, i, j);
         assert forall|v: int| 0 <= v < xs.len() implies (#[trigger] xs[v]) is Sent by {
             assert(xs[v] == w2.ls[j].acts[w.ls[j].acts.len() + v]);
         }
-        assert(rec_at(old.slots[c].q.h3s.conn, old.last_now)) by {
-            reveal(conn_rec);
-        }
-        assert(sent_ok(old, c, u->Transmit_now, new) && u->Transmit_now == old.last_now);
-        lemma_open_polls(old, c, u->Transmit_now, new);
+        lemma_open_polled(h, cfg, run, units, i, c);
         lemma_owed_woven(h, r, o, b, xs, m);
     } else {
-        lemma_begun(h, old, w, c);
-        assert(b.len() > 0) by {
-            reveal(wholes);
-            crate::strip::lemma_strip_len(w.ls[j].acts);
-        }
         if u is Transmit {
             lemma_transmit_acts(h, cfg, run, units, i, j);
+            lemma_unit_at(h, cfg, run, units, i);
+            assert(world_ok(old, w)) by {
+                reveal(unit_at);
+            }
             lemma_alone(old, w, u->Transmit_slot, c);
         }
         lemma_unit_unsent(h, cfg, run, units, i, j, w.ls[j].acts.len() as int);
         lemma_owed_still(h, r, m, u is Transmit, o, b, xs, m);
     }
+}
+
+/// Recovery's steps in a transmit of an open connection.
+#[verifier::spinoff_prover]
+proof fn lemma_open_polled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] matches Unit::Transmit { slot, .. } && slot == c,
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        polls_on(run[i + 1].slots[c].q.h3s.conn.ld, run[i].slots[c].q.h3s.conn.ld.steps.len() as int),
+        run[i + 1].slots[c].addrs == run[i].slots[c].addrs,
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_same_who(h, old, u, new, led_of(run, units, i).0, led_of(run, units, i + 1).0, c);
+    lemma_unit_before(h, old, u, new, led_of(run, units, i).0, led_of(run, units, i + 1).0, c);
+    assert(unit_ok(old, u, new) && unit_turn(old, u)) by {
+        reveal(unit_at);
+    }
+    assert(rec_at(old.slots[c].q.h3s.conn, old.last_now)) by {
+        reveal(conn_rec);
+    }
+    assert(sent_ok(old, c, u->Transmit_now, new) && u->Transmit_now == old.last_now);
+    lemma_open_polls(old, c, u->Transmit_now, new);
 }
 
 /// Only a transmit of its own slot adds a datagram to a life.
@@ -708,30 +765,17 @@ proof fn lemma_fits_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     assert(0 <= j < w.ls.len());
     lemma_transmit_acts(h, cfg, run, units, i, j);
     lemma_unit_at(h, cfg, run, units, i);
-    lemma_judged_upto(h, cfg, run, units, i);
-    lemma_wholes_upto(h, cfg, run, units, i, i);
     lemma_view_back(h, cfg, ls, run, units, i, c, x);
     lemma_view_stayed(h, cfg, ls, run, units, i + 1, c, x);
-    lemma_same_who(h, old, u, new, w, w2, c);
-    lemma_unit_before(h, old, u, new, w, w2, c);
-    lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_open_step(h, cfg, run, units, i, c);
     let (r, m) = (new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
     let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
     let (b, xs) = (fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
     assert forall|v: int| 0 <= v < xs.len() implies (#[trigger] xs[v]) is Sent by {
         assert(xs[v] == w2.ls[j].acts[w.ls[j].acts.len() + v]);
     }
-    assert(unit_ok(old, u, new) && unit_turn(old, u)) by {
-        reveal(unit_at);
-    }
-    assert(rec_at(old.slots[c].q.h3s.conn, old.last_now)) by {
-        reveal(conn_rec);
-    }
-    let now = u->Transmit_now;
-    assert(sent_ok(old, c, now, new) && now == old.last_now);
+    lemma_open_polled(h, cfg, run, units, i, c);
     assert(m == old.slots[c].addrs);
-    lemma_open_polls(old, c, now, new);
     lemma_sends_from(h, cfg, ls, run, units, i, c, x, r, xs);
     let g = woven(r, m, true, o, b, xs);
     assert forall|v: int| 0 <= v < xs.len() implies act_fits(h, cfg, ls[j], x, weave(r, m, true, o, b, xs, v), #[trigger] xs[v]) by {
