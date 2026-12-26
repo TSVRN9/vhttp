@@ -94,7 +94,7 @@ fn mul_up(a: Iv, b: Iv) -> (r: Iv)
     }
 }
 
-proof fn lemma_neg(x: u64)
+pub proof fn lemma_neg(x: u64)
     ensures sub(0, x) == wrap(0 - x),
 {
     lemma_wrap(0, x);
@@ -232,6 +232,40 @@ fn bit() -> (r: Iv)
     Iv { lo: 0, hi: 1 }
 }
 
+/// A shift to the right by any count.
+fn shr_up(a: Iv) -> (r: Iv)
+    ensures forall|x: u64, y: u64| isin(a, x) ==> isin(r, #[trigger] op_val(Op::Shr, x, y)),
+{
+    proof {
+        assert forall|x: u64, y: u64| isin(a, x) implies #[trigger] op_val(Op::Shr, x, y) <= a.hi by {
+            let p = vstd::arithmetic::power2::pow2((y % 64) as nat);
+            vstd::arithmetic::power2::lemma_pow2_pos((y % 64) as nat);
+            assert(0 <= x as nat / p <= x) by (nonlinear_arith) requires p > 0;
+        }
+    }
+    Iv { lo: 0, hi: a.hi }
+}
+
+/// A shift by one of several counts below 64.
+fn shl_up(a: Iv, b: Iv) -> (r: Iv)
+    ensures forall|x: u64, y: u64| isin(a, x) && isin(b, y) ==> isin(r, #[trigger] op_val(Op::Shl, x, y)),
+{
+    if b.hi >= 64 || b.lo > b.hi { return top(); }
+    let p = Iv { lo: crate::tv_bits::pow2_x(b.lo), hi: crate::tv_bits::pow2_x(b.hi) };
+    let r = mul_up(a, p);
+    proof {
+        assert forall|x: u64, y: u64| isin(a, x) && isin(b, y) implies isin(r, #[trigger] op_val(Op::Shl, x, y)) by {
+            crate::tv_bits::lemma_pow2_u64(y as nat);
+            if b.lo < y { vstd::arithmetic::power2::lemma_pow2_strictly_increases(b.lo as nat, y as nat); }
+            if y < b.hi { vstd::arithmetic::power2::lemma_pow2_strictly_increases(y as nat, b.hi as nat); }
+            let z = vstd::arithmetic::power2::pow2(y as nat) as u64;
+            assert(isin(p, z));
+            assert(op_val(Op::Shl, x, y) == wrap(x * z));
+        }
+    }
+    r
+}
+
 /// **The results of the operation.**
 pub fn up(op: Op, a: Iv, b: Iv) -> (r: Iv)
     ensures forall|x: u64, y: u64| isin(a, x) && isin(b, y) ==> isin(r, #[trigger] op_val(op, x, y)),
@@ -246,8 +280,8 @@ pub fn up(op: Op, a: Iv, b: Iv) -> (r: Iv)
         Op::And => and_up(a, b),
         Op::Or => or_up(a, b),
         Op::Xor => xor_up(a, b),
-        Op::Shl => if b.lo == b.hi { mul_up(a, pt(crate::tv_bits::pow2_x(b.lo % 64))) } else { top() },
-        Op::Shr => if b.lo == b.hi { let p = crate::tv_bits::pow2_x(b.lo % 64); div_up(a, p) } else { top() },
+        Op::Shl => if b.lo == b.hi { mul_up(a, pt(crate::tv_bits::pow2_x(b.lo % 64))) } else { shl_up(a, b) },
+        Op::Shr => if b.lo == b.hi { let p = crate::tv_bits::pow2_x(b.lo % 64); div_up(a, p) } else { shr_up(a) },
         Op::Lt => if a.hi < b.lo { pt(1) } else if a.lo >= b.hi { pt(0) } else { bit() },
         Op::Slt => bit(),
         Op::Eq => if a.hi < b.lo || b.hi < a.lo { pt(0) } else { bit() },
@@ -341,10 +375,11 @@ fn and_down(r: Iv, a: Iv, b: Iv) -> (o: (Iv, Iv))
         assert(forall|x: u64| #[trigger] (x & 0xffff_ffff_ffff_ffffu64) == x) by (bit_vector);
         assert(forall|x: u64| #[trigger] (0xffff_ffff_ffff_ffffu64 & x) == x) by (bit_vector);
         assert(1u64 & 1 == 1) by (bit_vector);
+        assert(forall|x: u64, y: u64| #[trigger] (x & y) == 0 ==> x <= !y) by (bit_vector);
     }
     let w = Iv { lo: r.lo, hi: u64::MAX };
     let no = |x: Iv, y: Iv| -> (z: bool) ensures z ==> x.lo == 1 && x.hi == 1 && y.hi <= 1 && r.hi == 0, { r.hi == 0 && x.lo == 1 && x.hi == 1 && y.hi <= 1 };
-    (if is_pt(b, u64::MAX) { meet(a, r) } else if no(b, a) { meet(a, pt(0)) } else { meet(a, w) }, if is_pt(a, u64::MAX) { meet(b, r) } else if no(a, b) { meet(b, pt(0)) } else { meet(b, w) })
+    (if is_pt(b, u64::MAX) { meet(a, r) } else if no(b, a) { meet(a, pt(0)) } else if r.hi == 0 && b.lo == b.hi { meet(a, Iv { lo: 0, hi: !b.lo }) } else { meet(a, w) }, if is_pt(a, u64::MAX) { meet(b, r) } else if no(a, b) { meet(b, pt(0)) } else { meet(b, w) })
 }
 
 fn or_down(r: Iv, a: Iv, b: Iv) -> (o: (Iv, Iv))

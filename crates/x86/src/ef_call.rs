@@ -42,6 +42,10 @@ use ctmir::sem_eff::{EFr, Mem, Pl};
 use crate::ef_cans::{now, rds_off, rds_ok};
 #[cfg(verus_keep_ghost)]
 use crate::eff_abi::is_block;
+#[cfg(verus_keep_ghost)]
+use crate::abi::ctx_of;
+#[cfg(verus_keep_ghost)]
+use crate::ef_one::lone_below;
 use vstd::prelude::*;
 
 verus! {
@@ -165,7 +169,7 @@ pub open spec fn sizes(t: Tab, c: Stop, x: Ent, m: MS, st: SSt) -> bool {
     &&& u2.area matches Some(k) ==> area_in(u, x.d, x.ar, k)
         && (x.ar matches Place::Frame(o) ==> forall|j: int| 0 <= j < s.m.stk@.len() ==> o - k >= (#[trigger] s.m.stk@[j]).off || s.m.stk@[j].off - s.m.stk@[j].n >= o)
     // MIR
-    &&& st.mark.0 == n && n < st.frs@.len() && st.frs@.len() == n + c.st.frs@.len() && !st.frs@[n].out && st.frs@[n].next == Some(s.next) && n > 0
+    &&& st.mark.0 == n && n < st.frs@.len() && st.frs@.len() == n + c.st.frs@.len() && !st.frs@[n].out && st.frs@[n].next == s.next && n > 0
     &&& c.st.log@.len() == 0 && c.st.mark.1 == c.st.obs@.len() && c.st.frs@.len() > 0 && c.st.frs@[0].out && c.st.frs@[0].inst == u2.inst && s.st.frs@[0].inst == u.inst
     &&& st.mark.1 < st.obs@.len() && x.ps@.len() == s.st.obs@.len() && x.ps2@.len() == c.st.obs@.len() && picks(x.ps@, st.mark.1 as nat) && picks(x.ps2@, st.obs@.len())
     &&& forall|i: int| 0 <= i < x.ps2@.len() ==> #[trigger] x.ps2@[i] >= st.mark.1
@@ -364,13 +368,42 @@ proof fn lemma_act_slots(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, 
     requires enters_x(t, we, c, x, ns, m, st, b, v, p),
     ensures ({ let a = act_of(x, ns, st, b, v); forall|i: int| 0 <= i < site(t, a).m.stk@.len() ==> slot_apart(t, a, #[trigger] site(t, a).m.stk@[i]) }),
 {
-    hide(parts);
-    hide(mir_ok);
-    hide(footing);
     let a = act_of(x, ns, st, b, v);
     lemma_lent(t, we, c, x, ns, m, st, b, v, p);
     lemma_area(t, we, c, x, ns, m, st, b, v, p);
     assert forall|i: int| 0 <= i < site(t, a).m.stk@.len() implies slot_apart(t, a, #[trigger] site(t, a).m.stk@[i]) by {}
+}
+
+/// The area is where the function's own is, and that is lent to it.
+proof fn lemma_act_area(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p),
+    ensures ({
+        let a = act_of(x, ns, st, b, v);
+        a.vs[V_GPR + 7] == b.q.vars[V_GPR + 7] && forall|i: int| 0 <= i < site(t, a).kept@.len() ==> kept_size(t.funs[t.sites[x.t as int].f as int], t.funs[c.f as int], x, #[trigger] site(t, a).kept@[i])
+    }),
+{
+    assert(next_vars(ns, b.q, x.ids@)[V_GPR + 7] == b.q.vars[V_GPR + 7]);
+}
+
+/// One of the slots.
+proof fn lemma_kept_one(t: Tab, we: We, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, k: Slot)
+    requires ({
+        let a = act_of(x, ns, st, b, v);
+        let (u, u2, ar, r7) = (t.funs[t.sites[x.t as int].f as int], t.funs[t.sites[x.t as int].to as int], val(ns, b.q, m.g@[7]), b.q.vars[V_GPR + 7]);
+        &&& sp_of(t, a) == b.lay.rsp - x.d + 8 && b.lay.rsp + 8 <= u64::MAX && a.vs[V_GPR + 7] == r7 && kept_size(u, u2, x, k)
+        &&& u2.area matches Some(k) ==> tv(t, a, site(t, a).area) == ar && area_right(fun(t, a), x, b, ar, k)
+        &&& forall|y: u64| #[trigger] lent(t, a, y) ==> lent_right(u, x, b, y)
+        &&& u.area matches Some(n) ==> r7 + n <= u64::MAX
+        &&& forall|x: u64| #[trigger] b.lent.contains(x) <==> (u.area matches Some(n) && r7 <= x < r7 + n)
+        &&& forall|x: u64| #[trigger] b.lent.contains(x) ==> x >= b.lay.rsp + 8
+    }),
+    ensures kept_apart(t, act_of(x, ns, st, b, v), k),
+{
+    let a = act_of(x, ns, st, b, v);
+    assert forall|y: u64| kept_at(a, k) <= y < kept_at(a, k) + k.n implies !#[trigger] lent(t, a, y) by {
+        assert(b.lent.contains(y));
+        if lent(t, a, y) { assert(lent_right(t.funs[t.sites[x.t as int].f as int], x, b, y)); }
+    }
 }
 
 /// What it wrote to its area is its own.
@@ -378,20 +411,13 @@ proof fn lemma_act_kept(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, s
     requires enters_x(t, we, c, x, ns, m, st, b, v, p),
     ensures ({ let a = act_of(x, ns, st, b, v); forall|i: int| 0 <= i < site(t, a).kept@.len() ==> kept_apart(t, a, #[trigger] site(t, a).kept@[i]) }),
 {
-    hide(parts);
-    hide(mir_ok);
     let (a, f) = (act_of(x, ns, st, b, v), t.sites[x.t as int].f as nat);
     lemma_lent(t, we, c, x, ns, m, st, b, v, p);
     lemma_area(t, we, c, x, ns, m, st, b, v, p);
     lemma_area_top(t, we, f, b);
-    assert(a.vs[V_GPR + 7] == b.q.vars[V_GPR + 7]) by { assert(next_vars(ns, b.q, x.ids@)[V_GPR + 7] == b.q.vars[V_GPR + 7]); }
+    lemma_act_area(t, we, c, x, ns, m, st, b, v, p);
     assert forall|i: int| 0 <= i < site(t, a).kept@.len() implies kept_apart(t, a, #[trigger] site(t, a).kept@[i]) by {
-        let k = site(t, a).kept@[i];
-        assert(kept_size(t.funs[f as int], t.funs[c.f as int], x, k));
-        assert forall|y: u64| kept_at(a, k) <= y < kept_at(a, k) + k.n implies !#[trigger] lent(t, a, y) by {
-            assert(b.lent.contains(y));
-            if lent(t, a, y) { assert(lent_right(t.funs[f as int], x, b, y)); }
-        }
+        lemma_kept_one(t, we, x, ns, m, st, b, v, site(t, a).kept@[i]);
     }
 }
 
@@ -887,6 +913,19 @@ proof fn lemma_zone_there(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS,
     assert forall|y: u64| #[trigger] zone(t, a, y) implies p.s.mem.dom().contains(y) by { assert(we.floor <= y < we.top); }
 }
 
+/// How deep the call is, and what of the stack is the run's.
+proof fn lemma_room(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, p: Pt)
+    requires sizes(t, c, x, m, st), footing(t, we, t.sites[x.t as int].f as nat, b), we.floor + x.d + t.funs[c.f as int].g.stk <= b.lay.rsp, b.lay.rsp + 8 <= we.top,
+    ensures t.sites[x.t as int].to == c.f, x.d % 16 == 0, forall|y: u64| we.floor <= y < we.top ==> #[trigger] b.s0.wr.contains(y) && b.s0.mem.dom().contains(y),
+{
+}
+
+proof fn lemma_sp_at(sa: Seq<Node>, r1: Rho, g: usize, rsp: u64, d: u64, sp: u64)
+    requires sp == wrap(rsp - d), sp == rsp - d, rsp + 8 <= u64::MAX, val(sa, r1, g) == wrap(sp + 8),
+    ensures val(sa, r1, g) == rsp - d + 8,
+{
+}
+
 /// `rsp` at the callee's return address.
 proof fn lemma_sp_out(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires enters_x(t, we, c, x, ns, m, st, b, v, p),
@@ -896,6 +935,9 @@ proof fn lemma_sp_out(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st:
     hide(mir_ok);
     hide(msim);
     hide(deeper);
+    hide(sizes);
+    let s = t.sites[x.t as int];
+    lemma_sp_at(s.a.ns@, vars_at(ns, b.q, x.ids@), s.m.g@[4], b.lay.rsp, x.d, val(ns, b.q, m.g@[4]));
 }
 
 /// The stack is mapped.
@@ -931,6 +973,45 @@ proof fn lemma_may_there(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, 
     crate::ef_cut::lemma_may_free(we, b2, hs, v);
 }
 
+/// What of it is the run's.
+proof fn lemma_foot_run(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p),
+    ensures ({
+        let b2 = b_in(t, x, ns, m, st, b, v, p);
+        &&& t.sites[x.t as int].to == c.f && c.f < t.funs.len() && b2.kn == we.kn && b2.f == we.f && b2.floor == we.floor && b2.sees == t.funs[c.f as int].sees && b2.s0.mem == b2.q.mem
+        &&& we.top == b2.z.rsp0 + 8 && crate::elf::loaded(we.img, b2.lay.base, b2.s0) && b2.z.ctx == ctx_of(we.img, b2.lay) && b2.lay.base == we.base && b2.l0.heap == we.heap
+        &&& lv_in(b2, t.funs[c.f as int].hs@) && lv_has(b2) && b2.q.gs == t.funs[c.f as int].g.gs@ && all_words(t, we)
+    }),
+{
+    crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s);
+}
+
+/// The stack is there to be written.
+proof fn lemma_foot_wr(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p),
+    ensures ({
+        let b2 = b_in(t, x, ns, m, st, b, v, p);
+        &&& forall|x: u64| we.floor <= x < we.top ==> #[trigger] b2.s0.wr.contains(x) && b2.s0.mem.dom().contains(x)
+    }),
+{
+}
+
+/// The memory as the piece leaves it.
+proof fn lemma_foot_mem(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p), mem_rep(b.kn, v.mem, v.l, p.s),
+    ensures ({
+        let b2 = b_in(t, x, ns, m, st, b, v, p);
+        &&& lone_below(b2.mem0, b2.f)
+        &&& mem_rep(b2.kn, b2.mem0, b2.l0, b2.s0) && anchored(we.kn, b2.mem0, we.glob)
+        &&& !we.heap ==> cold(we, b2.mem0, b2.l0)
+    }),
+{
+    assert(calm(b, v)) by { reveal(mir_ok); }
+    crate::ef_one::lemma_lone_calm(b, v, b.f);
+    crate::ef_cut::lemma_anchored(b, v, we.glob);
+    if !we.heap { assert(b.since >= we.f) by { reveal(stands); } crate::ef_cut::lemma_cold(we, b, v); }
+}
+
 /// The function's own stack and what is lent to it.
 proof fn lemma_foot_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires
@@ -950,10 +1031,9 @@ proof fn lemma_foot_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
     lemma_deep_in(t, we, c, x, ns, m, st, b, v, p);
     lemma_stands_in(t, we, c, x, ns, m, st, b, v, p);
     lemma_may_there(t, we, c, x, ns, m, st, b, v, p);
-    assert(calm(b, v)) by { reveal(mir_ok); }
-    crate::ef_one::lemma_lone_calm(b, v, b.f);
-    crate::ef_cut::lemma_anchored(b, v, we.glob);
-    crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s);
+    lemma_foot_run(t, we, c, x, ns, m, st, b, v, p);
+    lemma_foot_wr(t, we, c, x, ns, m, st, b, v, p);
+    lemma_foot_mem(t, we, c, x, ns, m, st, b, v, p);
 }
 
 /// Why a byte is in the callee's `may`.
@@ -1050,20 +1130,26 @@ proof fn lemma_even(r: u64, d: u64)
 {
 }
 
+proof fn lemma_stack_at(we: We, lay: Layout, s0: MState, s: MState)
+    requires
+        s.wr == s0.wr, forall|y: u64| we.floor <= y < we.top ==> #[trigger] s.mem.dom().contains(y), forall|y: u64| we.floor <= y < we.top ==> #[trigger] s0.wr.contains(y),
+        we.floor + lay.stk <= lay.rsp, lay.rsp + 8 <= we.top, lay.rsp % 16 == 8, lay.ret == le_bytes(s.mem, lay.rsp, 8),
+    ensures mem_rel(lay, s, s),
+{
+    let lo = (lay.rsp - lay.stk) as u64;
+    assert forall|k: int| 0 <= k < lay.stk implies s.wr.contains(#[trigger] wrap(lo + k)) by { assert(wrap(lo + k) == lo + k); assert(s0.wr.contains((lo + k) as u64)); }
+}
+
 /// The callee's stack is there.
 proof fn lemma_stack_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires enters_x(t, we, c, x, ns, m, st, b, v, p), le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret,
     ensures mem_rel(lay_in(t, x, ns, b), p.s, p.s),
 {
-    hide(mir_ok);
-    hide(parts);
     lemma_ret_in(t, we, c, x, ns, m, st, b, v, p);
-    let lay = lay_in(t, x, ns, b);
-    let lo = (lay.rsp - lay.stk) as u64;
+    lemma_stack_mem(t, we, c, x, ns, m, st, b, v, p);
+    lemma_room(t, we, c, x, ns, m, st, b, p);
     lemma_even(b.lay.rsp, x.d);
-    assert(we.floor <= lo);
-    assert forall|k: int| 0 <= k < lay.stk implies p.s.wr.contains(#[trigger] wrap(lo + k)) by { assert(wrap(lo + k) == lo + k); assert(b.s0.wr.contains((lo + k) as u64)); }
-    assert forall|a: u64| lay.rsp - lay.stk <= a < lay.rsp + 8 implies #[trigger] p.s.mem.dom().contains(a) by { assert(we.floor <= a < we.top); assert(b.s0.wr.contains(a)); }
+    lemma_stack_at(we, lay_in(t, x, ns, b), b.s0, p.s);
 }
 
 /// The callee's code and valuation.

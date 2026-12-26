@@ -174,7 +174,7 @@ fn all_past(ps: &Vec<usize>, z: usize) -> (r: bool)
 
 pub open spec fn mir_sizes(u: Fun, u2: Fun, s: Site, c: Stop, x: Ent, st: SSt) -> bool {
     let n = s.st.frs@.len() as int;
-    &&& st.mark.0 == n && n < st.frs@.len() && st.frs@.len() == n + c.st.frs@.len() && !st.frs@[n].out && st.frs@[n].next == Some(s.next) && n > 0
+    &&& st.mark.0 == n && n < st.frs@.len() && st.frs@.len() == n + c.st.frs@.len() && !st.frs@[n].out && st.frs@[n].next == s.next && n > 0
     &&& c.st.log@.len() == 0 && c.st.mark.1 == c.st.obs@.len() && c.st.frs@.len() > 0 && c.st.frs@[0].out && c.st.frs@[0].inst == u2.inst && s.st.frs@[0].inst == u.inst
     &&& st.mark.1 < st.obs@.len() && x.ps@.len() == s.st.obs@.len() && x.ps2@.len() == c.st.obs@.len() && picks(x.ps@, st.mark.1 as nat) && picks(x.ps2@, st.obs@.len())
     &&& forall|i: int| 0 <= i < x.ps2@.len() ==> #[trigger] x.ps2@[i] >= st.mark.1
@@ -185,7 +185,7 @@ fn mir_sizes_x(u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &Ent, st: &SSt) -> (r: 
 {
     let n = s.st.frs.len();
     if st.mark.0 != n || n == 0 || n >= st.frs.len() || st.frs.len() - n != c.st.frs.len() || st.frs[n].out { return false; }
-    match st.frs[n].next { Some(b) => if b != s.next { return false; }, None => return false }
+    match (st.frs[n].next, s.next) { (Some(b), Some(d)) => if b != d { return false; }, (None, None) => {}, _ => return false }
     c.st.log.len() == 0 && c.st.mark.1 == c.st.obs.len() && c.st.frs[0].out && c.st.frs[0].inst == u2.inst && s.st.frs[0].inst == u.inst && st.mark.1 < st.obs.len() && x.ps.len() == s.st.obs.len() && x.ps2.len() == c.st.obs.len() && picks_x(&x.ps, st.mark.1)
         && picks_x(&x.ps2, st.obs.len()) && all_past(&x.ps2, st.mark.1)
 }

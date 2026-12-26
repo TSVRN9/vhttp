@@ -1131,7 +1131,7 @@ fn side_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, k:
     let ghost (b1, g1) = (*a, fs@);
     let fs = crate::ef_same::restated(a, fs, k, &none);
     let ghost (b2, g2) = (*a, fs@);
-    let fs = crate::ef_same::parted(a, fs, k);
+    let fs = crate::ef_same::told_more(a, fs, k);
     proof {
         lemma_ext_trans(b1, b2, *a);
         lemma_facts_ext(b1, b2, g1);

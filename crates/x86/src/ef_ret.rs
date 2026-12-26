@@ -300,7 +300,7 @@ pub open spec fn is_kept(s: Site, ns: Seq<Node>, q: Rho, i: int, w: Wr) -> bool 
 }
 
 /// The site's activation `i` after the return: the last goes on at the site's block.
-pub open spec fn fr_on(s: Site, i: int) -> SFr { if i == s.st.frs@.len() - 1 { SFr { bb: s.next, ..s.st.frs@[i] } } else { s.st.frs@[i] } }
+pub open spec fn fr_on(s: Site, i: int) -> SFr { if i == s.st.frs@.len() - 1 { SFr { bb: s.next->Some_0, ..s.st.frs@[i] } } else { s.st.frs@[i] } }
 
 /// What of the check depends on no valuation.
 pub open spec fn takes_at(u: Fun, u2: Fun, s: Site, y: Rets) -> bool {
@@ -313,6 +313,7 @@ pub open spec fn takes_at(u: Fun, u2: Fun, s: Site, y: Rets) -> bool {
     // MIR
     &&& n > 0 && st_in(cs, s.st) && to_in(cs, s.dest) && s.st.log@.len() == 0 && s.st.mark.1 == s.st.obs@.len()
     &&& y.st0.log@.len() == 0 && y.st0.mark == s.st.mark && y.st0.frs@.len() == n && y.st0.obs@.len() == s.st.obs@.len()
+    &&& s.next is Some
     &&& forall|i: int| 0 <= i < n ==> fr_like(fr_on(s, i), #[trigger] y.st0.frs@[i])
     &&& forall|i: int| 0 <= i < s.st.obs@.len() ==> ob_like(s.st.obs@[i], #[trigger] y.st0.obs@[i])
     &&& y.rs@.len() == u2.res@.len()
@@ -785,7 +786,7 @@ proof fn lemma_obs_vals(v: Vw, ns: Seq<Node>, q: Rho, q2: Rho, obs: Seq<Ob>)
 /// MIR's configuration in the caller, before the result is written.
 pub open spec fn c_to(t: Tab, acts: Seq<Act>, b: Bk, mem: Mem) -> Cfg {
     let n = b.low.len() as int;
-    Cfg { mem, stk: b.low.update(n - 1, EFr { bb: site(t, acts.last()).next as nat, ..b.low[n - 1] }), io: b.io }
+    Cfg { mem, stk: b.low.update(n - 1, EFr { bb: site(t, acts.last()).next->Some_0 as nat, ..b.low[n - 1] }), io: b.io }
 }
 
 pub open spec fn v_to(v1: Vw, a: Act) -> Vw { Vw { ob: a.ob, ..v1 } }
@@ -1266,7 +1267,7 @@ proof fn lemma_dest_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y:
     requires gone(t, we, f, b, v1, acts, stk, s), takes_t(t, acts.last(), y),
     ensures ({
         let (a, d, k) = (acts.last(), stk.last().dest, stk.last().next);
-        to_ok(v_to(v1, a), y.r.a.ns@, b_to(t, b, v1, acts, stk, s).q, site(t, a).dest, d) && k == Some(site(t, a).next as nat)
+        to_ok(v_to(v1, a), y.r.a.ns@, b_to(t, b, v1, acts, stk, s).q, site(t, a).dest, d) && crate::ef_state::opt_nat(site(t, a).next, k)
     }),
 {
     let (a, b2) = (acts.last(), b_to(t, b, v1, acts, stk, s));

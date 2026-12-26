@@ -1070,7 +1070,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let (st, m) = (&h.st, &h.m);
     let n = st.frs.len() - 1;
     let (d, pc) = x86::ef_match::called_from(&h.a, m)?;
-    let (dest, next) = (&st.frs[n].dest, st.frs[n].next?);
+    let (dest, next) = (&st.frs[n].dest, st.frs[n].next);
     // the private objects that the caller's activations and the place of the result reach
     let mut keep: Vec<usize> = vec![];
     let own = |p: &PK, k: &mut Vec<usize>| if let PK::Own { ob, .. } = p { k.push(*ob) };

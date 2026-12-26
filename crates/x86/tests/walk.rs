@@ -309,6 +309,17 @@ fn all_functions() {
         for f in 0..n { lost[f] = !in_[f]; }
         todo.retain(|c| matches!(c, At::Cut(f) if in_[*f]));
     }
+    // `COLD`: the run up to where the allocator is set up, which is a table of its own (`ef_turn`). `idle`: a site whose return the table does not go on from
+    let cold = std::env::var("COLD").is_ok();
+    let named = |f: usize, w: &str| ss[at[f]].name.contains(w);
+    let idle = |sites: &[x86::ef_act::Site], k: usize| cold && named(sites[k].f, "5start4main") && named(sites[k].to, "5alloc4init");
+    if cold {
+        let mut in_: Vec<bool> = (0..n).map(|f| named(f, "5alloc4init")).collect();
+        while let Some(j) = (0..n).filter(|&f| in_[f]).flat_map(|f| calls_of[f].iter().copied()).find(|&j| !in_[j]) { in_[j] = true; }
+        for f in 0..n { in_[f] |= ss[at[f]].name == "rt_start" || named(f, "5start4main"); lost[f] = !in_[f]; }
+        eprintln!("COLD {:?}", (0..n).filter(|&f| in_[f]).map(|f| &ss[at[f]].name).collect::<Vec<_>>());
+        todo.retain(|c| matches!(c, At::Cut(f) if in_[*f]));
+    }
     // functions with a cut or a site that changed since all of the function was looked at
     let mut stale = std::collections::BTreeSet::<usize>::new();
     let mut nodes: Vec<u64> = at.iter().map(|k| NODES[loops(&dis(&bytes(&img, ss[*k].at, ss[*k].size), ss[*k].at)).is_empty() as usize]).collect();
@@ -334,7 +345,7 @@ fn all_functions() {
     let (lives, dim) = (walks::live::Lives::new(z.m), std::env::var("FULL").is_err());
     loop {
         round += 1;
-        let t = match table(z, &r, &img, &us, &sites, cuts, leafs, hauls, re, rts.clone(), ds.clone(), true, None, &vec![], 10_000) { Ok(t) => t, Err(e) => panic!("{}", bad(e)) };
+        let t = match table(z, &r, &img, &us, &sites, cuts, leafs, hauls, re, rts.clone(), ds.clone(), !cold, None, &vec![], 10_000) { Ok(t) => t, Err(e) => panic!("{}", bad(e)) };
         let t1 = std::time::Instant::now();
         let next = std::sync::atomic::AtomicUsize::new(0);
         let work = || deep(|| {
@@ -737,6 +748,7 @@ fn all_functions() {
             again.sort();
         }
         todo = again;
+        todo.retain(|i| !matches!(i, At::Ret(k) if idle(&sites, *k)));
         if todo.is_empty() || t0.elapsed().as_secs() > std::env::var("SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(95) { break; }
     }
     // what the time did not reach is not walked, and is said so: a count with these in it is a lower bound

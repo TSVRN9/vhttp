@@ -475,7 +475,8 @@ pub fn after(u: &Fun, s: &Site, u2: &Fun) -> (r: Option<Aft>)
     let mut st0 = st_copy(&s.st);
     let n = st0.frs.len();
     let fr = match st0.frs.pop() { Some(f) => f, None => return None };
-    st0.frs.push(SFr { bb: s.next, ..fr });
+    let next = match s.next { Some(b) => b, None => return None };
+    st0.frs.push(SFr { bb: next, ..fr });
     let mut hs: Vec<Hole> = Vec::new();
     while hs.len() < u.hs.len()
         invariant hs@.len() <= u.hs@.len(), hs@ == u.hs@.take(hs@.len() as int),
@@ -502,7 +503,7 @@ pub fn after(u: &Fun, s: &Site, u2: &Fun) -> (r: Option<Aft>)
 
 proof fn lemma_st0(s: Site, st0: SSt, a: Arena)
     requires
-        site_ok(s), ext(s.a, a), st0.log@.len() == 0, st0.frs@.len() == s.st.frs@.len(), st0.obs@.len() == s.st.obs@.len(), forall|i: int| 0 <= i < s.st.frs@.len() ==> fr_like(fr_on(s, i), #[trigger] st0.frs@[i]),
+        s.next is Some, site_ok(s), ext(s.a, a), st0.log@.len() == 0, st0.frs@.len() == s.st.frs@.len(), st0.obs@.len() == s.st.obs@.len(), forall|i: int| 0 <= i < s.st.frs@.len() ==> fr_like(fr_on(s, i), #[trigger] st0.frs@[i]),
         forall|i: int| 0 <= i < s.st.obs@.len() ==> ob_like(s.st.obs@[i], #[trigger] st0.obs@[i]),
     ensures st_in(a.ns@, st0),
 {

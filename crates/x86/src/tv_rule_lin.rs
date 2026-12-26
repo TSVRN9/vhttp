@@ -606,4 +606,50 @@ pub fn r_compl(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     None
 }
 
+proof fn lemma_konst(x: u64, c: u64, u: u64)
+    ensures op_val(Op::Add, x, op_val(Op::Sub, c, u)) == op_val(Op::Sub, op_val(Op::Sub, x, u), wrap(-c)), op_val(Op::Add, op_val(Op::Sub, c, u), x) == op_val(Op::Sub, op_val(Op::Sub, x, u), wrap(-c)),
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    vstd::arithmetic::div_mod::lemma_add_mod_noop_right(x as int, c - u, m);
+    vstd::arithmetic::div_mod::lemma_sub_mod_noop(x - u, -c, m);
+}
+
+fn neg(c: u64) -> (r: u64)
+    ensures r == wrap(-c),
+{
+    proof { if c == 0 { assert(wrap(0) == 0); } else { vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(-c as int, 0x1_0000_0000_0000_0000); vstd::arithmetic::div_mod::lemma_small_mod((0x1_0000_0000_0000_0000 - c) as nat, 0x1_0000_0000_0000_0000); } }
+    if c == 0 { 0 } else { u64::MAX - c + 1 }
+}
+
+/// `c - u` for a constant `c`.
+fn from_konst(a: &Arena, y: usize) -> (r: Option<(u64, usize)>)
+    requires a.wf(), a.has(y),
+    ensures r matches Some((c, u)) ==> u < y && forall|q: Rho| #[trigger] val(a.ns@, q, y) == op_val(Op::Sub, c, val(a.ns@, q, u)),
+{
+    if let Node::Bin(Op::Sub, w, u) = a.ns[y] {
+        proof { lemma_node_bin(*a, y, Op::Sub, w, u); }
+        let c = as_const(a, w)?;
+        proof { lemma_node_const(*a, w, c); }
+        return Some((c, u));
+    }
+    None
+}
+
+/// `x + (c - u)` is `(x - u) + c`: a sum keeps its constant outside. NOT of 32 bits is such a difference.
+pub fn r_konst(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Add) || as_const(a, x).is_some() || as_const(a, y).is_some() { return None; }
+    if let Some((c, u)) = from_konst(a, y) {
+        let d = neg(c);
+        proof { assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Sum(Op::Sub, x, u, d)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_konst(val(a.ns@, q, x), c, val(a.ns@, q, u)); } }
+        return Some(Rw::Sum(Op::Sub, x, u, d));
+    }
+    let (c, u) = from_konst(a, x)?;
+    let d = neg(c);
+    proof { assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Sum(Op::Sub, y, u, d)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_konst(val(a.ns@, q, y), c, val(a.ns@, q, u)); } }
+    Some(Rw::Sum(Op::Sub, y, u, d))
+}
+
 } // verus!

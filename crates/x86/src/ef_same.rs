@@ -245,6 +245,159 @@ pub fn settled(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
     restate(a, facts, 0, n, low, &few)
 }
 
+/// `t` shifts by a sum, as far as `depth` terms down.
+fn has_shift(a: &Arena, t: usize, depth: u8) -> (r: bool)
+    requires a.wf(), a.has(t),
+    decreases depth,
+{
+    if depth == 0 { return false; }
+    proof { assert(node_ok(a.ns@[t as int], t as int)); }
+    match a.ns[t] {
+        Node::Bin(Op::Shl, _, y) => as_const(a, y).is_none(),
+        Node::Bin(_, x, y) => has_shift(a, x, depth - 1) || has_shift(a, y, depth - 1),
+        Node::Low(_, x) => has_shift(a, x, depth - 1),
+        _ => false,
+    }
+}
+
+/// The counts that `t` shifts by, without their masks, as far as `depth` terms down.
+fn counts(a: &Arena, t: usize, depth: u8, r: &mut Vec<usize>)
+    requires a.wf(), a.has(t), forall|j: int| 0 <= j < old(r)@.len() ==> a.has(#[trigger] old(r)@[j]),
+    ensures forall|j: int| 0 <= j < final(r)@.len() ==> a.has(#[trigger] final(r)@[j]),
+    decreases depth,
+{
+    if depth == 0 { return; }
+    proof { assert(node_ok(a.ns@[t as int], t as int)); }
+    match a.ns[t] {
+        Node::Bin(Op::Shl, _, y) => {
+            proof { assert(node_ok(a.ns@[y as int], y as int)); }
+            let z = match a.ns[y] { Node::Bin(Op::And, z, _) => z, _ => y };
+            let mut i = 0;
+            while i < r.len()
+                invariant r@ == old(r)@, forall|j: int| 0 <= j < old(r)@.len() ==> a.has(#[trigger] old(r)@[j]),
+                decreases r.len() - i,
+            {
+                if r[i] == z { return; }
+                i += 1;
+            }
+            if as_const(a, z).is_none() { r.push(z); }
+        },
+        Node::Bin(_, x, y) => { counts(a, x, depth - 1, r); counts(a, y, depth - 1, r); },
+        Node::Low(_, x) => counts(a, x, depth - 1, r),
+        _ => {},
+    }
+}
+
+/// `facts`, and that each of the counts `cs` is, as a number of 32 bits, the form of it that `simp` gives under `few` of the facts: what bounds the one bounds the other.
+fn alike(a: &mut Arena, facts: Vec<Fact>, cs: &Vec<usize>, few: &Vec<Fact>) -> (r: Vec<Fact>)
+    requires
+        old(a).wf(), facts_in(old(a).ns@, facts@), facts_in(old(a).ns@, few@), forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, facts@) ==> facts_ok(old(a).ns@, q, few@),
+        forall|j: int| 0 <= j < cs@.len() ==> old(a).has(#[trigger] cs@[j]),
+    ensures
+        r@.len() >= facts@.len(), forall|q: Rho| #[trigger] facts_ok(final(a).ns@, q, r@) ==> facts_ok(final(a).ns@, q, facts@),
+        final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), forall|q: Rho| #[trigger] facts_ok(final(a).ns@, q, facts@) ==> facts_ok(final(a).ns@, q, r@),
+{
+    let ghost (a0, f0) = (*a, facts@);
+    let mut r = facts;
+    let mut i = 0;
+    proof { lemma_ext(a0, a0); }
+    while i < cs.len()
+        invariant
+            a0.wf(), a.wf(), ext(a0, *a), facts_in(a0.ns@, f0), facts_in(a0.ns@, few@), facts_in(a.ns@, r@), forall|j: int| 0 <= j < cs@.len() ==> a0.has(#[trigger] cs@[j]),
+            r@.len() >= f0.len(), r@.take(f0.len() as int) == f0,
+            forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, f0) ==> facts_ok(a0.ns@, q, few@),
+            forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) ==> facts_ok(a.ns@, q, r@),
+        decreases cs.len() - i,
+    {
+        let ghost (a1, r1) = (*a, r@);
+        proof { assert(a0.has(cs@[i as int])); lemma_facts_ext(a0, a1, few@); }
+        let x = low(a, 4, cs[i]);
+        let ghost a2 = *a;
+        proof { lemma_ext_trans(a0, a1, a2); lemma_facts_ext(a0, a2, few@); }
+        let d = simp(a, few, x, 16);
+        let ghost a3 = *a;
+        proof { lemma_ext_trans(a0, a2, a3); lemma_ext_trans(a1, a2, a3); }
+        i += 1;
+        let e = intern(a, Node::Bin(Op::Eq, x, d));
+        proof { lemma_node_bin(*a, e, Op::Eq, x, d); lemma_ext_trans(a0, a3, *a); lemma_ext_trans(a1, a3, *a); lemma_facts_ext(a1, *a, r1); }
+        if d != x { r.push(Fact { t: e, v: 1 }); }
+        proof {
+            assert(r@.take(f0.len() as int) =~= f0);
+            assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) implies facts_ok(a.ns@, q, r@) by {
+                lemma_facts_ext(a0, *a, f0);
+                lemma_facts_ext(a0, a1, f0);
+                assert(facts_ok(a0.ns@, q, f0));
+                assert(facts_ok(a1.ns@, q, f0));
+                assert(facts_ok(a1.ns@, q, r1));
+                assert(facts_ok(a2.ns@, q, few@));
+                lemma_ext_val(a2, a3, q, x);
+                lemma_ext_val(a3, *a, q, x);
+                lemma_ext_val(a3, *a, q, d);
+                assert(val(a.ns@, q, e) == 1);
+                assert(facts_ok(a.ns@, q, r1));
+            }
+        }
+    }
+    proof {
+        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, r@) implies facts_ok(a.ns@, q, f0) by {
+            assert forall|j: int| 0 <= j < f0.len() implies val(a.ns@, q, (#[trigger] f0[j]).t) == f0[j].v by { assert(r@.take(f0.len() as int)[j] == r@[j]); }
+        }
+    }
+    r
+}
+
+/// Those from the `k`th on that shift by a count that is no constant, once more under what is known of the order of other terms: how far the count goes tells whether `1 << (b + 1)` is `2 << b`
+/// (`ef_shls::shift`).
+pub fn shifted(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
+    requires old(a).wf(), facts_in(old(a).ns@, facts@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), forall|q: Rho| #[trigger] facts_ok(final(a).ns@, q, facts@) ==> facts_ok(final(a).ns@, q, r@),
+{
+    proof { lemma_ext(*a, *a); }
+    let mut cs: Vec<usize> = Vec::new();
+    let mut i = k;
+    while i < facts.len()
+        invariant a.wf(), facts_in(a.ns@, facts@), forall|j: int| 0 <= j < cs@.len() ==> a.has(#[trigger] cs@[j]),
+        decreases facts.len() - i,
+    {
+        proof { assert(a.has(facts@[i as int].t)); }
+        counts(a, facts[i].t, 8, &mut cs);
+        i += 1;
+    }
+    if cs.len() == 0 { return facts; }
+    let mut few: Vec<Fact> = Vec::new();
+    i = 0;
+    while i < facts.len()
+        invariant a.wf(), facts_in(a.ns@, facts@), forall|j: int| 0 <= j < few@.len() ==> exists|l: int| 0 <= l < facts@.len() && facts@[l] == #[trigger] few@[j],
+        decreases facts.len() - i,
+    {
+        let x = facts[i];
+        proof { assert(a.has(facts@[i as int].t)); }
+        if matches!(a.ns[x.t], Node::Bin(Op::Lt, _, _)) && !has_shift(a, x.t, 8) { few.push(x); }
+        i += 1;
+    }
+    let n = facts.len();
+    let ghost (a0, f0) = (*a, facts@);
+    let fs = alike(a, facts, &cs, &few);
+    let ghost (a1, f1) = (*a, fs@);
+    proof {
+        lemma_facts_ext(a0, a1, few@);
+        lemma_facts_ext(a0, a1, f0);
+        assert forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, f1) implies facts_ok(a1.ns@, q, few@) by { assert(facts_ok(a1.ns@, q, f0)); assert(facts_ok(a0.ns@, q, f0)); assert(facts_ok(a0.ns@, q, few@)); }
+    }
+    let r = restate(a, fs, k, n, 0, &few);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) implies facts_ok(a.ns@, q, r@) by {
+            lemma_facts_ext(a1, *a, f0);
+            lemma_facts_ext(a1, *a, f1);
+            assert(facts_ok(a1.ns@, q, f0));
+            assert(facts_ok(a1.ns@, q, f1));
+            assert(facts_ok(a.ns@, q, f1));
+        }
+    }
+    r
+}
+
 /// `restated` from the `k`th to the `n`th, for those that come after `low` in the arena.
 fn restate(a: &mut Arena, facts: Vec<Fact>, k: usize, n: usize, low: usize, few: &Vec<Fact>) -> (r: Vec<Fact>)
     requires n <= facts@.len(), old(a).wf(), facts_in(old(a).ns@, facts@), facts_in(old(a).ns@, few@), forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, facts@) ==> facts_ok(old(a).ns@, q, few@),
@@ -263,7 +416,8 @@ fn restate(a: &mut Arena, facts: Vec<Fact>, k: usize, n: usize, low: usize, few:
     {
         let x = r[i];
         proof { assert(r@.take(f0.len() as int)[i as int] == f0[i as int]); assert(facts_in(a.ns@, r@)); assert(a.has(r@[i as int].t)); }
-        if x.t < low || !cmp_node(a, x.t) { i += 1; continue; }
+        // and a mask that is 0, which MIR branches on as it stands
+        if x.t < low || !(cmp_node(a, x.t) || x.v == 0 && matches!(a.ns[x.t], Node::Bin(Op::And, _, _))) { i += 1; continue; }
         let ghost (a1, r1) = (*a, r@);
         proof { lemma_facts_ext(a0, a1, few@); }
         let d = simp(a, few, x.t, 16);
@@ -526,7 +680,7 @@ pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) ->
     let ghost a2 = *a;
     proof { lemma_ext_trans(a0, a1, a2); lemma_facts_ext(a0, a2, fs@); }
     // what the first rewriting brought to light the facts may tell more of
-    let r1 = one_val(a, fs, u, w) || value(a, fs, u, w) || cong(a, fs, u, w) || ((u != x || w != y) && eq_under(a, fs, u, w));
+    let r1 = one_val(a, fs, u, w) || value(a, fs, u, w) || cong(a, fs, u, w) || crate::ef_shls::pows(a, fs, u, w) || ((u != x || w != y) && eq_under(a, fs, u, w));
     let ghost a3 = *a;
     proof { lemma_ext(a2, a2); lemma_ext_trans(a0, a2, a3); lemma_facts_ext(a0, a3, fs@); }
     let mut r = r1;
@@ -787,6 +941,29 @@ pub fn parted(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
             }
         }
         i += 1;
+    }
+    r
+}
+
+/// `shifted`, then `parted`.
+pub fn told_more(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
+    requires old(a).wf(), facts_in(old(a).ns@, facts@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), forall|q: Rho| #[trigger] facts_ok(final(a).ns@, q, facts@) ==> facts_ok(final(a).ns@, q, r@),
+{
+    let ghost (a0, f0) = (*a, facts@);
+    let fs = shifted(a, facts, k);
+    let ghost (a1, f1) = (*a, fs@);
+    let r = parted(a, fs, k);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) implies facts_ok(a.ns@, q, r@) by {
+            lemma_facts_ext(a0, a1, f0);
+            lemma_facts_ext(a1, *a, f0);
+            lemma_facts_ext(a1, *a, f1);
+            assert(facts_ok(a1.ns@, q, f0));
+            assert(facts_ok(a1.ns@, q, f1));
+            assert(facts_ok(a.ns@, q, f1));
+        }
     }
     r
 }

@@ -62,9 +62,9 @@ pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, p
 
 /// A call in the code of `funs[f]`, to `funs[to]`, and what is known of the caller until it returns, over an arena of its own whose variables past the entry's are `nv` in number:
 /// `m` is the machine's state after the return (of the registers only those are known that a callee preserves), `st` MIR's, with the caller at the block of the call. The result
-/// goes to `dest`, if there is one (the glue of a drop has none), and MIR on to block `next`; `area`: the address of the area lent. `kept`: what the caller has written to the area that it was given itself (`Slot::off` from its start),
+/// goes to `dest`, if there is one (the glue of a drop has none), and MIR on to block `next`, if the callee may return; `area`: the address of the area lent. `kept`: what the caller has written to the area that it was given itself (`Slot::off` from its start),
 /// which the callee leaves alone.
-pub struct Site { pub f: usize, pub to: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize, pub area: usize, pub dest: Option<SPl>, pub next: usize, pub kept: Vec<Slot>, pub cans: Vec<Rd> }
+pub struct Site { pub f: usize, pub to: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize, pub area: usize, pub dest: Option<SPl>, pub next: Option<usize>, pub kept: Vec<Slot>, pub cans: Vec<Rd> }
 
 /// `n` bytes at the term `t`, which may be read (`ef_cans`); `w`: what the first of them are, as long as they are none of the allocator's; `h`: so many of them are none of its now.
 pub struct Rd { pub t: usize, pub n: u64, pub w: Option<Old>, pub h: u64 }
@@ -234,7 +234,7 @@ pub open spec fn act_mir(t: Tab, a: Act, kn: Known, mem: Mem, l: Lie, stk: Seq<E
 
 /// Where the result of the call goes.
 pub open spec fn act_dest(t: Tab, a: Act, kn: Known, mem: Mem, l: Lie, back: (Option<Pl>, Option<nat>)) -> bool {
-    to_ok(vw(kn, mem, l, a), site(t, a).a.ns@, q_of(a.vs), site(t, a).dest, back.0) && back.1 == Some(site(t, a).next as nat)
+    to_ok(vw(kn, mem, l, a), site(t, a).a.ns@, q_of(a.vs), site(t, a).dest, back.0) && crate::ef_state::opt_nat(site(t, a).next, back.1)
 }
 
 /// Why byte `x` of the frame may be one of the seen object `k`.

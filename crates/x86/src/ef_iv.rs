@@ -155,6 +155,188 @@ fn unmixed(ls: &Vec<Ln>, s: &St, x: usize, y: usize, Ghost(a): Ghost<Arena>, Gho
     None
 }
 
+/// The sum of the values of `s`.
+pub open spec fn tot(ns: Seq<Node>, ks: Seq<usize>, q: Rho, s: Seq<usize>) -> int
+    decreases s.len(),
+{
+    if s.len() == 0 { 0 } else { tot(ns, ks, q, s.drop_last()) + at(ns, ks, q, s.last() as int) }
+}
+
+proof fn lemma_tot_less(ns: Seq<Node>, ks: Seq<usize>, q: Rho, s: Seq<usize>, i: int)
+    requires 0 <= i < s.len(),
+    ensures tot(ns, ks, q, s) == tot(ns, ks, q, s.remove(i)) + at(ns, ks, q, s[i] as int),
+    decreases s.len(),
+{
+    if i == s.len() - 1 { assert(s.remove(i) =~= s.drop_last()); } else {
+        lemma_tot_less(ns, ks, q, s.drop_last(), i);
+        assert(s.remove(i).drop_last() =~= s.drop_last().remove(i));
+        assert(s.remove(i).last() == s.last());
+    }
+}
+
+/// What `x` is the sum of modulo 2^64: `out` and then `x`.
+fn addends(ls: &Vec<Ln>, x: usize, depth: u8, out: &mut Vec<usize>, Ghost(a): Ghost<Arena>, Ghost(ks): Ghost<Seq<usize>>)
+    requires listed(a, ks, ls@), x < ks.len(), forall|j: int| 0 <= j < old(out)@.len() ==> #[trigger] old(out)@[j] < ks.len(),
+    ensures
+        forall|j: int| 0 <= j < final(out)@.len() ==> #[trigger] final(out)@[j] < ks.len(),
+        forall|q: Rho| wrap(#[trigger] tot(a.ns@, ks, q, final(out)@)) == wrap(tot(a.ns@, ks, q, old(out)@) + at(a.ns@, ks, q, x as int)),
+    decreases depth,
+{
+    let ghost (ns, o0) = (a.ns@, out@);
+    if depth > 0 {
+        proof { assert(like(ns, ks, ls@[x as int], x as int)); }
+        if let Ln::Bin(Op::Add, u, v) = ls[x] {
+            addends(ls, u, depth - 1, out, Ghost(a), Ghost(ks));
+            let ghost o1 = out@;
+            addends(ls, v, depth - 1, out, Ghost(a), Ghost(ks));
+            proof {
+                assert forall|q: Rho| wrap(#[trigger] tot(ns, ks, q, out@)) == wrap(tot(ns, ks, q, o0) + at(ns, ks, q, x as int)) by {
+                    lemma_ln(a, ks, ls@, q, x as int);
+                    let (t, c, d) = (tot(ns, ks, q, o0), at(ns, ks, q, u as int) as int, at(ns, ks, q, v as int) as int);
+                    let m = 0x1_0000_0000_0000_0000int;
+                    vstd::arithmetic::div_mod::lemma_add_mod_noop(tot(ns, ks, q, o1), d, m);
+                    vstd::arithmetic::div_mod::lemma_add_mod_noop(t + c, d, m);
+                    vstd::arithmetic::div_mod::lemma_add_mod_noop_right(t, c + d, m);
+                }
+            }
+            return;
+        }
+    }
+    out.push(x);
+    proof { assert(out@.drop_last() =~= o0); }
+}
+
+/// The values of `s` add up to no more than 2^64.
+fn small(s: &St, xs: &Vec<usize>, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>) -> (r: bool)
+    requires so(a.ns@, fs, ks, *s), forall|j: int| 0 <= j < xs@.len() ==> #[trigger] xs@[j] < ks.len(),
+    ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs) ==> tot(a.ns@, ks, q, xs@) <= u64::MAX,
+{
+    let ghost ns = a.ns@;
+    let mut t: u64 = 0;
+    let mut i = 0;
+    while i < xs.len()
+        invariant i <= xs@.len(), so(a.ns@, fs, ks, *s), ns == a.ns@, forall|j: int| 0 <= j < xs@.len() ==> #[trigger] xs@[j] < ks.len(), forall|q: Rho| #[trigger] facts_ok(ns, q, fs) ==> tot(ns, ks, q, xs@.take(i as int)) <= t,
+        decreases xs@.len() - i,
+    {
+        proof { assert(xs@[i as int] < ks.len()); }
+        let h = s.iv[xs[i]].hi;
+        if h > u64::MAX - t { return false; }
+        proof {
+            assert(xs@.take(i + 1).drop_last() =~= xs@.take(i as int));
+            assert forall|q: Rho| #[trigger] facts_ok(ns, q, fs) implies tot(ns, ks, q, xs@.take(i + 1)) <= t + h by { assert(holds(ns, ks, *s, q)); assert(isin(s.iv@[xs@[i as int] as int], at(ns, ks, q, xs@[i as int] as int))); }
+        }
+        t += h;
+        i += 1;
+    }
+    proof { assert(xs@.take(xs@.len() as int) =~= xs@); }
+    true
+}
+
+/// `x < y` is false for a sum `x` that does not wrap and has all that `y` is the sum of.
+fn sums(ls: &Vec<Ln>, s: &St, x: usize, y: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>) -> (r: bool)
+    requires listed(a, ks, ls@), so(a.ns@, fs, ks, *s), x < ks.len(), y < ks.len(),
+    ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs) ==> op_val(Op::Lt, at(a.ns@, ks, q, x as int), at(a.ns@, ks, q, y as int)) == 0,
+{
+    let ghost ns = a.ns@;
+    let (mut xs, mut ys): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
+    addends(ls, x, 5, &mut xs, Ghost(a), Ghost(ks));
+    if xs.len() < 2 { return false; }
+    addends(ls, y, 5, &mut ys, Ghost(a), Ghost(ks));
+    if !small(s, &xs, Ghost(a), Ghost(fs), Ghost(ks)) { return false; }
+    let ghost (x0, y0) = (xs@, ys@);
+    let mut i = 0;
+    while i < ys.len()
+        invariant
+            i <= ys@.len(), ns == a.ns@, so(ns, fs, ks, *s), ys@ == y0, forall|j: int| 0 <= j < ys@.len() ==> #[trigger] ys@[j] < ks.len(), forall|j: int| 0 <= j < xs@.len() ==> #[trigger] xs@[j] < ks.len(),
+            forall|q: Rho| #[trigger] facts_ok(ns, q, fs) ==> tot(ns, ks, q, x0) == tot(ns, ks, q, xs@) + tot(ns, ks, q, y0.take(i as int)),
+        decreases ys@.len() - i,
+    {
+        let y1 = ys[i];
+        proof { assert(ys@[i as int] < ks.len()); }
+        let mut j = 0;
+        while j < xs.len() && s.al[xs[j]] != s.al[y1]
+            invariant j <= xs@.len(), y1 < ks.len(), shaped(ks, *s), forall|j: int| 0 <= j < xs@.len() ==> #[trigger] xs@[j] < ks.len(),
+            decreases xs@.len() - j,
+        { j += 1; }
+        if j >= xs.len() { return false; }
+        let ghost x1 = xs@;
+        let _ = xs.remove(j);
+        proof {
+            assert forall|k: int| 0 <= k < xs@.len() implies #[trigger] xs@[k] < ks.len() by { assert(xs@[k] == x1[if k < j { k } else { k + 1 }]); }
+            assert(y0.take(i + 1).drop_last() =~= y0.take(i as int));
+            assert forall|q: Rho| #[trigger] facts_ok(ns, q, fs) implies tot(ns, ks, q, x0) == tot(ns, ks, q, xs@) + tot(ns, ks, q, y0.take(i + 1)) by {
+                assert(holds(ns, ks, *s, q));
+                lemma_tot_less(ns, ks, q, x1, j as int);
+                assert(at(ns, ks, q, s.al@[x1[j as int] as int] as int) == at(ns, ks, q, x1[j as int] as int));
+                assert(at(ns, ks, q, s.al@[y1 as int] as int) == at(ns, ks, q, y1 as int));
+            }
+        }
+        i += 1;
+    }
+    proof {
+        assert(y0.take(y0.len() as int) =~= y0);
+        assert forall|q: Rho| #[trigger] facts_ok(ns, q, fs) implies op_val(Op::Lt, at(ns, ks, q, x as int), at(ns, ks, q, y as int)) == 0 by {
+            lemma_tot_pos(ns, ks, q, xs@);
+            lemma_tot_pos(ns, ks, q, y0);
+            assert(tot(ns, ks, q, Seq::<usize>::empty()) == 0);
+            let m = 0x1_0000_0000_0000_0000nat;
+            vstd::arithmetic::div_mod::lemma_small_mod(tot(ns, ks, q, x0) as nat, m);
+            vstd::arithmetic::div_mod::lemma_small_mod(tot(ns, ks, q, y0) as nat, m);
+            vstd::arithmetic::div_mod::lemma_small_mod(at(ns, ks, q, x as int) as nat, m);
+            vstd::arithmetic::div_mod::lemma_small_mod(at(ns, ks, q, y as int) as nat, m);
+            assert(at(ns, ks, q, x as int) == tot(ns, ks, q, x0));
+            assert(at(ns, ks, q, y as int) == tot(ns, ks, q, y0));
+        }
+    }
+    true
+}
+
+proof fn lemma_tot_pos(ns: Seq<Node>, ks: Seq<usize>, q: Rho, s: Seq<usize>)
+    ensures tot(ns, ks, q, s) >= 0,
+    decreases s.len(),
+{
+    if s.len() > 0 { lemma_tot_pos(ns, ks, q, s.drop_last()); }
+}
+
+/// `x < z & (x - 1)` is false where `x` is not 0.
+fn beyond(ls: &Vec<Ln>, s: &St, x: usize, y: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>) -> (r: bool)
+    requires listed(a, ks, ls@), so(a.ns@, fs, ks, *s), x < ks.len(), y < ks.len(),
+    ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs) ==> op_val(Op::Lt, at(a.ns@, ks, q, x as int), at(a.ns@, ks, q, y as int)) == 0,
+{
+    let ghost ns = a.ns@;
+    proof { assert(like(ns, ks, ls@[y as int], y as int)); }
+    let (z, m) = match ls[y] { Ln::Bin(Op::And, z, m) => (z, m), _ => return false };
+    proof { assert(like(ns, ks, ls@[m as int], m as int)); }
+    let (u, v) = match ls[m] { Ln::Bin(Op::Add, u, v) => (u, v), _ => return false };
+    let r = s.al[u] == s.al[x] && is_pt(s.iv[v], u64::MAX) && s.iv[x].lo >= 1;
+    proof {
+        if r {
+            assert forall|q: Rho| #[trigger] facts_ok(ns, q, fs) implies op_val(Op::Lt, at(ns, ks, q, x as int), at(ns, ks, q, y as int)) == 0 by {
+                assert(holds(ns, ks, *s, q));
+                lemma_ln(a, ks, ls@, q, y as int);
+                lemma_ln(a, ks, ls@, q, m as int);
+                let w = |k: usize| at(ns, ks, q, k as int);
+                assert(w(s.al@[u as int]) == w(u) && w(s.al@[x as int]) == w(x));
+                assert(isin(s.iv@[v as int], w(v)) && isin(s.iv@[x as int], w(x)));
+                assert(w(m) == w(x) - 1);
+                assert(forall|c: u64, d: u64| #[trigger] (c & d) <= d) by (bit_vector);
+            }
+        }
+    }
+    r
+}
+
+/// The tests for an overflow, `u + v < u` and `u + v < v`, are false where the sum does not wrap; and `beyond`.
+fn over(ls: &Vec<Ln>, s: &St, x: usize, y: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>) -> (r: bool)
+    requires listed(a, ks, ls@), so(a.ns@, fs, ks, *s), x < ks.len(), y < ks.len(),
+    ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs) ==> op_val(Op::Lt, at(a.ns@, ks, q, x as int), at(a.ns@, ks, q, y as int)) == 0,
+{
+    let ghost ns = a.ns@;
+    proof { assert(like(ns, ks, ls@[x as int], x as int)); }
+    if beyond(ls, s, x, y, Ghost(a), Ghost(fs), Ghost(ks)) { return true; }
+    sums(ls, s, x, y, Ghost(a), Ghost(fs), Ghost(ks))
+}
+
 /// The term from its operands.
 fn up1(ls: &Vec<Ln>, s: &mut St, k: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>)
     requires listed(a, ks, ls@), so(a.ns@, fs, ks, *old(s)), k < ks.len(),
@@ -191,6 +373,19 @@ fn up1(ls: &Vec<Ln>, s: &mut St, k: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Gh
                     }
                 }
                 narrow(s, k, pt(c), Ghost(ns), Ghost(fs), Ghost(ks));
+            }
+            if op_eq(op, Op::Lt) && over(ls, s, x, y, Ghost(a), Ghost(fs), Ghost(ks)) { narrow(s, k, pt(0), Ghost(ns), Ghost(fs), Ghost(ks)); }
+            if op_eq(op, Op::Sub) && beyond(ls, s, x, y, Ghost(a), Ghost(fs), Ghost(ks)) {
+                let i = Iv { lo: 0, hi: u.hi };
+                proof {
+                    assert forall|q: Rho| #[trigger] facts_ok(ns, q, fs) implies isin(i, at(ns, ks, q, k as int)) by {
+                        let (vx, vy) = (at(ns, ks, q, x as int), at(ns, ks, q, y as int));
+                        assert(op_val(Op::Lt, vx, vy) == 0);
+                        assert(isin(u, vx));
+                        vstd::arithmetic::div_mod::lemma_small_mod((vx - vy) as nat, 0x1_0000_0000_0000_0000);
+                    }
+                }
+                narrow(s, k, i, Ghost(ns), Ghost(fs), Ghost(ks));
             }
             if let Some(l) = passed(op, u, v) { join(s, k, if l { x } else { y }, Ghost(ns), Ghost(fs), Ghost(ks)); }
             else if op_eq(op, Op::Xor) {
@@ -472,6 +667,108 @@ fn exact(ls: &Vec<Ln>, s: &mut St, k: usize, j: usize, Ghost(a): Ghost<Arena>, G
     narrow(s, y, d, Ghost(ns), Ghost(fs), Ghost(ks));
 }
 
+/// The difference `k` of what `j` compares: it does not wrap where the subtrahend is not the greater.
+fn apart(ls: &Vec<Ln>, s: &mut St, k: usize, j: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>)
+    requires listed(a, ks, ls@), so(a.ns@, fs, ks, *old(s)), k < ks.len(), j < ks.len(),
+    ensures so(a.ns@, fs, ks, *final(s)),
+{
+    let ghost ns = a.ns@;
+    let ghost s0 = *s;
+    proof { assert(like(ns, ks, ls@[k as int], k as int) && like(ns, ks, ls@[j as int], j as int)); }
+    let (x, y, g, h) = match (ls[k], ls[j]) { (Ln::Bin(Op::Sub, x, y), Ln::Bin(Op::Lt, g, h)) => (x, y, g, h), _ => return };
+    let (ax, ay, ag, ah) = (s.al[x], s.al[y], s.al[g], s.al[h]);
+    let lo: u64 = if ax == ag && ay == ah && s.iv[j].hi == 0 { 0 } else if ax == ah && ay == ag && s.iv[j].lo >= 1 { 1 } else { return };
+    let (u, v) = (s.iv[x], s.iv[y]);
+    let i = Iv { lo, hi: u.hi.saturating_sub(v.lo) };
+    proof {
+        assert forall|q: Rho| #[trigger] facts_ok(ns, q, fs) implies isin(i, at(ns, ks, q, k as int)) by {
+            assert(holds(ns, ks, s0, q));
+            lemma_ln(a, ks, ls@, q, k as int);
+            lemma_ln(a, ks, ls@, q, j as int);
+            let w = |k: usize| at(ns, ks, q, k as int);
+            assert(w(s0.al@[x as int]) == w(x) && w(s0.al@[y as int]) == w(y) && w(s0.al@[g as int]) == w(g) && w(s0.al@[h as int]) == w(h));
+            assert(isin(s0.iv@[j as int], w(j)) && isin(s0.iv@[x as int], w(x)) && isin(s0.iv@[y as int], w(y)));
+            vstd::arithmetic::div_mod::lemma_small_mod((w(x) - w(y)) as nat, 0x1_0000_0000_0000_0000);
+        }
+    }
+    narrow(s, k, i, Ghost(ns), Ghost(fs), Ghost(ks));
+}
+
+/// `x & m` for a mask `m` of `n` bytes at most is a part of what the low `n` bytes of `x` are.
+proof fn lemma_mask_low(x: u64, m: u64, n: u8)
+    requires m <= mask_of_spec(n),
+    ensures (x & m) <= x as nat % bmod(n),
+{
+    if n == 1 { assert(m <= 0xff ==> x & m <= x % 0x100) by (bit_vector); }
+    else if n == 2 { assert(m <= 0xffff ==> x & m <= x % 0x1_0000) by (bit_vector); }
+    else if n == 4 { assert(m <= 0xffff_ffff ==> x & m <= x % 0x1_0000_0000) by (bit_vector); }
+    else { assert(x & m <= x) by (bit_vector); vstd::arithmetic::div_mod::lemma_small_mod(x as nat, bmod(n)); }
+}
+
+/// The mask `k` of what `j` has the low bytes of.
+fn masked(ls: &Vec<Ln>, s: &mut St, k: usize, j: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>)
+    requires listed(a, ks, ls@), so(a.ns@, fs, ks, *old(s)), k < ks.len(), j < ks.len(),
+    ensures so(a.ns@, fs, ks, *final(s)),
+{
+    let ghost ns = a.ns@;
+    let ghost s0 = *s;
+    proof { assert(like(ns, ks, ls@[k as int], k as int) && like(ns, ks, ls@[j as int], j as int)); }
+    let (x, y, n, z) = match (ls[k], ls[j]) { (Ln::Bin(Op::And, x, y), Ln::Low(n, z)) => (x, y, n, z), _ => return };
+    if s.al[x] != s.al[z] || s.iv[y].hi > mask_of(n) { return; }
+    let i = Iv { lo: 0, hi: s.iv[j].hi };
+    proof {
+        assert forall|q: Rho| #[trigger] facts_ok(ns, q, fs) implies isin(i, at(ns, ks, q, k as int)) by {
+            assert(holds(ns, ks, s0, q));
+            lemma_ln(a, ks, ls@, q, k as int);
+            lemma_ln(a, ks, ls@, q, j as int);
+            let w = |k: usize| at(ns, ks, q, k as int);
+            assert(w(s0.al@[x as int]) == w(x) && w(s0.al@[z as int]) == w(z));
+            assert(isin(s0.iv@[j as int], w(j)) && isin(s0.iv@[y as int], w(y)));
+            lemma_mask_low(w(x), w(y), n);
+        }
+    }
+    narrow(s, k, i, Ghost(ns), Ghost(fs), Ghost(ks));
+}
+
+/// `x & c` is 0 where `x & d` is, and `x` is below the bits of `c` that `d` lacks.
+proof fn lemma_bits(x: u64, c: u64, d: u64, h: u64)
+    requires x & d == 0, x <= h, c & !d == 0 || h < (c & !d) & sub(0, c & !d),
+    ensures x & c == 0,
+{
+    let e = c & !d;
+    let l = e & sub(0, e);
+    assert(x & e == 0) by (bit_vector) requires x <= h, l == e & sub(0, e), e == 0 || h < l;
+    assert(x & c == 0) by (bit_vector) requires x & d == 0, x & e == 0, e == c & !d;
+}
+
+/// Two masks of one term: LLVM tests the low bits of an address and its high ones at once.
+fn masks(ls: &Vec<Ln>, s: &mut St, k: usize, j: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>)
+    requires listed(a, ks, ls@), so(a.ns@, fs, ks, *old(s)), k < ks.len(), j < ks.len(),
+    ensures so(a.ns@, fs, ks, *final(s)),
+{
+    let ghost ns = a.ns@;
+    let ghost s0 = *s;
+    proof { assert(like(ns, ks, ls@[k as int], k as int) && like(ns, ks, ls@[j as int], j as int)); }
+    let (x, y, u, v) = match (ls[k], ls[j]) { (Ln::Bin(Op::And, x, y), Ln::Bin(Op::And, u, v)) => (x, y, u, v), _ => return };
+    let (c, d) = (s.iv[y], s.iv[v]);
+    if s.al[x] != s.al[u] || c.lo != c.hi || d.lo != d.hi || s.iv[j].hi != 0 { return; }
+    let e = c.lo & !d.lo;
+    if e != 0 && s.iv[x].hi >= e & 0u64.wrapping_sub(e) { return; }
+    proof {
+        assert forall|q: Rho| #[trigger] facts_ok(ns, q, fs) implies at(ns, ks, q, k as int) == 0 by {
+            assert(holds(ns, ks, s0, q));
+            lemma_ln(a, ks, ls@, q, k as int);
+            lemma_ln(a, ks, ls@, q, j as int);
+            let w = |k: usize| at(ns, ks, q, k as int);
+            assert(w(s0.al@[x as int]) == w(x) && w(s0.al@[u as int]) == w(u));
+            assert(isin(s0.iv@[j as int], w(j)) && isin(s0.iv@[y as int], w(y)) && isin(s0.iv@[v as int], w(v)) && isin(s0.iv@[x as int], w(x)));
+            crate::iv::lemma_neg(e);
+            lemma_bits(w(x), w(y), w(v), s0.iv@[x as int].hi);
+        }
+    }
+    narrow(s, k, pt(0), Ghost(ns), Ghost(fs), Ghost(ks));
+}
+
 /// Two comparisons of the same values, two loads of one place, and the halves of a product.
 fn pair1(ls: &Vec<Ln>, s: &mut St, k: usize, j: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>)
     requires listed(a, ks, ls@), so(a.ns@, fs, ks, *old(s)), k < ks.len(), j < ks.len(),
@@ -485,6 +782,8 @@ fn pair1(ls: &Vec<Ln>, s: &mut St, k: usize, j: usize, Ghost(a): Ghost<Arena>, G
     }
     match (ls[k], ls[j]) {
         (Ln::Bin(Op::Mul, _, _), Ln::Bin(Op::Mulh, _, _)) => { exact(ls, s, k, j, Ghost(a), Ghost(fs), Ghost(ks)); },
+        (Ln::Bin(Op::And, _, _), Ln::Bin(Op::And, _, _)) => { masks(ls, s, k, j, Ghost(a), Ghost(fs), Ghost(ks)); },
+        (Ln::Bin(Op::Sub, _, _), Ln::Bin(Op::Lt, _, _)) => { apart(ls, s, k, j, Ghost(a), Ghost(fs), Ghost(ks)); },
         (Ln::Bin(op, x, y), Ln::Bin(p, u, v)) => {
             if op_eq(op, p) && s.al[x] == s.al[u] && s.al[y] == s.al[v] {
                 proof {
@@ -520,6 +819,7 @@ fn pair1(ls: &Vec<Ln>, s: &mut St, k: usize, j: usize, Ghost(a): Ghost<Arena>, G
                 if whole { join(s, k, j, Ghost(ns), Ghost(fs), Ghost(ks)); }
             }
         },
+        (Ln::Bin(Op::And, _, _), Ln::Low(..)) => { masked(ls, s, k, j, Ghost(a), Ghost(fs), Ghost(ks)); },
         (Ln::Low(..), Ln::Low(..)) => { lows1(ls, s, k, j, Ghost(a), Ghost(fs), Ghost(ks)); },
         _ => {},
     }
@@ -765,11 +1065,17 @@ fn first(ls: &Vec<Ln>, x: usize) -> (r: usize) {
     x
 }
 
-/// The comparisons, and the pairs of loads of one place, of low bytes of sums that differ by a constant, and of the halves of a product.
+/// What the `x`th is a truncation of.
+fn whole(ls: &Vec<Ln>, x: usize) -> (r: usize) {
+    if x < ls.len() { if let Ln::Low(_, y) = ls[x] { return y; } }
+    x
+}
+
+/// The comparisons, and the pairs of loads of one place, of low bytes of sums that differ by a constant, of the halves of a product, of a difference and the comparison of its operands, and of a mask and a truncation or another mask.
 fn picks(ls: &Vec<Ln>) -> (r: (Vec<usize>, Vec<(usize, usize)>))
 {
     let (mut cs, mut ld, mut ps): (Vec<usize>, Vec<usize>, Vec<(usize, usize)>) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut lo, mut mu): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
+    let (mut lo, mut mu, mut su, mut an): (Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut k = 0;
     while k < ls.len()
         decreases ls.len() - k,
@@ -816,8 +1122,54 @@ fn picks(ls: &Vec<Ln>) -> (r: (Vec<usize>, Vec<(usize, usize)>))
                 }
                 lo.push(k);
             },
+            Ln::Bin(Op::Sub, _, _) => { su.push(k); },
+            Ln::Bin(Op::And, _, _) => { an.push(k); },
             _ => {},
         }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < su.len()
+        decreases su.len() - k,
+    {
+        if su[k] < ls.len() { if let Ln::Bin(_, x, y) = ls[su[k]] {
+            let (x, y) = (whole(ls, x), whole(ls, y));
+            let mut j = 0;
+            while j < cs.len()
+                invariant k < su@.len(),
+                decreases cs.len() - j,
+            {
+                if cs[j] < ls.len() { if let Ln::Bin(Op::Lt, u, v) = ls[cs[j]] {
+                    let (u, v) = (whole(ls, u), whole(ls, v));
+                    if x == u && y == v || x == v && y == u { ps.push((su[k], cs[j])); }
+                } }
+                j += 1;
+            }
+        } }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < an.len()
+        decreases an.len() - k,
+    {
+        if an[k] < ls.len() { if let Ln::Bin(_, x, _) = ls[an[k]] {
+            let mut j = 0;
+            while j < lo.len()
+                invariant k < an@.len(),
+                decreases lo.len() - j,
+            {
+                if lo[j] < ls.len() { if let Ln::Low(_, z) = ls[lo[j]] { if x == z { ps.push((an[k], lo[j])); } } }
+                j += 1;
+            }
+            let mut j = 0;
+            while j < an.len()
+                invariant k < an@.len(),
+                decreases an.len() - j,
+            {
+                if j != k && an[j] < ls.len() { if let Ln::Bin(_, z, _) = ls[an[j]] { if x == z { ps.push((an[k], an[j])); } } }
+                j += 1;
+            }
+        } }
         k += 1;
     }
     (cs, ps)

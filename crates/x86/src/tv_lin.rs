@@ -48,7 +48,7 @@ pub proof fn lemma_cg_wrap(x: int)
     vstd::arithmetic::div_mod::lemma_mod_twice(x, md());
 }
 
-proof fn lemma_lsum_insert(ns: Seq<Node>, q: Rho, s: Seq<(usize, u64)>, i: int, x: (usize, u64))
+pub proof fn lemma_lsum_insert(ns: Seq<Node>, q: Rho, s: Seq<(usize, u64)>, i: int, x: (usize, u64))
     requires 0 <= i <= s.len(),
     ensures lsum(ns, q, s.insert(i, x)) == lsum(ns, q, s) + x.1 * val(ns, q, x.0),
     decreases s.len(),

@@ -108,7 +108,7 @@ pub fn strip(a: &Arena, n: u8, x: usize, fuel: u8) -> (r: usize)
 }
 
 /// Arithmetic of 64 bits is arithmetic of the low ones.
-proof fn lemma_mod64(x: int, m: int)
+pub proof fn lemma_mod64(x: int, m: int)
     requires m == 0x100 || m == 0x1_0000 || m == 0x1_0000_0000,
     ensures wrap(x) as int % m == x % m,
 {

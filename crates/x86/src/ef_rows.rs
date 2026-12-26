@@ -42,8 +42,6 @@ use ctmir::sem_eff_ty::*;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_xt::cx_ok;
 use ctmir::sem_eff_xt::{x_prim, x_rigid, x_szal, Cx as Dump};
-#[cfg(verus_keep_ghost)]
-use crate::ef_dest_x::ids_in_x;
 use vstd::prelude::*;
 
 verus! {

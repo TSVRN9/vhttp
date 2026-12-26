@@ -142,6 +142,7 @@ pub mod ef_proj;
 pub mod ef_cong;
 pub mod ef_scale;
 pub mod ef_same;
+pub mod ef_shls;
 pub mod ef_sat;
 pub mod ef_swap;
 pub mod ef_tidy;

@@ -238,7 +238,7 @@ pub fn op_x(op: Op, a: u64, b: u64) -> (r: u64)
 
 /// What a rule turns `op(x, y)` into: an id, a constant, an operation on ids, one with a constant on the right, the sum
 /// of an operation and a constant, `0 - x`, the negation of a comparison, a load, `op` applied twice, `x / c * k`, `x - y * c` or `x * c + k`.
-pub enum Rw { Is(usize), C(u64), B(Op, usize, usize), Bc(Op, usize, u64), Sum(Op, usize, usize, u64), Not(Op, usize, usize), Nc(Op, usize, u64), Ld(u8, usize), Tri(Op, usize, usize, usize), Dm(usize, u64, u64), Ms(usize, usize, u64), Ng(usize), Ma(usize, u64, u64), Km(u64, usize, u64), Cy(usize, usize), At(usize, usize, usize, u64, u64) }
+pub enum Rw { Is(usize), C(u64), B(Op, usize, usize), Bc(Op, usize, u64), Sum(Op, usize, usize, u64), Not(Op, usize, usize), Nc(Op, usize, u64), Ld(u8, usize), Tri(Op, usize, usize, usize), Dm(usize, u64, u64), Ms(usize, usize, u64), Ng(usize), Ma(usize, u64, u64), Km(u64, usize, u64), Cy(usize, usize), At(usize, usize, usize, u64, u64), Rm(usize, usize) }
 
 pub open spec fn rw_val(ns: Seq<Node>, q: Rho, w: Rw) -> u64 {
     match w {
@@ -255,6 +255,7 @@ pub open spec fn rw_val(ns: Seq<Node>, q: Rho, w: Rw) -> u64 {
         Rw::Ms(x, y, c) => op_val(Op::Sub, val(ns, q, x), op_val(Op::Mul, val(ns, q, y), c)),
         Rw::Ma(x, c, k) => op_val(Op::Add, op_val(Op::Mul, val(ns, q, x), c), k),
         Rw::Ng(x) => op_val(Op::Sub, 0, val(ns, q, x)),
+        Rw::Rm(x, k) => op_val(Op::And, val(ns, q, x), op_val(Op::Add, val(ns, q, k), u64::MAX)),
         Rw::Cy(x, y) => op_val(Op::Lt, op_val(Op::Add, val(ns, q, x), val(ns, q, y)), val(ns, q, x)),
         Rw::Km(k, x, c) => op_val(Op::And, op_val(Op::Sub, k, val(ns, q, x)), c),
         Rw::At(b, x, y, c, d) => op_val(Op::Add, op_val(Op::Add, val(ns, q, b), op_val(Op::Mul, op_val(Op::Sub, val(ns, q, x), val(ns, q, y)), c)), d),
@@ -265,7 +266,7 @@ pub open spec fn rw_in(a: Arena, w: Rw) -> bool {
     match w {
         Rw::Is(i) => a.has(i),
         Rw::C(_) => true,
-        Rw::B(_, x, y) | Rw::Sum(_, x, y, _) | Rw::Not(_, x, y) | Rw::Ms(x, y, _) | Rw::Cy(x, y) => a.has(x) && a.has(y),
+        Rw::B(_, x, y) | Rw::Sum(_, x, y, _) | Rw::Not(_, x, y) | Rw::Ms(x, y, _) | Rw::Cy(x, y) | Rw::Rm(x, y) => a.has(x) && a.has(y),
         Rw::Bc(_, x, _) | Rw::Nc(_, x, _) | Rw::Ld(_, x) | Rw::Dm(x, _, _) | Rw::Ma(x, _, _) | Rw::Ng(x) | Rw::Km(_, x, _) => a.has(x),
         Rw::Tri(_, x, y, z) | Rw::At(x, y, z, _, _) => a.has(x) && a.has(y) && a.has(z),
     }
@@ -889,6 +890,8 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
 {
     let r = r_fold(a, op, x, y);
     if r.is_some() { return r; }
+    let r = crate::ef_shls::r_rem(a, op, x, y);
+    if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_lin(a, op, x, y);
     if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_plus(a, op, x, y);
@@ -898,6 +901,8 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     let r = crate::tv_rule_lin::r_at(a, op, x, y);
     if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_compl(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = crate::tv_rule_lin::r_konst(a, op, x, y);
     if r.is_some() { return r; }
     // before the chains, which would take the bytes of one load apart
     let r = r_bytes(a, op, x, y);
@@ -1021,6 +1026,12 @@ pub fn bin(a: &mut Arena, op: Op, x: usize, y: usize, fuel: u8) -> (r: usize)
             let ghost a1 = *a;
             proof { lemma_ext(a0, a1); }
             bin(a, Op::Sub, z, x, fuel - 1)
+        },
+        Some(Rw::Rm(u, k)) => {
+            let t = bin_c(a, Op::Add, k, u64::MAX, fuel - 1);
+            let ghost a1 = *a;
+            proof { lemma_ext(a0, a1); }
+            bin(a, Op::And, u, t, fuel - 1)
         },
         Some(Rw::Cy(u, v)) => bin_cy(a, u, v, fuel - 1),
         Some(Rw::Km(k, x, c)) => bin_km(a, k, x, c, fuel - 1),
@@ -1257,7 +1268,67 @@ pub fn low(a: &mut Arena, n: u8, x: usize) -> (r: usize)
         if y != x { let ghost a1 = *a; let r = low_of(a, n, crate::tv_simp::strip(a, n, y, 12)); proof { lemma_ext_trans(a0, a1, *a); } return r; }
         proof { lemma_ext(a0, *a); }
     }
-    low_of(a, n, x)
+    let ghost a1 = *a;
+    let y = low_konst(a, n, x);
+    let ghost a2 = *a;
+    let r = low_of(a, n, y);
+    proof { lemma_ext_trans(a0, a1, a2); lemma_ext_trans(a0, a2, *a); }
+    r
+}
+
+proof fn lemma_low_konst(z: u64, c: u64, d: u64, n: u8)
+    requires n == 1 || n == 2 || n == 4, c as nat % bmod(n) == d as nat % bmod(n),
+    ensures op_val(Op::Add, z, c) as nat % bmod(n) == op_val(Op::Add, z, d) as nat % bmod(n),
+{
+    let m = bmod(n) as int;
+    crate::tv_simp::lemma_mod64(z + c, m);
+    crate::tv_simp::lemma_mod64(z + d, m);
+    vstd::arithmetic::div_mod::lemma_add_mod_noop(z as int, c as int, m);
+    vstd::arithmetic::div_mod::lemma_add_mod_noop(z as int, d as int, m);
+}
+
+/// The low `n` bytes of `c`, taken as a signed number.
+fn signed(c: u64, n: u8) -> (d: u64)
+    requires n == 1 || n == 2 || n == 4,
+    ensures c as nat % bmod(n) == d as nat % bmod(n),
+{
+    let m = mask_of(n);
+    let d = if c & m > m / 2 { c | !m } else { c & m };
+    proof {
+        assert(m == 0xff ==> (c | !m) % 0x100 == c % 0x100 && (c & m) % 0x100 == c % 0x100) by (bit_vector);
+        assert(m == 0xffff ==> (c | !m) % 0x1_0000 == c % 0x1_0000 && (c & m) % 0x1_0000 == c % 0x1_0000) by (bit_vector);
+        assert(m == 0xffff_ffff ==> (c | !m) % 0x1_0000_0000 == c % 0x1_0000_0000 && (c & m) % 0x1_0000_0000 == c % 0x1_0000_0000) by (bit_vector);
+    }
+    d
+}
+
+/// A term with the low bytes of `x`, where `x` adds a constant: it is added as the signed number that its low bytes are, which is how MIR's subtraction of a small one has it.
+fn low_konst(a: &mut Arena, n: u8, x: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(x),
+    ensures grew(*old(a), *final(a), r), forall|q: Rho| #[trigger] val(final(a).ns@, q, r) as nat % bmod(n) == val(old(a).ns@, q, x) as nat % bmod(n),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); assert(node_ok(a.ns@[x as int], x as int)); }
+    if n != 1 && n != 2 && n != 4 { return x; }
+    let (z, w) = match a.ns[x] { Node::Bin(Op::Add, z, w) => (z, w), _ => return x };
+    let c = match as_const(a, w) { Some(c) => c, None => return x };
+    let d = signed(c, n);
+    if d == c { return x; }
+    let k = konst(a, d);
+    let ghost a1 = *a;
+    let r = intern(a, Node::Bin(Op::Add, z, k));
+    proof {
+        lemma_node_bin(*a, r, Op::Add, z, k);
+        lemma_ext_trans(a0, a1, *a);
+        lemma_node_bin(a0, x, Op::Add, z, w);
+        lemma_node_const(a0, w, c);
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, r) as nat % bmod(n) == val(a0.ns@, q, x) as nat % bmod(n) by {
+            lemma_ext_val(a0, *a, q, z);
+            lemma_ext_val(a1, *a, q, k);
+            lemma_low_konst(val(a0.ns@, q, z), c, d, n);
+        }
+    }
+    r
 }
 
 /// The low `n` bytes of `x`, taken as it stands.
