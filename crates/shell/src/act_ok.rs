@@ -271,7 +271,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& rulings_kept(h, cfg, l) && (stays(h, l) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l)) && windows_fit(h, cfg, l)
     &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
     &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && closes_ok_all(h, cfg, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
-    &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, l) && crate::refused_when::refused_up(h, cfg, l)
+    &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l) && crate::refused_when::refused_up(h, cfg, l)
 }
 
 // =====================================================================================================================
@@ -711,13 +711,13 @@ proof fn lemma_closed_at(h: Seq<Ev>, a: Seq<Act>) -> (i: int)
 #[verifier::opaque]
 spec fn shut_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
     &&& !was_reset(a) && !spent(h, cfg, l, a)
-    &&& closed_by_them(h, a) ==> only_closes(ps) && after_theirs(h, a, ps)
+    &&& closed_by_them(h, a) ==> only_closes(ps) && after_theirs(h, cfg, l, a, ps)
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_shut_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
-        crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, l),
+        crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
         !unnumbered(h, cfg, l, l.acts.take(n)),
@@ -878,7 +878,7 @@ spec fn dgram_plain(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, 
     &&& (exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames)) || only_closes(ps) || acks_news(a, ps)
     &&& !was_reset(a) && !spent(h, cfg, l, a)
     &&& closed_by_us(h, a) is Some ==> heard_since(h, l, a, at)
-    &&& closed_by_them(h, a) ==> after_theirs(h, a, ps)
+    &&& closed_by_them(h, a) ==> after_theirs(h, cfg, l, a, ps)
 }
 
 #[verifier::spinoff_prover]

@@ -12,7 +12,7 @@ use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api::conn::conn_step_crypto_drop;
+use quic::api::conn::{conn_inv, conn_step_crypto_drop};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_step::{conn_step_on_datagram, conn_step_on_reset_candidate};
 use quic::api_spec::conn_view::SpecConn;
@@ -38,7 +38,7 @@ use quic::recv_stream::event_views;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::rfc_conn::{lemma_closed_retires, lemma_drained_closed, pkt_closes, pkt_retires};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::rfc_resets::reset_told;
+use quic::rfc_resets::{reset_told, told_alone};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::rfc_tokens::token_told;
 use tls::flight::Level;
@@ -295,7 +295,12 @@ pub proof fn lemma_reset_drained(old: SpecQuicServer, tail: Seq<u8>, now: u64, n
     ensures
         drained_by(old.h3s.conn, new.h3s.conn, Some(tail)),
         old.h3s.conn.v_phase_spec() is Open && old.h3s.conn.v_reset_matches(tail) ==> !(new.h3s.conn.v_phase_spec() is Open),
+        // Said of the logs: no token of an ID in use is passed over.
+        conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && told_alone(old.h3s.conn, tail) ==> !(new.h3s.conn.v_phase_spec() is Open),
 {
+    if conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && told_alone(old.h3s.conn, tail) {
+        quic::rfc_resets::lemma_told_matches(old.h3s.conn, tail);
+    }
     reveal(qs_reset_step);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);

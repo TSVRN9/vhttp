@@ -184,3 +184,5 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-short-write-not-flushed.md`: a write that the queue took only in part left its last short piece behind the flush point, so it waited for the next write (C9).
 - `2026-12-26-cut-stream-counted-over.md`: the master statement counted a stream we reset as over while the reset was on its way, and refused a server that kept its credit one round trip more (C6).
 - `2026-12-26-broadcast-lemma-deleted.md`: a lemma without a caller was deleted, but two fns had it from a broadcast group; the whole crate had to run to say so.
+- `2026-12-26-reason-after-the-close.md`: that clause then took any error for a reason to close again, one that came after the client's close too; the error must now lie in front of the client's close, in its packet (C6).
+- `2026-12-26-marker-counted-as-a-row.md`: the carryover walk took a conflict marker of an old commit for a row that may not go; marker lines are no ids now (C21).

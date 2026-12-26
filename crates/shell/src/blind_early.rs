@@ -158,13 +158,12 @@ pub proof fn lemma_worn(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
 
 /// What a Stateless Reset needs of the acts before it.
 #[verifier::spinoff_prover]
-proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
+pub proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
     requires
         alike(l, m, a, b),
-        this_turns(h, a, at),
         reset_ok(h, a, at),
     ensures
-        this_turns(h, b, at),
+        this_turns(h, a, at) ==> this_turns(h, b, at),
         reset_ok(h, b, at),
 {
     lemma_folds(h, cfg, l, m, a, b);
@@ -179,7 +178,7 @@ proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>,
     let k = lemma_act_in(a, b, n);
     assert(sent_with(h, b[k], cid, to));
     assert(is_reset_to(h, b, d, to));
-    if last_tick(b) is None {
+    if last_tick(b) is None && this_turns(h, a, at) {
         assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Opened { at: n, .. } ==> n == at) && (b[i] matches
             Act::Refused { at: n, .. } ==> n == at) by {
             if b[i] is Opened || b[i] is Refused {

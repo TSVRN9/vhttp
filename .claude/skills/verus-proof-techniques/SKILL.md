@@ -455,6 +455,8 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 
 **A field that becomes two: keep the view, hide the join.** `PeerCids::retire_pending` was a queue and is a queue and a range; `retire_pending_spec()` is still the whole list, by an opaque fn of the two parts (`owed_of`), revealed in the
 four fns that move them. The other forty clauses held word for word. With the join open, `evict_entry`, which touches neither part, ran out (150%; its closing block in a lemma, under 42%; dev, seed 0).
+**Hides were the whole cost (move 24), and the split hid it.** `shell::key_early::lemma_came_acts` passed on seed 0 with 2.7M and ran out on seeds 1, 2 and 3. More hides: 46%. Split with the hides kept: still 46%, and 30% for a piece with nothing to
+prove. The same pieces with no `hide` at all: under 4% each. A trivial piece that is dear means: take the hides out before you cut again.
 
 ## From cl-r8
 - **Out of rlimit at a call: first ask whether each premise is there.** `H3ServerG::cancel` went from 3.0M to over 12M with a lemma call that asked for a fact true only with an exemption (`h3s_tx_all` at `None`) and

@@ -82,6 +82,7 @@ pub mod rests_sent;
 pub mod rests_wake;
 pub mod slept;
 pub mod stuck;
+pub mod theirs;
 pub mod timers;
 pub mod used;
 

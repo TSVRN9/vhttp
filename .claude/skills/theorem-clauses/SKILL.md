@@ -191,6 +191,8 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **A stricter excuse fails for a connection that is closing already**: split by phase, and keep the wide form only where its reason is written beside it (`failed_shut`).
 - **"A packet with X opened" is not "X was processed".** The server stops at the frame it closes for, and what stands behind it in the packet was never read: ask of each clause over `frames_in` what it does with that packet (`after_theirs`,
   docs/rca/2026-12-26-close-behind-an-error.md).
+- **A reason named by its kind also needs its place.** "A close again only for an error" let an error count that came after the client's close. When you loosen a clause for "X, then Y, in one packet", write "Y, then X" as
+  the first critic (docs/rca/2026-12-26-reason-after-the-close.md); the fact below (`lawful_at`) often has the place already, and the lift drops it.
 - A count per address: "what is owed on each path is at most the statement's own count", and "0 is at most the count of every address that no path has".
 
 ## From cl-soon
@@ -206,6 +208,12 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **A new fact of every call goes into a relation that every call already composes**, stated as an equality of a fold, and made transitive with the order of the phases in it.
 - **Acts of one life at two views are equal only up to `blank`.**
 - **A state after a step is not a state after a poll**: `slot_sound` holds what only a poll restores (`tokens_held`); between them use `slot_fit`.
+
+## From cl-recvfix
+- **A verdict on what came "after" needs both sides' first moment.** "A close is allowed once the client closed" let the server close twice with a code whose ground came after the client's close. Ask where in the acts the ground first holds
+  (`master::ours_first`), not whether it holds at the end.
+- **The converse of a clause over a log is an invariant of its own.** "Every ID marked as used was sent to" (`used_sent`) was carried; "every ID sent to is marked" (`cid_went::log_marked`) was not, and only that one says that a reset is not
+  passed over. In quic it went into `q_tied`: every op already hands that on, so three frames gained a clause each and no exec fn changed. Check the `sat` witness of the send at once: it had to say under which ID its PING goes.
 
 ## From cl-final
 - **An open premise is an implication in `ensures`, in one named predicate** (`assembly::unproved ==> master`), never a `requires`: unverified code calls the entry points. Show that the predicate can be met (`lemma_unproved_boot`), and

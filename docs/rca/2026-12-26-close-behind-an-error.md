@@ -11,7 +11,7 @@ ends the connection, whose frames behind the error are not processed. Both accep
 
 **Class.** C6 (a statement that a lawful server breaks).
 
-**Fix.** `after_theirs`: a close goes out again only if it is a transport close for an error (`in_error`: not NO_ERROR, not an application's). The rest of
+**Fix.** `after_theirs`: a close goes out again only if it is a transport close for an error (`in_error`: not NO_ERROR, not an application's); too wide, and mended since: docs/rca/2026-12-26-reason-after-the-close.md. The rest of
 §10.2.2 stands: a client that closed and broke nothing gets at most one packet.
 
 **Catch.** The clause is now proved of the server's own lives (`theirs_last` in `accounts_proved`, shell/theirs.rs), so a version of it that our server

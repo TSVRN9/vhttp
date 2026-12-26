@@ -232,9 +232,16 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         crate::unbroken::lemma_unbroken(self.view());
     }
 
+    /// Of `wf` it asks all but `h3_on`, which does not hold between the two passes over a datagram (`receive.rs`, `lemma_mid_sound`).
     pub proof fn lemma_wf(&self)
         requires
-            self.wf(),
+            self.s.wf(),
+            self.tls.wf(),
+            quic::api::p4d::opt_kp_wf(self.kp),
+            stash_wf(self.stash),
+            inv::qsg_conn_ok(self.view()),
+            inv::qsg_keys_ok(self.view()),
+            crate::api_spec::qs_kp::qs_kp_inv(self.view()),
         ensures
             qs_inv(self.view()),
             self.mem_len() <= mem_qs(),

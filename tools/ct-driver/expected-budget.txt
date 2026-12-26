@@ -457,6 +457,7 @@ none quic::conn::rx::<impl quic::conn::Connection>::validate_hs_path_b Unsupport
 none quic::conn::rx_frames::<impl quic::conn::Connection>::crx_put_b Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_cid_frame Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_crypto_frame_b Unsupported
+none quic::conn::rx_frames::<impl quic::conn::Connection>::on_new_cid_frame Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_retire_frame Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_stream_frame_b Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::settle_ids Unsupported
