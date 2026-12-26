@@ -162,7 +162,7 @@ the machine lacks a fact, MIR goes ahead for it (`ef_ahead`). A way on which the
 
 | For | Check |
 |---|---|
-| a block of MIR | `ef_block::block_x`, over `ef_reads`; refused: `CopyNonOverlapping`, `SetDiscriminant`, `CopyForDeref` |
+| a block of MIR | `ef_block::block_x`, over `ef_reads`; refused: `CopyNonOverlapping` (its own rule, §2.6 and §3), `SetDiscriminant`, `CopyForDeref` |
 | arrival at a cut | `ef_arrive::joins_x` |
 | a call, and the state after it | `ef_enter::calls_x`, `ef_after::after` |
 | the return | `ef_exit::gives_x`, with `ef_block::ret_block_x` |
@@ -207,6 +207,9 @@ or because no value is left between the bounds they give (`tv_few`).
 
 | Rule | Module |
 |---|---|
+| two parts of one word, or two loads side by side, one above the other in a sum, are one of twice the size, at a place that is a multiple of it | `tv_rule_pair::pairs` |
+| of a sum shifted down, what lies wholly above the shift is left | `tv_rule_msk::above` |
+| that two parts of loads are equal is told of the narrower loads too | `ef_same::eq_fact` |
 | the bytes of a word put together from bytes, by sums or by OR, are those bytes | `tv_dig`, `tv_simp::strip` |
 | two loads side by side, the upper one shifted above the lower, are one load of both: a move of 16 bytes that begins inside of a word gives two pieces of a word | `tv_term::join_bytes` |
 | the first bytes of a word that a fact knows are the low bytes of what it is; the ones after them `part` gives | `tv_was::first` |
@@ -287,6 +290,12 @@ or because no value is left between the bounds they give (`tv_few`).
 - A counter's bound is one of the numbers that the function's code compares with (`ASKED` in `tests/walks/join.rs`), and so is what it is not below: the first rounds tell only how far they went.
 - A register that is by the facts what MIR has (`low4(n - (found ^ 1))` where `found` is 1) is MIR's term at a cut, and what was asked of it is asked of that (`pin`).
 - Of the loops of MIR that a stop may stand for, that one is taken which is in as many loops as the machine's (`nested`), where a function is walked by itself.
+- A word of which the machine holds two parts or more, each read by itself, is named whole, and the parts are written over it, in a cut (`words_of`) and in a join (the beginning of `J::ms`). LLVM compares two arrays with a word in one branch
+  and with bytes in the next: only over one name do the two say the same.
+- A difference whose base is only in memory keeps its form (`far` in `Tr::term`).
+- Where six jumps or more go to one place, as the exits of an unrolled comparison do (`CROWD` in `tests/walk.rs`), the place gets a cut. MIR waits there where it has guessed nothing yet (`sure` in `pin`), before the head of
+  the loop that the machine goes on with: between two cuts both sides must move.
+- Where such a place has no node of MIR in as many loops as the machine is in, the walk gets more nodes before a cut is made of what there is; at most twice as many in one round.
 - A relation between a register and memory is told only when both have a name, so it comes last (`small` in `tests/walks/mod.rs`).
 
 **The three states nothing is said of**: a run that has gone deeper than the stack is measured for (`ef_act::sunk`), one about to make a copy that may cut a pointer in two (`ef_haul::torn_at`), and
@@ -349,6 +358,12 @@ first function has none (`rooted`).
 **When an object gets its place** (`ef_walk::meets`, `seen_x`). A local whose address is taken stays MIR's own until both sides are compared or a block of MIR cannot go on without the address. As long
 as it is private no pointer from elsewhere can be one to it, so a read through an argument is not confused with what was written to the local. And a read is worked out knowing that its place may be read
 (`ef_held`): outside every living object it is undefined.
+
+### 2.6 A copy of a number of bytes that the facts fix
+
+`copy_nonoverlapping` with such a length is a few moves in the machine, so MIR's block ends in a copy and no routine is called. `ef_short` reads the bytes and writes them without a type: as words where whole words move from
+multiples of 8, as bytes of no pointer otherwise. A copy that is neither may cut a pointer in two, and there the pair is one of `ef_haul::torn_at`, of which nothing is said (§3). `ef_led_short::thm_led_way` puts it in the walk; it asks that the
+machine has not returned, for the relation at the end is without such pairs.
 
 ## 3. Calls of the byte routines
 

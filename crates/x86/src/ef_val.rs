@@ -128,7 +128,7 @@ proof fn lemma_byte_sh(w: u64, i: int)
 }
 
 /// Bytes `k ..` of a word are the bytes of the word shifted.
-proof fn lemma_byte_down(w: u64, k: int, i: int)
+pub proof fn lemma_byte_down(w: u64, k: int, i: int)
     requires 0 <= k < 8, 0 <= i, i + k < 8,
     ensures byte_of(op_val(Op::Shr, w, (8 * k) as u64), i) == byte_of(w, i + k),
 {

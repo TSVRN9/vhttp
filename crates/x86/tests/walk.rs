@@ -16,6 +16,8 @@ use walks::*;
 const NODES: [u64; 2] = [400, 900];
 /// The most, for a function whose nodes are quickly looked at.
 const MOST: u64 = 4000;
+/// How many jumps to one place make it one where many ways meet.
+const CROWD: usize = 6;
 
 /// Where a search along `next` from each of the `n` places comes back to a place it is on the way from.
 fn heads(n: usize, next: impl Fn(usize) -> Vec<usize>) -> Vec<usize> {
@@ -54,6 +56,12 @@ fn nested(n: usize, next: impl Fn(usize) -> Vec<usize>, k: usize) -> usize {
 
 /// In how many loops the instruction at `pc` is.
 fn nested_at(is: &[(u64, x86::isa::Instr)], pc: u64) -> usize { is.iter().position(|x| x.0 == pc).map_or(0, |k| nested(is.len(), |k| goes(is, k), k)) }
+
+/// Whether many ways of the machine meet at `pc`.
+fn crowded(is: &[(u64, x86::isa::Instr)], pc: u64) -> bool { is.iter().filter(|x| matches!(x.1, x86::isa::Instr::Jcc { t, .. } if t == pc)).count() >= CROWD }
+
+/// In how many loops MIR is at a cut at `pc`, where the machine may have left a comparison that it had unrolled.
+fn clear_at(is: &[(u64, x86::isa::Instr)], pc: u64) -> Option<usize> { crowded(is, pc).then(|| nested_at(is, pc)) }
 
 /// Where the instruction `k` may go on, as far as its direct jumps tell.
 fn goes(is: &[(u64, x86::isa::Instr)], k: usize) -> Vec<usize> {
@@ -161,17 +169,23 @@ fn left(m: &ctmir::mir::MirCrate, h: &[(usize, usize)], g: &[(usize, usize)]) ->
 
 /// A cut at one of the nodes `v` with the machine at one stop: one like a cut `on` that there is, else one where a loop of MIR begins, else the last, where MIR could not go on; but only
 /// where both have written the same.
-fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], on: &[(usize, &x86::ef_cut::Stop)], to: &[usize], dead: &[usize], deep: usize, early: &mut Early) -> Result<(Option<usize>, x86::ef_cut::Stop), &'static str> {
+fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], on: &[(usize, &x86::ef_cut::Stop)], to: &[usize], dead: &[usize], deep: usize, clear: Option<usize>, early: &mut Early) -> Result<(Option<usize>, x86::ef_cut::Stop), &'static str> {
     let same: Vec<&x86::ef_walk::Hit> = v.iter().filter(|h| { let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() }; x86::ef_logs::logs_same(&mut a, &h.facts, &h.m.log, &h.st.log, x86::ef_arrive::but_x(u)) }).collect();
     // the bytes that have been written otherwise
     if same.is_empty() && std::env::var("DIF").is_ok() { for h in v.iter().take(4) {
         let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() };
         eprintln!("DIF {:x} {:?}", h.m.pc, way(&h.st));
-        for w in h.m.log.iter().chain(&h.st.log) { for j in 0..w.n as u64 {
+        // without what both end with, as `logs_same` leaves it out
+        let k = h.m.log.iter().rev().zip(h.st.log.iter().rev()).take_while(|(x, y)| x.n == y.n && x86::ef_same::same_val(&mut a, &h.facts, x.at, y.at, x86::ef_same::NEST) && x86::ef_same::same_val(&mut a, &h.facts, x.t, y.t, x86::ef_same::NEST)).count();
+        let [l1, l2] = [&h.m.log, &h.st.log].map(|l| l[..l.len() - k].iter().map(|w| x86::tv_mem::Wr { at: w.at, n: w.n, t: w.t }).collect::<Vec<_>>());
+        for w in l1.iter().chain(&l2) { // as `ef_logs::agree_x` halves it
+            let mut todo = vec![(0u64, w.n)];
+            while let Some((j, n)) = todo.pop() {
             let p = x86::tv_term::bin_c(&mut a, x86::tv_term::Op::Add, w.at, j, 8);
-            let r = [&h.m.log, &h.st.log].map(|l| x86::ef_logs::read(&mut a, &h.facts, l, p, 1));
+            let r = [&l1, &l2].map(|l| x86::ef_logs::read(&mut a, &h.facts, l, p, n));
             if let [Some(x), Some(y)] = r { if x86::ef_same::same_val(&mut a, &h.facts, x, y, x86::ef_same::NEST) { continue; } }
-            eprintln!("  DIF {}: {}", walks::show(&a, p, 6), r.map(|x| x.map_or("?".into(), |x| walks::show(&a, x, 8))).join(" / "));
+            eprintln!("  DIF {} of {}: {}", n, walks::show(&a, p, 6), r.map(|x| x.map_or("?".into(), |x| walks::show(&a, x, 8))).join(" / "));
+            if n > 1 { todo.push((j + n as u64 / 2, n / 2)); todo.push((j, n / 2)); }
         } }
     } }
     let make = |h: &x86::ef_walk::Hit| -> Result<x86::ef_cut::Stop, &'static str> {
@@ -222,6 +236,41 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
         }
         Ok(cut_of(&h, u, 0u64.wrapping_sub(k), None, None, true).0)
     };
+    // (as far as MIR has come without a guess: a guess is one more fact about values, with the machine and what it has shown as they were; the same said in other words is none,
+    // nor that a truth value is below 2)
+    // two ways of the machine differ in what one of its branches has told; each node has an arena of its own, so terms are compared by what they are
+    let keys: Vec<(*const x86::ef_walk::Hit, Vec<u64>, std::collections::BTreeMap<u64, u64>)> = if clear.is_none() { vec![] } else { v.iter().map(|h| {
+        use std::hash::{Hash, Hasher};
+        use x86::tv_term::{Node, Op};
+        let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() };
+        let plain: Vec<(usize, u64)> = h.facts.iter().filter(|f| !matches!(a.ns[f.t], Node::Can(..) | Node::Live(..) | Node::Bin(Op::Xor, ..)) && !matches!(a.ns[f.t], Node::Bin(Op::Lt, _, b) if f.v == 1 && matches!(a.ns[b], Node::Const(2)))).map(|f| (f.t, f.v)).collect();
+        let plain: Vec<(usize, u64)> = plain.into_iter().map(|(t, v)| {
+            let (mut t, mut v) = (x86::tv_mx::simp(&mut a, &vec![], t, 16), v);
+            while let Node::Bin(Op::Eq, x, z) = a.ns[t] { if matches!(a.ns[z], Node::Const(0)) && matches!(a.ns[x], Node::Bin(Op::Eq | Op::Lt | Op::Slt, ..)) { t = x; v = 1 - v; } else { break } }
+            (t, v)
+        }).collect();
+        let mut ks: Vec<u64> = vec![];
+        for n in &a.ns {
+            let mut s = std::collections::hash_map::DefaultHasher::new();
+            match *n {
+                Node::Var(v) => (0u8, v).hash(&mut s),
+                Node::Const(c) => (1u8, c).hash(&mut s),
+                Node::Bin(op, x, y) => (2u8, op as u8, ks[x], ks[y]).hash(&mut s),
+                Node::Low(n, x) => (3u8, n, ks[x]).hash(&mut s),
+                Node::Load(n, x) => (4u8, n, ks[x]).hash(&mut s),
+                Node::Can(w, p, n) => (5u8, w, ks[p], ks[n]).hash(&mut s),
+                Node::Live(p, n) => (6u8, ks[p], ks[n]).hash(&mut s),
+            }
+            ks.push(s.finish());
+        }
+        (std::ptr::from_ref(h), h.m.g.iter().map(|t| ks[*t]).collect(), plain.into_iter().map(|(t, v)| (ks[t], v)).collect())
+    }).collect() };
+    let sure = |h: &x86::ef_walk::Hit| {
+        let k = keys.iter().find(|k| std::ptr::eq(k.0, h)).unwrap();
+        !keys.iter().any(|x| x.2.len() < k.2.len() && x.1 == k.1 && x.2.iter().all(|(t, v)| k.2.get(t).is_none_or(|w| w == v)))
+    };
+    // where many ways of the machine meet, no node counts that MIR has come to by a guess: a lap or more ahead it is at the same place as before
+    let same = if clear.is_some() && same.iter().any(|h| sure(h)) { same.into_iter().filter(|h| sure(h)).collect() } else { same };
     let head = |h: &x86::ef_walk::Hit| { let f = h.st.frs.last().unwrap(); m.insts[f.inst].body.as_ref().is_some_and(|b| rounds(b).contains(&f.bb)) };
     // nor inside of a function that the machine is yet to call (`to`), nor past it: MIR waits at the call for it
     let within = |h: &x86::ef_walk::Hit| h.st.frs[1..].iter().position(|f| to.contains(&f.inst)).map(|j| way(&h.st)[..=j].to_vec());
@@ -236,7 +285,7 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
     // the loop that is in as many others as the machine's
     let mut same = same;
     if deep > 0 { same.sort_by_key(|h| h.st.frs.iter().map(|f| m.insts[f.inst].body.as_ref().map_or(0, |b| nested(b.blocks.len(), |k| nexts(&b.blocks[k]), f.bb))).sum::<usize>().abs_diff(deep)); }
-    if std::env::var("PINS").is_ok() { for h in v { eprintln!("    AT {:x} {:?} {}", h.m.pc, way(&h.st), same.iter().any(|g| std::ptr::eq(*g, h))); if std::env::var("PINS").is_ok_and(|p| format!("{:?}", way(&h.st)) == p) { node(&h.a, &h.facts, &h.st, &h.m); } } }
+    if std::env::var("PINS").is_ok() { for h in v { eprintln!("    AT {:x} {:?} {} {} {}", h.m.pc, way(&h.st), same.iter().any(|g| std::ptr::eq(*g, h)), h.facts.len(), h.facts.last().map_or(String::new(), |f| format!("{} = {:x}", term(&h.a, f.t), f.v))); if std::env::var("PINS").is_ok_and(|p| format!("{:?}", way(&h.st)) == p) { node(&h.a, &h.facts, &h.st, &h.m); } } }
     // a cut that refuses the state it is made of is made badly
     let own = |h: &x86::ef_walk::Hit, y: &mut x86::ef_cut::Stop| {
         let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() };
@@ -263,7 +312,16 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
         }
     }
     if let Some(y) = apart { return Ok((None, y)); }
-    let h = same.iter().find(|h| head(h)).or(same.last()).ok_or(WRITES)?;
+    // the machine has left a comparison that it had unrolled, at one of many bytes: where MIR has left it too, all these ways are one
+    let loops_of = |h: &x86::ef_walk::Hit| h.st.frs.iter().map(|f| m.insts[f.inst].body.as_ref().map_or(0, |b| nested(b.blocks.len(), |k| nexts(&b.blocks[k]), f.bb))).sum::<usize>();
+    let past = clear.and_then(|d| {
+        let k = same.iter().rposition(|h| loops_of(h) == d && sure(h))?;
+        // since the comparison MIR may have come to the next lap: the machine's loop has its cut at the beginning of that, and from one cut to the next both sides go on, so it is just before
+        let from = same[..=k].iter().rposition(|h| loops_of(h) != d).map_or(0, |j| j + 1);
+        let at = (from + 1..=k).rev().find(|j| head(same[*j]) && sure(same[*j]) && sure(same[*j - 1])).map_or(k, |j| j - 1);
+        Some(&same[at])
+    });
+    let h = past.or(same.iter().find(|h| head(h))).or(same.last()).ok_or(WRITES)?;
     let mut y = make(h)?;
     own(h, &mut y);
     Ok((None, y))
@@ -474,11 +532,24 @@ fn all_functions() {
         let mut merged: Vec<(usize, &x86::ef_led::Lc, (x86::ef_led::Lc, x86::ef_cut::Stop))> = vec![];
         let mut joined: Vec<(usize, x86::ef_act::Site)> = vec![];
         let mut refit = std::collections::BTreeSet::new();
+        // functions whose limit of nodes has been raised in this round: once, however many of their cuts ran out
+        let mut wider = std::collections::BTreeSet::new();
         // each call that the walk met by itself
         let bads = bads.into_iter().flat_map(|(i, mut lg, took)| {
             let mut hs: Vec<_> = lg.hits.drain(..).collect();
             // MIR before it reads what the machine may just have written elsewhere: after a cut there both sides know what is read, and MIR that is past it holds words of which nothing is
             // known. Of the nodes at the last stop those come last that hold fewest (a local that is not read again will be such a word too, so before that is said)
+            // the nodes ran out behind a place where many ways of the machine meet, as those out of a comparison that is unrolled: a cut there, where MIR is in no loop further in
+            if lg.left == 0 {
+                let f = match i { At::Cut(i) => t.t.cuts[i].f, At::Ret(k) => t.t.rets[k].as_ref().unwrap().r.f };
+                if let Some(s) = at.get(f).map(|k| &ss[*k]) {
+                    let is = dis(&bytes(&img, s.at, s.size), s.at);
+                    let deep = |h: &x86::ef_walk::Hit| h.st.frs.iter().map(|f| m.insts[f.inst].body.as_ref().map_or(0, |b| nested(b.blocks.len(), |k| nexts(&b.blocks[k]), f.bb))).sum::<usize>();
+                    let pcs: std::collections::BTreeSet<u64> = lg.pins.iter().map(|h| h.m.pc).collect();
+                    let to = pcs.into_iter().find(|pc| crowded(&is, *pc) && !t.t.cuts.iter().any(|c| c.f == f && c.m.pc == *pc) && lg.pins.iter().any(|h| h.m.pc == *pc && deep(h) == nested_at(&is, *pc)));
+                    if let Some(pc) = to { lg.pins.retain(|h| h.m.pc == pc); }
+                }
+            }
             if let Some(pc) = lg.pins.last().map(|h| h.m.pc) {
                 let (mut v, w): (Vec<_>, Vec<_>) = lg.pins.drain(..).partition(|h| h.m.pc == pc);
                 v.sort_by_key(|h| std::cmp::Reverse(h.st.obs.iter().flat_map(|o| &o.cs).filter(|c| matches!(c.k, x86::ef_val::CK::Any)).count()));
@@ -662,6 +733,19 @@ fn all_functions() {
                 let rounds = loops(&dis(&bytes(&img, s.at, s.size), s.at)).contains(&pc);
                 let to: Vec<usize> = calls_of[f].iter().filter(|&&k| !rounds || t.t.funs[k].never).map(|&k| t.t.funs[k].inst).collect();
                 let lap = on.is_empty() && !v.iter().any(own) && counted(&dis(&bytes(&img, s.at, s.size), s.at), pc, |r| v.iter().all(|h| matches!(h.a.ns[h.m.g[r]], x86::tv_term::Node::Const(_))));
+                // nor out of the comparison that the machine has left
+                if lg.left == 0 && nodes[f] < MOST && took.as_millis() < 1000 {
+                    if let Some(d) = clear_at(&dis(&bytes(&img, s.at, s.size), s.at), pc) {
+                        let at = |st: &x86::ef_state::SSt| st.frs.iter().map(|f| m.insts[f.inst].body.as_ref().map_or(0, |b| nested(b.blocks.len(), |k| nexts(&b.blocks[k]), f.bb))).sum::<usize>();
+                        if !v.iter().any(|h| own(h) && at(&h.st) == d) { if wider.insert(f) { nodes[f] *= 2; } again.push(i); continue; }
+                    }
+                }
+                // MIR did not get round before the nodes ran out, though a cut has it at the loop that the machine is at: more of them, in place of a cut in a loop further in
+                if rounds && lg.left == 0 && nodes[f] < MOST && took.as_millis() < 1000 {
+                    let deep = nested_at(&dis(&bytes(&img, s.at, s.size), s.at), pc);
+                    let at = |st: &x86::ef_state::SSt| st.frs.iter().map(|f| m.insts[f.inst].body.as_ref().map_or(0, |b| nested(b.blocks.len(), |k| nexts(&b.blocks[k]), f.bb))).sum::<usize>() <= deep;
+                    if on.iter().any(|(_, c)| at(&c.st)) && !v.iter().any(|h| own(h) && at(&h.st)) { if wider.insert(f) { nodes[f] *= 2; } again.push(i); continue; }
+                }
                 // an array of the frame that the machine goes through by a register: a slot is at a fixed place
                 if rounds && !lap && indexed(&dis(&bytes(&img, s.at, s.size), s.at)) {
                     let ps: Vec<_> = walks::arrays(&v[0]).into_iter().filter(|(p, n)| *n <= p.pos && p.pos <= t.t.funs[f].g.stk && !t.rd.spots.iter().chain(moved.iter().map(|(x, _)| x)).any(|q| (q.root, q.up, q.inst, q.loc) == (p.root, p.up, p.inst, p.loc))).collect();
@@ -672,7 +756,7 @@ fn all_functions() {
                 }
                 // why each cut that is there does not take it
                 if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { for (k, c) in &on { for h in &v { if way(&h.st) == way(&c.st) { let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() }; let fs = x86::ef_lent::off_lent(vstd::prelude::Ghost::assume_new(), vstd::prelude::Ghost::assume_new(), &t.t.funs[f], &mut a, h.facts.clone(), &h.m.log); eprintln!("  NOT {pc:x} by cut {k}: {:?}", join::missed(c, &a, &fs, &h.m, &h.st, &vec![])); } } } }
-                match if lap { Err(WRITES) } else { pin(&m, &t.t.funs[f], &v, &on, &to, &walks::regs::dead(&dis(&bytes(&img, s.at, s.size), s.at), pc), if rounds { nested_at(&dis(&bytes(&img, s.at, s.size), s.at), pc) } else { 0 }, &mut early[f]) } {
+                match if lap { Err(WRITES) } else { pin(&m, &t.t.funs[f], &v, &on, &to, &walks::regs::dead(&dis(&bytes(&img, s.at, s.size), s.at), pc), if rounds { nested_at(&dis(&bytes(&img, s.at, s.size), s.at), pc) } else { 0 }, clear_at(&dis(&bytes(&img, s.at, s.size), s.at), pc), &mut early[f]) } {
                     Ok((_, c)) if !x86::ef_table::stop_x(t.t.funs, &c) => { lost[f] = true; why.entry("a pin that is no cut".into()).or_default().push(format!("{pc:x} {}", s.name)); continue }
                     Ok(x) => { if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { node(&x.1.a, &x.1.facts, &x.1.st, &x.1.m); for e in &x.1.cans { eprintln!("  can [{}]{} h{} {}", term(&x.1.a, e.t), e.n, e.h, e.w.map_or(String::new(), |o| format!("is {} {}", o.n, term(&x.1.a, o.t)))); } }
                         if std::env::var("SHOW").is_ok() { eprintln!("  PIN {pc:x} {:?} {} {}", way(&x.1.st), x.0.is_some(), s.name); } pinned.push(x); again.push(i); continue }
@@ -706,8 +790,14 @@ fn all_functions() {
                 if std::env::var("SHOW").is_ok() { eprintln!("  LAST {:x} {:?} left {} of {} took {:?} {}", l.pc, matches!(l.sort, Sort::Fuel), lg.left, nodes[f], took, s.name); }
                 if let (true, Some((a, fs, st, m1))) = (std::env::var("ATLAST").is_ok(), lg.at.as_ref()) { node(a, fs, st, m1); }
                 let bare = |f: usize| loops(&dis(&bytes(&img, s.at, s.size), s.at)).iter().all(|p| stops.contains(p)) && f < nodes.len();
+                // every loop has its cut, and many ways meet at a place that has none
+                if lg.left == 0 && bare(f) {
+                    let is = dis(&bytes(&img, s.at, s.size), s.at);
+                    let ps: std::collections::BTreeSet<u64> = is.iter().filter_map(|x| if let x86::isa::Instr::Jcc { t, .. } = x.1 { Some(t) } else { None }).filter(|p| own(p) && !stops.contains(p) && nested_at(&is, *p) > 0 && crowded(&is, *p)).collect();
+                    if !ps.is_empty() { again.push(i); stop.extend(ps.into_iter().map(|p| (f, p))); continue; }
+                }
                 // every loop has its cut, and one lap is longer than that
-                if lg.left == 0 && bare(f) && nodes[f] < MOST && took.as_millis() < if loops(&dis(&bytes(&img, s.at, s.size), s.at)).is_empty() { 8000 } else { 1000 } { nodes[f] *= 2; again.push(i); continue; }
+                if lg.left == 0 && bare(f) && nodes[f] < MOST && took.as_millis() < if loops(&dis(&bytes(&img, s.at, s.size), s.at)).is_empty() { 8000 } else { 1000 } { if wider.insert(f) { nodes[f] *= 2; } again.push(i); continue; }
                 let ps: Vec<u64> = match l.sort {
                     Sort::Fuel => { let v: Vec<u64> = loops(&dis(&bytes(&img, s.at, s.size), s.at)).into_iter().filter(|p| !stops.contains(p)).collect(); if v.is_empty() { here() } else { v } }
                     // the last refusal is only where the fuel ran out: a loop without a cut has been followed round and round
@@ -947,6 +1037,8 @@ fn node(a: &x86::tv_term::Arena, fs: &[x86::tv_term::Fact], st: &x86::ef_state::
     for w in &m.log { eprintln!("  wrote {} [{}] {}", w.n, term(a, w.at), term(a, w.t)); }
     for w in &st.log { eprintln!("  mir wrote {} [{}] {}", w.n, term(a, w.at), term(a, w.t)); }
     for (k, o) in st.obs.iter().enumerate() { for c in &o.cs { if let (1, x86::ef_val::CK::Int(t)) = (c.n, c.k) { eprintln!("  byte of {k}: {}", term(a, t)); } } }
+    // OBS=k: all of that object
+    if let Some(k) = std::env::var("OBS").ok().and_then(|k| k.parse::<usize>().ok()) { if let Some(o) = st.obs.get(k) { for c in &o.cs { eprintln!("  of {k}: {} {}", c.n, match c.k { x86::ef_val::CK::Int(t) => format!("int {}", term(a, t)), x86::ef_val::CK::Word(t) => format!("word {}", term(a, t)), x86::ef_val::CK::Un => "un".into(), x86::ef_val::CK::Any => "any".into(), x86::ef_val::CK::Own { ob, off } => format!("own {ob}+{off:x}"), x86::ef_val::CK::Nil(t) => format!("nil {}", term(a, t)) }); } } }
     eprintln!("  frames {:?}", st.frs.iter().map(|x| (x.inst, x.bb)).collect::<Vec<_>>());
     if let Some(f) = st.frs.last() { for (k, l) in f.locs.iter().enumerate() { if let x86::ef_state::LK::Priv(o) = l { eprintln!("  local {k} {}", chunks(a, &st.obs[*o].cs)); } } }
     for (i, f) in st.frs.iter().enumerate() { for (k, l) in f.locs.iter().enumerate() { if let x86::ef_state::LK::Pub(t, n, h) = l { eprintln!("  seen {i}:{k} {n:#x} at {}{}", term(a, *t), if *h { ", alive" } else { "" }); } } }

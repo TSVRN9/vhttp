@@ -711,7 +711,7 @@ pub fn needs(us: &mut [Fun], to: &[Vec<usize>]) {
 
 /// Terms of one arena in another without memory: what reads memory, or is a variable of the piece, becomes a new variable. `part`: what the facts make of a term, for the terms to be
 /// named (0 bytes) and the low bytes of those; terms of one value get one variable.
-struct Tr<'a> { a: &'a Arena, all: std::collections::BTreeSet<usize>, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, plus: BTreeMap<usize, (u8, usize, u64)>, both: BTreeMap<usize, (usize, usize)>, same: BTreeMap<usize, usize>, mem: Option<&'a Vec<Wr>>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)> }
+struct Tr<'a> { a: &'a Arena, all: std::collections::BTreeSet<usize>, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, plus: BTreeMap<usize, (u8, usize, u64)>, both: BTreeMap<usize, (usize, usize)>, same: BTreeMap<usize, usize>, mem: Option<&'a Vec<Wr>>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)>, over: BTreeMap<usize, (u64, usize)> }
 
 /// The low `n` bytes of `x`, if the facts fix them: of a choice by a condition, that both cases are the one constant, too.
 pub fn lows(a: &mut Arena, fs: &Vec<Fact>, n: u8, x: usize) -> Option<u64> {
@@ -777,6 +777,10 @@ impl Tr<'_> {
     fn new<'a>(a: &'a Arena, fs: &'a Vec<Fact>, ts: &[usize]) -> Tr<'a> {
         let mut wide = BTreeMap::new();
         for &t in ts { if let Node::Load(n, x) = a.ns[t] { let e = wide.entry(x).or_insert((n, t)); if e.0 < n { *e = (n, t); } } }
+        // a word that MIR reads whole and the machine in parts: each part is of the word
+        let of = |t: usize| match a.ns[t] { Node::Load(n, at) => { let (b, c) = place(a, at); Some((b, c, n as u64)) } _ => None };
+        let words: Vec<(Vec<usize>, u64, usize)> = ts.iter().filter_map(|&t| of(t).filter(|x| x.2 == 8).map(|x| (x.0, x.1, t))).collect();
+        let over = if words.is_empty() { BTreeMap::new() } else { (0..a.ns.len()).filter_map(|t| { let (b, c, n) = of(t)?; let w = words.iter().find(|w| w.0 == b && n < 8 && c.wrapping_sub(w.1) != 0 && c.wrapping_sub(w.1) <= 8 - n)?; Some((t, (c.wrapping_sub(w.1), w.2))) }).collect() };
         let (mut a2, mut part) = (Arena { ns: a.ns.clone() }, BTreeMap::new());
         for &t in ts { let c = x86::tv_mx::simp(&mut a2, fs, t, 16); part.entry(c).or_insert((0, t)); }
         for &t in ts {
@@ -829,7 +833,7 @@ impl Tr<'_> {
         let all = ts.iter().map(|t| bare(*t)).collect();
         let mut b = Arena { ns: vec![] };
         let to = firm.into_iter().map(|(t, c)| (t, konst(&mut b, c))).collect();
-        Tr { a, all, a2, fs, part, plus, both, same, mem: None, b, to, nv: 0, wide }
+        Tr { a, all, a2, fs, part, plus, both, same, mem: None, b, to, nv: 0, wide, over }
     }
     /// From the terms that are there already.
     fn old(&mut self, t: usize) -> Option<usize> {
@@ -839,6 +843,15 @@ impl Tr<'_> {
             Node::Const(c) => Node::Const(c),
             Node::Bin(o, x, y) => { let x = self.old(x)?; let y = self.old(y)?; let r = fold(&mut self.b, o, x, y); self.to.insert(t, r); return Some(r); }
             Node::Low(n, x) => { let x = self.old(x)?; let r = x86::tv_term::low(&mut self.b, n, x); self.to.insert(t, r); return Some(r); }
+            Node::Load(n, _) if self.over.contains_key(&t) => {
+                let (j, w) = self.over[&t];
+                let w = self.old(w)?;
+                let k = konst(&mut self.b, 8 * j);
+                let r = x86::tv_term::bin(&mut self.b, Op::Shr, w, k, 8);
+                let r = if j + n as u64 == 8 { r } else { x86::tv_term::low(&mut self.b, n, r) };
+                self.to.insert(t, r);
+                return Some(r);
+            }
             Node::Load(n, x) => { let &(k, w) = self.wide.get(&x)?; if n >= k { return None; } Node::Low(n, self.old(w)?) }
             _ => return None,
         };
@@ -979,6 +992,7 @@ impl Tr<'_> {
     }
     fn term(&mut self, t: usize) -> usize {
         if let Node::Load(n, x) = self.a.ns[t] { if let Some(&(k, w)) = self.wide.get(&x) { if n < k { self.term(w); } } }
+        if let Some(&(_, w)) = self.over.get(&t) { self.term(w); }
         if let Some(w) = self.same.remove(&t) { let r = self.term(w); self.to.insert(t, r); return r; }
         if let Some(r) = self.old(t) { return r; }
         // `p + k` stays one, for what else is known of `p`
@@ -1010,7 +1024,7 @@ impl Tr<'_> {
             if let Some(i) = i {
                 let made = |t: &Self, u: usize| (t.all.contains(&u) || t.to.contains_key(&u)) && !matches!(t.a.ns[u], Node::Const(_));
                 // the base may be in memory only, where the next lap of MIR reads it
-                let far = matches!(op, Op::Add) && !made(self, base) && matches!(self.a.ns[base], Node::Var(_) | Node::Load(8, _)) && self.mem.is_some_and(|log| self.kept(base, log).is_some_and(|k| k.1 == 8));
+                let far = matches!(op, Op::Add | Op::Sub) && !made(self, base) && matches!(self.a.ns[base], Node::Var(_) | Node::Load(8, _)) && self.mem.is_some_and(|log| self.kept(base, log).is_some_and(|k| k.1 == 8));
                 if made(self, i) && (made(self, base) || far) {
                     self.term(i);
                     self.term(base);
@@ -1276,6 +1290,36 @@ pub fn runtime(img: &Image, ss: &[Sym], nm: &BTreeMap<String, u64>) -> (ReTab, V
     (re, vec![(Rou::Alloc, of("12___rust_alloc")), (Rou::Dealloc, of("14___rust_dealloc")), (Rou::Free { recs: re.recs }, re.free), (zeroed, ze), (realloc, ra), (Rou::Sys { nr: 0 }, nm["rt_sys6"]), (Rou::Exit, nm["rt_exit"])])
 }
 
+/// The words of which the machine holds several parts, each read by itself, where MIR may read them whole: with these, as further terms, the parts are of one name, as they are after MIR has read it.
+fn words_of(h: &x86::ef_walk::Hit, ts: &[usize]) -> Option<(x86::ef_walk::Hit, Vec<usize>)> {
+    let parts: Vec<(Vec<usize>, u64, u64, usize)> = ts.iter().filter_map(|&t| match h.a.ns[t] { Node::Load(n, at) if n < 8 => { let (b, c) = place(&h.a, at); Some((b, c, n as u64, at)) } _ => None }).collect();
+    if parts.len() < 2 { return None; }
+    let mut at: Vec<(Vec<usize>, u64, Vec<usize>)> = vec![];
+    for f in h.facts.iter().filter(|f| f.v == 1) {
+        let Node::Can(_, p, l) = h.a.ns[f.t] else { continue };
+        let Node::Const(n) = h.a.ns[l] else { continue };
+        let (b, c0) = place(&h.a, p);
+        for (_, c, k, x) in parts.iter().filter(|e| e.0 == b && e.1.wrapping_sub(c0) < n) {
+            let o = c.wrapping_sub(c0) & !7;
+            if o + 8 > n || c.wrapping_sub(c0) - o + k > 8 { continue; }
+            let w = c0.wrapping_add(o);
+            match at.iter_mut().find(|e| e.0 == b && e.1 == w) { Some(e) => { if !e.2.contains(x) { e.2.push(*x); } } None => at.push((b.clone(), w, vec![*x])) }
+        }
+    }
+    at.retain(|e| e.2.len() > 1);
+    if at.is_empty() { return None; }
+    let mut a = Arena { ns: h.a.ns.clone() };
+    let mut more = vec![];
+    for (_, w, xs) in at {
+        let c = place(&a, xs[0]).1;
+        let p = x86::tv_term::bin_c(&mut a, Op::Add, xs[0], w.wrapping_sub(c), 8);
+        let l = intern(&mut a, Node::Load(8, p));
+        if !ts.contains(&l) && x86::ef_logs::read(&mut a, &h.facts, &h.m.log, p, 8) == Some(l) && !more.contains(&l) { more.push(l); }
+    }
+    if more.is_empty() { return None; }
+    Some((x86::ef_walk::Hit { f: h.f, to: h.to, leaf: None, haul: h.haul, a, facts: h.facts.clone(), m: x86::tv_mx::ms_clone(&h.m, h.m.pc), st: x86::ef_end::st_copy(&h.st) }, more))
+}
+
 /// A cut at the node `h`, whose stack pointer is `k` below the entry's: its terms are variables where no register, slot or object is left of what they are made of. `ret`: the return
 /// address to be at the stack pointer; `d`: a place of MIR to have on the cut's terms; `old`: with what is known to be in memory.
 pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Option<&SPl>, old: bool) -> (Stop, Option<SPl>) {
@@ -1300,6 +1344,9 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     if let Some(d) = d { pl_terms(d, &mut ts); }
     ts.sort();
     ts.dedup();
+    let more = words_of(h, &ts);
+    let h = if let Some((h, w)) = &more { ts.extend(w); h } else { h };
+    let (st, m) = (&h.st, &h.m);
     let mut t = Tr::new(&h.a, &h.facts, &ts);
     if old { t.mem = Some(&h.m.log); }
     let rsp = var(&mut t.b, V_RSP);

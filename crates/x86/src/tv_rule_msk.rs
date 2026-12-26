@@ -163,7 +163,7 @@ fn top_times(a: &mut Arena, y: usize, c: u64) -> (r: usize)
 pub open spec fn bit(v: u64, j: u64) -> u64 { (v >> j) & 1 }
 
 /// The log2 of a power of two.
-fn log2(c: u64) -> (r: Option<u64>)
+pub fn log2(c: u64) -> (r: Option<u64>)
     ensures r matches Some(k) ==> k < 64 && c == 1u64 << k,
 {
     let mut k: u64 = 0;
@@ -327,6 +327,96 @@ proof fn lemma_mul_bits(v: u64, k: u64)
     vstd::arithmetic::div_mod::lemma_small_mod(pow2(k as nat), 0x1_0000_0000_0000_0000);
 }
 
+/// `x` is `z * 2^m`, of which no bit is lost, and up to `b` more, which is below `2^m`.
+pub open spec fn tops(ns: Seq<Node>, x: usize, z: usize, m: u64, b: u64) -> bool {
+    m < 64 && b >> m == 0 && forall|q: Rho| #[trigger] val(ns, q, x) >= val(ns, q, z) << m && val(ns, q, z) <= 0xffff_ffff_ffff_ffffu64 >> m && val(ns, q, x) - (val(ns, q, z) << m) <= b
+}
+
+/// The part of the sum `x` that is above all the others: LLVM gathers a word from its bytes, and shifts it down again.
+fn above(a: &Arena, x: usize, fuel: u8) -> (r: Option<(usize, u64, u64)>)
+    requires a.wf(), a.has(x),
+    ensures r matches Some((z, m, b)) ==> a.has(z) && tops(a.ns@, x, z, m, b),
+    decreases fuel,
+{
+    if fuel == 0 { return None; }
+    proof { assert(node_ok(a.ns@[x as int], x as int)); }
+    let (op, u, v) = match a.ns[x] { Node::Bin(op, u, v) => (op, u, v), _ => return None };
+    match op {
+        Op::Mul => {
+            let c = as_const(a, v)?;
+            let m = log2(c)?;
+            if bound(a, u, 16) > 0xffff_ffff_ffff_ffff >> m { return None; }
+            proof {
+                lemma_node_bin(*a, x, Op::Mul, u, v);
+                lemma_node_const(*a, v, c);
+                assert(0u64 >> m == 0) by (bit_vector);
+                assert forall|q: Rho| #[trigger] val(a.ns@, q, x) == val(a.ns@, q, u) << m by { lemma_mul_bits(val(a.ns@, q, u), m); }
+            }
+            return Some((u, m, 0));
+        },
+        Op::Add | Op::Or => {},
+        _ => return None,
+    }
+    proof { lemma_node_bin(*a, x, op, u, v); }
+    if let Some((z, m, b)) = above(a, u, fuel - 1) {
+        if let Some(c) = b.checked_add(bound(a, v, 16)) { if c >> m == 0 { proof { lemma_tops(a.ns@, x, op, u, v, z, m, b, c); } return Some((z, m, c)); } }
+    }
+    if let Some((z, m, b)) = above(a, v, fuel - 1) {
+        if let Some(c) = b.checked_add(bound(a, u, 16)) { if c >> m == 0 { proof { lemma_op_swap(op); lemma_tops(a.ns@, x, op, v, u, z, m, b, c); } return Some((z, m, c)); } }
+    }
+    None
+}
+
+proof fn lemma_op_swap(op: Op)
+    requires op == Op::Add || op == Op::Or,
+    ensures forall|c: u64, d: u64| #[trigger] op_val(op, c, d) == op_val(op, d, c),
+{
+    assert forall|c: u64, d: u64| #[trigger] op_val(op, c, d) == op_val(op, d, c) by { assert(c | d == d | c) by (bit_vector); }
+}
+
+proof fn lemma_tops(ns: Seq<Node>, x: usize, op: Op, u: usize, v: usize, z: usize, m: u64, b: u64, c: u64)
+    requires tops(ns, u, z, m, b), op == Op::Add || op == Op::Or, forall|q: Rho| #[trigger] val(ns, q, x) == op_val(op, val(ns, q, u), val(ns, q, v)), b <= c, forall|q: Rho| #[trigger] val(ns, q, v) <= c - b, c >> m == 0,
+    ensures tops(ns, x, z, m, c),
+{
+    assert forall|q: Rho| #[trigger] val(ns, q, x) >= val(ns, q, z) << m && val(ns, q, z) <= 0xffff_ffff_ffff_ffffu64 >> m && val(ns, q, x) - (val(ns, q, z) << m) <= c by {
+        let (t, w) = (val(ns, q, z) << m, val(ns, q, v));
+        let r = (val(ns, q, u) - t) as u64;
+        assert(val(ns, q, u) >= t);
+        assert(val(ns, q, x) == op_val(op, val(ns, q, u), w));
+        lemma_put_low(val(ns, q, z), t, m, r, w, c);
+    }
+}
+
+proof fn lemma_put_low(z: u64, t: u64, m: u64, r: u64, w: u64, c: u64)
+    requires m < 64, t == z << m, z <= 0xffff_ffff_ffff_ffffu64 >> m, r + w <= c, c >> m == 0,
+    ensures t + r + w <= 0xffff_ffff_ffff_ffff, t <= ((t + r) as u64 | w), ((t + r) as u64 | w) - t <= c,
+{
+    let k = sub(1u64 << m, 1);
+    assert(k & add(k, 1) == 0 && c <= k && t & k == 0) by (bit_vector) requires m < 64, t == z << m, c >> m == 0, k == sub(1u64 << m, 1);
+    assert(t <= sub(0xffff_ffff_ffff_ffff, k)) by (bit_vector) requires t & k == 0;
+    let s = (t + r) as u64;
+    assert(s == add(t, r));
+    assert(t <= s | w && sub(s | w, t) <= add(r, w)) by (bit_vector) requires s == add(t, r), t & k == 0, k & add(k, 1) == 0, r <= k, w <= k, add(r, w) <= k, r <= add(r, w);
+}
+
+/// Shifted down past what is below, only the part above is left.
+proof fn lemma_beside(c: u64, x: u64, b: u64, m: u64, j: u64)
+    requires m <= j < 64, c <= 0xffff_ffff_ffff_ffffu64 >> m, x >= c << m, x - (c << m) <= b, b >> m == 0,
+    ensures x >> j == c >> ((j - m) as u64),
+{
+    let t = c << m;
+    let d = (j - m) as u64;
+    let y = (x - t) as u64;
+    assert(y >> m == 0) by (bit_vector) requires y <= b, b >> m == 0;
+    assert((c << m) >> m == c) by (bit_vector) requires m < 64, c <= 0xffff_ffff_ffff_ffffu64 >> m;
+    assert(t & y == 0) by (bit_vector) requires m < 64, y >> m == 0, t == c << m;
+    assert(add(t, y) == (t | y)) by (bit_vector) requires t & y == 0;
+    assert(x == (t | y));
+    assert((t | y) >> m == (t >> m) | (y >> m)) by (bit_vector) requires m < 64;
+    assert(c | 0 == c) by (bit_vector);
+    lemma_shr_shr(x, m, d);
+}
+
 /// The rules for a term `i = x >> c`; else `i`.
 fn shr(a: &mut Arena, i: usize, fuel: u8) -> (r: usize)
     requires old(a).wf(), old(a).has(i),
@@ -371,6 +461,22 @@ fn shr(a: &mut Arena, i: usize, fuel: u8) -> (r: usize)
         proof { lemma_ext_trans(a0, a1, *a); }
         return r;
     }
+    if let Some((z, m, b)) = above(a, x, 12) {
+        if m > j { return i; }
+        proof {
+            assert forall|q: Rho| #[trigger] val(a0.ns@, q, i) == op_val(Op::Shr, val(a0.ns@, q, z), (j - m) as u64) by {
+                lemma_shr_is(val(a0.ns@, q, x), j);
+                lemma_shr_is(val(a0.ns@, q, z), (j - m) as u64);
+                assert(val(a0.ns@, q, x) >= val(a0.ns@, q, z) << m);
+                lemma_beside(val(a0.ns@, q, z), val(a0.ns@, q, x), b, m, j);
+            }
+        }
+        let s = bin_c(a, Op::Shr, z, j - m, 8);
+        let ghost a1 = *a;
+        let r = shr(a, s, fuel - 1);
+        proof { lemma_ext_trans(a0, a1, *a); }
+        return r;
+    }
     i
 }
 
@@ -383,6 +489,7 @@ pub fn masks(a: &mut Arena, i: usize) -> (r: usize)
     proof { lemma_ext(a0, a0); assert(node_ok(a.ns@[i as int], i as int)); }
     match a.ns[i] {
         Node::Bin(Op::Shr, _, _) => shr(a, i, 8),
+        Node::Bin(Op::Add, _, _) => crate::tv_rule_pair::pairs(a, i, 8),
         Node::Bin(Op::And, x, y) => {
             let c = match as_const(a, y) { Some(c) => c, None => return i };
             if c == 1 {

@@ -779,6 +779,35 @@ pub fn is_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, v: u64) -> (r: bool)
     r || like_fact(a, fs, x, v)
 }
 
+/// `part_fact` where two terms are compared: MIR takes a byte out of the word that it holds, and the machine has loaded that byte.
+fn eq_fact(a: &mut Arena, x: &Fact) -> (r: Option<Fact>)
+    requires old(a).wf(), old(a).has(x.t),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(y) ==> final(a).has(y.t) && forall|q: Rho| #[trigger] val(final(a).ns@, q, x.t) == x.v ==> val(final(a).ns@, q, y.t) == y.v,
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); assert(node_ok(a.ns@[x.t as int], x.t as int)); }
+    let (t, u) = match a.ns[x.t] { Node::Bin(Op::Eq, t, u) => (t, u), _ => return None };
+    let p = crate::tv_rule_part::part(a, t);
+    let ghost a1 = *a;
+    let o = crate::tv_rule_part::part(a, u);
+    let ghost a2 = *a;
+    proof { lemma_ext_trans(a0, a1, a2); }
+    if p == t && o == u { return None; }
+    let y = bin(a, Op::Eq, p, o, 8);
+    proof {
+        lemma_ext_trans(a0, a2, *a);
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, x.t) == x.v implies val(a.ns@, q, y) == x.v by {
+            lemma_ext_val(a0, *a, q, x.t);
+            lemma_node_bin(a0, x.t, Op::Eq, t, u);
+            assert(val(a1.ns@, q, p) == val(a0.ns@, q, t));
+            lemma_ext_val(a1, a2, q, p);
+            lemma_ext_val(a0, a1, q, u);
+            assert(val(a2.ns@, q, o) == val(a1.ns@, q, u));
+        }
+    }
+    Some(Fact { t: y, v: x.v })
+}
+
 /// The same said of the load of the bytes, where a fact is about bytes that are shifted out of a wider load, or about how these compare with a constant.
 fn part_fact(a: &mut Arena, x: &Fact) -> (r: Option<Fact>)
     requires old(a).wf(), old(a).has(x.t),
@@ -788,7 +817,7 @@ fn part_fact(a: &mut Arena, x: &Fact) -> (r: Option<Fact>)
     let (op, t, c) = match a.ns[x.t] {
         Node::Bin(op, t, k) => if op == Op::Eq || op == Op::Lt {
             proof { lemma_node_bin(*a, x.t, op, t, k); assert(node_ok(a.ns@[x.t as int], x.t as int)); }
-            match crate::tv_simp::cst(a, k) { Some(c) => (op, t, Some(c)), None => { proof { lemma_ext(a0, a0); } return None } }
+            match crate::tv_simp::cst(a, k) { Some(c) => (op, t, Some(c)), None => return if op == Op::Eq { eq_fact(a, x) } else { proof { lemma_ext(a0, a0); } None } }
         } else { (op, x.t, None) },
         _ => (Op::Eq, x.t, None),
     };

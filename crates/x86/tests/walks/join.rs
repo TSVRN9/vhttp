@@ -783,6 +783,14 @@ impl J<'_> {
     }
     fn ms(&mut self, x: &MS, y: &MS) -> Result<MS, &'static str> {
         if x.pc != y.pc || x.log.len() != y.log.len() { return Err("join: the machine"); }
+        // a word that both know, before the parts of it that they hold: a part named first is one of nothing
+        let word = |a: &Arena, t: usize| {
+            let (n, t) = if let Node::Low(n, x) = a.ns[t] { (n, x) } else { (8, t) };
+            let (c, t) = match a.ns[t] { Node::Bin(Op::Shr, x, c) => if let Node::Const(c) = a.ns[c] { (c, x) } else { (0, t) }, _ => (0, t) };
+            (matches!(a.ns[t], Node::Var(_)) && (n < 8 || c > 0)).then_some((n, c, t))
+        };
+        let parts: Vec<(usize, usize)> = x.g.iter().zip(&y.g).filter_map(|(p, q)| { let (u, v) = (word(&self.a[0], *p)?, word(&self.a[1], *q)?); ((u.0, u.1) == (v.0, v.1) && self.all.contains(&(u.2, v.2))).then_some((u.2, v.2)) }).collect();
+        for (p, q) in parts { self.term(p, q); }
         let g = (0..16).map(|r| self.term(x.g[r], y.g[r])).collect();
         let stk = self.stk(&x.stk, &y.stk, false)?;
         let mut log = vec![];

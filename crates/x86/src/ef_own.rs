@@ -193,6 +193,21 @@ pub fn read_own(a: &mut Arena, c: &Cx, obs: &Vec<Ob>, ob: usize, off: usize, t: 
     }
     let np = x_noptr(c, t, c.fuel);
     let ghost a0 = *a;
+    if np && obs[ob].live {
+        if let Some(w) = crate::ef_part::part_own(a, obs, ob, off, n) {
+            let r = vec![Ck { n, k: CK::Int(w) }];
+            proof {
+                assert(r@ =~= seq![Ck { n, k: CK::Int(w) }]);
+                assert forall|v: Vw, q: Rho, e: EEnv, p: Pl| #![trigger pk_ok(v, a0.ns@, q, PK::Own { ob, off }, p.p), get(*c.m, e, v.mem, p)]
+                    pk_ok(v, a0.ns@, q, PK::Own { ob, off }, p.p) && obs_ok(v, a0.ns@, q, obs@) && p.ty == t && get(*c.m, e, v.mem, p) is Ok
+                        && (e.num matches Some(f) && shows_own(f, v.mem, p.p, a0.ns@, q, obs@[ob as int].cs@, v.mem.objs[v.ob[ob as int] as int].bytes, val(a0.ns@, q, off) as nat))
+                        implies cks_ok(v, a.ns@, q, r@, get(*c.m, e, v.mem, p)->Ok_0.bs) by {
+                    crate::ef_part::lemma_part_own(v, q, *c.m, e, p, a0.ns@, a.ns@, obs@, ob, off, c.fuel as nat, n, w);
+                }
+            }
+            return Some(r);
+        }
+    }
     let cs = load_own(a, obs, ob, off, n)?;
     let ds = retype(c, t, np, &cs, 0, 0)?;
     proof {
