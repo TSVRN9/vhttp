@@ -41,6 +41,9 @@ pub mod acks;
 pub mod owed;
 /// Proof only: why a packet number is refused, by the logs (RFC 9000 §12.3).
 pub mod refusals;
+/// Proof only: the connection follows its client (RFC 9000 §9.3), by the log of packets processed.
+#[cfg(verus_keep_ghost)]
+pub mod followed;
 /// Round-robin vocabulary (ruling H34F6-R1).
 pub mod h3s_rr;
 pub mod h3s_view;
