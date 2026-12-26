@@ -179,7 +179,7 @@ fn word_of_ptr(t: &KTab, globs: &Vec<u64>, p: &XPV, Ghost(at): Ghost<spec_fn(nat
 }
 
 /// Eight bytes that hold a pointer whole are the machine's word for it.
-proof fn lemma_ptr_word(v: Vw, bs: Seq<AB>, w: u64)
+pub proof fn lemma_ptr_word(v: Vw, bs: Seq<AB>, w: u64)
     requires bs.len() == 8, dec_pv(bs) matches Some(p) && p.prov is Some && ptr_rep(v.kn, v.mem, v.l, p, w as nat),
     ensures bytes_rep(v.kn, v.mem, v.l, bs, 0, |i: int| byte_of(w, i)),
 {

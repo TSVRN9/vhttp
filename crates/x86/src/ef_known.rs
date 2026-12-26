@@ -13,7 +13,11 @@ use crate::ef_frame::{laid, locs_of, rel};
 use crate::ef_go::{goal, Went};
 #[cfg(verus_keep_ghost)]
 use crate::ef_leaf::whole_objs;
+#[cfg(verus_keep_ghost)]
+use crate::ef_seg::twins;
 use crate::ef_sim::*;
+#[cfg(verus_keep_ghost)]
+use crate::ef_state::{down_by, page_at};
 #[cfg(verus_keep_ghost)]
 use crate::ef_tame::{lemma_tame_from, main_tame, met, or_wild, theorem_tame};
 #[cfg(verus_keep_ghost)]
@@ -70,9 +74,25 @@ pub open spec fn lie0(m: MirCrate, recs: nat) -> Lie {
 /// Where the MIR side has the globals: what the check was run with.
 pub open spec fn fx0(x: XEnv) -> Fx { Fx { glob: ev(x).glob, func: ev(x).func, cmp: ev(x).cmp } }
 
-/// Where in its stretch each object starts: a global where the environment puts it, a local at the beginning.
+/// Where in its stretch each global starts: where the environment puts it.
 pub open spec fn seat0(m: MirCrate, x: XEnv) -> spec_fn(nat) -> nat {
     |k: nat| if k < m.allocs@.len() && k < x.globs@.len() { (x.globs@[k as int] - (BASE + k * SLOT)) as nat } else { 0 }
+}
+
+/// The locals too, when `rt_start` is entered with `rsp`: local `j` where a page has the place `ps[j]` bytes below, which the machine may give it later (`ef_state::lies`).
+pub open spec fn seat_at(m: MirCrate, x: XEnv, i: nat, ps: Seq<u64>, rsp: u64) -> spec_fn(nat) -> nat {
+    let b = m.insts@[i as int].body->Some_0;
+    |k: nat| if k < first(m) { seat0(m, x)(k) } else if k - first(m) < ps.len() && k - first(m) < b.locals@.len() { page_at(rsp, loc_al(m, b, k - first(m)), ps[k - first(m)]) } else { 0 }
+}
+
+pub open spec fn loc_al(m: MirCrate, b: Body, j: int) -> nat { match szal(m, b.locals@[j].ty) { Some((_, al)) => al, None => 0 } }
+
+/// The same `n` bytes are at `a` and at `b` in the file.
+pub open spec fn same_rom(img: Image, a: u64, b: u64, n: nat) -> bool { forall|s: MState, i: int| #[trigger] loaded(img, 0, s) && 0 <= i < n ==> #[trigger] s.mem[wrap(a + i)] == s.mem[wrap(b + i)] }
+
+/// All copies of a global have the same bytes, those too that MIR has nothing in: `ef_seg::twins`.
+pub open spec fn copies_same(img: Image, gm: Mem, cs: Seq<(usize, u64)>, n: int) -> bool {
+    forall|j: int, h: int| 0 <= j < n && 0 <= h < n && (#[trigger] cs[j]).0 == (#[trigger] cs[h]).0 ==> same_rom(img, cs[j].1, cs[h].1, gm.objs[cs[j].0 as int].size)
 }
 
 /// However the image is loaded, `o` is at `a`, for good.
@@ -93,25 +113,42 @@ pub open spec fn known_ok(img: Image, m: MirCrate, x: XEnv, t: KTab, recs: u64) 
         let (k, a) = #[trigger] t.copy@[j];
         k < m.allocs@.len() && frozen(gm, k as nat) && gm.objs[k as int].live && in_rom(img, known_of(t, recs), gm, gm.objs[k as int], a)
     }
+    &&& copies_same(img, gm, t.copy@, t.copy@.len() as int)
 }
 
 // ---- the first pair ----
 
-proof fn lemma_seat0(m: MirCrate, t: Boot, i: nat, x: XEnv)
-    requires begin_ok(m, t, i), x.globs@.len() == m.allocs@.len(), forall|k: nat| k < m.allocs@.len() ==> #[trigger] seated_at(m, x, k),
-    ensures seats(m, m.insts@[i as int].body->Some_0, seat0(m, x)), fx_at(m, fx0(x), seat0(m, x)), honest_fx(fx0(x)),
+/// The place in a page is as aligned as the address, up to a page.
+proof fn lemma_in_page(a: nat, al: nat)
+    requires al > 0, 4096nat % al == 0, a % al == 0,
+    ensures (a % 4096) % al == 0,
 {
-    let (b, at) = (m.insts@[i as int].body->Some_0, seat0(m, x));
+    let k = 4096nat / al;
+    assert(4096 == al * k) by { vstd::arithmetic::div_mod::lemma_fundamental_div_mod(4096, al as int); }
+    assert(k > 0) by (nonlinear_arith) requires 4096 == al * k;
+    vstd::arithmetic::div_mod::lemma_mod_mod(a as int, al as int, k as int);
+}
+
+pub proof fn lemma_seat0(m: MirCrate, t: Boot, i: nat, x: XEnv, ps: Seq<u64>, rsp: u64)
+    requires begin_ok(m, t, i), x.globs@.len() == m.allocs@.len(), forall|k: nat| k < m.allocs@.len() ==> #[trigger] seated_at(m, x, k),
+    ensures seats(m, m.insts@[i as int].body->Some_0, seat_at(m, x, i, ps, rsp)), fx_at(m, fx0(x), seat_at(m, x, i, ps, rsp)), honest_fx(fx0(x)),
+{
+    let (b, at) = (m.insts@[i as int].body->Some_0, seat_at(m, x, i, ps, rsp));
     assert forall|k: nat| #[trigger] at(k) < 4096 by { if k < m.allocs@.len() { assert(seated_at(m, x, k)); } }
     assert forall|k: nat| k < m.allocs@.len() implies (#[trigger] glob_sz(m, k) matches Some((_, al)) ==> al > 0 && at(k) % al == 0) by { assert(seated_at(m, x, k)); }
     assert forall|j: int| 0 <= j < b.locals@.len() implies (szal(m, (#[trigger] b.locals@[j]).ty) matches Some((_, al)) ==> al > 0 && at(first(m) + j as nat) % al == 0) by {
-        assert(at(first(m) + j as nat) == 0);
+        let (k, al) = (first(m) + j as nat, loc_al(m, b, j));
+        assert(szal(m, b.locals@[j].ty) is Some && al > 0 && 4096nat % al == 0);
+        assert(k >= first(m) && k - first(m) == j);
+        assert(at(k) == if j < ps.len() { page_at(rsp, al, ps[j]) } else { 0 });
+        if j < ps.len() && ps[j] > 0 && down_by(rsp, ps[j]) as nat % al == 0 { lemma_in_page(down_by(rsp, ps[j]) as nat, al); } else if j < ps.len() { assert(page_at(rsp, al, ps[j]) == 0); }
+        vstd::arithmetic::div_mod::lemma_small_mod(0, al);
     }
     assert forall|k: nat| k < m.allocs@.len() implies #[trigger] (fx0(x).glob)(k) == slot(at, k) by { assert(seated_at(m, x, k)); }
 }
 
 /// The memory at the start: the globals, the records, the locals.
-proof fn lemma_mem0(m: MirCrate, b: Body, x: XEnv, at: spec_fn(nat) -> nat, recs: nat, mode: u64)
+pub proof fn lemma_mem0(m: MirCrate, b: Body, x: XEnv, at: spec_fn(nat) -> nat, recs: nat, mode: u64)
     requires b.locals@.len() >= 3, szal(m, b.locals@[1].ty) == Some((8nat, 8nat)), szal(m, b.locals@[2].ty) == Some((8nat, 8nat)),
     ensures ({
         let (mem, gm) = (mem0(m, b, env_fx(fx0(x)), at, recs, mode, b.locals@.len()), glob_mem(m, ev(x)));
@@ -175,22 +212,31 @@ proof fn lemma_recs(kn: Known, mem: Mem, l: Lie, o: Obj, recs: u64, s: MState)
 
 /// **The machine's memory is the MIR's at the start**, as every piece is to find it and leave it.
 #[verifier::spinoff_prover]
-pub proof fn thm_first_rel(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, x: Start)
+pub proof fn thm_first_rel(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, ps: Seq<u64>, x: Start)
     requires begin_ok(m, t, i), known_ok(img, m, c, k, t.recs), at_main(img, t, stk, x),
     ensures ({
-        let p = first_pt(m, fx0(c), t, i, x, seat0(m, c));
-        rel(known_of(k, t.recs), p.c.mem, lie0(m, t.recs as nat), x.s, first(m), locs_of(p.c.stk))
+        let p = first_pt(m, fx0(c), t, i, x, seat_at(m, c, i, ps, x.s.gpr[4]));
+        rel(known_of(k, t.recs), p.c.mem, lie0(m, t.recs as nat), x.s, first(m), locs_of(p.c.stk)) && twins(known_of(k, t.recs), p.c.mem, x.s.mem)
     }),
 {
     hide(loaded);
-    let (b, at, fx, e) = (m.insts@[i as int].body->Some_0, seat0(m, c), fx0(c), env_fx(fx0(c)));
+    let (b, at, fx, e) = (m.insts@[i as int].body->Some_0, seat_at(m, c, i, ps, x.s.gpr[4]), fx0(c), env_fx(fx0(c)));
     let (kn, l, recs) = (known_of(k, t.recs), lie0(m, t.recs as nat), t.recs as nat);
     assert(x.base == 0) by { reveal(loaded); }
     let (mem, gm, n) = (mem0(m, b, e, at, recs, x.s.gpr[6], b.locals@.len()), glob_mem(m, ev(c)), m.allocs@.len());
-    lemma_seat0(m, t, i, c);
+    lemma_seat0(m, t, i, c, ps, x.s.gpr[4]);
     lemma_seats(m, t, i, at);
     thm_first_laid(m, i, b, fx, e, at, recs, x.s.gpr[6], l);
     lemma_mem0(m, b, c, at, recs, x.s.gpr[6]);
+    assert(twins(kn, mem, x.s.mem)) by {
+        assert forall|j: nat, a: nat, d: nat, i: int| #![trigger kn.copy.contains((j, a)), kn.copy.contains((j, d)), wrap(a + i)]
+            kn.copy.contains((j, a)) && kn.copy.contains((j, d)) && j < mem.objs.len() && 0 <= i < mem.objs[j as int].size implies x.s.mem[wrap(a + i)] == x.s.mem[wrap(d + i)] by {
+            let q = choose|q: int| 0 <= q < k.copy@.len() && (#[trigger] k.copy@[q]).0 == j && k.copy@[q].1 == a;
+            let h = choose|h: int| 0 <= h < k.copy@.len() && (#[trigger] k.copy@[h]).0 == j && k.copy@[h].1 == d;
+            assert(same_rom(img, k.copy@[q].1, k.copy@[h].1, gm.objs[j as int].size));
+            assert(mem.objs[j as int] == gm.objs[j as int]);
+        }
+    }
     lemma_recs(kn, mem, l, mem.objs[n as int], t.recs, x.s);
     assert forall|j: nat, a: nat| #[trigger] kn.copy.contains((j, a)) implies frozen(mem, j) && mem.objs[j as int].live && obj_rep(kn, mem, l, mem.objs[j as int], a, x.s)
         && forall|i: int| 0 <= i < mem.objs[j as int].size ==> !x.s.wr.contains(#[trigger] wrap(a + i)) by {
@@ -205,35 +251,35 @@ pub proof fn thm_first_rel(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i
 
 /// The relation `inv` that the pieces keep takes the run up from the start: it holds of every pair at the entry whose memories are related, and from each of
 /// its pairs the runs go on to another, or end, or come to one that nothing is said of (`ef_tame`).
-pub open spec fn taken_up(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, inv: spec_fn(Side, Pt) -> bool) -> bool {
+pub open spec fn taken_up(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, ps: Seq<u64>, inv: spec_fn(Side, Pt) -> bool) -> bool {
     forall|x: Start| #[trigger] at_main(img, t, stk, x) ==> {
-        let (w, p) = (side(m, fx0(c), known_of(k, t.recs), img, t, x), first_pt(m, fx0(c), t, i, x, seat0(m, c)));
+        let (w, p) = (side(m, fx0(c), known_of(k, t.recs), img, t, x), first_pt(m, fx0(c), t, i, x, seat_at(m, c, i, ps, x.s.gpr[4])));
         &&& forall|q: Pt| #[trigger] inv(w, q) ==> goal(w, or_wild(w, |q: Pt| inv(w, q)), q, Went { mir: false, mach: false })
-        &&& rel(known_of(k, t.recs), p.c.mem, lie0(m, t.recs as nat), x.s, first(m), locs_of(p.c.stk)) ==> inv(w, p)
+        &&& rel(known_of(k, t.recs), p.c.mem, lie0(m, t.recs as nat), x.s, first(m), locs_of(p.c.stk)) && twins(known_of(k, t.recs), p.c.mem, x.s.mem) ==> inv(w, p)
     }
 }
 
 /// The run from the first pair is tame.
-proof fn lemma_tame_first(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, x: Start)
+proof fn lemma_tame_first(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, ps: Seq<u64>, x: Start)
     requires begin_ok(m, t, i), known_ok(img, m, c, k, t.recs), at_main(img, t, stk, x), main_tame(m, i),
-    ensures ({ let p = first_pt(m, fx0(c), t, i, x, seat0(m, c)); p.c.io.len() == 0 && crate::ef_tame::tame_from(side(m, fx0(c), known_of(k, t.recs), img, t, x), p) }),
+    ensures ({ let p = first_pt(m, fx0(c), t, i, x, seat_at(m, c, i, ps, x.s.gpr[4])); p.c.io.len() == 0 && crate::ef_tame::tame_from(side(m, fx0(c), known_of(k, t.recs), img, t, x), p) }),
 {
-    let (b, fx, at) = (m.insts@[i as int].body->Some_0, fx0(c), seat0(m, c));
+    let (b, fx, at) = (m.insts@[i as int].body->Some_0, fx0(c), seat_at(m, c, i, ps, x.s.gpr[4]));
     assert(x.base == 0) by { reveal(loaded); }
-    lemma_seat0(m, t, i, c);
+    lemma_seat0(m, t, i, c, ps, x.s.gpr[4]);
     lemma_seats(m, t, i, at);
     lemma_tame_from(side(m, fx, known_of(k, t.recs), img, t, x), m, i, b, at, t.recs as nat, x.s.gpr[6], first_pt(m, fx, t, i, x, at));
 }
 
 /// The same from one entry.
 #[verifier::spinoff_prover]
-proof fn lemma_taken_at(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, x: Start, inv: spec_fn(Pt) -> bool)
+proof fn lemma_taken_at(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, ps: Seq<u64>, x: Start, inv: spec_fn(Pt) -> bool)
     requires
-        begin_ok(m, t, i), known_ok(img, m, c, k, t.recs), at_main(img, t, stk, x), main_tame(m, i), inv(first_pt(m, fx0(c), t, i, x, seat0(m, c))),
+        begin_ok(m, t, i), known_ok(img, m, c, k, t.recs), at_main(img, t, stk, x), main_tame(m, i), inv(first_pt(m, fx0(c), t, i, x, seat_at(m, c, i, ps, x.s.gpr[4]))),
         forall|q: Pt| #[trigger] inv(q) ==> goal(side(m, fx0(c), known_of(k, t.recs), img, t, x), or_wild(side(m, fx0(c), known_of(k, t.recs), img, t, x), inv), q, Went { mir: false, mach: false }),
     ensures ({
-        let (w, p) = (side(m, fx0(c), known_of(k, t.recs), img, t, x), first_pt(m, fx0(c), t, i, x, seat0(m, c)));
-        steps(m, img, t, i, x, fx0(c), known_of(k, t.recs), met(w, inv, p), seat0(m, c))
+        let (w, p) = (side(m, fx0(c), known_of(k, t.recs), img, t, x), first_pt(m, fx0(c), t, i, x, seat_at(m, c, i, ps, x.s.gpr[4])));
+        steps(m, img, t, i, x, fx0(c), known_of(k, t.recs), met(w, inv, p), seat_at(m, c, i, ps, x.s.gpr[4]))
     }),
 {
     hide(at_main);
@@ -242,25 +288,25 @@ proof fn lemma_taken_at(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: n
     hide(seats);
     hide(fx_at);
     hide(honest_fx);
-    lemma_seat0(m, t, i, c);
-    lemma_tame_first(img, m, c, k, t, i, stk, x);
-    theorem_tame(side(m, fx0(c), known_of(k, t.recs), img, t, x), inv, first_pt(m, fx0(c), t, i, x, seat0(m, c)));
+    lemma_seat0(m, t, i, c, ps, x.s.gpr[4]);
+    lemma_tame_first(img, m, c, k, t, i, stk, ps, x);
+    theorem_tame(side(m, fx0(c), known_of(k, t.recs), img, t, x), inv, first_pt(m, fx0(c), t, i, x, seat_at(m, c, i, ps, x.s.gpr[4])));
 }
 
 /// So all that `ef_begin::stepped` asks is such a relation, and that MIR's run is tame.
 #[verifier::spinoff_prover]
-proof fn lemma_taken_up(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, inv: spec_fn(Side, Pt) -> bool)
-    requires begin_ok(m, t, i), known_ok(img, m, c, k, t.recs), taken_up(img, m, c, k, t, i, stk, inv), main_tame(m, i),
+proof fn lemma_taken_up(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, ps: Seq<u64>, inv: spec_fn(Side, Pt) -> bool)
+    requires begin_ok(m, t, i), known_ok(img, m, c, k, t.recs), taken_up(img, m, c, k, t, i, stk, ps, inv), main_tame(m, i),
     ensures stepped(img, m, t, i, stk),
 {
     hide(rel);
     hide(steps);
     assert forall|x: Start| #[trigger] at_main(img, t, stk, x) implies
         exists|fx: Fx, kn: Known, inv: spec_fn(Pt) -> bool, at: spec_fn(nat) -> nat| #[trigger] steps(m, img, t, i, x, fx, kn, inv, at) by {
-        thm_first_rel(img, m, c, k, t, i, stk, x);
-        let (w, p) = (side(m, fx0(c), known_of(k, t.recs), img, t, x), first_pt(m, fx0(c), t, i, x, seat0(m, c)));
-        lemma_taken_at(img, m, c, k, t, i, stk, x, |q: Pt| inv(w, q));
-        assert(steps(m, img, t, i, x, fx0(c), known_of(k, t.recs), met(w, |q: Pt| inv(w, q), p), seat0(m, c)));
+        thm_first_rel(img, m, c, k, t, i, stk, ps, x);
+        let (w, p) = (side(m, fx0(c), known_of(k, t.recs), img, t, x), first_pt(m, fx0(c), t, i, x, seat_at(m, c, i, ps, x.s.gpr[4])));
+        lemma_taken_at(img, m, c, k, t, i, stk, ps, x, |q: Pt| inv(w, q));
+        assert(steps(m, img, t, i, x, fx0(c), known_of(k, t.recs), met(w, |q: Pt| inv(w, q), p), seat_at(m, c, i, ps, x.s.gpr[4])));
     }
 }
 
@@ -509,6 +555,63 @@ fn global_x(img: &Image, t: &KTab, mem: &XMem, k: usize, a: u64, Ghost(recs): Gh
     true
 }
 
+/// The `n` bytes at `a` are those at `b`.
+fn same_rom_x(img: &Image, a: u64, b: u64, n: u64) -> (r: bool)
+    requires img.rels@.len() == 0, a + n <= u64::MAX, b + n <= u64::MAX,
+    ensures r ==> same_rom(*img, a, b, n as nat),
+{
+    let mut i: u64 = 0;
+    while i < n
+        invariant i <= n, img.rels@.len() == 0, a + n <= u64::MAX, b + n <= u64::MAX, same_rom(*img, a, b, i as nat),
+        decreases n - i,
+    {
+        let (x, y) = match (rom_x(img, a + i), rom_x(img, b + i)) { (Some(x), Some(y)) => (x, y), _ => return false };
+        if x != y { return false; }
+        proof {
+            assert forall|s: MState, q: int| #[trigger] loaded(*img, 0, s) && 0 <= q < i + 1 implies #[trigger] s.mem[wrap(a + q)] == s.mem[wrap(b + q)] by {
+                if q == i { lemma_rom(*img, (a + i) as u64, x, s); lemma_rom(*img, (b + i) as u64, y, s); lemma_wrap_id((a + i) as u64); lemma_wrap_id((b + i) as u64); }
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Entry `j` has the bytes of those before it for the same global.
+fn copy_same_x(img: &Image, cs: &Vec<(usize, u64)>, j: usize, n: u64, Ghost(gm): Ghost<Mem>) -> (r: bool)
+    requires img.rels@.len() == 0, j < cs@.len(), copies_same(*img, gm, cs@, j as int), gm.objs[cs@[j as int].0 as int].size == n, n <= 0xffff_ffff,
+    ensures r ==> copies_same(*img, gm, cs@, j + 1),
+{
+    let (k, a) = cs[j];
+    let mut h: usize = 0;
+    while h < j && cs[h].0 != k
+        invariant h <= j < cs@.len(), forall|q: int| 0 <= q < h ==> (#[trigger] cs@[q]).0 != k,
+        decreases j - h,
+    {
+        h += 1;
+    }
+    if h < j {
+        let d = cs[h].1;
+        if a > 0x7fff_ffff_ffff_ffff || d > 0x7fff_ffff_ffff_ffff || !same_rom_x(img, a, d, n) { return false; }
+        proof {
+            assert forall|p: int, q: int| 0 <= p < j + 1 && 0 <= q < j + 1 && (#[trigger] cs@[p]).0 == (#[trigger] cs@[q]).0 implies same_rom(*img, cs@[p].1, cs@[q].1, gm.objs[cs@[p].0 as int].size) by {
+                if cs@[p].0 == k {
+                    if p < j { assert(same_rom(*img, cs@[p].1, cs@[h as int].1, n as nat)); }
+                    if q < j { assert(same_rom(*img, cs@[h as int].1, cs@[q].1, n as nat)); }
+                    assert forall|s: MState, i: int| #[trigger] loaded(*img, 0, s) && 0 <= i < n implies #[trigger] s.mem[wrap(cs@[p].1 + i)] == s.mem[wrap(cs@[q].1 + i)] by {
+                        assert(s.mem[wrap(a + i)] == s.mem[wrap(d + i)]);
+                        if p < j { assert(s.mem[wrap(cs@[p].1 + i)] == s.mem[wrap(d + i)]); }
+                        if q < j { assert(s.mem[wrap(d + i)] == s.mem[wrap(cs@[q].1 + i)]); }
+                    }
+                }
+            }
+        }
+    } else {
+        assert forall|p: int, q: int| 0 <= p < j + 1 && 0 <= q < j + 1 && (#[trigger] cs@[p]).0 == (#[trigger] cs@[q]).0 implies same_rom(*img, cs@[p].1, cs@[q].1, gm.objs[cs@[p].0 as int].size) by {}
+    }
+    true
+}
+
 /// The environment has global `k` in its stretch, aligned.
 fn seated_x(c: &Cx, k: usize) -> (r: bool)
     requires k < c.m.allocs@.len(), k < c.env.globs@.len() <= 0x800_0000, c.env.globs@.len() == c.m.allocs@.len(),
@@ -522,7 +625,7 @@ fn seated_x(c: &Cx, k: usize) -> (r: bool)
 
 /// What the table proved right gives: `rt_start` goes in step with its code once a relation of the pieces takes up the run where it begins.
 pub open spec fn known_right(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot) -> bool {
-    forall|i: nat, stk: nat, inv: spec_fn(Side, Pt) -> bool| begin_ok(m, t, i) && main_tame(m, i) && #[trigger] taken_up(img, m, c, k, t, i, stk, inv) ==> stepped(img, m, t, i, stk)
+    forall|i: nat, stk: nat, ps: Seq<u64>, inv: spec_fn(Side, Pt) -> bool| begin_ok(m, t, i) && main_tame(m, i) && #[trigger] taken_up(img, m, c, k, t, i, stk, ps, inv) ==> stepped(img, m, t, i, stk)
 }
 
 /// **The check of the table**, in the environment of `c`, which has every global in its stretch.
@@ -549,15 +652,19 @@ pub fn check_known(img: &Image, c: &Cx, t: &Boot, k: &KTab) -> (r: bool)
                 let (n, a) = #[trigger] k.copy@[q];
                 n < c.m.allocs@.len() && frozen(gm, n as nat) && gm.objs[n as int].live && in_rom(*img, known_of(*k, t.recs), gm, gm.objs[n as int], a)
             },
+            copies_same(*img, gm, k.copy@, j as int),
         decreases k.copy@.len() - j,
     {
         let (n, a) = k.copy[j];
         if !global_x(img, k, &mem, n, a, Ghost(t.recs)) { return false; }
+        proof { assert(obj_ok(mem.objs@[n as int], mem.g@.objs[n as int], mem.strict, mem.g@.log, n as int)); }
+        let z = match &mem.objs[n] { Some(o) => o.bytes.len(), None => return false };
+        if z > 0xffff_ffff || !copy_same_x(img, &k.copy, j, z as u64, Ghost(gm)) { return false; }
         j += 1;
     }
     proof {
-        assert forall|i: nat, stk: nat, inv: spec_fn(Side, Pt) -> bool| begin_ok(*c.m, *t, i) && main_tame(*c.m, i) && #[trigger] taken_up(*img, *c.m, c.env, *k, *t, i, stk, inv) implies stepped(*img, *c.m, *t, i, stk) by {
-            lemma_taken_up(*img, *c.m, c.env, *k, *t, i, stk, inv);
+        assert forall|i: nat, stk: nat, ps: Seq<u64>, inv: spec_fn(Side, Pt) -> bool| begin_ok(*c.m, *t, i) && main_tame(*c.m, i) && #[trigger] taken_up(*img, *c.m, c.env, *k, *t, i, stk, ps, inv) implies stepped(*img, *c.m, *t, i, stk) by {
+            lemma_taken_up(*img, *c.m, c.env, *k, *t, i, stk, ps, inv);
         }
     }
     true

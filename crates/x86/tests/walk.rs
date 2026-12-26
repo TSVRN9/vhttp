@@ -755,6 +755,19 @@ fn all_functions() {
         if bad.is_empty() { break; }
         for f in bad { lost[f] = true; }
     }
+    // the first pair is at the entry of `rt_start`
+    if let Some(f) = (0..n).find(|&f| ss[at[f]].name == "rt_start") {
+        let (c, u) = (&cuts[f], &us[f]);
+        let (ps, os): (Vec<u64>, Vec<usize>) = (c.st.obs.iter().map(|o| o.pos).collect(), (0..c.st.obs.len()).collect());
+        let bt = x86::rt_boot::Boot { start: 0, main: ss[at[f]].at, recs: 0 };
+        let first = c.nv == 0 && x86::ef_first::first_x(&z, vstd::prelude::Ghost::assume_new(), u, c, u.inst, &ps, &vec![], &os);
+        eprintln!("FIRST {first}, stack for it {} ({} bytes), {} variables, never {}", x86::ef_first::root_x(&img, &us, vstd::prelude::Ghost::assume_new(), &bt, f, u.inst, u.need + 126 * u.rec), u.need, c.nv, u.never);
+        if !first { eprintln!("  mark {:?} out {} dest {:?} next {:?} fl {:?} x {} hs {} {} plain {} f {} inst {}", c.st.mark, c.st.frs[0].out, c.st.frs[0].dest.is_some(), c.st.frs[0].next, c.m.fl.cf, c.m.x.len(), c.m.hs.len(), u.hs.len(), x86::ef_arrive::plain_x(&c.a), c.st.frs.len(), c.st.frs[0].inst == u.inst);
+            eprintln!("  stk {:?} pc {:x} sym {:x} log {} sizes {:?}", c.m.stk.iter().map(|x| (x.off, x.n)).collect::<Vec<_>>(), c.m.pc, u.g.sym, c.m.log.len(), x86::ef_callee::sizes(&z, z.m.insts[u.inst].body.as_ref().unwrap()));
+            eprintln!("  locs {:?} ks {:?}", c.st.frs[0].locs.iter().map(|l| match l { x86::ef_state::LK::Priv(o) => *o as i64, _ => -1 }).collect::<Vec<_>>(), c.st.obs.iter().map(|o| o.cs.iter().map(|k| match k.k { x86::ef_val::CK::Un => 0, x86::ef_val::CK::Any => 1, _ => 2 }).collect::<Vec<_>>()).collect::<Vec<_>>());
+            eprintln!("  root {} {} {} {} argc {} holds {:?}", u.never, u.area.is_none(), u.need % 8, u.g.sym == bt.main, x86::ef_bare::argc_x(&u.g.gs), us.iter().zip(&at).filter(|(u, _)| !x86::mem_img::holds_x(&img, u.g.sym, &u.g.code)).map(|(u, _)| (u.g.sym, u.g.code.len())).take(5).collect::<Vec<_>>());
+            eprintln!("  cans {:?} facts {}", c.cans.iter().map(|d| (term(&c.a, d.t), d.n, d.h)).collect::<Vec<_>>(), c.facts.len()); for (r, g) in c.m.g.iter().enumerate() { eprintln!("  r{r} {}", term(&c.a, *g)); } for (k, o) in c.st.obs.iter().enumerate() { eprintln!("  {k}: {} al {} pos {} {}", o.live, o.al, o.pos, o.cs.iter().map(|k| match k.k { x86::ef_val::CK::Int(t) => format!("{} int {}", k.n, term(&c.a, t)), x86::ef_val::CK::Word(t) => format!("{} word {}", k.n, term(&c.a, t)), _ => format!("{}", k.n) }).collect::<Vec<_>>().join(", ")); } }
+    }
     eprintln!("{walked} of {} walked, {} with all they call; {} sites", ss.len(), lost.iter().filter(|x| !**x).count(), sites.len());
     show(why, std::env::var("LIST").ok().and_then(|x| x.parse().ok()).unwrap_or(4));
 }

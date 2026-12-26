@@ -229,6 +229,17 @@ or because no value is left between the bounds they give (`tv_few`).
 | a load after a store to the area lent for the result, at a place that a pointer found in memory points at | a function that does not see its area has no object there, and nobody else has: `Rho::lv` leaves the area out (`ef_seg::hid`), so what is alive is off it. What such a function tells a callee of memory it tells only of what is alive (`ef_call::sure`), since the callee's `lv` may have the area again, and nothing is said to be alive over an area in one of the caller's holes (`ef_call::clear`) | `ef_lent` |
 | 128-bit sums, products and shifts are pairs of words | `ef_u128`, `tv_mir_wide` |
 | a slot written in parts and read whole, and the reverse | `tv_slots` |
+| `x - (0 - p)` and `x - p * (-1)` are `x + p`, `x + (0 - p)` is `x - p`: LLVM goes round a ring by adding a negative length | `tv_rule_lin::r_plus` |
+| `u <= v + k` where the facts say that `v - u`, taken modulo `2^64`, is at least `2^64 - k`: `u` is less than `k` above `v` | `tv_ord::lemma_beyond` |
+| some bits of an address (that it is a multiple of 8) are those that a fact gives of the same address written otherwise: `(h + i) - n` and `h + (i - n)` | `ef_same::like_fact` |
+| a place may be read, and has in it what the cut says, at an element of the array that a fact names by another index of the same value | `ef_cans::over_can`, `ef_match::named` |
+| what is alive is off the area lent, asked once more where a stop takes the node in no other way, and at the return of the function itself | `ef_walk::{off_x, told_x}` |
+| padding has no value, so a result is checked at the return without what no field has | `ef_pad` |
+| a pointer that MIR follows is aligned, and any part of an aligned word that may be read stands for the word | `ef_level`, `ef_wide` |
+| the number of an rvalue is all of its register where the facts bound it below `2^32` | `ef_trim` |
+| a block that an allocation returned meets nothing that was held before it, told as two facts about differences of addresses | `ef_apart` |
+| `saturating_add`, `saturating_sub` are the choice that a `cmov` is | `ef_sat` |
+| `mem::swap`, `mem::replace`, `mem::take` (`typed_swap_nonoverlapping`) are two typed reads and two typed writes | `ef_swap` |
 
 **How the producer joins two ways that meet.** It runs in rounds: walk, take the nodes where the walk stopped, make cuts of them, join those of one place. Three rules decide how much survives:
 
@@ -249,6 +260,9 @@ or because no value is left between the bounds they give (`tv_few`).
 - What the machine counts down is the bound less MIR's counter, and that it is not 0 is told as `i < n` (the end of `J::facts`). A length in memory times a constant is written so (`Tr::term`), for the machine keeps an array's size in bytes.
 - A pair that is told by another that is told by it gets a name of its own (`J::term`).
 - Where one stop of the machine may stand for two loops of MIR the later one is tried first, and when the function is lost by that it is begun anew with the first (`Early` in `tests/walk.rs`): MIR may be past the first loop by a guess.
+- A register that nothing reads any more at the place of a cut (`tests/walks/regs.rs`) has a name of its own there, so what two ways left in it keeps no two nodes apart.
+- A register with an address that MIR has too gets MIR's spelling of it (`pin` in `tests/walk.rs`); an index one round on is written over the index and the length (`Tr::term`).
+- Two capacities of which one is 0 and the other stands for no vector at all are joined with the fact that the machine asks for, that the word is not above 0 as a signed number.
 - An argument that both ways know not to be 0, and the low bytes of one whose upper bytes one way has cleared, are facts of the join.
 - A relation between a register and memory is told only when both have a name, so it comes last (`small` in `tests/walks/mod.rs`).
 
@@ -257,15 +271,19 @@ one about to send the kernel a byte of a pointer (`ef_spill::spills_at`): MIR kn
 From a pair at a cut the runs go on to another, or end, or come to one of these (`ef_led::inv_of`). `ef_tame::theorem_tame` makes a simulation of it under `main_tame`, which speaks of MIR alone: no run of `rt_start`'s
 body comes to such a state. For the depth, `byteq::avl::wf` bounds the height of a tree by 126.
 
+**The first pair** (`ef_first::thm_first`). `rt_start` is entered with two arguments in registers, nothing on its stack and none of its locals seen by others: that is a node of terms (`begins`), and
+the entry's cut an arrival from it like any other (`ef_cut::thm_arrive`). `first_x` tests the cut, `root_x` that the function is the run's, that it never returns, and that the stack is enough for it at the depth that
+`LEVELS` allows; `tests/walk.rs` runs both on the file (`FIRST`). MIR chooses where its locals are, and it is told to choose where the machine puts them (`ef_known::seat_at`: local `j` is `ps[j]` below the return address,
+on the page that its alignment asks for). All copies of a read-only constant have the same bytes in the file (`ef_known::copies_same`), which is `twins` at the first relation. `we0` has no heap.
+
 **Open:**
 
 - The functions that are refused, by class: the ledger (`tasks.md`).
-- The first pair, (b) of `ef_known::taken_up`: no activation of MIR lies below the first (`rooted`).
 - **The set-up of the heap.** `ef_led::run_of` asks for `we.heap`, and the run begins without. The plan: the relation is `rel_of` of one of two `We`, that differ in `heap`; a function that reaches a routine of the
   allocator has a mark, and a pair at a cut of one asks for `we.heap`. The two change places at one cut, in `rt_start` after its call of `rt::alloc::init`, where no local of it has a place and the records are no longer seen
   (`tight` keeps every seen object off them). What makes the records a heap there is `rt_call::makes_heap`, the contract of `init`: a hypothesis on MIR, as `ef_tame::main_tame` is. To show besides: while the heap is
   not set up, the regions of `mem.maps` are writable, apart, and off the stack and the records.
-- `sends_plain` for the system calls that send, and `twins` at the first relation (all copies of a read-only constant have the same bytes).
+- `sends_plain` for the system calls that send.
 
 ### 2.5 The leaves
 

@@ -395,6 +395,22 @@ pub proof fn lemma_seats(m: MirCrate, t: Boot, i: nat, at: spec_fn(nat) -> nat)
     }
 }
 
+/// The globals and the records are apart.
+#[verifier::spinoff_prover]
+pub proof fn lemma_first_lone(m: MirCrate, e: EEnv, b: Body, at: spec_fn(nat) -> nat, recs: nat, mode: u64)
+    requires at_ok(m, b, at), forall|k: nat| k < m.allocs@.len() ==> #[trigger] (e.glob)(k) == slot(at, k), recs + 4096 <= BASE,
+    ensures crate::ef_one::lone_below(mem0(m, b, e, at, recs, mode, b.locals@.len()), first(m)),
+{
+    reveal(crate::ef_one::lone_below);
+    let (g, mem, n) = (main_mem(m, e, recs), mem0(m, b, e, at, recs, mode, b.locals@.len()), m.allocs@.len());
+    lemma_main_placed(m, e, b, at, recs);
+    assert(g.objs.len() == first(m));
+    assert forall|i: int, j: int| 0 <= i < first(m) && 0 <= j < first(m) && i != j implies #[trigger] crate::ef_one::apart_at(mem, i, j) by {
+        assert(mem.objs[i] == g.objs[i] && mem.objs[j] == g.objs[j]);
+        if g.objs[i].live && g.objs[j].live && i != n && j != n { lemma_slots(at, i as nat, j as nat, g.objs[i].size, g.objs[j].size); }
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_starts_at(m: MirCrate, img: Image, t: Boot, i: nat, stk: nat, x: Start, fx: Fx, kn: Known, at: spec_fn(nat) -> nat)
     requires

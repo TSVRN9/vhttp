@@ -188,7 +188,7 @@ pub open spec fn can_start(img: Image, t: Boot, stk: nat) -> bool { exists|x: St
 pub open spec fn at_main(img: Image, t: Boot, stk: nat, x: Start) -> bool {
     let (s, sp) = (x.s, x.s.gpr[4]);
     &&& env_ok(x.e) && x.base <= user_top() && loaded(img, x.base, s) && s.rip == x.base + t.main && state_ok(s) && !s.df
-    &&& sp % 16 == 8 && stk <= sp && mapped(s, (sp - stk) as u64, stk + 8) && writable(s, (sp - stk) as u64, stk + 8) && off_image(img, x.base, sp - stk, (stk + 8) as int)
+    &&& sp % 16 == 8 && stk <= sp && sp + 8 <= u64::MAX && mapped(s, (sp - stk) as u64, stk + 8) && writable(s, (sp - stk) as u64, stk + 8) && off_image(img, x.base, sp - stk, (stk + 8) as int)
     &&& le_bytes(s.mem, sp, 8) == boot_ret(t, x.base)
     &&& s.gpr[7] == x.base + t.recs && (x.base + t.recs) % 8 == 0 && recs_zero(s, x.base + t.recs) && s.gpr[6] == (if s.doitm is On { 1u64 } else { 0 })
 }

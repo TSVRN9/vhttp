@@ -158,6 +158,8 @@ takes as a hypothesis that no run of the MIR goes deeper. Where the recursion is
 New rows the landing brings, all statements to be read and none an assumption about our code: the model (`isa`, `state`, `prim`, `decode`, `grp_*`, `step`,
 `leak`), `elf_image` and `handed`, the rows of `sys`, `refine` and `eff`'s relations, `ctmir::sem_eff`.
 
+**The stack does not begin at address 0.** The proof that no object of the machine lies at 0 takes `0 < rsp - stk` at `_start`, a premise on the kernel beside those of `started`: Linux maps nothing at page 0 unless `vm.mmap_min_addr` is set to 0, and puts the stack at the top of the user addresses.
+
 **`main_refines` rests on `ef_tame::main_tame(m, i)`**, which speaks of the MIR alone: no run of `rt_start`'s body, in any environment, goes deeper than the stack is measured for, makes a copy that cuts a pointer in
 two, or sends the kernel a byte of a pointer. The third says also that the server never tells the kernel, or a peer, a part of an address. Nothing shows it yet; it goes beside `defined` in the table of §1.
 

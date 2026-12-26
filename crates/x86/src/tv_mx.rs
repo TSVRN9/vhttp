@@ -607,7 +607,7 @@ pub fn ms_clone(m: &MS, pc: u64) -> (r: MS)
     MS { g, fl: m.fl, stk, pc, log, x, hs }
 }
 
-fn holes_clone(v: &Vec<Hole>) -> (r: Vec<Hole>)
+pub fn holes_clone(v: &Vec<Hole>) -> (r: Vec<Hole>)
     ensures r@ == v@,
 {
     let mut r: Vec<Hole> = Vec::new();

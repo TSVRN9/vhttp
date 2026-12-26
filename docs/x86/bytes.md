@@ -16,6 +16,8 @@ is read against: `eff_abi`'s `Known`, MIR's memory, `Lie`, and the MIR object of
 | `Int(t)`, at most 8 bytes | each uninitialised, or that byte of `t` without provenance |
 | `Word(t)`, 8 bytes | `eff_abi::bytes_rep` of the machine's word `t`: an integer, or a pointer, whose MIR address is another number |
 | `Own { ob, off }`, 8 bytes | if all there, a pointer `off` bytes into private object `ob`, which the machine does not have |
+| `Nil(t)`, 8 bytes | a pointer's address as a number, or a number: no byte has provenance, and if all are there the number is 0 just where `t` is |
+| `Any`, 8 bytes | anything: a pointer that the machine does not have, which only a copy may move |
 
 A chunk never claims that a byte is initialised. The code that needs it is undefined otherwise, and then nothing is claimed.
 

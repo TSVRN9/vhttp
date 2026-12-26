@@ -19,33 +19,33 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The file bytes `[sym, sym + bs.len())` of an executable segment are `bs`, no relocation touches them, and the segment
-/// goes on after them, so that they do not end at the top of the address space.
+/// The file bytes `[sym, sym + bs.len())` of an executable segment are `bs`, no relocation touches them, and
+/// they do not end at the top of the address space of any base: the segment goes on after them, or the image is at its own addresses.
 pub open spec fn holds(img: Image, sym: u64, bs: Seq<u8>) -> bool {
-    &&& exists|k: int| 0 <= k < img.segs@.len() && #[trigger] seg_holds(img.segs@[k], sym, bs)
+    &&& exists|k: int| 0 <= k < img.segs@.len() && #[trigger] seg_holds(img.segs@[k], img.fixed, sym, bs)
     &&& forall|j: int| 0 <= j < img.rels@.len() ==> {
         let r = #[trigger] img.rels@[j];
         r.off + 8 <= sym || sym + bs.len() <= r.off
     }
 }
 
-pub open spec fn seg_holds(g: Seg, sym: u64, bs: Seq<u8>) -> bool {
+pub open spec fn seg_holds(g: Seg, fixed: bool, sym: u64, bs: Seq<u8>) -> bool {
     &&& g.x
     &&& g.vaddr <= sym
     &&& sym - g.vaddr + bs.len() <= g.data@.len()
-    &&& sym - g.vaddr + bs.len() < g.memsz
+    &&& sym - g.vaddr + bs.len() < g.memsz || fixed && sym - g.vaddr + bs.len() <= g.memsz && sym + bs.len() <= u64::MAX
     &&& forall|i: int| 0 <= i < bs.len() ==> g.data@[sym - g.vaddr + i] == #[trigger] bs[i]
 }
 
-fn seg_holds_x(g: &Seg, sym: u64, bs: &[u8]) -> (r: bool)
-    ensures r == seg_holds(*g, sym, bs@),
+fn seg_holds_x(g: &Seg, fixed: bool, sym: u64, bs: &[u8]) -> (r: bool)
+    ensures r == seg_holds(*g, fixed, sym, bs@),
 {
     if !g.x || g.vaddr > sym {
         return false;
     }
     let o = sym - g.vaddr;
     let (n, len) = (bs.len(), g.data.len());
-    if o > len as u64 || n > len - o as usize || o >= g.memsz || n as u64 >= g.memsz - o {
+    if o > len as u64 || n > len - o as usize || o > g.memsz || n as u64 > g.memsz - o || (n as u64 == g.memsz - o && !(fixed && n as u64 <= u64::MAX - sym)) {
         return false;
     }
     let mut i: usize = 0;
@@ -72,12 +72,12 @@ pub fn holds_x(img: &Image, sym: u64, bs: &[u8]) -> (r: bool)
     while k < img.segs.len()
         invariant
             k <= img.segs@.len(),
-            found == exists|j: int| 0 <= j < k && #[trigger] seg_holds(img.segs@[j], sym, bs@),
+            found == exists|j: int| 0 <= j < k && #[trigger] seg_holds(img.segs@[j], img.fixed, sym, bs@),
         decreases img.segs@.len() - k,
     {
-        let h = seg_holds_x(&img.segs[k], sym, bs);
+        let h = seg_holds_x(&img.segs[k], img.fixed, sym, bs);
         if h {
-            assert(seg_holds(img.segs@[k as int], sym, bs@));
+            assert(seg_holds(img.segs@[k as int], img.fixed, sym, bs@));
             found = true;
         }
         k += 1;
@@ -124,7 +124,7 @@ pub proof fn lemma_holds(img: Image, sym: u64, z: Fix, base: u64, s: MState)
     requires holds(img, sym, z.bs), loaded(img, base, s), z.at == wrap(base + sym), z.ctx.code == code_of(img, base),
     ensures code_in(z, s.mem, s.wr), z.at == base + sym,
 {
-    let k = choose|k: int| 0 <= k < img.segs@.len() && #[trigger] seg_holds(img.segs@[k], sym, z.bs);
+    let k = choose|k: int| 0 <= k < img.segs@.len() && #[trigger] seg_holds(img.segs@[k], img.fixed, sym, z.bs);
     let g = img.segs@[k];
     assert(seg_loadable(g, base));
     assert forall|o: int| 0 <= o < z.bs.len() implies {

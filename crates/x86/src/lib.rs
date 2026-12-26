@@ -96,6 +96,7 @@ pub mod ef_cut;
 pub mod ef_join;
 pub mod ef_inner;
 pub mod ef_known;
+pub mod ef_first;
 pub mod ef_die;
 pub mod ef_die_fx;
 pub mod ef_early;
