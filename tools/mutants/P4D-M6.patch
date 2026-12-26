@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/qsg/ops.rs b/crates/quictls/src/qsg/ops.rs
-index b036edc67..74421c710 100644
+index 7a937b164..45f964b66 100644
 --- a/crates/quictls/src/qsg/ops.rs
 +++ b/crates/quictls/src/qsg/ops.rs
-@@ -446,7 +446,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+@@ -505,7 +505,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                  proof {
                      assert(hp_same(k0.next, nn@));
                  }

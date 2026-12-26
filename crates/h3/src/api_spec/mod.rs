@@ -7,6 +7,7 @@ pub mod h3_must;
 pub mod h3_own;
 pub mod h3_silent;
 pub mod h3_refused;
+pub mod h3_req_ends;
 pub mod h3_spoken;
 pub mod h3_wlen;
 pub mod h3_wtgt;

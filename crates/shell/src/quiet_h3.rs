@@ -16,6 +16,8 @@ use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
 use crate::theorem::*;
+use crate::uncut::*;
+use crate::why_run::*;
 use crate::wrote::*;
 use h3::api_spec::h3_refused::{rfc_h3_close, rfc_seen};
 use h3::uni::{rfc_uni_stream, UniKind};
@@ -42,13 +44,17 @@ pub open spec fn quiet_on(log: Seq<TlsCall>, a: Seq<Act>, x: u64) -> bool {
 
 #[verifier::opaque]
 pub open spec fn quiet(log: Seq<TlsCall>, a: Seq<Act>) -> bool {
-    forall|x: u64| #[trigger] quiet_on(log, a, x)
+    &&& forall|x: u64| #[trigger] quiet_on(log, a, x)
+    // nor was a critical stream closed by a frame
+    &&& uncut(log, read_by(a))
 }
 
 /// So it is of the life that an open connection leads.
 #[verifier::spinoff_prover]
 pub proof fn lemma_open_quiet(s: SpecServer, w: World, c: ConnId)
     requires
+        heard_ok(s, w),
+        all_led(s, w),
         h3_told(s, w),
         slots_held(s),
         w.who.contains_key(c),
@@ -82,6 +88,11 @@ pub proof fn lemma_open_quiet(s: SpecServer, w: World, c: ConnId)
                 lemma_seen_even(q.h3s.heard, hd, x);
             }
         }
+    }
+    assert(uncut(q.log, r)) by {
+        assert(slot_told(s.hist, s.cfg, w.ls[w.who[c]], q)) by { reveal(heard_ok) }
+        assert(led_ok(w.ls[w.who[c]], q)) by { reveal(all_led) }
+        lemma_open_uncut(s.hist, s.cfg, w.ls[w.who[c]], q, r);
     }
     reveal(quiet);
 }
@@ -138,6 +149,7 @@ pub proof fn lemma_quiet_judged(h: Seq<Ev>, l: Life, a: Seq<Act>, log: Seq<TlsCa
         norm(raw(h, a)) == norm(log),
     ensures
         !uni_ends(h, l, a),
+        !critical_ends(h, a),
 {
     let fs = got_frames(log, 0);
     lemma_bare_frames(h, a);
@@ -150,6 +162,8 @@ pub proof fn lemma_quiet_judged(h: Seq<Ev>, l: Life, a: Seq<Act>, log: Seq<TlsCa
         assert(quiet_on(log, a, y));
         lemma_read_same(h, a, fs, y);
     }
+    assert(uncut(log, read_by(a))) by { reveal(quiet) }
+    lemma_uncut_judged(h, a, log, read_by(a));
     if uni_ends(h, l, a) {
         let (x, c) = choose|x: u64, c: u64| x % 4 == 2 && h3_read(a, x).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), x, h3_read(a, x).1, c);
         reveal(quiet);

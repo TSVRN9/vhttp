@@ -443,6 +443,24 @@ pub proof fn lemma_fed_closed(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, c0: Sp
     lemma_call_closed(h0, h1, e, o);
 }
 
+/// h3, told of a STOP_SENDING for our control stream, closes (RFC 9114 §6.2.1).
+pub proof fn lemma_fed_stop3(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, c0: SpecConn, c1: SpecConn)
+    requires
+        h3s_fed_one(h0, h1, e, c0, c1),
+        !h0.v_closed(),
+        e matches SpecStreamEvent::StopSending { id, .. } && id == 3,
+    ensures
+        h1.v_closed(),
+{
+    reveal(h3s_fed_one);
+    let o = choose|o: Seq<Output>| #[trigger] h3_call(h0, h1, e, o) && h3s_outs_conn(c0, c1, outs_view(o));
+    reveal(h3_call);
+    lemma_added_empty(o);
+    let q = outs_view(o);
+    assert(q[0] == SpecOutput::CloseConnection { code: H3_CLOSED_CRITICAL_STREAM });
+    lemma_call_closed(h0, h1, e, o);
+}
+
 /// h3 is closed after a run in which it reported an error.
 proof fn lemma_reported_closed(hs: Seq<SpecH3>, evs: Seq<SpecStreamEvent>, os: Seq<Seq<Output>>, i: int, j: int)
     requires
