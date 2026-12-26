@@ -26,8 +26,13 @@ use crate::waits::{few_asides, no_wait_over, theorem_few_asides, theorem_waits};
 use crate::taken::{datagrams_ok, lemma_datagrams};
 use crate::units_g::qsg_needs::ShippedUnits;
 use byteq::budget::mint;
+#[cfg(verus_keep_ghost)]
+use byteq::live::within;
+use byteq::live::{meter, octets, Live};
+use crate::units::Units;
 use loader::load::args::args;
 use loader::load::pem::forget;
+use quictls::api_spec::mem_ask::sizes_ok;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::args::{files_of, lemma_args_in, spec_args};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -338,7 +343,8 @@ proof fn lemma_begun_quiet(b: Began, sock: i32, sig: i32)
 /// (`allowed_start_err`), or all of them and drew its random bytes before the loader refused the files
 /// (`allowed_load_err`); then it wrote one line to the operator, its last call. Left out, since no code runs after it to
 /// state it: a process whose getrandom failed, at start-up or while it served, writes a line and ends there with exit
-/// code 1 too (`Host::random`, by `Turns::stop_failed`).
+/// code 1 too (`Host::random`, by `Turns::stop_failed`); and so would one built with a type larger than the memory bound counts
+/// (`serve_keyed`), which rustc refuses to build.
 pub open spec fn not_served(l: Seq<Call>) -> bool {
     &&& l.len() > 1
     &&& l.last() is Write && l.last()->Write_fd == 2
@@ -510,7 +516,7 @@ pub proof fn lemma_allowed_start_err_rejects(argv: Strs, calls: Seq<Call>)
 
 /// `read_file` of the key file. What the reads made in here return is secret: a fn of its own, so that a policy can
 /// name it (docs/carryovers.tsv sc-ct-taint-sem).
-fn read_key<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>, out: &mut Vec<u8>) -> (r: (Result<(), Option<i64>>, Ghost<(i32, Strs)>))
+fn read_key<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>, out: &mut Vec<u8>, Tracked(lv): Tracked<&mut Live>) -> (r: (Result<(), Option<i64>>, Ghost<(i32, Strs)>))
     requires
         old(out)@.len() == 0,
     ensures
@@ -518,13 +524,15 @@ fn read_key<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>, out: &mut Vec<u8>) -> (r: (R
         r.0 matches Err(e) ==> old(h).log().len() <= final(h).log().len() && final(h).log().take(old(h).log().len() as int)
             == old(h).log() && allowed_file_err(path@, final(h).log().skip(old(h).log().len() as int), e),
         r.0 is Err ==> final(out)@ == zeroed(joined(r.1@.1).len()),
+        r.0 is Ok ==> final(out)@.len() <= MAX_FILE,
+        within(*old(lv), *final(lv), MAX_FILE, MAX_FILE),
 {
-    read_file(h, path, out)
+    read_file(h, path, out, Tracked(lv))
 }
 
 /// The whole file at `path` in the caller's `out`: exactly the bytes the reads returned up to the one that returned none. A
 /// refused file leaves only zeros there.
-fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>, out: &mut Vec<u8>) -> (r: (Result<(), Option<i64>>, Ghost<(i32, Strs)>))
+fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>, out: &mut Vec<u8>, Tracked(lv): Tracked<&mut Live>) -> (r: (Result<(), Option<i64>>, Ghost<(i32, Strs)>))
     requires
         old(out)@.len() == 0,
     ensures
@@ -532,14 +540,16 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>, out: &mut Vec<u8>) -> (r: (
         r.0 matches Err(e) ==> old(h).log().len() <= final(h).log().len() && final(h).log().take(old(h).log().len() as int)
             == old(h).log() && allowed_file_err(path@, final(h).log().skip(old(h).log().len() as int), e),
         r.0 is Err ==> final(out)@ == zeroed(joined(r.1@.1).len()),
+        r.0 is Ok ==> final(out)@.len() <= MAX_FILE,
+        within(*old(lv), *final(lv), MAX_FILE, MAX_FILE),
 {
     let mut buf = [0u8; CHUNK];
     assert(buf@ =~= zeroed(4096));
-    read_chunks(h, path, out, &mut buf)
+    read_chunks(h, path, out, &mut buf, Tracked(lv))
 }
 
 /// `read_file` through the caller's chunk buffer: whatever the answer, `buf` ends zeroed (tr-43).
-fn read_chunks<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>, out: &mut Vec<u8>, buf: &mut [u8; CHUNK]) -> (r: (
+fn read_chunks<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>, out: &mut Vec<u8>, buf: &mut [u8; CHUNK], Tracked(lv): Tracked<&mut Live>) -> (r: (
     Result<(), Option<i64>>,
     Ghost<(i32, Strs)>,
 ))
@@ -552,6 +562,8 @@ fn read_chunks<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>, out: &mut Vec<u8>, buf: &
             == old(h).log() && allowed_file_err(path@, final(h).log().skip(old(h).log().len() as int), e),
         r.0 is Err ==> final(out)@ == zeroed(joined(r.1@.1).len()),
         final(buf)@ == zeroed(4096),
+        r.0 is Ok ==> final(out)@.len() <= MAX_FILE,
+        within(*old(lv), *final(lv), MAX_FILE, MAX_FILE),
 {
     let ghost l0 = h.log();
     let r = h.open(path);
@@ -565,12 +577,13 @@ fn read_chunks<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>, out: &mut Vec<u8>, buf: &
     }
     let fd = r as i32;
     // at its full length from the start: no growing buffer leaves a copy of the key behind
-    *out = Vec::with_capacity(MAX_FILE);
+    *out = octets(MAX_FILE, Tracked(lv));
     let ghost mut c: Strs = Seq::empty();
     let ghost first = seq![Call::Open { path: path@, fd: r }];
     assert(h.log() =~= l0 + first + c.map_values(|b: Seq<u8>| Call::Read { fd, got: b }));
     loop
         invariant
+            within(*old(lv), *lv, MAX_FILE, MAX_FILE),
             out@.len() <= MAX_FILE,
             out@ == joined(c),
             l0 == old(h).log(),
@@ -830,7 +843,7 @@ proof fn lemma_key_failed(l0: Seq<Call>, l1: Seq<Call>, l: Seq<Call>, cert: Seq<
 /// Reads the two files the arguments name and makes the socket (`started`): the certificate file, the key file,
 /// the socket, the signals' descriptor, and the calls made. The key file goes into the caller's `key`, which holds nothing but
 /// zeros after a refusal (tr-43).
-pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>, key: &mut Vec<u8>) -> (r: Result<(Vec<u8>, i32, i32, Ghost<Seq<Call>>), Refusal>)
+pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>, key: &mut Vec<u8>, Tracked(lv): Tracked<&mut Live>) -> (r: Result<(Vec<u8>, i32, i32, Ghost<Seq<Call>>), Refusal>)
     requires
         old(key)@.len() == 0,
     ensures
@@ -841,6 +854,8 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>, key: &mut Vec<u8>) -> 
             x.2,
             x.3@,
         ),
+        r matches Ok(x) ==> x.0@.len() <= MAX_FILE && final(key)@.len() <= MAX_FILE,
+        within(*old(lv), *final(lv), 2 * MAX_FILE, 2 * MAX_FILE),
         r is Err ==> wiped(final(key)@),
         r matches Err(e) ==> old(h).log().len() <= final(h).log().len() && final(h).log().take(old(h).log().len() as int)
             == old(h).log() && allowed_start_err(
@@ -869,7 +884,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>, key: &mut Vec<u8>) -> 
         lemma_args_in(sa);
     }
     let mut cert: Vec<u8> = Vec::new();
-    let (got, Ghost(cg)) = read_file(h, &argv[a.cert], &mut cert);
+    let (got, Ghost(cg)) = read_file(h, &argv[a.cert], &mut cert, Tracked(lv));
     match got {
         Ok(()) => {},
         Err(r) => {
@@ -881,7 +896,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>, key: &mut Vec<u8>) -> 
         },
     }
     let ghost l1 = h.log();
-    let (got, Ghost(kg)) = read_key(h, &argv[a.key], key);
+    let (got, Ghost(kg)) = read_key(h, &argv[a.key], key, Tracked(lv));
     match got {
         Ok(()) => {},
         Err(r) => {
@@ -1569,7 +1584,9 @@ fn serve_keyed<S: Sys>(s: S, key: &mut Vec<u8>) -> (r: (i32, Ghost<Seq<Call>>))
     proof {
         assert(l0 =~= seq![Call::Args(sa)]);
     }
-    let (cert, sock, sig, Ghost(calls)) = match start(&mut h, &argv, key) {
+    // the bytes held from here to the first turn: the files, and all the server is made of
+    let Tracked(mut lv) = meter();
+    let (cert, sock, sig, Ghost(calls)) = match start(&mut h, &argv, key, Tracked(&mut lv)) {
         Ok(x) => x,
         Err(e) => {
             let ghost l1 = h.log();
@@ -1590,8 +1607,14 @@ fn serve_keyed<S: Sys>(s: S, key: &mut Vec<u8>) -> (r: (i32, Ghost<Seq<Call>>))
         lemma_begun_quiet(b, sock, sig);
     }
     let mut io = Host { t: Turns::begin(h, sock, sig, Ghost(b)), until: None };
+    if !(sizes_ok() && ShippedUnits::lays()) {
+        // the compiler gave a type more bytes than the caps of a turn and of the start count: no build does (`mem_ask`'s assertions)
+        let _ = forget(key);
+        io.t.write(b"server: built with sizes its memory bound does not cover\n");
+        io.t.stop_failed();
+    }
     let mut cfg: Option<ServerConfig> = None;
-    let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), cert.as_slice(), key.as_slice(), true, &mut io, &mut cfg);
+    let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), cert.as_slice(), key.as_slice(), true, &mut io, &mut cfg, Tracked(&mut lv));
     // the key file's octets are done with (tr-43): the configuration has its own key
     let _ = forget(key);
     let ghost (sock, sig) = (io.t.sock(), io.t.sig());

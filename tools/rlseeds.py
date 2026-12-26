@@ -141,6 +141,8 @@ for fn, (r, s) in sorted(mx.items(), key=lambda x: -x[1][0]):
     if r > 5000000 or (r > 3000000 and r >= 1.25 * least[fn]):
         print('rlimit-seeds: near: %s takes %d under seed %d, %d under its best seed: a merge may push it over; split it' % (fn, r, s, least[fn]))
 if errs:
+    # the verdict last, also in a pipe or a file, where stdout waits in its buffer and stderr does not
+    sys.stdout.flush()
     for m in errs:
         print('rlimit-seeds: %s' % m, file=sys.stderr)
     sys.exit(1)

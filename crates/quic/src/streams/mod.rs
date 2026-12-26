@@ -140,6 +140,13 @@ pub closed spec fn entry_node() -> nat {
     crate::avl::node_bytes::<Entry>()
 }
 
+pub fn x_entry_node() -> (r: usize)
+    ensures
+        r == entry_node(),
+{
+    crate::avl::x_node_bytes::<Entry>()
+}
+
 /// What an acknowledged or lost frame asks of the allocator at most: the entry's two swaps (three index sets each) and three
 /// nodes of its sending part's ranges. An entry that goes asks for nothing: the trees keep their boxes.
 pub open spec fn frame_ask() -> nat {

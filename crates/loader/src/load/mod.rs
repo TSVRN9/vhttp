@@ -9,6 +9,7 @@ pub mod addr;
 pub mod args;
 pub mod b64;
 pub mod big;
+pub mod boot_mem;
 pub mod der;
 pub mod dershape;
 pub mod fixw;
@@ -26,7 +27,7 @@ use crate::load::args::*;
 #[allow(unused_imports)]
 use crate::load::big::*;
 use crate::load::der::*;
-use crate::load::names::{names, Names, NAMES_MEM};
+use crate::load::names::{names_on, Names, NAMES_MEM};
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::load::names::spec_names;
 use crate::load::pem::*;
@@ -46,6 +47,11 @@ use tls::config::*;
 #[allow(unused_imports)]
 use tls::server_msgs::*;
 use byteq::budget::Budget;
+#[cfg(verus_keep_ghost)]
+use byteq::live::within;
+use byteq::live::{copy, room, Live};
+#[cfg(verus_keep_ghost)]
+use crate::load::boot_mem::*;
 use byteq::wipe::*;
 use vstd::prelude::*;
 
@@ -515,6 +521,23 @@ pub proof fn lemma_tot_take(s: Seq<Seq<u8>>, i: int)
 }
 
 /// The block list's octets: its derived strings and their count are within the PEM input's size.
+/// A block labelled as a certificate is at least 12 of its file's octets.
+proof fn lemma_labels(sb: Seq<SpecPemBlock>)
+    requires
+        forall|j: int| 0 <= j < sb.len() ==> (#[trigger] sb[j]).label == l_cert(),
+    ensures
+        12 * sb.len() <= pem_out_size(sb),
+    decreases sb.len(),
+{
+    if sb.len() > 0 {
+        assert forall|j: int| 0 <= j < sb.drop_last().len() implies (#[trigger] sb.drop_last()[j]).label == l_cert() by {
+            assert(sb.drop_last()[j] == sb[j]);
+        }
+        lemma_labels(sb.drop_last());
+        assert(sb.last().label.len() == 11);
+    }
+}
+
 proof fn lemma_tot_der(sb: Seq<SpecPemBlock>)
     ensures
         tot(sb.map_values(|b: SpecPemBlock| b.der)) + sb.len() <= pem_out_size(sb),
@@ -872,20 +895,23 @@ fn listen_x(argv: &[Vec<u8>], a: &Args, Tracked(bu): Tracked<&mut Budget>) -> (r
     }
 }
 
-fn certs_x(f: &[u8]) -> (r: (Option<Vec<Vec<u8>>>, Ghost<nat>))
+fn certs_x(f: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Option<Vec<Vec<u8>>>, Ghost<nat>))
+    requires
+        sized(),
     ensures
         match r.0 {
             None => spec_certs(f@) is None,
             Some(v) => spec_certs(f@) == Some(v.deep_view()) && v@.len() >= 1 && v@.len() <= f@.len() && tot(
                 v.deep_view(),
-            ) <= f@.len(),
+            ) <= f@.len() && 12 * v@.len() <= f@.len(),
         },
         r.1@ <= 24 * f@.len(),
+        within(*old(lv), *final(lv), m_pem(f@.len()) + 3 * f@.len(), m_pem(f@.len()) + 3 * f@.len()),
 {
     reveal(spec_certs);
     // the certificate file is public: nothing here is wiped
     let mut bs: Vec<PemBlock> = Vec::new();
-    let (ok, Ghost(w0)) = pem(f, &mut bs);
+    let (ok, Ghost(w0)) = pem(f, &mut bs, Tracked(lv));
     if !ok {
         return (None, Ghost(w0));
     }
@@ -898,7 +924,8 @@ fn certs_x(f: &[u8]) -> (r: (Option<Vec<Vec<u8>>>, Ghost<nat>))
         return (None, Ghost(work));
     }
     let lc = l_cert_x();
-    let mut out: Vec<Vec<u8>> = Vec::with_capacity(bs.len());
+    // a certificate's block is 12 of the file's octets (`lemma_labels`), so no push goes past this
+    let mut out: Vec<Vec<u8>> = room(f.len() / 12, Ghost(24), Tracked(lv));
     let mut i: usize = 0;
     proof {
         assert(sb.take(0) =~= Seq::<SpecPemBlock>::empty());
@@ -906,6 +933,7 @@ fn certs_x(f: &[u8]) -> (r: (Option<Vec<Vec<u8>>>, Ghost<nat>))
     }
     while i < bs.len()
         invariant
+            within(*old(lv), *lv, m_pem(f@.len()) + 2 * f@.len() + pem_out_size(sb.take(i as int)), m_pem(f@.len()) + 2 * f@.len() + pem_out_size(sb.take(i as int))),
             sb == bs.deep_view(),
             spec_pem(f@) == Some(sb),
             lc@ == l_cert(),
@@ -920,8 +948,10 @@ fn certs_x(f: &[u8]) -> (r: (Option<Vec<Vec<u8>>>, Ghost<nat>))
     {
         proof {
             assert(sb[i as int] == bs@[i as int]@);
+            lemma_labels(sb.take(i as int));
             lemma_out_size_take_step(sb, i as int);
             lemma_out_size_take(sb, i as int + 1);
+            lemma_out_size_take(sb, i as int);
         }
         let (is_c, Ghost(w1)) = label_is(&bs[i].label, &lc);
         if !is_c {
@@ -932,7 +962,7 @@ fn certs_x(f: &[u8]) -> (r: (Option<Vec<Vec<u8>>>, Ghost<nat>))
             }
             return (None, Ghost(work));
         }
-        out.push(bs[i].der.clone());
+        out.push(copy(bs[i].der.as_slice(), Tracked(lv)));
         proof {
             work = work + 1 + w1 + bs@[i as int].der@.len();
             assert(bs@[i as int].der@ == sb[i as int].der);
@@ -947,6 +977,7 @@ fn certs_x(f: &[u8]) -> (r: (Option<Vec<Vec<u8>>>, Ghost<nat>))
         assert(out.deep_view() =~= sb.map_values(|b: SpecPemBlock| b.der));
         assert(sb.take(bs@.len() as int) =~= sb);
         lemma_tot_der(sb);
+        lemma_labels(sb);
     }
     (Some(out), Ghost(work))
 }
@@ -983,8 +1014,9 @@ proof fn lemma_held_wiped_rejects(h: Held, i: int)
 
 /// The key file's DER and its certificate's (`spec_keyfile`) into `h`. The blocks are zeroed however it ends, and a
 /// refused file leaves nothing at all.
-fn keyfile_x(f: &[u8], h: &mut Held) -> (r: (bool, Ghost<nat>))
+fn keyfile_x(f: &[u8], h: &mut Held, Tracked(lv): Tracked<&mut Live>) -> (r: (bool, Ghost<nat>))
     requires
+        sized(),
         held_new(*old(h)),
     ensures
         r.0 ==> spec_keyfile(f@) == Some((final(h).kd@, cert_of(final(h).kc@, final(h).bs@.len() == 1)))
@@ -993,9 +1025,10 @@ fn keyfile_x(f: &[u8], h: &mut Held) -> (r: (bool, Ghost<nat>))
         blocks_wiped(final(h).bs@),
         r.0 && final(h).bs@.len() == 1 ==> final(h).kc@.len() == 0,
         r.1@ <= 15 * f@.len() + 30,
+        within(*old(lv), *final(lv), m_pem(f@.len()) + 2 * f@.len(), m_pem(f@.len()) + 2 * f@.len()),
 {
     reveal(spec_keyfile);
-    let (ok, Ghost(w0)) = pem(f, &mut h.bs);
+    let (ok, Ghost(w0)) = pem(f, &mut h.bs, Tracked(lv));
     if !ok {
         assert(h.kd@ =~= zeroed(0) && h.kc@ =~= zeroed(0));
         return (false, Ghost(w0));
@@ -1019,7 +1052,7 @@ fn keyfile_x(f: &[u8], h: &mut Held) -> (r: (bool, Ghost<nat>))
             proof {
                 w1 = w1 + h.bs[0].der@.len();
             }
-            h.kd = h.bs[0].der.clone();
+            h.kd = copy(h.bs[0].der.as_slice(), Tracked(lv));
             r = true;
         } else if is_k {
             proof {
@@ -1034,8 +1067,8 @@ fn keyfile_x(f: &[u8], h: &mut Held) -> (r: (bool, Ghost<nat>))
                 proof {
                     w1 = w1 + h.bs[0].der@.len() + h.bs[1].der@.len();
                 }
-                h.kd = h.bs[0].der.clone();
-                h.kc = h.bs[1].der.clone();
+                h.kd = copy(h.bs[0].der.as_slice(), Tracked(lv));
+                h.kc = copy(h.bs[1].der.as_slice(), Tracked(lv));
                 r = true;
             }
         }
@@ -1090,11 +1123,12 @@ spec fn part_lens(n: Seq<u8>, e: Seq<u8>, d: Seq<u8>, p: Seq<u8>, q: Seq<u8>) ->
 
 /// `key_rsa`'s second part: the Pratt certificates check, and p and q are among their primes.
 #[verifier::spinoff_prover]
-fn rsa_primes_x(kcert: &KeyCert, p: &Vec<u8>, q: &Vec<u8>, Ghost(cb): Ghost<Seq<u8>>, Ghost(a): Ghost<nat>) -> (r: (
+fn rsa_primes_x(kcert: &KeyCert, p: &Vec<u8>, q: &Vec<u8>, Ghost(cb): Ghost<Seq<u8>>, Ghost(a): Ghost<nat>, Tracked(lv): Tracked<&mut Live>) -> (r: (
     bool,
     Ghost<nat>,
 ))
     requires
+        forall|j: int| 0 <= j < kcert.nodes@.len() ==> (#[trigger] kcert.nodes@[j]).q@.len() <= cb.len(),
         spec_key_cert(cb) == Some(kcert@),
         kcert.wf(),
         p@.len() <= a,
@@ -1102,11 +1136,12 @@ fn rsa_primes_x(kcert: &KeyCert, p: &Vec<u8>, q: &Vec<u8>, Ghost(cb): Ghost<Seq<
     ensures
         r.0 == rsa_primes(kcert@.nodes, p@, q@),
         r.1@ <= c_pratt(cb.len()) + 2 * (11 * cb.len() + 10 * cb.len() * a),
+        within(*old(lv), *final(lv), 0nat, 3 * cb.len() + 3 * a + 12_000),
 {
     // the key checks are CT roots: each runs whole, and only the combined verdict is branched on
-    let (nodes, Ghost(w3)) = check_nodes(kcert.nodes.as_slice(), kcert.fs.as_slice(), kcert.nf.as_slice());
-    let (p_in, Ghost(w4)) = prime_listed(kcert.nodes.as_slice(), p.as_slice());
-    let (q_in, Ghost(w5)) = prime_listed(kcert.nodes.as_slice(), q.as_slice());
+    let (nodes, Ghost(w3)) = check_nodes(kcert.nodes.as_slice(), kcert.fs.as_slice(), kcert.nf.as_slice(), Ghost(cb.len()), Tracked(lv));
+    let (p_in, Ghost(w4)) = prime_listed(kcert.nodes.as_slice(), p.as_slice(), Ghost(cb.len()), Tracked(lv));
+    let (q_in, Ghost(w5)) = prime_listed(kcert.nodes.as_slice(), q.as_slice(), Ghost(cb.len()), Tracked(lv));
     proof {
         lemma_listed_view(kcert.nodes@, kcert.fs@, kcert.nf@, os2ip(p@));
         lemma_listed_view(kcert.nodes@, kcert.fs@, kcert.nf@, os2ip(q@));
@@ -1118,11 +1153,12 @@ fn rsa_primes_x(kcert: &KeyCert, p: &Vec<u8>, q: &Vec<u8>, Ghost(cb): Ghost<Seq<
 /// The certificate's judgement: the arithmetic clauses, then the primes. `kcert` is the caller's, and is zeroed however
 /// this ends (tr-43): it names p and q.
 #[verifier::spinoff_prover]
-fn rsa_judged(kcert: &mut KeyCert, n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Vec<u8>, q: &Vec<u8>, Ghost(c): Ghost<Seq<u8>>, Ghost(kd): Ghost<Seq<u8>>) -> (r: (
+fn rsa_judged(kcert: &mut KeyCert, n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Vec<u8>, q: &Vec<u8>, Ghost(c): Ghost<Seq<u8>>, Ghost(kd): Ghost<Seq<u8>>, Tracked(lv): Tracked<&mut Live>) -> (r: (
     Result<(), LoadErr>,
     Ghost<nat>,
 ))
     requires
+        forall|j: int| 0 <= j < old(kcert).nodes@.len() ==> (#[trigger] old(kcert).nodes@[j]).q@.len() <= c.len(),
         spec_pkcs8(kd) == Some(SpecKeyDer::Rsa { n: n@, e: e@, d: d@, p: p@, q: q@ }),
         n@.len() + e@.len() + d@.len() + p@.len() + q@.len() <= kd.len(),
         spec_key_cert(c) == Some(old(kcert)@),
@@ -1136,8 +1172,10 @@ fn rsa_judged(kcert: &mut KeyCert, n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Ve
             Err(x) => allowed_key_err(kd, Some(c), x),
         },
         r.1@ <= c_judged(kd.len(), c.len()),
+        within(*old(lv), *final(lv), 0nat, 3 * c.len() + 3 * kd.len() + 14_100),
 {
-    let (arith, Ghost(w2)) = rsa_arith_ok(n, e, d, p, q, &kcert.kp, &kcert.kq);
+    hide(c_rsa_arith_ok);
+    let (arith, Ghost(w2)) = rsa_arith_ok(n, e, d, p, q, &kcert.kp, &kcert.kq, Tracked(lv));
     proof {
         lemma_rsa_arith_bound(n@, e@, d@, p@, q@, kcert, kd.len(), c.len());
     }
@@ -1154,7 +1192,7 @@ fn rsa_judged(kcert: &mut KeyCert, n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Ve
     proof {
         reveal(part_lens);
     }
-    let (primes, Ghost(wp)) = rsa_primes_x(kcert, p, q, Ghost(c), Ghost(kd.len()));
+    let (primes, Ghost(wp)) = rsa_primes_x(kcert, p, q, Ghost(c), Ghost(kd.len()), Tracked(lv));
     let Ghost(wk) = forget_cert(kcert);
     proof {
         lemma_c_judged(kd.len(), c.len(), w2, wp, wk);
@@ -1170,7 +1208,7 @@ fn rsa_judged(kcert: &mut KeyCert, n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Ve
 
 /// `key_rsa`'s last part: d at n's length, the copies. d, p and q are the caller's, and
 /// are zeroed.
-fn rsa_make(n: Vec<u8>, e: Vec<u8>, d: &mut Vec<u8>, p: &mut Vec<u8>, q: &mut Vec<u8>, Ghost(a): Ghost<nat>) -> (r: (
+fn rsa_make(n: Vec<u8>, e: Vec<u8>, d: &mut Vec<u8>, p: &mut Vec<u8>, q: &mut Vec<u8>, Ghost(a): Ghost<nat>, Tracked(lv): Tracked<&mut Live>) -> (r: (
     SigningKey,
     PubKey,
     Ghost<nat>,
@@ -1187,14 +1225,15 @@ fn rsa_make(n: Vec<u8>, e: Vec<u8>, d: &mut Vec<u8>, p: &mut Vec<u8>, q: &mut Ve
         r.1@ == (SpecSpki::Rsa { n: n@, e: e@ }),
         r.0.octets() <= a,
         r.2@ <= 3 * a,
+        within(*old(lv), *final(lv), 2 * a, 2 * a),
 {
     proof {
         reveal(part_lens);
     }
-    let (dp, Ghost(w6)) = crate::load::big::pad(d, n.len());
-    let pk = PubKey::Rsa(n.clone(), e.clone());
+    let (dp, Ghost(w6)) = crate::load::big::pad(d, n.len(), Tracked(lv));
+    let pk = PubKey::Rsa(copy(n.as_slice(), Tracked(lv)), copy(e.as_slice(), Tracked(lv)));
     let ghost wc = n@.len() + e@.len();
-    let (kp, kq) = (p.clone(), q.clone());
+    let (kp, kq) = (copy(p.as_slice(), Tracked(lv)), copy(q.as_slice(), Tracked(lv)));
     let ghost wk = p@.len() + q@.len();
     // the key holds its own copies (tr-43)
     let Ghost(z0) = forget(d);
@@ -1225,8 +1264,10 @@ fn key_rsa_in(
     lone: bool,
     Ghost(kd): Ghost<Seq<u8>>,
     Ghost(w0): Ghost<nat>,
+    Tracked(lv): Tracked<&mut Live>,
 ) -> (r: (Result<(SigningKey, PubKey), LoadErr>, Ghost<nat>))
     requires
+        sized(),
         spec_pkcs8(kd) == Some(SpecKeyDer::Rsa { n: n@, e: e@, d: old(d)@, p: old(p)@, q: old(q)@ }),
         n@.len() + e@.len() + old(d)@.len() + old(p)@.len() + old(q)@.len() <= kd.len(),
         w0 <= 26 * kd.len() + 24,
@@ -1240,6 +1281,7 @@ fn key_rsa_in(
             Err(e) => allowed_key_err(kd, cert_of(c@, lone), e),
         },
         w0 + r.1@ <= c_key(kd.len() + opt_len(cert_of(c@, lone))),
+        within(*old(lv), *final(lv), 157 * c@.len() + 5 * kd.len() + 14_100, 157 * c@.len() + 5 * kd.len() + 14_100),
 {
     reveal(spec_key);
     let ghost cl = opt_len(cert_of(c@, lone));
@@ -1247,7 +1289,7 @@ fn key_rsa_in(
     let r = if lone {
         Err(LoadErr::KeyFile)
     } else {
-        let (kcr, Ghost(w)) = key_cert(c.as_slice());
+        let (kcr, Ghost(w)) = key_cert(c.as_slice(), Tracked(lv));
         proof {
             w1 = w;
         }
@@ -1259,7 +1301,7 @@ fn key_rsa_in(
                 Err(LoadErr::RsaPrimality)
             },
             Some(mut kcert) => {
-                let (j, Ghost(w)) = rsa_judged(&mut kcert, &n, &e, d, p, q, Ghost(c@), Ghost(kd));
+                let (j, Ghost(w)) = rsa_judged(&mut kcert, &n, &e, d, p, q, Ghost(c@), Ghost(kd), Tracked(lv));
                 proof {
                     wj = w;
                 }
@@ -1276,7 +1318,7 @@ fn key_rsa_in(
         }
         return (Err(x), Ghost(w1 + wj + (z0 + z1 + z2)));
     }
-    let (k, pk, Ghost(wm)) = rsa_make(n, e, d, p, q, Ghost(kd.len()));
+    let (k, pk, Ghost(wm)) = rsa_make(n, e, d, p, q, Ghost(kd.len()), Tracked(lv));
     proof {
         lemma_c_key_rsa(kd.len(), cl, w0, w1, wj, wm);
     }
@@ -1296,8 +1338,10 @@ fn key_rsa(
     lone: bool,
     Ghost(kd): Ghost<Seq<u8>>,
     Ghost(w0): Ghost<nat>,
+    Tracked(lv): Tracked<&mut Live>,
 ) -> (r: (Result<(SigningKey, PubKey), LoadErr>, Ghost<nat>))
     requires
+        sized(),
         spec_pkcs8(kd) == Some(SpecKeyDer::Rsa { n: n@, e: e@, d: d@, p: p@, q: q@ }),
         n@.len() + e@.len() + d@.len() + p@.len() + q@.len() <= kd.len(),
         w0 <= 26 * kd.len() + 24,
@@ -1308,12 +1352,13 @@ fn key_rsa(
             Err(e) => allowed_key_err(kd, cert_of(c@, lone), e),
         },
         w0 + r.1@ <= c_key(kd.len() + opt_len(cert_of(c@, lone))),
+        within(*old(lv), *final(lv), 157 * c@.len() + 5 * kd.len() + 14_100, 157 * c@.len() + 5 * kd.len() + 14_100),
 {
-    key_rsa_in(n, e, &mut d, &mut p, &mut q, c, lone, Ghost(kd), Ghost(w0))
+    key_rsa_in(n, e, &mut d, &mut p, &mut q, c, lone, Ghost(kd), Ghost(w0), Tracked(lv))
 }
 
 /// `key_x`'s P-256 key. `d` is the caller's and is zeroed however this ends: a key holds its own copy (tr-43).
-fn key_p256(d: &mut [u8; 32], c: Ghost<Seq<u8>>, lone: bool, Ghost(kd): Ghost<Seq<u8>>) -> (r: (Result<(SigningKey, PubKey), LoadErr>, Ghost<nat>))
+fn key_p256(d: &mut [u8; 32], c: Ghost<Seq<u8>>, lone: bool, Ghost(kd): Ghost<Seq<u8>>, Tracked(lv): Tracked<&mut Live>) -> (r: (Result<(SigningKey, PubKey), LoadErr>, Ghost<nat>))
     requires
         spec_pkcs8(kd) == Some(SpecKeyDer::P256 { d: old(d)@ }),
     ensures
@@ -1324,13 +1369,14 @@ fn key_p256(d: &mut [u8; 32], c: Ghost<Seq<u8>>, lone: bool, Ghost(kd): Ghost<Se
             Err(e) => allowed_key_err(kd, cert_of(c@, lone), e),
         },
         r.1@ <= c_p256_public_key() + 32,
+        within(*old(lv), *final(lv), 32nat, 32nat),
 {
     reveal(spec_key);
     if !lone {
         wipe32(d);
         return (Err(LoadErr::KeyFile), Ghost(0));
     }
-    let (sk, w) = p256_signing_key(d);
+    let (sk, w) = p256_signing_key(d, Tracked(lv));
     wipe32(d);
     match sk {
         None => (Err(LoadErr::KeyRange), w),
@@ -1348,7 +1394,9 @@ proof fn lemma_p256_room(kd: Seq<u8>)
 /// The signing key and the public key its certificate must hold (`spec_key`). `lone`: the key file holds no certificate.
 /// Its work is `c_key` of the key file's octets: `pkcs8`, then P-256's public key, or the RSA key's checks. It owns the
 /// parsed key and does one thing with it: `key_p256` or `key_rsa`, whose contracts say that it is zeroed however they end.
-fn key_x(kd: &[u8], kc: &Vec<u8>, lone: bool) -> (r: (Result<(SigningKey, PubKey), LoadErr>, Ghost<nat>))
+fn key_x(kd: &[u8], kc: &Vec<u8>, lone: bool, Tracked(lv): Tracked<&mut Live>) -> (r: (Result<(SigningKey, PubKey), LoadErr>, Ghost<nat>))
+    requires
+        sized(),
     ensures
         match r.0 {
             Ok((k, p)) => spec_key(kd@, cert_of(kc@, lone)) == Ok::<(SpecSigningKey, SpecSpki), LoadErr>((k@, p@)) && k.octets()
@@ -1356,9 +1404,10 @@ fn key_x(kd: &[u8], kc: &Vec<u8>, lone: bool) -> (r: (Result<(SigningKey, PubKey
             Err(e) => allowed_key_err(kd@, cert_of(kc@, lone), e),
         },
         r.1@ <= c_key(kd@.len() + opt_len(cert_of(kc@, lone))),
+        within(*old(lv), *final(lv), m_key(kd@.len(), kc@.len()), m_key(kd@.len(), kc@.len())),
 {
     reveal(spec_key);
-    let (kdr, Ghost(w0)) = pkcs8(kd);
+    let (kdr, Ghost(w0)) = pkcs8(kd, Tracked(lv));
     proof {
         lemma_c_key_lb(kd@.len() + opt_len(cert_of(kc@, lone)));
     }
@@ -1369,14 +1418,14 @@ fn key_x(kd: &[u8], kc: &Vec<u8>, lone: bool) -> (r: (Result<(SigningKey, PubKey
             proof {
                 lemma_p256_room(kd@);
             }
-            let (r, Ghost(w1)) = key_p256(&mut d, Ghost(kc@), lone, Ghost(kd@));
+            let (r, Ghost(w1)) = key_p256(&mut d, Ghost(kc@), lone, Ghost(kd@), Tracked(lv));
             (r, Ghost(w0 + w1))
         },
         Some(KeyDer::Rsa { n, e, d, p, q }) => {
             proof {
                 assert(spec_pkcs8(kd@) == Some(SpecKeyDer::Rsa { n: n@, e: e@, d: d@, p: p@, q: q@ }));
             }
-            let (r, Ghost(w1)) = key_rsa(n, e, d, p, q, kc, lone, Ghost(kd@), Ghost(w0));
+            let (r, Ghost(w1)) = key_rsa(n, e, d, p, q, kc, lone, Ghost(kd@), Ghost(w0), Tracked(lv));
             (r, Ghost(w0 + w1))
         },
     }
@@ -1445,8 +1494,10 @@ proof fn lemma_parse_done(cd: Seq<Seq<u8>>, chain: Seq<Vec<u8>>, v: Seq<CertInfo
     assert(infos(cd) =~= cinfo(chain, v));
 }
 
-/// Every certificate's fields (`all_parse`, `infos`), at most 703 + 139 |c| units per certificate.
-fn parse_all(chain: &Vec<Vec<u8>>) -> (r: (Option<Vec<CertInfo>>, Ghost<nat>))
+/// `parse_all` into `v`, which has room for them. Every certificate's fields (`all_parse`, `infos`), at most 703 + 139 |c| units per certificate.
+fn parse_into(chain: &Vec<Vec<u8>>, v: Vec<CertInfo>) -> (r: (Option<Vec<CertInfo>>, Ghost<nat>))
+    requires
+        v@.len() == 0,
     ensures
         match r.0 {
             None => !all_parse(chain.deep_view()),
@@ -1459,7 +1510,7 @@ fn parse_all(chain: &Vec<Vec<u8>>) -> (r: (Option<Vec<CertInfo>>, Ghost<nat>))
 {
     let ghost cd = chain.deep_view();
     let ghost mut work: nat = 0;
-    let mut v: Vec<CertInfo> = Vec::with_capacity(chain.len());
+    let mut v = v;
     let mut i: usize = 0;
     proof {
         assert(cd.take(0) =~= Seq::<Seq<u8>>::empty());
@@ -1504,6 +1555,24 @@ fn parse_all(chain: &Vec<Vec<u8>>) -> (r: (Option<Vec<CertInfo>>, Ghost<nat>))
         assert(cd.take(chain@.len() as int) =~= cd);
     }
     (Some(v), Ghost(work))
+}
+
+/// Every certificate's fields (`all_parse`, `infos`), at most 703 + 139 |c| units per certificate.
+fn parse_all(chain: &Vec<Vec<u8>>, Tracked(lv): Tracked<&mut Live>) -> (r: (Option<Vec<CertInfo>>, Ghost<nat>))
+    requires
+        sized(),
+    ensures
+        match r.0 {
+            None => !all_parse(chain.deep_view()),
+            Some(v) => all_parse(chain.deep_view()) && ranges_wf(chain@, v@) && infos(chain.deep_view()) == cinfo(
+                chain@,
+                v@,
+            ),
+        },
+        r.1@ <= 703 * chain@.len() + 139 * tot(chain.deep_view()),
+        within(*old(lv), *final(lv), 96 * chain@.len(), 96 * chain@.len()),
+{
+    parse_into(chain, room(chain.len(), Ghost(96), Tracked(lv)))
 }
 
 /// The end-entity certificate holds `pk`, at most 2 |b| units.
@@ -1673,8 +1742,9 @@ fn order_x(chain: &Vec<Vec<u8>>, v: &Vec<CertInfo>) -> (r: (bool, Ghost<nat>))
 
 /// `schemes` of the parsed chain, when `schemes_ok`: the last certificate's issuer/subject comparison, one unit per
 /// scheme.
-fn schemes_x(chain: &Vec<Vec<u8>>, v: &Vec<CertInfo>) -> (r: (Option<Vec<u16>>, Ghost<nat>))
+fn schemes_x(chain: &Vec<Vec<u8>>, v: &Vec<CertInfo>, Tracked(lv): Tracked<&mut Live>) -> (r: (Option<Vec<u16>>, Ghost<nat>))
     requires
+        sized(),
         ranges_wf(chain@, v@),
         v@.len() >= 1,
     ensures
@@ -1683,6 +1753,7 @@ fn schemes_x(chain: &Vec<Vec<u8>>, v: &Vec<CertInfo>) -> (r: (Option<Vec<u16>>, 
             Some(s) => schemes_ok(cinfo(chain@, v@)) && s@ == schemes(cinfo(chain@, v@)),
         },
         r.1@ <= chain@.len() + tot(chain.deep_view()),
+        within(*old(lv), *final(lv), 2 * chain@.len(), 2 * chain@.len()),
 {
     reveal(schemes_ok);
     reveal(schemes);
@@ -1707,10 +1778,11 @@ fn schemes_x(chain: &Vec<Vec<u8>>, v: &Vec<CertInfo>) -> (r: (Option<Vec<u16>>, 
     } else {
         v.len()
     };
-    let mut out: Vec<u16> = Vec::with_capacity(m);
+    let mut out: Vec<u16> = room(m, Ghost(2), Tracked(lv));
     let mut i: usize = 0;
     while i < m
         invariant
+            within(*old(lv), *lv, 2 * m, 2 * m),
             v@.len() == chain@.len(),
             c == cinfo(chain@, v@),
             m == covered(c),
@@ -1759,8 +1831,9 @@ fn schemes_x(chain: &Vec<Vec<u8>>, v: &Vec<CertInfo>) -> (r: (Option<Vec<u16>>, 
 //# from any TLS version, with the exception of the end-entity certificate
 //# which MUST be first.
 /// The chain's checks and its `chain_schemes` (`spec_chain`), at most 710 units per certificate and 145 per octet.
-pub fn chain_x(chain: &Vec<Vec<u8>>, pk: &PubKey) -> (r: (Result<Vec<u16>, LoadErr>, Ghost<nat>))
+pub fn chain_x(chain: &Vec<Vec<u8>>, pk: &PubKey, Tracked(lv): Tracked<&mut Live>) -> (r: (Result<Vec<u16>, LoadErr>, Ghost<nat>))
     requires
+        sized(),
         chain@.len() >= 1,
     ensures
         match r.0 {
@@ -1768,11 +1841,12 @@ pub fn chain_x(chain: &Vec<Vec<u8>>, pk: &PubKey) -> (r: (Result<Vec<u16>, LoadE
             Err(e) => allowed_chain_err(chain.deep_view(), pk@, e),
         },
         r.1@ <= 710 * chain@.len() + 145 * tot(chain.deep_view()),
+        within(*old(lv), *final(lv), 98 * chain@.len(), 98 * chain@.len()),
 {
     reveal(spec_chain);
     let ghost cd = chain.deep_view();
     let ghost mut work: nat = 0;
-    let (pa, Ghost(w0)) = parse_all(chain);
+    let (pa, Ghost(w0)) = parse_all(chain, Tracked(lv));
     proof {
         work = work + w0;
     }
@@ -1808,7 +1882,7 @@ pub fn chain_x(chain: &Vec<Vec<u8>>, pk: &PubKey) -> (r: (Result<Vec<u16>, LoadE
     if !o {
         return (Err(LoadErr::ChainOrder), Ghost(work));
     }
-    let (sr, Ghost(w3)) = schemes_x(chain, &v);
+    let (sr, Ghost(w3)) = schemes_x(chain, &v, Tracked(lv));
     proof {
         work = work + w3;
     }
@@ -1932,8 +2006,9 @@ fn load_front(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, Tracked(bu): Tra
 
 /// The loader (`spec_load`): the server's configuration and listen address from the operator's arguments, certificate file and key file.
 /// Its work is `c_load`: linear in the octets, the RSA key's checks, and `build_config`'s.
-pub fn load(argv: &[Vec<u8>], cert: &[u8], key: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
+pub fn load(argv: &[Vec<u8>], cert: &[u8], key: &[u8], Tracked(bu): Tracked<&mut Budget>, Tracked(lv): Tracked<&mut Live>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
     requires
+        sized(),
         old(bu).n() >= c_load(argv@.map_values(|v: Vec<u8>| v@), files_of(argv@.map_values(|v: Vec<u8>| v@), cert@, key@)),
     ensures
         0 <= old(bu).n() - final(bu).n() <= r.1@,
@@ -1950,6 +2025,7 @@ pub fn load(argv: &[Vec<u8>], cert: &[u8], key: &[u8], Tracked(bu): Tracked<&mut
             Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), files_of(argv@.map_values(|v: Vec<u8>| v@), cert@, key@), e),
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), files_of(argv@.map_values(|v: Vec<u8>| v@), cert@, key@)),
+        within(*old(lv), *final(lv), m_load(cert@.len(), key@.len()), m_load(cert@.len(), key@.len())),
 {
     let ghost sa = argv@.map_values(|v: Vec<u8>| v@);
     let ghost sf = files_of(sa, cert@, key@);
@@ -1968,7 +2044,7 @@ pub fn load(argv: &[Vec<u8>], cert: &[u8], key: &[u8], Tracked(bu): Tracked<&mut
         lemma_tot_ge(sf, a.cert as int);
         lemma_tot_ge(sf, a.key as int);
     }
-    let (cr, Ghost(w2)) = certs_x(cert);
+    let (cr, Ghost(w2)) = certs_x(cert, Tracked(lv));
     proof {
         work = work + w2;
         lemma_c_load(sa, sf, sf[a.cert as int].len(), 0, 0, 0, w0, w1, w2, 0, 0, 0, 0);
@@ -1977,13 +2053,15 @@ pub fn load(argv: &[Vec<u8>], cert: &[u8], key: &[u8], Tracked(bu): Tracked<&mut
         None => return (Err(LoadErr::CertFile), Ghost(work)),
         Some(c) => c,
     };
-    load_own(argv, key, Ghost(sf), a, listen, chain, Ghost(w0), Ghost(w2), Tracked(bu))
+    load_own(argv, key, Ghost(sf), a, listen, chain, Ghost(w0), Ghost(w2), Tracked(bu), Tracked(lv))
 }
 
 /// The owner of the key file's octets and of the chain that holds the signing key: `load_back` leaves both zeroed, or the chain checked,
 /// and then nothing refuses it: the configuration takes it, and the key in it stays where it is.
-fn load_own(argv: &[Vec<u8>], kf: &[u8], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: Addr, chain: Vec<Vec<u8>>, Ghost(w0): Ghost<nat>, Ghost(w2): Ghost<nat>, Tracked(bu): Tracked<&mut Budget>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
+fn load_own(argv: &[Vec<u8>], kf: &[u8], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: Addr, chain: Vec<Vec<u8>>, Ghost(w0): Ghost<nat>, Ghost(w2): Ghost<nat>, Tracked(bu): Tracked<&mut Budget>, Tracked(lv): Tracked<&mut Live>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
     requires
+        sized(),
+        12 * chain@.len() <= sf[a.cert as int].len(),
         spec_args(argv@.map_values(|v: Vec<u8>| v@)) == Some(a@),
         sf.len() == argv@.len(),
         a.cert < sf.len(),
@@ -2012,10 +2090,11 @@ fn load_own(argv: &[Vec<u8>], kf: &[u8], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args
             Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), sf, e),
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), sf),
+        within(*old(lv), *final(lv), m_pem(kf@.len()) + 2 * kf@.len() + m_key(2 * kf@.len(), 2 * kf@.len()) + m_end(sf[a.cert as int].len()) + 176, m_pem(kf@.len()) + 2 * kf@.len() + m_key(2 * kf@.len(), 2 * kf@.len()) + m_end(sf[a.cert as int].len()) + 176),
 {
     let mut h = Held { bs: Vec::new(), kd: Vec::new(), kc: Vec::new() };
-    let mut v: Vec<CertChain> = Vec::new();
-    let (br, Ghost(w)) = load_back(argv, kf, Ghost(sf), a, listen, chain, &mut h, &mut v, Ghost(w0), Ghost(w2), Tracked(bu));
+    let mut v: Vec<CertChain> = room(1, Ghost(176), Tracked(lv));
+    let (br, Ghost(w)) = load_back(argv, kf, Ghost(sf), a, listen, chain, &mut h, &mut v, Ghost(w0), Ghost(w2), Tracked(bu), Tracked(lv));
     match br {
         Err(e) => (Err(e), Ghost(w)),
         Ok((t, names)) => (Ok(Loaded { cfg: ServerConfig::new(v, t), listen, names }), Ghost(w)),
@@ -2026,8 +2105,10 @@ fn load_own(argv: &[Vec<u8>], kf: &[u8], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args
 /// configuration's tables. The key file's octets are in `h` and the signing key in `v`, both the caller's: `h` is zeroed
 /// however it ends, `v` holds the configuration's one chain on `Ok`, and a refusal leaves no key in it. `w0` and `w2` are the work of the arguments and the certificate file, already spent.
 #[verifier::spinoff_prover]
-fn load_back(argv: &[Vec<u8>], kf: &[u8], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: Addr, chain: Vec<Vec<u8>>, h: &mut Held, v: &mut Vec<CertChain>, Ghost(w0): Ghost<nat>, Ghost(w2): Ghost<nat>, Tracked(bu): Tracked<&mut Budget>) -> (r: (Result<(ConfigTables, Names), LoadErr>, Ghost<nat>))
+fn load_back(argv: &[Vec<u8>], kf: &[u8], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: Addr, chain: Vec<Vec<u8>>, h: &mut Held, v: &mut Vec<CertChain>, Ghost(w0): Ghost<nat>, Ghost(w2): Ghost<nat>, Tracked(bu): Tracked<&mut Budget>, Tracked(lv): Tracked<&mut Live>) -> (r: (Result<(ConfigTables, Names), LoadErr>, Ghost<nat>))
     requires
+        sized(),
+        12 * chain@.len() <= sf[a.cert as int].len(),
         spec_args(argv@.map_values(|v: Vec<u8>| v@)) == Some(a@),
         sf.len() == argv@.len(),
         a.cert < sf.len(),
@@ -2059,7 +2140,12 @@ fn load_back(argv: &[Vec<u8>], kf: &[u8], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Arg
             Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), sf, e),
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), sf),
+        within(*old(lv), *final(lv), m_pem(kf@.len()) + 2 * kf@.len() + m_key(2 * kf@.len(), 2 * kf@.len()) + m_end(sf[a.cert as int].len()), m_pem(kf@.len()) + 2 * kf@.len() + m_key(2 * kf@.len(), 2 * kf@.len()) + m_end(sf[a.cert as int].len())),
 {
+    // the bytes are a sum of the callees' named bounds
+    hide(m_pem);
+    hide(m_end);
+    hide(m_key);
     hide(c_load);
     hide(cfg_cand);
     let ghost sa = argv@.map_values(|v: Vec<u8>| v@);
@@ -2073,7 +2159,7 @@ fn load_back(argv: &[Vec<u8>], kf: &[u8], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Arg
     let ghost fc = sf[a.cert as int].len();
     let ghost cn = chain@.len();
     let ghost ct = tot(chain.deep_view());
-    let (kr, Ghost(w3)) = keyfile_x(kf, h);
+    let (kr, Ghost(w3)) = keyfile_x(kf, h, Tracked(lv));
     let ghost fk = sf[a.key as int].len();
     proof {
         work = work + w3;
@@ -2083,15 +2169,17 @@ fn load_back(argv: &[Vec<u8>], kf: &[u8], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Arg
         return (Err(LoadErr::KeyFile), Ghost(work));
     }
     let ghost kdv = h.kd@;
+    let ghost (kd0, kc0) = (h.kd@.len(), h.kc@.len());
     let lone = h.bs.len() == 1;
     let ghost kcv = cert_of(h.kc@, lone);
-    let (ky, Ghost(w4)) = key_x(h.kd.as_slice(), &h.kc, lone);
+    let (ky, Ghost(w4)) = key_x(h.kd.as_slice(), &h.kc, lone, Tracked(lv));
     // the key's DER and its certificate's are done with (tr-43)
     let Ghost(z0) = forget(&mut h.kd);
     let Ghost(z1) = forget(&mut h.kc);
     proof {
         work = work + w4 + z0 + z1;
         lemma_c_key_mono(kdv.len() + opt_len(kcv), 2 * tot(sf));
+        crate::load::boot_mem::lemma_m_key(kd0, kc0, 2 * kf@.len(), 2 * kf@.len());
         lemma_c_load(sa, sf, fc, fk, 0, 0, w0, w1, w2, w3 + z0 + z1, w4, 0, 0);
     }
     let (key, pk) = match ky {
@@ -2103,7 +2191,7 @@ fn load_back(argv: &[Vec<u8>], kf: &[u8], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Arg
         assert(work <= c_pre(sa, sf, fc, fk));
     }
     v.push(CertChain { der: Vec::new(), chain_schemes: Vec::new(), key });
-    load_end(argv, Ghost(sf), a, listen, chain, v, pk, Ghost(kdv), Ghost(kcv), Ghost(work), Tracked(bu))
+    load_end(argv, Ghost(sf), a, listen, chain, v, pk, Ghost(kdv), Ghost(kcv), Ghost(work), Tracked(bu), Tracked(lv))
 }
 
 /// `spec_load` and `cfg_cand` once the files are read and the key is checked: what is left is the chain.
@@ -2165,8 +2253,10 @@ proof fn lemma_first_len(chain: Seq<Seq<u8>>)
 /// key is in `v`, the caller's, with no chain yet, and never leaves it: on `Ok` its chain is beside it, else it is zeroed.
 /// `wp` is the work spent.
 #[verifier::spinoff_prover]
-fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: Addr, chain: Vec<Vec<u8>>, v: &mut Vec<CertChain>, pk: PubKey, Ghost(kdv): Ghost<Seq<u8>>, Ghost(kcv): Ghost<Option<Seq<u8>>>, Ghost(wp): Ghost<nat>, Tracked(bu): Tracked<&mut Budget>) -> (r: (Result<(ConfigTables, Names), LoadErr>, Ghost<nat>))
+fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: Addr, chain: Vec<Vec<u8>>, v: &mut Vec<CertChain>, pk: PubKey, Ghost(kdv): Ghost<Seq<u8>>, Ghost(kcv): Ghost<Option<Seq<u8>>>, Ghost(wp): Ghost<nat>, Tracked(bu): Tracked<&mut Budget>, Tracked(lv): Tracked<&mut Live>) -> (r: (Result<(ConfigTables, Names), LoadErr>, Ghost<nat>))
     requires
+        sized(),
+        12 * chain@.len() <= sf[a.cert as int].len(),
         spec_args(argv@.map_values(|v: Vec<u8>| v@)) == Some(a@),
         sf.len() == argv@.len(),
         a.cert < sf.len(),
@@ -2202,10 +2292,13 @@ fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: A
             Err(e) => final(v)@.len() == 1 && chains_wiped(final(v)@) && allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), sf, e),
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), sf),
+        within(*old(lv), *final(lv), m_end(sf[a.cert as int].len()), m_end(sf[a.cert as int].len())),
 {
     hide(spec_load);
+    hide(c_build_config);
     hide(cfg_cand);
     hide(c_load);
+    hide(c_pre);
     let ghost sa = argv@.map_values(|v: Vec<u8>| v@);
     let ghost mut work: nat = wp;
     let ghost fc = sf[a.cert as int].len();
@@ -2218,7 +2311,7 @@ fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: A
         lemma_tot_ge(sf, a.key as int);
         lemma_load_tail(sa, sf, a@, listen, chain.deep_view(), kdv, kcv, key@, pk@);
     }
-    let (cs_r, Ghost(w5)) = chain_x(&chain, &pk);
+    let (cs_r, Ghost(w5)) = chain_x(&chain, &pk, Tracked(lv));
     proof {
         work = work + w5;
         lemma_c_load_end(sa, sf, fc, fk, cn, ct, wp, w5, 0);
@@ -2235,19 +2328,20 @@ fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: A
                 lemma_tot_ge(chain.deep_view(), 0);
                 lemma_c_load_end(sa, sf, fc, fk, cn, ct, wp, w5 + 19 * chain.deep_view()[0].len() + 1, 0);
             }
-            let nm = names(chain[0].as_slice(), Tracked(bu));
+            let ghost ccv = SpecCertChain { der: chain.deep_view(), chain_schemes: cs@, key: key@ };
+            let nm = names_on(chain[0].as_slice(), Tracked(bu), Tracked(lv));
             let ghost w7 = (old(bu).n() - bu.n()) as nat;
             let ghost cv = chain.deep_view();
             v[0].der = chain;
             v[0].chain_schemes = cs;
-            let ghost ccv = v@[0]@;
-            let ghost vd = v.deep_view();
             proof {
-                assert(ccv == SpecCertChain { der: cv, chain_schemes: cs@, key: key@ });
-                assert(vd =~= seq![ccv]);
+                assert(v@[0]@ == SpecCertChain { der: cv, chain_schemes: cs@, key: key@ });
+                assert(v.deep_view() =~= seq![v@[0]@]);
                 assert(v@.len() == 1 && v@[0].small());
+                assert(v@[0].der.deep_view() == cv);
             }
-            let (bc, Ghost(w6)) = build_config(&*v);
+            let (bc, Ghost(w6)) = build_config(&*v, Tracked(lv));
+            let ghost vd = v.deep_view();
             proof {
                 work = work + w7 + w6;
                 assert(cfg_cand(sa, sf) == seq![ccv]);
@@ -2351,7 +2445,7 @@ mod tests {
         for a in extra {
             argv.push(a.as_bytes().to_vec());
         }
-        load(&argv, cert, key, budget()).0
+        load(&argv, cert, key, budget(), Tracked::assume_new()).0
     }
 
     fn unhex(h: &str) -> Vec<u8> {
@@ -2376,40 +2470,40 @@ mod tests {
         let ns = [Node { q: vec![3], a: vec![2] }, Node { q: vec![7], a: vec![3] }];
         let fs = [f(2, 1, 1), f(2, 1, 3), f(3, 1, 2)];
         let nf = [(0u64, 1u64), (1, 3)];
-        assert!(check_nodes(&ns, &fs, &nf).0);
+        assert!(check_nodes(&ns, &fs, &nf, Ghost::assume_new(), Tracked::assume_new()).0);
         // witness 2 for 7: 2^3 = 1 mod 7, so the factor 2's Lucas clause fails
         let ns_bad = [Node { q: vec![3], a: vec![2] }, Node { q: vec![7], a: vec![2] }];
-        assert!(!check_nodes(&ns_bad, &fs, &nf).0);
-        assert!(prime_listed(&ns, &[7]).0);
-        assert!(!prime_listed(&ns, &[5]).0);
+        assert!(!check_nodes(&ns_bad, &fs, &nf, Ghost::assume_new(), Tracked::assume_new()).0);
+        assert!(prime_listed(&ns, &[7], Ghost::assume_new(), Tracked::assume_new()).0);
+        assert!(!prime_listed(&ns, &[5], Ghost::assume_new(), Tracked::assume_new()).0);
         // RSA_KEY's integers are the loader's
         let mut h = Held { bs: vec![], kd: vec![], kc: vec![] };
-        assert!(keyfile_x(RSA_KEY, &mut h).0 && h.bs.iter().all(|b| b.der.iter().all(|x| *x == 0)));
+        assert!(keyfile_x(RSA_KEY, &mut h, Tracked::assume_new()).0 && h.bs.iter().all(|b| b.der.iter().all(|x| *x == 0)));
         let (kd, kc) = (h.kd, h.kc);
-        let kcert = key_cert(&kc).0.unwrap();
-        let Some(KeyDer::Rsa { n, e, d, p, q }) = pkcs8(&kd).0 else { panic!("not an RSA key") };
+        let kcert = key_cert(&kc, Tracked::assume_new()).0.unwrap();
+        let Some(KeyDer::Rsa { n, e, d, p, q }) = pkcs8(&kd, Tracked::assume_new()).0 else { panic!("not an RSA key") };
         assert_eq!((n.clone(), e.clone(), d.clone(), p.clone(), q.clone()), (unhex(RSA_N), unhex(RSA_E), unhex(RSA_D), unhex(RSA_P), unhex(RSA_Q)));
         assert_eq!((kcert.kp.clone(), kcert.kq.clone()), (unhex(RSA_KP), unhex(RSA_KQ)));
-        assert!(rsa_arith_ok(&n, &e, &d, &p, &q, &kcert.kp, &kcert.kq).0);
+        assert!(rsa_arith_ok(&n, &e, &d, &p, &q, &kcert.kp, &kcert.kq, Tracked::assume_new()).0);
         // d's last octet changed: e d - 1 is no longer kp (p - 1)
         let mut d2 = d.clone();
         let last = d2.len() - 1;
         d2[last] ^= 1;
-        assert!(!rsa_arith_ok(&n, &e, &d2, &p, &q, &kcert.kp, &kcert.kq).0);
+        assert!(!rsa_arith_ok(&n, &e, &d2, &p, &q, &kcert.kp, &kcert.kq, Tracked::assume_new()).0);
         // the shape pass (SH-LOAD): an INTEGER 00 85 keeps 00's class and 85's top bit; a toy certificate (kp 5, kq 6,
         // the node 3 with witness 2 and the factor 2^1, cofactor 1) keeps its headers and each content octet's class
-        assert_eq!(der_shape(&unhex("300402020085")).0, unhex("300402020080"));
+        assert_eq!(der_shape(&unhex("300402020085"), Tracked::assume_new()).0, unhex("300402020080"));
         let kc_der = unhex("301d02010502010630153013020103020102300b3009020102020101020101");
-        assert_eq!(der_shape(&kc_der).0, unhex("301d02010102010130153013020101020101300b3009020101020101020101"));
+        assert_eq!(der_shape(&kc_der, Tracked::assume_new()).0, unhex("301d02010102010130153013020101020101300b3009020101020101020101"));
         // the fills: copies at the layout's ranges, the ECPrivateKey's version bit
-        assert!(matches!(pkcs8_fill(&Lay8::Other, &[0]), (true, KeyDer::Other, _)));
+        assert!(matches!(pkcs8_fill(&Lay8::Other, &[0], Tracked::assume_new()), (true, KeyDer::Other, _)));
         let mut ec: Vec<u8> = [vec![1u8], (0u8..32).collect()].concat();
-        let (ok, k, _) = pkcs8_fill(&Lay8::P256 { v: 0, d: 1 }, &ec);
+        let (ok, k, _) = pkcs8_fill(&Lay8::P256 { v: 0, d: 1 }, &ec, Tracked::assume_new());
         assert!(ok && matches!(k, KeyDer::P256 { d } if d.to_vec() == (0u8..32).collect::<Vec<u8>>()));
         ec[0] = 2;
-        assert!(!pkcs8_fill(&Lay8::P256 { v: 0, d: 1 }, &ec).0);
+        assert!(!pkcs8_fill(&Lay8::P256 { v: 0, d: 1 }, &ec, Tracked::assume_new()).0);
         let r = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)];
-        let (ok, k, _) = pkcs8_fill(&Lay8::Rsa { r }, &[1, 2, 3, 4, 5]);
+        let (ok, k, _) = pkcs8_fill(&Lay8::Rsa { r }, &[1, 2, 3, 4, 5], Tracked::assume_new());
         assert!(ok && matches!(&k, KeyDer::Rsa { n, e, d, p, q } if [n, e, d, p, q] == [&vec![1], &vec![2], &vec![3], &vec![4], &vec![5]]));
         let l = KcLay {
             kp: (4, 5),
@@ -2423,21 +2517,21 @@ mod tests {
         };
         let mut kn = [Node { q: vec![], a: vec![] }];
         let mut kf = [Factor { r: vec![], e: 0, c: vec![] }];
-        let (kp, kq, _) = key_cert_fill(&l, &kc_der, &mut kn, &mut kf);
+        let (kp, kq, _) = key_cert_fill(&l, &kc_der, &mut kn, &mut kf, Tracked::assume_new());
         assert_eq!((kp, kq), (vec![5], vec![6]));
         assert_eq!((kn[0].q.clone(), kn[0].a.clone()), (vec![3], vec![2]));
         assert_eq!((kf[0].r.clone(), kf[0].e, kf[0].c.clone()), (vec![2], 1, vec![1]));
         // the PEM decode (SH-COST-PEM): the shape of a BEGIN line (CRLF), a text line and a dash line after a tab; the
         // text at two ranges; the pad counts; the decode of QQ== and QR== (a nonzero pad bit) and QUJD
-        let (sh, _) = pem_shape(b"-----BEGIN K-----\r\n Qx+/=-\n\t-x\n");
+        let (sh, _) = pem_shape(b"-----BEGIN K-----\r\n Qx+/=-\n\t-x\n", Tracked::assume_new());
         assert_eq!(sh, b"-----BEGIN K-----\r\n AAAA=\0\n\t-x\n".to_vec());
-        assert_eq!(pem_text(b"ABCDEFGH", &[(1, 3), (5, 8)]).0, b"BCFGH".to_vec());
+        assert_eq!(pem_text(b"ABCDEFGH", &[(1, 3), (5, 8)], Tracked::assume_new()).0, b"BCFGH".to_vec());
         assert_eq!((b64_pads(b"QQ=="), b64_pads(b"QUI="), b64_pads(b"QUJD")), (2, 1, 0));
-        let (ok, d, _) = b64_dec(b"QQ==", 2);
+        let (ok, d, _) = b64_dec(b"QQ==", 2, Tracked::assume_new());
         assert!(ok && d == vec![0x41]);
-        let (ok, d, _) = b64_dec(b"QR==", 2);
+        let (ok, d, _) = b64_dec(b"QR==", 2, Tracked::assume_new());
         assert!(!ok && d == vec![0x41]);
-        let (ok, d, _) = b64_dec(b"QUJD", 0);
+        let (ok, d, _) = b64_dec(b"QUJD", 0, Tracked::assume_new());
         assert!(ok && d == b"ABC".to_vec());
     }
 

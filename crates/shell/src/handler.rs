@@ -499,11 +499,9 @@ fn reply(status: u16, name: &[u8], value: &[u8], body: Vec<u8>, Tracked(b): Trac
             lemma_line_size();
         }
         b.ask(slot_bytes::<FieldLine>());
-        b.ask(name@.len());
-        b.ask(value@.len());
     }
-    let name = slice_to_vec(name);
-    let value = slice_to_vec(value);
+    let name = byteq::room::copy_in(name, Tracked(Budget::room(b, name@.len())));
+    let value = byteq::room::copy_in(value, Tracked(Budget::room(b, value@.len())));
     headers.push(FieldLine { name, value });
     let r = Response { status, headers, body };
     proof {
@@ -662,10 +660,7 @@ impl Handler for StaticHandler {
         if status != 200 {
             return reply_bare(status);
         }
-        proof {
-            b.ask(RESPONSE_BODY@.len());
-        }
-        let body = if req.is_head_method() { Vec::new() } else { slice_to_vec(RESPONSE_BODY.as_slice()) };
+        let body = if req.is_head_method() { Vec::new() } else { byteq::room::copy_in(RESPONSE_BODY.as_slice(), Tracked(Budget::room(b, RESPONSE_BODY@.len()))) };
         reply(200, CT_NAME.as_slice(), CT_VALUE.as_slice(), body, Tracked(b))
     }
 }

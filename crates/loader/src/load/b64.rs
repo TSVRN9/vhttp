@@ -2,6 +2,9 @@
 //! multiple of four characters); `=` only at the end of the last group, one or two of them (§3.2); the pad bits of the
 //! last group zero (§3.5, the canonical form). The empty input decodes to the empty string. Total and O(d).
 use crate::load::dershape::sel64;
+#[cfg(verus_keep_ghost)]
+use byteq::live::within;
+use byteq::live::{octets, Live};
 use vstd::prelude::*;
 
 verus! {
@@ -411,7 +414,7 @@ proof fn lemma_b64_step(sv: Seq<u8>, i: usize, np: u64, npg: u64, last: bool, q:
 /// accumulated in the returned bit.
 #[ct::secret(s)]
 #[ct::public(np)]
-pub fn b64_dec(s: &[u8], np: u64) -> (r: (bool, Vec<u8>, Ghost<nat>))
+pub fn b64_dec(s: &[u8], np: u64, Tracked(lv): Tracked<&mut Live>) -> (r: (bool, Vec<u8>, Ghost<nat>))
     requires
         s@.len() % 4 == 0,
         np <= 2,
@@ -420,10 +423,11 @@ pub fn b64_dec(s: &[u8], np: u64) -> (r: (bool, Vec<u8>, Ghost<nat>))
         r.0 == spec_ok_upto(s@, (s@.len() / 4) as int, np as nat),
         r.1@ == spec_dec(s@, (s@.len() / 4) as int).take(s@.len() / 4 * 3 - np),
         r.2@ == s@.len() / 4,
+        within(*old(lv), *final(lv), s@.len(), s@.len()),
 {
     let ghost mut work: nat = 0;
     let len = s.len();
-    let mut out: Vec<u8> = Vec::with_capacity(len / 4 * 3);
+    let mut out: Vec<u8> = octets(len / 4 * 3, Tracked(lv));
     let mut ok = true;
     let mut i: usize = 0;
     proof {
@@ -431,6 +435,7 @@ pub fn b64_dec(s: &[u8], np: u64) -> (r: (bool, Vec<u8>, Ghost<nat>))
     }
     while i < len
         invariant
+            within(*old(lv), *lv, s@.len(), s@.len()),
             len == s@.len(),
             len % 4 == 0,
             i % 4 == 0,
@@ -488,7 +493,7 @@ pub open spec fn b64_held(s: Seq<u8>) -> nat {
 /// `spec_b64` (RFC 4648 §4) into `out`, the caller's, of cost at most one unit per input octet. Its two CT roots read
 /// the characters, which may be secret: `b64_pads` (the pad count, declared public) and `b64_dec`; the branch on
 /// `b64_dec`'s bit is the accept bit. A refused text leaves the octets decoded before the refusal zeroed in `out`.
-pub fn b64(s: &[u8], out: &mut Vec<u8>) -> (r: (bool, Ghost<nat>))
+pub fn b64(s: &[u8], out: &mut Vec<u8>, Tracked(lv): Tracked<&mut Live>) -> (r: (bool, Ghost<nat>))
     requires
         old(out)@.len() == 0,
     ensures
@@ -496,6 +501,7 @@ pub fn b64(s: &[u8], out: &mut Vec<u8>) -> (r: (bool, Ghost<nat>))
         !r.0 ==> spec_b64(s@) is None && final(out)@ == byteq::wipe::zeroed(b64_held(s@)),
         final(out)@.len() <= s@.len(),
         r.1@ <= s@.len(),
+        within(*old(lv), *final(lv), s@.len(), s@.len()),
 {
     let ghost mut work: nat = 0;
     if s.len() % 4 != 0 {
@@ -503,7 +509,7 @@ pub fn b64(s: &[u8], out: &mut Vec<u8>) -> (r: (bool, Ghost<nat>))
         return (false, Ghost(work));
     }
     let np = b64_pads(s);
-    let (ok, v, Ghost(c)) = b64_dec(s, np);
+    let (ok, v, Ghost(c)) = b64_dec(s, np, Tracked(lv));
     *out = v;
     proof {
         lemma_b64_ok(s@);

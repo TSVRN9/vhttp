@@ -15,6 +15,9 @@
 //! does not support, the `privateKey` content is tokenized whatever it holds: its octets may show as tags and lengths, on
 //! the KeyAlgorithm reject path only.
 use crate::load::der::*;
+#[cfg(verus_keep_ghost)]
+use byteq::live::within;
+use byteq::live::{octets, Live};
 use vstd::prelude::*;
 
 verus! {
@@ -660,17 +663,18 @@ fn tok_adv(t: &mut Tok, x: u64, p: u64, len: u64) -> (w: Ghost<nat>)
 /// The shape of `b` (`spec_shape`): a CT root (secret `b`), one pass of fixed work per octet: 25 units (the octet,
 /// `tok_adv`'s 16 and `tok_pop`'s 8).
 #[ct::secret(b)]
-pub fn der_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn der_shape(b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         b@.len() <= MAX_DER,
     ensures
         r.0@ == spec_shape(b@),
         r.1@ == 25 * b@.len(),
+        within(*old(lv), *final(lv), b@.len(), b@.len()),
 {
     let ghost mut work: nat = 0;
     let len = b.len() as u64;
     let mut t = Tok { mode: 0, tag: 0, n: 0, k: 0, h0: 0, depth: 0, ends: [0u64; 8] };
-    let mut sh: Vec<u8> = Vec::with_capacity(b.len());
+    let mut sh: Vec<u8> = octets(b.len(), Tracked(lv));
     let mut i: usize = 0;
     proof {
         lemma_tstate_zero(b@);
@@ -678,6 +682,7 @@ pub fn der_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     }
     while i < b.len()
         invariant
+            within(*old(lv), *lv, b@.len(), b@.len()),
             i <= b@.len(),
             len == b@.len(),
             len <= MAX_DER,

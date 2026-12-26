@@ -5,6 +5,9 @@
 //!   are well-formed but unsupported: `Other` (the loader's reason is "unsupported", not "malformed").
 use crate::load::der::*;
 use crate::load::dershape::*;
+#[cfg(verus_keep_ghost)]
+use byteq::live::within;
+use byteq::live::{octets, Live};
 use vstd::prelude::*;
 
 verus! {
@@ -648,6 +651,27 @@ fn lay_ec(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): 
     (Some((vs, ds)), Ghost(w))
 }
 
+/// What `spec_rsa` makes of the eight INTEGERs it reads. Opaque: `lay_rsa`'s loop only carries it.
+#[verifier::opaque]
+spec fn rsa_of(b: Seq<u8>, o: Option<(Seq<(int, int)>, int)>, ee: int) -> Option<SpecKeyDer> {
+    match o {
+        Some((r, end)) => if end == ee {
+            Some(
+                SpecKeyDer::Rsa {
+                    n: b.subrange(r[0].0, r[0].1),
+                    e: b.subrange(r[1].0, r[1].1),
+                    d: b.subrange(r[2].0, r[2].1),
+                    p: b.subrange(r[3].0, r[3].1),
+                    q: b.subrange(r[4].0, r[4].1),
+                },
+            )
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
 /// RFC 8017 A.1.2 RSAPrivateKey in the OCTET STRING content `[ks, ke)`, from the shape: the ranges of n, e, d, p, q.
 fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: (
     Option<[(usize, usize); 5]>,
@@ -723,6 +747,9 @@ fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk):
     let mut k: usize = 0;
     proof {
         assert(Seq::new(0, |j: int| (0int, 0int)) =~= Seq::<(int, int)>::empty());
+        assert(spec_rsa(b, ks as int, ke as int) == rsa_of(b, spec_ints(b, ve as int, 8, Seq::empty()), ee as int)) by {
+            reveal(rsa_of);
+        }
     }
     let ghost acc0 = Seq::<(int, int)>::empty();
     let ghost mut work: nat = 0;
@@ -740,22 +767,7 @@ fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk):
             ke <= sk[0],
             top_end(s3, b.len()) == ee as nat,
             pos < ee ==> at_tag(tstate(b, pos as nat), s3),
-            spec_rsa(b, ks as int, ke as int) == match spec_ints(b, pos as int, 8 - k as int, acc) {
-                Some((r, end)) => if end == ee {
-                    Some(
-                        SpecKeyDer::Rsa {
-                            n: b.subrange(r[0].0, r[0].1),
-                            e: b.subrange(r[1].0, r[1].1),
-                            d: b.subrange(r[2].0, r[2].1),
-                            p: b.subrange(r[3].0, r[3].1),
-                            q: b.subrange(r[4].0, r[4].1),
-                        },
-                    )
-                } else {
-                    None
-                },
-                None => None,
-            },
+            spec_rsa(b, ks as int, ke as int) == rsa_of(b, spec_ints(b, pos as int, 8 - k as int, acc), ee as int),
             acc.len() == k,
             forall|j: int| 0 <= j < k && j < 5 ==> acc[j] == (#[trigger] ms[j].0 as int, ms[j].1 as int),
             forall|j: int| 0 <= j < k && j < 5 ==> (#[trigger] ms[j]).0 <= ms[j].1 <= ee,
@@ -767,11 +779,13 @@ fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk):
         if pos >= ee {
             proof {
                 lemma_ints_mono(b, pos as int, 8 - k as int, acc);
+                reveal(rsa_of);
             }
             return (None, Ghost(work));
         }
         let Some((m, e)) = lay_int(sh, pos, ee, Ghost(b), Ghost(s3)) else {
             proof {
+                reveal(rsa_of);
                 reveal_with_fuel(spec_ints, 2);
                 match spec_int(b, pos as int) {
                     None => {},
@@ -797,6 +811,7 @@ fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk):
     }
     proof {
         assert(spec_ints(b, pos as int, 0, acc) == Some((acc, pos as int)));
+        reveal(rsa_of);
     }
     if pos != ee {
         return (None, Ghost(work));
@@ -1081,18 +1096,20 @@ pub fn pkcs8_lay(sh: &[u8], Ghost(b): Ghost<Seq<u8>>) -> (r: (Option<Lay8>, Ghos
 /// `b[s..e]`, a copy at public positions (CT: the octets are only moved).
 #[ct::secret(b)]
 #[ct::public(s, e)]
-pub fn copy_at(b: &[u8], s: usize, e: usize) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn copy_at(b: &[u8], s: usize, e: usize, Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         s <= e <= b@.len(),
     ensures
         r.0@ == b@.subrange(s as int, e as int),
         r.1@ == e - s,
+        within(*old(lv), *final(lv), e - s, e - s),
 {
     let ghost mut work: nat = 0;
-    let mut v: Vec<u8> = Vec::with_capacity(e - s);
+    let mut v: Vec<u8> = octets(e - s, Tracked(lv));
     let mut k = s;
     while k < e
         invariant
+            within(*old(lv), *lv, e - s, e - s),
             s <= k <= e <= b@.len(),
             v@ == b@.subrange(s as int, k as int),
             work == k - s,
@@ -1124,7 +1141,7 @@ pub open spec fn c_pkcs8_fill(l: Lay8) -> nat {
 /// ECPrivateKey's version octet is 1 (RFC 5915 §3), the one content check the shape does not settle.
 #[ct::secret(b)]
 #[ct::public(l)]
-pub fn pkcs8_fill(l: &Lay8, b: &[u8]) -> (r: (bool, KeyDer, Ghost<nat>))
+pub fn pkcs8_fill(l: &Lay8, b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (bool, KeyDer, Ghost<nat>))
     requires
         lay8_in(*l, b@.len()),
     ensures
@@ -1132,14 +1149,15 @@ pub fn pkcs8_fill(l: &Lay8, b: &[u8]) -> (r: (bool, KeyDer, Ghost<nat>))
         r.0 ==> lay8_key(*l, b@) == Some(r.1@),
         !r.0 ==> r.1 is P256,
         r.2@ == c_pkcs8_fill(*l),
+        within(*old(lv), *final(lv), c_pkcs8_fill(*l), c_pkcs8_fill(*l)),
 {
     match l {
         Lay8::Rsa { r } => {
-            let (n, Ghost(w0)) = copy_at(b, r[0].0, r[0].1);
-            let (e, Ghost(w1)) = copy_at(b, r[1].0, r[1].1);
-            let (d, Ghost(w2)) = copy_at(b, r[2].0, r[2].1);
-            let (p, Ghost(w3)) = copy_at(b, r[3].0, r[3].1);
-            let (q, Ghost(w4)) = copy_at(b, r[4].0, r[4].1);
+            let (n, Ghost(w0)) = copy_at(b, r[0].0, r[0].1, Tracked(lv));
+            let (e, Ghost(w1)) = copy_at(b, r[1].0, r[1].1, Tracked(lv));
+            let (d, Ghost(w2)) = copy_at(b, r[2].0, r[2].1, Tracked(lv));
+            let (p, Ghost(w3)) = copy_at(b, r[3].0, r[3].1, Tracked(lv));
+            let (q, Ghost(w4)) = copy_at(b, r[4].0, r[4].1, Tracked(lv));
             (true, KeyDer::Rsa { n, e, d, p, q }, Ghost(w0 + w1 + w2 + w3 + w4))
         },
         Lay8::P256 { v, d } => {
@@ -1151,6 +1169,7 @@ pub fn pkcs8_fill(l: &Lay8, b: &[u8]) -> (r: (bool, KeyDer, Ghost<nat>))
             let mut k: usize = 0;
             while k < 32
                 invariant
+            within(*old(lv), *lv, 0nat, 0nat),
                     k <= 32,
                     work == k,
                     _bl == b@.len(),
@@ -1301,7 +1320,7 @@ pub proof fn lemma_pkcs8_size(b: Seq<u8>)
 
 /// `pkcs8_fill`, whose refusal hands the scalar it copied back zeroed (tr-43): only an ECPrivateKey's version can be
 /// refused there.
-fn fill_or_forget(l: &Lay8, b: &[u8]) -> (r: (bool, KeyDer, Ghost<nat>))
+fn fill_or_forget(l: &Lay8, b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (bool, KeyDer, Ghost<nat>))
     requires
         lay8_in(*l, b@.len()),
     ensures
@@ -1309,8 +1328,9 @@ fn fill_or_forget(l: &Lay8, b: &[u8]) -> (r: (bool, KeyDer, Ghost<nat>))
         r.0 ==> lay8_key(*l, b@) == Some(r.1@),
         !r.0 ==> (r.1 matches KeyDer::P256 { d } && d@ == byteq::wipe::zeroed(32)),
         r.2@ == c_pkcs8_fill(*l),
+        within(*old(lv), *final(lv), c_pkcs8_fill(*l), c_pkcs8_fill(*l)),
 {
-    let (ok, mut k, w) = pkcs8_fill(l, b);
+    let (ok, mut k, w) = pkcs8_fill(l, b, Tracked(lv));
     if !ok {
         if let KeyDer::P256 { d } = &mut k {
             byteq::wipe::wipe32(d);
@@ -1322,7 +1342,7 @@ fn fill_or_forget(l: &Lay8, b: &[u8]) -> (r: (bool, KeyDer, Ghost<nat>))
 /// `spec_pkcs8`: the shape pass (`der_shape`, a CT root), the parse on the shape (`pkcs8_lay`, public), the copies
 /// (`pkcs8_fill`, a CT root); the one branch on a secret is on the fill's accept bit. The work is linear in `b`'s length
 /// (der_shape's 25 per octet, the layout's constant, the fill's copies), and an RSA key's integers fit in `b`.
-pub fn pkcs8(b: &[u8]) -> (r: (Option<KeyDer>, Ghost<nat>))
+pub fn pkcs8(b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Option<KeyDer>, Ghost<nat>))
     ensures
         match r.0 {
             None => spec_pkcs8(b@) is None,
@@ -1333,6 +1353,7 @@ pub fn pkcs8(b: &[u8]) -> (r: (Option<KeyDer>, Ghost<nat>))
             _ => true,
         },
         r.1@ <= 26 * b@.len() + 24,
+        within(*old(lv), *final(lv), 2 * b@.len() + 32, 2 * b@.len() + 32),
 {
     if b.len() as u64 > MAX_DER {
         proof {
@@ -1340,12 +1361,12 @@ pub fn pkcs8(b: &[u8]) -> (r: (Option<KeyDer>, Ghost<nat>))
         }
         return (None, Ghost(0));
     }
-    let (sh, Ghost(w0)) = der_shape(b);
+    let (sh, Ghost(w0)) = der_shape(b, Tracked(lv));
     let (lay, Ghost(w1)) = pkcs8_lay(sh.as_slice(), Ghost(b@));
     let Some(l) = lay else {
         return (None, Ghost(w0 + w1));
     };
-    let (ok, k, Ghost(w2)) = fill_or_forget(&l, b);
+    let (ok, k, Ghost(w2)) = fill_or_forget(&l, b, Tracked(lv));
     proof {
         lemma_pkcs8_size(b@);
         assert(w2 <= b@.len()) by {
@@ -1374,16 +1395,16 @@ mod tests {
     fn key_and_cert_files() {
         let k = std::fs::read("../os/tests/data/key.pem").unwrap();
         let mut blocks = vec![];
-        assert!(pem(&k, &mut blocks).0);
+        assert!(pem(&k, &mut blocks, Tracked::assume_new()).0);
         assert_eq!(blocks.len(), 1);
-        assert!(matches!(pkcs8(&blocks[0].der).0, Some(KeyDer::P256 { .. })));
+        assert!(matches!(pkcs8(&blocks[0].der, Tracked::assume_new()).0, Some(KeyDer::P256 { .. })));
         let c = std::fs::read("../os/tests/data/cert.pem").unwrap();
         let mut certs = vec![];
-        assert!(pem(&c, &mut certs).0 && !certs.is_empty());
+        assert!(pem(&c, &mut certs, Tracked::assume_new()).0 && !certs.is_empty());
         // a file refused after its first block leaves that block zeroed
         let (mut held, mut two) = (vec![], k.clone());
         two.extend_from_slice(b"-----BEGIN X-----\n!\n");
-        assert!(!pem(&two, &mut held).0 && held.len() == 1);
+        assert!(!pem(&two, &mut held, Tracked::assume_new()).0 && held.len() == 1);
         assert!(!held[0].der.is_empty() && held[0].der.iter().all(|b| *b == 0));
     }
 

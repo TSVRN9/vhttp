@@ -29,6 +29,12 @@
 // by construction: there is no CertificateRequest serializer, so none is ever sent.
 use vstd::prelude::*;
 use crate::codes::*;
+#[cfg(verus_keep_ghost)]
+use crate::config::chain_capped;
+use crate::config::MAX_CERT_CHAIN;
+use byteq::live::{octets, Live};
+#[cfg(verus_keep_ghost)]
+use byteq::live::within;
 #[allow(unused_imports)] // spec-only under plain cargo
 use crate::ext::*;
 #[allow(unused_imports)]
@@ -491,19 +497,22 @@ pub fn serialize_encrypted_extensions(transport_params: &[u8], out: &mut Vec<u8>
 //# receipt of such messages as a connection error of type
 //# PROTOCOL_VIOLATION.
 // The chain is opaque DER; 4b passes the config's chain unchanged.
-pub fn serialize_certificate(chain: &Vec<Vec<u8>>, out: &mut Vec<u8>) -> (w: Ghost<nat>)
+pub fn serialize_certificate(chain: &Vec<Vec<u8>>, out: &mut Vec<u8>, Tracked(lv): Tracked<&mut Live>) -> (w: Ghost<nat>)
     requires
+        chain_capped(chain.deep_view()),
         cert_chain_ok(chain.deep_view()),
     ensures
         final(out)@ == old(out)@ + spec_certificate_bytes(chain.deep_view()),
         w@ == c_ser_cert(chain.deep_view()),
+        within(*old(lv), *final(lv), 2 * MAX_CERT_CHAIN + 4, 2 * MAX_CERT_CHAIN + 4),
 {
     let ghost cs = chain.deep_view();
     let ghost mut work: nat = 0;
-    let mut entries: Vec<u8> = Vec::new();
+    let mut entries: Vec<u8> = octets(MAX_CERT_CHAIN, Tracked(lv));
     let mut i: usize = 0;
     while i < chain.len()
         invariant
+            within(*old(lv), *lv, MAX_CERT_CHAIN as nat, MAX_CERT_CHAIN as nat),
             i <= chain.len(),
             cs == chain.deep_view(),
             cert_chain_ok(cs),
@@ -537,7 +546,7 @@ pub fn serialize_certificate(chain: &Vec<Vec<u8>>, out: &mut Vec<u8>) -> (w: Gho
         assert(cs.take(i as int) =~= cs);
     }
     let empty: Vec<u8> = Vec::new();
-    let mut body: Vec<u8> = Vec::new();
+    let mut body: Vec<u8> = octets(MAX_CERT_CHAIN + 4, Tracked(lv));
     let Ghost(w1) = put_vec(&mut body, 255, &empty);
     let Ghost(w2) = put_vec(&mut body, 0xff_ffff, &entries);
     proof {

@@ -1,4 +1,4 @@
-//! What one call of `QuicServerApi` may ask of the allocator, in bytes (row mem-turn-peak). The clauses
+//! What one call of `QuicServerApi` may ask of the allocator, in bytes. The clauses
 //! and `sized()` are those of `h3::api_spec::mem_ask`.
 use vstd::prelude::*;
 
@@ -10,7 +10,8 @@ pub use quic::api_spec::mem_ask::{
     m_h3s_receive, m_h3s_small, m_h3s_transmit,
 };
 #[cfg(verus_keep_ghost)]
-use byteq::capvec::{slot_bytes, CapVec};
+use byteq::capvec::slot_bytes;
+use byteq::capvec::{x_slot_bytes, CapVec};
 #[cfg(verus_keep_ghost)]
 use tls::api::TLS_SEND_MAX;
 #[cfg(verus_keep_ghost)]
@@ -24,6 +25,17 @@ pub open spec fn sized() -> bool {
     &&& quic::api_spec::mem_ask::sized()
     &&& tls::api_spec::mem_ask::sized()
     &&& slot_bytes::<CapVec<u64>>() <= 32
+}
+
+/// `sized()` holds: the compiler is asked for each size, and the process does not start without it (`shell::host::program`). The
+/// `const` assertions below say the same at build time, so no build of the server ever takes the other way.
+pub fn sizes_ok() -> (r: bool)
+    ensures
+        r ==> sized(),
+{
+    quic::api_spec::mem_ask::sizes_ok()
+        && tls::api_spec::mem_ask::sizes_ok()
+        && x_slot_bytes::<CapVec<u64>>() <= 32
 }
 
 pub proof fn lemma_sized()
