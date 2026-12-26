@@ -58,6 +58,16 @@ pub open spec fn slot_sound(q: SpecQuicServer) -> bool {
     &&& q.v_conn_spec().v_phase_spec() is Open ==> v_tls_going(q)
 }
 
+/// Those of them that a connection has right after a pump too: all but `tokens_held`, since a packet that the pump opened may retire an ID of the
+/// client's whose token the table drops only at the next poll (`fair::head_pumped`).
+#[verifier::opaque]
+pub open spec fn slot_ran(q: SpecQuicServer) -> bool {
+    &&& qs_inv(q) && conn_inv(q.v_conn_spec())
+    &&& tp_told(q.v_conn_spec(), q.tls)
+    &&& tls::rfc8446::rfc8446_server(q.tls.cfg, q.tls.tp, q.tls.wire)
+    &&& q.v_conn_spec().v_phase_spec() is Open ==> v_tls_going(q)
+}
+
 /// What `received_ok` over the lives reads of them; a connection has these between the two passes of one `receive` as well (`quictls::api_spec::qs_second`).
 #[verifier::opaque]
 pub open spec fn slot_fit(q: SpecQuicServer) -> bool {

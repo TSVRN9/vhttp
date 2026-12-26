@@ -358,6 +358,104 @@ proof fn lemma_life_clean(old: SpecServer, c: ConnId, now: u64, new: SpecServer,
     assert(m.acts.take(l.acts.len() as int) =~= l.acts);
 }
 
+/// The slot a transmit served leads the life it led, and no other life has a new act.
+#[verifier::spinoff_prover]
+proof fn lemma_transmit_who(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, i: int)
+    requires
+        u is Transmit,
+        i == r.0.who[u->Transmit_slot],
+        old.slots.contains_key(u->Transmit_slot),
+        world_ok(old, r.0),
+        unit_ok(old, u, new),
+    ensures
+        ({
+            let (w, w2) = (r.0, led_next(old, u, new, p, r).0);
+            &&& w2.who.contains_key(u->Transmit_slot) && w2.who[u->Transmit_slot] == i
+            &&& 0 <= i < w.ls.len() && w2.ls.len() == w.ls.len()
+            &&& forall|j: int| 0 <= j < w2.ls.len() && j != i ==> (#[trigger] w2.ls[j]).acts == w.ls[j].acts
+        }),
+{
+    let c = u->Transmit_slot;
+    reveal(led_next);
+    crate::h3_told::lemma_moved(old, u, new, r.0);
+    reveal(moved_next);
+    assert(old.slots.dom().contains(c));
+    assert(r.0.who.dom().contains(c));
+}
+
+/// What the connection says of the life after the transmit.
+#[verifier::spinoff_prover]
+proof fn lemma_transmit_state(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, i: int)
+    requires
+        u is Transmit,
+        i == r.0.who[u->Transmit_slot],
+        step_of(h, cfg, old, u, new, r, led_next(old, u, new, p, r)),
+        all_led(new, led_next(old, u, new, p, r).0),
+        lives_shut(new, led_next(old, u, new, p, r).0),
+        apps_told(new, led_next(old, u, new, p, r).0),
+    ensures
+        ({
+            let (m, q) = (led_next(old, u, new, p, r).0.ls[i], new.slots[u->Transmit_slot].q);
+            &&& led_ok(m, q)
+            &&& slot_told(new.hist, cfg, m, q)
+            &&& sents(m.acts) == sent_log(q)
+            &&& shut_by(sents(m.acts), q.v_conn_spec())
+            &&& ended_so(h, m.acts, q)
+            &&& opened_none(frames_out(h, m.acts))
+        }),
+{
+    reveal(step_of);
+    let w2 = led_next(old, u, new, p, r).0;
+    let c = u->Transmit_slot;
+    lemma_slot_credit(old, c, u->Transmit_now, new);
+    lemma_transmit_who(old, u, new, p, r, i);
+    let q = new.slots[c].q;
+    let m = w2.ls[i];
+    assert(slot_told(new.hist, cfg, m, q)) by {
+        reveal(heard_ok);
+    }
+    lemma_led_within(h, cfg, m, q, new.hist);
+    lemma_within_none(tls(h, cfg, m, m.acts).1, bare(frames_in(h, m.acts)), frames_out(h, m.acts));
+    assert(led_ok(m, q)) by {
+        reveal(all_led);
+    }
+    assert(shut_by(sents(m.acts), q.v_conn_spec())) by {
+        reveal(lives_shut);
+    }
+    assert(ended_so(h, m.acts, q)) by {
+        reveal(apps_told);
+        lemma_ended_later(new.hist, h, m.acts, q);
+    }
+}
+
+/// What the transmit added to the life.
+#[verifier::spinoff_prover]
+proof fn lemma_transmit_since(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, i: int)
+    requires
+        u is Transmit,
+        i == r.0.who[u->Transmit_slot],
+        step_of(h, cfg, old, u, new, r, led_next(old, u, new, p, r)),
+        all_led(old, r.0),
+        logs_ok(old, r.0),
+        opens_quiet(old, r.0),
+    ensures
+        ({
+            let (l, m, q) = (r.0.ls[i], led_next(old, u, new, p, r).0.ls[i], new.slots[u->Transmit_slot].q);
+            &&& quiet_since(m.acts, q, sents(m.acts.take(l.acts.len() as int)).len() as int)
+            &&& sends_from(m.acts, l.acts.len() as int)
+            &&& clean_since(q, sents(m.acts.take(l.acts.len() as int)).len() as int)
+        }),
+{
+    reveal(step_of);
+    let c = u->Transmit_slot;
+    let m = led_next(old, u, new, p, r).0.ls[i];
+    crate::lifted::lemma_sent_step(old, u, new, p, r);
+    assert(sent_ok(old, c, u->Transmit_now, new));
+    assert(life_grows(r.0.ls[i], m));
+    lemma_life_clean(old, c, u->Transmit_now, new, r.0, m);
+    lemma_life_quiet(old, c, u->Transmit_now, new, r.0, m);
+}
+
 /// The life of the slot a transmit served; the others stay.
 #[verifier::spinoff_prover]
 pub proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, i: int)
@@ -379,39 +477,10 @@ pub proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u
             &&& just_sent(h, cfg, ls2[i], new.slots[u->Transmit_slot].q, new.hist, ls[i].acts.len() as int)
         }),
 {
+    lemma_transmit_state(h, cfg, old, u, new, p, r, i);
+    lemma_transmit_since(h, cfg, old, u, new, p, r, i);
     reveal(step_of);
-    let w2 = led_next(old, u, new, p, r).0;
-    let c = u->Transmit_slot;
-    lemma_slot_credit(old, c, u->Transmit_now, new);
-    crate::lifted::lemma_sent_step(old, u, new, p, r);
-    assert(w2.who.contains_key(c) && w2.who[c] == i && forall|j: int| 0 <= j < w2.ls.len() && j != i ==> (#[trigger] w2.ls[j]).acts == r.0.ls[j].acts) by {
-        reveal(led_next);
-        crate::h3_told::lemma_moved(old, u, new, r.0);
-        reveal(moved_next);
-        assert(old.slots.dom().contains(c));
-        assert(r.0.who.dom().contains(c));
-    }
-    let q = new.slots[c].q;
-    let m = w2.ls[i];
-    assert(slot_told(new.hist, cfg, m, q)) by {
-        reveal(heard_ok);
-    }
-    lemma_led_within(h, cfg, m, q, new.hist);
-    lemma_within_none(tls(h, cfg, m, m.acts).1, bare(frames_in(h, m.acts)), frames_out(h, m.acts));
-    assert(led_ok(m, q)) by {
-        reveal(all_led);
-    }
-    assert(shut_by(sents(m.acts), q.v_conn_spec())) by {
-        reveal(lives_shut);
-    }
-    assert(ended_so(h, m.acts, q)) by {
-        reveal(apps_told);
-        lemma_ended_later(new.hist, h, m.acts, q);
-    }
-    assert(sent_ok(old, c, u->Transmit_now, new));
-    assert(life_grows(r.0.ls[i], m));
-    lemma_life_clean(old, c, u->Transmit_now, new, r.0, m);
-    lemma_life_quiet(old, c, u->Transmit_now, new, r.0, m);
+    lemma_transmit_who(old, u, new, p, r, i);
     reveal(just_sent);
 }
 
