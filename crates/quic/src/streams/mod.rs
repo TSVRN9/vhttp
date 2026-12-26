@@ -37,8 +37,8 @@
 //!   `while next_off().is_some()` loop spins forever on a blocked stream.
 //!
 //! Enforced here since Phase 3d (former caller obligations):
-//! - **Our own uni streams:** at most `MAX_OWN_UNI` (3), in `StreamIds::wf`; `write` refuses a
-//!   fourth (`uni_openable`).
+//! - **Our own uni streams:** at most `OPEN_UNI` (1), in `StreamIds::wf`; `write` refuses a
+//!   second (`uni_openable`).
 //! - **Write backpressure:** Σ send-queue reservations (`max(128, 6·peak)` per non-empty queue,
 //!   which bounds its buffers) ≤ `MAX_SEND_BUFFER` (1 MiB) is in `wf`; `write` fails, changing
 //!   nothing, beyond `send_room(id)`.
@@ -3676,7 +3676,7 @@ impl Streams {
             // Memory: receive buffers within the pinned window plus two pages per stream (3d D8, D11).
             self.rx_buffered_phys() <= self.conn_recv_spec().window_spec() + 2 * PAGE * self.live_streams(),
             self.live_streams() <= max_entries(),
-            self.ids_spec().local_uni_spec().used_spec() <= MAX_OWN_UNI,
+            self.ids_spec().local_uni_spec().used_spec() <= OPEN_UNI,
     {
         reveal(wf_limits);
         reveal(wf_flow);
@@ -7962,7 +7962,7 @@ impl Streams {
         &&& id % 4 == 3
         &&& id / 4 == u.used_spec()
         &&& u.available_spec() > 0
-        &&& id / 4 < MAX_OWN_UNI
+        &&& id / 4 < OPEN_UNI
     }
 
 }

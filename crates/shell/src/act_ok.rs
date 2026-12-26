@@ -97,6 +97,7 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
     match f {
         SpecFrame::Padding | SpecFrame::Ping | SpecFrame::Crypto { .. } | SpecFrame::Ack(_) | SpecFrame::RetireConnectionId(_) | SpecFrame::HandshakeDone => true,
         SpecFrame::Stream { stream_id, offset, data, .. } => {
+            // mm-resent-acked: an acknowledgment not yet reported to the streams
             // `goaways_after`: past its SETTINGS our control stream goes on only after a clock read that came after the stop
             !all_through(h, a, stream_id)
         },
@@ -106,8 +107,6 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
         SpecFrame::MaxData(_) | SpecFrame::MaxStreamData { .. } | SpecFrame::MaxStreams { .. } | SpecFrame::DataBlocked(_) | SpecFrame::StreamDataBlocked { .. } | SpecFrame::StreamsBlocked { .. } => true,
         SpecFrame::ResetStream { stream_id, error_code, .. } => {
             &&& !all_through(h, a, stream_id)
-            // the client's STOP_SENDING of a stream that is no request ends the connection
-            &&& times_in(frames_in(h, a), SpecFrame::StopSending { stream_id, error_code }) > 0 ==> stream_id % 4 == 0
             // of a response that was refused: it was past the client's limit
             &&& refused_late(h, a, stream_id, error_code) ==> reset_reason(h, cfg, l, a, stream_id, error_code)
         },

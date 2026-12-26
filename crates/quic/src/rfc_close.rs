@@ -12,7 +12,7 @@ use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use crate::recv_stream::{counted, credit_before, largest_received_offset, lemma_recv_anchor, limit_sent, rfc_final_size, stream_frames, SpecRecvIn};
 #[cfg(verus_keep_ghost)]
-use crate::stream_id::{peer_id_allowed, MAX_OWN_UNI};
+use crate::stream_id::{peer_id_allowed, OPEN_UNI};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::grants::credits;
 #[allow(unused_imports)]
@@ -131,10 +131,10 @@ pub open spec fn final_size_broken(g: Seq<SpecFrame>, id: u64, f: SpecFrame) -> 
 
 /// Received after `g` when `s` had been sent, the STREAM-layer frame `f` must end the connection, `c` a code for it.
 /// §19.5 and §19.10 speak of streams of ours "not yet created", which nothing sent shows before the first frame on one;
-/// past `MAX_OWN_UNI`, the most we ever open, none is.
+/// past `OPEN_UNI`, the most we ever open, none is.
 pub open spec fn stream_must(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, f: SpecFrame, c: u64) -> bool {
     frame_stream_id(f) matches Some(id) && {
-        ||| c == STREAM_STATE_ERROR && (wrong_way(f, id) || id % 4 == 3 && id / 4 >= MAX_OWN_UNI)
+        ||| c == STREAM_STATE_ERROR && (wrong_way(f, id) || id % 4 == 3 && id / 4 >= OPEN_UNI)
         ||| c == STREAM_LIMIT_ERROR && past_limit(p, s, id)
         ||| c == FLOW_CONTROL_ERROR && (f is Stream || f is ResetStream) && got(g, id).1 is None && past_credit(p, g, s, id, f)
     }
@@ -393,6 +393,7 @@ proof fn lemma_stop_stays(j: u64, w: u64, t: Seq<SpecRecvIn>, x: Seq<SpecRecvIn>
 }
 
 /// Stream `j` of `t2`, after the frame `f` that broke no rule.
+#[verifier::spinoff_prover]
 proof fn lemma_moved_stream(t: Streams, f: SpecFrame, t2: Streams, j: u64)
     requires
         t.wf(),

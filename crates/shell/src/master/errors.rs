@@ -219,9 +219,9 @@ pub open spec fn may_pass(cfg: SpecConfig, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c: u64
         && end_on(x.f, id) <= max_stream_data(s, id, first_window(cfg, id))))
 }
 
-/// `id` is that of a unidirectional stream a server of ours may open; past `MAX_OWN_UNI` it opens none.
+/// `id` is that of a unidirectional stream a server of ours may open; past `OPEN_UNI` it opens none.
 pub open spec fn may_be_ours(id: u64) -> bool {
-    id % 4 == 3 && id / 4 < quic::stream_id::MAX_OWN_UNI
+    id % 4 == 3 && id / 4 < quic::stream_id::OPEN_UNI
 }
 
 /// No frame of `g` went against a final size.

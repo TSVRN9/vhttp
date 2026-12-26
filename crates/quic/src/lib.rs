@@ -124,6 +124,9 @@ pub mod rfc_close;
 pub mod rfc_conn;
 pub mod rfc_dcids;
 pub mod rfc_resets;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod rfc_stops;
 pub mod rfc_tokens;
 pub mod rfc_crypto;
 pub mod ring;

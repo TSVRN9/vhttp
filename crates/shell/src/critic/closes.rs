@@ -631,7 +631,7 @@ pub proof fn lemma_past_credit_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
     lemma_goes_on_rejects(h, cfg, ls, k, i, n, m, x);
 }
 
-/// Nor does MM-133 let a server go on after a STOP_SENDING for a stream it never opens (RFC 9000 §19.5): past `MAX_OWN_UNI` none is created.
+/// Nor does MM-133 let a server go on after a STOP_SENDING for a stream it never opens (RFC 9000 §19.5): past `OPEN_UNI` none is created.
 pub proof fn lemma_stop_of_no_stream_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, i: int, j: int, n: int, m: int, x: int)
     requires
         0 <= k < ls.len(),
@@ -641,7 +641,7 @@ pub proof fn lemma_stop_of_no_stream_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Se
             let a = ls[k].acts.take(n);
             let g = frames_in(h, a.take(i + 1));
             &&& frames_in(h, a.take(i)).len() <= j < g.len()
-            &&& g[j].f matches SpecFrame::StopSending { stream_id, .. } && stream_id % 4 == 3 && stream_id / 4 >= quic::stream_id::MAX_OWN_UNI
+            &&& g[j].f matches SpecFrame::StopSending { stream_id, .. } && stream_id % 4 == 3 && stream_id / 4 >= quic::stream_id::OPEN_UNI
                 && never_opened(frames_out(h, a.take(i)), stream_id)
         }),
         ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && !(ps[m].frames[x] is ConnectionClose),

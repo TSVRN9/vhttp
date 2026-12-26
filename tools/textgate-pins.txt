@@ -969,6 +969,7 @@ mod crates/quic/src/lib.rs pub rfc_close ;
 mod crates/quic/src/lib.rs pub rfc_conn ;
 mod crates/quic/src/lib.rs pub rfc_dcids ;
 mod crates/quic/src/lib.rs pub rfc_resets ;
+mod crates/quic/src/lib.rs pub rfc_stops ;
 mod crates/quic/src/lib.rs pub rfc_tokens ;
 mod crates/quic/src/lib.rs pub rfc_crypto ;
 mod crates/quic/src/lib.rs pub ring ;

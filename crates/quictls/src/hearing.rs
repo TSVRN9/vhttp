@@ -5,16 +5,19 @@
 use vstd::prelude::*;
 
 use crate::api_spec::qs_acts::*;
+use crate::api_spec::qs_credit::{lemma_rx_plain, plain_frames};
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_gone::timer_told;
 use crate::api_spec::qs_kp::*;
-use crate::api_spec::qs_link::lemma_ran_done;
+use crate::api_spec::qs_link::{lemma_ran_done, pkts_told};
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_taken::*;
 use crate::api_spec::qs_tls::*;
 use crate::api_spec::qs_undone::*;
 use crate::api_spec::qs_view::*;
 use crate::api_spec::tls_broke::*;
+use crate::glue::TlsCall;
+use crate::plain_early::{kept_on, lemma_kept_on};
 use crate::qsg::reads::lemma_reads_transmit;
 use crate::qsg::recs::{last_dgram, lemma_polled_last, lemma_recs_transmit};
 use crate::rested::*;
@@ -28,7 +31,7 @@ use quic::frame::SpecFrame;
 use quic::h3s_rxall::h3s_read;
 use quic::h3s_whyread::*;
 use quic::payload::PacketKind;
-use quic::streams::{chunks_in, fin_in};
+use quic::streams::{chunks_in, fin_in, stop_asked};
 
 verus! {
 
@@ -153,6 +156,78 @@ pub proof fn lemma_hearing_transmit(old: SpecQuicServer, now: u64, new: SpecQuic
         let c0 = choose|c0: SpecConn| c0.streams.streams is None && #[trigger] conn_rx_run(c0, old.h3s.conn, fs);
         lemma_rx_run_trans(c0, old.h3s.conn, new.h3s.conn, fs, Seq::empty());
         assert(fs + Seq::<SpecFrame>::empty() =~= fs);
+    }
+}
+
+/// The frames of the log are those of its packets.
+proof fn lemma_got_plain(log: Seq<TlsCall>)
+    ensures
+        got_frames(log, 0) == plain_frames(got_pkts(log)),
+    decreases log.len(),
+{
+    if log.len() > 0 {
+        lemma_got_plain(log.drop_last());
+        if let TlsCall::Got { p, .. } = log.last() {
+            let ps = got_pkts(log.drop_last());
+            assert(ps.push(p).drop_last() =~= ps);
+        } else {
+            assert(got_frames(log, 0) =~= got_frames(log.drop_last(), 0));
+        }
+    } else {
+        assert(got_frames(log, 0) =~= plain_frames(got_pkts(log)));
+    }
+}
+
+/// Every STOP_SENDING of the log is for a request stream.
+#[verifier::opaque]
+pub open spec fn stops_asked(log: Seq<TlsCall>) -> bool {
+    let fs = got_frames(log, 0);
+    forall|i: int| 0 <= i < fs.len() ==> ((#[trigger] fs[i]) matches SpecFrame::StopSending { stream_id, .. } ==> stream_id % 4 == 0)
+}
+
+/// So of an open connection: for any other stream the client's STOP_SENDING ends it, ours being the control stream alone (RFC 9000 §19.5, RFC
+/// 9114 §6.2.1).
+#[verifier::spinoff_prover]
+pub proof fn lemma_stops_asked(v: SpecQuicServer)
+    requires
+        v.h3s.conn.v_phase_spec() is Open,
+        acts_ok(v.tls.cfg, v.tls.tp, v.log),
+        ran_ok(v.log, v.tls),
+        unbroken(v),
+        pkts_told(v),
+        streams_took_log(v.h3s.conn, v.log),
+        quic::h3_server_api::h3s_held_ok(v.h3s),
+    ensures
+        stops_asked(v.log),
+{
+    let c = v.h3s.conn;
+    let fs = got_frames(v.log, 0);
+    lemma_got_plain(v.log);
+    lemma_rx_plain(c.rx_log);
+    assert(fs == quic::rfc_conn::frames_of(quic::rfc_conn::rx_of(c.rx_log))) by {
+        reveal(pkts_told);
+    }
+    reveal(clean);
+    quic::rfc_stops::lemma_stops_known(quic::rfc_conn::ends_of(c), c.rx_log, c.out_log);
+    reveal(stops_asked);
+    assert(!stop_asked(fs, 3)) by {
+        if v.h3s.started {
+            reveal(streams_took_log);
+            let c0 = choose|c0: SpecConn| c0.streams.streams is None && #[trigger] conn_rx_run(c0, c, fs);
+            assert(c.streams.events.len() == 0) by {
+                reveal(h3_on);
+            }
+            quic::h3s_fine::lemma_control_wanted(c0, v.h3s, fs);
+        } else {
+            assert(kept_on(v.log)) by {
+                reveal(h3_on);
+                lemma_kept_on(v.tls, v.log);
+            }
+            reveal(kept_on);
+            assert forall|i: int| 0 <= i < fs.len() implies !((#[trigger] fs[i]) is StopSending) by {
+                assert(!quic::permitted::gives_up(fs[i]));
+            }
+        }
     }
 }
 

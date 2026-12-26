@@ -65,7 +65,7 @@ pub open spec fn abort_let(h: Seq<Ev>, l: Life, a: Seq<Act>, f: SpecFrame) -> bo
     let g = frames_in(h, a);
     match f {
         SpecFrame::ResetStream { stream_id: id, error_code: code, .. } => {
-            ||| times_in(g, SpecFrame::StopSending { stream_id: id, error_code: code }) > 0
+            ||| id % 4 == 0 && times_in(g, SpecFrame::StopSending { stream_id: id, error_code: code }) > 0
             ||| id % 4 == 0 && read_reason(h, l, a, id, code)
             ||| id % 4 == 0 && reset_by(g, id) && (code == H3_REQUEST_INCOMPLETE || code == H3_REQUEST_CANCELLED)
             ||| id % 4 == 0 && refused_late(h, a, id, code)
@@ -74,6 +74,11 @@ pub open spec fn abort_let(h: Seq<Ev>, l: Life, a: Seq<Act>, f: SpecFrame) -> bo
             h, a, id, code)),
         _ => true,
     }
+}
+
+/// The client asks to stop no stream but a request's (`quictls::hearing::stops_asked`).
+pub open spec fn asked_requests(fs: Seq<SpecFrame>) -> bool {
+    forall|i: int| 0 <= i < fs.len() ==> ((#[trigger] fs[i]) matches SpecFrame::StopSending { stream_id, .. } ==> stream_id % 4 == 0)
 }
 
 pub open spec fn dgram_aborts(h: Seq<Ev>, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
@@ -162,6 +167,7 @@ proof fn lemma_read_reason(h: Seq<Ev>, l: Life, a: Seq<Act>, q: SpecQuicServer, 
 #[verifier::spinoff_prover]
 proof fn lemma_let_of(h: Seq<Ev>, l: Life, a: Seq<Act>, q: SpecQuicServer, f: SpecFrame)
     requires
+        asked_requests(bare(frames_in(h, a))),
         heard_reason(q.h3s, bare(frames_in(h, a)), f),
         forall|id: u64| id % 2 == 0 ==> #[trigger] h3_read(a, id) == h3s_read(q.h3s, id),
         forall|y: u64| q.h3s.h3.v_goaways().len() > 0 && q.h3s.h3.v_goaways().last() <= y ==> #[trigger] turns_away(h, l, a, y),
@@ -173,6 +179,8 @@ proof fn lemma_let_of(h: Seq<Ev>, l: Life, a: Seq<Act>, q: SpecQuicServer, f: Sp
         SpecFrame::ResetStream { stream_id: id, error_code: code, .. } => {
             if frame_set(bare(g)).contains(SpecFrame::StopSending { stream_id: id, error_code: code }) {
                 lemma_told_once(g, SpecFrame::StopSending { stream_id: id, error_code: code });
+                let i = choose|i: int| 0 <= i < bare(g).len() && bare(g)[i] == (SpecFrame::StopSending { stream_id: id, error_code: code });
+                assert(bare(g)[i] is StopSending);
             } else if rst_in(bare(g), id) && id % 4 == 0 && (code == H3_REQUEST_INCOMPLETE || code == H3_REQUEST_CANCELLED) {
                 lemma_reset_told(g, id);
             } else {
@@ -272,9 +280,7 @@ proof fn lemma_abort_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     if q.h3s.conn.v_phase_spec() is Open {
         lemma_told_frames(h, cfg.chains, Life { acts: a, ..l }, o.log);
         lemma_chain_hearing(old, c, now, new, chain, paths, i);
-        assert(run.len() == units.len() + 1) by {
-            reveal(server_ok_run);
-        }
+        crate::resting::lemma_run_len(h, cfg, run, units);
         lemma_view(h, cfg, run, units, k);
         assert(got_frames(q.log, 0) == bare(frames_in(h, a)));
         assert(unsaid(a0, a)) by {
@@ -295,6 +301,9 @@ proof fn lemma_abort_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         }
         lemma_away(h, cfg, run, units, ls, k, c, i, a);
         lemma_heard(q);
+        assert(asked_requests(bare(frames_in(h, a)))) by {
+            reveal(quictls::hearing::stops_asked);
+        }
         lemma_dgram_heard(h, l, a, q, ps);
     } else {
         assert(quic::conn::only_close(last_dgram(q)));
@@ -307,6 +316,7 @@ proof fn lemma_abort_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 /// The frames of the last datagram of `q`.
 proof fn lemma_dgram_heard(h: Seq<Ev>, l: Life, a: Seq<Act>, q: SpecQuicServer, ps: Seq<SpecOutPacket>)
     requires
+        asked_requests(bare(frames_in(h, a))),
         resets_heard(q.h3s, bare(frames_in(h, a))),
         q.h3s.conn.v_phase_spec() is Open,
         q.h3s.conn.v_out_log().len() > 0,
@@ -412,6 +422,18 @@ proof fn lemma_led_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
     crate::why_run::lemma_led_known(h, cfg, run, units, k);
 }
 
+proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+    ensures
+        slots_held(run[k]),
+{
+    hide(server_ok_run);
+    crate::resting::lemma_run_len(h, cfg, run, units);
+    lemma_view(h, cfg, run, units, k);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_begins(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, now: u64, q2: SpecQuicServer, p: quic::datagram::PathId, out: Seq<u8>)
     requires
@@ -421,9 +443,11 @@ proof fn lemma_begins(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
         transmit_step(run[k].slots[c].q, now, q2, Some(p), out),
     ensures
         hearing(run[k].slots[c].q),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open ==> quictls::hearing::stops_asked(run[k].slots[c].q.log),
 {
     hide(server_ok_run);
     hide(led_of);
+    lemma_held_at(h, cfg, run, units, k);
     let (s, w) = (run[k], led_of(run, units, k).0);
     lemma_known_at(h, cfg, run, units, k, c);
     lemma_pumped_at(h, cfg, run, units, k, c);
@@ -440,8 +464,10 @@ proof fn lemma_slot_hearing(s: SpecServer, w: World, c: ConnId, now: u64, q2: Sp
         crate::used::all_pumped(s),
         all_led(s, w),
         transmit_step(s.slots[c].q, now, q2, Some(p), out),
+        slots_held(s),
     ensures
         hearing(s.slots[c].q),
+        s.slots[c].q.h3s.conn.v_phase_spec() is Open ==> quictls::hearing::stops_asked(s.slots[c].q.log),
 {
     hide(quictls::rested::pumped);
     let q = s.slots[c].q;
@@ -454,6 +480,9 @@ proof fn lemma_slot_hearing(s: SpecServer, w: World, c: ConnId, now: u64, q2: Sp
     }
     lemma_timed(q, now, q2, p, out);
     lemma_hearing(q);
+    if q.h3s.conn.v_phase_spec() is Open {
+        quictls::hearing::lemma_stops_asked(q);
+    }
 }
 
 /// Along the sends of a transmit.

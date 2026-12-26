@@ -53,12 +53,12 @@ fn local_uni() {
     assert!(!s.open_local_uni(3));
     assert!(!s.open_local_uni(7));
     s.on_max_streams(false, 2);
-    assert!(s.open_local_uni(7));
+    // The control stream is the only one of ours, whatever the client allows (`OPEN_UNI`).
+    assert!(!s.open_local_uni(7));
     s.on_max_streams(false, 1);
     assert_eq!(s.local_uni_limit(), 2);
     assert!(s.local_uni_created(3));
-    assert!(s.local_uni_created(7));
-    assert!(!s.local_uni_created(11));
+    assert!(!s.local_uni_created(7));
 }
 
 #[test]
