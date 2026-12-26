@@ -235,7 +235,7 @@ pub open spec fn owes_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 //# "Data Recvd" state is reached on the sending part of the stream).
 /// Stream `id` is owed a RESET_STREAM: we reset it, in packets all lost; or it has not sent its end, and the client asked us to
 /// stop, its request is one that ends in a stream error, it reset the request and there is no response to it, its SETTINGS
-/// allow no response, or the request came after our GOAWAY.
+/// allow no response, or the request came after our GOAWAY (which may wait to be sent).
 pub open spec fn owes_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     &&& id % 4 == 0 && !all_through(h, a, id)
     &&& reset_by(frames_out(h, a), id) || !(exists|n: nat| #[trigger] ended_at(frames_out(h, a), id, n)) && {
@@ -243,7 +243,7 @@ pub open spec fn owes_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
         ||| rfc_request_stream(read_bytes(h, a, id), h3_read(a, id).1).1 matches Some(ReqError::Stream(_))
         ||| reset_by(frames_in(h, a), id) && h3_read(a, id).0 > 0 && !answered(h, cfg, l, a, id)
         ||| over_their_limit(h, cfg, l, a, id) && !was_replied(a, id)
-        ||| turned_away(h, l, a, id) && h3_read(a, id).0 > 0
+        ||| (turned_away(h, l, a, id) || turns_away(h, l, a, id)) && h3_read(a, id).0 > 0
     }
     &&& !carried_by(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id)
 }
@@ -885,9 +885,28 @@ pub open spec fn takes_from(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
     addrs(h, a).contains(x) || addrs(h, a).len() < quic::path::MAX_PATHS
 }
 
-/// Bytes of a response written wait to be sent for the first time, for the client's credit or a window's.
+/// Bytes of request stream `id` were sent and are not acknowledged, so that the server holds them still.
+pub open spec fn bytes_kept(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+    id % 4 == 0 && !stream_stopped(h, a, id) && exists|o: nat| o < high(frames_out(h, a), id) && !#[trigger] byte_reached(h, a, id, o)
+}
+
+/// A GOAWAY we wrote is not sent, and the memory for what we send is all taken: by as many responses not acknowledged as there is room for. (It
+/// needs a buffer of its own; an acknowledgement of one of them gives it that.)
+#[verifier::opaque]
+pub open spec fn goaway_held(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
+    &&& last_tick(a) matches Some(t) && stopped(h, t)
+    &&& l.out.contains_key(3) && high(frames_out(h, a), 3) < l.out[3].len()
+    &&& exists|ids: Seq<u64>| #[trigger] ids.no_duplicates() && ids.len() >= send_buffers() && forall|i: int| 0 <= i < ids.len() ==> bytes_kept(h, a, #[trigger] ids[i])
+}
+
+/// How many streams may hold bytes to send at once.
+pub open spec fn send_buffers() -> nat {
+    quic::streams::MAX_SEND_BUFFER as nat / quic::send_stream::res_of(quic::send_stream::STREAM_SEND_CAP as nat)
+}
+
+/// Bytes of a response written wait to be sent for the first time, for the client's credit or a window's; or a GOAWAY does, for memory.
 pub open spec fn clogged(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
-    exists|id: u64| #[trigger] was_replied(a, id) && !stream_stopped(h, a, id) && high(frames_out(h, a), id) < l.out[id].len()
+    goaway_held(h, l, a) || exists|id: u64| #[trigger] was_replied(a, id) && !stream_stopped(h, a, id) && high(frames_out(h, a), id) < l.out[id].len()
 }
 
 /// Something a connection may owe: one thing to do. What comes back (a probe, credit, an answer to a challenge) is a new duty each
@@ -967,9 +986,9 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             && !h3_read(a, id).1,
         Duty::Settle(i) => live && 0 <= i < pkts(h, a).len() && uncounted(h, cfg, l, a, pkts(h, a)[i]),
         Duty::Persist(to, i, j) => live && persistent_seen(h, cfg, l, a, to, i, j) && !persisted(h, a, to, i, j),
-        // every request that is here has its response, unless RFC 9114 has the stream aborted
+        // every request that is here has its response, unless RFC 9114 has the stream aborted (`Duty::Reset`)
         Duty::Reply(id) => live && owed_reply(h, cfg, a, id) is Some && !stream_stopped(h, a, id) && !reset_by(g, id) && !answered(h, cfg, l, a, id)
-            && !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id),
+            && !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id) && !turns_away(h, l, a, id) && !stream_error(h, a, id),
         //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
         //# Each side MUST initiate a single control stream at the beginning of
         //# the connection and send its SETTINGS frame as the first frame on this

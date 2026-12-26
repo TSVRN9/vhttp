@@ -329,6 +329,39 @@ pub proof fn lemma_get(fin: bool)
     assert(rfc_req(b, Phase::AwaitHeaders, Seq::empty(), fin) == rfc_req(p.skip(8), ph, acc, fin));
 }
 
+/// The same HEADERS frame a second time is a trailer section with pseudo-header fields (RFC 9114 §4.3): the request is malformed, and its head is
+/// whole.
+pub proof fn lemma_get_twice()
+    ensures
+        rfc_request_stream(get_bytes() + get_bytes(), false).0.len() > 0,
+        rfc_request_stream(get_bytes() + get_bytes(), false).0[0] == SpecReqEvent::Head(SpecRequestHead::Request(get_request())),
+        rfc_request_stream(get_bytes() + get_bytes(), false).1 == Some(ReqError::Stream(h3::codes::H3_MESSAGE_ERROR)),
+{
+    hide(rfc_decode_field_section_bounded);
+    hide(rfc_validate_request);
+    hide(rfc_content_length);
+    let g = get_bytes();
+    let b = g + g;
+    lemma_small_header(b);
+    lemma_small_header(g);
+    lemma_get_decodes();
+    lemma_get_valid();
+    lemma_names();
+    let p = b.skip(2);
+    assert(p.take(8) =~= get_section());
+    assert(p.skip(8) =~= g);
+    let q = g.skip(2);
+    assert(q.take(8) =~= get_section());
+    let ev = SpecReqEvent::Head(SpecRequestHead::Request(get_request()));
+    let acc = Seq::<SpecReqEvent>::empty().push(ev);
+    let ph = Phase::Body { cl_left: None };
+    assert(rfc_headers(Phase::AwaitHeaders, p.take(8)) == Ok::<(SpecReqEvent, Phase), ReqError>((ev, ph)));
+    assert(!rfc_validate_trailers(get_fields())) by { assert(is_pseudo(get_fields()[0].0)); }
+    assert(rfc_headers(ph, q.take(8)) == Err::<(SpecReqEvent, Phase), ReqError>(ReqError::Stream(h3::codes::H3_MESSAGE_ERROR)));
+    assert(rfc_req(g, ph, acc, false) == (acc, Some(ReqError::Stream(h3::codes::H3_MESSAGE_ERROR))));
+    assert(rfc_req(b, Phase::AwaitHeaders, Seq::empty(), false) == rfc_req(p.skip(8), ph, acc, false));
+}
+
 /// The client's control stream so far, its type and an empty SETTINGS frame, is no error.
 pub proof fn lemma_ctrl_calm(t: h3::api_spec::h3_refused::RfcH3Trace, c: u64)
     requires
