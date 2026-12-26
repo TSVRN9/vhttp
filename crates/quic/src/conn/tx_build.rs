@@ -41,6 +41,11 @@ proof fn lemma_one_sent(r0: RecSpaces, r1: RecSpaces, r2: RecSpaces, s: Seq<Spec
     assert(s.take(1) =~= s);
 }
 
+/// `d` has the packets of `d0`, then `v`.
+pub(super) open spec fn with_packet(d0: SpecOutDatagram, v: SpecOutPacket, d: SpecOutDatagram) -> bool {
+    d.packets == d0.packets.push(v)
+}
+
 impl Connection {
     /// `poll_transmit_b`'s history, from `o`: a record's room made (`m`), the poll (`n`), and the window's use known (`f`).
     proof fn lemma_poll_ld(o: Connection, m: Connection, n: Connection, f: Connection, r: Option<OutDatagram>)
@@ -1850,13 +1855,13 @@ impl Connection {
             writes_kept(c.streams, self.streams),
             self.out_log() == c.out_log(),
             // The datagram and the flag after the push.
-            d.packets == d0.packets.push(v),
+            with_packet(d0, v, d),
             pad1 == (pad0 || (k is Initial && eliciting)),
             forall|i: int, j: int|
                 0 <= i < d0.packets.len() && 0 <= j < d0.packets[i].frames.len() ==> !tx_data(#[trigger] d0.packets[i].frames[j]),
             pad0 ==> can_pad,
             n == n_elic(d0.packets) + if eliciting { 1int } else { 0 },
-            // `lemma_added_sized`'s.
+            // `lemma_added_dgram`'s.
             packets_len(d.packets) <= MAX_DATAGRAM,
         ensures
             self.built_ok(o, d.packets),
@@ -1873,12 +1878,11 @@ impl Connection {
         self.lemma_built_unrec_push(c, s, v, k);
     }
 
-    /// `lemma_added`'s datagram: `d` stays within `budget`, and has the kinds and the padding it should.
+    /// `lemma_added`'s part on the datagram alone (split from it: out of rlimit on one of five seeds, 1.7M on the others).
     #[verifier::spinoff_prover]
-    proof fn lemma_added_sized(
+    proof fn lemma_added_dgram(
         &self,
         c: Connection,
-        o: Connection,
         d0: SpecOutDatagram,
         v: SpecOutPacket,
         d: SpecOutDatagram,
@@ -1891,19 +1895,9 @@ impl Connection {
         pad1: bool,
         eliciting: bool,
         n: int,
-        now: u64,
     )
         requires
-            // Before the packet: `c`, with `d0` built.
-            c.wf(),
-            c.polled@.len() == 0,
             polled_placed(c.polled@, d0),
-            c.phase_spec() is Open,
-            c.tx_live(k),
-            c.tx_keyed(k),
-            k is OneRtt ==> c.complete || d0.packets.len() == 0,
-            c.built_ok(o, d0.packets),
-            c.unrec(d0.packets),
             kinds_to(d0.packets, sp(k)),
             init_first(d0.packets),
             k is Initial ==> d0.packets.len() == 0,
@@ -1914,12 +1908,8 @@ impl Connection {
                 ==> room + c.header_bytes_spec(k) + n + AEAD_TAG_LEN + 3 <= left,
             left as int == budget - out_datagram_len(d0),
             budget <= MAX_DATAGRAM,
-            // What `build_space_packet_b` gave.
             Connection::packet_added(c, *self, k, room as nat, can_pad, n_elic(d0.packets), v, eliciting),
-            writes_kept(c.streams, self.streams),
-            self.out_log() == c.out_log(),
-            // The datagram and the flag after the push.
-            d.packets == d0.packets.push(v),
+            with_packet(d0, v, d),
             pad1 == (pad0 || (k is Initial && eliciting)),
             forall|i: int, j: int|
                 0 <= i < d0.packets.len() && 0 <= j < d0.packets[i].frames.len() ==> !tx_data(#[trigger] d0.packets[i].frames[j]),
@@ -1997,7 +1987,7 @@ impl Connection {
             writes_kept(c.streams, self.streams),
             self.out_log() == c.out_log(),
             // The datagram and the flag after the push.
-            d.packets == d0.packets.push(v),
+            with_packet(d0, v, d),
             pad1 == (pad0 || (k is Initial && eliciting)),
             forall|i: int, j: int|
                 0 <= i < d0.packets.len() && 0 <= j < d0.packets[i].frames.len() ==> !tx_data(#[trigger] d0.packets[i].frames[j]),
@@ -2016,7 +2006,7 @@ impl Connection {
         assert(self.none_left(c, d, k, budget, can_pad, now)) by {
             reveal(Connection::none_left);
         }
-        self.lemma_added_sized(c, o, d0, v, d, k, left, room, can_pad, budget, pad0, pad1, eliciting, n, now);
+        self.lemma_added_dgram(c, d0, v, d, k, left, room, can_pad, budget, pad0, pad1, eliciting, n);
         self.lemma_added_built(c, o, d0, v, d, k, left, room, can_pad, budget, pad0, pad1, eliciting, n, now);
         assert(self.space_done(o, d, k, budget, pad1, can_pad, n)) by {
             reveal(Connection::space_done);
@@ -2249,7 +2239,7 @@ impl Connection {
             Connection::packet_added(c, *self, k, room as nat, can_pad, n0 as nat, v, eliciting),
             Connection::streams_tx(c, *self),
             self.out_log() == c.out_log(),
-            d.packets == d0.packets.push(v),
+            with_packet(d0, v, d),
             pad1 == (pad0 || (k is Initial && eliciting)),
             n == n0 + if eliciting { 1int } else { 0 },
         ensures

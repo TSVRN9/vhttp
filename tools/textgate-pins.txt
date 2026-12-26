@@ -632,6 +632,9 @@ mod crates/quic/src/api_spec/mod.rs pub ld_sent ;
 mod crates/quic/src/api_spec/mod.rs pub ld_heard ;
 mod crates/quic/src/api_spec/mod.rs pub ld_after ;
 mod crates/quic/src/api_spec/mod.rs pub ld_last ;
+mod crates/quic/src/api_spec/mod.rs pub ld_fits ;
+mod crates/quic/src/api_spec/mod.rs pub ld_out ;
+mod crates/quic/src/api_spec/mod.rs pub ld_owed ;
 mod crates/quic/src/api_spec/mod.rs pub ld_verdict ;
 mod crates/quic/src/api_spec/mod.rs pub ld_above ;
 mod crates/quic/src/api_spec/mod.rs pub ld_late ;
@@ -647,14 +650,17 @@ mod crates/quic/src/api_spec/mod.rs pub ld_fence ;
 mod crates/quic/src/api_spec/mod.rs pub ld_fired ;
 mod crates/quic/src/api_spec/mod.rs pub ld_floor ;
 mod crates/quic/src/api_spec/mod.rs pub ld_persist ;
+mod crates/quic/src/api_spec/mod.rs pub ld_anew ;
 mod crates/quic/src/api_spec/mod.rs pub ld_order ;
 mod crates/quic/src/api_spec/mod.rs pub ld_sane ;
 mod crates/quic/src/api_spec/mod.rs pub ld_frames ;
 mod crates/quic/src/api_spec/mod.rs pub rec_at ;
+mod crates/quic/src/api_spec/mod.rs pub stamp ;
 mod crates/quic/src/api_spec/mod.rs pub ld_fate ;
 mod crates/quic/src/api_spec/mod.rs pub ld_fold ;
 mod crates/quic/src/api_spec/mod.rs pub path_run ;
 mod crates/quic/src/api_spec/mod.rs pub path_by ;
+mod crates/quic/src/api_spec/mod.rs pub chals_by ;
 mod crates/quic/src/api_spec/mod.rs pub path_heard ;
 mod crates/quic/src/api_spec/mod.rs pub ld_thm ;
 mod crates/quic/src/api_spec/mod.rs pub run_thm ;
@@ -767,16 +773,13 @@ ask crates/quic/src/conn/poll.rs CapVec
 ask crates/quic/src/conn/poll.rs Vec
 ask crates/quic/src/conn/poll.rs with_capacity
 ask crates/quic/src/conn/poll.rs CapVec
-ask crates/quic/src/conn/tx_build.rs Vec
-ask crates/quic/src/conn/tx_build.rs with_capacity
-ask crates/quic/src/conn/tx_build.rs push
 ask crates/quic/src/conn/tx_build.rs push
 ask crates/quic/src/conn/tx_build.rs Vec
 ask crates/quic/src/conn/tx_build.rs with_capacity
 ask crates/quic/src/conn/tx_build.rs push
 ask crates/quic/src/conn/tx_build.rs push
-ask crates/quic/src/conn/tx_build.rs push
-ask crates/quic/src/conn/tx_build.rs push
+ask crates/quic/src/conn/tx_build.rs Vec
+ask crates/quic/src/conn/tx_build.rs with_capacity
 ask crates/quic/src/conn/tx_build.rs push
 ask crates/quic/src/conn/tx_build.rs push
 ask crates/quic/src/conn/tx_build.rs push
@@ -909,6 +912,7 @@ mod crates/quic/src/lib.rs pub h3s_rxrun ;
 mod crates/quic/src/lib.rs pub h3s_send ;
 mod crates/quic/src/lib.rs pub h3s_tx ;
 mod crates/quic/src/lib.rs pub h3s_why ;
+mod crates/quic/src/lib.rs pub h3s_whyread ;
 mod crates/quic/src/lib.rs pub h3s_whyrun ;
 mod crates/quic/src/lib.rs pub handshake ;
 mod crates/quic/src/lib.rs pub header ;
@@ -935,6 +939,7 @@ mod crates/quic/src/lib.rs pub recv_stream ;
 mod crates/quic/src/lib.rs pub rfc_cids ;
 mod crates/quic/src/lib.rs pub rfc_close ;
 mod crates/quic/src/lib.rs pub rfc_conn ;
+mod crates/quic/src/lib.rs pub rfc_dcids ;
 mod crates/quic/src/lib.rs pub rfc_resets ;
 mod crates/quic/src/lib.rs pub rfc_tokens ;
 mod crates/quic/src/lib.rs pub rfc_crypto ;
@@ -1181,11 +1186,13 @@ mod crates/quictls/src/lib.rs pub shut ;
 mod crates/quictls/src/lib.rs pub talked ;
 mod crates/quictls/src/lib.rs pub resets ;
 mod crates/quictls/src/lib.rs pub told ;
+mod crates/quictls/src/lib.rs pub polled ;
 mod crates/quictls/src/lib.rs pub pkts_run ;
 mod crates/quictls/src/lib.rs pub why_known ;
 mod crates/quictls/src/lib.rs pub ate ;
 mod crates/quictls/src/lib.rs pub unbroken ;
 mod crates/quictls/src/lib.rs pub rested ;
+mod crates/quictls/src/lib.rs pub hearing ;
 mod crates/quictls/src/qsg/mod.rs pub accept ;
 mod crates/quictls/src/qsg/mod.rs pub api_impl ;
 mod crates/quictls/src/qsg/mod.rs pub apply ;
@@ -1208,10 +1215,13 @@ mod crates/quictls/src/qsg/mod.rs pub sends ;
 mod crates/quictls/src/qsg/mod.rs pub feds ;
 mod crates/quictls/src/qsg/mod.rs pub recs ;
 mod crates/quictls/src/qsg/mod.rs pub acked ;
+mod crates/quictls/src/qsg/mod.rs pub polls ;
 mod crates/quictls/src/qsg/mod.rs pub worn ;
 mod crates/quictls/src/qsg/mod.rs pub rans ;
 mod crates/quictls/src/qsg/mod.rs pub idled ;
 mod crates/quictls/src/qsg/mod.rs pub went ;
+mod crates/quictls/src/qsg/mod.rs pub newpath ;
+mod crates/quictls/src/qsg/mod.rs pub stamps ;
 mod crates/quictls/src/qsg/mod.rs pub pipe ;
 mod crates/quictls/src/qsg/mod.rs pub pump ;
 mod crates/quictls/src/qsg/mod.rs pub receive ;
@@ -1258,6 +1268,7 @@ mod crates/shell/src/critic/mod.rs pub drops ;
 mod crates/shell/src/critic/mod.rs pub ends ;
 mod crates/shell/src/critic/mod.rs pub exact ;
 mod crates/shell/src/critic/mod.rs pub first ;
+mod crates/shell/src/critic/mod.rs pub fits ;
 mod crates/shell/src/critic/mod.rs pub fixed ;
 mod crates/shell/src/critic/mod.rs pub frames ;
 mod crates/shell/src/critic/mod.rs pub get ;
@@ -1276,6 +1287,7 @@ mod crates/shell/src/critic/mod.rs pub refusals ;
 mod crates/shell/src/critic/mod.rs pub master_runs ;
 mod crates/shell/src/critic/mod.rs pub causes ;
 mod crates/shell/src/critic/mod.rs pub credit ;
+mod crates/shell/src/critic/mod.rs pub echoes ;
 mod crates/shell/src/critic/mod.rs pub id_nums ;
 mod crates/shell/src/critic/mod.rs pub numbers ;
 mod crates/shell/src/critic/mod.rs pub room ;
@@ -1326,7 +1338,23 @@ ask crates/shell/src/host.rs extend_from_slice
 ask crates/shell/src/host.rs extend_from_slice
 ask crates/shell/src/host.rs push
 attr crates/shell/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
+mod crates/shell/src/lib.rs pub act_ok ;
 mod crates/shell/src/lib.rs pub amps ;
+mod crates/shell/src/lib.rs pub placed ;
+mod crates/shell/src/lib.rs pub whole_heard ;
+mod crates/shell/src/lib.rs pub stand ;
+mod crates/shell/src/lib.rs pub sent_ids ;
+mod crates/shell/src/lib.rs pub sent_known ;
+mod crates/shell/src/lib.rs pub sent_shut ;
+mod crates/shell/src/lib.rs pub sent_from ;
+mod crates/shell/src/lib.rs pub news ;
+mod crates/shell/src/lib.rs pub born_on ;
+mod crates/shell/src/lib.rs pub kept_paths ;
+mod crates/shell/src/lib.rs pub echoes ;
+mod crates/shell/src/lib.rs pub asks ;
+mod crates/shell/src/lib.rs pub goaway_sent ;
+mod crates/shell/src/lib.rs pub aborted ;
+mod crates/shell/src/lib.rs pub sent_order ;
 mod crates/shell/src/lib.rs pub attributed ;
 mod crates/shell/src/lib.rs pub backlog ;
 mod crates/shell/src/lib.rs pub blind ;
@@ -1373,7 +1401,12 @@ mod crates/shell/src/lib.rs pub late ;
 mod crates/shell/src/lib.rs pub home_load ;
 mod crates/shell/src/lib.rs pub home_cc ;
 mod crates/shell/src/lib.rs pub home_end ;
+mod crates/shell/src/lib.rs pub home_fits ;
+mod crates/shell/src/lib.rs pub fits_run ;
+mod crates/shell/src/lib.rs pub stay_sent ;
 mod crates/shell/src/lib.rs pub home_fired ;
+mod crates/shell/src/lib.rs pub probe_owed ;
+mod crates/shell/src/lib.rs pub probe_at ;
 mod crates/shell/src/lib.rs pub home_lasting ;
 mod crates/shell/src/lib.rs pub home_room ;
 mod crates/shell/src/lib.rs pub home_full ;
@@ -1383,6 +1416,7 @@ mod crates/shell/src/lib.rs pub home_log ;
 mod crates/shell/src/lib.rs pub home_run ;
 mod crates/shell/src/lib.rs pub home_unit ;
 mod crates/shell/src/lib.rs pub home_rtt ;
+mod crates/shell/src/lib.rs pub when_came ;
 mod crates/shell/src/lib.rs pub tally ;
 mod crates/shell/src/lib.rs pub home_tally ;
 mod crates/shell/src/lib.rs pub home_pto ;

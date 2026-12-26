@@ -1321,6 +1321,34 @@ pub proof fn sat_qs_poll_cid_updates(c: SpecConn, c2: SpecConn, t: SpecTls, out:
     (q, sat_qs_forward(c, c2, t))
 }
 
+/// The views around `c` and around `c1`, to which a pump with nothing to say brings it (split from `sat_qs_on_reset_candidate` for the
+/// rlimit).
+#[verifier::spinoff_prover]
+proof fn sat_qs_pumped(c: SpecConn, c1: SpecConn, t: SpecTls) -> (r: (SpecQuicServer, SpecQuicServer))
+    requires
+        h3s_conn_refl(c1),
+        !h3s_can_start(c1),
+        v_crypto_held_ok(c),
+        sat_tls_ok(c, t),
+        h3s_silent(c),
+        v_crypto_held_ok(c1),
+        sat_tls_ok(c1, t),
+        h3s_silent(c1),
+    ensures
+        r.0 == qs_around(h3s_around(c), t),
+        r.1 == (SpecQuicServer { h3s: r.1.h3s, ..r.0 }),
+        r.1.h3s.conn == c1,
+        h3s_conn_only(r.0.h3s, r.1.h3s),
+        h3s_step_pump(r.1.h3s, r.1.h3s, Seq::empty(), Seq::empty()),
+        qs_inv(r.0),
+        qs_inv(r.1),
+{
+    let q = sat_qs_inv(c, t);
+    let q1 = sat_qs_inv(c1, t);
+    let m = sat_h3s_pump(c1);
+    (q, SpecQuicServer { h3s: m, ..q })
+}
+
 /// `on_reset_candidate`, wherever the connection's is and its result cannot carry h3 yet.
 #[verifier::spinoff_prover]
 pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, tail: Seq<u8>, now: u64) -> (r: (
@@ -1343,12 +1371,10 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
         qs_ensures_on_reset_candidate(r.0, r.1, tail, now, Seq::empty(), Seq::empty()),
         qs_reset_step(r.0, tail, now, r.1, Seq::empty()),
 {
-    hide(sat_tls_ok);
+    hide(qs_inv);
     reveal(qs_left_kept);
-    let q = sat_qs_inv(c, t);
-    let q1 = sat_qs_inv(c1, t);
-    let m = sat_h3s_pump(c1);
-    let q1 = SpecQuicServer { h3s: m, ..q };
+    let (q, q1) = sat_qs_pumped(c, c1, t);
+    let m = q1.h3s;
     assert(conn_step_on_reset_candidate(q.h3s.conn, m.conn, tail, now) && h3s_conn_only(q.h3s, m) && h3s_step_pump(
         m,
         q1.h3s,
