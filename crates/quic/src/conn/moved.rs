@@ -258,6 +258,7 @@ impl Connection {
         &&& c.ids == o.ids
         &&& c.local_tp == o.local_tp
         &&& c.peer_tp == o.peer_tp
+        &&& c.live_h == o.live_h
         &&& c.complete == o.complete
         &&& c.hs_dl == o.hs_dl
         &&& c.hs_done == o.hs_done

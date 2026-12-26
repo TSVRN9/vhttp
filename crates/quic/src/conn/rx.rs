@@ -73,6 +73,7 @@ impl Connection {
     pub(super) open(super) spec fn rx_fixed(o: Connection, c: Connection) -> bool {
         &&& Connection::shut_rx(o, c)
         &&& c.ids == o.ids
+        &&& c.live_h == o.live_h
         &&& c.peer_tp == o.peer_tp
         &&& c.now == o.now
         &&& c.idle == o.idle

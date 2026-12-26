@@ -123,11 +123,18 @@ pub open spec fn closes_aead(o: SpecQuicServer, n: SpecQuicServer) -> bool {
     &&& n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
 }
 
-/// From `o` to `n` nothing closed the connection but what `tls_broke` names in the log then; one that had ended calls TLS no more, and
-/// logs nothing.
+/// If the log did not grow from `o` to `n`, TLS was not called: the connection has the client's transport parameters it had, and gave up no
+/// packet number space.
+pub open spec fn uncalled(o: SpecQuicServer, n: SpecQuicServer) -> bool {
+    n.log == o.log ==> n.h3s.conn.hs.peer_tp == o.h3s.conn.hs.peer_tp && n.h3s.conn.live == o.h3s.conn.live
+}
+
+/// From `o` to `n` nothing closed the connection but what `tls_broke` names in the log then, and without a call of TLS nothing changed that
+/// is TLS's to say (`uncalled`); one that had ended calls TLS no more, and logs nothing.
 #[verifier::opaque]
 pub open spec fn tls_told(o: SpecQuicServer, n: SpecQuicServer) -> bool {
-    if o.h3s.conn.v_phase_spec() is Open {
+    &&& uncalled(o, n)
+    &&& if o.h3s.conn.v_phase_spec() is Open {
         !(n.h3s.conn.v_phase_spec() is Open) ==> closed_by_tls(n)
     } else {
         n.tls == o.tls && n.log == o.log && end_kept(o, n)
@@ -150,6 +157,7 @@ pub proof fn lemma_scid_same(c: SpecConn, o: SpecConn)
 pub proof fn lemma_tls_told_on(o: SpecQuicServer, n: SpecQuicServer)
     requires
         o.h3s.conn.v_phase_spec() is Open ==> n.h3s.conn.v_phase_spec() is Open,
+        uncalled(o, n),
         !(o.h3s.conn.v_phase_spec() is Open) ==> n.tls == o.tls && n.log == o.log && end_kept(o, n),
     ensures
         tls_told(o, n),

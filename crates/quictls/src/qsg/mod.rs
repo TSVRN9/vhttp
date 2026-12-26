@@ -80,6 +80,8 @@ pub mod steps;
 pub mod tls_step;
 #[cfg(verus_keep_ghost)]
 pub mod turned;
+#[cfg(verus_keep_ghost)]
+pub mod unheard;
 pub mod tls_tp;
 
 use inv::*;

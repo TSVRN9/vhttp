@@ -1051,7 +1051,7 @@ pub open spec fn conn_took_logged(old: SpecConn, new: SpecConn, path: PathId, le
 }
 
 /// A packet is marked where one is logged, and it is logged as of now.
-proof fn lemma_marked_some(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+pub proof fn lemma_marked_some(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
     ensures
         marked_pkts(path, now, sent, ps, took).len() > 0 <==> took.contains(true),
         forall|i: int| 0 <= i < marked_pkts(path, now, sent, ps, took).len() ==> (#[trigger] marked_pkts(path, now, sent, ps, took)[i]).now == now,

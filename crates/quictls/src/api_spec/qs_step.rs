@@ -467,6 +467,7 @@ pub open spec fn pump_refed(v2: SpecQuicServer, s3: SpecQuicServer, now: u64, r:
     &&& crate::api_spec::qs_taken::rx_logged(v2, s2b, d)
     // under the 1-RTT keys alone
     &&& only_app(v2.log, s2b.log)
+    &&& super::tls_broke::tls_told(s2b, s3)
     // A refeed that leaves the connection alone took no packet.
     &&& s2b.h3s.conn == v2.h3s.conn ==> s2b.log == v2.log
     &&& qs_kp_glue(s2b, s3)
@@ -495,6 +496,7 @@ pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
     &&& v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, kp: v1.kp, sec: v1.sec, ..old })
     &&& qs_kp_glue(old, v1)
     &&& pump_feed(v1, v2, now, r)
+    &&& super::tls_broke::tls_told(v1, v2)
     &&& qs_kp_glue(v1, v2)
     // The CRYPTO feed keeps the stash: the datagram refed is the one stashed.
     &&& v2.stash == v1.stash

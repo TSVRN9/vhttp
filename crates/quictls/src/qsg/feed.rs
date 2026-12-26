@@ -454,6 +454,7 @@ pub open spec fn feed_read_post(v0: SpecQuicServer, w: SpecQuicServer, l: Level,
     &&& w.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
     &&& v_fed_kept(w.h3s.conn, v0.h3s.conn)
     &&& w.h3s.conn.now == v0.h3s.conn.now
+    &&& crate::api_spec::tls_broke::uncalled(v0, w)
     &&& h3s_conn_only(v0.h3s, w.h3s)
     &&& w.h3s.conn.v_phase_spec() is Open && v0.h3s.conn.v_crypto_contiguous_spec(level_kind(l))
         <= v0.h3s.conn.v_crypto_base_spec(level_kind(l)) + max ==> v_crypto_drained(w.h3s.conn, level_kind(l))
@@ -647,6 +648,7 @@ pub open spec fn tls_called(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, da
     &&& v1.tls == tls_next(v0.tls, l, data, rt)
     &&& secrets_kept(v0.tls.wire, v1.tls.wire)
     &&& log_by(v0.log, v1.log, None, rt)
+    &&& v0.log.len() < v1.log.len()
     &&& match spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).1 {
         Err(e) => res == Err::<(), u64>(e) && v1.tls.wire.out == tls::rfc8446::SpecHsOut::Alert(e),
         Ok(evs) => res is Ok && !(l is OneRtt) && dv == evs && (!(v0.tls.hs.phase is Failed) ==> !(
@@ -759,6 +761,7 @@ proof fn lemma_applied_told(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicS
         kp_step(v0, v1),
         kp_step(v1, v),
         tls_only(v1.log, v.log),
+        v0.log.len() < v1.log.len(),
         v.tls == v1.tls,
         told_at(v1, dv, 0),
         events_ok(v1, dv),
@@ -772,6 +775,11 @@ proof fn lemma_applied_told(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicS
     hide(batch_stop);
     if kp_ok(v0) {
         assert(v0.h3s.conn.v_phase_spec() is Open);
+        assert(v1.log.len() <= v.log.len()) by {
+            reveal(tls_only);
+            reveal(log_by);
+            reveal(crate::api_spec::qs_held::log_ext);
+        }
         if v.h3s.conn.v_phase_spec() is Open {
             lemma_tls_told_on(v0, v);
         } else {
@@ -1487,6 +1495,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 v_report_code(code)),
             kp_step(v0, old(self).view()),
             log_by(v0.log, old(self).view().log, None, rt),
+            v0.log.len() < old(self).view().log.len(),
             v0.h3s.conn.v_phase_spec() is Open,
             !was ==> !v0.h3s.conn.v_live(PacketKind::OneRtt),
             was ==> l is OneRtt,

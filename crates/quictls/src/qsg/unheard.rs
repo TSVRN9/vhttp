@@ -1,0 +1,547 @@
+//! The call that ended an open connection and entered nothing in its log (a close of ours, of HTTP/3's or for the AEAD's limit; a stateless
+//! reset): it left the client's transport parameters and the packet number spaces as they were, and the probe timeout no shorter
+//! (`lemma_unheard`). So the closing or draining period that began there (RFC 9000 §10.2) is as long as what the connection had heard before asks.
+#![allow(unused_imports)]  // the lemmas are erased in a plain build
+use vstd::prelude::*;
+
+use super::cuts::*;
+use super::rans::*;
+use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
+use crate::api_spec::qs_ensures::*;
+use crate::api_spec::qs_held::{lemma_ext_trans, log_ext};
+use crate::api_spec::qs_kp::*;
+use crate::api_spec::qs_link::rx_pkts;
+use crate::api_spec::qs_ran::*;
+use crate::api_spec::qs_step::*;
+use crate::api_spec::qs_taken::{recs_told, rx_logged};
+use crate::api_spec::qs_view::*;
+use crate::api_spec::tls_broke::*;
+use crate::glue::TlsCall;
+use crate::shut::{call_at, still_call};
+use quic::aead::SpecKeyPair;
+use quic::api_spec::conn_step::*;
+use quic::api_spec::conn_view::SpecConn;
+use quic::api_spec::conn_vocab::unfold::*;
+use quic::api_spec::h3s_compose::*;
+use quic::api_spec::h3s_view::SpecH3Server;
+use quic::api_spec::ld_gone::*;
+use quic::api_spec::ld_frames::*;
+use quic::api_spec::ld_named::by_ack;
+use quic::api_spec::ld_path::*;
+use quic::api_spec::ld_run::*;
+use quic::api_spec::p4d::SpecKeyPhase;
+use quic::api_spec::p4d_pipe::*;
+use quic::api_spec::pipe_step::pipe_mid;
+use quic::conn::conn_ld_ok;
+use quic::datagram::{PathId, SpecOutDatagram, SpecPlain};
+use quic::h3s_event::AppEvent;
+use quic::payload::PacketKind;
+use quic::rfc_conn::conn_took_logged;
+
+verus! {
+
+/// The client's transport parameters and the packet number spaces in use are as they were.
+pub open spec fn stood(a: SpecConn, b: SpecConn) -> bool {
+    b.hs.peer_tp == a.hs.peer_tp && b.live == a.live
+}
+
+/// The probe timeout did not get shorter: the same max_ack_delay, a backoff no lower, and no step that moves the RTT's estimate.
+pub open spec fn pto_held(a: SpecConn, b: SpecConn) -> bool {
+    &&& stood(a, b)
+    &&& a.ld.now_state().v.pto_count <= b.ld.now_state().v.pto_count
+    &&& b.ld.grew(a.ld)
+    &&& forall|i: int| a.ld.steps.len() <= i < b.ld.steps.len() ==> !((#[trigger] b.ld.steps[i]).act is Sample) && !(b.ld.steps[i].act is Reset)
+}
+
+// =====================================================================================================================
+// The connection's own steps
+// =====================================================================================================================
+
+/// A datagram of which no packet was processed.
+#[verifier::spinoff_prover]
+proof fn lemma_stood_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
+    requires
+        conn_step_on_datagram(a, b, path, len, ps, e, now, rand),
+        b.rx_log.len() == a.rx_log.len(),
+    ensures
+        stood(a, b),
+{
+    let took = super::logrx::lemma_rx_took(a, b, path, len, ps, e, now, rand);
+    quic::rfc_conn::lemma_marked_some(path, quic::rfc_conn::rx_time(a, now), a.out_log.len(), ps, took);
+    lemma_unfold_v_dgram_in(b, a, ps, took, e);
+    lemma_unfold_v_live(a, PacketKind::Initial);
+    lemma_unfold_v_live(b, PacketKind::Initial);
+    assert(!took.contains(true));
+    assert(b.live =~= a.live);
+}
+
+/// The datagram's pass, if the log is as long after it.
+#[verifier::spinoff_prover]
+proof fn lemma_logged_len(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
+    requires
+        rx_logged(a, b, d),
+    ensures
+        log_ext(a.log, b.log),
+        b.log == a.log ==> b.h3s.conn.rx_log.len() == a.h3s.conn.rx_log.len(),
+{
+    super::logrx::lemma_rx_ext(a, b, d);
+    assert(rx_pkts(a.h3s.conn).len() == a.h3s.conn.rx_log.len() && rx_pkts(b.h3s.conn).len() == b.h3s.conn.rx_log.len());
+    assert(recs_told(a, b)) by {
+        reveal(rx_logged);
+    }
+    reveal(recs_told);
+}
+
+/// `receive`'s pipeline.
+#[verifier::spinoff_prover]
+proof fn lemma_stood_pipe(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
+        b.h3s.conn.rx_log.len() == a.h3s.conn.rx_log.len(),
+    ensures
+        stood(a.h3s.conn, b.h3s.conn),
+{
+    reveal(h3s_step_receive_kp);
+    let (o, n) = (a.h3s.conn, b.h3s.conn);
+    let rx = rx_of_kp(o, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
+    let m = choose|m: SpecConn| #[trigger] pipe_mid(o, rx, d, path, now, rand, m, n);
+    lemma_stood_pass(o, m, path, d.len() as usize, rx.packets, rx.error, now, rand);
+}
+
+/// A refeed.
+#[verifier::spinoff_prover]
+proof fn lemma_stood_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        h3s_step_refeed_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
+        b.h3s.conn.rx_log.len() == a.h3s.conn.rx_log.len(),
+    ensures
+        stood(a.h3s.conn, b.h3s.conn),
+{
+    reveal(h3s_step_refeed_kp);
+    let (o, n) = (a.h3s.conn, b.h3s.conn);
+    let rx = rx_of_kp(o, seq![None, None, a.keys[2]], a.kp, a.failed_lh, qs_nn(a), d, now).0;
+    if n != o {
+        lemma_stood_pass(o, n, path, 0, rx.packets, rx.error, now, rand);
+    }
+}
+
+proof fn lemma_stood_told(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        tls_told(a, b),
+        b.log == a.log,
+    ensures
+        stood(a.h3s.conn, b.h3s.conn),
+{
+    reveal(tls_told);
+}
+
+/// AEAD_LIMIT_REACHED's check, then `settle`.
+#[verifier::spinoff_prover]
+proof fn lemma_stood_settle(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, now: u64, ev: Seq<AppEvent>)
+    requires
+        qs_aead_close(s, c, now),
+        m == (SpecQuicServer { stash: m.stash, ..c }),
+        qs_ensures_settle(m, n, Seq::empty(), ev),
+    ensures
+        stood(s.h3s.conn, n.h3s.conn),
+        n.log == s.log,
+{
+    reveal(h3s_step_pump);
+}
+
+/// Parts that log nothing in all log nothing each.
+proof fn lemma_none_all(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>)
+    requires
+        log_ext(a, b),
+        log_ext(b, c),
+        c == a,
+    ensures
+        b == a,
+{
+    reveal(log_ext);
+    assert(b =~= a);
+}
+
+// =====================================================================================================================
+// Every call
+// =====================================================================================================================
+
+/// Part of a call, that stands if it entered nothing.
+#[verifier::opaque]
+spec fn quiet(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    log_ext(a.log, b.log) && (b.log == a.log ==> stood(a.h3s.conn, b.h3s.conn))
+}
+
+proof fn lemma_quiet_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer)
+    requires
+        quiet(a, b),
+        quiet(b, c),
+    ensures
+        quiet(a, c),
+{
+    reveal(quiet);
+    lemma_ext_trans(a.log, b.log, c.log);
+    if c.log == a.log {
+        lemma_none_all(a.log, b.log, c.log);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_pipe(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
+        rx_logged(a, b, d),
+    ensures
+        quiet(a, b),
+{
+    reveal(quiet);
+    lemma_logged_len(a, b, d);
+    if b.log == a.log {
+        lemma_stood_pipe(a, b, d, path, now, rand);
+    }
+}
+
+proof fn lemma_quiet_step(a: SpecQuicServer, b: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+    requires
+        qs_ensures_tls_step(a, b, now, r, max),
+        tls_told(a, b),
+    ensures
+        quiet(a, b),
+{
+    reveal(quiet);
+    lemma_told_ext(a, b, r);
+    if b.log == a.log {
+        lemma_stood_told(a, b);
+    }
+}
+
+proof fn lemma_quiet_end(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, now: u64, ev: Seq<AppEvent>)
+    requires
+        qs_aead_close(s, c, now),
+        m == (SpecQuicServer { stash: m.stash, ..c }),
+        qs_ensures_settle(m, n, Seq::empty(), ev),
+    ensures
+        quiet(s, n),
+{
+    reveal(quiet);
+    lemma_stood_settle(s, c, m, n, now, ev);
+    crate::api_spec::qs_held::lemma_ext_refl(s.log);
+}
+
+/// The two first parts of `receive`: 1-RTT newly live after them, the log has grown, and what is refed is of no account.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_refed(old: SpecQuicServer, s2: SpecQuicServer, s3: SpecQuicServer)
+    requires
+        quiet(old, s2),
+        log_ext(s2.log, s3.log),
+        !old.h3s.conn.live.complete && s2.h3s.conn.live.complete,
+    ensures
+        quiet(old, s3),
+{
+    reveal(quiet);
+    lemma_ext_trans(old.log, s2.log, s3.log);
+    if s3.log == old.log {
+        lemma_none_all(old.log, s2.log, s3.log);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_head(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer,
+    s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        quiet(old, s2),
+{
+    lemma_quiet_pipe(old, s1, d, path, now, r.conn);
+    lemma_quiet_step(s1, s2, now, r, feed_max(d));
+    lemma_quiet_trans(old, s1, s2);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_again(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer,
+    s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        s3 == s2 || (log_ext(s2.log, s3.log) && !old.h3s.conn.live.complete && s2.h3s.conn.live.complete),
+{
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        lemma_unfold_v_live(old.h3s.conn, PacketKind::OneRtt);
+        lemma_unfold_v_live(s2.h3s.conn, PacketKind::OneRtt);
+        lemma_logged_len(s2, s2b, d);
+        lemma_refed_ext(s2b, s3, now, r, feed_max(d));
+        lemma_ext_trans(s2.log, s2b.log, s3.log);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_tail(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer,
+    s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        quiet(s3, new),
+{
+    lemma_quiet_end(s3, s3c, SpecQuicServer { stash: new.stash, ..s3c }, new, now, ev);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_stood_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+        new.log == old.log,
+    ensures
+        stood(old.h3s.conn, new.h3s.conn),
+{
+    hide(receive_mid_kp);
+    assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)) by {
+        reveal(receive_step);
+    }
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_quiet_head(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_quiet_again(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_quiet_tail(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    if s3 != s2 {
+        lemma_quiet_refed(old, s2, s3);
+    }
+    lemma_quiet_trans(old, s3, new);
+    reveal(quiet);
+}
+
+/// TLS's step only adds to the log.
+#[verifier::spinoff_prover]
+proof fn lemma_told_ext(s1: SpecQuicServer, s2: SpecQuicServer, r: SpecRand)
+    requires
+        exists|now: u64, max: nat| #[trigger] qs_ensures_tls_step(s1, s2, now, r, max),
+    ensures
+        log_ext(s1.log, s2.log),
+{
+    reveal(crate::api_spec::qs_heard::log_by);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_refed_ext(s2b: SpecQuicServer, s3: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+    requires
+        exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(s2b, s3, tls::flight::Level::OneRtt, now, r, true, max, ok, w, wb),
+    ensures
+        log_ext(s2b.log, s3.log),
+{
+    reveal(qs_ensures_feed);
+    reveal(crate::api_spec::qs_heard::log_by);
+}
+
+/// The stash's refeed in a pump, and what follows it.
+#[verifier::spinoff_prover]
+proof fn lemma_stood_stash(v2: SpecQuicServer, v3: SpecQuicServer, v4: SpecQuicServer, now: u64, r: SpecRand, ev: Seq<AppEvent>)
+    requires
+        pump_refeed(v2, v3, now, r),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+    ensures
+        log_ext(v2.log, v4.log),
+        v4.log == v2.log ==> stood(v2.h3s.conn, v4.h3s.conn),
+{
+    hide(qs_ensures_settle);
+    reveal(pump_refeed);
+    if v3 == (SpecQuicServer { stash: v3.stash, ..v2 }) {
+        assert(v4.log == v2.log && stood(v2.h3s.conn, v4.h3s.conn)) by {
+            reveal(h3s_step_pump);
+            reveal(qs_ensures_settle);
+        }
+        crate::api_spec::qs_held::lemma_ext_refl(v2.log);
+    } else {
+        let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
+        lemma_stood_settle(s3, v3, v3, v4, now, ev);
+        lemma_logged_len(v2, s2b, d);
+        lemma_refed_ext(s2b, s3, now, r, d.len());
+        lemma_ext_trans(v2.log, s2b.log, s3.log);
+        if v4.log == v2.log {
+            lemma_none_all(v2.log, s2b.log, s3.log);
+            lemma_stood_refeed(v2, s2b, d, p, now, r.refeed);
+            lemma_stood_told(s2b, s3);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_stood_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
+    requires
+        pump_step(old, now, r, new, ev, prog),
+        old.h3s.conn.v_phase_spec() is Open,
+        new.log == old.log,
+    ensures
+        stood(old.h3s.conn, new.h3s.conn),
+{
+    reveal(pump_step);
+    let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
+        pump_mid(old, now, r, new, ev, v1, v2, v3);
+    lemma_stood_stash(v2, v3, new, now, r, ev);
+    assert(log_ext(v1.log, v2.log)) by {
+        reveal(pump_feed);
+        reveal(crate::api_spec::qs_heard::log_by);
+        crate::api_spec::qs_held::lemma_ext_refl(v1.log);
+    }
+    lemma_none_all(v1.log, v2.log, new.log);
+    lemma_stood_told(v1, v2);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_stood_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(old, now, rand, new, ev),
+    ensures
+        stood(old.h3s.conn, new.h3s.conn),
+{
+    reveal(timeout_step);
+    reveal(h3s_step_on_timeout);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand) && h3s_conn_only(old.h3s, m)
+        && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_stood_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, out),
+    ensures
+        stood(old.h3s.conn, new.h3s.conn),
+{
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
+        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_stood_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        qs_reset_step(old, tail, now, new, ev),
+    ensures
+        stood(old.h3s.conn, new.h3s.conn),
+{
+    reveal(qs_reset_step);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
+        && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+}
+
+/// Every call that ended the connection and entered nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_stood_call(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+    requires
+        call_at(old, new, t),
+        new.log == old.log,
+        old.h3s.conn.v_phase_spec() is Open,
+        !(new.h3s.conn.v_phase_spec() is Open),
+    ensures
+        stood(old.h3s.conn, new.h3s.conn),
+{
+    if exists|d: Seq<u8>, path: PathId, r: SpecRand, ev: Seq<AppEvent>| #[trigger] receive_step(old, d, path, t, r, new, ev) {
+        let (d, path, r, ev) = choose|d: Seq<u8>, path: PathId, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+            receive_step(old, d, path, t, r, new, ev);
+        lemma_stood_receive(old, d, path, t, r, new, ev);
+    } else if exists|rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, t, rand, new, ev) {
+        let (rand, ev) = choose|rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, t, rand, new, ev);
+        lemma_stood_timeout(old, t, rand, new, ev);
+    } else if exists|r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(old, t, r, new, ev, p) {
+        let (r, ev, p) = choose|r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(old, t, r, new, ev, p);
+        lemma_stood_pump(old, t, r, new, ev, p);
+    } else if exists|d: Seq<u8>, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, t, new, ev) {
+        let (d, ev) = choose|d: Seq<u8>, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, t, new, ev);
+        lemma_stood_reset(old, d, t, new, ev);
+    } else if exists|p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, t, new, p, o) {
+        let (p, o) = choose|p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, t, new, p, o);
+        lemma_stood_transmit(old, t, new, p, o);
+    } else if still_call(old, new) {
+        crate::shut::lemma_still_open(old, new);
+    }
+}
+
+/// ... so the probe timeout is no shorter than before it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unheard(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+    requires
+        call_at(old, new, t),
+        new.log == old.log,
+        old.h3s.conn.v_phase_spec() is Open,
+        !(new.h3s.conn.v_phase_spec() is Open),
+        conn_ld_ok(old.h3s.conn),
+        old.h3s.conn.ld.now_state().v.pto_count <= quic::api::recovery::MAX_PTO_SHIFT,
+        conn_ld_ok(new.h3s.conn),
+    ensures
+        pto_held(old.h3s.conn, new.h3s.conn),
+{
+    lemma_stood_call(old, new, t);
+    lemma_ended_by(old, new, t);
+    let (a, b) = (old.h3s.conn.ld, new.h3s.conn.ld);
+    let now = clamped(t, old.h3s.conn.now);
+    let m = choose|m: LdRun| #[trigger] calm(a, m) && log_cut(m, b, new.log, old.log.len(), now);
+    assert(calm(a, m) && log_cut(m, b, new.log, old.log.len(), now)) by {
+        reveal(ended_by);
+    }
+    assert(ld_idle(m, b)) by {
+        reveal(log_cut);
+        let (j, z) = choose|j: int, z: LdRun| #[trigger] cut_at(m, b, new.log, old.log.len(), now, j, z);
+        assert(new.log.take(j) =~= new.log);
+        reveal(log_ran);
+        lemma_idle_cat(m, z, b);
+    }
+    lemma_unheard_steps(old.h3s.conn, new.h3s.conn, m);
+}
+
+/// Steps no frame decides, with every space in use still in use after them.
+#[verifier::spinoff_prover]
+proof fn lemma_unheard_steps(o: SpecConn, n: SpecConn, m: LdRun)
+    requires
+        stood(o, n),
+        calm(o.ld, m),
+        ld_idle(m, n.ld),
+        o.ld.now_state().v.pto_count <= quic::api::recovery::MAX_PTO_SHIFT,
+        conn_ld_ok(o),
+        conn_ld_ok(n),
+    ensures
+        pto_held(o, n),
+{
+    let (a, b) = (o.ld, n.ld);
+    let (i, j) = (a.steps.len() as int, b.steps.len() as int);
+    quic::api_spec::ld_after::lemma_idle_grew(m, b);
+    assert(b.grew(a) && forall|x: int| i <= x < j ==> !by_ack((#[trigger] b.steps[x]).act) && !(b.steps[x].act is Reset) && b.steps[x].act != (LdAct::Discard { k: PacketKind::OneRtt })) by {
+        reveal(calm);
+        reveal(ld_idle);
+        lemma_grew_trans(a, m, b);
+        assert forall|x: int| i <= x < j implies !by_ack((#[trigger] b.steps[x]).act) && !(b.steps[x].act is Reset) && b.steps[x].act != (LdAct::Discard { k: PacketKind::OneRtt }) by {
+            if x < m.steps.len() {
+                assert(b.steps.take(m.steps.len() as int)[x] == m.steps[x]);
+            } else {
+                assert(no_frames(b.steps[x].act));
+            }
+        }
+    }
+    lemma_backoff_up(o, n);
+}
+
+/// The backoff over steps that take no packet acknowledged, the spaces in use the same after them.
+#[verifier::spinoff_prover]
+proof fn lemma_backoff_up(o: SpecConn, n: SpecConn)
+    requires
+        stood(o, n),
+        n.ld.grew(o.ld),
+        o.ld.now_state().v.pto_count <= quic::api::recovery::MAX_PTO_SHIFT,
+        conn_ld_ok(o),
+        conn_ld_ok(n),
+        forall|x: int| o.ld.steps.len() <= x < n.ld.steps.len() ==> !by_ack((#[trigger] n.ld.steps[x]).act) && n.ld.steps[x].act != (LdAct::Discard { k: PacketKind::OneRtt }),
+    ensures
+        o.ld.now_state().v.pto_count <= n.ld.now_state().v.pto_count,
+{
+    reveal(conn_ld_ok);
+    lemma_kept_backoff(o.ld, n.ld);
+}
+
+} // verus!

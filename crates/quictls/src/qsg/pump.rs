@@ -672,6 +672,7 @@ proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         v1.h3s.conn.now == quic::api_spec::ld_run::clamped(now, v0.h3s.conn.now),
         pump_feed(v1, v2, now, r),
         pump_refeed(v2, v3, now, r),
+        crate::api_spec::tls_broke::tls_told(v0, v2),
         kp_step(va, v1),
         kp_step(v1, v2),
         kp_step(v3, v4),
@@ -688,6 +689,9 @@ proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
     lemma_kp_step_glue(v0, v1);
     lemma_kp_step_glue(v1, v2);
     lemma_kp_step_glue(v3, v4);
+    assert(crate::api_spec::tls_broke::tls_told(v1, v2)) by {
+        reveal(crate::api_spec::tls_broke::tls_told);
+    }
 }
 
 /// The progress, measure and CIDs of a pump (`qs_ensures_pump_backlog`), and that its steps before the crypto one leave

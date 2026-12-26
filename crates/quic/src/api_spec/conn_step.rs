@@ -505,6 +505,8 @@ pub open spec fn conn_step_free_teardown(old: SpecConn, new: SpecConn) -> bool {
 pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.live.complete == old.live.complete
+    // RFC 9001 §4.9.2: no packet ends the Handshake space; TLS does, when the handshake is complete.
+    &&& new.live.live_h == old.live.live_h
     &&& new.crypto.tls_left == old.crypto.tls_left
     &&& new.cids.tokens_registered == old.cids.tokens_registered
     &&& new.cids.add_mark == old.cids.add_mark
