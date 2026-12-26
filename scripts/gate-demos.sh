@@ -2103,6 +2103,15 @@ wrepo w9 tools/c 'c fn 9000000'
 printf 'c fn 9100000\n' > "$tmp/w9/tools/c"; printf 'x\n' > "$tmp/w9/Cargo.lock"; git -C "$tmp/w9" add -A
 gitc w9 commit -qm "upgrade" -m "Ratchet-Reset: tools/c: measured values shift"
 expect_fail "ratchet-walk: a raised ceiling fails whatever the commit message says" "above its lowest earlier value 9000000" walk w9 tools/c ceilings
+# ids against a branch's base: a conflict marker that one of its commits had is no row; a row in the same commit is.
+wids() { python3 -I "$root/tools/ratchet_walk.py" "$tmp/$1" f ids base; }
+wrepo w10 f "$(printf 'a\topen')"
+git -C "$tmp/w10" tag base
+printf 'a\topen\n%s HEAD\nb\topen\n%s\n%s x\n' '<<<<<<<' '=======' '>>>>>>>' > "$tmp/w10/f"; gitc w10 commit -qam markers
+printf 'a\topen\nb\topen\n' > "$tmp/w10/f"; gitc w10 commit -qam resolved
+expect_pass "ratchet-walk: a conflict marker taken out again" wids w10
+printf 'a\topen\n' > "$tmp/w10/f"; gitc w10 commit -qam lost
+expect_fail "ratchet-walk: a row lost with the markers" "b was removed" wids w10
 wrepo w5 f 'a'
 expect_fail "ratchet-walk: a git error (path outside any repo)" "failed" walk w5/nonexistent f lines
 
