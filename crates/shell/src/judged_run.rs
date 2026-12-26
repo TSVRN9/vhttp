@@ -759,7 +759,22 @@ pub proof fn lemma_judged_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     }
 }
 
+/// A packet of one datagram that left in flight is among those it was sent with (split from `lemma_flew_pkt`: 8.6M on one of five seeds).
+#[verifier::spinoff_prover]
+proof fn lemma_flew_in(e: Ev, ps: Seq<SpecOutPacket>, j: int) -> (i: int)
+    requires
+        0 <= j < flown(e, ps).len(),
+        elic(flown(e, ps)[j].p),
+    ensures
+        0 <= i < ps.len(),
+        ps[i] == flown(e, ps)[j].p,
+        pkt_of(ev_now(e), ev_peer(e), ps[i]).counts,
+{
+    lemma_flying_in(ps, j)
+}
+
 /// A packet that left in flight is among the packets sent, and with rising numbers it is the one that `find_pkt` finds.
+#[verifier::spinoff_prover]
 proof fn lemma_flew_pkt(h: Seq<Ev>, a: Seq<Act>, m: int) -> (n: int)
     requires
         0 <= m < flights(h, a).len(),
@@ -772,12 +787,21 @@ proof fn lemma_flew_pkt(h: Seq<Ev>, a: Seq<Act>, m: int) -> (n: int)
     decreases a.len(),
 {
     let b = a.drop_last();
-    if m < flights(h, b).len() {
-        lemma_flew_pkt(h, b, m)
+    let (f, x) = (flights(h, b), pkts(h, b));
+    if m < f.len() {
+        assert(flights(h, a)[m] == f[m]);
+        let n = lemma_flew_pkt(h, b, m);
+        assert(pkts(h, a)[n] == x[n]);
+        n
     } else {
-        let ps = a.last()->Sent_ps;
-        let i = lemma_flying_in(ps, m - flights(h, b).len());
-        pkts(h, b).len() + i
+        let (e, ps) = (h[a.last()->Sent_at], a.last()->Sent_ps);
+        assert(flights(h, a) == f + flown(e, ps));
+        let i = lemma_flew_in(e, ps, m - f.len());
+        let y = ps.map_values(|p: SpecOutPacket| pkt_of(ev_now(e), ev_peer(e), p));
+        assert(pkts(h, a) == x + y);
+        assert(y[i] == pkt_of(ev_now(e), ev_peer(e), ps[i]));
+        assert((x + y)[x.len() + i] == y[i]);
+        x.len() + i
     }
 }
 
