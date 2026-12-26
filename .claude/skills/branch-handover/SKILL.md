@@ -70,3 +70,6 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
 - A signature that one side changed and the other side calls merges clean and does not compile (`stash_ix` in shell's idled.rs). `quick.sh CRATE` says so within its first minutes: start it straight after the merge.
 - Run the cheap gates (textgate, proof-callers, rfc-quantity, connview) every day, not at the end: this branch carried four red ones for days, each from a small edit. A clause of `conn_step` or a bridge file goes in through
   tools/sc_conn_view.py, never by hand in the generated file. A spec fn that an `allowed_*` reads needs a name no other spec fn has, or rfc-quantity refuses the reading.
+- A merge can narrow a predicate that your clause names (`asked_path` became "asked, and not answered"): your clause got stronger unseen, and its proof stops at the lemma that gave the old one. Ask which reading your clause meant, and name that
+  (`asked_ever`), before you mend the proof. The other way round, a case that your side has shown impossible (the clock at its last value) may live on in the other side's lemmas: close it there with your fact.
+- Read the result of the dev run before you commit what it checked: a commit and its check in one command line pushed a lemma that failed.
