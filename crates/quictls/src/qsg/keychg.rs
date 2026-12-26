@@ -134,6 +134,43 @@ pub proof fn lemma_consumed_initial(v: SpecQuicServer)
     }
 }
 
+/// `close_unread`'s two steps in one: from `v0` the handshake's end or nothing, to `v1`, and `shut` from there.
+#[verifier::spinoff_prover]
+proof fn lemma_unread_closed(v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, dv: Seq<SpecTlsEvent>, m: int, ks: Seq<Seq<u8>>)
+    requires
+        m == crate::api_spec::qs_tls::answers(v0.log).len() - dv.len(),
+        crate::api_spec::qs_tls::told_at(v0, dv, 0),
+        crate::api_spec::qs_tls::told_upto(v1, Level::Initial, Seq::empty(), m),
+        v1 == (SpecQuicServer { h3s: v1.h3s, ..v0 }),
+        kp_step(v0, v1),
+        v1.h3s.conn.v_crypto_kept(v0.h3s.conn),
+        v_fed_kept(v1.h3s.conn, v0.h3s.conn),
+        conn_cids_by(v0.h3s.conn, v1.h3s.conn, ks),
+        quic::conn::cids_kept(v1.h3s.conn, v2.h3s.conn),
+        v2 == (SpecQuicServer { h3s: v2.h3s, ..v1 }),
+        v2.h3s.conn.v_crypto_kept(v1.h3s.conn),
+        v_fed_kept(v2.h3s.conn, v1.h3s.conn),
+        v2.h3s.conn.v_live(PacketKind::OneRtt) == v1.h3s.conn.v_live(PacketKind::OneRtt),
+        v2.h3s.conn.v_out_log() == v1.h3s.conn.v_out_log(),
+        v1.h3s.conn.v_phase_spec() is Open,
+        !(v2.h3s.conn.v_phase_spec() is Open),
+    ensures
+        kp_step(v0, v2),
+        crate::api_spec::qs_tls::told_at(v2, dv, 0),
+        v2.h3s.conn.v_crypto_kept(v0.h3s.conn),
+        v_fed_kept(v2.h3s.conn, v0.h3s.conn),
+        conn_cids_by(v0.h3s.conn, v2.h3s.conn, ks),
+{
+    let (c0, c1, c2) = (v0.h3s.conn, v1.h3s.conn, v2.h3s.conn);
+    lemma_kept_elim(c2, c1);
+    lemma_kp_same(v1, v2);
+    lemma_kp_step_trans(v0, v1, v2);
+    lemma_upto_kept(v1, v2, m);
+    quic::api_spec::conn_vocab::trans::lemma_crypto_kept_trans(c2, c1, c0);
+    super::events::lemma_fed_kept_trans(c2, c1, c0);
+    lemma_cids_by_trans(c0, c1, c2, ks);
+}
+
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// RFC 9001 §4.1.3's unconsumed data at `l` (space `k`): TLS's reader, or bytes past what TLS was handed.
     fn unconsumed(&self, l: Level, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
@@ -267,13 +304,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v1 = self.view();
         self.shut(code, now, Tracked(b));
         proof {
-            let (c0, c1, c2) = (v0.h3s.conn, v1.h3s.conn, self.view().h3s.conn);
-            lemma_kp_same(v1, self.view());
-            lemma_kp_step_trans(v0, v1, self.view());
-            lemma_upto_kept(v1, self.view(), m);
-            quic::api_spec::conn_vocab::trans::lemma_crypto_kept_trans(c2, c1, c0);
-            super::events::lemma_fed_kept_trans(c2, c1, c0);
-            lemma_cids_by_trans(c0, c1, c2, qs_rand_cids(qs_rand(*r)));
+            lemma_unread_closed(v0, v1, self.view(), dv, m, qs_rand_cids(qs_rand(*r)));
         }
     }
 

@@ -716,7 +716,7 @@ pub open spec fn crowded(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) ->
 /// The client of `l` was more than a sender of one datagram when `h[at]` came: it began with a token of ours for its address (RFC 9000 §8.1.2), or
 /// TLS had gone to its end with it (its Finished, or an alert).
 pub open spec fn shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
-    token_in(h, cfg, born(l)) is Valid || exists|n: int| 0 <= n <= l.acts.len() && came_by(l.acts, n, at) && #[trigger] tls_over(h, cfg, l, l.acts.take(n))
+    token_in(h, cfg, born(l)) is Valid || exists|n: int| 0 <= n <= l.acts.len() && done_before(l.acts, n, at) && #[trigger] tls_over(h, cfg, l, l.acts.take(n))
 }
 
 /// TLS is past its handshake by the acts `a`: complete, or failed.
@@ -725,7 +725,7 @@ pub open spec fn tls_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> 
 }
 
 /// The first `n` acts of `a` are of what came before `h[at]`.
-pub open spec fn came_by(a: Seq<Act>, n: int, at: int) -> bool {
+pub open spec fn done_before(a: Seq<Act>, n: int, at: int) -> bool {
     forall|i: int| 0 <= i < n && !((#[trigger] a[i]) is Sent) && !(a[i] is Reset) ==> before(a[i], at)
 }
 

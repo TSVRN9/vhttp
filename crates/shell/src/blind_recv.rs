@@ -287,7 +287,7 @@ proof fn lemma_twin_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: int
 {
     reveal(same_life);
     if !(token_in(h, cfg, born(l)) is Valid) {
-        let n = choose|n: int| 0 <= n <= l.acts.len() && came_by(l.acts, n, at) && #[trigger] tls_over(h, cfg, l, l.acts.take(n));
+        let n = choose|n: int| 0 <= n <= l.acts.len() && done_before(l.acts, n, at) && #[trigger] tls_over(h, cfg, l, l.acts.take(n));
         let e = crate::blind_rest::lemma_cut(l.acts, m.acts, n);
         lemma_blind_tls(h, cfg, l, m, l.acts.take(n));
         lemma_blind_tls(h, cfg, m, m, m.acts.take(e));
@@ -303,18 +303,18 @@ proof fn lemma_twin_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: int
 proof fn lemma_twin_came(a: Seq<Act>, b: Seq<Act>, at: int)
     requires
         strip(a) == strip(b),
-        came_by(a, a.len() as int, at),
+        done_before(a, a.len() as int, at),
     ensures
-        came_by(b, b.len() as int, at),
+        done_before(b, b.len() as int, at),
 {
     lemma_strip_all(a, at);
     lemma_strip_all(b, at);
 }
 
-/// `came_by` is a property of the stripped acts.
+/// `done_before` is a property of the stripped acts.
 proof fn lemma_strip_all(a: Seq<Act>, at: int)
     ensures
-        came_by(a, a.len() as int, at) == came_by(strip(a), strip(a).len() as int, at),
+        done_before(a, a.len() as int, at) == done_before(strip(a), strip(a).len() as int, at),
     decreases a.len(),
 {
     if a.len() > 0 {
@@ -322,7 +322,7 @@ proof fn lemma_strip_all(a: Seq<Act>, at: int)
         lemma_strip_all(b, at);
         assert(a =~= b.push(a.last()));
         let x = a.last();
-        assert(came_by(a, a.len() as int, at) == (came_by(b, b.len() as int, at) && (x is Sent || x is Reset || before(x, at)))) by {
+        assert(done_before(a, a.len() as int, at) == (done_before(b, b.len() as int, at) && (x is Sent || x is Reset || before(x, at)))) by {
             assert(forall|i: int| 0 <= i < b.len() ==> a[i] == #[trigger] b[i]);
             assert(a[a.len() - 1] == x);
         }

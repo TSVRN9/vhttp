@@ -217,7 +217,7 @@ proof fn lemma_over_shown(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, m: Life, l
     assert(tls_over(h, cfg, l, m.acts)) by {
         lemma_tls_over(h, cfg, s.hist, m, l, q);
     }
-    assert(came_by(l.acts, n, s.hist.len() as int)) by {
+    assert(done_before(l.acts, n, s.hist.len() as int)) by {
         lemma_came_by(s.hist, cfg, m, q);
         assert forall|i: int| 0 <= i < n && !((#[trigger] l.acts[i]) is Sent) && !(l.acts[i] is Reset) implies before(l.acts[i], s.hist.len() as int) by {
             assert(l.acts.take(n)[i] == m.acts[i]);
@@ -230,7 +230,7 @@ proof fn lemma_came_by(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer)
         slot_told(h, cfg, m, q),
         ticks_ok(h, m),
     ensures
-        came_by(m.acts, m.acts.len() as int, h.len() as int),
+        done_before(m.acts, m.acts.len() as int, h.len() as int),
 {
     reveal(told_by);
     reveal(acts_in);
