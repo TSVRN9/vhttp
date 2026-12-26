@@ -272,6 +272,7 @@ pub(crate) proof fn lemma_entry_69()
     ensures
         spec_static_entry(69) == Some((lit_status(), status_digits(421))),
 {
+    reveal(spec_static_entry);
     assert(spec_static_entry(69) == Some((lit_status(), status_digits(421)))) by (compute_only);
 }
 
@@ -281,6 +282,7 @@ pub(crate) proof fn lemma_entry_24()
     ensures
         spec_static_entry(24) == Some((lit_status(), seq![49u8, 48u8, 51u8])),
 {
+    reveal(spec_static_entry);
     assert(spec_static_entry(24) == Some((lit_status(), seq![49u8, 48u8, 51u8]))) by (compute_only);
 }
 

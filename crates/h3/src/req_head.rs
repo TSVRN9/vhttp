@@ -113,6 +113,18 @@ pub proof fn lemma_request_head_stays(b: Seq<u8>, d: Seq<u8>)
     lemma_head_stays(b, d, false, false);
 }
 
+/// No request is there before its first byte.
+pub proof fn lemma_request_head_some(b: Seq<u8>)
+    ensures
+        rfc_request_head(b) is Some ==> b.len() > 0,
+{
+    reveal(rfc_request_head);
+    if b.len() == 0 {
+        assert(rfc_varint_decode(b) is None);
+        assert(rfc_frame_header(b) is None);
+    }
+}
+
 /// Whether the stream has ended does not matter to the request.
 pub proof fn lemma_request_head_fin(b: Seq<u8>, fin: bool)
     ensures

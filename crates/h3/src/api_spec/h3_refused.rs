@@ -130,7 +130,8 @@ pub open spec fn out_refused(t: RfcH3Trace, id: u64, fin: bool, x: SpecOutput) -
     match x {
         SpecOutput::CloseConnection { code } => rfc_h3_close(t, id, fin, code),
         SpecOutput::ResetStream { stream_id, code } => stream_id == id && rfc_h3_abort(t, id, fin, code),
-        SpecOutput::StopSending { stream_id, code } => stream_id == id && rfc_h3_abort(t, id, fin, code),
+        // the client has yet to end the stream: a stop of one it ended asks for nothing
+        SpecOutput::StopSending { stream_id, code } => stream_id == id && !fin && rfc_h3_abort(t, id, fin, code),
         _ => true,
     }
 }
@@ -406,8 +407,9 @@ pub proof fn lemma_seen_on_stream_reset(old: SpecH3, new: SpecH3, id: u64, code:
 
 /// A request call's closes and aborts, in the request machine's terms: its error, or a head h3 answers (`quiet` false, or one
 /// over our limit).
-spec fn req_out_ok(id: u64, quiet: bool, err: Option<ReqError>, x: SpecOutput) -> bool {
-    match x {
+spec fn req_out_ok(id: u64, quiet: bool, err: Option<ReqError>, fin: bool, x: SpecOutput) -> bool {
+    &&& x is StopSending ==> !fin
+    &&& match x {
         SpecOutput::CloseConnection { code } => err == Some(ReqError::Connection(code)),
         SpecOutput::ResetStream { stream_id, code } | SpecOutput::StopSending { stream_id, code } => stream_id == id && (err
             == Some(ReqError::Stream(code)) || ((!quiet || err == Some(ReqError::HeadTooLarge)) && (code == H3_NO_ERROR
@@ -420,11 +422,11 @@ proof fn lemma_answered_out_ok(id: u64, status: u16, err: Option<ReqError>, cx: 
     requires
         answered_outs(id, status, cx, o),
     ensures
-        forall|i: int| 0 <= i < o.len() ==> req_out_ok(id, false, err, #[trigger] o[i]),
+        forall|i: int| 0 <= i < o.len() ==> req_out_ok(id, false, err, cx.fin, #[trigger] o[i]),
 {
     reveal(one_response);
     if cx.send_open && fits_peer(cx.peer, fields_size(resp_fields(empty_response(status)))) {
-        assert forall|i: int| 0 <= i < o.len() implies req_out_ok(id, false, err, #[trigger] o[i]) by {
+        assert forall|i: int| 0 <= i < o.len() implies req_out_ok(id, false, err, cx.fin, #[trigger] o[i]) by {
             if i == 0 {
                 assert(o[0] == o.take(1)[0]);
             } else {
@@ -438,7 +440,7 @@ proof fn lemma_req_outs_ok(id: u64, evs: Seq<SpecReqEvent>, tr: Seq<(Seq<u8>, Se
     requires
         req_outs(id, evs, tr, err, cx, o),
     ensures
-        forall|i: int| 0 <= i < o.len() ==> req_out_ok(id, no_internal(evs), err, #[trigger] o[i]),
+        forall|i: int| 0 <= i < o.len() ==> req_out_ok(id, no_internal(evs), err, cx.fin, #[trigger] o[i]),
     decreases evs.len(),
 {
     if evs.len() > 0 {
@@ -459,7 +461,7 @@ proof fn lemma_req_outs_ok(id: u64, evs: Seq<SpecReqEvent>, tr: Seq<(Seq<u8>, Se
                         tr
                     };
                     lemma_req_outs_ok(id, e2, tr2, err, cx, o.skip(1));
-                    assert forall|i: int| 0 <= i < o.len() implies req_out_ok(id, no_internal(evs), err, #[trigger] o[i]) by {
+                    assert forall|i: int| 0 <= i < o.len() implies req_out_ok(id, no_internal(evs), err, cx.fin, #[trigger] o[i]) by {
                         if i > 0 {
                             assert(o[i] == o.skip(1)[i - 1]);
                         }
@@ -520,7 +522,7 @@ pub proof fn lemma_refused_on_stream_data(old: SpecH3, new: SpecH3, id: u64, dat
             }
         }
         assert forall|i: int| 0 <= i < o.len() implies out_refused(t, id, fin, #[trigger] o[i]) by {
-            assert(req_out_ok(id, no_internal(ne), err, o[i]));
+            assert(req_out_ok(id, no_internal(ne), err, fin, o[i]));
         }
     }
 }

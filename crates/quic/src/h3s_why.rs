@@ -42,6 +42,11 @@ pub open spec fn why_trace(e: Seq<SpecStreamEvent>, gs: Seq<u64>, x: u64) -> Rfc
     RfcH3Trace { req: Map::empty().insert(x, data_of(e)), uni: Map::empty(), goaways: gs }
 }
 
+/// The receive events `e` gave h3 bytes, or the stream's end.
+pub open spec fn read_some(e: Seq<SpecStreamEvent>) -> bool {
+    data_of(e).len() > 0 || rx_over(e) && e.last() is Data
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
 //# If a client-initiated
 //# stream terminates without enough of the HTTP message to provide a
@@ -57,7 +62,7 @@ pub open spec fn why_trace(e: Seq<SpecStreamEvent>, gs: Seq<u64>, x: u64) -> Rfc
 /// - or its request went to the application, whose response was refused (ruling REJ-R1: more than the client's
 ///   SETTINGS_MAX_FIELD_SECTION_SIZE allows, or one HTTP/3 cannot send).
 pub open spec fn stop_why(e: Seq<SpecStreamEvent>, gs: Seq<u64>, x: u64, c: u64) -> bool {
-    &&& x % 4 == 0
+    &&& x % 4 == 0 && read_some(e)
     &&& {
         ||| rfc_h3_abort(why_trace(e, gs, x), x, rx_over(e) && e.last() is Data, c)
         ||| c == H3_REQUEST_CANCELLED && rfc_request_head(data_of(e)) is Some
@@ -75,9 +80,9 @@ pub open spec fn reset_one(s: Streams, gs: Seq<u64>, x: u64) -> bool {
     s.reset_ours(x) ==> reset_why(s.rx_spec(x).events, gs, x, s.reset_code(x)->0)
 }
 
-/// `stop_why` of stream `x`, if we stopped reading it.
+/// `stop_why` of stream `x`, if we stopped reading it, and then some byte of it was there.
 pub open spec fn stop_one(s: Streams, gs: Seq<u64>, x: u64) -> bool {
-    s.rx_spec(x).stop matches Some(c) ==> stop_why(s.rx_spec(x).events, gs, x, c)
+    s.rx_spec(x).stop matches Some(c) ==> stop_why(s.rx_spec(x).events, gs, x, c) && data_of(s.rx_spec(x).events).len() > 0
 }
 
 pub open spec fn why_one(s: Streams, gs: Seq<u64>, x: u64) -> bool {
@@ -114,7 +119,7 @@ pub open spec fn out_why(c: SpecConn, gs: Seq<u64>, o: SpecOutput) -> bool {
             gs,
             stream_id,
             code,
-        )),
+        ) && data_of(s.rx_spec(stream_id).events).len() > 0),
         _ => true,
     }
 }
@@ -153,6 +158,7 @@ pub proof fn lemma_why_more(f: Seq<SpecStreamEvent>, e: Seq<SpecStreamEvent>, g0
     ensures
         reset_why(e, g1, x, c),
         stop_why(f, g0, x, c) ==> stop_why(e, g1, x, c),
+        data_of(e).len() >= data_of(f).len(),
 {
     let t = e.skip(f.len() as int);
     assert(e =~= f + t);
@@ -448,6 +454,7 @@ proof fn lemma_why_code(h0: SpecH3, f0: Seq<SpecStreamEvent>, f1: Seq<SpecStream
         f1 == f0.push(SpecStreamEvent::Data { id, data, fin }),
         data_of(f1) == data_of(f0) + data,
         id % 4 == 0,
+        data.len() > 0 || fin,
         h0.v_req_receiving(id) || !h0.v_req_known(id) && (h3::api_spec::h3_vocab::v_rejected_id(h0, id) ==> code == h3::codes::H3_REQUEST_REJECTED),
         rfc_h3_abort(h3_trace(h0, id, data), id, fin, code),
     ensures
@@ -513,9 +520,10 @@ pub proof fn lemma_why_data(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Stre
         if let Some((stream_id, code)) = cause {
             assert(id % 4 == 0 && stream_id == id);
             lemma_why_refused(h0, h1, id, data, fin, o1, i, code);
-            lemma_why_code(h0, f0, f1, id, data, fin, code);
             assert(f1.is_prefix_of(s.rx_spec(id).events));
             assert(recv_events_ok(s.rx_spec(id).events, id));
+            assert(recv_event_ok(s.rx_spec(id).events[f1.len() - 1], id, f1.len() == s.rx_spec(id).events.len()));
+            lemma_why_code(h0, f0, f1, id, data, fin, code);
             lemma_why_more(f1, s.rx_spec(id).events, gs, gs, id, code);
         }
     }
@@ -584,6 +592,7 @@ pub proof fn lemma_why_answerable(c: SpecConn, h: SpecH3, held: Map<u64, SpecReq
         let d = data_of(f);
         assert(d =~= b + d.skip(b.len() as int));
         h3::req_head::lemma_request_head_stays(b, d.skip(b.len() as int));
+        h3::req_head::lemma_request_head_some(d);
         assert(stop_why(f, h.v_goaways(), id, H3_REQUEST_CANCELLED));
         assert(recv_events_ok(e, id));
         lemma_why_more(f, e, h.v_goaways(), h.v_goaways(), id, H3_REQUEST_CANCELLED);
