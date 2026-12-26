@@ -465,3 +465,11 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **A new conjunct of a step relation (`observe_ok`) breaks the critics that build such a step**, in files no diff names (`critic::silent`): dev.sh on the
   changed modules was green, the whole shell run red. The history they build may be one the clause now rightly refuses: then narrow the history and its row, not the clause.
 - **`forall` with an exemption: two facts, two `forall`s.** One quantifier with triggers for both the exempt stream and the others found neither; a twin for each (`h3s_quits::ends_kept`) passes.
+
+## From cl-r7
+- **Reproduce a seed's failure in dev under that seed**: copy tools/dev.py to a scratch directory with `--smt-option smt.random_seed=N` among its Verus arguments. Ten seconds a try, against half an hour for
+  the crate; dev's figure and the gate's differ, so the gate still has the last word.
+- **Find the dear part of an exec fn by cutting it**: a temporary `assume(false)` before a call, after it, and at the end, one run each (never committed; escape-gate refuses it). `send_path_datagram`:
+  18%, 21%, 37%, and 78% whole, so half its cost was the last query. The ensures it had to unfold, asserted one after the other at the end: 66%.
+- **A `requires` of thirty clauses, each unfolded by every query**: two opaque halves and a lemma that opens each. `sat::lemma_sat_open_inv_zc`: out at 150% on seed 3, 20% after.
+- **An exec fn that takes the same step twice** (`H3ServerG::receive_rx`: the packets, then the reset tail) carries both step relations in every query after: one step in a fn of its own, 100% to 54% and 15%.
