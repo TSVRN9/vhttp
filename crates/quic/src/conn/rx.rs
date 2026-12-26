@@ -1191,10 +1191,7 @@ impl Connection {
             self.rx_log = Ghost(l);
             proof {
                 assert(*self == (Connection { rx_log: Ghost(l), ..m }));
-                assert(!(o_rk.phase_spec() is Open) ==> l == o_rk.rx_log@) by {
-                    reveal(crate::rfc_conn::conn_rx_logged);
-                    super::bridge::lemma_bridge_phase_spec();
-                }
+                Connection::lemma_shut_logs_none(o_rk, *self, path, datagram_len, now, pv, crate::protect::error_view(error));
                 Connection::lemma_relogged_rest(o_rk, m, *self, path, datagram_len, pv, error, rand@);
                 Connection::lemma_shut_view(o_rk, *self);
                 Connection::lemma_dgram_views(*old(self), *self, packets_frames(pv), rand@);
@@ -1204,6 +1201,18 @@ impl Connection {
             Connection::lemma_dgram_recs(o_rk, *self, RxCx { path, packets: crate::protect::plains_view(packets@), now: self.now, tp: o_rk.peer_ack_tp_spec(), len: datagram_len as nat, rand: rand@ });
         }
         r_rk
+    }
+
+    /// A connection that is not open logs no packet.
+    #[verifier::spinoff_prover]
+    proof fn lemma_shut_logs_none(o: Connection, c: Connection, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
+        requires
+            crate::rfc_conn::conn_rx_logged(o.view_spec(), c.view_spec(), path, len, now, ps, e),
+        ensures
+            !(o.phase_spec() is Open) ==> c.rx_log@ == o.rx_log@,
+    {
+        reveal(crate::rfc_conn::conn_rx_logged);
+        super::bridge::lemma_bridge_phase_spec();
     }
 
     /// `lemma_relogged` for the rest of what `on_datagram_b` says of the connection.
