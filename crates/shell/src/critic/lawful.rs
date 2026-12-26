@@ -187,6 +187,7 @@ pub proof fn lemma_old_ack_waited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
 
 /// The breach: an ACK frame that is news names a number above packet `i`, which is in flight, and whatever comes after it is no news. The loss
 /// timer is set, and a probe timeout is refused.
+#[verifier::spinoff_prover]
 pub proof fn lemma_pto_beside_news_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, y: SpecAck, i: int, k: PacketKind)
     requires
         o is Opened && 0 <= n < o->Opened_p.frames.len(),
@@ -198,6 +199,24 @@ pub proof fn lemma_pto_beside_news_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     ensures
         !act_ok(h, cfg, l, q.push(o), Act::Pto { k }),
 {
+    lemma_news_waited(h, cfg, l, q, o, n, y);
+    let (p, a) = (o->Opened_p, q.push(o));
+    let w = loss_wait(h, cfg, l, a, p.kind)->0;
+    let t = pkts(h, a)[i].time + w.1;
+    assert(lost_at(h, cfg, l, a, t));
+    crate::critic::timers::lemma_pto_beside_loss_rejects(h, cfg, l, a, k, t);
+}
+
+/// What the loss timer waits by, then.
+#[verifier::spinoff_prover]
+proof fn lemma_news_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, y: SpecAck)
+    requires
+        o is Opened && 0 <= n < o->Opened_p.frames.len(),
+        o->Opened_p.frames[n] == SpecFrame::Ack(y) && news(h, cfg, l, q, o, n),
+        forall|m: int| n < m < o->Opened_p.frames.len() ==> !#[trigger] news(h, cfg, l, q, o, m),
+    ensures
+        loss_wait(h, cfg, l, q.push(o), o->Opened_p.kind) matches Some((m, _)) && m >= y.largest,
+{
     let (p, a) = (o->Opened_p, q.push(o));
     assert(a.drop_last() =~= q);
     assert(has_news(h, cfg, l, a, p.kind));
@@ -205,10 +224,6 @@ pub proof fn lemma_pto_beside_news_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     assert(fs.len() == n + 1 && fs.last().f == SpecFrame::Ack(y) && fs.last().k == p.kind);
     assert(waited(h, cfg, l, q, o, n + 1) matches Some(m) && m >= y.largest);
     lemma_waited_stays(h, cfg, l, q, o, n + 1, p.frames.len() as int);
-    let w = loss_wait(h, cfg, l, a, p.kind)->0;
-    let t = pkts(h, a)[i].time + w.1;
-    assert(lost_at(h, cfg, l, a, t));
-    crate::critic::timers::lemma_pto_beside_loss_rejects(h, cfg, l, a, k, t);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
@@ -458,6 +473,18 @@ proof fn lemma_heeded_after(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64)
     assert(frames_in(h, a) =~= frames_in(h, a.drop_last()));
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_no_app_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
+    requires
+        id % 4 == 0 && !request_ends(h, l, a, id),
+        forall|y: u64, d: u64| y != id ==> !#[trigger] rfc_h3_close(h3_seen(h, l, a), y, h3_read(a, y).1, d),
+        !critical_ends(h, a),
+    ensures
+        forall|d: u64| !#[trigger] app_ends(h, cfg, l, a, d),
+{
+    hide(rfc_h3_close);
+}
+
 proof fn lemma_one_in_error(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
         id % 4 == 0 && !request_ends(h, l, a, id),
@@ -466,9 +493,13 @@ proof fn lemma_one_in_error(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     ensures
         !must_close(h, cfg, l, a),
 {
-    assert forall|d: u64| !#[trigger] app_ends(h, cfg, l, a, d) by {
-        assert(!critical_closed(h, a, d));
+    assert(!critical_ends(h, a)) by {
+        assert(!critical_closed(h, a, h3::codes::H3_CLOSED_CRITICAL_STREAM));
+        if critical_ends(h, a) {
+            crate::critic::cut::lemma_ends_closed(h, a);
+        }
     }
+    lemma_no_app_end(h, cfg, l, a, id);
 }
 
 proof fn lemma_may_name(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, c: u64)
@@ -479,7 +510,7 @@ proof fn lemma_may_name(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u
 {
 }
 
-/// The breach: the bytes in error came while the server still needed the request. The connection ends, and with no other code.
+/// The breach: the bytes in error came while the server still needed the request. The connection ends, and with no other code later on.
 pub proof fn lemma_junk_before_reply_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, fin: bool, c: u64, d: u64)
     requires
         a.len() > 0 && a.last() == (Act::Read { id, n, fin }),
@@ -487,6 +518,8 @@ pub proof fn lemma_junk_before_reply_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
         rfc_request_stream(read_bytes(h, a, id), fin).1 == Some(ReqError::Connection(c)),
         no_internal(rfc_request_stream(read_bytes(h, a, id), fin).0),
         !closed_by_them(h, a) && !broken(h, cfg, l, a, true, d),
+        // it is no error found first in the same datagram (`critic/timely.rs`)
+        !closed_promptly(h, cfg, l, a) && closed_by_us(h, a) is None,
     ensures
         must_close(h, cfg, l, a),
         !reason_ok(h, cfg, l, a, true, d),
@@ -523,6 +556,7 @@ proof fn lemma_app_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u
 proof fn lemma_no_reason(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: u64)
     requires
         must_close(h, cfg, l, a) && !closed_by_them(h, a) && !broken(h, cfg, l, a, true, d),
+        !closed_promptly(h, cfg, l, a) && closed_by_us(h, a) is None,
     ensures
         !reason_ok(h, cfg, l, a, true, d),
 {

@@ -100,6 +100,8 @@ pub mod ld_order;
 #[cfg(verus_keep_ghost)]
 pub mod ld_sane;
 #[cfg(verus_keep_ghost)]
+pub mod ld_acked;
+#[cfg(verus_keep_ghost)]
 pub mod ld_frames;
 #[cfg(verus_keep_ghost)]
 pub mod rec_at;

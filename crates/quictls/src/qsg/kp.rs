@@ -1071,6 +1071,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ph = self.s.phase(Tracked(b));
         if due && matches!(ph, Phase::Open) {
             let e: [u8; 0] = [];
+            proof {
+                super::gen_why::lemma_gen_told(v0, now);
+            }
             self.s.close(AEAD_LIMIT_REACHED, false, &e, now, Tracked(b));
             proof {
                 self.s.lemma_wf();

@@ -169,6 +169,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::conn::conn_ld_ok(v)
     // RFC 9001 §6.1: every number an ACK frame named is by a packet processed (api_spec/ld_told.rs).
     &&& crate::api_spec::ld_told::named_told(v)
+    // RFC 9001 §6.1: and while it is open every ACK frame of a 1-RTT packet processed is among them (api_spec/ld_acked.rs).
+    &&& crate::api_spec::ld_acked::acks_named(v)
     // RFC 9000 §12.3: over every datagram ever sent, each space's packet numbers from 0 on, without a gap.
     &&& crate::api_spec::numbered::numbered(v)
     // RFC 9000 §8.1: only the Handshake packet that closed a connection may have left the handshake's path not validated.

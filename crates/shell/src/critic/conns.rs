@@ -79,6 +79,16 @@ pub open spec fn rekeyed(q: SpecQuicServer, o: SpecQuicServer, keys: Seq<Option<
     SpecQuicServer { keys, kp: kp_synced(keys, o.kp), sec: sec_synced(keys, o.sec), ..q }
 }
 
+/// The streams the client allows are told by the log, whatever the keys.
+pub proof fn lemma_few_kept(r: SpecQuicServer, r2: SpecQuicServer)
+    requires
+        quictls::api_spec::qs_credit::few_told(r),
+        r2.h3s == r.h3s && r2.tls == r.tls && r2.log == r.log,
+    ensures
+        quictls::api_spec::qs_credit::few_told(r2),
+{
+}
+
 /// MC-14, what is left of it: any datagram that may be a stateless reset, though it is none of the client's, may leave an open
 /// connection with any keys in its slots, 1-RTT ones too: `qs_h3s_only` takes them from the state after. (A key phase it does not
 /// start: `key_carried`.)
@@ -107,6 +117,11 @@ pub proof fn lemma_reset_swaps_keys(
     assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(q, r2, tail, now, Seq::empty(), ev)) by {
         reveal(qs_reset_step);
         reveal(quictls::api_spec::qs_ensures::qs_left_kept);
+    }
+    assert(quictls::api_spec::qs_view::h3_on(r2) && quictls::api_spec::qs_credit::few_told(r2)) by {
+        reveal(qs_reset_step);
+        reveal(quictls::api_spec::qs_view::h3_on);
+        lemma_few_kept(r, r2);
     }
     assert(qs_reset_step(q, tail, now, r2, ev)) by {
         reveal(qs_reset_step);

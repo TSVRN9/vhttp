@@ -954,6 +954,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// The glue around `s`, past TLS's first step.
+    #[verifier::spinoff_prover]
     fn first_tls(cfg: &'a ServerConfig, s: S, keys: [Option<KeyPair>; 3], failed: u64, d: &[u8], now: u64, r: &Rand,
         Ghost(x): Ghost<Accepting>, Tracked(b): Tracked<&mut Budget>) -> (res: (Self, Ghost<SpecQuicServer>))
         requires

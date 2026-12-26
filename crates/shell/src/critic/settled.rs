@@ -19,7 +19,7 @@ use quic::route::ConnId;
 
 verus! {
 
-/// A retirement (RFC 9000 §19.15) or a new connection ID is left waiting where a 1-RTT packet fits.
+/// A retirement (RFC 9000 §19.15) with fewer than sixteen unacknowledged, or a new connection ID is left waiting where a 1-RTT packet fits.
 pub proof fn lemma_retire_kept_rejects(r: Run, k: int, c: ConnId)
     requires
         0 <= k < r.views.len(),
@@ -27,7 +27,7 @@ pub proof fn lemma_retire_kept_rejects(r: Run, k: int, c: ConnId)
         ({
             let q = r.views[k].slots[c].q.v_conn_spec();
             &&& q.v_phase_spec() is Open && q.live.complete && q.v_stream_fits()
-            &&& q.cids.peer_cids.retires_owed() > 0 || q.cids.local_cids.pending_spec().len() > 0
+            &&& !q.cids.peer_cids.retires_clear() || q.cids.local_cids.pending_spec().len() > 0
         }),
     ensures
         !settled(r),

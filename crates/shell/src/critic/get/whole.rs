@@ -765,6 +765,7 @@ pub proof fn lemma_accounts_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<L
         life_fine(h, cfg, l),
         close_last(l),
         closes_first(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         one_clock(h),
@@ -808,6 +809,7 @@ pub proof fn lemma_proved_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         life_ok(h, cfg, l),
         close_last(l),
         closes_first(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         one_clock(h),
@@ -833,6 +835,7 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         life_fine(h, cfg, l),
         close_last(l),
         closes_first(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         one_clock(h),
@@ -889,7 +892,7 @@ proof fn lemma_recovery_one(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
 /// The proved clauses of the one life.
 pub open spec fn life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& life_timed(h, l) && numbers_rise(h, l) && credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l) && close_last(l)
-    &&& closes_known(h, cfg, l) && closes_first(h, cfg, l) && errors_end(h, cfg, l) && gone_known(h, cfg, l)
+    &&& closes_known(h, cfg, l) && closes_first(h, cfg, l) && closes_timely(h, cfg, l) && errors_end(h, cfg, l) && gone_known(h, cfg, l)
     &&& dgrams_sealed(h, cfg, l)
     &&& tokens_ok(h, cfg, l) && ids_drawn_for(h, l)
     &&& goaways_ok(h, l)
@@ -918,6 +921,7 @@ pub proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         life_ok(h, cfg, l),
         close_last(l),
         closes_first(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
         gone_known(h, cfg, l),
     ensures
         life_proved(h, cfg, l),
@@ -941,6 +945,7 @@ pub proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     crate::critic::credit::lemma_life_credit(h, cfg, l);
     crate::critic::causes::lemma_life_causes(h, cfg, l);
     crate::critic::closes::lemma_life_closes(h, cfg, l);
+    crate::critic::timely::lemma_life_timely(h, cfg, l);
     crate::critic::closes::lemma_life_ends(h, cfg, l);
     crate::critic::id_nums::lemma_life_ids(h, cfg, l);
 }
@@ -952,6 +957,7 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         life_ok(h, cfg, l),
         close_last(l),
         closes_first(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         one_clock(h),
@@ -1021,7 +1027,7 @@ pub proof fn lemma_good_get(r: Run)
         assert(l.acts.take(n as int) =~= upto(r, n));
         crate::critic::shut::lemma_open_last(h, l, n as int);
     }
-    assert(closes_first(h, r.cfg, l)) by {
+    assert(closes_first(h, r.cfg, l) && crate::critic::first::none_piled(h, r.cfg, l)) by {
         let n: nat = if lossy(r) { 19 } else { 16 };
         if lossy(r) {
             crate::critic::get::lost::lemma_tail_open(r);
