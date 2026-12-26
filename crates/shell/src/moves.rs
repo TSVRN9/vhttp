@@ -153,7 +153,7 @@ pub open spec fn reply_due(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Con
 /// The response is owed at step `k` and could go out, and yet other output of the connection waits before it.
 #[verifier::opaque]
 pub open spec fn held_up(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, id: u64, k: int) -> bool {
-    owed_at(r, h, cfg, l, Duty::Reply(id), k) && r.views[k].slots[c].q.h3s.pending.len() > 0
+    owed_at(r, h, cfg, l, Duty::Reply(id), k) && !r.views[k].slots[c].q.h3s.v_idle_spec()
 }
 
 /// `tries`, of the pumps that follow such a clock read alone.

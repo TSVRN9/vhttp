@@ -21,7 +21,7 @@ verus! {
 pub open spec fn none_owed(q: SpecQuicServer) -> bool {
     ||| !(q.v_conn_spec().v_phase_spec() is Open)
     ||| q.h3s.h3.v_closed()
-    ||| q.h3s.pending.len() > 0
+    ||| !q.h3s.v_idle_spec()
     ||| forall|id: u64| !#[trigger] q.h3s.h3.v_req_answerable(id)
 }
 

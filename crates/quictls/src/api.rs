@@ -203,7 +203,7 @@ pub open spec fn allowed_qs_send_err(v: SpecQuicServer, id: u64, r: SpecResponse
 /// `allowed_qs_send_err` is not vacuous: with nothing waiting, `Busy` is refused.
 proof fn lemma_allowed_qs_send_err_rejects(v: SpecQuicServer, id: u64, r: SpecResponse, fin: bool)
     requires
-        v.h3s.pending.len() == 0,
+        v.h3s.v_idle_spec(),
     ensures
         !allowed_qs_send_err(v, id, r, fin, SendError::Busy),
 {
@@ -223,7 +223,7 @@ pub open spec fn allowed_qs_body_err(v: SpecQuicServer, id: u64, d: Seq<u8>, e: 
 /// `allowed_qs_body_err` is not vacuous: with nothing waiting, `Busy` is refused.
 proof fn lemma_allowed_qs_body_err_rejects(v: SpecQuicServer, id: u64, d: Seq<u8>)
     requires
-        v.h3s.pending.len() == 0,
+        v.h3s.v_idle_spec(),
     ensures
         !allowed_qs_body_err(v, id, d, SendError::Busy),
 {

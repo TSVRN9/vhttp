@@ -30,6 +30,11 @@ pub open spec fn h3s_pending_bytes(p: Seq<SpecPending>) -> nat
     }
 }
 
+/// All that waits in the queue is our control stream's (its preamble, our GOAWAYs): no request's output does.
+pub open spec fn pq_ctrl(p: Seq<SpecPending>) -> bool {
+    forall|i: int| 0 <= i < p.len() ==> (#[trigger] p[i]).id == 3
+}
+
 pub struct SpecH3Server {
     pub conn: SpecConn,
     pub h3: SpecH3,
@@ -61,8 +66,9 @@ impl SpecH3Server {
         self.started
     }
 
+    /// No output of an earlier request waits. (What waits on our control stream holds no response up.)
     pub open spec fn v_idle_spec(&self) -> bool {
-        self.pending.len() == 0
+        pq_ctrl(self.pending)
     }
 
     pub open spec fn v_heard(&self, id: u64) -> Seq<u8> {

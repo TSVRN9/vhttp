@@ -21,7 +21,7 @@ use crate::api_spec::h3s_compose::*;
 use crate::api_spec::h3s_ensures::*;
 use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::h3s_view::h3s_pending_bytes;
+use crate::api_spec::h3s_view::{h3s_pending_bytes, pq_ctrl};
 use crate::conn::B_PUMP;
 use crate::h3_server_api::SendError;
 use crate::h3_server_api::*;
@@ -354,6 +354,49 @@ proof fn lemma_shut_queue(v0: SpecH3Server, vm: SpecH3Server, v1: SpecH3Server)
     }
 }
 
+/// A queue of our control stream's alone has no entry of a request stream.
+pub(crate) proof fn lemma_ctrl_none(p: Seq<SpecPending>, id: u64)
+    requires
+        pq_ctrl(p),
+        id % 4 == 0,
+    ensures
+        !pq_has(p, id),
+{
+}
+
+/// The application's write joins a queue that holds no request's output: the one entry over `h3s_small`.
+proof fn lemma_app_push(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, o: SpecOutput, g: nat)
+    requires
+        pq_ctrl(p),
+        pq_ids_distinct(p),
+        h3s_pend_ok(c, h, es, p),
+        h3s_qsize(p, g),
+        g <= 2,
+        es matches Some(s) ==> s.wf(),
+        o is StreamWrite,
+        o->StreamWrite_stream_id % 4 == 0,
+        o->StreamWrite_data.len() <= H3S_PIECE_CAP,
+        h3s_req_entry(c, h, es, o->StreamWrite_stream_id),
+    ensures
+        h3s_pend_ok(c, h, es, p.push(h3s_out_entry(o))),
+        pq_ids_distinct(p.push(h3s_out_entry(o))),
+        h3s_qsize(p.push(h3s_out_entry(o)), g),
+        p.len() < H3S_PENDING_CAP,
+        h3s_pending_bytes(p) + o->StreamWrite_data.len() <= H3S_PENDING_BYTES,
+{
+    let e = h3s_out_entry(o);
+    let q = p.push(e);
+    lemma_ctrl_none(p, e.id);
+    assert forall|i: int| 0 <= i < q.len() implies h3s_entry_ok(c, h, es, #[trigger] q[i].id, q[i].data.len()) by {
+        if i < p.len() {
+            assert(q[i] == p[i]);
+            assert(h3s_entry_ok(c, h, es, p[i].id, p[i].data.len()));
+        }
+    }
+    assert(p.len() >= 2 ==> pq_same(p, 0, 1));
+    crate::h3s_pend::lemma_pend_fits(c, h, es, p, e, g);
+}
+
 /// Raising the GOAWAY count keeps the sizes.
 proof fn lemma_qsize_more(p: Seq<SpecPending>, g: nat)
     requires
@@ -432,7 +475,7 @@ proof fn lemma_table_stood(a: SpecConn, b: SpecConn)
 proof fn lemma_rel_sent(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: SpecResponse, fin: bool)
     requires
         crate::api::conn::conn_inv(v0.conn),
-        v0.pending.len() == 0,
+        v0.v_idle_spec(),
         !h3s_resp_over(resp),
         h3s_answers(v0, id),
         pump_kept(v1.conn, v0.conn),
@@ -460,7 +503,7 @@ proof fn lemma_rel_sent(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: SpecR
 proof fn lemma_rel_cancelled(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: SpecResponse, fin: bool)
     requires
         crate::api::conn::conn_inv(v0.conn),
-        v0.pending.len() == 0,
+        v0.v_idle_spec(),
         pump_kept(v1.conn, v0.conn),
         h3s_h3_called(v0.h3, v1.h3),
         h3s_app_call(v0.h3, v1.h3, id),
@@ -681,7 +724,7 @@ proof fn lemma_h3_le(hn: nat, n: nat)
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
-    /// Queues h3's write of the application's response or body piece on request stream `id`, on an empty queue.
+    /// Queues h3's write of the application's response or body piece on request stream `id`, with no request's output queued.
     fn queue_app(&mut self, o: Output, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf_at(Seq::empty(), Some(o->StreamWrite_stream_id)),
@@ -704,7 +747,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 None,
             ),
             h3s_held_at(old(self).h3.view(), held_view(old(self).held), None),
-            old(self).pend.view().len() == 0,
+            pq_ctrl(old(self).pend.view()),
             o is StreamWrite,
             o->StreamWrite_stream_id % 4 == 0,
             o->StreamWrite_data@.len() <= H3S_PIECE_CAP,
@@ -719,7 +762,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(b).asked() <= old(b).asked(),
             final(self).wf(),
             final(self).held == old(self).held,
-            final(self).pend.view() == seq![h3s_out_entry(o@)],
+            final(self).pend.view() == old(self).pend.view().push(h3s_out_entry(o@)),
             final(self).conn == old(self).conn,
             final(self).h3 == old(self).h3,
             final(self).es == old(self).es,
@@ -734,20 +777,16 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             Output::StreamWrite { stream_id, data, fin } => {
                 let ghost v0 = self.pend.view();
                 proof {
-                    assert(h3s_pending_bytes(v0) == 0);
-                    lemma_h3s_cost_values();
+                    lemma_ctrl_none(v0, stream_id);
+                    lemma_app_push(self.conn.view(), self.h3.view(), self.es@, v0, o@, self.goaways as nat);
                 }
                 self.pend.push_new(PEntry { id: stream_id, data, off: 0, fin });
                 proof {
                     lemma_tx_push(self.conn.view(), self.h3.view(), self.es@, v0, self.emitted@, o@, Seq::empty(), Some(stream_id));
                     let v1 = self.pend.view();
-                    assert(v1 =~= seq![h3s_out_entry(o@)]);
-                    assert(pq_ids_distinct(v1));
-                    assert(h3s_pend_ok(self.conn.view(), self.h3.view(), self.es@, v1));
-                    assert(h3s_qsize(v1, self.goaways as nat));
-                    lemma_ra_push(self.conn.view(), self.h3.view(), self.es@, v0, v1[0], Seq::empty(), Some(stream_id));
-                    assert(v0.push(v1[0]) =~= v1);
-                    assert(v1[0].id == stream_id);
+                    assert(v0.push(h3s_out_entry(o@)) =~= v1);
+                    lemma_ra_push(self.conn.view(), self.h3.view(), self.es@, v0, v1.last(), Seq::empty(), Some(stream_id));
+                    assert(v1[v0.len() as int].id == stream_id);
                     lemma_ra_queued(self.conn.view(), self.h3.view(), self.es@, v1, Seq::empty(), stream_id);
                 }
                 self.emitted = Ghost(em_out(self.emitted@, o@));
@@ -767,7 +806,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
     }
 
-    /// h3's call for the response, the queue empty: the glue's invariant kept, and an accepted response's write is a
+    /// h3's call for the response, no request's output queued: the glue's invariant kept, and an accepted response's write is a
     /// queue entry (`lemma_send_entry`).
     fn call_response(&mut self, id: u64, resp: &Response, fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: (
         Result<(), ()>,
@@ -775,7 +814,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     ))
         requires
             old(self).wf(),
-            old(self).pend.view().len() == 0,
+            pq_ctrl(old(self).pend.view()),
             old(self).started,
             id % 4 == 0,
             !h3s_resp_over(resp@),
@@ -879,11 +918,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         (res, outs)
     }
 
-    /// h3's response on request stream `id` with the queue empty: its one write queued, then a flush.
+    /// h3's response on request stream `id` with no request's output queued: its one write queued, then a flush.
     fn respond_h3(&mut self, id: u64, resp: &Response, fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: Result<(), ()>)
         requires
             old(self).wf(),
-            old(self).pend.view().len() == 0,
+            pq_ctrl(old(self).pend.view()),
             old(self).started,
             id % 4 == 0,
             !h3s_resp_over(resp@),
@@ -903,7 +942,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).heard@ == old(self).heard@,
             pump_kept(final(self).conn.view(), old(self).conn.view()),
             final(self).conn.view().lc == old(self).conn.view().lc,
-            pq_call(old(self).pend.view(), final(self).pend.view()),
+            final(self).pend.view() == old(self).pend.view() || pq_call(old(self).pend.view(), final(self).pend.view()),
             r is Err ==> allowed_h3_response_err(old(self).h3.view(), id, resp@, fin) && final(self).emitted@
                 == old(self).emitted@,
             r is Ok ==> exists|a: Seq<SpecOutput>| #[trigger]
@@ -913,7 +952,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     {
         proof {
             lemma_pump_kept_refl(self.conn.view());
-            lemma_call_empty(self.pend.view());
         }
         let (res, outs) = self.call_response(id, resp, fin, Tracked(b));
         // `outs` drops at the end of this fn: its one slot visited and its buffer freed (`cap() + 1`, ruling 13).
@@ -935,7 +973,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
     }
 
-    /// One write of the application's on request stream `id`, the queue empty: queued, then a flush.
+    /// One write of the application's on request stream `id`, no request's output queued: queued, then a flush.
     fn queue_flush(&mut self, o: Output, Ghost(a): Ghost<Seq<SpecOutput>>, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf_at(Seq::empty(), Some(o->StreamWrite_stream_id)),
@@ -957,7 +995,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 None,
             ),
             h3s_held_at(old(self).h3.view(), held_view(old(self).held), None),
-            old(self).pend.view().len() == 0,
+            pq_ctrl(old(self).pend.view()),
             a == seq![o@],
             o is StreamWrite,
             o->StreamWrite_stream_id % 4 == 0,
@@ -992,6 +1030,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 lemma_em_out(e0, o@, j);
             }
             assert(p0.push(m.last()) =~= m);
+            lemma_ctrl_none(p0, o->StreamWrite_stream_id);
             lemma_order_push(p0, m.last());
             lemma_path_one(p0, m);
             lemma_call_of(p0, m, self.pend.view(), seq![p0, m], att@);
@@ -1038,7 +1077,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             assert(app_grew(Seq::empty(), ev@));
         }
-        if self.pend.len != 0 {
+        if !self.can_send() {
             // Busy: nothing moves (the connection too, so no flush).
             proof {
                 assert(h3s_step_send_response(v0, self.view(), id, resp@, fin, Seq::empty(), ev@, Err(SendError::Busy))) by {
@@ -1077,7 +1116,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     fn send_h3(&mut self, id: u64, resp: &Response, fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: Result<(), SendError>)
         requires
             old(self).wf(),
-            old(self).pend.view().len() == 0,
+            pq_ctrl(old(self).pend.view()),
             old(self).started,
             !old(self).h3_closed,
             id % 4 == 0,
@@ -1137,7 +1176,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     fn cancel(&mut self, id: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(self).pend.view().len() == 0,
+            pq_ctrl(old(self).pend.view()),
             old(self).started,
             !old(self).h3_closed,
             id % 4 == 0,
@@ -1240,7 +1279,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
     }
 
-    /// h3's call for the body piece, the queue empty: the glue's invariant kept, and the piece's write (if any) is a
+    /// h3's call for the body piece, no request's output queued: the glue's invariant kept, and the piece's write (if any) is a
     /// queue entry.
     fn call_body(&mut self, id: u64, data: &[u8], fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: (
         Result<(), ()>,
@@ -1248,7 +1287,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     ))
         requires
             old(self).wf(),
-            old(self).pend.view().len() == 0,
+            pq_ctrl(old(self).pend.view()),
             old(self).started,
             id % 4 == 0,
             data@.len() <= H3S_BODY_CHUNK,
@@ -1349,11 +1388,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         (res, outs)
     }
 
-    /// h3's body piece on request stream `id` with the queue empty: its write (if any) queued, then a flush.
+    /// h3's body piece on request stream `id` with no request's output queued: its write (if any) queued, then a flush.
     fn body_h3(&mut self, id: u64, data: &[u8], fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: Result<(), ()>)
         requires
             old(self).wf(),
-            old(self).pend.view().len() == 0,
+            pq_ctrl(old(self).pend.view()),
             old(self).started,
             id % 4 == 0,
             data@.len() <= H3S_BODY_CHUNK,
@@ -1367,7 +1406,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).heard@ == old(self).heard@,
             pump_kept(final(self).conn.view(), old(self).conn.view()),
             final(self).conn.view().lc == old(self).conn.view().lc,
-            pq_call(old(self).pend.view(), final(self).pend.view()),
+            final(self).pend.view() == old(self).pend.view() || pq_call(old(self).pend.view(), final(self).pend.view()),
             h3s_app_call(old(self).h3.view(), final(self).h3.view(), id),
             r is Err ==> allowed_h3_body_err(old(self).h3.view(), id, data@) && final(self).emitted@
                 == old(self).emitted@,
@@ -1379,7 +1418,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost e0 = self.emitted@;
         proof {
             lemma_pump_kept_refl(self.conn.view());
-            lemma_call_empty(self.pend.view());
         }
         let (res, outs) = self.call_body(id, data, fin, Tracked(b));
         // `outs` drops at the end of this fn: its one slot visited and its buffer freed (`cap() + 1`, ruling 13).
@@ -1448,7 +1486,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             assert(app_grew(Seq::empty(), ev@));
         }
-        if self.pend.len != 0 {
+        if !self.can_send() {
             return (Err(SendError::Busy), ev);
         }
         let taken: usize = if data.len() <= H3S_BODY_CHUNK as usize { data.len() } else { H3S_BODY_CHUNK as usize };

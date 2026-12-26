@@ -31,7 +31,7 @@ pub proof fn lemma_forgotten_request_rejects(cfg: SpecConfig, run: Seq<SpecServe
         ({
             let (l, q) = (led_life(run, units, k, c), run[k].slots[c].q);
             &&& owed_reply(run[k].hist, cfg, l.acts, id) is Some && !answered(run[k].hist, cfg, l, l.acts, id)
-            &&& !cut_off(q, id) && q.h3s.pending.len() == 0
+            &&& !cut_off(q, id) && q.h3s.v_idle_spec()
         }),
     ensures
         !replies_told(cfg, run, units),

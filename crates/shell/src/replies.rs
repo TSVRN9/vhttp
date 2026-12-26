@@ -55,7 +55,7 @@ pub open spec fn waits(q: SpecQuicServer, id: u64) -> bool {
 
 /// Output waits to be sent, so no request is answered.
 pub open spec fn blocked(q: SpecQuicServer) -> bool {
-    q.h3s.pending.len() > 0
+    !q.h3s.v_idle_spec()
 }
 
 /// From `a` to `b`, with or without a pump between them: if none is blocked now, and it was or was pumped, then a request before `id` was

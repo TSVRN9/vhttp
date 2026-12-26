@@ -41,7 +41,7 @@ pub open spec fn cut_off(q: SpecQuicServer, id: u64) -> bool {
 /// Request stream `id` of `q`, which leads life `l`: if the bytes read there are owed a response, it is written, or the stream is cut
 /// off, or an earlier answer waits to be sent.
 pub open spec fn reply_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64) -> bool {
-    owed_reply(h, cfg, l.acts, id) is Some ==> answered(h, cfg, l, l.acts, id) || cut_off(q, id) || q.h3s.pending.len() > 0
+    owed_reply(h, cfg, l.acts, id) is Some ==> answered(h, cfg, l, l.acts, id) || cut_off(q, id) || !q.h3s.v_idle_spec()
 }
 
 /// `reply_kept` of every request stream.
@@ -112,7 +112,7 @@ proof fn lemma_reply_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
     ensures
         reply_kept(h, cfg, l, q, id),
 {
-    if owed_reply(h, cfg, l.acts, id) is Some && q.h3s.pending.len() == 0 {
+    if owed_reply(h, cfg, l.acts, id) is Some && q.h3s.v_idle_spec() {
         lemma_reply_or_ask(h, cfg, l, q, id);
         assert(!q.h3s.h3.v_closed()) by {
             reveal(known);

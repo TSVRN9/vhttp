@@ -792,7 +792,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_held_max(self.held);
             lemma_conn_cost_values();
         }
-        if self.h3_closed || self.pend.len != 0 {
+        if self.h3_closed || !self.can_send() {
             return None;
         }
         let ph = self.conn.phase(Tracked(b));
@@ -838,7 +838,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             r == self.view().v_idle_spec(),
     {
-        self.pend.len == 0
+        let r = self.pend.len == 0 || self.pend.len == 1 && self.pend.at(0).id == 3;
+        proof {
+            let p = self.pend.view();
+            assert(p.len() >= 2 ==> !crate::h3s_queue::pq_same(p, 0, 1));
+        }
+        r
     }
 
     pub fn next_timeout(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>)

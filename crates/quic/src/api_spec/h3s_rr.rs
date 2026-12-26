@@ -296,17 +296,6 @@ pub proof fn lemma_call_of(v0: Seq<SpecPending>, m: Seq<SpecPending>, v1: Seq<Sp
 {
 }
 
-/// An empty queue left empty is a call (no operation, an empty flush).
-pub proof fn lemma_call_empty(v: Seq<SpecPending>)
-    requires
-        v.len() == 0,
-    ensures
-        pq_call(v, v),
-{
-    lemma_path_refl(v);
-    lemma_call_of(v, v, v, seq![v], Seq::empty());
-}
-
 /// The trace of seven glue calls (`pq_call` each, its witnesses `ms`, `paths`, `atts`): each call's order-keeping path,
 /// then its flush.
 pub open spec fn rr_calls_qs(vs: Seq<Seq<SpecPending>>, ms: Seq<Seq<SpecPending>>) -> Seq<Seq<SpecPending>> {
