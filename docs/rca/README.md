@@ -164,4 +164,5 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-25-refused-clients.md`: the master theorem refused a server that counts a handshake that ended in an error as one in progress, and let through a run that began asked to stop (C6).
 - `2026-12-25-closing-from-an-old-clock.md`: HTTP/3's close inside the pump or after a reset candidate counted its closing period from the connection's last event, so it could be over as it began; every call now ensures a period that ends after the call's own time (C6).
 - `2026-12-25-validated-path-had-a-limit.md`: the amplification limit went on counting after the address was validated, so 2^64 bytes would have ended what may go there; now nothing is counted from the validation on (C6).
+- `2026-12-26-closing-packet-cut.md`: the closing period was reckoned as if the packet that ended the connection were taken whole, and its ACK frame not yet, so a lawful server was refused (C6).
 - `2026-12-26-current-pto-without-backoff.md`: the statement's idle and closing deadlines took the PTO without its backoff, so they refused our server after a PTO and let one go early (C6).

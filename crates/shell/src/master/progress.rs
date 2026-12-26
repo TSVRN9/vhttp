@@ -489,6 +489,48 @@ pub open spec fn kept_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, lon
     p * pow2(pto_count(h, cfg, l, a))
 }
 
+/// Three times the PTO of the path to `x`, without its backoff.
+pub open spec fn ptos_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> int {
+    3 * rtt_base(rtt(h, cfg, l, a, x), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# The PTO backoff factor is reset when an acknowledgment is received,
+//# except in the following case.
+/// `pto_count` once the first `n` frames of the packet that `o` opened after `q` were taken.
+pub open spec fn count_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int) -> nat {
+    if exists|i: int| 0 <= i < n && #[trigger] news(h, cfg, l, q, o, i) { 0 } else { pto_count(h, cfg, l, q) }
+}
+
+/// `kept_for` of a connection that ended within the packet the last act of `a` opened, once `n` of its frames were taken: they alone gave
+/// the round trip a sample and ended the backoff. The path is the one before the packet or after it: which it is may not be settled yet.
+#[verifier::opaque]
+pub open spec fn kept_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, long: bool) -> int {
+    let (q, o) = (a.drop_last(), a.last());
+    let b = q.push(cut_to(o, n));
+    let x = ptos_to(h, cfg, l, b, current_path(h, cfg, l, a));
+    let y = if q.len() == 0 { x } else { ptos_to(h, cfg, l, b, current_path(h, cfg, l, q)) };
+    (if long { longest_ptos(h, cfg, l, b, b.len()) } else if y < x { y } else { x }) * pow2(count_cut(h, cfg, l, q, o, n))
+}
+
+/// The least of `kept_for` and the first `n + 1` of `kept_cut`; with `long` the most.
+pub open spec fn kept_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, long: bool) -> int
+    decreases n,
+{
+    let p = kept_cut(h, cfg, l, a, n as int, long);
+    let r = if n == 0 { kept_for(h, cfg, l, a, long) } else { kept_upto(h, cfg, l, a, (n - 1) as nat, long) };
+    if long && r < p || !long && p < r { p } else { r }
+}
+
+/// How long a connection that ended with the last act of `a` is kept. A packet that ends it does so at one of its frames, and what a server
+/// makes of the frames behind that one, or before it, is its own: the PTO is current as any number of them left it.
+pub open spec fn ended_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> int {
+    match a.last() {
+        Act::Opened { p, .. } => kept_upto(h, cfg, l, a, p.frames.len(), long),
+        _ => kept_for(h, cfg, l, a, long),
+    }
+}
+
 /// When the end is over that began with the first act after which the connection is ending.
 pub open spec fn end_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> Option<int>
     decreases a.len(),
@@ -499,7 +541,7 @@ pub open spec fn end_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long:
         match end_at(h, cfg, l, a.drop_last(), long) {
             Some(t) => Some(t),
             None => if ending(h, cfg, l, a) {
-                Some(time_of(h, a) + kept_for(h, cfg, l, a, long))
+                Some(time_of(h, a) + ended_for(h, cfg, l, a, long))
             } else {
                 None
             },

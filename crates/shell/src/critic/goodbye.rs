@@ -87,6 +87,42 @@ proof fn lemma_kept_plain(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, lon
     assert(three_ptos(h, cfg, l, a) * 1 == three_ptos(h, cfg, l, a));
 }
 
+/// Three PTOs, as the packet left them.
+#[verifier::spinoff_prover]
+proof fn lemma_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, long: bool)
+    requires
+        1 <= a.len() <= 2,
+        a[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
+        a.len() == 2 ==> a[1] is Tls,
+        p.frames == seq![SpecFrame::Crypto { offset: 0, data: ch }],
+        tls(h, cfg, l, a).1.len() == 0,
+    ensures
+        kept_for(h, cfg, l, a, long) == first_closing(),
+{
+    lemma_unmeasured(h, cfg, l, a, current_path(h, cfg, l, a), p, ch);
+    lemma_unmeasured(h, cfg, l, a, ev_peer(h[3]), p, ch);
+    lemma_first_period();
+    lemma_first_delay();
+    assert(tls(h, cfg, l, a).1 =~= Seq::empty());
+    lemma_longest_first(h, cfg, l, a);
+    crate::critic::acts::lemma_no_backoff(h, cfg, l, a);
+    lemma_kept_plain(h, cfg, l, a, long);
+}
+
+/// The one address is the first packet's.
+proof fn lemma_longest_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        1 <= a.len() <= 2,
+        a[0] is Opened,
+        a.len() == 2 ==> a[1] is Tls,
+        ptos_to(h, cfg, l, a, ev_peer(h[a[0]->Opened_at])) >= 0,
+    ensures
+        longest_ptos(h, cfg, l, a, a.len()) == ptos_to(h, cfg, l, a, ev_peer(h[a[0]->Opened_at])),
+{
+    assert(longest_ptos(h, cfg, l, a, 0) == 0);
+    assert(longest_ptos(h, cfg, l, a, 1) == ptos_to(h, cfg, l, a, ev_peer(h[a[0]->Opened_at])));
+}
+
 /// The closing period runs from the first act: every act of the turn has its time.
 proof fn lemma_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, read: u64, long: bool)
     requires
@@ -97,21 +133,34 @@ proof fn lemma_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: Spec
         p.frames == seq![SpecFrame::Crypto { offset: 0, data: ch }],
         tls(h, cfg, l, a).1.len() == 0,
     ensures
-        time_of(h, a) + kept_for(h, cfg, l, a, long) == read + first_closing(),
+        time_of(h, a) + ended_for(h, cfg, l, a, long) == read + first_closing(),
 {
-    lemma_unmeasured(h, cfg, l, a, current_path(h, cfg, l, a), p, ch);
-    lemma_unmeasured(h, cfg, l, a, ev_peer(h[3]), p, ch);
-    lemma_first_period();
-    assert(peer_params(tls(h, cfg, l, a).1) is None);
-    assert(their_mad(tls(h, cfg, l, a).1) == 25_000);
-    assert(longest_ptos(h, cfg, l, a, 0) == 0);
-    assert(longest_ptos(h, cfg, l, a, 1) == first_closing());
-    assert(longest_ptos(h, cfg, l, a, a.len()) == first_closing());
-    crate::critic::acts::lemma_no_backoff(h, cfg, l, a);
-    lemma_kept_plain(h, cfg, l, a, long);
+    lemma_kept(h, cfg, l, a, p, ch, long);
+    lemma_first_time(h, a);
+    if a.len() == 1 {
+        lemma_first_period();
+        lemma_first_delay();
+        crate::critic::ended::lemma_ended_first(h, cfg, l, a, long, first_closing());
+    }
+}
+
+proof fn lemma_first_delay()
+    ensures
+        their_mad(Seq::empty()) == 25_000,
+{
+    assert(peer_params(Seq::empty()) is None);
+}
+
+proof fn lemma_first_time(h: Seq<Ev>, a: Seq<Act>)
+    requires
+        1 <= a.len() <= 2 && a[0] is Opened,
+        a.len() == 2 ==> a[1] is Tls,
+    ensures
+        time_of(h, a) == ev_now(h[a[0]->Opened_at]),
+{
     if a.len() == 2 {
         assert(a.drop_last().last() == a[0]);
-        assert(time_of(h, a.drop_last()) == read);
+        assert(time_of(h, a.drop_last()) == ev_now(h[a[0]->Opened_at]));
     }
 }
 
@@ -163,7 +212,7 @@ proof fn lemma_end_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: in
     requires
         a.len() > 0,
         end_at(h, cfg, l, a.drop_last(), long) matches Some(t) ==> t == e,
-        time_of(h, a) + kept_for(h, cfg, l, a, long) == e,
+        time_of(h, a) + ended_for(h, cfg, l, a, long) == e,
     ensures
         end_at(h, cfg, l, a, long) matches Some(t) ==> t == e,
         ending(h, cfg, l, a) ==> end_at(h, cfg, l, a, long) == Some(e),

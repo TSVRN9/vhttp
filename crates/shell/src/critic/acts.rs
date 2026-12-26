@@ -269,6 +269,9 @@ pub proof fn lemma_end_without_backoff_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
         requires
             p <= q,
     ;
+    if a.last() is Opened {
+        crate::critic::ended::lemma_upto_for(h, cfg, l, a, a.last()->Opened_p.frames.len());
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
