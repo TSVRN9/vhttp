@@ -2188,12 +2188,13 @@ impl PeerCids {
             r.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (scid0@, None)),
             r.current_spec() == 0,
             r.largest_rpt_spec() == 0,
+            crate::api_spec::conn_held::unmarked(r),
             r.retire_pending_spec().len() + r.retire_unacked_spec().len() == 0,
             r.evict_pending_spec().len() + r.evict_unacked_spec().len() == 0,
             r.evict_room(),
             forall|s: u64| !#[trigger] r.evicted(s),
     {
-        proof { reveal(rings_of); reveal(ev_ok); }
+        proof { reveal(rings_of); reveal(ev_ok); reveal(crate::api_spec::conn_held::unmarked); }
         let mut active: SmallQ<PeerEntry> = SmallQ::new(PEER_CID_CAP as usize);
         active.push((0u64, exact_copy(scid0), None, true, false));
         let r = PeerCids {
@@ -3472,6 +3473,49 @@ impl PeerCids {
         }
     }
 
+    /// Those not acknowledged are different numbers, below the largest Retire Prior To, neither owed nor acknowledged.
+    #[verifier::spinoff_prover]
+    pub proof fn lemma_unacked(&self)
+        requires
+            self.wf(),
+        ensures
+            self.retire_unacked_spec().no_duplicates(),
+            forall|i: int| 0 <= i < self.retire_unacked_spec().len() ==> {
+                let s = #[trigger] self.retire_unacked_spec()[i];
+                s < self.largest_rpt_spec() && !self.retire_pending_spec().contains(s) && !self.acked().contains(s)
+            },
+    {
+        let (p, u, a, n) = (self.retire_pending_spec(), self.retire_unacked_spec(), self.acked(), self.largest_rpt_spec());
+        let r = seq_range(0, n);
+        assert(r.len() == n && r.no_duplicates());
+        r.unique_seq_to_set();
+        p.lemma_cardinality_of_set();
+        u.lemma_cardinality_of_set();
+        let (ps, us) = (p.to_set(), u.to_set());
+        let all = ps.union(us).union(a);
+        assert forall|x: u64| r.to_set().contains(x) implies all.contains(x) by {
+            let i = choose|i: int| 0 <= i < r.len() && r[i] == x;
+            assert(self.retired(x));
+        }
+        vstd::set_lib::lemma_len_subset(r.to_set(), all);
+        vstd::set_lib::lemma_set_intersect_union_lens(ps, us);
+        vstd::set_lib::lemma_set_intersect_union_lens(ps.union(us), a);
+        u.lemma_no_dup_set_cardinality();
+        assert forall|i: int| 0 <= i < u.len() implies {
+            let s = #[trigger] u[i];
+            s < n && !p.contains(s) && !a.contains(s)
+        } by {
+            let s = u[i];
+            assert(us.contains(s));
+            if p.contains(s) {
+                assert(ps.intersect(us).contains(s));
+            }
+            if a.contains(s) {
+                assert(ps.union(us).intersect(a).contains(s));
+            }
+        }
+    }
+
     /// RETIRE_CONNECTION_ID(`seq`) was acknowledged: the peer has retired it.
     pub fn retire_acked(&mut self, seq: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -3482,6 +3526,9 @@ impl PeerCids {
             old(bud).n() - final(bud).n() <= c_pc_retired(),
             final(self).wf(),
             forall|s: u64| #[trigger] final(self).acked().contains(s) ==> old(self).acked().contains(s) || s == seq,
+            forall|s: u64| #[trigger] old(self).acked().contains(s) ==> final(self).acked().contains(s),
+            forall|s: u64| #[trigger] old(self).retire_unacked_spec().contains(s) ==> final(self).retire_unacked_spec().contains(s)
+                || final(self).acked().contains(s),
             !old(self).retire_unacked_spec().contains(seq) && !old(self).evict_unacked_spec().contains(seq) ==> *final(self) == *old(self),
             !old(self).retire_unacked_spec().contains(seq) ==> {
                 &&& final(self).retire_pending_spec() == old(self).retire_pending_spec()
@@ -3528,6 +3575,13 @@ impl PeerCids {
                     if s != seq && ru0.contains(s) {
                         let w = choose|w: int| 0 <= w < ru0.len() && ru0[w] == s;
                         assert(w != i);
+                        let wn = if w < i { w } else { w - 1 };
+                        assert(ru[wn] == s);
+                    }
+                }
+                assert forall|s: u64| #[trigger] ru0.contains(s) implies ru.contains(s) || s == seq by {
+                    let w = choose|w: int| 0 <= w < ru0.len() && ru0[w] == s;
+                    if s != seq {
                         let wn = if w < i { w } else { w - 1 };
                         assert(ru[wn] == s);
                     }

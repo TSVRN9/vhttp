@@ -1269,6 +1269,8 @@ pub proof fn lemma_conn_own(cfg: SpecConfig, v: SpecH3Server)
 pub open spec fn conn_replied(cfg: SpecConfig, v: SpecH3Server) -> bool {
     &&& forall|id: u64| id % 4 == 0 ==> #[trigger] replied(cfg, v.v_heard(id), v.v_emitted(id))
     &&& quic::api_spec::h3s_ensures::h3s_own_ok(v)
+    // Each response was given to HTTP/3 whole.
+    &&& v.parts == Set::<u64>::empty()
 }
 
 /// Every connection of `s` has said on every request stream only what the bytes it heard there are owed, whatever else the

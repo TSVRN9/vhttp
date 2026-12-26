@@ -1043,4 +1043,45 @@ proof fn lemma_unit_named(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     }
 }
 
+/// What step `t` of recovery acknowledged at view `k`, an ACK frame received names.
+#[verifier::spinoff_prover]
+pub proof fn lemma_step_got(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, t: int, y: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        0 <= t < run[k].slots[c].q.h3s.conn.ld.steps.len(),
+        run[k].slots[c].q.h3s.conn.ld.steps[t].act matches LdAct::Acked { i, j, .. } && i <= y < j,
+    ensures
+        ({
+            let r = run[k].slots[c].q.h3s.conn.ld;
+            let kk = r.steps[t].act->Acked_k;
+            ack_got(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], kk, r.at(t).fl[sp(kk)][y].pn)
+        }),
+{
+    hide(server_ok_run);
+    let (s, w, fs) = (run[k], led_of(run, units, k).0, whole_of(run, units, k));
+    let (j, r) = (w.who[c], s.slots[c].q.h3s.conn.ld);
+    lemma_view_heard(h, cfg, run, units, k);
+    lemma_wholes_upto(h, cfg, run, units, k, k);
+    lemma_named_upto(h, cfg, run, units, k);
+    crate::home_pto::lemma_view_in(h, cfg, run, units, k);
+    let a = w.ls[j].acts;
+    assert(ld_ok(r) && acked_by(r, acks_in(a)) && 0 <= j < w.ls.len()) by {
+        reveal(named_at);
+        reveal(slots_acked);
+        lemma_told_last(h, s, w, c);
+        lemma_acks_life(s, w, c);
+    }
+    lemma_whole_acks(w.ls, fs, j);
+    if let LdAct::Acked { k: kk, lo, hi, i, j: j2 } = r.steps[t].act {
+        quic::api_spec::ld_thm::lemma_at(r, t);
+        let pn = r.at(t).fl[sp(kk)][y].pn;
+        assert(lo <= pn <= hi);
+        let x = lemma_named_at(r, acks_in(a), t, pn);
+        lemma_acks_got(h, fs[j], x, pn);
+    }
+}
+
 } // verus!

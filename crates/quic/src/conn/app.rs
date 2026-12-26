@@ -29,6 +29,23 @@ impl Connection {
         self.streams matches Some(s) ==> (s.tx_part(id) matches Some(p) ==> p.flush_point() == p.all_written().len())
     }
 
+    /// `send_room_spec`: the room `stream_write` has for stream `id`.
+    pub(super) fn stream_room_b(&self, id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf(),
+            old(bud).n() >= c_find() + c_swap(),
+        ensures
+            r as int == self.send_room_spec(id),
+            old(bud).n() - final(bud).n() <= c_find() + c_swap(),
+            final(bud).asked() <= old(bud).asked(),
+    {
+        proof { reveal(parts::wf_streams); }
+        match &self.streams {
+            Some(s) => s.send_room_b(id, Tracked(bud)),
+            None => 0,
+        }
+    }
+
     /// The application stops reading `id` (STOP_SENDING).
     pub fn stream_stop_sending(&mut self, id: u64, code: u64)
         requires
@@ -387,6 +404,9 @@ impl Connection {
             }
         }
         proof {
+            if r matches Ok(n) && n == data@.len() {
+                Connection::lemma_quiet_tidy(cw, *self);
+            }
             Connection::lemma_write_core_post(o, cw, *self, id, data, fin, r);
         }
         r
@@ -413,6 +433,7 @@ impl Connection {
                 &&& forall|j: u64| #[trigger] c.fin_written(j) == cw.fin_written(j)
                 &&& c.rx_measure() <= cw.rx_measure()
                 &&& Connection::streams_quiet(cw, c)
+                &&& super::streams_told(cw.streams, c.streams)
             },
         ensures
             c == (Connection { streams: c.streams, ..o }),
@@ -423,6 +444,9 @@ impl Connection {
         assert(c.settled());
         assert(c.out_log() == o.out_log());
         assert(c.events_spec() == o.events_spec());
+        if let Some(s) = cw.streams {
+            crate::streams::lemma_tidy_refl(s);
+        }
         Connection::lemma_app_then_quiet(o, cw, c, write_fin(id, data@.len(), fin, r), None, write_of(id, data@, r));
     }
 

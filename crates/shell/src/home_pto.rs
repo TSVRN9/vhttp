@@ -82,6 +82,7 @@ use quic::api_spec::conn_view::SpecConn;
 use crate::home_rtt::*;
 use crate::home_tally::*;
 use crate::home_wait::*;
+use crate::home_near::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::rtt_base;
 #[cfg(verus_keep_ghost)]
@@ -116,6 +117,7 @@ pub open spec fn seen_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
     &&& stands(h, a, r, r.steps.len() as int, m, 0, x)
     &&& numbers_rise(h, Life { acts: a, ..l })
     &&& waits(h, cfg, l, a, s)
+    &&& nears(h, cfg, l, a, s, x)
     &&& timed(s)
     &&& s.v.rtt[0] == rtt(h, cfg, l, a, x)
     &&& current_path(h, cfg, l, a) == x
@@ -139,7 +141,6 @@ proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Se
         },
     decreases xs.len(),
 {
-    hide(outstanding);
     if xs.len() > 0 {
         let ys = xs.drop_last();
         lemma_last_is(h, cfg, l, a, ys, k);
@@ -342,6 +343,7 @@ proof fn lemma_view_stands(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, 
     ensures
         stands(h, fs[w.who[c]], s.slots[c].q.h3s.conn.ld, s.slots[c].q.h3s.conn.ld.steps.len() as int, s.slots[c].addrs, 0, x),
         waits(h, cfg, l, fs[w.who[c]], s.slots[c].q.h3s.conn.ld.now_state()),
+        nears(h, cfg, l, fs[w.who[c]], s.slots[c].q.h3s.conn.ld.now_state(), x),
 {
     let j = w.who[c];
     let (a, r) = (fs[j], s.slots[c].q.h3s.conn.ld);
@@ -349,7 +351,7 @@ proof fn lemma_view_stands(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, 
     lemma_told_last(h, s, w, c);
     lemma_whole_flights(h, w.ls, fs, j);
     lemma_slot_zero();
-    assert(waits(h, cfg, l, a, r.now_state()) && a.len() > 0 && (a[0] is Opened || a[0] is Refused) && unreset(r) && homed(r, 0) && one_addr(
+    assert(waits(h, cfg, l, a, r.now_state()) && nears(h, cfg, l, a, r.now_state(), x) && a.len() > 0 && (a[0] is Opened || a[0] is Refused) && unreset(r) && homed(r, 0) && one_addr(
         s.slots[c].addrs,
         0,
         x,

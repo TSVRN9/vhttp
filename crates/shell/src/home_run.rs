@@ -23,6 +23,7 @@ use crate::ruling::*;
 use crate::late::*;
 use crate::probe_owed::{made_at, made_for, spare};
 use crate::home_wait::*;
+use crate::home_near::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
 #[cfg(verus_keep_ghost)]
@@ -424,6 +425,7 @@ pub proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
             reveal(sync);
             assert(frames_in(h, a) =~= Seq::<Fr>::empty());
             lemma_waits_none(h, cfg, l, r.at(0));
+            lemma_nears_none(h, cfg, l, r.at(0), x);
             lemma_rulings_none(h, cfg, l, x);
         }
         assert(given_too(h, cfg, l, a, r.at(0))) by {
@@ -538,6 +540,7 @@ pub proof fn lemma_said_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
     assert(sync(h, cfg, l, a + ss, r.now_state(), 0, x)) by {
         reveal(sync);
         lemma_waits_add(h, cfg, l, a, ss, r.now_state());
+        lemma_nears_add(h, cfg, l, a, ss, r.now_state(), x);
         lemma_rulings_add(h, cfg, l, x, a, ss);
     }
     lemma_time_said(h, a, ss);
@@ -628,6 +631,7 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         assert(sync(h, cfg, l, a + ys, r.at(i), 0, x)) by {
             reveal(sync);
             lemma_waits_add(h, cfg, l, a, ys, r.at(i));
+            lemma_nears_add(h, cfg, l, a, ys, r.at(i), x);
             lemma_said_rulings(h, cfg, l, a, b, xs, n - 1, x);
         }
         assert((a + ys).drop_last() =~= a);
@@ -825,6 +829,7 @@ pub proof fn lemma_tick_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, 
     assert(b[0] == a[0]);
     reveal(sync);
     lemma_waits_add(h, cfg, l, a, ys, r.now_state());
+    lemma_nears_add(h, cfg, l, a, ys, r.now_state(), x);
     lemma_rulings_add(h, cfg, l, x, a, ys);
 }
 

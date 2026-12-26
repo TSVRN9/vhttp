@@ -1,6 +1,8 @@
 //! `master::woken_by` of the server's own lives. A clock read is a unit whose step says how long the wait before it was allowed to be
 //! (`settled::clocked_ok`); the connection was open then, or nothing it did later was an open connection's (`lemma_quiet_on`).
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_paths::tp_rest;
 use vstd::prelude::*;
 
 use crate::exact::*;
@@ -627,7 +629,7 @@ proof fn lemma_whole_tick(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// Every clock read of a whole life has its unit.
 #[verifier::spinoff_prover]
-proof fn lemma_read_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, j: int, i: int, at: int) -> (k: int)
+pub proof fn lemma_read_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, j: int, i: int, at: int) -> (k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= m <= units.len(),
@@ -794,7 +796,7 @@ proof fn lemma_started_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
 // The two deadlines
 // =====================================================================================================================
 
-proof fn lemma_shl_pow(v: u64, n: nat)
+pub proof fn lemma_shl_pow(v: u64, n: nat)
     ensures
         sat_shl(v, n) <= v * pow2(n),
     decreases n,
@@ -869,14 +871,14 @@ proof fn lemma_params_secrets(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>,
     reveal(tls::rfc8446::rfc_flight_sent);
 }
 
-/// Our own idle timeout is the configuration's.
+/// Our own transport parameters are the configuration's, but for the IDs.
 #[verifier::spinoff_prover]
 pub proof fn lemma_ours(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer)
     requires
         quictls::api_spec::qs_view::tp_told(q.h3s.conn, q.tls),
         exists|od: Seq<u8>, at: int| #[trigger] crate::tp_ids::ids_told(h, cfg, q.tls.tp, od, at),
     ensures
-        q.h3s.conn.hs.local_tp@.max_idle_timeout == cfg.params@.max_idle_timeout,
+        tp_rest(q.h3s.conn.hs.local_tp@, cfg.params@),
 {
     hide(quic::tp::rfc_transport_params);
     reveal(crate::tp_ids::ids_told);
@@ -915,7 +917,7 @@ proof fn lemma_tps(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, s: Seq<Ev>, s
         q.h3s.conn.v_phase_spec() is Open,
         exists|od: Seq<u8>, at: int| #[trigger] crate::tp_ids::ids_told(h, cfg, q.tls.tp, od, at),
     ensures
-        q.h3s.conn.hs.local_tp@.max_idle_timeout == cfg.params@.max_idle_timeout,
+        tp_rest(q.h3s.conn.hs.local_tp@, cfg.params@),
         (match q.h3s.conn.hs.peer_tp { Some(t) => t@.max_idle_timeout, None => 0 }) == their_tp(answers(q.log)).max_idle_timeout,
         q.h3s.conn.v_peer_mad_spec() == their_mad(answers(q.log)),
 {
@@ -932,7 +934,7 @@ proof fn lemma_tps(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, s: Seq<Ev>, s
 #[verifier::opaque]
 pub open spec fn tps_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer) -> bool {
     let ev = tls(h, cfg, l, a).1;
-    &&& q.h3s.conn.hs.local_tp@.max_idle_timeout == cfg.params@.max_idle_timeout
+    &&& tp_rest(q.h3s.conn.hs.local_tp@, cfg.params@)
     &&& (match q.h3s.conn.hs.peer_tp { Some(t) => t@.max_idle_timeout, None => 0 }) == their_tp(ev).max_idle_timeout
     &&& q.h3s.conn.v_peer_mad_spec() == their_mad(ev)
 }
@@ -1061,7 +1063,7 @@ pub proof fn lemma_slot_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 
 /// What the unit says of the state the wait began in.
 #[verifier::spinoff_prover]
-proof fn lemma_read_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, until: Option<u64>)
+pub proof fn lemma_read_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, until: Option<u64>)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
@@ -1156,9 +1158,43 @@ proof fn lemma_view_tps(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs
     lemma_tps(h, cfg, q, s.hist, s.cfg, w.ls[j]);
 }
 
+/// The client's max_ack_delay, by a life's acts.
+#[verifier::spinoff_prover]
+pub proof fn lemma_view_mad(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs: Seq<Seq<Act>>, ls: Seq<Life>, c: ConnId, x: Addr)
+    requires
+        seen_at(h, cfg, s, w, fs),
+        world_ok(s, w),
+        s.hist.is_prefix_of(h),
+        tps_as(w, ls),
+        w.who.contains_key(c),
+        crate::dropped::slot_sound(s.slots[c].q),
+        s.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, w, w.who[c], x),
+    ensures
+        s.slots[c].q.h3s.conn.v_peer_mad_spec() == their_mad(tls(h, cfg, ls[w.who[c]], fs[w.who[c]]).1),
+{
+    hide(their_tp);
+    hide(their_mad);
+    let j = w.who[c];
+    let (q, l) = (s.slots[c].q, ls[j]);
+    assert(0 <= j < w.ls.len() && l.tp == w.ls[j].tp);
+    assert(homebody(h, w.ls[j].acts, x)) by {
+        reveal(stayed);
+    }
+    lemma_before_unit(h, cfg, l, s, w, fs, c, x);
+    assert(slot_told(s.hist, s.cfg, w.ls[j], q)) by {
+        reveal(heard_ok);
+    }
+    assert(tls(h, cfg, l, fs[j]).1 == answers(q.log) && quictls::api_spec::qs_tls::params_ok(q.log, q.tls)) by {
+        reveal(quictls::api_spec::qs_tls::ran_ok);
+    }
+    lemma_sound_told(q);
+    lemma_theirs(q);
+}
+
 /// Where a view stands in its run.
 #[verifier::spinoff_prover]
-proof fn lemma_read_seen(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_read_seen(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -1324,7 +1360,7 @@ pub proof fn lemma_led_lens(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 
 /// Something only an open connection does, after view `k`: the life's connection was open there.
 #[verifier::spinoff_prover]
-proof fn lemma_open_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int)
+pub proof fn lemma_open_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),

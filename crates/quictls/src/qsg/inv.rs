@@ -512,10 +512,15 @@ pub open spec fn qsg_conn_ok(v: SpecQuicServer) -> bool {
 
 /// The glue's invariant over its view.
 pub open spec fn qsg_inv(v: SpecQuicServer) -> bool {
+    &&& qsg_mid(v)
+    &&& h3_on(v)
+}
+
+/// What of it holds between `receive`'s two passes too: HTTP/3 starts after the second.
+pub open spec fn qsg_mid(v: SpecQuicServer) -> bool {
     &&& qsg_conn_ok(v)
     &&& qsg_keys_ok(v)
     &&& crate::api_spec::qs_kp::qs_kp_inv(v)
-    &&& h3_on(v)
 }
 
 /// Neither reopening nor completing the handshake, and with HTTP/3 as far as it was.

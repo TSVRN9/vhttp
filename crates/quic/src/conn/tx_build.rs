@@ -14,6 +14,12 @@ use crate::api_spec::ld_run::{clamped, numbered, sents, LdAct};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::ld_sent::{lemma_more_none, lemma_more_step, on_path, path_alone, sent_more};
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_held::told_held;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_marks::{marks_got, marks_out};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_held::held;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::p6::has_response;
 
 verus! {
@@ -47,6 +53,36 @@ proof fn lemma_one_sent(r0: RecSpaces, r1: RecSpaces, r2: RecSpaces, s: Seq<Spec
 }
 
 impl Connection {
+    /// A poll makes and takes no streams, and sends 1-RTT packets only once they are there.
+    pub open(super) spec fn streams_first(m: Connection, n: Connection, r: Option<OutDatagram>) -> bool {
+        n.phase_spec() is Open ==> {
+            &&& (n.streams is Some) == (m.streams is Some)
+            &&& super::streams_tidy(m.streams, n.streams)
+            &&& r matches Some(d) ==> forall|i: int| 0 <= i < d@.packets.len() && (#[trigger] d@.packets[i]).kind is OneRtt ==> n.streams is Some
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    proof fn lemma_streams_first(m: Connection, n: Connection, r: Option<OutDatagram>)
+        requires
+            m.wf(),
+            n.wf(),
+            Connection::tx_frame(Connection { now: n.now, polled: Ghost(Seq::empty()), ..m }, n),
+            n.phase_spec() is Open ==> m.phase_spec() is Open,
+            m.tx_open() ==> n.tx_open(),
+            r matches Some(d) ==> transmit_ok(m, n, d@),
+            Connection::streams_tx(Connection::unpolled(m), n),
+        ensures
+            Connection::streams_first(m, n, r),
+    {
+        reveal(Connection::tx_frame);
+        reveal(Connection::tx_keyed);
+        reveal(parts::wf_parts);
+        reveal(parts::wf_streams);
+        reveal(super::polled_credits);
+        reveal(crate::streams::credits_sent);
+    }
+
     /// `poll_transmit_b`'s history, from `o`: a record's room made (`m`), the poll (`n`), and the window's use known (`f`).
     proof fn lemma_poll_ld(o: Connection, m: Connection, n: Connection, f: Connection, r: Option<OutDatagram>)
         requires
@@ -56,9 +92,18 @@ impl Connection {
             Connection::tx_frame(Connection { now: n.now, polled: Ghost(Seq::empty()), ..m }, n),
             Connection::sent_counted(m, n, r),
             if r is None { Connection::marked(n, f) } else { f == n },
+            m.rs.wf(),
+            n.rs.wf(),
+            n.phase_spec() is Open ==> m.phase_spec() is Open,
+            r is None ==> n.polled().len() == 0,
+            r matches Some(d) ==> done_sent(m.hs_done, n.hs_done, d@) && forall|i: int| 0 <= i < d@.packets.len() ==> crate::payload::frames_sendable(
+                (#[trigger] d@.packets[i]).frames, d@.packets[i].kind),
+            Connection::streams_first(m, n, r),
+            n.phase_spec() is Open ==> dues_sent(m.dues(), n.dues(), match r { Some(d) => Some(d@), None => None }),
         ensures
             conn_ld_sent(o.view_spec(), f.view_spec(), r is None),
             crate::api_spec::ld_sent::conn_sent_counted(o.view_spec(), f.view_spec(), match r { Some(d) => Some(d@), None => None }),
+            held(o.view_spec()) ==> held(f.view_spec()),
     {
         broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
@@ -79,6 +124,78 @@ impl Connection {
         }
         assert(o.rs.ld().now_state().clock == o.rs.clock());
         assert(f.now == n.now);
+        if f.phase_spec() is Open && held(o.view_spec()) {
+            assert(crate::api_spec::ld_run::ld_dry(m.rs.ld(), n.rs.ld()));
+            Connection::lemma_poll_held(m, n, r);
+            if r is None {
+                Connection::lemma_mark_held(n, f);
+            }
+        }
+    }
+
+    /// RFC 9000 §13.3: what a datagram carries has its record.
+    #[verifier::spinoff_prover]
+    proof fn lemma_poll_held(m: Connection, n: Connection, r: Option<OutDatagram>)
+        requires
+            m.rs.wf(),
+            m.phase_spec() is Open,
+            n.phase_spec() is Open,
+            Connection::marked_held(m),
+            dues_sent(m.dues(), n.dues(), match r { Some(d) => Some(d@), None => None }),
+            crate::api_spec::ld_run::ld_dry(m.rs.ld(), n.rs.ld()),
+            Connection::sent_counted(m, n, r),
+            n.hs_done == m.hs_done || m.hs_done is Pending && n.hs_done is Sent && n.polled().contains(SpecFrame::HandshakeDone),
+            r is None ==> n.polled().len() == 0,
+            r matches Some(d) ==> done_sent(m.hs_done, n.hs_done, d@) && forall|i: int| 0 <= i < d@.packets.len() ==> crate::payload::frames_sendable(
+                (#[trigger] d@.packets[i]).frames, d@.packets[i].kind),
+            Connection::streams_first(m, n, r),
+        ensures
+            Connection::marked_held(n),
+    {
+        m.rs.lemma_wf();
+        let (o1, g1) = (marks_out(m.streams, m.local_cids, m.peer_cids), marks_got(m.streams, m.local_cids, m.peer_cids));
+        let (o2, g2) = (marks_out(n.streams, n.local_cids, n.peer_cids), marks_got(n.streams, n.local_cids, n.peer_cids));
+        let ps = match r { Some(d) => d@.packets, None => Seq::empty() };
+        assert(sent_frames(Seq::<SpecOutPacket>::empty()) =~= Seq::<SpecFrame>::empty());
+        lemma_dues_marks(m.dues(), n.dues(), ps, o1, g1, o2, g2);
+        if let (Some(s0), Some(s1)) = (m.streams, n.streams) {
+            crate::streams::lemma_tidy_on(s0, s1);
+        }
+        match r {
+            None => {
+                crate::api_spec::ld_held::lemma_told_unsent(m.rs.ld(), n.rs.ld(), m.hs_done);
+                crate::api_spec::ld_set::lemma_set_unsent(m.rs.ld(), n.rs.ld(), o1, g1, o2, g2);
+                lemma_dues_rets(m.dues(), n.dues(), ps);
+                crate::api_spec::ld_rets::lemma_rets_unsent(m.rs.ld(), n.rs.ld(), m.peer_cids, n.peer_cids);
+                crate::api_spec::ld_caught::lemma_caught_unsent(m.rs.ld(), n.rs.ld(), m.streams, n.streams);
+            },
+            Some(d) => {
+                let ps = d@.packets;
+                crate::api_spec::ld_held::lemma_told_sent(m.rs.ld(), n.rs.ld(), ps, path_slot(d@.path), clamped(n.now, m.rs.clock()), m.hs_done, n.hs_done);
+                crate::api_spec::ld_set::lemma_set_sent(m.rs.ld(), n.rs.ld(), ps, path_slot(d@.path), clamped(n.now, m.rs.clock()), o1, g1, o2, g2);
+                lemma_dues_rets(m.dues(), n.dues(), ps);
+                crate::api_spec::ld_rets::lemma_rets_sent(m.rs.ld(), n.rs.ld(), ps, path_slot(d@.path), clamped(n.now, m.rs.clock()), m.peer_cids, n.peer_cids);
+                crate::api_spec::ld_caught::lemma_caught_sent(m.rs.ld(), n.rs.ld(), ps, path_slot(d@.path), clamped(n.now, m.rs.clock()), m.streams, n.streams);
+            },
+        }
+    }
+
+    /// The mark of the window's use moves no packet.
+    proof fn lemma_mark_held(n: Connection, f: Connection)
+        requires
+            n.rs.wf(),
+            Connection::marked_held(n),
+            Connection::marked(n, f),
+        ensures
+            Connection::marked_held(f),
+    {
+        n.rs.lemma_wf();
+        reveal(crate::api_spec::ld_run::ld_marked);
+        crate::api_spec::ld_held::lemma_told_on(n.rs.ld(), f.rs.ld(), n.hs_done, f.hs_done);
+        let (o1, g1) = (marks_out(n.streams, n.local_cids, n.peer_cids), marks_got(n.streams, n.local_cids, n.peer_cids));
+        crate::api_spec::ld_set::lemma_set_on(n.rs.ld(), f.rs.ld(), o1, g1, o1, g1);
+        crate::api_spec::ld_rets::lemma_rets_on(n.rs.ld(), f.rs.ld(), n.peer_cids, f.peer_cids);
+        crate::api_spec::ld_caught::lemma_caught_on(n.rs.ld(), f.rs.ld(), n.streams, f.streams);
     }
 
     pub fn is_live(&self, k: PacketKind) -> (r: bool)
@@ -900,6 +1017,7 @@ impl Connection {
             super::hist::dgram_held(old(self).paths, d@),
             old(bud).n() >= c_tx_com(),
         ensures
+            final(self).dues() == old(self).dues(),
             final(self).peer_cids == old(self).peer_cids,
             sized() ==> final(bud).asked() <= old(bud).asked() + m_record() + measure(),
             final(self).hs_done == old(self).hs_done,
@@ -1002,6 +1120,7 @@ impl Connection {
             old(self).path_room(q, expand, pn_len as nat),
             old(bud).n() >= c_tx_com(),
         ensures
+            final(self).dues() == old(self).dues(),
             final(self).peer_cids == old(self).peer_cids,
             sized() ==> final(bud).asked() <= old(bud).asked() + m_path(),
             final(self).lc == old(self).lc,
@@ -1138,6 +1257,7 @@ impl Connection {
             old(bud).n() >= c_tx_one(),
         ensures
             final(self).peer_cids == old(self).peer_cids,
+            final(self).phase_spec() is Open ==> final(self).dues() == old(self).dues(),
             r matches Some(d) ==> d@.packets.len() <= 3,
             sized() ==> final(bud).asked() <= old(bud).asked() + m_path(),
             final(self).hs_done == old(self).hs_done,
@@ -1424,7 +1544,7 @@ impl Connection {
                 Some(d) => ids_of(sent_frames(d@.packets)),
                 None => Seq::empty(),
             },
-            n.phase_spec() is Open ==> rets_sent(m.peer_cids, n.peer_cids, match r { Some(d) => Some(d@), None => None }),
+            n.phase_spec() is Open ==> dues_sent(m.dues(), n.dues(), match r { Some(d) => Some(d@), None => None }),
         ensures
             conn_ids_sent(o.view_spec(), c.view_spec(), match r { Some(d) => Some(d@), None => None }),
             Connection::poll_transmit_ensures(o, c, now, r),
@@ -1448,7 +1568,7 @@ impl Connection {
             reveal(Connection::tx_frame);
             crate::cid::lemma_stay_same(o.local_cids, c.local_cids);
             if c.phase_spec() is Open {
-                lemma_rets_polled(o.peer_cids, m.peer_cids, n.peer_cids, c.peer_cids, match r { Some(d) => Some(d@), None => None });
+                lemma_dues_polled(o.dues(), m.dues(), n.dues(), c.dues(), match r { Some(d) => Some(d@), None => None });
             }
         }
     }
@@ -1485,6 +1605,8 @@ impl Connection {
             // The frame (G2).
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
             conn_ld_sent(old(self).view_spec(), final(self).view_spec(), r is None),
+            // RFC 9000 §13.3: a HANDSHAKE_DONE that counts as sent is in a packet in flight, or acknowledged.
+            held(old(self).view_spec()) ==> held(final(self).view_spec()),
             crate::api_spec::ld_sent::conn_sent_counted(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             // RFC 9000 §8, §9: what the send did to the paths.
             crate::api_spec::conn_paths::conn_paths_sent(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -1509,7 +1631,8 @@ impl Connection {
             self.mark_limited_b(Tracked(bud));
         }
         proof {
-            assert(old(self).rs.wf()) by { reveal(parts::wf_pn); }
+            assert(old(self).rs.wf() && m.rs.wf() && n.rs.wf()) by { reveal(parts::wf_pn); }
+            Connection::lemma_streams_first(m, n, r);
             Connection::lemma_poll_ld(*old(self), m, n, *self, r);
             Connection::lemma_poll_done(*old(self), m, n, *self, now, r);
         }
@@ -1519,6 +1642,7 @@ impl Connection {
             self.mark_went(d, Tracked(bud));
             proof {
                 Connection::lemma_went_done(*old(self), c, *self, now, *d);
+                Connection::lemma_went_held(c, *self, d@.packets[0].dcid);
             }
         }
         r
@@ -1611,10 +1735,10 @@ impl Connection {
                 Some(d) => ids_of(sent_frames(d@.packets)),
                 None => Seq::empty(),
             },
-            final(self).phase_spec() is Open ==> rets_sent(old(self).peer_cids, final(self).peer_cids, match r { Some(d) => Some(d@), None => None }),
+            final(self).phase_spec() is Open ==> dues_sent(old(self).dues(), final(self).dues(), match r { Some(d) => Some(d@), None => None }),
             old(bud).n() - final(bud).n() <= c_tx_one(),
     {
-        proof { lemma_rets_none(self.peer_cids.retire_pending_spec()); }
+        proof { lemma_dues_none(self.dues()); }
         let r = self.poll_transmit_body_b(now, Tracked(bud));
         proof {
             Connection::lemma_unpolled_ended(*old(self), *self);
@@ -1664,7 +1788,7 @@ impl Connection {
             sized() ==> final(bud).asked() <= old(bud).asked() + m_packet(k),
             Connection::tx_frame(*old(self), *final(self)),
             ids_out(old(self).local_cids.sent_spec(), sent_frames(old(d)@.packets), final(self).local_cids.sent_spec(), sent_frames(final(d)@.packets)),
-            final(self).phase_spec() is Open ==> rets_out(old(self).peer_cids.retire_pending_spec(), sent_frames(old(d)@.packets), final(self).peer_cids.retire_pending_spec(), sent_frames(final(d)@.packets)),
+            final(self).phase_spec() is Open ==> dues_out(old(self).dues(), sent_frames(old(d)@.packets), final(self).dues(), sent_frames(final(d)@.packets)),
             !(k is OneRtt) ==> final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
             !(final(self).phase_spec() is Open) ==> final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
             final(self).wf(),
@@ -1731,7 +1855,7 @@ impl Connection {
             proof {
                 Connection::lemma_stx_cut(*old(self), *self);
                 lemma_ids_out_refl(self.local_cids.sent_spec(), sent_frames(d@.packets));
-                lemma_rets_more(self.peer_cids.retire_pending_spec(), sent_frames(d@.packets), self.peer_cids.retire_pending_spec(), sent_frames(d@.packets));
+                lemma_dues_more(self.dues(), sent_frames(d@.packets), self.dues(), sent_frames(d@.packets));
             }
             return;
         }
@@ -1740,7 +1864,7 @@ impl Connection {
             proof {
                 Connection::lemma_stx_cut(*old(self), *self);
                 lemma_ids_out_refl(self.local_cids.sent_spec(), sent_frames(d@.packets));
-                lemma_rets_more(self.peer_cids.retire_pending_spec(), sent_frames(d@.packets), self.peer_cids.retire_pending_spec(), sent_frames(d@.packets));
+                lemma_dues_more(self.dues(), sent_frames(d@.packets), self.dues(), sent_frames(d@.packets));
                 self.lemma_unkeyed_idle();
             }
             return;
@@ -1754,7 +1878,7 @@ impl Connection {
                 proof {
                     Connection::lemma_stx_cut(*old(self), *self);
                     lemma_ids_out_refl(self.local_cids.sent_spec(), sent_frames(d@.packets));
-                    lemma_rets_more(self.peer_cids.retire_pending_spec(), sent_frames(d@.packets), self.peer_cids.retire_pending_spec(), sent_frames(d@.packets));
+                    lemma_dues_more(self.dues(), sent_frames(d@.packets), self.dues(), sent_frames(d@.packets));
                     if s.len() == 0 {
                         assert(out_datagram_len(d@) == 0);
                     }
@@ -2296,7 +2420,7 @@ impl Connection {
             Connection::tx_frame(*old(self), *final(self)),
             ids_stepped(k is OneRtt && final(self).phase_spec() is Open, old(self).local_cids.sent_spec(), old(d)@.packets,
                 final(self).local_cids.sent_spec(), final(d)@.packets),
-            final(self).phase_spec() is Open ==> rets_out(old(self).peer_cids.retire_pending_spec(), sent_frames(old(d)@.packets), final(self).peer_cids.retire_pending_spec(), sent_frames(final(d)@.packets)),
+            final(self).phase_spec() is Open ==> dues_out(old(self).dues(), sent_frames(old(d)@.packets), final(self).dues(), sent_frames(final(d)@.packets)),
             final(self).wf(),
             final(self).space_done(o, final(d)@, k, budget, *final(pad), can_pad, *final(n) as int),
             // A packet that elicits nothing is an owed ACK.
@@ -2332,7 +2456,7 @@ impl Connection {
                 proof {
                     lemma_added_none(k, old(self).local_cids.sent_spec(), self.local_cids.sent_spec(), d@.packets);
                     if self.phase_spec() is Open {
-                        lemma_rets_idle(old(self).peer_cids.retire_pending_spec(), self.peer_cids.retire_pending_spec(), sent_frames(d@.packets));
+                        lemma_dues_idle(old(self).dues(), self.dues(), sent_frames(d@.packets));
                     }
                     self.lemma_none_from(*old(self), o, d@, k, budget, left, room, can_pad, *pad, *n, now);
                 }
@@ -2345,7 +2469,7 @@ impl Connection {
         Self::push_built(k, p, eliciting, d, pad, n);
         proof {
             lemma_added_some(k, old(self).local_cids.sent_spec(), self.local_cids.sent_spec(), d0.packets, v);
-            lemma_rets_packet(old(self).peer_cids.retire_pending_spec(), self.peer_cids.retire_pending_spec(), d0.packets, v);
+            lemma_dues_packet(old(self).dues(), self.dues(), d0.packets, v);
             self.lemma_added_from(*old(self), o, d0, v, d@, k, budget, left, room, can_pad, *old(pad), *pad, eliciting, *old(n), *n as int, now);
         }
     }
@@ -2404,7 +2528,7 @@ impl Connection {
             Connection::tx_frame(*old(self), *final(self)),
             ids_stepped(k is OneRtt && final(self).phase_spec() is Open, old(self).local_cids.sent_spec(), old(d)@.packets,
                 final(self).local_cids.sent_spec(), final(d)@.packets),
-            final(self).phase_spec() is Open ==> rets_out(old(self).peer_cids.retire_pending_spec(), sent_frames(old(d)@.packets), final(self).peer_cids.retire_pending_spec(), sent_frames(final(d)@.packets)),
+            final(self).phase_spec() is Open ==> dues_out(old(self).dues(), sent_frames(old(d)@.packets), final(self).dues(), sent_frames(final(d)@.packets)),
             final(self).wf(),
             final(self).space_done(o, final(d)@, k, budget, *final(pad), can_pad, *final(n) as int),
             // A packet that elicits nothing is an owed ACK.
@@ -2570,7 +2694,7 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
             ids_out(old(self).local_cids.sent_spec(), sent_frames(old(d)@.packets), final(self).local_cids.sent_spec(), sent_frames(final(d)@.packets)),
             final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
-            final(self).phase_spec() is Open ==> rets_out(old(self).peer_cids.retire_pending_spec(), sent_frames(old(d)@.packets), final(self).peer_cids.retire_pending_spec(), sent_frames(final(d)@.packets)),
+            final(self).phase_spec() is Open ==> dues_out(old(self).dues(), sent_frames(old(d)@.packets), final(self).dues(), sent_frames(final(d)@.packets)),
             final(self).tx_timers(*old(self), now),
             final(self).wf(),
             final(self).unrec(final(d)@.packets),
@@ -2631,7 +2755,7 @@ impl Connection {
             return Ghost(s01);
         }
         proof {
-            lemma_rets_trans(s00.peer_cids.retire_pending_spec(), sent_frames(d00), s01.peer_cids.retire_pending_spec(), sent_frames(d01), self.peer_cids.retire_pending_spec(), sent_frames(d@.packets));
+            lemma_dues_trans(s00.dues(), sent_frames(d00), s01.dues(), sent_frames(d01), self.dues(), sent_frames(d@.packets));
             assert(d@.packets.len() > 0 && *n == 0 ==> self.acks_due() < s00.acks_due());
         }
         proof {
@@ -2673,7 +2797,7 @@ impl Connection {
             sized() ==> final(bud).asked() <= old(bud).asked() + 2 * m_packet(PacketKind::Initial) + m_packet(PacketKind::OneRtt),
             Connection::tx_frame(*old(self), *final(self)),
             ids_out(old(self).local_cids.sent_spec(), sent_frames(old(d)@.packets), final(self).local_cids.sent_spec(), sent_frames(final(d)@.packets)),
-            final(self).phase_spec() is Open ==> rets_out(old(self).peer_cids.retire_pending_spec(), sent_frames(old(d)@.packets), final(self).peer_cids.retire_pending_spec(), sent_frames(final(d)@.packets)),
+            final(self).phase_spec() is Open ==> dues_out(old(self).dues(), sent_frames(old(d)@.packets), final(self).dues(), sent_frames(final(d)@.packets)),
             !(final(self).phase_spec() is Open) ==> final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
             final(self).wf(),
             // COORD-CT121: built, padded and recorded later (`record_built_b`).
@@ -2749,7 +2873,7 @@ impl Connection {
             return;
         }
         proof {
-            lemma_rets_trans(s00.peer_cids.retire_pending_spec(), sent_frames(d00), s02.peer_cids.retire_pending_spec(), sent_frames(d02), self.peer_cids.retire_pending_spec(), sent_frames(d@.packets));
+            lemma_dues_trans(s00.dues(), sent_frames(d00), s02.dues(), sent_frames(d02), self.dues(), sent_frames(d@.packets));
             if d@.packets.len() == 0 {
                 assert(d02.len() == 0);
                 self.lemma_nothing_added(s00, s01, s02, budget, can_pad, now);
@@ -2807,6 +2931,7 @@ impl Connection {
             r@.packets.len() == d@.packets.len(),
             sized() ==> final(bud).asked() <= old(bud).asked() + 2 * measure() + 3 * m_record(),
             r@.packets.len() <= 3,
+            final(self).dues() == old(self).dues(),
             // The padding issues no connection ID, nor does the record.
             final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
             final(self).peer_cids == old(self).peer_cids,
@@ -2908,7 +3033,7 @@ impl Connection {
                 Some(d) => ids_of(sent_frames(d@.packets)),
                 None => Seq::empty(),
             },
-            final(self).phase_spec() is Open ==> rets_sent(old(self).peer_cids, final(self).peer_cids, match r { Some(d) => Some(d@), None => None }),
+            final(self).phase_spec() is Open ==> dues_sent(old(self).dues(), final(self).dues(), match r { Some(d) => Some(d@), None => None }),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -2946,7 +3071,7 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
     {
         hide(polled_placed);
-        proof { lemma_rets_none(self.peer_cids.retire_pending_spec()); }
+        proof { lemma_dues_none(self.dues()); }
         proof { reveal(parts::wf_parts); }
         let ghost s00 = *self;
         proof { Connection::lemma_tx_frame_refl(s00); }
@@ -3055,7 +3180,7 @@ impl Connection {
                 Some(d) => ids_of(sent_frames(d@.packets)),
                 None => Seq::empty(),
             },
-            final(self).phase_spec() is Open ==> rets_sent(old(self).peer_cids, final(self).peer_cids, match r { Some(d) => Some(d@), None => None }),
+            final(self).phase_spec() is Open ==> dues_sent(old(self).dues(), final(self).dues(), match r { Some(d) => Some(d@), None => None }),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -3098,7 +3223,7 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
     {
         hide(Connection::streams_tx);
-        proof { lemma_rets_none(self.peer_cids.retire_pending_spec()); }
+        proof { lemma_dues_none(self.dues()); }
         proof {
             reveal(Connection::path_rules);
             reveal(Connection::tx_frame);
@@ -3122,7 +3247,10 @@ impl Connection {
                 lemma_placed_own(self.polled@, d@);
                 lemma_own_no_id(d@);
                 assert(ids_of(sent_frames(d@.packets)) =~= Seq::empty());
-                lemma_rets_more(s0.peer_cids.retire_pending_spec(), Seq::empty(), self.peer_cids.retire_pending_spec(), sent_frames(d@.packets));
+                assert(no_tx_from(sent_frames(d@.packets), 0)) by {
+                    lemma_packets_no_tx(d@.packets);
+                }
+                lemma_dues_more(s0.dues(), Seq::empty(), self.dues(), sent_frames(d@.packets));
                 assert(self.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= s0.local_cids.sent_spec());
                 lemma_transmit_pn_max(o, *self, d@);
             }
@@ -3229,7 +3357,7 @@ impl Connection {
             Some(d) => ids_of(sent_frames(d@.packets)),
             None => Seq::empty(),
         }
-        &&& (m.phase_spec() is Open ==> rets_sent(o.peer_cids, m.peer_cids, match r { Some(d) => Some(d@), None => None }))
+        &&& (m.phase_spec() is Open ==> dues_sent(o.dues(), m.dues(), match r { Some(d) => Some(d@), None => None }))
         &&& Connection::tx_frame(Connection { now: m.now, polled: Ghost(Seq::empty()), ..o }, m)
         &&& m.now == clamped(now, o.now)
         &&& Connection::poll_transmit_ensures(o, m, now, r)
@@ -3260,6 +3388,7 @@ impl Connection {
         Connection::lemma_stx_start(o, m);
         Connection::lemma_probes_out_shut(m);
         Connection::lemma_closing_ids(o, m, r);
+        assert(!(m.phase_spec() is Open));
         if r is Some {
             lemma_only_close(r->0@);
             lemma_placed_own(m.polled@, r->0@);
@@ -3379,7 +3508,7 @@ impl Connection {
         //# endpoint in the draining state MUST NOT send any packets.
         proof {
             crate::api_spec::path_heard::lemma_sent_none(self.paths, self.now);
-            lemma_rets_none(self.peer_cids.retire_pending_spec());
+            lemma_dues_none(self.dues());
             lemma_rets_acked_same(o.rs_view(), o.peer_ids(), self.peer_ids());
             Connection::lemma_poll_ended(o, *self);
             assert(self.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= o.local_cids.sent_spec());
@@ -3577,7 +3706,7 @@ impl Connection {
                 Some(d) => ids_of(sent_frames(d@.packets)),
                 None => Seq::empty(),
             },
-            final(self).phase_spec() is Open ==> rets_sent(old(self).peer_cids, final(self).peer_cids, match r { Some(d) => Some(d@), None => None }),
+            final(self).phase_spec() is Open ==> dues_sent(old(self).dues(), final(self).dues(), match r { Some(d) => Some(d@), None => None }),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == match r {
@@ -3648,7 +3777,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_one(),
             Connection::streams_tx(Connection::unpolled(*old(self)), *final(self)),
     {
-        proof { lemma_rets_none(self.peer_cids.retire_pending_spec()); }
+        proof { lemma_dues_none(self.dues()); }
 
         let ghost o = *old(self);
         let ghost n0 = now;

@@ -70,7 +70,8 @@ pub proof fn lemma_no_probe_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         a.len() > 0,
         a.last() == (Act::Pto { k }),
         !discarded(h, cfg, l, a, k),
-        may_answer(h, cfg, l, a),
+        may_answer(h, cfg, l, a) && !too_small(h, cfg, l, a, current_path(h, cfg, l, a)),
+        !spent(h, cfg, l, a),
         !ending(h, cfg, l, a),
         !no_path(h, cfg, l, a),
     ensures
@@ -198,6 +199,7 @@ pub proof fn lemma_no_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         hs_complete(h, cfg, l, a),
         owes_reset(h, cfg, l, a, id),
         may_go(h, cfg, l, a),
+        !spent(h, cfg, l, a),
         !ending(h, cfg, l, a),
         !no_path(h, cfg, l, a),
     ensures

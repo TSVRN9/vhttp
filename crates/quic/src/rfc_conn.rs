@@ -1205,10 +1205,11 @@ proof fn lemma_marked_some(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>
     }
 }
 
-/// The packets processed from `old` to `new`, if any, were as of `t`: the last of them was.
+/// The packets processed from `old` to `new`, if any, were as of `t`, each of them.
 pub open spec fn rx_timed(old: SpecConn, new: SpecConn, t: u64) -> bool {
     &&& old.rx_log.len() <= new.rx_log.len()
-    &&& old.rx_log.len() < new.rx_log.len() ==> new.rx_log.last().now == t
+    &&& forall|i: int| 0 <= i < old.rx_log.len() ==> #[trigger] new.rx_log[i] == old.rx_log[i]
+    &&& forall|i: int| old.rx_log.len() <= i < new.rx_log.len() ==> (#[trigger] new.rx_log[i]).now == t
     &&& old.rx_log.len() == new.rx_log.len() ==> new.rx_log == old.rx_log
 }
 
@@ -2021,7 +2022,7 @@ pub proof fn lemma_kept_tied(old: SpecConn, new: SpecConn)
         ends_of(new) == ends_of(old),
         peer_tp_stands(old, new),
         new.streams.streams matches Some(s) ==> s.wf(),
-        conn_judges_kept(old, new),
+        crate::conn::conn_judged(old, new),
     ensures
         conn_tied(new),
 {
@@ -2071,7 +2072,7 @@ pub proof fn lemma_op_tied(old: SpecConn, new: SpecConn)
         conn_peer_inv(new),
         conn_no_revival(old, new),
         conn_rec_kept(old, new),
-        conn_judges_kept(old, new),
+        crate::conn::conn_judged(old, new),
         new.out_log == old.out_log,
         new.rx_log == old.rx_log,
         ends_of(new) == ends_of(old),
@@ -2096,7 +2097,7 @@ pub proof fn lemma_same_pns_tied(old: SpecConn, new: SpecConn)
         conn_tied(old),
         new.streams.streams matches Some(s) ==> s.wf(),
         new.v_phase_spec() is Open ==> old.v_phase_spec() is Open && (old.streams.streams is Some ==> new.streams.streams is Some),
-        conn_judges_kept(old, new),
+        crate::conn::conn_judged(old, new),
         new.spaces == old.spaces,
         new.out_log == old.out_log,
         new.rx_log == old.rx_log,

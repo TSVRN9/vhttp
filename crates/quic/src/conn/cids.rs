@@ -1657,6 +1657,42 @@ impl Connection {
             Connection::rx_quiet(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
+        let moved = self.rewrite_ids(Tracked(bud));
+        // E4: a new CID on the active path redraws the spin bit.
+        if moved {
+            self.spin = rand[128] & 1 == 1;
+        }
+        proof {
+            self.lemma_all_fresh(self.paths.ids());
+        }
+    }
+
+    /// `rewrite_stale` but for the spin bit (split from it for the rlimit): whether the active path got a CID.
+    #[verifier::spinoff_prover]
+    fn rewrite_ids(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (moved: bool)
+        requires
+            old(bud).n() >= c_rw_stale(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+        ensures
+            final(bud).asked() <= old(bud).asked() + 4 * m_cid() + 160,
+            old(bud).n() - final(bud).n() <= c_rw_stale(),
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            moved ==> !old(self).not_stale(old(self).paths.active_spec()),
+            !moved ==> final(self).lc == old(self).lc,
+            Connection::n9_kept(*old(self), *final(self)),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            forall|k: int| 0 <= k < final(self).paths.ids().len() ==> final(self).not_stale(#[trigger] final(self).paths.ids()[k]),
+            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
         proof {
             assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
             self.paths.lemma_wf();
@@ -1666,17 +1702,52 @@ impl Connection {
         if moved {
             a = self.rewrite_active(a, Tracked(bud));
         }
+        let ghost s1 = *self;
+        self.rewrite_walk(a, Tracked(bud));
+        proof { Connection::lemma_rx_quiet_trans(*old(self), s1, *self); }
+        moved
+    }
+
+    /// `rewrite_stale`'s walk over the paths (split from it for the rlimit): `a`, the active one, has a fresh CID.
+    #[verifier::spinoff_prover]
+    fn rewrite_walk(&mut self, a: PathId, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= c_path_walk() * (1 + c_rw_path()),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            old(self).paths.ids().len() <= c_path_walk(),
+            a == old(self).paths.active_spec(),
+            old(self).not_stale(a),
+        ensures
+            final(bud).asked() <= old(bud).asked() + 160,
+            old(bud).n() - final(bud).n() <= c_path_walk() * (1 + c_rw_path()),
+            final(self).lc == old(self).lc,
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            old(self).phase_spec() is Closed && old(self).stranded() ==> final(self).stranded(),
+            Connection::n9_kept(*old(self), *final(self)),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).paths.ids() == old(self).paths.ids(),
+            final(self).paths.active_spec() == a,
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            forall|k: int| 0 <= k < final(self).paths.ids().len() ==> final(self).not_stale(#[trigger] final(self).paths.ids()[k]),
+            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
         let ghost b1 = bud.n();
         let n = self.paths.len();
         let ghost ids = self.paths.ids();
         let mut i: usize = 0;
         while i < n
             invariant
-                bud.asked() <= old(bud).asked() + 4 * m_cid() + 40 * i,
+                bud.asked() <= old(bud).asked() + 40 * i,
                 self.phase_spec() is Closing ==> self.lc == old(self).lc,
                 self.close_spec() == old(self).close_spec() && self.closes() == old(self).closes(),
-                self.lc == old(self).lc || self.phase_spec() is Closed && self.stranded(),
-                !moved ==> self.lc == old(self).lc,
+                old(self).phase_spec() is Closed && old(self).stranded() ==> self.stranded(),
+                self.lc == old(self).lc,
                 Connection::n9_kept(*old(self), *self),
                 Connection::rs_kept(*old(self), *self),
                 self.amp_grew(*old(self)),
@@ -1710,13 +1781,6 @@ impl Connection {
             i += 1;
         }
         proof { lemma_walk_end(i as nat, c_path_walk(), 1 + c_rw_path()); }
-        // E4: a new CID on the active path redraws the spin bit.
-        if moved {
-            self.spin = rand[128] & 1 == 1;
-        }
-        proof {
-            self.lemma_all_fresh(ids);
-        }
     }
 
     /// `rewrite_stale`'s walk: path `ids[i]`, `q`, got a fresh CID, and the others kept theirs.
@@ -2600,7 +2664,7 @@ impl Connection {
             self.wf_log_paths(),
             self.wf_dcids(),
             self.wf_hist(),
-            self.rs == o.rs ==> self.wf_epoch(),
+            self.rs == o.rs && self.recv_h == o.recv_h ==> self.wf_epoch(),
     {
         reveal(parts::wf_dcids);
         self.lemma_active_set_rest(o, path);
@@ -2640,7 +2704,7 @@ impl Connection {
             self.wf_amp(),
             self.wf_log_paths(),
             self.wf_hist(),
-            self.rs == o.rs ==> self.wf_epoch(),
+            self.rs == o.rs && self.recv_h == o.recv_h ==> self.wf_epoch(),
     {
         reveal(parts::wf_amp); reveal(parts::wf_log_paths);
         assert(super::hist::hist_kept(o.paths, self.paths));
@@ -2652,7 +2716,7 @@ impl Connection {
                 assert(crate::api_spec::cid_hist::cid_held(o.paths, self.out_log@[i].path, self.out_log@[i].packets[j].dcid));
             }
         }
-        if self.rs == o.rs {
+        if self.rs == o.rs && self.recv_h == o.recv_h {
             Connection::lemma_epoch_kept(o, *self);
         }
         assert forall|q: PathId| #[trigger] self.paths.ever(q) implies amp_ok(self.paths.amp_trace(q))
@@ -2967,6 +3031,22 @@ impl Connection {
         reveal(Connection::rec_kept);
     }
 
+    /// Frame `d` reported to the streams, if there are any.
+    proof fn lemma_told_one(o: Connection, lost: bool, d: RecFrame, c: Connection)
+        requires
+            o.streams is None ==> c.streams is None,
+            super::streams_tidy(o.streams, c.streams),
+            (o.streams, c.streams) matches (Some(a), Some(b)) ==> b.marks_spec() == if lost { a.marks_spec().lost(d) } else { a.marks_spec().acked(d) },
+        ensures
+            super::told_to(o.streams, lost, seq![d], 1, c.streams),
+    {
+        if let (Some(a), Some(b)) = (o.streams, c.streams) {
+            super::lemma_told_to_one(a, lost, d, b);
+        } else {
+            reveal(super::told_to);
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn on_acked_stream_rec_b(&mut self, k: PacketKind, d: &RecFrame, Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -2978,6 +3058,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + crate::streams::frame_ask(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
+            super::told_to(old(self).streams, false, seq![*d], 1, final(self).streams),
             final(self).events == old(self).events,
             final(self).paths == old(self).paths,
             final(self).wf(),
@@ -3017,6 +3098,8 @@ impl Connection {
         proof {
             Connection::lemma_report_conn(*old(self), *self, k, frame_of_desc(*d), np);
             Connection::lemma_ev_quiet(*old(self), *self);
+            Connection::lemma_quiet_tidy(*old(self), *self);
+            Connection::lemma_told_one(*old(self), false, *d, *self);
         }
         self.pend = Ghost(np);
         proof {
@@ -3035,6 +3118,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + crate::streams::frame_ask(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
+            super::told_to(old(self).streams, false, seq![*d], 1, final(self).streams),
             final(self).events == old(self).events,
             final(self).paths == old(self).paths,
             final(self).wf(),
@@ -3058,7 +3142,7 @@ impl Connection {
             final(self).n_live() <= old(self).n_live(),
             old(bud).n() - final(bud).n() <= c_ack_part() + (old(self).n_live() - final(self).n_live()) * c_gc(),
     {
-        proof { reveal(super::ids_acked_one); }
+        proof { reveal(super::ids_acked_one); crate::rec_frames::lemma_fd_tags(*d); }
         match d {
             RecFrame::ResetStream { .. }
             | RecFrame::StopSending { .. }
@@ -3071,7 +3155,10 @@ impl Connection {
             | RecFrame::StreamsBlocked { .. } => {
                 self.on_acked_stream_rec_b(k, d, Tracked(bud));
             },
-            _ => self.on_acked_other_rec_b(k, d, Tracked(bud)),
+            _ => {
+                self.on_acked_other_rec_b(k, d, Tracked(bud));
+                proof { super::lemma_told_to_other(self.streams, false, *d); }
+            },
         }
     }
 
@@ -3296,6 +3383,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + crate::streams::frame_ask(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
+            super::told_to(old(self).streams, true, seq![*d], 1, final(self).streams),
             final(self).events == old(self).events,
             final(self).crypto_same(*old(self)),
             final(self).wf(),
@@ -3333,7 +3421,7 @@ impl Connection {
             // A CID list's scan, shift and push (`LocalCids::on_frame_lost`, `PeerCids::retire_lost`).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
-        proof { reveal(super::ids_lost_one); }
+        proof { reveal(super::ids_lost_one); crate::rec_frames::lemma_fd_tags(*d); }
         match d {
             RecFrame::ResetStream { .. }
             | RecFrame::StopSending { .. }
@@ -3344,8 +3432,14 @@ impl Connection {
             | RecFrame::DataBlocked(_)
             | RecFrame::StreamDataBlocked { .. }
             | RecFrame::StreamsBlocked { .. } => self.lost_stream_rec_b(k, d, Tracked(bud)),
-            RecFrame::Crypto { .. } => self.lost_crypto_rec_b(k, d, Tracked(bud)),
-            _ => self.lost_other_rec_b(k, d, Tracked(bud)),
+            RecFrame::Crypto { .. } => {
+                self.lost_crypto_rec_b(k, d, Tracked(bud));
+                proof { super::lemma_told_to_other(self.streams, true, *d); }
+            },
+            _ => {
+                self.lost_other_rec_b(k, d, Tracked(bud));
+                proof { super::lemma_told_to_other(self.streams, true, *d); }
+            },
         }
     }
 
@@ -3361,6 +3455,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + crate::streams::frame_ask(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
+            super::told_to(old(self).streams, true, seq![*d], 1, final(self).streams),
             final(self).events == old(self).events,
             final(self).crypto_same(*old(self)),
             final(self).wf(),
@@ -3413,6 +3508,8 @@ impl Connection {
         proof {
             Connection::lemma_report_conn(*old(self), *self, k, frame_of_desc(*d), np);
             Connection::lemma_ev_quiet(*old(self), *self);
+            Connection::lemma_quiet_tidy(*old(self), *self);
+            Connection::lemma_told_one(*old(self), true, *d, *self);
         }
         self.pend = Ghost(np);
         proof {
@@ -3433,6 +3530,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
+            final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             final(self).crypto_same(*old(self)),
             final(self).wf(),
@@ -3518,6 +3616,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + 3 * byteq::avl::node_bytes::<u64>(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
+            final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             final(self).crypto_same(*old(self)),
             final(self).wf(),

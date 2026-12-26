@@ -438,7 +438,7 @@ pub proof fn lemma_ran_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
     ensures
         o.steps.len() == 0,
         q.h3s.conn.v_phase_spec() is Open ==> log_ran(o, q.h3s.conn.ld, q.log, 1, now) && q.log.len() >= 1 && q.log[0] is Born,
-        q.h3s.conn.v_phase_spec() is Open && q.h3s.conn.rx_log.len() > 0 ==> q.h3s.conn.rx_log.last().now == now,
+        q.h3s.conn.v_phase_spec() is Open ==> forall|i: int| 0 <= i < q.h3s.conn.rx_log.len() ==> (#[trigger] q.h3s.conn.rx_log[i]).now == now,
 {
     assert(exists|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2)) by {
@@ -459,7 +459,7 @@ proof fn lemma_accept_parts(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp:
         accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2),
     ensures
         born_logged(s1, d),
-        s1.h3s.conn.v_phase_spec() is Open ==> s1.h3s.conn.now == now && (s1.h3s.conn.rx_log.len() > 0 ==> s1.h3s.conn.rx_log.last().now == now),
+        s1.h3s.conn.v_phase_spec() is Open ==> s1.h3s.conn.now == now && (forall|i: int| 0 <= i < s1.h3s.conn.rx_log.len() ==> (#[trigger] s1.h3s.conn.rx_log[i]).now == now),
         ran(s1, s2, now),
         within(s1, s2, now),
         ran(s2, q, now),
@@ -477,7 +477,7 @@ pub(super) proof fn lemma_accept_clock(d: Seq<u8>, path: PathId, now: u64, rand:
         accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
     ensures
         c.now == now,
-        c.v_phase_spec() is Open && c.rx_log.len() > 0 ==> c.rx_log.last().now == now,
+        c.v_phase_spec() is Open ==> forall|i: int| 0 <= i < c.rx_log.len() ==> (#[trigger] c.rx_log[i]).now == now,
 {
     reveal(accept_datagram_step);
     let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);

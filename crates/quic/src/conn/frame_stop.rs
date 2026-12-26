@@ -498,6 +498,8 @@ pub open spec fn streams_move(s: Streams, f: SpecFrame, s2: Streams) -> bool {
     // §4.1, §4.6: a credit frame joins the client's credit, nothing else does, and no byte sent is forgotten.
     &&& s2.grants_spec() == crate::streams::grants_after(s.grants_spec(), f)
     &&& crate::streams::ends_up(s, s2)
+    // §13.3: receiving tells the client nothing.
+    &&& crate::streams::told_same(s, s2)
     &&& s2.wf()
 }
 
@@ -1354,7 +1356,8 @@ impl Connection {
             c.peer_cids == o.peer_cids,
             r is Ok ==> c.phase_spec() is Open && c.streams is Some && c.rxq() == (RxQ { streams: c.streams, ..o.rxq() }),
             r is Ok ==> crate::streams::frame_post(o.streams->0, c.streams->0, f, ev0, ev1, r) && crate::streams::peer_limits_kept(o.streams->0, c.streams->0)
-                && crate::streams::inits_kept(o.streams->0, c.streams->0) && crate::streams::local_uni_kept(o.streams->0, c.streams->0),
+                && crate::streams::inits_kept(o.streams->0, c.streams->0) && crate::streams::local_uni_kept(o.streams->0, c.streams->0)
+                && crate::streams::told_same(o.streams->0, c.streams->0),
             r == match rfc_stream_frame_check(o.streams->0.ids_spec(), f) {
                 Some(e) => Err::<(), u64>(e),
                 None => crate::streams::rx_outcome(o.streams->0, f),

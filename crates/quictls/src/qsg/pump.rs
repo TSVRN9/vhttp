@@ -416,7 +416,7 @@ pub proof fn lemma_settle_meas(v3: SpecQuicServer, v4: SpecQuicServer, ev: Seq<A
 pub open spec fn drain_post(v0: SpecQuicServer, va: SpecQuicServer, drained: bool) -> bool {
     &&& drained == (!(v0.h3s.conn.v_phase_spec() is Open) && !h3_droppable(v0.h3s.h3))
     &&& drained ==> h3_step_drain(v0.h3s.h3, va.h3s.h3) && va == (SpecQuicServer { h3s: va.h3s, ..v0 })
-        && va.h3s.conn == v0.h3s.conn && va.h3s.emitted == v0.h3s.emitted && va.h3s.heard == v0.h3s.heard
+        && va.h3s.conn == v0.h3s.conn && va.h3s.emitted == v0.h3s.emitted && va.h3s.parts == v0.h3s.parts && va.h3s.heard == v0.h3s.heard
         && va.h3s.started == v0.h3s.started
     &&& !drained ==> va == v0
 }
@@ -452,6 +452,7 @@ proof fn lemma_front_silent(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuic
         step_post(va, v1),
     ensures
         v1.h3s.emitted == v0.h3s.emitted,
+        v1.h3s.parts == v0.h3s.parts,
         v1.h3s.heard == v0.h3s.heard,
         v1.h3s.started == v0.h3s.started,
         v1.h3s.h3.v_ctrl_bytes() == v0.h3s.h3.v_ctrl_bytes(),
@@ -710,6 +711,7 @@ proof fn lemma_pump_rel(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
             pump_refeed_post(was, v2, now, r, s2b, s3, v3),
         h3s_talked(v0.h3s.emitted, v0.h3s.heard, v4.h3s.emitted, v4.h3s.heard),
         h3s_own_kept(v0.h3s, v4.h3s),
+        v4.h3s.parts == v0.h3s.parts,
         v4.h3s.h3.v_goaways() == v0.h3s.h3.v_goaways(),
         qs_left_kept(v0, v4),
         crate::told::h3s_told_kept(v0.h3s, v4.h3s),
@@ -774,6 +776,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         kp_step(v3, v4),
         h3s_talked(v0.h3s.emitted, v0.h3s.heard, v4.h3s.emitted, v4.h3s.heard),
         h3s_own_kept(v0.h3s, v4.h3s),
+        v4.h3s.parts == v0.h3s.parts,
         v4.h3s.h3.v_goaways() == v0.h3s.h3.v_goaways(),
         crate::api_spec::qs_tls::ran_ok(v4.log, v4.tls),
         crate::api_spec::tls_broke::unbroken(v4),

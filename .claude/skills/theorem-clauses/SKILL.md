@@ -110,26 +110,6 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
   the difference (`grows_met`; the clause was then put right, MM-140).
 - **State facts on the history's own state (`ld.now_state().v`) for users outside quic**, not on the connection's field that equals it.
 
-## From cl-r9
-- **Look for a predicate that already travels the whole call chain** (`cids_kept`, `taken_same`, `unbroken`) and that takes the arguments you need: put the conjunct there. `refused_said` in quictls' `taken_same` cost a
-  handful of `conn_close_kept` premises; a relation of its own would have gone through every op. Before you add an invariant, grep for it in the ones there (`told_upto`).
-- **A fact that a call's steps imply needs no new ensures**: prove it after the fact from the composed step relation (quictls `resets.rs`, `worn_out.rs`).
-- **A second opaque predicate beside a per-frame one, not a conjunct in it.** A conjunct in `reasons::known_so` sent two lemmas over the cap; `first_so` with lemmas of its own cost nothing. A clause that a critic shows not to
-  follow from `life_ok` goes beside `life_ok`, too.
-- **A refusal's reason across composed steps** is said of the first state or of the datagram, never of a state between.
-- **"Nothing new came" is `<=` of the ends, not `==`.**
-- **A code that a statement asks for "after a violation" counts only what was processed.** A packet is one act, and the server stops at the frame it closes for (`frame_closed`): a clause that reads the whole packet refuses a lawful close.
-- **A clause that a proof carries exactly may be dropped by the statement only**: before a row is called hard, read what the last lemma has in hand.
-- A run induction can carry two per-datagram facts for the price of one: bundle them (`early_told`, `worn_told`).
-
-
-## From cl-r8
-- **From a view of the run to `until_tick(l, at)`.** `life_ok` judges a wait by the acts before its `Tick`. State the fact at view `k` of the life led there, of the history and acts alone where it can be (`used::all_taken`: then it holds of
-  any life with those acts); `waited_lives::lemma_found` finds the same acts in the final life, by the tick that the wait's clock read adds and that `ticks_ok` makes the only one. Responses and `tp` stay (`lemma_life_kept`).
-  Other duties at a wait (row `owes-lift`) can take that lemma as it is.
-- **"Nothing is left" needs "nothing is dropped" below.** At rest, HTTP/3 has no request to answer; that no request was lost on the way is an invariant of its own (`quic::h3s_quits`: heard and not written means it can still be
-  answered, asks for nothing, or was reset). Look for it before the lift.
-
 ## From cl-stmt
 - **A premise that a proof needs and no RFC gives is a finding on the statement.** "Had no probe timeout before", "the window was not used up": each stood for a history of
   a lawful server that the clause refused. Write that history first, as a critic lemma named after the old rule (`lemma_path_pays_probe_rejects`); then mend the clause.
@@ -173,6 +153,20 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **A code that a statement asks for "after a violation" counts only what was processed.** A packet is one act, and the server stops at the frame it closes for (`frame_closed`): a clause that reads the whole packet refuses a lawful close.
 - **A clause that a proof carries exactly may be dropped by the statement only**: before a row is called hard, read what the last lemma has in hand.
 - A run induction can carry two per-datagram facts for the price of one: bundle them (`early_told`, `worn_told`).
+## From cl-owes3
+- **A clause at a view in the middle of a run: cut the run there.** `life_ok` judges a wait by `h.take(at)`. `cut_run::lemma_cut` has the first `k` units of a server's run be a server's run of `run[k].hist`, and
+  `lemma_cut_lives` has the lives, with and without recovery's acts, be the same there. So a lemma stated of the end of a run holds of any view by that view's own history: no lemma that a fold over the acts reads only
+  the front of `h` is needed (`resting::lemma_cut_home`). A new conjunct of `server_ok_run` needs its line in `cut_run.rs`.
+- **Read each excuse of the statement against the gate it stands for, term by term, before proving.** Five clauses of `asleep_ok` refused our lawful server and none had been seen, for no proof met them: a table of quic's gates and
+  the statement's words (docs/areas/cl-owes3.md) found each in minutes. Look also for the twin: `window_met` had been put right (MM-140) and `room_on`, which reads the same limit, had not.
+- **Hides, once more (moves 14 and 24 of verus-proof-techniques).** `resting::lemma_taken_at`: 105% of the cap with three `hide`s, 9% with one. `cut_run::lemma_cut_closes`: over 150% with three, 26% with none.
+- **"Sent until acknowledged" is one lemma over any set of claims, not one per frame.** Say what counts as sent and as acknowledged as a predicate on claims (`conn_marks`), carry one invariant (a claim that counts as sent is in a packet
+  in flight, or in one whose report waits, or was acknowledged: `ld_set::set_held`), and each new frame costs a line of the predicate and what its owner knows of it (`streams/told.rs`).
+- **"Nothing is owed" asks for both directions of a record.** That what the code counts as acknowledged was acknowledged serves "sent until acknowledged"; that what was acknowledged is counted serves "why does it still wait". The second needs a
+  ghost of what was reported (`Marks::heard`), since the code's own sets are merged and dropped.
+- **An exception in `lifted` is a finding, not a trick.** When the server waits for a reason the clause does not know, name the reason of the acts (`held_up`), lift the duty with it, write a critic that refuses the server without it, and open a row that
+  asks for the ruling. The proof goes on, and the statement is not changed by the one who has to prove it.
+- **Look for a relation that every step has** before a new invariant of the streams: `peer_limits_kept` and `rx_judges_kept` are in each of the step relations, so a conjunct there reaches the connection with no new thread.
 
 ## From cl-refusals
 - **A duty's exception names the decision, not the frame that shows it.** "We reset it", "a GOAWAY turned it away" read off the frames sent are false while the window holds the frame

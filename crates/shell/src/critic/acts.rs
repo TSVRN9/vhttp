@@ -173,11 +173,34 @@ proof fn lemma_refused_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, lo
     assert(end_at(h, cfg, l, a.drop_last(), long) is None);
 }
 
+/// The longest PTO of a life begun by a refused packet is that packet's address's.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_ptos(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() == 1,
+        a[0] is Refused,
+    ensures
+        kept_for(h, cfg, l, a, true) >= 3 * rtt_base(
+            rtt(h, cfg, l, a, ev_peer(h[a[0]->Refused_at])),
+            their_mad(tls(h, cfg, l, a).1),
+            PacketKind::OneRtt,
+        ),
+{
+    hide(pto_count);
+    hide(kept_for);
+    hide(rtt);
+    hide(rtt_base);
+    hide(tls);
+    crate::critic::goodbye::lemma_kept_long(h, cfg, l, a);
+    assert(longest_ptos(h, cfg, l, a, 0) == 0);
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
 //# These states SHOULD persist for at least three times the current PTO
 //# interval as defined in [QUIC-RECOVERY].
 /// MM-48 (fixed), which was too strict: the closing period of a life begun by a refused packet was due as it began, while
 /// `gone_ok` kept it for three PTOs. It is due after three PTOs of that packet's address.
+#[verifier::spinoff_prover]
 pub proof fn lemma_refused_birth_wakes_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         a.len() == 1,
@@ -189,9 +212,13 @@ pub proof fn lemma_refused_birth_wakes_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
             PacketKind::OneRtt,
         ),
 {
+    hide(ending);
+    hide(end_at);
+    hide(kept_for);
+    hide(rtt);
+    hide(tls);
     lemma_refused_end(h, cfg, l, a, true);
-    assert(longest_ptos(h, cfg, l, a, 0) == 0);
-    assert(longest_ptos(h, cfg, l, a, 1) == longest_ptos(h, cfg, l, a, a.len()));
+    lemma_refused_ptos(h, cfg, l, a);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1

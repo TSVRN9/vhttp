@@ -1091,7 +1091,7 @@ pub proof fn lemma_blind_reads(a: Seq<Act>, id: u64, lv: Level)
     }
 }
 
-proof fn lemma_blind_replied(a: Seq<Act>, b: Seq<Act>, id: u64)
+pub proof fn lemma_blind_replied(a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         strip(a) == strip(b),
         was_replied(a, id),
@@ -1104,7 +1104,7 @@ proof fn lemma_blind_replied(a: Seq<Act>, b: Seq<Act>, id: u64)
 }
 
 /// The response owed, and what a stream may hold.
-proof fn lemma_blind_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, id: u64)
+pub proof fn lemma_blind_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         strip(a) == strip(b),
         frames_in(h, a) == frames_in(h, b),

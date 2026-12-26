@@ -161,11 +161,17 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     pub open spec fn wf(&self) -> bool {
+        &&& self.wf_mid()
+        &&& qsg_inv(self.view())
+    }
+
+    /// `wf`, but that HTTP/3 may still have to start.
+    pub open spec fn wf_mid(&self) -> bool {
         &&& self.s.wf()
         &&& self.tls.wf()
         &&& quic::api::p4d::opt_kp_wf(self.kp)
         &&& stash_wf(self.stash)
-        &&& qsg_inv(self.view())
+        &&& inv::qsg_mid(self.view())
     }
 
     /// T7: the glue's, TLS's, the stash's and the struct's own bytes.
@@ -225,6 +231,37 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     pub proof fn lemma_wf(&self)
         requires
             self.wf(),
+        ensures
+            qs_inv(self.view()),
+            self.mem_len() <= mem_qs(),
+            qs_events(self.view()) <= qs_events_cap(),
+            self.view().v_conn_spec().v_updates_spec().len() <= quic::conn::CID_UPDATES_CAP as nat,
+            quic::api::conn::conn_inv(self.view().v_conn_spec()),
+            // Clause C (`TlsApi::lemma_wf`).
+            tls::rfc8446::rfc8446_server(self.view().tls.cfg, self.view().tls.tp, self.view().tls.wire),
+            v_tls_fed(self.view()),
+            v_tls_sent(self.view()),
+            // Both sides' transport parameters are those of the handshake (RFC 9001 §8.2).
+            tp_told(self.view().v_conn_spec(), self.view().tls),
+            // The alert TLS failed with is the code the connection closed with (RFC 9001 §4.8).
+            v_tls_failed(self.view()),
+            // The keys of a level that ended are gone (RFC 9001 §4.9.1, §4.9.2).
+            v_keys_dropped(self.view()),
+            // Higher packet numbers go with the same or newer keys, each phase's of TLS's secrets (RFC 9001 §5.5, §6.1, §6.4).
+            v_keys_ordered(self.view()),
+            v_keys_tls(self.view()),
+            // An open connection has installed every key TLS gave (RFC 9001 §4.1.4).
+            crate::api_spec::qs_opens::keys_given(self.view()),
+            self.view().v_conn_spec().v_phase_spec() is Open ==> v_tls_going(self.view()),
+    {
+        self.lemma_mid();
+    }
+
+    /// So of the state between `receive`'s two passes.
+    #[verifier::spinoff_prover]
+    pub proof fn lemma_mid(&self)
+        requires
+            self.wf_mid(),
         ensures
             qs_inv(self.view()),
             self.mem_len() <= mem_qs(),

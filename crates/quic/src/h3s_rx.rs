@@ -20,7 +20,7 @@ use crate::aead::SpecKeyPair;
 use crate::api_spec::conn_view::SpecConn;
 use crate::api_spec::h3s_view::SpecH3Server;
 use crate::header::SpecHeader;
-use crate::datagram::{OutDatagram, PathId, MAX_DATAGRAM};
+use crate::datagram::{OutDatagram, PathId, PlainPacket, MAX_DATAGRAM};
 #[cfg(verus_keep_ghost)]
 use crate::datagram::{plain_wf, SpecPlain};
 use wire::varint::VARINT_MAX;
@@ -229,8 +229,44 @@ pub(crate) proof fn lemma_rx_fits(c: SpecConn, ps: Seq<SpecPlain>, d: nat)
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
-    /// A datagram's reset tail to `on_reset_candidate` (`receive_rx`'s second step, apart for the rlimit).
-    fn reset_rx(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>)
+    /// The packets of a datagram of `len` bytes to the connection.
+    #[verifier::spinoff_prover]
+    fn rx_packets(
+        &mut self,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        len: usize,
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            forall|i: int| 0 <= i < packets.len() ==> plain_wf(#[trigger] packets@[i]@),
+            error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+            v_crypto_room(old(self).view().conn, plains_crypto(plains_view(packets@))),
+            old(b).n() >= x_conn(plains_load(plains_view(packets@))),
+        ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(plains_load(plains_view(packets@))),
+            final(self).wf(),
+            conn_step_on_datagram(old(self).view().conn, final(self).view().conn, path, len, plains_view(packets@), error_view(error), now, rand@),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
+    {
+        let ghost c0 = self.conn.view();
+        self.conn.on_datagram(path, len, packets, error, now, rand, Tracked(b));
+        proof {
+            self.conn.lemma_wf();
+            lemma_rx_step_of(c0, self.conn.view());
+            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
+        }
+        self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
+    }
+
+    /// The last bytes of a datagram that may be a stateless reset, to the connection.
+    #[verifier::spinoff_prover]
+    fn rx_tail(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(b).n() >= x_conn(0),
@@ -241,14 +277,14 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_conn(0),
     {
-        let ghost c1 = self.conn.view();
+        let ghost c0 = self.conn.view();
         self.conn.on_reset_candidate(tail, now, Tracked(b));
         proof {
             self.conn.lemma_wf();
-            lemma_rx_step_of(c1, self.conn.view());
-            lemma_g_step(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
+            lemma_rx_step_of(c0, self.conn.view());
+            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
-        self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
+        self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
 
     /// `receive` after the opening: the opened datagram `rx` to `on_datagram`, its reset tail to `on_reset_candidate`.
@@ -280,16 +316,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             assert(plains_view(packets@) == rxv.packets);
         }
-        self.conn.on_datagram(path, d.len(), packets, error, now, rand, Tracked(b));
+        self.rx_packets(packets, error, d.len(), path, now, rand, Tracked(b));
         let ghost c1 = self.conn.view();
-        proof {
-            self.conn.lemma_wf();
-            lemma_rx_step_of(c0, c1);
-            lemma_g_step(c0, c1, self.h3.view(), self.es@, self.pend.view());
-        }
-        self.es = Ghost(h3s_es_next(c0, c1, self.es@));
         if let Some(tail) = reset_tail {
-            self.reset_rx(&tail, now, Tracked(b));
+            self.rx_tail(&tail, now, Tracked(b));
         }
         proof {
             assert(pipe_mid(c0, rxv, d@, path, now, rand@, c1, self.conn.view()));
@@ -330,19 +360,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(b).n() - final(b).n() <= x_conn(plains_load(rx@.packets)),
     {
         if all_to_g(&rx, first) {
-            let ghost c0 = self.conn.view();
             let ghost rxv = rx@;
             let Rx { packets, error, .. } = rx;
             proof {
                 assert(plains_view(packets@) == rxv.packets);
             }
-            self.conn.on_datagram(path, 0, packets, error, now, rand, Tracked(b));
-            proof {
-                self.conn.lemma_wf();
-                lemma_rx_step_of(c0, self.conn.view());
-                lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
-            }
-            self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
+            self.rx_packets(packets, error, 0, path, now, rand, Tracked(b));
         }
     }
 

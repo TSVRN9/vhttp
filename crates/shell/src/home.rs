@@ -13,6 +13,7 @@ use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::is_rec;
 use crate::theorem::*;
 use crate::home_wait::*;
+use crate::home_near::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
 #[cfg(verus_keep_ghost)]
@@ -130,7 +131,7 @@ proof fn lemma_home_since(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
 }
 
 /// Only a Handshake packet validated an address, and it came from `x`.
-proof fn lemma_home_valid(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
+pub proof fn lemma_home_valid(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
     requires
         homebody(h, a, x),
     ensures
@@ -221,12 +222,13 @@ pub proof fn lemma_home_old(h: Seq<Ev>, a: Seq<Act>, x: Addr, p: Pkt)
 // =====================================================================================================================
 
 /// The acts `a` of a life have the round trip to `x`, and in each space the largest packet number acknowledged, that recovery's state `s` has; and
-/// no overdue packet goes unnoticed (`waits`). What `a` acknowledges and loses is what the packets opened decided (`rulings`).
+/// no overdue packet goes unnoticed (`waits`), nor is one slept over (`nears`). What `a` acknowledges and loses is what the packets opened decided (`rulings`).
 #[verifier::opaque]
 pub open spec fn sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, z: PathId, x: Addr) -> bool {
     &&& s.v.rtt[z] == rtt(h, cfg, l, a, x)
     &&& forall|k: PacketKind| #[trigger] s.la[sp(k)] == top_named(frames_in(h, a), k)
     &&& waits(h, cfg, l, a, s)
+    &&& nears(h, cfg, l, a, s, x)
     &&& rulings(h, cfg, l, x, a)
 }
 
@@ -352,12 +354,14 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     }
     reveal(sync);
     lemma_waits_on(h, cfg, l, a, r, i, i + 1);
+    lemma_nears_on(h, cfg, l, a, r, i, z, x);
     lemma_step_rec(s, act, t, addrs);
     assert forall|m: int| 0 <= m < ys.len() implies !((#[trigger] ys[m]) is Opened) && !(ys[m] is Acked) by {
         assert(is_rec(ys[m]));
         lemma_no_acked(s, act, t, addrs);
     }
     lemma_waits_add(h, cfg, l, a, ys, t);
+    lemma_nears_add(h, cfg, l, a, ys, t, x);
     if act is Lost || act is Evicted {
         lemma_lost_slack(h, cfg, l, a, r, i, addrs, z, x);
         lemma_rulings_lose(h, cfg, l, x, a, ys);

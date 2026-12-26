@@ -145,8 +145,6 @@ fn budget() {
     let out = poll(&mut s, 300);
     assert_eq!(out, vec![S(0, 590, &bytes[590..884], false)]);
     assert_eq!(enc(&out[0]).len(), 300);
-    assert_eq!(poll(&mut s, 1200), vec![]);
-    s.flush(0);
     assert_eq!(poll(&mut s, 1200), vec![S(0, 884, &bytes[884..1000], false)]);
 }
 

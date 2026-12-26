@@ -54,6 +54,8 @@ impl Streams {
             frame_stream_id(f@) == Some(old(self).entries@[i as int].id),
             old(self).entries@[i as int].id % 4 == 0 || old(self).entries@[i as int].id % 4 == 2,
         ensures
+            r.0 is Err ==> tidy_kept(*old(self), *final(self)),
+            tidy_but(*old(self), *final(self), Some(k)),
             final(self).fins == old(self).fins,
             final(self).released == old(self).released,
             final(self).grants == old(self).grants,
@@ -129,6 +131,7 @@ impl Streams {
         let Ghost(cw2) = self.entries.em_swap(k, Ghost(i), &mut e);
         proof {
             assert(self.entries@ == a.update(i as int, ne));
+            lemma_tidy_update(s0, *self, i as int, ne);
             lemma_enqueue(s0, i as int, ne, enq);
         }
         // D13: bytes or the FIN left undelivered queue the stream, once.
@@ -162,6 +165,9 @@ impl Streams {
         };
         proof {
             assert(ne.send == e0.send);
+            if r is Err { lemma_tidy_same(s0, *self); }
+            lemma_tidy_update(s0, *self, i as int, ne);
+            lemma_told_conn(s0);
             lemma_grants_update(s0, *self, i as int, ne);
             lemma_swap_flight(s0, *self, i as int, ne);
         }
@@ -206,6 +212,7 @@ impl Streams {
             // QS-4: the events delivered extend the head stream's receive history (RFC 9000 §3.2); a removal follows
             // its terminal event.
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
+            told_same(*old(self), *final(self)),
             hist_quiet(*old(self), *final(self)),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
@@ -251,6 +258,7 @@ impl Streams {
         let ghost cg = cr + cg0;
         proof {
             lemma_gc_one(cg, s2.n_entries(), self.n_entries());
+            lemma_tidy_gc(s0, s2, *self, k);
             lemma_deliver_step(s0, s2, *self, x, ev0, ev@);
         }
         // The lookup, then the entry's removal and its buffers (`gc`).
@@ -270,6 +278,7 @@ impl Streams {
             old(self).q@.len() > 0,
             old(self).q@[0] == old(self).entries@[i as int].id,
         ensures
+            tidy_but(*old(self), *final(self), Some(k)),
             final(self).wf(),
             !final(self).failed_spec(),
             final(self).entries@.len() == old(self).entries@.len(),
@@ -357,10 +366,12 @@ impl Streams {
                     ne.send->0.lemma_same_but_td(e0.send->0);
                 }
             }
+            lemma_told_conn(s0);
             lemma_grants_update(s0, *self, i as int, ne);
             lemma_swap_flight(s0, *self, i as int, ne);
         }
         proof {
+            lemma_tidy_update(s0, *self, i as int, ne);
             lemma_head_step(s0, *self, x, e0.recv->0, ne.recv->0, ev0, ev@, has_recv);
             if !has_recv {
                 lemma_ev_load_none(ev0);
@@ -381,6 +392,8 @@ impl Streams {
             frame_stream_id(f@) == Some(old(self).entries@[i as int].id),
             old(self).entries@[i as int].id % 4 == 0 || old(self).entries@[i as int].id % 4 == 3,
         ensures
+            tidy_but(*old(self), *final(self), Some(k)),
+            told_same(*old(self), *final(self)),
             final(self).fins == old(self).fins,
             final(self).released == old(self).released,
             final(self).grants@ == grants_after(old(self).grants@, f@),
@@ -445,43 +458,19 @@ impl Streams {
             lemma_send_pre(s0, i as int);
             assert(entry_ok(e0, s0.rx_bidi, s0.rx_uni));
         }
-        let ghost mut stop_now = false;
-        if let Some(mut p) = e.send.take() {
-            proof {
-                p.lemma_wf();
+        let (stop, Ghost(c)) = send_ctl(&mut e, f, ev, Ghost(s0.rx_bidi), Ghost(s0.rx_uni));
+        let ghost stop_now = stop;
+        proof {
+            work = c;
+            if stop {
+                assert(!s0.resets@.contains_key(id)) by {
+                    assert(e0.send->0.reset_spec() is None);
+                }
+                self.resets = Ghost(self.resets@.insert(id, (f@->StopSending_error_code, false)));
             }
-            match f {
-                Frame::StopSending { stream_id, error_code } => {
-                    //= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
-                    //# An endpoint that receives a STOP_SENDING frame
-                    //# MUST send a RESET_STREAM frame if the stream is in the "Ready" or
-                    //# "Send" state.
-                    // We reset in Data Sent too; `poll_frames` sends the RESET_STREAM.
-                    let (fresh, Ghost(c)) = p.on_stop_sending(*error_code);
-                    proof {
-                        work = work + c;
-                    }
-                    if fresh {
-                        ev.push(StreamEvent::StopSending { id: *stream_id, code: *error_code });
-                        self.resets = Ghost(self.resets@.insert(*stream_id, (*error_code, false)));
-                        // EVCAP-R2b: the event waits for the application on the receiving part, so `gc` keeps the
-                        // entry until it is taken.
-                        peer_stop_entry(&mut e);
-                        proof {
-                            assert(!s0.resets@.contains_key(id)) by {
-                                assert(e0.send->0.reset_spec() is None);
-                            }
-                            stop_now = true;
-                        }
-                    }
-                },
-                Frame::MaxStreamData { max, .. } => {
-                    p.on_max_stream_data(*max);
-                    self.grants = Ghost(grants_after(s0.grants@, f@));
-                },
-                _ => {},
-            }
-            e.send = Some(p);
+        }
+        if let Frame::MaxStreamData { .. } = f {
+            self.grants = Ghost(grants_after(s0.grants@, f@));
         }
         // A non-empty slot is queued, for `deliver_some` to reap (D10 (e)).
         let enq = !e.queued && match &e.send {
@@ -499,13 +488,6 @@ impl Streams {
         };
         self.rtr = Ghost(nrtr);
         proof {
-            if let Some(p0) = e0.send {
-                p0.lemma_td();
-                p0.lemma_held();
-                if ne.send->0.td_window() <= p0.peak_spec() {
-                    lemma_res_mono(ne.send->0.td_window(), p0.peak_spec());
-                }
-            }
             lemma_reset_enqueue(s0, i as int, ne, enq);
         }
         let Ghost(cw2) = self.entries.em_swap(k, Ghost(i), &mut e);
@@ -514,6 +496,7 @@ impl Streams {
         }
         proof {
             assert(self.entries@ == a.update(i as int, ne));
+            lemma_tidy_update(s0, *self, i as int, ne);
             // QS-4b: STOP_SENDING and MAX_STREAM_DATA leave the FIN written as it was.
             assert(fin_of(ne) == fin_of(e0));
             assert(ne.released == a[i as int].released);
@@ -541,6 +524,7 @@ impl Streams {
             frame_wf(f@),
             frame_stream_id(f@) == Some(id),
         ensures
+            tidy_kept(*old(self), *final(self)),
             final(self).wf(),
             r.0 is Err ==> final(self).failed_spec(),
             r.0 is Ok ==> final(self).failed_spec() == old(self).failed_spec(),
@@ -582,6 +566,7 @@ impl Streams {
             proof {
                 assert(equiv(s0, *self));
                 assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {}
+                lemma_tidy_same(s0, *self);
                 lemma_post_refl(s0, f@, event_views(ev@), Err(c));
                 lemma_post_after(s0, s0, *self, f@, event_views(ev@), event_views(ev@), Err(c));
             }
@@ -612,6 +597,10 @@ impl Streams {
         }
         proof {
             work = work + c;
+            if s1 == s0 { lemma_tidy_refl(s0); }
+            lemma_tidy_same(s2, *self);
+            lemma_tidy_trans(s0, s1, s2);
+            lemma_tidy_trans(s0, s2, *self);
             lemma_post_before(s0, s1, s2, f@, event_views(old(ev)@), event_views(ev@), r);
             assert(equiv(s2, *self));
             assert(tops_kept(s2, *self));
@@ -633,6 +622,7 @@ impl Streams {
             rfc_stream_frame_check(old(self).ids_spec(), f@) is None,
             id % 4 == 0 || id % 4 == 2 ==> old(self).ids.peer_created_spec(id),
         ensures
+            tidy_kept(*old(self), *final(self)),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
@@ -681,6 +671,7 @@ impl Streams {
                 assert(frame_recv_in(f@) is Some ==> s0.rtr@.contains_key(id));
             }
             self.note_grant(Ghost(f@));
+            proof { lemma_tidy_same(s0, *self); }
             (Ok(()), Ghost(work))
         } else {
             let (r, Ghost(c)) = self.deliver_at(id, Ghost(i), f, ev);
@@ -702,6 +693,7 @@ impl Streams {
             frame_stream_id(f@) == Some(old(self).entries@[i as int].id),
             rfc_stream_frame_check(old(self).ids_spec(), f@) is None,
         ensures
+            tidy_kept(*old(self), *final(self)),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
@@ -761,6 +753,7 @@ impl Streams {
         };
         let ghost s1 = *self;
         proof {
+            if !(f@ is Stream || f@ is ResetStream || f@ is StopSending || f@ is MaxStreamData) { lemma_tidy_weak(s0, *self, k); }
             lemma_part_at(s0, i as int);
             assert forall|j: u64| #[trigger] s1.is_removed(j) == s0.is_removed(j) by {}
             assert forall|b: bool| #[trigger] s1.peer_closed(b) == s0.peer_closed(b) by {}
@@ -790,8 +783,11 @@ impl Streams {
                 Ghost(r),
             );
             proof {
+                lemma_tidy_gc(s0, s1, *self, k);
                 work = work + cg;
             }
+        } else {
+            assert(tidy_kept(s0, *self));
         }
         (r, Ghost(work))
     }
@@ -812,6 +808,7 @@ impl Streams {
         let ghost s0 = *self;
         self.grants = Ghost(grants_after(s0.grants@, f));
         proof {
+            lemma_told_conn(s0);
             lemma_grants_push(s0, *self, f);
         }
     }
@@ -836,6 +833,8 @@ impl Streams {
             forall|j: u64| #[trigger] old(self).is_removed(j) == s0.is_removed(j),
             forall|b: bool| #[trigger] old(self).peer_closed(b) == s0.peer_closed(b),
         ensures
+            tidy_kept(*old(self), *final(self)),
+            !final(self).lingers(k),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
@@ -902,6 +901,7 @@ impl Streams {
             ),
             // QS-4: the frame's events extend its stream's receive history (RFC 9000 §3.2, §4.6).
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
+            told_same(*old(self), *final(self)),
             hist_step(*old(self), *final(self), iset![f@], None),
             // Master clause A1: an accepted frame's piece is the next one its stream holds.
             r.0 is Ok ==> rx_took(*old(self), *final(self), seq![f@]),
@@ -932,6 +932,7 @@ impl Streams {
                         self.conn_send.on_max(*v);
                         self.grants = Ghost(grants_after(s0.grants@, f@));
                         proof {
+                            lemma_told_conn(s0);
                             lemma_grants_push(s0, *self, f@);
                         }
                     },
@@ -944,6 +945,7 @@ impl Streams {
                             s0.ids.lemma_wf();
                             self.ids.lemma_wf();
                             assert forall|y: u64| #[trigger] created(s0.ids, y) implies created(self.ids, y) by {}
+                            lemma_told_conn(s0);
                             lemma_grants_push(s0, *self, f@);
                             lemma_ids_frame(s0, *self);
                         }
@@ -954,6 +956,7 @@ impl Streams {
                 proof {
                     s0.ids.lemma_wf();
                     self.ids.lemma_wf();
+                    lemma_tidy_same(s0, *self);
                     assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
                     assert(forall|b: bool| #[trigger] self.peer_closed(b) == s0.peer_closed(b));
                     assert(event_views(ev@) + Seq::<SpecStreamEvent>::empty() =~= event_views(ev@));
@@ -1041,6 +1044,8 @@ impl Streams {
             old(self).entries@[i as int].id % 4 == 0 || old(self).entries@[i as int].id % 4 == 2,
             old(bud).n() >= c_feed(f@) + 2 * c_swap(),
         ensures
+            r is Err ==> tidy_kept(*old(self), *final(self)),
+            tidy_but(*old(self), *final(self), Some(k)),
             final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>() + feed_ask(f@),
             final(self).fins == old(self).fins,
             final(self).released == old(self).released,
@@ -1117,6 +1122,7 @@ impl Streams {
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         proof {
             assert(self.entries@ == a.update(i as int, ne));
+            lemma_tidy_update(s0, *self, i as int, ne);
             lemma_enqueue(s0, i as int, ne, enq);
         }
         // D13: bytes or the FIN left undelivered queue the stream, once.
@@ -1150,6 +1156,9 @@ impl Streams {
         };
         proof {
             assert(ne.send == e0.send);
+            if r is Err { lemma_tidy_same(s0, *self); }
+            lemma_tidy_update(s0, *self, i as int, ne);
+            lemma_told_conn(s0);
             lemma_grants_update(s0, *self, i as int, ne);
             lemma_swap_flight(s0, *self, i as int, ne);
         }
@@ -1168,6 +1177,7 @@ impl Streams {
             old(self).q@[0] == old(self).entries@[i as int].id,
             old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1 + budget + 2 * c_swap(),
         ensures
+            tidy_but(*old(self), *final(self), Some(k)),
             final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>() + budget,
             final(self).wf(),
             !final(self).failed_spec(),
@@ -1248,10 +1258,12 @@ impl Streams {
                     ne.send->0.lemma_same_but_td(e0.send->0);
                 }
             }
+            lemma_told_conn(s0);
             lemma_grants_update(s0, *self, i as int, ne);
             lemma_swap_flight(s0, *self, i as int, ne);
         }
         proof {
+            lemma_tidy_update(s0, *self, i as int, ne);
             lemma_head_step(s0, *self, x, e0.recv->0, ne.recv->0, ev0, ev@, has_recv);
             if !has_recv {
                 lemma_ev_load_none(ev0);
@@ -1275,6 +1287,8 @@ impl Streams {
                 0
             }) + 2 * c_swap(),
         ensures
+            tidy_but(*old(self), *final(self), Some(k)),
+            told_same(*old(self), *final(self)),
             final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>(),
             final(self).fins == old(self).fins,
             final(self).released == old(self).released,
@@ -1376,6 +1390,7 @@ impl Streams {
         }
         proof {
             assert(self.entries@ == a.update(i as int, ne));
+            lemma_tidy_update(s0, *self, i as int, ne);
             // QS-4b: STOP_SENDING and MAX_STREAM_DATA leave the FIN written as it was.
             assert(fin_of(ne) == fin_of(e0));
             assert(ne.released == a[i as int].released);
@@ -1402,6 +1417,7 @@ impl Streams {
             frame_stream_id(f@) == Some(id),
             old(bud).n() >= c_srx(f@),
         ensures
+            tidy_kept(*old(self), *final(self)),
             final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + 6 * node_bytes::<()>() + feed_ask(f@),
             final(self).wf(),
             r is Err ==> final(self).failed_spec(),
@@ -1445,6 +1461,7 @@ impl Streams {
             proof {
                 assert(equiv(s0, *self));
                 assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {}
+                lemma_tidy_same(s0, *self);
                 lemma_post_refl(s0, f@, event_views(ev@), Err(c));
                 lemma_post_after(s0, s0, *self, f@, event_views(ev@), event_views(ev@), Err(c));
             }
@@ -1473,6 +1490,10 @@ impl Streams {
             self.failed = true;
         }
         proof {
+            if s1 == s0 { lemma_tidy_refl(s0); }
+            lemma_tidy_same(s2, *self);
+            lemma_tidy_trans(s0, s1, s2);
+            lemma_tidy_trans(s0, s2, *self);
             lemma_post_before(s0, s1, s2, f@, event_views(old(ev)@), event_views(ev@), r);
             assert(equiv(s2, *self));
             assert(tops_kept(s2, *self));
@@ -1493,6 +1514,7 @@ impl Streams {
             id % 4 == 0 || id % 4 == 2 ==> old(self).ids.peer_created_spec(id),
             old(bud).n() >= c_find() + c_srx_at(f@),
         ensures
+            tidy_kept(*old(self), *final(self)),
             final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>() + feed_ask(f@),
             final(self).wf(),
             final(self).failed == old(self).failed,
@@ -1539,6 +1561,7 @@ impl Streams {
                 assert(frame_recv_in(f@) is Some ==> s0.rtr@.contains_key(id));
             }
             self.note_grant(Ghost(f@));
+            proof { lemma_tidy_same(s0, *self); }
             Ok(())
         } else {
             self.deliver_at_b(id, Ghost(i), f, ev, Tracked(bud))
@@ -1556,6 +1579,7 @@ impl Streams {
             rfc_stream_frame_check(old(self).ids_spec(), f@) is None,
             old(bud).n() >= c_srx_at(f@),
         ensures
+            tidy_kept(*old(self), *final(self)),
             final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>() + feed_ask(f@),
             final(self).wf(),
             final(self).failed == old(self).failed,
@@ -1609,6 +1633,7 @@ impl Streams {
         };
         let ghost s1 = *self;
         proof {
+            if !(f@ is Stream || f@ is ResetStream || f@ is StopSending || f@ is MaxStreamData) { lemma_tidy_weak(s0, *self, k); }
             lemma_part_at(s0, i as int);
             assert forall|j: u64| #[trigger] s1.is_removed(j) == s0.is_removed(j) by {}
             assert forall|b: bool| #[trigger] s1.peer_closed(b) == s0.peer_closed(b) by {}
@@ -1638,6 +1663,9 @@ impl Streams {
                 Ghost(r),
                 Tracked(bud),
             );
+            proof { lemma_tidy_gc(s0, s1, *self, k); }
+        } else {
+            assert(tidy_kept(s0, *self));
         }
         r
     }
@@ -1663,6 +1691,8 @@ impl Streams {
             forall|b: bool| #[trigger] old(self).peer_closed(b) == s0.peer_closed(b),
             old(bud).n() >= c_swap() + c_gc(),
         ensures
+            tidy_kept(*old(self), *final(self)),
+            !final(self).lingers(k),
             final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             final(self).failed == old(self).failed,
@@ -1703,6 +1733,7 @@ impl Streams {
                 + c_dmap() + c_rempty() + c_sfree(),
             // QS-4: as `deliver_some`.
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
+            told_same(*old(self), *final(self)),
             hist_quiet(*old(self), *final(self)),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
@@ -1748,6 +1779,7 @@ impl Streams {
         self.gc_b(k, Ghost(i), Tracked(bud));
         proof {
             lemma_gc_one_b(b2, bud.n(), s2.n_entries(), self.n_entries());
+            lemma_tidy_gc(s0, s2, *self, k);
             lemma_deliver_step(s0, s2, *self, x, ev0, ev@);
         }
     }
@@ -1782,6 +1814,7 @@ impl Streams {
             ),
             // QS-4: as `on_frame`.
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
+            told_same(*old(self), *final(self)),
             hist_step(*old(self), *final(self), iset![f@], None),
             // Master clause A1: an accepted frame's piece is the next one its stream holds.
             r is Ok ==> rx_took(*old(self), *final(self), seq![f@]),
@@ -1807,6 +1840,7 @@ impl Streams {
                         self.conn_send.on_max(*v);
                         self.grants = Ghost(grants_after(s0.grants@, f@));
                         proof {
+                            lemma_told_conn(s0);
                             lemma_grants_push(s0, *self, f@);
                         }
                     },
@@ -1819,6 +1853,7 @@ impl Streams {
                             s0.ids.lemma_wf();
                             self.ids.lemma_wf();
                             assert forall|y: u64| #[trigger] created(s0.ids, y) implies created(self.ids, y) by {}
+                            lemma_told_conn(s0);
                             lemma_grants_push(s0, *self, f@);
                             lemma_ids_frame(s0, *self);
                         }
@@ -1829,6 +1864,7 @@ impl Streams {
                 proof {
                     s0.ids.lemma_wf();
                     self.ids.lemma_wf();
+                    lemma_tidy_same(s0, *self);
                     assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
                     assert(forall|b: bool| #[trigger] self.peer_closed(b) == s0.peer_closed(b));
                     assert(event_views(ev@) + Seq::<SpecStreamEvent>::empty() =~= event_views(ev@));
@@ -1844,6 +1880,100 @@ impl Streams {
         }
         r
     }
+}
+
+/// A STOP_SENDING or MAX_STREAM_DATA `f` on entry `e`'s sending part (split from `apply_send` for the rlimit), whether it
+/// freshly reset the part: then the peer's `StopSending` event is pushed and waits on the receiving part.
+#[verifier::spinoff_prover]
+fn send_ctl(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi): Ghost<u64>, Ghost(uni): Ghost<u64>) -> (r: (bool, Ghost<nat>))
+    requires
+        entry_ok(*old(e), bidi, uni),
+        ent_ok(*old(e)),
+        old(e).recv matches Some(r) ==> r.wf(),
+        frame_wf(f@),
+        f@ is StopSending || f@ is MaxStreamData,
+        frame_stream_id(f@) == Some(old(e).id),
+    ensures
+        ent_claims_kept(*old(e), *final(e)),
+        entry_ok(*final(e), bidi, uni),
+        final(e).id == old(e).id,
+        final(e).queued == old(e).queued,
+        final(e).released == old(e).released,
+        (final(e).recv is Some) == (old(e).recv is Some),
+        (final(e).send is Some) == (old(e).send is Some),
+        ent_ok(*final(e)),
+        final(e).recv matches Some(r) ==> r.wf(),
+        eready(*final(e)) ==> eready(*old(e)),
+        etd(*old(e)) ==> etd(*final(e)),
+        val(*final(e), 0) == val(*old(e), 0),
+        val(*final(e), 1) == val(*old(e), 1),
+        val(*final(e), 8) == val(*old(e), 8),
+        val(*final(e), 9) <= val(*old(e), 9),
+        // §4.1: only a MAX_STREAM_DATA moves the part's limit, and only up.
+        old(e).send matches Some(p0) ==> final(e).send->0.max_spec() == (match f@ {
+            SpecFrame::MaxStreamData { max, .. } if max > p0.max_spec() => max,
+            _ => p0.max_spec(),
+        }),
+        fin_of(*final(e)) == fin_of(*old(e)),
+        wrote_kept(*old(e), *final(e)),
+        r.0 == (f@ is StopSending && (old(e).send matches Some(p) && (p.state() is Ready || p.state() is Send || p.state() is DataSent))),
+        !r.0 ==> {
+            &&& final(e).recv == old(e).recv
+            &&& final(ev)@ == old(ev)@
+            &&& old(e).send matches Some(p0) ==> final(e).send->0.reset_spec() == p0.reset_spec()
+            &&& sflight(*final(e)) == sflight(*old(e))
+        },
+        r.0 ==> {
+            &&& old(e).send->0.reset_spec() is None
+            &&& final(e).send->0.reset_spec() matches Some(c) && c.0 == f@->StopSending_error_code
+            &&& final(ev)@ == old(ev)@.push(StreamEvent::StopSending { id: old(e).id, code: f@->StopSending_error_code })
+            &&& old(e).recv matches Some(r0) ==> final(e).recv->0.trace() == r0.trace().push(SpecRecvIn::PeerStop)
+        },
+        r.1@ <= (if f@ is StopSending {
+            c_sfree()
+        } else {
+            0
+        }),
+{
+    let mut stop = false;
+    let ghost mut work: nat = 0;
+    if let Some(mut p) = e.send.take() {
+        let ghost p0 = p;
+        proof {
+            p.lemma_wf();
+            p.lemma_td();
+            p.lemma_held();
+        }
+        match f {
+            Frame::StopSending { stream_id, error_code } => {
+                //= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
+                //# An endpoint that receives a STOP_SENDING frame
+                //# MUST send a RESET_STREAM frame if the stream is in the "Ready" or
+                //# "Send" state.
+                // We reset in Data Sent too; `poll_frames` sends the RESET_STREAM.
+                let (fresh, Ghost(c)) = p.on_stop_sending(*error_code);
+                proof {
+                    work = c;
+                }
+                stop = fresh;
+                if stop {
+                    ev.push(StreamEvent::StopSending { id: *stream_id, code: *error_code });
+                    // EVCAP-R2b: the event waits for the application on the receiving part, so `gc` keeps the entry until
+                    // it is taken.
+                    peer_stop_entry(e);
+                }
+            },
+            Frame::MaxStreamData { max, .. } => p.on_max_stream_data(*max),
+            _ => {},
+        }
+        proof {
+            if p.td_window() <= p0.peak_spec() {
+                lemma_res_mono(p.td_window(), p0.peak_spec());
+            }
+        }
+        e.send = Some(p);
+    }
+    (stop, Ghost(work))
 }
 
 /// A STOP_SENDING or MAX_STREAM_DATA `f` on entry `e`'s sending part (split from `apply_send_b` for the rlimit), whether it
@@ -1863,6 +1993,7 @@ fn send_ctl_b(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi): 
             0
         }),
     ensures
+        ent_claims_kept(*old(e), *final(e)),
         final(bud).asked() <= old(bud).asked(),
         entry_ok(*final(e), bidi, uni),
         final(e).id == old(e).id,

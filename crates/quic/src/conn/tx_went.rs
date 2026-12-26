@@ -183,6 +183,28 @@ impl Connection {
         Connection::lemma_retired_same(m, n);
     }
 
+    /// Nothing more counts as sent or as acknowledged by the mark (RFC 9000 §13.3).
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_went_held(m: Connection, n: Connection, c: Seq<u8>)
+        requires
+            m.wf(),
+            Connection::went(m, n, c),
+        ensures
+            crate::api_spec::conn_held::held(m.view_spec()) ==> crate::api_spec::conn_held::held(n.view_spec()),
+    {
+        use crate::api_spec::conn_marks::{conn_got, conn_out};
+        PeerCids::lemma_but_marks(m.peer_cids, n.peer_cids, c);
+        super::bridge::lemma_bridge_phase_spec();
+        let (a, b) = (m.view_spec(), n.view_spec());
+        if crate::api_spec::conn_held::held(a) && b.v_phase_spec() is Open {
+            super::rec_view::lemma_conn_ld_ok(m);
+            reveal(conn_ld_ok);
+            crate::api_spec::ld_run::lemma_dry_refl(a.ld);
+            crate::api_spec::ld_set::lemma_set_unsent(a.ld, a.ld, conn_out(a), conn_got(a), conn_out(b), conn_got(b));
+            crate::api_spec::ld_rets::lemma_rets_unsent(a.ld, a.ld, a.cids.peer_cids, b.cids.peer_cids);
+        }
+    }
+
     /// `poll_transmit_b`'s postcondition, from the state before the mark.
     #[verifier::spinoff_prover]
     pub(super) proof fn lemma_went_done(o: Connection, m: Connection, n: Connection, now: u64, d: OutDatagram)

@@ -36,6 +36,11 @@ pub closed spec fn c_conn_call() -> nat {
     0x4_0000
 }
 
+/// `ConnApi::stream_room`: one lookup and one read of the stream map.
+pub open spec fn c_conn_room() -> nat {
+    0x1000
+}
+
 /// A `ConnApi` call of `d` units.
 pub open spec fn x_conn(d: nat) -> nat {
     c_conn_byte() * d + c_conn_call()

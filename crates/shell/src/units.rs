@@ -43,7 +43,7 @@ use quic::datagram::MAX_DATAGRAM;
 #[allow(unused_imports)]
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
-use quic::h3_server_api::h3s_req_due;
+use quic::h3_server_api::{h3s_flush_due, h3s_req_due};
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api_spec::qs_step::{pump_step, timeout_step, transmit_step};
@@ -90,12 +90,13 @@ pub open spec fn units_inv(s: SpecServer) -> bool {
 }
 
 /// Connection `q` has work for the shell with no datagram and no timer: bytes received and not yet read, a request held that the
-/// application can answer now (C34), or its teardown, from Closed until its slot is removed (rule 7).
+/// application can answer now (C34), response bytes its streams have room for, or its teardown, from Closed until its slot is removed (rule 7).
 #[verifier::opaque]
 pub open spec fn work_due(q: SpecQuicServer) -> bool {
     ||| q.v_conn_spec().v_phase_spec() is Closed
     ||| q.v_has_backlog_spec()
     ||| h3s_req_due(q.h3s)
+    ||| h3s_flush_due(q.h3s)
 }
 
 /// The handshake deadline (docs/rca/2026-12-22-handshake-no-deadline.md), per slot: it is `hs_deadline` of the slot's

@@ -1917,6 +1917,7 @@ impl RecSpaces {
             forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o.ld(), self.ld(), mad),
             forall|mad: u64| room_act(act, mad) && crowded(o.ld().now_state()) ==> #[trigger] ld_room(o.ld(), self.ld(), mad),
             dry_act(act) ==> ld_dry(o.ld(), self.ld()),
+            act is Evicted ==> crate::api_spec::ld_run::ld_unloaded(o.ld(), self.ld()),
             quiet_act(act) ==> ld_quiet(o.ld(), self.ld()),
             act is Limited ==> ld_marked(o.ld(), self.ld()),
     {
@@ -3309,6 +3310,12 @@ impl RecSpaces {
     /// Space `k`'s pieces in flight held here: its store's records' and its live batches' unprocessed records'.
     pub closed spec fn pieces(&self, k: PacketKind) -> Multiset<PieceKey> {
         recs_pieces(recs_view(self.store(k).ents())).add(bl_pieces_s(self.rec.v().backlog, self.rec.v().space_gen, sp(k) as nat))
+    }
+
+    pub proof fn lemma_pieces_def(&self, k: PacketKind)
+        ensures
+            self.pieces(k) == recs_pieces(recs_view(self.store(k).ents())).add(bl_pieces_s(self.view().backlog, self.view().space_gen, sp(k) as nat)),
+    {
     }
 
     /// A fresh state (empty stores, empty backlog) holds no piece.

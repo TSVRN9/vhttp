@@ -87,6 +87,8 @@ use h3::api::cost_log2;
 use wire::varint::VARINT_MAX;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_tx::*;
+#[cfg(not(verus_keep_ghost))]
+use crate::h3s_tx::Emitted;
 
 verus! {
 
@@ -167,9 +169,8 @@ pub struct H3ServerG<C: ConnApi, H: H3Api> {
     /// The connection's streams, or the state they ended in (`h3s_es_inv`, h3s_g1.rs; None: never any).
     pub es: Ghost<Option<Streams>>,
     pub heard: Ghost<spec_fn(u64) -> Seq<u8>>,
-    pub emitted: Ghost<spec_fn(u64) -> Seq<u8>>,
+    pub emitted: Ghost<Emitted>,
     pub written: Ghost<spec_fn(u64) -> Seq<u8>>,
-    pub dropped: Ghost<Set<u64>>,
     /// C34 (ruling COORD-R6): the request heads h3 handed out, until the application answers them.
     pub held: Held,
 }
@@ -183,9 +184,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             pending: self.pend.view(),
             reset_ids: Set::empty(),
             heard: self.heard@,
-            emitted: self.emitted@,
+            emitted: self.emitted@.to,
             written: self.written@,
-            dropped: self.dropped@,
+            parts: self.emitted@.parts,
             held: held_view(self.held),
         }
     }
@@ -199,9 +200,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// What each request stream heard and was written on, against h3 and the transport (`crate::h3s_ans`), with the
     /// events `bt` still to feed.
     pub open spec fn ans_at(&self, bt: Seq<SpecStreamEvent>) -> bool {
-        &&& ans_ok(self.conn.view(), self.h3.view(), self.es@, bt, self.emitted@, self.heard@)
+        &&& ans_ok(self.conn.view(), self.h3.view(), self.es@, bt, self.emitted@.to, self.heard@)
         // None is left silent (`crate::h3s_quits`): h3 still owes it an answer, or our sending part was reset.
-        &&& quits_ok(self.conn.view(), self.h3.view(), self.es@, bt, self.emitted@, self.heard@, None)
+        &&& quits_ok(self.conn.view(), self.h3.view(), self.es@, bt, self.emitted@.to, self.heard@, None)
     }
 
     /// `wf` with the release invariant (ruling H3W-R18a) taken at batch `bt` (the events being fed) and exemption `ex`
@@ -269,6 +270,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         crate::h3s_ans::lemma_ans_heard(self.view(), self.es@);
         crate::h3s_relall::lemma_stop_waits(self.conn.view(), self.h3.view(), self.es@, self.pend.view(), Seq::empty(), None);
         crate::h3s_quits::lemma_quits_view(self.view(), self.es@);
+        crate::h3s_over::lemma_left_view(self.view(), self.es@);
         crate::h3s_ans::lemma_ans_asked(self.view(), self.es@);
     }
 
@@ -290,15 +292,16 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 }
 
-/// C34: a held-head operation and two connection getters fit one glue call.
+/// C34: a held-head operation, three connection getters and a look at each held write's stream fit one glue call.
 pub proof fn lemma_held_le_glue(n: nat)
     ensures
-        c_held_op() + 2 * x_conn(0) <= x_h3s_call(n),
+        c_held_op() + 3 * x_conn(0) + H3S_PENDING_CAP * (c_conn_room() + 1) <= x_h3s_call(n),
         c_held_op() <= 0x2000,
 {
     lemma_conn_cost_values();
     lemma_h3s_cost_values();
     lemma_held_values();
+    assert(H3S_PENDING_CAP as nat * (c_conn_room() + 1) == 426_088) by (compute);
 }
 
 /// A connection call's bound fits the glue's: `x_conn(d)` at most `x_h3s_bytes(d, n)` (and `x_conn(0)` at most
@@ -738,7 +741,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
-            r == (crate::api::conn::conn_has_backlog(self.view().conn) || h3s_req_due(self.view())),
+            r == (crate::api::conn::conn_has_backlog(self.view().conn) || h3s_req_due(self.view()) || h3s_flush_due(self.view())),
     {
         proof {
             lemma_conn_le_glue(0, self.mem_len());
@@ -747,7 +750,78 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         if self.conn.has_backlog(Tracked(b)) {
             return true;
         }
-        self.next_request(Tracked(b)).is_some()
+        self.next_request(Tracked(b)).is_some() || self.flush_due(Tracked(b))
+    }
+
+    /// Whether `flush` would move bytes on to the connection, or a FIN (`h3s_flush_due`).
+    pub fn flush_due(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0) + H3S_PENDING_CAP * (c_conn_room() + 1),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= x_conn(0) + H3S_PENDING_CAP * (c_conn_room() + 1),
+            r == h3s_flush_due(self.view()),
+    {
+        proof {
+            reveal(h3s_flush_due);
+            self.conn.lemma_wf();
+        }
+        if self.pend.len == 0 {
+            return false;
+        }
+        let ph = self.conn.phase(Tracked(b));
+        if !matches!(ph, Phase::Open) {
+            return false;
+        }
+        let n = self.pend.len;
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                self.wf(),
+                n == self.pend.view().len(),
+                n <= H3S_PENDING_CAP,
+                i <= n,
+                self.view().conn.v_phase_spec() is Open,
+                forall|j: int| 0 <= j < i ==> !entry_goes(self.view().conn, #[trigger] self.view().pending[j]),
+                b.asked() <= old(b).asked(),
+                b.n() >= (H3S_PENDING_CAP - i) * (c_conn_room() + 1),
+                old(b).n() - b.n() <= x_conn(0) + i * (c_conn_room() + 1),
+            decreases n - i,
+        {
+            proof {
+                assert((H3S_PENDING_CAP - i) * (c_conn_room() + 1) == (H3S_PENDING_CAP - (i + 1)) * (c_conn_room() + 1) + c_conn_room() + 1)
+                    by (nonlinear_arith);
+                assert((i + 1) * (c_conn_room() + 1) == i * (c_conn_room() + 1) + c_conn_room() + 1) by (nonlinear_arith);
+                assert((H3S_PENDING_CAP - (i + 1)) * (c_conn_room() + 1) >= 0) by (nonlinear_arith)
+                    requires
+                        i < H3S_PENDING_CAP,
+                ;
+            }
+            tick(Tracked(b), 1);
+            let e = self.pend.at(i);
+            let ghost pe = self.view().pending[i as int];
+            assert(pe.id == e.id && pe.off == e.off && pe.data.len() == e.data@.len());
+            if e.off == e.data.len() || self.conn.stream_room(e.id, Tracked(b)) > 0 {
+                proof {
+                    reveal(h3s_flush_due);
+                    assert(entry_goes(self.view().conn, pe));
+                    assert(i * (c_conn_room() + 1) + c_conn_room() + 1 <= H3S_PENDING_CAP * (c_conn_room() + 1)) by (nonlinear_arith)
+                        requires
+                            i < H3S_PENDING_CAP,
+                    ;
+                }
+                return true;
+            }
+            i += 1;
+        }
+        proof {
+            assert(n * (c_conn_room() + 1) <= H3S_PENDING_CAP * (c_conn_room() + 1)) by (nonlinear_arith)
+                requires
+                    n <= H3S_PENDING_CAP,
+            ;
+        }
+        false
     }
 
     /// C34 (ruling COORD-R6): the held request of least stream ID, when one is due (`h3s_req_due`).
@@ -1113,18 +1187,21 @@ proof fn lemma_around_tied(c0: SpecConn, c: SpecConn, h: SpecH3, p: Seq<SpecPend
         h3s_tracks_none(h),
         h.v_highest_accepted() is None,
         p.len() == 0,
-        forall|x: u64| #[trigger] em(x) == Seq::<u8>::empty(),
+        forall|x: u64| #[trigger] em.at(x) == Seq::<u8>::empty(),
         forall|x: u64| #[trigger] hd(x) == Seq::<u8>::empty(),
     ensures
-        ans_ok(c, h, h3s_es_next(c0, c, None), Seq::empty(), em, hd),
-        quits_ok(c, h, h3s_es_next(c0, c, None), Seq::empty(), em, hd, None),
+        ans_ok(c, h, h3s_es_next(c0, c, None), Seq::empty(), em.to, hd),
+        quits_ok(c, h, h3s_es_next(c0, c, None), Seq::empty(), em.to, hd, None),
         h3s_es_inv(c, h, h3s_es_next(c0, c, None)),
         h3s_rel_all(c, h, h3s_es_next(c0, c, None), p, Seq::empty(), None),
         h3s_tx_all(c, h, h3s_es_next(c0, c, None), p, em, Seq::empty(), None),
 {
     lemma_es_init(c0, h);
-    crate::h3s_ans::lemma_ans_accept(c0, c, h, em, hd);
-    crate::h3s_quits::lemma_quits_accept(c0, c, h, em, hd);
+    assert forall|x: u64| #[trigger] (em.to)(x) == Seq::<u8>::empty() by {
+        assert(em.at(x) == Seq::<u8>::empty());
+    }
+    crate::h3s_ans::lemma_ans_accept(c0, c, h, em.to, hd);
+    crate::h3s_quits::lemma_quits_accept(c0, c, h, em.to, hd);
     lemma_ra_accept(c0, c, h, p);
     lemma_tx_accept(c0, c, h, p, em);
 }
@@ -1166,9 +1243,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             pend,
             es: Ghost(h3s_es_next(c0, cv, None)),
             heard: Ghost(|j: u64| Seq::<u8>::empty()),
-            emitted: Ghost(|j: u64| Seq::<u8>::empty()),
+            emitted: Ghost(Emitted { to: |j: u64| Seq::<u8>::empty(), parts: Set::empty() }),
             written: Ghost(|j: u64| Seq::<u8>::empty()),
-            dropped: Ghost(Set::empty()),
             held: None,
         };
         proof {

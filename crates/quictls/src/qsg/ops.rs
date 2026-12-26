@@ -64,7 +64,7 @@ use quic::datagram::out_datagram_len;
 use quic::aead::KeyPair;
 use quic::h3_server_api::SendError;
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::{h3s_held_ok, h3s_next_req, h3s_req_due};
+use quic::h3_server_api::{h3s_flush_due, h3s_held_ok, h3s_next_req, h3s_req_due};
 use quic::h3s_event::AppEvent;
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
@@ -1141,6 +1141,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         if !self.s.conn_droppable(Tracked(b)) {
             return false;
         }
+        // An ended connection takes no more bytes.
+        proof { reveal(h3s_flush_due); }
         if self.s.has_backlog(Tracked(b)) {
             return false;
         }
@@ -1245,7 +1247,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.wf(),
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
-            r == (self.view().v_has_backlog_spec() || h3s_req_due(self.view().h3s)),
+            r == (self.view().v_has_backlog_spec() || h3s_req_due(self.view().h3s) || h3s_flush_due(self.view().h3s)),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
             final(b).asked() <= old(b).asked(),
     {

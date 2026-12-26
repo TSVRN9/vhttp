@@ -534,3 +534,19 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - `dev.sh` does not run the borrow checker: `match r { Some(d) => Some(d@), .. }` in a ghost argument moves `r`, and only `cargo check`'s neighbour, the whole Verus run, says so. Write `(r->0)@`.
 - **`reveal` of an opaque conjunction for the whole body lets every conjunct loose.** `key_early::lemma_came_acts` needed three of `told_by`'s four and died on three seeds of five after a merge that did not touch it (150% in dev). Splits and
   hides gave 9% to 50%, by the seed; `assert(the three) by { reveal(told_by); }` gave 5.5% on all of seven.
+## From cl-owes3
+- **A small lemma that runs out: first without any `hide`.** `hide(cut_told)` alone took a lemma of two calls from a few percent to 150%; four lemmas of `shell::home_replies` fell from 150% to 10% when every `hide` but
+  `hide(server_ok_run)` went. A hidden spec fn cannot be matched by its body, and Z3 looks elsewhere.
+- **`hide` helps where the body is dear and not needed**: `rfc_request_stream` in a lemma that only asks whether its result is an error (150% to under 10%), the entry's specs in `send_op_at`.
+- **The names of the server's run cost by themselves.** In shell, a lemma over `run[k].slots[c].q` that also reasons on `q` runs out; state the reasoning of any `q` with the facts it needs, and call that (`lemma_gone_cut`, then `lemma_view_gone`).
+- **Find a dear branch with a temporary `assume(false)`** at its start, in a copy: if the fn turns cheap, split that branch off.
+- **Take out calls before you split.** Lemma calls left from an earlier version are the cheapest cut: each brings its `ensures`.
+- **A step's lemma over a fold** (`ld_step`): prove what the step does to the one field in a lemma of its own, then `hide(ld_step)` in the lemma over the run.
+- **A refutation of a clause with quantifiers in it** (`if owes_data(..) { .. }` in a lemma over the run's names) ran out at 150% whatever was hidden, and fell under 7% in three lemmas: one takes the clause apart
+  into plain facts and one opaque predicate for its quantifiers, one shows the server's facts from that predicate, and the last, with the clause itself hidden, only calls them (`home_streams::lemma_data_kept`,
+  `home_over::lemma_opens_kept`). The same for a list of ten `requires` handed on: one opaque predicate (`slot_view`).
+- **"Holds nothing" as `forall|q| !s.contains(q)`**, not `s == Set::empty()`: the equation needs extensionality at each use.
+- **A conjunct in a relation used both ways** (what a poll sent and what a loss took back) must hold both ways; put it in the caller's relation else.
+- **A ghost mark in place of a `requires`**: a precondition that would go through many exec fns can be a field of the ghost state, set where it is known.
+- **A stronger spec that many modules share: dev.sh on every module that names it, then the whole crate before the push.** dev.sh prints `NOT RECHECKED`; grep those names.
+- **`git commit -a` with half-adapted files in the tree** pushed a head that did not verify. Stage by name.

@@ -605,6 +605,47 @@ proof fn lemma_fresh_start(s0: SpecQuicServer, q: SpecQuicServer, c: SpecConn)
     hide(rfc_transport_params);
 }
 
+/// What holds of the glue `s0` holds with its log, which has the accepting datagram's entries.
+#[verifier::spinoff_prover]
+proof fn lemma_fresh_logged(s0: SpecQuicServer, q: SpecQuicServer, c: SpecConn, d: Seq<u8>)
+    requires
+        s0.h3s.conn == c,
+        quic::h3_server_api::h3s_fresh(s0.h3s),
+        s0.level is Initial && s0.init_end == 0 && s0.fed_i == 0 && s0.fed_h == 0,
+        s0.stash is None && s0.kp is None && s0.sec is None,
+        s0.log == Seq::<TlsCall>::empty(),
+        s0.failed_lh <= MAX_UDP_PAYLOAD,
+        s0.tls.hs == tls::whole::hs_start(),
+        s0.tls.wire.peer_tp is None,
+        s0.tls.wire == tls::rfc8446::wire_start(),
+        rfc_transport_params(s0.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@),
+        s0.tls.tp == quic::tp::spec_server_tp_bytes(c.hs.local_tp@),
+        q == (SpecQuicServer { log: q.log, ..s0 }),
+        born_logged(q, d),
+        crate::api_spec::qs_link::link_ok(q),
+        qsg_core_ok(s0),
+        kp_held(s0),
+        ended_ok(s0),
+        ended_hs(s0),
+    ensures
+        accept_fresh(q, c),
+        qsg_core_ok(q),
+        ended_ok(q) && ended_hs(q),
+        kp_pre(q),
+{
+    hide(qsg_core_ok);
+    hide(kp_held);
+    hide(crate::api_spec::qs_link::link_ok);
+    hide(accept_fresh);
+    hide(rfc_transport_params);
+    hide(quic::tp::spec_server_tp_bytes);
+    hide(quic::h3_server_api::h3s_fresh);
+    lemma_fresh_entries(s0, q, d);
+    lemma_fresh_start(s0, q, c);
+    lemma_ended_same(q, s0);
+    lemma_ended_hs_same(q, s0);
+}
+
 /// The glue around the accepted connection, `s0` but for its log, and that log.
 #[verifier::spinoff_prover]
 proof fn lemma_fresh_server(s0: SpecQuicServer, c: SpecConn, n: nat, failed: nat, x: Accepting) -> (log: Seq<TlsCall>)
@@ -622,7 +663,6 @@ proof fn lemma_fresh_server(s0: SpecQuicServer, c: SpecConn, n: nat, failed: nat
         s0.tls.tp == quic::tp::spec_server_tp_bytes(c.hs.local_tp@),
         conn_fresh(c, n),
         conn_from(x.d, x.path, x.now, x.rand, x.tp, s0.keys, c, failed),
-        conn_inv(c),
         n <= MAX_UDP_PAYLOAD,
         failed <= n,
         s0.failed_lh == failed,
@@ -646,16 +686,11 @@ proof fn lemma_fresh_server(s0: SpecQuicServer, c: SpecConn, n: nat, failed: nat
     hide(rfc_transport_params);
     hide(quic::tp::spec_server_tp_bytes);
     hide(quic::h3_server_api::h3s_fresh);
-    hide(conn_inv);
     hide(held_ok_plus);
     hide(v_loads_ok);
     lemma_fresh_held(s0, c, n);
     let log = lemma_fresh_log(s0, c, failed, x);
-    let q = SpecQuicServer { log, ..s0 };
-    lemma_fresh_entries(s0, q, x.d);
-    lemma_fresh_start(s0, q, c);
-    lemma_ended_same(q, s0);
-    lemma_ended_hs_same(q, s0);
+    lemma_fresh_logged(s0, SpecQuicServer { log, ..s0 }, c, x.d);
     log
 }
 

@@ -648,7 +648,7 @@ proof fn lemma_close_from(old: SpecQuicServer, now: u64, new: SpecQuicServer, p:
     ensures
         !(old.h3s.conn.v_phase_spec() is Open) ==> old.h3s.conn.v_phase_spec() is Closing,
         old.h3s.conn.v_phase_spec() is Open ==> qs_close_due(qs_updated(old, now, true), now) && !(new.h3s.conn.v_phase_spec() is Open)
-            && (new.h3s.conn.v_close_spec() matches Some((app, c, _)) && c == AEAD_LIMIT_REACHED),
+            && (new.h3s.conn.v_close_spec() matches Some((app, c, y)) && c == AEAD_LIMIT_REACHED && y.len() == 0),
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);

@@ -65,6 +65,8 @@ pub open spec fn said(ans: spec_fn(SpecRequest) -> SpecResponse, hd: Seq<u8>, em
 pub open spec fn answered(ans: spec_fn(SpecRequest) -> SpecResponse, v: SpecH3Server) -> bool {
     &&& forall|x: u64| x % 4 == 0 ==> #[trigger] said(ans, v.v_heard(x), v.v_emitted(x))
     &&& h3s_own_ok(v)
+    // Each response was given whole.
+    &&& v.parts == Set::<u64>::empty()
 }
 
 /// The glue's part of a step in which the application answers nothing and is not told to stop.
@@ -72,6 +74,7 @@ pub open spec fn h3s_quiet(o: SpecH3Server, n: SpecH3Server) -> bool {
     &&& h3s_talked(o.emitted, o.heard, n.emitted, n.heard)
     &&& h3s_own_kept(o, n)
     &&& n.h3.v_goaways() == o.h3.v_goaways()
+    &&& n.parts == o.parts
 }
 
 proof fn lemma_quiet_trans(a: SpecH3Server, b: SpecH3Server, c: SpecH3Server)
@@ -92,6 +95,7 @@ proof fn lemma_quiet_conn(o: SpecH3Server, n: SpecH3Server)
         n.h3.v_goaways() == o.h3.v_goaways(),
         n.emitted == o.emitted,
         n.heard == o.heard,
+        n.parts == o.parts,
     ensures
         h3s_quiet(o, n),
 {
@@ -261,6 +265,7 @@ pub proof fn lemma_quiet_backlog(v0: SpecQuicServer, v1: SpecQuicServer, v2: Spe
     requires
         v1.h3s.emitted == v0.h3s.emitted,
         v1.h3s.heard == v0.h3s.heard,
+        v1.h3s.parts == v0.h3s.parts,
         v1.h3s.started == v0.h3s.started,
         v1.h3s.h3.v_ctrl_bytes() == v0.h3s.h3.v_ctrl_bytes(),
         v1.h3s.h3.v_goaways() == v0.h3s.h3.v_goaways(),
@@ -270,26 +275,35 @@ pub proof fn lemma_quiet_backlog(v0: SpecQuicServer, v1: SpecQuicServer, v2: Spe
     ensures
         h3s_quiet(v0.h3s, v4.h3s),
 {
-    assert(v2.h3s.emitted == v1.h3s.emitted && v2.h3s.heard == v1.h3s.heard && v2.h3s.h3 == v1.h3s.h3 && v2.h3s.started
+    assert(v2.h3s.emitted == v1.h3s.emitted && v2.h3s.heard == v1.h3s.heard && v2.h3s.parts == v1.h3s.parts && v2.h3s.h3 == v1.h3s.h3 && v2.h3s.started
         == v1.h3s.started) by {
         reveal(pump_feed);
     }
     lemma_quiet_conn(v0.h3s, v2.h3s);
-    assert(h3s_quiet(v2.h3s, v3.h3s)) by {
-        reveal(pump_refeed);
-        lemma_talked_refl(v2.h3s.emitted, v2.h3s.heard);
-        if !(v3 == (SpecQuicServer { stash: v3.stash, ..v2 })) {
-            let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
-                pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
-            lemma_quiet_pipe(v2.h3s, v2.keys, v2.kp, v2.failed_lh, qs_nn(v2), d, p, now, r.refeed, s2b.h3s, s2b.kp,
-                s2b.failed_lh);
-            lemma_quiet_conn(s2b.h3s, v3.h3s);
-            lemma_quiet_trans(v2.h3s, s2b.h3s, v3.h3s);
-        }
-    }
+    lemma_quiet_refeed(v2, v3, now, r);
     lemma_quiet_settle(v3, v4, Seq::empty(), ev);
     lemma_quiet_trans(v0.h3s, v2.h3s, v3.h3s);
     lemma_quiet_trans(v0.h3s, v3.h3s, v4.h3s);
+}
+
+/// The stash's refeed (split from `lemma_quiet_backlog` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_refeed(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand)
+    requires
+        pump_refeed(v2, v3, now, r),
+    ensures
+        h3s_quiet(v2.h3s, v3.h3s),
+{
+    reveal(pump_refeed);
+    lemma_talked_refl(v2.h3s.emitted, v2.h3s.heard);
+    if !(v3 == (SpecQuicServer { stash: v3.stash, ..v2 })) {
+        let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
+        lemma_quiet_pipe(v2.h3s, v2.keys, v2.kp, v2.failed_lh, qs_nn(v2), d, p, now, r.refeed, s2b.h3s, s2b.kp,
+            s2b.failed_lh);
+        lemma_quiet_conn(s2b.h3s, v3.h3s);
+        lemma_quiet_trans(v2.h3s, s2b.h3s, v3.h3s);
+    }
 }
 
 /// `said` of one request stream over calls in which the application answered nothing.
@@ -343,6 +357,7 @@ proof fn lemma_answered_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: Spec
         answered(ans, o),
         h3s_talked(o.emitted, o.heard, n.emitted, n.heard),
         h3s_own_kept(o, n),
+        n.parts == o.parts,
     ensures
         answered(ans, n),
 {
@@ -495,10 +510,10 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
         forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> answered(ans, new.h3s),
 {
     let (o, n) = (old.h3s, new.h3s);
-    if h3s_talked(o.emitted, o.heard, n.emitted, n.heard) && h3s_own_kept(o, n) {
+    if h3s_talked(o.emitted, o.heard, n.emitted, n.heard) && h3s_own_kept(o, n) && n.parts == o.parts {
         lemma_answered_quiet(ans, o, n);
     }
-    if n.emitted == o.emitted && n.heard == o.heard && n.h3 == o.h3 && n.started == o.started {
+    if n.emitted == o.emitted && n.heard == o.heard && n.parts == o.parts && n.h3 == o.h3 && n.started == o.started {
         lemma_quiet_conn(o, n);
     }
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
@@ -522,7 +537,7 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
         lemma_quiet_transmit(old, now, new, p, x);
     }
     assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies h3s_talked(o.emitted, o.heard, n.emitted, n.heard)
-        && h3s_own_kept(o, n) by {
+        && h3s_own_kept(o, n) && n.parts == o.parts by {
         reveal(h3s_step_shutdown);
         reveal(h3s_talked);
         assert forall|x: u64| x % 4 == 0 implies #[trigger]

@@ -664,7 +664,7 @@ pub trait QuicServerApi<'a>: Sized {
             self.wf(),
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
-            r == (self.view().v_has_backlog_spec() || h3s_req_due(self.view().h3s)),
+            r == (self.view().v_has_backlog_spec() || h3s_req_due(self.view().h3s) || h3s_flush_due(self.view().h3s)),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
             Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;

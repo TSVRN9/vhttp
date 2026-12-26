@@ -64,7 +64,22 @@ pub mod h3s_own;
 pub mod h3s_said;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod h3s_credit;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod h3s_rest;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod h3s_sent;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod h3s_new;
+#[cfg(verus_keep_ghost)]
+pub mod h3s_queued;
+#[cfg(verus_keep_ghost)]
+pub mod h3s_cuts;
+#[cfg(verus_keep_ghost)]
+pub mod h3s_over;
 pub mod h3s_resets;
 pub mod h3s_tops;
 pub mod h3s_pend;

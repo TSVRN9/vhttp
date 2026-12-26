@@ -1643,6 +1643,12 @@ pub open spec fn opt_nat(o: Option<u64>) -> Option<nat> {
     }
 }
 
+/// The client was told nothing more: an op that sends nothing.
+pub open spec fn rx_claims_kept(a: RecvStream, b: RecvStream) -> bool {
+    &&& b.claim_stop() is Some ==> b.claim_stop() == a.claim_stop()
+    &&& b.claim_credit() is Some ==> b.claim_credit() == a.claim_credit()
+}
+
 /// The receiving part of one stream.
 pub struct RecvStream {
     id: u64,
@@ -1722,6 +1728,24 @@ impl RecvStream {
         }
     }
 
+    /// Our STOP_SENDING's code, while it is not pending and the stream may still be cut short: the client was told it.
+    pub open spec fn claim_stop(&self) -> Option<u64> {
+        if self.rfc().state is Recv && self.pending_stop_spec() is None {
+            self.stop_code()
+        } else {
+            None
+        }
+    }
+
+    /// The limit we raised, while no update of it is pending: the client was told it.
+    pub open spec fn claim_credit(&self) -> Option<u64> {
+        if self.rfc().state is Recv && self.stop_code() is None && self.pending_credit_spec() is None && self.rfc().limit > self.window_spec() {
+            Some(self.rfc().limit as u64)
+        } else {
+            None
+        }
+    }
+
     pub closed spec fn wf(&self) -> bool {
         let s = self.rfc();
         &&& s.err is None
@@ -1752,6 +1776,19 @@ impl RecvStream {
         // The per-stream buffer bound, from `insert`'s and `pop`'s high-water ensures.
         &&& self.buffered_len_spec() <= s.limit - s.delivered
         &&& self.buffered_len_spec() <= counted(s) - retired(s)
+    }
+
+    /// In Recv, not stopped and with no update pending: half the window or more is left to the client, or there is no larger limit.
+    pub proof fn lemma_undue(&self)
+        requires
+            self.wf(),
+            self.rfc().state is Recv,
+            self.stop_code() is None,
+            self.pending_credit_spec() is None,
+        ensures
+            2 * (self.rfc().limit - polled(self.rfc())) >= self.window_spec() || self.rfc().limit == VARINT_MAX,
+    {
+        self.credit.lemma_undue();
     }
 
     /// The invariant, in terms of the accessors.
@@ -1930,6 +1967,7 @@ impl RecvStream {
             old(self).wf(),
             recv_queued(old(self).rfc()).len() > 0,
         ensures
+            rx_claims_kept(*old(self), *final(self)),
             final(self).wf(),
             k == ev_len(recv_queued(old(self).rfc())[0]),
             final(self).id_spec() == old(self).id_spec(),
@@ -1977,6 +2015,7 @@ impl RecvStream {
         requires
             old(self).wf(),
         ensures
+            rx_claims_kept(*old(self), *final(self)),
             final(self).wf(),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
@@ -2001,6 +2040,7 @@ impl RecvStream {
         requires
             old(self).wf(),
         ensures
+            rx_claims_kept(*old(self), *final(self)),
             final(self).wf(),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
@@ -2054,6 +2094,8 @@ impl RecvStream {
             old(self).wf(),
             old(self).pending_credit_spec() is Some,
         ensures
+            final(self).claim_stop() == old(self).claim_stop(),
+            final(self).claim_credit() matches Some(v) ==> old(self).pending_credit_spec() == Some(v),
             final(self).wf(),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
@@ -2082,6 +2124,17 @@ impl RecvStream {
         self.credit.consumed_spec() > 0
     }
 
+    /// ... so its limit is still the window it began with.
+    pub proof fn lemma_unread_unclaimed(&self)
+        requires
+            self.wf(),
+            !self.read_any_spec(),
+        ensures
+            self.claim_credit() is None,
+    {
+        self.credit.lemma_wf();
+    }
+
     pub fn read_any(&self) -> (r: bool)
         ensures
             r == self.read_any_spec(),
@@ -2095,6 +2148,8 @@ impl RecvStream {
             old(self).wf(),
             old(self).read_any_spec(),
         ensures
+            final(self).claim_credit() is None,
+            rx_claims_kept(*old(self), *final(self)),
             final(self).wf(),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
@@ -2115,6 +2170,7 @@ impl RecvStream {
             old(self).wf(),
             code <= VARINT_MAX,
         ensures
+            rx_claims_kept(*old(self), *final(self)),
             final(self).wf(),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
@@ -2167,6 +2223,8 @@ impl RecvStream {
         requires
             old(self).wf(),
         ensures
+            final(self).claim_credit() == old(self).claim_credit(),
+            final(self).claim_stop() matches Some(c) ==> old(self).pending_stop_spec() == Some(c) || old(self).claim_stop() == Some(c),
             final(self).wf(),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
@@ -2185,6 +2243,8 @@ impl RecvStream {
         requires
             old(self).wf(),
         ensures
+            final(self).claim_stop() is None,
+            rx_claims_kept(*old(self), *final(self)),
             final(self).wf(),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
@@ -2221,6 +2281,7 @@ impl RecvStream {
             old(self).wf(),
             off + data@.len() <= VARINT_MAX,
         ensures
+            rx_claims_kept(*old(self), *final(self)),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
             final(self).wf(),
@@ -2409,6 +2470,7 @@ impl RecvStream {
             !terminal(old(self).rfc().state),
             recv_data(old(self).id_spec(), old(self).rfc(), off as nat, data@, fin).err is None,
         ensures
+            final(self).credit == old(self).credit,
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
             final(self).wf(),
@@ -2485,6 +2547,7 @@ impl RecvStream {
         requires
             old(self).wf(),
         ensures
+            rx_claims_kept(*old(self), *final(self)),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
             final(self).wf(),
@@ -2593,8 +2656,7 @@ impl RecvStream {
     /// A RESET_STREAM frame's error code and final size, with `conn_room` bytes of connection
     /// credit left. `Ok(n)`: the stream consumed `n` more bytes of connection credit. A reset drops
     /// the buffer: at most `c_rfree()` buffers freed.
-    pub fn on_reset(
-        &mut self,
+    pub fn on_reset(&mut self,
         code: u64,
         final_size: u64,
         conn_room: u64,
@@ -2603,6 +2665,7 @@ impl RecvStream {
         requires
             old(self).wf(),
         ensures
+            rx_claims_kept(*old(self), *final(self)),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
             final(self).wf(),
@@ -2740,6 +2803,7 @@ impl RecvStream {
             off + data@.len() <= VARINT_MAX,
             old(bud).n() >= (c_ri() + 1) * (data@.len() + 2 * PAGE) + NP_MAX,
         ensures
+            rx_claims_kept(*old(self), *final(self)),
             final(bud).asked() <= old(bud).asked() + m_ring(data@.len(), true),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
@@ -2816,6 +2880,7 @@ impl RecvStream {
             recv_data(old(self).id_spec(), old(self).rfc(), off as nat, data@, fin).err is None,
             old(bud).n() >= (c_ri() + 1) * (data@.len() + 2 * PAGE) + NP_MAX,
         ensures
+            final(self).credit == old(self).credit,
             final(bud).asked() <= old(bud).asked() + m_ring(data@.len(), true),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
@@ -2889,6 +2954,7 @@ impl RecvStream {
             old(self).wf(),
             old(bud).n() >= c_rd() * (max + max as nat / (PAGE as nat) + 2) + 1,
         ensures
+            rx_claims_kept(*old(self), *final(self)),
             final(bud).asked() <= old(bud).asked() + max,
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
@@ -3001,6 +3067,7 @@ impl RecvStream {
             old(self).wf(),
             old(bud).n() >= c_rfree(),
         ensures
+            rx_claims_kept(*old(self), *final(self)),
             final(bud).asked() <= old(bud).asked(),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),

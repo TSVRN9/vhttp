@@ -15,6 +15,8 @@ use crate::recv_stream::{counted, credit_before, largest_received_offset, lemma_
 use crate::stream_id::{peer_id_allowed, MAX_OWN_UNI};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::grants::credits;
+#[allow(unused_imports)]
+use crate::sent::RecFrame;
 #[cfg(verus_keep_ghost)]
 use crate::streams::*;
 #[allow(unused_imports)]
@@ -171,6 +173,11 @@ pub open spec fn streams_tied(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
     &&& t.grants_spec().fs == credits(g)
     &&& ends_counted(t, s)
     &&& credit_asked(g, s)
+    &&& windows_tied(p, t)
+    // §3.2: a stream the client reset waits for no more of its data.
+    &&& forall|j: u64| #[trigger] rst_in(g, j) ==> all_here(t.rx_spec(j))
+    // §3.5: we stop where the client asked it.
+    &&& forall|j: u64| j % 4 == 0 && #[trigger] stop_asked(g, j) ==> stop_met(t, j)
 }
 
 /// A STREAM or RESET_STREAM frame of `g` is on stream `id`: the client opened it.
@@ -238,6 +245,58 @@ proof fn lemma_asked_sent(g: Seq<SpecFrame>, s: Seq<SpecFrame>, t: Streams, fs: 
                 lemma_got_named(g, id);
             }
         }
+    }
+}
+
+/// The windows the streams started with are those our transport parameters gave (§18.2).
+pub open spec fn windows_tied(p: SpecTp, t: Streams) -> bool {
+    &&& t.init_max_data() == p.initial_max_data
+    &&& t.init_max_streams(true) == p.initial_max_streams_bidi
+    &&& t.init_max_streams(false) == p.initial_max_streams_uni
+    &&& forall|j: u64| #[trigger] t.rx_window(j) == (if j % 4 == 0 { p.initial_max_stream_data_bidi_remote } else { p.initial_max_stream_data_uni })
+}
+
+/// One frame more: a RESET_STREAM of stream `j`, or one that was there.
+proof fn lemma_rst_push(g: Seq<SpecFrame>, f: SpecFrame, j: u64)
+    requires
+        rst_in(g.push(f), j),
+    ensures
+        rst_in(g, j) || (f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == j),
+{
+    let h = g.push(f);
+    let i = choose|i: int| 0 <= i < h.len() && (#[trigger] h[i] matches SpecFrame::ResetStream { stream_id, .. } && stream_id == j);
+    if i < g.len() {
+        assert(g[i] == h[i]);
+    }
+}
+
+/// ... or a STOP_SENDING.
+proof fn lemma_stp_push(g: Seq<SpecFrame>, f: SpecFrame, j: u64)
+    requires
+        stop_asked(g.push(f), j),
+    ensures
+        stop_asked(g, j) || (f matches SpecFrame::StopSending { stream_id, .. } && stream_id == j),
+{
+    let h = g.push(f);
+    let i = choose|i: int| 0 <= i < h.len() && (#[trigger] h[i] matches SpecFrame::StopSending { stream_id, .. } && stream_id == j);
+    if i < g.len() {
+        assert(g[i] == h[i]);
+    }
+}
+
+/// What the client acknowledged, and what we reset, stays so.
+proof fn lemma_met_stays(t: Streams, t2: Streams, j: u64)
+    requires
+        stop_met(t, j),
+        got_kept(t, t2),
+        ends_up(t, t2),
+    ensures
+        stop_met(t2, j),
+{
+    let (m, n) = (t.marks_spec(), t2.marks_spec());
+    if reset_got(j, m) {
+        let (code, final_size) = choose|code: u64, final_size: u64| m.got.contains(#[trigger] is(RecFrame::ResetStream { id: j, code, final_size }));
+        assert(n.got.contains(is(RecFrame::ResetStream { id: j, code, final_size })));
     }
 }
 
@@ -316,6 +375,23 @@ proof fn lemma_stop_got(t: Seq<SpecRecvIn>, w: u64)
     assert(t2.drop_last() =~= t);
 }
 
+/// A stream we stopped stays stopped, whatever it is given.
+proof fn lemma_stop_stays(j: u64, w: u64, t: Seq<SpecRecvIn>, x: Seq<SpecRecvIn>)
+    ensures
+        crate::streams::stop_stays(crate::recv_stream::rfc_recv(j, w, t), crate::recv_stream::rfc_recv(j, w, t + x)),
+    decreases x.len(),
+{
+    if x.len() == 0 {
+        assert(t + x =~= t);
+    } else {
+        lemma_stop_stays(j, w, t, x.drop_last());
+        assert(t + x =~= (t + x.drop_last()).push(x.last()));
+        reveal(crate::recv_stream::rfc_recv_step);
+        reveal(crate::recv_stream::recv_deliver);
+        crate::recv_stream::lemma_recv_push(j, w, t + x.drop_last(), x.last());
+    }
+}
+
 /// Stream `j` of `t2`, after the frame `f` that broke no rule.
 proof fn lemma_moved_stream(t: Streams, f: SpecFrame, t2: Streams, j: u64)
     requires
@@ -328,6 +404,8 @@ proof fn lemma_moved_stream(t: Streams, f: SpecFrame, t2: Streams, j: u64)
         t2.rx_spec(j).limit == t.rx_spec(j).limit,
         counted(t.rx_spec(j)) == credit_before(t.rx_trace(j)),
         counted(t2.rx_spec(j)) == credit_before(t2.rx_trace(j)),
+        crate::streams::stop_stays(t.rx_spec(j), t2.rx_spec(j)),
+        f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == j ==> all_here(t2.rx_spec(j)),
 {
     let w = t.rx_window(j);
     let (a, b) = (t.rx_trace(j), t2.rx_trace(j));
@@ -338,6 +416,10 @@ proof fn lemma_moved_stream(t: Streams, f: SpecFrame, t2: Streams, j: u64)
     lemma_recv_anchor(j, w, a);
     lemma_recv_anchor(j, w, b);
     assert(b == rx_trace_after(t, f, Ok(()), j) + stop_ins(t, t2, f, j));
+    assert(crate::streams::stop_stays(t.rx_spec(j), t2.rx_spec(j))) by {
+        lemma_stop_stays(j, w, a, rx_trace_after(t, f, Ok(()), j).skip(a.len() as int) + stop_ins(t, t2, f, j));
+        assert(b =~= a + (rx_trace_after(t, f, Ok(()), j).skip(a.len() as int) + stop_ins(t, t2, f, j)));
+    }
     if frame_stream_id(f) == Some(j) && (f is Stream || f is ResetStream) {
         assert(b =~= rx_trace_after(t, f, Ok(()), j));
         if t.is_removed(j) {
@@ -346,6 +428,13 @@ proof fn lemma_moved_stream(t: Streams, f: SpecFrame, t2: Streams, j: u64)
             t.lemma_fc_terms(j, f);
             reveal(credit_before);
             lemma_ins_got(a, f, w);
+            if f is ResetStream {
+                let x = frame_recv_ins(f);
+                assert(x =~= seq![x[0]]);
+                assert(b =~= a.push(x[0]));
+                reveal(crate::recv_stream::rfc_recv_step);
+                crate::recv_stream::lemma_recv_push(j, w, a, x[0]);
+            }
         }
     } else if stop_ins(t, t2, f, j).len() > 0 {
         assert(b =~= a + seq![SpecRecvIn::PeerStop]);
@@ -374,6 +463,7 @@ pub proof fn lemma_tied_new(p: SpecTp, t: Streams)
         t.conn_recv_spec().limit_spec() == p.initial_max_data,
         t.peer_limit(true) == p.initial_max_streams_bidi,
         t.peer_limit(false) == p.initial_max_streams_uni,
+        windows_tied(p, t),
         t.grants_spec().fs.len() == 0,
     ensures
         streams_tied(p, Seq::empty(), Seq::empty(), t),
@@ -421,6 +511,20 @@ pub proof fn lemma_tied_frame(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
     t2.ids_spec().lemma_wf();
     assert(own_seen_made(s, t2));
     lemma_ends_kept(t, t2, s);
+    assert forall|j: u64| #[trigger] rst_in(g2, j) implies all_here(t2.rx_spec(j)) by {
+        lemma_rst_push(g, f, j);
+        lemma_moved_stream(t, f, t2, j);
+    }
+    assert forall|j: u64| j % 4 == 0 && #[trigger] stop_asked(g2, j) implies stop_met(t2, j) by {
+        lemma_stp_push(g, f, j);
+        if stop_asked(g, j) {
+            lemma_met_stays(t, t2, j);
+        } else if !t2.send_reset(j) {
+            lemma_coded(t2, j);
+            lemma_stop_met(t, j);
+            lemma_met_stays(t, t2, j);
+        }
+    }
 }
 
 /// A frame of another layer changes nothing.
@@ -436,6 +540,12 @@ pub proof fn lemma_tied_other(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
     let g2 = g.push(f);
     assert(g2.drop_last() =~= g);
     assert(forall|j: u64| got(g2, j) == got(g, j));
+    assert forall|j: u64| #[trigger] rst_in(g2, j) implies all_here(t.rx_spec(j)) by {
+        lemma_rst_push(g, f, j);
+    }
+    assert forall|j: u64| j % 4 == 0 && #[trigger] stop_asked(g2, j) implies stop_met(t, j) by {
+        lemma_stp_push(g, f, j);
+    }
 }
 
 /// A step that neither receives nor sends a frame keeps the tie: it moves no limit and nothing received.
@@ -453,6 +563,12 @@ pub proof fn lemma_tied_kept(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t:
     }
     lemma_same_credit(t, t2);
     lemma_ends_kept(t, t2, s);
+    assert forall|j: u64| j % 4 == 0 && #[trigger] stop_asked(g, j) implies stop_met(t2, j) by {
+        lemma_met_stays(t, t2, j);
+    }
+    assert forall|j: u64| #[trigger] rst_in(g, j) implies all_here(t2.rx_spec(j)) by {
+        assert(rx_judges_same(t.rx_spec(j), t2.rx_spec(j)));
+    }
     assert forall|j: u64| (counted(#[trigger] t2.rx_spec(j)), t2.rx_spec(j).final_size) == got(g, j) by {
         assert(rx_judges_same(t.rx_spec(j), t2.rx_spec(j)));
     }
@@ -567,6 +683,12 @@ pub proof fn lemma_tied_sent(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t:
     lemma_same_credit(t, t2);
     let s2 = s + fs;
     lemma_ends_kept(t, t2, s);
+    assert forall|j: u64| j % 4 == 0 && #[trigger] stop_asked(g, j) implies stop_met(t2, j) by {
+        lemma_met_stays(t, t2, j);
+    }
+    assert forall|j: u64| #[trigger] rst_in(g, j) implies all_here(t2.rx_spec(j)) by {
+        assert(rx_size_same(t.rx_spec(j), t2.rx_spec(j)));
+    }
     assert forall|i: int| 0 <= i < s2.len() implies end_counted(t2, #[trigger] s2[i]) by {
         if i < s.len() {
             assert(s2[i] == s[i]);

@@ -26,7 +26,7 @@ use quic::payload::PacketKind;
 use quic::reassembly::{lemma_contiguous_exists, rfc_contiguous, rfc_prefix, rfc_received};
 use quic::route::ConnId;
 use quic::recv_stream::rfc_recv;
-use quic::streams::{chunks_in, cut_off, fin_in, had_all, is_rst};
+use quic::streams::{chunks_in, cut_off, fin_in, had_all, is_rst, rst_in};
 use quictls::api_spec::qs_acts::*;
 use quictls::api_spec::qs_ate::ate;
 use quictls::api_spec::qs_taken::*;
@@ -99,7 +99,7 @@ pub proof fn lemma_all_pumped(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 #[verifier::opaque]
 pub open spec fn none_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>) -> bool {
     &&& forall|lv: Level, n: nat| !#[trigger] owes(h, cfg, l, a, until, Duty::Tls(lv, n))
-    &&& forall|id: u64, n: nat| !(#[trigger] owes(h, cfg, l, a, until, Duty::Read(id, n)) && !h3_read(a, id).1)
+    &&& forall|id: u64, n: nat| !#[trigger] owes(h, cfg, l, a, until, Duty::Read(id, n))
     &&& forall|id: u64| !#[trigger] owes(h, cfg, l, a, until, Duty::Fin(id))
 }
 
@@ -164,7 +164,7 @@ pub proof fn lemma_taken_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 }
 
 /// The bytes there in order are as many as the contiguous ones.
-proof fn lemma_order_len(ins: Seq<(nat, Seq<u8>)>)
+pub proof fn lemma_order_len(ins: Seq<(nat, Seq<u8>)>)
     ensures
         in_order_of(ins).len() == rfc_contiguous(rfc_received(ins)),
 {
@@ -187,6 +187,19 @@ proof fn lemma_no_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, l
     lemma_read_norm(x, lv);
     lemma_read_norm(q.log, lv);
     lemma_order_len(got_crypto(q.log, k));
+}
+
+/// The client reset stream `id` by the acts exactly if the log says so.
+pub proof fn lemma_bare_reset(g: Seq<Fr>, id: u64)
+    ensures
+        reset_by(g, id) == rst_in(bare(g), id),
+{
+    let b = bare(g);
+    assert forall|i: int| 0 <= i < g.len() implies (#[trigger] g[i]).f == b[i] by {}
+    if rst_in(b, id) {
+        let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i] matches quic::frame::SpecFrame::ResetStream { stream_id, .. } && stream_id == id);
+        assert(g[i].f == b[i]);
+    }
 }
 
 /// A reset that cut the stream off in the connection lets its bytes go unread by the acts.
@@ -346,6 +359,25 @@ pub proof fn lemma_idle_used(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSe
     assert(quictls::api::qs_inv(q) && quic::api::conn::conn_inv(q.h3s.conn)) by { reveal(slot_sound) }
     lemma_all_used(q);
     lemma_all_taken(h, cfg, l, q);
+}
+
+/// Slot `c` at the wait of unit `k` is idle.
+#[verifier::spinoff_prover]
+pub proof fn lemma_idle_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        slept_at(units, k) is Some,
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots.contains_key(c),
+    ensures
+        idle(run[k].slots[c].q),
+{
+    hide(server_ok_run);
+    lemma_all_pumped(h, cfg, run, units, k);
+    lemma_led_known(h, cfg, run, units, k);
+    lemma_waited(h, cfg, run, units, k);
+    lemma_idle(run[k], led_of(run, units, k).0, c);
 }
 
 #[verifier::spinoff_prover]

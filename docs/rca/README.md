@@ -152,6 +152,10 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-24-logged-not-sent.md`: quic logged a Handshake close for which there were no keys yet, and quictls sent the datagram without it: the log had a packet that was never sent; and closes without bound became empty datagrams.
 - `2026-12-25-goaway-zero-refused.md`: the master theorem refused a lawful GOAWAY of 0, whose bytes are also those of a number no varint holds; the clause now reads varints only (C12).
 - `2026-12-24-slot-before-open.md`: a datagram no packet of which opened took one of a connection's 4 address slots for good, so three made-up addresses shut out a client whose address changes; the slots are now quic's paths, by an invariant that is an equality (C6).
+- `2026-12-25-room-of-another-path.md`: one predicate for "it may send" served duties that go to different paths under different limits, so waiting was refused where it is lawful and let through where it is not (C6).
+- `2026-12-25-budget-ran-out-validated.md`: a validated path kept an amplification budget that ran out after 2^64 bytes, and the connection fell silent (C12).
+- `2026-12-25-owed-with-no-number-left.md`: a probe was owed by a connection with no packet number left, and past a clock of 2^62 a 1-RTT timeout before the handshake passed (C6).
+- `2026-12-25-idle-without-backoff.md`: the idle end that wakes a server left out the PTO backoff, and bytes past the end of a stream were owed a reading (C6).
 - `2026-12-25-count-of-another-moment.md`: three clauses on loss recovery's acts counted a burst, the bytes come and the losses judged by another fold than the RFC's limit does, and refused our server (C6).
 - `2026-12-25-path-it-cannot-use.md`: the statement had the connection follow its client to a path it has no connection ID for, or one too small, and read the timers there; `Act::Path` says that it stayed, and why (C6).
 - `2026-12-25-reply-while-held-back.md`: the master statement owed a reading of bytes past a stream's end, and a response to a request that its later bytes had made malformed, until our reset went out, and one to a request turned away by a GOAWAY that waits; the exceptions name the decision now, and the reset is owed in its place (C6).
@@ -172,3 +176,6 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-close-behind-an-error.md`: the statement forbade our close to go out again when the packet in error had the client's close behind the error; the clause is now proved of the lives (C6).
 
 - `2026-12-25-violation-behind-the-close.md`: the statement refused a close for one frame when a later one of the same datagram broke a rule, though the server had not read it; a violation counts against the code now once something later was taken in (C6).
+- `2026-12-25-slept-on-queued-bytes.md`: a bounded step left response bytes in a queue and the caller that decides to sleep was not told, so the server slept on bytes it could send (C9).
+- `2026-12-26-short-write-not-flushed.md`: a write that the queue took only in part left its last short piece behind the flush point, so it waited for the next write (C9).
+- `2026-12-26-cut-stream-counted-over.md`: the master statement counted a stream we reset as over while the reset was on its way, and refused a server that kept its credit one round trip more (C6).

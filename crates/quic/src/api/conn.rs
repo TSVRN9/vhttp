@@ -142,12 +142,16 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::p6::resp_ratio_ok(v)
     // §8.1, §8.2: every path's history is within three times what it received, and each event of it allowed.
     &&& crate::api_spec::conn_fed::trs_lawful(v)
+    // §8.1, §14.2: a validated path has no amplification limit left (api_spec/road.rs).
+    &&& crate::api_spec::road::road_ok(v)
     // §9.5: over every datagram ever sent, one peer CID to two addresses only on the peer's own reuse.
     &&& crate::api_spec::cid_hist::cid_reuse_ok(v)
     // RFC 9000 §12.3, RFC 9001 §6.6: each packet sent has its own number, below its space's cap.
     &&& crate::api_spec::p4d_pipe::pn_inv(v)
     // RFC 9000 A.3: a packet number is decoded against the highest one processed.
     &&& crate::api_spec::pipe_step::largest_ok(v)
+    // RFC 9000 §13.2: an ACK of what the 1-RTT space remembers fits a datagram (api_spec/ack_due.rs).
+    &&& v.spaces.recv_1.wf()
     // The CRYPTO receive streams are well formed, so `CryptoStream::lemma_read_arrived` applies: what `crypto_read` hands
     // over is what arrived (RFC 9000 §19.6).
     &&& forall|k: PacketKind| (#[trigger] v.v_crx_spec(k)).wf()
@@ -178,6 +182,10 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
 
     // RFC 9001 §6.1: and while it is open every ACK frame of a 1-RTT packet processed is among them (api_spec/ld_acked.rs).
     &&& crate::api_spec::ld_acked::acks_named(v)
+    // RFC 9000 §13.3: a HANDSHAKE_DONE that counts as sent is in a packet in flight, or acknowledged (api_spec/conn_held.rs).
+    &&& crate::api_spec::conn_held::held(v)
+    // ... and so is every piece of CRYPTO or STREAM data that counts as in flight (api_spec/conn_flown.rs).
+    &&& crate::api_spec::conn_flown::flown(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
@@ -904,6 +912,18 @@ pub trait ConnApi: Sized {
             final(b).asked() <= old(b).asked(),
             r == self.view().v_stream_backlog(),
             old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// How many more bytes `stream_write` accepts on stream `id`: a lookup and a read, so that the caller can ask it of
+    /// every stream it has bytes for in one call.
+    fn stream_room(&self, id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf(),
+            old(b).n() >= c_conn_room(),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r as int == self.view().v_send_room_spec(id),
+            old(b).n() - final(b).n() <= c_conn_room(),
     ;
 }
 

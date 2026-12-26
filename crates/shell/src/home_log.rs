@@ -3,6 +3,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::home_near::*;
 use crate::acked_run::lemma_acks_count;
 use crate::exact::*;
 use crate::fated::*;
@@ -721,6 +723,7 @@ proof fn lemma_idle_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>, ys: Seq
         reveal(sync);
         lemma_waits_add(g.h, g.cfg, g.l, a, ys, g.r.at(i));
         lemma_rulings_add(g.h, g.cfg, g.l, g.x, a, ys);
+        lemma_nears_add(g.h, g.cfg, g.l, a, ys, g.r.at(i), g.x);
     }
     lemma_slot_addr(g);
     lemma_timely_none(g.h, g.cfg, g.l, a + ys, g.r, i, j);

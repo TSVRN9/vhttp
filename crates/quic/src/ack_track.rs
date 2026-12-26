@@ -540,6 +540,23 @@ impl RecvPns {
         lemma_full_ack_fits(self.ranges@, k, delay);
     }
 
+    /// So the ACK of every range remembered fits that much room.
+    pub proof fn lemma_full_fits(&self, now: u64, ack_delay_exponent: u64, max_len: int)
+        requires
+            self.wf(),
+            self.eliciting_since_ack() > 0,
+            max_len >= FULL_ACK_LEN,
+        ensures
+            self.full_ack_fits(now, ack_delay_exponent, max_len),
+    {
+        let delay = if self.kind_spec() is OneRtt {
+            ack_delay_field(now, self.largest_time_spec(), ack_delay_exponent)
+        } else {
+            0
+        };
+        lemma_full_ack_fits(self.ranges@, (self.ranges@.len() - 1) as nat, delay);
+    }
+
     /// The list's slots, all of them made with it (T7).
     pub closed spec fn range_slots(&self) -> nat {
         self.ranges.cap()

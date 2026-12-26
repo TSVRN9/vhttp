@@ -720,6 +720,19 @@ pub open spec fn ld_dry(o: LdRun, n: LdRun) -> bool {
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> dry_act((#[trigger] n.steps[i]).act)
 }
 
+/// ... or with packets given up, but no pump's step among them, so nothing reported.
+#[verifier::opaque]
+pub open spec fn ld_unloaded(o: LdRun, n: LdRun) -> bool {
+    &&& n.grew(o)
+    &&& ok_kept(o, n)
+    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> dry_act((#[trigger] n.steps[i]).act) || n.steps[i].act is Evicted
+}
+
+/// Nothing was reported from `o` to `n`.
+pub open spec fn ld_mute(o: LdRun, n: LdRun) -> bool {
+    ld_dry(o, n) || ld_unloaded(o, n)
+}
+
 /// The run went on from `o` to `n` and no packet was sent.
 #[verifier::opaque]
 pub open spec fn ld_quiet(o: LdRun, n: LdRun) -> bool {
@@ -736,6 +749,7 @@ pub proof fn lemma_kind_then(o: LdRun, act: LdAct, to: LdState)
         forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o, o.then(act, to), mad),
         forall|mad: u64| room_act(act, mad) && crowded(o.now_state()) ==> #[trigger] ld_room(o, o.then(act, to), mad),
         dry_act(act) ==> ld_dry(o, o.then(act, to)),
+        act is Evicted ==> ld_unloaded(o, o.then(act, to)),
         quiet_act(act) ==> ld_quiet(o, o.then(act, to)),
         act is Limited ==> ld_marked(o, o.then(act, to)),
 {
@@ -743,6 +757,7 @@ pub proof fn lemma_kind_then(o: LdRun, act: LdAct, to: LdState)
     reveal(ld_room);
     reveal(ld_marked);
     reveal(ld_dry);
+    reveal(ld_unloaded);
     reveal(ld_quiet);
     reveal(LdRun::grew);
     assert(o.then(act, to).steps.subrange(0, o.steps.len() as int) =~= o.steps);

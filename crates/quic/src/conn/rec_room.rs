@@ -10,6 +10,10 @@ use crate::api::recovery::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_held::told_held;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::{conn_marks::{marks_got, marks_out}, ld_caught::caught, ld_rets::rets_flying, ld_set::set_held};
+#[cfg(verus_keep_ghost)]
 use crate::rec_link::store_link;
 #[cfg(verus_keep_ghost)]
 use crate::recovery::spaces::{lemma_full_has, rec_exact};
@@ -200,7 +204,65 @@ pub open(super) spec fn free_ask() -> nat {
     byteq::avl::node_bytes::<crate::sent::SentRecord>() + super::rec_pump::rec_ask()
 }
 
+/// One given up (`c1`), if any, and one reported by `act`: what counts as sent still does, or is owed again.
+#[verifier::spinoff_prover]
+proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: crate::api_spec::ld_run::LdAct)
+    requires
+        c0.rs.wf(),
+        c1.rs.wf(),
+        c0.peer_cids.wf(),
+        c1 == (Connection { rs: c1.rs, ..c0 }),
+        crate::api_spec::ld_run::ld_mute(c0.rs.ld(), c1.rs.ld()),
+        crate::api_spec::ld_run::sents(c1.rs.ld().steps) == crate::api_spec::ld_run::sents(c0.rs.ld().steps),
+        crate::api_spec::ld_heard::did_one(c1.rs.ld(), c2.rs.ld(), act),
+        act is Pump,
+        c2.hs_done == done_report(c0.hs_done, pump_report(c1.rs.view())),
+        Connection::ids_left(c1, c2),
+        super::ids_report(c1.peer_cids, c1.local_cids, pump_report(c1.rs.view()), c2.peer_cids, c2.local_cids),
+        super::told_report(c1.streams, pump_report(c1.rs.view()), c2.streams),
+        (c1.streams is Some) == (c2.streams is Some),
+    ensures
+        Connection::marked_held(c0) ==> Connection::marked_held(c2),
+{
+    if Connection::marked_held(c0) {
+        let (r0, r1, r2, done) = (c0.rs, c1.rs, c2.rs, c0.hs_done);
+        r0.lemma_wf();
+        r1.lemma_wf();
+        r1.lemma_ld_state();
+        crate::api_spec::ld_held::lemma_told_unsent(r0.ld(), r1.ld(), done);
+        crate::api_spec::ld_held::lemma_told_pump(r1.ld(), r2.ld(), act, done);
+        let (o0, g0) = (marks_out(c0.streams, c0.local_cids, c0.peer_cids), marks_got(c0.streams, c0.local_cids, c0.peer_cids));
+        crate::api_spec::ld_set::lemma_set_unsent(r0.ld(), r1.ld(), o0, g0, o0, g0);
+        assert(crate::api_spec::ld_held::low(r1.ld().now_state())) by {
+            reveal(crate::api_spec::ld_held::told_held);
+        }
+        crate::api_spec::conn_marks::lemma_marks_reported(
+            pump_report(r1.view()), c1.streams, c1.local_cids, c1.peer_cids, c2.streams, c2.local_cids, c2.peer_cids);
+        crate::api_spec::ld_set::lemma_set_pump(r1.ld(), r2.ld(), act, o0, g0,
+            marks_out(c2.streams, c2.local_cids, c2.peer_cids), marks_got(c2.streams, c2.local_cids, c2.peer_cids));
+        crate::api_spec::ld_rets::lemma_rets_unsent(r0.ld(), r1.ld(), c0.peer_cids, c0.peer_cids);
+        crate::api_spec::ld_rets::lemma_rets_pump(r1.ld(), r2.ld(), act, c1.peer_cids, c1.local_cids, c2.peer_cids, c2.local_cids);
+        crate::api_spec::ld_caught::lemma_caught_unsent(r0.ld(), r1.ld(), c0.streams, c0.streams);
+        crate::api_spec::ld_caught::lemma_caught_pump(r1.ld(), r2.ld(), act, c1.streams, c2.streams);
+        assert(super::streams_tidy(c1.streams, c2.streams)) by {
+            reveal(super::told_to);
+        }
+        if let (Some(a), Some(b)) = (c1.streams, c2.streams) {
+            crate::streams::lemma_tidy_on(a, b);
+        }
+    }
+}
+
 impl Connection {
+    /// What counts as sent, or as acknowledged, is so by the recovery's history (`conn_held::held`).
+    pub open(super) spec fn marked_held(c: Connection) -> bool {
+        &&& told_held(c.rs.ld(), c.hs_done)
+        &&& set_held(c.rs.ld(), marks_out(c.streams, c.local_cids, c.peer_cids), marks_got(c.streams, c.local_cids, c.peer_cids))
+        &&& rets_flying(c.rs.ld(), c.peer_cids)
+        &&& caught(c.rs.ld(), c.streams)
+        &&& c.streams matches Some(s) ==> crate::streams::tidy(s)
+    }
+
     /// QC6CUT5-R4: a probe is owed while open and fewer than three records (a datagram's packets) can be taken.
     pub open(super) spec fn room_short(&self) -> bool {
         &&& self.lc.phase_spec() is Open
@@ -215,6 +277,8 @@ impl Connection {
     pub open(super) spec fn freed_frame(o: Connection, c: Connection) -> bool {
         &&& Connection::freed_part(o, c)
         &&& crate::api_spec::ld_run::ld_room(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
+        // RFC 9000 §13.3: a frame lost with a record given up is owed again.
+        &&& Connection::marked_held(o) ==> Connection::marked_held(c)
     }
 
     /// ... but for its history.
@@ -257,6 +321,7 @@ impl Connection {
             final(self).wf(),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
             forall|mad: u64| #[trigger] crate::api_spec::ld_run::ld_room(old(self).rs.ld(), final(self).rs.ld(), mad),
+            crate::api_spec::ld_run::ld_unloaded(old(self).rs.ld(), final(self).rs.ld()),
             rs_freed(old(self).rs, final(self).rs),
             final(self).rs.view().records_total == old(self).rs.view().records_total,
             rec_has_backlog(final(self).rs.view()),
@@ -327,6 +392,9 @@ impl Connection {
             }
             assert(crate::api_spec::ld_run::ld_room(c1.rs.ld(), self.rs.ld(), c1.peer_mad_spec()));
             assert(crate::api_spec::ld_run::ld_room(c0.rs.ld(), c1.rs.ld(), c1.peer_mad_spec()));
+            assert(c1.rs.wf()) by { reveal(parts::wf_pn); }
+            assert(c0.peer_cids.wf()) by { reveal(parts::wf_parts); reveal(parts::wf_cidq); }
+            lemma_free_held(c0, c1, *self, act);
             Connection::lemma_quiet_trans(c0, c1, *self);
             super::lemma_rets_acked_same(c0.rs_view(), c0.peer_cids, c1.peer_cids);
             super::lemma_rets_acked_trans(c0.rs_view(), c1.rs_view(), c0.peer_cids, c1.peer_cids, self.peer_cids);
@@ -646,6 +714,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         timers::lt_ok(*final(rs)),
         rs_freed(*old(rs), *final(rs)),
         forall|mad: u64| #[trigger] crate::api_spec::ld_run::ld_room(old(rs).ld(), final(rs).ld(), mad),
+        crate::api_spec::ld_run::ld_unloaded(old(rs).ld(), final(rs).ld()),
         final(rs).view().records_total == old(rs).view().records_total,
         rec_has_backlog(final(rs).view()),
         forall|k: PacketKind| #[trigger] final(rs).pieces(k) == old(rs).pieces(k),

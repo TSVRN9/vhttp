@@ -17,6 +17,7 @@ use crate::doomed::*;
 use crate::ruling::*;
 use crate::late::*;
 use crate::home_wait::*;
+use crate::home_near::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
 #[cfg(verus_keep_ghost)]
@@ -176,7 +177,7 @@ pub open spec fn stands(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId
 }
 
 /// The packet sent `n`th.
-proof fn lemma_nth_flown(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, p: PathId, x: Addr, n: int) -> (j: int)
+pub proof fn lemma_nth_flown(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, p: PathId, x: Addr, n: int) -> (j: int)
     requires
         stands(h, a, r, i, m, p, x),
         0 <= n < sents(r.steps).len(),
@@ -535,6 +536,7 @@ pub proof fn lemma_packet_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     assert(sync(h, cfg, l, b, r.at(e0.steps.len() as int), z, x)) by {
         reveal(sync);
         lemma_waits_quiet(h, cfg, l, a, y, r.at(e0.steps.len() as int));
+        lemma_nears_quiet(h, cfg, l, a, y, r.at(e0.steps.len() as int), x);
         lemma_rulings_quiet(h, cfg, l, x, a, y);
         assert(a + seq![y] =~= b);
         lemma_quiet_rtt(h, cfg, l, a, y, p.frames.len() as int, x);
@@ -609,6 +611,7 @@ proof fn lemma_packet_mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
         e0.steps.len() <= v <= e1.steps.len(),
         mid(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v), path_slot(p), x),
         lately(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v)),
+        set_by(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(e0.steps.len() as int), r.at(v), path_slot(p)),
         doomed(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, e0.steps.len() as int, v),
         unspent(r.at(v), y->Opened_p.kind),
         forall|w: int| v <= w < e1.steps.len() ==> no_frames((#[trigger] r.steps[w]).act),
@@ -826,6 +829,7 @@ proof fn lemma_acked_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
         rulings(h, cfg, l, x, a.push(y) + run_acts(r, addrs, i, v)),
         mid(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v), z, x),
         lately(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v)),
+        set_by(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(i), r.at(v), z),
         forall|w: int| i <= w < v ==> rx_step((#[trigger] r.steps[w]).act),
         forall|w: int| i <= w < v ==> ((#[trigger] r.steps[w]).act matches LdAct::Named { k, .. } ==> k == y->Opened_p.kind),
     ensures
@@ -839,6 +843,11 @@ proof fn lemma_acked_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
     lemma_opened_tops(h, a, y, y->Opened_p.kind);
     lemma_waits_packet(h, cfg, l, a, y, r, i, v);
     lemma_waits_add(h, cfg, l, b, run_acts(r, addrs, i, v), r.at(v));
+    assert(r.at(v).v.rtt[z] == rtt(h, cfg, l, b, x)) by {
+        reveal(mid);
+    }
+    lemma_nears_packet(h, cfg, l, a, y, r.at(i), r.at(v), z, x);
+    lemma_nears_add(h, cfg, l, b, run_acts(r, addrs, i, v), r.at(v), x);
     assert(a + seq![y] =~= b);
     reveal(mid);
     assert forall|k: PacketKind| #[trigger] r.at(v).la[sp(k)] == top_named(frames_in(h, b), k) by {

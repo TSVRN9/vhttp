@@ -359,7 +359,7 @@ proof fn lemma_burst_of(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
 
 /// The whole acts of a slot, once a unit is in: what is there of them at view `i + 1`.
 #[verifier::spinoff_prover]
-proof fn lemma_view_weighs(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_view_weighs(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),

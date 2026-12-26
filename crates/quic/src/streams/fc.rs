@@ -286,6 +286,8 @@ pub open spec fn credits_sent(s0: Streams, s1: Streams, fs: Seq<SpecFrame>) -> b
     &&& forall|j: u64| rx_size_same(s0.rx_spec(j), #[trigger] s1.rx_spec(j))
     &&& local_uni_kept(s0, s1)
     &&& grants_kept(s0, s1)
+    &&& got_kept(s0, s1)
+    &&& tidy_kept(s0, s1)
     &&& grants_from_state(s0, fs)
     &&& grants_read(s0, fs)
 }
@@ -297,18 +299,25 @@ pub open spec fn grants_read(s: Streams, fs: Seq<SpecFrame>) -> bool {
 
 /// The same largest offset and final size (§4.5).
 pub open spec fn rx_size_same(a: SpecRecv, b: SpecRecv) -> bool {
-    b.high == a.high && b.final_size == a.final_size
+    b.high == a.high && b.final_size == a.final_size && stop_stays(a, b)
 }
 
 /// Every limit enforced is the same, and everything else frames are judged by.
-pub open spec fn limits_same(s1: Streams, s2: Streams) -> bool {
-    peer_limits_kept(s1, s2) && rx_judges_kept(s1, s2) && local_uni_kept(s1, s2) && grants_kept(s1, s2)
+pub open spec fn limits_kept(s1: Streams, s2: Streams) -> bool {
+    peer_limits_kept(s1, s2) && rx_judges_kept(s1, s2) && local_uni_kept(s1, s2) && grants_kept(s1, s2) && got_kept(s1, s2)
 }
 
-/// `credits_sent` for `poll_frames`'s output `out` from index `n` on.
+/// ... and nothing more was sent.
+pub open spec fn limits_same(s1: Streams, s2: Streams) -> bool {
+    limits_kept(s1, s2) && told_same(s1, s2)
+}
+
+/// `credits_sent` and `told_sent` for `poll_frames`'s output `out` from index `n` on.
 #[verifier::opaque]
 pub(super) open spec fn credit_tx(s0: Streams, s: Streams, n: int, out: Seq<Frame>) -> bool {
-    credits_sent(s0, s, frames_view(out.skip(n)))
+    &&& credits_sent(s0, s, frames_view(out.skip(n)))
+    // §13.3: what more counts as sent, they say.
+    &&& told_sent(s0, s, frames_view(out.skip(n)))
 }
 
 /// Nothing returned, nothing moved.
@@ -318,6 +327,7 @@ pub(super) proof fn lemma_credit_tx_none(s: Streams, n: int, out: Seq<Frame>)
     ensures
         credit_tx(s, s, n, out),
 {
+    lemma_tidy_refl(s);
     reveal(credit_tx);
     reveal(credits_sent);
     assert(frames_view(out.skip(n)) =~= Seq::<SpecFrame>::empty());
@@ -329,44 +339,70 @@ pub(super) proof fn lemma_credit_tx_final(s0: Streams, s: Streams, n: int, out: 
         credit_tx(s0, s, n, out),
     ensures
         credits_sent(s0, s, frames_view(out.skip(n))),
+        told_sent(s0, s, frames_view(out.skip(n))),
 {
     reveal(credit_tx);
 }
 
-/// Same limits, and the frames of `o2` past `o1` advertise none.
+/// Frames that advertise no limit move none.
+proof fn lemma_after_none(j: u64, bidi: bool, m: u64, w: nat, b: Seq<SpecFrame>)
+    requires
+        forall|k: int| 0 <= k < b.len() ==> !((#[trigger] b[k]) is MaxData) && !(b[k] is MaxStreamData) && !(b[k] is MaxStreams),
+    ensures
+        max_data_after(m, b) == m,
+        max_stream_data_after(j, w, b) == w,
+        max_streams_after(bidi, m, b) == m,
+    decreases b.len(),
+{
+    if b.len() > 0 {
+        lemma_after_none(j, bidi, m, w, b.drop_last());
+        assert(b.last() == b[b.len() - 1]);
+    }
+}
+
+/// Same limits, and the frames of `o2` past `o1` advertise none; what more counts as sent, they say.
 pub(super) proof fn lemma_credit_tx_other(s0: Streams, s1: Streams, s2: Streams, n: int, o1: Seq<Frame>, o2: Seq<Frame>)
     requires
         credit_tx(s0, s1, n, o1),
         0 <= n <= o1.len() <= o2.len(),
         o2.subrange(0, o1.len() as int) == o1,
-        limits_same(s1, s2),
+        limits_kept(s1, s2),
+        told_sent(s1, s2, frames_view(o2.skip(o1.len() as int))),
         forall|k: int|
             o1.len() <= k < o2.len() ==> #[trigger] o2[k]@ is Stream,
     ensures
         credit_tx(s0, s2, n, o2),
-    decreases o2.len(),
 {
-    if o2.len() == o1.len() {
-        assert(o2 =~= o2.subrange(0, o1.len() as int));
-        reveal(credit_tx);
-        reveal(credits_sent);
-        assert(s2.peer_limit(true) == s1.peer_limit(true) && s2.peer_limit(false) == s1.peer_limit(false));
-    } else {
-        let p = o2.drop_last();
-        assert(p.subrange(0, o1.len() as int) =~= o2.subrange(0, o1.len() as int));
-        assert forall|k: int| o1.len() <= k < p.len() implies #[trigger] p[k]@ is Stream by {
-            assert(p[k] == o2[k]);
+    let a = frames_view(o1.skip(n));
+    let b = frames_view(o2.skip(o1.len() as int));
+    let c = frames_view(o2.skip(n));
+    assert(c =~= a + b) by {
+        assert forall|k: int| 0 <= k < o1.len() implies o2[k] == o1[k] by {
+            assert(o2.subrange(0, o1.len() as int)[k] == o2[k]);
         }
-        lemma_credit_tx_other(s0, s1, s2, n, o1, p);
-        assert(o2 =~= p.push(o2.last()));
-        assert(o2[o2.len() - 1] == o2.last());
-        lemma_credit_tx_push(s0, s2, s2, n, p, o2.last());
     }
+    assert forall|k: int| 0 <= k < b.len() implies (#[trigger] b[k]) is Stream by {
+        assert(b[k] == o2[o1.len() + k]@);
+    }
+    assert(credits_sent(s1, s2, b)) by {
+        reveal(credits_sent);
+        lemma_after_none(0, true, s1.conn_recv_spec().limit_spec(), 0, b);
+        assert forall|j: u64| #[trigger] s2.rx_spec(j).limit == max_stream_data_after(j, s1.rx_spec(j).limit, b) by {
+            lemma_after_none(j, true, 0, s1.rx_spec(j).limit, b);
+        }
+        assert forall|t: bool| #[trigger] s2.peer_limit(t) == max_streams_after(t, s1.peer_limit(t), b) by {
+            lemma_after_none(0, t, s1.peer_limit(t), 0, b);
+        }
+    }
+    reveal(credit_tx);
+    lemma_credits_sent_trans(s0, s1, s2, a, b);
+    lemma_told_sent_add(s0, s1, s2, a, b);
 }
 
 /// One more frame returned: the limits it advertises, if it does, are enforced.
 pub(super) proof fn lemma_credit_tx_push(s0: Streams, s1: Streams, s2: Streams, n: int, o: Seq<Frame>, f: Frame)
     requires
+        tidy_kept(s1, s2),
         credit_tx(s0, s1, n, o),
         0 <= n <= o.len(),
         grant_fine(f@, s1.conn_recv_spec().limit_spec(), |j: u64| s1.rx_spec(j).limit, |b: bool| s1.peer_limit(b)),
@@ -394,9 +430,11 @@ pub(super) proof fn lemma_credit_tx_push(s0: Streams, s1: Streams, s2: Streams, 
         forall|j: u64| rx_size_same(s1.rx_spec(j), #[trigger] s2.rx_spec(j)),
         local_uni_kept(s1, s2),
         grants_kept(s1, s2),
+        s2.marks_spec() == s1.marks_spec().sent(f@) || s2.marks_spec() == s1.marks_spec() && crate::rec_frames::desc_spec(f@) is None,
     ensures
         credit_tx(s0, s2, n, o.push(f)),
 {
+    lemma_tidy_after(s0, s1, s2);
     reveal(credit_tx);
     reveal(credits_sent);
     let a = frames_view(o.skip(n));
@@ -419,6 +457,7 @@ pub(super) proof fn lemma_credit_tx_push(s0: Streams, s1: Streams, s2: Streams, 
             }
         }
     }
+    lemma_told_sent_one(s0, s1, s2, a, f@);
 }
 
 /// `credits_sent` reads only the enforced limits.
@@ -429,6 +468,7 @@ pub(super) proof fn lemma_credits_sent_same(s0: Streams, s1: Streams, s2: Stream
     ensures
         credits_sent(s0, s2, fs),
 {
+    lemma_tidy_after(s0, s1, s2);
     reveal(credit_tx);
     reveal(credits_sent);
     assert(s2.peer_limit(true) == s1.peer_limit(true) && s2.peer_limit(false) == s1.peer_limit(false));
@@ -539,6 +579,7 @@ pub proof fn lemma_credits_sent_trans(s0: Streams, s1: Streams, s2: Streams, a: 
     ensures
         credits_sent(s0, s2, a + b),
 {
+    lemma_tidy_after(s0, s1, s2);
     reveal(credits_sent);
     let m = s0.conn_recv_spec().limit_spec();
     lemma_after_add(0, true, m, 0, a, b);
@@ -569,7 +610,7 @@ pub proof fn lemma_credits_sent_trans(s0: Streams, s1: Streams, s2: Streams, a: 
 /// Nothing sent, every limit as it was.
 pub proof fn lemma_credits_sent_none(s0: Streams, s1: Streams)
     requires
-        limits_same(s0, s1),
+        limits_kept(s0, s1),
     ensures
         credits_sent(s0, s1, Seq::empty()),
 {
@@ -625,7 +666,7 @@ pub open spec fn polled_credits(s0: Streams, s1: Streams, p0: Seq<SpecFrame>, p1
 
 pub proof fn lemma_polled_same(s0: Streams, s1: Streams, p: Seq<SpecFrame>)
     requires
-        limits_same(s0, s1),
+        limits_kept(s0, s1),
     ensures
         polled_credits(s0, s1, p, p),
 {
@@ -657,6 +698,7 @@ pub proof fn lemma_polled_done(s: Streams, p: Seq<SpecFrame>)
     ensures
         polled_credits(s, s, p, p.push(SpecFrame::HandshakeDone)),
 {
+    lemma_tidy_refl(s);
     reveal(polled_credits);
     reveal(credits_sent);
     let q = p.push(SpecFrame::HandshakeDone);
@@ -864,6 +906,7 @@ impl Streams {
             self.is_removed(id),
         ensures
             self.rx_spec(id).final_size is Some,
+            terminal(self.rx_spec(id).state),
     {
         self.lemma_rx_history();
         assert(self.rx_ended(id) && self.rx_spec(id).err is None);

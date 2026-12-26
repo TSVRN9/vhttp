@@ -69,7 +69,7 @@ proof fn lemma_ate_left(v: SpecQuicServer, l: Level)
 #[verifier::spinoff_prover]
 pub proof fn lemma_all_ate(v: SpecQuicServer)
     requires
-        qsg_inv(v),
+        qsg_mid(v),
         conn_inv(v.h3s.conn),
         qs_complete_ok(v),
         tls_left_ok(v.tls),

@@ -442,6 +442,7 @@ pub proof fn lemma_flying_sent(r: LdRun, m: int, k: PacketKind, pn: u64) -> (x: 
         sents(r.steps)[x].0 == k,
         sents(r.steps)[x].1.pn == pn,
         sents(r.steps)[x].1.ack_eliciting,
+        forall|z: int| 0 <= z < r.at(m).fl[sp(k)].len() && (#[trigger] r.at(m).fl[sp(k)][z]).pn == pn ==> same_packet(sents(r.steps)[x].1, r.at(m).fl[sp(k)][z]),
 {
     lemma_flight(r, m, k);
     let s = r.at(m).fl[sp(k)];

@@ -58,6 +58,15 @@ pub mod ld_run;
 pub mod ld_told;
 pub mod held;
 pub mod numbered;
+pub mod ld_held;
+pub mod ld_set;
+pub mod ld_rets;
+pub mod ld_caught;
+pub mod ld_sized;
+pub mod conn_held;
+pub mod conn_flown;
+pub mod conn_marks;
+pub mod marks_run;
 #[cfg(verus_keep_ghost)]
 pub mod ld_sent;
 #[cfg(verus_keep_ghost)]
@@ -68,6 +77,9 @@ pub mod ld_after;
 /// What loss recovery's timers read, said of the packets in flight.
 #[cfg(verus_keep_ghost)]
 pub mod ld_last;
+/// The loss timer is never set later than it must run.
+#[cfg(verus_keep_ghost)]
+pub mod ld_due;
 #[cfg(verus_keep_ghost)]
 pub mod ld_fits;
 #[cfg(verus_keep_ghost)]
@@ -126,6 +138,10 @@ pub mod ld_fate;
 #[cfg(verus_keep_ghost)]
 pub mod ld_fold;
 pub mod path_run;
+#[cfg(verus_keep_ghost)]
+pub mod road;
+#[cfg(verus_keep_ghost)]
+pub mod ack_due;
 pub mod path_by;
 pub mod chals_by;
 pub mod path_heard;

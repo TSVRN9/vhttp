@@ -8,10 +8,55 @@ verus! {
 
 broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
 
+/// Entry `i` keeps its sending part: every stream's pieces in flight are as they were.
+proof fn lemma_flights_of(s0: Streams, s1: Streams, i: int)
+    requires
+        s0.wf(),
+        s1.wf(),
+        0 <= i < s0.entries@.len(),
+        s1.entries@.len() == s0.entries@.len(),
+        s1.entries@[i].id == s0.entries@[i].id,
+        s1.entries@[i].send == s0.entries@[i].send,
+        s1.entries@ == s0.entries@.update(i, s1.entries@[i]),
+    ensures
+        forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j),
+{
+    lemma_part_at(s0, i);
+    lemma_part_at(s1, i);
+    assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {
+        if j != s0.entries@[i].id {
+            lemma_part_other(s0, s1, i, j);
+        }
+    }
+}
+
+/// Entry `i` weighs in the backlog what it did.
+proof fn lemma_stopped_backlog(s0: Streams, s1: Streams, i: int)
+    requires
+        0 <= i < s0.entries@.len(),
+        s1.entries@ == s0.entries@.update(i, s1.entries@[i]),
+        s1.entries@[i].id == s0.entries@[i].id,
+        s1.q == s0.q,
+        s1.rx_bidi == s0.rx_bidi && s1.rx_uni == s0.rx_uni,
+        forall|j: u64| j != s0.entries@[i].id ==> #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
+        rx_wt(s1.rx_spec(s0.entries@[i].id)) == rx_wt(s0.rx_spec(s0.entries@[i].id)),
+    ensures
+        s1.rx_backlog() == s0.rx_backlog(),
+{
+    assert forall|j: u64| #[trigger] rx_wt(s1.rx_spec(j)) == rx_wt(s0.rx_spec(j)) by {
+        if j != s0.entries@[i].id {
+            assert(s1.rx_trace(j) == s0.rx_trace(j) && s1.rx_window(j) == s0.rx_window(j));
+        }
+    }
+    assert forall|k: int| 0 <= k < s0.entries@.len() implies #[trigger] s1.entries@[k].id == s0.entries@[k].id by {}
+    lemma_backlog_pending(s0, s1);
+}
+
 /// `stop_sending_at`'s ensures, its receiving part gone from `r0` to `r1` by `RecvStream::stop` (split for the rlimit).
 #[verifier::spinoff_prover]
 proof fn lemma_stopped_at(s0: Streams, s1: Streams, i: int, id: u64, code: u64, e0: Entry, ne: Entry)
     requires
+        rx_claims_kept(e0.recv->0, ne.recv->0),
         s0.wf(),
         !s0.failed_spec(),
         0 <= i < s0.entries@.len(),
@@ -60,20 +105,10 @@ proof fn lemma_stopped_at(s0: Streams, s1: Streams, i: int, id: u64, code: u64, 
         assert(s1.rx_spec(id) == ne.recv->0.rfc());
         e0.recv->0.lemma_wf();
         ne.recv->0.lemma_wf();
-        assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {
-            if j != id {
-                lemma_part_other(s0, s1, i, j);
-            }
-        }
-        assert forall|j: u64| #[trigger] rx_wt(s1.rx_spec(j)) == rx_wt(s0.rx_spec(j)) by {
-            if j != id {
-                assert(s1.rx_trace(j) == s0.rx_trace(j));
-            }
-        }
-        assert forall|k: int| 0 <= k < s0.entries@.len() implies #[trigger] s1.entries@[k].id
-            == s0.entries@[k].id by {}
-    lemma_backlog_pending(s0, s1);
+        lemma_flights_of(s0, s1, i);
+    lemma_stopped_backlog(s0, s1, i);
     lemma_kept_of_flights(s0, s1);
+    lemma_tidy_update(s0, s1, i, ne);
     lemma_stop_step(s0, s1, id, code);
 }
 
@@ -87,6 +122,15 @@ impl Streams {
             Some(p) => p.room_spec((b + p.held_spec()) as nat) as int,
             None => res_room(b as nat, 0) as int,
         }
+    }
+
+    pub(super) proof fn lemma_room_is(&self, id: u64)
+        ensures
+            self.send_room_spec(id) == match self.tx_part(id) {
+                Some(p) => p.room_spec((MAX_SEND_BUFFER - self.tx_held() + p.held_spec()) as nat) as int,
+                None => res_room((MAX_SEND_BUFFER - self.tx_held()) as nat, 0) as int,
+            },
+    {
     }
 
     pub fn send_room(&self, id: u64) -> (r: u64)
@@ -246,6 +290,7 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        proof { lemma_tidy_refl(s0); }
         let (found, Ghost(i), _) = self.find(id);
         if found {
             proof {
@@ -300,6 +345,7 @@ impl Streams {
                 self.resets = Ghost(self.resets@.insert(id, (code, true)));
                 proof {
                     assert(self.entries@ == s0.entries@.update(i as int, ne));
+                    lemma_tidy_update(s0, *self, i as int, ne);
                     assert(ne.recv == s0.entries@[i as int].recv);
                     if let Some(r) = ne.recv {
                         assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
@@ -365,9 +411,11 @@ impl Streams {
             Self::flush_ensures(*old(self), *final(self), id),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
+            told_same(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        proof { lemma_tidy_refl(s0); }
         let (found, Ghost(i), _) = self.find(id);
         if found {
             proof {
@@ -385,6 +433,7 @@ impl Streams {
             let _ = self.entries.em_swap(id, Ghost(i), &mut e);
             proof {
                 assert(self.entries@ == s0.entries@.update(i as int, ne));
+                lemma_tidy_update(s0, *self, i as int, ne);
                 lemma_swap_same_rx(s0, *self, i as int, ne);
                 lemma_part_at(*self, i as int);
                 assert forall|j: u64| j != id implies #[trigger] self.tx_part(j) == s0.tx_part(j) by {
@@ -430,11 +479,13 @@ impl Streams {
             Self::flush_ensures(*old(self), *final(self), id),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
+            told_same(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= c_find() + 2 * c_swap(),
             final(bud).asked() <= old(bud).asked() + 6 * avl::node_bytes::<()>(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        proof { lemma_tidy_refl(s0); }
         let (found, Ghost(i)) = self.find_b(id, Tracked(bud));
         if found {
             proof {
@@ -453,6 +504,7 @@ impl Streams {
             self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
             proof {
                 assert(self.entries@ == s0.entries@.update(i as int, ne));
+                lemma_tidy_update(s0, *self, i as int, ne);
                 lemma_swap_same_rx(s0, *self, i as int, ne);
                 lemma_part_at(*self, i as int);
                 assert forall|j: u64| j != id implies #[trigger] self.tx_part(j) == s0.tx_part(j) by {
@@ -533,6 +585,7 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        proof { lemma_tidy_refl(s0); }
         proof {
             s0.ids.lemma_wf();
             if s0.rx_live(id) {
@@ -544,6 +597,7 @@ impl Streams {
             self.stop_sending_at(id, code, Ghost(i));
         } else {
             proof {
+                lemma_tidy_refl(s0);
                 lemma_kept_of_flights(s0, *self);
                 lemma_stop_step(s0, *self, id, code);
             }
@@ -583,6 +637,7 @@ impl Streams {
         }
         if self.entry(id, Ghost(i)).0.recv.is_none() {
             proof {
+                lemma_tidy_refl(s0);
                 lemma_kept_of_flights(s0, *self);
                 lemma_stop_step(s0, *self, id, code);
             }
@@ -600,6 +655,7 @@ impl Streams {
         let _ = self.entries.em_swap(id, Ghost(i), &mut e);
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
+            lemma_tidy_update(s0, *self, i as int, ne);
             lemma_stopped_at(s0, *self, i as int, id, code, e0, ne);
         }
     }
@@ -635,6 +691,7 @@ impl Streams {
             assert forall|x: u64| #[trigger] self.wrote(x) == self.wrote(x) + write_on(None, x) by {
                 assert(self.wrote(x) + Seq::<u8>::empty() =~= self.wrote(x));
             }
+            lemma_tidy_refl(*self);
             lemma_app_step(*self, *self, None, None, None);
         }
         // Before any swap, so a refusal changes nothing.
@@ -642,6 +699,7 @@ impl Streams {
             return Err(());
         }
         let ghost s0 = *self;
+        proof { lemma_tidy_refl(s0); }
         proof {
             assert(3 * c_swap() >= 3 * c_ixu()) by (compute_only);
         }
@@ -675,6 +733,7 @@ impl Streams {
             data@.len() <= old(self).send_room_spec(old(self).entries@[i as int].id),
             old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), old(self).entries@[i as int].id) + 1 + 3 * c_swap(),
         ensures
+            tidy_kept(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), old(self).entries@[i as int].id) + 1
                 + 3 * c_swap(),
             // Rule 5: the stream takes no write (RFC 9000 §4.5).
@@ -691,6 +750,7 @@ impl Streams {
                 &&& final(self).rx_bidi == old(self).rx_bidi
                 &&& final(self).rx_uni == old(self).rx_uni
                 &&& qs4_rx_kept(*old(self), *final(self))
+                &&& told_same(*old(self), *final(self))
                 &&& local_uni_grew(*old(self), *final(self))
                 &&& grants_kept(*old(self), *final(self))
                 // QS-4b: the FIN written is recorded.
@@ -719,6 +779,7 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        proof { lemma_tidy_refl(s0); }
         let ghost id = self.entries@[i as int].id;
         proof {
             lemma_part_at(s0, i as int);
@@ -747,6 +808,8 @@ impl Streams {
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         if let Some(mut p) = e.send.take() {
             let _ = p.write_b(data, fin, Tracked(bud));
+            // Each write is a flush point, one the room cut short too: a wait with nothing in flight leaves no byte behind.
+            p.flush();
             e.send = Some(p);
         }
         let ghost ne = e;
@@ -755,6 +818,7 @@ impl Streams {
         proof {
             lemma_wrote_part(s0.entries@, i as int, s0.resets@, s0.removed@, s0.fins@);
             assert(self.entries@ == s0.entries@.update(i as int, ne));
+            lemma_tidy_update(s0, *self, i as int, ne);
             assert(ne.recv == s0.entries@[i as int].recv);
             if let Some(r) = ne.recv {
                 assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
@@ -781,12 +845,14 @@ impl Streams {
             data@.len() <= res_room((MAX_SEND_BUFFER - old(self).tx_held()) as nat, 0),
             old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_ins() + 3 * c_ixu(),
         ensures
+            tidy_kept(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_ins() + 3 * c_ixu(),
             final(self).wf(),
             final(self).td_weight() == old(self).td_weight(),
             final(self).failed_spec() == old(self).failed_spec(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_rx_kept(*old(self), *final(self)),
+            told_same(*old(self), *final(self)),
             local_uni_grew(*old(self), *final(self)),
             grants_kept(*old(self), *final(self)),
             // QS-4b: the FIN written is recorded.
@@ -815,6 +881,7 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        proof { lemma_tidy_refl(s0); }
         proof {
             self.ids.lemma_wf();
         }
@@ -836,6 +903,7 @@ impl Streams {
             p.lemma_room((MAX_SEND_BUFFER - s0.tx_held()) as nat, data@.len() as nat);
         }
         let _ = p.write_b(data, fin, Tracked(bud));
+        p.flush();
         let e = Entry { id, recv: None, send: Some(p), queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
@@ -849,6 +917,7 @@ impl Streams {
             lemma_wt(0, 0, 0, 0);
             assert(self.ids == ids1);
             lemma_push_local(s0, *self, r as int, e);
+            lemma_tidy_insert(s0, *self, r as int, e);
             lemma_backlog_ins(s0, *self, r as int, e);
             lemma_ins_idx(s0.entries@, r as int, e);
             lemma_part_at(*self, r as int);
@@ -891,6 +960,7 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        proof { lemma_tidy_refl(s0); }
         let (found, Ghost(i)) = self.find_b(id, Tracked(bud));
         if found {
             proof {
@@ -945,6 +1015,7 @@ impl Streams {
                 self.resets = Ghost(self.resets@.insert(id, (code, true)));
                 proof {
                     assert(self.entries@ == s0.entries@.update(i as int, ne));
+                    lemma_tidy_update(s0, *self, i as int, ne);
                     assert(ne.recv == s0.entries@[i as int].recv);
                     if let Some(r) = ne.recv {
                         assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);

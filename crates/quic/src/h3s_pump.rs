@@ -441,8 +441,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 lemma_pump_kept_ensures(self.conn.view(), c1);
                 assert(!h3s_tracks(self.h3.view(), id));
                 lemma_ans_release(c1, self.conn.view(), self.h3.view(), self.es@, id);
-                lemma_ans_keep(c1, self.es@, self.conn.view(), h3s_es_next(c1, self.conn.view(), self.es@), self.h3.view(), Seq::empty(), self.emitted@, self.heard@);
-                crate::h3s_quits::lemma_quits_keep(c1, self.es@, self.conn.view(), h3s_es_next(c1, self.conn.view(), self.es@), self.h3.view(), Seq::empty(), self.emitted@, self.heard@, None);
+                lemma_ans_keep(c1, self.es@, self.conn.view(), h3s_es_next(c1, self.conn.view(), self.es@), self.h3.view(), Seq::empty(), self.emitted@.to, self.heard@);
+                crate::h3s_quits::lemma_quits_keep(c1, self.es@, self.conn.view(), h3s_es_next(c1, self.conn.view(), self.es@), self.h3.view(), Seq::empty(), self.emitted@.to, self.heard@, None);
                 lemma_es_release_drained(c1, self.conn.view(), self.h3.view(), self.es@, id);
                 lemma_pend_release(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view(), id);
                 lemma_ra_release(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view(), Seq::empty(), id);
@@ -936,7 +936,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             ),
             // Master clause A: h3 answers a stream once.
             tx_write_ok(old(self).h3.view(), ex, o@),
-            o@ is StreamWrite ==> o@->StreamWrite_data.len() > 0,
+            o@ is StreamWrite ==> o@->StreamWrite_data.len() > 0 && o@->StreamWrite_fin,
             o@ is StreamWrite && o@->StreamWrite_stream_id % 4 == 0 ==> tx_ready(
                 old(self).conn.view(),
                 old(self).es@,
@@ -988,7 +988,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).h3_closed == old(self).h3_closed,
             r == (o is CloseConnection),
             r ==> !(final(self).conn.view().v_phase_spec() is Open),
-            final(self).emitted@ == em_out(old(self).emitted@, o@),
+            final(self).emitted@ == em_put(old(self).emitted@, o@),
             forall|y: u64| tx_ready(old(self).conn.view(), old(self).es@, y) ==> #[trigger] tx_ready(final(self).conn.view(), final(self).es@, y),
             pq_kept_order(old(self).pend.view(), final(self).pend.view()),
             // C34 (ruling COORD-R6): a request h3 tracks (h3 open) is held; no head leaves.
@@ -1024,7 +1024,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     assert(self.pend.view().last() == h3s_out_entry(ov));
                     lemma_tx_push(c0, self.h3.view(), self.es@, v0, self.emitted@, ov, rest, ex);
                 }
-                self.emitted = Ghost(em_out(self.emitted@, ov));
+                self.emitted = Ghost(em_put(self.emitted@, ov));
             },
             Output::ResetStream { stream_id, code } => {
                 self.reset_with(stream_id, code, Ghost(rest), Ghost(ex), Ghost(tail), Ghost(nw), Tracked(b));
@@ -1145,7 +1145,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             ans_kept(old(self).conn.view(), old(self).es@, final(self).conn.view(), final(self).es@),
             // A stream the outputs reset, which delivered something, has its sending part ended.
             h3_resets(outs_view(outs@), ex->0) && crate::h3s_quits::had(old(self).es@, ex->0) ==> crate::h3s_quits::quit_at(final(self).conn.view(), ex->0),
-            final(self).emitted@ == emitted_after(old(self).emitted@, outs_view(outs@)),
+            final(self).emitted@.to == emitted_after(old(self).emitted@.to, outs_view(outs@)),
+            final(self).emitted@.parts == old(self).emitted@.parts,
             final(self).heard@ == old(self).heard@,
             h3s_batch_ok(final(self).es@, rest),
             h3s_batch_pend(final(self).h3.view(), final(self).pend.view(), tail),
@@ -1160,7 +1161,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).h3_closed == old(self).h3_closed,
             closed == exists|i: int| 0 <= i < outs@.len() && #[trigger] outs@[i] is CloseConnection,
             closed ==> !(final(self).conn.view().v_phase_spec() is Open),
-            h3s_em_step(old(self).emitted@, outs_view(outs@), final(self).emitted@),
+            h3s_em_step(old(self).emitted@.to, outs_view(outs@), final(self).emitted@.to),
             outs@.len() == 0 ==> final(self).conn.view() == old(self).conn.view() && final(self).es@ == old(self).es@
                 && final(self).pend.view() == old(self).pend.view() && final(self).emitted@ == old(self).emitted@,
             exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
@@ -1185,10 +1186,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_pump_kept_refl(self.conn.view());
             lemma_ans_refl(self.conn.view(), self.es@);
             assert(sv.take(0) =~= Seq::<SpecOutput>::empty());
-            lemma_emitted_none(self.emitted@, sv.take(0));
+            lemma_emitted_none(self.emitted@.to, sv.take(0));
             assert(x_apply() == 0x8_0200);
             assert(sv.take(0) =~= Seq::<SpecOutput>::empty());
-            lemma_em_none(self.emitted@);
+            lemma_em_none(self.emitted@.to);
         }
         while k < n
             invariant
@@ -1228,7 +1229,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 self.h3_closed == old(self).h3_closed,
                 closed == exists|i: int| 0 <= i < k && #[trigger] s[i] is CloseConnection,
                 closed ==> !(self.conn.view().v_phase_spec() is Open),
-                h3s_em_step(old(self).emitted@, sv.take(k as int), self.emitted@),
+                h3s_em_step(old(self).emitted@.to, sv.take(k as int), self.emitted@.to),
+                self.emitted@.parts == old(self).emitted@.parts,
                 (forall|i: int| 0 <= i < k ==> !(#[trigger] sv[i] is CloseConnection)) ==> self.conn.view().lc
                     == old(self).conn.view().lc,
                 k == n && outs_close_last(sv) ==> h3s_outs_conn(old(self).conn.view(), self.conn.view(), sv),
@@ -1256,7 +1258,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             let ghost nw = h3s_next_write(sv, k as int);
             let ghost hv0 = held_view(self.held);
             proof {
-                lemma_em_next(old(self).emitted@, sv, k as int, self.emitted@);
+                lemma_em_next(old(self).emitted@.to, sv, k as int, self.emitted@.to);
                 assert(o == s[k as int]);
                 assert(sv[k as int] == o@);
                 assert(out_why(c0, self.h3.view().v_goaways(), o@)) by {
@@ -1312,9 +1314,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             assert(pq_path(old(self).pend.view(), self.pend.view(), path));
             assert(sv.take(n as int) =~= sv);
-            let e1 = emitted_after(old(self).emitted@, sv);
-            assert forall|j: u64| #[trigger] self.emitted@(j) == e1(j) by {}
-            assert(self.emitted@ =~= e1);
+            let e1 = emitted_after(old(self).emitted@.to, sv);
+            assert forall|j: u64| #[trigger] (self.emitted@.to)(j) == e1(j) by {}
+            assert(self.emitted@.to =~= e1);
         }
         proof {
             lemma_asks_step(k as nat, m_h3s_out(), 6);
@@ -1475,13 +1477,13 @@ proof fn lemma_quits_applied(
         rx_event_id(rest[0]) == Some(id),
         h3s_batch_ok(es0, rest),
         ans_kept(c0, es0, c1, es1),
-        ans_ok(c0, h, es0, rest.skip(1), em, hd),
-        crate::h3s_quits::quits_ok(c0, h, es0, rest.skip(1), em, hd, Some(id)),
-        !h3_resets(o, id) ==> crate::h3s_quits::quits_ok(c0, h, es0, rest.skip(1), em, hd, None),
+        ans_ok(c0, h, es0, rest.skip(1), em.to, hd),
+        crate::h3s_quits::quits_ok(c0, h, es0, rest.skip(1), em.to, hd, Some(id)),
+        !h3_resets(o, id) ==> crate::h3s_quits::quits_ok(c0, h, es0, rest.skip(1), em.to, hd, None),
         h3s_tx_all(c1, h, es1, p, em, rest, Some(id)),
         h3_resets(o, id) && crate::h3s_quits::had(es0, id) ==> crate::h3s_quits::quit_at(c1, id),
     ensures
-        crate::h3s_quits::quits_ok(c1, h, es1, rest.skip(1), em, hd, None),
+        crate::h3s_quits::quits_ok(c1, h, es1, rest.skip(1), em.to, hd, None),
 {
     assert(es0 is Some);
     if h3_resets(o, id) {
@@ -1489,10 +1491,10 @@ proof fn lemma_quits_applied(
         assert(h3s_suf_one(s, rest, id));
         lemma_rx_of_nonempty(rest, 0, id);
         assert(crate::h3s_quits::had(es0, id));
-        crate::h3s_quits::lemma_quits_keep(c0, es0, c1, es1, h, rest.skip(1), em, hd, Some(id));
+        crate::h3s_quits::lemma_quits_keep(c0, es0, c1, es1, h, rest.skip(1), em.to, hd, Some(id));
         crate::h3s_quits::lemma_quits_done(c1, h, es1, p, rest.skip(1), em, hd, rest, Some(id), id);
     } else {
-        crate::h3s_quits::lemma_quits_keep(c0, es0, c1, es1, h, rest.skip(1), em, hd, None);
+        crate::h3s_quits::lemma_quits_keep(c0, es0, c1, es1, h, rest.skip(1), em.to, hd, None);
     }
 }
 
@@ -1559,7 +1561,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).wf_at(rest, Some(h3s_ev_id(e@))),
             // What h3 wrote on its own is the answer the stream's bytes ask for.
             final(self).ans_at(rest.skip(1)),
-            h3s_talked(old(self).emitted@, old(self).heard@, final(self).emitted@, final(self).heard@),
+            h3s_talked(old(self).emitted@.to, old(self).heard@, final(self).emitted@.to, final(self).heard@),
+            final(self).emitted@.parts == old(self).emitted@.parts,
             final(self).heard@ == heard_after(old(self).heard@, e@),
             h3s_cut(old(self).h3.view(), old(self).heard@, seq![e@], final(self).h3.view(), old(self).conn.view(), final(self).conn.view()),
             // C34: no request lost once the call's outputs are applied (`release_fed` then owes no exemption).
@@ -1593,7 +1596,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 e@,
                 o0,
                 o1,
-            ) && h3s_em_step(old(self).emitted@, added(o0, o1), final(self).emitted@),
+            ) && h3s_em_step(old(self).emitted@.to, added(o0, o1), final(self).emitted@.to),
             // h3 closes only with the connection.
             final(self).h3.view().v_closed() ==> old(self).h3.view().v_closed() || !(final(self).conn.view().v_phase_spec() is Open),
             exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
@@ -1643,7 +1646,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).wf_at(rest, Some(h3s_ev_id(e@))),
             // What h3 wrote on its own is the answer the stream's bytes ask for.
             final(self).ans_at(rest.skip(1)),
-            h3s_talked(old(self).emitted@, old(self).heard@, final(self).emitted@, final(self).heard@),
+            h3s_talked(old(self).emitted@.to, old(self).heard@, final(self).emitted@.to, final(self).heard@),
+            final(self).emitted@.parts == old(self).emitted@.parts,
             final(self).heard@ == heard_after(old(self).heard@, e@),
             h3s_cut(old(self).h3.view(), old(self).heard@, seq![e@], final(self).h3.view(), old(self).conn.view(), final(self).conn.view()),
             // C34: no request lost once the call's outputs are applied (`release_fed` then owes no exemption).
@@ -1677,7 +1681,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 e@,
                 o0,
                 o1,
-            ) && h3s_em_step(old(self).emitted@, added(o0, o1), final(self).emitted@),
+            ) && h3s_em_step(old(self).emitted@.to, added(o0, o1), final(self).emitted@.to),
             // h3 closes only with the connection.
             final(self).h3.view().v_closed() ==> old(self).h3.view().v_closed() || !(final(self).conn.view().v_phase_spec() is Open),
             exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
@@ -1687,7 +1691,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost es0 = self.es@;
         let ghost cf = self.conn.view();
         let ghost pf = self.pend.view();
-        let ghost em0 = self.emitted@;
+        let ghost em0 = self.emitted@.to;
         let ghost hd0 = self.heard@;
         proof {
             lemma_asks();
@@ -1714,7 +1718,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     proof {
                         lemma_one_call_skip(h0, ev);
                         h3::api_spec::h3_codes::lemma_added_empty(Seq::<Output>::empty());
-                        lemma_em_none(self.emitted@);
+                        lemma_em_none(self.emitted@.to);
                         lemma_fed_skip(h0, ev, cf);
                         lemma_feed_skip(h0, pf, rest);
                         lemma_fin_skip(h0, rest);
@@ -1798,7 +1802,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     self.heard = Ghost(heard_after(hd0, ev));
                     let _ = self.apply_outs(outs, app, Ghost(rest), Ghost(Some(id)), Ghost(rest.skip(1)), Tracked(b));
                     proof {
-                        lemma_ans_keep(cf, es0, self.conn.view(), self.es@, h1, rest.skip(1), self.emitted@, self.heard@);
+                        lemma_ans_keep(cf, es0, self.conn.view(), self.es@, h1, rest.skip(1), self.emitted@.to, self.heard@);
                         lemma_quits_applied(cf, self.conn.view(), h1, es0, self.es@, self.pend.view(), rest, self.emitted@, self.heard@, id, ov);
                     }
                     proof {
@@ -1858,7 +1862,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).wf_at(rest, Some(h3s_ev_id(e@))),
             // What h3 wrote on its own is the answer the stream's bytes ask for.
             final(self).ans_at(rest.skip(1)),
-            h3s_talked(old(self).emitted@, old(self).heard@, final(self).emitted@, final(self).heard@),
+            h3s_talked(old(self).emitted@.to, old(self).heard@, final(self).emitted@.to, final(self).heard@),
+            final(self).emitted@.parts == old(self).emitted@.parts,
             final(self).heard@ == heard_after(old(self).heard@, e@),
             h3s_cut(old(self).h3.view(), old(self).heard@, seq![e@], final(self).h3.view(), old(self).conn.view(), final(self).conn.view()),
             // C34: no request lost once the call's outputs are applied (`release_fed` then owes no exemption).
@@ -1892,7 +1897,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 e@,
                 o0,
                 o1,
-            ) && h3s_em_step(old(self).emitted@, added(o0, o1), final(self).emitted@),
+            ) && h3s_em_step(old(self).emitted@.to, added(o0, o1), final(self).emitted@.to),
             // h3 closes only with the connection.
             final(self).h3.view().v_closed() ==> old(self).h3.view().v_closed() || !(final(self).conn.view().v_phase_spec() is Open),
             exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
@@ -1902,7 +1907,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost es0 = self.es@;
         let ghost cf = self.conn.view();
         let ghost pf = self.pend.view();
-        let ghost em0 = self.emitted@;
+        let ghost em0 = self.emitted@.to;
         let ghost hd0 = self.heard@;
         proof {
             lemma_asks();
@@ -1929,7 +1934,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     proof {
                         lemma_one_call_skip(h0, ev);
                         h3::api_spec::h3_codes::lemma_added_empty(Seq::<Output>::empty());
-                        lemma_em_none(self.emitted@);
+                        lemma_em_none(self.emitted@.to);
                         lemma_fed_skip(h0, ev, cf);
                         lemma_feed_skip(h0, pf, rest);
                         lemma_fin_skip(h0, rest);
@@ -2002,7 +2007,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     self.heard = Ghost(heard_after(hd0, ev));
                     let _ = self.apply_outs(outs, app, Ghost(rest), Ghost(Some(id)), Ghost(rest.skip(1)), Tracked(b));
                     proof {
-                        lemma_ans_keep(cf, es0, self.conn.view(), self.es@, h1, rest.skip(1), self.emitted@, self.heard@);
+                        lemma_ans_keep(cf, es0, self.conn.view(), self.es@, h1, rest.skip(1), self.emitted@.to, self.heard@);
                         lemma_quits_applied(cf, self.conn.view(), h1, es0, self.es@, self.pend.view(), rest, self.emitted@, self.heard@, id, ov);
                     }
                     proof {
@@ -2072,7 +2077,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).wf_at(rest, Some(h3s_ev_id(e@))),
             // What h3 wrote on its own is the answer the stream's bytes ask for.
             final(self).ans_at(rest.skip(1)),
-            h3s_talked(old(self).emitted@, old(self).heard@, final(self).emitted@, final(self).heard@),
+            h3s_talked(old(self).emitted@.to, old(self).heard@, final(self).emitted@.to, final(self).heard@),
+            final(self).emitted@.parts == old(self).emitted@.parts,
             final(self).heard@ == heard_after(old(self).heard@, e@),
             h3s_cut(old(self).h3.view(), old(self).heard@, seq![e@], final(self).h3.view(), old(self).conn.view(), final(self).conn.view()),
             // C34: no request lost once the call's outputs are applied (`release_fed` then owes no exemption).
@@ -2106,7 +2112,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 e@,
                 o0,
                 o1,
-            ) && h3s_em_step(old(self).emitted@, added(o0, o1), final(self).emitted@),
+            ) && h3s_em_step(old(self).emitted@.to, added(o0, o1), final(self).emitted@.to),
             // h3 closes only with the connection.
             final(self).h3.view().v_closed() ==> old(self).h3.view().v_closed() || !(final(self).conn.view().v_phase_spec() is Open),
             exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
@@ -2116,7 +2122,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost es0 = self.es@;
         let ghost cf = self.conn.view();
         let ghost pf = self.pend.view();
-        let ghost em0 = self.emitted@;
+        let ghost em0 = self.emitted@.to;
         let ghost hd0 = self.heard@;
         proof {
             lemma_asks();
@@ -2143,7 +2149,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     proof {
                         lemma_one_call_skip(h0, ev);
                         h3::api_spec::h3_codes::lemma_added_empty(Seq::<Output>::empty());
-                        lemma_em_none(self.emitted@);
+                        lemma_em_none(self.emitted@.to);
                         lemma_fed_skip(h0, ev, cf);
                         lemma_feed_skip(h0, pf, rest);
                         lemma_fin_skip(h0, rest);
@@ -2218,8 +2224,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     self.heard = Ghost(heard_after(hd0, ev));
                     let _ = self.apply_outs(outs, app, Ghost(rest), Ghost(Some(id)), Ghost(rest.skip(1)), Tracked(b));
                     proof {
-                        lemma_ans_keep(cf, es0, self.conn.view(), self.es@, h1, rest.skip(1), self.emitted@, self.heard@);
-                        crate::h3s_quits::lemma_quits_keep(cf, es0, self.conn.view(), self.es@, h1, rest.skip(1), self.emitted@, self.heard@, None);
+                        lemma_ans_keep(cf, es0, self.conn.view(), self.es@, h1, rest.skip(1), self.emitted@.to, self.heard@);
+                        crate::h3s_quits::lemma_quits_keep(cf, es0, self.conn.view(), self.es@, h1, rest.skip(1), self.emitted@.to, self.heard@, None);
                     }
                     proof {
                         h3::api_spec::h3_codes::lemma_added_empty(os);
@@ -2353,7 +2359,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let rk = rest.skip(k);
         &&& self.wf_at(rk, None)
         &&& self.ans_at(rk)
-        &&& h3s_talked(s0.emitted@, s0.heard@, self.emitted@, self.heard@)
+        &&& h3s_talked(s0.emitted@.to, s0.heard@, self.emitted@.to, self.heard@)
+        &&& self.emitted@.parts == s0.emitted@.parts
         &&& self.started
         &&& self.conn.view().streams.events.len() == 0
         &&& h3s_batch_ok(self.es@, rk)
@@ -2362,7 +2369,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &&& app_grew(a0, a)
         &&& pump_kept(self.conn.view(), s0.conn.view())
         &&& v_fed(s0.h3.view(), rest.take(k), self.h3.view())
-        &&& h3s_fed_em(s0.h3.view(), s0.emitted@, rest.take(k), self.h3.view(), self.emitted@)
+        &&& h3s_fed_em(s0.h3.view(), s0.emitted@.to, rest.take(k), self.h3.view(), self.emitted@.to)
         &&& h3s_run(s0.h3.view(), rest.take(k), self.h3.view(), s0.conn.view(), self.conn.view())
         &&& self.heard@ == heard_through(s0.heard@, rest.take(k))
         &&& h3s_cut(s0.h3.view(), s0.heard@, rest.take(k), self.h3.view(), s0.conn.view(), self.conn.view())
@@ -2389,7 +2396,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             m.fed_to(s0, rest, k, a0, a1, path),
             self.wf_at(rest.skip(k).skip(1), None),
             self.ans_at(rest.skip(k).skip(1)),
-            h3s_talked(m.emitted@, m.heard@, self.emitted@, self.heard@),
+            h3s_talked(m.emitted@.to, m.heard@, self.emitted@.to, self.heard@),
+            self.emitted@.parts == m.emitted@.parts,
             self.heard@ == heard_after(m.heard@, rest[k]),
             h3s_cut(m.h3.view(), m.heard@, seq![rest[k]], self.h3.view(), m.conn.view(), self.conn.view()),
             m.h3.view().v_closed() ==> self.h3.view().v_closed() && self.conn.view().lc == m.conn.view().lc,
@@ -2402,7 +2410,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             pump_kept(self.conn.view(), m.conn.view()),
             h3s_shut_ok(self.view()),
             exists|o0: Seq<Output>, o1: Seq<Output>| #[trigger] v_one_call(m.h3.view(), self.h3.view(), rest[k], o0, o1)
-                && h3s_em_step(m.emitted@, added(o0, o1), self.emitted@),
+                && h3s_em_step(m.emitted@.to, added(o0, o1), self.emitted@.to),
             exists|c: SpecConn| #[trigger] h3s_fed_one(m.h3.view(), self.h3.view(), rest[k], m.conn.view(), c) && self.conn.view().lc == c.lc,
             exists|pe: Seq<Seq<SpecPending>>| #[trigger] pq_path(m.pend.view(), self.pend.view(), pe),
         ensures
@@ -2414,15 +2422,15 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         assert(rest.take(k + 1) =~= rest.take(k).push(rest[k]));
         lemma_pump_kept_trans(self.conn.view(), m.conn.view(), s0.conn.view());
         lemma_app_trans(a0, a1, a2);
-        lemma_talked_trans(s0.emitted@, s0.heard@, m.emitted@, m.heard@, self.emitted@, self.heard@);
+        lemma_talked_trans(s0.emitted@.to, s0.heard@, m.emitted@.to, m.heard@, self.emitted@.to, self.heard@);
         let (o0, o1) = choose|o0: Seq<Output>, o1: Seq<Output>|
             #[trigger] v_one_call(m.h3.view(), self.h3.view(), rest[k], o0, o1)
-                && h3s_em_step(m.emitted@, added(o0, o1), self.emitted@);
+                && h3s_em_step(m.emitted@.to, added(o0, o1), self.emitted@.to);
         crate::h3_server_compose::lemma_h3s_fed_push(
             s0.h3.view(), rest.take(k), m.h3.view(), rest[k], self.h3.view(), o0, o1,
         );
         crate::h3_server_compose::lemma_h3s_fed_em_push(
-            s0.h3.view(), s0.emitted@, rest.take(k), m.h3.view(), m.emitted@, rest[k], self.h3.view(), self.emitted@, o0, o1,
+            s0.h3.view(), s0.emitted@.to, rest.take(k), m.h3.view(), m.emitted@.to, rest[k], self.h3.view(), self.emitted@.to, o0, o1,
         );
         let c = choose|c: SpecConn| #[trigger] h3s_fed_one(m.h3.view(), self.h3.view(), rest[k], m.conn.view(), c) && self.conn.view().lc == c.lc;
         lemma_run_push(
@@ -2457,7 +2465,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_fed(ev_load(rk[0])) + m_c_small(),
             final(self).wf_at(rk.skip(1), None),
             final(self).ans_at(rk.skip(1)),
-            h3s_talked(old(self).emitted@, old(self).heard@, final(self).emitted@, final(self).heard@),
+            h3s_talked(old(self).emitted@.to, old(self).heard@, final(self).emitted@.to, final(self).heard@),
+            final(self).emitted@.parts == old(self).emitted@.parts,
             final(self).started,
             final(self).conn.view().streams.events.len() == 0,
             h3s_batch_ok(final(self).es@, rk.skip(1)),
@@ -2474,7 +2483,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 rk[0],
                 o0,
                 o1,
-            ) && h3s_em_step(old(self).emitted@, added(o0, o1), final(self).emitted@),
+            ) && h3s_em_step(old(self).emitted@.to, added(o0, o1), final(self).emitted@.to),
             // The connection closed for an error h3 reported, with its code, and for nothing else (`h3s_fed_one`).
             exists|c: SpecConn| #[trigger] h3s_fed_one(old(self).h3.view(), final(self).h3.view(), rk[0], old(self).conn.view(), c)
                 && final(self).conn.view().lc == c.lc,
@@ -2561,7 +2570,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + rest.len() * m_h3s_event() + 16 * h3s_events_load(rest),
             final(self).wf(),
-            h3s_talked(old(self).emitted@, old(self).heard@, final(self).emitted@, final(self).heard@),
+            h3s_talked(old(self).emitted@.to, old(self).heard@, final(self).emitted@.to, final(self).heard@),
+            final(self).emitted@.parts == old(self).emitted@.parts,
             final(self).started,
             final(self).conn.view().streams.events.len() == 0,
             final(app).wf(),
@@ -2570,7 +2580,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             app_grew(old(app)@, final(app)@),
             pump_kept(final(self).conn.view(), old(self).conn.view()),
             v_fed(old(self).h3.view(), rest, final(self).h3.view()),
-            h3s_fed_em(old(self).h3.view(), old(self).emitted@, rest, final(self).h3.view(), final(self).emitted@),
+            h3s_fed_em(old(self).h3.view(), old(self).emitted@.to, rest, final(self).h3.view(), final(self).emitted@.to),
             h3s_run(old(self).h3.view(), rest, final(self).h3.view(), old(self).conn.view(), final(self).conn.view()),
             h3s_cut(old(self).h3.view(), old(self).heard@, rest, final(self).h3.view(), old(self).conn.view(), final(self).conn.view()),
             // Rulings H34F-R18, H34F-R19: the queue changes only by order-keeping operations (`crate::h3s_rr`).
@@ -2589,12 +2599,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             assert(self.fed_to(s0, rest, 0, a0, a0, path)) by {
                 reveal(H3ServerG::fed_to);
                 lemma_pump_kept_refl(self.conn.view());
-                lemma_talked_refl(self.emitted@, self.heard@);
+                lemma_talked_refl(self.emitted@.to, self.heard@);
                 assert(rest.take(0) =~= Seq::<SpecStreamEvent>::empty());
                 assert(rest.skip(0) =~= rest);
                 lemma_run_empty(self.h3.view(), self.conn.view());
                 lemma_cut_empty(self.h3.view(), self.heard@, self.conn.view());
-                crate::h3_server_compose::lemma_h3s_fed_em_none(self.h3.view(), self.emitted@);
+                crate::h3_server_compose::lemma_h3s_fed_em_none(self.h3.view(), self.emitted@.to);
             }
             lemma_fed_ends(rest);
         }
@@ -2757,8 +2767,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_pump_kept_ensures(self.conn.view(), c1);
             assert(!h3s_tracks(self.h3.view(), id));
             lemma_ans_release(c1, self.conn.view(), self.h3.view(), self.es@, id);
-            lemma_ans_keep(c1, self.es@, self.conn.view(), h3s_es_next(c1, self.conn.view(), self.es@), self.h3.view(), rk.skip(1), self.emitted@, self.heard@);
-                crate::h3s_quits::lemma_quits_keep(c1, self.es@, self.conn.view(), h3s_es_next(c1, self.conn.view(), self.es@), self.h3.view(), rk.skip(1), self.emitted@, self.heard@, None);
+            lemma_ans_keep(c1, self.es@, self.conn.view(), h3s_es_next(c1, self.conn.view(), self.es@), self.h3.view(), rk.skip(1), self.emitted@.to, self.heard@);
+                crate::h3s_quits::lemma_quits_keep(c1, self.es@, self.conn.view(), h3s_es_next(c1, self.conn.view(), self.es@), self.h3.view(), rk.skip(1), self.emitted@.to, self.heard@, None);
             if term {
                 lemma_batch_terminal(self.es@, rk, id);
                 lemma_es_release(c1, self.conn.view(), self.h3.view(), self.es@, id, rk);

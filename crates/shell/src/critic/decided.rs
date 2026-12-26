@@ -246,6 +246,27 @@ pub proof fn lemma_pto_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# An endpoint MUST NOT set its PTO timer for the Application Data
+//# packet number space until the handshake is confirmed.
+/// MM-170 (fixed): one for 1-RTT packets before the handshake is complete, however late the clock is.
+pub proof fn lemma_pto_unfinished_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, x: Addr)
+    requires
+        0 <= j < ls.len(),
+        0 <= m < ls[j].acts.len(),
+        one_address(h, ls[j], x),
+        ls[j].acts[m] == (Act::Pto { k: PacketKind::OneRtt }),
+        !hs_complete(h, cfg, ls[j], ls[j].acts.take(m)),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    reveal(pto_due);
+    assert(!ruled_right(h, cfg, ls[j], ls[j].acts, m));
+    assert(!rulings_kept(h, cfg, ls[j])) by {
+        reveal(rulings_kept);
+    }
+}
+
 /// A probe timeout that expires while the amplification limit lets nothing go is refused.
 pub proof fn lemma_pto_shut_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, k: PacketKind, x: Addr)
     requires

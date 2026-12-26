@@ -24,7 +24,7 @@ use crate::frame::*;
 #[allow(unused_imports)]
 use crate::message::*;
 #[cfg(verus_keep_ghost)]  // proof fns: erased in a plain build
-use crate::req_head::lemma_first_event;
+use crate::req_head::{lemma_first_event, lemma_request_head_fin, rfc_request_head};
 #[allow(unused_imports)]
 use crate::request::*;
 
@@ -68,6 +68,50 @@ pub open spec fn rfc_own_status(b: Seq<u8>) -> Option<u16> {
 /// `w` is the bare response the bytes `b` of a request stream ask h3 itself for.
 pub open spec fn own_answer(b: Seq<u8>, w: Seq<u8>) -> bool {
     rfc_own_status(b) matches Some(s) && response_wire(w, empty_response(s))
+}
+
+/// A stream that ended without an error has a header section.
+proof fn lemma_whole_head(b: Seq<u8>)
+    requires
+        rfc_request_stream(b, true).1 is None,
+    ensures
+        rfc_request_stream(b, true).0.len() > 0,
+        rfc_request_stream(b, true).0[0] is Head,
+    decreases b.len(),
+{
+    hide(rfc_headers);
+    let none = Seq::<SpecReqEvent>::empty();
+    let ph = Phase::AwaitHeaders;
+    lemma_frame_header_bounds(b);
+    if let Some((h, ty, len)) = rfc_frame_header(b) {
+        let p = b.skip(h as int);
+        if rfc_req_header_error(ph, ty, len) is None && ty != FRAME_DATA && p.len() >= len {
+            if ty == FRAME_HEADERS {
+                if let Ok((ev, ph2)) = rfc_headers(ph, p.take(len as int)) {
+                    assert(ev is Head) by {
+                        reveal(rfc_headers);
+                    }
+                    lemma_first_event(p.skip(len as int), ph2, none.push(ev), true);
+                }
+            } else {
+                lemma_whole_head(p.skip(len as int));
+            }
+        }
+    }
+}
+
+/// So its bytes ask for an answer: they hold a request, or one that h3 answers itself.
+pub proof fn lemma_whole_asks(b: Seq<u8>)
+    requires
+        rfc_request_stream(b, true).1 is None,
+    ensures
+        rfc_request_head(b) is Some || rfc_own_status(b) is Some,
+{
+    lemma_whole_head(b);
+    lemma_request_head_fin(b, true);
+    reveal(rfc_own_status);
+    lemma_own_of_stays(b, Seq::empty(), true, false);
+    assert(b + Seq::<u8>::empty() =~= b);
 }
 
 /// More bytes, or the end of the stream, leave the status as it is.
@@ -148,6 +192,7 @@ proof fn lemma_answered_write(id: u64, status: u16, cx: Ctx, o: Seq<SpecOutput>,
         0 <= j < o.len(),
         o[j] is StreamWrite,
     ensures
+        o[j]->StreamWrite_fin,
         cx.send_open,
         response_wire(o[j]->StreamWrite_data, empty_response(status)),
 {
@@ -176,6 +221,7 @@ proof fn lemma_req_write(
         o[j] is StreamWrite,
     ensures
         cx.send_open,
+        o[j]->StreamWrite_fin,
         response_wire(o[j]->StreamWrite_data, empty_response(r.1)),
         r.0 >= 0 ==> r.0 < evs.len() && evs[r.0] is Head && own_head(evs[r.0]->Head_0) == Some(r.1),
         r.0 < 0 ==> err == Some(ReqError::HeadTooLarge) && r.1 == 431,
@@ -284,6 +330,7 @@ proof fn lemma_own_fed(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bo
         o[j] is StreamWrite,
     ensures
         own_answer(new.v_req_hist(id).0, o[j]->StreamWrite_data),
+        o[j]->StreamWrite_fin,
         v_state_before(old, id).send_open,
         !new.v_closed() && new.v_req_known(id) ==> !new.v_req_state(id)->0.send_open,
 {
@@ -340,9 +387,9 @@ pub proof fn lemma_own_on_stream_data(old: SpecH3, new: SpecH3, id: u64, data: S
     }
 }
 
-/// Every write of `o` has bytes: h3 ends no stream it said nothing on.
+/// Every write of `o` has bytes and ends its stream: h3 ends no stream it said nothing on, and gives its own answers whole.
 pub open spec fn writes_say(o: Seq<SpecOutput>) -> bool {
-    forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite ==> o[i]->StreamWrite_data.len() > 0
+    forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite ==> o[i]->StreamWrite_data.len() > 0 && o[i]->StreamWrite_fin
 }
 
 /// A response on the wire is not empty: it begins with a HEADERS frame.
@@ -372,7 +419,7 @@ pub proof fn lemma_own_says(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fi
     let o = outs_view(o1);
     super::h3_codes::lemma_added_empty(o1);
     assert(v_req_call(old, new, id, data, fin, o));
-    assert forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite implies o[i]->StreamWrite_data.len() > 0 by {
+    assert forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite implies o[i]->StreamWrite_data.len() > 0 && o[i]->StreamWrite_fin by {
         if old.v_req_receiving(id) || (!old.v_req_known(id) && !v_rejected_id(old, id)) {
             lemma_own_fed(old, new, id, data, fin, o, i);
             let b = new.v_req_hist(id).0;

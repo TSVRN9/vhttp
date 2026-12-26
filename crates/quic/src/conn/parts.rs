@@ -56,7 +56,8 @@ pub(crate) open spec fn wf_parts(
     &&& local_tp_ok(local_tp@)
     &&& server_tp_wf(local_tp@)
     &&& peer_tp matches Some(t) ==> peer_tp_wf(t@)
-    &&& complete ==> (peer_tp is Some && streams is Some) || !(lc.phase_spec() is Open)
+    &&& complete ==> peer_tp is Some || !(lc.phase_spec() is Open)
+    &&& peer_tp is Some ==> streams is Some || !(lc.phase_spec() is Open)
     &&& complete ==> !live_i && !live_h
     &&& chal_used <= 4
     &&& paths.has(hs_path)
@@ -208,10 +209,11 @@ pub(crate) open spec fn sizes_ok(out_log: Seq<SpecOutDatagram>, r: RecSpaces) ->
 //# estimator for the new path to initial values
 /// QC6CUT6-R7 (O4): a path's recovery slot has had at most `epoch_cap` resets, so its validation's
 /// (`rec_step_validated`, epoch + 1) never wraps: only a path's first validation and its eviction reset its slot, and
-/// `Validated` is absorbing.
+/// `Validated` is absorbing. RFC 9000 §8.1: a Handshake packet processed (`seen`) validated the address of the handshake's path.
 #[verifier::opaque]
-pub(crate) open spec fn wf_epoch(r: RecSpaces, paths: Paths) -> bool {
-    forall|q: PathId| #[trigger] paths.has(q) && r.view().cc.contains_key(path_slot(q))
+pub(crate) open spec fn wf_epoch(r: RecSpaces, paths: Paths, seen: bool, hs_path: PathId) -> bool {
+    &&& seen ==> paths.state_spec(hs_path) is Validated
+    &&& forall|q: PathId| #[trigger] paths.has(q) && r.view().cc.contains_key(path_slot(q))
         ==> r.view().cc[path_slot(q)].epoch <= epoch_cap(q, paths.state_spec(q) is Validated)
 }
 

@@ -84,6 +84,8 @@ impl Connection {
             crate::api_spec::crypto_log::hs_fresh(match r { Some(c) => Some(c.view_spec()), None => None }),
             r matches Some(c) ==> c.tls_left_spec() == CRYPTO_SEND_CAP,
             r matches Some(c) ==> c.hs_dl_spec() == hs_deadline(now) && !c.live(PacketKind::OneRtt),
+            r matches Some(c) ==> c.hs_done is No,
+            r matches Some(c) ==> crate::api_spec::conn_held::none_marked(c.view_spec()),
             r matches Some(c) ==> c.phase_spec() is Open,
             r matches Some(c) ==> c.paths.ids() == seq![path] && c.paths.amp_trace(path).len() == 0 && c.paths.path(path).challenge is None && c.paths.retired_spec() == Map::<PathId, crate::path::SpecPath>::empty(),
             r matches Some(c) ==> forall|q: PathId| #[trigger] c.paths.chals(q) == Seq::<(int, Seq<u8>)>::empty(),
@@ -313,6 +315,8 @@ impl Connection {
             r matches Some(c) ==> conn_accept_cids(first@, rand@, c.view_spec()),
             // RFC 9002 §7.7: the first allowance is whole.
             r matches Some(c) ==> c.burst_live(),
+            r matches Some(c) ==> c.view_spec().hs.hs_done is No,
+            r matches Some(c) ==> crate::api_spec::conn_held::none_marked(c.view_spec()),
             old(bud).n() - final(bud).n() <= c_accept(),
             // N7 (COORD-R3): the first path only.
             conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),

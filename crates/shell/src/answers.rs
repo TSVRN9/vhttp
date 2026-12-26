@@ -282,7 +282,7 @@ pub proof fn lemma_same_who(old: SpecServer, u: Unit, new: SpecServer, p: (int, 
 // =====================================================================================================================
 
 /// A frame received is one of a packet opened.
-proof fn lemma_frame_from(h: Seq<Ev>, a: Seq<Act>, i: int) -> (x: (int, int))
+pub proof fn lemma_frame_from(h: Seq<Ev>, a: Seq<Act>, i: int) -> (x: (int, int))
     requires
         0 <= i < frames_in(h, a).len(),
     ensures

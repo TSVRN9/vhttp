@@ -86,6 +86,7 @@ pub(super) open spec fn rec_pushed(r0: RecSpaces, r1: RecSpaces, k: PacketKind, 
     &&& r1.store(k).ents() == r0.store(k).ents().push(r1.store(k).ents().last())
     &&& r1.store(k).ents().last().0 == p.pn
     &&& rec_of(r1.store(k).ents().last().1, p)
+    &&& r1.store(k).ents().last().1.frames@ == crate::rec_frames::descs(p.frames)
     &&& forall|j: PacketKind| sp(j) != sp(k) ==> #[trigger] numbered(r1.ld().steps, j) == numbered(r0.ld().steps, j)
     &&& r1.store(k).ents().last().1.pn == p.pn
     &&& sents(r1.ld().steps) == sents(r0.ld().steps).push((k, rec_view(r1.store(k).ents().last().1)))
@@ -883,6 +884,7 @@ impl Connection {
         &&& c.recv_h == o.recv_h
         &&& c.recv_1 == o.recv_1
         &&& c.peer_cids == o.peer_cids
+        &&& c.dues() == o.dues()
         &&& c.tx_timers(o, now)
         &&& Connection::streams_tx_in(o, c)
     }
@@ -982,6 +984,7 @@ impl Connection {
             old(bud).n() >= 3 * c_tx_com(),
         ensures
             final(self).peer_cids == old(self).peer_cids,
+            final(self).dues() == old(self).dues(),
             sized() ==> final(bud).asked() <= old(bud).asked() + 3 * m_record(),
             final(self).wf(),
             final(self).settled(),

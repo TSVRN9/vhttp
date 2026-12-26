@@ -106,9 +106,7 @@ pub proof fn lemma_retirement_unsent_rejects(h: Seq<Ev>, cfg: SpecConfig, a: Seq
         owes_retire(h, cfg, a, seq),
 {
     reveal(retires_out);
-    let x = told_seqs(frames_in(h, a)).filter(
-        |q: int| carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64)) && !retire_acked(h, a, q as u64),
-    );
+    let x = told_seqs(frames_in(h, a)).filter(|q: int| in_air(h, a, SpecFrame::RetireConnectionId(q as u64)));
     assert(x =~= Set::empty());
 }
 

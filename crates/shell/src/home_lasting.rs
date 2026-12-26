@@ -102,11 +102,12 @@ verus! {
 // What the acts decided, and what the steps did
 // =====================================================================================================================
 
-/// The acts `a` acknowledged only what the first `i` steps did, and lost all that those did.
+/// The acts `a` acknowledged what the first `i` steps did, and lost all that those did.
 #[verifier::opaque]
 pub open spec fn known(a: Seq<Act>, r: LdRun, i: int) -> bool {
     &&& forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) ==> acked(r, i, k).contains(pn)
     &&& forall|u: int, k: PacketKind, y: int| 0 <= u < i && #[trigger] loses_at(r, u, k, y) ==> is_lost(a, k, r.at(u).fl[sp(k)][y].pn)
+    &&& forall|u: int, k: PacketKind, y: int| 0 <= u < i && #[trigger] acks_at(r, u, k, y) ==> is_acked(a, k, r.at(u).fl[sp(k)][y].pn)
 }
 
 /// Packet `y` of those in flight in `k` before step `i`, acknowledged or lost by that step, is so by the step's acts.
@@ -153,6 +154,27 @@ proof fn lemma_known_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
             assert(ys[y] == (Act::Lost { k, pn }));
         }
     }
+    assert forall|u: int, k: PacketKind, y: int| 0 <= u < i + 1 && #[trigger] acks_at(r, u, k, y) implies is_acked(b, k, r.at(u).fl[sp(k)][y].pn) by {
+        let pn = r.at(u).fl[sp(k)][y].pn;
+        if u < i {
+            assert(is_acked(a, k, pn));
+            lemma_acked_on(a, ys, k, pn);
+        } else {
+            let e = y - act->Acked_i;
+            assert(b[a.len() + e] == ys[e]);
+            assert(ys[e] == (Act::Acked { k, pn }));
+        }
+    }
+}
+
+proof fn lemma_acked_on(a: Seq<Act>, ys: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        is_acked(a, k, pn),
+    ensures
+        is_acked(a + ys, k, pn),
+{
+    let n = choose|n: int| 0 <= n < a.len() && ((#[trigger] a[n]) matches Act::Acked { k: k2, pn: p, .. } && k2 == k && p == pn);
+    assert((a + ys)[n] == a[n]);
 }
 
 /// Only an acknowledgement's step gives `Acked` acts.
@@ -194,6 +216,9 @@ proof fn lemma_known_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
         assert(is_lost(a, k, pn));
         let n = choose|n: int| 0 <= n < a.len() && ((#[trigger] a[n]) matches Act::Lost { k: k2, pn: p } && k2 == k && p == pn);
         assert(b[n] == a[n]);
+    }
+    assert forall|u: int, k: PacketKind, y: int| 0 <= u < i && #[trigger] acks_at(r, u, k, y) implies is_acked(b, k, r.at(u).fl[sp(k)][y].pn) by {
+        lemma_acked_on(a, ys, k, r.at(u).fl[sp(k)][y].pn);
     }
 }
 
@@ -500,6 +525,10 @@ proof fn lemma_linked_none(r: LdRun, i: int)
         lemma_sents_grow(r.steps, u, i);
         let x = lemma_in_sents(r, u, k, y);
     }
+    assert forall|u: int, k: PacketKind, y: int| 0 <= u < i && #[trigger] acks_at(r, u, k, y) implies false by {
+        lemma_sents_grow(r.steps, u, i);
+        let x = lemma_in_sents(r, u, k, y);
+    }
     lemma_begun(r, i);
     theorem_declared_in_order(r, i);
     if detected(r, i).len() > 0 {
@@ -538,7 +567,7 @@ proof fn lemma_flying_two(ps: Seq<SpecOutPacket>, m: int, n: int) -> (o: (int, i
 
 /// Of two ack-eliciting packets that left in flight, the one that left first is the acts' first.
 #[verifier::spinoff_prover]
-proof fn lemma_flown_two(h: Seq<Ev>, a: Seq<Act>, m: int, n: int) -> (o: (int, int))
+pub proof fn lemma_flown_two(h: Seq<Ev>, a: Seq<Act>, m: int, n: int) -> (o: (int, int))
     requires
         0 <= m < n < flights(h, a).len(),
         elic(flights(h, a)[m].p) && elic(flights(h, a)[n].p),
@@ -1686,6 +1715,10 @@ proof fn lemma_linked_on(a: Seq<Act>, e: LdRun, r: LdRun)
     assert forall|u: int, k: PacketKind, y: int| 0 <= u < o && #[trigger] loses_at(r, u, k, y) implies is_lost(a, k, r.at(u).fl[sp(k)][y].pn) by {
         lemma_same_step(e, r, u);
         assert(loses_at(e, u, k, y));
+    }
+    assert forall|u: int, k: PacketKind, y: int| 0 <= u < o && #[trigger] acks_at(r, u, k, y) implies is_acked(a, k, r.at(u).fl[sp(k)][y].pn) by {
+        lemma_same_step(e, r, u);
+        assert(acks_at(e, u, k, y));
     }
 }
 

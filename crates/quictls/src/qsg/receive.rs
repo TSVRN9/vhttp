@@ -1240,10 +1240,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let v = self.view();
         reveal(mid_sound);
         if v.v_conn_spec().v_phase_spec() is Open && !rx_over(v.kp, v.failed_lh) {
-            assert(self.wf()) by {
+            assert(self.wf_mid()) by {
                 self.s.lemma_wf();
             }
-            self.lemma_wf();
+            self.lemma_mid();
             assert(crate::api_spec::qs_link::rx_pkts(v.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v.log)) by {
                 reveal(crate::api_spec::qs_link::taken_same);
             }
