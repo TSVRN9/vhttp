@@ -228,7 +228,7 @@ fn feed(w: &mut Meter, p: bool, s: &mut Streams, f: &Frame, got: &mut Vec<u8>) {
             return;
         }
         w.run(|| {
-            s.deliver_some_b(4096, &mut ev, bud!());
+            s.deliver_some_b(quic::conn::B_PUMP, &mut ev, bud!());
             s.on_polled_all_b(&ev, bud!());
         });
     }

@@ -17,6 +17,8 @@ use quic::route::MAX_CONNS;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::fair::{head_pumped, ring_grew, ring_popped};
+#[cfg(verus_keep_ghost)]
+use crate::flushed::others_kept;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::rand_of;
 use crate::io::{Io, Pool, RAND_POOL};
@@ -121,7 +123,7 @@ pub open spec fn booted(s: SpecServer) -> bool {
 /// What `record` takes: an `Io` observation `observe_ok` admits, a clock read with its monotone `now`.
 pub open spec fn observable(e: Ev, last_now: u64) -> bool {
     match e {
-        Ev::Clock { read, now, .. } => now == if read > last_now {
+        Ev::Clock { read, now, .. } => read < u64::MAX && now == if read > last_now {
             read
         } else {
             last_now
@@ -311,6 +313,25 @@ pub open spec fn request_met(c: ConnId, vs: Seq<SpecServer>, j: int) -> bool {
     ||| j + 1 < vs.len() && vs[j + 1].slots.contains_key(c) && shell_answered(vs[j].slots[c].q, vs[j + 1].slots[c].q)
 }
 
+/// The unit whose views are `vs` moved no connection from `old` on but `c`, and answered its next request, unless at some view none was
+/// due; or it moved none.
+#[verifier::opaque]
+pub open spec fn unit_served(old: SpecServer, c: ConnId, vs: Seq<SpecServer>) -> bool {
+    &&& vs.len() > 0
+    &&& others_kept(old, Some(c), vs.last())
+    &&& vs.len() == 1 && vs[0].slots == old.slots || exists|j: int| 0 <= j < vs.len() && #[trigger] request_met(c, vs, j)
+}
+
+pub proof fn lemma_served_none(old: SpecServer, c: ConnId, new: SpecServer)
+    requires
+        new.slots == old.slots,
+    ensures
+        unit_served(old, c, seq![new]),
+{
+    reveal(unit_served);
+    reveal(others_kept);
+}
+
 /// The tail of a unit's result `r` ends at `new`.
 pub open spec fn tail_ok(r: UnitOut, new: SpecServer) -> bool {
     &&& slot_tail(r.1@, r.2@)
@@ -371,6 +392,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             crate::master::params_ok(self.view().cfg),
             // and names no connection
             crate::tp_ids::params_plain(self.view().cfg),
+            crate::tp_ids::params_wide(self.view().cfg),
     ;
 
     /// The sizes the bytes of `boot` are counted with.
@@ -470,6 +492,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             end ==> !conn_open(r.2@[0].slots[c].q),
             r.0 == Some(c) && r.1@ == c,
             tail_ok(r, final(self).view()),
+            unit_served(old(self).view(), r.1@, r.2@),
             // the schedule's view of the backlog ring (`fair`)
             ring_grew(old(self).view().backlog, final(self).view().backlog),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
@@ -509,6 +532,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             ),
             admitted_ok(old(self).view(), r.2@[0]),
             tail_ok(r, final(self).view()),
+            unit_served(old(self).view(), r.1@, r.2@),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
             // the schedule's view of the backlog ring (`fair`)
@@ -540,6 +564,7 @@ pub trait Units<'a>: Sized + private::Sealed {
                 r.2@[0],
             ),
             tail_ok(r, final(self).view()),
+            unit_served(old(self).view(), r.1@, r.2@),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
             // the schedule's view of the backlog ring (`fair`)
@@ -575,6 +600,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             r.0 == Some(c) && r.1@ == c,
             unit_ok(old(self).view(), Unit::Timer { now, rnd: rand_of(rnd@) }, r.2@[0]),
             tail_ok(r, final(self).view()),
+            unit_served(old(self).view(), r.1@, r.2@),
             units_frame(old(self).view(), final(self).view(), Some(c)),
             unit_frame(old(self).view(), final(self).view(), r.0),
             ring_grew(old(self).view().backlog, final(self).view().backlog),
@@ -607,6 +633,7 @@ pub trait Units<'a>: Sized + private::Sealed {
                 res.0.2@[0],
             ),
             tail_ok(res.0, final(self).view()),
+            unit_served(old(self).view(), res.0.1@, res.0.2@),
             units_frame(old(self).view(), final(self).view(), Some(res.0.1@)),
             unit_frame(old(self).view(), final(self).view(), res.0.0),
             // the ring's head was served, unless the unit is deferred

@@ -68,7 +68,7 @@ fn out_of_order_frames() {
     assert!(!s.stream_backlog());
     s.on_polled_all(&ev);
     assert!(s.stream_backlog());
-    let _ = s.deliver_some(4096, &mut ev);
+    let _ = s.deliver_some(quic::conn::B_PUMP, &mut ev);
     assert_eq!(ev, vec![D(4, b"hel", false), D(4, b"lo", true)]);
     assert!(!s.stream_backlog());
 }
@@ -101,7 +101,7 @@ fn reset_after_queued_dropped_on_pop() {
     assert_eq!(feed(&mut s, rst), (Ok(()), vec![StreamEvent::Reset { id: 2, code: 7 }]));
     assert_eq!(s.open_streams(), 1);
     let mut ev = Vec::new();
-    let _ = s.deliver_some(4096, &mut ev);
+    let _ = s.deliver_some(quic::conn::B_PUMP, &mut ev);
     assert_eq!(ev, vec![]);
     assert_eq!(s.open_streams(), 1);
     assert!(!s.stream_backlog());

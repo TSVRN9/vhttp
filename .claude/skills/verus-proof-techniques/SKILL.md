@@ -173,7 +173,7 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 65. **An exec fn's `Some` arm in a lemma of the two states.** `quic::Connection::collect_frames_b` 96% to 32% in dev (8.07M in the whole crate before) with the packet it just made described by
     `lemma_packet_made`, and `make_packet` asking for less (seed 0).
 66. **Scope the `reveal` of a step fn.** `shell::shut::lemma_shut_upto` 72% to 24% with `reveal(led_next)` inside one `assert .. by` and the filled case in its own lemma (dev, seed 0).
-67. **A `hide` of what the fn cannot reach crashes the whole-crate run only.** `dev.sh` warns "hide(..) reaches nothing here": delete that `hide` before `quick.sh`.
+67. **A `hide` of what the fn cannot reach crashes the whole-crate run only.** `dev.sh` warns "hide(..) reaches nothing here": delete that `hide` before `quick.sh`. It does not name the fn: look for one with `hide(f)` whose `requires` reach `f` only through an opaque predicate that the body never reveals (`replies::lemma_owed_waits`, `told_ok`).
 68. **A closed `wf` handed to pure lemmas: one opaque name for the facts they read.** `quic::RecvPns::lemma_held_why` ran out (150%) with `wf` and the lemma calls in one body; with `held_at`, revealed in one
     lemma each side, the module's dearest is what it was before (dev, seed 0). `(x - 1) as u64` at `x == 0` is no known value: write `x == 0 || ..`.
 69. **Cut where the run ends and one step begins.** When: a lemma over `run[k]`, `run[k + 1]` calls a step theorem and then indexes into the result. Move: the indexing in a lemma of the two states and the step fn

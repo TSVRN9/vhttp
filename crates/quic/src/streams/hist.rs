@@ -134,6 +134,7 @@ pub proof fn lemma_frame_set_add(a: Seq<SpecFrame>, b: Seq<SpecFrame>)
 /// `poll_frames`'s step: nothing received or written, the frames `sf` sent (`tx_gained`).
 pub proof fn lemma_hist_poll(s0: Streams, s1: Streams, sf: Seq<SpecFrame>)
     requires
+        turn_by(s0, s1),
         rx_kept(s0, s1),
         s1.tx_hist() == s0.tx_hist(),
         codes_same(s0, s1),
@@ -141,7 +142,7 @@ pub proof fn lemma_hist_poll(s0: Streams, s1: Streams, sf: Seq<SpecFrame>)
     ensures
         hist_sent(s0, s1, ISet::empty(), None, frame_set(sf)),
 {
-    reveal(hist_by);
+    reveal(hist_core);
     assert forall|x: u64| rx_part_same(s0.rx_spec(x), #[trigger] s1.rx_spec(x)) && stop_moved(s0.rx_spec(x).stop, s1.rx_spec(x).stop, false) by {
         assert(rx_part_kept(s0.rx_spec(x), s1.rx_spec(x)));
     }
@@ -397,8 +398,26 @@ pub open spec fn hist_sent(s0: Streams, s1: Streams, src: ISet<SpecFrame>, w: Op
 }
 
 /// `hist_sent` of an op that may stop reading stream `stp` (`stop_sending`; no other op stops one).
-#[verifier::opaque]
 pub open spec fn hist_by(
+    s0: Streams,
+    s1: Streams,
+    src: ISet<SpecFrame>,
+    w: Option<(u64, Seq<u8>)>,
+    out: ISet<SpecFrame>,
+    stp: Option<u64>,
+) -> bool {
+    // No stream waits longer to be read for what the op did (turns.rs).
+    hist_core(s0, s1, src, w, out, stp) && turn_by(s0, s1)
+}
+
+/// `hist_quiet` of a delivery: what it does to the queue is `turn_served`.
+pub open spec fn hist_served(s0: Streams, s1: Streams) -> bool {
+    hist_core(s0, s1, ISet::empty(), None, ISet::empty(), None)
+}
+
+/// `hist_by` but the queue.
+#[verifier::opaque]
+pub open spec fn hist_core(
     s0: Streams,
     s1: Streams,
     src: ISet<SpecFrame>,
@@ -605,7 +624,7 @@ pub proof fn lemma_sent_writes(s0: Streams, s1: Streams, out: ISet<SpecFrame>)
     ensures
         s1.tx_hist() == s0.tx_hist(),
 {
-    reveal(hist_by);
+    reveal(hist_core);
 }
 
 /// Streams left alone, under frames none of which is a STREAM frame.
@@ -618,8 +637,9 @@ pub proof fn lemma_sent_none(s: Streams, out: ISet<SpecFrame>)
 {
     lemma_tops_within(s);
     lemma_tops_refl(s, s);
+    lemma_turn_refl(s);
     lemma_hist_same(s, s, ISet::empty());
-    reveal(hist_by);
+    reveal(hist_core);
 }
 
 pub proof fn lemma_frame_set_empty()
@@ -645,6 +665,7 @@ pub open spec fn hist_fresh(s: Streams) -> bool {
 /// The same pieces and the same writes: a quiet step.
 pub proof fn lemma_hist_same(s0: Streams, s1: Streams, src: ISet<SpecFrame>)
     requires
+        turn_by(s0, s1),
         rx_kept(s0, s1),
         s1.tx_hist() == s0.tx_hist(),
         codes_same(s0, s1),
@@ -668,6 +689,7 @@ pub proof fn lemma_hist_same(s0: Streams, s1: Streams, src: ISet<SpecFrame>)
 /// `lemma_hist_same` of an op that may stop reading stream `stp`.
 pub proof fn lemma_hist_stop(s0: Streams, s1: Streams, src: ISet<SpecFrame>, stp: Option<u64>)
     requires
+        turn_by(s0, s1),
         rx_same(s0, s1),
         stopped_by(s0, s1, stp),
         s1.tx_hist() == s0.tx_hist(),
@@ -676,7 +698,21 @@ pub proof fn lemma_hist_stop(s0: Streams, s1: Streams, src: ISet<SpecFrame>, stp
     ensures
         hist_by(s0, s1, src, None, ISet::empty(), stp),
 {
-    reveal(hist_by);
+    lemma_core_stop(s0, s1, src, stp);
+}
+
+/// `lemma_hist_stop` but the queue.
+pub proof fn lemma_core_stop(s0: Streams, s1: Streams, src: ISet<SpecFrame>, stp: Option<u64>)
+    requires
+        rx_same(s0, s1),
+        stopped_by(s0, s1, stp),
+        s1.tx_hist() == s0.tx_hist(),
+        codes_same(s0, s1),
+        tops_kept(s0, s1),
+    ensures
+        hist_core(s0, s1, src, None, ISet::empty(), stp),
+{
+    reveal(hist_core);
     reveal(tops_kept);
     assert forall|x: u64| ins_from(s0.rx_spec(x).ins, #[trigger] s1.rx_spec(x).ins, x, src) by {
         assert forall|k: int| 0 <= k < s1.rx_spec(x).ins.len() implies s0.rx_spec(x).ins.contains(
@@ -689,6 +725,29 @@ pub proof fn lemma_hist_stop(s0: Streams, s1: Streams, src: ISet<SpecFrame>, stp
         lemma_same_writes(s0, s1, x);
         assert(s0.wrote(x) + write_on(None, x) =~= s0.wrote(x));
     }
+}
+
+/// `lemma_hist_same` but the queue: a delivery.
+pub proof fn lemma_core_same(s0: Streams, s1: Streams)
+    requires
+        rx_kept(s0, s1),
+        s1.tx_hist() == s0.tx_hist(),
+        codes_same(s0, s1),
+        tops_kept(s0, s1),
+    ensures
+        hist_served(s0, s1),
+{
+    assert(rx_same(s0, s1)) by {
+        assert forall|x: u64| rx_part_same(s0.rx_spec(x), #[trigger] s1.rx_spec(x)) by {
+            assert(rx_part_kept(s0.rx_spec(x), s1.rx_spec(x)));
+        }
+    }
+    assert(stopped_by(s0, s1, None)) by {
+        assert forall|x: u64| stop_moved(s0.rx_spec(x).stop, (#[trigger] s1.rx_spec(x)).stop, false) by {
+            assert(rx_part_kept(s0.rx_spec(x), s1.rx_spec(x)));
+        }
+    }
+    lemma_core_stop(s0, s1, ISet::empty(), None);
 }
 
 pub proof fn lemma_tops_id(s: Streams)
@@ -708,12 +767,14 @@ pub proof fn lemma_hist_refl(s: Streams, src: ISet<SpecFrame>)
         hist_step(s, s, src, None),
 {
     lemma_tops_refl(s, s);
+    lemma_turn_refl(s);
     lemma_hist_same(s, s, src);
 }
 
 /// Nothing received, `w` written: a step.
 pub proof fn lemma_hist_app(s0: Streams, s1: Streams, w: Option<(u64, Seq<u8>)>)
     requires
+        turn_by(s0, s1),
         forall|x: u64| #[trigger] s1.rx_spec(x) == s0.rx_spec(x),
         forall|x: u64| #[trigger] s1.wrote(x) == s0.wrote(x) + write_on(w, x),
         w is None ==> s1.tx_hist() == s0.tx_hist(),
@@ -723,7 +784,7 @@ pub proof fn lemma_hist_app(s0: Streams, s1: Streams, w: Option<(u64, Seq<u8>)>)
     ensures
         hist_step(s0, s1, ISet::empty(), w),
 {
-    reveal(hist_by);
+    reveal(hist_core);
     reveal(tops_kept);
     assert forall|x: u64| ins_from(s0.rx_spec(x).ins, #[trigger] s1.rx_spec(x).ins, x, ISet::empty()) by {
         assert forall|k: int| 0 <= k < s1.rx_spec(x).ins.len() implies s0.rx_spec(x).ins.contains(
@@ -742,7 +803,7 @@ pub proof fn lemma_hist_empty_write(s0: Streams, s1: Streams, w: Option<(u64, Se
     ensures
         hist_step(s0, s1, ISet::empty(), w),
 {
-    reveal(hist_by);
+    reveal(hist_core);
     assert forall|x: u64| #[trigger] s1.wrote(x) == s0.wrote(x) + write_on(w, x) by {
         assert(s1.wrote(x) == s0.wrote(x) + write_on(None, x));
         assert(write_on(w, x) =~= write_on(None, x));
@@ -771,7 +832,33 @@ pub proof fn lemma_sent_trans(
     ensures
         hist_sent(s0, s2, src, if w1 is Some { w1 } else { w2 }, a.union(b)),
 {
-    reveal(hist_by);
+    lemma_core_trans(s0, s1, s2, src1, src2, src, w1, w2, a, b);
+    lemma_turn_trans(s0, s1, s2);
+}
+
+/// `lemma_sent_trans` but the queue.
+pub proof fn lemma_core_trans(
+    s0: Streams,
+    s1: Streams,
+    s2: Streams,
+    src1: ISet<SpecFrame>,
+    src2: ISet<SpecFrame>,
+    src: ISet<SpecFrame>,
+    w1: Option<(u64, Seq<u8>)>,
+    w2: Option<(u64, Seq<u8>)>,
+    a: ISet<SpecFrame>,
+    b: ISet<SpecFrame>,
+)
+    requires
+        hist_core(s0, s1, src1, w1, a, None),
+        hist_core(s1, s2, src2, w2, b, None),
+        src1.subset_of(src),
+        src2.subset_of(src),
+        w1 is None || w2 is None,
+    ensures
+        hist_core(s0, s2, src, if w1 is Some { w1 } else { w2 }, a.union(b), None),
+{
+    reveal(hist_core);
     assert forall|x: u64| #[trigger] s0.wrote(x).len() <= s1.wrote(x).len() by {
         assert(s1.wrote(x) == s0.wrote(x) + write_on(w1, x));
     }
@@ -821,6 +908,22 @@ pub proof fn lemma_sent_trans(
         assert(s1.wrote(x) == s0.wrote(x) + write_on(w1, x));
         assert(s2.wrote(x) =~= s0.wrote(x) + write_on(w, x));
     }
+}
+
+/// A delivery, then anything that takes, writes and sends nothing.
+pub proof fn lemma_hist_served_quiet(s0: Streams, s1: Streams, s2: Streams)
+    requires
+        hist_served(s0, s1),
+        turn_served(s0, s1),
+        hist_quiet(s1, s2),
+    ensures
+        hist_served(s0, s2),
+        turn_served(s0, s2),
+{
+    let e = ISet::<SpecFrame>::empty();
+    lemma_core_trans(s0, s1, s2, e, e, e, None, None, e, e);
+    assert(e.union(e) =~= e);
+    lemma_served_then(s0, s1, s2);
 }
 
 /// `hist_sent`, then a quiet step.
@@ -881,7 +984,7 @@ pub proof fn lemma_hist_more(s0: Streams, s1: Streams, a: ISet<SpecFrame>, b: IS
     ensures
         hist_step(s0, s1, b, w),
 {
-    reveal(hist_by);
+    reveal(hist_core);
     if b == ISet::<SpecFrame>::empty() {
         assert(a =~= b);
     }
@@ -919,7 +1022,7 @@ pub proof fn lemma_sent_codes(s0: Streams, s1: Streams, out: ISet<SpecFrame>)
         forall|x: u64| #[trigger] s1.reset_code(x) == s0.reset_code(x),
         forall|x: u64| (#[trigger] s1.rx_spec(x)).stop == s0.rx_spec(x).stop,
 {
-    reveal(hist_by);
+    reveal(hist_core);
     reveal(peer_step);
     assert forall|x: u64| #[trigger] s1.reset_code(x) == s0.reset_code(x) by {
         if s1.reset_code(x) is Some && s0.reset_code(x) is None {

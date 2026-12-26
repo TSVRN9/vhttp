@@ -15,6 +15,8 @@ use super::h3_step::*;
 use super::h3_view::SpecH3;
 #[allow(unused_imports)]
 use super::h3_vocab::*;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use super::h3_silent::h3_unasked;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::h3_wtgt::{fed_e0, fed_ne, h3_quiet_open};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -231,12 +233,17 @@ pub proof fn lemma_rs_on_stop_sending(old: SpecH3, new: SpecH3, id: u64, code: u
 // Ruling H34F5-R2: a request handed to the application has its head in the history
 // =============================================================================
 
-/// Every request stream still received whose head was delivered, or whose response began, holds a Head event.
+/// Request stream `x`, still received, by its history: it holds a Head event if its head was delivered or its response began, and
+/// its bytes ask for no answer if none was delivered (`h3_unasked`).
+pub open spec fn h3_head_one(v: SpecH3, x: u64) -> bool {
+    &&& v.v_req_state(x)->0.head || v.v_req_state(x)->0.resp_open ==> h3_has_head(v.v_req_hist(x).1)
+    &&& !v.v_req_state(x)->0.head ==> h3_unasked(v.v_req_hist(x))
+}
+
+/// `h3_head_one` of every request stream still received.
 pub open spec fn h3_head_ok(v: SpecH3) -> bool {
     !v.v_closed() ==> forall|x: u64|
-        #[trigger] v.v_req_receiving(x) && (v.v_req_state(x)->0.head || v.v_req_state(x)->0.resp_open) ==> h3_has_head(
-            v.v_req_hist(x).1,
-        )
+        #[trigger] v.v_req_receiving(x) ==> h3_head_one(v, x)
 }
 
 /// No output of `err_outs` delivers a request.
@@ -366,8 +373,7 @@ pub proof fn lemma_hh_data(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin
     lemma_added_empty(o1);
     let a = outs_view(o1);
     if !new.v_closed() {
-        assert forall|x: u64| #[trigger] new.v_req_receiving(x) && (new.v_req_state(x)->0.head
-            || new.v_req_state(x)->0.resp_open) implies h3_has_head(new.v_req_hist(x).1) by {
+        assert forall|x: u64| #[trigger] new.v_req_receiving(x) implies h3_head_one(new, x) by {
             assert(!old.v_closed());
             lemma_inv_at(new, x);
             if x != id {
@@ -385,6 +391,9 @@ pub proof fn lemma_hh_data(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin
                     let t0 = if old.v_req_receiving(id) { old.v_req_hist(id).2 } else { Seq::<(Seq<u8>, Seq<u8>)>::empty() };
                     let cx = Ctx { fin, peer: old.v_peer_max_field_section(), send_open: v_state_before(old, id).send_open };
                     lemma_hh_fed(old, new, id, t0, req_err(hh.0, fin), cx, a);
+                    if !new.v_req_state(id)->0.head {
+                        super::h3_silent::lemma_unasked_fed(old, new, id, data, fin, a);
+                    }
                 }
             }
         }
@@ -401,8 +410,7 @@ pub proof fn lemma_hh_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Se
         h3_head_ok(new),
 {
     if !new.v_closed() {
-        assert forall|x: u64| #[trigger] new.v_req_receiving(x) && (new.v_req_state(x)->0.head
-            || new.v_req_state(x)->0.resp_open) implies h3_has_head(new.v_req_hist(x).1) by {
+        assert forall|x: u64| #[trigger] new.v_req_receiving(x) implies h3_head_one(new, x) by {
             assert(!old.v_closed());
             lemma_inv_at(new, x);
             if x != id {
@@ -424,8 +432,7 @@ pub proof fn lemma_hh_stop(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq
         h3_head_ok(new),
 {
     if !new.v_closed() {
-        assert forall|x: u64| #[trigger] new.v_req_receiving(x) && (new.v_req_state(x)->0.head
-            || new.v_req_state(x)->0.resp_open) implies h3_has_head(new.v_req_hist(x).1) by {
+        assert forall|x: u64| #[trigger] new.v_req_receiving(x) implies h3_head_one(new, x) by {
             assert(!old.v_closed());
             lemma_inv_at(new, x);
             if x != id {
@@ -447,8 +454,7 @@ pub proof fn lemma_hh_frame(old: SpecH3, new: SpecH3)
         h3_head_ok(new),
 {
     if !new.v_closed() {
-        assert forall|x: u64| #[trigger] new.v_req_receiving(x) && (new.v_req_state(x)->0.head
-            || new.v_req_state(x)->0.resp_open) implies h3_has_head(new.v_req_hist(x).1) by {
+        assert forall|x: u64| #[trigger] new.v_req_receiving(x) implies h3_head_one(new, x) by {
             assert(new.v_req_state(x) == old.v_req_state(x));
             assert(new.v_req_hist(x) == old.v_req_hist(x));
             assert(old.v_req_receiving(x));
@@ -533,8 +539,7 @@ pub proof fn lemma_hh_send(old: SpecH3, new: SpecH3, id: u64)
         h3_head_ok(new),
 {
     if !new.v_closed() {
-        assert forall|x: u64| #[trigger] new.v_req_receiving(x) && (new.v_req_state(x)->0.head
-            || new.v_req_state(x)->0.resp_open) implies h3_has_head(new.v_req_hist(x).1) by {
+        assert forall|x: u64| #[trigger] new.v_req_receiving(x) implies h3_head_one(new, x) by {
             if x != id {
                 assert(new.v_req_state(x) == old.v_req_state(x));
                 assert(new.v_req_hist(x) == old.v_req_hist(x));
@@ -542,7 +547,7 @@ pub proof fn lemma_hh_send(old: SpecH3, new: SpecH3, id: u64)
             } else {
                 assert(new.v_req_known(x));
                 assert(old.v_req_receiving(x));
-                assert(old.v_req_state(x)->0.head || old.v_req_state(x)->0.resp_open);
+                assert(old.v_req_state(x)->0.head || !new.v_req_state(x)->0.head);
             }
         }
     }

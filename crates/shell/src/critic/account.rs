@@ -36,6 +36,22 @@ pub proof fn lemma_any_sequence_number_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
 {
 }
 
+/// After a refused first packet alone, the one ID to answer to is the one that packet gave.
+proof fn lemma_refused_birth_ids(h: Seq<Ev>, x: Act, d: Seq<u8>, to: Addr)
+    requires
+        x is Refused,
+        d != x->Refused_p.scid,
+    ensures
+        !cid_for(h, Seq::empty().push(x), d, to),
+        !theirs(frames_in(h, Seq::empty().push(x)), Seq::empty().push(x), d),
+{
+    let a = Seq::<Act>::empty().push(x);
+    assert(a.drop_last() =~= Seq::<Act>::empty());
+    assert(frames_in(h, a).len() == 0) by {
+        assert(frames_in(h, a.drop_last()).len() == 0);
+    }
+}
+
 /// MM-23 (fixed), which was too strict: a connection whose first packet is refused answers to the ID the client gave (§7.2).
 pub proof fn lemma_refused_birth_mute_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Act, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
@@ -45,10 +61,7 @@ pub proof fn lemma_refused_birth_mute_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
         !sent_allowed(h, cfg, l, Seq::empty().push(x), at, ps, gens),
 {
     let a = Seq::<Act>::empty().push(x);
-    assert(a.drop_last() =~= Seq::<Act>::empty());
-    assert(frames_in(h, a).len() == 0) by {
-        assert(frames_in(h, a.drop_last()).len() == 0);
-    }
+    lemma_refused_birth_ids(h, x, ps[0].dcid, ev_peer(h[at]));
     if sent_allowed(h, cfg, l, a, at, ps, gens) {
         assert(packet_allowed(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, 0), 0));
     }

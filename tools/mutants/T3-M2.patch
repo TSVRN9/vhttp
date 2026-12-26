@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index bd388c43f..347825563 100644
+index 3f031d9ea..c2a7d9fa8 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -799,11 +799,6 @@ impl CryptoStream {
+@@ -812,11 +812,6 @@ impl CryptoStream {
              }
              return (Ok(()), Ghost(work));
          }
@@ -14,7 +14,7 @@ index bd388c43f..347825563 100644
          let ghost a = *self;
          if end <= self.contig {
              // Every byte already received: nothing new is held.
-@@ -815,6 +810,11 @@ impl CryptoStream {
+@@ -828,6 +823,11 @@ impl CryptoStream {
              }
              return (Ok(()), Ghost(work));
          }

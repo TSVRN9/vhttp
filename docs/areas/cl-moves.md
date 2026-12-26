@@ -26,7 +26,6 @@ backlog turn would leave the slot unserved for ever while every other turn is go
 
 1. `lives_asleep` (session cl-owes3). It is `asleep_ok` **at every clock read, not only when the server really slept**: a loaded server never sleeps. For a connection in the backlog, or with its timer due, the duties of that kind are left out (`keeps`);
    everything that is sent must still have gone.
-2. `done_soon` (row `moves-done-soon`). Probably false for `Read` and `Fin` as the code is.
-3. No clock read at 2^64 - 1 (row `moves-last-clock`).
+2. `replies_due` (row `moves-replies-due`), what is left of `done_soon`; docs/areas/cl-soon.md. That no clock read is at 2^64 - 1 is proved.
 
 That the schedule and the account are of one run (`fair::woven`), that the stop's steps are few (`asides_few`) and `accounted_by` are ensured by `crate::run`.

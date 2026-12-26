@@ -717,6 +717,7 @@ pub proof fn lemma_fed_kept_trans(c: SpecConn, b: SpecConn, a: SpecConn)
     ensures
         v_fed_kept(c, a),
 {
+    quic::api_spec::conn_rx::lemma_turned_trans(a, b, c);
     quic::api_spec::conn_rx::lemma_rx_run_quiet(a, b, c);
     lemma_frames_same_trans(c, b, a);
     quic::api_spec::conn_on::lemma_on_trans(a, b, c);

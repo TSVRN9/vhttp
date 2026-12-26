@@ -114,7 +114,7 @@ proof fn lemma_which(h: Seq<Ev>)
 proof fn lemma_timed(h: Seq<Ev>, read: u64, read2: u64)
     requires
         two_turns(h),
-        read <= read2,
+        read <= read2 < u64::MAX,
         h[1] == (Ev::Clock { read, now: read, slept: None }),
         h[5] == (Ev::Clock { read: read2, now: read2, slept: None }),
         ev_now(h[3]) == read && ev_now(h[4]) == read && ev_now(h[7]) == read2,

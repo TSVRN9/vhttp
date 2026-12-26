@@ -481,6 +481,8 @@ pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Le
     &&& !ok ==> !(new.v_conn_spec().v_phase_spec() is Open)
     &&& v_fed_kept(new.v_conn_spec(), old.v_conn_spec())
     &&& new.v_conn_spec().now == old.v_conn_spec().now
+    // Every byte that waits at the level, or `max` of them, goes to TLS.
+    &&& old.v_conn_spec().v_phase_spec() is Open ==> wb.len() == v_crypto_read_len(old.v_conn_spec(), level_kind(l), max as u64)
     // Only the connection of the h3-over-QUIC glue moves: h3's state is the one the caller had.
     &&& h3s_conn_only(old.h3s, new.h3s)
     // A level whose unread bytes fit `max` is drained; else `max` of them went.

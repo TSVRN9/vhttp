@@ -71,6 +71,10 @@ pub proof fn lemma_pump_swaps_queue(
         assert forall|j: u64| new.v_emitted(j) == old.v_emitted(j) implies #[trigger] n2.v_emitted(j) == old.v_emitted(j) by {}
     }
     assert(h3s_pump_closes(old, n2)) by { reveal(h3s_pump_closes); }
+    assert(quic::h3s_once::h3s_once(old, n2)) by {
+        quic::h3s_once::lemma_once_same(new, n2);
+        quic::h3s_once::lemma_once_trans(old, new, n2);
+    }
 }
 
 /// MC-10 (closed by phase-cl-httpgapsh): a request stream was sent something that is not, whole, the response the bytes heard

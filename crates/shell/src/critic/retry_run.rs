@@ -203,6 +203,7 @@ proof fn lemma_initial_received(h: Seq<Ev>, cfg: SpecConfig)
 /// The one turn read the clock once, and its datagrams have that time.
 proof fn lemma_turn_timed(h: Seq<Ev>, read: u64)
     requires
+        read < u64::MAX,
         one_turn(h),
         h[1] == (Ev::Clock { read, now: read, slept: None }),
         ev_now(h[3]) == read && ev_now(h[4]) == read,
@@ -277,6 +278,7 @@ proof fn lemma_initial_opened(d: Seq<u8>, keys: Seq<Option<quic::aead::SpecKeyPa
 /// The run is accounted for by no connection at all.
 pub proof fn lemma_master_good_retry(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ok: bool, d: Seq<u8>)
     requires
+        read < u64::MAX,
         pool.len() == crate::io::RAND_POOL,
         first_initial(d, pool),
     ensures

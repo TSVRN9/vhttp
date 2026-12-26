@@ -98,6 +98,8 @@ pub open spec fn qs_inv(v: SpecQuicServer) -> bool {
     &&& qs_keys_discarded(v)
     // What arrived for TLS and can be handed to it was (`v_crypto_pending_spec` says whether some is left).
     &&& crate::api_spec::qs_ate::all_ate(v)
+    // And what waits is at the level TLS reads, no more of it than a buffer.
+    &&& crate::api_spec::qs_ate::all_waits(v)
     // What TLS said is queued, whole.
     &&& crate::api_spec::qs_ate::all_queued(v)
 }
@@ -741,6 +743,8 @@ pub open spec fn sat_tls_ok(c: SpecConn, t: SpecTls) -> bool {
     >::empty()
     // No call of TLS is in the log, so it is at its start.
     &&& crate::api_spec::qs_tls::ran_ok(sat_log(), t)
+    &&& forall|l: Level| #[trigger] crate::api_spec::qs_ate::rx_len(t, l) == 0
+    &&& !(t.wire.out is Alert)
 }
 
 /// TLS at its start has not completed.
@@ -787,12 +791,16 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
         forall|v: SpecQuicServer|
             v.h3s.conn == c && v.keys == r.keys && v.kp == r.kp && v.log == r.log ==> #[trigger] crate::api_spec::qs_keyed::keyed(v),
         forall|v: SpecQuicServer| v.log == sat_log() ==> #[trigger] crate::api_spec::qs_ate::all_ate(v),
+        forall|v: SpecQuicServer| v.log == r.log && v.tls == r.tls ==> #[trigger] crate::api_spec::qs_ate::all_waits(v),
         forall|v: SpecQuicServer| v.h3s.conn == c ==> #[trigger] crate::api_spec::qs_ate::all_queued(v),
 {
     sat_h3s_fresh(c);
     let r = qs_around(h3s_around(c), t);
     assert forall|v: SpecQuicServer| v.log == sat_log() implies #[trigger] crate::api_spec::qs_ate::all_ate(v) by {
         crate::api_spec::qs_ate::lemma_ate_born(v, Seq::empty());
+    }
+    assert forall|v: SpecQuicServer| v.log == r.log && v.tls == r.tls implies #[trigger] crate::api_spec::qs_ate::all_waits(v) by {
+        crate::api_spec::qs_ate::lemma_waits_born(v, Seq::empty());
     }
     assert forall|v: SpecQuicServer| v.h3s.conn == c implies #[trigger] crate::api_spec::qs_ate::all_queued(v) by {
         crate::api_spec::qs_ate::lemma_queued_past(v);
@@ -996,6 +1004,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
     assert(crate::api_spec::tls_broke::aside_told(q, q)) by {
         reveal(crate::api_spec::tls_broke::aside_told);
     }
+    quic::h3s_once::lemma_once_same(q.h3s, q.h3s);
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     assert(pump_chals(q, now, r, q, q, q)) by {
         reveal(pump_refeed);
@@ -1108,10 +1117,10 @@ proof fn sat_qs_inv_after(c: SpecConn, t: SpecTls, f: nat, stash: Option<(Seq<u8
         qs_inv(SpecQuicServer { failed_lh: f, stash, init_rx, ..qs_around(h3s_around(c), t) }),
 {
     let v = sat_qs_inv(c, t);
-    crate::api_spec::qs_ate::lemma_ate_born(
-        SpecQuicServer { failed_lh: f, stash, init_rx, ..qs_around(h3s_around(c), t) },
-        Seq::empty(),
-    );
+    let w = SpecQuicServer { failed_lh: f, stash, init_rx, ..qs_around(h3s_around(c), t) };
+    assert(crate::api_spec::qs_ate::all_waits(w));
+    assert(crate::api_spec::qs_ate::all_ate(w));
+    assert(crate::api_spec::qs_ate::all_queued(w));
 }
 
 /// `sat_qs_receive`'s composition: the pipeline's step, and nothing after it (split from it for the rlimit).
@@ -1385,6 +1394,7 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
         crate::api_spec::qs_credit::lemma_few_told(q1);
     }
     reveal(qs_reset_step);
+    quic::h3s_once::lemma_once_same(q.h3s, m);
     crate::talked::lemma_quiet_pump(q.h3s, m, m, Seq::empty());
     (q, q1)
 }
@@ -1402,7 +1412,11 @@ proof fn lemma_inv_by_conn(v: SpecQuicServer, w: SpecQuicServer)
         qs_inv(w),
 {
     reveal(crate::api_spec::qs_ate::all_ate);
+    reveal(crate::api_spec::qs_ate::all_waits);
     reveal(crate::api_spec::qs_ate::all_queued);
+    assert forall|l: Level| v.h3s.conn.v_phase_spec() is Open implies #[trigger] crate::api_spec::qs_ate::waits_ok(w, l) by {
+        assert(crate::api_spec::qs_ate::waits_ok(v, l));
+    }
     reveal(crate::api_spec::qs_keyed::keyed);
 }
 
