@@ -287,6 +287,12 @@ pub open spec fn credits_sent(s0: Streams, s1: Streams, fs: Seq<SpecFrame>) -> b
     &&& local_uni_kept(s0, s1)
     &&& grants_kept(s0, s1)
     &&& grants_from_state(s0, fs)
+    &&& grants_read(s0, fs)
+}
+
+/// More credit goes only to a stream of which bytes came (§4.1).
+pub open spec fn grants_read(s: Streams, fs: Seq<SpecFrame>) -> bool {
+    forall|i: int| 0 <= i < fs.len() ==> ((#[trigger] fs[i]) matches SpecFrame::MaxStreamData { stream_id, .. } ==> crate::recv_stream::counted(s.rx_spec(stream_id)) > 0)
 }
 
 /// The same largest offset and final size (§4.5).
@@ -364,6 +370,7 @@ pub(super) proof fn lemma_credit_tx_push(s0: Streams, s1: Streams, s2: Streams, 
         credit_tx(s0, s1, n, o),
         0 <= n <= o.len(),
         grant_fine(f@, s1.conn_recv_spec().limit_spec(), |j: u64| s1.rx_spec(j).limit, |b: bool| s1.peer_limit(b)),
+        f@ matches SpecFrame::MaxStreamData { stream_id, .. } ==> crate::recv_stream::counted(s1.rx_spec(stream_id)) > 0,
         f@ matches SpecFrame::MaxData(v) ==> s2.conn_recv_spec().limit_spec() == v,
         !(f@ is MaxData) ==> s2.conn_recv_spec().limit_spec() == s1.conn_recv_spec().limit_spec(),
         forall|j: u64| #[trigger]

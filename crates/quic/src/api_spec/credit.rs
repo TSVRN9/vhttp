@@ -370,6 +370,20 @@ proof fn lemma_credit_now(v: SpecConn)
     }
 }
 
+/// An open connection sent MAX_STREAM_DATA only for streams that the client opened (`rfc_close::credit_asked`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_credit_asked(v: SpecConn)
+    requires
+        crate::rfc_conn::conn_tied(v),
+        v.v_phase_spec() is Open,
+    ensures
+        crate::rfc_close::credit_asked(frames_of(rx_of(v.rx_log)), log_frames(v.out_log)),
+{
+    reveal(q_tied);
+    reveal(streams_tied);
+    reveal(crate::rfc_close::credit_asked);
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
 //# Therefore, the transport parameters sent by both clients
 //# and servers MUST allow the peer to create at least three

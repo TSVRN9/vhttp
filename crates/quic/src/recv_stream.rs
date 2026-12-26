@@ -1736,6 +1736,9 @@ impl RecvStream {
         &&& s.limit == self.credit.limit_spec() as nat
         // H34F-R15: the stream's credit returns as the application takes the bytes (`polled`), not at delivery.
         &&& polled(s) == self.credit.consumed_spec() as nat
+        // More credit is owed only for bytes read.
+        &&& self.credit.window_spec() <= self.credit.limit_spec()
+        &&& self.credit.pending_spec() is Some ==> self.credit.consumed_spec() > 0
         &&& self.pend as nat + s.taken == s.events.len()
         &&& self.unpolled as nat == unpolled(s)
         &&& self.stop_ev == s.stop_ev
@@ -1764,7 +1767,7 @@ impl RecvStream {
             self.buffered_len_spec() <= counted(self.rfc()) - retired(self.rfc()),
             self.rfc().state is ResetRead ==> self.buffered_len_spec() == 0,
             self.pending_credit_spec() matches Some(v) ==> self.rfc().limit <= v <= VARINT_MAX,
-            self.pending_credit_spec() is Some ==> self.rfc().state is Recv && !self.rfc().stopped,
+            self.pending_credit_spec() is Some ==> self.rfc().state is Recv && !self.rfc().stopped && counted(self.rfc()) > 0,
             self.stop_code() is Some <==> self.rfc().stopped,
             self.stop_code() == self.rfc().stop,
             self.stop_code() matches Some(c) ==> c <= VARINT_MAX,
@@ -2074,10 +2077,23 @@ impl RecvStream {
         self.credit.commit();
     }
 
+    /// The application has taken bytes of the stream: until then no MAX_STREAM_DATA went for it.
+    pub closed spec fn read_any_spec(&self) -> bool {
+        self.credit.consumed_spec() > 0
+    }
+
+    pub fn read_any(&self) -> (r: bool)
+        ensures
+            r == self.read_any_spec(),
+    {
+        self.credit.consumed() > 0
+    }
+
     /// The frame carrying our MAX_STREAM_DATA was lost: send the current value again.
     pub fn credit_lost(&mut self)
         requires
             old(self).wf(),
+            old(self).read_any_spec(),
         ensures
             final(self).wf(),
             final(self).id_spec() == old(self).id_spec(),

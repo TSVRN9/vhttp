@@ -16,6 +16,7 @@
 | `aborted.rs` | why each RESET_STREAM and STOP_SENDING was sent (RFC 9114 §4.1, §4.1.1): the client's own frame, what HTTP/3 has read of the request (`h3_seen`), or a GOAWAY that turned it away. quic has the reason by what HTTP/3 has read (`h3s_whyread.rs`), at the state right after the datagram (quictls `hearing.rs`). Left: `refused_late`, a request given to the application whose response was refused, must still be shown to be past the client's limit; and a stream that is no request, named by the client's STOP_SENDING |
 | `one_id.rs` | no NEW_CONNECTION_ID gives an ID under two numbers, or the one of our long headers and parameters again (RFC 9000 §5.1): all of a life's packets take their IDs from one list with no repeats |
 | `ids_count.rs` (quic api_spec/ids_held.rs) | a client given one more of our IDs holds no more than its active_connection_id_limit (RFC 9000 §5.1.1): quic keeps the IDs in use within it, each one no longer in use was retired by a frame that came, and a datagram gives only IDs in use |
+| `credit_open.rs` (quic rfc_close.rs `credit_asked`) | a MAX_STREAM_DATA goes only for a stream that a frame of the client is on (RFC 9000 §3.2): quic owes a stream more credit only once bytes of it were read |
 | placed.rs, stand.rs, when_came.rs | where a datagram's acts stand in the life, and the time of the clock before them |
 | probe_owed.rs, probe_at.rs | a packet given up made room for a probe still owed: over one unit, and at every view |
 | home_lasting.rs | persistent congestion is counted once for two packets, from quic's `ld_anew::theorem_batch_unbroken` |
@@ -23,4 +24,4 @@
 
 Two clauses that refused a lawful server, corrected: docs/rca/2026-12-26-first-close-refused.md, docs/rca/2026-12-26-equal-draws-refused.md. Two bugs found and fixed: docs/rca/2026-12-25-probe-behind-another.md, docs/rca/2026-12-25-burst-for-nothing-lost.md.
 
-Rows: mm-burst-pump, mm-persist-all, mm-rec-acts, mm-rec-paths, mm-path-act (closed: mm-dropped-act), mm-id-twice, mm-id-chain, mm-credit-opened, mm-close-milder, cl-spent-ack.
+Rows: mm-burst-pump, mm-persist-all, mm-rec-acts, mm-rec-paths, mm-path-act (closed: mm-dropped-act, mm-credit-opened), mm-id-twice, mm-id-chain, mm-close-milder, cl-spent-ack.

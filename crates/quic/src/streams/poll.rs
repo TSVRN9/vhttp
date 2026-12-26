@@ -465,7 +465,7 @@ impl Streams {
                 }
             } else if op == 2 {
                 r.stop_lost();
-            } else {
+            } else if r.read_any() {
                 r.credit_lost();
             }
             proof {
@@ -943,7 +943,7 @@ impl Streams {
                 }
             } else if op == 2 {
                 r.stop_lost();
-            } else {
+            } else if r.read_any() {
                 r.credit_lost();
             }
             proof {

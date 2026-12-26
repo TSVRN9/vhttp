@@ -170,6 +170,75 @@ pub open spec fn streams_tied(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
     // What we may send: the client's credit is of the frames received, and every byte sent is counted against it.
     &&& t.grants_spec().fs == credits(g)
     &&& ends_counted(t, s)
+    &&& credit_asked(g, s)
+}
+
+/// A STREAM or RESET_STREAM frame of `g` is on stream `id`: the client opened it.
+pub open spec fn named(g: Seq<SpecFrame>, id: u64) -> bool {
+    exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]) is Stream || g[i] is ResetStream) && frame_stream_id(g[i]) == Some(id)
+}
+
+/// Each MAX_STREAM_DATA of `s` is for a stream that a frame of `g` is on.
+#[verifier::opaque]
+pub open spec fn credit_asked(g: Seq<SpecFrame>, s: Seq<SpecFrame>) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> ((#[trigger] s[i]) matches SpecFrame::MaxStreamData { stream_id, .. } ==> named(g, stream_id))
+}
+
+/// Bytes came on the stream: a frame brought them.
+proof fn lemma_got_named(g: Seq<SpecFrame>, id: u64)
+    requires
+        got(g, id).0 > 0,
+    ensures
+        named(g, id),
+    decreases g.len(),
+{
+    let q = g.drop_last();
+    if got(q, id).0 > 0 {
+        lemma_got_named(q, id);
+        let i = choose|i: int| 0 <= i < q.len() && ((#[trigger] q[i]) is Stream || q[i] is ResetStream) && frame_stream_id(q[i]) == Some(id);
+        assert(g[i] == q[i]);
+    } else {
+        assert(g[g.len() - 1] == g.last());
+    }
+}
+
+/// One more frame received takes no name away.
+proof fn lemma_asked_more(g: Seq<SpecFrame>, s: Seq<SpecFrame>, f: SpecFrame)
+    requires
+        credit_asked(g, s),
+    ensures
+        credit_asked(g.push(f), s),
+{
+    reveal(credit_asked);
+    assert forall|i: int| 0 <= i < s.len() implies ((#[trigger] s[i]) matches SpecFrame::MaxStreamData { stream_id, .. } ==> named(g.push(f), stream_id)) by {
+        if let SpecFrame::MaxStreamData { stream_id: id, .. } = s[i] {
+            let x = choose|x: int| 0 <= x < g.len() && ((#[trigger] g[x]) is Stream || g[x] is ResetStream) && frame_stream_id(g[x]) == Some(id);
+            assert(g.push(f)[x] == g[x]);
+        }
+    }
+}
+
+/// The frames `fs` sent after `s`, each MAX_STREAM_DATA among them for a stream of which bytes came.
+proof fn lemma_asked_sent(g: Seq<SpecFrame>, s: Seq<SpecFrame>, t: Streams, fs: Seq<SpecFrame>)
+    requires
+        credit_asked(g, s),
+        forall|j: u64| (counted(#[trigger] t.rx_spec(j)), t.rx_spec(j).final_size) == got(g, j),
+        crate::streams::grants_read(t, fs),
+    ensures
+        credit_asked(g, s + fs),
+{
+    reveal(credit_asked);
+    assert forall|i: int| 0 <= i < (s + fs).len() implies ((#[trigger] (s + fs)[i]) matches SpecFrame::MaxStreamData { stream_id, .. } ==> named(g, stream_id)) by {
+        if i < s.len() {
+            assert((s + fs)[i] == s[i]);
+        } else {
+            assert((s + fs)[i] == fs[i - s.len()]);
+            if let SpecFrame::MaxStreamData { stream_id: id, .. } = fs[i - s.len()] {
+                assert((counted(t.rx_spec(id)), t.rx_spec(id).final_size) == got(g, id));
+                lemma_got_named(g, id);
+            }
+        }
+    }
 }
 
 /// `stream_stop` is the RFC's: it stops only for `stream_may`'s reasons, with their code, and for each of `stream_must`'s.
@@ -310,6 +379,7 @@ pub proof fn lemma_tied_new(p: SpecTp, t: Streams)
         streams_tied(p, Seq::empty(), Seq::empty(), t),
 {
     reveal(streams_tied);
+    reveal(credit_asked);
     assert(t.grants_spec().fs =~= credits(Seq::empty()));
     lemma_credit_none(t);
 }
@@ -324,6 +394,7 @@ pub proof fn lemma_tied_frame(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
         streams_tied(p, g.push(f), s, t2),
 {
     reveal(streams_tied);
+    lemma_asked_more(g, s, f);
     let g2 = g.push(f);
     assert(g2.drop_last() =~= g);
     assert forall|j: u64| (counted(#[trigger] t2.rx_spec(j)), t2.rx_spec(j).final_size) == got(g2, j) by {
@@ -361,6 +432,7 @@ pub proof fn lemma_tied_other(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
         streams_tied(p, g.push(f), s, t),
 {
     reveal(streams_tied);
+    lemma_asked_more(g, s, f);
     let g2 = g.push(f);
     assert(g2.drop_last() =~= g);
     assert(forall|j: u64| got(g2, j) == got(g, j));
@@ -447,6 +519,8 @@ pub proof fn lemma_tied_plain(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
         lemma_tied_plain(p, g, s, t, a);
         reveal(end_counted);
         reveal(streams_tied);
+        reveal(credit_asked);
+        assert(forall|i: int| 0 <= i < (s + a).len() ==> (s + fs)[i] == #[trigger] (s + a)[i]);
         assert((s + fs).drop_last() =~= s + a);
         assert((s + fs).last() == fs.last());
         assert(!is_stream_layer_frame(fs[fs.len() - 1]));
@@ -489,6 +563,7 @@ pub proof fn lemma_tied_sent(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t:
 {
     reveal(streams_tied);
     reveal(credits_sent);
+    lemma_asked_sent(g, s, t, fs);
     lemma_same_credit(t, t2);
     let s2 = s + fs;
     lemma_ends_kept(t, t2, s);
