@@ -542,6 +542,11 @@ proof fn lemma_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
     lemma_ender_who(h, cfg, run, units, m, i, c, v, j);
     lemma_led_heard(h, cfg, run, units, m);
     lemma_stayed_at(h, cfg, run, units, ls, m, units.len() as int, j, x);
+    lemma_led_heard(h, cfg, run, units, m + 1);
+    lemma_stayed_at(h, cfg, run, units, ls, m + 1, units.len() as int, j, x);
+    assert(homebody(h, led_of(run, units, m + 1).0.ls[j].acts, x)) by {
+        reveal(stayed);
+    }
     lemma_end_late(h, cfg, run, units, ls, m, i, c, v, x, j, f);
     lemma_shut_acts(h, cfg, run, units, m + 1, i, c, j, b, g, f);
     lemma_why_blind(h, a, e, 0);

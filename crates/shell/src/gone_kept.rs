@@ -345,14 +345,24 @@ proof fn lemma_pto_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, s: Sp
 // Its acts
 // =====================================================================================================================
 
-/// What HTTP/3 read and answered, and datagrams sent, leave how long a connection is kept, and the time.
+/// A datagram sent, what HTTP/3 read or answered, or a packet from `x` that was refused.
+pub open spec fn mild(h: Seq<Ev>, y: Act, x: Addr) -> bool {
+    sent_or_said(y) || (y matches Act::Refused { at, .. } && ev_peer(h[at]) == x)
+}
+
+/// Such an act, wherever the packet came from.
+pub open spec fn slight(y: Act) -> bool {
+    sent_or_said(y) || y is Refused
+}
+
+/// What HTTP/3 read and answered, a packet refused, and datagrams sent, leave how long a connection is kept, and the time.
 #[verifier::spinoff_prover]
 proof fn lemma_said_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, x: Addr)
     requires
         homebody(h, a, x),
         a.len() > 0,
         a[0] is Opened || a[0] is Refused,
-        sent_or_said(y),
+        mild(h, y, x),
     ensures
         homebody(h, a.push(y), x),
         kept_for(h, cfg, l, a.push(y), false) == kept_for(h, cfg, l, a, false),
@@ -389,7 +399,7 @@ proof fn lemma_like_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: S
         said_like(h, cfg, l, f, g, x),
         g.len() > 0,
         g[0] is Opened || g[0] is Refused,
-        sent_or_said(y),
+        mild(h, y, x),
     ensures
         said_like(h, cfg, l, f, g.push(y), x),
 {
@@ -399,39 +409,37 @@ proof fn lemma_like_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: S
     lemma_said_one(h, cfg, l, g, y, x);
 }
 
-/// Such acts after `f`: they are put as they are.
+/// Such acts after `f`.
 proof fn lemma_said_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, xs: Seq<Act>, x: Addr)
     requires
         homebody(h, f, x),
         f.len() > 0,
         f[0] is Opened || f[0] is Refused,
-        forall|v: int| 0 <= v < xs.len() ==> sent_or_said(#[trigger] xs[v]),
+        forall|v: int| 0 <= v < xs.len() ==> mild(h, #[trigger] xs[v], x),
     ensures
-        put_all(f, xs) == f + xs,
-        said_like(h, cfg, l, f, f + xs, x),
+        put_all(f, xs).len() == f.len() + xs.len(),
+        put_all(f, xs)[0] == f[0],
+        said_like(h, cfg, l, f, put_all(f, xs), x),
     decreases xs.len(),
 {
     if xs.len() == 0 {
-        assert(f + xs =~= f);
         reveal(said_like);
     } else {
         let ys = xs.drop_last();
-        assert forall|v: int| 0 <= v < ys.len() implies sent_or_said(#[trigger] ys[v]) by {
+        assert forall|v: int| 0 <= v < ys.len() implies mild(h, #[trigger] ys[v], x) by {
             assert(ys[v] == xs[v]);
         }
         lemma_said_all(h, cfg, l, f, ys, x);
         let y = xs[xs.len() - 1];
-        assert(sent_or_said(y));
-        let g = f + ys;
-        assert(g[0] == f[0]);
-        lemma_like_next(h, cfg, l, f, g, y, x);
-        assert(g.push(y) =~= f + xs);
-        assert(moved(g, y) == y && !is_rec(y));
+        assert(mild(h, y, x) && !is_rec(y));
+        let g = put_all(f, ys);
+        assert(mild(h, moved(g, y), x));
+        lemma_like_next(h, cfg, l, f, g, moved(g, y), x);
     }
 }
 
 /// A unit that ended the connection and has no act that takes something in: the connection's log has none either, and all the unit's acts are
-/// datagrams sent and what HTTP/3 read and answered.
+/// datagrams sent, packets refused, and what HTTP/3 read and answered.
 #[verifier::spinoff_prover]
 proof fn lemma_unit_deaf(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
@@ -449,7 +457,7 @@ proof fn lemma_unit_deaf(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
         ({
             let (a, b) = (w.ls[w.who[c]].acts, w2.ls[w.who[c]].acts);
             &&& a.is_prefix_of(b)
-            &&& forall|v: int| 0 <= v < b.skip(a.len() as int).len() ==> sent_or_said(#[trigger] b.skip(a.len() as int)[v])
+            &&& forall|v: int| 0 <= v < b.skip(a.len() as int).len() ==> slight(#[trigger] b.skip(a.len() as int)[v])
         }),
 {
     lemma_went_worlds(h, old, u, new, w, w2);
@@ -471,7 +479,13 @@ proof fn lemma_unit_deaf(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
             assert(b[a.len() + v] == xs[v]);
         }
         lemma_log_deaf(q.log, p.log.len() as int, q.log.len() as int, at, draw_ix(old.hist), a.len());
-        assert(xs =~= ss);
+        assert forall|v: int| 0 <= v < xs.len() implies slight(#[trigger] xs[v]) by {
+            if v < ys.len() {
+                assert(xs[v] == ys[v]);
+            } else {
+                assert(xs[v] == ss[v - ys.len()]);
+            }
+        }
     } else {
         lemma_more_quiet(old, u, new, w, w2, c);
     }
@@ -482,17 +496,18 @@ proof fn lemma_log_deaf(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: n
         0 <= n && k <= log.len(),
         forall|v: int| 0 <= v < log_acts(log, n, k, at, r, m).len() ==> !heard_act(#[trigger] log_acts(log, n, k, at, r, m)[v]),
     ensures
-        log_acts(log, n, k, at, r, m).len() == 0,
+        forall|v: int| 0 <= v < log_acts(log, n, k, at, r, m).len() ==> (#[trigger] log_acts(log, n, k, at, r, m)[v]) is Refused,
         forall|i: int| n <= i < k ==> !((#[trigger] log[i]) is Fed) && !(log[i] is Got),
     decreases k,
 {
     if !(k <= n || k <= 0) {
         let (xs, ys) = (log_acts(log, n, k - 1, at, r, m), log_acts(log, n, k, at, r, m));
         if kept(log[k - 1]) {
-            assert(heard_act(ys[ys.len() - 1]));
-            assert(false);
+            assert(!heard_act(ys[ys.len() - 1]));
+            assert forall|v: int| 0 <= v < xs.len() implies !heard_act(#[trigger] xs[v]) by {
+                assert(ys[v] == xs[v]);
+            }
         }
-        assert(ys == xs);
         lemma_log_deaf(log, n, k - 1, at, r, m);
     }
 }
@@ -679,7 +694,7 @@ pub proof fn lemma_ender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             &&& deaf(run[m].slots[c].q.log, run[m + 1].slots[c].q.log)
             &&& !(units[m] is Observe)
             &&& a.is_prefix_of(b)
-            &&& forall|t: int| 0 <= t < b.skip(a.len() as int).len() ==> sent_or_said(#[trigger] b.skip(a.len() as int)[t])
+            &&& forall|t: int| 0 <= t < b.skip(a.len() as int).len() ==> slight(#[trigger] b.skip(a.len() as int)[t])
         }),
 {
     hide(server_ok_run);
@@ -856,7 +871,8 @@ proof fn lemma_ender_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             let j = w1.who[c];
             let xs = w1.ls[j].acts.skip(w.ls[j].acts.len() as int);
             &&& w1.who.contains_key(c) && 0 <= j < w.ls.len() && w.ls[j].acts.len() > 0
-            &&& forall|t: int| 0 <= t < xs.len() ==> sent_or_said(#[trigger] xs[t])
+            &&& forall|t: int| 0 <= t < xs.len() ==> slight(#[trigger] xs[t])
+            &&& homebody(h, w1.ls[j].acts, x)
             &&& homebody(h, whole_of(run, units, m)[j], x)
         }),
     ensures
@@ -884,6 +900,11 @@ proof fn lemma_ender_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         assert(ticks_ok(run[m].hist, w.ls[j]));
         lemma_strip_len(w.ls[j].acts);
         lemma_strip_len(f);
+    }
+    assert forall|t: int| 0 <= t < xs.len() implies mild(h, #[trigger] xs[t], x) by {
+        reveal(homebody);
+        assert(slight(xs[t]));
+        assert(home_act(h, w1.ls[j].acts[w.ls[j].acts.len() + t], x));
     }
     lemma_said_all(h, cfg, l, f, xs, x);
 }
@@ -993,6 +1014,7 @@ proof fn lemma_ender_like(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         f == whole_of(run, units, m)[j],
         g == whole_of(run, units, m + 1)[j],
         homebody(h, f, x),
+        homebody(h, led_of(run, units, m + 1).0.ls[j].acts, x),
     ensures
         said_like(h, cfg, l, f, g, x),
 {
@@ -1051,6 +1073,7 @@ pub proof fn lemma_end_late(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         g == whole_of(run, units, m + 1)[j],
         tps_as(led_of(run, units, m).0, ls),
         stayed(h, led_of(run, units, m).0, j, x),
+        homebody(h, led_of(run, units, m + 1).0.ls[j].acts, x),
     ensures
         run[m + 1].slots[c].q.h3s.conn.v_pto_spec() == u64::MAX || end_of(run, m, c) >= time_of(h, g) + kept_for(h, cfg, ls[j], g, false),
         time_of(h, g) == run[m].last_now,

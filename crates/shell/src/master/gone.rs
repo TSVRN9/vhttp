@@ -133,12 +133,13 @@ pub open spec fn gone_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     ))
 }
 
-/// The connection heard something of its client: a packet, or bytes for TLS.
+/// What may change the PTO: a packet that was taken, or bytes for TLS. One that was refused, for a rule it broke, changes nothing but may end
+/// the connection.
 pub open spec fn heard_act(x: Act) -> bool {
-    x is Opened || x is Refused || x is Tls
+    x is Opened || x is Tls
 }
 
-/// Act `s` of `a`, the last thing an open connection did, sent a datagram, and nothing was heard after.
+/// Act `s` of `a`, the last thing an open connection did, sent a datagram, and no packet was taken after.
 pub open spec fn spoke_last(a: Seq<Act>, s: int) -> bool {
     &&& 0 <= s < a.len() && a[s] is Sent && !works_on(a, s + 1) && live_act(a[s])
     &&& forall|i: int| s < i < a.len() ==> !heard_act(#[trigger] a[i])
@@ -158,9 +159,9 @@ pub open spec fn lasted_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
     ) == time_of(h, a.take(n))
 }
 
-/// The state of a connection to one address that ended by itself, not for what it heard, goes only after three times its PTO; or its time
+/// The state of a connection to one address that ended by itself, or for a packet it refused, goes only after three times its PTO; or its time
 /// was up (`waited_at`), the client had sent the reset token (it has no state, and the server need keep none), no packet number was left
-/// for a word, or the path had failed. What a connection does that ended for a packet or for TLS is not said here.
+/// for a word, or the path had failed. What a connection does that ended for a packet it took or for TLS is not said here.
 pub open spec fn gone_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> {
         let a = l.acts.drop_last();
