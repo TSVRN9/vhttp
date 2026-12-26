@@ -1979,6 +1979,8 @@ impl Connection {
     pub(super) fn on_path_response_rec_b(&mut self, data: [u8; 8], now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            // A connection that has ended processes no frame.
+            old(self).phase_spec() is Open,
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
             final(bud).asked() <= old(bud).asked(),

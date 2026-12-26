@@ -911,6 +911,30 @@ impl Connection {
         lemma_pto_max_grows(o.rs.view(), self.rs.view(), slots(o.paths.ids()), o.peer_mad_spec());
     }
 
+    /// A step of the backlog leaves the PTO no higher (RFC 9002 §6.2.1).
+    pub(super) proof fn lemma_pumped_pto_spec(&self, o: Connection)
+        requires
+            o.wf(),
+            self.wf(),
+            self.paths == o.paths,
+            self.peer_tp == o.peer_tp,
+            crate::api_spec::ld_heard::pumped(o.rs.ld(), self.rs.ld(), o.peer_mad_spec(), o.phase_spec() is Closed),
+        ensures
+            self.pto_spec() <= o.pto_spec(),
+    {
+        reveal(parts::wf_pn);
+        assert(o.wf_pn() && self.wf_pn());
+        o.rs.lemma_wf();
+        self.rs.lemma_wf();
+        o.rs.lemma_ld_state();
+        self.rs.lemma_ld_state();
+        crate::api_spec::ld_heard::lemma_pumped_pto(o.rs.ld(), self.rs.ld(), o.peer_mad_spec(), o.phase_spec() is Closed);
+        assert forall|q: PathId| #[trigger] slots(o.paths.ids()).contains(q) implies o.rs.view().rtt.contains_key(q) by {
+            assert(o.rs.view().cc.contains_key(q));
+        }
+        o.lemma_pto_spec_grows(*self);
+    }
+
     /// Open after step 6: the terms step 2, `fail_paths` and `fire_ptos` left later than `t` still are.
     pub(super) proof fn lemma_after_timeout(&self, s3: Connection, s2: Connection, s5: Connection, t: u64, pto0: u64)
         requires

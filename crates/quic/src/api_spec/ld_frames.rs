@@ -382,6 +382,26 @@ pub proof fn lemma_kinds_none(o: LdRun, n: LdRun, ps: Seq<SpecPlain>, took: Seq<
     lemma_kinds_all(o, n, ps, took, now, tp);
 }
 
+/// None of the packets taken: no step a frame decides.
+pub proof fn lemma_kinds_still(o: LdRun, n: LdRun, ps: Seq<SpecPlain>, took: Seq<bool>, now: u64, tp: AckTp)
+    requires
+        kinds_upto(o, n, ps, took, now, tp),
+        forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i],
+    ensures
+        ld_idle(o, n),
+    decreases took.len(),
+{
+    reveal_with_fuel(kinds_upto, 1);
+    if took.len() > 0 {
+        let t = took.drop_last();
+        assert(!took[took.len() - 1]);
+        assert forall|i: int| 0 <= i < t.len() implies !#[trigger] t[i] by {
+            assert(t[i] == took[i]);
+        }
+        lemma_kinds_still(o, n, ps, t, now, tp);
+    }
+}
+
 /// The last packet, taken.
 proof fn lemma_kinds_last(o: LdRun, m: LdRun, n: LdRun, ps: Seq<SpecPlain>, w: Seq<bool>, now: u64, tp: AckTp)
     requires
