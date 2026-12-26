@@ -85,3 +85,6 @@ No row is left with a history that shows a clause too strict (docs/areas/cl-stmt
 ## Handed over
 
 At c31ee21ca: quic, quictls and shell on 5 seeds (6.70M, 6.89M and 6.93M at most), their tests, and ct-check. mm-rec-acts stays open for what its row says.
+
+At 631fa4617 (`Act::Path`): quic, quictls and shell on 5 seeds (6.84M, 6.71M and 6.50M at most), their tests, ct-check and the gates. Rows mm-path-act and mm-rec-acts stay open for what they say.
+That a history meets the premise of the two lemmas in `critic/roads.rs` (`moving`) is not shown there.
