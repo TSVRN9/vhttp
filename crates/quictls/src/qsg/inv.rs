@@ -595,6 +595,20 @@ pub proof fn lemma_h3_on_pumped(o: SpecQuicServer, n: SpecQuicServer)
     lemma_unfold_v_streams_known_spec(o.h3s.conn);
 }
 
+/// The glue installed the keys of TLS's flight.
+#[verifier::spinoff_prover]
+pub proof fn lemma_keys_given(v: SpecQuicServer)
+    requires
+        v.h3s.conn.v_phase_spec() is Open ==> level_told(v) && v.h3s.conn.v_tls_out() == tls_out_of(v.tls.wire, v.h3s.conn.v_tls_out().key),
+        crate::api_spec::qs_keyed::wrote_ok(v.h3s.conn, v.log),
+        tls::api_spec::tls_left_ok(v.tls),
+    ensures
+        crate::api_spec::qs_opens::keys_given(v),
+{
+    reveal(crate::api_spec::qs_opens::keys_given);
+    reveal(crate::api_spec::qs_keyed::wrote_ok);
+}
+
 /// No byte is new at Initial or Handshake in a step that takes no CRYPTO frame, nor in any once neither level is live.
 pub proof fn lemma_none_new(c: SpecConn, o: SpecConn, skip: Option<PacketKind>, g: nat)
     ensures

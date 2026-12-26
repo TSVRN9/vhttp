@@ -52,7 +52,7 @@ pub open spec fn unproven(run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> Set
 }
 
 /// The memory of the slots `cs` of `s`.
-pub open spec fn held_by(s: SpecServer, cs: Set<ConnId>) -> nat {
+pub open spec fn slots_held(s: SpecServer, cs: Set<ConnId>) -> nat {
     slots_mem(s.slots.restrict(cs))
 }
 
@@ -63,7 +63,7 @@ pub open spec fn share_at(run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> boo
     &&& handshakes(run[i]).len() <= RETRY_THRESHOLD
     &&& unproven(run, units, i).len() <= retry_hs_at()
     &&& unproven(run, units, i).subset_of(handshakes(run[i]))
-    &&& mem_ok(run[i]) ==> held_by(run[i], handshakes(run[i])) <= 881_590_272 && held_by(run[i], unproven(run, units, i))
+    &&& mem_ok(run[i]) ==> slots_held(run[i], handshakes(run[i])) <= 881_590_272 && slots_held(run[i], unproven(run, units, i))
         <= 110_198_784
 }
 
@@ -80,7 +80,7 @@ proof fn lemma_held(s: SpecServer, cs: Set<ConnId>, k: nat)
         cs.subset_of(s.slots.dom()),
         cs.len() <= k,
     ensures
-        held_by(s, cs) <= k * 13_774_848,
+        slots_held(s, cs) <= k * 13_774_848,
 {
     let m = s.slots.restrict(cs);
     assert(m.dom() =~= cs);

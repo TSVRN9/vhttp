@@ -211,7 +211,7 @@ proof fn lemma_act_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     assert(act_broken(h, cfg, b, k, c));
 }
 
-proof fn lemma_act_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
+pub proof fn lemma_act_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
     requires
         alike(l, m, a, b),
         act_ends(h, cfg, a, n),
@@ -437,7 +437,7 @@ proof fn lemma_known_app(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, app: bool, c: u64)
+pub proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, app: bool, c: u64)
     requires
         alike(l, m, a, b),
         same_life(l, m),
@@ -542,6 +542,56 @@ proof fn lemma_rest_errors(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
             assert(l.acts[n] == m.acts[i]);
             lemma_turn(l, m, l.acts.take(n), m.acts.take(i));
             lemma_must(h, cfg, m, l, m.acts.take(i), l.acts.take(n));
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_rest_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+    requires
+        same_life(l, m),
+        theirs_last(h, cfg, l),
+    ensures
+        theirs_last(h, cfg, m),
+{
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { ps, .. } ==> (last_close(frames_in(h, m.acts.take(i)))
+        is Some ==> only_closes(ps) && after_theirs(h, cfg, m, m.acts.take(i), ps))) by {
+        if let Act::Sent { ps, .. } = m.acts[i] {
+            let n = lemma_at(l, m, i);
+            let (a, b) = (l.acts.take(n), m.acts.take(i));
+            assert(l.acts[n] == m.acts[i]);
+            lemma_folds(h, cfg, l, m, a, b);
+            crate::blind_gone::lemma_blind_closed(h, a);
+            crate::blind_gone::lemma_blind_closed(h, b);
+            lemma_turn(l, m, a, b);
+            if ours_first(h, cfg, l, a, ps) {
+                assert forall|j: int, x: int| 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() implies (#[trigger] ps[j].frames[x] matches
+                    SpecFrame::ConnectionClose { error_code, .. } ==> broke_first(h, cfg, m, b, error_code)) by {
+                    if let SpecFrame::ConnectionClose { error_code, .. } = ps[j].frames[x] {
+                        crate::blind_first::lemma_broke(h, cfg, l, m, a, b, error_code);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_rest_resets(l: Life, m: Life)
+    requires
+        same_life(l, m),
+        resets_last(l),
+    ensures
+        resets_last(m),
+{
+    assert forall|i: int| 0 <= i < m.acts.len() && (#[trigger] m.acts[i]) is Sent implies !was_reset(m.acts.take(i)) by {
+        let n = lemma_at(l, m, i);
+        let (a, b) = (l.acts.take(n), m.acts.take(i));
+        assert(l.acts[n] is Sent);
+        if was_reset(b) {
+            let x = choose|x: int| 0 <= x < b.len() && (#[trigger] b[x]) is Reset;
+            let y = lemma_act_in(b, a, x);
+            assert(a[y] is Reset);
         }
     }
 }
@@ -822,9 +872,11 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         reveal(same_lives);
     }
     assert forall|j: int| 0 <= j < ms.len() implies closes_known(h, cfg, #[trigger] ms[j]) && errors_end(h, cfg, ms[j]) && dgrams_sealed(
-        h, cfg, ms[j]) && tokens_ok(h, cfg, ms[j]) && ids_drawn_for(h, ms[j]) && goaways_ok(h, ms[j]) && acts_rested(h, ms[j]) && gone_known(h, cfg, ms[j]) by {
+        h, cfg, ms[j]) && tokens_ok(h, cfg, ms[j]) && ids_drawn_for(h, ms[j]) && goaways_ok(h, ms[j]) && acts_rested(h, ms[j]) && theirs_last(h, cfg, ms[j]) && resets_last(ms[j]) && gone_known(h, cfg, ms[j]) by {
         let (l, m) = (ls[j], ms[j]);
-        assert(closes_known(h, cfg, l) && tokens_ok(h, cfg, l) && goaways_ok(h, l) && acts_rested(h, l) && gone_known(h, cfg, l));
+        assert(closes_known(h, cfg, l) && tokens_ok(h, cfg, l) && goaways_ok(h, l) && acts_rested(h, l) && theirs_last(h, cfg, l) && resets_last(l) && gone_known(h, cfg, l));
+        lemma_rest_theirs(h, cfg, l, m);
+        lemma_rest_resets(l, m);
         crate::blind_gone::lemma_rest_gone(h, cfg, l, m);
         lemma_rest_closes(h, cfg, l, m);
         lemma_rest_errors(h, cfg, l, m);

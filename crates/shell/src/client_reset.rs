@@ -105,7 +105,7 @@ proof fn lemma_times_in(fs: Seq<Fr>, f: SpecFrame) -> (i: int)
 
 /// The connection `q`, whose logs are the acts `a`, was told the token `t`: the acts have it as `is_reset_to` does.
 #[verifier::spinoff_prover]
-proof fn lemma_token_acts(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq<u8>)
+pub proof fn lemma_token_acts(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq<u8>)
     requires
         bare(frames_in(h, a)) == rx_specs(rx_of(q.h3s.conn.rx_log)),
         sents(a) == sent_log(q),
@@ -358,7 +358,7 @@ proof fn lemma_moved_none(old: SpecServer, u: Unit, new: SpecServer, w: World, j
 
 /// A `Reset` that a unit added is the last act of a life that a slot leads.
 #[verifier::spinoff_prover]
-proof fn lemma_added_reset(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int, i: int) -> (c: ConnId)
+pub proof fn lemma_added_reset(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int, i: int) -> (c: ConnId)
     requires
         world_ok(old, w),
         unit_ok(old, u, new),

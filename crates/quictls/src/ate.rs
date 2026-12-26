@@ -72,7 +72,7 @@ proof fn lemma_ate_left(v: SpecQuicServer, l: Level)
 #[verifier::spinoff_prover]
 pub proof fn lemma_all_ate(v: SpecQuicServer)
     requires
-        qsg_inv(v),
+        qsg_conn_ok(v) && qsg_keys_ok(v) && crate::api_spec::qs_kp::qs_kp_inv(v),
         conn_inv(v.h3s.conn),
         qs_complete_ok(v),
         tls_left_ok(v.tls),
@@ -216,7 +216,7 @@ proof fn lemma_waits_live(v: SpecQuicServer, l: Level)
 /// TLS's record is as long as what the log says it read.
 proof fn lemma_rx_len(v: SpecQuicServer, l: Level)
     requires
-        qsg_inv(v),
+        qsg_conn_ok(v) && qsg_keys_ok(v) && crate::api_spec::qs_kp::qs_kp_inv(v),
         !(v.tls.wire.out is Alert),
         v.h3s.conn.v_phase_spec() is Open,
     ensures
@@ -232,7 +232,7 @@ proof fn lemma_rx_len(v: SpecQuicServer, l: Level)
 #[verifier::spinoff_prover]
 pub proof fn lemma_all_waits(v: SpecQuicServer)
     requires
-        qsg_inv(v),
+        qsg_conn_ok(v) && qsg_keys_ok(v) && crate::api_spec::qs_kp::qs_kp_inv(v),
         conn_inv(v.h3s.conn),
         qs_complete_ok(v),
         tls_left_ok(v.tls),

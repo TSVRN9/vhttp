@@ -100,7 +100,7 @@ pub proof fn lemma_silent_violation_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 pub proof fn lemma_error_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, c: u64)
     requires
         refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p),
-        tries_gen(h, cfg, l, a, p.kind, g),
+        tries_gen(h, cfg, l, a, p.kind, g, p.pn),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
         !passed_over(h, cfg, l, a, b, at, off, p),
@@ -208,7 +208,36 @@ pub proof fn lemma_no_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     lemma_debt(h, cfg, l, a, until, Duty::Reset(id));
 }
 
+/// The other way round from `clauses::lemma_gone_must`.
+#[verifier::spinoff_prover]
+proof fn lemma_gone_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        a.len() > 0,
+        !(a.last() is Gone),
+        x is Gone,
+        gone_in(h, a, x->Gone_at),
+        gone_ok(h, cfg, l, a),
+    ensures
+        act_ok(h, cfg, l, a, x),
+{
+    hide(gone_ok);
+}
+
+/// Of a handshake not complete the deadline is the only ground left.
+#[verifier::spinoff_prover]
+proof fn lemma_early_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        !hs_complete(h, cfg, l, a),
+        end_at(h, cfg, l, a, false) is None,
+        !spent(h, cfg, l, a),
+        idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+    ensures
+        gone_ok(h, cfg, l, a) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
+{
+}
+
 /// MM-11, which was too strict: the server may drop a handshake not complete by its deadline.
+#[verifier::spinoff_prover]
 pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
         a.len() > 0,
@@ -221,32 +250,12 @@ pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     ensures
         act_ok(h, cfg, l, a, Act::Gone { at }) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
 {
-    lemma_drop_early(h, cfg, l, a);
-    lemma_gone_act(h, cfg, l, a, at);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_gone_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
-    requires
-        a.len() > 0,
-        !(a.last() is Gone),
-        gone_in(h, a, at),
-    ensures
-        act_ok(h, cfg, l, a, Act::Gone { at }) == gone_ok(h, cfg, l, a),
-{
-    hide(gone_ok);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_drop_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
-    requires
-        !hs_complete(h, cfg, l, a),
-        end_at(h, cfg, l, a, false) is None,
-        !spent(h, cfg, l, a),
-        idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
-    ensures
-        gone_ok(h, cfg, l, a) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
-{
+    lemma_early_ground(h, cfg, l, a);
+    if gone_ok(h, cfg, l, a) {
+        lemma_gone_let(h, cfg, l, a, Act::Gone { at });
+    } else {
+        crate::critic::clauses::lemma_gone_must(h, cfg, l, a, at);
+    }
 }
 
 /// The last act counted no packet.

@@ -8,6 +8,14 @@ pub mod qs_undone;
 #[cfg(verus_keep_ghost)]
 pub mod qs_ate;
 pub mod qs_link;
+#[cfg(verus_keep_ghost)]
+pub mod qs_first;
+#[cfg(verus_keep_ghost)]
+pub mod qs_met;
+#[cfg(verus_keep_ghost)]
+pub mod qs_where;
+#[cfg(verus_keep_ghost)]
+pub mod qs_opens;
 pub mod qs_early;
 pub mod qs_gone;
 pub mod qs_credit;
@@ -28,6 +36,8 @@ pub mod qs_kp;
 pub mod qs_refused;
 pub mod qs_rest;
 pub mod qs_sealed;
+#[cfg(verus_keep_ghost)]
+pub mod qs_second;
 pub mod qs_step;
 pub mod qs_tls;
 pub mod qs_tp;

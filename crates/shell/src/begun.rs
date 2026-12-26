@@ -20,6 +20,8 @@ use crate::named::*;
 use crate::outs::*;
 #[cfg(verus_keep_ghost)]
 use crate::taken::{has_room, lemma_added, lemma_prefix, opens_first, took};
+#[cfg(verus_keep_ghost)]
+use crate::gone_told::run_told;
 use crate::theorem::*;
 use crate::token_table::*;
 use crate::wrote::*;
@@ -417,6 +419,8 @@ proof fn lemma_begun_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 #[verifier::spinoff_prover]
 pub proof fn lemma_lift_begun(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int)
     requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -428,12 +432,33 @@ pub proof fn lemma_lift_begun(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 {
     hide(server_ok_run);
     let k = lemma_added(h, cfg, run, units, at);
-    let (old, u, new) = (run[k], units[k], run[k + 1]);
-    let d = ev_data(h[at]);
+    lemma_begun_at(h, cfg, run, units, ls, k, at);
+}
+
+/// The same, the unit in hand.
+#[verifier::spinoff_prover]
+proof fn lemma_begun_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        1 <= at < h.len(),
+        h[at] is Recv,
+        0 <= k < units.len(),
+        run[k].hist == h.take(run[k].hist.len() as int),
+        at == run[k].hist.len(),
+        took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
+    ensures
+        begun_ok(h, cfg, ls, at),
+{
+    hide(server_ok_run);
     lemma_prefix(h, cfg, run, units, k + 1);
-    assert(old.hist.is_prefix_of(h));
-    if opens_conn(h, cfg, ls, at) && !ends_in_given(h, ls, at) {
-        if u is Dropped {
+    assert(run[k].hist.is_prefix_of(h));
+    if opens_conn(h, cfg, ls, at) && !ends_in_given(h, cfg, ls, at) {
+        if units[k] is Dropped {
             let r = crate::unlucky::lemma_dropped_unlucky(h, cfg, run, units, ls, k, at);
             lemma_begun_is(h, cfg, ls, at);
         } else {
@@ -448,7 +473,7 @@ pub proof fn lemma_lift_begun(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 #[verifier::spinoff_prover]
 proof fn lemma_begun_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
-        opens_conn(h, cfg, ls, at) && !ends_in_given(h, ls, at) ==> unlucky_turn(h, ls, at) || client_met(h, cfg, ls, at),
+        opens_conn(h, cfg, ls, at) && !ends_in_given(h, cfg, ls, at) ==> unlucky_turn(h, ls, at) || client_met(h, cfg, ls, at),
     ensures
         begun_ok(h, cfg, ls, at),
 {
@@ -459,6 +484,8 @@ proof fn lemma_begun_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 #[verifier::spinoff_prover]
 proof fn lemma_begun_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
     requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -473,7 +500,7 @@ proof fn lemma_begun_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
         units[k] is Datagram,
         opens_conn(h, cfg, ls, at),
-        !ends_in_given(h, ls, at),
+        !ends_in_given(h, cfg, ls, at),
     ensures
         client_met(h, cfg, ls, at),
 {
@@ -517,6 +544,8 @@ proof fn lemma_sound_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 #[verifier::spinoff_prover]
 proof fn lemma_begun_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int, c: ConnId)
     requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -524,9 +553,13 @@ proof fn lemma_begun_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         units[k] is Datagram,
         slots_sound(run[k]),
         at == run[k].hist.len(),
+        run[k].hist.is_prefix_of(h),
+        at < h.len(),
+        h[at] is Recv,
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
         route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Reset(c),
     ensures
-        ends_in_given(h, ls, at),
+        ends_in_given(h, cfg, ls, at),
 {
     hide(server_ok_run);
     let d = ev_data(h[at]);

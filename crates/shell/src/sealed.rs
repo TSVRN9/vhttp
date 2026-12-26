@@ -368,7 +368,7 @@ proof fn lemma_led_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_keys_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
+pub(crate) proof fn lemma_keys_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
     requires
         m.tp == l.tp && m.odcid == l.odcid,
     ensures

@@ -173,6 +173,7 @@ proof fn lemma_deadline_open(k: SpecConn, now: u64)
     lemma_unfold_v_hs_dl_spec(k);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_waited_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64)
     requires
         time_of(h, a) == now,
@@ -466,6 +467,7 @@ proof fn lemma_waited_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: S
 pub proof fn lemma_lift_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr)
     requires
         run_told(h, cfg, run, units, ts),
+        one_clock(h),
         ts == led_of(run, units, units.len() as int).0.ls,
         tps_as(led_of(run, units, units.len() as int).0, ls),
         0 <= j < ts.len(),
@@ -493,6 +495,8 @@ pub proof fn lemma_lift_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         lemma_gone_how(h, cfg, run, units, ts, i, c);
         if gone_else(h, a, at) {
             lemma_rest_else(h, a, g, at);
+        } else if failed_shut(h, cfg, l, a) {
+            crate::blind_gone::lemma_rest_failed(h, cfg, l, m, a, g);
         } else if moved_about(h, l) {
             lemma_moved(h, l, m);
             assert(false);
