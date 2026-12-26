@@ -331,7 +331,7 @@ fn busy_keeps_later_requests_in_order() {
         }
         // Acknowledged records leave the window in the connection's own steps.
         while quic::api::conn::ConnApi::has_backlog(s.conn(), Tracked::assume_new()) {
-            own_step(&mut s, &mut app);
+            own_step(&mut s, now, &mut app);
         }
     }
     assert_eq!(answered, [4, 8]);
@@ -885,8 +885,8 @@ fn third_path_gets_its_1200_byte_probe() {
 }
 
 /// What `backlog_step` and the pump after it do for the shell's own step of a connection.
-fn own_step(s: &mut H3Server, app: &mut Vec<AppEvent>) {
-    H3ServerApi::backlog_step(&mut s.0, Tracked::assume_new());
+fn own_step(s: &mut H3Server, now: u64, app: &mut Vec<AppEvent>) {
+    H3ServerApi::backlog_step(&mut s.0, now, Tracked::assume_new());
     s.pump(app);
 }
 
@@ -937,7 +937,7 @@ fn crowded_stream_is_read() {
     }
     let off0 = off[0];
     for _ in 0..200 {
-        own_step(&mut s, &mut app);
+        own_step(&mut s, 40, &mut app);
     }
     for i in 1..100 {
         fill(&mut s, &mut pn, &mut off, i, 9000, &mut app);
@@ -976,7 +976,7 @@ fn crowded_stream_is_read() {
                 fill(&mut s, &mut pn, &mut off, i, 5000, &mut app);
             }
         }
-        own_step(&mut s, &mut app);
+        own_step(&mut s, 43 + steps, &mut app);
         steps += 1;
         assert_eq!(s.conn().phase(), Phase::Open);
         assert!(steps < 5000);
@@ -1010,7 +1010,7 @@ fn stopped_streams_do_not_starve() {
                 }
                 dgram(&mut s, turn, f, 50 + turn, &mut app);
                 if turn % every == 0 {
-                    own_step(&mut s, &mut app);
+                    own_step(&mut s, 50 + turn, &mut app);
                     steps += 1;
                 }
                 if s.next_request().is_some() {
@@ -1050,7 +1050,7 @@ fn stopped_streams_leave_the_queue() {
             run = if s.can_send() { 0 } else { run + 1 };
             longest = longest.max(run);
             for _ in 0..per {
-                own_step(&mut s, &mut app);
+                own_step(&mut s, 50 + turn, &mut app);
                 run = if s.can_send() { 0 } else { run + 1 };
                 longest = longest.max(run);
             }
