@@ -163,6 +163,8 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **A stricter excuse fails for a connection that is closing already**: split by phase, and keep the wide form only where its reason is written beside it (`failed_shut`).
 - **"A packet with X opened" is not "X was processed".** The server stops at the frame it closes for, and what stands behind it in the packet was never read: ask of each clause over `frames_in` what it does with that packet (`after_theirs`,
   docs/rca/2026-12-26-close-behind-an-error.md).
+- **A reason named by its kind also needs its place.** "A close again only for an error" let an error count that came after the client's close. When you loosen a clause for "X, then Y, in one packet", write "Y, then X" as
+  the first critic (docs/rca/2026-12-26-reason-after-the-close.md); the fact below (`lawful_at`) often has the place already, and the lift drops it.
 - A count per address: "what is owed on each path is at most the statement's own count", and "0 is at most the count of every address that no path has".
 
 ## From cl-soon

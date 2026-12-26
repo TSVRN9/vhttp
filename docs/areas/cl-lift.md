@@ -36,7 +36,7 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `received_ok` | E4 | **open** | below |
 | `retry_first` | B11 | proved | `lifted::lemma_lift_first`, `firsts.rs` (cl-quicens2.md), `once.rs` (cl-witness.md) |
 | `close_last` of each life: after a close only that close (was only inside `sent_allowed`) | D3 | proved | `lifted::lemma_lift_close`, `shut.rs` (cl-quicens2.md) |
-| `theirs_last` of each life: after the client's close only ours, a second time only for an error (was only inside `sent_allowed`, and too strict there: docs/rca/2026-12-26-close-behind-an-error.md) | D3 | proved | `theirs.rs` (cl-received) |
+| `theirs_last` of each life: after the client's close only ours, a second time only for an error in front of the client's close, in its packet (was only inside `sent_allowed`, and too strict there: docs/rca/2026-12-26-close-behind-an-error.md, 2026-12-26-reason-after-the-close.md) | D3 | proved | `theirs.rs`, `first_ended.rs` (cl-received, cl-recvfix) |
 | `resets_last` of each life: nothing goes out after a Stateless Reset (was only inside `sent_allowed`) | D5 | proved | `drained.rs` (cl-received) |
 
 Twenty-eight are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
