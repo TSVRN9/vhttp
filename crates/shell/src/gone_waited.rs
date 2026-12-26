@@ -173,6 +173,7 @@ proof fn lemma_deadline_open(k: SpecConn, now: u64)
     lemma_unfold_v_hs_dl_spec(k);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_waited_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64)
     requires
         time_of(h, a) == now,
