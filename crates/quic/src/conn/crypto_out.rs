@@ -30,11 +30,12 @@ impl Connection {
         assert(c.wf_written());
     }
 
-    /// TLS wrote nothing between `o` and `self`.
+    /// TLS wrote nothing between `o` and `self`, and what of it counts as acknowledged was, if so it was at `o` (`conn_crypt`).
     pub(super) open(super) spec fn written_same(&self, o: Connection) -> bool {
         &&& self.ctx_i.all_written() == o.ctx_i.all_written()
         &&& self.ctx_h.all_written() == o.ctx_h.all_written()
         &&& self.tls_out() == o.tls_out()
+        &&& crypt(o.ctx_i, o.ctx_h, o.rs.ld()) ==> crypt(self.ctx_i, self.ctx_h, self.rs.ld())
     }
 }
 

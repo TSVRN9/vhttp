@@ -174,6 +174,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::conn_held::held(v)
     // ... and so is every piece of CRYPTO or STREAM data that counts as in flight (api_spec/conn_flown.rs).
     &&& crate::api_spec::conn_flown::flown(v)
+    // ... and every byte of the handshake's CRYPTO data that counts as acknowledged was in a packet acknowledged (api_spec/conn_crypt.rs).
+    &&& crate::api_spec::conn_crypt::conn_crypt(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.

@@ -78,6 +78,7 @@ pub proof fn lemma_conn_inv(c: Connection)
         crate::rfc_conn::conn_tied(c.view_spec()),
         crate::api_spec::ld_told::named_told(c.view_spec()),
         crate::api_spec::conn_held::held(c.view_spec()),
+        conn_crypt(c.view_spec()),
     ensures
         conn_inv(c.view_spec()),
 {

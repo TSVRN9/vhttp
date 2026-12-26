@@ -1199,6 +1199,9 @@ impl Connection {
             Connection::lemma_pns_trans(c0, c1, c2);
             Connection::lemma_pns_trans(c0, c2, c3);
             Connection::lemma_pns_trans(c0, c3, *self);
+            if self.rs.ld() != c3.rs.ld() {
+                lemma_crypt_did(c3.ctx_i, c3.ctx_h, c3.rs.ld(), self.rs.ld(), crate::api_spec::ld_run::LdAct::Discard { k: PacketKind::OneRtt });
+            }
             Connection::lemma_rec_pump_frame(c2, *self);
             Connection::lemma_crypto_kept_trans(c0, c2, *self);
             Connection::lemma_rec_same(c0, c2);
@@ -1439,6 +1442,8 @@ impl Connection {
         self.ctx_i.reap_b(B_PUMP, Tracked(bud));
         proof {
             self.ctx_i.lemma_same_but_td(c0.ctx_i);
+            lemma_grew_refl(c0.rs.ld());
+            lemma_crypt_step(c0.ctx_i, c0.ctx_h, c0.rs.ld(), self.ctx_i, self.ctx_h, c0.rs.ld());
             Connection::lemma_ctx_frame(c0, *self);
             Connection::lemma_ctx_measure(c0, *self);
         }
@@ -1475,6 +1480,8 @@ impl Connection {
         self.ctx_h.reap_b(B_PUMP, Tracked(bud));
         proof {
             self.ctx_h.lemma_same_but_td(c0.ctx_h);
+            lemma_grew_refl(c0.rs.ld());
+            lemma_crypt_step(c0.ctx_i, c0.ctx_h, c0.rs.ld(), self.ctx_i, self.ctx_h, c0.rs.ld());
             Connection::lemma_ctx_frame(c0, *self);
             Connection::lemma_ctx_measure(c0, *self);
         }
@@ -2007,6 +2014,8 @@ impl Connection {
             reveal(parts::wf_written);
             assert(old(self).wf_written());
             lemma_log_wrote(old(self).out_log@, old(self).tls_out@, level, data@);
+            lemma_grew_refl(self.rs.ld());
+            lemma_crypt_step(old(self).ctx_i, old(self).ctx_h, self.rs.ld(), self.ctx_i, self.ctx_h, self.rs.ld());
             // Writes only reach a live space's context; a flush keeps the state and the sets.
             lemma_ctx_both(*old(self));
             lemma_ctx_both(*self);
@@ -2054,6 +2063,7 @@ impl Connection {
             } else {
                 old(self).tls_out@
             },
+            forall|o: nat| #[trigger] final(self).ctx_i.ackd(o) ==> old(self).ctx_i.ackd(o),
             final(self).ctx_i.wf(),
             final(self).ctx_i.cap_spec() == old(self).ctx_i.cap_spec(),
             final(self).ctx_i.ranges_held() == old(self).ctx_i.ranges_held(),
@@ -2063,6 +2073,7 @@ impl Connection {
             final(self).ctx_i.flight_spec() == old(self).ctx_i.flight_spec(),
             final(self).ctx_i.reset_spec() == old(self).ctx_i.reset_spec(),
             final(self).ctx_i.fin_written_spec() == old(self).ctx_i.fin_written_spec(),
+            forall|o: nat| #[trigger] final(self).ctx_h.ackd(o) ==> old(self).ctx_h.ackd(o),
             final(self).ctx_h.wf(),
             final(self).ctx_h.cap_spec() == old(self).ctx_h.cap_spec(),
             final(self).ctx_h.ranges_held() == old(self).ctx_h.ranges_held(),
@@ -2120,6 +2131,7 @@ impl Connection {
             old(self).ctx_h.wf(),
         ensures
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, ..*old(self) }),
+            forall|o: nat| #[trigger] final(self).ctx_i.ackd(o) ==> old(self).ctx_i.ackd(o),
             final(self).ctx_i.wf(),
             final(self).ctx_i.all_written() == old(self).ctx_i.all_written(),
             final(self).ctx_h.all_written() == old(self).ctx_h.all_written(),
@@ -2131,6 +2143,7 @@ impl Connection {
             final(self).ctx_i.flight_spec() == old(self).ctx_i.flight_spec(),
             final(self).ctx_i.reset_spec() == old(self).ctx_i.reset_spec(),
             final(self).ctx_i.fin_written_spec() == old(self).ctx_i.fin_written_spec(),
+            forall|o: nat| #[trigger] final(self).ctx_h.ackd(o) ==> old(self).ctx_h.ackd(o),
             final(self).ctx_h.wf(),
             final(self).ctx_h.cap_spec() == old(self).ctx_h.cap_spec(),
             final(self).ctx_h.ranges_held() == old(self).ctx_h.ranges_held(),

@@ -609,6 +609,7 @@ impl Connection {
             self.rs.add_path_core(slot_of(path));
             proof {
                 self.rs.lemma_did_one(r0, crate::api_spec::ld_run::LdAct::Path { q: path_slot(path) });
+                lemma_crypt_did(self.ctx_i, self.ctx_h, r0.ld(), self.rs.ld(), crate::api_spec::ld_run::LdAct::Path { q: path_slot(path) });
                 let r = self.rs;
                 reveal(parts::wf_pn);
                 reveal(rs_pend_of);
@@ -3331,6 +3332,8 @@ impl Connection {
             assert(s1.rs.store(PacketKind::Handshake).next_pn_spec() == s01.rs.store(PacketKind::Handshake).next_pn_spec());
             assert(s1.rs.store(PacketKind::OneRtt).next_pn_spec() == s01.rs.store(PacketKind::OneRtt).next_pn_spec());
             assert(s1.rxq() == s00.rxq());
+            s1.rs.lemma_did_one(s01.rs, crate::api_spec::ld_run::LdAct::Burst);
+            lemma_crypt_did(s1.ctx_i, s1.ctx_h, s01.rs.ld(), s1.rs.ld(), crate::api_spec::ld_run::LdAct::Burst);
         }
         proof {
             Connection::lemma_fixed_frame(s01, s1);

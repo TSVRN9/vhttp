@@ -1199,6 +1199,8 @@ impl Connection {
         };
         proof {
             lemma_ctx_both(*self);
+            lemma_grew_refl(self.rs.ld());
+            lemma_crypt_step(old(self).ctx_i, old(self).ctx_h, self.rs.ld(), self.ctx_i, self.ctx_h, self.rs.ld());
         }
         chunk
     }

@@ -65,6 +65,7 @@ pub open spec fn sat_ctx(s: SendStream) -> bool {
     &&& s.ranges_held() == 0
     &&& s.flush_point() == 0
     &&& s.all_written().len() == 0
+    &&& forall|o: nat| !#[trigger] s.ackd(o)
 }
 
 /// Our parameters are those of a connection accepted after a Retry (`conn_accept_tp`).
@@ -776,7 +777,9 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
 {
     assert(conn_inv(z) && conn_inv(zc)) by {
         crate::api_spec::conn_flown::lemma_flown_none(z);
+        crate::api_spec::conn_crypt::lemma_crypt_none(z.crypto.ctx_i, z.crypto.ctx_h, z.ld);
         crate::api_spec::conn_flown::lemma_flown_none(zc);
+        crate::api_spec::conn_crypt::lemma_crypt_none(zc.crypto.ctx_i, zc.crypto.ctx_h, zc.ld);
         crate::conn::lemma_cids_inv_polled(zc);
         crate::conn::lemma_cids_inv_polled(z);
         lemma_sat_quiet(z);
@@ -1424,6 +1427,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         s.lemma_grounded();
     }
     crate::api_spec::conn_flown::lemma_flown_none(z);
+    crate::api_spec::conn_crypt::lemma_crypt_none(z.crypto.ctx_i, z.crypto.ctx_h, z.ld);
     lemma_sat_quiet(z);
     super::unfold::lemma_unfold_v_closes(z);
     lemma_sat_trs(z);
@@ -1632,6 +1636,40 @@ proof fn lemma_sat_open_fresh(w: SatOpen, p: SatOpenParts)
     lemma_fresh_tied(w.zd);
 }
 
+/// ... the two closed ones, from the last open one's.
+proof fn lemma_sat_open_tied_ends(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+        crate::rfc_conn::conn_tied(w.zu),
+    ensures
+        crate::rfc_conn::conn_tied(w.zc),
+        crate::rfc_conn::conn_tied(w.za),
+{
+    use crate::rfc_conn::*;
+    reveal(ids_logged);
+    // Every view has the first one's CRYPTO streams, all empty.
+    assert forall|z: SpecConn| z.crypto == w.zp.crypto implies #[trigger] levels_fresh(crate::conn::rxq_of(z)) by {
+        assert forall|k: PacketKind| (#[trigger] crate::conn::rxq_of(z).crx(k)).wf() && crate::conn::rxq_of(z).crx(k).inserted_frames().len() == 0 by {
+            assert(crate::conn::rxq_of(z).crx(k) == crate::conn::rxq_of(w.zp).crx(k));
+        }
+    }
+    assert(levels_fresh(crate::conn::rxq_of(w.zc)) && levels_fresh(crate::conn::rxq_of(w.za)));
+    assert forall|z: SpecConn, k: PacketKind| z.spaces == w.zp.spaces implies (#[trigger] z.v_recv(k)).first_unacked() is None by {
+        super::unfold::lemma_unfold_v_recv(z, k);
+    }
+    assert forall|z: SpecConn| sat_tops(z) implies #[trigger] crate::api_spec::refusals::recs_plain(z) by {
+        lemma_sat_recs(z);
+    }
+    lemma_sat_open_limits(w, p);
+    crate::rfc_tokens::lemma_tokens_kept(w.zu, w.zc);
+    crate::rfc_tokens::lemma_tokens_kept(w.zu, w.za);
+    lemma_lawful_same(w.zu, w.zc);
+    lemma_lawful_same(w.zu, w.za);
+    assert(w.zu.rx_log.take(w.zu.rx_log.len() as int) =~= w.zu.rx_log);
+    crate::api_spec::credit::lemma_credit_same(w.zu, w.zc);
+    crate::api_spec::credit::lemma_credit_same(w.zu, w.za);
+}
+
 /// Each view's streams judge the next frame by its logs (`conn_tied`): the first by what `Streams::new` made, each other
 /// by the op that made it.
 proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
@@ -1694,13 +1732,7 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
     lemma_lawful_new(w.zx);
     crate::api_spec::credit::lemma_credit_new(w.zx);
     crate::rfc_tokens::lemma_tokens_new(w.zx);
-    crate::rfc_tokens::lemma_tokens_kept(w.zu, w.zc);
-    crate::rfc_tokens::lemma_tokens_kept(w.zu, w.za);
-    lemma_lawful_same(w.zu, w.zc);
-    lemma_lawful_same(w.zu, w.za);
-    assert(w.zu.rx_log.take(w.zu.rx_log.len() as int) =~= w.zu.rx_log);
-    crate::api_spec::credit::lemma_credit_same(w.zu, w.zc);
-    crate::api_spec::credit::lemma_credit_same(w.zu, w.za);
+    lemma_sat_open_tied_ends(w, p);
 }
 
 #[verifier::spinoff_prover]

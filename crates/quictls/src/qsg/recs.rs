@@ -133,6 +133,28 @@ proof fn lemma_recs_feed(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: Spec
         qs_ensures_feed(o, n, Level::OneRtt, now, r, true, max, ok, w, wb);
 }
 
+/// ... past the feed of the packets that waited for the 1-RTT keys.
+#[verifier::spinoff_prover]
+proof fn lemma_recs_refed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        old.h3s.conn.rs is Some,
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt),
+        conn_on(old.h3s.conn, s2.h3s.conn),
+        timed_to(old.h3s.conn, s2.h3s.conn, now),
+    ensures
+        conn_on(old.h3s.conn, s3.h3s.conn),
+        timed_to(old.h3s.conn, s3.h3s.conn, now),
+{
+    let (c0, c2) = (old.h3s.conn, s2.h3s.conn);
+    lemma_on_some(c0, c2);
+    lemma_recs_refeed(s2, d, path, now, r.refeed, s2b);
+    lemma_recs_feed(s2b, s3, now, r, feed_max(d));
+    lemma_on_trans(c0, c2, s2b.h3s.conn);
+    lemma_on_trans(c0, s2b.h3s.conn, s3.h3s.conn);
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_recs_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
@@ -154,11 +176,7 @@ pub proof fn lemma_recs_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
     }
     lemma_on_trans(c0, c1, c2);
     if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
-        lemma_on_some(c0, c2);
-        lemma_recs_refeed(s2, d, path, now, r.refeed, s2b);
-        lemma_recs_feed(s2b, s3, now, r, feed_max(d));
-        lemma_on_trans(c0, c2, s2b.h3s.conn);
-        lemma_on_trans(c0, s2b.h3s.conn, s3.h3s.conn);
+        lemma_recs_refed(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     }
     lemma_recs_aead(s3, s3c, now);
     lemma_recs_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);

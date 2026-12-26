@@ -1392,7 +1392,10 @@ impl Connection {
         let n0 = self.rs.next_pn_core(k);
         if n0 < next {
             self.rs.take_pn_at(k, next - 1);
-            proof { self.rs.lemma_did_facts(old(self).rs, LdAct::Number { k, n: (next - 1) as u64 }); }
+            proof {
+                self.rs.lemma_did_facts(old(self).rs, LdAct::Number { k, n: (next - 1) as u64 });
+                lemma_crypt_ran(self.ctx_i, self.ctx_h, old(self).rs.ld(), self.rs.ld());
+            }
         }
     }
 

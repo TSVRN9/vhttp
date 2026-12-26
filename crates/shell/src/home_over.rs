@@ -702,7 +702,6 @@ proof fn lemma_still_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 {
     hide(waits_over);
     hide(stream_over);
-    hide(all_busy);
     let j = led_of(run, units, k).0.who[c];
     let (l, a) = (ls[j], whole_of(run, units, k)[j]);
     let e = run[k].slots[c].q.h3s.conn.streams.streams->0.peer_open(true);
@@ -763,7 +762,6 @@ proof fn lemma_opens_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     hide(owes_streams);
     hide(max_streams);
     hide(opened_up_to);
-    hide(all_busy);
     hide(kept_out);
     let j = led_of(run, units, k).0.who[c];
     let (l, a) = (ls[j], whole_of(run, units, k)[j]);

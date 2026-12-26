@@ -472,3 +472,15 @@ return may leave a copy. Cut where the secret stays with one owner. A lone `hide
 - **A ghost mark in place of a `requires`**: a precondition that would go through many exec fns can be a field of the ghost state, set where it is known.
 - **A stronger spec that many modules share: dev.sh on every module that names it, then the whole crate before the push.** dev.sh prints `NOT RECHECKED`; grep those names.
 - **`git commit -a` with half-adapted files in the tree** pushed a head that did not verify. Stage by name.
+
+## `hide` of an opaque function can crash a whole run
+
+`hide(f)` where `f` is already `#[verifier::opaque]` says nothing, and in a module that reaches `f` in no other way Verus stops the
+whole crate with `internal error: generated ill-typed AIR code: ... undeclared variable fuel%...`. `scripts/dev.sh` does not show it.
+Leave such a `hide` out.
+
+## A step relation that carries an invariant
+
+To carry an invariant through many ops that already have a step relation (`written_same`, `crypto_kept`), add the conjunct
+`inv(old) ==> inv(new)` to the relation. It is reflexive and transitive by its form, so the composition lemmas hold as they are, and only
+the ops that move what the invariant reads have something to prove.

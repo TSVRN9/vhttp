@@ -565,6 +565,7 @@ impl Connection {
             // A 1-RTT packet sent before the handshake completes leaves the burst allowance room (docs/design/half-rtt.md).
             k is OneRtt ==> o.complete || !crate::api::recovery::burst_spent(self.rs_view()->0),
             crate::api::recovery::rec_step_sent(o.rs_view()->0, self.rs_view()->0, k, pn, t, q, size, true, probe),
+            crypt(o.ctx_i, o.ctx_h, o.rs.ld()) ==> crypt(o.ctx_i, o.ctx_h, self.rs.ld()),
         ensures
             self.tx_timers(o, now),
     {
@@ -2459,6 +2460,9 @@ impl Connection {
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
     {
         self.rs_timeout_b(t, Tracked(bud));
+        proof {
+            lemma_crypt_ran(self.ctx_i, self.ctx_h, old(self).rs.ld(), self.rs.ld());
+        }
     }
 
     /// Steps 3 and 6 of `on_timeout_body_b` on an open connection: the PTOs and the timers on `rs`, then fresh CIDs.
