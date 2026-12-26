@@ -1789,6 +1789,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= x_feed(l, max as nat),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_feed(),
     {
+        hide(qs_ensures_feed);
         let ghost v0 = self.view();
         let data = self.feed_read_p(l, max, Tracked(b));
         let ghost w = self.view();
