@@ -2,7 +2,7 @@
 //! more than `stall_turns` turns a round (`master::moves`), from three things said of each connection by itself.
 //! - `slots_rest`: `asleep_ok`, at every clock read and not only at the end of a wait: what a connection owes there and could do, the
 //!   backlog has it queued for or its timer is due for (`keeps`). Where neither is, it owes nothing: that is `asleep_ok` of its life
-//!   until its own timer (`lemma_rests_asleep`), and so of every wait that ends sooner (`lemma_asleep_sooner`).
+//!   until its own timer (`lives_asleep`), and so of every wait that ends sooner (`assembly::lemma_asleep_sooner`).
 //! - `done_soon`: a connection queued to use what it received has used it after a few pumps (`tries`), so many as `rounds` allows. It is what
 //!   `asleep_ok` cannot say: a connection that is never out of the backlog. `soon::lemma_done_soon` proves it.
 //! - `replies_due`: why a connection may leave a request unanswered, which its own calls do not say in the master's words.
