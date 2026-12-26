@@ -107,51 +107,6 @@ pub proof fn lemma_same_goaways(a: Seq<u64>, b: Seq<u64>)
     }
 }
 
-/// So are the first of them by the first bytes.
-#[verifier::spinoff_prover]
-pub proof fn lemma_first_goaways(a: Seq<u64>, b: Seq<u64>)
-    requires
-        varints(a),
-        varints(b),
-        goaway_frames(a).is_prefix_of(goaway_frames(b)),
-    ensures
-        a.is_prefix_of(b),
-    decreases a.len(),
-{
-    hide(spec_frame_bytes);
-    hide(rfc_frame_header);
-    if a.len() == 0 {
-        assert(a =~= b.take(0));
-    } else {
-        lemma_goaway_first(a);
-        lemma_goaway_head(a[0], goaway_frames(a.skip(1)));
-        if b.len() > 0 {
-            lemma_goaway_first(b);
-            let (fa, fb) = (goaway_frames(a), goaway_frames(b));
-            let rest = fb.skip(fa.len() as int);
-            let x = goaway_frames(a.skip(1)) + rest;
-            let f0 = spec_frame_bytes(FRAME_GOAWAY, spec_varint(a[0]));
-            assert(fa == f0 + goaway_frames(a.skip(1)));
-            assert(fb =~= fa + rest) by {
-                assert(fa =~= fb.take(fa.len() as int));
-            }
-            assert(f0 + x =~= fa + rest);
-            lemma_same_first(a[0], x, b[0], goaway_frames(b.skip(1)));
-            assert(goaway_frames(a.skip(1)) =~= x.take(goaway_frames(a.skip(1)).len() as int));
-            lemma_first_goaways(a.skip(1), b.skip(1));
-            assert(a =~= b.take(a.len() as int)) by {
-                assert forall|i: int| 0 <= i < a.len() implies a[i] == b[i] by {
-                    if i > 0 {
-                        assert(a.skip(1)[i - 1] == b.skip(1).take(a.len() - 1)[i - 1]);
-                    }
-                }
-            }
-        } else {
-            assert(goaway_frames(b).len() == 0);
-        }
-    }
-}
-
 #[verifier::spinoff_prover]
 proof fn lemma_same_rest(a: Seq<u64>, b: Seq<u64>)
     requires
