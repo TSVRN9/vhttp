@@ -640,6 +640,39 @@ pub open spec fn sends_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
     &&& forall|k: PacketKind| #[trigger] discarded(h, cfg, l, b, k) == given_up(r.at(o), k)
 }
 
+/// One datagram leaves TLS as it is.
+proof fn lemma_sent_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: Act)
+    requires
+        e is Sent,
+    ensures
+        tls(h, cfg, l, a.push(e)) == tls(h, cfg, l, a),
+{
+    assert(a.push(e).drop_last() =~= a);
+}
+
+/// One datagram leaves the keys as they are.
+proof fn lemma_sent_key(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: Act, k: PacketKind)
+    requires
+        e is Sent,
+    ensures
+        discarded(h, cfg, l, a.push(e), k) == discarded(h, cfg, l, a, k),
+        tls(h, cfg, l, a.push(e)) == tls(h, cfg, l, a),
+{
+    hide(tls);
+    lemma_sent_tls(h, cfg, l, a, e);
+    let g = a.push(e);
+    if k is Initial {
+        if discarded(h, cfg, l, g, k) {
+            let i = choose|i: int| 0 <= i < g.len() && ((#[trigger] g[i]) matches Act::Opened { p, .. } && p.kind is Handshake);
+            assert(a[i] == g[i]);
+        }
+        if discarded(h, cfg, l, a, k) {
+            let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { p, .. } && p.kind is Handshake);
+            assert(g[i] == a[i]);
+        }
+    }
+}
+
 /// Datagrams leave the keys as they are.
 proof fn lemma_sent_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, zs: Seq<Act>, k: PacketKind)
     requires
@@ -649,6 +682,8 @@ proof fn lemma_sent_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, zs: 
         tls(h, cfg, l, b + zs) == tls(h, cfg, l, b),
     decreases zs.len(),
 {
+    hide(tls);
+    hide(discarded);
     if zs.len() == 0 {
         assert(b + zs =~= b);
     } else {
@@ -658,18 +693,8 @@ proof fn lemma_sent_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, zs: 
         }
         lemma_sent_keys(h, cfg, l, b, ys, k);
         let (a, g) = (b + ys, b + zs);
-        assert(g.drop_last() =~= a);
-        assert(g.last() == zs[zs.len() - 1]);
-        if k is Initial {
-            if discarded(h, cfg, l, g, k) {
-                let i = choose|i: int| 0 <= i < g.len() && ((#[trigger] g[i]) matches Act::Opened { p, .. } && p.kind is Handshake);
-                assert(a[i] == g[i]);
-            }
-            if discarded(h, cfg, l, a, k) {
-                let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { p, .. } && p.kind is Handshake);
-                assert(a[i] == g[i]);
-            }
-        }
+        assert(g =~= a.push(zs[zs.len() - 1]));
+        lemma_sent_key(h, cfg, l, a, zs[zs.len() - 1], k);
     }
 }
 

@@ -551,6 +551,33 @@ pub proof fn lemma_a_size(ch: Seq<u8>)
     quic::protect::lemma_rfc_protect_len(a_packet(ch), rfc_initial_keys(a_dcid()).rx);
 }
 
+/// Keys of three levels, the first being `k`.
+proof fn lemma_only_keys(k: SpecKeyPair) -> (r: (Seq<Option<SpecKeyPair>>, Seq<Option<u64>>))
+    ensures
+        r.0.len() == 3 && r.1.len() == 3,
+        r.0[0] == Some(k) && r.1[0] is None,
+{
+    (Seq::new(3, |i: int| Some(k)), Seq::new(3, |i: int| None::<u64>))
+}
+
+/// A datagram that opens as an Initial has a long header of our version.
+proof fn lemma_opens_header(d: Seq<u8>, odcid: Seq<u8>, p: SpecPlain, n: nat)
+    requires
+        opens_to(d, odcid, p, n),
+        p.kind is Initial,
+    ensures
+        !(rfc_header(d, LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })),
+        quic::stateless::rfc_reset_dcid(d) is None,
+{
+    hide(rfc_unprotect);
+    hide(rfc_header);
+    hide(rfc_initial_keys);
+    hide(quic::stateless::rfc_reset_dcid);
+    let (keys, lg) = lemma_only_keys(rfc_initial_keys(odcid));
+    reveal(opens_to);
+    lemma_opened_header(d, keys, lg, p, n);
+}
+
 pub proof fn lemma_a_header(ch: Seq<u8>)
     requires
         ch.len() == 241,
@@ -558,10 +585,8 @@ pub proof fn lemma_a_header(ch: Seq<u8>)
         !(rfc_header(a_datagram(ch), LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })),
         quic::stateless::rfc_reset_dcid(a_datagram(ch)) is None,
 {
-    let keys = Seq::new(3, |i: int| if i == 0 { Some(rfc_initial_keys(a_dcid())) } else { None::<SpecKeyPair> });
-    let lg = Seq::new(3, |i: int| None::<u64>);
-    lemma_a_opens(ch, keys, lg);
-    lemma_opened_header(a_datagram(ch), keys, lg, a_plain(ch), 1200);
+    lemma_a_opens_to(ch);
+    lemma_opens_header(a_datagram(ch), a_dcid(), a_plain(ch), 1200);
 }
 
 proof fn lemma_hello_receives(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>)

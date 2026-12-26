@@ -600,3 +600,8 @@ the ops that move what the invariant reads have something to prove.
 - **Hides again (move 14), measured on glue lemmas.** `quictls::followed::lemma_told_passes`, `lemma_told_stash`, `lemma_followed_receive`: over 150% of the cap with two or three `hide`s, 13% and less without. `shell::roads::lemma_road_at`: 72% to 97%
   with four to six, under 10% without, after five splits that gained nothing. Take the hides out first.
 - **Two whole-crate runs at once do not fit in 15 GB** (6 to 7 GB each): one was killed, and `cmd > log; tail log` reported exit 0 for it. Keep `$?` of the check itself.
+
+## From cl-actok, after the whole-crate seeds
+- **A sequence literal beside a big spec: build it in a lemma that returns it.** `shell::critic::hello::lemma_a_header` made `Seq::new(3, |i| if i == 0 { .. })` of keys in the lemma that called
+  `rfc_unprotect`'s reading: 7.1M; with `hide`s, or with `seq![..]`, over 150% of the cap. `lemma_only_keys(k) -> (keys, lg)`, which says only the lengths and element 0: under 5%.
+- **An induction that chooses witnesses in its step: the step for one pushed element in its own lemma.** `shell::home_fits::lemma_sent_keys` 47% to 108% by the seed; with `lemma_sent_key` over `a.push(e)` 48% on all five.
