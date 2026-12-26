@@ -13,6 +13,7 @@ use super::qs_step::{accept_keys, accept_keys_ok, accepted_ok};
 use super::qs_taken::*;
 use super::qs_tls::*;
 use super::qs_view::*;
+use super::qs_where::judged_after;
 use crate::cids::initial_od;
 use crate::glue::*;
 use crate::keys::rfc_initial_keys;
@@ -54,9 +55,9 @@ pub open spec fn first_front(d: Seq<u8>, off: nat, p: SpecPlain) -> bool {
     exists|x: nat| x < off && #[trigger] first_shows(d, x, p, false)
 }
 
-/// A packet in error lies in front of `off`: there the walk ended.
+/// A packet in error lies behind `off`: of those in error the last alone is judged (row gate-walk-errors).
 pub open spec fn first_behind(d: Seq<u8>, off: nat) -> bool {
-    exists|x: nat, q: SpecPlain| x < off && #[trigger] first_shows(d, x, q, true)
+    exists|x: nat, q: SpecPlain| off < x && #[trigger] first_shows(d, x, q, true)
 }
 
 /// When `rx`, the first of the packets that the log has, all in front of `off`, were processed, and nothing was sent, the number `pn` was refused.
@@ -67,17 +68,17 @@ pub open spec fn first_refused(log: Seq<TlsCall>, d: Seq<u8>, off: nat, pn: u64,
     &&& refused_for(rx, Seq::empty(), PacketKind::Initial, pn)
 }
 
-/// Why the packet `p` at `off` is not in the log: it is to another ID than the first (RFC 9000 §12.2), or from another (§7.2); it lies behind one in
-/// error; or its number was refused when its turn came (§12.3, §13.2.3).
-pub open spec fn first_why(log: Seq<TlsCall>, d: Seq<u8>, off: nat, p: SpecPlain) -> bool {
+/// Why the packet `p` at `off` is not in the log: it is to another ID than the first (RFC 9000 §12.2), or from another (§7.2); it is in error (`bad`), and
+/// so is one behind it; or its number was refused when its turn came (§12.3, §13.2.3), which for one in error is after all others of the datagram.
+pub open spec fn first_why(log: Seq<TlsCall>, d: Seq<u8>, off: nat, p: SpecPlain, bad: bool) -> bool {
     ||| initial_od(d) != Some(p.dcid)
     ||| p.scid != scid_of(log)
-    ||| first_behind(d, off)
-    ||| exists|rx: Seq<RxPkt>| #[trigger] first_refused(log, d, off, p.pn, rx)
+    ||| bad && first_behind(d, off)
+    ||| exists|rx: Seq<RxPkt>| #[trigger] first_refused(log, d, judged_after(d, off, bad), p.pn, rx)
 }
 
 pub open spec fn first_ok(log: Seq<TlsCall>, d: Seq<u8>, off: nat, p: SpecPlain, bad: bool) -> bool {
-    !bad && got_pkts(log).contains(p) || first_why(log, d, off, p)
+    !bad && got_pkts(log).contains(p) || first_why(log, d, off, p, bad)
 }
 
 /// Every packet of the datagram `d` that started the connection `n`, while that is open.
@@ -235,7 +236,7 @@ proof fn lemma_marked_in(ps: Seq<SpecPlain>, u: Seq<bool>, i: int)
     }
 }
 
-/// The packets before packet `i` lie in front of `off`.
+/// The packets that had their turn before packet `i` lie in front of `off`.
 #[verifier::opaque]
 spec fn in_front(d: Seq<u8>, off: nat, ps: Seq<SpecPlain>, i: int) -> bool {
     forall|j: int| 0 <= j < i ==> first_front(d, off, #[trigger] ps[j])
@@ -268,12 +269,11 @@ proof fn lemma_first_number(log: Seq<TlsCall>, d: Seq<u8>, off: nat, path: PathI
 spec fn first_walk(d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, offs: Seq<nat>, stop: nat) -> bool {
     &&& offs.len() == ps.len()
     &&& forall|i: int, j: int| 0 <= i < j < offs.len() ==> #[trigger] offs[i] < #[trigger] offs[j]
-    &&& forall|i: int| 0 <= i < offs.len() ==> #[trigger] offs[i] < stop
+    &&& forall|i: int| 0 <= i < offs.len() ==> #[trigger] offs[i] < d.len()
     &&& forall|i: int| 0 <= i < ps.len() ==> first_shows(d, offs[i], #[trigger] ps[i], false)
     &&& forall|i: int| 0 <= i < ps.len() ==> (#[trigger] ps[i]).kind is Initial && quic::payload::frames_received(ps[i].frames, ps[i].kind)
     &&& e matches Some((_, h)) ==> first_shows(d, stop, h, true) && h.kind is Initial && quic::payload::frames_received(h.frames, h.kind)
-    &&& e is None ==> stop >= d.len()
-    &&& forall|off: nat, p: SpecPlain, bad: bool| off < stop && #[trigger] first_shows(d, off, p, bad) ==> offs.contains(off)
+    &&& forall|off: nat, p: SpecPlain, bad: bool| #[trigger] first_shows(d, off, p, bad) ==> offs.contains(off) || bad && e is Some && off <= stop
 }
 
 #[verifier::spinoff_prover]
@@ -301,9 +301,14 @@ proof fn lemma_first_walk(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, ps: Seq<Spec
         lemma_shows(d, ks, stop, h, c);
         assert(h.kind is Initial) by { reveal(first_shows); }
     }
-    assert forall|off: nat, p: SpecPlain, bad: bool| off < stop && #[trigger] first_shows(d, off, p, bad) implies offs.contains(off) by {
+    assert forall|off: nat, p: SpecPlain, bad: bool| #[trigger] first_shows(d, off, p, bad) implies offs.contains(off) || bad && e is Some && off <= stop by {
         lemma_shows(d, ks, off, p, 0);
         assert(opens_at(d, off, ks, None, none3(), PacketKind::Initial));
+        if !offs.contains(off) {
+            let (c, h) = choose|c: u64, h: SpecPlain| #[trigger] refused_at(d, off, ks, None, none3(), c, h);
+            lemma_shows(d, ks, off, h, c);
+            assert(first_shows(d, off, h, true));
+        }
     }
     reveal(first_walk);
 }
@@ -316,28 +321,27 @@ proof fn lemma_first_at(d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlai
         first_walk(d, ps, e, offs, stop),
         first_shows(d, off, p, bad),
     ensures
-        off < stop ==> 0 <= i < ps.len() && ps[i] == p && !bad,
-        off >= stop ==> i == ps.len() && e is Some && (first_behind(d, off) || e->Some_0.1 == p),
+        !bad ==> 0 <= i < ps.len() && ps[i] == p,
+        bad ==> i == ps.len() && e is Some && (first_behind(d, off) || e->Some_0.1 == p),
         0 <= i <= ps.len(),
-        in_front(d, off, ps, i),
+        in_front(d, judged_after(d, off, bad), ps, i),
 {
     reveal(first_walk);
     reveal(in_front);
-    let i = if off < stop { choose|i: int| 0 <= i < offs.len() && offs[i] == off } else { ps.len() as int };
-    if off < stop {
-        assert(offs.contains(off));
+    let i = if offs.contains(off) { choose|i: int| 0 <= i < offs.len() && offs[i] == off } else { ps.len() as int };
+    if offs.contains(off) {
         assert(first_shows(d, offs[i], ps[i], false));
         assert(ps[i] == p && !bad) by { reveal(first_shows); }
     } else {
-        assert(off < d.len()) by { reveal(first_shows); }
         let h = e->Some_0.1;
         assert(first_shows(d, stop, h, true));
         if off == stop {
             assert(h == p) by { reveal(first_shows); }
         }
     }
-    assert forall|j: int| 0 <= j < i implies first_front(d, off, #[trigger] ps[j]) by {
-        assert(offs[j] < off);
+    let y = judged_after(d, off, bad);
+    assert forall|j: int| 0 <= j < i implies first_front(d, y, #[trigger] ps[j]) by {
+        assert(offs[j] < y);
         assert(first_shows(d, offs[j], ps[j], false));
     }
     i
@@ -364,7 +368,7 @@ proof fn lemma_first_one(c0: SpecConn, c: SpecConn, log: Seq<TlsCall>, d: Seq<u8
     let i = lemma_first_at(d, ps, e, offs, stop, off, p, bad);
     reveal(first_run);
     let len = d.len() as usize;
-    if off < stop {
+    if !bad {
         if took[i] {
             lemma_marked_in(ps, took, i);
             let m = marked(ps, took);
@@ -376,7 +380,7 @@ proof fn lemma_first_one(c0: SpecConn, c: SpecConn, log: Seq<TlsCall>, d: Seq<u8
             }
             lemma_first_left(c0, c, path, len, t, f, ps, took, i);
             if p.dcid == f.dcid && p.scid == f.scid {
-                lemma_first_number(log, d, off, path, t, ps, took, i, p.pn);
+                lemma_first_number(log, d, judged_after(d, off, bad), path, t, ps, took, i, p.pn);
             }
         }
     } else if !first_behind(d, off) {
@@ -389,7 +393,7 @@ proof fn lemma_first_one(c0: SpecConn, c: SpecConn, log: Seq<TlsCall>, d: Seq<u8
         assert(took.take(i) =~= took);
         lemma_marked_push(path, t, ps, p, took);
         if p.dcid == f.dcid && p.scid == f.scid {
-            lemma_first_number(log, d, off, path, t, ps, took, i, p.pn);
+            lemma_first_number(log, d, judged_after(d, off, bad), path, t, ps, took, i, p.pn);
         }
     }
 }

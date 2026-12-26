@@ -242,22 +242,21 @@ proof fn lemma_walk_rx_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>
         lemma_step_rx(d, off, keys, k, f, largest, nn, now, pto);
         lemma_unprotect_at(d, off, keys, Some(k), f, largest, nn, now, pto);
         let u = rfc_unprotect_kp(d.skip(off as int), keys, Some(k), f, largest, nn, now, pto);
-        if let Ok((p, n)) = u.0 {
-            if n > 0 && off + n <= d.len() {
-                let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
-                if off + n < d.len() {
-                    lemma_walk_rx_from(d, off + n, keys, k, u.2, largest, nn, now, pto);
-                } else {
-                    assert(r.0.len() == 0 && r.2 == u.1);
-                }
-                assert forall|i: int| 0 <= i < r0.0.len() && (#[trigger] r0.0[i]).kind is OneRtt implies r0.2->Some_0.rx.contains(
-                    (r0.0[i].pn, g),
-                ) by {
-                    if p is Some {
-                        assert(r0.0 == seq![p->Some_0] + r.0);
-                        if i > 0 {
-                            assert(r0.0[i] == r.0[i - 1]);
-                        }
+        let (p, n, _) = walk_step(d.skip(off as int), u.0);
+        if n > 0 && off + n <= d.len() {
+            let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+            if off + n < d.len() {
+                lemma_walk_rx_from(d, off + n, keys, k, u.2, largest, nn, now, pto);
+            } else {
+                assert(r.0.len() == 0 && r.2 == u.1);
+            }
+            assert forall|i: int| 0 <= i < r0.0.len() && (#[trigger] r0.0[i]).kind is OneRtt implies r0.2->Some_0.rx.contains(
+                (r0.0[i].pn, g),
+            ) by {
+                if p is Some {
+                    assert(r0.0 == seq![p->Some_0] + r.0);
+                    if i > 0 {
+                        assert(r0.0[i] == r.0[i - 1]);
                     }
                 }
             }

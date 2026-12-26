@@ -30,10 +30,10 @@ proof fn lemma_open_from_kinds(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPai
 {
     hide(rfc_open);
     if off < d.len() {
-        if let Ok((_, n)) = rfc_unprotect(d.skip(off as int), keys, largest) {
-            if !(n == 0 || off + n > d.len()) {
-                lemma_open_from_kinds(d, off + n, keys, largest);
-            }
+        let b = d.skip(off as int);
+        let (_, n, _) = walk_step(b, rfc_unprotect(b, keys, largest));
+        if !(n == 0 || off + n > d.len()) {
+            lemma_open_from_kinds(d, off + n, keys, largest);
         }
     }
 }
@@ -67,10 +67,9 @@ proof fn lemma_open_from_kp_kinds(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKey
         let b = d.skip(off as int);
         let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
         lemma_unprotect_kp_kind(b, keys, kp, f, largest, nn, now, pto);
-        if let Ok((_, n)) = u.0 {
-            if !(n == 0 || off + n > d.len()) {
-                lemma_open_from_kp_kinds(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
-            }
+        let (_, n, _) = walk_step(b, u.0);
+        if !(n == 0 || off + n > d.len()) {
+            lemma_open_from_kp_kinds(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
         }
     }
 }

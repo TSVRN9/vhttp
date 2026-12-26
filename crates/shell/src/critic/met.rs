@@ -15,7 +15,7 @@ use quictls::api_spec::qs_met::{error_out, left_out, past_limit, unmet};
 
 verus! {
 
-/// None of the reasons is there: the connection goes on, under the integrity limit, and neither the packet nor one in error at or before it was left
+/// None of the reasons is there: the connection goes on, under the integrity limit, and neither the packet nor one in error in its place was left
 /// out for one of `dropped_for`'s reasons.
 pub open spec fn no_excuse(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, off: nat, p: SpecPlain) -> bool {
     let (q, n, d, now) = (old.slots[c].q, new.slots[c].q, u->Datagram_d, u->Datagram_now);
@@ -23,7 +23,7 @@ pub open spec fn no_excuse(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
     &&& !past_limit(q, d, now)
     &&& forall|path: PathId, took: Seq<bool>, offs: Seq<nat>, stop: nat, i: int| !#[trigger] left_out(q, n, d, path, now, off, p, took, offs, stop, i)
     &&& forall|path: PathId, h: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat|
-        #[trigger] error_out(q, n, d, path, now, h, took, offs, stop) ==> stop > off
+        #[trigger] error_out(q, n, d, path, now, h, took, offs, stop) ==> stop != off
 }
 
 /// Unit `k` gave slot `c` a datagram with a packet at `off` that opens as `p` under keys its life has, of a generation it tries; no later act of
@@ -68,11 +68,10 @@ proof fn lemma_no_reason(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l
     reveal(unmet);
 }
 
-/// None of the reasons of `excused_run::packets_answered` is there, by the acts of life `l` and the datagram: all the packets in front go to the same ID
-/// and end no walk, it is no odd Initial and not from elsewhere, and at no turn is it one to turn away.
+/// None of the reasons of `excused_run::packets_answered` is there, by the acts of life `l` and the datagram: all the packets in front go to the same ID,
+/// it is no odd Initial and not from elsewhere, and at no turn is it one to turn away.
 pub open spec fn no_words(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: nat, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain) -> bool {
     &&& !crate::whys::mixed(h, cfg, l, a, d, off, p.dcid)
-    &&& !crate::whys::behind_error(h, cfg, l, a, d, off)
     &&& !crate::reason_ids::odd_initial(l.acts, d, p)
     &&& p.kind is OneRtt || from == ev_peer(h[crate::master::born(l)])
     &&& forall|x: int| !#[trigger] crate::excused::turned_at(h, cfg, l, a, l.acts.take(e as int), d, from, off, p, x)
@@ -221,7 +220,7 @@ pub proof fn lemma_deaf_is_not_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int
 pub open spec fn first_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, e: int, off: nat, p: SpecPlain) -> bool {
     &&& no_end(h, cfg, l, l.acts.take(e), at + 1)
     &&& !act_since(l, 0, e as nat, at, p)
-    &&& !crate::first_out::first_reason(h, l, ev_data(h[at]), e, off, p)
+    &&& !crate::first_out::first_reason(h, l, ev_data(h[at]), e, off, p, false)
 }
 
 /// Its history and its lives refuse it.
@@ -247,7 +246,7 @@ pub proof fn lemma_first_loss_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at:
         reveal(crate::first_out::first_heard);
         let d = ev_data(h[at]);
         let e = choose|e: int| #[trigger] crate::first_out::birth_acts(l, at, e) && (crate::master::was_over(h, cfg, l, e, at + 1) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
-            quictls::api_spec::qs_first::first_shows(d, off, p, bad) ==> !bad && act_since(l, 0, e as nat, at, p) || crate::first_out::first_reason(h, l, d, e, off, p));
+            quictls::api_spec::qs_first::first_shows(d, off, p, bad) ==> !bad && act_since(l, 0, e as nat, at, p) || crate::first_out::first_reason(h, l, d, e, off, p, bad));
         assert(first_lost(h, cfg, l, at, e, off, p));
         lemma_deaf_is_not_over(h, cfg, l, e, at + 1);
     }

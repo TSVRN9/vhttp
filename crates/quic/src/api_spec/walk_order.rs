@@ -1,6 +1,6 @@
 //! Where the packets that the walk over a datagram opens lie in it (RFC 9000 §12.2): each at an offset of its own, in the datagram's order, a 1-RTT
-//! packet last; and every packet of the datagram that opens lies at one of those offsets, but those at or behind a packet in error, and those
-//! after the integrity limit was passed (RFC 9001 §6.6). `opened::walk_whole` says that none is left out; this says which one it is.
+//! packet last; and every packet of the datagram that opens lies at one of those offsets, but those that are connection errors themselves, of which the
+//! walk keeps the last, and those after the integrity limit was passed (RFC 9001 §6.6). `opened::walk_whole` says that none is left out; this says which one it is.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -29,21 +29,21 @@ pub open spec fn placed(d: Seq<u8>, from: nat, keys: Seq<Option<SpecKeyPair>>, k
     &&& forall|i: int| 0 <= i < ps.len() - 1 ==> !((#[trigger] ps[i]).kind is OneRtt)
 }
 
-/// The packet in error `e` lies at `stop`, behind all of `offs`; without one, `stop` is no less than any offset.
+/// The packet in error `e` lies at `stop`, where none of `offs` is; without one, `stop` is no less than any offset.
 #[verifier::opaque]
 pub open spec fn stops_at(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, offs: Seq<nat>, e: Option<(u64, SpecPlain)>,
     stop: nat) -> bool {
-    &&& forall|i: int| 0 <= i < offs.len() ==> #[trigger] offs[i] < stop
+    &&& forall|i: int| 0 <= i < offs.len() ==> #[trigger] offs[i] < d.len() && offs[i] != stop
     &&& match e {
         Some((c, h)) => refused_at(d, stop, keys, kp, largest, c, h),
         None => stop >= d.len(),
     }
 }
 
-/// Each packet from `from` to before `stop` that opens lies at one of `offs`.
+/// Each packet from `from` on that opens lies at one of `offs`, or it is in error, no further on than the one whose error the walk kept (`bad`: at `stop`).
 #[verifier::opaque]
-pub open spec fn none_missed(d: Seq<u8>, from: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, offs: Seq<nat>, stop: nat) -> bool {
-    forall|off: nat, k: PacketKind| from <= off < stop && #[trigger] opens_at(d, off, keys, kp, largest, k) ==> offs.contains(off)
+pub open spec fn none_missed(d: Seq<u8>, from: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, offs: Seq<nat>, bad: bool, stop: nat) -> bool {
+    forall|off: nat, k: PacketKind| from <= off && #[trigger] opens_at(d, off, keys, kp, largest, k) ==> offs.contains(off) || bad && off <= stop && bad_at(d, off, keys, kp, largest)
 }
 
 /// All three, of a walk over the whole of `d` whose packets are `ps` and error `e`.
@@ -52,7 +52,7 @@ pub open spec fn walk_placed(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Opt
     e: Option<(u64, SpecPlain)>, over: bool, offs: Seq<nat>, stop: nat) -> bool {
     &&& placed(d, 0, keys, kp, largest, ps, offs)
     &&& stops_at(d, keys, kp, largest, offs, e, stop)
-    &&& over || none_missed(d, 0, keys, kp, largest, offs, stop)
+    &&& over || none_missed(d, 0, keys, kp, largest, offs, e is Some, stop)
 }
 
 /// A 1-RTT packet is the rest of its datagram: its header has no Length field (RFC 9000 §17.3.1).
@@ -134,7 +134,10 @@ proof fn lemma_here(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Op
         ({
             let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
             &&& u.0 matches Err((c, h)) ==> refused_at(d, off, keys, kp, largest, c, h)
-            &&& u.0 matches Ok((_, n)) ==> n > 0 && off + n == packet_after(d, off) && off + n <= d.len() && (off + n < d.len() ==> u.1 == kp && packet_at(d, off + n))
+            &&& ({
+                let n = walk_step(d.skip(off as int), u.0).1;
+                n > 0 && off + n == packet_after(d, off) && off + n <= d.len() && (off + n < d.len() ==> u.1 == kp && packet_at(d, off + n))
+            })
             &&& u.0 matches Ok((Some(p), n)) ==> opened_at(d, off, keys, kp, largest, p) && (p.kind is OneRtt ==> off + n == d.len())
             &&& u.0 matches Ok((None, _)) ==> forall|k: PacketKind| !#[trigger] opens_at(d, off, keys, kp, largest, k)
         }),
@@ -192,7 +195,7 @@ proof fn lemma_placed_walk(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>,
             &&& placed(d, off, keys, kp, largest, w.0, r.0)
             &&& stops_at(d, keys, kp, largest, r.0, w.1, r.1)
             &&& off <= r.1
-            &&& rx_over(w.2, w.3) || none_missed(d, off, keys, kp, largest, r.0, r.1)
+            &&& rx_over(w.2, w.3) || none_missed(d, off, keys, kp, largest, r.0, w.1 is Some, r.1)
         }),
     decreases d.len() - off,
 {
@@ -205,27 +208,25 @@ proof fn lemma_placed_walk(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>,
     lemma_placed_none(d, off, keys, kp, largest);
     if off >= d.len() || rx_over(kp, f) {
         reveal(stops_at);
-        assert(off >= d.len() ==> none_missed(d, off, keys, kp, largest, Seq::empty(), d.len())) by {
+        assert(off >= d.len() ==> none_missed(d, off, keys, kp, largest, Seq::empty(), false, d.len())) by {
             reveal(none_missed);
+            reveal(opens_at);
         }
         return (Seq::empty(), d.len());
     }
     lemma_here(d, off, keys, kp, f, largest, nn, now, pto);
     let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
-    if let Err((c, h)) = u.0 {
-        reveal(stops_at);
-        reveal(none_missed);
-        return (Seq::empty(), off);
-    }
-    let (p, n) = u.0->Ok_0;
+    let (p, n, x) = walk_step(d.skip(off as int), u.0);
+    assert(x is Some ==> bad_at(d, off, keys, kp, largest));
     let next = (off + n) as nat;
     let r = if next < d.len() {
         lemma_placed_walk(d, next, keys, kp, u.2, largest, nn, now, pto)
     } else {
         lemma_placed_none(d, next, keys, kp, largest);
         reveal(stops_at);
-        assert(none_missed(d, next, keys, kp, largest, Seq::empty(), d.len())) by {
+        assert(none_missed(d, next, keys, kp, largest, Seq::empty(), false, d.len())) by {
             reveal(none_missed);
+            reveal(opens_at);
         }
         (Seq::empty(), d.len())
     };
@@ -240,18 +241,23 @@ proof fn lemma_placed_walk(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>,
             r.0
         },
     };
-    assert(stops_at(d, keys, kp, largest, offs, w.1, r.1)) by {
+    // Where the last error is.
+    let stop = if v.1 is None && x is Some { off } else { r.1 };
+    assert(stops_at(d, keys, kp, largest, offs, w.1, stop)) by {
         reveal(stops_at);
-        assert forall|i: int| 0 <= i < offs.len() implies #[trigger] offs[i] < r.1 by {
+        assert(forall|i: int| 0 <= i < r.0.len() ==> next <= #[trigger] r.0[i]) by {
+            reveal(placed);
+        }
+        assert forall|i: int| 0 <= i < offs.len() implies #[trigger] offs[i] < d.len() && offs[i] != stop by {
             if p is Some && i > 0 {
                 assert(offs[i] == r.0[i - 1]);
             }
         }
     }
     if !rx_over(w.2, w.3) {
-        lemma_missed_more(d, off, next, keys, kp, largest, r.0, offs, r.1);
+        lemma_missed_more(d, off, next, keys, kp, largest, r.0, offs, v.1 is Some, r.1, w.1 is Some, stop);
     }
-    (offs, r.1)
+    (offs, stop)
 }
 
 /// The list with `off` in front, or the list alone, has what the list has.
@@ -271,16 +277,16 @@ proof fn lemma_has_too(offs: Seq<nat>, os: Seq<nat>, off: nat, at: nat)
 /// Of a packet behind the one at `off`: the list from `next` on has it.
 #[verifier::spinoff_prover]
 proof fn lemma_missed_behind(d: Seq<u8>, off: nat, next: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, offs: Seq<nat>,
-    stop: nat, at: nat, k: PacketKind)
+    bad: bool, stop: nat, at: nat, k: PacketKind)
     requires
-        none_missed(d, next, keys, kp, largest, offs, stop),
+        none_missed(d, next, keys, kp, largest, offs, bad, stop),
         packet_at(d, off),
         next == packet_after(d, off),
-        off < at < stop,
+        off < at,
         opens_at(d, at, keys, kp, largest, k),
         packet_at(d, at),
     ensures
-        offs.contains(at),
+        offs.contains(at) || bad && at <= stop && bad_at(d, at, keys, kp, largest),
 {
     hide(opens_at);
     lemma_next_at(d, off, at);
@@ -290,23 +296,30 @@ proof fn lemma_missed_behind(d: Seq<u8>, off: nat, next: nat, keys: Seq<Option<S
 /// Nothing lies between a packet and the next.
 #[verifier::spinoff_prover]
 proof fn lemma_missed_more(d: Seq<u8>, off: nat, next: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, offs: Seq<nat>,
-    os: Seq<nat>, stop: nat)
+    os: Seq<nat>, bad: bool, stop: nat, bad2: bool, stop2: nat)
     requires
-        none_missed(d, next, keys, kp, largest, offs, stop),
+        none_missed(d, next, keys, kp, largest, offs, bad, stop),
+        bad ==> bad2 && stop2 == stop,
         packet_at(d, off),
         next == packet_after(d, off),
-        os == offs && (forall|k: PacketKind| !#[trigger] opens_at(d, off, keys, kp, largest, k)) || os == seq![off] + offs,
+        os == offs && ((forall|k: PacketKind| !#[trigger] opens_at(d, off, keys, kp, largest, k)) || bad2 && off <= stop2 && bad_at(d, off, keys, kp, largest))
+            || os == seq![off] + offs,
     ensures
-        none_missed(d, off, keys, kp, largest, os, stop),
+        none_missed(d, off, keys, kp, largest, os, bad2, stop2),
 {
     hide(opens_at);
-    assert forall|at: nat, k: PacketKind| off <= at < stop && #[trigger] opens_at(d, at, keys, kp, largest, k) implies os.contains(at) by {
+    assert forall|at: nat, k: PacketKind| off <= at && #[trigger] opens_at(d, at, keys, kp, largest, k) implies os.contains(at) || bad2 && at <= stop2
+        && bad_at(d, at, keys, kp, largest) by {
         if at == off {
-            assert(os[0] == off);
+            if os != offs {
+                assert(os[0] == off);
+            }
         } else {
             lemma_opens_is_packet(d, at, keys, kp, largest, k);
-            lemma_missed_behind(d, off, next, keys, kp, largest, offs, stop, at, k);
-            lemma_has_too(offs, os, off, at);
+            lemma_missed_behind(d, off, next, keys, kp, largest, offs, bad, stop, at, k);
+            if offs.contains(at) {
+                lemma_has_too(offs, os, off, at);
+            }
         }
     }
     reveal(none_missed);
@@ -321,7 +334,7 @@ proof fn lemma_opens_is_packet(d: Seq<u8>, at: nat, keys: Seq<Option<SpecKeyPair
 {
 }
 
-/// The walk over a whole datagram: where its packets lie, where it stopped, and that it missed none before.
+/// The walk over a whole datagram: where its packets lie, where the one lies whose error it kept, and that it missed none but others in error.
 pub proof fn lemma_walk_placed(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
     nn: SpecKeyPair, now: u64, pto: u64) -> (r: (Seq<nat>, nat))
     requires
@@ -340,6 +353,70 @@ pub proof fn lemma_walk_placed(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: O
     let r = lemma_placed_walk(d, 0, keys, kp, f, largest, nn, now, pto);
     reveal(walk_placed);
     r
+}
+
+/// Behind the last packet of a datagram there is none.
+pub proof fn lemma_none_behind(d: Seq<u8>, off: nat, x: nat)
+    requires
+        packet_at(d, off),
+        packet_at(d, x),
+        packet_after(d, off) >= d.len(),
+    ensures
+        x <= off,
+{
+    let i = choose|n: nat| #[trigger] nth_off(d, n) == off;
+    let j = choose|n: nat| #[trigger] nth_off(d, n) == x;
+    if i < j {
+        lemma_end_stays(d, i, j);
+    } else {
+        lemma_offs_rise(d, j, i);
+    }
+}
+
+proof fn lemma_offs_rise(d: Seq<u8>, i: nat, j: nat)
+    requires
+        i <= j,
+    ensures
+        nth_off(d, i) <= nth_off(d, j),
+        nth_off(d, j) <= d.len(),
+    decreases j,
+{
+    if j > 0 {
+        let y = (j - 1) as nat;
+        lemma_offs_rise(d, if i < j { i } else { y }, y);
+        lemma_after_bounds(d, nth_off(d, y));
+    }
+}
+
+proof fn lemma_end_stays(d: Seq<u8>, i: nat, j: nat)
+    requires
+        i < j,
+        packet_after(d, nth_off(d, i)) >= d.len(),
+    ensures
+        nth_off(d, j) >= d.len(),
+    decreases j,
+{
+    let y = (j - 1) as nat;
+    if i < y {
+        lemma_end_stays(d, i, y);
+        lemma_header_bounds(d.skip(nth_off(d, y) as int));
+    }
+}
+
+/// A 1-RTT packet is such a last one.
+#[verifier::spinoff_prover]
+pub proof fn lemma_short_ends(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, c: u64, h: SpecPlain, x: nat)
+    requires
+        refused_at(d, off, keys, kp, largest, c, h),
+        h.kind is OneRtt,
+        packet_at(d, x),
+    ensures
+        x <= off,
+{
+    hide(rfc_open);
+    hide(keys_at);
+    hide(nth_off);
+    lemma_none_behind(d, off, x);
 }
 
 } // verus!

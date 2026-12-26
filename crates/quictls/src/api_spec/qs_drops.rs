@@ -1,7 +1,7 @@
 //! Why a packet that opened was dropped (master clause E4): each packet of a datagram that opens under the keys the connection holds is, after
 //! `receive`, in its log as the next packet processed, or there is a reason of RFC 9000 or RFC 9001 for the drop, read off the connection
 //! as the datagram found it and its two logs (`dropped_for`). A packet that opens and is in error closes the connection, or was dropped for
-//! one of the same reasons; there the walk over the datagram ends, and the packets behind it are not opened (`whole_by`). The datagram's second pass, once TLS completes on it, is not said here.
+//! one of the same reasons; the packets behind it are opened all the same (`whole_by`), and it is judged after them. The datagram's second pass, once TLS completes on it, is not said here.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -55,12 +55,12 @@ pub open spec fn opened_by(o: SpecQuicServer, d: Seq<u8>, now: u64) -> Seq<SpecP
     rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0.packets
 }
 
-/// The packet in error at which the walk over `d` stopped.
+/// The packet in error that the walk over `d` kept, the last of them.
 pub open spec fn error_by(o: SpecQuicServer, d: Seq<u8>, now: u64) -> Option<(u64, SpecPlain)> {
     rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0.error
 }
 
-/// `opened_by` leaves out no packet of `d` that opens under the keys `o` holds, but those behind the packet in error, or past the integrity
+/// `opened_by` leaves out no packet of `d` that opens under the keys `o` holds, but those in error themselves, or past the integrity
 /// limit (RFC 9001 §6.6).
 #[verifier::opaque]
 pub open spec fn whole_by(o: SpecQuicServer, d: Seq<u8>, now: u64) -> bool {
@@ -94,7 +94,7 @@ pub open spec fn drops_by(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path
     &&& whole_by(o, d, now)
 }
 
-/// The packet in error `e`, behind `ps`, left the connection open for a reason to drop it.
+/// The packet in error `e`, judged after `ps`, left the connection open for a reason to drop it.
 pub open spec fn error_dropped(c: SpecConn, n: SpecConn, path: PathId, len: usize, t: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
     n.v_phase_spec() is Open ==> (e matches Some((_, h)) ==> dropped_for(c, n, path, len, t, ps.push(h), took.push(false), ps.len() as int))
 }

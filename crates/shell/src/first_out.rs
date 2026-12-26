@@ -33,6 +33,7 @@ use quic::route::ConnId;
 use quictls::api_spec::qs_acts::*;
 use quictls::api_spec::qs_first::*;
 use quictls::api_spec::qs_view::SpecQuicServer;
+use quictls::api_spec::qs_where::judged_after;
 use quictls::cids::initial_od;
 use quictls::glue::TlsCall;
 
@@ -52,13 +53,13 @@ pub open spec fn first_turn(l: Life, d: Seq<u8>, off: nat, x: int) -> bool {
     forall|i: int| 0 <= i < x ==> ((#[trigger] l.acts[i]) matches Act::Opened { p, .. } ==> first_front(d, off, p))
 }
 
-/// Why the packet `p` at `off` of `d` is no act: it is to another connection ID than the first (RFC 9000 §12.2), or from another (§7.2); it lies behind
-/// one in error, or its number was opened already (§12.3), or the record of numbers had no room for it (§13.2.3).
-pub open spec fn first_reason(h: Seq<Ev>, l: Life, d: Seq<u8>, e: int, off: nat, p: SpecPlain) -> bool {
+/// Why the packet `p` at `off` of `d` is no act: it is to another connection ID than the first (RFC 9000 §12.2), or from another (§7.2); it is in error
+/// (`bad`), and so is one behind it; or when its turn came, for one in error after all others of the datagram, its number was opened already (§12.3), or the record of numbers had no room for it (§13.2.3).
+pub open spec fn first_reason(h: Seq<Ev>, l: Life, d: Seq<u8>, e: int, off: nat, p: SpecPlain, bad: bool) -> bool {
     ||| p.dcid != l.odcid
     ||| p.scid != first_scid(l.acts)
-    ||| first_behind(d, off)
-    ||| exists|x: int| 0 <= x <= e && #[trigger] first_turn(l, d, off, x) && (was_opened(l.acts.take(x), PacketKind::Initial, p.pn) || full_record(
+    ||| bad && first_behind(d, off)
+    ||| exists|x: int| 0 <= x <= e && #[trigger] first_turn(l, d, judged_after(d, off, bad), x) && (was_opened(l.acts.take(x), PacketKind::Initial, p.pn) || full_record(
         h,
         l.acts.take(x),
         PacketKind::Initial,
@@ -70,7 +71,7 @@ pub open spec fn first_reason(h: Seq<Ev>, l: Life, d: Seq<u8>, e: int, off: nat,
 #[verifier::opaque]
 pub open spec fn first_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
     exists|e: int| #[trigger] birth_acts(l, at, e) && (was_over(h, cfg, l, e, at + 1) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
-        first_shows(ev_data(h[at]), off, p, bad) ==> !bad && act_since(l, 0, e as nat, at, p) || first_reason(h, l, ev_data(h[at]), e, off, p))
+        first_shows(ev_data(h[at]), off, p, bad) ==> !bad && act_since(l, 0, e as nat, at, p) || first_reason(h, l, ev_data(h[at]), e, off, p, bad))
 }
 
 /// Every connection's.
@@ -212,7 +213,7 @@ proof fn lemma_first_cut(h: Seq<Ev>, m: Life, z: Life, q: SpecQuicServer, d: Seq
 
 /// The connection's reason is the life's.
 #[verifier::spinoff_prover]
-proof fn lemma_first_reason(h: Seq<Ev>, m: Life, z: Life, q: SpecQuicServer, d: Seq<u8>, off: nat, p: SpecPlain)
+proof fn lemma_first_reason(h: Seq<Ev>, m: Life, z: Life, q: SpecQuicServer, d: Seq<u8>, off: nat, p: SpecPlain, bad: bool)
     requires
         took(h, m.acts, q.h3s.conn.rx_log),
         rx_same_pkts(q),
@@ -220,14 +221,15 @@ proof fn lemma_first_reason(h: Seq<Ev>, m: Life, z: Life, q: SpecQuicServer, d: 
         forall|i: int| 0 <= i < m.acts.len() ==> !((#[trigger] m.acts[i]) is Sent),
         initial_od(d) == Some(z.odcid),
         first_scid(z.acts) == scid_of(q.log),
-        first_why(q.log, d, off, p),
+        first_why(q.log, d, off, p, bad),
     ensures
-        first_reason(h, z, d, m.acts.len() as int, off, p),
+        first_reason(h, z, d, m.acts.len() as int, off, p, bad),
 {
-    if initial_od(d) == Some(p.dcid) && p.scid == scid_of(q.log) && !first_behind(d, off) {
-        let rx = choose|rx: Seq<RxPkt>| #[trigger] first_refused(q.log, d, off, p.pn, rx);
-        let x = lemma_first_cut(h, m, z, q, d, off, p.pn, rx);
-        assert(first_turn(z, d, off, x));
+    if initial_od(d) == Some(p.dcid) && p.scid == scid_of(q.log) && !(bad && first_behind(d, off)) {
+        let y = judged_after(d, off, bad);
+        let rx = choose|rx: Seq<RxPkt>| #[trigger] first_refused(q.log, d, y, p.pn, rx);
+        let x = lemma_first_cut(h, m, z, q, d, y, p.pn, rx);
+        assert(first_turn(z, d, y, x));
     }
 }
 
@@ -251,7 +253,7 @@ proof fn lemma_first_packets(h: Seq<Ev>, cfg: SpecConfig, s: SpecSlot, m: Life, 
         view_known(h, cfg, m, s),
         s.q.h3s.conn.v_phase_spec() is Open,
     ensures
-        forall|off: nat, p: SpecPlain, bad: bool| #[trigger] first_shows(d, off, p, bad) ==> !bad && act_since(z, 0, m.acts.len(), at, p) || first_reason(h, z, d, m.acts.len() as int, off, p),
+        forall|off: nat, p: SpecPlain, bad: bool| #[trigger] first_shows(d, off, p, bad) ==> !bad && act_since(z, 0, m.acts.len(), at, p) || first_reason(h, z, d, m.acts.len() as int, off, p, bad),
 {
     let q = s.q;
     reveal(begun_here);
@@ -270,14 +272,14 @@ proof fn lemma_first_packets(h: Seq<Ev>, cfg: SpecConfig, s: SpecSlot, m: Life, 
         assert(z.acts[0] == m.acts[0]);
     }
     assert forall|off: nat, p: SpecPlain, bad: bool| #[trigger] first_shows(d, off, p, bad) implies !bad && act_since(z, 0, m.acts.len(), at, p) || first_reason(
-        h, z, d, m.acts.len() as int, off, p) by {
+        h, z, d, m.acts.len() as int, off, p, bad) by {
         assert(first_ok(q.log, d, off, p, bad)) by {
             reveal(first_told);
         }
         if !bad && got_pkts(q.log).contains(p) {
             lemma_first_act(m, z, q.log, at, r, ss, p);
         } else {
-            lemma_first_reason(h, m, z, q, d, off, p);
+            lemma_first_reason(h, m, z, q, d, off, p, bad);
         }
     }
 }

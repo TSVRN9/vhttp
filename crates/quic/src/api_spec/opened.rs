@@ -2,7 +2,7 @@
 //! offsets `packet_at` names (RFC 9000 §12.2). `opened_at` is one of them, its header read (RFC 9000 §17), its header protection
 //! and AEAD removed by `rfc_unprotect` under one key pair, the one the Key Phase bit selects for a 1-RTT packet (RFC 9001 §6).
 //! `lemma_walk_opened`: every packet the pipeline's walk (`rfc_open_datagram_kp`) hands the connection is such a packet, and so
-//! is the one whose error ends the walk.
+//! is the one whose error it keeps for the end.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -163,7 +163,10 @@ pub(super) proof fn lemma_unprotect_at(d: Seq<u8>, off: nat, keys: Seq<Option<Sp
             let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
             &&& u.0 matches Ok((Some(p), _)) ==> opened_in(d, keys, kp, largest, p)
             &&& u.0 matches Err((c, h)) ==> refused_in(d, keys, kp, largest, c, h)
-            &&& u.0 matches Ok((_, n)) ==> n > 0 && off + n < d.len() ==> u.1 == kp && packet_at(d, off + n)
+            &&& ({
+                let n = walk_step(d.skip(off as int), u.0).1;
+                n > 0 && off + n < d.len() ==> u.1 == kp && packet_at(d, off + n)
+            })
         }),
 {
     hide(rfc_open);
@@ -175,7 +178,8 @@ pub(super) proof fn lemma_unprotect_at(d: Seq<u8>, off: nat, keys: Seq<Option<Sp
     let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
     lemma_header_bounds(b);
     let j = choose|n: nat| #[trigger] nth_off(d, n) == off;
-    if u.0 matches Ok((_, n)) && n > 0 && off + n < d.len() {
+    let n = walk_step(b, u.0).1;
+    if n > 0 && off + n < d.len() {
         reveal_with_fuel(nth_off, 2);
         assert(nth_off(d, j + 1) == packet_after(d, off));
         assert(rfc_header(b, LOCAL_CID_LEN as nat) is Some);
@@ -212,22 +216,20 @@ proof fn lemma_walk_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, k
     if off < d.len() && !rx_over(kp, f) {
         lemma_unprotect_at(d, off, keys, kp, f, largest, nn, now, pto);
         let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
-        if let Ok((p, n)) = u.0 {
-            assert(r0.1 is Some ==> n > 0 && off + n <= d.len());
-            if n > 0 && off + n <= d.len() {
-                let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
-                if off + n < d.len() {
-                    lemma_walk_from(d, off + n, keys, kp, u.2, largest, nn, now, pto);
-                } else {
-                    assert(r.0.len() == 0 && r.1 is None);
-                }
-                assert(r0.1 == r.1);
-                assert forall|i: int| 0 <= i < r0.0.len() implies opened_in(d, keys, kp, largest, #[trigger] r0.0[i]) by {
-                    if p is Some {
-                        assert(r0.0 == seq![p->Some_0] + r.0);
-                        if i > 0 {
-                            assert(r0.0[i] == r.0[i - 1]);
-                        }
+        let (p, n, e) = walk_step(d.skip(off as int), u.0);
+        if n > 0 && off + n <= d.len() {
+            let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+            if off + n < d.len() {
+                lemma_walk_from(d, off + n, keys, kp, u.2, largest, nn, now, pto);
+            } else {
+                assert(r.0.len() == 0 && r.1 is None);
+            }
+            assert(r0.1 == last_error(e, r.1));
+            assert forall|i: int| 0 <= i < r0.0.len() implies opened_in(d, keys, kp, largest, #[trigger] r0.0[i]) by {
+                if p is Some {
+                    assert(r0.0 == seq![p->Some_0] + r.0);
+                    if i > 0 {
+                        assert(r0.0[i] == r.0[i - 1]);
                     }
                 }
             }
@@ -235,7 +237,7 @@ proof fn lemma_walk_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, k
     }
 }
 
-/// Every packet the walk hands the connection, and the one it stops at, is one of the datagram's under a key held.
+/// Every packet the walk hands the connection, and the one whose error it keeps, is one of the datagram's under a key held.
 pub proof fn lemma_walk_opened(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
     nn: SpecKeyPair, now: u64, pto: u64)
     requires
@@ -259,9 +261,14 @@ pub proof fn lemma_walk_opened(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: O
 
 // ---- Nothing is left out.
 
-/// The walk that ended in error `e` had come to a packet in error no further on than `off`.
-pub open spec fn stopped_by(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, off: nat, e: Option<(u64, SpecPlain)>) -> bool {
-    e matches Some((c, h)) && exists|q: nat| q <= off && #[trigger] refused_at(d, q, keys, kp, largest, c, h)
+/// The packet at `off` of `d` is a connection error.
+pub open spec fn bad_at(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>) -> bool {
+    exists|c: u64, h: SpecPlain| #[trigger] refused_at(d, off, keys, kp, largest, c, h)
+}
+
+/// `e` is the error of a packet at `off` of `d` or behind it.
+pub open spec fn error_from(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, off: nat, e: Option<(u64, SpecPlain)>) -> bool {
+    e matches Some((c, h)) && exists|q: nat| off <= q && #[trigger] refused_at(d, q, keys, kp, largest, c, h)
 }
 
 /// The packet at `off` of `d` opens under a key held, or is in error.
@@ -280,19 +287,20 @@ pub open spec fn opens_at(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, 
 //# individually process each QUIC packet and separately acknowledge
 //# them, as if they were received as the payload of different UDP
 //# datagrams.
-/// The walk leaves no packet out: each one of the datagram that opens is among `ps`, unless the walk had stopped, at a packet in error or
-/// at the integrity limit (`over`, RFC 9001 §6.6); and so for one in error.
+/// The walk leaves no packet out: each one of the datagram that opens is among `ps`, unless the walk stopped at the integrity limit (`over`, RFC
+/// 9001 §6.6), or it is itself a connection error, and the error kept is its own or that of one behind it.
 #[verifier::opaque]
 pub open spec fn walk_whole(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, ps: Seq<SpecPlain>,
     e: Option<(u64, SpecPlain)>, over: bool) -> bool {
-    forall|off: nat, k: PacketKind| #[trigger] opens_at(d, off, keys, kp, largest, k) ==> over || stopped_by(d, keys, kp, largest, off, e)
+    forall|off: nat, k: PacketKind| #[trigger] opens_at(d, off, keys, kp, largest, k) ==> over || bad_at(d, off, keys, kp, largest) && error_from(d, keys, kp, largest, off, e)
         || exists|i: int| 0 <= i < ps.len() && opened_at(d, off, keys, kp, largest, #[trigger] ps[i])
 }
 
 /// The same, of the packets from `from` on.
 spec fn whole_from(d: Seq<u8>, from: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, ps: Seq<SpecPlain>,
     e: Option<(u64, SpecPlain)>, over: bool) -> bool {
-    forall|off: nat, k: PacketKind| from <= off && #[trigger] opens_at(d, off, keys, kp, largest, k) ==> over || stopped_by(d, keys, kp, largest, off, e)
+    &&& e is Some ==> error_from(d, keys, kp, largest, from, e)
+    &&& forall|off: nat, k: PacketKind| from <= off && #[trigger] opens_at(d, off, keys, kp, largest, k) ==> over || bad_at(d, off, keys, kp, largest) && error_from(d, keys, kp, largest, off, e)
         || exists|i: int| 0 <= i < ps.len() && opened_at(d, off, keys, kp, largest, #[trigger] ps[i])
 }
 
@@ -385,7 +393,18 @@ proof fn lemma_whole_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, 
     hide(rx_over);
     let r0 = open_from_kp(d, off, keys, kp, f, largest, nn, now, pto);
     let over = rx_over(r0.2, r0.3);
-    assert forall|at: nat, k: PacketKind| off <= at && #[trigger] opens_at(d, at, keys, kp, largest, k) implies over || stopped_by(d, keys, kp, largest, at, r0.1)
+    if off < d.len() && !rx_over(kp, f) {
+        lemma_unprotect_is(d, off, keys, kp, f, largest, nn, now, pto);
+        let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
+        let n = walk_step(d.skip(off as int), u.0).1;
+        if off + n < d.len() {
+            lemma_whole_from(d, off + n, keys, kp, u.2, largest, nn, now, pto);
+        }
+        let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+        assert(r0.1 is Some ==> error_from(d, keys, kp, largest, off, r0.1));
+        assert(u.0 is Err ==> r0.1 is Some);
+    }
+    assert forall|at: nat, k: PacketKind| off <= at && #[trigger] opens_at(d, at, keys, kp, largest, k) implies over || bad_at(d, at, keys, kp, largest) && error_from(d, keys, kp, largest, at, r0.1)
         || exists|i: int| 0 <= i < r0.0.len() && opened_at(d, at, keys, kp, largest, #[trigger] r0.0[i]) by {
         assert(packet_at(d, at)) by {
             reveal(opens_at);
@@ -393,28 +412,28 @@ proof fn lemma_whole_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, 
         if !rx_over(kp, f) {
             lemma_unprotect_is(d, off, keys, kp, f, largest, nn, now, pto);
             let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
-            if let Err((c, h)) = u.0 {
-                assert(refused_at(d, off, keys, kp, largest, c, h));
-            } else if let Ok((p, n)) = u.0 {
-                let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
-                if at == off {
+            let (p, n, e) = walk_step(d.skip(off as int), u.0);
+            let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+            if at == off {
+                if let Err((c, h)) = u.0 {
+                    assert(refused_at(d, off, keys, kp, largest, c, h));
+                } else {
                     lemma_step_opens(d, off, keys, kp, f, largest, nn, now, pto, k);
                     assert(r0.0[0] == p->Some_0);
-                } else {
-                    lemma_next_at(d, off, at);
-                    lemma_whole_from(d, off + n, keys, kp, u.2, largest, nn, now, pto);
-                    if !over && !stopped_by(d, keys, kp, largest, at, r.1) {
-                        let i = choose|i: int| 0 <= i < r.0.len() && opened_at(d, at, keys, kp, largest, #[trigger] r.0[i]);
-                        let j = if p is Some { i + 1 } else { i };
-                        assert(r0.0[j] == r.0[i]);
-                    }
+                }
+            } else {
+                lemma_next_at(d, off, at);
+                if !over && !(bad_at(d, at, keys, kp, largest) && error_from(d, keys, kp, largest, at, r.1)) {
+                    let i = choose|i: int| 0 <= i < r.0.len() && opened_at(d, at, keys, kp, largest, #[trigger] r.0[i]);
+                    let j = if p is Some { i + 1 } else { i };
+                    assert(r0.0[j] == r.0[i]);
                 }
             }
         }
     }
 }
 
-/// The walk's step: its error is the packet's, and it goes on at the next packet, with the key phase as it was.
+/// The walk's step: its error is the packet's, and after it too it goes on at the next packet, with the key phase as it was.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_unprotect_is(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
     nn: SpecKeyPair, now: u64, pto: u64)
@@ -427,7 +446,10 @@ pub(super) proof fn lemma_unprotect_is(d: Seq<u8>, off: nat, keys: Seq<Option<Sp
         ({
             let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
             &&& u.0 matches Err((c, h)) ==> refused_at(d, off, keys, kp, largest, c, h)
-            &&& u.0 matches Ok((_, n)) ==> n > 0 && off + n == packet_after(d, off) && (off + n < d.len() ==> u.1 == kp && packet_at(d, off + n))
+            &&& ({
+                let n = walk_step(d.skip(off as int), u.0).1;
+                n > 0 && off + n == packet_after(d, off) && (off + n < d.len() ==> u.1 == kp && packet_at(d, off + n))
+            })
         }),
 {
     hide(rfc_open);

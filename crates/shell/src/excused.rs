@@ -51,14 +51,15 @@ pub open spec fn turned_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b:
 }
 
 /// Why the packet `p` at `off` of the datagram `d`, that came from `from` when life `l` had done `a`, is none of the acts up to `b`:
-/// it lies behind one to another ID (§12.2) or behind the end of the walk; it is an Initial as no client sends it; it is of the handshake and
-/// came from elsewhere than the life's first datagram (§9); or it was turned away when its turn came.
-pub open spec fn excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain) -> bool {
-    ||| mixed(h, cfg, l, a, d, off, p.dcid)
-    ||| behind_error(h, cfg, l, a, d, off)
+/// it comes after one to another ID (§12.2); it is an Initial as no client sends it; it is of the handshake and came from elsewhere than the life's
+/// first datagram (§9); or it was turned away when its turn came, which for one in error (`bad`) is after all others of the datagram; or it is in error
+/// and another is behind it. A packet that opens has no excuse in one that does not (§12.2: each is processed individually).
+pub open spec fn excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain, bad: bool) -> bool {
+    ||| mixed(h, cfg, l, a, d, judged_after(d, off, bad), p.dcid)
+    ||| bad && before_error(h, cfg, l, a, d, off)
     ||| odd_initial(l.acts, d, p)
     ||| !(p.kind is OneRtt) && from != ev_peer(h[born(l)])
-    ||| exists|x: int| #[trigger] turned_at(h, cfg, l, a, b, d, from, off, p, x)
+    ||| exists|x: int| #[trigger] turned_at(h, cfg, l, a, b, d, from, judged_after(d, off, bad), p, x)
 }
 
 /// What is known of the connection and its life when the datagram came.
@@ -171,13 +172,14 @@ proof fn lemma_turn_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSer
         turn_known(h, cfg, l, q, n, b, path, from),
         d.len() <= usize::MAX,
         opens_under(h, cfg, l, l.acts, d, off, g, p, bad),
-        turn_lost(q, n, d, path, now, off, y, ps, taken, i),
+        turn_lost(q, n, d, path, now, judged_after(d, off, bad), y, ps, taken, i),
         same_head(p, y),
     ensures
-        excused(h, cfg, l, l.acts, b, d, from, off, p),
+        excused(h, cfg, l, l.acts, b, d, from, off, p, bad),
 {
     reveal(turn_known);
-    let x = lemma_turn_cut(h, cfg, l, q, n, b, d, path, now, off, y, ps, taken, i);
+    let z = judged_after(d, off, bad);
+    let x = lemma_turn_cut(h, cfg, l, q, n, b, d, path, now, z, y, ps, taken, i);
     let t = rx_time(q.h3s.conn, now);
     assert(0 <= x <= b.len()) by {
         reveal(came_to);
@@ -198,12 +200,12 @@ proof fn lemma_turn_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSer
     assert(ps[i] == y);
     if y.dcid != ps[0].dcid {
         assert(0 < i);
-        lemma_before_front(h, cfg, l, q, d, off, ps[0]);
-        assert(mixed(h, cfg, l, l.acts, d, off, p.dcid));
+        lemma_before_front(h, cfg, l, q, d, z, ps[0]);
+        assert(mixed(h, cfg, l, l.acts, d, z, p.dcid));
     } else {
         lemma_turn_away(h, cfg, l, q, n, b.take(x), path, from, d, t, ps, taken, i);
         if turned_away(h, cfg, l, b.take(x), from, y) {
-            assert(turned_at(h, cfg, l, l.acts, b, d, from, off, p, x));
+            assert(turned_at(h, cfg, l, l.acts, b, d, from, z, p, x));
         }
     }
 }
@@ -216,20 +218,21 @@ pub proof fn lemma_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
         turn_known(h, cfg, l, q, n, b, path, from),
         d.len() <= usize::MAX,
         opens_under(h, cfg, l, l.acts, d, off, g, p, bad),
-        why_unmet(q, n, d, path, now, off, p),
+        why_unmet(q, n, d, path, now, off, p, bad),
         !quictls::api_spec::qs_met::past_limit(q, d, now),
     ensures
-        excused(h, cfg, l, l.acts, b, d, from, off, p),
+        excused(h, cfg, l, l.acts, b, d, from, off, p, bad),
 {
     assert(stands(h, cfg, l, q) && n.h3s.conn.v_phase_spec() is Open) by {
         reveal(turn_known);
     }
     reveal(why_unmet);
-    let (y, r, ps, taken, i) = choose|y: nat, r: SpecPlain, ps: Seq<SpecPlain>, taken: Seq<bool>, i: int| #[trigger]
-        turn_lost(q, n, d, path, now, y, r, ps, taken, i) && (y == off && same_head(p, r) || y < off && errs_at(q, d, y));
-    if y < off && errs_at(q, d, y) {
+    if bad && exists|y: nat| off < y && #[trigger] errs_at(q, d, y) {
+        let y = choose|y: nat| off < y && #[trigger] errs_at(q, d, y);
         lemma_errs_front(h, cfg, l, q, d, y, off);
     } else {
+        let (r, ps, taken, i) = choose|r: SpecPlain, ps: Seq<SpecPlain>, taken: Seq<bool>, i: int| #[trigger]
+            turn_lost(q, n, d, path, now, judged_after(d, off, bad), r, ps, taken, i) && same_head(p, r);
         lemma_turn_excused(h, cfg, l, q, n, b, d, path, now, from, off, g, p, bad, r, ps, taken, i);
     }
 }

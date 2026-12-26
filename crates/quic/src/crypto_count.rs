@@ -262,14 +262,13 @@ proof fn lemma_open_from_crypto(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPa
 {
     if off < d.len() {
         let b = d.skip(off as int);
-        if let Ok((p, n)) = rfc_unprotect(b, keys, largest) {
-            if !(n == 0 || off + n > d.len()) {
-                lemma_open_from_crypto(d, off + n, keys, largest);
-                let r = open_from(d, off + n, keys, largest);
-                if let Some(q) = p {
-                    lemma_unprotect_crypto(b, keys, largest);
-                    lemma_plains_crypto_prepend(q, r.0);
-                }
+        let (p, n, _) = walk_step(b, rfc_unprotect(b, keys, largest));
+        if !(n == 0 || off + n > d.len()) {
+            lemma_open_from_crypto(d, off + n, keys, largest);
+            let r = open_from(d, off + n, keys, largest);
+            if let Some(q) = p {
+                lemma_unprotect_crypto(b, keys, largest);
+                lemma_plains_crypto_prepend(q, r.0);
             }
         }
     }
@@ -551,14 +550,13 @@ proof fn lemma_open_from_load(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair
 {
     if off < d.len() {
         let b = d.skip(off as int);
-        if let Ok((p, n)) = rfc_unprotect(b, keys, largest) {
-            if !(n == 0 || off + n > d.len()) {
-                lemma_open_from_load(d, off + n, keys, largest);
-                let r = open_from(d, off + n, keys, largest);
-                if let Some(q) = p {
-                    lemma_unprotect_load(b, keys, largest);
-                    lemma_plains_load_prepend(q, r.0);
-                }
+        let (p, n, _) = walk_step(b, rfc_unprotect(b, keys, largest));
+        if !(n == 0 || off + n > d.len()) {
+            lemma_open_from_load(d, off + n, keys, largest);
+            let r = open_from(d, off + n, keys, largest);
+            if let Some(q) = p {
+                lemma_unprotect_load(b, keys, largest);
+                lemma_plains_load_prepend(q, r.0);
             }
         }
     }
