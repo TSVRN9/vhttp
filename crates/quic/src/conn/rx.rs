@@ -1174,26 +1174,66 @@ impl Connection {
             conn_frames_judged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
             crate::rfc_conn::conn_rx_logged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
     {
+        hide(Connection::on_datagram_ensures_b);
         let ghost o_rk = *self;
         let r_rk = {
             let ghost pv = crate::protect::plains_view(packets@);
             self.on_datagram_body_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
-            assert(self.now_spec() == crate::api_spec::ld_run::clamped(now, o_rk.now_spec()));
             let ghost m = *self;
             let ghost l = Connection::lemma_dgram_logged(o_rk, m, path, datagram_len, now, pv, crate::protect::error_view(error));
             self.rx_log = Ghost(l);
             proof {
                 assert(*self == (Connection { rx_log: Ghost(l), ..m }));
-                Connection::lemma_shut_logs_none(o_rk, *self, path, datagram_len, now, pv, crate::protect::error_view(error));
+                Connection::lemma_dgram_ensures(o_rk, m, *self, path, datagram_len, packets, error, now, rand);
                 Connection::lemma_relogged_rest(o_rk, m, *self, path, datagram_len, pv, error, rand@);
                 Connection::lemma_shut_view(o_rk, *self);
                 Connection::lemma_dgram_views(*old(self), *self, packets_frames(pv), rand@);
             }
         };
-        proof {
-            Connection::lemma_dgram_recs(o_rk, *self, RxCx { path, packets: crate::protect::plains_view(packets@), now: self.now, tp: o_rk.peer_ack_tp_spec(), len: datagram_len as nat, rand: rand@ });
-        }
         r_rk
+    }
+
+    /// `on_datagram_ensures_b` of the connection `c`, which is `m` with the datagram's packets logged: `m` is as `on_datagram_body_b`
+    /// leaves it, the rest of the `requires` as `lemma_dgram_logged` says it.
+    #[verifier::spinoff_prover]
+    proof fn lemma_dgram_ensures(
+        o: Connection,
+        m: Connection,
+        c: Connection,
+        path: PathId,
+        len: usize,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+    )
+        requires
+            c == (Connection { rx_log: c.rx_log, ..m }),
+            m.wf() && m.settled(),
+            m.out_log() == o.out_log(),
+            m.crypto_kept_g(o, plains_crypto(crate::protect::plains_view(packets@))),
+            !(o.phase_spec() is Open) ==> m.crypto_kept(o),
+            o.has_path(path) && !(o.phase_spec() is Draining) && !(o.phase_spec() is Closed) ==> recv_counted(o.amp_trace(path), m.amp_trace(path), len as nat),
+            packets@.len() == 0 && o.phase_spec() is Open ==> (error matches Some((_, h)) && o.gate_spec(path, len, &h) && o.has_path(path) ==> m.phase_spec() is Closing),
+            packets@.len() == 0 && o.phase_spec() is Open ==> (!(error matches Some((_, h)) && o.gate_spec(path, len, &h)) ==> m.phase_spec() is Open),
+            m.now == crate::api_spec::ld_run::clamped(now, o.now),
+            Connection::dgram_out(o, m),
+            Connection::rx_steps(o, m, RxCx { path, packets: crate::protect::plains_view(packets@), now: m.now, tp: o.peer_ack_tp_spec(), len: len as nat, rand: rand@ }),
+            m.crypto_came(o, crate::protect::plains_view(packets@)) ==> c.crypto_came(o, crate::protect::plains_view(packets@)),
+            m.crypto_came(o, crate::protect::plains_view(packets@)),
+            c.rx_rec_req(o, path) == m.rx_rec_req(o, path),
+            crate::rfc_conn::conn_rx_logged(o.view_spec(), c.view_spec(), path, len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
+            exists|took: Seq<bool>| took.len() == crate::protect::plains_view(packets@).len() && #[trigger] c.dgram_in(o, crate::protect::plains_view(packets@), took, crate::protect::error_view(error))
+                && (c.phase_spec() is Open ==> c.dgram_took(o, path, crate::protect::plains_view(packets@), took))
+                && crate::rfc_conn::conn_took_logged(o.view_spec(), c.view_spec(), path, len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error), took),
+        ensures
+            Self::on_datagram_ensures_b(o, c, path, len, packets, error, now, rand),
+            crate::api_spec::crypto_log::hs_moved_by(o.view_spec(), c.view_spec(), crate::protect::plains_view(packets@)),
+    {
+        let pv = crate::protect::plains_view(packets@);
+        Connection::lemma_shut_logs_none(o, c, path, len, now, pv, crate::protect::error_view(error));
+        Connection::lemma_relogged_rest(o, m, c, path, len, pv, error, rand@);
+        Connection::lemma_dgram_recs(o, c, RxCx { path, packets: pv, now: c.now, tp: o.peer_ack_tp_spec(), len: len as nat, rand: rand@ });
     }
 
     /// A connection that is not open logs no packet.
