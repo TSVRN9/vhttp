@@ -103,6 +103,8 @@ use crate::home_tally::lemma_born_ran;
 use crate::settling::tame;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_late::unfired;
+#[cfg(verus_keep_ghost)]
+use crate::pathed::{on_road, pathed, road};
 
 verus! {
 
@@ -294,7 +296,7 @@ proof fn lemma_owes_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServ
     lemma_same_who(h, old, u, new, w, w2, c);
     lemma_unit_before(h, old, u, new, w, w2, c);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_pathed(h, old, u, new, w, w2, fs, c);
     assert(unit_ok(old, u, new) && unit_turn(old, u) && world_ok(old, w)) by {
         reveal(unit_at);
     }
@@ -323,6 +325,9 @@ proof fn lemma_owes_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServ
             lemma_owes_woven(h, cfg, l, r, m, u is Transmit, o, b, xs, m, true);
         }
     }
+    if on_road(old, new, c) {
+        crate::pathed_probe::lemma_pathed_owes(new.hist, h, cfg, l, woven(r, m, u is Transmit, o, b, xs), b.len() as int, road(old, c), road(new, c), r.now_state());
+    }
 }
 
 /// One that the datagram made: no PTO has expired.
@@ -340,7 +345,7 @@ proof fn lemma_owes_born(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, 
     let (r, m) = (new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
     let (b, xs) = (Seq::<Act>::empty(), w2.ls[j].acts.skip(0));
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_pathed(h, old, u, new, w, w2, fs, c);
     assert(!old.slots.contains_key(c) && j >= w.ls.len()) by {
         reveal(unit_at);
         assert(new.slots.dom().contains(c));

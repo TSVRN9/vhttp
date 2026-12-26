@@ -447,6 +447,8 @@ pub mod recovered;
 pub mod ran;
 pub mod recs;
 pub mod pathed;
+#[cfg(verus_keep_ghost)]
+pub mod pathed_probe;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod roads;

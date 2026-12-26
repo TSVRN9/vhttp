@@ -97,6 +97,8 @@ use crate::probed::*;
 use quic::api_spec::ld_late::unfired;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{ld_by, LdCause};
+#[cfg(verus_keep_ghost)]
+use crate::pathed::{on_road, pathed, road};
 
 verus! {
 
@@ -153,7 +155,7 @@ proof fn lemma_probe_on(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
     lemma_same_who(h, old, u, new, w, w2, c);
     lemma_unit_before(h, old, u, new, w, w2, c);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_pathed(h, old, u, new, w, w2, fs, c);
     lemma_whole_flights(h, w.ls, fs, j);
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
     assert(n.steps.take(z) =~= o.steps && n.at(z) == o.now_state()) by {
@@ -169,6 +171,9 @@ proof fn lemma_probe_on(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
         lemma_no_sends(h, n, z, fs[j], xs, m);
     }
     lemma_probe_woven(h, n, u is Transmit, z, fs[j], xs, m);
+    if on_road(old, new, c) {
+        crate::pathed_probe::lemma_pathed_probes(new.hist, woven(n, m, u is Transmit, z, fs[j], xs), fs[j].len() as int, road(old, c), road(new, c), n.now_state());
+    }
 }
 
 /// A slot that the datagram made.
@@ -190,7 +195,7 @@ proof fn lemma_probe_born(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
         assert(!old.slots.dom().contains(c));
     }
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_pathed(h, old, u, new, w, w2, fs, c);
     assert(ld_ok(n)) by {
         reveal(starts_at);
     }

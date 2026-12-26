@@ -22,7 +22,7 @@
 | `close_said.rs` | `close_ok` of every CONNECTION_CLOSE: its reason is one an RFC gives (`closes_known`), nothing was passed over for it (`timely::all_prompt`: every datagram goes out at once with what the life took in since a moment with nothing to end it), and it is the one given before. An APPLICATION_ERROR stands for one code of HTTP/3's, the one of every close before it (`codes_said`): the connection records one code (RFC 9000 §10.2.1, §10.2.3) |
 | `refused_when.rs` | a packet is refused only while the connection is up, and one a life (`master::still_up`) |
 | placed.rs, stand.rs, when_came.rs | where a datagram's acts stand in the life, and the time of the clock before them |
-| probe_owed.rs, probe_at.rs | a packet given up made room for a probe still owed: over one unit, and at every view |
+| probe_owed.rs, probe_at.rs, pathed_probe.rs | a packet given up made room for a probe still owed: over one unit, and at every view; the `Act::Path` of a client that moved owes none and pays none |
 | home_lasting.rs | persistent congestion is counted once for two packets, from quic's `ld_anew::theorem_batch_unbroken` |
 | home_fits.rs, fits_run.rs, stay_sent.rs | of a client that stays at one address: every datagram goes on the current path and fits its window and the burst limit, or is a probe |
 | burst_run.rs (quic ld_marks.rs, quictls went.rs) | of such a client: the acts count no more of a burst than quic does (RFC 9002 §7.7), for where quic starts its count again an act starts theirs |
