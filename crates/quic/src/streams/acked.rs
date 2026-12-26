@@ -95,6 +95,36 @@ proof fn lemma_acked_by(m: Marks, id: u64, op: u8, off: u64, len: u64, fin: bool
     }
 }
 
+/// What `Streams::part_op` did to an entry's sending part: what the lemmas about the swapped entry ask.
+#[verifier::opaque]
+pub(super) open spec fn part_did(p0: SendStream, p1: SendStream, op: u8, off: u64, len: u64, fin: bool) -> bool {
+    &&& p0.wf() && p1.wf()
+    &&& p0.flushed() ==> p1.flushed()
+    &&& op == 1 ==> p0.state() is ResetSent && p1.state() is ResetRecvd || !(p0.state() is ResetSent) && p1 == p0
+    &&& op == 0 ==> tx_reset_kept(p0, p1)
+    &&& op == 0 ==> {
+        &&& forall|o: nat| #[trigger] p1.ackd(o) == (p0.ackd(o) || !is_reset(p0.state()) && off <= o < off + len)
+        &&& p1.fin_acked_spec() == (p0.fin_acked_spec() || fin && p0.state() is DataSent)
+        &&& p0.state() is DataRecvd ==> p1.fin_acked_spec()
+        &&& p1.end_out() ==> p0.end_out()
+        &&& p0.state() is DataSent ==> p1.state() is DataSent || p1.state() is DataRecvd || is_reset(p1.state())
+        &&& !(p0.state() is DataSent) ==> p1.state() == p0.state()
+    }
+    &&& op >= 2 ==> tx_claims_kept(p0, p1)
+    &&& op >= 2 ==> p1.state() == p0.state()
+    &&& op == 2 && fin ==> !p1.end_out()
+    &&& op > 2 ==> p1.state() is ResetRecvd || p1.claim_reset() is None
+    &&& cuts_kept(p0, p1)
+    &&& p1.cap_spec() == p0.cap_spec()
+    &&& (op == 0 || op == 2) && len > 0 && !is_reset(p0.state()) && p0.in_flight(off, len) ==> p1.flight_spec() == p0.flight_spec().remove(
+        (off, (off + len) as u64),
+    )
+    &&& !((op == 0 || op == 2) && len > 0) ==> p1.flight_spec() == p0.flight_spec()
+    &&& p1.ranges_held() <= p0.ranges_held() && p1.td_nodes() == p0.td_nodes() && p1.td_window() == p0.td_window()
+    &&& p1.sent_end_spec() == p0.sent_end_spec() && p1.max_spec() == p0.max_spec() && p1.reset_spec() == p0.reset_spec()
+    &&& p1.held_spec() <= p0.held_spec() && p1.fin_written_spec() == p0.fin_written_spec() && p1.all_written() == p0.all_written()
+}
+
 /// ... and the stream's part, having heard it.
 #[verifier::spinoff_prover]
 proof fn lemma_acked_ent(s0: Streams, e0: Entry, ne: Entry, op: u8, off: u64, len: u64, fin: bool, d: Option<RecFrame>)
@@ -555,6 +585,104 @@ impl Streams {
         Ghost(work)
     }
 
+    /// `send_op_at` on the entry's sending part (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    fn part_op(p: &mut SendStream, op: u8, off: u64, len: u64, fin: bool)
+        requires
+            old(p).wf(),
+            (op == 0 || op == 2) && len > 0 && !is_reset(old(p).state()) ==> off + len <= VARINT_MAX && old(p).in_flight(off, len),
+        ensures
+            part_did(*old(p), *final(p), op, off, len, fin),
+    {
+        proof {
+            p.lemma_wf();
+            p.lemma_flight_idle();
+            p.lemma_in_flight(off, len);
+        }
+        if op == 0 {
+            p.on_data_acked(off, len, fin);
+        } else if op == 1 {
+            p.on_reset_acked();
+        } else if op == 2 {
+            p.on_data_lost(off, len, fin);
+        } else {
+            p.on_reset_lost();
+        }
+        proof { reveal(part_did); }
+    }
+
+    /// The entry back in its place after `part_op`: what `send_op_at` ensures (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_op_done(s0: Streams, s1: Streams, k: u64, i: usize, ne: Entry, op: u8, off: u64, len: u64, fin: bool, d: Option<RecFrame>)
+        requires
+            op_of(k, op, off, len, fin, d),
+            s0.wf(),
+            i < s0.entries@.len(),
+            s0.entries@[i as int].id == k,
+            (op == 0 || op == 2) && len > 0 && !s0.send_reset(s0.entries@[i as int].id) ==> off + len
+                <= VARINT_MAX && s0.tx_flight(s0.entries@[i as int].id).contains(
+                (off, (off + len) as u64),
+            ),
+            s1.entries.wf(),
+            s1 == (Streams { entries: s1.entries, marks: s1.marks, ..s0 }),
+            s1.entries@ == s0.entries@.update(i as int, ne),
+            s1.marks@ == acked_by(s0.marks@, d),
+            ne == (Entry { send: ne.send, ..s0.entries@[i as int] }),
+            s0.entries@[i as int].send is None ==> ne.send is None,
+            s0.entries@[i as int].send matches Some(p0) ==> ne.send matches Some(p1) && part_did(p0, p1, op, off, len, fin),
+        ensures
+            op >= 2 ==> tidy_kept(s0, s1),
+            tidy_but(s0, s1, Some(k)),
+            op == 3 ==> untold(s1.entries@[i as int], RecFrame::ResetStream { id: 0, code: 0, final_size: 0 }),
+            op == 2 ==> untold(s1.entries@[i as int], RecFrame::Stream { id: 0, off: 0, len: 0, fin }),
+            s1.wf(),
+            s1.entries@.len() == s0.entries@.len(),
+            s1.entries@[i as int].id == s0.entries@[i as int].id,
+            s1.failed == s0.failed,
+            s1.tx_held() <= s0.tx_held(),
+            s1.measure() <= s0.measure(),
+            s1.rx_conn == s0.rx_conn,
+            qs4_rest(s0, s1),
+            s1.marks@ == acked_by(s0.marks@, d),
+            grants_kept(s0, s1),
+            s1.ids == s0.ids,
+            s1.removed == s0.removed,
+            s1.resets == s0.resets,
+            s1.same_traces(s0),
+            forall|j: u64| #[trigger] s1.reset_rec(j) == s0.reset_rec(j),
+            forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
+            forall|j: u64| #[trigger] s1.is_removed(j) == s0.is_removed(j),
+            forall|b: bool| #[trigger] s1.peer_closed(b) == s0.peer_closed(b),
+            (op == 0 || op == 2) && len > 0 && !s0.send_reset(s0.entries@[i as int].id)
+                ==> s1.tx_flight(s0.entries@[i as int].id) == s0.tx_flight(
+                s0.entries@[i as int].id,
+            ).remove((off, (off + len) as u64)),
+            tx_kept_but(
+                s0,
+                s1,
+                if (op == 0 || op == 2) && len > 0 {
+                    Some(s0.entries@[i as int].id)
+                } else {
+                    None
+                },
+            ),
+    {
+        hide(ent_told);
+        hide(marks_by);
+        hide(op_of);
+        hide(acked_by);
+        reveal(part_did);
+        let e0 = s0.entries@[i as int];
+        lemma_part_at(s0, i as int);
+        lemma_tidy_update(s0, s1, i as int, ne);
+        lemma_told_ent(s0, i as int);
+        lemma_told_said(s0);
+        lemma_acked_ent(s0, e0, ne, op, off, len, fin, d);
+        lemma_swap_same_rx(s0, s1, i as int, ne);
+        lemma_send_swap_measure(s0, s1, i as int, ne);
+        lemma_send_op_flight(s0, s1, i as int, e0, ne, op, off, len);
+    }
+
     /// `send_op` on entry `i`, before its `gc` (split from it for the rlimit).
     #[verifier::spinoff_prover]
     pub(super) fn send_op_at(&mut self, k: u64, Ghost(i): Ghost<usize>, op: u8, off: u64, len: u64, fin: bool, Ghost(d): Ghost<Option<RecFrame>>)
@@ -608,7 +736,7 @@ impl Streams {
         hide(marks_by);
         hide(op_of);
         hide(acked_by);
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof { reveal(wf_entries); }
         let ghost s0 = *self;
         proof {
             lemma_entries_bound(*self);
@@ -626,37 +754,20 @@ impl Streams {
             proof {
                 lemma_part_at(s0, i as int);
                 p.lemma_wf();
-                p.lemma_flight_idle();
                 p.lemma_in_flight(off, len);
             }
             let ghost p0 = p;
-            if op == 0 {
-                p.on_data_acked(off, len, fin);
-            } else if op == 1 {
-                p.on_reset_acked();
-            } else if op == 2 {
-                p.on_data_lost(off, len, fin);
-            } else {
-                p.on_reset_lost();
-            }
-            proof {
-                assert(p.ranges_held() <= p0.ranges_held() && p.td_nodes() == p0.td_nodes());
-                assert(e0.send == Some(p0));
-            }
+            Streams::part_op(&mut p, op, off, len, fin);
+            proof { assert(e0.send == Some(p0)); }
             e.send = Some(p);
         }
         let ghost ne = e;
+        assert(crate::streams::emap::ent_ok(ne)) by { reveal(part_did); }
         let _ = self.entries.em_swap(k, Ghost(i), &mut e);
         self.marks = Ghost(acked_by(self.marks@, d));
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
-            lemma_tidy_update(s0, *self, i as int, ne);
-            lemma_told_ent(s0, i as int);
-            lemma_told_said(s0);
-            lemma_acked_ent(s0, e0, ne, op, off, len, fin, d);
-            lemma_swap_same_rx(s0, *self, i as int, ne);
-            lemma_send_swap_measure(s0, *self, i as int, ne);
-            lemma_send_op_flight(s0, *self, i as int, e0, ne, op, off, len);
+            Streams::lemma_op_done(s0, *self, k, i, ne, op, off, len, fin, d);
         }
     }
 }
@@ -919,6 +1030,39 @@ impl Streams {
         }
     }
 
+    /// `part_op` with its ghost cost ticked on `bud`.
+    #[verifier::spinoff_prover]
+    fn part_op_b(p: &mut SendStream, op: u8, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(p).wf(),
+            (op == 0 || op == 2) && len > 0 && !is_reset(old(p).state()) ==> off + len <= VARINT_MAX && old(p).in_flight(off, len),
+            op == 0 || op == 2 ==> old(bud).n() >= c_ss1() * (old(p).ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH,
+        ensures
+            part_did(*old(p), *final(p), op, off, len, fin),
+            old(bud).n() - final(bud).n() <= if op == 0 || op == 2 {
+                c_ss1() * (old(p).ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH
+            } else {
+                0
+            },
+            final(bud).asked() <= old(bud).asked() + 3 * avl::node_bytes::<u64>(),
+    {
+        proof {
+            p.lemma_wf();
+            p.lemma_flight_idle();
+            p.lemma_in_flight(off, len);
+        }
+        if op == 0 {
+            p.on_data_acked_b(off, len, fin, Tracked(bud));
+        } else if op == 1 {
+            p.on_reset_acked();
+        } else if op == 2 {
+            p.on_data_lost_b(off, len, fin, Tracked(bud));
+        } else {
+            p.on_reset_lost();
+        }
+        proof { reveal(part_did); }
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn send_op_at_b(&mut self, k: u64, Ghost(i): Ghost<usize>, op: u8, off: u64, len: u64, fin: bool, Ghost(d): Ghost<Option<RecFrame>>, Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -982,7 +1126,7 @@ impl Streams {
         hide(marks_by);
         hide(op_of);
         hide(acked_by);
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof { reveal(wf_entries); }
         let ghost s0 = *self;
         proof {
             lemma_entries_bound(*self);
@@ -1000,37 +1144,20 @@ impl Streams {
             proof {
                 lemma_part_at(s0, i as int);
                 p.lemma_wf();
-                p.lemma_flight_idle();
                 p.lemma_in_flight(off, len);
             }
             let ghost p0 = p;
-            if op == 0 {
-                p.on_data_acked_b(off, len, fin, Tracked(bud));
-            } else if op == 1 {
-                p.on_reset_acked();
-            } else if op == 2 {
-                p.on_data_lost_b(off, len, fin, Tracked(bud));
-            } else {
-                p.on_reset_lost();
-            }
-            proof {
-                assert(p.ranges_held() <= p0.ranges_held() && p.td_nodes() == p0.td_nodes());
-                assert(e0.send == Some(p0));
-            }
+            Streams::part_op_b(&mut p, op, off, len, fin, Tracked(bud));
+            proof { assert(e0.send == Some(p0)); }
             e.send = Some(p);
         }
         let ghost ne = e;
+        assert(crate::streams::emap::ent_ok(ne)) by { reveal(part_did); }
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         self.marks = Ghost(acked_by(self.marks@, d));
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
-            lemma_tidy_update(s0, *self, i as int, ne);
-            lemma_told_ent(s0, i as int);
-            lemma_told_said(s0);
-            lemma_acked_ent(s0, e0, ne, op, off, len, fin, d);
-            lemma_swap_same_rx(s0, *self, i as int, ne);
-            lemma_send_swap_measure(s0, *self, i as int, ne);
-            lemma_send_op_flight(s0, *self, i as int, e0, ne, op, off, len);
+            Streams::lemma_op_done(s0, *self, k, i, ne, op, off, len, fin, d);
         }
     }
 }

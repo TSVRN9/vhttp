@@ -787,6 +787,7 @@ none quic::streams::acked::<impl quic::streams::Streams>::on_desc_acked_b Unsupp
 none quic::streams::acked::<impl quic::streams::Streams>::on_desc_lost_b Unsupported
 none quic::streams::acked::<impl quic::streams::Streams>::on_frame_acked_b Unsupported
 none quic::streams::acked::<impl quic::streams::Streams>::on_frame_lost_b Unsupported
+none quic::streams::acked::<impl quic::streams::Streams>::part_op_b Unsupported
 none quic::streams::acked::<impl quic::streams::Streams>::recv_lost_b Unsupported
 none quic::streams::acked::<impl quic::streams::Streams>::send_op_at_b Unsupported
 none quic::streams::acked::<impl quic::streams::Streams>::send_op_b Unsupported

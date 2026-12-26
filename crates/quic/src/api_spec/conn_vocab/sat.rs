@@ -3714,16 +3714,32 @@ proof fn lemma_sat_open_stop_s(w: SatOpen, p: SatOpenParts)
     lemma_peer_step_by(p.s5, p.s6, Seq::<SpecStreamEvent>::empty(), None, None);
 }
 
-/// The closes from `zu`: the application's (RFC 9000 §10.2) and a TLS alert's (RFC 9001 §4.8).
+/// The application's close from `zu` (RFC 9000 §10.2).
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_close(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_step_close(w.zu, w.zc, 0x100, true, Seq::empty(), 0),
-        conn_step_on_tls_alert(w.zu, w.za, 0x28, 0),
 {
     lemma_sat_open_limits(w, p);
     crate::conn::lemma_rec_kept_same(w.zu, w.zc);
+    lemma_sat_refl(w.zu, p.s6);
+    assert(crate::conn::reason_cap(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
+    assert forall|q: PathId| #[trigger] w.zu.paths.paths.has(q) implies q == 0 by {
+        assert(w.zu.paths.paths.ids().contains(q));
+    }
+}
+
+/// A TLS alert's close from `zu` (RFC 9001 §4.8).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_alert(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_step_on_tls_alert(w.zu, w.za, 0x28, 0),
+{
+    lemma_sat_open_limits(w, p);
     crate::conn::lemma_rec_kept_same(w.zu, w.za);
     lemma_sat_refl(w.zu, p.s6);
     assert(crate::conn::reason_cap(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
@@ -3749,6 +3765,7 @@ proof fn lemma_sat_open_trace(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_app_a(w, p);
     lemma_sat_open_app_b(w, p);
     lemma_sat_open_close(w, p);
+    lemma_sat_open_alert(w, p);
     reveal(conn_sat_open_trace);
 }
 
