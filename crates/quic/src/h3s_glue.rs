@@ -85,10 +85,7 @@ use crate::tp::peer_tp_wf;
 #[cfg(verus_keep_ghost)]
 use h3::api::cost_log2;
 use wire::varint::VARINT_MAX;
-#[cfg(verus_keep_ghost)]
 use crate::h3s_tx::*;
-#[cfg(not(verus_keep_ghost))]
-use crate::h3s_tx::Emitted;
 
 verus! {
 
