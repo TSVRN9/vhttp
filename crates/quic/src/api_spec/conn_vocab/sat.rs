@@ -3403,10 +3403,24 @@ proof fn lemma_sat_open_write0(w: SatOpen, p: SatOpenParts)
         conn_step_stream_write(w.zb, w.zw, 0, Seq::empty(), false, Ok(0)),
 {
     reveal(crate::api::recovery::burst_ok);
-    lemma_sat_open_limits(w, p);
     lemma_sat_crypto(w.zs);
     crate::conn::lemma_rec_kept_same(w.zb, w.zw);
     crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_write0_streams(w, p);
+}
+
+/// `lemma_sat_open_write0`'s streams (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_write0_streams(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_peer_step_by(w.zb, w.zw, write_fin(0, 0, false, Ok(0)), None),
+        conn_hist_step(w.zb, w.zw, ISet::empty(), write_of(0, Seq::empty(), Ok(0))),
+        conn_turn(w.zb, w.zw),
+        conn_judges_kept(w.zb, w.zw),
+{
+    lemma_sat_open_limits(w, p);
     let eb = p.evb;
     assert(ev_pushed(eb, eb) =~= Seq::<SpecStreamEvent>::empty());
     assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
