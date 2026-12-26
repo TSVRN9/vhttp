@@ -9,6 +9,8 @@ use crate::conn::*;
 use super::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::h3s_closes::h3s_pump_closes;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::h3s_once::h3s_once;
 use super::h3s_ensures::*;
 #[allow(unused_imports)]
 use h3::api_spec::h3_view::SpecH3;
@@ -41,7 +43,7 @@ use h3::codes::{FRAME_GOAWAY, H3_REQUEST_CANCELLED};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::conn_paths::conn_paths_kept;
 #[cfg(verus_keep_ghost)]
-use super::conn_rx::conn_rx_run;
+use super::conn_rx::{conn_rx_run, conn_turned};
 verus! {
 
 /// Only the connection moved: h3, the pending queue, the write history and the reset-id set are as they were. Every
@@ -64,6 +66,8 @@ pub open spec fn h3s_step_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<App
     // S3 (RFC 9114 §8): an HTTP/3 or QPACK connection error h3 reports closes with exactly its code, and nothing else
     // the pump does closes but the start gate.
     &&& h3s_pump_closes(old, new)
+    // RFC 9114 §4.1: a request the application was given, answered or refused, never comes back.
+    &&& h3s_once(old, new)
 }
 
 /// An application call on stream `id`, for the rest of h3: every other stream's state and history kept, `id`'s history
@@ -271,6 +275,8 @@ pub open spec fn h3s_step_send_body(
     &&& crate::conn::conn_rx_ended(old.v_conn_spec(), new.v_conn_spec())
     // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
     &&& conn_rx_run(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
+    // E6: what waits to be read is no further from it (api_spec/conn_rx.rs).
+    &&& conn_turned(old.v_conn_spec(), new.v_conn_spec())
     &&& new.reset_ids == old.reset_ids
     // No send completes the handshake (RFC 9001 §4.1.2).
     &&& new.conn.v_live(crate::payload::PacketKind::OneRtt) == old.conn.v_live(crate::payload::PacketKind::OneRtt)
@@ -285,6 +291,8 @@ pub open spec fn h3s_step_send_body(
     // Every request waiting for the application still waits, and the other streams stay as they were.
     &&& new.held == old.held
     &&& h3s_app_call(old.h3, new.h3, id)
+    // No request comes back to the application.
+    &&& h3s_once(old, new)
     // The histories go on, and nothing is sent (api_spec/conn_on.rs).
     &&& crate::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
     // No event waits for h3 that did not before.
@@ -345,6 +353,8 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     &&& crate::conn::conn_rx_ended(old.conn, new.conn)
     // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
     &&& conn_rx_run(old.conn, new.conn, Seq::empty())
+    // E6: what waits to be read is no further from it (api_spec/conn_rx.rs).
+    &&& conn_turned(old.conn, new.conn)
     &&& conn_paths_kept(old.conn, new.conn)
     // The call closes nothing and ends no close.
     &&& new.conn.lc == old.conn.lc

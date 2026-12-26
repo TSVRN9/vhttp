@@ -20,7 +20,7 @@ use quic::conn::{rand_cids, v_rec_backlog, v_rec_measure};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_paths::{conn_paths, conn_paths_kept};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_rx::conn_rx_run;
+use quic::api_spec::conn_rx::{conn_rx_run, conn_turned};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_on::conn_on;
 #[cfg(verus_keep_ghost)]
@@ -220,6 +220,8 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& v_done_step(c, o)
     // Master clause A1: no frame received, and what was read of each stream is still read (qsg/reads.rs).
     &&& conn_rx_run(o, c, Seq::empty())
+    // E6: what waits to be read is no further from it.
+    &&& conn_turned(o, c)
     // RFC 9002, RFC 9000 §8: the histories of loss recovery and of the paths go on, and nothing is sent.
     &&& conn_on(o, c)
     // No packet is found acknowledged or lost: only an ACK frame of a packet processed does that, or the timer.

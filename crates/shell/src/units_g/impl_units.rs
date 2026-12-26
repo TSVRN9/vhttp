@@ -649,6 +649,8 @@ proof fn lemma_pump_end(
         v0.slots.dom().len() <= MAX_CONNS,
         v0.backlog.len() > 0 && v0.backlog[0] == cc,
         v0.slots.contains_key(cc),
+        slot_sound(v0.slots[cc].q),
+        slot_sound(s1.slots[cc].q),
         s1.slots.dom() == v0.slots.dom().insert(cc),
         pump_step(v0.slots[cc].q, now, rs, s1.slots[cc].q, ev, prog),
         units_frame(v0, s1, Some(cc)),
@@ -702,6 +704,7 @@ proof fn lemma_pump_done(
         rnd.len() == RAND_POOL,
         cids_in(v0.route, z.route, rand_ranges(rand_of(rnd))),
         slot_sound(v0.slots[cc].q),
+        slot_sound(s1.slots[cc].q),
         z.slots.contains_key(cc) ==> {
             let q = z.slots[cc].q;
             &&& tail_left(s1.slots[cc].q, q) && slot_sound(q)
@@ -719,8 +722,14 @@ proof fn lemma_pump_done(
     lemma_pump_less(v0, s1.slots[cc].q, z, cc, now, rand_of(rnd), ev, prog);
 }
 
-/// A unit's result against the view `old` before it, with `v0` its main step's view: the tail, the frames.
+/// A unit's result against the view `old` before it: the tail, the frames, the request answered (`unit_served`).
 pub open spec fn unit_end(old: SpecServer, r: UnitOut, new: SpecServer) -> bool {
+    &&& unit_left(old, r, new)
+    &&& unit_served(old, r.1@, r.2@)
+}
+
+/// The tail and the frames.
+pub open spec fn unit_left(old: SpecServer, r: UnitOut, new: SpecServer) -> bool {
     &&& tail_ok(r, new)
     &&& units_frame(old, new, Some(r.1@))
     &&& unit_frame(old, new, r.0)
@@ -933,6 +942,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             let r = self.finish_kept(c, g, pumped, Ghost(a), Ghost(base0), Ghost(qs), Ghost(ts), Tracked(b));
             proof {
                 lemma_left_kept(a.v@, r, self.v@);
+                lemma_unit_served(a.v@, cc, qs, r.2@);
                 if pumped {
                     lemma_tail_served(cc, qs, r.2@);
                 }
@@ -943,6 +953,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             proof {
                 lemma_cids_gone(a.v@.route, t1, self.v@.route, ks, cc);
                 lemma_tail_served(cc, qs, r.2@);
+                lemma_unit_served(a.v@, cc, qs, r.2@);
             }
             r
         }
@@ -995,7 +1006,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() >= 4 * x_q(0) + x_tm() + 1,
         ensures
             final(self).inv(),
-            unit_end(a.v@, r, final(self).view_spec()),
+            unit_left(a.v@, r, final(self).view_spec()),
             r.1@ == c as u64,
             r.0 == Some(c as u64),
             pumped ==> ring_popped(a.v@.backlog, final(self).v@.backlog, c as u64),
@@ -1043,7 +1054,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() >= quic::api::route::x_route_remove(crate::cost::ROUTE_N as nat) + x_tm() + x_q(0) + 1,
         ensures
             final(self).inv(),
-            unit_end(a.v@, r, final(self).view_spec()),
+            unit_left(a.v@, r, final(self).view_spec()),
             r.1@ == c as u64,
             r.0 is None,
             !final(self).v@.slots.contains_key(c as u64),
@@ -1293,7 +1304,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).back_pre(a, c, x, pumped, kept, base0, base, qs, ts, td, i1, gh0),
         ensures
             final(self).inv(),
-            unit_end(a.v@, r, final(self).view_spec()),
+            unit_left(a.v@, r, final(self).view_spec()),
             r.1@ == c as u64,
             !pumped ==> r.0 == Some(c as u64),
             pumped ==> ring_popped(a.v@.backlog, final(self).v@.backlog, c as u64),
@@ -1576,6 +1587,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let r = (None, Ghost(0), Ghost(vs));
         proof {
             lemma_left_same(v0, r, self.v@);
+            lemma_served_none(v0, r.1@, self.v@);
         }
         r
     }
@@ -1663,6 +1675,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             cids_drawn(old(self).v@.route, final(self).v@.route, rnd@, 4),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             tail_ok(r, final(self).v@),
+            unit_served(old(self).v@, r.1@, r.2@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
             old(b).n() - final(b).n() <= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
@@ -1731,6 +1744,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             end ==> !conn_open(r.2@[0].slots[c as u64].q),
             r.0 == Some(c as u64) && r.1@ == c as u64,
             tail_ok(r, final(self).v@),
+            unit_served(old(self).v@, r.1@, r.2@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
@@ -1792,6 +1806,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ring_popped(old(self).v@.backlog, final(self).v@.backlog, r.1@),
             pump_less(old(self).v@, final(self).v@, r.1@),
             tail_ok(r, final(self).v@),
+            unit_served(old(self).v@, r.1@, r.2@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
             old(b).n() - final(b).n() <= x_q(3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat)
@@ -1832,6 +1847,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         let (ev, Ghost(prog)) = pump_call(&mut g.q, now, rnd, Tracked(b));
         let ghost q1 = g.q.view();
+        assert(slot_sound(q1)) by {
+            g.q.lemma_wf();
+            reveal(slot_sound);
+        }
         proof {
             lemma_pump_pre::<S>(v0, cc, q1, g.q.mem_len(), now, rnd@, ev@, prog);
             lemma_popped_holed(a, *self, c, g0, g);

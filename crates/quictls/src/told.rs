@@ -28,6 +28,8 @@ use quic::datagram::PathId;
 use quic::h3_server_api::h3s_start_ok;
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use quic::h3s_once::{h3s_once, lemma_once_same, lemma_once_trans};
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::recv_stream::event_views;
@@ -41,6 +43,8 @@ verus! {
 pub open spec fn h3s_told_kept(o: SpecH3Server, n: SpecH3Server) -> bool {
     &&& n.conn.v_phase_spec() is Open ==> o.conn.v_phase_spec() is Open
     &&& o.started ==> n.started && h3s_h3_grew(o.h3, n.h3)
+    // RFC 9114 §4.1: a request the application was given, answered or refused, never comes back.
+    &&& h3s_once(o, n)
 }
 
 pub proof fn lemma_told_trans(a: SpecH3Server, b: SpecH3Server, c: SpecH3Server)
@@ -50,6 +54,7 @@ pub proof fn lemma_told_trans(a: SpecH3Server, b: SpecH3Server, c: SpecH3Server)
     ensures
         h3s_told_kept(a, c),
 {
+    lemma_once_trans(a, b, c);
 }
 
 /// `qs_told_kept` from the glue's part.
@@ -69,6 +74,7 @@ pub proof fn lemma_told_conn(o: SpecH3Server, n: SpecH3Server)
     ensures
         h3s_told_kept(o, n),
 {
+    lemma_once_same(o, n);
 }
 
 /// h3's pump: every event fed to a started h3 only grows what it told.
@@ -94,6 +100,8 @@ proof fn lemma_told_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEven
     let m = choose|m: SpecH3Server| #[trigger] h3s_step_pump(o.h3s, m, a0, a1) && h3s_start_ok(o.h3s, m) && (n.h3s == m
         || !(m.conn.v_phase_spec() is Open) && conn_step_crypto_drop(m.conn, n.h3s.conn) && h3s_conn_only(m, n.h3s));
     lemma_told_pump(o.h3s, m, a0, a1);
+    lemma_once_same(m, n.h3s);
+    lemma_once_trans(o.h3s, m, n.h3s);
 }
 
 /// AEAD_LIMIT_REACHED's check: nothing, or the connection's close.
@@ -104,6 +112,7 @@ proof fn lemma_told_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
         h3s_told_kept(o.h3s, n.h3s),
 {
     crate::qsg::kp::lemma_aead_close_kept(o, n, now);
+    lemma_once_same(o.h3s, n.h3s);
 }
 
 /// The pipeline's pass and its refeed move the connection alone.
@@ -116,6 +125,9 @@ proof fn lemma_told_pipe(o: SpecH3Server, keys: Seq<Option<quic::aead::SpecKeyPa
 {
     reveal(h3s_step_receive_kp);
     reveal(h3s_step_refeed_kp);
+    if n.h3 == o.h3 && n.heard == o.heard {
+        lemma_once_same(o, n);
+    }
     if h3s_step_receive_kp(o, keys, kp, f, nn, d, path, now, rand, n, kp1, f1) {
         let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(o.conn, rx_of_kp(o.conn, keys, kp, f, nn, d, now).0, d, path,
             now, rand, c1, n.conn);
@@ -174,6 +186,23 @@ proof fn lemma_told_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer,
     lemma_told_trans(old.h3s, m.h3s, new.h3s);
 }
 
+/// It moves the connection alone: HTTP/3, what waits to be written and the requests held stay.
+pub proof fn lemma_transmit_rests(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+    ensures
+        new.h3s == (SpecH3Server { conn: new.h3s.conn, ..old.h3s }),
+{
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    crate::qsg::kp::lemma_aead_close_kept(i, m, now);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
+        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+}
+
 /// `on_timeout` and `on_reset_candidate`: the connection's step, then h3's pump.
 proof fn lemma_told_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
@@ -218,9 +247,11 @@ pub proof fn lemma_told_pumped(v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQ
 {
     assert(h3s_told_kept(v1.h3s, v2.h3s)) by {
         reveal(pump_feed);
+        lemma_once_same(v1.h3s, v2.h3s);
     }
     assert(h3s_told_kept(v2.h3s, v3.h3s)) by {
         reveal(pump_refeed);
+        lemma_once_same(v2.h3s, v2.h3s);
         if !(v3 == (SpecQuicServer { stash: v3.stash, ..v2 })) {
             let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
                 pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
@@ -272,6 +303,9 @@ pub proof fn lemma_told(old: SpecQuicServer, new: SpecQuicServer)
         forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
         forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
 {
+    if h3s_conn_only(old.h3s, new.h3s) {
+        lemma_once_same(old.h3s, new.h3s);
+    }
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
         receive_step(old, d, path, now, r, new, ev) implies qs_told_kept(old, new)
         && h3s_told_kept(old.h3s, new.h3s) by {
@@ -313,6 +347,14 @@ pub proof fn lemma_told(old: SpecQuicServer, new: SpecQuicServer)
         && h3s_told_kept(old.h3s, new.h3s) by {
         reveal(respond_step);
         reveal(h3s_step_send_response);
+        if new.h3s.conn.v_phase_spec() is Open {
+            assert forall|y: u64| #[trigger] new.h3s.h3.v_req_answerable(y) implies old.h3s.h3.v_req_answerable(y) by {
+                if y != id {
+                    assert(new.h3s.h3.v_req_state(y) == old.h3s.h3.v_req_state(y));
+                }
+            }
+        }
+        lemma_once_same(old.h3s, new.h3s);
         lemma_told_of(old, new);
     }
     assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
@@ -325,6 +367,10 @@ pub proof fn lemma_told(old: SpecQuicServer, new: SpecQuicServer)
     assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies qs_told_kept(old, new)
         && h3s_told_kept(old.h3s, new.h3s) by {
         reveal(h3s_step_shutdown);
+        assert forall|y: u64| #[trigger] new.h3s.h3.v_req_answerable(y) implies old.h3s.h3.v_req_answerable(y) by {
+            assert(new.h3s.h3.v_req_state(y) == old.h3s.h3.v_req_state(y));
+        }
+        lemma_once_same(old.h3s, new.h3s);
         lemma_told_of(old, new);
     }
 }

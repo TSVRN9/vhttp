@@ -62,7 +62,7 @@ pub proof fn lemma_slot_ticks(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
             let j = w.who[c];
             &&& leads(run, units, k, c, j)
             &&& 0 <= j < ls.len()
-            &&& until_tick(ls[j], n) is Some
+            &&& until_tick(ls[j], n) == Some(w.ls[j].acts)
             &&& life_grows(w.ls[j], ls[j])
         }),
 {
@@ -85,6 +85,27 @@ pub proof fn lemma_slot_ticks(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     let z = l.acts.len() - 1;
     assert(m.acts.take(l.acts.len() as int)[z] == l.acts[z]);
     assert(m.acts[z] == (Act::Tick { at: n }));
+    assert(m.acts.take(z) =~= w.ls[j].acts) by {
+        assert forall|i: int| 0 <= i < z implies m.acts[i] == w.ls[j].acts[i] by {
+            assert(m.acts.take(z)[i] == m.acts[i]);
+        }
+    }
+    reveal(ticks_all);
+    lemma_one_tick(h, m, n, z);
+}
+
+/// The acts before the only tick of `at` are those before act `i`.
+proof fn lemma_one_tick(h: Seq<Ev>, l: Life, at: int, i: int)
+    requires
+        ticks_ok(h, l),
+        0 <= i < l.acts.len(),
+        l.acts[i] == (Act::Tick { at }),
+    ensures
+        until_tick(l, at) == Some(l.acts.take(i)),
+{
+    let e = choose|e: int| 0 <= e < l.acts.len() && l.acts[e] == (Act::Tick { at });
+    assert(l.acts[e] == (Act::Tick { at }));
+    assert(e == i);
 }
 
 /// The clock read is an act of each life that a slot leads.
@@ -97,7 +118,7 @@ proof fn lemma_tick_on(old: SpecServer, u: Unit, new: SpecServer, p: (int, int),
     ensures
         ({
             let l = led_next(old, u, new, p, r).0.ls[j];
-            l.acts.len() > 0 && l.acts.last() == (Act::Tick { at: old.hist.len() as int }) && j < led_next(old, u, new, p, r).0.ls.len()
+            l.acts == r.0.ls[j].acts.push(Act::Tick { at: old.hist.len() as int }) && j < led_next(old, u, new, p, r).0.ls.len()
         }),
 {
     reveal(led_next);
@@ -167,6 +188,32 @@ proof fn lemma_who_unit(old: SpecServer, u: Unit, new: SpecServer, p: (int, int)
     crate::h3_told::lemma_moved(old, u, new, r.0);
     reveal(led_next);
     reveal(moved_next);
+}
+
+/// The slot that leads a life at two views leads it at every view between them.
+#[verifier::spinoff_prover]
+pub proof fn lemma_leads_between(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, a: int, i: int, b: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= a <= i <= b <= units.len(),
+        leads(run, units, a, c, j),
+        leads(run, units, b, c, j),
+    ensures
+        leads(run, units, i, c, j),
+    decreases b - i,
+{
+    hide(server_ok_run);
+    if i < b {
+        let r = led_of(run, units, b - 1);
+        lemma_led_step(h, cfg, run, units, b - 1);
+        lemma_later(h, cfg, run, units, a, b - 1);
+        reveal(later);
+        assert(j < r.0.ls.len());
+        lemma_who_unit(run[b - 1], units[b - 1], run[b], place_of(run, units, b - 1), r, c);
+        assert(r.0.who.dom().contains(c));
+        assert(run[b - 1].slots.dom().contains(c));
+        lemma_leads_between(h, cfg, run, units, a, i, b - 1, c, j);
+    }
 }
 
 /// The slot that leads a life at a view led it at every view since the life was there.

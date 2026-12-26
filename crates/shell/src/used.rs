@@ -27,6 +27,7 @@ use quic::reassembly::{lemma_contiguous_exists, rfc_contiguous, rfc_prefix, rfc_
 use quic::route::ConnId;
 use quic::recv_stream::rfc_recv;
 use quic::streams::{chunks_in, cut_off, fin_in, had_all, is_rst};
+use quictls::api_spec::qs_tls::read_of;
 use quictls::api_spec::qs_acts::*;
 use quictls::api_spec::qs_ate::ate;
 use quictls::api_spec::qs_taken::*;
@@ -164,18 +165,19 @@ pub proof fn lemma_taken_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 }
 
 /// The bytes there in order are as many as the contiguous ones.
-proof fn lemma_order_len(ins: Seq<(nat, Seq<u8>)>)
+pub proof fn lemma_order_len(ins: Seq<(nat, Seq<u8>)>)
     ensures
         in_order_of(ins).len() == rfc_contiguous(rfc_received(ins)),
 {
 }
 
-proof fn lemma_no_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, lv: Level)
+/// What the log says arrived for TLS and was read, the acts say.
+pub proof fn lemma_tls_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, lv: Level)
     requires
         slot_told(h, cfg, l, q),
-        ate(q.log, lv),
     ensures
-        tls_fed(l.acts, lv) >= in_order_of(crypto_chunks(frames_in(h, l.acts), kind_at(lv))).len(),
+        tls_fed(l.acts, lv) == read_of(q.log, lv).len(),
+        in_order_of(crypto_chunks(frames_in(h, l.acts), kind_at(lv))).len() == rfc_contiguous(rfc_received(got_crypto(q.log, level_kind(lv)))),
 {
     reveal(told_by);
     let (x, k) = (raw(h, l.acts), kind_at(lv));
@@ -189,8 +191,18 @@ proof fn lemma_no_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, l
     lemma_order_len(got_crypto(q.log, k));
 }
 
+proof fn lemma_no_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, lv: Level)
+    requires
+        slot_told(h, cfg, l, q),
+        ate(q.log, lv),
+    ensures
+        tls_fed(l.acts, lv) >= in_order_of(crypto_chunks(frames_in(h, l.acts), kind_at(lv))).len(),
+{
+    lemma_tls_told(h, cfg, l, q, lv);
+}
+
 /// A reset that cut the stream off in the connection lets its bytes go unread by the acts.
-proof fn lemma_cut_dropped(g: Seq<Fr>, id: u64)
+pub proof fn lemma_cut_dropped(g: Seq<Fr>, id: u64)
     requires
         cut_off(rfc_recv(id, 0, Seq::empty()), bare(g), id),
     ensures

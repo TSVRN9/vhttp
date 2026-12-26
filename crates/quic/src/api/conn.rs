@@ -125,8 +125,9 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& !v.v_live(PacketKind::Initial) ==> v.v_crypto_base_spec(PacketKind::Initial) == v.v_crypto_end_spec(
         PacketKind::Initial,
     )
-    &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_contiguous_spec(k) - v.v_crypto_base_spec(k)
-        + crate::crypto_stream::MAX_CRYPTO_BUFFER
+    &&& forall|k: PacketKind|
+        v.v_crypto_contiguous_spec(k) - v.v_crypto_base_spec(k) <= #[trigger] v.v_crypto_held(k) <= v.v_crypto_contiguous_spec(k)
+            - v.v_crypto_base_spec(k) + crate::crypto_stream::MAX_CRYPTO_BUFFER
     &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= crate::crypto_stream::MAX_CRYPTO_HELD
     &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_load(k)
     &&& forall|k: PacketKind|
@@ -1311,6 +1312,7 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
             crate::streams::lemma_peer_step_refl(s, ev_pushed(evb0, evb@));
             crate::streams::lemma_ev_load_none(evb0);
             crate::streams::lemma_hist_refl(s, ISet::empty());
+            crate::streams::lemma_turn_idle(s);
         }
     }
     let ghost s3 = s;

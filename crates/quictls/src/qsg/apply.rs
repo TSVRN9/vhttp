@@ -89,6 +89,7 @@ pub open spec fn k_bytes(d: nat) -> nat {
 /// fed bound (`v_fed_kept`).
 pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
     requires
+        quic::api_spec::conn_rx::conn_turned(o, c),
         c.v_crypto_kept(o),
         c.v_rx_measure() <= o.v_rx_measure(),
         v_drained_kept(c, o),
@@ -115,6 +116,7 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
 /// `lemma_fed_kept_of` from a CRYPTO write's frame (`v_crypto_kept_sent`).
 pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
     requires
+        quic::api_spec::conn_rx::conn_turned(o, c),
         c.v_crypto_kept_sent(o),
         c.v_rx_measure() <= o.v_rx_measure(),
         v_drained_kept(c, o),
@@ -141,6 +143,7 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
 /// `lemma_fed_kept_of` from `v_crypto_kept_base`.
 pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
     requires
+        quic::api_spec::conn_rx::conn_turned(o, c),
         c.v_crypto_kept_base(o),
         c.v_rx_measure() <= o.v_rx_measure(),
         v_drained_kept(c, o),
@@ -189,6 +192,7 @@ pub proof fn lemma_close_step(o: SpecConn, c: SpecConn, code: u64, now: u64)
     lemma_unfold_v_events_spec(o);
     lemma_done_same(c, o);
     reveal(conn_rx_run);
+    quic::api_spec::conn_rx::lemma_turned_same(o, c);
     lemma_fed_kept_of(c, o);
     lemma_kept_elim(c, o);
 }
@@ -439,6 +443,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_done_same(self.view().h3s.conn, v0.h3s.conn);
             lemma_rx_run_same(v0.h3s.conn, self.view().h3s.conn);
+            quic::api_spec::conn_rx::lemma_turned_same(v0.h3s.conn, self.view().h3s.conn);
             lemma_fed_kept_sent(self.view().h3s.conn, v0.h3s.conn);
             reveal(super::out::qsg_out_ok);
             assert(crate::api_spec::qs_keyed::wrote_ok(self.view().h3s.conn, v0.log)) by {
@@ -542,6 +547,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     lemma_rx_run_op(c0, c, None, None, None);
                     lemma_unfold_v_now_spec(c);
                     lemma_unfold_v_now_spec(c0);
+                    quic::api_spec::conn_rx::lemma_turned_op(c0, c);
                     lemma_fed_kept_base(c, c0);
                     lemma_base_elim(c, c0);
                     crate::api_spec::tls_broke::lemma_scid_same(c, c0);
@@ -833,6 +839,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_rx_run_op(v0.h3s.conn, self.view().h3s.conn, None, None, None);
             lemma_unfold_v_now_spec(v0.h3s.conn);
             lemma_unfold_v_now_spec(self.view().h3s.conn);
+            quic::api_spec::conn_rx::lemma_turned_op(v0.h3s.conn, self.view().h3s.conn);
             lemma_fed_kept_of(self.view().h3s.conn, v0.h3s.conn);
             lemma_kept_elim(self.view().h3s.conn, v0.h3s.conn);
             lemma_batch_kept(v0, self.view());

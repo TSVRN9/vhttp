@@ -222,7 +222,7 @@ pub open spec fn all_ended(s: SpecServer) -> bool {
 /// the server waited only with nothing to do (`requests::at_rest`, clause E2), every connection's own invariants kept.
 pub open spec fn observe_ok(old: SpecServer, e: Ev, new: SpecServer) -> bool {
     &&& match e {
-        Ev::Clock { read, now, slept } => now == (if read > old.last_now { read } else { old.last_now }) && new.last_now == now && (slept
+        Ev::Clock { read, now, slept } => read < u64::MAX && now == (if read > old.last_now { read } else { old.last_now }) && new.last_now == now && (slept
             is Some ==> crate::requests::at_rest(old) && crate::dropped::slots_sound(old)),
         Ev::Rand { .. } => new.last_now == old.last_now,
         Ev::DfRequested { .. } => new.last_now == old.last_now,

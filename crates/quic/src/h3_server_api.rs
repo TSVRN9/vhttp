@@ -189,6 +189,8 @@ pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& h3s_bytes_ok(v)
     &&& h3s_rx_ok(v)
     &&& crate::h3s_heard::h3s_heard_ok(v)
+    // The connection still holds every stream whose request waits for the application.
+    &&& crate::h3s_once::h3s_roomed(v)
     &&& h3s_shut_ok(v)
     &&& h3_ctrl_ok(v.h3)
     &&& v.h3.v_goaways().len() <= 2
@@ -1278,6 +1280,7 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
     crate::h3s_rxall::lemma_rx_unread(h3s_around(c));
     crate::h3s_heard::lemma_heard_unread(h3s_around(c));
     crate::h3s_quits::lemma_quits_view_init(h3s_around(c));
+    crate::h3s_once::lemma_roomed_none(h3s_around(c));
     h3s_around(c)
 }
 
@@ -1409,12 +1412,14 @@ pub proof fn sat_h3s_pump(c: SpecConn) -> (r: SpecH3Server)
     broadcast use crate::api_spec::ld_run::group_ld_grew;
 
     crate::api_spec::conn_rx::lemma_rx_run_refl(c);
+    crate::api_spec::conn_rx::lemma_turned_refl(c);
     reveal(h3s_step_pump);
     reveal(crate::api_spec::h3s_ensures::h3s_talked);
     reveal(h3s_pump_emits);
     reveal(conn_rec_kept);
     reveal(crate::api_spec::h3s_closes::h3s_pump_closes);
     sat_h3s_fresh(c);
+    crate::h3s_once::lemma_once_same(h3s_around(c), h3s_around(c));
     h3s_around(c)
 }
 
@@ -1490,6 +1495,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
         allowed_h3s_send_err(r, id, resp, fin, SendError::Busy),
 {
     crate::api_spec::conn_rx::lemma_rx_run_refl(c);
+    crate::api_spec::conn_rx::lemma_turned_refl(c);
     crate::api_spec::conn_on::lemma_on_refl(c);
     crate::api_spec::conn_fed::lemma_fed_kept(c, c, None, 0);
     reveal(h3s_step_send_response);
@@ -1505,6 +1511,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
     crate::h3s_rxall::lemma_rx_unread(r);
     crate::h3s_heard::lemma_heard_unread(r);
     crate::h3s_quits::lemma_quits_view_init(r);
+    crate::h3s_once::lemma_roomed_none(r);
     r
 }
 
@@ -1522,6 +1529,7 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
         allowed_h3s_body_err(r, id, data, SendError::Busy),
 {
     crate::api_spec::conn_rx::lemma_rx_run_refl(c);
+    crate::api_spec::conn_rx::lemma_turned_refl(c);
     crate::api_spec::conn_on::lemma_on_refl(c);
     crate::api_spec::conn_fed::lemma_fed_kept(c, c, None, 0);
     reveal(h3s_step_send_body);
@@ -1533,10 +1541,12 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
     assert(r.pending.drop_last() =~= Seq::<SpecPending>::empty());
     reveal_with_fuel(h3s_pending_bytes, 2);
     assert(h3s_pending_bytes(Seq::<SpecPending>::empty()) == 0);
+    crate::h3s_once::lemma_once_same(r, r);
     lemma_sat_bytes(r);
     crate::h3s_rxall::lemma_rx_unread(r);
     crate::h3s_heard::lemma_heard_unread(r);
     crate::h3s_quits::lemma_quits_view_init(r);
+    crate::h3s_once::lemma_roomed_none(r);
     r
 }
 
@@ -1550,6 +1560,7 @@ pub proof fn sat_h3s_shutdown(c: SpecConn) -> (r: SpecH3Server)
         h3s_step_shutdown(r, r, Seq::empty(), Seq::empty()),
 {
     crate::api_spec::conn_rx::lemma_rx_run_refl(c);
+    crate::api_spec::conn_rx::lemma_turned_refl(c);
     crate::api_spec::conn_on::lemma_on_refl(c);
     crate::api_spec::conn_fed::lemma_fed_kept(c, c, None, 0);
     reveal(h3s_step_shutdown);

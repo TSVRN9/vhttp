@@ -125,6 +125,7 @@ proof fn lemma_poll_noop(s: Streams, e: SpecStreamEvent)
         poll_step(s, s, e),
 {
     s.lemma_rx_history();
+    lemma_turn_refl(s);
     lemma_hist_same(s, s, ISet::empty());
     s.lemma_tx_history();
     assert(stop_fresh(s, s, Seq::<SpecStreamEvent>::empty()));
@@ -158,6 +159,11 @@ proof fn lemma_poll_post(s0: Streams, s2: Streams, e: SpecStreamEvent)
     assert forall|x: u64| rx_part_kept(s0.rx_spec(x), #[trigger] s2.rx_spec(x)) by {
         assert(rx_same_but_take(s0.rx_spec(x), s2.rx_spec(x)));
     }
+    assert forall|x: u64| part_on(s0.rx_spec(x), #[trigger] s2.rx_spec(x)) by {
+        assert(rx_same_but_take(s0.rx_spec(x), s2.rx_spec(x)));
+        lemma_recv_inv(x, s0.rx_window(x), s0.rx_trace(x));
+    }
+    lemma_turn_on(s0, s2);
     lemma_hist_same(s0, s2, ISet::empty());
     s2.lemma_rx_history();
     s2.lemma_tx_history();
@@ -384,6 +390,7 @@ spec fn take_post(s0: Streams, s1: Streams, i: int, ne: Entry, stop: bool) -> bo
     &&& s1.conn_recv.limit_spec() == s0.conn_recv.limit_spec()
     &&& s1.measure() <= s0.measure()
     &&& tops_kept(s0, s1)
+    &&& line_kept(s0.q@, s1.q@)
     &&& forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j)
     &&& s1.entries@.len() == s0.entries@.len()
     &&& s1.entries@[i].id == s0.entries@[i].id
@@ -412,6 +419,7 @@ proof fn lemma_take_facts(s0: Streams, s1: Streams, s2: Streams, e: SpecStreamEv
         s1 == (Streams { entries: s1.entries, rtr: s1.rtr, conn_recv: s1.conn_recv, q: s1.q, ..s0 }),
         s1.measure() <= s0.measure(),
         tops_kept(s0, s1),
+        line_kept(s0.q@, s1.q@),
         forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j),
         s2.same_traces(s1),
         s2.resets == s1.resets,
@@ -794,6 +802,7 @@ pub proof fn lemma_poll_steps_refl(s: Streams)
     s.lemma_rx_history();
     s.lemma_tx_history();
     lemma_stop_count_none(e);
+    lemma_turn_refl(s);
     lemma_hist_same(s, s, ISet::empty());
     assert forall|x: u64| #[trigger] s.rx_spec(x).taken == nmin(
         s.rx_spec(x).taken + rx_of(e, x).len(),

@@ -192,7 +192,7 @@ pub proof fn lemma_drawn_two(h: Seq<Ev>, at: int, u: Use, pool: Seq<u8>, q: int,
 
 /// The server boots, reads its clock, draws its pool and receives `d`.
 pub open spec fn hello(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, d: Seq<u8>) -> bool {
-    &&& h.len() >= 4
+    &&& h.len() >= 4 && read < u64::MAX
     &&& h[0] == (Ev::Start { cfg })
     &&& h[1] == (Ev::Clock { read, now: read, slept: None })
     &&& h[2] is Rand
@@ -651,6 +651,8 @@ pub open spec fn a_life(p: SpecPlain) -> Life {
 }
 
 proof fn lemma_a_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain)
+    requires
+        read < u64::MAX,
     ensures
         a_run(cfg, read, pool, from, d).len() == 4,
         hello(a_run(cfg, read, pool, from, d), cfg, read, from, d),
@@ -671,6 +673,7 @@ pub proof fn lemma_a_facts(ch: Seq<u8>)
 /// connection it begins.
 pub proof fn lemma_good_first_packet(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ch: Seq<u8>)
     requires
+        read < u64::MAX,
         ch.len() == 241,
     ensures
         accounts(a_run(cfg, read, pool, from, a_datagram(ch)), cfg, Seq::empty().push(a_life(a_plain(ch)))),
@@ -684,6 +687,7 @@ pub proof fn lemma_good_first_packet(cfg: SpecConfig, read: u64, pool: Seq<u8>, 
 
 proof fn lemma_good_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain, n: nat)
     requires
+        read < u64::MAX,
         d.len() >= 1200,
         p.kind is Initial,
         p.dcid.len() >= 8,
