@@ -75,6 +75,7 @@ proof fn lemma_names_entries()
         spec_static_entry(0) == Some((lit_authority(), Seq::<u8>::empty())),
         spec_static_entry(1) == Some((lit_path(), seq![0x2Fu8])),
 {
+    reveal(spec_static_entry);
     assert((spec_static_entry(0)->0).0 =~= lit_authority() && (spec_static_entry(0)->0).1 =~= Seq::<u8>::empty());
     assert((spec_static_entry(1)->0).0 =~= lit_path() && (spec_static_entry(1)->0).1 =~= seq![0x2Fu8]);
 }
@@ -84,6 +85,7 @@ proof fn lemma_get_entries()
         spec_static_entry(17) == Some((lit_method(), lit_get())),
         spec_static_entry(23) == Some((lit_scheme(), lit_https())),
 {
+    reveal(spec_static_entry);
     assert((spec_static_entry(17)->0).0 =~= lit_method() && (spec_static_entry(17)->0).1 =~= lit_get());
     assert((spec_static_entry(23)->0).0 =~= lit_scheme() && (spec_static_entry(23)->0).1 =~= lit_https());
 }
@@ -93,6 +95,7 @@ proof fn lemma_page_entries()
         spec_static_entry(25) == Some((lit_status(), status_digits(200))),
         spec_static_entry(53) == Some((CT_NAME@, CT_VALUE@)),
 {
+    reveal(spec_static_entry);
     assert((spec_static_entry(25)->0).0 =~= lit_status() && (spec_static_entry(25)->0).1 =~= status_digits(200));
     assert((spec_static_entry(53)->0).0 =~= CT_NAME@ && (spec_static_entry(53)->0).1 =~= CT_VALUE@);
 }
@@ -124,7 +127,6 @@ proof fn lemma_indexed(b: Seq<u8>, i: nat, f: (Seq<u8>, Seq<u8>))
     ensures
         rfc_field_line(b) == Some((f, 1nat)),
 {
-    hide(spec_static_entry);
     hide(rfc_string);
     lemma2_to64();
     let x = b[0];
@@ -139,7 +141,6 @@ proof fn lemma_authority_line()
     ensures
         rfc_field_line(get_lines(2)) == Some(((lit_authority(), seq![0x61u8]), 3nat)),
 {
-    hide(spec_static_entry);
     lemma2_to64();
     lemma_names_entries();
     lemma_get_entries();
@@ -202,7 +203,6 @@ proof fn lemma_get_lines(n: u64)
 {
     hide(rfc_field_line);
     hide(rfc_field_lines_bounded);
-    hide(spec_static_entry);
     lemma_names_entries();
     lemma_get_entries();
     let f = get_fields();
@@ -412,7 +412,6 @@ proof fn lemma_page_decodes()
     hide(rfc_field_line);
     hide(rfc_prefix_int);
     hide(rfc_field_lines);
-    hide(spec_static_entry);
     let b = page_section();
     let f = resp_fields(page());
     let e = Seq::<(Seq<u8>, Seq<u8>)>::empty();

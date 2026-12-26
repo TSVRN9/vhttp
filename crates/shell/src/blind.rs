@@ -33,6 +33,7 @@ pub proof fn lemma_same_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int
         frames_out(h, l.acts.take(n)) == frames_out(h, m.acts.take(i)),
         tls(h, cfg, l, l.acts.take(n)) == tls(h, cfg, m, m.acts.take(i)),
         l.acts[n] is Sent ==> l.acts[n] == m.acts[i],
+        last_tick(l.acts.take(n)) == last_tick(m.acts.take(i)),
 {
     reveal(same_life);
     let n = lemma_place(l.acts, m.acts, i);

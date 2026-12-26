@@ -1559,7 +1559,6 @@ impl SectionDec {
             forall|j: int| 0 <= j < old(self).rlen() ==> #[trigger] final(self).sec.sum_at(j) == old(self).sec.sum_at(j),
             old(bud).n() - final(bud).n() <= 6 + chunks_cost(old(self).rlen(), final(self).rlen()),
     {
-        hide(spec_static_entry);
         tick(Tracked(bud), 4);
         let (n, v) = static_entry(i as u64).unwrap();
         let ghost x = (n@, v@);

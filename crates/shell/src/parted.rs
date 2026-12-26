@@ -398,7 +398,7 @@ pub proof fn lemma_filled_in(old: SpecServer, u: Unit, new: SpecServer, at: (int
     }
 }
 
-proof fn lemma_wrote_outs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_wrote_outs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -422,7 +422,7 @@ proof fn lemma_wrote_outs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// What the run says of the connections of a view.
-proof fn lemma_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < run.len(),

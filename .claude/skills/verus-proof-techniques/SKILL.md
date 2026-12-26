@@ -488,3 +488,8 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **An `if` in a trigger makes the quantifier useless** ("'if' cannot be used in patterns"): give the value as a parameter.
 - **After a new clause, run the sat witnesses and the critics that build such a step**: dev.sh of the module you changed shows neither. Whole-crate runs in a worktree of their own let you go on editing.
 - **Put a missing fact into the one shared definition its users already carry** (`only_close`: no padding), not into a new predicate beside it.
+- **A lemma runs out with only a few hundred instantiations: look for a literal table that its context reaches.** `--profile` (in a copy of tools/dev.py: put it in `a`) showed `lemma_array_index` 211 times and nothing else: the 99 rows of the
+  QPACK static table, in reach of every proof over `answered` or `rfc_decode_field_section`. `hide` does not take a body out of the context, `#[verifier::opaque]` does (no `reveal` in reach, no axiom). With `spec_static_entry` opaque critics fell from 120% to 35%.
+  A `by (compute_only)` over an opaque fn needs its `reveal` in front.
+- **A lemma that builds one arm of a big `match` takes what the arm needs under one opaque name** (`act_ok::ack_fine`, `count_fine`), and a second lemma gives that name: the same facts spelled out in `requires` ran out.
+- **A lemma that fails with "rlimit" after a merge may be false.** Compare the definitions it opens with the merge's diff first: `frame_ok` had got narrower and our copy of the clause had not.

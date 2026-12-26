@@ -292,7 +292,6 @@ pub(crate) proof fn lemma_line_421()
         line_421().len() == 2,
         rfc_field_line(line_421()) == Some(((lit_status(), status_digits(421)), line_421().len())),
 {
-    hide(spec_static_entry);
     hide(rfc_prefix_int);
     lemma2_to64();
     lemma_entry_69();
@@ -332,7 +331,6 @@ pub(crate) proof fn lemma_line_lit(status: u16)
         line_lit(status).len() == 6,
         rfc_field_line(line_lit(status)) == Some(((lit_status(), status_digits(status)), line_lit(status).len())),
 {
-    hide(spec_static_entry);
     hide(rfc_prefix_int);
     hide(rfc_string);
     lemma2_to64();

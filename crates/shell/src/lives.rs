@@ -197,7 +197,7 @@ proof fn lemma_last_tick(a: Seq<Act>)
 }
 
 /// `last_tick` skips acts that are no clock read.
-proof fn lemma_last_tick_more(a: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_last_tick_more(a: Seq<Act>, xs: Seq<Act>)
     requires
         forall|i: int| 0 <= i < xs.len() ==> !(#[trigger] xs[i] is Tick),
     ensures

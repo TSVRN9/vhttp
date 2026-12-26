@@ -356,6 +356,25 @@ proof fn lemma_chain_grows(h1: Seq<Ev>, z: int, s: SpecSlot, now: u64, paths: Se
     }
 }
 
+/// The log of a transmit has one entry for each datagram.
+#[verifier::spinoff_prover]
+pub proof fn lemma_sent_logged(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
+    requires
+        sent_ok(old, c, now, new),
+    ensures
+        new.slots[c].q.h3s.conn.v_out_log().len() == old.slots[c].q.h3s.conn.v_out_log().len() + new.hist.len() - old.hist.len(),
+        old.slots[c].q.h3s.conn.v_out_log().is_prefix_of(new.slots[c].q.h3s.conn.v_out_log()),
+{
+    let (chain, paths) = lemma_chain_is(old, c, now, new);
+    let v = new.hist.len() - old.hist.len();
+    let q = new.slots[c].q;
+    assert(q == chain[v + 1]);
+    if q != chain[v] {
+        lemma_sent_transmit(chain[v], now, q, None, Seq::empty());
+    }
+    lemma_chain_grows(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, v, 0, v);
+}
+
 /// The chain's acts, one by one.
 #[verifier::spinoff_prover]
 proof fn lemma_chain_acts(old: SpecServer, c: ConnId, now: u64, new: SpecServer, i: int)

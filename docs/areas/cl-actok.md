@@ -12,6 +12,7 @@
 | kept_paths.rs | no life has `Dropped`: every path a connection ever had is there at every view (mm-dropped-act) |
 | echoes.rs, amps.rs (quic api_spec/chals_by.rs) | each PATH_RESPONSE answers a PATH_CHALLENGE that came from the address it goes to, and none twice (RFC 9000 §8.2.2, `master::echoes_kept`): quic counts the challenges of a path's history by the packets it processed |
 | asks.rs | each PATH_CHALLENGE has data drawn for it alone (RFC 9000 §8.2.1, §13.3, `master::asks_anew`) |
+| goaway_sent.rs | our control stream goes on past its SETTINGS only after a clock read that came after the stop (RFC 9114 §5.2, `frame_ok`) |
 | placed.rs, stand.rs, when_came.rs | where a datagram's acts stand in the life, and the time of the clock before them |
 | probe_owed.rs, probe_at.rs | a packet given up made room for a probe still owed: over one unit, and at every view |
 | home_lasting.rs | persistent congestion is counted once for two packets, from quic's `ld_anew::theorem_batch_unbroken` |

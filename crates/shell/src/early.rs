@@ -64,7 +64,7 @@ proof fn lemma_goaway_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// No connection has a GOAWAY before the clock was read after the stop.
 #[verifier::spinoff_prover]
-proof fn lemma_goaway_clocked(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_goaway_clocked(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         run_ok(h, cfg, run, units),
         0 <= i < run.len(),
