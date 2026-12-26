@@ -1812,7 +1812,6 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(ids_added); }
-        proof { reveal(Connection::tx_frame); }
         let ghost s0 = *self;
         let (mut p, eliciting, ack_only) = match self.collect_frames_b(k, room, can_pad, n, now, Tracked(bud)) {
             Some(x) => x,
@@ -1821,6 +1820,7 @@ impl Connection {
                     if self.phase_spec() is Open {
                         self.lemma_tx_kept_timers(s0, now);
                     } else {
+                        assert(self.rx_log == s0.rx_log) by { reveal(Connection::tx_frame); }
                         self.lemma_tx_closed(s0, now);
                     }
                 }
@@ -1845,7 +1845,9 @@ impl Connection {
         }
         self.commit_space_packet_b(k, &p, ack_only, Ghost(now));
         proof {
+            assert(Connection::shut_on(c1, *self)) by { reveal(Connection::tx_frame); }
             Connection::lemma_stx_cut(c1, *self);
+            Connection::lemma_tx_frame_trans(s0, s1, *self);
             Connection::lemma_stx_trans(s0, c1, *self);
             self.lemma_tx_trans(s1, s0, now);
             Connection::lemma_space_added(s0, s1, *self, k, room as nat, can_pad, n as nat, p@, eliciting);

@@ -1586,7 +1586,7 @@ impl SendStream {
         ensures
             self.data_owed_spec() || self.idle() && self.slot_free(),
     {
-        let (a, l, f, sp) = (self.acked@, self.lost@, self.flight@, self.open_slots());
+        let (a, l, f) = (self.acked@, self.lost@, self.flight@);
         let (ab, se) = (self.acked_base, self.sent_end);
         reveal(parts);
         if f.len() > 0 {
@@ -1601,12 +1601,10 @@ impl SendStream {
                 let i = choose|i: int| 0 <= i < a.len() && #[trigger] inr(a[i], ab as nat);
                 assert(a[i].0 > ab);
             }
-            if a.len() > 0 {
-                assert(ab <= a[0].0 && a[0].0 < a[0].1 && a[0].1 <= se);
-            }
-            if sp.len() > 0 {
-                assert(ab < sp[0].1 && sp[0].1 <= se);
-            }
+            assert(ab == se);
+            self.lemma_empty_window();
+        } else if self.state() is DataRecvd {
+            self.lemma_sets_idle();
         }
     }
 
