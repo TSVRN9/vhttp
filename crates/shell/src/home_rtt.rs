@@ -12,9 +12,11 @@ use crate::came::*;
 use crate::heard_step::*;
 use crate::lives::*;
 use crate::outs::*;
+use crate::pathed::*;
 use crate::wrote::*;
 use crate::home::*;
 use crate::home_ack::*;
+use crate::home_full::{goes_on, lemma_on_put_all, lemma_on_woven, puts_all, steps_all};
 use crate::home_log::*;
 use crate::home_run::*;
 use crate::home_unit::*;
@@ -30,6 +32,9 @@ use crate::ruling::*;
 use crate::strip::*;
 use crate::theorem::*;
 use crate::woven::*;
+#[cfg(verus_keep_ghost)]
+use crate::woven::step_acts;
+use crate::recs::acts_in;
 use quic::api::recovery::AckTp;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::{rtt_init, sp};
@@ -141,8 +146,14 @@ pub proof fn lemma_stayed_back(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSe
     }
 }
 
+/// The whole life `fs[j]` of a life `j` that stayed at `x` has its connection there all along.
+#[verifier::opaque]
+pub open spec fn at_home(h: Seq<Ev>, w: World, fs: Seq<Seq<Act>>) -> bool {
+    forall|j: int, x: Addr| 0 <= j < fs.len() && #[trigger] stayed(h, w, j, x) ==> homebody(h, fs[j], x)
+}
+
 /// What `whole_next` puts into the life of an open slot.
-pub proof fn lemma_next_woven(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_next_pathed(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         w2.who.contains_key(c),
@@ -152,11 +163,289 @@ pub proof fn lemma_next_woven(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
             let j = w2.who[c];
             let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
             let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
-            whole_next(old, u, new, w, w2, fs)[j] == woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, w2.ls[j].acts.skip(n))
+            let a = woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, w2.ls[j].acts.skip(n));
+            whole_next(old, u, new, w, w2, fs)[j] == if on_road(old, new, c) {
+                pathed(new.hist, a, b.len() as int, road(old, c), road(new, c))
+            } else {
+                a
+            }
         }),
 {
     lemma_leads(old, u, new, w, w2, h, c);
     reveal(whole_next);
+}
+
+/// ... whose client stayed at `x`: its connection did too.
+#[verifier::spinoff_prover]
+pub proof fn lemma_next_woven(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        w2.who.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, w2, w2.who[c], x),
+    ensures
+        ({
+            let j = w2.who[c];
+            let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
+            let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
+            whole_next(old, u, new, w, w2, fs)[j] == woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, w2.ls[j].acts.skip(n))
+        }),
+{
+    lemma_next_pathed(h, old, u, new, w, w2, fs, c);
+    let (j, r, m) = (w2.who[c], new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
+    if on_road(old, new, c) {
+        assert(w.who.contains_key(c)) by {
+            reveal(unit_at);
+            assert(old.slots.dom().contains(c));
+        }
+        lemma_same_who(h, old, u, new, w, w2, c);
+        lemma_unit_before(h, old, u, new, w, w2, c);
+        lemma_road_home(h, old, u, new, w, w2, c, x);
+        let (b, n, o) = (fs[j], w.ls[j].acts.len() as int, old.slots[c].q.h3s.conn.ld.steps.len() as int);
+        let xs = w2.ls[j].acts.skip(n);
+        assert(homebody(h, xs, x)) by {
+            reveal(stayed);
+            lemma_home_skip(h, w2.ls[j].acts, n, x);
+        }
+        assert(0 <= o <= r.steps.len()) by {
+            reveal(LdRun::grew);
+        }
+        lemma_woven_home(h, r, m, u is Transmit, o, b, xs, x);
+        let a = woven(r, m, u is Transmit, o, b, xs);
+        lemma_acts_new(h, old, u, new, w, w2, j);
+        lemma_woven_in(r, m, u is Transmit, o, b, xs, new.hist);
+        reveal(goes_on);
+        assert forall|i: int| 0 <= i < a.len() && b.len() <= i && (#[trigger] a[i]) is Opened implies ev_peer(new.hist[a[i]->Opened_at]) == x by {
+            let at = a[i]->Opened_at;
+            assert(home_act(h, a[i], x));
+            assert(takes(a[i], at));
+            assert(new.hist.is_prefix_of(h)) by {
+                reveal(unit_at);
+            }
+            assert(h.take(new.hist.len() as int)[at] == h[at]);
+        }
+        lemma_pathed_home(new.hist, a, b.len() as int, x);
+    }
+}
+
+/// A slot of a life that stayed at `x` sends there, before the unit and after it.
+#[verifier::spinoff_prover]
+proof fn lemma_road_home(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, x: Addr)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        w2.who[c] == w.who[c],
+        stayed(h, w2, w2.who[c], x),
+        on_road(old, new, c),
+    ensures
+        road(old, c) == x,
+        road(new, c) == x,
+{
+    reveal(unit_at);
+    reveal(stayed);
+    assert(old.slots.dom().contains(c) && new.slots.dom().contains(c));
+    reveal(roads_known);
+    let i = choose|at: int| #[trigger] road_came(old.hist, w, w.who[c], at, road(old, c));
+    let j = choose|at: int| #[trigger] road_came(new.hist, w2, w2.who[c], at, road(new, c));
+    assert(w.owner.dom().contains(i));
+    assert(w2.owner.contains_key(i) && w2.owner[i] == w2.who[c]);
+    assert(w2.owner.contains_key(j));
+    assert(new.hist.take(old.hist.len() as int)[i] == new.hist[i]);
+    assert(h.take(new.hist.len() as int)[i] == h[i] && h.take(new.hist.len() as int)[j] == h[j]);
+}
+
+/// The acts woven after `b` are at home where the unit's are.
+proof fn lemma_woven_home(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr)
+    requires
+        0 <= o <= r.steps.len(),
+        homebody(h, xs, x),
+    ensures
+        goes_on(b, woven(r, m, tx, o, b, xs), |y: Act| home_act(h, y, x)),
+{
+    let q = |y: Act| home_act(h, y, x);
+    lemma_steps_home(h, r, m, o, x);
+    assert(puts_all(xs, q)) by {
+        reveal(puts_all);
+        reveal(homebody);
+        assert forall|i: int, a: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies q(#[trigger] moved(a, xs[i])) by {
+            assert(home_act(h, xs[i], x));
+        }
+    }
+    lemma_on_woven(r, m, tx, o, b, xs, q);
+}
+
+proof fn lemma_steps_home(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, x: Addr)
+    ensures
+        steps_all(r, m, o, |y: Act| home_act(h, y, x)),
+{
+    reveal(steps_all);
+    let q = |y: Act| home_act(h, y, x);
+    assert forall|v: int, y: Act| o <= v < r.steps.len() && #[trigger] step_acts(r.at(v), r.steps[v].act, r.steps[v].to, m).contains(y) implies q(y) by {
+        let ys = step_acts(r.at(v), r.steps[v].act, r.steps[v].to, m);
+        lemma_step_rec(r.at(v), r.steps[v].act, r.steps[v].to, m);
+        let i = choose|i: int| 0 <= i < ys.len() && ys[i] == y;
+        assert(is_rec(ys[i]) && !(ys[i] is Path));
+    }
+}
+
+/// The datagrams that they take are in the history.
+proof fn lemma_woven_in(r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, g: Seq<Ev>)
+    requires
+        0 <= o <= r.steps.len(),
+        acts_in(g, xs),
+    ensures
+        goes_on(b, woven(r, m, tx, o, b, xs), |y: Act| y is Opened ==> 0 <= y->Opened_at < g.len()),
+{
+    let q = |y: Act| y is Opened ==> 0 <= y->Opened_at < g.len();
+    assert(steps_all(r, m, o, q)) by {
+        reveal(steps_all);
+        assert forall|v: int, y: Act| o <= v < r.steps.len() && #[trigger] step_acts(r.at(v), r.steps[v].act, r.steps[v].to, m).contains(y) implies q(y) by {
+            let ys = step_acts(r.at(v), r.steps[v].act, r.steps[v].to, m);
+            lemma_step_rec(r.at(v), r.steps[v].act, r.steps[v].to, m);
+            let i = choose|i: int| 0 <= i < ys.len() && ys[i] == y;
+            assert(is_rec(ys[i]));
+        }
+    }
+    assert(puts_all(xs, q)) by {
+        reveal(puts_all);
+        assert forall|i: int, a: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies q(#[trigger] moved(a, xs[i])) by {
+            if xs[i] is Opened {
+                assert(takes(xs[i], xs[i]->Opened_at));
+            }
+        }
+    }
+    lemma_on_woven(r, m, tx, o, b, xs, q);
+}
+
+proof fn lemma_acts_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        0 <= j < w.ls.len() <= w2.ls.len(),
+    ensures
+        acts_in(new.hist, w2.ls[j].acts.skip(w.ls[j].acts.len() as int)),
+{
+    reveal(unit_at);
+    assert(life_grows(w.ls[j], w2.ls[j]));
+    let n = w.ls[j].acts.len() as int;
+    let (a, xs) = (w2.ls[j].acts, w2.ls[j].acts.skip(n));
+    lemma_owned_in(new, w2, j);
+    assert forall|i: int, at: int| 0 <= i < xs.len() && #[trigger] takes(xs[i], at) implies 0 <= at < new.hist.len() by {
+        assert(xs[i] == a[n + i]);
+        assert(takes(a[n + i], at));
+    }
+}
+
+/// At every view a life that stayed has its connection at home.
+#[verifier::spinoff_prover]
+pub proof fn lemma_at_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        at_home(h, led_of(run, units, k).0, whole_of(run, units, k)),
+    decreases k,
+{
+    hide(server_ok_run);
+    let (w2, gs) = (led_of(run, units, k).0, whole_of(run, units, k));
+    if k == 0 {
+        reveal(at_home);
+    } else {
+        let i = k - 1;
+        let (old, u, new) = (run[i], units[i], run[k]);
+        let (w, fs) = (led_of(run, units, i).0, whole_of(run, units, i));
+        lemma_at_home(h, cfg, run, units, i);
+        lemma_unit_at(h, cfg, run, units, i);
+        lemma_judged_upto(h, cfg, run, units, i);
+        lemma_wholes_upto(h, cfg, run, units, i, k);
+        lemma_wholes_upto(h, cfg, run, units, i, i);
+        assert(acts_as(w2, acts_next(old, u, new, w))) by {
+            reveal(led_next);
+        }
+        assert forall|j: int, x: Addr| 0 <= j < gs.len() && #[trigger] stayed(h, w2, j, x) implies homebody(h, gs[j], x) by {
+            assert(gs.len() == w2.ls.len() && fs.len() == w.ls.len()) by {
+                reveal(wholes);
+            }
+            lemma_life_home(h, old, u, new, w, w2, fs, j, x);
+        }
+        reveal(at_home);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_life_home(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int, x: Addr)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        judged_at(h, old, w, fs),
+        wholes(w.ls, fs),
+        at_home(h, w, fs),
+        acts_as(w2, acts_next(old, u, new, w)),
+        0 <= j < w2.ls.len(),
+        stayed(h, w2, j, x),
+    ensures
+        homebody(h, whole_next(old, u, new, w, w2, fs)[j], x),
+{
+    let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
+    let xs = w2.ls[j].acts.skip(n);
+    let g = whole_next(old, u, new, w, w2, fs)[j];
+    let q = |y: Act| home_act(h, y, x);
+    assert(world_ok(old, w) && grows(w.ls, w2.ls)) by {
+        reveal(unit_at);
+    }
+    assert(homebody(h, b, x)) by {
+        if j < w.ls.len() {
+            lemma_stayed_back(h, old, u, new, w, w2, j, x);
+            assert(fs.len() == w.ls.len()) by {
+                reveal(wholes);
+            }
+            reveal(at_home);
+        } else {
+            reveal(homebody);
+        }
+    }
+    assert(homebody(h, xs, x)) by {
+        reveal(stayed);
+        assert(n <= w2.ls[j].acts.len()) by {
+            if j < w.ls.len() {
+                assert(life_grows(w.ls[j], w2.ls[j]));
+            }
+        }
+        lemma_home_skip(h, w2.ls[j].acts, n, x);
+    }
+    assert(goes_on(b, g, q)) by {
+        if led(w2, j) && new.slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open {
+            let c = leader(w2, j);
+            assert(w2.who.contains_key(c) && w2.who[c] == j);
+            let (r, m) = (new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
+            let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
+            lemma_open_starts(h, old, u, new, w, w2, fs, c);
+            assert(ld_ok(r) && 0 <= o <= r.steps.len()) by {
+                reveal(starts_at);
+            }
+            lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
+            lemma_woven_home(h, r, m, u is Transmit, o, b, xs, x);
+        } else {
+            assert(g == put_all(b, xs)) by {
+                reveal(whole_next);
+            }
+            assert(puts_all(xs, q)) by {
+                reveal(puts_all);
+                reveal(homebody);
+                assert forall|i: int, a: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies q(#[trigger] moved(a, xs[i])) by {
+                    assert(home_act(h, xs[i], x));
+                }
+            }
+            lemma_on_put_all(b, xs, q);
+        }
+    }
+    reveal(homebody);
+    reveal(goes_on);
+    assert forall|i: int| 0 <= i < g.len() implies home_act(h, #[trigger] g[i], x) by {
+        if i < b.len() {
+            assert(g.take(b.len() as int)[i] == b[i]);
+        } else {
+            assert(q(g[i]));
+        }
+    }
 }
 
 /// Where TLS's draw is, in the whole history.
@@ -223,6 +512,25 @@ proof fn lemma_starts_said(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Ac
     }
 }
 
+/// The life had stayed before a unit that it stayed through.
+proof fn lemma_heard_back(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, x: Addr)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        0 <= j < w.ls.len() <= w2.ls.len(),
+        stayed(h, w2, j, x),
+    ensures
+        stayed(h, w, j, x),
+{
+    assert(w.owner.submap_of(w2.owner) && life_grows(w.ls[j], w2.ls[j])) by {
+        reveal(unit_at);
+    }
+    reveal(stayed);
+    lemma_home_take(h, w.ls[j].acts, w2.ls[j].acts, x);
+    assert forall|at: int| #[trigger] w.owner.contains_key(at) && w.owner[at] == j && h[at] is Recv implies ev_peer(h[at]) == x by {
+        lemma_sub(w.owner, w2.owner, at);
+    }
+}
+
 /// All that `lemma_heard_slot` needs that does not depend on which unit heard.
 #[verifier::spinoff_prover]
 proof fn lemma_heard_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId,
@@ -233,7 +541,7 @@ proof fn lemma_heard_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSer
         tps_as(w2, ls) && w.ls.len() <= w2.ls.len(),
         w.who.contains_key(c) && w2.who.contains_key(c),
         w2.ls[w.who[c]].tp == w.ls[w.who[c]].tp,
-        homebody(h, w2.ls[w.who[c]].acts, x),
+        stayed(h, w2, w2.who[c], x),
         given_too(h, cfg, ls[w.who[c]], fs[w.who[c]], old.slots[c].q.h3s.conn.ld.now_state()),
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
         !(u is Transmit),
@@ -263,7 +571,11 @@ proof fn lemma_heard_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSer
     }
     lemma_unit_before(h, old, u, new, w, w2, c);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
+    assert(homebody(h, m.acts, x)) by {
+        reveal(stayed);
+    }
+    lemma_heard_back(h, old, u, new, w, w2, j, x);
     lemma_whole_flights(h, w.ls, fs, j);
     lemma_unit_acts(h, old, u, new, w, w2, j);
     lemma_home_skip(h, m.acts, w.ls[j].acts.len() as int, x);
@@ -381,6 +693,7 @@ proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
         home_slot(h, cfg, ls[w.who[c]], old.slots[c], fs[w.who[c]], old.last_now, x),
         lone(old.slots[c].q, 0) && one_addr(old.slots[c].addrs, 0, x),
         given_too(h, cfg, ls[w.who[c]], fs[w.who[c]], old.slots[c].q.h3s.conn.ld.now_state()),
+        stayed(h, w2, w2.who[c], x),
     ensures
         home_slot(h, cfg, ls[w2.who[c]], new.slots[c], whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.last_now, x),
 {
@@ -389,7 +702,7 @@ proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
     let (s, n) = (old.slots[c], new.slots[c]);
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
     lemma_quiet_now(old, u, new);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
     lemma_more_quiet(old, u, new, w, w2, c);
     if u is Observe && u->e is Clock {
         assert(h[old.hist.len() as int] == new.hist[old.hist.len() as int]);
@@ -595,7 +908,7 @@ proof fn lemma_next_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
     let ss = lemma_born_place(h, old, u, new, w, w2, c, x);
     let o = lemma_accept_says(old, u, new, c);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
     assert(w2.ls[j].acts.skip(0) =~= w2.ls[j].acts);
     assert(ls[j].tp == w2.ls[j].tp && old.cfg == cfg);
     lemma_born_said(
@@ -840,6 +1153,7 @@ pub proof fn lemma_seen_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_wholes_upto(h, cfg, run, units, k, k);
     lemma_led_heard(h, cfg, run, units, k);
     crate::numbers::lemma_rise_upto(h, cfg, run, units, k);
+    lemma_at_home(h, cfg, run, units, k);
 }
 
 #[verifier::spinoff_prover]
@@ -916,10 +1230,9 @@ pub proof fn lemma_home_rtt(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     assert(strip(fs[j]) == strip(w.ls[j].acts)) by {
         reveal(wholes);
     }
-    lemma_home_strip(h, fs[j], x);
-    lemma_home_strip(h, w.ls[j].acts, x);
-    assert(homebody(h, w.ls[j].acts, x)) by {
-        reveal(stayed);
+    assert(homebody(h, fs[j], x)) by {
+        reveal(wholes);
+        reveal(at_home);
     }
     reveal(home_slot);
     reveal(sync);

@@ -1916,7 +1916,7 @@ proof fn lemma_unit_lasting(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     lemma_log_good(h, cfg, ls, run, units, i, c);
     lemma_log_good(h, cfg, ls, run, units, i + 1, c);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
     assert(acts_as(w2, acts_next(old, u, new, w))) by {
         reveal(led_next);
     }
@@ -1965,7 +1965,7 @@ proof fn lemma_born_lasting(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     lemma_born_given(h, old, u, new, w, w2, c, x);
     lemma_unit_new(h, old, u, new, w, w2, c);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
     let xs = w2.ls[j].acts.skip(0);
     assert(whole_of(run, units, i + 1)[j] == woven(r, n.addrs, u is Transmit, 0, b, xs));
     lemma_born_from(h, cfg, ls[j], r, u is Transmit, xs, x);

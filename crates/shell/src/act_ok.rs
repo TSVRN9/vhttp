@@ -246,7 +246,7 @@ pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
         Act::Sent { at, ps, gens } => sent_left(h, cfg, l, l.acts.take(n), at, ps, gens),
         // no life has one: the server forgets no path (`kept_paths`)
         Act::Dropped { .. } => true,
-        // mm-path-act: no run writes it yet
+        // mm-path-act: a run writes it (`pathed`), and why it stands there is in `roads_told`
         Act::Path { .. } => act_fine(h, cfg, l, n),
         // e5-deadlines
         Act::Gone { .. } => gone_left(h, cfg, l, l.acts.take(n)),

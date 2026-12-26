@@ -676,7 +676,7 @@ proof fn lemma_spent_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let j = w.who[c];
-    lemma_open_step(h, cfg, run, units, i, c);
+    lemma_open_step(h, cfg, run, units, i, c, x);
     lemma_view_stayed(h, cfg, ls, run, units, i + 1, c, x);
     let (r, m) = (new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
     let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
@@ -686,7 +686,7 @@ proof fn lemma_spent_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         assert(xs[v] == w2.ls[j].acts[w.ls[j].acts.len() + v]);
     }
     lemma_open_polled(h, cfg, run, units, i, c);
-    lemma_owed_upto(h, cfg, run, units, i, c);
+    lemma_owed_upto(h, cfg, run, units, i, c, x);
     assert(homed(r, 0)) by {
         reveal(stayed_by);
     }
@@ -751,7 +751,7 @@ proof fn lemma_spent_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let j = w.who[c];
-    lemma_open_step(h, cfg, run, units, i, c);
+    lemma_open_step(h, cfg, run, units, i, c, x);
     let (r, m) = (new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
     let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
     let (b, xs) = (fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
@@ -777,12 +777,13 @@ proof fn lemma_spent_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
 
 /// ... and one that the unit made: it has sent nothing.
 #[verifier::spinoff_prover]
-proof fn lemma_spent_born(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+proof fn lemma_spent_born(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
         !led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
         run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i + 1).0.who[c], x),
     ensures
         burst(h, cfg, l, whole_of(run, units, i + 1)[led_of(run, units, i + 1).0.who[c]], false) == 0,
 {
@@ -796,7 +797,7 @@ proof fn lemma_spent_born(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSer
     lemma_led_heard(h, cfg, run, units, i);
     lemma_led_heard(h, cfg, run, units, i + 1);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
     assert(j >= w.ls.len() && j < w2.ls.len()) by {
         lemma_leads(old, u, new, w, w2, h, c);
         reveal(unit_at);
@@ -829,7 +830,7 @@ pub proof fn lemma_spent_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     if k > 0 {
         let i = k - 1;
         if led_of(run, units, i).0.who.contains_key(c) {
-            lemma_open_step(h, cfg, run, units, i, c);
+            lemma_open_step(h, cfg, run, units, i, c, x);
             lemma_stay_on(h, cfg, ls, run, units, i, led_of(run, units, i).0.who[c], x);
             lemma_spent_upto(h, cfg, ls, run, units, i, c, x);
             if units[i] is Transmit && units[i]->Transmit_slot == c {
@@ -838,7 +839,7 @@ pub proof fn lemma_spent_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
                 lemma_spent_other(h, cfg, ls, run, units, i, c, x);
             }
         } else {
-            lemma_spent_born(h, cfg, ls[led_of(run, units, k).0.who[c]], run, units, i, c);
+            lemma_spent_born(h, cfg, ls[led_of(run, units, k).0.who[c]], run, units, i, c, x);
         }
     }
 }

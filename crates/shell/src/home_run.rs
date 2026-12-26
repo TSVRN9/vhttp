@@ -74,7 +74,8 @@ verus! {
 /// Recovery's own acts are at home anywhere.
 pub proof fn lemma_home_strip(h: Seq<Ev>, a: Seq<Act>, x: Addr)
     ensures
-        homebody(h, strip(a), x) == homebody(h, a, x),
+        homebody(h, a, x) ==> homebody(h, strip(a), x),
+        homebody(h, strip(a), x) && (forall|i: int| 0 <= i < a.len() ==> !(#[trigger] a[i] is Path)) ==> homebody(h, a, x),
     decreases a.len(),
 {
     if a.len() == 0 {
@@ -82,6 +83,8 @@ pub proof fn lemma_home_strip(h: Seq<Ev>, a: Seq<Act>, x: Addr)
     } else {
         let (b, y) = (a.drop_last(), a.last());
         lemma_home_strip(h, b, x);
+        assert(forall|i: int| 0 <= i < b.len() ==> b[i] == a[i]);
+        assert(y == a[a.len() - 1]);
         assert(b.push(y) =~= a);
         lemma_home_push(h, b, y, x);
         lemma_home_push(h, strip(b), blank(y), x);

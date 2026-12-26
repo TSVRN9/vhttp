@@ -3,6 +3,7 @@
 //! decided stands right after the packet that brought it: each ACK frame's steps begin with one `Named` step, so the steps from the
 //! n-th to the next are the n-th frame's. A datagram sent stands before the steps that send its packets, and after those before them,
 //! so a packet is a life's before anything is decided of it.
+//! Where the connection did not follow its client to a path that it cannot use, `pathed` puts in the act that says so (mm-path-act).
 //! No step of a connection that stays open is left out, and nothing is said that is no step's; stripped of these acts a life is the one it was (`lemma_whole_same`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -11,6 +12,8 @@ use crate::exact::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
+#[cfg(verus_keep_ghost)]
+use crate::pathed::{lemma_pathed_strip, on_road, pathed, road};
 use crate::recs::*;
 use crate::strip::*;
 use crate::theorem::*;
@@ -272,13 +275,19 @@ pub open spec fn put_all(b: Seq<Act>, xs: Seq<Act>) -> Seq<Act>
 
 /// The acts of the life that slot `c` leads, `b` before the unit, `xs` what it did in it but for recovery's. A unit that ended the
 /// connection leaves nothing more to recover (RFC 9000 §10.2): its steps are no acts.
+/// Where a connection that goes on did not follow the packets of its client, the act that says where it is stands after them (`pathed`).
 pub open spec fn whole_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, xs: Seq<Act>) -> Seq<Act> {
     let q = new.slots[c].q.h3s.conn;
     let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
     if !(q.v_phase_spec() is Open) {
         put_all(b, xs)
     } else {
-        woven(q.ld, new.slots[c].addrs, u is Transmit, o, b, xs)
+        let a = woven(q.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
+        if on_road(old, new, c) {
+            pathed(new.hist, a, b.len() as int, road(old, c), road(new, c))
+        } else {
+            a
+        }
     }
 }
 
@@ -369,7 +378,7 @@ proof fn lemma_strip_put(a: Seq<Act>, x: Act)
 /// Each step's acts are recovery's.
 pub proof fn lemma_steps_rec(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
     ensures
-        forall|x: int| 0 <= x < run_acts(r, addrs, i, j).len() ==> is_rec(#[trigger] run_acts(r, addrs, i, j)[x]),
+        forall|x: int| 0 <= x < run_acts(r, addrs, i, j).len() ==> is_rec(#[trigger] run_acts(r, addrs, i, j)[x]) && !(run_acts(r, addrs, i, j)[x] is Path),
     decreases j - i,
 {
     if !(j <= i || j <= 0 || j > r.steps.len()) {
@@ -377,7 +386,7 @@ pub proof fn lemma_steps_rec(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
         lemma_step_rec(r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, addrs);
         let xs = run_acts(r, addrs, i, j - 1);
         let ys = step_acts(r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, addrs);
-        assert forall|x: int| 0 <= x < (xs + ys).len() implies is_rec(#[trigger] (xs + ys)[x]) by {
+        assert forall|x: int| 0 <= x < (xs + ys).len() implies is_rec(#[trigger] (xs + ys)[x]) && !((xs + ys)[x] is Path) by {
             if x < xs.len() {
                 assert((xs + ys)[x] == xs[x]);
             } else {
@@ -389,7 +398,7 @@ pub proof fn lemma_steps_rec(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
 
 pub proof fn lemma_step_rec(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>)
     ensures
-        forall|x: int| 0 <= x < step_acts(a, act, b, addrs).len() ==> is_rec(#[trigger] step_acts(a, act, b, addrs)[x]),
+        forall|x: int| 0 <= x < step_acts(a, act, b, addrs).len() ==> is_rec(#[trigger] step_acts(a, act, b, addrs)[x]) && !(step_acts(a, act, b, addrs)[x] is Path),
 {
     if let LdAct::Pump { mad, .. } = act {
         if a.v.backlog.len() > 0 {
@@ -400,13 +409,14 @@ pub proof fn lemma_step_rec(a: LdState, act: LdAct, b: LdState, addrs: Map<PathI
 
 proof fn lemma_persist_rec(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
     ensures
-        forall|x: int| 0 <= x < persist_acts(v, b, mad, addrs, n).len() ==> is_rec(#[trigger] persist_acts(v, b, mad, addrs, n)[x]),
+        forall|x: int| 0 <= x < persist_acts(v, b, mad, addrs, n).len() ==> is_rec(#[trigger] persist_acts(v, b, mad, addrs, n)[x])
+            && !(persist_acts(v, b, mad, addrs, n)[x] is Path),
     decreases n,
 {
     if n > 0 {
         lemma_persist_rec(v, b, mad, addrs, n - 1);
         let (xs, ys) = (persist_acts(v, b, mad, addrs, n - 1), persist_acts(v, b, mad, addrs, n));
-        assert forall|x: int| 0 <= x < ys.len() implies is_rec(#[trigger] ys[x]) by {
+        assert forall|x: int| 0 <= x < ys.len() implies is_rec(#[trigger] ys[x]) && !(ys[x] is Path) by {
             if x < xs.len() {
                 assert(ys[x] == xs[x]);
             }
@@ -515,7 +525,12 @@ proof fn lemma_one_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b
 {
     lemma_put_all_strip(b, xs);
     let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
+    let a = woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
     lemma_woven_strip(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
+    if on_road(old, new, c) {
+        lemma_pathed_strip(new.hist, a, b.len() as int, road(old, c), road(new, c));
+        assert(a.take(b.len() as int) =~= b);
+    }
 }
 
 /// Life `j` after a unit, from life `j` before it.

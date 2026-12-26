@@ -136,7 +136,7 @@ proof fn lemma_acked_cat(a: Seq<Act>, ys: Seq<Act>, k: PacketKind, pn: u64)
 proof fn lemma_rec_home(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, x: Addr)
     requires
         homebody(h, a, x),
-        forall|m: int| 0 <= m < ys.len() ==> is_rec(#[trigger] ys[m]) && !(ys[m] is Dropped),
+        forall|m: int| 0 <= m < ys.len() ==> is_rec(#[trigger] ys[m]) && !(ys[m] is Path),
     ensures
         homebody(h, a + ys, x),
 {
@@ -599,7 +599,7 @@ pub open spec fn clocked(fs: Seq<Flown>, r: LdRun, i: int, j: int) -> bool {
 pub proof fn lemma_beside_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr)
     requires
         beside(h, a, r, fs, m, x),
-        forall|n: int| 0 <= n < ys.len() ==> is_rec(#[trigger] ys[n]) && !(ys[n] is Dropped),
+        forall|n: int| 0 <= n < ys.len() ==> is_rec(#[trigger] ys[n]) && !(ys[n] is Path),
     ensures
         beside(h, a + ys, r, fs, m, x),
         flights(h, a + ys) == flights(h, a),
@@ -1156,11 +1156,12 @@ proof fn lemma_window_on(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         stayed_by(h, whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, x),
         even(h, old.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int, fs[w.who[c]]),
         windowed(h, fs[w.who[c]], old.slots[c].q.h3s.conn.ld.now_state(), x),
+        stayed(h, w2, w2.who[c], x),
     ensures
         windowed(h, whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.slots[c].q.h3s.conn.ld.now_state(), x),
 {
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
     lemma_unit_before(h, old, u, new, w, w2, c);
     let (r, m, j) = (new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, w2.who[c]);
     let o = old.slots[c].q.h3s.conn.ld;
@@ -1185,11 +1186,12 @@ proof fn lemma_window_born(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
         ld_ok(new.slots[c].q.h3s.conn.ld),
         stayed_by(h, whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, x),
+        stayed(h, w2, w2.who[c], x),
     ensures
         windowed(h, whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.slots[c].q.h3s.conn.ld.now_state(), x),
 {
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
     let (r, m, j) = (new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, w2.who[c]);
     assert(!old.slots.contains_key(c) && j >= w.ls.len()) by {
         reveal(unit_at);

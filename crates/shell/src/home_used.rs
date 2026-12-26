@@ -537,12 +537,13 @@ spec fn unit_wove(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j:
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_unit_wove(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, c: ConnId, b: Seq<Act>, xs: Seq<Act>, g: Seq<Act>)
+proof fn lemma_unit_wove(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, c: ConnId, b: Seq<Act>, xs: Seq<Act>, g: Seq<Act>, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
         run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i + 1).0.who[c], x),
         j == led_of(run, units, i).0.who[c],
         b == whole_of(run, units, i)[j] && g == whole_of(run, units, i + 1)[j],
         xs == led_of(run, units, i + 1).0.ls[j].acts.skip(led_of(run, units, i).0.ls[j].acts.len() as int),
@@ -558,7 +559,7 @@ proof fn lemma_unit_wove(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_same_who(h, old, u, new, w, w2, c);
     lemma_unit_before(h, old, u, new, w, w2, c);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
     lemma_unit_flights(h, cfg, run, units, i, j);
     reveal(unit_wove);
 }
@@ -717,7 +718,7 @@ proof fn lemma_slot_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     lemma_view_weighs(h, cfg, ls, run, units, i, c, x);
     lemma_view_weighs(h, cfg, ls, run, units, i + 1, c, x);
     let (calm, spent) = (midst(units, i, c), !midst(units, i + 1, c));
-    lemma_unit_wove(h, cfg, run, units, i, j, c, b, xs, g);
+    lemma_unit_wove(h, cfg, run, units, i, j, c, b, xs, g, x);
     assert(e.now_state().v.burst_sent <= burst_most(h, b)) by {
         reveal(slot_met);
         reveal(stands_met);
@@ -822,7 +823,7 @@ proof fn lemma_born_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     }
     let ss = lemma_born_place(h, old, u, new, w, w2, c, x);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
     lemma_view_weighs(h, cfg, ls, run, units, i + 1, c, x);
     let g = woven(r, n.addrs, u is Transmit, 0, b, xs);
     assert(whole_of(run, units, i + 1)[j] == g);

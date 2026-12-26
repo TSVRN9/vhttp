@@ -595,3 +595,8 @@ the ops that move what the invariant reads have something to prove.
   has a `reveal` of it.
 - **A failed seed 0 need not waste its logs**: hard-link `logs.*` away before the run ends; tools/rlreplay.py's `run` gives each file under the other seeds. The dear files alone (153 of 3110 above 3.5M) say in a quarter of an hour
   what a new run says in two. It is no gate.
+
+## From cl-recacts2
+- **Hides again (move 14), measured on glue lemmas.** `quictls::followed::lemma_told_passes`, `lemma_told_stash`, `lemma_followed_receive`: over 150% of the cap with two or three `hide`s, 13% and less without. `shell::roads::lemma_road_at`: 72% to 97%
+  with four to six, under 10% without, after five splits that gained nothing. Take the hides out first.
+- **Two whole-crate runs at once do not fit in 15 GB** (6 to 7 GB each): one was killed, and `cmd > log; tail log` reported exit 0 for it. Keep `$?` of the check itself.

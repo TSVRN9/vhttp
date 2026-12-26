@@ -53,6 +53,8 @@ pub mod credit;
 pub mod echoes;
 pub mod id_nums;
 pub mod numbers;
+#[cfg(verus_keep_ghost)]
+pub mod roads;
 pub mod room;
 pub mod sealed;
 pub mod spent;

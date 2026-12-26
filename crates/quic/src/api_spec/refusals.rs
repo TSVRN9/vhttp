@@ -129,6 +129,8 @@ pub open spec fn rec_tied(v: SpecConn) -> bool {
 /// What the record of a space in use refuses, and why (`RecvPns::lemma_dup_why`, `lemma_held_why`).
 pub open spec fn rec_plain(r: RecvPns) -> bool {
     &&& r.received_pns() == r.seen()
+    // the largest is one received
+    &&& r.top() matches Some(t) ==> r.seen().contains(t.0)
     &&& forall|q: u64| #[trigger] r.is_duplicate_spec(q) == (r.seen().contains(q) || q < r.min_kept() || (r.ack_blocked() && new_run(r.seen(), q)))
     &&& r.ack_blocked() ==> exists|lows: Seq<u64>, u: u64| #[trigger] held_by(r.seen(), r.unreported(), lows, u)
     // it owes an ACK only for some packet
@@ -148,6 +150,8 @@ pub proof fn lemma_plain(r: RecvPns)
     ensures
         rec_plain(r),
 {
+    r.lemma_wf();
+    r.lemma_top();
     assert forall|q: u64| #[trigger] r.is_duplicate_spec(q) == (r.seen().contains(q) || q < r.min_kept() || (r.ack_blocked() && new_run(r.seen(), q))) by {
         r.lemma_dup_why(q);
     }

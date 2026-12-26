@@ -803,7 +803,7 @@ proof fn lemma_decided_more(a: Seq<Act>, ys: Seq<Act>, k: PacketKind, pn: u64)
 proof fn lemma_home_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, x: Addr)
     requires
         homebody(h, a, x),
-        forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]),
+        forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]) && !(ys[i] is Path),
     ensures
         homebody(h, a + ys, x),
 {

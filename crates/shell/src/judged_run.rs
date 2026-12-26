@@ -10,6 +10,7 @@ use crate::decided::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
+use crate::pathed::*;
 use crate::recs::*;
 use crate::strip::*;
 use crate::theorem::*;
@@ -433,6 +434,8 @@ pub open spec fn unit_at(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
     &&& sends_new(old, new, w, w2)
     &&& u is Transmit || logs_same(old, new)
     &&& who_kept(w, w2)
+    &&& w.owner.submap_of(w2.owner)
+    &&& roads_known(old, w) && roads_known(new, w2)
 }
 
 /// A history that has grown starts where it was.
@@ -733,6 +736,8 @@ proof fn lemma_life_judged(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
             let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
             lemma_open_starts(h, old, u, new, w, w2, fs, c);
             lemma_judged_woven(h, q.ld, new.slots[c].addrs, u is Transmit, o, b, xs, new.slots[c].addrs);
+            let a = woven(q.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
+            lemma_pathed_judged(h, new.hist, a, b.len() as int, road(old, c), road(new, c));
         }
     }
 }
@@ -950,6 +955,8 @@ pub proof fn lemma_unit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         reveal(server_ok_run);
     }
     crate::taken::lemma_prefix(h, cfg, run, units, i + 1);
+    lemma_roads_upto(h, cfg, run, units, i);
+    lemma_roads_upto(h, cfg, run, units, i + 1);
     reveal(unit_at);
 }
 

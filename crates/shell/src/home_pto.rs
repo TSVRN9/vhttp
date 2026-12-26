@@ -337,7 +337,7 @@ proof fn lemma_view_stands(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, 
         s.hist.is_prefix_of(h),
         w.who.contains_key(c),
         s.slots[c].q.h3s.conn.v_phase_spec() is Open,
-        homebody(h, w.ls[w.who[c]].acts, x),
+        stayed(h, w, w.who[c], x),
         l.tp == w.ls[w.who[c]].tp,
         home_slot(h, cfg, l, s.slots[c], fs[w.who[c]], s.last_now, x),
     ensures
@@ -468,9 +468,6 @@ pub proof fn lemma_seen_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     }
     assert(home_slot(h, cfg, l, s.slots[c], fs[j], s.last_now, x)) by {
         reveal(home_at);
-    }
-    assert(homebody(h, w.ls[j].acts, x)) by {
-        reveal(stayed);
     }
     lemma_view_stands(h, cfg, l, s, w, fs, c, x);
     lemma_view_rises(h, cfg, l, s, w, fs, j);
