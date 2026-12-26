@@ -97,8 +97,8 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
                 0
             }
         },
-        // the client asked (STOP_SENDING, RFC 9000 §3.5), the request is one RFC 9114 has us abort, the client reset it, or its
-        // SETTINGS allow no answer
+        // the client asked (STOP_SENDING, RFC 9000 §3.5), the request is one RFC 9114 has us abort, a GOAWAY that waits to be sent, or goes
+        // with it, turns it away, the client reset it, or its SETTINGS allow no answer
         SpecFrame::ResetStream { stream_id, error_code, final_size } => {
             &&& stream_id % 4 == 0 && final_size == high(s, stream_id) && !all_through(h, a, stream_id)
             //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
@@ -111,12 +111,13 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             //# stream terminates without enough of the HTTP message to provide a
             //# complete response, the server SHOULD abort its response stream with
             //# the error code H3_REQUEST_INCOMPLETE.
-            &&& times_in(g, SpecFrame::StopSending { stream_id, error_code }) > 0 || rfc_h3_abort(
+            // (HTTP/3 judges what it has read of: a stream it read nothing of has no request to abort or to turn away)
+            &&& times_in(g, SpecFrame::StopSending { stream_id, error_code }) > 0 || read_ids(a).contains(stream_id) && (rfc_h3_abort(
                 h3_seen(h, l, a),
                 stream_id,
                 h3_read(a, stream_id).1,
                 error_code,
-            ) || reset_by(g, stream_id) && (error_code == h3::codes::H3_REQUEST_INCOMPLETE || error_code
+            ) || error_code == h3::codes::H3_REQUEST_REJECTED && turns_away(h, l, a, stream_id)) || reset_by(g, stream_id) && (error_code == h3::codes::H3_REQUEST_INCOMPLETE || error_code
                 == h3::codes::H3_REQUEST_CANCELLED) || error_code == h3::codes::H3_REQUEST_CANCELLED && !was_replied(a, stream_id)
                 && over_their_limit(h, cfg, l, a, stream_id)
         },
@@ -126,7 +127,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             stream_id,
             h3_read(a, stream_id).1,
             error_code,
-        ) || error_code == h3::codes::H3_REQUEST_CANCELLED && !was_replied(a, stream_id) && over_their_limit(h, cfg, l, a, stream_id)),
+        ) || error_code == h3::codes::H3_REQUEST_REJECTED && turns_away(h, l, a, stream_id) || error_code == h3::codes::H3_REQUEST_CANCELLED && !was_replied(a, stream_id) && over_their_limit(h, cfg, l, a, stream_id)),
         // credit never shrinks (RFC 9000 §4.1); what we grant is ours to choose, and `asleep_ok` has it granted in time
         SpecFrame::MaxData(m) => m >= max_data(s, cfg.params@.initial_max_data),
         // the client has opened the stream, by a frame that names it or a later one of its type (RFC 9000 §3.2)

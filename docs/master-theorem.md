@@ -335,6 +335,11 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-145 bytes in error on a request stream that the server had answered had to end the connection | `app_ends`: `request_ends`, by the bytes read while the request was needed (RFC 9114 §4.1, RFC 9000 §3.5) |
 | MM-146 a STOP_SENDING for our control stream could not be answered with its code while nothing of the stream was sent | `app_may`: `l.out.contains_key(3)` (RFC 9114 §6.2.1) |
 | MM-147 a datagram that only validated a path counted as a probe, so a packet could not be given up in place of the one still owed | `unprobed` in `lost_ok`, `can_probe` in `probes` and `sent_allowed` (RFC 9002 §6.2.4, §7) |
+| MM-151 bytes past the end of a stream that HTTP/3 had read to its end were owed a reading for ever | `Duty::Read`: `!h3_read(a, id).1` (RFC 9000 §4.5) |
+| MM-160 a request that ended in a stream error behind its head was owed its response until our reset went out | `stream_error` in `Duty::Reply`; the reset is `Duty::Reset`'s (RFC 9114 §4.1.2) |
+| MM-161 a request turned away by a GOAWAY that waits to be sent was owed its response | `turns_away` in `Duty::Reply` and `owes_reset`: the GOAWAYs written (RFC 9114 §5.2) |
+| MM-162 the reset and the stop of such a request had no ground before the GOAWAY was sent, or in one datagram with it | `turns_away` in `frame_ok` (RFC 9114 §4.1.1), of a stream that HTTP/3 has read of (`read_ids`), which `rfc_h3_abort` there asks now too |
+| MM-163 a request was owed its response while a GOAWAY waited for memory that ten responses not acknowledged held | `goaway_held` in `clogged` |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |

@@ -141,6 +141,14 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **A code that a statement asks for "after a violation" counts only what was processed.** A packet is one act, and the server stops at the frame it closes for (`frame_closed`): a clause that reads the whole packet refuses a lawful close.
 - **A clause that a proof carries exactly may be dropped by the statement only**: before a row is called hard, read what the last lemma has in hand.
 - A run induction can carry two per-datagram facts for the price of one: bundle them (`early_told`, `worn_told`).
+## From cl-refusals
+- **A duty's exception names the decision, not the frame that shows it.** "We reset it", "a GOAWAY turned it away" read off the frames sent are false while the window holds the frame
+  back, and the duty comes back for what the server gave up. Say why it gave it up (`stream_error`, `turns_away`).
+- **Make that exception the ground of the duty that replaces it** (`owes_reset`), in the same words: then a server that does neither owes the other, and the exception needs no
+  condition "while it cannot go". The same words are missing in `frame_ok` too: look there for the frame that goes first, or in one datagram with its reason.
+- **`l.out` is what was written by the end of the life.** No act says when. An exception read from it needs a duty beside it, or a limit that the acts show (`goaway_held`), or a life claims what is never sent.
+- **A critic lemma that opens `owes` goes in `critic/debt.rs`**: the same three lines went from 17% to 150% of the cap in another module, with what an `use` there brought in.
+
 **A liveness bound that leaves out bad steps one by one needs a server that loses one step for each.** `master::moves` drops each unlucky turn from its count; the rotation went on after such a turn, so each cost a round, and the clause was
 false of the code while `no_wait_over` (which priced a round) was true. Compare the price in the run's bound with the clause's exclusion before the lift. A bound on extra steps relative to the turns (`few_asides`) does not help either, since the
 left-out turns count in it: use one over the whole run (`asides_few`).

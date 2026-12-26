@@ -40,6 +40,8 @@ pub mod master_rejects;
 pub mod received;
 #[cfg(verus_keep_ghost)]
 pub mod met;
+#[cfg(verus_keep_ghost)]
+pub mod refusals;
 pub mod master_runs;
 pub mod causes;
 pub mod credit;
