@@ -720,6 +720,77 @@ proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
 // Every datagram
 // =====================================================================================================================
 
+/// What `heard_out` says of the acts `m` to `e` of the datagram's turn.
+#[verifier::opaque]
+spec fn came_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, e: int) -> bool {
+    brought(h, l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_came_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, x: Seq<u8>) -> (r: (int, int))
+    requires
+        heard_out(h, cfg, l, at),
+        until_tick(l, tick_of(h, at)) is Some,
+        dcid_of(ev_data(h[at])) == Some(x),
+        names(h, cfg, l, at, x),
+    ensures
+        came_out(h, cfg, l, at, r.0, r.1),
+{
+    reveal(heard_out);
+    reveal(came_out);
+    choose|m: int, e: int| #[trigger]
+        brought(h, l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))
+}
+
+/// Each life of the list heard the datagram out.
+#[verifier::spinoff_prover]
+proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int)
+    requires
+        all_heard_out(h, cfg, ls),
+        same_lives(ls, ms),
+        0 <= j < ls.len(),
+        forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
+        forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]),
+        1 <= at < h.len() && h[at] is Recv,
+        !unlucky_turn(h, ms, at),
+    ensures
+        heard_out(h, cfg, ls[j], at),
+{
+    if unlucky_turn(h, ls, at) {
+        let r = choose|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r);
+        lemma_same_unlucky(h, ls, ms, r);
+    }
+    reveal(all_heard_out);
+    assert(h[at] is Recv && ls[j] == ls[j]);
+}
+
+/// So the packets of the datagram are met, but for the corners.
+#[verifier::spinoff_prover]
+proof fn lemma_heard_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool)
+    requires
+        heard_out(h, cfg, l, at),
+        same_life(l, z),
+        ticks_ok(h, l),
+        life_timed(h, l),
+        life_timed(h, z),
+        0 <= at,
+        until_tick(z, tick_of(h, at)) is Some,
+        !packet_corner(h, cfg, l, z, at, off, g, p, bad),
+        asked_for(h, cfg, z, at_read(h, z, at), at, off, g, p, bad),
+        addressed(h, cfg, z, at, p),
+    ensures
+        seen_to(h, cfg, z, at_read(h, z, at), in_turn(h, z, at), at, off, p, bad),
+{
+    lemma_blind_until(l, z, tick_of(h, at));
+    lemma_blind_ends(h, l, z);
+    lemma_was_named(h, cfg, l, z, at, p);
+    let (m, e) = lemma_came_out(h, cfg, l, at, p.dcid);
+    assert(brought(h, l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))) by {
+        reveal(came_out);
+    }
+    lemma_one_met(h, cfg, l, z, at, off, g, p, bad, m, e);
+}
+
 /// **`all_opened` and `errors_seen` of every life that was there, but for the packets of the corners**: `ms` are the lives `ls` with loss recovery's
 /// acts among them.
 #[verifier::spinoff_prover]
@@ -743,22 +814,9 @@ pub proof fn lemma_packet_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
     assert(ls.len() == ms.len() && same_life(l, z)) by {
         reveal(same_lives);
     }
+    lemma_one_heard(h, cfg, ls, ms, at, j);
     if asked_for(h, cfg, z, at_read(h, z, at), at, off, g, p, bad) {
-        if unlucky_turn(h, ls, at) {
-            let r = choose|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r);
-            lemma_same_unlucky(h, ls, ms, r);
-        }
-        assert(heard_out(h, cfg, l, at)) by {
-            reveal(all_heard_out);
-            assert(h[at] is Recv && ls[j] == ls[j]);
-        }
-        lemma_blind_until(l, z, tick_of(h, at));
-        lemma_blind_ends(h, l, z);
-        lemma_was_named(h, cfg, l, z, at, p);
-        reveal(heard_out);
-        let (m, e) = choose|m: int, e: int| #[trigger]
-            brought(h, l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e));
-        lemma_one_met(h, cfg, l, z, at, off, g, p, bad, m, e);
+        lemma_heard_met(h, cfg, l, z, at, off, g, p, bad);
     }
 }
 
