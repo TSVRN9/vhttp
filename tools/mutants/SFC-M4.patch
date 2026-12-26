@@ -1,12 +1,12 @@
 diff --git a/crates/quic/src/streams/poll.rs b/crates/quic/src/streams/poll.rs
-index af56d8f56..6f3b06d31 100644
+index 2b1b657c9..65851365f 100644
 --- a/crates/quic/src/streams/poll.rs
 +++ b/crates/quic/src/streams/poll.rs
-@@ -528,7 +528,6 @@ impl Streams {
+@@ -586,7 +586,6 @@ impl Streams {
              proof { Budget::ask(bud, ctl_scratch() + frame_push()); }
              if emit(f, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Ghost(*self)) {
                  let ghost s1 = *self;
 -                self.conn_recv.commit();
+                 self.marks = Ghost(self.marks@.sent(f@));
                  proof {
-                     assert forall|j: u64| #[trigger] self.rx_spec(j) == s1.rx_spec(j) by {
-                         assert(self.rx_trace(j) == s1.rx_trace(j) && self.rx_window(j) == s1.rx_window(j));
+                     lemma_told_conn(s1);

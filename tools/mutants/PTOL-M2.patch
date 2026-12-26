@@ -1,11 +1,11 @@
 diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
-index abe03b4a5..049dc5969 100644
+index b523957eb..1a4cc385f 100644
 --- a/crates/quic/src/conn/timers.rs
 +++ b/crates/quic/src/conn/timers.rs
-@@ -2224,7 +2224,10 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
-     let ghost e = ld_env_of(li, lh, lo, blocked, a, mad);
-     let ghost c = LdCause::Timer { e, t };
-     proof { lemma_by_refl(o0.ld(), c); }
+@@ -2287,7 +2287,10 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
+         lemma_by_refl(o0.ld(), c);
+         crate::api_spec::ld_out::lemma_out_none(o0.ld(), o0.ld().steps.len() as int);
+     }
 -    let next = ld_next(r, li, lh, lo, blocked, a, mad);
 +    let next = match r.timer_core(h, a, mad).1 {
 +        Some(d) if lh && !blocked[1] => LdNext::Pto(d, h),
