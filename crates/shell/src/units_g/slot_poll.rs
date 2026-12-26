@@ -129,6 +129,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_poll_pre::<S>(v0, slot);
         }
         tail_poll(&mut g.q, &mut self.route, slot, Ghost(a.names@), Ghost(Seq::empty()), Tracked(b));
+        proof {
+            lemma_poll_held(q0, g.q);
+        }
         let ghost qs = seq![q0].push(g.q.view());
         let ghost ts = seq![v0.route].push(self.route.view());
         proof {
@@ -143,6 +146,19 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_poll_end(v0, self.v@, slot, q1, a.names@);
         }
     }
+}
+
+/// It leaves the tokens it registered.
+proof fn lemma_poll_held<'a, S: QsNeeds<'a>>(q0: SpecQuicServer, q: S)
+    requires
+        q.wf(),
+        exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(q0, q.view(), out),
+    ensures
+        quic::rfc_resets::tokens_held(q.view().v_conn_spec()),
+{
+    q.lemma_wf();
+    super::tail::lemma_poll_kept(q0, q.view());
+    quic::rfc_resets::lemma_polled_held(q.view().v_conn_spec());
 }
 
 /// The step the poll is (`polled_on`).

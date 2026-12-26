@@ -68,6 +68,8 @@ use quic::api::route::route_step_apply;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::respond_step;
 #[cfg(verus_keep_ghost)]
+use quic::rfc_resets::{lemma_polled_held, tokens_held};
+#[cfg(verus_keep_ghost)]
 use quictls::api::{qs_poll_cids_step, qs_retire_step};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::{
@@ -319,8 +321,10 @@ fn tail_send<'a, S: QsNeeds<'a>>(
         resp@ == spec_answer(names, old(q).view().h3s.held[stream_id]),
         resp_size(*resp) <= RESP_MAX,
         old(b).n() >= x_q(RESP_MAX as nat + B_PUMP as nat) + 1,
+        tokens_held(old(q).view().v_conn_spec()),
     ensures
         final(q).wf(),
+        tokens_held(final(q).view().v_conn_spec()),
         shell_answered(old(q).view(), final(q).view()),
         shell_sent(old(q).view(), final(q).view()),
         authority_judged(names, old(q).view(), final(q).view()),
@@ -339,6 +343,8 @@ fn tail_send<'a, S: QsNeeds<'a>>(
     let (res, ev2) = q.send_response(stream_id, resp, true, Tracked(b));
     proof {
         assert(respond_step(a, stream_id, resp@, true, q.view(), ev2@, res));
+        lemma_qs_conn(*q);
+        quictls::held::lemma_held_respond(a, stream_id, resp@, true, q.view(), ev2@, res);
         lemma_shell_woken(a, q.view());
         lemma_due_not_busy(a, stream_id, resp@, true, q.view(), ev2@, res);
         assert(shell_answered(a, q.view()));
@@ -397,6 +403,16 @@ proof fn lemma_qs_mem<'a, S: QsNeeds<'a>>(q: S)
     q.lemma_wf();
 }
 
+/// And of it the connection's invariant.
+proof fn lemma_qs_conn<'a, S: QsNeeds<'a>>(q: S)
+    requires
+        q.wf(),
+    ensures
+        quic::api::conn::conn_inv(q.view().v_conn_spec()),
+{
+    q.lemma_wf();
+}
+
 /// `tail`'s answer to the request on `stream_id`, then `retire`, for the answer may have ended the connection: two steps on `qs`, `ts`.
 fn tail_reply<'a, S: QsNeeds<'a>>(
     q: &mut S,
@@ -419,8 +435,10 @@ fn tail_reply<'a, S: QsNeeds<'a>>(
         tail_chain(names, qs, ts, c),
         qs.last() == old(q).view(),
         tail_post::<S>(t0, c, old(q).view(), ts.last()),
+        tokens_held(old(q).view().v_conn_spec()),
     ensures
         final(q).wf(),
+        tokens_held(final(q).view().v_conn_spec()),
         shell_answered(old(q).view(), r@),
         qs_retire_step(r@, final(q).view()),
         tail_chain(names, qs.push(r@).push(final(q).view()), ts.push(ts.last()).push(ts.last()), c),
@@ -448,6 +466,7 @@ fn tail_reply<'a, S: QsNeeds<'a>>(
     q.retire(Tracked(b));
     proof {
         lemma_retire_ready(z0, q.view());
+        lemma_retire_held(z0, q.view());
         lemma_sent_push::<S>(names, t0, qs.push(z0), ts.push(t), c, z0, q.view(), t);
     }
     Ghost(z0)
@@ -537,6 +556,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         r.1@[0] == old(route).view(),
         r.0@.last() == final(q).view(),
         r.1@.last() == final(route).view(),
+        tokens_held(final(q).view().v_conn_spec()),
         qs_paths_same(old(q).view(), final(q).view()),
         tail_post::<S>(old(route).view(), c, final(q).view(), final(route).view()),
         // the timers `on_timeout` left later stay so.
@@ -558,6 +578,8 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     let ghost b1 = b.n();
     proof {
         lemma_qs_mem(*q);
+        lemma_qs_conn(*q);
+        lemma_polled_held(q1.v_conn_spec());
         lemma_q_le(0, 0, q.mem_len());
     }
     // C34 (ruling COORD-R6): the glue holds every request head until it is answered; one per unit (`RESP_PER_UNIT`),
@@ -594,7 +616,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
 }
 
 /// The CID poll leaves the phase and what the retire dropped as they are, and no update.
-proof fn lemma_poll_kept(a: SpecQuicServer, b: SpecQuicServer)
+pub(super) proof fn lemma_poll_kept(a: SpecQuicServer, b: SpecQuicServer)
     requires
         exists|out: Seq<quic::route::CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out),
     ensures
@@ -627,6 +649,17 @@ proof fn lemma_retire_ready(a: SpecQuicServer, b: SpecQuicServer)
     if b.v_conn_spec().v_phase_spec() is Closed {
         lemma_closed_ready(b);
     }
+}
+
+/// `retire` changes only a Closed connection.
+proof fn lemma_retire_held(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        qs_retire_step(a, b),
+        tokens_held(a.v_conn_spec()),
+    ensures
+        tokens_held(b.v_conn_spec()),
+{
+    reveal(tokens_held);
 }
 
 /// A Closed connection has no timer.

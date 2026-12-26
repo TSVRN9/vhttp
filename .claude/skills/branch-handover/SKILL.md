@@ -66,5 +66,11 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
   name a spec fn of master/.
 - The gates run by hand in five minutes (the `gate` lines of scripts/prepush.sh): run them before the seeds. carryovers.sh, requirements.sh need the whole history: `git fetch --unshallow`.
 - Two clones never share a `target`: cargo took one's library for the other's tests.
+- The clause head of cl-recvfix was red in shell for two merge faults in files no conflict touched: `units_g` asserted all of `slot_sound` after a pump, where the merged
+  `slot_sound` had gained `tokens_held`, and `gone_waited::lemma_waited_here`, two asserts in its module's shared process, ran out on seeds 1, 2 and 4 and not on 0. When one side strengthens a
+  bundle, grep the other side's new asserts of it. When a seed run is long, read each seed's file as it comes: `target/rlimit-seeds/CRATE/seed-N.json`.
+- A background script's two hours count from its start, waiting included: one that waited behind another was killed in the middle of its last seed. Start each run when the one before it ends.
 - While `quick.sh` reads the tree, edit nothing in it. A second worktree (`git worktree add --detach`) for the long runs lets you go on in the first; 15 GB carry one whole-crate run and one dev.sh beside it, not three.
 - A signature that one side changed and the other side calls merges clean and does not compile (`stash_ix` in shell's idled.rs). `quick.sh CRATE` says so within its first minutes: start it straight after the merge.
+- Run the cheap gates (textgate, proof-callers, rfc-quantity, connview) every day, not at the end: this branch carried four red ones for days, each from a small edit. A clause of `conn_step` or a bridge file goes in through
+  tools/sc_conn_view.py, never by hand in the generated file. A spec fn that an `allowed_*` reads needs a name no other spec fn has, or rfc-quantity refuses the reading.

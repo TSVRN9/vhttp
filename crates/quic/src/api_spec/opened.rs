@@ -296,7 +296,7 @@ spec fn whole_from(d: Seq<u8>, from: nat, keys: Seq<Option<SpecKeyPair>>, kp: Op
         || exists|i: int| 0 <= i < ps.len() && opened_at(d, off, keys, kp, largest, #[trigger] ps[i])
 }
 
-proof fn lemma_after_bounds(d: Seq<u8>, off: nat)
+pub(super) proof fn lemma_after_bounds(d: Seq<u8>, off: nat)
     requires
         off <= d.len(),
     ensures
@@ -324,7 +324,7 @@ proof fn lemma_off_grows(d: Seq<u8>, m: nat, n: nat)
 }
 
 /// The packet behind the one at `off` begins no earlier than where that one ends.
-proof fn lemma_next_at(d: Seq<u8>, off: nat, next: nat)
+pub(super) proof fn lemma_next_at(d: Seq<u8>, off: nat, next: nat)
     requires
         packet_at(d, off),
         packet_at(d, next),
@@ -343,7 +343,7 @@ proof fn lemma_next_at(d: Seq<u8>, off: nat, next: nat)
 
 /// What opens under the space's key, or the one its Key Phase bit selects, is what the walk's own step gives, or that step is an error.
 #[verifier::spinoff_prover]
-proof fn lemma_step_opens(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
+pub(super) proof fn lemma_step_opens(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
     nn: SpecKeyPair, now: u64, pto: u64, k: PacketKind)
     requires
         opens_at(d, off, keys, kp, largest, k),
@@ -416,7 +416,7 @@ proof fn lemma_whole_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, 
 
 /// The walk's step: its error is the packet's, and it goes on at the next packet, with the key phase as it was.
 #[verifier::spinoff_prover]
-proof fn lemma_unprotect_is(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
+pub(super) proof fn lemma_unprotect_is(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
     nn: SpecKeyPair, now: u64, pto: u64)
     requires
         packet_at(d, off),

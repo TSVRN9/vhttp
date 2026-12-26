@@ -251,7 +251,7 @@ pub proof fn lemma_gone_alive_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     lemma_gone_must(h, cfg, l, a, at);
 }
 
-proof fn lemma_gone_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+pub proof fn lemma_gone_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
         !gone_ok(h, cfg, l, a),
     ensures
@@ -343,10 +343,23 @@ pub proof fn lemma_loss_uncounted_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
 {
 }
 
-/// A client that closed is answered with a second close (RFC 9000 §10.2.2).
-pub proof fn lemma_drains_aloud_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+/// The rule was "a client that closed is never answered twice". It refused this lawful server: a packet has a frame in error and, behind it,
+/// the client's CONNECTION_CLOSE; the server closes for the error (RFC 9000 §11), so it is closing and not draining, and sends that close
+/// again when more comes (§10.2.1).
+pub proof fn lemma_answered_but_once_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>)
     requires
         closed_by_them(h, a) && closed_by_us(h, a) is Some,
+        in_error(ps) && ours_first(h, cfg, l, a, ps),
+    ensures
+        after_theirs(h, cfg, l, a, ps),
+        !(closed_by_them(h, a) ==> closed_by_us(h, a) is None),
+{
+}
+
+/// A client that closed is answered with a second close that tells of no error (RFC 9000 §10.2.2).
+pub proof fn lemma_drains_aloud_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        closed_by_them(h, a) && closed_by_us(h, a) is Some && !in_error(ps),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {

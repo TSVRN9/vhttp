@@ -21,4 +21,4 @@ Found by reading `reset_ok` against the code (docs/areas/cl-recov2.md, D5), sinc
     which makes the lives.
 - **Evidence**: `quic::rfc_resets`: `lemma_unused_rejects`, `lemma_retired_rejects`; `quictls::resets::lemma_untold_rejects`, `shell::critic::client_reset`: `lemma_no_reset_rejects`, `lemma_unused_id_rejects` (a life ended by the token of an ID nothing was sent to: the old code's),
   `lemma_two_reset_rejects`.
-- **Left**: rows `cl-reset-corners` (what gets no act) and `e4-token-table` (a connection no longer open).
+- **Left**: rows `cl-reset-corners` (what gets no act) and `e4-end-wide` (two reasons for an end say too little; `e4-token-table` is closed).

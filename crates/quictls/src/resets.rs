@@ -12,7 +12,7 @@ use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api::conn::conn_step_crypto_drop;
+use quic::api::conn::{conn_inv, conn_step_crypto_drop};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_step::{conn_step_on_datagram, conn_step_on_reset_candidate};
 use quic::api_spec::conn_view::SpecConn;
@@ -38,7 +38,7 @@ use quic::recv_stream::event_views;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::rfc_conn::{lemma_closed_retires, lemma_drained_closed, pkt_closes, pkt_retires};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::rfc_resets::reset_told;
+use quic::rfc_resets::{reset_told, told_alone};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::rfc_tokens::token_told;
 use tls::flight::Level;
@@ -82,7 +82,7 @@ pub open spec fn last_retires(o: SpecConn, n: SpecConn) -> bool {
     n.rx_log.len() > o.rx_log.len() && pkt_retires(n.rx_log.last())
 }
 
-proof fn lemma_drained_trans(a: SpecConn, b: SpecConn, c: SpecConn, t: Option<Seq<u8>>)
+pub proof fn lemma_drained_trans(a: SpecConn, b: SpecConn, c: SpecConn, t: Option<Seq<u8>>)
     requires
         drained_by(a, b, t),
         drained_by(b, c, t),
@@ -196,7 +196,7 @@ proof fn lemma_drained_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
 
 /// TLS's step closes with a code.
 #[verifier::spinoff_prover]
-proof fn lemma_drained_tls(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+pub proof fn lemma_drained_tls(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRand, max: nat)
     requires
         qs_ensures_tls_step(o, n, now, r, max),
     ensures
@@ -238,6 +238,29 @@ pub open spec fn tail_of(d: Seq<u8>) -> Option<Seq<u8>> {
     }
 }
 
+/// The pipeline's pass over `d`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_drained_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
+    requires
+        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+    ensures
+        drained_by(old.h3s.conn, s1.h3s.conn, tail_of(d)),
+{
+    let t = tail_of(d);
+    let (a, b) = (old.h3s.conn, s1.h3s.conn);
+    reveal(h3s_step_receive_kp);
+    let rx = rx_of_kp(a, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
+    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, c1, b);
+    crate::cids::lemma_mid_cids(a, rx, d, path, now, rand, c1, b);
+    lemma_drained_packets(a, c1, path, d.len() as usize, rx, now, rand);
+    lemma_drained_more(a, c1, t);
+    if rx.reset_tail is Some {
+        assert(rx.reset_tail == t);
+        lemma_drained_tail(c1, b, t->Some_0, now);
+        lemma_drained_trans(a, c1, b, t);
+    }
+}
+
 /// `receive`: whatever ended the connection, it drains only for the peer's close or a token to take.
 #[verifier::spinoff_prover]
 pub proof fn lemma_receive_drained(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
@@ -251,19 +274,7 @@ pub proof fn lemma_receive_drained(old: SpecQuicServer, d: Seq<u8>, path: PathId
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     let t = tail_of(d);
     let (a, b) = (old.h3s.conn, s1.h3s.conn);
-    assert(drained_by(a, b, t)) by {
-        reveal(h3s_step_receive_kp);
-        let rx = rx_of_kp(a, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-        let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, r.conn, c1, b);
-        crate::cids::lemma_mid_cids(a, rx, d, path, now, r.conn, c1, b);
-        lemma_drained_packets(a, c1, path, d.len() as usize, rx, now, r.conn);
-        lemma_drained_more(a, c1, t);
-        if rx.reset_tail is Some {
-            assert(rx.reset_tail == t);
-            lemma_drained_tail(c1, b, t->Some_0, now);
-            lemma_drained_trans(a, c1, b, t);
-        }
-    }
+    lemma_drained_pass(old, d, path, now, r.conn, s1);
     lemma_drained_tls(s1, s2, now, r, feed_max(d));
     if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
         lemma_drained_refed(s2, d, path, now, r, s2b, s3, feed_max(d));
@@ -284,7 +295,12 @@ pub proof fn lemma_reset_drained(old: SpecQuicServer, tail: Seq<u8>, now: u64, n
     ensures
         drained_by(old.h3s.conn, new.h3s.conn, Some(tail)),
         old.h3s.conn.v_phase_spec() is Open && old.h3s.conn.v_reset_matches(tail) ==> !(new.h3s.conn.v_phase_spec() is Open),
+        // Said of the logs: no token of an ID in use is passed over.
+        conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && told_alone(old.h3s.conn, tail) ==> !(new.h3s.conn.v_phase_spec() is Open),
 {
+    if conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && told_alone(old.h3s.conn, tail) {
+        quic::rfc_resets::lemma_told_matches(old.h3s.conn, tail);
+    }
     reveal(qs_reset_step);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);

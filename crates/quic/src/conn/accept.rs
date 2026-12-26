@@ -88,7 +88,7 @@ impl Connection {
             r matches Some(c) ==> crate::api_spec::conn_held::none_marked(c.view_spec()),
             r matches Some(c) ==> conn_crypt(c.view_spec()),
             r matches Some(c) ==> c.phase_spec() is Open,
-            r matches Some(c) ==> c.paths.ids() == seq![path] && c.paths.amp_trace(path).len() == 0 && c.paths.retired_spec() == Map::<PathId, crate::path::SpecPath>::empty(),
+            r matches Some(c) ==> c.paths.ids() == seq![path] && c.paths.amp_trace(path).len() == 0 && c.paths.path(path).challenge is None && c.paths.retired_spec() == Map::<PathId, crate::path::SpecPath>::empty(),
             r matches Some(c) ==> forall|q: PathId| #[trigger] c.paths.chals(q) == Seq::<(int, Seq<u8>)>::empty(),
             r matches Some(c) ==> c.odcid_spec() == first.dcid@,
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
@@ -281,6 +281,9 @@ impl Connection {
             }
             Connection::lemma_ev_empty(c);
             c.lemma_rx_ok();
+            assert forall|s: u64| !#[trigger] crate::cid::id_ended(c.local_cids, s) by {
+                assert(c.local_cids.active_spec()[0].0 == 0);
+            }
         }
         proof { super::bridge::lemma_bridge_closes(); assert(c.closes() == 0) by { c.lc.lemma_close_owed(); } }
         Some(c)
@@ -329,6 +332,7 @@ impl Connection {
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
             conn_accept_ld(match r { Some(c) => Some(c.view_spec()), None => None }, path, now),
             conn_accept_rx(match r { Some(c) => Some(c.view_spec()), None => None }, path),
+            conn_accept_recs(match r { Some(c) => Some(c.view_spec()), None => None }),
     {
         proof {
             Connection::lemma_accept_ask();
