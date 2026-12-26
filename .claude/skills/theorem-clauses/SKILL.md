@@ -126,6 +126,13 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **Read each excuse of the statement against the gate it stands for, term by term, before proving.** Five clauses of `asleep_ok` refused our lawful server and none had been seen, for no proof met them: a table of quic's gates and
   the statement's words (docs/areas/cl-owes3.md) found each in minutes. Look also for the twin: `window_met` had been put right (MM-140) and `room_on`, which reads the same limit, had not.
 - **Hides, once more (moves 14 and 24 of verus-proof-techniques).** `resting::lemma_taken_at`: 105% of the cap with three `hide`s, 9% with one. `cut_run::lemma_cut_closes`: over 150% with three, 26% with none.
+- **"Sent until acknowledged" is one lemma over any set of claims, not one per frame.** Say what counts as sent and as acknowledged as a predicate on claims (`conn_marks`), carry one invariant (a claim that counts as sent is in a packet
+  in flight, or in one whose report waits, or was acknowledged: `ld_set::set_held`), and each new frame costs a line of the predicate and what its owner knows of it (`streams/told.rs`).
+- **"Nothing is owed" asks for both directions of a record.** That what the code counts as acknowledged was acknowledged serves "sent until acknowledged"; that what was acknowledged is counted serves "why does it still wait". The second needs a
+  ghost of what was reported (`Marks::heard`), since the code's own sets are merged and dropped.
+- **An exception in `lifted` is a finding, not a trick.** When the server waits for a reason the clause does not know, name the reason of the acts (`held_up`), lift the duty with it, write a critic that refuses the server without it, and open a row that
+  asks for the ruling. The proof goes on, and the statement is not changed by the one who has to prove it.
+- **Look for a relation that every step has** before a new invariant of the streams: `peer_limits_kept` and `rx_judges_kept` are in each of the step relations, so a conjunct there reaches the connection with no new thread.
 
 ## From cl-refusals
 - **A duty's exception names the decision, not the frame that shows it.** "We reset it", "a GOAWAY turned it away" read off the frames sent are false while the window holds the frame

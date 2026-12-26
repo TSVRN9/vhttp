@@ -455,3 +455,17 @@ return may leave a copy. Cut where the secret stays with one owner. A lone `hide
 - **A new conjunct of a step relation (`observe_ok`) breaks the critics that build such a step**, in files no diff names (`critic::silent`): dev.sh on the
   changed modules was green, the whole shell run red. The history they build may be one the clause now rightly refuses: then narrow the history and its row, not the clause.
 - **`forall` with an exemption: two facts, two `forall`s.** One quantifier with triggers for both the exempt stream and the others found neither; a twin for each (`h3s_quits::ends_kept`) passes.
+
+## From cl-owes3
+- **A small lemma that runs out: first without any `hide`.** `hide(cut_told)` alone took a lemma of two calls from a few percent to 150%; four lemmas of `shell::home_replies` fell from 150% to 10% when every `hide` but
+  `hide(server_ok_run)` went. A hidden spec fn cannot be matched by its body, and Z3 looks elsewhere.
+- **`hide` helps where the body is dear and not needed**: `rfc_request_stream` in a lemma that only asks whether its result is an error (150% to under 10%), the entry's specs in `send_op_at`.
+- **The names of the server's run cost by themselves.** In shell, a lemma over `run[k].slots[c].q` that also reasons on `q` runs out; state the reasoning of any `q` with the facts it needs, and call that (`lemma_gone_cut`, then `lemma_view_gone`).
+- **Find a dear branch with a temporary `assume(false)`** at its start, in a copy: if the fn turns cheap, split that branch off.
+- **Take out calls before you split.** Lemma calls left from an earlier version are the cheapest cut: each brings its `ensures`.
+- **A step's lemma over a fold** (`ld_step`): prove what the step does to the one field in a lemma of its own, then `hide(ld_step)` in the lemma over the run.
+- **"Holds nothing" as `forall|q| !s.contains(q)`**, not `s == Set::empty()`: the equation needs extensionality at each use.
+- **A conjunct in a relation used both ways** (what a poll sent and what a loss took back) must hold both ways; put it in the caller's relation else.
+- **A ghost mark in place of a `requires`**: a precondition that would go through many exec fns can be a field of the ghost state, set where it is known.
+- **A stronger spec that many modules share: dev.sh on every module that names it, then the whole crate before the push.** dev.sh prints `NOT RECHECKED`; grep those names.
+- **`git commit -a` with half-adapted files in the tree** pushed a head that did not verify. Stage by name.

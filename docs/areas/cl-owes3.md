@@ -11,8 +11,14 @@
 | owes-lift | `Probe` of 1-RTT over the lives (`home_probe.rs`, `home_road.rs`; quic's api_spec/road.rs) | done, for a client at one address |
 | owes-lift | `Done`, `Retire`, `Stop`, `Data`, `StreamData`: sent until acknowledged (`home_retires.rs`, `home_streams.rs`; quic's h3s_credit.rs, streams/told.rs) | done, for a client at one address; the credit duties under `params_ok` |
 | (none) | MM-155, no credit owed for bytes past a stream's end; MM-156, none past 2^62-1 | done, docs/rca/2026-12-25-credit-past-the-end.md |
-| owes-lift | the other duties | open |
-| mm-left-path | `owes_left` over the lives | open |
+| owes-lift | `Control`, `Challenge`, and past the handshake `Crypto` and its `Probe`s (`home_begun.rs`) | done, for a client at one address |
+| owes-lift | `Stream`: bytes and ends sent before (`home_sent.rs`; quic's h3s_sent.rs), new bytes (`home_new.rs`, `home_short.rs`; h3s_new.rs) | done, but for the four reasons of row mm-held-up |
+| owes-lift | `Reset`: sent before, asked by the client, or with a `cut_ground` (`home_reset.rs`, `home_replies.rs`; h3s_queued.rs, h3s_cuts.rs) | done; left: a request our GOAWAY excluded, an empty one (row mm-reset-late has two cases for a ruling) |
+| owes-lift | `Reply` (`home_replies.rs`) | done, when a full datagram may go and no ten streams are busy |
+| owes-lift | `Wake`: a loss time, an acknowledgement due, the 1-RTT probe timeout (`home_wake.rs`, `home_near.rs`, `came_when.rs`) | done; left: row mm-loss-time-kept, the handshake's spaces |
+| owes-lift | `Close`, `Persist`, the handshake's `Crypto` and `Probe` before it is complete | open |
+| owes-streams-lift, mm-echo-cap, mm-id-draw | `Streams`, `Echo`, `NewId` | open; the last two need a ruling |
+| mm-left-path | `owes_left` over the lives | done for a client at one address, where nothing was left; open for one that moved |
 
 RCA: docs/rca/2026-12-25-room-of-another-path.md. Accepted and refused histories: `crates/shell/src/critic/held.rs`.
 
@@ -35,3 +41,18 @@ RCA: docs/rca/2026-12-25-room-of-another-path.md. Accepted and refused histories
 same lives (`cut_run::lemma_cut`, `lemma_cut_lives`), so every lemma on the end of a run (`home_*`, `settling`) holds of the wait as it stands:
 `resting::lemma_cut_home` hands a proof the cut run and the client's one address. A duty proved is added to `master::lifted`, and its lemma to
 `resting::lemma_duties`. The critics are in `critic/rests.rs`.
+
+`life_ok` asks `asleep_ok` of every wait; `rests` says it of `lifted` duties, of waits the open connection outlived (`works_on`), of a client that
+stayed at one address. `moves::lives_asleep` (row moves-lift) asks it of every clock read: it needs every duty, and so what row owes-lift lists.
+
+## What a proof of "nothing is owed" stands on
+
+1. **Of the acts**: the duty's words, over `frames_out`, `frames_in`, `is_acked` and `is_lost` (`home_frames.rs`, `linked`).
+2. **Of recovery's history** (`LdRun`): a claim that counts as sent is in a packet in flight, in one decided whose report waits, or was
+   acknowledged (`ld_held`, `ld_set`); a frame of a stream is in each packet that the streams say (`ld_caught`).
+3. **Of the streams** (`Streams::wf`): what is not pending was told (`told.rs`), and what the client acknowledged the sending part knows.
+4. **Of the glue** (`h3s_held_ok`): what HTTP/3 wrote is in the stream, in the queue, or the stream was reset; what it read and did not
+   answer it can still answer, or it asks for nothing, or was reset (`h3s_quits`, `open_fits` in `rx_h3`).
+5. **At rest**: a poll that returned no datagram, with room for a full one by the acts (`home_fits.rs`), leaves nothing pending (`tx_clear`).
+
+A new duty needs its line in 1 and one of 2 to 4; 5 is there for all.
