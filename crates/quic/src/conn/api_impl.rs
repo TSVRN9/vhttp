@@ -170,7 +170,7 @@ impl ConnApi for Connection {
             lemma_bridge_polled();
             lemma_bridge_streams_view();
             super::api_lemmas::lemma_acks_polled(o, *self, now, r);
-            lemma_step_echoes(o, *self, match r { Some(d) => Some(d@), None => None });
+            lemma_step_echoes(o, *self, if r is Some { Some((r->0)@) } else { None });
             lemma_step_poll_transmit(o, *self, now, r);
             self.lemma_conn_peer_inv();
             self.lemma_rx_ok();
