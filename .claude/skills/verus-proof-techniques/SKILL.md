@@ -574,3 +574,10 @@ To carry an invariant through many ops that already have a step relation (`writt
 `inv(old) ==> inv(new)` to the relation. It is reflexive and transitive by its form, so the composition lemmas hold as they are, and only
 the ops that move what the invariant reads have something to prove.
 
+**From cl-actok, the last seed run**
+- **Before you delete a broadcast lemma, look for its group.** "Uncalled" counts calls by name. A member of a `broadcast group` is used by every module that has `broadcast use` of the group; run those modules
+  (docs/rca/2026-12-26-broadcast-lemma-deleted.md). Better: make it a plain lemma and call it.
+- **A seed run whose seed 0 fails costs five Verus runs**, 75 minutes for quic. Run `scripts/quick.sh CRATE` (one run) first.
+- **Four fns over the budget, one cut each**: an exec fn's rare branch (a close, a refusal) in a fn of its own whose contract is copied from the fn it ends in (`shut_gated_b`: 92% to 42%); two state steps in a row as one fn with the
+  first one's contract (`settle_ids`: 78% to 55%); a loop's body as a fn (`stop_at`: 87% to 23%); the arithmetic half of a step lemma apart from its quantifiers (`lemma_mid_sums`: 113% to 28%).
+- **`reveal` of four opaque halves of `wf` where one is read** (`ctl_credit_b`): 11.2M on one seed; `assert(entry_ok(..)) by { reveal(wf_entries); }` alone is 61% at most.
