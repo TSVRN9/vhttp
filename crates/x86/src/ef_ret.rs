@@ -823,6 +823,19 @@ proof fn lemma_frs_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y: 
     assert(fr_like(fr_on(c, i), y.st0.frs@[i]));
 }
 
+/// No copy of a constant is in the caller's area, which may be written.
+proof fn lemma_copies_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
+    requires gone(t, we, f, b, v1, acts, stk, s),
+    ensures forall|k: nat, a: nat, y: u64| #[trigger] on_copy(v1.kn, v1.mem, k, a, y) ==> !b_to(t, b, v1, acts, stk, s).lent.contains(y),
+{
+    let b2 = b_to(t, b, v1, acts, stk, s);
+    lemma_last_ok(t, we, f, b, v1, acts, stk, s);
+    assert forall|k: nat, a: nat, y: u64| #[trigger] on_copy(v1.kn, v1.mem, k, a, y) implies !b2.lent.contains(y) by {
+        crate::ef_call::lemma_copy_ro(v1.kn, v1.mem, v1.l, s, k, a, y);
+        if b2.lent.contains(y) { assert(on_stack(we, y)) by { reveal(stands); } assert(b.s0.wr.contains(y)); }
+    }
+}
+
 /// What the callee left to the caller, and the caller to those below it.
 proof fn lemma_calm_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
     requires gone(t, we, f, b, v1, acts, stk, s),
@@ -845,6 +858,7 @@ proof fn lemma_calm_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
     assert(owned(v2)) by { reveal(act_mir); assert(vw(b.kn, v1.mem, v1.l, a) == v2); }
     crate::ef_seg::lemma_lows_same(b2.low, v1.mem, v1.mem);
     assert(calm(b2, v2));
+    lemma_copies_to(t, we, f, b, v1, acts, stk, s);
     crate::ef_ours::lemma_ours_objs(b.kn, v1.mem, v1.l, s);
     assert forall|k: nat, x: u64| #[trigger] on_obj(v2.mem, v2.l, k, x) && b2.lent.contains(x) implies k >= b2.since && b2.sees by {
         assert(on_obj(v1.mem, v1.l, k, x));
@@ -1045,7 +1059,7 @@ proof fn lemma_heap_to(we: We, kn: Known, mem: Mem, l: Lie, s: MState, s2: MStat
 proof fn lemma_may_ok_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
     requires gone(t, we, f, b, v1, acts, stk, s), b.z.rsp0 + 8 <= u64::MAX, b.z.ctx.fs == b.lay.fs,
     ensures ({ let (b2, hs) = (b_to(t, b, v1, acts, stk, s), fun(t, acts.last()).hs@); may_ok(b2.q.may, b2.lay, s) && holes_ok(hs, b2.q.may, b2.lay)
-        && forall|x: u64| in_hole(hs, b2.lay, x) || #[trigger] b2.lent.contains(x) ==> b2.q.may.contains((x, true)) && b2.q.lv.contains(x) }),
+        && forall|x: u64| in_hole(hs, b2.lay, x) || #[trigger] b2.lent.contains(x) ==> b2.q.may.contains((x, true)) && (crate::ef_seg::hid(b2, x) || b2.q.lv.contains(x)) }),
 {
     let (hs, b2) = (fun(t, acts.last()).hs@, b_to(t, b, v1, acts, stk, s));
     assert forall|z: u64, wr: bool| #[trigger] b2.q.may.contains((z, wr)) implies s.mem.dom().contains(z) && b2.q.may.contains((z, false)) && (wr ==> s.wr.contains(z) && !(b2.lay.rsp <= z < high(b2.lay))) by {

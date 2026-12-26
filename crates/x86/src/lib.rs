@@ -165,6 +165,8 @@ pub mod ef_alike;
 pub mod ef_copy;
 pub mod ef_noop;
 pub mod ef_iv;
+pub mod ef_joined;
+pub mod ef_lent;
 pub mod ef_nums;
 pub mod iv;
 pub mod ef_off;

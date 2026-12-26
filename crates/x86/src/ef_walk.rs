@@ -915,7 +915,7 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
     }
 }
 
-/// Where the machine's step is refused: with its registers stated anew (`ef_tidy`) if it can go then, else MIR goes on.
+/// Where the machine's step is refused: with its registers stated anew (`ef_tidy`) if it can go then, or with what may be read told of in one piece (`ef_joined`), else MIR goes on.
 fn anew_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, st), fuel > 0,
     ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, st, h),
@@ -926,7 +926,7 @@ fn anew_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     let t = crate::ef_tidy::tidy(g.stk, a, facts, m);
     let ghost a1 = *a;
     proof { lemma_node_ext(*z, f, bs@, a0, a1, facts@, *m, st); }
-    if let Some(m2) = t {
+    let t = if let Some(m2) = t {
         // no copy is kept while the walk goes on
         let goes = {
             let mut b = arena_clone(a);
@@ -946,8 +946,43 @@ fn anew_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
             }
             return ok;
         }
+        Some(m2)
+    } else { None };
+    let ghost a2 = *a;
+    let f3 = crate::ef_joined::joined(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), a, crate::ef_path::facts_copy(facts));
+    let ghost (aj, gj) = (*a, f3@);
+    proof { lemma_ext_trans(a0, a2, aj); lemma_node_ext(*z, f, bs@, a0, aj, facts@, *m, st); }
+    let f3 = crate::ef_lent::off_lent(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, f3, &m.log);
+    let ghost (a3, g3) = (*a, f3@);
+    proof {
+        lemma_ext_trans(a0, aj, a3);
+        lemma_node_ext(*z, f, bs@, a0, a3, facts@, *m, st);
+        crate::tv_cut::lemma_facts_ext(aj, a3, facts@);
+        crate::ef_wide::lemma_wider_on(crate::ef_led::tab(z.t), f as nat, aj, a3, facts@, gj, g3);
     }
-    let ghost at = a1;
+    if f3.len() > facts.len() {
+        let goes = {
+            let mut b = arena_clone(a);
+            let mut m3 = match &t { Some(m2) => ms_clone(m2, m2.pc), None => ms_clone(m, m.pc) };
+            proof { match &t { Some(m2) => { lemma_view(a3.ns@, g.stk, *m2, m3); } None => { lemma_view(a3.ns@, g.stk, *m, m3); } } assert(b.ns@ == a3.ns@); }
+            one(g, &mut b, &f3, &mut m3).is_some()
+        };
+        if goes {
+            let m3 = ms_clone(m, m.pc);
+            proof { lemma_view(a3.ns@, g.stk, *m, m3); }
+            let ok = walk(z, f, bs, a, f3, m3, st, h, fuel - 1, lg);
+            proof {
+                lemma_ext_trans(a0, a3, *a);
+                if ok {
+                    crate::ef_led::lemma_led_like(*z, f as nat, a3.ns@, g3, *m, st, m3, st, h);
+                    assert(led(*z, f as nat, a3.ns@, facts@, *m, st, h)) by { reveal(crate::ef_wide::wider); crate::ef_led::lemma_led_begun(*z, f as nat, a3.ns@, facts@, g3, *m, st, h); }
+                    lemma_led_back(*z, f as nat, a0, a3, facts@, *m, st, h);
+                }
+            }
+            return ok;
+        }
+    }
+    let ghost at = a3;
     let hint = crate::ef_peek::peek(g, a, facts, m);
     let ghost a1 = *a;
     proof { lemma_ext_trans(a0, at, a1); lemma_node_ext(*z, f, bs@, a0, a1, facts@, *m, st); }

@@ -230,7 +230,7 @@ impl Fits {
             if r.cans.iter().any(|d| d.t == t) { continue; }
             let g = var(&mut r.a, V_GPR + x.r);
             let g = x86::tv_term::low(&mut r.a, x.n, g);
-            r.cans.push(Rd { t, n: x.n as u64, w: Some(x86::ef_act::Old { n: x.n, t: g }), h: 0 });
+            r.cans.push(Rd { t, n: x.n as u64, w: Some(x86::ef_act::Old { n: x.n, t: g }), h: x.n as u64 });
         }
         for l in &c.st.frs[0].locs { if let LK::Pub(t, ..) = l { if let Some(d) = c.cans.iter().find(|d| d.t == *t) { r.cans.push(Rd { t: d.t, n: d.n, w: None, h: 0 }); } } }
         // a fact on an argument that is elsewhere now says nothing

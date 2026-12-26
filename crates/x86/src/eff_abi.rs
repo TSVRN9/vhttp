@@ -107,9 +107,10 @@ pub open spec fn bytes_rep(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, ph: nat, rd
     forall|i: int| 0 <= i < bs.len() ==> #[trigger] byte_rep(kn, mem, l, bs, ph, i, rd)
 }
 
-/// The eight bytes of the word that `x` is in are in `d`.
+/// The eight bytes of the word that `x` is in are in `d`, and it is not the last word there is: whatever is mapped ends before the addresses do, so bytes that may be read one
+/// by one lie side by side without a wrap (`ef_joined`).
 #[verifier::opaque]
-pub open spec fn full(d: Set<u64>, x: u64) -> bool { forall|y: u64| y / 8 == x / 8 ==> #[trigger] d.contains(y) }
+pub open spec fn full(d: Set<u64>, x: u64) -> bool { x < 0xffff_ffff_ffff_fff8 && forall|y: u64| y / 8 == x / 8 ==> #[trigger] d.contains(y) }
 
 pub proof fn lemma_full(d: Set<u64>, x: u64, y: u64)
     requires full(d, x), y / 8 == x / 8,

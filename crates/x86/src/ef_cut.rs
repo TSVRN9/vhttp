@@ -75,16 +75,16 @@ pub struct Stop { pub f: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, p
 /// Byte `x` is in an area of the allocator.
 pub open spec fn areas(s: MState, hp: u64, x: int) -> bool { exists|c: int| 0 <= c < 64 && (#[trigger] crate::alloc_rep::view(s, hp)[c]).lo <= x < crate::alloc_rep::view(s, hp)[c].end }
 
-/// `may` has the holes of the function's frame and the area lent, to write too; what may be read is just what is free and the holes.
+/// `may` has the holes of the function's frame and the area lent, to write too; what may be read is just what is free and the holes. `lv` has them if an object may be there.
 pub open spec fn may_has(b: Bk, hs: Seq<Hole>) -> bool {
-    &&& forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) ==> b.q.may.contains((x, false)) && b.q.may.contains((x, true)) && b.q.lv.contains(x)
+    &&& forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) ==> b.q.may.contains((x, false)) && b.q.may.contains((x, true)) && (hid(b, x) || b.q.lv.contains(x))
     &&& forall|x: u64| #[trigger] b.q.may.contains((x, false)) <==> free(b, x) || in_hole(hs, b.lay, x)
 }
 
-/// What `lv` has, and nothing else: the bytes that are none of the allocator's when the piece begins, and where it may make objects.
-pub open spec fn lv_in(b: Bk, hs: Seq<Hole>) -> bool { forall|x: u64| #[trigger] b.q.lv.contains(x) ==> ours(b.kn, b.l0.heap, b.s0.mem, x) || b.lent.contains(x) || in_hole(hs, b.lay, x) }
+/// What `lv` has, and nothing else: the bytes that are none of the allocator's when the piece begins, and where it may make objects; none of an area that the function does not see.
+pub open spec fn lv_in(b: Bk, hs: Seq<Hole>) -> bool { forall|x: u64| #[trigger] b.q.lv.contains(x) ==> !hid(b, x) && (ours(b.kn, b.l0.heap, b.s0.mem, x) || b.lent.contains(x) || in_hole(hs, b.lay, x)) }
 
-pub open spec fn lv_has(b: Bk) -> bool { forall|x: u64| #[trigger] ours(b.kn, b.l0.heap, b.s0.mem, x) ==> b.q.lv.contains(x) }
+pub open spec fn lv_has(b: Bk) -> bool { forall|x: u64| #[trigger] ours(b.kn, b.l0.heap, b.s0.mem, x) && !hid(b, x) ==> b.q.lv.contains(x) }
 
 pub open spec fn on_stack(we: We, x: u64) -> bool { we.floor <= x < we.top }
 
@@ -383,7 +383,7 @@ pub open spec fn may_next(b: Bk, hs: Seq<Hole>, v: Vw) -> ISet<(u64, bool)> {
 }
 
 /// `Rho::lv` of the piece: where MIR may have an object from the new cut on.
-pub open spec fn lv_next(b: Bk, hs: Seq<Hole>) -> ISet<u64> { ISet::new(|x: u64| ours(b.kn, b.l0.heap, b.s0.mem, x) || b.lent.contains(x) || in_hole(hs, b.lay, x)) }
+pub open spec fn lv_next(b: Bk, hs: Seq<Hole>) -> ISet<u64> { ISet::new(|x: u64| !hid(b, x) && (ours(b.kn, b.l0.heap, b.s0.mem, x) || b.lent.contains(x) || in_hole(hs, b.lay, x))) }
 
 /// It is in a word that is mapped whole.
 proof fn lemma_may_full(we: We, b: Bk, hs: Seq<Hole>, v: Vw, x: u64)
@@ -414,15 +414,15 @@ pub proof fn lemma_may_free(we: We, b: Bk, hs: Seq<Hole>, v: Vw)
     requires
         we.floor % 8 == 0, we.top % 8 == 0, we.floor <= b.lay.rsp, b.q.may == may_next(b, hs, v), b.floor == we.floor, deep(we, b), b.mem0 == v.mem, b.l0 == v.l, mem_rep(v.kn, v.mem, v.l, b.s0), may_ok(b.q.may, b.lay, b.s0), holes_ok(hs, b.q.may, b.lay),
         stack_there(we, b.s0), forall|x: u64| #[trigger] b.lent.contains(x) ==> b.lay.rsp + 8 <= x < we.top, b.lay.rsp <= we.top,
-        forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) ==> b.q.may.contains((x, true)) && b.q.lv.contains(x),
+        forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) ==> b.q.may.contains((x, true)) && (hid(b, x) || b.q.lv.contains(x)),
     ensures may_has(b, hs),
 {
     hide(mem_rep);
-    assert forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) implies b.q.may.contains((x, false)) && b.q.may.contains((x, true)) && b.q.lv.contains(x) by {
+    assert forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) implies b.q.may.contains((x, false)) && b.q.may.contains((x, true)) && (hid(b, x) || b.q.lv.contains(x)) by {
         if b.lent.contains(x) {} else {}
         assert(b.q.may.contains((x, true)));
         assert(b.q.may.contains((x, false)));
-        assert(b.q.lv.contains(x));
+        assert(hid(b, x) || b.q.lv.contains(x));
     }
     assert forall|x: u64| #[trigger] b.q.may.contains((x, false)) implies free(b, x) || in_hole(hs, b.lay, x) by {
         if !in_hole(hs, b.lay, x) && !free(b, x) { lemma_may_full(we, b, hs, v, x); }
@@ -439,7 +439,7 @@ pub proof fn lemma_may_free(we: We, b: Bk, hs: Seq<Hole>, v: Vw)
     assert forall|x: u64| #[trigger] b.q.may.contains((x, false)) <==> free(b, x) || in_hole(hs, b.lay, x) by {
         if b.q.may.contains((x, false)) { assert(free(b, x) || in_hole(hs, b.lay, x)); }
     }
-    assert forall|x: u64| #[trigger] in_hole(hs, b.lay, x) implies b.q.may.contains((x, false)) && b.q.may.contains((x, true)) && b.q.lv.contains(x) by { let _ = b.lent.contains(x); }
+    assert forall|x: u64| #[trigger] in_hole(hs, b.lay, x) implies b.q.may.contains((x, false)) && b.q.may.contains((x, true)) && (hid(b, x) || b.q.lv.contains(x)) by { let _ = b.lent.contains(x); }
     assert(may_has(b, hs));
 }
 
@@ -825,9 +825,9 @@ proof fn lemma_cans_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts:
     assert(v.kn == b.kn && mem_now(ns, b.q, b.lay, b.s0, m.log@, p.s) && b2.q.mem == p.s.mem);
     lemma_ended(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
     lemma_mem_next(t, we, w, c.f as nat, ns, facts, m, st, b, v, p, b2.s0);
-    assert forall|x: u64| #[trigger] b2.q.lv.contains(x) implies b.q.lv.contains(x) || ours(b.kn, b.l0.heap, p.s.mem, x) by { if !ours(b.kn, b.l0.heap, p.s.mem, x) { let _ = b.lent.contains(x); } }
+    assert forall|x: u64| #[trigger] b2.q.lv.contains(x) implies !hid(b, x) && (b.q.lv.contains(x) || ours(b.kn, b.l0.heap, p.s.mem, x)) by { assert(!hid(b2, x)); if !ours(b.kn, b.l0.heap, p.s.mem, x) { let _ = b.lent.contains(x); } }
     crate::ef_olds::lemma_flows(t, we, c.f as nat, ns, b, m.log@, p.s, b2.q);
-    assert forall|x: u64| #[trigger] ours(b.kn, b.l0.heap, b.s0.mem, x) implies b2.q.lv.contains(x) by { assert(ours(b.kn, b.l0.heap, p.s.mem, x)); }
+    assert forall|x: u64| #[trigger] ours(b.kn, b.l0.heap, b.s0.mem, x) && !hid(b, x) implies b2.q.lv.contains(x) by { assert(ours(b.kn, b.l0.heap, p.s.mem, x)); assert(!hid(b2, x)); }
     crate::ef_olds::lemma_lasts(t, we, c.f as nat, ns, b, m.log@, b2.q);
     crate::ef_cans::lemma_rds_next(t, we, c.f as nat, b, b2, c.a.ns@, q2, c.cans@, now(ns, b.q, m.log@));
 }

@@ -44,7 +44,8 @@ proof fn lemma_held(t: Tab, we: We, f: nat, ns: Seq<Node>, b: Bk, p: usize, c: u
         assert(b.lay.rsp - u.hs@[j].off <= z < b.lay.rsp - u.hs@[j].off + u.hs@[j].n);
         assert(in_hole(u.hs@, b.lay, z));
         // names the byte for `may_has`
-        assert(!b.lent.contains(z) || b.q.lv.contains(z));
+        assert(!b.lent.contains(z)) by { reveal(stands); }
+        assert(crate::ef_seg::hid(b, z) || b.q.lv.contains(z));
     }
 }
 
@@ -101,7 +102,7 @@ pub fn outright(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &Arena, 
             r.set(i, Fact { t: d, v: 0 });
             proof {
                 reveal(wider);
-                assert forall|we: We, b: Bk| #[trigger] begun(t, we, f, b) && pinned(b) && b.lay.rsp % 16 == 8 && facts_ok(a.ns@, b.q, f0) implies facts_ok(a.ns@, b.q, r@) by {
+                assert forall|we: We, b: Bk| #[trigger] begun(t, we, f, b) && pinned(b) && b.lay.rsp % 16 == 8 && b.q.vars.len() >= V_CUT && facts_ok(a.ns@, b.q, f0) implies facts_ok(a.ns@, b.q, r@) by {
                     assert(facts_ok(a.ns@, b.q, r0));
                     assert(val(a.ns@, b.q, r0[i as int].t) == 0);
                     lemma_held(t, we, f, a.ns@, b, p, c, n);
@@ -136,7 +137,7 @@ fn live1(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, Gho
         crate::tv_cut::lemma_facts_ext(a0, *a, f0);
         crate::tv_cut::lemma_facts_ext(a0, *a, r0);
         assert(hole_has(*u, c, n));
-        assert forall|we: We, b: Bk| #[trigger] begun(t, we, f, b) && pinned(b) && b.lay.rsp % 16 == 8 && facts_ok(a.ns@, b.q, f0) implies facts_ok(a.ns@, b.q, r@) by {
+        assert forall|we: We, b: Bk| #[trigger] begun(t, we, f, b) && pinned(b) && b.lay.rsp % 16 == 8 && b.q.vars.len() >= V_CUT && facts_ok(a.ns@, b.q, f0) implies facts_ok(a.ns@, b.q, r@) by {
             assert(facts_ok(a0.ns@, b.q, f0));
             assert(facts_ok(a0.ns@, b.q, r0));
             assert(facts_ok(a.ns@, b.q, r0));

@@ -23,7 +23,22 @@ verus! {
 /// At every beginning of a piece of the function where the facts `f0` hold, `f1` do.
 #[verifier::opaque]
 pub open spec fn wider(t: Tab, f: nat, ns: Seq<Node>, f0: Seq<Fact>, f1: Seq<Fact>) -> bool {
-    forall|we: We, b: Bk| #[trigger] begun(t, we, f, b) && pinned(b) && b.lay.rsp % 16 == 8 && facts_ok(ns, b.q, f0) ==> facts_ok(ns, b.q, f1)
+    forall|we: We, b: Bk| #[trigger] begun(t, we, f, b) && pinned(b) && b.lay.rsp % 16 == 8 && b.q.vars.len() >= V_CUT && facts_ok(ns, b.q, f0) ==> facts_ok(ns, b.q, f1)
+}
+
+/// One after the other.
+pub proof fn lemma_wider_on(t: Tab, f: nat, a: Arena, a1: Arena, f0: Seq<Fact>, f1: Seq<Fact>, f2: Seq<Fact>)
+    requires ext(a, a1), facts_in(a.ns@, f0), facts_in(a.ns@, f1), wider(t, f, a.ns@, f0, f1), wider(t, f, a1.ns@, f1, f2),
+    ensures wider(t, f, a1.ns@, f0, f2),
+{
+    reveal(wider);
+    crate::tv_cut::lemma_facts_ext(a, a1, f0);
+    crate::tv_cut::lemma_facts_ext(a, a1, f1);
+    assert forall|we: We, b: Bk| #[trigger] begun(t, we, f, b) && pinned(b) && b.lay.rsp % 16 == 8 && b.q.vars.len() >= V_CUT && facts_ok(a1.ns@, b.q, f0) implies facts_ok(a1.ns@, b.q, f2) by {
+        assert(facts_ok(a.ns@, b.q, f0));
+        assert(facts_ok(a.ns@, b.q, f1));
+        assert(facts_ok(a1.ns@, b.q, f1));
+    }
 }
 
 /// The holes are whole blocks of `g` bytes from the stack pointer down.
@@ -184,7 +199,7 @@ fn level_of(a: &Arena, x: &Fact) -> (r: Option<(usize, u64)>)
 }
 
 /// Fact `x`: fewer than eight bytes may be read at a place.
-fn part_at(a: &Arena, x: &Fact) -> (r: Option<(usize, u64)>)
+pub fn part_at(a: &Arena, x: &Fact) -> (r: Option<(usize, u64)>)
     requires a.wf(), a.has(x.t),
     ensures r matches Some((p, n)) ==> a.has(p) && 0 < n < 8 && forall|q: Rho| #[trigger] val(a.ns@, q, x.t) == x.v ==> may_at(q.may, val(a.ns@, q, p), n, false),
 {
@@ -199,7 +214,7 @@ fn part_at(a: &Arena, x: &Fact) -> (r: Option<(usize, u64)>)
     None
 }
 
-fn there_x(fs: &Vec<Fact>, t: usize) -> (r: bool)
+pub fn there_x(fs: &Vec<Fact>, t: usize) -> (r: bool)
 {
     let mut i: usize = 0;
     while i < fs.len()
@@ -226,7 +241,7 @@ proof fn lemma_more(t: Tab, f: nat, a: Arena, a1: Arena, f0: Seq<Fact>, f1: Seq<
     crate::tv_cut::lemma_facts_ext(a, a1, f0);
     crate::tv_cut::lemma_facts_ext(a, a1, f1);
     let r = f1.push(Fact { t: z, v: 1 });
-    assert forall|we: We, b: Bk| #[trigger] begun(t, we, f, b) && pinned(b) && b.lay.rsp % 16 == 8 && facts_ok(a1.ns@, b.q, f0) implies facts_ok(a1.ns@, b.q, r) by {
+    assert forall|we: We, b: Bk| #[trigger] begun(t, we, f, b) && pinned(b) && b.lay.rsp % 16 == 8 && b.q.vars.len() >= V_CUT && facts_ok(a1.ns@, b.q, f0) implies facts_ok(a1.ns@, b.q, r) by {
         assert(facts_ok(a.ns@, b.q, f0));
         assert(facts_ok(a.ns@, b.q, f1));
         assert(facts_ok(a1.ns@, b.q, f1));

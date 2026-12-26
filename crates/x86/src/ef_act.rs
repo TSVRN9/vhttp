@@ -73,6 +73,11 @@ pub struct Rd { pub t: usize, pub n: u64, pub w: Option<Old>, pub h: u64 }
 #[derive(Clone, Copy)]
 pub struct Old { pub n: u8, pub t: usize }
 
+/// What the list says is in a place is said only of bytes that it says are none of the allocator's.
+pub open spec fn olds_held(es: Seq<Rd>) -> bool { forall|i: int| 0 <= i < es.len() ==> old_held(#[trigger] es[i]) }
+
+pub open spec fn old_held(e: Rd) -> bool { e.w matches Some(o) ==> o.n <= e.h }
+
 /// The list says what is in some of its places.
 pub open spec fn has_old(es: Seq<Rd>) -> bool { exists|i: int| 0 <= i < es.len() && (#[trigger] es[i]).w is Some }
 
@@ -303,7 +308,7 @@ pub open spec fn waits(t: Tab, acts: Seq<Act>, u: Up, kn: Known, mem: Mem, l: Li
 pub open spec fn old_at(lv: ISet<u64>, mem: Map<u64, u8>, at: u64, n: u8, x: u64) -> bool { lv_at(lv, at, n as u64) ==> le_bytes(mem, at, n as nat) == x }
 
 /// `Rho::lv` of the caller's next piece when the callee returns to `a`.
-pub open spec fn lv_of(t: Tab, a: Act, kn: Known, heap: bool, mm: Map<u64, u8>) -> ISet<u64> { ISet::new(|x: u64| ours(kn, heap, mm, x) || a.given.contains(x) || in_hole(fun(t, a).hs@, a.lay, x)) }
+pub open spec fn lv_of(t: Tab, a: Act, kn: Known, heap: bool, mm: Map<u64, u8>) -> ISet<u64> { ISet::new(|x: u64| (fun(t, a).sees || !a.given.contains(x)) && (ours(kn, heap, mm, x) || a.given.contains(x) || in_hole(fun(t, a).hs@, a.lay, x))) }
 
 pub open spec fn old_waits(t: Tab, a: Act, e: Rd, lv: ISet<u64>, mm: Map<u64, u8>) -> bool {
     e.h <= e.n && lv_at(lv, tv(t, a, e.t), e.h) && (e.w matches Some(o) ==> n_ok(o.n) && o.n <= e.n && old_at(lv, mm, tv(t, a, e.t), o.n, tv(t, a, o.t)))

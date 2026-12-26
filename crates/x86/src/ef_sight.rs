@@ -751,7 +751,7 @@ proof fn lemma_calm_see(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, cs: Seq<Ck
         assert forall|j: nat, x: u64| #[trigger] on_obj(v2.mem, v2.l, j, x) implies b.q.may.contains((x, false)) && b.q.lv.contains(x) && (v2.mem.objs[j as int].wr ==> b.q.may.contains((x, true))) && (b.lent.contains(x) ==> j >= b.since && b.sees) by {
             if j != k { assert(on_obj(v.mem, v.l, j, x)); } else { assert(b.s0.mem.dom().contains(x)); }
         }
-        assert forall|j: nat, c: nat, x: u64| #[trigger] on_copy(v2.kn, v2.mem, j, c, x) implies b.q.may.contains((x, false)) && b.q.lv.contains(x) by { assert(on_copy(v.kn, v.mem, j, c, x)); }
+        assert forall|j: nat, c: nat, x: u64| #[trigger] on_copy(v2.kn, v2.mem, j, c, x) implies b.q.may.contains((x, false)) && b.q.lv.contains(x) && !b.lent.contains(x) by { assert(on_copy(v.kn, v.mem, j, c, x)); }
     }
     assert forall|j: nat| #[trigger] is_block(v2.mem, v2.l, j) == is_block(v.mem, v.l, j) by {}
     crate::ef_frame::thm_laid(v.mem, v.l, b.f, locs_of(p.c.stk), v2.mem, v2.l);

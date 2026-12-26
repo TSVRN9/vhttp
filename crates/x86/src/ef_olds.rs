@@ -214,19 +214,19 @@ pub proof fn lemma_idle(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: S
     assert forall|x: u64| #[trigger] higher(b, x) implies p.s.mem[x] == b.s0.mem[x] by { assert(!(b.floor <= x < b.lay.rsp)); }
 }
 
-/// The bytes of `lv` are those that are none of the allocator's: the stack is none of its.
+/// The bytes of `lv` are those that are none of the allocator's, less an area that the function does not see: the stack is none of its.
 pub proof fn lemma_lv_ours(t: Tab, we: We, f: nat, b: Bk)
     requires footing(t, we, f, b),
-    ensures forall|x: u64| #[trigger] b.q.lv.contains(x) == ours(b.kn, b.l0.heap, b.s0.mem, x),
+    ensures forall|x: u64| #[trigger] b.q.lv.contains(x) == (ours(b.kn, b.l0.heap, b.s0.mem, x) && !hid(b, x)),
 {
     let hs = t.funs[f as int].hs@;
-    assert forall|x: u64| #[trigger] b.q.lv.contains(x) == ours(b.kn, b.l0.heap, b.s0.mem, x) by {
+    assert forall|x: u64| #[trigger] b.q.lv.contains(x) == (ours(b.kn, b.l0.heap, b.s0.mem, x) && !hid(b, x)) by {
+        if b.q.lv.contains(x) { assert(lv_in(b, hs)); }
         if b.q.lv.contains(x) && !ours(b.kn, b.l0.heap, b.s0.mem, x) {
-            assert(lv_in(b, hs));
             assert(on_stack(we, x)) by { reveal(stands); let _ = b.lent.contains(x); }
             crate::ef_ours::lemma_ours_off(b.kn, b.l0.heap, b.s0, x);
         }
-        if ours(b.kn, b.l0.heap, b.s0.mem, x) { assert(lv_has(b)); }
+        if ours(b.kn, b.l0.heap, b.s0.mem, x) && !hid(b, x) { assert(lv_has(b)); }
     }
 }
 
@@ -234,7 +234,7 @@ pub proof fn lemma_lv_ours(t: Tab, we: We, f: nat, b: Bk)
 pub proof fn lemma_flows(t: Tab, we: We, f: nat, ns: Seq<Node>, b: Bk, log: Seq<Wr>, s: MState, q2: Rho)
     requires
         footing(t, we, f, b), mem_now(ns, b.q, b.lay, b.s0, log, s), ours_same(b.kn, b.l0.heap, b.s0.mem, s.mem), q2.mem == s.mem,
-        forall|x: u64| #[trigger] q2.lv.contains(x) && b.q.may.contains((x, false)) ==> b.q.lv.contains(x) || ours(b.kn, b.l0.heap, s.mem, x),
+        forall|x: u64| #[trigger] q2.lv.contains(x) && b.q.may.contains((x, false)) ==> !hid(b, x) && (b.q.lv.contains(x) || ours(b.kn, b.l0.heap, s.mem, x)),
     ensures flows(crate::ef_cans::now(ns, b.q, log), q2),
 {
     let q = crate::ef_cans::now(ns, b.q, log);
@@ -247,10 +247,39 @@ pub proof fn lemma_flows(t: Tab, we: We, f: nat, ns: Seq<Node>, b: Bk, log: Seq<
 
 /// What is none of the allocator's stays so over a piece.
 pub proof fn lemma_lasts(t: Tab, we: We, f: nat, ns: Seq<Node>, b: Bk, log: Seq<Wr>, q2: Rho)
-    requires footing(t, we, f, b), forall|x: u64| #[trigger] ours(b.kn, b.l0.heap, b.s0.mem, x) ==> q2.lv.contains(x),
+    requires footing(t, we, f, b), forall|x: u64| #[trigger] ours(b.kn, b.l0.heap, b.s0.mem, x) && !hid(b, x) && b.q.may.contains((x, false)) ==> q2.lv.contains(x),
     ensures crate::ef_cans::lasts(crate::ef_cans::now(ns, b.q, log), q2),
 {
     lemma_lv_ours(t, we, f, b);
+}
+
+/// The same with the bytes, for a piece of the same memory.
+pub proof fn lemma_keeps_on(t: Tab, we: We, f: nat, ns: Seq<Node>, b: Bk, log: Seq<Wr>, s: MState, q2: Rho)
+    requires
+        footing(t, we, f, b), mem_now(ns, b.q, b.lay, b.s0, log, s), q2.mem == s.mem,
+        forall|x: u64| #[trigger] ours(b.kn, b.l0.heap, b.s0.mem, x) && !hid(b, x) && b.q.may.contains((x, false)) ==> q2.lv.contains(x),
+    ensures crate::ef_cans::keeps(crate::ef_cans::now(ns, b.q, log), q2),
+{
+    let q = crate::ef_cans::now(ns, b.q, log);
+    lemma_lv_ours(t, we, f, b);
+    assert forall|x: u64| #[trigger] q.lv.contains(x) && q.may.contains((x, false)) implies q2.lv.contains(x) && q2.mem[x] == q.mem[x] by {
+        assert(!priv_at(b.q.may, b.lay, x));
+        assert(s.mem[x] == lmem(ns, b.q, log)[x]);
+    }
+}
+
+pub fn olds_held_x(es: &Vec<Rd>) -> (r: bool)
+    ensures r ==> crate::ef_act::olds_held(es@),
+{
+    let mut i: usize = 0;
+    while i < es.len()
+        invariant i <= es@.len(), forall|j: int| 0 <= j < i ==> crate::ef_act::old_held(#[trigger] es@[j]),
+        decreases es@.len() - i,
+    {
+        if let Some(o) = es[i].w { if o.n as u64 > es[i].h { return false; } }
+        i += 1;
+    }
+    true
 }
 
 // ---- a block given back ----

@@ -197,7 +197,7 @@ pub open spec fn mach_sizes(u: Fun, u2: Fun, s: Site, c: Stop, x: Ent, m: MS) ->
     &&& c.m.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }) && c.m.x@.len() == 0 && c.m.log@.len() == 0 && c.m.stk@.len() == 0 && c.m.g@.len() == 16
     &&& m.g@.len() == 16 && s.m.g@.len() == 16
     &&& (if s.m.pc == OUT { x.d == 0 } else { 8 <= x.d }) && c.m.pc != OUT && x.d <= u.g.stk && x.d % 16 == 0 && has_left(u, u2, s.to == s.f, x.d) && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= x.d
-    &&& kept_sizes(u, u2, s, x) && site_slots(u, s, x) && still_calls(u, u2, s, m) && args_sent(u2, s, x, m) && (u2.area matches Some(k) ==> area_in(u, x.d, x.ar, k) && (x.ar matches Place::Frame(o) ==> area_clear(s, o, k)))
+    &&& kept_sizes(u, u2, s, x) && site_slots(u, s, x) && still_calls(u, u2, s, m) && args_sent(u2, s, x, m) && crate::ef_call::sure(u, c) && crate::ef_call::clear(u, u2, c, x) && (u2.area matches Some(k) ==> area_in(u, x.d, x.ar, k) && (x.ar matches Place::Frame(o) ==> area_clear(s, o, k)))
 }
 
 /// `has_left`.
@@ -245,6 +245,16 @@ fn args_sent_x(u2: &Fun, s: &Site, x: &Ent, m: &MS) -> (r: bool)
     true
 }
 
+/// `clear`.
+fn clear_x(u: &Fun, u2: &Fun, c: &Stop, x: &Ent) -> (r: bool)
+    ensures r ==> crate::ef_call::clear(*u, *u2, *c, *x),
+{
+    match (u2.area, &x.ar) {
+        (Some(k), Place::Frame(o)) => u2.sees || !crate::ef_olds::has_held_x(&c.cans) || inside_x(u, x.d, *o, k),
+        _ => true,
+    }
+}
+
 fn mach_sizes_x(u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &Ent, m: &MS) -> (r: bool)
     requires plain(s.a.ns@), plain(c.a.ns@), fun_ok(*u), fun_ok(*u2),
     ensures r ==> mach_sizes(*u, *u2, *s, *c, *x, *m),
@@ -252,7 +262,7 @@ fn mach_sizes_x(u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &Ent, m: &MS) -> (r: b
     if x.ids.len() != s.nv || x.ids2.len() != c.nv || c.m.pc != m.pc || !holes_same_x(&c.m.hs, &u2.hs) || !holes_same_x(&m.hs, &u.hs) || !is_free(&c.m.fl) || c.m.x.len() != 0 || c.m.log.len() != 0 || c.m.stk.len() != 0 { return false; }
     if c.m.g.len() != 16 || m.g.len() != 16 || s.m.g.len() != 16 || m.pc == OUT || (if s.m.pc == OUT { x.d != 0 } else { x.d < 8 }) || x.d > u.g.stk || x.d % 16 != 0 || !has_left_x(u, u2, s.to == s.f, x.d) || !under(u, x.d) || !site_slots_x(u, s, x) || !kept_sizes_x(u, u2, s, x) { return false; }
     if (u.still && m.log.len() > 0) || (!u2.still && (u.still || crate::ef_olds::has_old_x(&s.cans))) || (!u2.keeps && (u.keeps || crate::ef_olds::has_held_x(&s.cans))) { return false; }
-    if !args_sent_x(u2, s, x, m) { return false; }
+    if !args_sent_x(u2, s, x, m) || (!u.sees && u.area.is_some() && !crate::ef_olds::olds_held_x(&c.cans)) || !clear_x(u, u2, c, x) { return false; }
     match u2.area {
         Some(k) => area_in_x(u, x.d, &x.ar, k) && match x.ar { Place::Frame(o) => area_clear_x(s, o, k), _ => true },
         None => true,

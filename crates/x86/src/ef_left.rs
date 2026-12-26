@@ -467,6 +467,22 @@ proof fn lemma_quiet(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: B
     }
 }
 
+/// No copy of a constant is in the area lent, which may be written.
+proof fn lemma_copies_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
+    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), mem_rep(b.kn, p1.c.mem, l1, p1.s),
+    ensures forall|j: nat, a: nat, y: u64| #[trigger] on_copy(b.kn, p1.c.mem, j, a, y) ==> !b.lent.contains(y),
+{
+    hide(shapes);
+    hide(turns);
+    hide(mem_rep);
+    assert(b_left(t, c0, b, v, l1, p1).s0.wr == p1.s.wr);
+    assert(b.s0.wr.subset_of(p1.s.wr)) by { reveal(stirs); }
+    assert forall|j: nat, a: nat, y: u64| #[trigger] on_copy(b.kn, p1.c.mem, j, a, y) implies !b.lent.contains(y) by {
+        lemma_copy_ro(b.kn, p1.c.mem, l1, p1.s, j, a, y);
+        if b.lent.contains(y) { assert(on_stack(we, y)) by { reveal(stands); } assert(b.s0.wr.contains(y)); }
+    }
+}
+
 /// What may be reached now.
 proof fn lemma_reach_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
     requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), mem_rep(b.kn, p1.c.mem, l1, p1.s),
@@ -477,6 +493,7 @@ proof fn lemma_reach_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64,
     hide(mem_rep);
     reveal(stands);
     let (b1, v1) = (b_left(t, c0, b, v, l1, p1), v_left(v, l1, p1));
+    lemma_copies_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
     crate::ef_ours::lemma_ours_objs(b.kn, p1.c.mem, l1, p1.s);
     assert forall|j: nat, x: u64| #[trigger] on_obj(v1.mem, v1.l, j, x) implies
         b1.q.may.contains((x, false)) && b1.q.lv.contains(x) && (v1.mem.objs[j as int].wr ==> b1.q.may.contains((x, true))) && (b1.lent.contains(x) ==> j >= b1.since && b1.sees) by {

@@ -140,7 +140,7 @@ proof fn lemma_may_same(b: Bk, q2: Rho, hs: Seq<Hole>)
     ensures may_has(turned(b, q2), hs),
 {
     let b2 = turned(b, q2);
-    assert forall|x: u64| in_hole(hs, b2.lay, x) || #[trigger] b2.lent.contains(x) implies b2.q.may.contains((x, false)) && b2.q.may.contains((x, true)) && b2.q.lv.contains(x) by { let _ = b.lent.contains(x); }
+    assert forall|x: u64| in_hole(hs, b2.lay, x) || #[trigger] b2.lent.contains(x) implies b2.q.may.contains((x, false)) && b2.q.may.contains((x, true)) && (crate::ef_seg::hid(b2, x) || b2.q.lv.contains(x)) by { let _ = b.lent.contains(x); }
     assert forall|x: u64| #[trigger] b2.q.may.contains((x, false)) <==> free(b2, x) || in_hole(hs, b2.lay, x) by { assert(b.q.may.contains((x, false)) <==> free(b, x) || in_hole(hs, b.lay, x)); }
 }
 

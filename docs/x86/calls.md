@@ -225,6 +225,8 @@ or because no value is left between the bounds they give (`tv_few`).
 | of `u * c - w * c = k * c`, where `w <= u` and `u * c` does not wrap, `u - w = k`; of `!=` always | `ef_scale` |
 | `(b + i * k + d) - l * k` is `b + (i - l) * k + d`: LLVM takes the length of a ring off the address of an element, MIR off its index | `tv_rule_lin::r_at` |
 | an equation of the facts makes the two sides of an order one | `tv_ord::le_level` |
+| bytes that MIR reads one by one are a word that may be read: nothing that may be read is in the last word of the addresses (`eff_abi::full`), so places side by side do not wrap | `ef_joined` |
+| a load after a store to the area lent for the result, at a place that a pointer found in memory points at | a function that does not see its area has no object there, and nobody else has: `Rho::lv` leaves the area out (`ef_seg::hid`), so what is alive is off it. What such a function tells a callee of memory it tells only of what is alive (`ef_call::sure`), since the callee's `lv` may have the area again, and nothing is said to be alive over an area in one of the caller's holes (`ef_call::clear`) | `ef_lent` |
 | 128-bit sums, products and shifts are pairs of words | `ef_u128`, `tv_mir_wide` |
 | a slot written in parts and read whole, and the reverse | `tv_slots` |
 
@@ -263,9 +265,6 @@ body comes to such a state. For the depth, `byteq::avl::wf` bounds the height of
   allocator has a mark, and a pair at a cut of one asks for `we.heap`. The two change places at one cut, in `rt_start` after its call of `rt::alloc::init`, where no local of it has a place and the records are no longer seen
   (`tight` keeps every seen object off them). What makes the records a heap there is `rt_call::makes_heap`, the contract of `init`: a hypothesis on MIR, as `ef_tame::main_tame` is. To show besides: while the heap is
   not set up, the regions of `mem.maps` are writable, apart, and off the stack and the records.
-- A wide *load* over permissions of single bytes: a permission to read does not exclude address 0, so two side by side may wrap and are not one. Three functions at least (`expand_16`, `hkdf_expand_label_32_w`; `get_le_b` probably).
-- A load after a store to the area lent for the result, at a place on the heap that MIR reads (`PeerCids::use_next`: LLVM stores the `Vec` that it returns and then frees the one in the queue's slot). The facts tell the area apart from what the
-  function's arguments point at and from its frame, not from places found through memory. MIR has no rule by which they are apart: the caller has to show that nothing it hands over leads to the area.
 - `sends_plain` for the system calls that send, and `twins` at the first relation (all copies of a read-only constant have the same bytes).
 
 ### 2.5 The leaves

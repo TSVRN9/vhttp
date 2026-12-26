@@ -101,7 +101,7 @@ pub proof fn lemma_grown(ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, v2: Vw, p
             assert(same_shape(v.mem.objs[k as int], v2.mem.objs[k as int]));
             assert(on_obj(v.mem, v.l, k, x));
         }
-        assert forall|k: nat, a: nat, x: u64| #[trigger] on_copy(v2.kn, v2.mem, k, a, x) implies b.q.may.contains((x, false)) && b.q.lv.contains(x) by {
+        assert forall|k: nat, a: nat, x: u64| #[trigger] on_copy(v2.kn, v2.mem, k, a, x) implies b.q.may.contains((x, false)) && b.q.lv.contains(x) && !b.lent.contains(x) by {
             if k >= n { assert(v2.mem.objs[k as int].kind is Stack); }
             assert(same_shape(v.mem.objs[k as int], v2.mem.objs[k as int]));
             assert(on_copy(v.kn, v.mem, k, a, x));
