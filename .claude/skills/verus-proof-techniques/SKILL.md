@@ -581,3 +581,9 @@ the ops that move what the invariant reads have something to prove.
 - **Four fns over the budget, one cut each**: an exec fn's rare branch (a close, a refusal) in a fn of its own whose contract is copied from the fn it ends in (`shut_gated_b`: 92% to 42%); two state steps in a row as one fn with the
   first one's contract (`settle_ids`: 78% to 55%); a loop's body as a fn (`stop_at`: 87% to 23%); the arithmetic half of a step lemma apart from its quantifiers (`lemma_mid_sums`: 113% to 28%).
 - **`reveal` of four opaque halves of `wf` where one is read** (`ctl_credit_b`): 11.2M on one seed; `assert(entry_ok(..)) by { reveal(wf_entries); }` alone is 61% at most.
+- **`hide(tls)` in a lemma that only carries `owes` or `owing`** (`critic::cut::lemma_fin_due` 94% to 7%, `rests_sent::lemma_cut_owed` 122% to 21%): the profile names `tls!ext.spec_find` and `subrange` at generation 25. The same
+  lemma with sixty hides ran out: a `hide` has a price (`.._nondefault_fuel_definition`), and with three needless ones `born_on::lemma_takes_new` was at 88%; under 5% without them.
+- **A definition that gains a conjunct breaks the lemma that carries it over a cut** (`polls_end` gained `work_ends`; `rest_held::lemma_cut_polls`): after a merge, `grep -rn` each opaque spec fn it touched and run every module that
+  has a `reveal` of it.
+- **A failed seed 0 need not waste its logs**: hard-link `logs.*` away before the run ends; tools/rlreplay.py's `run` gives each file under the other seeds. The dear files alone (153 of 3110 above 3.5M) say in a quarter of an hour
+  what a new run says in two. It is no gate.
