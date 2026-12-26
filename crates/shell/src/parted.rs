@@ -177,24 +177,41 @@ pub open spec fn parted(h: Seq<Ev>, l: Life) -> bool {
     l.out.contains_key(3) ==> exists|gs: Seq<u64>| #[trigger] past_these(h, l, gs)
 }
 
+/// Of one GOAWAY, read off the control stream's bytes.
+#[verifier::spinoff_prover]
+proof fn lemma_goaway_one(h: Seq<Ev>, l: Life, gs: Seq<u64>, i: int, id: u64)
+    requires
+        parted(h, l),
+        l.out.contains_key(3),
+        l.out[3] == ctrl_preamble() + goaway_frames(gs) && varints(gs),
+        0 <= i < gs.len(),
+    ensures
+        past_one(h, l, gs[i], id),
+{
+    reveal(parted);
+    let g = choose|g: Seq<u64>| #[trigger] past_these(h, l, g);
+    let p = ctrl_preamble();
+    assert((p + goaway_frames(gs)).skip(p.len() as int) =~= goaway_frames(gs));
+    assert((p + goaway_frames(g)).skip(p.len() as int) =~= goaway_frames(g));
+    lemma_same_goaways(gs, g);
+    assert(past_one(h, l, g[i], id));
+}
+
 /// `goaways_ok`.
+#[verifier::spinoff_prover]
 proof fn lemma_goaways_life(h: Seq<Ev>, l: Life)
     requires
         parted(h, l),
     ensures
         goaways_ok(h, l),
 {
-    reveal(parted);
+    hide(ctrl_preamble);
+    hide(read_before_stop);
     if l.out.contains_key(3) {
-        let g = choose|gs: Seq<u64>| #[trigger] past_these(h, l, gs);
         assert forall|gs: Seq<u64>, i: int, id: u64| #![trigger goaway_frames(gs), gs[i], l.out.contains_key(id)]
             l.out[3] == ctrl_preamble() + goaway_frames(gs) && varints(gs) && 0 <= i < gs.len() implies gs[i] % 4 == 0 && (id % 4 == 0
                 && (l.out.contains_key(id) || read_before_stop(h, l.acts, id)) ==> id < gs[i]) by {
-            let p = ctrl_preamble();
-            assert((p + goaway_frames(gs)).skip(p.len() as int) =~= goaway_frames(gs));
-            assert((p + goaway_frames(g)).skip(p.len() as int) =~= goaway_frames(g));
-            lemma_same_goaways(gs, g);
-            assert(past_one(h, l, g[i], id));
+            lemma_goaway_one(h, l, gs, i, id);
         }
     }
 }

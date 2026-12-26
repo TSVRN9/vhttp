@@ -615,7 +615,6 @@ proof fn lemma_sends_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         homebody(h, whole_of(run, units, i)[led_of(run, units, i).0.who[c]], x),
 {
     hide(server_ok_run);
-    hide(discarded);
     let j = led_of(run, units, i).0.who[c];
     let (b, e, m) = (whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld, run[i].slots[c].addrs);
     let o = e.steps.len() as int;

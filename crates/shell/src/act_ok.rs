@@ -10,6 +10,7 @@ use crate::critic::acts::may_go_on;
 #[allow(unused_imports)]
 use crate::heard::*;
 #[allow(unused_imports)]
+use crate::kept_paths::*;
 use crate::lives::ticks_ok;
 #[allow(unused_imports)]
 use crate::master::*;
@@ -41,7 +42,7 @@ use crate::theorem::*;
 #[allow(unused_imports)]
 use crate::whole_heard::*;
 #[allow(unused_imports)]
-use crate::woven::whole;
+use crate::woven::{plain_acts, whole};
 #[cfg(verus_keep_ghost)]
 use h3::conn::ctrl_preamble;
 #[cfg(verus_keep_ghost)]
@@ -249,8 +250,10 @@ pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
             n,
         ),
         Act::Sent { at, ps, gens } => sent_left(h, cfg, l, l.acts.take(n), at, ps, gens),
-        // mm-dropped-act and mm-path-act: no run writes them yet
-        Act::Dropped { .. } | Act::Path { .. } => act_fine(h, cfg, l, n),
+        // no life has one: the server forgets no path (`kept_paths`)
+        Act::Dropped { .. } => true,
+        // mm-path-act: no run writes it yet
+        Act::Path { .. } => act_fine(h, cfg, l, n),
         // e5-deadlines (cl-r7)
         Act::Gone { .. } => gone_left(h, cfg, l, l.acts.take(n)),
     }
@@ -271,7 +274,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& room_kept(h, l) && amp_kept(h, l)
     &&& rulings_kept(h, cfg, l) && (stays(h, l) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l)) && windows_fit(h, cfg, l)
     &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
-    &&& dgrams_news(l) && crate::born_on::begun_asked(h, l)
+    &&& dgrams_news(l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l)
 }
 
@@ -1427,7 +1430,13 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
             reveal(life_had);
             lemma_is_reset(h, cfg, l, n);
         },
-        Act::Dropped { .. } | Act::Path { .. } => {},
+        Act::Dropped { .. } => {
+            assert(false) by {
+                reveal(life_had);
+                reveal(none_dropped);
+            }
+        },
+        Act::Path { .. } => {},
     }
 }
 
@@ -1570,6 +1579,10 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
         reveal(same_lives);
     }
     crate::placed::lemma_whole_fits(h, cfg, y.run, y.units, y.ls, j);
+    assert(plain_acts(l.acts)) by {
+        reveal(crate::placed::fits);
+    }
+    lemma_none_dropped(l, m);
     assert(crypto_given(h, cfg, m));
     lemma_whole_heard(h, cfg, l, m);
     lemma_dgrams_known(h, cfg, y.run, y.units, y.ls, j);
@@ -1597,7 +1610,13 @@ pub proof fn lemma_lives_ok(h: Seq<Ev>, cfg: SpecConfig, y: Story)
         forall|j: int| 0 <= j < y.whole().len() ==> slept_well(h, cfg, #[trigger] y.whole()[j]),
     ensures
         forall|j: int| 0 <= j < y.whole().len() ==> life_ok(h, cfg, #[trigger] y.whole()[j]),
+        // and no life has `Dropped`, for each connection still has every path it ever had
+        paths_kept(y.run.last()),
 {
+    assert(paths_kept(y.run.last())) by {
+        reveal(accounted_by);
+        lemma_paths_kept(h, cfg, y.run, y.units, y.units.len() as int);
+    }
     assert forall|j: int| 0 <= j < y.whole().len() implies life_ok(h, cfg, #[trigger] y.whole()[j]) by {
         lemma_life_had(h, cfg, y, j);
         lemma_life_ok(h, cfg, y.whole()[j]);

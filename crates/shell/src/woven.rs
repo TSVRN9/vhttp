@@ -699,10 +699,10 @@ pub proof fn lemma_whole_same(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     }
 }
 
-/// No act is recovery's.
+/// No act is recovery's, nor does one forget a path (`kept_paths`).
 #[verifier::opaque]
 pub open spec fn plain_acts(a: Seq<Act>) -> bool {
-    forall|i: int| 0 <= i < a.len() ==> !is_rec(#[trigger] a[i])
+    forall|i: int| 0 <= i < a.len() ==> !is_rec(#[trigger] a[i]) && !(a[i] is Dropped)
 }
 
 proof fn lemma_gone_too(a: Seq<Act>, b: Seq<Act>)
