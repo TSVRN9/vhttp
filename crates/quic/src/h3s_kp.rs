@@ -35,6 +35,8 @@ use crate::api_spec::pipe_step::*;
 use crate::pipeline::{gate_keys, one_rtt_only};
 #[cfg(verus_keep_ghost)]
 use crate::pipeline::rx_keys;
+#[cfg(verus_keep_ghost)]
+use crate::{aead::SpecKeyPair, api_spec::h3s_view::SpecH3Server, cid::LOCAL_CID_LEN};
 use crate::protect::*;
 use crate::protect_kp::{open_datagram_kp_b, protect_datagram_kp_b};
 use crate::tp::TransportParams;
@@ -138,6 +140,27 @@ pub(crate) fn open_accept(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tra
     (rx, f)
 }
 
+/// `refeed_kp`'s step, of a datagram whose header `h` parsed and that opened as `o`.
+#[verifier::spinoff_prover]
+proof fn lemma_refeed_opened(old: SpecH3Server, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, nn: SpecKeyPair, d: Seq<u8>, path: PathId,
+    now: u64, rand: Seq<u8>, new: SpecH3Server, h: SpecHeader, o: (SpecRx, Option<SpecKeyPhase>, nat))
+    requires
+        old.conn.v_live(PacketKind::OneRtt),
+        old.conn.v_phase_spec() is Open,
+        rfc_header(d, LOCAL_CID_LEN as nat) == Some(h),
+        o == rx_of_kp(old.conn, seq![None, None, keys[2]], kp, f, nn, d, now),
+        if all_to_spec(o.0, header_dcid(h)) {
+            conn_step_on_datagram(old.conn, new.conn, path, 0, o.0.packets, o.0.error, now, rand)
+        } else {
+            new.conn == old.conn
+        },
+        h3s_conn_only(old, new),
+    ensures
+        h3s_step_refeed_kp(old, keys, kp, f, nn, d, path, now, rand, new, o.1, o.2),
+{
+    reveal(h3s_step_refeed_kp);
+}
+
 impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
     fn accept_kp(
         d: &[u8],
@@ -198,8 +221,8 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
                 requires
                     c_h3s_byte() == 0x10_0000,
             ;
-            reveal(h3s_step_refeed_kp);
         }
+        let ghost (s0, kp0, f0) = (self.view(), opt_kp_view(*kp), *f as nat);
         let ghost c0 = self.conn.view();
         let (hdr, Ghost(w)) = refeed_gate(&self.conn, d, Tracked(b));
         // the header's parse, `c_header(d)`
@@ -210,7 +233,12 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
         assert(w <= d.len() + 24);
         let hdr = match hdr {
             Some(h) => h,
-            None => return,
+            None => {
+                proof {
+                    reveal(h3s_step_refeed_kp);
+                }
+                return;
+            },
         };
         let first = match &hdr {
             Header::Long { dcid, .. } => dcid,
@@ -226,7 +254,11 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
             lemma_load_le(plains_load(rx@.packets), d@.len());
             lemma_rx_fits(c0, rx@.packets, d@.len() as nat);
         }
+        let ghost o = (rx@, opt_kp_view(*kp), *f as nat);
         self.refeed_rx(rx, first.as_slice(), path, now, rand, Tracked(b));
+        proof {
+            lemma_refeed_opened(s0, keys.deep_view(), kp0, f0, nn@, d@, path, now, rand@, self.view(), hdr@, o);
+        }
     }
 
     fn protect_kp(

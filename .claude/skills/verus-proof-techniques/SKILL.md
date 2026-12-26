@@ -321,6 +321,9 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 - **A walk that must go on past an error: one total step fn.** `quic::protect::walk_step(b, r)` gives for Ok and for Err a packet or none, a length and an error or none. Every walk over the datagram then has one recursion, and the inductions kept their shape
   (`open_from`, `walk_whole`, `got_run`), where a branch for the error arm had asked for a second case in each.
 - **A lemma over offsets of a walk: one lemma for each side.** `quictls::qs_where::lemma_in_front` 150% with `opened_at` and `placed` revealed; in `lemma_offs_before` and `lemma_short_behind` not among the dear ones (dev, seed 0).
+- **A `reveal` of the step relation at the top of an exec fn is paid by every call (moves 64, 66).** `quic::H3ServerG::refeed_kp` 101% to 121% over seeds 0 to 2 (dev; 8.36M in the whole crate): the `reveal` at the two exits only, 45% to 75%;
+  the long exit's in a lemma over the states before and after (`lemma_refeed_opened`), 15% to 19% on five seeds.
+- **After a merge, `cargo build` or `cargo check` is no check of ghost imports:** they go under `verus_keep_ghost`. ct-check's dump build does see them (`shell::over_why`, an import whose lemma had moved). Run it, or `dev.sh` on every file that names what moved.
 - **A name through a glob: grep `fn NAME` in all crates before you name a spec.** `walked`, `packet_len`, `turn_end` each cost a run (E0659).
 
 ## Measure
