@@ -34,6 +34,23 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 - Why a connection that is over keeps the excuse: a packet in error may bring a Retire Prior To behind the frame in error, which its log has and its IDs have not seen, and its table entries stay until the next poll. Nothing answers for such a
   connection anyway (§10.2). Two of the reasons are wide: row e4-end-wide.
 
+## `all_opened` and `errors_seen` in the master's words
+
+`packets_left::lemma_packet_heard` takes `all_heard_out` to the lives with loss recovery's acts and to the master's own reasons, a packet at a time. `assembly::packets_opened` and `errors_answered` ask for what it leaves, `packet_corner`:
+
+| Corner | Why it is not proved | To close |
+|---|---|---|
+| the life was over by then (`was_over`) | the master asks for `ending`, which has no time and no failed path in the reasons `end_known` gives | row e4-end-wide |
+| no room for the address when the datagram came, room at the clock read | `takes_from` is read at two moments | no act between the two gives an address up (`amps::no_drop`): say it of the lives |
+| a generation that `must_try` leaves out | the old keys' time | row e4-gen-tried |
+| behind a packet to another ID that opened (`mixed`) | the master compares with the datagram's first packet, the server with the first that opened | that the two differ only if the first did not open: decide which one §12.2 means |
+| a packet in error in front of another | the last alone is judged | row gate-walk-errors |
+| turned away out of order (`turned_oddly`) | the acts' offsets are witnesses: a packet that is in the datagram twice may be logged at its second place, and `came_to` does not say that what came later lies behind | exact offsets in `Opened`, out of quictls' log |
+| in error, with the number of a packet opened just before it in the datagram | the master's `errors_seen` does not excuse a duplicate made in the same datagram, §12.3 has it dropped | a finding on the statement: `was_opened` of `b` up to its turn in `errors_seen` |
+| of the handshake, the client's address having changed (`current_path`) | the server compares with the address of the first datagram | that `current_path` stays that address until the handshake is complete |
+
+And the datagram that begins a connection, whole: `first_heard` reads each packet number with no other known, the master against the first act's.
+
 ## How `reset_seen` is said
 
 `reset_seen`: a datagram that ends in the reset token of an ID we sent to, and that nothing else took, ends that connection. `reset_out::all_resets_heard`, a conjunct of `story::accounted_by`, says it of the history and the lives: if the first bytes

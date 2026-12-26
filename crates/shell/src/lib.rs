@@ -253,6 +253,9 @@ pub mod token_lives;
 pub mod reset_out;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod packets_left;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod resets_left;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

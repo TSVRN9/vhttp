@@ -1,0 +1,789 @@
+//! What of `received_ok`'s clauses on the packets of a datagram (`all_opened`, `errors_seen`) is not proved, for the lives that were there when it came:
+//! `heard_out::all_heard_out` says of each packet that it is an act or why not, and here that is brought to the lives with loss recovery's acts and to
+//! the master's own words, but for the packets of `packet_corner`. `assembly::unproved` asks for the two clauses of those alone (carryover cl-recv).
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::blind::*;
+use crate::blind_recv::*;
+use crate::blind_rest::*;
+use crate::excused::{turned_at, turned_away};
+use crate::excused_run::*;
+use crate::heard::*;
+use crate::heard_out::*;
+use crate::lives::ticks_ok;
+use crate::master::handshake::*;
+use crate::master::opened::*;
+use crate::master::progress::*;
+use crate::master::*;
+use crate::met_run::*;
+use crate::opens_here::opens_under;
+use crate::reason_ids::*;
+use crate::received::at_read;
+use crate::resets_left::{lemma_clock_before, lemma_clock_next};
+use crate::strip::*;
+use crate::theorem::*;
+use crate::whys::*;
+use quic::api_spec::conn_vocab::v_count_ch;
+use quic::conn::space_idx;
+use quic::datagram::SpecPlain;
+use quic::frame::SpecFrame;
+use quic::payload::PacketKind;
+use quictls::api_spec::qs_where::judged_after;
+
+verus! {
+
+// =====================================================================================================================
+// The statement, a packet at a time
+// =====================================================================================================================
+
+/// The packet at `off` of `h[at]` is one that `all_opened` (or, `bad`, `errors_seen`) asks for: it opens as `p` under the keys of generation `g` (or
+/// is in error).
+pub open spec fn asked_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, bad: bool) -> bool {
+    &&& taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && tries_gen(h, cfg, l, a, p.kind, g, p.pn)
+    &&& match unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) {
+        Ok((Some(q), _)) => q == p && !bad,
+        Ok((None, _)) => false,
+        Err((_, q)) => q == p && bad,
+    }
+}
+
+/// What the two clauses say of it.
+pub open spec fn seen_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain, bad: bool) -> bool {
+    !bad && was_opened(b, p.kind, p.pn) || forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p)
+}
+
+/// A packet asked for is seen to.
+pub open spec fn packet_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, bad: bool) -> bool {
+    asked_for(h, cfg, l, a, at, off, g, p, bad) ==> seen_to(h, cfg, l, a, b, at, off, p, bad)
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int)
+    requires
+        forall|off: nat, g: nat, p: SpecPlain| #[trigger] packet_met(h, cfg, l, a, b, at, off, g, p, false),
+    ensures
+        all_opened(h, cfg, l, a, b, at),
+{
+    assert forall|off: nat, k: PacketKind, g: nat, p: SpecPlain|
+        #![trigger unprotected(h, cfg, l, a, ev_data(h[at]), off, k, g, largest_opened(a, k)), taken_ok(h, cfg, l, a, at, off, g, a.len(), p)]
+        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && p.kind == k && tries_gen(h, cfg, l, a, k, g, p.pn) && (unprotected(
+            h, cfg, l, a, ev_data(h[at]), off, k, g, largest_opened(a, k)) matches Ok((Some(q), _)) && q == p) implies was_opened(b, k, p.pn) || forgotten(
+        a, k, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p) by {
+        assert(packet_met(h, cfg, l, a, b, at, off, g, p, false));
+    }
+}
+
+/// A packet that `errors_seen` asks for.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_asked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, c: u64)
+    requires
+        refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p) && tries_gen(h, cfg, l, a, p.kind, g, p.pn),
+    ensures
+        asked_for(h, cfg, l, a, at, off, g, p, true),
+{
+    assert(a.take(a.len() as int) =~= a);
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int)
+    requires
+        forall|off: nat, g: nat, p: SpecPlain| #[trigger] packet_met(h, cfg, l, a, b, at, off, g, p, true),
+    ensures
+        errors_seen(h, cfg, l, a, b, at),
+{
+    assert forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p) && tries_gen(
+        h, cfg, l, a, p.kind, g, p.pn) implies forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p) by {
+        lemma_refused_asked(h, cfg, l, a, at, off, g, p, c);
+        assert(packet_met(h, cfg, l, a, b, at, off, g, p, true));
+    }
+}
+
+// =====================================================================================================================
+// The corners
+// =====================================================================================================================
+
+/// The packet was turned away at its turn, `n` acts into the datagram's turn `b`, for a reason that the master asks more of: one in error had the number
+/// of a packet opened just before it; or the reason is an ID or keys out of use, or a full record, and by the offsets in the acts it was not its turn.
+pub open spec fn turned_oddly(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, n: int, at: int, off: nat, p: SpecPlain, bad: bool) -> bool {
+    let c = b.take(n);
+    ||| bad && was_opened(c, p.kind, p.pn)
+    ||| astray(h, cfg, l, c, p) && !opened_before(c, at, off)
+    ||| full_record(h, c, p.kind, p.pn) && !in_order_at(b, n, at, off)
+}
+
+/// Where nothing is proved of the packet at `off` of `h[at]`, which opens as `p` under generation `g` or is in error (`bad`), for life `l`, whose first
+/// `m` acts it had done when the datagram was taken up, and `e` when it was done with it:
+/// - the life was over by then (row e4-end-wide);
+/// - it had room for the address at the clock read and none now;
+/// - the generation is one that `must_try` leaves out (row e4-gen-tried);
+/// - a packet to another connection ID opened in front of it, though not the datagram's first;
+/// - it is in error, and a later one of the datagram is (row gate-walk-errors);
+/// - it was turned away out of order (`turned_oddly`).
+#[verifier::opaque]
+pub open spec fn corner_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool, m: int, e: int) -> bool {
+    let (a, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
+    ||| was_over(h, cfg, l, m, at) || was_over(h, cfg, l, e, at + 1)
+    ||| !takes_from(h, a, x)
+    ||| !must_try(h, cfg, l, a, at, off, g, p.kind, p.pn)
+    ||| mixed(h, cfg, l, a, d, judged_after(d, off, bad), p.dcid)
+    ||| bad && before_error(h, cfg, l, a, d, off)
+    ||| exists|n: int| #[trigger] turned_at(h, cfg, l, a, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) && turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p, bad)
+}
+
+/// The corners of a packet for life `l`, which is `z` without loss recovery's acts: `corner_at`; or it is of the handshake, and the client's address was
+/// another by then than that of its first datagram.
+pub open spec fn packet_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool) -> bool {
+    ||| exists|m: int, e: int| #[trigger] brought(h, l, at, m, e) && corner_at(h, cfg, l, at, off, g, p, bad, m, e)
+    ||| !(p.kind is OneRtt) && ev_peer(h[at]) == current_path(h, cfg, z, at_read(h, z, at)) && ev_peer(h[at]) != ev_peer(h[born(l)])
+}
+
+// =====================================================================================================================
+// The acts of the turn, with loss recovery's and without
+// =====================================================================================================================
+
+/// Acts that receive nothing do not change what TLS said.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: int, y: int)
+    requires
+        0 <= x <= y <= a.len(),
+        forall|i: int| x <= i < y ==> !is_rx(#[trigger] a[i]),
+    ensures
+        tls(h, cfg, l, a.take(y)) == tls(h, cfg, l, a.take(x)),
+    decreases y - x,
+{
+    if x < y {
+        lemma_quiet_tls(h, cfg, l, a, x, y - 1);
+        let (b, c) = (a.take(y), a.take(y - 1));
+        assert(b.drop_last() =~= c);
+        assert(b.last() == a[y - 1]);
+        assert(!is_rx(b.last()));
+    }
+}
+
+/// Nor the largest number opened.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_top(a: Seq<Act>, x: int, y: int, k: PacketKind)
+    requires
+        0 <= x <= y <= a.len(),
+        forall|i: int| x <= i < y ==> !is_rx(#[trigger] a[i]),
+    ensures
+        largest_opened(a.take(y), k) == largest_opened(a.take(x), k),
+    decreases y - x,
+{
+    if x < y {
+        lemma_quiet_top(a, x, y - 1, k);
+        let (b, c) = (a.take(y), a.take(y - 1));
+        assert(b.drop_last() =~= c);
+        assert(b.last() == a[y - 1]);
+        assert(!is_rx(b.last()));
+    }
+}
+
+/// So they do not change what opens.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: int, y: int, k: PacketKind)
+    requires
+        0 <= x <= y <= a.len(),
+        forall|i: int| x <= i < y ==> !is_rx(#[trigger] a[i]),
+    ensures
+        tls(h, cfg, l, a.take(y)) == tls(h, cfg, l, a.take(x)),
+        largest_opened(a.take(y), k) == largest_opened(a.take(x), k),
+        discarded(h, cfg, l, a.take(y), k) ==> discarded(h, cfg, l, a.take(x), k),
+{
+    lemma_quiet_tls(h, cfg, l, a, x, y);
+    lemma_quiet_top(a, x, y, k);
+    if k is Initial && discarded(h, cfg, l, a.take(y), k) {
+        let c = a.take(y);
+        let i = choose|i: int| 0 <= i < c.len() && ((#[trigger] c[i]) matches Act::Opened { p, .. } && p.kind is Handshake);
+        assert(c[i] == a[i] && !(x <= i));
+        assert(a.take(x)[i] is Opened);
+    }
+}
+
+/// So a packet asked for opens for the life without loss recovery's acts too.
+#[verifier::spinoff_prover]
+proof fn lemma_opens_too(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, c: Seq<Act>, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, bad: bool)
+    requires
+        asked_for(h, cfg, z, a, at, off, g, p, bad),
+        l.odcid == z.odcid,
+        tls(h, cfg, l, c) == tls(h, cfg, z, a),
+        largest_opened(c, p.kind) == largest_opened(a, p.kind),
+        discarded(h, cfg, l, c, p.kind) ==> discarded(h, cfg, z, a, p.kind),
+    ensures
+        opens_under(h, cfg, l, c, ev_data(h[at]), off, g, p, bad),
+{
+    reveal(opens_under);
+    assert(a.take(a.len() as int) =~= a);
+    let k = p.kind;
+    assert(keys_of(h, cfg, l, c, k, g) == keys_of(h, cfg, z, a, k, g));
+    assert(Seq::new(3, |i: int| if i == space_idx(k) { keys_of(h, cfg, l, c, k, g) } else { None }) =~= Seq::new(
+        3,
+        |i: int| if i == space_idx(k) { keys_of(h, cfg, z, a, k, g) } else { None },
+    ));
+    if keys_of(h, cfg, z, a, k, g) is None {
+        lemma_no_key(h, cfg, z, a, ev_data(h[at]), off, k, g, largest_opened(a, k));
+    }
+}
+
+/// Nothing opens without a key.
+#[verifier::spinoff_prover]
+proof fn lemma_no_key(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat, k: PacketKind, g: nat, lg: Option<u64>)
+    requires
+        keys_of(h, cfg, l, a, k, g) is None,
+    ensures
+        !(unprotected(h, cfg, l, a, d, off, k, g, lg) matches Ok((Some(p), _)) && p.kind == k),
+        !(unprotected(h, cfg, l, a, d, off, k, g, lg) matches Err((_, p)) && p.kind == k),
+{
+    hide(keys_of);
+}
+
+/// The turn's acts are the same but for loss recovery's.
+#[verifier::spinoff_prover]
+proof fn lemma_turn_alike(h: Seq<Ev>, l: Life, z: Life, at: int)
+    requires
+        same_life(l, z),
+        life_timed(h, l),
+        life_timed(h, z),
+    ensures
+        alike(l, z, in_turn(h, l, at), in_turn(h, z, at)),
+{
+    let t = next_clock(h, at);
+    lemma_blind_until(l, z, t);
+    if until_tick(z, t) is Some {
+        lemma_until_value(h, l, z, t);
+    }
+    reveal(same_life);
+}
+
+/// The acts of the datagram are of its turn.
+#[verifier::spinoff_prover]
+proof fn lemma_brought_in(h: Seq<Ev>, l: Life, at: int, m: int, e: int)
+    requires
+        brought(h, l, at, m, e),
+    ensures
+        e <= in_turn(h, l, at).len() <= l.acts.len(),
+        in_turn(h, l, at) == l.acts.take(in_turn(h, l, at).len() as int),
+{
+    let t = next_clock(h, at);
+    lemma_clock_next(h, at);
+    if until_tick(l, t) is Some {
+        let i = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at: t });
+        if i < e {
+            assert(placed_by(l.acts[i], at + 1));
+        }
+    } else {
+        assert(l.acts.take(l.acts.len() as int) =~= l.acts);
+    }
+}
+
+/// `n` acts into the turn `b`, in `c`: no less than `a`, which ends in a clock read, if it was so before.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_past(b: Seq<Act>, c: Seq<Act>, u: int, v: int, n: int) -> (k: int)
+    requires
+        strip(b) == strip(c),
+        0 < u <= n <= b.len(),
+        0 < v <= c.len(),
+        strip(b.take(u)) == strip(c.take(v)),
+        !is_rec(c[v - 1]),
+    ensures
+        v <= k <= c.len(),
+        strip(c.take(k)) == strip(b.take(n)),
+{
+    let k = lemma_cut(b, c, n);
+    if k < v {
+        lemma_strip_take(c, k, v - 1);
+        lemma_strip_take(c, v - 1, v);
+        lemma_strip_take(b, u, n);
+    }
+    k
+}
+
+// =====================================================================================================================
+// The reasons
+// =====================================================================================================================
+
+proof fn lemma_ch_count(fs: Seq<SpecFrame>)
+    ensures
+        v_count_ch(fs) == fs.filter(|f: SpecFrame| f is PathChallenge).len(),
+    decreases fs.len(),
+{
+    reveal(Seq::filter);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_count_ch(fs);
+    if fs.len() > 0 {
+        lemma_ch_count(fs.drop_last());
+    }
+}
+
+/// An ID or keys out of use.
+#[verifier::spinoff_prover]
+proof fn lemma_misplaced(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, c: Seq<Act>, b: Seq<Act>, at: int, p: SpecPlain)
+    requires
+        alike(l, z, c, b),
+        astray(h, cfg, l, c, p),
+    ensures
+        misplaced(h, cfg, z, b, at, p),
+{
+    lemma_turn(l, z, c, b);
+    if discarded(h, cfg, l, c, p.kind) {
+        lemma_discarded(h, cfg, l, z, c, b, p.kind);
+    } else {
+        if given_in_use(h, b, p.dcid) {
+            lemma_blind_given_use(h, b, c, p.dcid);
+        }
+        if discarded(h, cfg, z, b, PacketKind::Initial) {
+            lemma_discarded(h, cfg, z, l, b, c, PacketKind::Initial);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_before_too(c: Seq<Act>, b: Seq<Act>, at: int, off: nat)
+    requires
+        strip(c) == strip(b),
+        opened_before(c, at, off),
+    ensures
+        opened_before(b, at, off),
+{
+    assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Opened { at: m, off: o, .. } ==> m < at || m == at && o < off) by {
+        if b[i] is Opened {
+            let n = lemma_act_in(b, c, i);
+            assert(c[n] is Opened);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_order_too(c: Seq<Act>, b: Seq<Act>, n: int, k: int, at: int, off: nat)
+    requires
+        strip(c) == strip(b),
+        0 <= n <= c.len(),
+        0 <= k <= b.len(),
+        strip(c.take(n)) == strip(b.take(k)),
+        in_order_at(c, n, at, off),
+    ensures
+        in_order_at(b, k, at, off),
+{
+    assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Opened { at: m, off: o, .. } ==> if i < k {
+        m < at || m == at && o < off
+    } else {
+        m > at || m == at && o >= off
+    }) by {
+        if b[i] is Opened {
+            let x = lemma_place(c, b, i);
+            assert(c[x] is Opened);
+            if i < k {
+                lemma_strip_take(b, i, k);
+                if n <= x {
+                    lemma_strip_take(c, n, x);
+                }
+            } else {
+                lemma_strip_take(b, k, i);
+                if x < n {
+                    lemma_strip_take(c, x, n);
+                }
+            }
+        }
+    }
+}
+
+proof fn lemma_opened_same(c: Seq<Act>, b: Seq<Act>, k: PacketKind)
+    requires
+        strip(c) == strip(b),
+    ensures
+        forall|pn: u64| #[trigger] was_opened(b, k, pn) == was_opened(c, k, pn),
+{
+    assert forall|pn: u64| #[trigger] was_opened(b, k, pn) == was_opened(c, k, pn) by {
+        if was_opened(b, k, pn) {
+            lemma_blind_opened(b, c, k, pn);
+        }
+        if was_opened(c, k, pn) {
+            lemma_blind_opened(c, b, k, pn);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_runs_too(c: Seq<Act>, b: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        strip(c) == strip(b),
+        below_runs(c, k, pn),
+    ensures
+        below_runs(b, k, pn),
+{
+    lemma_opened_same(c, b, k);
+    let s = choose|s: Seq<u64>| #[trigger] s.len() == quic::ack_track::MAX_ACK_RANGES && (forall|i: int, j: int|
+        0 <= i < j < s.len() ==> #[trigger] s[i] < #[trigger] s[j]) && forall|i: int|
+        0 <= i < s.len() ==> pn < #[trigger] s[i] && was_opened(c, k, s[i]) && !was_opened(c, k, (s[i] - 1) as u64);
+    assert forall|i: int| 0 <= i < s.len() implies pn < #[trigger] s[i] && was_opened(b, k, s[i]) && !was_opened(b, k, (s[i] - 1) as u64) by {
+        assert(was_opened(c, k, s[i]) && !was_opened(c, k, (s[i] - 1) as u64));
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_forgotten_too(c: Seq<Act>, b: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        strip(c) == strip(b),
+    ensures
+        forgotten(c, k, pn) ==> forgotten(b, k, pn),
+        let_go(c, k, pn) ==> let_go(b, k, pn),
+{
+    if forgotten(c, k, pn) {
+        let m = choose|m: int| 0 <= m <= c.len() && #[trigger] below_runs(c.take(m), k, pn);
+        let n = lemma_cut(c, b, m);
+        lemma_runs_too(c.take(m), b.take(n), k, pn);
+    }
+    if let_go(c, k, pn) {
+        let m = choose|m: int| 0 <= m <= c.len() && #[trigger] below_runs(c.take(m), k, pn) && was_opened(c.take(m), k, pn);
+        let n = lemma_cut(c, b, m);
+        lemma_runs_too(c.take(m), b.take(n), k, pn);
+        lemma_blind_opened(c.take(m), b.take(n), k, pn);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_awaited_too(h: Seq<Ev>, c: Seq<Act>, b: Seq<Act>, k: PacketKind, s: Seq<u64>, i: int) -> (n: int)
+    requires
+        strip(c) == strip(b),
+        starts(c) && starts(b),
+        ack_awaited(h, c, k, s, i),
+    ensures
+        ack_awaited(h, b, k, s, n),
+{
+    lemma_opened_same(c, b, k);
+    lemma_blind(h, c);
+    lemma_blind(h, b);
+    let n = lemma_act_in(c, b, i);
+    let pn = c[i]->Opened_p.pn;
+    assert(b[n] is Opened && b[n]->Opened_p == c[i]->Opened_p);
+    lemma_forgotten_too(b, c, k, pn);
+    assert(!acked_out(h, b, k, pn));
+    assert forall|x: int| 0 <= x < s.len() implies was_opened(b, k, #[trigger] s[x]) && (s[x] == 0 || !was_opened(b, k, (s[x] - 1) as u64)) by {
+        assert(was_opened(c, k, s[x]));
+    }
+    n
+}
+
+/// A full record.
+#[verifier::spinoff_prover]
+proof fn lemma_full_too(h: Seq<Ev>, c: Seq<Act>, b: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        strip(c) == strip(b),
+        starts(c) && starts(b),
+        full_record(h, c, k, pn),
+    ensures
+        full_record(h, b, k, pn),
+{
+    if forgotten(c, k, pn) {
+        lemma_forgotten_too(c, b, k, pn);
+    } else {
+        lemma_opened_same(c, b, k);
+        let (s, i) = choose|s: Seq<u64>, i: int| #[trigger] ack_awaited(h, c, k, s, i);
+        let n = lemma_awaited_too(h, c, b, k, s, i);
+    }
+}
+
+/// A packet turned away in order: the master has the reason. `c` are the acts of the turn, `b` with loss recovery's.
+#[verifier::spinoff_prover]
+proof fn lemma_turned(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, c: Seq<Act>, b: Seq<Act>, a: Seq<Act>, n: int, k: int, at: int, off: nat, p: SpecPlain, bad: bool)
+    requires
+        alike(l, z, c, b),
+        0 <= n <= c.len(),
+        a.len() <= k <= b.len(),
+        strip(b.take(k)) == strip(c.take(n)),
+        turned_away(h, cfg, l, c.take(n), ev_peer(h[at]), p),
+        !turned_oddly(h, cfg, l, c, n, at, off, p, bad),
+    ensures
+        seen_to(h, cfg, z, a, b, at, off, p, bad),
+{
+    let (x, y) = (c.take(n), b.take(k));
+    assert(starts(x) && starts(y));
+    assert(alike(l, z, x, y));
+    if astray(h, cfg, l, x, p) {
+        lemma_misplaced(h, cfg, l, z, x, y, at, p);
+        lemma_before_too(x, y, at, off);
+        assert(misplaced(h, cfg, z, b.take(k), at, p) && opened_before(b.take(k), at, off));
+        assert(passed_over(h, cfg, z, a, b, at, off, p));
+    } else if was_opened(x, p.kind, p.pn) {
+        lemma_blind_opened(x, y, p.kind, p.pn);
+        let i = choose|i: int| 0 <= i < y.len() && ((#[trigger] y[i]) matches Act::Opened { p: q, .. } && q.kind == p.kind && q.pn == p.pn);
+        assert(b[i] == y[i]);
+        assert(was_opened(b, p.kind, p.pn));
+    } else if full_record(h, x, p.kind, p.pn) {
+        lemma_full_too(h, x, y, p.kind, p.pn);
+        lemma_order_too(c, b, n, k, at, off);
+        assert(full_record(h, b.take(k), p.kind, p.pn) && in_order_at(b, k, at, off));
+        assert(passed_over(h, cfg, z, a, b, at, off, p));
+    } else {
+        lemma_folds(h, cfg, l, z, x, y);
+        lemma_ch_count(p.frames);
+        assert(echoes_due(h, b.take(k), ev_peer(h[at])) == echoes_due(h, x, ev_peer(h[at])));
+        assert(passed_over(h, cfg, z, a, b, at, off, p));
+    }
+}
+
+// =====================================================================================================================
+// One packet
+// =====================================================================================================================
+
+/// The acts at the clock read, on both sides, and up to the datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_reads_alike(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, m: int, e: int, k: PacketKind)
+    requires
+        same_life(l, z),
+        life_timed(h, l),
+        life_timed(h, z),
+        until_tick(z, tick_of(h, at)) is Some,
+        brought(h, l, at, m, e),
+        0 <= at,
+    ensures
+        ({
+            let (c, a, u) = (l.acts.take(m), at_read(h, z, at), at_read(h, l, at));
+            &&& alike(l, z, u, a) && u.len() > 0 && a.len() > 0 && !is_rec(a.last())
+            &&& u == l.acts.take(u.len() as int) && u.len() <= m
+            &&& a == z.acts.take(a.len() as int) && a.len() <= in_turn(h, z, at).len() <= z.acts.len()
+            &&& in_turn(h, z, at) == z.acts.take(in_turn(h, z, at).len() as int)
+            &&& tls(h, cfg, l, c) == tls(h, cfg, z, a)
+            &&& largest_opened(c, k) == largest_opened(a, k)
+            &&& discarded(h, cfg, l, c, k) ==> discarded(h, cfg, z, a, k)
+        }),
+{
+    let (c, a, u, t) = (l.acts.take(m), at_read(h, z, at), at_read(h, l, at), tick_of(h, at));
+    lemma_until_value(h, l, z, t);
+    assert(a.drop_last() =~= until_tick(z, t)->0 && u.drop_last() =~= until_tick(l, t)->0);
+    assert(alike(l, z, u, a)) by {
+        reveal(same_life);
+        assert(strip(a) == strip(a.drop_last()).push(blank(a.last())));
+        assert(strip(u) == strip(u.drop_last()).push(blank(u.last())));
+    }
+    let i = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at: t });
+    assert(u =~= l.acts.take(i + 1));
+    let j = choose|i: int| 0 <= i < z.acts.len() && z.acts[i] == (Act::Tick { at: t });
+    assert(a =~= z.acts.take(j + 1));
+    lemma_clock_next(h, at);
+    lemma_clock_before(h, at);
+    if until_tick(z, next_clock(h, at)) is Some {
+        let x = choose|i: int| 0 <= i < z.acts.len() && z.acts[i] == (Act::Tick { at: next_clock(h, at) });
+        if x <= j {
+            assert(z.acts[x] is Tick && z.acts[j] is Tick);
+        }
+    } else {
+        assert(z.acts.take(z.acts.len() as int) =~= z.acts);
+    }
+    lemma_quiet(h, cfg, l, l.acts, u.len() as int, m, k);
+    lemma_folds(h, cfg, l, z, u, a);
+    lemma_strip_gens(u, k);
+    lemma_strip_gens(a, k);
+    if discarded(h, cfg, l, c, k) {
+        lemma_discarded(h, cfg, l, z, u, a, k);
+    }
+}
+
+/// An act of the datagram is one of its turn, with loss recovery's too.
+#[verifier::spinoff_prover]
+proof fn lemma_act_too(h: Seq<Ev>, l: Life, z: Life, at: int, m: int, e: int, p: SpecPlain)
+    requires
+        alike(l, z, in_turn(h, l, at), in_turn(h, z, at)),
+        brought(h, l, at, m, e),
+        act_since(l, m as nat, e as nat, at, p),
+    ensures
+        was_opened(in_turn(h, z, at), p.kind, p.pn),
+{
+    lemma_brought_in(h, l, at, m, e);
+    let i = choose|i: int| m <= i < e && e <= l.acts.len() && ((#[trigger] l.acts[i]) matches Act::Opened { at: n, p: q, .. } && n == at && q == p);
+    let c = in_turn(h, l, at);
+    assert(c[i] == l.acts[i]);
+    assert(was_opened(c, p.kind, p.pn));
+    lemma_blind_opened(c, in_turn(h, z, at), p.kind, p.pn);
+}
+
+/// An Initial that is asked for is in a datagram long enough, and has the client's first Source Connection ID.
+#[verifier::spinoff_prover]
+proof fn lemma_asked_initial(h: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, bad: bool)
+    requires
+        asked_for(h, cfg, z, a, at, off, g, p, bad),
+        a.len() > 0,
+    ensures
+        !odd_initial(a, ev_data(h[at]), p),
+{
+}
+
+/// An Initial that the master asks for is not odd, and the first act is the same on both sides.
+#[verifier::spinoff_prover]
+proof fn lemma_not_odd(h: Seq<Ev>, l: Life, z: Life, a: Seq<Act>, at: int, p: SpecPlain)
+    requires
+        same_life(l, z),
+        !odd_initial(a, ev_data(h[at]), p),
+        0 < a.len() <= z.acts.len(),
+        a == z.acts.take(a.len() as int),
+    ensures
+        !odd_initial(l.acts, ev_data(h[at]), p),
+{
+    reveal(same_life);
+    assert(a[0] == z.acts[0]);
+    lemma_strip_len(l.acts);
+    lemma_strip_len(z.acts);
+    assert(blank(l.acts[0]) == blank(z.acts[0])) by {
+        assert(strip(l.acts)[0] == strip(z.acts)[0]);
+    }
+}
+
+/// Turned away, no matter of what the turn's acts are called.
+#[verifier::spinoff_prover]
+proof fn lemma_turned_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, p: SpecPlain, bad: bool, m: int, e: int, n: int)
+    requires
+        alike(l, z, in_turn(h, l, at), in_turn(h, z, at)),
+        alike(l, z, at_read(h, l, at), at_read(h, z, at)),
+        brought(h, l, at, m, e),
+        ({
+            let (a, u) = (at_read(h, z, at), at_read(h, l, at));
+            &&& u.len() > 0 && a.len() > 0 && !is_rec(a.last())
+            &&& u == l.acts.take(u.len() as int) && u.len() <= m
+            &&& a == z.acts.take(a.len() as int) && a.len() <= in_turn(h, z, at).len() <= z.acts.len()
+            &&& in_turn(h, z, at) == z.acts.take(in_turn(h, z, at).len() as int)
+        }),
+        turned_at(h, cfg, l, l.acts.take(m), l.acts.take(e), ev_data(h[at]), ev_peer(h[at]), judged_after(ev_data(h[at]), off, bad), p, n),
+        !turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p, bad),
+    ensures
+        seen_to(h, cfg, z, at_read(h, z, at), in_turn(h, z, at), at, off, p, bad),
+{
+    let (c, b, u, a) = (in_turn(h, l, at), in_turn(h, z, at), at_read(h, l, at), at_read(h, z, at));
+    lemma_brought_in(h, l, at, m, e);
+    assert(m <= n <= e) by {
+        reveal(came_to);
+    }
+    assert(l.acts.take(e).take(n) =~= c.take(n));
+    assert(c.take(u.len() as int) =~= u && b.take(a.len() as int) =~= a);
+    assert(b[a.len() - 1] == a.last());
+    let k = lemma_cut_past(c, b, u.len() as int, a.len() as int, n);
+    lemma_turned(h, cfg, l, z, c, b, a, n, k, at, off, p, bad);
+}
+
+/// **One packet**: outside the corners `heard_out` gives what the master asks.
+#[verifier::spinoff_prover]
+proof fn lemma_one_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool, m: int, e: int)
+    requires
+        same_life(l, z),
+        life_timed(h, l),
+        life_timed(h, z),
+        until_tick(z, tick_of(h, at)) is Some,
+        0 <= at,
+        brought(h, l, at, m, e),
+        was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e),
+        !packet_corner(h, cfg, l, z, at, off, g, p, bad),
+        asked_for(h, cfg, z, at_read(h, z, at), at, off, g, p, bad),
+    ensures
+        seen_to(h, cfg, z, at_read(h, z, at), in_turn(h, z, at), at, off, p, bad),
+{
+    let (a, c, d, x) = (at_read(h, z, at), l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
+    lemma_turn_alike(h, l, z, at);
+    lemma_reads_alike(h, cfg, l, z, at, m, e, p.kind);
+    lemma_opens_too(h, cfg, l, z, c, a, at, off, g, p, bad);
+    lemma_asked_initial(h, cfg, z, a, at, off, g, p, bad);
+    lemma_not_odd(h, l, z, a, at, p);
+    lemma_no_corner(h, cfg, l, z, at, off, g, p, bad, m, e);
+    if !bad && act_since(l, c.len(), e as nat, at, p) {
+        lemma_act_too(h, l, z, at, m, e, p);
+    } else if !(p.kind is OneRtt) && x != ev_peer(h[born(l)]) {
+        assert(x != current_path(h, cfg, z, a));
+        assert(passed_over(h, cfg, z, a, in_turn(h, z, at), at, off, p));
+    } else {
+        let n = choose|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n);
+        lemma_turned_there(h, cfg, l, z, at, off, p, bad, m, e, n);
+    }
+}
+
+/// Outside the corners the answer is an act, another address, or a turn.
+#[verifier::spinoff_prover]
+proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool, m: int, e: int)
+    requires
+        brought(h, l, at, m, e),
+        was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e),
+        !packet_corner(h, cfg, l, z, at, off, g, p, bad),
+        opens_under(h, cfg, l, l.acts.take(m), ev_data(h[at]), off, g, p, bad),
+        !odd_initial(l.acts, ev_data(h[at]), p),
+    ensures
+        ({
+            let (c, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
+            ||| !bad && act_since(l, c.len(), e as nat, at, p)
+            ||| !(p.kind is OneRtt) && x != ev_peer(h[born(l)])
+            ||| exists|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n)
+        }),
+        forall|n: int| #[trigger] turned_at(h, cfg, l, l.acts.take(m), l.acts.take(e), ev_data(h[at]), ev_peer(h[at]), judged_after(ev_data(h[at]), off, bad), p, n)
+            ==> !turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p, bad),
+{
+    assert(!corner_at(h, cfg, l, at, off, g, p, bad, m, e));
+    reveal(corner_at);
+    assert(packet_answered(h, cfg, l, l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, bad));
+}
+
+// =====================================================================================================================
+// Every datagram
+// =====================================================================================================================
+
+/// **`all_opened` and `errors_seen` of every life that was there, but for the packets of the corners**: `ms` are the lives `ls` with loss recovery's
+/// acts among them.
+#[verifier::spinoff_prover]
+pub proof fn lemma_packet_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int, off: nat, g: nat, p: SpecPlain, bad: bool)
+    requires
+        all_heard_out(h, cfg, ls),
+        same_lives(ls, ms),
+        0 <= j < ls.len(),
+        ticks_ok(h, ls[j]),
+        life_timed(h, ls[j]),
+        forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
+        forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]),
+        1 <= at < h.len() && h[at] is Recv,
+        !unlucky_turn(h, ms, at),
+        until_tick(ms[j], tick_of(h, at)) is Some,
+        !packet_corner(h, cfg, ls[j], ms[j], at, off, g, p, bad),
+    ensures
+        packet_met(h, cfg, ms[j], at_read(h, ms[j], at), in_turn(h, ms[j], at), at, off, g, p, bad),
+{
+    let (l, z) = (ls[j], ms[j]);
+    assert(ls.len() == ms.len() && same_life(l, z)) by {
+        reveal(same_lives);
+    }
+    if asked_for(h, cfg, z, at_read(h, z, at), at, off, g, p, bad) {
+        if unlucky_turn(h, ls, at) {
+            let r = choose|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r);
+            lemma_same_unlucky(h, ls, ms, r);
+        }
+        assert(heard_out(h, cfg, l, at)) by {
+            reveal(all_heard_out);
+            assert(h[at] is Recv && ls[j] == ls[j]);
+        }
+        lemma_blind_until(l, z, tick_of(h, at));
+        lemma_blind_ends(h, l, z);
+        lemma_was_named(h, cfg, l, z, at, p);
+        reveal(heard_out);
+        let (m, e) = choose|m: int, e: int| #[trigger]
+            brought(h, l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e));
+        lemma_one_met(h, cfg, l, z, at, off, g, p, bad, m, e);
+    }
+}
+
+/// The life was there before the datagram, so that named it.
+#[verifier::spinoff_prover]
+proof fn lemma_was_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, p: SpecPlain)
+    requires
+        same_life(l, z),
+        ticks_ok(h, l),
+        life_timed(h, l),
+        life_timed(h, z),
+        until_tick(l, tick_of(h, at)) is Some,
+        born(l) == born(z),
+        0 <= at,
+        addressed(h, cfg, z, at, p),
+    ensures
+        dcid_of(ev_data(h[at])) == Some(p.dcid) && names(h, cfg, l, at, p.dcid),
+{
+    lemma_clock_before(h, at);
+    let t = tick_of(h, at);
+    let i = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at: t });
+    assert(l.acts[i] is Tick);
+    assert(born(l) < t <= at);
+    lemma_blind_named(h, cfg, l, z, at, p.dcid);
+}
+
+} // verus!
