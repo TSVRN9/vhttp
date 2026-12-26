@@ -722,8 +722,9 @@ pub open spec fn end_of(run: Seq<SpecServer>, m: int, c: ConnId) -> int {
     run[m].last_now + 3 * run[m + 1].slots[c].q.h3s.conn.v_pto_spec()
 }
 
-pub open spec fn since_till(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, d: int) -> Else {
-    Else { till: Some(d), ..since(run, units, k, c) }
+/// `since`, and what holds from the end of the connection on: it is kept until `t`, and sends no more than `n` datagrams.
+pub open spec fn since_to(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, t: Option<int>, n: Option<nat>) -> Else {
+    Else { till: t, mute: n, ..since(run, units, k, c) }
 }
 
 proof fn lemma_rx_told(h: Seq<Ev>, s: SpecServer, l: Life, q: SpecQuicServer)
@@ -767,7 +768,7 @@ proof fn lemma_kept_first(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: Con
         unit_ended(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now, times_out(run[m], units[m], run[m + 1], c)),
         run[m + 1].slots[c].q.h3s.conn.rx_log.len() == run[m].slots[c].q.h3s.conn.rx_log.len(),
     ensures
-        state_told(run[m + 1].hist, run[m + 1].last_now, since_till(run, units, m + 1, c, end_of(run, m, c)), run[m + 1].slots[c].q.h3s.conn),
+        state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
 {
     let (a, b) = (run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn);
     assert(run[m + 1].last_now == run[m].last_now);
@@ -780,23 +781,23 @@ proof fn lemma_kept_first(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: Con
 
 /// One unit on.
 #[verifier::spinoff_prover]
-proof fn lemma_kept_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, d: int)
+proof fn lemma_kept_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, t: Option<int>, n: Option<nat>)
     requires
         0 <= i < units.len(),
         unit_ok(run[i], units[i], run[i + 1]) && unit_turn(run[i], units[i]),
         run[i].hist.is_prefix_of(run[i + 1].hist),
         run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c),
-        state_told(run[i].hist, run[i].last_now, since_till(run, units, i, c, d), run[i].slots[c].q.h3s.conn),
+        state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, t, n), run[i].slots[c].q.h3s.conn),
     ensures
-        state_told(run[i + 1].hist, run[i + 1].last_now, since_till(run, units, i + 1, c, d), run[i + 1].slots[c].q.h3s.conn),
+        state_told(run[i + 1].hist, run[i + 1].last_now, since_to(run, units, i + 1, c, t, n), run[i + 1].slots[c].q.h3s.conn),
 {
-    let y = since_till(run, units, i, c, d);
-    let z = Else { held: y.held || holds_back(run[i], units[i], c), timed: y.timed || times_out(run[i], units[i], run[i + 1], c), till: y.till };
-    let x = since_till(run, units, i + 1, c, d);
+    let y = since_to(run, units, i, c, t, n);
+    let z = Else { held: y.held || holds_back(run[i], units[i], c), timed: y.timed || times_out(run[i], units[i], run[i + 1], c), till: y.till, mute: y.mute };
+    let x = since_to(run, units, i + 1, c, t, n);
     assert(state_told(run[i + 1].hist, run[i + 1].last_now, z, run[i + 1].slots[c].q.h3s.conn)) by {
         lemma_state_unit(run[i], units[i], run[i + 1], c, y);
     }
-    assert((z.held ==> x.held) && (z.timed ==> x.timed) && x.till == z.till) by {
+    assert((z.held ==> x.held) && (z.timed ==> x.timed) && x.till == z.till && x.mute == z.mute) by {
         lemma_since_next(run, units, i, c);
     }
     lemma_more_else(run[i + 1].hist, run[i + 1].last_now, z, x, run[i + 1].slots[c].q.h3s.conn);
@@ -808,6 +809,7 @@ proof fn lemma_more_else(h: Seq<Ev>, now: u64, z: Else, x: Else, c: SpecConn)
         z.held ==> x.held,
         z.timed ==> x.timed,
         x.till == z.till,
+        x.mute == z.mute,
     ensures
         state_told(h, now, x, c),
 {
@@ -817,27 +819,27 @@ proof fn lemma_more_else(h: Seq<Ev>, now: u64, z: Else, x: Else, c: SpecConn)
 
 /// At every view since.
 #[verifier::spinoff_prover]
-proof fn lemma_kept_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, c: ConnId, d: int)
+pub proof fn lemma_kept_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, c: ConnId, t: Option<int>, n: Option<nat>)
     requires
         run_ok(h, cfg, run, units),
         0 <= m <= k <= units.len(),
         stays(run, c, m, k),
-        state_told(run[m].hist, run[m].last_now, since_till(run, units, m, c, d), run[m].slots[c].q.h3s.conn),
+        state_told(run[m].hist, run[m].last_now, since_to(run, units, m, c, t, n), run[m].slots[c].q.h3s.conn),
     ensures
-        state_told(run[k].hist, run[k].last_now, since_till(run, units, k, c, d), run[k].slots[c].q.h3s.conn),
+        state_told(run[k].hist, run[k].last_now, since_to(run, units, k, c, t, n), run[k].slots[c].q.h3s.conn),
     decreases k - m,
 {
     hide(unit_turn);
     if m < k {
         let i = k - 1;
         assert(stays(run, c, m, i));
-        lemma_kept_on(h, cfg, run, units, m, i, c, d);
+        lemma_kept_on(h, cfg, run, units, m, i, c, t, n);
         assert(unit_ok(run[i], units[i], run[i + 1]) && unit_turn(run[i], units[i]));
         assert(run[i].hist.is_prefix_of(run[i + 1].hist)) by {
             assert(run[i + 1].hist.take(run[i].hist.len() as int) == run[i].hist && run[i].hist.len() <= run[i + 1].hist.len());
         }
         assert(run[i].slots.contains_key(c) && run[k].slots.contains_key(c));
-        lemma_kept_step(run, units, i, c, d);
+        lemma_kept_step(run, units, i, c, t, n);
     }
 }
 
@@ -897,7 +899,7 @@ proof fn lemma_kept_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         run[m].slots.contains_key(c),
         spoke_last(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v),
     ensures
-        state_told(run[i].hist, run[i].last_now, since_till(run, units, i, c, end_of(run, m, c)), run[i].slots[c].q.h3s.conn),
+        state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(end_of(run, m, c)), None), run[i].slots[c].q.h3s.conn),
 {
     hide(server_ok_run);
     lemma_ender(h, cfg, run, units, m, i, c, v);
@@ -912,7 +914,7 @@ proof fn lemma_kept_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
     assert(unit_ok(run[m], units[m], run[m + 1]));
     lemma_kept_first(run, units, m, c);
-    lemma_kept_on(h, cfg, run, units, m + 1, i, c, end_of(run, m, c));
+    lemma_kept_on(h, cfg, run, units, m + 1, i, c, Some(end_of(run, m, c)), None);
 }
 
 /// What the acts `f` of life `j` tell of the connection of slot `c`, open at view `m`.

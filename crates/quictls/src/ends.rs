@@ -45,6 +45,8 @@ pub open spec fn call_over(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>, timed: 
     &&& b.v_phase_spec() is Closed && !(a.v_phase_spec() is Closed) ==> last_retires(a, b) || spent_all(b.out_log) || timed
     &&& !(a.v_phase_spec() is Open) ==> b.rx_log == a.rx_log
     &&& log_grown(a.out_log, b.out_log)
+    // RFC 9000 §10.2.2: a connection that drains, or is over, sends nothing
+    &&& !(a.v_phase_spec() is Open) && !(a.v_phase_spec() is Closing) ==> b.out_log == a.out_log
 }
 
 /// A timer closed `a` at `now`: a deadline of its own had passed, or the validation of the path it sends on had failed.
