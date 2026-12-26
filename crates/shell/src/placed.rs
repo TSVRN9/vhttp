@@ -80,7 +80,7 @@ pub proof fn lemma_strip_plain(a: Seq<Act>, n: int)
 proof fn lemma_fits_put(a: Seq<Act>, b: Seq<Act>, x: Act)
     requires
         fits(a, b),
-        !is_rec(x),
+        !is_rec(x) && !(x is Dropped),
     ensures
         fits(a.push(x), put(b, x)),
 {
@@ -145,7 +145,7 @@ proof fn lemma_fits_weave(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, 
     } else {
         let c = weave(r, addrs, tx, o, b, xs, n - 1);
         let (i, j) = (stop(r, tx, o, xs, n - 1), stop(r, tx, o, xs, n));
-        assert(!is_rec(xs[n - 1])) by {
+        assert(!is_rec(xs[n - 1]) && !(xs[n - 1] is Dropped)) by {
             reveal(plain_acts);
         }
         lemma_fits_weave(r, addrs, tx, o, a, b, xs, n - 1);
@@ -169,9 +169,9 @@ proof fn lemma_fits_all(a: Seq<Act>, b: Seq<Act>, xs: Seq<Act>)
         assert(a + xs =~= a);
     } else {
         let ys = xs.drop_last();
-        assert(plain_acts(ys) && !is_rec(xs.last())) by {
+        assert(plain_acts(ys) && !is_rec(xs.last()) && !(xs.last() is Dropped)) by {
             reveal(plain_acts);
-            assert forall|i: int| 0 <= i < ys.len() implies !is_rec(#[trigger] ys[i]) by {
+            assert forall|i: int| 0 <= i < ys.len() implies !is_rec(#[trigger] ys[i]) && !(ys[i] is Dropped) by {
                 assert(ys[i] == xs[i]);
             }
             assert(!is_rec(xs[xs.len() - 1]));

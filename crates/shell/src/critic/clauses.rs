@@ -599,13 +599,38 @@ pub proof fn lemma_retires_unknown_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 {
 }
 
-/// A challenge is sent again as it was (RFC 9000 §8.2.1).
-pub proof fn lemma_challenge_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, x: Seq<u8>)
+/// A challenge is sent again as it was (RFC 9000 §8.2.1, §13.3): its data was drawn for that address once.
+pub proof fn lemma_challenge_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, i: int,
+    x: Seq<u8>, d: (int, int))
     requires
-        times_in(s, SpecFrame::PathChallenge(x)) > 0,
+        0 <= j < ps.len() && 0 <= i < ps[j].frames.len(),
+        ps[j].frames[i] == SpecFrame::PathChallenge(x),
+        times_at(sent_before(h, a, ev_now(h[at]), ev_peer(h[at]), ps, j, i), SpecFrame::PathChallenge(x), ev_peer(h[at])) > 0,
+        forall|e: (int, int)| #[trigger] l.chals.contains_pair(e, ev_peer(h[at])) && drawn_at(h, at, Use::Challenge, x, e.0, e.1) ==> e == d,
     ensures
-        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::PathChallenge(x)),
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
+    let to = ev_peer(h[at]);
+    let n = times_at(sent_before(h, a, ev_now(h[at]), to, ps, j, i), SpecFrame::PathChallenge(x), to);
+    if sent_allowed(h, cfg, l, a, at, ps, gens) {
+        assert(asks_anew(h, l, a, at, ps));
+        assert(ps[j].frames[i] is PathChallenge);
+        assert(drawn_past(h, l, at, x, to, n));
+        let ds = choose|ds: Seq<(int, int)>| #[trigger] draws_for(h, l, at, x, to, ds) && ds.len() > n;
+        assert(ds[0] == d && ds[1] == d);
+    }
+}
+
+/// ... and two draws that gave the same bytes let it go twice, which quic does.
+pub proof fn lemma_challenge_twice_lawful(h: Seq<Ev>, l: Life, at: int, x: Seq<u8>, to: Addr, d: (int, int), e: (int, int))
+    requires
+        d != e,
+        l.chals.contains_pair(d, to) && l.chals.contains_pair(e, to),
+        drawn_at(h, at, Use::Challenge, x, d.0, d.1) && drawn_at(h, at, Use::Challenge, x, e.0, e.1),
+    ensures
+        drawn_past(h, l, at, x, to, 1),
+{
+    assert(draws_for(h, l, at, x, to, seq![d, e]));
 }
 
 /// A response comes with no challenge left for it (RFC 9000 §8.2.2).

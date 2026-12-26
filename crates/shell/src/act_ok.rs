@@ -102,8 +102,8 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
             &&& stream_id % 4 == 0 && !all_through(h, a, stream_id)
             &&& reset_reason(h, cfg, l, a, stream_id, error_code)
         },
-        // `echoes_kept`: one response for each challenge, where it came from
-        SpecFrame::PathResponse(_) => true,
+        // `echoes_kept`: one response for each challenge, where it came from; a challenge is `asks_anew`'s
+        SpecFrame::PathResponse(_) | SpecFrame::PathChallenge(_) => true,
         _ => frame_ok(h, cfg, l, a, s, k, pn, to, f),
     }
 }
@@ -276,7 +276,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& room_kept(h, l) && amp_kept(h, l) && echoes_kept(h, l)
     &&& rulings_kept(h, cfg, l) && (stays(h, l) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l)) && windows_fit(h, cfg, l)
     &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
-    &&& dgrams_news(l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
+    &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l)
 }
 
@@ -696,6 +696,7 @@ spec fn packets_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int,
 spec fn dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
     &&& shape_ok(ps, gens) && ev_data(h[at]) == wire(h, cfg, l, a, ps, gens)
     &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, cfg, l, at, #[trigger] ps[j])
+    &&& asks_anew(h, l, a, at, ps)
     &&& amp_ok(h, l, a, at)
     &&& ending(h, cfg, l, a) ==> only_closes(ps)
     &&& shut_had(h, cfg, l, a, ps)
@@ -729,7 +730,7 @@ proof fn lemma_packets_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 proof fn lemma_dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         dgrams_sealed(h, cfg, l) && amp_kept(h, l) && all_fresh(h, cfg, l),
-        errors_end(h, cfg, l) && close_last(l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_news(l),
+        errors_end(h, cfg, l) && close_last(l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_news(l) && crate::asks::dgrams_asked(h, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
         ends_else(h, cfg, l, l.acts.take(n)) ==> only_closes(l.acts[n]->Sent_ps),
@@ -744,6 +745,9 @@ proof fn lemma_dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     reveal(dgrams_known);
     reveal(dgrams_from);
     reveal(dgrams_news);
+    assert(asks_anew(h, l, a, at, ps)) by {
+        reveal(crate::asks::dgrams_asked);
+    }
     if ending(h, cfg, l, a) {
         lemma_ending_arm(h, cfg, l, n);
     }
@@ -759,6 +763,7 @@ spec fn dgram_plain(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, 
     &&& d == wire(h, cfg, l, a, ps, gens)
     &&& forall|i: int| 0 <= i < a.len() ==> before(#[trigger] a[i], at)
     &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, cfg, l, at, #[trigger] ps[j])
+    &&& asks_anew(h, l, a, at, ps)
     &&& d.len() <= quic::datagram::MAX_DATAGRAM && d.len() <= their_tp(tls(h, cfg, l, a).1).max_udp_payload_size
     &&& (exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is Initial && eliciting(ps[i].frames)) ==> d.len() >= MIN_INITIAL_DATAGRAM
     &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to || a[i] is Refused && ev_peer(
@@ -1061,6 +1066,7 @@ proof fn lemma_is_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_fine(h, cfg, l, n),
 {
+    hide(sent_allowed);
     reveal(crate::client_reset::acts_reset);
     reveal(act_fine);
 }
@@ -1126,6 +1132,7 @@ proof fn lemma_is_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
 {
+    hide(sent_allowed);
 }
 
 #[verifier::spinoff_prover]
@@ -1603,6 +1610,8 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     lemma_shut_whole(h, cfg, l, m);
     crate::news::lemma_dgrams_news(h, cfg, y.run, y.units, y.ls, j);
     crate::news::lemma_news_whole(l, m);
+    crate::asks::lemma_dgrams_asked(h, cfg, y.run, y.units, y.ls, j);
+    crate::asks::lemma_asked_whole(h, cfg, l, m);
     reveal(life_had);
 }
 

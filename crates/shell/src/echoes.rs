@@ -76,7 +76,7 @@ pub proof fn lemma_hits_cat(a: Seq<Fr>, b: Seq<Fr>, f: SpecFrame, x: Addr)
 }
 
 /// One packet's frames.
-proof fn lemma_hits_frs(k: quic::payload::PacketKind, pn: u64, now: u64, peer: Addr, fs: Seq<SpecFrame>, x: Addr, y: Seq<u8>)
+pub proof fn lemma_hits_frs(k: quic::payload::PacketKind, pn: u64, now: u64, peer: Addr, fs: Seq<SpecFrame>, x: Addr, y: Seq<u8>)
     ensures
         hits(frs(k, pn, now, peer, fs), SpecFrame::PathChallenge(y), x) == if peer == x { chal_frames(fs, y) } else { 0 },
         hits(frs(k, pn, now, peer, fs), SpecFrame::PathResponse(y), x) == if peer == x { echo_frames(fs, y) } else { 0 },
@@ -88,12 +88,13 @@ proof fn lemma_hits_frs(k: quic::payload::PacketKind, pn: u64, now: u64, peer: A
     }
 }
 
-/// Packets with no PATH_RESPONSE.
-proof fn lemma_hits_none(now: u64, peer: Addr, ps: Seq<SpecOutPacket>, x: Addr, y: Seq<u8>)
+/// Packets with neither PATH frame.
+pub proof fn lemma_hits_none(now: u64, peer: Addr, ps: Seq<SpecOutPacket>, x: Addr, y: Seq<u8>)
     requires
         forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> !path_frame(#[trigger] ps[i].frames[j]),
     ensures
         hits(frames_of(now, peer, ps), SpecFrame::PathResponse(y), x) == 0,
+        hits(frames_of(now, peer, ps), SpecFrame::PathChallenge(y), x) == 0,
     decreases ps.len(),
 {
     if ps.len() > 0 {
@@ -107,6 +108,7 @@ proof fn lemma_hits_none(now: u64, peer: Addr, ps: Seq<SpecOutPacket>, x: Addr, 
         lemma_hits_frs(p.kind, p.pn, now, peer, p.frames, x, y);
         lemma_no_echo(p.frames, y);
         lemma_hits_cat(frames_of(now, peer, d), frs(p.kind, p.pn, now, peer, p.frames), SpecFrame::PathResponse(y), x);
+        lemma_hits_cat(frames_of(now, peer, d), frs(p.kind, p.pn, now, peer, p.frames), SpecFrame::PathChallenge(y), x);
     }
 }
 
@@ -115,6 +117,7 @@ proof fn lemma_no_echo(fs: Seq<SpecFrame>, y: Seq<u8>)
         forall|j: int| 0 <= j < fs.len() ==> !path_frame(#[trigger] fs[j]),
     ensures
         echo_frames(fs, y) == 0,
+        chal_frames(fs, y) == 0,
     decreases fs.len(),
 {
     if fs.len() > 0 {
@@ -146,7 +149,7 @@ pub proof fn lemma_in_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, f: SpecFrame, x
 }
 
 /// Acts more, none of them a send.
-proof fn lemma_out_still(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_out_still(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
         forall|i: int| a.len() <= i < b.len() ==> !((#[trigger] b[i]) is Sent),

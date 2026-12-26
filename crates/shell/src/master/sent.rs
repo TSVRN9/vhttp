@@ -158,11 +158,8 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             &&& our_seqs(s, g).insert(seq).len() <= their_tp(ev).active_connection_id_limit
         },
         SpecFrame::RetireConnectionId(_) => frame_caused(a, g, k, f),
-        //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
-        //# PATH_CHALLENGE frames include a different
-        //# payload each time they are sent.
-        // and it is one address's (`fresh_ok`)
-        SpecFrame::PathChallenge(x) => x.len() == 8 && times_in(s, f) == 0,
+        // eight bytes drawn at random, and anew each time: `fresh_ok`, `asks_anew`
+        SpecFrame::PathChallenge(_) => true,
         //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
         //# An endpoint MUST NOT send more than one PATH_RESPONSE frame in
         //# response to one PATH_CHALLENGE frame; see Section 13.3.
@@ -476,6 +473,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     &&& forall|i: int| 0 <= i < a.len() ==> before(#[trigger] a[i], at)
     &&& forall|j: int| 0 <= j < ps.len() ==> packet_allowed(h, cfg, l, a, now, to, ps, #[trigger] gens_at(gens, j), j)
     &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, cfg, l, at, #[trigger] ps[j])
+    &&& asks_anew(h, l, a, at, ps)
     // sizes (RFC 9000 §14.1)
     &&& d.len() <= quic::datagram::MAX_DATAGRAM && d.len() <= their_tp(tls(h, cfg, l, a).1).max_udp_payload_size
     &&& (exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is Initial && eliciting(ps[i].frames)) ==> d.len()
@@ -674,6 +672,28 @@ pub open spec fn fresh_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: Spec
         ),
         _ => true,
     }
+}
+
+/// `ds` are draws of the data `x` for a challenge to the address `to`, each at a place of its own, before `h[at]`.
+pub open spec fn draws_for(h: Seq<Ev>, l: Life, at: int, x: Seq<u8>, to: Addr, ds: Seq<(int, int)>) -> bool {
+    &&& ds.no_duplicates()
+    &&& forall|i: int| 0 <= i < ds.len() ==> l.chals.contains_pair(#[trigger] ds[i], to) && drawn_at(h, at, Use::Challenge, x, ds[i].0, ds[i].1)
+}
+
+/// The data `x` was drawn for a challenge to `to` more than `n` times.
+pub open spec fn drawn_past(h: Seq<Ev>, l: Life, at: int, x: Seq<u8>, to: Addr, n: nat) -> bool {
+    exists|ds: Seq<(int, int)>| #[trigger] draws_for(h, l, at, x, to, ds) && ds.len() > n
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# PATH_CHALLENGE frames include a different
+//# payload each time they are sent.
+/// Each PATH_CHALLENGE of the datagram `h[at]`, the packets `ps` sent after the acts `a`, has data drawn for it: fewer with the same data
+/// went to its address before than were drawn for it. Two draws may give the same eight bytes by chance (one in 2^64), and then both go.
+pub open spec fn asks_anew(h: Seq<Ev>, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
+    let (now, to) = (ev_now(h[at]), ev_peer(h[at]));
+    forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() ==> ((#[trigger] ps[j].frames[i]) matches SpecFrame::PathChallenge(x)
+        ==> drawn_past(h, l, at, x, to, times_at(sent_before(h, a, now, to, ps, j, i), ps[j].frames[i], to)))
 }
 
 /// Act `x` rests on nothing after `h[at]`.

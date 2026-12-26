@@ -1334,6 +1334,7 @@ proof fn lemma_sat_trs(z: SpecConn)
         z.paths.paths.ids() == seq![0u64],
         z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty(),
         sat_trace(z.paths.paths.path(0).amp_trace),
+        z.paths.paths.path(0).chals.len() == 0,
     ensures
         crate::api_spec::conn_fed::trs_lawful(z),
 {
@@ -1363,6 +1364,18 @@ proof fn lemma_sat_trs(z: SpecConn)
     assert forall|q: u64| amp_ok(#[trigger] crate::api_spec::path_heard::tr(z.paths.paths, q)) && run_may(crate::api_spec::path_heard::tr(z.paths.paths, q)) by {
         if z.paths.paths.has(q) {
             assert(z.paths.paths.ids().contains(q));
+        }
+    }
+    use crate::api_spec::path_run::{started_n, starts_kept};
+    assert forall|q: u64| starts_kept(#[trigger] crate::api_spec::path_heard::tr(z.paths.paths, q), z.paths.paths.chals(q)) by {
+        if z.paths.paths.has(q) {
+            assert(z.paths.paths.ids().contains(q));
+        }
+        assert forall|y: Seq<u8>| #[trigger] started_n(crate::api_spec::path_heard::tr(z.paths.paths, q), y) == crate::api_spec::path_run::drew_n(z.paths.paths.chals(q), y) by {
+            assert(started_n(t0, y) == 0);
+            assert(started_n(t1, y) == 0);
+            assert(started_n(t2, y) == 0);
+            assert(started_n(t3, y) == 0);
         }
     }
 }
@@ -1406,6 +1419,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.paths.paths.path(0).dcid is None,
         z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty(),
         sat_trace(z.paths.paths.path(0).amp_trace),
+        z.paths.paths.path(0).chals.len() == 0,
         // RFC 9002 §7.7: one packet sent at most, so the allowance has room.
         z.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v),
         crate::conn::conn_ld_ok(z),
@@ -1492,7 +1506,7 @@ spec fn sat_half_b(z: SpecConn) -> bool {
     &&& z.paths.paths.ids() == seq![0u64]
     &&& z.paths.paths.path(0).dcid is None
     &&& z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty()
-    &&& sat_trace(z.paths.paths.path(0).amp_trace)
+    &&& sat_trace(z.paths.paths.path(0).amp_trace) && z.paths.paths.path(0).chals.len() == 0
     // RFC 9002 §7.7: one packet sent at most, so the allowance has room.
     &&& z.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v)
     &&& crate::conn::conn_ld_ok(z)

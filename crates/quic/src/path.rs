@@ -1744,6 +1744,7 @@ impl Paths {
         }
         self.paths.at_mut(i).amp.note(Ghost(AmpEv::Started { data, now }));
         proof {
+            assert(self.paths@[i as int]@.chals == a.paths@[i as int]@.chals.push((slice, data@)));
             lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Started { data, now });
             Paths::lemma_set(a, *self, i as int);
             assert forall|q: PathId| #![trigger self.has(q)] #![trigger a.has(q)] self.has(q) == a.has(q) by {

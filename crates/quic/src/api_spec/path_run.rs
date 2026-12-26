@@ -145,16 +145,44 @@ pub proof fn lemma_may_before(a: Seq<AmpEv>, b: Seq<AmpEv>)
     }
 }
 
+/// How many challenges with the data `y` the history `t` started.
+pub open spec fn started_n(t: Seq<AmpEv>, y: Seq<u8>) -> nat
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        0
+    } else {
+        started_n(t.drop_last(), y) + if t.last() matches AmpEv::Started { data, .. } && data@ == y { 1nat } else { 0 }
+    }
+}
+
+/// How many of the challenges started, `c` (`SpecPath::chals`), have the data `y`.
+pub open spec fn drew_n(c: Seq<(int, Seq<u8>)>, y: Seq<u8>) -> nat
+    decreases c.len(),
+{
+    if c.len() == 0 {
+        0
+    } else {
+        drew_n(c.drop_last(), y) + if c.last().1 == y { 1nat } else { 0 }
+    }
+}
+
+/// The challenges started are the history's.
+pub open spec fn starts_kept(t: Seq<AmpEv>, c: Seq<(int, Seq<u8>)>) -> bool {
+    forall|y: Seq<u8>| #[trigger] started_n(t, y) == drew_n(c, y)
+}
+
 /// The path's state is its history's, and its history is allowed.
 #[verifier::opaque]
 pub open spec fn path_ran(p: SpecPath) -> bool {
-    val_of(p) == val_run(p.amp_trace) && run_may(p.amp_trace)
+    val_of(p) == val_run(p.amp_trace) && run_may(p.amp_trace) && starts_kept(p.amp_trace, p.chals)
 }
 
 pub proof fn lemma_ran_new(p: SpecPath)
     requires
         p.amp_trace == Seq::<AmpEv>::empty(),
         val_of(p) == val0(),
+        p.chals.len() == 0,
     ensures
         path_ran(p),
 {
@@ -168,11 +196,22 @@ pub proof fn lemma_ran_step(a: SpecPath, b: SpecPath, e: AmpEv)
         val_may(val_of(a), e),
         b.amp_trace == a.amp_trace.push(e),
         val_of(b) == val_step(val_of(a), e),
+        if let AmpEv::Started { data, .. } = e {
+            exists|i: int| b.chals == #[trigger] a.chals.push((i, data@))
+        } else {
+            b.chals == a.chals
+        },
     ensures
         path_ran(b),
 {
     reveal(path_ran);
     assert(b.amp_trace.drop_last() =~= a.amp_trace);
+    assert forall|y: Seq<u8>| #[trigger] started_n(b.amp_trace, y) == drew_n(b.chals, y) by {
+        assert(started_n(a.amp_trace, y) == drew_n(a.chals, y));
+        if e is Started {
+            assert(b.chals.drop_last() =~= a.chals);
+        }
+    }
 }
 
 /// What is not an event of the path's leaves both alone.
@@ -181,6 +220,7 @@ pub proof fn lemma_ran_same(a: SpecPath, b: SpecPath)
         path_ran(a),
         b.amp_trace == a.amp_trace,
         val_of(b) == val_of(a),
+        b.chals == a.chals,
     ensures
         path_ran(b),
 {

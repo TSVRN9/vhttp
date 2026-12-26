@@ -13,7 +13,7 @@ use super::conn_paths::conn_paths_within;
 #[cfg(verus_keep_ghost)]
 use super::path_by::path_held;
 use super::path_heard::{lemma_grew_quiet, path_ev_ok, path_frames, frame_out, paths_heard, paths_sent, paths_step, tr, tr_grew, why_ok};
-use super::path_run::{lemma_asked, run_may, val_may, val_run};
+use super::path_run::{lemma_asked, run_may, starts_kept, val_may, val_run};
 use super::pipe_step::pipe_mid;
 use super::p4d_pipe::pipe_receive_rx;
 use crate::amp::{amp_ok, recv_sum, sent_sum, validated_in, AmpEv};
@@ -368,6 +368,8 @@ pub proof fn lemma_fed_poll(a: SpecConn, b: SpecConn, now: u64, r: Option<SpecOu
 pub open spec fn trs_lawful(c: SpecConn) -> bool {
     &&& c.rs is Some
     &&& forall|q: PathId| amp_ok(#[trigger] tr(c.paths.paths, q)) && run_may(tr(c.paths.paths, q))
+    // each challenge it started is one of those drawn (`Paths::chals`)
+    &&& forall|q: PathId| starts_kept(#[trigger] tr(c.paths.paths, q), c.paths.paths.chals(q))
 }
 
 /// Nothing happened yet on any path.

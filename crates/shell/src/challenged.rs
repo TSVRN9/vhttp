@@ -419,7 +419,7 @@ pub open spec fn last_to(s: SpecSlot, to: Addr, y: Seq<u8>) -> bool {
 
 /// Along a transmit unit's chain no challenge is started, and each datagram carries only the latest on its path.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_chals(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, n: int)
+pub proof fn lemma_chain_chals(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, n: int)
     requires
         sends_chain(old, slot, now, new, chain, paths),
         0 <= n < chain.len(),

@@ -10,7 +10,7 @@ use super::path_by::{ev_by, paths_by};
 #[cfg(verus_keep_ghost)]
 use super::path_heard::{chals, ev_chals, frame_out, path_ev_ok, path_frames, paths_heard, paths_sent, tr, tr_grew};
 #[cfg(verus_keep_ghost)]
-use super::path_run::{run_may, val_run};
+use super::path_run::{run_may, started_n, val_run};
 #[cfg(verus_keep_ghost)]
 use crate::amp::AmpEv;
 #[cfg(verus_keep_ghost)]
@@ -617,6 +617,102 @@ proof fn lemma_chal_sent(t: Seq<AmpEv>, u: Seq<AmpEv>, fs: Seq<SpecFrame>, now: 
         assert(v =~= t);
     } else {
         lemma_chal_sent(t, u, fs, now, n, i - 1, y);
+        assert(v.drop_last() =~= u.take((t.len() + i - 1) as int));
+        assert(v.last() == u[t.len() + (i - 1)]);
+        assert(frame_out(u[t.len() + (i - 1)], fs[i - 1], now, n));
+        assert(fs.take(i).drop_last() =~= fs.take(i - 1));
+    }
+}
+
+// ---- What is asked.
+
+/// How many PATH_CHALLENGEs with the data `y` went out, by the history `t`.
+pub open spec fn asked_n(t: Seq<AmpEv>, y: Seq<u8>) -> nat
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        0
+    } else {
+        asked_n(t.drop_last(), y) + if t.last() matches AmpEv::Asked { data, .. } && data@ == y { 1nat } else { 0 }
+    }
+}
+
+pub proof fn lemma_asked_quiet(t: Seq<AmpEv>, u: Seq<AmpEv>, y: Seq<u8>)
+    requires
+        tr_grew(t, u),
+    ensures
+        asked_n(t, y) <= asked_n(u, y),
+    decreases u.len(),
+{
+    if t.len() == u.len() {
+        assert(t =~= u);
+    } else {
+        lemma_asked_quiet(t, u.drop_last(), y);
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# PATH_CHALLENGE frames include a different
+//# payload each time they are sent.
+/// Every challenge sent was started, and none sent twice.
+proof fn lemma_asked_run(t: Seq<AmpEv>, y: Seq<u8>)
+    requires
+        run_may(t),
+    ensures
+        asked_n(t, y) + if val_run(t).owed && (val_run(t).challenge matches Some(c) && c.0@ == y) { 1nat } else { 0 } <= started_n(t, y),
+    decreases t.len(),
+{
+    if t.len() > 0 {
+        lemma_asked_run(t.drop_last(), y);
+    }
+}
+
+/// A datagram sent, by the history of its path: it counts the datagram's challenges, each started there and not sent before.
+#[verifier::spinoff_prover]
+pub proof fn lemma_poll_asks(a: SpecConn, b: SpecConn, d: SpecOutDatagram, now: u64, y: Seq<u8>)
+    requires
+        super::conn_fed::conn_polled(a, b, Some(d), now),
+        super::conn_fed::trs_lawful(b),
+        path_frames(d).len() > 0,
+    ensures
+        asked_n(tr(b.paths.paths, d.path), y) == asked_n(tr(a.paths.paths, d.path), y) + chal_frames(path_frames(d), y),
+        started_n(tr(b.paths.paths, d.path), y) == started_n(tr(a.paths.paths, d.path), y),
+        forall|i: int| 0 <= i < path_frames(d).len() && #[trigger] path_frames(d)[i] == SpecFrame::PathChallenge(y) ==> asked_n(tr(a.paths.paths, d.path), y)
+            + chal_frames(path_frames(d).take(i), y) < started_n(tr(b.paths.paths, d.path), y),
+{
+    reveal(paths_sent);
+    reveal(super::conn_fed::trs_lawful);
+    let (t, u, fs) = (tr(a.paths.paths, d.path), tr(b.paths.paths, d.path), path_frames(d));
+    let n = out_datagram_len(d);
+    lemma_asked_sent(t, u, fs, now, n, fs.len() as int, y);
+    assert(u.take((t.len() + fs.len()) as int) =~= u.drop_last());
+    assert(fs.take(fs.len() as int) =~= fs);
+    assert forall|i: int| 0 <= i < fs.len() && #[trigger] fs[i] == SpecFrame::PathChallenge(y) implies asked_n(t, y) + chal_frames(fs.take(i), y) < started_n(u, y) by {
+        lemma_asked_sent(t, u, fs, now, n, i, y);
+        let v = u.take((t.len() + i) as int);
+        assert(run_may(u));
+        super::path_run::lemma_run_prefix(u, (t.len() + i) as int);
+        assert(frame_out(u[(t.len() + i) as int], fs[i], now, n));
+        lemma_asked_run(v, y);
+    }
+}
+
+proof fn lemma_asked_sent(t: Seq<AmpEv>, u: Seq<AmpEv>, fs: Seq<SpecFrame>, now: u64, n: nat, i: int, y: Seq<u8>)
+    requires
+        tr_grew(t, u),
+        0 <= i <= fs.len(),
+        t.len() + fs.len() <= u.len(),
+        forall|i: int| 0 <= i < fs.len() ==> frame_out(#[trigger] u[t.len() + i], fs[i], now, n),
+    ensures
+        asked_n(u.take((t.len() + i) as int), y) == asked_n(t, y) + chal_frames(fs.take(i), y),
+        started_n(u.take((t.len() + i) as int), y) == started_n(t, y),
+    decreases i,
+{
+    let v = u.take((t.len() + i) as int);
+    if i == 0 {
+        assert(v =~= t);
+    } else {
+        lemma_asked_sent(t, u, fs, now, n, i - 1, y);
         assert(v.drop_last() =~= u.take((t.len() + i - 1) as int));
         assert(v.last() == u[t.len() + (i - 1)]);
         assert(frame_out(u[t.len() + (i - 1)], fs[i - 1], now, n));

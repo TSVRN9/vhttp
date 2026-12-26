@@ -6,6 +6,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::asks::{asks_let, asks_told, lemma_asks_fed, lemma_asks_none, lemma_asks_sent};
 use crate::credit::*;
 #[cfg(verus_keep_ghost)]
 use crate::echoes::{chals_came, lemma_chals_came, lemma_replies_fed, lemma_replies_none, lemma_replies_sent, replies_told};
@@ -256,6 +258,8 @@ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     &&& forall|to: Addr| addr_free(m, to) ==> #[trigger] bytes_to(h, a, to) == 0
     // RFC 9000 §8.2.2: the responses it sent, and the challenges they are for
     &&& replies_told(h, a, c, m)
+    // §8.2.1, §13.3: the challenges it sent
+    &&& asks_told(h, a, c, m)
 }
 
 /// What a step that sends nothing asks of the acts it adds.
@@ -283,8 +287,9 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
     ensures
         amp_told(h, o2, j, n2, a2, q2, m2),
 {
-    assert(replies_told(h, a2, q2.h3s.conn, m2)) by {
+    assert(replies_told(h, a2, q2.h3s.conn, m2) && asks_told(h, a2, q2.h3s.conn, m2)) by {
         reveal(amp_told);
+        lemma_asks_fed(h, a, a2, q.h3s.conn, q2.h3s.conn, m, m2, path, len);
         lemma_replies_fed(h, a, a2, q.h3s.conn, q2.h3s.conn, m, m2, path, len);
     }
     reveal(amp_told);
@@ -408,7 +413,7 @@ pub proof fn lemma_path_valid(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: S
 
 /// One datagram sent.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer, m: Map<PathId, Addr>, now: u64,
+pub proof fn lemma_sent_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer, m: Map<PathId, Addr>, now: u64,
     p: PathId, at: int, gens: Seq<nat>)
     requires
         amp_told(h, o, j, n, a, q, m),
@@ -419,7 +424,7 @@ proof fn lemma_sent_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>
     ensures
         ({
             let x = Act::Sent { at, ps: q2.h3s.conn.v_out_log().last().packets, gens };
-            amp_told(h, o, j, n, a.push(x), q2, m) && sent_lawful(h, o, j, a, x)
+            amp_told(h, o, j, n, a.push(x), q2, m) && sent_lawful(h, o, j, a, x) && asks_let(h, a, x, q2.h3s.conn.paths.paths.chals(p))
         }),
 {
     let d = ev_data(h[at]);
@@ -474,11 +479,13 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     ensures
         amp_told(h, o, j, n, a.push(Act::Sent { at, ps: dg.packets, gens }), q2, m),
         echoes_ok(h, a, Act::Sent { at, ps: dg.packets, gens }),
+        asks_let(h, a, Act::Sent { at, ps: dg.packets, gens }, q2.h3s.conn.paths.paths.chals(p)),
 {
     let x = Act::Sent { at, ps: dg.packets, gens };
     let b = a.push(x);
-    assert(replies_told(h, b, q2.h3s.conn, m) && echoes_ok(h, a, x)) by {
+    assert(replies_told(h, b, q2.h3s.conn, m) && echoes_ok(h, a, x) && asks_told(h, b, q2.h3s.conn, m) && asks_let(h, a, x, q2.h3s.conn.paths.paths.chals(p))) by {
         reveal(amp_told);
+        lemma_asks_sent(h, a, q.h3s.conn, q2.h3s.conn, m, dg, at, gens);
         lemma_replies_sent(h, a, q.h3s.conn, q2.h3s.conn, m, dg, at, gens);
     }
     assert(b.drop_last() =~= a);
@@ -876,7 +883,7 @@ pub proof fn lemma_no_poll(q: SpecQuicServer, now: u64, q2: SpecQuicServer)
 
 /// The sends of a unit, `i` of them done.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_amp(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, h1: Seq<Ev>, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>,
+pub proof fn lemma_chain_amp(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, h1: Seq<Ev>, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>,
     k: int, a: Seq<Act>, gs: Seq<Seq<nat>>, i: int)
     requires
         0 <= i <= k,
@@ -1266,6 +1273,7 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, 
             assert(tr(c0.paths.paths, p).len() == 0);
         }
         lemma_replies_none(h, c0, m);
+        lemma_asks_none(h, c0, m);
     }
     lemma_chals_came(h, e, born, q.log, c0, q.h3s.conn, 0, d.len(), from, n, rx, 0);
     let l0 = Life { acts: e, ..l };
