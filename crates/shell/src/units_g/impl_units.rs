@@ -1994,6 +1994,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
     }
 
     fn record(&mut self, e: Ghost<Ev>) {
+        proof {
+            self.lemma_wf();
+        }
         let ghost v0 = self.v@;
         let ghost now = match e@ {
             Ev::Clock { now, .. } => now,
@@ -2096,7 +2099,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         c < MAX_CONNS as u64 && self.timers.due(c as u32, now)
     }
 
-    fn pump(&mut self, now: u64, rnd: &mut Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {
+    fn pump(&mut self, now: u64, rnd: &mut Pool, Tracked(b): Tracked<&mut Budget>) -> (res: (UnitOut, bool)) {
         let ghost v0 = self.v@;
         let ghost p0 = rnd@;
         proof {
@@ -2116,9 +2119,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
                 assert(admitted_ok(v0, v0));
                 assert(unit_ok(v0, Unit::Deferred { pool: p0 }, r.2@[0]));
             }
-            return r;
+            return (r, false);
         }
-        self.pump_unit(now, rnd, Tracked(b))
+        (self.pump_unit(now, rnd, Tracked(b)), true)
     }
 
     fn transmit<I: Io>(&mut self, slot: ConnId, now: u64, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<SpecServer>) {

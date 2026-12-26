@@ -36,7 +36,7 @@ use tls::flight::{Level, SpecTlsEvent};
 verus! {
 
 /// The two folds of TLS's messages are one.
-proof fn lemma_messages(ev: Seq<SpecTlsEvent>, k: PacketKind)
+pub proof fn lemma_messages(ev: Seq<SpecTlsEvent>, k: PacketKind)
     ensures
         tls_messages(ev, level_of(k)) == tls_sent(ev, k),
     decreases ev.len(),
@@ -186,7 +186,7 @@ proof fn lemma_new_spoke(old: SpecServer, u: Unit, new: SpecServer, w: World, g:
 }
 
 /// The TLS of a life gave the answers in its connection's log.
-proof fn lemma_new_answers(s: SpecServer, l: Life, q: SpecQuicServer)
+pub proof fn lemma_new_answers(s: SpecServer, l: Life, q: SpecQuicServer)
     requires
         known(s.hist, s.cfg, l, q),
     ensures
