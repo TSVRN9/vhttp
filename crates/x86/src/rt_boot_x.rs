@@ -373,7 +373,7 @@ proof fn lemma_boot_ok(img: Image, t: Boot)
 
 /// `img`'s start-up code does what `boot_ok` says.
 pub fn check_boot(img: &Image, t: &Boot) -> (r: bool)
-    ensures r ==> boot_ok(*img, *t) && start_sat(*img, t.start),
+    ensures r ==> boot_ok(*img, *t) && start_sat(*img, t.start) && boot_img(*img, *t),
 {
     hide(start_sat);
     hide(img_ok);

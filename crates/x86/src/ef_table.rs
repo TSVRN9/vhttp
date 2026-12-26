@@ -565,7 +565,7 @@ pub fn table<'a, 'b>(c: Dump<'a>, rd: &'b Tables, img: &'b Image, funs: &'b Vec<
 // ---- the walks ----
 
 /// The entry's variables, as terms.
-fn entry(a: &mut Arena) -> (r: Vec<usize>)
+pub fn entry(a: &mut Arena) -> (r: Vec<usize>)
     requires old(a).wf(),
     ensures grown(*old(a), *final(a)), entry_ids(final(a).ns@, r@),
 {
