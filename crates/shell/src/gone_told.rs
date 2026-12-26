@@ -1318,7 +1318,6 @@ proof fn lemma_gone_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             gone_for(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
         }),
 {
-    hide(server_ok_run);
     let j = led_of(run, units, i).0.who[c];
     let a = led_of(run, units, i).0.ls[j].acts;
     reveal(gone_for);
