@@ -265,6 +265,29 @@ pub proof fn lemma_number_left(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer)
     }
 }
 
+/// So in the Handshake space.
+#[verifier::spinoff_prover]
+pub proof fn lemma_hs_number_left(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer)
+    requires
+        crate::dropped::slot_sound(q),
+        q.h3s.conn.v_phase_spec() is Open,
+        crate::outs::sents(a) == sent_log(q),
+        count_of(pkts(h, a), PacketKind::Handshake) < quic::codes::AEAD_CONF_LIMIT,
+    ensures
+        q.h3s.conn.spaces.sent_h.next_pn < quic::codes::AEAD_CONF_LIMIT,
+{
+    let k = PacketKind::Handshake;
+    let c = q.h3s.conn;
+    lemma_slot_inv(q);
+    lemma_count_nums(pkts(h, a), k);
+    lemma_acts_nums(h, a, k);
+    lemma_log_nums(c.out_log, k);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(c);
+    assert(quic::conn::pns_built(quic::conn::log_pns(c.out_log, k), 0, quic::conn::rxq_of(c).next_pn(k))) by {
+        reveal(quic::rfc_conn::q_tied);
+    }
+}
+
 // =====================================================================================================================
 // At a wait
 // =====================================================================================================================
@@ -373,6 +396,47 @@ pub proof fn lemma_view_phase(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     lemma_app_told(h, cfg, ls[j], s, w, fs, c);
 }
 
+/// A slot whose log took a Handshake packet is on an open road.
+#[verifier::spinoff_prover]
+pub proof fn lemma_got_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        hs_got(run[k].slots[c].q.log),
+        crate::dropped::slot_sound(run[k].slots[c].q),
+        crate::slot_paths::slot_on_paths(run[k].slots[c]),
+    ensures
+        road_ok(run[k].slots[c].q.h3s.conn),
+        on_open_road(run[k].slots[c].q.h3s.conn),
+        run[k].slots[c].q.h3s.conn.paths.paths.active_spec() == 0,
+{
+    hide(server_ok_run);
+    let (w, fs, s) = (led_of(run, units, k).0, whole_of(run, units, k), run[k].slots[c]);
+    let j = w.who[c];
+    let n = run[k].hist.len() as int;
+    lemma_view_phase(h, cfg, ls, run, units, k, c, x);
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    lemma_amps_upto(h, cfg, run, units, k);
+    assert(amp_told(h, w.owner, j, n, w.ls[j].acts, s.q, s.addrs)) by {
+        reveal(amps_told);
+    }
+    lemma_seen_all(h, cfg, ls, run, units, k, c, x);
+    assert(one_addr(s.addrs, 0, x)) by {
+        reveal(seen_all);
+        reveal(stands);
+    }
+    assert(homebody(h, w.ls[j].acts, x)) by {
+        reveal(stayed);
+    }
+    lemma_slot_road(h, w.owner, j, n, w.ls[j].acts, s, x);
+}
+
 /// A slot whose handshake is complete is on an open road.
 #[verifier::spinoff_prover]
 pub proof fn lemma_view_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
@@ -392,30 +456,13 @@ pub proof fn lemma_view_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         run[k].slots[c].q.h3s.conn.paths.paths.active_spec() == 0,
 {
     hide(server_ok_run);
-    let (w, fs, s) = (led_of(run, units, k).0, whole_of(run, units, k), run[k].slots[c]);
-    let j = w.who[c];
-    let n = run[k].hist.len() as int;
+    let (w, fs) = (led_of(run, units, k).0, whole_of(run, units, k));
     lemma_view_phase(h, cfg, ls, run, units, k, c, x);
-    assert(hs_got(s.q.log)) by {
+    assert(hs_got(run[k].slots[c].q.log)) by {
         reveal(view_good);
         lemma_log_got(h, cfg, run[k], w, fs, c);
     }
-    assert(run_ok(h, cfg, run, units)) by {
-        reveal(server_ok_run);
-    }
-    lemma_amps_upto(h, cfg, run, units, k);
-    assert(amp_told(h, w.owner, j, n, w.ls[j].acts, s.q, s.addrs)) by {
-        reveal(amps_told);
-    }
-    lemma_seen_all(h, cfg, ls, run, units, k, c, x);
-    assert(one_addr(s.addrs, 0, x)) by {
-        reveal(seen_all);
-        reveal(stands);
-    }
-    assert(homebody(h, w.ls[j].acts, x)) by {
-        reveal(stayed);
-    }
-    lemma_slot_road(h, w.owner, j, n, w.ls[j].acts, s, x);
+    lemma_got_road(h, cfg, ls, run, units, k, c, x);
 }
 
 /// A 1-RTT probe owed by the acts: the slot's handshake is complete.

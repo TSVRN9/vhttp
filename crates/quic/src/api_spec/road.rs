@@ -13,7 +13,7 @@ use super::path_run::{run_may, val_of, val_run};
 use crate::amp::{validated_in, AmpEv};
 #[cfg(verus_keep_ghost)]
 use super::conn_vocab::unfold::*;
-use crate::codes::{MAX_CID_LEN, PN_MAX};
+use crate::codes::{AEAD_CONF_LIMIT, MAX_CID_LEN, PN_MAX};
 use crate::datagram::PathId;
 use crate::path::{PathState, SpecPath};
 #[cfg(verus_keep_ghost)]
@@ -129,6 +129,46 @@ pub proof fn lemma_probe_fits(v: SpecConn)
     lemma_unfold_v_room_spec(v, k, v.v_left_for_ack() as nat);
     lemma_unfold_v_probe_fits(v, k);
     lemma_unfold_v_sent(v, k);
+}
+
+/// Before the handshake is complete, once a Handshake packet came: a Handshake probe always fits, and a poll that left none it could send
+/// left none owed.
+#[verifier::spinoff_prover]
+pub proof fn lemma_hs_probe_gone(v: SpecConn)
+    requires
+        road_ok(v),
+        on_open_road(v),
+        super::crypto_log::initial_ended(v),
+        super::crypto_log::spaces_kept(v),
+        v.spaces.recv_h.received_pns() != Set::<u64>::empty(),
+        !v.v_live(PacketKind::OneRtt),
+        v.v_phase_spec() is Open,
+        v.v_probes_out(),
+        v.spaces.sent_h.next_pn < AEAD_CONF_LIMIT,
+        v.v_client_scid_spec().len() <= MAX_CID_LEN,
+    ensures
+        v.rs matches Some(r) ==> r.probes_owed[1] == 0,
+{
+    reveal(road_ok);
+    let (ps, k) = (v.paths.paths, PacketKind::Handshake);
+    let p = ps.path(ps.active_spec());
+    assert(free_path(p));
+    assert(ps.ever(ps.active_spec()) ==> tr(ps, ps.active_spec()) == p.amp_trace);
+    lemma_never_small(p.amp_trace);
+    assert(val_of(p).mtu_failed == p.mtu_failed);
+    lemma_unfold_v_phase_spec(v);
+    lemma_unfold_v_live(v, k);
+    lemma_unfold_v_live(v, PacketKind::OneRtt);
+    lemma_unfold_v_hs_keyed(v);
+    lemma_unfold_v_client_scid_spec(v);
+    lemma_unfold_v_left_for_ack(v);
+    lemma_unfold_v_header_bytes_spec(v, k);
+    lemma_unfold_v_room_spec(v, k, v.v_left_for_ack() as nat);
+    lemma_unfold_v_probe_fits(v, k);
+    lemma_unfold_v_sent(v, k);
+    lemma_unfold_v_probes_out(v);
+    lemma_unfold_v_probe_owed_spec(v, k);
+    assert(v.v_probe_fits(k));
 }
 
 /// And nothing keeps its timer from being set.

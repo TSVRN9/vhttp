@@ -219,7 +219,13 @@ proof fn lemma_settled_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     reveal(none_unsettled);
 }
 
-/// A 1-RTT probe that is due went out, by the history as it was at the wait.
+/// No probe is owed of the Handshake space, once the client's address is validated and until the handshake is complete.
+#[verifier::opaque]
+spec fn hs_probed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    under_way(h, cfg, l, a, Duty::Probe(PacketKind::Handshake, 0)) ==> !owes_probe(a, PacketKind::Handshake)
+}
+
+/// A probe that is due went out, by the history as it was at the wait.
 #[verifier::spinoff_prover]
 proof fn lemma_probed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
     requires
@@ -234,7 +240,8 @@ proof fn lemma_probed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         ({
             let j = led_of(run, units, k).0.who[c];
             let a = whole_of(run, units, k)[j];
-            owes_probe(a, PacketKind::OneRtt) ==> spent(run[k].hist, cfg, ls[j], a)
+            &&& owes_probe(a, PacketKind::OneRtt) ==> spent(run[k].hist, cfg, ls[j], a)
+            &&& hs_probed(run[k].hist, cfg, ls[j], a)
         }),
 {
     hide(server_ok_run);
@@ -250,6 +257,10 @@ proof fn lemma_probed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(q.h3s.conn);
     }
     crate::home_road::lemma_probe_spent(run[k].hist, cfg, ls, r2, u2, k, c, x);
+    reveal(hs_probed);
+    if under_way(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], Duty::Probe(PacketKind::Handshake, 0)) {
+        crate::home_early::lemma_hs_probe_spent(run[k].hist, cfg, ls, r2, u2, k, c, x);
+    }
 }
 
 /// Every packet acknowledged or lost is counted.
@@ -294,6 +305,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         all_taken(h, a),
         none_unsettled(h, cfg, l, a),
         owes_probe(a, PacketKind::OneRtt) ==> spent(h, cfg, l, a),
+        hs_probed(h, cfg, l, a),
         crate::rest_held::none_owed(h, cfg, l, a),
         crate::home_wake::woken(h, cfg, l, a, until),
     ensures
@@ -312,6 +324,8 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             Duty::Read(id, n) => assert(!owes(h, cfg, l, a, until, Duty::Read(id, n))),
             Duty::Probe(k, n) => if k is OneRtt {
                 lemma_probe_debt(h, cfg, l, a, until, n);
+            } else if under_way(h, cfg, l, a, d) {
+                lemma_early_debt(h, cfg, l, a, until, k, n);
             } else {
                 lemma_owed_debt(h, cfg, l, a, until, d);
             },
@@ -330,6 +344,17 @@ proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
         !owes(h, cfg, l, a, until, Duty::Probe(PacketKind::OneRtt, n)),
 {
     hide(spent);
+}
+
+proof fn lemma_early_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind, n: nat)
+    requires
+        hs_probed(h, cfg, l, a),
+        under_way(h, cfg, l, a, Duty::Probe(k, n)),
+    ensures
+        !owes(h, cfg, l, a, until, Duty::Probe(k, n)),
+{
+    hide(hs_complete);
+    reveal(hs_probed);
 }
 
 proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)

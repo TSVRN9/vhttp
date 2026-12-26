@@ -116,6 +116,8 @@ pub mod home_wake;
 #[cfg(verus_keep_ghost)]
 pub mod home_new;
 #[cfg(verus_keep_ghost)]
+pub mod home_early;
+#[cfg(verus_keep_ghost)]
 pub mod home_over;
 #[cfg(verus_keep_ghost)]
 pub mod home_replies;

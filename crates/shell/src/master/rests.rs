@@ -80,11 +80,13 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 /// sent, one the client asked for (§3.5), and one of a request in error or given up (`cut_ground`; not yet one that our GOAWAY excluded). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
 /// are not `all_busy`. HTTP/3's control stream is written once the handshake is complete, and the path the client is on, or left, is challenged. The wait ends by the time
 /// of `timer_at`.
-/// Of the handshake's own packets (their CRYPTO data, their probes) only what waited once it was complete.
+/// Of the handshake's own packets, their CRYPTO data only once it was complete, their probes from the client's first Handshake packet on
+/// (`under_way`).
 pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
     ||| d is Control || d is Challenge || d is Tls || d is Read || d is Fin || d is Settle || d is Done || d is Retire || d is Stop
     ||| past_handshake(h, cfg, l, a, d)
     ||| d matches Duty::Probe(k, _) && k is OneRtt
+    ||| under_way(h, cfg, l, a, d)
     ||| params_ok(cfg) && (d is Data || d is StreamData || d is Streams && !all_busy(h, l, a))
     ||| d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))
     ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))
@@ -125,6 +127,15 @@ pub open spec fn aged_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
 /// CRYPTO data, or a probe of the handshake's packets, once the handshake is complete.
 pub open spec fn past_handshake(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
     hs_complete(h, cfg, l, a) && (d is Crypto || (d matches Duty::Probe(k, _) && !(k is OneRtt)))
+}
+
+/// A probe of the handshake's packets before the handshake is complete, once a Handshake packet of the client's validated its address (RFC
+/// 9000 §8.1), while the Handshake key may seal one more (RFC 9001 §6.6): `spent` counts the datagrams each key sealed a packet of, this the
+/// packets.
+pub open spec fn under_way(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
+    &&& d matches Duty::Probe(k, _) && !(k is OneRtt)
+    &&& !hs_complete(h, cfg, l, a) && discarded(h, cfg, l, a, PacketKind::Initial)
+    &&& count_of(pkts(h, a), PacketKind::Handshake) < quic::api_spec::p4d::conf_limit()
 }
 
 /// `asleep_ok` of the duties `lifted`.
