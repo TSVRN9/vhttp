@@ -154,6 +154,8 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **An exception in `lifted` is a finding, not a trick.** When the server waits for a reason the clause does not know, name the reason of the acts (`held_up`), lift the duty with it, write a critic that refuses the server without it, and open a row that
   asks for the ruling. The proof goes on, and the statement is not changed by the one who has to prove it.
 - **Look for a relation that every step has** before a new invariant of the streams: `peer_limits_kept` and `rx_judges_kept` are in each of the step relations, so a conjunct there reaches the connection with no new thread.
+- "It went on" (`works_on`) lets off the server that sleeps on its work until the connection is gone: nothing comes after. A timeout tells it too: gone
+  for no other ground, and later than the wait, it was open at the wait (`open_from`, `timed_later`; `open_until.rs`).
 
 ## From cl-refusals
 - **A duty's exception names the decision, not the frame that shows it.** "We reset it", "a GOAWAY turned it away" read off the frames sent are false while the window holds the frame
