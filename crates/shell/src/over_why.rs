@@ -294,7 +294,6 @@ proof fn lemma_before_transmit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         opens_heed(h, run[i], led_of(run, units, i).0),
 {
     hide(server_ok_run);
-    hide(opens_heed);
     lemma_led_known(h, cfg, run, units, i);
     lemma_run_led(h, cfg, run, units, i);
     lemma_opens_quiet(h, cfg, run, units, i);

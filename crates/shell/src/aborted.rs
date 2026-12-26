@@ -380,7 +380,6 @@ proof fn lemma_known_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         known(run[k].hist, run[k].cfg, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]], run[k].slots[c].q),
 {
     hide(server_ok_run);
-    hide(led_of);
     lemma_slot_known(h, cfg, run, units, k, c);
 }
 

@@ -1617,6 +1617,10 @@ fn serve_keyed<S: Sys>(s: S, key: &mut Vec<u8>) -> (r: (i32, Ghost<Seq<Call>>))
     let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), cert.as_slice(), key.as_slice(), true, &mut io, &mut cfg, Tracked(&mut lv));
     // the key file's octets are done with (tr-43): the configuration has its own key
     let _ = forget(key);
+    // the two files' buffers go before the first turn: no turn's bound counts them (`peak::theorem_peak_shipped`)
+    byteq::live::free(cert, Tracked(&mut lv));
+    *key = Vec::new();
+    assert(key@ =~= zeroed(0));
     let ghost (sock, sig) = (io.t.sock(), io.t.sig());
     let _ = io.t.history();
     match booted {

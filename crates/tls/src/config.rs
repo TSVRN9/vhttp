@@ -1105,9 +1105,10 @@ impl ServerConfig {
     pub closed spec fn mem_len(&self) -> nat {
         let ServerConfig { chains, tab, cm, sm, kb, cert_msgs } = *self;
         let SchemeTable { d, idx } = tab;
-        grown(chains@.len(), CHAIN_BYTES as nat) + chains_bytes(chains@) + grown(d@.len(), 2) + grown(idx@.len(), 1)
+        // the schemes and each message at the room `build_table` and `build_cert_msgs` make them with, whatever their length
+        grown(chains@.len(), CHAIN_BYTES as nat) + chains_bytes(chains@) + 2 * MAX_SCHEMES as nat + grown(idx@.len(), 1)
             + grown(cm@.len(), 8) + grown(sm@.len(), 8) + grown(kb@.len(), 8) + grown(cert_msgs@.len(), VEC_BYTES as nat)
-            + ders_bytes(cert_msgs@)
+            + cert_msgs@.len() * (MAX_CERT_CHAIN + 8) as nat
     }
 
     /// One chain of `small` parts takes at most `CFG_MEM`.
@@ -1129,10 +1130,6 @@ impl ServerConfig {
         assert(chains_bytes(ch) == ch[0].heap_bytes()) by {
             assert(ch.drop_last().len() == 0);
             reveal_with_fuel(chains_bytes, 2);
-        }
-        assert(ders_bytes(ms) == grown(ms[0]@.len(), 1)) by {
-            assert(ms.drop_last().len() == 0);
-            reveal_with_fuel(ders_bytes, 2);
         }
     }
 }

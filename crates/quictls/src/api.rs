@@ -1374,6 +1374,7 @@ proof fn sat_qs_pumped(c: SpecConn, c1: SpecConn, t: SpecTls) -> (r: (SpecQuicSe
         h3s_step_pump(r.1.h3s, r.1.h3s, Seq::empty(), Seq::empty()),
         qs_inv(r.0),
         qs_inv(r.1),
+        !r.1.h3s.started ==> h3_on(r.1),
 {
     let q = sat_qs_inv(c, t);
     let q1 = sat_qs_inv(c1, t);
