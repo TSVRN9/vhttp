@@ -809,7 +809,7 @@ impl Streams {
         if let Some(mut p) = e.send.take() {
             let _ = p.write_b(data, fin, Tracked(bud));
             // Each write is a flush point, one the room cut short too: a wait with nothing in flight leaves no byte behind.
-            p.flush();
+            SendStream::flush(&mut p);
             e.send = Some(p);
         }
         let ghost ne = e;
@@ -903,7 +903,7 @@ impl Streams {
             p.lemma_room((MAX_SEND_BUFFER - s0.tx_held()) as nat, data@.len() as nat);
         }
         let _ = p.write_b(data, fin, Tracked(bud));
-        p.flush();
+        SendStream::flush(&mut p);
         let e = Entry { id, recv: None, send: Some(p), queued: false, released: false };
         proof {
             lemma_entries_bound(s0);

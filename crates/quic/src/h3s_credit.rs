@@ -127,7 +127,7 @@ pub proof fn lemma_window_not_full(c0: SpecConn, c: SpecConn, fs: Seq<SpecFrame>
 // =====================================================================================================================
 
 /// The frame `f` counts as sent, or was acknowledged (`ld_set::set_held` says where it is).
-pub open spec fn told(c: SpecConn, f: RecFrame) -> bool {
+pub open spec fn says_told(c: SpecConn, f: RecFrame) -> bool {
     conn_out(c)(Claim::Is(f)) || conn_got(c)(Claim::Is(f))
 }
 
@@ -191,7 +191,7 @@ pub proof fn lemma_stop_stands(c: SpecConn, id: u64, i: int) -> (code: u64)
         logs(c).2[i] matches SpecFrame::StopSending { stream_id, .. } && stream_id == id,
         got(logs(c).1, id).1 is None,
     ensures
-        told(c, RecFrame::StopSending { id, code }),
+        says_told(c, RecFrame::StopSending { id, code }),
 {
     lemma_tied(c);
     let (p, g, s) = logs(c);
@@ -231,7 +231,7 @@ pub proof fn lemma_data_left(c0: SpecConn, c: SpecConn)
             let (p, g, s) = logs(c);
             let m = data_limit(p, s);
             &&& used(g) < m || m == VARINT_MAX
-            &&& m > p.initial_max_data ==> told(c, RecFrame::MaxData(m))
+            &&& m > p.initial_max_data ==> says_told(c, RecFrame::MaxData(m))
         }),
 {
     lemma_tied(c);
@@ -294,10 +294,10 @@ pub proof fn lemma_window_left(c0: SpecConn, c: SpecConn, x: u64) -> (code: Opti
             let (p, g, s) = logs(c);
             let m = stream_limit(p, s, x);
             match code {
-                Some(e) => told(c, RecFrame::StopSending { id: x, code: e }),
+                Some(e) => says_told(c, RecFrame::StopSending { id: x, code: e }),
                 None => {
                     &&& in_order(g, x) < m || m >= VARINT_MAX
-                    &&& m > (if x % 4 == 0 { p.initial_max_stream_data_bidi_remote } else { p.initial_max_stream_data_uni }) ==> m <= u64::MAX && told(
+                    &&& m > (if x % 4 == 0 { p.initial_max_stream_data_bidi_remote } else { p.initial_max_stream_data_uni }) ==> m <= u64::MAX && says_told(
                         c,
                         RecFrame::MaxStreamData { id: x, max: m as u64 },
                     )

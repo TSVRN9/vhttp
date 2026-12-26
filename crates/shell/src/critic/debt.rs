@@ -537,7 +537,7 @@ pub proof fn lemma_unacked_stream_not_over(h: Seq<Ev>, l: Life, a: Seq<Act>, id:
 
 /// Also too strict: a stream all of whose response was acknowledged, which we then reset, was over though the reset was still on its way
 /// (RFC 9000 §3.1: "Reset Sent").
-pub proof fn lemma_cut_on_way_not_over(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64)
+pub proof fn lemma_cut_on_way_over_rejects(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64)
     requires
         reset_by(frames_out(h, a), id),
         !reached_them(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id),

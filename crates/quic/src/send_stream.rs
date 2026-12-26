@@ -1540,7 +1540,7 @@ impl SendStream {
     }
 
     /// A part that holds some of `MAX_SEND_BUFFER` was reset, or has bytes the client has yet to acknowledge: in flight, or not sent.
-    pub proof fn lemma_held_why(&self)
+    pub proof fn lemma_unsent_why(&self)
         requires
             self.wf(),
             self.held_spec() > 0 || self.td_window() > 0,

@@ -920,7 +920,7 @@ impl Connection {
         &&& self.crypto_recv_kept(o, None, 0)
         &&& self.peer_tp is Some ==> o.peer_tp is Some
         &&& self.tp_same(o)
-        &&& crypt(o.ctx_i, o.ctx_h, o.rs.ld()) ==> crypt(self.ctx_i, self.ctx_h, self.rs.ld())
+        &&& crypt(o.ctx_i, o.ctx_h, o.ld_run()) ==> crypt(self.ctx_i, self.ctx_h, self.ld_run())
     }
 
     /// Every level's CRYPTO frames of `o`, and later ones.

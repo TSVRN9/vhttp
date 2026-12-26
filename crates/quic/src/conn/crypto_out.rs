@@ -35,7 +35,7 @@ impl Connection {
         &&& self.ctx_i.all_written() == o.ctx_i.all_written()
         &&& self.ctx_h.all_written() == o.ctx_h.all_written()
         &&& self.tls_out() == o.tls_out()
-        &&& crypt(o.ctx_i, o.ctx_h, o.rs.ld()) ==> crypt(self.ctx_i, self.ctx_h, self.rs.ld())
+        &&& crypt(o.ctx_i, o.ctx_h, o.ld_run()) ==> crypt(self.ctx_i, self.ctx_h, self.ld_run())
     }
 }
 

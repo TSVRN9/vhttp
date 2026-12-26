@@ -171,7 +171,7 @@ use quic::api_spec::conn_rx::conn_rx_run;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_credit::*;
 #[cfg(verus_keep_ghost)]
-use quic::rfc_close::{data_limit, got, stream_limit, used as counted_all};
+use quic::rfc_close::{data_limit, got, stream_limit};
 #[cfg(verus_keep_ghost)]
 use quic::streams::{chunks_in, frame_stream_id, rst_in};
 #[cfg(verus_keep_ghost)]
@@ -208,7 +208,7 @@ verus! {
 
 /// None of the CRYPTO data that `under_way` speaks of is owed.
 #[verifier::opaque]
-pub open spec fn hs_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+pub open spec fn hs_crypto_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     forall|o: nat| under_way(h, cfg, l, a, Duty::Crypto(PacketKind::Handshake, o)) ==> !#[trigger] owes_crypto(h, cfg, l, a, PacketKind::Handshake, o)
 }
 
@@ -446,12 +446,12 @@ pub proof fn lemma_hs_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     requires
         crypto_rests(h, cfg, ls, run, units, k, c, x),
     ensures
-        hs_quiet(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
+        hs_crypto_quiet(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
 {
     hide(server_ok_run);
     let j = led_of(run, units, k).0.who[c];
     let (l, a) = (ls[j], whole_of(run, units, k)[j]);
-    reveal(hs_quiet);
+    reveal(hs_crypto_quiet);
     assert forall|o: nat| under_way(h, cfg, l, a, Duty::Crypto(PacketKind::Handshake, o)) implies !#[trigger] owes_crypto(h, cfg, l, a, PacketKind::Handshake, o) by {
         lemma_byte_quiet(h, cfg, ls, run, units, k, c, x, o);
     }
@@ -488,7 +488,7 @@ proof fn lemma_crypto_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
 #[verifier::spinoff_prover]
 pub proof fn lemma_hs_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind, o: nat)
     requires
-        may_go(h, cfg, l, a) ==> hs_quiet(h, cfg, l, a),
+        may_go(h, cfg, l, a) ==> hs_crypto_quiet(h, cfg, l, a),
         under_way(h, cfg, l, a, Duty::Crypto(k, o)),
     ensures
         !owes(h, cfg, l, a, until, Duty::Crypto(k, o)),
@@ -500,7 +500,7 @@ pub proof fn lemma_hs_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     if owes(h, cfg, l, a, until, Duty::Crypto(k, o)) {
         lemma_crypto_owed(h, cfg, l, a, until, k, o);
         lemma_only_hs(h, cfg, l, a, k, o);
-        reveal(hs_quiet);
+        reveal(hs_crypto_quiet);
     }
 }
 

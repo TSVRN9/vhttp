@@ -797,10 +797,10 @@ pub(super) proof fn lemma_bridge_tls_out()
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_written_same()
     ensures
-        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_written_same(o.view_spec())] #![trigger cn.written_same(o)] cn.written_same(o) ==> cn.view_spec().v_written_same(o.view_spec()),
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_written_same(o.view_spec())] #![trigger cn.written_same(o)] cn.view_spec().v_written_same(o.view_spec()) == cn.written_same(o),
 {
     lemma_bridge_tls_out();
-    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_written_same(o.view_spec())] #![trigger cn.written_same(o)] cn.written_same(o) implies cn.view_spec().v_written_same(o.view_spec()) by {
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_written_same(o.view_spec())] #![trigger cn.written_same(o)] cn.view_spec().v_written_same(o.view_spec()) == cn.written_same(o) by {
         lemma_unfold_v_written_same(cn.view_spec(), o.view_spec());
     }
 }
@@ -809,13 +809,13 @@ pub(super) proof fn lemma_bridge_written_same()
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_crypto_kept_bg()
     ensures
-        forall|cn: Connection, o: Connection, skip: Option<PacketKind>, g: nat| #![trigger cn.view_spec().v_crypto_kept_bg(o.view_spec(), skip, g)] #![trigger cn.crypto_kept_bg(o, skip, g)] cn.crypto_kept_bg(o, skip, g) ==> cn.view_spec().v_crypto_kept_bg(o.view_spec(), skip, g),
+        forall|cn: Connection, o: Connection, skip: Option<PacketKind>, g: nat| #![trigger cn.view_spec().v_crypto_kept_bg(o.view_spec(), skip, g)] #![trigger cn.crypto_kept_bg(o, skip, g)] cn.view_spec().v_crypto_kept_bg(o.view_spec(), skip, g) == cn.crypto_kept_bg(o, skip, g),
 {
     lemma_bridge_crypto_recv_kept();
     lemma_bridge_tls_left_spec();
     lemma_bridge_written_same();
     lemma_bridge_tls_out();
-    assert forall|cn: Connection, o: Connection, skip: Option<PacketKind>, g: nat| #![trigger cn.view_spec().v_crypto_kept_bg(o.view_spec(), skip, g)] #![trigger cn.crypto_kept_bg(o, skip, g)] cn.crypto_kept_bg(o, skip, g) implies cn.view_spec().v_crypto_kept_bg(o.view_spec(), skip, g) by {
+    assert forall|cn: Connection, o: Connection, skip: Option<PacketKind>, g: nat| #![trigger cn.view_spec().v_crypto_kept_bg(o.view_spec(), skip, g)] #![trigger cn.crypto_kept_bg(o, skip, g)] cn.view_spec().v_crypto_kept_bg(o.view_spec(), skip, g) == cn.crypto_kept_bg(o, skip, g) by {
         lemma_unfold_v_crypto_kept_bg(cn.view_spec(), o.view_spec(), skip, g);
     }
 }
@@ -835,11 +835,11 @@ pub(super) proof fn lemma_bridge_tp_same()
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_crypto_kept_g()
     ensures
-        forall|cn: Connection, o: Connection, g: nat| #![trigger cn.view_spec().v_crypto_kept_g(o.view_spec(), g)] #![trigger cn.crypto_kept_g(o, g)] cn.crypto_kept_g(o, g) ==> cn.view_spec().v_crypto_kept_g(o.view_spec(), g),
+        forall|cn: Connection, o: Connection, g: nat| #![trigger cn.view_spec().v_crypto_kept_g(o.view_spec(), g)] #![trigger cn.crypto_kept_g(o, g)] cn.view_spec().v_crypto_kept_g(o.view_spec(), g) == cn.crypto_kept_g(o, g),
 {
     lemma_bridge_crypto_kept_bg();
     lemma_bridge_tp_same();
-    assert forall|cn: Connection, o: Connection, g: nat| #![trigger cn.view_spec().v_crypto_kept_g(o.view_spec(), g)] #![trigger cn.crypto_kept_g(o, g)] cn.crypto_kept_g(o, g) implies cn.view_spec().v_crypto_kept_g(o.view_spec(), g) by {
+    assert forall|cn: Connection, o: Connection, g: nat| #![trigger cn.view_spec().v_crypto_kept_g(o.view_spec(), g)] #![trigger cn.crypto_kept_g(o, g)] cn.view_spec().v_crypto_kept_g(o.view_spec(), g) == cn.crypto_kept_g(o, g) by {
         lemma_unfold_v_crypto_kept_g(cn.view_spec(), o.view_spec(), g);
     }
 }
@@ -884,11 +884,11 @@ pub(super) proof fn lemma_bridge_pns_keyed()
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_crypto_kept()
     ensures
-        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_kept(o.view_spec())] #![trigger cn.crypto_kept(o)] cn.crypto_kept(o) ==> cn.view_spec().v_crypto_kept(o.view_spec()),
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_kept(o.view_spec())] #![trigger cn.crypto_kept(o)] cn.view_spec().v_crypto_kept(o.view_spec()) == cn.crypto_kept(o),
 {
     lemma_bridge_crypto_kept_g();
     lemma_bridge_pns_keyed();
-    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_kept(o.view_spec())] #![trigger cn.crypto_kept(o)] cn.crypto_kept(o) implies cn.view_spec().v_crypto_kept(o.view_spec()) by {
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_kept(o.view_spec())] #![trigger cn.crypto_kept(o)] cn.view_spec().v_crypto_kept(o.view_spec()) == cn.crypto_kept(o) by {
         lemma_unfold_v_crypto_kept(cn.view_spec(), o.view_spec());
     }
 }
@@ -897,11 +897,11 @@ pub(super) proof fn lemma_bridge_crypto_kept()
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_crypto_kept_but()
     ensures
-        forall|cn: Connection, o: Connection, skip: Option<PacketKind>| #![trigger cn.view_spec().v_crypto_kept_but(o.view_spec(), skip)] #![trigger cn.crypto_kept_but(o, skip)] cn.crypto_kept_but(o, skip) ==> cn.view_spec().v_crypto_kept_but(o.view_spec(), skip),
+        forall|cn: Connection, o: Connection, skip: Option<PacketKind>| #![trigger cn.view_spec().v_crypto_kept_but(o.view_spec(), skip)] #![trigger cn.crypto_kept_but(o, skip)] cn.view_spec().v_crypto_kept_but(o.view_spec(), skip) == cn.crypto_kept_but(o, skip),
 {
     lemma_bridge_crypto_kept_bg();
     lemma_bridge_pns_keyed();
-    assert forall|cn: Connection, o: Connection, skip: Option<PacketKind>| #![trigger cn.view_spec().v_crypto_kept_but(o.view_spec(), skip)] #![trigger cn.crypto_kept_but(o, skip)] cn.crypto_kept_but(o, skip) implies cn.view_spec().v_crypto_kept_but(o.view_spec(), skip) by {
+    assert forall|cn: Connection, o: Connection, skip: Option<PacketKind>| #![trigger cn.view_spec().v_crypto_kept_but(o.view_spec(), skip)] #![trigger cn.crypto_kept_but(o, skip)] cn.view_spec().v_crypto_kept_but(o.view_spec(), skip) == cn.crypto_kept_but(o, skip) by {
         lemma_unfold_v_crypto_kept_but(cn.view_spec(), o.view_spec(), skip);
     }
 }
@@ -910,10 +910,10 @@ pub(super) proof fn lemma_bridge_crypto_kept_but()
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_crypto_kept_base()
     ensures
-        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_kept_base(o.view_spec())] #![trigger cn.crypto_kept_base(o)] cn.crypto_kept_base(o) ==> cn.view_spec().v_crypto_kept_base(o.view_spec()),
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_kept_base(o.view_spec())] #![trigger cn.crypto_kept_base(o)] cn.view_spec().v_crypto_kept_base(o.view_spec()) == cn.crypto_kept_base(o),
 {
     lemma_bridge_crypto_kept_but();
-    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_kept_base(o.view_spec())] #![trigger cn.crypto_kept_base(o)] cn.crypto_kept_base(o) implies cn.view_spec().v_crypto_kept_base(o.view_spec()) by {
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_kept_base(o.view_spec())] #![trigger cn.crypto_kept_base(o)] cn.view_spec().v_crypto_kept_base(o.view_spec()) == cn.crypto_kept_base(o) by {
         lemma_unfold_v_crypto_kept_base(cn.view_spec(), o.view_spec());
     }
 }
@@ -922,12 +922,12 @@ pub(super) proof fn lemma_bridge_crypto_kept_base()
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_crypto_kept_sent()
     ensures
-        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_kept_sent(o.view_spec())] #![trigger cn.crypto_kept_sent(o)] cn.crypto_kept_sent(o) ==> cn.view_spec().v_crypto_kept_sent(o.view_spec()),
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_kept_sent(o.view_spec())] #![trigger cn.crypto_kept_sent(o)] cn.view_spec().v_crypto_kept_sent(o.view_spec()) == cn.crypto_kept_sent(o),
 {
     lemma_bridge_pns_keyed();
     lemma_bridge_crypto_recv_kept();
     lemma_bridge_tp_same();
-    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_kept_sent(o.view_spec())] #![trigger cn.crypto_kept_sent(o)] cn.crypto_kept_sent(o) implies cn.view_spec().v_crypto_kept_sent(o.view_spec()) by {
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_kept_sent(o.view_spec())] #![trigger cn.crypto_kept_sent(o)] cn.view_spec().v_crypto_kept_sent(o.view_spec()) == cn.crypto_kept_sent(o) by {
         lemma_unfold_v_crypto_kept_sent(cn.view_spec(), o.view_spec());
     }
 }
@@ -986,11 +986,11 @@ pub(super) proof fn lemma_bridge_crypto_received()
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_crypto_same()
     ensures
-        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_same(o.view_spec())] #![trigger cn.crypto_same(o)] cn.crypto_same(o) ==> cn.view_spec().v_crypto_same(o.view_spec()),
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_same(o.view_spec())] #![trigger cn.crypto_same(o)] cn.view_spec().v_crypto_same(o.view_spec()) == cn.crypto_same(o),
 {
     lemma_bridge_written_same();
     lemma_bridge_tp_same();
-    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_same(o.view_spec())] #![trigger cn.crypto_same(o)] cn.crypto_same(o) implies cn.view_spec().v_crypto_same(o.view_spec()) by {
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_same(o.view_spec())] #![trigger cn.crypto_same(o)] cn.view_spec().v_crypto_same(o.view_spec()) == cn.crypto_same(o) by {
         lemma_unfold_v_crypto_same(cn.view_spec(), o.view_spec());
     }
 }
@@ -1334,13 +1334,13 @@ pub(super) proof fn lemma_bridge_rx_measure()
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_keeps_later()
     ensures
-        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_keeps_later(o.view_spec())] #![trigger cn.keeps_later(o)] cn.keeps_later(o) ==> cn.view_spec().v_keeps_later(o.view_spec()),
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_keeps_later(o.view_spec())] #![trigger cn.keeps_later(o)] cn.view_spec().v_keeps_later(o.view_spec()) == cn.keeps_later(o),
 {
     lemma_bridge_timers_later();
     lemma_bridge_crypto_same();
     lemma_bridge_pns_keyed();
     lemma_bridge_rx_measure();
-    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_keeps_later(o.view_spec())] #![trigger cn.keeps_later(o)] cn.keeps_later(o) implies cn.view_spec().v_keeps_later(o.view_spec()) by {
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_keeps_later(o.view_spec())] #![trigger cn.keeps_later(o)] cn.view_spec().v_keeps_later(o.view_spec()) == cn.keeps_later(o) by {
         lemma_unfold_v_keeps_later(cn.view_spec(), o.view_spec());
     }
 }
@@ -1993,7 +1993,7 @@ pub(super) proof fn lemma_step_backlog_step(old: Connection, new: Connection, r:
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
         conn_judged(old.view_spec(), new.view_spec()),
-        super::conn_told_report(old.view_spec(), new.view_spec()),
+        conn_told_report(old.view_spec(), new.view_spec()),
         h3s_events_load(ev_pushed(old.view_spec().streams.events, new.view_spec().streams.events)) <= crate::conn::B_PUMP as nat + 1,
         conn_rec_step(old.view_spec(), new.view_spec()),
         conn_ld_pumped(old.view_spec(), new.view_spec()),

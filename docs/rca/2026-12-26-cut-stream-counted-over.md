@@ -12,4 +12,4 @@ Found by cl-owes3, lifting `Duty::Streams` to the lives.
   server may keep the credit for ever.
 - **Catch**: `Duty::Streams` is `master::lifted`: the server ensures it of its own lives (`home_over::lemma_opens_quiet`), so a clause it cannot keep does not verify. The critic refuses a server that waits with
   the client's request streams used up and all but one of them over (`critic/rests_sent.rs`: `lemma_waited_streamless_rejects`; `critic/debt.rs`: `lemma_one_stream_holds_all_rejects`), and has the new history
-  (`lemma_cut_on_way_not_over`).
+  (`lemma_cut_on_way_over_rejects`).

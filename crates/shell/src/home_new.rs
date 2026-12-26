@@ -168,7 +168,7 @@ use quic::api_spec::conn_rx::conn_rx_run;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_credit::*;
 #[cfg(verus_keep_ghost)]
-use quic::rfc_close::{data_limit, got, stream_limit, used as counted_all};
+use quic::rfc_close::{data_limit, got, stream_limit};
 #[cfg(verus_keep_ghost)]
 use quic::streams::{chunks_in, frame_stream_id, rst_in};
 #[cfg(verus_keep_ghost)]
@@ -517,7 +517,7 @@ proof fn lemma_why_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     lemma_counts(h, cfg, ls, run, units, k, c, x, id);
     reveal(counts_as);
     if cut_told(v, id) {
-        let (code, final_size) = choose|code: u64, final_size: u64| #[trigger] told(v, RecFrame::ResetStream { id, code, final_size });
+        let (code, final_size) = choose|code: u64, final_size: u64| #[trigger] says_told(v, RecFrame::ResetStream { id, code, final_size });
         lemma_told_out(h, cfg, ls, run, units, k, c, x, RecFrame::ResetStream { id, code, final_size });
         lemma_reset_kept(h, a, id, code, final_size);
     } else if exists|g: RecFrame| #[trigger] got_once(v, g) && has_end(g, id) {

@@ -50,7 +50,7 @@ verus! {
 #[verifier::opaque]
 pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     &&& hs_complete(h, cfg, l, a) ==> settled_in(h, cfg, l, a)
-    &&& may_go(h, cfg, l, a) ==> crate::home_crypto::hs_quiet(h, cfg, l, a)
+    &&& may_go(h, cfg, l, a) ==> crate::home_crypto::hs_crypto_quiet(h, cfg, l, a)
     &&& hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) ==> {
         &&& !owes_done(h, cfg, l, a)
         &&& forall|seq: u64| !#[trigger] owes_retire(h, a, seq)

@@ -234,7 +234,7 @@ proof fn lemma_filtered_from<A>(s: Seq<A>, p: spec_fn(A) -> bool, i: int) -> (j:
 }
 
 /// The excuse goes no further: with fewer in flight, so with none, the record is not full.
-pub proof fn lemma_records_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+pub proof fn lemma_empty_record_excuse_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).counts ==> !outstanding(h, cfg, l, a, pkts(h, a)[i]),
     ensures
@@ -424,7 +424,7 @@ pub proof fn lemma_past_end_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 /// MM-153 (fixed), which was too strict: the connection has sent as many 1-RTT packets as there are packet numbers, or a key that has no update
 /// sealed all it may. A probe, a stream's bytes, an answer to a challenge were still owed, and MUST NOT go. Nothing that sends is owed then;
 #[verifier::spinoff_prover]
-pub proof fn lemma_spent_owes_nothing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
+pub proof fn lemma_spent_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         spent(h, cfg, l, a),
         puts_out(d),

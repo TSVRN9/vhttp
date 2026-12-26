@@ -11,13 +11,13 @@ verus! {
 
 broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
 
-/// The record of the lost frame `f` is taken out last.
-proof fn lemma_lost_marks(s0: Streams, s1: Streams, f: SpecFrame)
+/// The record of the lost frame `f`, if its description is one, is taken out last.
+proof fn lemma_lost_marks(s0: Streams, s1: Streams, f: Option<RecFrame>)
     requires
         s0.wf(),
         s1 == (Streams { marks: s1.marks, ..s0 }),
-        s1.marks@ == s0.marks@.lost_f(f),
-        crate::rec_frames::desc_spec(f) matches Some(d) ==> {
+        s1.marks@ == (match f { Some(d) => s0.marks@.lost(d), None => s0.marks@ }),
+        f matches Some(d) ==> {
             &&& forall|k: int| 0 <= k < s0.entries@.len() && Some((#[trigger] s0.entries@[k]).id) == desc_stream(d) ==> untold(s0.entries@[k], d)
             &&& d is MaxData ==> s0.conn_recv.claim() is None
             &&& d matches RecFrame::MaxStreams { bidi, .. } ==> s0.ids.peer_credit_spec(bidi).claim() is None
@@ -40,7 +40,7 @@ proof fn lemma_lost_marks(s0: Streams, s1: Streams, f: SpecFrame)
         forall|j: u64| #[trigger] s1.is_removed(j) == s0.is_removed(j),
         forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j),
 {
-    if let Some(d) = crate::rec_frames::desc_spec(f) {
+    if let Some(d) = f {
         lemma_told_lost(s0, d);
     }
     lemma_marks_only(s0, s1);
@@ -355,7 +355,7 @@ impl Streams {
             lemma_tidy_refl(s0);
             lemma_tidy_same(sl, *self);
             lemma_tidy_trans(s0, sl, *self);
-            lemma_lost_marks(sl, *self, f@);
+            lemma_lost_marks(sl, *self, crate::rec_frames::desc_spec(f@));
             s0.ids.lemma_wf();
             self.ids.lemma_wf();
             lemma_quiet_step(s0, *self);
@@ -784,10 +784,7 @@ impl Streams {
             lemma_tidy_refl(s0);
             lemma_tidy_same(sl, *self);
             lemma_tidy_trans(s0, sl, *self);
-            if let Some(d) = crate::rec_frames::desc_spec(f@) {
-                lemma_told_lost(sl, d);
-            }
-            lemma_marks_only(sl, *self);
+            lemma_lost_marks(sl, *self, crate::rec_frames::desc_spec(f@));
         }
         proof {
             s0.ids.lemma_wf();
@@ -1170,8 +1167,7 @@ impl Streams {
             lemma_tidy_refl(s0);
             lemma_tidy_same(sl, *self);
             lemma_tidy_trans(s0, sl, *self);
-            lemma_told_lost(sl, *d);
-            lemma_marks_only(sl, *self);
+            lemma_lost_marks(sl, *self, Some(*d));
         }
         proof {
             s0.ids.lemma_wf();

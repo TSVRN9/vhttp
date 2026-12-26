@@ -436,7 +436,7 @@ pub proof fn lemma_streams_left(c: SpecConn, t: Streams)
             let (p, _, s) = logs(c);
             let (m, n) = (streams_limit(p, s, true), t.ids_spec().peer_opened_spec(true));
             &&& n <= m && p.initial_max_streams_bidi <= m
-            &&& m > p.initial_max_streams_bidi ==> told(c, RecFrame::MaxStreams { bidi: true, max: m })
+            &&& m > p.initial_max_streams_bidi ==> says_told(c, RecFrame::MaxStreams { bidi: true, max: m })
             &&& m == crate::codes::MAX_STREAMS_LIMIT || 2 * (m - n + t.peer_open(true).len()) >= p.initial_max_streams_bidi
         }),
         forall|x: u64| #[trigger] t.peer_open(true).contains(x) ==> x % 4 == 0 && x / 4 < t.ids_spec().peer_opened_spec(true) && !t.is_removed(x),

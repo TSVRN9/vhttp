@@ -315,7 +315,7 @@ pub proof fn lemma_waited_undone_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 }
 
 /// So the master statement refuses the history, if the client stayed at one address.
-pub proof fn lemma_restless_refused(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, x: Addr)
+pub proof fn lemma_restless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, x: Addr)
     requires
         0 <= j < ls.len(),
         one_address(h, ls[j], x),
