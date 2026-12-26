@@ -46,7 +46,8 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 /// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection and for each stream; and each byte of a
 /// stream once it was sent, and its end once all of them were, and a byte never sent unless it is `held_up`; and a RESET_STREAM once it was
 /// sent. HTTP/3's
-/// control stream is written once the handshake is complete, and the path the client is on, or left, is challenged.
+/// control stream is written once the handshake is complete, and the path the client is on, or left, is challenged. The wait ends by the time
+/// of `timer_at`.
 /// Of the handshake's own packets (their CRYPTO data, their probes) only what waited once it was complete.
 pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
     ||| d is Control || d is Challenge || d is Tls || d is Read || d is Fin || d is Settle || d is Done || d is Retire || d is Stop
@@ -58,9 +59,10 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
     ||| d matches Duty::Wake(t) && timer_at(h, cfg, l, a, t)
 }
 
-/// By `t` a packet that an acknowledged one passed is lost; or an ACK of a 1-RTT packet is due (RFC 9000 §13.2.1); or `t` is when the 1-RTT probe timeout expires, by which a loss timer, had an ACK set
-/// one, would have run too: some packet in flight is older than the threshold (RFC 9002 §6.2.1 has the probe wait for that timer, and one set
-/// for a packet since given up may stand until then). Not of a connection with no packet number left, which can send no probe.
+/// By `t` a packet that an acknowledged one passed is lost; or an ACK of a 1-RTT packet is due (RFC 9000 §13.2.1); or `t` is when the 1-RTT
+/// probe timeout expires, by which a loss timer, had an ACK set one, would have run too: some packet in flight is older than the threshold
+/// (RFC 9002 §6.2.1 has the probe wait for that timer, and one set for a packet since given up may stand until then). Not of a connection
+/// with no packet number left, which can send no probe.
 pub open spec fn timer_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
     let k = PacketKind::OneRtt;
     t < u64::MAX && {
