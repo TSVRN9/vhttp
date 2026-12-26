@@ -1314,6 +1314,7 @@ mod crates/shell/src/critic/mod.rs pub settled ;
 mod crates/shell/src/critic/mod.rs pub silent ;
 mod crates/shell/src/critic/mod.rs pub slept ;
 mod crates/shell/src/critic/mod.rs pub stuck ;
+mod crates/shell/src/critic/mod.rs pub theirs ;
 mod crates/shell/src/critic/mod.rs pub timers ;
 mod crates/shell/src/critic/mod.rs pub used ;
 ask crates/shell/src/handler.rs slice_to_vec
