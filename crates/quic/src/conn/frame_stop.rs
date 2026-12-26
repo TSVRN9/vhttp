@@ -5,6 +5,8 @@
 use super::*;
 // Spec-only names: erased in a plain build.
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_paths::{path_followed, paths_stand, reaches};
 use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::v_count_ch;
@@ -155,6 +157,8 @@ pub open spec fn new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: u64, cid:
     &&& p2.retire_unacked_spec() == p.retire_unacked_spec()
     &&& p2.acked() == p.acked()
     &&& forall|s: u64| s >= p2.largest_rpt_spec() ==> #[trigger] p2.evicted(s) == p.evicted(s)
+    // One sent with stays marked so, until it is to be retired (RFC 9000 §10.3.1).
+    &&& forall|s: u64| s >= p2.largest_rpt_spec() && crate::cid_went::went(p.entries(), s) ==> #[trigger] crate::cid_went::went(p2.entries(), s)
     &&& if peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq) {
         m2 == m
     } else {
@@ -180,6 +184,7 @@ pub(super) proof fn lemma_new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: 
         p1.retire_unacked_spec() == p.retire_unacked_spec(),
         p2.retire_pending_spec() == p1.retire_pending_spec() && p2.retire_unacked_spec() == p1.retire_unacked_spec(),
         forall|s: u64| s >= p1.largest_rpt_spec() ==> #[trigger] p1.evicted(s) == p.evicted(s),
+        crate::cid::cids_step(p.entries(), p.received_cids(), p1.entries(), p1.received_cids()),
         p1.received_cids() == if peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq) {
             p.received_cids()
         } else {
@@ -189,6 +194,7 @@ pub(super) proof fn lemma_new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: 
         new_cid_moves(p, limit, seq, rpt, cid, token@, p2),
 {
     crate::rfc_cids::lemma_entries_len(p1, p2);
+    crate::cid_went::lemma_new_went(p, p1);
     p.lemma_wf();
     let m = p.received_cids();
     if !(peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq)) {
@@ -340,12 +346,14 @@ pub open spec fn local_adds(l: LocalCids, l2: LocalCids) -> bool {
     &&& l.next_seq_spec() <= l2.next_seq_spec()
     &&& forall|e: LocalEntry| l.active_spec().contains(e) ==> #[trigger] l2.active_spec().contains(e)
     &&& forall|e: LocalEntry| #[trigger] l2.active_spec().contains(e) ==> l.active_spec().contains(e) || e.0 >= l.next_seq_spec()
+    &&& crate::cid::ids_stay(l, l2)
 }
 
 /// Of our connection IDs in use only number `seq` ends, and one that comes into use is newly issued.
 pub open spec fn local_retires(l: LocalCids, seq: u64, l2: LocalCids) -> bool {
     &&& forall|e: LocalEntry| l.active_spec().contains(e) && e.0 != seq ==> #[trigger] l2.active_spec().contains(e)
     &&& forall|e: LocalEntry| #[trigger] l2.active_spec().contains(e) ==> l.active_spec().contains(e) && e.0 != seq || e.0 >= l.next_seq_spec()
+    &&& forall|s: u64| #[trigger] crate::cid::id_ended(l2, s) ==> crate::cid::id_ended(l, s) || s == seq
 }
 
 /// One ID issued (`LocalCids::issue`) after `m`, which `local_adds` to `l`.
@@ -356,9 +364,23 @@ pub proof fn lemma_local_adds(l: LocalCids, m: LocalCids, l2: LocalCids)
         l2.active_spec().drop_last() == m.active_spec(),
         l2.active_spec().last().0 == m.next_seq_spec(),
         l2.next_seq_spec() == m.next_seq_spec() + 1,
+        l2.issued().len() == m.issued().len() + 1,
+        m.issued().len() == m.next_seq_spec(),
     ensures
         local_adds(l, l2),
 {
+    assert(crate::cid::ids_stay(l, l2)) by {
+        reveal(crate::cid::ids_stay);
+        assert forall|s: u64| #[trigger] crate::cid::id_ended(l2, s) implies crate::cid::id_ended(l, s) by {
+            let (a, b) = (m.active_spec(), l2.active_spec());
+            assert(b[b.len() - 1].0 == m.next_seq_spec());
+            if local_has_seq(a, s) {
+                let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]).0 == s;
+                assert(b[i] == a[i]);
+            }
+            assert(crate::cid::id_ended(m, s));
+        }
+    }
     let (a, b) = (m.active_spec(), l2.active_spec());
     assert forall|e: LocalEntry| l.active_spec().contains(e) implies #[trigger] b.contains(e) by {
         assert(a.contains(e));
@@ -382,11 +404,21 @@ pub proof fn lemma_local_retires(l: LocalCids, seq: u64, i: int, m: LocalCids, l
         l.active_spec()[i].0 == seq,
         m.active_spec() == l.active_spec().remove(i),
         m.next_seq_spec() == l.next_seq_spec(),
+        m.ever_spec() == l.ever_spec(),
         !local_has_seq(m.active_spec(), seq),
         local_adds(m, l2),
     ensures
         local_retires(l, seq, l2),
 {
+    assert forall|s: u64| #[trigger] crate::cid::id_ended(l2, s) implies crate::cid::id_ended(l, s) || s == seq by {
+        reveal(crate::cid::ids_stay);
+        assert(crate::cid::id_ended(m, s));
+        if local_has_seq(l.active_spec(), s) && s != seq {
+            let (a, b) = (l.active_spec(), m.active_spec());
+            let j = choose|j: int| 0 <= j < a.len() && (#[trigger] a[j]).0 == s;
+            assert(b[if j < i { j } else { j - 1 }] == a[j]);
+        }
+    }
     let (a, b) = (l.active_spec(), m.active_spec());
     assert forall|e: LocalEntry| a.contains(e) && e.0 != seq implies #[trigger] l2.active_spec().contains(e) by {
         let j = choose|j: int| 0 <= j < a.len() && a[j] == e;
@@ -626,8 +658,7 @@ pub(crate) proof fn lemma_run_long(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq
 pub open spec fn packet_settles(k: PacketKind, q: RxQ, q2: RxQ) -> bool {
     &&& q2 == (RxQ { peer_cids: q2.peer_cids, crx_i: q2.crx_i, live_i: q2.live_i, ..q })
     &&& if k is Handshake { !q2.live_i } else { q2.crx_i == q.crx_i && q2.live_i == q.live_i }
-    &&& local_moves(q.local_cids, q2.local_cids)
-    &&& !(k is OneRtt) ==> q2.local_cids == q.local_cids
+    &&& q2.local_cids == q.local_cids
     &&& peer_uses(q.peer_cids, q2.peer_cids)
 }
 
@@ -672,6 +703,7 @@ pub open spec fn gate_moves(v: SpecConn, path: PathId, p: SpecPlain, v2: SpecCon
     } else {
         0
     }) + v_count_ch(p.frames)
+    &&& p.kind is OneRtt && v2.v_recv(p.kind).largest_spec() == Some(p.pn) ==> path_followed(v2.paths.paths, path, p.frames)
 }
 
 /// `p` was dropped, or its frames ran, none breaking a rule or ending the connection; `v2` is the state after it.
@@ -921,6 +953,36 @@ pub proof fn lemma_first_marked(old: SpecConn, new: SpecConn, path: PathId, len:
     }
 }
 
+/// The datagram's last packet, processed, was the 1-RTT packet of the highest number: the connection is on its path, or could not go there, or
+/// the packet only probed (RFC 9000 §9.3).
+pub proof fn lemma_last_followed(old: SpecConn, new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>)
+    requires
+        conn_marked(old, new, path, len, ps, err, took),
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Open,
+        ps.len() > 0,
+        took.last(),
+        ps.last().kind is OneRtt,
+        new.v_recv(PacketKind::OneRtt).largest_spec() == Some(ps.last().pn),
+    ensures
+        path_followed(new.paths.paths, path, ps.last().frames),
+{
+    reveal(conn_marked);
+    let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, new, err, took);
+    let e = ps.len() - 1;
+    if n <= e {
+        assert(took[e] == (e == n && !(new.v_phase_spec() is Open)));
+    }
+    assert(ps.take(n) =~= ps && took.take(n) =~= took);
+    reveal(marks_run);
+    let m = choose|m: SpecConn| marks_run(v0, path, len, ps[0].dcid, ps.drop_last(), took.drop_last(), m) && #[trigger] packet_runs(m, path, len, ps[0].dcid, ps.last(), v)
+        && took.last() == packet_taken(m, path, len, ps[0].dcid, ps.last());
+    reveal(packet_runs);
+    reveal(gate_moves);
+    assert(new.v_recv(PacketKind::OneRtt) == v.v_recv(PacketKind::OneRtt));
+    assert(reaches(new.paths.paths, path) == reaches(v.paths.paths, path));
+}
+
 proof fn lemma_marks_first(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
     requires
         marks_run(v, path, len, first, ps, took, v2),
@@ -1042,9 +1104,9 @@ pub open spec fn err_taken(v: SpecConn, path: PathId, len: usize, first: Seq<u8>
     err matches Some((_, h)) && h.dcid == first && v.v_gate_spec(path, len, h)
 }
 
-/// No packet was processed from `b` to `a`, nor did the connection's clock move.
+/// No packet was processed from `b` to `a`, nor did the connection's clock move, nor the connection to another path.
 pub open spec fn rx_same(a: SpecConn, b: SpecConn) -> bool {
-    a.v_pns_keyed(b) && a.v_now_spec() == b.v_now_spec()
+    a.v_pns_keyed(b) && a.v_now_spec() == b.v_now_spec() && paths_stand(a.paths.paths, b.paths.paths)
 }
 
 pub proof fn lemma_pns_chain(a: SpecConn, b: SpecConn, c: SpecConn)
@@ -1181,6 +1243,7 @@ pub proof fn lemma_judged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
     lemma_packets_none(old, path, len, p.dcid, ps);
     assert(packet_runs(old, path, len, p.dcid, ps[0], new)) by {
         reveal(packet_runs);
+        crate::cid::lemma_stay_same(q2.local_cids, q2.local_cids);
         assert(packet_settles(p.kind, q2, q2));
     }
     lemma_packets_next(old, path, len, p.dcid, ps, 0, old, new);
@@ -1725,6 +1788,7 @@ impl Connection {
             c.lc == m.lc,
             c.pns_keyed(m),
             c.now == m.now,
+            paths_stand(c.paths, m.paths),
             gate_kept(m.view_spec(), c.view_spec(), path, len),
             conn_frames_judged(o.view_spec(), m.view_spec(), path, len, ps, err),
         ensures
@@ -1756,6 +1820,7 @@ impl Connection {
             c.lc == m.lc,
             c.pns_keyed(m),
             c.now == m.now,
+            paths_stand(c.paths, m.paths),
             c.issued_g@ == m.issued_g@,
             gate_kept(m.view_spec(), c.view_spec(), path, len),
             conn_marked(o.view_spec(), m.view_spec(), path, len, ps, err, took),

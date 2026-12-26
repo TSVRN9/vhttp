@@ -127,7 +127,7 @@ pub open spec fn reset_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 /// every other it is proved (`answered_ok`, `begun_ok`).
 #[verifier::opaque]
 pub open spec fn given_answered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    forall|at: int| came_well(h, ls, at) && #[trigger] ends_in_given(h, ls, at) && !ends_in_token(h, ls, at) ==> met_as_asked(h, cfg, ls, at)
+    forall|at: int| came_well(h, ls, at) && #[trigger] ends_in_given(h, cfg, ls, at) && !ends_in_token(h, ls, at) ==> met_as_asked(h, cfg, ls, at)
 }
 
 // =====================================================================================================================
@@ -137,7 +137,7 @@ pub open spec fn given_answered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> b
 #[verifier::spinoff_prover]
 proof fn lemma_met_version(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
-        answered_ok(h, cfg, ls, at) && !ends_in_given(h, ls, at),
+        answered_ok(h, cfg, ls, at) && !ends_in_given(h, cfg, ls, at),
     ensures
         version_told(h, cfg, ls, at),
 {
@@ -147,7 +147,7 @@ proof fn lemma_met_version(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 #[verifier::spinoff_prover]
 proof fn lemma_met_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
-        answered_ok(h, cfg, ls, at) && !ends_in_given(h, ls, at),
+        answered_ok(h, cfg, ls, at) && !ends_in_given(h, cfg, ls, at),
     ensures
         reset_sent(h, cfg, ls, at),
 {
@@ -163,7 +163,7 @@ proof fn lemma_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     ensures
         met_as_asked(h, cfg, ls, at),
 {
-    if ends_in_given(h, ls, at) {
+    if ends_in_given(h, cfg, ls, at) {
         reveal(given_answered);
     } else {
         lemma_met_version(h, cfg, ls, at);

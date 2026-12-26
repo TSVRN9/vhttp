@@ -1191,10 +1191,7 @@ impl Connection {
             self.rx_log = Ghost(l);
             proof {
                 assert(*self == (Connection { rx_log: Ghost(l), ..m }));
-                assert(!(o_rk.phase_spec() is Open) ==> l == o_rk.rx_log@) by {
-                    reveal(crate::rfc_conn::conn_rx_logged);
-                    super::bridge::lemma_bridge_phase_spec();
-                }
+                Connection::lemma_shut_logs_none(o_rk, *self, path, datagram_len, now, pv, crate::protect::error_view(error));
                 Connection::lemma_relogged_rest(o_rk, m, *self, path, datagram_len, pv, error, rand@);
                 Connection::lemma_shut_view(o_rk, *self);
                 Connection::lemma_dgram_views(*old(self), *self, packets_frames(pv), rand@);
@@ -1204,6 +1201,18 @@ impl Connection {
             Connection::lemma_dgram_recs(o_rk, *self, RxCx { path, packets: crate::protect::plains_view(packets@), now: self.now, tp: o_rk.peer_ack_tp_spec(), len: datagram_len as nat, rand: rand@ });
         }
         r_rk
+    }
+
+    /// A connection that is not open logs no packet.
+    #[verifier::spinoff_prover]
+    proof fn lemma_shut_logs_none(o: Connection, c: Connection, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
+        requires
+            crate::rfc_conn::conn_rx_logged(o.view_spec(), c.view_spec(), path, len, now, ps, e),
+        ensures
+            !(o.phase_spec() is Open) ==> c.rx_log@ == o.rx_log@,
+    {
+        reveal(crate::rfc_conn::conn_rx_logged);
+        super::bridge::lemma_bridge_phase_spec();
     }
 
     /// `lemma_relogged` for the rest of what `on_datagram_b` says of the connection.
@@ -3043,6 +3052,7 @@ impl Connection {
             reveal(Connection::moved_discard);
             reveal(Connection::dgram_frame);
             assert(self.paths == s1.paths);
+            crate::cid::lemma_stay_same(s0.local_cids, self.local_cids);
             assert forall|p: PathId| #[trigger] paths_took(s0.paths, self.paths, s0.hs_path, p, Seq::empty()) by {
                 lemma_took_idle(s0.paths, self.paths, s0.hs_path, p);
             }
@@ -3145,6 +3155,7 @@ impl Connection {
         let (eliciting, non_probing, _) = scan_frames_b(frames.as_slice(), Tracked(bud));
         proof {
             assert(eliciting == crate::payload::frames_elicit(p@.frames)) by { lemma_elicit_view(frames@); }
+            assert(non_probing == !crate::api_spec::conn_paths::frames_probe(p@.frames)) by { lemma_probe_view(frames@); }
         }
         let f = self.on_frames_b(k, path, dcid.as_slice(), frames, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
         let ghost s1 = *self;
@@ -3316,6 +3327,11 @@ impl Connection {
             self.validate_hs_path_b(Tracked(bud));
         }
         let ghost s00 = *self;
+        proof {
+            if s00 == *old(self) {
+                crate::cid::lemma_stay_same(s00.local_cids, s00.local_cids);
+            }
+        }
         assert(packet_settles(k, old(self).rxq(), s00.rxq()));
         self.record_packet(k, pn, eliciting, now, Tracked(bud));
         let ghost s01 = *self;
@@ -3441,6 +3457,9 @@ impl Connection {
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
             final(self).paths.has(path),
+            // RFC 9000 §9.3: it went where the newest non-probing packet came from, or could not.
+            k is OneRtt && non_probing && final(self).recv(k).largest_spec() == Some(pn) ==> final(self).paths.active_spec() == path
+                || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept_g(*old(self), 0),

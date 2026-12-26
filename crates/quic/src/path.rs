@@ -319,6 +319,13 @@ pub open spec fn response_data(o: Paths, c: Paths, a: [u8; 8]) -> bool {
     &&& forall|q: PathId| #[trigger] o.has(q) && !(o.state_spec(q) is Validated) && c.state_spec(q) is Validated ==> answers(o.path(q), a)
     &&& (exists|q: PathId| #[trigger] o.has(q) && answers(o.path(q), a)) ==> exists|q: PathId| #[trigger] o.has(q)
         && answers(o.path(q), a) && c.state_spec(q) is Validated
+    // a challenge with that data is out no more, but where another path's had it too and was the one answered
+    &&& forall|q: PathId| #[trigger] c.has(q) && answers(c.path(q), a) ==> out_too(o, q, a)
+}
+
+/// A path other than `q` has a challenge out with the data `a`: the same draw twice, which nothing but chance rules out.
+pub open spec fn out_too(o: Paths, q: PathId, a: [u8; 8]) -> bool {
+    exists|r: PathId| r != q && #[trigger] o.has(r) && answers(o.path(r), a)
 }
 
 pub open spec fn path_ok(p: SpecPath) -> bool {
@@ -675,6 +682,24 @@ impl Paths {
         // A live path's ID is its slot's latest, so the next one is free once it leaves (`replace_path`).
         &&& forall|q: PathId| #[trigger] self.has(q) ==> self.next@[path_slot(q) as int] <= q + 1
         &&& forall|p: PathId, q: PathId| #[trigger] self.has(p) && #[trigger] self.has(q) && path_slot(p) == path_slot(q) ==> p == q
+        &&& forall|s: int| 0 <= s < MAX_PATHS ==> self.next_used(s, #[trigger] self.next@[s])
+    }
+
+    /// A slot that takes no ID below `n` had the ID before `n` (or the connection had the last ID there is, which has none after it).
+    closed spec fn next_used(&self, s: int, n: PathId) -> bool {
+        n > 0 ==> self.ever((n - 1) as u64) && path_slot((n - 1) as u64) == s || self.ever(u64::MAX)
+    }
+
+    /// A slot that refuses an ID as used had an ID of a path of this connection last.
+    pub proof fn lemma_next_used(&self, s: PathId)
+        requires
+            self.wf(),
+            s < MAX_PATHS,
+            self.next_id(s) > 0,
+        ensures
+            self.ever((self.next_id(s) - 1) as u64) && path_slot((self.next_id(s) - 1) as u64) == s || self.ever(u64::MAX),
+    {
+        assert(self.next_used(s as int, self.next@[s as int]));
     }
 
     proof fn lemma_index(&self, i: int)

@@ -16,6 +16,8 @@ pub mod conn_paths;
 #[cfg(verus_keep_ghost)]
 pub mod conn_fed;
 #[cfg(verus_keep_ghost)]
+pub mod echoes;
+#[cfg(verus_keep_ghost)]
 pub mod conn_on;
 pub mod conn_rx;
 /// Proof only (ruling H34F-R14).
@@ -41,6 +43,11 @@ pub mod acks;
 pub mod owed;
 /// Proof only: why a packet number is refused, by the logs (RFC 9000 §12.3).
 pub mod refusals;
+#[cfg(verus_keep_ghost)]
+pub mod turn_why;
+/// Proof only: the connection follows its client (RFC 9000 §9.3), by the log of packets processed.
+#[cfg(verus_keep_ghost)]
+pub mod followed;
 /// Round-robin vocabulary (ruling H34F6-R1).
 pub mod h3s_rr;
 pub mod h3s_view;
@@ -122,6 +129,8 @@ pub mod p4d;
 #[cfg(verus_keep_ghost)]
 pub mod p4d_order;
 pub mod opened;
+#[cfg(verus_keep_ghost)]
+pub mod walk_order;
 pub mod walk_gen;
 pub mod p4d_pipe;
 pub mod p6;

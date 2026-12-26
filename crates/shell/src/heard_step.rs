@@ -144,7 +144,7 @@ pub proof fn lemma_told_idle(h: Seq<Ev>, h2: Seq<Ev>, chains: Seq<SpecCertChain>
 }
 
 /// An entry's datagram was taken up no later than it.
-proof fn lemma_seen_le(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, i: int)
+pub proof fn lemma_seen_le(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, i: int)
     requires
         acts_ok(cfg, tp, log),
         0 <= i < log.len(),

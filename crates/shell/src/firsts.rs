@@ -146,9 +146,9 @@ proof fn lemma_opened_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: int, e: in
     }
 }
 
-/// Life `j` is not named by an ID no connection has.
+/// Life `j` is not named by an ID its connection has not.
 #[verifier::spinoff_prover]
-proof fn lemma_one_unnamed(s: SpecServer, w: World, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, r: int, x: Seq<u8>)
+pub proof fn lemma_one_unnamed(s: SpecServer, w: World, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, r: int, x: Seq<u8>)
     requires
         s.cfg == cfg,
         world_ok(s, w),
@@ -159,7 +159,7 @@ proof fn lemma_one_unnamed(s: SpecServer, w: World, h: Seq<Ev>, cfg: SpecConfig,
         ticks_ok(h, ls[j]),
         turn_at(s.hist, r),
         tick_of(h, s.hist.len() as int) == r - 1,
-        unissued(s, x),
+        unheld(s, w, j, x),
     ensures
         !names_first(h, cfg, ls[j], s.hist.len() as int, x),
 {
@@ -243,6 +243,7 @@ pub proof fn lemma_first_unnamed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     lemma_tick_at(h, r - 1, n);
     reveal(lives_are);
     assert forall|j: int| 0 <= j < ls.len() implies !names_first(h, cfg, #[trigger] ls[j], n, x) by {
+        lemma_unheld(s, w, j, x);
         lemma_one_unnamed(s, w, h, cfg, ls, j, r, x);
     }
 }

@@ -216,6 +216,8 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& c.streams.events == o.streams.events
     // N7 (COORD-R3): nor move a path in or out.
     &&& conn_paths_kept(o, c)
+    // RFC 9000 §9.3: only a packet moves the connection to another path, or gives one an ID.
+    &&& c.paths.paths == o.paths.paths
     // RFC 9001 §4.1.2: the call that completes the handshake owes HANDSHAKE_DONE.
     &&& v_done_step(c, o)
     // Master clause A1: no frame received, and what was read of each stream is still read (qsg/reads.rs).

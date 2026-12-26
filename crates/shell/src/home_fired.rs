@@ -559,13 +559,18 @@ proof fn lemma_rec_home(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, x: Addr)
     requires
         homebody(h, a, x),
         starts(a) && a.len() > 0,
-        forall|v: int| 0 <= v < ys.len() ==> is_rec(#[trigger] ys[v]),
+        forall|v: int| 0 <= v < ys.len() ==> is_rec(#[trigger] ys[v]) && !(ys[v] is Path),
     ensures
         homebody(h, a + ys, x),
 {
-    lemma_rec_pkts(h, a, ys);
-    lemma_home_strip(h, a, x);
-    lemma_home_strip(h, a + ys, x);
+    reveal(homebody);
+    assert forall|i: int| 0 <= i < (a + ys).len() implies home_act(h, #[trigger] (a + ys)[i], x) by {
+        if i < a.len() {
+            assert((a + ys)[i] == a[i]);
+        } else {
+            assert((a + ys)[i] == ys[i - a.len()]);
+        }
+    }
 }
 
 /// The acts of the slot as it stood there.
@@ -680,7 +685,10 @@ proof fn lemma_paused_tally(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n
             lemma_rec_discards(h, cfg, l, a, ys, k);
         }
     }
-    lemma_tally_weave(h, cfg, l, a, Seq::empty(), o, p, m, false);
+    assert(a.is_prefix_of(b)) by {
+        assert(b.take(a.len() as int) =~= a);
+    }
+    lemma_tally_weave(h, cfg, l, a, Seq::empty(), o, p, m, false, b);
 }
 
 /// Recovery's acts discard nothing.
@@ -1055,7 +1063,7 @@ proof fn lemma_unit_due(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     lemma_same_who(h, old, u, new, w, w2, c);
     lemma_unit_before(h, old, u, new, w, w2, c);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
     assert(whole_of(run, units, i + 1)[j] == woven(r, n.addrs, u is Transmit, o, a, xs));
     assert(ld_ok(r) && all_judged(h, a) && 0 <= o <= r.steps.len()) by {
@@ -1146,9 +1154,6 @@ proof fn lemma_view_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: 
     hide(tls::server::spec_on_crypto);
     let (a, j, q) = (fs[w.who[c]], w.who[c], s.slots[c].q);
     lemma_app_told(h, cfg, l, s, w, fs, c);
-    assert(homebody(h, w.ls[j].acts, x)) by {
-        reveal(stayed);
-    }
     lemma_before_unit(h, cfg, l, s, w, fs, c, x);
     lemma_tp_same(q.log);
     assert(tls_fold(cfg.chains, l.tp, q.log).1 == answers(q.log)) by {
@@ -1509,7 +1514,7 @@ proof fn lemma_born_due(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     let ss = lemma_born_place(h, old, u, new, w, w2, c, x);
     let o = lemma_accept_says(old, u, new, c);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
     assert(ld_ok(r)) by {
         reveal(starts_at);
     }

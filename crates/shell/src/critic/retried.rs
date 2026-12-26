@@ -456,7 +456,7 @@ proof fn lemma_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
 {
 }
 
-/// The clauses of `accounts_proved` beside `accounts_woven`, of one life: named one by one, so that nothing else of `life_proved` is opened here.
+/// The clauses of `accounts_proved` beside `accounts_woven`, of one life. `accounts_woven` stays closed: opened, this ran out on one seed of five.
 #[verifier::spinoff_prover]
 proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
@@ -470,10 +470,13 @@ proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         crate::spent::dgrams_unspent(h, cfg, l),
         closes_first(h, cfg, l),
         closes_timely(h, cfg, l),
+        theirs_last(h, cfg, l),
+        resets_last(l),
         accounts_woven(h, cfg, ls),
     ensures
         accounts_proved(h, cfg, ls),
 {
+    hide(accounts_woven);
     lemma_beside_ends(h, cfg, l, ls);
     lemma_beside_rest(h, cfg, l, ls);
 }
@@ -487,10 +490,13 @@ proof fn lemma_beside_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         gone_known(h, cfg, l),
         closes_first(h, cfg, l),
         closes_timely(h, cfg, l),
+        theirs_last(h, cfg, l),
+        resets_last(l),
     ensures
         forall|j: int| 0 <= j < ls.len() ==> closes_known(h, cfg, #[trigger] ls[j]) && errors_end(h, cfg, ls[j]) && dgrams_sealed(h, cfg, ls[j]),
         forall|j: int| 0 <= j < ls.len() ==> gone_known(h, cfg, #[trigger] ls[j]),
         forall|j: int| 0 <= j < ls.len() ==> closes_first(h, cfg, #[trigger] ls[j]) && closes_timely(h, cfg, ls[j]),
+        forall|j: int| 0 <= j < ls.len() ==> theirs_last(h, cfg, #[trigger] ls[j]) && resets_last(ls[j]),
 {
 }
 

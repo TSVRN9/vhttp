@@ -44,6 +44,64 @@ pub open spec fn conn_paths_within(old: SpecConn, new: SpecConn, p: PathId) -> b
     &&& forall|q: PathId| #[trigger] old.paths.paths.has(q) ==> new.paths.paths.has(q)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+//# An endpoint that exhausts available connection IDs cannot probe new
+//# paths or initiate migration, nor can it respond to probes or attempts
+//# by its peer to migrate.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
+//# If a QUIC endpoint determines that the PMTU between any pair of local
+//# and remote IP addresses cannot support the smallest allowed maximum
+//# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
+//# packets, except for those in PMTU probes or those containing
+//# CONNECTION_CLOSE frames, on the affected path.
+/// The connection could go on at path `q` of the table `c`: it has a connection ID of the peer's to send there with, and the path was
+/// not found too small.
+pub open spec fn reaches(c: crate::path::Paths, q: PathId) -> bool {
+    c.path(q).dcid is Some && !c.path(q).mtu_failed
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.1
+//# PATH_CHALLENGE, PATH_RESPONSE, NEW_CONNECTION_ID, and PADDING frames
+//# are "probing frames", and all other frames are "non-probing frames".
+pub open spec fn frames_probe(fs: Seq<SpecFrame>) -> bool {
+    forall|i: int| 0 <= i < fs.len() ==> (#[trigger] fs[i]) is PathChallenge || fs[i] is PathResponse || fs[i] is NewConnectionId
+        || fs[i] is Padding
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# An endpoint only changes the address to which it sends packets in
+//# response to the highest-numbered non-probing packet.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# If the recipient permits the migration, it MUST send subsequent
+//# packets to the new peer address and MUST initiate path validation
+//# (Section 8.2) to verify the peer's ownership of the address if
+//# validation is not already underway.
+/// The table `c` after the 1-RTT packet of frames `fs`, received on `path` with the highest number yet: unless it only probed, the
+/// connection is on `path` now, or could not go there.
+pub open spec fn path_followed(c: crate::path::Paths, path: PathId, fs: Seq<SpecFrame>) -> bool {
+    frames_probe(fs) || c.active_spec() == path || !reaches(c, path)
+}
+
+/// The connection is on the same path, and could go to the same ones.
+pub open spec fn paths_stand(a: crate::path::Paths, b: crate::path::Paths) -> bool {
+    &&& a.active_spec() == b.active_spec()
+    &&& forall|q: PathId| #[trigger] reaches(a, q) == reaches(b, q)
+}
+
+pub proof fn lemma_stand(b: crate::path::Paths, a: crate::path::Paths, z: crate::path::Paths)
+    requires
+        paths_stand(a, b),
+        paths_stand(b, z),
+    ensures
+        paths_stand(a, z),
+{
+    assert forall|q: PathId| #[trigger] reaches(a, q) == reaches(z, q) by {
+        assert(reaches(b, q) == reaches(z, q));
+    }
+}
+
 /// A path a step adds is under an id the connection never had one with: its history begins there.
 pub open spec fn conn_paths_fresh(old: SpecConn, new: SpecConn) -> bool {
     forall|q: PathId| #[trigger] new.paths.paths.has(q) ==> old.paths.paths.has(q) || !old.paths.paths.ever(q)
@@ -165,6 +223,11 @@ pub open spec fn conn_accept_rx(r: Option<SpecConn>, p: PathId) -> bool {
     }
 }
 
+/// The records of packet numbers of an accepted connection are what its empty logs say, and refuse what they say.
+pub open spec fn conn_accept_recs(r: Option<SpecConn>) -> bool {
+    r matches Some(c) ==> crate::api_spec::refusals::rec_tied(c) && crate::api_spec::refusals::recs_plain(c)
+}
+
 /// An accepted connection holds its first path only, to which nothing has happened yet: its first datagram is
 /// `on_datagram`'s to count.
 pub open spec fn conn_accept_paths(r: Option<SpecConn>, p: PathId) -> bool {
@@ -172,6 +235,8 @@ pub open spec fn conn_accept_paths(r: Option<SpecConn>, p: PathId) -> bool {
         &&& forall|q: PathId| #[trigger] c.paths.paths.has(q) == (q == p)
         &&& forall|q: PathId| #[trigger] c.paths.paths.ever(q) == (q == p)
         &&& c.paths.paths.amp_trace(p).len() == 0
+        // no PATH_CHALLENGE waits
+        &&& c.paths.paths.path(p).challenge is None
     }
 }
 

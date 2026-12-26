@@ -180,6 +180,9 @@ proof fn lemma_idle_datagram(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq
     assert(slots_sound(v)) by {
         reveal(slots_sound);
     }
+    assert(routes_held(v)) by {
+        reveal(routes_held);
+    }
     lemma_unit_preserves_datagram(v, run, units, bytes, from, now, rnd, new);
     (run.push(new), units.push(Unit::Datagram { d: bytes, from, now, rnd }))
 }
@@ -399,6 +402,7 @@ proof fn lemma_dead_hears(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>,
         explained(deaf(v, g.drop_last()), run, units),
         v.slots.dom().len() <= quic::route::MAX_CONNS,
         slots_sound(v),
+        routes_held(v),
         unheard(v, g, g.len() - 1),
         g.len() > 1 && !(g[g.len() - 2] is Recv) ==> taken(run, units, 3 * (v.hist.len() + g.len() - 2)),
     ensures
@@ -421,6 +425,9 @@ proof fn lemma_dead_hears(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>,
     super::frames::lemma_refused_unasked(a, bytes, from, now, rnd);
     assert(slots_sound(a)) by {
         reveal(slots_sound);
+    }
+    assert(routes_held(a)) by {
+        reveal(routes_held);
     }
     lemma_unit_preserves_datagram(a, run, units, bytes, from, now, rnd, b);
     Unit::Datagram { d: bytes, from, now, rnd }
@@ -460,6 +467,7 @@ pub proof fn lemma_stop_dead(v: SpecServer, run: Seq<SpecServer>, units: Seq<Uni
         explained(v, run, units),
         v.slots.dom().len() <= quic::route::MAX_CONNS,
         slots_sound(v),
+        routes_held(v),
         forall|i: int| 0 <= i < g.len() ==> #[trigger] unheard(v, g, i),
     ensures
         explained(deaf(v, g), r.0, r.1),
