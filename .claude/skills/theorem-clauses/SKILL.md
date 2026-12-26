@@ -182,3 +182,7 @@ left-out turns count in it: use one over the whole run (`asides_few`).
   Name what the number is of (this byte, this request): a sum over all streams goes up with whatever else comes in.
 - **A premise about a state at every moment is often false for a few moments** (`replies_due`: no output waits). Before you ask for it, run the client that makes it false. Then ask how long, not whether, and leave the count room for it.
 - **An attack that fails must fail for the reason you write down.** Vary what the attacker holds back (its first burst, its pace, its acknowledgements), and check that the test's server does all that the shell does between datagrams.
+
+## From cl-wake
+- **An `exists n` for "when it ended" has to be tied to something seen.** "Kept for three PTOs from some point after which it did nothing" is met by the last word before a long silence. Tie it to the act that shows the end (the first close is sent at that time).
+- **The moment may lie inside an act** (`Act::Opened` is a whole packet): state the least and the greatest over the frames (`kept_upto`), or leave that case out of the clause and say so in its comment and its row.

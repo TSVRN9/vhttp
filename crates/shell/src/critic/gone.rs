@@ -284,7 +284,7 @@ pub open spec fn kept_short(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
     }
 }
 
-/// A connection to one address that closed by itself and was forgotten sooner: with none of the other grounds the history is refused, though
+/// MM-185: a connection to one address that closed by itself and was forgotten sooner: with none of the other grounds the history is refused, though
 /// its close is there (`gone_known` asks no more than that).
 #[verifier::spinoff_prover]
 pub proof fn lemma_forgot_soon_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, at: int, x: Addr, s: int)

@@ -514,3 +514,12 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **An exec fn that takes the same step twice** (`H3ServerG::receive_rx`: the packets, then the reset tail) carries both step relations in every query after: one step in a fn of its own, 100% to 54% and 15%.
 - **`reveal` of an opaque conjunction for the whole body lets every conjunct loose.** `key_early::lemma_came_acts` needed three of `told_by`'s four and died on three seeds of five after a merge that did not touch it (150% in dev). Splits and
   hides gave 9% to 50%, by the seed; `assert(the three) by { reveal(told_by); }` gave 5.5% on all of seven.
+
+## From cl-wake
+- **Life and acts as parameters, not `let`s in the ensures.** A glue lemma whose contract said `let j = w.who[c]; let f = whole_of(run, units, m)[j]` in each clause ran out at 150%, with any choice of `hide`; with `j` and `f` as
+  parameters and `f == whole_of(..)[j]` in the requires it took 10% (`gone_kept::lemma_end_late`, `lemma_ender_read`).
+- **`hide` can cost more than it saves**: hiding `unit_ok`, `unit_turn` or `holds_back` in a lemma that calls lemmas over them took it over 150%; hiding the recursive folds (`time_of`, `closed_by_us`) in a lemma that only opens a definition took
+  one from 150% to less than half the cap (`gone_tied::lemma_lasted`). Try each alone.
+- **`hide(X)` in a `spinoff_prover` lemma from which nothing reaches `X` crashes the whole crate's check** (`undeclared variable fuel%..`), not dev.sh, which says "reaches nothing here and was left out": take it out.
+- **A fact of one unit, over the run, for one field more in an existing record**: `gone::Else` had `till`, got `mute`, and the induction that was there carried it (one conjunct in `state_told`, one in quictls' `call_over`).
+- **A lemma whose requires grew needs its users checked**: dev.sh takes a callee's contract as met. `grep -rn NAME crates` and give the users as targets.
