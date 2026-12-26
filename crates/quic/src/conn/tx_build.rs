@@ -1812,7 +1812,7 @@ impl Connection {
             left as int == budget - out_datagram_len(d0),
             budget <= MAX_DATAGRAM,
             Connection::packet_added(c, *self, k, room as nat, can_pad, n_elic(d0.packets), v, eliciting),
-            d.packets == d0.packets.push(v),
+            ({ let s = d0.packets; d.packets == s.push(v) }),
             pad1 == (pad0 || (k is Initial && eliciting)),
             forall|i: int, j: int|
                 0 <= i < d0.packets.len() && 0 <= j < d0.packets[i].frames.len() ==> !tx_data(#[trigger] d0.packets[i].frames[j]),
