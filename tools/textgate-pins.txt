@@ -1273,6 +1273,7 @@ mod crates/shell/src/critic/mod.rs pub closes ;
 mod crates/shell/src/critic/mod.rs pub conns ;
 mod crates/shell/src/critic/mod.rs pub cost ;
 mod crates/shell/src/critic/mod.rs pub cut ;
+mod crates/shell/src/critic/mod.rs pub cut_short ;
 mod crates/shell/src/critic/mod.rs pub decided ;
 mod crates/shell/src/critic/mod.rs pub debt ;
 mod crates/shell/src/critic/mod.rs pub drops ;

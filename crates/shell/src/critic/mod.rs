@@ -18,6 +18,8 @@ pub mod closes;
 pub mod conns;
 pub mod cost;
 pub mod cut;
+#[cfg(verus_keep_ghost)]
+pub mod cut_short;
 pub mod decided;
 pub mod debt;
 pub mod drops;
