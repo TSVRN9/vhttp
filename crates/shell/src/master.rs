@@ -714,14 +714,15 @@ pub open spec fn crowded(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) ->
 }
 
 /// The client of `l` was more than a sender of one datagram when `h[at]` came: it began with a token of ours for its address (RFC 9000 §8.1.2), or
-/// TLS had gone to its end with it (its Finished, or an alert).
+/// TLS had verified its Finished.
 pub open spec fn shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
     token_in(h, cfg, born(l)) is Valid || exists|n: int| 0 <= n <= l.acts.len() && done_before(l.acts, n, at) && #[trigger] tls_over(h, cfg, l, l.acts.take(n))
 }
 
-/// TLS is past its handshake by the acts `a`: complete, or failed.
+/// By the acts `a` TLS has answered that the handshake is complete, whatever became of it since. That it failed is not enough: a forged address
+/// can send a ClientHello that the server refuses.
 pub open spec fn tls_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    tls(h, cfg, l, a).0.phase is Complete || tls(h, cfg, l, a).0.phase is Failed
+    tls(h, cfg, l, a).1.contains(tls::flight::SpecTlsEvent::Complete)
 }
 
 /// The first `n` acts of `a` are of what came before `h[at]`.

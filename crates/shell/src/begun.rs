@@ -435,10 +435,23 @@ pub proof fn lemma_lift_begun(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     if opens_conn(h, cfg, ls, at) && !ends_in_given(h, ls, at) {
         if u is Dropped {
             let r = crate::unlucky::lemma_dropped_unlucky(h, cfg, run, units, ls, k, at);
+            lemma_begun_is(h, cfg, ls, at);
         } else {
             lemma_begun_taken(h, cfg, run, units, ls, k, at);
+            lemma_begun_is(h, cfg, ls, at);
         }
+    } else {
+        lemma_begun_is(h, cfg, ls, at);
     }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_begun_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        opens_conn(h, cfg, ls, at) && !ends_in_given(h, ls, at) ==> unlucky_turn(h, ls, at) || client_met(h, cfg, ls, at),
+    ensures
+        begun_ok(h, cfg, ls, at),
+{
     reveal(begun_ok);
 }
 

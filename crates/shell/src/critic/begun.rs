@@ -88,7 +88,7 @@ pub proof fn lemma_crowded_by_strangers_rejects(h: Seq<Ev>, cfg: SpecConfig, ls:
         !remembered(h, ls, at),
         !(token_in(h, cfg, at) is Stale),
         !stopped(h, at),
-        // however many are there, none showed its address or took TLS to its end
+        // however many are there, none showed its address or sent a Finished that TLS verified
         forall|j: int| #[trigger] alive(h, ls, at).contains(j) ==> !shown(h, cfg, ls[j], at),
     ensures
         !accounts_proved(h, cfg, ls),
@@ -128,11 +128,12 @@ proof fn lemma_not_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     reveal(begun_ok);
 }
 
-/// Such a sender: one Initial with no token, and TLS never got past its first message.
+/// Such a sender: an Initial with no token, and TLS never verified its Finished. It may have refused its first message: a server full of the
+/// connections that it closes for those has met no client.
 pub proof fn lemma_one_initial_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int)
     requires
         token_in(h, cfg, born(l)) is NotOurs,
-        forall|n: int| 0 <= n <= l.acts.len() ==> #[trigger] tls(h, cfg, l, l.acts.take(n)).0.phase is WaitFinished,
+        forall|n: int| 0 <= n <= l.acts.len() ==> !(#[trigger] tls(h, cfg, l, l.acts.take(n))).1.contains(tls::flight::SpecTlsEvent::Complete),
     ensures
         !shown(h, cfg, l, at),
 {

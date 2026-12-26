@@ -341,7 +341,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-161 a request turned away by a GOAWAY that waits to be sent was owed its response | `turns_away` in `Duty::Reply` and `owes_reset`: the GOAWAYs written (RFC 9114 §5.2) |
 | MM-162 the reset and the stop of such a request had no ground before the GOAWAY was sent, or in one datagram with it | `turns_away` in `frame_ok` (RFC 9114 §4.1.1), of a stream that HTTP/3 has read of (`read_ids`), which `rfc_h3_abort` there asks now too |
 | MM-163 a request was owed its response while a GOAWAY waited for memory that ten responses not acknowledged held | `goaway_held` in `clogged` |
-| MM-164 a server that never sends a Retry was excused from taking a client by 64 Initials from forged addresses | `crowded`: all but 8 of those in the way are `shown`, by a token of ours or a TLS handshake at its end (RFC 9000 §21.6), proved |
+| MM-164 a server that never sends a Retry was excused from taking a client by 64 Initials from forged addresses | `crowded`: all but 8 of those in the way are `shown`, by a token of ours or a Finished that TLS verified (RFC 9000 §21.6), proved |
 | MM-165 a server without an idle timeout kept a silent client's place for good | `params_ok`: `0 < max_idle_timeout <= idle_most()`, ten minutes (RFC 9000 §10.1), proved at `boot` |
 | MM-166 the bytes of connections that had ended were within the bound | `held_for` in `master`: the connections counted are no more than the lives not over; ensured by `Server::one_run` |
 | MM-167 a close for a frame an RFC lets it close for was refused if a frame behind it in the packet, never processed, broke a rule | `stopped_short` in `reason_ok` (RFC 9000 §11) |
@@ -349,6 +349,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-169 a close with AEAD_LIMIT_REACHED could not count packets to an ID retired and still known, nor be made when the client acknowledged our new keys and never used its own | `packets_for`; `gen_got(a) < gen_sent(a)` (RFC 9001 §6.6, §6.1) |
 | MM-170 a wait had to end by three PTOs without their backoff if the idle timeout is short | `idle_at(.., true)` has `pow2(pto_count)` (RFC 9000 §10.1, RFC 9002 §6.2.1) |
 | MM-171 a server that woke at the handshake's deadline, or the idle timeout, and went on with the client met the statement | `wakes_for` in `woken_by`: neither had passed when a wait began that the connection outlived; proved |
+| MM-172 (MM-164 again) connections closed for a ClientHello from a forged address counted as clients met | `tls_over`: TLS answered `Complete`; proved, from `done_told` in quictls' `qs_inv` |
 | MM-86, MM-91, MM-93 IDs replaced at once; the close with INVALID_TOKEN; an address that returned our Retry's token | `retire_prior_to` in `frame_ok`; `may_close`; `token_from` in `amp_ok` (RFC 9000 §5.1.1, §8.1.2) |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |

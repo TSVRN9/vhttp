@@ -16,4 +16,5 @@ Found by asking of each excuse and each bound in `master.rs` what a bad server, 
   In quictls the fact that 1-RTT keys live after TLS completed was said of an open connection only; `qs_complete_ok` and `qsg_done_ok` now say of a closed one too that TLS was complete or failed.
 - **Catch**: `begun_ok` is a conjunct of `accounts_proved`; `params_ok` is ensured by `boot`; the critics below refuse each bad server.
 - **Evidence**: `critic::begun::lemma_crowded_by_strangers_rejects`, `lemma_one_initial_rejects`, `lemma_never_idle_rejects`; `critic::peak::lemma_bytes_of_the_dead_rejects`.
-- **Left**: a client whose handshake ended in a TLS error counts as shown, though an alert can answer a first flight from a forged address (row `mm-shown-failed`).
+- **Second fix (MM-172)**: `shown` took a failed handshake for a met client, though a ClientHello from a forged address that the server refuses with an alert makes one. It asks now that TLS answered `Complete`, that is, verified the client's
+  Finished. The proof needed nothing new: `done_told`, part of quictls' private invariant, is now in `qs_inv` too.

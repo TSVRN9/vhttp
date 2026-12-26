@@ -1,5 +1,5 @@
 //! Who fills the server when it refuses a client for want of room (`master::crowded`): but for `retry_hs_at()` (8) of them, senders whose
-//! address a token of ours showed, or with whom TLS went to its end (`master::shown`). `share::share_ok` bounds the others at every view of
+//! address a token of ours showed, or whose Finished TLS verified (`master::shown`). `share::share_ok` bounds the others at every view of
 //! the run; here that is read off the lives. docs/rca/2026-12-26-crowded-by-strangers.md.
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -23,7 +23,11 @@ use crate::theorem::*;
 use crate::wrote::*;
 use quic::api_spec::p10a::*;
 use quic::route::{ConnId, MAX_CONNS};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_tls::{answers, done_told};
 use quictls::api_spec::qs_view::SpecQuicServer;
+#[allow(unused_imports)]
+use tls::flight::SpecTlsEvent;
 
 verus! {
 
@@ -161,7 +165,7 @@ proof fn lemma_no_return(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 // A slot past its handshake: TLS is over by the acts
 // =====================================================================================================================
 
-/// TLS is over by the acts of a slot that has its 1-RTT keys.
+/// TLS answered that the handshake is complete, by the acts of a slot that has its 1-RTT keys.
 #[verifier::spinoff_prover]
 proof fn lemma_tls_over(h: Seq<Ev>, cfg: SpecConfig, s: Seq<Ev>, m: Life, l: Life, q: SpecQuicServer)
     requires
@@ -177,11 +181,11 @@ proof fn lemma_tls_over(h: Seq<Ev>, cfg: SpecConfig, s: Seq<Ev>, m: Life, l: Lif
         assert(m.acts.take(m.acts.len() as int) =~= m.acts);
     }
     lemma_told_idle(s, h, cfg.chains, m, m, q.log);
-    assert(q.tls.hs.phase is Complete || q.tls.hs.phase is Failed) by {
+    assert(answers(q.log).contains(SpecTlsEvent::Complete)) by {
         lemma_keys_over(q);
     }
     crate::ran::lemma_tls_at(h, cfg, m, q);
-    assert(tls(h, cfg, m, m.acts).0 == q.tls.hs) by {
+    assert(tls(h, cfg, m, m.acts).1 == answers(q.log)) by {
         reveal(crate::ran::tls_at);
     }
     crate::sealed::lemma_tls_life(h, cfg, l, m, m.acts);
@@ -192,10 +196,10 @@ proof fn lemma_keys_over(q: SpecQuicServer)
         slot_sound(q),
         !in_handshake(q),
     ensures
-        q.tls.hs.phase is Complete || q.tls.hs.phase is Failed,
+        answers(q.log).contains(SpecTlsEvent::Complete),
 {
     reveal(slot_sound);
-    assert(quictls::api_spec::qs_view::qs_complete_ok(q));
+    reveal(done_told);
 }
 
 /// The acts a view has of a life are of what came before the view's next event, and where the slot has 1-RTT keys TLS is over by them.
