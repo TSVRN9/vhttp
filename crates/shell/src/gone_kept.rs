@@ -29,6 +29,7 @@ use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
 use quic::api_spec::conn_view::SpecConn;
+use quic::api::recovery::rtt_base;
 use quic::api_spec::conn_vocab::unfold::*;
 use quic::api_spec::ld_run::clamped;
 use quic::datagram::PathId;
@@ -283,6 +284,40 @@ proof fn lemma_unit_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 // Its probe timeout
 // =====================================================================================================================
 
+/// Three times the PTO of a slot whose path is the one, over the parts of it: the backoff is at least that of `c` expiries.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pto_tail(n: SpecSlot, c: nat)
+    requires
+        quic::conn::conn_ld_ok(n.q.h3s.conn),
+        crate::slot_paths::slot_on_paths(n),
+        n.addrs.contains_key(0),
+        c <= n.q.h3s.conn.ld.now_state().v.pto_count,
+    ensures
+        ({
+            let b = n.q.h3s.conn;
+            b.v_pto_spec() == u64::MAX || 3 * b.v_pto_spec() >= (3 * rtt_base(b.ld.now_state().v.rtt[0], b.v_peer_mad_spec(), PacketKind::OneRtt))
+                * vstd::arithmetic::power2::pow2(c)
+        }),
+{
+    let b = n.q.h3s.conn;
+    let (w, mad) = (b.ld.now_state().v, b.v_peer_mad_spec());
+    reveal(quic::conn::conn_ld_ok);
+    lemma_unfold_v_pto_spec(b);
+    let ps = b.paths.paths;
+    quic::api_spec::conn_paths::lemma_conn_paths(b);
+    assert(ps.has(0)) by {
+        assert(n.addrs.dom().contains(0));
+    }
+    let i = choose|i: int| 0 <= i < ps.ids().len() && ps.ids()[i] == 0;
+    let ids = quic::api_spec::evict::slots(ps.ids());
+    assert(ids[i] == 0);
+    quic::conn::lemma_pto_max_ge(w, ids, mad, i);
+    let base = rtt_base(w.rtt[0], mad, PacketKind::OneRtt);
+    quic::recovery::lemma_shl_grows(base, c, w.pto_count as nat);
+    lemma_shl_exact(base, c);
+    lemma_thrice(base as int, vstd::arithmetic::power2::pow2(c) as int);
+}
+
 /// The probe timeout that such a unit left the connection of slot `n`, which was `s`: three of them are no less than the acts `f` say that a
 /// connection is kept.
 #[verifier::spinoff_prover]
@@ -323,22 +358,9 @@ proof fn lemma_pto_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, s: Sp
     assert(mad == their_mad(tls(h, cfg, l, f).1)) by {
         reveal(quictls::api_spec::qs_gone::timer_told);
     }
-    lemma_unfold_v_pto_spec(b);
-    let ps = b.paths.paths;
-    quic::api_spec::conn_paths::lemma_conn_paths(b);
-    assert(ps.has(0)) by {
-        assert(n.addrs.dom().contains(0));
-    }
-    let i = choose|i: int| 0 <= i < ps.ids().len() && ps.ids()[i] == 0;
-    let ids = quic::api_spec::evict::slots(ps.ids());
-    assert(ids[i] == 0);
-    quic::conn::lemma_pto_max_ge(w, ids, mad, i);
-    let base = quic::api::recovery::rtt_base(rtt(h, cfg, l, f, x), mad, PacketKind::OneRtt);
-    assert(quic::api::recovery::rtt_base(w.rtt[0], mad, PacketKind::OneRtt) == base);
-    quic::recovery::lemma_shl_grows(base, v.pto_count as nat, w.pto_count as nat);
-    lemma_shl_exact(base, c);
+    lemma_pto_tail(n, c);
+    assert(rtt_base(w.rtt[0], mad, PacketKind::OneRtt) == rtt_base(rtt(h, cfg, l, f, x), mad, PacketKind::OneRtt));
     lemma_three(h, cfg, l, f, x);
-    lemma_thrice(base as int, vstd::arithmetic::power2::pow2(c) as int);
 }
 
 // =====================================================================================================================
@@ -519,7 +541,7 @@ proof fn lemma_unit_deaf(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
     }
 }
 
-proof fn lemma_log_deaf(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
+pub proof fn lemma_log_deaf(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
     requires
         0 <= n && k <= log.len(),
         forall|v: int| 0 <= v < log_acts(log, n, k, at, r, m).len() ==> !heard_act(#[trigger] log_acts(log, n, k, at, r, m)[v]),
@@ -627,7 +649,7 @@ proof fn lemma_none_heard(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     }
 }
 
-proof fn lemma_log_unsent(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
+pub proof fn lemma_log_unsent(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
     ensures
         forall|v: int| 0 <= v < log_acts(log, n, k, at, r, m).len() ==> !((#[trigger] log_acts(log, n, k, at, r, m)[v]) is Sent),
     decreases k,
@@ -909,7 +931,7 @@ proof fn lemma_rx_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 
 /// At the view after that unit.
 #[verifier::spinoff_prover]
-proof fn lemma_kept_first(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+pub proof fn lemma_kept_first(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
     requires
         0 <= m < units.len(),
         unit_ok(run[m], units[m], run[m + 1]),
@@ -919,8 +941,8 @@ proof fn lemma_kept_first(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: Con
         !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
         over_ok(run, units, m, c),
         over_ok(run, units, m + 1, c),
-        unit_ended(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now, times_out(run[m], units[m], run[m + 1], c)),
-        run[m + 1].slots[c].q.h3s.conn.rx_log.len() == run[m].slots[c].q.h3s.conn.rx_log.len(),
+        ended_in(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn, run[m].last_now, times_out(run[m], units[m], run[m + 1], c)),
+        !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
     ensures
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
 {
@@ -928,7 +950,6 @@ proof fn lemma_kept_first(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: Con
     assert(run[m + 1].last_now == run[m].last_now);
     lemma_since_next(run, units, m, c);
     reveal(state_told);
-    reveal(unit_ended);
     reveal(ended_in);
     assert(a.now <= run[m].last_now);
 }
@@ -1106,6 +1127,9 @@ pub proof fn lemma_kept_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         reveal(unit_ended);
         lemma_deaf_pkts(run[m].slots[c].q.log, run[m + 1].slots[c].q.log);
     }
+    assert(ended_in(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn, run[m].last_now, times_out(run[m], units[m], run[m + 1], c))) by {
+        reveal(unit_ended);
+    }
     assert(unit_ok(run[m], units[m], run[m + 1]));
     lemma_kept_first(run, units, m, c);
     lemma_kept_on(h, cfg, run, units, m + 1, i, c, Some(end_of(run, m, c)), None);
@@ -1129,7 +1153,7 @@ proof fn lemma_ender_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_read_counts(h, cfg, run, units, ls, m, c, x);
 }
 
-proof fn lemma_counts_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: SpecSlot, now: u64, x: Addr)
+pub proof fn lemma_counts_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: SpecSlot, now: u64, x: Addr)
     requires
         counts_seen(h, cfg, l, a, s, now, x),
     ensures
@@ -1263,7 +1287,7 @@ pub proof fn lemma_end_late(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 
 /// A slot keeps path 0's address.
 #[verifier::spinoff_prover]
-proof fn lemma_zero_kept(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_zero_kept(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         old.slots.contains_key(c) && new.slots.contains_key(c),

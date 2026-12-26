@@ -1041,6 +1041,38 @@ proof fn lemma_kept_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     crate::gone_lift::lemma_lift_kept(h, cfg, run, units, ls, ms, j, x);
 }
 
+/// ... and so it was if it ended for the last packet it took.
+#[verifier::spinoff_prover]
+proof fn lemma_took_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        same_lives(ls, whole(run, units, ls)),
+        accounts_woven(h, cfg, ls),
+        accounts_woven(h, cfg, whole(run, units, ls)),
+        0 <= j < ls.len(),
+        one_address(h, whole(run, units, ls)[j], x),
+    ensures
+        gone_took(h, cfg, whole(run, units, ls)[j]),
+{
+    let (ms, n) = (whole(run, units, ls), units.len() as int);
+    lemma_stayed_end(h, cfg, run, units, ls, j, x);
+    assert(led_of(run, units, n).0.ls == ls) by {
+        reveal(lives_are);
+    }
+    assert(tps_as(led_of(run, units, n).0, ms));
+    assert(ms[j].acts == whole_of(run, units, n)[j]);
+    assert(same_life(ls[j], ms[j])) by {
+        reveal(same_lives);
+    }
+    assert(crate::gone_told::run_told(h, cfg, run, units, ls)) by {
+        reveal(crate::gone_told::run_told);
+    }
+    crate::gone_first::lemma_lift_took(h, cfg, run, units, ls, ms, j, x);
+}
+
 /// `recovery_proved` of the whole lives of a run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
@@ -1080,6 +1112,9 @@ pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     }
     assert forall|j: int, x: Addr| 0 <= j < ms.len() && #[trigger] one_address(h, ms[j], x) implies gone_kept(h, cfg, ms[j]) by {
         lemma_kept_end(h, cfg, run, units, ls, j, x);
+    }
+    assert forall|j: int, x: Addr| 0 <= j < ms.len() && #[trigger] one_address(h, ms[j], x) implies gone_took(h, cfg, ms[j]) by {
+        lemma_took_end(h, cfg, run, units, ls, j, x);
     }
 }
 

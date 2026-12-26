@@ -434,7 +434,7 @@ proof fn lemma_cut_one(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, k: int, now:
     }
 }
 
-proof fn lemma_one_pkt(a: Seq<TlsCall>, b: Seq<TlsCall>, k: int)
+pub proof fn lemma_one_pkt(a: Seq<TlsCall>, b: Seq<TlsCall>, k: int)
     requires
         log_ext(a, b),
         one_got(a, b, k),
@@ -467,7 +467,7 @@ proof fn lemma_one_pkt(a: Seq<TlsCall>, b: Seq<TlsCall>, k: int)
 }
 
 /// TLS stands where it stood while it is not called.
-proof fn lemma_fold_unfed(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, b: Seq<TlsCall>, n: int)
+pub proof fn lemma_fold_unfed(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, b: Seq<TlsCall>, n: int)
     requires
         log_ext(a, b),
         a.len() <= n <= b.len(),

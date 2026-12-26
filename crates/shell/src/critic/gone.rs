@@ -291,15 +291,68 @@ pub proof fn lemma_took_none(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     }
 }
 
-/// Between the last word of an open connection, act `s` of `a`, and the drop the server let less than three probe timeouts pass, from
-/// whichever time it calls the end; or its close went later than that.
-pub open spec fn kept_short(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int) -> bool {
-    &&& spoke_last(a, s)
-    &&& forall|n: int| s < n <= a.len() ==> {
+/// From after act `s` of `a` the server let less than three probe timeouts pass to the drop, whichever time it calls the end; or its close went
+/// later than that.
+pub open spec fn none_lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int) -> bool {
+    forall|n: int| s < n <= a.len() ==> {
         ||| time_of(h, a) < time_of(h, #[trigger] a.take(n)) + kept_for(h, cfg, l, a.take(n), false)
         ||| !unproved(a) && exists|i: int| n <= i < a.len() && (#[trigger] a[i]) is Sent && closed_by_us(h, a.take(i)) is None && time_of(h, a.take(i))
             != time_of(h, a.take(n))
     }
+}
+
+/// So it did after the last word of an open connection.
+pub open spec fn kept_short(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int) -> bool {
+    spoke_last(a, s) && none_lasts(h, cfg, l, a, s)
+}
+
+/// So it did after the last packet it took, by the period that begins there too; and the client did not have it retire a connection ID.
+pub open spec fn took_short(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int) -> bool {
+    &&& took_last(a, s) && !asks_retire(a[s])
+    &&& time_of(h, a) < time_of(h, a.take(s + 1)) + ended_for(h, cfg, l, a.take(s + 1), false)
+    &&& none_lasts(h, cfg, l, a, s)
+}
+
+proof fn lemma_none_lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int)
+    requires
+        0 <= s < a.len() && live_act(a[s]),
+        none_lasts(h, cfg, l, a, s),
+    ensures
+        forall|n: int| !#[trigger] lasted_at(h, cfg, l, a, n),
+{
+    assert forall|n: int| !#[trigger] lasted_at(h, cfg, l, a, n) by {
+        if lasted_at(h, cfg, l, a, n) {
+            if n <= s {
+                assert(live_act(a[s]));
+                assert(works_on(a, n));
+            }
+        }
+    }
+}
+
+/// A connection to one address that ended for the last packet it took, the first of its datagram, and was forgotten sooner than three probe timeouts
+/// after: with none of the other grounds the history is refused.
+#[verifier::spinoff_prover]
+pub proof fn lemma_took_soon_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, at: int, x: Addr, s: int)
+    requires
+        0 <= j < ls.len(),
+        one_address(h, ls[j], x),
+        ls[j].acts.len() > 0,
+        ls[j].acts.last() == (Act::Gone { at }),
+        took_short(h, cfg, ls[j], ls[j].acts.drop_last(), s),
+        forall|n: int| !#[trigger] waited_at(h, cfg, ls[j], ls[j].acts.drop_last(), n),
+        ({
+            let a = ls[j].acts.drop_last();
+            &&& !token_came(h, a, at) && !asked_path(h, a)
+            &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
+        }),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    let a = ls[j].acts.drop_last();
+    lemma_none_lasts(h, cfg, ls[j], a, s);
+    assert(took_last(a, s) && !lasted_for(h, cfg, ls[j], a, s + 1));
+    assert(!gone_took(h, cfg, ls[j]));
 }
 
 /// MM-185: a connection to one address that closed by itself and was forgotten sooner: with none of the other grounds the history is refused, though
@@ -322,14 +375,7 @@ pub proof fn lemma_forgot_soon_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
         !recovery_proved(h, cfg, ls),
 {
     let a = ls[j].acts.drop_last();
-    assert forall|n: int| !#[trigger] lasted_at(h, cfg, ls[j], a, n) by {
-        if lasted_at(h, cfg, ls[j], a, n) {
-            if n <= s {
-                assert(live_act(a[s]));
-                assert(works_on(a, n));
-            }
-        }
-    }
+    lemma_none_lasts(h, cfg, ls[j], a, s);
     assert(!gone_kept(h, cfg, ls[j]));
 }
 

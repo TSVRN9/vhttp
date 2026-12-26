@@ -73,7 +73,7 @@ proof fn lemma_count_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: 
 /// `kept_cut` where no backoff is left.
 proof fn lemma_cut_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, b: Seq<Act>, p: int)
     requires
-        count_cut(h, cfg, l, a.drop_last(), a.last(), n) == 0,
+        count_cut(h, cfg, l, a.drop_last(), a.last(), n) == 0 || ends_initial(h, cfg, l, a.drop_last(), a.last()),
         b == a.drop_last().push(cut_to(a.last(), n)),
         p == ptos_to(h, cfg, l, b, current_path(h, cfg, l, a)),
     ensures
@@ -128,6 +128,29 @@ pub proof fn lemma_end_acks_first_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     lemma_end_begins(h, cfg, l, a, false);
     lemma_upto_bounds(h, cfg, l, a, i + 1, a.last()->Opened_p.frames.len());
     lemma_cut_news(h, cfg, l, a, i);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
+//# Thus, a client MUST discard Initial keys when it first sends a
+//# Handshake packet and a server MUST discard Initial keys when it first
+//# successfully processes a Handshake packet.
+/// MM-186 (fixed), which was too strict: the packet that ends a connection may be the first Handshake packet, and with it the Initial keys go and the
+/// backoff ends (RFC 9002 §6.2.2), before any of its frames is read. `gone_ok` still counted the backoff: a server that kept the connection for
+/// three times its PTO without it was told that it dropped it too soon. It may drop it then.
+pub proof fn lemma_end_ends_initial_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int)
+    requires
+        a.len() > 0 && a.last() is Opened,
+        ending(h, cfg, l, a),
+        end_at(h, cfg, l, a.drop_last(), false) is None,
+        ends_initial(h, cfg, l, a.drop_last(), a.last()),
+        t == time_of(h, a) + ptos_to(h, cfg, l, a.drop_last().push(cut_to(a.last(), 0)), current_path(h, cfg, l, a)),
+    ensures
+        end_at(h, cfg, l, a, false) matches Some(d) && d <= t,
+{
+    let b = a.drop_last().push(cut_to(a.last(), 0));
+    lemma_end_begins(h, cfg, l, a, false);
+    lemma_upto_bounds(h, cfg, l, a, 0, a.last()->Opened_p.frames.len());
+    lemma_cut_is(h, cfg, l, a, 0, b, ptos_to(h, cfg, l, b, current_path(h, cfg, l, a)));
 }
 
 /// MM-182 (fixed), which was too strict: a server stops at the frame that ends the connection, and an ACK frame behind that one gives its round trip no

@@ -41,7 +41,55 @@ verus! {
 // The drop
 // =====================================================================================================================
 
-/// Why the connection of slot `c`, that unit `m` ended for nothing it heard, is Closed at view `i`: `kept_till` over the acts of its life.
+/// Why the connection of slot `c`, that unit `m` ended, is Closed at view `i`: `kept_till` over the acts of its life.
+#[verifier::spinoff_prover]
+pub proof fn lemma_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, a: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        a == led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts,
+        state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(end_of(run, m, c)), None), run[i].slots[c].q.h3s.conn),
+    ensures
+        ({
+            ||| end_of(run, m, c) <= run[i].last_now
+            ||| token_came(h, a, run[i].hist.len() as int)
+            ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
+            ||| asked_path(h, a)
+            ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
+        }),
+{
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    let q = run[i].slots[c].q.h3s.conn;
+    let x = since_to(run, units, i, c, Some(end_of(run, m, c)), None);
+    assert(kept_till(run[i].hist, run[i].last_now, x, q, end_of(run, m, c))) by {
+        reveal(state_told);
+    }
+    crate::taken::lemma_prefix(h, cfg, run, units, i);
+    crate::master_proof::lemma_clock_low(h, cfg, run, units, i);
+    lemma_who_back(h, cfg, run, units, i, i, c);
+    lemma_view_told(h, cfg, run, units, i, c);
+    lemma_logs_as(h, run[i], led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]], run[i].slots[c].q);
+    if token_end(run[i].hist, q) {
+        lemma_token_told(h, a, run[i].hist.len() as int, q);
+    } else if spent_all(q.out_log) {
+        assert(sents(a) == q.out_log.map_values(|l: SpecOutDatagram| l.packets)) by {
+            reveal(logs_as);
+            lemma_unfold_v_out_log(q);
+        }
+        lemma_spent_acts(h, a, q.out_log);
+    } else if x.timed {
+        let k = choose|k: int| 0 <= k < i && stays(run, c, k, i) && #[trigger] times_out(run[k], units[k], run[k + 1], c);
+        if !timed_slot(run, units, k, i, c) {
+            lemma_asked_told(h, cfg, run, units, ls, k, i, c);
+        }
+    }
+}
+
+/// ... that ended for nothing it heard.
 #[verifier::spinoff_prover]
 proof fn lemma_kept_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, a: Seq<Act>)
     requires
@@ -64,36 +112,12 @@ proof fn lemma_kept_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
         reveal(run_told);
     }
-    let q = run[i].slots[c].q.h3s.conn;
-    let x = since_to(run, units, i, c, Some(end_of(run, m, c)), None);
     lemma_kept_view(h, cfg, run, units, m, i, c, v);
-    assert(kept_till(run[i].hist, run[i].last_now, x, q, end_of(run, m, c))) by {
-        reveal(state_told);
-    }
-    crate::taken::lemma_prefix(h, cfg, run, units, i);
-    crate::master_proof::lemma_clock_low(h, cfg, run, units, i);
-    assert(run[i].slots.contains_key(c));
-    lemma_who_back(h, cfg, run, units, i, i, c);
-    lemma_view_told(h, cfg, run, units, i, c);
-    lemma_logs_as(h, run[i], led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]], run[i].slots[c].q);
-    if token_end(run[i].hist, q) {
-        lemma_token_told(h, a, run[i].hist.len() as int, q);
-    } else if spent_all(q.out_log) {
-        assert(sents(a) == q.out_log.map_values(|l: SpecOutDatagram| l.packets)) by {
-            reveal(logs_as);
-            lemma_unfold_v_out_log(q);
-        }
-        lemma_spent_acts(h, a, q.out_log);
-    } else if x.timed {
-        let k = choose|k: int| 0 <= k < i && stays(run, c, k, i) && #[trigger] times_out(run[k], units[k], run[k + 1], c);
-        if !timed_slot(run, units, k, i, c) {
-            lemma_asked_told(h, cfg, run, units, ls, k, i, c);
-        }
-    }
+    lemma_why_told(h, cfg, run, units, ls, m, i, c, a);
 }
 
 /// Those of them that are of the acts are of the whole acts too.
-proof fn lemma_why_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, at: int)
+pub proof fn lemma_why_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, at: int)
     requires
         strip(a) == strip(g),
         starts(a) && starts(g),
