@@ -150,47 +150,12 @@ pub open spec fn reply_due(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Con
     owed_at(t.r, h, cfg, l, Duty::Reply(id), k) && q.h3s.conn.v_phase_spec() is Open ==> !crate::no_reply_lost::cut_off(q, id)
 }
 
-/// The response is owed at step `k` and could go out, and yet other output of the connection waits before it.
-#[verifier::opaque]
-pub open spec fn held_up(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, id: u64, k: int) -> bool {
-    owed_at(r, h, cfg, l, Duty::Reply(id), k) && !r.views[k].slots[c].q.h3s.v_idle_spec()
-}
-
-/// `tries`, of the pumps that follow such a clock read alone.
-pub open spec fn late(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, id: u64, x: int, y: int, w: bool) -> nat
-    decreases y - x,
-{
-    if x >= y {
-        0
-    } else {
-        let w2 = w || held_up(r, h, cfg, l, c, id, x);
-        if r.ts[x].pumped == Some(c) {
-            late(r, h, cfg, l, c, id, x + 1, y, false) + if w2 {
-                1nat
-            } else {
-                0nat
-            }
-        } else {
-            late(r, h, cfg, l, c, id, x + 1, y, w2)
-        }
-    }
-}
-
-/// Output that nothing keeps back (`clogged` says what may) is gone after a few pumps: what a pump leaves queued is a write to a stream the
-/// client stopped, or a GOAWAY behind others, and each pump tries sixteen.
-#[verifier::opaque]
-pub open spec fn few_late(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, j: int, x: int, y: int, id: u64) -> bool {
-    x <= y && reads_at(t.r, x) && reads_at(t.r, y) && leads(t.run, t.units, t.at[x], c, j) && leads(t.run, t.units, t.at[y], c, j) && debt_all(
-        t.r, h, cfg, l, Duty::Reply(id), x, y) ==> late(t.r, h, cfg, l, c, id, x, y, false) <= 100
-}
-
-/// So of every connection and every request: `turned_away`, `over_their_limit`, `stream_stopped` and `clogged` of the acts are why a
+/// So of every connection and every request: `turned_away`, `over_their_limit`, and `stream_stopped` of the acts are why a
 /// connection does not answer (row moves-replies-due).
 #[verifier::opaque]
 pub open spec fn replies_due(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    &&& forall|k: int, c: ConnId, j: int, id: u64|
+    forall|k: int, c: ConnId, j: int, id: u64|
         reads_at(t.r, k) && 0 <= j < ls.len() && leads(t.run, t.units, t.at[k], c, j) ==> #[trigger] reply_due(t, h, cfg, ls[j], c, k, id)
-    &&& forall|j: int, c: ConnId, x: int, y: int, id: u64| 0 <= j < ls.len() ==> #[trigger] few_late(t, h, cfg, ls[j], c, j, x, y, id)
 }
 
 // =====================================================================================================================
@@ -1104,8 +1069,8 @@ pub open spec fn told_of(r: Run, y: Story) -> Told {
 }
 
 /// **Clause E6 over the lives.** The server's schedule and its account, as it keeps them; of the lives, that each rests where the server
-/// has nothing in hand for it (`lives_asleep`: `asleep_ok`), and that a response owed was not refused, nor waits long behind
-/// other output (`replies_due`); that the bytes that came in and the
+/// has nothing in hand for it (`lives_asleep`: `asleep_ok`), and that a response owed was not refused
+/// (`replies_due`); that the bytes that came in and the
 /// requests are done with after a few pumps, `soon::lemma_done_soon` proves. Then no connection that has something to do waits longer than the
 /// master allows (`master::moves`).
 pub proof fn theorem_moves(r: Run, v: SpecServer, next: bool, y: Story)

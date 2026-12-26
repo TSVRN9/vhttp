@@ -5,8 +5,8 @@
 //!   (`quic::h3s_once::h3s_ahead`), and one answered never comes back (`h3s_once`).
 //! - Every unit that moves a connection answers its next request, or leaves output waiting (`flushed::work_ends`). So from one turn to a
 //!   later one, if no output waits at the later and some did at the earlier, or the connection was pumped in between, then a request
-//!   of a smaller ID was answered (`nearer`). Of the pumps that follow a clock read at which no output waited there are at most two to
-//!   each request ahead of it, and one more. Those that follow one at which output waited are few (`moves::few_late`).
+//!   of a smaller ID was answered (`nearer`). At a clock read where the response is owed and could go out no output waits
+//!   (`held_back::lemma_none_ahead`). So there are at most two pumps to each request ahead of it, and one more.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -466,14 +466,21 @@ proof fn lemma_ahead_step(a: SpecQuicServer, b: SpecQuicServer, id: u64, m: nat)
     lemma_ahead_fell(a.h3s, b.h3s, id);
 }
 
+/// At each clock read from step `x` to `y` where the response is owed and could go out, no output waits before it.
+#[verifier::opaque]
+pub open spec fn none_ahead(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, id: u64, x: int, y: int) -> bool {
+    forall|k: int| x <= k < y && #[trigger] owed_at(t.r, h, cfg, l, Duty::Reply(id), k) ==> !blocked(t.r.views[k].slots[c].q)
+}
+
 #[verifier::spinoff_prover]
-proof fn lemma_tries_ahead(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, j: int, x: int, z: int, w: bool, v: bool, id: u64)
+proof fn lemma_tries_ahead(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, j: int, x: int, z: int, w: bool, id: u64)
     requires
         woven_at_ok(t) && over_all(t.r, h),
         0 <= x <= z < t.r.ts.len(),
         spans(h, cfg, t.run, t.units, t.at[x], t.at[z], c, j, id),
+        none_ahead(t, h, cfg, l, c, id, x, z),
     ensures
-        tries(t.r, h, cfg, l, c, Duty::Reply(id), x, z, w) <= tries_left(t.run[t.at[x]].slots[c].q, id) + late(t.r, h, cfg, l, c, id, x, z, v) + if w && !v && blocked(
+        tries(t.r, h, cfg, l, c, Duty::Reply(id), x, z, w) <= tries_left(t.run[t.at[x]].slots[c].q, id) + if w && blocked(
             t.run[t.at[x]].slots[c].q,
         ) {
             1nat
@@ -498,13 +505,13 @@ proof fn lemma_tries_ahead(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Con
         lemma_ahead_step(a, b, id, m);
         let d = Duty::Reply(id);
         let o = owed_at(t.r, h, cfg, l, d, x);
-        let u = v || held_up(t.r, h, cfg, l, c, id, x);
-        assert(held_up(t.r, h, cfg, l, c, id, x) == (o && blocked(a))) by { reveal(held_up) }
+        assert(o ==> !blocked(a)) by { reveal(none_ahead) }
+        assert(none_ahead(t, h, cfg, l, c, id, x + 1, z)) by { reveal(none_ahead) }
         if t.r.ts[x].pumped == Some(c) {
             lemma_step_pumps(t, x, c);
         }
-        lemma_tries_ahead(t, h, cfg, l, c, j, x + 1, z, false, false, id);
-        lemma_tries_ahead(t, h, cfg, l, c, j, x + 1, z, w || o, u, id);
+        lemma_tries_ahead(t, h, cfg, l, c, j, x + 1, z, false, id);
+        lemma_tries_ahead(t, h, cfg, l, c, j, x + 1, z, w || o, id);
     }
 }
 
@@ -694,10 +701,13 @@ pub proof fn lemma_reply_soon(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
         assert(leads(t.run, t.units, t.at[f], c, j) && leads(t.run, t.units, t.at[g], c, j));
         lemma_owed_waits(t, h, cfg, ls, ms, j, c, f, id);
         lemma_owed_waits(t, h, cfg, ls, ms, j, c, g, id);
-        assert(late(t.r, h, cfg, l, c, id, f, g, false) <= 100) by {
-            assert(debt_all(t.r, h, cfg, l, d, f, g)) by { reveal(debt_all) }
-            assert(few_late(t, h, cfg, l, c, j, f, g, id)) by { reveal(replies_due) }
-            reveal(few_late);
+        assert(none_ahead(t, h, cfg, l, c, id, f, g)) by {
+            reveal(none_ahead);
+            assert forall|k: int| f <= k < g && #[trigger] owed_at(t.r, h, cfg, l, d, k) implies !blocked(t.r.views[k].slots[c].q) by {
+                assert(reads_at(t.r, k)) by { reveal(owed_at) }
+                assert(leads(t.run, t.units, t.at[k], c, j));
+                crate::held_back::lemma_none_ahead(t, h, cfg, ls, ms, j, c, k, id);
+            }
         }
         lemma_owed_tries(t, h, cfg, ls, ms, j, c, f, g, id);
     }
@@ -712,8 +722,9 @@ proof fn lemma_owed_tries(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m
         leads(t.run, t.units, t.at[x], c, j) && leads(t.run, t.units, t.at[y], c, j),
         waits(t.r.views[y].slots[c].q, id) && waits(t.r.views[x].slots[c].q, id),
         slot_sound(t.r.views[x].slots[c].q),
+        none_ahead(t, h, cfg, ms[j], c, id, x, y),
     ensures
-        tries(t.r, h, cfg, ms[j], c, Duty::Reply(id), x, y, false) <= 201 + late(t.r, h, cfg, ms[j], c, id, x, y, false),
+        tries(t.r, h, cfg, ms[j], c, Duty::Reply(id), x, y, false) <= 201,
 {
     hide(server_ok_run);
     assert(server_ok_run(h, cfg, t.run, t.units) && woven_at_ok(t) && over_all(t.r, h)) by { reveal(told_ok) }
@@ -723,7 +734,7 @@ proof fn lemma_owed_tries(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m
     lemma_all_named(t, x, y);
     assert(t.run[t.at[x]] == t.r.views[x] && t.run[t.at[y]] == t.r.views[y] && 0 <= t.at[x] <= t.at[y] < t.run.len()) by { reveal(woven_at_ok) }
     assert(spans(h, cfg, t.run, t.units, t.at[x], t.at[y], c, j, id)) by { reveal(spans) }
-    lemma_tries_ahead(t, h, cfg, ms[j], c, j, x, y, false, false, id);
+    lemma_tries_ahead(t, h, cfg, ms[j], c, j, x, y, false, id);
     let q = t.run[t.at[x]].slots[c].q;
     assert(ahead(q, id) <= 100) by {
         reveal(slot_sound);
