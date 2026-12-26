@@ -2449,10 +2449,15 @@ spec fn wf_grants(entries: Seq<Entry>, ids: StreamIds, conn_send: SendCredit, tx
         <= rfc_max_stream_data(g.fs, j, tx_init(j, txb, txu))
 }
 
-/// The bytes sent on a stream are never forgotten, and only grow.
+/// The entry's sending part, if it has one before and after, sent as much.
+spec fn size_stands(a: Entry, b: Entry) -> bool {
+    a.send matches Some(p) ==> b.send matches Some(q) ==> q.sent_end_spec() == p.sent_end_spec()
+}
+
+/// The bytes sent on a stream are never forgotten, and only grow, until the stream is reset (RFC 9000 §4.5: its final size stands).
 pub open spec fn ends_up(s0: Streams, s1: Streams) -> bool {
     &&& forall|j: u64| #[trigger] s0.ends_spec().contains_key(j) ==> s1.ends_spec().contains_key(j) && s0.ends_spec()[j] <= s1.ends_spec()[j]
-    &&& forall|j: u64| #[trigger] s0.send_reset(j) ==> s1.send_reset(j)
+    &&& forall|j: u64| #[trigger] s0.send_reset(j) ==> s1.send_reset(j) && (s0.ends_spec().contains_key(j) ==> s1.ends_spec()[j] == s0.ends_spec()[j])
     &&& windows_same(s0, s1)
 }
 
@@ -2583,6 +2588,7 @@ proof fn lemma_grants_update(s0: Streams, s1: Streams, i: int, ne: Entry)
         ne.id == s0.entries@[i].id,
         windows_same(s0, s1),
         forall|j: u64| #[trigger] s0.send_reset(j) ==> s1.send_reset(j),
+        s0.send_reset(ne.id) ==> size_stands(s0.entries@[i], ne),
         s1.ids == s0.ids,
         s1.tx_bidi == s0.tx_bidi,
         s1.tx_uni == s0.tx_uni,
@@ -7423,6 +7429,7 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
             y != ne.id ==> #[trigger] s1.resets@.contains_key(y) == s0.resets@.contains_key(y)
                 && s1.resets@[y] == s0.resets@[y],
         s0.resets@.contains_key(ne.id) ==> s1.resets@.contains_key(ne.id),
+        s0.resets@.contains_key(ne.id) ==> size_stands(s0.entries@[i], ne),
         ne.send matches Some(p) ==> (p.reset_spec() matches Some(c) ==> s1.resets@.contains_key(
             ne.id,
         ) && s1.resets@[ne.id].0 == c.0) && (s1.resets@.contains_key(ne.id) ==> p.reset_spec()

@@ -496,11 +496,11 @@ pub open spec fn no_stream(sf: Seq<SpecFrame>) -> bool {
 }
 
 /// `s` counts the bytes `f` sent (`Streams::ends_spec`), so that the client's credit covers them
-/// (`Streams::lemma_send_limits`); and the stream of a RESET_STREAM or a STOP_SENDING sent is reset, or stopped.
+/// (`Streams::lemma_send_limits`); and the stream of a RESET_STREAM or a STOP_SENDING sent is reset, at that size, or stopped.
 #[verifier::opaque]
 pub open spec fn end_counted(s: Streams, f: SpecFrame) -> bool {
     &&& stream_of(f) matches Some(id) ==> s.ends_spec().contains_key(id) && end_on(f, id) <= s.ends_spec()[id]
-    &&& f matches SpecFrame::ResetStream { stream_id, .. } ==> s.send_reset(stream_id)
+    &&& f matches SpecFrame::ResetStream { stream_id, final_size, .. } ==> s.send_reset(stream_id) && s.ends_spec()[stream_id] == final_size
     &&& f matches SpecFrame::StopSending { stream_id, .. } ==> s.rx_spec(stream_id).stop is Some
 }
 
