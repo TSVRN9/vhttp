@@ -80,7 +80,7 @@ pub open spec fn gave_before(h: Seq<Ev>, l: Life, at: int, n: int, f: int) -> bo
     ))
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
 //# The same stateless reset token MUST NOT be used for multiple
 //# connection IDs.
 /// Another life was given the token that ends `h[at]`: whichever of the two the datagram is for, the client broke that rule.
