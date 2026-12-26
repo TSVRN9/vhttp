@@ -431,7 +431,7 @@ proof fn lemma_hs_told(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer
         }
         if fed_h && fed_i {
             assert(ok1 && v0.h3s.conn.v_phase_spec() is Open ==> v1.h3s.conn.v_phase_spec() is Open) by { reveal(qs_ensures_feed); }
-            assert(v.log == v0.log ==> v1.log == v0.log) by {
+            assert(unfed(v0.log, v.log) ==> unfed(v0.log, v1.log) && unfed(v1.log, v.log)) by {
                 reveal(qs_ensures_feed);
                 lemma_none_between(v0.log, v1.log, v.log, r.tls);
             }
@@ -440,18 +440,21 @@ proof fn lemma_hs_told(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer
     }
 }
 
-/// Two parts that log nothing in all log nothing each.
+/// Two parts that call TLS in all not once do not each.
 proof fn lemma_none_between(a: Seq<crate::glue::TlsCall>, b: Seq<crate::glue::TlsCall>, c: Seq<crate::glue::TlsCall>, rt: Seq<u8>)
     requires
         log_by(a, b, None, rt),
         log_by(b, c, None, rt),
     ensures
-        c == a ==> b == a,
+        unfed(a, c) ==> unfed(a, b) && unfed(b, c),
 {
     reveal(log_by);
     reveal(crate::api_spec::qs_held::log_ext);
-    if c == a {
-        assert(b =~= a);
+    reveal(unfed);
+    if unfed(a, c) {
+        assert forall|i: int| a.len() <= i < b.len() implies !((#[trigger] b[i]) is Fed) by {
+            assert(c[i] == b[i]);
+        }
     }
 }
 

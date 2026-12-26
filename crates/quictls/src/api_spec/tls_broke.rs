@@ -123,10 +123,15 @@ pub open spec fn closes_aead(o: SpecQuicServer, n: SpecQuicServer) -> bool {
     &&& n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
 }
 
-/// If the log did not grow from `o` to `n`, TLS was not called: the connection has the client's transport parameters it had, and gave up no
-/// packet number space.
+/// What the log `b` has more than `a` is no call of TLS.
+#[verifier::opaque]
+pub open spec fn unfed(a: Seq<TlsCall>, b: Seq<TlsCall>) -> bool {
+    forall|i: int| a.len() <= i < b.len() ==> !((#[trigger] b[i]) is Fed)
+}
+
+/// If TLS was not called from `o` to `n`, the connection has the client's transport parameters it had, and gave up no packet number space.
 pub open spec fn uncalled(o: SpecQuicServer, n: SpecQuicServer) -> bool {
-    n.log == o.log ==> n.h3s.conn.hs.peer_tp == o.h3s.conn.hs.peer_tp && n.h3s.conn.live == o.h3s.conn.live
+    unfed(o.log, n.log) ==> n.h3s.conn.hs.peer_tp == o.h3s.conn.hs.peer_tp && n.h3s.conn.live == o.h3s.conn.live
 }
 
 /// From `o` to `n` nothing closed the connection but what `tls_broke` names in the log then, and without a call of TLS nothing changed that

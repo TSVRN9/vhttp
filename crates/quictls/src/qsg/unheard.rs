@@ -1,5 +1,5 @@
-//! The call that ended an open connection and entered nothing in its log (a close of ours, of HTTP/3's or for the AEAD's limit; a stateless
-//! reset): it left the client's transport parameters and the packet number spaces as they were, and the probe timeout no shorter
+//! The call that ended an open connection and neither took a packet nor called TLS (a close of ours, of HTTP/3's or for the AEAD's limit; a
+//! stateless reset; a packet refused): it left the client's transport parameters and the packet number spaces as they were, and the probe timeout no shorter
 //! (`lemma_unheard`). So the closing or draining period that began there (RFC 9000 §10.2) is as long as what the connection had heard before asks.
 #![allow(unused_imports)]  // the lemmas are erased in a plain build
 use vstd::prelude::*;
@@ -10,6 +10,7 @@ use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, 
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_held::{lemma_ext_trans, log_ext};
 use crate::api_spec::qs_kp::*;
+use crate::api_spec::qs_acts::got_pkts;
 use crate::api_spec::qs_link::rx_pkts;
 use crate::api_spec::qs_ran::*;
 use crate::api_spec::qs_step::*;
@@ -82,8 +83,12 @@ proof fn lemma_logged_len(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
         rx_logged(a, b, d),
     ensures
         log_ext(a.log, b.log),
-        b.log == a.log ==> b.h3s.conn.rx_log.len() == a.h3s.conn.rx_log.len(),
+        deaf(a.log, b.log) ==> b.h3s.conn.rx_log.len() == a.h3s.conn.rx_log.len(),
 {
+    if deaf(a.log, b.log) {
+        super::logrx::lemma_rx_ext(a, b, d);
+        lemma_deaf_pkts(a.log, b.log);
+    }
     super::logrx::lemma_rx_ext(a, b, d);
     assert(rx_pkts(a.h3s.conn).len() == a.h3s.conn.rx_log.len() && rx_pkts(b.h3s.conn).len() == b.h3s.conn.rx_log.len());
     assert(recs_told(a, b)) by {
@@ -128,10 +133,11 @@ proof fn lemma_stood_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, pa
 proof fn lemma_stood_told(a: SpecQuicServer, b: SpecQuicServer)
     requires
         tls_told(a, b),
-        b.log == a.log,
+        deaf(a.log, b.log),
     ensures
         stood(a.h3s.conn, b.h3s.conn),
 {
+    reveal(unfed);
     reveal(tls_told);
 }
 
@@ -149,17 +155,47 @@ proof fn lemma_stood_settle(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicSer
     reveal(h3s_step_pump);
 }
 
-/// Parts that log nothing in all log nothing each.
-proof fn lemma_none_all(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>)
+/// What the log `b` has more than `a` is neither a packet taken nor a call of TLS.
+pub open spec fn deaf(a: Seq<TlsCall>, b: Seq<TlsCall>) -> bool {
+    forall|i: int| a.len() <= i < b.len() ==> !((#[trigger] b[i]) is Fed) && !(b[i] is Got)
+}
+
+/// The parts of a deaf call are.
+proof fn lemma_deaf_parts(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>)
     requires
         log_ext(a, b),
         log_ext(b, c),
-        c == a,
+        deaf(a, c),
     ensures
-        b == a,
+        deaf(a, b),
+        deaf(b, c),
 {
     reveal(log_ext);
-    assert(b =~= a);
+    assert forall|i: int| a.len() <= i < b.len() implies !((#[trigger] b[i]) is Fed) && !(b[i] is Got) by {
+        assert(c[i] == b[i]);
+    }
+}
+
+proof fn lemma_deaf_pkts(a: Seq<TlsCall>, b: Seq<TlsCall>)
+    requires
+        log_ext(a, b),
+        deaf(a, b),
+    ensures
+        got_pkts(b) == got_pkts(a),
+    decreases b.len(),
+{
+    reveal(log_ext);
+    if b.len() == a.len() {
+        assert(b =~= a);
+    } else {
+        let c = b.drop_last();
+        assert(b.last() == b[b.len() - 1]);
+        assert forall|i: int| a.len() <= i < c.len() implies !((#[trigger] c[i]) is Fed) && !(c[i] is Got) by {
+            assert(c[i] == b[i]);
+        }
+        assert forall|i: int| 0 <= i < a.len() implies c[i] == #[trigger] a[i] by {}
+        lemma_deaf_pkts(a, c);
+    }
 }
 
 // =====================================================================================================================
@@ -169,7 +205,7 @@ proof fn lemma_none_all(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>)
 /// Part of a call, that stands if it entered nothing.
 #[verifier::opaque]
 spec fn quiet(a: SpecQuicServer, b: SpecQuicServer) -> bool {
-    log_ext(a.log, b.log) && (b.log == a.log ==> stood(a.h3s.conn, b.h3s.conn))
+    log_ext(a.log, b.log) && (deaf(a.log, b.log) ==> stood(a.h3s.conn, b.h3s.conn))
 }
 
 proof fn lemma_quiet_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer)
@@ -181,8 +217,8 @@ proof fn lemma_quiet_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServ
 {
     reveal(quiet);
     lemma_ext_trans(a.log, b.log, c.log);
-    if c.log == a.log {
-        lemma_none_all(a.log, b.log, c.log);
+    if deaf(a.log, c.log) {
+        lemma_deaf_parts(a.log, b.log, c.log);
     }
 }
 
@@ -196,7 +232,7 @@ proof fn lemma_quiet_pipe(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path
 {
     reveal(quiet);
     lemma_logged_len(a, b, d);
-    if b.log == a.log {
+    if deaf(a.log, b.log) {
         lemma_stood_pipe(a, b, d, path, now, rand);
     }
 }
@@ -210,7 +246,7 @@ proof fn lemma_quiet_step(a: SpecQuicServer, b: SpecQuicServer, now: u64, r: Spe
 {
     reveal(quiet);
     lemma_told_ext(a, b, r);
-    if b.log == a.log {
+    if deaf(a.log, b.log) {
         lemma_stood_told(a, b);
     }
 }
@@ -240,8 +276,8 @@ proof fn lemma_quiet_refed(old: SpecQuicServer, s2: SpecQuicServer, s3: SpecQuic
 {
     reveal(quiet);
     lemma_ext_trans(old.log, s2.log, s3.log);
-    if s3.log == old.log {
-        lemma_none_all(old.log, s2.log, s3.log);
+    if deaf(old.log, s3.log) {
+        lemma_deaf_parts(old.log, s2.log, s3.log);
     }
 }
 
@@ -290,7 +326,7 @@ proof fn lemma_quiet_tail(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
 proof fn lemma_stood_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         receive_step(old, d, path, now, r, new, ev),
-        new.log == old.log,
+        deaf(old.log, new.log),
     ensures
         stood(old.h3s.conn, new.h3s.conn),
 {
@@ -342,7 +378,7 @@ proof fn lemma_stood_stash(v2: SpecQuicServer, v3: SpecQuicServer, v4: SpecQuicS
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
     ensures
         log_ext(v2.log, v4.log),
-        v4.log == v2.log ==> stood(v2.h3s.conn, v4.h3s.conn),
+        deaf(v2.log, v4.log) ==> stood(v2.h3s.conn, v4.h3s.conn),
 {
     hide(qs_ensures_settle);
     reveal(pump_refeed);
@@ -359,8 +395,8 @@ proof fn lemma_stood_stash(v2: SpecQuicServer, v3: SpecQuicServer, v4: SpecQuicS
         lemma_logged_len(v2, s2b, d);
         lemma_refed_ext(s2b, s3, now, r, d.len());
         lemma_ext_trans(v2.log, s2b.log, s3.log);
-        if v4.log == v2.log {
-            lemma_none_all(v2.log, s2b.log, s3.log);
+        if deaf(v2.log, v4.log) {
+            lemma_deaf_parts(v2.log, s2b.log, s3.log);
             lemma_stood_refeed(v2, s2b, d, p, now, r.refeed);
             lemma_stood_told(s2b, s3);
         }
@@ -372,7 +408,7 @@ proof fn lemma_stood_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
     requires
         pump_step(old, now, r, new, ev, prog),
         old.h3s.conn.v_phase_spec() is Open,
-        new.log == old.log,
+        deaf(old.log, new.log),
     ensures
         stood(old.h3s.conn, new.h3s.conn),
 {
@@ -385,7 +421,7 @@ proof fn lemma_stood_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
         reveal(crate::api_spec::qs_heard::log_by);
         crate::api_spec::qs_held::lemma_ext_refl(v1.log);
     }
-    lemma_none_all(v1.log, v2.log, new.log);
+    lemma_deaf_parts(v1.log, v2.log, new.log);
     lemma_stood_told(v1, v2);
 }
 
@@ -432,12 +468,12 @@ proof fn lemma_stood_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: Sp
     reveal(h3s_step_pump);
 }
 
-/// Every call that ended the connection and entered nothing.
+/// Every such call.
 #[verifier::spinoff_prover]
 proof fn lemma_stood_call(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires
         call_at(old, new, t),
-        new.log == old.log,
+        deaf(old.log, new.log),
         old.h3s.conn.v_phase_spec() is Open,
         !(new.h3s.conn.v_phase_spec() is Open),
     ensures
@@ -469,7 +505,7 @@ proof fn lemma_stood_call(old: SpecQuicServer, new: SpecQuicServer, t: u64)
 pub proof fn lemma_unheard(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires
         call_at(old, new, t),
-        new.log == old.log,
+        deaf(old.log, new.log),
         old.h3s.conn.v_phase_spec() is Open,
         !(new.h3s.conn.v_phase_spec() is Open),
         conn_ld_ok(old.h3s.conn),
@@ -489,11 +525,37 @@ pub proof fn lemma_unheard(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     assert(ld_idle(m, b)) by {
         reveal(log_cut);
         let (j, z) = choose|j: int, z: LdRun| #[trigger] cut_at(m, b, new.log, old.log.len(), now, j, z);
-        assert(new.log.take(j) =~= new.log);
-        reveal(log_ran);
+        assert(j == new.log.len()) by {
+            if j < new.log.len() {
+                assert(new.log[j] is Got);
+            }
+        }
+        lemma_deaf_ran(m, z, new.log.take(j), old.log.len(), now);
         lemma_idle_cat(m, z, b);
     }
     lemma_unheard_steps(old.h3s.conn, new.h3s.conn, m);
+}
+
+/// Entries that are no packet's do no step that a frame decides.
+proof fn lemma_deaf_ran(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
+    requires
+        log_ran(o, n, b, i, now),
+        forall|k: int| i <= k < b.len() ==> !((#[trigger] b[k]) is Got),
+    ensures
+        ld_idle(o, n),
+    decreases b.len(),
+{
+    reveal_with_fuel(log_ran, 1);
+    if b.len() > i {
+        let c = b.drop_last();
+        let m = choose|m: LdRun| log_ran(o, m, c, i, now) && #[trigger] entry_ran(m, n, c, b.last(), now);
+        assert forall|k: int| i <= k < c.len() implies !((#[trigger] c[k]) is Got) by {
+            assert(c[k] == b[k]);
+        }
+        assert(!(b[b.len() - 1] is Got));
+        lemma_deaf_ran(o, m, c, i, now);
+        lemma_idle_cat(o, m, n);
+    }
 }
 
 /// Steps no frame decides, with every space in use still in use after them.
