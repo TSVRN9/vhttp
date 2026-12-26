@@ -208,7 +208,33 @@ pub proof fn lemma_no_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     lemma_debt(h, cfg, l, a, until, Duty::Reset(id));
 }
 
+/// What `act_ok` asks of the act that drops the state.
+#[verifier::spinoff_prover]
+proof fn lemma_gone_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+    requires
+        a.len() > 0,
+        !(a.last() is Gone),
+        gone_in(h, a, at),
+    ensures
+        act_ok(h, cfg, l, a, Act::Gone { at }) == gone_ok(h, cfg, l, a),
+{
+    hide(gone_ok);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_gone_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        !hs_complete(h, cfg, l, a),
+        end_at(h, cfg, l, a, false) is None,
+        !spent(h, cfg, l, a),
+        idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+    ensures
+        gone_ok(h, cfg, l, a) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
+{
+}
+
 /// MM-11, which was too strict: the server may drop a handshake not complete by its deadline.
+#[verifier::spinoff_prover]
 pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
         a.len() > 0,
@@ -221,6 +247,9 @@ pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     ensures
         act_ok(h, cfg, l, a, Act::Gone { at }) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
 {
+    hide(act_ok);
+    lemma_gone_act(h, cfg, l, a, at);
+    lemma_gone_early(h, cfg, l, a);
 }
 
 /// The last act counted no packet.

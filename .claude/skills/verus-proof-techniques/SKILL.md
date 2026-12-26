@@ -324,6 +324,9 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 - **A `reveal` of the step relation at the top of an exec fn is paid by every call (moves 64, 66).** `quic::H3ServerG::refeed_kp` 101% to 121% over seeds 0 to 2 (dev; 8.36M in the whole crate): the `reveal` at the two exits only, 45% to 75%;
   the long exit's in a lemma over the states before and after (`lemma_refeed_opened`), 15% to 19% on five seeds.
 - **After a merge, `cargo build` or `cargo check` is no check of ghost imports:** they go under `verus_keep_ghost`. ct-check's dump build does see them (`shell::over_why`, an import whose lemma had moved). Run it, or `dev.sh` on every file that names what moved.
+- **A critic lemma from `act_ok` to one arm, with an empty body (move 78).** `shell::critic::fixed::lemma_early_drop_rejects` 89% to 134% over seeds 0 to 2 (dev); "`act_ok` of the act is `gone_ok`" with `hide(gone_ok)`, "`gone_ok` is the clause", and a parent
+  with `hide(act_ok)`: each under 10%. A premise too many (`!no_path`) had changed nothing: the lemma was true, only dear.
+- **An invariant that gains a conjunct true only between calls:** name the rest (`quictls::qsg::inv::qsg_held`, `qsg_inv` without `h3_on`), and let the lemmas that do not read the new conjunct ask for that; the state in the middle of a call still has it.
 - **A name through a glob: grep `fn NAME` in all crates before you name a spec.** `walked`, `packet_len`, `turn_end` each cost a run (E0659).
 
 ## Measure
