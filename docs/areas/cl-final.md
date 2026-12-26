@@ -31,3 +31,7 @@ When `unproved` is empty: delete it and `mastered`, and write `master(..)` in th
 - **`mastered` is opaque.** The implication written out in the ensures took `Server::part` to 86% of the cap in dev (80% with the name); it is 54% to 72% now with its closing proofs in `lemma_part_none` and `lemma_part_end`.
 - **The waits are derived, not assumed.** `lives_asleep` is needed for `moves` in any case, and speaks of every clock read. At the read that ended a wait nothing was queued and no timer was due (`settled::clocked_ok`), so its first arm holds.
 - **At the process, the measurements are some.** `host::mastered_by` says "for some `x`" of `Res`: no system call shows them. `Server::turn` says it of the server's own.
+
+## Measured
+
+`shell` on five seeds at e818f711b: the dearest fn is `shell::idled::lemma_idled_born`, 6,932,708, which this work did not touch; a merge that adds to its context may push it over 7,000,000.
