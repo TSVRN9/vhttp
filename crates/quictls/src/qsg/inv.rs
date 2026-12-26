@@ -669,6 +669,7 @@ pub proof fn lemma_kept_elim(c: SpecConn, o: SpecConn)
     lemma_unfold_v_crypto_kept(c, o);
     lemma_unfold_v_crypto_kept_g(c, o, 0);
     lemma_unfold_v_crypto_kept_bg(c, o, None, 0);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_written_same(c, o);
     lemma_unfold_v_crypto_kept_sent(c, o);
     lemma_sent_elim(c, o);
 }
