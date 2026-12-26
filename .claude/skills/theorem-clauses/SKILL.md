@@ -199,3 +199,10 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **A theorem that joins large specs: one opaque name for each conjunct, one lemma that proves it, one that unfolds.** `lemma_accounts`, `lemma_life` and `lemma_received` ran out (150%) with five to eight `hide`s in one body; cut so, all but one
   are under 7% (dev, seed 0).
 - **Do not start a carryover id with a word that a document's name starts with** (`master-`): carryovers.sh then reads every `docs/master-theorem.md` in a comment as an id.
+
+## From cl-falsify
+- **To find where a premise is false, look first where its neighbours have exceptions.** A proved clause that has `|| quits(..)`, `|| unproved(..)` or "of a life that `stays`" got it because a proof failed without it. Ask whether the clause of the statement that has no such exception is false of the same run.
+- **"Not before three PTOs" says nothing of a server that never does it.** Beside every deadline proved as a lower bound, ask for the upper one, and run the client that is silent for ever. Two deadlines here receded as fast as the clock came (docs/rca/2026-12-26-idle-timeout-that-never-comes.md).
+- **When the statement refuses the server, do not take the server for lawful.** Row mm-wake-backoff had the right history and blamed the statement; run it on, to the end, before you say who is wrong.
+- **A clause that asks "did it answer in time" needs the client that was not there to answer**: gone to another address, back again, or silent.
+- **Search the rows and RCAs of the sibling branches first** (`git show origin/BRANCH:docs/carryovers.tsv`): seven of fourteen candidates were known or settled there.
