@@ -95,6 +95,29 @@ proof fn lemma_level_fed(v1: SpecQuicServer, m: Level, l: Level)
 {
 }
 
+/// A pump of an open connection for which bytes wait feeds their level.
+#[verifier::spinoff_prover]
+proof fn lemma_feed_there(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: SpecRand, l: Level) -> (f: (bool, SpecQuicServer, Seq<u8>))
+    requires
+        feeds_at(v1, l),
+        v1.h3s.conn.v_crypto_base_spec(level_kind(l)) < v1.h3s.conn.v_crypto_contiguous_spec(level_kind(l)),
+        v1.v_crypto_pending_spec(),
+        v1.h3s.conn.v_phase_spec() is Open,
+        pump_feed(v1, v2, now, r),
+    ensures
+        qs_ensures_feed(v1, v2, l, now, r, v1.h3s.conn.v_live(PacketKind::OneRtt), B_PUMP as nat, f.0, f.1, f.2),
+{
+    hide(qs_ensures_feed);
+    hide(feeds_at);
+    hide(pump_level);
+    reveal(pump_feed);
+    let was = v1.h3s.conn.v_live(PacketKind::OneRtt);
+    let (m, ok, w, wb) = choose|m: Level, ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+        qs_ensures_feed(v1, v2, m, now, r, was, B_PUMP as nat, ok, w, wb) && pump_level(v1, m);
+    lemma_level_fed(v1, m, l);
+    (ok, w, wb)
+}
+
 /// The feed of a pump of an open connection for which bytes wait: one was made, and TLS read `wb`.
 #[verifier::spinoff_prover]
 proof fn lemma_feed_made(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: SpecRand, l: Level) -> (wb: Seq<u8>)
@@ -115,14 +138,9 @@ proof fn lemma_feed_made(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: Sp
     hide(tls_next);
     hide(qs_ensures_feed);
     hide(feeds_at);
-    hide(pump_level);
     hide(v_crypto_read_len);
-    reveal(pump_feed);
-    let was = v1.h3s.conn.v_live(PacketKind::OneRtt);
-    let (m, ok, w, wb) = choose|m: Level, ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
-        qs_ensures_feed(v1, v2, m, now, r, was, B_PUMP as nat, ok, w, wb) && pump_level(v1, m);
-    lemma_level_fed(v1, m, l);
-    lemma_feed_tls(v1, v2, l, now, r, was, B_PUMP as nat, ok, w, wb);
+    let (ok, w, wb) = lemma_feed_there(v1, v2, now, r, l);
+    lemma_feed_tls(v1, v2, l, now, r, v1.h3s.conn.v_live(PacketKind::OneRtt), B_PUMP as nat, ok, w, wb);
     wb
 }
 
