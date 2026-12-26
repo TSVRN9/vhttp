@@ -85,6 +85,10 @@ impl J<'_> {
         if let (Node::Bin(Op::Sub, x, y), Node::Bin(Op::Sub, u, v)) = (self.a[0].ns[o], self.a[1].ns[n]) {
             if let Some(c) = self.exact(x, u).filter(|c| matches!(self.out.ns[*c], Node::Const(_))) { let y = self.term(y, v); let r = intern(&mut self.out, Node::Bin(Op::Sub, c, y)); self.to.insert((o, n), r); return r; }
         }
+        // a mask and what it leaves out
+        if let (Node::Bin(Op::Xor, x, y), Node::Bin(Op::Xor, u, v)) = (self.a[0].ns[o], self.a[1].ns[n]) {
+            if let Some(c) = self.exact(y, v).filter(|c| matches!(self.out.ns[*c], Node::Const(_)) && self.all.contains(&(x, u))) { let x = self.term(x, u); let r = intern(&mut self.out, Node::Bin(Op::Xor, x, c)); self.to.insert((o, n), r); return r; }
+        }
         for i in 0..self.all.len() {
             let (p, q) = self.all[i];
             if (p, q) == (o, n) { continue; }
@@ -487,7 +491,9 @@ impl J<'_> {
             let x = var(&mut self.out, V_CUT + k);
             let sides = [self.ps[k].0, self.ps[k].1];
             // what no range of the two shows is not worth the search
-            let top = (0..2).map(|s| x86::tv_term::range(&self.a[s], self.f[s], sides[s]).1).max().unwrap();
+            let mut top = (0..2).map(|s| x86::tv_term::range(&self.a[s], self.f[s], sides[s]).1).max().unwrap();
+            // (a borrow is a bit, though each step of it is cut to a byte or to 2)
+            if (2..=0xffff).contains(&top) { top = (0..2).map(|s| { let t = x86::tv_mx::simp(&mut self.a[s], self.f[s], sides[s], 16); x86::tv_term::range(&self.a[s], self.f[s], t).1 }).max().unwrap().min(top); }
             for c in [2, 0x100, 0x1_0000, 0x1_0000_0000] { if top >= c { continue; } let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 1 }); }
             // of what is a variable on both sides the facts tell already
             let made = (0..2).any(|s| !matches!(self.a[s].ns[sides[s]], Node::Var(_)));
@@ -496,7 +502,7 @@ impl J<'_> {
             let least = (0..2).map(|s| x86::tv_term::range(&self.a[s], self.f[s], sides[s]).0).min().unwrap();
             if made { let v0: Vec<u64> = self.asked.iter().rev().copied().filter(|c| *c <= least).take(2).collect(); for c in v0 { let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 0 }); } }
             if made { let t = bin_c(&mut self.out, Op::Eq, x, 0, 8); v.push(Fact { t, v: 0 }); }
-            for c in [7, 3] { let t = bin_c(&mut self.out, Op::And, x, c, 8); v.push(Fact { t, v: 0 }); }
+            for c in [7, 3, 1] { let t = bin_c(&mut self.out, Op::And, x, c, 8); v.push(Fact { t, v: 0 }); }
             // the capacity 0 and the one that stands for no vector: the machine asks for both at once, whether it is above 0
             if (0..2).all(|s| matches!(self.a[s].ns[sides[s]], Node::Const(c) if c == 0 || c >> 63 == 1)) {
                 let (z, h) = (bin_c(&mut self.out, Op::Eq, x, 0, 8), bin_c(&mut self.out, Op::Shr, x, 63, 8));

@@ -1481,6 +1481,38 @@ fn top(a: &Arena, fs: &Vec<Fact>, x: usize, fuel: u8) -> (r: u64)
     range0(a, fs, x).1
 }
 
+/// The largest number up to `hi` that `z` can be where a fact says that its last bits are 0: a counter that goes up by 2 and is below 64 is at most 62.
+fn evened(a: &Arena, fs: &Vec<Fact>, z: usize, hi: u64) -> (r: u64)
+    requires a.wf(), a.has(z), facts_in(a.ns@, fs@),
+    ensures r <= hi, forall|q: Rho| facts_ok(a.ns@, q, fs@) && #[trigger] val(a.ns@, q, z) <= hi ==> val(a.ns@, q, z) <= r,
+{
+    if hi & 1 == 0 { return hi; }
+    let mut i: usize = 0;
+    while i < fs.len()
+        invariant i <= fs@.len(), a.wf(), a.has(z), facts_in(a.ns@, fs@),
+        decreases fs.len() - i,
+    {
+        let f = fs[i];
+        if f.v == 0 { if let Node::Bin(Op::And, x, m) = a.ns[f.t] { if x == z { if let Some(m) = as_const(a, m) { if m == 1 || m == 3 || m == 7 {
+            proof {
+                let mi = a.ns@[f.t as int]->Bin_2;
+                lemma_node_bin(*a, f.t, Op::And, x, mi);
+                lemma_node_const(*a, mi, m);
+                assert(hi & !m <= hi) by (bit_vector);
+                assert forall|q: Rho| facts_ok(a.ns@, q, fs@) && #[trigger] val(a.ns@, q, z) <= hi implies val(a.ns@, q, z) <= hi & !m by {
+                    let v = val(a.ns@, q, z);
+                    assert(val(a.ns@, q, fs@[i as int].t) == 0);
+                    assert(v & m == 0);
+                    assert(v <= hi & !m) by (bit_vector) requires v & m == 0, v <= hi, m == 1 || m == 3 || m == 7;
+                }
+            }
+            return hi & !m;
+        } } } } }
+        i += 1;
+    }
+    hi
+}
+
 /// An interval for `x`: `range0`, and where `x` is `z + c` and `c` moves the interval of `z` in one piece, that.
 pub fn range(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
     requires a.wf(), a.has(x), facts_in(a.ns@, fs@),
@@ -1499,6 +1531,7 @@ pub fn range(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
     if let Node::Bin(Op::Add, z, w) = a.ns[x] {
         if let Some(c) = as_const(a, w) {
             let (l, h) = range0(a, fs, z);
+            let h = evened(a, fs, z, h);
             if let Some((l2, h2)) = moved(l, h, c) {
                 proof {
                     lemma_node_bin(*a, x, Op::Add, z, w);
@@ -1508,6 +1541,11 @@ pub fn range(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
                 return (if l2 > lo { l2 } else { lo }, if h2 < hi { h2 } else { hi });
             }
         }
+    }
+    // a sum that stands for a small number whatever its parts are
+    if hi > 0xffff_ffff && matches!(a.ns[x], Node::Bin(Op::Sub | Op::Add | Op::Shr, _, _)) {
+        let (l, h) = crate::tv_span::least(a, fs, x);
+        return (if l > lo { l } else { lo }, if h < hi { h } else { hi });
     }
     if hi <= 0xff && lo < hi {
         let (n, z) = match a.ns[x] { Node::Low(n, z) => (n, z), _ => (8, x) };

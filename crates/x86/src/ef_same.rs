@@ -660,6 +660,18 @@ fn level(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
     r
 }
 
+/// `tv_span::one_sum`, where the facts hold.
+fn sums(a: &mut Arena, Ghost(fs): Ghost<Seq<Fact>>, x: usize, y: usize) -> (r: bool)
+    requires old(a).wf(), old(a).has(x), old(a).has(y),
+    ensures final(a).wf(), final(a).ns@ == old(a).ns@, r ==> same(old(a).ns@, fs, x, y),
+{
+    let ghost a0 = *a;
+    let n = a.ns.len();
+    let r = crate::tv_span::one_sum(a, x, y, 4);
+    back_to(a, n, Ghost(a0));
+    r
+}
+
 /// **`x` and `y` have one value where the facts hold.** The arena is left as it was.
 pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) -> (r: bool)
     requires old(a).wf(), old(a).has(x), old(a).has(y), facts_in(old(a).ns@, fs@),
@@ -672,7 +684,8 @@ pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) ->
     let r = eq_under(a, fs, x, y);
     back_to(a, n, Ghost(a0));
     if r || depth == 0 { return r; }
-    if level(a, fs, x, y) { return true; }
+    // (as they stand too: the facts may write a place in one of them otherwise)
+    if level(a, fs, x, y) || sums(a, Ghost(fs@), x, y) { return true; }
     let u = crate::tv_case::settle(a, fs, x);
     let ghost a1 = *a;
     proof { lemma_facts_ext(a0, a1, fs@); }
@@ -680,7 +693,7 @@ pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) ->
     let ghost a2 = *a;
     proof { lemma_ext_trans(a0, a1, a2); lemma_facts_ext(a0, a2, fs@); }
     // what the first rewriting brought to light the facts may tell more of
-    let r1 = one_val(a, fs, u, w) || value(a, fs, u, w) || cong(a, fs, u, w) || crate::ef_shls::pows(a, fs, u, w) || ((u != x || w != y) && eq_under(a, fs, u, w));
+    let r1 = one_val(a, fs, u, w) || value(a, fs, u, w) || cong(a, fs, u, w) || crate::ef_shls::pows(a, fs, u, w) || sums(a, Ghost(fs@), u, w) || ((u != x || w != y) && eq_under(a, fs, u, w));
     let ghost a3 = *a;
     proof { lemma_ext(a2, a2); lemma_ext_trans(a0, a2, a3); lemma_facts_ext(a0, a3, fs@); }
     let mut r = r1;

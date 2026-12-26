@@ -355,6 +355,10 @@ pub fn arrays(h: &x86::ef_walk::Hit) -> Vec<(x86::ef_state::Spot, u64)> {
         let ends = |p: u64| m.stk.iter().any(|s| s.off == p) && m.stk.iter().any(|s| s.off - s.n as u64 == p - n);
         let fit = |p: u64| (0..n).all(|k| match (byte(p - k), vs[k as usize]) { (Some(Some(x)), Some(y)) => x == y, (Some(_), _) => true, _ => false });
         let at: Vec<u64> = m.stk.iter().map(|s| s.off).filter(|&p| p >= n && !todo.iter().any(|x| x.1 == p) && ends(p) && fit(p)).collect();
+        // of more than one, that at which the most bytes are known to be the same: the registers saved beside the array may be anything
+        let known = |p: u64| (0..n).filter(|&k| matches!((byte(p - k), vs[k as usize]), (Some(Some(x)), Some(y)) if x == y)).count();
+        let most = at.iter().map(|p| known(*p)).max();
+        let at: Vec<u64> = if at.len() > 1 { at.into_iter().filter(|p| Some(known(*p)) == most).collect() } else { at };
         if let [p] = at[..] { todo.push((*o, p)); }
     }
     placed(&h.a, &h.facts, m, st, todo)
@@ -426,6 +430,17 @@ fn cans(h: &x86::ef_walk::Hit, t: &mut Tr) -> Vec<Rd> {
         match v.iter_mut().find(|e| e.t == p) { Some(e) => e.n = e.n.max(n), None => v.push(Rd { t: p, n, w: None, h: 0 }) }
     }
     v
+}
+
+/// Of the places that may be read, how much is known to be alive where nothing is said of what is there: a block that is made next lies elsewhere.
+fn lives(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut [Rd]) {
+    for f in &h.facts {
+        let Node::Live(p, l) = h.a.ns[f.t] else { continue };
+        let Node::Const(n) = h.a.ns[l] else { continue };
+        if f.v != 1 { continue; }
+        let Some(p) = t.old(p) else { continue };
+        for e in cans.iter_mut().filter(|e| e.t == p && e.w.is_none()) { e.h = e.h.max(n.min(e.n)); }
+    }
 }
 
 /// What is at the node's term `at`, the cut's `p`, and whether the bytes are known to be none of the allocator's.
@@ -520,7 +535,10 @@ fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
         }
     }
     for (x, y) in vs {
-        let top = x86::tv_term::range(&h.a, &h.facts, x).1;
+        let mut top = x86::tv_term::range(&h.a, &h.facts, x).1;
+        // (a borrow is a bit, though each step of it is cut to a byte or to 2)
+        if (2..=0xffff).contains(&top) { let z = x86::tv_mx::simp(&mut a, &h.facts, x, 16); top = top.min(x86::tv_term::range(&a, &h.facts, z).1); }
+        if top == 1 && !matches!(h.a.ns[x], Node::Var(_) | Node::Const(_)) { let f = x86::tv_term::bin_c(&mut t.b, Op::Lt, y, 2, 8); if !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: 1 }); } }
         let mut cs: Vec<u64> = lows(&mut a, &h.facts, 4, x).into_iter().collect();
         if cs.is_empty() && choice(&a, x) { cs = consts(&a, &h.facts, x, 4).into_iter().collect(); }
         if let Some(c) = cs.into_iter().find(|&c| { let k = konst(&mut a, c); x86::ef_same::same_val(&mut a, &h.facts, x, k, x86::ef_same::NEST) }) { if !facts.iter().any(|g| g.t == y) { facts.push(Fact { t: y, v: c }); } continue; }
@@ -1014,6 +1032,14 @@ impl Tr<'_> {
             self.to.insert(t, r);
             return r;
         }
+        // a word with some bits turned over, where the word has a name: a mask and what it leaves out
+        if let Node::Bin(Op::Xor, x, c) = self.a.ns[t] { if let (Node::Const(c), true) = (self.a.ns[c], self.all.contains(&x) && !matches!(self.a.ns[x], Node::Const(_))) {
+            let x = self.term(x);
+            let c = konst(&mut self.b, c);
+            let r = intern(&mut self.b, Node::Bin(Op::Xor, x, c));
+            self.to.insert(t, r);
+            return r;
+        } }
         // the larger of two bytes that have names stays what it is
         if let Node::Low(1, s) = self.a.ns[t] { if let Node::Bin(Op::Add, x, c) = self.a.ns[s] { if choice(self.a, x) && matches!(self.a.ns[c], Node::Const(_)) { if let Some(r) = self.told(t) { self.to.insert(t, r); return r; } } } }
         // where a counter that has a name leads to in what has one: a loop's address, or how many rounds are left
@@ -1391,6 +1417,7 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     if old { olds(h, u, &mut t, &mut cans); }
     if d.is_none() || old { news(h, &mut t, &mut cans); }
     if d.is_none() || old { stays(h, &mut t, &mut cans); }
+    if d.is_some() && old { lives(h, &mut t, &mut cans); }
     if d.is_none() || old { fixed(h, &mut t, &mut cans); }
     // last: what has a name by now only because memory has it counts too
     small(h, &mut t, &mut facts);

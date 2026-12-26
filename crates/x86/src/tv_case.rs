@@ -32,7 +32,7 @@ pub open spec fn left(ns: Seq<Node>, fs: Seq<Fact>, t: usize, ks: Seq<u64>, j: i
 
 pub open spec fn among(ks: Seq<u64>, j: int, v: u64) -> bool { exists|i: int| j <= i < ks.len() && #[trigger] ks[i] == v }
 
-/// The term an index is made of: under constants and truncations.
+/// The term an index is made of: under constants and truncations. A shifted word is taken as it is, for it has fewer values than the word.
 fn atom(a: &Arena, t: usize, fuel: u8) -> (r: usize)
     requires a.wf(), a.has(t),
     ensures a.has(r),
@@ -41,6 +41,7 @@ fn atom(a: &Arena, t: usize, fuel: u8) -> (r: usize)
     if fuel == 0 { return t; }
     proof { assert(node_ok(a.ns@[t as int], t as int)); }
     match a.ns[t] {
+        Node::Bin(Op::Shr, _, _) => t,
         Node::Bin(_, x, y) => if as_const(a, y).is_some() { atom(a, x, fuel - 1) } else { t },
         Node::Low(_, x) => match a.ns[x] { Node::Bin(..) => atom(a, x, fuel - 1), _ => t },
         _ => t,

@@ -292,12 +292,12 @@ fn simp1(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
     let r = crate::tv_rule_bit::bits(a, r);
     let ghost (a5, r5) = (*a, r);
     proof { lemma_ext(a2, a5); lemma_ext_trans(a0, a2, a5); lemma_facts_ext(a0, a5, facts@); lemma_facts_ext(a0, a2, facts@); }
-    let r = crate::ef_shls::shift(a, facts, r);
+    let r = crate::tv_span::sums(a, facts, r);
     proof { lemma_ext_trans(a2, a5, *a); lemma_ext_trans(a0, a2, *a); lemma_ext(a2, *a); }
     let ghost (ab, rb) = (*a, r);
     let r = crate::tv_rule_part::part(a, r);
     let ghost (a3, r3) = (*a, r);
-    let r = crate::tv_rule_brw::borrow(a, r);
+    let r = crate::tv_rule_tag::more(a, r);
     proof {
         lemma_ext(ab, a3); lemma_ext_trans(a2, ab, a3); lemma_ext(a2, a3);
         lemma_ext_trans(a2, a3, *a);

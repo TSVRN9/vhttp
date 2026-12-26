@@ -344,7 +344,7 @@ pub enum Bad { Fun(usize), Rom(usize), Site(usize), Back(usize), Cut(usize), Rou
 
 /// The regions of each function are words of the image.
 fn roms_x(img: &Image, t: &Vec<Fun>) -> (r: Option<usize>)
-    ensures r is None ==> forall|k: int| 0 <= k < t@.len() ==> all_fixed(*img, (#[trigger] t@[k]).g.gs@),
+    ensures r is None ==> crate::tv_rom::segs_apart(*img) && forall|k: int| 0 <= k < t@.len() ==> all_fixed(*img, (#[trigger] t@[k]).g.gs@),
 {
     if !crate::mem_img::img_ok_x(img) { return Some(0); }
     proof { assert(crate::tv_rom::segs_apart(*img)) by { reveal(crate::mem_img::img_ok); } }

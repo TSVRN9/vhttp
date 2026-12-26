@@ -145,7 +145,9 @@ fn keep_node(lg: &mut Lg, a: &Arena, facts: &Vec<Fact>, m: &MS, st: &SSt) {
 pub fn say(lg: &mut Lg, m: &MS, st: &SSt, sort: Sort) {
     let n = st.frs.len();
     let (inst, bb) = if n > 0 { (st.frs[n - 1].inst, st.frs[n - 1].bb) } else { (0, 0) };
-    if lg.why.len() < 64 { lg.why.push(Why { pc: m.pc, inst, bb, sort }); }
+    // the first ones, and the last
+    if lg.why.len() >= 64 { lg.why.pop(); }
+    lg.why.push(Why { pc: m.pc, inst, bb, sort });
     lg.soft = false;
 }
 
@@ -153,6 +155,7 @@ pub fn say(lg: &mut Lg, m: &MS, st: &SSt, sort: Sort) {
 #[verifier::opaque]
 pub open spec fn z_ok(z: Wk) -> bool {
     &&& tb_ok(z) && cx_ok(z.c) && fit(*z.c.m) && z.rd.ok(z.c) && z.t.rets@.len() == z.t.sites@.len()
+    &&& crate::tv_rom::segs_apart(*z.img)
     &&& forall|i: int| 0 <= i < z.t.cuts@.len() ==> stop_ok(z.t, #[trigger] z.t.cuts@[i])
     &&& forall|k: int| 0 <= k < z.t.sites@.len() ==> site_in(z.t, #[trigger] z.t.sites@[k])
     &&& forall|k: int| 0 <= k < z.t.leafs@.len() ==> lc_ok(z, #[trigger] z.t.leafs@[k])
@@ -799,11 +802,14 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
     let near = meets(z, f, &m, h);
     let f2 = crate::ef_outright::frame_x(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, f1, if near { Some(&m.log) } else { None });
     let ghost (a1, g2) = (*a, f2@);
-    proof { lemma_node_ext(*z, f, bs@, a0, a1, g1, m, st); }
-    let ok = walk_at(z, f, bs, a, f2, m, st, h, fuel, lg);
+    proof { lemma_node_ext(*z, f, bs@, a0, a1, g1, m, st); reveal(z_ok); }
+    let f3 = crate::ef_told_rom::rom_told(z.img, a, f2, &st.log);
+    let ghost g3 = f3@;
+    let ok = walk_at(z, f, bs, a, f3, m, st, h, fuel, lg);
     proof {
         lemma_ext_trans(a0, a1, *a);
         if ok {
+            crate::ef_told_rom::lemma_led_rom(*z, f as nat, a1.ns@, g2, g3, m, st, h);
             assert(led(*z, f as nat, a1.ns@, g1, m, st, h)) by { reveal(crate::ef_wide::wider); crate::ef_led::lemma_led_begun(*z, f as nat, a1.ns@, g1, g2, m, st, h); }
             lemma_led_back(*z, f as nat, a0, a1, g1, m, st, h);
             crate::ef_led::lemma_led_weaker(*z, f as nat, a0.ns@, f0, g1, m, st, h);

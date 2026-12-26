@@ -172,6 +172,8 @@ the machine lacks a fact, MIR goes ahead for it (`ef_ahead`). A way on which the
 **What a read says of the number read** (`ef_range`). A typed copy of a value that its type does not have is undefined, and LLVM relies on it (`!range`). So a read of a pattern type, a `bool`, an enum that is all tag, or a
 struct around one, gives the facts `t < hi + 1` and `t >= lo`. `core::ptr::Alignment` is an enum of the 64 powers of two: its read also gives `t & (t - 1) = 0`, which `ef_pow::pow_x` looks for where `finish_grow` calls
 the allocator. `ef_iv::refute` knows that a product whose high half is 0 is exact: two factors that are not 0 do not give 0.
+A reference to a slice or a `str` spans at most `isize::MAX` bytes (`sem_eff_ty::norm_ptr`), so its read also gives `len < isize::MAX / size + 1` (`ef_long`); LLVM drops the overflow check of `len + 1` for it. A raw pointer says
+nothing of its length.
 A read of a `NonNull`, and of a struct around one such as a `Box`, says that the pointer is not 0 (`null_x`), so that the branch for `None` which LLVM drops is dead on MIR's side too. No more is said of a pointer,
 since the machine's address is another than MIR's.
 A move of a whole struct says the same of the numbers within it (`ef_inner`), for the copy goes field by field. The walk takes only the numbers that leave out most values of their size, for there
@@ -207,6 +209,8 @@ or because no value is left between the bounds they give (`tv_few`).
 
 | Rule | Module |
 |---|---|
+| MIR copies a string out of its constant, and LLVM has the bytes as numbers in the code: a load of a word of the image that no run changes is that number, as a fact | `ef_told_rom` |
+| a jump through a table is followed for each value of the shifted byte that is the index, not for each value of the byte | `tv_case::atom` |
 | two parts of one word, or two loads side by side, one above the other in a sum, are one of twice the size, at a place that is a multiple of it | `tv_rule_pair::pairs` |
 | of a sum shifted down, what lies wholly above the shift is left | `tv_rule_msk::above` |
 | that two parts of loads are equal is told of the narrower loads too | `ef_same::eq_fact` |
@@ -253,6 +257,11 @@ or because no value is left between the bounds they give (`tv_few`).
 | a block that an allocation returned meets nothing that was held before it, told as two facts about differences of addresses | `ef_apart` |
 | `saturating_add`, `saturating_sub` are the choice that a `cmov` is | `ef_sat` |
 | `x * m + c - x * m`, and `((x * m) << k) - ..`: a remainder that LLVM makes with a multiplication is `x % k`; `x % k OR c` is their sum where `c` has no bit below what `x % k` can be; a shift under facts is the product or the sum it stands for | `ef_shls::{r_rem, r_digit, shift, sum_of}` |
+| the variant of an enum whose tag is in the unused values of a field, `((x + a < n) * (x + b)) == k`, is a question of `x` | `tv_rule_tag` |
+| a load whose upper bytes are cut off is a load of fewer bytes; a byte moved up inside a wider load, and a question of some bits of `c - x`, are of the byte and of `x` | `tv_rule_swap` |
+| a sum whose parts are cut to 1, 2 or 4 bytes, and which fits, is the sum without the cuts; `b ^ 1` and `1 - b` of a bit are `b == 0`: the borrow of a subtraction byte by byte | `tv_span::uncut` |
+| `y - 1 < y` is `y != 0`; `(x + c) & m` is `x & m` where `c` has no bit of `m`, and a number whose last bits are 0 is at most the last such one below its bound: what a loop unrolled twice knows of its counter | `tv_rule_swap::{counted, even}`, `tv_term::evened` |
+| two numbers of one width are equal if the sums they are cut from are, whatever is cut and added inside in which order | `tv_span::one_sum` |
 | the file is loaded at 0, so an address of the image is a number: asked at returns, calls and calls of routines | `ef_walk::{based_x, enter_x, leaf_on, out_x}` |
 | a cut may say of an object how many bytes it has and no more, in whatever pieces it arrives | `ef_cut::unsaid` |
 | `mem::swap`, `mem::replace`, `mem::take` (`typed_swap_nonoverlapping`) are two typed reads and two typed writes | `ef_swap` |
@@ -292,6 +301,12 @@ or because no value is left between the bounds they give (`tv_few`).
 - Of the loops of MIR that a stop may stand for, that one is taken which is in as many loops as the machine's (`nested`), where a function is walked by itself.
 - A word of which the machine holds two parts or more, each read by itself, is named whole, and the parts are written over it, in a cut (`words_of`) and in a join (the beginning of `J::ms`). LLVM compares two arrays with a word in one branch
   and with bytes in the next: only over one name do the two say the same.
+- Before an allocation a cut says of each place how much of it is known to be alive, also where nothing is known of what is there (`lives` in `tests/walks/mod.rs`): the new block is then apart from it.
+- Where MIR passes a loop's head more than once in a lap of the machine, as in an unrolled loop, the state is taken in which MIR has written most of what the machine has (`made` in `tests/walk.rs`).
+- A register is MIR's term also where only the simplified forms of the two agree, or where `ef_same` holds them equal (`make` in `tests/walk.rs`). A bound is asked of the simplified form too (`small`).
+- An array of the frame that the machine goes through by a register is memory on both sides (`arrays`, `indexed`): a slot has a fixed place. A local that is there from the entry on is told its place in the entry's cut, and of the states at
+  a loop's head one with the array in its place is taken first. If the array is the result, the machine gets a stop behind its loops (`exits`): the copy then reads what is in memory, whatever the last lap wrote.
+- A mask and its complement are written over one name (the `Xor` rule of `Tr::term` and `J::told_by`).
 - A difference whose base is only in memory keeps its form (`far` in `Tr::term`).
 - Where six jumps or more go to one place, as the exits of an unrolled comparison do (`CROWD` in `tests/walk.rs`), the place gets a cut. MIR waits there where it has guessed nothing yet (`sure` in `pin`), before the head of
   the loop that the machine goes on with: between two cuts both sides must move.
