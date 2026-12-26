@@ -1,10 +1,11 @@
 //! Clause E6 of the master statement over the lives: whatever the others do, a connection that owes something is not passed over for
-//! more than `stall_turns` turns a round (`master::moves`), from two things said of each connection by itself.
+//! more than `stall_turns` turns a round (`master::moves`), from three things said of each connection by itself.
 //! - `slots_rest`: `asleep_ok`, at every clock read and not only at the end of a wait: what a connection owes there and could do, the
 //!   backlog has it queued for or its timer is due for (`keeps`). Where neither is, it owes nothing: that is `asleep_ok` of its life
 //!   until its own timer (`lemma_rests_asleep`), and so of every wait that ends sooner (`lemma_asleep_sooner`).
 //! - `done_soon`: a connection queued to use what it received has used it after a few pumps (`tries`), so many as `rounds` allows. It is what
-//!   `asleep_ok` cannot say: a connection that is never out of the backlog.
+//!   `asleep_ok` cannot say: a connection that is never out of the backlog. `soon::lemma_done_soon` proves it.
+//! - `replies_due`: why a connection may leave a request unanswered, which its own calls do not say in the master's words.
 //! The schedule does the rest (`waits`): the backlog's place comes up within 204 turns, a due timer's within 102, and a turn whose draw
 //! was no use costs itself alone, which `chances` leaves out as well (`turn_lives::lemma_bad_unlucky`).
 #![allow(unused_imports)]
@@ -1104,7 +1105,9 @@ pub open spec fn told_of(r: Run, y: Story) -> Told {
 
 /// **Clause E6 over the lives.** The server's schedule and its account, as it keeps them; of the lives, that each rests where the server
 /// has nothing in hand for it (`lives_asleep`: `asleep_ok`), and that a response owed was not refused, nor waits long behind
-/// other output (`replies_due`); that the bytes that came in and the requests are done with after a few pumps, `soon::lemma_done_soon` proves. Then no connection that has something to do waits longer than the master allows (`master::moves`), up to the clock's last value.
+/// other output (`replies_due`); that the bytes that came in and the
+/// requests are done with after a few pumps, `soon::lemma_done_soon` proves. Then no connection that has something to do waits longer than the
+/// master allows (`master::moves`).
 pub proof fn theorem_moves(r: Run, v: SpecServer, next: bool, y: Story)
     requires
         run_at(r, v, next),

@@ -267,27 +267,6 @@ pub proof fn lemma_once_same(o: SpecH3Server, n: SpecH3Server)
     }
 }
 
-/// Nothing heard, and the requests held stay.
-pub proof fn lemma_once_held(o: SpecH3Server, n: SpecH3Server)
-    requires
-        n.heard == o.heard,
-        n.held == o.held,
-        n.h3.v_closed() == o.h3.v_closed(),
-        h3s_held_at(o.h3, o.held, None),
-        h3s_held_at(n.h3, n.held, None),
-        h3s_shut_ok(n),
-    ensures
-        h3s_once(o, n),
-{
-    reveal(h3s_held_at);
-    if n.conn.v_phase_spec() is Open {
-        assert forall|y: u64| #[trigger] n.h3.v_req_answerable(y) implies o.h3.v_req_answerable(y) by {
-            assert(o.held.contains_key(y));
-        }
-    }
-    lemma_once_same(o, n);
-}
-
 pub proof fn lemma_once_trans(a: SpecH3Server, b: SpecH3Server, c: SpecH3Server)
     requires
         h3s_once(a, b),

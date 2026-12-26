@@ -1470,7 +1470,17 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_table_stood(v0.conn, self.conn.view());
             lemma_pump_on(self.conn.view(), v0.conn);
             self.lemma_wf();
-            crate::h3s_once::lemma_once_held(v0, self.view());
+            // Nothing heard, and the requests held stay.
+            assert(crate::h3s_once::h3s_once(v0, self.view())) by {
+                reveal(h3s_held_at);
+                let n = self.view();
+                if n.conn.v_phase_spec() is Open {
+                    assert forall|y: u64| #[trigger] n.h3.v_req_answerable(y) implies v0.h3.v_req_answerable(y) by {
+                        assert(v0.held.contains_key(y));
+                    }
+                }
+                crate::h3s_once::lemma_once_same(v0, n);
+            }
         }
         match r {
             Ok(()) => {

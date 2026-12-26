@@ -521,7 +521,6 @@ proof fn lemma_owed_waits(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m
     ensures
         waits(t.r.views[k].slots[c].q, id) && slot_sound(t.r.views[k].slots[c].q),
 {
-    hide(server_ok_run);
     let d = Duty::Reply(id);
     let n = pos(t.r, k);
     assert(reads_at(t.r, k) && in_debt(h, cfg, ms[j], n, d)) by { reveal(owed_at) }

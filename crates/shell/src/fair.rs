@@ -927,7 +927,7 @@ pub open spec fn slot_at(ts: Seq<Turn>) -> ConnId {
 }
 
 /// What the turn from `v0` to `v1` did for slot `c`'s timer, having looked at it: it was not due at the turn's clock, or it was
-/// served and is due no more. But for the clock's last value.
+/// served and is due no more. But for the clock's last value, which it never reads (`clock_ok`).
 pub open spec fn slot_looked(v0: SpecServer, v1: SpecServer, c: ConnId) -> bool {
     ||| !slot_due(v0, c, v1.last_now)
     ||| timer_served(v0, v1, c)
