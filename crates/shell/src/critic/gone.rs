@@ -5,6 +5,8 @@
 use quic::api_spec::numbered::spent_count;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
 use vstd::prelude::*;
 
 use crate::critic::get::calm::*;
@@ -62,6 +64,7 @@ pub proof fn lemma_good_gone(r: Run)
     ensures
         gone_known(hist(r), r.cfg, life(r)),
         gone_waited(hist(r), r.cfg, life(r)),
+        gone_kept(hist(r), r.cfg, life(r)),
 {
     let (h, l) = (hist(r), life(r));
     lemma_event(r);
@@ -249,6 +252,145 @@ proof fn lemma_closed_stays(h: Seq<Ev>, a: Seq<Act>, n: int)
         assert(a.take(n + 1).drop_last() =~= a.take(n));
         lemma_closed_stays(h, a, n + 1);
     }
+}
+
+// ---- How long a connection that ended by itself is kept (`gone_kept`).
+
+/// All that the connection sent was its close: it did not work after its first packets, and what it does then `gone_kept` leaves open.
+pub proof fn lemma_close_alone(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        forall|i: int| 0 <= i < l.acts.len() && (#[trigger] l.acts[i]) is Sent ==> only_closes(l.acts[i]->Sent_ps),
+    ensures
+        gone_kept(h, cfg, l),
+{
+    if l.acts.len() > 0 {
+        let a = l.acts.drop_last();
+        assert forall|s: int| !#[trigger] spoke_last(a, s) by {
+            if spoke_last(a, s) {
+                assert(a[s] == l.acts[s]);
+            }
+        }
+    }
+}
+
+/// Between the last word of an open connection, act `s` of `a`, and the drop the server let less than three probe timeouts pass, from
+/// whichever time it calls the end; or its close went later than that.
+pub open spec fn kept_short(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int) -> bool {
+    &&& spoke_last(a, s)
+    &&& forall|n: int| s < n <= a.len() ==> {
+        ||| time_of(h, a) < time_of(h, #[trigger] a.take(n)) + kept_for(h, cfg, l, a.take(n), false)
+        ||| !unproved(a) && exists|i: int| n <= i < a.len() && (#[trigger] a[i]) is Sent && closed_by_us(h, a.take(i)) is None && time_of(h, a.take(i))
+            != time_of(h, a.take(n))
+    }
+}
+
+/// A connection to one address that closed by itself and was forgotten sooner: with none of the other grounds the history is refused, though
+/// its close is there (`gone_known` asks no more than that).
+#[verifier::spinoff_prover]
+pub proof fn lemma_forgot_soon_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, at: int, x: Addr, s: int)
+    requires
+        0 <= j < ls.len(),
+        one_address(h, ls[j], x),
+        ls[j].acts.len() > 0,
+        ls[j].acts.last() == (Act::Gone { at }),
+        kept_short(h, cfg, ls[j], ls[j].acts.drop_last(), s),
+        forall|n: int| !#[trigger] waited_at(h, cfg, ls[j], ls[j].acts.drop_last(), n),
+        ({
+            let a = ls[j].acts.drop_last();
+            &&& !token_came(h, a, at) && !asked_path(h, a)
+            &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
+        }),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    let a = ls[j].acts.drop_last();
+    assert forall|n: int| !#[trigger] lasted_at(h, cfg, ls[j], a, n) by {
+        if lasted_at(h, cfg, ls[j], a, n) {
+            if n <= s {
+                assert(live_act(a[s]));
+                assert(works_on(a, n));
+            }
+        }
+    }
+    assert(!gone_kept(h, cfg, ls[j]));
+}
+
+/// There is such a history: the good run whose server forgets the connection right after the response.
+#[verifier::spinoff_prover]
+pub proof fn lemma_hasty_kept_rejects(r: Run)
+    requires
+        calm_run(r),
+        r.short,
+        r.t3 < u64::MAX,
+    ensures
+        !gone_kept(hist(r), r.cfg, hasty(r)),
+{
+    let (h, l, a) = (hist(r), hasty(r), upto(r, 14));
+    assert(l.acts.drop_last() =~= a);
+    lemma_hasty_rejects(r);
+    assert(a.last() == act(r, 13) && a[13] == a.last() && a.len() == 14);
+    assert(spoke_last(a, 13));
+    assert(a.take(14) =~= a);
+    lemma_kept_some(h, r.cfg, l, a);
+    assert forall|n: int| !#[trigger] lasted_at(h, r.cfg, l, a, n) by {
+        if lasted_at(h, r.cfg, l, a, n) && n < 14 {
+            assert(live_act(a[13]));
+            assert(works_on(a, n));
+        }
+    }
+    assert forall|n: int| !#[trigger] waited_at(h, r.cfg, l, a, n) by {
+        if waited_at(h, r.cfg, l, a, n) {
+            if n < 14 {
+                assert(live_act(a[13]));
+                assert(works_on(a, n));
+            }
+            lemma_waited_up(h, r.cfg, l, a);
+        }
+    }
+}
+
+/// Three probe timeouts are some time.
+proof fn lemma_kept_some(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    ensures
+        kept_for(h, cfg, l, a, false) > 0,
+{
+    let n = pto_count(h, cfg, l, a);
+    vstd::arithmetic::power2::lemma_pow2_pos(n);
+    assert(three_ptos(h, cfg, l, a) * pow2(n) > 0) by (nonlinear_arith)
+        requires
+            three_ptos(h, cfg, l, a) > 0,
+            pow2(n) > 0,
+    ;
+}
+
+/// What waited in full had its time up.
+proof fn lemma_waited_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        waited_at(h, cfg, l, a, a.len() as int),
+    ensures
+        times_up(h, cfg, l, a),
+{
+    assert(a.take(a.len() as int) =~= a);
+}
+
+/// One that closed at the time of act `n`, its close sent then, and was kept for three probe timeouts from there is taken.
+pub proof fn lemma_kept_long(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        l.acts.len() > 0,
+        0 < n < l.acts.len(),
+        closed_by_us(h, l.acts.drop_last().take(n)) is Some,
+        !works_on(l.acts.drop_last(), n),
+        time_of(h, l.acts.drop_last().take(n)) + kept_for(h, cfg, l, l.acts.drop_last().take(n), false) <= time_of(h, l.acts.drop_last()),
+    ensures
+        gone_kept(h, cfg, l),
+{
+    let a = l.acts.drop_last();
+    assert forall|i: int| n <= i < a.len() implies closed_by_us(h, #[trigger] a.take(i)) is Some by {
+        let b = a.take(i);
+        assert(b.take(n) =~= a.take(n));
+        lemma_closed_stays(h, b, n);
+    }
+    assert(lasted_at(h, cfg, l, a, n));
 }
 
 } // verus!

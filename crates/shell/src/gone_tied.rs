@@ -584,8 +584,10 @@ pub proof fn lemma_lift_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         0 <= j < ts.len(),
         same_life(ts[j], ls[j]),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        life_timed(h, ts[j]),
+        life_timed(h, ls[j]),
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
-        !moved_about(h, ts[j]),
+        one_address(h, ls[j], x),
     ensures
         gone_kept(h, cfg, ls[j]),
 {
@@ -610,6 +612,10 @@ pub proof fn lemma_lift_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         }
         assert(strip(z.acts) == strip(l.acts)) by {
             reveal(same_life);
+        }
+        if moved_about(h, l) {
+            lemma_moved(h, l, z);
+            assert(false);
         }
         lemma_kept_why(h, cfg, run, units, ts, m, i, c, v, a);
         lemma_why_blind(h, a, g, at);
