@@ -7,9 +7,9 @@
 //!   `Server::part` may run (`Src::Aside`): they only let the ring grow, and record sends and the stop.
 //! - `backlog_served`, over the whole run (`turn` ensures it, and the next one): a connection at place `i` of the
 //!   backlog ring gets to its head and is pumped there within `2 * i + 2` turns that did their work, whatever the other
-//!   connections do, unless one of those turns found no fresh connection IDs (`starved`).
+//!   connections do. A turn that found no fresh connection IDs (`starved`) did no work.
 //! - `socket_asked`: of any two turns that did their work, one takes a datagram or asks the socket and gets
-//!   none.
+//!   none; and so of any two turns, unless the first was a backlog step put off for its draw on the backlog's own turn.
 //! - `timers_looked`: of any `MAX_CONNS` turns in a row, one looks at a given slot's timer, and serves it if it is due.
 //! - `sleep_ok`, of every turn: it waits for a datagram only with an empty backlog, no request owed an answer and no timer due, and for no longer than
 //!   to the earliest timer.
@@ -730,11 +730,22 @@ pub open spec fn backlog_served(r: Run) -> bool {
         ) >= 2 * i + 2 ==> exists|k: int| m <= k < n && (#[trigger] r.ts[k]).pumped == Some(d)
 }
 
+/// The last of `ts` had its work put off.
+pub open spec fn last_starved(ts: Seq<Turn>) -> nat {
+    if ts.len() > 0 && ts.last().starved {
+        1
+    } else {
+        0
+    }
+}
+
 /// E6 over the run, the datagrams: of any two turns that did their work, one takes a datagram or asks the socket and gets none.
+/// The second may have had its work put off, and one alone does it on the datagrams' turn. Only a backlog step put off on the backlog's
+/// turn promises nothing of the next: that turn is the backlog's again.
 #[verifier::opaque]
 pub open spec fn socket_asked(r: Run) -> bool {
     forall|m: int, n: int|
-        0 <= m <= n <= r.ts.len() && #[trigger] worked(r.ts.subrange(m, n)) >= 2 ==> exists|k: int|
+        0 <= m <= n <= r.ts.len() && #[trigger] worked(r.ts.subrange(m, n)) + last_starved(r.ts.subrange(m, n)) >= (if r.nexts[m] { 1nat } else { 2nat }) ==> exists|k: int|
             m <= k < n && ((#[trigger] r.ts[k]).src is Datagram || r.ts[k].found_none())
 }
 
@@ -831,7 +842,7 @@ proof fn lemma_backlog_served(r: Run, d: ConnId, i: int)
 proof fn lemma_socket_asked(r: Run)
     requires
         run_fair(r),
-        worked(r.ts) >= if r.nexts[0] { 1nat } else { 2nat },
+        worked(r.ts) + last_starved(r.ts) >= if r.nexts[0] { 1nat } else { 2nat },
     ensures
         exists|k: int| 0 <= k < r.ts.len() && ((#[trigger] r.ts[k]).src is Datagram || r.ts[k].found_none()),
     decreases r.ts.len(),
@@ -847,7 +858,11 @@ proof fn lemma_socket_asked(r: Run)
         let us = q.ts;
         assert(us =~= r.ts.drop_first());
         lemma_part(r, 1, r.ts.len() as int);
-        assert(worked(us) > 0);
+        if us.len() == 0 {
+            assert(worked(us) == 0);
+            assert(r.ts.last() == r.ts[0]);
+        }
+        assert(us.last() == r.ts.last());
         lemma_socket_asked(q);
         let k = choose|k: int| 0 <= k < us.len() && ((#[trigger] us[k]).src is Datagram || us[k].found_none());
         assert(r.ts[k + 1].src is Datagram || r.ts[k + 1].found_none());
@@ -1845,7 +1860,8 @@ pub proof fn theorem_fair(r: Run)
         let k = choose|k: int| 0 <= k < q.ts.len() && (#[trigger] q.ts[k]).pumped == Some(d);
         assert(r.ts[m + k].pumped == Some(d));
     }
-    assert forall|m: int, n: int| 0 <= m <= n <= r.ts.len() && #[trigger] worked(r.ts.subrange(m, n)) >= 2 implies exists|k: int|
+    assert forall|m: int, n: int|
+        0 <= m <= n <= r.ts.len() && #[trigger] worked(r.ts.subrange(m, n)) + last_starved(r.ts.subrange(m, n)) >= (if r.nexts[m] { 1nat } else { 2nat }) implies exists|k: int|
         m <= k < n && ((#[trigger] r.ts[k]).src is Datagram || r.ts[k].found_none()) by {
         let q = run_part(r, m, n);
         lemma_part(r, m, n);
