@@ -224,6 +224,39 @@ pub proof fn lemma_logs_as(h: Seq<Ev>, s: SpecServer, l: Life, q: SpecQuicServer
     reveal(logs_as);
 }
 
+/// A close that the connection logged is one of the acts.
+pub proof fn lemma_closed_told(h: Seq<Ev>, a: Seq<Act>, c: SpecConn)
+    requires
+        logs_as(h, a, c),
+        closed_sent(c),
+    ensures
+        closed_by_us(h, a) is Some,
+{
+    reveal(logs_as);
+    let n = choose|n: int| 0 <= n < c.v_out_log().len() && closes_it(#[trigger] c.v_out_log()[n]);
+    assert(sents(a)[n] == c.v_out_log()[n].packets);
+    lemma_close_sent(h, a, n);
+}
+
+/// So is the packet that gave the token.
+#[verifier::spinoff_prover]
+pub proof fn lemma_token_told(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
+    requires
+        logs_as(h, a, c),
+        0 <= at <= h.len(),
+        token_end(h.take(at), c),
+    ensures
+        token_came(h, a, at),
+{
+    reveal(logs_as);
+    let rx = c.rx_log;
+    let (n, x) = choose|n: int, x: Seq<u8>| 0 <= n < h.take(at).len() && #[trigger] ends_with(h.take(at)[n], x) && #[trigger] token_told(rx, x);
+    let (i, j) = choose|i: int, j: int| #[trigger] token_at(rx, i, j, x);
+    let m = lemma_frame_came(h, a, rx, i, j);
+    assert(h.take(at)[n] == h[n]);
+    assert(frames_in(h, a)[m].f is NewConnectionId);
+}
+
 /// The reasons that a connection's logs give are the acts'.
 #[verifier::spinoff_prover]
 proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
@@ -238,21 +271,14 @@ proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
     reveal(gone_else);
     let rx = c.rx_log;
     if closed_sent(c) {
-        let n = choose|n: int| 0 <= n < c.v_out_log().len() && closes_it(#[trigger] c.v_out_log()[n]);
-        assert(sents(a)[n] == c.v_out_log()[n].packets);
-        lemma_close_sent(h, a, n);
+        lemma_closed_told(h, a, c);
     } else if peer_end(c) {
         let n = choose|n: int| 0 <= n < rx.len() && pkt_closes(#[trigger] rx[n]);
         let i = choose|i: int| 0 <= i < rx[n].p.frames.len() && (#[trigger] rx[n].p.frames[i]) is ConnectionClose;
         let m = lemma_frame_came(h, a, rx, n, i);
         lemma_close_there(frames_in(h, a), m);
     } else if token_end(h.take(at), c) {
-        let (n, x) = choose|n: int, x: Seq<u8>| 0 <= n < h.take(at).len() && #[trigger] ends_with(h.take(at)[n], x) && #[trigger] token_told(rx, x);
-        let (i, j) = choose|i: int, j: int| #[trigger] token_at(rx, i, j, x);
-        let m = lemma_frame_came(h, a, rx, i, j);
-        assert(h.take(at)[n] == h[n]);
-        assert(frames_in(h, a)[m].f is NewConnectionId);
-        assert(token_came(h, a, at));
+        lemma_token_told(h, a, at, c);
     } else if retire_end(c) {
         let n = choose|n: int| 0 <= n < rx.len() && pkt_retires(#[trigger] rx[n]);
         let i = choose|i: int| 0 <= i < rx[n].p.frames.len() && quic::conn::retires(#[trigger] rx[n].p.frames[i]);
@@ -1147,7 +1173,7 @@ proof fn lemma_held_by(h: Seq<Ev>, l: Life, a: Seq<Act>, b: Seq<Act>)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_held_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, k: int, c: ConnId)
+pub proof fn lemma_held_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, k: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
         0 <= i < k <= units.len(),

@@ -508,7 +508,7 @@ pub open spec fn ends_unit(run: Seq<SpecServer>, m: int, i: int, c: ConnId) -> b
     &&& run[m].slots.contains_key(c) ==> run[m].slots[c].q.h3s.conn.v_phase_spec() is Open
 }
 
-proof fn lemma_ends_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (m: int)
+pub proof fn lemma_ends_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (m: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i <= units.len(),
@@ -596,7 +596,7 @@ proof fn lemma_log_unsent(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m:
 
 /// `spoke_last` is of the acts without recovery's too.
 #[verifier::spinoff_prover]
-proof fn lemma_spoke_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
+pub proof fn lemma_spoke_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
     requires
         strip(a) == strip(g),
         spoke_last(g, s),
@@ -619,7 +619,7 @@ proof fn lemma_spoke_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
 
 /// A life whose slot was born with its connection closed sent nothing that an open one does.
 #[verifier::spinoff_prover]
-proof fn lemma_born_mute(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
+pub proof fn lemma_born_mute(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         i <= units.len(),
@@ -661,7 +661,7 @@ proof fn lemma_born_mute(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 /// The unit `m` that ended the connection, whose life's acts `a` at view `i` are these: it heard nothing, and the acts of the unit are such as
 /// leave how long it is kept.
 #[verifier::spinoff_prover]
-proof fn lemma_ender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
+pub proof fn lemma_ender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         i <= units.len(),
@@ -890,7 +890,7 @@ proof fn lemma_ender_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// The connection that unit `m` ended is kept as `kept_till` says, at view `i`.
 #[verifier::spinoff_prover]
-proof fn lemma_kept_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
+pub proof fn lemma_kept_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -1007,7 +1007,7 @@ proof fn lemma_ender_like(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// Slot `c` holds life `j` before and after the unit that ended its connection.
 #[verifier::spinoff_prover]
-proof fn lemma_ender_who(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int, j: int)
+pub proof fn lemma_ender_who(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         i <= units.len(),
@@ -1039,7 +1039,7 @@ proof fn lemma_end_sum(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: Seq
 
 /// That end is no sooner than three times the PTO that the whole acts `g` tell, from the time of the unit.
 #[verifier::spinoff_prover]
-proof fn lemma_end_late(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, x: Addr, j: int, g: Seq<Act>)
+pub proof fn lemma_end_late(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, x: Addr, j: int, g: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

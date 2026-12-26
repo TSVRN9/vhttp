@@ -98,6 +98,8 @@ pub mod gone;
 #[cfg(verus_keep_ghost)]
 pub mod gone_kept;
 #[cfg(verus_keep_ghost)]
+pub mod gone_tied;
+#[cfg(verus_keep_ghost)]
 pub mod gone_told;
 #[cfg(verus_keep_ghost)]
 pub mod gone_waited;

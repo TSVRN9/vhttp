@@ -581,7 +581,7 @@ proof fn lemma_over_next(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: Conn
 
 /// What a run says of its unit `i`.
 #[verifier::spinoff_prover]
-pub proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_unit_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         run_ok(h, cfg, run, units),
         0 <= i < units.len(),
@@ -627,7 +627,7 @@ pub proof fn lemma_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     if k > 0 && run[k].slots.contains_key(c) {
         let i = k - 1;
         lemma_over(h, cfg, run, units, i, c);
-        lemma_run_unit(h, cfg, run, units, i);
+        lemma_unit_of(h, cfg, run, units, i);
         if run[i].slots.contains_key(c) {
             lemma_over_next(run, units, i, c);
         } else {
