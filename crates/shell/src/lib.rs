@@ -12,15 +12,11 @@ pub mod amps;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod blind_codes;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod blind_first;
 #[cfg(verus_keep_ghost)]
 pub mod blind_gone;
 pub mod blind_recv;
+pub mod blind_early;
+pub mod blind_first;
 pub mod blind_rest;
 pub mod came;
 pub mod challenged;
@@ -136,6 +132,8 @@ pub mod phases;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod aead_worn;
+#[cfg(verus_keep_ghost)]
+pub mod aead_cause;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod first_ended;
@@ -172,6 +170,8 @@ pub mod closed_h3;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod quiet_h3;
+#[cfg(verus_keep_ghost)]
+pub mod uncut;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod closing_frame;
@@ -191,6 +191,21 @@ pub mod given;
 pub mod parted;
 #[cfg(verus_keep_ghost)]
 pub mod early;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod heeds;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod blind_reads;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod first_read;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod timely;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod blind_timely;
 #[cfg(verus_keep_ghost)]
 pub mod rested;
 /// Proof only.

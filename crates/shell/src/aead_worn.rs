@@ -1,7 +1,7 @@
-//! A close with AEAD_LIMIT_REACHED has its reason in the history and the acts (RFC 9001 §6.6; `master::keys_worn`, in clause D1): quictls
-//! closes with it only when a limit was near before the call (`quictls::why_known::lemma_spend_step`, `lemma_close_by`), its count of failed
-//! packets is at most twice the packets that came for the life, and its count of sealed ones at most that of the acts. By induction over
-//! the run (`gens::slots_led`).
+//! A close with AEAD_LIMIT_REACHED has its reason in the history and the acts (RFC 9001 §6.6; clause D1, `aead_cause.rs`): quictls closes
+//! with it only for a cause its log and key phase give (`quictls::worn_out::due_cause`, `tx_cause`), the packets it counts as failed, taken
+//! or kept for later are at most those that came for the life (`reach`), and the packets it sealed at most those of the acts. By induction
+//! over the run (`gens::slots_led`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -12,6 +12,7 @@ use crate::heard::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
+use crate::phase::*;
 use crate::recs::unsent;
 use crate::recovered::chain_of;
 use crate::sealed::*;
@@ -23,10 +24,14 @@ use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
 use quic::route::{ConnId, SpecRoute};
 use quictls::api::*;
+use quictls::api_spec::qs_acts::got_pkts;
 use quictls::api_spec::qs_kp::qs_updated;
+use quictls::api_spec::qs_rest::all_in;
 use quictls::api_spec::qs_sealed::{gen_now, has_one_rtt};
 use quictls::api_spec::qs_step::*;
+use quictls::api_spec::qs_tls::ran_ok;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
+use quictls::glue::TlsCall;
 use quictls::qsg::recs::last_dgram;
 use quictls::why_known::{app_call, called, lemma_accept_known, lemma_close_by, lemma_spend_step, lemma_transmit_known, lemma_why_more, reasoned_by, why_so};
 use quictls::worn_out::*;
@@ -51,22 +56,46 @@ pub open spec fn pkts_by(h: Seq<Ev>, o: Map<int, int>, j: int, n: int) -> nat
     }
 }
 
-/// Some key had sealed all it may by the acts `a`.
-pub open spec fn sealed_out(a: Seq<Act>) -> bool {
-    exists|g: nat| #[trigger] sealed(a, PacketKind::OneRtt, g) >= ku_close_at()
+/// The keys last sent with had sealed all they may by the acts `a`, and by the log no update of ours was possible (`stuck_by`): `n` is the
+/// first packet sent with them. `done` says whether the handshake is complete.
+pub open spec fn held_by(a: Seq<Act>, log: Seq<TlsCall>, done: bool, n: u64) -> bool {
+    let g = gen_sent(a);
+    &&& shaped(a)
+    &&& sealed(a, PacketKind::OneRtt, g) >= ku_close_at()
+    &&& stuck_by(log, done, g, Some(n))
+    &&& from_first(a, Some(n), g)
 }
 
-/// `keys_worn`, by what `o` gives life `j` of the first `n` events.
-pub open spec fn worn_by(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>) -> bool {
-    2 * pkts_by(h, o, j, n) > integ_limit() || sealed_out(a)
+pub open spec fn stuck(a: Seq<Act>, log: Seq<TlsCall>, done: bool) -> bool {
+    exists|n: u64| #[trigger] held_by(a, log, done, n)
+}
+
+/// More packets came than the log took, by more than the integrity limit: that many failed, or were none it had keys for.
+pub open spec fn failed_out(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, log: Seq<TlsCall>) -> bool {
+    pkts_by(h, o, j, n) > integ_limit() + got_pkts(log).len()
+}
+
+/// The reason for AEAD_LIMIT_REACHED, by the log `log` and what `o` gives life `j` of the first `n` events.
+pub open spec fn worn_so(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, log: Seq<TlsCall>, done: bool) -> bool {
+    failed_out(h, o, j, n, log) || stuck(a, log, done)
+}
+
+/// So of the connection `q`, which, if it is for its keys, is still in the phase of the last ones used.
+pub open spec fn worn_by(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer) -> bool {
+    failed_out(h, o, j, n, q.log) || stuck(a, q.log, q.tls.hs.phase is Complete) && in_last(a, q.kp)
+}
+
+pub open spec fn in_last(a: Seq<Act>, kp: Option<SpecKeyPhase>) -> bool {
+    kp matches Some(k) ==> k.gen == gen_sent(a)
 }
 
 /// The counts of connection `q` are within those of its life `j`, whose acts are `a`, and a close for the limits has its reason there.
 #[verifier::opaque]
 pub open spec fn worn_told(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, q: SpecQuicServer) -> bool {
-    &&& fails(q) + held_pkts(q) <= 2 * pkts_by(h, o, j, h.len() as int)
-    &&& q.kp matches Some(k) ==> k.sent <= sealed(a, PacketKind::OneRtt, k.gen)
-    &&& why_so(false, worn_by(h, o, j, h.len() as int, a), q)
+    &&& is_open(q) ==> reach(q) <= pkts_by(h, o, j, h.len() as int)
+    &&& (q.kp matches Some(k) ==> k.sent <= sealed(a, PacketKind::OneRtt, k.gen))
+    &&& all_in(q.kp, q.log)
+    &&& why_so(false, worn_by(h, o, j, h.len() as int, a, q), q)
 }
 
 /// More owners, more events and a longer history only add.
@@ -121,39 +150,161 @@ proof fn lemma_sealed_push(a: Seq<Act>, x: Act, i: int)
     assert(x->Sent_ps[i].kind == PacketKind::OneRtt);
 }
 
-proof fn lemma_out_grows(a: Seq<Act>, b: Seq<Act>)
+/// A key that sealed a packet did so in an act.
+proof fn lemma_sealed_one(a: Seq<Act>, g: nat) -> (i: int)
     requires
-        a.is_prefix_of(b),
-        sealed_out(a),
+        shaped(a),
+        sealed(a, PacketKind::OneRtt, g) > 0,
     ensures
-        sealed_out(b),
+        0 <= i < a.len() && a[i] is Sent && a[i]->Sent_ps.last().kind is OneRtt && a[i]->Sent_gens.last() == g,
+        g <= gen_sent(a),
+    decreases a.len(),
 {
-    let g = choose|g: nat| #[trigger] sealed(a, PacketKind::OneRtt, g) >= ku_close_at();
-    lemma_sealed_grows(a, b, g);
-    assert(sealed(b, PacketKind::OneRtt, g) >= ku_close_at());
+    let (b, x) = (a.drop_last(), a.last());
+    let i = if x is Sent && exists|j: int| 0 <= j < x->Sent_ps.len() && (#[trigger] x->Sent_ps[j]).kind == PacketKind::OneRtt && x->Sent_gens[j] == g {
+        assert(a[a.len() - 1] == x);
+        assert(shape_ok(x->Sent_ps, x->Sent_gens));
+        a.len() - 1
+    } else {
+        assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Sent { ps, gens, .. } ==> shape_ok(ps, gens)) by {
+            assert(a[i] == b[i]);
+        }
+        let i = lemma_sealed_one(b, g);
+        assert(a[i] == b[i]);
+        i
+    };
+    assert(shape_ok(a[i]->Sent_ps, a[i]->Sent_gens));
+    crate::key_early::lemma_gen_least(a, i);
+    i
 }
 
-/// A connection near a limit, with `n` packets more, by the counts of its life.
-proof fn lemma_near(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, p: SpecQuicServer, n: nat, h2: Seq<Ev>, o2: Map<int, int>, b: Seq<Act>)
+/// Acts that send nothing leave the keys where they were.
+#[verifier::spinoff_prover]
+proof fn lemma_stuck_quiet(a: Seq<Act>, b: Seq<Act>, log: Seq<TlsCall>, done: bool)
+    requires
+        stuck(a, log, done),
+        unsent(a, b),
+    ensures
+        stuck(b, log, done),
+        gen_sent(b) == gen_sent(a),
+{
+    let n = choose|n: u64| #[trigger] held_by(a, log, done, n);
+    crate::gens::lemma_used_on(a, b);
+    lemma_from_on(a, b, Some(n), gen_sent(a));
+    assert(a.is_prefix_of(b));
+    lemma_sealed_grows(a, b, gen_sent(a));
+    assert(held_by(b, log, done, n));
+}
+
+/// The key phase that quictls closes for is the last one the acts sent in.
+#[verifier::spinoff_prover]
+proof fn lemma_held_cause(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer)
+    requires
+        crate::gens::gens_told(h, a, p),
+        p.kp matches Some(k) ==> k.sent <= sealed(a, PacketKind::OneRtt, k.gen),
+        gen_cause(p, q),
+    ensures
+        stuck(a, q.log, q.tls.hs.phase is Complete),
+        in_last(a, p.kp),
+        in_last(a, q.kp),
+{
+    reveal(crate::gens::gens_told);
+    let k = p.kp->Some_0;
+    assert(crate::gens::unforgot(p));
+    let i = lemma_sealed_one(a, k.gen);
+    assert(gen_sent(a) == k.gen);
+    assert(k.first_tx is Some);
+    assert(held_by(a, q.log, q.tls.hs.phase is Complete, k.first_tx->Some_0));
+}
+
+/// An open connection that closes for the limits, once `n` packets more came: its life's acts, `b` by now, and events say why.
+#[verifier::spinoff_prover]
+proof fn lemma_near(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, p: SpecQuicServer, n: nat, h2: Seq<Ev>, o2: Map<int, int>, b: Seq<Act>, q: SpecQuicServer)
     requires
         worn_told(h, o, j, a, p),
-        near_limit(p, n),
-        2 * pkts_by(h, o, j, h.len() as int) + n <= 2 * pkts_by(h2, o2, j, h2.len() as int),
-        a.is_prefix_of(b),
+        crate::gens::gens_told(h, a, p),
+        is_open(p),
+        due_cause(p, q, n),
+        pkts_by(h, o, j, h.len() as int) + n <= pkts_by(h2, o2, j, h2.len() as int),
+        unsent(a, b),
     ensures
-        worn_by(h2, o2, j, h2.len() as int, b),
+        worn_by(h2, o2, j, h2.len() as int, b, q),
 {
     reveal(worn_told);
-    if p.kp matches Some(k) && k.sent >= ku_close_at() {
-        let k = p.kp->Some_0;
-        assert(sealed(a, PacketKind::OneRtt, k.gen) >= ku_close_at());
-        lemma_out_grows(a, b);
+    if !failed_out(h2, o2, j, h2.len() as int, q.log) {
+        assert(gen_cause(p, q));
+        lemma_held_cause(h, a, p, q);
+        lemma_stuck_quiet(a, b, q.log, q.tls.hs.phase is Complete);
     }
+}
+
+/// An ended connection keeps its reason.
+#[verifier::spinoff_prover]
+proof fn lemma_worn_kept(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, p: SpecQuicServer, h2: Seq<Ev>, o2: Map<int, int>, b: Seq<Act>, q: SpecQuicServer)
+    requires
+        worn_by(h, o, j, h.len() as int, a, p),
+        q.log == p.log && q.tls == p.tls,
+        same_gen(p.kp, q.kp),
+        pkts_by(h, o, j, h.len() as int) <= pkts_by(h2, o2, j, h2.len() as int),
+        unsent(a, b),
+    ensures
+        worn_by(h2, o2, j, h2.len() as int, b, q),
+{
+    if !failed_out(h2, o2, j, h2.len() as int, q.log) {
+        lemma_stuck_quiet(a, b, q.log, q.tls.hs.phase is Complete);
+    }
+}
+
+/// One that is open has none to give.
+proof fn lemma_open_so(w: bool, p: SpecQuicServer)
+    requires
+        is_open(p),
+    ensures
+        why_so(false, w, p),
+{
+    reveal(why_so);
 }
 
 // =====================================================================================================================
 // One call
 // =====================================================================================================================
+
+/// The reason after a call that sends nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_why(h: Seq<Ev>, h2: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, a: Seq<Act>, b: Seq<Act>, p: SpecQuicServer,
+    q: SpecQuicServer, n: nat)
+    requires
+        worn_told(h, o, j, a, p),
+        crate::gens::gens_told(h, a, p),
+        called(p, q, n),
+        pkts_by(h, o, j, h.len() as int) + n <= pkts_by(h2, o2, j, h2.len() as int),
+        unsent(a, b),
+    ensures
+        why_so(false, worn_by(h2, o2, j, h2.len() as int, b, q), q),
+        is_open(q) ==> is_open(p) && reach(q) <= reach(p) + n,
+        seals_none(p.kp, q.kp),
+{
+    hide(called);
+    let w2 = worn_by(h2, o2, j, h2.len() as int, b, q);
+    if is_open(p) {
+        lemma_open_so(w2, p);
+        if due_cause(p, q, n) {
+            lemma_near(h, o, j, a, p, n, h2, o2, b, q);
+        }
+    } else {
+        let w = worn_by(h, o, j, h.len() as int, a, p);
+        assert(why_so(false, w, p)) by {
+            reveal(worn_told);
+        }
+        lemma_why_more(false, w, true, p);
+        lemma_spend_step(true, p, q, n);
+        if w {
+            lemma_worn_kept(h, o, j, a, p, h2, o2, b, q);
+        }
+        lemma_why_more(false, w, w2, p);
+    }
+    lemma_spend_step(w2, p, q, n);
+}
 
 /// A call that sends nothing.
 #[verifier::spinoff_prover]
@@ -161,30 +312,41 @@ pub proof fn lemma_worn_quiet(h: Seq<Ev>, h2: Seq<Ev>, o: Map<int, int>, o2: Map
     q: SpecQuicServer, n: nat)
     requires
         worn_told(h, o, j, a, p),
-        q == p || called(p, q, n),
-        2 * pkts_by(h, o, j, h.len() as int) + n <= 2 * pkts_by(h2, o2, j, h2.len() as int),
-        a.is_prefix_of(b),
+        crate::gens::gens_told(h, a, p),
+        called(p, q, n),
+        all_in(q.kp, q.log),
+        pkts_by(h, o, j, h.len() as int) + n <= pkts_by(h2, o2, j, h2.len() as int),
+        unsent(a, b),
     ensures
         worn_told(h2, o2, j, b, q),
 {
     hide(called);
-    hide(near_limit);
-    let (w, w2) = (worn_by(h, o, j, h.len() as int, a), worn_by(h2, o2, j, h2.len() as int, b));
-    if sealed_out(a) {
-        lemma_out_grows(a, b);
-    }
-    assert(why_so(false, w, p)) by {
-        reveal(worn_told);
-    }
-    lemma_why_more(false, w, w2, p);
-    if near_limit(p, n) {
-        lemma_near(h, o, j, a, p, n, h2, o2, b);
-    }
-    if q != p {
-        lemma_spend_step(w2, p, q, n);
-    }
+    lemma_quiet_why(h, h2, o, o2, j, a, b, p, q, n);
     reveal(worn_told);
     if let Some(k) = q.kp {
+        assert(a.is_prefix_of(b));
+        lemma_sealed_grows(a, b, k.gen);
+    }
+}
+
+/// No call.
+#[verifier::spinoff_prover]
+pub proof fn lemma_worn_same(h: Seq<Ev>, h2: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, a: Seq<Act>, b: Seq<Act>, q: SpecQuicServer)
+    requires
+        worn_told(h, o, j, a, q),
+        pkts_by(h, o, j, h.len() as int) <= pkts_by(h2, o2, j, h2.len() as int),
+        unsent(a, b),
+    ensures
+        worn_told(h2, o2, j, b, q),
+{
+    let (w, w2) = (worn_by(h, o, j, h.len() as int, a, q), worn_by(h2, o2, j, h2.len() as int, b, q));
+    reveal(worn_told);
+    if w {
+        lemma_worn_kept(h, o, j, a, q, h2, o2, b, q);
+    }
+    lemma_why_more(false, w, w2, q);
+    if let Some(k) = q.kp {
+        assert(a.is_prefix_of(b));
         lemma_sealed_grows(a, b, k.gen);
     }
 }
@@ -200,7 +362,137 @@ pub proof fn lemma_worn_later(h: Seq<Ev>, h2: Seq<Ev>, o: Map<int, int>, o2: Map
 {
     lemma_pkts_more(h, h2, o, o2, j, h.len() as int, h2.len() as int);
     assert(a =~= a.take(a.len() as int));
-    lemma_worn_quiet(h, h2, o, o2, j, a, a, q, q, 0);
+    lemma_worn_same(h, h2, o, o2, j, a, a, q);
+}
+
+/// The act of a datagram sent.
+pub open spec fn sent_act(p: SpecQuicServer, now: u64, q: SpecQuicServer, at: int) -> Act {
+    Act::Sent { at, ps: last_dgram(q).packets, gens: gens_from(p, now, last_dgram(q).packets) }
+}
+
+/// What it holds.
+#[verifier::spinoff_prover]
+proof fn lemma_act_sent(p: SpecQuicServer, now: u64, q: SpecQuicServer, path: PathId, out: Seq<u8>, at: int)
+    requires
+        transmit_step(p, now, q, Some(path), out),
+    ensures
+        ({
+            let x = sent_act(p, now, q, at);
+            let v = qs_updated(p, now, true).kp;
+            &&& shape_ok(x->Sent_ps, x->Sent_gens)
+            &&& x->Sent_ps.last().kind is OneRtt ==> v is Some && x->Sent_gens.last() == v->Some_0.gen
+            &&& q.h3s.conn.v_out_log().len() > 0
+            &&& q.h3s.conn.v_out_log() == p.h3s.conn.v_out_log().push(q.h3s.conn.v_out_log().last())
+            &&& quic::api_spec::p4d_pipe::pn_inv(q.h3s.conn)
+        }),
+{
+    let ps = last_dgram(q).packets;
+    quictls::updates::lemma_transmit_shape(p, now, q, path, out);
+    quictls::qsg::sends::lemma_sent_transmit(p, now, q, Some(path), out);
+    crate::gens::lemma_under_keys(p, now, q, path, out);
+    assert(quic::api_spec::p4d_pipe::pn_inv(q.h3s.conn)) by {
+        reveal(transmit_step);
+    }
+    let k = ps.len() - 1;
+    assert(ps[k] == ps.last());
+    assert(gens_from(p, now, ps)[k] == gen_now(qs_updated(p, now, true).kp, ps[k].kind));
+}
+
+/// The keys stay worn through a datagram sent with them.
+#[verifier::spinoff_prover]
+proof fn lemma_stuck_sent(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u64, q: SpecQuicServer, path: PathId, out: Seq<u8>, at: int, log: Seq<TlsCall>, done: bool)
+    requires
+        crate::gens::gens_told(h, a, p),
+        transmit_step(p, now, q, Some(path), out),
+        stuck(a, log, done),
+        in_last(a, p.kp),
+        qs_updated(p, now, true).kp == p.kp,
+    ensures
+        stuck(a.push(sent_act(p, now, q, at)), log, done),
+        gen_sent(a.push(sent_act(p, now, q, at))) == gen_sent(a),
+{
+    hide(qs_updated);
+    let (x, g) = (sent_act(p, now, q, at), gen_sent(a));
+    let b = a.push(x);
+    let n = choose|n: u64| #[trigger] held_by(a, log, done, n);
+    lemma_act_sent(p, now, q, path, out, at);
+    assert(sents(a) == sent_log(p)) by {
+        reveal(crate::gens::gens_told);
+    }
+    let i = lemma_sealed_one(a, g);
+    lemma_from_more(a, x, p, q, n, g, i);
+    crate::gens::lemma_used_push(a, x);
+    assert(b.drop_last() =~= a && b.last() == x);
+    assert(a =~= b.take(a.len() as int));
+    lemma_sealed_grows(a, b, g);
+    assert(held_by(b, log, done, n));
+}
+
+/// Why a transmit closes for the limits, before its datagram and after.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_why(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, p: SpecQuicServer, now: u64, q: SpecQuicServer, path: PathId, out: Seq<u8>, at: int)
+    requires
+        worn_told(h, o, j, a, p),
+        crate::gens::gens_told(h, a, p),
+        transmit_step(p, now, q, Some(path), out),
+    ensures
+        ({
+            let (n, b) = (h.len() as int, a.push(sent_act(p, now, q, at)));
+            let c = is_open(p) && tx_cause(p, qs_updated(p, now, true), q);
+            &&& why_so(false, worn_by(h, o, j, n, a, q), p) && why_so(false, worn_by(h, o, j, n, b, q), p)
+            &&& c ==> worn_by(h, o, j, n, a, q) && worn_by(h, o, j, n, b, q)
+        }),
+{
+    hide(qs_updated);
+    let (n, b) = (h.len() as int, a.push(sent_act(p, now, q, at)));
+    let (w, wa, wb) = (worn_by(h, o, j, n, a, p), worn_by(h, o, j, n, a, q), worn_by(h, o, j, n, b, q));
+    let done = q.tls.hs.phase is Complete;
+    let v = qs_updated(p, now, true);
+    lemma_transmit_spent(p, now, q, Some(path), out);
+    if is_open(p) {
+        lemma_open_so(wa, p);
+        lemma_open_so(wb, p);
+        if tx_cause(p, v, q) && !failed_out(h, o, j, n, q.log) {
+            reveal(worn_told);
+            assert(gen_cause(p, q) && v.kp == p.kp);
+            lemma_held_cause(h, a, p, q);
+            lemma_stuck_sent(h, a, p, now, q, path, out, at, q.log, done);
+        }
+    } else {
+        assert(why_so(false, w, p)) by {
+            reveal(worn_told);
+        }
+        if w && !failed_out(h, o, j, n, q.log) {
+            lemma_stuck_sent(h, a, p, now, q, path, out, at, q.log, done);
+        }
+        lemma_why_more(false, w, wa, p);
+        lemma_why_more(false, w, wb, p);
+    }
+}
+
+/// What a datagram seals is counted.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_count(a: Seq<Act>, p: SpecQuicServer, now: u64, q: SpecQuicServer, path: PathId, out: Seq<u8>, at: int)
+    requires
+        p.kp matches Some(k) ==> k.sent <= sealed(a, PacketKind::OneRtt, k.gen),
+        transmit_step(p, now, q, Some(path), out),
+    ensures
+        q.kp matches Some(k) ==> k.sent <= sealed(a.push(sent_act(p, now, q, at)), PacketKind::OneRtt, k.gen),
+{
+    hide(qs_updated);
+    let ps = last_dgram(q).packets;
+    let x = sent_act(p, now, q, at);
+    let b = a.push(x);
+    assert(a =~= b.take(a.len() as int) && b.drop_last() =~= a);
+    lemma_transmit_spent(p, now, q, Some(path), out);
+    if let Some(y) = q.kp {
+        lemma_sealed_grows(a, b, y.gen);
+        if has_one_rtt(ps) {
+            let i = choose|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt;
+            assert(x->Sent_gens[i] == y.gen);
+            lemma_sealed_push(a, x, i);
+        }
+    }
 }
 
 /// A datagram sent.
@@ -208,45 +500,27 @@ pub proof fn lemma_worn_later(h: Seq<Ev>, h2: Seq<Ev>, o: Map<int, int>, o2: Map
 pub proof fn lemma_worn_sent(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, p: SpecQuicServer, now: u64, q: SpecQuicServer, path: PathId, out: Seq<u8>, at: int)
     requires
         worn_told(h, o, j, a, p),
+        crate::gens::gens_told(h, a, p),
         transmit_step(p, now, q, Some(path), out),
     ensures
-        worn_told(h, o, j, a.push(Act::Sent { at, ps: last_dgram(q).packets, gens: gens_from(p, now, last_dgram(q).packets) }), q),
-        has_close(last_dgram(q).packets) ==> reasoned_by(worn_by(h, o, j, h.len() as int, a), q),
+        worn_told(h, o, j, a.push(sent_act(p, now, q, at)), q),
+        has_close(last_dgram(q).packets) ==> reasoned_by(worn_by(h, o, j, h.len() as int, a, q), q),
 {
     hide(qs_updated);
+    hide(tx_cause);
     let ps = last_dgram(q).packets;
-    let b = a.push(Act::Sent { at, ps, gens: gens_from(p, now, ps) });
-    let (w, w2) = (worn_by(h, o, j, h.len() as int, a), worn_by(h, o, j, h.len() as int, b));
-    assert(a =~= b.take(a.len() as int) && b.drop_last() =~= a);
-    if sealed_out(a) {
-        lemma_out_grows(a, b);
-    }
-    if near_limit(p, 0) {
-        lemma_near(h, o, j, a, p, 0, h, o, a);
-    }
-    assert(why_so(false, w, p)) by {
-        reveal(worn_told);
-    }
-    lemma_transmit_known(false, w, p, now, q, Some(path), out);
+    let b = a.push(sent_act(p, now, q, at));
+    let (wa, wb) = (worn_by(h, o, j, h.len() as int, a, q), worn_by(h, o, j, h.len() as int, b, q));
+    lemma_sent_why(h, o, j, a, p, now, q, path, out, at);
+    lemma_transmit_known(false, wb, p, now, q, Some(path), out);
     if has_close(ps) {
         let (m, x) = choose|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && #[trigger] ps[m].frames[x] is ConnectionClose;
         assert(last_dgram(q).packets[m].frames[x] is ConnectionClose);
-        lemma_close_by(w, p, now, q, Some(path), out);
+        lemma_close_by(wa, p, now, q, Some(path), out);
     }
-    lemma_why_more(false, w, w2, q);
     lemma_transmit_spent(p, now, q, Some(path), out);
     reveal(worn_told);
-    if let Some(y) = q.kp {
-        let v = qs_updated(p, now, true).kp->Some_0;
-        lemma_sealed_grows(a, b, y.gen);
-        if has_one_rtt(ps) {
-            let i = choose|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt;
-            assert(gens_from(p, now, ps)[i] == y.gen);
-            let gs = gens_from(p, now, ps);
-            lemma_sealed_push(a, Act::Sent { at, ps, gens: gs }, i);
-            assert(sealed(b, PacketKind::OneRtt, y.gen) == sealed(a, PacketKind::OneRtt, y.gen) + 1);
-        }
-    }
+    lemma_sent_count(a, p, now, q, path, out, at);
 }
 
 /// A transmit with nothing to send.
@@ -254,21 +528,27 @@ pub proof fn lemma_worn_sent(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, 
 pub proof fn lemma_worn_unsent(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, p: SpecQuicServer, now: u64, q: SpecQuicServer, out: Seq<u8>)
     requires
         worn_told(h, o, j, a, p),
+        crate::gens::gens_told(h, a, p),
         transmit_step(p, now, q, None, out),
     ensures
         worn_told(h, o, j, a, q),
 {
-    hide(qs_updated);
-    let w = worn_by(h, o, j, h.len() as int, a);
-    if near_limit(p, 0) {
-        lemma_near(h, o, j, a, p, 0, h, o, a);
-    }
-    assert(why_so(false, w, p)) by {
-        reveal(worn_told);
-    }
-    lemma_transmit_known(false, w, p, now, q, None, out);
+    let (w, w2) = (worn_by(h, o, j, h.len() as int, a, p), worn_by(h, o, j, h.len() as int, a, q));
     lemma_transmit_spent(p, now, q, None, out);
+    assert(a.take(a.len() as int) =~= a);
     reveal(worn_told);
+    if is_open(p) {
+        lemma_open_so(w2, p);
+        if tx_cause(p, p, q) {
+            lemma_near(h, o, j, a, p, 0, h, o, a, q);
+        }
+    } else {
+        if w {
+            lemma_worn_kept(h, o, j, a, p, h, o, a, q);
+        }
+        lemma_why_more(false, w, w2, p);
+    }
+    lemma_transmit_known(false, w2, p, now, q, None, out);
 }
 
 /// A connection just accepted.
@@ -280,12 +560,13 @@ pub proof fn lemma_worn_born(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, 
         h.len() > 0,
         h.last() is Recv && ev_data(h.last()) == d,
         o.contains_key(h.len() - 1) && o[h.len() - 1] == j,
+        all_in(q.kp, q.log),
     ensures
         worn_told(h, o, j, a, q),
 {
     lemma_accept_known(d, 0, now, r, tp, q, ev);
     lemma_accept_spent(d, 0, now, r, tp, q, ev);
-    lemma_why_more(false, false, worn_by(h, o, j, h.len() as int, a), q);
+    lemma_why_more(false, false, worn_by(h, o, j, h.len() as int, a, q), q);
     reveal(worn_told);
 }
 
@@ -293,7 +574,7 @@ pub proof fn lemma_worn_born(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, 
 // One unit
 // =====================================================================================================================
 
-/// What a unit that does not send for it does to slot `c`, by twice the packets of a datagram it was given.
+/// What a unit that does not send for it does to slot `c`, by the packets of a datagram it was given.
 #[verifier::spinoff_prover]
 proof fn lemma_slot_called(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (d: Option<Seq<u8>>)
     requires
@@ -304,7 +585,7 @@ proof fn lemma_slot_called(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         ({
             let (p, q) = (old.slots[c].q, new.slots[c].q);
             match d {
-                Some(x) => called(p, q, 2 * pkts_from(x, 0)) && (u matches Unit::Datagram { d, from, now, rnd } && d == x && route_spec(old.route, d)
+                Some(x) => called(p, q, pkts_from(x, 0)) && (u matches Unit::Datagram { d, from, now, rnd } && d == x && route_spec(old.route, d)
                     == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new) && new.hist == old.hist.push(Ev::Recv { now, from, bytes: d })),
                 None => p == q || called(p, q, 0),
             }
@@ -356,7 +637,7 @@ proof fn lemma_dgram_called(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
         ({
             let (p, q) = (old.slots[c].q, new.slots[c].q);
             match x {
-                Some(y) => y == d && called(p, q, 2 * pkts_from(d, 0)) && route_spec(old.route, d) == SpecRoute::Existing(c) && delivered(
+                Some(y) => y == d && called(p, q, pkts_from(d, 0)) && route_spec(old.route, d) == SpecRoute::Existing(c) && delivered(
                     old, c, d, from, now, rnd, new) && new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }),
                 None => p == q || called(p, q, 0),
             }
@@ -424,7 +705,7 @@ proof fn lemma_unit_pkts(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, w
         w.who.contains_key(c),
     ensures
         old.slots[c].q == new.slots[c].q || called(old.slots[c].q, new.slots[c].q, k),
-        2 * pkts_by(old.hist, w.owner, w.who[c], old.hist.len() as int) + k <= 2 * pkts_by(
+        pkts_by(old.hist, w.owner, w.who[c], old.hist.len() as int) + k <= pkts_by(
             new.hist, acts_next(old, u, new, w).owner, w.who[c], new.hist.len() as int),
 {
     let x = lemma_slot_called(old, u, new, c);
@@ -442,10 +723,10 @@ proof fn lemma_given_pkts(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, 
             && delivered(old, c, d, from, now, rnd, new) && new.hist == old.hist.push(Ev::Recv { now, from, bytes: d })),
     ensures
         k == match x {
-            Some(d) => 2 * pkts_from(d, 0),
+            Some(d) => pkts_from(d, 0),
             None => 0,
         },
-        2 * pkts_by(old.hist, w.owner, w.who[c], old.hist.len() as int) + k <= 2 * pkts_by(
+        pkts_by(old.hist, w.owner, w.who[c], old.hist.len() as int) + k <= pkts_by(
             new.hist, acts_next(old, u, new, w).owner, w.who[c], new.hist.len() as int),
 {
     let (j, n, o2) = (w.who[c], old.hist.len() as int, acts_next(old, u, new, w).owner);
@@ -455,7 +736,7 @@ proof fn lemma_given_pkts(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, 
             lemma_pkts_more(old.hist, new.hist, w.owner, o2, j, n, n);
             lemma_given_own(old, u, new, c, w);
             assert(pkts_by(new.hist, o2, j, n + 1) == pkts_by(new.hist, o2, j, n) + pkts_from(d, 0));
-            2 * pkts_from(d, 0)
+            pkts_from(d, 0)
         },
         None => {
             lemma_pkts_more(old.hist, new.hist, w.owner, o2, j, n, new.hist.len() as int);
@@ -475,12 +756,19 @@ pub proof fn lemma_worn_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnI
         world_ok(old, w),
         w.who.contains_key(c),
         worn_told(old.hist, w.owner, w.who[c], w.ls[w.who[c]].acts, old.slots[c].q),
-        w.ls[w.who[c]].acts.is_prefix_of(b),
+        crate::gens::gens_told(old.hist, w.ls[w.who[c]].acts, old.slots[c].q),
+        all_in(new.slots[c].q.kp, new.slots[c].q.log),
+        unsent(w.ls[w.who[c]].acts, b),
     ensures
         worn_told(new.hist, acts_next(old, u, new, w).owner, w.who[c], b, new.slots[c].q),
 {
     let k = lemma_unit_pkts(old, u, new, c, w);
-    lemma_worn_quiet(old.hist, new.hist, w.owner, acts_next(old, u, new, w).owner, w.who[c], w.ls[w.who[c]].acts, b, old.slots[c].q, new.slots[c].q, k);
+    let o2 = acts_next(old, u, new, w).owner;
+    if old.slots[c].q == new.slots[c].q {
+        lemma_worn_same(old.hist, new.hist, w.owner, o2, w.who[c], w.ls[w.who[c]].acts, b, old.slots[c].q);
+    } else {
+        lemma_worn_quiet(old.hist, new.hist, w.owner, o2, w.who[c], w.ls[w.who[c]].acts, b, old.slots[c].q, new.slots[c].q, k);
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -528,6 +816,7 @@ pub proof fn lemma_worn_begun(old: SpecServer, u: Unit, new: SpecServer, c: Conn
         w2.who.contains_key(c),
         w2.who == acts_next(old, u, new, w).who && w2.owner == acts_next(old, u, new, w).owner,
         new.slots.contains_key(c) && !old.slots.contains_key(c),
+        all_in(new.slots[c].q.kp, new.slots[c].q.log),
     ensures
         worn_told(new.hist, w2.owner, w2.who[c], w2.ls[w2.who[c]].acts, new.slots[c].q),
 {
@@ -544,11 +833,12 @@ proof fn lemma_chain_worn(old: SpecServer, c: ConnId, now: u64, new: SpecServer,
         sends_chain(old, c, now, new, chain, paths),
         chain_of(old, c, now, new) == (chain, paths),
         worn_told(old.hist, o, j, a, old.slots[c].q),
+        crate::gens::gens_told(old.hist, a, old.slots[c].q),
         0 <= m <= new.hist.len() - old.hist.len(),
     ensures
         worn_told(old.hist, o, j, a + chain_acts(old, c, now, new).take(m), chain[m]),
         m > 0 && has_close(chain_acts(old, c, now, new)[m - 1]->Sent_ps) ==> reasoned_by(worn_by(old.hist, o, j, old.hist.len() as int, a + chain_acts(
-            old, c, now, new).take(m - 1)), chain[m]),
+            old, c, now, new).take(m - 1), chain[m]), chain[m]),
     decreases m,
 {
     hide(worn_by);
@@ -561,6 +851,7 @@ proof fn lemma_chain_worn(old: SpecServer, c: ConnId, now: u64, new: SpecServer,
         let n = old.hist.len() as int;
         assert(sent_at(new.hist, n, old.slots[c], now, paths, chain, m - 1));
         let b = a + xs.take(m - 1);
+        crate::gens::lemma_chain_told(old, c, now, new, chain, paths, a, m - 1);
         lemma_worn_sent(old.hist, o, j, b, chain[m - 1], now, chain[m], paths[m - 1], ev_data(new.hist[n + m - 1]), n + m - 1);
         assert(b.push(xs[m - 1]) =~= a + xs.take(m));
     }
@@ -593,6 +884,28 @@ proof fn lemma_chain_reasoned(w: bool, old: SpecServer, c: ConnId, now: u64, new
     }
 }
 
+/// They call TLS no more and take nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_chain_log(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int)
+    requires
+        sends_chain(old, c, now, new, chain, paths),
+        0 <= m <= new.hist.len() - old.hist.len() + 1,
+    ensures
+        chain[m].log == old.slots[c].q.log && chain[m].tls == old.slots[c].q.tls,
+    decreases m,
+{
+    let k = new.hist.len() - old.hist.len();
+    if m > 0 {
+        lemma_chain_log(old, c, now, new, chain, paths, m - 1);
+        if m <= k {
+            assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, m - 1));
+            lemma_transmit_spent(chain[m - 1], now, chain[m], Some(paths[m - 1]), ev_data(new.hist[old.hist.len() + m - 1]));
+        } else if chain[k + 1] != chain[k] {
+            lemma_transmit_spent(chain[k], now, chain[k + 1], None, Seq::empty());
+        }
+    }
+}
+
 /// A transmit unit, for the slot it sends for.
 #[verifier::spinoff_prover]
 pub proof fn lemma_worn_transmit(old: SpecServer, c: ConnId, now: u64, new: SpecServer, o: Map<int, int>, o2: Map<int, int>, j: int, a: Seq<Act>)
@@ -601,6 +914,7 @@ pub proof fn lemma_worn_transmit(old: SpecServer, c: ConnId, now: u64, new: Spec
         old.hist.is_prefix_of(new.hist),
         o.submap_of(o2),
         worn_told(old.hist, o, j, a, old.slots[c].q),
+        crate::gens::gens_told(old.hist, a, old.slots[c].q),
     ensures
         worn_told(new.hist, o2, j, a + chain_acts(old, c, now, new), new.slots[c].q),
 {
@@ -610,11 +924,12 @@ pub proof fn lemma_worn_transmit(old: SpecServer, c: ConnId, now: u64, new: Spec
     let xs = chain_acts(old, c, now, new);
     assert(xs.take(k) =~= xs);
     if chain[k + 1] != chain[k] {
+        crate::gens::lemma_chain_told(old, c, now, new, chain, paths, a, k);
         lemma_worn_unsent(old.hist, o, j, a + xs, chain[k], now, chain[k + 1], Seq::empty());
     }
     lemma_pkts_more(old.hist, new.hist, o, o2, j, old.hist.len() as int, new.hist.len() as int);
     assert((a + xs).take((a + xs).len() as int) =~= a + xs);
-    lemma_worn_quiet(old.hist, new.hist, o, o2, j, a + xs, a + xs, new.slots[c].q, new.slots[c].q, 0);
+    lemma_worn_same(old.hist, new.hist, o, o2, j, a + xs, a + xs, new.slots[c].q);
 }
 
 // =====================================================================================================================
@@ -625,7 +940,7 @@ pub proof fn lemma_worn_transmit(old: SpecServer, c: ConnId, now: u64, new: Spec
 /// that `o` gives its datagrams.
 #[verifier::opaque]
 pub open spec fn aead_so(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, ps: Seq<SpecOutPacket>, q: SpecQuicServer) -> bool {
-    has_close(ps) ==> reasoned_by(worn_by(h, o, j, turn_end(h, a) as int, a), q)
+    has_close(ps) ==> ran_ok(q.log, q.tls) && reasoned_by(worn_so(h, o, j, turn_end(h, a) as int, a, q.log, q.tls.hs.phase is Complete), q)
 }
 
 /// With more owners it stays so.
@@ -668,6 +983,8 @@ pub proof fn lemma_aead_unit(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, n
         old.hist.is_prefix_of(h),
         o.submap_of(o2),
         worn_told(old.hist, o, j, a, old.slots[c].q),
+        crate::gens::gens_told(old.hist, a, old.slots[c].q),
+        ran_ok(old.slots[c].q.log, old.slots[c].q.tls),
         0 <= m < new.hist.len() - old.hist.len(),
         old.hist.len() <= turn_end(h, a) <= h.len(),
     ensures
@@ -686,7 +1003,13 @@ pub proof fn lemma_aead_unit(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, n
     lemma_pkts_more(old.hist, h, o, o2, j, n, turn_end(h, a) as int);
     reveal(aead_so);
     if has_close(xs[m]->Sent_ps) {
-        lemma_chain_reasoned(worn_by(old.hist, o, j, n, b), old, c, now, new, chain, paths, m + 1, k + 1);
+        lemma_chain_log(old, c, now, new, chain, paths, m + 1);
+        lemma_chain_log(old, c, now, new, chain, paths, k + 1);
+        let (w, q) = (worn_by(old.hist, o, j, n, b, chain[m + 1]), new.slots[c].q);
+        lemma_chain_reasoned(w, old, c, now, new, chain, paths, m + 1, k + 1);
+        assert(chain[k + 1] == q);
+        assert(q.log == chain[m + 1].log && q.tls == chain[m + 1].tls);
+        assert(w ==> worn_so(h, o2, j, turn_end(h, b) as int, b, q.log, q.tls.hs.phase is Complete));
     }
 }
 
@@ -710,7 +1033,7 @@ proof fn lemma_packets_same(d: Seq<u8>, n: nat)
     }
 }
 
-proof fn lemma_pkts_for(h: Seq<Ev>, ls: Seq<Life>, o: Map<int, int>, j: int, n: int)
+pub proof fn lemma_pkts_for(h: Seq<Ev>, ls: Seq<Life>, o: Map<int, int>, j: int, n: int)
     requires
         all_for(h, ls, o),
         0 <= j < ls.len(),
@@ -726,18 +1049,6 @@ proof fn lemma_pkts_for(h: Seq<Ev>, ls: Seq<Life>, o: Map<int, int>, j: int, n: 
             lemma_packets_same(bytes, 0);
         }
     }
-}
-
-/// The limits are `keys_worn` where each datagram given to life `j` is attributed to it.
-pub proof fn lemma_worn_for(h: Seq<Ev>, ls: Seq<Life>, o: Map<int, int>, j: int, a: Seq<Act>)
-    requires
-        all_for(h, ls, o),
-        0 <= j < ls.len(),
-        worn_by(h, o, j, turn_end(h, a) as int, a),
-    ensures
-        keys_worn(h, ls[j], a),
-{
-    lemma_pkts_for(h, ls, o, j, turn_end(h, a) as int);
 }
 
 } // verus!

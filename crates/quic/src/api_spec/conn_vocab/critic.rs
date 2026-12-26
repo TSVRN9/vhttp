@@ -135,14 +135,14 @@ pub proof fn lemma_complete_moves_ack_rejects(old: SpecConn, new: SpecConn, alpn
     super::unfold::lemma_unfold_v_recv(new, k);
 }
 
-/// A poll that sends nothing leaves a NEW_CONNECTION_ID or a RETIRE_CONNECTION_ID waiting though a 1-RTT packet fits
+/// A poll that sends nothing leaves a NEW_CONNECTION_ID waiting, or a RETIRE_CONNECTION_ID that may go, though a 1-RTT packet fits
 /// (RFC 9000 §19.15: a retirement asked for MUST be sent): refused.
 pub proof fn lemma_poll_keeps_cid_frame_rejects(old: SpecConn, new: SpecConn, now: u64)
     requires
         new.v_phase_spec() is Open,
         new.live.complete,
         new.v_stream_fits(),
-        new.cids.local_cids.pending_spec().len() > 0 || new.cids.peer_cids.retires_owed() > 0,
+        new.cids.local_cids.pending_spec().len() > 0 || !new.cids.peer_cids.retires_clear(),
     ensures
         !conn_step_poll_transmit(old, new, now, None),
 {

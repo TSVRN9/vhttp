@@ -188,9 +188,10 @@ pub enum Unit {
 
 /// The connection is told that the server is stopping (RFC 9114 §5.2), or ended (H3_NO_ERROR): with `end`, or when its h3
 /// has not started, so that no request of its was taken, it is ended. One that is over already is only that: it gets no GOAWAY.
+/// It is ended only after it was told.
 pub open spec fn part_step(a: SpecQuicServer, end: bool, now: u64, b: SpecQuicServer) -> bool {
     ||| !end && a.h3s.started && conn_open(a) && exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(a, b, ev)
-    ||| (end || !a.h3s.started || !conn_open(a)) && qs_end_step(a, b, now)
+    ||| (end || !a.h3s.started || !conn_open(a)) && (end ==> qs_told(a)) && qs_end_step(a, b, now)
 }
 
 pub open spec fn conn_open(q: SpecQuicServer) -> bool {

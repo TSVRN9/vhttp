@@ -418,10 +418,6 @@ proof fn lemma_clocked_unit(old: SpecServer, u: Unit, new: SpecServer)
     ensures
         clocked(new.hist, new.last_now),
 {
-    hide(admitted_ok);
-    hide(drew_at);
-    hide(dispatch_ok);
-    hide(sends_chain);
     if !(u is Observe) {
         let _ = crate::compose::lemma_units_frame(old, u, new);
     }

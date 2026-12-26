@@ -211,7 +211,7 @@ proof fn lemma_unused(a: Seq<Act>, n: nat)
     }
 }
 
-proof fn lemma_gen_least(a: Seq<Act>, i: int)
+pub proof fn lemma_gen_least(a: Seq<Act>, i: int)
     requires
         0 <= i < a.len(),
         a[i] matches Act::Sent { ps, gens, .. } && ps.len() > 0 && gens.len() == ps.len() && ps.last().kind is OneRtt,
@@ -433,7 +433,7 @@ proof fn lemma_smallest_low(s0: int, r: Seq<(u64, u64)>)
     }
 }
 
-proof fn lemma_ack_top(x: SpecAck, pn: u64)
+pub proof fn lemma_ack_top(x: SpecAck, pn: u64)
     requires
         ack_contains(x, pn),
     ensures
@@ -1022,6 +1022,7 @@ proof fn lemma_aead_served(h: Seq<Ev>, old: SpecServer, c: quic::route::ConnId, 
         world_ok(old, w) && slots_led(old, w),
         w.owner.submap_of(o2),
         !over(w.ls[w.who[c]]),
+        quictls::api_spec::qs_tls::ran_ok(old.slots[c].q.log, old.slots[c].q.tls),
         b == w.ls[w.who[c]].acts + chain_acts(old, c, now, new),
         w.ls[w.who[c]].acts.len() <= k < b.len(),
     ensures
@@ -1046,7 +1047,7 @@ proof fn lemma_aead_served(h: Seq<Ev>, old: SpecServer, c: quic::route::ConnId, 
     }
     assert(0 <= w.who[c] < w.ls.len());
     crate::home_room::lemma_turn_on(h, old, w, w.who[c]);
-    assert(crate::aead_worn::worn_told(old.hist, w.owner, w.who[c], l.acts, old.slots[c].q)) by {
+    assert(crate::aead_worn::worn_told(old.hist, w.owner, w.who[c], l.acts, old.slots[c].q) && gens_told(old.hist, l.acts, old.slots[c].q)) by {
         reveal(slots_led);
     }
     lemma_early_log(old, c, now, new);
