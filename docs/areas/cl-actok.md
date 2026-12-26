@@ -17,6 +17,7 @@
 | `one_id.rs` | no NEW_CONNECTION_ID gives an ID under two numbers, or the one of our long headers and parameters again (RFC 9000 §5.1): all of a life's packets take their IDs from one list with no repeats |
 | `ids_count.rs` (quic api_spec/ids_held.rs) | a client given one more of our IDs holds no more than its active_connection_id_limit (RFC 9000 §5.1.1): quic keeps the IDs in use within it, each one no longer in use was retired by a frame that came, and a datagram gives only IDs in use |
 | `credit_open.rs` (quic rfc_close.rs `credit_asked`) | a MAX_STREAM_DATA goes only for a stream that a frame of the client is on (RFC 9000 §3.2): quic owes a stream more credit only once bytes of it were read |
+| `close_said.rs` | `close_ok` of every CONNECTION_CLOSE: its reason is one an RFC gives (`closes_known`), nothing was passed over for it (`timely::all_prompt`: every datagram goes out at once with what the life took in since a moment with nothing to end it), and it is the one given before. An APPLICATION_ERROR stands for one code of HTTP/3's, the one of every close before it (`codes_said`): the connection records one code (RFC 9000 §10.2.1, §10.2.3) |
 | placed.rs, stand.rs, when_came.rs | where a datagram's acts stand in the life, and the time of the clock before them |
 | probe_owed.rs, probe_at.rs | a packet given up made room for a probe still owed: over one unit, and at every view |
 | home_lasting.rs | persistent congestion is counted once for two packets, from quic's `ld_anew::theorem_batch_unbroken` |

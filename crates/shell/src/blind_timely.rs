@@ -17,7 +17,7 @@ verus! {
 
 /// What must close the one must close the other.
 #[verifier::spinoff_prover]
-proof fn lemma_must_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_must_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
         must_close(h, cfg, l, a),
@@ -94,7 +94,7 @@ proof fn lemma_once_same(a: Seq<Act>, b: Seq<Act>, n: int, k: int)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_timely_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_timely_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
         closed_promptly(h, cfg, l, a),
@@ -113,7 +113,7 @@ proof fn lemma_timely_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
     }
 }
 
-proof fn lemma_strip_shut(h: Seq<Ev>, a: Seq<Act>)
+pub proof fn lemma_strip_shut(h: Seq<Ev>, a: Seq<Act>)
     ensures
         closed_by_us(h, a) == closed_by_us(h, strip(a)),
     decreases a.len(),

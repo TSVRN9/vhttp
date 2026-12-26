@@ -27,6 +27,8 @@ use crate::sent_from::*;
 use crate::sent_order::*;
 #[allow(unused_imports)]
 use crate::credit_open::*;
+#[allow(unused_imports)]
+use crate::close_said::*;
 use crate::ids_count::*;
 use crate::sent_ids::*;
 #[allow(unused_imports)]
@@ -98,7 +100,8 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
             // `goaways_after`: past its SETTINGS our control stream goes on only after a clock read that came after the stop
             !all_through(h, a, stream_id)
         },
-        SpecFrame::ConnectionClose { app, error_code, .. } => close_ok(h, cfg, l, a, k, app, error_code),
+        // `close_said`
+        SpecFrame::ConnectionClose { .. } => true,
         // `sent_order`, `credit_open`
         SpecFrame::MaxData(_) | SpecFrame::MaxStreamData { .. } | SpecFrame::MaxStreams { .. } | SpecFrame::DataBlocked(_) | SpecFrame::StreamDataBlocked { .. } | SpecFrame::StreamsBlocked { .. } => true,
         SpecFrame::ResetStream { stream_id, error_code, .. } => {
@@ -145,13 +148,6 @@ pub open spec fn packet_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     )
 }
 
-/// The connection ends for what is not shown to leave its datagrams nothing but their close: an error only HTTP/3 sees (rows mm-end-request,
-/// mm-end-reset).
-#[verifier::opaque]
-pub open spec fn ends_else(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    exists|c: u64| #[trigger] app_ends(h, cfg, l, a, c)
-}
-
 /// Of `spent` (row cl-spent-ack): four bytes tell no number of a space in use any more; or the Handshake key sealed all it may and TLS,
 /// after it had completed the handshake, refused a later message, which `discarded` reads as not complete.
 #[verifier::opaque]
@@ -195,7 +191,6 @@ pub open spec fn dgram_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
     &&& window_left(h, cfg, l, a, at, ps)
     // mm-burst-pump
     &&& counts ==> burst(h, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
-    &&& ends_else(h, cfg, l, a) ==> only_closes(ps)
     &&& closed_by_us(h, a) is Some ==> heard_since(h, cfg, l, a, at)
     &&& !unnumbered(h, cfg, l, a)
 }
@@ -283,7 +278,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& room_kept(h, l) && amp_kept(h, l) && echoes_kept(h, l)
     &&& rulings_kept(h, cfg, l) && (stays(h, l) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l)) && windows_fit(h, cfg, l)
     &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
-    &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
+    &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && closes_ok_all(h, cfg, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, l)
 }
 
@@ -312,7 +307,7 @@ spec fn frame_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>,
     &&& crate::goaway_sent::goaway_let(h, a, f)
     &&& abort_let(h, l, a, f)
     &&& f matches SpecFrame::NewConnectionId { seq, cid, .. } ==> id_numbered(s, seq, cid)
-    &&& crate::one_id::frame_single(h, l, a, s, f) && id_counted(h, cfg, l, a, s, f) && credit_opened(h, a, f)
+    &&& crate::one_id::frame_single(h, l, a, s, f) && id_counted(h, cfg, l, a, s, f) && credit_opened(h, a, f) && close_fine(h, cfg, l, a, k, f)
 }
 
 /// What is proved of a STREAM frame, but for its order.
@@ -369,6 +364,7 @@ proof fn lemma_other_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
     reveal(frame_left);
     reveal(id_counted);
     reveal(credit_opened);
+    reveal(close_fine);
 }
 
 #[verifier::spinoff_prover]
@@ -460,7 +456,7 @@ spec fn packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, 
 #[verifier::spinoff_prover]
 proof fn lemma_frame_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int, i: int)
     requires
-        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && ids_numbered(h, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l),
+        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && ids_numbered(h, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && closes_ok_all(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
         0 <= j < l.acts[n]->Sent_ps.len(),
@@ -504,13 +500,14 @@ proof fn lemma_frame_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int, i
     crate::one_id::lemma_single_frame(h, l, n, j, i);
     lemma_counted_frame(h, cfg, l, n, j, i);
     lemma_opened_frame(h, l, n, j, i);
+    lemma_fine_frame(h, cfg, l, n, j, i);
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int)
     requires
         dgrams_sealed(h, cfg, l) && room_kept(h, l) && numbers_rise(h, l) && params_told(h, cfg, l),
-        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && ids_numbered(h, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l),
+        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && ids_numbered(h, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && closes_ok_all(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
         0 <= j < l.acts[n]->Sent_ps.len(),
@@ -751,22 +748,54 @@ proof fn lemma_ending_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         errors_end(h, cfg, l),
         close_last(l),
+        reads_heard(h, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
-        ends_else(h, cfg, l, l.acts.take(n)) ==> only_closes(l.acts[n]->Sent_ps),
         shut_had(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_ps),
         ending(h, cfg, l, l.acts.take(n)),
     ensures
         only_closes(l.acts[n]->Sent_ps),
 {
-    reveal(ends_else);
-    reveal(shut_had);
     let a = l.acts.take(n);
-    if closed_by_us(h, a) is Some {
-        let i = lemma_closed_at(h, a);
-        assert(a[i] == l.acts[i]);
-        assert(close_again(l.acts[i]->Sent_ps, l.acts[n]->Sent_ps));
+    if must_close(h, cfg, l, a) {
+        lemma_must_shuts(h, cfg, l, n);
+    } else if closed_by_us(h, a) is Some {
+        lemma_again_shut(h, l, n);
+    } else {
+        reveal(shut_had);
     }
+}
+
+/// Something had to end the connection: what follows is a close.
+#[verifier::spinoff_prover]
+proof fn lemma_must_shuts(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        errors_end(h, cfg, l),
+        reads_heard(h, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+        must_close(h, cfg, l, l.acts.take(n)),
+    ensures
+        only_closes(l.acts[n]->Sent_ps),
+{
+    lemma_close_ends(h, cfg, l, n);
+}
+
+/// We had closed: what follows is that close.
+#[verifier::spinoff_prover]
+proof fn lemma_again_shut(h: Seq<Ev>, l: Life, n: int)
+    requires
+        close_last(l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+        closed_by_us(h, l.acts.take(n)) is Some,
+    ensures
+        only_closes(l.acts[n]->Sent_ps),
+{
+    let a = l.acts.take(n);
+    let i = lemma_closed_at(h, a);
+    assert(a[i] == l.acts[i]);
+    assert(close_again(l.acts[i]->Sent_ps, l.acts[n]->Sent_ps));
 }
 
 /// The packets of a datagram.
@@ -814,10 +843,9 @@ proof fn lemma_packets_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 proof fn lemma_dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         dgrams_sealed(h, cfg, l) && amp_kept(h, l) && all_fresh(h, cfg, l),
-        errors_end(h, cfg, l) && close_last(l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_news(l) && crate::asks::dgrams_asked(h, l),
+        errors_end(h, cfg, l) && close_last(l) && reads_heard(h, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_news(l) && crate::asks::dgrams_asked(h, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
-        ends_else(h, cfg, l, l.acts.take(n)) ==> only_closes(l.acts[n]->Sent_ps),
         shut_had(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_ps),
     ensures
         dgram_had(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens),
@@ -1417,7 +1445,7 @@ proof fn lemma_had_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_had(h, cfg, l),
     ensures
-        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && ids_numbered(h, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l),
+        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && ids_numbered(h, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && closes_ok_all(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l),
 {
     reveal(life_had);
 }
@@ -1461,9 +1489,6 @@ proof fn lemma_sent_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     let a = l.acts.take(n);
     let (at, ps, gens) = (l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens);
     assert(dgram_had(h, cfg, l, a, at, ps, gens)) by {
-        assert(ends_else(h, cfg, l, a) ==> only_closes(ps)) by {
-            reveal(dgram_left);
-        }
         reveal(life_had);
         assert(!unnumbered(h, cfg, l, a)) by {
             reveal(dgram_left);
@@ -1726,6 +1751,7 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     lemma_counted_whole(h, cfg, l, m);
     lemma_credits_opened(h, cfg, y.run, y.units, y.ls, j);
     lemma_opened_whole(h, cfg, l, m);
+    lemma_closes_ok_all(h, cfg, y.run, y.units, y.ls, j, m);
     crate::one_id::lemma_list_whole(h, cfg, l, m);
     reveal(life_had);
 }

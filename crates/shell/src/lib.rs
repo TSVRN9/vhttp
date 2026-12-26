@@ -337,6 +337,9 @@ pub mod timely;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod blind_timely;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod close_said;
 #[cfg(verus_keep_ghost)]
 pub mod rested;
 /// Proof only.

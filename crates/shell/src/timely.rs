@@ -75,7 +75,7 @@ proof fn lemma_empty_end(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 
 /// Every stream whose bytes must end the connection is a unidirectional one or a request's.
 #[verifier::spinoff_prover]
-proof fn lemma_must_split(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>)
+pub proof fn lemma_must_split(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>)
     requires
         !must_end(h, cfg, m, a),
         forall|x: u64| x % 2 == 1 ==> #[trigger] h3_read(a, x) == (0nat, false),
@@ -976,14 +976,28 @@ proof fn lemma_life_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         tp_known(h, cfg, l.tp),
     ensures
         closes_timely(h, cfg, l),
+        all_prompt(h, cfg, l),
 {
     hide(closed_promptly);
+    assert(all_prompt(h, cfg, l)) by {
+        reveal(all_prompt);
+        assert forall|n: int| 0 <= n < l.acts.len() && (#[trigger] l.acts[n]) is Sent implies closed_promptly(h, cfg, l, l.acts.take(n)) by {
+            assert(sent_due(h, cfg, l, n));
+            lemma_due_timely(h, cfg, l, l.acts.take(n));
+        }
+    }
     assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_timely(h, cfg, l, l.acts.take(n), ps)) by {
         if l.acts[n] is Sent {
             assert(sent_due(h, cfg, l, n));
             lemma_due_timely(h, cfg, l, l.acts.take(n));
         }
     }
+}
+
+/// Every datagram of the life went out at once with what it took in since a moment with nothing to end the connection.
+#[verifier::opaque]
+pub open spec fn all_prompt(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() && (#[trigger] l.acts[n]) is Sent ==> closed_promptly(h, cfg, l, l.acts.take(n))
 }
 
 /// `closes_timely` of every life of a run.
@@ -997,6 +1011,7 @@ pub proof fn lemma_lift_timely(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         0 <= j < ls.len(),
     ensures
         closes_timely(h, cfg, ls[j]),
+        all_prompt(h, cfg, ls[j]),
 {
     hide(server_ok_run);
     lemma_due_upto(h, cfg, run, units, units.len() as int);

@@ -1527,6 +1527,7 @@ mod crates/shell/src/lib.rs pub blind_reads ;
 mod crates/shell/src/lib.rs pub first_read ;
 mod crates/shell/src/lib.rs pub timely ;
 mod crates/shell/src/lib.rs pub blind_timely ;
+mod crates/shell/src/lib.rs pub close_said ;
 mod crates/shell/src/lib.rs pub rested ;
 mod crates/shell/src/lib.rs pub client_reset ;
 mod crates/shell/src/lib.rs pub goaway ;
