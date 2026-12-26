@@ -172,3 +172,9 @@ left-out turns count in it: use one over the whole run (`asides_few`).
   Name what the number is of (this byte, this request): a sum over all streams goes up with whatever else comes in.
 - **A premise about a state at every moment is often false for a few moments** (`replies_due`: no output waits). Before you ask for it, run the client that makes it false. Then ask how long, not whether, and leave the count room for it.
 - **An attack that fails must fail for the reason you write down.** Vary what the attacker holds back (its first burst, its pace, its acknowledgements), and check that the test's server does all that the shell does between datagrams.
+
+## From cl-recvfix
+- **A verdict on what came "after" needs both sides' first moment.** "A close is allowed once the client closed" let the server close twice with a code whose ground came after the client's close. Ask where in the acts the ground first holds
+  (`master::ours_first`), not whether it holds at the end.
+- **The converse of a clause over a log is an invariant of its own.** "Every ID marked as used was sent to" (`used_sent`) was carried; "every ID sent to is marked" (`cid_went::log_marked`) was not, and only that one says that a reset is not
+  passed over. In quic it went into `q_tied`: every op already hands that on, so three frames gained a clause each and no exec fn changed. Check the `sat` witness of the send at once: it had to say under which ID its PING goes.
