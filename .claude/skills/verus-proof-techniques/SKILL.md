@@ -523,3 +523,7 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **`hide(X)` in a `spinoff_prover` lemma from which nothing reaches `X` crashes the whole crate's check** (`undeclared variable fuel%..`), not dev.sh, which says "reaches nothing here and was left out": take it out.
 - **A fact of one unit, over the run, for one field more in an existing record**: `gone::Else` had `till`, got `mute`, and the induction that was there carried it (one conjunct in `state_told`, one in quictls' `call_over`).
 - **A lemma whose requires grew needs its users checked**: dev.sh takes a callee's contract as met. `grep -rn NAME crates` and give the users as targets.
+- **A lemma over the run that a neighbour can push over is two lemmas in one.** `gone_tied::lemma_sent_in_turn` and `lemma_tied` (5% and 24% alone, 150% beside two new specs), `gone_kept::lemma_ender` (150%): hides, no hides and a module of their
+  own did not steady them. One lemma for each fact of one unit, with `hide(server_ok_run)` as its only hide; the induction and the reasoning over sequences in another, whose requires have the facts flat. Then 2%, 20%, 10%, whatever stands beside them.
+- **`reveal` one opaque relation in a body that carries the whole run, and it loops** (`gone_first::lemma_slot_after` 221%): a lemma of three lines that reveals it over its own arguments, called there.
+- **One lemma for "what this unit gave", with the two parts as its result** (`gone_kept::lemma_unit_parts`): three lemmas that each unfolded it took 80% and more, and 20% over its ensures.

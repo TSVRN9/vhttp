@@ -8,4 +8,4 @@
 - **Fix**: `waits_open` (the wait of a connection that nothing had ended has its bound, whatever follows); the ground is gone from the two specs; `gone_kept` in `recovery_proved`, with the first close tied to the time of the end.
 - **Catch**: `critic::slept::lemma_last_wait_rejects`, `critic::gone::lemma_forgot_soon_rejects`, `lemma_hasty_kept_rejects`.
 - **Evidence**: with `gone_known` and `gone_waited` alone the history of `lemma_forgot_soon_rejects` was accepted: its close is a ground of both (`gone_else`).
-- **Sweep**: the other excuses of `gone_else`: the client's close and a packet or TLS call that ends the connection (row e5-deadlines (1)), several addresses (row mm-rec-paths), and `unproved` in `waits_open` (the same row, (4)).
+- **Sweep**: the other excuses of `gone_else`: the client's close and a packet or TLS call that ends the connection (of a packet that was refused, and of the last packet taken, the first of its datagram, since `gone_kept` and `gone_took`; the rest is row e5-deadlines (1)), several addresses (row mm-rec-paths), and `unproved` in `waits_open` (the same row, (4)).

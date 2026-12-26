@@ -7,7 +7,7 @@ Brief R7 (`gone_ok` and `Wake`). Rows E3 and E5 of [the master theorem](../maste
 | E5, the ground of every drop | done: `gone_known` in `accounts_proved` (`master/gone.rs`, `gone.rs`, `gone_told.rs`; of the whole lives `blind_gone.rs`) |
 | E5, the idle timeout and the handshake's deadline | done of a life with one address: `gone_waited` in `recovery_proved` (`gone_waited.rs`, `home_end.rs`) |
 | E3, the wait ends by them | done of the same lives, for every wait of a connection that was open when it began, the last one too: `woken_by` in `recovery_proved` (`master/slept.rs`, `slept.rs`) |
-| E5, how long a closed connection is kept (`end_at`) | done of one that ended by itself, at one address: `gone_kept` ([cl-wake](cl-wake.md)); else open: row e5-deadlines |
+| E5, how long a closed connection is kept (`end_at`) | done at one address of one that ended by itself, for a packet it refused, or for the last packet it took if that was its datagram's first: `gone_kept`, `gone_took` ([cl-wake](cl-wake.md)); else open: row e5-deadlines |
 
 ## What is said
 

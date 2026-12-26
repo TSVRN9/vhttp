@@ -186,6 +186,8 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 ## From cl-wake
 - **An `exists n` for "when it ended" has to be tied to something seen.** "Kept for three PTOs from some point after which it did nothing" is met by the last word before a long silence. Tie it to the act that shows the end (the first close is sent at that time).
 - **The moment may lie inside an act** (`Act::Opened` is a whole packet): state the least and the greatest over the frames (`kept_upto`), or leave that case out of the clause and say so in its comment and its row.
+- **Prove the bound of your own server early; it finds the clause's mistakes.** `kept_cut` counted a backoff that recovery had dropped before the packet's first frame (MM-186): no critic had thought of it, and the first try at the lemma did.
+- **State a new clause for the part that is provable, with a guard in the acts' own words** (`took_last`: the last packet taken, its datagram's first), thread it through the critics, and only then lift: the guard says in the row what is still missing.
 
 ## From cl-final
 - **An open premise is an implication in `ensures`, in one named predicate** (`assembly::unproved ==> master`), never a `requires`: unverified code calls the entry points. Show that the predicate can be met (`lemma_unproved_boot`), and
