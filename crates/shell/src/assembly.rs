@@ -2,8 +2,7 @@
 //! and from what is not proved yet. All that is not proved stands in one place, `unproved`, a conjunct for each thing, by name. When one is
 //! proved, its conjunct goes from there, its lemma is called in `theorem_master`, and nothing else changes; when none is left, `boot`,
 //! `turn`, `part` and `stop` ensure `master` as it stands. Until then `unproved(..) ==> master(..)` claims no more than it says: docs/master-theorem.md,
-//! "What is left" (carryover cl-final), has each
-//! conjunct with its row, and which of them our server is known not to meet.
+//! "What is left" (carryover cl-final), has each conjunct with its rows, and which of them our server is known not to meet.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
