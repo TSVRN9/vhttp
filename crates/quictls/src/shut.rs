@@ -603,6 +603,32 @@ pub proof fn lemma_still_ends(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     }
 }
 
+/// The calls that read no clock leave an open connection open.
+#[verifier::spinoff_prover]
+pub proof fn lemma_still_open(old: SpecQuicServer, new: SpecQuicServer)
+    requires
+        still_call(old, new),
+    ensures
+        old.h3s.conn.v_phase_spec() is Open ==> new.h3s.conn.v_phase_spec() is Open,
+{
+    let (a, b) = (old.h3s.conn, new.h3s.conn);
+    lemma_unfold_v_phase_spec(a);
+    lemma_unfold_v_phase_spec(b);
+    if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) {
+    } else if qs_retire_step(old, new) {
+        lemma_issues_retire(old, new);
+    } else if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) {
+        reveal(h3s_step_shutdown);
+    } else if exists|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, e, x) {
+        reveal(respond_step);
+        reveal(h3s_step_send_response);
+    } else {
+        reveal(send_body_step);
+        reveal(h3s_step_send_body);
+    }
+}
+
 /// Every call at `t`, of a server whose connection was already there.
 pub open spec fn call_at(old: SpecQuicServer, new: SpecQuicServer, t: u64) -> bool {
     ||| exists|d: Seq<u8>, path: PathId, r: SpecRand, ev: Seq<AppEvent>| #[trigger] receive_step(old, d, path, t, r, new, ev)
