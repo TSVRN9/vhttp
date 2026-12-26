@@ -50,7 +50,7 @@ pub open spec fn c_life(cfg: SpecConfig, p: SpecPlain, ch: Seq<u8>, pool: Seq<u8
 
 /// The clocks of the run: the closing period is over when it wakes.
 pub open spec fn long_enough(read: u64, later: u64) -> bool {
-    read + first_closing() <= later
+    read + first_closing() <= later < u64::MAX
 }
 
 proof fn lemma_first_period()

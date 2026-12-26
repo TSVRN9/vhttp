@@ -118,7 +118,7 @@ pub open spec fn booted(s: SpecServer) -> bool {
 /// What `record` takes: an `Io` observation `observe_ok` admits, a clock read with its monotone `now`.
 pub open spec fn observable(e: Ev, last_now: u64) -> bool {
     match e {
-        Ev::Clock { read, now, .. } => now == if read > last_now {
+        Ev::Clock { read, now, .. } => read < u64::MAX && now == if read > last_now {
             read
         } else {
             last_now

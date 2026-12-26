@@ -948,10 +948,10 @@ pub struct Host<S: Sys> {
     pub until: Option<u64>,
 }
 
-/// The monotone clock in µs, held at the ends of `u64`.
+/// The monotone clock in µs, from 0 to the last but one of `u64` (`Io::clock`).
 pub open spec fn micros(s: i64, ns: i64) -> int {
     let us = (if s < 0 { 0 } else { s as int }) * 1_000_000 + (if ns < 0 { 0 } else { ns as int }) / 1000;
-    if us > u64::MAX { u64::MAX as int } else { us }
+    if us >= u64::MAX { u64::MAX - 1 } else { us }
 }
 
 fn micros_x(s: i64, ns: i64) -> (r: u64)
@@ -969,8 +969,8 @@ fn micros_x(s: i64, ns: i64) -> (r: u64)
         ns as u128
     };
     let us = s * 1_000_000 + ns / 1000;
-    if us > u64::MAX as u128 {
-        u64::MAX
+    if us >= u64::MAX as u128 {
+        u64::MAX - 1
     } else {
         us as u64
     }

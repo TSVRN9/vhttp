@@ -911,7 +911,7 @@ proof fn lemma_few_of(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
 }
 
 /// **E6 of one duty.** From clock read `m` to clock read `n` life `j` has `d` to do; then the turns between in which it could have done
-/// it are few. (At the clock's last value, 2^64 - 1 microseconds, no timer can be moved past it.)
+/// it are few. (At the clock's last value, 2^64 - 1 microseconds, no timer could be moved past it; it is never read: `lemma_clock_ends`.)
 #[verifier::spinoff_prover]
 pub proof fn lemma_moves(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, m: int, n: int, d: Duty)
     requires
@@ -1034,6 +1034,22 @@ pub open spec fn all_move(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d)
 }
 
+/// No turn has the clock's last value for its time: no read is it (`clock_ok`), and a turn's time is one that was read.
+proof fn lemma_clock_ends(h: Seq<Ev>, at: int)
+    requires
+        one_clock(h),
+        0 <= at < h.len(),
+        h[0] is Start,
+    ensures
+        ev_now(h[tick_of(h, at)]) < u64::MAX,
+    decreases at,
+{
+    if at > 0 {
+        lemma_clock_ends(h, at - 1);
+        assert(clock_ok(h, at));
+    }
+}
+
 /// The schedule `r` of the server's own account `y` (`story::accounted_by`): `Server` keeps both, of one run.
 pub open spec fn told_of(r: Run, y: Story) -> Told {
     Told { r, run: y.run, units: y.units, at: choose|at: Seq<int>| #[trigger] woven_at(r, y.run, y.units, at) }
@@ -1051,7 +1067,6 @@ pub proof fn theorem_moves(r: Run, v: SpecServer, next: bool, y: Story)
         lives_asleep(told_of(r, y), v.hist, v.cfg, y.whole()),
         replies_soon(told_of(r, y), v.hist, v.cfg, y.whole()),
         crate::tp_ids::params_wide(v.cfg),
-        forall|x: int| 0 <= x < v.hist.len() && #[trigger] v.hist[x] is Clock ==> ev_now(v.hist[x]) < u64::MAX,
     ensures
         all_move(v.hist, v.cfg, y.whole()),
 {
@@ -1059,7 +1074,11 @@ pub proof fn theorem_moves(r: Run, v: SpecServer, next: bool, y: Story)
     lemma_told_ok(r, v, next, y);
     lemma_slots_rest(t, h, cfg, ms);
     crate::soon::lemma_done_soon(t, h, cfg, y.ls, ms);
+    lemma_account_lives(h, cfg, y);
     lemma_clocks(h);
+    assert forall|x: int| 0 <= x < h.len() && #[trigger] h[x] is Clock implies ev_now(h[x]) < u64::MAX by {
+        lemma_clock_ends(h, x);
+    }
     assert forall|j: int, m: int, n: int, d: Duty| 0 <= j < ms.len() implies #[trigger] moves(h, cfg, ms, j, m, n, d) by {
         lemma_moves(t, h, cfg, y.ls, ms, j, m, n, d);
     }
@@ -1100,6 +1119,7 @@ proof fn lemma_account_lives(h: Seq<Ev>, cfg: SpecConfig, y: Story)
     requires
         accounted_by(h, cfg, y),
     ensures
+        begins_with(h, cfg) && one_clock(h),
         server_ok_run(h, cfg, y.run, y.units),
         lives_are(y.run, y.units, y.ls) && same_lives(y.ls, y.whole()),
         ticks_all(h, y.ls),
