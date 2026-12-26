@@ -192,3 +192,11 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **An open arm often closes by one conjunct in the reason that already travels** (`few_uni`, `closed_for`). Look whether a private invariant has the fact (`done_told`) and export it through `qs_inv` before you plan an induction.
 - **Fetch the integration branch before each row you take, not only before the handover.** Three clauses and two rows were done twice here, since another area landed them while this one worked; the area docs of the branches under way name their rows.
 - **A new `pub spec fn` in master: grep its name in every file of `master*` too.** A second one in a submodule compiles there and gives another function to who globs `master::*`.
+
+## From cl-final
+- **An open premise is an implication in `ensures`, in one named predicate** (`assembly::unproved ==> master`), never a `requires`: unverified code calls the entry points. Show that the predicate can be met (`lemma_unproved_boot`), and
+  say in docs/master-theorem.md of which lawful runs it is false: there the implication says nothing.
+- **Derive before you assume.** `asleep_ok` at every wait looked like a premise beside `lives_asleep`; it follows from it, with what the run says of the clock's unit (`assembly::lemma_slept`).
+- **A theorem that joins large specs: one opaque name for each conjunct, one lemma that proves it, one that unfolds.** `lemma_accounts`, `lemma_life` and `lemma_received` ran out (150%) with five to eight `hide`s in one body; cut so, all but one
+  are under 7% (dev, seed 0).
+- **Do not start a carryover id with a word that a document's name starts with** (`master-`): carryovers.sh then reads every `docs/master-theorem.md` in a comment as an id.
