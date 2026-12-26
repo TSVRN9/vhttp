@@ -618,6 +618,8 @@ proof fn lemma_born_shape(log: Seq<TlsCall>, at: int, r: int, a: Seq<Act>, ss: S
     ensures
         a == a.take(1) + a.skip(1),
         unmoved(a.skip(1)),
+        a[0] matches Act::Opened { at: b, .. } ==> b == at,
+        a[0] matches Act::Refused { at: b, .. } ==> b == at,
         a[0] is Refused ==> exists|i: int| 0 <= i < log.len() && #[trigger] log[i] is Bad && kept(log[i]),
 {
     let ys = log_acts(log, 1, log.len() as int, at, r, 0);
