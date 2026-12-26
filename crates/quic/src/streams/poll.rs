@@ -229,32 +229,7 @@ impl Streams {
                 None => None,
             };
             if let Some((code, fs)) = pr {
-                proof {
-                    let p = self.entries@[i as int].send->0;
-                    p.lemma_wf();
-                    assert(self.resets@.contains_key(id) && self.resets@[id].0 == code);
-                    lemma_part_at(*self, i as int);
-                }
-                let ghost oo = out@;
-                if emit(
-                    Frame::ResetStream { stream_id: id, error_code: code, final_size: fs },
-                    room,
-                    out,
-                    Ghost(s0),
-                    Ghost(pre),
-                    Ghost(budget),
-                    Ghost(*self),
-                ) {
-                    let ghost sm = *self;
-                    self.marks = Ghost(self.marks@.sent(out@.last()@));
-                    proof {
-                        lemma_says(sm.marks@, out@.last()@, RecFrame::ResetStream { id, code, final_size: fs });
-                        lemma_marked(s0, sm, *self, pre.len() as int, out@, Some(id));
-                        lemma_tidy_same(sm, *self);
-                        lemma_credit_tx_push(s0, sm, *self, pre.len() as int, oo, out@.last());
-                    }
-                    self.commit_reset_at(k, Ghost(i), Ghost(s0), Ghost(pre.len() as int), Ghost(out@));
-                }
+                self.poll_reset_at(k, Ghost(i), code, fs, room, out, Ghost(s0), Ghost(pre), Ghost(budget));
             }
             proof {
                 lemma_entries_bound(*self);
@@ -264,6 +239,71 @@ impl Streams {
             proof {
                 i = (i + 1) as usize;
             }
+        }
+    }
+
+    /// The RESET_STREAM that entry `i` waits to send, if it fits (split from `poll_resets` for the rlimit).
+    #[verifier::spinoff_prover]
+    fn poll_reset_at(
+        &mut self,
+        k: u64,
+        Ghost(i): Ghost<usize>,
+        code: u64,
+        fs: u64,
+        room: &mut usize,
+        out: &mut Vec<Frame>,
+        Ghost(s0): Ghost<Streams>,
+        Ghost(pre): Ghost<Seq<Frame>>,
+        Ghost(budget): Ghost<nat>,
+    )
+        requires
+            kept(s0, *old(self)),
+            sends_same(s0, *old(self)),
+            out_ok(s0, pre, budget, old(out)@, *old(room)),
+            out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
+            no_piece(old(out)@, pre.len() as int),
+            i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
+            old(self).entries@[i as int].send matches Some(p) && p.pending_reset_spec() == Some((code, fs)),
+        ensures
+            kept(s0, *final(self)),
+            sends_same(s0, *final(self)),
+            out_ok(s0, pre, budget, final(out)@, *final(room)),
+            out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
+            no_piece(final(out)@, pre.len() as int),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let id = k;
+        proof {
+            lemma_entries_bound(*self);
+            lemma_id_bound(*self, i as int);
+            assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni));
+            let p = self.entries@[i as int].send->0;
+            p.lemma_wf();
+            assert(self.resets@.contains_key(id) && self.resets@[id].0 == code);
+            lemma_part_at(*self, i as int);
+        }
+        let ghost oo = out@;
+        if emit(
+            Frame::ResetStream { stream_id: id, error_code: code, final_size: fs },
+            room,
+            out,
+            Ghost(s0),
+            Ghost(pre),
+            Ghost(budget),
+            Ghost(*self),
+        ) {
+            let ghost sm = *self;
+            self.marks = Ghost(self.marks@.sent(out@.last()@));
+            proof {
+                lemma_says(sm.marks@, out@.last()@, RecFrame::ResetStream { id, code, final_size: fs });
+                lemma_marked(s0, sm, *self, pre.len() as int, out@, Some(id));
+                lemma_tidy_same(sm, *self);
+                lemma_credit_tx_push(s0, sm, *self, pre.len() as int, oo, out@.last());
+            }
+            self.commit_reset_at(k, Ghost(i), Ghost(s0), Ghost(pre.len() as int), Ghost(out@));
         }
     }
 

@@ -12,6 +12,8 @@ use crate::reads::*;
 use crate::resets::*;
 use crate::said::*;
 use crate::share::*;
+#[cfg(verus_keep_ghost)]
+use crate::theorem::slots_held;
 use crate::theorem::*;
 use crate::woven::*;
 use quic::frame::SpecFrame;
