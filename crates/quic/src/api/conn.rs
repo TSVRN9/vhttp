@@ -150,8 +150,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::p4d_pipe::pn_inv(v)
     // RFC 9000 A.3: a packet number is decoded against the highest one processed.
     &&& crate::api_spec::pipe_step::largest_ok(v)
-    // RFC 9000 §13.2: an ACK of what the 1-RTT space remembers fits a datagram (api_spec/ack_due.rs).
-    &&& v.spaces.recv_1.wf()
+    // RFC 9000 §13.2: an ACK of what the Handshake or the 1-RTT space remembers fits a datagram (api_spec/ack_due.rs).
+    &&& v.spaces.recv_h.wf() && v.spaces.recv_1.wf()
     // The CRYPTO receive streams are well formed, so `CryptoStream::lemma_read_arrived` applies: what `crypto_read` hands
     // over is what arrived (RFC 9000 §19.6).
     &&& forall|k: PacketKind| (#[trigger] v.v_crx_spec(k)).wf()
@@ -186,6 +186,9 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::conn_held::held(v)
     // ... and so is every piece of CRYPTO or STREAM data that counts as in flight (api_spec/conn_flown.rs).
     &&& crate::api_spec::conn_flown::flown(v)
+    // ... and every byte of the handshake's CRYPTO data that counts as acknowledged was in a packet acknowledged (api_spec/conn_crypt.rs).
+    &&& crate::api_spec::conn_crypt::conn_crypt(v)
+    &&& crate::api_spec::conn_crypt::ctx_sound(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.

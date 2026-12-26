@@ -75,7 +75,7 @@ pub proof fn lemma_window_told(s: Streams, id: u64)
 {
     let k = lemma_part_of(s, id);
     s.entries@[k].recv->0.lemma_wf();
-    s.entries@[k].recv->0.lemma_undue();
+    s.entries@[k].recv->0.lemma_part_undue();
 }
 
 /// The same of the connection's limit;
@@ -642,7 +642,7 @@ proof fn lemma_reserved(s: Streams, k: int)
             }
             p.lemma_td();
             {
-                p.lemma_held_why();
+                p.lemma_unsent_why();
                 if p.sent_end_spec() >= p.all_written().len() {
                     let q = choose|q: (u64, u64)| #[trigger] p.flight_spec().contains(q) && q.0 < q.1;
                     assert(s.tx_flight(id).contains(q));
@@ -855,26 +855,6 @@ pub proof fn lemma_no_room_cut(s: Streams, id: u64) -> (js: Seq<u64>)
         }
     }
     js
-}
-
-/// A stream that was reset has nothing in flight.
-pub proof fn lemma_reset_grounded(s: Streams, id: u64)
-    requires
-        s.wf(),
-        s.tx_clear(),
-        flying_on(s, id),
-    ensures
-        !s.send_reset(id),
-{
-    if s.tx_part(id) is Some {
-        let k = lemma_part_entry(s, id);
-        let p = s.entries@[k].send->0;
-        p.lemma_wf();
-        if p.reset_spec() is Some {
-            p.lemma_sets_idle();
-            p.lemma_none_flying();
-        }
-    }
 }
 
 impl Streams {

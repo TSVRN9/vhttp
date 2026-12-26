@@ -435,6 +435,7 @@ pub proof fn lemma_unfold_v_crypto_kept_sent(this: SpecConn, o: SpecConn)
             &&& this.v_crypto_recv_kept(o, None, 0)
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
             &&& this.v_tp_same(o)
+            &&& crypt(o.crypto.ctx_i, o.crypto.ctx_h, o.ld) ==> crypt(this.crypto.ctx_i, this.crypto.ctx_h, this.ld)
         }),
 {
 }
@@ -1918,6 +1919,7 @@ pub proof fn lemma_unfold_v_written_same(this: SpecConn, o: SpecConn)
             &&& this.crypto.ctx_i.all_written() == o.crypto.ctx_i.all_written()
             &&& this.crypto.ctx_h.all_written() == o.crypto.ctx_h.all_written()
             &&& this.v_tls_out() == o.v_tls_out()
+            &&& crypt(o.crypto.ctx_i, o.crypto.ctx_h, o.ld) ==> crypt(this.crypto.ctx_i, this.crypto.ctx_h, this.ld)
         }),
 {
 }

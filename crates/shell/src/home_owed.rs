@@ -320,7 +320,7 @@ pub open spec fn slot_done(q: SpecQuicServer) -> bool {
 
 /// What the acts' room gives loss recovery.
 #[verifier::spinoff_prover]
-proof fn lemma_unheld(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr)
+pub proof fn lemma_unheld(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr)
     requires
         seen_all(h, cfg, l, a, r, m, x),
         !rec_has_backlog(r.now_state().v),

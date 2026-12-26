@@ -1779,7 +1779,7 @@ impl RecvStream {
     }
 
     /// In Recv, not stopped and with no update pending: half the window or more is left to the client, or there is no larger limit.
-    pub proof fn lemma_undue(&self)
+    pub proof fn lemma_part_undue(&self)
         requires
             self.wf(),
             self.rfc().state is Recv,
@@ -2656,7 +2656,8 @@ impl RecvStream {
     /// A RESET_STREAM frame's error code and final size, with `conn_room` bytes of connection
     /// credit left. `Ok(n)`: the stream consumed `n` more bytes of connection credit. A reset drops
     /// the buffer: at most `c_rfree()` buffers freed.
-    pub fn on_reset(&mut self,
+    pub fn on_reset(
+        &mut self,
         code: u64,
         final_size: u64,
         conn_room: u64,

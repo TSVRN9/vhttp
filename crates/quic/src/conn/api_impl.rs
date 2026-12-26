@@ -75,7 +75,7 @@ impl ConnApi for Connection {
 
     closed spec fn wf(&self) -> bool {
         Connection::wf(self) && self.settled() && self.burst_live() && conn_tied(self.view_spec()) && named_told(self.view_spec()) && numbered(self.view_spec()) && acks_named(self.view_spec())
-            && hs_logged(self.view_spec()) && held(self.view_spec())
+            && hs_logged(self.view_spec()) && held(self.view_spec()) && crate::api_spec::conn_crypt::conn_crypt(self.view_spec())
     }
 
     closed spec fn mem_len(&self) -> nat {

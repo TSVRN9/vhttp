@@ -82,6 +82,7 @@ pub proof fn lemma_conn_inv(c: Connection)
 
         crate::api_spec::ld_acked::acks_named(c.view_spec()),
         crate::api_spec::conn_held::held(c.view_spec()),
+        conn_crypt(c.view_spec()),
     ensures
         conn_inv(c.view_spec()),
 {
@@ -132,6 +133,9 @@ pub proof fn lemma_conn_inv(c: Connection)
     Connection::lemma_parts_facts(c);
     reveal(parts::wf_parts);
     lemma_bridge_closes();
+    assert(crate::api_spec::conn_crypt::ctx_sound(v)) by {
+        super::helpers::lemma_ctx_both(c);
+    }
     c.lc.lemma_close_owed();
     c.lemma_conn_peer_inv();
     c.lemma_ev_len();

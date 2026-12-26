@@ -193,6 +193,8 @@ pub mod home_new;
 #[cfg(verus_keep_ghost)]
 pub mod home_early;
 #[cfg(verus_keep_ghost)]
+pub mod home_crypto;
+#[cfg(verus_keep_ghost)]
 pub mod home_over;
 #[cfg(verus_keep_ghost)]
 pub mod home_replies;
@@ -210,6 +212,8 @@ pub mod gone;
 pub mod gone_told;
 #[cfg(verus_keep_ghost)]
 pub mod gone_waited;
+#[cfg(verus_keep_ghost)]
+pub mod open_until;
 #[cfg(verus_keep_ghost)]
 pub mod slept;
 #[cfg(verus_keep_ghost)]

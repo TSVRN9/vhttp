@@ -415,7 +415,7 @@ proof fn lemma_timer_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// A timer had run out at unit `m`: `g` are the acts of the life.
 #[verifier::spinoff_prover]
-proof fn lemma_timed_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, x: Addr,
+pub proof fn lemma_timed_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, x: Addr,
     b: Seq<Act>, g: Seq<Act>)
     requires
         run_told(h, cfg, run, units, ts),
@@ -431,7 +431,15 @@ proof fn lemma_timed_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
             &&& strip(g) == strip(b) && strip(g.drop_last()) == strip(b.drop_last())
         }),
     ensures
-        exists|n: int| #[trigger] waited_at(h, cfg, ls[led_of(run, units, i).0.who[c]], g.drop_last(), n),
+        led_of(run, units, m).0.who.contains_key(c),
+        led_of(run, units, m).0.who[c] == led_of(run, units, i).0.who[c],
+        waited_at(
+            h,
+            cfg,
+            ls[led_of(run, units, i).0.who[c]],
+            g.drop_last(),
+            whole_of(run, units, m)[led_of(run, units, i).0.who[c]].len() as int,
+        ),
 {
     hide(server_ok_run);
     assert(server_ok_run(h, cfg, run, units)) by {

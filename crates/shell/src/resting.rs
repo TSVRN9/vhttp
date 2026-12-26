@@ -331,6 +331,10 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             },
             Duty::Wake(t) => crate::home_wake::lemma_wake_paid(h, cfg, l, a, until, t),
             Duty::Fin(id) => assert(!owes(h, cfg, l, a, until, Duty::Fin(id))),
+            Duty::Crypto(k, o) if under_way(h, cfg, l, a, d) => {
+                reveal(crate::rest_held::none_owed);
+                crate::home_crypto::lemma_hs_paid(h, cfg, l, a, until, k, o);
+            },
             Duty::Done | Duty::Retire(_) | Duty::Stop(_) | Duty::Data(_) | Duty::StreamData(..) | Duty::Streams(_) | Duty::Stream(..) | Duty::Reset(_) | Duty::Reply(_) | Duty::Control | Duty::Challenge(_) | Duty::Crypto(..) => lemma_owed_debt(h, cfg, l, a, until, d),
             _ => {},
         }
@@ -456,7 +460,14 @@ pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     requires
         server_ok_run(h, cfg, run, units),
         crate::flushed::polls_end(run, units, 0, units.len() as int),
+        crate::gone_told::run_told(h, cfg, run, units, ts),
+        one_clock(h),
+        ts == led_of(run, units, units.len() as int).0.ls,
         0 <= j < led_of(run, units, units.len() as int).0.ls.len(),
+        same_life(ts[j], ls[j]),
+        life_timed(h, ts[j]),
+        life_timed(h, ls[j]),
+        one_address(h, ls[j], x),
         lives_told(h, cfg, ts),
         tps_as(led_of(run, units, units.len() as int).0, ts),
         tps_as(led_of(run, units, units.len() as int).0, ls),
@@ -472,13 +483,17 @@ pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let l = ls[j];
     assert forall|at: int| 0 <= at < h.len() implies ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> rested_by(h, cfg, l, at, until)) by {
         if let Ev::Clock { slept: Some(until), .. } = h[at] {
-            if until_tick(l, at) is Some && works_on(l.acts, until_tick(l, at)->0.len() as int) {
+            if until_tick(l, at) is Some && open_from(h, cfg, l, until_tick(l, at)->0.len() as int) {
                 let i = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at });
                 let a = l.acts.take(i);
                 assert(until_tick(l, at) == Some(a));
                 let k = lemma_read_unit(h, cfg, run, units, n, j, i, at);
                 let w = led_of(run, units, k).0;
-                lemma_open_then(h, cfg, run, units, k, j);
+                if works_on(l.acts, a.len() as int) {
+                    lemma_open_then(h, cfg, run, units, k, j);
+                } else {
+                    crate::open_until::lemma_open_later(h, cfg, run, units, ts, ls, k, j, x);
+                }
                 let c = choose|c: ConnId| #[trigger] w.who.contains_key(c) && w.who[c] == j && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open;
                 lemma_stayed_at(h, cfg, run, units, ts, k, n, j, x);
                 lemma_stayed_at(h, cfg, run, units, ls, k, n, j, x);

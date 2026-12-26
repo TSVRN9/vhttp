@@ -583,13 +583,4 @@ pub(super) proof fn lemma_dues_quiet(fs: Seq<SpecFrame>)
     }
 }
 
-/// A connection whose streams and connection IDs are untouched owes what it did.
-pub(super) proof fn lemma_dues_same(o: Connection, c: Connection)
-    requires
-        c.streams == o.streams && c.local_cids == o.local_cids && c.peer_cids == o.peer_cids,
-    ensures
-        c.dues() == o.dues(),
-{
-}
-
 } // verus!

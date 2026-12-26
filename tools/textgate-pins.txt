@@ -637,6 +637,8 @@ mod crates/quic/src/api_spec/mod.rs pub ld_rets ;
 mod crates/quic/src/api_spec/mod.rs pub ld_caught ;
 mod crates/quic/src/api_spec/mod.rs pub ld_sized ;
 mod crates/quic/src/api_spec/mod.rs pub conn_held ;
+mod crates/quic/src/api_spec/mod.rs pub conn_crypt ;
+mod crates/quic/src/api_spec/mod.rs pub crypt_kept ;
 mod crates/quic/src/api_spec/mod.rs pub conn_flown ;
 mod crates/quic/src/api_spec/mod.rs pub conn_marks ;
 mod crates/quic/src/api_spec/mod.rs pub marks_run ;
@@ -851,7 +853,6 @@ debug crates/quic/src/frame.rs for Frame
 attr crates/quic/src/h3_server_api.rs # [ cfg_attr ( feature = "test-support" , derive ( Clone , Copy , Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/h3_server_api.rs enum SendError
 ask crates/quic/src/h3s_drive.rs CapVec
-attr crates/quic/src/h3s_glue.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
 ask crates/quic/src/h3s_pump.rs Box
 ask crates/quic/src/h3s_queue.rs CapVec
 ask crates/quic/src/h3s_send.rs Vec
@@ -1490,6 +1491,7 @@ mod crates/shell/src/lib.rs pub came_when ;
 mod crates/shell/src/lib.rs pub home_wake ;
 mod crates/shell/src/lib.rs pub home_new ;
 mod crates/shell/src/lib.rs pub home_early ;
+mod crates/shell/src/lib.rs pub home_crypto ;
 mod crates/shell/src/lib.rs pub home_over ;
 mod crates/shell/src/lib.rs pub home_replies ;
 mod crates/shell/src/lib.rs pub home_short ;
@@ -1499,6 +1501,7 @@ mod crates/shell/src/lib.rs pub idled ;
 mod crates/shell/src/lib.rs pub gone ;
 mod crates/shell/src/lib.rs pub gone_told ;
 mod crates/shell/src/lib.rs pub gone_waited ;
+mod crates/shell/src/lib.rs pub open_until ;
 mod crates/shell/src/lib.rs pub slept ;
 mod crates/shell/src/lib.rs pub live_rx ;
 mod crates/shell/src/lib.rs pub settling ;

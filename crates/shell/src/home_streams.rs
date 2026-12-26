@@ -170,7 +170,7 @@ use quic::api_spec::conn_rx::conn_rx_run;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_credit::*;
 #[cfg(verus_keep_ghost)]
-use quic::rfc_close::{data_limit, got, stream_limit, used as counted_all};
+use quic::rfc_close::{data_limit, got, stream_limit};
 #[cfg(verus_keep_ghost)]
 use quic::streams::{chunks_in, frame_stream_id, rst_in};
 #[cfg(verus_keep_ghost)]
@@ -379,7 +379,7 @@ proof fn lemma_sum_counted(g: Seq<Fr>)
     requires
         forall|k: u64, m: nat| #[trigger] final_size(g, k, m) ==> high(g, k) <= m,
     ensures
-        counted_all(bare(g)) == high_all(g),
+        quic::rfc_close::used(bare(g)) == high_all(g),
     decreases g.len(),
 {
     if g.len() > 0 {
@@ -477,7 +477,7 @@ pub open spec fn sent_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 pub proof fn lemma_told_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, g: RecFrame)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
-        told(run[k].slots[c].q.h3s.conn, g),
+        says_told(run[k].slots[c].q.h3s.conn, g),
     ensures
         kept_in(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], g),
 {
@@ -552,7 +552,7 @@ proof fn lemma_data_said(cfg: SpecConfig, q: SpecQuicServer, g: Seq<Fr>)
         ({
             let m = data_limit(logs(q.h3s.conn).0, logs(q.h3s.conn).2);
             &&& high_all(g) < m || m == h3::frame::VARINT_MAX
-            &&& m > cfg.params@.initial_max_data ==> told(q.h3s.conn, RecFrame::MaxData(m))
+            &&& m > cfg.params@.initial_max_data ==> says_told(q.h3s.conn, RecFrame::MaxData(m))
         }),
 {
     let c = q.h3s.conn;
@@ -585,10 +585,10 @@ proof fn lemma_window_said(cfg: SpecConfig, q: SpecQuicServer, g: Seq<Fr>, id: u
         ({
             let m = stream_limit(logs(q.h3s.conn).0, logs(q.h3s.conn).2, id);
             match code {
-                Some(e) => told(q.h3s.conn, RecFrame::StopSending { id, code: e }),
+                Some(e) => says_told(q.h3s.conn, RecFrame::StopSending { id, code: e }),
                 None => {
                     &&& bytes_in(g, id).len() < m || m >= h3::frame::VARINT_MAX
-                    &&& m > first_window(cfg, id) ==> m <= u64::MAX && told(q.h3s.conn, RecFrame::MaxStreamData { id, max: m as u64 })
+                    &&& m > first_window(cfg, id) ==> m <= u64::MAX && says_told(q.h3s.conn, RecFrame::MaxStreamData { id, max: m as u64 })
                 },
             }
         }),
@@ -643,7 +643,7 @@ proof fn lemma_data_room(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         none_missing(frames_in(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]])),
     ensures
         high_all(frames_in(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]])) < data_limit(logs(run[k].slots[c].q.h3s.conn).0, logs(run[k].slots[c].q.h3s.conn).2) || data_limit(logs(run[k].slots[c].q.h3s.conn).0, logs(run[k].slots[c].q.h3s.conn).2) == h3::frame::VARINT_MAX,
-        data_limit(logs(run[k].slots[c].q.h3s.conn).0, logs(run[k].slots[c].q.h3s.conn).2) > cfg.params@.initial_max_data ==> told(run[k].slots[c].q.h3s.conn, RecFrame::MaxData(data_limit(logs(run[k].slots[c].q.h3s.conn).0, logs(run[k].slots[c].q.h3s.conn).2))),
+        data_limit(logs(run[k].slots[c].q.h3s.conn).0, logs(run[k].slots[c].q.h3s.conn).2) > cfg.params@.initial_max_data ==> says_told(run[k].slots[c].q.h3s.conn, RecFrame::MaxData(data_limit(logs(run[k].slots[c].q.h3s.conn).0, logs(run[k].slots[c].q.h3s.conn).2))),
 {
     hide(server_ok_run);
     let q = run[k].slots[c].q;
@@ -667,7 +667,7 @@ pub proof fn lemma_data_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     hide(kept_out);
     hide(high_all);
     hide(data_limit);
-    hide(told);
+    hide(says_told);
     hide(owes_data);
     let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
     if owes_data(h, cfg, a, n) {

@@ -50,6 +50,7 @@ verus! {
 #[verifier::opaque]
 pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     &&& hs_complete(h, cfg, l, a) ==> settled_in(h, cfg, l, a)
+    &&& may_go(h, cfg, l, a) ==> crate::home_crypto::hs_crypto_quiet(h, cfg, l, a)
     &&& hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) ==> {
         &&& !owes_done(h, cfg, l, a)
         &&& forall|seq: u64| !#[trigger] owes_retire(h, cfg, a, seq)
@@ -116,6 +117,9 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_done_at(q, run[k], c, until);
     lemma_begun(g, cfg, ls, r2, u2, k, c, x);
     reveal(none_owed);
+    if may_go(g, cfg, l, a) {
+        crate::home_crypto::lemma_hs_quiet(g, cfg, ls, r2, u2, k, c, x);
+    }
     if hs_complete(g, cfg, l, a) && may_go(g, cfg, l, a) && !spent(g, cfg, l, a) {
         lemma_home_owed(g, cfg, ls, r2, u2, k, c, x);
         lemma_done_kept(g, cfg, ls, r2, u2, k, c, x);
@@ -144,6 +148,7 @@ proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId, until: Optio
         !quic::api::recovery::rec_has_backlog(q.h3s.conn.ld.now_state().v),
     ensures
         slot_done(q),
+        q.h3s.conn.v_crypto_out(),
         !quic::h3_server_api::h3s_flush_due(q.h3s),
         !quic::h3_server_api::h3s_req_due(q.h3s),
 {

@@ -60,6 +60,10 @@ use crate::api_spec::conn_view::pns_of;
 use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, retires_other, told_same};
 #[allow(unused_imports)]
 use crate::api_spec::crypto_log::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_run::lemma_grew_refl;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_crypt::{conn_crypt, crypt, lemma_crypt_ack, lemma_crypt_did, lemma_crypt_none, lemma_crypt_on, lemma_crypt_ran, lemma_crypt_step, lemma_crypt_took, lemma_rec_piece, lemma_report_took, piece_heard, rec_heard};
 use crate::api_spec::evict::*;
 use crate::recv_stream::*;
 use crate::route::*;
@@ -916,6 +920,7 @@ impl Connection {
         &&& self.crypto_recv_kept(o, None, 0)
         &&& self.peer_tp is Some ==> o.peer_tp is Some
         &&& self.tp_same(o)
+        &&& crypt(o.ctx_i, o.ctx_h, o.ld_run()) ==> crypt(self.ctx_i, self.ctx_h, self.ld_run())
     }
 
     /// Every level's CRYPTO frames of `o`, and later ones.

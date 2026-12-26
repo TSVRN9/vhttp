@@ -244,7 +244,9 @@ impl Connection {
             crate::api_spec::crypto_log::hs_same(o.view_spec(), n.view_spec()),
             conn_limited(n.view_spec(), Some(d@)),
             sent_marked(n.view_spec(), Some(d@)),
+            crate::api_spec::conn_held::held(m.view_spec()) ==> crate::api_spec::conn_held::held(n.view_spec()),
     {
+        Connection::lemma_went_held(m, n, d@.packets[0].dcid);
         PeerCids::lemma_but_marks(m.peer_cids, n.peer_cids, d@.packets[0].dcid);
         assert(rets_acked(o.rs_view(), o.peer_cids, n.peer_cids)) by { reveal(rets_acked); }
         Connection::lemma_went_ensures(o, m, n, now, d);

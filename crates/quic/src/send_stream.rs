@@ -1540,7 +1540,7 @@ impl SendStream {
     }
 
     /// A part that holds some of `MAX_SEND_BUFFER` was reset, or has bytes the client has yet to acknowledge: in flight, or not sent.
-    pub proof fn lemma_held_why(&self)
+    pub proof fn lemma_unsent_why(&self)
         requires
             self.wf(),
             self.held_spec() > 0 || self.td_window() > 0,
@@ -1742,6 +1742,24 @@ impl SendStream {
         }
     }
 
+    /// A part that has nothing to send and nothing in flight: every byte written is acknowledged.
+    pub proof fn lemma_all_got(&self)
+        requires
+            self.wf(),
+            self.reset_spec() is None,
+            !self.fin_written_spec(),
+            self.next_off_spec() is None,
+            self.flight_spec() == Set::<(u64, u64)>::empty(),
+        ensures
+            forall|o: nat| o < self.all_written().len() ==> #[trigger] self.ackd(o),
+    {
+        self.lemma_wf();
+        reveal(parts);
+        assert forall|o: nat| o < self.all_written().len() implies #[trigger] self.ackd(o) by {
+            self.lemma_byte_at(o);
+        }
+    }
+
     /// The end of a part all of whose bytes were sent is in flight or acknowledged.
     pub proof fn lemma_end_at(&self)
         requires
@@ -1817,6 +1835,7 @@ impl SendStream {
             forall|b: nat| #[trigger] self.room_spec(b) == o.room_spec(b),
             self.range_count() == o.range_count(),
             self.ranges_held() == o.ranges_held(),
+            forall|b: nat| #[trigger] self.ackd(b) == o.ackd(b),
             self.flight_spec() == o.flight_spec(),
             self.flush_point() == o.flush_point(),
             self.sent_end_spec() == o.sent_end_spec(),
@@ -4591,6 +4610,7 @@ impl SendStream {
             final(self).state() is ResetRecvd || final(self).state() is DataRecvd,
             final(self).pending_reset_spec() is None,
             final(self).flight_spec() == Set::<(u64, u64)>::empty(),
+            forall|o: nat| #[trigger] final(self).ackd(o) ==> old(self).ackd(o),
             final(self).ranges_held() == 0,
             final(self).buffered_spec() == 0,
             final(self).all_written() == old(self).all_written(),

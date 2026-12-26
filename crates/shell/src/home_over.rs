@@ -170,7 +170,7 @@ use quic::api_spec::conn_rx::conn_rx_run;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_credit::*;
 #[cfg(verus_keep_ghost)]
-use quic::rfc_close::{data_limit, got, stream_limit, used as counted_all};
+use quic::rfc_close::{data_limit, got, stream_limit};
 #[cfg(verus_keep_ghost)]
 use quic::streams::{chunks_in, frame_stream_id, rst_in};
 #[cfg(verus_keep_ghost)]
@@ -561,7 +561,7 @@ proof fn lemma_limit_in(h: Seq<Ev>, a: Seq<Act>, first: u64, lim: u64)
 proof fn lemma_limit_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, lim: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
-        lim > cfg.params@.initial_max_streams_bidi ==> told(run[k].slots[c].q.h3s.conn, RecFrame::MaxStreams { bidi: true, max: lim }),
+        lim > cfg.params@.initial_max_streams_bidi ==> says_told(run[k].slots[c].q.h3s.conn, RecFrame::MaxStreams { bidi: true, max: lim }),
     ensures
         lim <= max_streams(kept_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), true, cfg.params@.initial_max_streams_bidi),
 {
@@ -612,7 +612,7 @@ proof fn lemma_slot_limit(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServe
     ensures
         ({
             let lim = streams_limit(logs(q.h3s.conn).0, logs(q.h3s.conn).2, true);
-            lim > cfg.params@.initial_max_streams_bidi ==> told(q.h3s.conn, RecFrame::MaxStreams { bidi: true, max: lim })
+            lim > cfg.params@.initial_max_streams_bidi ==> says_told(q.h3s.conn, RecFrame::MaxStreams { bidi: true, max: lim })
         }),
 {
     reveal(slot_view);
@@ -709,7 +709,6 @@ proof fn lemma_still_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 {
     hide(waits_over);
     hide(stream_over);
-    hide(all_busy);
     let j = led_of(run, units, k).0.who[c];
     let (l, a) = (ls[j], whole_of(run, units, k)[j]);
     let e = run[k].slots[c].q.h3s.conn.streams.streams->0.peer_open(true);
@@ -743,7 +742,7 @@ proof fn lemma_view_half(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     hide(kept_out);
     hide(opened_up_to);
     hide(streams_limit);
-    hide(told);
+    hide(says_told);
     let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
     let q = run[k].slots[c].q;
     let g = frames_in(h, a);
@@ -770,7 +769,6 @@ proof fn lemma_opens_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     hide(owes_streams);
     hide(max_streams);
     hide(opened_up_to);
-    hide(all_busy);
     hide(kept_out);
     let j = led_of(run, units, k).0.who[c];
     let (l, a) = (ls[j], whole_of(run, units, k)[j]);

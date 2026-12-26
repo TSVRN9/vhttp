@@ -169,7 +169,7 @@ use quic::api_spec::conn_rx::conn_rx_run;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_credit::*;
 #[cfg(verus_keep_ghost)]
-use quic::rfc_close::{data_limit, got, stream_limit, used as counted_all};
+use quic::rfc_close::{data_limit, got, stream_limit};
 #[cfg(verus_keep_ghost)]
 use quic::streams::{chunks_in, frame_stream_id, rst_in};
 #[cfg(verus_keep_ghost)]
@@ -283,7 +283,7 @@ proof fn lemma_cut_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
 {
     hide(server_ok_run);
     let (a, v) = (whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn);
-    let (code, final_size) = choose|code: u64, final_size: u64| #[trigger] told(v, RecFrame::ResetStream { id, code, final_size });
+    let (code, final_size) = choose|code: u64, final_size: u64| #[trigger] says_told(v, RecFrame::ResetStream { id, code, final_size });
     lemma_told_out(h, cfg, ls, run, units, k, c, x, RecFrame::ResetStream { id, code, final_size });
     lemma_reset_kept(h, a, id, code, final_size);
 }

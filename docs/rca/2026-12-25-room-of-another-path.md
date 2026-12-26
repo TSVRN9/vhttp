@@ -18,6 +18,6 @@ Found by cl-owes (MM-101, MM-102) and by cl-owes3, which read each gate that qui
 - **Fix**: `room_on` is of a path, with `tracked` for the record; `may_go` is `room_on` of the current path with an ID and not `too_small`; `may_reach` is `room_on` of the path the datagram goes to; `Duty::Probe`, `ack_room`
   and the timer have the limits that hold for them. `kept_back` excuses new bytes of a stream behind the short pieces (`short_run`) or the runs (`gap_run`), and both need a byte of the stream on its way.
 - **Catch**: `critic/held.rs`. The histories refused before are accepted (`lemma_short_pieces_owed_rejects`, `lemma_gaps_owed_rejects`, `lemma_full_records_owed_rejects`, `lemma_too_small_owed_rejects`, `lemma_other_window_rejects`).
-  The excuses end where they should: with nothing in flight (`lemma_none_in_flight_rejects`, `lemma_records_left`), with 256 bytes to send (`lemma_long_piece_kept_rejects`), with fewer than four short pieces
+  The excuses end where they should: with nothing in flight (`lemma_none_in_flight_rejects`, `lemma_empty_record_excuse_rejects`), with 256 bytes to send (`lemma_long_piece_kept_rejects`), with fewer than four short pieces
   (`lemma_few_pieces_rejects`), and for a close on a path too small (`lemma_too_small_close_kept_rejects`). The two lax ones are refused (`lemma_echo_behind_window_rejects`, `lemma_pto_behind_window_rejects`).
 - **Not proved**: that our own lives keep `asleep_ok` (row owes-lift). Until then the four are read against quic's gates, not derived from them.

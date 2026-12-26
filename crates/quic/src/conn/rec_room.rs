@@ -378,6 +378,13 @@ impl Connection {
         proof {
             assert(c1.settled());
             Connection::lemma_rx_measure_le(c0, c1);
+            if !backlog {
+                assert(c1.rs.ld().grew(c0.rs.ld())) by {
+                    reveal(crate::api_spec::ld_run::ld_room);
+                    assert(crate::api_spec::ld_run::ld_room(c0.rs.ld(), c1.rs.ld(), 0));
+                }
+                lemma_crypt_ran(c0.ctx_i, c0.ctx_h, c0.rs.ld(), c1.rs.ld());
+            }
         }
         self.pump_rec_b(Tracked(bud));
         proof {

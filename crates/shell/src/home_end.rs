@@ -1025,6 +1025,7 @@ proof fn lemma_woken_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 proof fn lemma_rests_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
         crate::flushed::polls_end(run, units, 0, units.len() as int),
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
@@ -1045,6 +1046,12 @@ proof fn lemma_rests_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(ms[j].acts == whole_of(run, units, n)[j]);
     assert(crate::home_sent::outs_as(led_of(run, units, n).0, ms));
     assert(crate::home_begun::begun_as(led_of(run, units, n).0, ms));
+    assert(same_life(ls[j], ms[j])) by {
+        reveal(same_lives);
+    }
+    assert(crate::gone_told::run_told(h, cfg, run, units, ls)) by {
+        reveal(crate::gone_told::run_told);
+    }
     crate::resting::lemma_rests(h, cfg, run, units, ls, ms, j, x);
 }
 

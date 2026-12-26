@@ -492,25 +492,6 @@ pub(super) proof fn lemma_told_said(s: Streams)
     reveal(wf_told);
 }
 
-/// More counts: every part's claims stand.
-pub(super) proof fn lemma_told_up(entries: Seq<Entry>, ids: StreamIds, cr: RecvCredit, m: Marks, m2: Marks)
-    requires
-        wf_told(entries, ids, cr, m),
-        marks_by(m, m2, None),
-    ensures
-        wf_told(entries, ids, cr, m2),
-{
-    reveal(wf_told);
-    assert forall|k: int| 0 <= k < entries.len() implies ent_told(#[trigger] entries[k], m2) by {
-        assert(ent_told(entries[k], m));
-        if let Some(p) = entries[k].send {
-            lemma_known_by(entries[k].id, p, m, m2, None);
-            lemma_cuts_up(entries[k].id, p, m, m2);
-        }
-    }
-    assert forall|b: bool| (#[trigger] ids.peer_credit_spec(b)).claim() matches Some(max) ==> m2.has(is(RecFrame::MaxStreams { bidi: b, max })) by {}
-}
-
 pub(super) proof fn lemma_told_sent_one(s0: Streams, s1: Streams, s2: Streams, fs: Seq<SpecFrame>, f: SpecFrame)
     requires
         told_sent(s0, s1, fs),
@@ -658,20 +639,6 @@ pub(super) proof fn lemma_reset_got(m: Marks, id: u64, code: u64, final_size: u6
     let d = RecFrame::ResetStream { id, code, final_size };
     assert(seq![d][0] == d);
     assert(m.acked(d).got.contains(is(d)));
-}
-
-pub(super) proof fn lemma_acked_f(m: Marks, f: SpecFrame)
-    ensures
-        marks_up(m, m.acked_f(f)),
-        f matches SpecFrame::ResetStream { stream_id, .. } ==> reset_got(stream_id, m.acked_f(f)),
-        f matches SpecFrame::Stream { stream_id, offset, data, fin } ==> data.len() <= u16::MAX ==> piece_got(stream_id, offset, data.len() as u64, fin, m.acked_f(f)),
-{
-    if let SpecFrame::Stream { stream_id, offset, data, fin } = f {
-        lemma_piece_got(m, stream_id, offset, data.len() as u16, fin);
-    }
-    if let SpecFrame::ResetStream { stream_id, error_code, final_size } = f {
-        lemma_reset_got(m, stream_id, error_code, final_size);
-    }
 }
 
 pub(super) proof fn lemma_piece_got(m: Marks, id: u64, off: u64, len: u16, fin: bool)

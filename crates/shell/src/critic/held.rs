@@ -63,7 +63,6 @@ proof fn lemma_due_byte(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u
     ensures
         debt(h, cfg, l, a, until, Duty::Stream(id, n)),
 {
-    hide(tls);
 }
 
 #[verifier::spinoff_prover]
@@ -235,7 +234,7 @@ proof fn lemma_filtered_from<A>(s: Seq<A>, p: spec_fn(A) -> bool, i: int) -> (j:
 }
 
 /// The excuse goes no further: with fewer in flight, so with none, the record is not full.
-pub proof fn lemma_records_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+pub proof fn lemma_empty_record_excuse_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).counts ==> !outstanding(h, cfg, l, a, pkts(h, a)[i]),
     ensures
@@ -425,7 +424,7 @@ pub proof fn lemma_past_end_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 /// MM-169 (fixed), which was too strict: the connection has sent as many 1-RTT packets as there are packet numbers, or a key that has no update
 /// sealed all it may. A probe, a stream's bytes, an answer to a challenge were still owed, and MUST NOT go. Nothing that sends is owed then;
 #[verifier::spinoff_prover]
-pub proof fn lemma_spent_owes_nothing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
+pub proof fn lemma_spent_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         spent(h, cfg, l, a),
         puts_out(d),
@@ -458,6 +457,7 @@ proof fn lemma_spent_unable(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d
 }
 
 /// but what was received is still to be used: a server that sleeps on a verdict is refused, spent or not.
+#[verifier::spinoff_prover]
 pub proof fn lemma_spent_settles_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
@@ -465,8 +465,9 @@ pub proof fn lemma_spent_settles_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    hide(spent);
-    assert(owes(h, cfg, l, a, until, Duty::Settle(i)));
+    crate::critic::rests::lemma_settle_owed(h, cfg, l, a, until, i);
+    reveal(owing);
+    lemma_debt(h, cfg, l, a, until, Duty::Settle(i));
 }
 
 } // verus!

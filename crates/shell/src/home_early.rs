@@ -171,7 +171,7 @@ use quic::api_spec::conn_rx::conn_rx_run;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_credit::*;
 #[cfg(verus_keep_ghost)]
-use quic::rfc_close::{data_limit, got, stream_limit, used as counted_all};
+use quic::rfc_close::{data_limit, got, stream_limit};
 #[cfg(verus_keep_ghost)]
 use quic::streams::{chunks_in, frame_stream_id, rst_in};
 #[cfg(verus_keep_ghost)]
@@ -203,7 +203,7 @@ use quic::codes::AEAD_CONF_LIMIT;
 verus! {
 
 /// The slot's invariants, as the connection has them.
-proof fn lemma_slot_hs(q: SpecQuicServer)
+pub proof fn lemma_slot_hs(q: SpecQuicServer)
     requires
         crate::dropped::slot_sound(q),
         q.h3s.conn.v_phase_spec() is Open,
@@ -247,7 +247,7 @@ proof fn lemma_not_failed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// The slot, by what the acts say: its log has a Handshake packet, and TLS is not done.
 #[verifier::spinoff_prover]
-proof fn lemma_view_early(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_view_early(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),

@@ -1630,6 +1630,9 @@ impl Connection {
         proof {
             lemma_ack_conn(c0, *self);
             Connection::lemma_rx_cut(c0, *self);
+            if res is Ok {
+                lemma_crypt_ack(self.ctx_i, self.ctx_h, r0.ld(), self.rs.ld(), k, a@, t, tp.mad);
+            }
             if res is Err {
                 lemma_ack_largest_rfc(c0.out_log@, k, a.largest, r0.store(k).next_pn_spec());
             }

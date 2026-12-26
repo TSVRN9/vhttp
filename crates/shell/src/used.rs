@@ -466,7 +466,7 @@ pub open spec fn queued_told(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<U
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_tls_queued(s: SpecServer, l: Life, q: SpecQuicServer)
+pub proof fn lemma_tls_queued(s: SpecServer, l: Life, q: SpecQuicServer)
     requires
         known(s.hist, s.cfg, l, q),
         slot_sound(q),

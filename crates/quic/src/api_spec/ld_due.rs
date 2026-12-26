@@ -31,15 +31,6 @@ pub open spec fn near(s: LdState, k: PacketKind, d: u64) -> bool {
     }
 }
 
-pub proof fn lemma_near_more(s: LdState, k: PacketKind, d: u64, e: u64)
-    requires
-        near(s, k, d),
-        d <= e,
-    ensures
-        near(s, k, e),
-{
-}
-
 /// The step sets the loss time of `k`.
 pub open spec fn sets(act: LdAct, k: PacketKind) -> bool {
     act matches LdAct::LossTime { k: j, .. } && sp(j) == sp(k)

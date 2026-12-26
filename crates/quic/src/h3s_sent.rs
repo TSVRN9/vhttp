@@ -45,7 +45,7 @@ pub open spec fn stays(r: LdRun, g: RecFrame) -> bool {
 
 /// The client was told of our RESET_STREAM for stream `id`.
 pub open spec fn cut_told(c: SpecConn, id: u64) -> bool {
-    exists|code: u64, final_size: u64| #[trigger] told(c, RecFrame::ResetStream { id, code, final_size })
+    exists|code: u64, final_size: u64| #[trigger] says_told(c, RecFrame::ResetStream { id, code, final_size })
 }
 
 pub open spec fn answers(g: RecFrame, q: Claim) -> bool {
@@ -146,7 +146,7 @@ pub(crate) proof fn lemma_cut(c: SpecConn, t: Streams, id: u64)
         cut_told(c, id),
 {
     let (code, final_size) = choose|code: u64, final_size: u64| t.marks_spec().has(#[trigger] crate::streams::is(RecFrame::ResetStream { id, code, final_size }));
-    assert(told(c, RecFrame::ResetStream { id, code, final_size }));
+    assert(says_told(c, RecFrame::ResetStream { id, code, final_size }));
 }
 
 /// The claims of an open connection's streams are its own.

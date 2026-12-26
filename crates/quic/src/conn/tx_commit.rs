@@ -1422,6 +1422,7 @@ impl Connection {
             Connection::pns_kept(c1, c0),
     {
         reveal(Connection::tx_frame);
+        lemma_crypt_ran(c0.ctx_i, c0.ctx_h, c0.rs.ld(), c1.rs.ld());
     }
 
     /// What `commit_record_b` leaves: the invariant, and all but the record, the pieces and the idle timer.
@@ -1441,9 +1442,11 @@ impl Connection {
             c1.seen_kept(c0),
             forall|j: PacketKind| #[trigger] c1.recv(j) == c0.recv(j),
             Connection::streams_cut(c0, c1),
+            crypt(c0.ctx_i, c0.ctx_h, c0.rs.ld()) ==> crypt(c0.ctx_i, c0.ctx_h, c1.rs.ld()),
             Connection::pns_kept(c1, c0),
     {
         reveal(rec_after);
+        lemma_crypt_ran(c0.ctx_i, c0.ctx_h, c0.rs.ld(), c1.rs.ld());
         Connection::lemma_commit_kept(c0, c1);
         assert(parts::sizes_ok(c0.out_log@, c0.rs)) by {
             reveal(parts::wf_pn);

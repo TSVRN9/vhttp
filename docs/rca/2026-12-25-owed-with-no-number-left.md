@@ -10,7 +10,7 @@ Found by cl-owes3, lifting `Duty::Probe` of 1-RTT to the lives.
 - **Escape**: `asleep_ok` was an open clause for probes, so no proof of ours met the first. The second was an escape wider than its reason.
 - **Class**: C6 for the first, a clause stricter than the RFC; for the second, a clause laxer than the RFC.
 - **Fix**: `able` asks `!spent(..)` of every duty that sends (`puts_out`). `pto_due` past 2^62 still asks for the completed handshake.
-- **Catch**: `critic/held.rs` (`lemma_spent_owes_nothing`, and `lemma_spent_settles_rejects`: a spent connection must still use what it received), `critic/decided.rs` (`lemma_pto_unfinished_rejects`), `critic/rests.rs`
+- **Catch**: `critic/held.rs` (`lemma_spent_owed_rejects`, and `lemma_spent_settles_rejects`: a spent connection must still use what it received), `critic/decided.rs` (`lemma_pto_unfinished_rejects`), `critic/rests.rs`
   (`lemma_waited_unprobed_rejects`).
 - **Same day, a proof that did not pass was pushed**: `critic/silent.rs` failed at two calls from commit 10f6e7834 on, since `observe_ok` had come to ask for `slots_sound` and only the edited modules were checked. The full `quick.sh shell` found it. Both calls are
   proved now.

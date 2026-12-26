@@ -2,6 +2,8 @@
 
 use super::*;
 #[cfg(verus_keep_ghost)]
+use crate::api::recovery::sp;
+#[cfg(verus_keep_ghost)]
 use crate::rec_frames::frame_of_desc;
 #[cfg(verus_keep_ghost)]
 use crate::ask::m_cid;
@@ -2105,6 +2107,7 @@ impl Connection {
             proof {
                 Connection::lemma_n9_trans(s0, s1, *self, rand@);
                 self.rs.lemma_did_one(s1.rs, crate::api_spec::ld_run::LdAct::Reset { q: path_slot(q) });
+                lemma_crypt_did(self.ctx_i, self.ctx_h, s1.rs.ld(), self.rs.ld(), crate::api_spec::ld_run::LdAct::Reset { q: path_slot(q) });
                 Connection::lemma_validated_conn(s1, *self, q);
                 assert(self.rs.wf() && s1.rs.wf()) by { reveal(parts::wf_pn); assert(s1.wf_pn()); }
                 crate::recovery::spaces::RecSpaces::lemma_burst_stores(s1.rs, self.rs);
@@ -2858,6 +2861,7 @@ fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud):
         final(bud).asked() <= old(bud).asked() + 3 * byteq::avl::node_bytes::<u64>(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
+        forall|o: nat| #[trigger] final(p).ackd(o) ==> old(p).ackd(o) || off <= o < off + len,
         final(p).wf(),
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).buffered_spec() <= old(p).buffered_spec(),
@@ -2904,6 +2908,7 @@ fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): 
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
+        forall|o: nat| #[trigger] final(p).ackd(o) ==> old(p).ackd(o),
         final(p).wf(),
         final(p).buffered_spec() <= old(p).buffered_spec(),
         final(p).held_spec() <= old(p).held_spec(),
@@ -3118,6 +3123,7 @@ impl Connection {
         requires
             old(self).wf(),
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+            piece_heard(old(self).rs.ld(), sp(k) as int, *d),
             old(bud).n() >= c_ack_part() + c_gc(),
         ensures
             super::ids_acked_one(old(self).peer_cids, *d, final(self).peer_cids),
@@ -3174,6 +3180,7 @@ impl Connection {
             old(self).wf(),
             !is_stream_layer_frame(frame_of_desc(*d)),
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+            piece_heard(old(self).rs.ld(), sp(k) as int, *d),
             old(bud).n() >= c_ack_part(),
         ensures
             super::ids_acked_one(old(self).peer_cids, *d, final(self).peer_cids),
@@ -3295,6 +3302,7 @@ impl Connection {
             !is_stream_layer_frame(frame_of_desc(*d)),
             frame_of_desc(*d) is Crypto,
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+            piece_heard(old(self).rs.ld(), sp(k) as int, *d),
             old(bud).n() >= c_ack_part(),
         ensures
             final(bud).asked() <= old(bud).asked() + 3 * byteq::avl::node_bytes::<u64>(),
@@ -3368,6 +3376,23 @@ impl Connection {
         }
         proof {
             Connection::lemma_report_conn(*old(self), *self, k, frame_of_desc(*d), np);
+        }
+        proof {
+            if let RecFrame::Crypto { off, len } = *d {
+                if crypt(old(self).ctx_i, old(self).ctx_h, self.rs.ld()) {
+                    reveal(piece_heard);
+                    lemma_crypt_took(
+                        old(self).ctx_i,
+                        old(self).ctx_h,
+                        self.rs.ld(),
+                        self.ctx_i,
+                        self.ctx_h,
+                        sp(k) as int,
+                        off as nat,
+                        (off + len) as nat,
+                    );
+                }
+            }
         }
         self.pend = Ghost(np);
         proof {
@@ -3709,6 +3734,8 @@ impl Connection {
         self.pend = Ghost(np);
         proof {
             Connection::lemma_rx_measure_le(*old(self), *self);
+            lemma_grew_refl(self.rs.ld());
+            lemma_crypt_step(old(self).ctx_i, old(self).ctx_h, self.rs.ld(), self.ctx_i, self.ctx_h, self.rs.ld());
             assert(self.wf_epoch()) by {
                 reveal(Connection::wf_epoch);
                 assert(self.rs == old(self).rs && self.paths == old(self).paths);

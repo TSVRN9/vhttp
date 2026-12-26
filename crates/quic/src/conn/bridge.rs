@@ -1994,7 +1994,7 @@ pub(super) proof fn lemma_step_backlog_step(old: Connection, new: Connection, r:
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
         conn_judged(old.view_spec(), new.view_spec()),
-        super::conn_told_report(old.view_spec(), new.view_spec()),
+        conn_told_report(old.view_spec(), new.view_spec()),
         h3s_events_load(ev_pushed(old.view_spec().streams.events, new.view_spec().streams.events)) <= crate::conn::B_PUMP as nat + 1,
         conn_rec_step(old.view_spec(), new.view_spec()),
         conn_ld_pumped(old.view_spec(), new.view_spec()),

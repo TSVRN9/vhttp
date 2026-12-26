@@ -286,7 +286,8 @@ STREAMS_STEP['on_datagram'] = ['conn_peer_step(old, new)', 'conn_hist_step(old, 
 STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)', 'conn_hist_step(old, new, ISet::empty(), None)', 'conn_judges_kept(old, new)']
 # QS-G (G9): backlog_step's delivery queues at most one `Data` event of at most `B_PUMP` bytes (`deliver_some_b`), so
 # its events weigh at most `B_PUMP + 1` (QuicServerG::pump_backlog's cost).
-STREAMS_STEP['backlog_step'] = STREAMS_STEP['backlog_step'] + [
+# What the record reported does to what our streams' frames told the client (RFC 9000 §13.3) is `conn_told_report`, no step that keeps it.
+STREAMS_STEP['backlog_step'] = [c.replace('conn_judges_kept(', 'conn_judged(') for c in STREAMS_STEP['backlog_step']] + ['conn_told_report(old, new)'] + [
     'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1']
 STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)', 'conn_hist_sent(old, new, ISet::empty(), None, frame_set(new.v_polled()))',
                                  'frames_held(new.v_streams_view(), new.v_polled())', 'conn_credits_sent(old, new)']
