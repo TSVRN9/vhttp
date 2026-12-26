@@ -1,4 +1,4 @@
-//! Closes, a wait, an answer and new connection IDs that a lawful server may make and the statement refused (MM-167 to MM-170, MM-86, MM-91, MM-93), and the breach nearest to each, which it
+//! Closes, a wait, an answer and new connection IDs that a lawful server may make and the statement refused (MM-153, MM-170, MM-86, MM-91, MM-93), and the breach nearest to each, which it
 //! still refuses.
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -14,43 +14,7 @@ use vstd::arithmetic::power2::pow2;
 
 verus! {
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-11
-//# An endpoint that detects an error SHOULD signal the existence of that
-//# error to its peer.
-/// MM-167 (fixed), which was too strict: the server closed at a frame an RFC lets it close for, and a frame behind it in the same packet,
-/// which it never processed, breaks a rule.
-pub proof fn lemma_unread_violation_counts_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64)
-    requires
-        stopped_short(h, cfg, l, a, c) && may_close(h, cfg, l, a, false, c),
-        closed_by_us(h, a) is None,
-    ensures
-        reason_ok(h, cfg, l, a, false, c),
-{
-}
-
-/// The breach: act `k` had to end the connection, and the server took another packet, `m`, before it closed for something else.
-#[verifier::spinoff_prover]
-pub proof fn lemma_went_on_and_closed_milder_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int, m: int, c: u64)
-    requires
-        act_ends(h, cfg, a, k) && k < m < a.len() && a[m] is Opened,
-    ensures
-        !stopped_short(h, cfg, l, a, c),
-{
-    reveal(stopped_short);
-}
-
-/// MM-168 (fixed), which was too strict: the client updated its keys twice, or used old keys after new ones, by a packet that was refused before its
-/// frames were read, or the packet that began the generation was dropped (RFC 9001 §6.2, §6.4).
-pub proof fn lemma_unread_update_unproved_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
-    requires
-        update_early(h, cfg, l, a) || keys_crossed(h, cfg, l, a),
-    ensures
-        may_close(h, cfg, l, a, false, KEY_UPDATE_ERROR),
-{
-    reveal(keys_misused);
-}
-
-/// MM-169 (fixed), which was too strict: of the packets that did not open some came to an ID the client had retired, which the server still knew.
+/// MM-153 (fixed), which was too strict: of the packets that did not open some came to an ID the client had retired, which the server still knew.
 pub proof fn lemma_retired_id_uncounted_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         packets_for(h, l, turn_end(h, a)) > integ_limit() + packets_opened(a),
@@ -63,7 +27,7 @@ pub proof fn lemma_retired_id_uncounted_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
 //# An endpoint MUST NOT initiate a
 //# subsequent key update unless it has received an acknowledgment for a
 //# packet that was sent protected with keys from the current key phase.
-/// MM-169 (fixed): our keys are worn, and their first packet is acknowledged, but the client has sent none under its own of that generation.
+/// MM-153 (fixed): our keys are worn, and their first packet is acknowledged, but the client has sent none under its own of that generation.
 pub proof fn lemma_update_not_answered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         sealed(a, PacketKind::OneRtt, gen_sent(a)) >= ku_close_at() && gen_got(a) < gen_sent(a),

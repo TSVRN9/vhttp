@@ -882,7 +882,7 @@ pub proof fn lemma_gen_got(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCal
     lemma_gen_top(a, top);
 }
 
-proof fn lemma_gen_top(a: Seq<Act>, top: nat)
+pub proof fn lemma_gen_top(a: Seq<Act>, top: nat)
     requires
         forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { gen, p, .. } ==> p.kind is OneRtt ==> gen <= top),
     ensures

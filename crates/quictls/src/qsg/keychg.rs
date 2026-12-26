@@ -134,35 +134,31 @@ pub proof fn lemma_consumed_initial(v: SpecQuicServer)
     }
 }
 
-/// `close_unread`'s two steps in one: from `v0` the handshake's end or nothing, to `v1`, and `shut` from there.
+/// `close_unread`'s last step, `shut` from `v1` to `v2`, after what came before it (split from it).
 #[verifier::spinoff_prover]
-proof fn lemma_unread_closed(v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, dv: Seq<SpecTlsEvent>, m: int, ks: Seq<Seq<u8>>)
+proof fn lemma_unread_shut(v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, m: int, ks: Seq<Seq<u8>>)
     requires
-        m == crate::api_spec::qs_tls::answers(v0.log).len() - dv.len(),
-        crate::api_spec::qs_tls::told_at(v0, dv, 0),
-        crate::api_spec::qs_tls::told_upto(v1, Level::Initial, Seq::empty(), m),
-        v1 == (SpecQuicServer { h3s: v1.h3s, ..v0 }),
         kp_step(v0, v1),
+        conn_cids_by(v0.h3s.conn, v1.h3s.conn, ks),
         v1.h3s.conn.v_crypto_kept(v0.h3s.conn),
         v_fed_kept(v1.h3s.conn, v0.h3s.conn),
-        conn_cids_by(v0.h3s.conn, v1.h3s.conn, ks),
+        crate::api_spec::qs_tls::told_upto(v1, Level::Initial, Seq::empty(), m),
+        // `shut`
         quic::conn::cids_kept(v1.h3s.conn, v2.h3s.conn),
-        v2 == (SpecQuicServer { h3s: v2.h3s, ..v1 }),
+        v2 == (SpecQuicServer { h3s: h3s_moved(v1.h3s, v2.h3s), ..v1 }),
         v2.h3s.conn.v_crypto_kept(v1.h3s.conn),
         v_fed_kept(v2.h3s.conn, v1.h3s.conn),
         v2.h3s.conn.v_live(PacketKind::OneRtt) == v1.h3s.conn.v_live(PacketKind::OneRtt),
         v2.h3s.conn.v_out_log() == v1.h3s.conn.v_out_log(),
         v1.h3s.conn.v_phase_spec() is Open,
-        !(v2.h3s.conn.v_phase_spec() is Open),
     ensures
         kp_step(v0, v2),
-        crate::api_spec::qs_tls::told_at(v2, dv, 0),
+        conn_cids_by(v0.h3s.conn, v2.h3s.conn, ks),
         v2.h3s.conn.v_crypto_kept(v0.h3s.conn),
         v_fed_kept(v2.h3s.conn, v0.h3s.conn),
-        conn_cids_by(v0.h3s.conn, v2.h3s.conn, ks),
+        crate::api_spec::qs_tls::told_upto(v2, Level::Initial, Seq::empty(), m),
 {
     let (c0, c1, c2) = (v0.h3s.conn, v1.h3s.conn, v2.h3s.conn);
-    lemma_kept_elim(c2, c1);
     lemma_kp_same(v1, v2);
     lemma_kp_step_trans(v0, v1, v2);
     lemma_upto_kept(v1, v2, m);
@@ -304,7 +300,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v1 = self.view();
         self.shut(code, now, Tracked(b));
         proof {
-            lemma_unread_closed(v0, v1, self.view(), dv, m, qs_rand_cids(qs_rand(*r)));
+            lemma_unread_shut(v0, v1, self.view(), m, qs_rand_cids(qs_rand(*r)));
         }
     }
 

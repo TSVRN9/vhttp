@@ -13,7 +13,7 @@ use crate::frame::SpecFrame;
 use crate::h3s_rxall::*;
 use crate::reassembly::{lemma_contiguous_exists, lemma_contiguous_le, rfc_contiguous, rfc_received};
 use crate::recv_stream::*;
-use crate::streams::{lemma_turns_most, to_read, TURNS_MOST, chunks_in, ev_match, fin_in, part_took, rst_in, rx_of};
+use crate::streams::{chunks_in, cut_off, ev_match, fin_in, part_took, rx_of, lemma_turns_most, to_read, TURNS_MOST};
 
 verus! {
 
@@ -74,7 +74,7 @@ pub proof fn lemma_waiting(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x:
         v.conn.v_phase_spec() is Open,
         conn_inv(v.conn),
         v.conn.streams.events.len() == 0,
-        !rst_in(fs, x),
+        !cut_off(rfc_recv(x, 0, Seq::empty()), fs, x),
         !h3s_read(v, x).1,
         h3s_read(v, x).0 <= n,
         n < rfc_contiguous(rfc_received(chunks_in(fs, x))) || h3s_read(v, x).0 == n && fin_in(fs, x, n),
@@ -113,7 +113,7 @@ pub proof fn lemma_waiting(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x:
     }
 }
 
-/// Of a stream not reset and not read to its end, HTTP/3 has read all the bytes that came in order, and no FIN is there.
+/// Of a stream that no reset cut off and that is not read to its end, HTTP/3 has read all the bytes that came in order, and no FIN is there.
 #[verifier::spinoff_prover]
 pub proof fn lemma_all_read(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x: u64)
     requires
@@ -123,7 +123,7 @@ pub proof fn lemma_all_read(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x
         conn_inv(v.conn),
         v.conn.v_events_spec().len() == 0,
         !v.conn.v_stream_backlog(),
-        !rst_in(fs, x),
+        !cut_off(rfc_recv(x, 0, Seq::empty()), fs, x),
         !h3s_read(v, x).1,
     ensures
         h3s_read(v, x).0 == rfc_contiguous(rfc_received(chunks_in(fs, x))),

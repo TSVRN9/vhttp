@@ -42,6 +42,17 @@ use quic::api_spec::crypto_log::SpecTlsOut;
 
 verus! {
 
+/// HTTP/3 has started on an open connection whose handshake is complete: a client that allows it too few streams is refused then. And once
+/// started it has been told all that the streams have for it; before, TLS has not ended.
+#[verifier::opaque]
+pub open spec fn h3_on(v: SpecQuicServer) -> bool {
+    v.h3s.conn.v_phase_spec() is Open ==> {
+        &&& v.h3s.conn.v_live(quic::payload::PacketKind::OneRtt) ==> v.h3s.started
+        &&& v.h3s.started ==> v.h3s.conn.streams.events.len() == 0
+        &&& !v.h3s.started ==> !(v.tls.hs.phase is Complete) && !(v.tls.hs.phase is Failed)
+    }
+}
+
 pub struct SpecQuicServer {
     pub h3s: SpecH3Server,
     pub tls: SpecTls,
