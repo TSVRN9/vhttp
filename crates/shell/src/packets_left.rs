@@ -115,7 +115,7 @@ pub open spec fn turned_oddly(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>,
 /// `m` acts it had done when the datagram was taken up, and `e` when it was done with it:
 /// - the life was over by then (row e4-end-wide);
 /// - the generation is one that `must_try` leaves out (row e4-gen-tried);
-/// - a packet to another connection ID opened in front of it, though not the datagram's first;
+/// - a packet to another connection ID opened in front of it, though not the datagram's first (row gate-first-id);
 /// - it is in error, and a later one of the datagram is (row gate-walk-errors);
 /// - it was turned away out of order (`turned_oddly`).
 #[verifier::opaque]
