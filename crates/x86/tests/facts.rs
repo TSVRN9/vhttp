@@ -131,3 +131,22 @@ fn a_round_too_many() {
     // and nothing without the bound
     assert_eq!(x86::tv_case::decide(&mut a, &vec![Fact { t: low, v: 1 }], g), None);
 }
+
+/// The machine counts in bytes and leaves at `4 * i == 64`, MIR counts words and asks whether `i` is below 16.
+#[test]
+fn a_stride_that_is_met() {
+    let mut a = Arena { ns: vec![] };
+    let v = intern(&mut a, Node::Var(28));
+    let below = bin_c(&mut a, Op::Lt, v, 0x10, 8);
+    let four = bin_c(&mut a, Op::Mul, v, 4, 8);
+    let next = bin_c(&mut a, Op::Add, four, 4, 8);
+    let met = bin_c(&mut a, Op::Eq, next, 0x40, 8);
+    let on = bin_c(&mut a, Op::Add, v, 1, 8);
+    let g = bin_c(&mut a, Op::Lt, on, 0x10, 8);
+    let fs = vec![Fact { t: below, v: 1 }, Fact { t: met, v: 0 }];
+    assert_eq!(x86::tv_case::decide(&mut a, &fs, g), Some(1));
+    // one more is not told by another count
+    let met = bin_c(&mut a, Op::Eq, next, 0x3c, 8);
+    let fs = vec![Fact { t: below, v: 1 }, Fact { t: met, v: 0 }];
+    assert_eq!(x86::tv_case::decide(&mut a, &fs, g), None);
+}

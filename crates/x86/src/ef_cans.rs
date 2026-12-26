@@ -360,7 +360,7 @@ pub fn rds_join(cs: &Arena, es: &Vec<Rd>, ids: &Vec<usize>, Ghost(a0): Ghost<Are
         proof { lemma_ext_trans(a0, ab, a2); lemma_ext_trans(a1, ab, a2); crate::tv_cut::lemma_facts_ext(a0, a2, fs@); }
         if !has_can(a, fs, y, es[k].n) { return false; }
         if let Some(o) = es[k].w { if o.n as u64 > es[k].n || !old_join(cs, o, ids, y, Ghost(a0), a, fs, log) { return false; } }
-        if es[k].h > 0 && (es[k].h > es[k].n || !has_live(&*a, fs, y, es[k].h)) { return false; }
+        if es[k].h > 0 && (es[k].h > es[k].n || !has_live(&*a, fs, y, es[k].h) && !crate::ef_parts::in_parts(&*a, fs, y, es[k].h)) { return false; }
         proof {
             if es@[k as int].w is None { lemma_ext_refl(a2); }
             assert forall|q: Rho| lit(q, None) && #[trigger] facts_ok(a0.ns@, q, fs@) implies rd_ok(cs.ns@, sq(a0.ns@, q, ids@), es@[k as int], now(a0.ns@, q, log@)) by {

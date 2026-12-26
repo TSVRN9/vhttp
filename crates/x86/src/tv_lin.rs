@@ -613,6 +613,7 @@ pub fn lin_eq(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: Option<u64>)
     {
         if let Some((u, w, b)) = says_eq(a, fs, i) {
             if let Some(v) = eq_by(a, Ghost(fs@), x, y, &d, u, w, b) { return Some(v); }
+            if !b && crate::tv_stride::apart_by(a, Ghost(fs@), x, y, &d, u, w) { return Some(0); }
         }
         i += 1;
     }

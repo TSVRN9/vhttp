@@ -241,6 +241,9 @@ or because no value is left between the bounds they give (`tv_few`).
 | of `u * c - w * c = k * c`, where `w <= u` and `u * c` does not wrap, `u - w = k`; of `!=` always | `ef_scale` |
 | `(b + i * k + d) - l * k` is `b + (i - l) * k + d`: LLVM takes the length of a ring off the address of an element, MIR off its index | `tv_rule_lin::r_at` |
 | an equation of the facts makes the two sides of an order one | `tv_ord::le_level` |
+| two sides of an `==` differ where other two terms, which the facts hold apart, differ by a multiple of what they do: a counter in bytes has not come to its end while the one of elements has not. And of `m * y == c`, `y == c / m` where the product does not wrap | `tv_stride::{apart_by, factor_x}` |
+| a narrow load from inside a word whose content has a name is those bits of the name: LLVM reads a pair of `u32` as one word and MIR one after the other | `ef_halve` |
+| the bytes of a word are alive if parts that make it up are: MIR reads eight fields one by one, a cut names the words they are in | `ef_parts` |
 | bytes that MIR reads one by one are a word that may be read: nothing that may be read is in the last word of the addresses (`eff_abi::full`), so places side by side do not wrap | `ef_joined` |
 | a copy into a hole of the frame that a callee's result lies in, through a pointer out of that result | nothing said that the object is off the hole. The facts that MIR's next block shows (`ef_ahead`) hold for every `Rho::lv` that has the bytes of all objects, so also for the one without the bytes written to the hole, where no object is (`ef_sight::lemma_off_all`); what is alive there is off them. MIR goes first where the bytes copied are not known (`ef_walk::vague`) | `ef_hole` |
 | a load after a store to the area lent for the result, at a place that a pointer found in memory points at | a function that does not see its area has no object there, and nobody else has: `Rho::lv` leaves the area out (`ef_seg::hid`), so what is alive is off it. What such a function tells a callee of memory it tells only of what is alive (`ef_call::sure`), since the callee's `lv` may have the area again, and nothing is said to be alive over an area in one of the caller's holes (`ef_call::clear`) | `ef_lent` |
@@ -302,6 +305,9 @@ or because no value is left between the bounds they give (`tv_few`).
 - An argument that both ways know not to be 0, and the low bytes of one whose upper bytes one way has cleared, are facts of the join.
 - A counter's bound is one of the numbers that the function's code compares with (`ASKED` in `tests/walks/join.rs`), and so is what it is not below: the first rounds tell only how far they went.
 - A register that is by the facts what MIR has (`low4(n - (found ^ 1))` where `found` is 1) is MIR's term at a cut, and what was asked of it is asked of that (`pin`).
+- A pair that is the sum of two that there are and a constant is written so (`added` in `tests/walks/join.rs`), a multiple of a counter over the counter (`strided`), and an order that both sides know over the names of the join, also where a range only
+  touches its bound (`x < top`). A fact about the low byte of a pair is said of its name.
+- Where MIR has gone into a loop without a stop, because the first test needs no answer, its state at the loop's head is a lap ahead of the machine: the cut is made of the first state inside (`inside` in `tests/walk.rs`).
 - Of the loops of MIR that a stop may stand for, that one is taken which is in as many loops as the machine's (`nested`), where a function is walked by itself.
 - A word of which the machine holds two parts or more, each read by itself, is named whole, and the parts are written over it, in a cut (`words_of`) and in a join (the beginning of `J::ms`). LLVM compares two arrays with a word in one branch
   and with bytes in the next: only over one name do the two say the same.

@@ -510,6 +510,12 @@ impl J<'_> {
             if s == 1 && l.is_some_and(|(k, c)| !c.is_power_of_two() && grew.iter().any(|g| g.0 == k && g.1 < c)) { continue; }
             v.push(Fact { t, v: f.v });
         } } }
+        // the machine's bounds, and those that MIR has gone by to come here
+        let asked: Vec<u64> = {
+            let mut v = self.asked.to_vec();
+            for s in 0..2 { v.extend(self.f[s].iter().filter_map(|f| match self.a[s].ns[f.t] { Node::Bin(Op::Lt, x, c) if !matches!(self.a[s].ns[x], Node::Low(..)) => match self.a[s].ns[c] { Node::Const(c) if 2 < c && c < 0x1_0000 && c != 0x100 => Some(c), _ => None }, _ => None })); }
+            v.sort(); v.dedup(); v
+        };
         // the bytes that are made of others, one of which may be that of a word
         let bytes: Vec<usize> = { let mut v: Vec<usize> = self.to.values().copied().filter(|t| matches!(self.out.ns[*t], Node::Low(1, x) if matches!(self.out.ns[x], Node::Bin(..)))).collect(); v.sort(); v.dedup(); v };
         for k in 0..self.ps.len() {
@@ -522,7 +528,7 @@ impl J<'_> {
             for c in [2, 0x100, 0x1_0000, 0x1_0000_0000] { if top >= c { continue; } let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 1 }); }
             // of what is a variable on both sides the facts tell already
             let made = (0..2).any(|s| !matches!(self.a[s].ns[sides[s]], Node::Var(_)));
-            if made && top < 0x1_0000 { let v0: Vec<u64> = self.asked.iter().copied().filter(|c| *c > top).take(4).collect(); for c in v0 { let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 1 }); } }
+            if made && top < 0x1_0000 { let v0: Vec<u64> = asked.iter().copied().filter(|c| *c > top).take(5).collect(); for c in v0 { let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 1 }); } }
             // and what it is not below
             let least = (0..2).map(|s| x86::tv_term::range(&self.a[s], self.f[s], sides[s]).0).min().unwrap();
             if made { let v0: Vec<u64> = self.asked.iter().rev().copied().filter(|c| *c <= least).take(2).collect(); for c in v0 { let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 0 }); } }
@@ -547,6 +553,15 @@ impl J<'_> {
             }
         }
         let mut counted: Vec<Fact> = vec![];
+        // a bound that the range of the two just touches: the machine leaves where it is met, and may have a multiple of the counter
+        for k in 0..self.ps.len() {
+            if !(0..2).any(|s| !matches!(self.a[s].ns[[self.ps[k].0, self.ps[k].1][s]], Node::Var(_))) { continue; }
+            let top = (0..2).map(|s| x86::tv_term::range(&self.a[s], self.f[s], [self.ps[k].0, self.ps[k].1][s]).1).max().unwrap();
+            if top < 3 || top >= 0x1_0000 || !asked.contains(&top) { continue; }
+            let x = var(&mut self.out, V_CUT + k);
+            let f = Fact { t: bin_c(&mut self.out, Op::Lt, x, top, 8), v: 1 };
+            if (0..2).all(|s| self.back(s, f.t).is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, 1))) { counted.push(f); }
+        }
         // a bit with a name, or its opposite, in the low byte of a register whose other bytes are something else: what the machine has set of a condition, and MIR has yet to turn round
         let bits: Vec<usize> = (0..self.ps.len()).filter(|k| (0..2).all(|s| x86::tv_term::range(&self.a[s], self.f[s], [self.ps[*k].0, self.ps[*k].1][s]).1 <= 1)).collect();
         for k in 0..self.ps.len() {

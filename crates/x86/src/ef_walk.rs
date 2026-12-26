@@ -699,7 +699,7 @@ fn deeper(a: &Arena, facts: Vec<Fact>) -> (r: Vec<Fact>)
         let x = r[i];
         proof { assert(a.has(r@[i as int].t)); }
         i += 1;
-        if let Some(y) = within_x(a, &x) {
+        if let Some(y) = match within_x(a, &x) { Some(y) => Some(y), None => crate::tv_stride::factor_x(a, &r, &x) } {
             let mut dup = false;
             let mut k: usize = 0;
             while !dup && k < r.len()
@@ -756,7 +756,13 @@ fn seen_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     decreases fuel, 0nat, 0nat,
 {
     let ghost (a0, s0) = (*a, *st);
-    let st1 = crate::ef_see::see_any(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, facts, st, None, hint)?;
+    // what is about to be lent comes last: nothing may be seen in it
+    let but = lent_x(z, f, a, m);
+    let st0 = if but.is_some() { crate::ef_see::see_any(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, facts, st, but, hint) } else { None };
+    let st1 = match st0 {
+        Some(x) => x,
+        None => crate::ef_see::see_any(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, facts, st, None, hint)?,
+    };
     let ghost (a1, gs) = (*a, st1);
     let m2 = ms_clone(m, m.pc);
     let ghost gm = m2;

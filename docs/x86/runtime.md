@@ -31,6 +31,8 @@ its bytes with the ones the proofs ran. The addresses come from the symbol table
 - It also adds `-Zmerge-functions=disabled` and `-Zmutable-noalias=no -Zbox-noalias=no`, which change the code: LLVM gives no function another's code, and is not told that
   a `&mut` or a `Box` has no alias, which the MIR semantics does not say either (`mir.md` §2, §9). 4% and 1% of text.
 - `-Cllvm-args=-unroll-runtime=false`: a loop whose count is not constant is not unrolled, so one lap of the machine is one of MIR. It takes 1% off the text; what it costs in speed is not measured.
+- `-Cllvm-args=-disable-loop-idiom-all`: a loop of single stores is not made one call of `memcpy` or `memset`, for the same reason. It changes ten functions (`big::mul`, `load_be64`, `cond_sub`, the two signers, `sha256_cat`, four of the shell)
+  and adds 0.3% to the text. The copies of packets are `copy_from_slice` and stay calls. What it costs in speed is not measured.
 - `--cfg ct_refs_may_alias` is for `tools/ct-driver`, the compiler of this build: LLVM is not told that a `&T` argument, or one passed by pointer to a copy, has no alias,
   and does not inline `__rust_alloc`, `__rust_dealloc`, `__rust_realloc` and `__rust_alloc_zeroed` in the crate that has them: MIR's step is the whole call.
 - `crates/rt/static.ld` is the whole linker script: one segment for constants, one for code, one for data, from 0x200000 up. A

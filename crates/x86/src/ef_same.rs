@@ -685,7 +685,7 @@ pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) ->
     back_to(a, n, Ghost(a0));
     if r || depth == 0 { return r; }
     // (as they stand too: the facts may write a place in one of them otherwise)
-    if level(a, fs, x, y) || sums(a, Ghost(fs@), x, y) { return true; }
+    if level(a, fs, x, y) || sums(a, Ghost(fs@), x, y) || crate::ef_halve::halves(a, fs, x, y) { return true; }
     let u = crate::tv_case::settle(a, fs, x);
     let ghost a1 = *a;
     proof { lemma_facts_ext(a0, a1, fs@); }

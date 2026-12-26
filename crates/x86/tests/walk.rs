@@ -179,6 +179,19 @@ fn left(m: &ctmir::mir::MirCrate, h: &[(usize, usize)], g: &[(usize, usize)]) ->
     true
 }
 
+/// Whether MIR at `g` is in the loop that begins at `h`, in the same activation: there is a way from the one to the other and back.
+fn inside(m: &ctmir::mir::MirCrate, h: &[(usize, usize)], g: &[(usize, usize)]) -> bool {
+    let n = h.len();
+    if g.len() != n || h[..n - 1] != g[..n - 1] || h[n - 1].0 != g[n - 1].0 { return false; }
+    let b = m.insts[h[n - 1].0].body.as_ref().unwrap();
+    let goes = |x: usize, y: usize| {
+        let (mut to, mut seen) = (nexts(&b.blocks[x]), std::collections::BTreeSet::new());
+        while let Some(k) = to.pop() { if k == y { return true; } if seen.insert(k) { to.extend(nexts(&b.blocks[k])); } }
+        false
+    };
+    goes(h[n - 1].1, g[n - 1].1) && goes(g[n - 1].1, h[n - 1].1)
+}
+
 /// A cut at one of the nodes `v` with the machine at one stop: one like a cut `on` that there is, else one where a loop of MIR begins, else the last, where MIR could not go on; but only
 /// where both have written the same.
 fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], on: &[(usize, &x86::ef_cut::Stop)], to: &[usize], dead: &[usize], deep: usize, clear: Option<usize>, early: &mut Early) -> Result<(Option<usize>, x86::ef_cut::Stop), &'static str> {
@@ -343,7 +356,9 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
         let at = (from + 1..=k).rev().find(|j| head(same[*j]) && sure(same[*j]) && sure(same[*j - 1])).map_or(k, |j| j - 1);
         Some(&same[at])
     });
-    let h = past.or(same.iter().find(|h| head(h))).or(same.last()).ok_or(WRITES)?;
+    // MIR may have gone in without a stop, where the first test needs no answer: at the beginning of the loop it is a lap ahead then, and the node before that in the loop is the one
+    let first = same.iter().position(|h| head(h)).map(|k| { let w = way(&same[k].st); &same[if on.is_empty() && clear.is_none() { same[..k].iter().position(|h| inside(m, &w, &way(&h.st))).unwrap_or(k) } else { k }] });
+    let h = past.or(first).or(same.last()).ok_or(WRITES)?;
     let mut y = make(h)?;
     own(h, &mut y);
     Ok((None, y))
@@ -535,7 +550,7 @@ fn all_functions() {
                 let mut lg = Lg { left: nodes[c.f], ask: true, ..log() };
                 let t1 = std::time::Instant::now();
                 if std::env::var("STARTS").is_ok() { eprintln!("start {k} {}", ss[at[c.f]].name); }
-                if std::env::var("CUT").is_ok_and(|d| u64::from_str_radix(&d, 16).is_ok_and(|d| d == c.m.pc)) { eprintln!("CUT {k} of {}", ss[at[c.f]].name); node(&c.a, &c.facts, &c.st, &c.m); }
+                if std::env::var("CUT").is_ok_and(|d| u64::from_str_radix(&d, 16).is_ok_and(|d| d == c.m.pc)) { eprintln!("CUT {k} of {}", ss[at[c.f]].name); node(&c.a, &c.facts, &c.st, &c.m); for e in &c.cans { eprintln!("  can [{}]{} h{} {}", term(&c.a, e.t), e.n, e.h, e.w.map_or(String::new(), |o| format!("is {} {}", o.n, term(&c.a, o.t)))); } }
                 let ok = x86::ef_table::walk_one(&t, c, 5_000, &mut lg);
                 if let (true, Some((a, fs, st, m))) = (std::env::var("STARTS").is_ok(), lg.at.as_ref()) { eprintln!("end {k} arena {} facts {} log {} frames {} locals {} objects {} chunks {} mlog {} slots {}; hits {} pins {} why {}", a.ns.len(), fs.len(), st.log.len(), st.frs.len(), st.frs.iter().map(|f| f.locs.len()).sum::<usize>(), st.obs.len(), st.obs.iter().map(|o| o.cs.len()).sum::<usize>(), m.log.len(), m.stk.len(), lg.hits.len(), lg.pins.len(), lg.why.len()); }
                 if std::env::var("TIME").is_ok() || t1.elapsed().as_secs() > 1 { eprintln!("slow: {:?} {} nodes, {}", t1.elapsed(), nodes[c.f] - lg.left, ss[at[c.f]].name); }
