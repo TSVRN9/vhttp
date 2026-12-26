@@ -402,6 +402,8 @@ none quic::conn::cids::<impl quic::conn::Connection>::on_path_response_rec_b Uns
 none quic::conn::cids::<impl quic::conn::Connection>::other_home Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::repair_pairs Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_active Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::rewrite_all Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::rewrite_nth Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_path Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_stale Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::strand_active Unsupported
@@ -535,6 +537,7 @@ none quic::conn::tx_collect::<impl quic::conn::Connection>::collect_others_b Uns
 none quic::conn::tx_collect::<impl quic::conn::Connection>::control_frames Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::crypto_frame_b Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::crypto_poll_b Unsupported
+none quic::conn::tx_collect::<impl quic::conn::Connection>::gather_b Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::handshake_done_frame Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::make_packet Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::new_cid_frames Unsupported

@@ -1857,10 +1857,11 @@ impl Connection {
         }
         self.commit_space_packet_b(k, &p, ack_only, Ghost(now));
         proof {
-            Connection::lemma_tx_frame_trans(s0, c1, *self);
             assert(self.rx_log == c1.rx_log && self.now == c1.now && self.tls_out == c1.tls_out && self.events == c1.events
                 && self.peer_tp == c1.peer_tp && self.local_tp == c1.local_tp) by { reveal(Connection::tx_frame); }
+            assert(Connection::shut_on(c1, *self)) by { reveal(Connection::tx_frame); }
             Connection::lemma_stx_cut(c1, *self);
+            Connection::lemma_tx_frame_trans(s0, s1, *self);
             Connection::lemma_stx_trans(s0, c1, *self);
             self.lemma_tx_trans(s1, s0, now);
             Connection::lemma_space_added(s0, s1, *self, k, room as nat, can_pad, n as nat, p@, eliciting);
