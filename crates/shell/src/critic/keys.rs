@@ -13,6 +13,8 @@ use quictls::api_spec::qs_ensures::qs_ensures_settle;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_gone::gone_told;
 #[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_keyed::keyed;
+#[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_kp::{qs_kp_glue, receive_mid_kp};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::receive_step;
@@ -70,7 +72,8 @@ proof fn lemma_mid_any_handshake_keys(
 }
 
 /// MC-16, what is left of it: whatever a datagram did, the connection may come out of it with any Handshake keys (RFC 9001
-/// §5.1): `receive_step` ends in `qs_kp_glue`, which speaks of the Initial and the 1-RTT keys alone.
+/// §5.1): `receive_step` says that it holds some where it needs them (`keyed`), and ends in `qs_kp_glue`, which speaks of the Initial
+/// and the 1-RTT keys alone.
 pub proof fn lemma_receive_any_handshake_keys(
     old: SpecQuicServer,
     d: Seq<u8>,
@@ -85,6 +88,7 @@ pub proof fn lemma_receive_any_handshake_keys(
         receive_step(old, d, path, now, r, new, ev),
         new.v_conn_spec().v_phase_spec() is Open,
         keys[0] == new.keys[0],
+        keys[1] is Some,
         keys[2] == new.keys[2],
     ensures
         receive_step(old, d, path, now, r, SpecQuicServer { keys, ..new }, ev),
@@ -93,6 +97,9 @@ pub proof fn lemma_receive_any_handshake_keys(
     let n2 = SpecQuicServer { keys, ..new };
     assert(gone_told(new) ==> gone_told(n2)) by {
         reveal(gone_told);
+    }
+    assert(keyed(new) ==> keyed(n2)) by {
+        reveal(keyed);
     }
     let (s1, s2, s2b, s3, s3c) = choose|
         s1: SpecQuicServer,

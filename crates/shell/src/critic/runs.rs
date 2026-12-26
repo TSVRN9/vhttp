@@ -186,6 +186,9 @@ proof fn lemma_vn_explained(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8
     assert(crate::dropped::slots_sound(v)) by {
         reveal(crate::dropped::slots_sound);
     }
+    assert(routes_held(v)) by {
+        reveal(routes_held);
+    }
     lemma_unit_preserves_datagram(v, run, units, d, from, read, rnd, new);
     lemma_explained_server_ok(new, run.push(new), units.push(Unit::Datagram { d, from, now: read, rnd }));
 }
@@ -492,6 +495,30 @@ pub proof fn lemma_grows(s: SpecServer, u: Unit, t: SpecServer)
 {
 }
 
+proof fn lemma_clean_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        run_ok(h, cfg, run, units),
+        run[0].hist.len() <= h.len(),
+        run[0].hist == h.take(run[0].hist.len() as int),
+    ensures
+        clean(h, run[0]),
+{
+    hide(unit_ok);
+    assert(run[0].hist[0] == h[0]);
+}
+
+/// One unit of the run.
+proof fn lemma_unit_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+    ensures
+        unit_ok(run[k], units[k], run[k + 1]),
+        run[k + 1].hist.take(run[k].hist.len() as int) == run[k].hist,
+{
+    hide(unit_ok);
+}
+
 proof fn lemma_clean_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run_ok(h, cfg, run, units),
@@ -500,13 +527,14 @@ proof fn lemma_clean_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         clean(h, run[k]),
     decreases k,
 {
+    hide(unit_ok);
+    hide(clean);
     lemma_run_prefix(h, cfg, run, units, k);
     if k == 0 {
-        assert(run[0].hist[0] == h[0]);
-        assert(clean(h, run[0]));
+        lemma_clean_first(h, cfg, run, units);
     } else {
         lemma_clean_run(h, cfg, run, units, k - 1);
-        assert(unit_ok(run[k - 1], units[k - 1], run[k]));
+        lemma_unit_in(h, cfg, run, units, k - 1);
         lemma_grows(run[k - 1], units[k - 1], run[k]);
         lemma_clean_step(h, run[k - 1], units[k - 1], run[k]);
     }

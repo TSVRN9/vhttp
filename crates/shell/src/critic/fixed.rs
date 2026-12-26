@@ -100,7 +100,7 @@ pub proof fn lemma_silent_violation_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 pub proof fn lemma_error_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, c: u64)
     requires
         refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p),
-        tries_gen(h, cfg, l, a, p.kind, g),
+        tries_gen(h, cfg, l, a, p.kind, g, p.pn),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
         !passed_over(h, cfg, l, a, b, at, off, p),

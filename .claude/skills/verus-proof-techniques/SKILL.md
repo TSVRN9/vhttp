@@ -281,16 +281,6 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     and a lemma of its own for the flow-control part 9% to 49% (dev, five seeds).
 103. **After you generate a quic spec again, check the crates above it.** `v_dgram_took` read the clock where it had called a view of it, quic stayed green, and `quictls::qsg::logrx` failed on all five seeds for one missing
     `lemma_unfold_v_now_spec`. Run `scripts/dev.sh` on the users of every definition whose text the generator changed, in quictls and shell too.
-86. **"Verus does not recognize this trait bound" on a tuple: take the type as a parameter.** Verus takes `(u64, u64): Clone`, and refuses `T::S: Clone` where `T::S` is that tuple, be it a bound of the
-    trait's associated type or of a fn. Move: `fn new<S: Clone>(c: usize) -> CapVec<T> where T: Elem<S = S>`; callers infer `S` (`byteq::capvec`). A newtype around the tuple works too, but
-    `ctmir` does not read an index into a `Vec` of it, and two fns of quic lost their `cost-rel` line. `cargo check` and a dev run of the generic crate pass either way: check a crate that calls it.
-87. **A quantity that must not rise: carry the comparison, not the sum.** When: a second resource (bytes) goes along with the budget through hundreds of fns. Move: one closed `owed(b, z)` (`asked + z * left`)
-    and one clause `owed(final, z) <= owed(old, z)`; calls and loops chain by transitivity, and only a fn that allocates meets a product (`Budget::ask_slots`). The clause on all of h3's budgeted fns moved
-    no fn over 71% of the cap (dev.sh, seed 0). Pitfall: it proves at once in a fn that forgot its report, so it needs `scripts/ask-sites.sh`.
-88. **A fn whose call costs though nothing is left to prove: its own `requires` out of sight.** When: `assume(false)` before a call shows 0.4% of the cap and right after it 46%, no clause of the
-    callee's `ensures` and no `hide` makes a difference. Move: the call and what follows go to an inner fn with the same `ensures`, whose `requires` are the callee's and one `#[verifier::opaque]`
-    bundle of the outer fn's; each closing lemma gets a wrapper that reveals the bundle. The inner fn then needs no `hide`. `quic::Connection::add_built_b` 69% to 7%, wrappers 45% and 37% (dev, seed 0;
-    103% on seed 3 before).
 - **Several failures in one module under one seed, one of them cheap: it is the module's shared process.** `critic::alert`: seed 4 of the whole crate failed four lemmas after a merge, `lemma_nothing_out` with "assertion failed" at 0.45M and three at
   12M, while seeds 0 to 3 passed. `spinoff_prover` on the four: under 65% of the cap on five seeds (dev). Not measured: whether one of them alone would have done.
 
@@ -322,6 +312,8 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 84. **A lemma that gathers facts of the run and then says one thing of each slot: the slots in a lemma of one view.** `shell::timely::lemma_opens_fine` 46% on seeds 0 to 2, 108% on 3 and 4 (dev), 4% on all five with `lemma_slots_fine`.
 85. **After a merge, "resource limit" on a tiny lemma: a side's clause got stronger (move 39 again).** `used::lemma_no_read_due` ran out because one branch excused "reset" and the other only "reset and cut off". The code did the stronger thing
     already; the exemption had to be sharpened at the bottom (`part_took`) and in each statement above it.
+104. **One `forall`, one kind of fact.** When: a push lemma over "each offset is in bounds and a packet opens there" fails with "postcondition not satisfied" or runs out, though each half is plain. Move: two `forall`s, the bound
+    triggered on `offs[i]`, the opening on `ps[i]`, and `hide` of the opening's spec in the push lemma. `quic::api_spec::walk_order::lemma_placed_more` 127% to under 17% (dev, seed 0).
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
@@ -448,41 +440,12 @@ return may leave a copy. Cut where the secret stays with one owner. A lone `hide
 - **A cut that shows on seed 0 can raise the dearest seed.** `QuicServerG::accept` without one `hide`: 65.6% to 59.1% in dev.sh, and 7.03M to 7.15M over the seeds. A split (`open_first`) took it off the list. For a fn
   near 7M judge only by `rlimit-seeds.sh`. When the part split off makes keys, let the caller own the slots and pass `&mut`: a key returned by value is one more copy nobody wipes.
 
-60. **Print the whole spec before you trim a lemma's `requires`.** A lemma cut below what its spec asks runs out of rlimit, it does not say "false", so each
-    try after that measures nothing (move 39). `shell::critic::alert::lemma_sent_parts`: `sent_allowed` was read up to a page's end, five clauses short, and
-    all of ten tries with other hides ended at 150%. With the facts back: 77% as it was, 39% with the witness in place of an `exists`, 12% with `hide(wire)` too (all in
-    dev); a second hide put it over again. What named `wire` was the profile (move 15): thousands of `crypto!aes` instantiations in a lemma about frames.
-
-**From cl-r9 (dev, seed 0).** A big witness passed in as a parameter and not returned with its ensures: 124% to 41%. A lemma over a huge step relation: one lemma that opens it and gives a flat predicate, a second that does the
-arithmetic. A lemma that names `rx_of_kp(..)` ran out until it was stated over an abstract `rx: SpecRx`. Two `forall`-made closed predicates are equal only with the triggers of both. A `forall` with two parts triggered on
-`w.ls[j].acts[i]` did not match; one `forall` per named spec fn did. `Map::submap_of` may not fire by itself (`lives::lemma_sub`). In an exec fn, a getter pair with its proof in a small fn of its own turned a hang into 67%.
-**`dev.sh` does not compile the modules it is not given.** Two pushed commits were red though every module in them was green: callers of a changed signature (`closing_read.rs`), and a new `pub spec fn` in `master` whose name a glob import of
-another crate already had (E0659, `closed_for`). Before a push: grep the name in all crates (`grep -rnE 'fn NAME\b' crates`) and all callers, and run `cargo check` or `scripts/quick.sh` of the crate and of the ones above it. A `use` that names a
-proof fn fails in the plain `cargo check` too (it is erased): glob the module.
-
 **A field that becomes two: keep the view, hide the join.** `PeerCids::retire_pending` was a queue and is a queue and a range; `retire_pending_spec()` is still the whole list, by an opaque fn of the two parts (`owed_of`), revealed in the
 four fns that move them. The other forty clauses held word for word. With the join open, `evict_entry`, which touches neither part, ran out (150%; its closing block in a lemma, under 42%; dev, seed 0).
 60. **Print the whole spec before you trim a lemma's `requires`.** A lemma cut below what its spec asks runs out of rlimit, it does not say "false", so each
     try after that measures nothing (move 39). `shell::critic::alert::lemma_sent_parts`: `sent_allowed` was read up to a page's end, five clauses short, and
     all of ten tries with other hides ended at 150%. With the facts back: 77% as it was, 39% with the witness in place of an `exists`, 12% with `hide(wire)` too (all in
     dev); a second hide put it over again. What named `wire` was the profile (move 15): thousands of `crypto!aes` instantiations in a lemma about frames.
-
-## From cl-peak
-- **A premise about a type's size can be asked at run time.** vstd specifies `core::mem::size_of`: its answer is the spec `size_of`. An exec `sizes_ok() -> r` with `r ==> sized()`, called once before
-  boot, makes `sized()` a fact where a theorem had it as a hypothesis (`loader::load::boot_mem::sizes_ok`, `Units::lays`). It folds to a constant.
-- **A peak, not a sum: `byteq::live`.** Where a step makes and drops buffers in a loop, the sum of the bytes asked says nothing. `within(a, b, keep, top)`: at most `keep` more held at the end, never more than `top` more on the way. It
-  composes: after `within(a, b, k1, t1)` and `within(b, c, k2, t2)` comes `within(a, c, k1 + k2, max(t1, k1 + t2))`. State a loop's invariant from the state before the loop. Write `32nat`, not `32`, in its arguments: they are generic.
-- **A chain of calls that each promise `within` doubles the cases at every call** (`a peak <= x or <= y`). State the running `within(*old(lv), *lv, kept, top)` every three or four calls (`rsa_arith_ok`: 7.1M on its worst seed to under 6M).
-- **A loop near the cap whose clauses speak of a recursive spec: one lemma that unfolds the spec one step for all of them**, and the spec hidden in the loop (`load::pem::lemma_scan`: `pem_scan` over 8M to 5.5M).
-- **A tracked token for a report** (`Budget::room(k)` gives a `Room` of `k` bytes; `byteq::room::copy_in(s, Tracked(b.room(z)))`, `requires s.len() <= rm.bytes()`) replaces `ask(z)` beside a copy with no change to
-  the caller's sums, and then Verus refuses the copy without its report. Sixteen places in quic, tls and shell went over with no new proof line. A constructor that takes the Budget itself would have to be a cost
-  root of ct-check (tools/ct-driver/expected-budget.txt), and has steps it does not pay; the token avoids both.
-- **A split of a fn that holds a secret can break ct-check's reach** (tools/ct-driver/taint.txt): a helper with `&mut SigningKey`, or one that returns a value built beside the key, is a new fn the secret reaches. `load_end`
-  went back to one fn, and `hide(c_build_config)` paid for it (116% to 58%).
-- **A `return` inside a loop does not know that the ghost copy made before the loop is `old(x)`**: put `l0 == old(x)@` in the invariant when the ensures of the early exit needs it.
-- **What a text gate cannot see, ask of the MIR.** `ctmir` decodes the shipped build's dumps; a pass over them is one spec (`marks`, closed under calls), a fixpoint that is checked and not trusted, and a pin file compared both ways
-  (`ctmir::asks`). Write the prototype in Python over `target/ct/out/shipped/mir-*.json` first: it settles the rules in an hour and is a second opinion on the result.
-
 **From cl-r9 (dev, seed 0).** A big witness passed in as a parameter and not returned with its ensures: 124% to 41%. A lemma over a huge step relation: one lemma that opens it and gives a flat predicate, a second that does the
 arithmetic. A lemma that names `rx_of_kp(..)` ran out until it was stated over an abstract `rx: SpecRx`. Two `forall`-made closed predicates are equal only with the triggers of both. A `forall` with two parts triggered on
 `w.ls[j].acts[i]` did not match; one `forall` per named spec fn did. `Map::submap_of` may not fire by itself (`lives::lemma_sub`). In an exec fn, a getter pair with its proof in a small fn of its own turned a hang into 67%.
@@ -504,6 +467,21 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
   changed modules was green, the whole shell run red. The history they build may be one the clause now rightly refuses: then narrow the history and its row, not the clause.
 - **`forall` with an exemption: two facts, two `forall`s.** One quantifier with triggers for both the exempt stream and the others found neither; a twin for each (`h3s_quits::ends_kept`) passes.
 
+## From cl-peak
+- **A premise about a type's size can be asked at run time.** vstd specifies `core::mem::size_of`: its answer is the spec `size_of`. An exec `sizes_ok() -> r` with `r ==> sized()`, called once before
+  boot, makes `sized()` a fact where a theorem had it as a hypothesis (`loader::load::boot_mem::sizes_ok`, `Units::lays`). It folds to a constant.
+- **A peak, not a sum: `byteq::live`.** Where a step makes and drops buffers in a loop, the sum of the bytes asked says nothing. `within(a, b, keep, top)`: at most `keep` more held at the end, never more than `top` more on the way. It
+  composes: after `within(a, b, k1, t1)` and `within(b, c, k2, t2)` comes `within(a, c, k1 + k2, max(t1, k1 + t2))`. State a loop's invariant from the state before the loop. Write `32nat`, not `32`, in its arguments: they are generic.
+- **A chain of calls that each promise `within` doubles the cases at every call** (`a peak <= x or <= y`). State the running `within(*old(lv), *lv, kept, top)` every three or four calls (`rsa_arith_ok`: 7.1M on its worst seed to under 6M).
+- **A loop near the cap whose clauses speak of a recursive spec: one lemma that unfolds the spec one step for all of them**, and the spec hidden in the loop (`load::pem::lemma_scan`: `pem_scan` over 8M to 5.5M).
+- **A tracked token for a report** (`Budget::room(k)` gives a `Room` of `k` bytes; `byteq::room::copy_in(s, Tracked(b.room(z)))`, `requires s.len() <= rm.bytes()`) replaces `ask(z)` beside a copy with no change to
+  the caller's sums, and then Verus refuses the copy without its report. Sixteen places in quic, tls and shell went over with no new proof line. A constructor that takes the Budget itself would have to be a cost
+  root of ct-check (tools/ct-driver/expected-budget.txt), and has steps it does not pay; the token avoids both.
+- **A split of a fn that holds a secret can break ct-check's reach** (tools/ct-driver/taint.txt): a helper with `&mut SigningKey`, or one that returns a value built beside the key, is a new fn the secret reaches. `load_end`
+  went back to one fn, and `hide(c_build_config)` paid for it (116% to 58%).
+- **A `return` inside a loop does not know that the ghost copy made before the loop is `old(x)`**: put `l0 == old(x)@` in the invariant when the ensures of the early exit needs it.
+- **What a text gate cannot see, ask of the MIR.** `ctmir` decodes the shipped build's dumps; a pass over them is one spec (`marks`, closed under calls), a fixpoint that is checked and not trusted, and a pin file compared both ways
+  (`ctmir::asks`). Write the prototype in Python over `target/ct/out/shipped/mir-*.json` first: it settles the rules in an hour and is a second opinion on the result.
 
 ## From cl-r7
 - **Reproduce a seed's failure in dev under that seed**: copy tools/dev.py to a scratch directory with `--smt-option smt.random_seed=N` among its Verus arguments. Ten seconds a try, against half an hour for
@@ -512,6 +490,23 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
   18%, 21%, 37%, and 78% whole, so half its cost was the last query. The ensures it had to unfold, asserted one after the other at the end: 66%.
 - **A `requires` of thirty clauses, each unfolded by every query**: two opaque halves and a lemma that opens each. `sat::lemma_sat_open_inv_zc`: out at 150% on seed 3, 20% after.
 - **An exec fn that takes the same step twice** (`H3ServerG::receive_rx`: the packets, then the reset tail) carries both step relations in every query after: one step in a fn of its own, 100% to 54% and 15%.
+
+## From cl-received
+- **A query that never ends or runs out is often a missing premise.** Before a split, look whether the statement is true without one more fact (move 39). Run one fn at a time with a time limit, one lemma per fact.
+- **Before you thread a premise or an invariant, look whether a bundle the callers require has it already**: `grounds::ground` holds `conn_lawful`, `placed` and `pkts_told` of the connection behind each datagram sent. `theirs_last`
+  was planned with a new conjunct through two crates; it needed two conjuncts in a quic definition that the shell opened already, and no lemma between.
+- **A conjunct put into an opaque relation that is already carried reaches the crates above without threading**: its own lemmas prove it (quic `all_judged`, `lawful_at`), the last one reveals it. Then look at each lemma that rebuilds the relation.
+- **State an invariant's step as `P(old) ==> P(new)`** where the relation must compose over calls that it does not hold before.
+- A trigger cannot be an enum's constructor: name the thing in a spec fn. A new ghost module needs `#[cfg(verus_keep_ghost)]` at its `pub mod` (shell/src/lib.rs, quictls/src/api_spec/mod.rs) and at each `use` of it in a file the plain build compiles.
+- **`dev.sh` green on the modules you touched hides failures in the users**: a merge or a changed definition needs the whole `quick.sh`. Two heavy Verus runs at once on 16 GB get one of them killed: one quick and one dev run at most.
+- A merge resolved by a script: anchor the markers to the line's start, and grep the merged files for markers before the commit.
+  Then compare the keys of docs/carryovers.tsv with every parent: a row whose text quotes a marker was swallowed by a pattern without the anchor, and only this comparison showed it.
+- **Try the new modules on seeds 1 to 4 in dev before the crate's run** (move 65's copy of tools/dev.py; 13 s a seed). `walk_order::lemma_missed_more` 1.3M on seed 0 and 12M on two others, `sat::lemma_sat_open_inv_sent` 1.8M and 12M on three: the
+  crate's run took 100 minutes to say so. The first was cut into one lemma for "a packet behind this one" and one for the longer list, with one `hide(opens_at)`; the second lost its two `assert .. by` around lemma calls and took the one fact it
+  needs of a lemma with sixteen from a wrapper (`lemma_sat_zy_tied`): at most 5% and 31% on five seeds.
+- **A lemma that runs out on one seed in the crate's run and never in dev** (`critic::retried::lemma_beside`: 15% to 17% there, 12M on seed 1 in shell): take its text from target/rlimit-seeds/CRATE/logs.*/smt while the run stands, or from a run with
+  `--verify-only-module M --verify-function F --log smt --log-dir D`, and give it to the pinned z3 with line 10's `random_seed` changed (a seed set before it is overwritten by the file). A second a seed. One `hide(accounts_woven)`: 2.8M to 3.1M on eight.
+- `dev.sh` does not run the borrow checker: `match r { Some(d) => Some(d@), .. }` in a ghost argument moves `r`, and only `cargo check`'s neighbour, the whole Verus run, says so. Write `(r->0)@`.
 - **`reveal` of an opaque conjunction for the whole body lets every conjunct loose.** `key_early::lemma_came_acts` needed three of `told_by`'s four and died on three seeds of five after a merge that did not touch it (150% in dev). Splits and
   hides gave 9% to 50%, by the seed; `assert(the three) by { reveal(told_by); }` gave 5.5% on all of seven.
 

@@ -40,7 +40,7 @@ verus! {
 
 /// The reason that the record of `q` gives for its transport close is one in the acts `a`.
 #[verifier::spinoff_prover]
-proof fn lemma_reason_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, q: SpecQuicServer, c: u64)
+pub proof fn lemma_reason_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, q: SpecQuicServer, c: u64)
     requires
         ground(h, cfg.chains, l.tp, a, ps, q),
         a.len() > 0,
@@ -89,7 +89,7 @@ pub open spec fn known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
     f matches SpecFrame::ConnectionClose { app, error_code, frame_type, .. } ==> frame_type == 0 && close_known(h, cfg, l, a, k, app, error_code)
 }
 
-proof fn lemma_known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64, why: Seq<u8>)
+pub proof fn lemma_known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64, why: Seq<u8>)
     requires
         if app {
             app_known(h, cfg, l, a, c)

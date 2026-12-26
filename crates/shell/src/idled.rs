@@ -591,6 +591,23 @@ proof fn lemma_transmit_is(old: SpecServer, u: Unit, new: SpecServer, w: World)
     reveal(moved_next);
 }
 
+/// One packet opened, and no clock read nor datagram sent after: the idle timer began with it.
+#[verifier::spinoff_prover]
+proof fn lemma_opened_idle(h: Seq<Ev>, one: Seq<Act>, xs: Seq<Act>)
+    requires
+        one.len() == 1,
+        one[0] is Opened,
+        unmoved(xs),
+    ensures
+        last_active(h, one + xs) == time_of(h, one),
+        !eliciting_since(one + xs),
+{
+    lemma_active_more(h, one, xs);
+    reveal_with_fuel(packets_opened, 2);
+    reveal_with_fuel(last_active, 2);
+    reveal_with_fuel(eliciting_since, 2);
+}
+
 /// A slot that the datagram made.
 #[verifier::spinoff_prover]
 proof fn lemma_idled_born(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
@@ -644,17 +661,11 @@ proof fn lemma_idled_born(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     assert(time_of(h, one) == old.last_now);
     lemma_active_more(h, one, xs);
     if q.h3s.conn.v_phase_spec() is Open {
-        assert(led_ok(l, q)) by {
-            reveal(all_led);
-        }
-        reveal(heard_ok);
-        lemma_rx_len(new.hist, new.cfg, l, q);
         lemma_accept_idle(d, now, rk, tp, q, ev);
-        assert(packets_opened(a) > 0) by {
+        assert(y is Opened) by {
             lemma_open_opened(q);
-            assert(y is Opened);
         }
-        reveal_with_fuel(packets_opened, 2);
+        lemma_opened_idle(h, one, xs);
     }
 }
 

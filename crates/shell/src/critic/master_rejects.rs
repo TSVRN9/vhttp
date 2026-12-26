@@ -266,7 +266,20 @@ pub proof fn lemma_past_credit_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 // C. The handshake
 // ---------------------------------------------------------------------------------------------------------------------
 
+/// What `frame_ok` asks of a HANDSHAKE_DONE frame.
+#[verifier::spinoff_prover]
+proof fn lemma_done_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame)
+    requires
+        frame_ok(h, cfg, l, a, s, k, pn, to, f),
+        f is HandshakeDone,
+    ensures
+        hs_complete(h, cfg, l, a),
+{
+    hide(hs_complete);
+}
+
 /// HANDSHAKE_DONE is sent before the handshake is complete (RFC 9001 §4.1.2).
+#[verifier::spinoff_prover]
 pub proof fn lemma_early_done_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int,
     i: int)
     requires
@@ -277,8 +290,14 @@ pub proof fn lemma_early_done_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
+    hide(sent_allowed);
+    hide(frame_ok);
+    hide(hs_complete);
     if sent_allowed(h, cfg, l, a, at, ps, gens) {
         lemma_frame(h, cfg, l, a, at, ps, gens, j, i);
+        let (now, to) = (ev_now(h[at]), ev_peer(h[at]));
+        let s = frames_out(h, a) + frames_of(now, to, ps.take(j)) + frs(ps[j].kind, ps[j].pn, now, to, ps[j].frames.take(i));
+        lemma_done_frame(h, cfg, l, a, s, ps[j].kind, ps[j].pn, to, ps[j].frames[i]);
     }
 }
 

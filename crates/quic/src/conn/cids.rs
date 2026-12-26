@@ -531,6 +531,7 @@ impl Connection {
         ensures
             self.wf_hist(),
             self.wf_went(),
+            forall|s: u64| crate::cid_went::went(o.peer_cids.entries(), s) ==> #[trigger] crate::cid_went::went(self.peer_cids.entries(), s),
     {
         let e0 = o.peer_cids.entries();
         let e1 = self.peer_cids.entries();
@@ -548,6 +549,7 @@ impl Connection {
         }
         self.peer_cids.lemma_wf();
         super::hist::lemma_step_marked(e0, e1, rc, w);
+        crate::cid_went::lemma_went_one(e0, e1, w);
         super::hist::lemma_hist_cids(o.paths, e0, rc, e1, rc, o.closed_spec(), o.hs_path, o.ids@.client_scid);
     }
 

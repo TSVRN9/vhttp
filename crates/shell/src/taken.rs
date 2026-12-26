@@ -163,7 +163,7 @@ proof fn lemma_opened(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: Sp
 
 /// A datagram delivered to its connection.
 #[verifier::spinoff_prover]
-proof fn lemma_drops_known(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+pub(crate) proof fn lemma_drops_known(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
     requires
         dispatch_ok(old, d, from, now, rnd, new),
         route_spec(old.route, d) == SpecRoute::Existing(c),

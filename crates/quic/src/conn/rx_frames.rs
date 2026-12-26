@@ -275,56 +275,127 @@ impl Connection {
         proof { reveal(allowed_conn_frame_err); }
         proof { reveal(parts::wf_parts); }
         match f {
-            Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => {
-                let ghost s0 = *self;
-                let limit = self.local_tp.active_connection_id_limit;
-                let r = self.peer_cids.on_new_cid(
-                    *seq,
-                    *retire_prior_to,
-                    cid.as_slice(),
-                    *reset_token,
-                    limit,
-                    Tracked(bud),
-                );
-                if let Err(c) = r {
-                    proof { reveal(Connection::frame_judged); reveal(super::frame_stop::given_by); reveal(frame_stop); }
-                    return Err(c);
-                }
-                proof {
-                    self.lemma_after_new_cid(s0);
-                    assert(s0.phase_spec() is Open ==> s0.close_spec() is None) by {
-                        reveal(parts::wf_parts);
-                        s0.lc.lemma_open_no_close();
-                    }
-                }
-                let ghost n0 = *self;
-                proof {
-                    if *retire_prior_to == 0 {
-                        s0.lemma_weak_of_wf();
-                        s0.paths.lemma_wf();
-                        assert(s0.not_stale(s0.paths.active_spec()));
-                        assert(n0.not_stale(n0.paths.active_spec()));
-                    }
-                }
-                self.rewrite_stale(rand, Tracked(bud));
-                let ghost s1 = *self;
-                if !self.is_closed() {
-                    self.assign_owed(rand, Tracked(bud));
-                }
-                proof {
-                    crate::api_spec::path_heard::lemma_tr_trans(s0.paths, s1.paths, self.paths);
-                    reveal(parts::wf_parts);
-                    assert(n0.peer_cids.retire_pending_spec() =~= s0.peer_cids.retire_pending_spec() + crate::cid::seq_range(
-                        s0.peer_cids.largest_rpt_spec(), *retire_prior_to));
-                    super::frame_stop::lemma_new_cid_moves(s0.peer_cids, limit, *seq, *retire_prior_to, cid@, *reset_token, n0.peer_cids, self.peer_cids);
-                    super::frame_stop::lemma_given_new(s0.peer_cids, limit, *seq, *retire_prior_to, cid@, reset_token@, self.peer_cids);
-                }
-                proof { reveal(Connection::frame_judged); reveal(frame_stop); reveal(frame_moves); }
-                Ok(())
-            },
+            Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => self.on_new_cid_frame(
+                Ghost(dcid@),
+                *seq,
+                *retire_prior_to,
+                cid.as_slice(),
+                *reset_token,
+                rand,
+                Tracked(bud),
+            ),
             Frame::RetireConnectionId(s) => self.on_retire_frame(dcid, *s, rand, Tracked(bud)),
             _ => Ok(()),
         }
+    }
+
+    /// A NEW_CONNECTION_ID that breaks no rule, and closes at most for want of an ID to send with.
+    #[verifier::spinoff_prover]
+    proof fn lemma_judged_new_cid(o: Connection, c: Connection, seq: u64, rpt: u64, cid: Seq<u8>, token: Seq<u8>)
+        requires
+            frame_wf(SpecFrame::NewConnectionId { seq, retire_prior_to: rpt, cid, reset_token: token }),
+            new_cid_stop(o.peer_cids, o.rxq().cid_limit, seq, rpt, cid, token) is None,
+            new_cid_moves(o.peer_cids, o.rxq().cid_limit, seq, rpt, cid, token, c.peer_cids),
+            c.phase_spec() is Open ==> c.rxq() == (RxQ { peer_cids: c.peer_cids, ..o.rxq() }),
+            !(c.phase_spec() is Open) ==> rpt > 0 && !(c.phase_spec() is Draining) && c.close_spec() is None,
+        ensures
+            forall|k: PacketKind, d: Seq<u8>| #[trigger] Connection::frame_judged(o, c, k, d,
+                SpecFrame::NewConnectionId { seq, retire_prior_to: rpt, cid, reset_token: token }, Ok(())),
+    {
+        super::frame_stop::lemma_given_new(o.peer_cids, o.rxq().cid_limit, seq, rpt, cid, token, c.peer_cids);
+        reveal(Connection::frame_judged);
+        reveal(frame_stop);
+        reveal(frame_moves);
+    }
+
+    /// `on_cid_frame` for NEW_CONNECTION_ID, in a packet with the DCID `dcid`.
+    #[verifier::spinoff_prover]
+    fn on_new_cid_frame(&mut self, Ghost(dcid): Ghost<Seq<u8>>, seq: u64, retire_prior_to: u64, cid: &[u8], reset_token: [u8; 16], rand: &[u8; RAND_LEN],
+        Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(bud).n() >= c_frame(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
+            old(self).wf(),
+            frame_wf(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
+            dcid.len() <= MAX_CID_LEN,
+        ensures
+            final(bud).asked() <= old(bud).asked() + 5 * crate::ask::m_cid() + 320,
+            old(bud).n() - final(bud).n() <= c_frame(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
+            // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            // T4: the verdict, and what moved (frame_stop.rs).
+            old(self).phase_spec() is Open ==> forall|k: PacketKind| #[trigger] Connection::frame_judged(*old(self), *final(self), k, dcid, SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }, r),
+            // RFC 9000 §10: it closes only with no path left to send on.
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            // §9.3: the challenges of the datagram's end (`ask_moved`) keep their slices.
+            old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            // Rule 5, both ways (RFC 9000 §5.1.1, §19.15, §19.16).
+            r matches Err(c) ==> allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid, SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }, c),
+            (exists|c: u64| #[trigger] allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid, SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }, c)) ==> r is Err,
+            Connection::rs_left(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand@),
+    {
+        proof { reveal(allowed_conn_frame_err); }
+        proof { reveal(parts::wf_parts); }
+        let ghost s0 = *self;
+        let limit = self.local_tp.active_connection_id_limit;
+        let r = self.peer_cids.on_new_cid(
+            seq,
+            retire_prior_to,
+            cid,
+            reset_token,
+            limit,
+            Tracked(bud),
+        );
+        if let Err(c) = r {
+            proof {
+                assert forall|k: PacketKind| s0.phase_spec() is Open implies #[trigger] Connection::frame_judged(s0, *self, k, dcid, SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }, Err(c)) by {
+                    reveal(Connection::frame_judged);
+                    reveal(super::frame_stop::given_by);
+                    reveal(frame_stop);
+                }
+            }
+            return Err(c);
+        }
+        proof {
+            self.lemma_after_new_cid(s0);
+            assert(s0.phase_spec() is Open ==> s0.close_spec() is None) by {
+                reveal(parts::wf_parts);
+                s0.lc.lemma_open_no_close();
+            }
+        }
+        let ghost n0 = *self;
+        proof {
+            if retire_prior_to == 0 {
+                s0.lemma_weak_of_wf();
+                s0.paths.lemma_wf();
+                assert(s0.not_stale(s0.paths.active_spec()));
+                assert(n0.not_stale(n0.paths.active_spec()));
+            }
+        }
+        self.rewrite_stale(rand, Tracked(bud));
+        let ghost s1 = *self;
+        if !self.is_closed() {
+            self.assign_owed(rand, Tracked(bud));
+        }
+        proof {
+            crate::api_spec::path_heard::lemma_tr_trans(s0.paths, s1.paths, self.paths);
+            reveal(parts::wf_parts);
+            assert(n0.peer_cids.retire_pending_spec() =~= s0.peer_cids.retire_pending_spec() + crate::cid::seq_range(
+                s0.peer_cids.largest_rpt_spec(), retire_prior_to));
+            super::frame_stop::lemma_new_cid_moves(s0.peer_cids, limit, seq, retire_prior_to, cid@, reset_token, n0.peer_cids, self.peer_cids);
+            if s0.phase_spec() is Open {
+                Connection::lemma_judged_new_cid(s0, *self, seq, retire_prior_to, cid@, reset_token@);
+            }
+        }
+        Ok(())
     }
 
     /// `on_cid_frame` for RETIRE_CONNECTION_ID `s`.

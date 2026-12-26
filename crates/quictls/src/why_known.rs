@@ -115,7 +115,7 @@ pub proof fn lemma_aside_known(b: bool, w: bool, o: SpecQuicServer, n: SpecQuicS
 }
 
 /// A datagram's packets.
-proof fn lemma_rx_known(b: bool, w: bool, o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
+pub proof fn lemma_rx_known(b: bool, w: bool, o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
     requires
         why_so(b, w, o),
         rx_logged(o, n, d),
@@ -134,7 +134,7 @@ proof fn lemma_rx_known(b: bool, w: bool, o: SpecQuicServer, n: SpecQuicServer, 
 }
 
 /// What TLS does with the CRYPTO bytes.
-proof fn lemma_tls_known(b: bool, w: bool, o: SpecQuicServer, n: SpecQuicServer)
+pub proof fn lemma_tls_known(b: bool, w: bool, o: SpecQuicServer, n: SpecQuicServer)
     requires
         why_so(b, w, o),
         tls_told(o, n),
