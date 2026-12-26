@@ -24,7 +24,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::flushed::{flushed, lemma_flushed_prefix};
 #[cfg(verus_keep_ghost)]
-use crate::dropped::{ended_dropped, ended_ok, half_left, left_kept, none_new, pump_less, queued, slot_sound, slots_sound};
+use crate::dropped::{ended_dropped, ended_ok, half_left, left_kept, none_new, pump_less, queued, slot_ran, slot_sound, slots_sound};
 #[cfg(verus_keep_ghost)]
 use crate::compose::{
     all_sent, dispatch_hist, explained, has_work, is_work, lemma_ran_aside, lemma_ran_trans, ran, served_at, slot_tail, stretch, works_as,
@@ -224,7 +224,7 @@ pub proof fn lemma_grew_same(a: Seq<ConnId>)
 #[verifier::opaque]
 pub open spec fn head_pumped(old: SpecServer, now: u64, rnd: SpecRand, c: ConnId, new: SpecServer) -> bool {
     &&& old.backlog.len() > 0 && old.backlog[0] == c
-    &&& old.slots.contains_key(c) && new.slots.contains_key(c) && slot_sound(old.slots[c].q) && slot_sound(new.slots[c].q)
+    &&& old.slots.contains_key(c) && new.slots.contains_key(c) && slot_sound(old.slots[c].q) && slot_ran(new.slots[c].q)
     &&& exists|ev: Seq<AppEvent>, prog: (nat, nat, nat)| #[trigger]
         pump_step(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog)
     &&& units_frame(old, new, Some(c))
@@ -245,7 +245,7 @@ pub proof fn lemma_head_pumped(
         old.backlog.len() > 0 && old.backlog[0] == c,
         old.slots.contains_key(c) && new.slots.contains_key(c),
         slot_sound(old.slots[c].q),
-        slot_sound(new.slots[c].q),
+        slot_ran(new.slots[c].q),
         pump_step(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog),
         units_frame(old, new, Some(c)),
         new.hist == old.hist,
