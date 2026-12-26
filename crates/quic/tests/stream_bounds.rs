@@ -54,9 +54,9 @@ fn own_uni_cap() {
     p.initial_max_streams_uni = 100;
     let mut s = Streams::new(&local(), &p);
     assert_eq!(s.write_b(3, b"a", false, Tracked::assume_new()), Ok(()));
-    assert_eq!(s.write_b(7, b"a", false, Tracked::assume_new()), Ok(()));
-    assert_eq!(s.write_b(11, b"a", false, Tracked::assume_new()), Ok(()));
-    assert_eq!(s.write_b(15, b"a", false, Tracked::assume_new()), Err(()));
+    for id in [7, 11, 15] {
+        assert_eq!(s.write_b(id, b"a", false, Tracked::assume_new()), Err(()));
+    }
     assert_eq!(s.local_uni_limit(), 100);
 }
 
