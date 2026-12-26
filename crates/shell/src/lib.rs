@@ -229,6 +229,12 @@ pub mod used;
 pub mod no_reply_lost;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod away;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod not_cut;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod waited_lives;
 pub mod owed;
 pub mod sourced;

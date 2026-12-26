@@ -80,7 +80,7 @@ pub open spec fn stop_ticked(h: Seq<Ev>, a: Seq<Act>) -> bool {
 }
 
 /// It stays so as the history and the life go on, and of a part of the life that has all its clock reads.
-proof fn lemma_stop_kept(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_stop_kept(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         stop_ticked(h, a),
         h.is_prefix_of(h2),
@@ -99,7 +99,7 @@ proof fn lemma_stop_kept(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 
 /// The last clock read is no earlier than any, so it came after the request too.
 #[verifier::spinoff_prover]
-proof fn lemma_stop_last(h: Seq<Ev>, a: Seq<Act>)
+pub proof fn lemma_stop_last(h: Seq<Ev>, a: Seq<Act>)
     requires
         stop_ticked(h, a),
         ticks_rise(a),
@@ -137,7 +137,7 @@ proof fn lemma_born_recv(s: SpecServer, w: World, j: int)
 
 /// A stopping server's step on the connection of `w`'s life `j`: that life has ticked at the turn's clock.
 #[verifier::spinoff_prover]
-proof fn lemma_part_ticked(s: SpecServer, w: World, j: int)
+pub proof fn lemma_part_ticked(s: SpecServer, w: World, j: int)
     requires
         world_ok(s, w),
         heard_ok(s, w),
