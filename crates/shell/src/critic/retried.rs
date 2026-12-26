@@ -457,7 +457,7 @@ proof fn lemma_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
 {
 }
 
-/// The clauses of `accounts_proved` beside `accounts_woven`, of one life: named one by one, so that nothing else of `life_proved` is opened here.
+/// The clauses of `accounts_proved` beside `accounts_woven`, of one life. `accounts_woven` stays closed: opened, this ran out on one seed of five.
 #[verifier::spinoff_prover]
 proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
@@ -477,6 +477,7 @@ proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     ensures
         accounts_proved(h, cfg, ls),
 {
+    hide(accounts_woven);
 }
 
 /// The proved clauses of a history with one life, from each.
