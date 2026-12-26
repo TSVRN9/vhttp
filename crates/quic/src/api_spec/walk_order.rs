@@ -254,6 +254,39 @@ proof fn lemma_placed_walk(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>,
     (offs, r.1)
 }
 
+/// The list with `off` in front, or the list alone, has what the list has.
+proof fn lemma_has_too(offs: Seq<nat>, os: Seq<nat>, off: nat, at: nat)
+    requires
+        offs.contains(at),
+        os == offs || os == seq![off] + offs,
+    ensures
+        os.contains(at),
+{
+    let i = choose|i: int| 0 <= i < offs.len() && offs[i] == at;
+    if os != offs {
+        assert(os[i + 1] == at);
+    }
+}
+
+/// Of a packet behind the one at `off`: the list from `next` on has it.
+#[verifier::spinoff_prover]
+proof fn lemma_missed_behind(d: Seq<u8>, off: nat, next: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, offs: Seq<nat>,
+    stop: nat, at: nat, k: PacketKind)
+    requires
+        none_missed(d, next, keys, kp, largest, offs, stop),
+        packet_at(d, off),
+        next == packet_after(d, off),
+        off < at < stop,
+        opens_at(d, at, keys, kp, largest, k),
+        packet_at(d, at),
+    ensures
+        offs.contains(at),
+{
+    hide(opens_at);
+    lemma_next_at(d, off, at);
+    reveal(none_missed);
+}
+
 /// Nothing lies between a packet and the next.
 #[verifier::spinoff_prover]
 proof fn lemma_missed_more(d: Seq<u8>, off: nat, next: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, offs: Seq<nat>,
@@ -266,19 +299,26 @@ proof fn lemma_missed_more(d: Seq<u8>, off: nat, next: nat, keys: Seq<Option<Spe
     ensures
         none_missed(d, off, keys, kp, largest, os, stop),
 {
-    reveal(none_missed);
+    hide(opens_at);
     assert forall|at: nat, k: PacketKind| off <= at < stop && #[trigger] opens_at(d, at, keys, kp, largest, k) implies os.contains(at) by {
         if at == off {
             assert(os[0] == off);
         } else {
-            lemma_next_at(d, off, at);
-            assert(offs.contains(at));
-            let i = choose|i: int| 0 <= i < offs.len() && offs[i] == at;
-            if os != offs {
-                assert(os[i + 1] == at);
-            }
+            lemma_opens_is_packet(d, at, keys, kp, largest, k);
+            lemma_missed_behind(d, off, next, keys, kp, largest, offs, stop, at, k);
+            lemma_has_too(offs, os, off, at);
         }
     }
+    reveal(none_missed);
+}
+
+/// What opens is one of the datagram's packets.
+proof fn lemma_opens_is_packet(d: Seq<u8>, at: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, k: PacketKind)
+    requires
+        opens_at(d, at, keys, kp, largest, k),
+    ensures
+        packet_at(d, at),
+{
 }
 
 /// The walk over a whole datagram: where its packets lie, where it stopped, and that it missed none before.
