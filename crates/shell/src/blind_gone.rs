@@ -11,7 +11,7 @@ use quic::payload::PacketKind;
 
 verus! {
 
-proof fn lemma_blind_closed(h: Seq<Ev>, a: Seq<Act>)
+pub proof fn lemma_blind_closed(h: Seq<Ev>, a: Seq<Act>)
     ensures
         closed_by_us(h, strip(a)) == closed_by_us(h, a),
     decreases a.len(),

@@ -349,6 +349,73 @@ pub proof fn lemma_life_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     }
 }
 
+/// So after the client's close (`theirs_last`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_life_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        theirs_last(h, l),
+{
+    hide(act_ok);
+    assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> (last_close(frames_in(h, l.acts.take(n)))
+        is Some ==> only_closes(ps) && after_theirs(h, l.acts.take(n), ps))) by {
+        if let Act::Sent { at, ps, gens } = l.acts[n] {
+            let a = l.acts.take(n);
+            assert(act_ok(h, cfg, l, a, l.acts[n]));
+            if last_close(frames_in(h, a)) is Some {
+                lemma_dgram_theirs(h, cfg, l, a, at, ps, gens);
+            }
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+        closed_by_them(h, a),
+    ensures
+        only_closes(ps) && after_theirs(h, a, ps),
+{
+}
+
+/// Frame `x` of packet `m` that act `n` sent is no close, though a packet with the client's close had opened.
+pub proof fn lemma_after_theirs_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, m: int, x: int)
+    requires
+        0 <= k < ls.len(),
+        0 <= n < ls[k].acts.len(),
+        last_close(frames_in(h, ls[k].acts.take(n))) is Some,
+        ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && !(ps[m].frames[x] is ConnectionClose),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    if theirs_last(h, ls[k]) {
+        assert(only_closes(ls[k].acts[n]->Sent_ps));
+    }
+}
+
+/// Or it is a second close that tells of no error, or is an application's.
+pub proof fn lemma_answers_again_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, m: int, x: int)
+    requires
+        0 <= k < ls.len(),
+        0 <= n < ls[k].acts.len(),
+        last_close(frames_in(h, ls[k].acts.take(n))) is Some && closed_by_us(h, ls[k].acts.take(n)) is Some,
+        ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && (ps[m].frames[x] matches SpecFrame::ConnectionClose {
+            app,
+            error_code,
+            ..
+        } && (app || error_code == NO_ERROR || error_code == APPLICATION_ERROR)),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    if theirs_last(h, ls[k]) {
+        let ps = ls[k].acts[n]->Sent_ps;
+        assert(after_theirs(h, ls[k].acts.take(n), ps));
+        assert(ps[m].frames[x] is ConnectionClose);
+    }
+}
+
 /// Once it refused a packet, took in a frame that must end it, or TLS failed, a life that sends anything but a close is refused.
 pub proof fn lemma_goes_on_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, i: int, n: int, m: int, x: int)
     requires

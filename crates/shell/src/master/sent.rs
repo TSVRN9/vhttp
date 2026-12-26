@@ -502,10 +502,10 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# non-ack-eliciting packet, even if there are packet gaps that precede
     //# the received packet.
     &&& some || ends || acks_news(a, ps)
-    // D: once it is ending, only its close, and at most one if the client closed (RFC 9000 §10.2.2)
+    // D: once it is ending, only its close, and at most one if the client closed, but for an error (RFC 9000 §10.2.2)
     &&& ends ==> forall|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> ps[i].frames[j] is ConnectionClose
-    &&& closed_by_them(h, a) ==> closed_by_us(h, a) is None
+    &&& closed_by_them(h, a) ==> after_theirs(h, a, ps)
     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
     //# An endpoint in the closing state sends a packet containing a
     //# CONNECTION_CLOSE frame in response to any incoming packet that it

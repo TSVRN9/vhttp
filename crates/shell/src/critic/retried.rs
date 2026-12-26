@@ -469,6 +469,7 @@ proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         gone_known(h, cfg, l),
         crate::spent::dgrams_unspent(h, cfg, l),
         closes_first(h, cfg, l),
+        theirs_last(h, l),
         accounts_woven(h, cfg, ls),
     ensures
         accounts_proved(h, cfg, ls),

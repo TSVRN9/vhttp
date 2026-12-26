@@ -762,9 +762,20 @@ proof fn lemma_packets_ran(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, v:
 
 // ---- The invariant: every frame received was judged as the RFCs say ----
 
-/// None of the frames of the packets `l` broke a MUST, each judged by the frames before it and what had been sent.
+/// None of the frames of the packets `l` broke a MUST, each judged by the frames before it and what had been sent, nor was one the peer's
+/// CONNECTION_CLOSE.
 pub open spec fn all_judged(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>) -> bool {
-    forall|i: int| 0 <= i < l.len() ==> pkt_judged(p, #[trigger] l.take(i), log, l[i])
+    &&& forall|i: int| 0 <= i < l.len() ==> pkt_judged(p, #[trigger] l.take(i), log, l[i])
+    &&& none_closes(l)
+}
+
+pub open spec fn none_closes(l: Seq<RxPkt>) -> bool {
+    forall|i: int| 0 <= i < l.len() ==> !#[trigger] pkt_closes(l[i])
+}
+
+/// No CONNECTION_CLOSE among the first `n` frames of `fs`.
+pub open spec fn unclosed(fs: Seq<SpecFrame>, n: int) -> bool {
+    forall|i: int| 0 <= i < n && i < fs.len() ==> !(#[trigger] fs[i] is ConnectionClose)
 }
 
 pub open spec fn pkt_judged(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, x: RxPkt) -> bool {
@@ -773,7 +784,8 @@ pub open spec fn pkt_judged(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, x
 
 /// Over the packets received and the datagrams sent: `end` is the frame of the last packet that ended the connection, if
 /// a frame did, and the code recorded is one for it, with no reason text (no code: the connection closed silently). No
-/// frame before it, and none at all if `end` is `None`, broke a MUST.
+/// frame before it, and none at all if `end` is `None`, broke a MUST. The peer's CONNECTION_CLOSE came with that packet or not at all;
+/// and if we have a close of our own to send, behind the frame that broke the rule (RFC 9000 §10.2.2: else we send nothing).
 pub open spec fn lawful_at(v: SpecConn, end: Option<int>) -> bool {
     let (p, l, log) = (ends_of(v), v.rx_log, v.out_log);
     match end {
@@ -784,7 +796,7 @@ pub open spec fn lawful_at(v: SpecConn, end: Option<int>) -> bool {
             &&& l.len() > 0 && 0 <= j < x.p.frames.len() && x.sent <= log.len()
             &&& all_judged(p, l0, log)
             &&& match v.v_close_spec() {
-                Some((app, c, why)) => !app && why == Seq::<u8>::empty() && rx_judged(p, rx_of(l0), log.take(x.sent as int), pkt_frames(pkt_cut(x, j + 1)), Some(c)),
+                Some((app, c, why)) => !app && why == Seq::<u8>::empty() && unclosed(x.p.frames, j + 1) && rx_judged(p, rx_of(l0), log.take(x.sent as int), pkt_frames(pkt_cut(x, j + 1)), Some(c)),
                 None => rx_judged(p, rx_of(l0), log.take(x.sent as int), pkt_frames(pkt_cut(x, j + 1)), None),
             }
         },
@@ -881,6 +893,7 @@ proof fn lemma_judged_more(p: Ends, l0: Seq<RxPkt>, a: Seq<RxPkt>, log: Seq<Spec
         all_judged(p, l0, log),
         forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]).sent == log.len(),
         none_must(p, rx_of(l0), log, rx_of(l0 + a)),
+        none_closes(a),
     ensures
         all_judged(p, l0 + a, log),
     decreases a.len(),
@@ -1581,6 +1594,24 @@ pub proof fn lemma_lawful_none(old: SpecConn, new: SpecConn)
     }
 }
 
+/// The frame that ended the connection with a code is no CONNECTION_CLOSE, nor is one before it.
+proof fn lemma_end_unclosed(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, n: int, m: RxQ, x: Option<u64>, drains: bool)
+    requires
+        frame_ends(q, k, dcid, fs, n, m, x, drains),
+        x is Some,
+    ensures
+        unclosed(fs, n + 1),
+{
+    assert forall|i: int| 0 <= i < n + 1 && i < fs.len() implies !(#[trigger] fs[i] is ConnectionClose) by {
+        if i < n {
+            lemma_run_unclosed(q, k, dcid, fs.take(n), m, i);
+            assert(fs.take(n)[i] == fs[i]);
+        } else {
+            reveal(frame_stop);
+        }
+    }
+}
+
 /// The frames of a packet up to the one that ended the connection.
 proof fn lemma_frames_ended(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, x: Option<u64>, drains: bool) -> (n: int)
     requires
@@ -1590,9 +1621,13 @@ proof fn lemma_frames_ended(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q:
     ensures
         0 <= n < fs.len(),
         rx_judged(p, g, log, rx_frames(k, dcid, fs.take(n + 1)), x),
+        x is Some ==> unclosed(fs, n + 1),
 {
     reveal(frames_end);
     let (n, m) = choose|n: int, m: RxQ| #[trigger] frame_ends(q, k, dcid, fs, n, m, x, drains);
+    if x is Some {
+        lemma_end_unclosed(q, k, dcid, fs, n, m, x, drains);
+    }
     lemma_frames_ran(p, g, log, q, k, dcid, fs.take(n), m);
     let (a, b) = (rx_frames(k, dcid, fs.take(n)), rx_frames(k, dcid, fs.take(n + 1)));
     let y = RxFr { k, dcid, f: fs[n] };
@@ -1851,6 +1886,7 @@ proof fn lemma_dgram_tied_ended(old: SpecConn, new: SpecConn, path: PathId, len:
     }
     lemma_lawful_open(old);
     lemma_packets_ran(p, l0, log, v0, path, len, rx_time(old, now), log.len(), first, ps.take(n), v, a);
+    lemma_got_unclosed(v0, path, len, rx_time(old, now), log.len(), first, ps.take(n), v, a);
     assert(l1.take(l0.len() as int) =~= l0);
     lemma_credit_same(old, new);
     reveal(packet_stops);
@@ -1915,6 +1951,7 @@ proof fn lemma_dgram_tied_all(old: SpecConn, new: SpecConn, path: PathId, len: u
     }
     lemma_lawful_open(old);
     lemma_packets_ran(p, l0, log, v0, path, len, rx_time(old, now), log.len(), first, ps.take(n), v, a);
+    lemma_got_unclosed(v0, path, len, rx_time(old, now), log.len(), first, ps.take(n), v, a);
     assert(l1.take(l0.len() as int) =~= l0);
     lemma_credit_same(old, new);
     reveal(packet_stops);

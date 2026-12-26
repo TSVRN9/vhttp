@@ -159,6 +159,9 @@ pub mod aead_worn;
 pub mod first_ended;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod theirs;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod key_early;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
