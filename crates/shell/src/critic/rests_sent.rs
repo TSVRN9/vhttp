@@ -231,8 +231,6 @@ proof fn lemma_waited_due_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int,
     ensures
         !rests(h, cfg, l),
 {
-    hide(lifted);
-    hide(owes);
     reveal(crate::critic::debt::owing);
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, d);
 }
@@ -255,7 +253,6 @@ pub proof fn lemma_waited_streamless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
     ensures
         !rests(h, cfg, l),
 {
-    hide(owes);
     hide(open_from);
     hide(read_at);
     hide(lifted);
