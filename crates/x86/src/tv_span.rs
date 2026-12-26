@@ -422,7 +422,7 @@ proof fn lemma_plain(a: Arena, q: Rho, n: u8, s: usize, p: u64)
     lemma_down(n, 8, iv(a.ns@, q, n, s, DEEP as nat));
 }
 
-/// The sum `t` with the addresses of the words that it reads in one order.
+/// The sum `t` with its products, and the addresses of the words that it reads, in one order.
 fn placed(a: &mut Arena, t: usize, fuel: u8) -> (r: usize)
     requires old(a).wf(), old(a).has(t),
     ensures grew(*old(a), *final(a), r), forall|q: Rho| #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, t),
@@ -461,7 +461,40 @@ fn placed(a: &mut Arena, t: usize, fuel: u8) -> (r: usize)
                 }
             }
             r
+        } else if matches!(op, Op::Mul) {
+            proof { lemma_node_bin(*a, t, op, x, y); }
+            let u = placed(a, x, fuel - 1);
+            let ghost a1 = *a;
+            let w = placed(a, y, fuel - 1);
+            let ghost a2 = *a;
+            let r = if u <= w { intern(a, Node::Bin(Op::Mul, u, w)) } else { intern(a, Node::Bin(Op::Mul, w, u)) };
+            proof {
+                lemma_ext_trans(a0, a1, a2);
+                lemma_ext_trans(a0, a2, *a);
+                assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, t) by {
+                    lemma_ext_val(a1, a2, q, u);
+                    lemma_ext_val(a0, a1, q, y);
+                    lemma_ext_val(a2, *a, q, u);
+                    lemma_ext_val(a2, *a, q, w);
+                    let (i, j) = (val(a0.ns@, q, x), val(a0.ns@, q, y));
+                    assert(val(a.ns@, q, u) == i && val(a.ns@, q, w) == j);
+                    assert(i as int * j as int == j as int * i as int) by (nonlinear_arith);
+                    assert(op_val(Op::Mul, i, j) == op_val(Op::Mul, j, i));
+                }
+            }
+            r
         } else { t },
+        Node::Low(n, x) => {
+            let u = placed(a, x, fuel - 1);
+            let ghost a1 = *a;
+            let r = intern(a, Node::Low(n, u));
+            proof {
+                lemma_ext_trans(a0, a1, *a);
+                assert(a.ns@[r as int] == Node::Low(n, u));
+                assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, t) by { lemma_ext_val(a1, *a, q, u); assert(val(a1.ns@, q, u) == val(a0.ns@, q, x)); }
+            }
+            r
+        },
         _ => t,
     }
 }
@@ -491,6 +524,17 @@ pub fn one_sum(a: &mut Arena, x: usize, y: usize, fuel: u8) -> (r: bool)
         } else { (8, x, y) },
         _ => return false,
     };
+    if n != 8 && matches!(a.ns[s], Node::Bin(Op::Shr, _, _)) && matches!(a.ns[t], Node::Bin(Op::Shr, _, _)) {
+        // the carry of one sum, cut
+        let r = one_sum(a, s, t, fuel - 1);
+        proof {
+            if r { assert forall|q: Rho| #[trigger] val(a0.ns@, q, x) == val(a0.ns@, q, y) by {
+                assert(a0.ns@[x as int] == Node::Low(n, s) && a0.ns@[y as int] == Node::Low(n, t));
+                assert(val(a0.ns@, q, s) == val(a0.ns@, q, t));
+            } }
+        }
+        return r;
+    }
     if !matches!(a.ns[s], Node::Bin(Op::Add | Op::Sub, _, _)) || !matches!(a.ns[t], Node::Bin(Op::Add | Op::Sub, _, _)) { return false; }
     let u = match plain(a, n, s, DEEP) { Some(u) => u, None => return false };
     let ghost a1 = *a;
@@ -541,8 +585,11 @@ pub fn sums(a: &mut Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
     let ghost a1 = *a;
     proof { crate::tv_cut::lemma_facts_ext(a0, a1, fs@); }
     let s = uncut(a, fs, r);
-    proof { lemma_ext_trans(a0, a1, *a); }
-    s
+    let ghost a2 = *a;
+    proof { lemma_ext_trans(a0, a1, a2); crate::tv_cut::lemma_facts_ext(a0, a2, fs@); }
+    let t = crate::tv_rule_brw::goes_on(a, fs, s);
+    proof { lemma_ext_trans(a0, a2, *a); }
+    t
 }
 
 } // verus!

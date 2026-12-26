@@ -664,7 +664,7 @@ fn le_level(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128) -> (r: bool)
 }
 
 /// `u <= v + k` through a fact `p <= w + j` where the facts say how far `u` is from `p`, and `v` is `w` or goes up from it: MIR's length `k + len` and the machine's `(n + len) - 1`, where
-/// `n - k` is 1, against an address.
+/// `n - k` is 1, against an address. `w` may be `v` and a constant too: a place in an array one longer than what is copied to its end.
 #[verifier::spinoff_prover]
 fn le_apart(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128) -> (r: bool)
     requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@),
@@ -697,14 +697,19 @@ fn le_apart(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128) -> (r: bool)
             decreases 2 - n,
         {
             if let Some((p, w, j)) = says(a, fs[i], n == 0) {
-                if w == x && p != u {
+                // or `w` is `x + e`
+                let e: Option<i128> = if w == x { Some(0) } else { match plus(a, w) { Some((y, e)) => if y == x && e >= 0 && e as i128 <= u64::MAX as i128 - top as i128 { Some(e) } else { None }, None => None } };
+                if let (Some(e), true) = (e, p != u) {
                     if let Some(d) = crate::tv_lin::off(a, fs, u, p) {
-                        // no way round the end: `p + d` is no more than `top + j + d`
-                        if d < 0x8000_0000_0000_0000 && top as i128 + j + d as i128 <= u64::MAX as i128 && j + d as i128 <= c + k {
+                        // no way round the end: `p + d` is no more than `top + e + j + d`
+                        if d < 0x8000_0000_0000_0000 && top as i128 + e + j + d as i128 <= u64::MAX as i128 && e + j + d as i128 <= c + k {
                             proof {
                                 assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by {
                                     assert(val(a.ns@, q, fs@[i as int].t) == fs@[i as int].v);
                                     assert(le_at(a.ns@, q, p, w, j as int));
+                                    assert(val(a.ns@, q, w) == val(a.ns@, q, x) + e) by {
+                                        if w != x { assert(val(a.ns@, q, x) <= top); lemma_plus(val(a.ns@, q, x), e as int); assert(val(a.ns@, q, w) == wrap(val(a.ns@, q, x) + e)); }
+                                    }
                                     assert(val(a.ns@, q, x) <= top);
                                     lemma_plus(val(a.ns@, q, p), d as int);
                                 }

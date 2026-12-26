@@ -416,8 +416,8 @@ fn restate(a: &mut Arena, facts: Vec<Fact>, k: usize, n: usize, low: usize, few:
     {
         let x = r[i];
         proof { assert(r@.take(f0.len() as int)[i as int] == f0[i as int]); assert(facts_in(a.ns@, r@)); assert(a.has(r@[i as int].t)); }
-        // and a mask that is 0, which MIR branches on as it stands
-        if x.t < low || !(cmp_node(a, x.t) || x.v == 0 && matches!(a.ns[x.t], Node::Bin(Op::And, _, _))) { i += 1; continue; }
+        // and a mask that is 0 or a number put together from its bytes, which MIR branches on as they stand
+        if x.t < low || !(cmp_node(a, x.t) || x.v == 0 && matches!(a.ns[x.t], Node::Bin(Op::And, _, _)) || matches!(a.ns[x.t], Node::Bin(Op::Or, _, _))) { i += 1; continue; }
         let ghost (a1, r1) = (*a, r@);
         proof { lemma_facts_ext(a0, a1, few@); }
         let d = simp(a, few, x.t, 16);

@@ -343,6 +343,17 @@ proof fn lemma_usize_norm(m: MirCrate, t: ctmir::mir::Ty, bs: Seq<AB>)
     }
 }
 
+/// The number that the facts say `i` is, if they fix it: an element is then found among those that the state has.
+fn settled(a: &mut Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(i), facts_in(old(a).ns@, fs@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), final(a).has(r), forall|q: Rho| facts_ok(old(a).ns@, q, fs@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
+{
+    let ghost a0 = *a;
+    proof { crate::tv_mt::lemma_ext_refl(*a); }
+    let (lo, hi) = range(a, fs, i);
+    if lo == hi { konst(a, lo) } else { i }
+}
+
 /// **The element that local `x` numbers.**
 pub fn go_index(a: &mut Arena, c: &Dump, rd: &Vec<bool>, bd: &Body, fs: &Vec<Fact>, st: &SSt, s: SPl, k: bool, x: usize) -> (r: Option<SPl>)
     requires old(a).wf(), cx_ok(*c), rd_ok(*c.m, rd@), pl_in(old(a).ns@, s), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st),
@@ -360,12 +371,17 @@ pub fn go_index(a: &mut Arena, c: &Dump, rd: &Vec<bool>, bd: &Body, fs: &Vec<Fac
     }
     let cs = take(a, c, fs, st, &l, 64)?;
     let ghost a2 = *a;
-    let i = number(a, &cs, 8)?;
+    let i0 = number(a, &cs, 8)?;
+    let ghost ai = *a;
+    proof { lemma_ext_trans(a0, a1, a2); lemma_ext_trans(a0, a2, ai); lemma_facts_ext(a0, ai, fs@); }
+    let i = settled(a, fs, i0);
     let ghost a3 = *a;
     proof {
-        lemma_ext_trans(a0, a1, a2);
-        lemma_ext_trans(a0, a2, a3);
+        lemma_ext_trans(a0, ai, a3);
+        lemma_ext_trans(a2, ai, a3);
+        lemma_facts_ext(a0, a3, fs@);
         lemma_pl_in(a0, a3, s);
+        assert forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a2.ns@, q, cs@, bs) && bs.len() == 8 && facts_ok(a3.ns@, q, fs@) implies (dec(bs) matches Some(x) ==> x == val(a3.ns@, q, i)) by { assert(facts_ok(ai.ns@, q, fs@)); }
     }
     let z = go_elem(a, c, s, k, i)?;
     proof {
@@ -431,7 +447,7 @@ proof fn lemma_index_at(
         knows(w, b),
         ext(a0, a1), ext(a1, a2), ext(a2, a3), ext(a3, a4), ext(a0, a3), ext(a2, a4), facts_in(a0.ns@, fs), st_in(a0.ns@, st), pl_in(a0.ns@, s), local_goes(bd, x, a0.ns@, st, a1.ns@, l),
         prim(w.m, l.ty) == Some(CTy::Usize), get_goes(w, a1.ns@, fs, st, l, a2.ns@, cs), a3.has(i),
-        forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a2.ns@, q, cs, bs) && bs.len() == 8 ==> (dec(bs) matches Some(x) ==> x == val(a3.ns@, q, i)),
+        forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a2.ns@, q, cs, bs) && bs.len() == 8 && facts_ok(a3.ns@, q, fs) ==> (dec(bs) matches Some(x) ==> x == val(a3.ns@, q, i)),
         forall|v: Vw, q: Rho, pl: Pl| #[trigger] here(v, a3.ns@, q, s, k, pl) && sized(v) && firm(v.mem) ==> goes_to(v, a4.ns@, q, z, true, elem_pl(w.m, v.mem, pl, val(a3.ns@, q, i) as nat)),
         mir_ok(a0.ns@, st, b, v, p), facts_ok(a0.ns@, b.q, fs), here(v, a0.ns@, b.q, s, k, pl),
     ensures exists|ch1: Ch, o: Result<Pl, Er>| #[trigger] step_at(w, bd, ProjectionElem::Index(x), a4.ns@, fs, st, z, true, b, v, p, pl, ch1, o),
@@ -446,6 +462,7 @@ proof fn lemma_index_at(
     lemma_facts_ext(a0, a1, fs);
     lemma_facts_ext(a1, a2, fs);
     lemma_facts_ext(a2, a4, fs);
+    lemma_facts_ext(a2, a3, fs);
     lemma_st_in(a0, a1, st);
     lemma_st_in(a1, a2, st);
     lemma_mir_ext(a0, a1, st, b, v, p);

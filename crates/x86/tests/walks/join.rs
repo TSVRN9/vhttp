@@ -198,7 +198,29 @@ impl J<'_> {
         // it may have been named on the way
         if let Some(x) = self.to.get(&(o, n)) { return *x; }
         if top <= 0xff { if let Some(r) = self.larger(o, n).or_else(|| self.next(o, n)) { self.to.insert((o, n), r); return r; } }
+        if !self.busy.contains(&(o, n)) {
+            self.busy.push((o, n));
+            let r = self.added(o, n);
+            self.busy.pop();
+            if let Some(r) = r { self.to.insert((o, n), r); return r; }
+        }
         self.name(o, n)
+    }
+    /// The pair as the sum of two that MIR has as words, and a constant: the machine's place in an array where MIR has the place that a copy begins at and a counter, though on one side one of them is
+    /// a number and the sum is written without it.
+    fn added(&mut self, o: usize, n: usize) -> Option<usize> {
+        if ![(0, o), (1, n)].iter().any(|(s, t)| matches!(self.a[*s].ns[*t], Node::Bin(Op::Add | Op::Sub, ..))) { return None; }
+        let ws: Vec<_> = self.words.iter().copied().filter(|w| *w != (o, n) && !self.busy.contains(w) && !(matches!(self.a[0].ns[w.0], Node::Const(_)) && matches!(self.a[1].ns[w.1], Node::Const(_)) && w.0 == w.1)).collect();
+        for (i, x) in ws.iter().enumerate() { for y in &ws[i + 1..] {
+            if x == y { continue; }
+            let mut less = |s: usize, t: usize, x: usize, y: usize| { let u = x86::tv_term::bin(&mut self.a[s], Op::Add, x, y, 8); let d = x86::tv_lin::diff(&self.a[s], t, u); d.ts.is_empty().then_some(d.k) };
+            let (Some(c), Some(d)) = (less(0, o, x.0, y.0), less(1, n, x.1, y.1)) else { continue };
+            if c != d || c.min(c.wrapping_neg()) > 0x10 { continue; }
+            let (u, w) = (self.term(x.0, x.1), self.term(y.0, y.1));
+            let r = x86::tv_term::bin(&mut self.out, Op::Add, u, w, 8);
+            return Some(bin_c(&mut self.out, Op::Add, r, c, 8));
+        } }
+        None
     }
     /// A place in a ring: `x`, or `x - c` where it is not below the length `c`. MIR has gone one of two ways, and the machine has `x` and a selection still.
     fn wrapped(&mut self, o: usize, n: usize) -> Option<usize> {
@@ -237,8 +259,9 @@ impl J<'_> {
                 let e = y as i128 - x as i128;
                 if (p, q) == (o, n) || e == 0 || d.abs() > 1 << 32 || d % e != 0 || d == 0 { continue; }
                 let z = d / e;
-                // (or as many below 0)
-                if b.is_none() && z < 8 && !(z == -1 && l[1].2.wrapping_add(y) == l[0].2.wrapping_add(x)) { continue; }
+                // (or as many below 0; or a counter of the machine that MIR's, a word, is multiplied with to have an offset)
+                let words = z > 1 && (x, l[0].2) == (0, 0) && self.words.contains(&(p, q));
+                if b.is_none() && z < 8 && !words && !(z == -1 && l[1].2.wrapping_add(y) == l[0].2.wrapping_add(x)) { continue; }
                 let v = self.term(p, q);
                 return Some(self.at(b, v, z as u64, l[0].2.wrapping_sub(x.wrapping_mul(z as u64))));
             }
@@ -368,15 +391,17 @@ impl J<'_> {
         if self.busy.contains(&(o, n)) { return None; }
         let c = [lows(&mut self.a[0], self.f[0], 1, o)?, lows(&mut self.a[1], self.f[1], 1, n)?];
         if c[0] == c[1] || c.contains(&0) { return None; }
-        for i in 0..self.all.len() {
-            let w = [self.all[i].0, self.all[i].1];
+        // a pair that MIR has as a word last: that is a counter, whose next value the machine alone may have
+        let (last, first): (Vec<_>, Vec<_>) = self.all.iter().copied().partition(|w| self.words.contains(w));
+        for w in first.into_iter().chain(last) {
+            let w = [w.0, w.1];
             if w == [o, n] || !(0..2).all(|s| lows(&mut self.a[s], self.f[s], 1, w[s]) == Some(c[s] - 1)) { continue; }
             self.busy.push((o, n));
             let x = self.term(w[0], w[1]);
             self.busy.pop();
             if let Some(r) = self.to.get(&(o, n)) { return Some(*r); }
             // two counters of eight bytes are no heights
-            if self.words.contains(&(o, n)) && self.words.contains(&(w[0], w[1])) { return Some(bin_c(&mut self.out, Op::Add, x, 1, 8)); }
+            if self.words.contains(&(w[0], w[1])) { return Some(bin_c(&mut self.out, Op::Add, x, 1, 8)); }
             let x = low(&mut self.out, 1, x);
             let x = bin_c(&mut self.out, Op::Add, x, 1, 8);
             return Some(low(&mut self.out, 1, x));
@@ -522,6 +547,21 @@ impl J<'_> {
             }
         }
         let mut counted: Vec<Fact> = vec![];
+        // a bit with a name, or its opposite, in the low byte of a register whose other bytes are something else: what the machine has set of a condition, and MIR has yet to turn round
+        let bits: Vec<usize> = (0..self.ps.len()).filter(|k| (0..2).all(|s| x86::tv_term::range(&self.a[s], self.f[s], [self.ps[*k].0, self.ps[*k].1][s]).1 <= 1)).collect();
+        for k in 0..self.ps.len() {
+            let sides = [self.ps[k].0, self.ps[k].1];
+            if !(0..2).any(|s| matches!(self.a[s].ns[sides[s]], Node::Bin(Op::Or, ..)) || self.f[s].iter().any(|f| f.v == 1 && matches!(self.a[s].ns[f.t], Node::Bin(Op::Eq, l, r) if matches!(self.a[s].ns[l], Node::Low(1, x) if x == sides[s]) && x86::tv_term::range(&self.a[s], self.f[s], r).1 <= 1))) { continue; }
+            let x = var(&mut self.out, V_CUT + k);
+            let l = low(&mut self.out, 1, x);
+            for &b in bits.iter().filter(|b| **b != k).take(8) {
+                let b = var(&mut self.out, V_CUT + b);
+                for b in [b, bin_c(&mut self.out, Op::Eq, b, 0, 8)] {
+                    let f = Fact { t: same_byte(&mut self.out, l, b), v: 1 };
+                    if (0..2).all(|s| self.back(s, f.t).is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, 1))) { counted.push(f); }
+                }
+            }
+        }
         // the names, and MIR's numbers that are told by them: it counts up where the machine counts down
         let mut counts: Vec<((usize, usize), usize)> = (0..self.ps.len()).map(|k| (self.ps[k], var(&mut self.out, V_CUT + k))).collect();
         let told: Vec<_> = self.words.iter().filter_map(|w| self.to.get(w).map(|t| (*w, *t))).filter(|(w, t)| w.0 != w.1 && matches!(self.out.ns[*t], Node::Bin(..))).collect();
@@ -622,6 +662,18 @@ impl J<'_> {
         let mut r: Vec<Fact> = vec![];
         for f in v { if !matches!(self.out.ns[f.t], Node::Const(_)) && !r.iter().any(|g| (g.t, g.v) == (f.t, f.v)) && self.holds(&f) { r.push(f); } }
         for f in counted { if !r.iter().any(|g| g.t == f.t) { r.push(f); } }
+        // an order that one side has of a number that the pair calls otherwise: the length of the entry, which on the other side is that of a later round
+        for s in 0..2 { for f in self.f[s] {
+            let (Node::Bin(Op::Lt, u, y), 1) = (self.a[s].ns[f.t], f.v) else { continue };
+            if !matches!(self.a[s].ns[y], Node::Var(k) if k < V_CUT) || matches!(self.a[s].ns[u], Node::Const(_)) { continue; }
+            let named = |j: &Self, t: usize| -> std::collections::BTreeSet<usize> { j.to.iter().filter(|(w, _)| [w.0, w.1][s] == t && w.0 != w.1).map(|(_, t)| *t).collect() };
+            let (us, ys) = (named(self, u), named(self, y));
+            for &y in ys.iter().take(3) { for &u in us.iter().take(3) {
+                let f = Fact { t: x86::tv_term::bin(&mut self.out, Op::Lt, u, y, 8), v: 1 };
+                if matches!(self.out.ns[f.t], Node::Const(_)) || r.iter().any(|g| g.t == f.t) { continue; }
+                if (0..2).all(|s| self.back(s, f.t).is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, 1))) { r.push(f); }
+            } }
+        } }
         // two that differ on both sides may have one order on both: a loop that begins below its bound and ends where it is met (LLVM's `!=` for MIR's `<`)
         let differ: Vec<(usize, usize)> = r.iter().filter(|f| f.v == 0).filter_map(|f| match self.out.ns[f.t] { Node::Bin(Op::Eq, x, y) if ![x, y].iter().any(|t| matches!(self.out.ns[*t], Node::Const(_))) => Some((x, y)), _ => None }).collect();
         for (x, y) in differ.into_iter().take(16) { for (x, y) in [(x, y), (y, x)] {

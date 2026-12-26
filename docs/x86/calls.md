@@ -193,7 +193,7 @@ an enum around the struct keeps its variant: without them the walk follows varia
 | copies padding along with a struct | MIR's log takes, for bytes of no value, what the machine writes there. The machine's writes to come are only hints (`SSt::hint`), found by running it ahead over permissions that nobody has checked | `ef_store::log_un`, `ef_peek` |
 | stores a value where a local will lie before MIR has the local, with a call in between | MIR's log takes the write too: no object that others may reach has those bytes | `ef_early` |
 | and MIR writes it only after the call | the site of the call lists the bytes (`Site::bare`): no object that others may see is there at the call (`ef_sight::pubs_off`), and none can come there while the caller waits, so nothing above writes them (`ef_act::lemma_bare_same`); after the return the machine's log has them | `ef_bared` |
-| keeps values in the frame over a call that gives blocks back | what is in a hole is held: the frame is no block | `ef_outright` |
+| keeps values in the frame over a call that gives blocks back, or in registers what it has written to the frame and to a new block | what is in a hole is held, and may be read: the frame is no block, and a block that is made next lies elsewhere | `ef_outright` |
 | reads a field after a store through an index | the two places are apart if the facts bound their distance | `tv_gap` |
 | has a callee write through a pointer while the callee's own frame is in use | what the caller hands over with a permission is off the callee's frame and return address, as facts at the callee's beginning | `ef_beneath` |
 | passes a pointer to a by-value argument that the callee sees as any other object | a place that the facts put off the frame may be where such an object lies | `ef_sight::clear` |
@@ -233,7 +233,7 @@ or because no value is left between the bounds they give (`tv_few`).
 | what may be read or written ends where the addresses do: `x` is at most `2^64 - n` where `n` bytes at `x` may be; what is above something is not 0 | `tv_term::range0` |
 | `u <= v + w` where `u <= v` and the sum does not wrap; `u < c` through `u <= w` and the bounds of `w` | `tv_ord::{le_part, le_top}` |
 | two are equal if a fact says that their parts are as far apart as the constants in them (`n` is `k + 1` where `n - k` is 1) | `ef_same::level` |
-| the same for an order: `u <= v` through a fact `p <= v` where an equation gives `u - p` | `tv_lin::off`, `tv_ord::le_apart` |
+| the same for an order: `u <= v` through a fact `p <= v` where an equation gives `u - p`, or through `p <= v + e` where `v + e` does not wrap: a place in an array one longer than what is copied to its end | `tv_lin::off`, `tv_ord::le_apart` |
 | MIR's `p.add(n)` that is defined goes up: the sum of a pointer and a count of elements is not below the pointer | `ef_off::up`, `ef_rval::shown_off` |
 | the logs of the two sides may end with the same writes: where they are not the same as they stand, they are compared without those | `ef_logs::logs_same` |
 | a case is none if the new fact, put into an older one until nothing changes, denies it: the machine found a reduced index past the end before MIR told on which side of the length it was | `tv_case::{settle, retold, never}` |
@@ -254,14 +254,18 @@ or because no value is left between the bounds they give (`tv_few`).
 | padding has no value, so a result is checked at the return without what no field has | `ef_pad` |
 | a pointer that MIR follows is aligned, and any part of an aligned word that may be read stands for the word | `ef_level`, `ef_wide` |
 | the number of an rvalue is all of its register where the facts bound it below `2^32` | `ef_trim` |
-| a block that an allocation returned meets nothing that was held before it, told as two facts about differences of addresses | `ef_apart` |
+| a block that an allocation returned meets nothing that was held before it, told as two facts about differences of addresses; for a size that is no number, with the least that its range gives | `ef_apart` |
+| the low bytes of `sum >> 8`, where the two sums add the same up in another order | `tv_span::one_sum` |
 | `saturating_add`, `saturating_sub` are the choice that a `cmov` is | `ef_sat` |
 | `x * m + c - x * m`, and `((x * m) << k) - ..`: a remainder that LLVM makes with a multiplication is `x % k`; `x % k OR c` is their sum where `c` has no bit below what `x % k` can be; a shift under facts is the product or the sum it stands for | `ef_shls::{r_rem, r_digit, shift, sum_of}` |
 | the variant of an enum whose tag is in the unused values of a field, `((x + a < n) * (x + b)) == k`, is a question of `x` | `tv_rule_tag` |
 | a load whose upper bytes are cut off is a load of fewer bytes; a byte moved up inside a wider load, and a question of some bits of `c - x`, are of the byte and of `x` | `tv_rule_swap` |
 | a sum whose parts are cut to 1, 2 or 4 bytes, and which fits, is the sum without the cuts; `b ^ 1` and `1 - b` of a bit are `b == 0`: the borrow of a subtraction byte by byte | `tv_span::uncut` |
 | `y - 1 < y` is `y != 0`; `(x + c) & m` is `x & m` where `c` has no bit of `m`, and a number whose last bits are 0 is at most the last such one below its bound: what a loop unrolled twice knows of its counter | `tv_rule_swap::{counted, even}`, `tv_term::evened` |
-| two numbers of one width are equal if the sums they are cut from are, whatever is cut and added inside in which order | `tv_span::one_sum` |
+| the borrow that goes on from one word to the next, by `add`, `setb`, `sub`, `sbb` or as MIR writes it, where the facts say that the one that came is a bit | `tv_rule_brw::goes_on` |
+| a number put together from its bytes that MIR branches on: as a sum too | `ef_same::restate` |
+| an index that the facts fix is that number | `ef_path::settled` |
+| two numbers of one width are equal if the sums they are cut from are, whatever is cut, added and multiplied inside in which order | `tv_span::one_sum` |
 | the file is loaded at 0, so an address of the image is a number: asked at returns, calls and calls of routines | `ef_walk::{based_x, enter_x, leaf_on, out_x}` |
 | a cut may say of an object how many bytes it has and no more, in whatever pieces it arrives | `ef_cut::unsaid` |
 | `mem::swap`, `mem::replace`, `mem::take` (`typed_swap_nonoverlapping`) are two typed reads and two typed writes | `ef_swap` |

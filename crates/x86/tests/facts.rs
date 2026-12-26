@@ -110,3 +110,24 @@ fn a_value_stored_by_its_tag_and_its_rest() {
         assert_eq!(x86::ef_logs::logs_same(&mut a, &facts, &m, &st, None), gap.is_none(), "{gap:?}");
     }
 }
+
+/// `big::add`: MIR has gone on to a round of the copy that the machine does not have: the place in the array is below its length, and the machine has found that it is not.
+#[test]
+fn a_round_too_many() {
+    let mut a = Arena { ns: vec![Node::Var(28), Node::Var(6), Node::Var(29)] };
+    let (len, n, i) = (0, 1, 2);
+    let len1 = bin_c(&mut a, Op::Add, len, 1, 8);
+    // MIR: `i + (len + 1 - n) + 1`; the machine: `len - (n - i) + 2`
+    let d = bin(&mut a, Op::Sub, len1, n, 8);
+    let p = bin(&mut a, Op::Add, i, d, 8);
+    let p1 = bin_c(&mut a, Op::Add, p, 1, 8);
+    let e = bin(&mut a, Op::Sub, n, i, 8);
+    let e = bin(&mut a, Op::Sub, len, e, 8);
+    let q = bin_c(&mut a, Op::Add, e, 2, 8);
+    let low = bin_c(&mut a, Op::Lt, len, 1 << 63, 8);
+    let (f, g) = (bin(&mut a, Op::Lt, p1, len1, 8), bin(&mut a, Op::Lt, len, q, 8));
+    let fs = vec![Fact { t: low, v: 1 }, Fact { t: f, v: 1 }];
+    assert_eq!(x86::tv_case::decide(&mut a, &fs, g), Some(0));
+    // and nothing without the bound
+    assert_eq!(x86::tv_case::decide(&mut a, &vec![Fact { t: low, v: 1 }], g), None);
+}

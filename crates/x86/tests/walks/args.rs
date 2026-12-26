@@ -127,7 +127,7 @@ pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
                         _ => {
                             let k = put(&mut ca, e, &x.cs[i], &mut 0);
                             let cs = (0..x.cs.len()).map(|j| if j == i { k } else { Ck { n: x.cs[j].n, k: CK::Any } }).collect();
-                            ob_join(&ca, &Ob { cs, live: x.live, al: x.al, pos: x.pos }, &ids, Ghost::assume_new(), &mut a, fs, y, &vec![])
+                            ob_join(&ca, &Ob { cs, live: x.live, al: x.al, pos: 0 }, &ids, Ghost::assume_new(), &mut a, fs, y, &vec![])
                         }
                     };
                     if ok { w.push(e); }
@@ -279,7 +279,7 @@ pub fn right(h: &x86::ef_walk::Hit, c: &Stop) -> bool {
             (CK::Word(t), CK::Own { .. }) => { let r = match c.a.ns[t] { Node::Var(v) if v < V_CUT => ids[v], _ => return *x }; if x86::ef_match::past(&a, r, V_RSP).is_some() { Ck { n: x.n, k: CK::Any } } else { *x } }
             _ => *x,
         }).collect();
-        if !ob_join(&c.a, &Ob { cs, live: x.live, al: x.al, pos: x.pos }, &i2, Ghost::assume_new(), &mut a, fs, y, &vec![]) { return false; }
+        if !ob_join(&c.a, &Ob { cs, live: x.live, al: x.al, pos: 0 }, &i2, Ghost::assume_new(), &mut a, fs, y, &vec![]) { return false; }
     }
     facts_join(&c.a, &c.facts, &i2, Ghost::assume_new(), &mut a, fs)
 }

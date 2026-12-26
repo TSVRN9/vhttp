@@ -535,6 +535,7 @@ fn all_functions() {
                 let mut lg = Lg { left: nodes[c.f], ask: true, ..log() };
                 let t1 = std::time::Instant::now();
                 if std::env::var("STARTS").is_ok() { eprintln!("start {k} {}", ss[at[c.f]].name); }
+                if std::env::var("CUT").is_ok_and(|d| u64::from_str_radix(&d, 16).is_ok_and(|d| d == c.m.pc)) { eprintln!("CUT {k} of {}", ss[at[c.f]].name); node(&c.a, &c.facts, &c.st, &c.m); }
                 let ok = x86::ef_table::walk_one(&t, c, 5_000, &mut lg);
                 if let (true, Some((a, fs, st, m))) = (std::env::var("STARTS").is_ok(), lg.at.as_ref()) { eprintln!("end {k} arena {} facts {} log {} frames {} locals {} objects {} chunks {} mlog {} slots {}; hits {} pins {} why {}", a.ns.len(), fs.len(), st.log.len(), st.frs.len(), st.frs.iter().map(|f| f.locs.len()).sum::<usize>(), st.obs.len(), st.obs.iter().map(|o| o.cs.len()).sum::<usize>(), m.log.len(), m.stk.len(), lg.hits.len(), lg.pins.len(), lg.why.len()); }
                 if std::env::var("TIME").is_ok() || t1.elapsed().as_secs() > 1 { eprintln!("slow: {:?} {} nodes, {}", t1.elapsed(), nodes[c.f] - lg.left, ss[at[c.f]].name); }
@@ -707,7 +708,7 @@ fn all_functions() {
                     }
                 }
                 if refit.contains(&h.to) { again.push(i); continue; }
-                let ps: Vec<_> = places(&h, &t.t.funs[h.to], &t.t.cuts[h.to]).into_iter().filter(|(p, n)| *n <= p.pos && p.pos <= t.t.funs[f].g.stk && !t.rd.spots.iter().chain(moved.iter().map(|(x, _)| x)).any(|q| (q.root, q.up, q.inst, q.loc) == (p.root, p.up, p.inst, p.loc))).collect();
+                let ps: Vec<_> = places(&h, &t.t.funs[h.to], &t.t.cuts[h.to]).into_iter().filter(|(p, n)| (*n == 0 || *n <= p.pos && p.pos <= t.t.funs[f].g.stk) && !t.rd.spots.iter().chain(moved.iter().map(|(x, _)| x)).any(|q| (q.root, q.up, q.inst, q.loc) == (p.root, p.up, p.inst, p.loc))).collect();
                 if !ps.is_empty() { moved.extend(ps); fresh.insert(f); continue; }
                 if fresh.contains(&f) { continue; }
                 let gone = unknown(&h, &t.t.cuts[h.to]);
@@ -961,10 +962,10 @@ fn all_functions() {
         sites.extend(new);
         again.extend((old..sites.len()).filter(|&k| !us[sites[k].to].never).map(At::Ret));
         for (p, n) in moved {
-            for &f in &fresh { if us[f].inst == p.root { us[f].hs.push(x86::tv_sym::Hole { off: p.pos, n }); } }
+            for &f in &fresh { if us[f].inst == p.root && n > 0 { us[f].hs.push(x86::tv_sym::Hole { off: p.pos, n }); } }
             r.spots.push(p);
             // a local that is there from the entry on is told its place there
-            for &f in &fresh { if us[f].inst == p.root && p.up == 0 && p.inst == p.root {
+            for &f in &fresh { if us[f].inst == p.root && p.up == 0 && p.inst == p.root && n > 0 {
                 let st = &mut cuts[f].st;
                 if let Some(x86::ef_state::LK::Priv(o)) = st.frs.last().and_then(|x| x.locs.get(p.loc)) { st.obs[*o].pos = p.pos; }
             } }

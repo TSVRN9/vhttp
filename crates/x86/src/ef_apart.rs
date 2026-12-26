@@ -77,9 +77,37 @@ pub open spec fn told_apart(ns: Seq<Node>, fs: Seq<Fact>, es: Seq<Rd>, r: usize,
     forall|q: Rho| #[trigger] facts_ok(ns, q, fs) && off_all(ns, q, es, r, z) ==> facts_ok(ns, q, gs)
 }
 
-/// **The facts of the block `r` of `z` bytes and the held places.**
-#[verifier::spinoff_prover]
+/// **The facts of the block `r` of `z` bytes and the held places.** Of a size that is no number, for as many bytes as the facts say that it is at least.
 pub fn apart_facts(a: &mut Arena, fs: &Vec<Fact>, es: &Vec<Rd>, r: usize, z: usize) -> (gs: Vec<Fact>)
+    requires old(a).wf(), old(a).has(r), old(a).has(z), facts_in(old(a).ns@, fs@), es_in(old(a).ns@, es@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, gs@), told_apart(final(a).ns@, fs@, es@, r, z, gs@),
+{
+    let ghost a0 = *a;
+    if as_const(a, z).is_some() { return apart_of(a, fs, es, r, z); }
+    let lo = crate::tv_term::range(a, fs, z).0;
+    let w = konst(a, lo);
+    let ghost a1 = *a;
+    proof { crate::tv_cut::lemma_facts_ext(a0, a1, fs@); }
+    let gs = apart_of(a, fs, es, r, w);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        let ns = a.ns@;
+        crate::tv_cut::lemma_facts_ext(a0, *a, fs@);
+        assert forall|q: Rho| facts_ok(ns, q, fs@) && off_all(ns, q, es@, r, z) implies off_all(ns, q, es@, r, w) by {
+            assert(facts_ok(a0.ns@, q, fs@));
+            lemma_ext_val(a0, *a, q, z);
+            lemma_ext_val(a1, *a, q, w);
+            assert(val(ns, q, w) == lo && lo <= val(ns, q, z));
+            assert forall|i: int| 0 <= i < es@.len() && val(ns, q, r) != 0 implies clear_of(val(ns, q, (#[trigger] es@[i]).t), es@[i].h, val(ns, q, r), val(ns, q, w)) by {
+                assert(clear_of(val(ns, q, es@[i].t), es@[i].h, val(ns, q, r), val(ns, q, z)));
+            }
+        }
+    }
+    gs
+}
+
+#[verifier::spinoff_prover]
+fn apart_of(a: &mut Arena, fs: &Vec<Fact>, es: &Vec<Rd>, r: usize, z: usize) -> (gs: Vec<Fact>)
     requires old(a).wf(), old(a).has(r), old(a).has(z), facts_in(old(a).ns@, fs@), es_in(old(a).ns@, es@),
     ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, gs@), told_apart(final(a).ns@, fs@, es@, r, z, gs@),
 {

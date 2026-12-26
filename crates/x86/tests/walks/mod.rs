@@ -319,7 +319,17 @@ pub fn places(h: &x86::ef_walk::Hit, u2: &Fun, c2: &Stop) -> Vec<(x86::ef_state:
         }
     }
     let _ = u2;
-    placed(&h.a, &h.facts, m, st, todo)
+    let mut v = placed(&h.a, &h.facts, m, st, todo);
+    // a local that the callee tells a place from its entry on: MIR's address of it is chosen here. It is below the caller's frame, so no hole of that (size 0)
+    if let Some((d, _)) = x86::ef_match::called_from(&h.a, m) {
+        let up = if n > 0 { st.frs[n - 1].bb } else { 0 };
+        for (loc, (l, k)) in st.frs[n].locs.iter().zip(&c2.st.frs[0].locs).enumerate() {
+            let (LK::Priv(o), LK::Priv(o2)) = (l, k) else { continue };
+            let p = c2.st.obs[*o2].pos;
+            if p > 0 && st.obs[*o].pos == 0 { v.push((x86::ef_state::Spot { root: st.frs[0].inst, up, inst: st.frs[n].inst, loc, pos: p + d }, 0)); }
+        }
+    }
+    v
 }
 
 /// The same where the machine is at a system call and MIR, on its way there, has pointers to private locals in what it passes on: the kernel reads and writes the frame, so those are there. The
@@ -523,6 +533,24 @@ fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
     }
     // or that of a sum that has a name, or got a variable
     let sums: Vec<(usize, usize)> = t.to.iter().filter(|(x, y)| **x < h.a.ns.len() && matches!(t.b.ns[**y], Node::Low(1, s) if matches!(t.b.ns[s], Node::Bin(Op::Add, ..))) || matches!(t.b.ns[**y], Node::Var(k) if k >= V_CUT) && matches!(h.a.ns[**x], Node::Low(1, s) if matches!(h.a.ns[s], Node::Bin(Op::Add, ..)))).map(|(x, y)| (*x, *y)).collect();
+    // or a byte with a name: a condition that the machine has set in the low byte of a register with something else in it
+    let bytes: Vec<(usize, usize)> = vs.iter().copied().filter(|e| x86::tv_term::range(&h.a, &h.facts, e.0).1 <= 0xff).collect();
+    let said = |x: usize| h.facts.iter().any(|f| f.v == 1 && matches!(h.a.ns[f.t], Node::Bin(Op::Eq, l, r) if matches!(h.a.ns[l], Node::Low(1, z) if z == x) && x86::tv_term::range(&h.a, &h.facts, r).1 <= 1));
+    for (x, y) in vs.iter().copied().filter(|e| matches!(h.a.ns[e.0], Node::Bin(Op::Or, ..)) || said(e.0)).collect::<Vec<_>>() {
+        let p = x86::tv_term::low(&mut a, 1, x);
+        for &(u, w) in &bytes {
+            for not in [false, true] {
+                // (or its opposite, where MIR has yet to turn it round)
+                if not && x86::tv_term::range(&h.a, &h.facts, u).1 != 1 { continue; }
+                let q = if not { x86::tv_term::bin_c(&mut a, Op::Eq, u, 0, 8) } else { u };
+                if !x86::ef_same::same_val(&mut a, &h.facts, p, q, if reaches(&h.a, x, u, 6) { x86::ef_same::NEST } else { 1 }) { continue; }
+                let p = x86::tv_term::low(&mut t.b, 1, y);
+                let w = if not { x86::tv_term::bin_c(&mut t.b, Op::Eq, w, 0, 8) } else { w };
+                let f = x86::tv_term::bin(&mut t.b, Op::Eq, p, w, 8);
+                if !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: 1 }); }
+            }
+        }
+    }
     let words = vs.iter().filter(|e| matches!(h.a.ns[e.0], Node::Bin(Op::Or, ..)) || matches!(h.a.ns[e.0], Node::Bin(..)) && wide.contains(e));
     for &(x, y) in words {
         for &(u, w) in &sums {
@@ -1418,6 +1446,12 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     if d.is_none() || old { news(h, &mut t, &mut cans); }
     if d.is_none() || old { stays(h, &mut t, &mut cans); }
     if d.is_some() && old { lives(h, &mut t, &mut cans); }
+    // and the holes of the frame, whatever will be there: a block made by the call is none of it
+    if d.is_some() && old { for x in &u.hs {
+        if x.off == 0 { continue; }
+        let p = { let r = var(&mut t.b, V_RSP); x86::tv_term::bin_c(&mut t.b, Op::Add, r, 0u64.wrapping_sub(x.off), 8) };
+        match cans.iter_mut().find(|e| e.t == p) { Some(e) => { e.n = e.n.max(x.n); if e.w.is_none() { e.h = e.h.max(x.n); } } None => cans.push(Rd { t: p, n: x.n, w: None, h: x.n }) }
+    } }
     if d.is_none() || old { fixed(h, &mut t, &mut cans); }
     // last: what has a name by now only because memory has it counts too
     small(h, &mut t, &mut facts);

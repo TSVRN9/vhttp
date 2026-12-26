@@ -131,4 +131,139 @@ pub fn borrow(a: &mut Arena, i: usize) -> (r: usize)
     t
 }
 
+/// Whether nothing is borrowed for `x - b - e`, as a number: what both forms say where `e` is a bit.
+pub open spec fn none_lent(x: u64, b: u64, e: u64) -> int { 1 - b2u(x < b) - b2u(wrap(x - b) < e) }
+
+/// The term of the first form.
+fn form(a: &mut Arena, x: usize, b: usize, e: usize) -> (t: usize)
+    requires old(a).wf(), old(a).has(x), old(a).has(b), old(a).has(e),
+    ensures grew(*old(a), *final(a), t), forall|q: Rho| val(old(a).ns@, q, e) <= 1 ==> #[trigger] val(final(a).ns@, q, t) == none_lent(val(old(a).ns@, q, x), val(old(a).ns@, q, b), val(old(a).ns@, q, e)),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); }
+    let u = bin(a, Op::Lt, x, b, 8);
+    let ghost a1 = *a;
+    proof { lemma_ext(a0, a1); }
+    let n1 = bin_c(a, Op::Eq, u, 0, 8);
+    let ghost a2 = *a;
+    proof { lemma_ext_trans(a0, a1, a2); lemma_ext(a0, a2); }
+    let d = bin(a, Op::Sub, x, b, 8);
+    let ghost a3 = *a;
+    proof { lemma_ext_trans(a0, a2, a3); lemma_ext(a0, a3); lemma_ext(a2, a3); }
+    let v = bin(a, Op::Lt, d, e, 8);
+    let ghost a4 = *a;
+    proof { lemma_ext_trans(a0, a3, a4); lemma_ext_trans(a2, a3, a4); lemma_ext(a2, a4); }
+    let t = bin(a, Op::Sub, n1, v, 8);
+    proof {
+        lemma_ext_trans(a0, a4, *a);
+        assert forall|q: Rho| val(a0.ns@, q, e) <= 1 implies #[trigger] val(a.ns@, q, t) == none_lent(val(a0.ns@, q, x), val(a0.ns@, q, b), val(a0.ns@, q, e)) by {
+            let (vx, vb, ve) = (val(a0.ns@, q, x), val(a0.ns@, q, b), val(a0.ns@, q, e));
+            lemma_brw(vx, vb, ve);
+            assert(val(a1.ns@, q, u) == b2u(vx < vb));
+            assert(val(a2.ns@, q, n1) == 1 - b2u(vx < vb));
+            assert(val(a4.ns@, q, n1) == val(a2.ns@, q, n1));
+            assert(val(a3.ns@, q, d) == wrap(vx - vb));
+            assert(val(a3.ns@, q, e) == ve);
+            assert(val(a4.ns@, q, v) == b2u(wrap(vx - vb) < ve));
+            vstd::arithmetic::div_mod::lemma_small_mod(none_lent(vx, vb, ve) as nat, 0x1_0000_0000_0000_0000);
+        }
+    }
+    t
+}
+
+/// `i` is either form, with a borrow that the facts say is a bit.
+fn lent(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<(usize, usize, usize)>)
+    requires a.wf(), a.has(i), facts_in(a.ns@, fs@),
+    ensures r matches Some((x, b, e)) ==> a.has(x) && a.has(b) && a.has(e)
+        && forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> val(a.ns@, q, e) <= 1 && #[trigger] val(a.ns@, q, i) == none_lent(val(a.ns@, q, x), val(a.ns@, q, b), val(a.ns@, q, e)),
+{
+    proof { assert(node_ok(a.ns@[i as int], i as int)); }
+    let (n, l) = match a.ns[i] { Node::Bin(Op::Sub, n, l) => (n, l), _ => return None };
+    proof { lemma_node_bin(*a, i, Op::Sub, n, l); assert(node_ok(a.ns@[l as int], l as int)); }
+    let (s, w) = match not_lt(a, n) { Some(p) => p, None => return None };
+    let (x, y) = match a.ns[l] { Node::Bin(Op::Lt, x, y) => (x, y), _ => return None };
+    proof { lemma_node_bin(*a, l, Op::Lt, x, y); assert(node_ok(a.ns@[s as int], s as int)); assert(node_ok(a.ns@[x as int], x as int)); }
+    if s == y {
+        let (p, r) = match a.ns[s] { Node::Bin(Op::Add, p, r) => (p, r), _ => return None };
+        proof { lemma_node_bin(*a, s, Op::Add, p, r); }
+        if w != p && w != r { return None; }
+        let (b, e) = if range(a, fs, r).1 <= 1 { (p, r) } else if range(a, fs, p).1 <= 1 { (r, p) } else { return None };
+        proof {
+            assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, e) <= 1 && #[trigger] val(a.ns@, q, i) == none_lent(val(a.ns@, q, x), val(a.ns@, q, b), val(a.ns@, q, e)) by {
+                let (vx, vb, ve) = (val(a.ns@, q, x), val(a.ns@, q, b), val(a.ns@, q, e));
+                lemma_brw(vx, vb, ve);
+                let _ = (val(a.ns@, q, n), val(a.ns@, q, l), val(a.ns@, q, s));
+                assert(vb + ve == val(a.ns@, q, p) + val(a.ns@, q, r));
+                vstd::arithmetic::div_mod::lemma_small_mod(none_lent(vx, vb, ve) as nat, 0x1_0000_0000_0000_0000);
+            }
+        }
+        return Some((x, b, e));
+    }
+    // the first form: `s` less `w`
+    match a.ns[x] {
+        Node::Bin(Op::Sub, p, b) => if p == s && b == w && range(a, fs, y).1 <= 1 {
+            proof {
+                lemma_node_bin(*a, x, Op::Sub, p, b);
+                assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, y) <= 1 && #[trigger] val(a.ns@, q, i) == none_lent(val(a.ns@, q, s), val(a.ns@, q, w), val(a.ns@, q, y)) by {
+                    let (vx, vb, ve) = (val(a.ns@, q, s), val(a.ns@, q, w), val(a.ns@, q, y));
+                    lemma_brw(vx, vb, ve);
+                    let _ = (val(a.ns@, q, n), val(a.ns@, q, l), val(a.ns@, q, x));
+                    vstd::arithmetic::div_mod::lemma_small_mod(none_lent(vx, vb, ve) as nat, 0x1_0000_0000_0000_0000);
+                }
+            }
+            Some((s, w, y))
+        } else { None },
+        _ => None,
+    }
+}
+
+/// `i` is `z ^ 1` or `1 - z`.
+fn other(a: &Arena, i: usize) -> (r: Option<usize>)
+    requires a.wf(), a.has(i),
+    ensures r matches Some(z) ==> a.has(z) && forall|q: Rho| val(a.ns@, q, z) <= 1 ==> #[trigger] val(a.ns@, q, i) == 1 - val(a.ns@, q, z),
+{
+    proof { assert(node_ok(a.ns@[i as int], i as int)); }
+    let (z, one, op) = match a.ns[i] { Node::Bin(Op::Xor, z, one) => (z, one, Op::Xor), Node::Bin(Op::Sub, one, z) => (z, one, Op::Sub), _ => return None };
+    if !matches!(as_const(a, one), Some(1)) { return None; }
+    proof {
+        lemma_node_const(*a, one, 1);
+        assert forall|q: Rho| val(a.ns@, q, z) <= 1 implies #[trigger] val(a.ns@, q, i) == 1 - val(a.ns@, q, z) by {
+            let v = val(a.ns@, q, z);
+            assert(val(a.ns@, q, one) == 1);
+            assert(v <= 1 ==> v ^ 1 == sub(1, v)) by (bit_vector);
+            if op == Op::Xor { lemma_node_bin(*a, i, Op::Xor, z, one); } else {
+                lemma_node_bin(*a, i, Op::Sub, one, z);
+                vstd::arithmetic::div_mod::lemma_small_mod((1 - v) as nat, 0x1_0000_0000_0000_0000);
+            }
+        }
+    }
+    Some(z)
+}
+
+/// **The borrow that goes on, `1 - ..` of either form, as one term** where the facts say that the one that came is a bit: in a loop it is a name.
+pub fn goes_on(a: &mut Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(i), facts_in(old(a).ns@, fs@),
+    ensures grew(*old(a), *final(a), r), forall|q: Rho| facts_ok(old(a).ns@, q, fs@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); }
+    let z = match other(a, i) { Some(z) => z, None => return i };
+    let (x, b, e) = match lent(a, fs, z) { Some(p) => p, None => return i };
+    let t = form(a, x, b, e);
+    let ghost a1 = *a;
+    let r = bin_c(a, Op::Eq, t, 0, 8);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|q: Rho| facts_ok(a0.ns@, q, fs@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
+            let v = val(a0.ns@, q, z);
+            let (vx, vb, ve) = (val(a0.ns@, q, x), val(a0.ns@, q, b), val(a0.ns@, q, e));
+            assert(v == none_lent(vx, vb, ve) && ve <= 1);
+            lemma_brw(vx, vb, ve);
+            assert(v <= 1);
+            assert(val(a1.ns@, q, t) == v);
+        }
+    }
+    r
+}
+
 } // verus!
