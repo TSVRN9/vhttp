@@ -118,6 +118,8 @@ pub mod ld_fold;
 pub mod path_run;
 #[cfg(verus_keep_ghost)]
 pub mod road;
+#[cfg(verus_keep_ghost)]
+pub mod ack_due;
 pub mod path_by;
 pub mod path_heard;
 #[cfg(verus_keep_ghost)]

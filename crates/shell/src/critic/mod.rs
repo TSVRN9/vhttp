@@ -66,6 +66,7 @@ pub mod settled;
 pub mod silent;
 pub mod rests;
 pub mod rests_sent;
+pub mod rests_wake;
 pub mod slept;
 pub mod stuck;
 pub mod timers;

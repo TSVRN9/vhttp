@@ -1002,10 +1002,11 @@ proof fn lemma_marked_some(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>
     }
 }
 
-/// The packets processed from `old` to `new`, if any, were as of `t`: the last of them was.
+/// The packets processed from `old` to `new`, if any, were as of `t`, each of them.
 pub open spec fn rx_timed(old: SpecConn, new: SpecConn, t: u64) -> bool {
     &&& old.rx_log.len() <= new.rx_log.len()
-    &&& old.rx_log.len() < new.rx_log.len() ==> new.rx_log.last().now == t
+    &&& forall|i: int| 0 <= i < old.rx_log.len() ==> #[trigger] new.rx_log[i] == old.rx_log[i]
+    &&& forall|i: int| old.rx_log.len() <= i < new.rx_log.len() ==> (#[trigger] new.rx_log[i]).now == t
     &&& old.rx_log.len() == new.rx_log.len() ==> new.rx_log == old.rx_log
 }
 

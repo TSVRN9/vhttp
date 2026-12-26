@@ -162,7 +162,7 @@ pub proof fn lemma_rx_len(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
 
 /// What a step of the shell's on a connection keeps.
 #[verifier::spinoff_prover]
-proof fn lemma_moved_known(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
+pub proof fn lemma_moved_known(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
     requires
         conn_moved(names, a, b),
         why_told(a),

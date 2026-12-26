@@ -428,7 +428,7 @@ pub open spec fn sat_tops(z: SpecConn) -> bool {
 
 /// A record with room refuses what it has, and no more.
 pub open spec fn sat_rec(r: crate::ack_track::RecvPns) -> bool {
-    &&& crate::api_spec::refusals::rec_plain(r)
+    &&& r.wf() && crate::api_spec::refusals::rec_plain(r)
     &&& r.received_pns() == Set::<u64>::empty() ==> r.unreported() == Set::<u64>::empty() && r.min_kept() == 0
 }
 
@@ -964,6 +964,7 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
     &&& w.zs.spaces.recv_1.received_pns() == Set::<u64>::empty().insert(0)
     &&& w.zs.spaces.recv_1.largest_spec() == Some(0u64)
     &&& sat_owed(w.zs.spaces.recv_1)
+    &&& w.zs.spaces.recv_1.wf()
     &&& w.zs.spaces.recv_1.noted(w.zo.spaces.recv_1, 0, 0, true)
     &&& w.zs.spaces.recv_1.grew_by(w.zo.spaces.recv_1, 0, 0)
     &&& w.zr == SpecConn { streams: SpecStreams { streams: Some(p.s2), ..w.zs.streams }, ..w.zs }

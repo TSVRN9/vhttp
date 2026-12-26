@@ -1,0 +1,90 @@
+//! `master::rests` refuses a server that slept past a time at which its connection had to act (`Duty::Wake`): a packet to declare lost, an
+//! acknowledgement due, the probe timeout.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::critic::rests::lemma_waited_owing_rejects;
+#[cfg(verus_keep_ghost)]
+use crate::critic::slept::*;
+use crate::master::*;
+use crate::theorem::*;
+use quic::payload::PacketKind;
+
+verus! {
+
+/// The wait before the clock read `h[at]` was to end after `t`, or never.
+pub open spec fn overslept(until: Option<u64>, t: int) -> bool {
+    until matches Some(u) ==> u > t
+}
+
+/// One of the times of `timer_at` slept through.
+#[verifier::spinoff_prover]
+proof fn lemma_overslept(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, t: int)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        !ending(h.take(at), cfg, l, l.acts.take(i)),
+        due_at(h.take(at), cfg, l, l.acts.take(i), t),
+        timer_at(h.take(at), cfg, l, l.acts.take(i), t),
+        overslept(until, t),
+    ensures
+        !rests(h, cfg, l),
+{
+    lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Wake(t));
+}
+
+/// An acknowledged packet passed one, which is lost at `t`.
+pub proof fn lemma_waited_unlost_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, t: int)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        !ending(h.take(at), cfg, l, l.acts.take(i)),
+        lost_at(h.take(at), cfg, l, l.acts.take(i), t),
+        t < u64::MAX,
+        overslept(until, t),
+    ensures
+        !rests(h, cfg, l),
+{
+    lemma_overslept(h, cfg, l, at, i, until, t);
+}
+
+/// Act `n` opened a 1-RTT packet that nothing sent acknowledges, and our max_ack_delay after it is `t`.
+pub proof fn lemma_waited_unacked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, n: int, t: int)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        ({
+            let (g, a) = (h.take(at), l.acts.take(i));
+            &&& !ending(g, cfg, l, a) && !mute(g, cfg, l, a) && hs_complete(g, cfg, l, a)
+            &&& 0 <= n < a.len() && unacked(g, cfg, l, a, n) && a[n]->Opened_p.kind is OneRtt && ack_room(g, cfg, l, a, PacketKind::OneRtt)
+            &&& t == time_of(g, a.take(n)) + cfg.params@.max_ack_delay * 1000
+        }),
+        t < u64::MAX,
+        overslept(until, t),
+    ensures
+        !rests(h, cfg, l),
+{
+    lemma_overslept(h, cfg, l, at, i, until, t);
+}
+
+/// The 1-RTT probe timeout expires at `t`, no ACK having come for a 1-RTT packet.
+pub proof fn lemma_waited_past_pto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, t: int)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        ({
+            let (g, a) = (h.take(at), l.acts.take(i));
+            &&& !ending(g, cfg, l, a) && !mute(g, cfg, l, a) && hs_complete(g, cfg, l, a) && !spent(g, cfg, l, a)
+            &&& may_answer(g, cfg, l, a) && pto_at(g, cfg, l, a, PacketKind::OneRtt) == Some(t)
+            &&& top_named(frames_in(g, a), PacketKind::OneRtt) is None
+        }),
+        t < u64::MAX,
+        overslept(until, t),
+    ensures
+        !rests(h, cfg, l),
+{
+    lemma_overslept(h, cfg, l, at, i, until, t);
+}
+
+} // verus!

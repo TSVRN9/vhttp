@@ -1,9 +1,11 @@
 //! The server wakes in time for loss recovery (RFC 9002 §6.1.2, §6.2; `master::timer_at`): no wait goes past the time at which a packet that
-//! an acknowledged one passed is lost, nor past the 1-RTT probe timeout (`lemma_woken_at`). The connection's timer covers recovery's own
+//! an acknowledged one passed is lost, nor past the 1-RTT probe timeout, nor past our max_ack_delay for a 1-RTT packet not yet
+//! acknowledged (`lemma_woken_at`). The connection's timer covers recovery's own
 //! times (`v_timers_cover`); `home_pto` and `home_near` say that those are the acts'.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::came_when::*;
 use crate::cut_run::*;
 use crate::exact::*;
 use crate::fated::*;
@@ -27,6 +29,7 @@ use crate::strip::*;
 use crate::theorem::*;
 use crate::wake::*;
 use crate::woven::*;
+use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::ld_timer::*;
 #[cfg(verus_keep_ghost)]
@@ -42,6 +45,8 @@ use quic::api_spec::ld_last::past;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::ld_ok;
 use quic::api_spec::ld_run::{LdRun, LdState};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::owed::{acked_since, acks_tied, answer_by};
 use quic::datagram::PathId;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
@@ -451,6 +456,170 @@ proof fn lemma_view_wakes(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     reveal(slot_wakes);
 }
 
+/// The wait ended by the 1-RTT space's part of the ACK timer.
+#[verifier::spinoff_prover]
+proof fn lemma_ack_part(s: SpecServer, c: ConnId, until: Option<u64>, j: int)
+    requires
+        crate::settled::clocked_ok(s, Some(until)),
+        s.slots.contains_key(c),
+        s.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        crate::dropped::slot_sound(s.slots[c].q),
+        quic::api_spec::road::on_open_road(s.slots[c].q.h3s.conn),
+        s.slots[c].q.tls.hs.phase is Complete,
+        ({
+            let v = s.slots[c].q.h3s.conn;
+            &&& 0 <= j < v.rx_log.len() && v.rx_log[j].p.kind is OneRtt && quic::payload::frames_elicit(v.rx_log[j].p.frames)
+            &&& !acked_since(v.out_log, v.rx_log[j].sent, PacketKind::OneRtt, v.rx_log[j].p.pn)
+        }),
+    ensures
+        until matches Some(u) && u <= answer_by(s.slots[c].q.h3s.conn, s.slots[c].q.h3s.conn.rx_log[j]),
+{
+    let v = s.slots[c].q.h3s.conn;
+    let r = timer_of(s, c);
+    lemma_unfold_v_phase_spec(v);
+    lemma_unfold_v_timers_cover(v, r);
+    assert(slept_ok(s, Some(until)) && armed(s, c)) by {
+        reveal(crate::settled::clocked_ok);
+    }
+    lemma_sound_told(s.slots[c].q);
+    assert(quic::api::conn::conn_inv(v) && acks_tied(v)) by {
+        reveal(crate::dropped::slot_sound);
+    }
+    quic::api_spec::ack_due::lemma_ack_timed(v, j);
+    assert(v.v_ack_term(PacketKind::OneRtt) is Some);
+    assert(r matches Some(t) ==> until matches Some(u) && u <= t);
+}
+
+/// A 1-RTT packet that act `i` opened and the life never acknowledged is in the connection's log, as of the act's time, and no datagram
+/// since acknowledges it.
+#[verifier::spinoff_prover]
+proof fn lemma_view_unacked(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, i: int) -> (m: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        0 <= i < whole_of(run, units, k)[led_of(run, units, k).0.who[c]].len(),
+        unacked(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], i),
+        whole_of(run, units, k)[led_of(run, units, k).0.who[c]][i]->Opened_p.kind is OneRtt,
+    ensures
+        ({
+            let (v, a) = (run[k].slots[c].q.h3s.conn, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]);
+            &&& 0 <= m < v.rx_log.len()
+            &&& v.rx_log[m].p == a[i]->Opened_p
+            &&& v.rx_log[m].now == time_of(h, a.take(i))
+            &&& !acked_since(v.out_log, v.rx_log[m].sent, PacketKind::OneRtt, v.rx_log[m].p.pn)
+        }),
+{
+    hide(server_ok_run);
+    let (w, s) = (led_of(run, units, k).0, run[k]);
+    let j = w.who[c];
+    let (a, l, q) = (whole_of(run, units, k)[j], w.ls[j], s.slots[c].q);
+    let b = l.acts;
+    lemma_view_in(h, cfg, run, units, k);
+    lemma_led_heard(h, cfg, run, units, k);
+    lemma_wholes_upto(h, cfg, run, units, k, k);
+    lemma_sent_count(h, cfg, run, units, k, c);
+    crate::why_run::lemma_led_known(h, cfg, run, units, k);
+    lemma_dated(h, cfg, run, units, k);
+    assert(strip(a) == strip(b) && starts(a) && starts(b) && b.len() > 0) by {
+        reveal(wholes);
+        assert(ticks_ok(s.hist, w.ls[j]));
+    }
+    assert(slot_told(s.hist, s.cfg, l, q) && life_told(s.hist, s.cfg, l)) by {
+        reveal(heard_ok);
+    }
+    assert(quictls::api_spec::qs_link::pkts_told(q)) by {
+        reveal(crate::why_run::all_led);
+        assert(crate::why_run::led_ok(l, q));
+    }
+    assert(dated(h, b, q.h3s.conn.rx_log)) by {
+        reveal(dated_at);
+    }
+    let n = lemma_place(b, a, i);
+    assert(b[n] is Opened && b[n]->Opened_p == a[i]->Opened_p);
+    lemma_not_first(s.hist, s.cfg, l, n);
+    let m = lemma_in_rx(h, s.hist, s.cfg, l, q, n);
+    lemma_opened_time(h, a, b, i, n);
+    lemma_blind(h, a);
+    lemma_blind(h, b);
+    let from = q.h3s.conn.rx_log[m].sent;
+    if acked_since(q.h3s.conn.out_log, from, PacketKind::OneRtt, q.h3s.conn.rx_log[m].p.pn) {
+        lemma_ack_out(h, b, q, from, PacketKind::OneRtt, q.h3s.conn.rx_log[m].p.pn);
+    }
+    m
+}
+
+/// A life begins with an Initial.
+proof fn lemma_not_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        life_told(h, cfg, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Opened && l.acts[n]->Opened_p.kind is OneRtt,
+    ensures
+        n > 0,
+{
+    reveal(crate::came::all_came);
+    if n == 0 {
+        assert(crate::came::came(h, cfg, l, l.acts.take(0), l.acts[0]));
+    }
+}
+
+proof fn lemma_opened_time(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, i: int, n: int)
+    requires
+        0 <= i < a.len(),
+        0 < n < b.len(),
+        starts(a) && starts(b),
+        b[n] is Opened,
+        strip(b.take(n)) == strip(a.take(i)),
+    ensures
+        time_of(h, b.take(n + 1)) == time_of(h, a.take(i)),
+{
+    let (p, q) = (a.take(i), b.take(n));
+    assert(b.take(n + 1).drop_last() =~= q);
+    if i > 0 {
+        assert(p[0] == a[0]);
+    }
+    assert(q[0] == b[0]);
+    lemma_blind(h, p);
+    lemma_blind(h, q);
+}
+
+/// So the wait ended by our max_ack_delay after it came.
+#[verifier::spinoff_prover]
+proof fn lemma_view_acks(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, until: Option<u64>, t: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        crate::settled::clocked_ok(run[k], Some(until)),
+        run[k].slots.contains_key(c),
+        crate::dropped::slot_sound(run[k].slots[c].q),
+        crate::slot_paths::slot_on_paths(run[k].slots[c]),
+        crate::home_streams::fed(cfg, run[k].slots[c].q),
+        ack_by(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], t),
+        t < u64::MAX,
+    ensures
+        until matches Some(u) && u <= t,
+{
+    hide(server_ok_run);
+    let (s, j) = (run[k], led_of(run, units, k).0.who[c]);
+    let (l, a, q) = (ls[j], whole_of(run, units, k)[j], s.slots[c].q);
+    let v = q.h3s.conn;
+    lemma_view_phase(h, cfg, ls, run, units, k, c, x);
+    lemma_view_road(h, cfg, ls, run, units, k, c, x);
+    let i = choose|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i) && a[i]->Opened_p.kind is OneRtt && t == time_of(h, a.take(i))
+        + cfg.params@.max_ack_delay * 1000;
+    let m = lemma_view_unacked(h, cfg, ls, run, units, k, c, i);
+    lemma_ack_part(s, c, until, m);
+    assert(v.hs.local_tp@.max_ack_delay == cfg.params@.max_ack_delay) by {
+        reveal(crate::home_streams::fed);
+    }
+}
+
 /// By the history as it was at the wait of unit `k`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_woken_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
@@ -462,6 +631,7 @@ pub proof fn lemma_woken_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        crate::home_streams::fed(cfg, run[k].slots[c].q),
     ensures
         woken(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], until),
 {
@@ -476,6 +646,8 @@ pub proof fn lemma_woken_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     assert forall|t: int| #[trigger] timer_at(g, cfg, l, a, t) implies (until matches Some(u) && u <= t) by {
         if lost_at(g, cfg, l, a, t) {
             lemma_slot_loss(g, cfg, l, a, run[k], c, until, x, t);
+        } else if ack_by(g, cfg, l, a, t) {
+            lemma_view_acks(g, cfg, ls, r2, u2, k, c, x, until, t);
         } else {
             lemma_slot_probe(g, cfg, l, a, run[k], c, until, x, t);
         }

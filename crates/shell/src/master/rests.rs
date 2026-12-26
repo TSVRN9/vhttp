@@ -58,18 +58,27 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
     ||| d matches Duty::Wake(t) && timer_at(h, cfg, l, a, t)
 }
 
-/// By `t` a packet that an acknowledged one passed is lost; or `t` is when the 1-RTT probe timeout expires, by which a loss timer, had an ACK set
+/// By `t` a packet that an acknowledged one passed is lost; or an ACK of a 1-RTT packet is due (RFC 9000 §13.2.1); or `t` is when the 1-RTT probe timeout expires, by which a loss timer, had an ACK set
 /// one, would have run too: some packet in flight is older than the threshold (RFC 9002 §6.2.1 has the probe wait for that timer, and one set
 /// for a packet since given up may stand until then). Not of a connection with no packet number left, which can send no probe.
 pub open spec fn timer_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
     let k = PacketKind::OneRtt;
     t < u64::MAX && {
         ||| lost_at(h, cfg, l, a, t)
+        ||| ack_by(h, cfg, l, a, t)
         ||| {
             &&& pto_at(h, cfg, l, a, k) == Some(t) && hs_complete(h, cfg, l, a) && !spent(h, cfg, l, a)
             &&& top_named(frames_in(h, a), k) is None || aged_by(h, cfg, l, a, k, t)
         }
     }
+}
+
+/// `t` is our max_ack_delay after a 1-RTT packet came that elicits an ACK and that none sent has acknowledged.
+pub open spec fn ack_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
+    hs_complete(h, cfg, l, a) && exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i) && a[i]->Opened_p.kind is OneRtt && t == time_of(
+        h,
+        a.take(i),
+    ) + cfg.params@.max_ack_delay * 1000
 }
 
 /// At `t` some packet of `k` in flight is as old as the time threshold.

@@ -270,7 +270,7 @@ proof fn lemma_chain_later(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: S
 
 /// The unit in which the slot hears: the packets it processed came now.
 #[verifier::spinoff_prover]
-proof fn lemma_hears_timed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_hears_timed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         unit_turn(old, u),
@@ -336,7 +336,7 @@ pub proof fn lemma_unit_unmoved(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecS
     }
 }
 
-proof fn lemma_none_opened(a: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_none_opened(a: Seq<Act>, xs: Seq<Act>)
     requires
         forall|v: int| 0 <= v < xs.len() ==> !(#[trigger] xs[v] is Opened),
     ensures
@@ -475,6 +475,59 @@ proof fn lemma_idled_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
     }
 }
 
+/// The acts of a slot that the datagram made: they read no clock after the first, all of one time; the packets it processed came then.
+#[verifier::spinoff_prover]
+pub proof fn lemma_born_unmoved(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (r: (u64, Seq<Act>))
+    requires
+        unit_at(h, old, u, new, w, w2),
+        acts_as(w2, acts_next(old, u, new, w)),
+        !w.who.contains_key(c) && w2.who.contains_key(c),
+    ensures
+        ({
+            let (a, q) = (w2.ls[w2.who[c]].acts, new.slots[c].q);
+            &&& a.len() > 0 && r.1 == a.skip(1) && unmoved(r.1)
+            &&& a[0] is Refused ==> exists|i: int| 0 <= i < q.log.len() && #[trigger] q.log[i] is Bad && kept(q.log[i])
+            &&& a[0] is Opened || a[0] is Refused
+            &&& r.0 == old.last_now && time_of(h, a.take(1)) == r.0
+            &&& q.h3s.conn.v_phase_spec() is Open ==> forall|i: int| 0 <= i < q.h3s.conn.rx_log.len() ==> (#[trigger] q.h3s.conn.rx_log[i]).now == r.0
+        }),
+{
+    let n = old.hist.len() as int;
+    let q = new.slots[c].q;
+    let l = w2.ls[w2.who[c]];
+    lemma_unit_new(h, old, u, new, w, w2, c);
+    lemma_born_is(old, u, new, w, c);
+    let ss = lemma_born_acts(old, u, new, w, w2, c);
+    let (d, now, rk, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
+    assert(new.hist[n] == h[n]);
+    let (a, y) = (l.acts, l.acts[0]);
+    assert(world_ok(new, w2)) by {
+        reveal(unit_at);
+    }
+    assert(ticks_ok(new.hist, l) && a.len() > 0 && (y is Opened || y is Refused));
+    let ys = log_acts(q.log, 1, q.log.len() as int, n, draw_ix(old.hist), 0);
+    lemma_log_unmoved(q.log, 1, q.log.len() as int, n, draw_ix(old.hist), 0);
+    lemma_unmoved_said(ys, ss);
+    let one = a.take(1);
+    let xs = a.skip(1);
+    assert(unmoved(xs)) by {
+        assert forall|v: int| 0 <= v < xs.len() implies !(#[trigger] xs[v] is Tick) && !(xs[v] is Sent) by {
+            assert(xs[v] == (ys + ss)[v + 1]);
+        }
+    }
+    lemma_first_at(q.log, 1, q.log.len() as int, n, draw_ix(old.hist), 0);
+    assert(ys.len() > 0 && y == ys[0]) by {
+        if ys.len() == 0 {
+            assert(is_said(ss[0]));
+        }
+    }
+    assert(one.drop_last() =~= Seq::<Act>::empty());
+    assert(one.last() == y);
+    assert(time_of(h, one) == old.last_now);
+    let o = quictls::qsg::rans::lemma_ran_accept(d, 0, now, rk, tp, q, ev);
+    (old.last_now, xs)
+}
+
 /// A slot that the datagram made.
 #[verifier::spinoff_prover]
 proof fn lemma_idled_born(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
@@ -492,40 +545,16 @@ proof fn lemma_idled_born(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
             &&& idles(h, a, new.slots[c].q)
         }),
 {
-    let n = old.hist.len() as int;
     let q = new.slots[c].q;
     let l = w2.ls[w2.who[c]];
     lemma_unit_new(h, old, u, new, w, w2, c);
     lemma_quiet_now(old, u, new);
-    lemma_born_is(old, u, new, w, c);
-    let ss = lemma_born_acts(old, u, new, w, w2, c);
     let (d, now, rk, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
-    assert(new.hist[n] == h[n]);
+    let (t, xs) = lemma_born_unmoved(h, old, u, new, w, w2, c);
     let (a, y) = (l.acts, l.acts[0]);
-    assert(world_ok(new, w2)) by {
-        reveal(unit_at);
-    }
-    assert(ticks_ok(new.hist, l) && a.len() > 0 && (y is Opened || y is Refused));
-    let ys = log_acts(q.log, 1, q.log.len() as int, n, draw_ix(old.hist), 0);
-    lemma_log_unmoved(q.log, 1, q.log.len() as int, n, draw_ix(old.hist), 0);
-    lemma_unmoved_said(ys, ss);
     let one = a.take(1);
-    let xs = a.skip(1);
     assert(a =~= one + xs);
-    assert(unmoved(xs)) by {
-        assert forall|v: int| 0 <= v < xs.len() implies !(#[trigger] xs[v] is Tick) && !(xs[v] is Sent) by {
-            assert(xs[v] == (ys + ss)[v + 1]);
-        }
-    }
-    lemma_first_at(q.log, 1, q.log.len() as int, n, draw_ix(old.hist), 0);
-    assert(ys.len() > 0 && y == ys[0]) by {
-        if ys.len() == 0 {
-            assert(is_said(ss[0]));
-        }
-    }
-    assert(one.drop_last() =~= Seq::<Act>::empty());
-    assert(one.last() == y);
-    assert(time_of(h, one) == old.last_now);
+    assert(one.drop_last() =~= Seq::<Act>::empty() && one.last() == y);
     lemma_active_more(h, one, xs);
     if q.h3s.conn.v_phase_spec() is Open {
         assert(led_ok(l, q)) by {
