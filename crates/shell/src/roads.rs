@@ -639,8 +639,6 @@ proof fn lemma_road_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     hide(run_ok);
     hide(led_of);
     hide(whole_of);
-    hide(acts_as);
-    hide(acts_next);
     reveal(road_facts);
     lemma_next_of(run, units, k);
     lemma_unit_at(h, cfg, run, units, k);
@@ -661,7 +659,6 @@ proof fn lemma_next_of(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
         acts_as(led_of(run, units, k + 1).0, acts_next(run[k], units[k], run[k + 1], led_of(run, units, k).0)),
         whole_of(run, units, k + 1) == whole_next(run[k], units[k], run[k + 1], led_of(run, units, k).0, led_of(run, units, k + 1).0, whole_of(run, units, k)),
 {
-    hide(acts_next);
     reveal(led_next);
 }
 
@@ -697,10 +694,6 @@ proof fn lemma_road_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     ensures
         road_told(run, units, k, c),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(led_of);
-    hide(whole_of);
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
     if old.slots.contains_key(c) && new.slots.contains_key(c) {
