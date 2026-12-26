@@ -1852,8 +1852,100 @@ proof fn lemma_sat_open_tied_ends(w: SatOpen, p: SatOpenParts)
     crate::api_spec::credit::lemma_credit_same(w.zu, w.za);
 }
 
-/// Each view's streams judge the next frame by its logs (`conn_tied`): the first by what `Streams::new` made, each other
+/// Each view's streams judge the next frame by its logs (`conn_tied`), up to the packet: the first by what `Streams::new` made, each other
 /// by the op that made it.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_tied_first(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        crate::rfc_conn::conn_tied(w.zp),
+        crate::rfc_conn::conn_tied(w.zq),
+        crate::rfc_conn::conn_tied(w.zd),
+        crate::rfc_conn::conn_tied(w.zy),
+        crate::rfc_conn::conn_tied(w.zo),
+        crate::rfc_conn::conn_tied(w.zx),
+        crate::rfc_conn::conn_tied(w.zs),
+        crate::rfc_conn::conn_frames_lawful(w.zo, w.zs, None),
+{
+    broadcast use crate::cid::lemma_stay_same;
+    use crate::rfc_conn::*;
+    reveal(ids_logged);
+    // Every view has the first one's CRYPTO streams, all empty.
+    assert forall|z: SpecConn| z.crypto == w.zp.crypto implies #[trigger] levels_fresh(crate::conn::rxq_of(z)) by {
+        assert forall|k: PacketKind| (#[trigger] crate::conn::rxq_of(z).crx(k)).wf() && crate::conn::rxq_of(z).crx(k).inserted_frames().len() == 0 by {
+            assert(crate::conn::rxq_of(z).crx(k) == crate::conn::rxq_of(w.zp).crx(k));
+        }
+    }
+    assert(levels_fresh(crate::conn::rxq_of(w.zq)) && levels_fresh(crate::conn::rxq_of(w.zd)) && levels_fresh(crate::conn::rxq_of(w.zo)) && levels_fresh(crate::conn::rxq_of(w.zy)));
+    assert(levels_fresh(crate::conn::rxq_of(w.zs)));
+    assert forall|z: SpecConn, k: PacketKind| z.spaces == w.zp.spaces implies (#[trigger] z.v_recv(k)).first_unacked() is None by {
+        super::unfold::lemma_unfold_v_recv(z, k);
+    }
+    assert forall|z: SpecConn| sat_tops(z) implies #[trigger] crate::api_spec::refusals::recs_plain(z) by {
+        lemma_sat_recs(z);
+    }
+    assert(crate::api_spec::refusals::recs_plain(w.zs) && crate::api_spec::refusals::recs_plain(w.zo));
+    lemma_sat_open_fresh(w, p);
+    lemma_sat_open_limits(w, p);
+    p.s0.lemma_removed_released();
+    lemma_sat_ping_tied(w.zd, w.zy);
+    lemma_tidy_refl(p.s0);
+    lemma_same_pns_tied(w.zy, w.zo);
+    lemma_sat_open_judged(w, p);
+    lemma_sat_pkt_wf(w, p);
+    assert(seq![w.pkt][0] == w.pkt);
+    let _ = lemma_dgram_tied(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None);
+    lemma_lawful_new(w.zx);
+    crate::api_spec::credit::lemma_credit_new(w.zx);
+    crate::rfc_tokens::lemma_tokens_new(w.zx);
+}
+
+/// ... those after the packet, from its own.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_tied_rest(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+        crate::rfc_conn::conn_tied(w.zs),
+    ensures
+        crate::rfc_conn::conn_tied(w.zr),
+        crate::rfc_conn::conn_tied(w.ze),
+        crate::rfc_conn::conn_tied(w.zb),
+        crate::rfc_conn::conn_tied(w.zw),
+        crate::rfc_conn::conn_tied(w.zt),
+        crate::rfc_conn::conn_tied(w.zu),
+{
+    broadcast use crate::cid::lemma_stay_same;
+    use crate::rfc_conn::*;
+    reveal(ids_logged);
+    // Every view has the first one's CRYPTO streams, all empty.
+    assert forall|z: SpecConn| z.crypto == w.zp.crypto implies #[trigger] levels_fresh(crate::conn::rxq_of(z)) by {
+        assert forall|k: PacketKind| (#[trigger] crate::conn::rxq_of(z).crx(k)).wf() && crate::conn::rxq_of(z).crx(k).inserted_frames().len() == 0 by {
+            assert(crate::conn::rxq_of(z).crx(k) == crate::conn::rxq_of(w.zp).crx(k));
+        }
+    }
+    assert(levels_fresh(crate::conn::rxq_of(w.zs)) && levels_fresh(crate::conn::rxq_of(w.zr)) && levels_fresh(crate::conn::rxq_of(w.ze)));
+    assert(levels_fresh(crate::conn::rxq_of(w.zb)) && levels_fresh(crate::conn::rxq_of(w.zw)) && levels_fresh(crate::conn::rxq_of(w.zt)));
+    assert(levels_fresh(crate::conn::rxq_of(w.zu)));
+    assert forall|z: SpecConn, k: PacketKind| z.spaces == w.zp.spaces implies (#[trigger] z.v_recv(k)).first_unacked() is None by {
+        super::unfold::lemma_unfold_v_recv(z, k);
+    }
+    assert forall|z: SpecConn| sat_tops(z) implies #[trigger] crate::api_spec::refusals::recs_plain(z) by {
+        lemma_sat_recs(z);
+    }
+    lemma_sat_open_limits(w, p);
+    lemma_sat_open_app_a(w, p);
+    lemma_sat_open_app_b(w, p);
+    lemma_same_pns_tied(w.zs, w.zr);
+    crate::conn::lemma_poll_judges(w.zr, w.ze);
+    lemma_same_pns_tied(w.zr, w.ze);
+    lemma_same_pns_tied(w.ze, w.zb);
+    lemma_same_pns_tied(w.zb, w.zw);
+    lemma_same_pns_tied(w.zw, w.zt);
+    lemma_same_pns_tied(w.zt, w.zu);
+}
+
+/// Each view's streams judge the next frame by its logs (`conn_tied`).
 proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -1875,48 +1967,8 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
         crate::rfc_conn::conn_tied(w.za),
         crate::rfc_conn::conn_frames_lawful(w.zo, w.zs, None),
 {
-    broadcast use crate::cid::lemma_stay_same;
-    use crate::rfc_conn::*;
-    reveal(ids_logged);
-    // Every view has the first one's CRYPTO streams, all empty.
-    assert forall|z: SpecConn| z.crypto == w.zp.crypto implies #[trigger] levels_fresh(crate::conn::rxq_of(z)) by {
-        assert forall|k: PacketKind| (#[trigger] crate::conn::rxq_of(z).crx(k)).wf() && crate::conn::rxq_of(z).crx(k).inserted_frames().len() == 0 by {
-            assert(crate::conn::rxq_of(z).crx(k) == crate::conn::rxq_of(w.zp).crx(k));
-        }
-    }
-    assert(levels_fresh(crate::conn::rxq_of(w.zq)) && levels_fresh(crate::conn::rxq_of(w.zd)) && levels_fresh(crate::conn::rxq_of(w.zo)) && levels_fresh(crate::conn::rxq_of(w.zy)));
-    assert(levels_fresh(crate::conn::rxq_of(w.zs)) && levels_fresh(crate::conn::rxq_of(w.zr)) && levels_fresh(crate::conn::rxq_of(w.ze)));
-    assert(levels_fresh(crate::conn::rxq_of(w.zb)) && levels_fresh(crate::conn::rxq_of(w.zw)) && levels_fresh(crate::conn::rxq_of(w.zt)));
-    assert(levels_fresh(crate::conn::rxq_of(w.zu)));
-    assert forall|z: SpecConn, k: PacketKind| z.spaces == w.zp.spaces implies (#[trigger] z.v_recv(k)).first_unacked() is None by {
-        super::unfold::lemma_unfold_v_recv(z, k);
-    }
-    assert forall|z: SpecConn| sat_tops(z) implies #[trigger] crate::api_spec::refusals::recs_plain(z) by {
-        lemma_sat_recs(z);
-    }
-    assert(crate::api_spec::refusals::recs_plain(w.zs) && crate::api_spec::refusals::recs_plain(w.zo));
-    lemma_sat_open_fresh(w, p);
-    lemma_sat_open_limits(w, p);
-    p.s0.lemma_removed_released();
-    lemma_sat_ping_tied(w.zd, w.zy);
-    lemma_tidy_refl(p.s0);
-    lemma_same_pns_tied(w.zy, w.zo);
-    lemma_sat_open_judged(w, p);
-    lemma_sat_pkt_wf(w, p);
-    assert(seq![w.pkt][0] == w.pkt);
-    let _ = lemma_dgram_tied(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None);
-    lemma_sat_open_app_a(w, p);
-    lemma_sat_open_app_b(w, p);
-    lemma_same_pns_tied(w.zs, w.zr);
-    crate::conn::lemma_poll_judges(w.zr, w.ze);
-    lemma_same_pns_tied(w.zr, w.ze);
-    lemma_same_pns_tied(w.ze, w.zb);
-    lemma_same_pns_tied(w.zb, w.zw);
-    lemma_same_pns_tied(w.zw, w.zt);
-    lemma_same_pns_tied(w.zt, w.zu);
-    lemma_lawful_new(w.zx);
-    crate::api_spec::credit::lemma_credit_new(w.zx);
-    crate::rfc_tokens::lemma_tokens_new(w.zx);
+    lemma_sat_open_tied_first(w, p);
+    lemma_sat_open_tied_rest(w, p);
     lemma_sat_open_tied_ends(w, p);
 }
 

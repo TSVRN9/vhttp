@@ -1127,6 +1127,46 @@ proof fn lemma_round(b0: nat, u: nat, n: nat, m: nat, o: nat, cc: nat, w: nat)
     }
 }
 
+/// `ctl_reset_b`'s and `ctl_stop_b`'s frame, marked as sent (split from them for the rlimit): `o` is `oo` and the frame, `d` its
+/// record, `x` the stream it resets.
+#[verifier::spinoff_prover]
+proof fn lemma_ctl_marked(s0: Streams, sm: Streams, s2: Streams, n: int, oo: Seq<Frame>, o: Seq<Frame>, d: RecFrame, x: Option<u64>)
+    requires
+        kept(s0, sm),
+        sends_same(s0, sm),
+        out_tx(sm, n, o),
+        credit_tx(s0, sm, n, oo),
+        0 <= n <= oo.len(),
+        o == oo.push(o.last()),
+        s2 == (Streams { marks: s2.marks, ..sm }),
+        s2.marks@ == sm.marks@.sent(o.last()@),
+        crate::rec_frames::desc_spec(o.last()@) == Some(d),
+        match x {
+            Some(id) => {
+                &&& o.last()@ matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id
+                &&& created(sm.ids, id)
+                &&& forall|k: int|
+                    0 <= k < sm.entries@.len() && (#[trigger] sm.entries@[k]).id == id ==> (sm.entries@[k].send matches Some(p) ==> is_reset(
+                        p.state(),
+                    ))
+            },
+            None => o.last()@ is StopSending,
+        },
+    ensures
+        kept(s0, s2),
+        sends_same(s0, s2),
+        out_tx(s2, n, o),
+        credit_tx(s0, s2, n, o),
+        s2.marks@.out.contains(is(d)),
+        crate::streams::marks_up(sm.marks@, s2.marks@),
+        forall|j: u64| #[trigger] s2.rx_spec(j) == sm.rx_spec(j),
+{
+    lemma_says(sm.marks@, o.last()@, d);
+    lemma_marked(s0, sm, s2, n, o, x);
+    lemma_tidy_same(sm, s2);
+    lemma_credit_tx_push(s0, sm, s2, n, oo, o.last());
+}
+
 /// The control frames the poll sends, each within `CTL_MIN` bytes.
 proof fn lemma_ctl_frame_len(f: SpecFrame)
     requires
@@ -2420,10 +2460,7 @@ impl Streams {
                 self.marks = Ghost(self.marks@.sent(out@.last()@));
                 proof {
                     Budget::ask(bud, frame_push());
-                    lemma_says(sm.marks@, out@.last()@, RecFrame::ResetStream { id, code, final_size: fs });
-                    lemma_marked(s0, sm, *self, pre.len() as int, out@, Some(id));
-                    lemma_tidy_same(sm, *self);
-                    lemma_credit_tx_push(s0, sm, *self, pre.len() as int, oo, out@.last());
+                    lemma_ctl_marked(s0, sm, *self, pre.len() as int, oo, out@, RecFrame::ResetStream { id, code, final_size: fs }, Some(id));
                 }
                 self.commit_reset_at_b(k, Ghost(i), Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
             }
@@ -2512,10 +2549,7 @@ impl Streams {
                 self.marks = Ghost(self.marks@.sent(out@.last()@));
                 proof {
                     Budget::ask(bud, frame_push());
-                    lemma_says(sm.marks@, out@.last()@, RecFrame::StopSending { id, code });
-                    lemma_marked(s0, sm, *self, pre.len() as int, out@, None);
-                    lemma_tidy_same(sm, *self);
-                    lemma_credit_tx_push(s0, sm, *self, pre.len() as int, oo, out@.last());
+                    lemma_ctl_marked(s0, sm, *self, pre.len() as int, oo, out@, RecFrame::StopSending { id, code }, None);
                 }
                 self.recv_op_at_b(k, Ghost(i), 0, Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
             }

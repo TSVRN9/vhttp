@@ -262,6 +262,20 @@ pub proof fn lemma_acked_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     choose|i: int| 0 <= i < fs.len() && (#[trigger] fs[i]).k == one && fs[i].pn == r.at(t).fl[2][y].pn && desc_spec(fs[i].f) == Some(g)
 }
 
+/// A packet counted acknowledged carries byte `o`, or the end there.
+#[verifier::spinoff_prover]
+pub proof fn lemma_covers_reached(h: Seq<Ev>, a: Seq<Act>, i: int, id: u64, o: nat)
+    requires
+        0 <= i < frames_out(h, a).len(),
+        covers(frames_out(h, a)[i], id, o),
+        is_acked(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn),
+    ensures
+        byte_reached(h, a, id, o),
+{
+    let p = |y: Fr| covers(y, id, o);
+    assert(p(frames_out(h, a)[i]));
+}
+
 /// The client acknowledged the end of a stream and each byte sent before it: it is through.
 #[verifier::spinoff_prover]
 pub proof fn lemma_whole_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
@@ -283,14 +297,13 @@ pub proof fn lemma_whole_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     let n = end_on(s[i].f, id);
     assert(ended_at(s, id, n));
     assert forall|o: nat| o <= n implies #[trigger] byte_reached(h, a, id, o) by {
-        let p = |y: Fr| covers(y, id, o);
         if o == n {
-            assert(p(s[i]));
+            lemma_covers_reached(h, a, i, id, o);
         } else {
             assert(byte_got(v, id, o));
             let g = choose|g: RecFrame| #[trigger] got_once(v, g) && has_byte(g, id, o);
             let m = lemma_acked_told(h, cfg, ls, run, units, k, c, x, g);
-            assert(p(s[m]));
+            lemma_covers_reached(h, a, m, id, o);
         }
     }
 }
