@@ -1074,8 +1074,6 @@ proof fn lemma_unit_due(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
         assert(!(u is Observe)) by {
             reveal(hears);
         }
-        lemma_woven_still(r, n.addrs, u is Transmit, o, a, xs);
-        lemma_due_on(h, cfg, ls[j], a, woven(r, n.addrs, u is Transmit, o, a, xs));
     } else {
         lemma_unit_quiet(old, u, new, c);
         assert(forall|v: int| e.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Sample)) by {
@@ -1088,15 +1086,15 @@ proof fn lemma_unit_due(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
         } else {
             lemma_sampled_on(e, r, new.last_now);
         }
+    }
+    if unfired(r, o) {
+        lemma_woven_still(r, n.addrs, u is Transmit, o, a, xs);
+        lemma_due_on(h, cfg, ls[j], a, woven(r, n.addrs, u is Transmit, o, a, xs));
+    } else {
         reveal(fired_right);
-        if unfired(r, o) {
-            lemma_woven_still(r, n.addrs, u is Transmit, o, a, xs);
-            lemma_due_on(h, cfg, ls[j], a, woven(r, n.addrs, u is Transmit, o, a, xs));
-        } else {
-            let env = choose|env: LdEnv| #[trigger] timed_by(s.q, n.q, env);
-            lemma_timer_here(h, cfg, ls, run, units, i, c, x, env);
-            lemma_timer_due(h, cfg, ls[j], s, n, a, xs, u is Transmit, old.last_now, x, env);
-        }
+        let env = choose|env: LdEnv| #[trigger] timed_by(s.q, n.q, env);
+        lemma_timer_here(h, cfg, ls, run, units, i, c, x, env);
+        lemma_timer_due(h, cfg, ls[j], s, n, a, xs, u is Transmit, old.last_now, x, env);
     }
 }
 

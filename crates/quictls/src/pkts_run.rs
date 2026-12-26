@@ -29,7 +29,7 @@ use quic::tp::TransportParams;
 verus! {
 
 /// TLS's entries are no packets.
-proof fn lemma_no_rx_pkts(a: Seq<TlsCall>, b: Seq<TlsCall>)
+pub proof fn lemma_no_rx_pkts(a: Seq<TlsCall>, b: Seq<TlsCall>)
     requires
         no_rx(a, b),
     ensures

@@ -469,9 +469,46 @@ proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         gone_known(h, cfg, l),
         crate::spent::dgrams_unspent(h, cfg, l),
         closes_first(h, cfg, l),
+        closes_timely(h, cfg, l),
         accounts_woven(h, cfg, ls),
     ensures
         accounts_proved(h, cfg, ls),
+{
+    lemma_beside_ends(h, cfg, l, ls);
+    lemma_beside_rest(h, cfg, l, ls);
+}
+
+/// Its clauses of the connection's end (split from `lemma_beside`, as the next is).
+#[verifier::spinoff_prover]
+proof fn lemma_beside_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+    requires
+        ls.len() == 1 && ls[0] == l,
+        closes_known(h, cfg, l) && errors_end(h, cfg, l) && dgrams_sealed(h, cfg, l),
+        gone_known(h, cfg, l),
+        closes_first(h, cfg, l),
+        closes_timely(h, cfg, l),
+    ensures
+        forall|j: int| 0 <= j < ls.len() ==> closes_known(h, cfg, #[trigger] ls[j]) && errors_end(h, cfg, ls[j]) && dgrams_sealed(h, cfg, ls[j]),
+        forall|j: int| 0 <= j < ls.len() ==> gone_known(h, cfg, #[trigger] ls[j]),
+        forall|j: int| 0 <= j < ls.len() ==> closes_first(h, cfg, #[trigger] ls[j]) && closes_timely(h, cfg, ls[j]),
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_beside_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+    requires
+        ls.len() == 1 && ls[0] == l,
+        tokens_ok(h, cfg, l) && ids_drawn_for(h, l),
+        goaways_ok(h, l),
+        crate::rested::acts_rested(h, l),
+        crate::client_reset::acts_reset(h, l),
+        crate::spent::dgrams_unspent(h, cfg, l),
+    ensures
+        forall|j: int| 0 <= j < ls.len() ==> tokens_ok(h, cfg, #[trigger] ls[j]) && ids_drawn_for(h, ls[j]),
+        forall|j: int| 0 <= j < ls.len() ==> goaways_ok(h, #[trigger] ls[j]),
+        forall|j: int| 0 <= j < ls.len() ==> crate::rested::acts_rested(h, #[trigger] ls[j]),
+        forall|j: int| 0 <= j < ls.len() ==> crate::client_reset::acts_reset(h, #[trigger] ls[j]),
+        forall|j: int| 0 <= j < ls.len() ==> crate::spent::dgrams_unspent(h, cfg, #[trigger] ls[j]),
 {
 }
 

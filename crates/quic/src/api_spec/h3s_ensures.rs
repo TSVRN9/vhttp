@@ -409,6 +409,8 @@ pub open spec fn h3s_ensures_send_response(old: SpecH3Server, new: SpecH3Server,
     &&& conn_turned(old.v_conn_spec(), new.v_conn_spec())
     // The histories go on, and nothing is sent (api_spec/conn_on.rs).
     &&& crate::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
+    // No event waits for h3 that did not before.
+    &&& crate::api_spec::conn_rx::no_events(old.v_conn_spec(), new.v_conn_spec())
     // RFC 9002: loss recovery takes no step.
     &&& crate::conn::conn_rec_same(old.v_conn_spec(), new.v_conn_spec())
     // Nothing is received (api_spec/conn_fed.rs).
@@ -424,6 +426,8 @@ pub open spec fn h3s_ensures_shutdown(old: SpecH3Server, new: SpecH3Server, a0: 
     &&& app_grew(a0, a1)
     // The histories go on, and nothing is sent (api_spec/conn_on.rs).
     &&& crate::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
+    // No event waits for h3 that did not before.
+    &&& crate::api_spec::conn_rx::no_events(old.v_conn_spec(), new.v_conn_spec())
     // RFC 9002: loss recovery takes no step.
     &&& crate::conn::conn_rec_same(old.v_conn_spec(), new.v_conn_spec())
     // Nothing is received (api_spec/conn_fed.rs).
