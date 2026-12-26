@@ -534,8 +534,8 @@ fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
     for (x, y) in whole {
         let (lo, hi) = x86::tv_term::range(&h.a, &h.facts, x);
         if lo == hi && x86::tv_term::known(&t.b, facts, y).is_none() { facts.push(Fact { t: y, v: lo }); }
-        // or keep small: a count that the counter has come to, which has no name after this
-        if lo < hi && hi < 0x1_0000 && x86::tv_term::range(&t.b, facts, y).1 > hi { facts.push(Fact { t: x86::tv_term::bin_c(&mut t.b, Op::Lt, y, hi + 1, 8), v: 1 }); }
+        // or keep small: a count that is an argument, which the counter has come to and which has no name after this
+        if lo < hi && hi < 0x1_0000 && matches!(h.a.ns[x], Node::Var(k) if (V_GPR..V_CUT).contains(&k)) && x86::tv_term::range(&t.b, facts, y).1 > hi { facts.push(Fact { t: x86::tv_term::bin_c(&mut t.b, Op::Lt, y, hi + 1, 8), v: 1 }); }
         // or keep from 0
         if 0 < lo && lo < hi && matches!(h.a.ns[x], Node::Var(k) if k >= V_GPR) && x86::tv_term::range(&t.b, facts, y).0 == 0 {
             let z = konst(&mut t.b, 0);

@@ -585,8 +585,37 @@ fn younger(st: &SSt, o: usize) -> (r: bool)
     false
 }
 
+/// Nothing has been written to the object, and no other one holds a pointer to it: what is to run now cannot know of it. It may be that its place is lent to the function after that, for its result.
+fn blank(st: &SSt, o: usize) -> (r: bool)
+    requires o < st.obs@.len(),
+{
+    let cs = &st.obs[o].cs;
+    let mut i: usize = 0;
+    while i < cs.len()
+        decreases cs.len() - i,
+    {
+        if !matches!(cs[i].k, CK::Un) { return false; }
+        i += 1;
+    }
+    let mut j: usize = 0;
+    while j < st.obs.len()
+        decreases st.obs.len() - j,
+    {
+        let cs = &st.obs[j].cs;
+        let mut i: usize = 0;
+        while i < cs.len()
+            decreases cs.len() - i,
+        {
+            if let CK::Own { ob, .. } = cs[i].k { if ob == o { return false; } }
+            i += 1;
+        }
+        j += 1;
+    }
+    true
+}
+
 /// The first object from `o` on that can get its place now, with it there; `sole`: of those whose place no younger one is to get. `but`: so many bytes below the return address, and how many of them, lie
-/// what is lent to a function that is about to run, which nothing may be seen in.
+/// what is lent to a function that is about to run, which nothing may be seen in; nor is what is `blank` then.
 pub fn see_next(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, fs: &Vec<Fact>, st: &SSt, o: usize, sole: bool, but: Option<(u64, u64)>, hint: &Vec<Wr>) -> (r: Option<SSt>)
     requires old(a).wf(), st_in(old(a).ns@, *st), facts_in(old(a).ns@, fs@), f < t.funs.len(), t.funs[f as int] == *u,
     ensures final(a).wf(), ext(*old(a), *final(a)), r is None ==> *final(a) == *old(a), r matches Some(st2) ==> st_in(final(a).ns@, st2) && st2.obs@.len() < st.obs@.len() && sees(t, f, fs@, old(a).ns@, *st, final(a).ns@, st2),
@@ -594,7 +623,7 @@ pub fn see_next(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Are
 {
     proof { lemma_ext_refl(*a); }
     if o >= st.obs.len() { return None; }
-    if st.obs[o].live && st.obs[o].pos > 0 && !(sole && younger(st, o)) && !(match but { Some((p, n)) => over_x(&st.obs[o], p, n), None => false }) {
+    if st.obs[o].live && st.obs[o].pos > 0 && !(sole && younger(st, o)) && !(match but { Some((p, n)) => over_x(&st.obs[o], p, n) || blank(st, o), None => false }) {
         // a refusal leaves no terms behind
         let mut b = arena_clone(a);
         assert(b.ns@ == a.ns@);

@@ -438,8 +438,8 @@ impl J<'_> {
             let x = self.term(w[0], w[1]);
             self.busy.pop();
             if let Some(r) = self.to.get(&(o, n)) { return Some(*r); }
-            // two counters of eight bytes are no heights
-            if self.words.contains(&(w[0], w[1])) { return Some(bin_c(&mut self.out, Op::Add, x, 1, 8)); }
+            // two counters of eight bytes are no heights, though MIR may have one of them alone
+            if self.words.contains(&(w[0], w[1])) || self.words.contains(&(o, n)) { return Some(bin_c(&mut self.out, Op::Add, x, 1, 8)); }
             let x = low(&mut self.out, 1, x);
             let x = bin_c(&mut self.out, Op::Add, x, 1, 8);
             return Some(low(&mut self.out, 1, x));

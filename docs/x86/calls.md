@@ -272,7 +272,8 @@ or because no value is left between the bounds they give (`tv_few`).
 | a table is read as one load only where a MIR body that runs there reads an array at an index; the compiler's own table for a `match`, or for its jumps, is taken apart value by value | `ef_tabled::has_rows`, `ef_walk::walk_on` |
 | `x + p < x + w` where a fact has `p < w` and neither sum goes round: an array `i + n + 1` long, written at `i + j` for `j < n + 1` | `tv_beside::beside` |
 | `x` is between `c + l` and `c + h` where a fact has `x - w` as `c` and others bound `w`: what a loop that is at its end knows of its count | `tv_beside::onward`, `tv_term::range` |
-| a fact that only repeats that a comparison is 0 or 1, or that a stronger one implies, is left out | `ef_walk::{slim, stale}` |
+| what the machine is to write next, which MIR takes for bytes of no value, has its places as the facts have them | `ef_peek::placed` |
+| an object that nothing has been written to and nothing points to stays MIR's own before a call: its place may be lent to a later one for its result | `ef_see::blank` |
 | the borrow that goes on from one word to the next, by `add`, `setb`, `sub`, `sbb` or as MIR writes it, where the facts say that the one that came is a bit | `tv_rule_brw::goes_on` |
 | a number put together from its bytes that MIR branches on: as a sum too | `ef_same::restate` |
 | an index that the facts fix is that number | `ef_path::settled` |

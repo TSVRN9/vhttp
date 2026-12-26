@@ -83,8 +83,32 @@ fn ahead(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS, n: usize) -> (r: (usi
     (k, Some(m1))
 }
 
+/// The log with its places as the facts have them: `log_un` finds a place by its distance from MIR's, and a register may hold an index that a fact makes a number.
+fn placed(a: &mut Arena, facts: &Vec<Fact>, log: Vec<Wr>) -> (r: Vec<Wr>)
+    requires old(a).wf(), facts_in(old(a).ns@, facts@),
+    ensures final(a).wf(), ext(*old(a), *final(a)),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); }
+    let mut r: Vec<Wr> = Vec::new();
+    let mut i: usize = 0;
+    while i < log.len()
+        invariant a0.wf(), a.wf(), ext(a0, *a), facts_in(a0.ns@, facts@),
+        decreases log.len() - i,
+    {
+        let w = log[i];
+        let ghost a1 = *a;
+        proof { lemma_facts_ext(a0, a1, facts@); }
+        let at = if w.at < a.ns.len() { crate::tv_mx::simp(a, facts, w.at, 16) } else { w.at };
+        proof { lemma_ext(a1, a1); lemma_ext_trans(a0, a1, *a); }
+        r.push(Wr { at, n: w.n, t: w.t });
+        i += 1;
+    }
+    r
+}
+
 /// The log as it may be when the machine comes to the next branch, call or return.
-pub fn peek(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS) -> (r: Vec<Wr>)
+fn peek_raw(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS) -> (r: Vec<Wr>)
     requires old(a).wf(), ms_in(old(a).ns@, g.stk, *m), facts_in(old(a).ns@, facts@),
     ensures final(a).wf(), ext(*old(a), *final(a)),
 {
@@ -97,6 +121,20 @@ pub fn peek(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS) -> (r: Vec<Wr>)
     let mut b = arena_clone(a);
     proof { assert(b.ns@ == a0.ns@); }
     match ahead(g, &mut b, facts, m, k).1 { Some(m1) => { *a = b; m1.log }, None => m.log.clone() }
+}
+
+/// The same, by `placed`.
+pub fn peek(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS) -> (r: Vec<Wr>)
+    requires old(a).wf(), ms_in(old(a).ns@, g.stk, *m), facts_in(old(a).ns@, facts@),
+    ensures final(a).wf(), ext(*old(a), *final(a)),
+{
+    let ghost a0 = *a;
+    let log = peek_raw(g, a, facts, m);
+    let ghost a1 = *a;
+    proof { lemma_facts_ext(a0, a1, facts@); }
+    let r = placed(a, facts, log);
+    proof { lemma_ext_trans(a0, a1, *a); }
+    r
 }
 
 } // verus!
