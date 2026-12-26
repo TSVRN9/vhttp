@@ -279,7 +279,7 @@ proof fn lemma_silent_fed(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin:
         v_req_fed(old, new, id, data, fin, o),
         !new.v_closed(),
         old.v_req_receiving(id) ==> h3_silent(old, id),
-        !h3_settles(o, id),
+        !h3_settles(o, id) || new.v_req_known(id) && new.v_req_state(id)->0.send_open,
         old.v_req_receiving(id) || !old.v_req_known(id),
     ensures
         h3_silent(new, id),
@@ -295,7 +295,7 @@ proof fn lemma_silent_fed(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin:
     let ne = h.1.skip(e0.len() as int);
     let err = req_err(h.0, fin);
     assert(s0.send_open);
-    if err is Some || !no_internal(ne) {
+    if (err is Some || !no_internal(ne)) && !(new.v_req_known(id) && new.v_req_state(id)->0.send_open) {
         lemma_outs_settle(id, ne, t0, err, cx, o);
     }
     if !(s0.head || has_request(o)) {
@@ -356,6 +356,34 @@ pub proof fn lemma_silent_data(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>,
         assert(new.v_req_respondable(id));
     } else {
         lemma_silent_fed(old, new, id, data, fin, o);
+    }
+}
+
+/// While h3 may still answer request stream `id`, it owes an answer or is owed the rest of the request: `on_stream_data` keeps it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_open_data(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>)
+    requires
+        h3_step_on_stream_data(old, new, id, data, fin, Seq::empty(), o1),
+        !old.v_closed(),
+        !new.v_closed(),
+        id % 4 == 0,
+        old.v_req_known(id) && old.v_req_state(id)->0.send_open ==> h3_silent(old, id),
+    ensures
+        new.v_req_known(id) && new.v_req_state(id)->0.send_open ==> h3_silent(new, id),
+{
+    hide(v_req_fed);
+    let o = outs_view(o1);
+    super::h3_codes::lemma_added_empty(o1);
+    assert(v_req_call(old, new, id, data, fin, o));
+    if new.v_req_known(id) && new.v_req_state(id)->0.send_open {
+        if !old.v_req_known(id) && v_rejected_id(old, id) {
+        } else if old.v_req_known(id) && !old.v_req_receiving(id) {
+        } else {
+            assert(v_state_before(old, id).send_open) by {
+                reveal(v_req_fed);
+            }
+            lemma_silent_fed(old, new, id, data, fin, o);
+        }
     }
 }
 

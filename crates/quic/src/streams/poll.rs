@@ -250,6 +250,7 @@ impl Streams {
                     proof {
                         lemma_says(sm.marks@, out@.last()@, RecFrame::ResetStream { id, code, final_size: fs });
                         lemma_marked(s0, sm, *self, pre.len() as int, out@, Some(id));
+                        lemma_tidy_same(sm, *self);
                         lemma_credit_tx_push(s0, sm, *self, pre.len() as int, oo, out@.last());
                     }
                     self.commit_reset_at(k, Ghost(i), Ghost(s0), Ghost(pre.len() as int), Ghost(out@));
@@ -285,6 +286,7 @@ impl Streams {
                 ==> old(self).marks@.has(is(RecFrame::ResetStream { id: k, code: c.0, final_size: c.1 }))),
             credit_tx(s0, *old(self), n, o),
         ensures
+            tidy_kept(*old(self), *final(self)),
             kept(s0, *final(self)),
             sends_same(s0, *final(self)),
             out_tx(*final(self), n, o),
@@ -308,6 +310,7 @@ impl Streams {
         let _ = self.entries.em_swap(k, Ghost(i), &mut e);
         proof {
             assert(self.entries@ == s1.entries@.update(i as int, ne));
+            lemma_tidy_update(s1, *self, i as int, ne);
             lemma_told_ent(s1, i as int);
             lemma_swap_same_rx(s1, *self, i as int, ne);
             lemma_swap_kept(s0, s1, *self, i as int, ne);
@@ -401,6 +404,7 @@ impl Streams {
                     proof {
                         lemma_says(sm.marks@, out@.last()@, RecFrame::StopSending { id, code });
                         lemma_marked(s0, sm, *self, pre.len() as int, out@, None);
+                        lemma_tidy_same(sm, *self);
                         lemma_credit_tx_push(s0, sm, *self, pre.len() as int, oo, out@.last());
                     }
                     self.recv_op_at(k, Ghost(i), 0, Ghost(s0), Ghost(pre.len() as int), Ghost(out@));
@@ -444,6 +448,7 @@ impl Streams {
             op == 0 ==> (old(self).entries@[i as int].recv matches Some(r) ==> (r.pending_stop_spec() matches Some(c)
                 ==> old(self).marks@.has(is(RecFrame::StopSending { id: k, code: c })))),
         ensures
+            tidy_kept(*old(self), *final(self)),
             out_tx(*final(self), n, o),
             credit_tx(s0, *final(self), n, o),
             kept(s0, *final(self)),
@@ -501,6 +506,7 @@ impl Streams {
         }
         proof {
             assert(self.entries@ == s1.entries@.update(i as int, ne));
+            lemma_tidy_update(s1, *self, i as int, ne);
             lemma_told_ent(s1, i as int);
             if op == 1 {
                 lemma_says(s1.marks@, o.last()@, RecFrame::MaxStreamData { id, max: e0.recv->0.pending_credit_spec()->0 });
@@ -563,6 +569,7 @@ impl Streams {
                     assert forall|j: u64| #[trigger] self.rx_spec(j) == s1.rx_spec(j) by {
                         assert(self.rx_trace(j) == s1.rx_trace(j) && self.rx_window(j) == s1.rx_window(j));
                     }
+                    lemma_tidy_same(s1, *self);
                     lemma_credit_tx_push(s0, s1, *self, pre.len() as int, old(out)@, f);
                     lemma_max_data_kept(s0, s1, *self, pre.len() as int, out@);
                 }
@@ -721,6 +728,7 @@ impl Streams {
                     assert forall|b: bool| b != bidi implies #[trigger] self.peer_limit(b) == s1.peer_limit(b) by {
                         assert(b == !bidi);
                     }
+                    lemma_tidy_same(s1, *self);
                     lemma_credit_tx_push(s0, s1, *self, pre.len() as int, old(out)@, f);
                     lemma_max_streams_kept(s0, s1, *self, bidi, pre.len() as int, out@);
                 }
@@ -897,6 +905,7 @@ impl Streams {
         let _ = self.entries.em_swap(k, Ghost(i), &mut e);
         proof {
             assert(self.entries@ == s1.entries@.update(i as int, ne));
+            lemma_tidy_update(s1, *self, i as int, ne);
             assert(ne.recv == s1.entries@[i as int].recv);
             if let Some(r) = ne.recv {
                 assert(s1.rtr@.insert(id, r.trace()) =~= s1.rtr@);
@@ -943,6 +952,7 @@ impl Streams {
                 ==> old(self).marks@.has(is(RecFrame::StopSending { id: k, code: c })))),
             old(bud).n() >= 2 * c_swap(),
         ensures
+            tidy_kept(*old(self), *final(self)),
             out_tx(*final(self), n, o),
             credit_tx(s0, *final(self), n, o),
             kept(s0, *final(self)),
@@ -1002,6 +1012,7 @@ impl Streams {
         }
         proof {
             assert(self.entries@ == s1.entries@.update(i as int, ne));
+            lemma_tidy_update(s1, *self, i as int, ne);
             lemma_told_ent(s1, i as int);
             if op == 1 {
                 lemma_says(s1.marks@, o.last()@, RecFrame::MaxStreamData { id, max: e0.recv->0.pending_credit_spec()->0 });
@@ -1417,6 +1428,7 @@ fn poll_stream_b(
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
         final(p).wf(),
+        no_data(final(p).state()) ==> no_data(old(p).state()),
         final(cs).wf(),
         final(p).max_spec() == old(p).max_spec(),
         final(p).reset_spec() == old(p).reset_spec(),
@@ -1471,6 +1483,7 @@ fn poll_stream_b(
             p.td_nodes() == p0.td_nodes(),
             p.td_window() == p0.td_window(),
             p.wf(),
+            no_data(p.state()) ==> no_data(p0.state()),
             cs.wf(),
             id <= VARINT_MAX,
             match s0.tx_part(id) {
@@ -1587,6 +1600,7 @@ fn poll_chunk_b(
         hdr + rfc_varint_min_len(best) + best <= *old(room),
         old(bud).n() >= c_ss1() * 127 + c_ss2() * crate::ranges::MAX_FLUSH + best,
     ensures
+        no_data(final(p).state()) ==> no_data(old(p).state()),
         tx_polled(*old(p), *final(p), sent && says(final(out)@.last()@, Claim::End { id })),
         sent ==> cuts_from(*old(p), *final(p), id, seq![final(out)@.last()@]),
         final(p).cap_spec() == old(p).cap_spec(),
@@ -2402,6 +2416,7 @@ impl Streams {
                     Budget::ask(bud, frame_push());
                     lemma_says(sm.marks@, out@.last()@, RecFrame::ResetStream { id, code, final_size: fs });
                     lemma_marked(s0, sm, *self, pre.len() as int, out@, Some(id));
+                    lemma_tidy_same(sm, *self);
                     lemma_credit_tx_push(s0, sm, *self, pre.len() as int, oo, out@.last());
                 }
                 self.commit_reset_at_b(k, Ghost(i), Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
@@ -2493,6 +2508,7 @@ impl Streams {
                     Budget::ask(bud, frame_push());
                     lemma_says(sm.marks@, out@.last()@, RecFrame::StopSending { id, code });
                     lemma_marked(s0, sm, *self, pre.len() as int, out@, None);
+                    lemma_tidy_same(sm, *self);
                     lemma_credit_tx_push(s0, sm, *self, pre.len() as int, oo, out@.last());
                 }
                 self.recv_op_at_b(k, Ghost(i), 0, Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
@@ -2608,6 +2624,7 @@ impl Streams {
             credit_tx(s0, *old(self), n, o),
             old(bud).n() >= 2 * c_swap(),
         ensures
+            tidy_kept(*old(self), *final(self)),
             kept(s0, *final(self)),
             sends_same(s0, *final(self)),
             out_tx(*final(self), n, o),
@@ -2633,6 +2650,7 @@ impl Streams {
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         proof {
             assert(self.entries@ == s1.entries@.update(i as int, ne));
+            lemma_tidy_update(s1, *self, i as int, ne);
             lemma_told_ent(s1, i as int);
             lemma_swap_same_rx(s1, *self, i as int, ne);
             lemma_swap_kept(s0, s1, *self, i as int, ne);
@@ -2739,6 +2757,7 @@ impl Streams {
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         proof {
             assert(self.entries@ == s1.entries@.update(i as int, ne));
+            lemma_tidy_update(s1, *self, i as int, ne);
             assert(ne.recv == s1.entries@[i as int].recv);
             if let Some(r) = ne.recv {
                 assert(s1.rtr@.insert(id, r.trace()) =~= s1.rtr@);

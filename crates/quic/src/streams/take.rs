@@ -125,6 +125,7 @@ proof fn lemma_poll_noop(s: Streams, e: SpecStreamEvent)
     ensures
         poll_step(s, s, e),
 {
+    lemma_tidy_refl(s);
     s.lemma_rx_history();
     lemma_hist_same(s, s, ISet::empty());
     s.lemma_tx_history();
@@ -134,6 +135,7 @@ proof fn lemma_poll_noop(s: Streams, e: SpecStreamEvent)
 /// `on_polled`'s whole step from its pieces: the take (or the stop's clearing) and `gc`, composed.
 proof fn lemma_poll_post(s0: Streams, s2: Streams, e: SpecStreamEvent)
     requires
+        tidy_kept(s0, s2),
         s0.wf(),
         s2.wf(),
         qs4_kept(s0, s2),
@@ -488,6 +490,7 @@ impl Streams {
                 recv_queued(rr.rfc()).len() > 0
             }),
         ensures
+            tidy_but(*old(self), *final(self), Some(id)),
             final(self).wf(),
             take_post(*old(self), *final(self), i as int, r@, stop),
     {
@@ -529,6 +532,7 @@ impl Streams {
         let ghost s1 = *self;
         proof {
             assert(self.entries@ =~= s0.entries@.update(i as int, ne));
+            lemma_tidy_update(s0, *self, i as int, ne);
             assert(e0 == s0.entries@[i as int]);
             lemma_queue_ok(s0.entries@, s0.q);
             lemma_take_step(s0, s1, i as int, ne, k, enq, stop);
@@ -561,6 +565,7 @@ impl Streams {
             }),
             old(bud).n() >= 2 * c_swap(),
         ensures
+            tidy_but(*old(self), *final(self), Some(id)),
             final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>(),
             final(self).wf(),
             take_post(*old(self), *final(self), i as int, r@, stop),
@@ -604,6 +609,7 @@ impl Streams {
         let ghost s1 = *self;
         proof {
             assert(self.entries@ =~= s0.entries@.update(i as int, ne));
+            lemma_tidy_update(s0, *self, i as int, ne);
             assert(e0 == s0.entries@[i as int]);
             lemma_queue_ok(s0.entries@, s0.q);
             lemma_take_step(s0, s1, i as int, ne, k, enq, stop);
@@ -678,6 +684,7 @@ impl Streams {
         let _ = self.gc(id, Ghost(i));
         proof {
             lemma_take_facts(s0, s1, *self, e@, i as int, ne, stop);
+            lemma_tidy_gc(s0, s1, *self, id);
             lemma_poll_post(s0, *self, e@);
         }
     }
@@ -746,6 +753,7 @@ impl Streams {
             ;
             assert(b0 - bud.n() <= c_polled());
             lemma_take_facts(s0, s1, *self, e@, i as int, ne, stop);
+            lemma_tidy_gc(s0, s1, *self, id);
             lemma_poll_post(s0, *self, e@);
         }
     }
@@ -795,6 +803,7 @@ pub proof fn lemma_poll_steps_refl(s: Streams)
     ensures
         poll_steps(s, s, Seq::<SpecStreamEvent>::empty()),
 {
+    lemma_tidy_refl(s);
     let e = Seq::<SpecStreamEvent>::empty();
     s.lemma_rx_history();
     s.lemma_tx_history();
@@ -819,6 +828,7 @@ pub proof fn lemma_poll_steps_push(s0: Streams, s1: Streams, s2: Streams, q: Seq
     ensures
         poll_steps(s0, s2, q.push(e)),
 {
+    lemma_tidy_after(s0, s1, s2);
     let q2 = q.push(e);
     assert(q2.drop_last() =~= q);
     assert(q2.last() == e);

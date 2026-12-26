@@ -278,6 +278,7 @@ impl Streams {
             _ => {
                 self.marks = Ghost(acked_by(self.marks@, gd));
                 proof {
+                    lemma_tidy_same(s0, *self);
                     lemma_acked_other(s0, *self, gd);
                     assert(tx_kept_but(s0, *self, None));
                 }
@@ -351,6 +352,9 @@ impl Streams {
         let ghost sl = *self;
         self.marks = Ghost(self.marks@.lost_f(f@));
         proof {
+            lemma_tidy_refl(s0);
+            lemma_tidy_same(sl, *self);
+            lemma_tidy_trans(s0, sl, *self);
             lemma_lost_marks(sl, *self, f@);
             s0.ids.lemma_wf();
             self.ids.lemma_wf();
@@ -363,6 +367,7 @@ impl Streams {
         requires
             old(self).wf(),
         ensures
+            tidy_kept(*old(self), *final(self)),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() == old(self).tx_held(),
@@ -384,6 +389,7 @@ impl Streams {
         let ghost s0 = *self;
         self.conn_recv.on_lost();
         proof {
+            lemma_tidy_same(s0, *self);
             lemma_told_conn(s0);
             lemma_told_set(s0, *self, None);
             assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
@@ -396,6 +402,7 @@ impl Streams {
         requires
             old(self).wf(),
         ensures
+            tidy_kept(*old(self), *final(self)),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() == old(self).tx_held(),
@@ -419,6 +426,7 @@ impl Streams {
         proof {
             s0.ids.lemma_wf();
             self.ids.lemma_wf();
+            lemma_tidy_same(s0, *self);
             lemma_told_conn(s0);
             lemma_grants_same(s0, *self);
             lemma_ids_frame(s0, *self);
@@ -433,6 +441,7 @@ impl Streams {
             old(self).wf(),
             op == 2 || op == 3,
         ensures
+            tidy_kept(*old(self), *final(self)),
             forall|j: int| 0 <= j < final(self).entries@.len() && (#[trigger] final(self).entries@[j]).id == id ==> recv_untold(final(self).entries@[j], op),
             final(self).wf(),
             final(self).failed == old(self).failed,
@@ -450,6 +459,7 @@ impl Streams {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
         let (found, Ghost(i), _) = self.find(id);
+        proof { lemma_tidy_refl(s0); }
         if found {
             proof {
                 assert(kept(s0, s0));
@@ -474,6 +484,7 @@ impl Streams {
                 self,
             ).tx_flight(id).contains((off, (off + len) as u64)),
         ensures
+            tidy_kept(*old(self), *final(self)),
             op == 3 ==> forall|j: int| 0 <= j < final(self).entries@.len() && (#[trigger] final(self).entries@[j]).id == id ==> untold(final(self).entries@[j], RecFrame::ResetStream { id: 0, code: 0, final_size: 0 }),
             op == 2 ==> forall|j: int| 0 <= j < final(self).entries@.len() && (#[trigger] final(self).entries@[j]).id == id ==> untold(final(self).entries@[j], RecFrame::Stream { id: 0, off: 0, len: 0, fin }),
             final(self).wf(),
@@ -523,6 +534,7 @@ impl Streams {
                 let ghost s1 = *self;
                 let (_, Ghost(cg)) = self.gc(id, Ghost(i));
                 proof {
+                    lemma_tidy_gc(s0, s1, *self, id);
                     work = work + cg;
                     assert(self.send_reset(id) == s1.send_reset(id));
                     assert(!self.send_reset(id) ==> self.tx_flight(id) == s1.tx_flight(id));
@@ -536,6 +548,7 @@ impl Streams {
             }
             self.marks = Ghost(acked_by(self.marks@, d));
             proof {
+                lemma_tidy_same(s0, *self);
                 lemma_acked_gone(s0, *self, id, op, off, len, fin, d);
             }
         }
@@ -555,6 +568,8 @@ impl Streams {
                 (off, (off + len) as u64),
             ),
         ensures
+            op >= 2 ==> tidy_kept(*old(self), *final(self)),
+            tidy_but(*old(self), *final(self), Some(k)),
             op == 3 ==> untold(final(self).entries@[i as int], RecFrame::ResetStream { id: 0, code: 0, final_size: 0 }),
             op == 2 ==> untold(final(self).entries@[i as int], RecFrame::Stream { id: 0, off: 0, len: 0, fin }),
             final(self).wf(),
@@ -635,6 +650,7 @@ impl Streams {
         self.marks = Ghost(acked_by(self.marks@, d));
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
+            lemma_tidy_update(s0, *self, i as int, ne);
             lemma_told_ent(s0, i as int);
             lemma_told_said(s0);
             lemma_acked_ent(s0, e0, ne, op, off, len, fin, d);
@@ -706,6 +722,7 @@ impl Streams {
             _ => {
                 self.marks = Ghost(acked_by(self.marks@, gd));
                 proof {
+                    lemma_tidy_same(s0, *self);
                     lemma_acked_other(s0, *self, gd);
                     assert(tx_kept_but(s0, *self, None));
                 }
@@ -764,6 +781,9 @@ impl Streams {
         let ghost sl = *self;
         self.marks = Ghost(self.marks@.lost_f(f@));
         proof {
+            lemma_tidy_refl(s0);
+            lemma_tidy_same(sl, *self);
+            lemma_tidy_trans(s0, sl, *self);
             if let Some(d) = crate::rec_frames::desc_spec(f@) {
                 lemma_told_lost(sl, d);
             }
@@ -783,6 +803,7 @@ impl Streams {
             op == 2 || op == 3,
             old(bud).n() >= c_find() + 2 * c_swap(),
         ensures
+            tidy_kept(*old(self), *final(self)),
             forall|j: int| 0 <= j < final(self).entries@.len() && (#[trigger] final(self).entries@[j]).id == id ==> recv_untold(final(self).entries@[j], op),
             final(self).wf(),
             final(self).failed == old(self).failed,
@@ -802,6 +823,7 @@ impl Streams {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
         let (found, Ghost(i)) = self.find_b(id, Tracked(bud));
+        proof { lemma_tidy_refl(s0); }
         if found {
             proof {
                 assert(kept(s0, s0));
@@ -829,6 +851,7 @@ impl Streams {
                 0
             }),
         ensures
+            tidy_kept(*old(self), *final(self)),
             op == 3 ==> forall|j: int| 0 <= j < final(self).entries@.len() && (#[trigger] final(self).entries@[j]).id == id ==> untold(final(self).entries@[j], RecFrame::ResetStream { id: 0, code: 0, final_size: 0 }),
             op == 2 ==> forall|j: int| 0 <= j < final(self).entries@.len() && (#[trigger] final(self).entries@[j]).id == id ==> untold(final(self).entries@[j], RecFrame::Stream { id: 0, off: 0, len: 0, fin }),
             final(self).wf(),
@@ -880,6 +903,7 @@ impl Streams {
                 let ghost s1 = *self;
                 self.gc_b(id, Ghost(i), Tracked(bud));
                 proof {
+                    lemma_tidy_gc(s0, s1, *self, id);
                     assert(self.send_reset(id) == s1.send_reset(id));
                     assert(!self.send_reset(id) ==> self.tx_flight(id) == s1.tx_flight(id));
                     assert forall|j: u64| !#[trigger] self.send_reset(j) implies self.send_reset(j) == s1.send_reset(j)
@@ -892,6 +916,7 @@ impl Streams {
             }
             self.marks = Ghost(acked_by(self.marks@, d));
             proof {
+                lemma_tidy_same(s0, *self);
                 lemma_acked_gone(s0, *self, id, op, off, len, fin, d);
             }
         }
@@ -914,6 +939,8 @@ impl Streams {
                 0
             }) + 2 * c_swap(),
         ensures
+            op >= 2 ==> tidy_kept(*old(self), *final(self)),
+            tidy_but(*old(self), *final(self), Some(k)),
             op == 3 ==> untold(final(self).entries@[i as int], RecFrame::ResetStream { id: 0, code: 0, final_size: 0 }),
             op == 2 ==> untold(final(self).entries@[i as int], RecFrame::Stream { id: 0, off: 0, len: 0, fin }),
             old(bud).n() - final(bud).n() <= (if op == 0 || op == 2 {
@@ -1000,6 +1027,7 @@ impl Streams {
         self.marks = Ghost(acked_by(self.marks@, d));
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
+            lemma_tidy_update(s0, *self, i as int, ne);
             lemma_told_ent(s0, i as int);
             lemma_told_said(s0);
             lemma_acked_ent(s0, e0, ne, op, off, len, fin, d);
@@ -1082,6 +1110,7 @@ impl Streams {
             _ => {
                 self.marks = Ghost(acked_by(self.marks@, gd));
                 proof {
+                    lemma_tidy_same(s0, *self);
                     lemma_acked_other(s0, *self, gd);
                     assert(tx_kept_but(s0, *self, None));
                 }
@@ -1138,6 +1167,9 @@ impl Streams {
         let ghost sl = *self;
         self.marks = Ghost(self.marks@.lost(*d));
         proof {
+            lemma_tidy_refl(s0);
+            lemma_tidy_same(sl, *self);
+            lemma_tidy_trans(s0, sl, *self);
             lemma_told_lost(sl, *d);
             lemma_marks_only(sl, *self);
         }

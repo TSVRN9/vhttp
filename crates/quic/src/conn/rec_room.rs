@@ -242,6 +242,12 @@ proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: cr
             marks_out(c2.streams, c2.local_cids, c2.peer_cids), marks_got(c2.streams, c2.local_cids, c2.peer_cids));
         crate::api_spec::ld_caught::lemma_caught_unsent(r0.ld(), r1.ld(), c0.streams, c0.streams);
         crate::api_spec::ld_caught::lemma_caught_pump(r1.ld(), r2.ld(), act, c1.streams, c2.streams);
+        assert(super::streams_tidy(c1.streams, c2.streams)) by {
+            reveal(super::told_to);
+        }
+        if let (Some(a), Some(b)) = (c1.streams, c2.streams) {
+            crate::streams::lemma_tidy_on(a, b);
+        }
     }
 }
 
@@ -251,6 +257,7 @@ impl Connection {
         &&& told_held(c.rs.ld(), c.hs_done)
         &&& set_held(c.rs.ld(), marks_out(c.streams, c.local_cids, c.peer_cids), marks_got(c.streams, c.local_cids, c.peer_cids))
         &&& caught(c.rs.ld(), c.streams)
+        &&& c.streams matches Some(s) ==> crate::streams::tidy(s)
     }
 
     /// QC6CUT5-R4: a probe is owed while open and fewer than three records (a datagram's packets) can be taken.

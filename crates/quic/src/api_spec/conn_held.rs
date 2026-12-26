@@ -36,6 +36,8 @@ pub open spec fn held(v: SpecConn) -> bool {
         &&& told_held(v.ld, v.hs.hs_done) && (v.live.complete ==> begun(v.hs.hs_done))
         &&& set_held(v.ld, conn_out(v), conn_got(v))
         &&& caught(v.ld, v.streams.streams)
+        // §4.6: a stream that is over has left, so its credit went back.
+        &&& v.streams.streams matches Some(s) ==> crate::streams::tidy(s)
     }
 }
 
@@ -47,6 +49,19 @@ pub open spec fn none_marked(v: SpecConn) -> bool {
 #[verifier::opaque]
 pub open spec fn unmarked(p: crate::cid::PeerCids) -> bool {
     p.largest_rpt_spec() == 0 && forall|s: u64| !#[trigger] p.acked().contains(s)
+}
+
+pub proof fn lemma_tidy_still(o: SpecConn, n: SpecConn)
+    requires
+        o.streams.streams matches Some(s) ==> crate::streams::tidy(s),
+        crate::conn::streams_tidy(o.streams.streams, n.streams.streams),
+        o.streams.streams is Some ==> n.streams.streams is Some,
+    ensures
+        n.streams.streams matches Some(s) ==> crate::streams::tidy(s),
+{
+    if let (Some(s0), Some(s1)) = (o.streams.streams, n.streams.streams) {
+        crate::streams::lemma_tidy_on(s0, s1);
+    }
 }
 
 /// No step yet.
@@ -179,6 +194,7 @@ pub proof fn lemma_held_kept(o: SpecConn, n: SpecConn)
     }
     if n.v_phase_spec() is Open {
         lemma_told_on(o.ld, n.ld, o.hs.hs_done, n.hs.hs_done);
+        lemma_tidy_still(o, n);
         if n.cids != o.cids {
             lemma_peer_marks(o.cids.peer_cids, n.cids.peer_cids);
         }
@@ -210,6 +226,10 @@ pub proof fn lemma_held_pumped(o: SpecConn, n: SpecConn)
     if n.v_phase_spec() is Open {
         let p = crate::api::recovery::pump_report(o.ld.now_state().v);
         assert(o.cids.peer_cids.wf());
+        assert(crate::conn::streams_tidy(o.streams.streams, n.streams.streams)) by {
+            reveal(crate::conn::told_to);
+        }
+        lemma_tidy_still(o, n);
         lemma_marks_reported(p, o.streams.streams, o.cids.local_cids, o.cids.peer_cids, n.streams.streams, n.cids.local_cids, n.cids.peer_cids);
         assert(o.streams.streams is None ==> n.streams.streams is None) by {
             reveal(crate::conn::told_to);
@@ -250,6 +270,8 @@ pub proof fn lemma_held_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize
         n.live.complete == o.live.complete,
         conn_took_logged(o, n, path, len, now, ps, err, took),
         crate::conn::conn_frames_judged(o, n, path, len, ps, err),
+        crate::conn::conn_peer_step(o, n),
+        crate::conn::conn_limits_kept(o, n),
         n.v_phase_spec() is Open && o.streams.streams is Some ==> n.streams.streams is Some,
     ensures
         held(n),
@@ -259,6 +281,8 @@ pub proof fn lemma_held_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize
     reveal(super::ld_from::ld_from);
     if n.v_phase_spec() is Open {
         lemma_told_on(o.ld, n.ld, o.hs.hs_done, n.hs.hs_done);
+        crate::conn::lemma_streams_tidy(o, n);
+        lemma_tidy_still(o, n);
         if ps.len() > 0 {
             super::marks_run::lemma_dgram_marks(o, n, path, len, now, ps, err, took);
         } else {

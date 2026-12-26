@@ -2922,6 +2922,7 @@ impl Connection {
     proof fn lemma_told_one(o: Connection, lost: bool, d: RecFrame, c: Connection)
         requires
             o.streams is None ==> c.streams is None,
+            super::streams_tidy(o.streams, c.streams),
             (o.streams, c.streams) matches (Some(a), Some(b)) ==> b.marks_spec() == if lost { a.marks_spec().lost(d) } else { a.marks_spec().acked(d) },
         ensures
             super::told_to(o.streams, lost, seq![d], 1, c.streams),
@@ -2984,6 +2985,7 @@ impl Connection {
         proof {
             Connection::lemma_report_conn(*old(self), *self, k, frame_of_desc(*d), np);
             Connection::lemma_ev_quiet(*old(self), *self);
+            Connection::lemma_quiet_tidy(*old(self), *self);
             Connection::lemma_told_one(*old(self), false, *d, *self);
         }
         self.pend = Ghost(np);
@@ -3397,6 +3399,7 @@ impl Connection {
         proof {
             Connection::lemma_report_conn(*old(self), *self, k, frame_of_desc(*d), np);
             Connection::lemma_ev_quiet(*old(self), *self);
+            Connection::lemma_quiet_tidy(*old(self), *self);
             Connection::lemma_told_one(*old(self), true, *d, *self);
         }
         self.pend = Ghost(np);

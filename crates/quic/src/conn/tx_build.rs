@@ -52,6 +52,7 @@ impl Connection {
     pub open(super) spec fn streams_first(m: Connection, n: Connection, r: Option<OutDatagram>) -> bool {
         n.phase_spec() is Open ==> {
             &&& (n.streams is Some) == (m.streams is Some)
+            &&& super::streams_tidy(m.streams, n.streams)
             &&& r matches Some(d) ==> forall|i: int| 0 <= i < d@.packets.len() && (#[trigger] d@.packets[i]).kind is OneRtt ==> n.streams is Some
         }
     }
@@ -65,6 +66,7 @@ impl Connection {
             n.phase_spec() is Open ==> m.phase_spec() is Open,
             m.tx_open() ==> n.tx_open(),
             r matches Some(d) ==> transmit_ok(m, n, d@),
+            Connection::streams_tx(Connection::unpolled(m), n),
         ensures
             Connection::streams_first(m, n, r),
     {
@@ -72,6 +74,8 @@ impl Connection {
         reveal(Connection::tx_keyed);
         reveal(parts::wf_parts);
         reveal(parts::wf_streams);
+        reveal(super::polled_credits);
+        reveal(crate::streams::credits_sent);
     }
 
     /// `poll_transmit_b`'s history, from `o`: a record's room made (`m`), the poll (`n`), and the window's use known (`f`).
@@ -150,6 +154,9 @@ impl Connection {
         let ps = match r { Some(d) => d@.packets, None => Seq::empty() };
         assert(sent_frames(Seq::<SpecOutPacket>::empty()) =~= Seq::<SpecFrame>::empty());
         lemma_dues_marks(m.dues(), n.dues(), ps, o1, g1, o2, g2);
+        if let (Some(s0), Some(s1)) = (m.streams, n.streams) {
+            crate::streams::lemma_tidy_on(s0, s1);
+        }
         match r {
             None => {
                 crate::api_spec::ld_held::lemma_told_unsent(m.rs.ld(), n.rs.ld(), m.hs_done);

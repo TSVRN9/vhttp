@@ -44,7 +44,7 @@ pub(super) proof fn lemma_held_op(o: Connection, c: Connection)
         crate::api_spec::conn_held::held(o.view_spec()),
         c.view_spec().v_phase_spec() is Open ==> o.view_spec().v_phase_spec() is Open,
         c.view_spec().v_phase_spec() is Open ==> crate::conn::conn_ids_kept(o.view_spec(), c.view_spec()) || c.view_spec().cids == o.view_spec().cids,
-        c.view_spec().v_phase_spec() is Open ==> super::streams_told(o.streams, c.streams),
+        c.view_spec().v_phase_spec() is Open ==> c.streams == o.streams || super::streams_told(o.streams, c.streams),
         c.view_spec().v_phase_spec() is Open && o.streams is Some ==> c.streams is Some,
         c.hs_done is Sent ==> o.hs_done is Sent,
         c.hs_done is Acked ==> o.hs_done is Acked,
@@ -60,6 +60,9 @@ pub(super) proof fn lemma_held_op(o: Connection, c: Connection)
     ensures
         crate::api_spec::conn_held::held(c.view_spec()),
 {
+    if let Some(s) = o.streams {
+        crate::streams::lemma_tidy_refl(s);
+    }
     lemma_conn_ld_ok(o);
     lemma_conn_ld_ok(c);
     crate::api_spec::conn_held::lemma_held_kept(o.view_spec(), c.view_spec());

@@ -485,6 +485,19 @@ pub proof fn lemma_told_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     lemma_out_kept(h, cfg, ls, run, units, k, c, x, g);
 }
 
+proof fn lemma_stop_carried(h: Seq<Ev>, a: Seq<Act>, id: u64, code: u64)
+    requires
+        kept_in(h, a, RecFrame::StopSending { id, code }),
+    ensures
+        carried_by(h, a, |y: Fr| y.f matches SpecFrame::StopSending { stream_id, .. } && stream_id == id),
+{
+    let s = frames_out(h, a);
+    let f = RecFrame::StopSending { id, code };
+    let n = choose|n: int| 0 <= n < s.len() && (|y: Fr| desc_spec(y.f) == Some(f))(#[trigger] s[n]) && !missing(h, a, s[n].k, s[n].pn);
+    let p = |y: Fr| y.f matches SpecFrame::StopSending { stream_id, .. } && stream_id == id;
+    assert(p(s[n]));
+}
+
 /// No STOP_SENDING is owed.
 #[verifier::spinoff_prover]
 pub proof fn lemma_stops_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
@@ -506,10 +519,7 @@ pub proof fn lemma_stops_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         let code = lemma_stop_stands(q.h3s.conn, id, i);
         let f = RecFrame::StopSending { id, code };
         lemma_told_out(h, cfg, ls, run, units, k, c, x, f);
-        let n = choose|n: int| 0 <= n < s.len() && (|y: Fr| desc_spec(y.f) == Some(f))(#[trigger] s[n]) && !missing(h, a, s[n].k, s[n].pn);
-        let p = |y: Fr| y.f matches SpecFrame::StopSending { stream_id, .. } && stream_id == id;
-        assert(p(s[n]));
-        assert(carried_by(h, a, p));
+        lemma_stop_carried(h, a, id, code);
     }
 }
 

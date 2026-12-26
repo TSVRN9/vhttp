@@ -186,6 +186,7 @@ pub(super) proof fn lemma_release_post(s0: Streams, s2: Streams, id: u64)
         s0.wf(),
         s2.wf(),
         qs4_rx_kept(s0, s2),
+        tidy_kept(s0, s2),
         told_same(s0, s2),
         local_uni_kept(s0, s2),
         grants_kept(s0, s2),
@@ -220,6 +221,7 @@ pub(super) proof fn lemma_release_noop(s: Streams, id: u64)
     ensures
         release_step(s, s, id),
 {
+    lemma_tidy_refl(s);
     s.lemma_rx_history();
     s.lemma_tx_history();
     lemma_hist_same(s, s, ISet::empty());
@@ -232,6 +234,8 @@ pub open spec fn peer_limits_kept(s0: Streams, s1: Streams) -> bool {
     &&& s1.peer_limit(false) == s0.peer_limit(false)
     // §4.1: nor does the MAX_DATA enforced move, so it is the one sent (`credits_sent`).
     &&& s1.conn_recv_spec().limit_spec() == s0.conn_recv_spec().limit_spec()
+    // §4.6: no stream that is over stays behind.
+    &&& tidy_kept(s0, s1)
 }
 
 /// What every internal `&mut` fn on the frame, delivery, ACK and application paths keeps, for `peer_step`: the receive
@@ -1132,6 +1136,7 @@ pub proof fn lemma_peer_step_refl(s: Streams, n: Seq<SpecStreamEvent>)
         peer_step(s, s, n),
         peer_limits_kept(s, s),
 {
+    lemma_tidy_refl(s);
     lemma_stop_fresh_none(s, s, n);
     lemma_peer_step_quiet(s, s, n);
 }
@@ -1196,6 +1201,7 @@ proof fn lemma_records_same(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>)
         qs4_rest(s0, s1),
         s1.resets == s0.resets,
         ends_up(s0, s1),
+        tidy_kept(s0, s1),
     ensures
         send_kept(s0, s1, n),
         peer_limits_kept(s0, s1),
@@ -1218,6 +1224,7 @@ pub(super) proof fn lemma_frame_step(
         frame_post(s0, s1, f, event_views(ev0), event_views(ev1), r),
         rfc_stream_frame_check(s0.ids_spec(), f) is Some ==> s1 == s0.latched(),
         qs4_kept(s0, s1),
+        tidy_kept(s0, s1),
     ensures
         peer_step(s0, s1, ev_pushed(ev0, ev1)),
         ev_appended(ev0, ev1),
@@ -1495,6 +1502,7 @@ pub(super) proof fn lemma_deliver_step(s0: Streams, s2: Streams, s1: Streams, x:
         head_step(s0, s2, x, ev0, ev1),
         qs4_kept(s0, s2),
         qs4_kept(s2, s1),
+        tidy_kept(s0, s1),
         s1.resets == s0.resets,
         grants_kept(s0, s2),
         grants_kept(s2, s1),
@@ -1534,6 +1542,7 @@ pub(super) proof fn lemma_deliver_none(s0: Streams, ev0: Seq<StreamEvent>)
     lemma_hist_same(s0, s0, ISet::empty());
     assert(ev_pushed(ev0, ev0) =~= Seq::<SpecStreamEvent>::empty());
     assert(event_views(ev0) + ev_pushed(ev0, ev0) =~= event_views(ev0));
+    lemma_tidy_refl(s0);
     lemma_records_same(s0, s0, ev_pushed(ev0, ev0));
     lemma_stop_fresh_none(s0, s0, ev_pushed(ev0, ev0));
     lemma_peer_step_quiet(s0, s0, ev_pushed(ev0, ev0));
@@ -1545,6 +1554,7 @@ pub(super) proof fn lemma_quiet_step(s0: Streams, s1: Streams)
     requires
         s1.wf(),
         qs4_rest(s0, s1),
+        tidy_kept(s0, s1),
         grants_kept(s0, s1),
         s1.resets == s0.resets,
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
@@ -1567,6 +1577,7 @@ pub(super) proof fn lemma_stop_step(s0: Streams, s1: Streams, id: u64, code: u64
     requires
         s1.wf(),
         qs4_kept(s0, s1),
+        tidy_kept(s0, s1),
         grants_kept(s0, s1),
         s1.resets == s0.resets,
         forall|j: u64| j != id ==> #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
@@ -1687,6 +1698,7 @@ pub proof fn lemma_peer_app_quiet(s0: Streams, s1: Streams, s2: Streams, fin: Op
     ensures
         peer_app(s0, s2, fin, rst, w),
 {
+    lemma_tidy_after(s0, s1, s2);
     reveal(peer_app);
     reveal(peer_quiet);
     lemma_hist_trans(s0, s1, s2, ISet::empty(), ISet::empty(), ISet::empty(), w, None);
@@ -1716,6 +1728,7 @@ pub(super) proof fn lemma_app_step(s0: Streams, s1: Streams, fin: Option<u64>, r
     requires
         s1.wf(),
         qs4_rx_kept(s0, s1),
+        tidy_kept(s0, s1),
         told_same(s0, s1),
         local_uni_grew(s0, s1),
         grants_kept(s0, s1),

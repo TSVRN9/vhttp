@@ -94,6 +94,11 @@ pub open spec fn tx_done(s: Streams, p: Seq<SpecPending>, em: Emitted, x: u64) -
     0 < em.at(x).len() <= VARINT_MAX && !em.parts.contains(x) ==> s.fin_sent(x) || s.send_reset(x) || fin_waits(p, x)
 }
 
+/// h3 wrote a response on `x` it was not given in parts: it writes no more.
+pub open spec fn over_said(h: SpecH3, em: Emitted, x: u64) -> bool {
+    em.at(x).len() > 0 && !em.parts.contains(x) ==> h.v_closed() || h3_over(h, x)
+}
+
 /// Something of request stream `x`'s response exists: h3 emitted a byte of it, it is queued, or its FIN was written.
 pub open spec fn tx_spoke(c: SpecConn, p: Seq<SpecPending>, em: Emitted, x: u64) -> bool {
     ||| em.at(x).len() > 0
@@ -162,6 +167,7 @@ pub open spec fn tx_one(
         // A stream h3 tracks or answered has a receive history (so the transport holds its sending part).
         &&& tx_spoke(c, p, em, x) || (h.v_req_known(x) && !h.v_closed()) ==> es is Some && es->0.rx_spec(x).events.len() > 0
         &&& tx_spoke(c, p, em, x) ==> tx_settled(c, h, es->0, bt, ex, x)
+        &&& over_said(h, em, x)
         &&& c.streams.streams matches Some(s) ==> tx_match(s, p, em.at(x), x) && tx_fin(s, h, p, em.at(x), x) && tx_done(s, p, em, x)
     }
 }

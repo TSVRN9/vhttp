@@ -1171,6 +1171,7 @@ spec fn sat_untold(p: SatOpenParts) -> bool {
     let m = crate::streams::Marks::none();
     &&& p.s0.marks_spec() == m && p.s1.marks_spec() == m && p.s2.marks_spec() == m && p.se.marks_spec() == m
     &&& p.s3.marks_spec() == m && p.s4.marks_spec() == m && p.s5.marks_spec() == m && p.s6.marks_spec() == m
+    &&& tidy(p.s0) && tidy(p.s1) && tidy(p.s2) && tidy(p.se) && tidy(p.s3) && tidy(p.s4) && tidy(p.s5) && tidy(p.s6)
 }
 
 proof fn lemma_sat_open_limits(w: SatOpen, p: SatOpenParts)
@@ -1208,6 +1209,13 @@ proof fn lemma_sat_open_limits(w: SatOpen, p: SatOpenParts)
     lemma_peer_quiet(p.s3, p.s4);
     lemma_peer_app(p.s4, p.s5, None, Some(0), None);
     lemma_peer_stopped(p.s5, p.s6, 0);
+    lemma_tidy_on(p.s0, p.s1);
+    lemma_tidy_on(p.s1, p.s2);
+    lemma_tidy_on(p.s2, p.se);
+    lemma_tidy_on(p.se, p.s3);
+    lemma_tidy_on(p.s3, p.s4);
+    lemma_tidy_on(p.s4, p.s5);
+    lemma_tidy_on(p.s5, p.s6);
 }
 
 /// What `conn_inv` says of the datagrams sent, over none or `sat_ping`.
@@ -1670,6 +1678,7 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_limits(w, p);
     p.s0.lemma_removed_released();
     lemma_sat_ping_tied(w.zd, w.zy);
+    lemma_tidy_refl(p.s0);
     lemma_same_pns_tied(w.zy, w.zo);
     lemma_sat_open_judged(w, p);
     let _ = lemma_dgram_tied(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None);
@@ -1857,6 +1866,22 @@ proof fn lemma_sat_zo_tied(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_tied(w, p);
 }
 
+/// `lemma_sat_open_limits` of the first streams.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_zo_limits(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        w.zo.streams.streams matches Some(s) ==> ev_match(s, event_views(w.zo.streams.events)),
+        p.s0.wf(),
+        p.s0.marks_spec() == crate::streams::Marks::none(),
+        tidy(p.s0),
+        grants_from(p.s0.grants_spec(), w.tp_peer@) && p.s0.grants_spec().fs.len() == 0,
+{
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+}
+
 /// After the handshake.
 #[verifier::spinoff_prover]
 proof fn lemma_sat_open_inv_done(w: SatOpen, p: SatOpenParts)
@@ -1867,8 +1892,7 @@ proof fn lemma_sat_open_inv_done(w: SatOpen, p: SatOpenParts)
 {
     lemma_sat_open_ld(w, p);
     crate::api_spec::ld_run::lemma_sat_ld();
-    lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_zo_limits(w, p);
     lemma_sat_zo_tied(w, p);
     lemma_sat_open_inv1(w.zo, w.tp);
 }

@@ -60,6 +60,8 @@ pub open spec fn open_fits(h: SpecH3, f: Seq<SpecStreamEvent>, x: u64) -> bool {
         &&& f.len() > 0 && !(f.last() is Reset)
         &&& h3::conn::req_err(data_of(f), rx_over(f)) is None
         &&& h.v_highest_accepted() matches Some(t) && x <= t
+        // It owes an answer, or is owed the rest of the request.
+        &&& h3::api_spec::h3_silent::h3_silent(h, x)
     }
 }
 
@@ -77,7 +79,7 @@ pub open spec fn rx_h3(h: SpecH3, f: Seq<SpecStreamEvent>, x: u64) -> bool {
     &&& x % 4 == 0 ==> {
         &&& h.v_req_receiving(x) ==> h.v_req_hist(x).0 == data_of(f)
         &&& h.v_req_known(x) && h.v_req_state(x)->0.head ==> h.v_req_hist(x).0.is_prefix_of(data_of(f))
-        &&& h.v_req_known(x) && h.v_req_state(x)->0.fin_seen ==> rx_over(f)
+        &&& h.v_req_known(x) ==> (h.v_req_state(x)->0.fin_seen <==> rx_over(f))
         &&& !h.v_req_known(x) && f.len() > 0 ==> rx_over(f) || v_rejected_id(h, x)
         &&& open_fits(h, f, x)
     }
@@ -575,6 +577,7 @@ pub proof fn lemma_rx_data(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Strea
         assert(f0.len() == 0 ==> data_of(f0) == Seq::<u8>::empty());
         assert(data_of(f0).is_prefix_of(data_of(f1)));
         if id % 4 == 0 {
+            h3::api_spec::h3_silent::lemma_open_data(h0, h1, id, data, fin, o1);
             assert(v_rejected_id(h1, id) == v_rejected_id(h0, id));
             if h0.v_req_receiving(id) {
                 assert(h1.v_req_hist(id).0 == data_of(f1));

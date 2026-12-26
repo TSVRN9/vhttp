@@ -395,6 +395,9 @@ impl Connection {
             }
         }
         proof {
+            if r matches Ok(n) && n == data@.len() {
+                Connection::lemma_quiet_tidy(cw, *self);
+            }
             Connection::lemma_write_core_post(o, cw, *self, id, data, fin, r);
         }
         r
@@ -432,6 +435,9 @@ impl Connection {
         assert(c.settled());
         assert(c.out_log() == o.out_log());
         assert(c.events_spec() == o.events_spec());
+        if let Some(s) = cw.streams {
+            crate::streams::lemma_tidy_refl(s);
+        }
         Connection::lemma_app_then_quiet(o, cw, c, write_fin(id, data@.len(), fin, r), None, write_of(id, data@, r));
     }
 

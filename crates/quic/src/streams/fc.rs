@@ -260,6 +260,7 @@ pub open spec fn credits_sent(s0: Streams, s1: Streams, fs: Seq<SpecFrame>) -> b
     &&& local_uni_kept(s0, s1)
     &&& grants_kept(s0, s1)
     &&& got_kept(s0, s1)
+    &&& tidy_kept(s0, s1)
 }
 
 /// The same largest offset and final size (§4.5).
@@ -292,6 +293,7 @@ pub(super) proof fn lemma_credit_tx_none(s: Streams, n: int, out: Seq<Frame>)
     ensures
         credit_tx(s, s, n, out),
 {
+    lemma_tidy_refl(s);
     reveal(credit_tx);
     reveal(credits_sent);
     assert(frames_view(out.skip(n)) =~= Seq::<SpecFrame>::empty());
@@ -366,6 +368,7 @@ pub(super) proof fn lemma_credit_tx_other(s0: Streams, s1: Streams, s2: Streams,
 /// One more frame returned: the limits it advertises, if it does, are enforced.
 pub(super) proof fn lemma_credit_tx_push(s0: Streams, s1: Streams, s2: Streams, n: int, o: Seq<Frame>, f: Frame)
     requires
+        tidy_kept(s1, s2),
         credit_tx(s0, s1, n, o),
         0 <= n <= o.len(),
         f@ matches SpecFrame::MaxData(v) ==> s1.conn_recv_spec().limit_spec() <= v && s2.conn_recv_spec().limit_spec() == v,
@@ -395,6 +398,7 @@ pub(super) proof fn lemma_credit_tx_push(s0: Streams, s1: Streams, s2: Streams, 
     ensures
         credit_tx(s0, s2, n, o.push(f)),
 {
+    lemma_tidy_after(s0, s1, s2);
     reveal(credit_tx);
     reveal(credits_sent);
     let a = frames_view(o.skip(n));
@@ -412,6 +416,7 @@ pub(super) proof fn lemma_credits_sent_same(s0: Streams, s1: Streams, s2: Stream
     ensures
         credits_sent(s0, s2, fs),
 {
+    lemma_tidy_after(s0, s1, s2);
     reveal(credit_tx);
     reveal(credits_sent);
     assert(s2.peer_limit(true) == s1.peer_limit(true) && s2.peer_limit(false) == s1.peer_limit(false));
@@ -441,6 +446,7 @@ pub proof fn lemma_credits_sent_trans(s0: Streams, s1: Streams, s2: Streams, a: 
     ensures
         credits_sent(s0, s2, a + b),
 {
+    lemma_tidy_after(s0, s1, s2);
     reveal(credits_sent);
     let m = s0.conn_recv_spec().limit_spec();
     lemma_after_add(0, true, m, 0, a, b);
@@ -549,6 +555,7 @@ pub proof fn lemma_polled_done(s: Streams, p: Seq<SpecFrame>)
     ensures
         polled_credits(s, s, p, p.push(SpecFrame::HandshakeDone)),
 {
+    lemma_tidy_refl(s);
     reveal(polled_credits);
     reveal(credits_sent);
     let q = p.push(SpecFrame::HandshakeDone);

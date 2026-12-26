@@ -98,8 +98,10 @@ mod told;
 #[allow(unused_imports)]
 pub use told::*;
 mod told_use;
+mod tidy;
 #[cfg(verus_keep_ghost)]
 pub use told_use::*;
+pub use tidy::*;
 mod took;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
@@ -2377,6 +2379,12 @@ spec fn own_ended(entries: Seq<Entry>, resets: Map<u64, (u64, bool)>, h: TxHist)
 spec fn wf_rel(entries: Seq<Entry>, removed: Set<u64>, released: Set<u64>) -> bool {
     &&& forall|k: int| 0 <= k < entries.len() && (#[trigger] entries[k]).released ==> released.contains(entries[k].id)
     &&& removed.subset_of(released)
+    &&& forall|x: u64| #[trigger] released.contains(x) && x % 4 != 3 ==> removed.contains(x) || flagged(entries, x)
+}
+
+/// Stream `x` has an entry, and its flag is set.
+spec fn flagged(entries: Seq<Entry>, x: u64) -> bool {
+    exists|k: int| 0 <= k < entries.len() && (#[trigger] entries[k]).id == x && entries[k].released
 }
 
 /// What the peer let us send: its transport parameters' limits (the connection's bytes, our streams, the bytes of a stream
@@ -2862,6 +2870,8 @@ proof fn lemma_rel_update(a: Seq<Entry>, i: int, ne: Entry, removed: Set<u64>, r
         ne.id == a[i].id,
         r0.subset_of(r1),
         ne.released ==> r1.contains(ne.id),
+        a[i].released ==> ne.released,
+        forall|x: u64| #[trigger] r1.contains(x) ==> r0.contains(x) || x == ne.id && ne.released,
     ensures
         wf_rel(a.update(i, ne), removed, r1),
 {
@@ -2871,6 +2881,14 @@ proof fn lemma_rel_update(a: Seq<Entry>, i: int, ne: Entry, removed: Set<u64>, r
         if k != i {
             assert(t[k] == a[k]);
             assert(r0.contains(a[k].id));
+        }
+    }
+    assert forall|x: u64| #[trigger] r1.contains(x) && x % 4 != 3 implies removed.contains(x) || flagged(t, x) by {
+        if !r0.contains(x) {
+            assert(t[i].id == x);
+        } else if !removed.contains(x) {
+            let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == x && a[k].released;
+            assert(t[k].id == x && t[k].released);
         }
     }
 }
@@ -2927,6 +2945,13 @@ proof fn lemma_rel_insert(a: Seq<Entry>, r: int, e: Entry, removed: Set<u64>, re
             assert(t[k] == a[k - 1]);
         }
     }
+    assert forall|x: u64| #[trigger] released.contains(x) && x % 4 != 3 implies removed.contains(x) || flagged(t, x) by {
+        if !removed.contains(x) {
+            let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == x && a[k].released;
+            let kk = if k < r { k } else { k + 1 };
+            assert(t[kk] == a[k]);
+        }
+    }
 }
 
 /// Entry `i` removed, its id joining `removed` only if its flag is set (a peer stream's), or not at all.
@@ -2934,7 +2959,7 @@ proof fn lemma_rel_remove(a: Seq<Entry>, i: int, m0: Set<u64>, m1: Set<u64>, rel
     requires
         wf_rel(a, m0, released),
         0 <= i < a.len(),
-        m1 == m0 || (m1 == m0.insert(a[i].id) && a[i].released),
+        m1 == m0 && a[i].id % 4 == 3 || (m1 == m0.insert(a[i].id) && a[i].released),
     ensures
         wf_rel(a.remove(i), m1, released),
 {
@@ -2947,6 +2972,14 @@ proof fn lemma_rel_remove(a: Seq<Entry>, i: int, m0: Set<u64>, m1: Set<u64>, rel
     assert(m1.subset_of(released)) by {
         if m1 != m0 {
             assert(released.contains(a[i].id));
+        }
+    }
+    assert forall|x: u64| #[trigger] released.contains(x) && x % 4 != 3 implies m1.contains(x) || flagged(t, x) by {
+        if !m1.contains(x) {
+            let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == x && a[k].released;
+            let kk = if k < i { k } else { k - 1 };
+            assert(k != i);
+            assert(t[kk] == a[k]);
         }
     }
 }
@@ -3719,6 +3752,7 @@ impl Streams {
             stream_tp_ok(peer@),
         ensures
             r.wf(),
+            tidy(r),
             r.marks_spec() == Marks::none(),
             !r.failed_spec(),
             r.init_max_streams(true) == local.initial_max_streams_bidi,
@@ -3808,6 +3842,7 @@ impl Streams {
             }
             assert(r.wf());
             poll::lemma_clear_empty(r);
+            lemma_tidy_none(r);
         }
         r
     }
@@ -7035,6 +7070,7 @@ fn poll_stream(
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
         final(p).wf(),
+        no_data(final(p).state()) ==> no_data(old(p).state()),
         final(p).max_spec() == old(p).max_spec(),
         final(cs).wf(),
         final(p).reset_spec() == old(p).reset_spec(),
@@ -7068,6 +7104,7 @@ fn poll_stream(
             p.td_nodes() == p0.td_nodes(),
             p.td_window() == p0.td_window(),
             p.wf(),
+            no_data(p.state()) ==> no_data(p0.state()),
             p.max_spec() == p0.max_spec(),
             cs.wf(),
             id <= VARINT_MAX,
@@ -7167,6 +7204,7 @@ fn poll_chunk(
         best <= VARINT_MAX,
         hdr + rfc_varint_min_len(best) + best <= *old(room),
     ensures
+        no_data(final(p).state()) ==> no_data(old(p).state()),
         tx_polled(*old(p), *final(p), sent && says(final(out)@.last()@, Claim::End { id })),
         sent ==> cuts_from(*old(p), *final(p), id, seq![final(out)@.last()@]),
         final(p).cap_spec() == old(p).cap_spec(),
@@ -7248,6 +7286,7 @@ proof fn lemma_cursor_post(s0: Streams, s1: Streams, s2: Streams, budget: usize,
         forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j),
         hist_quiet(s1, s2),
 {
+    lemma_tidy_same(s1, s2);
     assert(s2.entries == s1.entries && s2.ids == s1.ids && s2.conn_recv == s1.conn_recv && s2.conn_send
         == s1.conn_send && s2.conn_counted == s1.conn_counted && s2.rtr == s1.rtr && s2.removed == s1.removed
         && s2.resets == s1.resets && s2.gone == s1.gone && s2.tx_gone == s1.tx_gone && s2.q == s1.q && s2.failed
@@ -7678,6 +7717,7 @@ proof fn lemma_recv_op_credit(
         s2 == (Streams { entries: s2.entries, rtr: s2.rtr, marks: s2.marks, ..s1 }),
         s2.marks@ == if credit { s1.marks@.sent(o.last()@) } else { s1.marks@ },
         forall|j: u64| j != ne.id ==> #[trigger] s2.rx_trace(j) == s1.rx_trace(j),
+        tidy_kept(s1, s2),
         !credit ==> credit_tx(s0, s1, n, o) && forall|j: u64| #[trigger] s2.rx_trace(j) == s1.rx_trace(j),
         credit ==> n < o.len() && credit_tx(s0, s1, n, o.drop_last()) && (s1.entries@[i].recv matches Some(r)
             && r.pending_credit_spec() matches Some(v) && o.last()@ == (SpecFrame::MaxStreamData {

@@ -22,6 +22,7 @@ verus! {
 #[verifier::opaque]
 pub open spec fn told_to(s: Option<Streams>, lost: bool, fs: Seq<RecFrame>, n: int, s2: Option<Streams>) -> bool {
     &&& s is None ==> s2 is None
+    &&& super::streams_tidy(s, s2)
     &&& forall|q: Claim| strm(q) && #[trigger] st_out(s2, q) ==> st_out(s, q) && !(lost && bears(fs.take(n), q))
     &&& forall|q: Claim| strm(q) && #[trigger] st_got(s2, q) ==> st_got(s, q) || !lost && bears(fs.take(n), q)
     // ... nor less
@@ -51,6 +52,9 @@ pub(super) proof fn lemma_told_to_none(s: Option<Streams>, lost: bool, fs: Seq<R
     ensures
         told_to(s, lost, fs, 0, s),
 {
+    if let Some(a) = s {
+        crate::streams::lemma_tidy_refl(a);
+    }
     reveal(told_to);
     assert forall|q: Claim| !#[trigger] bears(fs.take(0), q) by {}
 }
@@ -62,6 +66,9 @@ pub(super) proof fn lemma_told_to_other(s: Option<Streams>, lost: bool, d: RecFr
     ensures
         told_to(s, lost, seq![d], 1, s),
 {
+    if let Some(a) = s {
+        crate::streams::lemma_tidy_refl(a);
+    }
     reveal(told_to);
     assert(seq![d].take(1) =~= seq![d]);
     crate::rec_frames::lemma_fd_tags(d);
@@ -73,6 +80,7 @@ pub(super) proof fn lemma_told_to_other(s: Option<Streams>, lost: bool, d: RecFr
 pub(super) proof fn lemma_told_to_one(s: Streams, lost: bool, d: RecFrame, s2: Streams)
     requires
         s2.marks_spec() == if lost { s.marks_spec().lost(d) } else { s.marks_spec().acked(d) },
+        crate::streams::tidy_kept(s, s2),
     ensures
         told_to(Some(s), lost, seq![d], 1, Some(s2)),
 {
@@ -90,6 +98,9 @@ pub(super) proof fn lemma_told_to_step(s: Option<Streams>, lost: bool, fs: Seq<R
         told_to(s, lost, fs, j + 1, s2),
 {
     reveal(told_to);
+    if let (Some(a), Some(b), Some(c)) = (s, s1, s2) {
+        crate::streams::lemma_tidy_trans(a, b, c);
+    }
     let (a, b, c) = (fs.take(j), seq![fs[j]], fs.take(j + 1));
     assert(b.take(1) =~= b);
     assert forall|q: Claim| #[trigger] bears(c, q) == (bears(a, q) || bears(b, q)) by {
@@ -139,6 +150,9 @@ pub(super) proof fn lemma_told_report_same(s: Option<Streams>, s1: Option<Stream
     ensures
         told_report(s, r, s2),
 {
+    if let (Some(a), Some(b), Some(c)) = (s, s1, s2) {
+        crate::streams::lemma_tidy_after(a, b, c);
+    }
     reveal(told_to);
     assert forall|q: Claim| #[trigger] st_out(s2, q) implies st_out(s1, q) == st_out(s, q) by {}
     assert forall|q: Claim| #[trigger] st_got(s2, q) implies st_got(s1, q) == st_got(s, q) by {}
