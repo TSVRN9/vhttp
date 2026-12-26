@@ -826,7 +826,7 @@ proof fn lemma_led_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: W
 }
 
 /// The connections of the table issued distinct IDs.
-proof fn lemma_told_ids(s: SpecServer, w: World, tk: IdPlaces, b: int)
+pub proof fn lemma_told_ids(s: SpecServer, w: World, tk: IdPlaces, b: int)
     requires
         id_places_told(s, w, tk, b),
         world_ok(s, w),

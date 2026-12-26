@@ -112,7 +112,8 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
             || !was_replied(a, stream_id) && over_their_limit(h, cfg, l, a, stream_id),
         // `echoes_kept`: one response for each challenge, where it came from; a challenge is `asks_anew`'s
         SpecFrame::PathResponse(_) | SpecFrame::PathChallenge(_) => true,
-        _ => frame_ok(h, cfg, l, a, s, k, pn, to, f),
+        // `ids_numbered`, `one_id`: missing is that the client holds no more of our IDs than it allows
+        SpecFrame::NewConnectionId { seq, .. } => our_seqs(s, frames_in(h, a)).insert(seq).len() <= their_tp(tls(h, cfg, l, a).1).active_connection_id_limit,
     }
 }
 
@@ -284,7 +285,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& room_kept(h, l) && amp_kept(h, l) && echoes_kept(h, l)
     &&& rulings_kept(h, cfg, l) && (stays(h, l) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l)) && windows_fit(h, cfg, l)
     &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
-    &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
+    &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && crate::one_id::one_list(l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l)
 }
 
@@ -312,6 +313,8 @@ spec fn frame_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>,
     &&& frame_ordered(cfg, s, f)
     &&& crate::goaway_sent::goaway_let(h, a, f)
     &&& abort_let(h, l, a, f)
+    &&& f matches SpecFrame::NewConnectionId { seq, cid, .. } ==> id_numbered(s, seq, cid)
+    &&& crate::one_id::frame_single(h, l, a, s, f)
 }
 
 /// What is proved of a STREAM frame, but for its order.
@@ -457,7 +460,7 @@ spec fn packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, 
 #[verifier::spinoff_prover]
 proof fn lemma_frame_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int, i: int)
     requires
-        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l),
+        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && ids_numbered(h, l) && crate::one_id::one_list(l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
         0 <= j < l.acts[n]->Sent_ps.len(),
@@ -496,13 +499,16 @@ proof fn lemma_frame_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int, i
     assert(dgram_aborts(h, l, a, ps)) by {
         reveal(aborts_let);
     }
+    assert(dgram_numbered(h, a, ev_now(h[at]), ev_peer(h[at]), ps));
+    let _ = fr_at(ps, j, i).f;
+    crate::one_id::lemma_single_frame(h, l, n, j, i);
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int)
     requires
         dgrams_sealed(h, cfg, l) && room_kept(h, l) && numbers_rise(h, l) && params_told(h, cfg, l),
-        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l),
+        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && ids_numbered(h, l) && crate::one_id::one_list(l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
         0 <= j < l.acts[n]->Sent_ps.len(),
@@ -1408,7 +1414,7 @@ proof fn lemma_had_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_had(h, cfg, l),
     ensures
-        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l),
+        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && echoes_kept(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && ids_numbered(h, l) && crate::one_id::one_list(l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l),
 {
     reveal(life_had);
 }
@@ -1712,6 +1718,8 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     crate::goaway_sent::lemma_after_whole(h, cfg, l, m);
     crate::aborted::lemma_aborts_let(h, cfg, y.run, y.units, y.ls, j);
     lemma_aborts_whole(h, cfg, l, m);
+    crate::one_id::lemma_one_lists(h, cfg, y.run, y.units, y.ls, j);
+    crate::one_id::lemma_list_whole(h, cfg, l, m);
     reveal(life_had);
 }
 
