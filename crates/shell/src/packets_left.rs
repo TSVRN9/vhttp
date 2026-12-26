@@ -50,7 +50,7 @@ pub open spec fn asked_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
 
 /// What the two clauses say of it.
 pub open spec fn seen_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain, bad: bool) -> bool {
-    !bad && was_opened(b, p.kind, p.pn) || forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p)
+    was_opened(b, p.kind, p.pn) || forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p)
 }
 
 /// A packet asked for is seen to.
@@ -93,7 +93,7 @@ pub proof fn lemma_errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         errors_seen(h, cfg, l, a, b, at),
 {
     assert forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p) && tries_gen(
-        h, cfg, l, a, p.kind, g, p.pn) implies forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p) by {
+        h, cfg, l, a, p.kind, g, p.pn) implies was_opened(b, p.kind, p.pn) || forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p) by {
         lemma_refused_asked(h, cfg, l, a, at, off, g, p, c);
         assert(packet_met(h, cfg, l, a, b, at, off, g, p, true));
     }
@@ -103,11 +103,10 @@ pub proof fn lemma_errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 // The corners
 // =====================================================================================================================
 
-/// The packet was turned away at its turn, `n` acts into the datagram's turn `b`, for a reason that the master asks more of: one in error had the number
-/// of a packet opened just before it; or the reason is an ID or keys out of use, or a full record, and by the offsets in the acts it was not its turn.
-pub open spec fn turned_oddly(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, n: int, at: int, off: nat, p: SpecPlain, bad: bool) -> bool {
+/// The packet was turned away at its turn, `n` acts into the datagram's turn `b`, for an ID or keys out of use, or a full record, and by the offsets in the
+/// acts it was not its turn, which the master asks for.
+pub open spec fn turned_oddly(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, n: int, at: int, off: nat, p: SpecPlain) -> bool {
     let c = b.take(n);
-    ||| bad && was_opened(c, p.kind, p.pn)
     ||| astray(h, cfg, l, c, p) && !opened_before(c, at, off)
     ||| full_record(h, c, p.kind, p.pn) && !in_order_at(b, n, at, off)
 }
@@ -128,7 +127,7 @@ pub open spec fn corner_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: n
     ||| !must_try(h, cfg, l, a, at, off, g, p.kind, p.pn)
     ||| mixed(h, cfg, l, a, d, judged_after(d, off, bad), p.dcid)
     ||| bad && before_error(h, cfg, l, a, d, off)
-    ||| exists|n: int| #[trigger] turned_at(h, cfg, l, a, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) && turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p, bad)
+    ||| exists|n: int| #[trigger] turned_at(h, cfg, l, a, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) && turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p)
 }
 
 /// The corners of a packet for life `l`, which is `z` without loss recovery's acts: `corner_at`; or it is of the handshake, and the client's address was
@@ -492,7 +491,7 @@ proof fn lemma_turned(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, c: Seq<Act>
         a.len() <= k <= b.len(),
         strip(b.take(k)) == strip(c.take(n)),
         turned_away(h, cfg, l, c.take(n), ev_peer(h[at]), p),
-        !turned_oddly(h, cfg, l, c, n, at, off, p, bad),
+        !turned_oddly(h, cfg, l, c, n, at, off, p),
     ensures
         seen_to(h, cfg, z, a, b, at, off, p, bad),
 {
@@ -643,7 +642,7 @@ proof fn lemma_turned_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: i
             &&& in_turn(h, z, at) == z.acts.take(in_turn(h, z, at).len() as int)
         }),
         turned_at(h, cfg, l, l.acts.take(m), l.acts.take(e), ev_data(h[at]), ev_peer(h[at]), judged_after(ev_data(h[at]), off, bad), p, n),
-        !turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p, bad),
+        !turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p),
     ensures
         seen_to(h, cfg, z, at_read(h, z, at), in_turn(h, z, at), at, off, p, bad),
 {
@@ -710,7 +709,7 @@ proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
             ||| exists|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n)
         }),
         forall|n: int| #[trigger] turned_at(h, cfg, l, l.acts.take(m), l.acts.take(e), ev_data(h[at]), ev_peer(h[at]), judged_after(ev_data(h[at]), off, bad), p, n)
-            ==> !turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p, bad),
+            ==> !turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p),
 {
     assert(!corner_at(h, cfg, l, at, off, g, p, bad, m, e));
     reveal(corner_at);

@@ -46,7 +46,6 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 | behind a packet to another ID that opened (`mixed`) | the master compares with the datagram's first packet, the server with the first that opened | that the two differ only if the first did not open: decide which one §12.2 means |
 | a packet in error in front of another | the last alone is judged | row gate-walk-errors |
 | turned away out of order (`turned_oddly`) | the acts' offsets are witnesses: a packet that is in the datagram twice may be logged at its second place, and `came_to` does not say that what came later lies behind | exact offsets in `Opened`, out of quictls' log |
-| in error, with the number of a packet opened just before it in the datagram | the master's `errors_seen` does not excuse a duplicate made in the same datagram, §12.3 has it dropped | a finding on the statement: `was_opened` of `b` up to its turn in `errors_seen` |
 | of the handshake, the client's address having changed (`current_path`) | the server compares with the address of the first datagram | that `current_path` stays that address until the handshake is complete |
 
 And the datagram that begins a connection, whole: `first_heard` reads each packet number with no other known, the master against the first act's.

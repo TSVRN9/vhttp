@@ -199,3 +199,5 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **Do not start a carryover id with a word that a document's name starts with** (`master-`): carryovers.sh then reads every `docs/master-theorem.md` in a comment as an id.
 - **A premise shrinks before it goes.** Where the account proves a clause but for some cases, name the cases (`resets_left::reset_corner`), put them in the premise's antecedent, and prove the premise's old form from it in a private
   opaque spec: the lemmas after it stay as they are. The cases may be said of the lives without loss recovery's acts; then nothing of them has to be proved blind to those (one try, dearest lemma 6%, dev, seed 0).
+  For a clause over the packets of a datagram: name the clause for one packet (`packets_left::packet_met`), its question and its answers, and go through the server's reasons one by one. A reason with no
+  counterpart in the master is a corner or a finding on the statement: so MM-164 was found.

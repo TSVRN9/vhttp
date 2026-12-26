@@ -101,11 +101,35 @@ pub proof fn lemma_error_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     requires
         refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p),
         tries_gen(h, cfg, l, a, p.kind, g, p.pn),
+        !was_opened(b, p.kind, p.pn),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
         !passed_over(h, cfg, l, a, b, at, off, p),
     ensures
         !errors_seen(h, cfg, l, a, b, at),
+{
+}
+
+/// The rule before MM-164: a packet in error ended the connection though another with its number was opened.
+pub open spec fn twins_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
+    forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p) && tries_gen(
+        h, cfg, l, a, p.kind, g, p.pn) ==> forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p)
+}
+
+/// MM-164: one datagram holds a good packet and one in error with the same number. The server opens the first and discards the second (RFC 9000 §12.3).
+/// The old rule had it close the connection; the clause does not, if that is the only packet in error.
+pub proof fn lemma_twins_judged_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, c: u64)
+    requires
+        refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p),
+        tries_gen(h, cfg, l, a, p.kind, g, p.pn),
+        was_opened(b, p.kind, p.pn),
+        !forgotten(a, p.kind, p.pn),
+        !ending(h, cfg, l, b),
+        !passed_over(h, cfg, l, a, b, at, off, p),
+        forall|x: nat, n: nat, q: SpecPlain, e: u64| #[trigger] refused_ok(h, cfg, l, a, at, x, n, a.len(), q, e) ==> q == p,
+    ensures
+        !twins_judged(h, cfg, l, a, b, at),
+        errors_seen(h, cfg, l, a, b, at),
 {
 }
 
