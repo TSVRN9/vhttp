@@ -548,6 +548,8 @@ pub open spec fn conn_accept_cids(first: SpecPlain, rand: Seq<u8>, c: SpecConn) 
     // N11: nothing routed yet, the log fresh so far.
     &&& c.cids.routed_g == Set::<Seq<u8>>::empty()
     &&& c.cids.dirty_g == 0
+    // The client gave no reset token yet, so the route table holds none.
+    &&& c.cids.tokens_registered.len() == 0
     // Its reset tokens' static key is the caller's, and the transport parameter's token is made with it, for the
     // connection ID the parameters name as ours.
     &&& c.cids.local_cids.reset_key_spec() == rand.subrange(8, 24)
