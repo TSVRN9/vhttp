@@ -1,0 +1,37 @@
+# cl-final: the master theorem put together
+
+`Server` ensures `master::master` of its own history, account and measurements. What is not proved stands in one place, `assembly::unproved` (crates/shell/src/assembly.rs).
+
+| Who | Ensures |
+|---|---|
+| `Server::boot` | `master`, with no premise (`lemma_boot_master`: no life, no turn, no datagram yet) |
+| `Server::turn`, `part`, `stop` | `mastered`: `asides_few && unproved ==> master` |
+| `Server::one_run`, `shell::run` | `unproved ==> master` of all it did, for a server fresh from `boot` |
+| `host::served` (the process) | `mastered_by`: the same of a run whose waits are those of the call log |
+
+The premises and their rows: docs/master-theorem.md, "What is left".
+
+## To land a premise
+
+1. Prove it from `accounted_by`, `run_at`, `woven` (what `lemma_accounts` has), as a lemma on `(h, cfg, y.whole())`, or with the schedule on `told_of(r, y)`.
+2. Call the lemma in `assembly::lemma_accounts`, before the use, and delete the conjunct from `unproved`. If a part stays open, put the smaller predicate in its place.
+3. Delete its line in docs/master-theorem.md. `lemma_unproved_boot` loses one `reveal`.
+
+What the branches under way will change:
+
+- phase-cl-actok has `act_ok::lemma_lives_ok`: `life_ok` from `act_left` and `slept_well`. Put `act_left` of every act in the place of `acts_allowed` and derive that from it; `slept_well` is what `lemma_waits_fine` proves.
+- phase-cl-recvfix has `all_heard_out`, `all_first_heard` and `all_second_heard` in `accounted_by`: `packets_opened`, `errors_answered` and `given_answered` go; `resets_answered` stays.
+- phase-cl-owes3 corrects `master::able` (rows mm-stream-held, mm-held-records), phase-cl-wake `due_at` (mm-wake-backoff).
+
+When `unproved` is empty: delete it and `mastered`, and write `master(..)` in the ensures.
+
+## Decisions
+
+- **An implication in `ensures`, no `requires`.** The entry points stay callable by unverified code.
+- **`mastered` is opaque.** The implication written out in the ensures took `Server::part` to 86% of the cap in dev (80% with the name); it is 54% to 72% now with its closing proofs in `lemma_part_none` and `lemma_part_end`.
+- **The waits are derived, not assumed.** `lives_asleep` is needed for `moves` in any case, and speaks of every clock read. At the read that ended a wait nothing was queued and no timer was due (`settled::clocked_ok`), so its first arm holds.
+- **At the process, the measurements are some.** `host::mastered_by` says "for some `x`" of `Res`: no system call shows them. `Server::turn` says it of the server's own.
+
+## Measured
+
+`shell` on five seeds at e818f711b: the dearest fn is `shell::idled::lemma_idled_born`, 6,932,708, which this work did not touch; a merge that adds to its context may push it over 7,000,000.
