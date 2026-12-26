@@ -46,6 +46,7 @@ pub mod refusals;
 pub mod master_runs;
 pub mod causes;
 pub mod credit;
+pub mod held_bytes;
 pub mod id_nums;
 pub mod numbers;
 pub mod room;

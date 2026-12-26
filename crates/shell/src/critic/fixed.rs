@@ -221,6 +221,32 @@ pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     ensures
         act_ok(h, cfg, l, a, Act::Gone { at }) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
 {
+    lemma_drop_early(h, cfg, l, a);
+    lemma_gone_act(h, cfg, l, a, at);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_gone_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+    requires
+        a.len() > 0,
+        !(a.last() is Gone),
+        gone_in(h, a, at),
+    ensures
+        act_ok(h, cfg, l, a, Act::Gone { at }) == gone_ok(h, cfg, l, a),
+{
+    hide(gone_ok);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_drop_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        !hs_complete(h, cfg, l, a),
+        end_at(h, cfg, l, a, false) is None,
+        !spent(h, cfg, l, a),
+        idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+    ensures
+        gone_ok(h, cfg, l, a) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
+{
 }
 
 /// The last act counted no packet.

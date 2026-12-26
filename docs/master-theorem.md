@@ -354,6 +354,8 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-170 a wait had to end by three PTOs without their backoff if the idle timeout is short | `idle_at(.., true)` has `pow2(pto_count)` (RFC 9000 §10.1, RFC 9002 §6.2.1) |
 | MM-171 a server that woke at the handshake's deadline, or the idle timeout, and went on with the client met the statement | `wakes_for` in `woken_by`: neither had passed when a wait began that the connection outlived; proved |
 | MM-172 (MM-164 again) connections closed for a ClientHello from a forged address counted as clients met | `tls_over`: TLS answered `Complete`; proved, from `done_told` in quictls' `qs_inv` |
+| MM-101 new bytes of a stream were owed at once, a piece for each few bytes of credit | `dripping` in `able`: they may wait while fewer than 256 may go and four pieces as short wait to be acknowledged, or 64 pieces acknowledged lie apart |
+| MM-102 a packet was owed though the server remembers all it can of those in flight | `may_go`: `sent_unsettled` below 1024, our own number: no RFC gives one |
 | MM-86, MM-91, MM-93 IDs replaced at once; the close with INVALID_TOKEN; an address that returned our Retry's token | `retire_prior_to` in `frame_ok`; `may_close`; `token_from` in `amp_ok` (RFC 9000 §5.1.1, §8.1.2) |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
@@ -370,8 +372,7 @@ docs/areas/cl-mastercheck.md, the others rows of docs/carryovers.tsv:
   it sends, and §10.3 makes the Stateless Reset a MAY; ours sends each.
 
 Open:
-- MM-101 (`mm-stream-held`), MM-102 (`mm-held-records`), too strict: a server that holds new stream bytes back while four short pieces are unacknowledged, or that
-  sends nothing while its record table is full, is refused. Ours does both.
+- MM-102's other half (`mm-held-records`), too strict: a server that sends nothing on a path that failed its 1200-byte check, the only one it has.
 - MM-10: `Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements.
 - MM-15 (read): a datagram taken while a timer was due is held and in no event until its turn comes.
 - MM-90: the challenge to the path the client left: quic owes and sends it at every move; that no life sleeps on `owes_left` is not proved (E7).
