@@ -1473,6 +1473,7 @@ mod crates/shell/src/lib.rs pub probe_at ;
 mod crates/shell/src/lib.rs pub home_lasting ;
 mod crates/shell/src/lib.rs pub home_room ;
 mod crates/shell/src/lib.rs pub home_full ;
+mod crates/shell/src/lib.rs pub burst_run ;
 mod crates/shell/src/lib.rs pub home_used ;
 mod crates/shell/src/lib.rs pub home_ack ;
 mod crates/shell/src/lib.rs pub home_log ;

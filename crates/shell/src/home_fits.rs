@@ -4,6 +4,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::burst_run::{lemma_spent_weave, spent_by};
 use crate::decided::*;
 use crate::home::*;
 use crate::home_ack::*;
@@ -19,7 +20,7 @@ use crate::strip::is_rec;
 use crate::theorem::*;
 use crate::woven::*;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::{lost_pending, sp};
+use quic::api::recovery::{lost_pending, sp, BURST};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::evict::path_slot;
 #[cfg(verus_keep_ghost)]
@@ -64,9 +65,9 @@ pub open spec fn weighs_any(h: Seq<Ev>, at: int, ps: Seq<SpecOutPacket>) -> bool
     exists|i: int| 0 <= i < ps.len() && (#[trigger] pkt_of(ev_now(h[at]), ev_peer(h[at]), ps[i])).counts
 }
 
-/// The packets `ps`, sent after the acts `a`, fit in the window to `x`, or are the probe of a PTO.
+/// The packets `ps`, sent after the acts `a`, fit in the window to `x` and in the burst limit (RFC 9002 §7.7), or are the probe of a PTO.
 pub open spec fn fits_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
-    ||| none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, x) + ps_flight(ps) <= cc(h, a, x).cwnd
+    ||| none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, x) + ps_flight(ps) <= cc(h, a, x).cwnd && burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST
     ||| probes(h, a) > 0 && can_probe(ps)
 }
 
@@ -566,7 +567,7 @@ proof fn lemma_one_flown(h: Seq<Ev>, y: Act)
 
 /// The packets that datagram `n` sent, by recovery's steps up to the last of them, `u`.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_flight(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int) -> (u: int)
+pub proof fn lemma_sent_flight(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int) -> (u: int)
     requires
         starts_at(h, r, true, o, b, xs, m),
         even(h, r, o, b),
@@ -635,6 +636,7 @@ pub open spec fn sends_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
     &&& homed(r, 0) && unreset(r)
     &&& one_addr(m, 0, x) && slot_addr(m, 0) == x
     &&& owed_by(h, b, r.at(o))
+    &&& spent_by(h, cfg, l, b, r.at(o))
     &&& forall|k: PacketKind| #[trigger] discarded(h, cfg, l, b, k) == given_up(r.at(o), k)
 }
 
@@ -763,6 +765,36 @@ proof fn lemma_mid_load(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, 
     lemma_acts_load(h, cfg, l, f, c, p, m, 0, x);
 }
 
+/// A datagram that sent a probe can be one, and some space owed it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_probe_let(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, u: int)
+    requires
+        starts_at(h, r, true, o, b, xs, m),
+        even(h, r, o, b),
+        polls_on(r, o),
+        0 <= n < xs.len(),
+        xs[n] is Sent,
+        stop(r, true, o, xs, n) <= u < stop(r, true, o, xs, n + 1) <= r.steps.len(),
+        !unprobing(r, stop(r, true, o, xs, n), u + 1),
+    ensures
+        owing(r.at(stop(r, true, o, xs, n)).v) > 0,
+        can_probe(xs[n]->Sent_ps),
+{
+    let (p, q) = (stop(r, true, o, xs, n), stop(r, true, o, xs, n + 1));
+    lemma_far(h, r, true, o, b, xs, m, n);
+    assert(ld_ok(r) && 0 <= o) by {
+        reveal(starts_at);
+    }
+    let v = choose|v: int| p <= v < u + 1 && ((#[trigger] r.steps[v]).act matches LdAct::Sent { probe, .. } && probe);
+    assert(p <= v < u + 1 && (r.steps[v].act matches LdAct::Sent { probe, .. } && probe)) by {
+        reveal(unprobing);
+    }
+    lemma_no_pto(r, o, p, q);
+    lemma_probe_paid(r, p, v);
+    assert(data_act(r.steps[v].act));
+    lemma_pays(h, r, o, b, xs, m, n);
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7
 //# An endpoint MUST NOT send a packet if it would cause bytes_in_flight
 //# (see Appendix B.2) to be larger than the congestion window, unless
@@ -784,7 +816,7 @@ pub proof fn lemma_fits_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
     let (p, q) = (stop(r, true, o, xs, n), stop(r, true, o, xs, n + 1));
     reveal(act_fits);
     if weighs_any(h, at as int, ps) {
-        assert(starts_at(h, r, true, o, b, xs, m) && even(h, r, o, b) && polls_on(r, o) && owed_by(h, b, r.at(o)) && homed(r, 0) && unreset(r)
+        assert(starts_at(h, r, true, o, b, xs, m) && even(h, r, o, b) && polls_on(r, o) && owed_by(h, b, r.at(o)) && spent_by(h, cfg, l, b, r.at(o)) && homed(r, 0) && unreset(r)
             && one_addr(m, 0, x) && slot_addr(m, 0) == x && windowed(h, b, r.at(o), x) && forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent) by {
             reveal(sends_from);
         }
@@ -804,6 +836,8 @@ pub proof fn lemma_fits_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
         lemma_far(h, r, true, o, b, xs, m, n);
         assert(owing(r.at(p).v) <= probes(h, f));
         if unprobing(r, p, u + 1) {
+            lemma_spent_weave(h, cfg, l, r, o, b, xs, m, n);
+            assert(spent_by(h, cfg, l, f, r.at(p)));
             lemma_fits(r, o, p, u);
             lemma_weave_puts(h, r, m, o, b, xs, n);
             lemma_mid_load(h, cfg, l, r, o, b, xs, m, x, n);
@@ -815,14 +849,7 @@ pub proof fn lemma_fits_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
             reveal(windowed);
             lemma_none_kept(h, cfg, l, f, r, p);
         } else {
-            let v = choose|v: int| p <= v < u + 1 && ((#[trigger] r.steps[v]).act matches LdAct::Sent { probe, .. } && probe);
-            assert(p <= v < u + 1 && (r.steps[v].act matches LdAct::Sent { probe, .. } && probe)) by {
-                reveal(unprobing);
-            }
-            lemma_no_pto(r, o, p, q);
-            lemma_probe_paid(r, p, v);
-            assert(data_act(r.steps[v].act));
-            lemma_pays(h, r, o, b, xs, m, n);
+            lemma_probe_let(h, r, o, b, xs, m, n, u);
         }
     }
 }

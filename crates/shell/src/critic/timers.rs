@@ -121,6 +121,21 @@ pub proof fn lemma_burst_by_tls_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
     lemma_burst_unlimited_rejects(h, cfg, l, a.push(x), at, ps, gens);
 }
 
+/// One act more leaves TLS complete, or failed.
+proof fn lemma_complete_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() > 0,
+        hs_complete(h, cfg, l, a.drop_last()) || tls(h, cfg, l, a.drop_last()).0.phase is Failed,
+    ensures
+        hs_complete(h, cfg, l, a) || tls(h, cfg, l, a).0.phase is Failed,
+{
+    hide(spec_on_crypto);
+    let x = a.last();
+    if x is Tls {
+        lemma_fed_after(cfg, l.tp, tls(h, cfg, l, a.drop_last()).0, x->Tls_level, x->Tls_data, tls_rand(h, x->Tls_rand));
+    }
+}
+
 /// Once the handshake was complete TLS stays there, or fails for good.
 proof fn lemma_complete_lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int)
     requires
@@ -136,10 +151,7 @@ proof fn lemma_complete_lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         let b = a.drop_last();
         assert(b.take(m) =~= a.take(m));
         lemma_complete_lasts(h, cfg, l, b, m);
-        let x = a.last();
-        if x is Tls {
-            lemma_fed_after(cfg, l.tp, tls(h, cfg, l, b).0, x->Tls_level, x->Tls_data, tls_rand(h, x->Tls_rand));
-        }
+        lemma_complete_on(h, cfg, l, a);
     }
 }
 

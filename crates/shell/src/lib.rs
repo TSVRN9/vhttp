@@ -145,6 +145,8 @@ pub mod home_room;
 #[cfg(verus_keep_ghost)]
 pub mod home_full;
 #[cfg(verus_keep_ghost)]
+pub mod burst_run;
+#[cfg(verus_keep_ghost)]
 pub mod home_used;
 #[cfg(verus_keep_ghost)]
 pub mod home_ack;

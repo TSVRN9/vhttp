@@ -13,6 +13,7 @@ use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::stay_sent::windows_fit;
 use crate::theorem::*;
+use quic::api::recovery::BURST;
 use quic::datagram::SpecOutPacket;
 
 verus! {
@@ -32,10 +33,11 @@ proof fn lemma_counted_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     hide(is_lost);
 }
 
-/// Of one datagram: its window.
+/// Of one datagram: its window, and the burst limit.
 #[verifier::opaque]
 spec fn window_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, ps: Seq<SpecOutPacket>) -> bool {
-    losses_counted(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || probes(h, a) > 0 && can_probe(ps)
+    losses_counted(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd && burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST
+        || probes(h, a) > 0 && can_probe(ps)
 }
 
 #[verifier::spinoff_prover]
@@ -153,6 +155,26 @@ pub proof fn lemma_past_window_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
         one_address(h, ls[j], x),
         ls[j].acts[m] matches Act::Sent { at, ps, .. } && weighs_any(h, at as int, ps) && flight_bytes(h, cfg, ls[j], ls[j].acts.take(m), x) + ps_flight(ps)
             > cc(h, ls[j].acts.take(m), x).cwnd,
+        probes(h, ls[j].acts.take(m)) == 0,
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    if all_fits(h, cfg, ls[j], x, ls[j].acts) {
+        reveal(all_fits);
+        reveal(act_fits);
+        assert(act_fits(h, cfg, ls[j], x, ls[j].acts.take(m), ls[j].acts[m]));
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+//# Senders MUST either use pacing or limit such bursts.
+/// So is one that goes past the burst limit, the window however wide.
+pub proof fn lemma_past_burst_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, x: Addr)
+    requires
+        0 <= j < ls.len(),
+        0 <= m < ls[j].acts.len(),
+        one_address(h, ls[j], x),
+        ls[j].acts[m] matches Act::Sent { at, ps, .. } && weighs_any(h, at as int, ps) && burst(h, cfg, ls[j], ls[j].acts.take(m), false) + ps_flight(ps) > BURST,
         probes(h, ls[j].acts.take(m)) == 0,
     ensures
         !recovery_proved(h, cfg, ls),

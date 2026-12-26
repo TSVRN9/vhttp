@@ -10,6 +10,7 @@ use crate::home_fits::*;
 use crate::master::*;
 use crate::sent_from::*;
 use crate::theorem::*;
+use quic::api::recovery::BURST;
 use quic::datagram::SpecOutPacket;
 
 verus! {
@@ -27,8 +28,13 @@ pub open spec fn window_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
     let to = ev_peer(h[at]);
     stays(h, l) ==> {
         &&& to == current_path(h, cfg, l, a)
-        &&& weighs_any(h, at, ps) ==> none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || probes(h, a) > 0
-            && can_probe(ps)
+        &&& weighs_any(h, at, ps) ==> none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd && burst(
+            h,
+            cfg,
+            l,
+            a,
+            false,
+        ) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
     }
 }
 

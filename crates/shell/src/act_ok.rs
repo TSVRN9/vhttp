@@ -160,7 +160,7 @@ pub open spec fn persists_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     forall|to: Addr, i: int, j: int| #[trigger] persistent_seen(h, cfg, l, a, to, i, j) ==> persisted(h, a, to, i, j)
 }
 
-/// Of where the datagram `h[at]` goes, and of its window, what is not proved (carryover mm-persist-all, mm-rec-paths).
+/// Of where the datagram `h[at]` goes, and of its window and the burst limit, what is not proved (carryover mm-persist-all, mm-rec-paths).
 #[verifier::opaque]
 pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);
@@ -174,23 +174,21 @@ pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
             h,
             a,
         ) > 0 && can_probe(ps)
+        &&& weighs_any(h, at, ps) ==> burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
     }
 }
 
-/// Of the datagram `h[at]`: what of `sent_allowed` is not proved, but for its packets (`packet_left`; carryover mm-path-room, mm-burst-pump, cl-spent-ack).
+/// Of the datagram `h[at]`: what of `sent_allowed` is not proved, but for its packets (`packet_left`; carryover mm-path-room, cl-spent-ack).
 #[verifier::opaque]
 pub open spec fn dgram_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);
     let now = ev_now(h[at]);
     let d = ev_data(h[at]);
-    let counts = exists|i: int| 0 <= i < ps.len() && (#[trigger] pkt_of(now, to, ps[i])).counts;
     // mm-path-room
     &&& (exists|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
         ==> d.len() >= MIN_INITIAL_DATAGRAM || !roomy(h, cfg, l, a, at as nat, to)
     &&& window_left(h, cfg, l, a, at, ps)
-    // mm-burst-pump
-    &&& counts ==> burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
     &&& !unnumbered(h, cfg, l, a)
 }
 
@@ -896,13 +894,14 @@ proof fn lemma_plain_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
     reveal(dgram_plain);
 }
 
-/// Of `sent_allowed`: the path and the window.
+/// Of `sent_allowed`: the path, the window and the burst limit.
 #[verifier::opaque]
 spec fn window_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);
     &&& to == current_path(h, cfg, l, a) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
     &&& weighs_any(h, at, ps) ==> losses_counted(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || probes(h, a) > 0
         && can_probe(ps)
+    &&& weighs_any(h, at, ps) ==> burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
 }
 
 #[verifier::spinoff_prover]
@@ -919,6 +918,7 @@ proof fn lemma_window_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     hide(persists_counted);
     hide(flight_bytes);
     hide(cc);
+    hide(burst);
     hide(current_path);
     if none_kept(h, cfg, l, a) && persists_counted(h, cfg, l, a) {
         lemma_lost_let(h, cfg, l, a);
@@ -1494,6 +1494,69 @@ proof fn lemma_sent_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     lemma_sent_let(h, cfg, l, a, at, ps, gens);
 }
 
+/// A packet opened, or refused.
+#[verifier::spinoff_prover]
+proof fn lemma_later_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        life_had(h, cfg, l),
+        act_left(h, cfg, l, n),
+        0 < n < l.acts.len(),
+        l.acts[n] is Opened || l.acts[n] is Refused,
+    ensures
+        act_fine(h, cfg, l, n),
+{
+    assert(rulings_kept(h, cfg, l)) by {
+        reveal(life_had);
+    }
+    lemma_order_arm(h, cfg, l, n);
+    assert(!(l.acts[n - 1] is Gone)) by {
+        reveal(life_had);
+        reveal(ends_there);
+    }
+    assert(taken_fine(h, cfg, l, l.acts.take(n), l.acts[n])) by {
+        reveal(life_had);
+        lemma_taken_arm(h, cfg, l, n);
+    }
+    assert(l.acts[n] is Refused ==> still_up(h, cfg, l, l.acts.take(n), l.acts[n])) by {
+        reveal(life_had);
+        reveal(crate::refused_when::refused_up);
+    }
+    reveal(act_fine);
+    match l.acts[n] {
+        Act::Opened { at, off, gen, seen, p } => lemma_is_opened(h, cfg, l, l.acts.take(n), at, off, gen, seen, p),
+        Act::Refused { at, off, gen, seen, p, code } => lemma_is_refused(h, cfg, l, l.acts.take(n), at, off, gen, seen, p, code),
+        _ => {},
+    }
+}
+
+/// Loss recovery's.
+#[verifier::spinoff_prover]
+proof fn lemma_later_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        life_had(h, cfg, l),
+        act_left(h, cfg, l, n),
+        0 < n < l.acts.len(),
+        l.acts[n] is Acked || l.acts[n] is Lost || l.acts[n] is Counted || l.acts[n] is Pto || l.acts[n] is Persist,
+    ensures
+        act_fine(h, cfg, l, n),
+{
+    assert(rulings_kept(h, cfg, l)) by {
+        reveal(life_had);
+    }
+    lemma_order_arm(h, cfg, l, n);
+    assert(!(l.acts[n - 1] is Gone)) by {
+        reveal(life_had);
+        reveal(ends_there);
+    }
+    if !act_fine(h, cfg, l, n) {
+        if stays(h, l) {
+            lemma_ruled(h, cfg, l, n);
+        }
+        reveal(life_had);
+        lemma_verdict_arm(h, cfg, l, n);
+    }
+}
+
 /// Every act but the first.
 #[verifier::spinoff_prover]
 proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
@@ -1519,20 +1582,7 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
             lemma_is_sent(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens);
         },
         Act::Opened { .. } | Act::Refused { .. } => {
-            assert(taken_fine(h, cfg, l, l.acts.take(n), l.acts[n])) by {
-                reveal(life_had);
-                lemma_taken_arm(h, cfg, l, n);
-            }
-            assert(l.acts[n] is Refused ==> still_up(h, cfg, l, l.acts.take(n), l.acts[n])) by {
-                reveal(life_had);
-                reveal(crate::refused_when::refused_up);
-            }
-            reveal(act_fine);
-            match l.acts[n] {
-                Act::Opened { at, off, gen, seen, p } => lemma_is_opened(h, cfg, l, l.acts.take(n), at, off, gen, seen, p),
-                Act::Refused { at, off, gen, seen, p, code } => lemma_is_refused(h, cfg, l, l.acts.take(n), at, off, gen, seen, p, code),
-                _ => {},
-            }
+            lemma_later_taken(h, cfg, l, n);
         },
         Act::Tick { .. } => {
             reveal(life_had);
@@ -1555,13 +1605,7 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
             lemma_is_reply(h, cfg, l, n);
         },
         Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => {
-            if !act_fine(h, cfg, l, n) {
-                if stays(h, l) {
-                    lemma_ruled(h, cfg, l, n);
-                }
-                reveal(life_had);
-                lemma_verdict_arm(h, cfg, l, n);
-            }
+            lemma_later_ruled(h, cfg, l, n);
         },
         Act::Gone { at } => {
             reveal(act_fine);

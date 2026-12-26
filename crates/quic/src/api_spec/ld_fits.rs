@@ -196,6 +196,26 @@ pub proof fn lemma_fits(r: LdRun, i: int, p: int, u: int)
     lemma_even(r, i, p, u);
 }
 
+/// The steps of polls lower no count of a burst, and each packet that is no probe is counted (RFC 9002 §7.7).
+pub proof fn lemma_polls_spent(r: LdRun, i: int, p: int, j: int)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        polls_on(r, i),
+        0 <= i <= p <= j <= r.steps.len(),
+    ensures
+        r.at(p).v.burst_sent <= r.at(j).v.burst_sent,
+        unprobing(r, p, j) ==> r.at(p).v.burst_sent + sent_bytes(r, p, j) <= r.at(j).v.burst_sent,
+    decreases j - p,
+{
+    if p < j {
+        reveal(unprobing);
+        lemma_polls_spent(r, i, p, j - 1);
+        lemma_poll_at(r, i, j - 1);
+        lemma_poll_step(r.at(j - 1), r.steps[j - 1].act, r.at(j));
+    }
+}
+
 /// While no PTO fires the spaces that owe a probe grow no more, and a packet of data pays for one.
 pub proof fn lemma_owing_on(r: LdRun, p: int, j: int)
     requires

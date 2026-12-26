@@ -4,6 +4,7 @@
 use vstd::prelude::*;
 
 use crate::credit::lemma_none_sent;
+use crate::burst_run::{lemma_spent_upto, spent_by};
 use crate::came::*;
 use crate::decided::*;
 use crate::exact::*;
@@ -211,7 +212,7 @@ proof fn lemma_begun(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
 
 /// A unit on a slot whose connection was open and is: recovery's log and the life's acts step from the same place.
 #[verifier::spinoff_prover]
-proof fn lemma_open_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_open_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -309,7 +310,7 @@ proof fn lemma_owed_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 
 /// Recovery's steps in a transmit of an open connection.
 #[verifier::spinoff_prover]
-proof fn lemma_open_polled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_open_polled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -337,7 +338,7 @@ proof fn lemma_open_polled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 
 /// Only a transmit of its own slot adds a datagram to a life.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_unsent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, n: int)
+pub proof fn lemma_unit_unsent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, n: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -363,7 +364,7 @@ proof fn lemma_unit_unsent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// Two slots lead two lives.
-proof fn lemma_alone(s: SpecServer, w: World, c: ConnId, d: ConnId)
+pub proof fn lemma_alone(s: SpecServer, w: World, c: ConnId, d: ConnId)
     requires
         world_ok(s, w),
         w.who.contains_key(c) && w.who.contains_key(d),
@@ -605,7 +606,7 @@ proof fn lemma_polls_home(e: LdRun, r: LdRun)
 
 /// The key spaces a life gave up are its connection's.
 #[verifier::spinoff_prover]
-proof fn lemma_seen_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, e: LdRun, m: Map<PathId, Addr>, x: Addr)
+pub proof fn lemma_seen_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, e: LdRun, m: Map<PathId, Addr>, x: Addr)
     requires
         seen_all(h, cfg, l, b, e, m, x),
     ensures
@@ -626,6 +627,7 @@ proof fn lemma_sends_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, e: Ld
         even(h, e, e.steps.len() as int, b),
         windowed(h, b, e.now_state(), x),
         owed_by(h, b, e.now_state()),
+        spent_by(h, cfg, l, b, e.now_state()),
         r.grew(e),
         polls_on(r, e.steps.len() as int),
         forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent,
@@ -679,6 +681,7 @@ proof fn lemma_sends_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     lemma_view_stayed(h, cfg, ls, run, units, i, c, x);
     lemma_home_window(h, cfg, ls, run, units, i, c, x);
     lemma_owed_upto(h, cfg, run, units, i, c);
+    lemma_spent_upto(h, cfg, ls, run, units, i, c, x);
     lemma_sends_is(h, cfg, ls[j], b, e, r, xs, m, x);
 }
 
@@ -1018,7 +1021,7 @@ proof fn lemma_fits_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 
 /// A life that stayed had stayed one unit before.
 #[verifier::spinoff_prover]
-proof fn lemma_stay_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+pub proof fn lemma_stay_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

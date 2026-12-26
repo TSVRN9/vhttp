@@ -99,8 +99,9 @@ pub open spec fn heard_on(a: SpecQuicServer, b: SpecQuicServer, t: u64) -> bool 
         &&& log_ext(a.log, b.log)
         &&& exists|m: LdRun| #[trigger] calm(a.h3s.conn.ld, m) && log_ran(m, b.h3s.conn.ld, b.log, a.log.len(), clamped(t, a.h3s.conn.now))
             && lossless(m, a.h3s.conn.ld.steps.len() as int) && mads_by(m, a.h3s.conn.ld.steps.len() as int, ack_tp_in(a.log).mad)
-        // RFC 9002 §7.7: a packet processed gives a new burst.
+        // RFC 9002 §7.7: a packet processed gives a new burst, and nothing else does.
         &&& b.h3s.conn.rs is Some && got_new(a.log, b.log) ==> renewed(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int)
+        &&& b.h3s.conn.rs is Some && !got_new(a.log, b.log) ==> !renewed(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int)
     }
 }
 
@@ -119,10 +120,13 @@ pub open spec fn timed_by(a: SpecQuicServer, b: SpecQuicServer, e: LdEnv) -> boo
     &&& b.h3s.conn.ld.now_state().v.burst_sent == if quic::api_spec::ld_out::ran_out(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int) { 0 } else { a.h3s.conn.ld.now_state().v.burst_sent }
 }
 
-/// From `a` to `b`, still open, a PTO expired only by the timer.
+/// From `a` to `b`, still open, a PTO expired only by the timer, and none but the timer gave a new burst.
 #[verifier::opaque]
 pub open spec fn fired_right(a: SpecQuicServer, b: SpecQuicServer) -> bool {
-    b.h3s.conn.v_phase_spec() is Open ==> unfired(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int) || exists|e: LdEnv| #[trigger] timed_by(a, b, e)
+    b.h3s.conn.v_phase_spec() is Open ==> unfired(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int) && !renewed(
+        b.h3s.conn.ld,
+        a.h3s.conn.ld.steps.len() as int,
+    ) || exists|e: LdEnv| #[trigger] timed_by(a, b, e)
 }
 
 /// `b` is where `a` went by steps that no frame received makes and that give up no space, and a loss among them was found by `b`'s time.
@@ -234,6 +238,7 @@ proof fn lemma_went_same(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     if b.h3s.conn.v_phase_spec() is Open {
         lemma_late_none(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, b.h3s.conn.now);
         lemma_unfired_none(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int);
+        lemma_unrenewed_none(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int);
         lemma_mads_none(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, ack_tp_in(a.log).mad);
         lemma_marks_none(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int);
     }
@@ -463,6 +468,16 @@ pub proof fn lemma_went_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
             if new.h3s.conn.rs is Some && got_new(old.log, new.log) {
                 quic::api_spec::ld_run::lemma_grew_refl(new.h3s.conn.ld);
                 lemma_renewed_on(new.h3s.conn.ld, new.h3s.conn.ld, v1.h3s.conn.ld.steps.len() as int, old.h3s.conn.ld.steps.len() as int);
+            } else if new.h3s.conn.rs is Some {
+                assert(!renewed(v1.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int)) by {
+                    reveal(quic::conn::conn_ld_pumped);
+                    lemma_unrenewed_none(old.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int);
+                    if v1.h3s.conn.ld != old.h3s.conn.ld {
+                        lemma_unrenewed_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec());
+                    }
+                }
+                lemma_ran_grew(v1.h3s.conn.ld, new.h3s.conn.ld, new.log, v1.log.len(), clamped(now, v1.h3s.conn.now));
+                lemma_unrenewed_cat(v1.h3s.conn.ld, new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int);
             }
             if quic::api_spec::ld_run::ld_ok(new.h3s.conn.ld) {
                 assert(paired(old.h3s.conn.ld, v1.h3s.conn.ld)) by {
@@ -596,6 +611,8 @@ pub proof fn lemma_went_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open && calm(old.h3s.conn.ld, new.h3s.conn.ld),
         new.h3s.conn.v_phase_spec() is Open ==> forall|t: u64| #[trigger] lost_by(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, t),
         new.h3s.conn.v_phase_spec() is Open ==> unfired(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int),
+        // RFC 9002 §7.7: a poll gives no new burst.
+        new.h3s.conn.v_phase_spec() is Open ==> !renewed(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int),
         // RFC 9002 §7.8: only a poll that sent nothing marks the window.
         new.h3s.conn.v_phase_spec() is Open && p is Some ==> unmarked(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int),
         new.log == old.log,
@@ -608,6 +625,7 @@ pub proof fn lemma_went_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         let mad = m.h3s.conn.v_peer_mad_spec();
         lemma_calm_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
         lemma_unfired_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
+        lemma_unrenewed_polled(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
         assert(mad == ack_tp_in(old.log).mad) by {
             reveal(transmit_step);
             reveal(timer_told);

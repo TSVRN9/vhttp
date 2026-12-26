@@ -83,7 +83,7 @@ pub open spec fn conn_ran(o: LdRun, c: SpecConn, a: Seq<TlsCall>, b: Seq<TlsCall
     c.v_phase_spec() is Open ==> log_ran(o, c.ld, b, a.len(), c.v_now_spec()) && (c.rs is Some && got_new(a, b) ==> renewed(
         c.ld,
         o.steps.len() as int,
-    ))
+    )) && (c.rs is Some && !got_new(a, b) ==> !renewed(c.ld, o.steps.len() as int))
 }
 
 /// The history goes on by a log's entries.

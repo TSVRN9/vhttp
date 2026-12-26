@@ -278,6 +278,44 @@ proof fn lemma_no_opened(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, l2: 
     }
 }
 
+/// ... and one in which it took some has one.
+#[verifier::spinoff_prover]
+pub proof fn lemma_some_opened(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, l2: Life, q: SpecQuicServer, q2: SpecQuicServer)
+    requires
+        slot_told(h, cfg, l, q),
+        slot_told(h2, cfg, l2, q2),
+        log_ext(q.log, q2.log),
+        got_new(q.log, q2.log),
+        l.acts.is_prefix_of(l2.acts),
+    ensures
+        exists|i: int| 0 <= i < l2.acts.skip(l.acts.len() as int).len() && (#[trigger] l2.acts.skip(l.acts.len() as int)[i]) is Opened,
+{
+    let (a, xs) = (l.acts, l2.acts.skip(l.acts.len() as int));
+    lemma_told_gots(h, cfg, l, q);
+    lemma_told_gots(h2, cfg, l2, q2);
+    lemma_gots_raw(h, h2, a);
+    let (o, ys) = (q.log, q2.log.skip(q.log.len() as int));
+    assert(o + ys =~= q2.log) by {
+        reveal(log_ext);
+        assert forall|i: int| 0 <= i < q2.log.len() implies (o + ys)[i] == q2.log[i] by {
+            if i < o.len() {
+                assert(o[i] == q2.log[i]);
+            }
+        }
+    }
+    assert(exists|i: int| 0 <= i < ys.len() && (#[trigger] ys[i]) is Got) by {
+        reveal(got_new);
+        let i = choose|i: int| o.len() <= i < q2.log.len() && (#[trigger] q2.log[i]) is Got;
+        assert(ys[i - o.len()] == q2.log[i]);
+    }
+    lemma_gots_cat(o, ys);
+    assert(l2.acts =~= a + xs);
+    assert(raw(h2, l2.acts) =~= raw(h2, a) + raw(h2, xs));
+    lemma_gots_cat(raw(h2, a), raw(h2, xs));
+    let i = choose|i: int| 0 <= i < xs.len() && (#[trigger] raw(h2, xs)[i]) is Got;
+    assert(xs[i] is Opened);
+}
+
 // =====================================================================================================================
 // A unit
 // =====================================================================================================================

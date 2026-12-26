@@ -40,7 +40,7 @@ use quic::api_spec::ld_path::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_late::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_marks::{lemma_marks_none, lemma_marks_trans, lemma_unmarked_last, marks_last, unmarked};
+use quic::api_spec::ld_marks::{lemma_marks_none, lemma_marks_trans, lemma_unmarked_last, lemma_unrenewed_cat, lemma_unrenewed_none, marks_last, renewed, unmarked};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_rtt::*;
 #[cfg(verus_keep_ghost)]
@@ -112,6 +112,7 @@ proof fn lemma_quiet_refl(a: SpecSlot)
     lemma_calm_hushed(a.q.h3s.conn.ld, a.q.h3s.conn.ld);
     lemma_late_none(a.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int, a.q.h3s.conn.now);
     lemma_unfired_none(a.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int);
+    lemma_unrenewed_none(a.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int);
     lemma_mads_none(a.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int, ack_tp_in(a.q.log).mad);
     lemma_marks_none(a.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int);
     reveal(fired_right);
@@ -184,7 +185,7 @@ proof fn lemma_chain_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer
             &&& lone(a, 0) ==> lone(b, 0)
             &&& b.log == a.log && b.tls == a.tls
             &&& b.h3s.conn.v_phase_spec() is Open ==> calm(a.h3s.conn.ld, b.h3s.conn.ld) && lost_by(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, t)
-                && unfired(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int) && mads_by(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, ack_tp_in(a.log).mad)
+                && unfired(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int) && !renewed(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int) && mads_by(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, ack_tp_in(a.log).mad)
                 && unmarked(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int)
         }),
     decreases i,
@@ -194,6 +195,7 @@ proof fn lemma_chain_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer
         lemma_calm_refl(a.h3s.conn.ld);
         lemma_late_none(a.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, t);
         lemma_unfired_none(a.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int);
+        lemma_unrenewed_none(a.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int);
         lemma_mads_none(a.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, ack_tp_in(a.log).mad);
         lemma_marks_none(a.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int);
     } else {
@@ -208,6 +210,7 @@ proof fn lemma_chain_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer
             lemma_calm_hushed(chain[k].h3s.conn.ld, chain[i].h3s.conn.ld);
             lemma_late_trans(a.h3s.conn.ld, chain[k].h3s.conn.ld, chain[i].h3s.conn.ld, t);
             lemma_unfired_trans(a.h3s.conn.ld, chain[k].h3s.conn.ld, chain[i].h3s.conn.ld);
+            lemma_unrenewed_cat(chain[k].h3s.conn.ld, chain[i].h3s.conn.ld, a.h3s.conn.ld.steps.len() as int);
             lemma_mads_trans(a.h3s.conn.ld, chain[k].h3s.conn.ld, chain[i].h3s.conn.ld, ack_tp_in(a.log).mad);
             lemma_unmarked_last(chain[i].h3s.conn.ld, chain[k].h3s.conn.ld.steps.len() as int);
             lemma_marks_trans(a.h3s.conn.ld, chain[k].h3s.conn.ld, chain[i].h3s.conn.ld);
@@ -234,6 +237,7 @@ proof fn lemma_sent_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
         lemma_calm_hushed(chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld);
         lemma_late_trans(old.slots[c].q.h3s.conn.ld, chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld, t);
         lemma_unfired_trans(old.slots[c].q.h3s.conn.ld, chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld);
+        lemma_unrenewed_cat(chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int);
         lemma_mads_trans(old.slots[c].q.h3s.conn.ld, chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld, ack_tp_in(old.slots[c].q.log).mad);
         lemma_marks_trans(old.slots[c].q.h3s.conn.ld, chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld);
     } else {
@@ -260,6 +264,7 @@ pub proof fn lemma_sent_unfired(old: SpecServer, c: ConnId, now: u64, new: SpecS
         lemma_calm_hushed(old.slots[c].q.h3s.conn.ld, chain[k].h3s.conn.ld);
         lemma_calm_hushed(chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld);
         lemma_unfired_trans(old.slots[c].q.h3s.conn.ld, chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld);
+        lemma_unrenewed_cat(chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int);
     }
 }
 

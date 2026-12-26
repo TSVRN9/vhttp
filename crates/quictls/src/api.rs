@@ -1181,6 +1181,7 @@ proof fn sat_qs_receive_mid(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQu
         quic::api_spec::conn_rx::conn_rx_run(c0, s1.h3s.conn, Seq::empty()),
         c0.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(c0) && quic::api_spec::refusals::recs_plain(c0),
         s1.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::ld_frames::ld_idle(c0.ld, s1.h3s.conn.ld),
+        s1.h3s.conn.v_phase_spec() is Open ==> !quic::api_spec::ld_marks::renewed(s1.h3s.conn.ld, c0.ld.steps.len() as int),
         qs_inv(old),
         new.v_one_rtt_forgotten(),
     ensures
@@ -1306,7 +1307,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         // `ConnApi::lemma_wf`'s of an open connection: its records of packet numbers are its logs'
         c0.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(c0) && quic::api_spec::refusals::recs_plain(c0),
         // it holds no ACK frame, so loss recovery took no step
-        c1.v_phase_spec() is Open ==> quic::api_spec::ld_frames::ld_idle(c0.ld, c1.ld),
+        c1.v_phase_spec() is Open ==> quic::api_spec::ld_frames::ld_idle(c0.ld, c1.ld) && !quic::api_spec::ld_marks::renewed(c1.ld, c0.ld.steps.len() as int),
         // ... and which spaces are gone is as `conn_inv(c1)` has it (`qs_gone::lemma_gone`)
         c1.v_phase_spec() is Open ==> crate::api_spec::qs_gone::gone_by(c1.ld, sat_log(), t.hs.phase),
         // no packet of the datagram closes it: the log has none

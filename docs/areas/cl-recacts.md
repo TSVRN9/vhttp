@@ -64,7 +64,7 @@ and in the midst of a poll one before which all that is acknowledged left (`met`
 ## What does not agree
 
 No row is left with a history that shows a clause too strict (docs/areas/cl-stmt.md put right `mm-evict-probes`, `mm-active-path`, `mm-loss-frames`, `mm-persist-once`, `mm-pto-room` and `mm-burst-used`). Rows
-`mm-dropped-act`, `mm-rec-paths`, `mm-burst-pump` and `mm-persist-all` say what is missing.
+`mm-rec-paths` and `mm-persist-all` say what is missing.
 
 ## Handed over
 

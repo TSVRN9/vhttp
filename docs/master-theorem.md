@@ -28,7 +28,7 @@ whose response is owed, and of its pumps while one response is owed at most 100 
 
 | Premise | Conjunct of `accounts` it is for | Clauses | Rows |
 |---|---|---|---|
-| `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`) | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-room, mm-persist-all, mm-burst-pump, mm-resent-acked, mm-id-twice, mm-id-chain, mm-quits-settled, cl-spent-ack, refusals-why, e5-deadlines |
+| `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`) | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-room, mm-persist-all, mm-resent-acked, mm-id-twice, mm-id-chain, mm-quits-settled, cl-spent-ack, refusals-why, e5-deadlines |
 | `lives_asleep` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, cl-fed-duties, mm-held-up, mm-send-cap, mm-echo-cap, mm-id-draw, mm-reset-late, mm-wake-backoff |
 | `replies_due` | `moves` of `Duty::Reply` | E6 | moves-replies-due, refusals-why, refusals-pending |
 | `packets_opened` | `received_ok`: `all_opened` | E4 | cl-recv, e4-gen-tried, e4-end-wide |
