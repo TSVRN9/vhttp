@@ -30,7 +30,11 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_refused::rfc_h3_close;
 #[cfg(verus_keep_ghost)]
+use h3::conn::critical;
+#[cfg(verus_keep_ghost)]
 use h3::conn::spec_control::ctrl_preamble;
+#[cfg(verus_keep_ghost)]
+use h3::uni::kind_of_bytes;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::*;
 #[cfg(verus_keep_ghost)]
@@ -227,6 +231,23 @@ proof fn lemma_quiet_heeded(h: Seq<Ev>, l: Life, a: Seq<Act>, b: Seq<Act>, id: u
 }
 
 #[verifier::spinoff_prover]
+proof fn lemma_quiet_critical(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        quieted(a, b),
+        critical_ends(h, a),
+    ensures
+        critical_ends(h, b),
+{
+    lemma_quiet_wire(h, cfg, l, a, b);
+    lemma_quiet_counts(h, a, b);
+    if exists|id: u64| id % 4 == 2 && #[trigger] reset_early(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id))) {
+        let id = choose|id: u64| id % 4 == 2 && #[trigger] reset_early(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id)));
+        assert(h3_read(a, id) == h3_read(b, id));
+        assert(reset_early(frames_in(h, b), id));
+    }
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_quiet_h3_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, c: u64)
     requires
         quieted(a, b),
@@ -240,8 +261,8 @@ proof fn lemma_quiet_h3_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     assert forall|id: u64| #[trigger] read_bytes(h, a, id) == read_bytes(h, b, id) by {
         assert(h3_read(a, id) == h3_read(b, id));
     }
-    if critical_closed(h, a, c) {
-        assert(critical_closed(h, b, c));
+    if c == h3::codes::H3_CLOSED_CRITICAL_STREAM && critical_ends(h, a) {
+        lemma_quiet_critical(h, cfg, l, a, b);
     } else {
         assert(h3_seen(h, l, a).req =~= h3_seen(h, l, b).req);
         assert(h3_seen(h, l, a).uni =~= h3_seen(h, l, b).uni);
@@ -301,6 +322,31 @@ proof fn lemma_quiet_uni_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     assert(rfc_h3_close(h3_seen(h, l, b), id, h3_read(b, id).1, c));
 }
 
+/// Nor of a request stream.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_req_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        quieted(a, b),
+        req_ends(h, l, a),
+    ensures
+        req_ends(h, l, b),
+{
+    lemma_quiet_wire(h, cfg, l, a, b);
+    lemma_quiet_counts(h, a, b);
+    assert forall|id: u64| #[trigger] read_bytes(h, a, id) == read_bytes(h, b, id) by {
+        assert(h3_read(a, id) == h3_read(b, id));
+    }
+    assert(h3_seen(h, l, a).req =~= h3_seen(h, l, b).req);
+    assert(h3_seen(h, l, a).uni =~= h3_seen(h, l, b).uni);
+    assert(h3_seen(h, l, a) == h3_seen(h, l, b));
+    let (id, c) = choose|id: u64, c: u64| id % 4 == 0 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c)
+        && request_ends(h, l, a, id);
+    assert(h3_read(a, id) == h3_read(b, id));
+    lemma_quiet_heeded(h, l, a, b, id);
+    lemma_quiet_request(h, l, a, b, id);
+    assert(rfc_h3_close(h3_seen(h, l, b), id, h3_read(b, id).1, c));
+}
+
 /// Nor does one make the connection end for what the client did.
 #[verifier::spinoff_prover]
 proof fn lemma_quiet_must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
@@ -310,7 +356,6 @@ proof fn lemma_quiet_must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         must_end(h, cfg, l, b),
 {
-    hide(uni_ends);
     lemma_quieted_acts(a, b);
     lemma_quiet_wire(h, cfg, l, a, b);
     lemma_quiet_counts(h, a, b);
@@ -320,6 +365,12 @@ proof fn lemma_quiet_must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     }
     if uni_ends(h, l, a) {
         lemma_quiet_uni_ends(h, cfg, l, a, b);
+    }
+    if req_ends(h, l, a) {
+        lemma_quiet_req_ends(h, cfg, l, a, b);
+    }
+    if critical_ends(h, a) {
+        lemma_quiet_critical(h, cfg, l, a, b);
     }
 }
 
@@ -975,14 +1026,34 @@ proof fn lemma_again_packet(r: Run)
     ensures
         pkt_fine(hist(r), r.cfg, life(r), upto(r, 19), r.t4, r.from, just(o_again(r)), Seq::empty().push(late_gen(r)), 0),
 {
-    hide(packet_allowed);
     lemma_again_frame(r);
     lemma_tail_id(r);
     lemma_again_numbered(r);
     lemma_again_gen(r);
     lemma_again_key(r);
-    let gens = Seq::empty().push(late_gen(r));
-    lemma_packet_is(hist(r), r.cfg, life(r), upto(r, 19), r.t4, r.from, just(o_again(r)), gens, 0);
+    lemma_one_packet_is(hist(r), r.cfg, life(r), upto(r, 19), r.t4, r.from, o_again(r), late_gen(r));
+}
+
+/// `lemma_packet_is` of a 1-RTT packet alone in its datagram, for a client that has no connection ID.
+#[verifier::spinoff_prover]
+proof fn lemma_one_packet_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, q: SpecOutPacket, g: nat)
+    requires
+        protect_ok(q),
+        q.kind is OneRtt && q.dcid == Seq::<u8>::empty(),
+        quic::pn::pn_len_ok(q.pn, top_named(frames_in(h, a), PacketKind::OneRtt), q.pn_len as nat),
+        forall|i: int| 0 <= i < q.frames.len() ==> !((#[trigger] q.frames[i]) is RetireConnectionId),
+        keys_of(h, cfg, l, a, PacketKind::OneRtt, g) is Some && !discarded(h, cfg, l, a, PacketKind::OneRtt),
+        gen_ok(h, cfg, l, a, q, g),
+        sealed(a, PacketKind::OneRtt, g) < quic::api_spec::p4d::conf_limit(),
+        forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k is OneRtt ==> pkts(h, a)[i].pn < q.pn,
+        cid_for(h, a, Seq::empty(), to),
+        frames_fine(h, cfg, l, a, now, to, just(q), 0),
+    ensures
+        pkt_fine(h, cfg, l, a, now, to, just(q), Seq::empty().push(g), 0),
+{
+    let gens = Seq::empty().push(g);
+    assert(just(q)[0] == q && gens[0] == g);
+    lemma_packet_is(h, cfg, l, a, now, to, just(q), gens, 0);
     reveal(pkt_fine);
 }
 

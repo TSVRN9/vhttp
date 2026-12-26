@@ -36,7 +36,7 @@ use quic::h3s_event::AppEvent;
 use quic::h3s_once::{h3s_once, lemma_once_same, lemma_once_trans};
 use quic::h3s_rxall::h3s_read;
 use quic::route::{CidUpdate, ConnId, SpecRoute};
-use quic::streams::{chunks_in, fin_in, part_up, rst_in, to_read, was_read, TURNS_MOST};
+use quic::streams::{chunks_in, fin_in, part_up, to_read, was_read, TURNS_MOST};
 use quictls::api::{qs_end_step, qs_goaway_step, qs_inv, qs_poll_cids_step, qs_reset_step, qs_retire_step};
 use quictls::api_spec::qs_acts::*;
 use quictls::api_spec::qs_step::*;
@@ -575,10 +575,10 @@ pub open spec fn stuck(q: SpecQuicServer, id: u64, n: nat) -> bool {
     &&& conn_turns(c, id, n) <= TURNS_MOST
 }
 
-/// What the acts `a` say of stream `id` that HTTP/3 has not read: not reset, byte `n` came in order, or the end is at `n`.
+/// What the acts `a` say of stream `id` that HTTP/3 has not read: no reset lets it go unread, byte `n` came in order, or the end is at `n`.
 pub open spec fn unread(h: Seq<Ev>, a: Seq<Act>, id: u64, n: nat) -> bool {
     let (g, r) = (frames_in(h, a), h3_read(a, id));
-    id % 2 == 0 && !reset_by(g, id) && !r.1 && r.0 <= n && (n < bytes_in(g, id).len() || r.0 == n && ended_at(g, id, n))
+    id % 2 == 0 && !dropped(g, id) && !r.1 && r.0 <= n && (n < bytes_in(g, id).len() || r.0 == n && ended_at(g, id, n))
 }
 
 /// Both duties say so.
@@ -616,7 +616,9 @@ proof fn lemma_unread_stuck(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSer
     assert(qs_inv(q) && conn_inv(q.h3s.conn)) by { reveal(slot_sound) }
     lemma_told_frames(h, cfg.chains, l, q.log);
     lemma_bare_chunks(g, id);
-    lemma_bare_reset(g, id);
+    if quic::streams::cut_off(quic::recv_stream::rfc_recv(id, 0, Seq::empty()), fs, id) {
+        lemma_cut_dropped(g, id);
+    }
     assert forall|m: nat| #[trigger] ended_at(g, id, m) == fin_in(fs, id, m) by {
         lemma_bare_end(g, id, m);
     }

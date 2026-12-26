@@ -244,7 +244,7 @@ pub proof fn lemma_tx_room(calls: nat, n: nat)
 }
 
 /// A transmit's share, with the bytes it sent or without.
-proof fn lemma_share(k: nat, n: nat)
+proof fn lemma_tx_share(k: nat, n: nat)
     ensures
         forall|d: nat| MAX_POLLS as nat * x_unit(n) <= #[trigger] x_transmit(d, n),
 {
@@ -375,7 +375,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost v1 = self.v@;
         proof {
             lemma_poll_room(grown(v0.hist, v1.hist), v0.size);
-            lemma_share(grown(v0.hist, v1.hist), v0.size);
+            lemma_tx_share(grown(v0.hist, v1.hist), v0.size);
         }
         self.poll_slot(slot, Tracked(b));
         proof {

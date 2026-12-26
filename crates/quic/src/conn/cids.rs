@@ -1710,12 +1710,13 @@ impl Connection {
             i += 1;
         }
         proof { lemma_walk_end(i as nat, c_path_walk(), 1 + c_rw_path()); }
+        let ghost s2 = *self;
         // E4: a new CID on the active path redraws the spin bit.
         if moved {
             self.spin = rand[128] & 1 == 1;
         }
         proof {
-            self.lemma_all_fresh(ids);
+            Connection::lemma_respun(*old(self), s2, *self, ids, rand@);
         }
     }
 
@@ -1759,6 +1760,46 @@ impl Connection {
             assert(self.not_stale(ids[k]));
         }
         self.lemma_wf_of_weak();
+    }
+
+    /// The end of `rewrite_stale`: the connection its walk left (`m`), the spin bit drawn afresh or not (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_respun(o: Connection, m: Connection, c: Connection, ids: Seq<PathId>, rand: Seq<u8>)
+        requires
+            c == (Connection { spin: c.spin, ..m }),
+            c.spin == o.spin || c.spin == rand_spin(rand),
+            m.wf_rest(),
+            m.dcids_weak(),
+            m.paths.ids() == ids,
+            forall|k: int| 0 <= k < ids.len() ==> m.not_stale(#[trigger] ids[k]),
+            m.phase_spec() is Closing ==> m.lc == o.lc,
+            m.close_spec() == o.close_spec() && m.closes() == o.closes(),
+            m.lc == o.lc || m.phase_spec() is Closed && m.stranded(),
+            Connection::n9_kept(o, m),
+            Connection::rs_kept(o, m),
+            m.amp_grew(o),
+            m.frames_kept(o),
+            Connection::streams_cut(o, m),
+            Connection::rx_quiet(o, m),
+            Connection::crx_kept(o, m),
+        ensures
+            c.phase_spec() is Closing ==> c.lc == o.lc,
+            c.close_spec() == o.close_spec() && c.closes() == o.closes(),
+            c.lc == o.lc || c.phase_spec() is Closed && c.stranded(),
+            Connection::n9_kept(Connection { spin: c.spin, ..o }, c),
+            Connection::n9_from(o, c, rand),
+            c.amp_grew(o),
+            c.wf(),
+            c.frames_kept(o),
+            Connection::rs_kept(o, c),
+            Connection::streams_cut(o, c),
+            Connection::rx_quiet(o, c),
+            Connection::crx_kept(o, c),
+    {
+        assert forall|k: int| 0 <= k < ids.len() implies c.not_stale(#[trigger] ids[k]) by {
+            assert(m.not_stale(ids[k]));
+        }
+        c.lemma_all_fresh(ids);
     }
 
     /// PATH_CHALLENGE with `data`, arriving on `path`: a response is owed there (RFC 9000 §8.2.2).
@@ -2897,7 +2938,7 @@ impl Connection {
             p2.acked() == p.acked(),
             l2.active_spec() == l.active_spec(),
             f matches RecFrame::RetireConnectionId(s) ==> if p.retire_unacked_spec().contains(s) {
-                &&& p2.retire_pending_spec() == p.retire_pending_spec().push(s)
+                &&& crate::cid::owed_again(p.retire_pending_spec(), p2.retire_pending_spec(), s)
                 &&& exists|i: int|
                     0 <= i < p.retire_unacked_spec().len() && #[trigger] p.retire_unacked_spec()[i] == s && p2.retire_unacked_spec()
                         == p.retire_unacked_spec().remove(i)
@@ -2919,12 +2960,7 @@ impl Connection {
         if let RecFrame::RetireConnectionId(s) = f {
             let (a, u) = (p.retire_pending_spec(), p.retire_unacked_spec());
             if u.contains(s) {
-                let b = a.push(s);
-                assert(b[a.len() as int] == s);
-                assert forall|x: u64| #[trigger] a.contains(x) implies b.contains(x) by {
-                    let i = choose|i: int| 0 <= i < a.len() && a[i] == x;
-                    assert(b[i] == x);
-                }
+                crate::cid::lemma_owed_again(a, p2.retire_pending_spec(), s);
                 let i = choose|i: int| 0 <= i < u.len() && #[trigger] u[i] == s && p2.retire_unacked_spec() == u.remove(i);
                 let w = u.remove(i);
                 assert forall|x: u64| #[trigger] u.contains(x) implies p2.retire_queued(x) by {
@@ -3316,9 +3352,7 @@ impl Connection {
             !(frame_of_desc(*d) is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
             frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
                 s,
-            ) ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec().push(s),
+            ) ==> crate::cid::owed_again(old(self).peer_cids.retire_pending_spec(), final(self).peer_cids.retire_pending_spec(), s),
             // RFC 9000 §13.3, for one retired with an evicted path.
             frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> !old(self).peer_cids.retire_unacked_spec().contains(
                 s,
@@ -3383,9 +3417,7 @@ impl Connection {
             !(frame_of_desc(*d) is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
             frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
                 s,
-            ) ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec().push(s),
+            ) ==> crate::cid::owed_again(old(self).peer_cids.retire_pending_spec(), final(self).peer_cids.retire_pending_spec(), s),
             // RFC 9000 §13.3, for one retired with an evicted path.
             frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> !old(self).peer_cids.retire_unacked_spec().contains(
                 s,
@@ -3457,9 +3489,7 @@ impl Connection {
             !(frame_of_desc(*d) is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
             frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
                 s,
-            ) ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec().push(s),
+            ) ==> crate::cid::owed_again(old(self).peer_cids.retire_pending_spec(), final(self).peer_cids.retire_pending_spec(), s),
             // RFC 9000 §13.3, for one retired with an evicted path.
             frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> !old(self).peer_cids.retire_unacked_spec().contains(
                 s,
@@ -3500,9 +3530,10 @@ impl Connection {
             // One lost is owed again, behind those owed.
             assert(super::rets_kept(old(self).peer_cids, self.peer_cids)) by {
                 let (a, b) = (old(self).peer_cids.retire_pending_spec(), self.peer_cids.retire_pending_spec());
-                assert forall|s: u64| #[trigger] a.contains(s) implies b.contains(s) by {
-                    let i = choose|i: int| 0 <= i < a.len() && a[i] == s;
-                    assert(b[i] == s);
+                if let SpecFrame::RetireConnectionId(x) = frame_of_desc(*d) {
+                    if old(self).peer_cids.retire_unacked_spec().contains(x) {
+                        crate::cid::lemma_owed_again(a, b, x);
+                    }
                 }
             }
             assert(super::ids_lost_one(old(self).peer_cids, old(self).local_cids, *d, self.peer_cids, self.local_cids)) by {
@@ -3543,9 +3574,7 @@ impl Connection {
             !(frame_of_desc(*d) is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
             frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
                 s,
-            ) ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec().push(s),
+            ) ==> crate::cid::owed_again(old(self).peer_cids.retire_pending_spec(), final(self).peer_cids.retire_pending_spec(), s),
             // RFC 9000 §13.3, for one retired with an evicted path.
             frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> !old(self).peer_cids.retire_unacked_spec().contains(
                 s,

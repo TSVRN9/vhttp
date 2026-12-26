@@ -8,9 +8,17 @@ use crate::critic::shut::*;
 use crate::master::*;
 use crate::outs::*;
 use crate::theorem::*;
+use quic::codes::CONNECTION_ID_LIMIT_ERROR;
 use quic::frame::SpecFrame;
 
 verus! {
+
+/// No close of the life was sent while the client let so many of its IDs wait to be retired that a server may close for it (RFC 9000 §5.1.2).
+#[verifier::opaque]
+pub open spec fn none_piled(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() && (#[trigger] l.acts[i]) is Sent && has_close(l.acts[i]->Sent_ps) ==> !may_close(
+        h, cfg, l, l.acts.take(i), false, CONNECTION_ID_LIMIT_ERROR)
+}
 
 /// A life that sent no CONNECTION_CLOSE before act `n`, nor in it, nor any datagram after.
 pub proof fn lemma_open_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
@@ -21,8 +29,18 @@ pub proof fn lemma_open_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         forall|i: int| n < i < l.acts.len() ==> !(#[trigger] l.acts[i] is Sent),
     ensures
         closes_first(h, cfg, l),
+        none_piled(h, cfg, l),
 {
     hide(first_ended);
+    assert(none_piled(h, cfg, l)) by {
+        reveal(none_piled);
+        assert forall|i: int| 0 <= i < l.acts.len() && (#[trigger] l.acts[i]) is Sent implies !has_close(l.acts[i]->Sent_ps) by {
+            if has_close(l.acts[i]->Sent_ps) {
+                assert(l.acts.take(n)[i] == l.acts[i]);
+                lemma_closed_seen(h, l.acts.take(n), i);
+            }
+        }
+    }
     assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { ps, .. } ==> dgram_first(
         h, cfg, l, l.acts.take(i), ps)) by {
         if l.acts[i] is Sent && has_close(l.acts[i]->Sent_ps) {
@@ -42,13 +60,56 @@ pub open spec fn only_hello(l: Life) -> bool {
     }
 }
 
+/// None of them told us to retire an ID.
+#[verifier::spinoff_prover]
+proof fn lemma_hello_unpiled(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        only_hello(l),
+    ensures
+        none_piled(h, cfg, l),
+{
+    reveal(none_piled);
+    assert forall|i: int| 0 <= i < l.acts.len() && (#[trigger] l.acts[i]) is Sent implies !may_close(
+        h, cfg, l, l.acts.take(i), false, CONNECTION_ID_LIMIT_ERROR) by {
+        let a = l.acts.take(i);
+        lemma_hello_frames(h, l, i);
+        let x = told_seqs(frames_in(h, a)).filter(|q: int| !retire_acked(h, a, q as u64));
+        assert(x =~= Set::empty());
+    }
+}
+
+proof fn lemma_hello_frames(h: Seq<Ev>, l: Life, n: int)
+    requires
+        only_hello(l),
+        0 <= n <= l.acts.len(),
+    ensures
+        forall|m: int| 0 <= m < frames_in(h, l.acts.take(n)).len() ==> !((#[trigger] frames_in(h, l.acts.take(n))[m]).f is NewConnectionId),
+    decreases n,
+{
+    let a = l.acts.take(n);
+    if n > 0 {
+        lemma_hello_frames(h, l, n - 1);
+        assert(a.drop_last() =~= l.acts.take(n - 1) && a.last() == l.acts[n - 1]);
+        let (g, all) = (frames_in(h, a.drop_last()), frames_in(h, a));
+        assert forall|m: int| 0 <= m < all.len() implies !((#[trigger] all[m]).f is NewConnectionId) by {
+            if m < g.len() {
+                assert(all[m] == g[m]);
+            } else {
+                assert(all[m].f == l.acts[n - 1]->Opened_p.frames[m - g.len()]);
+            }
+        }
+    }
+}
+
 /// None of them had to end the connection.
 pub proof fn lemma_hello_first(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         only_hello(l),
     ensures
         closes_first(h, cfg, l),
+        none_piled(h, cfg, l),
 {
+    lemma_hello_unpiled(h, cfg, l);
     assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { ps, .. } ==> dgram_first(
         h, cfg, l, l.acts.take(i), ps)) by {
         let a = l.acts.take(i);

@@ -125,6 +125,33 @@ proof fn lemma_conn_ok_kp(m: SpecQuicServer, m0: SpecQuicServer)
     lemma_ended_same(m, m0);
 }
 
+/// What `seal` hands `settle_sealed`: the server `m` that the datagram was protected by, and that its packets are all in the bytes (split from it).
+#[verifier::spinoff_prover]
+proof fn lemma_seal_ends(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer, v1: SpecQuicServer, now: u64,
+    dg: Option<quic::datagram::SpecOutDatagram>, r: Option<PathId>, out: Seq<u8>)
+    requires
+        qs_aead_close(v0, m0, now),
+        qsg_conn_ok(m0),
+        kp_pre(m0),
+        h3_on(m0),
+        kp_pre(m),
+        m == with_kp(m0, qs_updated(v0, now, dg is Some)),
+        h3s_step_transmit(m0.h3s, v1.h3s, now, dg),
+        quic::api::conn::conn_inv(m0.h3s.conn),
+        quic::api::conn::conn_inv(v1.h3s.conn),
+        sealed_as(m, v1, dg, r, out),
+    ensures
+        qsg_conn_ok(m),
+        h3_on(m),
+        m == with_kp(m0, qs_updated(v0, now, r is Some)),
+        dg is Some ==> seals_in(v1.h3s.conn, v1.kp),
+        r is Some ==> out.len() == quic::datagram::packets_len(v1.h3s.conn.v_out_log().last().packets),
+{
+    lemma_conn_ok_kp(m, m0);
+    lemma_h3_on_quiet(m0, m);
+    super::seal_all::lemma_seal_polled(v0, m0, m, v1, now, dg, r, out);
+}
+
 /// A datagram went: every space in use can number a packet more, in `v0` as in `m`, which is it past the close an AEAD limit made.
 #[verifier::spinoff_prover]
 proof fn lemma_tx_nums(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
@@ -147,6 +174,31 @@ proof fn lemma_tx_nums(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer
     crate::api_spec::qs_nums::lemma_nums_told(v0, m.h3s.conn);
 }
 
+/// What AEAD_LIMIT_REACHED's close, or none, leaves of the server for `seal` (split from `transmit_run`).
+#[verifier::spinoff_prover]
+proof fn lemma_run_closed(v0: SpecQuicServer, m0: SpecQuicServer, now: u64)
+    requires
+        qs_aead_close(v0, m0, now),
+        v_fed_kept(m0.h3s.conn, v0.h3s.conn),
+        v_crypto_held_ok(v0.h3s.conn),
+        quic::api::conn::conn_inv(m0.h3s.conn),
+        ended_ok(v0),
+        h3_on(v0),
+        qsg_done_ok(v0.h3s.conn, v0.tls),
+        qsg_done_ok(m0.h3s.conn, m0.tls),
+    ensures
+        v_crypto_held_ok(m0.h3s.conn),
+        v_loads_ok(m0.h3s.conn),
+        ended_ok(m0),
+        h3_on(m0),
+        with_kp(m0, v0) == m0,
+{
+    super::pump::lemma_held_fed(m0.h3s.conn, v0.h3s.conn);
+    lemma_ended_kept(m0, v0);
+    lemma_h3_on_quiet(v0, m0);
+    assert(with_kp(m0, v0) =~= m0);
+}
+
 /// `transmit_step` from `transmit_run`'s two steps: AEAD_LIMIT_REACHED's close when due (`m0`), then the key update and the poll.
 #[verifier::spinoff_prover]
 proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
@@ -160,6 +212,7 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
         qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, new, r, out),
         r is Some ==> out.len() == quic::datagram::packets_len(new.h3s.conn.v_out_log().last().packets),
         h3s_held_ok(new.h3s),
+        h3_on(new),
         quic::api_spec::p4d_pipe::pn_inv(new.v_conn_spec()),
         crate::api_spec::qs_credit::log_credit(new.tls.cfg, new.tls.tp, new.log, new.v_conn_spec().v_out_log()),
         v_tls_sent(new),
@@ -321,6 +374,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v0.h3s.conn.v_phase_spec() is Open ==> !rx_over(old(self).view().kp, v0.failed_lh),
             kp_logged(old(self).view().h3s.conn.v_out_log(), old(self).view().kp),
             keyed(v0),
+            h3_on(v0),
+            v0.h3s.started ==> old(self).view().h3s.started,
+            told_all(old(self).view()),
+            old(self).view().h3s.conn.v_phase_spec() is Open ==> v0.h3s.conn.v_phase_spec() is Open,
             old(self).view().kp == v0.kp || (old(self).view().kp is Some <==> v0.kp is Some) && seals_in(old(self).view().h3s.conn, old(self).view().kp),
             old(b).n() >= 4 * k_h3s(),
         ensures
@@ -354,6 +411,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_kp_step_pre(v1, self.view());
             lemma_kp_inv_of(self.view());
             lemma_ended_same(self.view(), v1);
+            lemma_kept_elim(v1.h3s.conn, v0.h3s.conn);
+            lemma_h3_on_kept(v0, self.view());
         }
     }
 
@@ -558,6 +617,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp),
             qsg_conn_ok(m),
             kp_pre(m),
+            h3_on(m),
             h3s_step_transmit(m.h3s, old(self).view().h3s, now, dg),
             sealed_as(m, old(self).view(), dg, r, out),
             dg is Some ==> seals_in(old(self).view().h3s.conn, old(self).view().kp),
@@ -577,6 +637,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             lemma_transmit_facts(m.h3s, v1.h3s, now, dg);
+            lemma_told_all(m, v1);
             lemma_polled_logged(m, v1.h3s, now, dg, v1.kp);
         }
         self.settle_keys(Ghost(m), Tracked(b));
@@ -585,6 +646,47 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(v.h3s == v1.h3s);
             lemma_tx_sealed(m, now, v1, v, dg, r, out);
         }
+    }
+
+    /// The end of `seal`: the datagram is protected or there is none, and the key sync is left (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    fn seal_end(
+        &mut self,
+        now: u64,
+        Ghost(v0): Ghost<SpecQuicServer>,
+        Ghost(m0): Ghost<SpecQuicServer>,
+        Ghost(dg): Ghost<Option<quic::datagram::SpecOutDatagram>>,
+        Ghost(r): Ghost<Option<PathId>>,
+        Ghost(out): Ghost<Seq<u8>>,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).s.wf(),
+            old(self).tls.wf(),
+            stash_wf(old(self).stash),
+            opt_kp_wf(old(self).kp),
+            qs_aead_close(v0, m0, now),
+            qsg_conn_ok(m0),
+            kp_pre(m0),
+            h3_on(m0),
+            quic::api::conn::conn_inv(m0.h3s.conn),
+            kp_pre(with_kp(m0, qs_updated(v0, now, dg is Some))),
+            h3s_step_transmit(m0.h3s, old(self).view().h3s, now, dg),
+            sealed_as(with_kp(m0, qs_updated(v0, now, dg is Some)), old(self).view(), dg, r, out),
+            old(b).n() >= 4 * k_h3s(),
+        ensures
+            final(self).wf(),
+            qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, final(self).view(), r, out),
+            r is Some ==> out.len() == quic::datagram::packets_len(final(self).view().h3s.conn.v_out_log().last().packets),
+            old(b).n() - final(b).n() <= 4 * k_h3s(),
+            final(b).asked() <= old(b).asked(),
+    {
+        let ghost m = with_kp(m0, qs_updated(v0, now, dg is Some));
+        proof {
+            self.s.lemma_wf();
+            lemma_seal_ends(v0, m0, m, self.view(), now, dg, r, out);
+        }
+        self.settle_sealed(now, Ghost(m), Ghost(dg), Ghost(r), Ghost(out), Tracked(b));
     }
 
     /// `transmit` past AEAD_LIMIT_REACHED's close: `H3ServerApi::transmit`, then for a datagram our key update when due
@@ -601,6 +703,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_conn_ok(old(self).view()),
             kp_pre(old(self).view()),
             kp_ok(v0),
+            h3_on(old(self).view()),
             with_kp(old(self).view(), v0) == old(self).view(),
             old(self).view().keys == v0.keys,
             qs_aead_close(v0, old(self).view(), now),
@@ -650,19 +753,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 (None, CapVec::new(0))
             },
         };
-        let ghost v1 = self.view();
-        proof {
-            if let Some(k) = &self.kp {
-                k.lemma_wf();
-            }
-            lemma_conn_ok_kp(m, m0);
-            self.s.lemma_wf();
-            super::seal_all::lemma_seal_polled(v0, m0, m, v1, now, dv, r, out@);
-            if r is None {
-                assert(out@ =~= Seq::<u8>::empty());
-            }
-        }
-        self.settle_sealed(now, Ghost(m), Ghost(dv), Ghost(r), Ghost(out@), Tracked(b));
+        self.seal_end(now, Ghost(v0), Ghost(m0), Ghost(dv), Ghost(r), Ghost(out@), Tracked(b));
         (r, out)
     }
 
@@ -694,9 +785,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost m0 = self.view();
         proof {
             self.s.lemma_wf();
-            super::pump::lemma_held_fed(m0.h3s.conn, v0.h3s.conn);
-            lemma_ended_kept(m0, v0);
-            assert(with_kp(m0, v0) =~= m0);
+            lemma_run_closed(v0, m0, now);
         }
         let (r, out) = self.seal(now, inputs, Ghost(v0), Tracked(b));
         proof {
@@ -783,6 +872,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(kp_pre(v));
             lemma_kp_inv_of(v);
             lemma_ended_same(v, v1);
+            lemma_h3_on_quiet(v1, v);
         }
     }
 
@@ -847,6 +937,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let res = self.s.send_response(id, resp, fin, Tracked(b));
         proof {
             lemma_respond_kept(v0.h3s, self.view().h3s, id, resp@, fin, Seq::empty(), res.1@, res.0);
+            lemma_told_all(v0, self.view());
         }
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
@@ -881,6 +972,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let res = self.s.send_body(id, data, fin, Tracked(b));
         proof {
             lemma_body_kept(v0.h3s, self.view().h3s, id, data@, fin, Seq::empty(), res.1@, res.0);
+            lemma_told_all(v0, self.view());
         }
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
@@ -914,6 +1006,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ev = self.s.shutdown(Tracked(b));
         proof {
             lemma_shutdown_kept(v0.h3s, self.view().h3s, Seq::empty(), ev@);
+            lemma_told_all(v0, self.view());
         }
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
@@ -944,6 +1037,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_ledger_end(self.s.mem_len(), self.mem_len());
         }
         let e: [u8; 0] = [];
+        proof {
+            self.lemma_on();
+        }
         self.s.close(H3_NO_ERROR, true, &e, now, Tracked(b));
         proof {
             assert(e@ =~= Seq::<u8>::empty());
@@ -989,6 +1085,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_kept_elim(self.view().h3s.conn, v0.h3s.conn);
             crate::closing::lemma_close_same(v0.h3s.conn, self.view().h3s.conn);
             lemma_tp_kept_same(self.view().h3s.conn, v0.h3s.conn);
+            lemma_told_all(v0, self.view());
         }
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
