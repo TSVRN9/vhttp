@@ -1,0 +1,504 @@
+//! The master theorem, put together: `master::master` of the server's own history, account and measurements, from what `Server` keeps
+//! and from what is not proved yet. All that is not proved stands in one place, `unproved`, a conjunct for each thing, by name. When one is
+//! proved, its conjunct goes from there, its lemma is called in `theorem_master`, and nothing else changes; when none is left, `boot`,
+//! `turn`, `part` and `stop` ensure `master` as it stands. Until then `unproved(..) ==> master(..)` claims no more than it says: docs/master-theorem.md,
+//! "What is left", has each conjunct with its row, and which of them our server is known not to meet.
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::fair::*;
+#[allow(unused_imports)]
+use crate::master::*;
+#[cfg(verus_keep_ghost)]
+use crate::moves::*;
+#[cfg(verus_keep_ghost)]
+use crate::soon::{lemma_clock_unit, lemma_hist_kept};
+#[allow(unused_imports)]
+use crate::story::*;
+#[allow(unused_imports)]
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use crate::turn_lives::{clock_next, leads};
+#[cfg(verus_keep_ghost)]
+use crate::units::{deadline_ok, slot_due, timer_due};
+#[cfg(verus_keep_ghost)]
+use crate::wake::{slept_ok, timer_of};
+#[cfg(verus_keep_ghost)]
+use quic::route::ConnId;
+#[cfg(verus_keep_ghost)]
+use quic::stateless::{rfc_reset_dcid, rfc_version_negotiation};
+
+verus! {
+
+// =====================================================================================================================
+// What is left
+// =====================================================================================================================
+
+/// **Everything of `master` that is not proved of the server's own schedule `r` and account `y`.** Each conjunct is a premise of
+/// `theorem_master` and of nothing else; no other is hidden in it.
+pub open spec fn unproved(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
+    let (t, ls) = (told_of(r, y), y.whole());
+    // B, C, D and E5: `life_ok`, each act is one that `act_ok` allows (`gone_ok` among them)
+    &&& acts_allowed(h, cfg, ls)
+    // E1, E3 and E7: `life_ok`, each wait (`asleep_ok`); and E6, `moves`
+    &&& lives_asleep(t, h, cfg, ls)
+    // E6: `moves` of a response
+    &&& replies_due(t, h, cfg, ls)
+    // E4: `received_ok`, in four parts
+    &&& packets_opened(h, cfg, ls)
+    &&& errors_answered(h, cfg, ls)
+    &&& resets_answered(h, cfg, ls)
+    &&& given_answered(h, cfg, ls)
+}
+
+/// Every act of every life is allowed after those before it (`act_ok`).
+#[verifier::opaque]
+pub open spec fn acts_allowed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    forall|j: int, i: int| #![trigger ls[j].acts[i]]
+        0 <= j < ls.len() && 0 <= i < ls[j].acts.len() ==> act_ok(h, cfg, ls[j], ls[j].acts.take(i), ls[j].acts[i])
+}
+
+/// The datagram `h[at]` came, in a turn whose draw was of use.
+pub open spec fn came_well(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
+    0 <= at < h.len() && h[at] is Recv && !unlucky_turn(h, ls, at)
+}
+
+/// Life `l` was there when `h[at]` came, and takes datagrams from where it came from.
+pub open spec fn there_for(h: Seq<Ev>, l: Life, at: int) -> bool {
+    until_tick(l, tick_of(h, at)) matches Some(a) && !gone_by(l, at) && takes_from(h, a, ev_peer(h[at]))
+}
+
+/// The acts of life `l` when `h[at]` is taken up.
+pub open spec fn then(h: Seq<Ev>, l: Life, at: int) -> Seq<Act> {
+    until_tick(l, tick_of(h, at))->0.push(Act::Tick { at: tick_of(h, at) })
+}
+
+/// The packets of each datagram that open are opened (`all_opened`), by each life that was there, and by the one that it began.
+#[verifier::opaque]
+pub open spec fn packets_opened(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    &&& forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) ==> all_opened(
+        h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at)
+    &&& forall|j: int| 0 <= j < ls.len() && ls[j].acts.len() > 0 && came_well(h, ls, born(#[trigger] ls[j])) ==> all_opened(
+        h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], born(ls[j])), born(ls[j]))
+}
+
+/// A packet in error ends the connection (`errors_seen`), of the same lives.
+#[verifier::opaque]
+pub open spec fn errors_answered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    &&& forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) ==> errors_seen(
+        h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at)
+    &&& forall|j: int| 0 <= j < ls.len() && ls[j].acts.len() > 0 && came_well(h, ls, born(#[trigger] ls[j])) ==> errors_seen(
+        h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], born(ls[j])), born(ls[j]))
+}
+
+/// The client's stateless reset ends the connection (`reset_seen`), unless some connection opened a packet of the datagram.
+#[verifier::opaque]
+pub open spec fn resets_answered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) ==> reset_seen(
+        h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at) || opened_by_one(ls, at)
+}
+
+/// What `received_ok` asks of the datagram `h[at]` where no connection takes it: a Version Negotiation packet, a Stateless Reset, or a new
+/// connection.
+pub open spec fn met_as_asked(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    &&& version_told(h, cfg, ls, at)
+    &&& reset_sent(h, cfg, ls, at)
+    &&& opens_conn(h, cfg, ls, at) && !ends_in_token(h, ls, at) ==> client_met(h, cfg, ls, at)
+}
+
+/// The Version Negotiation packet (RFC 9000 §6.1).
+pub open spec fn version_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    names_none(h, cfg, ls, at) && !ends_in_token(h, ls, at) ==> (rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at
+        + 1] matches Ev::Sent { to, bytes, .. } && to == ev_peer(h[at]) && bytes == v))
+}
+
+/// The Stateless Reset (RFC 9000 §10.3).
+pub open spec fn reset_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    rfc_reset_dcid(ev_data(h[at])) matches Some(c) ==> ((forall|j: int| #![trigger ls[j]]
+        alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) && !ends_in_token(h, ls, at) ==> at + 1
+        < h.len() && h[at + 1] is Sent && stateless_reset(h, cfg, ls, at + 1))
+}
+
+/// So also of a datagram that ends in a reset token which its client gave and which is none in use (`ends_in_given`, not `ends_in_token`): of
+/// every other it is proved (`answered_ok`, `begun_ok`).
+#[verifier::opaque]
+pub open spec fn given_answered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    forall|at: int| came_well(h, ls, at) && #[trigger] ends_in_given(h, ls, at) && !ends_in_token(h, ls, at) ==> met_as_asked(h, cfg, ls, at)
+}
+
+// =====================================================================================================================
+// `received_ok`
+// =====================================================================================================================
+
+#[verifier::spinoff_prover]
+proof fn lemma_met_version(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        answered_ok(h, cfg, ls, at) && !ends_in_given(h, ls, at),
+    ensures
+        version_told(h, cfg, ls, at),
+{
+    reveal(answered_ok);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_met_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        answered_ok(h, cfg, ls, at) && !ends_in_given(h, ls, at),
+    ensures
+        reset_sent(h, cfg, ls, at),
+{
+    reveal(answered_ok);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        given_answered(h, cfg, ls),
+        answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
+        came_well(h, ls, at),
+    ensures
+        met_as_asked(h, cfg, ls, at),
+{
+    if ends_in_given(h, ls, at) {
+        reveal(given_answered);
+    } else {
+        lemma_met_version(h, cfg, ls, at);
+        lemma_met_reset(h, cfg, ls, at);
+        reveal(begun_ok);
+    }
+}
+
+/// `received_ok`'s clause on the lives that were there.
+#[verifier::opaque]
+spec fn there_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    forall|j: int| 0 <= j < ls.len() ==> (until_tick(#[trigger] ls[j], tick_of(h, at)) matches Some(a) ==> gone_by(ls[j], at) || !takes_from(
+        h,
+        a,
+        ev_peer(h[at]),
+    ) || {
+        let a1 = a.push(Act::Tick { at: tick_of(h, at) });
+        &&& all_opened(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
+        &&& errors_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
+        &&& reset_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at) || opened_by_one(ls, at)
+    })
+}
+
+/// And on the ones that began with the datagram.
+#[verifier::opaque]
+spec fn first_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    forall|j: int| 0 <= j < ls.len() && ls[j].acts.len() > 0 && born(#[trigger] ls[j]) == at ==> {
+        &&& all_opened(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], at), at)
+        &&& errors_seen(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], at), at)
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        packets_opened(h, cfg, ls),
+        errors_answered(h, cfg, ls),
+        resets_answered(h, cfg, ls),
+        came_well(h, ls, at),
+    ensures
+        there_ok(h, cfg, ls, at) && first_ok(h, cfg, ls, at),
+{
+    reveal(packets_opened);
+    reveal(errors_answered);
+    reveal(resets_answered);
+    reveal(first_ok);
+    assert(there_ok(h, cfg, ls, at)) by {
+        reveal(there_ok);
+        assert forall|j: int| 0 <= j < ls.len() implies (until_tick(#[trigger] ls[j], tick_of(h, at)) matches Some(a) ==> gone_by(ls[j], at)
+            || !takes_from(h, a, ev_peer(h[at])) || there_for(h, ls[j], at)) by {}
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_received_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        unlucky_turn(h, ls, at) || there_ok(h, cfg, ls, at) && first_ok(h, cfg, ls, at) && met_as_asked(h, cfg, ls, at),
+    ensures
+        received_ok(h, cfg, ls, at),
+{
+    reveal(there_ok);
+    reveal(first_ok);
+}
+
+proof fn lemma_received(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
+        packets_opened(h, cfg, ls),
+        errors_answered(h, cfg, ls),
+        resets_answered(h, cfg, ls),
+        given_answered(h, cfg, ls),
+        0 <= at < h.len(),
+        h[at] is Recv,
+    ensures
+        received_ok(h, cfg, ls, at),
+{
+    if !unlucky_turn(h, ls, at) {
+        lemma_met(h, cfg, ls, at);
+        lemma_there(h, cfg, ls, at);
+    }
+    lemma_received_is(h, cfg, ls, at);
+}
+
+/// Every datagram was taken up as `received_ok` asks.
+#[verifier::opaque]
+spec fn all_received(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_all_received(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+    requires
+        accounts_proved(h, cfg, ls),
+        packets_opened(h, cfg, ls),
+        errors_answered(h, cfg, ls),
+        resets_answered(h, cfg, ls),
+        given_answered(h, cfg, ls),
+    ensures
+        all_received(h, cfg, ls),
+{
+    hide(received_ok);
+    reveal(all_received);
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies received_ok(h, cfg, ls, at) by {
+        lemma_received(h, cfg, ls, at);
+    }
+}
+
+// =====================================================================================================================
+// `life_ok`
+// =====================================================================================================================
+
+/// A wait that ends no later than the connection's own timer is allowed if the one until that timer is.
+proof fn lemma_asleep_sooner(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, t: Option<u64>)
+    requires
+        asleep_ok(h, cfg, l, a, t),
+        t matches Some(t) ==> until matches Some(u) && u <= t,
+    ensures
+        asleep_ok(h, cfg, l, a, until),
+{
+    assert forall|d: Duty| !#[trigger] owes(h, cfg, l, a, until, d) by {
+        lemma_debt_until(h, cfg, l, a, until, t, d);
+        assert(!owes(h, cfg, l, a, t, d));
+    }
+}
+
+/// The wait that the clock read of step `k` ended was the one that the timers allow, with nothing queued and none due.
+#[verifier::spinoff_prover]
+proof fn lemma_wait_at(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, k: int)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        reads_at(t.r, k),
+    ensures
+        0 <= pos(t.r, k) < h.len(),
+        h[pos(t.r, k)] matches Ev::Clock { slept, .. } ==> slept_ok(t.r.views[k], slept),
+{
+    hide(server_ok_run);
+    reveal(told_ok);
+    let (run, units, i, n) = (t.run, t.units, t.at[k], pos(t.r, k));
+    lemma_step_in(t.r, h, k);
+    lemma_run_len(h, cfg, run, units);
+    assert(t.r.views.len() == t.r.ts.len() + 1) by {
+        reveal(over_all);
+    }
+    lemma_clock_unit(t, h, cfg, k);
+    assert(run[i] == t.r.views[k]) by {
+        reveal(woven_at_ok);
+    }
+    assert(unit_ok(run[i], units[i], run[i + 1]));
+    let e = units[i]->Observe_e;
+    assert(run[i + 1].hist == run[i].hist.push(e));
+    lemma_hist_kept(h, cfg, run, units, i + 1, units.len() as int);
+    assert(h[n] == run[i + 1].hist[n]);
+    reveal(crate::settled::clocked_ok);
+}
+
+/// At every wait each life owed nothing, whatever wait it was: `lives_asleep` says so until the connection's own timer, unless it is queued or
+/// its timer is due, and then no turn waits.
+#[verifier::spinoff_prover]
+proof fn lemma_slept(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, at: int)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        lives_asleep(t, h, cfg, ms),
+        0 <= j < ms.len(),
+        0 <= at < h.len(),
+        h[at] is Clock && h[at]->Clock_slept is Some,
+        until_tick(ms[j], at) is Some,
+    ensures
+        asleep_ok(h.take(at), cfg, ms[j], until_tick(ms[j], at)->0, h[at]->Clock_slept->0),
+{
+    hide(asleep_ok);
+    assert(over_all(t.r, h)) by {
+        reveal(told_ok);
+    }
+    let k = lemma_clock_step(t.r, h, at);
+    let c = lemma_slot_one(t, h, cfg, ls, ms, j, k);
+    lemma_wait_at(t, h, cfg, ls, ms, k);
+    let v = t.r.views[k];
+    let until = h[at]->Clock_slept->0;
+    assert(!v.backlog.contains(c) && !slot_due(v, c, v.last_now));
+    assert(asleep_ok(h.take(at), cfg, ms[j], until_tick(ms[j], at)->0, timer_of(v, c))) by {
+        reveal(lives_asleep);
+    }
+    lemma_asleep_sooner(h.take(at), cfg, ms[j], until_tick(ms[j], at)->0, until, timer_of(v, c));
+}
+
+/// Every wait of life `l` was allowed.
+#[verifier::opaque]
+spec fn waits_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, at) matches Some(a)
+        ==> asleep_ok(h.take(at), cfg, l, a, until)))
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_waits_fine(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        lives_asleep(t, h, cfg, ms),
+        0 <= j < ms.len(),
+    ensures
+        waits_fine(h, cfg, ms[j]),
+{
+    hide(asleep_ok);
+    reveal(waits_fine);
+    assert forall|at: int| 0 <= at < h.len() implies ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(ms[j], at)
+        matches Some(a) ==> asleep_ok(h.take(at), cfg, ms[j], a, until))) by {
+        if h[at] is Clock && h[at]->Clock_slept is Some && until_tick(ms[j], at) is Some {
+            lemma_slept(t, h, cfg, ls, ms, j, at);
+        }
+    }
+}
+
+/// `life_ok` of every life.
+#[verifier::opaque]
+spec fn lives_fine(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j])
+}
+
+/// What of `life_ok` is proved.
+#[verifier::opaque]
+spec fn life_known(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    life_timed(h, l) && tokens_ok(h, cfg, l) && ids_drawn_for(h, l) && goaways_ok(h, l)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_life_known(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
+    requires
+        accounts_proved(h, cfg, ls),
+        0 <= j < ls.len(),
+    ensures
+        life_known(h, cfg, ls[j]),
+{
+    reveal(life_known);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_life(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
+    requires
+        life_known(h, cfg, ls[j]),
+        acts_allowed(h, cfg, ls),
+        waits_fine(h, cfg, ls[j]),
+        0 <= j < ls.len(),
+    ensures
+        life_ok(h, cfg, ls[j]),
+{
+    reveal(life_known);
+    reveal(acts_allowed);
+    reveal(waits_fine);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_lives_fine(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        accounts_proved(h, cfg, ms),
+        acts_allowed(h, cfg, ms),
+        lives_asleep(t, h, cfg, ms),
+    ensures
+        lives_fine(h, cfg, ms),
+{
+    hide(life_ok);
+    reveal(lives_fine);
+    assert forall|j: int| 0 <= j < ms.len() implies life_ok(h, cfg, #[trigger] ms[j]) by {
+        lemma_life_known(h, cfg, ms, j);
+        lemma_waits_fine(t, h, cfg, ls, ms, j);
+        lemma_life(h, cfg, ms, j);
+    }
+}
+
+// =====================================================================================================================
+// The theorem
+// =====================================================================================================================
+
+/// The five conjuncts of `accounts`, each by its name.
+#[verifier::spinoff_prover]
+proof fn lemma_accounts_are(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+    requires
+        accounts_proved(h, cfg, ls),
+        recovery_proved(h, cfg, ls),
+        lives_fine(h, cfg, ls),
+        all_move(h, cfg, ls),
+        all_received(h, cfg, ls),
+    ensures
+        accounts(h, cfg, ls),
+{
+    reveal(lives_fine);
+    reveal(all_received);
+}
+
+/// `accounts` of the server's whole lives, but for what is `unproved`.
+#[verifier::spinoff_prover]
+proof fn lemma_accounts(r: Run, v: SpecServer, next: bool, y: Story)
+    requires
+        run_at(r, v, next),
+        woven(r, y.run, y.units),
+        accounted_by(v.hist, v.cfg, y),
+        asides_few(r.ts),
+        params_ok(v.cfg) && crate::tp_ids::params_wide(v.cfg),
+        unproved(r, v.hist, v.cfg, y),
+    ensures
+        accounts(v.hist, v.cfg, y.whole()),
+{
+    let (h, cfg, t, ms) = (v.hist, v.cfg, told_of(r, y), y.whole());
+    lemma_told_ok(r, v, next, y);
+    theorem_moves(r, v, next, y);
+    assert(accounts_proved(h, cfg, ms) && recovery_proved(h, cfg, ms)) by {
+        reveal(accounted_by);
+    }
+    lemma_lives_fine(t, h, cfg, y.ls, ms);
+    lemma_all_received(h, cfg, ms);
+    lemma_accounts_are(h, cfg, ms);
+}
+
+/// The master statement of a server, but for what is `unproved`.
+#[verifier::opaque]
+pub open spec fn mastered(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story, x: Res) -> bool {
+    asides_few(r.ts) && unproved(r, h, cfg, y) ==> master(h, cfg, y.whole(), x)
+}
+
+/// **The master theorem** of a server at view `v`, with its schedule `r`, its account `y` and its measurements `x`, as `Server` keeps
+/// them, but for what is `unproved`. That the steps of a stop are few (`asides_few`) is up to who calls `stop` and `part`: `crate::run` does.
+pub proof fn theorem_master(r: Run, v: SpecServer, next: bool, y: Story, x: Res)
+    requires
+        run_at(r, v, next),
+        woven(r, y.run, y.units),
+        accounted_by(v.hist, v.cfg, y),
+        params_ok(v.cfg) && crate::tp_ids::params_wide(v.cfg),
+        key_drawn(v.hist, v.cfg),
+        mem_bounded(x),
+        cost_ok(v.hist, x),
+        peak_ok(v.hist, x.asked),
+        x.boot <= crate::mem_ask::BOOT_MEM(),
+    ensures
+        mastered(r, v.hist, v.cfg, y, x),
+{
+    hide(accounts);
+    reveal(mastered);
+    if asides_few(r.ts) && unproved(r, v.hist, v.cfg, y) {
+        lemma_accounts(r, v, next, y);
+    }
+}
+
+} // verus!

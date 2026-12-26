@@ -354,7 +354,7 @@ proof fn lemma_find(r: Run, h: Seq<Ev>, k: int, x: int) -> (s: int)
 }
 
 /// Every clock read is a step's.
-proof fn lemma_clock_step(r: Run, h: Seq<Ev>, x: int) -> (s: int)
+pub proof fn lemma_clock_step(r: Run, h: Seq<Ev>, x: int) -> (s: int)
     requires
         over_all(r, h),
         0 <= x < h.len(),
@@ -713,7 +713,7 @@ proof fn lemma_one_round(cfg: SpecConfig, d: Duty)
 
 /// The slot of life `j` at a clock read at which the master finds it there.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_one(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, k: int) -> (c: ConnId)
+pub proof fn lemma_slot_one(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, k: int) -> (c: ConnId)
     requires
         told_ok(t, h, cfg, ls, ms),
         0 <= j < ms.len(),

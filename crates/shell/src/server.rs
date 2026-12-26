@@ -20,7 +20,9 @@ use crate::io::{Io, Pool, OPEN_LEN, RAND_POOL};
 use loader::load::{allowed_load_err, args::files_of, config_of};
 use loader::load::LoadErr;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::master::{cost_ok, key_drawn, mem_bounded, params_ok, peak_ok};
+use crate::assembly::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::master::{cost_ok, key_drawn, master, mem_bounded, params_ok, peak_ok};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::mem_ask::sized;
 #[cfg(verus_keep_ghost)]
@@ -265,6 +267,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 &&& cost_ok(s.hist(), s.res())
                 &&& peak_ok(s.hist(), s.res().asked)
                 &&& s.res().boot == final(lv).peak()
+                // the master statement itself, but for what `assembly::unproved` names
+                &&& mastered(s.sched(), s.hist(), s.cfg_spec(), s.story(), s.res())
                 &&& timers_armed(s.view())
                 &&& s.cfg_spec().chains == config_of(
                     args@.map_values(|v: Vec<u8>| v@),
@@ -340,6 +344,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     lemma_woven_new(s2, false, run0, units0);
                     lemma_key_boot(s2.hist, s2.cfg);
                     lemma_tally_boot(Ev::Start { cfg: s0.cfg }, e, pool0);
+                    theorem_master(
+                        run_new(s2, false), s2, false, Story { run: run0, units: units0, ls: led0.0.ls },
+                        Res { conns: slot_bytes(s2.slots), mem: u.mem_len(), steps: Seq::empty(), asked: Seq::empty(), boot: lv.peak() },
+                    );
                 }
                 Ok(
                     Server {
@@ -396,6 +404,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             cost_ok(r.hist(), r.res()),
             peak_ok(r.hist(), r.res().asked),
             r.res().boot == s.res().boot && r.res().boot <= BOOT_MEM(),
+            // the master statement itself, but for what `assembly::unproved` names
+            mastered(r.sched(), r.hist(), r.cfg_spec(), r.story(), r.res()),
             // what was held before this turn and all it asked for (`crate::peak`): the bytes held at any moment of it, if every
             // buffer is reported at its size, which is not proved (carryover mem-ask-sites)
             s.mem_len() + r.res().asked.last() <= MEM_TOTAL() + TURN_MEM(),
@@ -572,6 +582,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             cost_ok(r.hist(), r.res()),
             peak_ok(r.hist(), r.res().asked),
             r.res().boot == s.res().boot && r.res().boot <= BOOT_MEM(),
+            // the master statement itself, but for what `assembly::unproved` names
+            mastered(r.sched(), r.hist(), r.cfg_spec(), r.story(), r.res()),
             s.mem_len() + r.res().asked.last() <= MEM_TOTAL() + TURN_MEM(),
             timers_armed(r.view()),
             rested(r.view()),
@@ -610,6 +622,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 s.sched@, s.run@, run2, runt, run4, s.units@, units2, unitst, units4, v0, v2, vt, v4, e1, e2, now, p0, q0, last, s.dgrams_next, dgrams_next2,
             );
             lemma_turn_src(v0.backlog, s.dgrams_next, timer_due(v0, now), last, v4.backlog, dgrams_next2);
+            theorem_master(
+                sched2, v4, dgrams_next2, Story { run: run4, units: units4, ls: led4.0.ls },
+                Res { conns: slot_bytes(v4.slots), mem: u.mem_len(), steps: s.steps@.push(used), asked: s.asked@.push(asked), boot: s.boot@ },
+            );
         }
         // a draw that left the due timer unserved leaves its slot the next turn
         let timer_at2 = if late {
@@ -681,16 +697,25 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         self.last_now
     }
 
-    /// The schedule and the account the server keeps are of one run (`moves::theorem_moves` needs both of it). It computes nothing.
+    /// The schedule and the account the server keeps are of one run, and the master statement holds of both, but for what is left. It computes nothing.
     pub fn one_run(&self)
         ensures
             woven(self.sched(), self.story().run, self.story().units),
             accounted_by(self.hist(), self.cfg_spec(), self.story()),
+            // the master statement itself, but for what `assembly::unproved` names
+            asides_few(self.sched().ts) && unproved(self.sched(), self.hist(), self.cfg_spec(), self.story()) ==> master(self.hist(), self.cfg_spec(), self.story().whole(), self.res()),
     {
         proof {
             use_type_invariant(self);
             self.u.lemma_wf();
             lemma_story_told(self.u.view(), self.run@, self.units@, self.led@);
+            let v = self.u.view();
+            lemma_mem_bounded(v, self.u.mem_len(), self.u.tables_mem(), self.steps@, self.asked@);
+            reveal(mastered);
+            theorem_master(
+                self.sched@, v, self.dgrams_next, Story { run: self.run@, units: self.units@, ls: self.led@.0.ls },
+                Res { conns: slot_bytes(v.slots), mem: self.u.mem_len(), steps: self.steps@, asked: self.asked@, boot: self.boot@ },
+            );
         }
     }
 
@@ -739,6 +764,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             cost_ok(r.hist(), r.res()),
             peak_ok(r.hist(), r.res().asked),
             r.res().boot == s.res().boot && r.res().boot <= BOOT_MEM(),
+            // the master statement itself, but for what `assembly::unproved` names
+            mastered(r.sched(), r.hist(), r.cfg_spec(), r.story(), r.res()),
             key_drawn(r.hist(), r.cfg_spec()),
             // `crate::fair`: no turn, and the schedule stands where it stood
             run_aside(s.sched(), r.sched()),
@@ -793,6 +820,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_cost_quiet(v0.hist, Ev::Stop, Res { conns: Seq::empty(), mem: 0, steps: steps@, asked: Seq::empty(), boot: 0 });
             lemma_mem_bounded(v1, u.mem_len(), u.tables_mem(), steps@, asked@);
             lemma_peak_quiet(v0.hist, asked@);
+            theorem_master(
+                sched2, v1, dgrams_next, Story { run: run@.push(v1), units: units@.push(Unit::Observe { e: Ev::Stop }), ls: led2.0.ls },
+                Res { conns: slot_bytes(v1.slots), mem: u.mem_len(), steps: steps@, asked: asked@, boot: boot@ },
+            );
         }
         Server {
             u,
@@ -841,6 +872,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             cost_ok(r.hist(), r.res()),
             peak_ok(r.hist(), r.res().asked),
             r.res().boot == s.res().boot && r.res().boot <= BOOT_MEM(),
+            // the master statement itself, but for what `assembly::unproved` names
+            mastered(r.sched(), r.hist(), r.cfg_spec(), r.story(), r.res()),
             key_drawn(r.hist(), r.cfg_spec()),
             timers_armed(r.view()),
             // `crate::requests`: once the backlog is empty, no request is owed an answer; and this step does not wait
@@ -882,6 +915,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 lemma_story_told(v0, run@, units@, led@);
                 lemma_goes_refl(s.story());
                 lemma_mem_bounded(v0, u.mem_len(), u.tables_mem(), steps@, asked@);
+                theorem_master(
+                    sched2, v0, dgrams_next, Story { run: run@, units: units@, ls: led@.0.ls },
+                    Res { conns: slot_bytes(v0.slots), mem: u.mem_len(), steps: steps@, asked: asked@, boot: boot@ },
+                );
             }
             return Server { u, cfg, last_now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(0), steps, asked, boot, run, units, led, rx, held };
         }
@@ -907,6 +944,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
             lemma_key_kept(v0.hist, v4.hist, v0.cfg);
             sched2 = lemma_sched_part(sched@, run@, units@, run3, units3, run4, units4, v0, dgrams_next, mid, v4);
+            theorem_master(
+                sched2, v4, dgrams_next, Story { run: run4, units: units4, ls: led4.0.ls },
+                Res { conns: slot_bytes(v4.slots), mem: u.mem_len(), steps: steps@.push(used), asked: asked@.push(more), boot: boot@ },
+            );
         }
         Server { u, cfg, last_now: now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(used), steps: Ghost(steps@.push(used)), asked: Ghost(asked@.push(more)), boot, run: Ghost(run4), units: Ghost(units4), led: Ghost(led4), rx, held }
     }

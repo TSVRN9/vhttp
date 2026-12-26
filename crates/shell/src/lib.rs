@@ -126,6 +126,7 @@ pub mod begun;
 pub mod unlucky;
 pub mod turn_lives;
 pub mod moves;
+pub mod assembly;
 #[cfg(verus_keep_ghost)]
 pub mod soon;
 #[cfg(verus_keep_ghost)]
@@ -358,6 +359,13 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
         // its schedule is the one of its account
         fair::woven(r.sched(), r.story().run, r.story().units),
         story::accounted_by(r.hist(), r.cfg_spec(), r.story()),
+        // the master statement of all it did since it booted, but for what `assembly::unproved` names
+        fair::asides(s0.sched().ts) == 0 && assembly::unproved(r.sched(), r.hist(), r.cfg_spec(), r.story()) ==> master::master(
+            r.hist(),
+            r.cfg_spec(),
+            r.story().whole(),
+            r.res(),
+        ),
 {
     let mut s = s0;
     let mut p = Phase::Serve;

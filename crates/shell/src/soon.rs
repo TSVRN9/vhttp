@@ -734,7 +734,7 @@ pub proof fn lemma_view_known(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
 
 /// The clock's unit at the head of a step that read it.
 #[verifier::spinoff_prover]
-proof fn lemma_clock_unit(t: Told, h: Seq<Ev>, cfg: SpecConfig, k: int)
+pub proof fn lemma_clock_unit(t: Told, h: Seq<Ev>, cfg: SpecConfig, k: int)
     requires
         server_ok_run(h, cfg, t.run, t.units),
         woven_at_ok(t),
@@ -759,7 +759,7 @@ proof fn lemma_clock_unit(t: Told, h: Seq<Ev>, cfg: SpecConfig, k: int)
 }
 
 /// What the run has recorded stays.
-proof fn lemma_hist_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int)
+pub proof fn lemma_hist_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= a <= b <= units.len(),
