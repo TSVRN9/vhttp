@@ -2,7 +2,8 @@
 //!
 //! The list is never full: each slot registers at most `PEER_CID_CAP` tokens (RFC 9000 §5.1.1), and a poll takes back before it adds. So the
 //! table refuses a token for one reason only: another slot's connection has given the same one, against RFC 9000 §10.3.1.
-//! `tokens_whole`, of every view of a run: each token that a slot's connection registered leads to that slot, or another slot's gave it too.
+//! `tokens_led`, of every unit of a run: each token that a slot's connection registered leads to that slot, or did not before, or was another slot's
+//! too. `reset_out.rs` takes it over the run to the lives.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -43,16 +44,21 @@ pub open spec fn also_held(s: SpecServer, d: ConnId, c: ConnId, t: Seq<u8>) -> b
     d != c && s.slots.contains_key(d) && held_token(s.slots[d].q, t)
 }
 
-/// At a view up to `k` another slot's connection had registered `t`.
-pub open spec fn shared_token(run: Seq<SpecServer>, k: int, c: ConnId, t: Seq<u8>) -> bool {
-    exists|m: int, d: ConnId| 0 <= m <= k && #[trigger] also_held(run[m], d, c, t)
+/// Slot `c` had registered `t` before this unit too, or another slot had, and the client of each gave it.
+pub open spec fn was_out(old: SpecServer, c: ConnId, t: Seq<u8>) -> bool {
+    old.slots.contains_key(c) && {
+        ||| held_token(old.slots[c].q, t) && find_key(old.route.tokens, t) != Some(c)
+        ||| exists|d: ConnId| #[trigger] also_held(old, d, c, t)
+    }
 }
 
-/// Every token that a slot of view `k` has registered leads to the slot, or was another's too.
+/// Past one unit, every token that a slot has registered leads to the slot, or did not before, or was another's too; and the slot was there, and had
+/// registered it, or its client gave each it has.
 #[verifier::opaque]
-pub open spec fn tokens_whole(run: Seq<SpecServer>, k: int) -> bool {
-    forall|c: ConnId, t: Seq<u8>| run[k].slots.contains_key(c) && #[trigger] held_token(run[k].slots[c].q, t)
-        ==> find_key(run[k].route.tokens, t) == Some(c) || shared_token(run, k, c, t)
+pub open spec fn tokens_led(old: SpecServer, new: SpecServer) -> bool {
+    forall|c: ConnId, t: Seq<u8>| new.slots.contains_key(c) && #[trigger] held_token(new.slots[c].q, t)
+        ==> old.slots.contains_key(c) && (find_key(new.route.tokens, t) == Some(c) || was_out(old, c, t))
+        && (held_token(old.slots[c].q, t) || quic::rfc_tokens::registered_told(new.slots[c].q.h3s.conn))
 }
 
 // =====================================================================================================================
@@ -394,125 +400,92 @@ proof fn lemma_unit_none_more(old: SpecServer, u: Unit, new: SpecServer)
     }
 }
 
-/// `tokens_whole` past one step in which slot `c`'s token `t` is as it was.
-proof fn lemma_shared_on(run: Seq<SpecServer>, k: int, c: ConnId, t: Seq<u8>)
+proof fn lemma_led_kept(old: SpecServer, new: SpecServer)
     requires
-        0 <= k,
-        shared_token(run, k, c, t),
+        none_more(old, new),
     ensures
-        shared_token(run, k + 1, c, t),
+        tokens_led(old, new),
 {
-    let (m, d) = choose|m: int, d: ConnId| 0 <= m <= k && #[trigger] also_held(run[m], d, c, t);
-    assert(also_held(run[m], d, c, t));
-}
-
-proof fn lemma_whole_kept(run: Seq<SpecServer>, k: int)
-    requires
-        0 <= k,
-        tokens_whole(run, k),
-        none_more(run[k], run[k + 1]),
-    ensures
-        tokens_whole(run, k + 1),
-{
-    let (old, new) = (run[k], run[k + 1]);
-    reveal(tokens_whole);
+    reveal(tokens_led);
     reveal(none_more);
     reveal(table_kept);
     assert forall|c: ConnId, t: Seq<u8>| new.slots.contains_key(c) && #[trigger] held_token(new.slots[c].q, t)
-        implies find_key(new.route.tokens, t) == Some(c) || shared_token(run, k + 1, c, t) by {
+        implies old.slots.contains_key(c) && (find_key(new.route.tokens, t) == Some(c) || was_out(old, c, t))
+            && (held_token(old.slots[c].q, t) || quic::rfc_tokens::registered_told(new.slots[c].q.h3s.conn)) by {
         assert(old.slots.contains_key(c));
         assert(held_token(old.slots[c].q, t));
-        if shared_token(run, k, c, t) {
-            lemma_shared_on(run, k, c, t);
-        }
     }
 }
 
 /// The shell's own call on slot `c`, or its removal.
 #[verifier::spinoff_prover]
-proof fn lemma_whole_slot(run: Seq<SpecServer>, k: int, c: ConnId)
+proof fn lemma_led_slot(old: SpecServer, c: ConnId, new: SpecServer)
     requires
-        0 <= k,
-        tokens_whole(run, k),
-        tokens_tied(run[k]),
-        tokens_few(run[k]),
-        slot_step(run[k], c, run[k + 1]),
+        tokens_tied(old),
+        tokens_few(old),
+        slot_step(old, c, new),
     ensures
-        tokens_whole(run, k + 1),
-        forall|d: ConnId| #[trigger] run[k + 1].slots.contains_key(d) ==> run[k].slots.contains_key(d) && registered(run[k + 1].slots[d].q).len() <= PEER_CID_CAP,
+        tokens_led(old, new),
+        forall|d: ConnId| #[trigger] new.slots.contains_key(d) ==> old.slots.contains_key(d) && registered(new.slots[d].q).len() <= PEER_CID_CAP,
 {
-    let (old, new) = (run[k], run[k + 1]);
     let (t0, t1) = (old.route.tokens, new.route.tokens);
     assert forall|d: ConnId| #[trigger] new.slots.contains_key(d) implies old.slots.contains_key(d) && (d != c ==> registered(new.slots[d].q).len() <= PEER_CID_CAP) by {
         reveal(tokens_few);
     }
     if !new.slots.contains_key(c) {
-        reveal(tokens_whole);
+        reveal(tokens_led);
         assert forall|d: ConnId, t: Seq<u8>| new.slots.contains_key(d) && #[trigger] held_token(new.slots[d].q, t)
-            implies find_key(t1, t) == Some(d) || shared_token(run, k + 1, d, t) by {
+            implies old.slots.contains_key(d) && (find_key(t1, t) == Some(d) || was_out(old, d, t))
+                && (held_token(old.slots[d].q, t) || quic::rfc_tokens::registered_told(new.slots[d].q.h3s.conn)) by {
             assert(d != c && held_token(old.slots[d].q, t));
             assert(keys_unique(t0)) by {
                 reveal(tokens_tied);
             }
             lemma_drop_find(t0, c, t);
-            if shared_token(run, k, d, t) {
-                lemma_shared_on(run, k, d, t);
-            }
         }
         return;
     }
     let (a, b) = (old.slots[c].q, new.slots[c].q);
     if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out) && route_applied(old.route, c, out, new.route) {
         let out = choose|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out) && route_applied(old.route, c, out, new.route);
-        lemma_whole_poll(run, k, c, out);
+        lemma_led_poll(old, c, new, out);
     } else {
         lemma_table_same(a, b, arbitrary(), 0, 0, arbitrary(), arbitrary(), arbitrary(), arbitrary(), None, arbitrary());
         lemma_kept_on(old, new, c);
         assert(none_more(old, new)) by {
             reveal(none_more);
         }
-        lemma_whole_kept(run, k);
+        lemma_led_kept(old, new);
         reveal(tokens_few);
     }
 }
 
 /// The poll.
-proof fn lemma_whole_poll(run: Seq<SpecServer>, k: int, c: ConnId, out: Seq<CidUpdate>)
+proof fn lemma_led_poll(old: SpecServer, c: ConnId, new: SpecServer, out: Seq<CidUpdate>)
     requires
-        0 <= k,
-        tokens_whole(run, k),
-        tokens_tied(run[k]),
-        tokens_few(run[k]),
-        units_frame(run[k], run[k + 1], Some(c)),
-        run[k].slots.contains_key(c),
-        run[k + 1].slots.contains_key(c),
-        qs_poll_cids_step(run[k].slots[c].q, run[k + 1].slots[c].q, out),
-        route_applied(run[k].route, c, out, run[k + 1].route),
+        tokens_tied(old),
+        tokens_few(old),
+        units_frame(old, new, Some(c)),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        qs_poll_cids_step(old.slots[c].q, new.slots[c].q, out),
+        route_applied(old.route, c, out, new.route),
     ensures
-        tokens_whole(run, k + 1),
-        registered(run[k + 1].slots[c].q).len() <= PEER_CID_CAP,
+        tokens_led(old, new),
+        registered(new.slots[c].q).len() <= PEER_CID_CAP,
 {
-    let (old, new) = (run[k], run[k + 1]);
-    let (a, b) = (old.slots[c].q, new.slots[c].q);
+    let b = new.slots[c].q;
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tokens_in_sync(b.v_conn_spec());
-    reveal(tokens_whole);
+    reveal(tokens_led);
     assert forall|d: ConnId, t: Seq<u8>| new.slots.contains_key(d) && #[trigger] held_token(new.slots[d].q, t)
-        implies find_key(new.route.tokens, t) == Some(d) || shared_token(run, k + 1, d, t) by {
+        implies old.slots.contains_key(d) && (find_key(new.route.tokens, t) == Some(d) || was_out(old, d, t))
+            && (held_token(old.slots[d].q, t) || quic::rfc_tokens::registered_told(new.slots[d].q.h3s.conn)) by {
         if d == c {
             let e = lemma_poll_whole(old, c, b, out, new.route, t);
-            if also_held(old, e, c, t) {
-                assert(also_held(run[k], e, c, t));
-                assert(shared_token(run, k + 1, c, t));
-            } else if find_key(new.route.tokens, t) != Some(c) {
-                assert(held_token(old.slots[c].q, t));
-                lemma_shared_on(run, k, c, t);
-            }
+            assert(also_held(old, e, c, t) ==> was_out(old, c, t));
         } else {
             assert(old.slots.contains_key(d) && held_token(old.slots[d].q, t));
-            if shared_token(run, k, d, t) {
-                lemma_shared_on(run, k, d, t);
-            } else {
-                assert(find_key(old.route.tokens, t) == Some(d));
+            if find_key(old.route.tokens, t) == Some(d) {
                 lemma_poll_other(old, c, b, out, new.route, d, t);
             }
         }
@@ -570,34 +543,44 @@ proof fn lemma_few_kept(old: SpecServer, new: SpecServer)
 }
 
 /// At every view of a run.
-pub proof fn lemma_tokens_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_tokens_few(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run_ok(h, cfg, run, units),
         0 <= k < run.len(),
     ensures
-        tokens_whole(run, k),
         tokens_few(run[k]),
-    decreases k,
+    decreases k, 0int,
 {
     if k == 0 {
-        reveal(tokens_whole);
         reveal(tokens_few);
     } else {
-        let i = k - 1;
-        lemma_tokens_whole(h, cfg, run, units, i);
-        lemma_tokens_tied(h, cfg, run, units, i);
-        let u = units[i];
-        assert(unit_ok(run[i], u, run[i + 1]));
-        if let Unit::Slot { c } = u {
-            lemma_whole_slot(run, i, c);
-            reveal(tokens_few);
-            assert(run[i + 1].slots.dom().subset_of(run[i].slots.dom()));
-            vstd::set_lib::lemma_len_subset(run[i + 1].slots.dom(), run[i].slots.dom());
-        } else {
-            lemma_unit_none_more(run[i], u, run[i + 1]);
-            lemma_whole_kept(run, i);
-            lemma_few_kept(run[i], run[i + 1]);
-        }
+        lemma_tokens_led(h, cfg, run, units, k - 1);
+    }
+}
+
+/// Over every unit.
+pub proof fn lemma_tokens_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+    ensures
+        tokens_led(run[i], run[i + 1]),
+        tokens_few(run[i + 1]),
+    decreases i, 1int,
+{
+    lemma_tokens_few(h, cfg, run, units, i);
+    lemma_tokens_tied(h, cfg, run, units, i);
+    let u = units[i];
+    assert(unit_ok(run[i], u, run[i + 1]));
+    if let Unit::Slot { c } = u {
+        lemma_led_slot(run[i], c, run[i + 1]);
+        reveal(tokens_few);
+        assert(run[i + 1].slots.dom().subset_of(run[i].slots.dom()));
+        vstd::set_lib::lemma_len_subset(run[i + 1].slots.dom(), run[i].slots.dom());
+    } else {
+        lemma_unit_none_more(run[i], u, run[i + 1]);
+        lemma_led_kept(run[i], run[i + 1]);
+        lemma_few_kept(run[i], run[i + 1]);
     }
 }
 
