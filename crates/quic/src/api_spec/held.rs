@@ -1,0 +1,165 @@
+//! RFC 9000 §8.1: why a CONNECTION_CLOSE may wait until the closing period is over. What an address may be sent is limited only until it is
+//! validated, and the first Handshake packet processed validates the handshake's. So of a closing connection whose close is held back on
+//! that path (`lemma_held_back`), no packet it received but the last is a Handshake packet: the one that closed it, which is not
+//! recorded (`hs_logged`, in `conn_inv`).
+use super::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]
+use super::conn_vocab::unfold::{lemma_unfold_v_budget_at, lemma_unfold_v_dgram_in, lemma_unfold_v_phase_spec, lemma_unfold_v_recv};
+#[cfg(verus_keep_ghost)]
+use super::refusals::{got_pns, lemma_got_pns, rec_of, rec_tied};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::acks::rx_has;
+use crate::datagram::{PathId, SpecPlain};
+use crate::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use crate::rfc_conn::{conn_took_logged, marked_pkts};
+use vstd::prelude::*;
+
+verus! {
+
+/// Of a closing connection: if a packet it received before the last is a Handshake packet, one is recorded.
+#[verifier::opaque]
+pub open spec fn hs_logged(v: SpecConn) -> bool {
+    v.v_phase_spec() is Closing ==> forall|j: int|
+        0 <= j < v.rx_log.len() - 1 && (#[trigger] v.rx_log[j]).p.kind is Handshake ==> v.spaces.recv_h.received_pns() != Set::<u64>::empty()
+}
+
+/// An open one records every packet (`rec_tied`).
+proof fn lemma_open_logged(v: SpecConn, j: int)
+    requires
+        rec_tied(v),
+        0 <= j < v.rx_log.len(),
+        v.rx_log[j].p.kind is Handshake,
+    ensures
+        v.v_recv(PacketKind::Handshake).received_pns().contains(v.rx_log[j].p.pn),
+{
+    reveal(rec_tied);
+    let k = PacketKind::Handshake;
+    assert(rec_of(v.v_recv(k), v.rx_log, v.out_log, k));
+    assert(rx_has(v.rx_log, k, v.rx_log[j].p.pn));
+    lemma_got_pns(v.rx_log, k, v.rx_log[j].p.pn);
+}
+
+/// A step that receives nothing.
+pub proof fn lemma_hs_kept(o: SpecConn, n: SpecConn)
+    requires
+        hs_logged(o),
+        o.v_phase_spec() is Open ==> rec_tied(o),
+        n.v_phase_spec() is Closing ==> {
+            &&& o.v_phase_spec() is Open || o.v_phase_spec() is Closing
+            &&& n.rx_log == o.rx_log
+            &&& n.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
+        },
+    ensures
+        hs_logged(n),
+{
+    reveal(hs_logged);
+    if n.v_phase_spec() is Closing && o.v_phase_spec() is Open {
+        assert forall|j: int| 0 <= j < n.rx_log.len() - 1 && (#[trigger] n.rx_log[j]).p.kind is Handshake implies n.spaces.recv_h.received_pns()
+            != Set::<u64>::empty() by {
+            assert(o.rx_log[j] == n.rx_log[j]);
+            lemma_open_logged(o, j);
+            lemma_unfold_v_recv(o, PacketKind::Handshake);
+        }
+    }
+}
+
+/// The packets that `took` marks, in their order: each but the last is before another that is marked.
+proof fn lemma_marked_before(path: PathId, t: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>, m: int) -> (i: int)
+    requires
+        0 <= m < marked_pkts(path, t, sent, ps, took).len(),
+    ensures
+        0 <= i < took.len(),
+        took[i],
+        marked_pkts(path, t, sent, ps, took)[m].p == ps[i],
+        m < marked_pkts(path, t, sent, ps, took).len() - 1 ==> exists|j: int| i < j < took.len() && #[trigger] took[j],
+    decreases took.len(),
+{
+    let us = took.drop_last();
+    let n = took.len() - 1;
+    let before = marked_pkts(path, t, sent, ps, us);
+    if m < before.len() {
+        let i = lemma_marked_before(path, t, sent, ps, us, m);
+        assert(took[i] == us[i]);
+        if m < before.len() - 1 {
+            let j = choose|j: int| i < j < us.len() && #[trigger] us[j];
+            assert(took[j]);
+        } else if took[n] {
+            assert(i < n);
+        }
+        i
+    } else {
+        n
+    }
+}
+
+/// A datagram.
+#[verifier::spinoff_prover]
+pub proof fn lemma_hs_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>)
+    requires
+        hs_logged(o),
+        o.v_phase_spec() is Open ==> rec_tied(o),
+        n.v_phase_spec() is Closing ==> o.v_phase_spec() is Open || o.v_phase_spec() is Closing,
+        took.len() == ps.len(),
+        n.v_dgram_in(o, ps, took, e),
+        conn_took_logged(o, n, path, len, now, ps, e, took),
+        !(o.v_phase_spec() is Open) ==> n.rx_log == o.rx_log,
+    ensures
+        hs_logged(n),
+{
+    reveal(hs_logged);
+    reveal(conn_took_logged);
+    let k = PacketKind::Handshake;
+    lemma_unfold_v_dgram_in(n, o, ps, took, e);
+    lemma_unfold_v_recv(o, k);
+    lemma_unfold_v_recv(n, k);
+    if n.v_phase_spec() is Closing {
+        let m0 = o.rx_log.len() as int;
+        assert forall|j: int| 0 <= j < n.rx_log.len() - 1 && (#[trigger] n.rx_log[j]).p.kind is Handshake implies n.spaces.recv_h.received_pns()
+            != Set::<u64>::empty() by {
+            if !(o.v_phase_spec() is Open) {
+                let r = o.v_recv(k).received_pns();
+                assert(r != Set::<u64>::empty());
+                assert(exists|x: u64| r.contains(x)) by {
+                    if forall|x: u64| !r.contains(x) {
+                        assert(r =~= Set::<u64>::empty());
+                    }
+                }
+                let x = choose|x: u64| r.contains(x);
+                assert(n.v_recv(k).received_pns().contains(x));
+            } else if j < m0 {
+                assert(n.rx_log[j] == o.rx_log[j]);
+                lemma_open_logged(o, j);
+                assert(n.v_recv(k).received_pns().contains(o.rx_log[j].p.pn));
+            } else {
+                let i = lemma_marked_before(path, crate::rfc_conn::rx_time(o, now), o.out_log.len(), ps, took, j - m0);
+                let i2 = choose|i2: int| i < i2 < took.len() && #[trigger] took[i2];
+                assert(took[i] && took[i2]);
+                assert(n.v_recv(ps[i].kind).received_pns().contains(ps[i].pn));
+            }
+        }
+    }
+}
+
+/// A close that §8.1 holds back, on the one path the connection has.
+pub proof fn lemma_held_back(v: SpecConn, j: int)
+    requires
+        crate::api::conn::conn_inv(v),
+        v.v_phase_spec() is Closing,
+        v.v_budget_at(v.paths.paths.active_spec()) < u64::MAX,
+        forall|p: PathId, q: PathId| #[trigger] v.paths.paths.has(p) && #[trigger] v.paths.paths.has(q) ==> p == q,
+        0 <= j < v.rx_log.len() - 1,
+    ensures
+        !(v.rx_log[j].p.kind is Handshake),
+{
+    reveal(hs_logged);
+    lemma_unfold_v_budget_at(v, v.paths.paths.active_spec());
+    v.paths.paths.lemma_wf();
+    let q = v.hs.hs_path;
+    assert(v.paths.paths.has(q));
+    if v.rx_log[j].p.kind is Handshake {
+        v.paths.paths.lemma_budget_valid(q);
+    }
+}
+
+} // verus!

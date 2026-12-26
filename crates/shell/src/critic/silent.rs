@@ -210,9 +210,9 @@ proof fn lemma_idle_step(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq<Spe
             if let Ev::Clock { slept, .. } = e {
                 lemma_clocked_empty(v, slept);
                 assert(v.slots.dom() =~= Set::<ConnId>::empty());
-                assert(slots_sound(v)) by {
-                    reveal(slots_sound);
-                }
+            }
+            assert(slots_sound(v)) by {
+                reveal(slots_sound);
             }
             lemma_unit_preserves_observe(v, run, units, e, new);
             (run.push(new), units.push(Unit::Observe { e }))
@@ -386,7 +386,7 @@ pub open spec fn unheard(v: SpecServer, g: Seq<Ev>, i: int) -> bool {
             read
         } else {
             later_clock(v.last_now, g.take(i))
-        }) && clocked_ok(deaf(v, g.take(i)), slept),
+        }) && clocked_ok(deaf(v, g.take(i)), slept) && (slept is Some ==> crate::requests::at_rest(deaf(v, g.take(i)))),
         Ev::Rand { .. } => true,
         _ => false,
     }

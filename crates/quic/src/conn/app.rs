@@ -132,7 +132,8 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rec_same(old(self).view_spec(), final(self).view_spec()),
-            conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
+            conn_tail_ended(old(self).view_spec(), final(self).view_spec()),
+            conn_shut_now(old(self).view_spec(), final(self).view_spec()),
             // CONN-IF (G1): a matching token closes the streams with no event (RFC 9000 §10.3.1; `conn_peer_step`'s
             // `Some` to `None` arm); otherwise they are kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
@@ -147,7 +148,7 @@ impl Connection {
                 Connection::lemma_conn_opened(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_shut_view(o_rk, *self); }
         r_rk
     }
 
@@ -166,7 +167,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
-            final(self).phase_spec() is Open ==> final(self).now == old(self).now,
+            final(self).now == crate::api_spec::ld_run::clamped(now, old(self).now),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
             final(self).wf(),
@@ -187,11 +188,15 @@ impl Connection {
             // H34F-R7: the streams go only with a matching token, which leaves Open.
             final(self).streams is None && old(self).reset_matches(tail@) || final(self).streams == old(self).streams,
             Connection::ended_less(*old(self), *final(self)),
+            Connection::shut_after(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if self.peer_cids.matches_reset(tail) {
             self.drain_on_reset(now);
         } else {
+            if now > self.now {
+                self.now = now;
+            }
             proof { Connection::lemma_retired_same(*old(self), *self); }
         }
     }
@@ -204,7 +209,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
-            final(self).phase_spec() is Open ==> final(self).now == old(self).now,
+            final(self).now == crate::api_spec::ld_run::clamped(now, old(self).now),
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
             final(self).wf(),
             final(self).settled(),
@@ -221,12 +226,16 @@ impl Connection {
             final(self).rs == old(self).rs,
             final(self).streams is None || final(self).streams == old(self).streams,
             Connection::ended_less(*old(self), *final(self)),
+            Connection::shut_after(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if now > self.now {
             self.now = now;
         }
         let pto = self.pto();
+        proof {
+            self.lemma_pto_spec_pos();
+        }
         self.lc.enter_draining(self.now, pto);
         let ghost cs = *self;
         self.bury_streams();

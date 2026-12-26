@@ -261,6 +261,7 @@ pub proof fn lemma_pump_recs(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         v0.h3s.conn.rs is Some,
         super::pump::drain_post(v0, va, drained),
         super::pump::step_post(va, v1),
+        v1.h3s.conn.now == quic::api_spec::ld_run::clamped(now, v0.h3s.conn.now),
         pump_feed(v1, v2, now, r),
         pump_refeed(v2, v3, now, r),
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
@@ -269,7 +270,7 @@ pub proof fn lemma_pump_recs(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         recs_on(v0, v4),
 {
     let (c0, c1, c2) = (v0.h3s.conn, v1.h3s.conn, v2.h3s.conn);
-    assert(conn_on(c0, c1) && timed_to(c0, c1, 0)) by {
+    assert(conn_on(c0, c1) && timed_to(c0, c1, now)) by {
         reveal(super::pump::drain_post);
         reveal(super::pump::step_post);
         lemma_on_backlog(c0, c1);
@@ -300,7 +301,7 @@ pub proof fn lemma_recs_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new:
     requires
         qs_reset_step(old, tail, now, new, ev),
     ensures
-        timed_to(old.h3s.conn, new.h3s.conn, 0),
+        timed_to(old.h3s.conn, new.h3s.conn, now),
         recs_on(old, new),
 {
     reveal(qs_reset_step);

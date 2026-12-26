@@ -1,0 +1,139 @@
+//! E. Progress, of a connection's end: its state is not dropped in silence without a ground that the history shows (`gone_known`). `gone_ok`
+//! asks for the exact time of the end; this asks which of the grounds there was, of every life the server leads, whatever its client's
+//! addresses. A connection that is alive, answered on its one address and not idle has none of them.
+use vstd::prelude::*;
+
+#[allow(unused_imports)]
+use crate::master::*;
+#[allow(unused_imports)]
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::numbered::spent_count;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p10a::hs_deadline;
+#[allow(unused_imports)]
+use quic::frame::SpecFrame;
+#[allow(unused_imports)]
+use quic::payload::PacketKind;
+
+verus! {
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.1
+//# If a max_idle_timeout is specified by either endpoint in its transport
+//# parameters (Section 18.2), the connection is silently closed and its
+//# state is discarded when it remains idle for longer than the minimum of
+//# the max_idle_timeout value advertised by both endpoints.
+/// Once it had done `b` the connection was idle longer than an endpoint advertised, or its handshake took too long, or the clock is at its
+/// end and tells no more times. That it had waited three probe timeouts too is `gone_waited`.
+pub open spec fn times_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>) -> bool {
+    let x = cfg.params@.max_idle_timeout;
+    let y = their_tp(tls(h, cfg, l, b).1).max_idle_timeout;
+    let m = if x == 0 { y } else if y == 0 || x < y { x } else { y };
+    let t = time_of(h, b);
+    ||| m > 0 && last_active(h, b) + m * 1000 <= t
+    ||| !hs_complete(h, cfg, l, b) && hs_deadline(time_of(h, b.take(1))) <= t
+    ||| t == u64::MAX
+}
+
+/// Its time was up at act `n` of `a`, and from there on it did nothing that an open connection does.
+pub open spec fn timed_out_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
+    0 <= n <= a.len() && !works_on(a, n) && times_up(h, cfg, l, a.take(n))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# If the last 16 bytes of the datagram are identical in value to a
+//# stateless reset token, the endpoint MUST enter the draining period
+//# and not send any further packets on this connection.
+/// Before `h[at]` a datagram came that ends in a reset token the client gave.
+pub open spec fn token_came(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
+    exists|n: int, i: int| #![trigger h[n], frames_in(h, a)[i]]
+        0 <= n < at && n < h.len() && h[n] is Recv && 0 <= i < frames_in(h, a).len() && (frames_in(h, a)[i].f matches SpecFrame::NewConnectionId {
+            reset_token,
+            ..
+        } && ev_data(h[n]).len() >= 16 && ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int) == reset_token)
+}
+
+/// The client told us to retire connection IDs it had given: it may have left us none to send with (RFC 9000 §5.1.2).
+pub open spec fn told_retire(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches SpecFrame::NewConnectionId {
+        retire_prior_to,
+        ..
+    } && retire_prior_to > 0)
+}
+
+/// We asked whether the client is at an address: the path in use may have failed that (RFC 9000 §8.2.4, §9.3.2).
+pub open spec fn asked_path(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    exists|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).f is PathChallenge
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# Prior to validating the client address, servers MUST NOT send more
+//# than three times as many bytes as the number of bytes they have
+//# received.
+/// The address was not validated before the last packet, which ended the connection: a Handshake packet, if there was one, is the last
+/// opened. What may go there is limited, and a close may find no room.
+pub open spec fn unproved(a: Seq<Act>) -> bool {
+    forall|i: int, j: int| #![trigger a[i], a[j]]
+        0 <= i < j < a.len() && a[j] is Opened ==> !(a[i] is Opened && a[i]->Opened_p.kind is Handshake)
+}
+
+/// The client's datagrams came from two addresses at least.
+pub open spec fn moved_about(h: Seq<Ev>, l: Life) -> bool {
+    exists|m: int, n: int| #![trigger h[m], h[n]]
+        0 <= m < h.len() && 0 <= n < h.len() && h[m] is Recv && h[n] is Recv && came_for(h, l, m) && came_for(h, l, n) && ev_peer(h[m])
+            != ev_peer(h[n])
+}
+
+/// The grounds that are no time and no second address, for a drop at `h[at]` after the acts `a`.
+#[verifier::opaque]
+pub open spec fn gone_else(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
+    ||| closed_by_us(h, a) is Some
+    ||| last_close(frames_in(h, a)) is Some
+    ||| token_came(h, a, at)
+    ||| told_retire(h, a)
+    // the numbers of a space, or what its key may seal, are used up
+    ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
+    ||| asked_path(h, a)
+    // it had a close to send that §8.1 let not go
+    ||| unproved(a)
+}
+
+/// Why the state was dropped at `h[at]`, after the acts `a`.
+#[verifier::opaque]
+pub open spec fn gone_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    (exists|n: int| #[trigger] timed_out_at(h, cfg, l, a, n)) || gone_else(h, a, at) || moved_about(h, l)
+}
+
+/// The state of a connection goes only once it had timed out, had been closed by an end, or could send nothing.
+pub open spec fn gone_known(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> gone_for(h, cfg, l, l.acts.drop_last(), at))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.1
+//# To avoid excessively small idle timeout periods, endpoints MUST
+//# increase the idle timeout period to be at least three times the
+//# current Probe Timeout (PTO).
+/// `timed_out_at`, to the microsecond: the idle timeout is `idle_end`, three probe timeouts with their backoff at least.
+pub open spec fn waited_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
+    let b = a.take(n);
+    let t = time_of(h, b);
+    &&& 0 <= n <= a.len() && !works_on(a, n)
+    &&& {
+        ||| idle_end(h, cfg, l, b) matches Some(d) && d <= t
+        ||| !hs_complete(h, cfg, l, b) && hs_deadline(time_of(h, b.take(1))) <= t
+        ||| t == u64::MAX
+    }
+}
+
+/// `gone_known` of a connection to one address, by the acts of loss recovery too: if it timed out, it had waited in full.
+pub open spec fn gone_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> gone_else(h, l.acts.drop_last(), at) || exists|n: int| #[trigger] waited_at(
+        h,
+        cfg,
+        l,
+        l.acts.drop_last(),
+        n,
+    ))
+}
+
+} // verus!

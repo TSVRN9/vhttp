@@ -28,7 +28,7 @@
 | Kept | Verdict |
 |---|---|
 | The address slot; the datagram itself, for its 1-RTT keys (D13), with its path | fixed here |
-| It *clears* the datagram kept before it (`stash_after`: the last one counts) | open, row cl-stash-cleared: the client sends again, RFC 9001 §5.7 only allows buffering |
+| It *cleared* the datagram kept before it (`stash_after`: the last one counted) | fixed (cl-r9): the one kept gives way only to a datagram that brought handshake bytes further than any before (`crypto_stood`), or goes when the handshake waits no more. `qsg/stash.rs`, `lemma_unopened_leaves`: a datagram none of whose packets opened leaves it. No MUST was broken: the client sends again, RFC 9001 §5.7 only allows buffering |
 | The count of packets that failed to open (`failed_lh`) | owed: RFC 9001 §6.6 |
 | Its bytes in a known path's amplification count | owed: RFC 9000 §8.1 counts datagrams whose packets are all discarded. On an unknown path nothing is counted, and nothing is sent there |
 | While the connection is closing, on a known path: its bytes in the closing budget, and that a close is owed in reply | RFC 9000 §10.2.1: a closing connection processes no packet and may answer each with its close, within three times what came |

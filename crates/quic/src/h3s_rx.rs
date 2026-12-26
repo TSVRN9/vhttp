@@ -264,9 +264,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
 
-    /// The last bytes of a datagram that may be a stateless reset, to the connection.
-    #[verifier::spinoff_prover]
-    fn rx_tail(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>)
+    /// A datagram's reset tail to `on_reset_candidate` (`receive_rx`'s second step, apart for the rlimit).
+    fn reset_rx(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(b).n() >= x_conn(0),
@@ -277,14 +276,14 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_conn(0),
     {
-        let ghost c0 = self.conn.view();
+        let ghost c1 = self.conn.view();
         self.conn.on_reset_candidate(tail, now, Tracked(b));
         proof {
             self.conn.lemma_wf();
-            lemma_rx_step_of(c0, self.conn.view());
-            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
+            lemma_rx_step_of(c1, self.conn.view());
+            lemma_g_step(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
-        self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
+        self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
     }
 
     /// `receive` after the opening: the opened datagram `rx` to `on_datagram`, its reset tail to `on_reset_candidate`.
@@ -319,7 +318,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.rx_packets(packets, error, d.len(), path, now, rand, Tracked(b));
         let ghost c1 = self.conn.view();
         if let Some(tail) = reset_tail {
-            self.rx_tail(&tail, now, Tracked(b));
+            self.reset_rx(&tail, now, Tracked(b));
         }
         proof {
             assert(pipe_mid(c0, rxv, d@, path, now, rand@, c1, self.conn.view()));

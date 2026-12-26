@@ -31,6 +31,18 @@ impl SlotType for Node {
 /// The octets a node's slot takes (rustc checks it, at the end of this file).
 pub const NODE_BYTES: usize = 12;
 
+/// A node's slot is no larger than `NODE_BYTES`.
+pub closed spec fn node_sized() -> bool {
+    byteq::capvec::slot_bytes::<Node>() <= NODE_BYTES
+}
+
+pub fn node_size_ok() -> (r: bool)
+    ensures
+        r ==> node_sized(),
+{
+    byteq::capvec::x_slot_bytes::<Node>() <= NODE_BYTES
+}
+
 /// The strings inserted (`list`), and the bits that lead to each node (`paths`). The nodes are in a buffer made once,
 /// with room for all that will come (`new`), so its size is proved and nothing is copied.
 pub struct Trie {
@@ -249,10 +261,19 @@ impl Trie {
             r.size() == 1,
             r.room() == c,
             old(bu).n() - final(bu).n() == c + 1,
+            node_sized() ==> final(bu).asked() <= old(bu).asked() + NODE_BYTES * c,
     {
         let ghost root = seq![Seq::<bool>::empty()];
         let ghost none = Seq::<Seq<u8>>::empty();
         let mut nodes: CapVec<Node> = CapVec::with_slots_b(c, Tracked(bu));
+        proof {
+            if node_sized() {
+                assert(c * byteq::capvec::slot_bytes::<Node>() <= c * NODE_BYTES) by (nonlinear_arith)
+                requires
+                    byteq::capvec::slot_bytes::<Node>() <= NODE_BYTES,
+            ;
+            }
+        }
         nodes.push(Node { k0: 0, k1: 0, end: false });
         let r = Trie {
             nodes,
@@ -348,6 +369,7 @@ impl Trie {
             final(self)@ == old(self)@.push(k@),
             final(self).size() <= old(self).size() + 8 * k@.len(),
             0 <= old(bu).n() - final(bu).n() <= 8 * k@.len(),
+            final(bu).asked() == old(bu).asked(),
     {
         let ghost p = bits(k@);
         let n = 8 * k.len();
@@ -358,6 +380,7 @@ impl Trie {
         }
         while i < n
             invariant
+                bu.asked() == old(bu).asked(),
                 self.wf(),
                 self.list == old(self).list,
                 self.room() == old(self).room(),

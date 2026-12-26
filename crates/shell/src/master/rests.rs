@@ -1,5 +1,6 @@
 //! E. Progress, of a wait that the connection outlived: what `asleep_ok` asks, duty by duty as each is proved of the server's own lives
-//! (`lifted`). That the connection was open when the wait began is told by what it did afterwards (`works_on`, slept.rs).
+//! (`lifted`). That the connection was open when the wait began is told by what became of it
+//! (`open_from`): it went on (`works_on`, slept.rs), or it timed out later.
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
@@ -167,9 +168,23 @@ pub open spec fn rested_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     forall|d: Duty| lifted(h, cfg, l, a, d) ==> !#[trigger] owes(h, cfg, l, a, until, d)
 }
 
+/// The state of the connection was dropped for no ground but that its time was up (`gone_else` has the others, `waited_at` the time), and that
+/// had not come at any of its first `n` acts: it was open then, though it did nothing more.
+#[verifier::opaque]
+pub open spec fn timed_later(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+    &&& l.acts.len() > 0 && (l.acts.last() matches Act::Gone { at } && !gone_else(h, l.acts.drop_last(), at))
+    &&& time_of(h, l.acts.drop_last()) < u64::MAX
+    &&& forall|m: int| 0 <= m <= n ==> !#[trigger] waited_at(h, cfg, l, l.acts.drop_last(), m)
+}
+
+/// The connection was open after its first `n` acts: later it did what only an open one does, or it timed out, later.
+pub open spec fn open_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+    works_on(l.acts, n) || timed_later(h, cfg, l, n)
+}
+
 /// ... of the wait before the clock read `h[at]`, if the open connection outlived it: by the history as it was then, as `life_ok` asks.
 pub open spec fn rested_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, until: Option<u64>) -> bool {
-    until_tick(l, at) matches Some(a) ==> works_on(l.acts, a.len() as int) ==> rested_ok(h.take(at), cfg, l, a, until)
+    until_tick(l, at) matches Some(a) ==> open_from(h, cfg, l, a.len() as int) ==> rested_ok(h.take(at), cfg, l, a, until)
 }
 
 /// The server never waited with one of them to do.

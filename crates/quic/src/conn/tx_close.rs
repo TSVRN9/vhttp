@@ -92,14 +92,26 @@ impl Connection {
     //# CONNECTION_CLOSE frames in a 1-RTT packet.
     /// Rule 6's second fact (`p9c::close_carries`, on the connection): a datagram polled from `o`, closing, carries the
     /// close `o` recorded, and nothing else, at the live key levels, one of them the highest.
+    /// And a datagram goes, of an open connection or a closing one, only if every space in use can number a packet more.
     pub open(super) spec fn close_tx(o: Connection, r: Option<OutDatagram>) -> bool {
-        r matches Some(d) ==> (o.phase_spec() is Closing ==> (o.close_spec() matches Some(c) && close_carries_at(
+        r matches Some(d) ==> o.nums_left() && (o.phase_spec() is Closing ==> (o.close_spec() matches Some(c) && close_carries_at(
             o.live(PacketKind::Initial),
             o.hs_keyed(),
             o.live(PacketKind::OneRtt),
             c,
             d@,
         )))
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+    //# If the packet number for sending
+    //# reaches 2^62-1, the sender MUST close the connection without sending
+    //# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
+    //# a Stateless Reset (Section 10.3) in response to further packets that
+    //# it receives.
+    /// Every space in use, and the 1-RTT one whether it is or not, can number a packet more.
+    pub open(super) spec fn nums_left(&self) -> bool {
+        forall|k: PacketKind| #[trigger] self.no_pn(k) ==> !self.live(k) && !(k is OneRtt)
     }
 
     /// What `close_tx` reads of `close_built`.
@@ -138,6 +150,7 @@ impl Connection {
             self.complete ==> spaces == seq![PacketKind::OneRtt],
             !self.complete ==> spaces == spec_close_spaces(self.live_i, self.hs_keyed(), false),
             forall|i: int| 0 <= i < d@.packets.len() ==> self.close_built(#[trigger] d@.packets[i], spaces[i]),
+            self.nums_left(),
         ensures
             Connection::close_tx(*self, Some(d)),
     {
@@ -155,6 +168,7 @@ impl Connection {
     pub(super) proof fn lemma_close_tx_view(o: Connection, m: Connection, r: Option<OutDatagram>)
         requires
             Connection::freed_frame(o, m),
+            super::rec_room::rs_freed(o.rs, m.rs),
             Connection::close_tx(m, r),
         ensures
             close_tx_ok(o.view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -164,7 +178,14 @@ impl Connection {
         super::bridge::lemma_bridge_closes();
         super::bridge::lemma_bridge_live();
         super::bridge::lemma_bridge_hs_keyed();
+        super::bridge::lemma_bridge_no_pn();
         assert(m.hs_keyed() == o.hs_keyed()) by { reveal(Connection::hs_keyed); }
+        if r is Some {
+            assert forall|k: PacketKind| #[trigger] o.no_pn(k) implies !o.live(k) && !(k is OneRtt) by {
+                reveal(Connection::no_pn);
+                assert(m.no_pn(k));
+            }
+        }
     }
 
     /// `close_tx` from `c`, `o` with a later clock and nothing polled.
@@ -176,6 +197,7 @@ impl Connection {
             Connection::close_tx(o, r),
     {
         assert(c.hs_keyed() == o.hs_keyed()) by { reveal(Connection::hs_keyed); }
+        assert forall|k: PacketKind| #[trigger] o.no_pn(k) == c.no_pn(k) by { reveal(Connection::no_pn); }
     }
 
     /// `spaces` are distinct live spaces with keys, at most 2 (`close_spaces`).
@@ -408,16 +430,15 @@ impl Connection {
         }
     }
 
-    /// A close needs a packet number: one of `spaces` is out of them (§12.3), or its next one can't be encoded against
-    /// `largest_acked`. The connection ends without one (`build_close`, split for the rlimit).
+    /// A space in use is out of packet numbers (§12.3), or its next one can't be encoded against `largest_acked`: nothing more may go,
+    /// in another space either. The connection ends without a close (`build_close`, split for the rlimit).
     #[verifier::spinoff_prover]
-    fn close_unnumbered(&mut self, spaces: &Vec<PacketKind>)
+    fn close_unnumbered(&mut self)
         requires
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Closing,
-            old(self).spaces_ok(spaces@),
-            exists|i: int| 0 <= i < spaces@.len() && old(self).pn_spent(#[trigger] spaces@[i]),
+            exists|k: PacketKind| #[trigger] old(self).tx_live(k) && old(self).pn_spent(k),
         ensures
             final(self).idle == old(self).idle,
             final(self).peer_cids == old(self).peer_cids,
@@ -428,6 +449,8 @@ impl Connection {
             final(self).polled == old(self).polled,
             final(self).out_log() == old(self).out_log(),
             final(self).lc.phase_spec() is Closed,
+            final(self).closes() == old(self).closes(),
+            final(self).tx_pns_same(*old(self)),
             final(self).expiries_kept(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),
             final(self).paths == old(self).paths,
@@ -438,9 +461,8 @@ impl Connection {
         let ghost s0 = *self;
         self.lc.close_silently();
         proof {
-            let i = choose|i: int| 0 <= i < spaces@.len() && s0.pn_spent(#[trigger] spaces@[i]);
-            let k = spaces@[i];
-            assert(self.live(k) == s0.live(k) && self.sent(k) == s0.sent(k));
+            let k = choose|k: PacketKind| #[trigger] s0.tx_live(k) && s0.pn_spent(k);
+            assert(self.tx_live(k) == s0.tx_live(k) && self.sent(k) == s0.sent(k));
             self.lemma_spent_ground(k);
         }
     }
@@ -500,6 +522,9 @@ impl Connection {
             })
         &&& Connection::close_tx(a, r)
         &&& (r is None ==> m.close_out())
+        &&& (r is None ==> m.closes() == a.closes())
+        &&& (r is None ==> m.tx_pns_same(a))
+        &&& (r is Some ==> m.lc.phase_spec() is Closing)
         &&& (m.lc.phase_spec() is Closed || (m.lc.phase_spec() is Closing
                 && m.lc.deadline_spec() == a.lc.deadline_spec()))
         &&& m.expiries_kept(a)
@@ -542,15 +567,18 @@ impl Connection {
         proof { crate::api_spec::path_heard::lemma_sent_none(self.paths, self.now); }
         let q = self.paths.active();
         let (app, code, reason) = match self.lc.close_info() {
-            Some((a, c, r)) => {
-                proof { Budget::ask(bud, 64); }
-                (*a, *c, slice_to_vec(r.as_slice()))
-            },
+            Some((a, c, r)) => (*a, *c, byteq::room::copy_in(r.as_slice(), Tracked(byteq::budget::Budget::room(bud, 64)))),
             None => {
                 proof { self.lc.lemma_close_owed(); }
                 return None;
             },
         };
+        // Checked for every space in use, not only those the close would go in: the 1-RTT one may be open before the handshake is
+        // complete (conn/half_rtt.rs).
+        if !self.pns_left() {
+            self.close_unnumbered();
+            return None;
+        }
         proof { Budget::ask(bud, spaces_list()); }
         let keyed = self.is_hs_keyed();
         let spaces = close_spaces(self.complete, self.live_i, keyed, self.complete);
@@ -562,7 +590,11 @@ impl Connection {
             None => {
                 // A close needs a packet number: the space is out of them (§12.3), or the next one
                 // can't be encoded against `largest_acked`.
-                self.close_unnumbered(&spaces);
+                proof {
+                    let i = choose|i: int| 0 <= i < spaces@.len() && self.pn_spent(#[trigger] spaces@[i]);
+                    assert(self.live(spaces@[i]) && self.tx_live(spaces@[i]));
+                }
+                self.close_unnumbered();
                 return None;
             },
         };

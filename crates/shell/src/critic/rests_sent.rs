@@ -63,7 +63,7 @@ proof fn lemma_unkept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64
 pub proof fn lemma_waited_unsent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64, n: nat, u: Set<u64>)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         new_due(h.take(at), cfg, l, l.acts.take(i), id, n),
         grounded(h.take(at), l, l.acts.take(i), u),
     ensures
@@ -82,7 +82,7 @@ pub proof fn lemma_waited_unsent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 pub proof fn lemma_waited_unresent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64, n: nat)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         new_due(h.take(at), cfg, l, l.acts.take(i), id, n),
         !is_new(h.take(at), l, l.acts.take(i), id, n),
     ensures
@@ -112,7 +112,7 @@ proof fn lemma_byte_goes_again(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 pub proof fn lemma_waited_uncut_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         free(h.take(at), cfg, l, l.acts.take(i)),
         reset_by(frames_out(h.take(at), l.acts.take(i)), id) || stopped_by(frames_in(h.take(at), l.acts.take(i)), id) || cut_ground(h.take(at), cfg, l, l.acts.take(i), id),
         owes_reset(h.take(at), cfg, l, l.acts.take(i), id),
@@ -158,7 +158,7 @@ pub proof fn lemma_few_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u
 pub proof fn lemma_waited_unanswered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64, u: Set<u64>)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         free(h.take(at), cfg, l, l.acts.take(i)),
         grounded(h.take(at), l, l.acts.take(i), u),
         owing(h.take(at), cfg, l, l.acts.take(i), until, Duty::Reply(id)),
@@ -212,7 +212,7 @@ proof fn lemma_more_due(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
 pub proof fn lemma_waited_streamless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, n: u64, x: int, u: Set<u64>)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         crate::critic::rests::may_do(h.take(at), cfg, l, l.acts.take(i)),
         grounded(h.take(at), l, l.acts.take(i), u),
         params_ok(cfg),

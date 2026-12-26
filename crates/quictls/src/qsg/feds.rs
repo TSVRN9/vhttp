@@ -22,6 +22,8 @@ use quic::api::conn::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_fed::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_paths::conn_paths;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::*;
 #[allow(unused_imports)]
 use quic::api_spec::conn_view::SpecConn;
@@ -303,14 +305,19 @@ pub proof fn lemma_feds_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
     reveal(pump_step);
 }
 
-/// The datagram a receive keeps is its own, with its path; a pump keeps none but the one there was.
+/// The datagram a receive keeps is its own, with its path, that the connection has, or the one there was; a pump keeps none but that.
 pub proof fn lemma_stash_path(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         receive_step(old, d, path, now, r, new, ev),
     ensures
-        stash_path(new) is None || stash_path(new) == Some(path),
+        new.stash is None || new.stash == old.stash || new.stash == Some((d, path)) && conn_paths(new.v_conn_spec()).contains(path),
 {
     reveal(receive_step);
+    if new.stash is Some && new.stash != old.stash {
+        let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+            s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+        super::paths::lemma_kept_on_path(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    }
 }
 
 pub proof fn lemma_feds_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)

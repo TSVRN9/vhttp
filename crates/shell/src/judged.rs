@@ -216,13 +216,6 @@ pub proof fn lemma_ids_from(s: Seq<Fr>)
     }
 }
 
-/// What may end the connection at a RETIRE_CONNECTION_ID frame for the ID its own packet went to, `dcid`: `s` are the frames sent, `tp` our
-/// transport parameters.
-pub open spec fn retires_own(tp: Seq<u8>, s: Seq<Fr>, dcid: Seq<u8>, q: u64) -> bool {
-    ||| q == 0 && names_id(tp, dcid)
-    ||| exists|i: int| 0 <= i < s.len() && ((#[trigger] s[i]).f matches SpecFrame::NewConnectionId { seq, cid, .. } && seq == q && cid == dcid)
-}
-
 proof fn lemma_retire_judged(cfg: SpecConfig, no_id: bool, tp: Seq<u8>, us: SpecTp, g: Seq<Fr>, s: Seq<Fr>, x: Fr, dcid: Seq<u8>, c: u64)
     requires
         quic::tp::rfc_transport_params(tp, false) == Ok::<SpecTp, u64>(us),
@@ -249,14 +242,6 @@ proof fn lemma_retire_judged(cfg: SpecConfig, no_id: bool, tp: Seq<u8>, us: Spec
 /// The client's IDs are counted: those it has active, or those it made us retire.
 pub open spec fn ids_counted(limit: u64, g: Seq<Fr>, x: Fr, c: u64) -> bool {
     c == CONNECTION_ID_LIMIT_ERROR && (active_seqs(bare(g.push(x))).len() > limit || told_prior(bare(g.push(x))) > 2 * PEER_CID_CAP)
-}
-
-/// A NEW_CONNECTION_ID frame among `g` contradicts another, or the ID `cs` of the client's first packet.
-pub open spec fn ids_contradict(cs: Seq<u8>, g: Seq<Fr>) -> bool {
-    ||| exists|i: int, j: int| 0 <= i < j < g.len() && (#[trigger] g[i].f matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && (
-    #[trigger] g[j].f matches SpecFrame::NewConnectionId { seq: q, cid: d, reset_token: t, .. } && !(seq == q && cid == d && reset_token == t) && (
-    seq == q || cid == d || reset_token == t)))
-    ||| exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::NewConnectionId { seq, cid, .. } && (seq == 0 || cid == cs))
 }
 
 #[verifier::spinoff_prover]

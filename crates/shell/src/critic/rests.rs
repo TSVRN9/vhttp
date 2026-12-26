@@ -41,11 +41,11 @@ proof fn lemma_asleep_rested(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     reveal(rested_ok);
 }
 
-/// A wait with one of these duties to do, that the open connection outlived: refused.
+/// A wait of an open connection with one of these duties to do: refused.
 pub proof fn lemma_waited_owing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, d: Duty)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         lifted(h.take(at), cfg, l, l.acts.take(i), d),
         owes(h.take(at), cfg, l, l.acts.take(i), until, d),
     ensures
@@ -61,12 +61,28 @@ pub proof fn lemma_waited_owing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at
     }
 }
 
+/// A server that slept on what it owed until the connection timed out, and dropped it: refused, though the connection did no more.
+pub proof fn lemma_idled_owing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, d: Duty)
+    requires
+        read_at(h, l, at, i, until),
+        l.acts.last() matches Act::Gone { at: end } && !gone_else(h, l.acts.drop_last(), end),
+        time_of(h, l.acts.drop_last()) < u64::MAX,
+        forall|m: int| 0 <= m <= i ==> !#[trigger] waited_at(h, cfg, l, l.acts.drop_last(), m),
+        lifted(h.take(at), cfg, l, l.acts.take(i), d),
+        owes(h.take(at), cfg, l, l.acts.take(i), until, d),
+    ensures
+        !rests(h, cfg, l),
+{
+    reveal(timed_later);
+    lemma_waited_owing_rejects(h, cfg, l, at, i, until, d);
+}
+
 /// So one is that has taken an acknowledgement and still counts the packet in flight.
 #[verifier::spinoff_prover]
 pub proof fn lemma_waited_uncounted_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, m: int)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         !ending(h.take(at), cfg, l, l.acts.take(i)) && !no_path(h.take(at), cfg, l, l.acts.take(i)),
         0 <= m < pkts(h.take(at), l.acts.take(i)).len(),
         uncounted(h.take(at), cfg, l, l.acts.take(i), pkts(h.take(at), l.acts.take(i))[m]),
@@ -80,7 +96,7 @@ pub proof fn lemma_waited_uncounted_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 pub proof fn lemma_waited_unprobed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         ({
             let (g, a) = (h.take(at), l.acts.take(i));
             &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a)
@@ -129,7 +145,7 @@ pub open spec fn unretired(g: Seq<Ev>, a: Seq<Act>, seq: u64, n: int, m: int) ->
 pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, seq: u64, n: int, m: int)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         ({
             let (g, a) = (h.take(at), l.acts.take(i));
             &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)
@@ -202,7 +218,7 @@ proof fn lemma_window_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
 pub proof fn lemma_waited_unstopped_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64, n: int)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         may_do(h.take(at), cfg, l, l.acts.take(i)),
         ({
             let fo = frames_out(h.take(at), l.acts.take(i));
@@ -224,7 +240,7 @@ pub proof fn lemma_waited_unstopped_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 pub proof fn lemma_waited_creditless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, n: u64)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         may_do(h.take(at), cfg, l, l.acts.take(i)),
         params_ok(cfg),
         ({
@@ -247,7 +263,7 @@ pub proof fn lemma_waited_creditless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 pub proof fn lemma_waited_windowless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64, n: u64)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         may_do(h.take(at), cfg, l, l.acts.take(i)),
         params_ok(cfg),
         ({
@@ -279,7 +295,7 @@ proof fn lemma_undone_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
 pub proof fn lemma_waited_undone_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         ({
             let (g, a) = (h.take(at), l.acts.take(i));
             &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)

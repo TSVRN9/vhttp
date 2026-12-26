@@ -207,24 +207,24 @@ pub open spec fn known(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer) 
 }
 
 /// The answers of a unit come last.
-proof fn lemma_replies_last(p0: Option<SpecQuicServer>, q: SpecQuicServer, b: Seq<Act>, i: int)
+proof fn lemma_replies_last(p0: Option<SpecQuicServer>, q: SpecQuicServer, b: Seq<Act>, i: int, at: Option<int>)
     requires
-        b.len() <= i < (b + said_acts(p0, q, b)).len(),
-        (b + said_acts(p0, q, b))[i] is Reply,
+        b.len() <= i < (b + said_acts(p0, q, b, at)).len(),
+        (b + said_acts(p0, q, b, at))[i] is Reply,
     ensures
         q.h3s.conn.v_phase_spec() is Open,
-        calm_on((b + said_acts(p0, q, b)).take(i), b + said_acts(p0, q, b)),
+        calm_on((b + said_acts(p0, q, b, at)).take(i), b + said_acts(p0, q, b, at)),
 {
     if !(q.h3s.conn.v_phase_spec() is Open) {
         lemma_reads_kind(read_last(p0, q), b, all_ids());
-        assert((b + said_acts(p0, q, b))[i] == said_acts(p0, q, b)[i - b.len()]);
+        assert((b + said_acts(p0, q, b, at))[i] == said_acts(p0, q, b, at)[i - b.len()]);
         return;
     }
     let (r, p) = (reads_to(read_now(q), b, all_ids()), replies_to(q, b, all_ids()));
-    let c = b + said_acts(p0, q, b);
+    let c = b + said_acts(p0, q, b, at);
     lemma_reads_kind(read_now(q), b, all_ids());
     lemma_replies_kind(q, b, all_ids());
-    assert(said_acts(p0, q, b) == r + p);
+    assert(said_acts(p0, q, b, at) == r + p);
     if i < b.len() + r.len() {
         assert(c[i] == r[i - b.len()]);
     }
@@ -235,10 +235,10 @@ proof fn lemma_replies_last(p0: Option<SpecQuicServer>, q: SpecQuicServer, b: Se
 
 /// A `Reply` of the unit just done.
 #[verifier::spinoff_prover]
-proof fn lemma_reply_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServer, i: int)
+proof fn lemma_reply_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServer, i: int, at: Option<int>)
     requires
         known(h, cfg, l, q),
-        l.acts == b + said_acts(p0, q, b),
+        l.acts == b + said_acts(p0, q, b, at),
         b.len() <= i < l.acts.len(),
         l.acts[i] is Reply,
     ensures
@@ -246,7 +246,7 @@ proof fn lemma_reply_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, p0:
 {
     let id = l.acts[i]->Reply_id;
     reveal(known);
-    lemma_replies_last(p0, q, b, i);
+    lemma_replies_last(p0, q, b, i, at);
     let (r, p) = (reads_to(read_now(q), b, all_ids()), replies_to(q, b, all_ids()));
     lemma_reads_kind(read_now(q), b, all_ids());
     let k = i - b.len() - r.len();
@@ -580,7 +580,7 @@ proof fn lemma_new_reply(old: SpecServer, u: Unit, new: SpecServer, w: World, g:
     let c = choose|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j;
     lemma_who_in(new, w2, c);
     lemma_known_at(new, g, c);
-    lemma_reply_owed(new.hist, new.cfg, g.ls[j], b, conn_in(old, c), new.slots[c].q, n);
+    lemma_reply_owed(new.hist, new.cfg, g.ls[j], b, conn_in(old, c), new.slots[c].q, n, taken_up(old, new));
 }
 
 /// A transmit unit's acts are its datagrams.

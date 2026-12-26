@@ -123,6 +123,7 @@ impl Connection {
         &&& c.recv_i.received_pns() == o.recv_i.received_pns()
         &&& c.recv_h.received_pns() == o.recv_h.received_pns()
         &&& c.recv_1.received_pns() == o.recv_1.received_pns()
+        &&& o.paths.state_spec(o.hs_path) is Validated ==> c.paths.state_spec(o.hs_path) is Validated
         // Nor does it bring back a connection that ended.
         &&& c.lc.phase_spec() is Open || c.lc.phase_spec() is Closing ==> o.lc.phase_spec() is Open || o.lc.phase_spec() is Closing
     }
@@ -180,6 +181,39 @@ impl Connection {
         // RFC 9000 §9.3: the packets draw at most two of the turn's four challenges; `ask_moved` has the others.
         &&& o.chal_used <= 2 ==> c.chal_used <= 2
         &&& Connection::idle_rx(o, c)
+        &&& Connection::shut_rx(o, c)
+    }
+
+    /// The closing or draining period, once it begins, has a fixed end (`shut_went`).
+    pub(super) open(super) spec fn shut_on(o: Connection, c: Connection) -> bool {
+        shut_went(o.phase_spec(), o.lc.deadline_spec(), o.now, c.phase_spec(), c.lc.deadline_spec(), c.now)
+    }
+
+    /// `shut_on` of an op that sends nothing: it sends no close either.
+    pub(super) open(super) spec fn shut_rx(o: Connection, c: Connection) -> bool {
+        &&& Connection::shut_on(o, c)
+        &&& c.phase_spec() is Open || c.phase_spec() is Closing ==> c.closes() == o.closes()
+    }
+
+    pub(super) proof fn lemma_dgram_shut(o: Connection, c: Connection)
+        requires
+            Connection::dgram_frame(o, c),
+        ensures
+            Connection::shut_rx(o, c),
+    {
+        reveal(Connection::dgram_frame);
+    }
+
+    /// ... and that end is after the call that began it (`conn_shut_now`).
+    pub(super) open(super) spec fn shut_after(o: Connection, c: Connection) -> bool {
+        shut_now(o.phase_spec(), c.phase_spec(), c.lc.deadline_spec(), c.now)
+    }
+
+    pub(super) proof fn lemma_shut_view(o: Connection, c: Connection)
+        ensures
+            Connection::shut_after(o, c) <==> conn_shut_now(o.view_spec(), c.view_spec()),
+    {
+        super::bridge::lemma_bridge_phase_spec();
     }
 
     /// No packet number was recorded.

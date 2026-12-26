@@ -20,9 +20,9 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 
 verus! {
 
-/// A read of a stream or an answer to a request.
+/// A read of a stream, an answer to a request, or the client's Stateless Reset: what a unit ends with.
 pub open spec fn is_said(x: Act) -> bool {
-    x is Read || x is Reply
+    x is Read || x is Reply || x is Reset
 }
 
 /// `m` is `l` with reads and answers after its acts.
@@ -31,6 +31,11 @@ pub open spec fn said_on(l: Life, m: Life) -> bool {
     &&& l.acts.len() <= m.acts.len()
     &&& forall|i: int| 0 <= i < l.acts.len() ==> #[trigger] m.acts[i] == l.acts[i]
     &&& forall|i: int| l.acts.len() <= i < m.acts.len() ==> is_said(#[trigger] m.acts[i])
+}
+
+/// The resets among the acts `a` from the `k`th on are by datagrams of the first `n` events.
+pub open spec fn resets_by(n: int, a: Seq<Act>, k: int) -> bool {
+    forall|i: int| k <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Reset { at } ==> 0 <= at < n)
 }
 
 /// The lives `b` are `a` with reads and answers after the acts of each.
@@ -58,9 +63,9 @@ pub proof fn lemma_replies_kind(q: SpecQuicServer, a: Seq<Act>, x: int)
     }
 }
 
-pub proof fn lemma_said_kind(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>)
+pub proof fn lemma_said_kind(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<int>)
     ensures
-        forall|i: int| 0 <= i < said_acts(p, q, a).len() ==> is_said(#[trigger] said_acts(p, q, a)[i]),
+        forall|i: int| 0 <= i < said_acts(p, q, a, at).len() ==> is_said(#[trigger] said_acts(p, q, a, at)[i]),
 {
     lemma_reads_kind(read_now(q), a, all_ids());
     lemma_reads_kind(read_last(p, q), a, all_ids());
@@ -70,11 +75,17 @@ pub proof fn lemma_said_kind(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Se
 pub proof fn lemma_says(old: SpecServer, new: SpecServer, w: World)
     ensures
         says(w.ls, said_next(old, new, w).ls),
+        forall|j: int| 0 <= j < w.ls.len() ==> resets_by(new.hist.len() as int, #[trigger] said_next(old, new, w).ls[j].acts, w.ls[j].acts.len() as int),
 {
     let b = said_next(old, new, w).ls;
-    assert forall|j: int| 0 <= j < b.len() implies said_on(w.ls[j], #[trigger] b[j]) by {
+    assert forall|j: int| 0 <= j < b.len() implies said_on(w.ls[j], #[trigger] b[j]) && resets_by(
+        new.hist.len() as int, b[j].acts, w.ls[j].acts.len() as int) by {
         if led(w, j) {
-            lemma_said_kind(conn_in(old, leader(w, j)), new.slots[leader(w, j)].q, w.ls[j].acts);
+            let (p, q, a, at) = (conn_in(old, leader(w, j)), new.slots[leader(w, j)].q, w.ls[j].acts, taken_up(old, new));
+            lemma_said_kind(p, q, a, at);
+            lemma_reads_kind(read_now(q), a, all_ids());
+            lemma_reads_kind(read_last(p, q), a, all_ids());
+            lemma_replies_kind(q, a, all_ids());
         }
     }
 }
@@ -118,6 +129,7 @@ proof fn lemma_said_life(h: Seq<Ev>, owner: Map<int, int>, l: Life, m: Life, j: 
         ticks_ok(h, l),
         owns(h, owner, l, j),
         said_on(l, m),
+        resets_by(h.len() as int, m.acts, l.acts.len() as int),
         m.acts.len() > l.acts.len() ==> !over(l),
     ensures
         ticks_ok(h, m),
@@ -145,8 +157,8 @@ proof fn lemma_said_life(h: Seq<Ev>, owner: Map<int, int>, l: Life, m: Life, j: 
     } else {
         assert(m.acts.last() == xs.last());
     }
-    assert forall|i: int, at: int| 0 <= i < m.acts.len() && #[trigger] takes(m.acts[i], at) implies 0 <= at < h.len() && owner.contains_key(at)
-        && owner[at] == j by {
+    assert forall|i: int, at: int| 0 <= i < m.acts.len() && #[trigger] takes(m.acts[i], at) implies 0 <= at < h.len() && (m.acts[i] is Reset
+        || owner.contains_key(at) && owner[at] == j) by {
         if i < n {
             assert(takes(l.acts[i], at));
         } else {
@@ -163,6 +175,7 @@ proof fn lemma_said_world(s: SpecServer, w: World, w2: World)
         w2.owner == w.owner,
         says(w.ls, w2.ls),
         forall|j: int| 0 <= j < w.ls.len() && !led(w, j) ==> w2.ls[j] == #[trigger] w.ls[j],
+        forall|j: int| 0 <= j < w.ls.len() ==> resets_by(s.hist.len() as int, #[trigger] w2.ls[j].acts, w.ls[j].acts.len() as int),
     ensures
         world_ok(s, w2),
         grows(w.ls, w2.ls),
@@ -174,7 +187,7 @@ proof fn lemma_said_world(s: SpecServer, w: World, w2: World)
         w2.ls[j],
     ) && over(w2.ls[j]) == over(w.ls[j]) && acts_idle(w.ls[j].acts, w2.ls[j].acts) && born(w2.ls[j]) == born(w.ls[j]) by {
         assert(ticks_ok(s.hist, w.ls[j]) && owns(s.hist, w.owner, w.ls[j], j));
-        assert(said_on(w.ls[j], w2.ls[j]));
+        assert(said_on(w.ls[j], w2.ls[j]) && resets_by(s.hist.len() as int, w2.ls[j].acts, w.ls[j].acts.len() as int));
         if led(w, j) {
             let c = choose|c: ConnId| #[trigger] w.who.contains_key(c) && w.who[c] == j;
             assert(!over(w.ls[w.who[c]]));
@@ -199,6 +212,7 @@ proof fn lemma_told_said(s: SpecServer, w: World, w2: World)
         w2.owner == w.owner,
         says(w.ls, w2.ls),
         forall|j: int| 0 <= j < w.ls.len() && !led(w, j) ==> w2.ls[j] == #[trigger] w.ls[j],
+        forall|j: int| 0 <= j < w.ls.len() ==> resets_by(s.hist.len() as int, #[trigger] w2.ls[j].acts, w.ls[j].acts.len() as int),
     ensures
         sends_told(s, w2),
         grows(w.ls, w2.ls),
@@ -290,6 +304,7 @@ pub proof fn lemma_told_unit(old: SpecServer, u: Unit, new: SpecServer, w: World
     lemma_moved(old, u, new, w);
     if !(u is Transmit || u is Observe) {
         reveal(acts_next);
+        lemma_says(old, new, m);
         lemma_told_said(new, m, w2);
         lemma_said_unit(old, new, w, m, w2);
     }

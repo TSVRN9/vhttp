@@ -1,8 +1,8 @@
 diff --git a/crates/tls/src/flight_s.rs b/crates/tls/src/flight_s.rs
-index e0e647a7a..db98e8104 100644
+index 8963b29d5..38a77e320 100644
 --- a/crates/tls/src/flight_s.rs
 +++ b/crates/tls/src/flight_s.rs
-@@ -1275,7 +1275,6 @@ fn flight_events_b(
+@@ -1271,7 +1271,6 @@ fn flight_events_b(
      }
      let e4 = TlsEvent::Secrets { level: Level::OneRtt, keys: k4 };
      wipe32(c_ap);

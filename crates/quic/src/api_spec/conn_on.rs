@@ -208,7 +208,7 @@ pub proof fn lemma_timed_reset(a: SpecConn, b: SpecConn, tail: Seq<u8>, now: u64
     requires
         conn_step_on_reset_candidate(a, b, tail, now),
     ensures
-        timed_to(a, b, 0),
+        timed_to(a, b, now),
 {
     lemma_unfold_v_now_spec(a);
     lemma_unfold_v_now_spec(b);

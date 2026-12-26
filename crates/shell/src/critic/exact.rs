@@ -383,7 +383,7 @@ pub open spec fn heard_ix(y: Story, k: int, c: ConnId) -> int {
     if y.units[k] is Datagram {
         y.run[k].hist.len() as int
     } else {
-        stash_ix(y.run[k].hist, lives_by(y, k).owner, lives_by(y, k).who[c], y.run[k].slots[c].q)
+        stash_ix(y.run[k].hist, lives_by(y, k).owner, lives_by(y, k).who[c], y.run[k].slots[c])
     }
 }
 

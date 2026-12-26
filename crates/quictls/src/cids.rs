@@ -38,7 +38,7 @@ use quic::api_spec::p4d::SpecKeyPhase;
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{
-    adds_of, cids_kept, cids_same, conn_cids_by, conn_cids_ran, conn_close_kept, conn_issued_by, conn_rx_ended, first_same, lemma_adds_at,
+    adds_of, cids_kept, cids_same, conn_cids_by, conn_cids_ran, conn_close_kept, conn_issued_by, conn_rx_ended, conn_tail_ended, first_same, lemma_adds_at,
     lemma_adds_exists,
     lemma_adds_in, lemma_cids_by_log, lemma_cids_by_mono, lemma_cids_by_reset, lemma_cids_by_trans, lemma_cids_ran_trans,
     lemma_poll_reset, lemma_reset_routed, rand_cids, reset_inv, reset_kept, tokens_kept, v_cids_inv,
@@ -160,6 +160,17 @@ pub proof fn lemma_cids_by_rand(a: SpecConn, b: SpecConn, part: Seq<u8>, r: Spec
     lemma_cids_by_mono(a, b, rand_cids(part), qs_rand_cids(r));
 }
 
+/// `conn_cids_ran` for one draw's ranges holds for the call's.
+proof fn lemma_cids_ran_rand(a: SpecConn, b: SpecConn, part: Seq<u8>, r: SpecRand)
+    requires
+        conn_cids_ran(a, b, rand_cids(part)),
+        part == r.conn || part == r.refeed || part == r.complete,
+    ensures
+        conn_cids_ran(a, b, qs_rand_cids(r)),
+{
+    lemma_rand_cids_in(r);
+}
+
 /// A step that keeps the CIDs' record, the datagrams sent and what each CRYPTO stream was written keeps the CIDs.
 proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
     requires
@@ -254,12 +265,13 @@ pub proof fn lemma_refeed_cids(
 
 /// The pipeline's two steps issue from its draw only.
 #[verifier::spinoff_prover]
-proof fn lemma_mid_cids(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn, c2: SpecConn)
+pub proof fn lemma_mid_cids(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn, c2: SpecConn)
     requires
         pipe_mid(c0, rx, d, path, now, rand, c1, c2),
     ensures
         conn_cids_by(c0, c1, rand_cids(rand)),
-        conn_cids_by(c1, c2, rand_cids(rand)),
+        conn_cids_ran(c1, c2, rand_cids(rand)),
+        conn_tail_ended(c1, c2),
 {
     reveal(quic::rfc_conn::conn_ends_last);
     lemma_logged_between(c0, c1, path, d.len() as usize, now, rx.packets, rx.error);
@@ -283,13 +295,14 @@ pub proof fn lemma_pipe_cids(
     requires
         h3s_step_receive_kp(o, keys, kp, f, nn, d, path, now, rand, n, kp1, f1),
     ensures
-        conn_cids_by(o.conn, n.conn, rand_cids(rand)),
+        conn_cids_ran(o.conn, n.conn, rand_cids(rand)),
+        conn_tail_ended(o.conn, n.conn),
 {
     reveal(h3s_step_receive_kp);
     let rx = rx_of_kp(o.conn, keys, kp, f, nn, d, now).0;
     let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(o.conn, rx, d, path, now, rand, c1, n.conn);
     lemma_mid_cids(o.conn, rx, d, path, now, rand, c1, n.conn);
-    lemma_cids_by_trans(o.conn, c1, n.conn, rand_cids(rand));
+    lemma_cids_ran_trans(o.conn, c1, n.conn, rand_cids(rand));
 }
 
 /// `issues_from` of the logs, from `conn_cids_by`.
@@ -321,6 +334,7 @@ pub proof fn lemma_receive_ids(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
         conn_cids_by(s.0.h3s.conn, new.h3s.conn, qs_rand_cids(r)),
         !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s.1.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt)
             ==> conn_cids_by(s.2.h3s.conn, new.h3s.conn, qs_rand_cids(r)),
+        new.tls.tp == old.tls.tp,
 {
     reveal(receive_step);
     let ks = qs_rand_cids(r);
@@ -345,6 +359,16 @@ pub proof fn lemma_receive_ids(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
     (s1, s2, s2b, s3, s3c)
 }
 
+/// `receive`'s first step.
+pub proof fn lemma_mid_pipe(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh),
+{
+}
+
 /// `receive`: the pipeline (`r.conn`), TLS's step, the refeed (`r.refeed`) and its feed, then `settle`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_issues_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
@@ -355,32 +379,16 @@ pub proof fn lemma_issues_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId,
         drew(old, new, qs_rand_cids(r)),
         issues_from(qlog(old), qlog(new), rand_ranges(r)),
         routed_kept(old, new),
-        conn_rx_ended(old.h3s.conn, new.h3s.conn),
+        conn_tail_ended(old.h3s.conn, new.h3s.conn),
 {
-    reveal(receive_step);
+    hide(receive_mid_kp);
     let ks = qs_rand_cids(r);
-    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
-        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    let (s1, s2, s2b, s3, s3c) = lemma_receive_ids(old, d, path, now, r, new, ev);
+    lemma_mid_pipe(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_pipe_cids(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp,
         s1.failed_lh);
-    lemma_cids_by_rand(old.h3s.conn, s1.h3s.conn, r.conn, r);
-    lemma_cids_by_trans(old.h3s.conn, s1.h3s.conn, s2.h3s.conn, ks);
-    if !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s2.v_conn_spec().v_live(
-        quic::payload::PacketKind::OneRtt,
-    ) {
-        lemma_refeed_cids(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp,
-            s2b.failed_lh);
-        lemma_cids_by_rand(s2.h3s.conn, s2b.h3s.conn, r.refeed, r);
-        let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
-            qs_ensures_feed(s2b, s3, tls::flight::Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
-        lemma_cids_by_trans(old.h3s.conn, s2.h3s.conn, s2b.h3s.conn, ks);
-        lemma_cids_by_trans(old.h3s.conn, s2b.h3s.conn, s3.h3s.conn, ks);
-    }
-    crate::qsg::kp::lemma_aead_close_kept(s3, s3c, now);
-    lemma_cids_by_trans(old.h3s.conn, s3.h3s.conn, s3c.h3s.conn, ks);
-    let s4 = SpecQuicServer { stash: new.stash, ..s3c };
-    lemma_settle_cids(s4, new, Seq::empty(), ev);
-    lemma_cids_by_trans(old.h3s.conn, s4.h3s.conn, new.h3s.conn, ks);
+    lemma_cids_ran_rand(old.h3s.conn, s1.h3s.conn, r.conn, r);
+    lemma_cids_ran_trans(old.h3s.conn, s1.h3s.conn, new.h3s.conn, ks);
     lemma_rand_cids_in(r);
     lemma_issues_of(old, new, ks, rand_ranges(r));
 }
@@ -413,7 +421,7 @@ pub proof fn lemma_issues_reset(old: SpecQuicServer, d: Seq<u8>, now: u64, new: 
         drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
-        conn_rx_ended(old.h3s.conn, new.h3s.conn),
+        conn_tail_ended(old.h3s.conn, new.h3s.conn),
 {
     reveal(qs_reset_step);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, d, now)
@@ -425,10 +433,10 @@ pub proof fn lemma_issues_reset(old: SpecQuicServer, d: Seq<u8>, now: u64, new: 
 /// The reset's pump ends nothing silently that its own step did not (`qs_ensures_on_reset_candidate`).
 pub proof fn lemma_reset_ended(c: SpecConn, m: SpecH3Server, n: SpecH3Server, ev: Seq<AppEvent>)
     requires
-        conn_rx_ended(c, m.conn),
+        conn_tail_ended(c, m.conn),
         h3s_step_pump(m, n, Seq::empty(), ev),
     ensures
-        conn_rx_ended(c, n.conn),
+        conn_tail_ended(c, n.conn),
 {
     lemma_pump_cids(m, n, Seq::empty(), ev);
 }
@@ -629,7 +637,7 @@ pub proof fn lemma_issues_end(old: SpecQuicServer, new: SpecQuicServer, now: u64
 /// The pipeline's part of `accept`: the connection `c0` it created holds one CID, the draw's first, and the client's
 /// original DCID; the datagram that opened it issued from `rand` only.
 #[verifier::spinoff_prover]
-proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
+pub proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
     k: Seq<Option<SpecKeyPair>>, c: SpecConn) -> (c0: SpecConn)
     requires
         accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
@@ -651,6 +659,9 @@ proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
         c0.rx_log.len() == 0,
         quic::conn::conn_rx_ended(c0, c),
         c0.v_phase_spec() is Open,
+        c0.v_closes() == 0,
+        c0.now <= now,
+        quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c),
         log_crypto(c0.out_log, c0.tls_out),
         c0.tls_out.key == c0.cids.local_cids.reset_key_spec(),
         initial_od(d) == Some(c0.v_odcid_spec()),

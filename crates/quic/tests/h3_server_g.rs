@@ -724,7 +724,7 @@ fn exchange(w: &mut work::Meter, p: bool, s: &mut H3Server, pn: u64, f: Vec<Fram
     let mut steps = 0;
     while w.run(|| quic::api::conn::ConnApi::has_backlog(s.conn(), Tracked::assume_new())) {
         w.call(p, || s.pump(app));
-        w.call(p, || H3ServerApi::backlog_step(&mut s.0, Tracked::assume_new()));
+        w.call(p, || H3ServerApi::backlog_step(&mut s.0, now, Tracked::assume_new()));
         steps += 1;
         assert!(steps <= 4096, "the backlog never drained");
     }

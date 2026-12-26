@@ -410,7 +410,7 @@ pub proof fn lemma_ran_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
     ensures
         v1.log == old.log,
         quic::conn::conn_ld_pumped(old.h3s.conn, v1.h3s.conn),
-        new.h3s.conn.v_phase_spec() is Open ==> v1.h3s.conn.now == old.h3s.conn.now,
+        v1.h3s.conn.now == clamped(now, old.h3s.conn.now),
         v1.h3s.conn.rx_log == old.h3s.conn.rx_log,
         ran(v1, new, now),
 {
@@ -472,7 +472,7 @@ proof fn lemma_accept_parts(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp:
 
 /// The clock starts at the datagram's time.
 #[verifier::spinoff_prover]
-proof fn lemma_accept_clock(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
+pub(super) proof fn lemma_accept_clock(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
     requires
         accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
     ensures

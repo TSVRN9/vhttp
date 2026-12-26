@@ -272,7 +272,8 @@ pub open spec fn conn_pn_spent(c: SpecConn, k: PacketKind) -> bool {
 /// A Closed connection stays Closed, and what is left to free of it (`backlog_step`'s measure) never grows, so the pumps
 /// that free it are bounded and its slot goes (RFC 9000 §10: an ended connection's state is discarded).
 pub open spec fn conn_ended_less(old: SpecConn, new: SpecConn) -> bool {
-    old.v_phase_spec() is Closed ==> {
+    &&& shut_went(old.v_phase_spec(), old.lc.lc.deadline_spec(), old.now, new.v_phase_spec(), new.lc.lc.deadline_spec(), new.now)
+    &&& old.v_phase_spec() is Closed ==> {
         &&& new.v_phase_spec() is Closed
         &&& new.v_rx_measure() <= old.v_rx_measure()
         &&& new.v_crypto_backlog() <= old.v_crypto_backlog()
@@ -282,11 +283,27 @@ pub open spec fn conn_ended_less(old: SpecConn, new: SpecConn) -> bool {
     }
 }
 
+/// The closing or draining period that this call began ends after the call's own time.
+pub open spec fn conn_shut_now(old: SpecConn, new: SpecConn) -> bool {
+    shut_now(old.v_phase_spec(), new.v_phase_spec(), new.lc.lc.deadline_spec(), new.now)
+}
+
 /// The ground of a silent end off the timers, for every op but `poll_transmit` and `on_timeout` (`v_timed_out`): a
 /// connection it Closed is `conn_stranded`. It composes, as a Closed connection keeps its paths and the peer's IDs.
 pub open spec fn conn_rx_ended(old: SpecConn, new: SpecConn) -> bool {
+    &&& conn_tail_ended(old, new)
+    // §10.2.2: a closing connection hears no packet's CONNECTION_CLOSE; only a reset token still drains it.
+    &&& new.v_phase_spec() is Draining ==> old.v_phase_spec() is Draining || old.v_phase_spec() is Open
+}
+
+/// `conn_rx_ended` less its last part: what a call that takes a reset token (§10.3.1) keeps too.
+pub open spec fn conn_tail_ended(old: SpecConn, new: SpecConn) -> bool {
     &&& conn_ended_less(old, new)
+    // §10.2: only `poll_transmit` sends a close.
+    &&& new.v_phase_spec() is Open || new.v_phase_spec() is Closing ==> new.v_closes() == old.v_closes()
     &&& new.v_phase_spec() is Closed && (old.v_phase_spec() is Closed ==> conn_stranded(old)) ==> conn_stranded(new)
+    // §10.2: the closing and the draining period end by the timers, or when no packet number is left.
+    &&& new.v_phase_spec() is Closed ==> old.v_phase_spec() is Closed || old.v_phase_spec() is Open
 }
 
 /// The same for `poll_transmit`: a connection it Closed had a live space that can number no packet.
@@ -933,6 +950,7 @@ proof fn lemma_v_peer_open_at(v: SpecConn, b: bool)
 
 /// (a) over the view: per type, open <= room <= our `initial_max_streams_*` <= `local_streams_max(b)`:
 /// `H3_MAX_PEER_STREAMS`, `H3_MAX_PEER_UNI` (RFC 9000 §4.6, RFC 9114 §6.2).
+#[verifier::spinoff_prover]
 pub proof fn lemma_v_peer_open_le_limit(v: SpecConn)
     requires
         conn_peer_inv(v),
@@ -1150,7 +1168,9 @@ impl Connection {
     pub(super) proof fn lemma_conn_rx_ended(o: Connection, c: Connection)
         ensures
             Connection::rx_ended(o, c) <==> conn_rx_ended(o.view_spec(), c.view_spec()),
+            Connection::tail_ended(o, c) <==> conn_tail_ended(o.view_spec(), c.view_spec()),
     {
+        super::bridge::lemma_bridge_closes();
         super::bridge::lemma_bridge_phase_spec();
         Connection::lemma_ended_less_view(o, c);
         Connection::lemma_stranded_view(o);
@@ -1216,9 +1236,11 @@ impl Connection {
     pub(super) proof fn lemma_rx_ended_kept(o: Connection, c: Connection)
         requires
             c.phase_spec() is Closed ==> o.phase_spec() is Closed && c.paths == o.paths && c.peer_cids.entries() == o.peer_cids.entries(),
+            c.phase_spec() is Open || c.phase_spec() is Closing ==> c.closes() == o.closes(),
             Connection::ended_less(o, c),
         ensures
-            conn_rx_ended(o.view_spec(), c.view_spec()),
+            conn_tail_ended(o.view_spec(), c.view_spec()),
+            (c.phase_spec() is Draining ==> o.phase_spec() is Draining || o.phase_spec() is Open) ==> conn_rx_ended(o.view_spec(), c.view_spec()),
     {
         assert(c.phase_spec() is Closed ==> forall|q: PathId| #[trigger] c.is_home(q) == o.is_home(q));
         Connection::lemma_conn_rx_ended(o, c);
@@ -1511,6 +1533,7 @@ impl Connection {
         &&& c.events == o.events
         &&& Connection::no_revival(o, c)
         &&& Connection::tx_ground(o, c)
+        &&& Connection::shut_on(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
                 Some(s1) => {
@@ -1575,6 +1598,7 @@ impl Connection {
             o.wf(),
             Connection::streams_left(o, c),
             Connection::tx_ground(o, c),
+            Connection::shut_on(o, c),
             if c.streams == o.streams { polled_more(o.polled@, c.polled@) } else { c.polled@.len() == 0 },
         ensures
             Connection::streams_tx_in(o, c),

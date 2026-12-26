@@ -91,6 +91,8 @@ pub open spec fn tx_sealed(old: SpecQuicServer, now: u64, new: SpecQuicServer, s
     let v = qs_updated(old, now, true);
     &&& sent ==> out.len() == packets_len(ps) && out == sealed_all(ps, v) && sealed_under(new.log, ps, v) && sealed_in_use(ps, old)
     &&& sent ==> tx_counted(v, new, ps, out)
+    // nor does it go while a space it is not of, but in use, can number no packet more
+    &&& sent ==> super::qs_nums::nums_told(old)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
@@ -404,6 +406,7 @@ pub proof fn lemma_tx_sealed_of(old: SpecQuicServer, now: u64, m: SpecQuicServer
         m.keys == old.keys,
         m.log == old.log,
         r is Some ==> out.len() == packets_len(new.h3s.conn.v_out_log().last().packets),
+        r is Some ==> super::qs_nums::nums_told(old),
     ensures
         tx_sealed(old, now, new, r is Some, out),
 {

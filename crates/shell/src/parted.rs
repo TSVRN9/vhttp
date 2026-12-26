@@ -177,23 +177,43 @@ pub open spec fn parted(h: Seq<Ev>, l: Life) -> bool {
     l.out.contains_key(3) ==> exists|gs: Seq<u64>| #[trigger] past_these(h, l, gs)
 }
 
+/// Two lists of GOAWAYs after one preamble are one list.
+#[verifier::spinoff_prover]
+proof fn lemma_one_list(p: Seq<u8>, a: Seq<u64>, b: Seq<u64>)
+    requires
+        varints(a),
+        varints(b),
+        p + goaway_frames(a) == p + goaway_frames(b),
+    ensures
+        a == b,
+{
+    hide(goaway_frames);
+    hide(varints);
+    assert((p + goaway_frames(a)).skip(p.len() as int) =~= goaway_frames(a));
+    assert((p + goaway_frames(b)).skip(p.len() as int) =~= goaway_frames(b));
+    lemma_same_goaways(a, b);
+}
+
 /// `goaways_ok`.
+#[verifier::spinoff_prover]
 proof fn lemma_goaways_life(h: Seq<Ev>, l: Life)
     requires
         parted(h, l),
     ensures
         goaways_ok(h, l),
 {
+    // the list that `parted` names is any list the stream holds: what a frame is, and what was read, is not asked here
+    hide(goaway_frames);
+    hide(ctrl_preamble);
+    hide(read_before_stop);
+    hide(varints);
     reveal(parted);
     if l.out.contains_key(3) {
         let g = choose|gs: Seq<u64>| #[trigger] past_these(h, l, gs);
         assert forall|gs: Seq<u64>, i: int, id: u64| #![trigger goaway_frames(gs), gs[i], l.out.contains_key(id)]
             l.out[3] == ctrl_preamble() + goaway_frames(gs) && varints(gs) && 0 <= i < gs.len() implies gs[i] % 4 == 0 && (id % 4 == 0
                 && (l.out.contains_key(id) || read_before_stop(h, l.acts, id)) ==> id < gs[i]) by {
-            let p = ctrl_preamble();
-            assert((p + goaway_frames(gs)).skip(p.len() as int) =~= goaway_frames(gs));
-            assert((p + goaway_frames(g)).skip(p.len() as int) =~= goaway_frames(g));
-            lemma_same_goaways(gs, g);
+            lemma_one_list(ctrl_preamble(), gs, g);
             assert(past_one(h, l, g[i], id));
         }
     }

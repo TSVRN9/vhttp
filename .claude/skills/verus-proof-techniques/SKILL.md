@@ -375,6 +375,9 @@ the long run.
 **A new conjunct in a step relation of quic needs its witness.** `conn_vocab::sat` builds an open connection; `dev.sh` lists it as NOT RECHECKED. Run `scripts/quick.sh quic/api_spec::conn_vocab::sat` at once; for a conjunct of
 `master::recovery_proved` or `accounts_proved`: `shell/critic::{get::whole, alert, hello, goodbye, decided}` and `shell/story`.
 
+Measured on small lemmas too: `shell::gone_waited::lemma_waited_here`, three lines, 150% with `hide` of three specs (two of them recursive), 1.5% with none; `lemma_slot_waited` and `lemma_timed_waited` of the same file
+150% with seven and nine, 9% with none and with `hide(server_ok_run)` alone (dev, seed 0). Write a new lemma without any, and only then try one.
+
 **A body whose cost jumps at any edit: split the exec code, do not `hide`.** When: one more linear clause in a callee's ensures (a byte clause) takes a fn from 57% to over 150%, and each set of `hide`s gives another number, most of
 them worse. Move: first take the new clause out of the fn alone; if it still fails, the arithmetic is not the cause. Then move the exec choice into a fn of its own that returns the decision (`Option<Level>`), and each arm's proof
 into one lemma over views, so the fn is a `match` of a call and a lemma. `quictls::qsg::pump::pump_crypto` 57% before the clause, 133.5% with it, 51% to 150% under nine sets of hides, 27% as `pump_next` + `lemma_pump_idle` +
@@ -439,10 +442,43 @@ return may leave a copy. Cut where the secret stays with one owner. A lone `hide
 - **A cut that shows on seed 0 can raise the dearest seed.** `QuicServerG::accept` without one `hide`: 65.6% to 59.1% in dev.sh, and 7.03M to 7.15M over the seeds. A split (`open_first`) took it off the list. For a fn
   near 7M judge only by `rlimit-seeds.sh`. When the part split off makes keys, let the caller own the slots and pass `&mut`: a key returned by value is one more copy nobody wipes.
 
+
+**From cl-r9 (dev, seed 0).** A big witness passed in as a parameter and not returned with its ensures: 124% to 41%. A lemma over a huge step relation: one lemma that opens it and gives a flat predicate, a second that does the
+arithmetic. A lemma that names `rx_of_kp(..)` ran out until it was stated over an abstract `rx: SpecRx`. Two `forall`-made closed predicates are equal only with the triggers of both. A `forall` with two parts triggered on
+`w.ls[j].acts[i]` did not match; one `forall` per named spec fn did. `Map::submap_of` may not fire by itself (`lives::lemma_sub`). In an exec fn, a getter pair with its proof in a small fn of its own turned a hang into 67%.
+**`dev.sh` does not compile the modules it is not given.** Two pushed commits were red though every module in them was green: callers of a changed signature (`closing_read.rs`), and a new `pub spec fn` in `master` whose name a glob import of
+another crate already had (E0659, `closed_for`). Before a push: grep the name in all crates (`grep -rnE 'fn NAME\b' crates`) and all callers, and run `cargo check` or `scripts/quick.sh` of the crate and of the ones above it. A `use` that names a
+proof fn fails in the plain `cargo check` too (it is erased): glob the module.
+
 60. **Print the whole spec before you trim a lemma's `requires`.** A lemma cut below what its spec asks runs out of rlimit, it does not say "false", so each
     try after that measures nothing (move 39). `shell::critic::alert::lemma_sent_parts`: `sent_allowed` was read up to a page's end, five clauses short, and
     all of ten tries with other hides ended at 150%. With the facts back: 77% as it was, 39% with the witness in place of an `exists`, 12% with `hide(wire)` too (all in
     dev); a second hide put it over again. What named `wire` was the profile (move 15): thousands of `crypto!aes` instantiations in a lemma about frames.
+
+## From cl-peak
+- **A premise about a type's size can be asked at run time.** vstd specifies `core::mem::size_of`: its answer is the spec `size_of`. An exec `sizes_ok() -> r` with `r ==> sized()`, called once before
+  boot, makes `sized()` a fact where a theorem had it as a hypothesis (`loader::load::boot_mem::sizes_ok`, `Units::lays`). It folds to a constant.
+- **A peak, not a sum: `byteq::live`.** Where a step makes and drops buffers in a loop, the sum of the bytes asked says nothing. `within(a, b, keep, top)`: at most `keep` more held at the end, never more than `top` more on the way. It
+  composes: after `within(a, b, k1, t1)` and `within(b, c, k2, t2)` comes `within(a, c, k1 + k2, max(t1, k1 + t2))`. State a loop's invariant from the state before the loop. Write `32nat`, not `32`, in its arguments: they are generic.
+- **A chain of calls that each promise `within` doubles the cases at every call** (`a peak <= x or <= y`). State the running `within(*old(lv), *lv, kept, top)` every three or four calls (`rsa_arith_ok`: 7.1M on its worst seed to under 6M).
+- **A loop near the cap whose clauses speak of a recursive spec: one lemma that unfolds the spec one step for all of them**, and the spec hidden in the loop (`load::pem::lemma_scan`: `pem_scan` over 8M to 5.5M).
+- **A tracked token for a report** (`Budget::room(k)` gives a `Room` of `k` bytes; `byteq::room::copy_in(s, Tracked(b.room(z)))`, `requires s.len() <= rm.bytes()`) replaces `ask(z)` beside a copy with no change to
+  the caller's sums, and then Verus refuses the copy without its report. Sixteen places in quic, tls and shell went over with no new proof line. A constructor that takes the Budget itself would have to be a cost
+  root of ct-check (tools/ct-driver/expected-budget.txt), and has steps it does not pay; the token avoids both.
+- **A split of a fn that holds a secret can break ct-check's reach** (tools/ct-driver/taint.txt): a helper with `&mut SigningKey`, or one that returns a value built beside the key, is a new fn the secret reaches. `load_end`
+  went back to one fn, and `hide(c_build_config)` paid for it (116% to 58%).
+- **A `return` inside a loop does not know that the ghost copy made before the loop is `old(x)`**: put `l0 == old(x)@` in the invariant when the ensures of the early exit needs it.
+- **What a text gate cannot see, ask of the MIR.** `ctmir` decodes the shipped build's dumps; a pass over them is one spec (`marks`, closed under calls), a fixpoint that is checked and not trusted, and a pin file compared both ways
+  (`ctmir::asks`). Write the prototype in Python over `target/ct/out/shipped/mir-*.json` first: it settles the rules in an hour and is a second opinion on the result.
+
+**From cl-r9 (dev, seed 0).** A big witness passed in as a parameter and not returned with its ensures: 124% to 41%. A lemma over a huge step relation: one lemma that opens it and gives a flat predicate, a second that does the
+arithmetic. A lemma that names `rx_of_kp(..)` ran out until it was stated over an abstract `rx: SpecRx`. Two `forall`-made closed predicates are equal only with the triggers of both. A `forall` with two parts triggered on
+`w.ls[j].acts[i]` did not match; one `forall` per named spec fn did. `Map::submap_of` may not fire by itself (`lives::lemma_sub`). In an exec fn, a getter pair with its proof in a small fn of its own turned a hang into 67%.
+**Hides were the whole cost (move 24), and the split hid it.** `shell::key_early::lemma_came_acts` passed on seed 0 with 2.7M and ran out on seeds 1, 2 and 3. More hides: 46%. Split with the hides kept: still 46%, and 30% for a piece with nothing to
+prove. The same pieces with no `hide` at all: under 4% each. A trivial piece that is dear means: take the hides out before you cut again.
+**`dev.sh` does not compile the modules it is not given.** Two pushed commits were red though every module in them was green: callers of a changed signature (`closing_read.rs`), and a new `pub spec fn` in `master` whose name a glob import of
+another crate already had (E0659, `closed_for`). Before a push: grep the name in all crates (`grep -rnE 'fn NAME\b' crates`) and all callers, and run `cargo check` or `scripts/quick.sh` of the crate and of the ones above it. A `use` that names a
+proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 
 ## From cl-r8
 - **Out of rlimit at a call: first ask whether each premise is there.** `H3ServerG::cancel` went from 3.0M to over 12M with a lemma call that asked for a fact true only with an exemption (`h3s_tx_all` at `None`) and
@@ -484,3 +520,13 @@ Leave such a `hide` out.
 To carry an invariant through many ops that already have a step relation (`written_same`, `crypto_kept`), add the conjunct
 `inv(old) ==> inv(new)` to the relation. It is reflexive and transitive by its form, so the composition lemmas hold as they are, and only
 the ops that move what the invariant reads have something to prove.
+
+## From cl-r7
+- **Reproduce a seed's failure in dev under that seed**: copy tools/dev.py to a scratch directory with `--smt-option smt.random_seed=N` among its Verus arguments. Ten seconds a try, against half an hour for
+  the crate; dev's figure and the gate's differ, so the gate still has the last word.
+- **Find the dear part of an exec fn by cutting it**: a temporary `assume(false)` before a call, after it, and at the end, one run each (never committed; escape-gate refuses it). `send_path_datagram`:
+  18%, 21%, 37%, and 78% whole, so half its cost was the last query. The ensures it had to unfold, asserted one after the other at the end: 66%.
+- **A `requires` of thirty clauses, each unfolded by every query**: two opaque halves and a lemma that opens each. `sat::lemma_sat_open_inv_zc`: out at 150% on seed 3, 20% after.
+- **An exec fn that takes the same step twice** (`H3ServerG::receive_rx`: the packets, then the reset tail) carries both step relations in every query after: one step in a fn of its own, 100% to 54% and 15%.
+- **`reveal` of an opaque conjunction for the whole body lets every conjunct loose.** `key_early::lemma_came_acts` needed three of `told_by`'s four and died on three seeds of five after a merge that did not touch it (150% in dev). Splits and
+  hides gave 9% to 50%, by the seed; `assert(the three) by { reveal(told_by); }` gave 5.5% on all of seven.

@@ -659,10 +659,7 @@ impl Connection {
             assert(path_ok(self.paths.path(q)));
         }
         let dcid = match self.paths.dcid(q) {
-            Some(d) => {
-                proof { Budget::ask(bud, crate::ask::m_cid()); }
-                slice_to_vec(d)
-            },
+            Some(d) => byteq::room::copy_in(d, Tracked(byteq::budget::Budget::room(bud, crate::ask::m_cid()))),
             None => {
                 proof {
                     assert(false);
@@ -937,6 +934,30 @@ impl Connection {
         crate::api_spec::p6::lemma_recv_count_grew(s0.paths.path(q).amp_trace, self.paths.path(q).amp_trace);
     }
 
+    /// ... said of the datagram `d` that holds what `q` owed: its one packet is `w`.
+    #[verifier::spinoff_prover]
+    proof fn lemma_response_slack(&self, s0: Connection, q: PathId, padded: bool, now: u64, d: SpecOutDatagram, w: SpecOutPacket)
+        requires
+            s0.wf(),
+            s0.paths.has(q),
+            *self == (Connection { paths: self.paths, ..s0 }),
+            self.paths.path(q).amp_trace == s0.paths.path(q).amp_trace + crate::api_spec::path_heard::owed_evs(s0.paths.path(q), padded, now),
+            d.packets == seq![w],
+            w.frames == path_frames_of(s0.paths.path(q)),
+        ensures
+            path_frames_of(s0.paths.path(q)).len() == n_path_frames(s0.paths.path(q)),
+            has_response(d) ==> self.slack(q),
+    {
+        lemma_path_frames_of(s0.paths.path(q));
+        if has_response(d) {
+            let (i, j) = choose|i: int, j: int|
+                0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j] is PathResponse;
+            assert(d.packets[i] == w);
+            assert(j < s0.paths.path(q).responses.len());
+            self.lemma_owed_slack(s0, q, padded, now);
+        }
+    }
+
     /// `send_path_datagram`'s events on its path (`path_heard::paths_sent`), split for the rlimit.
     #[verifier::spinoff_prover]
     proof fn lemma_path_heard(&self, s0: Connection, s1: Connection, d: SpecOutDatagram, w: SpecOutPacket, padded: bool, now: u64)
@@ -1164,15 +1185,7 @@ impl Connection {
             }
         }
         proof {
-            lemma_path_frames_of(s0.paths.path(q));
-            if has_response(d@) {
-                let (i, j) = choose|i: int, j: int|
-                    0 <= i < d@.packets.len() && 0 <= j < d@.packets[i].frames.len() && #[trigger] d@.packets[i].frames[j]
-                        is PathResponse;
-                assert(d@.packets[i] == w && w.frames == path_frames_of(s0.paths.path(q)));
-                assert(j < s0.paths.path(q).responses.len());
-                s1.lemma_owed_slack(s0, q, expand, now);
-            }
+            s1.lemma_response_slack(s0, q, expand, now, d@, w);
         }
         proof {
             s0.lemma_tx_held();
@@ -1181,7 +1194,7 @@ impl Connection {
             }
         }
         proof {
-            assert(self.complete == s0.complete) by {
+            assert(self.complete == s0.complete && self.settled()) by {
                 reveal(Connection::tx_frame);
             }
         }
@@ -1200,6 +1213,11 @@ impl Connection {
             }
             self.lemma_path_sent(o, s0, s1, d@, w);
             self.lemma_path_heard(s0, s1, d@, w, expand, now);
+            // The rest of the contract, a fact at a time (7.1M in one query at the end).
+            assert(Connection::path_counted(s0, *self, d@, now));
+            assert(Connection::streams_cut(s0, *self));
+            assert(o.paths.path(q).owed ==> self.paths.path(q).challenge is Some && self.paths.path(q).challenge.unwrap().2 == (out_datagram_len(d@)
+                == 1200));
         }
         d
     }
@@ -1305,6 +1323,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             old(self).sent(k).next_pn_spec() <= next <= pn_end(k),
+            old(self).tx_live(k),
         ensures
             final(self).wf(),
             final(self).settled(),
@@ -1331,6 +1350,7 @@ impl Connection {
         requires
             o.wf(),
             o.sent(k).next_pn_spec() <= next <= pn_end(k),
+            o.tx_live(k),
             c == (Connection { rs: c.rs, ..o }),
             ({
                 let r = c.rs;
@@ -1588,6 +1608,8 @@ impl Connection {
             conn_sent_held(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             // RFC 9002 §7.8: nothing more to send, so the window's use is known.
             conn_limited(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
+            // RFC 9000 §10.3.1: the reset token of the ID it went under counts from now on.
+            sent_marked(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
     {
         broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
@@ -1603,6 +1625,14 @@ impl Connection {
             Connection::lemma_streams_first(m, n, r);
             Connection::lemma_poll_ld(*old(self), m, n, *self, r);
             Connection::lemma_poll_done(*old(self), m, n, *self, now, r);
+        }
+        if let Some(d) = &r {
+            proof { crate::api::cost::lemma_rec_cost_values(); }
+            let ghost c = *self;
+            self.mark_went(d, Tracked(bud));
+            proof {
+                Connection::lemma_went_done(*old(self), c, *self, now, *d);
+            }
         }
         r
     }
@@ -1893,6 +1923,68 @@ impl Connection {
         }
     }
 
+    /// `lemma_added`'s part on the datagram alone (split from it: out of rlimit on one of five seeds, 1.7M on the others).
+    #[verifier::spinoff_prover]
+    proof fn lemma_added_dgram(
+        &self,
+        c: Connection,
+        d0: SpecOutDatagram,
+        v: SpecOutPacket,
+        d: SpecOutDatagram,
+        k: PacketKind,
+        left: usize,
+        room: usize,
+        can_pad: bool,
+        budget: usize,
+        pad0: bool,
+        pad1: bool,
+        eliciting: bool,
+        n: int,
+    )
+        requires
+            polled_placed(c.polled@, d0),
+            kinds_to(d0.packets, sp(k)),
+            init_first(d0.packets),
+            k is Initial ==> d0.packets.len() == 0,
+            d0.packets.len() <= 2,
+            out_datagram_sized(d0),
+            pad0 == has_eliciting_initial(d0.packets),
+            forall|n: nat| #[trigger] min_pn_len(c.sent(k).next_pn_spec(), c.sent(k).largest_acked_spec(), n)
+                ==> room + c.header_bytes_spec(k) + n + AEAD_TAG_LEN + 3 <= left,
+            left as int == budget - out_datagram_len(d0),
+            budget <= MAX_DATAGRAM,
+            Connection::packet_added(c, *self, k, room as nat, can_pad, n_elic(d0.packets), v, eliciting),
+            ({ let s = d0.packets; d.packets == s.push(v) }),
+            pad1 == (pad0 || (k is Initial && eliciting)),
+            forall|i: int, j: int|
+                0 <= i < d0.packets.len() && 0 <= j < d0.packets[i].frames.len() ==> !tx_data(#[trigger] d0.packets[i].frames[j]),
+            pad0 ==> can_pad,
+            n == n_elic(d0.packets) + if eliciting { 1int } else { 0 },
+        ensures
+            kinds_to(d.packets, sp(k) + 1),
+            n == n_elic(d.packets),
+            polled_placed(self.polled@, d),
+            out_datagram_sized(d),
+            out_datagram_len(d) <= budget,
+            pad1 == has_eliciting_initial(d.packets),
+            pad1 ==> can_pad,
+            init_first(d.packets),
+    {
+        reveal(Connection::packet_added);
+        let s = d0.packets;
+        assert(eliciting == elic(v));
+        assert(d.packets.drop_last() =~= s);
+        assert(d.packets.last() == v);
+        // `room_for`'s reservation, at the length `collect_frames` chose.
+        assert(min_pn_len(c.sent(k).next_pn_spec(), c.sent(k).largest_acked_spec(), v.pn_len as nat));
+        assert forall|m: int| 0 <= m < s.len() implies plain_frames((#[trigger] s[m]).frames) by {
+            assert(m < s.len() - 1 || m == s.len() - 1);
+        }
+        lemma_space_pushed(s, v, d, self.polled@, pad0, pad1, k, eliciting);
+        lemma_init_first_push(s, v, k, eliciting);
+        lemma_n_elic_push(s, v);
+    }
+
     /// `add_built_b`'s packet `v` of space `k` joined `d0` (split from it for the rlimit): `d` stays within `budget` and
     /// keeps what the next space needs.
     #[verifier::spinoff_prover]
@@ -1959,20 +2051,11 @@ impl Connection {
         assert(self.none_left(c, d, k, budget, can_pad, now)) by {
             reveal(Connection::none_left);
         }
+        self.lemma_added_dgram(c, d0, v, d, k, left, room, can_pad, budget, pad0, pad1, eliciting, n);
         reveal(Connection::packet_added);
         let s = d0.packets;
         assert(eliciting == elic(v));
         self.lemma_built_push(c, o, s, v);
-        assert(d.packets.drop_last() =~= s);
-        assert(d.packets.last() == v);
-        // `room_for`'s reservation, at the length `collect_frames` chose.
-        assert(min_pn_len(c.sent(k).next_pn_spec(), c.sent(k).largest_acked_spec(), v.pn_len as nat));
-        assert forall|m: int| 0 <= m < s.len() implies plain_frames((#[trigger] s[m]).frames) by {
-            assert(m < s.len() - 1 || m == s.len() - 1);
-        }
-        lemma_space_pushed(s, v, d, self.polled@, pad0, pad1, k, eliciting);
-        lemma_init_first_push(s, v, k, eliciting);
-        lemma_n_elic_push(s, v);
         self.lemma_built_unrec_push(c, s, v, k);
         reveal(Connection::space_done);
     }
@@ -3354,26 +3437,47 @@ impl Connection {
         None
     }
 
-    /// Every space a packet may go in has a packet number left.
-    fn pns_left(&self) -> (r: bool)
+    /// Every space a packet may go in can number one more: its numbers are not used up (RFC 9000 §12.3; below 1-RTT the key's
+    /// limit, RFC 9001 §6.6), and four bytes tell the next one (RFC 9000 §17.1).
+    #[verifier::spinoff_prover]
+    pub(super) fn pns_left(&self) -> (r: bool)
         requires
             self.wf(),
         ensures
-            r == (forall|k: PacketKind| #[trigger] self.tx_live(k) ==> self.sent(k).next_pn_spec() < pn_end(k)),
+            r ==> self.nums_left(),
+            !r ==> exists|k: PacketKind| #[trigger] self.tx_live(k) && self.pn_spent(k),
     {
-        let r = !(self.live_i && self.sent_next_pn(PacketKind::Initial) >= AEAD_CONF_LIMIT) && !(self.live_h && self.sent_next_pn(
-            PacketKind::Handshake,
-        ) >= AEAD_CONF_LIMIT) && !(self.is_tx_live(PacketKind::OneRtt) && self.sent_next_pn(PacketKind::OneRtt) >= PN_MAX);
+        let ghost (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
         proof {
-            assert(self.tx_live(PacketKind::Initial) == self.live_i);
-            assert(self.tx_live(PacketKind::Handshake) == self.live_h);
-            if r {
-                assert forall|k: PacketKind| #[trigger] self.tx_live(k) implies self.sent(k).next_pn_spec() < pn_end(k) by {
-                    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-                }
+            assert(self.tx_live(i) == self.live_i && self.tx_live(h) == self.live_h);
+        }
+        if self.live_i && self.next_pn_len(PacketKind::Initial).is_none() {
+            proof { assert(self.tx_live(i) && self.pn_spent(i)); }
+            return false;
+        }
+        if self.live_h && self.next_pn_len(PacketKind::Handshake).is_none() {
+            proof { assert(self.tx_live(h) && self.pn_spent(h)); }
+            return false;
+        }
+        if self.is_tx_live(PacketKind::OneRtt) && self.next_pn_len(PacketKind::OneRtt).is_none() {
+            proof { assert(self.tx_live(o) && self.pn_spent(o)); }
+            return false;
+        }
+        proof {
+            reveal(Connection::no_pn);
+            if !self.tx_live(o) {
+                // no 1-RTT packet was ever numbered
+                reveal(parts::wf_parts);
+                reveal(parts::wf_pn);
+                assert(self.wf_pn());
+                assert(self.sent(o).next_pn_spec() == 0);
+                vstd::arithmetic::power2::lemma_pow2_pos(32);
+            }
+            assert forall|k: PacketKind| #[trigger] self.no_pn(k) implies !self.live(k) && !(k is OneRtt) by {
+                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
             }
         }
-        r
+        true
     }
 
     /// `poll_transmit_body_b` when a live space has no packet number left (`pns_left`): closed without a word. `o` is
@@ -3384,7 +3488,7 @@ impl Connection {
             o.wf(),
             o.settled(),
             o.phase_spec() is Open,
-            exists|k: PacketKind| #[trigger] old(self).tx_live(k) && old(self).sent(k).next_pn_spec() >= pn_end(k),
+            exists|k: PacketKind| #[trigger] old(self).tx_live(k) && old(self).pn_spent(k),
             *old(self) == (Connection { now: old(self).now, polled: Ghost(Seq::empty()), ..o }),
             o.now_spec() <= old(self).now_spec(),
         ensures
@@ -3415,7 +3519,7 @@ impl Connection {
         self.bury_streams();
         proof {
             Connection::lemma_streams_conn(cs, *self);
-            let k = choose|k: PacketKind| #[trigger] old(self).tx_live(k) && old(self).sent(k).next_pn_spec() >= pn_end(k);
+            let k = choose|k: PacketKind| #[trigger] old(self).tx_live(k) && old(self).pn_spent(k);
             assert(self.tx_live(k) && self.sent(k) == old(self).sent(k));
             self.lemma_spent_ground(k);
             Connection::lemma_stx_start(o, *self);
@@ -3578,6 +3682,10 @@ impl Connection {
             r is None ==> final(self).paths_out(),
             // RFC 9000 §10.2: an owed CONNECTION_CLOSE that fits went out.
             r is None ==> final(self).close_out(),
+            r is None && old(self).phase_spec() is Closing ==> final(self).closes() == old(self).closes(),
+            r is None && !(old(self).phase_spec() is Open) ==> final(self).tx_pns_same(*old(self)),
+            r is Some ==> !(final(self).phase_spec() is Closed),
+            final(self).phase_spec() is Draining ==> old(self).phase_spec() is Draining,
             // Every datagram lowers `poll_left`.
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, final(self).now),
@@ -3624,8 +3732,16 @@ impl Connection {
             return None;
         }
         proof {
+            reveal(Connection::no_pn);
+            assert forall|k: PacketKind| #[trigger] o.no_pn(k) implies !o.live(k) && !(k is OneRtt) by {
+                assert(self.sent(k) == o.sent(k) && self.no_pn(k));
+            }
             assert forall|k: PacketKind| #[trigger] o.live(k) implies o.sent(k).next_pn_spec() < pn_end(k) by {
-                assert(self.tx_live(k) && self.sent(k) == o.sent(k));
+                assert(!o.no_pn(k));
+            }
+            assert forall|k: PacketKind| #[trigger] o.tx_live(k) implies o.sent(k).next_pn_spec() < pn_end(k) by {
+                assert(k is OneRtt || o.live(k));
+                assert(!o.no_pn(k));
             }
         }
         let ghost c = *self;

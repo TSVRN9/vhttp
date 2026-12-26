@@ -209,7 +209,7 @@ proof fn lemma_fields_nonneg(f: Seq<(Seq<u8>, Seq<u8>)>)
 }
 
 /// `tail`'s CID poll and its updates applied to the table.
-fn tail_poll<'a, S: QsNeeds<'a>, R: RouteApi>(
+pub(crate) fn tail_poll<'a, S: QsNeeds<'a>, R: RouteApi>(
     q: &mut S,
     route: &mut R,
     c: ConnId,

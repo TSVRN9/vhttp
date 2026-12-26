@@ -14,6 +14,9 @@ use vstd::arithmetic::div_mod::*;
 use vstd::arithmetic::mul::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power::*;
+#[cfg(verus_keep_ghost)]
+use byteq::live::within;
+use byteq::live::{free, zeros, Live};
 use vstd::prelude::*;
 
 verus! {
@@ -292,7 +295,7 @@ pub proof fn lemma_parity(s: Seq<u8>)
 
 /// `w - s.len()` zero octets, then `s`.
 #[ct::secret(s)] #[ct::public(w)]
-pub fn pad(s: &[u8], w: usize) -> (res: (Vec<u8>, Ghost<nat>))
+pub fn pad(s: &[u8], w: usize, Tracked(lv): Tracked<&mut Live>) -> (res: (Vec<u8>, Ghost<nat>))
     requires
         s@.len() <= w,
     ensures
@@ -300,14 +303,16 @@ pub fn pad(s: &[u8], w: usize) -> (res: (Vec<u8>, Ghost<nat>))
         os2ip(res.0@) == os2ip(s@),
         res.0@.subrange((w - s@.len()) as int, w as int) == s@,
         res.1@ == c_pad(s@.len(), w as nat),
+        within(*old(lv), *final(lv), w as nat, w as nat),
 {
     let ghost mut work: nat = 0;
     let off = w - s.len();
-    let mut r: Vec<u8> = vec![0u8; w];
+    let mut r: Vec<u8> = zeros(w, Tracked(lv));
     proof { work = work + w as nat; }
     let mut k: usize = 0;
     while k < s.len()
         invariant
+            within(*old(lv), *lv, w as nat, w as nat),
             work == w + k,
             off + s@.len() == w,
             r@.len() == w,
@@ -369,7 +374,7 @@ proof fn lemma_sub_step(t: int, v: int, nb: int, xi: int, yi: int, b: int, p: in
 
 /// `x + y` in `x.len()` octets; the sum must fit.
 #[ct::secret(x, y)]
-pub fn add_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn add_w(x: &[u8], y: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         x@.len() == y@.len(),
         os2ip(x@) + os2ip(y@) < p256(x@.len()),
@@ -377,10 +382,11 @@ pub fn add_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
         r.0@.len() == x@.len(),
         os2ip(r.0@) == os2ip(x@) + os2ip(y@),
         r.1@ == c_add_w(x@.len()),
+        within(*old(lv), *final(lv), x@.len(), x@.len()),
 {
     let ghost mut work: nat = 0;
     let w = x.len();
-    let mut out: Vec<u8> = vec![0u8; w];
+    let mut out: Vec<u8> = zeros(w, Tracked(lv));
     proof { work = work + w as nat; }
     let mut c: u16 = 0;
     let mut k: usize = 0;
@@ -392,6 +398,7 @@ pub fn add_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     }
     while k < w
         invariant
+            within(*old(lv), *lv, w as nat, w as nat),
             w == x@.len(),
             w == y@.len(),
             out@.len() == w,
@@ -441,7 +448,7 @@ pub fn add_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
 
 /// `x - y` in `x.len()` octets, and whether it borrowed (`x < y`; then the octets are `x - y + 256^w`).
 #[ct::secret(x, y)]
-pub fn sub_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool, Ghost<nat>))
+pub fn sub_w(x: &[u8], y: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>, bool, Ghost<nat>))
     requires
         x@.len() == y@.len(),
     ensures
@@ -449,10 +456,11 @@ pub fn sub_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool, Ghost<nat>))
         r.1 == (os2ip(x@) < os2ip(y@)),
         !r.1 ==> os2ip(r.0@) == os2ip(x@) - os2ip(y@),
         r.2@ == c_sub_w(x@.len()),
+        within(*old(lv), *final(lv), x@.len(), x@.len()),
 {
     let ghost mut work: nat = 0;
     let w = x.len();
-    let mut out: Vec<u8> = vec![0u8; w];
+    let mut out: Vec<u8> = zeros(w, Tracked(lv));
     proof { work = work + w as nat; }
     let mut b: u16 = 0;
     let mut k: usize = 0;
@@ -464,6 +472,7 @@ pub fn sub_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool, Ghost<nat>))
     }
     while k < w
         invariant
+            within(*old(lv), *lv, w as nat, w as nat),
             w == x@.len(),
             w == y@.len(),
             out@.len() == w,
@@ -539,17 +548,18 @@ proof fn lemma_mul_step(t: int, ai: int, m: int, c: int, p: int, o: int, s1: int
 
 /// `a * m` in `a.len() + 1` octets.
 #[ct::secret(a, m)]
-pub fn mul_small(a: &[u8], m: u8) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn mul_small(a: &[u8], m: u8, Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         a@.len() < usize::MAX,
     ensures
         r.0@.len() == a@.len() + 1,
         os2ip(r.0@) == os2ip(a@) * m as nat,
         r.1@ == c_mul_small(a@.len()),
+        within(*old(lv), *final(lv), a@.len() + 1, a@.len() + 1),
 {
     let ghost mut work: nat = 0;
     let la = a.len();
-    let mut out: Vec<u8> = vec![0u8; la + 1];
+    let mut out: Vec<u8> = zeros(la + 1, Tracked(lv));
     proof { work = work + (la + 1) as nat; }
     let mut c: u32 = 0;
     let mut k: usize = 0;
@@ -563,6 +573,7 @@ pub fn mul_small(a: &[u8], m: u8) -> (r: (Vec<u8>, Ghost<nat>))
     }
     while k < la
         invariant
+            within(*old(lv), *lv, la as nat + 1, la as nat + 1),
             la == a@.len(),
             out@.len() == la + 1,
             k <= la,
@@ -627,21 +638,23 @@ pub fn mul_small(a: &[u8], m: u8) -> (r: (Vec<u8>, Ghost<nat>))
 
 /// `x` then one zero octet: `x * 256`.
 #[ct::secret(x)]
-pub fn shl8(x: &[u8]) -> (res: (Vec<u8>, Ghost<nat>))
+pub fn shl8(x: &[u8], Tracked(lv): Tracked<&mut Live>) -> (res: (Vec<u8>, Ghost<nat>))
     requires
         x@.len() < usize::MAX,
     ensures
         res.0@ == x@.push(0),
         os2ip(res.0@) == os2ip(x@) * 256,
         res.1@ == c_shl8(x@.len()),
+        within(*old(lv), *final(lv), x@.len() + 1, x@.len() + 1),
 {
     let ghost mut work: nat = 0;
     let w = x.len();
-    let mut r: Vec<u8> = vec![0u8; w + 1];
+    let mut r: Vec<u8> = zeros(w + 1, Tracked(lv));
     proof { work = work + (w + 1) as nat; }
     let mut k: usize = 0;
     while k < w
         invariant
+            within(*old(lv), *lv, w as nat + 1, w as nat + 1),
             work == w + 1 + k,
             w == x@.len(),
             r@.len() == w + 1,
@@ -682,17 +695,18 @@ proof fn lemma_mul_lt(a: int, b: int, x: int, y: int)
 
 /// `a * b` in `a.len() + b.len()` octets (Horner over b's octets).
 #[ct::secret(a, b)]
-pub fn mul(a: &[u8], b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn mul(a: &[u8], b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         a@.len() + b@.len() <= usize::MAX,
     ensures
         r.0@.len() == a@.len() + b@.len(),
         os2ip(r.0@) == os2ip(a@) * os2ip(b@),
         r.1@ == c_mul(a@.len(), b@.len()),
+        within(*old(lv), *final(lv), a@.len() + b@.len(), 5 * (a@.len() + b@.len()) + 4),
 {
     let ghost mut work: nat = 0;
     let la = a.len();
-    let mut acc: Vec<u8> = vec![0u8; la];
+    let mut acc: Vec<u8> = zeros(la, Tracked(lv));
     proof {
         work = work + la as nat;
         assert forall|q: int| 0 <= q < acc@.len() implies acc@[q] == 0 by {}
@@ -703,6 +717,7 @@ pub fn mul(a: &[u8], b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     let mut j: usize = 0;
     while j < b.len()
         invariant
+            within(*old(lv), *lv, (la + j) as nat, 5 * (la + b@.len()) + 4),
             la == a@.len(),
             la + b@.len() <= usize::MAX,
             j <= b@.len(),
@@ -711,9 +726,9 @@ pub fn mul(a: &[u8], b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
             work == la + c_mul_upto(la as nat, j as nat),
         decreases b@.len() - j,
     {
-        let (s, Ghost(w1)) = shl8(acc.as_slice());
-        let (t, Ghost(w2)) = mul_small(a, b[j]);
-        let (tp, Ghost(w3)) = pad(t.as_slice(), la + j + 1);
+        let (s, Ghost(w1)) = shl8(acc.as_slice(), Tracked(lv));
+        let (t, Ghost(w2)) = mul_small(a, b[j], Tracked(lv));
+        let (tp, Ghost(w3)) = pad(t.as_slice(), la + j + 1, Tracked(lv));
         proof {
             let bj = b@.subrange(0, j + 1);
             assert(bj.drop_last() =~= b@.subrange(0, j as int));
@@ -727,7 +742,11 @@ pub fn mul(a: &[u8], b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
             lemma_mul_lt(aa, os2ip(bj) as int, p256(la as nat), p256((j + 1) as nat));
             lemma_pow_adds(256, la as nat, (j + 1) as nat);
         }
-        let (acc2, Ghost(w4)) = add_w(s.as_slice(), tp.as_slice());
+        let (acc2, Ghost(w4)) = add_w(s.as_slice(), tp.as_slice(), Tracked(lv));
+        free(s, Tracked(lv));
+        free(t, Tracked(lv));
+        free(tp, Tracked(lv));
+        free(acc, Tracked(lv));
         acc = acc2;
         proof {
             assert(c_mul_upto(la as nat, (j + 1) as nat) == c_mul_upto(la as nat, j as nat) + c_mul_row(la as nat, j as nat));
@@ -743,32 +762,37 @@ pub fn mul(a: &[u8], b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
 
 /// `os2ip(a) < os2ip(b)`.
 #[ct::secret(a, b)]
-pub fn lt(a: &[u8], b: &[u8]) -> (r: (bool, Ghost<nat>))
+pub fn lt(a: &[u8], b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (bool, Ghost<nat>))
     ensures
         r.0 == (os2ip(a@) < os2ip(b@)),
         r.1@ == c_lt(a@.len(), b@.len()),
+        within(*old(lv), *final(lv), 0nat, 3 * (a@.len() + b@.len())),
 {
     let w = if a.len() < b.len() {
         b.len()
     } else {
         a.len()
     };
-    let (x, Ghost(w1)) = pad(a, w);
-    let (y, Ghost(w2)) = pad(b, w);
+    let (x, Ghost(w1)) = pad(a, w, Tracked(lv));
+    let (y, Ghost(w2)) = pad(b, w, Tracked(lv));
     // the difference bound by name: a `_` pattern would drop the whole (Vec, bool) through its glue
-    let (_d, bo, Ghost(w3)) = sub_w(x.as_slice(), y.as_slice());
+    let (d, bo, Ghost(w3)) = sub_w(x.as_slice(), y.as_slice(), Tracked(lv));
+    free(x, Tracked(lv));
+    free(y, Tracked(lv));
+    free(d, Tracked(lv));
     (bo, Ghost(w1 + w2 + w3))
 }
 
 /// `os2ip(a) == os2ip(b)`.
 #[ct::secret(a, b)]
-pub fn eqv(a: &[u8], b: &[u8]) -> (r: (bool, Ghost<nat>))
+pub fn eqv(a: &[u8], b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (bool, Ghost<nat>))
     ensures
         r.0 == (os2ip(a@) == os2ip(b@)),
         r.1@ == c_eqv(a@.len(), b@.len()),
+        within(*old(lv), *final(lv), 0nat, 3 * (a@.len() + b@.len())),
 {
-    let (x, Ghost(w1)) = lt(a, b);
-    let (y, Ghost(w2)) = lt(b, a);
+    let (x, Ghost(w1)) = lt(a, b, Tracked(lv));
+    let (y, Ghost(w2)) = lt(b, a, Tracked(lv));
     (!(x | y), Ghost(w1 + w2))
 }
 
@@ -889,13 +913,14 @@ pub fn is_one(s: &[u8]) -> (r: (bool, Ghost<nat>))
 
 /// `os2ip(s) - 1` in `s.len()` octets; `s` must not be zero.
 #[ct::secret(s)]
-pub fn sub1(s: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn sub1(s: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         os2ip(s@) >= 1,
     ensures
         r.0@.len() == s@.len(),
         os2ip(r.0@) == os2ip(s@) - 1,
         r.1@ == c_sub1(s@.len()),
+        within(*old(lv), *final(lv), s@.len(), 2 * s@.len()),
 {
     let one: [u8; 1] = [1];
     proof {
@@ -908,14 +933,15 @@ pub fn sub1(s: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
             assert(false);
         }
     }
-    let (o, Ghost(w1)) = pad(&one, s.len());
-    let (r, _, Ghost(w2)) = sub_w(s, o.as_slice());
+    let (o, Ghost(w1)) = pad(&one, s.len(), Tracked(lv));
+    let (r, _, Ghost(w2)) = sub_w(s, o.as_slice(), Tracked(lv));
+    free(o, Tracked(lv));
     (r, Ghost(w1 + w2))
 }
 
 /// `x + y`, in one octet more than the longer of the two.
 #[ct::secret(x, y)]
-pub fn add(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn add(x: &[u8], y: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         x@.len() <= 0x1_0000,
         y@.len() <= 0x1_0000,
@@ -923,14 +949,15 @@ pub fn add(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
         os2ip(r.0@) == os2ip(x@) + os2ip(y@),
         r.0@.len() == (if x@.len() < y@.len() { y@.len() } else { x@.len() }) + 1,
         r.1@ == c_add(x@.len(), y@.len()),
+        within(*old(lv), *final(lv), r.0@.len(), 3 * r.0@.len()),
 {
     let w = if x.len() < y.len() {
         y.len()
     } else {
         x.len()
     } + 1;
-    let (xp, Ghost(w1)) = pad(x, w);
-    let (yp, Ghost(w2)) = pad(y, w);
+    let (xp, Ghost(w1)) = pad(x, w, Tracked(lv));
+    let (yp, Ghost(w2)) = pad(y, w, Tracked(lv));
     proof {
         lemma_os2ip_bound(x@);
         lemma_os2ip_bound(y@);
@@ -939,7 +966,9 @@ pub fn add(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
         lemma_p256((w - 1) as nat);
         assert(((w - 1) as nat + 1) == w as nat);
     }
-    let (s, Ghost(w3)) = add_w(xp.as_slice(), yp.as_slice());
+    let (s, Ghost(w3)) = add_w(xp.as_slice(), yp.as_slice(), Tracked(lv));
+    free(xp, Tracked(lv));
+    free(yp, Tracked(lv));
     (s, Ghost(w1 + w2 + w3))
 }
 
@@ -967,21 +996,23 @@ proof fn lemma_sel8(x: u8, y: u8, m: u8)
 
 /// `a` if `c`, else `b` (of `a`'s length), by masks: every octet of both is read.
 #[ct::secret(c, a, b)]
-pub fn sel(c: bool, a: &[u8], b: &[u8]) -> (res: (Vec<u8>, Ghost<nat>))
+pub fn sel(c: bool, a: &[u8], b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (res: (Vec<u8>, Ghost<nat>))
     requires
         a@.len() == b@.len(),
     ensures
         res.0@ == (if c { a@ } else { b@ }),
         res.1@ == c_sel(a@.len()),
+        within(*old(lv), *final(lv), a@.len(), a@.len()),
 {
     let ghost mut work: nat = 0;
     let m = mask8(c);
     let n = a.len();
-    let mut r: Vec<u8> = vec![0u8; n];
+    let mut r: Vec<u8> = zeros(n, Tracked(lv));
     proof { work = work + n as nat; }
     let mut k: usize = 0;
     while k < n
         invariant
+            within(*old(lv), *lv, n as nat, n as nat),
             work == n + k,
             n == a@.len(),
             n == b@.len(),

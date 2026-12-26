@@ -22,6 +22,8 @@ use loader::load::LoadErr;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::master::{cost_ok, key_drawn, mem_bounded, params_ok, peak_ok};
 #[cfg(verus_keep_ghost)]
+use quictls::api_spec::mem_ask::sized;
+#[cfg(verus_keep_ghost)]
 use crate::mem_ask::*;
 #[cfg(verus_keep_ghost)]
 use crate::outs::accounted;
@@ -56,6 +58,11 @@ use crate::wake::*;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::requests::{lemma_rested, rested};
 use byteq::budget::{mint, Budget};
+#[cfg(verus_keep_ghost)]
+use byteq::live::within;
+use byteq::live::Live;
+#[cfg(verus_keep_ghost)]
+use crate::host::MAX_FILE;
 #[allow(unused_imports)]
 use quic::conn::{MAX_POLL_DGRAMS, RAND_LEN};
 #[allow(unused_imports)]
@@ -97,6 +104,8 @@ pub struct Server<'a, U: Units<'a>> {
     steps: Ghost<Seq<nat>>,
     /// The bytes every turn so far asked of the allocator (`master::peak_ok`).
     asked: Ghost<Seq<nat>>,
+    /// The most bytes the start held at any moment (`mem_ask::BOOT_MEM`).
+    boot: Ghost<nat>,
     /// The run explaining the history (`server_ok`'s witness), ending at the current view (`compose::explained`).
     run: Ghost<Seq<SpecServer>>,
     units: Ghost<Seq<Unit>>,
@@ -141,8 +150,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         &&& self.last_now == self.u.view().last_now
         &&& explained(self.u.view(), self.run@, self.units@)
         &&& led_ok(self.run@, self.units@, self.led@)
-        &&& cost_ok(self.u.view().hist, Res { conns: Seq::empty(), mem: 0, steps: self.steps@, asked: Seq::empty() })
-        &&& U::capped() ==> peak_ok(self.u.view().hist, self.asked@)
+        &&& cost_ok(self.u.view().hist, Res { conns: Seq::empty(), mem: 0, steps: self.steps@, asked: Seq::empty(), boot: 0 })
+        &&& U::capped()
+        &&& peak_ok(self.u.view().hist, self.asked@)
+        &&& self.boot@ <= BOOT_MEM()
         &&& run_at(self.sched@, self.u.view(), self.dgrams_next)
         &&& self.timer_at == slot_at(self.sched@.ts)
         &&& woven(self.sched@, self.run@, self.units@)
@@ -181,7 +192,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     /// What the server measures of itself: the bytes each connection holds, the bytes it holds, the steps of each turn
     /// and the bytes it asked for (`master::Res`).
     pub closed spec fn res(&self) -> Res {
-        Res { conns: slot_bytes(self.u.view().slots), mem: self.u.mem_len(), steps: self.steps@, asked: self.asked@ }
+        Res { conns: slot_bytes(self.u.view().slots), mem: self.u.mem_len(), steps: self.steps@, asked: self.asked@, boot: self.boot@ }
     }
 
     /// The units ticked in the last turn.
@@ -226,7 +237,15 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         df: bool,
         io: &mut I,
         cfg: &'a mut Option<ServerConfig>,
+        Tracked(lv): Tracked<&mut Live>,
     ) -> (r: Result<Self, Option<LoadErr>>)
+        requires
+            // the files as `host::start` read them, on the meter that counted their buffers
+            cert@.len() <= MAX_FILE && key@.len() <= MAX_FILE,
+            old(lv).live() <= 2 * MAX_FILE && old(lv).peak() <= 2 * MAX_FILE,
+            U::laid(),
+            // what the compiler answers (`sizes_ok`, asked by `host::serve_keyed`): the caps of a turn's bytes rest on it
+            sized(),
         ensures
             r matches Ok(s) ==> {
                 &&& exists|p: Seq<u8>|
@@ -244,7 +263,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 &&& params_ok(s.cfg_spec()) && params_plain(s.cfg_spec())
                 &&& key_drawn(s.hist(), s.cfg_spec())
                 &&& cost_ok(s.hist(), s.res())
-                &&& U::capped() ==> peak_ok(s.hist(), s.res().asked)
+                &&& peak_ok(s.hist(), s.res().asked)
+                &&& s.res().boot == final(lv).peak()
                 &&& timers_armed(s.view())
                 &&& s.cfg_spec().chains == config_of(
                     args@.map_values(|v: Vec<u8>| v@),
@@ -257,6 +277,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 Some(e) => allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@), e),
                 None => !df,
             },
+            // booted or refused, the start held no more than this at any moment
+            final(lv).peak() <= BOOT_MEM(),
             // the process behind `io` is still the one that began
             kept(*old(io), *final(io)),
             // the schedule's run begins here (`crate::fair`)
@@ -264,6 +286,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // and one draw was made, nothing else done yet
             r matches Ok(s) ==> (old(io).seen() == Seen::none() ==> carried(s, *final(io))),
     {
+        proof {
+            lemma_boot_mem(cert@.len(), key@.len());
+        }
         if !df {
             return Err(None);
         }
@@ -272,11 +297,15 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         let mut rkey = [0u8; 32];
         let mut skey = [0u8; 16];
         let Ghost(pool0) = boot_keys(io, &mut sip, &mut rkey, &mut skey);
-        let booted = boot_units::<U>(args, cert, key, &mut sip, &mut rkey, &mut skey, cfg);
+        let booted = boot_units::<U>(args, cert, key, &mut sip, &mut rkey, &mut skey, cfg, Tracked(lv));
         match booted {
             Err(e) => Err(Some(e)),
             Ok(u) => {
                 let mut u = u;
+                proof {
+                    // `recv`'s buffer
+                    Live::ask(lv, MAX_RECV as nat);
+                }
                 let ghost s0 = u.view();
                 let ghost e = Ev::DfRequested { ok: df };
                 u.record(Ghost(e));
@@ -298,8 +327,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     lemma_flushed_new(run0, units0, 2);
                     lemma_story_told(s2, run0, units0, led0);
                     assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
-                    lemma_cost_boot(s2.hist, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked: Seq::empty() });
+                    lemma_cost_boot(s2.hist, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked: Seq::empty(), boot: 0 });
                     lemma_peak_boot(s2.hist);
+                    U::lemma_capped();
                     lemma_mem_bounded(s2, u.mem_len(), u.tables_mem(), Seq::empty(), Seq::empty());
                     lemma_just_booted(s2, Ev::Start { cfg: s0.cfg }, e, e2);
                     lemma_sched_new(s2, false);
@@ -322,6 +352,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                         used: Ghost(0),
                         steps: Ghost(Seq::empty()),
                         asked: Ghost(Seq::empty()),
+                        boot: Ghost(lv.peak()),
                         run: Ghost(run0),
                         units: Ghost(units0),
                         led: Ghost(led0),
@@ -363,10 +394,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()),
             key_drawn(r.hist(), r.cfg_spec()),
             cost_ok(r.hist(), r.res()),
-            U::capped() ==> peak_ok(r.hist(), r.res().asked),
+            peak_ok(r.hist(), r.res().asked),
+            r.res().boot == s.res().boot && r.res().boot <= BOOT_MEM(),
             // what was held before this turn and all it asked for (`crate::peak`): the bytes held at any moment of it, if every
             // buffer is reported at its size, which is not proved (carryover mem-ask-sites)
-            U::capped() ==> s.mem_len() + r.res().asked.last() <= MEM_TOTAL() + TURN_MEM(),
+            s.mem_len() + r.res().asked.last() <= MEM_TOTAL() + TURN_MEM(),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
             // timer due moves a due one past the turn's clock.
             timers_armed(r.view()),
@@ -395,7 +427,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             use_type_invariant(&s);
         }
-        let Server { mut u, cfg, last_now, dgrams_next, timer_at, sched, used: _, steps, asked: _, run, units, led: _, mut rx, held } = s;
+        let Server { mut u, cfg, last_now, dgrams_next, timer_at, sched, used: _, steps, asked: _, boot, run, units, led: _, mut rx, held } = s;
         let ghost v0 = u.view();
         proof {
             u.lemma_wf();
@@ -538,8 +570,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()),
             key_drawn(r.hist(), r.cfg_spec()),
             cost_ok(r.hist(), r.res()),
-            U::capped() ==> peak_ok(r.hist(), r.res().asked),
-            U::capped() ==> s.mem_len() + r.res().asked.last() <= MEM_TOTAL() + TURN_MEM(),
+            peak_ok(r.hist(), r.res().asked),
+            r.res().boot == s.res().boot && r.res().boot <= BOOT_MEM(),
+            s.mem_len() + r.res().asked.last() <= MEM_TOTAL() + TURN_MEM(),
             timers_armed(r.view()),
             rested(r.view()),
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
@@ -571,10 +604,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             s.u.lemma_wf();
             lemma_slot_push(s.sched@.ts, last);
             lemma_turn_kept(v0, v4, run4, units4, s.steps@, used, u.mem_len(), u.tables_mem(), s.asked@.push(asked));
-            if U::capped() {
-                lemma_peak_turn(v0.hist, v4.hist, v0.last_now, s.asked@, asked);
-                lemma_turn_peak(v0, v4.hist, s.u.mem_len(), s.u.tables_mem(), s.asked@.push(asked));
-            }
+            lemma_peak_turn(v0.hist, v4.hist, v0.last_now, s.asked@, asked);
+            lemma_turn_peak(v0, v4.hist, s.u.mem_len(), s.u.tables_mem(), s.asked@.push(asked));
             sched2 = lemma_sched_turn(
                 s.sched@, s.run@, run2, runt, run4, s.units@, units2, unitst, units4, v0, v2, vt, v4, e1, e2, now, p0, q0, last, s.dgrams_next, dgrams_next2,
             );
@@ -588,7 +619,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         } else {
             timer_at + 1
         };
-        Self::seated(u, cfg, now, dgrams_next2, timer_at2, Ghost(sched2), Ghost(used), Ghost(s.steps@.push(used)), Ghost(s.asked@.push(asked)), Ghost(run4), Ghost(units4), Ghost(led4), rx, held)
+        Self::seated(u, cfg, now, dgrams_next2, timer_at2, Ghost(sched2), Ghost(used), Ghost(s.steps@.push(used)), Ghost(s.asked@.push(asked)), Ghost(s.boot@), Ghost(run4), Ghost(units4), Ghost(led4), rx, held)
     }
 
     /// The server of these parts: the type invariant, proved apart from what a turn says of them.
@@ -603,6 +634,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         used: Ghost<nat>,
         steps: Ghost<Seq<nat>>,
         asked: Ghost<Seq<nat>>,
+        boot: Ghost<nat>,
         run: Ghost<Seq<SpecServer>>,
         units: Ghost<Seq<Unit>>,
         led: Ghost<Led>,
@@ -614,8 +646,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             now == u.view().last_now,
             explained(u.view(), run@, units@),
             led_ok(run@, units@, led@),
-            cost_ok(u.view().hist, Res { conns: Seq::empty(), mem: 0, steps: steps@, asked: Seq::empty() }),
-            U::capped() ==> peak_ok(u.view().hist, asked@),
+            cost_ok(u.view().hist, Res { conns: Seq::empty(), mem: 0, steps: steps@, asked: Seq::empty(), boot: 0 }),
+            U::capped(),
+            peak_ok(u.view().hist, asked@),
+            boot@ <= BOOT_MEM(),
             run_at(sched@, u.view(), dgrams_next),
             timer_at == slot_at(sched@.ts),
             woven(sched@, run@, units@),
@@ -626,14 +660,14 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.view() == u.view(),
             r.now_spec() == now,
             r.mem_len() == u.mem_len(),
-            r.res() == (Res { conns: slot_bytes(u.view().slots), mem: u.mem_len(), steps: steps@, asked: asked@ }),
+            r.res() == (Res { conns: slot_bytes(u.view().slots), mem: u.mem_len(), steps: steps@, asked: asked@, boot: boot@ }),
             r.last_used() == used@,
             r.sched() == sched@,
             r.story() == (Story { run: run@, units: units@, ls: led@.0.ls }),
             r.next_spec() == dgrams_next,
             r.held_spec() == waiting(held, rx@),
     {
-        Server { u, cfg, last_now: now, dgrams_next, timer_at, sched, used, steps, asked, run, units, led, rx, held }
+        Server { u, cfg, last_now: now, dgrams_next, timer_at, sched, used, steps, asked, boot, run, units, led, rx, held }
     }
 
     /// The last turn's clock.
@@ -703,7 +737,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.story().run.last() == r.view(),
             mem_bounded(r.res()),
             cost_ok(r.hist(), r.res()),
-            U::capped() ==> peak_ok(r.hist(), r.res().asked),
+            peak_ok(r.hist(), r.res().asked),
+            r.res().boot == s.res().boot && r.res().boot <= BOOT_MEM(),
             key_drawn(r.hist(), r.cfg_spec()),
             // `crate::fair`: no turn, and the schedule stands where it stood
             run_aside(s.sched(), r.sched()),
@@ -717,7 +752,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             use_type_invariant(&s);
         }
-        let Server { mut u, cfg, last_now, dgrams_next, timer_at, sched, used, steps, asked, run, units, led, rx, held } = s;
+        let Server { mut u, cfg, last_now, dgrams_next, timer_at, sched, used, steps, asked, boot, run, units, led, rx, held } = s;
         let ghost v0 = u.view();
         u.stop();
         let ghost v1 = u.view();
@@ -755,11 +790,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_explained_server_ok(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
             led2 = lemma_story_on(v0, run@, units@, led@, v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
             lemma_story_told(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }), led2);
-            lemma_cost_quiet(v0.hist, Ev::Stop, Res { conns: Seq::empty(), mem: 0, steps: steps@, asked: Seq::empty() });
+            lemma_cost_quiet(v0.hist, Ev::Stop, Res { conns: Seq::empty(), mem: 0, steps: steps@, asked: Seq::empty(), boot: 0 });
             lemma_mem_bounded(v1, u.mem_len(), u.tables_mem(), steps@, asked@);
-            if U::capped() {
-                lemma_peak_quiet(v0.hist, asked@);
-            }
+            lemma_peak_quiet(v0.hist, asked@);
         }
         Server {
             u,
@@ -771,6 +804,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             used,
             steps,
             asked,
+            boot,
             run: Ghost(run@.push(v1)),
             units: Ghost(units@.push(Unit::Observe { e: Ev::Stop })),
             led: Ghost(led2),
@@ -805,7 +839,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.story().run.last() == r.view(),
             mem_bounded(r.res()),
             cost_ok(r.hist(), r.res()),
-            U::capped() ==> peak_ok(r.hist(), r.res().asked),
+            peak_ok(r.hist(), r.res().asked),
+            r.res().boot == s.res().boot && r.res().boot <= BOOT_MEM(),
             key_drawn(r.hist(), r.cfg_spec()),
             timers_armed(r.view()),
             // `crate::requests`: once the backlog is empty, no request is owed an answer; and this step does not wait
@@ -822,7 +857,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             use_type_invariant(&s);
         }
-        let Server { mut u, cfg, last_now, dgrams_next, timer_at, sched, used: _, steps, asked, run, units, led, rx, held } = s;
+        let Server { mut u, cfg, last_now, dgrams_next, timer_at, sched, used: _, steps, asked, boot, run, units, led, rx, held } = s;
         let ghost v0 = u.view();
         proof {
             u.lemma_wf();
@@ -848,7 +883,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 lemma_goes_refl(s.story());
                 lemma_mem_bounded(v0, u.mem_len(), u.tables_mem(), steps@, asked@);
             }
-            return Server { u, cfg, last_now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(0), steps, asked, run, units, led, rx, held };
+            return Server { u, cfg, last_now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(0), steps, asked, boot, run, units, led, rx, held };
         }
         let (now, Ghost(run2), Ghost(units2), Ghost(run3), Ghost(units3), Ghost(run4), Ghost(units4), Ghost(mid), Ghost(used), Ghost(more)) = part_work(
             &mut u,
@@ -868,14 +903,12 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             led4 = lemma_story_on(v0, run@, units@, led@, v4, run4, units4);
             lemma_story_told(v4, run4, units4, led4);
             lemma_turn_books(v0, v4, run4, units4, steps@, used, u.mem_len(), u.tables_mem(), asked@.push(more));
-            if U::capped() {
-                lemma_peak_turn(v0.hist, v4.hist, v0.last_now, asked@, more);
-            }
+            lemma_peak_turn(v0.hist, v4.hist, v0.last_now, asked@, more);
             lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
             lemma_key_kept(v0.hist, v4.hist, v0.cfg);
             sched2 = lemma_sched_part(sched@, run@, units@, run3, units3, run4, units4, v0, dgrams_next, mid, v4);
         }
-        Server { u, cfg, last_now: now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(used), steps: Ghost(steps@.push(used)), asked: Ghost(asked@.push(more)), run: Ghost(run4), units: Ghost(units4), led: Ghost(led4), rx, held }
+        Server { u, cfg, last_now: now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(used), steps: Ghost(steps@.push(used)), asked: Ghost(asked@.push(more)), boot, run: Ghost(run4), units: Ghost(units4), led: Ghost(led4), rx, held }
     }
 
 }
@@ -1060,7 +1093,7 @@ proof fn lemma_part_told(v0: SpecServer, v2: SpecServer, v3: SpecServer, v4: Spe
         told_kept(v3, v4),
         v0.stop,
         match t {
-            Some(c) => sent_ok(v3, c, now, v4),
+            Some(c) => sent_polled(v3, c, now, v4),
             None => v4 == v3,
         },
         units_inv(v4),
@@ -1105,7 +1138,7 @@ proof fn lemma_part_runs(
         v.1.slots == v.0.slots,
         others_kept(v.1, t, v.2),
         match t {
-            Some(c) => sent_ok(v.2, c, now, v.3) && units4.len() > 0 && spent_at(run4, units4, units4.len() - 1, c),
+            Some(c) => sent_polled(v.2, c, now, v.3) && units4.len() > 1 && swept_at(run4, units4, units4.len() - 2, c),
             None => v.3 == v.2,
         },
     ensures
@@ -1209,7 +1242,7 @@ proof fn lemma_part_flushed(
         ran(run3, units3, run4, units4, None),
         others_kept(v.0, t, v.1),
         match t {
-            Some(c) => sent_ok(v.1, c, now, v.2) && units4.len() > 0 && spent_at(run4, units4, units4.len() - 1, c),
+            Some(c) => sent_polled(v.1, c, now, v.2) && units4.len() > 1 && swept_at(run4, units4, units4.len() - 2, c),
             None => v.2 == v.1,
         },
     ensures
@@ -1277,8 +1310,12 @@ fn boot_units<'a, U: Units<'a>>(
     rkey: &mut [u8; 32],
     skey: &mut [u8; 16],
     cfg: &'a mut Option<ServerConfig>,
+    Tracked(lv): Tracked<&mut Live>,
 ) -> (r: Result<U, LoadErr>)
+    requires
+        U::laid(),
     ensures
+        within(*old(lv), *final(lv), m_units_boot(cert@.len(), key@.len()), m_units_boot(cert@.len(), key@.len())),
         final(sip)@ == zeroed(16),
         final(rkey)@ == zeroed(32),
         final(skey)@ == zeroed(16),
@@ -1291,7 +1328,7 @@ fn boot_units<'a, U: Units<'a>>(
             files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@),
         )->Some_0.chains,
 {
-    let r = U::boot(args, cert, key, sip, rkey, skey, cfg);
+    let r = U::boot(args, cert, key, sip, rkey, skey, cfg, Tracked(lv));
     wipe16(sip);
     wipe32(rkey);
     wipe16(skey);
@@ -1344,7 +1381,7 @@ proof fn lemma_turn_books(
     requires
         explained(v4, run4, units4),
         units_inv(v4),
-        cost_ok(v0.hist, Res { conns: Seq::empty(), mem: 0, steps, asked: Seq::empty() }),
+        cost_ok(v0.hist, Res { conns: Seq::empty(), mem: 0, steps, asked: Seq::empty(), boot: 0 }),
         turn_events_ok(v0.hist, v4.hist, v0.last_now),
         v0.size <= n_max(),
         used <= x_turn(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size),
@@ -1354,12 +1391,12 @@ proof fn lemma_turn_books(
         tables <= mem_tables(),
         mem <= MEM_TOTAL(),
     ensures
-        cost_ok(v4.hist, Res { conns: Seq::empty(), mem: 0, steps: steps.push(used), asked: Seq::empty() }),
-        mem_bounded(Res { conns: slot_bytes(v4.slots), mem, steps: steps.push(used), asked }),
+        cost_ok(v4.hist, Res { conns: Seq::empty(), mem: 0, steps: steps.push(used), asked: Seq::empty(), boot: 0 }),
+        mem_bounded(Res { conns: slot_bytes(v4.slots), mem, steps: steps.push(used), asked, boot: 0 }),
         rested(v4),
 {
     lemma_x_turn_size(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size);
-    let r0 = Res { conns: Seq::empty(), mem: 0, steps, asked: Seq::empty() };
+    let r0 = Res { conns: Seq::empty(), mem: 0, steps, asked: Seq::empty(), boot: 0 };
     lemma_cost_turn(v0.hist, v4.hist, v0.last_now, r0, Res { steps: steps.push(used), ..r0 }, used);
     lemma_mem_bounded(v4, mem, tables, steps.push(used), asked);
     lemma_explained_held(v4, run4, units4);
@@ -1380,8 +1417,8 @@ proof fn lemma_turn_peak(v0: SpecServer, h: Seq<Ev>, mem: nat, tables: nat, aske
         mem + asked.last() <= MEM_TOTAL() + TURN_MEM(),
 {
     lemma_mem_bounded(v0, mem, tables, Seq::empty(), Seq::empty());
-    let before = Res { conns: slot_bytes(v0.slots), mem, steps: Seq::empty(), asked: Seq::empty() };
-    let r = Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked };
+    let before = Res { conns: slot_bytes(v0.slots), mem, steps: Seq::empty(), asked: Seq::empty(), boot: 0 };
+    let r = Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked, boot: 0 };
     theorem_peak_shipped(h, r, before, asked.len() - 1, asked.last());
 }
 
@@ -1403,7 +1440,7 @@ proof fn lemma_turn_kept(
         crate::dropped::slots_sound(v4),
         explained(v4, run4, units4),
         units_inv(v4),
-        cost_ok(v0.hist, Res { conns: Seq::empty(), mem: 0, steps, asked: Seq::empty() }),
+        cost_ok(v0.hist, Res { conns: Seq::empty(), mem: 0, steps, asked: Seq::empty(), boot: 0 }),
         turn_events_ok(v0.hist, v4.hist, v0.last_now),
         v0.size <= n_max(),
         used <= x_turn(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size),
@@ -1417,8 +1454,8 @@ proof fn lemma_turn_kept(
         v4.hist.take(v0.hist.len() as int) == v0.hist,
         key_drawn(v4.hist, v0.cfg),
         ended_ok(v0, v4),
-        cost_ok(v4.hist, Res { conns: Seq::empty(), mem: 0, steps: steps.push(used), asked: Seq::empty() }),
-        mem_bounded(Res { conns: slot_bytes(v4.slots), mem, steps: steps.push(used), asked }),
+        cost_ok(v4.hist, Res { conns: Seq::empty(), mem: 0, steps: steps.push(used), asked: Seq::empty(), boot: 0 }),
+        mem_bounded(Res { conns: slot_bytes(v4.slots), mem, steps: steps.push(used), asked, boot: 0 }),
         rested(v4),
 {
     lemma_turn_books(v0, v4, run4, units4, steps, used, mem, tables, asked);
@@ -1538,7 +1575,7 @@ proof fn lemma_part_kept(v0: SpecServer, v3: SpecServer, v4: SpecServer, now: u6
         told_kept(v0, v3),
         told_kept(v3, v4),
         match touched {
-            Some(c) => sent_ok(v3, c, now, v4),
+            Some(c) => sent_polled(v3, c, now, v4),
             None => v4 == v3,
         },
         units_inv(v4),
@@ -1547,6 +1584,9 @@ proof fn lemma_part_kept(v0: SpecServer, v3: SpecServer, v4: SpecServer, now: u6
         told_kept(v0, v4),
         ended_ok(v0, v4),
 {
+    if let Some(c) = touched {
+        lemma_sent_polled(v3, c, now, v4);
+    }
     assert(none_new(v3, v4));
     lemma_told_trans(v0, v3, v4);
     reveal(told_kept);
@@ -1934,6 +1974,7 @@ proof fn lemma_timer_run(
     requires
         now == v.last_now,
         explained(v, run, units),
+        slots_sound(v),
         at_draw(v.hist, run, units, if again { 2int } else { 0 }, p0, m),
         if again {
             p == p0 && unit_ok(v, Unit::Timer { now, rnd: rand_of(again_of(p)) }, vs[0])
@@ -2556,12 +2597,12 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
             final(u).view().hist.subrange(old(u).view().hist.len() as int, final(u).view().hist.len() as int),
         ),
         touched matches Some(c) ==> sent_later(old(u).view(), c, now, final(u).view()),
-        touched matches Some(c) ==> r.1@.len() > 0 && spent_at(r.0@, r.1@, r.1@.len() - 1, c),
+        touched matches Some(c) ==> r.1@.len() > 1 && swept_at(r.0@, r.1@, r.1@.len() - 2, c),
         sent_quiet(old(u).view(), touched, now, final(u).view()),
         told_kept(old(u).view(), final(u).view()),
         ring_grew(old(u).view().backlog, final(u).view().backlog),
         match touched {
-            Some(c) => sent_ok(old(u).view(), c, now, final(u).view()),
+            Some(c) => sent_polled(old(u).view(), c, now, final(u).view()),
             None => final(u).view() == old(u).view(),
         },
         old(b).n() - final(b).n() <= x_transmit(r.2@, old(u).view().size),
@@ -2575,12 +2616,17 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
     }
     match touched {
         Some(slot) => {
-            u.transmit(slot, now, io, Tracked(b));
+            let Ghost(m) = u.transmit(slot, now, io, Tracked(b));
             let ghost v4 = u.view();
             let ghost mut r4 = Seq::<SpecServer>::empty();
             let ghost mut u4 = Seq::<Unit>::empty();
             proof {
-                let (a, c) = lemma_unit_preserves_transmit(v3, run@, units@, slot, now, v4);
+                assert(run@.len() > 0) by {
+                    reveal(explained);
+                }
+                let (a, c) = lemma_unit_preserves_transmit(v3, run@, units@, slot, now, m, v4);
+                reveal(sent_polled);
+                assert(sent_polled(v3, slot, now, v4));
                 lemma_tally_sent(old(io).seen(), io.seen(), v3.hist, v4.hist);
                 r4 = a;
                 u4 = c;
@@ -2629,7 +2675,7 @@ pub open spec fn work_cost(again: bool, n: nat, din: nat, out: nat) -> nat {
 pub open spec fn sent_quiet(old: SpecServer, touched: Option<ConnId>, now: u64, new: SpecServer) -> bool {
     &&& new.hist.len() <= old.hist.len() + MAX_POLL_DGRAMS
     &&& new.size <= old.size + size_step()
-    &&& new.route == old.route
+    &&& cids_fewer(old.route, new.route)
     &&& touched matches Some(c) ==> (now < u64::MAX && ready(old.slots[c].q, now) ==> ready(new.slots[c].q, now))
 }
 
@@ -2795,7 +2841,7 @@ fn first_sent<'a, U: Units<'a>, I: Io>(
         final(u).view().cfg == old(u).view().cfg,
         final(u).view().last_now == now,
         final(u).view().size <= v2.size + 2 * size_step(),
-        final(u).view().route == old(u).view().route,
+        cids_fewer(old(u).view().route, final(u).view().route),
         timer_half(v2, final(u).view()),
         half_left(v2, final(u).view()),
         r.2@ == sent_since(v2, final(u).view()),
@@ -2822,6 +2868,9 @@ fn first_sent<'a, U: Units<'a>, I: Io>(
     let (Ghost(run4), Ghost(units4), Ghost(out)) = transmit_touched(u, t, now, io, run3, units3, Tracked(b));
     let ghost v4 = u.view();
     proof {
+        if let Some(c) = t {
+            lemma_sent_polled(v3, c, now, v4);
+        }
         assert(grown(v3.hist, v4.hist) <= MAX_POLL_DGRAMS) by {
             reveal(sent_quiet);
         }
@@ -2956,33 +3005,6 @@ fn first_half<'a, U: Units<'a>, I: Io>(
     (t, clash, Ghost(run4), Ghost(units4), Ghost(out), t.is_none())
 }
 
-proof fn lemma_frame_trans(a: SpecServer, b: SpecServer, c: SpecServer, slot: Option<ConnId>)
-    requires
-        units_frame(a, b, slot),
-        units_frame(b, c, slot),
-    ensures
-        units_frame(a, c, slot),
-{
-    assert forall|x: ConnId| slot != Some(x) implies (#[trigger] c.slots.contains_key(x) <==> a.slots.contains_key(x)) by {
-        assert(b.slots.contains_key(x) <==> a.slots.contains_key(x));
-    }
-    assert forall|x: ConnId| slot != Some(x) && #[trigger] a.slots.contains_key(x) implies c.slots[x] == a.slots[x] by {
-        assert(b.slots.contains_key(x) <==> a.slots.contains_key(x));
-    }
-    assert forall|x: ConnId| slot != Some(x) implies (#[trigger] c.timers.contains_key(x) <==> a.timers.contains_key(x)) by {
-        assert(b.timers.contains_key(x) <==> a.timers.contains_key(x));
-    }
-    assert forall|x: ConnId| slot != Some(x) && #[trigger] a.timers.contains_key(x) implies c.timers[x] == a.timers[x] by {
-        assert(b.timers.contains_key(x) <==> a.timers.contains_key(x));
-    }
-    if c.backlog != a.backlog {
-        reveal(backlog_kept);
-        assert forall|x: ConnId| slot != Some(x) implies (#[trigger] c.backlog.contains(x) <==> a.backlog.contains(x)) by {
-            assert(b.backlog.contains(x) <==> a.backlog.contains(x));
-        }
-    }
-}
-
 /// The first half of a turn with no timer due: nothing.
 #[verifier::spinoff_prover]
 proof fn lemma_first_idle(v: SpecServer, now: u64, run: Seq<SpecServer>, units: Seq<Unit>)
@@ -3029,8 +3051,8 @@ proof fn lemma_first_kept(
         slots_sound(v.2),
         ring_kept(v.0.backlog, v.1.backlog) && ring_grew(v.1.backlog, v.2.backlog),
         match t {
-            Some(c) => units_frame(v.0, v.1, t) && v.1.slots.contains_key(c) && sent_ok(v.1, c, now, v.2) && units4.len() > 0
-                && spent_at(run4, units4, units4.len() - 1, c),
+            Some(c) => units_frame(v.0, v.1, t) && v.1.slots.contains_key(c) && sent_polled(v.1, c, now, v.2) && units4.len() > 1
+                && swept_at(run4, units4, units4.len() - 2, c),
             None => v.1 == v.0 && v.2 == v.1,
         },
     ensures
@@ -3040,6 +3062,9 @@ proof fn lemma_first_kept(
         ring_kept(v.0.backlog, v.2.backlog),
         flushed(run, units, run.len() - 1) ==> flushed(run4, units4, run4.len() - 1),
 {
+    if let Some(c) = t {
+        lemma_sent_polled(v.1, c, now, v.2);
+    }
     assert(none_new(v.1, v.2));
     lemma_told_trans(v.0, v.1, v.2);
     lemma_half_left_on(v.0, v.1, v.2, t, now);
@@ -3074,12 +3099,12 @@ proof fn lemma_first_end(v2: SpecServer, now: u64, r: UnitOut, v3: SpecServer, v
         sent_quiet(v3, r.0, now, v4),
         out == sent_bytes(v4.hist.subrange(v3.hist.len() as int, v4.hist.len() as int)),
         match r.0 {
-            Some(c) => sent_ok(v3, c, now, v4) && sent_later(v3, c, now, v4),
+            Some(c) => sent_polled(v3, c, now, v4) && sent_later(v3, c, now, v4),
             None => v4 == v3,
         },
     ensures
         v4.size <= v3.size + size_step(),
-        v4.route == v3.route,
+        cids_fewer(v3.route, v4.route),
         timer_half(v2, v4),
         out == sent_since(v2, v4),
         out <= out_max(),
@@ -3089,8 +3114,9 @@ proof fn lemma_first_end(v2: SpecServer, now: u64, r: UnitOut, v3: SpecServer, v
     reveal(sent_quiet);
     match r.0 {
         Some(c) => {
-            lemma_sent_ok_max(v3, c, now, v4);
-            lemma_frame_trans(v2, v3, v4, Some(c));
+            let m = lemma_sent_polled(v3, c, now, v4);
+            lemma_sent_ok_max(v3, c, now, m);
+            lemma_frame_join(v2, v3, v4, Some(c));
         },
         None => {
             assert(units_frame(v2, v4, None));
@@ -3261,13 +3287,18 @@ proof fn lemma_steps_kept(
         told_kept(v3, vm) && told_kept(vm, v4),
         ran(run, units, runm, unitsm, None) && ran(runm, unitsm, run4, units4, None),
         ring_kept(v3.backlog, vm.backlog) && ring_grew(vm.backlog, v4.backlog),
-        none_new(vm, v4),
+        none_new(v3, vm) && none_new(vm, v4),
     ensures
         told_kept(v3, v4),
+        left_kept(v3, v4),
+        none_new(v3, v4),
         ran(run, units, run4, units4, None),
         ring_kept(v3.backlog, v4.backlog),
 {
     lemma_told_trans(v3, vm, v4);
+    assert(left_kept(v3, v4)) by {
+        reveal(told_kept);
+    }
     lemma_ran_trans(run, units, runm, unitsm, run4, units4, None, None);
     lemma_kept_grew(vm.backlog, v4.backlog);
     lemma_kept_trans(v3.backlog, vm.backlog, v4.backlog);
@@ -3346,7 +3377,7 @@ proof fn lemma_work_quiet(
         !again ==> vm == v3 && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
         again && now < u64::MAX ==> ready(vm.slots[touched->Some_0].q, now),
         match touched {
-            Some(c) => sent_ok(vm, c, now, v4) && sent_later(vm, c, now, v4),
+            Some(c) => sent_polled(vm, c, now, v4) && sent_later(vm, c, now, v4),
             None => v4 == vm,
         },
         sent_quiet(vm, touched, now, v4),
@@ -3355,6 +3386,9 @@ proof fn lemma_work_quiet(
 {
     reveal(timer_kept);
     reveal(sent_quiet);
+    if let Some(c) = touched {
+        lemma_sent_polled(vm, c, now, v4);
+    }
     if now < u64::MAX {
         if let Some(c) = served {
             if timer_quiet(vt, c, now) && touched is Some && touched != served {
@@ -3382,7 +3416,7 @@ proof fn lemma_rest_quiet(
         !again ==> vm == v3 && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
         again && now < u64::MAX ==> ready(vm.slots[touched->Some_0].q, now),
         match touched {
-            Some(c) => sent_ok(vm, c, now, v4) && sent_later(vm, c, now, v4),
+            Some(c) => sent_polled(vm, c, now, v4) && sent_later(vm, c, now, v4),
             None => v4 == vm,
         },
         sent_quiet(vm, touched, now, v4),
@@ -3394,6 +3428,9 @@ proof fn lemma_rest_quiet(
     lemma_work_quiet(vt, v3, vm, v4, now, touched, served, again);
     reveal(timer_kept);
     reveal(sent_quiet);
+    if let Some(c) = touched {
+        lemma_sent_polled(vm, c, now, v4);
+    }
     lemma_others_sent(vt, v3, vm, v4, touched, now);
 }
 
@@ -3445,7 +3482,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
         work_tied(vt, final(u).view(), now, q0, tn, timer_due(v2, now)),
         others_kept(vt, touched, final(u).view()),
         none_new(old(u).view(), final(u).view()),
-        touched matches Some(c) ==> r.1@.len() > 0 && spent_at(r.0@, r.1@, r.1@.len() - 1, c),
+        touched matches Some(c) ==> r.1@.len() > 1 && swept_at(r.0@, r.1@, r.1@.len() - 2, c),
         now < u64::MAX ==> (served matches Some(c) ==> (timer_quiet(vt, c, now) ==> !slot_due(final(u).view(), c, now))),
         x_datagram(din, vt.size) + (old(b).n() - final(b).n()) <= work_cost(
             timer_due(v2, now),
@@ -3482,11 +3519,10 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
     let ghost v4 = u.view();
     proof {
         u.lemma_wf();
-        assert(none_new(vm, v4) && none_new(v3, v4));
-        lemma_steps_kept(v3, vm, v4, run@, units@, runm, unitsm, run4, units4);
-        assert(left_kept(v3, v4)) by {
-            reveal(told_kept);
+        if let Some(c) = touched {
+            lemma_sent_polled(vm, c, now, v4);
         }
+        lemma_steps_kept(v3, vm, v4, run@, units@, runm, unitsm, run4, units4);
         lemma_work_tied(vt, v3, vm, v4, now, q0, tn, touched, timer_due(v2, now), again);
         lemma_half_hist(vt.hist, v3.hist, v4.hist, din);
         lemma_rest_quiet(vt, v3, vm, v4, now, touched, served, again);

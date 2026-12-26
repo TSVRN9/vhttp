@@ -78,6 +78,23 @@ pub open spec fn amp_ok(t: Seq<AmpEv>) -> bool {
         )
 }
 
+/// A validation is never undone: what goes on from a history that has one has it.
+pub proof fn lemma_valid_grew(a: Seq<AmpEv>, b: Seq<AmpEv>)
+    requires
+        validated_in(a),
+        a.len() <= b.len(),
+        forall|i: int| 0 <= i < a.len() ==> #[trigger] b[i] == a[i],
+    ensures
+        validated_in(b),
+    decreases a.len(), b.len(),
+{
+    if b.len() > a.len() {
+        lemma_valid_grew(a, b.drop_last());
+    } else {
+        assert(a =~= b);
+    }
+}
+
 /// A send made before any receive is not excused by a later validation: `amp_ok` judges
 /// every prefix, not only the whole trace.
 pub proof fn lemma_amp_ok_prefixes()
@@ -174,6 +191,7 @@ impl AmpBudget {
         } else {
             recv_sum(self.trace@)
         }
+        // counted until the address is validated, which no later send takes back
         &&& !self.validated ==> self.sent as nat == sent_sum(self.trace@)
         &&& self.validated == validated_in(self.trace@)
     }
@@ -182,7 +200,7 @@ impl AmpBudget {
         self.trace@
     }
 
-    /// No limit once validated, however much was sent; before, `min(3·recv - sent, u64::MAX - sent)`.
+    /// No limit once validated; before, `min(3·recv - sent, u64::MAX - sent)`.
     pub closed spec fn budget_spec(&self) -> u64 {
         if self.validated {
             u64::MAX
@@ -195,6 +213,16 @@ impl AmpBudget {
                 room as u64
             }
         }
+    }
+
+    /// §8.1 limits what goes to an address only until it is validated.
+    pub proof fn lemma_budget_valid(&self)
+        requires
+            self.wf(),
+            validated_in(self.trace()),
+        ensures
+            self.budget_spec() == u64::MAX,
+    {
     }
 
     /// Before validation, bytes received and not yet spent threefold leave a budget (`budget_spec` at its definition).
@@ -288,6 +316,7 @@ impl AmpBudget {
         if self.validated {
             u64::MAX
         } else {
+            let room = u64::MAX - self.sent;
             proof {
                 let t = self.trace@;
                 assert(t.take(t.len() as int) =~= t);

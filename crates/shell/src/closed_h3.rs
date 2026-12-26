@@ -370,14 +370,14 @@ proof fn lemma_unit_app(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x:
 
 /// The connection that made the close says so of the life, which did `b` and then read what it had not said yet.
 #[verifier::spinoff_prover]
-proof fn lemma_app_now(h: Seq<Ev>, u: Unit, a: Seq<Act>, b: Seq<Act>, p: Option<SpecQuicServer>, q: SpecQuicServer, c: u64)
+proof fn lemma_app_now(h: Seq<Ev>, u: Unit, a: Seq<Act>, b: Seq<Act>, p: Option<SpecQuicServer>, q: SpecQuicServer, c: u64, at: Option<int>)
     requires
         unit_app(u, p, q, c),
         u is Part ==> stop_ticked(h, a),
         is_closing(q),
         p matches Some(o) ==> o.h3s.conn.v_phase_spec() is Open,
         q.h3s.conn.v_close_spec() matches Some((app, y, _)) && app && c == y,
-        a == b + said_acts(p, q, b),
+        a == b + said_acts(p, q, b, at),
         forall|x: u64| x % 2 == 1 ==> #[trigger] h3_read(b, x) == (0nat, false),
     ensures
         app_why(h, q, a, c),
@@ -405,7 +405,7 @@ proof fn lemma_app_now(h: Seq<Ev>, u: Unit, a: Seq<Act>, b: Seq<Act>, p: Option<
 
 /// A connection that had ended: its life took in nothing and read nothing in the unit.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer)
+proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer, at: Option<int>)
     requires
         ended_so(h, a, p),
         h.is_prefix_of(h2),
@@ -413,7 +413,7 @@ proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: 
         p == q || one_call(p, q),
         why_told(p),
         unsaid(a, b),
-        m == b || m == b + said_acts(Some(p), q, b),
+        m == b || m == b + said_acts(Some(p), q, b, at),
         app_shut(q) ==> app_shut(p),
     ensures
         ended_so(h2, m, q),
@@ -525,7 +525,7 @@ proof fn lemma_app_fresh(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         }
         lemma_stop_kept(old.hist, new.hist, w.ls[j].acts, w2.ls[j].acts);
     }
-    lemma_app_now(new.hist, u, w2.ls[j].acts, b, p, q, x);
+    lemma_app_now(new.hist, u, w2.ls[j].acts, b, p, q, x, taken_up(old, new));
 }
 
 /// Slot `c` over a unit.
@@ -596,7 +596,7 @@ proof fn lemma_app_stale(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         }
         assert(app_shut(o));
     }
-    lemma_slot_ended(old.hist, new.hist, w.ls[j].acts, w2.ls[j].acts, b, o, q);
+    lemma_slot_ended(old.hist, new.hist, w.ls[j].acts, w2.ls[j].acts, b, o, q, taken_up(old, new));
 }
 
 /// Every slot over a unit.

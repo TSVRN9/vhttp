@@ -1,4 +1,4 @@
-//! What one call of `H3Api` may ask of the allocator, in bytes (row mem-turn-peak). `m_h3_x(n)` is the
+//! What one call of `H3Api` may ask of the allocator, in bytes. `m_h3_x(n)` is the
 //! cap of `x` on `n` bytes, and the clause a fn that takes a `Budget` proves is one of
 //! - K1 `final(b).asked() <= old(b).asked()`,
 //! - K2 `sized() ==> final(b).asked() <= old(b).asked() + m`,
@@ -12,7 +12,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use byteq::avl::node_bytes;
 #[cfg(verus_keep_ghost)]
-use byteq::capvec::{slot_bytes, CapVec};
+use byteq::capvec::slot_bytes;
+use byteq::avl::x_node_bytes;
+use byteq::capvec::{x_slot_bytes, CapVec};
 
 verus! {
 
@@ -29,6 +31,25 @@ pub closed spec fn sized() -> bool {
     &&& slot_bytes::<CapVec<crate::head::Ix>>() <= 32
     &&& crate::conn::tbl_bytes() <= 40
     &&& vstd::layout::size_of::<(u64, u64)>() <= 16
+}
+
+/// `sized()` holds: the compiler is asked for each size, and the process does not start without it (`shell::host::program`). The
+/// `const` assertions below say the same at build time, so no build of the server ever takes the other way.
+pub fn sizes_ok() -> (r: bool)
+    ensures
+        r ==> sized(),
+{
+    x_slot_bytes::<crate::conn::Output>() <= 296
+        && x_slot_bytes::<crate::qpack::field_section::FieldLine>() <= 48
+        && x_slot_bytes::<crate::uni_tok::UniTokEvent>() <= 16
+        && x_node_bytes::<()>() <= 32
+        && x_slot_bytes::<CapVec<u8>>() <= 32
+        && x_slot_bytes::<crate::qpack::section::LineRec>() <= 20
+        && x_slot_bytes::<CapVec<crate::qpack::section::LineRec>>() <= 32
+        && x_slot_bytes::<crate::head::Ix>() <= 2
+        && x_slot_bytes::<CapVec<crate::head::Ix>>() <= 32
+        && crate::conn::x_tbl_bytes() <= 40
+        && core::mem::size_of::<(u64, u64)>() <= 16
 }
 
 pub proof fn lemma_sized()

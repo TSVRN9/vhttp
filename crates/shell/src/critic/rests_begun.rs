@@ -20,7 +20,7 @@ verus! {
 pub proof fn lemma_waited_unsettled_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         free(h.take(at), cfg, l, l.acts.take(i)),
         !answered(h.take(at), cfg, l, l.acts.take(i), 3),
     ensures
@@ -48,7 +48,7 @@ proof fn lemma_control_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
 pub proof fn lemma_waited_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, d: Duty)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         owing(h.take(at), cfg, l, l.acts.take(i), until, d),
         d is Challenge || past_handshake(h.take(at), cfg, l, l.acts.take(i), d) || under_way(h.take(at), cfg, l, l.acts.take(i), d),
     ensures

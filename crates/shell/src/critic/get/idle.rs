@@ -166,7 +166,7 @@ pub proof fn lemma_base_low(x: SpecPathRtt, mad: u64, m: int)
 
 /// The idle timeout has expired when the clock is read last.
 #[verifier::spinoff_prover]
-proof fn lemma_idle_over(r: Run)
+pub proof fn lemma_idle_over(r: Run)
     requires
         good_run(r),
         r.idle,

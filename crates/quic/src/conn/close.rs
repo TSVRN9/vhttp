@@ -227,6 +227,9 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            Connection::shut_on(*old(self), *final(self)),
+            Connection::shut_after(*old(self), *final(self)),
+            final(self).closes() == old(self).closes(),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -259,6 +262,9 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            Connection::shut_on(*old(self), *final(self)),
+            Connection::shut_after(*old(self), *final(self)),
+            final(self).closes() == old(self).closes(),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -292,6 +298,7 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
+            conn_shut_now(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_close(old(self).view_spec(), final(self).view_spec()),
             Self::close_ensures(*old(self), *final(self), code, app, reason, now),
@@ -308,7 +315,7 @@ impl Connection {
                 Connection::lemma_conn_opened(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_shut_view(o_rk, *self); }
         r_rk
     }
 
@@ -322,6 +329,9 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            Connection::shut_on(*old(self), *final(self)),
+            Connection::shut_after(*old(self), *final(self)),
+            final(self).closes() == old(self).closes(),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
             final(self).now == if now > old(self).now { now } else { old(self).now },
@@ -404,6 +414,7 @@ impl Connection {
                 &&& final(self).lc.first_sent_spec() == old(self).lc.first_sent_spec()
                 &&& final(self).lc.budget_trace() == old(self).lc.budget_trace()
             },
+            final(self).lc.closes_spec() == old(self).lc.closes_spec(),
             crate::amp::amp_ok(final(self).lc.budget_trace()),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs == old(self).rs,
@@ -653,7 +664,7 @@ impl Connection {
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).pend@ == pend_empty(),
-            (old(self).settled() || k is Initial) && ((old(self).phase_spec() is Open || old(self).phase_spec() is Closing) && !old(self).complete ==> k is Initial
+            (old(self).settled() || k is Initial && old(self).hs_proved()) && ((old(self).phase_spec() is Open || old(self).phase_spec() is Closing) && !old(self).complete ==> k is Initial
                 && old(self).live(PacketKind::Handshake) && (old(self).phase_spec() is Open ==> old(self).recv(PacketKind::Handshake).received_pns()
                 != Set::<u64>::empty())) ==> final(self).settled(),
             !final(self).live(k),

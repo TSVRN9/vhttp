@@ -456,12 +456,19 @@ proof fn lemma_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
 {
 }
 
-/// The clauses of `accounts_proved` beside `accounts_woven`, of one life.
+/// The clauses of `accounts_proved` beside `accounts_woven`, of one life: named one by one, so that nothing else of `life_proved` is opened here.
 #[verifier::spinoff_prover]
 proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
-        crate::critic::get::whole::life_proved(h, cfg, l),
+        closes_known(h, cfg, l) && errors_end(h, cfg, l) && dgrams_sealed(h, cfg, l),
+        tokens_ok(h, cfg, l) && ids_drawn_for(h, l),
+        goaways_ok(h, l),
+        crate::rested::acts_rested(h, l),
+        crate::client_reset::acts_reset(h, l),
+        gone_known(h, cfg, l),
+        crate::spent::dgrams_unspent(h, cfg, l),
+        closes_first(h, cfg, l),
         accounts_woven(h, cfg, ls),
     ensures
         accounts_proved(h, cfg, ls),
@@ -523,8 +530,10 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at) by {
         crate::critic::begun::lemma_received_begun(h, cfg, ls, at);
     }
+    assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l));
     crate::critic::get::whole::lemma_recovery_is(h, cfg, l, ls);
     crate::critic::shut::lemma_one_datagram(l, 0);
+    crate::critic::first::lemma_open_first(h, cfg, l, 0);
     crate::critic::get::whole::lemma_life_proved(h, cfg, l);
     lemma_proved(h, cfg, l, ls);
     lemma_together(h, cfg, l, ls);

@@ -407,8 +407,11 @@ impl Connection {
             peer_tp_wf(tp@),
         ensures
             final(self).phase_spec() is Open ==> final(self).now == old(self).now,
+            old(self).now <= final(self).now <= crate::api_spec::ld_run::clamped(now, old(self).now),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs == old(self).rs,
+            Connection::shut_on(*old(self), *final(self)),
+            final(self).closes() == old(self).closes(),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, peer_tp: final(self).peer_tp, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -507,6 +510,8 @@ impl Connection {
             old(self).settled(),
         ensures
             final(self).now == crate::api_spec::ld_run::clamped(now, old(self).now),
+            Connection::shut_on(*old(self), *final(self)),
+            final(self).closes() == old(self).closes(),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -597,8 +602,7 @@ impl Connection {
             let ghost lc0 = self.local_cids;
             proof { self.local_cids.lemma_wf(); }
             if self.local_cids.issue(s, limit, Tracked(bud)) {
-                proof { Budget::ask(bud, 8); }
-                self.cid_updates.push(CidUpdate::Add(exact_copy(slice_subrange(s, 0, 8))));
+                self.cid_updates.push(CidUpdate::Add(crate::mem::exact_copy_in(slice_subrange(s, 0, 8), Tracked(byteq::budget::Budget::room(bud, 8)))));
                 let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
                 self.issued_g = Ghost(self.issued_g@.push(x));
                 proof {
@@ -688,7 +692,7 @@ impl Connection {
         r_rk
     }
 
-    pub fn backlog_step_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+    pub fn backlog_step_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -699,6 +703,7 @@ impl Connection {
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_backlog_step(old(self).view_spec(), final(self).view_spec()),
             Self::backlog_step_ensures_b(*old(self), *final(self)),
+            final(self).view_spec().now == crate::api_spec::ld_run::clamped(now, old(self).view_spec().now),
             old(bud).n() - final(bud).n() <= c_bstep(),
             // QS-4b (G1): the head stream's delivery is a step (`conn_peer_step`), the peer limits kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
@@ -722,7 +727,7 @@ impl Connection {
         let ghost o_rk = *self;
         let r_rk = {
             let ghost o = *self;
-            self.backlog_step_body_b(Tracked(bud));
+            self.backlog_step_body_b(now, Tracked(bud));
             proof {
                 Connection::lemma_conn_delivered(o, *self);
                 Connection::lemma_rec_step_w(o, *self);
@@ -1114,7 +1119,28 @@ impl Connection {
         }
     }
 
-    pub(super) fn backlog_step_body_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+    /// The connection's clock is the turn's.
+    #[verifier::spinoff_prover]
+    fn turn_to(&mut self, now: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            *final(self) == (Connection { now: crate::api_spec::ld_run::clamped(now, old(self).now), ..*old(self) }),
+            forall|k: PacketKind| #[trigger] final(self).crypto_end_spec(k) == old(self).crypto_end_spec(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_held(k) == old(self).crypto_held(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_base_spec(k) == old(self).crypto_base_spec(k),
+            forall|k: PacketKind, p: nat| #[trigger] final(self).crypto_received(k, p) == old(self).crypto_received(k, p),
+            final(self).wf(),
+            final(self).settled(),
+    {
+        proof { reveal(parts::wf_parts); }
+        if now > self.now {
+            self.now = now;
+        }
+    }
+
+    pub(super) fn backlog_step_body_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -1136,6 +1162,7 @@ impl Connection {
                 peer_cids: final(self).peer_cids,
                 local_cids: final(self).local_cids,
                 rs: final(self).rs,
+                now: crate::api_spec::ld_run::clamped(now, old(self).now),
                 ..*old(self)
             }),
             final(self).local_cids.reset_key_spec() == old(self).local_cids.reset_key_spec(),
@@ -1220,6 +1247,7 @@ impl Connection {
                 assert(c3.rec_left_spec() == c2.rec_left_spec());
             }
         }
+        self.turn_to(now);
     }
 
     #[verifier::spinoff_prover]
@@ -1618,6 +1646,7 @@ impl Connection {
         ensures
             final(bud).asked() <= old(bud).asked() + 2 * crate::conn::m_pns() + 32,
             final(self).phase_spec() is Open ==> final(self).now == old(self).now,
+            old(self).now <= final(self).now <= crate::api_spec::ld_run::clamped(now, old(self).now),
             // The frame (G2): `complete_checked_b`'s.
             *final(self) == (Connection {
                 now: final(self).now,
@@ -1657,10 +1686,12 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
+            final(self).closes() == old(self).closes(),
             final(self).crypto_kept(*old(self)),
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
             final(self).phase_spec() is Open ==> old(self).phase_spec() is Open,
             final(self).phase_spec() is Closed ==> old(self).phase_spec() is Closed,
+            final(self).phase_spec() is Draining ==> old(self).phase_spec() is Draining || old(self).phase_spec() is Open,
             drained_kept(*final(self), *old(self)),
             final(self).phase_spec() is Open ==> final(self).live(PacketKind::OneRtt),
             final(self).live(PacketKind::OneRtt) ==> crypto_drained(*final(self), PacketKind::Initial)
@@ -1704,7 +1735,7 @@ impl Connection {
         requires
             o.wf(),
             o.settled(),
-            *old(self) == (Connection { now: old(self).now, chal_used: old(self).chal_used, ..o }),
+            *old(self) == (Connection { now: o.now, chal_used: old(self).chal_used, ..o }),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -1717,6 +1748,7 @@ impl Connection {
         ensures
             final(bud).asked() <= old(bud).asked() + 2 * crate::conn::m_pns() + 32,
             final(self).phase_spec() is Open ==> final(self).now == old(self).now,
+            old(self).now <= final(self).now <= crate::api_spec::ld_run::clamped(now, old(self).now),
             // The frame (G2): `complete_open_b`'s or a close's fields, and the stamp.
             *final(self) == (Connection {
                 now: final(self).now,
@@ -1755,6 +1787,8 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == o.out_log(),
+            Connection::shut_on(o, *final(self)),
+            final(self).closes() == o.closes(),
             final(self).crypto_kept(o),
             final(self).crypto_end_spec(PacketKind::Initial) == o.crypto_end_spec(PacketKind::Initial),
             final(self).phase_spec() is Open ==> o.phase_spec() is Open,

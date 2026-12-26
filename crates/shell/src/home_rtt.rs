@@ -552,7 +552,7 @@ proof fn lemma_hears_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSer
             lemma_drew_in(h, old, u, rnd);
             lemma_went_pump(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog);
             lemma_pump_rx(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog);
-            lemma_heard_on(h, cfg, ls, old, u, new, w, w2, fs, c, x, stash_ix(old.hist, w.owner, j, old.slots[c].q), stashed(old.slots[c].q), rnd.tls, ss);
+            lemma_heard_on(h, cfg, ls, old, u, new, w, w2, fs, c, x, stash_ix(old.hist, w.owner, j, old.slots[c]), stashed(old.slots[c].q), rnd.tls, ss);
         },
         _ => {},
     }

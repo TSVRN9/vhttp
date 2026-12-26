@@ -72,7 +72,7 @@ pub proof fn lemma_slow_handshake_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
 }
 
 /// So the master statement refuses the history, if the client stayed at one address.
-pub proof fn lemma_overslept_refused(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, x: Addr)
+pub proof fn lemma_woken_late_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, x: Addr)
     requires
         0 <= j < ls.len(),
         one_address(h, ls[j], x),
@@ -105,7 +105,11 @@ pub proof fn lemma_good_woken(r: Run)
         good_run(r),
     ensures
         woken_by(hist(r), r.cfg, life(r)),
+        !r.idle && !lossy(r) ==> read_at(hist(r), life(r), 13 + z(r), 15, Some(nap(r))) && works_on(life(r).acts, 15),
 {
+    if !r.idle && !lossy(r) {
+        lemma_good_works_on(r);
+    }
     let (h, l) = (hist(r), life(r));
     let a = upto(r, 15);
     reveal(woken_by);
@@ -125,7 +129,7 @@ pub proof fn lemma_good_woken(r: Run)
 }
 
 /// ... and does work on: what the clause asks is asked of a run there is.
-pub proof fn lemma_good_works_on(r: Run)
+proof fn lemma_good_works_on(r: Run)
     requires
         good_run(r),
         !r.idle && !lossy(r),

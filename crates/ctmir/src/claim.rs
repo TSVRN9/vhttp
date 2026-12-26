@@ -2,7 +2,7 @@
 //! (`dump_name`), which reports are made from them and under which manifests (`dq`, `mq`), and what those reports must
 //! say (`claim_ok`): every CT root of the manifests holds and has a vector that completes (the coverage join), every
 //! cost root the targets file predicts is bounded and has one, the reviewed pins equal the reports, E9 holds but for the
-//! pinned lines, and the secret-reach check passes. scripts/ct-check.sh builds the dumps and calls it.
+//! pinned lines, the secret-reach check passes, and the fns that ask the allocator are the pinned ones (`asks`). scripts/ct-check.sh builds the dumps and calls it.
 //!
 //! The statements of the claims stay `pipeline::report_sound`'s, `e9::e9_report_sound` and `taint::taint_sound`: a line of
 //! a report is one of the lines those speak of (`lemma_line`), and names the root it is read for (`lemma_root`,
@@ -65,11 +65,12 @@ pub open spec fn text_name(i: int) -> Seq<u8> {
     else if i == 3 { b"selftest.txt"@ } else if i == 4 { b"taint.txt"@ } else if i == 5 { b"e9-crates.txt"@ }
     else if i == 6 { b"expected-e9.txt"@ } else if i == 7 { b"expected-labels.txt"@ } else if i == 8 { b"expected-labels-glue.txt"@ }
     else if i == 9 { b"expected-cost.txt"@ } else if i == 10 { b"expected-steps.txt"@ } else if i == 11 { b"step-budget.txt"@ }
-    else if i == 12 { b"shipped/e9-run.txt"@ } else if i == 13 { b"glue/labels-crypto.txt"@ } else if i == 14 { b"glue/labels-crypto-tls.txt"@ }
+    else if i == 12 { b"expected-asks.txt"@ }
+    else if i == 13 { b"shipped/e9-run.txt"@ } else if i == 14 { b"glue/labels-crypto.txt"@ } else if i == 15 { b"glue/labels-crypto-tls.txt"@ }
     else { b"crypto/labels-byteq.txt"@ }
 }
 
-pub const NT: usize = 16;
+pub const NT: usize = 17;
 pub const CM: usize = 0;
 pub const PM: usize = 1;
 pub const TARGETS: usize = 2;
@@ -82,14 +83,15 @@ pub const LABELS_GLUE: usize = 8;
 pub const COST_PIN: usize = 9;
 pub const STEPS: usize = 10;
 pub const BUDGET: usize = 11;
-pub const E9_RUN: usize = 12;
-pub const LAB_CRYPTO: usize = 13;
-pub const LAB_TLS: usize = 14;
-pub const LAB_BYTEQ: usize = 15;
+pub const ASKS: usize = 12;
+pub const E9_RUN: usize = 13;
+pub const LAB_CRYPTO: usize = 14;
+pub const LAB_TLS: usize = 15;
+pub const LAB_BYTEQ: usize = 16;
 
 pub open spec fn read_name(root: Seq<u8>, out: Seq<u8>, i: int) -> Seq<u8> {
     if i < ND { out + b"/shipped/mir-"@ + dump_name(i) + b".json"@ }
-    else if i < ND + 12 { root + b"/tools/ct-driver/"@ + text_name(i - ND) }
+    else if i < ND + 13 { root + b"/tools/ct-driver/"@ + text_name(i - ND) }
     else { out + b"/"@ + text_name(i - ND) }
 }
 
@@ -365,6 +367,11 @@ pub open spec fn runs_claimed(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>
 /// **What `claim` claims** of the dumps `ds` and texts `t`, `os` the reports it writes. The three generated label files hold
 /// `label` lines only, so they can add no root, no policy and no declassify to the reviewed manifests.
 pub open spec fn claim_ok(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>>) -> bool {
+    reports_ok(ds, t, os) && crate::asks::asks_sound(ds, t[ASKS as int])
+}
+
+/// What the reports claim: all but the fns that ask the allocator.
+pub open spec fn reports_ok(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>>) -> bool {
     &&& ds.len() == ND && t.len() == NT && os.len() == NR + 2
     &&& only(t[LAB_CRYPTO as int], b"label"@) && only(t[LAB_TLS as int], b"label"@) && only(t[LAB_BYTEQ as int], b"label"@)
     &&& runs_claimed(ds, t, os.subrange(0, NR as int))
@@ -850,8 +857,8 @@ pub fn text_name_x(i: usize) -> (r: &'static [u8])
     match i {
         0 => b"manifest.txt", 1 => b"manifest-parsers.txt", 2 => b"cost-targets.txt", 3 => b"selftest.txt", 4 => b"taint.txt",
         5 => b"e9-crates.txt", 6 => b"expected-e9.txt", 7 => b"expected-labels.txt", 8 => b"expected-labels-glue.txt",
-        9 => b"expected-cost.txt", 10 => b"expected-steps.txt", 11 => b"step-budget.txt", 12 => b"shipped/e9-run.txt",
-        13 => b"glue/labels-crypto.txt", 14 => b"glue/labels-crypto-tls.txt", _ => b"crypto/labels-byteq.txt",
+        9 => b"expected-cost.txt", 10 => b"expected-steps.txt", 11 => b"step-budget.txt", 12 => b"expected-asks.txt",
+        13 => b"shipped/e9-run.txt", 14 => b"glue/labels-crypto.txt", 15 => b"glue/labels-crypto-tls.txt", _ => b"crypto/labels-byteq.txt",
     }
 }
 
@@ -870,7 +877,7 @@ pub fn reads(root: &Vec<u8>, out: &Vec<u8>) -> (r: Vec<Vec<u8>>)
             let r = cat3(a.as_slice(), b".json", b"");
             proof { assert(r@ =~= read_name(root@, out@, i as int)); }
             r
-        } else if i < ND + 12 {
+        } else if i < ND + 13 {
             cat3(root.as_slice(), b"/tools/ct-driver/", text_name_x(i - ND))
         } else {
             cat3(out.as_slice(), b"/", text_name_x(i - ND))
@@ -1692,7 +1699,7 @@ fn say_runs(rs: &Vec<Rep>, say: &mut Vec<u8>, a: usize, g: usize, n: usize, nt: 
     say_n(say, b"", g, b"/"); say_n(say, b"", g, b"\n");
 }
 
-/// The parts of `claim_ok`: `o0`, `o1`, `os` the reports after the runs, after E9 and at the end.
+/// The parts of `reports_ok`: `o0`, `o1`, `os` the reports after the runs, after E9 and at the end.
 proof fn lemma_claim(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, o0: Seq<Seq<u8>>, o1: Seq<Seq<u8>>, os: Seq<Seq<u8>>)
     requires ds.len() == ND, t.len() == NT, o0.len() == NR, o1.len() == NR + 1, os.len() == NR + 2,
         o1.subrange(0, NR as int) == o0, os.subrange(0, NR + 1) == o1, runs_claimed(ds, t, o0),
@@ -1700,7 +1707,7 @@ proof fn lemma_claim(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, o0: Seq<Seq<u8>>, o1: Se
         run_manifest(t[E9_CRATES as int], t[E9_RUN as int]),
         exists|all: bool| #[trigger] e9_report_sound(ds, t[E9_RUN as int], o1[15], all) && e9_pinned(t, o1[15], all),
         taint_sound(ds, t[TAINT as int], seq![t[CM as int], t[PM as int]], true),
-    ensures claim_ok(ds, t, os),
+    ensures reports_ok(ds, t, os),
 {
     assert(os.subrange(0, NR as int) =~= os.subrange(0, NR + 1).subrange(0, NR as int));
     assert(os[15] == os.subrange(0, NR + 1)[15]);
@@ -1710,6 +1717,16 @@ proof fn lemma_claim(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, o0: Seq<Seq<u8>>, o1: Se
 fn claim(ds: &Vec<Vec<u8>>, t: &Vec<Vec<u8>>, rs: &mut Vec<Rep>, say: &mut Vec<u8>) -> (r: Result<(), Vec<u8>>)
     requires ds@.len() == ND, t@.len() == NT, old(rs)@.len() == 0,
     ensures r is Ok ==> claim_ok(views(ds@), views(t@), outs(final(rs)@)),
+{
+    // first: it takes seconds, the reports minutes
+    let n = crate::asks::asks_pipeline(ds, &t[ASKS])?;
+    say_n(say, b"ct-check: asks ok (", n, b" fns and callees that reach the allocator, as pinned)\n");
+    claim_reports(ds, t, rs, say)
+}
+
+fn claim_reports(ds: &Vec<Vec<u8>>, t: &Vec<Vec<u8>>, rs: &mut Vec<Rep>, say: &mut Vec<u8>) -> (r: Result<(), Vec<u8>>)
+    requires ds@.len() == ND, t@.len() == NT, old(rs)@.len() == 0,
+    ensures r is Ok ==> reports_ok(views(ds@), views(t@), outs(final(rs)@)),
 {
     if !lits() { return Err(cat(b"claim: literals", b"")); }
     if !only_x(&t[LAB_CRYPTO], b"label") || !only_x(&t[LAB_TLS], b"label") || !only_x(&t[LAB_BYTEQ], b"label") {

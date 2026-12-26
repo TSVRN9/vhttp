@@ -64,6 +64,22 @@ pub proof fn lemma_tidy_still(o: SpecConn, n: SpecConn)
     }
 }
 
+/// A mark on the client's ID that a datagram went under is none of these.
+pub proof fn lemma_held_went(o: SpecConn, n: SpecConn)
+    requires
+        held(o),
+        n.v_phase_spec() == o.v_phase_spec(),
+        n.ld == o.ld && n.hs.hs_done == o.hs.hs_done && n.live.complete == o.live.complete && n.streams.streams == o.streams.streams,
+        n.cids.peer_cids.largest_rpt_spec() == o.cids.peer_cids.largest_rpt_spec(),
+        n.cids.peer_cids.retire_pending_spec() == o.cids.peer_cids.retire_pending_spec(),
+        n.cids.peer_cids.acked() == o.cids.peer_cids.acked(),
+    ensures
+        held(n),
+{
+    assert(conn_out(n) =~= conn_out(o));
+    assert(conn_got(n) =~= conn_got(o));
+}
+
 /// No step yet.
 pub proof fn lemma_held_new(v: SpecConn)
     requires

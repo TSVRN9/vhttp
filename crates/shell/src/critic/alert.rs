@@ -1180,6 +1180,9 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         l.acts.len() == 3 && takes(l.acts[2], 4),
         forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
+        closes_first(h, cfg, l),
+        gone_known(h, cfg, l),
+        gone_waited(h, cfg, l),
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
@@ -1203,6 +1206,9 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         l.acts.len() == 3 && takes(l.acts[2], 4),
         forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
+        closes_first(h, cfg, l),
+        gone_known(h, cfg, l),
+        gone_waited(h, cfg, l),
         one_clock(h),
         clocks(h).len() == 1,
         received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3),
@@ -1292,12 +1298,18 @@ proof fn lemma_alert_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p:
         assert(l.acts[0] is Opened && l.acts[1] is Tls);
         crate::critic::shut::lemma_one_datagram(l, 2);
     }
+    assert(crate::critic::first::only_hello(l)) by {
+        assert(l.acts == b_acts(p, ch, pool));
+        assert(l.acts[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }) && l.acts[1] is Tls && l.acts[2] is Sent);
+    }
+    crate::critic::first::lemma_hello_first(h, cfg, l);
     assert forall|i: int| 0 <= i < l.acts.len() implies !(#[trigger] l.acts[i] is Pto) by {
         assert(l.acts == b_acts(p, ch, pool));
         assert(i == 0 || i == 1 || i == 2);
         assert(l.acts[0] is Opened && l.acts[1] is Tls && l.acts[2] is Sent);
     }
     crate::critic::slept::lemma_no_wait(h, cfg, l);
+    assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l));
     lemma_alert_accounts(h, cfg, l, ls);
 }
 

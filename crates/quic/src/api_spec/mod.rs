@@ -62,6 +62,8 @@ pub mod crypt_kept;
 pub mod conn_flown;
 pub mod conn_marks;
 pub mod marks_run;
+pub mod held;
+pub mod numbered;
 #[cfg(verus_keep_ghost)]
 pub mod ld_sent;
 #[cfg(verus_keep_ghost)]

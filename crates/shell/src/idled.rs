@@ -322,7 +322,7 @@ pub proof fn lemma_unit_unmoved(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecS
     let xs = b.skip(a.len() as int);
     if hears(old, u, new, c) {
         let ss = lemma_more_heard(old, u, new, w, w2, c);
-        let at = if u is Datagram { old.hist.len() as int } else { stash_ix(old.hist, w.owner, j, old.slots[c].q) };
+        let at = if u is Datagram { old.hist.len() as int } else { stash_ix(old.hist, w.owner, j, old.slots[c]) };
         let q = new.slots[c].q;
         lemma_log_unmoved(q.log, old.slots[c].q.log.len() as int, q.log.len() as int, at, draw_ix(old.hist), a.len());
         lemma_unmoved_said(heard_more(w.ls[j], old.slots[c].q.log, q.log, at, draw_ix(old.hist)), ss);

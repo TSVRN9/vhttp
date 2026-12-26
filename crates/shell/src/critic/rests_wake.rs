@@ -23,7 +23,7 @@ pub open spec fn overslept(until: Option<u64>, t: int) -> bool {
 proof fn lemma_overslept(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, t: int)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         !ending(h.take(at), cfg, l, l.acts.take(i)),
         due_at(h.take(at), cfg, l, l.acts.take(i), t),
         timer_at(h.take(at), cfg, l, l.acts.take(i), t),
@@ -38,7 +38,7 @@ proof fn lemma_overslept(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, 
 pub proof fn lemma_waited_unlost_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, t: int)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         !ending(h.take(at), cfg, l, l.acts.take(i)),
         lost_at(h.take(at), cfg, l, l.acts.take(i), t),
         t < u64::MAX,
@@ -54,7 +54,7 @@ pub proof fn lemma_waited_unlost_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 pub proof fn lemma_waited_unacked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, n: int, t: int)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         ({
             let (g, a) = (h.take(at), l.acts.take(i));
             &&& !ending(g, cfg, l, a) && !mute(g, cfg, l, a) && hs_complete(g, cfg, l, a)
@@ -74,7 +74,7 @@ pub proof fn lemma_waited_unacked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
 pub proof fn lemma_waited_past_pto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, t: int)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         ({
             let (g, a) = (h.take(at), l.acts.take(i));
             &&& !ending(g, cfg, l, a) && !mute(g, cfg, l, a) && hs_complete(g, cfg, l, a) && !spent(g, cfg, l, a)
@@ -95,7 +95,7 @@ pub proof fn lemma_waited_past_pto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 pub proof fn lemma_waited_past_hs_pto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, t: int)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         ({
             let (g, a) = (h.take(at), l.acts.take(i));
             &&& !ending(g, cfg, l, a) && !mute(g, cfg, l, a) && !hs_complete(g, cfg, l, a) && discarded(g, cfg, l, a, PacketKind::Initial)
@@ -116,7 +116,7 @@ pub proof fn lemma_waited_past_hs_pto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
 pub proof fn lemma_waited_hs_unacked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, n: int, t: int)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        open_from(h, cfg, l, i),
         ({
             let (g, a) = (h.take(at), l.acts.take(i));
             &&& !ending(g, cfg, l, a) && !mute(g, cfg, l, a) && !hs_complete(g, cfg, l, a) && discarded(g, cfg, l, a, PacketKind::Initial)

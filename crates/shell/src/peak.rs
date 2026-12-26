@@ -1,9 +1,9 @@
-//! The peak of a turn (carryover mem-turn-peak): what each turn asks of the allocator, from its units' caps (`mem_ask`) to
+//! The peak of a turn: what each turn asks of the allocator, from its units' caps (`mem_ask`) to
 //! `master::peak_ok` of every turn so far, and from there to the bytes held at any moment (`theorem_peak_shipped`).
 //!
-//! `Server` ensures `peak_ok` under `Units::capped()`. `UnitsG::capped()` is `mem_ask::calls_capped`: quictls, the route table and the
-//! Retry key have proved the caps of their calls, so of the shipped server it says `sized()` alone, the sizes of types that rustc
-//! checks. `peak_ok` is no conjunct of `master` yet.
+//! `peak_ok` is a conjunct of `master`, and `Server` ensures it with no premise. The caps rest on `mem_ask::sized()`, the sizes of
+//! the types allocated: `host::serve_keyed` asks for them (`sizes_ok`, by `size_of`, whose answer vstd specifies) before it boots,
+//! and `Units::lemma_capped` has every unit's cap from them.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -91,7 +91,7 @@ pub proof fn lemma_transmit_rises(j: nat, k: nat)
         m_transmit() <= m_unit_transmit(j) <= m_unit_transmit(k),
 {
     let t = m_transmit();
-    assert(t <= (j + 1) * t && (j + 1) * t <= (k + 1) * t) by (nonlinear_arith)
+    assert(t <= (j + 2) * t && (j + 2) * t <= (k + 2) * t) by (nonlinear_arith)
         requires
             j <= k,
             t >= 0,
@@ -116,8 +116,8 @@ pub proof fn lemma_two_asked(din: nat, j: nat, k: nat, out: nat)
         m_timer() + m_unit_transmit(j) + (m_middle(din) + m_timer() + m_unit_transmit(k)) <= m_turn(din, out),
 {
     let t = m_transmit();
-    assert((j + 1) * t + (k + 1) * t == (j + k + 2) * t) by (nonlinear_arith);
-    assert((j + k + 2) * t <= (out + 2) * t) by (nonlinear_arith)
+    assert((j + 2) * t + (k + 2) * t == (j + k + 4) * t) by (nonlinear_arith);
+    assert((j + k + 4) * t <= (out + 4) * t) by (nonlinear_arith)
         requires
             j + k <= out,
             t >= 0,
@@ -269,13 +269,14 @@ pub proof fn lemma_peak_boot(h: Seq<Ev>)
         peak_ok(h, Seq::empty()),
 {
     reveal(peak_ok);
-    lemma_cost_boot(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked: Seq::empty() });
+    lemma_cost_boot(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked: Seq::empty(), boot: 0 });
 }
 
-/// The bytes held at any moment of any turn are at most 2,402,796,325 (2.23 GiB). `held` is what the server held when turn `i`
+/// The bytes held at any moment of any turn are at most 2,403,140,389 (2.23 GiB). `held` is what the server held when turn `i`
 /// began: `mem_bounded` of the measurements then (`before`), which `Server` ensures after boot and after every turn. `since` is what the
 /// turn had asked of the allocator by that moment: `Budget::asked` only rises, so it is at most the turn's whole. What the
-/// turn gives back is not taken off, so the bytes held are at most the sum. Boot, and what `Io`'s implementation allocates, are outside.
+/// turn gives back is not taken off, so the bytes held are at most the sum. Before the first turn the bytes held are at most `BOOT_MEM`, less than
+/// this (`lemma_boot_below`). What `Io`'s implementation allocates is outside.
 /// `asked` is what the code reports: that every buffer is reported, at its size, is not proved (carryover mem-ask-sites).
 pub proof fn theorem_peak_shipped(h: Seq<Ev>, r: Res, before: Res, i: int, since: nat)
     requires
@@ -285,12 +286,29 @@ pub proof fn theorem_peak_shipped(h: Seq<Ev>, r: Res, before: Res, i: int, since
         since <= r.asked[i],
     ensures
         before.mem + since <= MEM_TOTAL() + TURN_MEM(),
-        MEM_TOTAL() + TURN_MEM() == 2_402_796_325,
+        MEM_TOTAL() + TURN_MEM() == 2_403_140_389,
+        r.boot <= BOOT_MEM() ==> r.boot <= MEM_TOTAL() + TURN_MEM(),
 {
     reveal(peak_ok);
+    if r.boot <= BOOT_MEM() {
+        lemma_boot_below(r);
+    }
     lemma_turn_mem(0, 0);
     lemma_mem_values();
     quictls::api::lemma_qs_cost_values();
+}
+
+/// No moment of a start holds more than a turn may: `MEM_TOTAL + TURN_MEM` bounds the server from its first file read on.
+pub proof fn lemma_boot_below(r: Res)
+    requires
+        r.boot <= BOOT_MEM(),
+    ensures
+        r.boot <= MEM_TOTAL() + TURN_MEM(),
+{
+    lemma_turn_mem(0, 0);
+    lemma_mem_values();
+    quictls::api::lemma_qs_cost_values();
+    crate::mem_ask::lemma_boot_mem(0, 0);
 }
 
 } // verus!

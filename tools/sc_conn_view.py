@@ -88,6 +88,9 @@ FRAME_KEPT = {op: KEPT_CIDS for op in ('backlog_step', 'discard_closed', 'poll_t
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
 VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'rx_log', 'polled', 'tls_out', 'issued_g', 'add_mark', 'od_add', 'routed_g', 'dirty_g', 'tls_left'}  # Vec / Ghost: the view holds `@`
+
+# Ops that only set the clock, to `clamped` of the call's time (each caller's own ensures says so).
+CLOCKED = ('backlog_step',)
 # Arguments taken by their views: a packet as `SpecPlain` (its frames as `Seq<SpecFrame>`), as the relations get them.
 VIEW_ARGS = {
     'gate_spec': [('p: &PlainPacket', 'p: SpecPlain'), ('p.scid@', 'p.scid'), ('p.dcid@', 'p.dcid'),
@@ -316,6 +319,10 @@ REC_STEP['on_timeout'] += ['conn_ld_timed(old, new)']
 ENDED_STEP = {_op: ['conn_rx_ended(old, new)'] for _op in REC_STEP if _op != 'on_timeout'}
 ENDED_STEP['poll_transmit'] = ['conn_tx_ended(old, new)']
 ENDED_STEP['on_timeout'] = ['conn_ended_less(old, new)']
+ENDED_STEP['on_reset_candidate'] = ['conn_tail_ended(old, new)']
+# RFC 9000 §10.2: of the ops a turn starts with, the closing or draining period they begin ends after the turn.
+for _op in ('close', 'on_datagram', 'on_reset_candidate'):
+    ENDED_STEP[_op] += ['conn_shut_now(old, new)']
 REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new, r is None)']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
 PATHS_STEP = {
@@ -325,7 +332,7 @@ PATHS_STEP = {
     'on_timeout': ['conn_paths_kept(old, new)', 'conn_paths_timed(old, new)'],
     'on_handshake_complete': ['conn_spin_by(old, new, rand_spin(rand))'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_paths_sent(old, new, r)', 'conn_sent_held(old, r)',
-                      'conn_limited(new, r)', 'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)'],
+                      'conn_limited(new, r)', 'crate::conn::sent_marked(new, r)', 'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)'],
 }
 # RFC 9001 §4.9 (api_spec/crypto_log.rs): which ops end the handshake or process a Handshake packet, so that the CRYPTO
 # bytes TLS writes find their space live. Every other op's frame keeps `live.complete` and `recv_h`.
@@ -340,7 +347,8 @@ HS_STEP = {
 # keep (conn/stream_count.rs; the other ops' `conn_no_revival` or frame says so).
 # `on_datagram`: why a datagram closes the connection, that an error handed over with it does (conn/rfcq.rs),
 # each frame judged in the state the frames before it left (conn/frame_stop.rs), and the packets logged (rfc_conn.rs).
-# `poll_transmit`: what it acknowledges and retires is in that log (api_spec/acks.rs).
+# `poll_transmit`: what it acknowledges and retires is in that log (api_spec/acks.rs), and the ID a datagram went under is
+# marked as used (conn/tx_went.rs); `on_reset_candidate`: only the token of such an ID ends the connection (rfc_resets.rs).
 CLOSE_STEP = {
     'on_datagram': ['crate::conn::conn_close_refused(old, new, packets, crate::conn::error_code_v(error))',
                     'crate::conn::conn_error_ends(new, path, datagram_len, packets, error)',
@@ -353,6 +361,9 @@ CLOSE_STEP = {
     'crypto_read': ['conn_close_kept(old, new)'],
     'crypto_write': ['conn_close_kept(old, new)'],
 }
+# RFC 9000 §10.3.1 (rfc_resets.rs): only the token of an ID of the client's that we have used and that is not retired ends the
+# connection; `sent_marked` above (conn/tx_went.rs): the ID a datagram went under counts as used from then on.
+CLOSE_STEP['on_reset_candidate'] = ['crate::rfc_resets::reset_so(old, new, tail)']
 # N9 (SCT-R10, conn/cid_log.rs): the ops that issue CIDs grow `issued_g` by their draws only; every other op's frame
 # keeps it (only `issue_cids` writes it). Ensured by the op's pub fns like REC_STEP.
 CIDS_STEP = {_op: ['conn_issued_by(old, new, rand_cids(rand))'] for _op in ('on_datagram', 'on_timeout',
@@ -519,7 +530,9 @@ def frame_of(op, w):
         doms.setdefault(d if d is not None else f, []).append(f)
     for d, fs in doms.items():
         if d in ('now',) or fs == [d] and DOMAIN[d] is None:
-            if d not in w:
+            if d == 'now' and op in CLOCKED:
+                cl.append('    &&& old.%s <= new.%s' % (d, d))
+            elif d not in w:
                 cl.append('    &&& new.%s == old.%s' % (d, d))
             continue
         if not any(f in w for f in fs):
