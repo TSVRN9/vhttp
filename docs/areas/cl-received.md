@@ -53,7 +53,7 @@ What these do not say:
 - Packets of a datagram that came before the handshake was complete, and is kept until then (the stash): RFC 9001 §5.7 lets a server store them or not, so there is no duty; those ours opens are acts (`held_back`). That any 1-RTT packet is read late breaks no order `in_order_at` asks for: it is the last of its datagram (`second_pass.rs`; row mm-second-pass, closed).
 - `excused_run::came_to` says that what was opened when a packet's turn came lies in front of it, not that what came later lies behind; the offset logged in `Opened` is a witness.
 - `master::passed_over` reads for a handshake packet the address in use, the server the address of its first datagram (`homes`).
-- Open rows: e4-end-wide, e4-gen-tried, e4-echo-by-address, gate-walk-ends.
+- Open rows: e4-end-wide, e4-gen-tried, gate-walk-ends.
 
 ## Left
 

@@ -75,7 +75,7 @@ pub open spec fn no_words(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: 
     &&& !crate::whys::behind_error(h, cfg, l, a, d, off)
     &&& !crate::reason_ids::odd_initial(l.acts, d, p)
     &&& p.kind is OneRtt || from == ev_peer(h[crate::master::born(l)])
-    &&& forall|x: int| !#[trigger] crate::excused::turned_at(h, cfg, l, a, l.acts.take(e as int), d, off, p, x)
+    &&& forall|x: int| !#[trigger] crate::excused::turned_at(h, cfg, l, a, l.acts.take(e as int), d, from, off, p, x)
 }
 
 /// Nor was the life over after it.
@@ -124,6 +124,21 @@ pub open spec fn lost_silently(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m:
     &&& crate::heard_out::must_try(h, cfg, l, a, at, off, g, p.kind, p.pn)
     &&& !act_since(l, a.len(), e as nat, at, p)
     &&& no_plea(h, cfg, l, a, e as nat, at, d, from, off, p)
+}
+
+/// PATH_CHALLENGEs of another address `z` that wait for an answer are no excuse to drop a packet from `from`, whose own leave room: RFC 9000 §8.2.2 has a
+/// server answer on the path a challenge came on. The count over all addresses that stood here before let a server with one busy path drop on the others.
+pub proof fn lemma_full_elsewhere_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, d: Seq<u8>, from: Addr, z: Addr, off: nat, p: SpecPlain, x: int)
+    requires
+        z != from,
+        crate::master::progress::echoes_due(h, b.take(x), z) >= quic::path::MAX_RESPONSES,
+        crate::master::progress::echoes_due(h, b.take(x), from) + quic::api_spec::conn_vocab::v_count_ch(p.frames) <= quic::path::MAX_RESPONSES,
+        !crate::reason_ids::astray(h, cfg, l, b.take(x), p),
+        !crate::master::opened::was_opened(b.take(x), p.kind, p.pn),
+        !crate::master::progress::full_record(h, b.take(x), p.kind, p.pn),
+    ensures
+        !crate::excused::turned_at(h, cfg, l, a, b, d, from, off, p, x),
+{
 }
 
 /// A server that loses a packet of a datagram in the history without a word is refused by the history and its lives, whatever its state.

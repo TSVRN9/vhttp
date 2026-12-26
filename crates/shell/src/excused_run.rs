@@ -8,7 +8,8 @@ use crate::birthplace::*;
 use crate::closing_frame::took;
 use crate::credit::*;
 use crate::dropped::{lemma_sound_fit, slot_fit, slot_sound, slots_sound};
-use crate::echo_told::echoes_told;
+#[cfg(verus_keep_ghost)]
+use crate::echo_from::{echoes_by, lemma_by_at, only_from};
 use crate::exact::*;
 use crate::excused::*;
 use crate::heard::*;
@@ -38,6 +39,7 @@ use quic::datagram::{PathId, SpecPlain};
 use quic::path::MAX_PATHS;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
+use quictls::glue::TlsCall;
 use quictls::api_spec::qs_acts::{odcid_of, scid_of};
 use quictls::api_spec::qs_link::*;
 use quictls::api_spec::qs_met::{past_limit, unmet};
@@ -120,7 +122,7 @@ pub open spec fn slot_ready(h: Seq<Ev>, l: Life, s: SpecSlot) -> bool {
     &&& slot_sound(s.q) && s.q.h3s.conn.v_phase_spec() is Open
     &&& slot_on_paths(s) && crate::slot_paths::addrs_apart(s.addrs)
     &&& forall|p: PathId| #[trigger] s.q.h3s.conn.paths.paths.ever(p) ==> s.addrs.contains_key(p)
-    &&& echoes_told(h, l.acts, s.q.h3s.conn)
+    &&& echoes_by(h, l.acts, s.q.h3s.conn, s.addrs)
     &&& s.addrs.contains_key(0) && s.addrs[0] == ev_peer(h[born(l)])
     &&& kept_of(s.q)
 }
@@ -200,7 +202,7 @@ proof fn lemma_amp_said(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
         amps_told(h, s, w),
         w.who.contains_key(c),
     ensures
-        echoes_told(h, w.ls[w.who[c]].acts, s.slots[c].q.h3s.conn),
+        echoes_by(h, w.ls[w.who[c]].acts, s.slots[c].q.h3s.conn, s.slots[c].addrs),
         forall|p: PathId| #[trigger] s.slots[c].q.h3s.conn.paths.paths.ever(p) ==> s.slots[c].addrs.contains_key(p),
 {
     reveal(amps_told);
@@ -258,6 +260,7 @@ pub proof fn lemma_turn_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, s: 
         sent_log(s.q) == sent_log(t.q),
         path_of(s, from, path, t),
         t.q.h3s.conn.v_phase_spec() is Open,
+        only_from(h, m.acts, l.acts.len() as int, from),
     ensures
         turn_known(h, cfg, l, s.q, t.q, m.acts, path, from),
 {
@@ -284,6 +287,7 @@ pub proof fn lemma_turn_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, s: 
         lemma_heads(m, m.acts, m.acts.len() as int);
     }
     lemma_room(s, path);
+    lemma_by_at(h, l.acts, q.h3s.conn, s.addrs, path, from);
     if path != 0 {
         if s.addrs.contains_key(path) {
             assert(s.addrs[path] != s.addrs[0]);
@@ -326,12 +330,12 @@ proof fn lemma_there_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq<
 
 /// And what was turned away.
 #[verifier::spinoff_prover]
-proof fn lemma_turned_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq<Act>, b: Seq<Act>, d: Seq<u8>, off: nat, p: SpecPlain, x: int)
+proof fn lemma_turned_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq<Act>, b: Seq<Act>, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain, x: int)
     requires
-        turned_at(h, cfg, l, a, b, d, off, p, x),
+        turned_at(h, cfg, l, a, b, d, from, off, p, x),
         l.odcid == z.odcid && l.tp == z.tp,
     ensures
-        turned_at(h, cfg, z, a, b, d, off, p, x),
+        turned_at(h, cfg, z, a, b, d, from, off, p, x),
 {
     lemma_there_life(h, cfg, l, z, a, d);
     crate::sealed::lemma_tls_life(h, cfg, l, z, b.take(x));
@@ -357,9 +361,9 @@ pub proof fn lemma_excused_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, b
     } else if behind_error(h, cfg, l, l.acts, d, off) {
         let (x, q, bad) = choose|x: nat, q: SpecPlain, bad: bool| x < off && #[trigger] there(h, cfg, l, l.acts, d, x, q, bad) && (bad || q.kind is OneRtt);
         assert(there(h, cfg, z, l.acts, d, x, q, bad));
-    } else if exists|x: int| #[trigger] turned_at(h, cfg, l, l.acts, b, d, off, p, x) {
-        let x = choose|x: int| #[trigger] turned_at(h, cfg, l, l.acts, b, d, off, p, x);
-        lemma_turned_life(h, cfg, l, z, l.acts, b, d, off, p, x);
+    } else if exists|x: int| #[trigger] turned_at(h, cfg, l, l.acts, b, d, from, off, p, x) {
+        let x = choose|x: int| #[trigger] turned_at(h, cfg, l, l.acts, b, d, from, off, p, x);
+        lemma_turned_life(h, cfg, l, z, l.acts, b, d, from, off, p, x);
     }
 }
 
@@ -388,6 +392,7 @@ pub open spec fn turn_said(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit
     &&& view_known(h, cfg, l, s) && view_known(h, cfg, m, t) && slot_ready(h, l, s)
     &&& life_grows(l, m) && life_grows(m, z)
     &&& sent_log(s.q) == sent_log(t.q)
+    &&& only_from(h, m.acts, l.acts.len() as int, u->Datagram_from)
     &&& !(t.q.h3s.conn.v_phase_spec() is Open) ==> was_over(h, cfg, z, m.acts.len() as int, old.hist.len() as int + 1)
 }
 
@@ -440,6 +445,66 @@ proof fn lemma_one_event(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 {
 }
 
+/// The acts that a datagram given to slot `c` added to its life opened packets of that datagram alone, and sent nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_from(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, c: ConnId)
+    requires
+        world_ok(old, r.0),
+        unit_ok(old, u, new),
+        slots_sound(old),
+        gave_to(old, u, c),
+        0 <= r.0.who[c] < r.0.ls.len(),
+        new.hist.is_prefix_of(h),
+    ensures
+        only_from(h, led_next(old, u, new, at, r).0.ls[r.0.who[c]].acts, r.0.ls[r.0.who[c]].acts.len() as int, u->Datagram_from),
+{
+    let j = r.0.who[c];
+    let (n, dr) = (old.hist.len() as int, draw_ix(old.hist));
+    let (l, m, z) = (r.0.ls[j], moved_next(old, u, new, r.0).ls[j], led_next(old, u, new, at, r).0.ls[j]);
+    let (x, y) = (old.slots[c].q.log, new.slots[c].q.log);
+    let xs = heard_more(l, x, y, n, dr);
+    lemma_one_event(old, u, new, c);
+    assert(h[n] == new.hist[n]);
+    assert(ev_peer(h[n]) == u->Datagram_from);
+    assert(m.acts == l.acts + xs && moved_next(old, u, new, r.0).ls.len() == r.0.ls.len()) by {
+        assert(moved_next(old, u, new, r.0) == dgram_next(old, u, new, r.0)) by {
+            reveal(moved_next);
+        }
+    }
+    crate::h3_told::lemma_moved(old, u, new, r.0);
+    assert(crate::h3_told::says(moved_next(old, u, new, r.0).ls, acts_next(old, u, new, r.0).ls));
+    let y2 = acts_next(old, u, new, r.0).ls[j];
+    assert(crate::h3_told::said_on(m, y2));
+    assert(z.acts == y2.acts) by {
+        reveal(led_next);
+    }
+    reveal(only_from);
+    assert forall|i: int| l.acts.len() <= i < z.acts.len() implies !((#[trigger] z.acts[i]) is Sent) && (z.acts[i] is Opened ==> ev_peer(h[z.acts[i]->Opened_at]) == u->Datagram_from) by {
+        if i < m.acts.len() {
+            assert(z.acts[i] == m.acts[i]);
+            assert(m.acts[i] == xs[i - l.acts.len()]);
+            lemma_log_unsent(y, x.len() as int, y.len() as int, n, dr, l.acts.len());
+            if xs[i - l.acts.len()] is Opened {
+                crate::opened_from::lemma_act_log(y, x.len() as int, y.len() as int, n, dr, l.acts.len(), i - l.acts.len());
+            }
+        } else {
+            assert(crate::h3_told::is_said(y2.acts[i]));
+        }
+    }
+}
+
+proof fn lemma_log_unsent(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
+    requires
+        k <= log.len(),
+    ensures
+        forall|i: int| 0 <= i < log_acts(log, n, k, at, r, m).len() ==> !((#[trigger] log_acts(log, n, k, at, r, m)[i]) is Sent),
+    decreases k,
+{
+    if !(k <= n || k <= 0) {
+        lemma_log_unsent(log, n, k - 1, at, r, m);
+    }
+}
+
 /// Unit `k`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_turn_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
@@ -472,6 +537,7 @@ pub proof fn lemma_turn_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_slot_ready(h, run[k], w, c);
     let j = w.who[c];
     assert(led_of(run, units, k + 1) == led_next(run[k], units[k], run[k + 1], place_of(run, units, k), led_of(run, units, k)));
+    lemma_unit_from(h, run[k], units[k], run[k + 1], place_of(run, units, k), led_of(run, units, k), c);
     crate::answers::lemma_same_who(run[k], units[k], run[k + 1], place_of(run, units, k), led_of(run, units, k), c);
     lemma_view_known(h, cfg, run, units, k + 1, c);
     crate::received::lemma_lives_then(h, cfg, run, units, ls, k + 1, j);

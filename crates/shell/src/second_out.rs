@@ -11,7 +11,8 @@ use crate::birthplace::*;
 use crate::closing_frame::took;
 use crate::credit::*;
 use crate::dropped::*;
-use crate::echo_told::{echoes_told, lemma_echo_fed};
+#[cfg(verus_keep_ghost)]
+use crate::echo_from::{echoes_at, lemma_at_fed, only_from};
 use crate::exact::*;
 use crate::excused::*;
 use crate::excused_run::*;
@@ -356,7 +357,7 @@ proof fn lemma_mid_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, l1: Life, s: Spec
 {
     let q = s.q;
     let xs = heard_more(l, q.log, v.log, at, r);
-    assert(slot_told(h, cfg, l, q) && heard_on(h, q, n, l.acts, b) && echoes_told(h, l.acts, q.h3s.conn)) by {
+    assert(slot_told(h, cfg, l, q) && heard_on(h, q, n, l.acts, b) && echoes_at(h, l.acts, q.h3s.conn, path, from) && only_from(h, b, l.acts.len() as int, from)) by {
         reveal(turn_known);
         reveal(stands);
     }
@@ -375,11 +376,28 @@ proof fn lemma_mid_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, l1: Life, s: Spec
     assert(heard_on(h, v, n, l1.acts, b)) by {
         reveal(heard_on);
     }
-    assert(echoes_told(h, l1.acts, v.h3s.conn)) by {
+    assert(only_from(h, b, l1.acts.len() as int, from) && only_from(h, l1.acts, l.acts.len() as int, from)) by {
+        reveal(only_from);
+        assert forall|i: int| l.acts.len() <= i < l1.acts.len() implies !((#[trigger] l1.acts[i]) is Sent) && (l1.acts[i] is Opened ==> ev_peer(h[l1.acts[i]->Opened_at]) == from) by {
+            assert(l1.acts[i] == b[i]);
+        }
+    }
+    assert(echoes_at(h, l1.acts, v.h3s.conn, path, from)) by {
+        lemma_in_raw(h, l.acts);
+        lemma_in_raw(h, l1.acts);
+        assert(took(h, l.acts, q.h3s.conn.rx_log) && took(h, l1.acts, v.h3s.conn.rx_log)) by {
+            reveal(heard_on);
+        }
+        assert(v.h3s.conn.v_phase_spec() is Open) by {
+            reveal(stands);
+        }
         assert(quic::api_spec::echoes::echoes_fed(q.h3s.conn, v.h3s.conn)) by {
             reveal(conn_fed);
         }
-        lemma_echo_fed(h, l.acts, l1.acts, q.h3s.conn, v.h3s.conn);
+        assert(q.h3s.conn.rx_log.is_prefix_of(v.h3s.conn.rx_log)) by {
+            reveal(conn_fed);
+        }
+        lemma_at_fed(h, l.acts, l1.acts, q.h3s.conn, v.h3s.conn, path, from);
     }
     assert(!no_room(v.h3s.conn, path)) by {
         reveal(slot_ready);
@@ -862,6 +880,7 @@ proof fn lemma_mid_ready(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, z: Life,
         second_told(s.q, v, t.q, d, path, now, rt),
         0 <= at < h.len() && h[at] is Recv && ev_data(h[at]) == d,
         drew_tls(h, r, rt),
+        only_from(h, m.acts, l.acts.len() as int, from),
     ensures
         mid_ready(h, cfg, mid_life(l, s.q.log, v.log, at, r), m, z, v, t.q, path, from, at, r),
         l.acts.is_prefix_of(mid_life(l, s.q.log, v.log, at, r).acts),
@@ -958,6 +977,7 @@ proof fn lemma_done_parts(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
             &&& gens_told(old.hist, l.acts, s.q) && old.hist.is_prefix_of(h)
             &&& at < h.len() && h[at] is Recv && ev_data(h[at]) == u->Datagram_d && ev_peer(h[at]) == u->Datagram_from
             &&& drew_tls(h, r, u->Datagram_rnd.tls)
+            &&& only_from(h, m.acts, l.acts.len() as int, u->Datagram_from)
         }),
 {
     reveal(done_here);

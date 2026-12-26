@@ -51,7 +51,7 @@ pub open spec fn heard_from(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId,
 pub open spec fn fresh_from(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c2: SpecConn, path: Option<PathId>, m2: Map<PathId, Addr>) -> bool {
     &&& a.is_prefix_of(b)
     &&& c2.rx_log.len() > c.rx_log.len() ==> (path matches Some(p) && m2.contains_key(p) && came(h, b, m2[p]))
-    &&& forall|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened ==> addr_held(m2, ev_peer(h[b[i]->Opened_at]))
+    &&& forall|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened ==> (path matches Some(p) && m2.contains_key(p) && m2[p] == ev_peer(h[b[i]->Opened_at]))
 }
 
 pub proof fn lemma_from_none(h: Seq<Ev>, c: SpecConn, m: Map<PathId, Addr>)
@@ -110,6 +110,8 @@ pub proof fn lemma_from_fed(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c
             assert(b[i] == a[i]);
             let p = choose|p: PathId| #[trigger] m.contains_key(p) && m[p] == ev_peer(h[a[i]->Opened_at]);
             assert(m2.contains_key(p) && m2[p] == m[p]);
+        } else {
+            assert(m2.contains_key(path->0));
         }
     }
 }
@@ -150,7 +152,7 @@ pub proof fn lemma_from_sent(h: Seq<Ev>, a: Seq<Act>, x: Act, c: SpecConn, c2: S
 }
 
 /// An act `Opened` of the log's entries is of the datagram `h[at]`, and the packets of the log grew.
-proof fn lemma_act_got(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat, i: int)
+pub proof fn lemma_act_log(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat, i: int)
     requires
         0 <= n,
         k <= log.len(),
@@ -165,7 +167,7 @@ proof fn lemma_act_got(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: na
     assert(log.take(k).drop_last() =~= log.take(k - 1));
     assert(log.take(k).last() == log[k - 1]);
     if i < xs.len() {
-        lemma_act_got(log, n, k - 1, at, r, m, i);
+        lemma_act_log(log, n, k - 1, at, r, m, i);
     } else {
         lemma_got_len(log, n, k - 1);
     }
@@ -206,9 +208,9 @@ pub proof fn lemma_fresh_heard(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, q: SpecQuic
     assert(x.len() == got_pkts(log).len() && y.len() == got_pkts(q2.log).len());
     assert(b.take(a.len() as int) =~= a);
     assert(q2.log.take(n) =~= log && q2.log.take(k) =~= q2.log);
-    assert forall|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened implies addr_held(m2, ev_peer(h[b[i]->Opened_at])) by {
+    assert forall|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened implies (path matches Some(p) && m2.contains_key(p) && m2[p] == ev_peer(h[b[i]->Opened_at])) by {
         assert(b[i] == xs[i - a.len()]);
-        lemma_act_got(q2.log, n, k, at, r, k0, i - a.len());
+        lemma_act_log(q2.log, n, k, at, r, k0, i - a.len());
         assert(m2.contains_key(path->0));
     }
     if y.len() > x.len() {
