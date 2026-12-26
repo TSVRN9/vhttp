@@ -36,7 +36,9 @@ is far above what is ever held. So a start is counted on another meter, `byteq::
 - Two fns report their bytes another way: crypto's `rsasp1` by a table (`Live::passed`, as in row mem-crypto-table), and `names` on the
   Budget (`names_on` moves them over).
 - The sizes are the compiler's (`loader::load::boot_mem::sizes_ok`, `Units::lays`), asked before boot with the turns' ones.
-- The PEM reader, the DER layouts and the configuration now make each list once, with room for all it will hold.
+- The PEM reader, the DER layouts and the configuration now make each list once, with room for all it will hold. What the configuration
+  keeps is charged at that room (`ServerConfig::mem_len`), and the certificates' list has as much as there are blocks.
+- The two files' buffers (1 MiB each) are freed before the first turn: a turn's bound does not count them.
 
 ## Who asks the allocator: decided on the MIR, by a proved check
 

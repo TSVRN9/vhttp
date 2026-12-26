@@ -13,3 +13,5 @@
   their cap, `SmallQ` makes its slots by `vec!`, and the connection IDs kept are copied by `exact_copy`.
 - **Class status**: open. (1) is closed: the trie's nodes are one `CapVec` made with its room. (2) is carryover mem-exact-flag. Three queues made by `Vec::with_capacity(n)`, where std promises a capacity of at least n,
   are carryover mem-with-cap.
+- **Again, the other way** (review of cl-peak, 2026-12-25): that branch made `ServerConfig`'s messages, its scheme table and the certificates' list with a
+  fixed room, larger than the length they are charged at. Charged at the room now, or made with no more than the blocks there are. Row mem-exact-flag stays open.
