@@ -51,6 +51,9 @@ Twenty-eight are proved. Three are left: `life_ok`, `moves`, `received_ok`. `lif
   But the table also leads an ID to its connection that was drawn and whose NEW_CONNECTION_ID never went out, because the connection closed first (`cid_route::routed_ours` speaks of all issued). A client that guesses one gets the close again, and
   `names_given` says that the datagram named nothing. That is chance, no fault of the server (RFC 9000 §10.2.1 lets it answer what it attributes to the connection), but it cannot be proved: `heard_since` must first allow an ID of the life's own `ids`.
 - **D1, D2** (`close_ok`, `ending`): `closes_known` and `errors_end` have all but the causes that the acts do not show (rows mm-close-aead, -early, -ids, -milder, -refused, -hsdone, -goaway) and some errors of HTTP/3's (rows mm-end-request, mm-end-reset).
+
+- **D3**, what is left of it in `sent_allowed`: after the client's close, no close of ours that was not out before (`closed_by_them ==> closed_by_us is None`). `close_last` has the rest.
+- **D1, D2** (`close_ok`, `ending`): `closes_known` and `errors_end` have every cause (docs/areas/cl-causes.md).
 - **B2** (`wire`): proved of every datagram (`dgrams_sealed`, cl-tlsens2 and cl-owes2).
 - **E5** (`gone_ok`): the ground of every drop and the idle deadline are done (`gone_known`, `gone_waited`; docs/areas/cl-r7.md). Left: how long a closed connection is kept (row e5-deadlines).
 - **E2** (`Duty::Reply`, `Duty::Tls`): what it needs is in docs/areas/cl-fed.md.

@@ -202,6 +202,8 @@ pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& crate::h3s_resets::resets_ok(v.conn)
     // RFC 9114 §4.1, §4.1.1: each stream we reset, we had a reason to.
     &&& crate::h3s_why::h3s_why(v.conn, v.h3.v_goaways())
+    // RFC 9114 §6.2.1: a STOP_SENDING for our control stream closed h3, or its event is held for it.
+    &&& crate::h3s_relall::stop_waits(v.conn, v.h3, Seq::empty())
 }
 
 /// h3 closes only with the connection (RFC 9114 §8: an HTTP/3 connection error closes the QUIC connection), so an open
@@ -351,7 +353,7 @@ pub open spec fn events_drained(a: SpecConn, b: SpecConn) -> bool {
 /// `pump`'s start (ruling H34F6-R2), both ways: h3 starts once the connection can hold its streams (`h3s_can_start`) and
 /// the peer allows our three unidirectional streams; and a pump that leaves h3 unstarted moves the
 /// connection's lifecycle only by the start gate's close (`allowed_h3s_start_err`, an application close), of a client that by its
-/// transport parameters and the frames received allows too few (`few_uni`).
+/// transport parameters and the frames received allows too few (`few_uni`), once the handshake is complete.
 pub open spec fn h3s_start_ok(old: SpecH3Server, new: SpecH3Server) -> bool {
     &&& (!old.started && old.conn.v_phase_spec() is Open && (h3s_peer_uni(old.conn) matches Some(l) && l
         >= MIN_PEER_UNI_STREAMS)) ==> new.started
@@ -361,7 +363,10 @@ pub open spec fn h3s_start_ok(old: SpecH3Server, new: SpecH3Server) -> bool {
         == old.conn.v_close_spec()) || (old.conn.v_phase_spec() is Open && (h3s_peer_uni(old.conn) matches Some(l)
         && allowed_h3s_start_err(l, H3_GENERAL_PROTOCOL_ERROR)) && new.conn.v_phase_spec() is Closing
         && new.conn.v_close_spec() == Some((true, H3_GENERAL_PROTOCOL_ERROR, Seq::<u8>::empty()))
-        && crate::api_spec::credit::few_uni(new.conn)))
+        && crate::api_spec::credit::few_uni(new.conn) && new.conn.v_live(PacketKind::OneRtt)))
+    // Once the handshake is complete it is the one or the other.
+    &&& !new.started && old.conn.v_phase_spec() is Open && h3s_peer_uni(old.conn) is Some && old.conn.v_live(PacketKind::OneRtt)
+        ==> !(new.conn.v_phase_spec() is Open)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
@@ -1239,6 +1244,7 @@ pub open spec fn h3s_silent(c: SpecConn) -> bool {
     &&& c.streams.streams matches Some(s) ==> {
         &&& forall|x: u64| (#[trigger] s.wrote(x)).len() == 0 && !s.fin_sent(x)
         &&& forall|x: u64| (#[trigger] s.rx_spec(x)).events.len() == rx_left(c, Seq::empty(), x)
+        &&& !s.send_reset(3)
     }
     &&& crate::h3s_resets::resets_ok(c)
     &&& crate::h3s_why::h3s_why(c, Seq::empty())
@@ -1478,6 +1484,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
     ensures
         h3_load_ok(r.h3),
         r.conn == c,
+        !r.started,
         h3s_inv(r),
         h3s_step_send_response(r, r, id, resp, fin, Seq::empty(), Seq::empty(), Err(SendError::Busy)),
         allowed_h3s_send_err(r, id, resp, fin, SendError::Busy),
@@ -1509,6 +1516,7 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
     ensures
         h3_load_ok(r.h3),
         r.conn == c,
+        !r.started,
         h3s_inv(r),
         h3s_step_send_body(r, r, id, data, fin, Seq::empty(), Seq::empty(), Err(SendError::Busy)),
         allowed_h3s_body_err(r, id, data, SendError::Busy),

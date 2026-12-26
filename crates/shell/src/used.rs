@@ -25,7 +25,8 @@ use quic::h3s_rxall::h3s_read;
 use quic::payload::PacketKind;
 use quic::reassembly::{lemma_contiguous_exists, rfc_contiguous, rfc_prefix, rfc_received};
 use quic::route::ConnId;
-use quic::streams::{chunks_in, fin_in, rst_in};
+use quic::recv_stream::rfc_recv;
+use quic::streams::{chunks_in, cut_off, fin_in, had_all, is_rst};
 use quictls::api_spec::qs_acts::*;
 use quictls::api_spec::qs_ate::ate;
 use quictls::api_spec::qs_taken::*;
@@ -108,8 +109,38 @@ pub open spec fn none_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 pub open spec fn all_taken(h: Seq<Ev>, a: Seq<Act>) -> bool {
     let g = frames_in(h, a);
     &&& forall|lv: Level| #[trigger] tls_fed(a, lv) >= in_order_of(crypto_chunks(g, kind_at(lv))).len()
-    &&& forall|id: u64| id % 2 == 0 && !(#[trigger] h3_read(a, id)).1 ==> reset_by(g, id) || h3_read(a, id).0 >= bytes_in(g, id).len() && !ended_at(
+    &&& forall|id: u64| id % 2 == 0 && !(#[trigger] h3_read(a, id)).1 ==> dropped(g, id) || h3_read(a, id).0 >= bytes_in(g, id).len() && !ended_at(
         g, id, h3_read(a, id).0)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_no_tls_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, lv: Level, n: nat)
+    requires
+        all_taken(h, a),
+    ensures
+        !owes(h, cfg, l, a, until, Duty::Tls(lv, n)),
+{
+    reveal(all_taken);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_no_read_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: nat)
+    requires
+        all_taken(h, a),
+    ensures
+        !(owes(h, cfg, l, a, until, Duty::Read(id, n)) && !h3_read(a, id).1),
+{
+    reveal(all_taken);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_no_fin_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+    requires
+        all_taken(h, a),
+    ensures
+        !owes(h, cfg, l, a, until, Duty::Fin(id)),
+{
+    reveal(all_taken);
 }
 
 /// So no life with these acts owes any of the three duties.
@@ -120,13 +151,16 @@ pub proof fn lemma_taken_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     ensures
         none_unused(h, cfg, l, a, until),
 {
-    reveal(all_taken);
-    reveal(none_unused);
     assert forall|lv: Level, n: nat| !#[trigger] owes(h, cfg, l, a, until, Duty::Tls(lv, n)) by {
-        assert(tls_fed(a, lv) >= 0);
+        lemma_no_tls_due(h, cfg, l, a, until, lv, n);
     }
-    assert forall|id: u64, n: nat| !(#[trigger] owes(h, cfg, l, a, until, Duty::Read(id, n)) && !h3_read(a, id).1) by {}
-    assert forall|id: u64| !#[trigger] owes(h, cfg, l, a, until, Duty::Fin(id)) by {}
+    assert forall|id: u64, n: nat| !(#[trigger] owes(h, cfg, l, a, until, Duty::Read(id, n)) && !h3_read(a, id).1) by {
+        lemma_no_read_due(h, cfg, l, a, until, id, n);
+    }
+    assert forall|id: u64| !#[trigger] owes(h, cfg, l, a, until, Duty::Fin(id)) by {
+        lemma_no_fin_due(h, cfg, l, a, until, id);
+    }
+    reveal(none_unused);
 }
 
 /// The bytes there in order are as many as the contiguous ones.
@@ -155,16 +189,21 @@ proof fn lemma_no_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, l
     lemma_order_len(got_crypto(q.log, k));
 }
 
-/// The client reset stream `id` by the acts exactly if the log says so.
-proof fn lemma_bare_reset(g: Seq<Fr>, id: u64)
+/// A reset that cut the stream off in the connection lets its bytes go unread by the acts.
+proof fn lemma_cut_dropped(g: Seq<Fr>, id: u64)
+    requires
+        cut_off(rfc_recv(id, 0, Seq::empty()), bare(g), id),
     ensures
-        reset_by(g, id) == rst_in(bare(g), id),
+        dropped(g, id),
 {
-    let b = bare(g);
-    assert forall|i: int| 0 <= i < g.len() implies (#[trigger] g[i]).f == b[i] by {}
-    if rst_in(b, id) {
-        let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i] matches quic::frame::SpecFrame::ResetStream { stream_id, .. } && stream_id == id);
-        assert(g[i].f == b[i]);
+    reveal(cut_off);
+    let (r0, b) = (rfc_recv(id, 0, Seq::empty()), bare(g));
+    let i = choose|i: int| 0 <= i < b.len() && is_rst(#[trigger] b[i], id) && !had_all(r0, b.take(i), id);
+    assert(g[i].f == b[i]);
+    let c = g.take(i);
+    if whole_in(c, id) {
+        assert(bare(c) =~= b.take(i));
+        crate::uncut::lemma_whole_had(c, id);
     }
 }
 
@@ -177,13 +216,15 @@ proof fn lemma_no_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, 
     ensures
         ({
             let (g, r) = (frames_in(h, l.acts), h3_read(l.acts, id));
-            id % 2 == 0 && !r.1 ==> reset_by(g, id) || r.0 >= bytes_in(g, id).len() && !ended_at(g, id, r.0)
+            id % 2 == 0 && !r.1 ==> dropped(g, id) || r.0 >= bytes_in(g, id).len() && !ended_at(g, id, r.0)
         }),
 {
     let g = frames_in(h, l.acts);
     lemma_told_frames(h, cfg.chains, l, q.log);
     lemma_bare_chunks(g, id);
-    lemma_bare_reset(g, id);
+    if cut_off(rfc_recv(id, 0, Seq::empty()), bare(g), id) {
+        lemma_cut_dropped(g, id);
+    }
     lemma_bare_end(g, id, h3_read(l.acts, id).0);
     lemma_order_len(chunks_in(bare(g), id));
     if id % 2 == 0 {
@@ -208,7 +249,7 @@ pub proof fn lemma_all_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSe
         assert(ate(q.log, lv));
         lemma_no_tls(h, cfg, l, q, lv);
     }
-    assert forall|id: u64| id % 2 == 0 && !(#[trigger] h3_read(a, id)).1 implies reset_by(g, id) || h3_read(a, id).0 >= bytes_in(g, id).len() && !ended_at(
+    assert forall|id: u64| id % 2 == 0 && !(#[trigger] h3_read(a, id)).1 implies dropped(g, id) || h3_read(a, id).0 >= bytes_in(g, id).len() && !ended_at(
         g, id, h3_read(a, id).0) by {
         assert(read_all(q, id));
         lemma_no_read(h, cfg, l, q, id);

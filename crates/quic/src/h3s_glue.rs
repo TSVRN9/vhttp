@@ -267,6 +267,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         crate::h3s_tx::lemma_tx_bytes(self.view(), self.es@);
         crate::h3s_rxall::lemma_rx_view(self.view(), self.es@);
         crate::h3s_ans::lemma_ans_heard(self.view(), self.es@);
+        crate::h3s_relall::lemma_stop_waits(self.conn.view(), self.h3.view(), self.es@, self.pend.view(), Seq::empty(), None);
         crate::h3s_quits::lemma_quits_view(self.view(), self.es@);
         crate::h3s_ans::lemma_ans_asked(self.view(), self.es@);
     }
@@ -1110,6 +1111,7 @@ proof fn lemma_around_tied(c0: SpecConn, c: SpecConn, h: SpecH3, p: Seq<SpecPend
         conn_tx_kept(c0, c),
         crate::conn::conn_peer_inv(c),
         h3s_tracks_none(h),
+        h.v_highest_accepted() is None,
         p.len() == 0,
         forall|x: u64| #[trigger] em(x) == Seq::<u8>::empty(),
         forall|x: u64| #[trigger] hd(x) == Seq::<u8>::empty(),

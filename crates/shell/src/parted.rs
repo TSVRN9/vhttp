@@ -295,6 +295,78 @@ proof fn lemma_parted_slot(h: Seq<Ev>, s: SpecServer, c: ConnId, l: Life)
     }
 }
 
+/// Life `l` wrote the GOAWAYs `g`, and nothing else after its SETTINGS, on our control stream.
+pub open spec fn wrote_these(l: Life, g: Seq<u64>) -> bool {
+    l.out.contains_key(3) && l.out[3] == ctrl_preamble() + goaway_frames(g) && varints(g)
+}
+
+/// What `l` wrote on our control stream is the start of what `m` did, which is GOAWAYs.
+pub open spec fn wrote_on(l: Life, m: Life) -> bool {
+    l.out.contains_key(3) ==> m.out.contains_key(3) && l.out[3].is_prefix_of(m.out[3]) && exists|g: Seq<u64>| #[trigger] wrote_these(m, g)
+}
+
+pub proof fn lemma_parted_wrote(h: Seq<Ev>, l: Life)
+    requires
+        parted(h, l),
+    ensures
+        wrote_on(l, l),
+{
+    reveal(parted);
+    if l.out.contains_key(3) {
+        let g = choose|gs: Seq<u64>| #[trigger] past_these(h, l, gs);
+        assert(wrote_these(l, g));
+    }
+}
+
+/// The GOAWAYs of a connection's HTTP/3 are what its life wrote.
+#[verifier::spinoff_prover]
+pub proof fn lemma_slot_wrote(s: SpecServer, c: ConnId, l: Life)
+    requires
+        slots_held(s),
+        slots_answered(s),
+        s.slots.contains_key(c),
+        l.out == out_of(s.slots[c].q),
+        s.slots[c].q.h3s.h3.v_goaways().len() > 0,
+    ensures
+        wrote_these(l, s.slots[c].q.h3s.h3.v_goaways()),
+{
+    let v = s.slots[c].q.h3s;
+    lemma_out_of(s.slots[c].q);
+    lemma_ctrl_varints(v.h3);
+    assert((v.emitted)(3) == v.h3.v_ctrl_bytes()) by {
+        reveal(conn_replied);
+        reveal(quic::api_spec::h3s_ensures::h3s_own_at);
+        assert(v.v_emitted(3) == (v.emitted)(3));
+    }
+    assert((v.emitted)(3).len() > 0 && (v.emitted)(3) == ctrl_preamble() + goaway_frames(v.h3.v_goaways())) by {
+        reveal(h3_ctrl_ok);
+    }
+    assert(l.out.contains_key(3));
+}
+
+/// A request that the last GOAWAY of `g` turns away is turned away by one of `m`'s.
+#[verifier::spinoff_prover]
+pub proof fn lemma_kept_out(l: Life, m: Life, g: Seq<u64>, id: u64)
+    requires
+        wrote_these(l, g),
+        wrote_on(l, m),
+        g.len() > 0,
+        g.last() <= id,
+    ensures
+        kept_out_by(m, id),
+{
+    let b = choose|b: Seq<u64>| #[trigger] wrote_these(m, b);
+    let p = ctrl_preamble();
+    assert(goaway_frames(g) =~= goaway_frames(b).take(goaway_frames(g).len() as int)) by {
+        assert((p + goaway_frames(g)).skip(p.len() as int) =~= goaway_frames(g));
+        assert((p + goaway_frames(b)).skip(p.len() as int) =~= goaway_frames(b));
+        assert((p + goaway_frames(b)).take((p + goaway_frames(g)).len() as int) =~= p + goaway_frames(b).take(goaway_frames(g).len() as int));
+    }
+    lemma_goaways_first(g, b);
+    assert(b[g.len() - 1] == g.last());
+    assert(m.out[3] == ctrl_preamble() + goaway_frames(b));
+}
+
 // =====================================================================================================================
 // Over the run
 // =====================================================================================================================
@@ -630,9 +702,11 @@ pub proof fn lemma_lift_goaways(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         0 <= j < ls.len(),
     ensures
         goaways_ok(h, ls[j]),
+        wrote_on(ls[j], ls[j]),
 {
     lemma_life_parted(h, cfg, run, units, ls, j);
     lemma_goaways_life(h, ls[j]);
+    lemma_parted_wrote(h, ls[j]);
 }
 
 } // verus!

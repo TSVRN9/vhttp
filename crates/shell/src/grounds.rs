@@ -5,8 +5,9 @@
 use vstd::prelude::*;
 
 use crate::aead_worn::{aead_so, lemma_aead_more};
-use crate::closed_h3::{apps_told, ended_so, lemma_apps_upto, lemma_ended_later, lemma_ended_till};
+use crate::closed_h3::{out_in, apps_told, ended_so, lemma_apps_upto, lemma_ended_later, lemma_ended_till};
 use crate::closing_frame::*;
+use crate::heeds::{heeds, lemma_heeds_grows, lemma_heeds_sends, lemma_opens_heed, opens_heed};
 use crate::quiet_h3::{lemma_open_quiet, lemma_quiet_sends, quiet};
 use crate::credit::*;
 use crate::exact::*;
@@ -73,7 +74,7 @@ pub open spec fn led_ok_by(a: Seq<Act>, q: SpecQuicServer) -> bool {
 #[verifier::opaque]
 pub open spec fn grounded(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life, i: int) -> bool {
     l.acts[i] matches Act::Sent { ps, .. } ==> exists|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, l.acts.take(i), ps, q) && early_so(h, cfg, l, l.acts.take(i), q)
-        && aead_so(h, o, j, l.acts.take(i), ps, q)
+        && aead_so(h, o, j, l.acts.take(i), ps, q) && out_in(q, l) && (!only_closes(ps) ==> heeds(h, l, l.acts.take(i)))
 }
 
 /// If `q` refused a packet with KEY_UPDATE_ERROR, the packets that came by the acts `a` say why (RFC 9001 §6.2, §6.4).
@@ -238,13 +239,14 @@ proof fn lemma_ground_sent(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int
             reveal(acts_in);
         }
         lemma_ended_till(h, a, q, n, i);
-        assert(!only_closes(ps) ==> quiet(q.log, a.take(i))) by {
+        assert(!only_closes(ps) ==> quiet(q.log, a.take(i)) && heeds(h, l, a.take(i))) by {
             reveal(quiet_since);
             assert(sent_log(q)[sents(a.take(i)).len() as int] == ps);
             assert(a.take(i).take(n) =~= a.take(n));
             lemma_sents_grow(a.take(i), n);
             if !only_closes(ps) {
                 lemma_quiet_sends(q.log, a.take(i), a);
+                lemma_heeds_sends(h, l, a.take(i), a);
             }
         }
         assert(ground(h, cfg.chains, l.tp, a.take(i), ps, q)) by {
@@ -264,32 +266,35 @@ pub open spec fn just_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
     &&& sents(l.acts) == sent_log(q)
     &&& shut_by(sents(l.acts), q.v_conn_spec())
     &&& ended_so(h, l.acts, q)
-    &&& quiet_since(l.acts, q, sents(l.acts.take(n)).len() as int)
+    &&& out_in(q, l)
+    &&& quiet_since(h, l, q, sents(l.acts.take(n)).len() as int)
     &&& opened_none(frames_out(h, l.acts))
     &&& sends_from(l.acts, n)
     &&& clean_since(q, sents(l.acts.take(n)).len() as int)
 }
 
-/// Of the datagrams `q` sent, those from the `n`-th on are closes only, or its life `a` read no error on a unidirectional stream.
+/// Of the datagrams `q` sent, those from the `n`-th on are closes only, or its life `l` read no error on a unidirectional stream, and heeded none
+/// on a request stream.
 #[verifier::opaque]
-pub open spec fn quiet_since(a: Seq<Act>, q: SpecQuicServer, n: int) -> bool {
-    forall|i: int| n <= i < sent_log(q).len() && !only_closes(#[trigger] sent_log(q)[i]) ==> quiet(q.log, a)
+pub open spec fn quiet_since(h: Seq<Ev>, l: Life, q: SpecQuicServer, n: int) -> bool {
+    forall|i: int| n <= i < sent_log(q).len() && !only_closes(#[trigger] sent_log(q)[i]) ==> quiet(q.log, l.acts) && heeds(h, l, l.acts)
 }
 
 /// The life before the transmit was `quiet` if its connection was open, and still is after it.
 #[verifier::spinoff_prover]
-proof fn lemma_life_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World, m: Life)
+proof fn lemma_life_quiet(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World, m: Life)
     requires
         sent_ok(old, c, now, new),
         all_led(old, w),
         logs_ok(old, w),
         world_ok(old, w),
         opens_quiet(old, w),
+        opens_heed(h, old, w),
         w.who.contains_key(c),
-        w.ls[w.who[c]].acts.is_prefix_of(m.acts),
+        life_grows(w.ls[w.who[c]], m),
         sends_from(m.acts, w.ls[w.who[c]].acts.len() as int),
     ensures
-        quiet_since(m.acts, new.slots[c].q, sents(m.acts.take(w.ls[w.who[c]].acts.len() as int)).len() as int),
+        quiet_since(h, m, new.slots[c].q, sents(m.acts.take(w.ls[w.who[c]].acts.len() as int)).len() as int),
 {
     let l = w.ls[w.who[c]];
     assert(led_ok(l, old.slots[c].q)) by {
@@ -304,6 +309,9 @@ proof fn lemma_life_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer,
     if old.slots[c].q.v_conn_spec().v_phase_spec() is Open {
         reveal(opens_quiet);
         lemma_quiet_sends(old.slots[c].q.log, l.acts, m.acts);
+        reveal(opens_heed);
+        lemma_heeds_sends(h, l, l.acts, m.acts);
+        lemma_heeds_grows(h, l, m, m.acts);
     }
     reveal(quiet_since);
 }
@@ -326,6 +334,7 @@ pub proof fn lemma_opens_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     let (s, w) = (run[k], led_of(run, units, k).0);
     crate::h3_run::lemma_h3_upto(h, cfg, run, units, k);
     lemma_led_heard(h, cfg, run, units, k);
+    crate::why_run::lemma_led_known(h, cfg, run, units, k);
     assert(slots_held(s)) by { reveal(requests_ok) }
     assert forall|c: ConnId| #[trigger] w.who.contains_key(c) && s.slots[c].q.v_conn_spec().v_phase_spec() is Open implies quiet(
         s.slots[c].q.log, w.ls[w.who[c]].acts) by {
@@ -358,6 +367,56 @@ proof fn lemma_life_clean(old: SpecServer, c: ConnId, now: u64, new: SpecServer,
     assert(m.acts.take(l.acts.len() as int) =~= l.acts);
 }
 
+/// The life that each connection leads wrote what the connection did on our control stream.
+#[verifier::opaque]
+pub open spec fn lives_out(s: SpecServer, w: World) -> bool {
+    forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> out_in(s.slots[c].q, w.ls[w.who[c]])
+}
+
+/// At every view of a run.
+#[verifier::spinoff_prover]
+pub proof fn lemma_lives_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        lives_out(run[k], led_of(run, units, k).0),
+{
+    hide(server_ok_run);
+    let (s, w) = (run[k], led_of(run, units, k).0);
+    crate::wrote::lemma_wrote_upto(h, cfg, run, units, k);
+    assert(crate::wrote::wrote(s, w)) by { reveal(crate::wrote::led_at) }
+    assert forall|c: ConnId| #[trigger] w.who.contains_key(c) implies out_in(s.slots[c].q, w.ls[w.who[c]]) by {
+        let q = s.slots[c].q;
+        crate::wrote::lemma_out_of(q);
+        assert(w.ls[w.who[c]].out == crate::wrote::out_of(q));
+        if (q.h3s.emitted)(3).len() > 0 {
+            assert(crate::wrote::out_of(q).contains_key(3));
+        }
+    }
+    reveal(lives_out);
+}
+
+/// Which life that is.
+#[verifier::spinoff_prover]
+proof fn lemma_transmit_slot(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
+    requires
+        u is Transmit,
+        old.slots.contains_key(u->Transmit_slot),
+        r.0.who.dom() == old.slots.dom(),
+    ensures
+        ({
+            let (w2, c) = (led_next(old, u, new, p, r).0, u->Transmit_slot);
+            &&& w2.who.contains_key(c) && w2.who[c] == r.0.who[c]
+            &&& forall|j: int| 0 <= j < w2.ls.len() && j != r.0.who[c] ==> (#[trigger] w2.ls[j]).acts == r.0.ls[j].acts
+        }),
+{
+    reveal(led_next);
+    crate::h3_told::lemma_moved(old, u, new, r.0);
+    reveal(moved_next);
+    assert(old.slots.dom().contains(u->Transmit_slot));
+}
+
 /// The life of the slot a transmit served; the others stay.
 #[verifier::spinoff_prover]
 pub proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, i: int)
@@ -370,7 +429,9 @@ pub proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u
         all_led(new, led_next(old, u, new, p, r).0),
         lives_shut(new, led_next(old, u, new, p, r).0),
         apps_told(new, led_next(old, u, new, p, r).0),
+        lives_out(new, led_next(old, u, new, p, r).0),
         opens_quiet(old, r.0),
+        opens_heed(h, old, r.0),
     ensures
         ({
             let (ls, ls2) = (r.0.ls, led_next(old, u, new, p, r).0.ls);
@@ -384,13 +445,7 @@ pub proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u
     let c = u->Transmit_slot;
     lemma_slot_credit(old, c, u->Transmit_now, new);
     crate::lifted::lemma_sent_step(old, u, new, p, r);
-    assert(w2.who.contains_key(c) && w2.who[c] == i && forall|j: int| 0 <= j < w2.ls.len() && j != i ==> (#[trigger] w2.ls[j]).acts == r.0.ls[j].acts) by {
-        reveal(led_next);
-        crate::h3_told::lemma_moved(old, u, new, r.0);
-        reveal(moved_next);
-        assert(old.slots.dom().contains(c));
-        assert(r.0.who.dom().contains(c));
-    }
+    lemma_transmit_slot(old, u, new, p, r);
     let q = new.slots[c].q;
     let m = w2.ls[i];
     assert(slot_told(new.hist, cfg, m, q)) by {
@@ -408,10 +463,11 @@ pub proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u
         reveal(apps_told);
         lemma_ended_later(new.hist, h, m.acts, q);
     }
+    assert(out_in(q, m)) by { reveal(lives_out) }
     assert(sent_ok(old, c, u->Transmit_now, new));
     assert(life_grows(r.0.ls[i], m));
     lemma_life_clean(old, c, u->Transmit_now, new, r.0, m);
-    lemma_life_quiet(old, c, u->Transmit_now, new, r.0, m);
+    lemma_life_quiet(h, old, c, u->Transmit_now, new, r.0, m);
     reveal(just_sent);
 }
 
@@ -435,6 +491,7 @@ proof fn lemma_ground_kept(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, o2: Ma
         o.submap_of(o2),
         l.acts.is_prefix_of(m.acts),
         l.tp == m.tp && l.odcid == m.odcid,
+        forall|x: u64| #[trigger] l.out.contains_key(x) ==> m.out.contains_key(x) && l.out[x].is_prefix_of(m.out[x]),
         0 <= i < l.acts.len(),
     ensures
         grounded(h, cfg, o2, j, m, i),
@@ -444,6 +501,9 @@ proof fn lemma_ground_kept(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, o2: Ma
     lemma_early_as(h, cfg, l, m, l.acts.take(i));
     if let Act::Sent { ps, .. } = l.acts[i] {
         lemma_aead_more(h, o, o2, j, l.acts.take(i), ps);
+        if !only_closes(ps) {
+            lemma_heeds_grows(h, l, m, l.acts.take(i));
+        }
     }
     assert(l.acts[i] == m.acts[i]);
     assert(l.acts.take(i) =~= m.acts.take(i));
@@ -459,7 +519,9 @@ proof fn lemma_transmit_ground(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
         all_led(new, led_next(old, u, new, p, r).0),
         lives_shut(new, led_next(old, u, new, p, r).0),
         apps_told(new, led_next(old, u, new, p, r).0),
+        lives_out(new, led_next(old, u, new, p, r).0),
         opens_quiet(old, r.0),
+        opens_heed(h, old, r.0),
         lives_grounded(h, cfg, r.0.owner, r.0.ls),
         early_since(h, cfg, led_next(old, u, new, p, r).0.ls[r.0.who[u->Transmit_slot]],
             new.slots[u->Transmit_slot].q, r.0.ls[r.0.who[u->Transmit_slot]].acts.len() as int),
@@ -605,7 +667,9 @@ pub proof fn lemma_grounds_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
             lemma_led_known(h, cfg, run, units, k);
             lemma_shut_upto(h, cfg, run, units, k);
             lemma_apps_upto(h, cfg, run, units, k);
+            lemma_lives_out(h, cfg, run, units, k);
             lemma_opens_quiet(h, cfg, run, units, i);
+            lemma_opens_heed(h, cfg, run, units, i);
             lemma_early_step(h, cfg, run, units, i);
             lemma_aead_step(h, cfg, run, units, i);
             lemma_transmit_ground(h, cfg, run[i], units[i], run[k], p, r);

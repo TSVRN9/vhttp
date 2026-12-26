@@ -22,7 +22,8 @@ use crate::api_spec::tls_broke::*;
 use quic::api_spec::conn_rx::conn_rx_run;
 use quic::h3s_rxall::h3s_read;
 use quic::reassembly::{lemma_contiguous_le, rfc_contiguous, rfc_received};
-use quic::streams::{chunks_in, fin_in, rst_in};
+use quic::recv_stream::rfc_recv;
+use quic::streams::{chunks_in, cut_off, fin_in};
 use tls::flight::Level;
 use quic::api_spec::conn_step::*;
 use quic::api_spec::conn_view::SpecConn;
@@ -232,11 +233,11 @@ pub proof fn lemma_pumped_step(old: SpecQuicServer, new: SpecQuicServer)
     }
 }
 
-/// HTTP/3 read of stream `x` every byte that came in order, and its end once a FIN is there: said of a stream not reset by the client,
+/// HTTP/3 read of stream `x` every byte that came in order, and its end once a FIN is there: said of a stream that no reset of the client's cut off,
 /// and not read to its end.
 pub open spec fn read_all(v: SpecQuicServer, x: u64) -> bool {
     let fs = got_frames(v.log, 0);
-    !rst_in(fs, x) && !h3s_read(v.h3s, x).1 ==> rfc_contiguous(rfc_received(chunks_in(fs, x))) <= h3s_read(v.h3s, x).0 && !fin_in(
+    !cut_off(rfc_recv(x, 0, Seq::empty()), fs, x) && !h3s_read(v.h3s, x).1 ==> rfc_contiguous(rfc_received(chunks_in(fs, x))) <= h3s_read(v.h3s, x).0 && !fin_in(
         fs,
         x,
         h3s_read(v.h3s, x).0,
@@ -322,7 +323,7 @@ pub proof fn lemma_all_used(v: SpecQuicServer)
                 }
                 lemma_no_data(v);
                 lemma_read_none(v, x);
-            } else if !rst_in(fs, x) && !h3s_read(v.h3s, x).1 {
+            } else if !cut_off(rfc_recv(x, 0, Seq::empty()), fs, x) && !h3s_read(v.h3s, x).1 {
                 quic::h3s_rest::lemma_all_read(c0, v.h3s, fs, x);
             }
         }

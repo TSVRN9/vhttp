@@ -4,14 +4,14 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::aead_worn::{aead_so, worn_by};
+use crate::aead_worn::{aead_so, worn_so};
 use crate::closed_h3::*;
 use crate::closing_frame::*;
 use crate::exact::*;
 use crate::grounds::*;
 use crate::heard::*;
 use crate::heard_fold::*;
-use crate::judged::{frame_excepted, opened_none};
+use crate::judged::opened_none;
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
@@ -96,32 +96,13 @@ pub proof fn lemma_known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k
         if app {
             app_known(h, cfg, l, a, c)
         } else {
-            acts_so(h, cfg, l, a, c) || c == AEAD_LIMIT_REACHED && keys_worn(h, l, a) || c == KEY_UPDATE_ERROR && (update_early(h, cfg, l, a) || keys_crossed(h, cfg, l, a))
+            acts_so(h, cfg, l, a, c) || c == AEAD_LIMIT_REACHED && may_close(h, cfg, l, a, false, c) || c == KEY_UPDATE_ERROR && (update_early(h, cfg, l, a) || keys_crossed(h, cfg, l, a))
         },
     ensures
         known_so(h, cfg, l, a, k, close_frame_spec(app, c, why, k)),
 {
     reveal(known_so);
     reveal(acts_so);
-    if !app && ids_excepted(h, cfg, a, c) {
-        lemma_ids_over(h, cfg, a, c);
-    }
-}
-
-/// quic's count of the client's IDs (`ids_counted`), by the frames as the master theorem has them.
-#[verifier::spinoff_prover]
-proof fn lemma_ids_over(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, c: u64) -> (n: int)
-    requires
-        ids_excepted(h, cfg, a, c),
-    ensures
-        c == quic::codes::CONNECTION_ID_LIMIT_ERROR,
-        0 < n <= frames_in(h, a).len() && frames_in(h, a)[n - 1].f is NewConnectionId && ids_over(cfg, frames_in(h, a).take(n)),
-{
-    let all = frames_in(h, a);
-    let i = choose|i: int| 0 <= i < all.len() && frame_excepted(cfg, all.take(i), #[trigger] all[i], c);
-    assert(all.take(i).push(all[i]) =~= all.take(i + 1));
-    crate::first_ended::lemma_counted_over(cfg, all.take(i), all[i], c);
-    i + 1
 }
 
 /// The connection behind a close: it recorded that close, and why.
@@ -156,20 +137,25 @@ proof fn lemma_close_reasoned(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map
         known_so(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].kind, l.acts[i]->Sent_ps[m].frames[x]),
 {
     let (a, ps) = (l.acts.take(i), l.acts[i]->Sent_ps);
-    assert(exists|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q) && early_so(h, cfg, l, a, q) && aead_so(h, o, j, a, ps, q)) by {
+    assert(exists|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q) && early_so(h, cfg, l, a, q) && aead_so(h, o, j, a, ps, q) && out_in(q, l)) by {
         reveal(grounded);
     }
-    let q = choose|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q) && early_so(h, cfg, l, a, q) && aead_so(h, o, j, a, ps, q);
+    let q = choose|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q) && early_so(h, cfg, l, a, q) && aead_so(h, o, j, a, ps, q) && out_in(q, l);
     lemma_ground_why(h, cfg.chains, l.tp, a, ps, q, m, x);
     let (app, c, why) = q.h3s.conn.v_close_spec()->0;
     assert(has_close(ps));
-    assert(reasoned_by(worn_by(h, o, j, turn_end(h, a) as int, a), q)) by {
+    let w = worn_so(h, o, j, turn_end(h, a) as int, a, q.log, q.tls.hs.phase is Complete);
+    assert(reasoned_by(w, q) && quictls::api_spec::qs_tls::ran_ok(q.log, q.tls)) by {
         reveal(aead_so);
     }
     if !app && c == KEY_UPDATE_ERROR && refused_in(q.log, c) {
         reveal(early_so);
     } else if !app && !reason_by(false, q, c) {
-        crate::aead_worn::lemma_worn_for(h, ls, o, j, a);
+        assert(norm(raw(h, a)) == norm(q.log) && q.tls.cfg == cfg.chains && q.tls.tp == l.tp) by {
+            reveal(ground);
+        }
+        crate::aead_cause::lemma_worn_for(h, cfg, ls, o, j, a, q);
+        crate::aead_cause::lemma_spent_may(h, cfg, l, a);
     } else if !app {
         lemma_reason_judged(h, cfg, l, a, ps, q, c);
     }

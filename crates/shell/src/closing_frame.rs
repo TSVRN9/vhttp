@@ -222,16 +222,10 @@ pub proof fn lemma_none_start(h: Seq<Ev>, a: Seq<Act>, n: int)
 
 // ---- the frame ------------------------------------------------------------------------------------------------------------
 
-/// Among the acts `a`, a NEW_CONNECTION_ID frame ended the connection by a count of the client's IDs that the master theorem does not
-/// make (`ids_counted`).
-pub open spec fn ids_excepted(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, c: u64) -> bool {
-    exists|i: int| 0 <= i < frames_in(h, a).len() && frame_excepted(cfg, frames_in(h, a).take(i), #[trigger] frames_in(h, a)[i], c)
-}
-
-/// A close with code `c` after `a` is for a violation or by a permission, or `ids_excepted`.
+/// A close with code `c` after `a` is for a violation, or by a permission that our server uses.
 #[verifier::opaque]
 pub open spec fn acts_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64) -> bool {
-    broken(h, cfg, l, a, false, c) || may_close(h, cfg, l, a, false, c) || ids_excepted(h, cfg, a, c)
+    broken(h, cfg, l, a, false, c) || c != CONNECTION_ID_LIMIT_ERROR && may_close(h, cfg, l, a, false, c)
 }
 
 /// Frame `j` of act `n`'s packet retires the ID that the packet went to.
@@ -308,17 +302,6 @@ proof fn lemma_broken_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
     assert(broken(h, cfg, l, a, false, c));
 }
 
-proof fn lemma_excepted_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, c: u64)
-    requires
-        0 <= i < frames_in(h, a).len(),
-        frame_excepted(cfg, frames_in(h, a).take(i), frames_in(h, a)[i], c),
-    ensures
-        acts_so(h, cfg, l, a, c),
-{
-    hide(tls);
-    reveal(acts_so);
-}
-
 /// Where frame `j` of the packet of act `n`, the last to open one, is among all received.
 pub proof fn lemma_frame_place(h: Seq<Ev>, a: Seq<Act>, n: int)
     requires
@@ -365,8 +348,6 @@ proof fn lemma_frame_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: 
         lemma_retire_acts(h, cfg, l, a, n, j);
     } else if c == PROTOCOL_VIOLATION && ids_contradict(first_scid(a), g.push(x)) {
         lemma_clash_acts(h, cfg, l, a, i + 1);
-    } else if frame_excepted(cfg, g, x, c) {
-        lemma_excepted_acts(h, cfg, l, a, i, c);
     } else {
         let (k, m) = choose|k: PacketKind, m: int| #[trigger] past_buffer(g.push(x), k, m);
         lemma_buffer_acts(h, cfg, l, a, i + 1, k, m);

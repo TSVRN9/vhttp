@@ -122,11 +122,7 @@ pub open spec fn stream_stop(s: Streams, f: SpecFrame) -> Option<u64> {
 pub open spec fn new_cid_stop(p: PeerCids, limit: u64, seq: u64, rpt: u64, cid: Seq<u8>, token: Seq<u8>) -> Option<u64> {
     if p.zero_len_spec() || peer_clash(p.entries(), seq, cid, token) {
         Some(PROTOCOL_VIOLATION)
-    } else if if peer_same(p.entries(), seq, cid, token) {
-        p.repeat_limit_hit(rpt, limit)
-    } else {
-        p.cid_limit_hit(seq, rpt, limit)
-    } {
+    } else if !peer_same(p.entries(), seq, cid, token) && p.cid_limit_hit(seq, rpt, limit) {
         Some(CONNECTION_ID_LIMIT_ERROR)
     } else {
         None

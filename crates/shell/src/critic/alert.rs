@@ -1183,6 +1183,8 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         closes_first(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
+
+        crate::critic::first::none_piled(h, cfg, l),
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
@@ -1209,6 +1211,8 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         closes_first(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
+
+        crate::critic::first::none_piled(h, cfg, l),
         one_clock(h),
         clocks(h).len() == 1,
         received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3),

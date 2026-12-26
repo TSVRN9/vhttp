@@ -462,6 +462,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             old(self).wf(),
             old(self).view().stop,
             old(self).view().slots.contains_key(c),
+            end ==> qs_told(old(self).view().slots[c].q),
             old(b).n() >= x_timer(old(self).size()),
         ensures
             final(self).wf(),

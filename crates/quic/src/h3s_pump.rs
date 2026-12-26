@@ -137,6 +137,7 @@ pub open spec fn pump_tp_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& crate::conn::conn_rec_same(c0, c1)
     // Master clause A1: no frame received, and what was read of each stream is still read.
     &&& conn_rx_run(c0, c1, Seq::empty())
+    &&& crate::api_spec::conn_rx::no_events(c0, c1)
     &&& crate::conn::sent_same(c0, c1)
     // Where no event was held, none is.
     &&& events_drained(c0, c1)
@@ -210,6 +211,7 @@ pub proof fn lemma_pump_on(c1: SpecConn, c0: SpecConn)
         crate::conn::conn_rec_same(c0, c1),
         crate::api_spec::conn_fed::conn_fed(c0, c1, None, 0),
         c1.now == c0.now,
+        crate::api_spec::conn_rx::no_events(c0, c1),
 {
     reveal(pump_tp_kept);
     lemma_on_kept(c0, c1);
@@ -227,6 +229,8 @@ pub proof fn lemma_pump_kept_write(c0: SpecConn, c1: SpecConn, id: u64, d: Seq<u
         c1.lc == c0.lc,
 {
     reveal(conn_rec_kept);
+    lemma_unfold_v_events_spec(c0);
+    lemma_unfold_v_events_spec(c1);
     reveal(pump_tp_kept);
     lemma_rx_run_op(c0, c1, write_of(id, d, r), write_fin(id, d.len(), fin, r), None);
     lemma_unfold_v_phase_spec(c0);
@@ -244,6 +248,8 @@ pub proof fn lemma_pump_kept_reset(c0: SpecConn, c1: SpecConn, id: u64, code: u6
         c1.v_events_spec() == c0.v_events_spec(),
 {
     reveal(conn_rec_kept);
+    lemma_unfold_v_events_spec(c0);
+    lemma_unfold_v_events_spec(c1);
     reveal(pump_tp_kept);
     lemma_rx_run_op(c0, c1, None, None, Some(id));
     lemma_unfold_v_phase_spec(c0);
@@ -261,6 +267,8 @@ pub proof fn lemma_pump_kept_stop(c0: SpecConn, c1: SpecConn, id: u64, code: u64
         c1.v_events_spec() == c0.v_events_spec(),
 {
     reveal(conn_rec_kept);
+    lemma_unfold_v_events_spec(c0);
+    lemma_unfold_v_events_spec(c1);
     reveal(pump_tp_kept);
     lemma_rx_run_op(c0, c1, None, None, None);
     lemma_unfold_v_phase_spec(c0);
@@ -307,6 +315,8 @@ pub proof fn lemma_pump_kept_close(c0: SpecConn, c1: SpecConn, code: u64, app: b
     lemma_unfold_v_now_spec(c0);
     lemma_unfold_v_now_spec(c1);
     reveal(conn_rec_kept);
+    lemma_unfold_v_events_spec(c0);
+    lemma_unfold_v_events_spec(c1);
     reveal(pump_tp_kept);
     lemma_rx_run_op(c0, c1, None, None, None);
     assert(c1.v_keeps_later(c0));
@@ -2508,6 +2518,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c_mid = self.conn.view();
         proof {
             crate::api_spec::h3s_closes::lemma_fed_closed(h_cur, self.h3.view(), rk[0], c0, c_mid);
+            if rk[0] is StopSending && id_t == 3 && !h_cur.v_closed() {
+                crate::api_spec::h3s_closes::lemma_fed_stop3(h_cur, self.h3.view(), rk[0], c0, c_mid);
+            }
         }
         self.release_fed(id_t, term, tr0, Ghost(rk), Ghost(h_cur), Tracked(b));
         proof {
@@ -2658,6 +2671,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             rk[0] is Data && !term && id % 4 == 0 ==> old(self).h3.view().v_closed() || old(self).h3.view().v_req_known(id),
             rx_event_id(rk[0]) is Some ==> rx_event_id(rk[0]) == Some(id),
             rk[0] is StopSending ==> rk[0]->StopSending_id == id,
+            // RFC 9114 §6.2.1: h3 closed at a STOP_SENDING for our control stream.
+            rk[0] is StopSending && id == 3 ==> old(self).h3.view().v_closed(),
             tr0 == (rk[0] is StopSending && id % 4 == 0 && !h_pre.v_closed() && h_pre.v_req_known(id)),
             tr0 && !old(self).h3.view().v_req_known(id) && !old(self).h3.view().v_closed() ==> h3s_drained(
                 old(self).conn.view(),

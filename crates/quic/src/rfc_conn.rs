@@ -25,7 +25,7 @@ use crate::api_spec::p9c::close_carries;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::credit::{credit_ok, lemma_credit_close, lemma_credit_new, lemma_credit_open, lemma_credit_same};
 #[cfg(verus_keep_ghost)]
-use crate::cid::ids_in_step;
+use crate::cid::{ids_in_step, PEER_CID_CAP};
 #[allow(unused_imports)]
 use crate::codes::*;
 #[cfg(verus_keep_ghost)]
@@ -153,7 +153,11 @@ pub open spec fn frame_must(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, x:
 pub open spec fn frame_may(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, x: RxFr, c: u64) -> bool {
     match x.f {
         SpecFrame::Ack(a) => c == PROTOCOL_VIOLATION && acks_unsent(log, x.k, a),
-        SpecFrame::NewConnectionId { .. } => new_cid_may(p.cs, p.us.active_connection_id_limit, frames_of(g), x.f, c),
+        SpecFrame::NewConnectionId { .. } => {
+            &&& new_cid_may(p.cs, p.us.active_connection_id_limit, frames_of(g), x.f, c)
+            &&& p.us.active_connection_id_limit <= PEER_CID_CAP
+            &&& rets_told(log_frames(log), frames_of(g))
+        },
         SpecFrame::RetireConnectionId(seq) => retire_may(p.us.initial_source_connection_id, log_frames(log), x.dcid, seq, c),
         SpecFrame::Crypto { .. } => crypto_may(g, x, c),
         _ => is_stream_layer_frame(x.f) && stream_may(p.us, frames_of(g), log_frames(log), x.f, c),
@@ -258,7 +262,7 @@ proof fn lemma_gone_frame(a: Seq<SpecFrame>, l: crate::cid::LocalCids, f: SpecFr
 
 /// Both sides' connection IDs, by the frames received (`a`) and sent (`s`).
 pub open spec fn cids_tied(p: Ends, a: Seq<SpecFrame>, s: Seq<SpecFrame>, q: RxQ) -> bool {
-    &&& q.cid_limit == p.us.active_connection_id_limit
+    &&& q.cid_limit == p.us.active_connection_id_limit <= PEER_CID_CAP
     &&& peer_tied(p.cs, q.cid_limit, a, q.peer_cids)
     &&& local_tied(p.us.initial_source_connection_id, s, q.local_cids)
     &&& ids_gone(a, q.local_cids)
@@ -289,7 +293,7 @@ pub open spec fn conn_cids_fresh(v: SpecConn) -> bool {
     &&& l.sent_spec().len() == 0
     &&& forall|s: u64| !#[trigger] crate::cid::id_ended(l, s)
     &&& ends_of(v).us.initial_source_connection_id == Some(l.issued()[0])
-    &&& q.entries().len() <= ends_of(v).us.active_connection_id_limit
+    &&& q.entries().len() <= ends_of(v).us.active_connection_id_limit <= PEER_CID_CAP
     &&& q.zero_len_spec() == (ends_of(v).cs.len() == 0)
     &&& q.largest_rpt_spec() == 0
     &&& none_evicted(q)
@@ -514,6 +518,7 @@ pub proof fn lemma_stop_may(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q:
         lemma_acks_unsent(log, x.k, a, q.next_pn(x.k));
     } else if x.f is NewConnectionId {
         lemma_new_cid_may(p.cs, q.cid_limit, frames_of(g), q.peer_cids, x.f, c);
+        lemma_rets_told(p.cs, q.cid_limit, frames_of(g), log_frames(log), q.peer_cids);
     } else if let SpecFrame::RetireConnectionId(seq) = x.f {
         lemma_retire_may(p.us.initial_source_connection_id, log_frames(log), q.local_cids, x.dcid, seq, c);
     } else if let SpecFrame::Crypto { offset, data } = x.f {

@@ -759,6 +759,7 @@ pub(crate) proof fn lemma_left_same(old: SpecServer, r: UnitOut, new: SpecServer
 fn part_call<'a, S: QsNeeds<'a>>(q: &mut S, end: bool, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<AppEvent>)
     requires
         old(q).wf(),
+        end ==> qs_told(old(q).view()),
         old(b).n() >= x_q(QS_EVENTS_CAP as nat),
     ensures
         final(q).wf(),
@@ -1722,6 +1723,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).inv(),
             old(self).v@.stop,
             old(self).v@.slots.contains_key(c as u64),
+            end ==> qs_told(old(self).v@.slots[c as u64].q),
             old(b).n() >= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
         ensures
             final(self).inv(),

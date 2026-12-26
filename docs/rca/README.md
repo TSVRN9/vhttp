@@ -157,6 +157,11 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-25-reply-while-held-back.md`: the master statement owed a reading of bytes past a stream's end, and a response to a request that its later bytes had made malformed, until our reset went out, and one to a request turned away by a GOAWAY that waits; the exceptions name the decision now, and the reset is owed in its place (C6).
 - `2026-12-25-close-for-bytes-not-needed.md`: the master statement had the server close for bytes on a request stream it had already answered, and refused the code for a control stream refused before its first byte went out; must and may are apart now (C6).
 - `2026-12-25-path-paid-the-probe.md`: a datagram that only validates a path used up the allowance of a probe timeout, so the statement refused the probe and the packet given up in its place; which datagrams are probes is now said, by space (C6).
+- `2026-12-25-reset-after-all-came.md`: the statement ended a connection for a RESET_STREAM of a critical stream that was whole already, which RFC 9000 §3.2 lets a server ignore; which reset must end it is now said apart from which may.
+- `2026-12-25-update-early-unread.md`: the statement refused the close for an early key update when the packet did not parse or the first update's packet had been dropped; it now speaks of the keys packets came under, not of packets taken.
+- `2026-12-25-aead-limit-close-refused.md`: the statement refused the close for the AEAD's limits when packets came to an ID retired but still held, and when the last keys were acknowledged by a client that never used them.
+- `2026-12-25-retired-ids-unseen.md`: the statement counted, of the client's IDs to be retired, only those whose own frame had come, and refused the close for the rest.
+- `2026-12-25-retirements-acked-counted.md`: the server closed for retirements outstanding by a count that lagged the client's ACKs; it now sends sixteen at a time and lets the rest wait.
 - `2026-12-25-frames-taken-at-once.md`: the statement took a packet's ACK frames at once where RFC 9002 A.7 takes them one by one, and refused a lawful probe timeout (C6).
 - `2026-12-24-amp-count-refused.md`: the master theorem's amplification clause left out datagrams that the connection counts, so it refused a lawful server; it now counts all that are attributed to the connection (C12).
 - `2026-12-25-refused-clients.md`: the master theorem refused a server that counts a handshake that ended in an error as one in progress, and let through a run that began asked to stop (C6).
@@ -165,3 +170,5 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-first-close-refused.md`: a datagram that elicits nothing could go only from a connection already ending, so the close for a reason that ends nothing by itself was refused (C12).
 - `2026-12-26-equal-draws-refused.md`: a PATH_CHALLENGE whose random data happened to equal an earlier one's was refused, so no lawful server could be shown to keep the clause (C12).
 - `2026-12-26-close-behind-an-error.md`: the statement forbade our close to go out again when the packet in error had the client's close behind the error; the clause is now proved of the lives (C6).
+
+- `2026-12-25-violation-behind-the-close.md`: the statement refused a close for one frame when a later one of the same datagram broke a rule, though the server had not read it; a violation counts against the code now once something later was taken in (C6).

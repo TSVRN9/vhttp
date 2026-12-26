@@ -6,6 +6,8 @@
 //! 1-RTT keys, `kp` None) each is today's relation but for the failed-packet count (RFC 9001 §6.6 counts every key).
 //! See .superpowers ledger P4D-IF3 and the fill briefs for the swap and its lemmas.
 #![allow(unused_imports)]
+#[allow(unused_imports)]
+use crate::glue::TlsCall;
 use vstd::prelude::*;
 
 use super::qs_ensures::*;
@@ -309,6 +311,37 @@ pub proof fn lemma_allowed_qs_aead_err_rejects()
 {
 }
 
+/// Every number that an ACK frame of a 1-RTT packet of the log names is below `f`.
+pub open spec fn acks_before(log: Seq<TlsCall>, f: u64) -> bool {
+    forall|i: int, a: quic::ack::SpecAck| 0 <= i < log.len() && log[i] is Got && log[i]->Got_p.kind is OneRtt
+        && #[trigger] log[i]->Got_p.frames.contains(quic::frame::SpecFrame::Ack(a)) ==> a.largest < f
+}
+
+/// No packet of the key phase `k`, which is not the first, was opened.
+pub open spec fn gen_unmet(k: SpecKeyPhase) -> bool {
+    k.gen >= 1 && forall|z: (u64, nat)| #[trigger] k.rx.contains(z) ==> z.1 < k.gen
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST NOT initiate a key update prior to having confirmed
+//# the handshake (Section 4.1.2).  An endpoint MUST NOT initiate a
+//# subsequent key update unless it has received an acknowledgment for a
+//# packet that was sent protected with keys from the current key phase.
+/// Why no update of the key phase `k` is possible: the handshake is not `done`; or the client has acknowledged no packet of the phase, by
+/// what the log's packets say; or it has sent none, so that the old keys are still needed.
+pub open spec fn gen_out(log: Seq<TlsCall>, done: bool, k: SpecKeyPhase) -> bool {
+    ||| !done
+    ||| gen_unmet(k)
+    ||| k.first_tx is None
+    ||| k.first_tx matches Some(f) && acks_before(log, f)
+}
+
+/// A key phase at its limit that cannot be followed by an update of ours is so for one of the RFC's reasons.
+#[verifier::opaque]
+pub open spec fn gen_told(v: SpecQuicServer, now: u64) -> bool {
+    v.kp matches Some(k) ==> k.sent >= ku_close_at() && !qs_may(v, k, now) ==> gen_out(v.log, v.tls.hs.phase is Complete, k)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
 //# If the total number of received packets that fail
 //# authentication within the connection, across all keys, exceeds the
@@ -326,6 +359,7 @@ pub open spec fn qs_aead_close(old: SpecQuicServer, new: SpecQuicServer, now: u6
         &&& h3s_conn_only(old.h3s, new.h3s)
         &&& new == (SpecQuicServer { h3s: new.h3s, ..old })
         &&& allowed_qs_aead_err(old.failed_lh, old.kp, old.kp is Some && qs_may(old, old.kp->Some_0, now))
+        &&& gen_told(old, now)
     } else {
         new == old
     }

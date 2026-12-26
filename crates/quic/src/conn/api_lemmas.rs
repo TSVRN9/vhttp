@@ -46,6 +46,8 @@ pub proof fn lemma_conn_inv(c: Connection)
         crate::api_spec::ld_told::named_told(c.view_spec()),
         crate::api_spec::numbered::numbered(c.view_spec()),
         crate::api_spec::held::hs_logged(c.view_spec()),
+
+        crate::api_spec::ld_acked::acks_named(c.view_spec()),
     ensures
         conn_inv(c.view_spec()),
 {

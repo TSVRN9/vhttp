@@ -60,6 +60,8 @@ pub mod acked;
 #[cfg(verus_keep_ghost)]
 pub mod polls;
 pub mod limit;
+
+pub mod gen_why;
 pub mod worn;
 pub mod rans;
 #[cfg(verus_keep_ghost)]
@@ -183,7 +185,24 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.lemma_wf();
         assert(crate::api_spec::qs_link::link_ok(v));
         assert(crate::api_spec::qs_tls::told(v));
+        reveal(inv::qsg_done_ok);
         crate::api_spec::qs_credit::lemma_few_told(v);
+    }
+
+    /// HTTP/3 has started once the handshake is complete, by the log.
+    #[verifier::spinoff_prover]
+    pub proof fn lemma_on(&self)
+        requires
+            self.wf(),
+        ensures
+            self.view().h3s.conn.v_phase_spec() is Open && crate::api_spec::qs_credit::log_done(self.view().tls.cfg, self.view().tls.tp, self.view().log)
+                ==> self.view().h3s.started,
+    {
+        let v = self.view();
+        assert(crate::api_spec::qs_link::link_ok(v));
+        assert(crate::api_spec::qs_tls::told(v));
+        reveal(inv::qsg_done_ok);
+        crate::api_spec::qs_credit::lemma_on_told(v);
     }
 
     /// While it is open, nothing received must have ended it; and `lemma_few`.

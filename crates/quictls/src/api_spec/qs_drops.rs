@@ -162,7 +162,7 @@ pub proof fn lemma_drop_later(c: SpecConn, m: SpecConn, n: SpecConn, path: PathI
 
 /// The middle state of the pipeline's pass (split from `lemma_pass_drops` for the rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_pass_mid(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (c1: SpecConn)
+pub proof fn lemma_pass_mid(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (c1: SpecConn)
     requires
         h3s_step_receive_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
     ensures
@@ -186,7 +186,7 @@ pub proof fn lemma_walk_by(o: SpecQuicServer, d: Seq<u8>, now: u64)
 
 /// The reset tail, if there is one, processes no packet and reopens nothing.
 #[verifier::spinoff_prover]
-proof fn lemma_tail_quiet(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn, c2: SpecConn)
+pub proof fn lemma_tail_quiet(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn, c2: SpecConn)
     requires
         pipe_mid(c0, rx, d, path, now, rand, c1, c2),
     ensures

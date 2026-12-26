@@ -24,4 +24,4 @@
 
 Two clauses that refused a lawful server, corrected: docs/rca/2026-12-26-first-close-refused.md, docs/rca/2026-12-26-equal-draws-refused.md. Two bugs found and fixed: docs/rca/2026-12-25-probe-behind-another.md, docs/rca/2026-12-25-burst-for-nothing-lost.md.
 
-Rows: mm-burst-pump, mm-persist-all, mm-rec-acts, mm-rec-paths, mm-path-act (closed: mm-dropped-act, mm-credit-opened), mm-id-twice, mm-id-chain, mm-close-milder, cl-spent-ack.
+Rows: mm-burst-pump, mm-persist-all, mm-rec-acts, mm-rec-paths, mm-path-act (closed: mm-dropped-act, mm-credit-opened), mm-id-twice, mm-id-chain, cl-spent-ack.

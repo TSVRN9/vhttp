@@ -72,6 +72,10 @@ pub proof fn lemma_close_then_update(v: SpecQuicServer, m: SpecQuicServer, now: 
         assert(with_kp(m, i) =~= i);
     } else {
         assert(with_kp(m, i) =~= SpecQuicServer { h3s: m.h3s, ..i });
+        // a phase just begun has sealed nothing
+        assert(gen_told(i, now)) by {
+            reveal(gen_told);
+        }
     }
 }
 
@@ -89,6 +93,7 @@ pub proof fn lemma_transmit_composes(
         tx_pre(old, m, now, r is Some),
         qs_tx_kp(m, now, new, r, out),
         h3s_held_ok(new.h3s),
+        crate::api_spec::qs_view::h3_on(new),
         quic::api_spec::p4d_pipe::pn_inv(new.v_conn_spec()),
         v_tls_sent(new),
         crate::api_spec::qs_sealed::tx_sealed(old, now, new, r is Some, out),
@@ -123,6 +128,7 @@ pub proof fn lemma_timeout_composes(
         qs_kp_timeout(old, new, now),
         keys_synced(new),
         h3s_held_ok(new.h3s),
+        crate::api_spec::qs_view::h3_on(new),
         crate::api_spec::qs_credit::few_told(new),
         crate::api_spec::qs_gone::timer_told(old),
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
@@ -149,6 +155,7 @@ pub proof fn lemma_respond_composes(
         qs_h3s_only(old, new),
         keys_synced(new),
         h3s_held_ok(new.h3s),
+        crate::api_spec::qs_view::h3_on(new),
     ensures
         respond_step(old, id, resp, fin, new, ev, r),
 {
@@ -172,6 +179,7 @@ pub proof fn lemma_send_body_composes(
         qs_h3s_only(old, new),
         keys_synced(new),
         h3s_held_ok(new.h3s),
+        crate::api_spec::qs_view::h3_on(new),
     ensures
         send_body_step(old, id, data, fin, new, ev, r),
 {

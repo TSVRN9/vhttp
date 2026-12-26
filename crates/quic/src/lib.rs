@@ -48,6 +48,9 @@ pub mod h3s_cut;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod h3s_fine;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod permitted;
 pub mod h3s_fed;
 pub mod h3s_g1;
 pub mod h3s_impl;

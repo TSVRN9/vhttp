@@ -122,6 +122,14 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **A clause that a proof carries exactly may be dropped by the statement only**: before a row is called hard, read what the last lemma has in hand.
 - A run induction can carry two per-datagram facts for the price of one: bundle them (`early_told`, `worn_told`).
 
+
+## From cl-r8
+- **From a view of the run to `until_tick(l, at)`.** `life_ok` judges a wait by the acts before its `Tick`. State the fact at view `k` of the life led there, of the history and acts alone where it can be (`used::all_taken`: then it holds of
+  any life with those acts); `waited_lives::lemma_found` finds the same acts in the final life, by the tick that the wait's clock read adds and that `ticks_ok` makes the only one. Responses and `tp` stay (`lemma_life_kept`).
+  Other duties at a wait (row `owes-lift`) can take that lemma as it is.
+- **"Nothing is left" needs "nothing is dropped" below.** At rest, HTTP/3 has no request to answer; that no request was lost on the way is an invariant of its own (`quic::h3s_quits`: heard and not written means it can still be
+  answered, asks for nothing, or was reset). Look for it before the lift.
+
 ## From cl-stmt
 - **A premise that a proof needs and no RFC gives is a finding on the statement.** "Had no probe timeout before", "the window was not used up": each stood for a history of
   a lawful server that the clause refused. Write that history first, as a critic lemma named after the old rule (`lemma_path_pays_probe_rejects`); then mend the clause.
@@ -141,6 +149,18 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
   Other duties at a wait (row `owes-lift`) can take that lemma as it is.
 - **"Nothing is left" needs "nothing is dropped" below.** At rest, HTTP/3 has no request to answer; that no request was lost on the way is an invariant of its own (`quic::h3s_quits`: heard and not written means it can still be
   answered, asks for nothing, or was reset). Look for it before the lift.
+
+## From cl-causes
+- **A MAY-close that is hard to justify: look for a SHOULD that lets the server not need it.** The count of retirements lagged the client's ACKs by a step, and five layers of bookkeeping were planned to make it exact. RFC 9000 §5.1.2 also says to
+  limit what is not acknowledged: the server now holds the rest back (`PeerCids::retire_ready`), closes for none, and the clause's open arm went in two hours. Then the statement names the permission that ours does not use (`close_known`).
+- **"Nothing had to end it while Open" and "nothing is logged once ended"** give an at-once clause by one induction over the units (`shell::timely`, quictls `ended_still`). For an open connection a "why did it close" premise is
+  vacuous: split open from ended before you weaken the cause.
+- **State a new proved conjunct in exactly the form the ideal clause implies**, or the critic's lawful history needs a premise of its own (`critic::first::none_piled`). Where the proved clause is stricter than the RFC on purpose, that premise says so.
+- **Name the instance of a `forall`, and the life**: a clause that reads a growing field of a life is said "for every life that l grows to".
+- **A fact of a state in the middle of a call goes into the step relation that names that state** (`qs_aead_close`), not into the views before and after.
+- **Count by a measure that each packet enters once**: failed + taken + held (`worn_out::reach`).
+- **A new conjunct of `accounts_proved` or arm of `close_known` needs its lemma in `blind_rest`, `blind_early` or `blind_first` too.** A clause that reads recovery's acts (`is_acked`) does not carry over: the shorter life has no such act.
+- Before you strengthen a relation, read the arm of its spec that leaves something out (an unsealed packet, a refused one): the proof fails there first.
 
 ## From cl-refusals
 - **A duty's exception names the decision, not the frame that shows it.** "We reset it", "a GOAWAY turned it away" read off the frames sent are false while the window holds the frame

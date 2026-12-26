@@ -175,6 +175,9 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // RFC 9000 §8.1: only the Handshake packet that closed a connection may have left the handshake's path not validated.
     &&& crate::api_spec::held::hs_logged(v)
     &&& v.paths.paths.wf() && v.paths.paths.has(v.hs.hs_path)
+
+    // RFC 9001 §6.1: and while it is open every ACK frame of a 1-RTT packet processed is among them (api_spec/ld_acked.rs).
+    &&& crate::api_spec::ld_acked::acks_named(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.

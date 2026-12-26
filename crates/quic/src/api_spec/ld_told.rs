@@ -156,6 +156,8 @@ proof fn lemma_none_pumped(o: LdRun, n: LdRun, mad: u64, closed: bool)
 pub proof fn lemma_told_kept(o: SpecConn, n: SpecConn)
     requires
         named_told(o),
+        super::ld_acked::acks_named(o),
+        n.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         n.rx_log == o.rx_log,
         ({
             ||| n.ld == o.ld
@@ -169,6 +171,7 @@ pub proof fn lemma_told_kept(o: SpecConn, n: SpecConn)
         }),
     ensures
         named_told(n),
+        super::ld_acked::acks_named(n),
 {
     if n.ld == o.ld {
         lemma_grew_refl(o.ld);
@@ -183,6 +186,7 @@ pub proof fn lemma_told_kept(o: SpecConn, n: SpecConn)
         reveal(ld_polled);
     }
     lemma_told_on(o, n);
+    super::ld_acked::lemma_acked_kept(o, n);
 }
 
 /// `on_datagram`: what it named is of the packets it processed, and those are in the log now.
@@ -250,7 +254,7 @@ proof fn lemma_la_named(r: LdRun, k: PacketKind, n: int) -> (i: int)
     }
 }
 
-proof fn lemma_shape(r: LdRun, n: int)
+pub proof fn lemma_shape(r: LdRun, n: int)
     requires
         ld_ok(r),
         0 <= n <= r.steps.len(),
