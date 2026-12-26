@@ -46,6 +46,8 @@ same lives (`cut_run::lemma_cut`, `lemma_cut_lives`), so every lemma on the end 
 
 `life_ok` asks `asleep_ok` of every wait; `rests` says it of `lifted` duties, of waits of a connection that was open, by what became of it (`open_from`), of a client that
 stayed at one address. `moves::lives_asleep` (row moves-lift) asks it of every clock read: it needs every duty, and so what row owes-lift lists.
+It also asks that a connection no longer open owes nothing it received. As the clause stands that is not so of our server, by the definitions: a
+connection whose idle timeout or handshake deadline passed is Closed in its slot for some turns, and `debt` knows neither deadline (row mm-ended-owes, for a ruling).
 
 ## What a proof of "nothing is owed" stands on
 

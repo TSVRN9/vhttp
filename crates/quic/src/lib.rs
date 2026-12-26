@@ -94,6 +94,9 @@ pub mod h3s_rx;
 pub mod h3s_rxall;
 pub mod h3s_rxrun;
 pub mod h3s_send;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod h3s_shed;
 pub mod h3s_tx;
 pub mod h3s_why;
 /// Proof only.

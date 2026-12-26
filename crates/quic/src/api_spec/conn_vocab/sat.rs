@@ -1942,18 +1942,40 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
 
 /// From the stop to the closes.
 #[verifier::spinoff_prover]
+proof fn lemma_sat_open_zu_a(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_half_a(w.zu, w.tp),
+{
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    reveal(sat_half_a);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_zu_b(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_half_b(w.zu),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_tied(w, p);
+    lemma_sat_open_limits(w, p);
+    reveal(sat_half_b);
+}
+
 proof fn lemma_sat_open_inv_zu(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_inv(w.zu),
 {
-    lemma_sat_open_ld(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
-    lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
-    lemma_sat_open_tied(w, p);
-    lemma_sat_open_inv1(w.zu, w.tp);
+    lemma_sat_open_zu_a(w, p);
+    lemma_sat_open_zu_b(w, p);
+    lemma_sat_halves(w.zu, w.tp);
 }
 
 #[verifier::spinoff_prover]
@@ -2171,18 +2193,40 @@ proof fn lemma_sat_open_inv_zs(w: SatOpen, p: SatOpenParts)
 }
 
 #[verifier::spinoff_prover]
+proof fn lemma_sat_open_zr_a(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_half_a(w.zr, w.tp),
+{
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    reveal(sat_half_a);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_zr_b(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_half_b(w.zr),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_tied(w, p);
+    lemma_sat_open_limits(w, p);
+    reveal(sat_half_b);
+}
+
 proof fn lemma_sat_open_inv_zr(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_inv(w.zr),
 {
-    lemma_sat_open_ld(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
-    lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
-    lemma_sat_open_tied(w, p);
-    lemma_sat_open_inv1(w.zr, w.tp);
+    lemma_sat_open_zr_a(w, p);
+    lemma_sat_open_zr_b(w, p);
+    lemma_sat_halves(w.zr, w.tp);
 }
 
 /// The events polled and the backlog step.
@@ -2993,7 +3037,34 @@ proof fn lemma_sat_open_sent(w: SatOpen, p: SatOpenParts)
     crate::api_spec::echoes::lemma_echoes_still(w.zd, w.zy, Some(sat_ping()));
 }
 
+/// `lemma_sat_open_first`'s logs and judges (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_first_logs(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        crate::conn::gate_reads(w.zq, w.zd, 0),
+        crate::conn::conn_frames_judged(w.zq, w.zd, 0, 400, Seq::empty(), None),
+        crate::rfc_conn::conn_frames_lawful(w.zq, w.zd, None),
+        crate::rfc_conn::conn_closed_why(w.zq, w.zd, 0, 400, 0, Seq::empty(), None),
+        crate::api_spec::path_by::paths_by(w.zq.paths.paths, w.zd.paths.paths, 0, ISet::empty()),
+        crate::rfc_conn::conn_rx_logged(w.zq, w.zd, 0, 400, 0, Seq::empty(), None),
+        crate::rfc_conn::conn_took_logged(w.zq, w.zd, 0, 400, 0, Seq::empty(), None, Seq::new(0, |i: int| false)),
+        crate::rfc_conn::conn_ends_last(w.zq, w.zd),
+{
+    let (o, n) = (w.zq, w.zd);
+    assert(o.paths.paths.ids()[0] == 0u64);
+    reveal(recv_counted);
+    crate::conn::lemma_gate_kept(o, n, 0, 400);
+    crate::conn::lemma_judged_empty(o, n, 0, 400, None);
+    crate::rfc_conn::lemma_lawful_none(o, n);
+    crate::api_spec::path_by::lemma_by_one(o.paths.paths, n.paths.paths, 0, AmpEv::Recv(400), 0, ISet::empty());
+    crate::rfc_conn::lemma_logged_none(o, n, 0, 400, 0, Seq::empty(), None);
+    crate::rfc_conn::lemma_ends_last(o, n, 0, 400, 0, Seq::empty(), None);
+}
+
 /// The 400-byte datagram: its bytes counted on path 0 and nothing else.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_first(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -3026,12 +3097,7 @@ proof fn lemma_sat_open_first(w: SatOpen, p: SatOpenParts)
     lemma_sat_rx_quiet(o, n, 0, Seq::empty(), n.v_now_spec(), o.v_peer_ack_tp_spec(), 400, sat_rand());
     assert(n.v_amp_trace(0).take(1) =~= n.v_amp_trace(0));
     reveal(recv_counted);
-    crate::conn::lemma_gate_kept(o, n, 0, 400);
-    crate::conn::lemma_judged_empty(o, n, 0, 400, None);
-    crate::rfc_conn::lemma_lawful_none(o, n);
-    crate::api_spec::path_by::lemma_by_one(o.paths.paths, n.paths.paths, 0, AmpEv::Recv(400), 0, ISet::empty());
-    crate::rfc_conn::lemma_logged_none(o, n, 0, 400, 0, Seq::empty(), None);
-    crate::rfc_conn::lemma_ends_last(o, n, 0, 400, 0, Seq::empty(), None);
+    lemma_sat_first_logs(w, p);
     let e = o.streams.events;
     assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
     assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));

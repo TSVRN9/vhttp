@@ -619,7 +619,7 @@ impl Connection {
     }
 
     // The spin bit is one value per connection (quinn's practice), redrawn only when the active path's DCID changes
-    // (`rewrite_all`), never for a new path's CID: §17.4's RECOMMENDED random value per CID, with no flip on the
+    // (`rewrite_walk`), never for a new path's CID: §17.4's RECOMMENDED random value per CID, with no flip on the
     // active path from another path's assignment.
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
     //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to

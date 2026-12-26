@@ -940,6 +940,7 @@ mod crates/quic/src/lib.rs pub h3s_rx ;
 mod crates/quic/src/lib.rs pub h3s_rxall ;
 mod crates/quic/src/lib.rs pub h3s_rxrun ;
 mod crates/quic/src/lib.rs pub h3s_send ;
+mod crates/quic/src/lib.rs pub h3s_shed ;
 mod crates/quic/src/lib.rs pub h3s_tx ;
 mod crates/quic/src/lib.rs pub h3s_why ;
 mod crates/quic/src/lib.rs pub h3s_whyread ;

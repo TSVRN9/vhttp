@@ -534,20 +534,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         if done {
             self.pend.pop_front();
             proof {
-                lemma_within_skip1(v0);
-                lemma_pend_within(c1, self.h3.view(), self.es@, v0, self.pend.view(), Seq::empty());
-                lemma_qsize_within(v0, self.pend.view(), self.goaways as nat);
-                assert forall|j: int| 0 <= j < v0.skip(1).len() implies (#[trigger] v0.skip(1)[j]).id != id by {
-                    assert(v0.skip(1)[j] == v0[j + 1]);
-                    assert(!pq_same(v0, 0, j + 1));
-                }
-                if id % 4 == 0 {
-                    lemma_ra_ex(c1, self.h3.view(), self.es@, v0, Seq::empty(), id);
-                    lemma_held_ex(self.h3.view(), held_view(self.held), id);
-                    lemma_ra_pop(c1, self.h3.view(), self.es@, v0, Seq::empty(), Some(id));
-                } else {
-                    lemma_ra_pop(c1, self.h3.view(), self.es@, v0, Seq::empty(), None);
-                }
+                crate::h3s_shed::lemma_front_popped(c1, self.h3.view(), self.es@, v0, held_view(self.held), self.goaways as nat);
                 lemma_tx_flush(c0, c1, self.h3.view(), es0, v0, self.pend.view(), self.emitted@, given as nat, fin_now, r);
             }
             if id % 4 == 0 {
@@ -564,11 +551,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             };
             self.pend.rotate(off + w);
             proof {
-                lemma_within_rotated(v0, (off + w) as nat);
-                lemma_pend_within(c1, self.h3.view(), self.es@, v0, self.pend.view(), Seq::empty());
-                lemma_qsize_within(v0, self.pend.view(), self.goaways as nat);
-                lemma_ra_rotated(c1, self.h3.view(), self.es@, v0, (off + w) as nat, Seq::empty(), None);
-                assert(pq_rotated(v0, (off + w) as nat).len() != v0.skip(1).len());
+                crate::h3s_shed::lemma_front_turned(c1, self.h3.view(), self.es@, v0, (off + w) as nat, self.goaways as nat);
                 lemma_tx_flush(c0, c1, self.h3.view(), es0, v0, self.pend.view(), self.emitted@, given as nat, fin_now, r);
             }
             (false, Ghost((off + w) as nat))
@@ -867,7 +850,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     {
         proof {
             lemma_conn_cost_values();
-            lemma_order_refl(self.pend.view());
         }
         let ghost c0 = self.conn.view();
         let ghost v0 = self.pend.view();
@@ -876,38 +858,16 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
         self.pend.remove_id(stream_id);
         proof {
-            let v1 = self.pend.view();
-            if pq_has(v0, stream_id) {
-                let k = choose|k: int|
-                    0 <= k < v0.len() && v0[k].id == stream_id && pq_swapped(v0, v1, k);
-                lemma_within_swapped(v0, v1, k);
-                lemma_order_swapped(v0, v1, k);
-                lemma_ra_swapped(c0, self.h3.view(), self.es@, v0, v1, k, rest, ex);
-            } else {
-                lemma_within_refl(v0);
-            }
-            lemma_qsize_within(v0, v1, self.goaways as nat);
-            lemma_pend_within(c0, self.h3.view(), self.es@, v0, v1, tail);
-            lemma_write_within(c0, self.h3.view(), self.es@, v0, v1, tail, nw);
+            crate::h3s_shed::lemma_queue_cut(c0, self.h3.view(), self.es@, v0, self.pend.view(), stream_id, self.goaways as nat, rest, tail, nw);
         }
         let c = h3s_wire_code(code);
         let ghost c1 = self.conn.view();
         self.conn.stream_reset(stream_id, c, Tracked(b));
         proof {
             self.conn.lemma_wf();
-            lemma_rx_step_of_by(c1, self.conn.view(), None, Some(stream_id));
-            lemma_why_reset(c1, self.conn.view(), self.h3.view().v_goaways(), stream_id, c);
-            if crate::h3s_quits::had(self.es@, stream_id) {
-                crate::h3s_quits::lemma_quit_reset(c1, self.conn.view(), self.h3.view(), self.es@, stream_id, c);
-            }
-            lemma_link_ended(c1, self.h3.view(), self.es@, rest);
-            lemma_g_step(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
-            lemma_write_step(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view(), tail, nw);
-            lemma_pump_kept_reset(c1, self.conn.view(), stream_id, c);
-            lemma_tx_dropped(v0, self.pend.view(), stream_id);
-            lemma_tx_reset(c1, self.conn.view(), self.h3.view(), self.es@, v0, self.pend.view(), self.emitted@, rest, ex, stream_id, c);
-            lemma_tx_ready_step(c1, self.conn.view(), self.h3.view(), self.es@);
-            lemma_batch_step(c1, self.conn.view(), self.h3.view(), self.es@, rest);
+            crate::h3s_shed::lemma_reset_kept(
+                c1, self.conn.view(), self.h3.view(), self.es@, v0, self.pend.view(), self.emitted@, rest, tail, nw, stream_id, code, c,
+            );
         }
         self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
     }
