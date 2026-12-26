@@ -17,9 +17,9 @@ use crate::theorem::*;
 
 verus! {
 
-/// No packet with stream data waits for the client, and what streams have bytes to send are in `u`, fewer than ten.
+/// No byte of a stream is on its way, and what streams have bytes to send, or data in flight, are in `u`, fewer than ten.
 pub open spec fn grounded(h: Seq<Ev>, l: Life, a: Seq<Act>, u: Set<u64>) -> bool {
-    &&& forall|j: u64| !#[trigger] airborne(h, a, j)
+    &&& forall|j: u64, o: nat| !#[trigger] on_way(h, a, j, o)
     &&& u.finite() && u.len() < quic::streams::BUFFERS
     &&& forall|j: u64| #[trigger] busy(h, l, a, j) ==> u.contains(j)
 }
@@ -33,6 +33,7 @@ pub proof fn lemma_grounded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u
         !held_up(h, cfg, l, a, id),
 {
     reveal(held_up);
+    lemma_unkept(h, cfg, l, a, id);
     assert forall|js: Seq<u64>| !#[trigger] ten_busy(h, l, a, js, id) by {
         if ten_busy(h, l, a, js, id) {
             js.unique_seq_to_set();
@@ -64,7 +65,6 @@ pub proof fn lemma_waited_unsent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
         read_at(h, l, at, i, until),
         works_on(l.acts, i),
         new_due(h.take(at), cfg, l, l.acts.take(i), id, n),
-        forall|o: nat| !#[trigger] on_way(h.take(at), l.acts.take(i), id, o),
         grounded(h.take(at), l, l.acts.take(i), u),
     ensures
         !rests(h, cfg, l),

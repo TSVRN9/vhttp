@@ -386,12 +386,6 @@ pub open spec fn flying_on(s: Streams, id: u64) -> bool {
     exists|p: (u64, u64)| #[trigger] s.tx_flight(id).contains(p) && p.0 < p.1
 }
 
-/// The connection's credit has no full piece, and nothing at all or a stream has a short piece in flight.
-pub open spec fn credit_short(s: Streams) -> bool {
-    let av = s.conn_send_spec().max_spec() - s.conn_send_spec().used_spec();
-    av < crate::ranges::FLOOR && (av <= 0 || exists|j: u64| #[trigger] flying_on(s, j))
-}
-
 /// The entry's part as `lemma_sender_of` has it.
 proof fn lemma_part_entry(s: Streams, id: u64) -> (k: int)
     requires

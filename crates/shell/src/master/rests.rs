@@ -31,13 +31,28 @@ pub open spec fn ten_busy(h: Seq<Ev>, l: Life, a: Seq<Act>, js: Seq<u64>, id: u6
     &&& forall|i: int| 0 <= i < js.len() ==> busy(h, l, a, #[trigger] js[i])
 }
 
+/// More than a whole queue less one full piece was sent of stream `id` from byte `o` on, which is on its way: as much as we keep to send again.
+pub open spec fn queue_out(h: Seq<Ev>, a: Seq<Act>, id: u64, o: nat) -> bool {
+    on_way(h, a, id, o) && high(frames_out(h, a), id) - o > quic::send_stream::STREAM_SEND_CAP - quic::ranges::FLOOR
+}
+
+/// Stream `j` has bytes never sent, and waits behind its own short pieces.
+pub open spec fn stuck(h: Seq<Ev>, l: Life, a: Seq<Act>, j: u64) -> bool {
+    &&& l.out.contains_key(j) && high(frames_out(h, a), j) < l.out[j].len()
+    &&& exists|s: Seq<int>, o: nat| #[trigger] short_run(h, a, j, s, o)
+}
+
 /// What new bytes of stream `id` may yet wait for, by what is proved: always the client, whose acknowledgement (or our finding a loss) ends it.
-/// Some of the stream is on its way; or the connection's credit has no full piece left while a stream's data is on its way; or ten other
-/// streams have bytes the client has yet to acknowledge. A server with nothing in flight and none of the ten never waits.
+/// They are `kept_back`, as the statement has it. Or, more than it lets: a whole queue of the stream is out; or the connection's credit has no
+/// full piece left and a stream that has bytes to send is behind its own short pieces; or the control stream is behind its own, however much
+/// `l` writes on it later (a GOAWAY); or ten other streams have bytes the client has yet to acknowledge. A server with nothing in flight and
+/// none of the ten never waits.
 #[verifier::opaque]
 pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
-    ||| airborne(h, a, id)
-    ||| may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)) - high_all(frames_out(h, a)) < quic::ranges::FLOOR && exists|j: u64| #[trigger] airborne(h, a, j)
+    ||| kept_back(h, cfg, l, a, id)
+    ||| exists|o: nat| #[trigger] queue_out(h, a, id, o)
+    ||| id == 3 && exists|s: Seq<int>, o: nat| #[trigger] short_run(h, a, id, s, o)
+    ||| may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)) - high_all(frames_out(h, a)) < quic::ranges::FLOOR && exists|j: u64| #[trigger] stuck(h, l, a, j)
     ||| exists|js: Seq<u64>| #[trigger] ten_busy(h, l, a, js, id)
 }
 

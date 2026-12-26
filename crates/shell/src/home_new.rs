@@ -191,6 +191,7 @@ use h3::conn::spec_responses::response_wire;
 use crate::owed::{known, lemma_life_on, lemma_slot_known, lemma_step_known};
 
 use crate::home_sent::*;
+use crate::home_short::*;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_new::*;
 #[cfg(verus_keep_ghost)]
@@ -498,6 +499,7 @@ proof fn lemma_why_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
         logged(run[k].slots[c].q.h3s.conn),
         run[k].slots[c].q.h3s.conn.hs.peer_tp is Some,
         id % 4 == 0 || id % 4 == 3,
+        id == 3 || ls[led_of(run, units, k).0.who[c]].out[id].len() == run[k].slots[c].q.h3s.v_emitted(id).len(),
         high_in(run[k].slots[c].q.h3s.conn, id) < run[k].slots[c].q.h3s.v_emitted(id).len(),
         new_why(run[k].slots[c].q.h3s, id),
     ensures
@@ -521,11 +523,30 @@ proof fn lemma_why_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     } else if exists|g: RecFrame| #[trigger] got_once(v, g) && has_end(g, id) {
         let g = choose|g: RecFrame| #[trigger] got_once(v, g) && has_end(g, id);
         lemma_end_high(q, id, g);
-    } else if lofted(v, id) {
-        lemma_air(h, cfg, ls, run, units, k, c, x, id);
-    } else if pinched(v) {
-        let i = choose|i: u64| #[trigger] lofted(v, i);
-        lemma_air(h, cfg, ls, run, units, k, c, x, i);
+    } else if left_in(q.h3s, id) < quic::ranges::FLOOR && exists|ps: Seq<(u64, u64)>, o: nat| #[trigger] shorts_on(v, id, ps, o) {
+        let (ps, o) = choose|ps: Seq<(u64, u64)>, o: nat| #[trigger] shorts_on(v, id, ps, o);
+        let s = lemma_shorts_run(h, cfg, ls, run, units, k, c, x, id, ps, o);
+        assert(short_run(h, a, id, s, o));
+        if id != 3 {
+            assert(new_left(h, cfg, l, a, id) == left_in(q.h3s, id));
+            reveal(kept_back);
+        }
+    } else if exists|s: Seq<nat>, o: nat| #[trigger] gaps_on(v, id, s, o) {
+        let (s, o) = choose|s: Seq<nat>, o: nat| #[trigger] gaps_on(v, id, s, o);
+        lemma_gaps_run(h, cfg, ls, run, units, k, c, x, id, s, o);
+        reveal(kept_back);
+    } else if exists|o: nat| #[trigger] full_on(v, id, o) {
+        let o = choose|o: nat| #[trigger] full_on(v, id, o);
+        lemma_flies_way(h, cfg, ls, run, units, k, c, x, id, o);
+        assert(queue_out(h, a, id, o));
+    } else if exists|i: u64| #[trigger] pinched_by(q.h3s, i) {
+        let i = choose|i: u64| #[trigger] pinched_by(q.h3s, i);
+        let (ps, o) = choose|ps: Seq<(u64, u64)>, o: nat| #[trigger] shorts_on(v, i, ps, o);
+        let s = lemma_shorts_run(h, cfg, ls, run, units, k, c, x, i, ps, o);
+        assert(short_run(h, a, i, s, o));
+        lemma_view_frames(h, cfg, run, units, k, c);
+        lemma_high(frames_out(h, a), i);
+        assert(stuck(h, l, a, i));
     } else {
         let js = choose|js: Seq<u64>| #[trigger] unpaid_all(q.h3s, js, id);
         assert forall|i: int| 0 <= i < js.len() implies busy(h, l, a, #[trigger] js[i]) by {
@@ -551,6 +572,7 @@ proof fn lemma_new_conn(cfg: SpecConfig, q: SpecQuicServer, l: Life, id: u64)
         q.h3s.conn.v_phase_spec() is Open,
         q.h3s.conn.v_owed_clear(),
         q.tls.hs.phase is Complete,
+        slot_done(q),
         crate::dropped::slot_sound(q),
         !given_up(q.h3s.conn.ld.now_state(), PacketKind::OneRtt),
         logged(q.h3s.conn),
@@ -583,6 +605,7 @@ proof fn lemma_fits_conn(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: S
         all_wrote(q, l, a),
     ensures
         id % 4 == 0 || id % 4 == 3,
+        id == 3 || l.out[id].len() == q.h3s.v_emitted(id).len(),
         q.h3s.v_emitted(id).len() > 0,
         wrote_as(q, l),
         counts_as(tls(h, cfg, l, a).1, frames_in(h, a), frames_out(h, a), q.h3s.conn, id) ==> high_in(q.h3s.conn, id) < q.h3s.v_emitted(id).len() && high_in(q.h3s.conn, id)

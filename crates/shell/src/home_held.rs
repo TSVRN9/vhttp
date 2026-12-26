@@ -201,7 +201,7 @@ proof fn lemma_frames_at(now: u64, to: Addr, ps: Seq<SpecOutPacket>, m: int, i: 
 }
 
 /// The frames of the packet that left `n`th are among those sent.
-proof fn lemma_flown_told(h: Seq<Ev>, a: Seq<Act>, n: int, g: RecFrame)
+pub proof fn lemma_flown_told(h: Seq<Ev>, a: Seq<Act>, n: int, g: RecFrame)
     requires
         0 <= n < flights(h, a).len(),
         descs(flights(h, a)[n].p.frames).contains(g),

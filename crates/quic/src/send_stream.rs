@@ -1394,22 +1394,6 @@ impl SendStream {
         }
     }
 
-    /// Bytes never sent, with credit for some and nothing in flight, are ready to go.
-    pub proof fn lemma_idle_new(&self)
-        requires
-            self.wf(),
-            self.flushed(),
-            self.reset_spec() is None,
-            forall|p: (u64, u64)| #[trigger] self.flight_spec().contains(p) ==> p.0 >= p.1,
-            self.sent_end_spec() < self.all_written().len(),
-            self.sent_end_spec() < self.max_spec(),
-        ensures
-            self.data_owed_spec() || self.dat_due_spec() && self.slot_free(),
-    {
-        self.lemma_idle_parts();
-        self.credit.lemma_wf();
-    }
-
     /// Of a part that owes nothing sent before: byte `ab`, the first the client has yet to acknowledge, is in flight.
     pub proof fn lemma_base_flies(&self) -> (p: (u64, u64))
         requires
@@ -1577,20 +1561,6 @@ impl SendStream {
             assert(is_reset(self.state));
             assert(self.buf@.len() == 0);
         }
-    }
-
-    /// An idle one has room when a whole queue's reservation is left.
-    pub proof fn lemma_room_why(&self, b: nat)
-        requires
-            self.wf(),
-            self.idle(),
-            self.reset_spec() is None,
-            self.sent_end_spec() == self.all_written().len(),
-            self.cap_spec() == STREAM_SEND_CAP,
-            b >= res_of(STREAM_SEND_CAP as nat),
-        ensures
-            self.room_spec(b) > 0,
-    {
     }
 
     /// With nothing in flight and nothing lost, all that was sent is acknowledged and no place is taken.

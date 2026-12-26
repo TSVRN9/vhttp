@@ -267,7 +267,7 @@ proof fn lemma_flying_two(ps: Seq<SpecOutPacket>, m: int, n: int) -> (o: (int, i
 
 /// Of two ack-eliciting packets that left in flight, the one that left first is the acts' first.
 #[verifier::spinoff_prover]
-proof fn lemma_flown_two(h: Seq<Ev>, a: Seq<Act>, m: int, n: int) -> (o: (int, int))
+pub proof fn lemma_flown_two(h: Seq<Ev>, a: Seq<Act>, m: int, n: int) -> (o: (int, int))
     requires
         0 <= m < n < flights(h, a).len(),
         elic(flights(h, a)[m].p) && elic(flights(h, a)[n].p),

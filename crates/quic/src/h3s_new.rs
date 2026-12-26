@@ -1,6 +1,8 @@
-//! RFC 9000 §4.1, §13.3 at rest: why bytes of a stream that were never sent wait. A frame of the stream is in flight, or the connection has
-//! less than a full piece of credit left while some stream's is, or `BUFFERS` other streams have the client's acknowledgements to wait for
-//! (`lemma_new_why`). By the frames sent.
+//! RFC 9000 §4.1, §13.3 at rest: why bytes of a stream that were never sent wait, by the frames sent and what was acknowledged of them
+//! (`lemma_new_why`). Fewer than a full piece may go, behind `MAX_FLUSH` short pieces; or `MAX_SEND_RANGES` runs were acknowledged out of
+//! order; or a whole queue of bytes was sent past the first not acknowledged; each with that first byte in flight. Or the connection has
+//! credit for less than a full piece and another stream waits behind its short pieces; or `BUFFERS` other streams have bytes the client has
+//! yet to acknowledge.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -33,7 +35,11 @@ use crate::conn::{conn_peer_inv, sent_frames};
 use crate::rec_frames::desc_spec;
 use crate::rfc_conn::log_frames;
 use crate::h3s_sent::*;
-use crate::streams::{credit_short, flying_on, holders, holds_buffer, lemma_new_waits, lemma_no_room, lemma_reset_grounded, lemma_over_told, BUFFERS, ends_counted, tx_init, rst_in, Marks};
+use crate::api_spec::conn_marks::{st_all, st_took};
+use crate::api_spec::ld_caught::{all_sent, caught, lemma_caught_all, sent_it};
+use crate::ranges::{FLOOR, MAX_FLUSH};
+use crate::send_stream::{SendStream, MAX_SEND_RANGES, STREAM_SEND_CAP};
+use crate::streams::{cut_said, cuts_said, flying_on, holders, holds_buffer, is, left_of, lemma_new_waits, lemma_no_room, lemma_over_told, lemma_part_says, part_says, queue_full, shorts_wait, tx_known, tx_told, BUFFERS, ends_counted, tx_init, rst_in, Marks};
 
 verus! {
 
@@ -105,13 +111,13 @@ proof fn lemma_has_stays(c: SpecConn, t: Streams, g: RecFrame)
 
 /// A piece that rides is in flight, or waits.
 #[verifier::spinoff_prover]
-proof fn lemma_rider_up(r: LdRun, id: u64, p: (u64, u64)) -> (g: RecFrame)
+proof fn lemma_rider_up(r: LdRun, id: u64, p: (u64, u64), o: nat) -> (g: RecFrame)
     requires
         rides(r.now_state(), 2, (Some(id), p)),
-        p.0 < p.1,
+        p.0 <= o < p.1,
     ensures
         carry(r.now_state(), Claim::Is(g)),
-        has_byte(g, id, p.0 as nat),
+        has_byte(g, id, o),
 {
     reveal(rides);
     reveal(aloft);
@@ -149,7 +155,7 @@ proof fn lemma_flying_lofted(c: SpecConn, t: Streams, id: u64)
     assert(rides(c.ld.now_state(), 2, (Some(id), p))) by {
         reveal(flown);
     }
-    let g = lemma_rider_up(c.ld, id, p);
+    let g = lemma_rider_up(c.ld, id, p, p.0 as nat);
 }
 
 /// All that the streams count sent is in the log.
@@ -262,18 +268,168 @@ pub open spec fn unpaid_all(v: SpecH3Server, js: Seq<u64>, id: u64) -> bool {
     &&& forall|i: int| 0 <= i < js.len() ==> unpaid(v, #[trigger] js[i])
 }
 
-/// The connection's credit has no full piece left, and a stream has data in flight.
-pub open spec fn pinched(c: SpecConn) -> bool {
-    credit_all(c) - rfc_high_all(logs(c).2) < crate::ranges::FLOOR && exists|j: u64| #[trigger] lofted(c, j)
+/// The client acknowledged byte `o` of stream `id`.
+pub open spec fn byte_heard(c: SpecConn, id: u64, o: nat) -> bool {
+    acked_once(c.ld, c.ld.steps.len() as int, byte(id, o))
+}
+
+/// It is in flight, and the client never acknowledged it.
+pub open spec fn flies(c: SpecConn, id: u64, o: nat) -> bool {
+    &&& exists|g: RecFrame| #[trigger] has_byte(g, id, o) && carry(c.ld.now_state(), Claim::Is(g))
+    &&& !byte_heard(c, id, o)
+}
+
+/// The bytes `q` of stream `id` were sent in one frame.
+pub open spec fn sent_piece(c: SpecConn, id: u64, q: (u64, u64)) -> bool {
+    exists|t: int, fin: bool| 0 <= t < c.ld.steps.len() && #[trigger] sent_it(c.ld, t, Claim::Is(RecFrame::Stream { id, off: q.0, len: (q.1 - q.0) as u16, fin }))
+}
+
+/// Byte `o` of stream `id` flies, and `ps` are `MAX_FLUSH` pieces of the stream shorter than `FLOOR`, in order, each with an end past it.
+pub open spec fn shorts_on(c: SpecConn, id: u64, ps: Seq<(u64, u64)>, o: nat) -> bool {
+    &&& ps.len() == MAX_FLUSH && flies(c, id, o)
+    &&& forall|i: int| 0 <= i < ps.len() ==> sent_piece(c, id, #[trigger] ps[i]) && o < ps[i].1 && 0 < ps[i].1 - ps[i].0 < FLOOR
+    &&& forall|i: int, j: int| 0 <= i < j < ps.len() ==> #[trigger] ps[i].1 <= #[trigger] ps[j].0
+}
+
+/// ... and each of `s`, past it, begins a run of bytes acknowledged: `MAX_SEND_RANGES` runs.
+pub open spec fn gaps_on(c: SpecConn, id: u64, s: Seq<nat>, o: nat) -> bool {
+    &&& s.len() == MAX_SEND_RANGES && flies(c, id, o)
+    &&& forall|i: int| 0 <= i < s.len() ==> o < #[trigger] s[i] < high_in(c, id) && byte_heard(c, id, s[i]) && !byte_heard(c, id, (s[i] - 1) as nat)
+    &&& forall|i: int, j: int| 0 <= i < j < s.len() ==> #[trigger] s[i] < #[trigger] s[j]
+}
+
+/// ... and more than a whole queue less `FLOOR` bytes were sent from it on.
+pub open spec fn full_on(c: SpecConn, id: u64, o: nat) -> bool {
+    flies(c, id, o) && high_in(c, id) - o > STREAM_SEND_CAP - FLOOR
+}
+
+/// How many bytes h3 emitted on stream `id` and we never sent the client's credit has room for.
+pub open spec fn left_in(v: SpecH3Server, id: u64) -> int {
+    let h = high_in(v.conn, id);
+    let (x, y, z) = (v.v_emitted(id).len() - h, credit_on(v.conn, id) - h, credit_all(v.conn) - rfc_high_all(logs(v.conn).2));
+    if x <= y && x <= z { x } else if y <= z { y } else { z }
+}
+
+/// The connection's credit has no full piece left, and stream `j` waits behind its short pieces.
+pub open spec fn pinched_by(v: SpecH3Server, j: u64) -> bool {
+    &&& credit_all(v.conn) - rfc_high_all(logs(v.conn).2) < FLOOR && high_in(v.conn, j) < v.v_emitted(j).len()
+    &&& exists|ps: Seq<(u64, u64)>, o: nat| #[trigger] shorts_on(v.conn, j, ps, o)
 }
 
 /// Why byte `high_in(id)` of what h3 emitted on stream `id` was not sent, though the client's credit has room for it.
 pub open spec fn new_why(v: SpecH3Server, id: u64) -> bool {
     ||| cut_told(v.conn, id)
     ||| exists|g: RecFrame| #[trigger] got_once(v.conn, g) && has_end(g, id)
-    ||| lofted(v.conn, id)
-    ||| pinched(v.conn)
+    ||| left_in(v, id) < FLOOR && exists|ps: Seq<(u64, u64)>, o: nat| #[trigger] shorts_on(v.conn, id, ps, o)
+    ||| exists|s: Seq<nat>, o: nat| #[trigger] gaps_on(v.conn, id, s, o)
+    ||| exists|o: nat| #[trigger] full_on(v.conn, id, o)
+    ||| exists|j: u64| #[trigger] pinched_by(v, j)
     ||| exists|js: Seq<u64>| #[trigger] unpaid_all(v, js, id)
+}
+
+/// `clear`, with all that recovery had to report reported.
+pub open spec fn told_all(c: SpecConn, t: Streams) -> bool {
+    clear(c) && c.ld.now_state().v.space_gen[2] == 0 && !crate::api::recovery::rec_has_backlog(c.ld.now_state().v) && c.streams.streams == Some(t)
+}
+
+/// The part's record of what was acknowledged is the client's.
+#[verifier::spinoff_prover]
+proof fn lemma_heard_is(c: SpecConn, t: Streams, id: u64, p: SendStream, o: nat)
+    requires
+        told_all(c, t),
+        part_says(t, id, p),
+        !crate::send_stream::is_reset(p.state()),
+    ensures
+        byte_heard(c, id, o) == p.ackd(o),
+{
+    let q = byte(id, o);
+    let r = c.ld;
+    if byte_heard(c, id, o) {
+        lemma_caught_all(r, Some(t), q);
+        assert(t.marks_spec().heard.contains(q));
+    }
+    if p.ackd(o) {
+        assert(t.marks_spec().got.contains(q));
+        assert(conn_got(c)(q));
+        assert(set_held(r, conn_out(c), conn_got(c)));
+        reveal(set_held);
+    }
+}
+
+/// The first byte not acknowledged flies.
+#[verifier::spinoff_prover]
+proof fn lemma_base_on(c: SpecConn, t: Streams, id: u64, p: SendStream)
+    requires
+        told_all(c, t),
+        part_says(t, id, p),
+        !crate::send_stream::is_reset(p.state()),
+        !t.send_reset(id),
+        p.acked_point_spec() < p.sent_end_spec(),
+    ensures
+        flies(c, id, p.acked_point_spec() as nat),
+{
+    let o = p.acked_point_spec() as nat;
+    let q = p.lemma_base_flies();
+    lemma_heard_is(c, t, id, p, o);
+    assert(t.tx_flight(id).contains(q));
+    assert(rides(c.ld.now_state(), 2, (Some(id), q))) by {
+        reveal(flown);
+    }
+    let g = lemma_rider_up(c.ld, id, q, o);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_shorts_on(c: SpecConn, t: Streams, id: u64)
+    requires
+        told_all(c, t),
+        t.wf() && t.tx_clear(),
+        shorts_wait(t, id),
+    ensures
+        shorts_on(c, id, t.tx_part(id)->0.shorts(), t.tx_part(id)->0.acked_point_spec() as nat),
+{
+    lemma_part_says(t, id);
+    let p = t.tx_part(id)->0;
+    let ps = p.shorts();
+    lemma_base_on(c, t, id, p);
+    assert forall|i: int| 0 <= i < ps.len() implies sent_piece(c, id, #[trigger] ps[i]) && 0 < ps[i].1 - ps[i].0 < FLOOR by {
+        let q = ps[i];
+        assert(p.shorts().contains(q));
+        assert(cut_said(id, q, t.marks_spec()));
+        let fin = choose|fin: bool| t.marks_spec().all.contains(#[trigger] is(RecFrame::Stream { id, off: q.0, len: (q.1 - q.0) as u16, fin }));
+        let k = is(RecFrame::Stream { id, off: q.0, len: (q.1 - q.0) as u16, fin });
+        assert(st_all(Some(t), k));
+        assert(all_sent(c.ld, Some(t))) by {
+            reveal(caught);
+        }
+        reveal(all_sent);
+        let n = choose|n: int| 0 <= n < c.ld.steps.len() && #[trigger] sent_it(c.ld, n, k);
+        assert(sent_it(c.ld, n, Claim::Is(RecFrame::Stream { id, off: q.0, len: (q.1 - q.0) as u16, fin })));
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_gaps_on(c: SpecConn, t: Streams, id: u64, p: SendStream, s: Seq<nat>)
+    requires
+        told_all(c, t),
+        logged(c),
+        part_says(t, id, p),
+        !crate::send_stream::is_reset(p.state()),
+        !t.send_reset(id),
+        p.acked_point_spec() < p.sent_end_spec(),
+        p.gaps_full(s),
+    ensures
+        gaps_on(c, id, s, p.acked_point_spec() as nat),
+{
+    lemma_base_on(c, t, id, p);
+    lemma_ends_logged(c, t, id);
+    assert forall|i: int| 0 <= i < s.len() implies p.acked_point_spec() < #[trigger] s[i] < high_in(c, id) && byte_heard(c, id, s[i]) && !byte_heard(
+        c,
+        id,
+        (s[i] - 1) as nat,
+    ) by {
+        lemma_heard_is(c, t, id, p, s[i]);
+        lemma_heard_is(c, t, id, p, (s[i] - 1) as nat);
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -320,6 +476,93 @@ pub proof fn lemma_new_tp(v: SpecH3Server, id: u64)
     lemma_credit_is(v.conn, v.conn.streams.streams->0, id);
 }
 
+/// A write waits, with fewer than `FLOOR` bytes of the stream written and not sent: its queue is full, or `BUFFERS` others hold theirs.
+#[verifier::spinoff_prover]
+proof fn lemma_room_why(v: SpecH3Server, t: Streams, id: u64)
+    requires
+        told_all(v.conn, t),
+        t.wf() && t.tx_clear() && !t.stream_backlog_spec(),
+        logged(v.conn),
+        h3s_bytes_ok(v),
+        !h3s_flush_due(v),
+        forall|j: u64| #[trigger] v.v_emitted(j).len() <= VARINT_MAX,
+        !t.send_reset(id),
+        t.wrote(id).len() < v.v_emitted(id).len(),
+        t.tx_part(id) is Some ==> t.wrote(id).len() - t.ends_spec()[id] < FLOOR,
+    ensures
+        new_why(v, id),
+{
+    let c = v.conn;
+    reveal(h3s_bytes_ok);
+    assert(h3s_bytes_on(v, id));
+    assert(tx_match(t, v.pending, v.v_emitted(id), id));
+    let i = choose|i: int| 0 <= i < v.pending.len() && (#[trigger] v.pending[i]).id == id;
+    assert(!entry_goes(c, v.pending[i])) by {
+        reveal(h3s_flush_due);
+    }
+    assert(t.send_room_spec(id) <= 0) by {
+        lemma_unfold_v_send_room_spec(c, id);
+    }
+    let js = lemma_no_room(t, id);
+    if js.len() >= BUFFERS {
+        lemma_holders_unpaid(v, t, js, id);
+    } else {
+        lemma_part_says(t, id);
+        let p = t.tx_part(id)->0;
+        lemma_base_on(c, t, id, p);
+        lemma_ends_logged(c, t, id);
+        assert(full_on(c, id, p.acked_point_spec() as nat));
+    }
+}
+
+/// Bytes written and not sent wait.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_why(v: SpecH3Server, t: Streams, id: u64)
+    requires
+        told_all(v.conn, t),
+        t.wf() && t.tx_clear() && !t.stream_backlog_spec(),
+        logged(v.conn),
+        h3s_bytes_ok(v),
+        !h3s_flush_due(v),
+        forall|j: u64| #[trigger] v.v_emitted(j).len() <= VARINT_MAX,
+        !t.send_reset(id),
+        t.tx_part(id) is Some,
+        t.ends_spec()[id] < t.wrote(id).len(),
+        high_in(v.conn, id) < credit_on(v.conn, id),
+        rfc_high_all(logs(v.conn).2) < credit_all(v.conn),
+    ensures
+        new_why(v, id),
+{
+    let c = v.conn;
+    lemma_credit_is(c, t, id);
+    lemma_ends_logged(c, t, id);
+    lemma_used_logged(c, t);
+    lemma_part_says(t, id);
+    let p = t.tx_part(id)->0;
+    let (s, j) = lemma_new_waits(t, id);
+    assert(t.wrote(id).len() <= v.v_emitted(id).len()) by {
+        reveal(h3s_bytes_ok);
+        assert(h3s_bytes_on(v, id));
+    }
+    if shorts_wait(t, id) && left_of(t, p) < FLOOR {
+        lemma_shorts_on(c, t, id);
+        if left_in(v, id) >= FLOOR {
+            lemma_room_why(v, t, id);
+        }
+    } else if p.gaps_full(s) && p.acked_point_spec() < p.sent_end_spec() {
+        lemma_gaps_on(c, t, id, p, s);
+    } else {
+        lemma_shorts_on(c, t, j);
+        lemma_part_says(t, j);
+        lemma_ends_logged(c, t, j);
+        assert(t.wrote(j).len() <= v.v_emitted(j).len()) by {
+            reveal(h3s_bytes_ok);
+            assert(h3s_bytes_on(v, j));
+        }
+        assert(pinched_by(v, j));
+    }
+}
+
 /// RFC 9000 §4.1, §13.3: of a connection at rest whose glue can write no more, bytes of a stream never sent, with the client's credit for
 /// them, wait for the client.
 #[verifier::spinoff_prover]
@@ -328,6 +571,7 @@ pub proof fn lemma_new_why(v: SpecH3Server, id: u64)
         clear(v.conn),
         logged(v.conn),
         v.conn.ld.now_state().v.space_gen[2] == 0,
+        !crate::api::recovery::rec_has_backlog(v.conn.ld.now_state().v),
         !v.conn.v_stream_backlog(),
         h3s_bytes_ok(v),
         !h3s_flush_due(v),
@@ -356,32 +600,14 @@ pub proof fn lemma_new_why(v: SpecH3Server, id: u64)
             let g = lemma_got_frame(c, t, Claim::End { id });
             assert(got_once(c, g) && has_end(g, id));
         }
-    } else if flying_on(t, id) {
-        lemma_flying_lofted(c, t, id);
+    } else if t.tx_part(id) is Some && t.ends_spec()[id] < t.wrote(id).len() {
+        lemma_sent_why(v, t, id);
     } else {
-        lemma_credit_is(c, t, id);
         if t.tx_part(id) is Some {
+            lemma_part_says(t, id);
             lemma_ends_logged(c, t, id);
         }
-        if t.tx_part(id) is Some && t.ends_spec()[id] < t.wrote(id).len() {
-            lemma_new_waits(t, id);
-            lemma_used_logged(c, t);
-            let j = choose|j: u64| #[trigger] flying_on(t, j);
-            lemma_reset_grounded(t, j);
-            lemma_flying_lofted(c, t, j);
-            assert(pinched(c));
-        } else {
-            assert(t.wrote(id).len() < m.len());
-            let i = choose|i: int| 0 <= i < v.pending.len() && (#[trigger] v.pending[i]).id == id;
-            assert(!entry_goes(c, v.pending[i])) by {
-                reveal(h3s_flush_due);
-            }
-            assert(t.send_room_spec(id) <= 0) by {
-                lemma_unfold_v_send_room_spec(c, id);
-            }
-            let js = lemma_no_room(t, id);
-            lemma_holders_unpaid(v, t, js, id);
-        }
+        lemma_room_why(v, t, id);
     }
 }
 

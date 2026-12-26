@@ -221,7 +221,7 @@ proof fn lemma_cut_carried(h: Seq<Ev>, a: Seq<Act>, id: u64, code: u64, final_si
 
 /// What the client acknowledged once is in a packet acknowledged.
 #[verifier::spinoff_prover]
-proof fn lemma_acked_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, g: RecFrame) -> (i: int)
+pub proof fn lemma_acked_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, g: RecFrame) -> (i: int)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
         got_once(run[k].slots[c].q.h3s.conn, g),
