@@ -478,6 +478,7 @@ none quic::conn::timers::rs_loss_all Unsupported
 none quic::conn::timers::rs_loss_pass Unsupported
 none quic::conn::timers::rs_lost_step Unsupported
 none quic::conn::timers::rs_pto_pass Unsupported
+none quic::conn::timers::rs_timeout_new Unsupported
 none quic::conn::timers::rs_timeout_r Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_body_b Unsupported
