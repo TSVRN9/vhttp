@@ -205,6 +205,46 @@ pub proof fn lemma_rest_told(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
     }
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_rest_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
+    requires
+        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
+        alike(l, m, a, b),
+        end_shown(h, cfg, l, a, n),
+    ensures
+        exists|k: int| #[trigger] end_shown(h, cfg, m, b, k),
+{
+    let k = lemma_cut(a, b, n);
+    if works_on(b, k) {
+        lemma_blind_works(a, b, n, k);
+    }
+    lemma_starts_take(a, n);
+    lemma_starts_take(b, k);
+    if times_up(h, cfg, l, a.take(n)) {
+        lemma_up(h, cfg, l, m, a.take(n), b.take(k));
+    } else {
+        let (s, app, c) = choose|s: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, a.take(n), s, app, c);
+        lemma_known(h, cfg, l, m, a.take(n), b.take(k), s, app, c);
+    }
+    assert(end_shown(h, cfg, m, b, k));
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_rest_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
+        alike(l, m, a, b),
+        failed_shut(h, cfg, l, a),
+    ensures
+        failed_shut(h, cfg, m, b),
+{
+    reveal(failed_shut);
+    let n = choose|n: int| #[trigger] end_shown(h, cfg, l, a, n);
+    lemma_rest_shown(h, cfg, l, m, a, b, n);
+    lemma_blind(h, a);
+    lemma_blind(h, b);
+}
+
 /// Why a connection was over, of two lives that are one.
 #[verifier::spinoff_prover]
 pub proof fn lemma_rest_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
@@ -220,19 +260,7 @@ pub proof fn lemma_rest_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Se
         lemma_rest_told(h, a, b, at);
     } else {
         let n = choose|n: int| #[trigger] end_shown(h, cfg, l, a, n);
-        let k = lemma_cut(a, b, n);
-        if works_on(b, k) {
-            lemma_blind_works(a, b, n, k);
-        }
-        lemma_starts_take(a, n);
-        lemma_starts_take(b, k);
-        if times_up(h, cfg, l, a.take(n)) {
-            lemma_up(h, cfg, l, m, a.take(n), b.take(k));
-        } else {
-            let (s, app, c) = choose|s: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, a.take(n), s, app, c);
-            lemma_known(h, cfg, l, m, a.take(n), b.take(k), s, app, c);
-        }
-        assert(end_shown(h, cfg, m, b, k));
+        lemma_rest_shown(h, cfg, l, m, a, b, n);
     }
 }
 
@@ -250,8 +278,6 @@ pub proof fn lemma_rest_else(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
     if end_told(h, a, at) {
         lemma_rest_told(h, a, b, at);
     }
-    lemma_blind(h, a);
-    lemma_blind(h, b);
     if unproved(a) {
         lemma_unproved_blind(a, b);
     }
@@ -295,6 +321,8 @@ pub proof fn lemma_rest_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
             lemma_timed(h, cfg, l, m, a, b, n);
         } else if gone_else(h, a, at) {
             lemma_rest_else(h, a, b, at);
+        } else if failed_shut(h, cfg, l, a) {
+            lemma_rest_failed(h, cfg, l, m, a, b);
         } else {
             lemma_moved(h, l, m);
         }

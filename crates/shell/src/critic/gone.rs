@@ -41,6 +41,7 @@ pub proof fn lemma_dropped_alive_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
     assert(!gone_known(h, cfg, l)) by {
         reveal(gone_for);
         reveal(gone_else);
+        reveal(failed_shut);
         reveal(end_told);
         assert forall|n: int| !#[trigger] timed_out_at(h, cfg, l, a, n) by {
             if timed_out_at(h, cfg, l, a, n) {
@@ -273,7 +274,7 @@ pub proof fn lemma_dropped_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
         one_address(h, ls[j], x),
         ls[j].acts.len() > 0,
         ls[j].acts.last() == (Act::Gone { at }),
-        !gone_else(h, ls[j].acts.drop_last(), at),
+        !gone_else(h, ls[j].acts.drop_last(), at) && !failed_shut(h, cfg, ls[j], ls[j].acts.drop_last()),
         forall|n: int| !#[trigger] waited_at(h, cfg, ls[j], ls[j].acts.drop_last(), n),
     ensures
         !recovery_proved(h, cfg, ls),

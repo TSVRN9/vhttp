@@ -478,7 +478,7 @@ proof fn lemma_hist_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 
 /// A timer that ended a connection which was closing already, or draining: what closed it is known.
 #[verifier::spinoff_prover]
-proof fn lemma_shut_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId, at: int)
+pub proof fn lemma_shut_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId, at: int)
     requires
         run_told(h, cfg, run, units, ls),
         one_clock(h),

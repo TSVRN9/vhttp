@@ -150,16 +150,21 @@ pub open spec fn end_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
 #[verifier::opaque]
 pub open spec fn gone_else(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     ||| end_told(h, a, at)
-    // its path failed while it closed, before its close went; the packet that closed it may hold the answer, which nobody read
-    ||| asked_ever(h, a)
     // it had a close to send that §8.1 let not go
     ||| unproved(a)
+}
+
+/// Its path failed while it had a close to send (`end_shown`), before that went: an answer to our PATH_CHALLENGE may be in the packet that
+/// closed it, or behind that one, and nobody read it. Then it may go in silence (RFC 9000 §9.3.2).
+#[verifier::opaque]
+pub open spec fn failed_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    asked_ever(h, a) && exists|n: int| #[trigger] end_shown(h, cfg, l, a, n)
 }
 
 /// Why the state was dropped at `h[at]`, after the acts `a`.
 #[verifier::opaque]
 pub open spec fn gone_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
-    (exists|n: int| #[trigger] timed_out_at(h, cfg, l, a, n)) || gone_else(h, a, at) || moved_about(h, l)
+    (exists|n: int| #[trigger] timed_out_at(h, cfg, l, a, n)) || gone_else(h, a, at) || moved_about(h, l) || failed_shut(h, cfg, l, a)
 }
 
 /// The state of a connection goes only once it had timed out, had been closed by an end, or could send nothing.
@@ -185,7 +190,7 @@ pub open spec fn waited_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
 
 /// `gone_known` of a connection to one address, by the acts of loss recovery too: if it timed out, it had waited in full.
 pub open spec fn gone_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
-    l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> gone_else(h, l.acts.drop_last(), at) || exists|n: int| #[trigger] waited_at(
+    l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> gone_else(h, l.acts.drop_last(), at) || failed_shut(h, cfg, l, l.acts.drop_last()) || exists|n: int| #[trigger] waited_at(
         h,
         cfg,
         l,

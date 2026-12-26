@@ -1364,6 +1364,7 @@ proof fn lemma_held_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 pub proof fn lemma_lift_gone(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),
+        one_clock(h),
         run_ok(h, cfg, run, units),
         lives_told(h, cfg, ls),
         lives_are(run, units, ls),
@@ -1403,6 +1404,7 @@ pub open spec fn timed_slot(run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: i
 pub proof fn lemma_gone_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
+        one_clock(h),
         0 <= i < units.len(),
         run[i].slots.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
@@ -1412,6 +1414,7 @@ pub proof fn lemma_gone_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
             let j = led_of(run, units, i).0.who[c];
             ||| gone_else(h, led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
             ||| moved_about(h, ls[j])
+            ||| failed_shut(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts)
             ||| run[i].last_now == u64::MAX
             ||| exists|m: int| #[trigger] timed_slot(run, units, m, i, c)
         }),
@@ -1436,7 +1439,15 @@ pub proof fn lemma_gone_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     } else if x.timed {
         let m = choose|m: int| 0 <= m < i && stays(run, c, m, i) && #[trigger] times_out(run[m], units[m], run[m + 1], c);
         if !timed_slot(run, units, m, i, c) {
-            lemma_ever_told(h, cfg, run, units, ls, m, i, c);
+            if run[m].slots[c].q.h3s.conn.v_phase_spec() is Open {
+                lemma_asked_told(h, cfg, run, units, ls, m, i, c);
+                reveal(end_told);
+            } else {
+                lemma_ever_told(h, cfg, run, units, ls, m, i, c);
+                crate::over_why::lemma_shut_timed(h, cfg, run, units, ls, m, i, c, at);
+                reveal(end_known);
+                reveal(failed_shut);
+            }
             reveal(gone_else);
         }
     } else if s.last_now != u64::MAX {
@@ -1451,6 +1462,7 @@ pub proof fn lemma_gone_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 proof fn lemma_gone_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
+        one_clock(h),
         0 <= i < units.len(),
         run[i].slots.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
