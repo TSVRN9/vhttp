@@ -232,7 +232,9 @@ pub open spec fn h3s_bytes_ok(v: SpecH3Server) -> bool {
 
 /// `h3s_bytes_ok` of stream `x`. An open connection without streams has nothing emitted.
 pub open spec fn h3s_bytes_on(v: SpecH3Server, x: u64) -> bool {
-    match v.conn.streams.streams {
+    // Once h3 runs, output waits only for a request's stream and our control stream.
+    &&& v.started && pq_has(v.pending, x) ==> x == 3 || x % 4 == 0
+    &&& match v.conn.streams.streams {
         Some(s) => {
             &&& tx_match(s, v.pending, v.v_emitted(x), x)
             &&& s.fin_sent(x) ==> x % 4 == 0 && !pq_has(v.pending, x) && v.v_emitted(x).len() > 0
@@ -1291,6 +1293,7 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
 proof fn lemma_sat_bytes(v: SpecH3Server)
     requires
         h3s_silent(v.conn),
+        !v.started,
         forall|x: u64| (#[trigger] v.v_emitted(x)).len() == 0,
         forall|i: int| 0 <= i < v.pending.len() ==> (#[trigger] v.pending[i]).id % 4 != 0 && v.pending[i].data.len() == 0
             && v.pending[i].off == 0,

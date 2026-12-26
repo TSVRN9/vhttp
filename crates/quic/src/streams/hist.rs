@@ -249,6 +249,35 @@ pub proof fn lemma_wf_tops(s: Streams)
     lemma_tops_within(s);
 }
 
+/// What the application wrote on a request stream whose sending part has not ended fits a stream (RFC 9000 §4.5).
+pub proof fn lemma_wrote_fits(s: Streams, id: u64)
+    requires
+        s.wf(),
+        id % 4 == 0,
+        !s.send_ended(id),
+    ensures
+        s.wrote(id).len() <= VARINT_MAX,
+{
+    reveal(wf_entries);
+    reveal(wf_fins);
+    reveal(wf_wrote);
+    if has_id(s.entries@, id) {
+        let k = choose|k: int| 0 <= k < s.entries@.len() && (#[trigger] s.entries@[k]).id == id;
+        assert(entry_ok(s.entries@[k], s.rx_bidi, s.rx_uni));
+        assert(wrote_ok(s.entries@[k], s.fins@));
+        s.entries@[k].send->0.lemma_wf();
+    } else if s.ids_spec().peer_created_spec(id) {
+        assert(s.rtr@.contains_key(id));
+        assert(s.removed@.contains(id));
+        assert(ended_rec(s.fins@.fins, s.resets@, id));
+    } else {
+        reveal(wf_limits);
+        s.ids.lemma_wf();
+        assert(!created(s.ids, id));
+        assert(wrote_at(s.fins@, id) == Seq::<u8>::empty());
+    }
+}
+
 /// A receiving part of no known final size is in the "Recv" state (RFC 9000 §3.2).
 pub proof fn lemma_wf_recv(s: Streams)
     requires

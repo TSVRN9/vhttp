@@ -58,6 +58,9 @@ pub mod h3s_ans;
 pub mod h3s_quits;
 /// Proof only.
 pub mod h3s_live;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod h3s_waits;
 pub mod h3s_heard;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
