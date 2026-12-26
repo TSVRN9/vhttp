@@ -735,6 +735,7 @@ proof fn lemma_accept_from(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
         c0.cids.routed_g == Set::<Seq<u8>>::empty(),
         c0.cids.dirty_g == 0,
         c0.hs.hs_dl == hs_deadline(now),
+        c0.hs.hs_path == path,
         c0.lc.idle == (quic::lifecycle::IdleTimer { last: now, eliciting_since_rx: false }),
         c0.cids.local_cids.reset_key_spec() == r.conn.subrange(8, 24),
         tp_token(c0.hs.local_tp@, r.conn.subrange(8, 24)),

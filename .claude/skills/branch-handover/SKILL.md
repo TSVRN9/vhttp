@@ -73,3 +73,5 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
 - A merge can narrow a predicate that your clause names (`asked_path` became "asked, and not answered"): your clause got stronger unseen, and its proof stops at the lemma that gave the old one. Ask which reading your clause meant, and name that
   (`asked_ever`), before you mend the proof. The other way round, a case that your side has shown impossible (the clock at its last value) may live on in the other side's lemmas: close it there with your fact.
 - Read the result of the dev run before you commit what it checked: a commit and its check in one command line pushed a lemma that failed.
+- One side splits a lemma's body into a helper, the other adds an `ensures` to the lemma: it merges clean, and the helper hands over too little (`quictls::cids::lemma_accept_from` had no `hs_path`; red on every
+  seed). After a merge, run dev.sh on each lemma you split whose `requires` or `ensures` the other side changed. And run the small crates' seeds before shell's: this one showed only after shell's 80 minutes.
