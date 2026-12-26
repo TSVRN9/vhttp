@@ -9,7 +9,8 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 | 2. The IDs in the table are ones the slots' connections have | proved (shell `id_table.rs`, quictls `ids_on`) |
 | 3. `answered_ok`: Version Negotiation and Stateless Reset | proved (`answers.rs`) |
 | 4. `begun_ok`: a client's first Initial gets a connection or a Retry, or there is a reason not to | proved (`begun.rs`, `unlucky.rs`) |
-| 5. `all_opened`, `errors_seen`, `reset_seen` | open |
+| 5. `all_opened`, `errors_seen` | said of the lives, packets in error too, by `heard_out.rs`, `first_out.rs`, `second_out.rs` (docs/areas/cl-received.md) |
+| 5b. `reset_seen` | open |
 | 6. gate-walk-ends: what the walk over a datagram's packets leaves out | said over the run (`whole_by`, `error_dropped`), proved; the fix of the walk itself is open |
 
 ## How it goes to the lives
@@ -33,7 +34,17 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 - Why a connection that is over keeps the excuse: a packet in error may bring a Retire Prior To behind the frame in error, which its log has and its IDs have not seen, and its table entries stay until the next poll. Nothing answers for such a
   connection anyway (§10.2). Two of the reasons are wide: row e4-end-wide.
 
-## What `all_opened` and `errors_seen` still need
+## What `reset_seen` still needs
+
+`reset_seen`: a datagram that ends in the reset token of an ID we sent to, and that nothing else took, ends that connection.
+
+1. quic. The tokens a connection compares are those of the entries marked as sent to. Missing: an entry not marked was not sent to. In words of the records: for each entry of the client's IDs with a token and no mark, whose
+   ID was issued once, no datagram in `out_log` went to that ID. True, since a new ID is held by no path; the mark is set in `poll_transmit` a moment after the datagram is logged, so it is an invariant between calls
+   of the API (beside `conn_tied`, conn/api_impl.rs), not one of `Connection::wf`.
+2. quictls. An open connection that is given such a tail is not open afterwards (`on_reset_candidate`).
+3. shell. The routing gives the datagram to that connection: by its token, or by the ID it seems to name. If its first bytes name another life, that one gets it and compares its own tokens only (row cl-reset-corners).
+
+## What `all_opened` and `errors_seen` needed
 
 `taken::drops_known` has, of each datagram for a connection there: every packet that opens is processed or dropped for a reason (`dropped_for`), one in error closes or is dropped for a reason, and what the walk
 did not come to lies behind a packet in error or past the integrity limit. To the lives:
