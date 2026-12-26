@@ -176,6 +176,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.streams.streams matches Some(s) ==> crate::streams::ev_match(s, crate::recv_stream::event_views(v.streams.events))
     // RFC 9000 §4, §13.1: the next frame is judged by the packets received and sent (rfc_conn.rs).
     &&& crate::rfc_conn::conn_tied(v)
+    // RFC 9000 §10.3.1: an ID of the client's counts as used only once a datagram went under it (rfc_resets.rs).
+    &&& crate::rfc_resets::used_sent(v)
 }
 
 /// A connection that sent a HANDSHAKE_DONE frame is past its handshake (RFC 9001 §4.1.2).

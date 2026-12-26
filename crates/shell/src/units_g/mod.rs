@@ -17,6 +17,7 @@ pub mod tail;
 pub mod impl_units;
 pub mod dgram;
 pub mod transmit;
+pub mod slot_poll;
 pub mod state;
 
 /// The shipped server's units: the generic consumer over the route table (`quic::route::table::RouteTable`, fill QR-*)

@@ -28,10 +28,14 @@ pub mod rest_run;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod updates;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod worn_out;
 pub mod qsg;
 pub mod glue;
 pub mod said;
 pub mod talked;
+pub mod resets;
 pub mod told;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

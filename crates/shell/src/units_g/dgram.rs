@@ -353,6 +353,8 @@ proof fn lemma_receive_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: Spe
         v0.slots.contains_key(c),
         rnd.len() == RAND_POOL,
         fresh_pool(rnd, v0.route, None),
+        // what was kept for its keys may still be kept
+        quictls::api_spec::qs_view::stash_on_path(v0.slots[c].q),
         receive_step(v0.slots[c].q, d, path, now, rand_of(rnd), q, ev),
     ensures
         slot_from(v0.cfg.reset_key, SpecSlot { q, ..v0.slots[c] }),

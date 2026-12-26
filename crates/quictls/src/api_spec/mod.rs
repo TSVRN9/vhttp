@@ -20,6 +20,7 @@ pub mod qs_fed;
 #[cfg(verus_keep_ghost)]
 pub mod qs_floor;
 pub mod qs_late;
+pub mod qs_nums;
 pub mod qs_gen;
 pub mod qs_held;
 pub mod qs_keyed;

@@ -149,6 +149,9 @@ mod rec_room;
 mod tx_probe;
 pub use tx_probe::*;
 mod tx_limited;
+mod tx_went;
+#[cfg(verus_keep_ghost)]
+pub use tx_went::sent_marked;
 mod poll_term;
 pub use poll_term::*;
 mod rec_ack;
@@ -1406,6 +1409,10 @@ impl Connection {
         )
     }
 
+    closed spec fn wf_went(&self) -> bool {
+        parts::wf_went(self.peer_cids.entries(), self.out_log@)
+    }
+
     /// RFC 9001 §4.9: the send contexts hold what TLS wrote, and the log only that.
     closed spec fn wf_written(&self) -> bool {
         parts::wf_written(self.out_log@, self.tls_out@, self.ctx_i.all_written(), self.ctx_h.all_written(),
@@ -1440,6 +1447,7 @@ impl Connection {
         &&& self.wf_log_paths()
         &&& self.wf_dcids()
         &&& self.wf_hist()
+        &&& self.wf_went()
         &&& self.wf_solo()
         &&& self.wf_epoch()
         &&& self.wf_written()
@@ -2106,6 +2114,7 @@ impl Connection {
         &&& self.wf_log_paths()
         &&& self.wf_dcids()
         &&& self.wf_hist()
+        &&& self.wf_went()
         &&& self.wf_solo()
         &&& self.wf_epoch()
         &&& self.wf_written()

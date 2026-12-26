@@ -11,7 +11,11 @@ use crate::lives::*;
 #[cfg(verus_keep_ghost)]
 use crate::master::handshake::tls_rand;
 use crate::master::*;
+#[cfg(verus_keep_ghost)]
+use crate::recs::addrs_grew;
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_paths::conn_paths;
 use quic::codes::KEY_UPDATE_ERROR;
 use quic::aead::SpecKeyPair;
 use quic::datagram::{PathId, SpecPlain};
@@ -51,9 +55,14 @@ pub open spec fn held_at(h: Seq<Ev>, owner: Map<int, int>, j: int, d: Seq<u8>, a
     0 <= at < h.len() && h[at] is Recv && ev_data(h[at]) == d && owner.contains_key(at) && owner[at] == j
 }
 
-/// The datagram kept for a refeed is one life `j` was sent.
-pub open spec fn stash_told(h: Seq<Ev>, owner: Map<int, int>, j: int, q: SpecQuicServer) -> bool {
-    stashed(q) matches Some(d) ==> exists|at: int| #[trigger] held_at(h, owner, j, d, at)
+/// `h[at]` is a datagram of life `j`'s equal to the one that slot `s` keeps, from the address of the path that one came on.
+pub open spec fn kept_at(h: Seq<Ev>, owner: Map<int, int>, j: int, s: SpecSlot, at: int) -> bool {
+    s.q.stash matches Some((d, p)) && held_at(h, owner, j, d, at) && s.addrs.contains_key(p) && h[at]->Recv_from == s.addrs[p]
+}
+
+/// The datagram kept for a refeed is one life `j` was sent, from the address of its path.
+pub open spec fn stash_told(h: Seq<Ev>, owner: Map<int, int>, j: int, s: SpecSlot) -> bool {
+    s.q.stash is Some ==> exists|at: int| #[trigger] kept_at(h, owner, j, s, at)
 }
 
 /// Life `l` received what a connection did, each packet when it may.
@@ -69,7 +78,7 @@ pub open spec fn heard_ok(s: SpecServer, w: World) -> bool {
         s.hist,
         w.owner,
         w.who[c],
-        s.slots[c].q,
+        s.slots[c],
     )
     &&& forall|j: int| 0 <= j < w.ls.len() ==> life_told(s.hist, s.cfg, #[trigger] w.ls[j])
 }
@@ -77,6 +86,11 @@ pub open spec fn heard_ok(s: SpecServer, w: World) -> bool {
 /// What `heard_ok` reads of a connection did not move.
 pub open spec fn rx_same(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     b.log == a.log && b.tls == a.tls && b.stash == a.stash
+}
+
+/// Nor of its slot.
+pub open spec fn slot_same(a: SpecSlot, b: SpecSlot) -> bool {
+    rx_same(a.q, b.q) && addrs_grew(a.addrs, b.addrs)
 }
 
 /// `b` is `a` with acts that received nothing.
@@ -661,22 +675,23 @@ proof fn lemma_life_idle(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: L
     lemma_told_idle(h, h2, cfg.chains, l, m, log);
 }
 
-pub proof fn lemma_stash_kept(h: Seq<Ev>, h2: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, a: SpecQuicServer, b: SpecQuicServer)
+pub proof fn lemma_stash_kept(h: Seq<Ev>, h2: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, a: SpecSlot, b: SpecSlot)
     requires
         stash_told(h, o, j, a),
         h.is_prefix_of(h2),
         o.submap_of(o2),
-        b.stash == a.stash || b.stash is None,
+        b.q.stash == a.q.stash || b.q.stash is None,
+        addrs_grew(a.addrs, b.addrs),
     ensures
         stash_told(h2, o2, j, b),
 {
-    if let Some(d) = stashed(b) {
-        let at = choose|at: int| #[trigger] held_at(h, o, j, d, at);
-        assert(held_at(h, o, j, d, at));
+    if b.q.stash is Some {
+        let at = choose|at: int| #[trigger] kept_at(h, o, j, a, at);
+        assert(kept_at(h, o, j, a, at));
         assert(o.dom().contains(at));
         assert(o2.dom().contains(at) && o2[at] == o[at]);
         assert(h2[at] == h[at]);
-        assert(held_at(h2, o2, j, d, at));
+        assert(kept_at(h2, o2, j, b, at));
     }
 }
 
@@ -688,7 +703,7 @@ pub open spec fn others_idle(old: SpecServer, new: SpecServer, w: World, w2: Wor
     &&& forall|j: int| 0 <= j < w2.ls.len() && j != k ==> j < w.ls.len() && (#[trigger] w2.ls[j]).tp == w.ls[j].tp && w2.ls[j].odcid
         == w.ls[j].odcid && acts_idle(w.ls[j].acts, w2.ls[j].acts)
     &&& forall|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] != k ==> 0 <= w2.who[c] < w2.ls.len() && w.who.contains_key(c)
-        && w2.who[c] == w.who[c] && rx_same(old.slots[c].q, new.slots[c].q)
+        && w2.who[c] == w.who[c] && slot_same(old.slots[c], new.slots[c])
 }
 
 /// `heard_ok` after a unit, from what it says of life `k` alone (none, if `k` is no life).
@@ -699,7 +714,7 @@ pub proof fn lemma_heard_but(old: SpecServer, new: SpecServer, w: World, w2: Wor
         others_idle(old, new, w, w2, k),
         0 <= k < w2.ls.len() ==> life_told(new.hist, new.cfg, w2.ls[k]),
         forall|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == k ==> slot_told(new.hist, new.cfg, w2.ls[k], new.slots[c].q)
-            && stash_told(new.hist, w2.owner, k, new.slots[c].q),
+            && stash_told(new.hist, w2.owner, k, new.slots[c]),
     ensures
         heard_ok(new, w2),
 {
@@ -712,14 +727,14 @@ pub proof fn lemma_heard_but(old: SpecServer, new: SpecServer, w: World, w2: Wor
         }
     }
     assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies slot_told(new.hist, new.cfg, w2.ls[w2.who[c]], new.slots[c].q)
-        && stash_told(new.hist, w2.owner, w2.who[c], new.slots[c].q) by {
+        && stash_told(new.hist, w2.owner, w2.who[c], new.slots[c]) by {
         let j = w2.who[c];
         if j != k {
             assert(w.who.contains_key(c));
             let (a, b) = (old.slots[c].q, new.slots[c].q);
             let (l, m) = (w.ls[j], w2.ls[j]);
             lemma_told_idle(old.hist, new.hist, old.cfg.chains, l, m, a.log);
-            lemma_stash_kept(old.hist, new.hist, w.owner, w2.owner, j, a, b);
+            lemma_stash_kept(old.hist, new.hist, w.owner, w2.owner, j, old.slots[c], new.slots[c]);
         }
     }
 }
@@ -834,8 +849,9 @@ pub proof fn lemma_receive_rx(a: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
         receive_step(a, d, path, now, r, b, ev),
     ensures
         rx_stepped(a, b, Some(d), r.tls),
-        stashed(b) is None || stashed(b) == Some(d),
+        b.stash is None || b.stash == a.stash || b.stash == Some((d, path)) && conn_paths(b.v_conn_spec()).contains(path),
 {
+    quictls::qsg::feds::lemma_stash_path(a, d, path, now, r, b, ev);
     reveal(receive_step);
     lemma_fed_kept(a.tls, b.tls, r.tls);
 }

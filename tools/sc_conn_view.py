@@ -325,7 +325,7 @@ PATHS_STEP = {
     'on_timeout': ['conn_paths_kept(old, new)', 'conn_paths_timed(old, new)'],
     'on_handshake_complete': ['conn_spin_by(old, new, rand_spin(rand))'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_paths_sent(old, new, r)', 'conn_sent_held(old, r)',
-                      'conn_limited(new, r)', 'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)'],
+                      'conn_limited(new, r)', 'crate::conn::sent_marked(new, r)', 'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)'],
 }
 # RFC 9001 §4.9 (api_spec/crypto_log.rs): which ops end the handshake or process a Handshake packet, so that the CRYPTO
 # bytes TLS writes find their space live. Every other op's frame keeps `live.complete` and `recv_h`.
@@ -353,6 +353,9 @@ CLOSE_STEP = {
     'crypto_read': ['conn_close_kept(old, new)'],
     'crypto_write': ['conn_close_kept(old, new)'],
 }
+# RFC 9000 §10.3.1 (rfc_resets.rs): only the token of an ID of the client's that we have used and that is not retired ends the
+# connection; `sent_marked` above (conn/tx_went.rs): the ID a datagram went under counts as used from then on.
+CLOSE_STEP['on_reset_candidate'] = ['crate::rfc_resets::reset_so(old, new, tail)']
 # N9 (SCT-R10, conn/cid_log.rs): the ops that issue CIDs grow `issued_g` by their draws only; every other op's frame
 # keeps it (only `issue_cids` writes it). Ensured by the op's pub fns like REC_STEP.
 CIDS_STEP = {_op: ['conn_issued_by(old, new, rand_cids(rand))'] for _op in ('on_datagram', 'on_timeout',

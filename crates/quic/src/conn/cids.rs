@@ -143,6 +143,7 @@ impl Connection {
         &&& self.wf_written()
         &&& self.wf_pieces()
         &&& self.wf_hist()
+        &&& self.wf_went()
         &&& self.wf_solo()
     }
 
@@ -454,6 +455,7 @@ impl Connection {
                         o.peer_cids.entries()[i].1,
                         o.peer_cids.entries()[i].2,
                         true,
+                        o.peer_cids.entries()[i].4,
                     ),
                 ),
         ensures
@@ -471,7 +473,7 @@ impl Connection {
         let w = choose|w: int|
             0 <= w < e0.len() && !(#[trigger] e0[w]).3 && c == e0[w].1@ && e1 == e0.update(
                 w,
-                (e0[w].0, e0[w].1, e0[w].2, true),
+                (e0[w].0, e0[w].1, e0[w].2, true, e0[w].4),
             );
         o.peer_cids.lemma_wf();
         assert(e0[w].1@.len() <= MAX_CID_LEN);
@@ -510,6 +512,7 @@ impl Connection {
     proof fn lemma_marked_hist(&self, o: Connection, c: Seq<u8>)
         requires
             o.wf_hist(),
+            o.wf_went(),
             self.peer_cids.wf(),
             self.peer_cids.received_cids() == o.peer_cids.received_cids(),
             exists|i: int|
@@ -521,20 +524,28 @@ impl Connection {
                         o.peer_cids.entries()[i].1,
                         o.peer_cids.entries()[i].2,
                         true,
+                        o.peer_cids.entries()[i].4,
                     ),
                 ),
             *self == (Connection { peer_cids: self.peer_cids, ..o }),
         ensures
             self.wf_hist(),
+            self.wf_went(),
     {
         let e0 = o.peer_cids.entries();
         let e1 = self.peer_cids.entries();
         let w = choose|w: int|
             0 <= w < e0.len() && !(#[trigger] e0[w]).3 && c == e0[w].1@ && e1 == e0.update(
                 w,
-                (e0[w].0, e0[w].1, e0[w].2, true),
+                (e0[w].0, e0[w].1, e0[w].2, true, e0[w].4),
             );
         let rc = o.peer_cids.received_cids();
+        assert(self.wf_went()) by {
+            reveal(parts::wf_went);
+            assert forall|i: int| 0 <= i < e1.len() && (#[trigger] e1[i]).4 implies crate::cid_went::gone_under(o.out_log@, e1[i].1@) by {
+                assert(e0[i].4);
+            }
+        }
         self.peer_cids.lemma_wf();
         super::hist::lemma_step_marked(e0, e1, rc, w);
         super::hist::lemma_hist_cids(o.paths, e0, rc, e1, rc, o.closed_spec(), o.hs_path, o.ids@.client_scid);

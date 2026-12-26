@@ -21,7 +21,7 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use crate::fair::{head_pumped, Turn};
 #[cfg(verus_keep_ghost)]
-use crate::flushed::{lemma_polls_join, polls_end, spent_at};
+use crate::flushed::{lemma_polls_join, polls_end, spent_at, swept_at};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::units::*;
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
@@ -1536,8 +1536,50 @@ proof fn lemma_sends_prefix(
     }
 }
 
-/// The transmit unit's run steps: one per send, ending at `new` (S7 finding 2).
+/// The transmit unit's run steps: one per send, up to `mid` (S7 finding 2), then the poll of the CID updates to `new`.
 pub proof fn lemma_unit_preserves_transmit(
+    v: SpecServer,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    slot: ConnId,
+    now: u64,
+    mid: SpecServer,
+    new: SpecServer,
+) -> (r: (Seq<SpecServer>, Seq<Unit>))
+    requires
+        now == v.last_now,
+        explained(v, run, units),
+        sent_ok(v, slot, now, mid),
+        polled_out(v, slot, now, mid),
+        admitted_ok(v, mid),
+        crate::units::polled_on(mid, slot, new),
+        run.len() > 0,
+        v.slots.dom().len() <= MAX_CONNS,
+        clock_read(v.hist),
+    ensures
+        explained(new, r.0, r.1),
+        ran(run, units, r.0, r.1, None),
+        none_drew(run, units, r.0, r.1),
+        r.1.len() > 1 && swept_at(r.0, r.1, r.1.len() - 2, slot),
+        told_kept(v, new),
+        all_sent(new.hist, v.hist.len() as int, new.hist.len() as int),
+{
+    let (r0, u0) = lemma_sends_run(v, run, units, slot, now, mid);
+    let s = Unit::Slot { c: slot };
+    assert(none_new(v, mid));
+    lemma_tail_push(run, units, slot, v, mid, r0, u0, new);
+    let (r, u) = (r0.push(new), u0.push(s));
+    assert(r0.len() == u0.len() + 1 && r0.last() == mid) by {
+        reveal(explained);
+    }
+    let k = u0.len() - 1;
+    assert(r[k] == r0[k] && r[k + 1] == mid && r[k + 2] == new && u[k] == u0[k] && u[k + 1] == s);
+    assert(swept_at(r, u, k, slot));
+    (r, u)
+}
+
+/// The sends of a transmit unit, to the poll that found nothing more.
+proof fn lemma_sends_run(
     v: SpecServer,
     run: Seq<SpecServer>,
     units: Seq<Unit>,

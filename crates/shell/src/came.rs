@@ -162,7 +162,7 @@ pub proof fn lemma_tick_last(a: Seq<Act>)
 
 /// In a turn whose datagram is still to come, a life begun before saw the turn's clock read last.
 #[verifier::spinoff_prover]
-proof fn lemma_last_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: int)
+pub proof fn lemma_last_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: int)
     requires
         ticks_ok(h, l),
         !over(l),
@@ -425,7 +425,7 @@ proof fn lemma_came_one(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Li
 
 /// A datagram that comes after the turn's draw is the turn's.
 #[verifier::spinoff_prover]
-proof fn lemma_came_new(h: Seq<Ev>, h2: Seq<Ev>, at: int, r: int)
+pub proof fn lemma_came_new(h: Seq<Ev>, h2: Seq<Ev>, at: int, r: int)
     requires
         h.is_prefix_of(h2),
         turn_at(h, r),

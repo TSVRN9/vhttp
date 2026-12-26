@@ -388,7 +388,7 @@ pub proof fn lemma_for_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 /// A unit gives a life only what is new, and one that drops its datagram gives none.
-proof fn lemma_owner_back(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, e: int)
+pub proof fn lemma_owner_back(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, e: int)
     requires
         led_next(old, u, new, p, r).0.owner.contains_key(e),
         e < old.hist.len() || u is Dropped,

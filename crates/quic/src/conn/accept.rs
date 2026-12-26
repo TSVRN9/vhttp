@@ -258,6 +258,7 @@ impl Connection {
             }
             assert(c.wf_dcids());
             assert(c.wf_solo()) by { reveal(parts::wf_solo); }
+            assert(c.wf_went()) by { reveal(parts::wf_went); }
             assert(c.wf_hist()) by {
                 super::hist::lemma_hist_first(c.paths, e, c.peer_cids.received_cids(), path, first.scid@);
             }
