@@ -1512,31 +1512,28 @@ impl SendStream {
         &&& forall|i: int, j: int| 0 <= i < j < s.len() ==> #[trigger] s[i] < #[trigger] s[j]
     }
 
-    /// One that all was sent of, and that can take no byte more though a whole queue's reservation is left, has the queue full of bytes
-    /// yet to be acknowledged.
+    /// One that can take no byte more though a whole queue's reservation is left has the queue full.
     pub proof fn lemma_queue_full(&self, b: nat)
         requires
             self.wf(),
             self.reset_spec() is None,
-            self.sent_end_spec() == self.all_written().len(),
             self.cap_spec() == STREAM_SEND_CAP,
             b >= res_of(STREAM_SEND_CAP as nat),
             self.room_spec(b) == 0,
         ensures
-            self.sent_end_spec() - self.acked_point_spec() >= STREAM_SEND_CAP,
+            self.all_written().len() - self.acked_point_spec() >= STREAM_SEND_CAP,
     {
     }
 
-    /// Bytes yet to be acknowledged hold the whole queue's reservation.
-    pub proof fn lemma_holds_whole(&self)
+    /// Bytes are due only where some were never sent.
+    pub proof fn lemma_due_left(&self)
         requires
             self.wf(),
-            self.reset_spec() is None,
-            self.acked_point_spec() < self.all_written().len(),
+            self.dat_due_spec(),
         ensures
-            self.held_spec() == res_of(self.cap_spec()),
+            self.sent_end_spec() < self.all_written().len(),
+            self.reset_spec() is None,
     {
-        self.buf.lemma_wf();
     }
 
     /// All that was sent is acknowledged, and no piece takes a place.

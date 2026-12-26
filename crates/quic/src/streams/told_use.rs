@@ -439,46 +439,83 @@ proof fn lemma_entry_of(s: Streams, k: int)
     assert(wrote_ok(s.entries@[k], s.fins@));
 }
 
-/// RFC 9000 §4.1: bytes written and never sent on a stream with credit and nothing in flight wait for the connection's.
-pub proof fn lemma_new_waits(s: Streams, id: u64)
+/// What the client's record and the stream's part `p` have in common, at rest.
+pub open spec fn part_says(s: Streams, id: u64, p: SendStream) -> bool {
+    &&& p.wf() && p.flushed() && !p.data_owed_spec() && p.reset_spec() is None
+    &&& s.ends_spec().contains_key(id) && s.ends_spec()[id] == p.sent_end_spec()
+    &&& s.wrote(id) == p.all_written()
+    &&& s.tx_part(id) == Some(p)
+    &&& cuts_said(id, p, s.marks_spec()) && tx_known(id, p, s.marks_spec()) && tx_told(id, p, s.marks_spec())
+    &&& forall|q: (u64, u64)| #[trigger] p.flight_spec().contains(q) ==> s.tx_flight(id).contains(q)
+}
+
+pub proof fn lemma_part_says(s: Streams, id: u64)
+    requires
+        s.wf(),
+        s.tx_clear(),
+        s.tx_part(id) is Some,
+        !s.send_reset(id),
+    ensures
+        part_says(s, id, s.tx_part(id)->0),
+        !is_reset(s.tx_part(id)->0.state()),
+{
+    let k = lemma_part_entry(s, id);
+    lemma_told_ent(s, k);
+    s.entries@[k].send->0.lemma_wf();
+}
+
+/// Stream `j` has `MAX_FLUSH` short pieces out, and bytes never sent.
+pub open spec fn shorts_wait(s: Streams, j: u64) -> bool {
+    &&& s.tx_part(j) matches Some(p) && p.shorts_full() && p.acked_point_spec() < p.sent_end_spec() < p.all_written().len()
+    &&& !s.send_reset(j)
+}
+
+/// The fewest of the bytes written, the stream's credit and the connection's that are left.
+pub open spec fn left_of(s: Streams, p: SendStream) -> int {
+    let (x, y, z) = (p.all_written().len() - p.sent_end_spec(), p.max_spec() - p.sent_end_spec(), s.conn_send_spec().max_spec() - s.conn_send_spec().used_spec());
+    if x <= y && x <= z { x } else if y <= z { y } else { z }
+}
+
+/// RFC 9000 §4.1: why bytes written and never sent, on a stream with credit, wait for the client: fewer than `FLOOR` may go, behind
+/// `MAX_FLUSH` short pieces, or its record of ranges acknowledged is full (`r.0`); or the connection has credit for fewer than `FLOOR`, and
+/// stream `r.1` waits behind its short pieces.
+#[verifier::spinoff_prover]
+pub proof fn lemma_new_waits(s: Streams, id: u64) -> (r: (Seq<nat>, u64))
     requires
         s.wf(),
         s.tx_clear(),
         s.tx_part(id) matches Some(p) && p.sent_end_spec() < p.max_spec(),
         !s.send_reset(id),
-        !flying_on(s, id),
         s.ends_spec()[id] < s.wrote(id).len(),
+        s.conn_send_spec().max_spec() > s.conn_send_spec().used_spec(),
     ensures
-        credit_short(s),
+        ({
+            let p = s.tx_part(id)->0;
+            ||| shorts_wait(s, id) && left_of(s, p) < crate::ranges::FLOOR
+            ||| p.gaps_full(r.0) && p.acked_point_spec() < p.sent_end_spec()
+            ||| s.conn_send_spec().max_spec() - s.conn_send_spec().used_spec() < crate::ranges::FLOOR && shorts_wait(s, r.1)
+        }),
 {
     let k = lemma_part_entry(s, id);
     let p = s.entries@[k].send->0;
-    assert forall|q: (u64, u64)| #[trigger] p.flight_spec().contains(q) implies q.0 >= q.1 by {
-        assert(s.tx_flight(id).contains(q));
-    }
-    p.lemma_idle_new();
     super::poll::lemma_clear_of(s);
-    assert(ent_dat(s.entries@[k]));
     assert(s.conn_send.wf()) by {
         reveal(wf_flow);
         reveal(wf_limits);
     }
     s.conn_send.lemma_wf();
     let av = s.conn_send.available_spec();
-    if av > 0 {
+    if !p.dat_goes(av) {
+        (p.lemma_new_held(av), id)
+    } else {
+        assert(ent_dat(s.entries@[k]));
         let i = choose|i: int| 0 <= i < s.entries@.len() && ent_dat(#[trigger] s.entries@[i]) && !s.entries@[i].send->0.slot_free();
         lemma_entry_of(s, i);
-        let (j, r) = (s.entries@[i].id, s.entries@[i].send->0);
-        r.lemma_due_next();
-        r.lemma_wf();
-        assert(flying_on(s, j)) by {
-            if !flying_on(s, j) {
-                assert forall|q: (u64, u64)| #[trigger] r.flight_spec().contains(q) implies q.0 >= q.1 by {
-                    assert(s.tx_flight(j).contains(q));
-                }
-                r.lemma_idle_parts();
-            }
-        }
+        let (j, q) = (s.entries@[i].id, s.entries@[i].send->0);
+        q.lemma_due_next();
+        q.lemma_due_left();
+        q.lemma_shorts();
+        (Seq::empty(), j)
     }
 }
 
@@ -688,8 +725,13 @@ pub proof fn lemma_over_told(s: Streams, id: u64)
 /// How many whole queues `MAX_SEND_BUFFER` has room for.
 pub const BUFFERS: usize = 10;
 
-/// Nor can the application write more on a stream with nothing in flight and all it wrote sent only when `BUFFERS` other streams hold
-/// what the send queues may.
+/// All but fewer than `FLOOR` of the bytes its queue has room for were sent past the first one the client has yet to acknowledge.
+pub open spec fn queue_full(p: SendStream) -> bool {
+    p.sent_end_spec() - p.acked_point_spec() > crate::send_stream::STREAM_SEND_CAP - crate::ranges::FLOOR
+}
+
+/// Nor can the application write more on a stream with fewer than `FLOOR` bytes written and not sent only when its own queue is full of
+/// bytes the client has yet to acknowledge, or when `BUFFERS` other streams hold what the send queues may.
 pub proof fn lemma_no_room(s: Streams, id: u64) -> (js: Seq<u64>)
     requires
         s.wf(),
@@ -697,11 +739,10 @@ pub proof fn lemma_no_room(s: Streams, id: u64) -> (js: Seq<u64>)
         !s.stream_backlog_spec(),
         s.send_room_spec(id) <= 0,
         !s.send_reset(id),
-        !flying_on(s, id),
-        s.tx_part(id) is Some ==> s.ends_spec()[id] >= s.wrote(id).len(),
+        s.tx_part(id) is Some ==> s.wrote(id).len() - s.ends_spec()[id] < crate::ranges::FLOOR,
     ensures
         holders(s, js, id),
-        js.len() >= BUFFERS,
+        js.len() >= BUFFERS || s.tx_part(id) is Some && queue_full(s.tx_part(id)->0),
 {
     let n = s.entries@.len() as int;
     let js = lemma_holders(s, id, n);
@@ -715,10 +756,6 @@ pub proof fn lemma_no_room(s: Streams, id: u64) -> (js: Seq<u64>)
             reveal(wf_entries);
             s.entries.lemma_wf();
         }
-        assert forall|q: (u64, u64)| #[trigger] p.flight_spec().contains(q) implies q.0 >= q.1 by {
-            assert(s.tx_flight(id).contains(q));
-        }
-        p.lemma_idle_parts();
         p.lemma_wf();
         p.lemma_reserve();
         let b = (MAX_SEND_BUFFER - s.tx_held() + p.held_spec()) as nat;
@@ -729,8 +766,8 @@ pub proof fn lemma_no_room(s: Streams, id: u64) -> (js: Seq<u64>)
                     whole() == 98304,
             ;
             assert(b >= whole());
-            p.lemma_room_why(b);
             assert(s.send_room_spec(id) == p.room_spec(b));
+            p.lemma_queue_full(b);
         }
     } else {
         if has_id(s.entries@, id) {

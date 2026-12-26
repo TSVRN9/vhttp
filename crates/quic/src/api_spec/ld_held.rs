@@ -676,7 +676,7 @@ proof fn lemma_stretch_carries(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: Pa
 
 /// The Initial and Handshake packets it records carry CRYPTO alone.
 #[verifier::spinoff_prover]
-proof fn lemma_stretch_low(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: PathId, t: u64)
+pub(super) proof fn lemma_stretch_low(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: PathId, t: u64)
     requires
         ld_ok(o),
         ld_dry(o, n),

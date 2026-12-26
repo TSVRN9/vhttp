@@ -67,6 +67,28 @@ pub open spec fn all_sent(r: LdRun, st: Option<Streams>) -> bool {
     forall|q: Claim| #[trigger] st_all(st, q) ==> exists|t: int| 0 <= t < r.steps.len() && #[trigger] sent_it(r, t, q)
 }
 
+/// No Initial or Handshake packet had a frame of theirs.
+#[verifier::opaque]
+pub open spec fn all_low(r: LdRun) -> bool {
+    forall|t: int| 0 <= t < r.steps.len() ==> sends_low((#[trigger] r.steps[t]).act)
+}
+
+proof fn lemma_all_low_on(o: LdRun, n: LdRun)
+    requires
+        all_low(o),
+        n.grew(o),
+        forall|i: int| o.steps.len() <= i < n.steps.len() ==> sends_low((#[trigger] n.steps[i]).act),
+    ensures
+        all_low(n),
+{
+    reveal(all_low);
+    let i = o.steps.len() as int;
+    assert(forall|t: int| 0 <= t < i ==> #[trigger] n.steps[t] == o.steps[t]) by {
+        reveal(LdRun::grew);
+        assert(forall|t: int| 0 <= t < i ==> n.steps.subrange(0, i)[t] == #[trigger] n.steps[t]);
+    }
+}
+
 /// The streams said no more from `o` to `n` than was sent.
 pub open spec fn said_more(o: LdRun, n: LdRun, st: Option<Streams>, st2: Option<Streams>) -> bool {
     forall|q: Claim| #[trigger] st_all(st2, q) ==> st_all(st, q) || exists|t: int| o.steps.len() <= t < n.steps.len() && #[trigger] sent_it(n, t, q)
@@ -101,6 +123,7 @@ pub open spec fn caught(r: LdRun, st: Option<Streams>) -> bool {
     &&& st is None ==> unspoken(r)
     &&& all_voiced(r, st)
     &&& all_sent(r, st)
+    &&& all_low(r)
     &&& st is Some && r.now_state().v.space_gen[2] == 0 ==> forall|q: Claim| strm(q) && #[trigger] acked_once(r, r.steps.len() as int, q) ==> due(r.now_state().v, q)
         || st_took(st, q)
 }
@@ -201,9 +224,11 @@ pub proof fn lemma_caught_none(r: LdRun, st: Option<Streams>)
         forall|t: int| 0 <= t < r.steps.len() ==> ((#[trigger] r.steps[t]).act matches LdAct::Sent { k, .. } ==> !(k is OneRtt)),
         ld_ok(r),
         forall|q: Claim| !#[trigger] st_all(st, q),
+        forall|t: int| 0 <= t < r.steps.len() ==> sends_low((#[trigger] r.steps[t]).act),
     ensures
         caught(r, st),
 {
+    reveal(all_low);
     reveal(caught);
     reveal(all_sent);
     assert(unspoken(r)) by {
@@ -304,10 +329,12 @@ pub proof fn lemma_caught_on(o: LdRun, n: LdRun, st: Option<Streams>, st2: Optio
         st is Some ==> st2 is Some && got_on(st, st2),
         st is Some ==> forall|i: int| o.steps.len() <= i < n.steps.len() ==> voiced((#[trigger] n.steps[i]).act, st2),
         said_more(o, n, st, st2),
+        forall|i: int| o.steps.len() <= i < n.steps.len() ==> sends_low((#[trigger] n.steps[i]).act),
     ensures
         caught(n, st2),
 {
     reveal(caught);
+    lemma_all_low_on(o, n);
     lemma_all_sent_on(o, n, st, st2);
     let (i, m) = (o.steps.len() as int, n.steps.len() as int);
     assert(i <= m && forall|t: int| 0 <= t < i ==> #[trigger] n.steps[t] == o.steps[t]) by {
@@ -386,9 +413,11 @@ pub proof fn lemma_caught_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: Pa
         st is Some ==> st2 is Some && got_on(st, st2),
         forall|q: Claim| tx_id(q) is Some && #[trigger] packs(ps, q) ==> st_all(st2, q),
         forall|q: Claim| #[trigger] st_all(st2, q) ==> st_all(st, q) || packs(ps, q),
+        forall|i: int| 0 <= i < ps.len() ==> crate::payload::frames_sendable((#[trigger] ps[i]).frames, ps[i].kind),
     ensures
         caught(n, st2),
 {
+    lemma_stretch_low(o, n, ps, d, t);
     reveal(ld_dry);
     assert forall|q: Claim| #[trigger] st_all(st2, q) implies st_all(st, q) || exists|t0: int| o.steps.len() <= t0 < n.steps.len() && #[trigger] sent_it(n, t0, q) by {
         if !st_all(st, q) {
@@ -465,6 +494,7 @@ pub proof fn lemma_caught_pump(o: LdRun, n: LdRun, act: LdAct, st: Option<Stream
         reveal(told_to);
     }
     lemma_all_sent_on(o, n, st, st2);
+    lemma_all_low_on(o, n);
     if st is None {
         assert(unspoken(n)) by {
             reveal(unspoken);
