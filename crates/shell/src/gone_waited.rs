@@ -41,7 +41,7 @@ verus! {
 // =====================================================================================================================
 
 /// A backoff that does not reach the end of the clock is exact.
-proof fn lemma_shl_exact(v: u64, n: nat)
+pub proof fn lemma_shl_exact(v: u64, n: nat)
     ensures
         sat_shl(v, n) == u64::MAX || sat_shl(v, n) == v * pow2(n),
     decreases n,
@@ -137,7 +137,7 @@ proof fn lemma_idle_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: A
     lemma_thrice(base as int, q as int);
 }
 
-proof fn lemma_three(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+pub proof fn lemma_three(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
     requires
         current_path(h, cfg, l, a) == x,
     ensures
@@ -145,7 +145,7 @@ proof fn lemma_three(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
 {
 }
 
-proof fn lemma_thrice(b: int, q: int)
+pub proof fn lemma_thrice(b: int, q: int)
     ensures
         (3 * b) * q == 3 * (b * q),
 {
@@ -332,7 +332,7 @@ proof fn lemma_after_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 
 /// The acts `f` are the first of the whole acts `g`, and tell less than the acts `b` before the last of the life: they are before `Gone`.
 #[verifier::spinoff_prover]
-proof fn lemma_before_gone(a0: Seq<Act>, b: Seq<Act>, f: Seq<Act>, g: Seq<Act>)
+pub proof fn lemma_before_gone(a0: Seq<Act>, b: Seq<Act>, f: Seq<Act>, g: Seq<Act>)
     requires
         b.len() > 0 && b.last() is Gone,
         a0.is_prefix_of(b.drop_last()),
@@ -417,7 +417,7 @@ proof fn lemma_timer_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// A timer had run out at unit `m`: `g` are the acts of the life.
 #[verifier::spinoff_prover]
-proof fn lemma_timed_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, x: Addr,
+pub proof fn lemma_timed_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, x: Addr,
     b: Seq<Act>, g: Seq<Act>)
     requires
         run_told(h, cfg, run, units, ts),

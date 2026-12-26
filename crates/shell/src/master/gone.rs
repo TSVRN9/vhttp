@@ -133,4 +133,45 @@ pub open spec fn gone_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     ))
 }
 
+/// The connection heard something of its client: a packet, or bytes for TLS.
+pub open spec fn heard_act(x: Act) -> bool {
+    x is Opened || x is Refused || x is Tls
+}
+
+/// Act `s` of `a`, the last thing an open connection did, sent a datagram, and nothing was heard after.
+pub open spec fn spoke_last(a: Seq<Act>, s: int) -> bool {
+    &&& 0 <= s < a.len() && a[s] is Sent && !works_on(a, s + 1) && live_act(a[s])
+    &&& forall|i: int| s < i < a.len() ==> !heard_act(#[trigger] a[i])
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# These states SHOULD persist for at least three times the current PTO
+//# interval as defined in [QUIC-RECOVERY].
+/// The connection was over once it had done `n` of the acts `a`, and from then on it was kept for three times its PTO, backoff and all. The
+/// first CONNECTION_CLOSE, if it went out later, went at that same time, unless the limit of §8.1 held it back.
+pub open spec fn lasted_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
+    &&& 0 <= n <= a.len() && !works_on(a, n)
+    &&& time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a)
+    &&& unproved(a) || forall|i: int| n <= i < a.len() && (#[trigger] a[i]) is Sent && closed_by_us(h, a.take(i)) is None ==> time_of(
+        h,
+        a.take(i),
+    ) == time_of(h, a.take(n))
+}
+
+/// The state of a connection to one address that ended by itself, not for what it heard, goes only after three times its PTO; or its time
+/// was up (`waited_at`), the client had sent the reset token (it has no state, and the server need keep none), no packet number was left
+/// for a word, or the path had failed. What a connection does that ended for a packet or for TLS is not said here.
+pub open spec fn gone_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> {
+        let a = l.acts.drop_last();
+        (exists|s: int| #[trigger] spoke_last(a, s)) ==> {
+            ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
+            ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
+            ||| token_came(h, a, at)
+            ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
+            ||| asked_path(h, a)
+        }
+    })
+}
+
 } // verus!

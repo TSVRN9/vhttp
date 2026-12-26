@@ -63,7 +63,7 @@ verus! {
 // =====================================================================================================================
 
 /// Frame `i` of packet `n` that the connection took is one the acts received.
-proof fn lemma_frame_came(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, n: int, i: int) -> (m: int)
+pub proof fn lemma_frame_came(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, n: int, i: int) -> (m: int)
     requires
         took(h, a, rx),
         0 <= n < rx.len(),
@@ -145,7 +145,7 @@ proof fn lemma_close_sent(h: Seq<Ev>, a: Seq<Act>, n: int)
 }
 
 /// The packets of each space, counted.
-proof fn lemma_spent_acts(h: Seq<Ev>, a: Seq<Act>, out: Seq<SpecOutDatagram>)
+pub proof fn lemma_spent_acts(h: Seq<Ev>, a: Seq<Act>, out: Seq<SpecOutDatagram>)
     requires
         spent_all(out),
         sents(a) == out.map_values(|l: SpecOutDatagram| l.packets),
@@ -210,7 +210,7 @@ pub open spec fn logs_as(h: Seq<Ev>, a: Seq<Act>, c: SpecConn) -> bool {
     &&& sents(a) == c.v_out_log().map_values(|l: SpecOutDatagram| l.packets)
 }
 
-proof fn lemma_logs_as(h: Seq<Ev>, s: SpecServer, l: Life, q: SpecQuicServer)
+pub proof fn lemma_logs_as(h: Seq<Ev>, s: SpecServer, l: Life, q: SpecQuicServer)
     requires
         life_like(h, s, l, q),
     ensures
@@ -629,7 +629,7 @@ proof fn lemma_timer_quiet(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
 }
 
 /// Slot `c` alone leads its life.
-proof fn lemma_shut_alone(s: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_shut_alone(s: SpecServer, w: World, c: ConnId)
     requires
         world_ok(s, w),
         w.who.contains_key(c),
@@ -681,7 +681,7 @@ pub open spec fn path_out(s: SpecServer, u: Unit, c: ConnId) -> bool {
 
 /// ... if a path in use had not answered in time.
 #[verifier::spinoff_prover]
-proof fn lemma_asked_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId)
+pub proof fn lemma_asked_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
         0 <= m < k <= units.len(),
@@ -704,7 +704,7 @@ proof fn lemma_asked_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// A life with no open connection at view `m` does nothing of one up to view `k`.
 #[verifier::spinoff_prover]
-proof fn lemma_quiet_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, j: int)
+pub proof fn lemma_quiet_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= m <= k <= units.len(),
@@ -725,7 +725,7 @@ pub open spec fn quiet_since(a: Seq<Act>, b: Seq<Act>) -> bool {
     &&& forall|v: int| a.len() <= v < b.len() ==> !live_act(#[trigger] b[v])
 }
 
-proof fn lemma_quiet_twice(a: Seq<Act>, b: Seq<Act>, c: Seq<Act>)
+pub proof fn lemma_quiet_twice(a: Seq<Act>, b: Seq<Act>, c: Seq<Act>)
     requires
         quiet_since(a, b),
         quiet_since(b, c),

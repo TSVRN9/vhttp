@@ -532,7 +532,7 @@ pub open spec fn over_ok(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: Conn
 }
 
 /// One more view keeps what was found.
-proof fn lemma_since_next(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_since_next(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         0 <= k < units.len(),
         run[k].slots.contains_key(c),

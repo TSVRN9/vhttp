@@ -10,6 +10,7 @@ use crate::gone::*;
 use crate::gone_told::*;
 use crate::gone_waited::*;
 use crate::heard::*;
+use crate::home::*;
 use crate::home_ack::*;
 use crate::home_fired::viewed;
 use crate::home_rtt::*;
@@ -269,6 +270,226 @@ proof fn lemma_unit_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         _ => {
             assert(new.slots[c] == old.slots[c]);
         },
+    }
+}
+
+// =====================================================================================================================
+// Its probe timeout
+// =====================================================================================================================
+
+/// The probe timeout that such a unit left the connection of slot `n`, which was `s`: three of them are no less than the acts `f` say that a
+/// connection is kept.
+#[verifier::spinoff_prover]
+proof fn lemma_pto_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, s: SpecSlot, n: SpecSlot, now: u64, x: Addr)
+    requires
+        counts_seen(h, cfg, l, f, s, now, x),
+        tps_seen(h, cfg, l, f, s.q),
+        quic::api::conn::conn_inv(s.q.h3s.conn),
+        quic::api::conn::conn_inv(n.q.h3s.conn),
+        s.q.h3s.conn.v_phase_spec() is Open,
+        undisturbed(s.q.h3s.conn, n.q.h3s.conn),
+        crate::slot_paths::slot_on_paths(n),
+        n.addrs.contains_key(0),
+    ensures
+        n.q.h3s.conn.v_pto_spec() == u64::MAX || 3 * n.q.h3s.conn.v_pto_spec() >= kept_for(h, cfg, l, f, false),
+{
+    let (a, b) = (s.q.h3s.conn, n.q.h3s.conn);
+    let (v, w) = (a.ld.now_state().v, b.ld.now_state().v);
+    let c = pto_count(h, cfg, l, f);
+    reveal(counts_seen);
+    reveal(quic::conn::conn_ld_ok);
+    assert(v.rtt[0] == rtt(h, cfg, l, f, x) && quic::api_spec::ld_path::homed(a.ld, 0)) by {
+        reveal(home_slot);
+        reveal(crate::home::sync);
+        reveal(quictls::qsg::went::lone);
+    }
+    quic::api_spec::ld_path::lemma_homed(a.ld, 0, a.ld.steps.len() as int);
+    lemma_undisturbed_count(a, b);
+    assert(quic::api_spec::ld_rtt::rtt_like(v, w, 0) && v.pto_count <= w.pto_count) by {
+        reveal(quic::api_spec::ld_run::LdRun::grew);
+        assert(b.ld.at(a.ld.steps.len() as int) == a.ld.now_state());
+        quic::api_spec::ld_rtt::lemma_rtt_like(b.ld, a.ld.steps.len() as int, b.ld.steps.len() as int, 0);
+    }
+    assert(b.v_peer_mad_spec() == a.v_peer_mad_spec()) by {
+        lemma_unfold_v_peer_mad_spec(a);
+        lemma_unfold_v_peer_mad_spec(b);
+    }
+    let mad = b.v_peer_mad_spec();
+    assert(mad == their_mad(tls(h, cfg, l, f).1)) by {
+        reveal(tps_seen);
+    }
+    lemma_unfold_v_pto_spec(b);
+    let ps = b.paths.paths;
+    ps.lemma_wf();
+    quic::api_spec::conn_paths::lemma_conn_paths(b);
+    assert(ps.has(0)) by {
+        assert(n.addrs.dom().contains(0));
+    }
+    let i = choose|i: int| 0 <= i < ps.ids().len() && ps.ids()[i] == 0;
+    let ids = quic::api_spec::evict::slots(ps.ids());
+    assert(ids[i] == 0);
+    quic::conn::lemma_pto_max_ge(w, ids, mad, i);
+    let base = quic::api::recovery::rtt_base(rtt(h, cfg, l, f, x), mad, PacketKind::OneRtt);
+    assert(quic::api::recovery::rtt_base(w.rtt[0], mad, PacketKind::OneRtt) == base);
+    quic::recovery::lemma_shl_grows(base, v.pto_count as nat, w.pto_count as nat);
+    lemma_shl_exact(base, c);
+    lemma_three(h, cfg, l, f, x);
+    lemma_thrice(base as int, vstd::arithmetic::power2::pow2(c) as int);
+}
+
+// =====================================================================================================================
+// Its acts
+// =====================================================================================================================
+
+/// What HTTP/3 read and answered, and datagrams sent, leave how long a connection is kept, and the time.
+#[verifier::spinoff_prover]
+proof fn lemma_said_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, x: Addr)
+    requires
+        homebody(h, a, x),
+        a.len() > 0,
+        a[0] is Opened || a[0] is Refused,
+        sent_or_said(y),
+    ensures
+        homebody(h, a.push(y), x),
+        kept_for(h, cfg, l, a.push(y), false) == kept_for(h, cfg, l, a, false),
+        time_of(h, a.push(y)) == time_of(h, a),
+{
+    let b = a.push(y);
+    assert(b.drop_last() =~= a);
+    lemma_home_push(h, a, y, x);
+    lemma_home_path(h, cfg, l, a, x);
+    lemma_home_path(h, cfg, l, b, x);
+    assert(tls(h, cfg, l, b) == tls(h, cfg, l, a));
+    assert(rtt(h, cfg, l, b, x) == rtt(h, cfg, l, a, x));
+    assert forall|k: PacketKind| #[trigger] discarded(h, cfg, l, b, k) implies discarded(h, cfg, l, a, k) by {
+        if k is Initial {
+            let i = choose|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { p, .. } && p.kind is Handshake);
+            assert(a[i] == b[i]);
+        }
+    }
+    assert(pto_count(h, cfg, l, b) == pto_count(h, cfg, l, a));
+    lemma_three(h, cfg, l, a, x);
+    lemma_three(h, cfg, l, b, x);
+}
+
+/// `g` says of a connection to `x` what `f` does: how long it is kept, and the time.
+#[verifier::opaque]
+spec fn said_like(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: Seq<Act>, x: Addr) -> bool {
+    &&& homebody(h, g, x)
+    &&& kept_for(h, cfg, l, g, false) == kept_for(h, cfg, l, f, false)
+    &&& time_of(h, g) == time_of(h, f)
+}
+
+proof fn lemma_like_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: Seq<Act>, y: Act, x: Addr)
+    requires
+        said_like(h, cfg, l, f, g, x),
+        g.len() > 0,
+        g[0] is Opened || g[0] is Refused,
+        sent_or_said(y),
+    ensures
+        said_like(h, cfg, l, f, g.push(y), x),
+{
+    hide(kept_for);
+    hide(time_of);
+    reveal(said_like);
+    lemma_said_one(h, cfg, l, g, y, x);
+}
+
+/// Such acts after `f`: they are put as they are.
+proof fn lemma_said_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, xs: Seq<Act>, x: Addr)
+    requires
+        homebody(h, f, x),
+        f.len() > 0,
+        f[0] is Opened || f[0] is Refused,
+        forall|v: int| 0 <= v < xs.len() ==> sent_or_said(#[trigger] xs[v]),
+    ensures
+        put_all(f, xs) == f + xs,
+        said_like(h, cfg, l, f, f + xs, x),
+    decreases xs.len(),
+{
+    if xs.len() == 0 {
+        assert(f + xs =~= f);
+        reveal(said_like);
+    } else {
+        let ys = xs.drop_last();
+        assert forall|v: int| 0 <= v < ys.len() implies sent_or_said(#[trigger] ys[v]) by {
+            assert(ys[v] == xs[v]);
+        }
+        lemma_said_all(h, cfg, l, f, ys, x);
+        let y = xs[xs.len() - 1];
+        assert(sent_or_said(y));
+        let g = f + ys;
+        assert(g[0] == f[0]);
+        lemma_like_next(h, cfg, l, f, g, y, x);
+        assert(g.push(y) =~= f + xs);
+        assert(moved(g, y) == y && !is_rec(y));
+    }
+}
+
+/// A unit that ended the connection and has no act that takes something in: the connection's log has none either, and all the unit's acts are
+/// datagrams sent and what HTTP/3 read and answered.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_deaf(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        went_on(h, old, u, new, w, w2),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        w2.who[c] == w.who[c],
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        !(u is Observe),
+        ({
+            let (a, b) = (w.ls[w.who[c]].acts, w2.ls[w.who[c]].acts);
+            forall|v: int| a.len() <= v < b.len() ==> !heard_act(#[trigger] b[v])
+        }),
+    ensures
+        hears(old, u, new, c) ==> deaf(old.slots[c].q.log, new.slots[c].q.log),
+        ({
+            let (a, b) = (w.ls[w.who[c]].acts, w2.ls[w.who[c]].acts);
+            &&& a.is_prefix_of(b)
+            &&& forall|v: int| 0 <= v < b.skip(a.len() as int).len() ==> sent_or_said(#[trigger] b.skip(a.len() as int)[v])
+        }),
+{
+    lemma_went_worlds(h, old, u, new, w, w2);
+    lemma_went_unit(h, old, u, new, w, w2);
+    lemma_went_grows(h, old, u, new, w, w2);
+    let j = w.who[c];
+    assert(life_grows(w.ls[j], w2.ls[j]));
+    let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
+    let xs = b.skip(a.len() as int);
+    if hears(old, u, new, c) {
+        let ss = lemma_more_heard(old, u, new, w, w2, c);
+        let at = if u is Datagram { old.hist.len() as int } else { stash_ix(old.hist, w.owner, j, old.slots[c]) };
+        let (p, q) = (old.slots[c].q, new.slots[c].q);
+        let ys = heard_more(w.ls[j], p.log, q.log, at, draw_ix(old.hist));
+        assert forall|v: int| 0 <= v < ys.len() implies !heard_act(#[trigger] ys[v]) by {
+            assert(xs == ys + ss);
+            assert(v < xs.len() && xs[v] == ys[v]);
+            assert(xs.len() == b.len() - a.len());
+            assert(b[a.len() + v] == xs[v]);
+        }
+        lemma_log_deaf(q.log, p.log.len() as int, q.log.len() as int, at, draw_ix(old.hist), a.len());
+        assert(xs =~= ss);
+    } else {
+        lemma_more_quiet(old, u, new, w, w2, c);
+    }
+}
+
+proof fn lemma_log_deaf(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
+    requires
+        0 <= n && k <= log.len(),
+        forall|v: int| 0 <= v < log_acts(log, n, k, at, r, m).len() ==> !heard_act(#[trigger] log_acts(log, n, k, at, r, m)[v]),
+    ensures
+        log_acts(log, n, k, at, r, m).len() == 0,
+        forall|i: int| n <= i < k ==> !((#[trigger] log[i]) is Fed) && !(log[i] is Got),
+    decreases k,
+{
+    if !(k <= n || k <= 0) {
+        let (xs, ys) = (log_acts(log, n, k - 1, at, r, m), log_acts(log, n, k, at, r, m));
+        if kept(log[k - 1]) {
+            assert(heard_act(ys[ys.len() - 1]));
+            assert(false);
+        }
+        assert(ys == xs);
+        lemma_log_deaf(log, n, k - 1, at, r, m);
     }
 }
 
