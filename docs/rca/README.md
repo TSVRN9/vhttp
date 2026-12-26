@@ -127,6 +127,8 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-25-bad-draw-cost-a-turn.md`: a turn whose random draw was no good did no work and still counted as the slot's turn, so each cost a round; the rotation now stays where it is (C35).
 - `2026-12-26-crowded-stream.md`: a step read 4,096 bytes of one stream and went on to the next, so 99 busy streams kept a window unread for 1,600 steps where E6 allows 1,283; a step reads 8,192, and the wait of each byte is bounded (C35).
 - `2026-12-26-clock-last-value.md`: at 2^64 - 1 microseconds no timer can be moved past the clock, and the lift of E6 left that value out; the clock now stops one before it (C35).
+- `2026-12-26-dead-entries-hold-replies.md`: output queued for streams already reset stayed in the way of a response, sixteen entries a flush; dropped before each flush, and what waits before a response is only what the client holds back (C35).
+- `2026-12-26-goaway-holds-replies.md`: a GOAWAY that waited for memory kept every response of its connection back; what waits on the control stream no longer counts (C35).
 - `2026-12-22-schedule-invented-views.md`: the first `turns_fair` bound its views by an `exists` alone, so made-up views met it; they are now those of `server_ok`'s run (C28's shape).
 - `2026-12-22-ack-delay-exponent.md`: the peer's ACK Delay was used without its ack_delay_exponent, spec and code sharing the reading, behind a citation at the parser; `ack_delay_us` in the recovery step, and every QUIC and TLS citation read against its ensures (C6).
 - `2026-12-22-second-probe.md`: three paths validated below 1200 bytes in one datagram, and the third never probed at 1200; `after_one_rtt` owes a due probe (C7).
