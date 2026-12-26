@@ -827,6 +827,10 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
     if h.mach && at_stop(&g.stops, m.pc) {
         if h.mir {
             if arrive_x(z, f, bs, a, &facts, &m, &st) { return true; }
+            let ghost b1 = *a;
+            proof { lemma_node_ext(*z, f, bs@, a0, b1, facts@, m, st); }
+            if off_x(z, f, bs, a, &facts, &m, &st) { proof { lemma_ext_trans(a0, b1, *a); lemma_led_back(*z, f as nat, a0, b1, facts@, m, st, h); } return true; }
+            proof { lemma_ext_trans(a0, b1, *a); }
             let ghost a1 = *a;
             proof { lemma_node_ext(*z, f, bs@, a0, a1, facts@, m, st); }
             let ok = enter_x(z, f, bs, a, &facts, &m, &st);
@@ -904,8 +908,18 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
                 let ghost g2 = *a;
                 proof { lemma_ext_trans(a0, g1, g2); lemma_node_ext(*z, f, bs@, a0, g2, facts@, m, st); }
                 if r { proof { lemma_led_like(*z, f as nat, a0.ns@, facts@, m, st, mc, st, h); } return true; }
+                // the result may be read past what was written elsewhere since
+                if st.frs.len() == 1 {
+                    let f3 = crate::ef_lent::off_lent(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, crate::ef_path::facts_copy(&facts), &m.log);
+                    if f3.len() > facts.len() {
+                        proof { lemma_ext_trans(a0, g2, *a); }
+                        return told_x(z, f, bs, Ghost(a0), a, Ghost(facts@), f3, m, st, h, fuel, lg);
+                    }
+                }
+                let ghost g3 = *a;
+                proof { lemma_ext_trans(a0, g2, g3); lemma_node_ext(*z, f, bs@, a0, g3, facts@, m, st); }
                 let ok = mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg, &m1.log);
-                proof { lemma_ext_trans(a0, g2, *a); if ok { lemma_led_back(*z, f as nat, a0, g2, facts@, m, st, h); } }
+                proof { lemma_ext_trans(a0, g3, *a); if ok { lemma_led_back(*z, f as nat, a0, g3, facts@, m, st, h); } }
                 return ok;
             }
             let ok = went_x(z, f, bs, Ghost(a0), a, facts, Ghost(mc), st, m1, go, Ghost(ls@), h, fuel, lg);
@@ -913,6 +927,48 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
             ok
         },
     }
+}
+
+/// `arrive_x` with what the area lent tells (`ef_lent`): what the cut says is in memory may lie past a write to it.
+fn off_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt) -> (r: bool)
+    requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st), m.pc != OUT,
+    ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, *st, Went { mir: true, mach: true }),
+{
+    let ghost a0 = *a;
+    let f3 = crate::ef_lent::off_lent(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, crate::ef_path::facts_copy(facts), &m.log);
+    if f3.len() == facts.len() { return false; }
+    let ghost a3 = *a;
+    proof { lemma_node_ext(*z, f, bs@, a0, a3, facts@, *m, *st); }
+    let ok = arrive_x(z, f, bs, a, &f3, m, st);
+    proof {
+        lemma_ext_trans(a0, a3, *a);
+        if ok {
+            let h = Went { mir: true, mach: true };
+            assert(led(*z, f as nat, a3.ns@, facts@, *m, *st, h)) by { reveal(crate::ef_wide::wider); crate::ef_led::lemma_led_begun(*z, f as nat, a3.ns@, facts@, f3@, *m, *st, h); }
+            lemma_led_back(*z, f as nat, a0, a3, facts@, *m, *st, h);
+        }
+    }
+    ok
+}
+
+/// The node again with the facts `f3`, which hold wherever `f0` do at a beginning of a piece.
+fn told_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, Ghost(f0): Ghost<Seq<Fact>>, f3: Vec<Fact>, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
+    requires z_ok(*z), node(*z, f, bs@, a0, f0, m, st), ext(a0, *old(a)), old(a).wf(), facts_in(old(a).ns@, f3@), crate::ef_wide::wider(crate::ef_led::tab(z.t), f as nat, old(a).ns@, f0, f3@), fuel > 0,
+    ensures grown(a0, *final(a)), r ==> led(*z, f as nat, a0.ns@, f0, m, st, h),
+    decreases fuel, 0nat, 0nat,
+{
+    let ghost a3 = *a;
+    proof { lemma_node_ext(*z, f, bs@, a0, a3, f0, m, st); }
+    let ghost (g3, gm, gs) = (f3@, m, st);
+    let ok = walk(z, f, bs, a, f3, m, st, h, fuel - 1, lg);
+    proof {
+        lemma_ext_trans(a0, a3, *a);
+        if ok {
+            assert(led(*z, f as nat, a3.ns@, f0, gm, gs, h)) by { reveal(crate::ef_wide::wider); crate::ef_led::lemma_led_begun(*z, f as nat, a3.ns@, f0, g3, gm, gs, h); }
+            lemma_led_back(*z, f as nat, a0, a3, f0, gm, gs, h);
+        }
+    }
+    ok
 }
 
 /// Where the machine's step is refused: with its registers stated anew (`ef_tidy`) if it can go then, or with what may be read told of in one piece (`ef_joined`), else MIR goes on.

@@ -125,11 +125,31 @@ fn left(m: &ctmir::mir::MirCrate, h: &[(usize, usize)], g: &[(usize, usize)]) ->
 
 /// A cut at one of the nodes `v` with the machine at one stop: one like a cut `on` that there is, else one where a loop of MIR begins, else the last, where MIR could not go on; but only
 /// where both have written the same.
-fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], on: &[(usize, &x86::ef_cut::Stop)], to: &[usize], early: &mut Early) -> Result<(Option<usize>, x86::ef_cut::Stop), &'static str> {
+fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], on: &[(usize, &x86::ef_cut::Stop)], to: &[usize], dead: &[usize], early: &mut Early) -> Result<(Option<usize>, x86::ef_cut::Stop), &'static str> {
     let same: Vec<&x86::ef_walk::Hit> = v.iter().filter(|h| { let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() }; x86::ef_logs::logs_same(&mut a, &h.facts, &h.m.log, &h.st.log, x86::ef_arrive::but_x(u)) }).collect();
     let make = |h: &x86::ef_walk::Hit| -> Result<x86::ef_cut::Stop, &'static str> {
         let k = x86::ef_match::past(&h.a, h.m.g[4], x86::tv_sym::V_RSP).ok_or("a pin: the stack pointer")?;
-        Ok(cut_of(h, u, 0u64.wrapping_sub(k), None, None, true).0)
+        // a register that nothing reads any more has a name of its own
+        let mut h = x86::ef_walk::Hit { f: h.f, to: h.to, leaf: None, haul: h.haul, a: x86::tv_term::Arena { ns: h.a.ns.clone() }, facts: h.facts.clone(), m: x86::tv_mx::ms_clone(&h.m, h.m.pc), st: x86::ef_end::st_copy(&h.st) };
+        for r in dead { h.m.g[*r] = x86::tv_term::intern(&mut h.a, x86::tv_term::Node::Var(1_000_000 + r)); }
+        // and a selection of which the facts tell the side is that side
+        for r in 0..16 {
+            if r == 4 || !walks::chooses(&h.a, h.m.g[r], 16) { continue; }
+            let t = x86::tv_mx::simp(&mut h.a, &h.facts, h.m.g[r], 16);
+            if !walks::chooses(&h.a, t, 16) { h.m.g[r] = t; }
+        }
+        // an address that MIR has too, as MIR has it, and so what the machine has added up of it already
+        let mut made: Vec<usize> = vec![];
+        for f in &h.st.frs { for l in &f.locs { if let x86::ef_state::LK::Pub(t, ..) = l { made.push(*t); } } }
+        for o in &h.st.obs { for c in &o.cs { if let x86::ef_val::CK::Word(t) = c.k { made.push(t); } } }
+        for i in 0..made.len() { if let x86::tv_term::Node::Bin(x86::tv_term::Op::Add, x, y) = h.a.ns[made[i]] { for t in [x, y] { if matches!(h.a.ns[t], x86::tv_term::Node::Bin(x86::tv_term::Op::Mul, ..)) { made.push(t); } } } }
+        made.retain(|t| walks::scaled(&h.a, *t));
+        for r in 0..16 {
+            let t = h.m.g[r];
+            if r == 4 || made.contains(&t) || !walks::scaled(&h.a, t) { continue; }
+            if let Some(u) = made.iter().copied().find(|u| x86::ef_same::same_val(&mut h.a, &h.facts, t, *u, x86::ef_same::NEST)) { h.m.g[r] = u; }
+        }
+        Ok(cut_of(&h, u, 0u64.wrapping_sub(k), None, None, true).0)
     };
     let head = |h: &x86::ef_walk::Hit| { let f = h.st.frs.last().unwrap(); m.insts[f.inst].body.as_ref().is_some_and(|b| rounds(b).contains(&f.bb)) };
     // nor inside of a function that the machine is yet to call (`to`), nor past it: MIR waits at the call for it
@@ -522,8 +542,8 @@ fn all_functions() {
                 let to: Vec<usize> = if rounds { vec![] } else { calls_of[f].iter().map(|&k| t.t.funs[k].inst).collect() };
                 let lap = on.is_empty() && !v.iter().any(own) && counted(&dis(&bytes(&img, s.at, s.size), s.at), pc, |r| v.iter().all(|h| matches!(h.a.ns[h.m.g[r]], x86::tv_term::Node::Const(_))));
                 // why each cut that is there does not take it
-                if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { for (k, c) in &on { for h in &v { if way(&h.st) == way(&c.st) { eprintln!("  NOT {pc:x} by cut {k}: {:?}", join::missed(c, &h.a, &h.facts, &h.m, &h.st, &vec![])); } } } }
-                match if lap { Err(WRITES) } else { pin(&m, &t.t.funs[f], &v, &on, &to, &mut early[f]) } {
+                if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { for (k, c) in &on { for h in &v { if way(&h.st) == way(&c.st) { let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() }; let fs = x86::ef_lent::off_lent(vstd::prelude::Ghost::assume_new(), vstd::prelude::Ghost::assume_new(), &t.t.funs[f], &mut a, h.facts.clone(), &h.m.log); eprintln!("  NOT {pc:x} by cut {k}: {:?}", join::missed(c, &a, &fs, &h.m, &h.st, &vec![])); } } } }
+                match if lap { Err(WRITES) } else { pin(&m, &t.t.funs[f], &v, &on, &to, &walks::regs::dead(&dis(&bytes(&img, s.at, s.size), s.at), pc), &mut early[f]) } {
                     Ok((_, c)) if !x86::ef_table::stop_x(&t.t.funs, &c) => { lost[f] = true; why.entry("a pin that is no cut".into()).or_default().push(format!("{pc:x} {}", s.name)); continue }
                     Ok(x) => { if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { node(&x.1.a, &x.1.facts, &x.1.st, &x.1.m); for e in &x.1.cans { eprintln!("  can [{}]{} h{} {}", term(&x.1.a, e.t), e.n, e.h, e.w.map_or(String::new(), |o| format!("is {} {}", o.n, term(&x.1.a, o.t)))); } }
                         if std::env::var("SHOW").is_ok() { eprintln!("  PIN {pc:x} {:?} {} {}", way(&x.1.st), x.0.is_some(), s.name); } pinned.push(x); again.push(i); continue }

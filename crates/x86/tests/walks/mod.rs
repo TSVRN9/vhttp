@@ -3,6 +3,7 @@
 pub mod args;
 pub mod join;
 pub mod live;
+pub mod regs;
 pub mod slim;
 use ctmir::json::Json;
 use ctmir::mir::*;
@@ -387,17 +388,28 @@ fn told(h: &x86::ef_walk::Hit, cans: &mut Vec<Rd>, at: usize, p: usize, o: x86::
 }
 
 /// To the places of a site before something that writes nothing its caller knows of: what is in each word there that the site has a name for.
-fn olds(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
+fn olds(h: &x86::ef_walk::Hit, u: &Fun, t: &mut Tr, cans: &mut Vec<Rd>) {
     let loads = |t: &Tr| -> Vec<(usize, usize)> { t.to.iter().filter(|(x, _)| **x < h.a.ns.len() && matches!(h.a.ns[**x], Node::Load(..))).map(|(x, y)| (*x, *y)).collect() };
     for (l, x) in loads(t) { if let Node::Load(_, at) = h.a.ns[l] { if !matches!(t.b.ns[x], Node::Const(_)) { t.reach(at, 3); } } }
     let ls = loads(t);
     let mut a = Arena { ns: h.a.ns.clone() };
+    // what is alive is off the area lent: the walk says so where the machine reads next
+    let fs = x86::ef_lent::off_lent(vstd::prelude::Ghost::assume_new(), vstd::prelude::Ghost::assume_new(), u, &mut a, h.facts.clone(), &h.m.log);
     for (l, x) in ls {
         let Node::Load(n, at) = h.a.ns[l] else { continue };
         if matches!(t.b.ns[x], Node::Const(_)) { continue; }
         let Some(p) = t.old(at) else { continue };
         if p >= x && !matches!(t.b.ns[x], Node::Var(_)) { continue; }
-        if !x86::ef_cans::has_can(&h.a, &h.facts, at, n as u64) || x86::ef_logs::read(&mut a, &h.facts, &h.m.log, at, n) != Some(l) { continue; }
+        if !x86::ef_cans::has_can(&h.a, &h.facts, at, n as u64) || x86::ef_logs::read(&mut a, &fs, &h.m.log, at, n) != Some(l) { continue; }
+        told(h, cans, at, p, x86::ef_act::Old { n, t: x });
+    }
+    // and what the facts say is a number there: MIR has gone the way of it, and the machine is yet to read it
+    for f in &h.facts {
+        let Node::Load(n, at) = h.a.ns[f.t] else { continue };
+        if n != 8 || t.to.contains_key(&f.t) { continue; }
+        let Some(p) = t.near(at) else { continue };
+        if cans.iter().any(|e| e.t == p && e.w.is_some()) || !x86::ef_cans::has_can(&h.a, &h.facts, at, n as u64) || x86::ef_logs::read(&mut a, &fs, &h.m.log, at, n) != Some(f.t) { continue; }
+        let x = konst(&mut t.b, f.v);
         told(h, cans, at, p, x86::ef_act::Old { n, t: x });
     }
 }
@@ -665,6 +677,17 @@ pub fn choice(a: &Arena, t: usize) -> bool {
     matches!(a.ns[t], Node::Bin(Op::Xor, x, y) if [x, y].iter().any(|t| matches!(a.ns[*t], Node::Bin(Op::And, u, w) if mask(u) || mask(w))))
 }
 
+/// Whether `t` is a multiple of a sum or of a difference, or such a one and a base.
+pub fn scaled(a: &Arena, t: usize) -> bool {
+    let far = |t: usize| matches!(a.ns[t], Node::Bin(Op::Mul, x, c) if matches!(a.ns[c], Node::Const(_)) && matches!(a.ns[x], Node::Bin(Op::Add | Op::Sub, ..)));
+    far(t) || matches!(a.ns[t], Node::Bin(Op::Add, x, y) if far(x) || far(y))
+}
+
+/// Whether `t` is made of such a one, `d` deep.
+pub fn chooses(a: &Arena, t: usize, d: usize) -> bool {
+    d > 0 && (choice(a, t) || match a.ns[t] { Node::Bin(_, x, y) => chooses(a, x, d - 1) || chooses(a, y, d - 1), Node::Low(_, x) => chooses(a, x, d - 1), _ => false })
+}
+
 /// What `t` is the sum of, none of them a constant, at most `d`.
 fn addends(a: &Arena, t: usize, v: &mut Vec<usize>, d: usize) -> bool {
     match a.ns[t] { Node::Bin(Op::Add, x, y) => addends(a, x, v, d) && addends(a, y, v, d), Node::Const(_) => false, _ => { v.push(t); v.len() <= d } }
@@ -898,22 +921,34 @@ impl Tr<'_> {
         if let Node::Low(1, s) = self.a.ns[t] { if let Node::Bin(Op::Add, x, c) = self.a.ns[s] { if choice(self.a, x) && matches!(self.a.ns[c], Node::Const(_)) { if let Some(r) = self.told(t) { self.to.insert(t, r); return r; } } } }
         // where a counter that has a name leads to in what has one: a loop's address, or how many rounds are left
         if let Node::Bin(op, x, y) = self.a.ns[t] {
-            let i = match (op, self.a.ns[y]) { (Op::Add, Node::Bin(Op::Mul, i, z)) if matches!(self.a.ns[z], Node::Const(_)) => Some(i), (Op::Sub, _) => Some(y), _ => None };
+            let times = |t: &Self, u: usize| match t.a.ns[u] { Node::Bin(Op::Mul, i, z) if matches!(t.a.ns[z], Node::Const(_)) => Some(i), _ => None };
+            // either of a sum may be the base
+            let (i, base) = match op { Op::Add => if let Some(i) = times(self, y) { (Some(i), x) } else { (times(self, x), y) }, Op::Sub => (Some(y), x), _ => (None, x) };
             if let Some(i) = i {
                 let made = |t: &Self, u: usize| t.all.contains(&u) && !matches!(t.a.ns[u], Node::Const(_));
                 // the base may be in memory only, where the next lap of MIR reads it
-                let far = matches!(op, Op::Add) && !made(self, x) && matches!(self.a.ns[x], Node::Var(_) | Node::Load(8, _)) && self.mem.is_some_and(|log| self.kept(x, log).is_some_and(|k| k.1 == 8));
-                if made(self, i) && (made(self, x) || far) {
+                let far = matches!(op, Op::Add) && !made(self, base) && matches!(self.a.ns[base], Node::Var(_) | Node::Load(8, _)) && self.mem.is_some_and(|log| self.kept(base, log).is_some_and(|k| k.1 == 8));
+                if made(self, i) && (made(self, base) || far) {
                     self.term(i);
-                    let (x, y) = (self.term(x), self.old(y));
-                    if let Some(y) = y { let r = intern(&mut self.b, Node::Bin(op, x, y)); self.to.insert(t, r); return r; }
+                    self.term(base);
+                    if let (Some(x), Some(y)) = (self.old(x), self.old(y)) { let r = intern(&mut self.b, Node::Bin(op, x, y)); self.to.insert(t, r); return r; }
                 }
             }
         }
-        // a multiple of one that has a name: how far into an array the machine will read, before it has added the array's address
-        if let Node::Bin(Op::Mul, i, z) = self.a.ns[t] {
+        // a multiple of one that has a name: how far into an array the machine will read, before it has added the array's address; or its negative: the machine counts the rounds down from there
+        if let Some((i, z)) = match self.a.ns[t] { Node::Bin(Op::Mul, i, z) | Node::Bin(Op::Sub, z, i) => Some((i, z)), _ => None } {
             // (or is a length in memory, which MIR asks for again on each lap)
-            let far = matches!(self.a.ns[i], Node::Var(_) | Node::Load(8, _)) && self.mem.is_some_and(|log| self.kept(i, log).is_some_and(|k| k.1 == 8));
+            let is = |s: &mut Self, i: usize| matches!(s.a.ns[i], Node::Var(_) | Node::Load(8, _)) && s.mem.is_some_and(|log| s.kept(i, log).is_some_and(|k| k.1 == 8));
+            // or two such make the place in a ring
+            if let (Node::Bin(Op::Mul, ..), Node::Bin(Op::Add | Op::Sub, u, v)) = (self.a.ns[t], self.a.ns[i]) {
+                if matches!(self.a.ns[z], Node::Const(_)) && is(self, u) && is(self, v) { self.term(u); self.term(v); if let Some(r) = self.old(t) { return r; } }
+                // or one round on, where nothing but this holds the index
+                if let (true, Node::Bin(Op::Add, p, q)) = (matches!(self.a.ns[z], Node::Const(_)) && is(self, v), self.a.ns[u]) {
+                    let one = |s: &Self, t: usize| matches!(s.a.ns[t], Node::Var(k) if k >= V_CUT);
+                    if is(self, p) && one(self, q) || is(self, q) && one(self, p) { self.term(p); self.term(q); self.term(v); if let Some(r) = self.old(t) { return r; } }
+                }
+            }
+            let far = is(self, i);
             if matches!(self.a.ns[z], Node::Const(_)) && (self.all.contains(&i) || far) {
                 self.term(i);
                 if let Some(r) = self.old(t) { return r; }
@@ -932,7 +967,10 @@ impl Tr<'_> {
         }
         // or a sum of two that have names: MIR counts a length on beside the index, of which the machine makes it at the end
         if let Node::Bin(Op::Add, x, y) = self.a.ns[t] {
-            if [x, y].iter().all(|u| self.all.contains(u) && matches!(self.a.ns[*u], Node::Var(k) if k >= V_CUT)) {
+            // (or of one and of what is in memory: the start of a ring beside MIR's index)
+            let own = |s: &Self, u: usize| s.all.contains(&u) && matches!(s.a.ns[u], Node::Var(k) if k >= V_CUT);
+            let near = |s: &mut Self, u: usize| matches!(s.a.ns[u], Node::Var(k) if k >= V_CUT) && s.mem.is_some_and(|log| s.kept(u, log).is_some_and(|k| k.1 == 8));
+            if own(self, x) && (own(self, y) || near(self, y)) || own(self, y) && near(self, x) {
                 let (x, y) = (self.term(x), self.term(y));
                 let r = x86::tv_term::bin(&mut self.b, Op::Add, x, y, 8);
                 self.to.insert(t, r);
@@ -1109,7 +1147,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: vec![], x: vec![], hs: m.hs.clone() };
     let mark = (n, obs.len());
     let mut cans = cans(h, &mut t);
-    if u2.still { olds(h, &mut t, &mut cans); }
+    if u2.still { olds(h, u, &mut t, &mut cans); }
     if u2.still { stays(h, &mut t, &mut cans); }
     if u2.still { news(h, &mut t, &mut cans); }
     // the callee may give any block back
@@ -1192,7 +1230,7 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
     let mut cans = cans(h, &mut t);
 
-    if old { olds(h, &mut t, &mut cans); }
+    if old { olds(h, u, &mut t, &mut cans); }
     if d.is_none() || old { news(h, &mut t, &mut cans); }
     if d.is_none() || old { stays(h, &mut t, &mut cans); }
     if d.is_none() || old { fixed(h, &mut t, &mut cans); }

@@ -435,6 +435,16 @@ fn is_sub(a: &Arena, t: usize, x: usize, y: usize) -> (r: bool)
     }
 }
 
+proof fn lemma_beyond(v: u64, u: u64, k: int)
+    ensures wrap(v - u) >= 0x1_0000_0000_0000_0000 - k && k <= u64::MAX ==> u <= v + k,
+{
+    if v >= u { vstd::arithmetic::div_mod::lemma_small_mod((v - u) as nat, 0x1_0000_0000_0000_0000); }
+    else {
+        vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(v - u, 0x1_0000_0000_0000_0000);
+        vstd::arithmetic::div_mod::lemma_small_mod((v - u + 0x1_0000_0000_0000_0000) as nat, 0x1_0000_0000_0000_0000);
+    }
+}
+
 /// `u <= v + k` from what is known of `u - v`, or of `v - u` if `u <= v`.
 #[verifier::spinoff_prover]
 fn le_sub(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z: &mut Tried) -> (r: bool)
@@ -454,6 +464,16 @@ fn le_sub(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z: &
                 assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by {
                     lemma_minus(val(a.ns@, q, u), val(a.ns@, q, v));
                     assert(val(a.ns@, q, t) <= k as u64);
+                }
+            }
+            return true;
+        }
+        // `v - u` is as far below 0 as `u` may be above `v`: a count from below 0 that is at its end
+        if k > 0 && is_sub(a, t, v, u) && k <= u64::MAX as i128 && at_least(a, fs, t, 0u64.wrapping_sub(k as u64)) {
+            proof {
+                assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by {
+                    lemma_beyond(val(a.ns@, q, v), val(a.ns@, q, u), k as int);
+                    assert(val(a.ns@, q, t) >= 0x1_0000_0000_0000_0000 - k);
                 }
             }
             return true;

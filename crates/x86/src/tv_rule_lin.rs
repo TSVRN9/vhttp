@@ -92,6 +92,67 @@ pub fn r_lin(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     None
 }
 
+/// `p` where the term is `0 - p`.
+fn minus(a: &Arena, y: usize) -> (r: Option<usize>)
+    requires a.wf(), a.has(y),
+    ensures r matches Some(p) ==> p < y && forall|q: Rho| #[trigger] val(a.ns@, q, y) == op_val(Op::Sub, 0, val(a.ns@, q, p)),
+{
+    match a.ns[y] {
+        Node::Bin(Op::Sub, w, p) => {
+            proof { lemma_node_bin(*a, y, Op::Sub, w, p); }
+            if !matches!(as_const(a, w), Some(0)) { return None; }
+            proof { lemma_node_const(*a, w, 0); }
+            Some(p)
+        },
+        _ => None,
+    }
+}
+
+proof fn lemma_neg_one(x: u64, p: u64)
+    ensures
+        op_val(Op::Sub, x, op_val(Op::Mul, p, u64::MAX)) == op_val(Op::Add, x, p),
+        op_val(Op::Sub, x, op_val(Op::Sub, 0, p)) == op_val(Op::Add, x, p),
+        op_val(Op::Add, x, op_val(Op::Sub, 0, p)) == op_val(Op::Sub, x, p),
+        op_val(Op::Add, op_val(Op::Sub, 0, p), x) == op_val(Op::Sub, x, p),
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    assert(p * (m - 1) == m * p - p) by (nonlinear_arith);
+    vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(p as int, -p, m);
+    vstd::arithmetic::div_mod::lemma_sub_mod_noop_right(x as int, -p, m);
+    vstd::arithmetic::div_mod::lemma_add_mod_noop_right(x as int, -p, m);
+}
+
+/// `x - (0 - p)` is `x + p`, and `x + (0 - p)` is `x - p`: LLVM counts below 0 where MIR counts up.
+pub fn r_plus(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    let add = match op { Op::Add => true, Op::Sub => false, _ => return None };
+    if let Some(p) = minus(a, y) {
+        let o = if add { Op::Sub } else { Op::Add };
+        proof { assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::B(o, x, p)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_neg_one(val(a.ns@, q, x), val(a.ns@, q, p)); } }
+        return Some(Rw::B(o, x, p));
+    }
+    if add {
+        // a sum with a constant keeps its constant outside
+        if as_const(a, y).is_some() { return None; }
+        let p = minus(a, x)?;
+        proof { assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::B(Op::Sub, y, p)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_neg_one(val(a.ns@, q, y), val(a.ns@, q, p)); } }
+        return Some(Rw::B(Op::Sub, y, p));
+    }
+    let p = match a.ns[y] {
+        Node::Bin(Op::Mul, p, w) => {
+            proof { lemma_node_bin(*a, y, Op::Mul, p, w); }
+            if !matches!(as_const(a, w), Some(0xffff_ffff_ffff_ffff)) { return None; }
+            proof { lemma_node_const(*a, w, u64::MAX); }
+            p
+        },
+        _ => return None,
+    };
+    proof { assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::B(Op::Add, x, p)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_neg_one(val(a.ns@, q, x), val(a.ns@, q, p)); } }
+    Some(Rw::B(Op::Add, x, p))
+}
+
 proof fn lemma_undo(p: u64, w: u64)
     ensures wrap(wrap(p + w) - p) == w, wrap(wrap(p + w) - w) == p,
 {

@@ -81,6 +81,10 @@ impl J<'_> {
         if let (Node::Bin(Op::Add, x, y), Node::Bin(Op::Add, u, v)) = (self.a[0].ns[o], self.a[1].ns[n]) {
             if let Some(c) = self.exact(y, v).filter(|c| matches!(self.out.ns[*c], Node::Const(_))) { let x = self.term(x, u); let r = fold(&mut self.out, Op::Add, x, c); self.to.insert((o, n), r); return r; }
         }
+        // one number less a pair: how many rounds are left, counted below 0
+        if let (Node::Bin(Op::Sub, x, y), Node::Bin(Op::Sub, u, v)) = (self.a[0].ns[o], self.a[1].ns[n]) {
+            if let Some(c) = self.exact(x, u).filter(|c| matches!(self.out.ns[*c], Node::Const(_))) { let y = self.term(y, v); let r = intern(&mut self.out, Node::Bin(Op::Sub, c, y)); self.to.insert((o, n), r); return r; }
+        }
         for i in 0..self.all.len() {
             let (p, q) = self.all[i];
             if (p, q) == (o, n) { continue; }
@@ -205,7 +209,8 @@ impl J<'_> {
                 let e = y as i128 - x as i128;
                 if (p, q) == (o, n) || e == 0 || d.abs() > 1 << 32 || d % e != 0 || d == 0 { continue; }
                 let z = d / e;
-                if b.is_none() && z < 8 { continue; }
+                // (or as many below 0)
+                if b.is_none() && z < 8 && !(z == -1 && l[1].2.wrapping_add(y) == l[0].2.wrapping_add(x)) { continue; }
                 let v = self.term(p, q);
                 return Some(self.at(b, v, z as u64, l[0].2.wrapping_sub(x.wrapping_mul(z as u64))));
             }
@@ -429,6 +434,12 @@ impl J<'_> {
             let made = (0..2).any(|s| !matches!(self.a[s].ns[sides[s]], Node::Var(_)));
             if made { let t = bin_c(&mut self.out, Op::Eq, x, 0, 8); v.push(Fact { t, v: 0 }); }
             for c in [7, 3] { let t = bin_c(&mut self.out, Op::And, x, c, 8); v.push(Fact { t, v: 0 }); }
+            // the capacity 0 and the one that stands for no vector: the machine asks for both at once, whether it is above 0
+            if (0..2).all(|s| matches!(self.a[s].ns[sides[s]], Node::Const(c) if c == 0 || c >> 63 == 1)) {
+                let (z, h) = (bin_c(&mut self.out, Op::Eq, x, 0, 8), bin_c(&mut self.out, Op::Shr, x, 63, 8));
+                let t = x86::tv_term::bin(&mut self.out, Op::Or, z, h, 8);
+                v.push(Fact { t, v: 1 });
+            }
             let l = low(&mut self.out, 1, x);
             let t = bin_c(&mut self.out, Op::Eq, l, 0, 8);
             if made && self.holds(&Fact { t, v: 0 }) { let t = bin_c(&mut self.out, Op::Lt, l, 1, 8); v.push(Fact { t, v: 0 }); }
@@ -600,6 +611,18 @@ impl J<'_> {
                 if let (Some((x, h)), Some((y, k))) = (w(0, p), w(1, q)) { if x.n == y.n { let u = self.term(x.t, y.t); if let Some(e) = v.iter_mut().find(|e| e.t == t) { e.w = Some(x86::ef_act::Old { n: x.n, t: u }); e.h = h.min(k); } } }
             }
         }
+        // two places that the registers have as one, as each side may write it its own way: an index that was reduced on one only
+        let at = |a: &Arena, t: usize| match a.ns[t] { Node::Bin(Op::Add, x, c) => if let Node::Const(c) = a.ns[c] { (x, c) } else { (t, 0) }, _ => (t, 0) };
+        for x in c[0] { for y in c[1] {
+            let ((p, k), (q, l)) = (at(&self.a[0], x.t), at(&self.a[1], y.t));
+            if k != l { continue; }
+            let Some(&b) = self.to.get(&(p, q)) else { continue };
+            if matches!(self.out.ns[b], Node::Const(_)) { continue; }
+            let t = bin_c(&mut self.out, Op::Add, b, k, 8);
+            if v.iter().any(|e| e.t == t) { continue; }
+            let w = match (x.w, y.w) { (Some(o), Some(n)) if o.n == n.n => Some(x86::ef_act::Old { n: o.n, t: self.term(o.t, n.t) }), _ => None };
+            v.push(Rd { t, n: x.n.min(y.n), w, h: if w.is_some() { x.h.min(y.h) } else { 0 } });
+        } }
         v
     }
     fn pk(&mut self, x: &PK, y: &PK) -> Option<PK> {
@@ -814,6 +837,7 @@ pub fn missed(c: &Stop, a: &Arena, fs: &Vec<Fact>, m: &MS, st: &SSt, cans: &Vec<
         if std::env::var("MERGE").is_ok() { for f in &c.facts { if !facts_join(&c.a, &vec![Fact { t: f.t, v: f.v }], &ids, Ghost::assume_new(), &mut a, &fs) {
             let y = x86::ef_join::build(&c.a, f.t, &ids, &mut a, 40);
             eprintln!("  FACT {} = {} is not: {}", show(&c.a, f.t, 7), f.v, y.map_or("nothing".into(), |y| show(&a, y, 9)));
+            if std::env::var("SHOW").is_ok() { for g in &fs { if matches!((&a.ns[g.t], &c.a.ns[f.t]), (Node::Bin(p, ..), Node::Bin(q, ..)) if p == q) { eprintln!("     here {} = {}", show(&a, g.t, 12), g.v); } } }
         } } }
         return Some("a fact");
     }

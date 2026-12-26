@@ -283,17 +283,17 @@ fn mach(cs: &Arena, c: &MS, a: &mut Arena, m: &MS, all: bool, t: &mut Mt)
     }
 }
 
-/// Every variable that the cut's term `i` is made of is found.
-fn found(cs: &Arena, i: usize, t: &Mt, fuel: u8) -> (r: bool)
+/// Every variable that the cut's term `i` is made of is found, and as well as `by` says (`Mt::got`).
+fn found(cs: &Arena, i: usize, t: &Mt, by: u8, fuel: u8) -> (r: bool)
     requires t.got@.len() == t.ids@.len(),
     decreases fuel,
 {
     if fuel == 0 || i >= cs.ns.len() { return false; }
     match cs.ns[i] {
-        Node::Var(v) => v < t.base || (v - t.base < t.ids.len() && t.got[v - t.base] > 0),
+        Node::Var(v) => v < t.base || (v - t.base < t.ids.len() && t.got[v - t.base] >= by),
         Node::Const(_) => true,
-        Node::Bin(_, p, q) => found(cs, p, t, fuel - 1) && found(cs, q, t, fuel - 1),
-        Node::Low(_, p) => found(cs, p, t, fuel - 1),
+        Node::Bin(_, p, q) => found(cs, p, t, by, fuel - 1) && found(cs, q, t, by, fuel - 1),
+        Node::Low(_, p) => found(cs, p, t, by, fuel - 1),
         _ => false,
     }
 }
@@ -316,6 +316,24 @@ fn known_as(a: &Arena, fs: &Vec<Fact>, l: usize) -> (r: usize)
     l
 }
 
+/// The address in the words of the facts: what they say was read there is said of those.
+fn named(a: &mut Arena, fs: &Vec<Fact>, p: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(p),
+    ensures grew(*old(a), *final(a), r),
+{
+    proof { lemma_ext_refl(*a); }
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant a == old(a), a.wf(), a.has(p), k <= fs@.len(), forall|j: int| 0 <= j < k ==> (#[trigger] fs@[j]).t < a.ns@.len(),
+        decreases fs.len() - k,
+    {
+        if fs[k].t >= a.ns.len() { return p; }
+        if let Node::Can(_, t, _) = a.ns[fs[k].t] { if t == p { return p; } }
+        k += 1;
+    }
+    match crate::ef_cans::over_can(a, fs, p) { Some(r) => r, None => p }
+}
+
 /// What is in memory at the places of which the cut says what is there: the last write to one, else what the node found there.
 fn mems(cs: &Arena, es: &Vec<Rd>, a: &mut Arena, fs: &Vec<Fact>, m: &MS, t: &mut Mt)
     requires old(a).wf(), mt_ok(old(a).ns@, *old(t)),
@@ -331,7 +349,8 @@ fn mems(cs: &Arena, es: &Vec<Rd>, a: &mut Arena, fs: &Vec<Fact>, m: &MS, t: &mut
         let e = &es[i];
         i += 1;
         let o = match e.w { Some(o) => o, None => continue };
-        if found(cs, o.t, t, 16) || !found(cs, e.t, t, 16) { continue; }
+        // what was found within a sum only is found better here: `h + i` beside `(i + h) + 1` names `h` wrongly
+        if found(cs, o.t, t, 3, 16) || !found(cs, e.t, t, 1, 16) { continue; }
         let ghost a1 = *a;
         let mut ids: Vec<usize> = Vec::new();
         while ids.len() < t.base
@@ -353,8 +372,10 @@ fn mems(cs: &Arena, es: &Vec<Rd>, a: &mut Arena, fs: &Vec<Fact>, m: &MS, t: &mut
         }
         let ghost a2 = *a;
         let p = match crate::ef_join::build(cs, e.t, &ids, a, 40) { Some(p) => p, None => { proof { lemma_ext_trans(a1, a2, *a); lemma_ext_trans(a0, a1, *a); lemma_mt_ext(a1, *a, *t); } continue; } };
+        let ghost ab = *a;
+        let p = named(a, fs, p);
         let ghost a3 = *a;
-        proof { lemma_ext_trans(a1, a2, a3); }
+        proof { lemma_ext_trans(a1, a2, ab); lemma_ext_trans(a1, ab, a3); }
         let mut x: Option<usize> = None;
         let mut j = m.log.len();
         while j > 0 && x.is_none()

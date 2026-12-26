@@ -564,6 +564,39 @@ pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) ->
     r
 }
 
+/// `x` is some bits of an address, and a fact gives the same bits, as `v`, of one written otherwise that is the same. The arena is left as it was.
+fn like_fact(a: &mut Arena, fs: &Vec<Fact>, x: usize, v: u64) -> (r: bool)
+    requires old(a).wf(), old(a).has(x), facts_in(old(a).ns@, fs@),
+    ensures final(a).wf(), final(a).ns@ == old(a).ns@, r ==> forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) ==> val(old(a).ns@, q, x) == v,
+{
+    let ghost a0 = *a;
+    let (p, c) = match a.ns[x] { Node::Bin(Op::And, p, c) => (p, c), _ => return false };
+    proof { lemma_node_bin(*a, x, Op::And, p, c); }
+    if !matches!(a.ns[c], Node::Const(_)) { return false; }
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant k <= fs@.len(), a0 == *old(a), a.wf(), a.ns@ == a0.ns@, a0.wf(), a0.has(x), a0.has(p), a0.has(c), a0.ns@[x as int] == Node::Bin(Op::And, p, c), facts_in(a0.ns@, fs@),
+        decreases fs@.len() - k,
+    {
+        let (t, w) = (fs[k].t, fs[k].v);
+        proof { assert(fs@[k as int].t < a0.ns@.len()); }
+        if w == v {
+            if let Node::Bin(Op::And, p1, c1) = a.ns[t] {
+                proof { lemma_node_bin(a0, t, Op::And, p1, c1); }
+                if c1 == c && same_val(a, fs, p, p1, NEST) {
+                    proof {
+                        lemma_node_bin(a0, x, Op::And, p, c);
+                        assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) implies val(a0.ns@, q, x) == v by { assert(val(a0.ns@, q, fs@[k as int].t) == w); }
+                    }
+                    return true;
+                }
+            }
+        }
+        k += 1;
+    }
+    false
+}
+
 /// **`x` has the value `v` where the facts hold**: by them, or looked at case by case. The arena is left as it was.
 pub fn is_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, v: u64) -> (r: bool)
     requires old(a).wf(), old(a).has(x), facts_in(old(a).ns@, fs@),
@@ -589,7 +622,7 @@ pub fn is_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, v: u64) -> (r: bool)
         }
     }
     back_to(a, n, Ghost(a0));
-    r
+    r || like_fact(a, fs, x, v)
 }
 
 /// The same said of the load of the bytes, where a fact is about bytes that are shifted out of a wider load, or about how these compare with a constant.

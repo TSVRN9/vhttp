@@ -262,6 +262,79 @@ pub open spec fn rds_are(cs: Seq<Node>, es: Seq<Rd>, ids: Seq<usize>, ns: Seq<No
     forall|q: Rho| lit(q, None) && #[trigger] facts_ok(ns, q, fs) ==> rds_ok(cs, sq(ns, q, ids), es, now(ns, q, log))
 }
 
+/// A term as another and a constant.
+fn plus_const(a: &Arena, y: usize) -> (r: (usize, u64))
+    requires a.wf(), a.has(y),
+    ensures a.has(r.0), forall|q: Rho| #[trigger] val(a.ns@, q, y) == op_val(Op::Add, val(a.ns@, q, r.0), r.1),
+{
+    if let Node::Bin(Op::Add, u, c) = a.ns[y] {
+        proof { lemma_node_bin(*a, y, Op::Add, u, c); }
+        if let Some(k) = as_const(a, c) { return (u, k); }
+    }
+    proof { assert forall|q: Rho| #[trigger] val(a.ns@, q, y) == op_val(Op::Add, val(a.ns@, q, y), 0) by { crate::tv_step_rg::lemma_wrap_id(val(a.ns@, q, y)); } }
+    (y, 0)
+}
+
+/// Whether both are elements of one array. Only a guard: to compare any two terms takes long.
+fn strides(a: &Arena, u: usize, w: usize) -> (r: bool)
+    requires a.wf(), a.has(u), a.has(w),
+{
+    if let (Node::Bin(Op::Add, b, x), Node::Bin(Op::Add, d, y)) = (a.ns[u], a.ns[w]) {
+        proof { lemma_node_bin(*a, u, Op::Add, b, x); lemma_node_bin(*a, w, Op::Add, d, y); }
+        if b != d || x == y { return false; }
+        if let (Node::Bin(Op::Mul, _, m), Node::Bin(Op::Mul, _, n)) = (a.ns[x], a.ns[y]) { return m == n; }
+    }
+    false
+}
+
+/// The address `y` in the words of a place that the facts let be read, if it is that far from one: an index of a ring, past the end or not, is written in more than one way.
+pub fn over_can(a: &mut Arena, fs: &Vec<Fact>, y: usize) -> (r: Option<usize>)
+    requires old(a).wf(), old(a).has(y), facts_in(old(a).ns@, fs@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(r) ==> final(a).has(r) && forall|q: Rho| facts_ok(old(a).ns@, q, fs@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, y),
+{
+    let ghost a0 = *a;
+    let (u, k) = plus_const(a, y);
+    let mut i: usize = 0;
+    while i < fs.len()
+        invariant i <= fs@.len(), a0 == *old(a), a.wf(), a.ns@ == a0.ns@, a0.wf(), a0.has(y), a0.has(u), facts_in(a0.ns@, fs@), forall|q: Rho| #[trigger] val(a0.ns@, q, y) == op_val(Op::Add, val(a0.ns@, q, u), k),
+        decreases fs@.len() - i,
+    {
+        let t = fs[i].t;
+        proof { assert(fs@[i as int].t < a0.ns@.len()); }
+        if let Node::Can(_, p, _) = a.ns[t] {
+            proof { assert(node_ok(a.ns@[t as int], t as int)); }
+            let (w, _) = plus_const(a, p);
+            if strides(a, u, w) && crate::ef_same::same_val(a, fs, u, w, crate::ef_same::NEST) {
+                let r = bin_c(a, Op::Add, w, k, 8);
+                proof {
+                    assert forall|q: Rho| facts_ok(a0.ns@, q, fs@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, y) by { assert(val(a0.ns@, q, u) == val(a0.ns@, q, w)); }
+                }
+                return Some(r);
+            }
+        }
+        i += 1;
+    }
+    proof { lemma_ext_refl(a0); }
+    None
+}
+
+/// The address in the words of a place, else what the facts make of it.
+fn over(a: &mut Arena, fs: &Vec<Fact>, y: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(y), facts_in(old(a).ns@, fs@),
+    ensures grew(*old(a), *final(a), r), forall|q: Rho| facts_ok(old(a).ns@, q, fs@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, y),
+{
+    let ghost a0 = *a;
+    if let Some(r) = over_can(a, fs, y) { return r; }
+    let ghost a1 = *a;
+    proof { crate::tv_cut::lemma_facts_ext(a0, a1, fs@); }
+    let r = crate::tv_mx::simp(a, fs, y, 16);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|q: Rho| facts_ok(a0.ns@, q, fs@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, y) by { assert(facts_ok(a1.ns@, q, fs@)); lemma_ext_val(a0, a1, q, y); }
+    }
+    r
+}
+
 /// **The places of a list may be read at the node, and have what it says once the writes of `log` are made.** `ids`: the cut's variables.
 pub fn rds_join(cs: &Arena, es: &Vec<Rd>, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, fs: &Vec<Fact>, log: &Vec<Wr>) -> (r: bool)
     requires jn_ok(*cs, ids@, a0, *old(a), fs@), log_in(a0.ns@, log@),
@@ -277,8 +350,12 @@ pub fn rds_join(cs: &Arena, es: &Vec<Rd>, ids: &Vec<usize>, Ghost(a0): Ghost<Are
         let ghost a1 = *a;
         proof { lemma_ids_ext(a0, a1, ids@); }
         let y = match build(cs, es[k].t, ids, a, crate::tv_cut::IDEPTH) { Some(y) => y, None => { proof { lemma_ext_trans(a0, a1, *a); } return false; } };
+        let ghost (ab, yb) = (*a, y);
+        proof { lemma_ext_trans(a0, a1, ab); crate::tv_cut::lemma_facts_ext(a0, ab, fs@); }
+        // the facts may write the address otherwise: an index of a ring that is known to be past the end
+        let y = if has_can(a, fs, y, es[k].n) { proof { lemma_ext_refl(ab); } y } else { over(a, fs, y) };
         let ghost a2 = *a;
-        proof { lemma_ext_trans(a0, a1, a2); crate::tv_cut::lemma_facts_ext(a0, a2, fs@); }
+        proof { lemma_ext_trans(a0, ab, a2); lemma_ext_trans(a1, ab, a2); crate::tv_cut::lemma_facts_ext(a0, a2, fs@); }
         if !has_can(a, fs, y, es[k].n) { return false; }
         if let Some(o) = es[k].w { if o.n as u64 > es[k].n || !old_join(cs, o, ids, y, Ghost(a0), a, fs, log) { return false; } }
         if es[k].h > 0 && (es[k].h > es[k].n || !has_live(&*a, fs, y, es[k].h)) { return false; }
@@ -287,7 +364,9 @@ pub fn rds_join(cs: &Arena, es: &Vec<Rd>, ids: &Vec<usize>, Ghost(a0): Ghost<Are
             assert forall|q: Rho| lit(q, None) && #[trigger] facts_ok(a0.ns@, q, fs@) implies rd_ok(cs.ns@, sq(a0.ns@, q, ids@), es@[k as int], now(a0.ns@, q, log@)) by {
                 assert(facts_ok(a2.ns@, q, fs@));
                 assert(crate::tv_leak::valn(a1.ns@, q, ids@) == crate::tv_leak::valn(a0.ns@, q, ids@));
-                assert(val(a2.ns@, q, y) == val(cs.ns@, sq(a1.ns@, q, ids@), es@[k as int].t));
+                assert(facts_ok(ab.ns@, q, fs@));
+                assert(val(ab.ns@, q, yb) == val(cs.ns@, sq(a1.ns@, q, ids@), es@[k as int].t));
+                assert(val(a2.ns@, q, y) == val(ab.ns@, q, yb));
                 lemma_ext_val(a2, *a, q, y);
                 assert(facts_ok(a.ns@, q, fs@)) by { crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
                 assert(held_ok(cs.ns@, sq(a0.ns@, q, ids@), es@[k as int], now(a0.ns@, q, log@)));
