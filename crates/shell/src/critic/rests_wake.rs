@@ -46,6 +46,7 @@ pub proof fn lemma_waited_unlost_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     ensures
         !rests(h, cfg, l),
 {
+    reveal(timer_at);
     lemma_overslept(h, cfg, l, at, i, until, t);
 }
 
@@ -65,6 +66,7 @@ pub proof fn lemma_waited_unacked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     ensures
         !rests(h, cfg, l),
 {
+    reveal(timer_at);
     lemma_overslept(h, cfg, l, at, i, until, t);
 }
 
@@ -84,6 +86,29 @@ pub proof fn lemma_waited_past_pto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     ensures
         !rests(h, cfg, l),
 {
+    reveal(timer_at);
+    lemma_overslept(h, cfg, l, at, i, until, t);
+}
+
+/// The Handshake probe timeout expires at `t`, before the handshake is complete and with no ACK of a Handshake packet: such as a server whose
+/// whole flight was lost.
+pub proof fn lemma_waited_past_hs_pto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, t: int)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        ({
+            let (g, a) = (h.take(at), l.acts.take(i));
+            &&& !ending(g, cfg, l, a) && !mute(g, cfg, l, a) && !hs_complete(g, cfg, l, a) && discarded(g, cfg, l, a, PacketKind::Initial)
+            &&& count_of(pkts(g, a), PacketKind::Handshake) < quic::api_spec::p4d::conf_limit()
+            &&& may_answer(g, cfg, l, a) && pto_at(g, cfg, l, a, PacketKind::Handshake) == Some(t)
+            &&& top_named(frames_in(g, a), PacketKind::Handshake) is None
+        }),
+        t < u64::MAX,
+        overslept(until, t),
+    ensures
+        !rests(h, cfg, l),
+{
+    reveal(timer_at);
     lemma_overslept(h, cfg, l, at, i, until, t);
 }
 

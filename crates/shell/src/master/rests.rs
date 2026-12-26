@@ -98,6 +98,7 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
 /// probe timeout expires, by which a loss timer, had an ACK set one, would have run too: some packet in flight is older than the threshold
 /// (RFC 9002 §6.2.1 has the probe wait for that timer, and one set for a packet since given up may stand until then). Not of a connection
 /// with no packet number left, which can send no probe.
+#[verifier::opaque]
 pub open spec fn timer_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
     let k = PacketKind::OneRtt;
     t < u64::MAX && {
@@ -107,7 +108,15 @@ pub open spec fn timer_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: 
             &&& pto_at(h, cfg, l, a, k) == Some(t) && hs_complete(h, cfg, l, a) && !spent(h, cfg, l, a)
             &&& top_named(frames_in(h, a), k) is None || aged_by(h, cfg, l, a, k, t)
         }
+        ||| hs_pto_at(h, cfg, l, a, t)
     }
+}
+
+/// So of the Handshake space's, while its probe is one of `under_way`.
+pub open spec fn hs_pto_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
+    let k = PacketKind::Handshake;
+    &&& pto_at(h, cfg, l, a, k) == Some(t) && under_way(h, cfg, l, a, Duty::Probe(k, 0))
+    &&& top_named(frames_in(h, a), k) is None || aged_by(h, cfg, l, a, k, t)
 }
 
 /// `t` is our max_ack_delay after a 1-RTT packet came that elicits an ACK and that none sent has acknowledged.

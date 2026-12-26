@@ -171,6 +171,40 @@ pub proof fn lemma_hs_probe_gone(v: SpecConn)
     assert(v.v_probe_fits(k));
 }
 
+/// Nor does anything keep that probe's timer from being set.
+#[verifier::spinoff_prover]
+pub proof fn lemma_hs_pto_free(v: SpecConn)
+    requires
+        road_ok(v),
+        on_open_road(v),
+        super::crypto_log::initial_ended(v),
+        super::crypto_log::spaces_kept(v),
+        v.spaces.recv_h.received_pns() != Set::<u64>::empty(),
+        !v.v_live(PacketKind::OneRtt),
+        v.v_phase_spec() is Open,
+        v.spaces.sent_h.next_pn < AEAD_CONF_LIMIT,
+        v.v_client_scid_spec().len() <= MAX_CID_LEN,
+    ensures
+        !v.v_pto_blocked_spec(PacketKind::Handshake),
+{
+    reveal(road_ok);
+    let (ps, k) = (v.paths.paths, PacketKind::Handshake);
+    let p = ps.path(ps.active_spec());
+    assert(free_path(p));
+    assert(ps.ever(ps.active_spec()) ==> tr(ps, ps.active_spec()) == p.amp_trace);
+    lemma_never_small(p.amp_trace);
+    assert(val_of(p).mtu_failed == p.mtu_failed);
+    lemma_unfold_v_phase_spec(v);
+    lemma_unfold_v_live(v, k);
+    lemma_unfold_v_live(v, PacketKind::OneRtt);
+    lemma_unfold_v_client_scid_spec(v);
+    lemma_unfold_v_left_for_ack(v);
+    lemma_unfold_v_header_bytes_spec(v, k);
+    lemma_unfold_v_room_spec(v, k, v.v_left_for_ack() as nat);
+    lemma_unfold_v_sent(v, k);
+    lemma_unfold_v_pto_blocked_spec(v, k);
+}
+
 /// And nothing keeps its timer from being set.
 pub proof fn lemma_pto_free(v: SpecConn)
     requires

@@ -3,6 +3,7 @@
 //! acknowledged (`lemma_woken_at`). The connection's timer covers recovery's own
 //! times (`v_timers_cover`); `home_pto` and `home_near` say that those are the acts'.
 #![allow(unused_imports)]
+use quic::api_spec::conn_view::SpecConn;
 use vstd::prelude::*;
 
 use crate::came_when::*;
@@ -212,16 +213,16 @@ proof fn lemma_unnamed(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq
     }
 }
 
-/// The 1-RTT probe timeout expires at `t`: a loss time of the space is no later, or none is set and `t` is recovery's own.
+/// The probe timeout of `k` expires at `t`: a loss time of the space is no later, or none is set and `t` is recovery's own.
 #[verifier::spinoff_prover]
-proof fn lemma_probe_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, t: int)
+proof fn lemma_probe_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind, t: int)
     requires
         seen_all(h, cfg, l, a, r, m, x),
-        pto_at(h, cfg, l, a, PacketKind::OneRtt) == Some(t),
-        r.now_state().v.loss_time[2] is None || aged_by(h, cfg, l, a, PacketKind::OneRtt, t),
+        pto_at(h, cfg, l, a, k) == Some(t),
+        r.now_state().v.loss_time[sp(k)] is None || aged_by(h, cfg, l, a, k, t),
     ensures
         ({
-            let (s, k) = (r.now_state(), PacketKind::OneRtt);
+            let s = r.now_state();
             &&& s.fl[sp(k)].len() > 0
             &&& match s.v.loss_time[sp(k)] {
                 Some(u) => u <= t,
@@ -229,8 +230,6 @@ proof fn lemma_probe_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: Ld
             }
         }),
 {
-    let k = PacketKind::OneRtt;
-    assert(sp(k) == 2);
     lemma_pto_is(h, cfg, l, a, r, m, x, k);
     if aged_by(h, cfg, l, a, k, t) {
         lemma_aged_near(h, cfg, l, a, r, m, x, k, t);
@@ -281,6 +280,7 @@ proof fn lemma_reads(q: SpecQuicServer)
             &&& forall|k: PacketKind| #[trigger] e.live[sp(k)] == if k is OneRtt { q.tls.hs.phase is Complete } else { !given_up(s, k) }
             &&& e.mad == q.h3s.conn.v_peer_mad_spec()
             &&& e.blocked[2] == q.h3s.conn.v_pto_blocked_spec(PacketKind::OneRtt)
+            &&& e.blocked[1] == q.h3s.conn.v_pto_blocked_spec(PacketKind::Handshake)
             &&& e.active == quic::api_spec::evict::path_slot(q.h3s.conn.paths.paths.active_spec())
         }),
 {
@@ -309,9 +309,32 @@ proof fn lemma_term_pto(v: quic::api_spec::conn_api::SpecRecovery, e: LdEnv)
     lemma_shl_pow(b, v.pto_count as nat);
 }
 
+/// So of the Handshake space, the only one in use.
+proof fn lemma_term_hs(v: quic::api_spec::conn_api::SpecRecovery, e: LdEnv)
+    requires
+        !e.live[0] && !e.live[2],
+        v.loss_time[1] is None,
+        e.live[1] && !e.blocked[1] && rec_flight(v, PacketKind::Handshake) && v.probes_owed[1] == 0,
+        e.active == 0,
+    ensures
+        ld_term(v, e, PacketKind::Handshake) matches Some(d) && d <= v.last_sent[1] + rtt_base(v.rtt[0], e.mad, PacketKind::Handshake) * pow2(v.pto_count as nat),
+{
+    let k = PacketKind::Handshake;
+    assert(rfc_loss_time(v, e, PacketKind::Initial) is None && rfc_loss_time(v, e, k) is None && rfc_loss_time(v, e, PacketKind::OneRtt) is None);
+    let b = rtt_base(v.rtt[0], e.mad, k);
+    lemma_shl_pow(b, v.pto_count as nat);
+}
+
 // =====================================================================================================================
 // At a wait
 // =====================================================================================================================
+
+/// The Handshake space is the only one before 1-RTT in use, and its probe owed to nobody and held back by nothing.
+pub open spec fn early_free(v: SpecConn) -> bool {
+    &&& given_up(v.ld.now_state(), PacketKind::Initial) && !given_up(v.ld.now_state(), PacketKind::Handshake)
+    &&& !v.v_pto_blocked_spec(PacketKind::Handshake) && v.ld.now_state().v.probes_owed[1] == 0
+    &&& v.paths.paths.active_spec() == 0
+}
 
 /// What a slot tells at a wait, of the acts `a` that its life had.
 #[verifier::opaque]
@@ -321,6 +344,8 @@ pub open spec fn slot_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
     &&& crate::settled::clocked_ok(s, Some(until)) && s.slots.contains_key(c) && v.v_phase_spec() is Open && crate::dropped::slot_sound(q)
     &&& seen_all(h, cfg, l, a, v.ld, s.slots[c].addrs, x)
     &&& top_named(frames_in(h, a), PacketKind::OneRtt) is None ==> v.ld.now_state().v.loss_time[2] is None
+    &&& top_named(frames_in(h, a), PacketKind::Handshake) is None ==> v.ld.now_state().v.loss_time[1] is None
+    &&& under_way(h, cfg, l, a, Duty::Probe(PacketKind::Handshake, 0)) ==> early_free(v)
     &&& hs_complete(h, cfg, l, a) == (q.tls.hs.phase is Complete)
     &&& v.v_peer_mad_spec() == their_mad(tls(h, cfg, l, a).1)
     &&& hs_complete(h, cfg, l, a) ==> {
@@ -363,7 +388,7 @@ proof fn lemma_slot_probe(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
     reveal(slot_wakes);
     let k = PacketKind::OneRtt;
     let v = s.slots[c].q.h3s.conn;
-    lemma_probe_by(h, cfg, l, a, v.ld, s.slots[c].addrs, x, t);
+    lemma_probe_by(h, cfg, l, a, v.ld, s.slots[c].addrs, x, k, t);
     lemma_part_by(s, c, until, k);
     lemma_reads(s.slots[c].q);
     crate::home_run::lemma_slot_zero();
@@ -379,6 +404,75 @@ proof fn lemma_slot_probe(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
         lemma_in_flight(v.ld, k);
         lemma_term_pto(r, e);
     }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_slot_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: SpecServer, c: ConnId, until: Option<u64>, x: Addr, t: int)
+    requires
+        slot_wakes(h, cfg, l, a, s, c, until, x),
+        hs_pto_at(h, cfg, l, a, t),
+        t < u64::MAX,
+    ensures
+        until matches Some(u) && u <= t,
+{
+    reveal(slot_wakes);
+    let k = PacketKind::Handshake;
+    let v = s.slots[c].q.h3s.conn;
+    crate::home_run::lemma_slot_zero();
+    lemma_probe_by(h, cfg, l, a, v.ld, s.slots[c].addrs, x, k, t);
+    lemma_part_by(s, c, until, k);
+    lemma_reads(s.slots[c].q);
+    let (e, r) = (v.v_ld_env(), v.ld.now_state().v);
+    assert(e.live[sp(k)] && !e.live[sp(PacketKind::Initial)] && !e.live[sp(PacketKind::OneRtt)]);
+    if r.loss_time[1] is Some {
+        assert(rfc_loss_time(r, e, k) == r.loss_time[1]);
+    } else {
+        assert(ld_ok(v.ld)) by {
+            reveal(seen_all);
+            reveal(stands);
+        }
+        lemma_in_flight(v.ld, k);
+        lemma_term_hs(r, e);
+    }
+}
+
+/// The view tells it of the Handshake space.
+#[verifier::spinoff_prover]
+proof fn lemma_view_free(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        slot_waits(run[k].slots[c].q),
+        crate::dropped::slot_sound(run[k].slots[c].q),
+        crate::slot_paths::slot_on_paths(run[k].slots[c]),
+        under_way(
+            h,
+            cfg,
+            ls[led_of(run, units, k).0.who[c]],
+            whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
+            Duty::Probe(PacketKind::Handshake, 0),
+        ),
+    ensures
+        early_free(run[k].slots[c].q.h3s.conn),
+{
+    hide(server_ok_run);
+    let (w, q) = (led_of(run, units, k).0, run[k].slots[c].q);
+    let v = q.h3s.conn;
+    assert(quic::api_spec::p4d::conf_limit() == quic::codes::AEAD_CONF_LIMIT);
+    crate::home_early::lemma_view_early(h, cfg, ls, run, units, k, c, x);
+    crate::home_early::lemma_slot_hs(q);
+    lemma_got_road(h, cfg, ls, run, units, k, c, x);
+    lemma_sent_count(h, cfg, run, units, k, c);
+    lemma_hs_number_left(h, w.ls[w.who[c]].acts, q);
+    lemma_slot_inv(q);
+    quic::api_spec::road::lemma_hs_pto_free(v);
+    quic::api_spec::road::lemma_hs_probe_gone(v);
+    lemma_home_tally(h, cfg, ls, run, units, k, c);
+    assert(discarded(h, cfg, ls[w.who[c]], whole_of(run, units, k)[w.who[c]], PacketKind::Initial) == given_up(v.ld.now_state(), PacketKind::Initial));
 }
 
 /// The view tells it.
@@ -406,15 +500,28 @@ proof fn lemma_view_wakes(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     lemma_seen_all(h, cfg, ls, run, units, k, c, x);
     lemma_view_phase(h, cfg, ls, run, units, k, c, x);
     lemma_home_upto(h, cfg, ls, run, units, k, x);
+    crate::home_run::lemma_slot_zero();
+    assert(crate::home_run::home_slot(h, cfg, l, s.slots[c], a, s.last_now, x)) by {
+        reveal(home_at);
+    }
+    assert(ld_ok(v.ld)) by {
+        reveal(seen_all);
+        reveal(stands);
+    }
     if top_named(frames_in(h, a), PacketKind::OneRtt) is None {
-        assert(crate::home_run::home_slot(h, cfg, l, s.slots[c], a, s.last_now, x)) by {
-            reveal(home_at);
-        }
-        assert(ld_ok(v.ld)) by {
-            reveal(seen_all);
-            reveal(stands);
-        }
         lemma_unnamed(h, cfg, l, s.slots[c], a, s.last_now, x, PacketKind::OneRtt);
+    }
+    if top_named(frames_in(h, a), PacketKind::Handshake) is None {
+        lemma_unnamed(h, cfg, l, s.slots[c], a, s.last_now, x, PacketKind::Handshake);
+    }
+    assert(slot_waits(q)) by {
+        reveal(crate::settled::clocked_ok);
+        reveal(crate::settled::owes_none);
+        assert(crate::settled::owes_none(q));
+        lemma_unfold_v_phase_spec(v);
+    }
+    if under_way(h, cfg, l, a, Duty::Probe(PacketKind::Handshake, 0)) {
+        lemma_view_free(h, cfg, ls, run, units, k, c, x);
     }
     lemma_home_tally(h, cfg, ls, run, units, k, c);
     lemma_read_seen(h, cfg, run, units, k);
@@ -444,12 +551,6 @@ proof fn lemma_view_wakes(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
             lemma_sent_count(h, cfg, run, units, k, c);
             lemma_number_left(h, b, q);
             quic::api_spec::road::lemma_pto_free(v);
-            assert(slot_waits(q)) by {
-                reveal(crate::settled::clocked_ok);
-                reveal(crate::settled::owes_none);
-                assert(crate::settled::owes_none(q));
-                lemma_unfold_v_phase_spec(v);
-            }
             quic::api_spec::road::lemma_probe_gone(v);
         }
     }
@@ -643,11 +744,14 @@ pub proof fn lemma_woken_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_read_state(h, cfg, run, units, k, c, until);
     lemma_view_wakes(g, cfg, ls, r2, u2, k, c, x, until);
     reveal(woken);
+    reveal(timer_at);
     assert forall|t: int| #[trigger] timer_at(g, cfg, l, a, t) implies (until matches Some(u) && u <= t) by {
         if lost_at(g, cfg, l, a, t) {
             lemma_slot_loss(g, cfg, l, a, run[k], c, until, x, t);
         } else if ack_by(g, cfg, l, a, t) {
             lemma_view_acks(g, cfg, ls, r2, u2, k, c, x, until, t);
+        } else if hs_pto_at(g, cfg, l, a, t) {
+            lemma_slot_early(g, cfg, l, a, run[k], c, until, x, t);
         } else {
             lemma_slot_probe(g, cfg, l, a, run[k], c, until, x, t);
         }
