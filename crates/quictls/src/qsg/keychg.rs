@@ -134,6 +134,39 @@ pub proof fn lemma_consumed_initial(v: SpecQuicServer)
     }
 }
 
+/// `close_unread`'s last step, `shut` from `v1` to `v2`, after what came before it (split from it).
+#[verifier::spinoff_prover]
+proof fn lemma_unread_shut(v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, m: int, ks: Seq<Seq<u8>>)
+    requires
+        kp_step(v0, v1),
+        conn_cids_by(v0.h3s.conn, v1.h3s.conn, ks),
+        v1.h3s.conn.v_crypto_kept(v0.h3s.conn),
+        v_fed_kept(v1.h3s.conn, v0.h3s.conn),
+        crate::api_spec::qs_tls::told_upto(v1, Level::Initial, Seq::empty(), m),
+        // `shut`
+        quic::conn::cids_kept(v1.h3s.conn, v2.h3s.conn),
+        v2 == (SpecQuicServer { h3s: h3s_moved(v1.h3s, v2.h3s), ..v1 }),
+        v2.h3s.conn.v_crypto_kept(v1.h3s.conn),
+        v_fed_kept(v2.h3s.conn, v1.h3s.conn),
+        v2.h3s.conn.v_live(PacketKind::OneRtt) == v1.h3s.conn.v_live(PacketKind::OneRtt),
+        v2.h3s.conn.v_out_log() == v1.h3s.conn.v_out_log(),
+        v1.h3s.conn.v_phase_spec() is Open,
+    ensures
+        kp_step(v0, v2),
+        conn_cids_by(v0.h3s.conn, v2.h3s.conn, ks),
+        v2.h3s.conn.v_crypto_kept(v0.h3s.conn),
+        v_fed_kept(v2.h3s.conn, v0.h3s.conn),
+        crate::api_spec::qs_tls::told_upto(v2, Level::Initial, Seq::empty(), m),
+{
+    let (c0, c1, c2) = (v0.h3s.conn, v1.h3s.conn, v2.h3s.conn);
+    lemma_kp_same(v1, v2);
+    lemma_kp_step_trans(v0, v1, v2);
+    lemma_upto_kept(v1, v2, m);
+    quic::api_spec::conn_vocab::trans::lemma_crypto_kept_trans(c2, c1, c0);
+    super::events::lemma_fed_kept_trans(c2, c1, c0);
+    lemma_cids_by_trans(c0, c1, c2, ks);
+}
+
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// RFC 9001 §4.1.3's unconsumed data at `l` (space `k`): TLS's reader, or bytes past what TLS was handed.
     fn unconsumed(&self, l: Level, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
@@ -266,13 +299,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v1 = self.view();
         self.shut(code, now, Tracked(b));
         proof {
-            let (c0, c1, c2) = (v0.h3s.conn, v1.h3s.conn, self.view().h3s.conn);
-            lemma_kp_same(v1, self.view());
-            lemma_kp_step_trans(v0, v1, self.view());
-            lemma_upto_kept(v1, self.view(), m);
-            quic::api_spec::conn_vocab::trans::lemma_crypto_kept_trans(c2, c1, c0);
-            super::events::lemma_fed_kept_trans(c2, c1, c0);
-            lemma_cids_by_trans(c0, c1, c2, qs_rand_cids(qs_rand(*r)));
+            lemma_unread_shut(v0, v1, self.view(), m, qs_rand_cids(qs_rand(*r)));
         }
     }
 

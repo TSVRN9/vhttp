@@ -147,6 +147,31 @@ proof fn lemma_tx_nums(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer
     crate::api_spec::qs_nums::lemma_nums_told(v0, m.h3s.conn);
 }
 
+/// What AEAD_LIMIT_REACHED's close, or none, leaves of the server for `seal` (split from `transmit_run`).
+#[verifier::spinoff_prover]
+proof fn lemma_run_closed(v0: SpecQuicServer, m0: SpecQuicServer, now: u64)
+    requires
+        qs_aead_close(v0, m0, now),
+        v_fed_kept(m0.h3s.conn, v0.h3s.conn),
+        v_crypto_held_ok(v0.h3s.conn),
+        quic::api::conn::conn_inv(m0.h3s.conn),
+        ended_ok(v0),
+        h3_on(v0),
+        qsg_done_ok(v0.h3s.conn, v0.tls),
+        qsg_done_ok(m0.h3s.conn, m0.tls),
+    ensures
+        v_crypto_held_ok(m0.h3s.conn),
+        v_loads_ok(m0.h3s.conn),
+        ended_ok(m0),
+        h3_on(m0),
+        with_kp(m0, v0) == m0,
+{
+    super::pump::lemma_held_fed(m0.h3s.conn, v0.h3s.conn);
+    lemma_ended_kept(m0, v0);
+    lemma_h3_on_quiet(v0, m0);
+    assert(with_kp(m0, v0) =~= m0);
+}
+
 /// `transmit_step` from `transmit_run`'s two steps: AEAD_LIMIT_REACHED's close when due (`m0`), then the key update and the poll.
 #[verifier::spinoff_prover]
 proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
@@ -710,10 +735,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost m0 = self.view();
         proof {
             self.s.lemma_wf();
-            super::pump::lemma_held_fed(m0.h3s.conn, v0.h3s.conn);
-            lemma_ended_kept(m0, v0);
-            lemma_h3_on_quiet(v0, m0);
-            assert(with_kp(m0, v0) =~= m0);
+            lemma_run_closed(v0, m0, now);
         }
         let (r, out) = self.seal(now, inputs, Ghost(v0), Tracked(b));
         proof {

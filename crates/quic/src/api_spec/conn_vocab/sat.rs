@@ -1585,6 +1585,7 @@ spec fn sat_half_b(z: SpecConn) -> bool {
     &&& z.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v)
     &&& crate::conn::conn_ld_ok(z)
     &&& crate::api_spec::ld_told::sat_run(z.ld)
+    &&& crate::api_spec::ld_acked::ackless(z.rx_log)
     // A Closed witness still has a space or its streams (RFC 9000 §10.2, `conn_left_ok`).
     &&& z.lc.lc.phase_spec() is Closed ==> z.live.live_i || z.streams.streams is Some
     &&& crate::rfc_conn::conn_tied(z)

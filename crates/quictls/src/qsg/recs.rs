@@ -133,6 +133,72 @@ pub(super) proof fn lemma_recs_feed(o: SpecQuicServer, n: SpecQuicServer, now: u
         qs_ensures_feed(o, n, Level::OneRtt, now, r, true, max, ok, w, wb);
 }
 
+/// One step, then another.
+proof fn lemma_recs_then(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer, t: u64, u: u64)
+    requires
+        recs_on(a, b) && timed_to(a.h3s.conn, b.h3s.conn, t),
+        recs_on(b, c) && timed_to(b.h3s.conn, c.h3s.conn, u),
+        u <= t,
+    ensures
+        recs_on(a, c) && timed_to(a.h3s.conn, c.h3s.conn, t),
+{
+    lemma_on_trans(a.h3s.conn, b.h3s.conn, c.h3s.conn);
+}
+
+/// The pipeline, and TLS's step on what it took (split from `lemma_recs_receive`, as the next two are).
+#[verifier::spinoff_prover]
+proof fn lemma_recs_piped(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        old.h3s.conn.rs is Some,
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        recs_on(old, s2) && timed_to(old.h3s.conn, s2.h3s.conn, now),
+{
+    let (c0, c1) = (old.h3s.conn, s1.h3s.conn);
+    assert(conn_on(c0, c1) && timed_to(c0, c1, now)) by {
+        reveal(h3s_step_receive_kp);
+        let rx = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
+        lemma_on_pipe(c0, rx, d, path, now, r.conn, c1);
+        lemma_timed_pipe(c0, rx, d, path, now, r.conn, c1);
+    }
+    lemma_recs_then(old, s1, s2, now, 0);
+}
+
+/// The refeed, if TLS completed on this datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_recs_refed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        s2.h3s.conn.rs is Some,
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        recs_on(s2, s3) && timed_to(s2.h3s.conn, s3.h3s.conn, now),
+{
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        lemma_recs_refeed(s2, d, path, now, r.refeed, s2b);
+        lemma_recs_feed(s2b, s3, now, r, feed_max(d));
+        lemma_recs_then(s2, s2b, s3, now, 0);
+    } else {
+        lemma_on_refl(s2.h3s.conn);
+    }
+}
+
+/// The AEAD limit's check and what settles.
+#[verifier::spinoff_prover]
+proof fn lemma_recs_closed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        old.h3s.conn.rs is Some,
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        recs_on(s3, new) && timed_to(s3.h3s.conn, new.h3s.conn, 0),
+{
+    lemma_recs_aead(s3, s3c, now);
+    lemma_recs_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
+    lemma_recs_then(s3, s3c, new, 0, 0);
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_recs_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
@@ -145,25 +211,12 @@ pub proof fn lemma_recs_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    let (c0, c1, c2) = (old.h3s.conn, s1.h3s.conn, s2.h3s.conn);
-    assert(conn_on(c0, c1) && timed_to(c0, c1, now)) by {
-        reveal(h3s_step_receive_kp);
-        let rx = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-        lemma_on_pipe(c0, rx, d, path, now, r.conn, c1);
-        lemma_timed_pipe(c0, rx, d, path, now, r.conn, c1);
-    }
-    lemma_on_trans(c0, c1, c2);
-    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
-        lemma_on_some(c0, c2);
-        lemma_recs_refeed(s2, d, path, now, r.refeed, s2b);
-        lemma_recs_feed(s2b, s3, now, r, feed_max(d));
-        lemma_on_trans(c0, c2, s2b.h3s.conn);
-        lemma_on_trans(c0, s2b.h3s.conn, s3.h3s.conn);
-    }
-    lemma_recs_aead(s3, s3c, now);
-    lemma_recs_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
-    lemma_on_trans(c0, s3.h3s.conn, s3c.h3s.conn);
-    lemma_on_trans(c0, s3c.h3s.conn, new.h3s.conn);
+    lemma_recs_piped(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_on_some(old.h3s.conn, s2.h3s.conn);
+    lemma_recs_refed(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_recs_closed(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_recs_then(old, s2, s3, now, now);
+    lemma_recs_then(old, s3, new, now, 0);
 }
 
 /// `transmit`: the histories go on to some `m` with nothing sent, then the connection is polled once, for datagram `dg`.
