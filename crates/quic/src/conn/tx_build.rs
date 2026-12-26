@@ -18,6 +18,11 @@ use crate::api_spec::p6::has_response;
 
 verus! {
 
+/// The packets `xs`, then `v`.
+pub open spec fn and_one(xs: Seq<SpecOutPacket>, v: SpecOutPacket) -> Seq<SpecOutPacket> {
+    xs.push(v)
+}
+
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 /// A path datagram's one packet `s[0]`, numbered from `r0` to `r1` and recorded in `r2`.
@@ -1849,7 +1854,7 @@ impl Connection {
             writes_kept(c.streams, self.streams),
             self.out_log() == c.out_log(),
             // The datagram and the flag after the push.
-            d.packets == d0.packets.push(v),
+            d.packets == and_one(d0.packets, v),
             pad1 == (pad0 || (k is Initial && eliciting)),
             forall|i: int, j: int|
                 0 <= i < d0.packets.len() && 0 <= j < d0.packets[i].frames.len() ==> !tx_data(#[trigger] d0.packets[i].frames[j]),
@@ -1918,7 +1923,7 @@ impl Connection {
             writes_kept(c.streams, self.streams),
             self.out_log() == c.out_log(),
             // The datagram and the flag after the push.
-            d.packets == d0.packets.push(v),
+            d.packets == and_one(d0.packets, v),
             pad1 == (pad0 || (k is Initial && eliciting)),
             forall|i: int, j: int|
                 0 <= i < d0.packets.len() && 0 <= j < d0.packets[i].frames.len() ==> !tx_data(#[trigger] d0.packets[i].frames[j]),
