@@ -52,8 +52,10 @@ pub struct Grounds {
     pub refused: Set<u64>,
 }
 
-pub open spec fn grounds(h: SpecH3, refused: Set<u64>) -> Grounds {
-    Grounds { gs: h.v_goaways(), tight: h.v_closed() || tight(h.v_peer_max_field_section()), refused }
+pub open spec fn grounds(h: SpecH3, refused: Map<u64, crate::api_spec::h3s_view::SpecRefusal>) -> Grounds {
+    Grounds { gs: h.v_goaways(), tight: h.v_closed() || tight(h.v_peer_max_field_section()),
+        refused: refused.dom().filter(|x: u64| h.v_closed() || crate::h3_server_api::refusal_ok(h.v_peer_max_field_section(), refused[x])),
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
@@ -165,7 +167,7 @@ pub open spec fn goaways_more(g0: Grounds, g1: Grounds) -> bool {
 }
 
 /// A call that leaves h3 open leaves its limit, once there is one.
-pub proof fn lemma_grounds_more(h0: SpecH3, h1: SpecH3, rf: Set<u64>)
+pub proof fn lemma_grounds_more(h0: SpecH3, h1: SpecH3, rf: Map<u64, crate::api_spec::h3s_view::SpecRefusal>)
     requires
         h0.v_closed() ==> h1.v_closed(),
         h1.v_goaways() == h0.v_goaways(),
@@ -173,6 +175,7 @@ pub proof fn lemma_grounds_more(h0: SpecH3, h1: SpecH3, rf: Set<u64>)
     ensures
         goaways_more(grounds(h0, rf), grounds(h1, rf)),
 {
+    reveal(crate::h3_server_api::refusal_ok);
 }
 
 /// A reason in the events `f` is one in the events `e` they begin.
@@ -473,7 +476,7 @@ proof fn lemma_why_refused(h0: SpecH3, h1: SpecH3, id: u64, data: Seq<u8>, fin: 
 
 /// What h3 refused stream `id` for is said by the events fed, the last of them this one.
 #[verifier::spinoff_prover]
-proof fn lemma_why_code(h0: SpecH3, f0: Seq<SpecStreamEvent>, f1: Seq<SpecStreamEvent>, id: u64, data: Seq<u8>, fin: bool, code: u64, rf: Set<u64>)
+proof fn lemma_why_code(h0: SpecH3, f0: Seq<SpecStreamEvent>, f1: Seq<SpecStreamEvent>, id: u64, data: Seq<u8>, fin: bool, code: u64, rf: Map<u64, crate::api_spec::h3s_view::SpecRefusal>)
     requires
         rx_h3(h0, f0, id),
         !rx_over(f0),
@@ -503,7 +506,7 @@ proof fn lemma_why_code(h0: SpecH3, f0: Seq<SpecStreamEvent>, f1: Seq<SpecStream
 }
 
 /// `on_stream_data` on the batch's first event: each reset and stop it outputs has a reason in the events fed.
-pub proof fn lemma_why_data(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, bt: Seq<SpecStreamEvent>, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>, rf: Set<u64>)
+pub proof fn lemma_why_data(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, bt: Seq<SpecStreamEvent>, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>, rf: Map<u64, crate::api_spec::h3s_view::SpecRefusal>)
     requires
         es is Some,
         es->0.wf(),
@@ -555,7 +558,7 @@ pub proof fn lemma_why_data(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Stre
 }
 
 /// `on_stream_reset` on the batch's first event.
-pub proof fn lemma_why_client(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, bt: Seq<SpecStreamEvent>, id: u64, code: u64, o1: Seq<Output>, rf: Set<u64>)
+pub proof fn lemma_why_client(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, bt: Seq<SpecStreamEvent>, id: u64, code: u64, o1: Seq<Output>, rf: Map<u64, crate::api_spec::h3s_view::SpecRefusal>)
     requires
         es is Some,
         es->0.wf(),
@@ -590,7 +593,7 @@ pub proof fn lemma_why_client(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<St
 }
 
 /// A request the application may still answer may be cancelled: its head arrived.
-pub proof fn lemma_why_answerable(c: SpecConn, h: SpecH3, held: Map<u64, SpecRequest>, es: Option<Streams>, id: u64, rf: Set<u64>)
+pub proof fn lemma_why_answerable(c: SpecConn, h: SpecH3, held: Map<u64, SpecRequest>, es: Option<Streams>, id: u64, rf: Map<u64, crate::api_spec::h3s_view::SpecRefusal>)
     requires
         c.streams.streams is Some ==> es == c.streams.streams,
         es matches Some(s) ==> s.wf(),
@@ -599,7 +602,8 @@ pub proof fn lemma_why_answerable(c: SpecConn, h: SpecH3, held: Map<u64, SpecReq
         !h.v_closed(),
         id % 4 == 0,
         h3s_rx_all(c, h, es, Seq::empty(), None),
-        rf.contains(id),
+        rf.contains_key(id),
+        crate::h3_server_api::refusal_ok(h.v_peer_max_field_section(), rf[id]),
     ensures
         out_why(c, grounds(h, rf), SpecOutput::ResetStream { stream_id: id, code: H3_REQUEST_CANCELLED }),
         out_why(c, grounds(h, rf), SpecOutput::StopSending { stream_id: id, code: H3_REQUEST_CANCELLED }),
@@ -625,7 +629,7 @@ pub proof fn lemma_why_answerable(c: SpecConn, h: SpecH3, held: Map<u64, SpecReq
 }
 
 /// `on_stop_sending` outputs no reset and no stop.
-pub proof fn lemma_why_stop(c: SpecConn, h0: SpecH3, h1: SpecH3, id: u64, code: u64, o1: Seq<Output>, rf: Set<u64>)
+pub proof fn lemma_why_stop(c: SpecConn, h0: SpecH3, h1: SpecH3, id: u64, code: u64, o1: Seq<Output>, rf: Map<u64, crate::api_spec::h3s_view::SpecRefusal>)
     requires
         !h0.v_closed(),
         h3::api_spec::h3_step::h3_step_on_stop_sending(h0, h1, id, code, Seq::empty(), o1),
@@ -637,7 +641,7 @@ pub proof fn lemma_why_stop(c: SpecConn, h0: SpecH3, h1: SpecH3, id: u64, code: 
 }
 
 /// The reasons after h3 was given bytes: a limit too tight before is so still (`h3_limit`).
-pub proof fn lemma_why_told(c: SpecConn, h0: SpecH3, h1: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>, rf: Set<u64>)
+pub proof fn lemma_why_told(c: SpecConn, h0: SpecH3, h1: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>, rf: Map<u64, crate::api_spec::h3s_view::SpecRefusal>)
     requires
         conn_peer_inv(c),
         h3_step_on_stream_data(h0, h1, id, data, fin, Seq::empty(), o1),
@@ -659,7 +663,7 @@ pub proof fn lemma_why_told(c: SpecConn, h0: SpecH3, h1: SpecH3, id: u64, data: 
 }
 
 /// And after a call that brings none.
-pub proof fn lemma_why_untold(c: SpecConn, h0: SpecH3, h1: SpecH3, rf: Set<u64>)
+pub proof fn lemma_why_untold(c: SpecConn, h0: SpecH3, h1: SpecH3, rf: Map<u64, crate::api_spec::h3s_view::SpecRefusal>)
     requires
         conn_peer_inv(c),
         h0.v_closed() ==> h1.v_closed(),
@@ -674,13 +678,14 @@ pub proof fn lemma_why_untold(c: SpecConn, h0: SpecH3, h1: SpecH3, rf: Set<u64>)
 }
 
 /// One more response refused is a reason more.
-pub proof fn lemma_why_refused_more(c: SpecConn, h: SpecH3, r0: Set<u64>, r1: Set<u64>)
+pub proof fn lemma_why_refused_more(c: SpecConn, h: SpecH3, r0: Map<u64, crate::api_spec::h3s_view::SpecRefusal>, id: u64, f: crate::api_spec::h3s_view::SpecRefusal)
     requires
         conn_peer_inv(c),
-        r0.subset_of(r1),
+        crate::h3_server_api::refusal_ok(h.v_peer_max_field_section(), f),
     ensures
-        h3s_why(c, grounds(h, r0)) ==> h3s_why(c, grounds(h, r1)),
+        h3s_why(c, grounds(h, r0)) ==> h3s_why(c, grounds(h, r0.insert(id, f))),
 {
+    let r1 = r0.insert(id, f);
     if h3s_why(c, grounds(h, r0)) {
         lemma_why_goaway(c, grounds(h, r0), grounds(h, r1));
     }

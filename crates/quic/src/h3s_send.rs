@@ -11,6 +11,10 @@
 use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 
+use crate::api_spec::h3s_view::SpecRefusal;
+#[cfg(verus_keep_ghost)]
+use crate::h3_server_api::refusal_ok;
+
 use crate::api::conn::ConnApi;
 use crate::api::cost::*;
 use crate::api_spec::conn_view::SpecConn;
@@ -499,6 +503,26 @@ proof fn lemma_rel_sent(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: SpecR
     reveal(h3s_step_send_response);
 }
 
+/// h3 refused the response to a request it still has the application answer: for one of `refusal_ok`'s reasons, since what it takes for a
+/// HEAD is one (`h3_verb_ok`).
+proof fn lemma_refusal(v: SpecH3Server, id: u64, resp: SpecResponse, fin: bool)
+    requires
+        h3s_held_at(v.h3, v.held, None),
+        h3::api_spec::h3_verb::h3_verb_ok(v.h3),
+        !v.h3.v_closed(),
+        allowed_h3_response_err(v.h3, id, resp, fin) || h3s_resp_over(resp),
+    ensures
+        v.h3.v_req_answerable(id) ==> refusal_ok(v.h3.v_peer_max_field_section(), SpecRefusal { req: v.held[id], resp, fin }),
+{
+    reveal(h3s_held_at);
+    reveal(h3::api_spec::h3_verb::h3_verb_ok);
+    reveal(refusal_ok);
+    if v.h3.v_req_answerable(id) {
+        assert(v.h3.v_req_known(id));
+        assert(v.held.contains_key(id));
+    }
+}
+
 /// `send_response`'s relation when the response was refused and its request cancelled.
 proof fn lemma_rel_cancelled(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: SpecResponse, fin: bool)
     requires
@@ -511,9 +535,10 @@ proof fn lemma_rel_cancelled(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: 
         v1.started == v0.started,
         v1.heard == v0.heard,
         v1.emitted == v0.emitted,
-        v1.refused == if !v0.h3.v_closed() && v0.h3.v_req_answerable(id) { v0.refused.insert(id) } else { v0.refused },
+        v1.refused == if !v0.h3.v_closed() && v0.h3.v_req_answerable(id) { v0.refused.insert(id, SpecRefusal { req: v0.held[id], resp, fin }) } else { v0.refused },
         v1.held == v0.held.remove(id),
         !v1.h3.v_req_answerable(id),
+        !v0.h3.v_closed() && v0.h3.v_req_answerable(id) ==> h3s_answers(v0, id),
         !v0.h3.v_closed() && v0.h3.v_req_answerable(id) ==> h3s_cancel_conn(v0.conn, v1.conn, id),
     ensures
         h3s_step_send_response(v0, v1, id, resp, fin, Seq::empty(), Seq::empty(), Err(SendError::Rejected)),
@@ -832,6 +857,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).h3.view().v_req_answerable(id) ==> final(self).held == old(self).held,
             !final(self).h3.view().v_req_answerable(id) ==> held_view(final(self).held) == held_view(old(self).held).remove(id),
             r.0 is Ok ==> !final(self).h3.view().v_req_answerable(id) && old(self).h3.view().v_req_answerable(id),
+            r.0 is Err ==> final(self).h3.view() == old(self).h3.view(),
             r.0 is Err ==> final(self).h3.view().v_req_answerable(id) == old(self).h3.view().v_req_answerable(id)
                 && final(self).h3.view().v_closed() == old(self).h3.view().v_closed(),
             h3s_app_call(old(self).h3.view(), final(self).h3.view(), id),
@@ -940,6 +966,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             !final(self).h3.view().v_req_answerable(id) ==> held_view(final(self).held) == held_view(old(self).held).remove(id),
             h3s_app_call(old(self).h3.view(), final(self).h3.view(), id),
             r is Ok ==> !final(self).h3.view().v_req_answerable(id) && old(self).h3.view().v_req_answerable(id),
+            r is Err ==> final(self).h3.view() == old(self).h3.view(),
             r is Err ==> final(self).h3.view().v_req_answerable(id) == old(self).h3.view().v_req_answerable(id)
                 && final(self).h3.view().v_closed() == old(self).h3.view().v_closed() && final(self).conn
                 == old(self).conn && final(self).pend.view() == old(self).pend.view(),
@@ -1152,8 +1179,17 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.conn.lemma_wf();
             self.lemma_wf();
         }
+        let ghost f = SpecRefusal { req: v0.held[id], resp: resp@, fin };
+        proof {
+            if v0.h3.v_req_answerable(id) {
+                lemma_h3s_answers(v0, id);
+            }
+        }
         if resp_over(resp, Tracked(b)) {
-            self.cancel(id, Tracked(b));
+            proof {
+                lemma_refusal(v0, id, resp@, fin);
+            }
+            self.cancel(id, Ghost(f), Tracked(b));
             proof {
                 lemma_rel_cancelled(v0, self.view(), id, resp@, fin);
             }
@@ -1163,14 +1199,16 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         match r {
             Ok(()) => {
                 proof {
-                    lemma_h3s_answers(v0, id);
                     lemma_rel_sent(v0, self.view(), id, resp@, fin);
                 }
                 Ok(())
             },
             Err(()) => {
                 let ghost v1 = self.view();
-                self.cancel(id, Tracked(b));
+                proof {
+                    lemma_refusal(v0, id, resp@, fin);
+                }
+                self.cancel(id, Ghost(f), Tracked(b));
                 proof {
                     assert(v1.held.remove(id) =~= v0.held.remove(id));
                     lemma_rel_cancelled(v0, self.view(), id, resp@, fin);
@@ -1184,13 +1222,14 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// lets `id` be answered, the request is cancelled (RFC 9114 §4.1.1): h3 closes its sending part (`on_stop_sending`),
     /// the transport resets the stream and stops its receiving part with H3_REQUEST_CANCELLED, and the stream is
     /// released if h3 let go of it. The held head goes either way.
-    fn cancel(&mut self, id: u64, Tracked(b): Tracked<&mut Budget>)
+    fn cancel(&mut self, id: u64, Ghost(f): Ghost<SpecRefusal>, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             pq_ctrl(old(self).pend.view()),
             old(self).started,
             !old(self).h3_closed,
             id % 4 == 0,
+            old(self).h3.view().v_req_answerable(id) ==> refusal_ok(old(self).h3.view().v_peer_max_field_section(), f),
             old(b).n() >= x_cancel(),
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + h3::api_spec::mem_ask::m_h3_small() + 3 * m_c_small(),
@@ -1198,7 +1237,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).wf(),
             final(self).live(),
             final(self).started == old(self).started,
-            final(self).refused@ == if old(self).h3.view().v_req_answerable(id) { old(self).refused@.insert(id) } else { old(self).refused@ },
+            final(self).refused@ == if old(self).h3.view().v_req_answerable(id) { old(self).refused@.insert(id, f) } else { old(self).refused@ },
             final(self).heard@ == old(self).heard@,
             final(self).emitted == old(self).emitted,
             final(self).pend.view() == old(self).pend.view(),
@@ -1221,7 +1260,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost es0 = self.es@;
         let ghost hv0 = held_view(self.held);
         let ghost rf0 = self.refused@;
-        let ghost rf = rf0.insert(id);
+        let ghost rf = rf0.insert(id, f);
         let ghost gr = crate::h3s_why::grounds(h0, rf);
         proof {
             lemma_asks();
@@ -1266,7 +1305,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             assert(h3s_why(c0, gr)) by {
                 self.conn.lemma_wf();
-                crate::h3s_why::lemma_why_refused_more(c0, h0, rf0, rf);
+                crate::h3s_why::lemma_why_refused_more(c0, h0, rf0, id, f);
             }
         }
         self.refused = Ghost(rf);

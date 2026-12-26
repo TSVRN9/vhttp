@@ -17,7 +17,7 @@ use h3::api_spec::h3_view::SpecH3;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use h3::api_spec::h3_vocab::v_frame;
-use super::h3s_view::SpecH3Server;
+use super::h3s_view::{SpecH3Server, SpecRefusal};
 use super::pipe_step::*;
 use crate::aead::SpecKeyPair;
 use crate::datagram::{PathId, SpecOutDatagram, SpecPlain};
@@ -154,7 +154,7 @@ pub open spec fn h3s_step_send_response(
     &&& h3s_ensures_send_response(old, new, id, resp, fin, a0, a1, r)
     // A request is cancelled for a refused response only here.
     &&& new.refused == if r == Err::<(), SendError>(SendError::Rejected) && !old.h3.v_closed() && old.h3.v_req_answerable(id) {
-        old.refused.insert(id)
+        old.refused.insert(id, SpecRefusal { req: old.held[id], resp, fin })
     } else {
         old.refused
     }
@@ -162,6 +162,8 @@ pub open spec fn h3s_step_send_response(
     &&& new.heard == old.heard
     // An accepted response answers the request the stream's bytes carry, and is the first thing written on it.
     &&& r is Ok ==> h3s_answers(old, id)
+    // So does a refused one, if the request could still be answered.
+    &&& r == Err::<(), SendError>(SendError::Rejected) && !old.h3.v_closed() && old.h3.v_req_answerable(id) ==> h3s_answers(old, id)
     // C34 (ruling COORD-R6): a response not refused `Busy` answers the request: its held head goes, and h3 no longer
     // lets it be answered (ruling REJ-R1: nothing is left owed).
     &&& r != Err::<(), SendError>(SendError::Busy) ==> new.held == old.held.remove(id) && (!new.h3.v_req_answerable(id)

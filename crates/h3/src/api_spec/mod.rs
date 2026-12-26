@@ -14,6 +14,7 @@ pub mod h3_wtgt;
 pub mod h3_height;
 pub mod h3_step;
 pub mod h3_stays;
+pub mod h3_verb;
 pub mod h3_view;
 pub mod h3_vocab;
 /// The bytes a call may ask of the allocator.

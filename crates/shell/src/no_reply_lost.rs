@@ -28,11 +28,11 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 verus! {
 
 /// Our sending part of request stream `id` of `q` was reset: the client asked us to stop (RFC 9000 §3.5), or our HTTP/3 reset it,
-/// for a reason in what it received and the GOAWAYs it sent (`quic::h3s_why::reset_why`).
+/// for a reason in what it received, the GOAWAYs it sent and the responses refused (`quic::h3s_why::reset_why`).
 pub open spec fn cut_off(q: SpecQuicServer, id: u64) -> bool {
     q.h3s.conn.streams.streams matches Some(s) && s.send_reset(id) && (s.reset_ours(id) ==> reset_why(
         s.rx_spec(id).events,
-        q.h3s.h3.v_goaways(),
+        quic::h3s_why::grounds(q.h3s.h3, q.h3s.refused),
         id,
         s.reset_code(id)->0,
     ))
@@ -140,7 +140,7 @@ proof fn lemma_cut_off(q: SpecQuicServer, id: u64)
     assert(quic::h3s_heard::heard_read(v, id)) by { reveal(quic::h3s_heard::h3s_heard_ok) }
     let s = v.conn.streams.streams->0;
     assert(not_left(v, s, id)) by { reveal(h3s_quits_ok) }
-    assert(why_one(s, v.h3.v_goaways(), id)) by { reveal(quic::h3s_why::h3s_why) }
+    assert(why_one(s, quic::h3s_why::grounds(v.h3, v.refused), id)) by { reveal(quic::h3s_why::h3s_why) }
 }
 
 proof fn lemma_none_left(s: SpecServer, c: ConnId)

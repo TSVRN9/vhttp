@@ -71,7 +71,7 @@ use h3::request::rfc_request_stream;
 #[allow(unused_imports)]
 use h3::request::{ReqError, SpecReqEvent};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
-use quictls::talked::{answered, said};
+use quictls::talked::{all_refused_so, answered, said};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::handler::spec_answer;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
@@ -1261,6 +1261,8 @@ pub proof fn lemma_conn_own(cfg: SpecConfig, v: SpecH3Server)
 pub open spec fn conn_replied(cfg: SpecConfig, v: SpecH3Server) -> bool {
     &&& forall|id: u64| id % 4 == 0 ==> #[trigger] replied(cfg, v.v_heard(id), v.v_emitted(id))
     &&& quic::api_spec::h3s_ensures::h3s_own_ok(v)
+    // A request was cancelled for a response refused only if that response is the one it is owed.
+    &&& all_refused_so(the_answer(cfg), v)
 }
 
 /// Every connection of `s` has said on every request stream only what the bytes it heard there are owed, whatever else the

@@ -171,7 +171,7 @@ pub struct H3ServerG<C: ConnApi, H: H3Api> {
     pub written: Ghost<spec_fn(u64) -> Seq<u8>>,
     pub dropped: Ghost<Set<u64>>,
     /// The requests cancelled because the application's response was refused.
-    pub refused: Ghost<Set<u64>>,
+    pub refused: Ghost<Map<u64, crate::api_spec::h3s_view::SpecRefusal>>,
     /// C34 (ruling COORD-R6): the request heads h3 handed out, until the application answers them.
     pub held: Held,
 }
@@ -1221,7 +1221,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             emitted: Ghost(|j: u64| Seq::<u8>::empty()),
             written: Ghost(|j: u64| Seq::<u8>::empty()),
             dropped: Ghost(Set::empty()),
-            refused: Ghost(Set::empty()),
+            refused: Ghost(Map::empty()),
             held: None,
         };
         proof {

@@ -515,6 +515,8 @@ pub trait H3Api: Sized {
             crate::api_spec::h3_refused::h3_seen_ok(self.view()),
             // the limit kept of the client is what its SETTINGS say (RFC 9114 §7.2.4.1)
             crate::api_spec::h3_limit::h3_lim_ok(self.view()),
+            // a request answered as a HEAD is one (RFC 9110 §9.3.2)
+            crate::api_spec::h3_verb::h3_verb_ok(self.view()),
     ;
 
     /// One bounded step of h3's teardown (ruling QSG-R3): closes h3 and drops one tracked stream.

@@ -113,8 +113,7 @@ pub open spec fn h3s_pump_ev_cap() -> nat {
 /// 9b4 D12 / 9b3 N3: the response queue's capacity, a `wf` clause. One entry per stream (ruling H34-R3, keyed by id on
 /// `byteq::avl`, served round-robin from a cursor, O(log n) per step): at most one per bidirectional stream the peer
 /// may open (`MAX_LOCAL_STREAMS`, entries within the streams the transport still holds, H34-R1) plus our control
-/// stream's (`MAX_LOCAL_STREAMS + 1`), with headroom. Removal is by stream id (H34-R2: the reset-id set stays empty,
-/// `refused` is a dead view field). Our control stream's entry holds its preamble and at most two GOAWAY frames
+/// stream's (`MAX_LOCAL_STREAMS + 1`), with headroom. Removal is by stream id (H34-R2). Our control stream's entry holds its preamble and at most two GOAWAY frames
 /// (H34-R4: at most two `shutdown` calls reach h3, RFC 9114 §5.2's two-phase GOAWAY; later calls are no-ops on h3).
 pub const H3S_PENDING_CAP: u64 = MAX_LOCAL_STREAMS + 4;
 
@@ -269,6 +268,22 @@ pub open spec fn h3s_resp_over(r: SpecResponse) -> bool {
     fields_size(resp_fields(r)) + 2 + r.body.len() + 32 > H3S_PIECE_CAP
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
+//# An implementation that
+//# has received this parameter SHOULD NOT send an HTTP message header
+//# that exceeds the indicated size, as the peer will likely refuse to
+//# process it.
+/// Why a response is refused, whatever the state of its stream: it is over what we hold, it is no response to such a request
+/// (`valid_response_f`), or its header section is over the client's limit.
+#[verifier::opaque]
+pub open spec fn refusal_ok(limit: Option<u64>, f: crate::api_spec::h3s_view::SpecRefusal) -> bool {
+    ||| h3s_resp_over(f.resp)
+    ||| h3::api::h3_resp_too_long(f.resp)
+    ||| !h3::message::valid_response_f(f.resp, false, f.fin)
+    ||| f.req.method == h3::conn::lit_head_method() && !h3::message::valid_response_f(f.resp, true, f.fin)
+    ||| !h3::conn::fits_peer(limit, fields_size(resp_fields(f.resp)))
+}
+
 /// The bytes `send_body` takes of a `d`-byte piece: all of it, up to `H3S_BODY_CHUNK`.
 pub open spec fn h3s_body_taken(d: nat) -> nat {
     if d <= H3S_BODY_CHUNK {
@@ -284,7 +299,7 @@ pub open spec fn h3s_fresh(v: SpecH3Server) -> bool {
     &&& h3_fresh(v.h3)
     &&& !v.started
     &&& v.pending.len() == 0
-    &&& v.refused == Set::<u64>::empty()
+    &&& v.refused == Map::<u64, crate::api_spec::h3s_view::SpecRefusal>::empty()
     &&& forall|j: u64| #[trigger] v.v_heard(j) == Seq::<u8>::empty()
     &&& forall|j: u64| #[trigger] v.v_emitted(j) == Seq::<u8>::empty() && v.v_written(j) == Seq::<u8>::empty()
     &&& v.dropped == Set::<u64>::empty()
@@ -1237,7 +1252,7 @@ pub open spec fn h3s_base() -> SpecH3Server {
         },
         started: false,
         pending: Seq::empty(),
-        refused: Set::empty(),
+        refused: Map::empty(),
         heard: |j: u64| Seq::<u8>::empty(),
         emitted: |j: u64| Seq::<u8>::empty(),
         written: |j: u64| Seq::<u8>::empty(),
@@ -1281,6 +1296,8 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
     crate::h3s_fed::lemma_uni_init(v.h3, v.heard);
     h3::api_spec::h3_refused::lemma_seen_fresh(v.h3);
     h3::api_spec::h3_limit::lemma_lim_fresh(v.h3);
+    assert(crate::h3s_why::grounds(v.h3, v.refused).refused =~= Set::<u64>::empty());
+    assert(!h3::api_spec::h3_refused::tight(None));
     reveal(h3s_asked);
     lemma_sat_bytes(h3s_around(c));
     crate::h3s_live::lemma_live_ctrl(c, h3s_around(c).pending);
