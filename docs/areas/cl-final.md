@@ -20,7 +20,9 @@ The premises and their rows: docs/master-theorem.md, "What is left".
 What the branches under way will change:
 
 - phase-cl-actok has `act_ok::lemma_lives_ok`: `life_ok` from `act_left` and `slept_well`. Put `act_left` of every act in the place of `acts_allowed` and derive that from it; `slept_well` is what `lemma_waits_fine` proves.
-- phase-cl-recvfix has `all_heard_out`, `all_first_heard` and `all_second_heard` in `accounted_by`: `packets_opened`, `errors_answered` and `given_answered` go; `resets_answered` stays.
+- phase-cl-recvfix is in. `resets_answered` asks only for the datagrams of `resets_left::reset_corner` now, and `given_answered` only for the tokens of connections that were over. `packets_opened` and
+  `errors_answered` did not go, as this file once expected: `all_heard_out`, `all_first_heard` and `all_second_heard` say of each packet that opens that it is an act or why not, but their reasons are wider than the
+  master's `passed_over`, `forgotten` and `ending` (rows e4-end-wide, e4-gen-tried, gate-walk-errors), and two of the conjuncts compare the acts at another moment (`brought`'s `m`, the clock read for `received_ok`).
 - phase-cl-owes3 corrects `master::able` (rows mm-stream-held, mm-held-records), phase-cl-wake `due_at` (mm-wake-backoff).
 
 When `unproved` is empty: delete it and `mastered`, and write `master(..)` in the ensures.

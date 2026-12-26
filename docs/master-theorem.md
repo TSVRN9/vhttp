@@ -33,7 +33,7 @@ whose response is owed, and of its pumps while one response is owed at most 100 
 | `replies_due` | `moves` of `Duty::Reply` | E6 | moves-replies-due, refusals-why, refusals-pending |
 | `packets_opened` | `received_ok`: `all_opened` | E4 | cl-recv, e4-end-wide, e4-gen-tried, gate-walk-errors |
 | `errors_answered` | `received_ok`: `errors_seen` | E4, D2 | cl-recv, e4-end-wide, gate-walk-errors |
-| `resets_answered` | `received_ok`: `reset_seen` | E4 | cl-recv, cl-reset-corners |
+| `resets_answered` | `received_ok`: `reset_seen` of the datagrams of `resets_left::reset_corner` alone: the first bytes name a connection there, another life was given the token too, the life was over, or the token's ID was contradicted or retired by then | E4 | cl-recv, cl-reset-corners |
 | `given_answered` | `received_ok` of a datagram that ends in a reset token which the client of a connection that was over gave, and that is none in use | E4 | e4-token-retired, e4-end-wide |
 
 What is no premise, because it follows: `asleep_ok` at a wait, from `lives_asleep` at the clock read that ended it (`assembly::lemma_slept`: nothing was queued and no timer was due,
