@@ -5,7 +5,7 @@ completes the handshake and vanishes leaves HANDSHAKE_DONE, or a response, witho
 next probe. The connection keeps its slot until the clock ends. Clients that do so with every slot (MAX_CONNS) shut the server to all others; each needs an address that can receive, and one handshake.
 RFC 9002 §6.2.1 says otherwise: "The total length of time over which consecutive PTOs expire is limited by the idle timeout."
 
-**Escape.** Each layer was held to "at least three times the current PTO", a lower bound. The upper bound (`woken_by`, MM-170) was then written from the code's own formula. MM-170 was right that a wait may be longer than three plain PTOs; nobody asked
+**Escape.** Each layer was held to "at least three times the current PTO", a lower bound. The upper bound (`woken_by`, MM-170, MM-180) was then written from the code's own formula. MM-170 was right that a wait may be longer than three plain PTOs; nobody asked
 whether the longer one ever ends. The sentence of RFC 9002 above was in no citation. MM-165 closed the same hole for a server that has no idle timeout, by its parameter alone.
 
 **Class.** C6: a deadline that grows with what it waits for. A bound on a time is a bound only if nothing that goes on while one waits can move it.

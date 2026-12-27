@@ -512,13 +512,32 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - `dev.sh` does not run the borrow checker: `match r { Some(d) => Some(d@), .. }` in a ghost argument moves `r`, and only `cargo check`'s neighbour, the whole Verus run, says so. Write `(r->0)@`.
 - **`reveal` of an opaque conjunction for the whole body lets every conjunct loose.** `key_early::lemma_came_acts` needed three of `told_by`'s four and died on three seeds of five after a merge that did not touch it (150% in dev). Splits and
   hides gave 9% to 50%, by the seed; `assert(the three) by { reveal(told_by); }` gave 5.5% on all of seven.
+
+## From cl-wake
+- **Life and acts as parameters, not `let`s in the ensures.** A glue lemma whose contract said `let j = w.who[c]; let f = whole_of(run, units, m)[j]` in each clause ran out at 150%, with any choice of `hide`; with `j` and `f` as
+  parameters and `f == whole_of(..)[j]` in the requires it took 10% (`gone_kept::lemma_end_late`, `lemma_ender_read`).
+- **`hide` can cost more than it saves**: hiding `unit_ok`, `unit_turn` or `holds_back` in a lemma that calls lemmas over them took it over 150%; hiding the recursive folds (`time_of`, `closed_by_us`) in a lemma that only opens a definition took
+  one from 150% to less than half the cap (`gone_tied::lemma_lasted`). Try each alone.
+- **`hide(X)` in a `spinoff_prover` lemma from which nothing reaches `X` crashes the whole crate's check** (`undeclared variable fuel%..`), not dev.sh, which says "reaches nothing here and was left out": take it out. An opaque predicate with `X` inside does not reach it unless the body reveals it, a `requires` of it neither (`run_told`
+  over `server_ok_run`). dev.sh remembers the line per set of targets: name one target more to see whether it still holds, and grep dev's output for it before a whole run (17 minutes lost).
+- **A fact of one unit, over the run, for one field more in an existing record**: `gone::Else` had `till`, got `mute`, and the induction that was there carried it (one conjunct in `state_told`, one in quictls' `call_over`).
+- **A lemma whose requires grew needs its users checked**: dev.sh takes a callee's contract as met. `grep -rn NAME crates` and give the users as targets.
+- **A lemma over the run that a neighbour can push over is two lemmas in one.** `gone_tied::lemma_sent_in_turn` and `lemma_tied` (5% and 24% alone, 150% beside two new specs), `gone_kept::lemma_ender` (150%): hides, no hides and a module of their
+  own did not steady them. One lemma for each fact of one unit, with `hide(server_ok_run)` as its only hide; the induction and the reasoning over sequences in another, whose requires have the facts flat. Then 2%, 20%, 10%, whatever stands beside them.
+- **`reveal` one opaque relation in a body that carries the whole run, and it loops** (`gone_first::lemma_slot_after` 221%): a lemma of three lines that reveals it over its own arguments, called there.
+- **A lemma near the cap is measured on five seeds in a minute: `for i in 0 1 2 3 4; do SEED=$i scripts/dev.sh TARGET; done`.** One seed misleads: a statement `assert` that is true by itself, `hide(due_at)` and `hide(hs_complete)` each looked like a gain on
+  one and were 65% to 130% over five. Put the variants beside each other as lemmas of their own (`lemma_x_a`, `lemma_x_b`) and run them all at once.
+- **Over a big `match` spec (`debt`, `act_ok`) find the one `hide` that counts.** `critic::cut::lemma_fin_debt`: `hide(tls)` alone 6% on all five seeds; hiding the frames, `ending` and `no_path`, or `tls` with twenty others: 150% on all five.
+- **One lemma for "what this unit gave", with the two parts as its result** (`gone_kept::lemma_unit_parts`): three lemmas that each unfolded it took 80% and more, and 20% over its ensures.
 - **Hides again (move 14), measured on glue lemmas.** `quictls::followed::lemma_told_passes`, `lemma_told_stash`, `lemma_followed_receive`: over 150% of the cap with two or three `hide`s, 13% and less without. `shell::roads::lemma_road_at`: 72% to 97%
   with four to six, under 10% without, after five splits that gained nothing. Take the hides out first.
 - **Two whole-crate runs at once do not fit in 15 GB** (6 to 7 GB each): one was killed, and `cmd > log; tail log` reported exit 0 for it. Keep `$?` of the check itself.
+- **A `hide` has a price of its own, and two can cost more than none.** `critic::debt::lemma_due_stream`: 60 to 72% with `hide(tls)`, 124% with `hide(owes_stream)`, out of budget with both, or with either and any third. Its profile showed 376,000
+  instances of `.._nondefault_fuel_definition`, the axiom that a `hide` brings in, and Z3 goes through it again at each case split. Try each `hide` alone before you add one to another. What held: the `match` arm as one equation with no premises (`lemma_stream_debt`, `debt(..Stream..) == (its conjuncts)`, `hide(tls)`: 28 to 30% on five seeds), and the old lemma calls it with `hide(debt)`. To see it: `--log smt --log-dir DIR` on the Verus command, then `z3 smt.qi.profile=true FILE`.
 
 ## A lemma about one arm of a big `match` (cl-audit)
 `master::act_ok` and `master::debt` are matches over every act and every duty, and a lemma that opens one pays for all arms. On the slice of dev.sh, seed 0:
-- State the arm: bind the value (`let x = Act::Pto { k };`) and assert the `match` with that arm alone and `_ => true`: 150% to 4% (`critic::timers::lemma_pto_set`).
+- State the arm: bind the value (`let x = Act::Pto { k };`) and assert the `match` with that arm alone and `_ => true`: 150% to 4% (`critic::timers::lemma_pto_timed`).
 - Bind the duty and assert `debt(..)` and `able(..)` before `reveal(owing)`: about 53%, where five `hide`s gave 150% (`lemma_fin_due`).
 - Move the lemma to the module that imports little: under 17%, same text plus `hide(ending)` (`critic::debt::lemma_fin_due`). Look there first for a lemma that already says it.
 - `hide(tls)` in `critic::debt::lemma_reply_due`: 97% to 52%. A `hide` helps or hurts; measure each by itself.

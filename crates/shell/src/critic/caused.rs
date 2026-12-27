@@ -7,7 +7,7 @@ use vstd::prelude::*;
 use crate::master::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::p10a::{initial_of, rfc_retry_packet};
+use quic::api_spec::p10a::{initial_of, lv, retry_head, retry_key, retry_nonce, rfc_retry_packet};
 #[cfg(verus_keep_ghost)]
 use quic::header::rfc_header;
 use quic::header::SpecHeader;
@@ -114,7 +114,18 @@ pub proof fn lemma_retry_of_an_old_draw_rejects(h: Seq<Ev>, cfg: SpecConfig, at:
     }
 }
 
+/// The connection ID that a Retry gives, by its place in the packet, whatever tag comes after the head.
+#[verifier::spinoff_prover]
+proof fn lemma_retry_place(scid: Seq<u8>, c: Seq<u8>, t: Seq<u8>, tag: Seq<u8>)
+    ensures
+        (retry_head(scid, c, t) + tag).subrange(7 + scid.len() as int, 7 + scid.len() as int + c.len()) == c,
+{
+    let n = 7 + scid.len() as int;
+    assert((retry_head(scid, c, t) + tag).subrange(n, n + c.len()) =~= c);
+}
+
 /// A Retry packet gives one connection ID.
+#[verifier::spinoff_prover]
 proof fn lemma_retry_gives(scid: Seq<u8>, c: Seq<u8>, t: Seq<u8>, d: Seq<u8>, u: Seq<u8>, od: Seq<u8>)
     requires
         c.len() == d.len(),
@@ -122,9 +133,11 @@ proof fn lemma_retry_gives(scid: Seq<u8>, c: Seq<u8>, t: Seq<u8>, d: Seq<u8>, u:
     ensures
         c == d,
 {
-    let n = 7 + scid.len() as int;
-    assert(rfc_retry_packet(scid, c, t, od).subrange(n, n + c.len()) =~= c);
-    assert(rfc_retry_packet(scid, d, u, od).subrange(n, n + d.len()) =~= d);
+    hide(retry_head);
+    hide(crypto::gcm::spec_gcm_seal);
+    let (p, q) = (retry_head(scid, c, t), retry_head(scid, d, u));
+    lemma_retry_place(scid, c, t, crypto::gcm::spec_gcm_seal(retry_key(), retry_nonce(), lv(od) + p, Seq::empty()));
+    lemma_retry_place(scid, d, u, crypto::gcm::spec_gcm_seal(retry_key(), retry_nonce(), lv(od) + q, Seq::empty()));
 }
 
 /// Or one that names a connection there: the client's next Initial would be that one's, which drops it.
