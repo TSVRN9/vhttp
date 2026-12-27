@@ -734,6 +734,7 @@ proof fn lemma_accept_from(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
         c0.cids.add_mark == 0,
         c0.cids.od_add == seq![initial_od(d)->Some_0],
         c0.cids.routed_g == Set::<Seq<u8>>::empty(),
+        c0.cids.tokens_registered.len() == 0,
         c0.cids.dirty_g == 0,
         c0.hs.hs_dl == hs_deadline(now),
         c0.hs.hs_path == path,
