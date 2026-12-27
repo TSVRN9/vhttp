@@ -12,6 +12,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::api_spec::h3s_view::pend_live;
 use crate::api_spec::conn_view::SpecConn;
 use crate::api_spec::h3s_view::SpecPending;
 #[cfg(verus_keep_ghost)]
@@ -570,9 +572,15 @@ pub proof fn lemma_g_same(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
         // The resets on record (`crate::h3s_resets`).
         resets_ok(c0) && c1.v_out_log() == c0.v_out_log() && (c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open) ==> resets_ok(c1),
         // Why each stream of ours was reset (`crate::h3s_why`).
-        forall|gs: Seq<u64>| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
+        forall|gs: crate::h3s_why::Grounds| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
+        // What waits in the queue is still worth its place (`crate::h3s_live`).
+        forall|q: Seq<SpecPending>| pend_live(c0, q) ==> #[trigger] pend_live(c1, q),
 {
-    assert forall|gs: Seq<u64>| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
+    crate::h3s_live::lemma_resets_none(c0, c1);
+    assert forall|q: Seq<SpecPending>| pend_live(c0, q) implies #[trigger] pend_live(c1, q) by {
+        crate::h3s_live::lemma_live_same(c0, c1, q);
+    }
+    assert forall|gs: crate::h3s_why::Grounds| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
         lemma_why_same(c0, c1, gs);
     }
     if resets_ok(c0) && c1.v_out_log() == c0.v_out_log() && (c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open) {
@@ -622,9 +630,17 @@ pub proof fn lemma_g_clear(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
         // The resets on record (`crate::h3s_resets`).
         resets_ok(c0) && c1.v_out_log() == c0.v_out_log() && (c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open) ==> resets_ok(c1),
         // Why each stream of ours was reset (`crate::h3s_why`).
-        forall|gs: Seq<u64>| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
+        forall|gs: crate::h3s_why::Grounds| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
+        // What waits in the queue is still worth its place (`crate::h3s_live`).
+        forall|q: Seq<SpecPending>| pend_live(c0, q) ==> #[trigger] pend_live(c1, q),
 {
-    assert forall|gs: Seq<u64>| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
+    assert(crate::h3s_live::resets_new(c0, c1, None)) by {
+        reveal(crate::h3s_live::resets_new);
+    }
+    assert forall|q: Seq<SpecPending>| pend_live(c0, q) implies #[trigger] pend_live(c1, q) by {
+        crate::h3s_live::lemma_live_same(c0, c1, q);
+    }
+    assert forall|gs: crate::h3s_why::Grounds| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
         lemma_why_same(c0, c1, gs);
     }
     if resets_ok(c0) && c1.v_out_log() == c0.v_out_log() && (c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open) {
