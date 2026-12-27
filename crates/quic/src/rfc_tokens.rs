@@ -16,6 +16,8 @@ use crate::datagram::{PathId, SpecPlain};
 #[allow(unused_imports)]
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
+use crate::rfc_cids::gives;
+#[cfg(verus_keep_ghost)]
 use crate::rfc_conn::{conn_rx_logged, packet_got, packets_got, rx_logged_by, rx_time};
 
 verus! {
@@ -35,10 +37,36 @@ pub open spec fn token_told(l: Seq<RxPkt>, t: Seq<u8>) -> bool {
     exists|i: int, j: int| #[trigger] token_at(l, i, j, t)
 }
 
-/// Every token the connection has recorded came in one of the packets `l`.
+/// Frame `j` of packet `i` of `l` gives the ID `c` as number `s` with the token `t`.
+pub open spec fn cid_at(l: Seq<RxPkt>, i: int, j: int, s: u64, c: Seq<u8>, t: Seq<u8>) -> bool {
+    0 <= i < l.len() && 0 <= j < l[i].p.frames.len() && gives(l[i].p.frames[j], s, c, t)
+}
+
+/// One of the packets `l` gives it.
+pub open spec fn cid_told(l: Seq<RxPkt>, s: u64, c: Seq<u8>, t: Seq<u8>) -> bool {
+    exists|i: int, j: int| #[trigger] cid_at(l, i, j, s, c, t)
+}
+
+/// A token told is a token.
+proof fn lemma_cid_token(l: Seq<RxPkt>, s: u64, c: Seq<u8>, t: Seq<u8>)
+    requires
+        cid_told(l, s, c, t),
+    ensures
+        token_told(l, t),
+{
+    let (i, j) = choose|i: int, j: int| #[trigger] cid_at(l, i, j, s, c, t);
+    assert(token_at(l, i, j, t));
+}
+
+/// Every token the connection has recorded came in one of the packets `l`, with the number and the ID that it is recorded for.
 #[verifier::opaque]
 pub open spec fn recorded_told(q: crate::cid::PeerCids, l: Seq<RxPkt>) -> bool {
-    forall|s: u64| #[trigger] q.received_cids().dom().contains(s) ==> (q.received_cids()[s].1 matches Some(t) ==> token_told(l, t@))
+    forall|s: u64| #[trigger] q.received_cids().dom().contains(s) ==> (q.received_cids()[s].1 matches Some(t) ==> cid_told(
+        l,
+        s,
+        q.received_cids()[s].0,
+        t@,
+    ))
 }
 
 /// Every token registered for the connection, too.
@@ -67,6 +95,17 @@ proof fn lemma_told_more(l: Seq<RxPkt>, a: Seq<RxPkt>, t: Seq<u8>)
     assert(token_at(l + a, i, j, t));
 }
 
+proof fn lemma_cid_more(l: Seq<RxPkt>, a: Seq<RxPkt>, s: u64, c: Seq<u8>, t: Seq<u8>)
+    requires
+        cid_told(l, s, c, t),
+    ensures
+        cid_told(l + a, s, c, t),
+{
+    let (i, j) = choose|i: int, j: int| #[trigger] cid_at(l, i, j, s, c, t);
+    assert((l + a)[i] == l[i]);
+    assert(cid_at(l + a, i, j, s, c, t));
+}
+
 proof fn lemma_recorded_more(q: crate::cid::PeerCids, l: Seq<RxPkt>, a: Seq<RxPkt>, q2: crate::cid::PeerCids)
     requires
         recorded_told(q, l),
@@ -75,9 +114,14 @@ proof fn lemma_recorded_more(q: crate::cid::PeerCids, l: Seq<RxPkt>, a: Seq<RxPk
         recorded_told(q2, l + a),
 {
     reveal(recorded_told);
-    assert forall|s: u64| #[trigger] q2.received_cids().dom().contains(s) && q2.received_cids()[s].1 is Some implies token_told(l + a, (q2.received_cids()[s].1->0)@) by {
+    assert forall|s: u64| #[trigger] q2.received_cids().dom().contains(s) && q2.received_cids()[s].1 is Some implies cid_told(
+        l + a,
+        s,
+        q2.received_cids()[s].0,
+        (q2.received_cids()[s].1->0)@,
+    ) by {
         assert(q.received_cids().dom().contains(s));
-        lemma_told_more(l, a, (q.received_cids()[s].1->0)@);
+        lemma_cid_more(l, a, s, q.received_cids()[s].0, (q.received_cids()[s].1->0)@);
     }
 }
 
@@ -106,6 +150,7 @@ proof fn lemma_registered(o: SpecConn, n: SpecConn, a: Seq<RxPkt>)
             reveal(recorded_told);
             assert(q.received_cids().dom().contains(e[i].0));
             assert(q.received_cids()[e[i].0] == (e[i].1@, e[i].2));
+            lemma_cid_token(n.rx_log, e[i].0, e[i].1@, t@);
         }
     }
 }
@@ -127,6 +172,7 @@ pub proof fn lemma_matched_told(v: SpecConn, t: Seq<u8>)
     reveal(recorded_told);
     assert(q.received_cids().dom().contains(e[i].0));
     assert(q.received_cids()[e[i].0] == (e[i].1@, e[i].2));
+    lemma_cid_token(v.rx_log, e[i].0, e[i].1@, t);
 }
 
 /// A step that processes no packet.
@@ -170,13 +216,18 @@ proof fn lemma_recorded_packet(q: crate::cid::PeerCids, l: Seq<RxPkt>, x: RxPkt,
     let l2 = l.push(x);
     assert(l + seq![x] =~= l2);
     reveal(recorded_told);
-    assert forall|s: u64| #[trigger] q2.received_cids().dom().contains(s) && q2.received_cids()[s].1 is Some implies token_told(l2, (q2.received_cids()[s].1->0)@) by {
+    assert forall|s: u64| #[trigger] q2.received_cids().dom().contains(s) && q2.received_cids()[s].1 is Some implies cid_told(
+        l2,
+        s,
+        q2.received_cids()[s].0,
+        (q2.received_cids()[s].1->0)@,
+    ) by {
         let j = lemma_given_at(q, x.p.frames, q2, s);
         if recorded_as(q, s, q2.received_cids()[s]) {
             assert(q.received_cids().dom().contains(s));
         } else {
             assert(l2[l.len() as int] == x);
-            assert(token_at(l2, l.len() as int, j, (q2.received_cids()[s].1->0)@));
+            assert(cid_at(l2, l.len() as int, j, s, q2.received_cids()[s].0, (q2.received_cids()[s].1->0)@));
         }
     }
 }

@@ -138,7 +138,7 @@ pub open spec fn reset_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
         < h.len() && h[at + 1] is Sent && stateless_reset(h, cfg, ls, at + 1))
 }
 
-/// So also of a datagram that ends in a reset token which the client of a connection that was over gave (`ends_in_given`), and which is none in
+/// So also of a datagram that ends in the reset token of an ID that the client of a connection that was over gave, and that was sent to (`ends_in_given`), and which is none in
 /// use (`ends_in_token`): of every other it is proved (`answered_ok`, `begun_ok`; row e4-token-retired).
 #[verifier::opaque]
 pub open spec fn given_answered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {

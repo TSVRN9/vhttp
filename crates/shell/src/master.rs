@@ -414,10 +414,11 @@ pub open spec fn had_by(l: Life, at: int, m: int) -> bool {
     &&& forall|i: int| m <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) is Tick || l.acts[i] is Sent ==> !before(l.acts[i], at))
 }
 
-/// The datagram `h[at]` ends in a reset token that a connection there takes for one of its client's (`ends_in_token`); or in one that the client of
-/// a connection there gave in a NEW_CONNECTION_ID frame, and that connection was over (`was_over`).
+/// The datagram `h[at]` ends in a reset token that a connection there takes for one of its client's (`ends_in_token`); or in that of an ID that the
+/// client of a connection there gave, that was sent to (`token_sent_by`), and that connection was over (`was_over`). The second arm does not ask
+/// that the ID was not retired (RFC 9000 §10.3.1; row e4-token-retired).
 pub open spec fn ends_in_given(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
-    ends_in_token(h, ls, at) || exists|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && token_given_by(
+    ends_in_token(h, ls, at) || exists|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && token_sent_by(
         h,
         ls[j].acts.take(m),
         ev_data(h[at]),
@@ -431,10 +432,15 @@ pub open spec fn was_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int, at: int)
     crate::over::over_since(l, m) && end_known(h, cfg, l, l.acts.take(m), at)
 }
 
-/// `d` ends in a token that the client gave by the acts `a`, whatever became of the ID it is for.
-pub open spec fn token_given_by(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>) -> bool {
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# An endpoint MUST NOT check for any stateless reset tokens associated
+//# with connection IDs it has not used or for connection IDs that have
+//# been retired.
+/// `d` ends in the token of an ID that the client gave by the acts `a`, and that a datagram of them went to, retired since or not.
+pub open spec fn token_sent_by(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>) -> bool {
     d.len() >= 21 && exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches
-        SpecFrame::NewConnectionId { reset_token, .. } && reset_token == d.skip(d.len() - 16))
+        SpecFrame::NewConnectionId { cid, reset_token, .. } && reset_token == d.skip(d.len() - 16) && exists|n: int, to: Addr|
+        0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to))
 }
 
 /// The turns in which a connection that has something to do may be passed over for others.

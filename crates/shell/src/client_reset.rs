@@ -25,7 +25,7 @@ use quic::frame::SpecFrame;
 use quic::h3s_event::AppEvent;
 use quic::rfc_cids::{gives, told_prior};
 use quic::rfc_conn::{frames_of as rx_specs, log_frames, rx_of};
-use quic::rfc_resets::{reset_by as token_by, reset_told};
+use quic::rfc_resets::{reset_by as token_by, reset_told, sent_by, token_sent};
 use quic::route::{ConnId, SpecRoute};
 use quictls::api::qs_reset_step;
 use quictls::api_spec::qs_credit::plain_frames;
@@ -101,6 +101,30 @@ proof fn lemma_times_in(fs: Seq<Fr>, f: SpecFrame) -> (i: int)
     } else {
         lemma_times_in(fs.drop_last(), f)
     }
+}
+
+/// The connection `q`, whose logs are the acts `a`, sent to the ID whose token `t` is: the acts have it as `token_sent_by` does.
+#[verifier::spinoff_prover]
+pub proof fn lemma_sent_acts(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq<u8>)
+    requires
+        bare(frames_in(h, a)) == rx_specs(rx_of(q.h3s.conn.rx_log)),
+        sents(a) == sent_log(q),
+        d.len() >= 21,
+        token_sent(q.h3s.conn, d.skip(d.len() - 16)),
+    ensures
+        token_sent_by(h, a, d),
+{
+    let (v, t, fs) = (q.h3s.conn, d.skip(d.len() - 16), frames_in(h, a));
+    let (g, out) = (rx_specs(rx_of(v.rx_log)), v.out_log);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
+    let (i, s, c) = choose|i: int, s: u64, c: Seq<u8>| #[trigger] sent_by(g, out, i, s, c, t);
+    assert(bare(fs)[i] == fs[i].f);
+    lemma_out_log(h, a, out);
+    let x = choose|x: int| 0 <= x < out.len() && (#[trigger] out[x]).packets.len() > 0 && out[x].packets[0].dcid == c;
+    assert(sent_log(q)[x] == out[x].packets);
+    let n = lemma_sent_act(a, x);
+    let to = ev_peer(h[a[n]->Sent_at]);
+    assert(sent_with(h, a[n], c, to));
 }
 
 /// The connection `q`, whose logs are the acts `a`, was told the token `t`: the acts have it as `is_reset_to` does.

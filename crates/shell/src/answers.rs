@@ -301,25 +301,6 @@ pub proof fn lemma_frame_from(h: Seq<Ev>, a: Seq<Act>, i: int) -> (x: (int, int)
     }
 }
 
-/// And the other way.
-pub proof fn lemma_frame_there(h: Seq<Ev>, a: Seq<Act>, m: int, n: int) -> (i: int)
-    requires
-        0 <= m < a.len(),
-        a[m] matches Act::Opened { p, .. } && 0 <= n < p.frames.len(),
-    ensures
-        0 <= i < frames_in(h, a).len(),
-        frames_in(h, a)[i].f == a[m]->Opened_p.frames[n],
-    decreases a.len(),
-{
-    let b = a.drop_last();
-    if m == a.len() - 1 {
-        frames_in(h, b).len() + n
-    } else {
-        assert(b[m] == a[m]);
-        lemma_frame_there(h, b, m, n)
-    }
-}
-
 /// A token the connection's log has is in one of the packets its life opened.
 #[verifier::spinoff_prover]
 pub proof fn lemma_token_act(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, l: Life, log: Seq<quictls::glue::TlsCall>, t: Seq<u8>) -> (x: (int, int))
@@ -395,7 +376,7 @@ pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         assert(ends_in_token(h, ls, n));
     } else {
         crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
-        assert(had_by(ls[j], n, e) && token_given_by(h, ls[j].acts.take(e), d));
+        assert(had_by(ls[j], n, e) && token_sent_by(h, ls[j].acts.take(e), d));
     }
 }
 

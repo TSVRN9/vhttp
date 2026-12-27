@@ -94,7 +94,7 @@ proof fn lemma_twin_token(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Li
     let (j, e) = if token {
         choose|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && reset_ok(h, ls[j].acts.take(m), at)
     } else {
-        choose|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && token_given_by(h, ls[j].acts.take(m), ev_data(h[at]))
+        choose|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && token_sent_by(h, ls[j].acts.take(m), ev_data(h[at]))
             && was_over(h, cfg, ls[j], m, at)
     };
     lemma_twin(h, ls, ms, j);

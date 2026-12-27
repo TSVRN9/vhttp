@@ -156,6 +156,26 @@ pub proof fn lemma_worn(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
     }
 }
 
+/// The token of an ID sent to, without loss recovery's acts.
+#[verifier::spinoff_prover]
+pub proof fn lemma_sent_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, d: Seq<u8>)
+    requires
+        alike(l, m, a, b),
+        token_sent_by(h, a, d),
+    ensures
+        token_sent_by(h, b, d),
+{
+    lemma_folds(h, cfg, l, m, a, b);
+    let g = frames_in(h, a);
+    let i = choose|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::NewConnectionId { cid, reset_token, .. } && reset_token
+        == d.skip(d.len() - 16) && exists|n: int, to: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to));
+    let cid = g[i].f->NewConnectionId_cid;
+    let (n, to) = choose|n: int, to: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to);
+    let k = lemma_act_in(a, b, n);
+    assert(sent_with(h, b[k], cid, to));
+    assert(frames_in(h, b)[i] == g[i]);
+}
+
 /// What a Stateless Reset needs of the acts before it.
 #[verifier::spinoff_prover]
 pub proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)

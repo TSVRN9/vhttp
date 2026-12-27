@@ -98,6 +98,33 @@ pub proof fn lemma_spent_token_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
     }
 }
 
+/// An ID that nothing was sent to excuses nothing, its connection over or not (RFC 9000 §10.3.1: MUST NOT check for it).
+#[verifier::spinoff_prover]
+pub proof fn lemma_unused_token_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        forall|j: int, m: int, i: int, n: int| #![trigger had_by(ls[j], at, m), frames_in(h, ls[j].acts.take(m))[i], ls[j].acts[n]]
+            had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && 0 <= n < m && 0 <= i < frames_in(h, ls[j].acts.take(m)).len() ==> (
+            (frames_in(h, ls[j].acts.take(m))[i].f matches SpecFrame::NewConnectionId { reset_token, .. } && reset_token == ev_data(h[at]).skip(
+                ev_data(h[at]).len() - 16,
+            )) ==> !(ls[j].acts[n] matches Act::Sent { ps, .. } && ps.len() > 0 && ps[0].dcid == frames_in(
+                h,
+                ls[j].acts.take(m),
+            )[i].f->NewConnectionId_cid)),
+    ensures
+        !ends_in_given(h, cfg, ls, at),
+{
+    let d = ev_data(h[at]);
+    assert forall|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) implies !reset_ok(h, ls[j].acts.take(m), at)
+        && !token_sent_by(h, ls[j].acts.take(m), d) by {
+        let a = ls[j].acts.take(m);
+        assert forall|i: int, n: int, to: Addr, cid: Seq<u8>| 0 <= i < frames_in(h, a).len() && 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to)
+            implies !((#[trigger] frames_in(h, a)[i]).f matches SpecFrame::NewConnectionId { cid: c, reset_token, .. } && c == cid
+            && reset_token == d.skip(d.len() - 16)) by {
+            assert(a[n] == ls[j].acts[n]);
+        }
+    }
+}
+
 /// With no connection there, nobody gave a token.
 pub proof fn lemma_none_given(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires

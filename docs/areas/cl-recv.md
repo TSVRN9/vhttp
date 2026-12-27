@@ -25,9 +25,9 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 ## The excuse `ends_in_given`
 
 `received_ok` lets a server leave a datagram that ends in the reset token of a connection there, if something was sent to the ID that the token is for and that ID is not retired (`ends_in_token`, RFC 9000 §10.3.1).
-`answered_ok` and `begun_ok` excuse that, and one thing more: the token of a connection that was over (`master::was_over`: from then on it takes in nothing and sends nothing but its close, and there is a reason for it). Row e4-token-table, closed. How:
+`answered_ok` and `begun_ok` excuse that, and one thing more: the token of an ID that was sent to (`token_sent_by`), of a connection that was over (`master::was_over`: from then on it takes in nothing and sends nothing but its close, and there is a reason for it). Row e4-token-table, closed; row e4-token-retired has what is left. How:
 
-- The route table gets a slot's tokens from the poll of its updates, when they are the ones looked for (`v_tokens_in_sync`). `quic::rfc_resets::tokens_held` says that each of an open connection is one to take by its two logs. The poll gives it
+- The route table gets a slot's tokens from the poll of its updates, when they are the ones looked for (`v_tokens_in_sync`). `quic::rfc_resets::tokens_held` says that each is of an ID sent to, and that each of an open connection is one to take by its two logs. The poll gives it
   (`lemma_polled_held`); a call that receives nothing keeps it, since what was sent stays sent and we retire only what the client told us to (`lemma_held_on`; `quictls::held` for `transmit` and the shell's answers).
 - It is in the units' invariant (`slot_base`) and in `slot_sound`, which `unit_turn` has when a datagram comes.
 - The acts are the life's at that view: `had_by(l, at, m)` cuts them there. `acts_before` would add packets that were kept for their keys and processed later.
