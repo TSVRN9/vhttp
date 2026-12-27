@@ -265,6 +265,7 @@ or because no value is left between the bounds they give (`tv_few`).
 | a bit that a branch asked for as `y & (1 << s)` is the same as `(y >> s) & 1`, which the other side may have asked for | `ef_taken` |
 | with no comparison left to tell two ways apart by, the lowest bit of a word does: a mask made of it as `b - 1` or as `-b` | `ef_same::open_cmp` |
 | a place is off so many bytes from another where the facts put larger places apart: an area in a caller's frame, and an argument that is off all of that frame | `ef_gap::off_x` |
+| two terms are one where only one of them has been rewritten by the facts: a part that they bound where it stands for itself, and not inside the register around it (the round constant of AES' key schedule) | `ef_same::crossed` |
 | `c - x` lies between the differences of the bounds where `x` is no more than `c`: an index beside a counter that goes down | `ef_iv::less_it` |
 | the variant of an enum whose tag is in the unused values of a field, `((x + a < n) * (x + b)) == k`, is a question of `x` | `tv_rule_tag` |
 | a load whose upper bytes are cut off is a load of fewer bytes; a byte moved up inside a wider load, and a question of some bits of `c - x`, are of the byte and of `x` | `tv_rule_swap` |

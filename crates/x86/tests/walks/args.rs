@@ -97,8 +97,12 @@ fn least(a: &mut Arena, fs: &Vec<Fact>, t: usize) -> u64 {
     x86::tv_term::range(a, fs, t).0.max(x86::ef_same::is_val(a, fs, l, 0) as u64)
 }
 
-/// The ranges that hold for both.
-fn wider(x: &mut (u64, u64), y: &(u64, u64)) { *x = (if x.0 == 0 || y.0 == 0 { 0 } else { x.0.max(y.0) }, x.1.min(y.1)) }
+/// The ranges that hold for both. A range that is one number is that number; two numbers are below a power of two again, so that a range grows a few times only.
+fn wider(x: &mut (u64, u64), y: &(u64, u64)) {
+    if x == y { return; }
+    let up = |h: u64| h.checked_next_power_of_two().unwrap_or(0);
+    *x = (if x.0 == 0 || y.0 == 0 { 0 } else { up(x.0).max(up(y.0)) }, x.1.min(y.1))
+}
 
 /// What fits at the call `h`, by the entry `c` that rustc's convention gives.
 pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, u: &Fun, stk: u64, c: &Stop) -> Option<Fits> {
@@ -148,7 +152,7 @@ pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, u: &Fun, stk: u64, c: &Stop) -> Optio
                 w.push(In::Any);
             }
             v.of[o].push(w);
-            v.hi[o].push(if let CK::Int(t) = y.cs[i].k { (top(&mut a, fs, t, x.cs[i].n), least(&mut a, fs, t)) } else { (0, 0) });
+            v.hi[o].push(if let CK::Int(t) = y.cs[i].k { match known(&a, fs, t) { Some(k) if k < u64::MAX => (k + 1, k), _ => (top(&mut a, fs, t, x.cs[i].n), least(&mut a, fs, t)) } } else { (0, 0) });
         }
     }
     for (i, f) in c.facts.iter().enumerate() { if !facts_join(&c.a, &vec![Fact { t: f.t, v: f.v }], &ids, Ghost::assume_new(), &mut a, fs) {
@@ -249,6 +253,14 @@ impl Fits {
             for (i, h) in ws.iter().enumerate() {
                 let CK::Int(t) = r.st.obs[o].cs[i].k else { continue };
                 if matches!(r.a.ns[t], Node::Const(_)) { continue; }
+                // one number: MIR has it, and so has the register, where the code has not the number in it instead
+                if h.0 != 0 && h.0 == h.1 + 1 {
+                    let z = konst(&mut r.a, h.1);
+                    r.st.obs[o].cs[i].k = CK::Int(z);
+                    r.facts.retain(|f| f.t != t);
+                    r.facts.push(Fact { t, v: h.1 });
+                    continue;
+                }
                 if h.1 != 0 {
                     let z = konst(&mut r.a, h.1);
                     let l = x86::tv_term::bin(&mut r.a, Op::Lt, t, z, 8);

@@ -559,7 +559,9 @@ enum At { Cut(usize), Ret(usize) }
 
 /// All functions in one table (`ALL`): from the entries the walk finds the calls, a site is made for each, and it goes on after the returns.
 #[test]
-fn all_functions() {
+fn all_functions() { deep(all) }
+
+fn all() {
     if std::env::var("ALL").is_err() { return; }
     let Some(In { m, img, ss, nm }) = load() else { return };
     let (re, rts) = runtime(&img, &ss, &nm);
@@ -733,7 +735,7 @@ fn all_functions() {
                         if matches!(l.r, Rou::Exit | Rou::Sys { .. }) && std::env::var("SHOW").is_ok() { for &k in &mine { let y = &t.t.leafs[k]; eprintln!("  SYS {:x} {}: {}", h.m.pc, s.name, join::missed_leaf(&t.c, t.t.funs, y, &t.t.cuts[y.to], h)); } }
                         // with the one that has most in common with it
                         let with = |k: usize| { let y = &t.t.leafs[k]; (k, if l.r != y.r { Err("too many calls of a leaf") } else { join::together(&y.c0, &l.c0, Some([&y.y.d1, &l.y.d1])).map(|(c, d, n)| (c, d.unwrap(), flagged(n, &mut flags[f].clone()))) }) };
-                        let rs: Vec<_> = std::thread::scope(|w| { let hs: Vec<_> = mine.iter().map(|&k| { let with = &with; w.spawn(move || with(k)) }).collect(); hs.into_iter().map(|h| h.join().unwrap()).collect() });
+                        let rs: Vec<_> = std::thread::scope(|w| { let hs: Vec<_> = mine.iter().map(|&k| { let with = &with; w.spawn(move || deep(|| with(k))) }).collect(); hs.into_iter().map(|h| h.join().unwrap()).collect() });
                         let (k, r) = rs.into_iter().min_by_key(|(_, r)| r.as_ref().map_or((1, 0, 0, 0), |(c, _, n)| (0, *n, c.nv, usize::MAX - c.facts.len()))).unwrap();
                         let ways = t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && alike(&y.c0.st, &l.c0.st)).count();
                         if ways < 3 * WAYS && r.as_ref().is_ok_and(|r| r.2 >= 1000) && [&l.c0, &l.y.c1, &lc].iter().all(|c| x86::ef_table::stop_x(t.t.funs, c)) { first(&l, t.t.leafs.len() + calls.len()); calls.push((l, lc)); again.push(i); continue }
@@ -838,6 +840,15 @@ fn all_functions() {
                     Some(x) if t.t.sites.iter().filter(|y| (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc) && alike(&y.st, &x.st)).count() >= WAYS => {
                         let mine: Vec<usize> = (0..t.t.sites.len()).filter(|&k| { let y = &t.t.sites[k]; (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc) && alike(&y.st, &x.st) && !joined.iter().any(|(j, _)| *j == k) }).collect();
                         if mine.is_empty() { again.push(i); continue }
+                        // an array of the frame that the machine goes through by a register, a call in each lap: a slot is at a fixed place
+                        if indexed(&dis(&bytes(&img, s.at, s.size), s.at)) {
+                            let to = h.st.frs.last().unwrap().inst;
+                            let ps: Vec<_> = walks::arrays(&h).1.into_iter().filter(|(p, n)| p.inst != to && *n <= p.pos && p.pos <= t.t.funs[f].g.stk && !t.rd.spots.iter().chain(moved.iter().map(|(x, _)| x)).any(|q| (q.root, q.up, q.inst, q.loc) == (p.root, p.up, p.inst, p.loc))).collect();
+                            if !ps.is_empty() {
+                                if std::env::var("SHOW").is_ok() { eprintln!("ARRAY {} {:?}", s.name, ps.iter().map(|(p, n)| (p.up, p.inst, p.loc, p.pos, *n)).collect::<Vec<_>>()); }
+                                moved.extend(ps); fresh.insert(f); continue;
+                            }
+                        }
                         let v: Vec<_> = mine.iter().map(|&k| (k, join::sites(&t.t.sites[k], &x))).collect();
                         match v.into_iter().map(|(k, r)| r.map(|r| (k, r))).reduce(|a, b| match (a, b) { (Ok(a), Ok(b)) => Ok(if (a.1.nv, usize::MAX - a.1.facts.len()) <= (b.1.nv, usize::MAX - b.1.facts.len()) { a } else { b }), (Ok(a), _) => Ok(a), (_, b) => b }).unwrap() {
                             Ok((_, y)) if !x86::ef_table::site_x(t.t.funs, &y) => "a joined site that is none",

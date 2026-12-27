@@ -505,3 +505,25 @@ fn a_block_begins_at_a_multiple() {
     let fs = vec![fs[0], Fact { t: y, v: 1 }];
     assert_eq!(x86::tv_case::decide(&mut a, &fs, x), Some(1));
 }
+
+/// Twice a byte in its field, as MIR works it out of the byte and the machine of the register that holds the byte.
+#[test]
+fn a_byte_doubled_in_its_register() {
+    let mut a = Arena { ns: vec![] };
+    let v = intern(&mut a, Node::Var(40));
+    let b = x86::tv_term::low(&mut a, 1, v);
+    let d = bin_c(&mut a, Op::Mul, b, 2, 8);
+    let d = x86::tv_term::low(&mut a, 1, d);
+    let e = bin_c(&mut a, Op::Mul, v, 2, 8);
+    let e = x86::tv_term::low(&mut a, 1, e);
+    let fs = vec![];
+    assert!(x86::ef_same::same_val(&mut a, &fs, e, d, x86::ef_same::NEST), "low");
+    let h = bin_c(&mut a, Op::Shr, b, 7, 8);
+    let i = bin_c(&mut a, Op::Shr, v, 7, 8);
+    let i = bin_c(&mut a, Op::And, i, 1, 8);
+    assert!(x86::ef_same::same_val(&mut a, &fs, i, h, x86::ef_same::NEST), "high");
+    let (h, i) = (bin_c(&mut a, Op::Mul, h, 0x1b, 8), bin_c(&mut a, Op::Mul, i, 0x1b, 8));
+    assert!(x86::ef_same::same_val(&mut a, &fs, i, h, x86::ef_same::NEST), "times");
+    let (x, y) = (bin(&mut a, Op::Xor, d, h, 8), bin(&mut a, Op::Xor, e, i, 8));
+    assert!(x86::ef_same::same_val(&mut a, &fs, y, x, x86::ef_same::NEST), "both");
+}

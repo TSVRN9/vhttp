@@ -644,6 +644,11 @@ impl J<'_> {
         if below && !deep {
             return (0..2).all(|s| self.back(s, f.t).is_some_and(|t| known(&self.a[s], self.f[s], t) == Some(f.v) || match self.a[s].ns[t] {
                 Node::Bin(Op::Lt, x, y) => { let (r, c) = (x86::tv_term::range(&self.a[s], self.f[s], x), x86::tv_term::range(&self.a[s], self.f[s], y)); if f.v == 1 { r.1 < c.0 } else { r.0 >= c.1 } }
+                // `x + c < c` is written as the carry of the sum
+                Node::Bin(Op::Eq, l, z) if matches!(self.a[s].ns[z], Node::Const(0)) => match self.a[s].ns[l] {
+                    Node::Bin(Op::Lt, x, y) => { let (r, c) = (x86::tv_term::range(&self.a[s], self.f[s], x), x86::tv_term::range(&self.a[s], self.f[s], y)); if f.v == 0 { r.1 < c.0 } else { r.0 >= c.1 } }
+                    _ => false,
+                },
                 _ => false,
             } || matches!(self.a[s].ns[t], Node::Bin(Op::Lt, x, _) if matches!(self.a[s].ns[x], Node::Low(1, _))) && super::trial::is(&mut self.a[s], self.f[s], t, f.v)));
         }
@@ -1355,6 +1360,8 @@ pub fn missed_enter(us: &[Fun], s: &Site, c: &Stop, h: &x86::ef_walk::Hit) -> St
     let fs = &h.facts;
     let bs: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
     let Some((d, _)) = x86::ef_match::called_from(&a, &h.m) else { return "no return address".into() };
+    // what the walk knows of the arguments there (`ef_beneath`)
+    let fs = &x86::ef_beneath::beneath_x(Ghost::assume_new(), Ghost::assume_new(), u, &mut a, fs, &h.m, c, d, u2.g.stk);
     let Some(e) = x86::ef_match::at_call(s, 0, c, d, u2.area.is_some(), x86::ef_bare::argc_x(&u2.g.gs), &mut a, &h.facts, &h.m, &h.st) else { return "no proposal".into() };
     if !x86::ef_enter::has_left_x(u, u2, s.to == s.f, d) { return format!("the stack: need {:x} of {:x}, at {d:x}, rec {:x}", u2.need, u.need, u2.rec); }
     let mut s2 = entry_ids(&mut a, h);
@@ -1383,7 +1390,7 @@ pub fn missed_enter(us: &[Fun], s: &Site, c: &Stop, h: &x86::ef_walk::Hit) -> St
         }
         if h.m.log.len() + h.st.log.len() > 12 {
             let far = |l: &[Wr]| l.iter().enumerate().filter(|(_, w)| x86::ef_match::past(&h.a, w.at, V_RSP).is_none()).map(|(i, w)| format!("{i}: {}@{} = {}", w.n, show(&h.a, w.at, 6), show(&h.a, w.t, 5))).collect::<Vec<_>>().join(", ");
-            if std::env::var("SHOW").is_ok() { eprintln!("  KNOWN {}", fs.iter().map(|f| format!("{} = {:x}", show(&h.a, f.t, 6), f.v)).collect::<Vec<_>>().join("; ")); }
+            if std::env::var("SHOW").is_ok() { eprintln!("  KNOWN {}", fs.iter().map(|f| format!("{} = {:x}", show(&a, f.t, 6), f.v)).collect::<Vec<_>>().join("; ")); }
             if std::env::var("SHOW").is_ok() { eprintln!("  OFF THE FRAME, machine {}\n  OFF THE FRAME, MIR {}", far(&h.m.log), far(&h.st.log)); } return format!("the writes: {} and {} writes, {} places are not the same: {}", h.m.log.len(), h.st.log.len(), odd.len(), odd.iter().take(12).cloned().collect::<Vec<_>>().join(", ")); }
         return format!("the writes: {} | MIR {}", l(&a, &h.m.log), l(&a, &h.st.log));
     }
@@ -1396,9 +1403,9 @@ pub fn missed_enter(us: &[Fun], s: &Site, c: &Stop, h: &x86::ef_walk::Hit) -> St
     }
     let part = {
         use x86::ef_enter::*;
-        if !lends_x(&h.a, fs, u, u2, &e, &h.st) { "a local that others may see is not known to be beside the area lent" }
-        else if !x86::ef_bared::bares_off_x(s, u, &h.a, fs, &h.st) { "a local that others may see is not known to be beside a bare place" }
-        else if !places_x(&h.a, &bs, &h.m, e.d, &e.ar, lent) { "the place of the frame or of the area" }
+        if !lends_x(&a, fs, u, u2, &e, &h.st) { "a local that others may see is not known to be beside the area lent" }
+        else if !x86::ef_bared::bares_off_x(s, u, &a, fs, &h.st) { "a local that others may see is not known to be beside a bare place" }
+        else if !places_x(&a, &bs, &h.m, e.d, &e.ar, lent) { "the place of the frame or of the area" }
         else if !mir_sizes_x(u, u2, s, c, &e, &h.st) { "the sizes of MIR's state" }
         else if !site_slots_x(u, s, &e) { "a slot" }
         else if !x86::ef_bared::bare_sizes_x(u, u2, s, &e) { "a bare place" }

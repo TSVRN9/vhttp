@@ -700,6 +700,14 @@ fn sums(a: &mut Arena, Ghost(fs): Ghost<Seq<Fact>>, x: usize, y: usize) -> (r: b
     r
 }
 
+/// `x` and `y`, which are `u` and `w`, by one of them as it was and the other rewritten.
+fn crossed(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, u: usize, w: usize) -> (r: bool)
+    requires old(a).wf(), old(a).has(x), old(a).has(y), old(a).has(u), old(a).has(w), facts_in(old(a).ns@, fs@), same(old(a).ns@, fs@, u, x), same(old(a).ns@, fs@, w, y),
+    ensures final(a).wf(), final(a).ns@ == old(a).ns@, r ==> same(old(a).ns@, fs@, u, w),
+{
+    one_val(a, fs, u, y) || cong(a, fs, u, y) || crate::ef_bits::by_bits(a, fs, u, y, 4) || one_val(a, fs, x, w) || cong(a, fs, x, w) || crate::ef_bits::by_bits(a, fs, x, w, 4)
+}
+
 /// **`x` and `y` have one value where the facts hold.** The arena is left as it was.
 pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) -> (r: bool)
     requires old(a).wf(), old(a).has(x), old(a).has(y), facts_in(old(a).ns@, fs@),
@@ -720,8 +728,23 @@ pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) ->
     let w = crate::tv_case::settle(a, fs, y);
     let ghost a2 = *a;
     proof { lemma_ext_trans(a0, a1, a2); lemma_facts_ext(a0, a2, fs@); }
+    proof {
+        assert forall|q: Rho| #[trigger] facts_ok(a2.ns@, q, fs@) implies val(a2.ns@, q, u) == val(a2.ns@, q, x) && val(a2.ns@, q, w) == val(a2.ns@, q, y) by {
+            assert(facts_ok(a0.ns@, q, fs@));
+            assert(facts_ok(a1.ns@, q, fs@));
+            assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
+            assert(val(a2.ns@, q, w) == val(a1.ns@, q, y));
+            lemma_ext_val(a0, a1, q, x);
+            lemma_ext_val(a1, a2, q, x);
+            lemma_ext_val(a1, a2, q, u);
+            lemma_ext_val(a0, a1, q, y);
+            lemma_ext_val(a1, a2, q, y);
+        }
+    }
     // what the first rewriting brought to light the facts may tell more of
-    let r1 = one_val(a, fs, u, w) || value(a, fs, u, w) || cong(a, fs, u, w) || crate::ef_shls::pows(a, fs, u, w) || sums(a, Ghost(fs@), u, w) || ((u != x || w != y) && eq_under(a, fs, u, w));
+    // (or of the one alone: a part that the facts bound where it stands for itself, and not where it is asked for in the register around it)
+    let r1 = one_val(a, fs, u, w) || value(a, fs, u, w) || cong(a, fs, u, w) || crate::ef_shls::pows(a, fs, u, w) || sums(a, Ghost(fs@), u, w)
+        || (u != x && w != y && crossed(a, fs, x, y, u, w)) || ((u != x || w != y) && eq_under(a, fs, u, w));
     let ghost a3 = *a;
     proof { lemma_ext(a2, a2); lemma_ext_trans(a0, a2, a3); lemma_facts_ext(a0, a3, fs@); }
     let mut r = r1;

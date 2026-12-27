@@ -1352,8 +1352,38 @@ fn bare(h: &x86::ef_walk::Hit, u: &Fun, lent: Option<(u64, u64)>, d: u64) -> Vec
     v
 }
 
+/// The node at a call with MIR's own terms in the slots and in the registers that the callee keeps, where those hold a value of MIR's that each side has put together in its own way: joined with
+/// another call, the two would have a name each, and nothing would tell that these are one.
+pub fn alike(h: &x86::ef_walk::Hit) -> x86::ef_walk::Hit {
+    let mut h = x86::ef_walk::Hit { f: h.f, to: h.to, leaf: None, haul: h.haul, a: Arena { ns: h.a.ns.clone() }, facts: h.facts.clone(), m: x86::tv_mx::ms_clone(&h.m, h.m.pc), st: x86::ef_end::st_copy(&h.st) };
+    let made = |a: &Arena, t: usize| matches!(a.ns[t], Node::Bin(..) | Node::Low(..));
+    let mut has: Vec<(usize, usize)> = vec![];
+    for o in h.st.obs.iter().filter(|o| o.live) { for c in &o.cs { if let CK::Int(t) = c.k { if made(&h.a, t) && !has.contains(&(t, c.n)) { has.push((t, c.n)); } } } }
+    has.retain(|(t, n)| *n >= 8 || x86::tv_term::range(&h.a, &h.facts, *t).1 >> (8 * n) == 0);
+    if has.is_empty() || has.len() > 200 { return h; }
+    // which slot or register, its term and its size
+    let mut of: Vec<(Result<usize, usize>, usize, usize)> = h.m.stk.iter().enumerate().map(|(k, s)| (Ok(k), s.t, s.n as usize)).chain([3, 5, 12, 13, 14, 15].map(|r| (Err(r), h.m.g[r], 8))).collect();
+    of.retain(|x| made(&h.a, x.1) && !has.iter().any(|y| y.0 == x.1));
+    if of.is_empty() { return h; }
+    let vs = trial::prints(&h.a, &h.facts, has.iter().map(|x| x.0));
+    let ws = trial::prints(&h.a, &h.facts, of.iter().map(|x| x.1).collect::<Vec<_>>().into_iter());
+    for (x, w) in of.iter().zip(ws) {
+        // (a number below 256 is many things)
+        for k in (0..has.len()).filter(|k| vs[*k] == w && (x.0.is_err() || has[*k].1 == x.2)) {
+            if !trial::same(&mut h.a, &h.facts, x.1, has[k].0, x86::ef_same::NEST) {
+                if std::env::var("SHOW").is_ok() { eprintln!("  ALIKE {:x} {:?}: {} and {}", h.m.pc, x.0, super::term(&h.a, x.1), super::term(&h.a, has[k].0)); }
+                continue;
+            }
+            match x.0 { Ok(i) => h.m.stk[i].t = has[k].0, Err(r) => h.m.g[r] = has[k].0 }
+            break;
+        }
+    }
+    h
+}
+
 /// The site for a call at the node `h`, of a function that is `area` bytes of the caller's memory for its result.
 pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
+    let h = &alike(h);
     let (st, m) = (&h.st, &h.m);
     let n = st.frs.len() - 1;
     let (d, pc) = x86::ef_match::called_from(&h.a, m)?;
