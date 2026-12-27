@@ -98,6 +98,8 @@ pub open spec fn unbroken(v: SpecQuicServer) -> bool {
     &&& v.h3s.conn.v_phase_spec() is Open ==> clean(v)
     &&& h3_on(v)
     &&& refused_said(v.h3s.conn, v.log)
+    // no Initial packet was processed after a Handshake one (RFC 9001 §4.9.1)
+    &&& crate::api_spec::qs_link::initials_early(crate::api_spec::qs_acts::got_pkts(v.log))
     &&& quic::rfc_conn::conn_lawful(v.h3s.conn)
 }
 

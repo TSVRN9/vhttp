@@ -165,13 +165,14 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
     &&& x is Tick || x is Opened || x is Sent ==> settled(h, cfg, l, a) || ending(h, cfg, l, a)
     &&& match x {
         Act::Tick { at } => 0 <= at < h.len() && h[at] is Clock,
-        Act::Opened { at, off, gen, seen, p } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && opened_ok(h, cfg, l, a, at, off, gen, seen, p),
+        Act::Opened { at, off, gen, seen, p } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && opened_ok(h, cfg, l, a, at, off, gen, seen, p)
+            && !keys_gone(h, cfg, l, a, p.kind),
         // one is enough: it ends the connection
         Act::Refused { at, off, gen, seen, p, code } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && still_up(h, cfg, l, a, x)
-            && refused_ok(h, cfg, l, a, at, off, gen, seen, p, code),
+            && refused_ok(h, cfg, l, a, at, off, gen, seen, p, code) && !keys_gone(h, cfg, l, a, p.kind),
         Act::Tls { level, data, rand } => tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
         Act::Read { id, n, fin } => id % 2 == 0 && read_ok(h, a, id, n, fin),
-        Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id),
+        Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id) && !error_known(h, a, id),
         Act::Acked { k, pn } => find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, a, y) && fated(h, cfg, l, a, y)
             == Some(false),
         Act::Lost { k, pn, est } => lost_ok(h, cfg, l, a, k, pn, est),
@@ -1186,7 +1187,8 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::client_reset::acts_reset(h, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> gone_known(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::spent::dgrams_unspent(h, cfg, #[trigger] ls[j])
-    &&& forall|j: int| 0 <= j < ls.len() ==> closes_first(h, cfg, #[trigger] ls[j]) && theirs_last(h, cfg, ls[j]) && resets_last(ls[j]) && closes_timely(h, cfg, ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> stays_home(h, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> closes_first(h, cfg, #[trigger] ls[j]) && closes_timely(h, cfg, ls[j]) && theirs_last(h, cfg, ls[j]) && resets_last(ls[j])
 }
 
 /// The first part of them: all but why the server closed, that an error ended a connection, which keys were in use, whose the tokens and IDs

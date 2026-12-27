@@ -1089,6 +1089,7 @@ proof fn lemma_again_wired(r: Run)
 pub open spec fn probe_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to)
     &&& current_path(h, cfg, l, a) == to && validated(h, a, to) && probes(h, a) > 0
+    &&& at_home(h, a, to)
 }
 
 /// `sent_allowed` of a probe: a datagram of 1-RTT packets that a timeout lets past the window, on the client's validated path.

@@ -70,7 +70,7 @@ import hashlib, importlib.util, os, re, sys
 
 # sha256 of the allowlist's non-comment lines, sorted and joined by newlines: any change to the vouched-for set (a
 # new line, a swap, an edited reason) needs this constant changed in the same diff, so it is reviewed
-ALLOW_DIGEST = 'af759554607c0ee2b71f1d7bdafafd328d1f615cba693f53cafff4c479ea5ccc'
+ALLOW_DIGEST = '4f4ac5b3584236b087b5bbe57d1625dd89eb22ddc32b903040a6c30dfea1cd91'
 VSTD_TYPES = {'Seq', 'Set', 'Map', 'Multiset'}
 VSTD_METHODS = {'len', 'skip', 'take', 'subrange', 'push', 'last', 'first', 'drop_last', 'drop_first',
                 'contains', 'contains_key', 'insert', 'remove', 'union', 'intersect', 'difference', 'dom',

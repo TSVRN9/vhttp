@@ -156,6 +156,13 @@ pub open spec fn stream_error(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
     rfc_request_stream(read_bytes(h, a, id), h3_read(a, id).1).1 matches Some(ReqError::Stream(_))
 }
 
+/// The bytes read of request `id` ended in a stream error at an earlier clock read. (In one turn the head may have been answered before the bytes behind it
+/// were looked at: no act says which came first.)
+#[verifier::opaque]
+pub open spec fn error_known(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+    exists|n: int| 0 <= n < a.len() && #[trigger] a[n] is Tick && stream_error(h, a.take(n), id)
+}
+
 /// A GOAWAY we sent says that request `id`, or a later one HTTP/3 has read of, is not processed (RFC 9114 §5.2).
 pub open spec fn turned_away(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
     let gs = h3_seen(h, l, a).goaways;

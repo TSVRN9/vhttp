@@ -712,7 +712,7 @@ proof fn lemma_let_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act
         a.len() > 0 && !(a.last() is Gone),
         x is Tls || x is Reply,
         x matches Act::Tls { level, data, rand } ==> tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
-        x matches Act::Reply { id } ==> owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id),
+        x matches Act::Reply { id } ==> owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id) && !error_known(h, a, id),
     ensures
         act_fine(h, cfg, l, a, x),
 {
@@ -766,7 +766,35 @@ pub proof fn lemma_reply_act(r: Run)
     assert forall|i: int| 0 <= i < 11 implies #[trigger] upto(r, 11)[i] != (Act::Reply { id: 0 }) by {
         lemma_each(i);
     }
+    lemma_no_error_known(r);
     lemma_let_act(hist(r), r.cfg, life(r), upto(r, 11), act(r, 11));
+}
+
+/// Nothing of the request was read before the last clock read.
+#[verifier::spinoff_prover]
+proof fn lemma_no_error_known(r: Run)
+    requires
+        good_run(r),
+    ensures
+        !error_known(hist(r), upto(r, 11), 0),
+{
+    assert forall|n: int| 0 <= n < 11 && #[trigger] upto(r, 11)[n] is Tick implies !stream_error(hist(r), upto(r, 11).take(n), 0) by {
+        lemma_each(n);
+        lemma_read(r, n as nat);
+        lemma_take(r, n as nat, 11);
+        assert(read_bytes(hist(r), upto(r, n as nat), 0) =~= Seq::<u8>::empty());
+        lemma_nothing_read();
+        reveal(stream_error);
+    }
+    reveal(error_known);
+}
+
+/// No bytes are no error.
+proof fn lemma_nothing_read()
+    ensures
+        h3::request::rfc_request_stream(Seq::empty(), false).1 is None,
+{
+    assert(h3::frame::rfc_frame_header(Seq::<u8>::empty()) is None);
 }
 
 pub proof fn lemma_tick_act(r: Run, n: nat)

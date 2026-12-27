@@ -319,6 +319,17 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 85. **After a merge, "resource limit" on a tiny lemma: a side's clause got stronger (move 39 again).** `used::lemma_no_read_due` ran out because one branch excused "reset" and the other only "reset and cut off". The code did the stronger thing
     already; the exemption had to be sharpened at the bottom (`part_took`) and in each statement above it.
 
+105. **When every `hide` is chaos, make the arm's spec opaque.** `shell::critic::debt::lemma_due_stream` (one arm of `master::debt`) stood at 4.1M to 7.5M over the seeds; twenty-five sets of `hide`s gave 50% to 150%, and `hide(owes_stream)` with
+    `hide(tls)` ran out though each alone passed. `#[verifier::opaque]` on `owes_stream`, revealed in the one lemma that reads it: 5% on all five seeds (dev). And a `forall` over keys (`sealed::lemma_keys_life`, 4.0M to 7.8M) needed
+    only `hide(tls)`: the recursion was already said equal by the lemma called.
+
+106. **Try every `hide` on five seeds in a minute, on the crate's own query.** `dev.sh` said 18% for `critic::debt::lemma_reply_due` alone, 120% beside other modules, and the crate 10.8M. Move: quick.sh's Verus command for the one fn with
+    `--log smt --log-dir D`; in the `.smt2` swap the name in `(= id fuel%..)` of the `_nondefault_fuel_definition` axiom and the `random_seed` of its head, and give each text to the pinned `z3 -smt2 -in` (first against last `:rlimit-count`).
+    There: `owed_reply` 74% to 136%, `tls` 51% to 59%, `ending` 45% to 53%, and every pair of names out of budget on every seed. So look for the one name; do not add a second.
+
+107. **A lemma about a packet's bytes unfolds its AEAD tag.** `shell::critic::caused::lemma_retry_gives` (a Retry gives one ID) 3.4M on seed 0 and out on seed 1 after an edit elsewhere; `hide(crypto::gcm::spec_gcm_seal)` with `spinoff_prover`:
+    under 0.3M on five seeds.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.
@@ -634,3 +645,11 @@ the ops that move what the invariant reads have something to prove.
 - **`x matches P { at, .. } && Q ==> R` does not bind `at` in `R`**: write `x matches P { at, .. } ==> Q ==> R`.
 - **A predicate that both sides of a merge strengthened keeps both conjuncts, and then each `sat_*` lemma that builds it needs the premises of both.** `grep` the lemmas that prove its parts (`lemma_timer_told` had gained
   `tp_told`; three callers new on the other side did not have it). Two branches that split the same proof the same way leave twins: keep one.
+
+## A lemma about one arm of a big `match` (cl-audit)
+`master::act_ok` and `master::debt` are matches over every act and every duty, and a lemma that opens one pays for all arms. On the slice of dev.sh, seed 0:
+- State the arm: bind the value (`let x = Act::Pto { k };`) and assert the `match` with that arm alone and `_ => true`: 150% to 4% (`critic::timers::lemma_pto_timed`).
+- Bind the duty and assert `debt(..)` and `able(..)` before `reveal(owing)`: about 53%, where five `hide`s gave 150% (`lemma_fin_due`).
+- Move the lemma to the module that imports little: under 17%, same text plus `hide(ending)` (`critic::debt::lemma_fin_due`). Look there first for a lemma that already says it.
+- `hide(tls)` in `critic::debt::lemma_reply_due`: 97% to 52%. A `hide` helps or hurts; measure each by itself.
+- rlimit-seeds.sh run in the background inside `r=0; .. || r=$?; echo` ends with exit code 0 whatever it found: read the `seeds rc` line.

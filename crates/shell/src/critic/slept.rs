@@ -14,6 +14,8 @@ use crate::master::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::hs_deadline;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
 
 verus! {
 
@@ -192,6 +194,66 @@ proof fn lemma_good_works_on(r: Run)
     assert(l.acts[15] == act(r, 15));
     assert forall|n: int| 0 <= n < l.acts.len() && #[trigger] l.acts[n] == (Act::Tick { at: 13 + z(r) }) implies n == 15 by {
         assert(l.acts[n] == act(r, n));
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# The total length of time over which consecutive PTOs expire is
+//# limited by the idle timeout.
+/// OPEN (row audit-silent-client): it is not, in the statement. The client was last heard of at `last_active`, `n` probe timeouts of `b`, doubled each time,
+/// expired since, each on time, and the server now waits for the next: the wait is let, and the state of the connection may not go before it
+/// (`waited_at`), whatever `n` is. Thirty of them take over twelve days, with a PTO of a millisecond and a `max_idle_timeout` of a second too.
+#[verifier::spinoff_prover]
+pub proof fn lemma_silence_without_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: int, u: u64)
+    requires
+        hs_complete(h, cfg, l, a),
+        three_ptos(h, cfg, l, a) == 3 * b,
+        b >= 1000,
+        time_of(h, a) == last_active(h, a) + b * (pow2(pto_count(h, cfg, l, a)) - 1),
+        u == time_of(h, a) + b * pow2(pto_count(h, cfg, l, a)),
+        time_of(h, a) < u64::MAX,
+    ensures
+        wakes_for(h, cfg, l, a, Some(u)),
+        !waited_at(h, cfg, l, a, a.len() as int),
+        pto_count(h, cfg, l, a) >= 30 ==> time_of(h, a) - last_active(h, a) > 12 * 24 * 3600 * 1_000_000,
+{
+    reveal(wakes_for);
+    let n = pto_count(h, cfg, l, a);
+    let q = pow2(n) as int;
+    vstd::arithmetic::power2::lemma_pow2_pos(n);
+    assert((3 * b) * q == 3 * (b * q)) by (nonlinear_arith);
+    assert(b * (q - 1) == b * q - b) by (nonlinear_arith);
+    assert(b * q > 0) by (nonlinear_arith)
+        requires
+            b >= 1000,
+            q >= 1,
+    ;
+    assert(a.take(a.len() as int) =~= a);
+    if n >= 30 {
+        if n > 30 {
+            vstd::arithmetic::power2::lemma_pow2_strictly_increases(30, n);
+        }
+        vstd::arithmetic::power2::lemma2_to64();
+        assert(b * q >= 1000 * 0x4000_0000) by (nonlinear_arith)
+            requires
+                b >= 1000,
+                q >= 0x4000_0000,
+        ;
+        assert(b * (q - 1) >= 1000 * (0x4000_0000 - 1)) by (nonlinear_arith)
+            requires
+                b >= 1000,
+                q >= 0x4000_0000,
+        ;
+    }
+}
+
+/// `critic::lemma_open_findings` for a client that is silent (row audit-silent-client).
+pub proof fn lemma_silent_finding(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: u64) {
+    let b = three_ptos(h, cfg, l, a) / 3;
+    let q = pow2(pto_count(h, cfg, l, a));
+    if hs_complete(h, cfg, l, a) && three_ptos(h, cfg, l, a) == 3 * b && b >= 1000 && time_of(h, a) == last_active(h, a) + b * (q - 1) && u
+        == time_of(h, a) + b * q && time_of(h, a) < u64::MAX {
+        lemma_silence_without_end(h, cfg, l, a, b, u);
     }
 }
 

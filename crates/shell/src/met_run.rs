@@ -37,7 +37,7 @@ pub open spec fn act_since(l: Life, m: nat, e: nat, at: int, p: SpecPlain) -> bo
 
 /// Unit `u` gave its datagram to the open connection of slot `c`, which has room for the address it came from.
 pub open spec fn gave_to(old: SpecServer, u: Unit, c: ConnId) -> bool {
-    &&& u matches Unit::Datagram { d, from, .. } && route_spec(old.route, d) == SpecRoute::Existing(c) && old.slots.contains_key(c) && !paths_full(
+    &&& u matches Unit::Datagram { d, from, .. } && route_spec(old.route, d) == SpecRoute::Existing(c) && old.slots.contains_key(c) && !shut_out(
         old.slots[c],
         from,
     )
@@ -180,7 +180,7 @@ pub open spec fn given_known(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
     let (q, n) = (old.slots[c].q, new.slots[c].q);
     &&& u is Datagram && u->Datagram_d.len() <= MAX_RECV
     &&& slot_told(h, cfg, l, q) && slot_sound(q) && q.h3s.conn.v_phase_spec() is Open
-    &&& drops_known(old, c, u->Datagram_d, u->Datagram_from, u->Datagram_now, new) && !paths_full(old.slots[c], u->Datagram_from)
+    &&& drops_known(old, c, u->Datagram_d, u->Datagram_from, u->Datagram_now, new) && !shut_out(old.slots[c], u->Datagram_from)
     &&& q.log.is_prefix_of(n.log)
     &&& (l.acts + heard_more(l, q.log, n.log, old.hist.len() as int, draw_ix(old.hist))).is_prefix_of(m.acts)
     &&& m.acts.is_prefix_of(z.acts) && l.odcid == z.odcid && l.tp == z.tp

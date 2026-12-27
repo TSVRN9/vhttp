@@ -224,6 +224,12 @@ fn ch_errors() {
         ),
         ("no extension block", hs(&h), 0x146),
         ("legacy_version 0x0300", with_head(A2_CH, head(0x0300, &[], &[0x1301], &[0])), 0x146),
+        // RFC 9846 §4.2.2: any value but 0x0303.
+        ("legacy_version 0", with_head(A2_CH, head(0, &[], &[0x1301], &[0])), 0x146),
+        ("legacy_version 0x0301", with_head(A2_CH, head(0x0301, &[], &[0x1301], &[0])), 0x146),
+        ("legacy_version 0x0302", with_head(A2_CH, head(0x0302, &[], &[0x1301], &[0])), 0x146),
+        ("legacy_version 0x0304", with_head(A2_CH, head(0x0304, &[], &[0x1301], &[0])), 0x146),
+        ("legacy_version 0xffff", with_head(A2_CH, head(0xffff, &[], &[0x1301], &[0])), 0x146),
         ("versions [0x0303]", with(A2_CH, |e| set(e, 0x2b, hex("020303"))), 0x146),
         ("versions absent", with(A2_CH, |e| remove(e, 0x2b)), 0x146),
         ("compression [0, 1]", with_head(A2_CH, head(0x0303, &[], &[0x1301], &[0, 1])), 0x12f),

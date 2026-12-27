@@ -99,6 +99,7 @@ pub open spec fn path_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     &&& flight_bytes(h, cfg, l, a, to) + 1200 <= cc(h, a, to).cwnd
     &&& burst(h, cfg, l, a, false) + 1200 <= BURST
     &&& losses_counted(h, cfg, l, a)
+    &&& at_home(h, a, to)
 }
 
 /// Where nothing was declared lost, no loss is kept from the controller.
@@ -223,7 +224,7 @@ proof fn lemma_no_burst(r: Run, n: nat)
     assert(burst(hist(r), r.cfg, life(r), upto(r, m), false) == 0 && burst(hist(r), r.cfg, life(r), upto(r, m), true) == 0);
 }
 
-/// The act that completes the handshake is the sixth of the run, and no other: what `master::completes` names happens (MM-191).
+/// The act that completes the handshake is the sixth of the run, and no other: what `master::completes` names happens (MM-197).
 pub proof fn lemma_completion_elsewhere_rejects(r: Run, n: nat)
     requires
         within(r, n),

@@ -222,7 +222,7 @@ proof fn lemma_taker(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int
         unit_ok(old, u, new),
         0 <= j < acts_next(old, u, new, w).ls.len(),
         acts_before(w, j).len() <= i < acts_next(old, u, new, w).ls[j].acts.len(),
-        acts_next(old, u, new, w).ls[j].acts[i] is Refused,
+        acts_next(old, u, new, w).ls[j].acts[i] is Refused || acts_next(old, u, new, w).ls[j].acts[i] is Opened,
     ensures
         led(acts_next(old, u, new, w), j),
 {
@@ -245,7 +245,7 @@ proof fn lemma_taker_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, 
         unit_ok(old, u, new),
         0 <= j < moved_next(old, u, new, w).ls.len(),
         acts_before(w, j).len() <= i < moved_next(old, u, new, w).ls[j].acts.len(),
-        moved_next(old, u, new, w).ls[j].acts[i] is Refused,
+        moved_next(old, u, new, w).ls[j].acts[i] is Refused || moved_next(old, u, new, w).ls[j].acts[i] is Opened,
     ensures
         led(moved_next(old, u, new, w), j),
 {
@@ -436,15 +436,15 @@ proof fn lemma_step_has(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_led_known(h, cfg, run, units, k + 1);
 }
 
-/// The slot of a life that a unit heard a refused packet for.
+/// The slot of a life that a unit heard a packet for.
 #[verifier::spinoff_prover]
-proof fn lemma_taker_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, i: int) -> (c: ConnId)
+pub proof fn lemma_taker_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, i: int) -> (c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
         0 <= j < led_of(run, units, k + 1).0.ls.len(),
         acts_before(led_of(run, units, k).0, j).len() <= i < led_of(run, units, k + 1).0.ls[j].acts.len(),
-        led_of(run, units, k + 1).0.ls[j].acts[i] is Refused,
+        led_of(run, units, k + 1).0.ls[j].acts[i] is Refused || led_of(run, units, k + 1).0.ls[j].acts[i] is Opened,
     ensures
         led_of(run, units, k + 1).0.who.contains_key(c),
         led_of(run, units, k + 1).0.who[c] == j,

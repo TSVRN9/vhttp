@@ -1101,7 +1101,7 @@ proof fn lemma_second_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         return;
     }
     lemma_view_known(h, cfg, run, units, k, c);
-    if paths_full(s.slots[c], from) {
+    if shut_out(s.slots[c], from) {
         lemma_amps_upto(h, cfg, run, units, k);
         lemma_homes(h, cfg, run, units, k);
         lemma_paths_there(h, cfg, run, units, k);

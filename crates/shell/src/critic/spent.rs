@@ -69,7 +69,7 @@ pub proof fn lemma_numbers_out_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
     assert(!dgrams_unspent(h, cfg, ls[j]));
 }
 
-/// MM-194 (fixed), which was too strict: TLS said that the handshake was complete, when the Handshake key had sealed all it may, and refused a later
+/// MM-200 (fixed), which was too strict: TLS said that the handshake was complete, when the Handshake key had sealed all it may, and refused a later
 /// message. The keys of both early spaces are gone for good, but the clause read TLS's state after the refusal and let nothing go, not even the
 /// close for that message.
 pub proof fn lemma_refused_later_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)

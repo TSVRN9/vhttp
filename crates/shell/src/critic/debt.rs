@@ -65,7 +65,7 @@ proof fn lemma_reply_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     ensures
         debt(h, cfg, l, a, until, Duty::Reply(id)),
 {
-    hide(crate::master::http::owed_reply);
+    hide(ending);
 }
 
 #[verifier::spinoff_prover]
@@ -105,6 +105,34 @@ pub proof fn lemma_read_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         !h3_read(a, id).1 && h3_read(a, id).0 <= n < bytes_in(frames_in(h, a), id).len(),
     ensures
         owing(h, cfg, l, a, until, Duty::Read(id, n)),
+{
+    hide(ending);
+    reveal(owing);
+}
+
+/// Bytes that came on a stream not dropped, a critical one that was whole at its reset among them, are to be read.
+#[verifier::spinoff_prover]
+pub proof fn lemma_read_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        id % 2 == 0 && !dropped(frames_in(h, a), id) && !stopped_by(frames_out(h, a), id),
+        !h3_read(a, id).1 && h3_read(a, id).0 < bytes_in(frames_in(h, a), id).len(),
+    ensures
+        owing(h, cfg, l, a, until, Duty::Read(id, h3_read(a, id).0)),
+{
+    hide(ending);
+    reveal(owing);
+}
+
+/// So is its end.
+#[verifier::spinoff_prover]
+pub proof fn lemma_fin_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        id % 2 == 0 && !dropped(frames_in(h, a), id) && !stopped_by(frames_out(h, a), id),
+        ended_at(frames_in(h, a), id, h3_read(a, id).0) && !h3_read(a, id).1,
+    ensures
+        owing(h, cfg, l, a, until, Duty::Fin(id)),
 {
     hide(ending);
     reveal(owing);
@@ -248,7 +276,7 @@ pub open spec fn frame_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d:
         Duty::Stop(id) => owes_stop(h, a, id),
         Duty::NewId(n) => owes_id(h, cfg, l, a) && n == seqs_issued(kept_out(h, a)).len(),
         Duty::Echo(n, x) => owes_echo(h, a, n, x) && may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
-        Duty::Challenge(y) => owes_left(h, cfg, l, a, y) && may_reach(h, cfg, l, a, y),
+        Duty::Challenge(y) => (owes_left(h, cfg, l, a, y) || y == current_path(h, cfg, l, a) && owes_wide(h, cfg, l, a, y)) && may_reach(h, cfg, l, a, y),
         Duty::StreamData(id, n) => owes_stream_data(h, cfg, a, id, n),
         Duty::Streams(n) => owes_streams(h, cfg, l, a, n),
         Duty::Retire(seq) => owes_retire(h, cfg, a, seq),
@@ -319,6 +347,17 @@ proof fn lemma_due_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         owes_left(h, cfg, l, a, y),
+    ensures
+        debt(h, cfg, l, a, until, Duty::Challenge(y)),
+{
+    hide(tls);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_due_wide(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, y: Addr)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
+        y == current_path(h, cfg, l, a) && owes_wide(h, cfg, l, a, y),
     ensures
         debt(h, cfg, l, a, until, Duty::Challenge(y)),
 {
@@ -406,7 +445,11 @@ proof fn lemma_free_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
         Duty::Stop(id) => lemma_due_stop(h, cfg, l, a, until, id),
         Duty::NewId(n) => lemma_due_id(h, cfg, l, a, until, n),
         Duty::Echo(n, x) => lemma_due_echo(h, cfg, l, a, until, n, x),
-        Duty::Challenge(y) => lemma_due_left(h, cfg, l, a, until, y),
+        Duty::Challenge(y) => if owes_left(h, cfg, l, a, y) {
+            lemma_due_left(h, cfg, l, a, until, y)
+        } else {
+            lemma_due_wide(h, cfg, l, a, until, y)
+        },
         Duty::StreamData(id, n) => lemma_due_data(h, cfg, l, a, until, id, n),
         Duty::Streams(n) => lemma_due_streams(h, cfg, l, a, until, n),
         Duty::Retire(seq) => lemma_due_retire(h, cfg, l, a, until, seq),
@@ -736,6 +779,65 @@ pub proof fn lemma_left_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
     assert(owes_left(h, cfg, l, a, y));
     lemma_free_owes(h, cfg, l, a, until, Duty::Challenge(y));
     lemma_debt(h, cfg, l, a, until, Duty::Challenge(y));
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# To ensure that the path MTU is large enough, the endpoint
+//# MUST perform a second path validation by sending a PATH_CHALLENGE
+//# frame in a datagram of at least 1200 bytes.
+/// MM-194 (fixed): the client's new address `y` was validated by a challenge in a short datagram, act `n`, for its first packets from there were small. More came
+/// from there, act `i`, and the server sleeps without the second validation, on a path that may not take 1200 bytes.
+#[verifier::spinoff_prover]
+pub proof fn lemma_short_validation_enough_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: int, i: int, y: Addr)
+    requires
+        free(h, cfg, l, a),
+        current_path(h, cfg, l, a) == y && may_reach(h, cfg, l, a, y),
+        0 <= n < i < a.len() && challenged(h, a, n, y, true) && came_after(h, a, n, i, y),
+        forall|m: int, b: bool| 0 <= m < a.len() && #[trigger] challenged(h, a, m, y, b) ==> ev_data(h[a[m]->Sent_at]).len() < quic::codes::MIN_INITIAL_DATAGRAM,
+        !challenge_out(h, cfg, l, a, y),
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    assert(owes_wide(h, cfg, l, a, y)) by { reveal(owes_wide); }
+    lemma_free_owes(h, cfg, l, a, until, Duty::Challenge(y));
+    lemma_debt(h, cfg, l, a, until, Duty::Challenge(y));
+}
+
+/// Not asked for: a third. One challenge in a datagram of 1200 bytes went to `y`, answered or not, and what comes of it is that validation's.
+pub proof fn lemma_wide_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Addr, m: int, b: bool)
+    requires
+        0 <= m < a.len() && challenged(h, a, m, y, b),
+        ev_data(h[a[m]->Sent_at]).len() >= quic::codes::MIN_INITIAL_DATAGRAM,
+    ensures
+        !owes_wide(h, cfg, l, a, y),
+{
+    reveal(owes_wide);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+//# If the total number of received packets that fail
+//# authentication within the connection, across all keys, exceeds the
+//# integrity limit for the selected AEAD, the endpoint MUST immediately
+//# close the connection with a connection error of type
+//# AEAD_LIMIT_REACHED and not process any more packets.
+/// OPEN (row audit-forgeries): more packets came for the connection than it opened, by more than the integrity limit, and nothing else is wrong. The statement
+/// lets the server close then (`may_close`), and asks for no close: it may go on for good.
+#[verifier::spinoff_prover]
+pub proof fn lemma_forgeries_without_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
+    requires
+        packets_for(h, l, turn_end(h, a)) > quic::api_spec::p4d::integ_limit() + packets_opened(a),
+        !must_close(h, cfg, l, a),
+    ensures
+        may_close(h, cfg, l, a, false, quic::codes::AEAD_LIMIT_REACHED),
+        !owes(h, cfg, l, a, until, Duty::Close(k)),
+{
+}
+
+/// `critic::lemma_open_findings` for the forgeries (row audit-forgeries).
+pub proof fn lemma_forgeries_finding(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind) {
+    if packets_for(h, l, turn_end(h, a)) > quic::api_spec::p4d::integ_limit() + packets_opened(a) && !must_close(h, cfg, l, a) {
+        lemma_forgeries_without_end(h, cfg, l, a, until, k);
+    }
 }
 
 } // verus!

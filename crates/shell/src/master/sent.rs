@@ -395,8 +395,8 @@ pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     //# which the frame is contained.
     // an ID that the client gave under two numbers may go by the other one
     &&& retires_other(h, a, p) || twice_given(h, a, p.dcid)
-    // a close may still go out with an ID the client took back
-    &&& cid_for(h, a, p.dcid, to) || theirs(frames_in(h, a), a, p.dcid) && forall|i: int| 0 <= i < p.frames.len() ==> (
+    // a close may still go out with an ID the client took back, but to no other address than any packet might (§9.5)
+    &&& cid_for(h, a, p.dcid, to) || theirs(frames_in(h, a), a, p.dcid) && id_goes(h, a, p.dcid, to) && forall|i: int| 0 <= i < p.frames.len() ==> (
     #[trigger] p.frames[i]) is ConnectionClose
     &&& p.kind is OneRtt || tp_ok(h, cfg, l, p.scid)
     &&& forall|i: int| 0 <= i < p.frames.len() ==> frame_ok(
@@ -537,6 +537,8 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     // only to an address the client has used, and to one not validated at most three times what came from it
     &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to || a[i]
         is Refused && ev_peer(h[a[i]->Refused_at]) == to)
+    // and from the server's address the connection began at (`stays_home`)
+    &&& at_home(h, a, to)
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
     //# If the recipient permits the migration, it MUST send subsequent
     //# packets to the new peer address and MUST initiate path validation

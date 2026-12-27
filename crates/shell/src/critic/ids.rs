@@ -9,7 +9,7 @@ use quic::frame::SpecFrame;
 
 verus! {
 
-/// MM-192 (fixed), which was too strict: the client gave the ID `c` as its number `q`, the server retired that, and the client gave `c` again as
+/// MM-198 (fixed), which was too strict: the client gave the ID `c` as its number `q`, the server retired that, and the client gave `c` again as
 /// `r`. Its packets under `c` were refused as long as a RETIRE_CONNECTION_ID for `q` went again, and refused at a second address. Such a client
 /// breaks §5.1, but a server need not notice (§19.15).
 pub proof fn lemma_given_twice_rejects(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, q: u64, r: u64, x: Addr, i: int)
@@ -44,7 +44,7 @@ pub proof fn lemma_own_retired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
     }
 }
 
-/// MM-193 (fixed), which was too strict: the client went from `x` to `y` under one ID of ours, and on to `z` under another, and gave us no new ID.
+/// MM-199 (fixed), which was too strict: the client went from `x` to `y` under one ID of ours, and on to `z` under another, and gave us no new ID.
 /// The server kept the ID `c` at `y`, so `c` was the current one there; at `z` it was refused.
 pub proof fn lemma_moved_twice_rejects(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr, y: Addr, z: Addr)
     requires

@@ -39,6 +39,11 @@ proof fn lemma_pto_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
         pto_at(h, cfg, l, a, k) is Some,
 {
     hide(pto_at);
+    let x = Act::Pto { k };
+    assert(match x {
+        Act::Pto { k: j } => pto_at(h, cfg, l, a, j) is Some,
+        _ => true,
+    });
 }
 
 /// MM-24 (fixed): the 1-RTT probe timeout expires before the handshake is confirmed (RFC 9002 §6.2.1).
@@ -118,7 +123,7 @@ pub proof fn lemma_burst_never_over_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2
 //# An endpoint MUST discard its Handshake keys when the TLS handshake is
 //# confirmed (Section 4.1.2).
-/// MM-191 (fixed), which was too strict: the client's Finished was read from bytes that waited, after the server had spent its allowance on
+/// MM-197 (fixed), which was too strict: the client's Finished was read from bytes that waited, after the server had spent its allowance on
 /// Handshake packets. Their keys and records go with it (RFC 9002 §6.4), so the next datagram, refused by the count before
 /// it, is no part of that burst.
 pub proof fn lemma_burst_past_discard_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, ps: Seq<SpecOutPacket>)

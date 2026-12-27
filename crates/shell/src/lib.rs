@@ -240,6 +240,8 @@ pub mod slept;
 #[cfg(verus_keep_ghost)]
 pub mod live_rx;
 #[cfg(verus_keep_ghost)]
+pub mod keys_live;
+#[cfg(verus_keep_ghost)]
 pub mod settling;
 pub mod firsts;
 #[cfg(verus_keep_ghost)]
@@ -269,6 +271,8 @@ pub mod once;
 pub mod opens_here;
 #[cfg(verus_keep_ghost)]
 pub mod met_run;
+#[cfg(verus_keep_ghost)]
+pub mod stays;
 #[cfg(verus_keep_ghost)]
 pub mod record;
 pub mod shut;
