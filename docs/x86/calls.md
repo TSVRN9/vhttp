@@ -264,6 +264,7 @@ or because no value is left between the bounds they give (`tv_few`).
 | `x OR c` is `x + c`, and `(x + c) & m` is `c & m`, where a fact says that `x` has none of these bits: the place of a block that begins at a multiple of its size | `tv_orb` |
 | a bit that a branch asked for as `y & (1 << s)` is the same as `(y >> s) & 1`, which the other side may have asked for | `ef_taken` |
 | with no comparison left to tell two ways apart by, the lowest bit of a word does: a mask made of it as `b - 1` or as `-b` | `ef_same::open_cmp` |
+| a place is off so many bytes from another where the facts put larger places apart: an area in a caller's frame, and an argument that is off all of that frame | `ef_gap::off_x` |
 | `c - x` lies between the differences of the bounds where `x` is no more than `c`: an index beside a counter that goes down | `ef_iv::less_it` |
 | the variant of an enum whose tag is in the unused values of a field, `((x + a < n) * (x + b)) == k`, is a question of `x` | `tv_rule_tag` |
 | a load whose upper bytes are cut off is a load of fewer bytes; a byte moved up inside a wider load, and a question of some bits of `c - x`, are of the byte and of `x` | `tv_rule_swap` |
@@ -362,6 +363,8 @@ named by its halves in the join.
 - A cut may be made at an earlier node of the same way than the one that asked for it, but at none that knows more (`sooner`).
 - Of two loops one after the other in a third, MIR is at the one where it has made what the machine has (`LOOPS` in `tests/walk.rs`): the compiler may have unrolled the first whole.
 - Before the rules are asked for a proof that two terms are the same, both are worked out in a few states that the facts allow (`tests/walks/trial.rs`). A difference ends it. This saves time only: the walk never sees it.
+- The bounds that a cut tries for a counter are those that a branch back is made by, and those that the counter itself is compared with; a number that a lap has gone past is not followed by the next (`BOUNDS`, `with` in `tests/walks/join.rs`).
+- The producer asks whether a callee's entry fits a call with what the check of the call knows, the facts of `ef_beneath` too (`fits` in `tests/walks/args.rs`).
 - A register whose word MIR has too, put together in another way, takes MIR's term at a cut once `ef_same::same_val` has proved the two equal (`ALIKE` under `SHOW` names those it could not). Of the laps that ask for a cut, those where MIR has made much less of what the machine has are left out (`holds`).
 
 **The three states nothing is said of**: a run that has gone deeper than the stack is measured for (`ef_act::sunk`), one about to make a copy that may cut a pointer in two (`ef_haul::torn_at`), and

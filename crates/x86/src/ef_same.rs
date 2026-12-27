@@ -835,7 +835,7 @@ pub fn is_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, v: u64) -> (r: bool)
         }
     }
     back_to(a, n, Ghost(a0));
-    r || like_fact(a, fs, x, v)
+    r || v == 0 && crate::ef_gap::off_x(a, fs, x) || like_fact(a, fs, x, v)
 }
 
 /// `part_fact` where two terms are compared: MIR takes a byte out of the word that it holds, and the machine has loaded that byte.

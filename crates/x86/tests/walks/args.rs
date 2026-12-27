@@ -101,12 +101,14 @@ fn least(a: &mut Arena, fs: &Vec<Fact>, t: usize) -> u64 {
 fn wider(x: &mut (u64, u64), y: &(u64, u64)) { *x = (if x.0 == 0 || y.0 == 0 { 0 } else { x.0.max(y.0) }, x.1.min(y.1)) }
 
 /// What fits at the call `h`, by the entry `c` that rustc's convention gives.
-pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
+pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, u: &Fun, stk: u64, c: &Stop) -> Option<Fits> {
     let mut a = Arena { ns: h.a.ns.clone() };
     let ids = entry_ids(&mut a, h);
     // the file is at 0, which the check of a call goes by too
     let mut fs = h.facts.clone();
     fs.push(Fact { t: ids[x86::tv_sym::V_BASE], v: 0 });
+    // what the check of the call knows of the callee's frame
+    if let Some(d) = x86::ef_match::past(&a, h.m.g[4], V_RSP).map(|p| 0u64.wrapping_sub(p)) { fs = x86::ef_beneath::beneath_x(Ghost::assume_new(), Ghost::assume_new(), u, &mut a, &fs, &h.m, c, d, stk); }
     let fs = &fs;
     let below = |a: &Arena, t: usize| x86::ef_match::past(a, t, V_RSP).map(|p| 0u64.wrapping_sub(p)).is_some_and(|p| p > 0 && p < 1 << 28);
     let mut v = Fits { of: vec![vec![]; c.st.obs.len()], not: vec![], via: vec![], hi: vec![vec![]; c.st.obs.len()] };
@@ -149,7 +151,10 @@ pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
             v.hi[o].push(if let CK::Int(t) = y.cs[i].k { (top(&mut a, fs, t, x.cs[i].n), least(&mut a, fs, t)) } else { (0, 0) });
         }
     }
-    for (i, f) in c.facts.iter().enumerate() { if !facts_join(&c.a, &vec![Fact { t: f.t, v: f.v }], &ids, Ghost::assume_new(), &mut a, fs) { v.not.push(i); } }
+    for (i, f) in c.facts.iter().enumerate() { if !facts_join(&c.a, &vec![Fact { t: f.t, v: f.v }], &ids, Ghost::assume_new(), &mut a, fs) {
+        v.not.push(i);
+        if std::env::var("SHOW").is_ok() { eprintln!("  NOT {} {}: {} = {:#x}", c.st.frs[0].inst, h.st.frs[0].inst, show(&c.a, f.t, 9), f.v); }
+    } }
     Some(v)
 }
 

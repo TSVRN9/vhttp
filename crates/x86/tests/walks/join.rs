@@ -5,7 +5,7 @@ use x86::tv_term::{bin_c, known, low};
 
 /// The two sides, with the facts and the places that may be read of each, and the terms of the join. `ps[k]`: what variable `V_CUT + k` is on the one side and on the other.
 /// `nums`: the arguments that one side knows as a number. `held`: the bytes that are in memory at places that have names. `plain`: the variables by what the facts of each side make of the two terms.
-struct J<'a> { short: BTreeMap<(usize, usize), usize>, asked: &'static [u64], a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, words: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize>, held: [Vec<usize>; 2], busy: Vec<(usize, usize)>, open: Vec<(usize, usize)>, told: Vec<(usize, usize)>, nums: Vec<usize> }
+struct J<'a> { short: BTreeMap<(usize, usize), usize>, asked: &'static [u64], bounds: &'static [u64], a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, words: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize>, held: [Vec<usize>; 2], busy: Vec<(usize, usize)>, open: Vec<(usize, usize)>, told: Vec<(usize, usize)>, nums: Vec<usize> }
 
 /// A comparison, or whether one does not hold.
 fn bit(a: &Arena, t: usize) -> bool { matches!(a.ns[t], Node::Bin(Op::Lt | Op::Slt | Op::Eq, ..)) }
@@ -44,6 +44,9 @@ fn ring(a: &mut Arena, x: usize, c: usize) -> usize {
     let y = x86::tv_term::bin(a, Op::Xor, c, y, 8);
     x86::tv_term::bin(a, Op::Sub, x, y, 8)
 }
+
+/// The term without the number added to it.
+fn plus(a: &Arena, t: usize) -> usize { match a.ns[t] { Node::Bin(Op::Add, x, c) if matches!(a.ns[c], Node::Const(_)) => x, _ => t } }
 
 impl J<'_> {
     /// The term for the pair over the variables that there are.
@@ -690,6 +693,15 @@ impl J<'_> {
             for s in 0..2 { v.extend(self.f[s].iter().filter_map(|f| match self.a[s].ns[f.t] { Node::Bin(Op::Lt, x, c) if !matches!(self.a[s].ns[x], Node::Low(..)) => match self.a[s].ns[c] { Node::Const(c) if 2 < c && c < 0x1_0000 && c != 0x100 => Some(c), _ => None }, _ => None })); }
             v.sort(); v.dedup(); v
         };
+        // of each term, up to a number added to it, what it is compared with: the machine has asked `i + 1 == n` of what is then `i`, and an unrolled loop asks of its own counter for all the numbers below
+        let mut with: [BTreeMap<usize, Vec<u64>>; 2] = Default::default();
+        for s in 0..2 {
+            for f in self.f[s] {
+                let Node::Bin(Op::Lt | Op::Eq, x, c) = self.a[s].ns[f.t] else { continue };
+                let Node::Const(c) = self.a[s].ns[c] else { continue };
+                if 2 < c && c < 0x1_0000 && c != 0x100 { with[s].entry(plus(&self.a[s], x)).or_default().push(c); }
+            }
+        }
         // the bytes that are made of others, one of which may be that of a word
         let bytes: Vec<usize> = { let mut v: Vec<usize> = self.to.values().copied().filter(|t| matches!(self.out.ns[*t], Node::Low(1, x) if matches!(self.out.ns[x], Node::Bin(..)))).collect(); v.sort(); v.dedup(); v };
         for k in 0..self.ps.len() {
@@ -702,7 +714,21 @@ impl J<'_> {
             for c in [2, 0x100, 0x1_0000, 0x1_0000_0000] { if top >= c { continue; } let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 1 }); }
             // of what is a variable on both sides the facts tell already
             let made = (0..2).any(|s| !matches!(self.a[s].ns[sides[s]], Node::Var(_)));
-            if made && top < 0x1_0000 { let v0: Vec<u64> = asked.iter().copied().filter(|c| *c > top).take(5).collect(); for c in v0 { let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 1 }); } }
+            if made && top < 0x1_0000 { 
+                let mut v0: Vec<u64> = (0..2).flat_map(|s| with[s].get(&plus(&self.a[s], sides[s])).into_iter().flatten().copied()).filter(|c| *c > top).collect();
+                v0.sort(); v0.dedup(); v0.truncate(5);
+                let own = v0.clone();
+                let n0 = v0.len();
+                v0.extend(self.bounds.iter().copied().filter(|c| *c > top).take(5));
+                // (of numbers one after the other a lap refutes the first alone: few of them)
+                let n = if v0.len() > n0 { 2 } else { 5 };
+                v0.extend(asked.iter().copied().filter(|c| *c > top).take(n));
+                // a bound that the cut had and a lap has gone past was none: the next number would go the same way, a lap at a time, if the loop has one of its own
+                let tops: Vec<u64> = (0..2).map(|s| x86::tv_term::range(&self.a[s], self.f[s], sides[s]).1).collect();
+                let past = (0..2).any(|s| matches!(self.a[s].ns[sides[s]], Node::Var(v) if v >= V_CUT) && tops[s] < tops[1 - s]);
+                if past && v0.iter().any(|c| self.bounds.contains(c)) { v0.retain(|c| self.bounds.contains(c) || own.contains(c)); }
+                v0.sort(); v0.dedup();
+                for c in v0 { let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 1 }); } }
             // and what it is not below
             let least = (0..2).map(|s| x86::tv_term::range(&self.a[s], self.f[s], sides[s]).0).min().unwrap();
             if made { let v0: Vec<u64> = self.asked.iter().rev().copied().filter(|c| *c <= least).take(2).collect(); for c in v0 { let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 0 }); } }
@@ -1112,6 +1138,8 @@ fn pairs(m: [&MS; 2], st: [&SSt; 2]) -> Vec<(usize, usize)> {
     v
 }
 
+/// What a branch back is made by in each function: the bound of a loop.
+pub static BOUNDS: std::sync::OnceLock<Vec<Vec<u64>>> = std::sync::OnceLock::new();
 /// What the code of each function compares with: a counter's bound is one of these, whatever its first rounds tell of it.
 pub static ASKED: std::sync::OnceLock<Vec<Vec<u64>>> = std::sync::OnceLock::new();
 
@@ -1127,7 +1155,7 @@ fn start<'a>(f0: usize, a: [&Arena; 2], f: [&'a Vec<Fact>; 2], m: [&MS; 2], st: 
     let ids: [Vec<usize>; 2] = ids;
     let nums = (V_GPR..V_GPR + 16).filter(|&k| (0..2).any(|s| { let r = x86::tv_term::range(&a[s], f[s], ids[s][k]); r.0 == r.1 })).collect();
     let all = pairs(m, st).into_iter().map(|w| if w.0 == w.1 { w } else { (plain_num(&mut a[0], f[0], w.0), plain_num(&mut a[1], f[1], w.1)) }).collect();
-    J { short: BTreeMap::new(), a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all, words: words(st), plain: BTreeMap::new(), asked: ASKED.get().and_then(|v| v.get(f0)).map_or(&[], |v| v.as_slice()), held: [vec![], vec![]], busy: vec![], open: vec![], told: vec![], nums }
+    J { short: BTreeMap::new(), a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all, words: words(st), plain: BTreeMap::new(), asked: ASKED.get().and_then(|v| v.get(f0)).map_or(&[], |v| v.as_slice()), bounds: BOUNDS.get().and_then(|v| v.get(f0)).map_or(&[], |v| v.as_slice()), held: [vec![], vec![]], busy: vec![], open: vec![], told: vec![], nums }
 }
 
 /// Whether two terms are made alike of pairs that there are; `true` if of one that memory tells or that is fixed: an address counted from there.

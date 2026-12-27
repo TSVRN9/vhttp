@@ -180,6 +180,7 @@ pub mod ef_led_short;
 pub mod ef_alike;
 pub mod ef_copy;
 pub mod ef_noop;
+pub mod ef_gap;
 pub mod ef_halve;
 pub mod ef_iv;
 pub mod ef_joined;

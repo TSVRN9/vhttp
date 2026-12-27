@@ -39,6 +39,21 @@ fn heads(n: usize, next: impl Fn(usize) -> Vec<usize>) -> Vec<usize> {
     v
 }
 
+/// The term with others in the place of some of those it is made of.
+fn instead(a: &mut x86::tv_term::Arena, t: usize, done: &mut std::collections::BTreeMap<usize, usize>, d: usize) -> usize {
+    use x86::tv_term::Node;
+    if let Some(u) = done.get(&t) { return *u; }
+    if d == 0 { return t; }
+    let n = match a.ns[t] {
+        Node::Bin(op, x, y) => Node::Bin(op, instead(a, x, done, d - 1), instead(a, y, done, d - 1)),
+        Node::Low(n, x) => Node::Low(n, instead(a, x, done, d - 1)),
+        n => n,
+    };
+    let u = x86::tv_term::intern(a, n);
+    done.insert(t, u);
+    u
+}
+
 /// Where the code of `is` comes to twice, as far as its direct jumps tell.
 fn loops(is: &[(u64, x86::isa::Instr)]) -> Vec<u64> { heads(is.len(), |k| goes(is, k)).into_iter().map(|k| is[k].0).collect() }
 
@@ -271,9 +286,20 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
             for (r, v) in regs.iter().zip(rs) {
                 let Some(k) = vs.iter().position(|w| *w == v) else { continue };
                 let t = h.m.g[*r];
+                // the same sum in another order is found out later, and the facts may speak of this one's parts
+                if x86::tv_lin::off(&h.a, &h.facts, t, words[k]) == Some(0) { continue; }
                 let ok = walks::trial::same(&mut h.a, &h.facts, t, words[k], x86::ef_same::NEST);
                 if std::env::var("SHOW").is_ok() && !ok { eprintln!("  ALIKE {:x} r{r}: {} and {}", h.m.pc, term(&h.a, t), term(&h.a, words[k])); }
-                if ok { h.m.g[*r] = words[k]; }
+                if ok {
+                    h.m.g[*r] = words[k];
+                    // what the facts say of the one they say of the other
+                    let mut done = std::collections::BTreeMap::from([(t, words[k])]);
+                    for i in 0..h.facts.len() {
+                        let f = h.facts[i];
+                        let u = instead(&mut h.a, f.t, &mut done, 8);
+                        if u != f.t { h.facts.push(x86::tv_term::Fact { t: u, v: f.v }); }
+                    }
+                }
             }
         }
         // an address that MIR has too, as MIR has it, and so what the machine has added up of it already
@@ -377,6 +403,8 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
         let ss: Vec<(Vec<(usize, usize)>, usize)> = ways.into_iter().map(|w| { let h = same.iter().find(|h| way(&h.st) == w).unwrap(); let n = 2 * score(h) + on.iter().any(|(_, c)| alike(&c.st, &h.st)) as usize; (w, n) }).collect();
         if std::env::var("SHOW").is_ok() { eprintln!("  LOOPS {:x} {ss:?}", v[0].m.pc); }
         same.sort_by_key(|h| std::cmp::Reverse(ss.iter().find(|x| x.0 == way(&h.st)).map_or(0, |x| x.1)));
+        // with nothing to tell by (there are only loads in the registers yet), where the machine begins a loop: of the outermost the last, which MIR has come to after the machine
+        if ss.iter().all(|x| x.1 == 0) && loops(&dis(&u.g.code, u.g.sym)).contains(&v[0].m.pc) { same.sort_by_key(|h| { let w = way(&h.st); (!head(h), w.len(), std::cmp::Reverse(w)) }); }
     }
     if deep > 0 { same.sort_by_key(|h| h.st.frs.iter().map(|f| m.insts[f.inst].body.as_ref().map_or(0, |b| nested(b.blocks.len(), |k| nexts(&b.blocks[k]), f.bb))).sum::<usize>().abs_diff(deep)); }
     if std::env::var("PINS").is_ok() { for h in v { eprintln!("    AT {:x} {:?} out {} made {} holds {:?} {} {} {}", h.m.pc, way(&h.st), out(h), made(h), holds(h), same.iter().any(|g| std::ptr::eq(*g, h)), h.facts.len(), h.facts.last().map_or(String::new(), |f| format!("{} = {:x}", term(&h.a, f.t), f.v))); if std::env::var("PINS").is_ok_and(|p| format!("{:?}", way(&h.st)) == p) { node(&h.a, &h.facts, &h.st, &h.m); } } }
@@ -579,6 +607,13 @@ fn all_functions() {
             .flat_map(|(c, eq)| std::iter::once(c).chain(eq.then_some(c + 1))).collect();
         v.into_iter().collect()
     }).collect());
+    // and those that a branch back is made by: the bound of a loop's counter
+    walks::join::BOUNDS.get_or_init(|| at.iter().map(|k| {
+        use x86::isa::{Alu, Instr, Opnd};
+        let is = dis(&bytes(&img, ss[*k].at, ss[*k].size), ss[*k].at);
+        let v: std::collections::BTreeSet<u64> = is.windows(2).filter_map(|w| match (&w[0].1, &w[1].1) { (Instr::Alu { op: Alu::Cmp, src: Opnd::Imm(c), .. }, Instr::Jcc { t, .. }) if 2 < *c && *c < 0x1_0000 && *t < w[1].0 => Some(*c as u64), _ => None }).collect();
+        v.into_iter().collect()
+    }).collect());
     let mut nodes: Vec<u64> = at.iter().map(|k| NODES[loops(&dis(&bytes(&img, ss[*k].at, ss[*k].size), ss[*k].at)).is_empty() as usize]).collect();
     let mut leafs: Vec<x86::ef_led::Lc> = vec![];
     let mut hauls: Vec<x86::ef_haul_x::Hc> = vec![];
@@ -766,7 +801,7 @@ fn all_functions() {
                 let first = fit[h.to].is_none() && !firm[h.to];
                 let right = refit.contains(&h.to) || args::right(&h, &t.t.cuts[h.to]);
                 if !right || first && !refit.contains(&h.to) {
-                    if let Some(v) = args::fits(&t.c, &h, &home[h.to]).filter(|v| !right || v.ranged()) {
+                    if let Some(v) = args::fits(&t.c, &h, &t.t.funs[h.f], t.t.funs[h.to].g.stk, &home[h.to]).filter(|v| !right || v.ranged()) {
                         if firm[h.to] {
                             // a range that this call does not keep goes, once for each argument
                             let e = fit[h.to].as_mut().unwrap();
