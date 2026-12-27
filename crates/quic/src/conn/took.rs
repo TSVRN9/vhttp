@@ -843,8 +843,9 @@ impl Connection {
         lemma_marks_run(v0, path, len, first, ps.take(ps.len() as int), took, v);
         assert(ps.take(ps.len() as int) =~= ps);
         lemma_marks_first_fit(v0, path, len, first, ps, took, v);
-        assert(z.v_phase_spec() is Closing ==> first_fits(v0, len, e->Some_0.1)) by {
+        assert(z.v_phase_spec() is Closing ==> first_fits(v0, len, e->Some_0.1) && initial_first(ps, took, e->Some_0.1)) by {
             if z.v_phase_spec() is Closing {
+                lemma_err_first(v0, path, len, first, ps, v, took, e->Some_0.1);
                 lemma_gate_first(v, path, len, e->Some_0.1);
             }
         }

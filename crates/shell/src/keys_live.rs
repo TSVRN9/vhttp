@@ -1,6 +1,6 @@
 //! `keys_gone` of `master::act_ok`: each packet that a life opened is of a space whose keys the packets before it, those of its own datagram too,
 //! had left in use (RFC 9001 §4.9.1, §4.9.2). quictls's record has no Initial packet behind a Handshake one (`unbroken`), and a life is told by the
-//! record of its connection; by induction over the run. A packet refused: row audit-late-initial.
+//! record of its connection; by induction over the run. A packet refused: refused_when.rs.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

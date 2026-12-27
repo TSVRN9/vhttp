@@ -196,12 +196,13 @@ pub proof fn lemma_open_refused(s: SpecServer, w: World, c: ConnId, i: int)
 // One unit
 // =====================================================================================================================
 
-/// `still_up` after the acts `a` of `l`, and of any life it grows to, for the packet `x`.
+/// `still_up` after the acts `a` of `l`, and of any life it grows to, for the packet `x`, whose keys were in use.
 #[verifier::opaque]
 pub open spec fn up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
     &&& closed_by_us(h, a) is None
     &&& forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Refused)
     &&& exists|n: int| 0 <= n <= a.len() && no_end(h, cfg, l, #[trigger] a.take(n)) && !closed_by_them(h, a.take(n)) && at_once(a.push(x), n)
+    &&& !keys_gone(h, cfg, l, a, x->Refused_p.kind)
 }
 
 pub open spec fn up_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int) -> bool {
@@ -333,6 +334,33 @@ proof fn lemma_unclosed_on(h: Seq<Ev>, a: Seq<Act>, n: int)
     }
 }
 
+/// The keys of a packet refused were in use.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_keys(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c: ConnId, i: int)
+    requires
+        heard_ok(s, w),
+        all_led(s, w),
+        s.cfg == cfg,
+        s.hist.is_prefix_of(h),
+        w.who.contains_key(c),
+        0 <= i < w.ls[w.who[c]].acts.len(),
+        w.ls[w.who[c]].acts[i] is Refused,
+    ensures
+        !discarded(h, cfg, w.ls[w.who[c]], w.ls[w.who[c]].acts.take(i), w.ls[w.who[c]].acts[i]->Refused_p.kind),
+{
+    let (m, q) = (w.ls[w.who[c]], s.slots[c].q);
+    assert(slot_told(s.hist, s.cfg, m, q)) by {
+        reveal(heard_ok);
+    }
+    assert(quictls::api_spec::qs_link::refused_early(q.log)) by {
+        reveal(all_led);
+        reveal(refused_said);
+    }
+    assert(m.acts.take(m.acts.len() as int) =~= m.acts);
+    lemma_told_idle(s.hist, h, cfg.chains, m, m, q.log);
+    crate::live_rx::lemma_told_refused(h, cfg, m, q.log, i);
+}
+
 /// A packet that the unit refused.
 #[verifier::spinoff_prover]
 proof fn lemma_up_new(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, i: int)
@@ -344,6 +372,8 @@ proof fn lemma_up_new(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new
         heard_ok(new, w2),
         all_led(new, w2),
         w2.who.contains_key(c),
+        new.cfg == cfg,
+        new.hist.is_prefix_of(h),
         acts_before(w, w2.who[c]).len() <= i < w2.ls[w2.who[c]].acts.len(),
         w2.ls[w2.who[c]].acts[i] is Refused,
     ensures
@@ -391,6 +421,10 @@ proof fn lemma_up_new(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new
         lemma_refused_once(new.hist, new.cfg, m, new.slots[c].q, x, i);
         assert(b[x] == m.acts[x]);
     }
+    assert(!keys_gone(h, cfg, m, b, m.acts[i]->Refused_p.kind)) by {
+        lemma_refused_keys(h, cfg, new, w2, c, i);
+        reveal(keys_gone);
+    }
     reveal(up);
 }
 
@@ -406,6 +440,9 @@ proof fn lemma_up_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
     reveal(up);
     let n = choose|n: int| 0 <= n <= a.len() && no_end(h, cfg, l, #[trigger] a.take(n)) && !closed_by_them(h, a.take(n)) && at_once(a.push(x), n);
     lemma_no_end_grows(h, cfg, l, m, a.take(n));
+    reveal(keys_gone);
+    lemma_blind_tls(h, cfg, l, m, a);
+    lemma_blind_tls(h, cfg, m, m, a);
 }
 
 // =====================================================================================================================
@@ -478,6 +515,8 @@ proof fn lemma_up_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         let z = k - 1;
         lemma_up_upto(h, cfg, run, units, z);
         lemma_step_has(h, cfg, run, units, z);
+        crate::home_pto::lemma_view_in(h, cfg, run, units, k);
+        crate::home_rtt::lemma_cfg_upto(h, cfg, run, units, k);
         let (w, w2) = (led_of(run, units, z).0, led_of(run, units, k).0);
         assert(grows(w.ls, w2.ls)) by {
             reveal(unit_adds);
@@ -511,10 +550,11 @@ proof fn lemma_up_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 // The clause
 // =====================================================================================================================
 
-/// Every packet that the life refused, it did while it was up.
+/// Every packet that the life refused, it did while it was up, and with the keys of its space in use.
 #[verifier::opaque]
 pub open spec fn refused_up(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|n: int| 0 <= n < l.acts.len() && (#[trigger] l.acts[n]) is Refused ==> still_up(h, cfg, l, l.acts.take(n), l.acts[n])
+        && !keys_gone(h, cfg, l, l.acts.take(n), l.acts[n]->Refused_p.kind)
 }
 
 #[verifier::spinoff_prover]
@@ -525,6 +565,7 @@ proof fn lemma_up_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         tp_known(h, cfg, l.tp),
     ensures
         still_up(h, cfg, l, a, x),
+        !keys_gone(h, cfg, l, a, x->Refused_p.kind),
 {
     hide(must_close);
     reveal(up);
@@ -555,7 +596,8 @@ pub proof fn lemma_refused_up(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     }
     crate::reasons::lemma_began(h, cfg, ls, j);
     crate::parted::lemma_lift_goaways(h, cfg, run, units, ls, j);
-    assert forall|n: int| 0 <= n < l.acts.len() && (#[trigger] l.acts[n]) is Refused implies still_up(h, cfg, l, l.acts.take(n), l.acts[n]) by {
+    assert forall|n: int| 0 <= n < l.acts.len() && (#[trigger] l.acts[n]) is Refused implies still_up(h, cfg, l, l.acts.take(n), l.acts[n])
+        && !keys_gone(h, cfg, l, l.acts.take(n), l.acts[n]->Refused_p.kind) by {
         assert(up_at(h, cfg, l, n)) by {
             reveal(lives_up);
         }
@@ -618,13 +660,19 @@ pub proof fn lemma_up_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
         refused_up(h, cfg, m),
 {
     hide(still_up);
-    assert forall|i: int| 0 <= i < m.acts.len() && (#[trigger] m.acts[i]) is Refused implies still_up(h, cfg, m, m.acts.take(i), m.acts[i]) by {
+    assert forall|i: int| 0 <= i < m.acts.len() && (#[trigger] m.acts[i]) is Refused implies still_up(h, cfg, m, m.acts.take(i), m.acts[i])
+        && !keys_gone(h, cfg, m, m.acts.take(i), m.acts[i]->Refused_p.kind) by {
         let n = lemma_at(l, m, i);
         assert(l.acts[n] is Refused);
-        assert(still_up(h, cfg, l, l.acts.take(n), l.acts[n])) by {
+        let k = m.acts[i]->Refused_p.kind;
+        assert(still_up(h, cfg, l, l.acts.take(n), l.acts[n]) && !keys_gone(h, cfg, l, l.acts.take(n), l.acts[n]->Refused_p.kind)) by {
             reveal(refused_up);
         }
         lemma_still_same(h, cfg, l, m, l.acts.take(n), m.acts.take(i), l.acts[n], m.acts[i]);
+        reveal(keys_gone);
+        if discarded(h, cfg, m, m.acts.take(i), k) {
+            crate::live_rx::lemma_blind_gone(h, cfg, l, m, l.acts.take(n), m.acts.take(i), k);
+        }
     }
     reveal(refused_up);
 }

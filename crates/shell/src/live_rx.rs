@@ -22,7 +22,7 @@ use quictls::api_spec::qs_acts::{acts_ok, got_pkts};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_gone::gone_told;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_link::initials_early;
+use quictls::api_spec::qs_link::{initials_early, refused_early};
 use quictls::glue::TlsCall;
 
 verus! {
@@ -50,6 +50,46 @@ pub proof fn lemma_told_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsC
         lemma_raw_take(h, l.acts, i);
         quictls::api_spec::qs_early::lemma_got_live(cfg.chains, l.tp, log, m);
         lemma_in_use(h, cfg, l, l.acts.take(i), log.take(m), l.acts[i]->Opened_p.kind);
+    }
+}
+
+/// So is each refused one's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_told_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>, i: int)
+    requires
+        told_by(h, cfg.chains, l, log),
+        refused_early(log),
+        0 <= i < l.acts.len(),
+        l.acts[i] is Refused,
+    ensures
+        !discarded(h, cfg, l, l.acts.take(i), l.acts[i]->Refused_p.kind),
+{
+    reveal(told_by);
+    reveal(acts_in);
+    let x = raw(h, l.acts);
+    assert(x[i] == raw1(h, l.acts[i]));
+    let m = lemma_twin(x, log, i);
+    lemma_raw_take(h, l.acts, i);
+    quictls::api_spec::qs_early::lemma_bad_live(cfg.chains, l.tp, log, m);
+    lemma_in_use(h, cfg, l, l.acts.take(i), log.take(m), l.acts[i]->Refused_p.kind);
+}
+
+/// Acts that differ in recovery's alone discard the same keys, in lives with the same transport parameters.
+#[verifier::spinoff_prover]
+pub proof fn lemma_blind_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind)
+    requires
+        strip(a) == strip(b),
+        l.tp == m.tp,
+        discarded(h, cfg, m, b, k),
+    ensures
+        discarded(h, cfg, l, a, k),
+{
+    lemma_blind_tls(h, cfg, l, l, a);
+    lemma_blind_tls(h, cfg, m, l, b);
+    if k is Initial {
+        let u = choose|u: int| 0 <= u < b.len() && ((#[trigger] b[u]) matches Act::Opened { p, .. } && p.kind is Handshake);
+        let v = lemma_place(a, b, u);
+        assert(a[v] is Opened);
     }
 }
 

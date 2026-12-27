@@ -850,7 +850,7 @@ pub open spec fn conn_firsts(old: SpecConn, new: SpecConn, len: usize, ps: Seq<S
         old,
         len,
         h,
-    ))
+    ) && initial_first(ps, took, h))
 }
 
 /// A frame of a packet `took` marks is why the connection closed.
@@ -1069,6 +1069,23 @@ pub proof fn lemma_marked_initials(old: SpecConn, new: SpecConn, path: PathId, l
             }
         }
     }
+}
+
+/// No Initial packet is refused after a Handshake one of its datagram: its keys are gone.
+pub open spec fn initial_first(ps: Seq<SpecPlain>, took: Seq<bool>, h: SpecPlain) -> bool {
+    h.kind is Initial ==> forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind is Handshake)
+}
+
+/// `initial_first` of a packet that the gate passes after those of `ps`.
+pub proof fn lemma_err_first(v0: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, v: SpecConn, took: Seq<bool>, h: SpecPlain)
+    requires
+        marks_run(v0, path, len, first, ps, took, v),
+        v.v_gate_spec(path, len, h),
+    ensures
+        initial_first(ps, took, h),
+{
+    lemma_marks_first_kind(v0, path, len, first, ps, took, v);
+    unfold::lemma_unfold_v_gate_spec(v, path, len, h);
 }
 
 /// `v0` is `old` with the datagram counted (§8.1): it takes and judges as `old` does.

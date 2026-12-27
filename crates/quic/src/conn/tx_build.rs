@@ -2409,8 +2409,16 @@ impl Connection {
             !eliciting ==> self.acks_due() < c.acks_due(),
             forall|j: PacketKind| j != k ==> #[trigger] self.sent(j).next_pn_spec() == c.sent(j).next_pn_spec(),
     {
+        hide(Connection::wf);
+        hide(Connection::built_ok);
+        hide(Connection::unrec);
+        hide(Connection::space_done);
+        hide(Connection::none_left);
+        hide(Connection::packet_added);
         reveal(Connection::built_pre);
-        Connection::lemma_stx_writes(c, *self);
+        assert(writes_kept(c.streams, self.streams)) by {
+            Connection::lemma_stx_writes(c, *self);
+        }
         self.lemma_added(c, o, d0, v, d, k, left, room, can_pad, budget, pad0, pad1, eliciting, n, now);
     }
 

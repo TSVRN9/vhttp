@@ -122,7 +122,7 @@ pub proof fn lemma_rx_took(c0: SpecConn, c1: SpecConn, path: PathId, len: usize,
         quic::conn::conn_marked(c0, c1, path, len, ps, e, took),
         c1.rx_log == c0.rx_log + quic::rfc_conn::marked_pkts(path, quic::rfc_conn::rx_time(c0, now), c0.out_log.len(), ps, took),
         c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing && ps.len() > 0 ==> quic::rfc_conn::frame_ended(c1) || quic::conn::ended_by(c1,
-            quic::conn::error_code_v(e)) && c1.v_refused_new(c0, ps, took, (e->0).1) && quic::conn::first_fits(c0, len, (e->0).1),
+            quic::conn::error_code_v(e)) && c1.v_refused_new(c0, ps, took, (e->0).1) && quic::conn::first_fits(c0, len, (e->0).1) && quic::conn::initial_first(ps, took, (e->0).1),
 {
     reveal(quic::rfc_conn::conn_closed_why);
     reveal(quic::rfc_conn::conn_took_logged);
@@ -721,6 +721,7 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         rx_pkts(c1) == got_pkts(g),
         c1.v_close_spec() matches Some((app, c, _)) && !app && c == code,
         e is Some && c1.v_refused_new(v.h3s.conn, ps, took, e->Some_0.1),
+        quic::conn::initial_first(ps, took, e->Some_0.1),
         e->Some_0.0 == code,
     ensures
         acts_ok(v.tls.cfg, v.tls.tp, b),
@@ -759,6 +760,15 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
     lemma_rx_push(a, g, d, x);
     lemma_got_push(g, x);
     let b = g.push(x);
+    assert(h.kind is Initial ==> !hs_among(g)) by {
+        reveal(rx_ready);
+        reveal(taken_same);
+        if h.kind is Initial && hs_among(g) {
+            let pn = choose|pn: u64| #[trigger] was_got(g, PacketKind::Handshake, pn);
+            assert(!was_got(a, PacketKind::Handshake, pn));
+            reveal(took_pn);
+        }
+    }
     assert(taken_same(c1, b)) by {
         reveal(taken_same);
         reveal(rx_ext);
@@ -1329,6 +1339,7 @@ proof fn lemma_rx_bad(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8
         c1.v_close_spec() matches Some((app, c, w)) && !app && w.len() == 0,
         none_refused(g),
         quic::conn::first_fits(v.h3s.conn, len, e->Some_0.1),
+        quic::conn::initial_first(ps, took, e->Some_0.1),
         e is Some && c1.v_refused_new(v.h3s.conn, ps, took, e->Some_0.1) && e->Some_0.0 == c1.v_close_spec()->Some_0.1,
         conn_cut(v.h3s.conn, c1, v.log, g),
     ensures
@@ -1398,13 +1409,13 @@ proof fn lemma_shut_why(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, ps
         c1.v_dgram_in(c0, ps, took, e),
         quic::conn::conn_marked(c0, c1, path, len, ps, e, took),
         ps.len() > 0 ==> quic::rfc_conn::frame_ended(c1) || quic::conn::ended_by(c1, quic::conn::error_code_v(e)) && c1.v_refused_new(c0, ps, took, (e->0).1)
-            && quic::conn::first_fits(c0, len, (e->0).1),
+            && quic::conn::first_fits(c0, len, (e->0).1) && quic::conn::initial_first(ps, took, (e->0).1),
     ensures
         c1.v_close_spec() matches Some((app, c, w)) && !app && w.len() == 0,
         ({
             let code = c1.v_close_spec()->Some_0.1;
             ||| quic::rfc_conn::frame_ended(c1) && exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && packet_refused(c0.v_out_log(), ps[i], code)
-            ||| quic::conn::first_fits(c0, len, e->Some_0.1) && e is Some && c1.v_refused_new(c0, ps, took, e->Some_0.1) && e->Some_0.0 == code
+            ||| quic::conn::first_fits(c0, len, e->Some_0.1) && quic::conn::initial_first(ps, took, e->Some_0.1) && e is Some && c1.v_refused_new(c0, ps, took, e->Some_0.1) && e->Some_0.0 == code
         }),
 {
     hide(conn_step_on_datagram);

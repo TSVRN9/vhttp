@@ -54,15 +54,26 @@ pub open spec fn none_refused(log: Seq<TlsCall>) -> bool {
     forall|i: int| 0 <= i < log.len() ==> !(#[trigger] log[i] is Bad)
 }
 
+/// Nor was an Initial packet refused after a Handshake one was taken (RFC 9001 §4.9.1).
+pub open spec fn refused_early(log: Seq<TlsCall>) -> bool {
+    forall|i: int| 0 <= i < log.len() && #[trigger] log[i] is Bad && log[i]->Bad_p.kind is Initial ==> !hs_among(log.take(i))
+}
+
+/// A Handshake packet is among those taken.
+pub open spec fn hs_among(log: Seq<TlsCall>) -> bool {
+    exists|pn: u64| #[trigger] was_got(log, PacketKind::Handshake, pn)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-11
 //# An endpoint that detects an error SHOULD signal the existence of that
 //# error to its peer.
 /// The connection closed with the code of every packet refused in the log: no other reason came before it, or in its place. And it refused
-/// one at most.
+/// one at most, no Initial one after a Handshake one was taken.
 #[verifier::opaque]
 pub open spec fn refused_said(c: SpecConn, log: Seq<TlsCall>) -> bool {
     &&& forall|i: int| 0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::Bad { code, .. } ==> (c.v_close_spec() matches Some((app, x, _)) && !app && x == code))
     &&& forall|i: int, j: int| 0 <= i < j < log.len() && #[trigger] log[i] is Bad ==> !(#[trigger] log[j] is Bad)
+    &&& refused_early(log)
 }
 
 /// A log without one, whatever the connection.
@@ -81,11 +92,21 @@ pub proof fn lemma_said_push(c: SpecConn, log: Seq<TlsCall>, e: TlsCall)
     requires
         refused_said(c, log),
         e matches TlsCall::Bad { code, .. } ==> none_refused(log) && (c.v_close_spec() matches Some((app, x, _)) && !app && x == code),
+        e is Bad && e->Bad_p.kind is Initial ==> !hs_among(log),
     ensures
         refused_said(c, log.push(e)),
 {
     reveal(refused_said);
     reveal(none_refused);
+    let n = log.push(e);
+    assert forall|i: int| 0 <= i < n.len() && #[trigger] n[i] is Bad && n[i]->Bad_p.kind is Initial implies !hs_among(n.take(i)) by {
+        assert(n.take(i) =~= log.take(i));
+        if i < log.len() {
+            assert(n[i] == log[i]);
+        } else {
+            assert(log.take(i) =~= log);
+        }
+    }
 }
 
 /// The close is kept.

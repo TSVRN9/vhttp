@@ -221,9 +221,7 @@ pub open spec fn gone_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     &&& order_left(h, cfg, l, n)
     &&& match l.acts[n] {
-        Act::Tick { .. } | Act::Opened { .. } | Act::Tls { .. } | Act::Read { .. } | Act::Reset { .. } => true,
-        // audit-late-initial
-        Act::Refused { p, .. } => !keys_gone(h, cfg, l, l.acts.take(n), p.kind),
+        Act::Tick { .. } | Act::Opened { .. } | Act::Refused { .. } | Act::Tls { .. } | Act::Read { .. } | Act::Reset { .. } => true,
         // mm-late-reply
         Act::Reply { id } => !error_known(h, l.acts.take(n), id),
         // mm-rec-paths: all of it, of a client that does not stay at one address
@@ -1565,7 +1563,7 @@ proof fn lemma_later_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         reveal(life_had);
         lemma_taken_arm(h, cfg, l, n);
     }
-    assert(l.acts[n] is Refused ==> still_up(h, cfg, l, l.acts.take(n), l.acts[n])) by {
+    assert(l.acts[n] is Refused ==> still_up(h, cfg, l, l.acts.take(n), l.acts[n]) && !keys_gone(h, cfg, l, l.acts.take(n), l.acts[n]->Refused_p.kind)) by {
         reveal(life_had);
         reveal(crate::refused_when::refused_up);
     }
@@ -1696,7 +1694,7 @@ pub proof fn lemma_act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
             reveal(life_had);
             lemma_taken_arm(h, cfg, l, 0);
         }
-        assert(l.acts[0] is Refused ==> still_up(h, cfg, l, l.acts.take(0), l.acts[0])) by {
+        assert(l.acts[0] is Refused ==> still_up(h, cfg, l, l.acts.take(0), l.acts[0]) && !keys_gone(h, cfg, l, l.acts.take(0), l.acts[0]->Refused_p.kind)) by {
             reveal(life_had);
             reveal(crate::refused_when::refused_up);
         }
