@@ -360,6 +360,7 @@ pub proof fn lemma_sleeps_on_request_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
         !clogged(h, l, a),
         !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id) && !turns_away(h, l, a, id) && !stream_error(h, a, id),
         !no_path(h, cfg, l, a),
+        !lapsed(h, cfg, l, a),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
