@@ -161,28 +161,28 @@ pub proof fn lemma_first_goaways(a: Seq<u64>, b: Seq<u64>)
 }
 
 /// There are such GOAWAYs as `goaways_in` takes: the longest.
-pub proof fn lemma_goaways_in(l: Life, n: nat)
+pub proof fn lemma_goaways_in(out: Seq<u8>, n: nat)
     requires
-        goaways_by(l, n, Seq::empty()),
+        goaways_by(out, n, Seq::empty()),
     ensures
-        goaways_by(l, n, goaways_in(l, n)),
+        goaways_by(out, n, goaways_in(out, n)),
 {
-    lemma_longest(l, n, Seq::empty());
+    lemma_longest(out, n, Seq::empty());
 }
 
-proof fn lemma_longest(l: Life, n: nat, g: Seq<u64>)
+proof fn lemma_longest(out: Seq<u8>, n: nat, g: Seq<u64>)
     requires
-        goaways_by(l, n, g),
+        goaways_by(out, n, g),
     ensures
-        exists|gs: Seq<u64>| #[trigger] goaways_by(l, n, gs) && forall|g2: Seq<u64>| #[trigger] goaways_by(l, n, g2) ==> goaway_frames(g2).len()
+        exists|gs: Seq<u64>| #[trigger] goaways_by(out, n, gs) && forall|g2: Seq<u64>| #[trigger] goaways_by(out, n, g2) ==> goaway_frames(g2).len()
             <= goaway_frames(gs).len(),
     decreases n - goaway_frames(g).len(),
 {
-    if exists|g2: Seq<u64>| #[trigger] goaways_by(l, n, g2) && goaway_frames(g2).len() > goaway_frames(g).len() {
-        let g2 = choose|g2: Seq<u64>| #[trigger] goaways_by(l, n, g2) && goaway_frames(g2).len() > goaway_frames(g).len();
-        lemma_longest(l, n, g2);
+    if exists|g2: Seq<u64>| #[trigger] goaways_by(out, n, g2) && goaway_frames(g2).len() > goaway_frames(g).len() {
+        let g2 = choose|g2: Seq<u64>| #[trigger] goaways_by(out, n, g2) && goaway_frames(g2).len() > goaway_frames(g).len();
+        lemma_longest(out, n, g2);
     } else {
-        assert(goaways_by(l, n, g));
+        assert(goaways_by(out, n, g));
     }
 }
 

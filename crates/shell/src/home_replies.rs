@@ -690,15 +690,15 @@ proof fn lemma_turned_sent(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> (gs: Se
     ensures
         gs.len() > 0 && id >= gs.last(),
         l.out.contains_key(3),
-        goaways_by(l, high(frames_out(h, a), 3), gs),
+        goaways_by(l.out[3], high(frames_out(h, a), 3), gs),
 {
     hide(ctrl_preamble);
     let n = high(frames_out(h, a), 3);
     assert(l.out.contains_key(3));
-    let gs = goaways_in(l, n);
+    let gs = goaways_in(l.out[3], n);
     assert(h3_seen(h, l, a).goaways == gs);
-    assert(goaways_by(l, n, Seq::empty()));
-    lemma_goaways_in(l, n);
+    assert(goaways_by(l.out[3], n, Seq::empty()));
+    lemma_goaways_in(l.out[3], n);
     gs
 }
 
@@ -941,7 +941,6 @@ proof fn lemma_turned_ground(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     lemma_ctrl_as(h, cfg, m, q, l, a);
     assert(0 <= j < w.ls.len()) by {
         assert(w.who.contains_key(c));
-        reveal(view_good);
     }
     lemma_ctrl_prefix(w, ls, j);
     m
