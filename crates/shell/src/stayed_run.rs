@@ -152,7 +152,7 @@ proof fn lemma_stay_none(h: Seq<Ev>, f: Seq<Act>, n: int)
 /// Of each open connection that quic keeps so, what `no_id.rs` goes by.
 #[verifier::opaque]
 pub open spec fn ids_known(h: Seq<Ev>, s: SpecServer, w: World) -> bool {
-    forall|c: ConnId| #[trigger] w.who.contains_key(c) && s.slots[c].q.h3s.conn.v_phase_spec() is Open && conn_inv(s.slots[c].q.h3s.conn) ==> slot_ids(h, s, w, c)
+    forall|c: ConnId| #[trigger] w.who.contains_key(c) && s.slots[c].q.h3s.conn.v_phase_spec() is Open && inv_kept(s.slots[c].q.h3s.conn) ==> slot_ids(h, s, w, c)
 }
 
 pub open spec fn slot_ids(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId) -> bool {
@@ -168,7 +168,7 @@ proof fn lemma_slot_ids(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c:
         homes(h, s, w),
         amps_told(h, s, w),
         laws(s),
-        s.slots[c].q.h3s.conn.v_phase_spec() is Open && conn_inv(s.slots[c].q.h3s.conn),
+        s.slots[c].q.h3s.conn.v_phase_spec() is Open && inv_kept(s.slots[c].q.h3s.conn),
     ensures
         slot_ids(h, s, w, c),
 {
@@ -182,6 +182,9 @@ proof fn lemma_slot_ids(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c:
     }
     assert(trs_lawful(v)) by {
         reveal(laws);
+    }
+    assert(conn_inv(v)) by {
+        reveal(inv_kept);
     }
     reveal(view_known);
     assert(l.acts[0] is Opened) by {
@@ -227,7 +230,7 @@ proof fn lemma_ids_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     crate::amps::lemma_amps_upto(h, cfg, run, units, k);
     lemma_homes(h, cfg, run, units, k);
     crate::wrote::lemma_led_heard(h, cfg, run, units, k);
-    assert forall|c: ConnId| #[trigger] w.who.contains_key(c) && s.slots[c].q.h3s.conn.v_phase_spec() is Open && conn_inv(s.slots[c].q.h3s.conn) implies slot_ids(
+    assert forall|c: ConnId| #[trigger] w.who.contains_key(c) && s.slots[c].q.h3s.conn.v_phase_spec() is Open && inv_kept(s.slots[c].q.h3s.conn) implies slot_ids(
         h, s, w, c) by {
         assert(w.who.dom().contains(c));
         assert(s.slots.contains_key(c));
@@ -244,10 +247,9 @@ proof fn lemma_inv_heard(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         unit_ok(old, u, new),
         hears(old, u, new, c),
     ensures
-        conn_inv(new.slots[c].q.h3s.conn),
+        inv_kept(new.slots[c].q.h3s.conn),
 {
     reveal(hears);
-    reveal(quictls::api_spec::qs_step::inv_kept);
     let (s, n) = (old.slots[c], new.slots[c]);
     if let Unit::Datagram { d, from, now, rnd } = u {
         assert(dispatch_ok(old, d, from, now, rnd, new));
@@ -393,44 +395,57 @@ proof fn lemma_none_left(h: Seq<Ev>, o: Map<int, int>, j: int, z: int, a: Seq<Ac
     lemma_aside_same(h, g, g.take(n), x, k);
 }
 
+/// What `proved_fed.rs` says of the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_stay_fed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId) -> (f: Fed)
+    requires
+        prove_facts(h, old, u, new, w, w2, fs),
+        hears_on(u, new, w, w2, c),
+    ensures
+        fed_is(old, u, new, w, w2, fs, c, f),
+        fed_more(h, f),
+        w2.who[c] == w.who[c],
+{
+    hide(fed_more);
+    hide(lapses);
+    lemma_prove_basics(h, old, u, new, w, w2, fs);
+    let f = lemma_waited_fed(h, cfg, old, u, new, w, w2, fs, c);
+    lemma_fed_whole(h, old, u, new, w, w2, fs, c, f);
+    f
+}
+
 /// The act that says that the connection stayed.
 #[verifier::spinoff_prover]
-proof fn lemma_stay_said(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, n: int)
+proof fn lemma_stay_said(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, g: Seq<Act>, n: int)
     requires
         prove_facts(h, old, u, new, w, w2, fs),
         all_proved(h, old, w, fs) && all_proved(h, new, w2, whole_next(old, u, new, w, w2, fs)),
         ids_known(h, new, w2),
         hears_on(u, new, w, w2, c),
-        fs[w.who[c]].len() <= n < whole_next(old, u, new, w, w2, fs)[w.who[c]].len(),
-        whole_next(old, u, new, w, w2, fs)[w.who[c]][n] is Path && whole_next(old, u, new, w, w2, fs)[w.who[c]][n - 1] is Opened,
+        g == whole_next(old, u, new, w, w2, fs)[w.who[c]],
+        fs[w.who[c]].len() <= n < g.len(),
+        g[n] is Path && g[n - 1] is Opened,
     ensures
-        stay_on(h, whole_next(old, u, new, w, w2, fs)[w.who[c]], n),
+        stay_on(h, g, n),
 {
-    hide(conn_proved);
-    hide(fed_more);
-    hide(lapses);
-    lemma_prove_basics(h, old, u, new, w, w2, fs);
-    lemma_road_basics(h, old, u, new, w, w2, fs);
-    let f = lemma_waited_fed(h, cfg, old, u, new, w, w2, fs, c);
-    lemma_fed_whole(h, old, u, new, w, w2, fs, c, f);
+    let f = lemma_stay_fed(h, cfg, old, u, new, w, w2, fs, c);
     lemma_said_after(h, old, u, new, w, w2, fs, c, f, n);
-    let (g, x, to) = (f.g, on_path(h, f.g.take(n)), road(new, c));
+    let (x, to) = (on_path(h, g.take(n)), road(new, c));
     if to == on_path(h, g.take(n - 1)) {
         let p = lemma_shut_path(h, cfg, old, u, new, w, w2, fs, c, f, n);
+        lemma_stay_off(h, old, u, new, w, w2, fs, c, f, n, p);
         lemma_stay_shut(h, old, u, new, w, w2, fs, c, f, n, p);
     }
     reveal(stay_on);
 }
 
+/// What `stayed.rs` asks of the act.
 #[verifier::spinoff_prover]
-proof fn lemma_stay_shut(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, f: Fed, n: int, p: PathId)
+proof fn lemma_stay_off(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, f: Fed, n: int, p: PathId)
     requires
-        prove_facts(h, old, u, new, w, w2, fs),
         all_proved(h, old, w, fs) && all_proved(h, new, w2, whole_next(old, u, new, w, w2, fs)),
-        ids_known(h, new, w2),
-        hears_on(u, new, w, w2, c),
-        hears(old, u, new, c),
-        w2.who[c] == w.who[c],
+        w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c],
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
         fed_is(old, u, new, w, w2, fs, c, f),
         fed_more(h, f),
         0 < f.b.len() < n < f.g.len(),
@@ -439,46 +454,84 @@ proof fn lemma_stay_shut(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
         forall|i: int| f.b.len() <= i < n ==> !((#[trigger] f.g[i]) is Path),
         so_far(f.g, f.g.take(n)),
         on_addr(f.m2, p, on_path(h, f.g.take(n))),
-        !reaches(f.y.paths.paths, p) && (f.y.paths.paths.path(p).mtu_failed || ids_spent(f.y.cids.peer_cids.entries())),
     ensures
-        unfit(h, f.g.take(n), on_path(h, f.g.take(n))),
+        kept_off(h, f, n, on_path(h, f.g.take(n)), road(new, c), p),
+        p != f.y.paths.paths.active_spec(),
 {
-    hide(conn_proved);
-    hide(lapses);
-    lemma_prove_basics(h, old, u, new, w, w2, fs);
-    lemma_road_basics(h, old, u, new, w, w2, fs);
-    let (g, x, to) = (f.g, on_path(h, f.g.take(n)), road(new, c));
-    assert(f.x.v_phase_spec() is Open && trs_lawful(f.y)) by {
+    assert(f.x.v_phase_spec() is Open && fed_told(h, f) && ends_named(h, f)) by {
+        reveal(fed_more);
         reveal(fed_told);
     }
     assert(conn_proved(h, f.x, f.m, f.b) && conn_proved(h, f.y, f.m2, f.g)) by {
         reveal(all_proved);
     }
-    assert(on_path(h, g) == to) by {
+    assert(on_path(h, f.g) == road(new, c)) by {
         reveal(ends_named);
     }
-    assert(kept_off(h, f, n, x, to, p)) by {
-        reveal(kept_off);
+    reveal(kept_off);
+}
+
+/// The life with loss recovery's acts is the slot's.
+#[verifier::spinoff_prover]
+proof fn lemma_stay_ids(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, g: Seq<Act>, n: int, x: Addr, p: PathId)
+    requires
+        prove_facts(h, old, u, new, w, w2, fs),
+        ids_known(h, new, w2),
+        w2.who.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        hears(old, u, new, c),
+        g == whole_next(old, u, new, w, w2, fs)[w2.who[c]],
+        0 < n <= g.len(),
+        so_far(g, g.take(n)),
+        on_addr(new.slots[c].addrs, p, x) && new.slots[c].q.h3s.conn.paths.paths.has(p) && p != new.slots[c].q.h3s.conn.paths.paths.active_spec(),
+        !reaches(new.slots[c].q.h3s.conn.paths.paths, p) && !new.slots[c].q.h3s.conn.paths.paths.path(p).mtu_failed,
+        ids_spent(new.slots[c].q.h3s.conn.cids.peer_cids.entries()),
+    ensures
+        no_id_for(h, g.take(n), x),
+{
+    lemma_prove_basics(h, old, u, new, w, w2, fs);
+    lemma_road_basics(h, old, u, new, w, w2, fs);
+    lemma_inv_heard(old, u, new, c);
+    assert(slot_ids(h, new, w2, c)) by {
+        reveal(ids_known);
     }
+    let j = w2.who[c];
+    let l = w2.ls[j];
+    assert(0 <= j < w2.ls.len());
+    assert(strip(g) == strip(l.acts) && starts(g)) by {
+        reveal(wholes);
+    }
+    assert(l.acts.len() > 0 && starts(l.acts)) by {
+        reveal(id_facts);
+    }
+    lemma_none_left(h, w2.owner, j, new.hist.len() as int, l.acts, g, n, new.slots[c].q, new.slots[c].addrs, x, p);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_stay_shut(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, f: Fed, n: int, p: PathId)
+    requires
+        prove_facts(h, old, u, new, w, w2, fs),
+        ids_known(h, new, w2),
+        hears_on(u, new, w, w2, c),
+        hears(old, u, new, c),
+        w2.who[c] == w.who[c],
+        fed_is(old, u, new, w, w2, fs, c, f),
+        0 < n < f.g.len(),
+        so_far(f.g, f.g.take(n)),
+        kept_off(h, f, n, on_path(h, f.g.take(n)), road(new, c), p),
+        on_addr(f.m2, p, on_path(h, f.g.take(n))),
+        p != f.y.paths.paths.active_spec(),
+        !reaches(f.y.paths.paths, p) && (f.y.paths.paths.path(p).mtu_failed || ids_spent(f.y.cids.peer_cids.entries())),
+    ensures
+        unfit(h, f.g.take(n), on_path(h, f.g.take(n))),
+{
+    let x = on_path(h, f.g.take(n));
     lemma_slot_lawful(h, old, u, new, w, w2, fs, c);
     lemma_as_path(f.y, p, arbitrary());
     if f.y.paths.paths.path(p).mtu_failed {
-        lemma_small_here(h, f, n, x, to, p);
+        lemma_small_here(h, f, n, x, road(new, c), p);
     } else {
-        lemma_inv_heard(old, u, new, c);
-        assert(slot_ids(h, new, w2, c)) by {
-            reveal(ids_known);
-        }
-        let j = w.who[c];
-        let l = w2.ls[j];
-        assert(0 <= j < w2.ls.len() && !over(l));
-        assert(strip(g) == strip(l.acts) && starts(g)) by {
-            reveal(wholes);
-        }
-        assert(l.acts.len() > 0 && starts(l.acts)) by {
-            reveal(id_facts);
-        }
-        lemma_none_left(h, w2.owner, j, new.hist.len() as int, l.acts, g, n, new.slots[c].q, f.m2, x, p);
+        lemma_stay_ids(h, old, u, new, w, w2, fs, c, f.g, n, x, p);
     }
     reveal(unfit);
 }
@@ -499,7 +552,6 @@ proof fn lemma_stay_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
     ensures
         all_stayed(h, whole_next(old, u, new, w, w2, fs)[j]),
 {
-    hide(lapses);
     let b = if j < w.ls.len() { fs[j] } else { Seq::empty() };
     let g = whole_next(old, u, new, w, w2, fs)[j];
     lemma_prove_basics(h, old, u, new, w, w2, fs);
@@ -520,7 +572,7 @@ proof fn lemma_stay_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         } else {
             assert forall|n: int| b.len() <= n < g.len() implies #[trigger] stay_on(h, g, n) by {
                 if g[n] is Path && g[n - 1] is Opened {
-                    lemma_stay_said(h, cfg, old, u, new, w, w2, fs, c, n);
+                    lemma_stay_said(h, cfg, old, u, new, w, w2, fs, c, g, n);
                 } else {
                     lemma_stay_none(h, g, n);
                 }

@@ -43,6 +43,7 @@ use crate::strip::{same_life, same_lives};
 #[allow(unused_imports)]
 use crate::home_fits::{none_kept, weighs_any};
 #[allow(unused_imports)]
+use crate::stayed_run::{all_stayed, lemma_path_stayed, lemma_whole_stayed};
 use crate::went_back_run::{all_back, lemma_not_stranded, lemma_path_after, lemma_whole_back};
 use crate::lapsed_run::{all_lapsed, lemma_all_lapse, lemma_whole_lapsed, waited_enough};
 use crate::pathed_burst::{act_bursts, all_bursts, bursts_at};
@@ -228,8 +229,9 @@ pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
         // no life has one: the server forgets no path (`kept_paths`)
         Act::Dropped { .. } => true,
         // mm-path-act: a run writes it (`pathed`), and why it stands there is in `roads_told`
-        // of a connection that goes back where the validation of its path failed, all is proved (`went_back_run`)
-        Act::Path { .. } => n > 0 && l.acts[n - 1] is Lapsed || act_fine(h, cfg, l, n),
+        // of a connection that goes back where the validation of its path failed, all is proved (`went_back_run`), and of one that stays where
+        // it was before the packet (`stayed_run`); not of one that the packet has leave both addresses for a validated one
+        Act::Path { to } => n > 0 && (l.acts[n - 1] is Lapsed || l.acts[n - 1] is Opened && to == on_path(h, l.acts.take(n - 1))) || act_fine(h, cfg, l, n),
         // ... and of the challenges it gave up that each was out (`lapsed_run`), not how long the server waited
         Act::Lapsed { of } => forall|y: Addr| #[trigger] of.contains(y) ==> waited_enough(h, cfg, l, l.acts.take(n), y),
         // e5-deadlines
@@ -254,7 +256,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
     &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && closes_ok_all(h, cfg, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l) && crate::refused_when::refused_up(h, cfg, l)
-    &&& all_on(h, l.acts) && all_bursts(h, cfg, l, l.acts) && all_lapsed(h, l.acts) && all_back(h, l.acts)
+    &&& all_on(h, l.acts) && all_bursts(h, cfg, l, l.acts) && all_lapsed(h, l.acts) && all_back(h, l.acts) && all_stayed(h, l.acts)
 }
 
 // =====================================================================================================================
@@ -1667,7 +1669,7 @@ proof fn lemma_lapsed_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     reveal(act_fine);
 }
 
-/// Back to the address validated last.
+/// Back to the address validated last, or where it was.
 #[verifier::spinoff_prover]
 proof fn lemma_path_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
@@ -1679,10 +1681,14 @@ proof fn lemma_path_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         act_fine(h, cfg, l, n),
 {
     if !act_fine(h, cfg, l, n) {
-        assert(all_back(h, l.acts)) by {
+        assert(all_back(h, l.acts) && all_stayed(h, l.acts)) by {
             reveal(life_had);
         }
-        lemma_path_after(h, l.acts, n);
+        if l.acts[n - 1] is Lapsed {
+            lemma_path_after(h, l.acts, n);
+        } else {
+            lemma_path_stayed(h, cfg, l, l.acts, n);
+        }
         assert(l.acts.take(n).last() == l.acts[n - 1]);
         reveal(path_ok);
         reveal(act_fine);
@@ -1944,6 +1950,7 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     crate::pathed_burst::lemma_whole_bursts(h, cfg, y.run, y.units, y.ls, j);
     lemma_whole_lapsed(h, cfg, y.run, y.units, y.ls, j);
     lemma_whole_back(h, cfg, y.run, y.units, y.ls, j);
+    lemma_whole_stayed(h, cfg, y.run, y.units, y.ls, j);
     reveal(life_had);
 }
 
