@@ -12,3 +12,15 @@ that is what was built (`first_evictable`, `conn_evicts`, `rec_step_validated`, 
 PATH_CHALLENGE. All its old paths are validated, none is evictable by that rule, and wiring it as designed would have closed the row and left the client dead.
 
 **Class.** C6 (a statement that a server failing its client meets): a limit of the implementation stated as if the RFC gave it; and a row whose text gave one cause of the symptom and hid the commoner one.
+
+**Fix.** MAX_PATHS is 16: a connection follows its client over fifteen changes of address, and the sixteenth is still shut out. The table, the recovery's slots and
+the shell's addresses grew with it; `sat_conn_evicts` has its full table of sixteen; costs that were written as numbers (`find_slot`, `pump_front`, `assign_owed`,
+`rewrite_stale`, `Paths::drop_work`) are now MAX_PATHS's. No contract got weaker: `takes_from`, `path_of` and `paths_full` say MAX_PATHS, so each promises more than before.
+A connection may hold 3 kB more (`small_mem`), within `conn_mem_cap` as it was.
+
+**Catch.** `takes_from` is the clause: with it a server that keeps fewer than sixteen addresses does not verify. The behaviour is a
+test too: `rebound_client` (crates/shell/tests/respond_g.rs), sixteen requests from sixteen ports, each PATH_CHALLENGE answered; with the old table it fails at the fifth.
+
+**Left.** The class is not closed: a bound of sixteen is a bound still. Row sc-cf-path-evict now says so, with the rule put right: the victim must be the oldest path that is
+neither active nor the last one validated (the one §9.3.2 falls back to), *validated or not*, or a moving client is not helped at all; `drop_ok`, `evict_ok` and
+`first_evictable` refuse a validated victim today and must change first.

@@ -20,6 +20,8 @@ sake; a comment at `point_add_ct` said that exec should use it, and rows bind-re
 - `point_add_ct` computes `rcb`, the complete projective formula, for every pair of points; `scalar_mult_ct` inverts once, at the end, and wipes the projective
   accumulator. 3.1 ms per handshake.
 - `aes_sbox::sbox16` puts 16 bytes at a time through one bitsliced circuit, proved equal to `spec_sbox` on every byte (a lane lemma, and all 256 values by computation).
+- The kernel's own room was the other half: the socket had the default receive buffer, 212,992 bytes, about 90 full datagrams. Start-up asks for 4 MiB (SO_RCVBUF,
+  `option_calls`: proved to be set, and the kernel clamps it to `net.core.rmem_max`).
 - No contract changed. Both stay free of secret branches and indices (ct-check, ct-binary).
 
 **Catch.** The cost is part of the contract, so the bound is now what the work is, with no allowance, and code that goes back to the old amount does not verify:
@@ -29,5 +31,5 @@ What this does not catch: more limb multiplications within one unit (a unit is a
 profile (19% under a mixed load, bit by bit), then `mont_mul`: row clio-crypto-speed.
 
 **Evidence.** The same burst (h2load, 100 clients, one request each): 2,490 ms of server CPU before, 310 ms after; 5.28 s before, 1.37 s after; 546 dropped datagrams
-before, 178 after. One connection of quic-go with 100 requests in parallel: about 1,900 requests/s before the S-box change, 6,839 after. RFC and NIST vectors and
+before, 178 after, none with the larger buffer (1,165 against 0 over three bursts and 3,200 requests). One connection of quic-go with 100 requests in parallel: about 1,900 requests/s before the S-box change, 6,839 after. RFC and NIST vectors and
 the group's own (`point_add_ladder`, `group_mul_vectors`) pass.

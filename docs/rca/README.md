@@ -173,3 +173,5 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-close-behind-an-error.md`: the statement forbade our close to go out again when the packet in error had the client's close behind the error; the clause is now proved of the lives (C6).
 - `2026-12-26-reason-after-the-close.md`: that clause then took any error for a reason to close again, one that came after the client's close too; the error must now lie in front of the client's close, in its packet (C6).
 - `2026-12-26-marker-counted-as-a-row.md`: the carryover walk took a conflict marker of an old commit for a row that may not go; marker lines are no ids now (C21).
+- `2026-12-27-crypto-slow-as-proved.md`: the P-256 and AES code was proved and did 17 and 19 times the work it needed, so a crowd's datagrams were dropped by the kernel, where no log sees them; the proved costs are now exact (C10, C15).
+- `2026-12-27-rebound-client-shut-out.md`: a client's fifth address was dropped for ever, as the statement allowed, since it was written from the table's size; sixteen now, and the row says what eviction must do for a client that validates each path (C6).

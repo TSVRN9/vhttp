@@ -261,7 +261,7 @@ pub proof fn lemma_addrs_came(h: Seq<Ev>, a: Seq<Act>)
     }
 }
 
-/// Four addresses, each another, are no fewer than `MAX_PATHS`.
+/// `MAX_PATHS` addresses, each another, are no fewer than that.
 proof fn lemma_four(s: Set<Addr>, m: Map<PathId, Addr>)
     requires
         forall|p: PathId| p < MAX_PATHS ==> #[trigger] m.contains_key(p) && s.contains(m[p]),

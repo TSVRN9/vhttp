@@ -347,7 +347,7 @@ impl Recovery {
                 i < 3,
                 j <= self.n,
                 forall|m: int| 0 <= m < j ==> Self::disc_slot(#[trigger] self.slots@[m], old(self).slots@[m], i as int),
-                forall|m: int| j <= m < 4 ==> #[trigger] self.slots@[m] == old(self).slots@[m],
+                forall|m: int| j <= m < MAX_PATHS ==> #[trigger] self.slots@[m] == old(self).slots@[m],
                 self.pto_count == old(self).pto_count,
                 self.loss_time == old(self).loss_time,
                 self.probes_owed == old(self).probes_owed,
