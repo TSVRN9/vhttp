@@ -1,0 +1,342 @@
+//! A connection that drains with no close of its own and without the client's CONNECTION_CLOSE was reset by the client (RFC 9000 §10.3.1): its
+//! life has an `Act::Reset`, so it is `master::closed_by_them`. `client_reset` has the converse. By induction over the run.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::client_reset::lemma_said_of;
+use crate::closes::close_kept;
+use crate::drained::{lemma_unit_has, lives_grown};
+use crate::exact::*;
+use crate::lives::*;
+use crate::master::*;
+use crate::outs::*;
+use crate::shut::lemma_who;
+use crate::theorem::*;
+use crate::wrote::*;
+use quic::api_spec::conn_api::route_spec;
+use quic::api_spec::conn_view::SpecConn;
+use quic::datagram::PathId;
+use quic::h3s_event::AppEvent;
+use quic::rfc_conn::pkt_closes;
+use quic::route::{ConnId, SpecRoute};
+use quictls::api::qs_reset_step;
+use quictls::api_spec::qs_step::*;
+use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
+use quictls::ends::*;
+use quictls::resets::{peer_closed, quiet, tail_of};
+
+verus! {
+
+/// What a call does that concerns this: `datagram`, one that came for the connection.
+pub open spec fn moved_as(a: SpecConn, b: SpecConn, datagram: bool) -> bool {
+    &&& !(a.v_phase_spec() is Open) ==> b.rx_log == a.rx_log
+    &&& b.v_phase_spec() is Open ==> a.v_phase_spec() is Open
+    &&& b.v_phase_spec() is Closing ==> a.v_phase_spec() is Open || a.v_phase_spec() is Closing
+    &&& a.v_phase_spec() is Closed ==> b.v_phase_spec() is Closed
+    &&& b.v_phase_spec() is Closing && (a.v_phase_spec() is Open || a.v_phase_spec() is Closing && a.v_close_spec() is Some)
+        ==> b.v_close_spec() is Some
+    &&& b.v_phase_spec() is Draining && !(a.v_phase_spec() is Draining) ==> peer_closed(a, b) || datagram
+}
+
+proof fn lemma_as_over(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>, timed: bool, datagram: bool)
+    requires
+        call_over(a, b, t, timed),
+        t is Some ==> datagram,
+    ensures
+        moved_as(a, b, datagram),
+{
+    reveal(call_over);
+}
+
+proof fn lemma_still_as(a: SpecConn)
+    ensures
+        moved_as(a, a, false),
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_chain_as(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
+    requires
+        sends_chain(old, c, now, new, chain, paths),
+        old.hist.len() <= new.hist.len(),
+        0 <= i < chain.len(),
+    ensures
+        moved_as(chain[0].h3s.conn, chain[i].h3s.conn, false),
+    decreases i,
+{
+    if i > 0 {
+        lemma_chain_as(old, c, now, new, chain, paths, i - 1);
+        let (p, q) = (chain[i - 1], chain[i]);
+        let k = new.hist.len() - old.hist.len();
+        if i <= k {
+            assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, i - 1));
+            let b = new.hist[old.hist.len() + i - 1]->Sent_bytes;
+            assert(transmit_step(p, now, q, Some(paths[i - 1]), b));
+            lemma_over_transmit(p, now, q, Some(paths[i - 1]), b);
+            lemma_as_over(p.h3s.conn, q.h3s.conn, None, false, false);
+        } else if !(k > 0 && chain[k + 1] == chain[k]) {
+            lemma_over_transmit(p, now, q, None, Seq::empty());
+            lemma_as_over(p.h3s.conn, q.h3s.conn, None, false, false);
+        }
+    }
+}
+
+/// Any unit, of a slot there before and after.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        old.hist.is_prefix_of(new.hist),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+    ensures
+        moved_as(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, u is Datagram),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    lemma_still_as(p.h3s.conn);
+    match u {
+        Unit::Datagram { d, from, now, rnd } => {
+            assert(dispatch_ok(old, d, from, now, rnd, new));
+            match route_spec(old.route, d) {
+                SpecRoute::Existing(e) => {
+                    if e == c && delivered(old, c, d, from, now, rnd, new) {
+                        let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                            path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
+                        lemma_over_receive(p, d, path, now, rnd, q, ev);
+                        lemma_as_over(p.h3s.conn, q.h3s.conn, tail_of(d), false, true);
+                    }
+                },
+                SpecRoute::Reset(e) => {
+                    if e == c {
+                        let t = d.subrange(d.len() - 16, d.len() as int);
+                        let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
+                        lemma_over_reset(p, t, now, q, ev);
+                        lemma_as_over(p.h3s.conn, q.h3s.conn, Some(t), false, true);
+                    }
+                },
+                SpecRoute::NewInitial => {
+                    assert(new.slots.contains_key(c) && new.slots[c] == old.slots[c]);
+                },
+                _ => {},
+            }
+        },
+        Unit::Timer { now, rnd } => {
+            let (e, ev) = choose|e: ConnId, ev: Seq<AppEvent>|
+                old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger]
+                timeout_step(old.slots[e].q, now, rnd.conn, new.slots[e].q, ev) && units_frame(old, new, Some(e));
+            if e == c {
+                lemma_over_timeout(p, now, rnd.conn, q, ev);
+                lemma_as_over(p.h3s.conn, q.h3s.conn, None, true, false);
+            }
+        },
+        Unit::Pump { now, rnd } => {
+            let (e, ev, prog) = choose|e: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
+                old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger]
+                pump_step(old.slots[e].q, now, rnd, new.slots[e].q, ev, prog) && units_frame(old, new, Some(e));
+            if e == c {
+                lemma_over_pump(p, now, rnd, q, ev, prog);
+                lemma_as_over(p.h3s.conn, q.h3s.conn, None, false, false);
+            }
+        },
+        Unit::Transmit { slot, now } => {
+            if slot == c {
+                let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger]
+                    sends_chain(old, slot, now, new, chain, paths);
+                lemma_chain_as(old, c, now, new, chain, paths, chain.len() - 1);
+            }
+        },
+        Unit::Slot { c: e } => {
+            if e == c {
+                assert(quictls::api::qs_end_step(p, q, old.last_now) || quictls::shut::still_call(p, q));
+                lemma_over_still(p, q, old.last_now);
+                lemma_as_over(p.h3s.conn, q.h3s.conn, None, false, false);
+            }
+        },
+        Unit::Part { c: e, end, now } => {
+            if e == c {
+                assert(part_step(p, end, now, q));
+                assert(quictls::api::qs_end_step(p, q, now) || quictls::shut::still_call(p, q));
+                lemma_over_still(p, q, now);
+                lemma_as_over(p.h3s.conn, q.h3s.conn, None, false, false);
+            }
+        },
+        _ => {},
+    }
+}
+
+/// The connection of slot `c`, one that drains so, has a `Reset` in its life.
+pub open spec fn told_drained(s: SpecServer, w: World, c: ConnId) -> bool {
+    let v = s.slots[c].q.h3s.conn;
+    &&& v.v_phase_spec() is Closing ==> v.v_close_spec() is Some
+    &&& quiet(v) && !crate::gone::peer_end(v) ==> was_reset(w.ls[w.who[c]].acts)
+}
+
+#[verifier::opaque]
+pub open spec fn all_told(s: SpecServer, w: World) -> bool {
+    forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> told_drained(s, w, c)
+}
+
+/// A slot there before and after leads the life it led.
+#[verifier::spinoff_prover]
+proof fn lemma_keeps_life(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
+    requires
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        old.slots.contains_key(c),
+        acts_next(old, u, new, w).who.contains_key(c),
+    ensures
+        w.who.contains_key(c),
+        acts_next(old, u, new, w).who[c] == w.who[c],
+{
+    crate::h3_told::lemma_moved(old, u, new, w);
+    assert(w.who.dom().contains(c));
+    reveal(moved_next);
+    if let Unit::Datagram { d, from, now, rnd } = u {
+        if route_spec(old.route, d) is NewInitial && new.slots != old.slots {
+            assert(dispatch_ok(old, d, from, now, rnd, new));
+            assert(exists|n: ConnId| #[trigger] new.slots.contains_key(n) && !old.slots.contains_key(n));
+        }
+    }
+}
+
+/// One slot over one unit.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_told(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
+    requires
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        old.hist.is_prefix_of(new.hist),
+        all_told(old, w),
+        world_ok(new, acts_next(old, u, new, w)),
+        lives_grown(w.ls, acts_next(old, u, new, w).ls),
+        close_kept(old, new, c),
+        acts_next(old, u, new, w).who.contains_key(c),
+    ensures
+        told_drained(new, acts_next(old, u, new, w), c),
+{
+    let w2 = acts_next(old, u, new, w);
+    let j = w2.who[c];
+    let b = new.slots[c].q.h3s.conn;
+    assert(new.slots.contains_key(c));
+    if b.v_phase_spec() is Closing || quiet(b) && !crate::gone::peer_end(b) {
+        if !old.slots.contains_key(c) {
+            let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
+            let c0 = lemma_over_accept(d, 0, now, r, tp, new.slots[c].q, ev);
+            reveal(call_over);
+            assert(c0.v_phase_spec() is Open);
+            if b.v_phase_spec() is Draining {
+                assert(peer_closed(c0, b));
+                assert(crate::gone::peer_end(b)) by {
+                    assert(pkt_closes(b.rx_log[b.rx_log.len() - 1]));
+                }
+            }
+        } else {
+            let a = old.slots[c].q.h3s.conn;
+            lemma_unit_as(old, u, new, c);
+            lemma_who(old, u, new, w, c);
+            assert(w.who.dom().contains(c));
+            lemma_keeps_life(old, u, new, w, c);
+            assert(told_drained(old, w, c)) by {
+                reveal(all_told);
+            }
+            if peer_closed(a, b) {
+                assert(pkt_closes(b.rx_log[b.rx_log.len() - 1]));
+            }
+            if quiet(b) && !crate::gone::peer_end(b) && a.v_phase_spec() is Open {
+                assert(u is Datagram);
+                lemma_reset_said(old, u, new, w, c);
+            } else if quiet(b) && !crate::gone::peer_end(b) {
+                assert(b.rx_log == a.rx_log);
+                assert(a.v_phase_spec() is Draining);
+                assert(quiet(a));
+                assert(!crate::gone::peer_end(a));
+                assert(j < w.ls.len());
+                let (x, y) = (w.ls[j].acts, w2.ls[j].acts);
+                assert(x.is_prefix_of(y)) by {
+                    assert(lives_grown(w.ls, w2.ls));
+                }
+                let i = choose|i: int| 0 <= i < x.len() && (#[trigger] x[i]) is Reset;
+                assert(y[i] == x[i]);
+            }
+        }
+    }
+}
+
+/// A datagram that left an open connection drained with no close, and none of the client's: the life says it was reset.
+#[verifier::spinoff_prover]
+proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
+    requires
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        u is Datagram,
+        world_ok(new, acts_next(old, u, new, w)),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        quiet(new.slots[c].q.h3s.conn),
+        !peer_closed(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn),
+        acts_next(old, u, new, w).who.contains_key(c),
+    ensures
+        was_reset(acts_next(old, u, new, w).ls[acts_next(old, u, new, w).who[c]].acts),
+{
+    let w2 = acts_next(old, u, new, w);
+    let m = moved_next(old, u, new, w);
+    crate::h3_told::lemma_moved(old, u, new, w);
+    assert(w2 == said_next(old, new, m)) by {
+        reveal(acts_next);
+    }
+    let j = w2.who[c];
+    assert(m.who.contains_key(c) && m.who[c] == j);
+    assert(0 <= j < m.ls.len());
+    lemma_said_of(old, new, m, j);
+    assert(led(m, j));
+    let d = leader(m, j);
+    assert(m.who.contains_key(d) && m.who[d] == j);
+    assert(d == c);
+    let (p, q, at) = (conn_in(old, c), new.slots[c].q, taken_up(old, new));
+    assert(at is Some) by {
+        let (dg, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+        assert(dispatch_ok(old, dg, from, now, rnd, new));
+    }
+    assert(reset_now(p, q));
+    assert(said_acts(p, q, m.ls[j].acts, at) == seq![Act::Reset { at: at->0 }]);
+    let y = w2.ls[j].acts;
+    assert(y == m.ls[j].acts + seq![Act::Reset { at: at->0 }]);
+    assert(y[m.ls[j].acts.len() as int] is Reset);
+}
+
+/// At every view of a run.
+#[verifier::spinoff_prover]
+pub proof fn lemma_told_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        run_ok(h, cfg, run, units),
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        all_told(run[k], led_of(run, units, k).0),
+    decreases k,
+{
+    hide(server_ok_run);
+    if k > 0 {
+        let i = k - 1;
+        lemma_told_upto(h, cfg, run, units, i);
+        lemma_unit_has(h, cfg, run, units, i);
+        let (old, u, new, w, w3) = (run[i], units[i], run[k], led_of(run, units, i).0, led_of(run, units, k).0);
+        let w2 = acts_next(old, u, new, w);
+        assert(old.hist.is_prefix_of(new.hist)) by {
+            assert(run_ok(h, cfg, run, units));
+            assert(new.hist.take(old.hist.len() as int) == old.hist);
+        }
+        assert forall|c: ConnId| #[trigger] w3.who.contains_key(c) implies told_drained(new, w3, c) by {
+            assert(close_kept(old, new, c));
+            lemma_slot_told(old, u, new, w, c);
+            assert(w2.who.contains_key(c));
+            assert(w3.ls[w3.who[c]].acts == w2.ls[w2.who[c]].acts);
+        }
+        reveal(all_told);
+    } else {
+        reveal(all_told);
+    }
+}
+
+} // verus!
