@@ -1488,6 +1488,7 @@ mod crates/shell/src/lib.rs pub home ;
 mod crates/shell/src/lib.rs pub home_wait ;
 mod crates/shell/src/lib.rs pub home_near ;
 mod crates/shell/src/lib.rs pub late ;
+mod crates/shell/src/lib.rs pub late_reply ;
 mod crates/shell/src/lib.rs pub home_load ;
 mod crates/shell/src/lib.rs pub home_cc ;
 mod crates/shell/src/lib.rs pub home_end ;

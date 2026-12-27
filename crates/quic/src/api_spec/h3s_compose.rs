@@ -166,7 +166,7 @@ pub open spec fn h3s_step_send_response(
     // Nothing reaches h3 from the peer.
     &&& new.heard == old.heard
     // An accepted response answers the request the stream's bytes carry, and is the first thing written on it.
-    &&& r is Ok ==> h3s_answers(old, id)
+    &&& r is Ok ==> h3s_answers(old, id) && old.h3.v_req_answerable(id)
     // So does a refused one, if the request could still be answered.
     &&& r == Err::<(), SendError>(SendError::Rejected) && !old.h3.v_closed() && old.h3.v_req_answerable(id) ==> h3s_answers(old, id)
     // C34 (ruling COORD-R6): a response not refused `Busy` answers the request: its held head goes, and h3 no longer

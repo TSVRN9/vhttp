@@ -219,9 +219,7 @@ pub open spec fn gone_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     &&& order_left(h, cfg, l, n)
     &&& match l.acts[n] {
-        Act::Tick { .. } | Act::Opened { .. } | Act::Refused { .. } | Act::Tls { .. } | Act::Read { .. } | Act::Reset { .. } => true,
-        // mm-late-reply
-        Act::Reply { id } => !error_known(h, l.acts.take(n), id),
+        Act::Tick { .. } | Act::Opened { .. } | Act::Refused { .. } | Act::Tls { .. } | Act::Read { .. } | Act::Reply { .. } | Act::Reset { .. } => true,
         // mm-rec-paths: all of it, of a client that does not stay at one address
         Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => verdict_left(h, cfg, l, n) || act_fine(
             h,
@@ -256,6 +254,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
     &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && closes_ok_all(h, cfg, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l) && crate::refused_when::refused_up(h, cfg, l) && keys_there(h, cfg, l) && stays_home(h, l)
+    &&& crate::late_reply::replies_timely(h, l)
 }
 
 // =====================================================================================================================
@@ -1187,11 +1186,29 @@ proof fn lemma_is_reply(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         replies_owed(h, cfg, l),
         0 < n < l.acts.len(),
         !(l.acts[n - 1] is Gone),
-        l.acts[n] matches Act::Reply { id } && !error_known(h, l.acts.take(n), id),
+        l.acts[n] is Reply,
+        crate::late_reply::replies_timely(h, l),
     ensures
         act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
 {
-    assert(says_owed(h, cfg, l, l.acts.take(n), l.acts[n]));
+    hide(act_ok);
+    let (a, x) = (l.acts.take(n), l.acts[n]);
+    assert(says_owed(h, cfg, l, a, x) && !error_known(h, a, x->Reply_id)) by {
+        assert(says_owed(h, cfg, l, l.acts.take(n), l.acts[n]));
+        assert(crate::late_reply::reply_timely(h, l, n)) by { reveal(crate::late_reply::replies_timely) }
+    }
+    assert(a.last() == l.acts[n - 1]);
+    lemma_reply_let(h, cfg, l, a, x->Reply_id);
+}
+
+proof fn lemma_reply_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+        says_owed(h, cfg, l, a, Act::Reply { id }),
+        !error_known(h, a, id),
+    ensures
+        act_ok(h, cfg, l, a, Act::Reply { id }),
+{
 }
 
 #[verifier::spinoff_prover]
@@ -1857,6 +1874,8 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     crate::refused_when::lemma_refused_up(h, cfg, y.run, y.units, y.ls, j);
     crate::refused_when::lemma_up_whole(h, cfg, l, m);
     crate::one_id::lemma_list_whole(h, cfg, l, m);
+    crate::late_reply::lemma_replies_timely(h, cfg, y.run, y.units, y.ls, j);
+    crate::late_reply::lemma_timely_whole(h, l, m);
     lemma_keys_there(h, cfg, y.run, y.units, y.ls, j, m);
     reveal(life_had);
 }

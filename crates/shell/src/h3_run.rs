@@ -334,7 +334,7 @@ proof fn lemma_said_at(p0: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act
 
 /// `reads_well` in a longer history, with more acts that are no read and no answer.
 #[verifier::spinoff_prover]
-proof fn lemma_well_more(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_well_more(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         reads_well(h, a),
         unsaid(a, b),

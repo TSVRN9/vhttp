@@ -12,7 +12,7 @@ use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
-use h3::api_spec::h3_own::{lemma_own_status_stays, own_answer};
+use h3::api_spec::h3_own::{lemma_own_status_stays, own_answer, rfc_own_status};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use h3::conn::{one_response_f, response_wire, writes_on};
 use h3::conn::SpecOutput;
@@ -625,10 +625,21 @@ proof fn lemma_shut_grows(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>, a
     }
 }
 
-/// What h3 emitted on each stream only grows, and a response, written whole, stays as it is.
+/// What h3 emitted on each stream only grows, and a response, written whole, stays as it is; and `began_one` of each request stream.
 pub open spec fn spoke_on(o: SpecH3Server, n: SpecH3Server) -> bool {
     &&& h3s_em_grew(o.emitted, n.emitted)
     &&& forall|x: u64| x % 4 == 0 && (#[trigger] (o.emitted)(x)).len() > 0 ==> (n.emitted)(x) == (o.emitted)(x)
+    &&& forall|x: u64| x % 4 == 0 ==> #[trigger] began_one(o, n, x)
+}
+
+/// The bytes heard on request stream `x` only grow; and if something was first written there, the application could answer the request, or h3 did so
+/// itself (`own_answer`), for what it heard only now.
+pub open spec fn began_one(o: SpecH3Server, n: SpecH3Server, x: u64) -> bool {
+    &&& o.v_heard(x).is_prefix_of(n.v_heard(x))
+    &&& o.v_emitted(x).len() == 0 && n.v_emitted(x).len() > 0 ==> o.h3.v_req_answerable(x) || rfc_own_status(o.v_heard(x)) is None && own_answer(
+        n.v_heard(x),
+        n.v_emitted(x),
+    )
 }
 
 proof fn lemma_spoke_talked(o: SpecH3Server, n: SpecH3Server)
@@ -639,6 +650,9 @@ proof fn lemma_spoke_talked(o: SpecH3Server, n: SpecH3Server)
 {
     reveal(h3s_talked);
     assert forall|x: u64| x % 4 == 0 && (#[trigger] (o.emitted)(x)).len() > 0 implies (n.emitted)(x) == (o.emitted)(x) by {
+        assert(h3s_talk_one((o.emitted)(x), (o.heard)(x), (n.emitted)(x), (n.heard)(x)));
+    }
+    assert forall|x: u64| x % 4 == 0 implies #[trigger] began_one(o, n, x) by {
         assert(h3s_talk_one((o.emitted)(x), (o.heard)(x), (n.emitted)(x), (n.heard)(x)));
     }
 }
@@ -674,6 +688,29 @@ proof fn lemma_spoke_respond(old: SpecQuicServer, id: u64, resp: SpecResponse, f
             assert(n.v_emitted(x) == o.v_emitted(x));
         }
     }
+    assert forall|x: u64| x % 4 == 0 implies #[trigger] began_one(o, n, x) by {
+        lemma_whole_prefix(o.v_heard(x));
+        if r is Ok && x != id {
+            assert((n.emitted)(x) == (o.emitted)(x) || (o.emitted)(x).len() > 0) by {
+                let a = choose|a: Seq<SpecOutput>| #[trigger] one_response_f(a, id, resp, fin) && forall|j: u64| #[trigger]
+                    n.v_emitted(j) == o.v_emitted(j) + writes_on(a, j);
+                assert(a.drop_last() =~= Seq::<SpecOutput>::empty());
+                reveal_with_fuel(writes_on, 2);
+                assert(a.last() == a[0]);
+                assert(n.v_emitted(x) =~= o.v_emitted(x));
+            }
+        }
+        if r is Err {
+            assert(n.v_emitted(x) == o.v_emitted(x));
+        }
+    }
+}
+
+proof fn lemma_whole_prefix(b: Seq<u8>)
+    ensures
+        b.is_prefix_of(b),
+{
+    assert(b.take(b.len() as int) =~= b);
 }
 
 /// Every relation of a live connection only adds to what h3 emitted.
@@ -702,7 +739,9 @@ pub proof fn lemma_spoke_step(old: SpecQuicServer, new: SpecQuicServer)
     }
     if n.emitted == o.emitted {
         lemma_talked_refl(o.emitted, o.heard);
-        lemma_spoke_talked(o, SpecH3Server { heard: o.heard, ..n });
+        if n.heard == o.heard {
+            lemma_spoke_talked(o, n);
+        }
     }
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
         receive_step(old, d, path, now, r, new, ev) implies h3s_quiet(o, n) by {
@@ -724,6 +763,10 @@ pub proof fn lemma_spoke_step(old: SpecQuicServer, new: SpecQuicServer)
         lemma_shut_grows(o, n, Seq::empty(), e);
         reveal(h3s_step_shutdown);
         assert forall|x: u64| x % 4 == 0 implies (n.emitted)(x) == #[trigger] (o.emitted)(x) by {
+            assert(n.v_emitted(x) == o.v_emitted(x));
+        }
+        assert forall|x: u64| x % 4 == 0 implies #[trigger] began_one(o, n, x) by {
+            lemma_whole_prefix(o.v_heard(x));
             assert(n.v_emitted(x) == o.v_emitted(x));
         }
     }

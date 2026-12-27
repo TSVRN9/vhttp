@@ -129,6 +129,8 @@ pub mod home_near;
 #[cfg(verus_keep_ghost)]
 pub mod late;
 #[cfg(verus_keep_ghost)]
+pub mod late_reply;
+#[cfg(verus_keep_ghost)]
 pub mod home_load;
 #[cfg(verus_keep_ghost)]
 pub mod home_cc;

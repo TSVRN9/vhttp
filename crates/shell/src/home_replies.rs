@@ -643,7 +643,7 @@ proof fn lemma_cut_seen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
 
 /// What HTTP/3 had read there, the acts `a` say as those of `m` do.
 #[verifier::spinoff_prover]
-proof fn lemma_same_read(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
+pub proof fn lemma_same_read(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         strip(a) == strip(b),
         starts(a),
