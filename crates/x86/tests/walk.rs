@@ -635,6 +635,8 @@ fn all() {
     // functions with a cut or a site that changed since all of the function was looked at
     let mut stale = std::collections::BTreeSet::<usize>::new();
     let mut held = false;
+    // what each function gives has been looked at so often; those whose callers have not been told; and whether this round looks at some of them for it
+    let (mut told, mut owed, mut asking) = (vec![0; n], std::collections::BTreeSet::<usize>::new(), false);
     // those that are not walked at all
     let none = lost.clone();
     walks::join::ASKED.get_or_init(|| at.iter().map(|k| {
@@ -711,7 +713,7 @@ fn all() {
                 if let (true, Some((a, fs, st, m))) = (std::env::var("STARTS").is_ok(), lg.at.as_ref()) { eprintln!("end {k} arena {} facts {} log {} frames {} locals {} objects {} chunks {} mlog {} slots {}; hits {} pins {} why {}", a.ns.len(), fs.len(), st.log.len(), st.frs.len(), st.frs.iter().map(|f| f.locs.len()).sum::<usize>(), st.obs.len(), st.obs.iter().map(|o| o.cs.len()).sum::<usize>(), m.log.len(), m.stk.len(), lg.hits.len(), lg.pins.len(), lg.why.len()); }
                 if std::env::var("TIME").is_ok() || t1.elapsed().as_secs() > 1 { eprintln!("slow: {:?} {} nodes, {}", t1.elapsed(), nodes[c.f] - lg.left, ss[at[c.f]].name); }
                 let took = t1.elapsed();
-                if ok && held { gave.lock().unwrap().push((c.f, std::mem::take(&mut lg.gave))); }
+                if ok && (held || asking) { gave.lock().unwrap().push((c.f, std::mem::take(&mut lg.gave))); }
                 if !ok { for h in lg.hits.iter_mut().chain(&mut lg.pins) { walks::slim::slim(h); } out.push((i, lg, took)); }
             }
         });
@@ -1211,25 +1213,40 @@ fn all() {
                 if let Some(x86::ef_state::LK::Priv(o)) = st.frs.last().and_then(|x| x.locs.get(p.loc)) { st.obs[*o].pos = p.pos; }
             } }
         }
-        // what a function always gives is said of it, if one that calls it has been lost: LLVM knows it there
-        if held && again.is_empty() && fresh.is_empty() && stale.is_empty() {
+        // what a function always gives is said of it, if one that calls it has been lost: LLVM knows it there. And of what that one's callees call, since they may give what they are given: those are walked again
+        // by themselves with what has been said, till nothing more comes of it
+        if (held || asking) && again.is_empty() && fresh.is_empty() && stale.is_empty() {
             let mut of: Vec<Option<Vec<(u64, u64)>>> = vec![None; n];
             for (f, vs) in gave.into_inner().unwrap() { for v in vs { match &mut of[f] { None => of[f] = Some(v), Some(w) => for (x, y) in w.iter_mut().zip(v) { *x = (x.0.min(y.0), x.1.max(y.1)); } } } }
-            let by: Vec<Vec<usize>> = (0..n).map(|f| (0..n).filter(|&g| lost[g] && !none[g] && again_of[g] < 12 && spent[g] < most && calls_of[g].contains(&f)).collect()).collect();
-            let mut anew = std::collections::BTreeSet::new();
+            let wants: Vec<bool> = (0..n).map(|g| lost[g] && !none[g] && again_of[g] < 12 && spent[g] < most).collect();
+            let (mut near, mut left) = (vec![false; n], (0..n).filter(|g| wants[*g]).collect::<Vec<_>>());
+            while let Some(g) = left.pop() { for &f in &calls_of[g] { if !lost[f] && !near[f] { near[f] = true; left.push(f); } } }
+            let mut more = std::collections::BTreeSet::new();
             for f in 0..n {
-                let Some(v) = of[f].take().filter(|_| !lost[f] && !by[f].is_empty()) else { continue };
+                let Some(v) = of[f].take().filter(|_| !lost[f] && near[f] && told[f] < 3) else { continue };
                 let mut new = false;
                 for (r, (lo, hi)) in us[f].res.iter_mut().zip(v) {
                     let all = if r.n < 8 { (1u64 << (8 * r.n)) - 1 } else { u64::MAX };
-                    if matches!(r.k, x86::ef_act::Rk::Un) || r.n > 8 || (r.lo, r.hi) != (0, u64::MAX) || (lo == 0 && hi >= all) || (r.n == 1 && (lo, hi) == (0, 1)) { continue; }
-                    (r.lo, r.hi, new) = (lo, if hi >= all { u64::MAX } else { hi }, true);
+                    if matches!(r.k, x86::ef_act::Rk::Un) || r.n > 8 || (lo == 0 && hi >= all) || (r.n == 1 && (lo, hi) == (0, 1)) { continue; }
+                    let hi = if hi >= all { u64::MAX } else { hi };
+                    if lo < r.lo || hi > r.hi || (lo, hi) == (r.lo, r.hi) { continue; }
+                    (r.lo, r.hi, new) = (lo, hi, true);
                 }
-                if new { if std::env::var("SHOW").is_ok() { eprintln!("GIVES {} {:x?}", ss[at[f]].name, us[f].res.iter().map(|r| (r.n, r.lo, r.hi)).collect::<Vec<_>>()); } anew.extend(by[f].iter().copied()); }
+                if new { told[f] += 1; if std::env::var("SHOW").is_ok() { eprintln!("GIVES {} {:x?}", ss[at[f]].name, us[f].res.iter().map(|r| (r.n, r.lo, r.hi)).collect::<Vec<_>>()); } more.insert(f); }
             }
-            if std::env::var("SHOW").is_ok() { for &g in &anew { eprintln!("ONCE MORE {}", ss[at[g]].name); } }
-            fresh.extend(anew);
-        }
+            let ask: Vec<usize> = (0..n).filter(|&g| !lost[g] && near[g] && told[g] < 3 && !us[g].res.is_empty() && calls_of[g].iter().any(|f| more.contains(f))).collect();
+            owed.extend(more);
+            asking = !ask.is_empty();
+            if asking {
+                again.extend((0..cuts.len()).filter(|&i| ask.contains(&cuts[i].f)).map(At::Cut));
+                again.extend((0..sites.len()).filter(|&i| ask.contains(&sites[i].f) && !us[sites[i].to].never).map(At::Ret));
+            } else {
+                let anew: Vec<usize> = (0..n).filter(|&g| wants[g] && calls_of[g].iter().any(|f| owed.contains(f))).collect();
+                owed.clear();
+                if std::env::var("SHOW").is_ok() { for &g in &anew { eprintln!("ONCE MORE {}", ss[at[g]].name); } }
+                fresh.extend(anew);
+            }
+        } else { asking = false; }
         // what is not still any more is that for its callers too, who said what is in memory after it
         let noisy = settle(&mut us, &calls_of);
         if !noisy.is_empty() { let by: Vec<usize> = (0..n).filter(|&f| calls_of[f].iter().any(|k| noisy.contains(k)) && !lost[f]).collect(); fresh.extend(by); }

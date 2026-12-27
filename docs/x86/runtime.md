@@ -35,6 +35,7 @@ its bytes with the ones the proofs ran. The addresses come from the symbol table
   and adds 0.3% to the text. The copies of packets are `copy_from_slice` and stay calls. What it costs in speed is not measured.
 - `--cfg ct_refs_may_alias` is for `tools/ct-driver`, the compiler of this build: LLVM is not told that a `&T` argument, or one passed by pointer to a copy, has no alias,
   and does not inline `__rust_alloc`, `__rust_dealloc`, `__rust_realloc` and `__rust_alloc_zeroed` in the crate that has them: MIR's step is the whole call.
+  An argument that a function hands on, `g(move _1)`, it hands on as a copy, as the MIR semantics has it (`mir.md` §1): the pointer that the function got itself would be one place for two objects.
 - `crates/rt/static.ld` is the whole linker script: one segment for constants, one for code, one for data, from 0x200000 up. A
   section it does not name is an error.
 - **The verified crates keep their source.** They name `std::..` paths that `core` and `alloc` also have. Feature `nostd` links

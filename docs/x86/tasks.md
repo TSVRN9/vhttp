@@ -182,7 +182,9 @@ piled up in no place of the machine's; and a call that only reads was dropped, o
 to prove for the same functions. The price: a call where there was a jump, so `__rust_alloc` and `__rust_dealloc` push a word, call and return (`rt_al`), and every leaf of the allocator but `realloc` may use 16 bytes of stack. The time that costs is not measured.
 Since then `em_swap` walks too, with the rules below.
 
-Open: an argument that a function hands on by its address. MIR's `Move` is a `Copy` in the model, so the callee's local is a new object, and the machine has one place for both.
+**An argument that a function hands on is handed on as a copy** (`tools/ct-driver/src/alias.rs`, 27 December). MIR's `Move` is a `Copy` in the model, so the callee's local is a new object. rustc hands on the pointer that the
+function got itself, and the machine had one place for two objects that are both there. The other way was a rule by which an object leaves its place while MIR still has it: it takes a proof that no pointer to it is left anywhere, in every
+state. For `g(copy _1)` rustc makes the copy itself; the dump says the same, and the text grows by 48 bytes. `join_b` and `take_range_b` walk with it.
 
 Open: a constant of MIR's that is not in the file, because LLVM has all its bytes as numbers in the code (129 of the 388), has no address, so a pointer to it is `CK::Any` and MIR cannot read through it.
 `oid_code_b` and `oid_code_b2` go through such strings in a loop. It takes a chunk that names the constant and an offset, whose reads give the numbers that the dump has; `ef_reads::placed` knows today only of the
