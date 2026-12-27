@@ -28,7 +28,7 @@ its timer is due and these serve all it owes; and a connection no longer open ow
 | Premise | Conjunct of `accounts` it is for | Clauses | Rows |
 |---|---|---|---|
 | `acts_allowed` | `life_ok`: `act_ok` of every act | B, C, D, E5 | cl-lift, mm-rec-acts, mm-rec-paths, mm-path-act, mm-persist-anew, mm-evict-owed, audit-late-initial, cl-spent-ack, cl-reset-corners, e5-deadlines, the mm-close and mm-end rows |
-| `lives_asleep` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, cl-fed-duties, mm-held-up, mm-echo-cap, mm-id-draw, mm-reset-late, mm-ended-owes, mm-loss-time-kept, echo-held-records |
+| `lives_asleep` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, cl-fed-duties, mm-echo-cap (the lift), mm-loss-time-kept, echo-held-records |
 | `packets_opened` | `received_ok`: `all_opened`, of the packets of `packets_left::packet_corner` alone: the life was over; a key generation that `must_try` leaves out; turned away out of its order in the datagram; and for the life that the datagram began, of `first_met::first_corner` alone: the life was over by the end of it; an Initial whose number the server reads otherwise; turned away out of its order | E4 | cl-recv, e4-end-wide, e4-gen-tried, gate-first-num |
 | `errors_answered` | `received_ok`: `errors_seen`, of the same corners, and of a packet in error in front of another | E4, D2 | cl-recv, e4-end-wide, e4-gen-tried, gate-first-num, gate-walk-errors |
 | `resets_answered` | `received_ok`: `reset_seen` of the datagrams of `resets_left::reset_corner` alone: the first bytes name a connection there, another life was given the token too, the life was over, or the token's ID was contradicted or retired by then | E4 | cl-recv, cl-reset-corners |
@@ -38,7 +38,7 @@ What is no premise, because it follows: `asleep_ok` at a wait, from `lives_aslee
 and the wait ended no later than the connection's own timer); `moves`, from `lives_asleep` (`moves::theorem_moves`; that an owed response goes out is proved, docs/areas/cl-replies.md); the rest of `received_ok`, from `answered_ok` and `begun_ok`.
 
 **Known to be false of some runs of our server**, so that `unproved` does not hold there: `lives_asleep`. It refuses the wait
-of a connection that keeps a PATH_RESPONSE or a lost HANDSHAKE_DONE back while its table of packets sent is full (all 1024 for the first, from 992 on for the second; echo-held-records: that is a fault of the server), and one that is lawful, read off the code and not shown by a run: with a loss time that outlived its packet (mm-loss-time-kept).
+of a connection that keeps a PATH_RESPONSE or a lost HANDSHAKE_DONE back while its table of packets sent is full (all 1024 for the first, from 992 on for the second; echo-held-records: that is a fault of the server). Read off the code and not shown by a run: the wait after a loss time outlived its packet, in the two cases that are left (mm-loss-time-kept).
 A wait with four short pieces unacknowledged, with a full table of packets sent (`N_DATA`, 992, for what is no probe), it allows since MM-101 and
 MM-102. One past three PTOs without their backoff it refused rightly: there the server was at fault, and is mended (row mm-idle-endless).
 The lawful waits of a full send queue or ten busy streams, of a stream error found after the response was written and after a draw that repeated an ID, and the silence of a

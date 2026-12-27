@@ -352,6 +352,7 @@ pub open spec fn wrote_as(q: SpecQuicServer, l: Life) -> bool {
     &&& forall|id: u64| #[trigger] q.h3s.v_emitted(id).len() <= VARINT_MAX
     &&& forall|id: u64| #[trigger] q.h3s.v_emitted(id).len() > 0 ==> l.out.contains_key(id) && q.h3s.v_emitted(id).len() <= l.out[id].len()
     &&& q.h3s.started ==> q.h3s.v_emitted(3).len() >= ctrl_preamble().len()
+    &&& forall|j: u64| j % 4 != 0 && j != 3 ==> (#[trigger] q.h3s.v_emitted(j)).len() == 0
 }
 
 #[verifier::spinoff_prover]
@@ -373,6 +374,11 @@ proof fn lemma_wrote_as(h: Seq<Ev>, cfg: SpecConfig, m: Life, l: Life, q: SpecQu
     reveal(conn_own_ok);
     assert forall|id: u64| #[trigger] q.h3s.v_emitted(id).len() > 0 implies l.out.contains_key(id) && q.h3s.v_emitted(id).len() <= l.out[id].len() by {
         assert(out_of(q).contains_key(id));
+    }
+    reveal(conn_replied);
+    reveal(quic::api_spec::h3s_ensures::h3s_own_at);
+    assert forall|j: u64| j % 4 != 0 && j != 3 implies (#[trigger] q.h3s.v_emitted(j)).len() == 0 by {
+        assert((q.h3s.emitted)(j).len() == 0);
     }
 }
 
@@ -476,18 +482,52 @@ pub proof fn lemma_busy(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
         wrote_as(run[k].slots[c].q, ls[led_of(run, units, k).0.who[c]]),
+        run[k].slots[c].q.h3s.conn.hs.peer_tp is Some,
         unpaid(run[k].slots[c].q.h3s, id),
     ensures
-        busy(h, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
+        busy(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
 {
     hide(server_ok_run);
     let (a, q) = (whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q);
     if lofted(q.h3s.conn, id) {
         lemma_air(h, cfg, ls, run, units, k, c, x, id);
     } else {
-        lemma_view_frames(h, cfg, run, units, k, c);
-        lemma_high(frames_out(h, a), id);
+        assert(id % 4 == 0 || id == 3);
+        lemma_unsent_busy(h, cfg, ls, run, units, k, c, x, id);
     }
+}
+
+/// One with bytes written and not sent, out of the client's credit.
+#[verifier::spinoff_prover]
+proof fn lemma_unsent_busy(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        run[k].slots[c].q.h3s.conn.hs.peer_tp is Some,
+        id % 4 == 0 || id == 3,
+        ls[led_of(run, units, k).0.who[c]].out.contains_key(id),
+        high_in(run[k].slots[c].q.h3s.conn, id) < ls[led_of(run, units, k).0.who[c]].out[id].len(),
+        quic::h3s_new::uncredited(run[k].slots[c].q.h3s.conn, id),
+    ensures
+        busy(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, k).0.who[c];
+    let (l, a, v) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn);
+    lemma_counts(h, cfg, ls, run, units, k, c, x, id);
+    lemma_unfunded(h, cfg, l, a, v, id);
+}
+
+/// What the history says of the credit is what quic does.
+proof fn lemma_unfunded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecConn, id: u64)
+    requires
+        counts_as(tls(h, cfg, l, a).1, frames_in(h, a), frames_out(h, a), v, id),
+        quic::h3s_new::uncredited(v, id),
+    ensures
+        high(frames_out(h, a), id) == high_in(v, id),
+        unfunded(h, cfg, l, a, id),
+{
+    hide(tls);
+    reveal(counts_as);
 }
 
 /// What quic says of why it waits, by the history.
@@ -549,10 +589,10 @@ proof fn lemma_why_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
         assert(stuck(h, l, a, i));
     } else {
         let js = choose|js: Seq<u64>| #[trigger] unpaid_all(q.h3s, js, id);
-        assert forall|i: int| 0 <= i < js.len() implies busy(h, l, a, #[trigger] js[i]) by {
+        assert forall|i: int| 0 <= i < js.len() implies busy(h, cfg, l, a, #[trigger] js[i]) by {
             lemma_busy(h, cfg, ls, run, units, k, c, x, js[i]);
         }
-        assert(ten_busy(h, l, a, js, id));
+        assert(ten_busy(h, cfg, l, a, js, id));
     }
 }
 

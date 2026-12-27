@@ -166,7 +166,7 @@ pub proof fn lemma_turned_away_unreset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
         id % 4 == 0 && turns_away(h, l, a, id) && h3_read(a, id).0 > 0,
         !all_through(h, a, id) && !(exists|n: nat| #[trigger] ended_at(frames_out(h, a), id, n)),
         !carried_by(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id),
-        !clogged(h, l, a) && !all_busy(h, l, a),
+        !clogged(h, l, a) && !all_busy(h, cfg, l, a),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {

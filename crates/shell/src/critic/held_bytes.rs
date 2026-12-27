@@ -34,7 +34,7 @@ pub proof fn lemma_waits_for_nothing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
         forall|x: nat| x < high(frames_out(h, a), id) ==> #[trigger] byte_reached(h, a, id, x),
         may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)) - high_all(frames_out(h, a)) >= quic::ranges::FLOOR || forall|j: u64|
             !#[trigger] stuck(h, l, a, j),
-        forall|js: Seq<u64>| !#[trigger] ten_busy(h, l, a, js, id),
+        forall|js: Seq<u64>| !#[trigger] ten_busy(h, cfg, l, a, js, id),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
@@ -115,7 +115,7 @@ proof fn lemma_room_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id:
         may_fly(h, cfg, l, a),
         !spent(h, cfg, l, a),
         tracked(h, cfg, l, a) == N_DATA - 1,
-        stream_reset_due(h, a, id) || !clogged(h, l, a) && !all_busy(h, l, a),
+        stream_reset_due(h, a, id) || !clogged(h, l, a) && !all_busy(h, cfg, l, a),
     ensures
         able(h, cfg, l, a, Duty::Reset(id)),
 {
@@ -133,7 +133,7 @@ pub proof fn lemma_table_with_room_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         may_fly(h, cfg, l, a),
         !spent(h, cfg, l, a),
         tracked(h, cfg, l, a) == N_DATA - 1,
-        d matches Duty::Reset(id) ==> stream_reset_due(h, a, id) || !clogged(h, l, a) && !all_busy(h, l, a),
+        d matches Duty::Reset(id) ==> stream_reset_due(h, a, id) || !clogged(h, l, a) && !all_busy(h, cfg, l, a),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {

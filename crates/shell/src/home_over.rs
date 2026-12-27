@@ -460,7 +460,7 @@ proof fn lemma_over_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     requires
         waits_over(h, cfg, ls, run, units, k, c, x, m),
         id % 4 == 0,
-        stream_over(h, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
+        stream_over(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
     ensures
         run[k].slots[c].q.h3s.conn.streams.streams->0.is_removed(id),
 {
@@ -509,15 +509,15 @@ proof fn lemma_first_streams(fs: Seq<Fr>, m: u64)
 
 /// The streams `e`, of request streams below `n` each not over, are no more than the statement counts.
 #[verifier::spinoff_prover]
-proof fn lemma_counted(h: Seq<Ev>, l: Life, a: Seq<Act>, n: u64, e: Set<u64>)
+proof fn lemma_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: u64, e: Set<u64>)
     requires
-        forall|x: u64| #[trigger] e.contains(x) ==> x % 4 == 0 && x / 4 < n && !stream_over(h, l, a, x),
+        forall|x: u64| #[trigger] e.contains(x) ==> x % 4 == 0 && x / 4 < n && !stream_over(h, cfg, l, a, x),
     ensures
-        e.len() <= streams_open(h, l, a, n),
+        e.len() <= streams_open(h, cfg, l, a, n),
 {
     let all = vstd::set_lib::set_int_range(0, n as int);
     vstd::set_lib::lemma_int_range(0, n as int);
-    let open = all.filter(|k: int| !stream_over(h, l, a, (4 * k) as u64));
+    let open = all.filter(|k: int| !stream_over(h, cfg, l, a, (4 * k) as u64));
     let f = |x: u64| (x / 4) as int;
     let y = e.map(f);
     assert(e.injective_on(f)) by {
@@ -650,8 +650,8 @@ proof fn lemma_half_left(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer
 
 /// The streams `e` are of the first `n` request streams, and none is over.
 #[verifier::opaque]
-spec fn none_over(h: Seq<Ev>, l: Life, a: Seq<Act>, n: u64, e: Set<u64>) -> bool {
-    forall|x: u64| #[trigger] e.contains(x) ==> x % 4 == 0 && x / 4 < n && !stream_over(h, l, a, x)
+spec fn none_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: u64, e: Set<u64>) -> bool {
+    forall|x: u64| #[trigger] e.contains(x) ==> x % 4 == 0 && x / 4 < n && !stream_over(h, cfg, l, a, x)
 }
 
 /// So the statement owes no credit while there are half as many as at first.
@@ -659,7 +659,7 @@ spec fn none_over(h: Seq<Ev>, l: Life, a: Seq<Act>, n: u64, e: Set<u64>) -> bool
 proof fn lemma_enough_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: u64, e: Set<u64>)
     requires
         params_ok(cfg),
-        none_over(h, l, a, n, e),
+        none_over(h, cfg, l, a, n, e),
         2 * e.len() >= cfg.params@.initial_max_streams_bidi,
     ensures
         !owes_streams(h, cfg, l, a, n),
@@ -668,7 +668,7 @@ proof fn lemma_enough_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
     hide(max_streams);
     hide(opened_up_to);
     reveal(none_over);
-    lemma_counted(h, l, a, n, e);
+    lemma_counted(h, cfg, l, a, n, e);
 }
 
 /// A client that did not use up what we let it open is owed none either; `n` is more than none.
@@ -695,6 +695,7 @@ proof fn lemma_still_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     ensures
         none_over(
             h,
+            cfg,
             ls[led_of(run, units, k).0.who[c]],
             whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
             n,
@@ -707,8 +708,8 @@ proof fn lemma_still_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     let (l, a) = (ls[j], whole_of(run, units, k)[j]);
     let e = run[k].slots[c].q.h3s.conn.streams.streams->0.peer_open(true);
     reveal(none_over);
-    assert forall|y: u64| #[trigger] e.contains(y) implies y % 4 == 0 && y / 4 < n && !stream_over(h, l, a, y) by {
-        if stream_over(h, l, a, y) {
+    assert forall|y: u64| #[trigger] e.contains(y) implies y % 4 == 0 && y / 4 < n && !stream_over(h, cfg, l, a, y) by {
+        if stream_over(h, cfg, l, a, y) {
             lemma_over_left(h, cfg, ls, run, units, k, c, x, m, y);
         }
     }
