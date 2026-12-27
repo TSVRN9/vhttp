@@ -376,6 +376,33 @@ fn less_it(ls: &Vec<Ln>, s: &St, x: usize, y: usize, Ghost(a): Ghost<Arena>, Gho
     Some(i)
 }
 
+/// Whether adding `c` goes past 64 bits, where it is one or the other for all of `i`.
+fn wraps(i: Iv, c: u64) -> (r: Option<bool>)
+    ensures r matches Some(b) ==> forall|v: u64| #[trigger] isin(i, v) ==> b == (v + c > u64::MAX),
+{
+    if i.lo > u64::MAX - c { Some(true) } else if i.hi <= u64::MAX - c { Some(false) } else { None }
+}
+
+/// The value of `x < y` for the sums `x` and `y` of one term with two constants: a length counted up by the machine is no more than an address, so one more does not wrap.
+fn stepped(ls: &Vec<Ln>, s: &St, x: usize, y: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>) -> (r: Option<u64>)
+    requires listed(a, ks, ls@), so(a.ns@, fs, ks, *s), x < ks.len(), y < ks.len(),
+    ensures r matches Some(v) ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs) ==> op_val(Op::Lt, at(a.ns@, ks, q, x as int), at(a.ns@, ks, q, y as int)) == v,
+{
+    let ((z, c), (w, d)) = (as_sum(ls, x, Ghost(a), Ghost(ks)), as_sum(ls, y, Ghost(a), Ghost(ks)));
+    if z != w { return None; }
+    let i = s.iv[z];
+    let (u, v) = match (wraps(i, c), wraps(i, d)) { (Some(u), Some(v)) => (u, v), _ => return None };
+    let r = if u == v { c < d } else { u };
+    proof {
+        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs) implies op_val(Op::Lt, at(a.ns@, ks, q, x as int), at(a.ns@, ks, q, y as int)) == (if r { 1u64 } else { 0 }) by {
+            let vz = at(a.ns@, ks, q, z as int);
+            assert(holds(a.ns@, ks, *s, q));
+            assert(isin(i, vz));
+        }
+    }
+    Some(if r { 1 } else { 0 })
+}
+
 /// The term from its operands.
 fn up1(ls: &Vec<Ln>, s: &mut St, k: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>)
     requires listed(a, ks, ls@), so(a.ns@, fs, ks, *old(s)), k < ks.len(),
@@ -413,6 +440,7 @@ fn up1(ls: &Vec<Ln>, s: &mut St, k: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Gh
                 }
                 narrow(s, k, pt(c), Ghost(ns), Ghost(fs), Ghost(ks));
             }
+            if op_eq(op, Op::Lt) { if let Some(c) = stepped(ls, s, x, y, Ghost(a), Ghost(fs), Ghost(ks)) { narrow(s, k, pt(c), Ghost(ns), Ghost(fs), Ghost(ks)); } }
             if op_eq(op, Op::Lt) && over(ls, s, x, y, Ghost(a), Ghost(fs), Ghost(ks)) { narrow(s, k, pt(0), Ghost(ns), Ghost(fs), Ghost(ks)); }
             if op_eq(op, Op::Sub) && beyond(ls, s, x, y, Ghost(a), Ghost(fs), Ghost(ks)) {
                 let i = Iv { lo: 0, hi: u.hi };

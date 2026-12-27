@@ -24,11 +24,18 @@ fn spread(k: u64) -> u64 {
 
 fn cut(n: u8, v: u64) -> u64 { if n >= 8 { v } else { v & ((1u64 << (8 * n)) - 1) } }
 
-struct At<'a> { a: &'a Arena, fs: &'a Vec<Fact>, seed: u64, v: BTreeMap<usize, u64> }
+/// The variables that a fact says are others, each with that one.
+fn told(a: &Arena, fs: &Vec<Fact>) -> BTreeMap<usize, usize> {
+    let of = |f: &Fact| match a.ns[f.t] { Node::Bin(Op::Eq, x, y) if f.v == 1 => Some((x, y)), Node::Bin(Op::Xor, x, y) if f.v == 0 => Some((x, y)), _ => None };
+    fs.iter().filter_map(of).filter(|(x, y)| x != y && matches!((a.ns[*x], a.ns[*y]), (Node::Var(_), Node::Var(_)))).map(|(x, y)| (x.max(y), x.min(y))).collect()
+}
+
+struct At<'a> { a: &'a Arena, fs: &'a Vec<Fact>, one: &'a BTreeMap<usize, usize>, seed: u64, v: BTreeMap<usize, u64> }
 
 impl At<'_> {
     fn val(&mut self, t: usize) -> u64 {
         if let Some(v) = self.v.get(&t) { return *v; }
+        if let Some(x) = self.one.get(&t) { let z = self.val(*x); self.v.insert(t, z); return z; }
         let z = match self.a.ns[t] {
             Node::Const(c) => c,
             Node::Bin(op, x, y) => { let (x, y) = (self.val(x), self.val(y)); op_x(op, x, y) }
@@ -51,8 +58,9 @@ fn first<R>(a: &Arena, fs: &Vec<Fact>, ts: &[usize], mut f: impl FnMut(&mut At) 
     let (mut seen, mut of) = (BTreeSet::new(), BTreeSet::new());
     for t in ts { leaves(a, *t, &mut seen, &mut of); }
     let mut near: Option<Vec<&Fact>> = None;
+    let one = told(a, fs);
     (0..12u64).find_map(|seed| {
-        let mut at = At { a, fs, seed: seed + 2, v: BTreeMap::new() };
+        let mut at = At { a, fs, one: &one, seed: seed + 2, v: BTreeMap::new() };
         let r = f(&mut at)?;
         let near = near.get_or_insert_with(|| fs.iter().filter(|f| !matches!(a.ns[f.t], Node::Can(..) | Node::Live(..))).filter(|f| { let (mut s, mut v) = (BTreeSet::new(), BTreeSet::new()); leaves(a, f.t, &mut s, &mut v); v.iter().any(|t| of.contains(t)) }).collect());
         near.iter().all(|f| at.val(f.t) == f.v).then_some(r)
@@ -82,8 +90,9 @@ pub fn decide(a: &mut Arena, fs: &Vec<Fact>, t: usize) -> Option<u64> {
 /// What terms come to in three states: two that are equal by any rule have the same, and others hardly ever.
 pub fn prints(a: &Arena, fs: &Vec<Fact>, ts: impl Iterator<Item = usize> + Clone) -> Vec<[u64; 3]> {
     let mut r = vec![[0; 3]; ts.clone().count()];
+    let one = told(a, fs);
     for (k, seed) in [2, 3, 6].into_iter().enumerate() {
-        let mut at = At { a, fs, seed, v: BTreeMap::new() };
+        let mut at = At { a, fs, one: &one, seed, v: BTreeMap::new() };
         for (i, t) in ts.clone().enumerate() { r[i][k] = at.val(t); }
     }
     r

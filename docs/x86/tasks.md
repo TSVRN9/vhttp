@@ -175,6 +175,9 @@ Open: a constant of MIR's that is not in the file, because LLVM has all its byte
 `oid_code_b` and `oid_code_b2` go through such strings in a loop. It takes a chunk that names the constant and an offset, whose reads give the numbers that the dump has; `ef_reads::placed` knows today only of the
 constants with a copy that they are frozen.
 
+Open: two pointers compared (`<Vec<Frame> as Clone>::clone`: `slice::Iter` asks whether it is at its end). MIR compares its own addresses, and those say something of the machine's only where both pointers are of
+one object. `CK::Word` does not say of which object a word is; it takes a fact that two words are of one, which `Offset` gives for its result and its operand.
+
 Open: `ptr::offset_from_unsigned` (three functions) is a difference divided by a size, defined only for two places of one object. As a term it would have a value where MIR has none, so it needs a step with a fact of its own.
 
 A second: `packet_len` builds a `Vec` to ask for its length, and LLVM removed the allocation, the writes and the release. The walk pairs each `__rust_alloc` of MIR with one of the machine. It takes a step of MIR alone that gets a block from the

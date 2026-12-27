@@ -527,3 +527,18 @@ fn a_byte_doubled_in_its_register() {
     let (x, y) = (bin(&mut a, Op::Xor, d, h, 8), bin(&mut a, Op::Xor, e, i, 8));
     assert!(x86::ef_same::same_val(&mut a, &fs, y, x, x86::ef_same::NEST), "both");
 }
+
+/// `Vec::extend_with`: the vector's length is counted up beside the place of the next element, and is no more than that. LLVM has left out the test that it does not wrap.
+#[test]
+fn a_length_no_more_than_an_address() {
+    for known in [true, false] {
+        let mut a = Arena { ns: vec![Node::Var(28), Node::Var(29), Node::Var(30)] };
+        let s = bin(&mut a, Op::Add, 1, 2, 8);
+        let (l, l1) = (bin_c(&mut a, Op::Add, s, 2u64.wrapping_neg(), 8), bin_c(&mut a, Op::Add, s, u64::MAX, 8));
+        let top = bin_c(&mut a, Op::Lt, 0, 0x70u64.wrapping_neg(), 8);
+        let over = bin(&mut a, Op::Lt, l1, l, 8);
+        let mut fs = vec![Fact { t: top, v: 1 }, Fact { t: over, v: 1 }];
+        if known { fs.push(Fact { t: bin(&mut a, Op::Lt, 0, l, 8), v: 0 }); }
+        assert_eq!(x86::ef_iv::refute(&a, &fs, 40), known);
+    }
+}

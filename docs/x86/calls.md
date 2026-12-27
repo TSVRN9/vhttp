@@ -268,6 +268,7 @@ or because no value is left between the bounds they give (`tv_few`).
 | two terms are one where only one of them has been rewritten by the facts: a part that they bound where it stands for itself, and not inside the register around it (the round constant of AES' key schedule) | `ef_same::crossed` |
 | a place in the frame where a dead local was that others could see is lent, or given to another local: LLVM colours the stack so in every lap of a loop | `ef_term::hush`: what is alive at a dead local has no byte, so `ef_sight::beside` asks nothing of it |
 | what is told of a load, `load ^ t == 0`, stays with the load first when the facts are written anew for a case: with a fact each way the two are put for each other in turn, and the range of a jump table's index is not found | `tv_case::load_first` |
+| two sums of one term with constants are compared: `x + n - 1 < x + n - 2` has the value that the interval of the term gives where neither of them wraps, or both do (the overflow check of a length) | `ef_iv::stepped` |
 | `c - x` lies between the differences of the bounds where `x` is no more than `c`: an index beside a counter that goes down | `ef_iv::less_it` |
 | the variant of an enum whose tag is in the unused values of a field, `((x + a < n) * (x + b)) == k`, is a question of `x` | `tv_rule_tag` |
 | a load whose upper bytes are cut off is a load of fewer bytes; a byte moved up inside a wider load, and a question of some bits of `c - x`, are of the byte and of `x` | `tv_rule_swap` |
