@@ -329,7 +329,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             crate::api_spec::qs_link::rx_pkts(self.view().h3s.conn) == crate::api_spec::qs_acts::got_pkts(self.view().log),
             // RFC 9001 §4.9: which packet number spaces it gave up is told by its log.
             crate::api_spec::qs_gone::gone_told(self.view()),
-            quic::api_spec::road::on_held(self.view().v_conn_spec()),
+            crate::api_spec::qs_step::road_kept(self.view().v_conn_spec()),
             self.view().h3s.conn.v_phase_spec() is Open && self.view().tls.hs.phase is Complete ==> self.view().h3s.conn.v_live(PacketKind::OneRtt),
     {
         let v = self.view();
@@ -344,7 +344,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         crate::api_spec::qs_gone::lemma_gone(v);
         reveal(crate::api_spec::qs_link::taken_same);
-        assert(quic::api_spec::road::on_held(v.h3s.conn)) by {
+        assert(crate::api_spec::qs_step::road_kept(v.h3s.conn)) by {
             assert(quic::api::conn::conn_inv(v.h3s.conn));
             reveal(quic::api_spec::road::road_ok);
         }

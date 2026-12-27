@@ -447,6 +447,12 @@ pub mod recovered;
 pub mod ran;
 pub mod recs;
 #[cfg(verus_keep_ghost)]
+pub mod answered;
+#[cfg(verus_keep_ghost)]
+pub mod lawful;
+#[cfg(verus_keep_ghost)]
+pub mod waited;
+#[cfg(verus_keep_ghost)]
 pub mod path_told;
 pub mod pathed;
 #[cfg(verus_keep_ghost)]

@@ -153,13 +153,18 @@ pub open spec fn receive_step(
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
     &&& gone_told(new)
-    // RFC 9000 §9.3: it holds the path it sends on.
-    &&& quic::api_spec::road::on_held(new.v_conn_spec())
+    // RFC 9000 §9.3: it holds the path it sends on; §8.1, §8.2: every path's history is one that the rules allow.
+    &&& road_kept(new.v_conn_spec())
     &&& h3s_held_ok(new.h3s)
     // While it is open and TLS gave the 1-RTT keys, it holds them (so the integrity limit is counted: `qsg/limit.rs`).
     &&& super::qs_keyed::keyed(new)
     // Once TLS's handshake is complete, it reads 1-RTT packets (RFC 9001 §5.7).
     &&& new.h3s.conn.v_phase_spec() is Open && new.tls.hs.phase is Complete ==> new.h3s.conn.v_live(PacketKind::OneRtt)
+}
+
+/// The connection holds the path it sends on, and each of its paths stands where a lawful history left it (RFC 9000 §8.1, §8.2, §9.3).
+pub open spec fn road_kept(v: SpecConn) -> bool {
+    quic::api_spec::road::on_held(v) && quic::api_spec::conn_fed::trs_lawful(v)
 }
 
 /// `a` and `b` are connections as `quic::api::conn::conn_inv` keeps them: every invariant of theirs may be read off the step.
@@ -392,8 +397,8 @@ pub open spec fn accepted_ok(
     &&& res is None ==> allowed_accept_err(d, tp, accept_keys(d))
     // C34 (ruling COORD-R6): nothing owed yet is lost.
     &&& res matches Some(q) ==> h3s_held_ok(q.h3s)
-    // RFC 9000 §9.3: it holds the path it sends on.
-    &&& res matches Some(q) ==> quic::api_spec::road::on_held(q.v_conn_spec())
+    // RFC 9000 §9.3: it holds the path it sends on; §8.1, §8.2: every path's history is one that the rules allow.
+    &&& res matches Some(q) ==> road_kept(q.v_conn_spec())
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.2
@@ -450,6 +455,7 @@ pub open spec fn timeout_step(
     &&& few_told(new)
     // RFC 9002 §6.2.1: what the loss detection timer reads was told by its log.
     &&& timer_told(old)
+    &&& quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
 }
 
 /// `pump_backlog`'s CRYPTO feed: nothing when nothing waits to be fed, else one level's `feed` of at most `B_PUMP` bytes (`qs_ensures_feed`, whose
@@ -563,8 +569,8 @@ pub open spec fn pump_step(
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
     &&& gone_told(new)
-    // RFC 9000 §9.3: it holds the path it sends on.
-    &&& quic::api_spec::road::on_held(new.v_conn_spec())
+    // RFC 9000 §9.3: it holds the path it sends on; §8.1, §8.2: every path's history is one that the rules allow.
+    &&& road_kept(new.v_conn_spec())
     // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.
     &&& timer_told(old)
     // They are 1-RTT packets, taken as the handshake completed in this call (RFC 9001 §5.7).

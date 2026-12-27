@@ -34,6 +34,11 @@ pub open spec fn went_there(q: SpecQuicServer, d: SpecOutDatagram) -> bool {
     &&& q.h3s.conn.v_phase_spec() is Open || quic::conn::only_close(d)
 }
 
+/// The same paths, each as it was.
+pub open spec fn paths_as(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    a.h3s.conn.paths.paths == b.h3s.conn.paths.paths
+}
+
 /// `transmit`.
 pub proof fn lemma_still_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
     requires
@@ -92,7 +97,7 @@ pub proof fn lemma_still_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new
     requires
         qs_reset_step(old, tail, now, new, ev),
     ensures
-        road_id(new) == road_id(old),
+        paths_as(new, old),
 {
     reveal(qs_reset_step);
     reveal(h3s_step_pump);
@@ -105,12 +110,12 @@ pub proof fn lemma_still_shell(old: SpecQuicServer, new: SpecQuicServer)
     requires
         new.h3s.conn.v_phase_spec() is Open,
     ensures
-        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> road_id(new) == road_id(old),
-        qs_retire_step(old, new) ==> road_id(new) == road_id(old),
+        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> paths_as(new, old),
+        qs_retire_step(old, new) ==> paths_as(new, old),
         forall|id: u64, r: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, rr: Result<(), SendError>| #[trigger]
-            respond_step(old, id, r, fin, new, ev, rr) ==> road_id(new) == road_id(old),
-        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> road_id(new) == road_id(old),
-        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> road_id(new) == road_id(old),
+            respond_step(old, id, r, fin, new, ev, rr) ==> paths_as(new, old),
+        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> paths_as(new, old),
+        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> paths_as(new, old),
 {
     reveal(respond_step);
     reveal(h3s_step_send_response);
