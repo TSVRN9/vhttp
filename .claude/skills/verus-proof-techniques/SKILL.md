@@ -609,3 +609,10 @@ the ops that move what the invariant reads have something to prove.
   Write the constant's name when you write the bound. `path_slot(q) == q` for q below the size needs `lemma_small_mod` once, behind one quantified lemma.
 - **Two worktrees and one `--target-dir`**: cargo hashes a workspace's crates by their relative path, so the second worktree links the first one's library if its files are older. A test "passed" on the code it was written to fail on. One target dir for each tree.
 - **Reading a changed binary**: build the commit before on the same machine too (`git worktree add`, `scripts/ct-binary.sh` there) and compare per function with the counters of `anon.N` taken out. Against the tracked digests alone every fn looks changed when a line number moved.
+
+## From cl-speed
+- **`by (bit_vector)` on 128-bit words**: a shift by a variable amount runs out of rlimit, and so does an XOR of sixteen 128-bit variables. Keep every shift a constant (recurse by `>> 1`, `<< 1`; a doubling chain for large ones), take a symbolic
+  shift through vstd's `lemma_u128_shr_is_div`, and regroup a long XOR by small swap and rotate lemmas. A `broadcast` of commutativity and associativity together does not end. `crypto::clmul`.
+- **A carry-less product by integer products** (`crypto::clmul`): operand classes four bits apart keep each nibble's sum under 16, so no carry is lost; the top four bits go by masked shifts. State the product as a Horner spec and prove it linear first.
+- **A new exec fn in a constant-time path** needs `#[ct::secret(..)]` on every parameter derived from a secret, the public-looking ones too (`table_ct`'s point): ct-check says `reject .. ArgLabel`, after twenty minutes.
+- **The object code of unrelated fns moves** when a crate gains a fn (two codegen units, other inlining): `rsasp1` took in five bignum helpers. Read for ct-binary per function against a build of the base on the same machine.

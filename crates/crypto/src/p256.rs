@@ -1277,6 +1277,7 @@ proof fn lemma_add_multiples(x: Proj, y: Proj, m: nat, n: nat, pv: SpecPoint)
 
 // k P + P for the table: entry k + 1 from entry k and `ps`.
 #[inline(never)]
+#[ct::secret(ps)]
 fn table_ct(ps: &ProjPt, Ghost(pv): Ghost<SpecPoint>) -> (t: ([ProjPt; 16], Ghost<nat>))
     requires
         pj_ok(*ps),
