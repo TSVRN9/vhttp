@@ -541,3 +541,8 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 
 **A lemma with five `reveal`s that runs out on some seeds only: one lemma for each half of the goal.** `shell::slept::lemma_slot_wakes` was 47% on seed 1 and over 150% on seeds 2 and 4: it opened the server's view, the slot's timers and the
 acts' folds in one query. Now one lemma reads the timers off the view, one each proves the idle half and the handshake half with only the `reveal`s it reads, and the parent opens the goal last: 35% to 37% on five seeds (dev).
+
+## From cl-replies
+- **An induction of two calls that carries the run, all three moves at once.** `shell::calm::lemma_calm_upto` (a `hide`, a base case, two lemma calls) passed five seeds before a merge and after it ran out on seed 3 alone, though
+  2.1M on the others and 40% in dev on every seed, seed 3 too: dev does not show such a one, its cost for so little does. With the run's premises and the conclusion each under an opaque name, the base case in a lemma of its own and
+  the public lemma a wrapper: under 7% on five seeds in dev. An induction that only hands facts on and costs over 1M is the next merge's failure.
