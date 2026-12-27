@@ -235,6 +235,7 @@ proof fn lemma_early_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
         end_at(h, cfg, l, a, false) is None,
         !spent(h, cfg, l, a),
         idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n),
     ensures
         gone_ok(h, cfg, l, a) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
 {
@@ -250,6 +251,7 @@ pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
         end_at(h, cfg, l, a, false) is None,
         !spent(h, cfg, l, a),
         idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n),
         gone_in(h, a, at),
     ensures
         act_ok(h, cfg, l, a, Act::Gone { at }) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
