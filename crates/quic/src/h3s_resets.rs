@@ -528,9 +528,9 @@ pub proof fn lemma_resets_release(c0: SpecConn, c1: SpecConn, id: u64)
         c1.streams.streams matches Some(s) ==> s.wf(),
     ensures
         resets_ok(c1),
-        forall|gs: Seq<u64>| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
+        forall|gs: crate::h3s_why::Grounds| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
 {
-    assert forall|gs: Seq<u64>| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
+    assert forall|gs: crate::h3s_why::Grounds| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
         reveal(hist_core);
         lemma_why_same(c0, c1, gs);
     }
@@ -549,9 +549,9 @@ pub proof fn lemma_resets_poll(c0: SpecConn, c1: SpecConn, out: Seq<StreamEvent>
         c1.streams.streams matches Some(s) ==> s.wf(),
     ensures
         resets_ok(c1),
-        forall|gs: Seq<u64>| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
+        forall|gs: crate::h3s_why::Grounds| h3s_why(c0, gs) ==> #[trigger] h3s_why(c1, gs),
 {
-    assert forall|gs: Seq<u64>| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
+    assert forall|gs: crate::h3s_why::Grounds| h3s_why(c0, gs) implies #[trigger] h3s_why(c1, gs) by {
         reveal(hist_core);
         lemma_why_same(c0, c1, gs);
     }
@@ -654,7 +654,7 @@ pub proof fn lemma_resets_init(c: SpecConn)
         c.streams.streams is None,
     ensures
         resets_ok(c),
-        forall|gs: Seq<u64>| #[trigger] h3s_why(c, gs),
+        forall|gs: crate::h3s_why::Grounds| #[trigger] h3s_why(c, gs),
 {
     reveal(h3s_why);
     reveal(resets_final);
