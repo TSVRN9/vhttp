@@ -4,8 +4,9 @@
 step (`home_rtt::stayed`). This area takes the duties one at a time to every life.
 
 ## Stands
-- `rests_anywhere` (master/rests.rs), in `recovery_proved`: Tls, Read, Fin of every life. Proof: `resting::lemma_rests_anywhere`, from
-  `lemma_taken_at`, which reads no address. Critic: `critic::rests::lemma_left_unused_rejects`.
+- `rests_anywhere` (master/rests.rs), in `recovery_proved`: Tls, Read, Fin and Control of every life. Proof:
+  `resting::lemma_rests_everywhere`, from `lemma_taken_at` and `home_road::lemma_view_phase_any`, which read no address. Critic:
+  `critic::rests::lemma_left_anywhere_rejects`.
 
 ## Its premise, narrower than `rests`
 The connection went on (`works_on`), or nothing before the wait gave a reason to end it (`!end_known`). Not: it only timed out
