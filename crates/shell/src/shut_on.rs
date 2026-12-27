@@ -505,8 +505,6 @@ proof fn lemma_gain_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     ensures
         all_quiet(led_of(run, units, i + 1).0.ls[j].acts.skip(had(led_of(run, units, i).0, j))),
 {
-    hide(server_ok_run);
-    hide(led_of);
     reveal(had);
     let n = had(led_of(run, units, i).0, j);
     crate::fits_run::lemma_unit_unsent(h, cfg, run, units, i, j, n);
@@ -680,8 +678,6 @@ proof fn lemma_quit_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         quit_acts(run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, fs),
 {
-    hide(server_ok_run);
-    hide(led_of);
     lemma_went(h, cfg, run, units, i);
     lemma_gains_quiet(h, cfg, run, units, i);
     lemma_quit_all(h, run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, fs);
@@ -1255,9 +1251,6 @@ pub proof fn lemma_all_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         all_shut(h, run[k], led_of(run, units, k).0, whole_of(run, units, k)),
     decreases k,
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(whole_of);
     if k == 0 {
         reveal(all_shut);
         assert(led_of(run, units, 0).0.who == Map::<ConnId, int>::empty());

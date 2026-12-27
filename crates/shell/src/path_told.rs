@@ -973,8 +973,6 @@ pub proof fn lemma_paths_named(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         paths_named(h, run[k], led_of(run, units, k).0, whole_of(run, units, k)),
     decreases k,
 {
-    hide(server_ok_run);
-    hide(run_ok);
     if k == 0 {
         reveal(paths_named);
     } else {

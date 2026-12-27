@@ -937,9 +937,6 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     ensures
         lasts_anew(h, cfg, l, a, x),
 {
-    hide(declares);
-    hide(est_of);
-    hide(est_dur);
     let t = r.at(v + 1).v;
     let mad = r.steps[v].act->Pump_mad;
     assert(ld_ok(r) && homebody(h, a, x) && apart_all(pkts(h, a))) by {
@@ -1157,9 +1154,6 @@ proof fn lemma_lasting_declared(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     ensures
         all_lasting(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)),
 {
-    hide(declares);
-    hide(step_acts);
-    hide(slot_addr);
     let (act, t) = (r.steps[i].act, r.at(i + 1));
     assert(ld_ok(r) && homed(r, 0) && unreset(r)) by {
         reveal(beside);

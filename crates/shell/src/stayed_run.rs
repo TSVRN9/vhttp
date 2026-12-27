@@ -602,8 +602,6 @@ pub proof fn lemma_stay_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         all_stayed(h, whole_of(run, units, k)[j]),
     decreases k,
 {
-    hide(server_ok_run);
-    hide(run_ok);
     if k == 0 {
         assert(led_of(run, units, 0).0.ls.len() == 0);
     } else {
@@ -630,10 +628,6 @@ pub proof fn lemma_whole_stayed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     ensures
         all_stayed(h, whole(run, units, ls)[j].acts),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(led_of);
-    hide(whole_of);
     assert(ls == led_of(run, units, units.len() as int).0.ls) by {
         reveal(lives_are);
     }

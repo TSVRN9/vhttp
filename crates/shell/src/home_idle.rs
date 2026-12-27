@@ -149,8 +149,6 @@ proof fn lemma_view_theirs(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World,
     ensures
         tps_seen(h, cfg, ls[w.who[c]], fs[w.who[c]], s.slots[c].q),
 {
-    hide(their_tp);
-    hide(their_mad);
     let j = w.who[c];
     let (q, l) = (s.slots[c].q, ls[j]);
     assert(0 <= j < w.ls.len() && l.tp == w.ls[j].tp);

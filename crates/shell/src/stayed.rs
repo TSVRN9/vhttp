@@ -75,14 +75,39 @@ proof fn lemma_was_off(h: Seq<Ev>, f: Fed, n: int, x: Addr, to: Addr, p: PathId)
     }
 }
 
-/// 1200 bytes were not seen to go there by then.
+/// No Handshake packet of its had come by then ...
 #[verifier::spinoff_prover]
-proof fn lemma_uncarried(h: Seq<Ev>, f: Fed, n: int, x: Addr, to: Addr, p: PathId)
+proof fn lemma_unshaken(h: Seq<Ev>, f: Fed, n: int, x: Addr, to: Addr, p: PathId, z: int)
     requires
         kept_off(h, f, n, x, to, p),
         val(f.y, p).mtu_failed,
+        0 <= z < n,
+        f.g[z] matches Act::Opened { at, p: k, .. } && k.kind is Handshake && ev_peer(h[at]) == x,
     ensures
-        !carried_sure(h, f.g.take(n), x),
+        false,
+{
+    hide(sure_answer);
+    reveal(kept_off);
+    lemma_basics(h, f);
+    assert(no_drop(f.g)) by {
+        reveal(so_far);
+    }
+    lemma_ok_unfailed(tr(f.y.paths.paths, p));
+    lemma_drops_none(f.g, z, x);
+    assert(proves_sure(h, f.g, z, x));
+    lemma_carried_path(h, f, x, p, z);
+}
+
+/// ... nor the answer to a challenge in 1200 bytes.
+#[verifier::spinoff_prover]
+proof fn lemma_unanswered(h: Seq<Ev>, f: Fed, n: int, x: Addr, to: Addr, p: PathId, z: int, i: int, d: Seq<u8>)
+    requires
+        kept_off(h, f, n, x, to, p),
+        val(f.y, p).mtu_failed,
+        sure_answer(h, f.g.take(n), z, i, d, x),
+        full_dgram(h, f.g.take(n)[i]),
+    ensures
+        false,
 {
     hide(sure_out);
     lemma_was_off(h, f, n, x, to, p);
@@ -93,37 +118,54 @@ proof fn lemma_uncarried(h: Seq<Ev>, f: Fed, n: int, x: Addr, to: Addr, p: PathI
         reveal(so_far);
     }
     lemma_ok_unfailed(tr(f.y.paths.paths, p));
+    assert(c[z] == g[z] && c.take(z) =~= g.take(z) && c.take(z + 1) =~= g.take(z + 1));
+    assert(0 <= i < z) by {
+        reveal(sure_out);
+    }
+    assert(c[i] == g[i]);
+    if z == n - 1 {
+        assert(due_answer(h, f, z, i, d, x));
+        let (q, j) = lemma_due_new(h, f, z, i, d, x);
+        assert(q == p);
+        lemma_trace(h, f, p);
+        lemma_answer_proves(tr(f.y.paths.paths, p), j);
+    } else {
+        assert(c.take(z + 2) =~= g.take(z + 2));
+        assert(c[z + 1] == g[z + 1]);
+        assert(sure_answer(h, g, z, i, d, x) && full_dgram(h, g[i]));
+        lemma_drops_none(g, z, x);
+        assert(proves_sure(h, g, z, x));
+        lemma_carried_path(h, f, x, p, z);
+    }
+}
+
+/// 1200 bytes were not seen to go there by then.
+#[verifier::spinoff_prover]
+proof fn lemma_uncarried(h: Seq<Ev>, f: Fed, n: int, x: Addr, to: Addr, p: PathId)
+    requires
+        kept_off(h, f, n, x, to, p),
+        val(f.y, p).mtu_failed,
+    ensures
+        !carried_sure(h, f.g.take(n), x),
+{
+    hide(sure_answer);
+    hide(full_dgram);
+    let c = f.g.take(n);
+    assert(0 < n < f.g.len()) by {
+        reveal(kept_off);
+    }
     if carried_sure(h, c, x) {
         let z = choose|z: int| #[trigger] proves_sure(h, c, z, x) && (c[z]->Opened_p.kind is Handshake && ev_peer(h[c[z]->Opened_at]) == x || exists|i: int, d: Seq<u8>| #[trigger]
             sure_answer(h, c, z, i, d, x) && full_dgram(h, c[i]));
-        assert(c[z] == g[z] && c.take(z) =~= g.take(z) && c.take(z + 1) =~= g.take(z + 1));
-        if c[z]->Opened_p.kind is Handshake && ev_peer(h[c[z]->Opened_at]) == x {
-            assert(c[z] is Opened) by {
-                reveal(sure_out);
-            }
-            lemma_drops_none(g, z, x);
-            assert(proves_sure(h, g, z, x));
-            lemma_carried_path(h, f, x, p, z);
-        } else {
+        assert(c[z] == f.g[z]);
+        if exists|i: int, d: Seq<u8>| #[trigger] sure_answer(h, c, z, i, d, x) && full_dgram(h, c[i]) {
             let (i, d) = choose|i: int, d: Seq<u8>| #[trigger] sure_answer(h, c, z, i, d, x) && full_dgram(h, c[i]);
-            assert(0 <= i < z) by {
-                reveal(sure_out);
+            lemma_unanswered(h, f, n, x, to, p, z, i, d);
+        } else {
+            assert(c[z] is Opened) by {
+                reveal(sure_answer);
             }
-            assert(c[i] == g[i]);
-            if z == n - 1 {
-                assert(due_answer(h, f, z, i, d, x));
-                let (q, j) = lemma_due_new(h, f, z, i, d, x);
-                assert(q == p);
-                lemma_trace(h, f, p);
-                lemma_answer_proves(tr(f.y.paths.paths, p), j);
-            } else {
-                assert(c.take(z + 2) =~= g.take(z + 2));
-                assert(c[z + 1] == g[z + 1]);
-                assert(sure_answer(h, g, z, i, d, x) && full_dgram(h, g[i]));
-                lemma_drops_none(g, z, x);
-                assert(proves_sure(h, g, z, x));
-                lemma_carried_path(h, f, x, p, z);
-            }
+            lemma_unshaken(h, f, n, x, to, p, z);
         }
     }
 }

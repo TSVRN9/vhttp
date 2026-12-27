@@ -528,8 +528,6 @@ pub proof fn lemma_stood_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
             x == (run[k].slots[c], y.0[i], y.0[i + 1], y.1[i])
         }),
 {
-    hide(server_ok_run);
-    hide(sent_ok);
     reveal(sent_in);
     let (old, new, w) = (run[k], run[k + 1], led_of(run, units, k).0);
     let (c, now) = (units[k]->Transmit_slot, units[k]->Transmit_now);

@@ -1173,8 +1173,6 @@ proof fn lemma_view_tps(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs
     ensures
         tps_seen(h, cfg, ls[w.who[c]], fs[w.who[c]], s.slots[c].q),
 {
-    hide(their_tp);
-    hide(their_mad);
     let j = w.who[c];
     let (q, l) = (s.slots[c].q, ls[j]);
     assert(0 <= j < w.ls.len() && l.tp == w.ls[j].tp);
@@ -1204,8 +1202,6 @@ pub proof fn lemma_view_mad(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World
     ensures
         s.slots[c].q.h3s.conn.v_peer_mad_spec() == their_mad(tls(h, cfg, ls[w.who[c]], fs[w.who[c]]).1),
 {
-    hide(their_tp);
-    hide(their_mad);
     let j = w.who[c];
     let (q, l) = (s.slots[c].q, ls[j]);
     assert(0 <= j < w.ls.len() && l.tp == w.ls[j].tp);

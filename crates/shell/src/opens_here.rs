@@ -166,8 +166,6 @@ proof fn lemma_key_ready(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer
         hs_complete(h, cfg, l, l.acts) == done_at(q.tls.cfg, q.tls.tp, q.log),
         largest_opened(l.acts, k) == largest_got(q.log, k),
 {
-    hide(keys_of);
-    hide(key_is);
     assert(quictls::api::qs_inv(q) && quic::api::conn::conn_inv(q.v_conn_spec()) && keys_given(q)) by {
         reveal(slot_fit);
     }

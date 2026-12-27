@@ -367,9 +367,6 @@ proof fn lemma_other_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     ensures
         all_on(h, whole_of(run, units, i + 1)[j]),
 {
-    hide(server_ok_run);
-    hide(led_of);
-    hide(whole_of);
     let b = if j < led_of(run, units, i).0.ls.len() { whole_of(run, units, i)[j] } else { Seq::empty() };
     lemma_other_unsent(h, cfg, run, units, i, j);
     assert(all_on(h, b)) by {
@@ -462,12 +459,19 @@ proof fn lemma_tx_sends(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
             &&& forall|i: int| 0 <= i < xs.len() ==> #[trigger] xs[i] is Sent && on_at(h, old.slots[c].q.h3s.conn.v_phase_spec() is Open, road(old, c), xs[i])
         }),
 {
-    hide(sent_ok);
-    hide(sent_acts);
-    hide(on_at);
-    reveal(tx_facts);
-    let c = u->Transmit_slot;
-    lemma_acts_on(old, c, u->Transmit_now, new, crate::sealed::unit_gens(old, c, u->Transmit_now, new), h);
+    let (c, now) = (u->Transmit_slot, u->Transmit_now);
+    let gs = crate::sealed::unit_gens(old, c, now, new);
+    let xs = w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int);
+    assert(sent_ok(old, c, now, new) && new.hist.is_prefix_of(h) && w.who.contains_key(c) && xs == sent_acts(
+        old.hist.len() as int,
+        old.slots[c].q,
+        new.slots[c].q,
+        new.hist.len() - old.hist.len(),
+        gs,
+    )) by {
+        reveal(tx_facts);
+    }
+    lemma_acts_on(old, c, now, new, gs, h);
 }
 
 /// The acts of a transmit after which the connection is open no more are its sends alone.
@@ -646,10 +650,6 @@ proof fn lemma_on_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     ensures
         all_on(h, whole_of(run, units, i + 1)[j]),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(led_of);
-    hide(whole_of);
     if units[i] is Transmit && led_of(run, units, i).0.who[units[i]->Transmit_slot] == j {
         lemma_own_on(h, cfg, run, units, i, j);
     } else {
@@ -669,10 +669,6 @@ pub proof fn lemma_sent_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         all_on(h, whole_of(run, units, k)[j]),
     decreases k,
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(led_of);
-    hide(whole_of);
     if k == 0 {
         lemma_none_on(h, run, units, j);
     } else {
@@ -702,10 +698,6 @@ pub proof fn lemma_whole_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     ensures
         all_on(h, whole(run, units, ls)[j].acts),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(led_of);
-    hide(whole_of);
     assert(ls == led_of(run, units, units.len() as int).0.ls) by {
         reveal(crate::exact::lives_are);
     }

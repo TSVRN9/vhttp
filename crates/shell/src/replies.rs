@@ -567,8 +567,6 @@ proof fn lemma_held_on(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
             forall|x: u64| x % 4 == 0 && #[trigger] l.out.contains_key(x) ==> ms[j].out.contains_key(x) && ms[j].out[x] == l.out[x]
         }),
 {
-    hide(server_ok_run);
-    hide(led_of);
     let i = t.at[k];
     assert(server_ok_run(h, cfg, t.run, t.units) && woven_at_ok(t) && over_all(t.r, h)) by { reveal(told_ok) }
     lemma_run_len(h, cfg, t.run, t.units);

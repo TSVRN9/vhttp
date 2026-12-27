@@ -860,10 +860,6 @@ proof fn lemma_proved_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     ensures
         all_proved(h, run[i + 1], led_of(run, units, i + 1).0, whole_of(run, units, i + 1)),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(led_of);
-    hide(whole_of);
     lemma_prove_facts(h, cfg, run, units, i);
     lemma_proved_unit(h, cfg, run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
 }
@@ -882,9 +878,6 @@ pub proof fn lemma_all_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         all_proved(h, run[k], led_of(run, units, k).0, whole_of(run, units, k)),
     decreases k,
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(whole_of);
     if k == 0 {
         reveal(all_proved);
         assert(led_of(run, units, 0).0.who == Map::<ConnId, int>::empty());

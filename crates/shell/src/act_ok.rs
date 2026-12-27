@@ -946,14 +946,6 @@ proof fn lemma_window_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     ensures
         window_fine(h, cfg, l, a, at, ps),
 {
-    hide(stays_to);
-    hide(none_kept);
-    hide(losses_counted);
-    hide(persists_counted);
-    hide(flight_bytes);
-    hide(cc);
-    hide(burst);
-    hide(current_path);
     if none_kept(h, cfg, l, a) && persists_counted(h, cfg, l, a) {
         lemma_lost_let(h, cfg, l, a);
     }

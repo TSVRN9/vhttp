@@ -503,10 +503,6 @@ proof fn lemma_run_push_run(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     ensures
         run_ok(new.hist, cfg, run.push(new), units.push(u)),
 {
-    hide(draws_once);
-    hide(unit_ok);
-    hide(unit_turn);
-    hide(first_view);
     let run2 = run.push(new);
     let units2 = units.push(u);
     let n = units.len() as int;

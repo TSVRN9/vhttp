@@ -364,8 +364,6 @@ pub proof fn lemma_idle_used(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSe
     ensures
         all_taken(h, l.acts),
 {
-    hide(all_used);
-    hide(pumped);
     reveal(idle);
     assert(slot_told(h, cfg, l, q) && h3_at(l.acts, q) && streams_took_log(q.h3s.conn, q.log)) by { reveal(known) }
     assert(quictls::api::qs_inv(q) && quic::api::conn::conn_inv(q.h3s.conn)) by { reveal(slot_sound) }

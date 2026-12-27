@@ -141,6 +141,7 @@ proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Se
         },
     decreases xs.len(),
 {
+    hide(outstanding);
     if xs.len() > 0 {
         let ys = xs.drop_last();
         lemma_last_is(h, cfg, l, a, ys, k);

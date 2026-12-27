@@ -27,9 +27,6 @@ proof fn lemma_stop_unit(old: SpecServer, u: Unit, new: SpecServer, i: int)
     ensures
         u == (Unit::Observe { e: Ev::Stop }),
 {
-    hide(dispatch_ok);
-    hide(sent_ok);
-    hide(units_frame);
     match u {
         Unit::Datagram { d, from, now, rnd } => crate::taken::lemma_dispatch_adds(old, d, from, now, rnd, new),
         Unit::Transmit { slot, now } => crate::taken::lemma_transmit_adds(old, slot, now, new),
