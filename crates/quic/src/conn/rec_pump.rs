@@ -3,6 +3,8 @@
 //! constant (rule 7).
 use super::*;
 #[cfg(verus_keep_ghost)]
+use crate::api::recovery::sp;
+#[cfg(verus_keep_ghost)]
 use crate::api::recovery::pump_report;
 #[cfg(verus_keep_ghost)]
 use crate::rec_frames::{frame_of_desc, lemma_frame_of_desc};
@@ -122,6 +124,7 @@ impl Connection {
             old(self).wf(),
             p.rec_ok(),
             pend_of(old(self).pend@, k) == desc_pieces(p.frames@),
+            rec_heard(old(self).rs.ld(), sp(k) as int, p.frames@),
             old(bud).n() >= (old(self).n_live() + 1) * c_gc() + c_ack_part() * p.frames@.len(),
         ensures
             super::ids_acked_to(old(self).peer_cids, p.frames@, p.frames@.len() as int, final(self).peer_cids),
@@ -130,6 +133,7 @@ impl Connection {
             final(self).wf(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
+            super::told_to(old(self).streams, false, p.frames@, p.frames@.len() as int, final(self).streams),
             final(self).events == old(self).events,
             final(self).pend@ == pend_with(old(self).pend@, k, Multiset::empty()),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -147,12 +151,14 @@ impl Connection {
             assert(Connection::rec_kept(pre, *self));
             reveal(done_rec_to);
             super::lemma_reported_none(pre.peer_cids, pre.local_cids, fs);
+            super::lemma_told_to_none(pre.streams, false, fs);
         }
         let n = p.frames.len();
         while j < n
             invariant
                 n == fs.len(),
                 fs == p.frames@,
+                rec_heard(pre.rs.ld(), sp(k) as int, fs),
                 p.rec_ok(),
                 j <= n,
                 self.wf(),
@@ -160,6 +166,7 @@ impl Connection {
                 Connection::rec_kept(pre, *self),
                 super::ids_acked_to(pre.peer_cids, fs, j as int, self.peer_cids),
                 Connection::streams_quiet(pre, *self),
+                super::told_to(pre.streams, false, fs, j as int, self.streams),
                 self.events == pre.events,
                 pend_of(self.pend@, k) == desc_pieces(fs.subrange(j as int, fs.len() as int)),
                 pend_kept_but(pre.pend@, self.pend@, k),
@@ -185,10 +192,17 @@ impl Connection {
                 lemma_ack_room(b0, u0, pre.n_live(), n0, c_gc(), c_ack_part(), fs.len() as nat, j as nat, 1);
             }
             let d = p.frames.index(j);
+            proof {
+                assert(self.rs == pre.rs) by {
+                    reveal(Connection::rec_kept);
+                }
+                lemma_rec_piece(self.rs.ld(), sp(k) as int, fs, j as int);
+            }
             self.on_acked_frame_rec_b(k, d, Tracked(bud));
             proof {
                 lemma_ack_step(b0, u0, bud.n(), pre.n_live(), n0, self.n_live(), c_gc(), c_ack_part(), j as nat, 1);
                 super::lemma_ids_acked_step(pre.peer_cids, fs, j as int, m.peer_cids, self.peer_cids);
+                super::lemma_told_to_step(pre.streams, false, fs, j as int, m.streams, self.streams);
                 lemma_frames_step(j as nat);
                 Connection::lemma_rec_kept_trans(pre, m, *self);
                 Connection::lemma_quiet_trans(pre, m, *self);
@@ -225,6 +239,7 @@ impl Connection {
             final(self).wf(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
+            super::told_to(old(self).streams, true, p.frames@, p.frames@.len() as int, final(self).streams),
             final(self).events == old(self).events,
             final(self).pend@ == pend_with(old(self).pend@, k, Multiset::empty()),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -240,6 +255,7 @@ impl Connection {
             assert(Connection::rec_kept(pre, *self));
             reveal(done_rec_to);
             super::lemma_reported_none(pre.peer_cids, pre.local_cids, fs);
+            super::lemma_told_to_none(pre.streams, true, fs);
         }
         let n = p.frames.len();
         while j < n
@@ -253,6 +269,7 @@ impl Connection {
                 Connection::rec_kept(pre, *self),
                 super::ids_lost_to(pre.peer_cids, pre.local_cids, fs, j as int, self.peer_cids, self.local_cids),
                 Connection::streams_quiet(pre, *self),
+                super::told_to(pre.streams, true, fs, j as int, self.streams),
                 self.events == pre.events,
                 pend_of(self.pend@, k) == desc_pieces(fs.subrange(j as int, fs.len() as int)),
                 pend_kept_but(pre.pend@, self.pend@, k),
@@ -276,6 +293,7 @@ impl Connection {
             self.on_lost_frame_rec_b(k, d, Tracked(bud));
             proof {
                 super::lemma_ids_lost_step(pre.peer_cids, pre.local_cids, fs, j as int, m.peer_cids, m.local_cids, self.peer_cids, self.local_cids);
+                super::lemma_told_to_step(pre.streams, true, fs, j as int, m.streams, self.streams);
                 lemma_frames_step(j as nat);
                 Connection::lemma_rec_kept_trans(pre, m, *self);
                 Connection::lemma_quiet_trans(pre, m, *self);
@@ -366,6 +384,8 @@ impl Connection {
                 (Some((l, _, p)), Some((l2, rec))) => l == l2 && p.frames@ == rec.frames,
                 _ => false,
             },
+            r matches Some((l, k, p)) ==> !l ==> rec_heard(final(self).rs.ld(), sp(k) as int, p.frames@),
+            final(self).rs.ld().grew(old(self).rs.ld()),
             r matches Some((l, _, p)) ==> !l && done_rec(p.frames@) ==> acked_done(old(self).rs_view()),
             pump_report(old(self).rs.view()) is Some ==> old(self).rs.view().backlog[0].next < old(self).rs.view().backlog[0].records.len(),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(2),
@@ -378,6 +398,9 @@ impl Connection {
         proof {
             self.rs.lemma_did_facts(o.rs, crate::api_spec::ld_run::LdAct::Pump { mad, now });
             self.rs.lemma_did_one(o.rs, crate::api_spec::ld_run::LdAct::Pump { mad, now });
+            o.rs.lemma_wf();
+            o.rs.lemma_ld_state();
+            lemma_report_took(o.rs.ld(), self.rs.ld(), crate::api_spec::ld_run::LdAct::Pump { mad, now });
             o.rs.lemma_fl(PacketKind::OneRtt);
             o.rs.lemma_wf();
             super::rec_room::lemma_pump_acked(o.rs.view(), self.rs.view(), mad, now);
@@ -434,6 +457,7 @@ impl Connection {
             old(self).wf(),
             p.rec_ok(),
             old(self).pend@ == pend_with(pend_empty(), k, desc_pieces(p.frames@)),
+            !lost ==> rec_heard(old(self).rs.ld(), sp(k) as int, p.frames@),
             old(bud).n() >= (max_entries() + 1) * c_gc() + crate::sent::MAX_REC_FRAMES as nat * c_ack_part(),
         ensures
             lost ==> super::ids_lost_to(old(self).peer_cids, old(self).local_cids, p.frames@, p.frames@.len() as int, final(self).peer_cids, final(self).local_cids),
@@ -449,6 +473,7 @@ impl Connection {
             final(self).wf(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
+            super::told_to(old(self).streams, lost, p.frames@, p.frames@.len() as int, final(self).streams),
             final(self).pend@ == pend_empty(),
             final(self).rx_measure() <= old(self).rx_measure(),
             old(bud).n() - final(bud).n() <= (max_entries() + 1) * c_gc() + crate::sent::MAX_REC_FRAMES as nat * c_ack_part(),
@@ -521,6 +546,7 @@ impl Connection {
             final(self).local_cids.ever_spec() == old(self).local_cids.ever_spec(),
             done_moved(old(self).rs_view(), old(self).hs_done, final(self).hs_done),
             Connection::streams_quiet(*old(self), *final(self)),
+            super::told_report(old(self).streams, pump_report(old(self).rs.view()), final(self).streams),
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -541,6 +567,9 @@ impl Connection {
                 }
             }
             Connection::lemma_rx_measure_le(o, m);
+            if crypt(o.ctx_i, o.ctx_h, o.rs.ld()) {
+                lemma_crypt_on(o.ctx_i, o.ctx_h, o.rs.ld(), o.ctx_i, o.ctx_h, m.rs.ld());
+            }
         }
         if let Some((lost, k, p)) = r {
             self.pump_rec_report(lost, k, &p, Tracked(bud));
@@ -550,6 +579,7 @@ impl Connection {
             }
         }
         proof {
+            super::lemma_told_to_none(o.streams, false, Seq::empty());
             super::lemma_ids_report(o.peer_cids, o.local_cids, pump_report(o.rs.view()), self.peer_cids, self.local_cids);
             super::rec_room::lemma_report_acked(o.rs.view(), o.peer_cids, o.local_cids, self.peer_cids, self.local_cids);
         }

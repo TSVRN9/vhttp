@@ -132,6 +132,23 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
   though its own path was usable, and `unneeded` excused every request after a stop, also those below the GOAWAY. For each new arm write the breach nearest to the lawful history, not the old breach alone.
 - **An `exists` over a place in the acts carries over to the lives with recovery's acts by `blind_rest::lemma_cut`**; the places need not be equal. A new conjunct of `accounts_proved` needs a lemma in blind_rest.rs.
 
+## From cl-owes3
+- **A clause at a view in the middle of a run: cut the run there.** `life_ok` judges a wait by `h.take(at)`. `cut_run::lemma_cut` has the first `k` units of a server's run be a server's run of `run[k].hist`, and
+  `lemma_cut_lives` has the lives, with and without recovery's acts, be the same there. So a lemma stated of the end of a run holds of any view by that view's own history: no lemma that a fold over the acts reads only
+  the front of `h` is needed (`resting::lemma_cut_home`). A new conjunct of `server_ok_run` needs its line in `cut_run.rs`.
+- **Read each excuse of the statement against the gate it stands for, term by term, before proving.** Five clauses of `asleep_ok` refused our lawful server and none had been seen, for no proof met them: a table of quic's gates and
+  the statement's words (docs/areas/cl-owes3.md) found each in minutes. Look also for the twin: `window_met` had been put right (MM-140) and `room_on`, which reads the same limit, had not.
+- **Hides, once more (moves 14 and 24 of verus-proof-techniques).** `resting::lemma_taken_at`: 105% of the cap with three `hide`s, 9% with one. `cut_run::lemma_cut_closes`: over 150% with three, 26% with none.
+- **"Sent until acknowledged" is one lemma over any set of claims, not one per frame.** Say what counts as sent and as acknowledged as a predicate on claims (`conn_marks`), carry one invariant (a claim that counts as sent is in a packet
+  in flight, or in one whose report waits, or was acknowledged: `ld_set::set_held`), and each new frame costs a line of the predicate and what its owner knows of it (`streams/told.rs`).
+- **"Nothing is owed" asks for both directions of a record.** That what the code counts as acknowledged was acknowledged serves "sent until acknowledged"; that what was acknowledged is counted serves "why does it still wait". The second needs a
+  ghost of what was reported (`Marks::heard`), since the code's own sets are merged and dropped.
+- **An exception in `lifted` is a finding, not a trick.** When the server waits for a reason the clause does not know, name the reason of the acts (`held_up`), lift the duty with it, write a critic that refuses the server without it, and open a row that
+  asks for the ruling. The proof goes on, and the statement is not changed by the one who has to prove it.
+- **Look for a relation that every step has** before a new invariant of the streams: `peer_limits_kept` and `rx_judges_kept` are in each of the step relations, so a conjunct there reaches the connection with no new thread.
+- "It went on" (`works_on`) lets off the server that sleeps on its work until the connection is gone: nothing comes after. A timeout tells it too: gone
+  for no other ground, and later than the wait, it was open at the wait (`open_from`, `timed_later`; `open_until.rs`).
+
 ## From cl-causes
 - **A MAY-close that is hard to justify: look for a SHOULD that lets the server not need it.** The count of retirements lagged the client's ACKs by a step, and five layers of bookkeeping were planned to make it exact. RFC 9000 §5.1.2 also says to
   limit what is not acknowledged: the server now holds the rest back (`PeerCids::retire_ready`), closes for none, and the clause's open arm went in two hours. Then the statement names the permission that ours does not use (`close_known`).
@@ -197,7 +214,7 @@ left-out turns count in it: use one over the whole run (`asides_few`).
   itself (`shown`, `tls_over`) or to a life that is not over.
 - **An unproved clause beside a proved one: compare them.** Where the proved one is laxer it is often right, and the full statement refuses a lawful server (`gone_waited` against `due_at`).
 - **A deadline clause says what holds when the wait begins** (`wakes_for`): "it woke in time" is met by a server that then goes on as if nothing were due.
-- **A duty "at once" needs an RFC sentence.** Without one, give it the exception that the code has (`dripping`), read off the acts, and refuse the server that waits though the client acknowledged all.
+- **A duty "at once" needs an RFC sentence.** Without one, give it the exception that the code has (`kept_back`), read off the acts, and refuse the server that waits though the client acknowledged all.
 - **An open arm often closes by one conjunct in the reason that already travels** (`few_uni`, `closed_for`). Look whether a private invariant has the fact (`done_told`) and export it through `qs_inv` before you plan an induction.
 - **Fetch the integration branch before each row you take, not only before the handover.** Three clauses and two rows were done twice here, since another area landed them while this one worked; the area docs of the branches under way name their rows.
 - **A new `pub spec fn` in master: grep its name in every file of `master*` too.** A second one in a submodule compiles there and gives another function to who globs `master::*`.
@@ -222,6 +239,10 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **A theorem that joins large specs: one opaque name for each conjunct, one lemma that proves it, one that unfolds.** `lemma_accounts`, `lemma_life` and `lemma_received` ran out (150%) with five to eight `hide`s in one body; cut so, all but one
   are under 7% (dev, seed 0).
 - **Do not start a carryover id with a word that a document's name starts with** (`master-`): carryovers.sh then reads every `docs/master-theorem.md` in a comment as an id.
+- **A state that no act shows, by the reason that its absence would have.** That a connection was open at a wait looked provable only from what it did later (`works_on`, `timed_later`), one lemma for each way to end.
+  A connection that is not open has a reason in the acts at every view (`over_why::lemma_end_known`), so acts with no such reason are of an open one, whatever came later (`master::open_then`). Look for the
+  lemma that proves the opposite state's reason before you list the futures.
+- **A lemma of a merged branch may gain a premise or a case that `cargo check` cannot see** (`lemma_gone_how`: `one_clock`, `failed_shut`). After a merge run dev on each module that calls a lemma the merge changed.
 - **A premise shrinks before it goes.** Where the account proves a clause but for some cases, name the cases (`resets_left::reset_corner`), put them in the premise's antecedent, and prove the premise's old form from it in a private
   opaque spec: the lemmas after it stay as they are. The cases may be said of the lives without loss recovery's acts; then nothing of them has to be proved blind to those (one try, dearest lemma 6%, dev, seed 0).
   For a clause over the packets of a datagram: name the clause for one packet (`packets_left::packet_met`), its question and its answers, and go through the server's reasons one by one. A reason with no
@@ -244,3 +265,10 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **When a duty gets an excuse, look at the act of the same name.** The response was not owed after a stream error, but still allowed, and once sent it paid the reset off (MM-193).
 - **A critic named after an old strict rule can prove a breach as a feature.** Read its `requires` for the case that the RFC's MUST covers: `gen_got(a) <= gen_sent(a)` had "the client never answered" in it (MM-190).
 - **A limit in time starts at an event: ask that the event took place.**
+
+## From cl-falsify
+- **To find where a premise is false, look first where its neighbours have exceptions.** A proved clause that has `|| quits(..)`, `|| unproved(..)` or "of a life that `stays`" got it because a proof failed without it. Ask whether the clause of the statement that has no such exception is false of the same run.
+- **"Not before three PTOs" says nothing of a server that never does it.** Beside every deadline proved as a lower bound, ask for the upper one, and run the client that is silent for ever. Two deadlines here receded as fast as the clock came (docs/rca/2026-12-26-idle-timeout-that-never-comes.md). For a deadline, prove also that waiting does not move it (`critic::acts::lemma_silence_moves_no_end`).
+- **When the statement refuses the server, do not take the server for lawful.** Row mm-wake-backoff had the right history and blamed the statement; run it on, to the end, before you say who is wrong; and look at what quiche, quinn and ngtcp2 do with the same sentence.
+- **A clause that asks "did it answer in time" needs the client that was not there to answer**: gone to another address, back again, or silent.
+- **Search the rows and RCAs of the sibling branches first** (`git show origin/BRANCH:docs/carryovers.tsv`): seven of fourteen candidates were known or settled there.

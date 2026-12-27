@@ -7,6 +7,7 @@
 #[cfg(not(target_pointer_width = "64"))]
 compile_error!("crypto requires a 64-bit pointer width (the binary CT audit and P-MIR's model are x86-64)");
 pub mod aes;
+mod aes_sbox;
 mod bignum;
 pub mod bytes;
 pub(crate) mod ct;

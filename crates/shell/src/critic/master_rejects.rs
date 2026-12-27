@@ -289,7 +289,7 @@ pub proof fn lemma_early_done_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
-    hide(tls::server::spec_on_crypto);
+    hide(sent_allowed);
     if sent_allowed(h, cfg, l, a, at, ps, gens) {
         lemma_frame(h, cfg, l, a, at, ps, gens, j, i);
         let (now, to) = (ev_now(h[at]), ev_peer(h[at]));

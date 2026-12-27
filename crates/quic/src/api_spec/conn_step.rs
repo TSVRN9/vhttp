@@ -62,6 +62,12 @@ use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, retires_ot
 #[allow(unused_imports)]
 use crate::api_spec::crypto_log::*;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_run::lemma_grew_refl;
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_crypt::{conn_crypt, crypt, lemma_crypt_ack, lemma_crypt_did, lemma_crypt_none, lemma_crypt_on, lemma_crypt_ran, lemma_crypt_step, lemma_crypt_took, lemma_rec_piece, lemma_report_took, piece_heard, rec_heard};
+#[allow(unused_imports)]
 use crate::api_spec::evict::*;
 #[allow(unused_imports)]
 use crate::recv_stream::*;
@@ -200,7 +206,8 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& conn_peer_step(old, new)
     &&& conn_hist_step(old, new, ISet::empty(), None)
     &&& conn_turn_served(old, new)
-    &&& conn_judges_kept(old, new)
+    &&& conn_judged(old, new)
+    &&& conn_told_report(old, new)
     &&& h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_step(old, new)

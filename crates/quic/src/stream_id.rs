@@ -139,6 +139,15 @@ impl StreamIds {
         }
     }
 
+    /// A request stream is created once the client opened as many.
+    pub proof fn lemma_created_is(&self, id: u64)
+        requires
+            id % 4 == 0,
+        ensures
+            self.peer_created_spec(id) == (id / 4 < self.peer_opened_spec(true)),
+    {
+    }
+
     pub closed spec fn peer_limit_spec(&self, bidi: bool) -> u64 {
         self.peer_credit_spec(bidi).limit_spec()
     }

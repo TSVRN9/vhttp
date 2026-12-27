@@ -34,6 +34,7 @@ impl Connection {
             final(self).pend == old(self).pend,
             final(self).local_cids == old(self).local_cids,
             final(self).peer_cids == old(self).peer_cids,
+            final(self).dues() == old(self).dues(),
             rs_pend_of(final(self).rs) == rs_pend_of(old(self).rs),
             crate::api_spec::ld_run::ld_dry(old(self).rs.ld(), final(self).rs.ld()),
             forall|j: PacketKind| #[trigger] numbered(final(self).rs.ld().steps, j) == (numbered(old(self).rs.ld().steps, j) || sp(j) == sp(k)),
@@ -84,6 +85,7 @@ impl Connection {
             ack_only ==> old(self).recv(k).ack_only_allowed_spec(),
         ensures
             final(self).peer_cids == old(self).peer_cids,
+            final(self).dues() == old(self).dues(),
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -271,6 +273,7 @@ impl Connection {
         ensures
             Connection::shut_on(*old(self), *final(self)),
             final(self).peer_cids == old(self).peer_cids,
+            final(self).dues() == old(self).dues(),
             final(bud).asked() == old(bud).asked() + measure(),
             final(bud).n() == old(bud).n(),
             final(self).hs_done == old(self).hs_done,
@@ -411,6 +414,7 @@ impl Connection {
             self.ids == o.ids,
             self.out_log@ == o.out_log@.push(d),
             self.peer_cids == o.peer_cids,
+            self.dues() == o.dues(),
             self.paths.path(q).responses == o.paths.path(q).responses,
             crate::api_spec::p6::has_response(d) ==> o.paths.path(q).responses.len() == 0 && o.slack(q),
         ensures
@@ -1291,7 +1295,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         old(rs).view().records_total < crate::api::recovery::MAX_RECORDS,
         old(rs).view().space_gen[crate::api::recovery::sp(k)] == 0,
         !pd && old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0 || out_packet_len(p@)
-            <= crate::api::recovery::send_room_spec(old(rs).view(), q),
+            <= crate::api::recovery::gate_room(old(rs).view(), q, pd),
         old(bud).n() >= c_tx_com(),
     ensures
         sized() ==> final(bud).asked() <= old(bud).asked() + m_record(),
@@ -1309,6 +1313,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         final(rs).store(k).ents() == old(rs).store(k).ents().push(final(rs).store(k).ents().last()),
         final(rs).store(k).ents().last().0 == p@.pn,
         super::sizes::rec_of(final(rs).store(k).ents().last().1, p@),
+        final(rs).store(k).ents().last().1.frames@ == crate::rec_frames::descs(p@.frames),
         final(rs).store(k).ents().last().1.pn == p@.pn,
         sents(final(rs).ld().steps) == sents(old(rs).ld().steps).push((k, crate::sent_store::rec_view(final(rs).store(k).ents().last().1))),
         final(rs).store(k).ents().last().1.path == q,
@@ -1406,6 +1411,7 @@ impl Connection {
             Connection::pns_kept(c1, c0),
     {
         reveal(Connection::tx_frame);
+        lemma_crypt_ran(c0.ctx_i, c0.ctx_h, c0.rs.ld(), c1.rs.ld());
     }
 
     /// What `commit_record_b` leaves: the invariant, and all but the record, the pieces and the idle timer.
@@ -1425,9 +1431,11 @@ impl Connection {
             c1.seen_kept(c0),
             forall|j: PacketKind| #[trigger] c1.recv(j) == c0.recv(j),
             Connection::streams_cut(c0, c1),
+            crypt(c0.ctx_i, c0.ctx_h, c0.rs.ld()) ==> crypt(c0.ctx_i, c0.ctx_h, c1.rs.ld()),
             Connection::pns_kept(c1, c0),
     {
         reveal(rec_after);
+        lemma_crypt_ran(c0.ctx_i, c0.ctx_h, c0.rs.ld(), c1.rs.ld());
         Connection::lemma_commit_kept(c0, c1);
         assert(parts::sizes_ok(c0.out_log@, c0.rs)) by {
             reveal(parts::wf_pn);
@@ -1457,7 +1465,7 @@ impl Connection {
             self.rs.view().records_total < crate::api::recovery::MAX_RECORDS,
             self.rs.view().space_gen[crate::api::recovery::sp(p.kind)] == 0,
             !pd && self.rs.view().probes_owed[crate::api::recovery::sp(p.kind)] > 0 || out_packet_len(p)
-                <= crate::api::recovery::send_room_spec(self.rs.view(), path_slot(q)),
+                <= crate::api::recovery::gate_room(self.rs.view(), path_slot(q), pd),
             self.tx_live(p.kind),
             crate::conn::sizes::log_below(self.out_log@, p.kind, p.pn),
             frame_pieces(p.frames) == pend_of(self.pend@, p.kind),
@@ -1506,6 +1514,7 @@ impl Connection {
             final(self).pend@ == pend_with(old(self).pend@, p@.kind, Multiset::empty()),
             final(self).sends_kept(*old(self)),
             final(self).peer_cids == old(self).peer_cids,
+            final(self).dues() == old(self).dues(),
             final(self).seen_kept(*old(self)),
             forall|j: PacketKind| #[trigger] final(self).recv(j) == old(self).recv(j),
             final(self).tx_timers(*old(self), now),
@@ -1561,6 +1570,7 @@ impl Connection {
             !ack_only ==> !only_acks(p@),
         ensures
             final(self).peer_cids == old(self).peer_cids,
+            final(self).dues() == old(self).dues(),
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).pend == old(self).pend,
@@ -1773,7 +1783,7 @@ impl Connection {
             final(self).tx_timers(*old(self), now),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             ids_added(k, old(self).local_cids.sent_spec(), match r { Some((p, _, _)) => Some(p@), None => None }, final(self).local_cids.sent_spec()),
-            final(self).phase_spec() is Open ==> rets_out(old(self).peer_cids.retire_pending_spec(), Seq::empty(), final(self).peer_cids.retire_pending_spec(), match r {
+            final(self).phase_spec() is Open ==> dues_out(old(self).dues(), Seq::empty(), final(self).dues(), match r {
                 Some((p, _, _)) => p@.frames,
                 None => Seq::empty(),
             }),
@@ -1835,10 +1845,10 @@ impl Connection {
         }
         self.commit_space_packet_b(k, &p, ack_only, Ghost(now));
         proof {
-            Connection::lemma_tx_frame_trans(s0, c1, *self);
-            assert(self.rx_log == c1.rx_log && self.now == c1.now && self.tls_out == c1.tls_out && self.events == c1.events
+            assert(Connection::shut_on(c1, *self) && self.rx_log == c1.rx_log && self.now == c1.now && self.tls_out == c1.tls_out && self.events == c1.events
                 && self.peer_tp == c1.peer_tp && self.local_tp == c1.local_tp) by { reveal(Connection::tx_frame); }
             Connection::lemma_stx_cut(c1, *self);
+            Connection::lemma_tx_frame_trans(s0, s1, *self);
             Connection::lemma_stx_trans(s0, c1, *self);
             self.lemma_tx_trans(s1, s0, now);
             Connection::lemma_space_added(s0, s1, *self, k, room as nat, can_pad, n as nat, p@, eliciting);

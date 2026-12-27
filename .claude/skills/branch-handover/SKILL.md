@@ -23,6 +23,10 @@ Stop at a head that can land: three clauses proved and landed beat six half done
 4. ct-check (`scripts/ct-check.sh`) exits 0. ct-binary.sh is red on a machine whose objdump is not 2.47: not yours to fix.
    A new exec fn of a shipped crate that takes `Tracked<&mut Budget>` and is not generic needs a line in tools/ct-driver/expected-budget.txt (sorted by LC_ALL=C), also when nothing calls it; without one ct-check stops at "takes the Budget is no cost-root", after many minutes. The verdict takes seconds: `target/ct/front/release/ct-front costrel MIR.json OUT manifest-parsers.txt MANIFEST`, as the budget section of scripts/ct-check.sh calls it.
    A contract you changed on purpose may have a test that asserts the old one, and a branch you merged may bring such a test, or an unlisted fn, too: run `cargo test --no-fail-fast` and ct-check the hour you change it.
+   prepush.sh's text gates read names, not types, and take a minute together: run them by hand (the `gate` lines) at every merge, not at the end. Each of
+   these cost a new quic run on cl-owes3: conn_vocab.rs, unfold.rs, bridge.rs and conn_step.rs edited by hand (`sc_conn_view.py` writes them: change it, or the
+   source); two spec fns of one name in two crates (`told`, `hs_quiet`: rfc-quantity calls it ambiguous); `p.flush()` where another type's `flush` allocates
+   (write `SendStream::flush(&mut p)`); `use .. as` in a proof (ask_sites.py crashes with a KeyError); a critic lemma nobody calls and not named `*_rejects`.
 5. MAX_UNCALLED and MAX_UNSHIPPED have not gone up.
 6. A last commit whose body has, each on lines of its own:
    - `Ready: <sha that was checked>`
@@ -69,9 +73,20 @@ Before you write "no exec fn gained a requires", compare the signatures of the e
 - Two clones never share a `target`: cargo took one's library for the other's tests.
 - While `quick.sh` reads the tree, edit nothing in it. A second worktree (`git worktree add --detach`) for the long runs lets you go on in the first; 15 GB carry one whole-crate run and one dev.sh beside it, not three. Two whole-crate runs side by side were killed for memory, and their Z3 results had to be replayed one by one.
 - Run textgate, check-quotes and duvet at the merge commit itself: a merge resolved green in Verus had lost three module pins and moved a quote under the wrong section.
+- A container may restart in the middle of the long seed run of shell (about 33 minutes of Verus, then the replays), and `rlimit-seeds.sh` removes its logs as it is stopped. As soon as
+  `target/rlimit-seeds/CRATE/logs.*/done` is there, keep them: `cp -al .../smt KEEP/smt`, `seed-0.json` and `seed-0.err` into `KEEP/out`, `done` into `KEEP`. Then
+  `python3 -I tools/rlreplay.py --logs KEEP/smt --out KEEP/out --done KEEP/done --z3 Z3 --seeds 5` does the four seeds alone, and `tools/rlseeds.py` judges `KEEP/out/seed-[0-4].json`.
+- Kept logs are large (shell 11 GB, quic 4, quictls 3) and the disk is a fixed allowance: look at `df -h .` before ct-check. On a full disk it says "the eval/interp tests failed" (rustc stopped, not a test).
+  Where nothing may be deleted, `mv` the logs of a judged run to /dev/shm, but not beside a Verus run, which needs that memory.
+- `rlreplay: ... Z3 exited -9` is the kernel short of memory (`dmesg | grep -i killed`), not a failing fn: something else ran beside quic's Verus. The script would answer with four whole Verus
+  runs; the kept logs, replayed alone, take half an hour.
 - A signature that one side changed and the other side calls merges clean and does not compile (`stash_ix` in shell's idled.rs). `quick.sh CRATE` says so within its first minutes: start it straight after the merge.
 - Run the cheap gates (textgate, proof-callers, rfc-quantity, connview) every day, not at the end: this branch carried four red ones for days, each from a small edit. A clause of `conn_step` or a bridge file goes in through
   tools/sc_conn_view.py, never by hand in the generated file. A spec fn that an `allowed_*` reads needs a name no other spec fn has, or rfc-quantity refuses the reading.
+- `scripts/gate-demos.sh` stops at its ct-binary section on a machine whose objdump prints another version line, and the ct-structure and taint demos after it never run. Cut that section from the script in a throwaway worktree
+  (a copy beside it turns the gates-wired demo red), and say that it did not run.
+- A line added above a closure in `crates/os/src/lib.rs` moves a pin of tools/ct-driver/expected-asks.txt, which names the closure by line.
+- carryovers.sh reads tracked files only, so run it after `git add` and read its answer before the commit: a row once pushed can never go, a bad name included (the prefix `path-` made RFC 3986's path-absolute a row). `git add -A` takes scratch tests along; write those in a scratch directory.
 - A merge can narrow a predicate that your clause names (`asked_path` became "asked, and not answered"): your clause got stronger unseen, and its proof stops at the lemma that gave the old one. Ask which reading your clause meant, and name that
   (`asked_ever`), before you mend the proof. The other way round, a case that your side has shown impossible (the clock at its last value) may live on in the other side's lemmas: close it there with your fact.
 - Read the result of the dev run before you commit what it checked: a commit and its check in one command line pushed a lemma that failed.
@@ -82,3 +97,5 @@ Before you write "no exec fn gained a requires", compare the signatures of the e
 - A fresh cloud clone is shallow and has no local `main`: `git fetch --unshallow origin` and `git branch main origin/main`, or carryovers.sh and requirements.sh are red for that alone.
 - Run a new regression test on the commit before the fix too (a detached worktree with its own `CARGO_TARGET_DIR`): red there, for the reason you say, is the evidence the RCA wants. In crates/shell/tests/respond_g.rs the client
   sends nothing twice, and `handshake` returns with its Finished unsent: send that first, or a datagram the test has the server drop takes it along, and the server looks at fault.
+- A constant of a lower crate that you change (quic's MAX_PATHS) reaches every crate above it: run `scripts/quick.sh shell` before the push, not only the crate you edited. cl-interop pushed the constant with quic proved whole, and shell was red for
+  eight commits, until its seed run. `cargo test` and the cheap gates were green all the while.

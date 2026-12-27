@@ -76,17 +76,6 @@ proof fn lemma_unmeasured(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to:
     assert(rtt(h, cfg, l, b, to) == rtt_init());
 }
 
-/// Without a backoff.
-proof fn lemma_kept_plain(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool)
-    requires
-        pto_count(h, cfg, l, a) == 0,
-    ensures
-        kept_for(h, cfg, l, a, long) == if long { longest_ptos(h, cfg, l, a, a.len()) } else { three_ptos(h, cfg, l, a) },
-{
-    vstd::arithmetic::power2::lemma2_to64();
-    assert(three_ptos(h, cfg, l, a) * 1 == three_ptos(h, cfg, l, a));
-}
-
 /// Three PTOs to any address, as the packet left them.
 #[verifier::spinoff_prover]
 proof fn lemma_ptos_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, p: SpecPlain, ch: Seq<u8>)
@@ -137,7 +126,7 @@ proof fn lemma_three_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: Sp
     lemma_ptos_first(h, cfg, l, a, current_path(h, cfg, l, a), p, ch);
 }
 
-/// No timeout expired, so nothing doubled it.
+/// Three PTOs, as the packet left them.
 #[verifier::spinoff_prover]
 proof fn lemma_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, long: bool)
     requires
@@ -150,14 +139,10 @@ proof fn lemma_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPl
         kept_for(h, cfg, l, a, long) == first_closing(),
 {
     hide(tls);
-    hide(pto_count);
     hide(longest_ptos);
     hide(three_ptos);
-    hide(kept_for);
     lemma_three_is(h, cfg, l, a, p, ch);
     lemma_longest_is(h, cfg, l, a, p, ch);
-    crate::critic::acts::lemma_no_backoff(h, cfg, l, a);
-    lemma_kept_plain(h, cfg, l, a, long);
 }
 
 /// The one address is the first packet's.
@@ -175,6 +160,7 @@ proof fn lemma_longest_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 }
 
 /// The closing period runs from the first act: every act of the turn has its time.
+#[verifier::spinoff_prover]
 proof fn lemma_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, read: u64, long: bool)
     requires
         1 <= a.len() <= 2,
@@ -444,46 +430,32 @@ proof fn lemma_parted_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_one_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+proof fn lemma_last_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         h.len() == 6 && h[5] is Clock,
-        a.len() > 0 && a.last() is Sent,
-        ending(h, cfg, l, a),
+        l.acts.len() == 5 && l.acts[2] is Sent && l.acts[3] == (Act::Tick { at: 5 }),
+        ending(h, cfg, l, l.acts.take(3)),
     ensures
-        act_fine(h, cfg, l, a, Act::Tick { at: 5 }),
+        act_fine(h, cfg, l, l.acts.take(3), l.acts[3]),
 {
     hide(ending);
     reveal(act_fine);
+    assert(l.acts.take(3).last() == l.acts[2]);
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_one_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+proof fn lemma_last_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
-        a.len() > 0 && a.last() is Tick,
-        gone_ok(h, cfg, l, a),
-        gone_in(h, a, 6),
-    ensures
-        act_fine(h, cfg, l, a, Act::Gone { at: 6 }),
-{
-    hide(gone_ok);
-    reveal(act_fine);
-}
-
-proof fn lemma_last_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life)
-    requires
-        h.len() == 6 && h[5] is Clock,
-        l.acts.len() == 5 && l.acts[2] is Sent && l.acts[3] == (Act::Tick { at: 5 }) && l.acts[4] == (Act::Gone { at: 6 }),
-        ending(h, cfg, l, l.acts.take(3)),
+        h.len() == 6,
+        l.acts.len() == 5 && l.acts[3] == (Act::Tick { at: 5 }) && l.acts[4] == (Act::Gone { at: 6 }),
         gone_ok(h, cfg, l, l.acts.take(4)),
         gone_in(h, l.acts.take(4), 6),
     ensures
-        act_fine(h, cfg, l, l.acts.take(3), l.acts[3]),
         act_fine(h, cfg, l, l.acts.take(4), l.acts[4]),
 {
-    assert(l.acts.take(3).last() == l.acts[2]);
+    hide(gone_ok);
+    reveal(act_fine);
     assert(l.acts.take(4).last() == l.acts[3]);
-    lemma_one_tick(h, cfg, l, l.acts.take(3));
-    lemma_one_gone(h, cfg, l, l.acts.take(4));
 }
 
 proof fn lemma_parted_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
@@ -501,7 +473,8 @@ proof fn lemma_parted_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c
     lemma_alert_act_2(h, cfg, l, p, ch, read, pool, from, d, w, n);
     lemma_dropped(h, cfg, l, p, ch, read, later, pool, from, d, w);
     lemma_parted_gone(h, cfg, l, p, ch, read, later, pool, from, d, w);
-    lemma_last_acts(h, cfg, l);
+    lemma_last_tick(h, cfg, l);
+    lemma_last_gone(h, cfg, l);
     reveal(acts_fine);
     assert forall|i: int| 0 <= i < l.acts.len() implies act_fine(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i]) by {
         assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
@@ -727,6 +700,30 @@ proof fn lemma_parted_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
     crate::critic::get::whole::lemma_accounts_is(h, cfg, l, ls);
 }
 
+/// What the acts are, five of them, gives of the clauses that ask only that.
+#[verifier::spinoff_prover]
+proof fn lemma_parted_shape(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
+    d: Seq<u8>, w: Seq<u8>)
+    requires
+        parted(h, cfg, l, p, ch, read, later, pool, from, d, w),
+    ensures
+        close_last(l),
+        crate::critic::first::only_hello(l),
+        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
+{
+    assert(close_last(l)) by {
+        assert(l.acts[0] is Opened && l.acts[1] is Tls && l.acts[3] is Tick && l.acts[4] is Gone);
+        crate::critic::shut::lemma_one_datagram(l, 2);
+    }
+    assert(crate::critic::first::only_hello(l)) by {
+        assert(l.acts[0] is Opened && l.acts[0]->Opened_p == p && l.acts[1] is Tls && l.acts[2] is Sent && l.acts[3] is Tick && l.acts[4] is Gone);
+    }
+    assert forall|i: int| 0 <= i < l.acts.len() implies !(#[trigger] l.acts[i] is Pto) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
+        assert(l.acts[0] is Opened && l.acts[1] is Tls && l.acts[2] is Sent && l.acts[3] is Tick && l.acts[4] is Gone);
+    }
+}
+
 /// It slept with its connection closed, and what went then had sent its close.
 #[verifier::spinoff_prover]
 proof fn lemma_parted_over(h: Seq<Ev>, cfg: SpecConfig, l: Life)
@@ -779,18 +776,8 @@ proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
     lemma_parted_life(h, cfg, l);
     crate::critic::get::opens::lemma_first_whole(h, cfg, l, 3, d, p, n);
     lemma_parted_heard(h, cfg, ls, p);
-    assert(close_last(l)) by {
-        assert(l.acts[0] is Opened && l.acts[1] is Tls && l.acts[3] is Tick && l.acts[4] is Gone);
-        crate::critic::shut::lemma_one_datagram(l, 2);
-    }
-    assert(crate::critic::first::only_hello(l)) by {
-        assert(l.acts[0] is Opened && l.acts[0]->Opened_p == p && l.acts[1] is Tls && l.acts[2] is Sent && l.acts[3] is Tick && l.acts[4] is Gone);
-    }
+    lemma_parted_shape(h, cfg, l, p, ch, read, later, pool, from, d, w);
     crate::critic::first::lemma_hello_first(h, cfg, l);
-    assert forall|i: int| 0 <= i < l.acts.len() implies !(#[trigger] l.acts[i] is Pto) by {
-        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
-        assert(l.acts[0] is Opened && l.acts[1] is Tls && l.acts[2] is Sent && l.acts[3] is Tick && l.acts[4] is Gone);
-    }
     lemma_parted_over(h, cfg, l);
     lemma_parted_accounts(h, cfg, l, ls);
 }

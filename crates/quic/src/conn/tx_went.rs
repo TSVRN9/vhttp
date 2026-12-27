@@ -211,6 +211,21 @@ impl Connection {
         Connection::lemma_retired_same(m, n);
     }
 
+    #[verifier::spinoff_prover]
+    proof fn lemma_went_held(m: Connection, n: Connection, c: Seq<u8>)
+        requires
+            Connection::went(m, n, c),
+        ensures
+            crate::api_spec::conn_held::held(m.view_spec()) ==> crate::api_spec::conn_held::held(n.view_spec()),
+    {
+        PeerCids::lemma_but_marks(m.peer_cids, n.peer_cids, c);
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(m.view_spec());
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(n.view_spec());
+        if crate::api_spec::conn_held::held(m.view_spec()) {
+            crate::api_spec::conn_held::lemma_held_went(m.view_spec(), n.view_spec());
+        }
+    }
+
     /// `poll_transmit_b`'s postcondition, from the state before the mark.
     #[verifier::spinoff_prover]
     pub(super) proof fn lemma_went_done(o: Connection, m: Connection, n: Connection, now: u64, d: OutDatagram)
@@ -250,7 +265,9 @@ impl Connection {
             crate::api_spec::crypto_log::hs_same(o.view_spec(), n.view_spec()),
             conn_limited(n.view_spec(), Some(d@)),
             sent_marked(n.view_spec(), Some(d@)),
+            crate::api_spec::conn_held::held(m.view_spec()) ==> crate::api_spec::conn_held::held(n.view_spec()),
     {
+        Connection::lemma_went_held(m, n, d@.packets[0].dcid);
         PeerCids::lemma_but_marks(m.peer_cids, n.peer_cids, d@.packets[0].dcid);
         crate::cid_went::lemma_went_marked(m.peer_cids.entries(), n.peer_cids.entries(), d@.packets[0].dcid);
         assert(rets_acked(o.rs_view(), o.peer_cids, n.peer_cids)) by { reveal(rets_acked); }

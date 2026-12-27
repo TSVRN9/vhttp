@@ -47,6 +47,7 @@ impl Streams {
             x / 4 == old(self).ids.peer_opened_spec(x % 4 == 0),
             peer_id_allowed(x, old(self).ids.peer_limit_spec(x % 4 == 0)),
         ensures
+            tidy_kept(*old(self), *final(self)),
             final(self).wf(),
             final(self).same_rest(*old(self)),
             final(self).tx_held() == old(self).tx_held(),
@@ -91,6 +92,7 @@ impl Streams {
         self.ends = Ghost(if bidi { self.ends@.insert(x, 0) } else { self.ends@ });
         proof {
             lemma_open_one(s0, *self, x, r as int, e);
+            lemma_tidy_insert(s0, *self, r as int, e);
             lemma_part_push(s0, *self, r as int, e);
             lemma_part_at(*self, r as int);
             assert(self.entries@[r as int] == e);
@@ -114,6 +116,7 @@ impl Streams {
             id % 4 == 0 || id % 4 == 2,
             peer_id_allowed(id, old(self).ids.peer_limit_spec(id % 4 == 0)),
         ensures
+            tidy_kept(*old(self), *final(self)),
             final(self).wf(),
             final(self).same_rest(*old(self)),
             final(self).tx_held() == old(self).tx_held(),
@@ -136,10 +139,12 @@ impl Streams {
             assert(MAX_STREAMS_LIMIT == 0x1000_0000_0000_0000) by (compute_only);
         }
         let mut x = 4 * self.ids.peer_opened(bidi) + id % 4;
+        proof { lemma_tidy_refl(s0); }
         while x <= id
             invariant
                 self.wf(),
                 self.same_rest(s0),
+                tidy_kept(s0, *self),
                 self.tx_held() == s0.tx_held(),
                 s0.wf(),
                 id <= VARINT_MAX,
@@ -170,6 +175,7 @@ impl Streams {
                 lemma_ins_step(work, c, s0.n_entries(), s1.n_entries(), self.n_entries());
                 self.ids.lemma_wf();
                 assert(MAX_STREAMS_LIMIT == 0x1000_0000_0000_0000) by (compute_only);
+                lemma_tidy_trans(s0, s1, *self);
                 assert forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j) by {
                     assert(self.rx_trace(j) == s1.rx_trace(j));
                 }
@@ -200,12 +206,15 @@ impl Streams {
     /// (`c_rempty`), and the sending part's queue (its sets
     /// and slot are empty, asserted below: at most `c_sfree()`). Returns the removal's cost (`c_gc`, 0 when it removes
     /// nothing), so every caller charges it: `deliver_some`, the frame path and the ACK path (9b2 Task 10d item 5).
+    #[verifier::spinoff_prover]
     pub(super) fn gc(&mut self, id: u64, Ghost(i): Ghost<usize>) -> (r: (Ghost<nat>, Ghost<nat>))
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == id,
         ensures
+            tidy_kept(*old(self), *final(self)),
+            !final(self).lingers(id),
             final(self).fins == old(self).fins,
             final(self).n_entries() <= old(self).n_entries() <= final(self).n_entries() + 1,
             r.0@ <= c_swap(),
@@ -315,6 +324,7 @@ impl Streams {
         }
         proof {
             lemma_gc_measure(s0, *self, i as int);
+            lemma_tidy_swept(s0, *self, i as int);
             s0.ids.lemma_wf();
             self.ids.lemma_wf();
         }
@@ -325,6 +335,7 @@ impl Streams {
 
 // ---- The budget forms (FD-7, T17-template.md): `NAME_b` is `NAME` with its ghost cost ticked on `bud`.
 impl Streams {
+    #[verifier::spinoff_prover]
     pub(super) fn gc_b(&mut self, id: u64, Ghost(i): Ghost<usize>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -332,6 +343,8 @@ impl Streams {
             old(self).entries@[i as int].id == id,
             old(bud).n() >= c_swap() + c_gc(),
         ensures
+            tidy_kept(*old(self), *final(self)),
+            !final(self).lingers(id),
             final(bud).asked() <= old(bud).asked(),
             final(self).fins == old(self).fins,
             final(self).n_entries() <= old(self).n_entries() <= final(self).n_entries() + 1,
@@ -439,6 +452,7 @@ impl Streams {
         }
         proof {
             lemma_gc_measure(s0, *self, i as int);
+            lemma_tidy_swept(s0, *self, i as int);
             s0.ids.lemma_wf();
             self.ids.lemma_wf();
         }
@@ -454,6 +468,7 @@ impl Streams {
             peer_id_allowed(x, old(self).ids.peer_limit_spec(x % 4 == 0)),
             old(bud).n() >= c_open1(),
         ensures
+            tidy_kept(*old(self), *final(self)),
             final(bud).asked() <= old(bud).asked() + node_bytes::<Entry>(),
             final(self).wf(),
             final(self).same_rest(*old(self)),
@@ -501,6 +516,7 @@ impl Streams {
         self.ends = Ghost(if bidi { self.ends@.insert(x, 0) } else { self.ends@ });
         proof {
             lemma_open_one(s0, *self, x, r as int, e);
+            lemma_tidy_insert(s0, *self, r as int, e);
             lemma_part_push(s0, *self, r as int, e);
             lemma_part_at(*self, r as int);
             assert(self.entries@[r as int] == e);
@@ -520,6 +536,7 @@ impl Streams {
             peer_id_allowed(id, old(self).ids.peer_limit_spec(id % 4 == 0)),
             old(bud).n() >= c_open(),
         ensures
+            tidy_kept(*old(self), *final(self)),
             final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask(),
             final(self).wf(),
             final(self).same_rest(*old(self)),
@@ -544,11 +561,13 @@ impl Streams {
             assert(MAX_STREAMS_LIMIT == 0x1000_0000_0000_0000) by (compute_only);
         }
         let mut x = 4 * self.ids.peer_opened(bidi) + id % 4;
+        proof { lemma_tidy_refl(s0); }
         while x <= id
             invariant
                 bud.asked() + self.open_ask() <= old(bud).asked() + s0.open_ask(),
                 self.wf(),
                 self.same_rest(s0),
+                tidy_kept(s0, *self),
                 self.tx_held() == s0.tx_held(),
                 s0.wf(),
                 id <= VARINT_MAX,
@@ -586,6 +605,7 @@ impl Streams {
                 lemma_ins_step_b(b0, b1, bud.n(), s0.n_entries(), s1.n_entries(), self.n_entries());
                 self.ids.lemma_wf();
                 assert(MAX_STREAMS_LIMIT == 0x1000_0000_0000_0000) by (compute_only);
+                lemma_tidy_trans(s0, s1, *self);
                 assert forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j) by {
                     assert(self.rx_trace(j) == s1.rx_trace(j));
                 }

@@ -188,7 +188,7 @@ pub struct Client {
     level: Level,
 }
 
-/// The frames a test client sends: PING, CRYPTO, STREAM, ACK, CONNECTION_CLOSE and RETIRE_CONNECTION_ID.
+/// The frames a test client sends: PING, CRYPTO, STREAM, ACK, CONNECTION_CLOSE, RETIRE_CONNECTION_ID and PATH_RESPONSE.
 fn dup(fs: &[Frame]) -> Vec<Frame> {
     fs.iter()
         .map(|f| match f {
@@ -208,6 +208,7 @@ fn dup(fs: &[Frame]) -> Vec<Frame> {
                 ecn: a.ecn,
             }),
             Frame::RetireConnectionId(s) => Frame::RetireConnectionId(*s),
+            Frame::PathResponse(d) => Frame::PathResponse(*d),
             _ => panic!("dup"),
         })
         .collect()
@@ -919,6 +920,40 @@ fn stop_without_connections_ends_at_once() {
     assert!(r.io.out.is_empty() && r.io.now < 10_000);
 }
 
+/// RFC 9000 §9.3: a client whose NAT gives it another port for each request, and which answers each PATH_CHALLENGE, gets each response there
+/// (docs/rca/2026-12-27-rebound-client-shut-out.md): `MAX_PATHS` addresses in all, 16. With 4 the fifth got nothing.
+#[test]
+fn rebound_client() {
+    assert_eq!(quic::path::MAX_PATHS, 16);
+    let (mut r, mut c, mut got) = (Rig::new(), Client::new(), Vec::new());
+    handshake(&mut r, &mut c, &addr(51000), &mut got);
+    for i in 0..quic::path::MAX_PATHS as u64 {
+        let from = addr(51000 + i as u16);
+        let mut frames = if i == 0 { vec![stream(2, 0, &[0x00, 0x04, 0x00], false)] } else { vec![] };
+        frames.push(stream(4 * i, 0, &get(), true));
+        for _ in 0..4 {
+            let largest = c.largest[idx(Level::OneRtt)].unwrap();
+            frames.push(Frame::Ack(AckFrame { largest, delay: 0, first_range: largest, ranges: vec![].into(), ecn: None }));
+            let ds = c.datagrams(Some(frames));
+            frames = vec![Frame::Ping];
+            for d in r.answers(from.clone(), ds) {
+                for (_, fs) in c.absorb(&d) {
+                    for f in fs {
+                        match f {
+                            Frame::PathChallenge(x) => frames.push(Frame::PathResponse(x)),
+                            Frame::Stream { stream_id, data, .. } if stream_id == 4 * i => got.push((stream_id, data.to_vec())),
+                            _ => {},
+                        }
+                    }
+                }
+            }
+        }
+        let w: Vec<u8> = got.iter().filter(|(id, _)| *id == 4 * i).flat_map(|(_, d)| d.clone()).collect();
+        assert!(!w.is_empty(), "no response at address {i}");
+        check_response(&w);
+    }
+}
+
 #[test]
 fn two_requests_answered_in_order() {
     let got = serve(2);
@@ -1541,4 +1576,58 @@ fn unopened_datagrams_take_no_address() {
     // A copy of a packet processed opens and is not processed again.
     b.feed(&ping, &addr(10));
     assert_eq!(b.held(), [1, 9]);
+}
+
+/// `n` clients, each from an address of its own, finish the handshake and are heard no more; before that they acknowledge all they got if `acked`.
+/// A day later: how many slots are held, and whether one more client gets an answer.
+fn after_a_day(n: u16, acked: bool) -> (usize, bool) {
+    let mut r = Rig::new();
+    let client = |i: u16| Client::with_odcid([0x51, 7, 7, 7, 7, 7, (i >> 8) as u8, i as u8]);
+    for i in 0..n {
+        let (mut c, from) = (client(i), addr(20_000 + i));
+        for _ in 0..6 {
+            let ds = c.datagrams(None);
+            let out = r.answers(from.clone(), ds);
+            absorb_all(&mut c, &out, &mut Vec::new());
+        }
+        assert!(!c.handshaking());
+        for _ in 0..if acked { 3 } else { 0 } {
+            let largest = c.largest_one_rtt().expect("a 1-RTT packet");
+            let ack = Frame::Ack(AckFrame { largest, delay: 0, first_range: largest, ranges: vec![].into(), ecn: None });
+            let ds = c.datagrams(Some(vec![ack]));
+            let out = r.answers(from.clone(), ds);
+            absorb_all(&mut c, &out, &mut Vec::new());
+        }
+    }
+    // the clock goes to each deadline that the server waits for
+    let day = r.io.now + 24 * 3_600 * 1_000_000;
+    for _ in 0..200_000 {
+        r.turn();
+        if r.io.now >= day {
+            break;
+        }
+        if let Some((_, until)) = r.io.waits.pop() {
+            r.io.now = until.map_or(day, |t| t.min(day)).max(r.io.now);
+        }
+        r.io.out.clear();
+    }
+    assert!(r.io.now >= day);
+    let held = (0..256).filter(|c| r.s.as_ref().unwrap().holds(*c)).count();
+    let mut c = client(n);
+    let ds = c.datagrams(None);
+    (held, !r.answers(addr(20_000 + n), ds).is_empty())
+}
+
+/// RFC 9000 §10.1: "the connection is silently closed and its state is discarded when it remains idle for longer than" the timeout. The control: so it is
+/// when the client had acknowledged everything.
+#[test]
+fn clients_that_are_gone_free_their_slots() {
+    assert_eq!(after_a_day(3, true), (0, true));
+}
+
+/// And when a packet was left unacknowledged: 102 clients that finish the handshake and vanish shut the server for good (row mm-idle-endless), before the
+/// idle timeout was reckoned without the backoff of the probes that such a client never answers.
+#[test]
+fn clients_that_vanish_free_the_table() {
+    assert_eq!(after_a_day(quic::route::MAX_CONNS as u16, false), (0, true));
 }

@@ -18,7 +18,7 @@ use crate::api_spec::ld_sent::{flying, idle_sent, lemma_more_none, lemma_more_st
 #[cfg(verus_keep_ghost)]
 use crate::sent_store::rec_view;
 #[cfg(verus_keep_ghost)]
-use crate::api::recovery::{cwnd_gate, lost_pending, rec_step_sent, send_room_spec, sp, MAX_RECORDS};
+use crate::api::recovery::{cc_room_spec, cwnd_gate, gate_room, lost_pending, rec_step_sent, send_room_spec, sp, MAX_RECORDS};
 
 verus! {
 
@@ -86,6 +86,7 @@ pub(super) open spec fn rec_pushed(r0: RecSpaces, r1: RecSpaces, k: PacketKind, 
     &&& r1.store(k).ents() == r0.store(k).ents().push(r1.store(k).ents().last())
     &&& r1.store(k).ents().last().0 == p.pn
     &&& rec_of(r1.store(k).ents().last().1, p)
+    &&& r1.store(k).ents().last().1.frames@ == crate::rec_frames::descs(p.frames)
     &&& forall|j: PacketKind| sp(j) != sp(k) ==> #[trigger] numbered(r1.ld().steps, j) == numbered(r0.ld().steps, j)
     &&& r1.store(k).ents().last().1.pn == p.pn
     &&& sents(r1.ld().steps) == sents(r0.ld().steps).push((k, rec_view(r1.store(k).ents().last().1)))
@@ -673,7 +674,7 @@ impl Connection {
         // N8: a discarded space records nothing.
         &&& v.space_gen[sp(p.kind)] == 0
         &&& v.records_total < MAX_RECORDS
-        &&& !pd && v.probes_owed[sp(p.kind)] > 0 || out_packet_len(p) <= send_room_spec(v, path_slot(q))
+        &&& !pd && v.probes_owed[sp(p.kind)] > 0 || out_packet_len(p) <= gate_room(v, path_slot(q), pd)
         // Before the handshake completes a 1-RTT packet leaves the burst allowance room (`rec_room_ok`).
         &&& p.kind is OneRtt ==> self.complete || out_packet_len(p) + MAX_DATAGRAM <= send_room_spec(v, path_slot(q))
     }
@@ -820,7 +821,7 @@ impl Connection {
         )
         &&& v1.burst_sent == crate::recovery::sat_add(v0.burst_sent, n)
         &&& v1.probes_owed == v0.probes_owed
-        &&& out_datagram_len(d) <= send_room_spec(v0, path_slot(d.path))
+        &&& out_datagram_len(d) <= cc_room_spec(v0, path_slot(d.path))
         &&& sent_more(sents(o.rs.ld().steps), sents(c.rs.ld().steps), d.packets, path_slot(d.path), clamped(now, o.rs.clock()))
     }
 
@@ -880,6 +881,7 @@ impl Connection {
         &&& c.recv_h == o.recv_h
         &&& c.recv_1 == o.recv_1
         &&& c.peer_cids == o.peer_cids
+        &&& c.dues() == o.dues()
         &&& c.tx_timers(o, now)
         &&& Connection::streams_tx_in(o, c)
     }
@@ -951,7 +953,7 @@ impl Connection {
         }
     }
 
-    /// A packet sent leaves the PTO as it was: it reads the paths, their RTT estimates and the backoff.
+    /// A packet sent leaves the PTO as it was: it reads the paths and their RTT estimates.
     #[verifier::spinoff_prover]
     proof fn lemma_sent_pto(o: Connection, c: Connection)
         requires
@@ -962,7 +964,7 @@ impl Connection {
             c.pto_spec() <= o.pto_spec(),
     {
         reveal(Connection::tx_frame);
-        o.lemma_pto_spec_grows(c);
+        o.lemma_pto_spec_kept(c);
     }
 
     /// The active path's slot and its bytes' bound (`rec_inv`).
@@ -994,6 +996,7 @@ impl Connection {
             old(bud).n() >= 3 * c_tx_com(),
         ensures
             final(self).peer_cids == old(self).peer_cids,
+            final(self).dues() == old(self).dues(),
             sized() ==> final(bud).asked() <= old(bud).asked() + 3 * m_record(),
             final(self).wf(),
             final(self).settled(),

@@ -618,7 +618,7 @@ pub(crate) fn gctr_write(
         x@.len() <= old(out)@.len() <= usize::MAX,
     ensures
         final(out)@ == gctr(key, nonce@ + i2osp(c0 as nat, 4), x@) + old(out)@.skip(x@.len() as int),
-        // per 16-byte block: its iteration, the counter block (12), one AES block (19593), the xor and copy (2 x 16)
+        // per 16-byte block: its iteration, the counter block (12), one AES block (649), the xor and copy (2 x 16)
         w@ <= c_gctr_w(x@.len() as int),
 {
     hide(spec_aes128_encrypt);
@@ -640,7 +640,7 @@ pub(crate) fn gctr_write(
             out@.len() == old(out)@.len(),
             out@.skip(off as int) == old(out)@.skip(off as int),
             out@.take(off as int) + gctr(key, nonce@ + i2osp(c as nat, 4), x@.skip(off as int)) == target,
-            work <= 19638 * nb,
+            work <= 694 * nb,
             16 * nb <= off + 15,
             off < x.len() ==> off == 16 * nb,
         decreases x.len() - off,
@@ -805,7 +805,7 @@ proof fn lemma_tag_gctr(key: Seq<u8>, nonce: Seq<u8>, y: u128, yb: Seq<u8>, ks: 
 /// `gctr_write`'s work over `l` octets; opaque, so its callers' contexts hold no arithmetic they do not reveal.
 #[verifier::opaque]
 pub(crate) open spec fn c_gctr_w(l: int) -> int {
-    1228 * l + 18411
+    44 * l + 651
 }
 
 /// `gcm_tag_exec`'s work over `l` octets of AAD and ciphertext; opaque, as `c_gctr_w`.

@@ -5,8 +5,6 @@
 use quic::api_spec::numbered::spent_count;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
-#[cfg(verus_keep_ghost)]
-use vstd::arithmetic::power2::pow2;
 use vstd::prelude::*;
 
 use crate::critic::get::calm::*;
@@ -270,7 +268,7 @@ pub proof fn lemma_answered_path_rejects(h: Seq<Ev>, a: Seq<Act>)
     }
 }
 
-/// Of a connection to one address the server may not say less than the whole idle timeout, three probe timeouts with their backoff at least:
+/// Of a connection to one address the server may not say less than the whole idle timeout, three probe timeouts at least:
 /// dropped earlier, with no other ground, the history is refused.
 pub proof fn lemma_dropped_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, at: int, x: Addr)
     requires
@@ -525,13 +523,6 @@ proof fn lemma_kept_some(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     ensures
         kept_for(h, cfg, l, a, false) > 0,
 {
-    let n = pto_count(h, cfg, l, a);
-    vstd::arithmetic::power2::lemma_pow2_pos(n);
-    assert(three_ptos(h, cfg, l, a) * pow2(n) > 0) by (nonlinear_arith)
-        requires
-            three_ptos(h, cfg, l, a) > 0,
-            pow2(n) > 0,
-    ;
 }
 
 /// What waited in full had its time up.

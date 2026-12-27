@@ -528,6 +528,209 @@ The object code of `crates/crypto` at ccd5a8f, rustc 1.98.1 / x86-64-unknown-lin
 
 This is evidence about this source and build only. Any edit to `crates/crypto`, the toolchain or the profile can move inlining, and `verify.sh` re-checks none of it. It is not a dudect result: no timing was measured. Registers feeding jumps were traced by loop shape and flag producer, not by whole-function dataflow.
 
+- **2026-12-27, cl-interop on phase-cl-interop, rustc 1.98.1, GNU objdump 2.47.20260726 (built from GNU's binutils-2.47 release).** Two primitives have new code (docs/rca/2026-12-27-crypto-slow-as-proved.md): AES's S-box is one bitsliced circuit over 16 bytes (`aes_sbox::sbox16`),
+  and `scalar_mult_ct` works in projective coordinates with one inversion at the end. Units 2 -> 2, 230 -> 228 fns, no `U` line changed, no structural rule failed. The rules changed with the code: `point_add_ct` selects nothing now, so "calls sel_pt twice" became `straight point_add_ct`, a stronger one; `sel_pt` and `point_add_ct` have
+  `scalar_mult_ct` as their only caller, which calls `point_add_ct` 16 times; `straight sbox16`, which is `#[inline(never)]`. Compared per function with this machine's own build of 2149674ea, the commit before.
+  - **Gone:** `aes::sbox_ct`, `aes::sub_bytes_exec` (inlined in `encrypt_rk`), `drop_glue::<Vec<u8>>`, a ghost stub's import. **Read whole, new:**
+    - `aes_sbox::sbox16` (407 insns): moves, logic and shifts on registers and constant stack offsets. No jump, call, `cmov`, `setcc` or indexed operand.
+    - `CapVec<u8>::push` (14, 1 jcc): the length against the capacity, public.
+  - **Read whole, changed:**
+    - `p256::point_add_ct` (406, 0 jcc): 17 calls of `mont_mul`, 14 of `add_mod`, 6 of `sub_mod`, and moves between constant offsets. No `cmov`, no `setcc`.
+    - `p256::scalar_mult_ct` (363, 2 jcc): both jumps test the counter of the scalar's byte (`cmp %rbx,0xc0(%rsp); je`, the slice's bound; `cmp $0x20,%rbx; jne`, the loop's end). The byte is loaded at that counter; each of its 8 bits is only shifted and masked into `sel_pt`'s argument. After the loop: `mont_pow` on Z with the public exponent, two `mont_mul`, the
+      infinity flag by `neg; or; not; shr`, three `wipe_u64x4` on the accumulator. The input point's conversion is by masks.
+    - `p256::sel_pt` (53, 0 jcc): one call of `ct_mask`, then `not` and `pand`/`por` over the three coordinates.
+    - `aes::encrypt_rk` (264, 18 jcc): 16 test the block's length against a constant index, two are the loop counters (16 and 10). Indexed operands use the byte counter; MixColumns' reduction is `sar; and $0x1b`; the S-box is a call of `sbox16`.
+    - `aes::expand_key` (223, 18 jcc): 16 on the key's length, the word counter's end (`cmp $0x2d`), and `test $0x3` on it, with one `cmovne` on the same counter. Indices are that counter.
+  - **Every jump, `cmov` and flag producer read, the source of these unchanged** (LLVM laid them out anew, since the callees moved between units): `gcm::gctr_write`, `gcm_sel::aes128_gcm_open_sel`, `aes128_gcm_seal_sel`, `gcm::aes128_gcm_open`, `aes128_gcm_seal`, `hmac::hmac_sha256_core`, `hkdf::hkdf_expand_work`, `bignum::limbs_to_be_n`, `bignum::pad_be`,
+    `rsa::rsasp1`, `rsa::rsa_pss_sha256_sign`: lengths, counters, slice bounds, allocation results, and the tag's verdict in the openers, as before. The run of `je` in the signer that stores `H` to the masked block tests one counter comparison repeatedly (the moves between leave the flags alone).
+  - **Relocations or frames only:** `aes128_encrypt_block{,_work}`, `gcm_tag_exec`, `sha256`, `p256_ecdsa_sign`, `shift_sel`; `hkdf_extract` and `hmac_sha256` are one tail jump now. The ghost stubs differ in the counters of their panics' constants alone. The three functions and two constants that the build path moves (`hkdf_expand_work`, `rsasp1`, `rsa_pss_sha256_sign`, `I anon`) are as this machine builds them; another cargo home may give other digests for those.
+  **Clean.** Digests updated.
+
+```
+F <byteq::capvec::CapVec<u8>>::push insns=14 jcc=1
+cmp %rcx,%rdi | jae
+F <crypto::p256::SpecPoint>::arrow_Affine_0 insns=5 jcc=0
+F crypto::aes::encrypt_rk insns=264 jcc=18
+cmp $0x10,%rcx | jne
+cmp $0xa,%r13 | jne
+F crypto::aes::expand_key insns=223 jcc=18
+cmp $0x2d,%r13 | je
+test $0x3,%dil | jne
+F crypto::aes_sbox::sbox16 insns=407 jcc=0
+F crypto::bignum::limbs_to_be_n insns=164 jcc=21
+cmp $0x40,%rax | je
+cmp %rax,%rdx | jne
+F crypto::bignum::pad_be insns=109 jcc=9
+sub %rbx,%rax | jae
+test %rbp,%rbp | je
+cmp $0x11,%rax | jae
+cmp %rdx,%rax | jne
+dec %rdx | jne
+F crypto::gcm::aes128_gcm_open insns=91 jcc=5
+F crypto::gcm::aes128_gcm_seal insns=80 jcc=2
+F crypto::gcm::gctr_write insns=194 jcc=22
+test %r9,%r9 | je
+cmp %r15,%rbp | jae
+sub %rbp,%rdx | je
+F crypto::gcm_sel::aes128_gcm_open_sel insns=333 jcc=22
+add %rbx,%rbp | jns
+test %rax,%rax | jne
+test %rbp,%rbp | jns
+xor %r13d,%r13d | je
+cmp %r13,%rbp | je
+cmp 0x28(%rsp),%r13 | jne
+F crypto::gcm_sel::aes128_gcm_seal_sel insns=595 jcc=48
+add 0x200(%rsp),%r12 | jns
+test %rax,%rax | jne
+cmp %rbx,%r13 | ja
+cmp %rax,%r12 | ja
+cmp %rbx,%rax | ja
+cmp 0x28(%rsp),%rax | ja
+cmp %rbx,%rax | ja
+cmp 0x28(%rsp),%rax | ja
+cmp %rbx,%rax | ja
+cmp 0x28(%rsp),%r12 | ja
+add $0x10,%r12 | jns
+cmp %r13,%rax | jae
+cmp 0x60(%rsp),%rax | jae
+cmp 0x58(%rsp),%rax | jae
+cmp 0x28(%rsp),%rcx | jae
+cmp 0x28(%rsp),%rcx | jae
+cmp 0x60(%rsp),%rax | jb
+cmp 0x28(%rsp),%rcx | jae
+cmp 0x58(%rsp),%rax | jb
+cmp 0x28(%rsp),%rcx | jae
+F crypto::hkdf::hkdf_expand_work insns=275 jcc=24
+xor %r15d,%r15d | je
+test %r13,%r13 | je
+cmp $0x1,%r13 | jne
+cmp %r12,%r13 | je
+F crypto::hkdf::hkdf_extract insns=1 jcc=0
+F crypto::hmac::hmac_sha256 insns=1 jcc=0
+F crypto::hmac::hmac_sha256_core insns=134 jcc=7
+F crypto::p256::point_add_ct insns=406 jcc=0
+F crypto::p256::scalar_mult_ct insns=363 jcc=2
+cmp %rbx,0xc0(%rsp) | je
+cmp $0x20,%rbx | jne
+F crypto::p256::sel_pt insns=53 jcc=0
+F crypto::rsa::rsa_pss_sha256_sign insns=1132 jcc=128
+cmp %r11,%rax | jae
+test %r13,%r13 | je
+cmp $0x1,%r13 | je
+cmp $0x2,%r13 | je
+cmp $0x3,%r13 | je
+cmp $0x4,%r13 | je
+cmp $0x5,%r13 | je
+cmp $0x6,%r13 | je
+cmp $0x7,%r13 | je
+cmp $0x8,%r13 | je
+cmp $0x9,%r13 | je
+cmp $0xa,%r13 | je
+cmp $0xb,%r13 | je
+cmp $0xc,%r13 | je
+cmp $0xd,%r13 | je
+cmp $0xe,%r13 | je
+cmp $0xf,%r13 | je
+cmp $0x10,%r13 | je
+cmp $0x11,%r13 | je
+cmp $0x12,%r13 | je
+cmp $0x13,%r13 | je
+cmp $0x14,%r13 | je
+cmp $0x15,%r13 | je
+cmp $0x16,%r13 | je
+cmp $0x17,%r13 | je
+cmp $0x18,%r13 | je
+cmp $0x19,%r13 | je
+cmp $0x1a,%r13 | je
+cmp $0x1b,%r13 | je
+cmp $0x1c,%r13 | je
+cmp $0x1d,%r13 | je
+cmp $0x1e,%r13 | je
+cmp $0x1f,%r13 | je
+cmp $0x20,%r13 | jne
+test %r13,%r13 | je
+cmp $0x1,%r13 | je
+cmp $0x2,%r13 | je
+cmp $0x3,%r13 | je
+cmp $0x4,%r13 | je
+cmp $0x5,%r13 | je
+cmp $0x6,%r13 | je
+cmp $0x7,%r13 | je
+cmp $0x8,%r13 | je
+cmp $0x9,%r13 | je
+cmp $0xa,%r13 | je
+cmp $0xb,%r13 | je
+cmp $0xc,%r13 | je
+cmp $0xd,%r13 | je
+cmp $0xe,%r13 | je
+cmp $0xf,%r13 | je
+cmp $0x10,%r13 | je
+cmp $0x11,%r13 | je
+cmp $0x12,%r13 | je
+cmp $0x13,%r13 | je
+cmp $0x14,%r13 | je
+cmp $0x15,%r13 | je
+cmp $0x16,%r13 | je
+cmp $0x17,%r13 | je
+cmp $0x18,%r13 | je
+cmp $0x19,%r13 | je
+cmp $0x1a,%r13 | je
+cmp $0x1b,%r13 | je
+cmp $0x1c,%r13 | je
+cmp $0x1d,%r13 | je
+cmp $0x1e,%r13 | je
+cmp $0x1f,%r13 | je
+and $0xffffffffffffffe0,%rbx | je
+shrq $0x5,0x80(%rsp) | jne
+shrq $0x5,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rax,0x80(%rsp) | jne
+cmp %r15,%r14 | ja
+cmp $0x21,%rax | jae
+cmp %rax,%r14 | je
+cmp %rax,%r14 | jne
+cmp $0x20,%rdx | jb
+cmp %rax,%r13 | je
+cmp %rax,%r14 | je
+cmp %rax,%r13 | jne
+cmpq $0x0,0x68(%rsp) | je
+F crypto::rsa::rsasp1 insns=393 jcc=9
+cmpq $0x0,0x14c8(%rsp) | je
+cmp %rcx,0x40(%rsp) | je
+cmp %rcx,0x14c8(%rsp) | jne
+```
+
 ### Recipe
 
 ```sh

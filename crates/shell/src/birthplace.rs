@@ -212,16 +212,11 @@ pub proof fn lemma_room_for(q: quictls::api_spec::qs_view::SpecQuicServer, addrs
         }
         ps.lemma_wf();
         lemma_few(ps.ids(), path);
-        assert(path_slot(path) == path) by (nonlinear_arith)
-            requires
-                path < 4,
-                path_slot(path) == path % 4,
-        ;
+        assert(path_slot(path) == path) by {
+            vstd::arithmetic::div_mod::lemma_small_mod(path as nat, MAX_PATHS as nat);
+        }
         assert forall|p: PathId| #[trigger] ps.has(p) implies path_slot(p) != path_slot(path) by {
-            assert(p % 4 == p) by (nonlinear_arith)
-                requires
-                    p < 4,
-            ;
+            vstd::arithmetic::div_mod::lemma_small_mod(p as nat, MAX_PATHS as nat);
         }
         assert(slot_free(ps, path_slot(path)));
         assert(path <= quic::api_spec::evict::path_id_max());

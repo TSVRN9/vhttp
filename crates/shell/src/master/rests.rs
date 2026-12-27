@@ -1,0 +1,221 @@
+//! E. Progress, of a wait of an open connection: what `asleep_ok` asks, duty by duty as each is proved of the server's own lives
+//! (`lifted`). That the connection was open when the wait began is told by what became of it (`open_from`): it went on (`works_on`,
+//! slept.rs), or it timed out later; or by its acts until then, which give no reason why it should be over (`open_then`).
+use vstd::prelude::*;
+
+#[allow(unused_imports)]
+use crate::master::*;
+#[allow(unused_imports)]
+use crate::theorem::*;
+#[allow(unused_imports)]
+use quic::api::recovery::N_DATA;
+
+verus! {
+
+/// A packet neither acknowledged nor lost has data of stream `id`.
+pub open spec fn airborne(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+    let fo = frames_out(h, a);
+    exists|i: int|
+        0 <= i < fo.len() && !is_acked(a, (#[trigger] fo[i]).k, fo[i].pn) && !is_lost(a, fo[i].k, fo[i].pn) && (fo[i].f matches SpecFrame::Stream {
+            stream_id,
+            data,
+            ..
+        } && stream_id == id && data.len() > 0)
+}
+
+/// Stream `id` has bytes that the client has yet to acknowledge.
+pub open spec fn busy(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
+    airborne(h, a, id) || l.out.contains_key(id) && high(frames_out(h, a), id) < l.out[id].len()
+}
+
+/// Ten other streams have, `js`: as many as we keep bytes to send again for.
+pub open spec fn ten_busy(h: Seq<Ev>, l: Life, a: Seq<Act>, js: Seq<u64>, id: u64) -> bool {
+    &&& js.len() >= quic::streams::BUFFERS && js.no_duplicates() && !js.contains(id)
+    &&& forall|i: int| 0 <= i < js.len() ==> busy(h, l, a, #[trigger] js[i])
+}
+
+/// Ten streams have: there is no room for the bytes of another.
+#[verifier::opaque]
+pub open spec fn all_busy(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
+    exists|js: Seq<u64>, id: u64| #[trigger] ten_busy(h, l, a, js, id)
+}
+
+/// Request stream `id` is to be reset for what the client sent on it: its bytes, some of them read, end in a stream error and have no response; or
+/// the client reset it, or allows no header section as large as the response's, and nothing sent before waits for the client.
+#[verifier::opaque]
+pub open spec fn cut_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
+    !answered(h, cfg, l, a, id) && {
+        ||| h3_read(a, id).0 > 0 && stream_error(h, a, id)
+        ||| !clogged(h, l, a) && !all_busy(h, l, a) && (over_their_limit(h, cfg, l, a, id) || h3_read(a, id).0 > 0 && reset_by(frames_in(h, a), id))
+    }
+}
+
+/// More than a whole queue less one full piece was sent of stream `id` from byte `o` on, which is on its way: as much as we keep to send again.
+pub open spec fn queue_out(h: Seq<Ev>, a: Seq<Act>, id: u64, o: nat) -> bool {
+    on_way(h, a, id, o) && high(frames_out(h, a), id) - o > quic::send_stream::STREAM_SEND_CAP - quic::ranges::FLOOR
+}
+
+/// Stream `j` has bytes never sent, and waits behind its own short pieces.
+pub open spec fn stuck(h: Seq<Ev>, l: Life, a: Seq<Act>, j: u64) -> bool {
+    &&& l.out.contains_key(j) && high(frames_out(h, a), j) < l.out[j].len()
+    &&& exists|s: Seq<int>, o: nat| #[trigger] short_run(h, a, j, s, o)
+}
+
+/// What new bytes of stream `id` may yet wait for, by what is proved: always the client, whose acknowledgement (or our finding a loss) ends it.
+/// They are `kept_back`, as the statement has it. Or, more than it lets: a whole queue of the stream is out; or the connection's credit has no
+/// full piece left and a stream that has bytes to send is behind its own short pieces; or the control stream is behind its own, however much
+/// `l` writes on it later (a GOAWAY); or ten other streams have bytes the client has yet to acknowledge. A server with nothing in flight and
+/// none of the ten never waits.
+#[verifier::opaque]
+pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
+    ||| kept_back(h, cfg, l, a, id)
+    ||| exists|o: nat| #[trigger] queue_out(h, a, id, o)
+    ||| id == 3 && exists|s: Seq<int>, o: nat| #[trigger] short_run(h, a, id, s, o)
+    ||| may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)) - high_all(frames_out(h, a)) < quic::ranges::FLOOR && exists|j: u64| #[trigger] stuck(h, l, a, j)
+    ||| exists|js: Seq<u64>| #[trigger] ten_busy(h, l, a, js, id)
+}
+
+/// As many of the client's IDs as twice our active_connection_id_limit have a RETIRE_CONNECTION_ID in a packet not lost, acknowledged or not:
+/// `retires_out` with those acknowledged counted too. Our server holds further ones back while so many wait by its own count, which has one
+/// acknowledged as waiting still where that came before the client asked for it (an ID retired with its path).
+#[verifier::opaque]
+pub open spec fn retires_said(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
+    told_seqs(frames_in(h, a)).filter(|q: int| carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64))).len() >= 2
+        * cfg.params@.active_connection_id_limit
+}
+
+/// The duties proved: what was received is used, by TLS, by HTTP/3 and by the congestion controller; and a 1-RTT probe goes out when its
+/// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE while the table of packets sent has room
+/// (`tracked`; row echo-held-records), RETIRE_CONNECTION_ID (until so many went,
+/// `retires_said`), STOP_SENDING, and
+/// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection, for each stream and (when the
+/// streams are not `all_busy`) for more request streams; and each byte of a
+/// stream once it was sent, and its end once all of them were, and a byte never sent unless it is `held_up`; and a RESET_STREAM once it was
+/// sent, one the client asked for (§3.5), and one of a request in error or given up (`cut_ground`; not yet one that our GOAWAY excluded). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
+/// are not `all_busy`. HTTP/3's control stream is written once the handshake is complete, and the path the client is on, or left, is challenged (not yet that a second challenge, of 1200 bytes,
+/// follows an answered short one: `owes_wide`, RFC 9000 §8.2.1). The wait ends by the time
+/// of `timer_at`.
+/// Of the handshake's own packets, their CRYPTO data only once it was complete, their probes from the client's first Handshake packet on
+/// (`under_way`); and of the CRYPTO data from then on, while none of it is out (`crypto_out`), that all of it was sent and acknowledged.
+pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
+    ||| d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)
+    ||| d is Control || d is Tls || d is Read || d is Fin || d is Settle || d is Stop
+    ||| d is Done && tracked(h, cfg, l, a) < N_DATA
+    ||| d is Retire && !retires_said(h, cfg, a)
+    ||| past_handshake(h, cfg, l, a, d)
+    ||| d matches Duty::Probe(k, _) && k is OneRtt
+    ||| under_way(h, cfg, l, a, d)
+    ||| params_ok(cfg) && (d is Data || d is StreamData || d is Streams && !all_busy(h, l, a))
+    ||| d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))
+    ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))
+    ||| d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, l, a)
+    ||| d matches Duty::Wake(t) && timer_at(h, cfg, l, a, t)
+}
+
+/// By `t` a packet that an acknowledged one passed is lost; or an ACK of a 1-RTT packet is due (RFC 9000 §13.2.1); or `t` is when the 1-RTT
+/// probe timeout expires, by which a loss timer, had an ACK set one, would have run too: some packet in flight is older than the threshold
+/// (RFC 9002 §6.2.1 has the probe wait for that timer, and one set for a packet since given up may stand until then), not of a connection
+/// with no packet number left, which can send no probe; or the connection has been idle too long (RFC 9000 §10.1).
+#[verifier::opaque]
+pub open spec fn timer_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
+    let k = PacketKind::OneRtt;
+    t < u64::MAX && {
+        ||| lost_at(h, cfg, l, a, t)
+        ||| ack_by(h, cfg, l, a, t)
+        ||| {
+            &&& pto_at(h, cfg, l, a, k) == Some(t) && hs_complete(h, cfg, l, a) && !spent(h, cfg, l, a)
+            &&& top_named(frames_in(h, a), k) is None || aged_by(h, cfg, l, a, k, t)
+        }
+        ||| hs_pto_at(h, cfg, l, a, t)
+        ||| hs_ack_by(h, cfg, l, a, t)
+        ||| idle_at(h, cfg, l, a, true) == Some(t)
+    }
+}
+
+/// So of the Handshake space's, while its probe is one of `under_way`.
+pub open spec fn hs_pto_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
+    let k = PacketKind::Handshake;
+    &&& pto_at(h, cfg, l, a, k) == Some(t) && under_way(h, cfg, l, a, Duty::Probe(k, 0))
+    &&& top_named(frames_in(h, a), k) is None || aged_by(h, cfg, l, a, k, t)
+}
+
+/// `t` is when a Handshake packet came that elicits an ACK and that none sent has acknowledged, before the handshake is complete: "immediately"
+/// (RFC 9000 §13.2.1). While the Handshake key may seal one more packet, as of `under_way`.
+pub open spec fn hs_ack_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
+    under_way(h, cfg, l, a, Duty::Probe(PacketKind::Handshake, 0)) && exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i)
+        && a[i]->Opened_p.kind is Handshake && t == time_of(h, a.take(i))
+}
+
+/// `t` is our max_ack_delay after a 1-RTT packet came that elicits an ACK and that none sent has acknowledged.
+pub open spec fn ack_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
+    hs_complete(h, cfg, l, a) && exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i) && a[i]->Opened_p.kind is OneRtt && t == time_of(
+        h,
+        a.take(i),
+    ) + cfg.params@.max_ack_delay * 1000
+}
+
+/// At `t` some packet of `k` in flight is as old as the time threshold.
+pub open spec fn aged_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, t: int) -> bool {
+    loss_wait(h, cfg, l, a, k) matches Some((_, d)) && exists|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == k && pkts(h, a)[i].counts
+        && outstanding(h, cfg, l, a, pkts(h, a)[i]) && pkts(h, a)[i].time + d <= t
+}
+
+/// CRYPTO data, or a probe of the handshake's packets, once the handshake is complete.
+pub open spec fn past_handshake(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
+    hs_complete(h, cfg, l, a) && (d is Crypto || (d matches Duty::Probe(k, _) && !(k is OneRtt)))
+}
+
+/// CRYPTO data of `k` is in a packet neither acknowledged nor lost.
+pub open spec fn crypto_out(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> bool {
+    exists|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).k == k && (frames_out(h, a)[i].f matches SpecFrame::Crypto { data, .. }
+        && data.len() > 0) && !is_acked(a, k, frames_out(h, a)[i].pn) && !is_lost(a, k, frames_out(h, a)[i].pn)
+}
+
+/// A probe of the handshake's packets, or their CRYPTO data while none of it is out, before the handshake is complete, once a Handshake packet of the client's validated its address (RFC
+/// 9000 §8.1), while the Handshake key may seal one more (RFC 9001 §6.6): `spent` counts the datagrams each key sealed a packet of, this the
+/// packets.
+pub open spec fn under_way(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
+    &&& (d matches Duty::Probe(k, _) && !(k is OneRtt)) || (d matches Duty::Crypto(k, _) && !(k is OneRtt) && !crypto_out(h, a, k))
+    &&& !hs_complete(h, cfg, l, a) && discarded(h, cfg, l, a, PacketKind::Initial)
+    &&& count_of(pkts(h, a), PacketKind::Handshake) < quic::api_spec::p4d::conf_limit()
+}
+
+/// `asleep_ok` of the duties `lifted`.
+#[verifier::opaque]
+pub open spec fn rested_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>) -> bool {
+    forall|d: Duty| lifted(h, cfg, l, a, d) ==> !#[trigger] owes(h, cfg, l, a, until, d)
+}
+
+/// The state of the connection was dropped for no ground but that its time was up (`gone_else` and `failed_shut` have the others, `waited_at` the time), and that
+/// had not come at any of its first `n` acts: it was open then, though it did nothing more.
+#[verifier::opaque]
+pub open spec fn timed_later(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+    &&& l.acts.len() > 0 && (l.acts.last() matches Act::Gone { at } && !gone_else(h, l.acts.drop_last(), at))
+    &&& !failed_shut(h, cfg, l, l.acts.drop_last())
+    &&& time_of(h, l.acts.drop_last()) < u64::MAX
+    &&& forall|m: int| 0 <= m <= n ==> !#[trigger] waited_at(h, cfg, l, l.acts.drop_last(), m)
+}
+
+/// The connection was open after its first `n` acts: later it did what only an open one does, or it timed out, later.
+pub open spec fn open_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+    works_on(l.acts, n) || timed_later(h, cfg, l, n)
+}
+
+/// Or nothing that it had done or that had come before `h[at]` gives a reason why it should be over (`end_known`): a connection that is not
+/// open has one. So the wait counts whatever became of the connection: its client closed it later, or the history ends.
+pub open spec fn open_then(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    open_from(h, cfg, l, a.len() as int) || !end_known(h, cfg, l, a, at)
+}
+
+/// ... of the wait before the clock read `h[at]`, if the connection was open then: by the history as it was then, as `life_ok` asks.
+pub open spec fn rested_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, until: Option<u64>) -> bool {
+    until_tick(l, at) matches Some(a) ==> open_then(h, cfg, l, a, at) ==> rested_ok(h.take(at), cfg, l, a, until)
+}
+
+/// The server never waited with one of them to do.
+#[verifier::opaque]
+pub open spec fn rests(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> rested_by(h, cfg, l, at, until))
+}
+
+} // verus!

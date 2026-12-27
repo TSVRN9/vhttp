@@ -284,19 +284,17 @@ proof fn lemma_unit_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 // Its probe timeout
 // =====================================================================================================================
 
-/// Three times the PTO of a slot whose path is the one, over the parts of it: the backoff is at least that of `c` expiries.
+/// The PTO of a slot whose path is the one, over the parts of it.
 #[verifier::spinoff_prover]
-pub proof fn lemma_pto_tail(n: SpecSlot, c: nat)
+pub proof fn lemma_pto_tail(n: SpecSlot)
     requires
         quic::conn::conn_ld_ok(n.q.h3s.conn),
         crate::slot_paths::slot_on_paths(n),
         n.addrs.contains_key(0),
-        c <= n.q.h3s.conn.ld.now_state().v.pto_count,
     ensures
         ({
             let b = n.q.h3s.conn;
-            b.v_pto_spec() == u64::MAX || 3 * b.v_pto_spec() >= (3 * rtt_base(b.ld.now_state().v.rtt[0], b.v_peer_mad_spec(), PacketKind::OneRtt))
-                * vstd::arithmetic::power2::pow2(c)
+            b.v_pto_spec() >= rtt_base(b.ld.now_state().v.rtt[0], b.v_peer_mad_spec(), PacketKind::OneRtt)
         }),
 {
     let b = n.q.h3s.conn;
@@ -312,10 +310,6 @@ pub proof fn lemma_pto_tail(n: SpecSlot, c: nat)
     let ids = quic::api_spec::evict::slots(ps.ids());
     assert(ids[i] == 0);
     quic::conn::lemma_pto_max_ge(w, ids, mad, i);
-    let base = rtt_base(w.rtt[0], mad, PacketKind::OneRtt);
-    quic::recovery::lemma_shl_grows(base, c, w.pto_count as nat);
-    lemma_shl_exact(base, c);
-    lemma_thrice(base as int, vstd::arithmetic::power2::pow2(c) as int);
 }
 
 /// The probe timeout that such a unit left the connection of slot `n`, which was `s`: three of them are no less than the acts `f` say that a
@@ -335,7 +329,6 @@ proof fn lemma_pto_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, s: Sp
 {
     let (a, b) = (s.q.h3s.conn, n.q.h3s.conn);
     let (v, w) = (a.ld.now_state().v, b.ld.now_state().v);
-    let c = pto_count(h, cfg, l, f);
     reveal(counts_seen);
     reveal(quic::conn::conn_ld_ok);
     assert(v.rtt[0] == rtt(h, cfg, l, f, x) && quic::api_spec::ld_path::homed(a.ld, 0)) by {
@@ -345,7 +338,7 @@ proof fn lemma_pto_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, s: Sp
     }
     quic::api_spec::ld_path::lemma_homed(a.ld, 0, a.ld.steps.len() as int);
     lemma_undisturbed_count(a, b);
-    assert(quic::api_spec::ld_rtt::rtt_like(v, w, 0) && v.pto_count <= w.pto_count) by {
+    assert(quic::api_spec::ld_rtt::rtt_like(v, w, 0)) by {
         reveal(quic::api_spec::ld_run::LdRun::grew);
         assert(b.ld.at(a.ld.steps.len() as int) == a.ld.now_state());
         quic::api_spec::ld_rtt::lemma_rtt_like(b.ld, a.ld.steps.len() as int, b.ld.steps.len() as int, 0);
@@ -358,7 +351,7 @@ proof fn lemma_pto_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, s: Sp
     assert(mad == their_mad(tls(h, cfg, l, f).1)) by {
         reveal(quictls::api_spec::qs_gone::timer_told);
     }
-    lemma_pto_tail(n, c);
+    lemma_pto_tail(n);
     assert(rtt_base(w.rtt[0], mad, PacketKind::OneRtt) == rtt_base(rtt(h, cfg, l, f, x), mad, PacketKind::OneRtt));
     lemma_three(h, cfg, l, f, x);
 }
