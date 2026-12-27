@@ -16,7 +16,7 @@ The primitives (release build, one core):
 | AES-128-GCM seal of 1,200 bytes | 69.6 us | 55 to 58 us |
 | P-256 public key / ECDH | 278 / 273 us | 179 / 179 us |
 
-The server, by instruction (callgrind; 20 connections of one GET, 4 of 500 GETs at 20 at a time, 4 uploads of 1 MB; quic-go v0.6x client; phase-srv-int's head 22cd726 against this branch):
+The server, by instruction (callgrind; 20 connections of one GET, 4 of 500 GETs at 20 at a time, 4 uploads of 1 MB; quic-go v0.67.0 client; phase-srv-int's head 22cd726 against this branch):
 
 | | before | after |
 |---|---|---|
