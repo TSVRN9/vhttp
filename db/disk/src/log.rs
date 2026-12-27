@@ -1619,6 +1619,31 @@ proof fn lemma_joins_write(m: Media, b: Seq<Seq<u8>>, n: int, x: Seq<u8>, y: Seq
     }
 }
 
+proof fn lemma_laid_joined(m: Media, a: Seq<Seq<u8>>, done: Seq<Seq<u8>>, b: Seq<Seq<u8>>, y: Seq<u8>)
+    requires
+        clean(m, a),
+        forall|i: int| a.len() < i < blocks_of(m.cur.len() as int) ==> #[trigger] munset(m.cur, i),
+        forall|j: int| blocks_of(m.cur.len() as int) < j < m.cur.len() ==> m.firm(j),
+        done.len() > 0,
+        b == a + done,
+        b.len() < blocks_of(m.cur.len() as int),
+        y.len() == BLOCK,
+        laid(m, a.len() as int, b, done, false),
+    ensures
+        a == b.take(a.len() as int),
+        joins(m.flushed(), b, a.len() as int, m.cur[a.len() as int], y),
+        page_at(b, a.len() as int) == page_at(a, a.len() as int),
+        place(b, a.len() as int) == place(a, a.len() as int),
+        forall|j: int| blocks_of(m.cur.len() as int) <= j < m.cur.len() ==> m.flushed().solid(j),
+{
+    hide(block_of);
+    hide(place);
+    hide(clean);
+    hide(joins);
+    reveal(laid);
+    lemma_joined(m, a, done, b, y);
+}
+
 /// `done` stands in the blocks after the `n`-th, not yet moved by a flush; `more`: the last of them says that another follows.
 #[verifier::opaque]
 spec fn laid(m: Media, n: int, b: Seq<Seq<u8>>, done: Seq<Seq<u8>>, more: bool) -> bool {
@@ -2554,9 +2579,7 @@ impl Log {
                 }
             }
             lemma_block_of(place(b, n), page_at(b, n), true);
-            assert(laid(part.on(d2), n, b, done, false));
-            reveal(laid);
-            lemma_joined(part.on(d2), a, done, b, y);
+            lemma_laid_joined(part.on(d2), a, done, b, y);
         }
         Ok((at, last))
     }

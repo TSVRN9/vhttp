@@ -189,6 +189,7 @@ pub open spec fn keys_glued(ss: Seq<SSchema>, ps: Seq<SRow>) -> SRow
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_lt_then(a: SRow, b: SRow, x: SRow, y: SRow)
     requires
         a.len() == b.len(),
@@ -202,9 +203,11 @@ proof fn lemma_lt_then(a: SRow, b: SRow, x: SRow, y: SRow)
         assert(b + y =~= y);
     } else {
         lemma_val_eq(a[0], b[0]);
+        assert((a + x)[0] == a[0] && (b + y)[0] == b[0]);
         assert((a + x).skip(1) =~= a.skip(1) + x);
         assert((b + y).skip(1) =~= b.skip(1) + y);
         lemma_lt_then(a.skip(1), b.skip(1), x, y);
+        assert(a == b ==> a.skip(1) == b.skip(1));
     }
 }
 
