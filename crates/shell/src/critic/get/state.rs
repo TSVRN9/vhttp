@@ -288,6 +288,7 @@ pub proof fn lemma_path(r: Run, n: nat)
     if n > 1 {
         lemma_path(r, m);
         assert(!given_up(hist(r), r.cfg, life(r), upto(r, n), r.from));
+        crate::critic::cut_short::lemma_failed_is_given_up(hist(r), r.cfg, life(r), upto(r, n), r.from);
     }
 }
 
