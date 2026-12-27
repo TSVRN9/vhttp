@@ -687,6 +687,7 @@ pub(super) open spec fn judged_late(v0: SpecQuicServer, va: SpecQuicServer, was:
     &&& conn_inv(v0.h3s.conn)
     &&& tls::api_spec::tls_left_ok(v0.tls)
     &&& va == (SpecQuicServer { h3s: h3s_moved(v0.h3s, va.h3s), ..v0 })
+    &&& uncalled(v0, va)
     &&& v_fed_kept(va.h3s.conn, v0.h3s.conn)
     &&& va.h3s.conn.now == v0.h3s.conn.now
     &&& h3s_conn_only(v0.h3s, va.h3s)
