@@ -15,7 +15,8 @@ PATH_CHALLENGE. All its old paths are validated, none is evictable by that rule,
 
 **Fix.** MAX_PATHS is 16: a connection follows its client over fifteen changes of address, and the sixteenth is still shut out. The table, the recovery's slots and
 the shell's addresses grew with it; `sat_conn_evicts` has its full table of sixteen; costs that were written as numbers (`find_slot`, `pump_front`, `assign_owed`,
-`rewrite_stale`, `Paths::drop_work`) are now MAX_PATHS's. No contract got weaker: `takes_from`, `path_of` and `paths_full` say MAX_PATHS, so each promises more than before.
+`rewrite_stale`, `Paths::drop_work`) are now MAX_PATHS's. In the shell the scan of a slot's addresses is charged 40 for each path
+(`PATH_SCAN`), which one unit's table work holds (`SHELL_OPS`, 0x300, 0x100 before; no share of a turn grew). No contract got weaker: `takes_from`, `path_of` and `paths_full` say MAX_PATHS, so each promises more than before.
 A connection may hold 3 kB more (`small_mem`), within `conn_mem_cap` as it was.
 
 **Catch.** `takes_from` is the clause: with it a server that keeps fewer than sixteen addresses does not verify. The behaviour is a

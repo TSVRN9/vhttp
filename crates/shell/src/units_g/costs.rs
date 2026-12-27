@@ -19,6 +19,7 @@ use quic::codes::MAX_CID_LEN;
 use quic::conn::B_PUMP;
 #[cfg(verus_keep_ghost)]
 use quic::datagram::MAX_DATAGRAM;
+use quic::path::MAX_PATHS;
 #[cfg(verus_keep_ghost)]
 use quic::route::MAX_CONNS;
 
@@ -32,10 +33,10 @@ pub const RESP_PER_UNIT: u64 = 1;
 /// What the shell's own table work in one unit ticks at most: the slot taken out and put back, a ring pop and two pushes
 /// (one unit each, exact in their ensures) and the path scan (`PATH_SCAN`). It fits the slack between a connection
 /// call's stated cost and its share `x_q` (`lemma_q_le`), so no share grew for it.
-pub const SHELL_OPS: u64 = 0x100;
+pub const SHELL_OPS: u64 = 0x300;
 
 /// What one scan of a slot's path addresses ticks at most (`impl_units::path_for`): `ADDR_CMP` per path.
-pub const PATH_SCAN: u64 = 160;
+pub const PATH_SCAN: u64 = MAX_PATHS as u64 * ADDR_CMP;
 
 /// One address comparison: 19 bytes and the step.
 pub const ADDR_CMP: u64 = 40;
