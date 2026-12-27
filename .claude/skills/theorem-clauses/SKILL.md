@@ -45,7 +45,7 @@ A new conjunct of `accounts_proved` also goes into `critic::get::whole::life_pro
   "Each packet in the list opened" (`walk_ok`) is met by an empty list: let the list be a function of the state and the datagram (`qs_drops::opened_by`), not a bound variable.
 - **Free witness.** An `exists` or an unbound variable claims nothing. Name the witness from the views before and after the step
   (docs/rca/2026-12-23-free-witness-closes.md).
-- **Wide excuse.** For each "or it was dropped, gone, full", ask what a server that always takes that way out gets past.
+- **Wide excuse.** For each "or it was dropped, gone, full", ask what a server that always takes that way out gets past. An arm proved of a connection that has ended tends to say what came in (any token given); ask what the server still holds there, and if no invariant says it in that phase, extend the invariant (`rfc_tokens::tokens_given`).
 
 ## Three ways it says too much
 Until someone tries the proof nothing shows that our own server breaks a clause. For each duty ask what a lawful server does with:

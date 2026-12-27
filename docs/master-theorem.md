@@ -18,7 +18,7 @@ empty the statement stands as written, and what is not proved is listed here, ne
 
 ## What is left
 
-`assembly::unproved` is a conjunction of six premises. Each is a named spec fn; when one is proved, its conjunct is deleted there and its lemma is called in
+`assembly::unproved` is a conjunction of five premises. Each is a named spec fn; when one is proved, its conjunct is deleted there and its lemma is called in
 `assembly::lemma_accounts`. Where a premise is false of a run, the server ensures nothing of `accounts` as a whole for that run, only the parts listed under "Ensured today".
 
 Five of them are conjuncts of `accounts` or parts of one, word for word, so they ask no more than the statement does. `lives_asleep` asks more: it is
@@ -32,7 +32,6 @@ its timer is due and these serve all it owes; and a connection no longer open ow
 | `packets_opened` | `received_ok`: `all_opened`, of the packets of `packets_left::packet_corner` alone: the life was over; a key generation that `must_try` leaves out; turned away out of its order in the datagram; and for the life that the datagram began, of `first_met::first_corner` alone: the life was over by the end of it; an Initial whose number the server reads otherwise; turned away out of its order | E4 | cl-recv, e4-end-wide, e4-gen-tried, gate-first-num |
 | `errors_answered` | `received_ok`: `errors_seen`, of the same corners, and of a packet in error in front of another | E4, D2 | cl-recv, e4-end-wide, e4-gen-tried, gate-first-num, gate-walk-errors |
 | `resets_answered` | `received_ok`: `reset_seen` of the datagrams of `resets_left::reset_corner` alone: the first bytes name a connection there, another life was given the token too, the life was over, or the token's ID was contradicted or retired by then | E4 | cl-recv, cl-reset-corners |
-| `given_answered` | `received_ok` of a datagram that ends in a reset token which the client of a connection that was over gave, and that is none in use | E4 | e4-token-retired, e4-end-wide |
 
 What is no premise, because it follows: `asleep_ok` at a wait, from `lives_asleep` at the clock read that ended it (`assembly::lemma_slept`: nothing was queued and no timer was due,
 and the wait ended no later than the connection's own timer); `moves`, from `lives_asleep` (`moves::theorem_moves`; that an owed response goes out is proved, docs/areas/cl-replies.md); the rest of `received_ok`, from `answered_ok` and `begun_ok`.
