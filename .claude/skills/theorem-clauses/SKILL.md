@@ -297,3 +297,7 @@ and the critic lemmas that build an address from nothing then need it to share `
 ## From cl-earlier
 - **Before you make the server send less (none while one is out), find the duties that are judged later than the server decides.** `owes_left` asks at the wait whether a challenge is out; the server asked at the move. One that expires in
   between is owed and never sent (row mm-left-outlived), though no proof fails: the duty over those lives is not proved yet.
+
+## From cl-recacts2: "not done for these before"
+- A clause that bars judging the same things twice needs a fact of the run, not of the acts alone. Look for where the things are while they are being taken (here the front batch of recovery's queue, the only one with `next > 0`) and carry just that:
+  what is taken was counted, and no judging since (`home_lasting::taken_new`). The act that judges then empties the place, so the fact costs nothing to keep there. What is still waiting is uncounted by `decided::agrees`, which the weave already has.

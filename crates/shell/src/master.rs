@@ -1148,7 +1148,7 @@ pub open spec fn to_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
 //# an acknowledgment of a sent packet.
 /// The probe timeout of `k` has expired after the acts `a`. `act_ok` asks it too, and that the anti-amplification limit let the probe out
 /// (`probes_let`). A clock past 2^62 microseconds (some 146,000 years) is out of what 64
-/// bits reckon (row mm-loss-sat): then only the time is not judged, and a 1-RTT timeout still waits for the handshake.
+/// bits reckon (row mm-pto-late): then only the time is not judged, and a 1-RTT timeout still waits for the handshake.
 #[verifier::opaque]
 pub open spec fn pto_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
     ||| pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)
@@ -1157,7 +1157,7 @@ pub open spec fn pto_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
 
 /// Act `i` of `a`, if it acknowledges a packet, says what the last packet opened does; if it loses one, `lost_ok` allows it, or a probe timeout
 /// expired before and the last packet opened did not acknowledge it; if a probe timeout expires, it was due (`pto_due`); if it counts
-/// persistent congestion, two packets show it (`lasts`); and before a clock is read, a packet opened or a datagram sent all that the last
+/// persistent congestion, two packets show it that were not counted for it before (`lasts_anew`); and before a clock is read, a packet opened or a datagram sent all that the last
 /// packet decided is done, unless the connection ends or has ended. `act_ok` asks this and more: rows
 /// mm-evict-owed and mm-rec-acts say what is between.
 pub open spec fn ruled_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int) -> bool {
@@ -1172,7 +1172,7 @@ pub open spec fn ruled_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         ) matches Some(y) && y.counts && outstanding(h, cfg, l, b, y) && fated(h, cfg, l, b, y) != Some(false)),
         Act::Counted { k, pn, .. } => to_count(h, cfg, l, b, k, pn),
         Act::Pto { k } => pto_due(h, cfg, l, b, k),
-        Act::Persist { to } => lasts(h, cfg, l, b, to),
+        Act::Persist { to } => lasts_anew(h, cfg, l, b, to),
         Act::Tick { .. } | Act::Opened { .. } | Act::Sent { .. } => settled(h, cfg, l, b) || ending(h, cfg, l, b) || quits(a, i),
         _ => true,
     }

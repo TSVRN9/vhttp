@@ -1382,6 +1382,8 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
             if let Some((_, h)) = err {
                 unfold::lemma_unfold_v_refused_new(new, old, ps, took, h);
                 unfold::lemma_unfold_v_refused_new(new2, old, ps, took, h);
+                unfold::lemma_unfold_v_live(new, h.kind);
+                unfold::lemma_unfold_v_live(new2, h.kind);
             }
         }
         l
