@@ -198,12 +198,14 @@ pub proof fn lemma_heard_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     lemma_taken_rest(h, cfg, l, a, at, off, gen, seen, p);
 }
 
-/// Every packet and every call of TLS of life `l` is as the RFC allows after the acts before it, but for `taken_rest`.
+/// Every packet and every call of TLS of life `l` is as the RFC allows after the acts before it, but for `taken_rest`. A packet refused had
+/// its keys when its turn came (RFC 9001 §4.9.1, §4.9.2: `keys_gone`).
 #[verifier::opaque]
 pub open spec fn acts_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|i: int| 0 <= i < l.acts.len() ==> match #[trigger] l.acts[i] {
         Act::Opened { at, off, gen, seen, p } => opened_heard(h, cfg, l, l.acts.take(i), at, off, gen, seen, p),
-        Act::Refused { at, off, gen, seen, p, code } => refused_heard(h, cfg, l, l.acts.take(i), at, off, gen, seen, p, code),
+        Act::Refused { at, off, gen, seen, p, code } => refused_heard(h, cfg, l, l.acts.take(i), at, off, gen, seen, p, code) && !keys_gone(
+            h, cfg, l, l.acts.take(i), p.kind),
         Act::Tls { level, data, rand } => crate::fed::tls_heard(h, cfg, l, l.acts.take(i), level, data, rand),
         _ => true,
     }
