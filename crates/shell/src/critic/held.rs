@@ -34,8 +34,10 @@ pub proof fn lemma_short_pieces_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
     ensures
         !owing(h, cfg, l, a, until, Duty::Stream(id, n)),
 {
+    hide(tls);
     reveal(owing);
     reveal(kept_back);
+    reveal(held_up);
 }
 
 /// The same behind `MAX_SEND_RANGES` runs of bytes acknowledged out of order.
@@ -46,8 +48,10 @@ pub proof fn lemma_gaps_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Se
     ensures
         !owing(h, cfg, l, a, until, Duty::Stream(id, n)),
 {
+    hide(tls);
     reveal(owing);
     reveal(kept_back);
+    reveal(held_up);
 }
 
 /// What a stream's new byte `n` needs to be a debt.
@@ -61,7 +65,7 @@ proof fn lemma_byte_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
         may_go(h, cfg, l, a),
         !spent(h, cfg, l, a),
         has_credit(h, cfg, l, a, id, n),
-        !kept_back(h, cfg, l, a, id),
+        !held_up(h, cfg, l, a, id),
     ensures
         able(h, cfg, l, a, Duty::Stream(id, n)),
 {
@@ -86,7 +90,7 @@ pub proof fn lemma_byte_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     requires
         free(h, cfg, l, a),
         has_credit(h, cfg, l, a, id, n),
-        !kept_back(h, cfg, l, a, id),
+        !held_up(h, cfg, l, a, id),
     ensures
         able(h, cfg, l, a, Duty::Stream(id, n)),
 {
@@ -106,7 +110,7 @@ pub proof fn lemma_byte_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 pub proof fn lemma_new_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
     requires
         new_due(h, cfg, l, a, id, n),
-        !kept_back(h, cfg, l, a, id),
+        !held_up(h, cfg, l, a, id),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
@@ -117,17 +121,59 @@ pub proof fn lemma_new_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     lemma_debt(h, cfg, l, a, until, Duty::Stream(id, n));
 }
 
+/// The reasons to wait beside those of MM-101 are not there: no whole queue of the stream is out, no other stream is behind its own short
+/// pieces while the connection's credit has no full piece left, and ten others are not busy.
+pub open spec fn rest_free(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
+    &&& forall|o: nat| !#[trigger] queue_out(h, a, id, o)
+    &&& may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)) - high_all(frames_out(h, a)) >= FLOOR || forall|j: u64| !#[trigger] stuck(h, l, a, j)
+    &&& forall|js: Seq<u64>| !#[trigger] ten_busy(h, cfg, l, a, js, id)
+}
+
+pub proof fn lemma_not_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
+    requires
+        !kept_back(h, cfg, l, a, id),
+        rest_free(h, cfg, l, a, id),
+        id == 3 ==> forall|s: Seq<int>, o: nat| !#[trigger] short_run(h, a, id, s, o),
+    ensures
+        !held_up(h, cfg, l, a, id),
+{
+    reveal(held_up);
+}
+
 /// The excuse of MM-101 goes no further, 1: nothing of the stream is on its way, so no acknowledgement and no loss will come to end the wait. A
 /// server that sleeps on a new byte then is refused, however many short pieces it sent before.
 pub proof fn lemma_none_in_flight_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
     requires
         new_due(h, cfg, l, a, id, n),
         forall|o: nat| !#[trigger] on_way(h, a, id, o),
+        may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)) - high_all(frames_out(h, a)) >= FLOOR || forall|j: u64| !#[trigger] stuck(h, l, a, j),
+        forall|js: Seq<u64>| !#[trigger] ten_busy(h, cfg, l, a, js, id),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
     reveal(kept_back);
+    lemma_not_held(h, cfg, l, a, id);
     lemma_new_owed(h, cfg, l, a, id, n, until);
+}
+
+/// Nothing is in flight and no stream is out of the client's credit: however many streams have bytes written, eleven or a thousand, none of them
+/// is a reason for another to wait, and a server that sleeps on one is refused.
+pub proof fn lemma_unsent_answers_excuse_none_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
+    requires
+        new_due(h, cfg, l, a, id, n),
+        forall|j: u64| !#[trigger] airborne(h, a, j),
+        forall|j: u64| !#[trigger] unfunded(h, cfg, l, a, j),
+        forall|o: nat| !#[trigger] on_way(h, a, id, o),
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    assert forall|js: Seq<u64>| !#[trigger] ten_busy(h, cfg, l, a, js, id) by {
+        if ten_busy(h, cfg, l, a, js, id) {
+            assert(busy(h, cfg, l, a, js[0]));
+        }
+    }
+    assert(!unfunded(h, cfg, l, a, id));
+    lemma_none_in_flight_rejects(h, cfg, l, a, id, n, until);
 }
 
 /// 2: `FLOOR` new bytes may go, which make no short piece, and the client left no gap in what it acknowledged.
@@ -135,6 +181,8 @@ pub proof fn lemma_long_piece_kept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     requires
         new_due(h, cfg, l, a, id, n),
         new_left(h, cfg, l, a, id) >= FLOOR,
+        rest_free(h, cfg, l, a, id),
+        id == 3 ==> forall|s: Seq<int>, o: nat| !#[trigger] short_run(h, a, id, s, o),
         forall|x: nat, y: nat| x < y && #[trigger] on_way(h, a, id, x) ==> !#[trigger] byte_reached(h, a, id, y),
     ensures
         !asleep_ok(h, cfg, l, a, until),
@@ -145,6 +193,7 @@ pub proof fn lemma_long_piece_kept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
             assert(o < s[0] && byte_reached(h, a, id, s[0]));
         }
     }
+    lemma_not_held(h, cfg, l, a, id);
     lemma_new_owed(h, cfg, l, a, id, n, until);
 }
 
@@ -158,6 +207,7 @@ pub proof fn lemma_few_pieces_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     requires
         new_due(h, cfg, l, a, id, n),
         shorts(h, a, id).len() < MAX_FLUSH,
+        rest_free(h, cfg, l, a, id),
         forall|x: nat, y: nat| x < y && #[trigger] on_way(h, a, id, x) ==> !#[trigger] byte_reached(h, a, id, y),
     ensures
         !asleep_ok(h, cfg, l, a, until),
@@ -188,6 +238,7 @@ pub proof fn lemma_few_pieces_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
             assert(o < s[0] && byte_reached(h, a, id, s[0]));
         }
     }
+    lemma_not_held(h, cfg, l, a, id);
     lemma_new_owed(h, cfg, l, a, id, n, until);
 }
 
@@ -301,7 +352,7 @@ pub proof fn lemma_other_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
 #[verifier::spinoff_prover]
 pub proof fn lemma_echo_behind_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: int, x: Seq<u8>)
     requires
-        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && !lapsed(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         !may_go(h, cfg, l, a),
         !spent(h, cfg, l, a),
         owes_echo(h, a, n, x),
@@ -435,7 +486,7 @@ proof fn lemma_spent_unable(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d
 /// but what was received is still to be used: a server that sleeps on a verdict is refused, spent or not.
 pub proof fn lemma_spent_settles_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
     requires
-        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && !lapsed(h, cfg, l, a),
         0 <= i < pkts(h, a).len() && uncounted(h, cfg, l, a, pkts(h, a)[i]),
     ensures
         !asleep_ok(h, cfg, l, a, until),
@@ -455,7 +506,7 @@ pub proof fn lemma_settle_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 #[verifier::spinoff_prover]
 pub proof fn lemma_settle_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
     requires
-        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && !lapsed(h, cfg, l, a),
         0 <= i < pkts(h, a).len() && uncounted(h, cfg, l, a, pkts(h, a)[i]),
     ensures
         debt(h, cfg, l, a, until, Duty::Settle(i)),

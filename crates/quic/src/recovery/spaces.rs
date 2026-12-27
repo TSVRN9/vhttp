@@ -3222,6 +3222,34 @@ impl RecSpaces {
         lemma_burst_flight(a.view(), b.view());
     }
 
+    /// `loss_time_of` space `k`'s store, read and not set.
+    pub fn loss_time_peek_b(&self, k: PacketKind, delay: u64, Tracked(bud): Tracked<&mut Budget>) -> (t: Option<u64>)
+        requires
+            self.wf(),
+            old(bud).n() >= c_st_first(),
+        ensures
+            t == loss_time_of(self.store(k), delay),
+            old(bud).n() - final(bud).n() <= c_st_first(),
+            final(bud).asked() <= old(bud).asked(),
+    {
+        proof {
+            self.lemma_wf();
+        }
+        let (f, la) = match k {
+            PacketKind::Initial => (self.st_i.first_b(Tracked(bud)), self.st_i.largest_acked()),
+            PacketKind::Handshake => (self.st_h.first_b(Tracked(bud)), self.st_h.largest_acked()),
+            PacketKind::OneRtt => (self.st_1.first_b(Tracked(bud)), self.st_1.largest_acked()),
+        };
+        match (f, la) {
+            (Some((pn, time)), Some(l)) => if pn < l {
+                Some(if time > u64::MAX - delay { u64::MAX } else { time + delay })
+            } else {
+                None
+            },
+            _ => None,
+        }
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
     //# If packets sent prior to the largest acknowledged packet cannot yet
     //# be declared lost, then a timer SHOULD be set for the remaining time.
@@ -3249,28 +3277,7 @@ impl RecSpaces {
         proof {
             self.lemma_wf();
         }
-        let (f, la) = match k {
-            PacketKind::Initial => (self.st_i.first_b(Tracked(bud)), self.st_i.largest_acked()),
-            PacketKind::Handshake => (self.st_h.first_b(Tracked(bud)), self.st_h.largest_acked()),
-            PacketKind::OneRtt => (self.st_1.first_b(Tracked(bud)), self.st_1.largest_acked()),
-        };
-        let t = match (f, la) {
-            (Some((pn, time)), Some(l)) => if pn < l {
-                Some(if time > u64::MAX - delay { u64::MAX } else { time + delay })
-            } else {
-                None
-            },
-            _ => None,
-        };
-        proof {
-            assert(t == loss_time_of(self.store(k), delay)) by {
-                match k {
-                    PacketKind::Initial => {},
-                    PacketKind::Handshake => {},
-                    PacketKind::OneRtt => {},
-                }
-            }
-        }
+        let t = self.loss_time_peek_b(k, delay, Tracked(bud));
         self.rec.set_loss_time(k, t, Tracked(bud));
         proof {
             let w = self.rec.v();

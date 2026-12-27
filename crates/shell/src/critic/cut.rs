@@ -78,7 +78,7 @@ pub proof fn lemma_cut_short_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Se
 #[verifier::spinoff_prover]
 pub proof fn lemma_whole_unread_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
-        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && !lapsed(h, cfg, l, a),
         id % 4 == 2 && critical(kind_of_bytes(bytes_in(frames_in(h, a), id))) && !reset_early(frames_in(h, a), id),
         !stopped_by(frames_out(h, a), id),
         // once the end was read, what comes past it need not be (`Duty::Read`)
