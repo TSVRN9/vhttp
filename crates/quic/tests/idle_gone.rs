@@ -10,10 +10,10 @@ use quic::payload::PacketKind;
 use vstd::prelude::Tracked;
 
 /// RFC 9000 §10.1: "the connection is silently closed and its state is discarded when it remains idle for longer than" the timeout, here 30 s.
-/// Ours waits three times the probe timeout at least, with the backoff it has when it looks. Each probe is due before that and doubles it, so the
-/// connection of a client that is gone is kept as long as the clock runs. What is asserted here is that fault, to be turned round when it is mended.
+/// It is three probe timeouts at least, and these without the backoff of the probes: with it each probe, due before the end, moved the end past the
+/// next one, and the connection of a client that is gone was open after a year.
 #[test]
-fn a_client_that_is_gone_is_kept_for_ever() {
+fn a_client_that_is_gone_is_forgotten() {
     let first = || PlainPacket {
         kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0,
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
@@ -28,12 +28,20 @@ fn a_client_that_is_gone_is_kept_for_ever() {
     // the HANDSHAKE_DONE, which nobody acknowledges
     while c.poll_transmit_b(20, Tracked::assume_new()).is_some() {}
     const YEAR: u64 = 365 * 24 * 3_600 * 1_000_000;
+    let (mut probes, mut gone) = (0, None);
     while let Some(t) = c.next_timeout().filter(|t| *t <= YEAR) {
         c.on_timeout_b(t, &rnd(3), Tracked::assume_new());
         for _ in 0..16 {
             c.backlog_step_b(0, Tracked::assume_new());
         }
-        while c.poll_transmit_b(t, Tracked::assume_new()).is_some() {}
+        while c.poll_transmit_b(t, Tracked::assume_new()).is_some() {
+            probes += 1;
+        }
+        if c.phase() != Phase::Open && gone.is_none() {
+            gone = Some(t);
+        }
     }
-    assert_eq!(c.phase(), Phase::Open);
+    // 30 s after the HANDSHAKE_DONE, the first packet that asked for an answer since the client was heard, though probes went out until then
+    assert_eq!((c.phase(), gone), (Phase::Closed, Some(20 + 30_000_000)));
+    assert!(probes >= 3, "{probes}");
 }

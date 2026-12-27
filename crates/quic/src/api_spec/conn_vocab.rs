@@ -1023,7 +1023,7 @@ impl SpecConn {
         }
     }
 
-    /// The current 1-RTT probe timeout (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the
+    /// The 1-RTT probe timeout, without the probes' backoff (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the
     /// connection's paths (`pto_max`): never below the active path's, so the idle floor (RFC 9000 §10.1: at least 3 x
     /// the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current PTO and the new path's) and
     /// the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the active path changes (§9.3.2's

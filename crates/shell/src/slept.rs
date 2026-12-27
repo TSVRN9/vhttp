@@ -27,7 +27,7 @@ use crate::why_run::{all_led, led_ok, lemma_counts, lemma_led_known, lemma_run_m
 use crate::woven::*;
 use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::{pto_period_spec, rtt_base};
+use quic::api::recovery::rtt_base;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::*;
 use quic::api_spec::conn_view::SpecConn;
@@ -37,8 +37,6 @@ use quic::api_spec::evict::slots;
 use quic::api_spec::ld_run::LdRun;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::hs_deadline;
-#[cfg(verus_keep_ghost)]
-use quic::recovery::sat_shl;
 use quic::datagram::PathId;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
@@ -795,33 +793,12 @@ proof fn lemma_started_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
 // The two deadlines
 // =====================================================================================================================
 
-proof fn lemma_shl_pow(v: u64, n: nat)
-    ensures
-        sat_shl(v, n) <= v * pow2(n),
-    decreases n,
-{
-    if n == 0 {
-        assert(pow2(0) == 1) by {
-            lemma2_to64();
-        }
-        assert(sat_shl(v, 0) == v);
-        assert(v * 1 == v);
-    } else {
-        let m = (n - 1) as nat;
-        lemma_shl_pow(v, m);
-        lemma_pow2_unfold(n);
-        assert(pow2(n) == 2 * pow2(m));
-        assert(v * (2 * pow2(m)) == 2 * (v * pow2(m))) by (nonlinear_arith);
-        assert(sat_shl(v, n) == quic::recovery::sat_add(sat_shl(v, m), sat_shl(v, m)));
-    }
-}
-
 /// The longest PTO of a connection whose paths are all path 0.
 proof fn lemma_pto_one(v: quic::api_spec::conn_api::SpecRecovery, ids: Seq<PathId>, mad: u64)
     requires
         forall|i: int| 0 <= i < ids.len() ==> #[trigger] ids[i] == 0,
     ensures
-        quic::conn::pto_max(v, ids, mad) <= pto_period_spec(v, 0, PacketKind::OneRtt, mad),
+        quic::conn::pto_max(v, ids, mad) <= rtt_base(v.rtt[0], mad, PacketKind::OneRtt),
     decreases ids.len(),
 {
     reveal_with_fuel(quic::conn::pto_max, 2);
@@ -833,7 +810,7 @@ proof fn lemma_pto_one(v: quic::api_spec::conn_api::SpecRecovery, ids: Seq<PathI
         assert(ids[ids.len() - 1] == 0);
         assert(ids.last() == 0);
         assert(quic::conn::pto_max(v, ids, mad) == {
-            let (a, b) = (quic::conn::pto_max(v, ids.drop_last(), mad), pto_period_spec(v, 0, PacketKind::OneRtt, mad));
+            let (a, b) = (quic::conn::pto_max(v, ids.drop_last(), mad), rtt_base(v.rtt[0], mad, PacketKind::OneRtt));
             if a < b { b } else { a }
         });
     }
@@ -953,7 +930,7 @@ pub open spec fn counts_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     &&& pto_count(h, cfg, l, a) == s.q.h3s.conn.ld.now_state().v.pto_count
 }
 
-/// The probe timeout of such a slot: the acts' for the one path it holds, with its backoff.
+/// The probe timeout of such a slot: the acts' for the one path it holds.
 #[verifier::spinoff_prover]
 proof fn lemma_slot_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq<Act>, now: u64, x: Addr)
     requires
@@ -962,7 +939,7 @@ proof fn lemma_slot_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Se
         crate::slot_paths::slot_on_paths(s),
         s.q.h3s.conn.v_phase_spec() is Open,
     ensures
-        s.q.h3s.conn.v_pto_spec() <= sat_shl(rtt_base(rtt(h, cfg, l, a, x), s.q.h3s.conn.v_peer_mad_spec(), PacketKind::OneRtt), pto_count(h, cfg, l, a)),
+        s.q.h3s.conn.v_pto_spec() <= rtt_base(rtt(h, cfg, l, a, x), s.q.h3s.conn.v_peer_mad_spec(), PacketKind::OneRtt),
 {
     reveal(counts_seen);
     let k = s.q.h3s.conn;
@@ -1022,18 +999,6 @@ proof fn lemma_slot_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c
     assert(!crate::units::timer_due(s, s.last_now));
 }
 
-proof fn lemma_thrice(x: int, b: int, p: int)
-    requires
-        x == 3 * b,
-    ensures
-        x * p == 3 * (b * p),
-{
-    assert(x * p == 3 * (b * p)) by (nonlinear_arith)
-        requires
-            x == 3 * b,
-    ;
-}
-
 /// The timers of a slot whose connection was open when the wait began: the wait ended by both.
 #[verifier::spinoff_prover]
 proof fn lemma_slot_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c: ConnId, a: Seq<Act>, until: Option<u64>, x: Addr)
@@ -1067,14 +1032,10 @@ proof fn lemma_slot_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c
     assert(k.live.complete == (q.tls.hs.phase is Complete)) by {
         lemma_sound_told(q);
     }
-    let base = rtt_base(rtt(h, cfg, l, a, x), k.v_peer_mad_spec(), PacketKind::OneRtt);
     assert(crate::settled::owes_none(q)) by {
         reveal(crate::settled::clocked_ok);
     }
     lemma_slot_pto(h, cfg, l, s.slots[c], a, s.last_now, x);
-    let n = pto_count(h, cfg, l, a);
-    lemma_shl_pow(base, n);
-    lemma_thrice(three_ptos(h, cfg, l, a), base as int, pow2(n) as int);
 }
 
 pub proof fn lemma_slot_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)

@@ -76,17 +76,6 @@ proof fn lemma_unmeasured(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to:
     assert(rtt(h, cfg, l, b, to) == rtt_init());
 }
 
-/// Without a backoff.
-proof fn lemma_kept_plain(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool)
-    requires
-        pto_count(h, cfg, l, a) == 0,
-    ensures
-        kept_for(h, cfg, l, a, long) == if long { longest_ptos(h, cfg, l, a, a.len()) } else { three_ptos(h, cfg, l, a) },
-{
-    vstd::arithmetic::power2::lemma2_to64();
-    assert(three_ptos(h, cfg, l, a) * 1 == three_ptos(h, cfg, l, a));
-}
-
 /// Three PTOs, as the packet left them.
 #[verifier::spinoff_prover]
 proof fn lemma_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, long: bool)
@@ -105,8 +94,6 @@ proof fn lemma_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPl
     lemma_first_delay();
     assert(tls(h, cfg, l, a).1 =~= Seq::empty());
     lemma_longest_first(h, cfg, l, a);
-    crate::critic::acts::lemma_no_backoff(h, cfg, l, a);
-    lemma_kept_plain(h, cfg, l, a, long);
 }
 
 /// The one address is the first packet's.

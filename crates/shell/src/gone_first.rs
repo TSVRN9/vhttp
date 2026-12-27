@@ -11,7 +11,7 @@ use crate::gone::*;
 use crate::gone_kept::*;
 use crate::gone_lift::*;
 use crate::gone_told::*;
-use crate::gone_took::{cut_backoff, left_by, lemma_left, lemma_left_count, lemma_left_kept};
+use crate::gone_took::{left_by, lemma_left, lemma_left_kept};
 use crate::fated::tp_is;
 use crate::h3_told::is_said;
 use crate::heard::*;
@@ -54,8 +54,6 @@ use quictls::glue::TlsCall;
 use quictls::qsg::heard_one::*;
 use quictls::resets::{last_retires, tail_of};
 use quictls::shut::{call_at, lemma_shut};
-#[cfg(verus_keep_ghost)]
-use vstd::arithmetic::power2::pow2;
 
 verus! {
 
@@ -315,9 +313,8 @@ proof fn lemma_first_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: A
             reveal(crate::home_pto::seen_all);
         }
     }
-    lemma_left_count(h, cfg, l, q, y, f, e, z, x);
     lemma_left_kept(h, cfg, l, q, y, f, e, z, x);
-    lemma_pto_tail(n, cut_backoff(h, cfg, l, q, y, f));
+    lemma_pto_tail(n);
     assert(b.v_peer_mad_spec() == their_mad(tls(h, cfg, l, q).1)) by {
         lemma_unfold_v_peer_mad_spec(a);
         lemma_unfold_v_peer_mad_spec(b);

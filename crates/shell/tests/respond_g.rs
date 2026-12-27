@@ -1529,9 +1529,9 @@ fn clients_that_are_gone_free_their_slots() {
     assert_eq!(after_a_day(3, true), (0, true));
 }
 
-/// But not when a packet was left unacknowledged: 102 clients that finish the handshake and vanish shut the server. What is asserted here is that
-/// fault (row mm-idle-endless), to be turned round when it is mended.
+/// And when a packet was left unacknowledged: 102 clients that finish the handshake and vanish shut the server for good (row mm-idle-endless), before the
+/// idle timeout was reckoned without the backoff of the probes that such a client never answers.
 #[test]
-fn clients_that_vanish_hold_the_table() {
-    assert_eq!(after_a_day(quic::route::MAX_CONNS as u16, false), (quic::route::MAX_CONNS, false));
+fn clients_that_vanish_free_the_table() {
+    assert_eq!(after_a_day(quic::route::MAX_CONNS as u16, false), (0, true));
 }

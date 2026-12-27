@@ -481,7 +481,7 @@ impl Connection {
             &&& Connection::idle_tx(o, *self, t)
             &&& forall|k: PacketKind| #[trigger] o.pto_blocked_spec(k) ==> self.pto_blocked_spec(k)
             &&& self.rs_tx_later(o, t)
-            // QC6CUT6-R6: a send moves no RTT estimate or backoff, so not the PTO.
+            // QC6CUT6-R6: a send moves no RTT estimate, so not the PTO.
             &&& self.pto_spec() == o.pto_spec()
             // RFC 9002 §7.7: a send that spends the burst allowance leaves a record in flight.
             &&& Connection::burst_kept(o, *self)
@@ -890,25 +890,25 @@ impl Connection {
     }
 
     /// `pto_spec`'s inputs from `o` (QC6CUT6-R6): the peer's max_ack_delay, the paths, each path's RTT estimate on
-    /// `rs` as they were, and the backoffs no lower (a PTO fired).
-    pub(super) open(super) spec fn pto_grown(&self, o: Connection) -> bool {
+    /// `rs` as they were. A PTO that fired changes none of them.
+    pub(super) open(super) spec fn pto_kept(&self, o: Connection) -> bool {
         &&& self.peer_tp == o.peer_tp
         &&& self.paths.ids() == o.paths.ids()
         &&& match (self.rs_view(), o.rs_view()) {
-            (Some(v), Some(w)) => w.pto_count <= v.pto_count && forall|q: PathId| #[trigger] slots(o.paths.ids()).contains(q)
+            (Some(v), Some(w)) => forall|q: PathId| #[trigger] slots(o.paths.ids()).contains(q)
                 ==> v.rtt[q].smoothed == w.rtt[q].smoothed && v.rtt[q].var == w.rtt[q].var,
             (None, None) => true,
             _ => false,
         }
     }
 
-    pub(super) proof fn lemma_pto_spec_grows(&self, o: Connection)
+    pub(super) proof fn lemma_pto_spec_kept(&self, o: Connection)
         requires
-            self.pto_grown(o),
+            self.pto_kept(o),
         ensures
-            o.pto_spec() <= self.pto_spec(),
+            o.pto_spec() == self.pto_spec(),
     {
-        lemma_pto_max_grows(o.rs.view(), self.rs.view(), slots(o.paths.ids()), o.peer_mad_spec());
+        lemma_pto_max_same(o.rs.view(), self.rs.view(), slots(o.paths.ids()), o.peer_mad_spec());
     }
 
     /// A step of the backlog leaves the PTO no higher (RFC 9002 §6.2.1).
@@ -932,7 +932,7 @@ impl Connection {
         assert forall|q: PathId| #[trigger] slots(o.paths.ids()).contains(q) implies o.rs.view().rtt.contains_key(q) by {
             assert(o.rs.view().cc.contains_key(q));
         }
-        o.lemma_pto_spec_grows(*self);
+        o.lemma_pto_spec_kept(*self);
     }
 
     /// Open after step 6: the terms step 2, `fail_paths` and `fire_ptos` left later than `t` still are.
@@ -951,7 +951,7 @@ impl Connection {
             s3.hs_term() == s2.hs_term(),
             s3.local_tp == s2.local_tp,
             s3.peer_tp == s2.peer_tp,
-            s3.pto_grown(s2),
+            s3.pto_kept(s2),
             s2.lc.phase_spec() is Open ==> later(s2.idle_term(), t) && later(s2.hs_term(), t),
             s5.lc == s2.lc || s5.lc.phase_spec() is Closed,
             pto0 == s2.pto_spec(),
@@ -959,8 +959,8 @@ impl Connection {
         ensures
             self.timers_later(t),
     {
-        assert(self.pto_grown(s2));
-        self.lemma_pto_spec_grows(s2);
+        assert(self.pto_kept(s2));
+        self.lemma_pto_spec_kept(s2);
         assert(later(self.idle_term(), t));
         self.lemma_blocked_less(s3);
         s3.lemma_blocked_less(*self);
@@ -2369,7 +2369,7 @@ impl Connection {
             final(self).wf(),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
             Connection::rs_kept(*old(self), *final(self)),
-            final(self).pto_grown(*old(self)),
+            final(self).pto_kept(*old(self)),
             forall|k: PacketKind| later(#[trigger] final(self).rs_term(k), t),
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
             ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t }),
@@ -2515,7 +2515,7 @@ impl Connection {
             final(self).local_tp == old(self).local_tp,
             final(self).peer_tp == old(self).peer_tp,
             final(self).hs_path == old(self).hs_path,
-            final(self).pto_grown(*old(self)),
+            final(self).pto_kept(*old(self)),
             forall|k: PacketKind| later(#[trigger] final(self).rs_term(k), t),
             final(self).now == old(self).now,
             old(bud).n() - final(bud).n() <= c_timeout_rs(),

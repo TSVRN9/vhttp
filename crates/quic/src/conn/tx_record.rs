@@ -951,7 +951,7 @@ impl Connection {
         }
     }
 
-    /// A packet sent leaves the PTO as it was: it reads the paths, their RTT estimates and the backoff.
+    /// A packet sent leaves the PTO as it was: it reads the paths and their RTT estimates.
     #[verifier::spinoff_prover]
     proof fn lemma_sent_pto(o: Connection, c: Connection)
         requires
@@ -962,7 +962,7 @@ impl Connection {
             c.pto_spec() <= o.pto_spec(),
     {
         reveal(Connection::tx_frame);
-        o.lemma_pto_spec_grows(c);
+        o.lemma_pto_spec_kept(c);
     }
 
     /// The active path's slot and its bytes' bound (`rec_inv`).

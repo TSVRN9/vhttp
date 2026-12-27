@@ -1,5 +1,7 @@
 # The period of a connection that a packet ended (MM-181, MM-182, MM-186, cl-wake, 2026-12-26)
 
+**Since 2026-12-27** no backoff is in these periods (2026-12-26-idle-timeout-that-never-comes.md), so MM-186 cannot arise: `ends_initial`, `count_cut` and `lemma_end_ends_initial_rejects` are gone, and MM-181 is about the ACK frame's round-trip sample alone. The rest stands.
+
 - **Defect**: `master::end_at` reckoned the closing period (RFC 9000 §10.2) with the round trip after all frames of the packet that ended the connection, and with the backoff before any of them. MM-181: an ACK frame of that packet had ended the backoff
   (RFC 9002 §6.2.1) before the frame that closed; `gone_ok` refused a server that then kept the state for three times its PTO. This came with MM-180's fix (the backoff in `kept_for`) and was never on phase-srv-int. MM-182: an ACK frame behind the one
   that closed is not taken by a server that stops there; `due_at` refused its sleep if that sample would have made the PTO shorter, and `gone_ok` its end if it would have made it longer. This one is older. MM-186: the packet that ended it was the client's first Handshake packet, and with it a server discards the Initial keys (RFC 9001 §4.9.1) and its backoff ends

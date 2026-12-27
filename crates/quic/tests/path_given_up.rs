@@ -149,19 +149,20 @@ fn an_answer_to_the_earlier_challenge_is_passed_over() {
 }
 
 /// The client moves to path 1 and is heard no more. RFC 9000 §9.3.2 has the server go back to path 0, the last it validated, once the validation of
-/// path 1 fails, and §8.2.4 has that fail by a timer. Ours waits three times the probe timeout with the backoff it has when it looks. The challenge
-/// itself asks for probes; each is due before that and doubles it, so the validation never fails, and every probe goes to path 1. What is asserted
-/// here is that fault (row mm-validation-endless), to be turned round when it is mended.
+/// path 1 fails, and §8.2.4 has that fail by a timer: three probe timeouts, without the backoff of the probes that the challenge itself asks for. (With
+/// it the validation never failed, and every probe went to path 1: row mm-validation-endless.)
 #[test]
-fn a_validation_never_fails_while_probes_go_out() {
+fn a_validation_fails_though_probes_go_out() {
     let mut t = open();
     let id = t.ids[0].clone();
     t.send(0, &L0, vec![t.all_acked()], 40 * MS);
     t.send(1, &id, vec![Frame::Ping], 100 * MS);
     t.wait(9 * THREE);
-    assert_eq!((t.c.active_path(), t.c.path_state(1), t.c.phase()), (1, Some(PathState::Validating), Phase::Open));
-    let on = t.went(200 * MS, 9 * THREE);
-    assert!(on.len() >= 4 && on.iter().all(|q| *q == 1), "{on:?}");
+    assert_eq!((t.c.active_path(), t.c.path_state(0), t.c.phase()), (0, Some(PathState::Validated), Phase::Open));
+    let early = t.went(200 * MS, 100 * MS + THREE);
+    assert!(!early.is_empty() && early.iter().all(|q| *q == 1), "{early:?}");
+    let late = t.went(100 * MS + 2 * THREE, 9 * THREE);
+    assert!(!late.is_empty() && late.iter().all(|q| *q == 0), "{late:?}");
 }
 
 /// The client moves to path 1 and acknowledges the challenge there, but its response is lost (RFC 9000 §13.3: it is sent once). Nothing is left to

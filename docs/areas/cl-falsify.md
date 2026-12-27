@@ -4,8 +4,8 @@ Runs of our own server for which a conjunct of `assembly::unproved` is false, fo
 
 | Row | At fault | The run |
 |---|---|---|
-| mm-idle-endless | **server** | a client vanishes with a packet unacknowledged: its connection is never closed, and 102 such clients fill the table. First to be ruled on |
-| mm-validation-endless | **server** | a client moves and is silent: the validation never fails, the server never goes back (RFC 9000 §9.3.2) |
+| mm-idle-endless | **server**, mended | a client vanishes with a packet unacknowledged: its connection was never closed, and 102 such clients filled the table |
+| mm-validation-endless | **server**, mended | a client moves and is silent: the validation never failed, the server never went back (RFC 9000 §9.3.2) |
 | mm-earlier-answer | **server** | the answer to an earlier PATH_CHALLENGE is passed over (§8.2.3) |
 | mm-may-close-settled | statement | a close that a server MAY make, with an ACK behind the reason |
 | mm-close-from-new-path | statement | a close for the very packet that would have moved the connection |
@@ -16,7 +16,7 @@ Runs of our own server for which a conjunct of `assembly::unproved` is false, fo
 
 ## By premise
 - `acts_allowed`: seven rows above (all but mm-idle-endless and echo-held-records), all but two of clients with several addresses. Whoever proves row mm-rec-paths needs `current_path`, `given_up` and `last_valid` corrected first.
-- `lives_asleep`: echo-held-records. mm-idle-endless was one too until `idle_at` took the PTO's backoff (MM-170, cl-wake); now the statement lets the server keep a silent client for ever, and only the tests show it.
+- `lives_asleep`: echo-held-records. mm-idle-endless was one too, until the server was mended.
 - `replies_due`: nothing new. phase-cl-replies found it false, mended the server and proved it.
 - `packets_opened`, `errors_answered`, `resets_answered`, `given_answered`: read against the corners that branch claude/http3-recv-verification-yc7v5e lists (rows gate-walk-errors, cl-reset-corners, e4-*); no run found beyond those. No test was made to attack them.
 

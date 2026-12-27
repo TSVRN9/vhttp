@@ -32,16 +32,4 @@ pub open spec fn sat_shl(v: u64, n: nat) -> u64
     }
 }
 
-pub proof fn lemma_shl_grows(v: u64, a: nat, b: nat)
-    requires
-        a <= b,
-    ensures
-        sat_shl(v, a) <= sat_shl(v, b),
-    decreases b - a,
-{
-    if a < b {
-        lemma_shl_grows(v, a, (b - 1) as nat);
-    }
-}
-
 } // verus!
