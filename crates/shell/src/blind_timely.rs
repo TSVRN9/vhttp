@@ -113,7 +113,7 @@ proof fn lemma_timely_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
     }
 }
 
-proof fn lemma_strip_shut(h: Seq<Ev>, a: Seq<Act>)
+pub proof fn lemma_strip_shut(h: Seq<Ev>, a: Seq<Act>)
     ensures
         closed_by_us(h, a) == closed_by_us(h, strip(a)),
     decreases a.len(),

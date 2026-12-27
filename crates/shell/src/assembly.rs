@@ -138,7 +138,7 @@ pub open spec fn reset_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 }
 
 /// So also of a datagram that ends in a reset token which the client of a connection that was over gave (`ends_in_given`), and which is none in
-/// use (`ends_in_token`): of every other it is proved (`answered_ok`, `begun_ok`).
+/// use (`ends_in_token`): of every other it is proved (`answered_ok`, `begun_ok`; row e4-token-retired).
 #[verifier::opaque]
 pub open spec fn given_answered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|at: int| came_well(h, ls, at) && #[trigger] ends_in_given(h, cfg, ls, at) && !ends_in_token(h, ls, at) ==> met_as_asked(h, cfg, ls, at)
@@ -655,6 +655,7 @@ pub proof fn theorem_master(r: Run, v: SpecServer, next: bool, y: Story, x: Res)
         params_ok(v.cfg) && crate::tp_ids::params_wide(v.cfg),
         key_drawn(v.hist, v.cfg),
         mem_bounded(x),
+        held_for(y.whole(), x),
         cost_ok(v.hist, x),
         peak_ok(v.hist, x.asked),
         x.boot <= crate::mem_ask::BOOT_MEM(),
@@ -666,6 +667,30 @@ pub proof fn theorem_master(r: Run, v: SpecServer, next: bool, y: Story, x: Res)
     if asides_few(r.ts) && unproved(r, v.hist, v.cfg, y) {
         lemma_accounts(r, v, next, y);
     }
+}
+
+/// The same from the parts that `Server` keeps: whose the bytes are that it counts (`held_for`) follows from its account.
+#[verifier::spinoff_prover]
+pub proof fn theorem_master_led(r: Run, v: SpecServer, next: bool, run: Seq<SpecServer>, units: Seq<Unit>, led: Led, x: Res)
+    requires
+        run_at(r, v, next),
+        woven(r, run, units),
+        crate::compose::explained(v, run, units),
+        led_ok(run, units, led),
+        accounted_by(v.hist, v.cfg, Story { run, units, ls: led.0.ls }),
+        params_ok(v.cfg) && crate::tp_ids::params_wide(v.cfg),
+        key_drawn(v.hist, v.cfg),
+        x.conns == crate::master_proof::slot_bytes(v.slots),
+        v.slots.dom().finite(),
+        mem_bounded(x),
+        cost_ok(v.hist, x),
+        peak_ok(v.hist, x.asked),
+        x.boot <= crate::mem_ask::BOOT_MEM(),
+    ensures
+        mastered(r, v.hist, v.cfg, Story { run, units, ls: led.0.ls }, x),
+{
+    crate::held::lemma_held_for(v, run, units, led, x);
+    theorem_master(r, v, next, Story { run, units, ls: led.0.ls }, x);
 }
 
 // =====================================================================================================================
@@ -746,6 +771,7 @@ pub proof fn lemma_boot_master(r: Run, v: SpecServer, next: bool, run: Seq<SpecS
         params_ok(v.cfg) && crate::tp_ids::params_wide(v.cfg),
         key_drawn(v.hist, v.cfg),
         mem_bounded(x),
+        held_for(Story { run, units, ls: led.0.ls }.whole(), x),
         cost_ok(v.hist, x),
         peak_ok(v.hist, x.asked),
         x.boot <= crate::mem_ask::BOOT_MEM(),

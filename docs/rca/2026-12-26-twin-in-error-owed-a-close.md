@@ -1,4 +1,4 @@
-# A duplicate in error was owed a close (MM-164, C6)
+# A duplicate in error was owed a close (MM-175, C6)
 
 **Defect.** `master::errors_seen` (E4, D2) had each packet that opens to a connection error end the connection, unless its number was one that the record had forgotten or `passed_over` had a
 reason. A client puts two packets with one number into one datagram, the first good, the second in error. RFC 9000 §12.3: "A receiver MUST discard a newly unprotected packet unless it is certain

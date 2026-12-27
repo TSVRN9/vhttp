@@ -73,6 +73,81 @@ proof fn lemma_unopened(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     reveal(begun_ok);
 }
 
+/// MM-164 (fixed): a server that never sends a Retry and that senders with forged source addresses have filled. It left a client's first Initial, and
+/// the forged ones excused it: as many handshakes in progress as it lets be, though nobody it knew of was there.
+pub proof fn lemma_crowded_by_strangers_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        0 <= at < h.len(),
+        h[at] is Recv,
+        opens_conn(h, cfg, ls, at),
+        !ends_in_given(h, cfg, ls, at),
+        !unlucky_turn(h, ls, at),
+        // no connection, no Retry, no late copy, no stale token, no request to stop
+        !begins_at(ls, at),
+        at + 1 < h.len() ==> !(h[at + 1] is Sent),
+        !remembered(h, ls, at),
+        !(token_in(h, cfg, at) is Stale),
+        !stopped(h, at),
+        // however many are there, none showed its address or sent a Finished that TLS verified
+        forall|j: int| #[trigger] alive(h, ls, at).contains(j) ==> !shown(h, cfg, ls[j], at),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    lemma_strangers_only(h, cfg, ls, at);
+    lemma_not_met(h, cfg, ls, at);
+    lemma_unbegun(h, cfg, ls, at);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_strangers_only(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        forall|j: int| #[trigger] alive(h, ls, at).contains(j) ==> !shown(h, cfg, ls[j], at),
+    ensures
+        !crowded(h, cfg, ls, at),
+{
+    hide(shown);
+    let met = alive(h, ls, at).filter(|j: int| shown(h, cfg, ls[j], at));
+    assert(met =~= Set::empty());
+    assert(unfinished(h, ls, at).intersect(met) =~= Set::empty());
+}
+
+/// None of `client_met`'s arms.
+#[verifier::spinoff_prover]
+proof fn lemma_not_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        opens_conn(h, cfg, ls, at) && !ends_in_given(h, cfg, ls, at) && !unlucky_turn(h, ls, at),
+        !begins_at(ls, at),
+        at + 1 < h.len() ==> !(h[at + 1] is Sent),
+        !remembered(h, ls, at),
+        !(token_in(h, cfg, at) is Stale),
+        !stopped(h, at),
+        !crowded(h, cfg, ls, at),
+    ensures
+        !begun_ok(h, cfg, ls, at),
+{
+    reveal(begun_ok);
+}
+
+/// Such a sender: an Initial with no token, and TLS never verified its Finished. It may have refused its first message: a server full of the
+/// connections that it closes for those has met no client.
+pub proof fn lemma_one_initial_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int)
+    requires
+        token_in(h, cfg, born(l)) is NotOurs,
+        forall|n: int| 0 <= n <= l.acts.len() ==> !(#[trigger] tls(h, cfg, l, l.acts.take(n))).1.contains(tls::flight::SpecTlsEvent::Complete),
+    ensures
+        !shown(h, cfg, l, at),
+{
+}
+
+/// MM-165 (fixed): a server that tells its clients of no idle timeout, or of one longer than anyone waits, keeps a silent client for good.
+pub proof fn lemma_never_idle_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res)
+    requires
+        cfg.params@.max_idle_timeout == 0 || cfg.params@.max_idle_timeout > 600_000,
+    ensures
+        !master(h, cfg, ls, r),
+{
+}
+
 /// MM-138 (fixed), which was too strict: a connection whose client's Finished came with bytes that end it at once (RFC 9001 §4.1.3) is a
 /// handshake in progress to a server that sends no HANDSHAKE_DONE to it, for as long as it is kept closed. It took a completed TLS for the end.
 pub proof fn lemma_untold_counts_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, a: Seq<Act>)

@@ -23,7 +23,7 @@ What the branches under way will change:
 - phase-cl-recvfix is in. `resets_answered` asks only for the datagrams of `resets_left::reset_corner` now, and `given_answered` only for the tokens of connections that were over. `packets_opened` and
   `errors_answered` did not go, as this file once expected, but ask only for the packets of `packets_left::packet_corner` now (and for the datagram that begins a connection): `all_heard_out` says of each packet that
   opens that it is an act or why not, and where its reason is the master's too the clause is proved (`packets_left::lemma_packet_heard`). The corners are the reasons that are wider: docs/areas/cl-recv.md.
-- phase-cl-owes3 corrects `master::able` (rows mm-stream-held, mm-held-records), phase-cl-wake `due_at` (mm-wake-backoff).
+- phase-cl-redteam corrected `master::able` and `due_at` (MM-101, MM-102, MM-170) and made `held_for` a conjunct of `master`; `assembly::theorem_master_led` proves that one, so `unproved` has no part of it. Row mm-held-records keeps the failed 1200-byte check.
 
 When `unproved` is empty: delete it and `mastered`, and write `master(..)` in the ensures.
 

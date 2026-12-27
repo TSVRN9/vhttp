@@ -44,6 +44,17 @@ pub proof fn lemma_dear_boot_in_master_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: 
 {
 }
 
+/// MM-166 (fixed): a server that counts the bytes of more connections than live, so of one that is over at least, however few.
+pub proof fn lemma_bytes_of_the_dead_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res)
+    requires
+        r.conns.len() > 0,
+        forall|j: int| 0 <= j < ls.len() ==> (#[trigger] ls[j]).acts.last() is Gone,
+    ensures
+        !master(h, cfg, ls, r),
+{
+    assert(not_over(ls) =~= Set::empty());
+}
+
 /// A turn that asked for more than `TURN_MEM`, however much it took in or sent: no history excuses it.
 pub proof fn lemma_dear_at_any_size_rejects(h: Seq<Ev>, asked: Seq<nat>, i: int)
     requires

@@ -15,7 +15,7 @@ proof fn lemma_act_amp(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: in
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
     ensures
-        amp_ok(h, l, a, at),
+        amp_ok(h, cfg, l, a, at),
 {
 }
 
@@ -24,10 +24,10 @@ pub proof fn lemma_life_amp(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),
     ensures
-        amp_kept(h, l),
+        amp_kept(h, cfg, l),
 {
     hide(act_ok);
-    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { at, .. } ==> amp_ok(h, l, l.acts.take(i), at)) by {
+    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { at, .. } ==> amp_ok(h, cfg, l, l.acts.take(i), at)) by {
         if let Act::Sent { at, ps, gens } = l.acts[i] {
             assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
             lemma_act_amp(h, cfg, l, l.acts.take(i), at, ps, gens);
@@ -44,11 +44,11 @@ pub proof fn lemma_amplified_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
             h,
             ls[j].acts.take(i),
             ev_peer(h[at]),
-        ) + ev_data(h[at]).len() > 3 * bytes_for(h, ls[j], at as nat, ev_peer(h[at])),
+        ) + ev_data(h[at]).len() > 3 * bytes_for(h, ls[j], at as nat, ev_peer(h[at])) && !token_from(h, cfg, ls[j], ev_peer(h[at])),
     ensures
         !accounts_proved(h, cfg, ls),
 {
-    assert(!amp_kept(h, ls[j]));
+    assert(!amp_kept(h, cfg, ls[j]));
 }
 
 /// Nothing came for the connection from `to`, whatever came from there for others.
@@ -72,7 +72,7 @@ pub proof fn lemma_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j
     requires
         0 <= j < ls.len(),
         0 <= i < ls[j].acts.len(),
-        ls[j].acts[i] matches Act::Sent { at, .. } && at >= 0 && ev_data(h[at]).len() > 0 && !validated(h, ls[j].acts.take(i), ev_peer(h[at])) && forall|
+        ls[j].acts[i] matches Act::Sent { at, .. } && at >= 0 && ev_data(h[at]).len() > 0 && !validated(h, ls[j].acts.take(i), ev_peer(h[at])) && !token_from(h, cfg, ls[j], ev_peer(h[at])) && forall|
             b: int,
         | 0 <= b < at && #[trigger] h[b] is Recv && ev_peer(h[b]) == ev_peer(h[at]) ==> !came_for(h, ls[j], b),
     ensures

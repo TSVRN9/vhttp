@@ -70,6 +70,8 @@ pub open spec fn qsg_known_ok(c: SpecConn, t: SpecTls) -> bool {
 pub open spec fn qsg_done_ok(c: SpecConn, t: SpecTls) -> bool {
     &&& t.hs.phase is Complete ==> c.v_live(PacketKind::OneRtt)
     &&& c.v_phase_spec() is Open && c.v_live(PacketKind::OneRtt) ==> t.hs.phase is Complete
+    // and of a closed one too: TLS completed, or failed after that
+    &&& c.v_live(PacketKind::OneRtt) ==> t.hs.phase is Complete || t.hs.phase is Failed
     // Nor does TLS go on once HTTP/3, or the server, has closed the connection.
     &&& crate::api_spec::qs_credit::app_done(c, t)
 }
