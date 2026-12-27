@@ -257,7 +257,7 @@ proof fn lemma_bare_stop(g: Seq<Fr>, id: u64)
 
 /// The response owed on stream `id` is written, unless the stream was stopped or bytes sent before wait for the client.
 pub open spec fn reply_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
-    owed_reply(h, cfg, a, id) is Some ==> stream_stopped(h, a, id) || answered(h, cfg, l, a, id) || clogged(h, l, a) || all_busy(h, l, a)
+    owed_reply(h, cfg, a, id) is Some ==> stream_stopped(h, a, id) || answered(h, cfg, l, a, id) || clogged(h, l, a) || all_busy(h, cfg, l, a)
 }
 
 /// Request stream `id`, if the client asked us to stop there: we did, or had sent its end.
@@ -280,7 +280,7 @@ pub open spec fn drop_heeded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     id % 4 == 0 && h3_read(a, id).0 > 0 && reset_by(frames_in(h, a), id) ==> answered(h, cfg, l, a, id) || cut_out(h, a, id) || stopped_by(
         frames_in(h, a),
         id,
-    ) || clogged(h, l, a) || all_busy(h, l, a)
+    ) || clogged(h, l, a) || all_busy(h, cfg, l, a)
 }
 
 /// Or which a GOAWAY of ours that was sent turned away: so too.
@@ -490,9 +490,11 @@ proof fn lemma_queued(cfg: SpecConfig, q: SpecQuicServer, m: Life, l: Life, h: S
         q.h3s.conn.streams.streams is Some,
     ensures
         queued_why(q.h3s),
+        q.h3s.conn.hs.peer_tp is Some,
 {
     let v = q.h3s.conn;
     let _ = lemma_clear(cfg, q);
+    quic::h3s_new::lemma_credit_is(v, v.streams.streams->0, 3);
     assert(v.ld.now_state().v.space_gen[2] == 0) by {
         reveal(given_up);
     }
@@ -561,7 +563,7 @@ pub proof fn lemma_pending_clogs(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
         ({
             let j = led_of(run, units, k).0.who[c];
             let (l, a) = (ls[j], whole_of(run, units, k)[j]);
-            clogged(h, l, a) || all_busy(h, l, a)
+            clogged(h, l, a) || all_busy(h, cfg, l, a)
         }),
 {
     hide(server_ok_run);
@@ -577,10 +579,10 @@ pub proof fn lemma_pending_clogs(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
         lemma_half_clogs(h, cfg, ls, run, units, k, c, x, m, i);
     } else {
         let (js, i) = choose|js: Seq<u64>, i: u64| #[trigger] unpaid_all(q.h3s, js, i);
-        assert forall|n: int| 0 <= n < js.len() implies busy(h, l, a, #[trigger] js[n]) by {
+        assert forall|n: int| 0 <= n < js.len() implies busy(h, cfg, l, a, #[trigger] js[n]) by {
             lemma_busy(h, cfg, ls, run, units, k, c, x, js[n]);
         }
-        assert(ten_busy(h, l, a, js, i));
+        assert(ten_busy(h, cfg, l, a, js, i));
         reveal(all_busy);
     }
 }
@@ -1338,7 +1340,7 @@ pub proof fn lemma_there(cfg: SpecConfig, q: SpecQuicServer, l: Life, a: Seq<Act
 pub proof fn lemma_reply_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
         replies_quiet(h, cfg, l, a),
-        !all_busy(h, l, a),
+        !all_busy(h, cfg, l, a),
     ensures
         !owes(h, cfg, l, a, until, Duty::Reply(id)),
 {
