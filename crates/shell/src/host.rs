@@ -97,13 +97,12 @@ pub open spec fn file_calls(path: Seq<u8>, fd: i32, c: Strs) -> Seq<Call> {
 /// The options set on the socket, all of them, in order, each accepted: the room for datagrams that wait, DF, and the server's own address of each datagram. IPv4 peers of an IPv6 socket get their DF bit
 /// from the IPv4 option, so an IPv6 socket has both.
 pub open spec fn option_calls(fd: i32, v4: bool) -> Seq<Call> {
-    let room = Call::SetOpt { fd, level: SOL_SOCKET, name: SO_RCVBUF, val: RCVBUF, r: 0 };
     let v4_df = Call::SetOpt { fd, level: IPPROTO_IP, name: IP_MTU_DISCOVER, val: PMTUDISC_PROBE, r: 0 };
     if v4 {
-        seq![room, v4_df, Call::SetOpt { fd, level: IPPROTO_IP, name: IP_PKTINFO, val: 1, r: 0 }]  // rfc-quantity: seq!: POSIX.1 setsockopt: the calls on an AF_INET socket, in order
+        seq![Call::SetOpt { fd, level: SOL_SOCKET, name: SO_RCVBUF, val: RCVBUF, r: 0 }, v4_df, Call::SetOpt { fd, level: IPPROTO_IP, name: IP_PKTINFO, val: 1, r: 0 }]  // rfc-quantity: seq!: POSIX.1 setsockopt: the calls on an AF_INET socket, in order
     } else {
         seq![  // rfc-quantity: seq!: POSIX.1 setsockopt: the calls on an AF_INET6 socket, in order
-            room,
+            Call::SetOpt { fd, level: SOL_SOCKET, name: SO_RCVBUF, val: RCVBUF, r: 0 },
             v4_df,
             Call::SetOpt { fd, level: IPPROTO_IPV6, name: IPV6_V6ONLY, val: 0, r: 0 },
             Call::SetOpt { fd, level: IPPROTO_IPV6, name: IPV6_MTU_DISCOVER, val: PMTUDISC_PROBE, r: 0 },

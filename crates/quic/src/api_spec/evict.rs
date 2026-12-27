@@ -327,10 +327,14 @@ pub open spec fn sat_rec(n: nat) -> SpecRecovery
     }
 }
 
-proof fn lemma_sat_rec(n: nat)
+/// The recovery on slots 0 to `n` keeps its invariants, and a table with the paths 0 to 15 has no free slot among its last `n + 1`: the two
+/// facts of a full table, by one induction.
+proof fn lemma_sat_rec_full(ps: Paths, n: nat)
     requires
         n < MAX_PATHS,
+        forall|q: PathId| q < MAX_PATHS ==> #[trigger] ps.has(q),
     ensures
+        first_free(ps, (MAX_PATHS - 1 - n) as u64) is None,
         rec_inv(sat_rec(n)),
         rec_acct(sat_rec(n)),
         forall|s: PathId| #[trigger] sat_rec(n).cc.contains_key(s) <==> s <= n,
@@ -339,40 +343,19 @@ proof fn lemma_sat_rec(n: nat)
         forall|s: PathId| #[trigger] sat_rec(n).cc.contains_key(s) ==> sat_rec(n).cc[s].epoch == 0,
     decreases n,
 {
+    let s = (MAX_PATHS - 1 - n) as u64;
+    assert(ps.has(s) && path_slot(s) == s) by {
+        vstd::arithmetic::div_mod::lemma_small_mod(s as nat, MAX_PATHS as nat);
+    }
     if n == 0 {
         crate::api::recovery_inv::lemma_init_acct(0);
         assert(sat_rec(0).cc.dom() =~= Set::<u64>::empty().insert(0));
+        assert(first_free(ps, (s + 1) as u64) is None);
     } else {
         let r = sat_rec((n - 1) as nat);
-        lemma_sat_rec((n - 1) as nat);
+        lemma_sat_rec_full(ps, (n - 1) as nat);
         crate::api::recovery_inv::lemma_pres_add_path(r, sat_rec(n), n as u64);
         assert(sat_rec(n).cc.dom() =~= r.cc.dom().insert(n as u64));
-    }
-}
-
-/// The IDs below `MAX_PATHS` are their own slots.
-proof fn lemma_small_slot()
-    ensures
-        forall|q: PathId| q < MAX_PATHS ==> #[trigger] path_slot(q) == q,
-{
-    assert forall|q: PathId| q < MAX_PATHS implies #[trigger] path_slot(q) == q by {
-        vstd::arithmetic::div_mod::lemma_small_mod(q as nat, MAX_PATHS as nat);
-    }
-}
-
-/// No slot from `s` on is free in a table with the paths 0 to 15.
-proof fn lemma_none_free(ps: Paths, s: PathId)
-    requires
-        s <= MAX_PATHS,
-        forall|q: PathId| q < MAX_PATHS ==> #[trigger] ps.has(q),
-    ensures
-        first_free(ps, s) is None,
-    decreases MAX_PATHS - s,
-{
-    lemma_small_slot();
-    if s < MAX_PATHS {
-        assert(ps.has(s) && path_slot(s) == s);
-        lemma_none_free(ps, (s + 1) as u64);
     }
 }
 
@@ -387,7 +370,9 @@ fn sat_paths_full() -> (p: Paths)
         forall|q: PathId| 1 <= q < MAX_PATHS ==> #[trigger] p.path(q) == crate::path::fresh_path(q),
 {
     proof {
-        lemma_small_slot();
+        assert forall|q: PathId| q < MAX_PATHS implies #[trigger] path_slot(q) == q by {
+            vstd::arithmetic::div_mod::lemma_small_mod(q as nat, MAX_PATHS as nat);
+        }
     }
     let mut p = Paths::new(0);
     let ghost p00 = p;
@@ -458,15 +443,16 @@ pub fn sat_conn_evicts(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>
     };
     proof {
         p0.lemma_wf();
-        lemma_sat_rec(15);
         assert(p0.ids() =~= Seq::new(16, |j: int| j as u64));
         assert(p0.ids()[0] == 0 && p0.ids()[1] == 1);
         assert forall|q: PathId| q < 16 implies #[trigger] p0.has(q) by {
             assert(p0.ids()[q as int] == q);
         }
         reveal_with_fuel(first_evictable, 3);
-        lemma_small_slot();
-        lemma_none_free(p0, 0);
+        assert forall|q: PathId| q < MAX_PATHS implies #[trigger] path_slot(q) == q by {
+            vstd::arithmetic::div_mod::lemma_small_mod(q as nat, MAX_PATHS as nat);
+        }
+        lemma_sat_rec_full(p0, 15);
         assert(first_evictable(p0.ids(), p0) == Some(1u64)) by {
             assert(p0.ids().drop_first()[0] == 1);
         }
