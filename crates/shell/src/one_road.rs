@@ -75,7 +75,7 @@ proof fn lemma_used_from(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
 }
 
 /// One step of a chain.
-proof fn lemma_rebound(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, p: PathId, r: PathId)
+pub proof fn lemma_rebound(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, p: PathId, r: PathId)
     requires
         amp_told(h, o, j, n, a, q, m),
         q.h3s.conn.paths.paths.wf(),
@@ -114,7 +114,7 @@ proof fn lemma_chain_addrs(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<
 }
 
 /// An ID not given twice by the acts was given once by the log.
-proof fn lemma_not_twice(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, c: Seq<u8>)
+pub proof fn lemma_not_twice(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, c: Seq<u8>)
     requires
         !twice_given(h, a, c),
         v.hs.ids@.client_scid == first_scid(a),

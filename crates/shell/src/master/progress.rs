@@ -234,21 +234,46 @@ pub open spec fn unusable(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: 
 //# An endpoint that exhausts available connection IDs cannot probe new
 //# paths or initiate migration, nor can it respond to probes or attempts
 //# by its peer to migrate.
-/// No connection ID of the client's is left to send to `x` with: those that could still go there are set aside for other addresses.
+/// No connection ID of the client's is left to send to `x` with: those that the server has for it are set aside for other addresses.
 pub open spec fn no_id_for(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
     exists|m: Map<Seq<u8>, Addr>| #[trigger] set_aside(h, a, x, m)
 }
 
-/// Each ID that may be used to send to `x` is kept by `m` for another address the client came from, that has none: no two for one address.
+/// Each ID that the server has for `x` is kept by `m` for another address the client came from, that has none: no two for one address.
 pub open spec fn set_aside(h: Seq<Ev>, a: Seq<Act>, x: Addr, m: Map<Seq<u8>, Addr>) -> bool {
     &&& m.is_injective()
-    &&& forall|c: Seq<u8>| #[trigger] cid_for(h, a, c, x) ==> c.len() > 0 && m.contains_key(c) && m[c] != x && addrs(h, a).contains(m[c])
+    &&& forall|c: Seq<u8>| #[trigger] own_id(h, a, c, x) ==> c.len() > 0 && m.contains_key(c) && m[c] != x && addrs(h, a).contains(m[c])
         && without_id(h, a, m[c])
 }
 
-/// No ID that was used to send to `y` may be used there any more.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+//# Due to network changes outside
+//# the control of its peer, an endpoint might receive packets from a new
+//# source address with the same Destination Connection ID field value,
+//# in which case it MAY continue to use the current connection ID with
+//# the new remote address while still sending from the same local
+//# address.
+/// The server has the client's ID `c` for `x`, whatever it made of that MAY: given under one number, which is that of no other ID (§19.15), not
+/// retired, and gone to no other address. Another one that `cid_for` lets go to `x` it need not use there.
+pub open spec fn own_id(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr) -> bool {
+    &&& !twice_given(h, a, c) && exists|s: u64| #[trigger] is_num(h, a, s, c) && !we_retired(h, a, s)
+    &&& forall|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) ==> y == x || c.len() == 0
+}
+
+/// The client gave `c`, and no other ID, as its number `s`.
+pub open spec fn is_num(h: Seq<Ev>, a: Seq<Act>, s: u64, c: Seq<u8>) -> bool {
+    is_seq(frames_in(h, a), a, s, c) && forall|d: Seq<u8>| #[trigger] is_seq(frames_in(h, a), a, s, d) ==> d == c
+}
+
+/// No ID that was used to send to `y` is one the server has for it still; or `y` shared an ID with another address by that MAY, and may have
+/// had to give it up when the client used IDs of ours that tell the two apart.
 pub open spec fn without_id(h: Seq<Ev>, a: Seq<Act>, y: Addr) -> bool {
-    forall|n: int, d: Seq<u8>| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], d, y) ==> !cid_for(h, a, d, y)
+    forall|n: int, d: Seq<u8>| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], d, y) ==> !own_id(h, a, d, y) || shares_id(h, a, y)
+}
+
+/// The client used one ID of ours from `y` and from another address.
+pub open spec fn shares_id(h: Seq<Ev>, a: Seq<Act>, y: Addr) -> bool {
+    exists|z: Addr| z != y && #[trigger] one_id(h, a, y, z)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-14.2

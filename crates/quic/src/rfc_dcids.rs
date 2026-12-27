@@ -268,7 +268,7 @@ pub open spec fn has_given(v: SpecConn, s: u64, c: Seq<u8>) -> bool {
 
 /// The connection has it, active.
 #[verifier::spinoff_prover]
-proof fn lemma_given_active(v: SpecConn, s: u64, c: Seq<u8>) -> (k: int)
+pub proof fn lemma_given_active(v: SpecConn, s: u64, c: Seq<u8>) -> (k: int)
     requires
         conn_tied(v),
         v.v_phase_spec() is Open,

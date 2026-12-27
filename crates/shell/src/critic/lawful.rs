@@ -364,9 +364,25 @@ pub proof fn lemma_moves_without_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         current_path(h, cfg, l, a.push(Act::Path { to })) == to,
 {
     let m = Map::<Seq<u8>, Addr>::empty();
+    assert forall|c: Seq<u8>| !#[trigger] own_id(h, a, c, x) by {
+        if own_id(h, a, c, x) {
+            lemma_own_for(h, a, c, x);
+        }
+    }
     assert(set_aside(h, a, x, m));
     reveal(path_ok);
     lemma_path_may(h, cfg, l, a, to);
+}
+
+/// An ID the server has for `x` may go there.
+proof fn lemma_own_for(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr)
+    requires
+        own_id(h, a, c, x),
+    ensures
+        cid_for(h, a, c, x),
+{
+    let s = choose|s: u64| #[trigger] is_num(h, a, s, c) && !we_retired(h, a, s);
+    assert(is_seq(frames_in(h, a), a, s, c));
 }
 
 proof fn lemma_path_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
@@ -394,13 +410,13 @@ pub proof fn lemma_moves_to_small_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     lemma_path_may(h, cfg, l, a, to);
 }
 
-/// The breach: the ID `c` may be used at the client's new address, every other address the client came from has one of its own, and nothing
+/// The breach: the server has the ID `c` for the client's new address, every other address the client came from has one of its own, and nothing
 /// shows that the path is too small. The connection stays behind.
 pub proof fn lemma_stays_behind_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, c: Seq<u8>, to: Addr)
     requires
         a.len() > 0,
         current_path(h, cfg, l, a) == x,
-        cid_for(h, a, c, x),
+        own_id(h, a, c, x),
         !(a.last() is Lapsed),
         forall|y: Addr| #[trigger] addrs(h, a).contains(y) && y != x ==> !without_id(h, a, y),
         !too_small(h, a, x),
@@ -410,7 +426,7 @@ pub proof fn lemma_stays_behind_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
     assert(!no_id_for(h, a, x)) by {
         assert forall|m: Map<Seq<u8>, Addr>| !#[trigger] set_aside(h, a, x, m) by {
             if set_aside(h, a, x, m) {
-                assert(cid_for(h, a, c, x));
+                assert(own_id(h, a, c, x));
                 assert(addrs(h, a).contains(m[c]));
             }
         }
