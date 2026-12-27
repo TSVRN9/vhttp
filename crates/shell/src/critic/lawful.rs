@@ -70,7 +70,7 @@ pub proof fn lemma_pto_no_room_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 /// whose connection ID the client may use by now. The probe timeout may expire.
 pub proof fn lemma_pto_told_ids_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a),
         bytes_to(h, a, current_path(h, cfg, l, a)) >= 3 * bytes_from(h, cfg, l, turn_end(h, a), current_path(h, cfg, l, a)),
         bytes_to(h, a, current_path(h, cfg, l, a)) < 3 * bytes_for(h, l, turn_end(h, a), current_path(h, cfg, l, a)),
@@ -81,9 +81,19 @@ pub proof fn lemma_pto_told_ids_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
     lemma_pto_may(h, cfg, l, a, k);
 }
 
+/// Only after a validation that failed is there a path to leave.
+pub proof fn lemma_not_stranded(h: Seq<Ev>, a: Seq<Act>)
+    requires
+        a.len() > 0 ==> !(a.last() is Lapsed),
+    ensures
+        !left_stranded(h, a),
+{
+    reveal(left_stranded);
+}
+
 proof fn lemma_pto_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a),
         probe_let(h, cfg, l, a),
     ensures
@@ -100,7 +110,7 @@ proof fn lemma_pto_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pac
 /// persistent congestion for the first; packet `j` is of the second, which the controller had not taken yet, and it is judged by itself.
 pub proof fn lemma_persist_by_losses_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, n: int, i: int, j: int)
     requires
-        0 <= n < a.len() && !(a.last() is Gone),
+        0 <= n < a.len() && !(a.last() is Gone) && !left_stranded(h, a),
         a[n] == (Act::Persist { to }),
         persistent_loss(h, cfg, l, a, to, i, j),
         is_lost(a.take(n), pkts(h, a)[i].k, pkts(h, a)[i].pn) && is_lost(a.take(n), pkts(h, a)[j].k, pkts(h, a)[j].pn),
@@ -120,7 +130,7 @@ pub proof fn lemma_persist_by_losses_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 
 proof fn lemma_persist_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         lasts_anew(h, cfg, l, a, to),
     ensures
         act_ok(h, cfg, l, a, Act::Persist { to }),
@@ -273,13 +283,14 @@ pub proof fn lemma_path_pays_probe_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     assert(probes(h, a) == 2);
     assert(b.last() == x && c.last() == y);
     assert(probes(h, b) == 2);
+    lemma_not_stranded(h, c);
     lemma_evict_may(h, cfg, l, c, k, pn, z, k);
 }
 
 /// While a space waits for its probe, a packet that nothing else decided may be given up.
 proof fn lemma_evict_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, x: Pkt, j: PacketKind)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         find_pkt(pkts(h, a), k, pn) == Some(x) && x.counts && x.eliciting && outstanding(h, cfg, l, a, x) && fated(h, cfg, l, a, x) is None,
         unprobed(h, cfg, l, a, j) && !discarded(h, cfg, l, a, j),
     ensures
@@ -364,6 +375,7 @@ proof fn lemma_path_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: A
 {
     assert(a.len() > 0 && !(a.last() is Gone)) by {
         reveal(path_ok);
+        reveal(left_stranded);
     }
 }
 
@@ -372,7 +384,7 @@ pub proof fn lemma_moves_to_small_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     requires
         a.len() > 1 && a.last() is Opened,
         current_path(h, cfg, l, a) == x && current_path(h, cfg, l, a.drop_last()) == to && to != x,
-        validated(h, a, x) && !carried_full(h, a, x) && small_at(h, cfg, l, a, n, x),
+        validated(h, a, x) && !carried_full(h, a, x) && small_at(h, a, n, x),
     ensures
         act_ok(h, cfg, l, a, Act::Path { to }),
 {
@@ -387,8 +399,9 @@ pub proof fn lemma_stays_behind_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
         a.len() > 0,
         current_path(h, cfg, l, a) == x,
         cid_for(h, a, c, x),
+        !(a.last() is Lapsed),
         forall|y: Addr| #[trigger] addrs(h, a).contains(y) && y != x ==> !without_id(h, a, y),
-        !too_small(h, cfg, l, a, x),
+        !too_small(h, a, x),
     ensures
         !act_ok(h, cfg, l, a, Act::Path { to }),
 {
@@ -400,6 +413,7 @@ pub proof fn lemma_stays_behind_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
             }
         }
     }
+    lemma_not_stranded(h, a);
     reveal(path_ok);
     lemma_path_must(h, cfg, l, a, to);
 }
@@ -417,12 +431,13 @@ proof fn lemma_path_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: 
 /// one that the client left.
 pub proof fn lemma_goes_astray_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
-        a.len() > 0,
+        a.len() > 0 && !(a.last() is Lapsed),
         to != current_path(h, cfg, l, a.drop_last()),
         !unusable(h, cfg, l, a, current_path(h, cfg, l, a.drop_last())),
     ensures
         !act_ok(h, cfg, l, a, Act::Path { to }),
 {
+    lemma_not_stranded(h, a);
     reveal(path_ok);
     lemma_path_must(h, cfg, l, a, to);
 }
@@ -436,20 +451,112 @@ pub proof fn lemma_left_is_small_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
         0 <= i < a.len(),
         a[i] matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x,
     ensures
-        !too_small(h, cfg, l, a, x),
+        !too_small(h, a, x),
 {
     assert(carried_full(h, a, x));
 }
 
-/// A connection goes to another path when a packet opened, and at no other moment.
+/// A connection goes to another path when a packet opened or a validation failed, and at no other moment.
 pub proof fn lemma_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
-        a.len() > 0 && !(a.last() is Opened),
+        a.len() > 0 && !(a.last() is Opened) && !(a.last() is Lapsed),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    lemma_not_stranded(h, a);
+    reveal(path_ok);
+    lemma_path_must(h, cfg, l, a, to);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+//# To protect the connection from failing due to such a spurious
+//# migration, an endpoint MUST revert to using the last validated peer
+//# address when validation of a new peer address fails.
+/// MM-176 (fixed), which was too strict: the client moved, did not answer at its new address, and the connection went back by its timer to the
+/// address validated last. `current_path` had it back by the clock alone, at the PTO of the moment the challenge left: a timer that ran later
+/// (RFC 9000 §8.2.4 asks for no moment), or one act before it ran, was refused.
+pub proof fn lemma_goes_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        left_stranded(h, a),
+        back_to(h, a, to) && to != on_path(h, a),
+    ensures
+        act_ok(h, cfg, l, a, Act::Path { to }),
+        current_path(h, cfg, l, a.push(Act::Path { to })) == to,
+{
+    reveal(path_ok);
+    lemma_path_may(h, cfg, l, a, to);
+}
+
+/// The clock moves no connection.
+pub proof fn lemma_clock_moves_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+    requires
+        a.len() > 0,
+    ensures
+        current_path(h, cfg, l, a.push(Act::Tick { at })) == current_path(h, cfg, l, a),
+{
+    assert(a.push(Act::Tick { at }).drop_last() =~= a);
+}
+
+/// The breach: the new address did not answer in time, and the connection does something else, `y`, than leave it, say send there.
+pub proof fn lemma_stays_unanswered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act)
+    requires
+        left_stranded(h, a),
+        !(y is Path) && !(y is Gone),
+    ensures
+        !act_ok(h, cfg, l, a, y),
+{
+}
+
+/// The breach: it goes back to `to`, and `z` was validated since, by act `m`, and carries a QUIC packet.
+pub proof fn lemma_back_too_far_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, z: Addr, m: int)
+    requires
+        a.len() > 0 && a.last() is Lapsed,
+        proves_at(h, a, m, z) && usable_at(h, a, z) && z != to,
+        forall|n: int| #[trigger] proves_at(h, a, n, to) ==> n < m,
     ensures
         !act_ok(h, cfg, l, a, Act::Path { to }),
 {
     reveal(path_ok);
     lemma_path_must(h, cfg, l, a, to);
+}
+
+/// The breach: a validation is given up before its time, or none is under way.
+pub proof fn lemma_lapses_early_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, of: ISet<Addr>, x: Addr)
+    requires
+        a.len() > 0 && of.contains(x),
+        forall|i: int, d: Seq<u8>| #[trigger] out_at(h, a, i, d, x) ==> time_of(h, a) < waits_until(h, cfg, l, a, ev_now(h[a[i]->Sent_at]), x),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Lapsed { of }),
+{
+    lemma_lapse_must(h, cfg, l, a, of, x);
+}
+
+proof fn lemma_lapse_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, of: ISet<Addr>, x: Addr)
+    requires
+        a.len() > 0 && of.contains(x),
+        !lapse_ok(h, cfg, l, a, x),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Lapsed { of }),
+{
+    hide(lapse_ok);
+    assert(!all_lapse(h, cfg, l, a, of)) by {
+        reveal(all_lapse);
+    }
+}
+
+/// The breach: the challenge that act `i` sent to `x` is out, three times the longest PTO have gone by, and the server sleeps on.
+pub proof fn lemma_sleeps_past_lapse_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int, d: Seq<u8>, x: Addr)
+    requires
+        !ending(h, cfg, l, a),
+        out_at(h, a, i, d, x),
+        until matches Some(u) ==> u > ev_now(h[a[i]->Sent_at]) + longest_ptos(h, cfg, l, a, a.len()),
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    let t = ev_now(h[a[i]->Sent_at]) + longest_ptos(h, cfg, l, a, a.len());
+    assert(lapse_by(h, cfg, l, a, t));
+    assert(due_at(h, cfg, l, a, t));
+    assert(owes(h, cfg, l, a, until, Duty::Wake(t)));
 }
 
 // =====================================================================================================================

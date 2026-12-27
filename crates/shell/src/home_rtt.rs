@@ -165,7 +165,7 @@ pub proof fn lemma_next_pathed(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSe
             let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
             let a = woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, w2.ls[j].acts.skip(n));
             whole_next(old, u, new, w, w2, fs)[j] == if on_road(old, new, c) {
-                pathed(new.hist, a, b.len() as int, road(old, c), road(new, c))
+                pathed(new.hist, a, b.len() as int, lapses(old, u, new, c), road(old, c), road(new, c))
             } else {
                 a
             }
@@ -225,6 +225,8 @@ pub proof fn lemma_next_woven(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
             assert(h.take(new.hist.len() as int)[at] == h[at]);
         }
         lemma_pathed_home(new.hist, a, b.len() as int, x);
+        lemma_addrs_home(h, old, u, new, w, w2, c, x);
+        lemma_lapses_home(old, u, new, c, x);
     }
 }
 
@@ -252,6 +254,29 @@ proof fn lemma_road_home(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
     assert(w2.owner.contains_key(j));
     assert(new.hist.take(old.hist.len() as int)[i] == new.hist[i]);
     assert(h.take(new.hist.len() as int)[i] == h[i] && h.take(new.hist.len() as int)[j] == h[j]);
+}
+
+/// Every address the slot had is `x`.
+proof fn lemma_addrs_home(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, x: Addr)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        w2.who[c] == w.who[c],
+        stayed(h, w2, w2.who[c], x),
+    ensures
+        forall|q: PathId| #[trigger] old.slots[c].addrs.contains_key(q) ==> old.slots[c].addrs[q] == x,
+{
+    reveal(unit_at);
+    reveal(stayed);
+    assert(old.slots.dom().contains(c));
+    reveal(roads_known);
+    assert forall|q: PathId| #[trigger] old.slots[c].addrs.contains_key(q) implies old.slots[c].addrs[q] == x by {
+        let i = choose|at: int| #[trigger] road_came(old.hist, w, w.who[c], at, old.slots[c].addrs[q]);
+        assert(w.owner.dom().contains(i));
+        assert(w2.owner.contains_key(i) && w2.owner[i] == w2.who[c]);
+        assert(new.hist.take(old.hist.len() as int)[i] == new.hist[i]);
+        assert(h.take(new.hist.len() as int)[i] == h[i]);
+    }
 }
 
 /// The acts woven after `b` are at home where the unit's are.

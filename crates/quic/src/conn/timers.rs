@@ -1010,6 +1010,7 @@ impl Connection {
         // §9.3.2: the active path moves only when its validation failed, to the most recent usable path.
         &&& self.paths.active_spec() != o.paths.active_spec() ==> expired(o.paths.path(o.paths.active_spec()), self.now, o.pto_spec())
             && crate::api_spec::p10a::fallback_target(self.paths.hist_spec(), self.paths) == Some(self.paths.active_spec())
+            && !timed(self.paths.path(o.paths.active_spec()))
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
         // revert to; and silently, with no CONNECTION_CLOSE.
         &&& self.lc.phase_spec() is Closing ==> o.lc.phase_spec() is Closing && self.closes() == o.closes()
@@ -1373,6 +1374,7 @@ impl Connection {
             *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
             active_failed == expired(old(self).paths.path(old(self).paths.active_spec()), now, pto0),
+            active_failed ==> !timed(final(self).paths.path(old(self).paths.active_spec())),
             forall|q: PathId|
                 #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> now < expiry(
                     final(self).paths.path(q),
@@ -1398,7 +1400,7 @@ impl Connection {
                 self.paths.active_spec() == a,
                 a == s.paths.active_spec(),
                 !active_failed ==> self.paths.path(a) == s.paths.path(a),
-                active_failed ==> expired(s.paths.path(a), now, pto0),
+                active_failed ==> expired(s.paths.path(a), now, pto0) && !timed(self.paths.path(a)),
             ensures
                 self.wf(),
                 crate::api_spec::path_heard::paths_step(s.paths, self.paths, crate::api_spec::path_heard::PathWhy::Timer(pto0), now, Seq::empty()),
@@ -1407,6 +1409,7 @@ impl Connection {
                 chals_same(s.paths, self.paths),
                 self.paths.active_spec() == a,
                 active_failed == expired(s.paths.path(a), now, pto0),
+                active_failed ==> !timed(self.paths.path(a)),
                 forall|q: PathId|
                     #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(
                         self.paths.path(q),
@@ -1744,6 +1747,7 @@ impl Connection {
             // Only the active path's failed validation moves it or closes.
             final(self).paths.active_spec() != old(self).paths.active_spec() || final(self).lc != old(self).lc
                 ==> expired(old(self).paths.path(old(self).paths.active_spec()), t, pto0),
+            final(self).paths.active_spec() != old(self).paths.active_spec() ==> !timed(final(self).paths.path(old(self).paths.active_spec())),
             expired(old(self).paths.path(old(self).paths.active_spec()), t, pto0) ==> usable(
                 final(self).paths.path(final(self).paths.active_spec()),
             ) || final(self).lc.phase_spec() is Closed,
@@ -1776,6 +1780,7 @@ impl Connection {
                 assert(s4.paths.has(q));
                 assert(timed(s4.paths.path(q)));
             }
+            assert(s4.paths.has(a) && (self.paths.has(a) || self.paths == s4.paths));
         }
     }
 
@@ -2741,6 +2746,7 @@ impl Connection {
                 &&& s5.lc == s2.lc || s5.lc.phase_spec() is Closed
                 &&& Connection::reverted(s2, s5)
                 &&& s5.paths.active_spec() != s2.paths.active_spec() || s5.lc != s2.lc ==> expired(s2.paths.path(s2.paths.active_spec()), s1.now, s1.pto_spec())
+                &&& s5.paths.active_spec() != s2.paths.active_spec() ==> !timed(s5.paths.path(s2.paths.active_spec()))
                 &&& expired(s2.paths.path(s2.paths.active_spec()), s1.now, s1.pto_spec()) ==> usable(s5.paths.path(s5.paths.active_spec())) || s5.lc.phase_spec() is Closed
             },
             c.lc == s5.lc,

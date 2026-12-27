@@ -118,7 +118,7 @@ pub proof fn lemma_waited_unprobed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         ({
             let (g, a) = (h.take(at), l.acts.take(i));
             &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a)
-            &&& may_answer(g, cfg, l, a) && !too_small(g, cfg, l, a, current_path(g, cfg, l, a))
+            &&& may_answer(g, cfg, l, a) && !too_small(g, a, current_path(g, cfg, l, a))
             &&& owes_probe(a, PacketKind::OneRtt)
         }),
     ensures

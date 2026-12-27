@@ -13,7 +13,7 @@ use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
 #[cfg(verus_keep_ghost)]
-use crate::pathed::{lemma_pathed_strip, on_road, pathed, road};
+use crate::pathed::{is_silent, lapses, lemma_pathed_strip, on_road, pathed, road};
 use crate::recs::*;
 use crate::strip::*;
 use crate::theorem::*;
@@ -284,7 +284,7 @@ pub open spec fn whole_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
     } else {
         let a = woven(q.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
         if on_road(old, new, c) {
-            pathed(new.hist, a, b.len() as int, road(old, c), road(new, c))
+            pathed(new.hist, a, b.len() as int, lapses(old, u, new, c), road(old, c), road(new, c))
         } else {
             a
         }
@@ -398,7 +398,7 @@ pub proof fn lemma_steps_rec(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
 
 pub proof fn lemma_step_rec(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>)
     ensures
-        forall|x: int| 0 <= x < step_acts(a, act, b, addrs).len() ==> is_rec(#[trigger] step_acts(a, act, b, addrs)[x]) && !(step_acts(a, act, b, addrs)[x] is Path),
+        forall|x: int| 0 <= x < step_acts(a, act, b, addrs).len() ==> is_rec(#[trigger] step_acts(a, act, b, addrs)[x]) && !is_silent(step_acts(a, act, b, addrs)[x]),
 {
     if let LdAct::Pump { mad, .. } = act {
         if a.v.backlog.len() > 0 {
@@ -410,13 +410,13 @@ pub proof fn lemma_step_rec(a: LdState, act: LdAct, b: LdState, addrs: Map<PathI
 proof fn lemma_persist_rec(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
     ensures
         forall|x: int| 0 <= x < persist_acts(v, b, mad, addrs, n).len() ==> is_rec(#[trigger] persist_acts(v, b, mad, addrs, n)[x])
-            && !(persist_acts(v, b, mad, addrs, n)[x] is Path),
+            && !is_silent(persist_acts(v, b, mad, addrs, n)[x]),
     decreases n,
 {
     if n > 0 {
         lemma_persist_rec(v, b, mad, addrs, n - 1);
         let (xs, ys) = (persist_acts(v, b, mad, addrs, n - 1), persist_acts(v, b, mad, addrs, n));
-        assert forall|x: int| 0 <= x < ys.len() implies is_rec(#[trigger] ys[x]) && !(ys[x] is Path) by {
+        assert forall|x: int| 0 <= x < ys.len() implies is_rec(#[trigger] ys[x]) && !is_silent(ys[x]) by {
             if x < xs.len() {
                 assert(ys[x] == xs[x]);
             }
@@ -528,7 +528,7 @@ proof fn lemma_one_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b
     let a = woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
     lemma_woven_strip(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
     if on_road(old, new, c) {
-        lemma_pathed_strip(new.hist, a, b.len() as int, road(old, c), road(new, c));
+        lemma_pathed_strip(new.hist, a, b.len() as int, lapses(old, u, new, c), road(old, c), road(new, c));
         assert(a.take(b.len() as int) =~= b);
     }
 }

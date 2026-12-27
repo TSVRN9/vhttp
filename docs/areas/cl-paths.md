@@ -1,0 +1,16 @@
+# cl-paths: a client that changes address
+
+Goal: `master::act_ok` for lives of several addresses (rows mm-rec-paths, mm-path-act).
+
+| Step | What | State |
+|---|---|---|
+| 1 | The statement: `Act::Lapsed`, `left_stranded`, `path_back`, `lapse_by` (MM-176, docs/rca/2026-12-26-path-left-by-the-clock.md); the whole lives have the act (`pathed::lapses`, `pathed::lapsed`) | done |
+| 2 | `on_path` of the whole acts is the address of the active path (`road`), at every view of an open connection (`path_told::lemma_paths_named`; the slot always has an address for that path) | done, not yet in `accounts` |
+| 3 | A datagram that is no probe goes on the active path only | open |
+| 4 | `path_ok` and `lapse_ok` of each act that a run writes | open |
+| 5 | Round trip, probe timeout, bytes in flight, window and burst by address (`home_*.rs` have them of one) | open |
+
+Where the acts stand: the path timer runs before recovery's in `on_timeout`, so `Lapsed` stands first in the unit's acts, and `Path` right after it if the connection moved. A timer's unit opens no packet (`placed::lemma_lapse_quiet`), so no `seen` of an `Opened`
+is moved by it. A `Path` after a packet stands where it did (`pathed::followed`).
+
+Open in the server: row dq-superseded-challenge.

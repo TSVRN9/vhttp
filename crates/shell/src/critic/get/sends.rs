@@ -1643,7 +1643,7 @@ pub proof fn lemma_sent_act(r: Run, n: nat)
 
 proof fn lemma_sendable_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         settled(h, cfg, l, a),
         sendable(h, cfg, l, a, at, ps, gens),
     ensures
@@ -1657,7 +1657,7 @@ proof fn lemma_sendable_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 
 pub proof fn lemma_allowed_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         settled(h, cfg, l, a),
         sent_allowed(h, cfg, l, a, at, ps, gens),
     ensures
@@ -1679,6 +1679,7 @@ proof fn lemma_is_sent(r: Run, n: nat)
         assert(upto(r, n)[n - 1] == act(r, n - 1));
     }
     crate::critic::get::settles::lemma_settled(r, n);
+    crate::critic::get::state::lemma_none_stranded(r, n);
     lemma_sendable_act(hist(r), r.cfg, life(r), upto(r, n), out_at(r, n), act(r, n as int)->Sent_ps, act(r, n as int)->Sent_gens);
 }
 

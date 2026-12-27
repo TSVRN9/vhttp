@@ -104,7 +104,7 @@ use crate::settling::tame;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_late::unfired;
 #[cfg(verus_keep_ghost)]
-use crate::pathed::{on_road, pathed, road};
+use crate::pathed::{lapses, on_road, pathed, road};
 
 verus! {
 
@@ -326,7 +326,7 @@ proof fn lemma_owes_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServ
         }
     }
     if on_road(old, new, c) {
-        crate::pathed_probe::lemma_pathed_owes(new.hist, h, cfg, l, woven(r, m, u is Transmit, o, b, xs), b.len() as int, road(old, c), road(new, c), r.now_state());
+        crate::pathed_probe::lemma_pathed_owes(new.hist, h, cfg, l, woven(r, m, u is Transmit, o, b, xs), b.len() as int, lapses(old, u, new, c), road(old, c), road(new, c), r.now_state());
     }
 }
 

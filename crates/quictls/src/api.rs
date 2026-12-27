@@ -1003,6 +1003,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
         !c.v_td_pending(),
         !quic::conn::v_rec_backlog(c),
         crate::api_spec::qs_view::tp_told(c, t),
+        quic::api_spec::road::on_held(c),
         quic::rfc_conn::conn_lawful(c),
     ensures
         q == qs_around(h3s_around(c), t),
@@ -1218,6 +1219,7 @@ proof fn sat_qs_receive_ends(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQ
         crate::api_spec::qs_tls::ran_ok(old.log, old.tls),
         crate::api_spec::tls_broke::unbroken(new),
         crate::api_spec::qs_credit::few_told(new),
+        quic::api_spec::road::on_held(new.v_conn_spec()),
         crate::api_spec::qs_gone::gone_told(new),
     ensures
         receive_step(old, d, path, now, r, new, Seq::empty()),
@@ -1320,6 +1322,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         // settle's h3 pump starts nothing (QSG-G8 names the pump step; this witness keeps h3 unstarted)
         !h3s_can_start(c1),
         h3s_conn_refl(c1),
+        quic::api_spec::road::on_held(c1),
         d.len() <= integ_limit(),
         // TLS is handed every unread byte (S4, `feed_stop`), so a step at which nothing moves has none
         c1.v_phase_spec() is Open ==> v_crypto_drained(c1, PacketKind::Initial) && v_crypto_drained(c1, PacketKind::Handshake),
@@ -1593,6 +1596,8 @@ pub proof fn sat_QuicServerApi(
         crate::api_spec::qs_view::tp_told(cp, t),
         crate::api_spec::qs_view::tp_told(c, t),
         quic::rfc_conn::conn_lawful(c),
+        quic::api_spec::road::on_held(cr),
+        quic::api_spec::road::on_held(c),
         quic::rfc_conn::conn_lawful(cr),
         crate::api_spec::qs_view::tp_told(cr, t),
         crate::api_spec::qs_view::tp_told(ct, t),

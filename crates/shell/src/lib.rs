@@ -446,6 +446,8 @@ pub mod draws;
 pub mod recovered;
 pub mod ran;
 pub mod recs;
+#[cfg(verus_keep_ghost)]
+pub mod path_told;
 pub mod pathed;
 #[cfg(verus_keep_ghost)]
 pub mod pathed_probe;

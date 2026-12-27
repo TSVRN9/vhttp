@@ -22,6 +22,9 @@ pub mod ended;
 /// Proof only: the connection follows its client (RFC 9000 §9.3).
 #[cfg(verus_keep_ghost)]
 pub mod followed;
+/// Proof only: what else moves its path (RFC 9000 §9.3.2).
+#[cfg(verus_keep_ghost)]
+pub mod path_still;
 pub mod keys;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

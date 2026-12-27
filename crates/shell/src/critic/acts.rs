@@ -82,7 +82,7 @@ proof fn lemma_opened_in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     requires
         a.len() > 0 && !(a.last() is Gone),
     ensures
-        act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }) == (may_go_on(h, cfg, l, a) && in_time(h, cfg, l, a, at, p) && opened_ok(h, cfg, l, a, at, off, gen, seen, p)),
+        act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }) == (!left_stranded(h, a) && may_go_on(h, cfg, l, a) && in_time(h, cfg, l, a, at, p) && opened_ok(h, cfg, l, a, at, off, gen, seen, p)),
 {
     hide(opened_ok);
     reveal(in_time);
@@ -133,6 +133,7 @@ pub proof fn lemma_kept_packet_lost_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         a.len() > 0 && !(a.last() is Gone),
         p.kind is OneRtt,
         !hs_complete(h, cfg, l, before_tick(a)),
+        !left_stranded(h, a),
         may_go_on(h, cfg, l, a),
         opened_ok(h, cfg, l, a, at, off, gen, seen, p),
     ensures

@@ -167,7 +167,7 @@ pub proof fn lemma_second_ack_unsampled_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
 /// MM-46 (fixed), which was too strict: a burst at its limit (RFC 9002 §7.7) lets the window grow as a full window does.
 pub proof fn lemma_paced_window_stays_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y),
         is_acked(a, k, pn),
         burst_most(h, a) + MAX_DATAGRAM > quic::api::recovery::BURST,

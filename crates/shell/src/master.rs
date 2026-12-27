@@ -117,8 +117,10 @@ pub enum Act {
     Persist { to: Addr },
     /// The path to `to`, never validated, is forgotten to make room for another.
     Dropped { to: Addr },
+    /// The PATH_CHALLENGEs out to the addresses `of` had no answer in time, and it is waited for no longer (RFC 9000 §8.2.4).
+    Lapsed { of: ISet<Addr> },
     /// The connection goes on on the path to `to`, not on that of the packet just opened: no connection ID of the client's is left for that one,
-    /// or it is too small for a QUIC packet (RFC 9000 §9.5, §14.2).
+    /// or it is too small for a QUIC packet (RFC 9000 §9.5, §14.2); or not on the one whose validation has just failed (§9.3.2).
     Path { to: Addr },
     /// The datagram `h[at]`, with the key generation of each packet.
     Sent { at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat> },
@@ -160,6 +162,12 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
     &&& a.len() > 0 ==> !(a.last() is Gone)
     // what a packet's ACK frames decide is decided before anything else happens
     &&& x is Tick || x is Opened || x is Sent ==> settled(h, cfg, l, a) || ending(h, cfg, l, a)
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+    //# To protect the connection from failing due to such a spurious
+    //# migration, an endpoint MUST revert to using the last validated peer
+    //# address when validation of a new peer address fails.
+    // at once: nothing is sent to it first
+    &&& !(x is Path || x is Gone) ==> !left_stranded(h, a)
     &&& match x {
         Act::Tick { at } => 0 <= at < h.len() && h[at] is Clock,
         Act::Opened { at, off, gen, seen, p } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && opened_ok(h, cfg, l, a, at, off, gen, seen, p),
@@ -175,6 +183,7 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         Act::Counted { k, pn, grow } => find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y) && (grow ==> is_acked(a, k, pn)
             && window_met(h, cfg, l, a, k, pn)),
         Act::Dropped { to } => drop_ok(h, cfg, l, a, to),
+        Act::Lapsed { of } => all_lapse(h, cfg, l, a, of),
         Act::Path { to } => path_ok(h, cfg, l, a, to),
         Act::Pto { k } => (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && probe_let(h, cfg, l, a),
         Act::Persist { to } => lasts_anew(h, cfg, l, a, to),

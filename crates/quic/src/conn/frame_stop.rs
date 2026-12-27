@@ -828,7 +828,9 @@ pub open spec fn conn_marked(old: SpecConn, new: SpecConn, path: PathId, len: us
         exists|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, new, err, took)
             && err_new(old, new, len, ps, n, err, took)
     } else {
-        forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i]
+        &&& forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i]
+        // RFC 9000 §9.3: with no packet, the connection stays on its path
+        &&& old.v_phase_spec() is Open && new.v_phase_spec() is Open ==> new.paths.paths.active_spec() == old.paths.paths.active_spec()
     }
     &&& conn_firsts(old, new, len, ps, err, took)
 }
@@ -1079,6 +1081,7 @@ pub open spec fn conn_counted(old: SpecConn, path: PathId, len: usize, v0: SpecC
     &&& gate_kept(old, v0, path, len)
     &&& no_room(v0, path) == no_room(old, path)
     &&& gate_reads(old, v0, path)
+    &&& v0.paths.paths.active_spec() == old.paths.paths.active_spec()
 }
 
 /// What the gate reads beside the records of packet numbers and our connection IDs is as in `v`.
@@ -1863,6 +1866,7 @@ impl Connection {
             s.phase_spec() == o.phase_spec(),
             s.pns_keyed(o),
             s.paths.has(path) == o.paths.has(path),
+            s.paths.active_spec() == o.paths.active_spec(),
             gate_kept(o.view_spec(), s.view_spec(), path, len),
             gate_reads(o.view_spec(), s.view_spec(), path),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),
@@ -1903,6 +1907,7 @@ impl Connection {
             s.lc.owed_spec() == o.lc.owed_spec(),
             s.pns_keyed(o),
             s.paths.has(path) == o.paths.has(path),
+            s.paths.active_spec() == o.paths.active_spec(),
             gate_kept(o.view_spec(), s.view_spec(), path, len),
             gate_reads(o.view_spec(), s.view_spec(), path),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),

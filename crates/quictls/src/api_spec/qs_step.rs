@@ -153,6 +153,8 @@ pub open spec fn receive_step(
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
     &&& gone_told(new)
+    // RFC 9000 §9.3: it holds the path it sends on.
+    &&& quic::api_spec::road::on_held(new.v_conn_spec())
     &&& h3s_held_ok(new.h3s)
     // While it is open and TLS gave the 1-RTT keys, it holds them (so the integrity limit is counted: `qsg/limit.rs`).
     &&& super::qs_keyed::keyed(new)
@@ -390,6 +392,8 @@ pub open spec fn accepted_ok(
     &&& res is None ==> allowed_accept_err(d, tp, accept_keys(d))
     // C34 (ruling COORD-R6): nothing owed yet is lost.
     &&& res matches Some(q) ==> h3s_held_ok(q.h3s)
+    // RFC 9000 §9.3: it holds the path it sends on.
+    &&& res matches Some(q) ==> quic::api_spec::road::on_held(q.v_conn_spec())
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.2
@@ -559,6 +563,8 @@ pub open spec fn pump_step(
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
     &&& gone_told(new)
+    // RFC 9000 §9.3: it holds the path it sends on.
+    &&& quic::api_spec::road::on_held(new.v_conn_spec())
     // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.
     &&& timer_told(old)
     // They are 1-RTT packets, taken as the handshake completed in this call (RFC 9001 §5.7).

@@ -12,7 +12,7 @@ verus! {
 
 /// An act of loss recovery alone, or the path the connection went on at: what `woven.rs` puts into a life.
 pub open spec fn is_rec(x: Act) -> bool {
-    x is Acked || x is Lost || x is Counted || x is Pto || x is Persist || x is Path
+    x is Acked || x is Lost || x is Counted || x is Pto || x is Persist || x is Path || x is Lapsed
 }
 
 /// `x`, wherever it stands.

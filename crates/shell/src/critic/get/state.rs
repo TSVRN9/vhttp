@@ -271,6 +271,35 @@ pub proof fn lemma_unchallenged(r: Run, n: nat)
     }
 }
 
+/// No validation failed, so there is no path to leave.
+pub proof fn lemma_none_stranded(r: Run, n: nat)
+    requires
+        within(r, n),
+    ensures
+        !left_stranded(hist(r), upto(r, n)),
+{
+    if n > 0 {
+        lemma_each(n - 1);
+    }
+    crate::critic::lawful::lemma_not_stranded(hist(r), upto(r, n));
+}
+
+/// So no answer is waited for.
+pub proof fn lemma_none_out(r: Run, n: nat)
+    requires
+        within(r, n),
+    ensures
+        forall|i: int, d: Seq<u8>, x: Addr| !#[trigger] out_at(hist(r), upto(r, n), i, d, x),
+        forall|t: int| !#[trigger] lapse_by(hist(r), r.cfg, life(r), upto(r, n), t),
+{
+    lemma_unchallenged(r, n);
+    assert forall|i: int, d: Seq<u8>, x: Addr| !#[trigger] out_at(hist(r), upto(r, n), i, d, x) by {
+        if out_at(hist(r), upto(r, n), i, d, x) {
+            crate::asked_from::lemma_asks_challenged(hist(r), upto(r, n), i, d, x);
+        }
+    }
+}
+
 pub proof fn lemma_path(r: Run, n: nat)
     requires
         1 <= n,
@@ -284,10 +313,8 @@ pub proof fn lemma_path(r: Run, n: nat)
     lemma_upto(r, m);
     lemma_event(r);
     lemma_each(m as int);
-    lemma_unchallenged(r, n);
     if n > 1 {
         lemma_path(r, m);
-        assert(!given_up(hist(r), r.cfg, life(r), upto(r, n), r.from));
     }
 }
 

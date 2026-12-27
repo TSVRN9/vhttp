@@ -98,7 +98,7 @@ use quic::api_spec::ld_late::unfired;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{ld_by, LdCause};
 #[cfg(verus_keep_ghost)]
-use crate::pathed::{on_road, pathed, road};
+use crate::pathed::{lapses, on_road, pathed, road};
 
 verus! {
 
@@ -172,7 +172,7 @@ proof fn lemma_probe_on(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
     }
     lemma_probe_woven(h, n, u is Transmit, z, fs[j], xs, m);
     if on_road(old, new, c) {
-        crate::pathed_probe::lemma_pathed_probes(new.hist, woven(n, m, u is Transmit, z, fs[j], xs), fs[j].len() as int, road(old, c), road(new, c), n.now_state());
+        crate::pathed_probe::lemma_pathed_probes(new.hist, woven(n, m, u is Transmit, z, fs[j], xs), fs[j].len() as int, lapses(old, u, new, c), road(old, c), road(new, c), n.now_state());
     }
 }
 

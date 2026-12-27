@@ -118,6 +118,19 @@ pub proof fn lemma_asks_frame(h: Seq<Ev>, a: Seq<Act>, i: int, d: Seq<u8>, x: Ad
     }
 }
 
+/// Who sent a challenge to `x`, `challenged` it, whether or not the answer came.
+pub proof fn lemma_asks_challenged(h: Seq<Ev>, a: Seq<Act>, i: int, d: Seq<u8>, x: Addr)
+    requires
+        asks_at(h, a, i, d, x),
+    ensures
+        challenged(h, a, i, x, times_in(frames_in(h, a), SpecFrame::PathResponse(d)) > 0),
+{
+    let ps = a[i]->Sent_ps;
+    let j = choose|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).frames.contains(SpecFrame::PathChallenge(d));
+    let k = lemma_frame_there(0, x, ps, j, SpecFrame::PathChallenge(d));
+    assert(frames_of(0, x, ps)[k].f == SpecFrame::PathChallenge(d));
+}
+
 proof fn lemma_frame_there(now: u64, to: Addr, ps: Seq<quic::datagram::SpecOutPacket>, j: int, f: SpecFrame) -> (k: int)
     requires
         0 <= j < ps.len(),

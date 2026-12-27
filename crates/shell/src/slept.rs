@@ -621,6 +621,7 @@ proof fn lemma_whole_tick(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     let q = new.slots[c].q.h3s.conn;
     lemma_woven_tick(q.ld, new.slots[c].addrs, b, at);
     crate::pathed::lemma_pathed_still(new.hist, b.push(Act::Tick { at }), b.len() as int, crate::pathed::road(old, c), crate::pathed::road(new, c));
+    crate::pathed::lemma_lapses_none(old, u, new, c);
     reveal(whole_next);
     if !(q.v_phase_spec() is Open) {
         reveal_with_fuel(put_all, 2);

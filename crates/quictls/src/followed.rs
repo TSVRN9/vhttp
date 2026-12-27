@@ -45,6 +45,7 @@ pub open spec fn rx_ends(o: SpecConn, n: SpecConn) -> bool {
 #[verifier::opaque]
 pub open spec fn passed(o: SpecConn, n: SpecConn, path: PathId) -> bool {
     &&& rx_followed(o, n, path)
+    &&& rx_still(o, n)
     &&& rx_ends(o, n)
     &&& o.rx_log.is_prefix_of(n.rx_log)
     &&& forall|i: int| o.rx_log.len() <= i < n.rx_log.len() ==> o.v_live((#[trigger] n.rx_log[i]).p.kind)
@@ -59,7 +60,7 @@ pub open spec fn stood(o: SpecConn, n: SpecConn) -> bool {
 
 /// What a call says of the packets it processed on `path`.
 pub open spec fn came_along(o: SpecConn, n: SpecConn, path: PathId) -> bool {
-    rx_followed(o, n, path) && rx_ends(o, n)
+    rx_followed(o, n, path) && rx_still(o, n) && rx_ends(o, n)
 }
 
 proof fn lemma_told_quiet(a: SpecConn, b: SpecConn, c: SpecConn, path: PathId)
@@ -70,6 +71,7 @@ proof fn lemma_told_quiet(a: SpecConn, b: SpecConn, c: SpecConn, path: PathId)
         came_along(a, c, path),
         passed(a, b, path) ==> passed(a, c, path),
 {
+    reveal(rx_still);
     reveal(rx_ends);
     reveal(passed);
     lemma_followed_quiet(a, b, c, path);
@@ -83,6 +85,7 @@ proof fn lemma_told_none(a: SpecConn, b: SpecConn, path: PathId)
         came_along(a, b, path),
         passed(a, b, path),
 {
+    reveal(rx_still);
     reveal(rx_ends);
     reveal(passed);
     reveal(rx_followed);
@@ -97,6 +100,7 @@ proof fn lemma_told_next(a: SpecConn, b: SpecConn, c: SpecConn, path: PathId)
     ensures
         came_along(a, c, path),
 {
+    reveal(rx_still);
     reveal(rx_ends);
     reveal(passed);
     let (x, y) = (b.rx_log, c.rx_log);
@@ -167,6 +171,7 @@ proof fn lemma_passed_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize, 
     let took = crate::qsg::logrx::lemma_rx_took(o, n, path, len, ps, e, now, rand);
     let (t, sent) = (quic::rfc_conn::rx_time(o, now), o.out_log.len());
     lemma_dgram_followed(o, n, path, len, t, sent, ps, e, took);
+    quic::api_spec::followed::lemma_dgram_still(o, n, path, len, t, sent, ps, e, took);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_dgram_in(n, o, ps, took, e);
     lemma_marked_live(o, path, t, sent, ps, took);
     let a = marked_pkts(path, t, sent, ps, took);
@@ -354,6 +359,7 @@ proof fn lemma_told_after(a: SpecConn, b: SpecConn, c: SpecConn, path: PathId)
     ensures
         came_along(a, c, path),
 {
+    reveal(rx_still);
     reveal(rx_ends);
     reveal(rx_followed);
 }

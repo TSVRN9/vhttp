@@ -14,7 +14,15 @@ use crate::heard::*;
 use crate::lives::*;
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
-use crate::pathed::{last_opened, lemma_last_opened, lemma_turned_strip, on_road, pathed, road, turned};
+use crate::home_full::{goes_on, lemma_on_woven, puts_all, steps_all};
+#[cfg(verus_keep_ghost)]
+use crate::home_unit::{acts_as, hears, lemma_more_quiet};
+#[cfg(verus_keep_ghost)]
+use crate::home_run::sent_or_said;
+#[cfg(verus_keep_ghost)]
+use crate::judged_run::{lemma_unit_at, lemma_unit_before, unit_at};
+#[cfg(verus_keep_ghost)]
+use crate::pathed::{followed, is_silent, lapsed, lapses, last_opened, lemma_last_opened, lemma_turned_strip, on_road, pathed, road, turned};
 #[cfg(verus_keep_ghost)]
 use crate::plain::{all_plain, lemma_plain_upto};
 use crate::strip::*;
@@ -195,25 +203,26 @@ pub open spec fn none_since(b: Seq<Act>, i: int) -> bool {
 
 /// Act `m` of `b`, once an act `Path` stands at `i`.
 #[verifier::spinoff_prover]
-proof fn lemma_fit_turned(a: Seq<Act>, b: Seq<Act>, i: int, to: Addr, m: int)
+proof fn lemma_fit_turned(a: Seq<Act>, b: Seq<Act>, i: int, y: Act, m: int)
     requires
+        is_silent(y),
         0 <= i <= b.len(),
         0 <= m <= b.len(),
         m != i,
         none_since(b, i),
         fit_at(a, b, if m < i { m } else { m - 1 }),
     ensures
-        fit_at(a, turned(b, i, to), m),
+        fit_at(a, turned(b, i, y), m),
 {
     hide(strip);
     hide(upto);
-    let d = turned(b, i, to);
+    let d = turned(b, i, y);
     if m < i {
         assert(d[m] == b[m] && d.take(m) =~= b.take(m));
     } else {
         assert(d[m] == b[m - 1]);
-        assert(d.take(m) =~= turned(b.take(m - 1), i, to));
-        lemma_turned_strip(b.take(m - 1), i, to);
+        assert(d.take(m) =~= turned(b.take(m - 1), i, y));
+        lemma_turned_strip(b.take(m - 1), i, y);
         let n = strip(b.take(m - 1)).len() as int;
         assert(!(b[m - 1] is Opened) && !(b[m - 1] is Refused));
         assert(a[n] == b[m - 1]);
@@ -222,23 +231,24 @@ proof fn lemma_fit_turned(a: Seq<Act>, b: Seq<Act>, i: int, to: Addr, m: int)
 
 /// The act that says where the connection went on (`pathed.rs`): it stands after the last packet opened, so no `seen` counts it.
 #[verifier::spinoff_prover]
-proof fn lemma_fits_turned(a: Seq<Act>, b: Seq<Act>, i: int, to: Addr)
+proof fn lemma_fits_turned(a: Seq<Act>, b: Seq<Act>, i: int, y: Act)
     requires
+        is_silent(y),
         fits(a, b),
         0 <= i <= b.len(),
         none_since(b, i),
     ensures
-        fits(a, turned(b, i, to)),
+        fits(a, turned(b, i, y)),
 {
     hide(fit_at);
     hide(strip);
     reveal(fits);
-    let d = turned(b, i, to);
-    lemma_turned_strip(b, i, to);
+    let d = turned(b, i, y);
+    lemma_turned_strip(b, i, y);
     assert forall|m: int| 0 <= m < d.len() && !is_rec(#[trigger] d[m]) implies fit_at(a, d, m) by {
         if m != i {
             assert(d[m] == b[if m < i { m } else { m - 1 }]);
-            lemma_fit_turned(a, b, i, to, m);
+            lemma_fit_turned(a, b, i, y, m);
         }
     }
 }
@@ -250,15 +260,15 @@ pub open spec fn none_bad(a: Seq<Act>) -> bool {
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_fits_pathed(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, n: int, from: Addr, to: Addr)
+proof fn lemma_fits_followed(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, n: int, from: Addr, to: Addr)
     requires
         fits(a, b),
         none_bad(a),
         0 <= n,
     ensures
-        fits(a, pathed(h, b, n, from, to)),
+        fits(a, followed(h, b, n, from, to)),
 {
-    reveal(pathed);
+    reveal(followed);
     lemma_last_opened(b, n);
     let i = last_opened(b, n);
     if i > 0 {
@@ -270,7 +280,95 @@ proof fn lemma_fits_pathed(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, n: int, from: A
                 assert(a[strip(b.take(m)).len() as int] is Refused);
             }
         }
-        lemma_fits_turned(a, b, i, to);
+        lemma_fits_turned(a, b, i, Act::Path { to });
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_fits_pathed(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, n: int, of: ISet<Addr>, from: Addr, to: Addr)
+    requires
+        fits(a, b),
+        none_bad(a),
+        0 <= n,
+        // no packet is opened or refused in a unit that gives up a challenge
+        of != ISet::<Addr>::empty() ==> forall|m: int| n <= m < b.len() ==> !((#[trigger] b[m]) is Opened),
+    ensures
+        fits(a, pathed(h, b, n, of, from, to)),
+{
+    reveal(pathed);
+    if of == ISet::<Addr>::empty() {
+        lemma_fits_followed(h, a, b, n, from, to);
+    } else if 0 < n <= b.len() {
+        let (y, z) = (Act::Lapsed { of }, Act::Path { to });
+        let c = turned(b, n, y);
+        assert forall|m: int| n <= m < b.len() implies !((#[trigger] b[m]) is Opened) && !(b[m] is Refused) by {
+            reveal(fits);
+            reveal(none_bad);
+            if b[m] is Refused {
+                assert(fit_at(a, b, m));
+                assert(a[strip(b.take(m)).len() as int] is Refused);
+            }
+        }
+        lemma_fits_turned(a, b, n, y);
+        assert forall|m: int| n + 1 <= m < c.len() implies !((#[trigger] c[m]) is Opened) && !(c[m] is Refused) by {
+            assert(c[m] == b[m - 1]);
+        }
+        lemma_fits_turned(a, c, n + 1, z);
+    }
+}
+
+/// What the unit put into the life of slot `c` opened no packet, if it gave up a challenge.
+pub open spec fn lapse_quiet(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, xs: Seq<Act>) -> bool {
+    let (o, r, m) = (old.slots[c].q.h3s.conn.ld.steps.len() as int, new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
+    new.slots[c].q.h3s.conn.v_phase_spec() is Open && lapses(old, u, new, c) != ISet::<Addr>::empty() ==> goes_on(b, woven(r, m, u is Transmit, o, b, xs), |y: Act| !(y is Opened))
+}
+
+/// A timer's unit opens none.
+#[verifier::spinoff_prover]
+proof fn lemma_lapse_quiet(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, b: Seq<Act>)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        acts_as(w2, acts_next(old, u, new, w)),
+        w2.who.contains_key(c),
+    ensures
+        lapse_quiet(old, u, new, c, b, w2.ls[w2.who[c]].acts.skip(if w2.who[c] < w.ls.len() { w.ls[w2.who[c]].acts.len() as int } else { 0 })),
+{
+    if new.slots[c].q.h3s.conn.v_phase_spec() is Open && lapses(old, u, new, c) != ISet::<Addr>::empty() {
+        if !(u is Timer && old.slots.contains_key(c)) {
+            assert(lapses(old, u, new, c) =~= ISet::<Addr>::empty());
+        }
+        assert(unit_ok(old, u, new) && world_ok(old, w) && world_ok(new, w2)) by {
+            reveal(unit_at);
+        }
+        assert(old.slots.dom().contains(c) && new.slots.dom().contains(c));
+        lemma_unit_before(h, old, u, new, w, w2, c);
+        let j = w.who[c];
+        let (o, r, m) = (old.slots[c].q.h3s.conn.ld.steps.len() as int, new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
+        let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+        assert(!hears(old, u, new, c)) by {
+            reveal(hears);
+        }
+        lemma_more_quiet(old, u, new, w, w2, c);
+        let q = |y: Act| !(y is Opened);
+        assert(0 <= o <= r.steps.len()) by {
+            reveal(LdRun::grew);
+        }
+        assert(puts_all(xs, q)) by {
+            reveal(puts_all);
+            assert forall|i: int, a: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies q(#[trigger] moved(a, xs[i])) by {
+                assert(sent_or_said(xs[i]));
+            }
+        }
+        assert(steps_all(r, m, o, q)) by {
+            reveal(steps_all);
+            assert forall|v: int, y: Act| o <= v < r.steps.len() && #[trigger] step_acts(r.at(v), r.steps[v].act, r.steps[v].to, m).contains(y) implies q(y) by {
+                let ys = step_acts(r.at(v), r.steps[v].act, r.steps[v].to, m);
+                lemma_step_rec(r.at(v), r.steps[v].act, r.steps[v].to, m);
+                let i = choose|i: int| 0 <= i < ys.len() && ys[i] == y;
+                assert(is_rec(ys[i]));
+            }
+        }
+        lemma_on_woven(r, m, u is Transmit, o, b, xs, q);
     }
 }
 
@@ -280,6 +378,7 @@ proof fn lemma_fits_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a:
         fits(a, b),
         plain_acts(xs),
         new.slots[c].q.h3s.conn.v_phase_spec() is Open ==> none_bad(a + xs),
+        lapse_quiet(old, u, new, c, b, xs),
     ensures
         fits(a + xs, whole_one(old, u, new, c, b, xs)),
 {
@@ -294,7 +393,8 @@ proof fn lemma_fits_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a:
         lemma_steps_rec(r, addrs, stop(r, tx, o, xs, n), r.steps.len() as int);
         lemma_fits_join(a + xs, weave(r, addrs, tx, o, b, xs, n), run_acts(r, addrs, stop(r, tx, o, xs, n), r.steps.len() as int));
         if on_road(old, new, c) {
-            lemma_fits_pathed(new.hist, a + xs, woven(r, addrs, tx, o, b, xs), b.len() as int, road(old, c), road(new, c));
+            reveal(goes_on);
+            lemma_fits_pathed(new.hist, a + xs, woven(r, addrs, tx, o, b, xs), b.len() as int, lapses(old, u, new, c), road(old, c), road(new, c));
         }
     }
 }
@@ -330,8 +430,10 @@ proof fn lemma_opens_heard(s: SpecServer, w: World)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_fits_next(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
+proof fn lemma_fits_next(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
     requires
+        unit_at(h, old, u, new, w, w2),
+        acts_as(w2, acts_next(old, u, new, w)),
         grows(w.ls, w2.ls),
         all_plain(w2.ls),
         all_fit(w.ls, fs),
@@ -370,6 +472,7 @@ proof fn lemma_fits_next(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
     if led(w2, j) {
         assert(w2.who.contains_key(leader(w2, j)) && w2.who[leader(w2, j)] == j);
         reveal(opens_heard);
+        lemma_lapse_quiet(h, old, u, new, w, w2, leader(w2, j), b);
         lemma_fits_one(old, u, new, leader(w2, j), a, b, xs);
     } else {
         lemma_fits_all(a, b, xs);
@@ -396,9 +499,13 @@ proof fn lemma_fits_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         lemma_led_heard(h, cfg, run, units, k);
         lemma_led_known(h, cfg, run, units, k);
         lemma_opens_heard(run[k], led_of(run, units, k).0);
+        lemma_unit_at(h, cfg, run, units, k - 1);
+        assert(acts_as(led_of(run, units, k).0, acts_next(run[k - 1], units[k - 1], run[k], led_of(run, units, k - 1).0))) by {
+            reveal(led_next);
+        }
         let (w, w2, fs) = (led_of(run, units, k - 1).0, led_of(run, units, k).0, whole_of(run, units, k - 1));
         assert forall|j: int| 0 <= j < w2.ls.len() implies fits(#[trigger] w2.ls[j].acts, whole_of(run, units, k)[j]) by {
-            lemma_fits_next(run[k - 1], units[k - 1], run[k], w, w2, fs, j);
+            lemma_fits_next(h, run[k - 1], units[k - 1], run[k], w, w2, fs, j);
         }
         assert(whole_of(run, units, k).len() == w2.ls.len()) by {
             reveal(wholes);

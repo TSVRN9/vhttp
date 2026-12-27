@@ -737,7 +737,7 @@ proof fn lemma_life_judged(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
             lemma_open_starts(h, old, u, new, w, w2, fs, c);
             lemma_judged_woven(h, q.ld, new.slots[c].addrs, u is Transmit, o, b, xs, new.slots[c].addrs);
             let a = woven(q.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
-            lemma_pathed_judged(h, new.hist, a, b.len() as int, road(old, c), road(new, c));
+            lemma_pathed_judged(h, new.hist, a, b.len() as int, lapses(old, u, new, c), road(old, c), road(new, c));
         }
     }
 }

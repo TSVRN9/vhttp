@@ -207,7 +207,9 @@ pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
 #[verifier::opaque]
 pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close
-    is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n)) ==> may_go_on(h, cfg, l, l.acts.take(n))
+    &&& is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n)) ==> may_go_on(h, cfg, l, l.acts.take(n))
+    // mm-path-act: a connection whose path did not answer leaves it before it does anything else
+    &&& !(l.acts[n] is Path || l.acts[n] is Gone) ==> !left_stranded(h, l.acts.take(n))
 }
 
 /// The acts before which all that the last packet decided is done.
@@ -248,6 +250,8 @@ pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
         Act::Dropped { .. } => true,
         // mm-path-act: a run writes it (`pathed`), and why it stands there is in `roads_told`
         Act::Path { .. } => act_fine(h, cfg, l, n),
+        // ... and of the challenges it gave up, too
+        Act::Lapsed { .. } => act_fine(h, cfg, l, n),
         // e5-deadlines
         Act::Gone { .. } => gone_left(h, cfg, l, l.acts.take(n)),
     }
@@ -985,7 +989,7 @@ proof fn lemma_used_said(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, at: int, ps: 
 #[verifier::spinoff_prover]
 proof fn lemma_is_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         may_go_on(h, cfg, l, a),
         sent_allowed(h, cfg, l, a, at, ps, gens),
     ensures
@@ -1032,7 +1036,7 @@ proof fn lemma_taken_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 #[verifier::spinoff_prover]
 proof fn lemma_is_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: quic::datagram::SpecPlain)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         may_go_on(h, cfg, l, a),
         taken_fine(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
     ensures
@@ -1045,7 +1049,7 @@ proof fn lemma_is_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
 #[verifier::spinoff_prover]
 proof fn lemma_is_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: quic::datagram::SpecPlain, code: u64)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         still_up(h, cfg, l, a, Act::Refused { at, off, gen, seen, p, code }),
         taken_fine(h, cfg, l, a, Act::Refused { at, off, gen, seen, p, code }),
     ensures
@@ -1073,6 +1077,7 @@ proof fn lemma_join_first(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     reveal(may_go_on);
     reveal(taken_fine);
     reveal(crate::born_on::begun_asked);
+    reveal(left_stranded);
 }
 
 /// Before anything was sent nothing waits for a verdict.
@@ -1103,7 +1108,7 @@ proof fn lemma_is_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         ends_there(h, l) && may_go_on(h, cfg, l, l.acts.take(n)),
         0 < n < l.acts.len(),
-        !(l.acts[n - 1] is Gone),
+        !(l.acts[n - 1] is Gone) && !left_stranded(h, l.acts.take(n)),
         l.acts[n] is Tick,
     ensures
         act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
@@ -1129,7 +1134,7 @@ proof fn lemma_is_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         crypto_given(h, cfg, l),
         0 < n < l.acts.len(),
-        !(l.acts[n - 1] is Gone),
+        !(l.acts[n - 1] is Gone) && !left_stranded(h, l.acts.take(n)),
         l.acts[n] is Tls,
     ensures
         act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
@@ -1142,7 +1147,7 @@ proof fn lemma_is_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         reads_heard(h, l),
         0 < n < l.acts.len(),
-        !(l.acts[n - 1] is Gone),
+        !(l.acts[n - 1] is Gone) && !left_stranded(h, l.acts.take(n)),
         l.acts[n] is Read,
     ensures
         act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
@@ -1155,7 +1160,7 @@ proof fn lemma_is_reply(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         replies_owed(h, cfg, l),
         0 < n < l.acts.len(),
-        !(l.acts[n - 1] is Gone),
+        !(l.acts[n - 1] is Gone) && !left_stranded(h, l.acts.take(n)),
         l.acts[n] is Reply,
     ensures
         act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
@@ -1168,7 +1173,7 @@ proof fn lemma_is_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         crate::client_reset::acts_reset(h, l),
         0 < n < l.acts.len(),
-        !(l.acts[n - 1] is Gone),
+        !(l.acts[n - 1] is Gone) && !left_stranded(h, l.acts.take(n)),
         l.acts[n] is Reset,
     ensures
         act_fine(h, cfg, l, n),
@@ -1206,6 +1211,7 @@ proof fn lemma_order_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         0 < n < l.acts.len(),
     ensures
         is_turning(l.acts[n]) ==> may_go_on(h, cfg, l, l.acts.take(n)),
+        !(l.acts[n] is Path || l.acts[n] is Gone) ==> !left_stranded(h, l.acts.take(n)),
 {
     reveal(order_left);
     if stays(h, l) && !quits(l.acts, n) {
@@ -1238,7 +1244,7 @@ proof fn lemma_was_acked(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 #[verifier::spinoff_prover]
 proof fn lemma_is_acked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         ack_fine(h, cfg, l, a, k, pn),
     ensures
         act_ok(h, cfg, l, a, Act::Acked { k, pn }),
@@ -1250,7 +1256,7 @@ proof fn lemma_is_acked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pa
 proof fn lemma_is_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         0 < n < l.acts.len(),
-        !(l.acts[n - 1] is Gone),
+        !(l.acts[n - 1] is Gone) && !left_stranded(h, l.acts.take(n)),
         lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn),
         l.acts[n] is Lost,
     ensures
@@ -1314,7 +1320,7 @@ proof fn lemma_count_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
 #[verifier::spinoff_prover]
 proof fn lemma_is_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, grow: bool)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         count_fine(h, cfg, l, a, k, pn, grow),
     ensures
         act_ok(h, cfg, l, a, Act::Counted { k, pn, grow }),
@@ -1360,7 +1366,7 @@ proof fn lemma_due_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pac
 #[verifier::spinoff_prover]
 proof fn lemma_is_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a),
         probe_let(h, cfg, l, a),
     ensures
@@ -1385,7 +1391,7 @@ proof fn lemma_was_persist(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 proof fn lemma_is_persist(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         0 < n < l.acts.len(),
-        !(l.acts[n - 1] is Gone),
+        !(l.acts[n - 1] is Gone) && !left_stranded(h, l.acts.take(n)),
         lasts_anew(h, cfg, l, l.acts.take(n), l.acts[n]->Persist_to),
         l.acts[n] is Persist,
     ensures
@@ -1397,7 +1403,7 @@ proof fn lemma_is_persist(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 proof fn lemma_verdict_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         0 < n < l.acts.len(),
-        !(l.acts[n - 1] is Gone),
+        !(l.acts[n - 1] is Gone) && !left_stranded(h, l.acts.take(n)),
         verdict_left(h, cfg, l, n),
         stays(h, l) ==> ruled(h, cfg, l, n) && probes_let(h, cfg, l) && grows_met(h, cfg, l),
         l.acts[n] is Acked || l.acts[n] is Lost || l.acts[n] is Counted || l.acts[n] is Pto || l.acts[n] is Persist,
@@ -1621,7 +1627,7 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
                 reveal(none_dropped);
             }
         },
-        Act::Path { .. } => {},
+        Act::Path { .. } | Act::Lapsed { .. } => {},
     }
 }
 

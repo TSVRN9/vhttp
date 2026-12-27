@@ -176,6 +176,7 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-first-close-refused.md`: a datagram that elicits nothing could go only from a connection already ending, so the close for a reason that ends nothing by itself was refused (C12).
 - `2026-12-26-close-answers-any-name.md`: a close said again was allowed only for a datagram to an ID the client had been told, though the server may answer whatever it attributes to the connection (C12).
 - `2026-12-26-second-packet-refused.md`: a packet refused behind one of the same datagram that HTTP/3 objects to counted as refused after the connection had to end, so a lawful server was refused (C12).
+- `2026-12-26-path-left-by-the-clock.md`: the master statement moved a connection back to its last validated address by the clock alone, so a server whose timer was served a moment later was refused; giving up a challenge is an act now, `Lapsed` (C12).
 - `2026-12-26-equal-draws-refused.md`: a PATH_CHALLENGE whose random data happened to equal an earlier one's was refused, so no lawful server could be shown to keep the clause (C12).
 - `2026-12-26-close-behind-an-error.md`: the statement forbade our close to go out again when the packet in error had the client's close behind the error; the clause is now proved of the lives (C6).
 

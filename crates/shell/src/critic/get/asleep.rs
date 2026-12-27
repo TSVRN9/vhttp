@@ -275,6 +275,7 @@ proof fn lemma_wakes(r: Run, u: u64)
     lemma_calm(r, 15);
     assert forall|t: int| #[trigger] due_at(h, r.cfg, l, a, t) implies u <= t by {
         lemma_no_loss(r, t);
+        lemma_none_out(r, 15);
         if idle_at(h, r.cfg, l, a, true) == Some(t) {
         } else if exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, r.cfg, l, a, i) {
             let i = choose|i: int| 0 <= i < a.len() && #[trigger] unacked(h, r.cfg, l, a, i);

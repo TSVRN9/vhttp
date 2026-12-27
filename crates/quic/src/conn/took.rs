@@ -425,6 +425,7 @@ impl Connection {
             b.out_log() == o.out_log(),
             o.wf(),
             paths_idle(o.paths, b.paths),
+            b.paths.active_spec() == o.paths.active_spec(),
             c.phase_spec() is Open ==> streams_took(o.streams, b.streams, Seq::empty()),
             b.paths.ids() == o.paths.ids(),
             forall|q: PathId| #[trigger] b.paths.state_spec(q) == o.paths.state_spec(q),
@@ -788,6 +789,9 @@ impl Connection {
         assert(conn_firsts(v0, z, len, ps, e, took));
         assert(conn_marked(v0, z, path, len, ps, e, took)) by {
             reveal(conn_marked);
+            assert(ps.len() == 0 ==> v == v0) by {
+                reveal(marks_run);
+            }
             if ps.len() > 0 {
                 assert(packets_from(v0, path, len, ps, ps.len() as int, v, z, e));
                 assert(marks_from(v0, path, len, ps, ps.len() as int, v, z, e, took));

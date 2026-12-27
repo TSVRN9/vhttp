@@ -171,15 +171,17 @@ pub proof fn lemma_opened_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     requires
         opened_fine(h, cfg, l, a, at, off, gen, seen, p),
         this_turns(h, a, at),
-        a.len() > 0 ==> !(a.last() is Gone),
+        a.len() > 0 ==> !(a.last() is Gone) && !(a.last() is Lapsed),
         settled(h, cfg, l, a),
         a.len() == 0 ==> p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid) && !stopped(h, at),
     ensures
         act_fine(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
 {
+    hide(settled);
     assert(opened_ok(h, cfg, l, a, at, off, gen, seen, p)) by {
         reveal(opened_fine);
     }
+    crate::critic::lawful::lemma_not_stranded(h, a);
     lemma_allowed_open(h, cfg, l, a, at, off, gen, seen, p);
 }
 
@@ -188,6 +190,7 @@ proof fn lemma_allowed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
         opened_ok(h, cfg, l, a, at, off, gen, seen, p),
         this_turns(h, a, at),
         a.len() > 0 ==> !(a.last() is Gone),
+        !left_stranded(h, a),
         settled(h, cfg, l, a),
         a.len() == 0 ==> p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid) && !stopped(h, at),
     ensures
@@ -682,9 +685,6 @@ pub proof fn lemma_alert_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     let b = a.drop_last();
     assert(b.last() == a[0]);
     assert(current_path(h, cfg, l, b) == from);
-    assert(!given_up(h, cfg, l, a, from)) by {
-        assert forall|n: int| 0 <= n < a.len() implies !#[trigger] challenged(h, a, n, from, false) by {}
-    }
     assert(ours(h, l, a, l.odcid));
     assert(dcid_of(d) == Some(p.dcid));
     assert(time_of(h, b) == read);
@@ -1027,6 +1027,7 @@ proof fn lemma_tls_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: Spe
     lemma_alert_fed(h, a, p, ch);
     assert(tls(h, cfg, l, a.drop_last()).1.len() == 0);
     assert(tls(h, cfg, l, a).1.len() == 0);
+    crate::critic::lawful::lemma_not_stranded(h, a);
     lemma_step(h, cfg, l, a, Act::Tls { level: Level::Initial, data: ch, rand: 2 });
 }
 
@@ -1044,6 +1045,7 @@ pub proof fn lemma_alert_act_2(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlai
     let a = l.acts;
     assert(a.take(2).last() == a[1]);
     lemma_alert_sent(h, cfg, l, a.take(2), p, ch, read, pool, from, d, w, a[2]->Sent_ps, a[2]->Sent_gens);
+    crate::critic::lawful::lemma_not_stranded(h, a.take(2));
     lemma_step(h, cfg, l, a.take(2), a[2]);
 }
 
@@ -1071,7 +1073,7 @@ proof fn lemma_alert_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch
 proof fn lemma_step_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, level: Level, data: Seq<u8>, rand: int)
     requires
         a.len() > 0,
-        !(a.last() is Gone),
+        !(a.last() is Gone) && !left_stranded(h, a),
         tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
     ensures
         act_fine(h, cfg, l, a, Act::Tls { level, data, rand }),
@@ -1083,7 +1085,7 @@ proof fn lemma_step_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, level
 proof fn lemma_step_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         a.len() > 0,
-        !(a.last() is Gone),
+        !(a.last() is Gone) && !left_stranded(h, a),
         sent_allowed(h, cfg, l, a, at, ps, gens) && ending(h, cfg, l, a),
     ensures
         act_fine(h, cfg, l, a, Act::Sent { at, ps, gens }),
@@ -1095,7 +1097,7 @@ proof fn lemma_step_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
 pub proof fn lemma_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
         a.len() > 0,
-        !(a.last() is Gone),
+        !(a.last() is Gone) && !left_stranded(h, a),
         x matches Act::Tls { level, data, rand } ==> tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
         x matches Act::Sent { at, ps, gens } ==> sent_allowed(h, cfg, l, a, at, ps, gens) && ending(h, cfg, l, a),
         x is Tls || x is Sent,

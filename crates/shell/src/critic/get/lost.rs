@@ -605,9 +605,7 @@ proof fn lemma_tail_path(r: Run, n: nat)
         let m = (n - 1) as nat;
         lemma_upto(r, m);
         lemma_tail_path(r, m);
-        lemma_tail_unchallenged(r, n);
         assert(quiet(act(r, m as int)));
-        assert(!given_up(hist(r), r.cfg, life(r), upto(r, n), r.from));
     }
 }
 
@@ -748,7 +746,7 @@ proof fn lemma_resp_undecided(r: Run, n: nat)
 
 proof fn lemma_lost_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, x: Pkt)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         find_pkt(pkts(h, a), k, pn) == Some(x),
         x.counts && x.eliciting && outstanding(h, cfg, l, a, x),
         fated(h, cfg, l, a, x) is None,
@@ -772,6 +770,7 @@ proof fn lemma_loss_act(r: Run)
     lemma_resp_undecided(r, 17);
     lemma_resp_found(r);
     lemma_upto(r, 16);
+    crate::critic::lawful::lemma_not_stranded(hist(r), upto(r, 17));
     lemma_lost_step(hist(r), r.cfg, life(r), upto(r, 17), PacketKind::OneRtt, 1, pkt_of(r.t3, r.from, o_resp(r)));
 }
 
@@ -786,6 +785,7 @@ proof fn lemma_count_act(r: Run)
     lemma_tail_marks(r, 18);
     lemma_resp_found(r);
     lemma_upto(r, 17);
+    crate::critic::lawful::lemma_not_stranded(hist(r), upto(r, 18));
     crate::critic::get::settles::lemma_counted_step(
         hist(r),
         r.cfg,
@@ -1203,7 +1203,7 @@ proof fn lemma_tail_settled(r: Run)
 
 proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         settled(h, cfg, l, a),
         sendable(h, cfg, l, a, at, ps, gens),
     ensures
@@ -1285,6 +1285,7 @@ proof fn lemma_again_act(r: Run)
     lemma_again_may(r);
     lemma_tail_settled(r);
     lemma_upto(r, 18);
+    crate::critic::lawful::lemma_not_stranded(hist(r), upto(r, 19));
     lemma_sent_step(hist(r), r.cfg, life(r), upto(r, 19), 15 + z(r), just(o_again(r)), Seq::empty().push(late_gen(r)));
 }
 

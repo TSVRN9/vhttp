@@ -104,7 +104,7 @@ pub open spec fn plains(a: Seq<Act>) -> Seq<SpecPlain>
     }
 }
 
-proof fn lemma_plains_strip(a: Seq<Act>)
+pub proof fn lemma_plains_strip(a: Seq<Act>)
     ensures
         plains(strip(a)) == plains(a),
     decreases a.len(),
@@ -130,7 +130,7 @@ proof fn lemma_plains_raw(h: Seq<Ev>, a: Seq<Act>)
 }
 
 /// The packets of the first `m` acts are the first packets; if act `m - 1` opened one, it is the last of those.
-proof fn lemma_plains_take(a: Seq<Act>, m: int)
+pub proof fn lemma_plains_take(a: Seq<Act>, m: int)
     requires
         0 <= m <= a.len(),
     ensures
@@ -181,7 +181,7 @@ proof fn lemma_plains_top(a: Seq<Act>, k: PacketKind)
 }
 
 /// The whole life's packets are those its connection processed.
-proof fn lemma_plains_told(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_plains_told(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         w.who.contains_key(c),
         world_ok(s, w),
@@ -217,20 +217,20 @@ proof fn lemma_plains_told(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World,
 // The act
 // =====================================================================================================================
 
-/// The act that `pathed` puts in stands after the last packet, act `m - 1`, if the connection had to follow that and is elsewhere.
-proof fn lemma_pathed_says(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr, m: int)
+/// The act that `followed` puts in stands after the last packet, act `m - 1`, if the connection had to follow that and is elsewhere.
+proof fn lemma_followed_says(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr, m: int)
     requires
         0 <= n < m,
-        m <= pathed(h, a, n, from, to).len(),
-        follows(pathed(h, a, n, from, to).take(m)),
-        forall|i: int| m <= i < pathed(h, a, n, from, to).len() ==> !((#[trigger] pathed(h, a, n, from, to)[i]) is Opened),
-        ev_peer(h[pathed(h, a, n, from, to)[m - 1]->Opened_at]) != to,
+        m <= followed(h, a, n, from, to).len(),
+        follows(followed(h, a, n, from, to).take(m)),
+        forall|i: int| m <= i < followed(h, a, n, from, to).len() ==> !((#[trigger] followed(h, a, n, from, to)[i]) is Opened),
+        ev_peer(h[followed(h, a, n, from, to)[m - 1]->Opened_at]) != to,
     ensures
-        m < pathed(h, a, n, from, to).len(),
-        pathed(h, a, n, from, to)[m] == (Act::Path { to }),
+        m < followed(h, a, n, from, to).len(),
+        followed(h, a, n, from, to)[m] == (Act::Path { to }),
 {
-    reveal(pathed);
-    let g = pathed(h, a, n, from, to);
+    reveal(followed);
+    let g = followed(h, a, n, from, to);
     let i = last_opened(a, n);
     lemma_last_opened(a, n);
     assert(g.take(m).last() == g[m - 1]);
@@ -238,7 +238,7 @@ proof fn lemma_pathed_says(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr
         lemma_last_is(a, n, m);
         lemma_went_last(h, a, n, from, m);
     } else {
-        let b = turned(a, i, to);
+        let b = turned(a, i, Act::Path { to });
         assert(b[i] == (Act::Path { to }));
         assert(b[i - 1] == a[i - 1]);
         if m < i {
@@ -332,7 +332,7 @@ proof fn lemma_ever_on(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId, a: SpecCo
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (path: PathId)
+pub proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (path: PathId)
     requires
         unit_at(h, old, u, new, w, w2),
         amps_told(h, new, w2),
@@ -382,9 +382,16 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
     }
 }
 
-/// Every packet the unit put into the life is of its datagram.
+/// The acts of slot `c`'s life after a unit, before `pathed`.
+pub open spec fn unpathed(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId) -> Seq<Act> {
+    let j = w.who[c];
+    let q = new.slots[c].q.h3s.conn;
+    woven(q.ld, new.slots[c].addrs, u is Transmit, old.slots[c].q.h3s.conn.ld.steps.len() as int, fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int))
+}
+
+/// Every packet the unit put into the life is of its datagram, and nothing there says where the connection is but what `pathed` puts in.
 #[verifier::spinoff_prover]
-proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, h: Seq<Ev>, c: ConnId)
+pub proof fn lemma_new_woven(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, h: Seq<Ev>, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         acts_as(w2, acts_next(old, u, new, w)),
@@ -393,9 +400,15 @@ proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w
     ensures
         ({
             let j = w.who[c];
-            let a = whole_next(old, u, new, w, w2, fs)[j];
+            let a = unpathed(old, u, new, w, w2, fs, c);
+            &&& whole_next(old, u, new, w, w2, fs)[j] == if on_road(old, new, c) {
+                pathed(new.hist, a, fs[j].len() as int, lapses(old, u, new, c), road(old, c), road(new, c))
+            } else {
+                a
+            }
             &&& fs[j].len() <= a.len() && a.take(fs[j].len() as int) == fs[j]
-            &&& forall|i: int| fs[j].len() <= i < a.len() && (#[trigger] a[i]) is Opened ==> hears(old, u, new, c) && a[i]->Opened_at == unit_ix(old, u, w, c)
+            &&& forall|i: int| fs[j].len() <= i < a.len() ==> !is_silent(#[trigger] a[i]) && (a[i] is Opened ==> hears(old, u, new, c) && a[i]->Opened_at
+                == unit_ix(old, u, w, c))
         }),
 {
     let j = w.who[c];
@@ -410,7 +423,7 @@ proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
     let on = hears(old, u, new, c);
     let ix = unit_ix(old, u, w, c);
-    let q = |y: Act| y is Opened ==> on && y->Opened_at == ix;
+    let q = |y: Act| !is_silent(y) && (y is Opened ==> on && y->Opened_at == ix);
     assert(0 <= o <= r.steps.len()) by {
         reveal(LdRun::grew);
     }
@@ -446,34 +459,79 @@ proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w
     assert(b.len() <= a.len() && a.take(b.len() as int) == b && forall|i: int| b.len() <= i < a.len() ==> q(#[trigger] a[i])) by {
         reveal(goes_on);
     }
+}
+
+/// ... with what `pathed` puts in.
+#[verifier::spinoff_prover]
+proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, h: Seq<Ev>, c: ConnId)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        acts_as(w2, acts_next(old, u, new, w)),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ({
+            let j = w.who[c];
+            let a = whole_next(old, u, new, w, w2, fs)[j];
+            &&& fs[j].len() <= a.len() && a.take(fs[j].len() as int) == fs[j]
+            &&& forall|i: int| fs[j].len() <= i < a.len() && (#[trigger] a[i]) is Opened ==> hears(old, u, new, c) && a[i]->Opened_at == unit_ix(old, u, w, c)
+        }),
+{
+    let (j, n) = (w.who[c], fs[w.who[c]].len() as int);
+    lemma_new_woven(old, u, new, w, w2, fs, h, c);
+    let a = unpathed(old, u, new, w, w2, fs, c);
+    let on = hears(old, u, new, c);
+    let ix = unit_ix(old, u, w, c);
+    let q = |y: Act| y is Opened ==> on && y->Opened_at == ix;
     if on_road(old, new, c) {
-        lemma_pathed_all(new.hist, a, b.len() as int, road(old, c), road(new, c), q);
+        lemma_pathed_all(new.hist, a, n, lapses(old, u, new, c), road(old, c), road(new, c), q);
     }
 }
 
-/// What holds of the acts from the `n`th on, and of the act put in, holds of all from there.
-proof fn lemma_pathed_all(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr, q: spec_fn(Act) -> bool)
+/// What holds of the acts from the `n`th on, and of the acts put in, holds of all from there.
+proof fn lemma_pathed_all(h: Seq<Ev>, a: Seq<Act>, n: int, of: ISet<Addr>, from: Addr, to: Addr, q: spec_fn(Act) -> bool)
     requires
         0 <= n <= a.len(),
         forall|i: int| n <= i < a.len() ==> q(#[trigger] a[i]),
-        q(Act::Path { to }),
+        q(Act::Path { to }) && q(Act::Lapsed { of }),
     ensures
-        n <= pathed(h, a, n, from, to).len(),
-        pathed(h, a, n, from, to).take(n) == a.take(n),
-        forall|i: int| n <= i < pathed(h, a, n, from, to).len() ==> q(#[trigger] pathed(h, a, n, from, to)[i]),
+        n <= pathed(h, a, n, of, from, to).len(),
+        pathed(h, a, n, of, from, to).take(n) == a.take(n),
+        forall|i: int| n <= i < pathed(h, a, n, of, from, to).len() ==> q(#[trigger] pathed(h, a, n, of, from, to)[i]),
 {
     reveal(pathed);
+    reveal(followed);
     lemma_last_opened(a, n);
     let i = last_opened(a, n);
-    if i > 0 {
-        let b = turned(a, i, to);
-        assert(b.take(n) =~= a.take(n));
-        assert forall|m: int| n <= m < b.len() implies q(#[trigger] b[m]) by {
-            if m < i {
-                assert(b[m] == a[m]);
-            } else if m > i {
-                assert(b[m] == a[m - 1]);
-            }
+    let (y, z) = (Act::Lapsed { of }, Act::Path { to });
+    if of == ISet::<Addr>::empty() {
+        if i > 0 {
+            lemma_turned_all(a, n, i, z, q);
+        }
+    } else if n > 0 {
+        let b = turned(a, n, y);
+        lemma_turned_all(a, n, n, y, q);
+        lemma_turned_all(b, n, n + 1, z, q);
+    }
+}
+
+proof fn lemma_turned_all(a: Seq<Act>, n: int, i: int, y: Act, q: spec_fn(Act) -> bool)
+    requires
+        0 <= n <= i <= a.len(),
+        forall|m: int| n <= m < a.len() ==> q(#[trigger] a[m]),
+        q(y),
+    ensures
+        turned(a, i, y).len() == a.len() + 1,
+        turned(a, i, y).take(n) == a.take(n),
+        forall|m: int| n <= m < turned(a, i, y).len() ==> q(#[trigger] turned(a, i, y)[m]),
+{
+    let b = turned(a, i, y);
+    assert(b.take(n) =~= a.take(n));
+    assert forall|m: int| n <= m < b.len() implies q(#[trigger] b[m]) by {
+        if m < i {
+            assert(b[m] == a[m]);
+        } else if m > i {
+            assert(b[m] == a[m - 1]);
         }
     }
 }
@@ -583,13 +641,19 @@ proof fn lemma_road_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         crate::home_rtt::lemma_next_pathed(h, old, u, new, w, w2, fs, c);
         let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
         let y = woven(s.q.h3s.conn.ld, s.addrs, u is Transmit, p.ld.steps.len() as int, b, xs);
-        lemma_pathed_says(new.hist, y, n, road(old, c), road(new, c), m);
+        assert(!(u is Timer)) by {
+            assert(a[m - 1] is Opened);
+            reveal(hears);
+        }
+        lemma_lapses_none(old, u, new, c);
+        reveal(pathed);
+        lemma_followed_says(new.hist, y, n, road(old, c), road(new, c), m);
     }
 }
 
 /// What it goes by.
 #[verifier::opaque]
-spec fn road_facts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>) -> bool {
+pub open spec fn road_facts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>) -> bool {
     &&& unit_at(h, old, u, new, w, w2)
     &&& acts_as(w2, acts_next(old, u, new, w))
     &&& amps_told(h, old, w) && amps_told(h, new, w2)
@@ -626,7 +690,7 @@ proof fn lemma_road_all(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
 
 /// What unit `k` goes by: the lives and their connections at both of its views.
 #[verifier::spinoff_prover]
-proof fn lemma_road_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_road_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

@@ -79,6 +79,7 @@ What this does not say:
 - The acknowledgments and losses in a life's recovery history are not matched with the packets the life received. The history is the connection's
   own as of its last open state, or its last datagram that was no close (`recovered`, shell/recovered.rs), so none is made up beside the run; but that each acknowledgment in it is of a packet with an `Opened` act needs
   quic to say that a packet it dropped acknowledges nothing (`mm-rec-acts`; its `Ack` events do not name the marks of `conn_took_logged` yet). Two paths of a connection may have one address.
+- `Act::Lapsed` is in a run's lives where a timer's unit dropped a challenge (`pathed::lapses`); that its time had come (`lapse_ok`), and that no connection stays on the path it gave up (`left_stranded`), is not proved (`mm-path-act`).
 - `Act::Path` is in a run's lives where the connection does not follow its client, and the path table's reason is proved (`roads::roads_told`); that the reason is the RFC's by the acts (`path_ok`) is not (`mm-path-act`).
 - The lives name some things by a choice among equals: which of two equal places of a draw, and the states inside the transmit unit that ended with the connection not open (`cl-exact`).
 
@@ -193,8 +194,8 @@ Each is a question for its area: change the code, or show that the RFC allows it
 
 - The active path loses its connection ID while another validated path has one: `rewrite_active` closes silently, and
   `no_path` allows that only when no validated path is left (E5).
-- A path's challenge timer runs from the server's own PTO at the time; `given_up` takes three times the larger of the
-  current path's PTO and the new path's (RFC 9000 §8.2.4) (E5).
+- A path's challenge timer runs from the server's own PTO at the time. That it ran out is an act, `Lapsed`: not before three
+  PTOs (`lapse_ok`), and no sleep past three of the longest (`lapse_by`) (RFC 9000 §8.2.4) (E5, MM-176).
 - `errors_seen` and `asleep_ok` oblige a CONNECTION_CLOSE for every violation; the refusal paths that drop a packet with an
   error code in it must close (D2).
 - A path in a full table makes room for a new address only when it is neither validated nor in use, and its connection ID can be
@@ -393,6 +394,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-173 a packet refused behind one of the same datagram that breaks a rule of HTTP/3's was refused itself | `still_up`: judged where the datagram was taken up (RFC 9000 §11) |
 | MM-174 a close said again for a datagram to an ID the client had not been told was refused | `heard_since`: what the connection is attributed, `came_for` (RFC 9000 §10.2.1) |
 | MM-175 a server that had spent its burst on Handshake packets could not send once the handshake was complete, if the end of the client's Finished had waited in a buffer | `burst`: the `Tls` act that completes the handshake starts it again (`completes`, once in a connection: the Handshake keys go, RFC 9002 §6.4, RFC 9001 §4.9.2), and no other act of TLS's |
+| MM-176 a connection was back at its last validated address by the clock alone, so one that went back by its own timer, later, was refused, and so was all it did in between | `Act::Lapsed` says when a validation was given up (`lapse_ok`, RFC 9000 §8.2.4); right after it the connection leaves the path or ends (`left_stranded`, §9.3.2 MUST), to the address validated last (`back_to`); it wakes for it (`lapse_by`) |
 | MM-151 bytes past the end of a stream that HTTP/3 had read to its end were owed a reading for ever | `Duty::Read`: `!h3_read(a, id).1` (RFC 9000 §4.5) |
 | MM-164 a request stream we reset was over while the reset was on its way, or while its response waited behind others | `stream_over`: the reset is acknowledged, and nothing of ours waits to be sent (RFC 9000 §3.1) |
 | MM-160 a request that ended in a stream error behind its head was owed its response until our reset went out | `stream_error` in `Duty::Reply`; the reset is `Duty::Reset`'s (RFC 9114 §4.1.2) |

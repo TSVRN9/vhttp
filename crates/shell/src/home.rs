@@ -163,25 +163,6 @@ pub proof fn lemma_home_confirms(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
     }
 }
 
-proof fn lemma_home_last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, x: Addr)
-    requires
-        homebody(h, a, x),
-    ensures
-        last_valid(h, cfg, l, a, n) matches Some(y) ==> y == x,
-    decreases n,
-{
-    if 0 < n <= a.len() {
-        lemma_home_last_valid(h, cfg, l, a, (n - 1) as nat, x);
-        assert forall|y: Addr| #[trigger] newly_valid(h, a, n, y) implies y == x by {
-            assert(a.take(n as int).is_prefix_of(a)) by {
-                assert(a.take(a.take(n as int).len() as int) =~= a.take(n as int));
-            }
-            lemma_home_take(h, a.take(n as int), a, x);
-            lemma_home_valid(h, a.take(n as int), x, y);
-        }
-    }
-}
-
 /// The path the connection is on is the one there is.
 pub proof fn lemma_home_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
     requires
@@ -194,7 +175,6 @@ pub proof fn lemma_home_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 {
     let b = a.drop_last();
     lemma_home_last(h, a, x);
-    lemma_home_last_valid(h, cfg, l, a, a.len(), x);
     if a.len() > 1 {
         assert(b[0] == a[0]);
         lemma_home_path(h, cfg, l, b, x);

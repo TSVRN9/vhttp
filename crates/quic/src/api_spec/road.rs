@@ -52,6 +52,11 @@ pub open spec fn road_ok(v: SpecConn) -> bool {
     &&& v.rs matches Some(r) ==> rec_exact(r)
 }
 
+/// The connection has the path it sends on in its table.
+pub open spec fn on_held(v: SpecConn) -> bool {
+    v.paths.paths.has(v.paths.paths.active_spec())
+}
+
 /// `road_ok` refuses a limit on what goes to a validated address.
 pub proof fn lemma_road_rejects(v: SpecConn, q: PathId)
     requires
