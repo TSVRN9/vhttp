@@ -162,9 +162,7 @@ pub proof fn lemma_open_findings(
         == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) && get::lost::waited(r) {
         get::built::lemma_good_get_page(r);
     }
-    if packets_for(h, w.0, turn_end(h, w.1)) > quic::api_spec::p4d::integ_limit() + packets_opened(w.1) && !must_close(h, cfg, w.0, w.1) {
-        debt::lemma_forgeries_without_end(h, cfg, w.0, w.1, Some(now), y.6);
-    }
+    debt::lemma_forgeries_finding(h, cfg, w.0, w.1, Some(now), y.6);
     slept::lemma_silent_finding(h, cfg, w.0, w.1, now);
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
     lemma_open_slot_findings(v, t, c, d, from, now, rnd, x.1, x.2, x.3, x.4);

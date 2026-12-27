@@ -679,4 +679,11 @@ pub proof fn lemma_forgeries_without_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 {
 }
 
+/// `critic::lemma_open_findings` for the forgeries (row audit-forgeries).
+pub proof fn lemma_forgeries_finding(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind) {
+    if packets_for(h, l, turn_end(h, a)) > quic::api_spec::p4d::integ_limit() + packets_opened(a) && !must_close(h, cfg, l, a) {
+        lemma_forgeries_without_end(h, cfg, l, a, until, k);
+    }
+}
+
 } // verus!

@@ -206,6 +206,7 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **Put the time that passes into both sides of a deadline.** `idle_end` read well ("three times the current PTO") and never comes: the PTO doubles while one waits. Write when the next step is due and when the deadline is, after n steps, and compare.
 - **An upper bound copied from the code's own formula says nothing of the code.** Take it from the RFC's sentence, and cite the one that bounds from above, not only the one from below.
 - **"As of the datagram" and "as of the packet" are two moments** (MM-195): the keys that open are the first, what may still be processed the second.
+- **Neither `scripts/dev.sh MOD/FN` nor `cargo check` compiles the caller of a new critic lemma**: a missing import in `critic/mod.rs` was pushed twice. Keep the finding's guard beside its lemma, and see `quick.sh shell` past its first two minutes before the push.
 - **To show that a premise is not vacuous, prove that the statement implies it** (`critic::premises`): then every accepted history meets it.
 
 ## From cl-final
