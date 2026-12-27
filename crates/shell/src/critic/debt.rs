@@ -65,7 +65,7 @@ proof fn lemma_reply_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     ensures
         debt(h, cfg, l, a, until, Duty::Reply(id)),
 {
-    hide(crate::master::http::owed_reply);
+    hide(ending);
 }
 
 #[verifier::spinoff_prover]
@@ -387,7 +387,7 @@ proof fn lemma_due_stream(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
     ensures
         debt(h, cfg, l, a, until, Duty::Stream(id, o)),
 {
-    hide(owes_stream);
+    hide(tls);
 }
 
 /// MM-101 (fixed), which was too strict: bytes that would go in one more small piece were owed at once.

@@ -270,6 +270,7 @@ pub open spec fn carried_by(h: Seq<Ev>, a: Seq<Act>, carries: spec_fn(Fr) -> boo
 }
 
 /// Byte `o` of stream `id` (or its end) is owed: never sent, or sent only in packets that were lost.
+#[verifier::opaque]
 pub open spec fn owes_stream(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, l: Life, id: u64, o: nat) -> bool {
     &&& answered(h, cfg, l, a, id) && !stream_stopped(h, a, id)
     &&& if id == 3 { o < ctrl_preamble().len() } else { o <= l.out[id].len() }
