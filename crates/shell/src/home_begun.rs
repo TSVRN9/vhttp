@@ -504,6 +504,7 @@ proof fn lemma_challenge_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         !debt(h, cfg, l, a, until, Duty::Challenge(x)),
 {
+    hide(tls::server::spec_on_crypto);
     if hs_complete(h, cfg, l, a) {
         lemma_none_left(h, cfg, l, a, x);
     }

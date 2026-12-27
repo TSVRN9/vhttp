@@ -223,7 +223,7 @@ proof fn lemma_due_probe(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     ensures
         debt(h, cfg, l, a, until, Duty::Probe(k, ptos(a, k))),
 {
-    hide(ending);
+    hide(tls::server::spec_on_crypto);
 }
 
 #[verifier::spinoff_prover]

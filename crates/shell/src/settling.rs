@@ -155,6 +155,7 @@ proof fn lemma_taken_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: in
     ensures
         to_count(h, cfg, l, a.take(m), k, pn),
 {
+    hide(tls::server::spec_on_crypto);
     reveal(to_count);
     reveal(crate::ruling::held);
     let b = a.take(m);
