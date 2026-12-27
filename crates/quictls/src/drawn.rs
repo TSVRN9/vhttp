@@ -167,27 +167,7 @@ pub proof fn lemma_frame_in(ps: Seq<SpecPlain>, i: int, j: int) -> (m: int)
     }
 }
 
-/// The client gave each token that the connection has registered with the table (RFC 9000 §10.3.1).
-pub proof fn lemma_token_given(q: SpecQuicServer, t: [u8; 16])
-    requires
-        crate::api::qs_inv(q),
-        quic::api::conn::conn_inv(q.h3s.conn),
-        q.h3s.conn.cids.tokens_registered.contains(t),
-    ensures
-        token_given(q.log, t@),
-{
-    let l = q.h3s.conn.rx_log;
-    reveal(taken_same);
-    assert(quic::rfc_tokens::token_told(l, t@)) by {
-        reveal(quic::rfc_tokens::registered_told);
-    }
-    let (i, j) = choose|i: int, j: int| #[trigger] quic::rfc_tokens::token_at(l, i, j, t@);
-    let ps = crate::api_spec::qs_link::rx_pkts(q.h3s.conn);
-    assert(ps[i] == l[i].p);
-    let m = lemma_frame_in(ps, i, j);
-}
-
-/// The same of the logs alone, the packets of one being those of the other.
+/// The client gave each token that the connection has registered with the table (RFC 9000 §10.3.1), by the logs alone.
 pub proof fn lemma_told_given(q: SpecQuicServer, t: [u8; 16])
     requires
         quic::rfc_tokens::registered_told(q.h3s.conn),

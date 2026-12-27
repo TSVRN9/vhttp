@@ -36,7 +36,7 @@ use quic::stateless::{rfc_reset_answer, rfc_reset_dcid, rfc_version_negotiation}
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_credit::plain_frames;
 #[cfg(verus_keep_ghost)]
-use quictls::drawn::{draws_of, lemma_token_given, token_given};
+use quictls::drawn::{draws_of, token_given};
 
 verus! {
 
@@ -298,25 +298,6 @@ pub proof fn lemma_frame_from(h: Seq<Ev>, a: Seq<Act>, i: int) -> (x: (int, int)
         x
     } else {
         (a.len() - 1, i - n)
-    }
-}
-
-/// And the other way.
-pub proof fn lemma_frame_there(h: Seq<Ev>, a: Seq<Act>, m: int, n: int) -> (i: int)
-    requires
-        0 <= m < a.len(),
-        a[m] matches Act::Opened { p, .. } && 0 <= n < p.frames.len(),
-    ensures
-        0 <= i < frames_in(h, a).len(),
-        frames_in(h, a)[i].f == a[m]->Opened_p.frames[n],
-    decreases a.len(),
-{
-    let b = a.drop_last();
-    if m == a.len() - 1 {
-        frames_in(h, b).len() + n
-    } else {
-        assert(b[m] == a[m]);
-        lemma_frame_there(h, b, m, n)
     }
 }
 
