@@ -262,3 +262,7 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **When the statement refuses the server, do not take the server for lawful.** Row mm-wake-backoff had the right history and blamed the statement; run it on, to the end, before you say who is wrong; and look at what quiche, quinn and ngtcp2 do with the same sentence.
 - **A clause that asks "did it answer in time" needs the client that was not there to answer**: gone to another address, back again, or silent.
 - **Search the rows and RCAs of the sibling branches first** (`git show origin/BRANCH:docs/carryovers.tsv`): seven of fourteen candidates were known or settled there.
+
+## From cl-earlier
+- **Before you make the server send less (none while one is out), find the duties that are judged later than the server decides.** `owes_left` asks at the wait whether a challenge is out; the server asked at the move. One that expires in
+  between is owed and never sent (row mm-left-outlived), though no proof fails: the duty over those lives is not proved yet.

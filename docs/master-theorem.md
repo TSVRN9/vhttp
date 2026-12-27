@@ -56,7 +56,7 @@ Mended in the statement: where the connection is once a challenge had no answer.
 
 No longer among them: the idle timeout of a client that vanishes with a packet of ours unacknowledged, which never came. The server was at fault, and for a day the statement was too, when `idle_at` had the PTO's backoff. Now three PTOs are three of RFC 9002 §6.2.1's periods without the backoff of the probes, in the server and in both bounds of the statement (row mm-idle-endless, docs/rca/2026-12-26-idle-timeout-that-never-comes.md).
 
-A fault of the server keeps `acts_allowed` from being provable of a client with several addresses, whatever becomes of the statement: it takes the answer to its newest challenge alone (row mm-earlier-answer). Another is mended: to a silent client its validation of a path never failed (row mm-validation-endless).
+Two faults of the server that kept `acts_allowed` from being provable of a client with several addresses are mended: it took the answer to its newest challenge alone (row mm-earlier-answer), and to a silent client its validation of a path never failed (row mm-validation-endless).
 
 `asides_few`, the other condition in `mastered`, is not left to prove: it is that `stop` and `part` were called as `shell::run` calls them, and `run` proves it of a server fresh from `boot`.
 That `unproved` can be met as a whole is proved of a server just booted alone (`assembly::lemma_unproved_boot`). Its five premises on the history and the lives hold also of a served GET, and of every history
