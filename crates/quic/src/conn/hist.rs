@@ -84,7 +84,7 @@ pub(crate) open spec fn cid_in_use(ps: Paths, c: Seq<u8>) -> bool {
 /// held by a path from which the peer's reuse leads to `q`.
 pub(crate) open spec fn cid_grant_ok(ps: Paths, e: Seq<PeerEntry>, rc: Map<u64, (Seq<u8>, Option<[u8; 16]>)>, q: PathId, c: Seq<u8>) -> bool {
     ||| exists|r: PathId| #[trigger] cid_held(ps, r, c) && cid_rebound(ps, r, q)
-    ||| crate::cid::peer_has_cid(e, c) && (cid_once(rc, c) ==> forall|r: PathId| #[trigger] cid_held(ps, r, c) ==> r == q)
+    ||| crate::cid::peer_has_cid(e, c) && (c.len() > 0 && cid_once(rc, c) ==> forall|r: PathId| #[trigger] cid_held(ps, r, c) ==> r == q)
 }
 
 
@@ -146,7 +146,7 @@ pub(super) proof fn lemma_hist_paths(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: 
     assert forall|q: PathId, x: Seq<u8>| a.ever(q) && #[trigger] a.path(q).peer_dcids.contains(x) implies b.path(q).peer_dcids.contains(x) by {
         assert(b.ever(q));
     }
-    assert forall|x: Seq<u8>| cid_once(rc, x) implies #[trigger] cid_joined(b, x) by {
+    assert forall|x: Seq<u8>| x.len() > 0 && cid_once(rc, x) implies #[trigger] cid_joined(b, x) by {
         assert(cid_joined(a, x));
         reveal(cid_joined);
         assert forall|s: spec_fn(PathId) -> bool, p: PathId, z: PathId| #[trigger] cid_parted(b, x, s, p, z) implies cid_crossing(b, x, s) by {
@@ -189,7 +189,7 @@ pub(super) proof fn lemma_hist_cids(ps: Paths, e0: Seq<PeerEntry>, rc0: CidRec, 
             assert(rc1.dom().contains(s) && rc1.dom().contains(t));
         }
     }
-    assert forall|x: Seq<u8>| cid_once(rc1, x) implies #[trigger] cid_joined(ps, x) by {
+    assert forall|x: Seq<u8>| x.len() > 0 && cid_once(rc1, x) implies #[trigger] cid_joined(ps, x) by {
         assert(cid_once(rc0, x));
     }
     if !closed {
@@ -304,7 +304,7 @@ pub(super) proof fn lemma_hist_set(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: Ci
         assert(b.ever(r));
     }
     assert(cid_hist_grew(a, b));
-    assert forall|x: Seq<u8>| cid_once(rc, x) implies #[trigger] cid_joined(b, x) by {
+    assert forall|x: Seq<u8>| x.len() > 0 && cid_once(rc, x) implies #[trigger] cid_joined(b, x) by {
         assert(cid_joined(a, x));
         if d is Some && !closed {
             let c = d->0;
@@ -567,7 +567,7 @@ impl Connection {
         assert forall|i: int, a: int, j: int, b: int|
             0 <= i < log.len() && 0 <= a < log[i].packets.len() && 0 <= j < log.len() && 0 <= b < log[j].packets.len()
                 && (#[trigger] log[i].packets[a]).dcid == (#[trigger] log[j].packets[b]).dcid
-                && cid_once(self.peer_cids.received_cids(), log[i].packets[a].dcid) implies log[i].path == log[j].path
+                && log[i].packets[a].dcid.len() > 0 && cid_once(self.peer_cids.received_cids(), log[i].packets[a].dcid) implies log[i].path == log[j].path
             || exists|ch: Seq<PathId>| #[trigger] cid_chain(ps, log[i].packets[a].dcid, ch, log[i].path, log[j].path) by {
             let c = log[i].packets[a].dcid;
             assert(dgram_held(ps, log[i]) && dgram_held(ps, log[j]));

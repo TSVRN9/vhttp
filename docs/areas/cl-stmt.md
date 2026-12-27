@@ -4,7 +4,7 @@
 |---|---|---|
 | mm-burst-used | MM-140, `Counted` in `act_ok`: `window_met` | done |
 | mm-pto-room | MM-141, `Pto` in `act_ok`: `probe_let` | done |
-| mm-persist-once | MM-142, `Persist` in `act_ok`: `lasts_anew`; of our lives, row mm-persist-anew | done |
+| mm-persist-once | MM-142, `Persist` in `act_ok`: `lasts_anew`; of our lives, row mm-persist-anew (closed, cl-recacts2) | done |
 | mm-loss-frames | MM-143, `loss_wait`: `waited`, a packet's ACK frames one by one | done; proved of our lives for any packet |
 | mm-active-path | MM-144, `Act::Path`, `path_ok`: the connection stays where it was; that a run writes it, row mm-path-act | done |
 | cl-closes, first history | MM-145, `must_close`: `app_ends`, `request_ends` | done; that our server keeps it, row mm-end-request |

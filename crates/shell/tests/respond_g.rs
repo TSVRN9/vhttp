@@ -91,17 +91,20 @@ impl ServerCertVerifier for Verifier {
     }
 }
 
-/// The client's transport parameters (preflight C2): `initial_source_connection_id` C1,
+/// The client's transport parameters (preflight C2): `initial_source_connection_id` `scid`,
 /// `active_connection_id_limit` 4, `initial_max_streams_uni` 3, `initial_max_data` 65536,
 /// `initial_max_stream_data_uni` 16384, `initial_max_stream_data_bidi_local` 16384 (so the server can answer a request).
-fn client_tp() -> Vec<u8> {
-    qc::hex("0f08c1c1c1c1c1c1c1c1 0e0104 090103 040480010000 070480004000 050480004000")
+fn client_tp(scid: &[u8]) -> Vec<u8> {
+    let mut tp = vec![0x0f, scid.len() as u8];
+    tp.extend_from_slice(scid);
+    tp.extend(qc::hex("0e0104 090103 040480010000 070480004000 050480004000"));
+    tp
 }
 
 /// A rustls client offering ALPN `h3` and then `pad` 40-byte dummy protocols (the server picks `h3`): `pad` 41-byte
 /// entries more in its ClientHello. A padded client offers P-256 only, so the server answers without a
 /// HelloRetryRequest and the inflated ClientHello is sent once.
-fn rustls_client(pad: usize, name: &'static str) -> (ClientConnection, Arc<Log>) {
+fn rustls_client(pad: usize, name: &'static str, scid: &[u8]) -> (ClientConnection, Arc<Log>) {
     let mut provider = default_provider();
     provider.kx_groups = if pad == 0 { vec![kx_group::X25519, kx_group::SECP256R1] } else { vec![kx_group::SECP256R1] };
     let algs = provider.signature_verification_algorithms;
@@ -121,7 +124,7 @@ fn rustls_client(pad: usize, name: &'static str) -> (ClientConnection, Arc<Log>)
         c.alpn_protocols.push(format!("dummy-protocol-{i:025}").into_bytes());
     }
     let name = name.try_into().unwrap();
-    (ClientConnection::new(Arc::new(c), Version::V1, name, client_tp()).unwrap(), log)
+    (ClientConnection::new(Arc::new(c), Version::V1, name, client_tp(scid)).unwrap(), log)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -175,7 +178,7 @@ pub struct Client {
     tls: ClientConnection,
     log: Arc<Log>,
     odcid: [u8; 8],
-    scid: [u8; 8],
+    scid: Vec<u8>,
     dcid: Vec<u8>,
     /// The client view: `rx` is the server's key, `tx` the client's.
     keys: [Option<KeyPair>; 3],
@@ -244,20 +247,25 @@ impl Client {
 
     /// A client that asks for `name` (server_name); none is sent for an IP address.
     pub fn asking(name: &'static str) -> Client {
-        Client::with_all(0, qc::S1, name)
+        Client::with_all(0, qc::S1, name, qc::C1.to_vec())
     }
 
     fn with_pad_odcid(pad: usize, odcid: [u8; 8]) -> Client {
-        Client::with_all(pad, odcid, "localhost")
+        Client::with_all(pad, odcid, "localhost", qc::C1.to_vec())
     }
 
-    fn with_all(pad: usize, odcid: [u8; 8], name: &'static str) -> Client {
-        let (tls, log) = rustls_client(pad, name);
+    /// A client that chose a zero-length connection ID, as browsers do.
+    pub fn without_cid() -> Client {
+        Client::with_all(0, qc::S1, "localhost", Vec::new())
+    }
+
+    fn with_all(pad: usize, odcid: [u8; 8], name: &'static str, scid: Vec<u8>) -> Client {
+        let (tls, log) = rustls_client(pad, name, &scid);
         let mut c = Client {
             tls,
             log,
             odcid,
-            scid: qc::C1,
+            scid,
             dcid: odcid.to_vec(),
             keys: [Some(swapped(initial_keys(&odcid))), None, None],
             pn: [0; 3],
@@ -317,7 +325,7 @@ impl Client {
         let p = OutPacket {
             kind: kind(l),
             dcid: self.dcid.clone(),
-            scid: self.scid.to_vec(),
+            scid: self.scid.clone(),
             pn,
             pn_len: 4,
             frames,
@@ -952,6 +960,58 @@ fn rebound_client() {
         assert!(!w.is_empty(), "no response at address {i}");
         check_response(&w);
     }
+}
+
+/// RFC 9000 §9, §9.3: a client with a zero-length connection ID that moves to another address and takes another of the server's IDs
+/// there is challenged and answered at the new one (docs/rca/2026-12-27-moved-client-without-a-cid.md). It got nothing at either.
+#[test]
+fn moved_client_without_a_cid() {
+    let (mut r, mut c, mut got) = (Rig::new(), Client::without_cid(), Vec::new());
+    let (a, b) = (addr(52000), addr(52001));
+    handshake(&mut r, &mut c, &a, &mut got);
+    // The client's Finished; the server's answer brings its connection IDs.
+    let ds = c.datagrams(None);
+    let mut spare = None;
+    for d in r.exchange(a, ds) {
+        for (_, fs) in c.absorb(&d) {
+            for f in fs {
+                if let Frame::NewConnectionId { cid, .. } = f {
+                    spare = Some(cid);
+                }
+            }
+        }
+    }
+    c.dcid = spare.expect("a second connection ID of the server's");
+    let mut frames = vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true)];
+    let (mut challenged, mut body) = (false, Vec::new());
+    for _ in 0..4 {
+        let ds = c.datagrams(Some(frames));
+        frames = vec![Frame::Ping];
+        let out = r.exchange_all(b, ds);
+        for (d, to) in out {
+            let got = c.absorb(&d);
+            if to.b != b.b {
+                // §9.3.3: the address left is challenged, and nothing else goes there.
+                assert!(got.iter().all(|(_, fs)| fs.iter().all(|f| matches!(f, Frame::PathChallenge(_) | Frame::Padding))), "sent to the address left");
+                continue;
+            }
+            for (_, fs) in got {
+                for f in fs {
+                    match f {
+                        Frame::PathChallenge(x) => {
+                            challenged = true;
+                            frames.push(Frame::PathResponse(x));
+                        },
+                        Frame::Stream { stream_id: 0, data, .. } => body.extend(data.to_vec()),
+                        _ => {},
+                    }
+                }
+            }
+        }
+    }
+    assert!(challenged, "no PATH_CHALLENGE at the new address");
+    assert!(!body.is_empty(), "no response at the new address");
+    check_response(&body);
 }
 
 #[test]

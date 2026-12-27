@@ -80,14 +80,31 @@ pub open spec fn frames_probe(fs: Seq<SpecFrame>) -> bool {
 //# validation is not already underway.
 /// The table `c` after the 1-RTT packet of frames `fs`, received on `path` with the highest number yet: unless it only probed, the
 /// connection is on `path` now, or could not go there.
-pub open spec fn path_followed(c: crate::path::Paths, path: PathId, fs: Seq<SpecFrame>) -> bool {
-    frames_probe(fs) || c.active_spec() == path || !reaches(c, path)
+pub open spec fn path_followed(c: crate::path::Paths, path: PathId, fs: Seq<SpecFrame>, zero_len: bool) -> bool {
+    frames_probe(fs) || c.active_spec() == path || !reaches(c, path) && (zero_len ==> has_dcid(c, path))
+}
+
+/// Path `q` has a connection ID of the peer's to send to (the empty one, if the peer's is empty).
+pub open spec fn has_dcid(c: crate::path::Paths, q: PathId) -> bool {
+    c.path(q).dcid is Some
+}
+
+/// What the clause refuses of a client with a zero-length connection ID: to stay away from a path of full size.
+pub proof fn lemma_path_followed_rejects(c: crate::path::Paths, path: PathId, fs: Seq<SpecFrame>)
+    requires
+        !frames_probe(fs),
+        c.active_spec() != path,
+        !c.path(path).mtu_failed,
+    ensures
+        !path_followed(c, path, fs, true),
+{
 }
 
 /// The connection is on the same path, and could go to the same ones.
 pub open spec fn paths_stand(a: crate::path::Paths, b: crate::path::Paths) -> bool {
     &&& a.active_spec() == b.active_spec()
     &&& forall|q: PathId| #[trigger] reaches(a, q) == reaches(b, q)
+    &&& forall|q: PathId| #[trigger] has_dcid(a, q) == has_dcid(b, q)
 }
 
 pub proof fn lemma_stand(b: crate::path::Paths, a: crate::path::Paths, z: crate::path::Paths)
@@ -99,6 +116,9 @@ pub proof fn lemma_stand(b: crate::path::Paths, a: crate::path::Paths, z: crate:
 {
     assert forall|q: PathId| #[trigger] reaches(a, q) == reaches(z, q) by {
         assert(reaches(b, q) == reaches(z, q));
+    }
+    assert forall|q: PathId| #[trigger] has_dcid(a, q) == has_dcid(z, q) by {
+        assert(has_dcid(b, q) == has_dcid(z, q));
     }
 }
 
@@ -116,16 +136,18 @@ pub open spec fn conn_paths_fresh(old: SpecConn, new: SpecConn) -> bool {
 //# packets to the new peer address and MUST initiate path validation
 //# (Section 8.2) to verify the peer's ownership of the address if
 //# validation is not already underway.
-/// The table after a move from `before`: a challenge to it is owed, and the active path's validation is underway or done.
-pub open spec fn paths_asked(c: crate::path::Paths, before: PathId) -> bool {
-    &&& c.has(before) && c.path(before).owed && c.path(before).challenge is Some
+/// The table at `now` after a move from `before`: a challenge to it is owed, or one sent there is out and its time not
+/// over (RFC 9000 §8.2.4: `3·pto_us`), and the active path's validation is underway or done. One out is not replaced:
+/// its answer would find no data (§8.2.3, docs/rca/2026-12-26-earlier-challenge-forgotten.md).
+pub open spec fn paths_asked(c: crate::path::Paths, before: PathId, now: u64, pto_us: u64) -> bool {
+    &&& c.has(before) && c.path(before).challenge is Some && !crate::path::expired(c.path(before), now, pto_us)
     &&& !(c.path(c.active_spec()).state is Unvalidated)
 }
 
 /// A datagram that moved the connection to another path, and left it open, left both paths asked.
 pub open spec fn conn_moved_asked(old: SpecConn, new: SpecConn) -> bool {
     old.lc.lc.phase_spec() is Open && new.lc.lc.phase_spec() is Open && new.paths.paths.active_spec() != old.paths.paths.active_spec()
-        ==> paths_asked(new.paths.paths, old.paths.paths.active_spec())
+        ==> paths_asked(new.paths.paths, old.paths.paths.active_spec(), new.v_now_spec(), new.v_pto_spec())
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
@@ -238,6 +260,44 @@ pub open spec fn conn_accept_paths(r: Option<SpecConn>, p: PathId) -> bool {
         // no PATH_CHALLENGE waits
         &&& c.paths.paths.path(p).challenge is None
     }
+}
+
+/// Witnesses for both arms of `paths_asked`, built by `Paths`' own ops: a challenge owed; one sent whose time is not
+/// over. When that time is over the path is not asked, and after the validation failed (§8.2.4) a new one is owed. Never
+/// called; compiled only with `verus_keep_ghost`.
+#[cfg(verus_keep_ghost)]
+pub fn sat_paths_asked() -> (r: (Ghost<crate::path::Paths>, Ghost<crate::path::Paths>, Ghost<crate::path::Paths>, Ghost<crate::path::Paths>))
+    ensures
+        r.0@.path(0).owed && paths_asked(r.0@, 0, 0, 1000),
+        !r.1@.path(0).owed && paths_asked(r.1@, 0, 2999, 1000),
+        !paths_asked(r.1@, 0, 3000, 1000),
+        !paths_asked(r.2@, 0, 3000, 1000),
+        r.3@.path(0).owed && paths_asked(r.3@, 0, 3000, 1000),
+{
+    let mut paths = crate::path::Paths::new(0);
+    proof {
+        assert(paths.ids()[0] == 0u64);
+    }
+    paths.start_challenge(0, [1u8; 8], 0, Ghost(0int));
+    let owed = Ghost(paths);
+    proof {
+        assert(paths.ids()[0] == 0u64);
+    }
+    let _ = paths.take_challenge(0, true, 0);
+    let out = Ghost(paths);
+    proof {
+        assert(paths.ids()[0] == 0u64);
+        assert(paths.has(0) && crate::path::expired(paths.path(0), 3000, 1000));
+    }
+    let failed = paths.on_timeout(3000, 1000);
+    let over = Ghost(paths);
+    proof {
+        assert(failed is Some);
+        assert(failed->0 == 0u64);
+        assert(paths.ids()[0] == 0u64);
+    }
+    paths.start_challenge(0, [2u8; 8], 3000, Ghost(1int));
+    (owed, out, over, Ghost(paths))
 }
 
 } // verus!

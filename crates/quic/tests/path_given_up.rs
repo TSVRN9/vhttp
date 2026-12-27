@@ -129,45 +129,43 @@ fn the_path_come_back_to_is_kept() {
     assert_eq!((t.c.active_path(), t.c.path_state(0)), (0, Some(PathState::Validated)));
 }
 
-/// The client goes to path 1, back and to path 1 again within a round trip, and is challenged there twice. RFC 9000 §8.2.3: its answer to the first
-/// validates path 1. Ours takes the answer to the newest alone: what is asserted here is that fault (row mm-earlier-answer), to be turned
-/// round when it is mended.
+/// The client goes to path 1, back and to path 1 again within a round trip. RFC 9000 §9.3 asks for a validation "if validation is not already
+/// underway": none is begun over the one out, however often the client turns, and its answer to that one validates path 1 (§8.2.3;
+/// docs/rca/2026-12-26-earlier-challenge-forgotten.md).
 #[test]
-fn an_answer_to_the_earlier_challenge_is_passed_over() {
+fn an_answer_is_taken_however_often_the_client_turned() {
     let mut t = open();
     let id = t.ids[0].clone();
     t.send(1, &id, vec![Frame::Ping], 100 * MS);
-    let (_, _, x) = t.asked(1);
-    t.send(0, &L0, vec![Frame::Ping], 110 * MS);
-    t.send(1, &id, vec![Frame::Ping], 120 * MS);
-    let (_, _, again) = t.asked(1);
-    assert_ne!(x, again);
-    t.send(1, &id, vec![Frame::PathResponse(x)], 150 * MS);
-    assert_eq!(t.c.path_state(1), Some(PathState::Validating));
-    t.send(1, &id, vec![Frame::PathResponse(again)], 160 * MS);
+    let x = t.asked(1);
+    let left = t.asked(0);
+    for i in 1..4 {
+        t.send(0, &L0, vec![Frame::Ping], (100 + 20 * i - 10) * MS);
+        t.send(1, &id, vec![Frame::Ping], (100 + 20 * i) * MS);
+        assert_eq!((t.asked(1), t.asked(0)), (x, left));
+    }
+    t.send(1, &id, vec![Frame::PathResponse(x.2)], 180 * MS);
     assert_eq!(t.c.path_state(1), Some(PathState::Validated));
 }
 
-/// The same with one more turn: path 1 is challenged three times within a round trip, and the answer to the first comes. A server that kept one challenge
-/// besides the newest would pass this one over, as ours does today (row mm-earlier-answer): how many a client brings about is its own choice.
+/// A challenge whose time is over is not waited for: a new one is owed (§8.2.4), whether its timer has run or not.
 #[test]
-fn one_earlier_challenge_is_not_enough() {
-    let mut t = open();
-    let id = t.ids[0].clone();
-    t.send(1, &id, vec![Frame::Ping], 100 * MS);
-    let mut asked = vec![t.asked(1).2];
-    for i in 1..3 {
-        t.send(0, &L0, vec![Frame::Ping], (100 + 20 * i - 10) * MS);
-        t.send(1, &id, vec![Frame::Ping], (100 + 20 * i) * MS);
-        asked.push(t.asked(1).2);
+fn a_new_challenge_is_owed_once_the_time_is_over() {
+    for timers in [false, true] {
+        let mut t = open();
+        let id = t.ids[0].clone();
+        t.send(1, &id, vec![Frame::Ping], 100 * MS);
+        let (left, out) = (t.asked(0), t.asked(1));
+        if timers {
+            t.wait(100 * MS + THREE);
+        }
+        let later = 100 * MS + THREE + MS;
+        t.send(0, &L0, vec![Frame::Ping], later);
+        t.send(1, &id, vec![Frame::Ping], later + MS);
+        let (again, anew) = (t.asked(0), t.asked(1));
+        assert!(again.0 >= later && again.2 != left.2, "{timers} {again:?}");
+        assert!(anew.0 >= later && anew.2 != out.2, "{timers} {anew:?}");
     }
-    assert!(asked[0] != asked[1] && asked[1] != asked[2] && asked[0] != asked[2]);
-    for x in [asked[0], asked[1]] {
-        t.send(1, &id, vec![Frame::PathResponse(x)], 180 * MS);
-        assert_eq!(t.c.path_state(1), Some(PathState::Validating));
-    }
-    t.send(1, &id, vec![Frame::PathResponse(asked[2])], 190 * MS);
-    assert_eq!(t.c.path_state(1), Some(PathState::Validated));
 }
 
 /// The client moves to path 1 and is heard no more. RFC 9000 §9.3.2 has the server go back to path 0, the last it validated, once the validation of
