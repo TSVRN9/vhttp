@@ -41,8 +41,6 @@ use crate::api_spec::pipe_step::*;
 use crate::pipeline::{gate_keys, one_rtt_only};
 #[cfg(verus_keep_ghost)]
 use crate::pipeline::rx_keys;
-#[cfg(verus_keep_ghost)]
-use crate::{aead::SpecKeyPair, api_spec::h3s_view::SpecH3Server, cid::LOCAL_CID_LEN};
 use crate::protect::*;
 use crate::protect_kp::{open_datagram_kp_b, protect_datagram_kp_b};
 use crate::tp::TransportParams;
