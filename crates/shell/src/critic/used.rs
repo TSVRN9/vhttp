@@ -867,11 +867,11 @@ proof fn lemma_filter_all<A>(s: Seq<A>, f: spec_fn(A) -> bool)
 
 /// Our ends are on the way, so no stream is over.
 #[verifier::spinoff_prover]
-proof fn lemma_none_over(h: Seq<Ev>, l: Life, m: u64, id: u64)
+proof fn lemma_none_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: u64, id: u64)
     requires
         m < vstd::arithmetic::power2::pow2(60),
     ensures
-        !stream_over(h, l, ended_acts(m), id),
+        !stream_over(h, cfg, l, ended_acts(m), id),
 {
     let a = ended_acts(m);
     lemma_ended_frames(h, m, a);
@@ -880,16 +880,16 @@ proof fn lemma_none_over(h: Seq<Ev>, l: Life, m: u64, id: u64)
             assert(i == 0 || i == 1);
         }
     }
-    lemma_unacked_stream_not_over(h, l, a, id);
+    lemma_unacked_stream_not_over(h, cfg, l, a, id);
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_one_over(h: Seq<Ev>, l: Life, m: u64, k: int)
+proof fn lemma_one_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: u64, k: int)
     requires
         m < vstd::arithmetic::power2::pow2(60),
         0 <= k < m,
     ensures
-        stream_over(h, l, told_acts(m), (4 * k) as u64),
+        stream_over(h, cfg, l, told_acts(m), (4 * k) as u64),
 {
     let b = told_acts(m);
     let id = (4 * k) as u64;
@@ -930,15 +930,15 @@ pub proof fn lemma_no_streams_after_end_rejects(h: Seq<Ev>, cfg: SpecConfig, m: 
     lemma_ended_frames(h, m, b);
     let all = vstd::set_lib::set_int_range(0, m as int);
     vstd::set_lib::lemma_int_range(0, m as int);
-    assert forall|l: Life| (#[trigger] streams_open(h, l, a, m)) == m && streams_open(h, l, b, m) == 0 by {
-        assert(all.filter(|k: int| !stream_over(h, l, a, (4 * k) as u64)) =~= all) by {
-            assert forall|k: int| all.contains(k) implies !stream_over(h, l, a, (4 * k) as u64) by {
-                lemma_none_over(h, l, m, (4 * k) as u64);
+    assert forall|l: Life| (#[trigger] streams_open(h, cfg, l, a, m)) == m && streams_open(h, cfg, l, b, m) == 0 by {
+        assert(all.filter(|k: int| !stream_over(h, cfg, l, a, (4 * k) as u64)) =~= all) by {
+            assert forall|k: int| all.contains(k) implies !stream_over(h, cfg, l, a, (4 * k) as u64) by {
+                lemma_none_over(h, cfg, l, m, (4 * k) as u64);
             }
         }
-        assert(all.filter(|k: int| !stream_over(h, l, b, (4 * k) as u64)) =~= Set::empty()) by {
-            assert forall|k: int| all.contains(k) implies stream_over(h, l, b, (4 * k) as u64) by {
-                lemma_one_over(h, l, m, k);
+        assert(all.filter(|k: int| !stream_over(h, cfg, l, b, (4 * k) as u64)) =~= Set::empty()) by {
+            assert forall|k: int| all.contains(k) implies stream_over(h, cfg, l, b, (4 * k) as u64) by {
+                lemma_one_over(h, cfg, l, m, k);
             }
         }
     }
@@ -950,15 +950,15 @@ pub proof fn lemma_no_streams_after_end_rejects(h: Seq<Ev>, cfg: SpecConfig, m: 
     assert(stream_of(frames_in(h, b)[m - 1].f) == Some(top));
     assert(opened_up_to(frames_in(h, b), (4 * (m - 1)) as u64));
     assert forall|l: Life, n: u64| !#[trigger] owes_streams(h, cfg, l, a, n) by {
-        assert(streams_open(h, l, a, m) == m);
+        assert(streams_open(h, cfg, l, a, m) == m);
     }
     assert forall|l: Life| #[trigger] owes_streams(h, cfg, l, b, m) by {
-        assert(streams_open(h, l, a, m) == m);
+        assert(streams_open(h, cfg, l, a, m) == m);
     }
     if m >= 100 {
         assert forall|l: Life, until: Option<u64>| free(h, cfg, l, b) implies !#[trigger] asleep_ok(h, cfg, l, b, until) by {
-            assert forall|k: int| 0 <= k < m && k != -1 implies #[trigger] stream_over(h, l, b, (4 * k) as u64) by {
-                lemma_one_over(h, l, m, k);
+            assert forall|k: int| 0 <= k < m && k != -1 implies #[trigger] stream_over(h, cfg, l, b, (4 * k) as u64) by {
+                lemma_one_over(h, cfg, l, m, k);
             }
             lemma_one_stream_holds_all_rejects(h, cfg, l, b, until, m, -1);
         }

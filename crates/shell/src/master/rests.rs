@@ -23,21 +23,29 @@ pub open spec fn airborne(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
         } && stream_id == id && data.len() > 0)
 }
 
-/// Stream `id` has bytes that the client has yet to acknowledge.
-pub open spec fn busy(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
-    airborne(h, a, id) || l.out.contains_key(id) && high(frames_out(h, a), id) < l.out[id].len()
+/// The client's credit has no room for the next byte of stream `id`, or no full piece is left of the connection's (RFC 9000 §4.1).
+pub open spec fn unfunded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
+    let ev = tls(h, cfg, l, a).1;
+    let (s, g) = (frames_out(h, a), frames_in(h, a));
+    may_send(ev, g, id) <= high(s, id) || may_send_all(ev, g) - high_all(s) < quic::ranges::FLOOR
+}
+
+/// Stream `id` has bytes that the client has yet to acknowledge: a packet in flight has some, or they are not sent, for want of its credit.
+/// Bytes never sent that have credit are the server's own to send, however many streams have them.
+pub open spec fn busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
+    airborne(h, a, id) || l.out.contains_key(id) && high(frames_out(h, a), id) < l.out[id].len() && unfunded(h, cfg, l, a, id)
 }
 
 /// Ten other streams have, `js`: as many as we keep bytes to send again for.
-pub open spec fn ten_busy(h: Seq<Ev>, l: Life, a: Seq<Act>, js: Seq<u64>, id: u64) -> bool {
+pub open spec fn ten_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, js: Seq<u64>, id: u64) -> bool {
     &&& js.len() >= quic::streams::BUFFERS && js.no_duplicates() && !js.contains(id)
-    &&& forall|i: int| 0 <= i < js.len() ==> busy(h, l, a, #[trigger] js[i])
+    &&& forall|i: int| 0 <= i < js.len() ==> busy(h, cfg, l, a, #[trigger] js[i])
 }
 
 /// Ten streams have: there is no room for the bytes of another.
 #[verifier::opaque]
-pub open spec fn all_busy(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
-    exists|js: Seq<u64>, id: u64| #[trigger] ten_busy(h, l, a, js, id)
+pub open spec fn all_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    exists|js: Seq<u64>, id: u64| #[trigger] ten_busy(h, cfg, l, a, js, id)
 }
 
 /// Request stream `id` is to be reset for what the client sent on it: its bytes, some of them read, end in a stream error and have no response; or
@@ -46,7 +54,7 @@ pub open spec fn all_busy(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
 pub open spec fn cut_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     !answered(h, cfg, l, a, id) && {
         ||| h3_read(a, id).0 > 0 && stream_error(h, a, id)
-        ||| !clogged(h, l, a) && !all_busy(h, l, a) && (over_their_limit(h, cfg, l, a, id) || h3_read(a, id).0 > 0 && reset_by(frames_in(h, a), id))
+        ||| !clogged(h, l, a) && !all_busy(h, cfg, l, a) && (over_their_limit(h, cfg, l, a, id) || h3_read(a, id).0 > 0 && reset_by(frames_in(h, a), id))
     }
 }
 
@@ -77,7 +85,7 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
     ||| exists|o: nat| #[trigger] queue_out(h, a, id, o)
     ||| id == 3 && exists|s: Seq<int>, o: nat| #[trigger] short_run(h, a, id, s, o)
     ||| may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)) - high_all(frames_out(h, a)) < quic::ranges::FLOOR && exists|j: u64| #[trigger] stuck(h, l, a, j)
-    ||| exists|js: Seq<u64>| #[trigger] ten_busy(h, l, a, js, id)
+    ||| exists|js: Seq<u64>| #[trigger] ten_busy(h, cfg, l, a, js, id)
 }
 
 /// As many of the client's IDs as twice our active_connection_id_limit have a RETIRE_CONNECTION_ID in a packet not lost, acknowledged or not:
@@ -112,7 +120,7 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
     ||| params_ok(cfg) && (d is Data || d is StreamData || d is Streams)
     ||| d is Stream
     ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))
-    ||| d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, l, a)
+    ||| d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, cfg, l, a)
     ||| d matches Duty::Wake(t) && timer_at(h, cfg, l, a, t)
 }
 
