@@ -261,6 +261,7 @@ or because no value is left between the bounds they give (`tv_few`).
 | a block that an allocation returned meets nothing that was held before it, told as two facts about differences of addresses; for a size that is no number, with the least that its range gives | `ef_apart` |
 | the low bytes of `sum >> 8`, where the two sums add the same up in another order | `tv_span::one_sum` |
 | `saturating_add`, `saturating_sub` are the choice that a `cmov` is | `ef_sat` |
+| a choice that the machine has made by `x < y` and compared is settled by MIR's `y < x`, or by either under an `== 0` | `ef_same::settled` |
 | `x * m + c - x * m`, and `((x * m) << k) - ..`: a remainder that LLVM makes with a multiplication is `x % k`; `x % k OR c` is their sum where `c` has no bit below what `x % k` can be; a shift under facts is the product or the sum it stands for | `ef_shls::{r_rem, r_digit, shift, sum_of}` |
 | `x OR c` is `x + c`, and `(x + c) & m` is `c & m`, where a fact says that `x` has none of these bits: the place of a block that begins at a multiple of its size | `tv_orb` |
 | a bit that a branch asked for as `y & (1 << s)` is the same as `(y >> s) & 1`, which the other side may have asked for | `ef_taken` |

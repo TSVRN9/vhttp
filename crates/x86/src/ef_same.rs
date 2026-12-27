@@ -243,7 +243,30 @@ pub fn restated(a: &mut Arena, facts: Vec<Fact>, k: usize, few: &Vec<Fact>) -> (
     restate(a, facts, k, n, 0, few)
 }
 
-/// Those from the `k`th on, once more under what they say themselves, for the comparisons before the `k`th that may be made of them: a term's parts come before it in the arena.
+/// What the comparison `t` can tell of has both its sides, and so comes after them in the arena; not after `t`, since it may have the comparison the other way round: a choice made by `x < y` is
+/// told by `y < x` too.
+fn after(a: &Arena, t: usize) -> (r: usize)
+    requires a.wf(), a.has(t),
+{
+    let (mut t, mut left) = (t, 4u8);
+    while left > 0
+        invariant a.wf(), a.has(t),
+        decreases left,
+    {
+        proof { assert(node_ok(a.ns@[t as int], t as int)); }
+        match a.ns[t] {
+            Node::Bin(Op::Lt | Op::Eq, x, y) => {
+                if let Node::Const(_) = a.ns[y] { if cmp_node(a, x) { t = x; left -= 1; continue; } }
+                return if x < y { y } else { x };
+            },
+            _ => return t,
+        }
+    }
+    t
+}
+
+/// Those from the `k`th on, once more under what they say themselves, for the comparisons before the `k`th that may be made of what they compare: a term's parts come before it in the
+/// arena.
 /// So a choice that the machine has compared, `x - (y & -(x < y))`, is written without the choice as soon as MIR has compared `x` with `y`.
 pub fn settled(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
     requires old(a).wf(), facts_in(old(a).ns@, facts@),
@@ -253,12 +276,18 @@ pub fn settled(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
     let mut low = usize::MAX;
     let mut i = k;
     while i < facts.len()
-        invariant a.wf(), facts_in(a.ns@, facts@), forall|j: int| 0 <= j < few@.len() ==> exists|l: int| 0 <= l < facts@.len() && facts@[l] == #[trigger] few@[j],
+        invariant a.wf(), facts_in(a.ns@, facts@), facts_in(a.ns@, few@), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, facts@) ==> facts_ok(a.ns@, q, few@),
         decreases facts.len() - i,
     {
         let x = facts[i];
         proof { assert(a.has(facts@[i as int].t)); }
-        if cmp_node(a, x.t) { if x.t < low { low = x.t; } few.push(x); }
+        if cmp_node(a, x.t) {
+            let l = after(a, x.t);
+            if l < low { low = l; }
+            // with what it says of its parts: `(x < y) == 0` that is false is `x < y`
+            proof { assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, facts@) implies val(a.ns@, q, x.t) == x.v by { assert(val(a.ns@, q, facts@[i as int].t) == facts@[i as int].v); } }
+            crate::tv_mx::add_fact(a, &mut few, x.t, x.v);
+        }
         // with the one before it that makes its two sides one, which a term may have without any comparison
         if x.v == 0 {
             if let Some(g) = evens(a, &facts, x.t) {
@@ -266,16 +295,23 @@ pub fn settled(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
                 let ghost f0 = few@;
                 let mut j: usize = 0;
                 while j < g.len()
-                    invariant f0.len() <= few@.len(), j <= g@.len(), few@.len() == f0.len() + j, forall|l: int| 0 <= l < f0.len() ==> few@[l] == f0[l], forall|l: int| 0 <= l < j ==> few@[f0.len() + l] == g@[l],
+                    invariant
+                        a.wf(), facts_in(a.ns@, facts@), facts_in(a.ns@, few@), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, facts@) ==> facts_ok(a.ns@, q, few@),
+                        forall|l: int| 0 <= l < g@.len() ==> exists|n: int| 0 <= n < facts@.len() && facts@[n] == #[trigger] g@[l],
                     decreases g.len() - j,
                 {
+                    let ghost f1 = few@;
                     few.push(g[j]);
-                    j += 1;
-                }
-                proof {
-                    assert forall|l: int| 0 <= l < few@.len() implies exists|n: int| 0 <= n < facts@.len() && facts@[n] == #[trigger] few@[l] by {
-                        if l < f0.len() { assert(few@[l] == f0[l]); } else { assert(few@[l] == g@[l - f0.len()]); }
+                    proof {
+                        let n = choose|n: int| 0 <= n < facts@.len() && facts@[n] == g@[j as int];
+                        assert(facts@[n] == g@[j as int]);
+                        assert forall|l: int| 0 <= l < few@.len() implies (#[trigger] few@[l]).t < a.ns@.len() by { if l < f1.len() { assert(few@[l] == f1[l]); } }
+                        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, facts@) implies facts_ok(a.ns@, q, few@) by {
+                            assert(val(a.ns@, q, facts@[n].t) == facts@[n].v);
+                            assert forall|l: int| 0 <= l < few@.len() implies val(a.ns@, q, (#[trigger] few@[l]).t) == few@[l].v by { if l < f1.len() { assert(few@[l] == f1[l]); } }
+                        }
                     }
+                    j += 1;
                 }
             }
         }

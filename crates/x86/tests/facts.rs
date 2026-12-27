@@ -590,3 +590,25 @@ fn a_choice_that_a_bound_decides() {
     let r = x86::tv_case::settle(&mut a, &fs, c);
     assert_eq!(as_const(&a, r), Some(0x80));
 }
+
+/// `Frags::insert_c_b`: the machine has compared the larger of `x` and `y`, chosen by `x < y`, with a sum; then MIR finds that `y < x`. So the larger is `x`, and what the machine's way says of it
+/// is known of `x`: a way on which `x` is below that sum is none. Without what MIR then finds nothing is refused.
+#[test]
+fn a_choice_that_the_other_order_tells() {
+    let mut a = Arena { ns: vec![Node::Var(10), Node::Var(6), Node::Var(12)] };
+    let (y, x, n) = (0, 1, 2);
+    let (less, d) = (bin(&mut a, Op::Lt, x, y, 8), bin(&mut a, Op::Xor, x, y, 8));
+    let zero = konst(&mut a, 0);
+    let m = bin(&mut a, Op::Sub, zero, less, 8);
+    let e = bin(&mut a, Op::And, d, m, 8);
+    let most = bin(&mut a, Op::Xor, x, e, 8);
+    let sum = bin(&mut a, Op::Add, x, n, 8);
+    let past = bin(&mut a, Op::Lt, most, sum, 8);
+    let back = bin(&mut a, Op::Lt, y, x, 8);
+    let within = bin(&mut a, Op::Lt, x, sum, 8);
+    for (v, w, ok) in [(1, 1, false), (1, 0, true), (0, 1, true)] {
+        let fs = vec![Fact { t: past, v: 0 }, Fact { t: within, v: w }, Fact { t: back, v }];
+        let fs = x86::ef_same::settled(&mut a, fs, 2);
+        assert_eq!(!x86::ef_same::clash(&a, &fs), ok, "{v} {w}");
+    }
+}

@@ -20,5 +20,5 @@ crates/rt/src/sys.rs	protocol-timer	1	the raw adapter's SO_RCVTIMEO, the socket 
 tools/h3-load.py	print-only	2	the printed seconds and requests per second of a load run; its verdict compares responses
 crates/x86/src/sys.rs	protocol-timer	2	the spec of the clock_gettime system call (pre_clock_gettime and its row): it reads no clock
 crates/x86/tests/tv_survey.rs	measurement	2	a hand-run census (skipped unless TV_DUMPS is set) that prints which functions the checker takes seconds for; it asserts nothing
-crates/x86/tests/walk.rs	hang-guard,print-only	13	the producer of the tables: how long a walk took and a budget of time per function past which it is given up, which loses the function and never accepts one; the rest is printed
+crates/x86/tests/walk.rs	hang-guard,print-only	15	the producer of the tables: how long a walk took and a budget of time per function past which it is given up, which loses the function and never accepts one; the rest is printed
 crates/x86/tests/walks/join.rs	print-only	2	prints a join that takes over 0.1 s
