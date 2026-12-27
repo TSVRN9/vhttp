@@ -11,7 +11,7 @@ use crate::exact::*;
 use crate::heard::*;
 use crate::home::*;
 use crate::home_ack::*;
-use crate::home_pto::{lemma_seen_all, seen_all};
+use crate::home_pto::{lemma_seen_all, lemma_view_in, seen_all};
 use crate::home_room::*;
 use crate::home_rtt::*;
 use crate::home_run::lemma_slot_zero;
