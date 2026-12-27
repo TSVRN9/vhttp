@@ -784,6 +784,8 @@ proof fn lemma_word(p: Seq<u64>, q: Seq<u64>, h: u64, w: u64, t: u64, e: u64)
 
 //= https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.197-upd1.pdf
 /// SubBytes' substitution (FIPS 197 §5.1.1) of sixteen bytes.
+// Not inlined: scripts/ct-structure.sh reads it as one straight-line function.
+#[inline(never)]
 #[verifier::spinoff_prover]
 #[ct::secret(s)]
 pub(crate) fn sbox16(s: &[u8; 16]) -> (r: [u8; 16])
