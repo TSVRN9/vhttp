@@ -56,7 +56,7 @@ pub proof fn lemma_after_gone_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 pub proof fn lemma_unsettled_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
         x is Tick || x is Opened || x is Sent,
-        !settled(h, cfg, l, a) && !ending(h, cfg, l, a),
+        !settled(h, cfg, l, a) && !ending(h, cfg, l, a) && !shuts(h, cfg, l, a, x),
     ensures
         !act_ok(h, cfg, l, a, x),
 {

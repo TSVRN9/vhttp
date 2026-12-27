@@ -88,6 +88,7 @@ proof fn lemma_opened_in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
             && !keys_gone(h, cfg, l, a, p.kind)),
 {
     hide(opened_ok);
+    reveal(shuts);
     reveal(in_time);
     reveal(may_go_on);
 }

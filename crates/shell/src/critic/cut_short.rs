@@ -19,31 +19,39 @@ use quic::frame::SpecFrame;
 
 verus! {
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
-//# If an endpoint receives a NEW_CONNECTION_ID frame that repeats a
-//# previously issued connection ID with a different Stateless Reset
-//# Token field value or a different Sequence Number field value, or if a
-//# sequence number is used for different connection IDs, the endpoint
-//# MAY treat that receipt as a connection error of type
-//# PROTOCOL_VIOLATION.
-/// Row mm-may-close-settled. The client's frames `i` and `j` give two IDs one number, and an ACK frame behind them acknowledges the packet `y`. The
-/// server may close, does so at frame `j` and does not take the ACK. Its close, or the clock read before it, is refused: `y` is not
-/// `Acked`, and an error that a server may, but need not, close for makes no connection `ending`.
-pub proof fn lemma_may_close_before_ack_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int, n: int, x: Act)
+/// The client's frames `i` and `j` give two IDs one number, and an ACK frame behind them acknowledges the packet `n`. The server may close, does so at
+/// frame `j` and does not take the ACK (RFC 9000 §19.15). What it does next is not refused for that, if it only closes from here on (`shuts`).
+pub proof fn lemma_may_close_before_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
-        a.len() > 0,
+        a.len() > 0 && !(a.last() is Gone),
         0 <= i < j < frames_in(h, a).len(),
         ids_clash(frames_in(h, a)[i].f, frames_in(h, a)[j].f),
+        only_closes(ps),
+        quits(l.acts, a.len() as int) && !works_on(l.acts, a.len() as int),
+        sent_allowed(h, cfg, l, a, at, ps, gens),
+    ensures
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+        forall|t: int| 0 <= t < h.len() && h[t] is Clock ==> #[trigger] act_ok(h, cfg, l, a, Act::Tick { at: t }),
+{
+    hide(sent_allowed);
+    reveal(shuts);
+    assert(may_close(h, cfg, l, a, false, PROTOCOL_VIOLATION));
+}
+
+/// The near cases, whatever error the server may close for. Packet `n` is acknowledged and not `Acked`, and nothing ended the connection. Then no
+/// packet is opened, nothing is sent but a close, and not even the clock is read if the life goes on after (act `m`).
+pub proof fn lemma_may_close_goes_on_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, m: int, x: Act)
+    requires
         !ending(h, cfg, l, a),
         0 <= n < pkts(h, a).len(),
         pkts(h, a)[n].counts,
         outstanding(h, cfg, l, a, pkts(h, a)[n]),
         fated(h, cfg, l, a, pkts(h, a)[n]) == Some(false),
-        x is Sent || x is Tick,
+        live_act(x) || (x is Tick || x is Sent) && a.len() <= m < l.acts.len() && live_act(l.acts[m]),
     ensures
-        may_close(h, cfg, l, a, false, PROTOCOL_VIOLATION),
         !act_ok(h, cfg, l, a, x),
 {
+    reveal(shuts);
     assert(!settled(h, cfg, l, a));
 }
 

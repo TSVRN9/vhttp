@@ -50,7 +50,7 @@ connection whose idle timeout or handshake deadline has passed while its slot is
 `acts_allowed` is false too of a client with an empty Source Connection ID that changes its address and our connection ID together: the server stays at the old address, and `path_ok` refuses
 the `Act::Path` that says so. That is a bug of the server, not of the statement (row dq-migrate-zero-cid).
 
-And of three lawful ends, all faults of the statement (docs/rca/2026-12-26-ends-the-acts-do-not-show.md, `critic::cut_short`): a close for an error that a server MAY close for, with an ACK behind it in the packet (row mm-may-close-settled); a close for the packet that would have
+And of two lawful ends, both faults of the statement (docs/rca/2026-12-26-ends-the-acts-do-not-show.md, `critic::cut_short`): a close for the packet that would have
 moved the connection, sent to the address it was at (row mm-close-from-new-path); and a handshake closed by a stop with no amplification budget for the close (row mm-stop-no-budget).
 
 Mended in the statement: where the connection is once a challenge had no answer. `current_path` leaves an address, and `last_valid` passes over one, only if it is `path_failed` (docs/rca/2026-12-26-come-back-and-given-up.md).
