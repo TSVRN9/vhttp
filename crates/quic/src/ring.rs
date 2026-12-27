@@ -2302,6 +2302,7 @@ impl Ring {
         }
     }
 
+    #[verifier::spinoff_prover]
     pub fn insert_bytes_b(&mut self, off: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

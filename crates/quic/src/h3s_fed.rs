@@ -436,6 +436,7 @@ proof fn lemma_seen_said(h: SpecH3, hd: spec_fn(u64) -> Seq<u8>, id: u64, data: 
 }
 
 /// `on_stream_data` closed h3: with an error of the bytes heard.
+#[verifier::spinoff_prover]
 pub proof fn lemma_why_closed_data(h0: SpecH3, h1: SpecH3, hd: spec_fn(u64) -> Seq<u8>, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>, c: u64)
     requires
         !h0.v_closed(),
@@ -450,8 +451,6 @@ pub proof fn lemma_why_closed_data(h0: SpecH3, h1: SpecH3, hd: spec_fn(u64) -> S
     ensures
         h3_close_why(heard_after(hd, SpecStreamEvent::Data { id, data, fin }), SpecStreamEvent::Data { id, data, fin }, c),
 {
-    hide(rfc_uni_stream);
-    hide(rfc_request_stream);
     let o = outs_view(o1);
     let hd1 = heard_after(hd, SpecStreamEvent::Data { id, data, fin });
     let t = h3_trace(h0, id, data);

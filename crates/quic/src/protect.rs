@@ -1439,6 +1439,7 @@ proof fn lemma_header_pn(p: SpecOutPacket, kp: bool)
 }
 
 /// Header protection removed with the same key: the header and the sealed payload, as they were (split from `lemma_protected_open` for the rlimit).
+#[verifier::spinoff_prover]
 proof fn lemma_protected_bare(p: SpecOutPacket, k: SpecKeys, kp: bool)
     requires
         protect_ok(p),
@@ -1456,18 +1457,6 @@ proof fn lemma_protected_bare(p: SpecOutPacket, k: SpecKeys, kp: bool)
             &&& u.subrange(o + n, pkt.len() as int) == c
         }),
 {
-    hide(spec_aes128_encrypt);
-    hide(spec_gcm_seal);
-    hide(spec_gcm_open);
-    hide(rfc_payload);
-    hide(rfc_header);
-    hide(rfc_protect_g);
-    hide(rfc_hp_remove);
-    hide(rfc_hp_apply);
-    hide(rfc_decode_pn);
-    hide(pn_be);
-    hide(be_val);
-    hide(spec_header_bytes_kp);
     let h = spec_header_bytes_kp(p, kp);
     let n = p.pn_len;
     let o = (h.len() - n) as nat;

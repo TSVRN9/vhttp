@@ -2191,6 +2191,7 @@ impl PieceSet {
     }
 
     /// `take_piece` on the budget.
+    #[verifier::spinoff_prover]
     pub fn take_piece_b(&mut self, s: u64, e: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             old(self).wf(),
