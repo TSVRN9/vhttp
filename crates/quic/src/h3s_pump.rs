@@ -249,6 +249,76 @@ pub proof fn lemma_pump_kept_write(c0: SpecConn, c1: SpecConn, id: u64, d: Seq<u
     assert((c1.rs is Some) == (c0.rs is Some));
 }
 
+/// `reset_with`'s glue past the connection's reset, from `c0` to `c1`: `p0` was the queue before the stream's writes left it, `p1` is it now.
+#[verifier::spinoff_prover]
+pub proof fn lemma_reset_done(
+    c0: SpecConn,
+    c1: SpecConn,
+    h: SpecH3,
+    es: Option<crate::streams::Streams>,
+    p0: Seq<SpecPending>,
+    p1: Seq<SpecPending>,
+    em: Emitted,
+    rest: Seq<SpecStreamEvent>,
+    ex: Option<u64>,
+    tail: Seq<SpecStreamEvent>,
+    nw: SpecOutput,
+    id: u64,
+    code: u64,
+)
+    requires
+        conn_step_stream_reset(c0, c1, id, code),
+        code <= VARINT_MAX,
+        crate::conn::conn_peer_inv(c0),
+        crate::conn::conn_peer_inv(c1),
+        id != 3,
+        out_why(c0, h.v_goaways(), SpecOutput::ResetStream { stream_id: id, code }),
+        crate::h3s_resets::resets_ok(c0),
+        h3s_why(c0, h.v_goaways()),
+        h3s_es_inv(c0, h, es),
+        h3s_pend_ok(c0, h, es, p0),
+        h3s_pend_ok(c0, h, es, p1),
+        h3s_fin_ok(c0, h, es),
+        h3s_rel_all(c0, h, es, p1, rest, ex),
+        h3s_tx_all(c0, h, es, p0, em, rest, ex),
+        h3s_batch_ok(es, rest),
+        h3s_write_ok(c0, h, es, p1, tail, nw),
+        !pq_has(p1, id),
+        forall|x: u64| x != id ==> #[trigger] pq_has(p1, x) == pq_has(p0, x),
+        forall|i: int| 0 <= i < p1.len() ==> p0.contains(#[trigger] p1[i]),
+    ensures
+        rest.len() > 0 ==> outs_kept(c0, c1),
+        crate::h3s_resets::resets_ok(c1),
+        h3s_why(c1, h.v_goaways()),
+        h3s_es_inv(c1, h, h3s_es_next(c0, c1, es)),
+        h3s_pend_ok(c1, h, h3s_es_next(c0, c1, es), p1),
+        h3s_fin_ok(c1, h, h3s_es_next(c0, c1, es)),
+        ctrl_ready(es) ==> ctrl_ready(h3s_es_next(c0, c1, es)),
+        h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p1, rest, ex),
+        h3s_tx_all(c1, h, h3s_es_next(c0, c1, es), p1, em, rest, ex),
+        h3s_batch_ok(h3s_es_next(c0, c1, es), rest),
+        h3s_write_ok(c1, h, h3s_es_next(c0, c1, es), p1, tail, nw),
+        ans_kept(c0, es, c1, h3s_es_next(c0, c1, es)),
+        crate::h3s_quits::had(es, id) ==> crate::h3s_quits::quit_at(c1, id),
+        pump_kept(c1, c0),
+        c1.lc == c0.lc,
+        c1.v_events_spec() == c0.v_events_spec(),
+        forall|y: u64| tx_ready(c0, es, y) ==> #[trigger] tx_ready(c1, h3s_es_next(c0, c1, es), y),
+{
+    lemma_rx_step_of_by(c0, c1, None, Some(id));
+    lemma_why_reset(c0, c1, h.v_goaways(), id, code);
+    if crate::h3s_quits::had(es, id) {
+        crate::h3s_quits::lemma_quit_reset(c0, c1, h, es, id, code);
+    }
+    lemma_link_ended(c0, h, es, rest);
+    lemma_g_step(c0, c1, h, es, p1);
+    lemma_write_step(c0, c1, h, es, p1, tail, nw);
+    lemma_pump_kept_reset(c0, c1, id, code);
+    lemma_tx_reset(c0, c1, h, es, p0, p1, em, rest, ex, id, code);
+    lemma_tx_ready_step(c0, c1, h, es);
+    lemma_batch_step(c0, c1, h, es, rest);
+}
+
 pub proof fn lemma_pump_kept_reset(c0: SpecConn, c1: SpecConn, id: u64, code: u64)
     requires
         conn_step_stream_reset(c0, c1, id, code),
@@ -896,19 +966,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.stream_reset(stream_id, c, Tracked(b));
         proof {
             self.conn.lemma_wf();
-            lemma_rx_step_of_by(c1, self.conn.view(), None, Some(stream_id));
-            lemma_why_reset(c1, self.conn.view(), self.h3.view().v_goaways(), stream_id, c);
-            if crate::h3s_quits::had(self.es@, stream_id) {
-                crate::h3s_quits::lemma_quit_reset(c1, self.conn.view(), self.h3.view(), self.es@, stream_id, c);
-            }
-            lemma_link_ended(c1, self.h3.view(), self.es@, rest);
-            lemma_g_step(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
-            lemma_write_step(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view(), tail, nw);
-            lemma_pump_kept_reset(c1, self.conn.view(), stream_id, c);
             lemma_tx_dropped(v0, self.pend.view(), stream_id);
-            lemma_tx_reset(c1, self.conn.view(), self.h3.view(), self.es@, v0, self.pend.view(), self.emitted@, rest, ex, stream_id, c);
-            lemma_tx_ready_step(c1, self.conn.view(), self.h3.view(), self.es@);
-            lemma_batch_step(c1, self.conn.view(), self.h3.view(), self.es@, rest);
+            lemma_reset_done(c1, self.conn.view(), self.h3.view(), self.es@, v0, self.pend.view(), self.emitted@, rest, ex, tail, nw, stream_id, c);
         }
         self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
     }
