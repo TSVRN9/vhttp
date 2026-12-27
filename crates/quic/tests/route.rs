@@ -124,7 +124,8 @@ fn table_full() {
     assert!(!t.has_room());
     let mut unknown = hex(A2H);
     unknown[6] = 0x00;
-    assert_eq!(route(&padded(unknown, 1200), &t, Tracked::assume_new()), Route::Drop);
+    // With the table full it is still a new connection: the admission refuses it, with a close.
+    assert_eq!(route(&padded(unknown, 1200), &t, Tracked::assume_new()), Route::NewInitial);
     let mut known = hex(A2H);
     known[6..14].copy_from_slice(&cid(9, 4));
     assert_eq!(route(&padded(known, 1200), &t, Tracked::assume_new()), Route::Existing(9));

@@ -48,6 +48,8 @@ use quic::route::{CidUpdate, ConnId, SpecRoute, SpecTable, MAX_CONNS};
 use quic::route::find_key;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::header::{rfc_long_header, LongType, SpecHeader};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::refusal::refusal_of;
 use quic::conn::RAND_LEN;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::stateless::{RESET_KEY_LEN, rfc_reset_answer, rfc_reset_dcid};
@@ -462,27 +464,35 @@ pub open spec fn accept_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.4
 //# If the client IP address has changed, the
 //# server MUST adhere to the anti-amplification limit; see Section 8.
+/// Client Initial `d` answered with a close and no connection: no state kept, one datagram sent to `from`, the
+/// CONNECTION_CLOSE of `refusal_of` (INVALID_TOKEN for a token of ours that is no longer good, else CONNECTION_REFUSED),
+/// no longer than `d`.
+pub open spec fn refused_sent(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, new: SpecServer) -> bool {
+    let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
+    &&& units_frame(old, new, None) && new.slots == old.slots
+    &&& new.hist.len() == recv.len() + 1 && new.hist.take(recv.len() as int) == recv
+    &&& new.hist.last() matches Ev::Sent { now: t, to, bytes, .. } && t == now && to == from && bytes == refusal_of(
+        d,
+        token_of(old, d, from, now) is Stale,
+    ) && bytes.len() <= d.len()
+}
+
 /// `dispatch_ok`'s clause for a client Initial that matches no connection, decided by `initial_adm` before any
-/// connection is made: refused with nothing sent (the table full, or a token of ours that has expired or was sent to
-/// another address), answered with a Retry, or a new slot (or refused, under `allowed_refuse_err` or by the connection).
-/// A stopping server answers it with nothing.
+/// connection is made: refused with a close (`refused_sent`: the table full, or a token of ours that has expired or was
+/// sent to another address), answered with a Retry, or a new slot (or refused, under `allowed_refuse_err` with a close,
+/// or by the connection with nothing). A stopping server refuses every one with a close.
 pub open spec fn initial_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
     let quiet = units_frame(old, new, None) && new.slots == old.slots && new.hist == old.hist.push(
         Ev::Recv { now, from, bytes: d },
     );
     if old.stop {
-        quiet
+        refused_sent(old, d, from, now, new)
     } else {
         match initial_adm(old, d, from, now) {
-            Admission::Refuse => quiet && (allowed_refuse_err(old) || token_of(old, d, from, now) is Stale),
+            Admission::Refuse => refused_sent(old, d, from, now, new) && (allowed_refuse_err(old) || token_of(old, d, from, now) is Stale),
             Admission::Retry => retry_sent(old, d, from, now, rnd, new),
-            Admission::New => accepted(old, d, from, now, rnd, new) || (quiet && (allowed_refuse_err(old) || accept_refused(
-                old,
-                d,
-                from,
-                now,
-                rnd,
-            ))),
+            Admission::New => accepted(old, d, from, now, rnd, new) || refused_sent(old, d, from, now, new) && allowed_refuse_err(old)
+                || quiet && accept_refused(old, d, from, now, rnd),
         }
     }
 }
@@ -582,7 +592,7 @@ pub open spec fn issued_tail(q: SpecQuicServer, d: Seq<u8>, a: Option<Seq<u8>>, 
 
 /// T1's per-datagram clause (`dispatch_ok`): the route spec over the table as it was decides the branch.
 /// - Existing(c): delivered to `c` (a CID that names no slot is dropped: the table and slots move together).
-/// - NewInitial: by its admission (`initial_ok`): a new slot, a Retry, or nothing.
+/// - NewInitial: by its admission (`initial_ok`): a new slot, a Retry, a close, or nothing.
 /// - VersionNegotiation(v): no state; the answer `v` goes out in the same unit (`Sent` with `v`'s bytes).
 /// - Reset(c): the candidate goes to `c` (`on_reset_candidate`, RFC 9000 §10.3.1).
 /// - Drop: a Stateless Reset, or nothing (`unmatched_ok`).
@@ -622,6 +632,78 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         },
         SpecRoute::Drop => unmatched_ok(old, d, from, now, rnd, new),
     }
+}
+
+/// A refusal is `initial_ok`'s: the server stops, its admission refuses, or `allowed_refuse_err`.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_initial(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand)
+    requires
+        refused_sent(v0, d, from, now, s1),
+        v0.stop || initial_adm(v0, d, from, now) is Refuse && (allowed_refuse_err(v0) || token_of(v0, d, from, now) is Stale)
+            || initial_adm(v0, d, from, now) is New && allowed_refuse_err(v0),
+    ensures
+        initial_ok(v0, d, from, now, rnd, s1),
+{
+    hide(initial_adm);
+    hide(token_of);
+    hide(refusal_of);
+    hide(accept_refused);
+    hide(accepted);
+    hide(retry_sent);
+    hide(allowed_refuse_err);
+}
+
+/// No slot made: `admitted_ok`.
+proof fn lemma_refused_admitted(v0: SpecServer, s1: SpecServer)
+    requires
+        s1.slots == v0.slots,
+        v0.slots.dom().len() <= MAX_CONNS,
+    ensures
+        admitted_ok(v0, s1),
+{
+}
+
+/// A new connection's `initial_ok` with the table kept is `dispatch_ok`.
+#[verifier::spinoff_prover]
+proof fn lemma_new_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand)
+    requires
+        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        s1.route == v0.route,
+        initial_ok(v0, d, from, now, rnd, s1),
+    ensures
+        dispatch_ok(v0, d, from, now, rnd, s1),
+{
+    hide(initial_ok);
+    hide(route_spec);
+    hide(delivered);
+    hide(unmatched_ok);
+}
+
+/// The close's step is `dispatch_ok` and `admitted_ok`: the datagram, the close, and no slot made.
+#[verifier::spinoff_prover]
+pub proof fn lemma_refused_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand)
+    requires
+        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        s1.route == v0.route,
+        v0.slots.dom().len() <= MAX_CONNS,
+        refused_sent(v0, d, from, now, s1),
+        v0.stop || initial_adm(v0, d, from, now) is Refuse && (allowed_refuse_err(v0) || token_of(v0, d, from, now) is Stale)
+            || initial_adm(v0, d, from, now) is New && allowed_refuse_err(v0),
+    ensures
+        dispatch_ok(v0, d, from, now, rnd, s1),
+        admitted_ok(v0, s1),
+{
+    hide(initial_ok);
+    hide(initial_adm);
+    hide(token_of);
+    hide(route_spec);
+    hide(allowed_refuse_err);
+    hide(refusal_of);
+    hide(dispatch_ok);
+    hide(admitted_ok);
+    lemma_refused_initial(v0, s1, d, from, now, rnd);
+    lemma_new_dispatch(v0, s1, d, from, now, rnd);
+    lemma_refused_admitted(v0, s1);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-5.2.2

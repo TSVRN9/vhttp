@@ -865,7 +865,7 @@ fn authority_outside_the_certificate_is_misdirected() {
 }
 
 /// A server asked to stop with a request in hand (RFC 9114 §5.2): the request is answered, the client is told by a GOAWAY
-/// naming the first request it did not take, a new client gets nothing, and once `DRAIN` has passed the connection is
+/// naming the first request it did not take, a new client gets CONNECTION_REFUSED, and once `DRAIN` has passed the connection is
 /// closed with H3_NO_ERROR and the run ends.
 #[test]
 fn stop_answers_tells_and_ends() {
@@ -883,7 +883,13 @@ fn stop_answers_tells_and_ends() {
     let t0 = r.io.now;
     shell::run(r.s.take().unwrap(), &mut r.io);
     assert!(r.io.now - t0 >= shell::DRAIN && r.io.now - t0 < shell::DRAIN + 1_000_000);
-    assert!(r.io.out.iter().all(|(_, a)| a.b == from.b));
+    let (refused, out): (Vec<_>, Vec<_>) = std::mem::take(&mut r.io.out).into_iter().partition(|(_, a)| a.b == late.b);
+    assert!(!refused.is_empty());
+    for (d, _) in &refused {
+        assert_refusal(d, &[9; 8], &qc::C1, CONNECTION_REFUSED);
+    }
+    assert!(out.iter().all(|(_, a)| a.b == from.b));
+    r.io.out = out;
     let mut closes = Vec::new();
     for (d, _) in std::mem::take(&mut r.io.out) {
         for (k, frames) in c.absorb(&d) {
@@ -1076,6 +1082,21 @@ fn assert_a2_close(d: &[u8]) {
     assert_eq!(p.frames, [Frame::ConnectionClose { app: false, error_code: 0x178, frame_type: 0, reason: vec![] }]);
 }
 
+/// `d` is one Initial holding only CONNECTION_CLOSE `code`, to SCID `scid` from `dcid`, under `dcid`'s Initial keys
+/// (RFC 9000 §5.2.2).
+fn assert_refusal(d: &[u8], dcid: &[u8], scid: &[u8], code: u64) {
+    let kc = [Some(swapped(initial_keys(dcid))), None, None];
+    let (p, used) = quic::protect::unprotect(d, &quic::protect::lend_keys(&kc), &[None; 3], Tracked::assume_new()).0.ok().unwrap();
+    assert_eq!(used, d.len());
+    let p = p.unwrap();
+    assert!(matches!(p.kind, PacketKind::Initial));
+    assert_eq!((&p.dcid[..], &p.scid[..], p.pn), (scid, dcid, 0));
+    assert_eq!(p.frames, [Frame::ConnectionClose { app: false, error_code: code, frame_type: 0, reason: vec![] }]);
+}
+
+const CONNECTION_REFUSED: u64 = 0x02;
+const INVALID_TOKEN: u64 = 0x0b;
+
 /// A.2's Initial (a ClientHello without h3) is answered by one Initial holding CONNECTION_CLOSE 0x178; the same
 /// datagram again finds the registered connection (no second connection, nothing else sent that fails).
 #[test]
@@ -1200,9 +1221,11 @@ fn retry_under_load() {
     let (scid, token) = retry_of(&out);
     assert_ne!(scid, qc::S1.to_vec());
     assert!(out[0].len() <= first.len());
-    // From another address: neither another Retry nor a connection (RFC 9000 §8.1.2).
+    // From another address: INVALID_TOKEN, neither another Retry nor a connection (RFC 9000 §8.1.2).
     let again = token_initial(&scid, &token, &ch, 1);
-    assert!(r.answers(addr(10), vec![again.clone()]).is_empty());
+    let out = r.answers(addr(10), vec![again.clone()]);
+    assert_eq!(out.len(), 1);
+    assert_refusal(&out[0], &scid, &qc::C1, INVALID_TOKEN);
     // A token that is not ours counts as none: a Retry.
     let mut bad = token.clone();
     bad[0] ^= 1;
@@ -1213,7 +1236,7 @@ fn retry_under_load() {
 }
 
 #[test]
-fn expired_retry_token_is_dropped() {
+fn expired_retry_token_is_closed() {
     let mut r = Rig::new();
     let from = addr(9);
     load(&mut r);
@@ -1225,7 +1248,8 @@ fn expired_retry_token_is_dropped() {
     r.exchange(addr(1), vec![]);
     let d = token_initial(&scid, &token, &ch, 1);
     let out = r.answers(from, vec![d]);
-    assert!(out.is_empty());
+    assert_eq!(out.len(), 1);
+    assert_refusal(&out[0], &scid, &qc::C1, INVALID_TOKEN);
 }
 
 fn unknown_version(len: usize) -> Vec<u8> {

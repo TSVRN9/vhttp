@@ -274,7 +274,7 @@ pub proof fn lemma_lift_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: S
         lemma_retry_drew(old, d, from, now, rnd, h, at);
     }
     assert(new.hist.last() == h[at]);
-    assert(quic::route::opens_connection(d, quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat), old.route));
+    assert(quic::route::opens_connection(d, quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat)));
     assert(initial_of(d) is Some);
     assert(token_in(h, cfg, at - 1) is NotOurs);
     let c = retry_scid(rnd);

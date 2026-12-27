@@ -53,10 +53,12 @@
 
 # ---- sources
 source loader::load::keyfile_x f  # the key file's bytes: the server's private key (PKCS#8, or RSA with its key certificate)
+source quic::admission::RetryKey::mac k  # the Retry token key (32 random bytes drawn at boot), at its one read
 
 # ---- public nodes: where a value derived from the key file is public by review (TRUSTED.md, the taint-file row)
 public loader::load::pkcs8::pkcs8 sh  # der_shape's output, the DER shape (SH-LOAD: tags, lengths, OID/NULL contents and INTEGER class bits, spec_shape); the parse reads it as public
 public loader::load::pratt::key_cert sh  # der_shape's output for the key certificate (SH-LOAD, as pkcs8's)
+public <quic::admission::RetryKey as quic::api::p10a::AdmissionApi>::retry m  # the Retry token's MAC: the server sends it in the Retry packet
 public loader::load::key_x n  # the RSA modulus: the public key, also in the certificate
 public loader::load::key_x e  # the RSA public exponent: the public key, also in the certificate
 public loader::load::load_back pk  # the public key key_x returns beside the signing key: the certificate holds it
@@ -73,6 +75,7 @@ length std::vec::Vec 1  # Vec's `len`: the count of initialised elements, a buff
 length alloc::raw_vec::RawVecInner 1  # RawVecInner's `cap` (`UsizeNoHighBit`): the allocation's capacity in elements, a buffer's capacity (D7: allocation sizes are public)
 
 # ---- verdicts: roots whose bool results the load branches on
+verdict quic::admission::mac_eq  # whether a token's MAC is the one the key gives (a CT root): the server's answer to the token shows it (a new connection, or a Retry or a close)
 verdict loader::load::rsakey::rsa_arith_ok  # the RSA key's arithmetic checks (SH-CT root): one accept bit beside the ghost work, branched on by rsa_judged
 verdict loader::load::pratt::check_nodes  # the Pratt certificates' check (SH-CT root): one accept bit beside the ghost work, ANDed by rsa_primes_x
 verdict loader::load::pratt::prime_listed  # p or q among the certified primes (SH-CT root): one accept bit beside the ghost work, ANDed by rsa_primes_x

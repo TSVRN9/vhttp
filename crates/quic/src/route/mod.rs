@@ -276,11 +276,12 @@ pub open spec fn header_owner(h: Option<SpecHeader>, t: SpecTable) -> Option<Con
 //# datagram with a payload that is smaller than the smallest allowed
 //# maximum datagram size of 1200 bytes.
 /// Rule 3: an Initial that may open a connection: in a datagram of at least 1200 bytes, with a DCID
-/// of at least 8 bytes (§7.2), and with room in the table.
-pub open spec fn opens_connection(d: Seq<u8>, h: Option<SpecHeader>, t: SpecTable) -> bool {
+/// of at least 8 bytes (§7.2). Whether there is room for one is the admission's to say (`admission_spec`), which
+/// answers a client it cannot take with a close (§5.2.2).
+pub open spec fn opens_connection(d: Seq<u8>, h: Option<SpecHeader>) -> bool {
     match h {
         Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. }) => d.len()
-            >= MIN_INITIAL_DATAGRAM && 8 <= dcid.len() && table_room(t),
+            >= MIN_INITIAL_DATAGRAM && 8 <= dcid.len(),
         _ => false,
     }
 }
@@ -314,8 +315,7 @@ pub open spec fn reset_of(d: Seq<u8>, t: SpecTable) -> Option<ConnId> {
 /// 4. an unsupported version in a datagram of at least 1200 bytes: Version Negotiation
 ///    (§6, §5.2.2);
 /// 5. anything else is dropped: sub-1200 unsupported versions and Initials, unknown
-///    Handshake and 0-RTT packets, unmatched short headers, and Initials when the table is
-///    full (we do not send §5.2.2's CONNECTION_REFUSED, a SHOULD). A dropped datagram with a
+///    Handshake and 0-RTT packets, and unmatched short headers. A dropped datagram with a
 ///    short header may be answered with a Stateless Reset (`stateless::rfc_reset_answer`).
 pub open spec fn rfc_route(d: Seq<u8>, t: SpecTable) -> SpecRoute {
     let h = rfc_header(d, LOCAL_CID_LEN as nat);
@@ -323,7 +323,7 @@ pub open spec fn rfc_route(d: Seq<u8>, t: SpecTable) -> SpecRoute {
         SpecRoute::Existing(header_owner(h, t)->0)
     } else if reset_of(d, t) is Some {
         SpecRoute::Reset(reset_of(d, t)->0)
-    } else if opens_connection(d, h, t) {
+    } else if opens_connection(d, h) {
         SpecRoute::NewInitial
     } else if h matches Some(SpecHeader::UnsupportedVersion { .. })
         && rfc_version_negotiation(d) is Some {
@@ -1247,7 +1247,7 @@ pub fn route(datagram: &[u8], table: &CidTable, Tracked(bud): Tracked<&mut Budge
     }
     let opens = match &h {
         Some(Header::Long { ty: LongType::Initial, dcid, .. }) => datagram.len()
-            >= MIN_INITIAL_DATAGRAM && 8 <= dcid.len() && table.has_room(),
+            >= MIN_INITIAL_DATAGRAM && 8 <= dcid.len(),
         _ => false,
     };
     if opens {

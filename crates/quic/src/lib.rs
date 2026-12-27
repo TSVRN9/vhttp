@@ -123,6 +123,7 @@ pub mod pkt_ct;
 pub mod pn;
 pub mod protect;
 pub mod protect_b;
+pub mod refusal;
 pub mod protect_kp;
 pub mod protect_token;
 pub mod ranges;
