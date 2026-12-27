@@ -148,6 +148,28 @@ fn an_answer_to_the_earlier_challenge_is_passed_over() {
     assert_eq!(t.c.path_state(1), Some(PathState::Validated));
 }
 
+/// The same with one more turn: path 1 is challenged three times within a round trip, and the answer to the first comes. A server that kept one challenge
+/// besides the newest would pass this one over, as ours does today (row mm-earlier-answer): how many a client brings about is its own choice.
+#[test]
+fn one_earlier_challenge_is_not_enough() {
+    let mut t = open();
+    let id = t.ids[0].clone();
+    t.send(1, &id, vec![Frame::Ping], 100 * MS);
+    let mut asked = vec![t.asked(1).2];
+    for i in 1..3 {
+        t.send(0, &L0, vec![Frame::Ping], (100 + 20 * i - 10) * MS);
+        t.send(1, &id, vec![Frame::Ping], (100 + 20 * i) * MS);
+        asked.push(t.asked(1).2);
+    }
+    assert!(asked[0] != asked[1] && asked[1] != asked[2] && asked[0] != asked[2]);
+    for x in [asked[0], asked[1]] {
+        t.send(1, &id, vec![Frame::PathResponse(x)], 180 * MS);
+        assert_eq!(t.c.path_state(1), Some(PathState::Validating));
+    }
+    t.send(1, &id, vec![Frame::PathResponse(asked[2])], 190 * MS);
+    assert_eq!(t.c.path_state(1), Some(PathState::Validated));
+}
+
 /// The client moves to path 1 and is heard no more. RFC 9000 §9.3.2 has the server go back to path 0, the last it validated, once the validation of
 /// path 1 fails, and §8.2.4 has that fail by a timer: three probe timeouts, without the backoff of the probes that the challenge itself asks for. (With
 /// it the validation never failed, and every probe went to path 1: row mm-validation-endless.)
