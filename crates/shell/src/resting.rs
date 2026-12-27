@@ -334,7 +334,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             Duty::Fin(id) => assert(!owes(h, cfg, l, a, until, Duty::Fin(id))),
             Duty::Echo(n, y) => {
                 reveal(crate::rest_echo::echoes_quiet);
-                hide(may_reach);
+                assert(!owes(h, cfg, l, a, until, Duty::Echo(n, y)));
             },
             Duty::Crypto(k, o) if under_way(h, cfg, l, a, d) => {
                 reveal(crate::rest_held::none_owed);
