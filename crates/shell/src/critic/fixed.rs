@@ -220,6 +220,7 @@ proof fn lemma_gone_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
     ensures
         act_ok(h, cfg, l, a, x),
 {
+    hide(gone_ok);
 }
 
 /// Of a handshake not complete the deadline is the only ground left.
