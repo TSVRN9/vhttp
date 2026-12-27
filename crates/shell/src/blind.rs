@@ -19,7 +19,7 @@ use tls::flight::Level;
 verus! {
 
 /// Act `i` of `m` in `l`, and what came before it.
-proof fn lemma_same_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int) -> (n: int)
+pub proof fn lemma_same_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int) -> (n: int)
     requires
         same_life(l, m),
         0 <= i < m.acts.len(),

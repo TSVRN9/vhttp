@@ -23,6 +23,8 @@ use crate::fair::*;
 use crate::flushed::polls_end;
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
+use crate::shut_owes::close_seen;
+#[cfg(verus_keep_ghost)]
 use crate::story::{accounted_by, Story};
 #[cfg(verus_keep_ghost)]
 use crate::strip::{same_life, same_lives};
@@ -158,7 +160,8 @@ proof fn lemma_asleep_rests(h: Seq<Ev>, cfg: SpecConfig, l: Life, v: SpecServer,
 
 /// **What the clause rests on**, `asleep_ok` of the lives: at every clock read, slept or not, every connection owes nothing before its own
 /// timer; or it is queued or its timer is due, and then what it owes is of the kind that these serve (`keeps`). One that is not open any more
-/// owes nothing of what it received, whether queued or not: what ended it, its acts show (`master::ending`).
+/// owes nothing of what it received, whether queued or not: what ended it, its acts show. Said here only of one that neither sent a
+/// CONNECTION_CLOSE nor took the client's: of those two it is proved (`shut_owes::lemma_shut_ending`).
 #[verifier::opaque]
 pub open spec fn lives_asleep(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|k: int, c: ConnId, j: int| reads_at(t.r, k) && #[trigger] leads(t.run, t.units, t.at[k], c, j) ==> {
@@ -168,7 +171,8 @@ pub open spec fn lives_asleep(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
             ||| asleep_ok(h.take(n), cfg, l, until_tick(l, n)->0, timer_of(v, c))
             ||| (v.backlog.contains(c) || slot_due(v, c, v.last_now)) && rests(h, cfg, l, v, c)
         }
-        &&& !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) ==> forall|d: Duty| uses(d) ==> !#[trigger] owing(h, cfg, l, n, timer_of(v, c), d)
+        &&& !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) && !close_seen(v.slots[c].q.h3s.conn) ==> forall|d: Duty| uses(d) ==> !#[trigger] owing(
+            h, cfg, l, n, timer_of(v, c), d)
     }
 }
 

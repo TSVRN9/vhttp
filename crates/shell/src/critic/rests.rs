@@ -98,7 +98,7 @@ pub proof fn lemma_waited_uncounted_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     requires
         read_at(h, l, at, i, until),
         open_from(h, cfg, l, i),
-        !ending(h.take(at), cfg, l, l.acts.take(i)) && !no_path(h.take(at), cfg, l, l.acts.take(i)),
+        !ending(h.take(at), cfg, l, l.acts.take(i)) && !no_path(h.take(at), cfg, l, l.acts.take(i)) && !lapsed(h.take(at), cfg, l, l.acts.take(i)),
         0 <= m < pkts(h.take(at), l.acts.take(i)).len(),
         uncounted(h.take(at), cfg, l, l.acts.take(i), pkts(h.take(at), l.acts.take(i))[m]),
     ensures
@@ -119,7 +119,7 @@ pub proof fn lemma_waited_unprobed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         open_from(h, cfg, l, i),
         ({
             let (g, a) = (h.take(at), l.acts.take(i));
-            &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a)
+            &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !lapsed(g, cfg, l, a) && !spent(g, cfg, l, a)
             &&& may_answer(g, cfg, l, a) && !too_small(g, cfg, l, a, current_path(g, cfg, l, a))
             &&& owes_probe(a, PacketKind::OneRtt)
         }),
@@ -169,7 +169,7 @@ pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         open_from(h, cfg, l, i),
         ({
             let (g, a) = (h.take(at), l.acts.take(i));
-            &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)
+            &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !lapsed(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)
             &&& hs_complete(g, cfg, l, a)
             &&& unretired(g, a, seq, n, m)
             &&& !retires_said(g, cfg, a)
@@ -185,7 +185,7 @@ pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 
 /// The state in which each of the next three waits: open, its handshake complete, with room for a full datagram.
 pub open spec fn may_do(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)
+    &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !lapsed(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)
     &&& hs_complete(g, cfg, l, a)
 }
 
@@ -339,7 +339,7 @@ pub proof fn lemma_waited_undone_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
         open_from(h, cfg, l, i),
         ({
             let (g, a) = (h.take(at), l.acts.take(i));
-            &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)
+            &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !lapsed(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)
             &&& hs_complete(g, cfg, l, a)
             &&& forall|n: int| 0 <= n < frames_out(g, a).len() && (#[trigger] frames_out(g, a)[n]).f is HandshakeDone ==> missing(
                 g,

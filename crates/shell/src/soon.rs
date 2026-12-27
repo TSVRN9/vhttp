@@ -17,6 +17,7 @@ use crate::heard_step::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::moves::*;
+use crate::shut_owes::close_seen;
 use crate::named::{lemma_later, later};
 use crate::owed::*;
 use crate::strip::*;
@@ -725,7 +726,7 @@ pub proof fn lemma_view_known(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
     assert(crate::why_run::led_ok(w.ls[w.who[c]], q)) by { reveal(all_led) }
     assert(same_life(ls[j], ms[j]) && life_timed(h, ls[j]) && life_timed(h, ms[j])) by { reveal(same_lives) }
     lemma_until_value(h, ls[j], ms[j], n);
-    lemma_owes_open(t, h, cfg, ms, j, c, k, d);
+    lemma_owes_open(t, h, cfg, ls, ms, j, c, k, d);
 }
 
 /// The clock's unit at the head of a step that read it.
@@ -771,11 +772,13 @@ pub proof fn lemma_hist_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
 }
 
-/// `lives_asleep`: what is no longer open owes nothing of what it received.
+/// What is no longer open owes nothing of what it received: by its close (`shut_owes`), or else by `lives_asleep`.
 #[verifier::spinoff_prover]
-proof fn lemma_owes_open(t: Told, h: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>, j: int, c: ConnId, k: int, d: Duty)
+proof fn lemma_owes_open(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, d: Duty)
     requires
+        told_ok(t, h, cfg, ls, ms),
         lives_asleep(t, h, cfg, ms),
+        0 <= j < ms.len(),
         reads_at(t.r, k),
         leads(t.run, t.units, t.at[k], c, j),
         in_debt(h, cfg, ms[j], pos(t.r, k), d),
@@ -788,6 +791,26 @@ proof fn lemma_owes_open(t: Told, h: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>, j:
     assert(owing(h, cfg, l, n, crate::wake::timer_of(v, c), d)) by {
         reveal(owing);
         reveal(owed_at);
+    }
+    if close_seen(v.slots[c].q.h3s.conn) && !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) {
+        assert(over_all(t.r, h) && woven_at_ok(t) && server_ok_run(h, cfg, t.run, t.units)) by {
+            reveal(told_ok);
+        }
+        assert(t.r.views.len() == t.r.ts.len() + 1) by {
+            reveal(over_all);
+        }
+        lemma_step_in(t.r, h, k);
+        lemma_clock_unit(t, h, cfg, k);
+        assert(t.run[t.at[k]] == v) by {
+            reveal(woven_at_ok);
+        }
+        assert(lives_are(t.run, t.units, ls) && same_lives(ls, ms) && ticks_all(h, ls) && life_timed(h, ms[j])) by {
+            reveal(told_ok);
+        }
+        crate::shut_owes::lemma_shut_ending(h, cfg, t.run, t.units, ls, ms, t.at[k], c, j);
+        assert(false) by {
+            reveal(owing);
+        }
     }
     reveal(lives_asleep);
     assert(asleep_ok(h.take(n), cfg, l, until_tick(l, n)->0, crate::wake::timer_of(v, c)) ==> false) by { reveal(owing) }

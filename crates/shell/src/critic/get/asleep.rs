@@ -54,6 +54,18 @@ proof fn lemma_base(x: SpecPathRtt, mad: u64, k: PacketKind)
 {
 }
 
+/// The response's packet is still outstanding when the response is out: neither acknowledged nor lost.
+proof fn lemma_resp_outstanding(r: Run)
+    requires
+        calm_run(r),
+        r.short,
+    ensures
+        outstanding(hist(r), r.cfg, life(r), upto(r, 15), pkt_of(r.t3, r.from, o_resp(r))),
+{
+    lemma_discarded(r, 15);
+    lemma_opened(r, 15);
+}
+
 /// The last 1-RTT packet sent when the response is out is the response's.
 proof fn lemma_last_one_rtt(r: Run)
     requires
@@ -62,9 +74,9 @@ proof fn lemma_last_one_rtt(r: Run)
     ensures
         last_eliciting(hist(r), r.cfg, life(r), upto(r, 15), packets(r, 15), PacketKind::OneRtt) == Some(pkt_of(r.t3, r.from, o_resp(r))),
 {
+    hide(outstanding);
     let xs = packets(r, 15);
-    lemma_discarded(r, 15);
-    lemma_opened(r, 15);
+    lemma_resp_outstanding(r);
     assert(xs.last() == pkt_of(r.t3, r.from, o_resp(r)));
     lemma_stream_elicits(o_resp(r).frames);
     lemma_newest(hist(r), r.cfg, life(r), upto(r, 15), xs, PacketKind::OneRtt);

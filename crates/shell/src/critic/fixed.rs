@@ -74,6 +74,7 @@ pub proof fn lemma_no_probe_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         !spent(h, cfg, l, a),
         !ending(h, cfg, l, a),
         !no_path(h, cfg, l, a),
+        !lapsed(h, cfg, l, a),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
@@ -222,10 +223,13 @@ pub proof fn lemma_no_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     requires
         hs_complete(h, cfg, l, a),
         owes_reset(h, cfg, l, a, id),
+        // the client asked for it: it waits for no other output
+        stopped_by(frames_in(h, a), id),
         may_go(h, cfg, l, a),
         !spent(h, cfg, l, a),
         !ending(h, cfg, l, a),
         !no_path(h, cfg, l, a),
+        !lapsed(h, cfg, l, a),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
@@ -318,6 +322,7 @@ pub proof fn lemma_no_settings_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
         !answered(h, cfg, l, a, 3),
         !ending(h, cfg, l, a),
         !no_path(h, cfg, l, a),
+        !lapsed(h, cfg, l, a),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {

@@ -769,8 +769,7 @@ pub open spec fn c_tx_cols() -> nat {
 /// QC6CUT5-R4: `poll_transmit`'s eviction round: a store's oldest record evicted as lost (`RecSpaces::evict_b`) and
 /// its loss time cleared (`loss_time_b`).
 pub open spec fn c_evict() -> nat {
-    crate::sent_store::c_st_pop() + crate::api::cost::x_rec(0) + crate::sent_store::c_st_first()
-        + crate::api::cost::x_rec(0)
+    crate::sent_store::c_st_pop() + 3 * crate::api::cost::x_rec(0) + 2 * crate::sent_store::c_st_first()
 }
 
 /// One free round: an eviction when the pump has no work, then a pump step.

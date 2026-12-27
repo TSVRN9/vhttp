@@ -253,9 +253,56 @@ pub proof fn lemma_credit_is(c: SpecConn, t: Streams, id: u64)
     lemma_credits_limits(g, id, false, tx_init(id, p.initial_max_stream_data_bidi_local, p.initial_max_stream_data_uni));
 }
 
-/// Stream `j` has bytes the client has yet to acknowledge: a packet in flight has some, or they are not sent.
+/// The client's credit has no room for the next byte of stream `j`, or no full piece is left of the connection's (RFC 9000 §4.1).
+pub open spec fn uncredited(c: SpecConn, j: u64) -> bool {
+    credit_on(c, j) <= high_in(c, j) || credit_all(c) - rfc_high_all(logs(c).2) < FLOOR
+}
+
+/// Stream `j` has bytes the client has yet to acknowledge: a packet in flight has some, or they are not sent, for want of its credit.
 pub open spec fn unpaid(v: SpecH3Server, j: u64) -> bool {
-    lofted(v.conn, j) || v.v_emitted(j).len() > high_in(v.conn, j)
+    lofted(v.conn, j) || v.v_emitted(j).len() > high_in(v.conn, j) && uncredited(v.conn, j)
+}
+
+/// Bytes in flight are lofted.
+proof fn lemma_flies_lofted(c: SpecConn, id: u64, o: nat)
+    requires
+        flies(c, id, o),
+    ensures
+        lofted(c, id),
+{
+}
+
+/// A stream with bytes written and not sent, and none in flight, is out of the client's credit: every other reason to wait has bytes of it in flight.
+#[verifier::spinoff_prover]
+proof fn lemma_holder_uncredited(v: SpecH3Server, t: Streams, id: u64)
+    requires
+        told_all(v.conn, t),
+        t.wf() && t.tx_clear(),
+        logged(v.conn),
+        h3s_bytes_ok(v),
+        !t.send_reset(id),
+        t.tx_part(id) is Some,
+        t.ends_spec()[id] < t.wrote(id).len(),
+    ensures
+        lofted(v.conn, id) || uncredited(v.conn, id),
+{
+    let c = v.conn;
+    if !uncredited(c, id) {
+        lemma_credit_is(c, t, id);
+        lemma_ends_logged(c, t, id);
+        lemma_used_logged(c, t);
+        lemma_part_says(t, id);
+        let p = t.tx_part(id)->0;
+        let (s, j) = lemma_new_waits(t, id);
+        if shorts_wait(t, id) && left_of(t, p) < FLOOR {
+            lemma_shorts_on(c, t, id);
+            lemma_flies_lofted(c, id, p.acked_point_spec() as nat);
+        } else {
+            assert(p.gaps_full(s) && p.acked_point_spec() < p.sent_end_spec());
+            lemma_base_on(c, t, id, p);
+            lemma_flies_lofted(c, id, p.acked_point_spec() as nat);
+        }
+    }
 }
 
 /// The streams of `js` do, each once, and none is `id`.
@@ -426,10 +473,9 @@ proof fn lemma_gaps_on(c: SpecConn, t: Streams, id: u64, p: SendStream, s: Seq<n
 
 pub(crate) proof fn lemma_holders_unpaid(v: SpecH3Server, t: Streams, js: Seq<u64>, id: u64)
     requires
-        clear(v.conn),
+        told_all(v.conn, t),
+        t.wf() && t.tx_clear(),
         logged(v.conn),
-        v.conn.ld.now_state().v.space_gen[2] == 0,
-        v.conn.streams.streams == Some(t),
         h3s_bytes_ok(v),
         forall|j: u64| #[trigger] v.v_emitted(j).len() <= VARINT_MAX,
         holders(t, js, id),
@@ -447,6 +493,7 @@ pub(crate) proof fn lemma_holders_unpaid(v: SpecH3Server, t: Streams, js: Seq<u6
             reveal(h3s_bytes_ok);
             assert(h3s_bytes_on(v, j));
             assert(t.wrote(j).len() <= v.v_emitted(j).len());
+            lemma_holder_uncredited(v, t, j);
         }
     }
 }
