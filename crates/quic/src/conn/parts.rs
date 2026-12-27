@@ -226,7 +226,7 @@ pub(crate) open spec fn wf_log_paths(out_log: Seq<SpecOutDatagram>, paths: Paths
     &&& forall|i: int| 0 <= i < out_log.len() ==> super::hist::dgram_held(paths, #[trigger] out_log[i])
 }
 
-/// §9.5 over the history of sends: the paths that ever held one CID, issued once by the peer, are joined
+/// §9.5 over the history of sends: the paths that ever held one CID, issued once by the peer and not the zero-length one, are joined
 /// by the peer's own reuse of ours (`cid_joined`), the handshake path was given the client's Source Connection ID, and
 /// while the connection may send (not `closed`) every DCID in use is in its path's history (`hist_open`).
 #[verifier::opaque]
@@ -239,7 +239,7 @@ pub(crate) open spec fn wf_hist(
     client_scid: Seq<u8>,
 ) -> bool {
     &&& crate::api_spec::cid_hist::cid_held(paths, hs_path, client_scid)
-    &&& forall|c: Seq<u8>| crate::api_spec::cid_hist::cid_once(received, c) ==> #[trigger] crate::api_spec::cid_hist::cid_joined(paths, c)
+    &&& forall|c: Seq<u8>| crate::api_spec::cid_hist::cid_tied(received, c) ==> #[trigger] crate::api_spec::cid_hist::cid_joined(paths, c)
     &&& !closed ==> super::hist::hist_open(paths, entries, received)
 }
 
@@ -260,7 +260,7 @@ pub(crate) open spec fn wf_solo(ids: Seq<PathId>, complete: bool, hs_path: PathI
 //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
 //# more than one destination address.
 /// The active path has a DCID, every DCID is active (§5.1.2 "MUST stop using") and used, and
-/// §9.5: two paths share a DCID only if the peer used the same CID on both (its MAY: the
+/// §9.5: two paths share a DCID that is not the zero-length one (§5.1.1) only if the peer used the same CID on both (its MAY: the
 /// peer used the same CID from a new address, NAT rebinding).
 #[verifier::opaque]
 pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
@@ -268,7 +268,7 @@ pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
     &&& forall|q: PathId| #[trigger]
         paths.has(q) ==> (paths.path(q).dcid matches Some(c) ==> used_cid(peer_cids.entries(), c))
     &&& forall|q1: PathId, q2: PathId|
-        #[trigger] paths.has(q1) && #[trigger] paths.has(q2) && q1 != q2 && paths.path(q1).dcid is Some
+        #[trigger] paths.has(q1) && #[trigger] paths.has(q2) && q1 != q2 && paths.path(q1).dcid is Some && paths.path(q1).dcid->0.len() > 0
             && paths.path(q1).dcid == paths.path(q2).dcid ==> paths.path(q1).peer_used == paths.path(q2).peer_used
 }
 

@@ -28,7 +28,7 @@ whose response is owed, and of its pumps while one response is owed at most 100 
 
 | Premise | Conjunct of `accounts` it is for | Clauses | Rows |
 |---|---|---|---|
-| `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`) | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-room, mm-persist-all, mm-resent-acked, mm-id-twice, mm-id-chain, mm-quits-settled, cl-spent-ack, refusals-why, e5-deadlines |
+| `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`) | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-room, mm-persist-all, mm-resent-acked, mm-id-chain, mm-quits-settled, refusals-why, e5-deadlines |
 | `lives_asleep` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, cl-fed-duties, mm-held-up, mm-send-cap, mm-echo-cap, mm-id-draw, mm-reset-late, mm-wake-backoff |
 | `replies_due` | `moves` of `Duty::Reply` | E6 | moves-replies-due, refusals-why, refusals-pending |
 | `packets_opened` | `received_ok`: `all_opened` | E4 | cl-recv, e4-gen-tried, e4-end-wide |
@@ -43,8 +43,6 @@ and the wait ended no later than the connection's own timer); `moves`, from `liv
 of a connection past three PTOs without their backoff (mm-wake-backoff), and those of the rows mm-held-up, mm-send-cap, mm-echo-cap, mm-id-draw and mm-reset-late. By its definitions, not by a run, it may also ask something of a
 connection whose idle timeout or handshake deadline has passed while its slot is still there, or that closed for a reason it was allowed and not obliged to and could not yet say so
 (row mm-ended-owes). These are faults of the statement (`master::debt`, `able`, `due_at`), to be corrected there with their RFC sentences.
-`acts_left` is false too of a client with an empty Source Connection ID that changes its address and our connection ID together: the server stays at the old address, and `path_ok` refuses
-the `Act::Path` that says so. That is a bug of the server, not of the statement (row dq-migrate-zero-cid).
 
 `asides_few`, the other condition in `mastered`, is not left to prove: it is that `stop` and `part` were called as `shell::run` calls them, and `run` proves it of a server fresh from `boot`.
 That `unproved` can be met is proved of a server just booted alone (`assembly::lemma_unproved_boot`).
@@ -195,7 +193,7 @@ Each is a question for its area: change the code, or show that the RFC allows it
 - The active path loses its connection ID while another validated path has one: `rewrite_active` closes silently, and
   `no_path` allows that only when no validated path is left (E5).
 - A path's challenge timer runs from the server's own PTO at the time. That it ran out is an act, `Lapsed`: not before three
-  PTOs (`lapse_ok`), and no sleep past three of the longest (`lapse_by`) (RFC 9000 §8.2.4) (E5, MM-176).
+  PTOs (`lapse_ok`), and no sleep past three of the longest (`lapse_by`) (RFC 9000 §8.2.4) (E5, MM-210).
 - `errors_seen` and `asleep_ok` oblige a CONNECTION_CLOSE for every violation; the refusal paths that drop a packet with an
   error code in it must close (D2).
 - A path in a full table makes room for a new address only when it is neither validated nor in use, and its connection ID can be
@@ -394,7 +392,10 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-173 a packet refused behind one of the same datagram that breaks a rule of HTTP/3's was refused itself | `still_up`: judged where the datagram was taken up (RFC 9000 §11) |
 | MM-174 a close said again for a datagram to an ID the client had not been told was refused | `heard_since`: what the connection is attributed, `came_for` (RFC 9000 §10.2.1) |
 | MM-175 a server that had spent its burst on Handshake packets could not send once the handshake was complete, if the end of the client's Finished had waited in a buffer | `burst`: the `Tls` act that completes the handshake starts it again (`completes`, once in a connection: the Handshake keys go, RFC 9002 §6.4, RFC 9001 §4.9.2), and no other act of TLS's |
-| MM-176 a connection was back at its last validated address by the clock alone, so one that went back by its own timer, later, was refused, and so was all it did in between | `Act::Lapsed` says when a validation was given up (`lapse_ok`, RFC 9000 §8.2.4); right after it the connection leaves the path or ends (`left_stranded`, §9.3.2 MUST), to the address validated last (`back_to`); it wakes for it (`lapse_by`) |
+| MM-210 a connection was back at its last validated address by the clock alone, so one that went back by its own timer, later, was refused, and so was all it did in between | `Act::Lapsed` says when a validation was given up (`lapse_ok`, RFC 9000 §8.2.4); right after it the connection leaves the path or ends (`left_stranded`, §9.3.2 MUST), to the address validated last (`back_to`); it wakes for it (`lapse_by`) |
+| MM-176 packets under an ID that the client gave under two numbers were refused while the one was retired | `packet_allowed`, `cid_for`: `twice_given` (RFC 9000 §19.15, MAY) |
+| MM-177 a client that moved twice, under another ID of ours each time, left the server no ID at the third address | `same_id`: a chain of addresses (RFC 9000 §9.5) |
+| MM-178 nothing could go, a close neither, where the Handshake key had sealed all it may and TLS refused a message after the handshake was complete; and before an acknowledgment one packet fewer than `packet_allowed` lets go | `spent`: `space_done`, `untold` (RFC 9001 §4.9.2, RFC 9000 §17.1, A.2) |
 | MM-151 bytes past the end of a stream that HTTP/3 had read to its end were owed a reading for ever | `Duty::Read`: `!h3_read(a, id).1` (RFC 9000 §4.5) |
 | MM-164 a request stream we reset was over while the reset was on its way, or while its response waited behind others | `stream_over`: the reset is acknowledged, and nothing of ours waits to be sent (RFC 9000 §3.1) |
 | MM-160 a request that ended in a stream error behind its head was owed its response until our reset went out | `stream_error` in `Duty::Reply`; the reset is `Duty::Reset`'s (RFC 9114 §4.1.2) |

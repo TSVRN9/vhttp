@@ -766,16 +766,27 @@ pub open spec fn count_of(xs: Seq<Pkt>, k: PacketKind) -> nat
 /// Nothing more may be sent: the Initial or the Handshake key, which have no update, sealed all it may, or the 1-RTT
 /// packets are as many as there are packet numbers. Packets are counted, not numbers, so skipping numbers wins nothing.
 pub open spec fn spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    ||| !discarded(h, cfg, l, a, PacketKind::Initial) && sealed(a, PacketKind::Initial, 0) >= conf_limit()
-    ||| !discarded(h, cfg, l, a, PacketKind::Handshake) && sealed(a, PacketKind::Handshake, 0) >= conf_limit()
+    ||| !space_done(h, cfg, l, a, PacketKind::Initial) && sealed(a, PacketKind::Initial, 0) >= conf_limit()
+    ||| !space_done(h, cfg, l, a, PacketKind::Handshake) && sealed(a, PacketKind::Handshake, 0) >= conf_limit()
     ||| count_of(pkts(h, a), PacketKind::OneRtt) >= PN_MAX
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-17.1
-    //# After an acknowledgment is received for a packet number space, the
-    //# sender MUST use a packet number size able to represent more than
-    //# twice as large a range as the difference between the largest
-    //# acknowledged packet number and the packet number being sent.
-    // no size (4 bytes at most) can: 2^31 packets went since the last one acknowledged
-    ||| exists|k: PacketKind| !#[trigger] discarded(h, cfg, l, a, k) && sent_since_ack(h, a, k) + 1 >= pow2(31)
+    ||| exists|k: PacketKind| !#[trigger] space_done(h, cfg, l, a, k) && untold(h, a, k)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.1
+//# After an acknowledgment is received for a packet number space, the
+//# sender MUST use a packet number size able to represent more than
+//# twice as large a range as the difference between the largest
+//# acknowledged packet number and the packet number being sent.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#appendix-A.2
+//# if largest_acked is None:
+//# num_unacked = full_pn + 1
+//# else:
+//# num_unacked = full_pn - largest_acked
+/// Four bytes, the most there are, tell no number of space `k` any more, so that `packet_allowed` takes no packet of it (`pn_len_ok`): 2^31
+/// went, or are on their way with the next one, since the largest acknowledged.
+pub open spec fn untold(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> bool {
+    sent_since_ack(h, a, k) + (if top_named(frames_in(h, a), k) is Some { 1nat } else { 0 }) >= pow2(31)
 }
 
 /// The packets of `k` sent with a number past every acknowledged one.

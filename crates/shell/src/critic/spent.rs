@@ -69,4 +69,28 @@ pub proof fn lemma_numbers_out_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
     assert(!dgrams_unspent(h, cfg, ls[j]));
 }
 
+/// MM-178 (fixed), which was too strict: TLS said that the handshake was complete, when the Handshake key had sealed all it may, and refused a later
+/// message. The keys of both early spaces are gone for good, but the clause read TLS's state after the refusal and let nothing go, not even the
+/// close for that message.
+pub proof fn lemma_refused_later_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        tls(h, cfg, l, a).1.contains(tls::flight::SpecTlsEvent::Complete),
+        count_of(pkts(h, a), PacketKind::OneRtt) < PN_MAX,
+        !untold(h, a, PacketKind::OneRtt),
+    ensures
+        !spent(h, cfg, l, a),
+{
+}
+
+/// The breach: 2^31 packets of the 1-RTT space went since the largest one acknowledged, and a datagram goes.
+pub proof fn lemma_untold_sent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<quic::datagram::SpecOutPacket>, gens: Seq<nat>)
+    requires
+        sent_since_ack(h, a, PacketKind::OneRtt) >= vstd::arithmetic::power2::pow2(31),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+{
+    assert(!space_done(h, cfg, l, a, PacketKind::OneRtt));
+    assert(spent(h, cfg, l, a));
+}
+
 } // verus!

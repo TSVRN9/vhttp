@@ -398,11 +398,16 @@ proof fn lemma_quiet_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     ensures
         spent(h, cfg, l, b),
 {
+    hide(untold);
+    hide(discarded);
     lemma_quiet_wire(h, cfg, l, a, b);
     lemma_quiet_counts(h, a, b);
     lemma_quiet_kept(h, cfg, l, a, b);
-    assert forall|k: PacketKind| #[trigger] sent_since_ack(h, a, k) == sent_since_ack(h, b, k) by {
-        assert(pkts(h, a) == pkts(h, b) && frames_in(h, a) == frames_in(h, b));
+    assert forall|k: PacketKind| #[trigger] space_done(h, cfg, l, a, k) == space_done(h, cfg, l, b, k) by {
+        assert(discarded(h, cfg, l, a, k) == discarded(h, cfg, l, b, k));
+    }
+    assert forall|k: PacketKind| #[trigger] untold(h, a, k) == untold(h, b, k) by {
+        crate::sent_from::lemma_untold_same(h, a, b, k);
     }
 }
 

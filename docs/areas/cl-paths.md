@@ -4,7 +4,7 @@ Goal: `master::act_ok` for lives of several addresses (rows mm-rec-paths, mm-pat
 
 | Step | What | State |
 |---|---|---|
-| 1 | The statement: `Act::Lapsed`, `left_stranded`, `path_back`, `lapse_by` (MM-176, docs/rca/2026-12-26-path-left-by-the-clock.md); the whole lives have the act (`pathed::lapses`, `pathed::lapsed`) | done |
+| 1 | The statement: `Act::Lapsed`, `left_stranded`, `path_back`, `lapse_by` (MM-210, docs/rca/2026-12-26-path-left-by-the-clock.md); the whole lives have the act (`pathed::lapses`, `pathed::lapsed`) | done |
 | 2 | `on_path` of the whole acts is the address of the active path (`road`), at every view of an open connection (`path_told::lemma_paths_named`; the slot always has an address for that path) | done, not yet in `accounts` |
 | 3 | A datagram that is no probe goes on the active path only (`paths_sent`, `path_heard::on_active`), so each `Sent` of a life goes to `on_path` or only probes (`sent_on::lemma_whole_on`, in `act_ok::life_had`) | done, but for a datagram that is a close alone |
 | 3b | ... and the close: a unit that ends the connection writes no `Path` (`woven::whole_one`), so where the server did not follow the packet that it closes on, the acts name an address that the close does not go to | open, `act_ok::window_left` |

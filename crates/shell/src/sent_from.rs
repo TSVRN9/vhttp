@@ -1,7 +1,7 @@
 //! Of each datagram a life sent, two clauses of `master::sent_allowed` that ask when and from where the packets before it came
 //! (`when_came`): the client has used the address it goes to, and the delay a 1-RTT ACK names is the time since the largest packet it
 //! acknowledges was opened, in the units our transport parameters gave (RFC 9000 §13.2.5); and one that asks what those packets said:
-//! the length of each packet number, by the largest number they acknowledge (§17.1). docs/areas/cl-actok.md.
+//! the length of each packet number, by the largest number they acknowledge (§17.1), and that four bytes tell the next one. docs/areas/cl-actok.md.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -13,6 +13,7 @@ use crate::gens::{chain_acts, lemma_chain_is};
 use crate::heard::*;
 use crate::heard_step::*;
 use crate::lives::*;
+use crate::numbers::nums;
 use crate::master::*;
 use crate::outs::*;
 use crate::recovered::chain_of;
@@ -24,6 +25,8 @@ use crate::theorem::*;
 use crate::when_came::*;
 use crate::wrote::lemma_led_recs;
 use quic::ack::SpecAck;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
 use quic::api_spec::ld_told::{lemma_acked_named, named_in, names};
 use quic::pn::pn_len_ok;
 use quic::ack_track::ack_delay_field;
@@ -68,6 +71,8 @@ pub open spec fn numbered(h: Seq<Ev>, a: Seq<Act>, p: SpecOutPacket) -> bool {
 #[verifier::opaque]
 pub open spec fn dgram_from(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     &&& used(h, a, ev_peer(h[at]))
+    // of every space, whether the datagram has a packet of it or not
+    &&& forall|k: PacketKind| !#[trigger] untold(h, a, k)
     &&& forall|j: int| 0 <= j < ps.len() ==> numbered(h, a, #[trigger] ps[j])
     &&& forall|j: int, x: int| 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() ==> frame_timed(h, cfg, a, ps[j].kind, #[trigger] ps[j].frames[x])
 }
@@ -313,6 +318,94 @@ proof fn lemma_numbered(h: Seq<Ev>, a: Seq<Act>, l: Seq<RxPkt>, m: Map<PathId, A
     }
 }
 
+/// Of packets with rising numbers below `next`, those from `lo` on are no more than the numbers there.
+proof fn lemma_since(s: Seq<Pkt>, k: PacketKind, lo: int, next: int, f: spec_fn(Pkt) -> bool)
+    requires
+        forall|x: Pkt| #[trigger] f(x) ==> x.k == k && x.pn >= lo,
+        crate::numbers::rising(nums(s, k)),
+        nums(s, k).len() > 0 ==> nums(s, k).last() < next,
+        lo <= next,
+    ensures
+        s.filter(f).len() <= next - lo,
+    decreases s.len(),
+{
+    reveal(Seq::filter);
+    if s.len() > 0 {
+        let (b, x) = (s.drop_last(), s.last());
+        if x.k == k {
+            assert(nums(s, k) == nums(b, k).push(x.pn));
+            assert(nums(s, k).last() == x.pn);
+            assert forall|i: int, j: int| 0 <= i < j < nums(b, k).len() implies #[trigger] nums(b, k)[i] < #[trigger] nums(b, k)[j] by {
+                assert(nums(s, k)[i] == nums(b, k)[i] && nums(s, k)[j] == nums(b, k)[j]);
+            }
+            if nums(b, k).len() > 0 {
+                let m = nums(b, k).len() - 1;
+                assert(nums(s, k)[m] == nums(b, k)[m] && nums(s, k)[m + 1] == x.pn);
+            }
+            if f(x) {
+                lemma_since(b, k, lo, x.pn as int, f);
+            } else {
+                lemma_since(b, k, lo, next, f);
+            }
+        } else {
+            lemma_since(b, k, lo, next, f);
+        }
+    }
+}
+
+/// The connection `q` can number a 1-RTT packet more, so four bytes tell the next number by the acts, too; those of the
+/// other two spaces end long before.
+#[verifier::spinoff_prover]
+proof fn lemma_told_next(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, now: u64, k: PacketKind)
+    requires
+        come_by(h, a, q, m, now),
+        sents(a) == sent_log(q),
+        quic::api::conn::conn_inv(q.h3s.conn),
+        quic::api_spec::p4d_pipe::pn_inv(q.h3s.conn),
+        !q.h3s.conn.v_no_pn(PacketKind::OneRtt),
+    ensures
+        !untold(h, a, k),
+{
+    let v = q.h3s.conn;
+    let (next, la, t) = (v.v_sent(k).next_pn_spec(), v.v_sent(k).largest_acked, top_named(frames_in(h, a), k));
+    vstd::arithmetic::power2::lemma2_to64();
+    let s = pkts(h, a);
+    assert(nums(s, k) == quic::conn::log_pns(v.v_out_log(), k)) by {
+        crate::numbers::lemma_acts_nums(h, a, k);
+        crate::numbers::lemma_log_nums(v.v_out_log(), k);
+    }
+    assert(quic::conn::pns_ok(nums(s, k), next)) by {
+        reveal(quic::api_spec::p4d_pipe::pn_inv);
+    }
+    if !(k is OneRtt) {
+        assert(next <= quic::conn::pn_end(k)) by {
+            reveal(quic::api_spec::p4d_pipe::pn_inv);
+        }
+        quic::conn::lemma_pns_len(nums(s, k), next);
+        crate::spent::lemma_told_early(h, a, k);
+        return;
+    }
+    assert(pn_len_ok(next, la, 4)) by {
+        reveal(SpecConn::v_no_pn);
+    }
+    if let Some(n) = la {
+        lemma_acked_named(v, k, n);
+        reveal(come_by);
+        let j = choose|j: int| 0 <= j < v.rx_log.len() && names(#[trigger] v.rx_log[j], k, n);
+        assert(has_come(h, a, v.rx_log[j], m));
+        let i = choose|i: int| #[trigger] came_as(h, a, v.rx_log[j], m, i);
+        lemma_top_opened(h, a, i, n);
+    }
+    let f = |x: Pkt| x.k == k && !(top_named(frames_in(h, a), k) matches Some(n) && n >= x.pn);
+    assert(sent_since_ack(h, a, k) == s.filter(f).len());
+    assert(8 * 4nat == 32nat && pow2(32) == 0x1_0000_0000 && pow2(31) == 0x8000_0000);
+    let lo = match t {
+        Some(y) => if y < next { y + 1 } else { next as int },
+        None => 0,
+    };
+    lemma_since(s, k, lo, next as int, f);
+}
+
 // =====================================================================================================================
 // One datagram of a life
 // =====================================================================================================================
@@ -422,6 +515,16 @@ proof fn lemma_dgram_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, s: SpecS
             assert(z.paths.paths.ever(p));
             reveal(quic::api_spec::conn_fed::conn_fed);
         }
+    }
+    assert forall|k: PacketKind| !#[trigger] untold(h, a, k) by {
+        assert(quic::api::conn::conn_inv(o.h3s.conn)) by {
+            reveal(transmit_step);
+            reveal(both_kept);
+        }
+        quictls::api_spec::qs_step::lemma_step_sealed(o, now, q, p, ev_data(h[at]));
+        reveal(quictls::api_spec::qs_nums::nums_told);
+        crate::spent::lemma_one_left(h, cfg, l, a, o);
+        lemma_told_next(h, a, o, s.addrs, now, k);
     }
     assert forall|j: int| 0 <= j < ps.len() implies numbered(h, a, #[trigger] ps[j]) by {
         reveal(come_by);
@@ -599,6 +702,36 @@ proof fn lemma_opened_blind(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64)
 }
 
 #[verifier::spinoff_prover]
+pub proof fn lemma_untold_same(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, k: PacketKind)
+    requires
+        pkts(h, a) == pkts(h, b),
+        frames_in(h, a) == frames_in(h, b),
+    ensures
+        untold(h, a, k) == untold(h, b, k),
+{
+    hide(top_named);
+    let f = |x: Pkt| x.k == k && !(top_named(frames_in(h, a), k) matches Some(n) && n >= x.pn);
+    let g = |x: Pkt| x.k == k && !(top_named(frames_in(h, b), k) matches Some(n) && n >= x.pn);
+    assert(f =~= g);
+}
+
+/// Nor does `untold`.
+#[verifier::spinoff_prover]
+proof fn lemma_untold_blind(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        alike(l, m, a, b),
+    ensures
+        forall|k: PacketKind| #[trigger] untold(h, b, k) == untold(h, a, k),
+{
+    hide(untold);
+    lemma_blind(h, a);
+    lemma_blind(h, b);
+    assert forall|k: PacketKind| #[trigger] untold(h, b, k) == untold(h, a, k) by {
+        lemma_untold_same(h, a, b, k);
+    }
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_from_blind(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int, ps: Seq<SpecOutPacket>)
     requires
         alike(l, m, a, b),
@@ -606,8 +739,10 @@ proof fn lemma_from_blind(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     ensures
         dgram_from(h, cfg, b, at, ps),
 {
+    hide(untold);
     reveal(dgram_from);
     lemma_folds(h, cfg, l, m, a, b);
+    lemma_untold_blind(h, cfg, l, m, a, b);
     let to = ev_peer(h[at]);
     let i = choose|i: int| 0 <= i < a.len() && from_there(h, #[trigger] a[i], to);
     let y = lemma_act_in(a, b, i);

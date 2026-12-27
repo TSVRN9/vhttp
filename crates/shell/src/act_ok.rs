@@ -121,21 +121,14 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
     }
 }
 
-/// The client gave the ID `c` under two numbers (RFC 9000 §19.15 forbids it).
-pub open spec fn twice_given(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>) -> bool {
-    exists|x: u64, y: u64| x != y && #[trigger] is_seq(frames_in(h, a), a, x, c) && #[trigger] is_seq(frames_in(h, a), a, y, c)
-}
-
-/// Of packet `j` of `ps`: what of `packet_allowed` is not proved (carryover mm-id-twice, mm-id-chain).
+/// Of packet `j` of `ps`: what of `packet_allowed` is not proved (carryover mm-id-chain).
 #[verifier::opaque]
 pub open spec fn packet_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int) -> bool {
     let p = ps[j];
-    // only of an ID that the client gave under two numbers, the first retired before the second came
-    &&& forall|i: int| 0 <= i < p.frames.len() ==> ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) ==> twice_given(h, a, p.dcid)
-        ==> !is_seq(frames_in(h, a), a, q, p.dcid))
     // the second half of `cid_for`
     &&& (forall|i: int| 0 <= i < p.frames.len() ==> (#[trigger] p.frames[i]) is ConnectionClose) || (forall|n: int, y: Addr|
-        0 <= n < a.len() && #[trigger] sent_with(h, a[n], p.dcid, y) ==> y == to || p.dcid.len() == 0 || same_id(h, a, to, y))
+        0 <= n < a.len() && #[trigger] sent_with(h, a[n], p.dcid, y) ==> y == to || p.dcid.len() == 0 || same_id(h, a, to, y)
+        || twice_given(h, a, p.dcid))
     &&& forall|i: int| 0 <= i < p.frames.len() ==> frame_left(
         h,
         cfg,
@@ -147,14 +140,6 @@ pub open spec fn packet_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         to,
         #[trigger] p.frames[i],
     )
-}
-
-/// Of `spent` (row cl-spent-ack): four bytes tell no number of a space in use any more; or the Handshake key sealed all it may and TLS,
-/// after it had completed the handshake, refused a later message, which `discarded` reads as not complete.
-#[verifier::opaque]
-pub open spec fn unnumbered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    ||| exists|k: PacketKind| !#[trigger] discarded(h, cfg, l, a, k) && sent_since_ack(h, a, k) + 1 >= pow2(31)
-    ||| exists|k: PacketKind| !#[trigger] discarded(h, cfg, l, a, k) && crate::spent::space_done(h, cfg, l, a, k) && sealed(a, k, 0) >= conf_limit()
 }
 
 /// Every persistent congestion that the acts `a` showed was counted: of `losses_counted`, what is not proved (carryover mm-persist-all).
@@ -179,7 +164,7 @@ pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     }
 }
 
-/// Of the datagram `h[at]`: what of `sent_allowed` is not proved, but for its packets (`packet_left`; carryover mm-path-room, cl-spent-ack).
+/// Of the datagram `h[at]`: what of `sent_allowed` is not proved, but for its packets (`packet_left`; carryover mm-path-room).
 #[verifier::opaque]
 pub open spec fn dgram_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);
@@ -190,7 +175,6 @@ pub open spec fn dgram_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
         ==> d.len() >= MIN_INITIAL_DATAGRAM || !roomy(h, cfg, l, a, at as nat, to)
     &&& window_left(h, cfg, l, a, at, ps)
-    &&& !unnumbered(h, cfg, l, a)
 }
 
 pub open spec fn sent_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
@@ -630,7 +614,7 @@ proof fn lemma_id_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u6
     ensures
         ({
             let (p, g) = (ps[j], frames_in(h, a));
-            &&& forall|i: int| 0 <= i < p.frames.len() ==> ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) ==> !is_seq(g, a, q, p.dcid))
+            &&& retires_other(h, a, p) || twice_given(h, a, p.dcid)
             &&& cid_for(h, a, p.dcid, to) || theirs(g, a, p.dcid) && forall|i: int| 0 <= i < p.frames.len() ==> (#[trigger] p.frames[i]) is ConnectionClose
         }),
 {
@@ -644,13 +628,11 @@ proof fn lemma_id_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u6
     } else {
         let s = choose|s: u64| #[trigger] held_id(h, a, p, s);
         assert(is_seq(g, a, s, p.dcid));
-        assert forall|i: int| 0 <= i < p.frames.len() implies ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) ==> !is_seq(g, a, q, p.dcid)) by {
-            if let SpecFrame::RetireConnectionId(q) = p.frames[i] {
-                if is_seq(g, a, q, p.dcid) {
-                    assert(q != s);
-                    assert(twice_given(h, a, p.dcid));
-                }
-            }
+        if !retires_other(h, a, p) {
+            let i = choose|i: int| 0 <= i < p.frames.len() && ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) && is_seq(g, a, q, p.dcid));
+            let q = p.frames[i]->RetireConnectionId_0;
+            assert(q != s);
+            assert(is_seq(g, a, q, p.dcid));
         }
     }
 }
@@ -724,7 +706,7 @@ proof fn lemma_shut_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
-        !unnumbered(h, cfg, l, l.acts.take(n)),
+        dgrams_from(h, cfg, l),
     ensures
         shut_had(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_ps),
 {
@@ -734,7 +716,10 @@ proof fn lemma_shut_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     }
     assert(crate::spent::unspent(h, cfg, l, a));
     reveal(dgram_shut);
-    reveal(unnumbered);
+    assert(forall|k: PacketKind| !#[trigger] untold(h, a, k)) by {
+        reveal(dgrams_from);
+        reveal(dgram_from);
+    }
     reveal(shut_had);
 }
 
@@ -1189,9 +1174,23 @@ proof fn lemma_is_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_fine(h, cfg, l, n),
 {
-    hide(sent_allowed);
-    reveal(crate::client_reset::acts_reset);
+    let a = l.acts.take(n);
+    assert(this_turns(h, a, l.acts[n]->Reset_at) && reset_ok(h, a, l.acts[n]->Reset_at)) by {
+        reveal(crate::client_reset::acts_reset);
+    }
+    assert(a.len() > 0 && a.last() == l.acts[n - 1]);
+    lemma_reset_let(h, cfg, l, a, l.acts[n]->Reset_at);
     reveal(act_fine);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_reset_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+    requires
+        this_turns(h, a, at) && reset_ok(h, a, at),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
+    ensures
+        act_ok(h, cfg, l, a, Act::Reset { at }),
+{
 }
 
 /// `ruled_right` of act `n`.
@@ -1537,9 +1536,6 @@ proof fn lemma_sent_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     let (at, ps, gens) = (l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens);
     assert(dgram_had(h, cfg, l, a, at, ps, gens)) by {
         reveal(life_had);
-        assert(!unnumbered(h, cfg, l, a)) by {
-            reveal(dgram_left);
-        }
         lemma_shut_arm(h, cfg, l, n);
         lemma_dgram_had(h, cfg, l, n);
     }

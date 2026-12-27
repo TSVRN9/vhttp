@@ -1,4 +1,4 @@
-# A connection that goes back to its last validated address by its own timer was refused (MM-176, cl-paths, 2026-12-26)
+# A connection that goes back to its last validated address by its own timer was refused (MM-210, cl-paths, 2026-12-26)
 
 - **Defect**: `master::current_path` had a connection back at its last validated address the moment three PTOs since the challenge had passed, by the clock of the history and with no act that says so. The server goes back when its timer is
   served: the timer is set by the PTO at the time the challenge left, and another connection's timer may be served first. Between the two moments every datagram, timeout and loss was judged by the wrong path. Also `last_valid` took the

@@ -472,7 +472,7 @@ pub proof fn lemma_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
 //# To protect the connection from failing due to such a spurious
 //# migration, an endpoint MUST revert to using the last validated peer
 //# address when validation of a new peer address fails.
-/// MM-176 (fixed), which was too strict: the client moved, did not answer at its new address, and the connection went back by its timer to the
+/// MM-210 (fixed), which was too strict: the client moved, did not answer at its new address, and the connection went back by its timer to the
 /// address validated last. `current_path` had it back by the clock alone, at the PTO of the moment the challenge left: a timer that ran later
 /// (RFC 9000 §8.2.4 asks for no moment), or one act before it ran, was refused.
 pub proof fn lemma_goes_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)

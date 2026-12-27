@@ -312,6 +312,28 @@ pub open spec fn is_seq(g: Seq<Fr>, a: Seq<Act>, q: u64, c: Seq<u8>) -> bool {
         && seq == q && cid == c)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
+//# If an endpoint receives a NEW_CONNECTION_ID frame that repeats a
+//# previously issued connection ID with a different Stateless Reset
+//# Token field value or a different Sequence Number field value, or if a
+//# sequence number is used for different connection IDs, the endpoint
+//# MAY treat that receipt as a connection error of type
+//# PROTOCOL_VIOLATION.
+/// The client gave the ID `c` under two numbers, which no client may (§5.1). A server need not notice.
+pub open spec fn twice_given(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>) -> bool {
+    exists|x: u64, y: u64| x != y && #[trigger] is_seq(frames_in(h, a), a, x, c) && #[trigger] is_seq(frames_in(h, a), a, y, c)
+}
+
+/// No frame of `p` retires the ID it goes under.
+pub open spec fn retires_other(h: Seq<Ev>, a: Seq<Act>, p: SpecOutPacket) -> bool {
+    forall|i: int| 0 <= i < p.frames.len() ==> ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) ==> !is_seq(
+        frames_in(h, a),
+        a,
+        q,
+        p.dcid,
+    ))
+}
+
 /// Packet `j` of `ps` is well-formed and may be sent.
 pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>,
     gens: Seq<nat>, j: int) -> bool {
@@ -343,12 +365,8 @@ pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     //# The sequence number specified in a RETIRE_CONNECTION_ID frame MUST
     //# NOT refer to the Destination Connection ID field of the packet in
     //# which the frame is contained.
-    &&& forall|i: int| 0 <= i < p.frames.len() ==> ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) ==> !is_seq(
-        frames_in(h, a),
-        a,
-        q,
-        p.dcid,
-    ))
+    // an ID that the client gave under two numbers may go by the other one
+    &&& retires_other(h, a, p) || twice_given(h, a, p.dcid)
     // a close may still go out with an ID the client took back
     &&& cid_for(h, a, p.dcid, to) || theirs(frames_in(h, a), a, p.dcid) && forall|i: int| 0 <= i < p.frames.len() ==> (
     #[trigger] p.frames[i]) is ConnectionClose
