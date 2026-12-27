@@ -165,6 +165,7 @@ pub proof fn lemma_queued_why(v: SpecH3Server)
         clear(v.conn),
         logged(v.conn),
         v.conn.ld.now_state().v.space_gen[2] == 0,
+        !crate::api::recovery::rec_has_backlog(v.conn.ld.now_state().v),
         !v.conn.v_stream_backlog(),
         h3s_bytes_ok(v),
         !h3s_flush_due(v),

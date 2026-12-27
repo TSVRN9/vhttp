@@ -556,12 +556,12 @@ pub broadcast proof fn lemma_grew_refl(a: LdRun)
 /// The steps of a poll for a datagram to send: numbers, packets sent, and room made for a probe
 /// (a packet given up, and the pump's step, by the peer's `mad`, that frees its record).
 pub open spec fn send_act(act: LdAct, mad: u64) -> bool {
-    act is Number || act is Sent || act is Evicted || (act matches LdAct::Pump { mad: m, .. } && m == mad)
+    act is Number || act is Sent || act is Evicted || act is LossTime || (act matches LdAct::Pump { mad: m, .. } && m == mad)
 }
 
 /// Those of them that are no pump's.
 pub open spec fn dry_act(act: LdAct) -> bool {
-    act is Number || act is Sent || act is Evicted
+    act is Number || act is Sent || act is Evicted || act is LossTime
 }
 
 /// Every other call's: it numbers, sends and gives up no packet.

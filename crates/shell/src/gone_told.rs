@@ -272,6 +272,22 @@ pub proof fn lemma_closed_told(h: Seq<Ev>, a: Seq<Act>, c: SpecConn)
     lemma_close_sent(h, a, n);
 }
 
+/// So is the client's close that it took.
+pub proof fn lemma_peer_told(h: Seq<Ev>, a: Seq<Act>, c: SpecConn)
+    requires
+        logs_as(h, a, c),
+        peer_end(c),
+    ensures
+        last_close(frames_in(h, a)) is Some,
+{
+    reveal(logs_as);
+    let rx = c.rx_log;
+    let n = choose|n: int| 0 <= n < rx.len() && pkt_closes(#[trigger] rx[n]);
+    let i = choose|i: int| 0 <= i < rx[n].p.frames.len() && (#[trigger] rx[n].p.frames[i]) is ConnectionClose;
+    let m = lemma_frame_came(h, a, rx, n, i);
+    lemma_close_there(frames_in(h, a), m);
+}
+
 /// So is the packet that gave the token.
 #[verifier::spinoff_prover]
 pub proof fn lemma_token_told(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
@@ -307,10 +323,7 @@ pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
     if closed_sent(c) {
         lemma_closed_told(h, a, c);
     } else if peer_end(c) {
-        let n = choose|n: int| 0 <= n < rx.len() && pkt_closes(#[trigger] rx[n]);
-        let i = choose|i: int| 0 <= i < rx[n].p.frames.len() && (#[trigger] rx[n].p.frames[i]) is ConnectionClose;
-        let m = lemma_frame_came(h, a, rx, n, i);
-        lemma_close_there(frames_in(h, a), m);
+        lemma_peer_told(h, a, c);
     } else if token_end(h.take(at), c) {
         lemma_token_told(h, a, at, c);
     } else if retire_end(c) {
