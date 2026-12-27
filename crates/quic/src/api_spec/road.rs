@@ -17,7 +17,7 @@ use crate::codes::{AEAD_CONF_LIMIT, MAX_CID_LEN, PN_MAX};
 use crate::datagram::PathId;
 use crate::path::{PathState, SpecPath};
 #[cfg(verus_keep_ghost)]
-use crate::api::recovery::{rec_has_backlog, stale_left, BURST, N_DATA};
+use crate::api::recovery::{rec_has_backlog, stale_left, BURST, MAX_RECORDS, N_DATA};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::evict::path_slot;
 #[cfg(verus_keep_ghost)]
