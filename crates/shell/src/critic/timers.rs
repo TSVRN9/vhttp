@@ -39,6 +39,11 @@ proof fn lemma_pto_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
         pto_at(h, cfg, l, a, k) is Some,
 {
     hide(pto_at);
+    let x = Act::Pto { k };
+    assert(match x {
+        Act::Pto { k: j } => pto_at(h, cfg, l, a, j) is Some,
+        _ => true,
+    });
 }
 
 /// MM-24 (fixed): the 1-RTT probe timeout expires before the handshake is confirmed (RFC 9002 §6.2.1).

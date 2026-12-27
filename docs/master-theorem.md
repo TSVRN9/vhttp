@@ -48,7 +48,8 @@ connection whose idle timeout or handshake deadline has passed while its slot is
 (row mm-ended-owes). All but the first are faults of the statement (`master::debt`, `able`, `due_at`), to be corrected there with their RFC sentences.
 
 `asides_few`, the other condition in `mastered`, is not left to prove: it is that `stop` and `part` were called as `shell::run` calls them, and `run` proves it of a server fresh from `boot`.
-That `unproved` can be met is proved of a server just booted alone (`assembly::lemma_unproved_boot`).
+That `unproved` can be met as a whole is proved of a server just booted alone (`assembly::lemma_unproved_boot`). Its five premises on the history and the lives hold also of a served GET, and of every history
+that `accounts` takes (`critic::premises`); of `lives_asleep` and `replies_due` nothing is known past boot (row audit-schedule-met).
 
 ## Ensured today
 
@@ -288,7 +289,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | cl-live: a 1-RTT packet had to be opened in its own turn | 9001 5.7 | `held_back`: kept until the handshake completes, opened in that turn |
 | MM-43 an acknowledgement of a packet declared lost had to be sampled | 9002 5.1, A.7 | `newly`: no record of it is kept |
 | MM-44 only a packet's first ACK frame was sampled | 9002 5.1 | `rtt_acked`: every ACK frame, each after those before it |
-| MM-45 old read keys owed for three PTOs after a packet with the new ones came | 9001 6.5 ("no more than") | `tries_gen`: after the first packet of the new ones either way |
+| MM-45 old read keys owed for three PTOs after a packet with the new ones came | 9001 6.5 ("no more than") | `tries_gen`: once one came, from the first packet of the new ones either way (MM-190) |
 | MM-46 a window that only the burst limit kept from filling could not grow | 9002 7.8 | `window_met` |
 | MM-48 a connection begun by a refused packet had a closing period of 0 | 9000 10.2 | `longest_ptos` counts its address |
 | MM-50 a burst was over only when a packet came | 9002 7.7 | `burst`: a loss detection timer ends it too |
@@ -411,6 +412,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-162 the reset and the stop of such a request had no ground before the GOAWAY was sent, or in one datagram with it | `turns_away` in `frame_ok` (RFC 9114 §4.1.1), of a stream that HTTP/3 has read of (`read_ids`), which `rfc_h3_abort` there asks now too |
 | MM-163 a request was owed its response while a GOAWAY waited for memory that ten responses not acknowledged held | `goaway_held` in `clogged` |
 | (dq) a connection could go on from another address of the server's, where a client's datagram came to | `stays_home`, asked by `sent_allowed` (RFC 9000 §9, §18.2, §9.6) |
+| MM-192 an ID of the client's could go to a third address only if the client had used one of ours from there and from every earlier address, not from the last | `id_goes`: joined to one address the ID went to (RFC 9000 §9.5; quic's `cid_reuse_ok` has the same chain) |
 | MM-164 a server that never sends a Retry was excused from taking a client by 64 Initials from forged addresses | `crowded`: all but 8 of those in the way are `shown`, by a token of ours or a Finished that TLS verified (RFC 9000 §21.6), proved |
 | MM-165 a server without an idle timeout kept a silent client's place for good | `params_ok`: `0 < max_idle_timeout <= idle_most()`, ten minutes (RFC 9000 §10.1), proved at `boot` |
 | MM-166 the bytes of connections that had ended were within the bound | `held_for` in `master`: the connections counted are no more than the lives not over; ensured by `Server::one_run` |
@@ -422,6 +424,11 @@ lawfully does, in the second it let pass what an RFC forbids.
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |
 | (ours) a request had to be answered though bytes of other responses waited for the client's credit | - | `clogged`: it may wait then; see Choices |
+| MM-190 the old read keys dropped three PTOs after our own key update, though no packet under the new ones had come | 9001 6.1 ("MUST retain old keys until it has successfully unprotected a packet") | `tries_gen`: `gen_got(a) < n`; the three PTOs count only once one came |
+| MM-191 a CONNECTION_CLOSE to a second address with an ID of the client's that went to another | 9000 9.5 | `packet_allowed`: `id_goes` binds a close too; only the retirement of the ID is no matter to it |
+| MM-193 a request read as malformed in an earlier turn answered like a good one, and with that answer's end the reset no longer owed | 9114 4.1.2 | `Act::Reply`: `error_known` |
+| MM-194 a new address validated by a short PATH_CHALLENGE alone: the second validation at 1200 bytes never came | 9000 8.2.1 | `Duty::Challenge`: `owes_wide`, once the client sent more from there |
+| MM-195 an Initial packet processed behind a Handshake packet of its datagram | 9001 4.9.1 | `Act::Opened`, `Act::Refused`: `keys_gone`, of the acts before the packet and not before its datagram |
 
 Stricter than an RFC, since ours never does it, so a server that does is refused though the RFC allows it. The first three are the critic's rows in
 docs/areas/cl-mastercheck.md, the others rows of docs/carryovers.tsv:
@@ -434,6 +441,10 @@ docs/areas/cl-mastercheck.md, the others rows of docs/carryovers.tsv:
 
 Open:
 - `echo-held-records`: our server keeps a PATH_RESPONSE, or a HANDSHAKE_DONE that was lost, back while its record table is full, which the statement refuses (RFC 9000 §8.2.2, RFC 9001 §4.1.2).
+- `audit-silent-client`, too weak, and ours does it: the idle timeout grows with the PTO's backoff, so a client that vanishes after its handshake keeps its slot (RFC 9002 §6.2.1: the idle timeout limits consecutive PTOs).
+- MM-102's other half (`mm-held-records`), too strict: a server that sends nothing on a path that failed its 1200-byte check, the only one it has. And our server keeps new packets back from 992 records on
+  (`N_DATA`), 32 short of what `may_go` excuses.
+- `echo-held-records`: our server keeps a PATH_RESPONSE back while its record table is full, which the statement refuses (RFC 9000 §8.2.2).
 - MM-10: `Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements.
 - MM-15 (read): a datagram taken while a timer was due is held and in no event until its turn comes.
 - MM-90: the challenge to the path the client left: quic owes and sends it at every move; that no life sleeps on `owes_left` is proved only of a client that stayed at one address (E7).

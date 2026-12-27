@@ -395,8 +395,8 @@ pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     //# which the frame is contained.
     // an ID that the client gave under two numbers may go by the other one
     &&& retires_other(h, a, p) || twice_given(h, a, p.dcid)
-    // a close may still go out with an ID the client took back
-    &&& cid_for(h, a, p.dcid, to) || theirs(frames_in(h, a), a, p.dcid) && forall|i: int| 0 <= i < p.frames.len() ==> (
+    // a close may still go out with an ID the client took back, but to no other address than any packet might (§9.5)
+    &&& cid_for(h, a, p.dcid, to) || theirs(frames_in(h, a), a, p.dcid) && id_goes(h, a, p.dcid, to) && forall|i: int| 0 <= i < p.frames.len() ==> (
     #[trigger] p.frames[i]) is ConnectionClose
     &&& p.kind is OneRtt || tp_ok(h, cfg, l, p.scid)
     &&& forall|i: int| 0 <= i < p.frames.len() ==> frame_ok(

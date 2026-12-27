@@ -171,6 +171,7 @@ pub proof fn lemma_opened_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     requires
         opened_fine(h, cfg, l, a, at, off, gen, seen, p),
         this_turns(h, a, at),
+        !discarded(h, cfg, l, a, p.kind),
         a.len() > 0 ==> !(a.last() is Gone) && !(a.last() is Lapsed),
         settled(h, cfg, l, a),
         a.len() == 0 ==> p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid) && !stopped(h, at),
@@ -182,13 +183,24 @@ pub proof fn lemma_opened_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         reveal(opened_fine);
     }
     crate::critic::lawful::lemma_not_stranded(h, a);
+    lemma_keys_there(h, cfg, l, a, p.kind);
     lemma_allowed_open(h, cfg, l, a, at, off, gen, seen, p);
+}
+
+proof fn lemma_keys_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
+    requires
+        !discarded(h, cfg, l, a, k),
+    ensures
+        !keys_gone(h, cfg, l, a, k),
+{
+    reveal(keys_gone);
 }
 
 proof fn lemma_allowed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
     requires
         opened_ok(h, cfg, l, a, at, off, gen, seen, p),
         this_turns(h, a, at),
+        !keys_gone(h, cfg, l, a, p.kind),
         a.len() > 0 ==> !(a.last() is Gone),
         !left_stranded(h, a),
         settled(h, cfg, l, a),
@@ -506,7 +518,7 @@ pub proof fn lemma_packet_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         sealed(a, ps[j].kind, gens[j]) < quic::api_spec::p4d::conf_limit(),
         forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == ps[j].kind ==> pkts(h, a)[i].pn < ps[j].pn,
         forall|i: int| 0 <= i < j ==> (#[trigger] ps[i]).kind != ps[j].kind && ps[i].dcid == ps[j].dcid,
-        cid_for(h, a, ps[j].dcid, to) || theirs(frames_in(h, a), a, ps[j].dcid) && forall|i: int| 0 <= i < ps[j].frames.len() ==> (
+        cid_for(h, a, ps[j].dcid, to) || theirs(frames_in(h, a), a, ps[j].dcid) && id_goes(h, a, ps[j].dcid, to) && forall|i: int| 0 <= i < ps[j].frames.len() ==> (
         #[trigger] ps[j].frames[i]) is ConnectionClose,
         ps[j].kind is OneRtt || tp_ok(h, cfg, l, ps[j].scid),
         frames_fine(h, cfg, l, a, now, to, ps, j),
@@ -516,15 +528,18 @@ pub proof fn lemma_packet_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     reveal(frames_fine);
 }
 
-proof fn lemma_to_client(h: Seq<Ev>, a: Seq<Act>, q: SpecOutPacket)
+proof fn lemma_to_client(h: Seq<Ev>, a: Seq<Act>, q: SpecOutPacket, to: Addr)
     requires
-        a.len() > 0,
+        a.len() == 2 && a[1] is Tls,
         a[0] matches Act::Opened { p, .. } && p.scid == q.dcid,
         q.frames.len() == 1 && q.frames[0] is ConnectionClose,
     ensures
-        theirs(frames_in(h, a), a, q.dcid),
+        theirs(frames_in(h, a), a, q.dcid) && id_goes(h, a, q.dcid, to),
         forall|i: int| 0 <= i < q.frames.len() ==> (#[trigger] q.frames[i]) is ConnectionClose,
 {
+    assert forall|n: int, y: Addr| 0 <= n < a.len() implies !#[trigger] sent_with(h, a[n], q.dcid, y) by {
+        assert(n == 0 || n == 1);
+    }
 }
 
 proof fn lemma_first_undiscarded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
@@ -575,7 +590,7 @@ proof fn lemma_packet_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
     lemma_first_undiscarded(h, cfg, l, a);
     lemma_first_keys(h, cfg, l, a);
     lemma_first_len(h, a, ps[0]);
-    lemma_to_client(h, a, ps[0]);
+    lemma_to_client(h, a, ps[0], to);
     lemma_packet_is(h, cfg, l, a, now, to, ps, gens, 0);
 }
 
