@@ -26,10 +26,11 @@
 | home_lasting.rs | persistent congestion is counted once for two packets, from quic's `ld_anew::theorem_batch_unbroken` |
 | home_fits.rs, fits_run.rs, stay_sent.rs | of a client that stays at one address: every datagram goes on the current path and fits its window and the burst limit, or is a probe |
 | burst_run.rs (quic ld_marks.rs, quictls went.rs) | of such a client: the acts count no more of a burst than quic does (RFC 9002 §7.7), for where quic starts its count again an act starts theirs |
+| room_told.rs (quic conn_counted.rs, quictls polled.rs) | a small datagram with a path frame goes only where quic's own count of the path has no room for 1200 bytes, and that count is no less than what came from the address in datagrams that opened (RFC 9000 §8.2.1) |
 | hushed.rs (quic ld_reported.rs) | of such a client: no STREAM frame begins with what an acknowledgment taken in had |
 
 Three clauses that refused a lawful server, corrected: docs/rca/2026-12-26-second-packet-refused.md, docs/rca/2026-12-26-first-close-refused.md, docs/rca/2026-12-26-equal-draws-refused.md. A fourth by a ruling, MM-184 (row mm-burst-pump). Two bugs found and fixed: docs/rca/2026-12-25-probe-behind-another.md, docs/rca/2026-12-25-burst-for-nothing-lost.md.
 
-Ruled on 2026-12-26: mm-id-twice, mm-id-chain, cl-spent-ack and dq-migrate-zero-cid, closed (docs/rca/2026-12-27-ids-and-numbers-refused.md, docs/rca/2026-12-27-empty-id-not-followed.md); mm-resent-acked, closed for STREAM frames; its RESET_STREAM half is a gap in quic (row mm-reset-through). mm-persist-all and mm-path-room, to do.
+Ruled on 2026-12-26: mm-id-twice, mm-id-chain, cl-spent-ack and dq-migrate-zero-cid, closed (docs/rca/2026-12-27-ids-and-numbers-refused.md, docs/rca/2026-12-27-empty-id-not-followed.md); mm-resent-acked, closed for STREAM frames; its RESET_STREAM half is a gap in quic (row mm-reset-through). mm-persist-all, done but for its converse; mm-path-room, done where the acts have not validated the address (`full_fits`, docs/rca/2026-12-27-path-size-refused.md).
 
 Rows: mm-reset-through, mm-persist-all, mm-rec-acts, mm-rec-paths, mm-path-act (closed: mm-resent-acked, mm-dropped-act, mm-credit-opened, mm-burst-pump, mm-id-chain), mm-path-room, mm-quits-settled; of `Gone` e5-deadlines; of the refused responses refusals-why; of the waits (`act_ok::slept_well`) cl-fed-duties, mm-ended-owes and mm-rec-paths.

@@ -36,6 +36,22 @@ pub open spec fn bytes_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: nat, from: 
     }
 }
 
+/// The bytes received from `from`, in the first `n` events, in the datagrams of which the connection opened a packet by `a`: they are the
+/// connection's beyond doubt, and from an address the client has used.
+pub open spec fn bytes_opened(h: Seq<Ev>, a: Seq<Act>, n: nat, from: Addr) -> nat
+    decreases n,
+{
+    if n == 0 || n > h.len() {
+        0
+    } else {
+        bytes_opened(h, a, (n - 1) as nat, from) + match h[n - 1] {
+            Ev::Recv { from: f, bytes, .. } if f == from && exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, .. } && at
+                == n - 1) => bytes.len(),
+            _ => 0,
+        }
+    }
+}
+
 /// An ID drawn for the connection, by its place in `l.ids`, before `h[at]`: whether the client was told of it, and whether it retired
 /// it since, is no matter, for the ID leads to this connection and to no other.
 pub open spec fn id_drawn_by(h: Seq<Ev>, l: Life, at: int, c: Seq<u8>) -> bool {

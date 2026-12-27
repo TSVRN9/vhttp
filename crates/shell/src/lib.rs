@@ -381,6 +381,9 @@ pub mod over_why;
 pub mod opened_from;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod room_told;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod excused;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

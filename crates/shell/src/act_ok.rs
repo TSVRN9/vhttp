@@ -167,7 +167,7 @@ pub open spec fn dgram_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
     // mm-path-room
     &&& (exists|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
-        ==> d.len() >= MIN_INITIAL_DATAGRAM || !roomy(h, cfg, l, a, at as nat, to)
+        ==> d.len() >= MIN_INITIAL_DATAGRAM || !validated(h, a, to)
     &&& window_left(h, cfg, l, a, at, ps)
 }
 
@@ -957,11 +957,28 @@ proof fn lemma_sent_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
         reveal(dgram_left);
     }
     lemma_window_let(h, cfg, l, a, at, ps);
+    lemma_size_let(h, cfg, l, a, at, ps, gens);
     reveal(dgram_plain);
     reveal(packets_fine);
     reveal(packet_fine);
-    reveal(dgram_left);
     reveal(window_fine);
+}
+
+/// RFC 9000 §8.2.1: the size of a datagram with a path frame, in the master's words.
+#[verifier::spinoff_prover]
+proof fn lemma_size_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        dgram_had(h, cfg, l, a, at, ps, gens),
+        dgram_left(h, cfg, l, a, at, ps),
+    ensures
+        (exists|i: int, j: int| #![trigger ps[i].frames[j]]
+        0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
+        ==> ev_data(h[at]).len() >= MIN_INITIAL_DATAGRAM || !(validated(h, a, ev_peer(h[at])) || full_fits(h, a, at as nat, ev_peer(h[at]))),
+{
+    reveal(dgram_had);
+    reveal(dgram_from);
+    reveal(crate::room_told::sized);
+    reveal(dgram_left);
 }
 
 /// The client has used the address, in the master's words.

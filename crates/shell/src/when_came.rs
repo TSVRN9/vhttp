@@ -410,7 +410,7 @@ proof fn lemma_come_rest(h: Seq<Ev>, old: SpecServer, new: SpecServer, w: World,
 }
 
 /// `touched` gives the new events to slot `c`'s life alone.
-proof fn lemma_touched_given(old: SpecServer, new: SpecServer, w: World, w2: World, c: ConnId, xs: Seq<Act>)
+pub proof fn lemma_touched_given(old: SpecServer, new: SpecServer, w: World, w2: World, c: ConnId, xs: Seq<Act>)
     requires
         world_ok(old, w),
         w.who.contains_key(c),
@@ -490,7 +490,7 @@ proof fn lemma_stamps_new(h0: Seq<Ev>, a: Seq<Act>, c: SpecConn, c2: SpecConn, m
 }
 
 /// A slot of `old`, as the run has it.
-proof fn lemma_slot_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub proof fn lemma_slot_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         turn_at(h, cfg, old, u, new, w, w2),
         old.slots.contains_key(c),
@@ -1269,7 +1269,7 @@ proof fn lemma_come_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
 
 /// The next world has the acts that the unit writes.
 #[verifier::spinoff_prover]
-proof fn lemma_led_as(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_led_as(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         0 <= i,
     ensures
@@ -1279,7 +1279,7 @@ proof fn lemma_led_as(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
 }
 
 /// A view's history is where the history was.
-proof fn lemma_hist_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_hist_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run_ok(h, cfg, run, units),
         0 < k <= units.len(),

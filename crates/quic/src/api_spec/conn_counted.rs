@@ -3,13 +3,17 @@
 //! that room does not allow it).
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::conn_step::conn_step_poll_transmit;
 use super::conn_view::SpecConn;
 use super::path_heard::{path_ev_ok, paths_heard, tr, tr_grew};
 use crate::amp::{recv_sum, AmpEv};
 #[cfg(verus_keep_ghost)]
 use crate::conn::recv_counted;
 use crate::conn::{RxCx, RxRecEv};
-use crate::datagram::PathId;
+use crate::datagram::{out_datagram_len, PathId, SpecOutDatagram};
+#[cfg(verus_keep_ghost)]
+use crate::datagram::out_packet_wf;
 #[cfg(verus_keep_ghost)]
 use crate::path::Paths;
 
@@ -120,6 +124,42 @@ proof fn lemma_after(t: Seq<AmpEv>, u: Seq<AmpEv>, n: nat)
         assert(u.take(t.len() as int + 1)[i] == v[i]);
     }
     lemma_sum_grew(v, u);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# An endpoint MUST expand datagrams that contain a PATH_CHALLENGE frame
+//# to at least the smallest allowed maximum datagram size of 1200 bytes,
+//# unless the anti-amplification limit for the path does not permit
+//# sending a datagram of this size.
+/// A datagram with a PATH_CHALLENGE or a PATH_RESPONSE is of an open connection, on a path it holds, and has 1200 bytes, or the path's history
+/// has no room for them.
+#[verifier::spinoff_prover]
+pub proof fn lemma_path_sized(o: SpecConn, v: SpecConn, now: u64, d: SpecOutDatagram)
+    requires
+        conn_step_poll_transmit(o, v, now, Some(d)),
+        super::conn_fed::trs_lawful(o),
+        crate::conn::carries_path_frame(d),
+    ensures
+        o.v_phase_spec() is Open,
+        o.paths.paths.has(d.path),
+        out_datagram_len(d) == 1200 || crate::amp::lacks_room(tr(o.paths.paths, d.path), 1200),
+{
+    super::conn_fed::lemma_fed_poll(o, v, now, Some(d));
+    let (i, j) = choose|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && (#[trigger] d.packets[i].frames[j] is PathChallenge
+            || d.packets[i].frames[j] is PathResponse);
+    assert(!crate::conn::only_close(d));
+    super::conn_vocab::unfold::lemma_unfold_v_phase_spec(o);
+    assert(out_packet_wf(d.packets[i], v.v_sent(d.packets[i].kind).largest_acked_spec()));
+    assert(d.packets[i].kind is OneRtt);
+    super::conn_vocab::unfold::lemma_unfold_v_dcid_unshared(v, d);
+    super::conn_vocab::unfold::lemma_unfold_v_dcid_held(v, d.path, d.packets[i].dcid);
+    assert(o.paths.paths.has(d.path));
+    super::conn_vocab::unfold::lemma_unfold_v_budget_at(o, d.path);
+    if out_datagram_len(d) != 1200 {
+        reveal(super::conn_fed::trs_lawful);
+        o.paths.paths.lemma_lacks_room(d.path, 1200);
+    }
 }
 
 /// It refuses a datagram left uncounted on a path held.

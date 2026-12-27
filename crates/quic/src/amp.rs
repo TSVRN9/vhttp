@@ -145,6 +145,12 @@ pub open spec fn has_room(t: Seq<AmpEv>) -> bool {
     validated_in(t) || sent_sum(t) < 3 * recv_sum(t)
 }
 
+/// §8.1 lets no datagram of `n` bytes go: the address is not validated, and that would be more than three times what came from it (or
+/// more than the counter of what went there holds, 2^64 bytes).
+pub open spec fn lacks_room(t: Seq<AmpEv>, n: nat) -> bool {
+    !validated_in(t) && (3 * recv_sum(t) < sent_sum(t) + n || sent_sum(t) + n > u64::MAX)
+}
+
 /// Events that receive and send nothing and validate nothing leave the room as it is.
 pub proof fn lemma_room_still(a: Seq<AmpEv>, b: Seq<AmpEv>)
     requires
@@ -259,6 +265,16 @@ impl AmpBudget {
             has_room(self.trace()),
     {
         assert(self.trace@.take(self.trace@.len() as int) =~= self.trace@);
+    }
+
+    /// A budget under `n` is no room for `n`, by the history.
+    pub proof fn lemma_budget_lacks(&self, n: nat)
+        requires
+            self.wf(),
+            self.budget_spec() < n <= u64::MAX,
+        ensures
+            lacks_room(self.trace(), n),
+    {
     }
 
     pub fn new() -> (r: AmpBudget)

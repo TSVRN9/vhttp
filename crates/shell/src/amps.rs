@@ -197,7 +197,7 @@ pub open spec fn unsent_from(a: Seq<Act>, n: int) -> bool {
     forall|i: int| n <= i < a.len() ==> !((#[trigger] a[i]) is Sent)
 }
 
-proof fn lemma_to_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
+pub proof fn lemma_to_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
     requires
         a.is_prefix_of(b),
         unsent_from(b, a.len() as int),
@@ -1842,7 +1842,7 @@ proof fn lemma_amps_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
 
 /// The lives of the next view.
 #[verifier::spinoff_prover]
-proof fn lemma_led_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_led_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         step_of(h, cfg, run[i], units[i], run[i + 1], led_of(run, units, i), led_of(run, units, i + 1)),
         0 <= i < units.len(),

@@ -1514,6 +1514,21 @@ impl Paths {
         }
     }
 
+    /// A path whose budget is under `n` has no room for `n` by its history (§8.1).
+    pub proof fn lemma_lacks_room(&self, id: PathId, n: nat)
+        requires
+            self.wf(),
+            self.has(id),
+            self.path(id).budget < n <= u64::MAX,
+        ensures
+            crate::amp::lacks_room(self.path(id).amp_trace, n),
+    {
+        let i = self.index_spec(id)->0 as int;
+        assert(self.ids()[i] == id);
+        assert(path_wf(self.paths@[i]));
+        AmpBudget::lemma_budget_lacks(&self.paths@[i].amp, n);
+    }
+
     /// A datagram of `n` bytes arrived on path `id` (§8.1, per path).
     pub fn on_recv(&mut self, id: PathId, n: u64)
         requires
