@@ -369,7 +369,7 @@ proof fn lemma_early_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         crate::rest_held::none_owed(h, cfg, l, a),
-        d is Control || (d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)) || past_handshake(h, cfg, l, a, d) || d is Done && tracked(h, cfg, l, a) < quic::api::recovery::N_DATA || d is Retire && !retires_said(h, cfg, a) || d is Stop || params_ok(cfg) && (d is Data || d is StreamData || d is Streams) || d is Stream || (d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))) || (d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, l, a)),
+        d is Control || (d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)) || past_handshake(h, cfg, l, a, d) || d is Done && tracked(h, cfg, l, a) < quic::api::recovery::N_DATA || d is Retire && !retires_said(h, cfg, a) || d is Stop || params_ok(cfg) && (d is Data || d is StreamData || d is Streams) || d is Stream || (d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))) || (d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, cfg, l, a)),
     ensures
         !owes(h, cfg, l, a, until, d),
 {

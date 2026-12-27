@@ -548,7 +548,7 @@ pub open spec fn owes_stream_data(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: 
 /// or request streams: it opened all it may, and fewer than half as many as it might at first, or none, are not over yet. One request
 /// that takes long keeps no other from being made.
 pub open spec fn owes_streams(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: u64) -> bool {
-    let c = streams_open(h, l, a, n);
+    let c = streams_open(h, cfg, l, a, n);
     &&& n == max_streams(kept_out(h, a), true, cfg.params@.initial_max_streams_bidi) && n < pow2(60)
     &&& n > 0 ==> opened_up_to(frames_in(h, a), (4 * (n - 1)) as u64)
     &&& c == 0 || 2 * c < cfg.params@.initial_max_streams_bidi
@@ -560,8 +560,8 @@ pub open spec fn opened_up_to(g: Seq<Fr>, id: u64) -> bool {
 }
 
 /// How many of the first `n` request streams are not over.
-pub open spec fn streams_open(h: Seq<Ev>, l: Life, a: Seq<Act>, n: u64) -> nat {
-    vstd::set_lib::set_int_range(0, n as int).filter(|k: int| !stream_over(h, l, a, (4 * k) as u64)).len()
+pub open spec fn streams_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: u64) -> nat {
+    vstd::set_lib::set_int_range(0, n as int).filter(|k: int| !stream_over(h, cfg, l, a, (4 * k) as u64)).len()
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
@@ -575,11 +575,11 @@ pub open spec fn streams_open(h: Seq<Ev>, l: Life, a: Seq<Act>, n: u64) -> nat {
 /// Request stream `id` is over, in both directions (RFC 9000 §3.1, §3.2): the client reset it or all it sent there is here, and it
 /// acknowledged our end, or, of one we reset, the reset. (One we reset is not counted while bytes of another response wait to be sent: its
 /// own response may wait behind them, `clogged`, or behind ten busy streams, `all_busy`.)
-pub open spec fn stream_over(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
+pub open spec fn stream_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     let g = frames_in(h, a);
     &&& reset_by(g, id) || exists|n: nat| #[trigger] ended_at(g, id, n) && bytes_in(g, id).len() == n
     &&& all_through(h, a, id)
-    &&& reset_by(frames_out(h, a), id) ==> !clogged(h, l, a) && !all_busy(h, l, a) && reached_them(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. }
+    &&& reset_by(frames_out(h, a), id) ==> !clogged(h, l, a) && !all_busy(h, cfg, l, a) && reached_them(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. }
         && stream_id == id)
 }
 
@@ -1359,7 +1359,7 @@ pub open spec fn able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty
         // a byte never sent may wait for what is on its way: `held_up`
         Duty::Stream(id, o) => may_go(h, cfg, l, a) && has_credit(h, cfg, l, a, id, o) && !(is_new(h, l, a, id, o) && held_up(h, cfg, l, a, id)),
         // a request that the client reset, or whose response it does not allow, is looked at only when no output waits (`Duty::Reply`)
-        Duty::Reset(id) => may_go(h, cfg, l, a) && (stream_reset_due(h, a, id) || !clogged(h, l, a) && !all_busy(h, l, a)),
+        Duty::Reset(id) => may_go(h, cfg, l, a) && (stream_reset_due(h, a, id) || !clogged(h, l, a) && !all_busy(h, cfg, l, a)),
         //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
         //# An endpoint MUST NOT delay transmission of a
         //# packet containing a PATH_RESPONSE frame unless constrained by

@@ -286,3 +286,11 @@ and the critic lemmas that build an address from nothing then need it to share `
   `passed_over` already accepts it, so row mm-echo-cap needed no exception.
 - **Narrowing `debt` or `able` breaks only critics, each for a missing premise.** Add the premise, then write the neighbour as its own `*_rejects` lemma from facts of the history
   (critic/silences.rs): before the deadline, with no draw, with no `Reply` act. A premise `!lapsed(..)` alone shows nothing to a reviewer.
+- An excuse in `able` that counts OTHER things (ten busy streams) can be circular: each of eleven excused by the ten others, nothing moving, asleep for ever. Each counted thing must rest on something that ends without the server (a byte in flight, the client's credit). Give the excuse a `_rejects` critic whose premises are facts of the run, never `!the_excuse`.
+
+## From cl-closed
+- **Narrow a premise by the cases the logs show, and hand over.** "A connection not open owes nothing" has a case for each way out of Open; the two that its own log shows (a close sent, the client's close taken)
+  took one short module (`shut_owes`), and the premise now names only the rest.
+- **From a view of the run to a whole life at its clock read**: `turn_lives::lemma_slot_ticks` gives the acts until then in the final lives, and `blind::lemma_same_at` of the `Tick`'s place gives those of the lives
+  with recovery's acts. No induction.
+- A new `mod` line in lib.rs inserted above a module takes that module's `#[cfg(verus_keep_ghost)]`: `cargo check` then fails in the module below.
