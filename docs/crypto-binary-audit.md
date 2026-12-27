@@ -830,6 +830,11 @@ cmp $0x38,%r14 | jb
 F crypto::sha256::sha256_work insns=5 jcc=0
 ```
 
+- **2026-12-27, cl-speed merged into phase-srv-int (21a166062), rustc 1.98.1, GNU objdump 2.47.20260726.** The digests of the entry above, written on this machine. Compared with a build of 1f4cef419 (crypto's source as in 86e54ffc9), which passes the gate here.
+  - Every fn whose shape changed has, line for line, the shape recorded above; the structural checks pass.
+  - The other fns whose digest changed are the same text but for the crate's mangled hash and which unit `ct_mask`, `mont_mul_n` and `select_n` are called from (the relocation's name), by a diff of the normalised text with the hash masked.
+  - Read here again, whole: `lookup_ct` (all 15 `sel_pt` calls run, their addresses constant offsets of the table), `window_ct`, `scalar_mult_ct` (the scalar's byte is loaded at the public counter, its nibbles go to `window_ct` in `%ecx` only). By instruction class: `gmul`, `table_ct`, `point_add_ct`, `sel_pt` (no conditional jump, cmov, set, div or indexed operand); `mont_mul_n`, `select_n`, `ghash_padded`, `gcm_tag_exec` (jumps, cmovs and indices on lengths and counters; `mont_mul_n`'s two sets are carries). **Clean.** The rest rests on the reading above.
+
 ## Timing tests (Phase 7a)
 
 `crates/crypto/tests/dudect.rs`, dudect-style, std only. Every target test is `#[ignore]`d: the tests run by hand and are not in `verify.sh`. crypto has no `libc` dev-dependency, so `taskset` does the pinning, and every result line prints the allowed CPUs and the load average. Pick a P-core (CPUs 0-3 on this machine):
