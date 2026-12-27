@@ -731,6 +731,13 @@ cmp %rcx,0x40(%rsp) | je
 cmp %rcx,0x14c8(%rsp) | jne
 ```
 
+- **2026-12-27, phase-main-full2 at 8dddcb5b3, rustc 1.98.1, GNU objdump 2.47.20260726.** Seven digest lines differ from 51c76b586's, which a cloud machine wrote; 51c76b586 built on this machine gives this build's digests, and the shape file is equal. The cause is the cargo home, `/root/.cargo` there and `/home/tavern/.cargo` here, whose path is in vstd's panic locations:
+  - `I anon` `.4` and `.90` (`vstd` `slice.rs`, `pervasive.rs`): `consts` with `/home/tavern/.cargo` written as `/root/.cargo`, and the string lengths 7 smaller, hashes to the two tracked digests.
+  - `bignum::pad_be`, `gcm_sel::aes128_gcm_open_sel`, `aes128_gcm_seal_sel`, `gcm_sel::shift_sel`, `hkdf::hkdf_expand_work`: one line each, the last `call`, to `_Unwind_Resume` (the relocation is equal). objdump names its unrelocated target by the nearest symbol, here a string constant after the two paths, so the printed offset is 14 smaller: `<anon.16+0x6>` was `+0x14`, `<anon.89+0x414>` was `+0x422`, `+0x8e5` was `+0x8f3`, `+0xdd` was `+0xeb`, `+0x2a6` was `+0x2b4`. The text with the old offset put back hashes to the tracked digest for all five, so every instruction, operand and relocation is the one read on 2026-12-27.
+  - Read again, whole: `pad_be`, `shift_sel` and `hkdf_expand_work` jump and `cmov` on lengths, counters and allocation results only. `aes128_gcm_open_sel` and `aes128_gcm_seal_sel` do so too, and the opener on `tag_ne`'s verdict (declassified). The selector becomes masks by `lea`, `xor`, `shl`/`shr` by constants, `add` and `and`; the opener's `cmovb`s take a plaintext byte or 0 on the public index. No secret reaches an address, and none of the five holds a `div` or `mul`.
+
+  **Clean.** Digests updated; a machine with another cargo home will differ in these seven lines again.
+
 ### Recipe
 
 ```sh
