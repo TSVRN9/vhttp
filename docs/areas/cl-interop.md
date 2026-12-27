@@ -57,4 +57,6 @@ Everything at once (merged head 62ef05ca8's server): 48 quic-go connections of 4
 at most. SIGTERM with 20 connections of 20 requests each under way: 13,975 answered, 188 refused with H3_REQUEST_REJECTED, the rest never sent after the GOAWAY; the process ended after 2.9 s.
 Every scenario of the first table's proxied runs was repeated on that build; those that had failed for want of a path or of CPU (a new port every 400 ms, 130 connections at once) pass.
 
+After the merge of cl-wake (897e215f6) every proxied run was repeated once more, with the same answers from each client; SIGTERM under 50 requests at a time ended the process after 0.4 s.
+
 Where the time goes now (perf, a mixed load): GHASH 19%, `mont_mul` 15%, the AES S-box 9%, the rest of AES 7%, SHA-256 6%: row clio-crypto-speed.

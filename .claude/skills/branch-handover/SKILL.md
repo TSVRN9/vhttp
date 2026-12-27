@@ -80,3 +80,5 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
   seed). After a merge, run dev.sh on each lemma you split whose `requires` or `ensures` the other side changed. And run the small crates' seeds before shell's: this one showed only after shell's 80 minutes.
 - Two branches that mend one bug, one in the clause and one in a spec fn it calls, merge clean and mend it twice (`pow2(pto_count)` in `idle_at` and in `kept_for`). A bound that got too wide fails no proof. After a
   merge read `git diff MERGE_HEAD -- crates/shell/src/master*` and the same against your own side, whole; and give each bound a critic from both sides.
+- A constant of a lower crate that you change (quic's MAX_PATHS) reaches every crate above it: run `scripts/quick.sh shell` before the push, not only the crate you edited. cl-interop pushed the constant with quic proved whole, and shell was red for
+  eight commits, until its seed run. `cargo test` and the cheap gates were green all the while.
