@@ -914,6 +914,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     {
         let ghost b0 = b.n();
         let ghost cc = c as u64;
+        let ghost z0 = *self;
+        let ghost g0 = g;
         let mut g = g;
         proof {
             lemma_envelope_values();
@@ -937,6 +939,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost t1 = ts.last();
         proof {
             self.route.lemma_wf();
+            Self::lemma_mid_made(z0, *self, a, c, g0, g, pumped, base0, qs, ts);
         }
         if kept {
             let r = self.finish_kept(c, g, pumped, Ghost(a), Ghost(base0), Ghost(qs), Ghost(ts), Tracked(b));
@@ -987,6 +990,30 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.route.wf()
         &&& self.route.view() == ts.last()
         &&& quic::rfc_resets::tokens_held(qs.last().v_conn_spec())
+    }
+
+    /// The tail makes `mid` of `holed`: it moves the route table and slot `c`'s connection alone.
+    #[verifier::spinoff_prover]
+    proof fn lemma_mid_made(o: Self, z: Self, a: Self, c: usize, g0: SlotG<S>, g: SlotG<S>, pumped: bool, base0: SpecServer, qs: Seq<SpecQuicServer>,
+        ts: Seq<SpecTable>)
+        requires
+            holed(a, o, c as u64, g0, pumped, base0),
+            z == (UnitsG { route: z.route, handler: z.handler, ..o }),
+            g == (SlotG { q: g.q, ..g0 }),
+            g.q.wf(),
+            g.q.view() == qs.last(),
+            qs_paths_same(g0.q.view(), g.q.view()),
+            tail_chain(a.names@, qs, ts, c as u64),
+            qs[0] == g0.q.view(),
+            ts[0] == o.route.view(),
+            tail_post::<S>(o.route.view(), c as u64, qs.last(), ts.last()),
+            quictls::api::accept_kept(qs[0], qs.last()),
+            z.route.wf(),
+            z.route.view() == ts.last(),
+            quic::rfc_resets::tokens_held(qs.last().v_conn_spec()),
+        ensures
+            z.mid(a, c, g, pumped, base0, qs, ts),
+    {
     }
 
     /// `finish`'s end for a slot that stays: its bookkeeping (`settle`), then its return to the table.
