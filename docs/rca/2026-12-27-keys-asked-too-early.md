@@ -8,7 +8,7 @@ read as if it said too that the packet could be *processed*. MM-95 looked at a `
 
 **Class.** C6: a clause that reads the state at another moment than the rule does.
 
-**Fix.** `keys_gone`, of the acts before the packet itself, in `act_ok`'s arms for `Opened` and `Refused`. Row audit-late-initial for its proof over the lives.
+**Fix.** `keys_gone`, of the acts before the packet itself, in `act_ok`'s arms for `Opened` and `Refused`. `live_rx::opened_live` proves it of `Opened` acts over the lives; row audit-late-initial has the refused ones.
 
 **Catch.** `critic::acts::lemma_initial_behind_handshake_rejects`. Of the clauses that read `a.take(seen)`, the others (`opened_ok`, `refused_ok`, `authentic`, `acked_before`'s) are about what opened the packet, and right.
 
