@@ -6,6 +6,7 @@ Branch `phase-cl-recacts2`, on `phase-srv-int`.
 |---|---|---|
 | audit-late-initial | `keys_gone` proved of `Opened` acts only | `acts_heard` says it of each `Refused` act too, of every life, ended ones included |
 | mm-loss-sat | the model had a loss time where the code had none | `lost_at` names no time of u64::MAX or more |
+| mm-persist-anew | of a `Persist` only that two packets show it | and that none was counted for the two before (`ruled_right` asks `lasts_anew`) |
 
 ## A refused Initial packet (RFC 9001 §4.9.1)
 
@@ -28,3 +29,10 @@ now asks that its packet's loss time be readable).
 
 `pto_due` still judges no time past 2^62 microseconds: that comes from the arithmetic bounds of the proof, not from saturation
 (row mm-pto-late).
+
+## Persistent congestion counted once (RFC 9002 §7.6.2)
+
+The controller judges a lost batch after it has taken its last packet (B.8). Two facts of the batch it is at are carried along the steps
+(`home_lasting::taken_new`): the packets taken of it were counted, and no `Persist` came since. Only the front batch has packets taken
+(`ld_fate::lemma_queue_front`), and a packet still in the queue is not counted (`decided::agrees`). When a step declares persistent
+congestion, every packet of its batch was so counted (`batch_new`), and `theorem_persistent` now says that its two packets are of it.

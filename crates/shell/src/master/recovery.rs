@@ -610,7 +610,7 @@ pub open spec fn lasts_anew(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t
     exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) && persist_new(h, a, to, i, j)
 }
 
-/// Two packets show persistent congestion on the path to `to` after the acts `a`: part of `lasts_anew`, which `act_ok` asks of a `Persist`.
+/// Two packets show persistent congestion on the path to `to` after the acts `a`: `lasts_anew` without what was counted.
 #[verifier::opaque]
 pub open spec fn lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j)
