@@ -151,7 +151,7 @@ pub open spec fn token_given(log: Seq<TlsCall>, t: Seq<u8>) -> bool {
 }
 
 /// Frame `j` of packet `i` is one of the frames.
-proof fn lemma_frame_in(ps: Seq<SpecPlain>, i: int, j: int) -> (m: int)
+pub proof fn lemma_frame_in(ps: Seq<SpecPlain>, i: int, j: int) -> (m: int)
     requires
         0 <= i < ps.len(),
         0 <= j < ps[i].frames.len(),
