@@ -379,13 +379,12 @@ pub proof fn lemma_stream_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     reveal(owing);
 }
 
+/// What `debt` asks of a stream's byte. An equality with no premises: with them given, the solver opened `answered` and took 7.8M.
 #[verifier::spinoff_prover]
 proof fn lemma_due_stream(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, o: nat)
-    requires
-        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
-        owes_stream(h, cfg, a, l, id, o),
     ensures
-        debt(h, cfg, l, a, until, Duty::Stream(id, o)),
+        debt(h, cfg, l, a, until, Duty::Stream(id, o)) == (!ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a)
+            && owes_stream(h, cfg, a, l, id, o)),
 {
     hide(tls);
 }

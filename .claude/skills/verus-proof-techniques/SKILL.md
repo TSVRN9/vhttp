@@ -534,3 +534,6 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **Two whole-crate runs at once do not fit in 15 GB** (6 to 7 GB each): one was killed, and `cmd > log; tail log` reported exit 0 for it. Keep `$?` of the check itself.
 - **A `hide` has a price of its own, and two can cost more than none.** `critic::debt::lemma_due_stream`: 60 to 72% with `hide(tls)`, 124% with `hide(owes_stream)`, out of budget with both, or with either and any third. Its profile showed 376,000
   instances of `.._nondefault_fuel_definition`, the axiom that a `hide` brings in, and Z3 goes through it again at each case split. Try each `hide` alone before you add one to another. To see it: `--log smt --log-dir DIR` on the Verus command, then `z3 smt.qi.profile=true FILE`.
+- **Unfold one arm of a big `match` as an equality with no premises.** The same `lemma_due_stream` took `debt(.., Stream(id, o))` from `owes_stream(..)` in its `requires`:
+  7.86M at worst in the whole crate, as Z3 opened the premise (its `exists`, the response) though the goal repeats it word for word. With no `requires` and
+  `ensures debt(.., Stream(id, o)) == (up && owes_stream(..))` it takes 28 to 29% in dev on five seeds; the caller, which hides `debt`, has the premises.
