@@ -247,6 +247,50 @@ pub proof fn lemma_heard_one_grew(o: LdRun, n: LdRun, act: LdAct)
     assert(n.steps.subrange(0, o.steps.len() as int) =~= o.steps);
 }
 
+/// What the PTO reads of loss recovery went on from `v` to `w` with no estimate moved and the backoff no higher.
+pub open spec fn pto_less(v: SpecRecovery, w: SpecRecovery) -> bool {
+    &&& w.pto_count <= v.pto_count
+    &&& forall|q: PathId| #[trigger] v.rtt.contains_key(q) ==> w.rtt.contains_key(q) && w.rtt[q].smoothed == v.rtt[q].smoothed && w.rtt[q].var
+        == v.rtt[q].var
+}
+
+/// A step of the backlog, or a space given up.
+proof fn lemma_one_pto(o: LdRun, n: LdRun, act: LdAct)
+    requires
+        ld_ok(o),
+        did_one(o, n, act),
+        act is Pump || act is Discard,
+    ensures
+        ld_ok(n),
+        pto_less(o.now_state().v, n.now_state().v),
+{
+    let i = o.steps.len() as int;
+    super::ld_thm::lemma_at(n, i);
+    assert(n.at(i) == o.now_state()) by {
+        if i > 0 {
+            assert(n.steps[i - 1] == o.steps[i - 1]);
+        }
+    }
+    assert(n.steps[i].act == act);
+    assert(ld_step(o.now_state(), act, n.now_state()));
+}
+
+/// A step of the backlog leaves the PTO as it was, or lower.
+pub proof fn lemma_pumped_pto(o: LdRun, n: LdRun, mad: u64, closed: bool)
+    requires
+        ld_ok(o),
+        pumped(o, n, mad, closed),
+    ensures
+        pto_less(o.now_state().v, n.now_state().v),
+{
+    let act = LdAct::Pump { mad, now: o.now_state().clock };
+    let m = choose|m: LdRun| #[trigger] did_one(o, m, act) && (n == m || closed && did_one(m, n, LdAct::Discard { k: PacketKind::OneRtt }));
+    lemma_one_pto(o, m, act);
+    if n != m {
+        lemma_one_pto(m, n, LdAct::Discard { k: PacketKind::OneRtt });
+    }
+}
+
 proof fn lemma_heard_one(o: LdRun, n: LdRun, act: LdAct, packets: Seq<SpecPlain>)
     requires
         did_one(o, n, act),

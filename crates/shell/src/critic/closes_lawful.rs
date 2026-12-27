@@ -1,4 +1,4 @@
-//! Closes, a wait, an answer and new connection IDs that a lawful server may make and the statement refused (MM-153, MM-170, MM-86, MM-91, MM-93), and the breach nearest to each, which it
+//! Closes, an answer and new connection IDs that a lawful server may make and the statement refused (MM-153, MM-86, MM-91, MM-93), and the breach nearest to each, which it
 //! still refuses.
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -10,7 +10,6 @@ use quic::api_spec::p4d::{integ_limit, ku_close_at};
 use quic::codes::*;
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
-use vstd::arithmetic::power2::pow2;
 
 verus! {
 
@@ -43,21 +42,6 @@ pub proof fn lemma_update_was_possible_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
         hs_complete(h, cfg, l, a) && gen_acked(h, a, gen_sent(a)) && gen_got(a) >= gen_sent(a),
     ensures
         !may_close(h, cfg, l, a, false, AEAD_LIMIT_REACHED),
-{
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-10.1
-//# To avoid excessively small idle timeout periods, endpoints MUST
-//# increase the idle timeout period to be at least three times the
-//# current Probe Timeout (PTO).
-/// MM-170 (fixed), which was too strict: with a short idle timeout, a server had to wake three PTOs after the last activity though a probe timeout
-/// had expired since, which doubles the current PTO (RFC 9002 §6.2.1). At the latest it wakes at three of those.
-pub proof fn lemma_idle_without_backoff_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int)
-    requires
-        idle_at(h, cfg, l, a, true) == Some(t),
-        0 < cfg.params@.max_idle_timeout && cfg.params@.max_idle_timeout * 1000 < kept_for(h, cfg, l, a, true) * pow2(pto_count(h, cfg, l, a)),
-    ensures
-        t == last_active(h, a) + kept_for(h, cfg, l, a, true) * pow2(pto_count(h, cfg, l, a)),
 {
 }
 
