@@ -28,7 +28,7 @@
 | burst_run.rs (quic ld_marks.rs, quictls went.rs) | of such a client: the acts count no more of a burst than quic does (RFC 9002 §7.7), for where quic starts its count again an act starts theirs |
 | hushed.rs (quic ld_reported.rs) | of such a client: no STREAM frame begins with what an acknowledgment taken in had |
 
-Three clauses that refused a lawful server, corrected: docs/rca/2026-12-26-second-packet-refused.md, docs/rca/2026-12-26-first-close-refused.md, docs/rca/2026-12-26-equal-draws-refused.md. A fourth by a ruling, MM-175 (row mm-burst-pump). Two bugs found and fixed: docs/rca/2026-12-25-probe-behind-another.md, docs/rca/2026-12-25-burst-for-nothing-lost.md.
+Three clauses that refused a lawful server, corrected: docs/rca/2026-12-26-second-packet-refused.md, docs/rca/2026-12-26-first-close-refused.md, docs/rca/2026-12-26-equal-draws-refused.md. A fourth by a ruling, MM-184 (row mm-burst-pump). Two bugs found and fixed: docs/rca/2026-12-25-probe-behind-another.md, docs/rca/2026-12-25-burst-for-nothing-lost.md.
 
 Ruled on 2026-12-26: mm-id-twice, mm-id-chain, cl-spent-ack and dq-migrate-zero-cid, closed (docs/rca/2026-12-27-ids-and-numbers-refused.md, docs/rca/2026-12-27-empty-id-not-followed.md); mm-resent-acked, closed for STREAM frames; its RESET_STREAM half is a gap in quic (row mm-reset-through). mm-persist-all and mm-path-room, to do.
 

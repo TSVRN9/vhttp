@@ -380,24 +380,24 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-157 the close after a stop had no ground where the client had used the last request stream there can be, so that no GOAWAY can name the next | `app_may`: `last_used` (RFC 9114 §5.2, RFC 9000 §2.1) |
 | MM-101 a server that keeps new stream bytes back behind four short pieces, or behind 64 runs acknowledged out of order, was refused | `able` for `Duty::Stream`: `kept_back`, which needs a byte of the stream on its way |
 | MM-102 a server with a full record of packets in flight, or on a path too small for 1200 bytes, was refused for sending nothing | `may_go`: `tracked`, `too_small` (RFC 9000 §14.2); also `Duty::Probe` and `ack_room` |
-| MM-165 a challenge or its answer was owed by the window of the path the connection is on, not of the one it goes to | `may_reach`: `room_on` of that path (RFC 9002 §7) |
-| MM-166 a full window excused sleeping past a probe timeout on a path not validated | `due_at`: `may_answer` (RFC 9002 §6.2.2.1) |
-| MM-167 the idle end was due after three PTOs without the backoff | `kept_for`: the `long` bound times `pow2(pto_count)` (RFC 9000 §10.1, RFC 9002 §6.2.1) |
-| MM-168 a burst that a probe's datagrams had spent did not let the server wait | `room_on`: `burst_most` (RFC 9002 §7.7), as `window_met` (MM-140) |
-| MM-169 a probe, a stream's bytes or an answer were owed by a connection with no packet number left | `able`: `!spent` for each duty that sends (`puts_out`; RFC 9000 §12.3) |
-| MM-170 past a clock of 2^62 microseconds a 1-RTT probe timeout passed before the handshake was complete | `pto_due`: `hs_complete` for 1-RTT at any clock (RFC 9002 §6.2.1) |
-| MM-171 credit for the connection was owed to a client that sent bytes past the end of a stream, which use none | `owes_data`: no stream passed its final size (RFC 9000 §4.5) |
-| MM-172 credit past 2^62-1, the largest a frame can say, was owed | `owes_data`, `owes_stream_data`: `n < VARINT_MAX` (RFC 9000 §16) |
-| MM-173 a packet refused behind one of the same datagram that breaks a rule of HTTP/3's was refused itself | `still_up`: judged where the datagram was taken up (RFC 9000 §11) |
-| MM-174 a close said again for a datagram to an ID the client had not been told was refused | `heard_since`: what the connection is attributed, `came_for` (RFC 9000 §10.2.1) |
-| MM-175 a server that had spent its burst on Handshake packets could not send once the handshake was complete, if the end of the client's Finished had waited in a buffer | `burst`: the `Tls` act that completes the handshake starts it again (`completes`, once in a connection: the Handshake keys go, RFC 9002 §6.4, RFC 9001 §4.9.2), and no other act of TLS's |
-| MM-176 packets under an ID that the client gave under two numbers were refused while the one was retired | `packet_allowed`, `cid_for`: `twice_given` (RFC 9000 §19.15, MAY) |
-| MM-177 a client that moved twice, under another ID of ours each time, left the server no ID at the third address | `same_id`: a chain of addresses (RFC 9000 §9.5) |
-| MM-178 nothing could go, a close neither, where the Handshake key had sealed all it may and TLS refused a message after the handshake was complete; and before an acknowledgment one packet fewer than `packet_allowed` lets go | `spent`: `space_done`, `untold` (RFC 9001 §4.9.2, RFC 9000 §17.1, A.2) |
-| MM-179 losses were judged for persistent congestion by the round trip held when the controller took them, not when they were declared lost | `Act::Lost` carries the round trip, `lost_ok` checks it (`est_lost`), `persistent_loss` goes by it (`est_of`; RFC 9002 B.8) |
-| MM-180 stream data whose acknowledgment was read, but not yet taken in by loss recovery, could not go again; and data acknowledged of a stream not yet through could | `told_first` in `frame_ok`: how the frame begins is acknowledged and `Counted` (RFC 9000 §13.3, SHOULD; §3.3) |
+| MM-176 a challenge or its answer was owed by the window of the path the connection is on, not of the one it goes to | `may_reach`: `room_on` of that path (RFC 9002 §7) |
+| MM-149 a full window excused sleeping past a probe timeout on a path not validated | `due_at`: `may_answer` (RFC 9002 §6.2.2.1) |
+| MM-170 the idle end was due after three PTOs without the backoff | `kept_for`: the `long` bound times `pow2(pto_count)` (RFC 9000 §10.1, RFC 9002 §6.2.1) |
+| MM-177 a burst that a probe's datagrams had spent did not let the server wait | `room_on`: `burst_most` (RFC 9002 §7.7), as `window_met` (MM-140) |
+| MM-178 a probe, a stream's bytes or an answer were owed by a connection with no packet number left | `able`: `!spent` for each duty that sends (`puts_out`; RFC 9000 §12.3) |
+| MM-179 past a clock of 2^62 microseconds a 1-RTT probe timeout passed before the handshake was complete | `pto_due`: `hs_complete` for 1-RTT at any clock (RFC 9002 §6.2.1) |
+| MM-180 credit for the connection was owed to a client that sent bytes past the end of a stream, which use none | `owes_data`: no stream passed its final size (RFC 9000 §4.5) |
+| MM-181 credit past 2^62-1, the largest a frame can say, was owed | `owes_data`, `owes_stream_data`: `n < VARINT_MAX` (RFC 9000 §16) |
+| MM-182 a packet refused behind one of the same datagram that breaks a rule of HTTP/3's was refused itself | `still_up`: judged where the datagram was taken up (RFC 9000 §11) |
+| MM-183 a close said again for a datagram to an ID the client had not been told was refused | `heard_since`: what the connection is attributed, `came_for` (RFC 9000 §10.2.1) |
+| MM-184 a server that had spent its burst on Handshake packets could not send once the handshake was complete, if the end of the client's Finished had waited in a buffer | `burst`: the `Tls` act that completes the handshake starts it again (`completes`, once in a connection: the Handshake keys go, RFC 9002 §6.4, RFC 9001 §4.9.2), and no other act of TLS's |
+| MM-185 packets under an ID that the client gave under two numbers were refused while the one was retired | `packet_allowed`, `cid_for`: `twice_given` (RFC 9000 §19.15, MAY) |
+| MM-186 a client that moved twice, under another ID of ours each time, left the server no ID at the third address | `same_id`: a chain of addresses (RFC 9000 §9.5) |
+| MM-187 nothing could go, a close neither, where the Handshake key had sealed all it may and TLS refused a message after the handshake was complete; and before an acknowledgment one packet fewer than `packet_allowed` lets go | `spent`: `space_done`, `untold` (RFC 9001 §4.9.2, RFC 9000 §17.1, A.2) |
+| MM-188 losses were judged for persistent congestion by the round trip held when the controller took them, not when they were declared lost | `Act::Lost` carries the round trip, `lost_ok` checks it (`est_lost`), `persistent_loss` goes by it (`est_of`; RFC 9002 B.8) |
+| MM-189 stream data whose acknowledgment was read, but not yet taken in by loss recovery, could not go again; and data acknowledged of a stream not yet through could | `told_first` in `frame_ok`: how the frame begins is acknowledged and `Counted` (RFC 9000 §13.3, SHOULD; §3.3) |
 | MM-151 bytes past the end of a stream that HTTP/3 had read to its end were owed a reading for ever | `Duty::Read`: `!h3_read(a, id).1` (RFC 9000 §4.5) |
-| MM-164 a request stream we reset was over while the reset was on its way, or while its response waited behind others | `stream_over`: the reset is acknowledged, and nothing of ours waits to be sent (RFC 9000 §3.1) |
+| MM-175 a request stream we reset was over while the reset was on its way, or while its response waited behind others | `stream_over`: the reset is acknowledged, and nothing of ours waits to be sent (RFC 9000 §3.1) |
 | MM-160 a request that ended in a stream error behind its head was owed its response until our reset went out | `stream_error` in `Duty::Reply`; the reset is `Duty::Reset`'s (RFC 9114 §4.1.2) |
 | MM-161 a request turned away by a GOAWAY that waits to be sent was owed its response | `turns_away` in `Duty::Reply` and `owes_reset`: the GOAWAYs written (RFC 9114 §5.2) |
 | MM-162 the reset and the stop of such a request had no ground before the GOAWAY was sent, or in one datagram with it | `turns_away` in `frame_ok` (RFC 9114 §4.1.1), of a stream that HTTP/3 has read of (`read_ids`), which `rfc_h3_abort` there asks now too |

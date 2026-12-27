@@ -1,4 +1,4 @@
-# What lets the server wait was read off one path and three limits (MM-101, MM-102, MM-165, MM-166, MM-168, cl-owes3, 2026-12-25)
+# What lets the server wait was read off one path and three limits (MM-101, MM-102, MM-176, MM-149, MM-177, cl-owes3, 2026-12-25)
 
 Found by cl-owes (MM-101, MM-102) and by cl-owes3, which read each gate that quic has before a datagram against `master::able`.
 
@@ -7,11 +7,11 @@ Found by cl-owes (MM-101, MM-102) and by cl-owes3, which read each gate that qui
      order. No RFC has a byte leave at once.
   2. `may_go` (MM-102) knew the window, the burst limit, the amplification limit and the connection IDs. It did not know a full record of the packets in flight (992, and places for probes above that), nor a path too small for
      1200 bytes, where RFC 9000 §14.2 forbids every packet but a close and a path probe. The probe of a timeout and the acknowledgement were owed there too.
-  3. `Duty::Echo` and `Duty::Challenge` (MM-165) asked for the window of the path the connection is on, though the datagram goes to another. Too strict where that other path's window is full, which RFC 9002 §7 says holds it
+  3. `Duty::Echo` and `Duty::Challenge` (MM-176) asked for the window of the path the connection is on, though the datagram goes to another. Too strict where that other path's window is full, which RFC 9002 §7 says holds it
      back; and too lax where it has room and the first is full: a server that never answered the challenge was let through.
-  4. The probe timeout in `due_at` (MM-166) was set aside on an unvalidated path if `may_go` failed, so also for a full window. A probe needs no window; RFC 9002 §6.2.2.1 sets the timer aside for the amplification limit
+  4. The probe timeout in `due_at` (MM-149) was set aside on an unvalidated path if `may_go` failed, so also for a full window. A probe needs no window; RFC 9002 §6.2.2.1 sets the timer aside for the amplification limit
      alone. Too lax: a server could sleep past its probe timeout and leave a handshake to die.
-  5. `room_on` (MM-168) counted a burst without the datagrams of a probe, which the connection counts against RFC 9002 §7.7's limit. After a probe timeout it was owed bytes that its limit held back. MM-140 had put the same
+  5. `room_on` (MM-177) counted a burst without the datagrams of a probe, which the connection counts against RFC 9002 §7.7's limit. After a probe timeout it was owed bytes that its limit held back. MM-140 had put the same
      right in `window_met`; the two readers of the limit are now of one function, `burst_most`.
 - **Escape**: `asleep_ok` is an open clause, so no proof of ours met it. Its critics each gave `may_go` as a premise and asked nothing of a history where one of the limits is met.
 - **Class**: C6. The shape: one predicate for "it may send" served duties that go to different places and under different limits.

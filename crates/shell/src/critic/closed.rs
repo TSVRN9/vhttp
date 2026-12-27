@@ -36,7 +36,7 @@ pub open spec fn all_taken(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
 }
 
 /// MM-85 (fixed): a response the client has acknowledged to its end is sent again, or reset (RFC 9000 §3.3, quoted at `all_through`). The
-/// first is refused once loss recovery took the acknowledgment in (MM-180).
+/// first is refused once loss recovery took the acknowledgment in (MM-189).
 pub proof fn lemma_sent_after_all_acked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, id: u64,
     offset: u64, data: Seq<u8>, fin: bool, c: u64, z: u64)
     requires
@@ -65,7 +65,7 @@ pub proof fn lemma_sent_after_all_acked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
     }
 }
 
-/// MM-180 (fixed), the breach: part of a response goes again though the client acknowledged what it begins with and recovery took that in,
+/// MM-189 (fixed), the breach: part of a response goes again though the client acknowledged what it begins with and recovery took that in,
 /// the rest of the stream still on its way. The clause asked only of streams that were through.
 pub proof fn lemma_piece_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, i: int, f: SpecFrame)
     requires
@@ -77,7 +77,7 @@ pub proof fn lemma_piece_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 {
 }
 
-/// MM-180, which was too strict: an ACK frame names packets that recovery takes in one at a time, a datagram may go between, and what it says
+/// MM-189, which was too strict: an ACK frame names packets that recovery takes in one at a time, a datagram may go between, and what it says
 /// again of the packets not yet taken in is no breach, though the acknowledgment was read.
 pub proof fn lemma_not_yet_taken_rejects(h: Seq<Ev>, a: Seq<Act>, f: SpecFrame)
     requires

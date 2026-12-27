@@ -223,7 +223,7 @@ proof fn lemma_no_burst(r: Run, n: nat)
     assert(burst(hist(r), r.cfg, life(r), upto(r, m), false) == 0 && burst(hist(r), r.cfg, life(r), upto(r, m), true) == 0);
 }
 
-/// The act that completes the handshake is the sixth of the run, and no other: what `master::completes` names happens (MM-175).
+/// The act that completes the handshake is the sixth of the run, and no other: what `master::completes` names happens (MM-184).
 pub proof fn lemma_completion_elsewhere_rejects(r: Run, n: nat)
     requires
         within(r, n),

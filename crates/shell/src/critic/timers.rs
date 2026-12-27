@@ -90,7 +90,7 @@ pub proof fn lemma_burst_never_over_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2
 //# An endpoint MUST discard its Handshake keys when the TLS handshake is
 //# confirmed (Section 4.1.2).
-/// MM-175 (fixed), which was too strict: the client's Finished was read from bytes that waited, after the server had spent its allowance on
+/// MM-184 (fixed), which was too strict: the client's Finished was read from bytes that waited, after the server had spent its allowance on
 /// Handshake packets. Their keys and records go with it (RFC 9002 §6.4), so the next datagram, refused by the count before
 /// it, is no part of that burst.
 pub proof fn lemma_burst_past_discard_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, ps: Seq<SpecOutPacket>)

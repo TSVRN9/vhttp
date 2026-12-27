@@ -1,4 +1,4 @@
-# A server that refuses a packet behind one that HTTP/3 objects to was refused (MM-173, cl-actok, 2026-12-26)
+# A server that refuses a packet behind one that HTTP/3 objects to was refused (MM-182, cl-actok, 2026-12-26)
 
 - **Defect**: `master::act_ok` let a packet be refused only where the life was not `ending` by all the acts before it. A datagram can hold two packets. The first resets the client's control stream, which HTTP/3 sees when it has read what the datagram brought; the
   second is one the transport refuses. By the acts the first had to end the connection already, so the clause refused the lawful server, ours too, that closes for the second. It also asked that no key was used up (`spent`), though that limits what is sent, not what is refused.
