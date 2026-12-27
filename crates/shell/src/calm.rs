@@ -162,6 +162,14 @@ proof fn lemma_work_adds(old: SpecServer, u: Unit, new: SpecServer, r: int)
     }
 }
 
+/// Before the first unit there is no life.
+proof fn lemma_calm_born(run: Seq<SpecServer>, units: Seq<Unit>)
+    ensures
+        all_calm(led_of(run, units, 0).0.ls, drawn_to(run, units, 0)),
+{
+    reveal(all_calm);
+}
+
 /// At every view of a run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_calm_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
@@ -174,8 +182,11 @@ pub proof fn lemma_calm_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     decreases k,
 {
     hide(server_ok_run);
+    hide(run_ok);
+    hide(led_of);
+    hide(drawn_to);
     if k == 0 {
-        reveal(all_calm);
+        lemma_calm_born(run, units);
     } else {
         lemma_calm_upto(h, cfg, run, units, k - 1);
         lemma_calm_next(h, cfg, run, units, k - 1);
