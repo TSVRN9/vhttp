@@ -17,6 +17,8 @@ use crate::api_spec::{conn_marks::{marks_got, marks_out}, ld_caught::caught, ld_
 use crate::rec_link::store_link;
 #[cfg(verus_keep_ghost)]
 use crate::recovery::spaces::{lemma_full_has, rec_exact};
+#[cfg(verus_keep_ghost)]
+use crate::recovery::spaces::loss_time_of;
 use crate::api_spec::evict::slot_of;
 #[cfg(verus_keep_ghost)]
 use crate::api::cost::x_rec;
@@ -806,6 +808,11 @@ fn rs_relose(rs: &mut RecSpaces, q: PathId, Tracked(bud): Tracked<&mut Budget>)
         final(rs).view().space_gen == old(rs).view().space_gen,
         final(rs).view().cc.dom() == old(rs).view().cc.dom(),
         old(bud).n() - final(bud).n() <= 2 * x_rec(0) + 2 * c_st_first(),
+        // where it arms nothing earlier, the 1-RTT loss time is that of the oldest packet left
+        old(rs).store(PacketKind::Initial).ents().len() == 0 && old(rs).store(PacketKind::Handshake).ents().len() == 0 && old(rs).view().probes_owed[2] > 0 ==> ({
+            let now = loss_time_of(old(rs).store(PacketKind::OneRtt), loss_delay_spec(old(rs).view().rtt[q]));
+            old(rs).view().loss_time[2] matches Some(was) && (now matches Some(t) ==> t >= was) ==> final(rs).view().loss_time[2] == now
+        }),
 {
     let ghost r0 = *rs;
     proof {
