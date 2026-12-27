@@ -174,8 +174,14 @@ pub proof fn lemma_calm_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     decreases k,
 {
     hide(server_ok_run);
+    hide(run_ok);
+    hide(led_of);
+    hide(drawn_to);
+    hide(all_calm);
     if k == 0 {
         reveal(all_calm);
+        reveal(led_of);
+        reveal(drawn_to);
     } else {
         lemma_calm_upto(h, cfg, run, units, k - 1);
         lemma_calm_next(h, cfg, run, units, k - 1);
