@@ -187,6 +187,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::numbered::numbered(v)
     // RFC 9000 §8.1: only the Handshake packet that closed a connection may have left the handshake's path not validated.
     &&& crate::api_spec::held::hs_logged(v)
+    // RFC 9000 §9: no other path than the handshake's until the handshake is complete.
+    &&& crate::api_spec::held::one_path(v)
     &&& v.paths.paths.wf() && v.paths.paths.has(v.hs.hs_path)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0

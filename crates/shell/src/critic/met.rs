@@ -15,15 +15,16 @@ use quictls::api_spec::qs_met::{error_out, left_out, past_limit, unmet};
 
 verus! {
 
-/// None of the reasons is there: the connection goes on, under the integrity limit, and neither the packet nor one in error at or before it was left
+/// None of the reasons is there: the connection goes on, under the integrity limit, the packet is to the ID of the datagram's first, and neither the packet nor one in error in its place was left
 /// out for one of `dropped_for`'s reasons.
 pub open spec fn no_excuse(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, off: nat, p: SpecPlain) -> bool {
     let (q, n, d, now) = (old.slots[c].q, new.slots[c].q, u->Datagram_d, u->Datagram_now);
     &&& n.h3s.conn.v_phase_spec() is Open
     &&& !past_limit(q, d, now)
+    &&& !quic::api_spec::opened::passed_by(d, off)
     &&& forall|path: PathId, took: Seq<bool>, offs: Seq<nat>, stop: nat, i: int| !#[trigger] left_out(q, n, d, path, now, off, p, took, offs, stop, i)
     &&& forall|path: PathId, h: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat|
-        #[trigger] error_out(q, n, d, path, now, h, took, offs, stop) ==> stop > off
+        #[trigger] error_out(q, n, d, path, now, h, took, offs, stop) ==> stop != off
 }
 
 /// Unit `k` gave slot `c` a datagram with a packet at `off` that opens as `p` under keys its life has, of a generation it tries; no later act of
@@ -68,14 +69,24 @@ proof fn lemma_no_reason(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l
     reveal(unmet);
 }
 
-/// None of the reasons of `excused_run::packets_answered` is there, by the acts of life `l` and the datagram: all the packets in front go to the same ID
-/// and end no walk, it is no odd Initial and not from elsewhere, and at no turn is it one to turn away.
+/// None of the reasons of `excused_run::packets_answered` is there, by the acts of life `l` and the datagram: it goes to the ID of the datagram's first,
+/// it is no odd Initial and not from elsewhere, and at no turn is it one to turn away.
 pub open spec fn no_words(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: nat, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain) -> bool {
-    &&& !crate::whys::mixed(h, cfg, l, a, d, off, p.dcid)
-    &&& !crate::whys::behind_error(h, cfg, l, a, d, off)
+    &&& !crate::second_out::to_another(d, p.dcid)
     &&& !crate::reason_ids::odd_initial(l.acts, d, p)
     &&& p.kind is OneRtt || from == ev_peer(h[crate::master::born(l)])
     &&& forall|x: int| !#[trigger] crate::excused::turned_at(h, cfg, l, a, l.acts.take(e as int), d, from, off, p, x)
+}
+
+/// A packet that opens is not excused by one in error in front of it (`there`, at `x`): a server that ends its walk at that one, drops it for a duplicate, and says nothing of
+/// the packets behind it is refused (RFC 9000 §12.2). The statement had that excuse, and our server needed it: docs/rca/2026-12-26-walk-before-the-gate.md.
+pub proof fn lemma_behind_an_error_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: nat, d: Seq<u8>, from: Addr, x: nat, y: SpecPlain, off: nat, p: SpecPlain)
+    requires
+        x < off && crate::whys::there(h, cfg, l, a, d, x, y, true),
+        no_words(h, cfg, l, a, e, d, from, off, p),
+    ensures
+        !crate::excused::excused(h, cfg, l, a, l.acts.take(e as int), d, from, off, p, false),
+{
 }
 
 /// Nor was the life over after it.
@@ -185,6 +196,37 @@ proof fn lemma_loss_unheard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int,
     assert(crate::excused_run::packet_answered(h, cfg, l, l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, false));
 }
 
+/// A server that moves with a client whose handshake is not complete: the datagram `h[at]` finds connection `j` open, with the keys of the handshake, and some act
+/// of its life took a packet from another address than where it began (`!homebody`).
+pub open spec fn moved_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, m: int) -> bool {
+    &&& !crate::master::was_over(h, cfg, l, m, at) && !crate::early_home::grown(h, cfg, l, l.acts.take(m))
+    &&& !crate::home::homebody(h, crate::received::at_read(h, z, at), ev_peer(h[crate::master::born(l)]))
+}
+
+/// Its lives refuse it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_early_mover_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at: int, j: int)
+    requires
+        1 <= at < h.len() && h[at] is Recv,
+        0 <= j < y.ls.len(),
+        !crate::master::unlucky_turn(h, y.ls, at),
+        crate::master::until_tick(y.ls[j], crate::master::tick_of(h, at)) is Some,
+        crate::master::dcid_of(ev_data(h[at])) matches Some(x) && crate::master::opened::names(h, cfg, y.ls[j], at, x),
+        forall|m: int, e: int| #[trigger] crate::heard_out::brought(h, y.ls[j], at, m, e) ==> moved_early(h, cfg, y.ls[j], y.whole()[j], at, m),
+    ensures
+        !accounted_by(h, cfg, y),
+{
+    if accounted_by(h, cfg, y) {
+        assert(crate::early_home::all_early(h, cfg, y.ls, y.whole())) by {
+            reveal(accounted_by);
+        }
+        assert(crate::early_home::early(h, cfg, y.ls[j], y.whole()[j], at)) by {
+            reveal(crate::early_home::all_early);
+        }
+        reveal(crate::early_home::early);
+    }
+}
+
 /// After the acts `a`, the last of them an open connection's, nothing has ended it: nobody closed it, no reset came, its time is not up, it has numbers and
 /// connection IDs left, and the acts give no reason to close.
 pub open spec fn no_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
@@ -221,7 +263,7 @@ pub proof fn lemma_deaf_is_not_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int
 pub open spec fn first_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, e: int, off: nat, p: SpecPlain) -> bool {
     &&& no_end(h, cfg, l, l.acts.take(e), at + 1)
     &&& !act_since(l, 0, e as nat, at, p)
-    &&& !crate::first_out::first_reason(h, l, ev_data(h[at]), e, off, p)
+    &&& !crate::first_out::first_reason(h, l, ev_data(h[at]), e, off, p, false)
 }
 
 /// Its history and its lives refuse it.
@@ -247,7 +289,7 @@ pub proof fn lemma_first_loss_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at:
         reveal(crate::first_out::first_heard);
         let d = ev_data(h[at]);
         let e = choose|e: int| #[trigger] crate::first_out::birth_acts(l, at, e) && (crate::master::was_over(h, cfg, l, e, at + 1) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
-            quictls::api_spec::qs_first::first_shows(d, off, p, bad) ==> !bad && act_since(l, 0, e as nat, at, p) || crate::first_out::first_reason(h, l, d, e, off, p));
+            quictls::api_spec::qs_first::first_shows(d, off, p, bad) ==> !bad && act_since(l, 0, e as nat, at, p) || crate::first_out::first_reason(h, l, d, e, off, p, bad));
         assert(first_lost(h, cfg, l, at, e, off, p));
         lemma_deaf_is_not_over(h, cfg, l, e, at + 1);
     }
@@ -406,6 +448,57 @@ proof fn lemma_not_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
     ensures
         !crate::excused_run::packet_answered(h, cfg, l, a, e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, false),
 {
+}
+
+/// Life `l` was there when `h[at]` came, which ends in the reset token of an ID it had sent to; it was not over, and `h[at]` did not reset it.
+pub open spec fn reset_passed(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int) -> bool {
+    !was_over(h, cfg, l, m, at) && crate::reset_out::token_alone(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at])) && !crate::reset_out::reset_then(l, m, at)
+}
+
+/// A server that passes over a client's Stateless Reset (RFC 9000 §10.3.1) and goes on sending is refused: `reset_ok` judged the resets it owns up to, and
+/// before `reset_out` nothing asked for the one it does not.
+pub proof fn lemma_passed_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at: int, j: int)
+    requires
+        1 <= at < h.len() && h[at] is Recv,
+        0 <= j < y.ls.len(),
+        !unlucky_turn(h, y.ls, at),
+        crate::reset_out::names_nobody(h, y.ls, at),
+        !crate::reset_out::given_elsewhere(h, y.ls, at, j),
+        until_tick(y.ls[j], tick_of(h, at)) is Some && !gone_by(y.ls[j], at),
+        forall|m: int| #[trigger] crate::reset_out::there_by(h, y.ls[j], at, m) ==> reset_passed(h, cfg, y.ls[j], at, m),
+    ensures
+        !accounted_by(h, cfg, y),
+{
+    if accounted_by(h, cfg, y) {
+        assert(crate::reset_out::all_resets_heard(h, cfg, y.ls)) by {
+            reveal(accounted_by);
+        }
+        lemma_reset_unheard(h, cfg, y.ls, at, j);
+    }
+}
+
+proof fn lemma_reset_unheard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int)
+    requires
+        1 <= at < h.len() && h[at] is Recv,
+        0 <= j < ls.len(),
+        !unlucky_turn(h, ls, at),
+        crate::reset_out::names_nobody(h, ls, at),
+        !crate::reset_out::given_elsewhere(h, ls, at, j),
+        until_tick(ls[j], tick_of(h, at)) is Some && !gone_by(ls[j], at),
+        forall|m: int| #[trigger] crate::reset_out::there_by(h, ls[j], at, m) ==> reset_passed(h, cfg, ls[j], at, m),
+        crate::reset_out::all_resets_heard(h, cfg, ls),
+    ensures
+        false,
+{
+    let l = ls[j];
+    assert(crate::reset_out::reset_heard(h, cfg, l, at)) by {
+        reveal(crate::reset_out::all_resets_heard);
+    }
+    reveal(crate::reset_out::reset_heard);
+    let m = choose|m: int| #[trigger]
+        crate::reset_out::there_by(h, l, at, m) && (was_over(h, cfg, l, m, at) || !crate::reset_out::token_alone(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at]))
+            || crate::reset_out::reset_then(l, m, at));
+    assert(reset_passed(h, cfg, l, at, m));
 }
 
 } // verus!
