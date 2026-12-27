@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/qsg/pump.rs b/crates/quictls/src/qsg/pump.rs
-index bf264dfe9..a01eac5e5 100644
+index 3ee7ccbfd..139c1a900 100644
 --- a/crates/quictls/src/qsg/pump.rs
 +++ b/crates/quictls/src/qsg/pump.rs
-@@ -1359,9 +1359,27 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+@@ -1362,9 +1362,27 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
              None => {
                  proof {
                      self.s.lemma_wf();
