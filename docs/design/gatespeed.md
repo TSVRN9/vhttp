@@ -55,3 +55,14 @@ A cheap fn has no use for a solver of its own. Not yet measured: the gain on a w
 
 One module of quic alone still takes about 62 s wall (rustc 22 s, VIR 40 s): Verus loads the whole crate before it verifies anything.
 No cache of Z3 answers removes that; only skipping the crate (an unchanged `tools/incr/cratekey.py` key) or a smaller crate does.
+
+## Changes
+
+### One run for the merge's two gates (landed here)
+
+`VERIFY_SEEDS=5 scripts/verify.sh` runs `scripts/rlimit-seeds.sh CRATE 5` for every crate inside the rlimit gate and judges its seed-0
+run as the rlimit gate did. Before, a merge ran every crate under seed 0 in `verify.sh` and again as seed 0 of the seed gate, and h3's
+five seeds twice. What is checked is unchanged (the seed gate's seed 0 passes the same flags; Z3's default seed is 0); it misses nothing.
+Saved, by this machine's one-seed times: one seed-0 run of each of the 12 crates (over 55 min here) and h3's second five-seed run.
+Without `VERIFY_SEEDS`, `verify.sh` does what it did. Tried on textgate and byteq (`rlimit-seeds.sh`, then `rl.py --gate` on its
+`seed-0.json`); not run end to end.
