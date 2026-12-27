@@ -653,3 +653,9 @@ the ops that move what the invariant reads have something to prove.
 - Move the lemma to the module that imports little: under 17%, same text plus `hide(ending)` (`critic::debt::lemma_fin_due`). Look there first for a lemma that already says it.
 - `hide(tls)` in `critic::debt::lemma_reply_due`: 97% to 52%. A `hide` helps or hurts; measure each by itself.
 - rlimit-seeds.sh run in the background inside `r=0; .. || r=$?; echo` ends with exit code 0 whatever it found: read the `seeds rc` line.
+
+## From cl-paths
+- **A slice of a file may pass while the fn alone runs out** (`home_short::lemma_flies_way`, 113%). Run each heavy fn by itself (`dev.sh CRATE/MOD/FN`) before the whole crate does.
+- **`hide` only what the module reaches**: of a fn it does not, dev.sh leaves the line out and says so, and the whole crate crashes on it ("undeclared variable fuel%").
+- **A slice does not check the callers of a lemma whose `requires` changed.** `grep` them and put their files into the slice.
+- **A lemma that finds a fact and then carries it over a step: two lemmas.** The second one is pure, with the first one's `ensures` as opaque names in its `requires` (`lemma_carried_way`).

@@ -10,11 +10,19 @@ Goal: `master::act_ok` for lives of several addresses (rows mm-rec-paths, mm-pat
 | 3b | ... and the close, which need not go to `on_path`: `master::shut_since`, `waited_out` (docs/rca/2026-12-27-close-to-the-old-address.md). `shut_on::all_shut` carries, of each connection that is open no more, that one of the two holds or that it is on `on_path` still | done |
 | 4a | Each address that a `Lapsed` names has a challenge out (`master::out_at`) (`waited.rs`, `waited_run.rs`, `lapsed_run::lemma_whole_lapsed`, in `act_ok::life_had`). `act_ok::act_left` asks of a `Lapsed` the time waited only (`waited_enough`) | done |
 | 4b | At every view, which paths are validated and which carry a QUIC packet, by the acts, in both directions (`proved::conn_proved`, `proved_unit::lemma_all_proved`: `proved_fed.rs`, `proved_step.rs` of a unit that feeds the connection, `proved_sent.rs` of a transmit). From it `path_back` of each `Path` after a `Lapsed`, and that no connection stays stranded (`went_back.rs`, `went_back_run::lemma_whole_back`, in `act_ok::life_had`) | done |
-| 4 | `path_kept` of each `Path` after an `Opened`, and `lapse_ok`'s time | open |
+| 4c | `path_kept` of each `Path` after an `Opened` that names the address the connection was at before the packet: no connection ID left for the new one (`no_id.rs`, from quic's `cid_hist::ids_home`), or found too small (`stayed.rs`); over the run `stayed_run::lemma_whole_stayed`, in `act_ok::life_had` | done |
+| 4d | `path_kept` of a `Path` that names a third address: one packet comes from an address that cannot be used and has the active path's last ID retired | open |
+| 4e | `lapse_ok`'s time (`lapsed_run::waited_enough`) | open |
 | 5a | The burst limit of each datagram, of any number of addresses (`pathed_burst.rs`; `burst_run.rs` and the probes owed ask for one address no more) | done |
-| 5 | Round trip, probe timeout, bytes in flight and window by address (`home_*.rs` have them of one) | open |
+| 5b | No stream data goes again once its acknowledgment was taken in, wherever the client goes (`linked_run.rs`, `hushed.rs`, `pathed_burst::act_bursts`) | done |
+| 5c | Every clause of loss recovery that is proved of one address, of any life up to the last datagram sent before the client's first move (`until_moved.rs`, `master::recovery_proved`; critics `critic/moved.rs`) | done |
+| 5 | Round trip, probe timeout, bytes in flight and window by address, from the last datagram before the first move on (`home_*.rs` have them of one) | open |
 
 Where the acts stand: the path timer runs before recovery's in `on_timeout`, so `Lapsed` stands first in the unit's acts, and `Path` right after it if the connection moved. A timer's unit opens no packet (`placed::lemma_lapse_quiet`), so no `seen` of an `Opened`
 is moved by it. A `Path` after a packet stands where it did (`pathed::followed`).
 
 The answer to a challenge that was superseded validates nothing: the RFC lets a server give a validation up (§8.2.4), and `master::sure_answer` holds none to it (docs/rca/2026-12-27-answer-after-leaving.md).
+
+A server bug found on the way: a spare connection ID of the client's was marked used while the active path kept its own (docs/rca/2026-12-27-spare-id-marked-used.md). A clause that refused our server: `no_id_for` (docs/rca/2026-12-27-may-read-as-must.md).
+
+§9.5 has one rule, `master::id_goes` in `cid_for`, and a close keeps to it as any packet does (`one_road::road_let` of every datagram); only the retirement of the ID is no matter to a close.

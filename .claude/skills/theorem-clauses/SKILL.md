@@ -269,3 +269,9 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **When a duty gets an excuse, look at the act of the same name.** The response was not owed after a stream error, but still allowed, and once sent it paid the reset off (MM-193).
 - **A critic named after an old strict rule can prove a breach as a feature.** Read its `requires` for the case that the RFC's MUST covers: `gen_got(a) <= gen_sent(a)` had "the client never answered" in it (MM-190).
 - **A limit in time starts at an event: ask that the event took place.**
+
+## From cl-paths
+- **What a server may do and what it must have are two predicates.** "No connection ID is left" written as the negation of "this ID may go there" refused a server that makes no use of a MAY (`no_id_for`, `own_id`). For each excuse ask which of the two its RFC sentence is about.
+- **A clause proved only of a simple run holds of a prefix of every run.** Loss recovery's clauses were proved at the views where the client had stayed at one address; cut the life at such a view (`until_moved.rs`) and they hold of every life up to the first move.
+- **Let a new clause of each act ride an induction that runs already** (`pathed_burst::act_bursts` took `hush_in`), with an awkward side fact as a hypothesis in the clause, discharged once at the end.
+- **A clause that stops at "while open" may only do so by habit.** Look for the invariant that is kept in every phase (`recorded_told`, `taken_same`) before you leave the closed connection out: §9.5 of a close needed no new proof in quic.
