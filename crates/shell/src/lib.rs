@@ -210,6 +210,8 @@ pub mod turn_lives;
 pub mod moves;
 pub mod assembly;
 #[cfg(verus_keep_ghost)]
+pub mod shut_owes;
+#[cfg(verus_keep_ghost)]
 pub mod soon;
 #[cfg(verus_keep_ghost)]
 pub mod replies;

@@ -1,0 +1,126 @@
+//! A connection that sent a CONNECTION_CLOSE, or took the client's, is `master::ending` by the acts of its life until any later clock read,
+//! those of loss recovery among them or not: so it owes nothing of what it received (`moves::lives_asleep` need not say it).
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::blind::lemma_same_at;
+use crate::blind_timely::lemma_strip_shut;
+use crate::client_reset::lemma_view_told;
+use crate::exact::{led_of, lives_are};
+use crate::gone::{closed_sent, peer_end};
+use crate::gone_told::{lemma_closed_told, lemma_logs_as, lemma_peer_told};
+use crate::master::*;
+use crate::strip::*;
+use crate::theorem::*;
+use crate::turn_lives::{lemma_slot_ticks, leads, ticks_all};
+use crate::moves::lemma_run_len;
+use quic::api_spec::conn_view::SpecConn;
+use quic::route::ConnId;
+
+verus! {
+
+/// The connection's logs show its end: a CONNECTION_CLOSE that it sent, or a packet it took with the client's.
+pub open spec fn close_seen(c: SpecConn) -> bool {
+    closed_sent(c) || peer_end(c)
+}
+
+proof fn lemma_close_at(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>)
+    ensures
+        closed_by_us(h, a) == closed_by_us(g, a),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_close_at(h, g, a.drop_last());
+    }
+}
+
+/// `last_close` reads the frames alone.
+proof fn lemma_last_close_same(fs: Seq<Fr>, gs: Seq<Fr>)
+    requires
+        fs.len() == gs.len(),
+        forall|i: int| 0 <= i < fs.len() ==> (#[trigger] fs[i]).f == gs[i].f,
+    ensures
+        last_close(fs) == last_close(gs),
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        assert(fs.last().f == gs.last().f);
+        assert forall|i: int| 0 <= i < fs.len() - 1 implies (#[trigger] fs.drop_last()[i]).f == gs.drop_last()[i].f by {
+            assert(fs[i].f == gs[i].f);
+        }
+        lemma_last_close_same(fs.drop_last(), gs.drop_last());
+    }
+}
+
+/// The acts `a` of the life `l` until the clock read `n`, and `b` of the same life with other acts of loss recovery among them.
+#[verifier::spinoff_prover]
+proof fn lemma_same_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, n: int) -> (b: Seq<Act>)
+    requires
+        same_life(l, m),
+        life_timed(h, m),
+        until_tick(l, n) == Some(a),
+    ensures
+        until_tick(m, n) == Some(b),
+        strip(b) == strip(a),
+        frames_in(h, b) == frames_in(h, a),
+{
+    let q = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at: n });
+    assert(0 <= q < l.acts.len() && l.acts[q] == (Act::Tick { at: n }) && a == l.acts.take(q));
+    crate::blind::lemma_flip(l, m);
+    let p = lemma_same_at(h, cfg, m, l, q);
+    assert(m.acts[p] == (Act::Tick { at: n }));
+    let e = choose|i: int| 0 <= i < m.acts.len() && m.acts[i] == (Act::Tick { at: n });
+    assert(m.acts[e] == (Act::Tick { at: n }));
+    assert(e == p);
+    m.acts.take(p)
+}
+
+/// Slot `c`, at view `k` where the clock is read next, has logged its connection's end: life `j` is `ending` by its acts until then.
+#[verifier::spinoff_prover]
+pub proof fn lemma_shut_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        same_lives(ls, ms),
+        ticks_all(h, ls),
+        0 <= j < ms.len(),
+        life_timed(h, ms[j]),
+        crate::turn_lives::clock_next(run, units, k),
+        leads(run, units, k, c, j),
+        run[k].hist.len() < h.len(),
+        h[run[k].hist.len() as int] is Clock,
+        close_seen(run[k].slots[c].q.h3s.conn),
+    ensures
+        ({
+            let n = run[k].hist.len() as int;
+            until_tick(ms[j], n) is Some && ending(h.take(n), cfg, ms[j], until_tick(ms[j], n)->0)
+        }),
+{
+    hide(server_ok_run);
+    let n = run[k].hist.len() as int;
+    let w = led_of(run, units, k).0;
+    lemma_slot_ticks(h, cfg, run, units, ls, k, c);
+    let a = w.ls[j].acts;
+    assert(same_life(ls[j], ms[j])) by {
+        reveal(same_lives);
+    }
+    let b = lemma_same_until(h, cfg, ls[j], ms[j], a, n);
+    lemma_run_len(h, cfg, run, units);
+    lemma_view_told(h, cfg, run, units, k, c);
+    let q = run[k].slots[c].q;
+    lemma_logs_as(h, run[k], w.ls[j], q);
+    let g = h.take(n);
+    if closed_sent(q.h3s.conn) {
+        lemma_closed_told(h, a, q.h3s.conn);
+        lemma_strip_shut(h, a);
+        lemma_strip_shut(h, b);
+        lemma_close_at(h, g, b);
+    } else {
+        lemma_peer_told(h, a, q.h3s.conn);
+        crate::blind::lemma_came_in(h, b);
+        crate::blind::lemma_came_in(g, b);
+        lemma_last_close_same(frames_in(g, b), frames_in(h, b));
+    }
+}
+
+} // verus!
