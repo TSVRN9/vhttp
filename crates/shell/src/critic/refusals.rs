@@ -179,10 +179,9 @@ pub proof fn lemma_unasked_goaway_rejects(h: Seq<Ev>, l: Life, a: Seq<Act>, id: 
     requires
         last_tick(a) matches Some(t) ==> !stopped(h, t),
     ensures
-        !turns_away(h, l, a, id) && !goaway_held(h, l, a),
+        !turns_away(h, l, a, id),
 {
     reveal(turns_away);
-    reveal(goaway_held);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
@@ -226,43 +225,24 @@ pub proof fn lemma_unread_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
 {
 }
 
-/// MM-163 (fixed), which was too strict: ten responses were sent and are not acknowledged, which is all the memory there is for what we send. The
-/// GOAWAY waits for some, and HTTP/3 answers no request while output of its own waits; the clause knew the bytes of a response alone.
-pub proof fn lemma_goaway_for_memory_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+/// A GOAWAY of ours that waits, for the memory that ten responses not acknowledged hold or for anything else, excuses no response
+/// (docs/rca/2026-12-26-goaway-holds-replies.md): with every byte of each response sent, a request still to be answered is owed now,
+/// though our control stream holds bytes not sent.
+pub proof fn lemma_waiting_goaway_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
-        goaway_held(h, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && !lapsed(h, cfg, l, a),
+        l.out.contains_key(3) && high(frames_out(h, a), 3) < l.out[3].len(),
+        !was_replied(a, 3),
+        forall|x: u64| #[trigger] was_replied(a, x) && !stream_stopped(h, a, x) ==> high(frames_out(h, a), x) >= l.out[x].len(),
+        owed_reply(h, cfg, a, id) is Some,
+        !stream_stopped(h, a, id) && !reset_by(frames_in(h, a), id) && !answered(h, cfg, l, a, id),
+        !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id) && !turns_away(h, l, a, id) && !stream_error(h, a, id),
     ensures
-        !owing(h, cfg, l, a, until, Duty::Reply(id)),
+        !asleep_ok(h, cfg, l, a, until),
 {
-    reveal(owing);
-}
-
-pub proof fn lemma_send_buffers()
-    ensures
-        send_buffers() == 10,
-{
-    assert(send_buffers() == 10) by (compute);
-}
-
-/// The breach: fewer responses than that are out, so there is memory for the GOAWAY, and it excuses nothing.
-pub proof fn lemma_goaway_has_room_rejects(h: Seq<Ev>, l: Life, a: Seq<Act>, s: Set<u64>)
-    requires
-        s.finite() && s.len() < 10,
-        forall|id: u64| #[trigger] bytes_kept(h, a, id) ==> s.contains(id),
-    ensures
-        !goaway_held(h, l, a),
-{
-    reveal(goaway_held);
-    lemma_send_buffers();
-    if goaway_held(h, l, a) {
-        let ids = choose|ids: Seq<u64>| #[trigger] ids.no_duplicates() && ids.len() >= send_buffers() && forall|i: int| 0 <= i < ids.len() ==> bytes_kept(h, a, #[trigger] ids[i]);
-        ids.unique_seq_to_set();
-        assert forall|x: u64| ids.to_set().contains(x) implies s.contains(x) by {
-            let i = choose|i: int| 0 <= i < ids.len() && ids[i] == x;
-            assert(bytes_kept(h, a, ids[i]));
-        }
-        vstd::set_lib::lemma_len_subset(ids.to_set(), s);
-    }
+    assert(!clogged(h, l, a));
+    lemma_reply_debt(h, cfg, l, a, until, id);
+    lemma_debt(h, cfg, l, a, until, Duty::Reply(id));
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
@@ -271,7 +251,8 @@ pub proof fn lemma_goaway_has_room_rejects(h: Seq<Ev>, l: Life, a: Seq<Act>, s: 
 //# reading the request stream, send a complete response, and cleanly
 //# close the sending part of the stream.
 /// A request that is the application's to answer, which RFC 9114 lets us abort with any code at all, is owed
-/// no response. (The one ground of `quic::h3s_why::stop_why` beside `rfc_h3_abort`, a response the client's SETTINGS do not allow, is
+/// no response. (The one ground of `quic::h3s_why::stop_why` beside `rfc_h3_abort`, a response refused, for the client's SETTINGS or because it
+/// cannot be sent, is
 /// `over_their_limit`, an exception too: `debt::lemma_owed_whatever_rejects`.)
 pub proof fn lemma_aborted_is_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, c: u64)
     requires
