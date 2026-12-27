@@ -283,11 +283,12 @@ or because no value is left between the bounds they give (`tv_few`).
 | the bytes of `8 * len`, which MIR shifts down, are bytes of `len`, which the machine takes from there; a narrow half shifted down is the word | `tv_rule_shl::shl` |
 | `t = x + y`: `t < x` and `t < y` are one question | `tv_over::over` |
 | two terms that are made of one byte are the same if they are for each of its 256 values | `ef_byte::by_byte` |
+| the last one, two or three bits of a word are told by those that a fact gives of one some steps away: in the middle of a round of the machine's that is two of MIR's the counter is odd, and one more is even | `ef_cong::steps`, `ef_same::like_fact` |
 | two terms are the same if each of their 64 bits is the same XOR of bits of the names they are made of (carries followed), where a load is one name with another whose place is the same number in this way, and what both have as summands is left out | `ef_bits::by_bits` |
 | `a ^ b` is below the power of two that `a` and `b` are below | `tv_term::top` |
 | an address of the frame that has the number in the base register and the frame in the index register | `tv_step_rg::turned` |
 | what the machine is to write next, which MIR takes for bytes of no value, has its places as the facts have them | `ef_peek::placed` |
-| an object that nothing has been written to and nothing points to stays MIR's own before a call: its place may be lent to a later one for its result | `ef_see::blank` |
+| an object that nothing has been written to and nothing points to stays MIR's own wherever the two sides are compared, until a block cannot go on without its address: its place may be lent to a call for its result | `ef_see::blank` |
 | the borrow that goes on from one word to the next, by `add`, `setb`, `sub`, `sbb` or as MIR writes it, where the facts say that the one that came is a bit | `tv_rule_brw::goes_on` |
 | a number put together from its bytes that MIR branches on: as a sum too | `ef_same::restate` |
 | an index that the facts fix is that number | `ef_path::settled` |
@@ -349,6 +350,11 @@ named by its halves in the join.
   the loop that the machine goes on with: between two cuts both sides must move.
 - Where such a place has no node of MIR in as many loops as the machine is in, the walk gets more nodes before a cut is made of what there is; at most twice as many in one round.
 - A relation between a register and memory is told only when both have a name, so it comes last (`small` in `tests/walks/mod.rs`).
+- A pair that is a difference of two words is written as that (`left` in `tests/walks/join.rs`) before a choice is tried. A choice is written by a test that both sides have decided, each its own way, before one that only one of them has; then by an order with a number that the code compares with; then by the latest (`chosen`). `sha256_cat` pads one block or two by `r < 0x38`, and other tests happen to tell two callers apart as well.
+- An array of MIR's gets the place in the frame where the machine has at least half of the bytes that MIR knows, no byte under another name, and never one where a register of the caller's is kept (`arrays`, `kept` in `tests/walks/mod.rs`).
+- Where MIR has copied a local that others see into one of its own, word by word, the cut says of the first's place what is in it, by the second's words (`doubled`): the machine never made the copy, and reads the first at an index.
+- Two ways have one cut only if the same locals of MIR's have places in both (`alike` in `tests/walk.rs`): one that was never written on a way has none there.
+- A cut may be made at an earlier node of the same way than the one that asked for it, but at none that knows more (`sooner`).
 
 **The three states nothing is said of**: a run that has gone deeper than the stack is measured for (`ef_act::sunk`), one about to make a copy that may cut a pointer in two (`ef_haul::torn_at`), and
 one about to send the kernel a byte of a pointer (`ef_spill::spills_at`): MIR knows of such a byte only the address that it gave the object itself, and a function that is handed a buffer cannot tell.

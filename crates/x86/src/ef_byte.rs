@@ -63,7 +63,7 @@ fn sum(op: Op, a: Kn, b: Kn) -> (r: Kn)
     r
 }
 
-proof fn lemma_plain(x: u64, y: u64)
+pub proof fn lemma_plain(x: u64, y: u64)
     ensures op_val(Op::Add, x, y) == add(x, y), op_val(Op::Sub, x, y) == sub(x, y), x.wrapping_add(y) == add(x, y), x.wrapping_sub(y) == sub(x, y),
 {
     crate::ef_join::lemma_wrap_two(x, y);

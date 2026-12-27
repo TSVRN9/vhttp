@@ -114,4 +114,34 @@ pub fn cong(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
     }
 }
 
+proof fn lemma_steps(x: u64, y: u64, d: u64, m: u64)
+    requires m == 1 || m == 3 || m == 7, x == crate::state::wrap(y + d),
+    ensures x & m == add(y & m, d) & m,
+{
+    crate::ef_byte::lemma_plain(y, d);
+    assert(op_val(Op::Add, y, d) == x);
+    assert(x == add(y, d));
+    assert(add(y, d) & 1 == add(y & 1, d) & 1) by (bit_vector);
+    assert(add(y, d) & 3 == add(y & 3, d) & 3) by (bit_vector);
+    assert(add(y, d) & 7 == add(y & 7, d) & 7) by (bit_vector);
+}
+
+/// **The low bits `m` of `x`, by those that the facts give a term from which it is some steps away**: of an odd counter, one more is even.
+pub fn steps(a: &Arena, fs: &Vec<Fact>, x: usize, m: u64, y: usize, w: u64) -> (r: Option<u64>)
+    requires a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@),
+    ensures r matches Some(v) ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) && val(a.ns@, q, y) & m == w ==> val(a.ns@, q, x) & m == v,
+{
+    if !(m == 1 || m == 3 || m == 7) { return None; }
+    let d = match crate::tv_lin::off(a, fs, x, y) { Some(d) => d, None => return None };
+    proof {
+        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) && val(a.ns@, q, y) & m == w implies val(a.ns@, q, x) & m == add(w, d) & m by {
+            lemma_steps(val(a.ns@, q, x), val(a.ns@, q, y), d, m);
+            assert(add(val(a.ns@, q, y) & m, d) == add(w, d));
+        }
+    }
+    let v = w.wrapping_add(d);
+    proof { crate::ef_byte::lemma_plain(w, d); }
+    Some(v & m)
+}
+
 } // verus!

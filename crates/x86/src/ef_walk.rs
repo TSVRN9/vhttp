@@ -791,7 +791,8 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
     decreases fuel, 3nat, st.obs@.len(),
 {
     let ghost (a0, f0) = (*a, facts@);
-    let met = if meets(z, f, &m, h) { crate::ef_see::see_any(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, &facts, &st, lent_x(z, f, a, &m), &m.log) } else { proof { lemma_ext_refl(a0); } None };
+    // (what is `blank` waits, whether something is lent or not)
+    let met = if meets(z, f, &m, h) { crate::ef_see::see_any(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, &facts, &st, match lent_x(z, f, a, &m) { Some(l) => Some(l), None => Some((0, 0)) }, &m.log) } else { proof { lemma_ext_refl(a0); } None };
     if let Some(st1) = met {
         let ghost (a1, gs) = (*a, st1);
         proof { lemma_node_ext(*z, f, bs@, a0, a1, f0, m, st); }

@@ -298,13 +298,13 @@ impl J<'_> {
             },
         };
         if x.abs_diff(y) < 2 || x.min(y) == 0 || x.max(y) >= 1 << 32 { return None; }
-        // the test that both sides came by, with two outcomes, before one that only happens to be true of one of them; and the last of them
+        // the test that both sides came by, with two outcomes, before one that only happens to be true of one of them; an order with a number that the machine's code compares with before one with another; and the last of them
         let test = |a: &Arena, f: &Fact| match a.ns[f.t] { Node::Bin(p @ (Op::Lt | Op::Slt | Op::Eq), _, c) if f.v < 2 => num(a, c).map(|c| (p as u8, c, f.v)), _ => None };
         let of: [Vec<_>; 2] = [0, 1].map(|s| self.f[s].iter().map(|f| test(&self.a[s], f)).collect());
-        let mut on: Vec<(bool, usize, usize)> = vec![];
-        for s in 0..2 { for (i, t) in of[s].iter().enumerate() { if let Some((p, c, v)) = t { on.push((of[1 - s].contains(&Some((*p, *c, 1 - v))), i, s)); } } }
+        let mut on: Vec<(bool, bool, usize, usize)> = vec![];
+        for s in 0..2 { for (i, t) in of[s].iter().enumerate() { if let Some((p, c, v)) = t { on.push((of[1 - s].contains(&Some((*p, *c, 1 - v))), *p != Op::Eq as u8 && self.asked.contains(c), i, s)); } } }
         on.sort_by(|x, y| y.cmp(x));
-        for (_, i, s) in on { {
+        for (_, _, i, s) in on { {
             let f = Fact { t: self.f[s][i].t, v: self.f[s][i].v };
             let Node::Bin(p @ (Op::Lt | Op::Slt | Op::Eq), u, c) = self.a[s].ns[f.t] else { continue };
             // of a term that is no such answer itself, and a constant
@@ -403,7 +403,9 @@ impl J<'_> {
                 let z = d / e;
                 // (or as many below 0; or a counter of the machine that MIR's, a word, is multiplied with to have an offset, of a lap further on where it is four times that or more)
                 let words = z > 1 && (x == 0 || z >= 4) && l[0].2 == x.wrapping_mul(z as u64) && self.words.contains(&(p, q));
-                if b.is_none() && z < 8 && !words && !(z == -1 && l[1].2.wrapping_add(y) == l[0].2.wrapping_add(x)) { continue; }
+                // or the counter of MIR's itself, some way on: the machine counts from the place in the array where it goes on
+                let on = z == 1 && x == 0 && l[0].2 >= 8 && self.words.contains(&(p, q)) && !self.words.contains(&(o, n));
+                if b.is_none() && z < 8 && !words && !on && !(z == -1 && l[1].2.wrapping_add(y) == l[0].2.wrapping_add(x)) { continue; }
                 let v = self.term(p, q);
                 return Some(self.at(b, v, z as u64, l[0].2.wrapping_sub(x.wrapping_mul(z as u64))));
             }
@@ -638,7 +640,7 @@ impl J<'_> {
                 _ => false,
             } || matches!(self.a[s].ns[t], Node::Bin(Op::Lt, x, _) if matches!(self.a[s].ns[x], Node::Low(1, _))) && x86::ef_same::is_val(&mut self.a[s], self.f[s], t, f.v)));
         }
-        (0..2).all(|s| self.back(s, f.t).is_some_and(|t| if deep { x86::ef_same::is_val(&mut self.a[s], self.f[s], t, f.v) } else { known(&self.a[s], self.f[s], t).or_else(|| x86::tv_case::decide(&mut self.a[s], self.f[s], t)) == Some(f.v) }))
+        (0..2).all(|s| self.back(s, f.t).is_some_and(|t| if deep { x86::ef_same::is_val(&mut self.a[s], self.f[s], t, f.v) } else { known(&self.a[s], self.f[s], t).or_else(|| x86::tv_case::decide(&mut self.a[s], self.f[s], t)) == Some(f.v) || x86::ef_same::like_fact(&mut self.a[s], self.f[s], t, f.v) }))
     }
     fn facts(&mut self) -> Vec<Fact> {
         let mut v: Vec<Fact> = vec![];
@@ -683,6 +685,8 @@ impl J<'_> {
             if made { let v0: Vec<u64> = self.asked.iter().rev().copied().filter(|c| *c <= least).take(2).collect(); for c in v0 { let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 0 }); } }
             if made { let t = bin_c(&mut self.out, Op::Eq, x, 0, 8); v.push(Fact { t, v: 0 }); }
             for c in [7, 3, 1] { let t = bin_c(&mut self.out, Op::And, x, c, 8); v.push(Fact { t, v: 0 }); }
+            // (a cut inside a lap of the machine's that is two of MIR's has the odd ones)
+            if made { let t = bin_c(&mut self.out, Op::And, x, 1, 8); v.push(Fact { t, v: 1 }); }
             // the capacity 0 and the one that stands for no vector: the machine asks for both at once, whether it is above 0
             if (0..2).all(|s| matches!(self.a[s].ns[sides[s]], Node::Const(c) if c == 0 || c >> 63 == 1)) {
                 let (z, h) = (bin_c(&mut self.out, Op::Eq, x, 0, 8), bin_c(&mut self.out, Op::Shr, x, 63, 8));

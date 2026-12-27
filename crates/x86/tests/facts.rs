@@ -418,3 +418,20 @@ fn a_function_of_one_byte() {
     assert!(!x86::ef_byte::by_byte(&a, y, z2));
     assert!(x86::ef_bits::by_bits(&mut a, &vec![], y, z1, 2));
 }
+
+/// `hmac`'s loop over the key does two of MIR's rounds in one: in the middle the counter is odd, and one more is even.
+#[test]
+fn the_last_bits_some_steps_on() {
+    let mut a = Arena { ns: vec![] };
+    let v = intern(&mut a, Node::Var(30));
+    let b = bin_c(&mut a, Op::Sub, v, 1, 8);
+    let f = bin_c(&mut a, Op::And, b, 1, 8);
+    let fs = vec![Fact { t: f, v: 0 }];
+    for (d, m, want) in [(0u64, 1u64, Some(1u64)), (1, 1, Some(0)), (2, 1, Some(1)), (1, 3, None)] {
+        let x = intern(&mut a, Node::Const(d));
+        let x = intern(&mut a, Node::Bin(Op::Add, v, x));
+        let m = intern(&mut a, Node::Const(m));
+        let t = intern(&mut a, Node::Bin(Op::And, x, m));
+        for w in 0..4 { assert_eq!(x86::ef_same::like_fact(&mut a, &fs, t, w), want == Some(w), "{d} {w}"); }
+    }
+}

@@ -155,6 +155,14 @@ fn nexts(k: &ctmir::mir::BasicBlock) -> Vec<usize> {
 /// The activations that MIR is in, and the block of each.
 fn way(st: &x86::ef_state::SSt) -> Vec<(usize, usize)> { st.frs.iter().map(|f| (f.inst, f.bb)).collect() }
 
+/// MIR is at one place in the two, and of its locals the same ones have places that others may know: only of such two is there one cut (a local that nothing was written to yet has none, as on the way
+/// that never does).
+fn alike(x: &x86::ef_state::SSt, y: &x86::ef_state::SSt) -> bool {
+    use x86::ef_state::LK;
+    let open = |st: &x86::ef_state::SSt| -> Vec<Vec<bool>> { st.frs.iter().map(|f| f.locs.iter().map(|l| matches!(l, LK::Pub(..))).collect()).collect() };
+    way(x) == way(y) && open(x) == open(y)
+}
+
 /// The places of the cut `c` that lie at like distances and have the same in them, as the elements of an array that has just been filled: a loop that goes through them takes one after another
 /// away, each in a round of its own. Those of the family are gone at once.
 fn whole_row(c: &mut x86::ef_cut::Stop) {
@@ -344,7 +352,7 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
     // one with the cut that is there, unless that forgets what a term of each is made of, and there are not too many yet
     let mut apart = None;
     for h in &same {
-        let of: Vec<_> = on.iter().filter(|(_, c)| way(&h.st) == way(&c.st)).collect();
+        let of: Vec<_> = on.iter().filter(|(_, c)| alike(&c.st, &h.st)).collect();
         if of.is_empty() { continue; }
         let mut y = make(h)?;
         own(h, &mut y);
@@ -645,16 +653,16 @@ fn all_functions() {
                     Err(e) => e,
                     Ok((l, _)) if !join::given(&l, h) => { poor[f] = true; "a routine's arguments" }
                     Ok((l, _)) if calls.iter().any(|y| y.0.c0.f == f && (y.0.y.c1.m.pc, y.0.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc)) => { again.push(i); continue }
-                    Ok((l, lc)) if t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st)).count() >= WAYS => {
+                    Ok((l, lc)) if t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && alike(&y.c0.st, &l.c0.st)).count() >= WAYS => {
                         // one call instead of several, on what they have in common
-                        let mine: Vec<usize> = (0..t.t.leafs.len()).filter(|&k| { let y = &t.t.leafs[k]; y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st) && !merged.iter().any(|(j, _, _)| *j == k) }).collect();
+                        let mine: Vec<usize> = (0..t.t.leafs.len()).filter(|&k| { let y = &t.t.leafs[k]; y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && alike(&y.c0.st, &l.c0.st) && !merged.iter().any(|(j, _, _)| *j == k) }).collect();
                         if mine.is_empty() { again.push(i); continue }
                         if matches!(l.r, Rou::Exit | Rou::Sys { .. }) && std::env::var("SHOW").is_ok() { for &k in &mine { let y = &t.t.leafs[k]; eprintln!("  SYS {:x} {}: {}", h.m.pc, s.name, join::missed_leaf(&t.c, t.t.funs, y, &t.t.cuts[y.to], h)); } }
                         // with the one that has most in common with it
                         let with = |k: usize| { let y = &t.t.leafs[k]; (k, if l.r != y.r { Err("too many calls of a leaf") } else { join::together(&y.c0, &l.c0, Some([&y.y.d1, &l.y.d1])).map(|(c, d, n)| (c, d.unwrap(), flagged(n, &mut flags[f].clone()))) }) };
                         let rs: Vec<_> = std::thread::scope(|w| { let hs: Vec<_> = mine.iter().map(|&k| { let with = &with; w.spawn(move || with(k)) }).collect(); hs.into_iter().map(|h| h.join().unwrap()).collect() });
                         let (k, r) = rs.into_iter().min_by_key(|(_, r)| r.as_ref().map_or((1, 0, 0, 0), |(c, _, n)| (0, *n, c.nv, usize::MAX - c.facts.len()))).unwrap();
-                        let ways = t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st)).count();
+                        let ways = t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && alike(&y.c0.st, &l.c0.st)).count();
                         if ways < 3 * WAYS && r.as_ref().is_ok_and(|r| r.2 >= 1000) && [&l.c0, &l.y.c1, &lc].iter().all(|c| x86::ef_table::stop_x(t.t.funs, c)) { first(&l, t.t.leafs.len() + calls.len()); calls.push((l, lc)); again.push(i); continue }
                         let y = &t.t.leafs[k];
                         let r = r.and_then(|(c0, d, _)| after_leaf(l.r, l.k, l.y.c1.m.pc == x86::ef_seg::OUT, c0, d, Some(t.t.cuts[y.to].st.frs.last().unwrap().bb)));
@@ -692,7 +700,7 @@ fn all_functions() {
                 continue;
             }
             if let Some(h) = hit.as_ref().filter(|h| h.haul) {
-                let like = |y: &x86::ef_haul_x::Hc, l: &x86::ef_haul_x::Hc| y.c0.f == f && (y.c1.m.pc, y.c0.m.pc) == (l.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st);
+                let like = |y: &x86::ef_haul_x::Hc, l: &x86::ef_haul_x::Hc| y.c0.f == f && (y.c1.m.pc, y.c0.m.pc) == (l.c1.m.pc, l.c0.m.pc) && alike(&y.c0.st, &l.c0.st);
                 let sound = |x: &(x86::ef_haul_x::Hc, x86::ef_cut::Stop)| [&x.0.c0, &x.0.c1, &x.1].iter().all(|c| x86::ef_table::stop_x(t.t.funs, c));
                 let bad = match haul_call(&t, h, &t.t.funs[f]) {
                     Err(e) => e,
@@ -754,8 +762,8 @@ fn all_functions() {
                 if !gone.is_empty() { drops.push((h.to, gone)); again.push(i); continue; }
                 let bad = match site(&h, &t.t.funs[f], &t.t.funs[h.to]) {
                     None => "no site",
-                    Some(x) if t.t.sites.iter().filter(|y| (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc) && way(&y.st) == way(&x.st)).count() >= WAYS => {
-                        let mine: Vec<usize> = (0..t.t.sites.len()).filter(|&k| { let y = &t.t.sites[k]; (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc) && way(&y.st) == way(&x.st) && !joined.iter().any(|(j, _)| *j == k) }).collect();
+                    Some(x) if t.t.sites.iter().filter(|y| (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc) && alike(&y.st, &x.st)).count() >= WAYS => {
+                        let mine: Vec<usize> = (0..t.t.sites.len()).filter(|&k| { let y = &t.t.sites[k]; (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc) && alike(&y.st, &x.st) && !joined.iter().any(|(j, _)| *j == k) }).collect();
                         if mine.is_empty() { again.push(i); continue }
                         let v: Vec<_> = mine.iter().map(|&k| (k, join::sites(&t.t.sites[k], &x))).collect();
                         match v.into_iter().map(|(k, r)| r.map(|r| (k, r))).reduce(|a, b| match (a, b) { (Ok(a), Ok(b)) => Ok(if (a.1.nv, usize::MAX - a.1.facts.len()) <= (b.1.nv, usize::MAX - b.1.facts.len()) { a } else { b }), (Ok(a), _) => Ok(a), (_, b) => b }).unwrap() {

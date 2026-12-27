@@ -707,6 +707,37 @@ fn fixed(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
     }
 }
 
+/// The same of an array of MIR's own that is a copy of a local in the frame, by whose words the machine has it: it reads the local where MIR reads the copy, at an index that a cut knows no more.
+fn doubled(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
+    let mut a = Arena { ns: h.a.ns.clone() };
+    let places: Vec<(usize, u64)> = h.st.frs.iter().flat_map(|f| &f.locs).filter_map(|l| if let LK::Pub(p, n, _) = l { Some((*p, *n as u64)) } else { None }).collect();
+    let copies: Vec<usize> = h.st.frs.iter().flat_map(|f| &f.locs).filter_map(|l| if let LK::Priv(o) = l { Some(*o) } else { None }).filter(|o| h.st.obs[*o].live && h.st.obs[*o].cs.len() > 1).collect();
+    for o in copies {
+        let Some(cs) = h.st.obs[o].cs.iter().map(|c| if let CK::Int(x) = c.k { Some((c.n as u64, x)) } else { None }).collect::<Option<Vec<_>>>() else { continue };
+        let all: u64 = cs.iter().map(|c| c.0).sum();
+        if cs.iter().all(|c| matches!(h.a.ns[c.1], Node::Const(_))) || cs.iter().any(|c| ![1, 2, 4, 8].contains(&c.0)) { continue; }
+        for (b, n) in &places {
+            if *n < all { continue; }
+            let Some(q) = t.near(*b) else { continue };
+            let mut d = 0;
+            let mut found = vec![];
+            for (n, x) in &cs {
+                let at = bin_c(&mut a, Op::Add, *b, d, 8);
+                if x86::ef_logs::read(&mut a, &h.facts, &h.m.log, at, *n as u8) != Some(*x) { break; }
+                let Some(y) = t.near(*x) else { break };
+                found.push((bin_c(&mut t.b, Op::Add, q, d, 8), *n, y));
+                d += n;
+            }
+            if d != all { continue; }
+            for (p, n, y) in found {
+                if cans.iter().any(|e| e.t == p && e.w.is_some()) { continue; }
+                let w = Some(x86::ef_act::Old { n: n as u8, t: y });
+                match cans.iter_mut().find(|e| e.t == p) { Some(e) => { e.w = w; e.n = e.n.max(n); e.h = 0; } None => cans.push(Rd { t: p, n, w, h: 0 }) }
+            }
+        }
+    }
+}
+
 /// The same of what was written since the last cut.
 fn news(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
     let mut a = Arena { ns: h.a.ns.clone() };
@@ -1527,6 +1558,7 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     if old { olds(h, u, &mut t, &mut cans); }
     if d.is_none() || old { news(h, &mut t, &mut cans); }
     if d.is_none() || old { stays(h, &mut t, &mut cans); }
+    if d.is_none() { doubled(h, &mut t, &mut cans); }
     if d.is_some() && old { lives(h, &mut t, &mut cans); }
     // and the holes of the frame, whatever will be there: a block made by the call is none of it
     if d.is_some() && old { for x in &u.hs {

@@ -159,14 +159,14 @@ contract. The list is that of `docs/x86/inventory.md` §6.
 
 ## Where the work stands (2026-12-27)
 
-522 of the 877 functions are walked, 437 with all that they call (`ALL=1 SECS=2700` on `tests/walk.rs`; one run, all functions at once, 20 minutes). The count goes both ways between
+530 of the 877 functions are walked, 445 with all that they call (`ALL=1 SECS=2700` on `tests/walk.rs`; one run, all functions at once, 20 minutes). The count goes both ways between
 runs: a function is lost where a cut that one more caller proposed says less than before. Runs that can be compared: 276 and 193, 277 and 190, 326 and 225, 331 and 199, 355 and 256, 377 and 273 (commit 174fce134), 413 and 274 (1a4aa0ce4, a new build of the file),
 427 and 338, 444 and 367 (890684fe4), 456 and 377 (a8871a23d), 460 and 384 (704044b22), 461 and 380 (f07beed56), 475 and 399 (b85092e49), 480 and 402 (db049d7c0), 485 and 405 (3046521c7), 491 and 411 (65b509c88), 493 and 413 (17ae47d0e), 493 and 412 (bbeff25bc), 498 and 418 (1a0b61185), 505 and 426, 509 and 430 (before `ef_long` and the indexed arrays), 504 and 427 (5c99724b9, with them: five functions lost to the time bound of a round and to callees that asked for the place of a local; the commit after it repairs the latter), 507 and 428 (6d6b8cfb4), 489 and 400 (7709e1646: pushed before its survey had run; its rule for tables also took the compiler's jump tables, and one for masks took differences), 504 and 426 (the commit after it), 499 and 419 (b50c5e791, whose last changes had no survey: `slim` left out facts that others imply, which the rules need by their own words, and cuts bounded every variable where only arguments were meant; the next commit undoes both).
 
 `RawVecInner::finish_grow` of the executable's own crate had `GlobalAlloc::realloc`'s default body inlined, so the machine called alloc, memcpy and dealloc where MIR has one step. `tools/ct-driver` keeps the allocator's
 entry points from being inlined there now (`alias.rs`).
 
-Since then 516 and 430 (f8b0f37f5), 517 and 432, 522 and 437: facts a loop's count, a table's row and a flag that MIR has told two ways apart by (`docs/x86/calls.md` §2.4a; the flags are the producer's, `tests/walk.rs`:
+Since then 516 and 430 (f8b0f37f5), 517 and 432, 522 and 437, 524 and 441 (0946b251f), 530 and 445 (c6cc73127: `aes::encrypt_rk`, the terms that are equal bit by bit): facts a loop's count, a table's row and a flag that MIR has told two ways apart by (`docs/x86/calls.md` §2.4a; the flags are the producer's, `tests/walk.rs`:
 a function that is lost where such ways had one cut is tried again with a cut for each).
 
 Open: a floor on the number of functions that walk, as a gate. Nothing fails today when a change loses functions; the survey is compared by hand.
