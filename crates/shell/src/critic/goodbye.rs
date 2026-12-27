@@ -372,6 +372,17 @@ proof fn lemma_closed_where(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p
     lemma_close_in_first(a, 2);
 }
 
+/// The time of the last reading of the clock.
+#[verifier::spinoff_prover]
+proof fn lemma_period_time(h: Seq<Ev>, a: Seq<Act>, read: u64, later: u64)
+    requires
+        h.len() == 6 && h[5] == woken(read, later),
+        a.len() == 4 && a[3] == (Act::Tick { at: 5 }),
+    ensures
+        time_of(h, a) == later,
+{
+}
+
 /// The closing period is over at the last clock read.
 #[verifier::spinoff_prover]
 proof fn lemma_period_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
@@ -382,8 +393,21 @@ proof fn lemma_period_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c
         end_at(h, cfg, l, l.acts.take(4), false) == Some(read + first_closing()),
         time_of(h, l.acts.take(4)) == later,
 {
-    let a = l.acts.take(3);
     lemma_closed(h, cfg, l, p, ch, read, pool, from, d, w, false);
+    lemma_period_time(h, l.acts.take(4), read, later);
+    lemma_period_end(h, cfg, l);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_period_end(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        l.acts.len() == 5,
+        end_at(h, cfg, l, l.acts.take(3), false) is Some,
+    ensures
+        end_at(h, cfg, l, l.acts.take(4), false) == end_at(h, cfg, l, l.acts.take(3), false),
+{
+    hide(end_at);
+    let a = l.acts.take(3);
     lemma_end_stays(h, cfg, l, a, l.acts[3], false);
     assert(l.acts.take(4) =~= a.push(l.acts[3]));
 }

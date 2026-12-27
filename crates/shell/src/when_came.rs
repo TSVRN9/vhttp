@@ -537,6 +537,83 @@ proof fn lemma_logged_ever(a: SpecConn, b: SpecConn, path: PathId, n: nat)
     reveal(conn_fed);
 }
 
+/// The datagram kept, after one was received.
+#[verifier::spinoff_prover]
+proof fn lemma_stash_next(h0: Seq<Ev>, h1: Seq<Ev>, o: Map<int, int>, o1: Map<int, int>, j: int, q: SpecQuicServer, q2: SpecQuicServer, m: Map<PathId, Addr>,
+    m2: Map<PathId, Addr>, d: Seq<u8>, path: PathId, now: u64, rnd: SpecRand, ev: Seq<AppEvent>, n: int)
+    requires
+        receive_step(q, d, path, now, rnd, q2, ev),
+        stash_came(h0, o, j, q, m),
+        h0.is_prefix_of(h1),
+        o.submap_of(o1),
+        addrs_grew(m, m2),
+        held_at(h1, o1, j, d, n),
+        q2.h3s.conn.paths.paths.has(path) ==> m2.contains_key(path) && ev_peer(h1[n]) == m2[path],
+    ensures
+        stash_came(h1, o1, j, q2, m2),
+{
+    lemma_stash_held(q, d, path, now, rnd, q2, ev);
+    if q2.stash is Some && q2.stash == q.stash {
+        lemma_stash_older(h0, h1, o, o1, j, q, q2, m, m2);
+    } else if q2.stash is Some {
+        lemma_stash_new(h1, o1, j, q2, m2, d, path, n);
+    } else {
+        reveal(stash_came);
+    }
+}
+
+/// Such a call, of a datagram delivered.
+#[verifier::spinoff_prover]
+proof fn lemma_took_dgram(h: Seq<Ev>, h0: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer, m: Map<PathId, Addr>, m2: Map<PathId, Addr>, d: Seq<u8>,
+    path: PathId, now: u64, rnd: SpecRand, ev: Seq<AppEvent>, n: int)
+    requires
+        q.h3s.conn.rs is Some,
+        receive_step(q, d, path, now, rnd, q2, ev),
+        rx_pkts(q.h3s.conn) == got_pkts(q.log),
+        conn_rec(h0, a, q.h3s.conn, m, now),
+        q2.h3s.conn.paths.paths.has(path) ==> 0 <= n < h.len() && m2.contains_key(path) && ev_peer(h[n]) == m2[path],
+    ensures
+        call_took(h, q.h3s.conn, q2, q.log, Some(path), d.len(), n, now, m2),
+{
+    lemma_feds_receive(q, d, path, now, rnd, q2, ev);
+    lemma_told_steps(q, d, path, now, rnd, q2, ev, arbitrary(), arbitrary(), Seq::empty());
+    lemma_receive_rx(q, d, path, now, rnd, q2, ev);
+    lemma_by_prefix(q.log, q2.log, Some(d), rnd.tls);
+    lemma_stamp_receive(q, d, path, now, rnd, q2, ev);
+    lemma_stamps_new(h0, a, q.h3s.conn, q2.h3s.conn, m, now);
+    if q2.h3s.conn.rx_log.len() > q.h3s.conn.rx_log.len() {
+        lemma_logged_ever(q.h3s.conn, q2.h3s.conn, path, d.len());
+    }
+}
+
+/// Whose the datagram just received is.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_owned(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, d: Seq<u8>, from: Addr, now: u64)
+    requires
+        turn_at(h, cfg, old, u, new, w, w2),
+        u is Datagram && u->Datagram_now == now,
+        new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }),
+        w.who.contains_key(c),
+        acts_as(w2, heard_next(old, new, w, c, old.hist.len() as int, draw_ix(old.hist))),
+    ensures
+        ({
+            let n = old.hist.len() as int;
+            &&& w2.who.contains_key(c)
+            &&& w.owner.submap_of(w2.owner)
+            &&& held_at(new.hist, w2.owner, w.who[c], d, n)
+            &&& old.hist.is_prefix_of(new.hist)
+            &&& amps_told(h, new, w2) && now == old.last_now && h[n] == new.hist[n] && n < h.len() && ev_peer(h[n]) == from && ev_peer(new.hist[n]) == from
+        }),
+{
+    let n = old.hist.len() as int;
+    assert(new.hist.take(n) =~= old.hist);
+    assert(amps_told(h, new, w2) && now == old.last_now && h[n] == new.hist[n] && n < h.len() && world_ok(new, w2) && !w.owner.contains_key(n)) by {
+        reveal(turn_at);
+        reveal(unit_at);
+    }
+    assert(vstd::set_lib::set_int_range(n, n + 1).contains(n));
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_delivered_come(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
@@ -555,42 +632,19 @@ proof fn lemma_delivered_come(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: U
         path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
     lemma_slot_at(h, cfg, old, u, new, w, w2, c);
     let j = w.who[c];
-    assert(old.hist.is_prefix_of(new.hist)) by {
-        assert(new.hist.take(n) =~= old.hist);
-    }
-    assert(amps_told(h, new, w2) && now == old.last_now && h[n] == new.hist[n] && n < h.len() && world_ok(new, w2) && !w.owner.contains_key(n)) by {
-        reveal(turn_at);
-        reveal(unit_at);
-    }
-    let xs = heard_more(w.ls[j], q.log, q2.log, n, draw_ix(old.hist));
-    assert(w2.who.contains_key(c) && w2.owner.contains_key(n) && w2.owner[n] == j) by {
-        assert(vstd::set_lib::set_int_range(n, n + 1).contains(n));
-    }
-    lemma_feds_receive(q, d, path, now, rnd, q2, ev);
-    lemma_told_steps(q, d, path, now, rnd, q2, ev, arbitrary(), arbitrary(), Seq::empty());
-    lemma_receive_rx(q, d, path, now, rnd, q2, ev);
-    lemma_by_prefix(q.log, q2.log, Some(d), rnd.tls);
+    lemma_dgram_owned(h, cfg, old, u, new, w, w2, c, d, from, now);
     lemma_path_apart(old.slots[c], from, path, new.slots[c]);
-    lemma_stamp_receive(q, d, path, now, rnd, q2, ev);
-    lemma_stamps_new(old.hist, w.ls[j].acts, q.h3s.conn, q2.h3s.conn, old.slots[c].addrs, now);
-    lemma_stash_held(q, d, path, now, rnd, q2, ev);
     if q2.h3s.conn.paths.paths.has(path) {
         assert(q2.h3s.conn.paths.paths.ever(path));
         lemma_ever_addr(h, new, w2, c, path);
         assert(m2[path] == from);
     }
-    if q2.h3s.conn.rx_log.len() > q.h3s.conn.rx_log.len() {
-        lemma_logged_ever(q.h3s.conn, q2.h3s.conn, path, d.len());
-    }
+    lemma_took_dgram(h, old.hist, w.ls[j].acts, q, q2, old.slots[c].addrs, m2, d, path, now, rnd, ev, n);
     assert(stash_came(new.hist, w2.owner, j, q2, m2)) by {
-        if q2.stash is Some && q2.stash == q.stash {
-            assert(stash_came(old.hist, w.owner, j, q, old.slots[c].addrs)) by {
-                reveal(came_told);
-            }
-            lemma_stash_older(old.hist, new.hist, w.owner, w2.owner, j, q, q2, old.slots[c].addrs, m2);
-        } else if q2.stash is Some {
-            lemma_stash_new(new.hist, w2.owner, j, q2, m2, d, path, n);
+        assert(stash_came(old.hist, w.owner, j, q, old.slots[c].addrs)) by {
+            reveal(came_told);
         }
+        lemma_stash_next(old.hist, new.hist, w.owner, w2.owner, j, q, q2, old.slots[c].addrs, m2, d, path, now, rnd, ev, n);
     }
     lemma_heard_come(h, cfg, old, u, new, w, w2, c, n, draw_ix(old.hist), Some(path), d.len());
 }
