@@ -2136,6 +2136,29 @@ impl PeerCids {
         }
     }
 
+    /// A report of the RETIRE_CONNECTION_ID for `seq` (`retire_acked`, `retire_lost`) takes it out of those that wait, and
+    /// puts none in.
+    pub proof fn lemma_unacked_less(&self, n: PeerCids, seq: u64)
+        requires
+            self.wf(),
+            self.retire_unacked_spec().contains(seq) ==> exists|i: int| 0 <= i < self.retire_unacked_spec().len() && #[trigger] self.retire_unacked_spec()[i]
+                == seq && n.retire_unacked_spec() == self.retire_unacked_spec().remove(i),
+            !self.retire_unacked_spec().contains(seq) ==> n.retire_unacked_spec() == self.retire_unacked_spec(),
+        ensures
+            forall|s: u64| #[trigger] n.retire_unacked_spec().contains(s) ==> self.retire_unacked_spec().contains(s) && s != seq,
+    {
+        self.lemma_unacked_apart();
+        let u = self.retire_unacked_spec();
+        if u.contains(seq) {
+            let i = choose|i: int| 0 <= i < u.len() && #[trigger] u[i] == seq && n.retire_unacked_spec() == u.remove(i);
+            assert forall|s: u64| #[trigger] n.retire_unacked_spec().contains(s) implies u.contains(s) && s != seq by {
+                let j = choose|j: int| 0 <= j < n.retire_unacked_spec().len() && n.retire_unacked_spec()[j] == s;
+                let k = if j < i { j } else { j + 1 };
+                assert(u[k] == s && k != i);
+            }
+        }
+    }
+
     /// Those sent and not yet acknowledged are as many IDs as they count, each told to be retired, and none of them is owed again: with
     /// `retired`, the three kinds are as many as the numbers below the largest Retire Prior To.
     #[verifier::spinoff_prover]

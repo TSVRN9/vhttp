@@ -311,3 +311,9 @@ and the critic lemmas that build an address from nothing then need it to share `
 ## From cl-recacts2: "not done for these before"
 - A clause that bars judging the same things twice needs a fact of the run, not of the acts alone. Look for where the things are while they are being taken (here the front batch of recovery's queue, the only one with `next > 0`) and carry just that:
   what is taken was counted, and no judging since (`home_lasting::taken_new`). The act that judges then empties the place, so the fact costs nothing to keep there. What is still waiting is uncounted by `decided::agrees`, which the weave already has.
+
+## From cl-newid
+- **"Sent until acknowledged" by identity is not "sent until acknowledged" by the sender's count.** `set_held` lets a frame go once any packet with it was
+  acknowledged; a count the server keeps of what waits (`retire_unacked`) may hold one again after that (queued anew by Retire Prior To). Where a clause
+  excuses the server because of its own count, prove an invariant over that count (`waits_held`: each that waits is carried now), not over the frames' identity,
+  and word the excuse by copies on their way (`flies_with`), which is what the count bounds.

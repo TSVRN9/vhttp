@@ -3166,6 +3166,7 @@ impl Connection {
     /// `ids_lost_one` from the two queues' own handlers.
     proof fn lemma_lost_ids(p: PeerCids, l: LocalCids, f: RecFrame, p2: PeerCids, l2: LocalCids)
         requires
+            p.wf(),
             p2.acked() == p.acked(),
             l2.active_spec() == l.active_spec(),
             f matches RecFrame::RetireConnectionId(s) ==> if p.retire_unacked_spec().contains(s) {
@@ -3189,6 +3190,7 @@ impl Connection {
     {
         reveal(super::ids_lost_one);
         if let RecFrame::RetireConnectionId(s) = f {
+            p.lemma_unacked_less(p2, s);
             let (a, u) = (p.retire_pending_spec(), p.retire_unacked_spec());
             if u.contains(s) {
                 crate::cid::lemma_owed_again(a, p2.retire_pending_spec(), s);
@@ -3483,6 +3485,9 @@ impl Connection {
         let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(frame_of_desc(*d)))));
         if let RecFrame::RetireConnectionId(s) = d {
             self.peer_cids.retire_acked(*s, Tracked(bud));
+            proof {
+                old(self).peer_cids.lemma_unacked_less(self.peer_cids, *s);
+            }
         }
         self.pend = Ghost(np);
         proof {
