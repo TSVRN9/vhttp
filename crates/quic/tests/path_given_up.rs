@@ -167,7 +167,7 @@ fn a_validation_fails_though_probes_go_out() {
 
 /// The client moves to path 1 and acknowledges the challenge there, but its response is lost (RFC 9000 §13.3: it is sent once). Nothing is left to
 /// probe for, the validation fails in time, and the server is on path 0 again, though the challenge that path 0 got when the client left it has no
-/// answer either (row mm-both-given-up). What it sends then goes there.
+/// answer either. What it sends then goes there.
 #[test]
 fn a_lost_response_has_the_server_go_back() {
     let mut t = open();

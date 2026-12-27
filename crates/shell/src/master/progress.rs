@@ -140,14 +140,15 @@ pub open spec fn small_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: 
     &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
 }
 
-/// The address validated last by the first `n` acts, of those not given up by the end of `a`.
+/// The address validated last by the first `n` acts, given up since or not: a client that is gone answers no challenge, neither where it went nor
+/// where it was (§9.3.3), and the server reverts all the same. Not one that is `path_failed`: it carries no 1200 bytes, or was forgotten.
 pub open spec fn last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat) -> Option<Addr>
     decreases a.len(), 0nat, n, 1nat,
 {
     if n == 0 || n > a.len() {
         None
-    } else if exists|x: Addr| #[trigger] newly_valid(h, a, n, x) && !given_up(h, cfg, l, a, x) {
-        Some(choose|x: Addr| #[trigger] newly_valid(h, a, n, x) && !given_up(h, cfg, l, a, x))
+    } else if exists|x: Addr| #[trigger] newly_valid(h, a, n, x) && !path_failed(h, cfg, l, a, x) {
+        Some(choose|x: Addr| #[trigger] newly_valid(h, a, n, x) && !path_failed(h, cfg, l, a, x))
     } else {
         last_valid(h, cfg, l, a, (n - 1) as nat)
     }

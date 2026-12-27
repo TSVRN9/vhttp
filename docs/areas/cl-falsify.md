@@ -11,11 +11,11 @@ Runs of our own server for which a conjunct of `assembly::unproved` is false, fo
 | mm-close-from-new-path | statement | a close for the very packet that would have moved the connection |
 | mm-stop-no-budget | statement | a stop closes a handshake whose client may be sent nothing more |
 | mm-return-given-up | statement, mended | a client comes back to an address before the challenge sent there meanwhile is too old |
-| mm-both-given-up | statement | a client's PATH_RESPONSE is lost, and the last validated address was challenged too |
+| mm-both-given-up | statement, mended | a client's PATH_RESPONSE is lost, and the last validated address was challenged too |
 | echo-held-records | **server** | a PATH_RESPONSE waited for a record though the window had room (§8.2.2); mended from 992 records on, left with all 1024 in use, which needs a ruling |
 
 ## By premise
-- `acts_allowed`: seven rows above (all but mm-idle-endless and echo-held-records), all but two of clients with several addresses. Whoever proves row mm-rec-paths needs `current_path`, `given_up` and `last_valid` corrected first.
+- `acts_allowed`: seven rows above (all but mm-idle-endless and echo-held-records), all but two of clients with several addresses. `current_path` and `last_valid` are corrected for row mm-rec-paths.
 - `lives_asleep`: echo-held-records. mm-idle-endless was one too, until the server was mended.
 - `replies_due`: nothing new. phase-cl-replies found it false, mended the server and proved it.
 - `packets_opened`, `errors_answered`, `resets_answered`, `given_answered`: read against the corners that branch claude/http3-recv-verification-yc7v5e lists (rows gate-walk-errors, cl-reset-corners, e4-*); no run found beyond those. No test was made to attack them.

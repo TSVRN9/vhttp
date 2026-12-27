@@ -270,34 +270,37 @@ proof fn lemma_path_at_tick_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 //# To protect the connection from failing due to such a spurious
 //# migration, an endpoint MUST revert to using the last validated peer
 //# address when validation of a new peer address fails.
-/// Row mm-both-given-up. The client left `x`, the one address that was validated, for `y`. Its response there was lost, and it is heard no more: neither the
-/// challenge to `y` (act `n`) nor that to `x`, which it had left (act `m`, §9.3.3), was answered in time. The server goes back to `x`. Refused: `last_valid` passes over every address given
-/// up, there is none, and the acts have the connection at `y`, whose validation failed.
-pub proof fn lemma_back_to_the_last_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+/// The client left `x`, the one address that was validated, for `y`. Its response there was lost, and it is heard no more: neither the
+/// challenge to `y` (act `n`) nor that to `x`, which it had left (act `m`, §9.3.3), was answered in time. The server goes back to `x`, which carried
+/// 1200 bytes: that is where the connection is, and a server that goes on at `y` is refused.
+pub proof fn lemma_on_after_failing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
     requires
         0 < a.len(),
         a.last() is Tick,
         x != y,
         current_path(h, cfg, l, a.drop_last()) == y,
         // the one address validated
-        validated(h, a, x),
+        validated(h, a, x) && carried_full(h, a, x),
         forall|i: nat, z: Addr| i <= a.len() && #[trigger] newly_valid(h, a, i, z) ==> z == x,
+        exists|i: nat| i <= a.len() && #[trigger] newly_valid(h, a, i, x),
         !validated(h, a, y),
         out_of_time(h, cfg, l, a, n, y),
         out_of_time(h, cfg, l, a, m, x),
         // what the server sends the client
-        ev_peer(h[at]) == x,
+        ev_peer(h[at]) == y,
         0 <= k < ps.len() && !probing(ps[k].frames),
     ensures
+        given_up(h, cfg, l, a, x),
+        current_path(h, cfg, l, a) == x,
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
-        !act_ok(h, cfg, l, a, Act::Path { to: x }),
 {
     lemma_out_of_time(h, cfg, l, a, m, x);
     lemma_out_of_time(h, cfg, l, a, n, y);
-    lemma_none_valid(h, cfg, l, a, x, a.len());
+    lemma_failed_is_given_up(h, cfg, l, a, x);
+    let i = choose|i: nat| i <= a.len() && #[trigger] newly_valid(h, a, i, x);
+    lemma_last_is(h, cfg, l, a, x, a.len(), i);
     lemma_leaves(h, cfg, l, a, y);
     lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
-    lemma_path_at_tick_rejects(h, cfg, l, a, x);
 }
 
 /// The challenge that act `n` sent to `x` had no answer in time, and the client did not go on at `x` after that.
@@ -307,19 +310,31 @@ pub open spec fn out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x))
 }
 
-/// No address was validated but one that is given up.
-proof fn lemma_none_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, n: nat)
+/// The one address that was validated, by act `i - 1`, is the last.
+proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, n: nat, i: nat)
     requires
-        n <= a.len(),
-        given_up(h, cfg, l, a, x),
-        forall|i: nat, z: Addr| i <= a.len() && #[trigger] newly_valid(h, a, i, z) ==> z == x,
+        i <= n <= a.len(),
+        newly_valid(h, a, i, x),
+        !path_failed(h, cfg, l, a, x),
+        forall|j: nat, z: Addr| j <= a.len() && #[trigger] newly_valid(h, a, j, z) ==> z == x,
     ensures
-        last_valid(h, cfg, l, a, n) is None,
+        last_valid(h, cfg, l, a, n) == Some(x),
     decreases n,
 {
-    if n > 0 {
-        lemma_none_valid(h, cfg, l, a, x, (n - 1) as nat);
+    lemma_never_valid(h, a, x);
+    if n > i {
+        lemma_last_is(h, cfg, l, a, x, (n - 1) as nat, i);
+    } else {
+        assert(newly_valid(h, a, n, x) && !path_failed(h, cfg, l, a, x));
     }
+}
+
+/// Before any act nothing is validated.
+proof fn lemma_never_valid(h: Seq<Ev>, a: Seq<Act>, x: Addr)
+    ensures
+        !newly_valid(h, a, 0, x),
+{
+    assert(a.take(0) =~= Seq::empty());
 }
 
 } // verus!
