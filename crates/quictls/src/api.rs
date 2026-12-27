@@ -102,6 +102,8 @@ pub open spec fn qs_inv(v: SpecQuicServer) -> bool {
     &&& crate::api_spec::qs_ate::all_waits(v)
     // What TLS said is queued, whole.
     &&& crate::api_spec::qs_ate::all_queued(v)
+    // 1-RTT keys are live only once TLS answered that the handshake is complete.
+    &&& crate::api_spec::qs_tls::done_told(v.h3s.conn, crate::api_spec::qs_tls::answers(v.log))
 }
 
 /// `poll_cid_updates() -> out`: today's ensures; the connection's step through `H3ServerApi`; only the glue and the
@@ -757,6 +759,7 @@ pub open spec fn sat_log() -> Seq<TlsCall> {
 /// as `sat_QuicServerApi`'s may be, sends nothing more.
 pub open spec fn sat_tls_ok(c: SpecConn, t: SpecTls) -> bool {
     &&& c.v_phase_spec() is Open ==> (c.v_live(PacketKind::OneRtt) <==> t.hs.phase is Complete)
+    &&& !c.v_live(PacketKind::OneRtt)
     &&& crate::api_spec::qs_credit::app_done(c, t)
     &&& crate::api_spec::qs_link::taken_same(c, sat_log())
     &&& crate::api_spec::qs_keyed::sends(c) ==> !c.v_live(PacketKind::Initial) && !c.v_live(PacketKind::Handshake) && c.v_recv(PacketKind::Handshake).received_pns() == Set::<
@@ -850,6 +853,7 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
     reveal(installed);
     reveal(crate::api_spec::qs_gen::gen_ok);
     reveal(crate::api_spec::qs_kp::qs_slots_ok);
+    reveal(crate::api_spec::qs_tls::done_told);
     reveal(crate::api_spec::qs_keyed::keyed);
     quic::api_spec::p4d_order::lemma_logged_none(c.v_out_log(), None);
     r

@@ -10,3 +10,4 @@
 - **Evidence**: with the old `kept_for` the two critic lemmas are false for every `pto_count > 0` and `lemma_idle_up` needs its old premise back.
 - **Sweep**: the other readers of a PTO in crates/shell/src/master: `pto_at` and `idle_end` have the backoff, and persistent congestion has none by RFC 9002 §7.6.1. `waits_until` (how long the answer to a challenge is waited for, RFC 9000 §8.2.4: "the
   current PTO") lacks it, too, and `current_path` follows it: open, row mm-path-backoff.
+- **Again, in a merge (2026-12-27)**: cl-redteam mended the same clause in `idle_at` (MM-170), this branch in `kept_for`, which `idle_at` calls. The two merged clean, with the backoff twice in the upper bound, and every proof would have passed: a looser bound breaks none. Now it is in `kept_for` alone, and `critic::acts::lemma_idle_backoff_twice_rejects` holds the bound from above.

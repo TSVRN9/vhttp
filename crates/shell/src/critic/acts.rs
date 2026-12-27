@@ -234,7 +234,7 @@ pub proof fn lemma_backed_off(p: int, n: nat)
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
 //# When a PTO timer expires, the PTO backoff MUST be increased, resulting
 //# in the PTO period being set to twice its current value.
-/// MM-180 (fixed), which was too strict: three times the current PTO is what an idle connection waits at least (RFC 9000 §10.1), and each PTO
+/// MM-170, MM-180 (fixed), which was too strict: three times the current PTO is what an idle connection waits at least (RFC 9000 §10.1), and each PTO
 /// that expired doubled that. A server that woke by then (`idle_end`), past three PTOs without their backoff, was told that it slept too
 /// long. It is let, wherever the client is.
 pub proof fn lemma_idle_without_backoff_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, t: int)
@@ -251,6 +251,18 @@ pub proof fn lemma_idle_without_backoff_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
         requires
             p <= q,
     ;
+}
+
+/// ... and by no more than that: the backoff counts once. A merge of two mends of the clause above multiplied by it twice, and a server that slept
+/// on for as many times longer met the statement.
+pub proof fn lemma_idle_backoff_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: int)
+    requires
+        0 < cfg.params@.max_idle_timeout,
+        cfg.params@.max_idle_timeout * 1000 < longest_ptos(h, cfg, l, a, a.len()) * pow2(pto_count(h, cfg, l, a)),
+        last_active(h, a) + longest_ptos(h, cfg, l, a, a.len()) * pow2(pto_count(h, cfg, l, a)) < until,
+    ensures
+        idle_at(h, cfg, l, a, true) matches Some(d) && d < until,
+{
 }
 
 /// ... and the same of the closing and the draining period (RFC 9000 §10.2), of a connection whose PTO had expired when it ended.

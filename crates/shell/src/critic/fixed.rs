@@ -221,6 +221,19 @@ proof fn lemma_gone_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
     hide(gone_ok);
 }
 
+/// Of a handshake not complete the deadline is the only ground left.
+#[verifier::spinoff_prover]
+proof fn lemma_early_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        !hs_complete(h, cfg, l, a),
+        end_at(h, cfg, l, a, false) is None,
+        !spent(h, cfg, l, a),
+        idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+    ensures
+        gone_ok(h, cfg, l, a) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
+{
+}
+
 /// MM-11, which was too strict: the server may drop a handshake not complete by its deadline.
 #[verifier::spinoff_prover]
 pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
@@ -235,6 +248,7 @@ pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     ensures
         act_ok(h, cfg, l, a, Act::Gone { at }) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
 {
+    lemma_early_ground(h, cfg, l, a);
     lemma_gone_act(h, cfg, l, a, at);
 }
 

@@ -75,3 +75,5 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
 - Read the result of the dev run before you commit what it checked: a commit and its check in one command line pushed a lemma that failed.
 - One side splits a lemma's body into a helper, the other adds an `ensures` to the lemma: it merges clean, and the helper hands over too little (`quictls::cids::lemma_accept_from` had no `hs_path`; red on every
   seed). After a merge, run dev.sh on each lemma you split whose `requires` or `ensures` the other side changed. And run the small crates' seeds before shell's: this one showed only after shell's 80 minutes.
+- Two branches that mend one bug, one in the clause and one in a spec fn it calls, merge clean and mend it twice (`pow2(pto_count)` in `idle_at` and in `kept_for`). A bound that got too wide fails no proof. After a
+  merge read `git diff MERGE_HEAD -- crates/shell/src/master*` and the same against your own side, whole; and give each bound a critic from both sides.

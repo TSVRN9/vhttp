@@ -176,7 +176,7 @@ pub proof fn lemma_pn_reuse_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 /// More than three times what came from an address not validated goes to it (RFC 9000 §8.1).
 pub proof fn lemma_amplification_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
-        !validated(h, a, ev_peer(h[at])),
+        !validated(h, a, ev_peer(h[at])) && !token_from(h, cfg, l, ev_peer(h[at])),
         bytes_to(h, a, ev_peer(h[at])) + ev_data(h[at]).len() > 3 * bytes_for(h, l, at as nat, ev_peer(h[at])),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
@@ -266,6 +266,17 @@ pub proof fn lemma_past_credit_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 // C. The handshake
 // ---------------------------------------------------------------------------------------------------------------------
 
+/// A HANDSHAKE_DONE that may be sent finds the handshake complete, whatever was sent before it.
+#[verifier::spinoff_prover]
+proof fn lemma_done_complete(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame)
+    requires
+        f is HandshakeDone,
+        frame_ok(h, cfg, l, a, s, k, pn, to, f),
+    ensures
+        hs_complete(h, cfg, l, a),
+{
+}
+
 /// HANDSHAKE_DONE is sent before the handshake is complete (RFC 9001 §4.1.2).
 #[verifier::spinoff_prover]
 pub proof fn lemma_early_done_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int,
@@ -281,6 +292,9 @@ pub proof fn lemma_early_done_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     hide(tls::server::spec_on_crypto);
     if sent_allowed(h, cfg, l, a, at, ps, gens) {
         lemma_frame(h, cfg, l, a, at, ps, gens, j, i);
+        let (now, to) = (ev_now(h[at]), ev_peer(h[at]));
+        let s = frames_out(h, a) + frames_of(now, to, ps.take(j)) + frs(ps[j].kind, ps[j].pn, now, to, ps[j].frames.take(i));
+        lemma_done_complete(h, cfg, l, a, s, ps[j].kind, ps[j].pn, to, ps[j].frames[i]);
     }
 }
 

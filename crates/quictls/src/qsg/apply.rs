@@ -321,6 +321,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_batch_ok(old(self).view()),
             code <= 0x3fff_ffff_ffff_ffff,
             old(self).view().tls.hs.phase is Complete ==> old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
+            old(self).view().h3s.conn.v_live(PacketKind::OneRtt) ==> old(self).view().tls.hs.phase is Complete || old(self).view().tls.hs.phase is Failed,
             // TLS's own code, if it ended the handshake.
             if old(self).view().h3s.conn.v_phase_spec() is Open {
                 old(self).view().tls.wire.out matches tls::rfc8446::SpecHsOut::Alert(e) ==> code == v_report_code(e)
