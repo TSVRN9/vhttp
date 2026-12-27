@@ -353,6 +353,59 @@ proof fn lemma_said_all(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     }
 }
 
+/// Every close of a life with its grounds is for a reason, and says its code.
+#[verifier::spinoff_prover]
+proof fn lemma_reasons_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int)
+    requires
+        0 <= j < ls.len(),
+        crate::attributed::all_for(h, ls, o),
+        ticks_rise(ls[j].acts),
+        life_grounded(h, cfg, o, j, ls[j]),
+        ls[j].acts.len() > 0 && (ls[j].acts[0] is Opened || ls[j].acts[0] is Refused),
+        exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, ls[j].tp, od, at),
+    ensures
+        closes_known(h, cfg, ls[j]),
+        codes_said(h, cfg, ls[j]),
+{
+    let l = ls[j];
+    assert forall|i: int, m: int, x: int| #![trigger l.acts[i]->Sent_ps[m].frames[x]]
+        0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= m < l.acts[i]->Sent_ps.len() && 0 <= x < l.acts[i]->Sent_ps[m].frames.len() implies known_so(
+        h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].kind, l.acts[i]->Sent_ps[m].frames[x]) && said_so(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].frames[x]) by {
+        if l.acts[i]->Sent_ps[m].frames[x] is ConnectionClose {
+            assert(grounded(h, cfg, o, j, l, i));
+            lemma_close_reasoned(h, cfg, ls, o, j, l, i, m, x);
+        } else {
+            reveal(known_so);
+            reveal(said_so);
+        }
+    }
+    lemma_known_all(h, cfg, l);
+    lemma_said_all(h, cfg, l);
+}
+
+/// ... and the first reason there was.
+#[verifier::spinoff_prover]
+proof fn lemma_firsts_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, o: Map<int, int>, j: int)
+    requires
+        life_grounded(h, cfg, o, j, l),
+        l.acts.len() > 0 && (l.acts[0] is Opened || l.acts[0] is Refused),
+        exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
+    ensures
+        closes_first(h, cfg, l),
+{
+    assert forall|i: int, m: int, x: int| #![trigger l.acts[i]->Sent_ps[m].frames[x]]
+        0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= m < l.acts[i]->Sent_ps.len() && 0 <= x < l.acts[i]->Sent_ps[m].frames.len() implies first_so(
+        h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].frames[x]) by {
+        if l.acts[i]->Sent_ps[m].frames[x] is ConnectionClose {
+            assert(grounded(h, cfg, o, j, l, i));
+            lemma_close_first(h, cfg, o, j, l, i, m, x);
+        } else {
+            reveal(first_so);
+        }
+    }
+    lemma_first_all(h, cfg, l);
+}
+
 /// `closes_known` of every life of a run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_lift_reasons(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
@@ -379,30 +432,9 @@ pub proof fn lemma_lift_reasons(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     lemma_began(h, cfg, ls, j);
     assert(ticks_ok(h, l));
     assert(ticks_rise(l.acts));
-    assert forall|i: int, m: int, x: int| #![trigger l.acts[i]->Sent_ps[m].frames[x]]
-        0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= m < l.acts[i]->Sent_ps.len() && 0 <= x < l.acts[i]->Sent_ps[m].frames.len() implies known_so(
-        h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].kind, l.acts[i]->Sent_ps[m].frames[x]) && said_so(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].frames[x]) by {
-        if l.acts[i]->Sent_ps[m].frames[x] is ConnectionClose {
-            assert(grounded(h, cfg, o, j, l, i));
-            lemma_close_reasoned(h, cfg, ls, o, j, l, i, m, x);
-        } else {
-            reveal(known_so);
-            reveal(said_so);
-        }
-    }
-    lemma_known_all(h, cfg, l);
-    lemma_said_all(h, cfg, l);
-    assert forall|i: int, m: int, x: int| #![trigger l.acts[i]->Sent_ps[m].frames[x]]
-        0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= m < l.acts[i]->Sent_ps.len() && 0 <= x < l.acts[i]->Sent_ps[m].frames.len() implies first_so(
-        h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].frames[x]) by {
-        if l.acts[i]->Sent_ps[m].frames[x] is ConnectionClose {
-            assert(grounded(h, cfg, o, j, l, i));
-            lemma_close_first(h, cfg, o, j, l, i, m, x);
-        } else {
-            reveal(first_so);
-        }
-    }
-    lemma_first_all(h, cfg, l);
+    assert(l.acts[0] is Opened || l.acts[0] is Refused);
+    lemma_reasons_of(h, cfg, ls, o, j);
+    lemma_firsts_of(h, cfg, l, o, j);
 }
 
 } // verus!
