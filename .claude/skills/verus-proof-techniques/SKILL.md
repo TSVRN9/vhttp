@@ -664,3 +664,7 @@ acts' folds in one query. Now one lemma reads the timers off the view, one each 
 - **A carry-less product by integer products** (`crypto::clmul`): operand classes four bits apart keep each nibble's sum under 16, so no carry is lost; the top four bits go by masked shifts. State the product as a Horner spec and prove it linear first.
 - **A new exec fn in a constant-time path** needs `#[ct::secret(..)]` on every parameter derived from a secret, the public-looking ones too (`table_ct`'s point): ct-check says `reject .. ArgLabel`, after twenty minutes.
 - **The object code of unrelated fns moves** when a crate gains a fn (two codegen units, other inlining): `rsasp1` took in five bignum helpers. Read for ct-binary per function against a build of the base on the same machine.
+
+## From cl-recacts2
+- **A conjunct added to a spec that a proof rebuilds on another state** needs, for both states, the unfold of each field the conjunct reads: `quic::rfc_conn::lemma_rx_logged` takes `refused_new` to the connection with its log set, and failed only in the
+  whole crate, with `dev.sh` green on every module that was edited. `grep -rn lemma_unfold_v_NAME` finds these users.
